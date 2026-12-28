@@ -27,18 +27,37 @@
 //!   again, zeroed: depth 0 hides everything, so **a reader checks [`Pyramid::valid`]** before it believes it),
 //!   nor for a view that drew no geometry pass.
 //! - **A reader before this kind's pass** (an early cull) cannot name [`PYRAMID`]: the graph refuses a pass that
-//!   uses a resource before the pass that makes it (`GraphErrorKind::CreatedAfterUse`), persistent or not. The
-//!   clusters' early cull reads a copy its late kind keeps (`clusters_early::PYRAMID_BEFORE`, task D8b″), lays
-//!   the frame out with [`lay_out`] as this kind does to know where a view's texels are and whether they are the
-//!   frame before's, and takes a pyramid whose coarsest texel is 0 as never written (a kind sees its own state
-//!   only, so it cannot ask [`Pyramid::valid`]).
+//!   uses a resource before the pass that makes it (`GraphErrorKind::CreatedAfterUse`), persistent or not. It reads
+//!   **the kept pyramid**, [`BEFORE`] (CM3 seam S0i; it was the clusters' own `clusters.pyramidBefore`): a buffer
+//!   of this kind's with the pyramid's bytes, which holds the frame before's pyramid until this frame's pass and
+//!   this frame's from then on.
+//!   - *Made* by [`BEFORE_PASS`], which this kind declares at the head of the frame (before
+//!     [`Pyramid::KEPT_BEFORE`]'s module, the frame's first: so before the geometry pass and before every kind's
+//!     passes declared from that module's place on, wherever the reader sits in the table).
+//!   - *Filled* by [`KEEP_PASS`], a copy of [`PYRAMID`] whole, declared straight after the pyramid's pass and
+//!     recorded in an encoder of its own once that pass is submitted.
+//!   - *Present* in a frame whose [`views`] has a view with a pixel (a reader asked for it), and in the frame
+//!     after such a frame (declared with the size it had and not filled: a reader that comes back the frame
+//!     after next finds the buffer it knew, with bytes it must not believe). In any other frame there is no
+//!     resource and no pass.
+//!   - *What a reader does*: asks `GraphState::created(BEFORE)` in its `setup` before it binds it (a table without
+//!     this kind has none), lays the frame out with [`lay_out`] as this kind does to know where a view's texels
+//!     are and whether they are the frame before's (it remembers the places of its last frame, as
+//!     `clusters_early.rs` does), and takes a pyramid whose coarsest texel is 0 as never written (a kind sees its
+//!     own state only, so it cannot ask [`Pyramid::valid`]; a buffer made again is zeroed).
 //!
-//! It is built for the frame's cluster views (a view pass or geometry pass flagged `pass_flags::CLUSTERS`). Task
-//! F25 widens that to the views it needs (one line in [`Kind::setup`]) and reads [`PYRAMID`] by name.
+//! **Who it is built for**: [`views`], the one list this kind and its readers lay the frame out by. A reader is a
+//! rule of that function, read from the frame's rows alone (a kind sees its own state only, so a reader cannot ask
+//! this kind in person): the clusters' views (`clusters::plan::cluster_views`: a view pass or geometry pass flagged
+//! `pass_flags::CLUSTERS` in a frame with cluster models), then the views the GPU culls (`frame_flags::GPU_CULLING`
+//! and a view pass or geometry pass without `pass_flags::SEEN_ONLY`: task F25's, which the host does not flag
+//! before it). A new reader adds its rule there.
 
-use render_abi::tables::pass_name;
-use render_abi::View;
-use render_device::{ComputePipelineDesc, Device, ShaderId, TextureSampleType, TextureViewDimension};
+use render_abi::tables::{frame_flags, pass_flags, pass_kind, pass_name};
+use render_abi::{Pass as PassRow, View};
+use render_device::{
+    buffer_usage, ComputePipelineDesc, Device, ShaderId, TextureSampleType, TextureViewDimension,
+};
 
 use super::super::rect::view_pixels;
 use super::super::scene::{own_targets, OwnTargets};
@@ -50,13 +69,20 @@ use crate::gpu::Label;
 use crate::graph::spec::{
     Args, Bind, Binding, Create, Dispatch, Made, PassSpec, Repeat, Source, SpecRun, Step,
 };
-use crate::graph::{names, BufferDecl, GraphState};
+use crate::graph::{self, names, BufferDecl, BufferRange, GraphState, PassId, PassWork};
 use crate::passes::CoreFrame;
 use crate::pipeline::keys::Pass;
 use crate::{Capacities, FrameContext, Status};
 
 /// The pyramid's texels (the contract above).
 pub const PYRAMID: &str = "pyramid.depth";
+/// The kept pyramid (the contract's reader before this kind's pass): the frame before's texels until this frame's
+/// pass, at the places [`lay_out`] gave that frame.
+pub const BEFORE: &str = "pyramid.before";
+/// The graph pass that makes [`BEFORE`], at the head of the frame.
+pub const BEFORE_PASS: &str = "pyramidBefore";
+/// The graph pass that copies the frame's pyramid into [`BEFORE`], straight after the pyramid's own.
+pub const KEEP_PASS: &str = "pyramidKeep";
 /// The views' blocks the kernel reads: the source rectangle and the view's first texel, [`BLOCK_STRIDE`] apart.
 pub const BLOCKS: &str = "pyramid.views";
 const BLOCK_BYTES: u64 = 32;
@@ -139,9 +165,45 @@ pub struct Place {
     pub first: u32,
 }
 
-/// The frame's places (the contract's sizes): each cluster view's rectangle of its depth texture, and its texels
-/// after the view before's; a view with no pixel is left out. Returns how many, and the texels of them all. A pure
-/// function of the frame's rows and the surface's size: a reader in another kind (the clusters' culls) lays the
+/// The view rows the frame's pyramid is built for, in the order their texels follow each other ([`VIEWS_MOST`] at
+/// most, a view once): the views a reader asked for (the module's notes, "Who it is built for"). The clusters'
+/// first, in their plan's order, so a reader added after them takes no place of theirs. Returns how many. A pure
+/// function of the frame's rows; allocates nothing.
+pub fn views(frame: &FrameContext, out: &mut [u32; VIEWS_MOST]) -> usize {
+    let mut count = cluster_views(frame, out);
+    // the views the GPU culls (task F25): each tests its instances against its own pyramid of the frame before
+    if frame.settings.flags & frame_flags::GPU_CULLING == 0
+        || frame.scene.rows(PassRow::DESC.id) == 0
+        || frame.scene.rows(View::DESC.id) == 0
+    {
+        return count;
+    }
+    let passes = frame.scene.passes();
+    let rows = usize::from(frame.settings.pass_count).min(passes.capacity() as usize);
+    let view_rows = u32::from(frame.settings.view_count);
+    // SAFETY: read between the plan that published the tables and the frame's last pass; nothing writes them.
+    let (kinds, flags, of) = unsafe {
+        (
+            passes.column(PassRow::kind),
+            passes.column(PassRow::flags),
+            passes.column(PassRow::view),
+        )
+    };
+    for p in 0..rows {
+        let view = u32::from(of[p]);
+        let culled = (kinds[p] == pass_kind::VIEW || kinds[p] == pass_kind::GEOMETRY)
+            && flags[p] & pass_flags::SEEN_ONLY == 0;
+        if culled && view < view_rows && count < VIEWS_MOST && !out[..count].contains(&view) {
+            out[count] = view;
+            count += 1;
+        }
+    }
+    count
+}
+
+/// The frame's places (the contract's sizes): the rectangle of its depth texture of each view of [`views`], and its
+/// texels after the view before's; a view with no pixel is left out. Returns how many, and the texels of them all. A
+/// pure function of the frame's rows and the surface's size: a reader in another kind (the clusters' culls) lays the
 /// frame out with it and finds the places this kind writes ([`Pyramid::first`], [`Pyramid::size`]).
 pub fn lay_out(
     graph: &GraphState,
@@ -149,7 +211,7 @@ pub fn lay_out(
     places: &mut [Place; VIEWS_MOST],
 ) -> (usize, u64) {
     let mut rows = [0u32; VIEWS_MOST];
-    let views = cluster_views(frame, &mut rows);
+    let views = views(frame, &mut rows);
     if views == 0 {
         return (0, 0);
     }
@@ -193,11 +255,20 @@ pub struct Pyramid {
     written: [Place; VIEWS_MOST],
     written_count: usize,
     frames: u32,
+    /// This frame's [`BEFORE_PASS`] and [`KEEP_PASS`].
+    before_pass: PassId,
+    keep_pass: PassId,
+    /// Whether a reader asked for the pyramid in the frame last set up (it had a place), and the pyramid's bytes
+    /// in the last frame one did: [`BEFORE`]'s size.
+    asked: bool,
+    kept_bytes: u64,
 }
 
 impl Pyramid {
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Colour;
+    /// The module of the core frame [`BEFORE_PASS`] is declared before: the frame's first.
+    pub const KEPT_BEFORE: Pass = Pass::Shadows;
 
     /// View row `view`'s first texel in [`PYRAMID`] this frame; `None` for a view the pyramid is not built for.
     pub fn first(&self, view: u32) -> Option<u32> {
@@ -242,14 +313,40 @@ impl Kind for Pyramid {
 
     fn passes_wanted(&self, before: Pass, _graph: &GraphState, frame: &FrameContext) -> usize {
         let mut rows = [0u32; VIEWS_MOST];
-        if before == Self::BEFORE && cluster_views(frame, &mut rows) != 0 {
-            SPEC.passes()
+        if before == Self::KEPT_BEFORE {
+            // the kept pyramid's: a reader asks this frame, asked in the last, or the pass is declared already
+            let kept = self.asked || self.before_pass != PassId::NONE;
+            usize::from(kept || views(frame, &mut rows) != 0)
+        } else if before == Self::BEFORE && views(frame, &mut rows) != 0 {
+            // and the copy into the kept pyramid
+            SPEC.passes() + 1
         } else {
             0
         }
     }
 
     fn setup(&mut self, before: Pass, setup: &mut Setup<'_>) {
+        if before == Self::KEPT_BEFORE {
+            // the kept pyramid, before any pass that reads it: with this frame's bytes when a reader asks, with the
+            // bytes it had in the frame after one asked (the same buffer, not filled), and not at all otherwise
+            self.before_pass = PassId::NONE;
+            self.keep_pass = PassId::NONE;
+            let texels = self.lay_out(setup.graph, setup.frame);
+            let asks = self.count != 0;
+            if asks {
+                self.kept_bytes = texels * 4;
+            }
+            if asks || self.asked {
+                let kept = BufferDecl::new(self.kept_bytes.max(4))
+                    .usage(buffer_usage::STORAGE | buffer_usage::COPY_DST)
+                    .persistent();
+                let mut pass = setup.graph.add_pass(BEFORE_PASS);
+                pass.create_buffer(BEFORE, kept);
+                self.before_pass = pass.id();
+            }
+            self.asked = asks;
+            return;
+        }
         if before != Self::BEFORE {
             return;
         }
@@ -273,6 +370,14 @@ impl Kind for Pyramid {
                 given: &[],
             },
         );
+        // the frame's pyramid kept for the next frame's readers: whole, at the pyramid's end (when the spec was
+        // refused there is no pyramid to copy)
+        if self.before_pass != PassId::NONE && setup.graph.created(PYRAMID) {
+            let mut pass = setup.graph.add_pass(KEEP_PASS);
+            pass.work(PassWork::Copy)
+                .copy_buffer(PYRAMID, BufferRange::new(0, texels * 4), BEFORE, 0);
+            self.keep_pass = pass.id();
+        }
     }
 
     fn execute<D: Device>(&mut self, run: &Run<'_>, frame: &mut CoreFrame<'_, D>) -> Status {
@@ -310,6 +415,20 @@ impl Kind for Pyramid {
                 self.written_count = self.count;
             } else {
                 self.frames = 0;
+            }
+        }
+        if run.has(self.keep_pass) {
+            // in an encoder of its own, after the pyramid's pass was submitted
+            let device = &mut *frame.device;
+            let copied = match device.encoder_begin(KEEP_PASS) {
+                Ok(encoder) => {
+                    let copied = graph::copy(frame.graph, self.keep_pass, device, encoder);
+                    copied.is_ok() && device.submit(encoder).is_ok()
+                }
+                Err(_) => false,
+            };
+            if !copied && status == Status::Ok {
+                return Status::Device;
             }
         }
         status

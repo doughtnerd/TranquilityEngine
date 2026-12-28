@@ -74,11 +74,31 @@ fn texture_write_says_it_did_not_take_a_level_without_a_core_or_a_device_or_for_
     // 0 not taken (the host keeps the level and offers it again), 1 taken; a taken write needs an address of the
     // module's own memory, which a native test cannot hand it: the host's tests take one through the null build
     // (`frame/materialTextures.test.ts`)
-    assert_eq!(render_wasm::texture_write(1, 0, 0, 0), 0); // no core
+    assert_eq!(render_wasm::texture_write(1, 0, 0, 0, 0), 0); // no core
     assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
     let tex = render_wasm::texture_alloc(2, 2, 1, 1, 1);
     assert_ne!(tex, 0, "a handle without a device");
-    assert_eq!(render_wasm::texture_write(tex, 0, 0, 16), 0); // no device yet
+    assert_eq!(render_wasm::texture_write(tex, 0, 0, 16, 0), 0); // no device yet
+    render_wasm::core_dispose();
+}
+
+#[cfg(feature = "null-device")]
+#[test]
+fn texture_alloc_takes_a_layer_count_up_to_the_devices() {
+    // CM3's seam S0i: `d` is the layer count of a 2D array. (A write names its layer, the export's last parameter:
+    // a taken write needs the module's own memory, so the layer's tests are the table's, `gpu_textures.rs`, and the
+    // host's over the null build, `worker/workerAssets.test.ts`.)
+    assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
+    assert_eq!(render_wasm::device_attach_null(), Status::Ok.code());
+    assert_eq!(render_wasm::texture_alloc(2, 2, 0, 1, 1), 0, "no layer");
+    let array = render_wasm::texture_alloc(2, 2, 3, 1, 1);
+    assert_ne!(array, 0, "three layers");
+    assert_eq!(
+        render_wasm::texture_alloc(2, 2, 257, 1, 1),
+        0,
+        "more layers than the null device's 256"
+    );
+    assert_eq!(render_wasm::texture_free(array), Status::Ok.code());
     render_wasm::core_dispose();
 }
 
@@ -92,10 +112,10 @@ fn with_a_device_texture_write_refuses_a_handle_not_live_a_level_it_has_not_and_
     // 2, refused for good (Q30): the same write is never taken, so the host does not offer it again
     let refused = render_wasm::TEXTURE_REFUSED_FOR_GOOD;
     assert_eq!(refused, 2);
-    assert_eq!(render_wasm::texture_write(tex + 1, 0, 0, 0), refused); // a handle not live
-    assert_eq!(render_wasm::texture_write(tex, 1, 0, 0), refused); // one level
-    assert_eq!(render_wasm::texture_write(tex, 0, 0, 0), refused); // not the level's 16 bytes
+    assert_eq!(render_wasm::texture_write(tex + 1, 0, 0, 0, 0), refused); // a handle not live
+    assert_eq!(render_wasm::texture_write(tex, 1, 0, 0, 0), refused); // one level
+    assert_eq!(render_wasm::texture_write(tex, 0, 0, 0, 0), refused); // not the level's 16 bytes
     assert_eq!(render_wasm::texture_free(tex), Status::Ok.code());
-    assert_eq!(render_wasm::texture_write(tex, 0, 0, 0), refused); // freed
+    assert_eq!(render_wasm::texture_write(tex, 0, 0, 0, 0), refused); // freed
     render_wasm::core_dispose();
 }

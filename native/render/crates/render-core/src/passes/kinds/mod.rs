@@ -66,10 +66,13 @@
 //!   carries the fade ([`ViewPlan::pack_fading`], or the kind's own instance buffer).
 //! - **A mesh's streams** ([`streams`]): one table of slots and locations, bound by the passes from the key's mask.
 
+pub mod arrays;
 pub mod data;
 mod instanced;
 mod mesh;
 mod objects;
+/// The depth pyramid's contract: the names a reader in any kind binds and the layout it finds its texels by.
+pub mod pyramid;
 pub mod registry;
 pub mod streams;
 pub mod tables;
@@ -82,8 +85,8 @@ mod crowd_cards;
 mod crowd_shadow_cull;
 mod crowds;
 mod hair_prepass;
+mod impostors;
 mod instance_cull;
-mod pyramid;
 mod skin;
 mod terrain;
 mod terrain_details;
@@ -101,6 +104,7 @@ use crate::pipeline::keys::{self, Pass};
 use crate::pipeline::Pipelines;
 use crate::FrameContext;
 
+pub use arrays::DrawTextures;
 pub use data::DataLayout;
 /// The most textures of its own a draw names ([`DrawRecord::with_textures`]).
 pub use render_shader::geometry::bind::DRAW_TEXTURES;
@@ -116,6 +120,7 @@ pub use crowd_cards::CrowdCards;
 pub use crowd_shadow_cull::CrowdShadowCull;
 pub use crowds::Crowds;
 pub use hair_prepass::HairPrepass;
+pub use impostors::Impostors;
 pub use instance_cull::InstanceCull;
 pub use instanced::Instanced;
 pub use objects::Objects;
@@ -163,8 +168,9 @@ pub mod key {
     pub const TERRAIN_DETAILS: u8 = 10;
     /// D18′, wave 2.
     pub const HAIR_PREPASS: u8 = 11;
-    /// Reserved for D14, wave 3: impostor cards (a vertex stage of their own; one kind fills a pipeline's hooks, so
-    /// a second vertex stage is a second kind).
+    /// D14, wave 3: a model's impostor cards (a vertex stage of their own; one kind fills a pipeline's hooks, so a
+    /// second vertex stage is a second kind). A kind of draws alone (`impostors.rs`, a stub since seam S0i): no
+    /// pass, no range of pipeline keys.
     pub const IMPOSTORS: u8 = 12;
     /// D8c′, wave 2: the crowds' vertex-animated tier (`CROWD_LOD_*` slot 3). A kind of draws alone
     /// (`crowd_animated.rs`): no pass, no range of pipeline keys.
@@ -971,6 +977,14 @@ pub trait Kind {
         DataLayout::NONE
     }
 
+    /// Which of the two textures of their own its draws name ([`DrawRecord::with_textures`]; slots 10 and 11) are
+    /// 2D arrays ([`arrays`]; CM3's seam S0i): every pipeline of its draws is built with them as arrays in group 1,
+    /// in every pass, and its chunks declare them (`texture_2d_array<f32>`). It never changes while the kind draws.
+    /// Of two kinds of one [`Self::KEY`] the first in the table states it, as for its hooks.
+    fn draw_textures(&self) -> DrawTextures {
+        DrawTextures::PLAIN
+    }
+
     /// The kind's own pipelines ([`Self::KEYS`]), as `pipeline::PipelineSource` has them.
     fn pipeline_module_key(&self, key: u32) -> u64 {
         u64::from(keys::local(key))
@@ -1087,6 +1101,9 @@ pub trait Kinds {
     fn stream_layout(&self, key: u8, streams: u16) -> StreamLayout;
     /// Each kind's key kind and data layout ([`Kind::data_layout`]), in table order.
     fn each_data(&self, each: &mut impl FnMut(u8, DataLayout));
+    /// Each kind's key kind and which of its draws' own textures are arrays ([`Kind::draw_textures`]), in table
+    /// order.
+    fn each_draw_textures(&self, each: &mut impl FnMut(u8, DrawTextures));
     /// Whether a kind's own pipelines are in key range `range`.
     fn owns(&self, range: u8) -> bool;
     fn pipeline_module_key(&self, key: u32) -> u64;
@@ -1156,6 +1173,7 @@ impl Kinds for End {
         StreamLayout::NONE
     }
     fn each_data(&self, _each: &mut impl FnMut(u8, DataLayout)) {}
+    fn each_draw_textures(&self, _each: &mut impl FnMut(u8, DrawTextures)) {}
     fn owns(&self, _range: u8) -> bool {
         false
     }
@@ -1301,6 +1319,10 @@ impl<K: Kind, Rest: Kinds> Kinds for And<K, Rest> {
         each(K::KEY, self.0.data_layout());
         self.1.each_data(each);
     }
+    fn each_draw_textures(&self, each: &mut impl FnMut(u8, DrawTextures)) {
+        each(K::KEY, self.0.draw_textures());
+        self.1.each_draw_textures(each);
+    }
     fn owns(&self, range: u8) -> bool {
         K::KEYS == Some(range) || self.1.owns(range)
     }
@@ -1387,6 +1409,7 @@ pub type BuiltIn = kinds![
     Terrain,           // D17a
     TerrainDetails,    // D17a
     HairPrepass,       // D18′: before the colour pass
+    Impostors,         // D14: the impostor batches' ranges, claimed before the mesh kinds; a stub (S0i)
     Objects,           // the per-object meshes; a static block's and an HLOD proxy's rows (D24)
     Instanced,         // the instanced batches
 ];

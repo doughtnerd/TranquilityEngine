@@ -231,10 +231,12 @@ pub struct ShadowPlanner {
 }
 
 impl ShadowPlanner {
-    /// Grows the kept state for `capacities` (a light row each; the feed a caster row each, and for the crowds, which
-    /// have no caster row, two boxes an archetype: where it is and where it was). The only place the plan allocates;
+    /// Grows the kept state for `capacities` (a light row each; the feed a caster row each) and for `sources` more
+    /// boxes on each of the feed's lists: what the casters with no caster row are told by in a frame at most (the
+    /// caller's sources say how many: the crowds, two boxes an archetype, where it is and where it was;
+    /// `render-core`'s `casters::sources`, CM3 seam S0i). The only place the plan allocates;
     /// [`Status::MemoryRefused`] when the memory is refused (what was kept stays).
-    pub fn reserve(&mut self, capacities: &Capacities) -> Status {
+    pub fn reserve(&mut self, capacities: &Capacities, sources: usize) -> Status {
         let lights = capacities.lights as usize;
         if self.locals.len() < lights {
             if self
@@ -246,7 +248,7 @@ impl ShadowPlanner {
             }
             self.locals.resize(lights, Local::default());
         }
-        let boxes = capacities.casters as usize + 2 * capacities.crowd_archetypes as usize;
+        let boxes = (capacities.casters as usize).saturating_add(sources);
         for list in [
             &mut self.feed.changed,
             &mut self.feed.movers,

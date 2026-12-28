@@ -183,9 +183,10 @@ describe("the engine's material textures on the core frame (C15's texture half)"
     const s = await start(world);
     const sent: [number, number][] = []; // the handle and the first byte of each level the core was given
     const call = context.host.memory.call, write = call.texture_write!;
-    vi.spyOn(call, "texture_write").mockImplementation((handle, mip, at, length) => {
+    // (`layer`: the call's last argument since CM3's seam S0i; handed on as it came, whichever build's types these are)
+    vi.spyOn(call, "texture_write").mockImplementation((handle, mip, at, length, ...layer) => {
       sent.push([handle, new Uint8Array(context.host.memory.memory.buffer, at, 1)[0]!]);
-      return write(handle, mip, at, length);
+      return write(handle, mip, at, length, ...layer);
     });
     frames(s, world, 2);
     // changed while it is still being read: what it holds now is what is drawn

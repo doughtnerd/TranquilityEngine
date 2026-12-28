@@ -41,7 +41,7 @@ use alloc::vec::Vec;
 
 use render_device::Device;
 
-use crate::crowds::plan::CrowdFeed;
+use crate::casters::sources::{Boxes, Sources};
 use crate::plan_flags;
 use crate::scene::handles;
 use crate::{
@@ -374,6 +374,18 @@ const ERROR_SEVERITY_FRAME: u8 = 1;
 /// than the capacities hold are refused with [`Status::BadArgument`] before any table is reserved, and an
 /// [`render_abi::Error`] in the error ring says so (code: the status; argument: the frame's number).
 pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSettings) -> Status {
+    frame_begin_with(core, capacities, settings, &())
+}
+
+/// [`frame_begin`] for a frame planned with a table of caster sources of the caller's (`sources`, the table
+/// [`plan_with`] is then given; `casters::sources`, seam S0i): the shadow plan's feed has room for what they tell
+/// too. The engine's own frame is this function with no source of the caller's.
+pub fn frame_begin_with<X: Sources>(
+    core: &mut Core,
+    capacities: &Capacities,
+    settings: &FrameSettings,
+    sources: &X,
+) -> Status {
     let Core {
         scene,
         cull,
@@ -488,7 +500,9 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
         status = graph::reserve(graph, capacities);
     }
     if status.is_ok() {
-        status = frame.shadow_plan.reserve(capacities);
+        // the feed: a box a caster row, and what the sources of casters with no row tell a frame at most
+        let told = casters::sources_reserve(casters, sources, capacities);
+        status = frame.shadow_plan.reserve(capacities, told);
     }
     if status.is_ok() {
         // R42: only now is a row touched, and only if `frame_open` did not open the window since the last plan (R55)
@@ -520,6 +534,14 @@ pub fn frame_open(core: &mut Core) {
 /// [`plan_flags::MEMORY_REFUSED`] and nothing else: no counts, no addresses, no timers, and no
 /// [`plan_flags::FULL_RESYNC_DONE`], since no resync was done.
 pub fn plan(core: &mut Core) -> &PlanSummary {
+    plan_with(core, &mut ())
+}
+
+/// [`plan`] with a table of caster sources of the caller's (`casters::sources`, seam S0i), fed after the engine's
+/// own between the caster feed's begin and its end, their boxes in the casters' box with the engine's. The engine's
+/// frame is this function with no source of the caller's; a test's source reaches the shadow plan the same way
+/// (reserved for by [`frame_begin_with`]).
+pub fn plan_with<'a, X: Sources>(core: &'a mut Core, sources: &mut X) -> &'a PlanSummary {
     let Core {
         scene,
         cull,
@@ -608,9 +630,9 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
     if frame.switches & frame_flags::LOCAL_CASTERS != 0 {
         feed_local_casters(casters, frame);
     }
-    casters::run_with(casters, frame, |frame, crowds| {
+    casters::run_with(casters, sources, frame, |frame, boxes| {
         if core_frame {
-            plan_shadows(frame, crowds);
+            plan_shadows(frame, boxes);
         }
     });
 
@@ -640,9 +662,9 @@ const IDENTITY: [f32; 16] = [
 
 /// The casters' box (Babylon's casters' bounding info, which tightens each cascade's depth range): each casting
 /// drawable's mesh box under its world matrix, as the engine gives it to Babylon (`render_plan::shadows::CasterBox`,
-/// task C21; not the cull's `world_bounds`, rounded outwards); and the boxes `crowds` found this frame's casting agents
-/// in, which are in no drawable row. `None` when nothing casts.
-fn casters_box(frame: &FrameContext, crowds: &CrowdFeed) -> Option<([f64; 3], [f64; 3])> {
+/// task C21; not the cull's `world_bounds`, rounded outwards); and the boxes of the caster feed's sources (`sources`:
+/// `casters::sources`, the crowds' casting agents the first), which are in no drawable row. `None` when nothing casts.
+fn casters_box(frame: &FrameContext, sources: &dyn Boxes) -> Option<([f64; 3], [f64; 3])> {
     let drawables = frame.scene.drawables();
     let meshes = frame.scene.meshes();
     let cast = drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CAST_SHADOW;
@@ -668,9 +690,7 @@ fn casters_box(frame: &FrameContext, crowds: &CrowdFeed) -> Option<([f64; 3], [f
             }
         }
     }
-    for b in crowds.boxes() {
-        cast_box.take(b, &IDENTITY);
-    }
+    sources.each_box(&mut |b| cast_box.take(b, &IDENTITY));
     cast_box.get()
 }
 
@@ -703,7 +723,7 @@ fn plan_casters_row(frame: &mut FrameContext) {
 /// row, then the settings' and the summary's counts of both, so the casters stage and the passes read the plan's
 /// rows as they read the host's. The device epoch is the one the core was last given (`device_attached`, or the last
 /// `execute_frame`'s device): a new device's first frame plans on it.
-fn plan_shadows(frame: &mut FrameContext, crowds: &CrowdFeed) {
+fn plan_shadows(frame: &mut FrameContext, sources: &dyn Boxes) {
     let scene = &frame.scene;
     let input = render_plan::shadows::ShadowIn {
         settings: &frame.settings,
@@ -711,7 +731,7 @@ fn plan_shadows(frame: &mut FrameContext, crowds: &CrowdFeed) {
         views: &scene.views(),
         view_rows: view_rows(frame) as u32,
         pass_first: u32::from(frame.settings.pass_count),
-        casters: casters_box(frame, crowds),
+        casters: casters_box(frame, sources),
         epoch: frame.device_epoch,
     };
     let out = render_plan::shadows::plan_shadow_rows(

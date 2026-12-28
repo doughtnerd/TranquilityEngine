@@ -29,3 +29,9 @@ registerPresenter(() => import("./present").then((m) => m.presenter)); // D23
 registerFrameStats(() => import("./frameStats").then((m) => m.frameStats)); // C9
 registerWarmWait(() => import("./warmWait").then((m) => m.warmWait)); // C4b
 registerDraws(() => import("./draws").then((m) => m.draws)); // F10
+/**
+ * The built-in drawers' core halves (`hooks.ts`, `registerBuiltinDrawer`; seam S0i), one line a drawer, added at its
+ * task's merge: `registerBuiltinDrawer("skinning", () => import("./skinDrawer").then((m) => m.skinDrawer)); // D14`,
+ * `registerBuiltinDrawer("terrain", () => import("./terrainRows").then((m) => m.terrainDrawer)); // D17a`. A drawer with
+ * no line here is routed to the "cannot draw yet" table (`CoreRenderHost.ts`). None yet.
+ */

@@ -77,7 +77,7 @@ use render_device::{
 use render_shader::geometry::{bind, entry, GeometryVariant};
 
 use super::kinds::Run;
-use super::kinds::{data, End, Kinds};
+use super::kinds::{arrays, data, End, Kinds};
 use super::scene::{
     self, draws_of, feature, own_targets, raster, room, vertex_layout, OwnTargets, SceneState,
     ViewDraws, KEY_COLOUR_BYTES, MAX_OWN, VARIANT_BITS,
@@ -164,6 +164,9 @@ pub struct GbufferState {
     /// Group 2's layout for each key kind, of the same generation (`kinds::data`): a kind with data of its own has
     /// its layout in place of the third above.
     kind_groups: data::Groups,
+    /// Group 1's layout for each key kind, likewise (`kinds::arrays`): a kind whose draws bind an array has its
+    /// layout in place of the second above.
+    array_groups: arrays::Groups,
     /// The epoch of the device those layouts are of: what the keys are asked on ([`Pipelines::request_on`]).
     epoch: u32,
     /// Each planned draw's pipeline slot ([`NO_SLOT`] before the layouts are on the device), by the shared plan's
@@ -199,6 +202,7 @@ impl Default for GbufferState {
             generation: 0,
             layouts: [BindGroupLayoutId::NULL; 3],
             kind_groups: data::Groups::default(),
+            array_groups: arrays::Groups::default(),
             epoch: 0,
             slots: Vec::new(),
             asked: (u32::MAX, NO_SLOT),
@@ -309,6 +313,7 @@ pub fn setup(
     state.generation = scene.generation();
     state.layouts = scene.layouts();
     state.kind_groups = scene.kind_groups();
+    state.array_groups = scene.array_groups();
     state.epoch = scene.epoch();
     let views = scene.view_draws();
     if !views.iter().any(|view| view.geometry) {
@@ -800,7 +805,12 @@ impl GbufferState {
         let Some((instances, _)) = self.kind_groups.of(of.kind) else {
             return make(&keys::unmade(shader));
         };
-        let layouts = [self.layouts[0], self.layouts[1], instances];
+        // group 1 likewise: the material's, with the kind's own textures as arrays where it states them
+        // (`kinds::arrays`)
+        let Some(material) = self.array_groups.of(of.kind) else {
+            return make(&keys::unmade(shader));
+        };
+        let layouts = [self.layouts[0], material, instances];
         let mut attributes = [VertexAttribute {
             location: 0,
             offset: 0,

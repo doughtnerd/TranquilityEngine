@@ -89,9 +89,12 @@ fn what_the_table_refuses_is_handle_zero() {
     let cx = &mut state.context;
     let mut device = NullDevice::new();
     let largest = device.caps().max_texture_size;
+    let layers = device.caps().max_array_layers;
     for (size, format, mips) in [
         ([0, 4, 1], texture_format::RGBA8, 1),           // no width
-        ([4, 4, 2], texture_format::RGBA8, 1),           // a depth: material textures are 2D
+        ([4, 4, 0], texture_format::RGBA8, 1),           // no layer
+        ([4, 4, layers + 1], texture_format::RGBA8, 1),  // more layers than the device has (seam S0i)
+        ([4, 4, gpu::MAX_LAYERS + 1], texture_format::RGBA8, 1), // more than any device has
         ([4, 4, 1], 0, 1),                               // no format
         ([4, 4, 1], 3, 1),                               // a format the table has no name for
         ([4, 4, 1], texture_format::RGBA8, 4),           // a 4 × 4 has three levels
@@ -104,6 +107,179 @@ fn what_the_table_refuses_is_handle_zero() {
         );
     }
     assert_eq!(device.log().made_of(MadeKind::Texture).count(), 0);
+}
+
+#[test]
+fn an_array_is_made_with_its_layers_and_a_write_names_its_layer() {
+    // CM3's seam S0i
+    let mut state = context();
+    let cx = &mut state.context;
+    // (a device that keeps where each write went: the null device's log has a write's size, not its origin)
+    let mut device = Watching::default();
+    let array = cx.texture_alloc(Some(&mut device), [4, 4, 3], texture_format::RGBA8, 2);
+    assert_ne!(array, 0);
+    assert_eq!(cx.texture_layers(array), 3);
+    let plain = cx.texture_alloc(Some(&mut device), [4, 4, 1], texture_format::RGBA8, 1);
+    assert_eq!(cx.texture_layers(plain), 1);
+    assert_eq!(
+        cx.texture_layers(array + (1 << 16)),
+        0,
+        "another generation: a handle that is not live"
+    );
+    let made: Vec<_> = device
+        .inner
+        .log()
+        .made_of(MadeKind::Texture)
+        .cloned()
+        .collect();
+    let record = device
+        .inner
+        .texture(render_device::TextureId(made[0].id))
+        .unwrap();
+    assert_eq!(record.depth_or_layers, 3);
+
+    // a layer past the count is refused for good, and nothing reaches the device; so is layer 1 of a plain texture
+    assert_eq!(
+        cx.texture_write_layer(&mut device, array, 0, 3, &level(4, 4)),
+        Status::BadArgument
+    );
+    assert_eq!(
+        cx.texture_write_layer(&mut device, plain, 0, 1, &level(4, 4)),
+        Status::BadArgument
+    );
+    assert!(device.texture_writes.is_empty());
+
+    // each layer's levels, written where the write says; the array is whole with the last of them
+    for layer in [2, 0, 1] {
+        for (mip, side) in [(0, 4), (1, 2)] {
+            assert!(
+                !cx.array_binding(&mut device, array, 0).unwrap().textured,
+                "layer {layer} level {mip} is not written yet"
+            );
+            assert_eq!(
+                cx.texture_write_layer(&mut device, array, mip, layer, &level(side, side)),
+                Status::Ok
+            );
+            let write = device.texture_writes.last().unwrap();
+            assert_eq!(
+                (write.mip, write.origin, write.size),
+                (mip, [0, 0, layer], [side, side, 1])
+            );
+        }
+    }
+    let bound = cx.array_binding(&mut device, array, 0).unwrap();
+    assert!(bound.textured);
+    let view = device.inner.view(bound.view).unwrap();
+    assert_eq!(view.dimension, render_device::TextureViewDimension::D2Array);
+    assert_eq!(view.texture, render_device::TextureId(made[0].id));
+    assert_eq!(
+        cx.array_binding(&mut device, array, 0).unwrap().view,
+        bound.view
+    );
+    // a plain slot never binds an array: the fallback, as for a texture that is not whole
+    assert!(
+        !cx.material_binding(&mut device, 0, array, 0)
+            .unwrap()
+            .textured
+    );
+}
+
+#[test]
+fn an_arrays_chain_is_drawn_for_each_layer_from_that_layers_level_above() {
+    let mut state = context();
+    let cx = &mut state.context;
+    let mut device = Watching::default();
+    let array = cx.texture_alloc(
+        Some(&mut device),
+        [8, 8, 2],
+        texture_format::RGBA8,
+        GENERATE_MIPS,
+    );
+    cx.texture_write_layer(&mut device, array, 0, 0, &level(8, 8));
+    // one layer's level 0 alone: nothing is drawn yet
+    cx.collect(&mut device, gpu::KEEP_FRAMES);
+    device.poll();
+    cx.collect(&mut device, gpu::KEEP_FRAMES);
+    assert!(device.inner.log().passes.is_empty());
+    cx.texture_write_layer(&mut device, array, 0, 1, &level(8, 8));
+    cx.collect(&mut device, gpu::KEEP_FRAMES);
+    device.poll();
+    cx.collect(&mut device, gpu::KEEP_FRAMES);
+    let whole = cx.array_binding(&mut device, array, 0).unwrap();
+    assert!(whole.textured);
+    let texture = texture_of(&device.inner, whole.view);
+    // three levels a layer, each into its own layer's level from the same layer's level above
+    let passes = &device.inner.log().passes;
+    assert_eq!(passes.len(), 6);
+    let mut drawn = Vec::new();
+    for pass in passes {
+        let (target, level, layer) = device.layer_view(pass.color[0]);
+        let (view, _) = device.group(pass.draws[0].bind_groups[0]);
+        let (source, above, from) = device.layer_view(view);
+        assert_eq!((target, source), (texture, texture));
+        assert_eq!((above, from), (level - 1, layer), "level {level} of layer {layer}");
+        drawn.push((layer, level));
+    }
+    drawn.sort_unstable();
+    assert_eq!(drawn, [(0, 1), (0, 2), (0, 3), (1, 1), (1, 2), (1, 3)]);
+}
+
+#[test]
+fn an_array_slot_binds_a_plain_texture_through_an_array_view_and_the_white_array_until_it_is_whole() {
+    let mut state = context();
+    let cx = &mut state.context;
+    let mut device = NullDevice::new();
+    let plain = cx.texture_alloc(Some(&mut device), [4, 4, 1], texture_format::RGBA8, 1);
+    // not written: a white array of one layer, made once
+    let before = cx.array_binding(&mut device, plain, 0).unwrap();
+    assert!(!before.textured);
+    let white = device.view(before.view).unwrap();
+    assert_eq!(white.dimension, render_device::TextureViewDimension::D2Array);
+    assert_eq!(device.texture(white.texture).unwrap().depth_or_layers, 1);
+    assert_eq!(cx.array_binding(&mut device, 0, 0).unwrap().view, before.view);
+    let fallbacks = |device: &NullDevice| {
+        device
+            .log()
+            .made_of(MadeKind::Texture)
+            .filter(|made| made.label == "frame/material/white-array")
+            .count()
+    };
+    assert_eq!(fallbacks(&device), 1);
+    // and not the plain slots' fallback, which is read as a 2D texture
+    let flat = cx.material_binding(&mut device, 0, plain, 0).unwrap();
+    assert_ne!(flat.view, before.view);
+    assert_eq!(
+        device.view(flat.view).unwrap().dimension,
+        render_device::TextureViewDimension::D2
+    );
+
+    // written: the same texture through a view that reads it as an array, beside its plain view; made once
+    cx.texture_write(&mut device, plain, 0, &level(4, 4));
+    let flat = cx.material_binding(&mut device, 0, plain, 0).unwrap();
+    let bound = cx.array_binding(&mut device, plain, 0).unwrap();
+    assert!(flat.textured && bound.textured);
+    assert_ne!(bound.view, flat.view);
+    assert_ne!(bound.generation, flat.generation);
+    assert_eq!(
+        device.view(bound.view).unwrap().dimension,
+        render_device::TextureViewDimension::D2Array
+    );
+    assert_eq!(
+        texture_of(&device, bound.view),
+        texture_of(&device, flat.view)
+    );
+    assert_eq!(
+        cx.array_binding(&mut device, plain, 0).unwrap().view,
+        bound.view
+    );
+    // freed: its array view goes with it, and the slot binds the white array again
+    assert_eq!(cx.texture_free(Some(&mut device), plain), Status::Ok);
+    assert!(device.view(bound.view).is_none());
+    assert_eq!(
+        cx.array_binding(&mut device, plain, 0).unwrap().view,
+        before.view
+    );
+    assert_eq!(fallbacks(&device), 1);
 }
 
 #[test]
@@ -411,6 +587,10 @@ fn a_mip_pass_whose_pipelines_are_refused_keeps_the_objects_it_made() {
 struct Watching {
     inner: NullDevice,
     views: Vec<(TextureViewId, render_device::TextureId, u32, u32)>,
+    /// The first layer of each view made.
+    view_layers: Vec<(TextureViewId, u32)>,
+    /// Every texture write the device took, as it was asked.
+    texture_writes: Vec<render_device::TextureWrite>,
     groups: Vec<(
         render_device::BindGroupId,
         TextureViewId,
@@ -444,6 +624,13 @@ impl Watching {
             .find(|v| v.0 == view)
             .expect("a view made");
         (texture, base, count)
+    }
+
+    /// The texture, first level and first layer of a view made.
+    fn layer_view(&self, view: TextureViewId) -> (render_device::TextureId, u32, u32) {
+        let (texture, level, _) = self.view(view);
+        let layer = self.view_layers.iter().find(|v| v.0 == view).unwrap().1;
+        (texture, level, layer)
     }
 
     /// The view and sampler a group was made with.
@@ -502,7 +689,9 @@ impl Device for Watching {
         write: &render_device::TextureWrite,
         data: &[u8],
     ) -> render_device::DeviceResult<()> {
-        self.inner.texture_write(texture, write, data)
+        self.inner.texture_write(texture, write, data)?;
+        self.texture_writes.push(*write);
+        Ok(())
     }
     fn texture_view_create(
         &mut self,
@@ -512,6 +701,7 @@ impl Device for Watching {
         let view = self.inner.texture_view_create(texture, desc)?;
         self.views
             .push((view, texture, desc.base_mip, desc.mip_count));
+        self.view_layers.push((view, desc.base_layer));
         Ok(view)
     }
     fn texture_import(

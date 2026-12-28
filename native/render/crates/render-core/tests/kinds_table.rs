@@ -15,9 +15,10 @@ use render_core::pipeline::keys::{self, Pass};
 /// The kinds of draws alone, one line each: a key kind of their own (their chunks fill a pipeline's hooks) and no
 /// pass, no pass name and no range of pipeline keys (their draws go to the frame's record-drawing passes; the passes
 /// they need are another kind's).
-const DRAWS_ALONE: [&str; 2] = [
+const DRAWS_ALONE: [&str; 3] = [
     "crowdAnimated", // D8c′: the vertex-animated tier; its passes are `crowds`'
     "crowdCards",    // D8c′: the impostor cards; its passes are `crowds`'
+    "impostors",     // D14: a model's impostor cards; no pass of its own (its line is seam S0i's)
 ];
 
 /// What a kind states of itself.

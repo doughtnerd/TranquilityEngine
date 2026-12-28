@@ -359,8 +359,8 @@ fn the_late_phase_culls_after_the_pyramid_and_its_bins_are_drawn_in_the_geometry
     let texels = bound(&world, pyramid, 2);
     assert_eq!(bound(&world, walk, 8), texels);
     assert_eq!(bound(&world, cut, 8), texels);
-    // the early kernels read the frame before's: a buffer the frame's pyramid is copied into whole, after
-    // every pass that reads either
+    // the early kernels read the frame before's: the pyramid kind's kept pyramid, which the frame's pyramid is
+    // copied into whole at the pyramid's end (seam S0i: the copy was the late kind's, after its own passes)
     let before = bound(&world, early_walk, 8);
     assert_ne!(before, texels);
     assert_eq!(bound(&world, early_cut, 8), before);
@@ -377,8 +377,10 @@ fn the_late_phase_culls_after_the_pyramid_and_its_bins_are_drawn_in_the_geometry
         }]
     );
     assert_eq!(world.scene.device.inner.buffer(before).expect("a buffer").size, bytes);
-    let late_pass = log.passes.iter().rposition(|pass| pass.label == GEOMETRY).expect("a pass");
-    assert!(log.buffer_copies[0].passes > late_pass, "after the geometry pass's late pass");
+    let built = log.computes.iter().position(|pass| pass.label == PYRAMID_LABEL).expect("the pyramid");
+    let walked = log.computes.iter().position(|pass| pass.label == LATE_WALK_LABEL).expect("the walk");
+    let copied = log.buffer_copies[0].computes;
+    assert!(built < copied && copied <= walked, "after the pyramid's pass, before the late culls");
 
     // the view's late block: the early one with the late phase, this frame's pyramid and the view's late bins
     let block = written(&writes, bound(&world, walk, 0));

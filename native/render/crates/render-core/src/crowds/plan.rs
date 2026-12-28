@@ -17,10 +17,11 @@ use alloc::vec::Vec;
 use render_abi::tables::{
     crowd_archetype_flags, frame_flags, material_surface, pass_kind, pass_which, surface_flags, FrameSettings,
 };
-use render_abi::{CascadeView, CrowdAgent, CrowdArchetype, Material, Pass, View};
+use render_abi::{Capacities, CascadeView, CrowdAgent, CrowdArchetype, Material, Pass, View};
 use render_plan::shadows::CasterFeed;
 
 use super::layout::*;
+use crate::casters::sources::CasterSource;
 use crate::scene::handles::index_of;
 use crate::scene::SceneOut;
 use crate::FrameContext;
@@ -739,16 +740,22 @@ impl Default for CrowdFeed {
     }
 }
 
-impl CrowdFeed {
+/// The crowds are the caster feed's first source (`casters::sources`, CM3 seam S0i).
+impl CasterSource for CrowdFeed {
+    /// Two boxes an archetype on a list at most: where it is and where it was (`touched`).
+    fn reserve(&self, capacities: &Capacities) -> usize {
+        2 * capacities.crowd_archetypes as usize
+    }
+
     /// The archetypes' boxes as the last [`CrowdFeed::feed`] found them: once it ran for a frame, that frame's casting
     /// agents' (before it runs, the frame's before: the boxes it then tells as touched). Allocates nothing.
-    pub fn boxes(&self) -> impl Iterator<Item = &[f32; 6]> {
+    fn boxes(&self) -> impl Iterator<Item = &[f32; 6]> {
         self.boxes.iter().enumerate().filter(|(row, _)| self.held >> row & 1 != 0).map(|(_, b)| b)
     }
 
     /// Tells `feed` this frame's boxes and last frame's (`tick`: the caster stage's frame count). Nothing when there
     /// is neither.
-    pub fn feed(&mut self, tick: u32, scene: SceneOut, settings: &FrameSettings, feed: &mut CasterFeed) {
+    fn feed(&mut self, tick: u32, scene: SceneOut, settings: &FrameSettings, feed: &mut CasterFeed) {
         let core = settings.flags & frame_flags::CORE_FRAME != 0;
         let rows = if core { agent_rows(&scene, settings) } else { 0 };
         if self.held == 0 && rows == 0 {

@@ -8,7 +8,9 @@
  * (`cannotDraw.ts`) where it has not, so a World with every plugin loaded runs frames and warns once for each missing
  * thing, naming its task:
  *
- * - **Built-in drawers** (`makeBuiltin`): a drawer whose key is a row of the table is a feature that draws nothing and
+ * - **Built-in drawers** (`makeBuiltin`): a drawer with a core half registered (`hooks.ts`, `registerBuiltinDrawer`;
+ *   CM3 seam S0i: the skinning and terrain drawers' halves, whose features the plugins drive) answers that half's
+ *   feature. Without one, a drawer whose key is a row of the table is a feature that draws nothing and
  *   warns, the first time its World holds what it draws, with the drawer's key ({@link missingDrawer}). A drawer whose
  *   row has left is drawn by its core half, which its task wires (the World's rows are the row writers of `hooks.ts`:
  *   the `meshes` drawer's half is F3's), and its feature here is silent. A key the feature's registration does not
@@ -78,6 +80,13 @@ export interface CoreRenderHostParts {
   pixelGrid(): PixelGrid;
   /** The World the surface draws, or null before its first sync. */
   world(): World | null;
+  /**
+   * The core half of built-in drawer `key` as the surface resolved it when it started (`hooks.ts`,
+   * `registerBuiltinDrawer`; CM3 seam S0i), already given the surface's context: called with the options
+   * `makeBuiltin` was handed, it answers the drawer's feature. Null, or the member left out: the drawer has no core
+   * half, and is routed to the "cannot draw yet" table as the header says.
+   */
+  drawer?<K extends BuiltinFeatureKey>(key: K): ((options: BuiltinFeatures[K]) => RenderFeature) | null;
 }
 
 /** Does nothing. */
@@ -344,6 +353,9 @@ export class CoreRenderHost implements RenderHost {
   }
 
   private builtin<K extends BuiltinFeatureKey>(key: K, options: BuiltinFeatures[K], spec: RenderFeatureRegistration["spec"] | null): RenderFeature {
+    // A drawer with a core half (`hooks.ts`, `registerBuiltinDrawer`): the half's feature, whatever the table says.
+    const drawer = this.parts.drawer?.(key);
+    if (drawer) return drawer(options);
     const said = this.parts.cannotDraw;
     if (!said.listed(key)) return drawnElsewhere();
     if (key === "sky") {

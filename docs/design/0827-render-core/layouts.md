@@ -3053,12 +3053,12 @@ uncovered.
 
 | In frame order | Pass | Does |
 |---|---|---|
-| before the geometry pass | `clustersFrame`, `clustersWalk`, `clustersCut`, `clustersBin` | the early cull: tests **the frame before's** pyramid (`clusters.pyramidBefore`) through that frame's view-projection; what is behind it goes to the late queues |
+| before the geometry pass | `clustersFrame`, `clustersWalk`, `clustersCut`, `clustersBin` | the early cull: tests **the frame before's** pyramid (`pyramid.before`, the pyramid kind's since seam S0i: section 18) through that frame's view-projection; what is behind it goes to the late queues |
 | | `gbuffer` | each view's early bins, with the rest of the scene |
 | | `pyramid` | this frame's pyramid from the depth laid so far |
 | | `clustersLateWalk`, `clustersLateCut`, `lateFill` | the late cull: the late queues against this frame's pyramid; the late bins' arguments and slots |
 | | `gbufferLate` | a second geometry pass over the same targets (loads, no clear) for records flagged `raster::LATE`: each view's late bins |
-| | `clustersLateState`, `clustersPyramidKeep` | whether the late kernels ran (for the next frame's early kernels), and the pyramid copied into `clusters.pyramidBefore` |
+| | `clustersLateState` | whether the late kernels ran (for the next frame's early kernels). (The pyramid is copied into `pyramid.before` by the pyramid kind's `pyramidKeep`, straight after the `pyramid` pass: section 18.) |
 | the colour pass | `colour` | both phases' bins, depth `Equal` |
 
 - A view's late bins follow every view's early bins: with `v` cluster views of `b` bins, view `s`'s late bin `i`
@@ -3082,7 +3082,7 @@ uncovered.
 - An early cull tests only when the frame before declared a cull with the same pyramid places, and its kernels
   only when `clusters.lateState` word 0 is not 0: the late kernels ran the frame before (they alone draw what an
   early cull keeps back).
-- `clusters.pyramidBefore` is a copy because the graph refuses a pass that names a resource before the pass that
+- `pyramid.before` is a copy because the graph refuses a pass that names a resource before the pass that
   makes it; it costs a buffer copy of the pyramid's bytes (`w × h × 4 / 3` a view) a frame and as much memory.
 
 **What a kernel binds** (fix round 2, K1). WebGPU guarantees eight storage buffers a shader stage, and a device made
@@ -3528,3 +3528,210 @@ geometry and the colour pass ask for the key without `GeometryVariant::FADE` bes
 row stops fading its pipeline is already made. A fading range the view sees no instance of is in the plan for its
 keys alone (a record of no instance: nothing is drawn of it), so a row that fades in off screen is ready when the
 camera turns to it.
+
+## 18. The third seam: what wave 3's kinds stand on (no revision; worker protocol 12)
+
+Milestone CM3's seam S0i ([the briefs](../../plans/2026-12-core-frame-cm3-wave3-briefs.md), "S0i"), made before
+wave 3's tasks (F25, the vertex seam, D14, D8b4, D17a, D22, W12b) so that none of them edits the same lines of a
+shared file in parallel. Nothing a frame draws changed: every pinned draw log, composed module and planner output is
+byte for byte what it was. None of this section is compared with the declarations (section 14).
+
+**The first hour's answer: a group 1 layout that differs by kind fits the material group cache.** The question was
+whether a draw's two own texture slots (10 and 11) can be a 2D array for one kind and a plain texture for another
+without a second cache. They can, with five facts:
+
+1. The context's bind group cache keys a group by its layout's id, its entries and their generations, so groups of
+   two layouts of group 1 live side by side with no change to the cache.
+2. The scene passes' memo of a material row's group holds groups of the plain layout only. A record of a kind that
+   states an array always has textures of its own, so it takes the per-draw path, whose run memo (`row, textures,
+   group`) gained the kind's shape.
+3. The casters' memo (`material, own, textures`) gained the shape too, and their shortcut for a solid caster is for
+   a kind that states no array.
+4. The layout of group 1 is chosen by the key's kind, as group 2's is (`kinds/data.rs`): the pipeline key already
+   holds the kind, so there is no key bit, and a kind that states nothing has the layout it had, by the same id.
+5. A draw's own textures are declared by the chunk that reads them (section 15, "A draw's own textures"), so no
+   template's text moves: a kind that states an array declares `texture_2d_array<f32>` at the same binding.
+
+**The layout did not move.** `ABI_VERSION` stays `0x634ed689` (revision 12): there is no revision 13. The exports'
+signatures are not hashed (the list holds names and classes), and what changed is one signature: `texture_write`
+gained a last parameter, `layer`. `texture_alloc`'s third parameter, `d`, was already there and refused anything but
+1; it is now the layer count. `pass_flags::CLUSTERS` existed. No table, record, constant or flag was added.
+
+**The names below are frozen for wave 3.** A task that finds one short says so before it changes it.
+
+### 1. A built-in drawer's core half
+
+`registerBuiltinDrawer(key, source)` (`frame/hooks.ts`; `BuiltinDrawerFactory`, `BuiltinDrawerSources`) gives the
+core frame a built-in drawer's half by its key: a `HookSource` of `(context, options) => RenderFeature`, resolved
+with the frame's other hooks and handed to `CoreRenderHost` as `CoreRenderHostParts.drawer` (`frame/parts.ts`). A
+key with no entry is today's line (`missingDrawer`: the drawer is named with its task, once); a half whose module
+throws is routed as one with none and the throw is said once. D14 and D17a each add an entry and touch no shared
+line.
+
+### 2. The kept pyramid is the pyramid kind's
+
+The frame before's depth pyramid, which an early cull tests, was the clusters' own buffer. It is now
+`pyramid::BEFORE` (`"pyramid.before"`), made by the pass `pyramid::BEFORE_PASS` (`"pyramidBefore"`), which the
+pyramid kind declares at the head of the frame (`Pyramid::KEPT_BEFORE`: before the frame's first module, so before
+any reader wherever its kind sits in the table), and filled by `pyramid::KEEP_PASS` (`"pyramidKeep"`), a copy
+straight after the pyramid's own pass. It is present in a frame some reader asks for a pyramid in, and in the frame
+after (unfilled); otherwise there is no resource and no pass.
+
+- **Who asks** is `pyramid::views(frame, out)`: the one list the kind and its readers lay the frame out by
+  (`pyramid::lay_out`). A reader is a rule of that function, read from the frame's rows: the clusters' views
+  (`clusters::plan::cluster_views`, kept as the clusters' rule), then the views the GPU culls
+  (`frame_flags::GPU_CULLING` and a view pass or geometry pass without `pass_flags::SEEN_ONLY`: F25's reader, which
+  the host does not flag before F25). A new reader adds its rule there.
+- **What a reader does**: asks `GraphState::created(pyramid::BEFORE)` before it binds it, lays the frame out with
+  `lay_out` to know where a view's texels are and whether they are the frame before's, and takes a pyramid whose
+  coarsest texel is 0 as never written.
+- A view two readers ask for has one place.
+
+### 3. A caster feed for any kind
+
+`casters::sources::CasterSource` is a source of casters no drawable row holds (a crowd's agents, a terrain's
+patches): `reserve(capacities)` (the boxes it pushes on any one list of the feed in a frame at most), `feed(tick,
+scene, settings, feed)` (called once a frame between the motion feed's begin and its end, so before the shadow plan
+reads it), `boxes()` (this frame's casters' boxes, which the casters' box takes with the drawables'). The engine's
+sources are a static table, `casters::sources::BuiltIn`, a line a source; the crowds are its first, unchanged in
+what they tell. The stage and the frame are generic over a second table (`casters::run_with`, `frame::plan_with`,
+`frame::frame_begin_with`; `casters::sources_reserve`), which the engine passes empty. The planner's
+`ShadowPlanner::reserve(capacities, sources)` takes the sources' sum beside the caster rows'. A source that tells
+more than it reserved loses the cache for that frame, never a caster.
+
+### 4. Array textures
+
+- **The texture table** (`gpu/textures.rs`) keeps a layer count: `texture_alloc(device, [width, height, layers],
+  format, mips)` with 1 to `gpu::MAX_LAYERS` (2 048) layers, and no more than the device's `max_array_layers`. One
+  layer is a plain texture, as before. A write names its layer: `texture_write_layer(device, handle, mip, layer,
+  data)` (`texture_write` is layer 0). A generated chain is made a layer at a time, each from that layer's level
+  above. `texture_layers(handle)` answers the count, 0 for a dead handle.
+- **Binding.** `material_binding` binds a texture of one layer and no other, so no plain slot is ever given an
+  array. `array_binding(device, handle, bits)` gives an array slot its view: an array's own; for a texture of one
+  layer a 2D-array view of it, made once (`"frame/material/array"`); the white array (`"frame/material/white-array"`)
+  for none and until a texture is whole.
+- **A kind states its shape**: `Kind::draw_textures() -> kinds::arrays::DrawTextures` (`DrawTextures::PLAIN`, the
+  default; `.with_array(0)` for slot 10, `.with_array(1)` for slot 11). `kinds::arrays::Groups` holds the group 1
+  layout of each shape the table's kinds state, made from the family's own entries with the dimension of the stated
+  slots changed and nothing else (labels `gbuffer/layout/material-arrays`, `shadows/layout/material-arrays`,
+  `localShadows/layout/material-arrays`). The geometry and colour passes, the cascades' casters and the local maps'
+  casters all describe a pipeline with the layout of its key's kind and bind a draw with the group of that layout.
+- **What is refused.** An array named at a slot whose kind states a plain texture is left out and counted, said by
+  name (`own::Short::Shape`, `own::Short::DrawShape`: "a draw's own texture … is a 2D array and its kind states a
+  plain texture there"). At an array slot a material row's own texture is not read: an array slot is the draw's.
+  The null device refuses what WebGPU does: a write into a layer the texture has not, and a view whose dimension is
+  not its binding's (`render-null/tests/refusals/`).
+- **The exports.** `texture_alloc(w, h, d, format, mips)`: `d` is the layer count. `texture_write(tex, mip, ptr,
+  len, layer)`: the layer is last, so a call of four writes layer 0. The page-side module takes the same two and
+  keeps the count (`render-page/src/textures.rs`).
+- **The host.** `UploadTap.textureAllocated(…, layers)` and `textureWritten(…, layer)` (`CoreMemory.ts`); the
+  `texture` upload carries `layers` and `layer` (below); the worker makes the texture with its layers and writes
+  each level into its layer. Nothing in the engine makes an array yet: D14's impostor cards are the first.
+
+### 5. Lines for the kinds to come
+
+- **Impostors** have a line in the table: `kinds::Impostors` (`kinds/impostors.rs`), key kind `key::IMPOSTORS`,
+  after `HairPrepass` in `BuiltIn`. It is a kind of draws alone (no pass, no pass name, no range of pipeline keys)
+  and states nothing yet: D14 fills its hooks, its `draw_textures` and its streams in its own file.
+- **No pass id was added.** A kind that needs one adds it in its own task, as `passes/mod.rs` already lets it.
+- **`pass_flags::CLUSTERS` on a shadow row** (the contract; D8b4 builds the plan's half, and until then every shadow
+  row's `flags` is 0). It is allowed on a cascade's rows (kind 2, still and moving alike) and on no other shadow
+  row, and means **the clusters draw their instances into this layer**. The casters stage already reads it: a row
+  with the flag lists no caster of a drawable flagged `drawable_flags::CLUSTERED`. The plan sets it from one input,
+  whether the clusters can draw this frame, on every cascade row of the frame or on none. A change of that input
+  from one plan to the next lets every cascade's cache go (`ShadowPlanner::forget_layers`'s effect, for all): each
+  layer is drawn whole that frame. The input is not a part of a row's `key`.
+- **The clusters' shadow counters** are not named. `Diagnostics.reserved_kinds` (four `u32`, offset 248) is theirs
+  to take by index: D8b4 writes word 0 (cluster instances drawn into cascades this frame) and word 1 (cascade
+  layers the clusters drew into), and leaves 2 and 3 at 0. Naming them is a layout revision, which this seam did
+  not find reason enough for; the host reads them by index until one is made for another cause.
+
+### 6. Worker protocol 12
+
+`WORKER_PROTOCOL` is 12 (`worker/protocol.ts`), and no task of wave 3 moves it again. A page and a worker of
+different versions refuse each other as before: the worker answers `failed` at `start`, the page draws on the page.
+
+- **`texture`** carries `layers` (1: a plain texture) and the `layer` its level is of. The page's outbox keeps one
+  upload a level a layer.
+- **`framed`** carries `hostRefusals`: how many of the page's calls the worker's side has refused since it started,
+  a running count. Today it counts the uploads below; W12b adds what the worker's core refuses of the calls it
+  builds, and gives it to `Results.hostRefusals`.
+- **The uploads named and not built** (`UPLOAD_BUILT` lists every kind, true or false; `UNBUILT_UPLOADS` is the
+  text `"not built: W12b"`). The page sends none. A worker sent one refuses it by its name, counts it, says it once
+  a kind on the page's console, and draws the frame (`worker/workerUnbuilt.ts`).
+
+| Upload | Carries | For the call | Free |
+|---|---|---|---|
+| `shader` | `record` | `material_shader_register` | none: for the core's life |
+| `plugin` | `record` | `material_plugin_register` | none |
+| `shaderFeature` | `name`, `bit` (the bit the page gave it) | `material_feature` | none |
+| `hostPass` | `pass` (the page's number), `record`, `handles` (offsets of the record's buffer handles, which hold the page's numbers) | `pass_declare` | `hostPassFree` (`pass`) |
+| `clusterRecords` | `model` (the page's number), `bytes` | `cluster_records` | `clusterRecordsFree` (`model`) |
+| `clusterPage` | `model`, `page`, `bytes` | `cluster_page` | `clusterPageFree` (`model`, `page`) |
+| `occluder` | `what` (`"geometry"` or `"occluder"`), `id`, `bytes` (the record and its arrays, pointers as offsets) | `occlusion_geometry`, `occlusion_occluder` | `occluderFree` (`what`, `id`) |
+| `palette` | `joints`, `bytes` (12 `f32` a joint, the header joint first) | the arena at `skin_palette_ptr` | none: the frame's |
+
+W12b builds each by turning its line of `UPLOAD_BUILT` and adding its branch where the worker applies uploads; the
+test of that kind's refusal (`WorkerCore.test.ts`, a case a kind) then fails and is replaced by the builder's.
+
+### The vertex contract (written here, built by the vertex seam)
+
+What a kind hands the templates about a vertex, for the scene passes and the casters alike. **Nothing of it is
+built**: the hooks below are today's until the vertex seam's task lands, and D14, D8b4 and D17a write their chunks
+against this text.
+
+```wgsl
+struct KindVertex {
+    position: vec3f,     // object space, after the pose or the pull: what `vertex.position` receives
+    normal: vec3f,       // object space; read under NORMAL
+    tangent: vec4f,      // xyz the tangent, w its handedness; w 0: none. Read under TANGENT
+    previous: vec3f,     // object space, the frame before, before the slots
+    rest: vec3f,         // before the pose: what a hashed cutout hashes
+    world: mat4x4f,      // local to world, origin-relative
+    prev_world: mat4x4f, // the frame before's `world`
+    tags: vec4u,         // as `Instance.tags`: x the geometry flags, y the crossfade's bits, z and w the lightmap rectangle
+    left_out: bool,      // nothing is drawn of this vertex's instance: the template returns its empty triangle
+}
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex
+```
+
+- **One function, both families.** It is declared by the chunk of `kind/vertex` in the scene templates
+  (`geometry.wgsl`, and `colour.wgsl` through it) and of `kind/caster_vertex` in the casters' (`caster.wgsl`,
+  `local_caster.wgsl`), and called once, first in `project`, before any slot.
+- **Corrected from the survey: `in` stays a pointer.** The survey wrote `kind_vertex(in: VertexIn)`. Today's kinds
+  write the mesh's attributes through the pointer, which the struct has no member for: `(*in).uv` and
+  `(*in).colour` (`kinds/clusters_scene.wgsl`, `kinds/crowd_scene.wgsl`, and `uv` in both casters' chunks). So the
+  attributes the templates read from `VertexIn` under their defines (`uv`, `colour`, `uv2`, a kind's own inputs
+  from `kind/vertex_inputs`) are still written there; the position, the normal, the tangent and what the instance
+  record gave are the struct's.
+- **Corrected from the survey: the name is taken.** `kind_vertex` exists with another signature
+  (`fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f`, which returns the previous local
+  position), beside the casters' `kind_caster_vertex(in, world)` and its private `kind_hashed`. The vertex seam
+  replaces all three with the one above in every kind's chunks at once; with them go `kind_world()`, the
+  composer's `SlotFrame` and `Hooks::around_vertex_code`, the define `KIND_WORLD` (`render-shader/src/kind.rs`,
+  `frame.rs`), and each kind's `*_slots.wgsl`.
+- **What the template does with it.** Under a kind's define it reads the struct wherever it reads
+  `instances[in.instance]` today (in a caster: `worlds[in.instance]`), fills the slots' context from it
+  (`pos_local`, `normal`, `tangent`, `inst_st` from `tags.zw`), and writes every built-in varying from the slots'
+  result: the kind's `kind_varyings` keeps only the kind's own varyings. `vertex.prev_world` is made as it is now:
+  `prev_world × (previous + (pos_local − position))`, so what a slot adds to the position it adds to the previous
+  one too. `left_out` true: `project` returns the template's `left_out()` and runs no slot.
+- **An ordinary mesh's module is byte for byte the same.** Every line the contract adds to a template is inside
+  the kind's conditionals (`KIND_VERTEX`, `KIND_CASTER_VERTEX`); a module composed with no kind has today's text,
+  hash and goldens (`render-shader/tests/geometry_outputs.rs` and the pinned draw logs say so). The template does
+  not build a `KindVertex` for a plain mesh.
+- **Which result wins is one place**, in `project` straight after `slots_vertex` returns (so after `vertex.end`):
+  under a kind, the world position, the normal and the previous world position are taken again from the kind's
+  vertex (ruling R132: a kind's position, normal and motion win over a material's vertex code, which runs for its
+  varyings; a displacement is not applied and that is said once). If the owner rules that a kind's displacement is
+  applied (the survey's question C1), that one place is what changes, and no kind's chunk.
+- **A kind's own varyings** are members at the end of `VertexOut` from `@location(13)` on (`kind/varyings`; 8 is
+  the crossfade's, 9 and 10 the second UV set's and the tangent's, 11 and 12 a shader's own). The casters'
+  templates have no varyings hook today: a kind that needs one of its own in a caster asks the vertex seam for it.
+- **A caster may leave out** `previous`, `prev_world` and `tangent` (zero; `tangent.w` 0 reads as none where a
+  material's code asks for it). Corrected from the survey: a caster reads of `tags` only `y`, the crossfade, and
+  only under FADE (it has no instance record: its instance is a matrix of `worlds` and a float of `fades`), so a
+  caster's chunk may leave `x`, `z` and `w` at 0.
+- **Open for the vertex seam**: the entry points that split a range by handedness (`vertex_plain`,
+  `vertex_mirrored`) test the bound instance's matrix before `project`. Under a kind the matrix is the kind's, so
+  the test either moves after `kind_vertex` or a kind's ranges are never split; the seam's task says which.

@@ -370,12 +370,12 @@ pub extern "C" fn texture_stage(len: u32) -> u32 {
     with(0, |p| address(p.textures.stage(len)))
 }
 
-/// `texture_write(tex, mip, ptr, len) -> u32` (A0): 1 when level `mip` of `tex` takes `len` bytes (as the core with a
-/// device answers), 0 when not. The bytes are not read: the host copies them out for the worker first. Gives the
-/// staging block back.
+/// `texture_write(tex, mip, ptr, len, layer) -> u32` (A0): 1 when level `mip` of layer `layer` of `tex` takes `len`
+/// bytes (as the core with a device answers; `layer` last, so a call of four names a plain texture's layer 0), 0
+/// when not. The bytes are not read: the host copies them out for the worker first. Gives the staging block back.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
-pub extern "C" fn texture_write(tex: u32, mip: u32, _ptr: u32, len: u32) -> u32 {
-    with(0, |p| p.textures.write(tex, mip, len))
+pub extern "C" fn texture_write(tex: u32, mip: u32, _ptr: u32, len: u32, layer: u32) -> u32 {
+    with(0, |p| p.textures.write(tex, mip, layer, len))
 }
 
 /// `texture_free(tex) -> u32` (A0): ends `tex`; its slot goes to a later texture with the next generation. A status:

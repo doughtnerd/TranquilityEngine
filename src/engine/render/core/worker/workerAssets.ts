@@ -21,7 +21,8 @@
  *
  * **Textures are mapped.** The page's texture handles are the page module's (`render-page`'s `textures.rs`); the
  * worker's core hands out its own. A level of a page texture the worker has no texture for makes one (`texture_alloc`
- * with the shape the upload carries), whose handle the map keeps; a free frees it.
+ * with the shape the upload carries: its size, its layer count, its format and mips), whose handle the map keeps; a
+ * free frees it. A level names its layer (protocol 12, CM3's seam S0i): 0 of a plain texture, any of a 2D array's.
  *
  * **The rows are mapped** ({@link WorkerAssets.mapRows}, `workerHandles.ts`): the page's handles reach the core in the
  * rows the packet writes, a texture's here and a host buffer's in `workerBuffers.ts`' map. Every column that names
@@ -58,7 +59,7 @@ import { HandleMap, TableHandles } from "./workerHandles";
 interface TextureCalls {
   texture_alloc(width: number, height: number, depth: number, format: number, mips: number): number;
   texture_stage(length: number): number;
-  texture_write(texture: number, mip: number, ptr: number, length: number): number;
+  texture_write(texture: number, mip: number, ptr: number, length: number, layer: number): number;
   texture_free(texture: number): number;
 }
 
@@ -176,11 +177,12 @@ export class WorkerAssets {
     if (!calls.texture_alloc || !calls.texture_stage || !calls.texture_write) return;
     let handle = this.textures.get(u.texture);
     if (handle === 0) {
-      handle = calls.texture_alloc(u.width, u.height, 1, u.format, u.mips) >>> 0;
+      handle = calls.texture_alloc(u.width, u.height, u.layers, u.format, u.mips) >>> 0;
       if (handle === 0) {
         if (!this.refusedSaid) {
           this.refusedSaid = true;
-          console.warn(`[myco] the core frame's worker could not make a ${u.width} × ${u.height} texture: it draws as the fallback. Said once.`);
+          const layers = u.layers > 1 ? ` of ${u.layers} layers` : "";
+          console.warn(`[myco] the core frame's worker could not make a ${u.width} × ${u.height} texture${layers}: it draws as the fallback. Said once.`);
         }
         return;
       }
@@ -190,7 +192,7 @@ export class WorkerAssets {
     const at = calls.texture_stage(length) >>> 0;
     if (at === 0) return;
     new Uint8Array(host.buffer(), at, length).set(new Uint8Array(u.bytes));
-    calls.texture_write(handle, u.mip, at, length);
+    calls.texture_write(handle, u.mip, at, length, u.layer);
   }
 
   private free(calls: Partial<TextureCalls>, page: number): void {

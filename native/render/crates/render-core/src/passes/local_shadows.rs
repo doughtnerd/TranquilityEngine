@@ -264,6 +264,9 @@ pub struct LocalShadowsState {
     /// Group 2 of the kinds with data of their own (`kinds::data`): the worlds and the fades, then the kind's
     /// buffers. Made with the layouts above, so of the same generation.
     kind_groups: kinds::data::Groups,
+    /// Group 1 of the kinds whose draws bind a texture of their own as a 2D array (`kinds::arrays`): the
+    /// material's entries with those slots as arrays. Likewise.
+    array_groups: kinds::arrays::Groups,
     /// What binds a material row's own block and textures (seam S0h; `caster_draws::Own`).
     own: caster_draws::Own,
     buffers: Buffers,
@@ -326,6 +329,7 @@ impl Default for LocalShadowsState {
             generation: 0,
             layouts: [BindGroupLayoutId::NULL; 4],
             kind_groups: kinds::data::Groups::default(),
+            array_groups: kinds::arrays::Groups::default(),
             own: caster_draws::Own::default(),
             buffers: Buffers::default(),
             steps: Vec::new(),
@@ -769,6 +773,7 @@ pub fn setup<K: Kinds>(
     state.deferred.clear();
     // the data each kind states: before a key is asked for or a row drawn (`kinds::data`)
     state.kind_groups.note(kinds);
+    state.array_groups.note(kinds);
     // the host's buffers a material's own block may be in, and what the frame before refused of a row
     state.own.setup(kinds, NAME);
     let rows = Rows::of(frame);
@@ -1110,6 +1115,7 @@ fn attach<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D>
     state.epoch = epoch;
     state.layouts = layouts;
     state.kind_groups.attach(layouts[2]);
+    state.array_groups.attach(layouts[1], &material);
     state.buffers = Buffers::default();
     state.own.attach();
     state.generation = if state.generation + 1 >= key::GENERATIONS {
@@ -1280,14 +1286,15 @@ fn upload<D: Device>(
         return None;
     }
     let generation = state.generation;
-    let of_none = state.own.entries(frame, 0, [0; 2], generation)?;
-    let solid = material_group(state, frame, 0, 0, 0, &of_none)?;
+    let of_none = state.own.entries(frame, 0, [0; 2], 0, generation)?;
+    let solid = material_group(state, frame, 0, 0, 0, &of_none, 0)?;
     Some([view_group, instance_group, solid])
 }
 
 /// The material group of cutout row `row` (its record, its base colour texture `handle` with the sampler its
 /// `sampler` bits name), or row 0's solid group (the white fallback). `None` for a cutout whose texture is not bound
-/// yet (the draw waits), and when the device refused something.
+/// yet (the draw waits), and when the device refused something. In the layout of shape `arrays` (`kinds::arrays`:
+/// the shape `of_row` was made in; 0: the pass's own).
 fn material_group<D: Device>(
     state: &LocalShadowsState,
     frame: &mut CoreFrame<'_, D>,
@@ -1295,8 +1302,10 @@ fn material_group<D: Device>(
     handle: u32,
     sampler: u32,
     of_row: &[BindEntry; caster_draws::OWN_ENTRIES],
+    arrays: u8,
 ) -> Option<BindGroupId> {
     let materials = state.buffers.materials?;
+    let layout = state.array_groups.layout(arrays)?;
     let bound = frame
         .gpu
         .material_binding(frame.device, 0, handle, sampler)
@@ -1336,7 +1345,7 @@ fn material_group<D: Device>(
         .bind_group(
             frame.device,
             Label::new(NAME, feature, "maps"),
-            state.layouts[1],
+            layout,
             &entries,
         )
         .ok()
@@ -1513,6 +1522,13 @@ fn perform<D: Device>(
     ) {
         return Status::Device;
     }
+    // group 1 of the kinds whose draws bind an array, likewise (`kinds::arrays`)
+    if !state
+        .array_groups
+        .make(frame.device, "localShadows/layout/material-arrays")
+    {
+        return Status::Device;
+    }
     // the records and the groups once a frame: the pass's first run uploads, a later run finds it done
     if state.uploaded != state.serial {
         state.uploaded = state.serial;
@@ -1680,7 +1696,8 @@ fn perform<D: Device>(
         };
         // the triangles the indirect draws recorded since the last device pass state
         let mut stated = 0u32;
-        let mut cutout = ((0u32, 0u32, [0u32; 2]), None);
+        // (the memo's key holds the shape: it is the group's layout, `kinds::arrays`)
+        let mut cutout = ((0u32, 0u32, [0u32; 2], 0u8), None);
         // whether the device refused `cutout`'s group (else it waits for a texture)
         let mut refused = false;
         for draw_at in step.first as usize..(step.first + step.count) as usize {
@@ -1697,10 +1714,12 @@ fn perform<D: Device>(
                 complete = false;
                 continue;
             };
-            let group = if draw.material == 0 && draw.own == 0 && draw.textures == [0; 2] {
+            // the shape of the draw's kind: a kind that binds an array never draws with the pass's solid group
+            let arrays = state.array_groups.arrays(draw.kind);
+            let group = if draw.material == 0 && draw.own == 0 && draw.textures == [0; 2] && arrays == 0 {
                 groups[2]
             } else {
-                if cutout.0 != (draw.material, draw.own, draw.textures) {
+                if cutout.0 != (draw.material, draw.own, draw.textures, arrays) {
                     let row = draw.material as usize;
                     let handle = handles.get(row).copied().unwrap_or(0);
                     let sampler = u32::from(samplers.get(row).copied().unwrap_or(0));
@@ -1708,11 +1727,11 @@ fn perform<D: Device>(
                     // slots), beside the pass's entries
                     let generation = state.generation;
                     frame.gpu.leave_refused();
-                    let of_row = state.own.entries(frame, draw.own, draw.textures, generation);
+                    let of_row = state.own.entries(frame, draw.own, draw.textures, arrays, generation);
                     cutout = (
-                        (draw.material, draw.own, draw.textures),
+                        (draw.material, draw.own, draw.textures, arrays),
                         of_row.and_then(|of_row| {
-                            material_group(state, frame, draw.material, handle, sampler, &of_row)
+                            material_group(state, frame, draw.material, handle, sampler, &of_row, arrays)
                         }),
                     );
                     refused = caster_draws::say_material(
@@ -1883,7 +1902,12 @@ impl LocalShadowsState {
         let Some((instances, _)) = self.kind_groups.of(of.kind) else {
             return make(&keys::unmade(shader));
         };
-        let layouts = [self.layouts[0], self.layouts[1], instances, self.layouts[3]];
+        // group 1 likewise: the material's, with the kind's own textures as arrays where it states them
+        // (`kinds::arrays`)
+        let Some(material) = self.array_groups.of(of.kind) else {
+            return make(&keys::unmade(shader));
+        };
+        let layouts = [self.layouts[0], material, instances, self.layouts[3]];
         let layouts = if bits & key::OVER != 0 {
             &layouts[..]
         } else {

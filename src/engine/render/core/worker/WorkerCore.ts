@@ -69,6 +69,7 @@ import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker, type ToWorker, typ
 import { RING, ReusedList } from "./reuse";
 import { WorkerAssets } from "./workerAssets";
 import { WorkerBuffers, type WorkerBufferAnswer } from "./workerBuffers";
+import { UnbuiltUploads } from "./workerUnbuilt";
 
 /** A `frame` message, as the pacer holds it until its animation frame. */
 type FrameMessage = Extract<ToWorker, { type: "frame" }>;
@@ -106,6 +107,7 @@ function blankAnswer(): Answer {
     refusedMeshes: null,
     refusedBuffers: null,
     impossibleBuffers: null,
+    hostRefusals: 0,
   };
 }
 
@@ -173,6 +175,10 @@ export class WorkerCore {
   private readonly buffers = new WorkerBuffers();
   /** The page's mesh bytes and texture levels given the core, and its handles in the rows mapped (W11, `workerAssets.ts`). */
   private readonly assets = new WorkerAssets(this.buffers.handles);
+  /** The uploads of the protocol no builder takes yet, refused by name and counted (seam S0i, `workerUnbuilt.ts`). */
+  private readonly unbuilt = new UnbuiltUploads();
+  /** A line for the page's console (`protocol.ts`' `warned`). */
+  private readonly warn = (text: string): void => this.post({ type: "warned", text, id: this.applied });
   /** The null build's draw log, whose draws each answer carries (null on the GPU build, which keeps none). */
   private drawLog: DrawLog | null = null;
   /** A view of each packet buffer received, while it lives (`run`). */
@@ -221,7 +227,7 @@ export class WorkerCore {
         this.provider = await createDeviceProvider(this.gpu);
         if (this.disposed) return false;
       }
-      host = this.host = await CoreHost.create([], { device, wholeFrame: true, warn: (text) => this.post({ type: "warned", text, id: this.applied }) });
+      host = this.host = await CoreHost.create([], { device, wholeFrame: true, warn: this.warn });
       if (this.disposed) return false;
       this.drawLog = host.device === "null" ? new DrawLog(host) : null;
       const core = host;
@@ -499,6 +505,7 @@ export class WorkerCore {
     this.buffers.refusedBuffers(slot.refusedBuffers, slot.impossibleBuffers);
     a.refusedBuffers = slot.refusedBuffers.posted();
     a.impossibleBuffers = slot.impossibleBuffers.posted();
+    a.hostRefusals = this.unbuilt.refused;
     // What it transfers: the packet's buffer, the answers' when it has one, each readback's and each spare's.
     const transfer = slot.transfer;
     transfer.clear();
@@ -617,6 +624,8 @@ export class WorkerCore {
     if (!bytes || bytes.length !== wanted) this.packetViews.set(buffer, (bytes = new Uint8Array(buffer, 0, wanted)));
     r.frame = bytes.length >= PACKET_HEADER.stride ? u32At(bytes, PACKET_HEADER.fields.frame.offset) : 0;
     if (!host || this.disposed) return STATUS_NOT_INITIALISED;
+    // The uploads no builder takes yet (protocol 12): refused by name, with or without a device, and counted.
+    this.unbuilt.refuse(uploads, this.warn);
     // The page's World went before this frame (V7): said to the core with or without a device, as the page says it once.
     if (uploads) for (let i = 0; i < uploads.length; i++) if (uploads[i]!.kind === "worldGone") host.forgetErrors();
     // Another page module's first rows (FX25, D34): what was said once of a row was of another object's.

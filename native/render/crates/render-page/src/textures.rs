@@ -8,11 +8,12 @@
 //! because a worker started again, or a refusal in the worker's core (a size past its device's largest), would leave
 //! two allocators in step only by chance.
 //!
-//! **What is refused** is what the core refuses without a device: an unknown format, a size of 0, a depth other than
-//! 1, more levels than the chain, a chain past 16 levels; and at the write, a handle not live, a level the texture has
-//! not (or one the core makes from level 0), a length that is not the level's. So the source's bookkeeping (a level
-//! "taken" or not) is what it would be on the core. A level taken here is not kept: the host copies it out for the
-//! worker before the write, which gives the staging block back.
+//! **What is refused** is what the core refuses without a device: an unknown format, a size of 0, no layer or more
+//! than the core's most (2048; CM3's seam S0i: `depth` is a 2D array's layer count, 1 a plain texture), more levels
+//! than the chain, a chain past 16 levels; and at the write, a handle not live, a level the texture has not (or one
+//! the core makes from level 0), a layer past its count, a length that is not the level's. So the source's
+//! bookkeeping (a level "taken" or not) is what it would be on the core. A level taken here is not kept: the host
+//! copies it out for the worker before the write, which gives the staging block back.
 
 use alloc::vec::Vec;
 
@@ -27,6 +28,8 @@ const INDEX_MASK: u32 = (1 << INDEX_BITS) - 1;
 /// The most slots, and the most levels a texture has (the core's).
 const MAX_TEXTURES: usize = INDEX_MASK as usize;
 const MAX_LEVELS: u32 = 16;
+/// The most layers a texture has (the core's `gpu::MAX_LAYERS`).
+const MAX_LAYERS: u32 = 2048;
 /// Bytes of a texel of both formats.
 const TEXEL: u64 = 4;
 
@@ -38,6 +41,8 @@ struct Slot {
     width: u32,
     height: u32,
     levels: u32,
+    /// 1: a plain texture; more: a 2D array's layers.
+    layers: u32,
     /// The core makes levels 1 and up.
     generate: bool,
 }
@@ -63,14 +68,20 @@ impl Textures {
         (slot.live && slot.generation == handle >> INDEX_BITS).then_some(index)
     }
 
-    /// `texture_alloc`: a handle for a `width` × `height` texture (`depth` 1) in `format` with `mips` levels; 0 when
-    /// refused.
+    /// `texture_alloc`: a handle for a `width` × `height` texture of `depth` layers (1: plain) in `format` with
+    /// `mips` levels; 0 when refused.
     pub fn alloc(&mut self, width: u32, height: u32, depth: u32, format: u32, mips: u32) -> u32 {
         if format != RGBA8_SRGB && format != RGBA8 {
             return 0;
         }
         let chain = full_chain(width, height);
-        if width == 0 || height == 0 || depth != 1 || mips > chain || chain > MAX_LEVELS {
+        if width == 0
+            || height == 0
+            || depth == 0
+            || depth > MAX_LAYERS
+            || mips > chain
+            || chain > MAX_LEVELS
+        {
             return 0;
         }
         let index = match self.free.pop() {
@@ -99,6 +110,7 @@ impl Textures {
             width,
             height,
             levels: if mips == GENERATE_MIPS { chain } else { mips },
+            layers: depth,
             generate: mips == GENERATE_MIPS && chain > 1,
         };
         (generation << INDEX_BITS) | (index as u32 + 1)
@@ -115,15 +127,15 @@ impl Textures {
         staging.as_mut_ptr()
     }
 
-    /// `texture_write`: whether level `mip` of `handle` takes `len` bytes (1) or not (0), as the core with a device
-    /// answers; the staging block is given back either way.
-    pub fn write(&mut self, handle: u32, mip: u32, len: u32) -> u32 {
+    /// `texture_write`: whether level `mip` of layer `layer` of `handle` takes `len` bytes (1) or not (0), as the
+    /// core with a device answers; the staging block is given back either way.
+    pub fn write(&mut self, handle: u32, mip: u32, layer: u32, len: u32) -> u32 {
         self.staging = Vec::new();
         let Some(index) = self.resolve(handle) else {
             return 0;
         };
         let slot = self.slots[index];
-        if mip >= slot.levels || (slot.generate && mip != 0) {
+        if mip >= slot.levels || (slot.generate && mip != 0) || layer >= slot.layers {
             return 0;
         }
         let (width, height) = ((slot.width >> mip).max(1), (slot.height >> mip).max(1));
@@ -168,7 +180,12 @@ mod tests {
         let mut t = Textures::default();
         assert_eq!(t.alloc(8, 8, 1, 3, 0), 0, "an unknown format");
         assert_eq!(t.alloc(0, 8, 1, RGBA8, 0), 0, "a size of 0");
-        assert_eq!(t.alloc(8, 8, 2, RGBA8, 0), 0, "a depth other than 1");
+        assert_eq!(t.alloc(8, 8, 0, RGBA8, 0), 0, "no layer");
+        assert_eq!(
+            t.alloc(8, 8, MAX_LAYERS + 1, RGBA8, 0),
+            0,
+            "more layers than the core's most"
+        );
         assert_eq!(t.alloc(8, 8, 1, RGBA8, 5), 0, "more levels than the chain");
         assert_eq!(
             t.alloc(1 << 16, 1, 1, RGBA8, 0),
@@ -183,17 +200,31 @@ mod tests {
         let chain = t.alloc(8, 4, 1, RGBA8_SRGB, GENERATE_MIPS);
         let own = t.alloc(8, 4, 1, RGBA8, 2);
         assert!(!t.stage(128).is_null());
-        assert_eq!(t.write(chain, 0, 8 * 4 * 4), 1);
+        assert_eq!(t.write(chain, 0, 0, 8 * 4 * 4), 1);
         assert_eq!(
-            t.write(chain, 1, 4 * 2 * 4),
+            t.write(chain, 1, 0, 4 * 2 * 4),
             0,
             "the core makes the chain's levels"
         );
-        assert_eq!(t.write(chain, 0, 12), 0, "not the level's length");
-        assert_eq!(t.write(own, 1, 4 * 2 * 4), 1);
-        assert_eq!(t.write(own, 2, 2 * 4), 0, "a level it has not");
+        assert_eq!(t.write(chain, 0, 0, 12), 0, "not the level's length");
+        assert_eq!(t.write(chain, 0, 1, 8 * 4 * 4), 0, "a plain texture has one layer");
+        assert_eq!(t.write(own, 1, 0, 4 * 2 * 4), 1);
+        assert_eq!(t.write(own, 2, 0, 2 * 4), 0, "a level it has not");
         assert!(t.free(own));
-        assert_eq!(t.write(own, 0, 8 * 4 * 4), 0, "a handle not live");
+        assert_eq!(t.write(own, 0, 0, 8 * 4 * 4), 0, "a handle not live");
         assert_eq!(t.staging.capacity(), 0, "the staging block is given back");
+    }
+
+    #[test]
+    fn an_array_takes_a_level_of_each_of_its_layers_and_none_past_them() {
+        // CM3's seam S0i
+        let mut t = Textures::default();
+        let array = t.alloc(8, 4, 3, RGBA8, 2);
+        assert_ne!(array, 0);
+        for layer in 0..3 {
+            assert_eq!(t.write(array, 0, layer, 8 * 4 * 4), 1, "layer {layer}");
+            assert_eq!(t.write(array, 1, layer, 4 * 2 * 4), 1, "layer {layer}");
+        }
+        assert_eq!(t.write(array, 0, 3, 8 * 4 * 4), 0, "a layer past its count");
     }
 }

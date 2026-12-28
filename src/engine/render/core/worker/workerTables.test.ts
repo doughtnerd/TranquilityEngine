@@ -204,7 +204,7 @@ describe("the page's handles in the worker's rows are the worker core's own (D2)
   // The page's handles, in an order and with numbers the worker's core never hands out alike.
   const TEXTURE_A = (3 << 16) | 7, TEXTURE_B = (2 << 16) | 9, TEXTURE_C = (5 << 16) | 4;
   const BUFFER_A = 41, BUFFER_B = 42;
-  const level = (texture: number): Upload => ({ kind: "texture", texture, width: 4, height: 2, format: 2, mips: 1, mip: 0, bytes: new Uint8Array(32).fill(9).buffer });
+  const level = (texture: number): Upload => ({ kind: "texture", texture, width: 4, height: 2, layers: 1, format: 2, mips: 1, mip: 0, layer: 0, bytes: new Uint8Array(32).fill(9).buffer });
   const buffer = (number: number): Upload => ({ kind: "buffer", buffer: number, size: 256, usage: BUFFER_USAGE.UNIFORM | BUFFER_USAGE.COPY_DST, offset: 0, bytes: null });
   const PAGES = [TEXTURE_A, TEXTURE_B, TEXTURE_C, BUFFER_A, BUFFER_B];
 

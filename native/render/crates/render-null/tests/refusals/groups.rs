@@ -285,6 +285,28 @@ fn a_view_of_another_dimension_than_its_binding_is_refused() {
         Rule::GroupViewDimension,
         stage.group_try(layout, &[BindingResource::TextureView(array)])
     );
+    // and the other way (CM3's seam S0i): a plain view where the layout states a 2D array, which the array view
+    // of the same texture is bound at
+    let arrays = stage.layout(
+        COMPUTE,
+        &[BindingType::Texture {
+            sample: FLOAT,
+            dimension: TextureViewDimension::D2Array,
+            multisampled: false,
+        }],
+    );
+    let plain = stage
+        .device
+        .texture_view_create(stage.texture, &TextureViewDesc::layer("plain", 0))
+        .unwrap();
+    refused!(
+        stage.device,
+        Rule::GroupViewDimension,
+        stage.group_try(arrays, &[BindingResource::TextureView(plain)])
+    );
+    stage
+        .group_try(arrays, &[BindingResource::TextureView(array)])
+        .unwrap();
 }
 
 #[test]

@@ -75,6 +75,7 @@ import { CanvasCssSize } from "../../canvasCssSize";
 import { fitCanvas } from "../../canvasFit";
 import { deviceReportOf, followDevice, followDeviceOwner, type FollowedSurface } from "../../deviceState";
 import { ViewportHandle, type EditorViewport } from "../../editorViewport";
+import type { BuiltinFeatureKey, BuiltinFeatures, RenderFeature } from "../../feature/host";
 import type { SurfaceHandle } from "../../feature/surfaceHandle";
 import { Graphics } from "../../Graphics";
 import { renderSpace } from "../../renderOrigin";
@@ -91,7 +92,7 @@ import { MAX_RESTARTS, RestartBound } from "../restartBound";
 import type { CannotDraw } from "./cannotDraw";
 import type { CoreFeatureSet } from "./coreFeatures";
 import type { CoreRenderHost } from "./CoreRenderHost";
-import type { CoreFrameContext, CoreFramePart, DrawsPart, FrameStatsPart, HookSource, Presenter, RowWriter, WarmWait } from "./hooks";
+import type { BuiltinDrawerFactory, CoreFrameContext, CoreFramePart, DrawsPart, FrameStatsPart, HookSource, Presenter, RowWriter, WarmWait } from "./hooks";
 import type { WorldScan } from "./worldScan";
 
 /** The core frame's own part of a surface's diagnostics (`RenderDiagnostics.features.coreFrame`). */
@@ -145,6 +146,8 @@ interface CoreKit {
       ((context: CoreFrameContext) => DrawsPart) | null,
     ]
   >;
+  /** The built-in drawers' core halves by drawer key (`hooks.ts`, `registerBuiltinDrawer`): each source resolved, a key whose source threw left out. */
+  readonly drawers: Promise<ReadonlyMap<BuiltinFeatureKey, BuiltinDrawerFactory>>;
 }
 
 /** The core's status for a call that did what it was asked (`STATUS_OK`). */
@@ -352,7 +355,11 @@ export class CoreSurface implements RenderSurface {
         this.resolve(hooks.warmWait),
         this.resolve(hooks.draws),
       ]);
-      this.kit = { CoreHost, CoreBusyError, CoreRenderHost, CoreFeatureSet, WorldScan, WorldWarnings, parts };
+      // The drawers' halves load with them: a render feature asks for its drawer as it is built.
+      const drawers = Promise.all(
+        (Object.keys(hooks.builtinDrawers) as BuiltinFeatureKey[]).map(async (key) => [key, await this.resolve<BuiltinDrawerFactory>(hooks.builtinDrawers[key] as HookSource<BuiltinDrawerFactory>)] as const),
+      ).then((made) => new Map(made.flatMap(([key, factory]) => (factory ? [[key, factory] as const] : []))));
+      this.kit = { CoreHost, CoreBusyError, CoreRenderHost, CoreFeatureSet, WorldScan, WorldWarnings, parts, drawers };
       if (this.device === "gpu") {
         try {
           this.provider = await createDeviceProvider();
@@ -493,10 +500,23 @@ export class CoreSurface implements RenderSurface {
     const cannotDraw = (this.warnings ??= new kit.WorldWarnings());
     this.cannotDraw = cannotDraw;
     // The moment Babylon's renderer makes its feature host and hands it to the render features.
-    const renderHost = (this.renderHost = new kit.CoreRenderHost({ core, settings: this.settings, cannotDraw, pixelGrid: () => this.pixelGrid(), world: () => this.owner }));
+    // A built-in drawer's core half, given this surface's context: read by the render host when a feature asks for its
+    // drawer, which is after the halves' code is in (the features are loaded below, once `kit.drawers` resolved).
+    let drawers: ReadonlyMap<BuiltinFeatureKey, BuiltinDrawerFactory> | null = null;
+    const drawer = <K extends BuiltinFeatureKey>(key: K): ((options: BuiltinFeatures[K]) => RenderFeature) | null => {
+      const factory = drawers?.get(key) as BuiltinDrawerFactory<K> | undefined;
+      return factory ? (options) => factory(context, options) : null;
+    };
+    const renderHost = (this.renderHost = new kit.CoreRenderHost({ core, settings: this.settings, cannotDraw, pixelGrid: () => this.pixelGrid(), world: () => this.owner, drawer }));
     this.scan ??= new kit.WorldScan(cannotDraw);
     const context: CoreFrameContext = { host: core, renderHost, cannotDraw, settings: this.settings, pixelGrid: () => this.pixelGrid() };
-    const [[rowWriters, presenter, frameStats, warmWait, draws], features] = await Promise.all([kit.parts, kit.CoreFeatureSet.load({ host: renderHost, cannotDraw })]);
+    const [[rowWriters, presenter, frameStats, warmWait, draws], features] = await Promise.all([
+      kit.parts,
+      kit.drawers.then((resolved) => {
+        drawers = resolved;
+        return kit.CoreFeatureSet.load({ host: renderHost, cannotDraw });
+      }),
+    ]);
     if (this.disposed || this.host !== core) {
       features.dispose();
       return this.disposed ? this.stop() : false;
