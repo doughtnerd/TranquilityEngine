@@ -94,6 +94,25 @@ describe("a material with code of its own, in every pass that draws it, refused 
     });
   }
 
+  // a shader asset whose own names meet the composer's: drawn where it can be, else refused where it is placed, before
+  // any pipeline is asked for
+  for (const [what, code, said] of [
+    ["parameters and locals named `uniforms` and `plugin`", "fn gain(uniforms: f32) -> f32 {\n  let plugin = uniforms;\n  return plugin * 2.0;\n}\nfn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).roughness = gain(uniforms.Gain);\n}", []],
+    ["a `uniforms` of its own at module scope", "struct P { Gain: f32 }\nvar<private> uniforms: P;\nfn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).roughness = uniforms.Gain;\n}", [expect.stringMatching(/own\.shader\.json.*declares "uniforms" at module scope/)]],
+  ] as const) {
+    it(`a shader asset with ${what}`, async () => {
+      const r = (reach.now = new CoreReach());
+      const own = { format: "myco.shader@1", target: "lit", properties: [{ name: "Gain", type: "float", value: 0.5 }], wgsl: { code } };
+      await r.start("High", { ...(await files()), "own.shader.json": own, "own.material.json": material({ shader: "own.shader.json" }) }, async () => {
+        await loadModel("full.gltf");
+        renderer("full.gltf", { material: "own.material.json" });
+      });
+      expect(r.reached()).toEqual(EVERY);
+      expect(r.refused()).toEqual([]);
+      expect(vi.mocked(console.warn).mock.calls.map((call) => String(call[0])).filter((line) => line.includes("own.shader.json"))).toEqual(said);
+    });
+  }
+
   // the engine's own shaders keep their values under these names: the plugin is left off by name, and the material draws
   for (const [name, owner] of [["eye", "eye"], ["waves", "myco_graph"], ["waves", "myco-graph"], ["hair", "hair"]] as const) {
     it(`${name} with a plugin that has the engine's name "${owner}"`, async () => {
