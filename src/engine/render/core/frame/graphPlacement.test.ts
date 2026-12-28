@@ -198,6 +198,13 @@ describe("shader graphs in the core frame's slots", () => {
     expect(coreValueLayout([u("t", "sampler2D")])).toEqual({ values: [], bytes: 0 });
   });
 
+  it("knows the alpha clip that is one value for the whole material: a float property's, or the output's own number", () => {
+    const clipped = (edges: [string, string][], alphaClip?: number) => compile(graph("lit", { alphaClip }, [...SURFACE, node("half", "multiply")], [...SURFACE_EDGES, ...edges], { properties: PROPERTIES })).fragment.alphaClipValue;
+    expect(clipped([["Gain.out", "output.alphaClip"]])).toMatch(/^uP\d+_Gain$/);
+    expect(clipped([], 0.25)).toBe(0.25);
+    expect(clipped([["Gain.out", "half.a"], ["map.a", "half.b"], ["half.out", "output.alphaClip"]])).toBeNull();
+  });
+
   it("reads a property by `uniforms.<Name>` where the composer declares it, and leaves a struct's own member of that name", () => {
     const placed = placeGraph(asset("struct Box { uniforms: f32 }\nfn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  var box: Box;\n  box.uniforms = uniforms . Gain;\n  let all = uniforms;\n  (*out).alpha = box.uniforms * all.Gain;\n}"));
     const text = placed.code.map((s) => s.wgsl).join("\n");
