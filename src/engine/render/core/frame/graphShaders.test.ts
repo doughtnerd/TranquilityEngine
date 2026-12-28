@@ -360,7 +360,7 @@ describe("shader graphs on the core frame", () => {
     expect(row(late).shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
   });
 
-  it("writes every block again on the next device, and takes a block back when its page is full of ones nobody draws", async () => {
+  it("writes every block again on the next device, and takes a block back when nobody draws with it", async () => {
     // blocks as large as they come: 1,024 bytes, 64 to a page
     const properties = Array.from({ length: 64 }, (_, i) => ({ name: `V${i}`, type: "vector4", value: [0, 0, 0, i] }));
     const files: Json = { "s/wide.shader.json": { format: "myco.shader@1", target: "lit", properties, wgsl: { code: "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).baseColor = uniforms.V0.xyz * uniforms.V63.w;\n}" } } };
