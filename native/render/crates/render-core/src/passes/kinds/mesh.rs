@@ -49,14 +49,122 @@ pub(super) const CASTER_HASHED: u32 = 1 << 11;
 /// receives decals, planar receiver).
 const PACKINGS: usize = 4;
 
+/// Where the draws of a range take their instance records from, and how each is called: the frame's packed records
+/// and a direct draw ([`Packed`], the two mesh kinds'), or records a GPU pass writes and an indirect draw (the
+/// instance cull's, `super::instance_cull`). Everything else of a draw is [`view_range_from`]'s, the same for both.
+pub(super) trait Records {
+    /// The range's records the view sees, with the geometry flags `flags` (and each one's crossfade and lightmap
+    /// rectangle, as `batch_bits` says): called once for each value of the flags. Returns where they start, how
+    /// many there are, and their handedness ([`handed`] bits); the start is handed back to [`Self::draw`] as given.
+    fn pack(&mut self, plan: &mut ViewPlan<'_>, range: &Range, flags: u32, batch_bits: u16) -> (u32, u32, u8);
+
+    /// `record` (a draw's mesh, index range, material and maps) with its instances, the `count` records from
+    /// `first` of a [`Self::pack`], and its call.
+    fn draw(&mut self, record: DrawRecord, first: u32, count: u32) -> DrawRecord;
+}
+
+/// The frame's packed records, drawn directly.
+pub(super) struct Packed;
+
+impl Records for Packed {
+    fn pack(&mut self, plan: &mut ViewPlan<'_>, range: &Range, flags: u32, batch_bits: u16) -> (u32, u32, u8) {
+        plan.pack_batch(range.first, range.count, flags, batch_bits)
+    }
+
+    fn draw(&mut self, record: DrawRecord, first: u32, count: u32) -> DrawRecord {
+        record.with_instances(Instances::Packed { first, count })
+    }
+}
+
+/// Material row `material` of a submesh (0: none): whether a view draws it, and with which geometry flags.
+/// `None`: left out (a blended or transmissive surface, or one the core frame cannot compose).
+fn surface_flags_of(c: &super::Tables<'_>, material: u32) -> Option<u32> {
+    if material == 0 {
+        return Some(0);
+    }
+    let at = material as usize;
+    let surface = c.material_surface[at];
+    if (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
+        || c.material_surface_flags[at] & surface_flags::CORE_COMPOSES == 0
+    {
+        return None;
+    }
+    Some(u32::from(c.material_geometry_flags[at]))
+}
+
+/// The material row of the submesh with slot `slot` of batch `batch`; 0 for a submesh with none.
+fn material_of(c: &super::Tables<'_>, batch: usize, slot: u16) -> u32 {
+    let material_base = index_of(c.batch_material[batch]);
+    let material_count = u32::from(c.batch_material_count[batch]).max(1);
+    if material_base != 0 && u32::from(slot) < material_count {
+        let row = material_base + u32::from(slot);
+        if (row as usize) < c.material_flags.len() {
+            return row;
+        }
+    }
+    0
+}
+
+/// What [`view_range_from`] asks of its [`Records`] for a range: how many times it packs the range (once for each
+/// value of the geometry flags of the submeshes drawn) and how many submeshes it draws (each one or two draws, by
+/// the handedness of the records).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Needs {
+    pub packings: u32,
+    pub submeshes: u32,
+}
+
+/// What `range` needs in a view ([`Needs`]), before anything of it is planned. `None`: a range that draws nothing,
+/// or whose submeshes carry more values of the geometry flags than [`view_range_from`] remembers (it would pack one
+/// again), which no material of the engine's makes.
+pub(super) fn view_range_needs(range: &Range, plan: &ViewPlan<'_>) -> Option<Needs> {
+    let c = plan.tables;
+    let batch = range.batch as usize;
+    if range.count == 0 || batch == 0 || batch >= c.batch_mesh.len() {
+        return None;
+    }
+    let mesh_row = index_of(c.batch_mesh[batch]) as usize;
+    if mesh_row == 0 || mesh_row >= c.mesh_layout.len() {
+        return None;
+    }
+    mesh_vertex_layout::stride(c.mesh_layout[mesh_row])?;
+    let submesh_first = c.batch_submesh_first[batch] as usize;
+    let mut values = [0u32; PACKINGS];
+    let mut needs = Needs::default();
+    for submesh in submesh_first..submesh_first + c.batch_submesh_count[batch] as usize {
+        let (Some(&index_count), Some(&slot)) = (c.submesh_count.get(submesh), c.submesh_slot.get(submesh)) else {
+            continue;
+        };
+        if index_count == 0 {
+            continue;
+        }
+        let Some(flags) = surface_flags_of(c, material_of(c, batch, slot)) else {
+            continue;
+        };
+        needs.submeshes += 1;
+        if !values[..needs.packings as usize].contains(&flags) {
+            if needs.packings as usize == PACKINGS {
+                return None;
+            }
+            values[needs.packings as usize] = flags;
+            needs.packings += 1;
+        }
+    }
+    (needs.submeshes != 0).then_some(needs)
+}
+
 /// Plans `range`'s draws in a view, as draws of kind `kind`. A draw the frame's list has no room for is left out
 /// and counted (a submesh of the range, whether or not the view sees an instance of it), and the frame says so
 /// (`scene::plan`).
 pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
+    view_range_from(kind, range, plan, &mut Packed);
+}
+
+/// [`view_range`] with the instances and the call of `records`.
+pub(super) fn view_range_from(kind: u8, range: &Range, plan: &mut ViewPlan<'_>, records: &mut impl Records) {
     let c = plan.tables;
-    let (first, count) = (range.first, range.count);
     let batch = range.batch as usize;
-    if count == 0 || batch == 0 || batch >= c.batch_mesh.len() {
+    if range.count == 0 || batch == 0 || batch >= c.batch_mesh.len() {
         return;
     }
     let mesh_handle = c.batch_mesh[batch];
@@ -99,8 +207,6 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
     // the colours are the variant's from either place: the template reads one location
     let has_colour = has_colour || stream_mask & mesh_streams::COLOR != 0;
     let index_u32 = c.mesh_index_format[mesh_row] == mesh_index_format::U32;
-    let material_base = index_of(c.batch_material[batch]);
-    let material_count = u32::from(c.batch_material_count[batch]).max(1);
     let submesh_first = c.batch_submesh_first[batch] as usize;
     // the range's records, packed once for each value of the geometry flags its submeshes' materials carry (a record
     // holds the flags), and the flags each packing carries. The engine's materials give every surface drawn here one
@@ -119,32 +225,22 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
         if index_count == 0 {
             continue;
         }
-        let mut material = 0u32;
-        if material_base != 0 && u32::from(slot) < material_count {
-            let row = material_base + u32::from(slot);
-            if (row as usize) < c.material_flags.len() {
-                material = row;
-            }
-        }
+        let material = material_of(c, batch, slot);
         let mut variant = of_mesh;
-        let mut flags = 0u32;
+        let Some(flags) = surface_flags_of(c, material) else {
+            continue;
+        };
         let mut maps = 0u8;
         let mut needs_base = false;
         if material != 0 {
             let at = material as usize;
             let surface = c.material_surface[at];
-            if (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
-                || c.material_surface_flags[at] & surface_flags::CORE_COMPOSES == 0
-            {
-                continue;
-            }
             if surface == material_surface::CUTOUT {
                 variant |= GeometryVariant::CUTOUT;
             }
             if c.material_flags[at] & material_flags::DOUBLE_SIDED != 0 {
                 variant |= GeometryVariant::TWO_SIDED;
             }
-            flags = u32::from(c.material_geometry_flags[at]);
             if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
                 variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
             }
@@ -193,7 +289,7 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
                 // each record with its fade where the batch fades and its lightmap rectangle where it is
                 // lightmapped (`VertexCtx.inst_st`, R121)
                 let batch_bits = c.batch_flags.get(batch).copied().unwrap_or(0);
-                let (start, packed_count, kinds) = plan.pack_batch(first, count, flags, batch_bits);
+                let (start, packed_count, kinds) = records.pack(plan, range, flags, batch_bits);
                 // (past `PACKINGS` values the last is forgotten: packed again if asked for again)
                 packings = (packings + 1).min(PACKINGS);
                 packed[packings - 1] = (start, packed_count, kinds, flags);
@@ -237,11 +333,8 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
             };
             // (a draw the list is full for is left out and counted there)
             plan.push(
-                record
-                    .with_instances(Instances::Packed {
-                        first: first_instance,
-                        count: instances,
-                    })
+                records
+                    .draw(record, first_instance, instances)
                     .with_surface(material, variant, split | mirrored),
             );
         }
