@@ -232,12 +232,11 @@ describe("the core frame's surface (seam T12)", () => {
     const log: string[] = [];
     const options = { geometry: {} as never, grass: {} as never, feature: () => ({ sync() {}, dispose() {} }) };
     const world = new World();
-    world.name = "level";
     removers.push(
       // as D17a's line would: the half's module imported on demand
       registerBuiltinDrawer("terrain", async () => (context, given) => {
         log.push(`made:${context.host instanceof CoreHost}:${context.settings === world.settings}:${given === options}`);
-        return { sync: (w) => log.push(`terrain.sync:${w.name}`), dispose: () => log.push("terrain.dispose") };
+        return { sync: (w) => log.push(`terrain.sync:${w === world ? "the world" : "another"}`), dispose: () => log.push("terrain.dispose") };
       }),
       // a plugin's feature that builds two drawers: one with a core half, one without
       _registerRenderFeature({
@@ -258,7 +257,7 @@ describe("the core frame's surface (seam T12)", () => {
     expect(await s.started).toBe(true);
     s.sync(world);
     s.sync(world);
-    expect(log).toEqual(["made:true:true:true", "terrain.sync:level", "terrain.sync:level"]);
+    expect(log).toEqual(["made:true:true:true", "terrain.sync:the world", "terrain.sync:the world"]);
     // the drawer with no half is said once, by its own line; the one with a half is not said at all
     const lines = warn.mock.calls.map((c) => String(c[0])).filter((line) => line.includes("does not draw"));
     expect(lines).toEqual(["[myco] the core frame does not draw skinned meshes yet (task D14); drawn without it."]);
