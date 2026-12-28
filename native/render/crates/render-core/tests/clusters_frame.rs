@@ -1044,12 +1044,12 @@ fn a_bin_draws_the_colours_of_its_meshes_where_the_material_reads_them() {
                 let what = format!("{label}: read {reads}, layout {layout:#x}, streams {streams:#x}");
                 assert_eq!(text.contains("(*in).colour = pulled.colour;"), coloured, "{what}");
                 assert_eq!(text.contains("@location(7) colour: vec4f"), coloured, "{what}");
-                // the corners' buffer holds the vertices a bin's draw starts at (R126), at the layout's stride
+                // every corner is the one zero vertex, wherever a bin's draw starts (R126): the buffer does not grow
+                // with the bins, whose bytes would pass a device's `maxBufferSize` (finding K26)
                 let strides = &world.scene.device.inner.pipeline(draw.pipeline).unwrap().vertex_strides;
-                assert_eq!(strides[0], if coloured { 48 } else { 32 }, "{what}");
+                assert_eq!(strides[0], 0, "{what}");
                 let corners = world.scene.device.inner.buffer(draw.vertex_buffers[0]).expect("the corners");
-                let last = u64::from(2 * DRAW_VERTICES);
-                assert!(corners.size >= last * u64::from(strides[0]), "{what}: {} bytes", corners.size);
+                assert_eq!(corners.size, 48, "{what}: one vertex of the widest layout");
             }
         }
     }

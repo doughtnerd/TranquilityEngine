@@ -5,7 +5,7 @@
 //! pipeline keys.
 
 use super::crowds::tier_hooks;
-use super::{key, DataLayout, Hooks, Kind};
+use super::{key, DataLayout, Hooks, Kind, StreamLayout};
 use crate::crowds::kernels;
 
 /// The crowds' impostor cards.
@@ -18,6 +18,10 @@ impl Kind for CrowdCards {
 
     fn hooks(&self) -> Hooks {
         tier_hooks(kernels::CARD_VERTEX, kernels::CARD_CASTER)
+    }
+
+    fn stream_layout(&self, _streams: u16) -> StreamLayout {
+        StreamLayout::ONE_VERTEX
     }
 
     /// The draw list, the frame's records, the bake.

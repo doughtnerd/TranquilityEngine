@@ -26,7 +26,7 @@ use super::crowd_shadow_cull::{
 use super::mesh::brings_code;
 use super::{
     key, Buffer, BufferSlot, Call, CasterPlan, DataLayout, DrawRecord, Hook, Hooks, Instances, Kind, Run, Setup,
-    ShaderWords, ViewPlan, BASE_MAP, CASTER_COLOUR, CASTER_TURN,
+    ShaderWords, StreamLayout, ViewPlan, BASE_MAP, CASTER_COLOUR, CASTER_TURN,
 };
 use crate::crowds::kernels;
 use crate::crowds::layout::*;
@@ -244,6 +244,10 @@ impl Kind for Crowds {
 
     fn hooks(&self) -> Hooks {
         tier_hooks(kernels::SKINNED_VERTEX, kernels::SKINNED_CASTER)
+    }
+
+    fn stream_layout(&self, _streams: u16) -> StreamLayout {
+        StreamLayout::ONE_VERTEX
     }
 
     /// The draw list, the frame's records, the bake, the palettes.

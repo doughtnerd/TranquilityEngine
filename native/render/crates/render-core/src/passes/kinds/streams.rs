@@ -41,11 +41,12 @@
 
 use render_abi::tables::mesh_streams;
 use render_device::{
-    BufferId, IndexFormat, PassCommand, VertexAttribute, VertexBufferLayout, VertexFormat,
-    VertexStep,
+    buffer_usage, BufferId, IndexFormat, PassCommand, VertexAttribute, VertexBufferLayout,
+    VertexFormat, VertexStep,
 };
 
 use super::StreamLayout;
+use crate::graph::BufferDecl;
 
 /// The `@location`s of the streams ([the table](self)): the built-in ones (`render_shader::geometry::location`: 0
 /// to 3), the mesh's streams', and the band a kind's own vertex inputs are declared in.
@@ -146,6 +147,7 @@ pub const fn own_slot(mask: u16) -> u32 {
 
 /// The vertex buffers of a pipeline whose key's mask is `mask`: `first` (slot 0, the interleaved vertices), then
 /// the mesh's streams the mask names, then the kind's own stream `own` when it has one (a stride that is not 0).
+/// A kind whose slot 0 is constant ([`StreamLayout::slot_0_constant`]) steps through it by 0 bytes.
 /// Returns the list and how many of it are the pipeline's.
 pub fn layouts<'a>(
     mask: u16,
@@ -153,6 +155,9 @@ pub fn layouts<'a>(
     own: &'a StreamLayout,
 ) -> ([VertexBufferLayout<'a>; BUFFERS_MOST], usize) {
     let mut out = [first; BUFFERS_MOST];
+    if own.slot_0_constant {
+        out[0].stride = 0;
+    }
     let mut count = 1;
     for stream in &MESH {
         if mask & stream.bit != 0 {
@@ -173,6 +178,15 @@ pub fn layouts<'a>(
         count += 1;
     }
     (out, count)
+}
+
+/// The buffer of a constant slot 0 ([`StreamLayout::slot_0_constant`]), kept between frames: one vertex of zeros of
+/// the widest layout (nothing writes it, and a buffer is made zeroed). Its bytes do not follow what is drawn: at a
+/// vertex a corner a bin they would pass a device's `maxBufferSize` (18 KB a bin of 384 corners).
+pub fn one_vertex() -> BufferDecl {
+    BufferDecl::new(48)
+        .usage(buffer_usage::VERTEX)
+        .persistent()
 }
 
 /// Where a stream is: a buffer and the byte its first vertex (or index) is at. The null buffer: no stream.
@@ -386,6 +400,12 @@ mod tests {
         let strides: Vec<u32> = list.iter().map(|buffer| buffer.stride).collect();
         assert_eq!(strides, [32, 16, 8, 16, 48]);
         assert_eq!(list[4].attributes[0].location, 8);
+        // a constant slot 0 steps by nothing, reads what it read, and moves no other slot
+        own.slot_0_constant = true;
+        let (list, count) = layouts(VERTEX_BUFFERS, first, &own);
+        let strides: Vec<u32> = list[..count].iter().map(|buffer| buffer.stride).collect();
+        assert_eq!(strides, [0, 16, 8, 16, 48]);
+        assert_eq!(list[0].attributes.len(), attributes.len());
     }
 
     #[test]

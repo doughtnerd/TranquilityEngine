@@ -20,7 +20,7 @@ use render_abi::tables::pass_name;
 use render_device::{buffer_usage, BufferCopy, ComputePipelineDesc, Device, ShaderId};
 
 use super::registry::HOST_BUFFERS_MOST;
-use super::{key, HostBuffer, Kind, Run, Setup};
+use super::{key, streams, HostBuffer, Kind, Run, Setup};
 use crate::crowds::kernels;
 use crate::crowds::layout::*;
 use crate::crowds::plan::{self, History, LeftOut, Plan};
@@ -45,15 +45,13 @@ pub const PALETTE_ROWS: &str = "crowds.palettes";
 /// The draw list and the draws' arguments, over every view.
 pub const LIST: &str = "crowds.list";
 pub const ARGS: &str = "crowds.args";
-/// The draws' vertex buffer: zeros, `CROWD_STEP` vertices a bin.
+/// The draws' vertex buffer: one vertex of zeros, which every corner reads (`StreamLayout::slot_0_constant`).
 pub const CORNERS: &str = "crowds.corners";
 /// The template's instance record of a scene draw, which the chunks do not read.
 pub const INSTANCE: &str = "crowds.instance";
 /// The casters' world matrices: the identity, one an instance of the largest bin.
 pub const WORLDS: &str = "crowds.worlds";
 
-/// A corner's bytes in [`CORNERS`]: position, normal, UV and colour, the larger of the two layouts drawn.
-const CORNER_BYTES: u64 = 48;
 const INSTANCE_BYTES: u64 = 144;
 const WORLD_WORDS: usize = 16;
 
@@ -207,12 +205,7 @@ impl CrowdShadowCull {
             )
             .create_buffer(LIST, words(most(p.list_words)))
             .create_buffer(ARGS, words(bins * CROWD_ARGS_WORDS as u64).usage(buffer_usage::INDIRECT))
-            .create_buffer(
-                CORNERS,
-                BufferDecl::new(bins * u64::from(CROWD_STEP) * CORNER_BYTES)
-                    .usage(buffer_usage::VERTEX)
-                    .persistent(),
-            )
+            .create_buffer(CORNERS, streams::one_vertex())
             .create_buffer(INSTANCE, BufferDecl::new(INSTANCE_BYTES).persistent())
             .create_buffer(
                 WORLDS,
