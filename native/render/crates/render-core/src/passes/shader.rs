@@ -210,10 +210,13 @@ mod tests {
     const LOCAL_CASTER: &str = include_str!("../../../../shaders/local_caster.wgsl");
 
     /// The text pinned before the kinds' hooks: `resolve` of the cascades' caster for every subset of its `#ifdef`
-    /// names. (Taken again over the lines that are not empty, from the same sources, before `HASHED` was filled.)
-    const CASTER_DIGEST: u64 = 0xc3e3_6e8e_fbf6_559d;
+    /// names. (Taken again over the lines that are not empty, from the same sources, before `HASHED` was filled; and by
+    /// task FX6 for the world normal's cofactors, with NORMAL alone: `fn world_normal` and its note, and the normal
+    /// bias's three lines that divided each axis by its squared length made one call. Before it
+    /// `0xc3e3_6e8e_fbf6_559d` and `0x46c0_a3e4_67f5_8605`.)
+    const CASTER_DIGEST: u64 = 0x2fc6_a561_4087_cb39;
     /// The same for the local lights' caster.
-    const LOCAL_CASTER_DIGEST: u64 = 0x46c0_a3e4_67f5_8605;
+    const LOCAL_CASTER_DIGEST: u64 = 0x32eb_f56b_241f_fadd;
 
     /// The names of `text`'s `#ifdef` lines that are not a kind's hooks nor the composer's slots' (neither holds by
     /// being defined here), sorted, once each. A name whose `#ifdef` lines are all inside the first branch of a

@@ -7,7 +7,7 @@
 //! targets, `frameGraph.ts` 6-7, `geometryPasses.ts` 65-82; `postChain.ts` 233); own targets no view needs any more
 //! are given back. Task V1b: an own set is the graph's view `k` (its targets labelled `<pass>/target.<k>/<name>`), as
 //! many as six stacked cameras have, each set's passes timed under the pass's one name; a view's rectangle on the
-//! canvas and its texture's size are Babylon's (`passes/rect.rs`).
+//! canvas has its edges rounded, and its texture is that rectangle's size (`passes/rect.rs`, FX6).
 
 mod gbuffer_host;
 
@@ -405,25 +405,26 @@ fn six_stacked_views_each_but_the_first_draw_into_a_graph_view_of_their_own_each
 }
 
 #[test]
-fn a_fractional_rectangle_is_babylons_on_the_canvas_and_its_texture_is_babylons_size() {
-    // the cameras3d fixture's inset, on 640 × 360: 422.4 + 204.8 across, 223.2 + 122.4 up from the bottom; Babylon floors
-    // each of the four (`webgpuEngine.pure.js` `_applyViewport`) and sizes the camera's texture by rounding its sides
-    // (`cameraView.ts` `viewSize`)
+fn a_fractional_rectangles_targets_are_the_size_of_the_pixels_it_covers_on_the_canvas() {
+    // the cameras3d fixture's inset, on 640 × 360: its edges at 422.4 and 627.2 across, 223.2 and 345.6 up from the
+    // bottom, each rounded (`passes/rect.rs`, FX6), and its texture that size, presented a texel a pixel. (Babylon
+    // floors x, y, the width and the height each on its own and rounds the texture's sides, 205 × 122 stretched over
+    // 204 × 122 at 422, 15, which this test pinned until then: ruling R107)
     let mut device = Watched::new();
     let (mut host, surface) = host_with(&mut device, &[WHOLE, [0.66, 0.62, 0.32, 0.34]]);
     let log = settled(&mut host, &mut device, surface, &[BLUE, RED]);
     for name in ["target.1/depth", "target.1/scene_colour", "target.1/finish"] {
-        assert_eq!(made(&device, name)[0].1, [205, 122], "{name}");
+        assert_eq!(made(&device, name)[0].1, [205, 123], "{name}");
     }
     let drawn = presented(&device, &log);
-    assert_eq!(drawn[1].0, [422, 15, 204, 122]);
+    assert_eq!(drawn[1].0, [422, 14, 205, 123]);
     // its own passes draw over the whole of its texture
     for label in [GBUFFER, COLOUR, TONEMAP] {
         let own = passes_of(&log, label)[1];
         assert!(
             own.draws
                 .iter()
-                .all(|draw| draw.scissor == Some([0, 0, 205, 122])),
+                .all(|draw| draw.scissor == Some([0, 0, 205, 123])),
             "{label}"
         );
     }

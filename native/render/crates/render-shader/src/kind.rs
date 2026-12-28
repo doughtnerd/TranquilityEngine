@@ -43,9 +43,9 @@
 //! in the geometry template, before `project` in the casters). A chunk may use the templates' conditionals
 //! (`#ifdef NORMAL` ...) as their own lines do.
 //!
-//! **A kind that makes the vertex itself** (a crowd: `kind_varyings` writes every position again from the kind's own
-//! records, and its caster's vertex is in world space before the slots see it) says so with
-//! [`Hooks::without_vertex_code`], and a material's vertex code is not placed in its modules (ruling R132).
+//! **A kind that places the vertex itself** (a crowd: its matrix is its own records', not the bound instance's) gives
+//! statements to place around a material's vertex code ([`Hooks::around_vertex_code`], ruling R132): the code is shown
+//! the kind's matrix, and the kind's position wins in all four templates.
 
 use crate::compose::{Define, Includes};
 use crate::text::fnv1a64_extend;
@@ -123,14 +123,27 @@ impl Hook {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Hooks {
     texts: [Option<&'static str>; 6],
-    deforms: bool,
+    frame: Option<SlotFrame>,
+}
+
+/// What a kind that places the vertex itself puts around a material's vertex code: statements over
+/// `vertex: ptr<function, VertexCtx>`, as a slot's own (they may call the kind's chunk). The composer places them in a
+/// module that has vertex code, and in no other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlotFrame {
+    /// Before every owner's code at `vertex.world`: the world position and normal by the kind's own matrix.
+    pub world: &'static str,
+    /// Before every owner's code at `previousPosition` (the scene templates'): the previous world position.
+    pub previous: &'static str,
+    /// After every owner's code at `vertex.end`: the kind's own position and normal again.
+    pub end: &'static str,
 }
 
 impl Hooks {
     /// No hook filled: every template as it is without a kind.
     pub const NONE: Hooks = Hooks {
         texts: [None; 6],
-        deforms: false,
+        frame: None,
     };
 
     /// These hooks with `hook` filled by `text` (replacing a text it had).
@@ -140,20 +153,19 @@ impl Hooks {
         Hooks { texts, ..self }
     }
 
-    /// These hooks, of a kind that makes the vertex itself, from records of its own, whatever the vertex slots leave
-    /// (ruling R132): the composer places no vertex slot's code in its modules, in any template, so its surface and
-    /// its shadow agree. The rest of a material's code (its module-scope text, its surface slots) is placed as in any
-    /// kind's; the own varyings nobody writes then are 0.
-    pub const fn without_vertex_code(self) -> Hooks {
+    /// These hooks, of a kind that places the vertex itself, from records of its own (ruling R132): a material's
+    /// vertex code runs between `frame`'s statements, for the varyings it writes, and a displacement moves neither
+    /// the surface nor the shadow.
+    pub const fn around_vertex_code(self, frame: SlotFrame) -> Hooks {
         Hooks {
-            deforms: true,
+            frame: Some(frame),
             ..self
         }
     }
 
-    /// Whether a material's vertex code is placed in the kind's modules ([`Self::without_vertex_code`]).
-    pub const fn takes_vertex_code(&self) -> bool {
-        !self.deforms
+    /// What the kind puts around a material's vertex code, if anything ([`Self::around_vertex_code`]).
+    pub const fn slot_frame(&self) -> Option<&SlotFrame> {
+        self.frame.as_ref()
     }
 
     /// The text that fills `hook`, if any.
@@ -173,13 +185,19 @@ impl Hooks {
         true
     }
 
-    /// FNV-1a 64 over the filled hooks (each: its index byte, then its text), after the byte 0xff for a kind that takes
-    /// no vertex code (its modules are others); 0 when none is filled and it takes it.
+    /// FNV-1a 64 over the filled hooks (each: its index byte, then its text), after the slot frame's three texts (each
+    /// after the byte 0xff) for a kind that has one; 0 when none is filled and it has none.
     pub fn hash(&self) -> u64 {
-        if self.is_empty() && !self.deforms {
+        if self.is_empty() && self.frame.is_none() {
             return 0;
         }
-        let mut hash = crate::fnv1a64(if self.deforms { &[0xff] } else { &[] });
+        let mut hash = crate::fnv1a64(&[]);
+        if let Some(frame) = &self.frame {
+            for text in [frame.world, frame.previous, frame.end] {
+                hash = fnv1a64_extend(hash, &[0xff]);
+                hash = fnv1a64_extend(hash, text.as_bytes());
+            }
+        }
         for hook in Hook::ALL {
             if let Some(text) = self.get(hook) {
                 hash = fnv1a64_extend(hash, &[hook.index() as u8]);
@@ -253,12 +271,12 @@ mod tests {
                 .with(Hook::VertexInputs, "s")
                 .hash()
         );
-        // a kind that takes no vertex code: the same chunks, another hash (its modules hold other text)
-        let deforms = hooks.without_vertex_code();
-        assert!(hooks.takes_vertex_code() && !deforms.takes_vertex_code());
-        assert!(!deforms.with(Hook::Varyings, "x").takes_vertex_code());
-        assert_eq!(deforms.get(Hook::Surface), Some("s"));
-        assert_eq!(deforms.hash(), crate::fnv1a64(b"\xff\x00v\x03s"));
-        assert_ne!(Hooks::NONE.without_vertex_code().hash(), 0);
+        // a slot frame: the same chunks, another hash (its modules hold other text)
+        let frame = SlotFrame { world: "w", previous: "p", end: "e" };
+        let framed = hooks.around_vertex_code(frame);
+        assert_eq!((hooks.slot_frame(), framed.slot_frame()), (None, Some(&frame)));
+        assert_eq!(framed.with(Hook::Varyings, "x").slot_frame(), Some(&frame));
+        assert_eq!(framed.get(Hook::Surface), Some("s"));
+        assert_eq!(framed.hash(), crate::fnv1a64(b"\xffw\xffp\xffe\x00v\x03s"));
     }
 }

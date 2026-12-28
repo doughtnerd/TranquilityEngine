@@ -748,6 +748,23 @@ fn the_twin_agrees_with_the_hand_oracle() {
     assert_close(&lit.colour, &CASE_3_FINAL, tol, "3 final");
 }
 
+/// The colour pass writes no value its target cannot hold: past 65,504, a half float's largest, `scene_colour` would
+/// hold +Inf, and every pass that filters or grades it would spread it or make a value that is not a number of it.
+#[test]
+fn the_final_colour_is_bounded_by_what_the_scene_colour_holds() {
+    let text = module_text();
+    let compose = |diffuse: V3, specular: V3, emissive: V3| {
+        first3(&eval(
+            &text,
+            "compose_colour",
+            &[v3(diffuse), v3(specular), v3([1.0; 3]), v3([1.5; 3]), v3(emissive)],
+        ))
+    };
+    assert_eq!(compose([1e6, 1.0, 0.0], [0.0; 3], [0.0; 3]), [65504.0, 1.0, 0.0], "a lit surface");
+    assert_eq!(compose([0.0; 3], [2.0, 3e5, 1e30], [0.0; 3]), [3.0, 65504.0, 65504.0], "a highlight");
+    assert_eq!(compose([0.0; 3], [0.0; 3], [65504.0, 65505.0, 1e38]), [65504.0; 3], "an emissive surface");
+}
+
 /// The shader's expressions give the hand oracle's numbers (f32: a relative tolerance of 3e-5).
 #[test]
 fn the_shaders_terms_give_the_hand_oracles_numbers() {

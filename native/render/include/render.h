@@ -4808,8 +4808,8 @@ typedef uint8_t RenderMaterialGeometryFlags;
 typedef float RenderMaterialReactive;
 /**
  * Revision 8. The dielectric F0 factor (Babylon's `metallicF0Factor`, the material's specular intensity,
- * `builtinMaterials.ts`): the dielectric F0 is 0.04 (IOR 1.5) times it. 1 for a basic material; zero is
- * read as 1 (a row the host has not given it).
+ * `builtinMaterials.ts`): the dielectric F0 is 0.04 (IOR 1.5) times it. 1 for a basic material; 0 is no
+ * reflection (a row the host has not given it has no `surface_flags::CORE_COMPOSES` and is not drawn).
  */
 /*   cold, written by ts, read by: -; dirty group: ALL. */
 #define RENDER_MATERIAL_COL_F0_FACTOR 22u

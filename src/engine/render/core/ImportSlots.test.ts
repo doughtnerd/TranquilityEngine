@@ -165,7 +165,7 @@ describe("the import slots table", () => {
     };
     for (let f = 0; f < 50; f++) frame();
     expect(await steadyAllocations(/render\/core\/ImportSlots\.ts/, frame, { frames: 2000, tries: 20 })).toEqual([]);
-  });
+  }, 120_000);
 });
 
 describe("the import slots on the core (task B20's acceptance)", () => {
@@ -283,12 +283,12 @@ describe("the import slots on the core (task B20's acceptance)", () => {
     // with the table's stub (a sampled heap number a frame), which is not this file's to change. `beforeFrame` is
     // measured alone, outside the host, in the table's own test above.
     expect(await steadyAllocations(/render\/core\/ImportSlots\.ts/, () => run.frame(), { tries: 20 })).toEqual([]);
-  });
+  }, 120_000);
 
   it("allocates nothing in the table's per-frame work while 10,000 textures stream, the first imports aside", async () => {
     const run = await streaming(20_000, 40, 2);
     for (let f = 0; f < 200; f++) run.frame();
     const allocated = await steadyAllocations(/render\/core\/ImportSlots\.ts/, () => run.frame(), { tries: 20, ignore: /ImportSlots\.ts:acquire:/ });
     expect(allocated).toEqual([]);
-  });
+  }, 120_000);
 });

@@ -85,7 +85,7 @@ pub(super) struct Instance {
     pub moved: bool,
     /// Its matrix moved this frame.
     pub moved_now: bool,
-    /// Its batch, the batch's mesh or the batch's material was written this frame.
+    /// Its batch, the batch's mesh or one of the batch's materials was written this frame.
     pub rewritten: bool,
     pub bounds: [f32; 6],
 }

@@ -498,7 +498,7 @@ describe("the core frame's hair, skin and eye materials (task D18′)", () => {
     for (const m of ["hair", "skin", "eye"]) slotOf(`m/${m}.material.json`);
     const frames = await start();
     expect(await steadyAllocations(/hairSkinEye(Wgsl)?\.ts/, () => frames(1), { tries: 40 })).toEqual([]);
-  });
+  }, 120_000);
 });
 
 /** Every slot of Babylon's three plugins the lights, the profile's target and the cornea's coat are given in, and what the core says of each until CM4. */

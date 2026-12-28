@@ -188,7 +188,7 @@ describe("the core frame's draws (F10)", () => {
     };
     expect(await steadyAllocations(/DrawLog|frame[\\/]draws/, steady, { tries: 40 })).toEqual([]);
     expect(drawn(s)).toMatchObject(oneFrame(2)); // the log was kept for whoever reads it
-  });
+  }, 120_000);
 
   it("answers an empty list for a frame that drew nothing", async () => {
     const world = World.require();

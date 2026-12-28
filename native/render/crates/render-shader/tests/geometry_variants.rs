@@ -176,6 +176,10 @@ fn the_object_frame_and_the_hashed_position_ride_their_varyings_within_a_devices
         let object = variant.has(V::NORMAL_MAP_OBJECT_SPACE);
         assert_eq!(held.contains(&varying::OBJECT_X), object, "{variant:?}");
         assert_eq!(held.contains(&varying::OBJECT_Y), object, "{variant:?}");
+        // the matrix's third column takes the flags' place, so it costs no varying
+        assert!(held.contains(&varying::OBJECT_Z), "{variant:?}");
+        assert_eq!(composed.text().contains("object_z: vec3f"), object, "{variant:?}");
+        assert_eq!(composed.text().contains("flags: u32,\n"), !object, "{variant:?}");
         assert_eq!(held.contains(&varying::HASHED), variant.has(V::ALPHA_HASHED), "{variant:?}");
         assert!(held.len() <= varying::MOST, "{variant:?}: {held:?}");
     }
@@ -246,6 +250,41 @@ fn both_casters_cut_a_hashed_surface_as_the_scene_does() {
             }
             assert!(text.contains(".a < hashed_cut(hashed, material.alpha.x)"), "{name} {set:?}");
         }
+    }
+}
+
+#[test]
+fn both_casters_turn_a_normal_to_the_world_as_the_scene_does() {
+    // The casters' normal bias moves a vertex along its world normal; `geometry_outputs.rs` holds the scene's function
+    // to the moved surface's normal, so the casters' must be the same text and the only way to a world normal there.
+    use GeometryVariant as V;
+    let scene = V::new(V::NORMAL).compose().unwrap().into_text();
+    let function = |name: &str, text: &str| {
+        let start = text
+            .find("fn world_normal(")
+            .unwrap_or_else(|| panic!("{name} has no `world_normal`"));
+        text[start..start + text[start..].find("\n}\n").unwrap()].to_owned()
+    };
+    let contexts = render_shader::context::contexts_wgsl();
+    let includes: [(&str, &str); 1] = [("composer/contexts", contexts.as_str())];
+    for (name, source) in [
+        ("caster", include_str!("../../../shaders/caster.wgsl")),
+        ("local_caster", include_str!("../../../shaders/local_caster.wgsl")),
+    ] {
+        for (set, call) in [
+            (&["NORMAL"][..], "let normal = world_normal(world, in.normal);"),
+            // with vertex code, before `vertex.world`; the bias then reads what the slots leave
+            (&["NORMAL", "SLOTS", "SLOTS_VERTEX"][..], "vertex.normal = world_normal(world, vertex.normal);"),
+        ] {
+            let defines: Vec<Define<'_>> = set.iter().map(|n| Define::on(n)).collect();
+            let text = compose(name, source, &defines, &includes[..]).unwrap().into_text();
+            validated(name, &text);
+            assert_eq!(function(name, &text), function("geometry", &scene), "{name} {set:?}");
+            assert_eq!(text.matches("world_normal(world").count(), 2, "{name} {set:?}: its definition and one call");
+            assert!(text.contains(call), "{name} {set:?}");
+        }
+        let plain = compose(name, source, &[], &includes[..]).unwrap().into_text();
+        assert!(!plain.contains("world_normal"), "{name}: a caster without normals has no use for it");
     }
 }
 
@@ -723,10 +762,10 @@ fn the_default_material_is_dielectric_with_untransformed_uvs() {
     rotated.write(&mut written);
     assert_eq!(&written[14..16], &turn);
     // The F0 factor (the material's `f0_factor` column; skin's specular intensity 0.7, builtinMaterials.ts 115): F0
-    // 0.04 times it; a zero column reads 1.
+    // 0.04 times it, down to none at 0 (an authored value: a surface with no highlight and no environment in it).
     assert!((MaterialValues::dielectric_f0_of(0.7) - 0.028).abs() < 1e-7);
     assert_eq!(MaterialValues::dielectric_f0_of(1.0), 0.04);
-    assert_eq!(MaterialValues::dielectric_f0_of(0.0), 0.04);
+    assert_eq!(MaterialValues::dielectric_f0_of(0.0), 0.0);
 }
 
 #[test]

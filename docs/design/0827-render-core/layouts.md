@@ -1962,9 +1962,9 @@ and the build log's collected items read:
   shader from these columns rather than from `surface`'s template), `geometry_flags` (the flags its pixels carry
   in the normal target's alpha, ADR 0785 §6.6), `reactive` (the upscaler's reactive mask value, written into the
   velocity target's blue) and `f0_factor` (the dielectric F0 factor, Babylon's `metallicF0Factor` from the material's
-  specular intensity, `builtinMaterials.ts`: the dielectric F0 is 0.04 times it; 1 for a basic material, zero reads
-  1; added by wave 1's review). `surface_flags`' `VERTEX_COLOR` multiplies the base colour's rgb by the mesh's
-  vertex colour (linear) and `NORMAL_MAP_GREEN_DOWN` turns the normal map's green round; each is a variant of the
+  specular intensity, `builtinMaterials.ts`: the dielectric F0 is 0.04 times it; 1 for a basic material, 0 no
+  reflection, the authored value (FX6: it read 1 before); added by wave 1's review). `surface_flags`' `VERTEX_COLOR`
+  multiplies the base colour's rgb by the mesh's vertex colour (linear) and `NORMAL_MAP_GREEN_DOWN` turns the normal map's green round; each is a variant of the
   template. `alpha_cutoff` (revision 1) is the cutoff. These are the values C15's template reads.
 - **The build log's collected items.** `FrameSettings.palette_bytes` (the first of revision 7's reserved words, at
   276; 59 stay, the stride stays 520): the bytes of the skin palette the host wrote this frame. The live queries' four
@@ -2824,12 +2824,18 @@ green would point the wrong way.
 
 | Location | Name | Under | What it carries |
 |---|---|---|---|
-| 13 | `object_x` | `NORMAL_MAP_OBJECT_SPACE` | the normal matrix's first row, flat |
-| 14 | `object_y` | `NORMAL_MAP_OBJECT_SPACE` | its second (the third is their cross product, `object_x.w` its sign), and in w the crossfade in place of varying 8's own location |
+| 13 | `object_x` | `NORMAL_MAP_OBJECT_SPACE` | the normal matrix's first column (`object_frame`: the instance matrix's cofactors, up to a scale), flat; in w the draw's geometry flags as a number |
+| 14 | `object_y` | `NORMAL_MAP_OBJECT_SPACE` | its second, and in w the crossfade in place of varying 8's own location |
+| 4 | `object_z` | `NORMAL_MAP_OBJECT_SPACE` | its third, in place of `flags` (FX6: under shear, or with an axis of no scale, it does not follow from the other two; no varying more, three numbers more) |
 | 15 | `hashed_position` | `ALPHA_HASHED` | the vertex's object-space position after a kind's vertex hook, before any slot |
 
-These are of the kinds' varyings (from 13 on): **a kind that takes 13 or 14 can have no object-space map, and one
-that takes 15 no hashed cutout.** No kind of today that does is given either.
+13 to 15 are of the kinds' varyings (from 13 on): **a kind that takes 13 or 14, or writes `flags`, can have no
+object-space map, and one that takes 15 no hashed cutout.** No kind of today that does is given either.
+
+**The world normal** (`world_normal`, one text in `geometry.wgsl` and both casters; FX6, 2026-12-28) is the instance
+matrix's cofactors times the mesh's normal, turned round where the matrix mirrors, made unit length: the inverse
+transpose's direction for every matrix, shear and an axis of no scale with it, where Babylon's (each axis over its
+squared length) is right for orthogonal axes only. A normal with nothing left of it is 0, never not a number.
 
 **The hashed cutout** (Wyman and McGuire, "Hashed Alpha Testing", I3D 2017, the isotropic form; the engine's own
 `render/hashedAlpha.ts` for the blend, the uniform remap and the threshold centred on the material's cutoff). The
@@ -3119,14 +3125,20 @@ chart itself: the slots' sampler is the material row's, not the atlas's (`POINT`
 
 ### Kinds and casters against a material's code
 
-Task FX1, step 2's fix round (ruling R132). No row, no binding and no recorded key changed its meaning.
+Task FX1, step 2's fix round (ruling R132, as amended). No row, no binding and no recorded key changed its
+meaning.
 
-- **A kind that makes the vertex itself** says so on its hooks (`Hooks::without_vertex_code`, in the hooks' hash, so in
-  the module's key). The composer then places none of the five vertex slots' code (`vertex.position`, `vertex.world`,
-  `vertex.end`, `worldPosition`, `previousPosition`) in any of the four templates; `vertex.definitions` stays, since
-  surface code reads it. The crowds' three kinds are such (`kinds/crowds.rs`, `tier_hooks`). `own0` and `own1` read 0
-  there: a graph's object-space position and normal, the skin's and the eye's own varyings. The host says once, by the
-  material's name, that a crowd runs without its vertex code (`crowdRows.ts`).
+- **A kind that places the vertex itself** gives its hooks statements around a material's vertex code
+  (`Hooks::around_vertex_code`, a `SlotFrame`; in the hooks' hash, so in the module's key). The composer places them, in
+  a module that has vertex code, first at `vertex.world` and `previousPosition` and last at `vertex.end`, whatever the
+  owners' layers, in all four templates. The crowds' three kinds are such (`kinds/crowds.rs`, `tier_hooks`;
+  `crowd_slots.wgsl`): the code sees the agent's posed vertex in the agent's own space, then the world position, the
+  normal and the previous position by the agent's matrix, and what it writes to `own0` and `own1` reaches the surface
+  slots in views and casters alike. The crowd's place and normal win: a displacement moves neither surface nor shadow,
+  which the host says once, by the material's name (`crowdRows.ts`). A changed `uv` is kept in both. The normal shown at
+  `vertex.world` is the crowd's, not what `vertex.position` made of it; a card's vertex is the card's. **Open:** a
+  graph's world-space nodes in the vertex stage read the bound matrix themselves (`coreWgsl.ts`, `mycoWorldMatrix`:
+  `instances[instance].world`, `worlds[instance]`), which on a crowd is not the agent's; what they hand on is wrong.
 - **A coded cutout on a crowd** follows "The casters of a material with code of its own" above, but for `ATTRIBUTES`:
   what it declares is the vertex slots', and a crowd's UV set comes from its bake.
 - **`SurfaceCtx.albedo` in the casters** is `vec3f(1)` before the first surface slot, as on a mesh with no vertex

@@ -605,6 +605,60 @@ fn revision_8s_columns_carry_the_previous_call_the_origins_move_and_the_requests
 }
 
 #[test]
+fn split_screens_views_of_an_odd_width_are_as_wide_as_the_pixels_they_draw() {
+    // the halves of 1281 pixels meet at 641 (`render_plan::rect`): 641 and 640, not 641 each as rounding the width
+    // alone gives, so a picture is drawn with the aspect of the pixels it lands on
+    let t = table(8, 0);
+    let requests: Vec<_> = [0.0f32, 0.5]
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| {
+            let mut r = ViewRequest {
+                key_hash: 10 + i as u32,
+                depth: i as f32,
+                target_width: 1281,
+                target_height: 720,
+                rect: [x, 0.0, 0.5, 1.0],
+                fov_y: 1.0,
+                near: 0.1,
+                far: 10.0,
+                ..ViewRequest::default()
+            };
+            for d in [0, 5, 10, 15] {
+                r.world[d] = 1.0;
+            }
+            (true, r)
+        })
+        .collect();
+    let mut block = requests_block(&requests);
+    assert_eq!(
+        plan_block(
+            &mut ViewPlanner::default(),
+            &mut block,
+            2,
+            &FrameSettings::default(),
+            &[],
+            &t.views
+        ),
+        Status::Ok
+    );
+    // SAFETY: the table's own columns, after the call that wrote them.
+    let (widths, heights, projections) = unsafe {
+        (
+            t.views.column(View::width),
+            t.views.column(View::height),
+            t.views.column(View::projection),
+        )
+    };
+    assert_eq!(widths[..2], [641, 640]);
+    assert_eq!(heights[..2], [720, 720]);
+    for (projection, width) in projections.iter().zip([641.0f32, 640.0]) {
+        let aspect = projection[5] / projection[0];
+        assert!((aspect - width / 720.0).abs() < 1e-6, "{aspect}");
+    }
+}
+
+#[test]
 fn revision_9s_tone_columns_are_zero_in_every_row_written_for_the_host_to_fill() {
     // the table holds 0xab in every byte before the call: what the host's last frame might have left
     let t = table(8, 0xab);

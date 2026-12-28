@@ -63,7 +63,7 @@ use super::kinds::{
     self, data, handed, raster as record_raster, streams, Buffer, BufferSlot, Buffers, DrawRecord,
     HostBuffer, Kinds, Range, ViewPlan,
 };
-use super::rect::{view_pixels, view_target_size};
+use super::rect::view_pixels;
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{GraphState, PassBuilder, PassId};
@@ -1720,8 +1720,8 @@ impl OwnTargets {
         usize::from(self.count)
     }
 
-    /// Own set `k`'s size in pixels: its view's texture's (`passes/rect.rs`' [`view_target_size`], Babylon's
-    /// `viewSize`), which present stretches over its rectangle on the canvas ([`view_pixels`]).
+    /// Own set `k`'s size in pixels: its view's rectangle's on the canvas ([`view_pixels`]), where present shows it a
+    /// texel a pixel.
     pub fn size(&self, k: usize) -> [u32; 2] {
         self.size[k - 1]
     }
@@ -1733,15 +1733,15 @@ impl OwnTargets {
 }
 
 /// Whether two rectangles in pixels (x, y, width, height) share a pixel. Rectangles that only touch (split screen's
-/// shared edge, which `view_pixels` floors apart) do not.
+/// shared edge, which `view_pixels` rounds once for both) do not.
 fn overlap(a: [u32; 4], b: [u32; 4]) -> bool {
     a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
 }
 
 /// **The rule, in one place** (task V1, ruling R85): a canvas view ([`CANVAS_KINDS`]) whose rectangle in pixels shares
 /// a pixel with an earlier canvas view's, in row order (the cameras' order: depth, then the World's), gets targets of
-/// its own (up to [`MAX_OWN`] sets), the size Babylon gives a camera's texture ([`view_target_size`]); every other view
-/// draws into the surface's shared targets in its rectangle ([`view_pixels`]). So
+/// its own (up to [`MAX_OWN`] sets), the size of that rectangle ([`view_pixels`]); every other view draws into the
+/// surface's shared targets in its rectangle. So
 /// split screen and disjoint insets cost nothing more, and a picture-in-picture, a mirror or a minimap drawn over the
 /// main view gets its own depth, G-buffer, scene colour and finish, which present composes over the views before it.
 /// The first view always shares. Babylon's path gives every camera targets of its own (`geometryPasses.ts` 65-73,
@@ -1758,17 +1758,14 @@ pub(super) fn own_sets(kinds: &[u8], rects: &[[f32; 4]], size: [u32; 2]) -> OwnT
         if !CANVAS_KINDS.contains(&kinds[row]) {
             continue;
         }
-        let (Some(rect), Some(texture)) = (
-            view_pixels(rects[row], size),
-            view_target_size(rects[row], size),
-        ) else {
+        let Some(rect) = view_pixels(rects[row], size) else {
             continue;
         };
         let overlaps = seen[..seen_count]
             .iter()
             .any(|&earlier| overlap(earlier, rect));
         if overlaps && out.count() < MAX_OWN {
-            out.size[out.count()] = texture;
+            out.size[out.count()] = [rect[2], rect[3]];
             out.count += 1;
             out.set[row] = out.count;
         }
@@ -1884,17 +1881,17 @@ mod own_target_tests {
         let t = own_sets(&[0; 6], &rects, [1280, 720]);
         assert_eq!(sets(&t, 6), [0, 1, 2, 3, 4, 5]);
         assert_eq!(t.count(), 5);
-        // Babylon's `viewSize`: each side rounded (0.8 × 1280 = 1024, 0.8 × 720 = 576; 0.5 × 1280, 0.5 × 720)
+        // 0.8 × 1280 = 1024, 0.8 × 720 = 576; 0.5 × 1280, 0.5 × 720
         assert_eq!(t.size(2), [1024, 576]);
         assert_eq!(t.size(5), [640, 360]);
-        // a set's rectangle on the canvas and its texture differ by Babylon's rounding: the fixture's inset is 409
-        // pixels across and 410 texels
+        // a set is its rectangle's size on the canvas, edges rounded: the cameras3d fixture's inset (Babylon's texture is
+        // 410 × 245, stretched over 409 × 244 pixels)
         let t = own_sets(
             &[0, 0],
             &[[0.0, 0.0, 1.0, 1.0], [0.66, 0.62, 0.32, 0.34]],
             [1280, 720],
         );
-        assert_eq!(t.size(1), [410, 245]);
+        assert_eq!(t.size(1), [409, 245]);
     }
 
     #[test]

@@ -1353,11 +1353,9 @@ pub fn execute<D: Device>(
         status
     };
     if status != Status::Ok {
-        // a refused device: nothing the frame drew or restored is counted on
+        // a refused device: nothing the frame drew, restored or saved is counted on
         for step in &state.steps {
-            if step.kept != Kept::Nothing {
-                frame.frame.shadow_plan.forget_local(step.light, step.face);
-            }
+            frame.frame.shadow_plan.forget_local(step.light, step.face);
         }
     }
     status

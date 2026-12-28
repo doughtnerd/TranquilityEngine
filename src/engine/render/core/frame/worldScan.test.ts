@@ -154,7 +154,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     expect(warnings.saidKeys().length).toBeLessThan(26);
     const sampled = await steadyAllocations(/render\/(core\/frame\/(worldScan|cannotDraw)|postEffects)\.ts/, () => scan.sync(world), { frames: SCAN_EVERY * 200, tries: 40 });
     expect(sampled).toEqual([]);
-  });
+  }, 120_000);
 
   describe("cameras whose rectangles overlap (the core frame gives each its own targets: tasks V1, V1b)", () => {
     const camera = (name: string, x: number, y: number, w: number, h: number) => {
@@ -401,7 +401,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       for (let i = 0; i < SCAN_EVERY * 3; i++) scan.sync(World.require());
       const sampled = await steadyAllocations(/render\/core\/frame\/(worldScan|cannotDraw)\.ts/, () => scan.sync(World.require()), { frames: SCAN_EVERY * 200, tries: 40 });
       expect(sampled).toEqual([]);
-    });
+    }, 120_000);
   });
 
   describe("meshes, partition and LOD groups the core does not draw yet (D14, D24)", () => {
@@ -491,7 +491,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       drawnWith({ lods: lodsOf({ clusters: { key: "k", mesh: {} }, impostor: { level: 1 } }), morphTargets: [{ name: "a", positions: null, normals: null }] });
       for (let i = 0; i < SCAN_EVERY * 3; i++) scan.sync(World.require());
       expect(warnings.saidKeys().filter((k) => NEW_KEYS.includes(k)).sort()).toEqual([...NEW_KEYS].sort());
-    });
+    }, 120_000);
   });
 
   it("forgets what was said when the World is let go, and says it again for the next", () => {

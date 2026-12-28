@@ -11,13 +11,19 @@ use render_shader::fill::Contribution;
 use render_shader::frame::{self, Code, Request, Shader, Shaders, Template};
 use render_shader::geometry::GeometryVariant;
 use render_shader::key::ShaderKey;
-use render_shader::kind::{Hook, Hooks};
+use render_shader::kind::{Hook, Hooks, SlotFrame};
 use render_shader::{compose, Define};
 
 const RECORDS: &str = include_str!("../../../shaders/kinds/crowd_records.wgsl");
 const PALETTE: &str = include_str!("../../../shaders/kinds/crowd_palette.wgsl");
 const CULL: &str = include_str!("../../../shaders/kinds/crowd_cull.wgsl");
 const PULL: &str = include_str!("../../../shaders/kinds/crowd_pull.wgsl");
+const SLOTS: &str = include_str!("../../../shaders/kinds/crowd_slots.wgsl");
+const SLOT_FRAME: SlotFrame = SlotFrame {
+    world: "crowd_slots_world(vertex);",
+    previous: "crowd_slots_previous(vertex);",
+    end: "crowd_slots_end(vertex);",
+};
 const SCENE: &str = include_str!("../../../shaders/kinds/crowd_scene.wgsl");
 const CASTER: &str = include_str!("../../../shaders/kinds/crowd_caster.wgsl");
 const TIERS: [(&str, &str); 3] = [
@@ -56,7 +62,7 @@ fn every_tiers_chunks_compose_into_the_scene_templates() {
     for (tier, local) in TIERS {
         let hooks = Hooks::NONE
             .with(Hook::VertexInputs, VERTEX_INPUTS)
-            .with(Hook::Vertex, chunk(&[RECORDS, PULL, local, SCENE]))
+            .with(Hook::Vertex, chunk(&[RECORDS, PULL, local, SLOTS, SCENE]))
             .with(Hook::Varyings, VARYINGS);
         // a card has no tint, so no vertex colour
         let tint = if tier == "cards" { 0 } else { V::VERTEX_COLOR };
@@ -98,31 +104,36 @@ fn coded(shader: &Shader<'_>, template: &Template<'_>, defines: &[Define<'_>], h
     text
 }
 
-/// Ruling R132: a kind that makes the vertex itself composes a material's surface code to what it composed, and none
-/// of its vertex slots'.
+/// Ruling R132 as amended: a tier's modules hold a material's vertex code between the crowd's own statements, whatever
+/// layer its owner gives it, and naga takes them; surface code alone composes to what it would with none.
 #[test]
-fn a_tier_composes_a_materials_surface_code_unchanged_and_no_vertex_code() {
+fn a_tier_runs_a_materials_vertex_code_between_its_own_statements() {
     const SURFACE: [Code<'static>; 2] = [
         Code::new(Contribution::new("ember", "vertex.definitions", "fn ember_gain(a: f32) -> f32 {\n    return a * 0.5;\n}", &[])),
         Code::new(Contribution::new("ember", "albedoBlock", "surface.alpha = ember_gain(surface.alpha) + surface.own0.x;", &[])),
     ];
-    const VERTEX: Code<'static> = Code::new(Contribution::new(
-        "ember",
-        "vertex.position",
-        "vertex.pos_local.x += ember_gain(1.0);\nvertex.own0 = vec4f(vertex.pos_local, 1.0);",
-        &[],
-    ));
+    // the lowest and the highest layer an owner may give
+    let vertex = |slot, wgsl, layer| Code::new(Contribution { layer, ..Contribution::new("ember", slot, wgsl, &[]) });
     let shader = |code| Shader { id: 9, name: "graphs/ember", model: ShadingModel::Default, keywords: &[], code };
-    let [both, surface] = [[SURFACE[0], VERTEX, SURFACE[1]].to_vec(), SURFACE.to_vec()];
+    let surface = SURFACE.to_vec();
+    let both = [
+        SURFACE[0],
+        vertex("vertex.position", "vertex.pos_local.x += ember_gain(1.0);", 0),
+        vertex("vertex.world", "vertex.own1 = vec4f(vertex.pos_world, 1.0);", 0),
+        vertex("previousPosition", "vertex.prev_world.y += 1.0;", 0),
+        vertex("vertex.end", "vertex.own0 = vec4f(vertex.normal, 0.0);\nvertex.pos_world.y += 1.0;", u32::MAX),
+        SURFACE[1],
+    ]
+    .to_vec();
     let scene = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV | GeometryVariant::CUTOUT).defines();
     let caster = ["NORMAL", "CUTOUT", "FRAGMENT"].map(Define::on);
     for (tier, local) in TIERS {
         let chunks = Hooks::NONE
             .with(Hook::VertexInputs, VERTEX_INPUTS)
-            .with(Hook::Vertex, chunk(&[RECORDS, PULL, local, SCENE]))
+            .with(Hook::Vertex, chunk(&[RECORDS, PULL, local, SLOTS, SCENE]))
             .with(Hook::Varyings, VARYINGS)
-            .with(Hook::CasterVertex, chunk(&[RECORDS, PULL, local, CASTER]));
-        let hooks = chunks.without_vertex_code();
+            .with(Hook::CasterVertex, chunk(&[RECORDS, PULL, local, SLOTS, CASTER]));
+        let hooks = chunks.around_vertex_code(SLOT_FRAME);
         for (template, defines) in [
             (&frame::GEOMETRY, &scene[..]),
             (&frame::COLOUR, &scene[..]),
@@ -131,11 +142,23 @@ fn a_tier_composes_a_materials_surface_code_unchanged_and_no_vertex_code() {
         ] {
             let without = coded(&shader(&surface), template, defines, &hooks, tier);
             assert!(without.contains("surface.own0.x;"), "{tier} {}", template.name);
-            // surface code alone: the text a kind that takes vertex code has
+            // surface code alone: none of the crowd's statements
             assert_eq!(without, coded(&shader(&surface), template, defines, &chunks, tier), "{tier} {}", template.name);
-            // with vertex code: the same text, where a kind that takes it holds the code
-            assert_eq!(coded(&shader(&both), template, defines, &hooks, tier), without, "{tier} {}", template.name);
-            assert!(coded(&shader(&both), template, defines, &chunks, tier).contains("vertex.pos_local.x += ember_gain(1.0);"));
+            assert!(!without.contains("fn crowd_slots"), "{tier} {}", template.name);
+            // with vertex code: the calls of the slots' function, in order
+            let text = coded(&shader(&both), template, defines, &hooks, tier);
+            let calls: Vec<&str> = text.lines().filter_map(|line| line.trim().strip_suffix("(&vertex);")).collect();
+            let scene = [frame::GEOMETRY.name, frame::COLOUR.name].contains(&template.name);
+            let mut expected = vec!["ember__vertex_position", "myco_kind__vertex_world", "ember__vertex_world"];
+            if scene {
+                expected.extend(["myco_kind__previousPosition", "ember__previousPosition"]);
+            }
+            expected.extend(["ember__vertex_end", "myco_kind__vertex_end"]);
+            assert_eq!(calls, expected, "{tier} {}", template.name);
+            // what they do: the agent's matrix first, the crowd's place last
+            for line in ["(*vertex).pos_world = (crowd_world * vec4f((*vertex).pos_local, 1.0)).xyz;", "(*vertex).pos_world = crowd_place;"] {
+                assert!(text.contains(line), "{tier} {}: {line}", template.name);
+            }
         }
     }
 }
@@ -155,7 +178,7 @@ fn every_tiers_chunks_compose_into_the_caster_templates() {
     for (tier, vertex) in TIERS {
         let hooks = Hooks::NONE
             .with(Hook::VertexInputs, VERTEX_INPUTS)
-            .with(Hook::CasterVertex, chunk(&[RECORDS, PULL, vertex, CASTER]));
+            .with(Hook::CasterVertex, chunk(&[RECORDS, PULL, vertex, SLOTS, CASTER]));
         for (name, text, sets) in [
             ("caster", include_str!("../../../shaders/caster.wgsl"), cascades),
             ("local_caster", include_str!("../../../shaders/local_caster.wgsl"), local),

@@ -790,6 +790,102 @@ fn a_saved_layer_is_restored_in_a_later_frame_with_nothing_drawn() {
     }
 }
 
+/// A sun's two cascades kept over a 400 m ground and a car whose first surface is glass that casts nothing and whose
+/// second is paint: the scene, the car's drawable and the paint.
+fn glass_and_paint() -> (Scene, u32, u32) {
+    let mut scene = Scene::new(Tier::of(1, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
+    let material = scene.opaque();
+    scene.caster(material, 0.0, 400.0);
+    let glass = scene.host.material(material_surface::OPAQUE, 0);
+    let paint = scene.opaque();
+    let mesh = scene.host.cube(&mut scene.device);
+    let batch = scene.host.two_slot_batch(mesh, [glass, paint]);
+    let car = scene.cast(batch, big(2.0, 350.0));
+    scene.settle();
+    assert!(ours(&scene.frame()).is_empty(), "kept");
+    (scene, car, paint)
+}
+
+/// Task FX4 (finding S1), with the two tests after it: the caches are told of a caster by every material its batch
+/// draws with, not by its first alone.
+#[test]
+fn a_caster_whose_first_material_does_not_cast_starts_moving_by_its_second() {
+    let (mut scene, car, _) = glass_and_paint();
+    let cascades = cascades_texture(&scene);
+    scene.begin();
+    scene.place(car, big(2.5, 350.0));
+    assert_eq!(
+        rows_of(&scene.end(), cascades),
+        (
+            vec![(0, true, 1), (0, false, 1), (1, true, 1), (1, false, 1)],
+            vec![(true, 0), (true, 1)]
+        ),
+        "the still casters without it, saved, and the paint drawn over them"
+    );
+}
+
+#[test]
+fn an_edit_of_a_casters_second_material_draws_the_still_casters_again() {
+    let (mut scene, _, paint) = glass_and_paint();
+    let cascades = cascades_texture(&scene);
+    scene.begin();
+    scene.host.material_uv_rotation(paint, 0.5);
+    assert_eq!(
+        rows_of(&scene.end(), cascades),
+        (vec![(0, true, 2), (1, true, 2)], vec![]),
+        "the ground and the paint"
+    );
+    assert!(ours(&scene.frame()).is_empty(), "then kept");
+}
+
+#[test]
+fn a_caster_whose_second_material_always_moves_is_a_mover() {
+    let (mut scene, _, paint) = glass_and_paint();
+    let cascades = cascades_texture(&scene);
+    scene.begin();
+    scene.host.material_flags(paint, material_flags::CASTS | material_flags::SHADOW_MOVES);
+    scene.end();
+    for _ in 0..4 {
+        let (_, copies) = rows_of(&scene.frame(), cascades);
+        assert_eq!(copies, [(false, 0), (false, 1)], "its layers restored each frame");
+    }
+}
+
+/// Task FX4 (finding S8): a frame the device refuses saved nothing, so the next one restores nothing from that save.
+#[test]
+fn a_save_the_device_refused_is_not_restored_and_the_layer_is_drawn_again() {
+    let mut scene = Scene::new(Tier::of(1, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
+    let material = scene.opaque();
+    scene.caster(material, 0.0, 400.0);
+    scene.settle();
+    let cascades = cascades_texture(&scene);
+    assert!(ours(&scene.frame()).is_empty(), "kept");
+
+    // a caster that always moves (a crossfade's batch) appears over the kept layers: they are saved as they are, with
+    // no still pass before the save, and the device refuses the frame's writes
+    scene.begin();
+    let mesh = scene.host.cube(&mut scene.device);
+    let batch = scene.host.fade_batch(mesh, material);
+    scene.cast(batch, big(2.0, 350.0));
+    scene.host.plan();
+    scene.device.refuse_writes = true;
+    let status = frame::execute_frame(&mut scene.host.core, &mut scene.device, scene.surface);
+    scene.device.refuse_writes = false;
+    assert_eq!(status, Status::Device);
+    assert!(
+        scene.device.inner.take_log().copies.is_empty(),
+        "nothing was saved"
+    );
+
+    // the next frame draws each layer's still casters, saves them and draws the mover over them
+    let (passes, copies) = rows_of(&scene.frame(), cascades);
+    let drawn: Vec<_> = passes.iter().map(|&(layer, clear, _)| (layer, clear)).collect();
+    assert_eq!(drawn, [(0, true), (0, false), (1, true), (1, false)]);
+    assert_eq!(copies, [(true, 0), (true, 1)], "saves, and no restore");
+}
+
 #[test]
 fn a_moving_pass_after_a_restore_loads_the_restored_layer() {
     let mut scene = Scene::new(Tier::of(1, 2, 10));

@@ -85,8 +85,8 @@ test("cameras3d: the README's expected difference is printed beside the small vi
   const text = reportText(run(rows, { sample: "cameras3d", captures }));
   const block = (camera, target) => text.split(`/ camera ${camera} (the core`)[1].split(`  ${target}:`)[1].split(/\n {2}(?=\S)|\n\n/)[0];
   assert.doesNotMatch(block(0, "scene_colour"), /expected/, "the main view's own targets are not affected");
-  assert.match(block(0, "finish"), /the canvas at this camera's rectangle holds camera 1 \(1.68, its contents about 6 % narrower on Babylon's side\) and camera 2 \(1.57, its contents about 13 % narrower/);
-  assert.match(block(1, "scene_colour"), /expected \(fixtures\/cameras3d\/README.md\): Babylon's path projects every camera after the first with the canvas's aspect \(1.78\), the core with the camera's rectangle's \(1.68\): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's/);
+  assert.match(block(0, "finish"), /the canvas at this camera's rectangle holds camera 1 \(1.67, its contents about 6 % narrower on Babylon's side\) and camera 2 \(1.57, its contents about 13 % narrower/);
+  assert.match(block(1, "scene_colour"), /expected \(fixtures\/cameras3d\/README.md\): Babylon's path projects every camera after the first with the canvas's aspect \(1.78\), the core with the camera's rectangle's \(1.67\): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's/);
   assert.match(block(2, "scene_colour"), /\(1.57\): this camera's contents differ in width by about 13 %/);
   assert.match(text.split("  canvas:")[1], /the canvas holds camera 1 .* and camera 2 /);
 });

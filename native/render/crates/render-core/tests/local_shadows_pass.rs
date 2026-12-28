@@ -2268,6 +2268,86 @@ impl Device for NoTextures<'_> {
     }
 }
 
+/// A scene under one point light (and a cascaded sun when `sun`) whose maps are kept, and a frame begun in which a
+/// caster that always moves (a crossfade's batch) appears beside the light on +X: face 0 is saved as it is, with no
+/// still pass before the save.
+fn a_save_planned(sun: bool) -> Scene {
+    let mut scene = Scene::new();
+    if sun {
+        scene.tier = (2, 1);
+        scene.sun();
+    }
+    scene.point(POINT_AT);
+    let material = scene.opaque();
+    scene.caster(material, [0.0, 0.0, 0.0], 2.0);
+    scene.settle();
+    for _ in 0..PATIENCE {
+        scene.frame();
+    }
+    scene.begin();
+    let mesh = scene.host.cube(&mut scene.device);
+    let batch = scene.host.fade_batch(mesh, material);
+    let mover = scene.host.drawable(batch, cube_at([6.0, 3.0, 0.0], 2.0));
+    scene.casts(mover, true);
+    scene.host.plan();
+    scene
+}
+
+/// The frame after one refused at a save: face 0's still casters are drawn again and saved, and nothing is restored
+/// from the save that was never made.
+fn face_0_is_drawn_again(scene: &mut Scene) {
+    let log = scene.frame();
+    let loads: Vec<bool> = face_passes(&log, 0).iter().map(|face| face.0).collect();
+    assert_eq!(loads, [false, true], "the still casters, then the mover");
+    let map = scene.array(POINT_MAP).unwrap();
+    let copies: Vec<_> = log
+        .copies
+        .iter()
+        .map(|record| record.copy)
+        .filter(|copy| copy.source == map || copy.destination == map)
+        .collect();
+    assert_eq!(copies.len(), 1);
+    assert_eq!((copies[0].source, copies[0].source_layer), (map, 0), "a save");
+}
+
+/// Task FX4 (finding S8): the local pass is refused by the device.
+#[test]
+fn a_faces_save_the_device_refused_is_not_restored_and_the_face_is_drawn_again() {
+    let mut scene = a_save_planned(false);
+    scene.device.refuse_writes = true;
+    let status = frame::execute_frame(&mut scene.host.core, &mut scene.device, scene.surface);
+    scene.device.refuse_writes = false;
+    assert_eq!(status, Status::Device);
+    assert!(scene.device.inner.take_log().copies.is_empty());
+    face_0_is_drawn_again(&mut scene);
+}
+
+/// As above, with a pass before the local maps' refused (the cascades', which has the same caster to upload): the
+/// local pass does not run at all.
+#[test]
+fn a_face_planned_in_a_frame_that_stopped_before_the_local_maps_is_drawn_again() {
+    let mut scene = a_save_planned(true);
+    scene.device.refuse_writes = true;
+    let status = frame::execute_frame(&mut scene.host.core, &mut scene.device, scene.surface);
+    scene.device.refuse_writes = false;
+    assert_eq!(status, Status::Device);
+    assert!(scene.device.inner.take_log().copies.is_empty());
+    face_0_is_drawn_again(&mut scene);
+}
+
+/// As above, with the device lost while the frame's pipelines are asked for: no pass runs.
+#[test]
+fn a_face_planned_in_a_frame_whose_pipelines_could_not_be_asked_for_is_drawn_again() {
+    let mut scene = a_save_planned(false);
+    scene.device.lose_pipelines = true;
+    let status = frame::execute_frame(&mut scene.host.core, &mut scene.device, scene.surface);
+    scene.device.lose_pipelines = false;
+    assert_eq!(status, Status::Device);
+    let log = scene.device.inner.take_log();
+    assert!(log.copies.is_empty() && log.passes.is_empty());
+    face_0_is_drawn_again(&mut scene);
+}
+
 #[test]
 fn a_frame_whose_graph_does_not_compile_keeps_none_of_the_faces_it_planned() {
     let mut scene = Scene::new();

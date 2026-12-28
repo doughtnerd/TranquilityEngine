@@ -72,10 +72,9 @@ const MAX_COMMANDS: usize = 5 * MAX_VIEWS;
 /// The pass's own key values start here: a key's local value is this plus a surface format's code
 /// ([`format_code`]), so the values below it (0 to 255) are no pipeline of this pass.
 const KEY_BASE: u32 = 0x100;
-/// A key's bit (task V1): the view's finish is its own set's (its graph view's instance, V1b), the size Babylon gives
-/// the camera's texture (`rect::view_target_size`), read through the triangle's coordinates across the viewport
-/// (`vs_view`, `fs_view`) rather than at the surface's pixel, so it is stretched over its rectangle on the canvas
-/// (`rect::view_pixels`) as Babylon's finish pass stretches it.
+/// A key's bit (task V1): the view's finish is its own set's (its graph view's instance, V1b), the size of its
+/// rectangle on the canvas (`rect::view_pixels`), read through the triangle's coordinates across the viewport
+/// (`vs_view`, `fs_view`) rather than at the surface's pixel: a texel a pixel.
 const KEY_OWN: u32 = 0x200;
 /// With [`KEY_OWN`]: the view draws over the views before it, its finish's alpha its coverage (Babylon's
 /// `ALPHA_COMBINE` for a camera after the first that does not clear, `postChain.ts` 233).
