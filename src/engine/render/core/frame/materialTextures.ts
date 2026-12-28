@@ -123,9 +123,17 @@ function textureCalls(host: CoreHost): TextureCalls | null {
   return call.texture_alloc && call.texture_stage && call.texture_write && call.texture_free ? (call as TextureCalls) : null;
 }
 
+/** What a texture is shared by: its project path, or for a model's own texture with none, its object. */
+type TextureKey = string | TextureInfo;
+
+function keyOf(texture: MaterialTextureRef): TextureKey {
+  if (typeof texture === "string") return normalizeAssetPath(texture);
+  return texture.path ? normalizeAssetPath(texture.path) : texture;
+}
+
 /** One texture asked for: its image, its use, its core handle once sent, and who holds it. */
 interface Entry {
-  readonly key: string;
+  readonly key: TextureKey;
   /** What is decoded for it: its project path once its file changed (a model's own bytes are the file's of before). */
   texture: MaterialTextureRef;
   readonly usage: TextureUsage;
@@ -173,11 +181,9 @@ export class MaterialTextures implements MaterialTextureSource {
   version = 0;
   /** Every texture sent to the core, with its GPU bytes and re-fetch key (`assetsTextures.ts`). */
   readonly assets = new TextureAssets();
-  private readonly byKey = new Map<string, Entry>();
+  /** The textures held, by use and then by {@link keyOf}. A row written again looks each up: no key is made for that. */
+  private readonly byKey: Readonly<Record<TextureUsage, Map<TextureKey, Entry>>> = { color: new Map(), data: new Map() };
   private readonly byRefetch = new Map<number, Entry>();
-  /** A key for each model texture shared by object (one with no project path). */
-  private readonly objects = new WeakMap<TextureInfo, number>();
-  private nextObject = 1;
   private nextRefetch = 1;
   private readonly calls: TextureCalls | null;
   /** The textures whose level 0 the core has not taken yet ({@link Entry.waiting}). */
@@ -220,12 +226,12 @@ export class MaterialTextures implements MaterialTextureSource {
       }
       return 0;
     }
-    const key = this.keyOf(texture, usage);
-    let entry = this.byKey.get(key);
+    const key = keyOf(texture);
+    let entry = this.byKey[usage].get(key);
     if (entry === undefined) {
       const mips = this.levels ?? (typeof texture === "string" && !Assets.importSettings(normalizeAssetPath(texture)).mipmaps ? 1 : GENERATE_MIPS);
       entry = { key, texture: this.loadable(texture), usage, read: 0, width: 0, height: 0, handle: 0, device: -1, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, mips, waiting: null, refetching: null };
-      this.byKey.set(key, entry);
+      this.byKey[usage].set(key, entry);
       this.byRefetch.set(entry.refetch, entry);
       this.unheard ??= Assets.onChanged(this.fileChanged);
       this.load(entry);
@@ -237,21 +243,21 @@ export class MaterialTextures implements MaterialTextureSource {
   /**
    * The handle of `texture` read as `usage` while the core holds its level 0 on the device it is on, else 0: a texture
    * loading, waiting to be taken, or lost with a device and not back. For a row whose draws a texture not whole leaves
-   * out. Takes no reference; asks for nothing; for a model texture object it allocates nothing but the key it is found by.
+   * out. Takes no reference; asks for nothing; allocates nothing.
    */
   whole(texture: MaterialTextureRef, usage: TextureUsage): number {
-    const entry = this.byKey.get(this.keyOf(texture, usage));
+    const entry = this.byKey[usage].get(keyOf(texture));
     return entry !== undefined && entry.device === this.context.host.deviceAttaches ? entry.handle : 0;
   }
 
   /** Gives back one reference to `texture` read as `usage`; the last frees the core's texture. */
   release(texture: MaterialTextureRef, usage: TextureUsage): void {
-    const entry = this.byKey.get(this.keyOf(texture, usage));
+    const entry = this.byKey[usage].get(keyOf(texture));
     if (entry === undefined || --entry.refs > 0) return;
     if (entry.waiting !== null) this.stopOffering(entry);
-    this.byKey.delete(entry.key);
+    this.byKey[usage].delete(entry.key);
     this.byRefetch.delete(entry.refetch);
-    if (this.byKey.size === 0) {
+    if (this.byRefetch.size === 0) {
       this.unheard?.();
       this.unheard = null;
     }
@@ -305,7 +311,7 @@ export class MaterialTextures implements MaterialTextureSource {
   /** The project file at `path` changed: each texture read from it is decoded again (the file's header). */
   private readonly fileChanged = (path: string): void => {
     for (const usage of USAGES) {
-      const entry = this.byKey.get(`p:${path}:${usage}`);
+      const entry = this.byKey[usage].get(path);
       if (entry === undefined) continue;
       entry.texture = path;
       entry.failed = false;
@@ -352,15 +358,6 @@ export class MaterialTextures implements MaterialTextureSource {
     offering.pop();
   }
 
-  /** The key of `texture` read as `usage`: its project path, or the model texture object's own number. */
-  private keyOf(texture: MaterialTextureRef, usage: TextureUsage): string {
-    if (typeof texture === "string") return `p:${normalizeAssetPath(texture)}:${usage}`;
-    if (texture.path) return `p:${normalizeAssetPath(texture.path)}:${usage}`;
-    let id = this.objects.get(texture);
-    if (id === undefined) this.objects.set(texture, (id = this.nextObject++));
-    return `m:${id}:${usage}`;
-  }
-
   /** What to decode for `texture`: a model texture with a project path is read as that path. */
   private loadable(texture: MaterialTextureRef): MaterialTextureRef {
     return typeof texture !== "string" && texture.path && !texture.src && !texture.bytes && !texture.image ? texture.path : texture;
@@ -371,7 +368,7 @@ export class MaterialTextures implements MaterialTextureSource {
     const read = ++entry.read;
     this.decode(entry.texture).then(
       (image) => {
-        if (this.byKey.get(entry.key) !== entry || entry.read !== read) return; // released, or its file changed, meanwhile
+        if (this.byRefetch.get(entry.refetch) !== entry || entry.read !== read) return; // released, or its file changed, meanwhile
         const calls = this.calls!;
         const handle = calls.texture_alloc(image.width, image.height, 1, entry.usage === "color" ? FORMAT_SRGB : FORMAT_LINEAR, entry.mips) >>> 0;
         const taken = handle === 0 ? -1 : this.write(handle, image);
@@ -394,7 +391,7 @@ export class MaterialTextures implements MaterialTextureSource {
         this.version++;
       },
       (err: unknown) => {
-        if (this.byKey.get(entry.key) === entry && entry.read === read) this.fail(entry, (err as Error)?.message ?? String(err));
+        if (this.byRefetch.get(entry.refetch) === entry && entry.read === read) this.fail(entry, (err as Error)?.message ?? String(err));
       },
     );
   }
