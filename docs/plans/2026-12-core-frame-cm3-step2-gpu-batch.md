@@ -78,7 +78,7 @@ expected); `clusters3d` (FX12: no storage-buffer validation error, `frame.cluste
 `clusterMemory`; the real device's `limits` path in `CoreHost.deviceLimit` has never run); `static3d` and
 `impostor3d` (FX5's C10: more pipelines made ahead, no hitch at a fade's end).
 
-**After fix round 3, continued (FX9, FX14, FX16, FX18 to FX24).**
+**After fix round 3, continued (FX9, FX14, FX16, FX18 to FX26).**
 - **FX9 (the host's rows):** `static3d`, `crowds3d`, `lightmap3d`, `basic3d`, `instances3d`, `shadows3d` as
   regressions; specs `render-core-lists`, `render-core-o1`, `render-core-d24`, `render-core-d24b`,
   `render-core-d8c`, `render-core-c20` once more (their row writers changed).
@@ -119,6 +119,16 @@ expected); `clusters3d` (FX12: no storage-buffer validation error, `frame.cluste
   run's. `clusters3d`: no page refused (a refused root draws the mesh plain, with a warning). No fixture has
   a hashed cutout on a crowd: K30 (the dither holds still on a moving limb) is judged by eye on one made
   there, or left to wave 3's D14.
+- **FX25 (the worker path again):** the same picture as the page path; meshes and static cells appear one or two
+  frames later than before (a mesh is sent once the worker's core took it). A mesh part past the device's
+  `maxBufferSize` gives one named warning and its cell is named after 60 frames (no fixture has one). The
+  restart cases: a device the core does not take is said, counted, and never given twice.
+- **FX26:** `static3d`, `crowds3d`, `lightmap3d`, `graph3d` unchanged, with no new refusal line. In the editor:
+  bake a scene's lighting again while it is drawn (no frame with new atlases under the old rectangles); bake a
+  running crowd again (no mixed tiers; one encode a bake). **`npm run build` first**: the engine library's
+  typecheck (`tsconfig.engine.json`) was failing until FX25's batch (T-j).
+- **T-i:** `npx vitest run src/plugins/crowds/runtime/sim.test.ts src/engine/scene/partition/recycle.test.ts`
+  (two sampled allocation tests that fail in the container).
 - **K27:** the clusters' WGSL kernels are executed for the first time by these runs (no test executes them: only
   constants, struct words and compilation tie them to the CPU twin): a wrong cut, a missing cluster or a
   flicker at `yaw15` or `low` is read against the twin's formula first.
