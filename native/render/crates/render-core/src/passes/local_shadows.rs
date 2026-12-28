@@ -163,8 +163,6 @@ const LOCAL_CASTER: &str = include_str!("../../../../shaders/local_caster.wgsl")
 
 /// The pass's name: its graph passes', its labels' first part.
 const NAME: &str = keys::Pass::LocalShadows.name();
-/// What a refused group of a draw's own textures is kept under (`caster_draws::say_material`).
-const DRAW_NAME: &str = "localShadows/draw";
 /// The render passes and the encoder, as the device labels them.
 const SPOT_LABEL: &str = "localShadows/casters/spot";
 const POINT_LABEL: &str = "localShadows/casters/point";
@@ -1719,7 +1717,7 @@ fn perform<D: Device>(
                     );
                     refused = caster_draws::say_material(
                         frame,
-                        [NAME, DRAW_NAME],
+                        NAME,
                         &draw,
                         cutout.1.is_some(),
                     );

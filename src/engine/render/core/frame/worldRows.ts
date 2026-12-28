@@ -33,10 +33,10 @@
  *
  * **A frame.** `sync` notes what changed: the renderers again when the World's structure moved (a component added,
  * removed, enabled or disabled, a node destroyed or moved in the tree), those `MeshRenderer._changes` logged since its
- * cursor, those whose model loaded. `prepare` resolves what the changed renderers draw and counts the rows they need;
- * `write` makes the rows that are missing, writes the changed renderers' rows, a moved node's matrix and a changed
- * layer, then the views; `apply` reads the visibility answer's main view. A steady frame reads each renderer's
- * `tVersion` and layer, writes nothing and allocates nothing.
+ * cursor, those whose model has other meshes since a model loaded or a project file changed. `prepare` resolves what
+ * the changed renderers draw and counts the rows they need; `write` makes the rows that are missing, writes the changed
+ * renderers' rows, a moved node's matrix and a changed layer, then the views; `apply` reads the visibility answer's
+ * main view. A steady frame reads each renderer's `tVersion` and layer, writes nothing and allocates nothing.
  *
  * **Occlusion** (task O1; Babylon's frame: `coreMeshRows.ts` and `coreViewRows.ts`' `askOcclusion`). One core frame
  * `Occluders` writer for the World, shared with its HLOD proxies' rows (`hlodRows.ts`): what each renderer occludes with
@@ -82,7 +82,8 @@ import type { Component } from "../../../core/Component";
 import type { World } from "../../../core/World";
 import { submeshRows } from "../../../scene/modelRows";
 import type { ClusterMesh } from "../../../models/clusters/types";
-import { DEFAULT_SLOT, materialSlots, meshesIfLoaded, modelLoadVersion, type ModelMesh, type SurfaceInfo } from "../../../scene/models";
+import { Assets } from "../../../scene/Assets";
+import { beginMeshLookups, DEFAULT_SLOT, endMeshLookups, materialSlots, meshesIfLoaded, modelLoadVersion, type ModelMesh, type SurfaceInfo } from "../../../scene/models";
 import { MeshRenderer } from "../../meshRenderer";
 import { meshBounds } from "../../visibility/bounds";
 import {
@@ -116,6 +117,7 @@ import { ClusterRows } from "./clusterRows";
 import { worldLightmaps, type LightmapAtlas, type RendererLightmap } from "../../lightmaps/worldLightmaps";
 import { LightmapRows, type LightmapRow } from "./lightmapRows";
 import { listRoom } from "./listRoom";
+import { sameMeshes } from "./meshLists";
 import { LodRows } from "./lodRows";
 import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout } from "./meshBytes";
 import { HlodRows } from "./hlodRows";
@@ -275,6 +277,8 @@ class WorldRows implements RowWriter {
   private structure = -1;
   private cursor = -1;
   private loads = -1;
+  /** `Assets._version` when the models were last asked for. */
+  private files = -1;
   private lodVersion = -1;
   /** The material writer's `version` when the runs were last resolved. */
   private materials = -1;
@@ -358,16 +362,19 @@ class WorldRows implements RowWriter {
       }
     }
     this.cursor = changes.end;
-    const loads = modelLoadVersion();
-    if (loads !== this.loads) {
+    // A model loaded, or a project file changed: the look is what loads a model again whose file or import settings
+    // changed (`meshesIfLoaded`: nothing else need ask for one these rows alone draw, Q10). One whose meshes are the
+    // same stays (Q14). A load the look starts moves the version: it looks once more the next frame.
+    const loads = modelLoadVersion(), files = Assets._version;
+    if (loads !== this.loads || files !== this.files) {
       this.loads = loads;
-      this.statics.modelsChanged();
-      const entries = this.entries;
-      for (let i = 0; i < entries.length; i++) if (meshesIfLoaded(entries[i]!.renderer.mesh) !== entries[i]!.sources) this.queue(entries[i]!);
+      this.files = files;
+      this.modelsChanged();
     }
     // A material file loaded or changed: every renderer's runs are keyed again (a run whose rows resolve the same is
     // kept; one of another kind is made, and the old one freed with its last user).
     // The static blocks' and the proxies' draws likewise (H1). A bake read or written: every renderer's place in it.
+    this.lightmaps.follow(worldLightmaps(world));
     const materials = materialRunsOf(this.host).version, baked = worldLightmaps(world).generation;
     if (materials !== this.materials) {
       this.statics.materialsChanged();
@@ -496,6 +503,7 @@ class WorldRows implements RowWriter {
     this.statics.release();
     this.proxies.release();
     this.crowds.release();
+    this.lightmaps.unfollow();
     const world = this.world;
     if (world !== null && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);
     this.lod.release();
@@ -548,6 +556,18 @@ class WorldRows implements RowWriter {
       }
     }
     entries.length = kept;
+  }
+
+  /** Every model drawn is asked for again: the renderers and the static blocks whose model has other meshes now follow it. */
+  private modelsChanged(): void {
+    beginMeshLookups(); // each model asked for once, whoever draws it
+    try {
+      this.statics.modelsChanged();
+      const entries = this.entries;
+      for (let i = 0; i < entries.length; i++) if (!sameMeshes(meshesIfLoaded(entries[i]!.renderer.mesh), entries[i]!.sources)) this.queue(entries[i]!);
+    } finally {
+      endMeshLookups();
+    }
   }
 
   private queue(e: Entry): void {
@@ -1155,7 +1175,7 @@ class WorldRows implements RowWriter {
     this.baked = -1;
     this.newMeshes.length = this.newRuns.length = this.newBatches.length = 0;
     this.held = this.submeshesHeld = this.materialsHeld = this.fading = this.batchDraws = 0;
-    this.structure = this.cursor = this.loads = this.lodVersion = this.materials = -1;
+    this.structure = this.cursor = this.loads = this.files = this.lodVersion = this.materials = -1;
     this.recheck = false;
     this.world = null;
   }

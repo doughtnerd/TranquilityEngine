@@ -470,25 +470,25 @@ export function endMeshLookups(): void {
 }
 
 function resolveMeshes(ref: string): readonly ModelMesh[] | null {
-  if (!ref) return [];
+  if (!ref) return NO_MESHES;
   if (ref.startsWith(BUILTIN_PREFIX)) return builtinMeshes(ref);
   const { path, slice } = splitSpriteRef(ref); // normalised by it, and kept per reference
   let promise: Promise<ModelData>;
   try {
     if (!Assets.has(path)) {
       warnOnce(`Mesh "${ref}": no such asset.`);
-      return [];
+      return NO_MESHES;
     }
     promise = loadModel(path);
   } catch (err) {
     warnOnce(`Mesh "${ref}": ${(err as Error).message}`);
-    return [];
+    return NO_MESHES;
   }
   const entry = cache.get(path);
   if (!entry || entry.promise !== promise) return null;
   if (entry.error) {
     warnOnce(`Couldn't load the model ${path}: ${(entry.error as Error)?.message ?? entry.error}`);
-    return [];
+    return NO_MESHES;
   }
   if (!entry.data) return null;
   return selectMeshes(entry.data, path, slice);
@@ -496,28 +496,45 @@ function resolveMeshes(ref: string): readonly ModelMesh[] | null {
 
 /** @internal Like `meshesIfLoaded`, but waits for the model. */
 export async function loadMeshes(ref: string): Promise<readonly ModelMesh[]> {
-  if (!ref) return [];
+  if (!ref) return NO_MESHES;
   if (ref.startsWith(BUILTIN_PREFIX)) return builtinMeshes(ref);
   const { path, slice } = splitSpriteRef(normalizeAssetPath(ref));
   return selectMeshes(await loadModel(path), path, slice);
 }
 
+/** The meshes of a reference that has none: one list, so an answer can be told from the last by what it is (H9). */
+const NO_MESHES: readonly ModelMesh[] = Object.freeze([]);
+
+/** What a reference's `#name` names of one loaded model, as the lists it answers: the same ones while the model is the same. */
+interface Slice {
+  /** The mesh in model space; none when the model has no such mesh. */
+  readonly list: readonly ModelMesh[];
+  /** The mesh in its node's space, once that was asked for; `list` where the reference pins it to model space. */
+  inNode: readonly ModelMesh[] | null;
+}
+
+/** Each loaded model's slices, by what follows the `#`: asked once a frame for each model drawn, so a look after the first makes nothing. */
+const slices = new WeakMap<ModelData, Map<string, Slice>>();
+
 function selectMeshes(data: ModelData, path: string, ref: string | null): readonly ModelMesh[] {
   if (ref === null) return data.meshes;
-  const modelSpace = ref.endsWith(MODEL_SPACE_SUFFIX);
-  const slice = modelSpace ? ref.slice(0, -MODEL_SPACE_SUFFIX.length) : ref;
-  // A loop, not `find`: a closure over `slice` made V8 allocate this function's context on every call, a whole model's
-  // (asked once a frame per model drawn) included.
-  let mesh: ModelMesh | undefined;
-  for (let i = 0; i < data.meshes.length && !mesh; i++) if (data.meshes[i].name === slice) mesh = data.meshes[i];
-  if (!mesh) {
-    warnOnce(`${path} has no mesh named "${slice}".`);
-    return [];
-  }
+  let ofModel = slices.get(data);
+  if (!ofModel) slices.set(data, (ofModel = new Map()));
+  let slice = ofModel.get(ref);
+  if (!slice) ofModel.set(ref, (slice = sliceOf(data, path, ref)));
   // ADR 0118: with node pivots, one mesh on its own is in its node's space (a whole model stays in model
   // space); `#Part#model` (what scene format 1 files migrate to) pins it to model space.
-  const part = withoutImpostor(mesh);
-  return [!modelSpace && Assets.importSettings(path).pivots === "node" ? nodeSpaceMesh(part) : part];
+  if (Assets.importSettings(path).pivots !== "node") return slice.list;
+  return (slice.inNode ??= Object.freeze([nodeSpaceMesh(slice.list[0]!)]));
+}
+
+function sliceOf(data: ModelData, path: string, ref: string): Slice {
+  const modelSpace = ref.endsWith(MODEL_SPACE_SUFFIX);
+  const name = modelSpace ? ref.slice(0, -MODEL_SPACE_SUFFIX.length) : ref;
+  const mesh = data.meshes.find((m) => m.name === name);
+  if (!mesh) warnOnce(`${path} has no mesh named "${name}".`);
+  const list = mesh ? Object.freeze([withoutImpostor(mesh)]) : NO_MESHES;
+  return { list, inNode: mesh && !modelSpace ? null : list };
 }
 
 const partOf = new WeakMap<ModelMesh, ModelMesh>();
@@ -701,7 +718,7 @@ function builtinMeshesOf(ref: string): readonly ModelMesh[] {
   const name = ref.slice(BUILTIN_PREFIX.length) as BuiltinMesh;
   if (!BUILTIN_MESHES.includes(name)) {
     warnOnce(`Unknown built-in mesh "${ref}"; use one of ${BUILTIN_MESHES.map((m) => BUILTIN_PREFIX + m).join(", ")}.`);
-    return [];
+    return NO_MESHES;
   }
   let data = builtins.get(name);
   if (!data) {

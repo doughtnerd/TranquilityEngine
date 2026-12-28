@@ -25,6 +25,14 @@ export function nameMaterialRows(memory: CoreMemory, name: MaterialName): void {
   names.set(memory, name);
 }
 
+/**
+ * Whether text id `textId` is one refusal's own (`render-core`'s `refused.rs`: `TEXT` in the high half, the refusal's
+ * number in the low 16 bits, which wrap): the core has said it once, and the next record of the id is another refusal.
+ */
+export function isRefusal(textId: number): boolean {
+  return textId >>> 16 === 0x7265;
+}
+
 /** The words of error text `textId`, with a material's name in the place of its row; null when the core has none. */
 export function errorWords(memory: CoreMemory, textId: number): string | null {
   const call: Pick<CoreMemory["call"], "args_ptr"> & ErrorTextCall = memory.call;

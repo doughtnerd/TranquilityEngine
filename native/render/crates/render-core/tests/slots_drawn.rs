@@ -67,6 +67,8 @@ const BLOCK: (u32, u32) = (256, 64);
 struct Carded {
     made: Made,
     textures: [u32; 2],
+    /// A second draw of the same material row in the views, with these textures of its own; none: no second draw.
+    also: [u32; 2],
 }
 
 impl Kind for Carded {
@@ -78,7 +80,8 @@ impl Kind for Carded {
             return false;
         }
         let (first, count, _) = plan.pack_range(range.first, range.count, 0);
-        if count != 0 {
+        let draws = 1 + usize::from(self.also != [0; 2]);
+        for textures in [self.textures, self.also].into_iter().take(if count == 0 { 0 } else { draws }) {
             let (row, handle, layout) = self.made.first;
             plan.push(
                 DrawRecord::mesh(Self::KEY, row, handle)
@@ -86,7 +89,7 @@ impl Kind for Carded {
                     .with_indices(0, CUBE_INDICES)
                     .with_instances(Instances::Packed { first, count })
                     .with_surface(self.made.material, variant_of(layout), 0)
-                    .with_textures(self.textures),
+                    .with_textures(textures),
             );
         }
         true
@@ -276,6 +279,7 @@ fn start(surface: u8, textures: impl FnOnce(&mut Scene) -> [u32; 2]) -> (Scene, 
         Carded {
             made: scene.made,
             textures,
+            also: [0; 2],
         },
         BuiltIn::default(),
     );
@@ -693,6 +697,42 @@ fn a_lightmapped_batch_binds_its_atlases_and_its_instances_carry_their_rectangle
     }
     assert_eq!(registry(&mut kinds).refusals().count(), 0);
     assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
+}
+
+/// A draw refused each time it comes back is said once, whatever another draw of its material row does (Q16).
+#[test]
+fn a_draw_the_device_refuses_is_said_once_while_another_of_its_row_is_drawn_every_frame() {
+    let (mut scene, _, mut kinds) = start(material_surface::OPAQUE, |scene| [texture(scene, true), 0]);
+    frames_of(&mut scene, &mut kinds, 2 * WARM);
+    let said = |scene: &Scene| -> Vec<String> {
+        let results = &scene.host.core.frame.results;
+        let words = |id: u32| results.refused(render_core::refused::TEXT + id);
+        (0..64).filter_map(words).map(String::from).collect()
+    };
+    assert_eq!(said(&scene), [""; 0]);
+    // from here on a material group is refused when it is made: the drawn row's groups are cached, the other's is new
+    let other = texture(&mut scene, true);
+    scene.device.refuse_group = Some("gbuffer/material/scene");
+    let mut first = None;
+    for _ in 0..4 {
+        kinds.0.also = [other, 0];
+        scene.frame(&mut kinds);
+        kinds.0.also = [0; 2];
+        // (a frame's counts are given out at the next)
+        scene.frame(&mut kinds);
+        assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 2, "one in each scene pass");
+        scene.frame(&mut kinds);
+        assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
+        // the same line under the same id: one repeated would have an id of its own, where the first is forgotten
+        let results = &scene.host.core.frame.results;
+        let ids: Vec<u32> = (0..64).filter(|id| results.refused(render_core::refused::TEXT + id).is_some()).collect();
+        assert_eq!(ids, *first.get_or_insert(ids.clone()), "said once");
+    }
+    let lines = said(&scene);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let row = gbuffer_host::common::row(scene.made.material);
+    let start = format!("material row {row}, in a draw with textures {other} and 0 of its own, is not drawn: ");
+    assert!(lines[0].starts_with(&start), "{lines:?}");
 }
 
 #[test]

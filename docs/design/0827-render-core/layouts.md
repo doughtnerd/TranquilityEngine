@@ -2894,7 +2894,9 @@ does a parameter or a local, there or in a Custom Function, named `plugin`, `myc
 rewrite writes. So `fn plugin`, `struct Material` or a texture property `plugin` are the project's as in Babylon's
 shader. A device's message about the code has the name with that prefix. A word of WGSL's own in its own place stays
 beside a declaration of the same spelling (`@builtin(position)`, `@interpolate(flat)`, `ptr<function, …>`, a texel
-format: FX24). A module-scope `uniforms` is refused by name; one in a conditional's branch only for the materials whose
+format: FX24). A name declared in a conditional's branches alone (a `saturate` under `#ifdef KW_FROST`) is WGSL's where
+the keywords leave them out: a use the keywords decide has both names, in an `#if` of the declaration's condition (B13).
+A module-scope `uniforms` is refused by name; one in a conditional's branch only for the materials whose
 keywords keep that branch (`PlacedGraph.faultWith`), which draw the default surface.
 
 **Its keywords** are the material file's with the script Material's (`setKeyword`, of the asset's shared Material or a
@@ -3427,7 +3429,10 @@ other bind group, shader module, fallback texture or sampler (when the next fram
 rule the device names, the browser's message for a pipeline, else what the `DeviceError` means. **Once is once for
 the same words** (Q5): another reason for the same row is said too, and a row whose group (or a mesh whose buffers)
 the device has made since is said again if it is refused later, under a new `text_id`. The core keeps 1,024 refusals:
-past that the one refused longest ago gives its place, and more than 1,024 refused at once is said in one line. **The
+past that the one refused longest ago gives its place, and more than 1,024 refused at once is said in one line. A draw
+with textures of its own is its own refusal ("material row 3, in a draw with textures 65541 and 0 of its own, is not
+drawn: …"): another draw of the row that is made does not end it (Q16). The host keeps no list of refusals said: each
+record of such an id is one to say, also when the number has come round (Q19). **The
 draws left out** for a refused group are counted with those of a
 pipeline not ready (`Diagnostics.pipeline_skipped_draws`); a shadow draw that waits for its cutout texture is not a
 refusal and is not counted. A lost device's refusals are not said.

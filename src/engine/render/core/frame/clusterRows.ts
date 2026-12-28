@@ -759,8 +759,13 @@ export class ClusterRows {
         if (answer === PAGE_FULL) this.rootless();
         if (answer !== PAGE_TAKEN) return;
       } else {
-        // (not read to be refused: the pool has no room for a page its size and nothing may go)
-        if (this.hopeless(held, i)) return this.rootless();
+        // (not read to be refused: the pool has no room for it once the reads on their way have landed. It waits for
+        // those, one of which may fail; with none on its way there is no room for good)
+        const travelling = this.travelling();
+        if (this.hopeless(held, i, travelling) || !this.enough(held, i, this.poolLimit, travelling)) {
+          if (travelling === 0) this.rootless();
+          return;
+        }
         if (source === undefined || !this.read(held, i, source)) return;
       }
     }

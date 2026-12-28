@@ -285,6 +285,14 @@ describe("Results.readErrors: what the host says of the error ring", () => {
     ]);
   });
 
+  it("says every refusal the core sends, one whose number came round again too (Q19)", () => {
+    // the core numbers each refusal it says with 16 bits: number 7 again is another refusal, not a repeat
+    const lines = said([STATUS_DEVICE, 0x72650007, 1], [STATUS_DEVICE, 0x72650007, 2], [STATUS_DEVICE, 0x7265ffff, 3], [STATUS_DEVICE, 0x7265ffff, 4]);
+    expect(lines).toHaveLength(4);
+    // the ids beside the refusals' are kinds of error, said once
+    expect(said([STATUS_DEVICE, 0x7264ffff, 1], [STATUS_DEVICE, 0x7264ffff, 1], [STATUS_DEVICE, 0x72660000, 1], [STATUS_DEVICE, 0x72660000, 1])).toHaveLength(2);
+  });
+
   it("says what the crowds left out by reason, and a skipped frame only of the record that says one", () => {
     const lines = said([BAD, 3, 2], [BAD, 5, 4], [BAD, 0, 17], [BAD, 3, 9]);
     expect(lines).toHaveLength(3);

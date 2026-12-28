@@ -5,8 +5,9 @@
 //!
 //! **What is one refusal.** Its words: a row refused for another reason than the one said is said too. **It is over**
 //! when the device makes what it refused ([`Results::made`]: a material row's group, a mesh's buffers): the same words
-//! in a later frame are a new refusal, said again under a new id. Which of a frame's groups of one row was refused and
-//! which was made is not kept, so a row with one of each every frame is said once.
+//! in a later frame are a new refusal, said again under a new id. A draw with textures of its own is its own object
+//! ([`Of::draw`]: the row and those textures), so another draw of its row that is made ends nothing of it, whether or
+//! not the refused one is there every frame.
 //!
 //! A refusal that lasts is asked of the device again every frame, so it comes here every frame: only a new one
 //! builds a string. What is said already costs a hash of its words and a binary search, and a frame that refuses
@@ -74,10 +75,45 @@ pub(crate) const fn why(error: DeviceError) -> &'static str {
     }
 }
 
+/// Which of the things of one label it is: a pipeline's key, a mesh's or a material's row (`From<u32>`), or a draw of
+/// a row with textures of its own ([`Of::draw`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Of {
+    /// The error record's `arg`.
+    arg: u32,
+    /// The draw's own textures' handles; zeroes: the row's group, not a draw's.
+    textures: [u32; 2],
+}
+
+impl Of {
+    /// A draw of material row `row` with the own textures `textures` (zeroes: the row's own group).
+    pub const fn draw(row: u32, textures: [u32; 2]) -> Self {
+        Of { arg: row, textures }
+    }
+}
+
+impl From<u32> for Of {
+    fn from(arg: u32) -> Self {
+        Of::draw(arg, [0; 2])
+    }
+}
+
+/// "material row 7", or "material row 7, in a draw with textures 3 and 0 of its own," (0: none in that slot).
+impl fmt::Display for Of {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "material row {}", self.arg)?;
+        if self.textures != [0; 2] {
+            let [first, second] = self.textures;
+            write!(f, ", in a draw with textures {first} and {second} of its own,")?;
+        }
+        Ok(())
+    }
+}
+
 /// One refusal said.
 #[derive(Debug)]
 struct Name {
-    /// What was refused: a hash of its label and its argument.
+    /// What was refused: a hash of its label and which of them it is ([`Of`]).
     what: u64,
     /// A hash of its words.
     hash: u64,
@@ -124,10 +160,12 @@ impl fmt::Write for Hashed {
     }
 }
 
-fn what(label: &str, arg: u32) -> u64 {
+fn what(label: &str, of: Of) -> u64 {
     let mut hash = Fnv::new();
     hash.bytes(label.as_bytes());
-    hash.u32(arg);
+    hash.u32(of.arg);
+    hash.u32(of.textures[0]);
+    hash.u32(of.textures[1]);
     hash.finish()
 }
 
@@ -198,30 +236,32 @@ impl Names {
 }
 
 impl Results {
-    /// Says on the error ring that something named `label` (with `arg`, which tells two of one label apart: a
-    /// pipeline's key, a material's row) was refused, in the words `words`: one record of severity "pass", code
-    /// [`Status::Device`], whose `text_id` gives the words back ([`Results::refused`]) and whose `arg` is `arg`.
-    /// **Said once** (the module's notes say what one refusal is); a repeat allocates nothing and builds no string.
-    pub fn push_refused(&mut self, label: &str, arg: u32, words: fmt::Arguments<'_>) {
-        let Some(id) = self.names.say(what(label, arg), words) else {
+    /// Says on the error ring that something named `label` (with `of`, which tells two of one label apart: a
+    /// pipeline's key, a material's row, a draw of it) was refused, in the words `words`: one record of severity
+    /// "pass", code [`Status::Device`], whose `text_id` gives the words back ([`Results::refused`]) and whose `arg` is
+    /// the key or the row. **Said once** (the module's notes say what one refusal is); a repeat allocates nothing and
+    /// builds no string.
+    pub fn push_refused(&mut self, label: &str, of: impl Into<Of>, words: fmt::Arguments<'_>) {
+        let of = of.into();
+        let Some(id) = self.names.say(what(label, of), words) else {
             return;
         };
         self.push_error(&Error {
             severity: SEVERITY_PASS,
             code: Status::Device as u16,
             text_id: TEXT + u32::from(id),
-            arg,
+            arg: of.arg,
         });
     }
 
-    /// Says that the device made something named `label` with `arg`: what it refused of that name before this frame is
-    /// over, and said again if it is refused in a later one. Costs nothing while nothing was refused.
-    pub fn made(&mut self, label: &str, arg: u32) {
+    /// Says that the device made `of` of what is named `label`: what it refused of it before this frame is over, and
+    /// said again if it is refused in a later one. Costs nothing while nothing was refused.
+    pub fn made(&mut self, label: &str, of: impl Into<Of>) {
         let names = &mut self.names;
         if names.list.is_empty() {
             return;
         }
-        let what = what(label, arg);
+        let what = what(label, of.into());
         let first = names.list.partition_point(|name| name.what < what);
         for name in &mut names.list[first..] {
             if name.what != what {

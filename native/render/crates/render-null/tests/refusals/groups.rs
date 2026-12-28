@@ -112,6 +112,7 @@ fn the_rules_every_device_holds_a_group_to_are_said_in_the_same_words_here() {
         GroupRule::StorageSize,
         GroupRule::TextureUsage,
         GroupRule::ViewDimension,
+        GroupRule::Aspect,
         GroupRule::SampleType,
         GroupRule::Samples,
         GroupRule::Sampler,

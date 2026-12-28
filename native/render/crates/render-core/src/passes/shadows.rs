@@ -182,8 +182,6 @@ use receiver::{CascadeRow, LightInputs};
 
 /// The pass's name: its graph passes', its labels' first part.
 const NAME: &str = keys::Pass::Shadows.name();
-/// What a refused group of a draw's own textures is kept under (`caster_draws::say_material`).
-const DRAW_NAME: &str = "shadows/draw";
 /// The render pass, as the device labels it.
 const PASS_LABEL: &str = "shadows/casters/cascades";
 /// A new array's layer cleared with nothing drawn (`clear`), as the device labels it.
@@ -1529,7 +1527,7 @@ fn perform<D: Device>(
                     );
                     refused = caster_draws::say_material(
                         frame,
-                        [NAME, DRAW_NAME],
+                        NAME,
                         &draw,
                         cutout.1.is_some(),
                     );

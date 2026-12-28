@@ -19,7 +19,13 @@
  * **Loaded again** (H7). A model whose file or import settings changed, and a bake whose file did (`Assets.onChanged`: a
  * crowd baked again, or for the first time while it runs), go the same way: once loaded, the whole bake is encoded with
  * them, and its rows and the model's new materials come in one frame. Until then the crowd draws what it did, as it does
- * where the new file cannot be read.
+ * where a new file cannot be read (said once; a tier whose file is gone is no longer drawn). A bake's three files are
+ * read once all were heard of, or {@link QUIET_FRAMES} frames after the last word of one, and taken up only together
+ * (H8, `crowdBakeFiles.ts`).
+ *
+ * **No room** (H10). The new bake is given beside the old. Where the core refuses it and the old one can no longer be
+ * drawn (its rows are another layout's), the old one is freed for it: the crowds are hidden for a frame or two. Refused
+ * with none left to free, they stay hidden until there is room, asked for each frame, and that is said once.
  *
  * **Materials.** An archetype draws with one material: the first its model's skinned meshes draw with, resolved as
  * Babylon's path does (the asset the model's import settings map its name to, once it gives a material, else the model's
@@ -37,9 +43,7 @@
  * A World with no crowd costs one map look-up a frame. A steady frame with crowds copies the rows and allocates nothing.
  */
 import type { World } from "../../../core/World";
-import { decodeCrowdClips } from "../../../models/crowd/clipsFile";
-import { decodeImpostor, type CrowdImpostor } from "../../../models/crowd/impostor";
-import { decodeVat } from "../../../models/crowd/vat";
+import type { CrowdImpostor } from "../../../models/crowd/impostor";
 import { Assets, normalizeAssetPath } from "../../../scene/Assets";
 import { DEFAULT_SLOT, loadMeshes, meshesIfLoaded, type ModelMesh, type SurfaceInfo } from "../../../scene/models";
 import { CrowdAgentTable, type CrowdBakes } from "../../crowds/agents";
@@ -52,8 +56,10 @@ import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { BUFFER_USAGE } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import { crowdParts, crowdSurfaces, encodeCrowdBake, type EncodedCrowdBake } from "./crowdBake";
+import { readCrowdBakes } from "./crowdBakeFiles";
 import { slotSource } from "./heldDraws";
 import { materialRunsOf, type MaterialRowState } from "./materialRows";
+import { sameMeshes } from "./meshLists";
 import { shaderRegistry } from "./shaderRegistry";
 
 /** The agent rows a frame may hold, every crowd's capacity together (`crowds/plan.rs`' `AGENTS_MOST`). */
@@ -68,6 +74,9 @@ const LOD1_DISTANCE = 15;
 /** `CrowdArchetype.meshes`' slots, and a view's planes' floats. */
 const MESH_SLOTS = 5;
 const PLANES = 24;
+/** Every file of a bake heard of (`Model.heard`), and the frames with no word of one after which fewer are read. */
+const ALL_FILES = 7;
+const QUIET_FRAMES = 15;
 const NEW_BIT = (AGENT_FLAGS.NEW << 16) >>> 0;
 const NO_UV_TRANSFORM: readonly number[] = [1, 1, 0, 0];
 const NO_PATHS: readonly string[] = [];
@@ -89,6 +98,11 @@ interface Model {
   readonly files: readonly [palettes: string, vat: string, impostor: string];
   /** The latest reading of its bakes, by number: an earlier one's answer is not listened to. */
   reading: number;
+  /** The files heard of since the bake read last, a bit each: the clips begin a bake, so they clear the others'. */
+  heard: number;
+  /** A file was heard of and not read since, and the frames since the last word of one. */
+  due: boolean;
+  quiet: number;
   /** The bakes read last, and those the table has. */
   read: CrowdBakes | null;
   bakes: CrowdBakes | null;
@@ -124,6 +138,8 @@ export class CrowdRows {
   /** The bake encoded for the table's layout and not taken by the core yet, and the layout nothing draws in. */
   private encoded: { readonly layout: number; readonly bake: EncodedCrowdBake } | null = null;
   private empty = -1;
+  /** The layout whose bake the core last refused; -1 for none. */
+  private refused = -1;
   /** The archetype rows are to be written again. */
   private stale = false;
   /** This frame's agents: of the table's rows now or of the frame before (`drawn`), all `NEW`, and how many. */
@@ -142,7 +158,14 @@ export class CrowdRows {
   private unheard: (() => void) | null = null;
   // (apart from `sync`: a closure there would cost every frame an object)
   private readonly fileChanged = (path: string): void => {
-    for (const m of this.list) if (m.files.includes(path)) this.read(m);
+    for (const m of this.list) {
+      const file = m.files.indexOf(path);
+      if (file < 0) continue;
+      m.heard = file === 0 ? 1 : m.heard | (1 << file);
+      m.due = true;
+      m.quiet = 0;
+      m.reading++; // (what is being read is of before)
+    }
   };
   /** The main view's planes (origin-relative), and the test the crowds read (§4.3). */
   private readonly planes = new Float32Array(PLANES);
@@ -178,6 +201,7 @@ export class CrowdRows {
     const list = this.list;
     for (let i = 0; i < list.length; i++) {
       const m = list[i]!;
+      if (m.due && (m.heard === ALL_FILES || ++m.quiet > QUIET_FRAMES)) this.read(m);
       if (m.read === null) continue;
       // (asked each frame: it is what loads a model again whose file changed)
       const meshes = meshesIfLoaded(m.model);
@@ -229,6 +253,9 @@ export class CrowdRows {
       } else if (this.live.layout === this.lastLayout && !moved) {
         this.before = true;
         this.count = this.lastCount;
+      } else if (this.refused === layout) {
+        coreBuffers(this.host).free(this.live.buffer); // drawn no more: room for the one refused beside it
+        this.live = null;
       }
     }
     this.lastLayout = layout;
@@ -284,7 +311,7 @@ export class CrowdRows {
     this.models.clear();
     this.rows.length = this.list.length = 0;
     this.count = this.lastCount = 0;
-    this.lastLayout = this.empty = this.materials = -1;
+    this.lastLayout = this.empty = this.refused = this.materials = -1;
     this.stale = false;
   }
 
@@ -311,29 +338,33 @@ export class CrowdRows {
 
   private load(a: CrowdFrameArchetype): void {
     const files = [a.palettes, a.vat, a.impostor].map(normalizeAssetPath) as [string, string, string];
-    const m: Model = { model: a.model, files, reading: 0, read: null, bakes: null, meshes: null, renewed: false, material: null, card: null };
+    const m: Model = { model: a.model, files, reading: 0, heard: 0, quiet: 0, due: false, read: null, bakes: null, meshes: null, renewed: false, material: null, card: null };
     this.models.set(a.model, m);
     this.list.push(m);
     void loadMeshes(a.model).catch(() => undefined);
     this.read(m);
   }
 
-  /** Reads `m`'s bakes from their files, for {@link sync} to take. Where they cannot be read it keeps those it has, and says so. */
+  /**
+   * Reads `m`'s bake from its files, for {@link sync} to take once whole. Where it cannot be read or is not whole, the
+   * bake it has stays, and that is said; the next word of one of its files reads it again.
+   */
   private read(m: Model): void {
-    const [palettes, vatFile, impostorFile] = m.files, reading = ++m.reading;
-    // `Assets.bytes` throws for a file that is not there: as a rejection, through a promise
-    const bytes = (path: string): Promise<Uint8Array> => Promise.resolve(path).then((p) => Assets.bytes(p));
-    const optional = (path: string): Promise<Uint8Array | null> => bytes(path).then((b) => b, () => null);
-    void Promise.all([bytes(palettes), optional(vatFile), optional(impostorFile)]).then(
-      ([clips, vat, impostor]) => {
-        const decoded = decodeCrowdClips(clips);
-        if (!decoded) throw new Error(`${palettes} isn't a crowd clips file of this version`);
-        const read = { clips: decoded, vat: vat ? decodeVat(vat) : null, impostor: impostor ? decodeImpostor(impostor) : null };
-        if (m.reading === reading) m.read = read;
+    const reading = ++m.reading, held = m.read;
+    m.due = false;
+    void readCrowdBakes(m.files, held, m.heard === ALL_FILES).then(
+      ({ bakes, left }) => {
+        if (m.reading !== reading) return;
+        m.heard = 0;
+        m.read = bakes;
+        for (const what of left) this.say(`${m.model}: ${what}`);
       },
-    ).catch((e: unknown) => {
-      if (m.reading === reading) this.say(`${m.model} has no baked clips (${(e as Error).message ?? e}); run Bake crowd on its crowd set`);
-    });
+      (e: unknown) => {
+        if (m.reading !== reading) return;
+        const why = (e as Error).message ?? e;
+        this.say(held === null ? `${m.model} has no baked clips (${why}); run Bake crowd on its crowd set` : `${m.model} draws the bake it had: ${why}`);
+      },
+    );
   }
 
   /** The bake of the table's layout is drawn from now on: each model that came anew in it takes its new materials. */
@@ -500,18 +531,22 @@ export class CrowdRows {
     }
     const { words, meshes } = this.encoded.bake, buffers = coreBuffers(host);
     const buffer = buffers.alloc(words.byteLength, BUFFER_USAGE.COPY_SRC | BUFFER_USAGE.COPY_DST | BUFFER_USAGE.STORAGE);
-    if (buffer === 0) {
-      if (host.deviceAttaches > 0) this.say("the render core has no room for the crowds' bakes: no new crowd is drawn until it has");
-      return;
-    }
+    if (buffer === 0) return this.noRoom(layout);
     for (let from = 0; from < words.byteLength; from += WRITE_BYTES_MOST) {
       const bytes = new Uint8Array(words.buffer, from, Math.min(WRITE_BYTES_MOST, words.byteLength - from));
       if (buffers.write(buffer, from, bytes) === STATUS_OK) continue;
       buffers.free(buffer);
-      return;
+      return this.noRoom(layout);
     }
     this.encoded = null;
+    this.refused = -1;
     this.next = { buffer, layout, meshes, archetypes: table.archetypes.map((e) => e.source) };
+  }
+
+  /** The core refused the bake of `layout`: {@link prepare} makes room where an older one is held; with none it is said. */
+  private noRoom(layout: number): void {
+    this.refused = layout;
+    if (this.live === null && this.host.deviceAttaches > 0) this.say("the render core has no room for the crowds' bakes: no crowd is drawn until it has");
   }
 
   /** The main view's test for the crowds, from the view rows just planned. */
@@ -529,13 +564,6 @@ export class CrowdRows {
     this.said.add(what);
     console.warn(`[myco] crowds: ${what}.`);
   }
-}
-
-/** Whether `a` and `b` are the same meshes (a reference to one mesh of a model is answered with a new list each time). */
-function sameMeshes(a: readonly ModelMesh[], b: readonly ModelMesh[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
 }
 
 /** The surface an impostor's cards draw with: its colour atlas, whose first row is the cards' top. */

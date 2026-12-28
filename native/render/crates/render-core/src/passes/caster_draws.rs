@@ -36,6 +36,7 @@ use super::kinds::{
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::PassId;
+use crate::refused::Of;
 use crate::FrameContext;
 
 /// The most commands a record of a mesh adds to a device pass (pipeline, material group, vertex and index buffers,
@@ -155,12 +156,11 @@ impl Own {
 
 /// Says that the row `record` is cast with casts no shadow, when the device refused its group (the calls since the
 /// caller's `GpuContext::leave_refused`); false when it refused nothing: the group is there (`made`: a refusal of
-/// before is over), waits for a texture, or names what is not there ([`Own::entries`]). `names`: what the pass's
-/// refusals are kept under, a row's group and a group with a draw's own textures (one row has many: one of them made
-/// says nothing of the row's).
+/// before is over), waits for a texture, or names what is not there ([`Own::entries`]). `name`: what the pass's
+/// refusals are kept under, with the row and the draw's own textures.
 pub(super) fn say_material<D: Device>(
     frame: &mut CoreFrame<'_, D>,
-    names: [&str; 2],
+    name: &str,
     record: &DrawRecord,
     made: bool,
 ) -> bool {
@@ -169,12 +169,12 @@ pub(super) fn say_material<D: Device>(
     } else {
         record.material
     };
-    let name = names[usize::from(record.textures != [0; 2])];
+    let of = Of::draw(row, record.textures);
     if made {
-        frame.frame.results.made(name, row);
+        frame.frame.results.made(name, of);
         return false;
     }
-    super::say_material(frame, name, row, "casts no shadow")
+    super::say_material(frame, name, of, "casts no shadow")
 }
 
 /// The casters' tables of a frame whose casters stage published no list: no range, no row.

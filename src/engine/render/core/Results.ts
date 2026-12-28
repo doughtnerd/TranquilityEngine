@@ -47,7 +47,7 @@
 import type { MutableFrameStats } from "../frameStats";
 import { DIAGNOSTICS, ERROR, STATUS_BAD_ARGUMENT } from "./abi";
 import type { CoreMemory } from "./CoreMemory";
-import { errorWords } from "./errorWords";
+import { errorWords, isRefusal } from "./errorWords";
 import { FrameStatsWriter } from "./FrameStatsWriter";
 import { listShortText } from "./listShort";
 import { ResultDecoder, type ResultSink } from "./ResultRecords";
@@ -131,7 +131,11 @@ export interface PlanCounts {
 
 /** See the file's header. */
 export class Results {
-  /** The kinds of error already warned of: each one's code, then its text id (the core has a few dozen in all). */
+  /**
+   * The kinds of error already warned of: each one's code, then its text id. A few dozen in all: a refusal is no kind
+   * (`errorWords.ts`' `isRefusal`: the core gives each it says a number of its own, and says it once itself), so what
+   * a long session refuses never adds to them.
+   */
   private readonly errorsSaid: number[] = [];
   private readonly report: CoreDiagnostics = {
     staleWrites: 0,
@@ -301,9 +305,11 @@ export class Results {
     const code = data.getUint16(at + f.code.offset, true);
     const text = data.getUint32(at + f.textId.offset, true);
     // (walked, not a set of a key of the two: a core that reports the same each frame costs no object)
-    const said = this.errorsSaid;
-    for (let i = 0; i < said.length; i += 2) if (said[i] === code && said[i + 1] === text) return;
-    said.push(code, text);
+    if (!isRefusal(text)) {
+      const said = this.errorsSaid;
+      for (let i = 0; i < said.length; i += 2) if (said[i] === code && said[i + 1] === text) return;
+      said.push(code, text);
+    }
     const arg = data.getUint32(at + f.arg.offset, true);
     // something of a frame left out (`listShort.ts`), by name with the count
     const short = listShortText(code, text, arg);

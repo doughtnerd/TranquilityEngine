@@ -117,6 +117,7 @@ use crate::graph::{self, GraphState, PassId, PassSpan, PassWork};
 use kinds::{Kinds, Run};
 use crate::pipeline::keys::Pass;
 use crate::pipeline::{self, PipelineState, Pipelines};
+use crate::refused::Of;
 use crate::results::Results;
 use crate::scene::handles::index_of;
 use crate::{Capacities, FrameContext};
@@ -564,25 +565,24 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     first
 }
 
-/// Says that what draws with material row `row` is left out of a pass (`left_out`: "is not drawn", "casts no shadow"),
-/// for what the device just refused of its group ([`crate::refused`]): once a `name` (the pass's, or the one of its
-/// draws' own textures) and row and reason, until the group is made (`Results::made`, with the same name). A device
-/// that is lost refused nothing of the row's. False when the device refused nothing.
+/// Says that what draws with a material row, or one draw of it with textures of its own (`of`), is left out of a pass
+/// (`left_out`: "is not drawn", "casts no shadow"), for what the device just refused of its group ([`crate::refused`]):
+/// once a pass (`name`) and `of` and reason, until that group is made (`Results::made`, with the same `name` and
+/// `of`). A device that is lost refused nothing of the row's. False when the device refused nothing.
 fn say_material<D: Device>(
     frame: &mut CoreFrame<'_, D>,
     name: &str,
-    row: u32,
+    of: Of,
     left_out: &str,
 ) -> bool {
     let Some(refused) = frame.gpu.take_refused() else {
         return false;
     };
     if refused.error != DeviceError::Lost {
-        frame.frame.results.push_refused(
-            name,
-            row,
-            format_args!("material row {row} {left_out}: {refused}"),
-        );
+        frame
+            .frame
+            .results
+            .push_refused(name, of, format_args!("{of} {left_out}: {refused}"));
     }
     true
 }

@@ -236,7 +236,8 @@ describe("a baked scene's lightmaps on the core frame", () => {
     expect(host!.diagnostics().staleWrites).toBe(0);
   });
 
-  it("draws a rebake's atlases, of another size too, as each of its files is written: none of the old light stays (H7)", async () => {
+  /** The scene drawn, with what the core was given for each texture. */
+  async function rebaking(): Promise<{ world: World; given: Map<number, { size: number[]; bytes: Uint8Array }>; light: (name: string) => Uint8Array | undefined }> {
     const world = await start(), given = new Map<number, { size: number[]; bytes: Uint8Array }>();
     const call = host!.memory.call, texture_alloc = call.texture_alloc!, texture_write = call.texture_write!;
     vi.spyOn(call, "texture_alloc").mockImplementation((width, height, ...rest) => {
@@ -251,20 +252,74 @@ describe("a baked scene's lightmaps on the core frame", () => {
     const light = (name: string): Uint8Array | undefined => given.get(of(name).light)?.bytes;
     await framesUntil(world, () => light("a") !== undefined && light("c") !== undefined);
     expect([light("a"), light("c")]).toEqual([LIGHT, FLAT]);
+    return { world, given, light };
+  }
 
-    // as the editor's bake writes them (`plugins/lightmaps/editor/bake.ts`): each file is announced as it is written,
-    // the images first, frames drawn between
+  /** Writes one file of a bake, announced as it is written. */
+  function written(file: string, content: unknown): void {
+    files[`s.lightmaps/${file}`] = content;
+    Assets.notifyChanged(`s.lightmaps/${file}`);
+  }
+  const MOVED = bake({ a: { atlas: 0, scaleOffset: [0.25, 0.5, 0.5, 0] }, b: { atlas: 0, scaleOffset: [0.25, 0.25, 0, 0] }, c: { atlas: 1, scaleOffset: [1, 1, 0, 0] } });
+  /** Which bake's light and rectangle `a` draws with. */
+  const pair = (light: Uint8Array | undefined): string => `${light === undefined ? "none" : light[0] === LIGHT[0] ? "old" : "new"} light, ${of("a").st[0] === 0.5 ? "old" : "new"} place`;
+
+  it.each(["the images first, as the editor's bake", "the JSON first"])("draws a rebake whole, of another size too: never a new file with an old one, nor without its light meanwhile; %s (H7, Q11)", async (order) => {
+    const { world, given, light } = await rebaking();
     const again = texels(60), larger = Uint8Array.from({ length: 8 * 2 * 4 }, (_, i) => 255 - i);
-    files["s.lightmaps/light-0.png"] = await url(again);
-    Assets.notifyChanged("s.lightmaps/light-0.png");
-    await frames(world, 2);
-    files["s.lightmaps/light-1.png"] = `data:image/png;base64,${Buffer.from(await encodePng({ width: 8, height: 2, channels: 4, depth: 8, data: larger })).toString("base64")}`;
-    Assets.notifyChanged("s.lightmaps/light-1.png");
-    await framesUntil(world, () => light("a")?.[0] === again[0] && light("c")?.[0] === larger[0]);
+    const wide = `data:image/png;base64,${Buffer.from(await encodePng({ width: 8, height: 2, channels: 4, depth: 8, data: larger })).toString("base64")}`;
+    const bakeFiles: [string, unknown][] = [["light-0.png", await url(again)], ["dir-0.png", await url(DIRECTION)], ["light-1.png", wide]];
+    if (order.startsWith("the JSON")) bakeFiles.unshift(["lightmaps.json", MOVED]);
+    else bakeFiles.push(["lightmaps.json", MOVED]);
+    const seen = new Set<string>();
+    for (const [file, content] of bakeFiles) {
+      expect(pair(light("a")), `before ${file}`).toBe("old light, old place");
+      written(file, content);
+      for (let i = 0; i < 6 && file !== bakeFiles[3]![0]; i++) {
+        await frames(world, 1);
+        seen.add(pair(light("a")));
+      }
+    }
+    await framesUntil(world, () => (seen.add(pair(light("a"))), light("a")?.[0] === again[0] && light("c")?.[0] === larger[0]));
     expect([light("a"), light("c")]).toEqual([again, larger]);
+    expect([...seen]).toEqual(["old light, old place", "new light, new place"]);
     expect(given.get(of("c").light)!.size).toEqual([8, 2]);
+    await frames(world, 2);
     expect([of("a").lightmapped, of("b").atlas === of("a").atlas, live()]).toEqual([true, true, 2]); // the old rows went
-    expect(warn.mock.calls.filter((w) => /texture/.test(String(w[0])))).toEqual([]);
+    expect(warn.mock.calls.filter((w) => /texture|new lightmaps|lightmaps\.json/.test(String(w[0])))).toEqual([]);
+  }, 60_000);
+
+  it("keeps the bake it draws while the new one cannot be read, its JSON or an image of it, each said once (Q11)", async () => {
+    const { world, light } = await rebaking();
+    const lines = (): string[] => warn.mock.calls.map((w) => String(w[0])).filter((t) => /new lightmaps|lightmaps\.json/.test(t));
+    const again = async (): Promise<void> => {
+      written("light-0.png", await url(texels(60)));
+      written("dir-0.png", await url(DIRECTION));
+      written("light-1.png", await url(FLAT));
+    };
+    await again();
+    written("lightmaps.json", { format: "of tomorrow" });
+    for (let i = 0; i < 40; i++) {
+      await frames(world, 1);
+      expect(pair(light("a"))).toBe("old light, old place");
+    }
+    expect(lines()).toEqual([expect.stringContaining('missing or unknown "format"')]);
+
+    await again();
+    written("light-0.png", "data:image/png;base64,AAAA");
+    written("lightmaps.json", MOVED);
+    for (let i = 0; i < 40; i++) {
+      await frames(world, 1);
+      expect(pair(light("a"))).toBe("old light, old place");
+    }
+    expect(lines().slice(1)).toEqual([expect.stringMatching(/an image of the new lightmaps of "s\.scene\.json" couldn't be read; the scene draws with those it had/)]);
+    expect(live()).toBe(2); // nothing of the new one is held
+
+    await again();
+    written("lightmaps.json", MOVED);
+    await framesUntil(world, () => light("a")?.[0] === 60);
+    expect(pair(light("a"))).toBe("new light, new place");
+    expect(lines()).toHaveLength(2);
   }, 60_000);
 
   it("lets go of an atlas still being read when its surface goes: nothing reaches the next surface's core (H3)", async () => {

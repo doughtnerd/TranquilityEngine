@@ -5,6 +5,9 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { World } from "../../../core/World";
+import { decodeCrowdClips, encodeCrowdClips } from "../../../models/crowd/clipsFile";
+import { decodeImpostor, encodeImpostor } from "../../../models/crowd/impostor";
+import { decodeVat, encodeVat } from "../../../models/crowd/vat";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
@@ -50,12 +53,13 @@ let tier = "";
 let warn: MockInstance<typeof console.warn>;
 let error: MockInstance<typeof console.error>;
 
+let project: Record<string, unknown> = {};
 /** What the project holds: the walker, its bakes under two models' names, and an empty scene. */
 function assets(more: Record<string, unknown> = {}): void {
   const files: Record<string, unknown> = { "s.json": { format: "myco.scene@1", nodes: [] }, "other.glb": data(WALKER) };
   for (const kind of ["", ".crowdclips", ".crowdvat", ".crowdimpostor"]) files[`${WALKER}${kind}`] = data(`${WALKER}${kind}`);
   Assets.clearSources();
-  Assets.addSource(Assets.fromObject({ ...files, ...more }));
+  Assets.addSource(Assets.fromObject((project = { ...files, ...more })));
 }
 
 beforeEach(async () => {
@@ -409,6 +413,126 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
     expect(said()).toHaveLength(2);
   });
 
+  const CLIPS = `${WALKER}.crowdclips`, VAT = `${WALKER}.crowdvat`, IMPOSTOR = `${WALKER}.crowdimpostor`;
+
+  /** The walker's three bake files as another bake writes them: taller by `by`, and its cards of another colour. */
+  function rebaked(by: number): readonly (readonly [path: string, file: string])[] {
+    const file = (path: string): Uint8Array => new Uint8Array(readFileSync(new URL(path, FIXTURE)));
+    const taller = <T extends { readonly rows: Float32Array }>(p: T): T => ({ ...p, rows: p.rows.map((v) => v * by) });
+    const clips = decodeCrowdClips(file(CLIPS))!, vat = decodeVat(file(VAT))!, impostor = decodeImpostor(file(IMPOSTOR))!;
+    const { reduced } = clips;
+    const url = (bytes: Uint8Array): string => `data:application/octet-stream;base64,${Buffer.from(bytes).toString("base64")}`;
+    return [
+      [CLIPS, url(encodeCrowdClips({ palettes: taller(clips.palettes), reduced: reduced && { ...reduced, palettes: taller(reduced.palettes) } }))],
+      [VAT, url(encodeVat({ ...vat, positions: vat.positions.map((v) => v * by) }))],
+      [IMPOSTOR, url(encodeImpostor({ ...impostor, color: impostor.color.map((v) => v ^ 1) }))],
+    ];
+  }
+
+  /** A running crowd of the walker, its files to change, and what each frame draws it with. */
+  async function running(): Promise<{ files: Record<string, unknown>; s: CoreSurface; world: World; bakes: number[]; step: (frames: number) => Promise<void> }> {
+    const files: Record<string, unknown> = {};
+    Assets.addSource(Assets.fromObject(files));
+    const world = World.require();
+    camera();
+    const s = await start(world);
+    crowd(world, [1, 3, 4]);
+    await until(s, world);
+    const bakes = [drawnWith().bake];
+    const step = async (frames: number): Promise<void> => {
+      for (let i = 0; i < frames; i++) {
+        await frame(s, world);
+        expect(drawnAgents(), "the crowd stays drawn").toHaveLength(3);
+        const { bake } = drawnWith();
+        if (bake !== bakes[bakes.length - 1]) bakes.push(bake);
+      }
+    };
+    await step(3);
+    return { files, s, world, bakes, step };
+  }
+
+  it("takes a bake made again up whole, once, though reads end between its files' writes (H8)", async () => {
+    const { files, bakes, step } = await running();
+    for (const [path, file] of rebaked(1.5)) {
+      files[path] = file;
+      Assets.notifyChanged(path);
+      if (path !== IMPOSTOR) await step(6);
+      expect(bakes, `after ${path}`).toHaveLength(1);
+    }
+    await step(60);
+    expect(bakes).toHaveLength(2);
+    expect(said()).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("keeps the bake it draws while the files are of two bakes, however long, and says so once (H8)", async () => {
+    const { files, bakes, step } = await running();
+    const [clips, vat, impostor] = rebaked(1.5);
+    for (const [path, file] of [clips!, vat!]) {
+      files[path] = file;
+      Assets.notifyChanged(path);
+      await step(60);
+      expect(bakes, `after ${path}`).toHaveLength(1);
+    }
+    expect(said()).toEqual([expect.stringContaining(`${VAT} is of another bake than ${CLIPS}`), expect.stringContaining(`${IMPOSTOR} is of another bake than ${CLIPS}`)]);
+    files[impostor![0]] = impostor![1];
+    Assets.notifyChanged(impostor![0]);
+    await step(20);
+    expect(bakes).toHaveLength(2);
+  });
+
+  it("keeps the bake it draws while a file of it cannot be read, said once; a tier whose file is gone goes (H8)", async () => {
+    const { files, bakes, step } = await running();
+    for (let i = 0; i < 2; i++) {
+      files[IMPOSTOR] = "data:application/octet-stream;base64,AAAA";
+      Assets.notifyChanged(IMPOSTOR);
+      await step(40);
+    }
+    expect([bakes.length, drawnWith().cards]).toEqual([1, true]);
+    expect(said()).toEqual([expect.stringContaining(IMPOSTOR)]);
+    delete files[IMPOSTOR];
+    delete project[IMPOSTOR];
+    Assets.notifyChanged(IMPOSTOR);
+    await step(40);
+    expect([bakes.length, drawnWith().cards]).toEqual([2, false]);
+  });
+
+  it("draws the crowd again soon though there is no room for its new bake beside the old one, and says when there is none at all (H10)", async () => {
+    const { files, s, world, bakes } = await running();
+    const buffers = coreBuffers(host!), others: number[] = [];
+    for (let b = buffers.alloc(16, BUFFER_USAGE.COPY_DST); b !== 0; b = buffers.alloc(16, BUFFER_USAGE.COPY_DST)) others.push(b);
+    const again = async (by: number, frames: number): Promise<number[]> => {
+      for (const [path, file] of rebaked(by)) {
+        files[path] = file;
+        Assets.notifyChanged(path);
+      }
+      const counts: number[] = [];
+      for (let i = 0; i < frames; i++) {
+        await frame(s, world);
+        counts.push(drawnAgents().length);
+      }
+      return counts;
+    };
+    const counts = await again(1.5, 40);
+    expect(counts.filter((n) => n === 0).length, "frames hidden").toBeLessThanOrEqual(2);
+    expect(counts[39]).toBe(3);
+    expect(drawnWith().bake).not.toBe(bakes[0]);
+    expect(said()).toEqual([]);
+
+    // none at all: the slot the old bake leaves is taken by another
+    const free = vi.spyOn(buffers, "free").mockImplementationOnce((buffer) => {
+      const status = buffers.free(buffer);
+      others.push(buffers.alloc(16, BUFFER_USAGE.COPY_DST));
+      return status;
+    });
+    expect((await again(2, 40))[39]).toBe(0);
+    expect(free).toHaveBeenCalled();
+    expect(said()).toEqual([expect.stringContaining("no room for the crowds' bakes")]);
+    buffers.free(others.pop()!);
+    for (let i = 0; i < 4; i++) await frame(s, world);
+    expect(drawnAgents()).toHaveLength(3);
+  });
+
   it("draws a model with no vertex animation or impostor on every tier with its skinned mesh, with no card material", async () => {
     const world = World.require();
     camera();
@@ -478,11 +602,11 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
     expect(frames.view).toBeNull();
   });
 
-  it("allocates nothing in a steady frame", async () => {
+  it.each([WALKER, `${WALKER}#Walker`])("allocates nothing in a steady frame (%s: H9)", async (model) => {
     const world = World.require();
     camera();
     const s = await start(world);
-    crowd(world, [1, 2, 3, 4]);
+    crowd(world, [1, 2, 3, 4], 0, archetype({ model }));
     await until(s, world);
     const steady = (): void => {
       world.advanceClock(1 / 60);
@@ -490,7 +614,7 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
       s.render(world);
     };
     for (let i = 0; i < 200; i++) steady();
-    expect(await steadyAllocations(/crowdRows|crowds[\\/]agents/, steady, { tries: 40 })).toEqual([]);
+    expect(await steadyAllocations(/crowdRows|crowds[\\/]agents|scene[\\/]models/, steady, { tries: 40 })).toEqual([]);
     expect(drawnAgents()).toHaveLength(4);
   }, 120_000);
 

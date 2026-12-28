@@ -112,6 +112,7 @@ rules! {
     GroupStorageSize => BadDescriptor, "a storage buffer binding is a multiple of 4 within maxStorageBufferBindingSize";
     GroupTextureUsage => BadDescriptor, "a bound texture has the TEXTURE_BINDING usage";
     GroupViewDimension => BadDescriptor, "a bound view's dimension is its binding's";
+    GroupAspect => BadDescriptor, "a bound view of a format of both depth and stencil shows one of the two";
     GroupSampleType => BadDescriptor, "a bound view's format gives its binding's sample type";
     GroupSamples => BadDescriptor, "a bound texture is multisampled exactly when its binding is";
     GroupSampler => BadDescriptor, "a bound sampler is of its binding's kind: comparison, filtering or not";
@@ -214,6 +215,7 @@ impl From<GroupRule> for Rule {
             GroupRule::StorageSize => Rule::GroupStorageSize,
             GroupRule::TextureUsage => Rule::GroupTextureUsage,
             GroupRule::ViewDimension => Rule::GroupViewDimension,
+            GroupRule::Aspect => Rule::GroupAspect,
             GroupRule::SampleType => Rule::GroupSampleType,
             GroupRule::Samples => Rule::GroupSamples,
             GroupRule::Sampler => Rule::GroupSampler,

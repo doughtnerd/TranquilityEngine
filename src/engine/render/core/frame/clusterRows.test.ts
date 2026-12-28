@@ -956,6 +956,38 @@ describe("cluster rows: what goes for a page that does not fit (K23)", () => {
     expect(port.evicted).toEqual([]);
   });
 
+  it("counts them for a root too: it is read when it finds room once they landed, and none is said while they travel (K32)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    port.limitBytes = port.room = PAGE;
+    await makeHost(port);
+    const [a, b] = [source(), source()], [first, second] = [tall(a), tall(b)];
+    rows.acquire(first);
+    rows.acquire(second);
+    frame(3);
+    // the pool holds one of the two roots
+    expect([a.reads.length, b.reads.length]).toEqual([1, 0]);
+    expect(warn).not.toHaveBeenCalled();
+    a.reads[0]!.land(new Uint8Array(PAGE));
+    frame(3);
+    expect(rows.drawn(first)).toBe(true);
+    expect(b.reads).toHaveLength(0);
+    expect(warn).toHaveBeenCalledTimes(1);
+    // the room is the second's once the first is gone, and so it is when a read fails
+    rows.release(first);
+    port.held = 0; // (the port's `forget` took the model's pages out)
+    frame();
+    expect(b.reads).toHaveLength(1);
+    const c = source();
+    rows.acquire(tall(c));
+    frame(2);
+    expect(c.reads).toHaveLength(0);
+    b.reads[0]!.land(null);
+    frame(2);
+    expect(c.reads).toHaveLength(1);
+    expect(port.asked).toBe(1);
+  });
+
   it("takes nothing out for a root that all that may go leaves too little room for in the pool", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const port = taking();

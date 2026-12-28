@@ -1,7 +1,8 @@
 /**
  * Whether a place in a WGSL text is kept by the composer's conditionals (`#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`,
  * `#endif`) for a set of defines, as `render-shader`'s `compose.rs` and `expr.rs` read them, where the text's reader
- * knows some of the defines alone. Pure text: a condition that cannot be decided, a malformed one too, may keep its
+ * knows some of the defines alone ({@link mayKeep}), and what holds at a place, for a reader that knows none
+ * ({@link termsAt}, {@link anyHolds}). Pure text: a condition that cannot be decided, a malformed one too, may keep its
  * branch, and so may an `#else` after one.
  */
 
@@ -59,6 +60,56 @@ function holds(text: string, define: DefineValue): boolean | null {
 
   const value = truth(binary(0));
   return malformed || at !== tokens.length ? null : value;
+}
+
+/** A condition as the composer reads it (`#ifdef X` is `defined(X)`), and whether it holds. */
+export interface Term {
+  readonly condition: string;
+  readonly holds: boolean;
+}
+
+/** What holds where the text at `offset` of `code` is kept: the terms of each conditional it is in, outermost first; none outside. */
+export function termsAt(code: string, offset: number): Term[] {
+  /** Each open conditional's terms: of its earlier branches, that they do not hold, and of the one it is in. */
+  const open: { before: Term[]; now: Term[] }[] = [];
+  for (const line of code.slice(0, offset).matchAll(/^[ \t]*#([a-z]+)([^\n]*)/gm)) {
+    const word = line[1]!, argument = line[2]!.replace(/\/\/.*/, "").trim().replace(/\s+/g, " "), top = open.at(-1);
+    if (word === "if") open.push({ before: [], now: [termOf(argument, true)] });
+    else if (word === "ifdef" || word === "ifndef") open.push({ before: [], now: [termOf(`defined(${argument})`, word === "ifdef")] });
+    else if (top === undefined) continue;
+    else if (word === "endif") open.pop();
+    else if (word === "elif" || word === "else") {
+      top.before.push(...top.now.map((term) => ({ ...term, holds: !term.holds })));
+      top.now = word === "elif" ? [termOf(argument, true)] : [];
+    }
+  }
+  return open.flatMap(({ before, now }) => [...before, ...now]);
+}
+
+/** `condition` as a term: `!defined(X)` is `defined(X)` that does not hold. */
+function termOf(condition: string, holds: boolean): Term {
+  const negated = /^!\s*(defined\(\w+\))$/.exec(condition);
+  return negated ? { condition: negated[1]!, holds: !holds } : { condition, holds };
+}
+
+/**
+ * Whether one of `any` (each the terms of a place) holds where all of `given` do: true or false when that is so
+ * whatever the defines, else the condition that asks it, as `#if` takes it. A condition's text is all that is compared.
+ */
+export function anyHolds(any: readonly (readonly Term[])[], given: readonly Term[]): boolean | string {
+  const known = new Map(given.map((term) => [term.condition, term.holds]));
+  const holding = (terms: readonly (readonly Term[])[], values: ReadonlyMap<string, boolean>): Term[][] =>
+    terms.filter((each) => each.every((t) => (values.get(t.condition) ?? t.holds) === t.holds)).map((each) => each.filter((t) => !values.has(t.condition)));
+  const always = (terms: readonly (readonly Term[])[]): boolean => {
+    if (terms.some((each) => each.length === 0)) return true;
+    const first = terms[0]?.[0]?.condition;
+    return first !== undefined && [true, false].every((value) => always(holding(terms, new Map([[first, value]]))));
+  };
+  const left = holding(any, known);
+  if (left.length === 0) return false;
+  if (always(left)) return true;
+  // (all of each place's terms, in their order: `&&` stops before a condition whose names an outer one asks for)
+  return any.map((each) => each.map((t) => (t.holds ? (/^defined\(\w+\)$/.test(t.condition) ? t.condition : `(${t.condition})`) : `!(${t.condition})`)).join(" && ")).join(" || ");
 }
 
 /** Whether the text at `offset` of `code` may be kept: false where the defines `define` knows take it out. */

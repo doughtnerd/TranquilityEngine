@@ -61,6 +61,7 @@ import type { CoreHost, FrameCapacities } from "../CoreHost";
 import { corePipelines } from "../corePipelines";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
 import { HeldDraws, type HeldDraw, type StaticPaths, type StaticShared } from "./heldDraws";
+import { sameMeshes } from "./meshLists";
 
 /** Drawables the static blocks of a World may hold at once (as Babylon's apply half: `STATIC_ROW_CAPACITY`). */
 export const STATIC_ROW_CAPACITY = 65_536;
@@ -212,9 +213,10 @@ export class StaticBlockRows implements StaticBlockSink {
   }
 
   /**
-   * A model was loaded, or loaded again (`modelLoadVersion`): each block that draws one whose meshes are others now is
-   * given rows of those, and draws the ones it has until they are ready to draw ({@link write}). While a model loads,
-   * its blocks draw what they did; one that failed to load draws nothing, as a renderer of it.
+   * A model was loaded, or loaded again, or a project file changed (Q10: the look here is what loads a changed model):
+   * each block that draws one whose meshes are others now is given rows of those, and draws the ones it has until they
+   * are ready to draw ({@link write}). While a model loads, its blocks draw what they did; one that failed to load draws
+   * nothing, as a renderer of it.
    */
   modelsChanged(): void {
     beginMeshLookups();
@@ -235,16 +237,12 @@ export class StaticBlockRows implements StaticBlockSink {
   }
 
   /**
-   * Whether a draw row's model has other meshes than `sources`, those the row was made of (or loads). Asked of the
-   * meshes and not of their list: one mesh of a model (`tree.glb#LOD0`) and a model that failed are given a new list
-   * at each look, and every block of such a row would be made again whenever any model loads (Q1).
+   * Whether a draw row's model has other meshes than `sources`, those the row was made of (or loads: the asking
+   * starts the load of a changed one). Asked of the meshes: no block is made again because some other model loaded (Q1).
    */
   private reloaded(add: StaticBlockAdd, sources: readonly (readonly ModelMesh[])[]): boolean {
     for (let r = 0; r < sources.length; r++) {
-      const held = sources[r]!, now = meshesIfLoaded(modelOf(add, r));
-      if (now === held) continue;
-      if (now === null || now.length !== held.length) return true;
-      for (let i = 0; i < now.length; i++) if (now[i] !== held[i]) return true;
+      if (!sameMeshes(meshesIfLoaded(modelOf(add, r)), sources[r]!)) return true;
     }
     return false;
   }

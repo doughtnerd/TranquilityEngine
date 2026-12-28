@@ -158,6 +158,30 @@ fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {
   (*out).alpha = gainΔ(&uniformsΔ);
 }`;
 const LANGUAGE: ShaderGraph["properties"] = [...PROPERTIES.slice(0, 1), { name: "sampler", type: "texture", value: "" }];
+/** Built-in functions and a type that the text declares under a keyword alone, or without it alone, and uses with and without. */
+const KEYWORD_CODE = `#ifdef KW_FROST
+fn saturate(x: f32) -> f32 {
+  return clamp(x, 0.1, 0.9);
+}
+#endif
+#if !defined(KW_FROST)
+fn fract(x: f32) -> f32 { return x - floor(x); }
+#else
+fn step(edge: f32, x: f32) -> f32 { return select(0.0, 1.0, x >= edge); }
+#endif
+#ifdef KW_FROST
+fn sign(x: f32) -> f32 { return select(-1.0, 1.0, x > 0.0); }
+#else
+fn sign(x: f32) -> f32 { return select(1.0, -1.0, x < 0.0); }
+#endif
+fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {
+  (*out).alpha = saturate(uniforms.Gain) * step(0.5, fract(s.uv.x)) * sign(s.uv.y); // saturate, twice
+#ifdef KW_FROST
+  (*out).roughness = saturate(s.uv.x);
+#else
+  (*out).roughness = saturate(s.uv.y);
+#endif
+}`;
 /** The same in a Custom Function: ports and locals. */
 const NAMES_FUNCTION = `struct_like += uniforms * mycoTime;
 let plugin = struct_like;
@@ -200,6 +224,7 @@ const CASES: Record<string, () => CompiledShaderGraph> = {
   asset: () => asset(ASSET_CODE),
   "names-asset": () => asset(NAMES_CODE, { properties: NAMES }),
   "names-language": () => asset(LANGUAGE_CODE, { properties: LANGUAGE }),
+  "names-keyword": () => asset(KEYWORD_CODE),
   "names-function": () => {
     const port = (name: string) => ({ name, type: "float" });
     const own = (id: string, inputs: string[], output: string, wgsl: string): GraphNode => node(id, "customFunction", { function: { name: "plugin", inputs: inputs.map(port), outputs: [port(output)], wgsl } as never });
@@ -320,6 +345,17 @@ describe("shader graphs in the core frame's slots", () => {
     const typed = placeGraph(asset("fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).baseColor = textureSample(f32, f32Sampler, s.uv).rgb;\n}", { properties: [{ name: "f32", type: "texture", value: "" }] })).code[0].wgsl;
     expect(typed).toContain("var mycoOwn_f32: texture_2d<f32>;");
     expect(typed).toContain("textureSample(mycoOwn_f32, mycoOwn_f32Sampler, s.uv)");
+  });
+
+  it("calls the language's function where the keywords leave out the text's own of its name (B13)", () => {
+    const module = placeGraph(asset(KEYWORD_CODE)).code[0].wgsl;
+    expect(module).toContain("#ifdef KW_FROST\nfn mycoOwn_saturate(x: f32)");
+    // a use the keyword decides is written as it is with it; the others ask
+    expect(module).toContain("#ifdef KW_FROST\n  (*out).roughness = mycoOwn_saturate(s.uv.x);\n#else\n  (*out).roughness = saturate(s.uv.y);\n#endif");
+    expect(module).toContain("(*out).alpha = \n#if defined(KW_FROST)\nmycoOwn_saturate\n#else\nsaturate\n#endif\n(plugin.myco_graph.Gain)");
+    expect(module).toContain("#if !(defined(KW_FROST))\nmycoOwn_fract\n#else\nfract\n#endif\n");
+    // declared by every branch: always the text's own
+    expect(module).toContain("* mycoOwn_sign(s.uv.y); // saturate, twice");
   });
 
   it("refuses a `uniforms` declared at module scope in a conditional's branch with the keywords that keep the branch alone (B8)", () => {
