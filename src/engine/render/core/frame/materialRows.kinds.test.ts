@@ -389,6 +389,35 @@ describe("the core frame's material rows, every kind the library resolves (task 
       near(c.baseColor, [0, 1, 0, 1]);
       expect([c.metallic, c.roughness]).toEqual([0, 0.5]);
     });
+
+    it("says once a material that a script sets a keyword on a built-in one, which has none (materialResolution.ts 359)", async () => {
+      files["m/brick.material.json"] = material({ color: "#804020" });
+      files["m/moss.material.json"] = material({ color: "#208040" });
+      register();
+      const mine = slotOf({ material: "m/brick.material.json" }), bare = slotOf({});
+      slotOf({ material: "m/moss.material.json" });
+      const world = World.require();
+      const s = await start(world);
+      await settle(s, world);
+      const said = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((line) => line.includes("keywords"));
+      const text = (what: string): string => `[myco] ${what} is a built-in material; it has no keywords (shader graphs and shader assets do, ADR 0106).`;
+      Material.shared("m/moss.material.json").setFloat("roughness", 0.25); // a value is no keyword
+      frames(s, world, 2);
+      expect(said()).toEqual([]);
+      const shared = Material.shared("asset:m/brick.material.json");
+      shared.setKeyword("RIM", true);
+      frames(s, world, 2);
+      expect(said()).toEqual([text("m/brick.material.json")]);
+      const none = new Material("");
+      none.setKeyword("RIM", true);
+      bare.r.setSharedMaterial(0, none);
+      frames(s, world, 2);
+      // (Babylon's library says it once a material, whichever script's Material asks)
+      mine.r.getMaterialInstance(0).setKeyword("SNOW", true);
+      shared.setKeyword("SNOW", true);
+      frames(s, world, 2);
+      expect(said()).toEqual([text("m/brick.material.json"), text("the default material")]);
+    });
   });
 
   describe("a renderer's property overrides (ADR 0049: rendererCopies.ts 81 to 124, materialOverrides.ts 57 to 161)", () => {

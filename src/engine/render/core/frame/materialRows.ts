@@ -502,6 +502,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
   private attaches: number;
   /** What was said once: a plugin left off a material, a value or texture it does not declare, a block refused. */
   private readonly said = new Set<string>();
+  /** The built-in materials, by path, whose script Material's keywords were said to be none of theirs: asked before the words are made. */
+  private readonly keyworded = new Set<string>();
   private frame = 0;
   /** The values of the row being written: `out.block`'s memory. */
   private readonly blockNumbers = new Float32Array(MATERIAL_BLOCK_BYTES / 4);
@@ -1032,6 +1034,10 @@ class MaterialRows implements RowWriter, MaterialRuns {
       this.withMaterial.push(entry);
     }
     if (shared && m._empty) return;
+    if (entry.kind !== "graph" && m._keywords.size > 0 && !this.keyworded.has(entry.path)) {
+      this.keyworded.add(entry.path);
+      this.sayOnce(`${entry.path ? normalizeAssetPath(entry.path) : "the default material"} is a built-in material; it has no keywords (shader graphs and shader assets do, ADR 0106).`);
+    }
     if (m._values.size > 0) this.layerValues(entry, m._values);
   }
 
