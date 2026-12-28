@@ -329,6 +329,49 @@ fn each_level_is_drawn_into_its_own_level_from_the_level_above() {
     }
 }
 
+#[test]
+fn a_mip_pass_whose_pipelines_are_refused_keeps_the_objects_it_made() {
+    let mut state = context();
+    let cx = &mut state.context;
+    // the first request refused, then the second pipeline's (the third request), then none
+    let mut device = Watching {
+        refused_requests: vec![1, 3],
+        ..Default::default()
+    };
+    let tex = cx.texture_alloc(
+        Some(&mut device),
+        [8, 8, 1],
+        texture_format::RGBA8,
+        GENERATE_MIPS,
+    );
+    cx.texture_write(&mut device, tex, 0, &level(8, 8));
+    for _ in 0..4 {
+        cx.collect(&mut device, gpu::KEEP_FRAMES);
+        device.poll();
+    }
+    // asked again each frame until both were given, each object made once
+    let made = |kind: MadeKind, label: &str| {
+        device
+            .inner
+            .log()
+            .made_of(kind)
+            .filter(|m| m.label == label)
+            .count()
+    };
+    assert_eq!(device.pipeline_requests, 4);
+    assert_eq!(made(MadeKind::Pipeline, "frame/mips/rgba8unorm-srgb"), 1);
+    assert_eq!(made(MadeKind::Pipeline, "frame/mips/rgba8unorm"), 1);
+    assert_eq!(made(MadeKind::BindGroupLayout, "frame/mips/source"), 1);
+    assert_eq!(made(MadeKind::Sampler, "frame/mips/linear"), 1);
+    assert_eq!(made(MadeKind::Shader, "frame/mips/downsample"), 1);
+    // and the chain was drawn in the end
+    assert!(
+        cx.material_binding(&mut device, 0, tex, 0)
+            .unwrap()
+            .textured
+    );
+}
+
 /// A null device that keeps what each view, bind group and sampler was made as, after it is destroyed.
 #[derive(Default)]
 struct Watching {
@@ -342,6 +385,9 @@ struct Watching {
     samplers: Vec<(render_device::SamplerId, render_device::FilterMode)>,
     /// What each sampler was made as: its address modes, its mag, min and mip filters, its level range, its anisotropy.
     sampler_descs: Vec<(render_device::SamplerId, SamplerMade)>,
+    /// The render pipelines asked for, and which of those requests (from 1) the device refuses in the call.
+    pipeline_requests: u32,
+    refused_requests: Vec<u32>,
 }
 
 /// A sampler's description, without its label.
@@ -508,6 +554,10 @@ impl Device for Watching {
         &mut self,
         desc: &render_device::RenderPipelineDesc<'_>,
     ) -> render_device::DeviceResult<render_device::PipelineId> {
+        self.pipeline_requests += 1;
+        if self.refused_requests.contains(&self.pipeline_requests) {
+            return Err(render_device::DeviceError::OutOfMemory);
+        }
         self.inner.render_pipeline_request(desc)
     }
     fn render_pipeline_state(

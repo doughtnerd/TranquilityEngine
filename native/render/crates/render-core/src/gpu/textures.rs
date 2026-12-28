@@ -617,45 +617,52 @@ impl GpuContext {
         Ok(())
     }
 
-    /// The mip pass's objects on `device`, made on first use.
+    /// The mip pass's objects on `device`, made on first use. Each is the table's as soon as it is made: a request the
+    /// device refuses is made again by the next call, the objects before it are not.
     fn mip_pass<D: Device>(&mut self, device: &mut D) -> DeviceResult<MipPass> {
-        let held = self.table.mips;
-        if !held.pipelines[1].is_null() {
-            return Ok(held);
+        if !self.table.mips.pipelines[1].is_null() {
+            return Ok(self.table.mips);
         }
-        let layout = device.bind_group_layout_create(&BindGroupLayoutDesc {
-            label: "frame/mips/source",
-            entries: &[
-                BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: shader_stage::FRAGMENT,
-                    ty: BindingType::Texture {
-                        sample: TextureSampleType::Float { filterable: true },
-                        dimension: TextureViewDimension::D2,
-                        multisampled: false,
+        if self.table.mips.layout.is_null() {
+            self.table.mips.layout = device.bind_group_layout_create(&BindGroupLayoutDesc {
+                label: "frame/mips/source",
+                entries: &[
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: shader_stage::FRAGMENT,
+                        ty: BindingType::Texture {
+                            sample: TextureSampleType::Float { filterable: true },
+                            dimension: TextureViewDimension::D2,
+                            multisampled: false,
+                        },
                     },
-                },
-                BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: shader_stage::FRAGMENT,
-                    ty: BindingType::Sampler(SamplerBinding::Filtering),
-                },
-            ],
-        })?;
-        let shader = self.shader(device, Label::new("frame", "mips", "downsample"), MIPS_WGSL)?;
-        let sampler = device.sampler_create(&SamplerDesc {
-            label: "frame/mips/linear",
-            address: [AddressMode::ClampToEdge; 3],
-            mag: FilterMode::Linear,
-            min: FilterMode::Linear,
-            mip: FilterMode::Nearest,
-            compare: None,
-            lod_min: 0.0,
-            lod_max: 0.0,
-            anisotropy: 1,
-        })?;
-        self.made += 1;
-        let mut pipelines = [PipelineId::NULL; 2];
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: shader_stage::FRAGMENT,
+                        ty: BindingType::Sampler(SamplerBinding::Filtering),
+                    },
+                ],
+            })?;
+        }
+        if self.table.mips.shader.is_null() {
+            let label = Label::new("frame", "mips", "downsample");
+            self.table.mips.shader = self.shader(device, label, MIPS_WGSL)?;
+        }
+        if self.table.mips.sampler.is_null() {
+            self.table.mips.sampler = device.sampler_create(&SamplerDesc {
+                label: "frame/mips/linear",
+                address: [AddressMode::ClampToEdge; 3],
+                mag: FilterMode::Linear,
+                min: FilterMode::Linear,
+                mip: FilterMode::Nearest,
+                compare: None,
+                lod_min: 0.0,
+                lod_max: 0.0,
+                anisotropy: 1,
+            })?;
+            self.made += 1;
+        }
+        let MipPass { shader, layout, .. } = self.table.mips;
         for (at, (format, name)) in [
             (TextureFormat::Rgba8UnormSrgb, "rgba8unorm-srgb"),
             (TextureFormat::Rgba8Unorm, "rgba8unorm"),
@@ -663,13 +670,16 @@ impl GpuContext {
         .into_iter()
         .enumerate()
         {
+            if !self.table.mips.pipelines[at].is_null() {
+                continue;
+            }
             let layouts = [layout];
             let targets = [ColorTarget {
                 format,
                 blend: None,
                 write_mask: 0xf,
             }];
-            pipelines[at] = self.render_pipeline(
+            self.table.mips.pipelines[at] = self.render_pipeline(
                 device,
                 Label::new("frame", "mips", name),
                 &RenderPipelineDesc {
@@ -688,14 +698,7 @@ impl GpuContext {
                 },
             )?;
         }
-        let pass = MipPass {
-            shader,
-            layout,
-            sampler,
-            pipelines,
-        };
-        self.table.mips = pass;
-        Ok(pass)
+        Ok(self.table.mips)
     }
 
     /// Makes the chains that wait, on `device` (from [`GpuContext::collect`]): each texture whose pipeline is ready gets

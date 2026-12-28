@@ -252,6 +252,30 @@ describe("the render core's GPU device (ADR 0827 R14, task C1)", () => {
     expect(devices).toHaveLength(1);
   });
 
+  it("recovers though a state listener throws, tells the others, and answers the provider calls that wait", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { gpu, devices, requests } = standInGpu();
+      const provider = await createDeviceProvider(gpu);
+      const heard: DeviceState[] = [];
+      provider.onStateChange(() => {
+        throw new Error("a listener's own fault");
+      });
+      provider.onStateChange((state) => heard.push(state));
+      devices[0].lose();
+      await Promise.resolve(); // the loss is handled before its replacement is asked for
+      const waiting = provider.provide();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(requests).toHaveLength(2); // a replacement was asked for
+      expect(provider.state).toBe("ready");
+      expect((await waiting).device).toBe(devices[1]);
+      expect(heard).toEqual(["lost", "ready"]);
+      expect(warn).toHaveBeenCalledTimes(2); // each time it threw
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("destroys a replacement that arrives after dispose", async () => {
     const { gpu, adapter, devices } = standInGpu();
     const provider = await createDeviceProvider(gpu);

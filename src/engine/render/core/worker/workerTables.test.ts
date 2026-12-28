@@ -11,6 +11,8 @@ import {
   CROWD_AGENT,
   CROWD_ARCHETYPE,
   LIGHTMAP,
+  MATERIAL,
+  MATERIAL_SURFACE_OPAQUE,
   MORPH_WEIGHT,
   SKIN_INSTANCE,
   STATIC_BLOCK,
@@ -22,10 +24,11 @@ import {
 import { CoreHost, type FrameCapacities, type FrameInputs } from "../CoreHost";
 import { CoreMemory, type CoreTable, type RowTableId } from "../CoreMemory";
 import type { CoreFeed } from "../feeds";
+import { BUFFER_USAGE } from "../HostBuffers";
 import { HANDLE_INDEX_MASK, type OtherTable } from "../MeshWriter";
 import type { WorkerClock } from "./pacing";
 import { PacketFeed, type PacketSink } from "./packetFeed";
-import { WORKER_PROTOCOL, type FromWorker } from "./protocol";
+import { WORKER_PROTOCOL, type FromWorker, type Upload } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
 
 /** A worker clock whose animation frames run when the test says, with no GPU to wait for (the null device). */
@@ -54,7 +57,7 @@ const ROW_TABLES: readonly { table: OtherTable & { id: RowTableId }; field: keyo
   { table: STATIC_BLOCK, field: "staticBlocks", column: "cell" },
   { table: CLUSTER_MODEL, field: "clusterModels", column: "nodes" },
   { table: CLUSTER_PAGE, field: "clusterPages", column: "index" },
-  { table: CROWD_ARCHETYPE, field: "crowdArchetypes", column: "clips" },
+  { table: CROWD_ARCHETYPE, field: "crowdArchetypes", column: "impostorMaterial" }, // (`clips` is a buffer of the page's, mapped: below)
   { table: TERRAIN, field: "terrains", column: "owner" },
   { table: TERRAIN_DETAIL, field: "terrainDetails", column: "instanceCount" },
   { table: LIGHTMAP, field: "lightmaps", column: "scale" },
@@ -79,7 +82,7 @@ afterEach(async () => {
 
 /**
  * A page half and a worker: `lists` says each list's capacity and rows this frame and what its rows hold; the page
- * half's packets go to the worker one frame at a time. `frame` returns the worker's answer.
+ * half's packets go to the worker one frame at a time, each with the uploads given. `frame` returns the worker's answer.
  */
 async function pageAndWorker() {
   const lists = new Map<CoreTable, { capacity: number; rows: number; value: (row: number) => number }>();
@@ -120,14 +123,14 @@ async function pageAndWorker() {
   const worker = await CoreMemory.load("null");
   expect(worker).not.toBe(page.memory); // two modules: nothing is read where it was written
   let n = 0;
-  const frame = async (): Promise<Extract<FromWorker, { type: "framed" }>> => {
+  const frame = async (uploads: readonly Upload[] | null = null): Promise<Extract<FromWorker, { type: "framed" }>> => {
     n++;
     const summary = page.frame({ frame: n, dt: 1 / 60, time: n / 60, origin: [0, 0, 0] });
     expect(summary.refused, `page frame ${n}`).toBe(false);
     const packet = packets.collect(page, summary);
     expect(packet, `packet of frame ${n}`).not.toBeNull();
     const buffer = packet!.buffer.slice(0);
-    await core.handle({ type: "frame", id: n, buffer, length: packet!.length, width: 64, height: 64, uploads: null, answers: null, spares: null });
+    await core.handle({ type: "frame", id: n, buffer, length: packet!.length, width: 64, height: 64, uploads, answers: null, spares: null });
     await clock.vsync();
     const answer = said.filter((m): m is Extract<FromWorker, { type: "framed" }> => m.type === "framed").find((m) => m.id === n);
     expect(answer, `answer to frame ${n}`).toBeDefined();
@@ -194,5 +197,105 @@ describe("the worker's core takes every revision-11 table the page fills (W12a)"
     let wrong = 0;
     for (let row = 0; row < 1000; row++) if (rows[row] !== row * 2 + 0.25) wrong++;
     expect(wrong).toBe(0);
+  });
+});
+
+describe("the page's handles in the worker's rows are the worker core's own (D2)", { timeout: 60_000 }, () => {
+  // The page's handles, in an order and with numbers the worker's core never hands out alike.
+  const TEXTURE_A = (3 << 16) | 7, TEXTURE_B = (2 << 16) | 9, TEXTURE_C = (5 << 16) | 4;
+  const BUFFER_A = 41, BUFFER_B = 42;
+  const level = (texture: number): Upload => ({ kind: "texture", texture, width: 4, height: 2, format: 2, mips: 1, mip: 0, bytes: new Uint8Array(32).fill(9).buffer });
+  const buffer = (number: number): Upload => ({ kind: "buffer", buffer: number, size: 256, usage: BUFFER_USAGE.UNIFORM | BUFFER_USAGE.COPY_DST, offset: 0, bytes: null });
+  const PAGES = [TEXTURE_A, TEXTURE_B, TEXTURE_C, BUFFER_A, BUFFER_B];
+
+  /** Every value of `handles` a handle of the core's own: not 0, no page handle, and no two alike. */
+  const ownAndApart = (...handles: number[]): void => {
+    for (const handle of handles) expect(handle).not.toBe(0);
+    for (const handle of handles) expect(PAGES).not.toContain(handle);
+    expect(new Set(handles).size).toBe(handles.length);
+  };
+
+  it("a lightmap's two textures: from their levels, whatever row or texture came first, until they are freed", async () => {
+    const { page, worker, frame } = await pageAndWorker();
+    expect(page.reserve(LIGHTMAP.id, 4)).toBe(true);
+    const row = page.alloc(LIGHTMAP.id);
+    const write = (light: number, direction: number): void => {
+      const at = page.meshes.markWritten(LIGHTMAP, row), t = page.memory.views(LIGHTMAP);
+      t.light[at] = light;
+      t.direction[at] = direction;
+      t.scale[at] = 2;
+    };
+    const read = (): number[] => [worker.views(LIGHTMAP).light[index(row)]!, worker.views(LIGHTMAP).direction[index(row)]!];
+    // the row comes with its light's level; its direction's level is not there yet
+    write(TEXTURE_A, TEXTURE_B);
+    await frame([level(TEXTURE_C), level(TEXTURE_A)]);
+    const [light, none] = read();
+    ownAndApart(light!);
+    expect(none).toBe(0);
+    // the direction's level, with no row written: the row names it from this frame, its light as it was
+    await frame([level(TEXTURE_B)]);
+    const both = read();
+    expect(both[0]).toBe(light);
+    ownAndApart(...both);
+    // a frame with nothing leaves both
+    await frame();
+    expect(read()).toEqual(both);
+    // the light re-baked: another texture, the old one freed
+    write(TEXTURE_C, TEXTURE_B);
+    await frame([{ kind: "textureFree", texture: TEXTURE_A }]);
+    ownAndApart(...read());
+    expect(read()[0]).not.toBe(light);
+    expect(read()[1]).toBe(both[1]);
+    await frame([{ kind: "textureFree", texture: TEXTURE_B }]);
+    expect(read()[1]).toBe(0);
+    expect(worker.views(LIGHTMAP).scale[index(row)]).toBe(2);
+  });
+
+  it("a crowd's bake: the worker's buffer for it, the next one after a re-bake, none once freed", async () => {
+    const { page, worker, frame } = await pageAndWorker();
+    expect(page.reserve(CROWD_ARCHETYPE.id, 4)).toBe(true);
+    const rows = [page.alloc(CROWD_ARCHETYPE.id), page.alloc(CROWD_ARCHETYPE.id)];
+    const write = (clips: number): void => {
+      for (const row of rows) page.memory.views(CROWD_ARCHETYPE).clips[page.meshes.markWritten(CROWD_ARCHETYPE, row)] = clips;
+    };
+    const read = (): number[] => rows.map((row) => worker.views(CROWD_ARCHETYPE).clips[index(row)]!);
+    await frame([buffer(BUFFER_A)]); // the bake goes a frame before the rows that name it (`crowdRows.ts`)
+    write(BUFFER_A);
+    await frame();
+    const first = read()[0]!;
+    ownAndApart(first);
+    expect(read()).toEqual([first, first]);
+    // baked again: the new buffer is made beside the old, then the rows name it and the old one goes
+    await frame([buffer(BUFFER_B)]);
+    expect(read()).toEqual([first, first]);
+    write(BUFFER_B);
+    await frame([{ kind: "bufferFree", buffer: BUFFER_A }]);
+    const second = read()[0]!;
+    ownAndApart(first, second);
+    expect(read()).toEqual([second, second]);
+    await frame([{ kind: "bufferFree", buffer: BUFFER_B }]);
+    expect(read()).toEqual([0, 0]);
+  });
+
+  it("a material's eight further textures and its values' buffer, the values' other words as they came", async () => {
+    const { page, worker, frame } = await pageAndWorker();
+    expect(page.reserve(MATERIAL.id, 4)).toBe(true);
+    const row = page.alloc(MATERIAL.id);
+    page.meshes.writeMaterial(row, MATERIAL_SURFACE_OPAQUE, 0, 0, 0, [1, 1, 0, 0], 1);
+    const t = page.memory.views(MATERIAL), at = index(row);
+    t.normalTexture[at] = TEXTURE_B;
+    t.textures.set([TEXTURE_A, 0, 0, 0, 0, 0, TEXTURE_B, TEXTURE_C], at * 8);
+    // an offset and a length that are numbers of the page's too: they are not handles
+    t.values.set([BUFFER_A, 256, BUFFER_B, 0], at * 4);
+    await frame([level(TEXTURE_C), level(TEXTURE_A), level(TEXTURE_B), buffer(BUFFER_B), buffer(BUFFER_A)]);
+    const read = () => ({ normal: worker.views(MATERIAL).normalTexture[at]!, textures: [...worker.views(MATERIAL).textures.subarray(at * 8, at * 8 + 8)], values: [...worker.views(MATERIAL).values.subarray(at * 4, at * 4 + 4)] });
+    const { normal, textures, values } = read();
+    ownAndApart(textures[0]!, textures[6]!, textures[7]!);
+    expect(textures.slice(1, 6)).toEqual([0, 0, 0, 0, 0]);
+    expect(textures[6]).toBe(normal);
+    ownAndApart(values[0]!);
+    expect(values.slice(1)).toEqual([256, BUFFER_B, 0]);
+    await frame([{ kind: "textureFree", texture: TEXTURE_A }, { kind: "bufferFree", buffer: BUFFER_A }]);
+    expect(read()).toEqual({ normal, textures: [0, ...textures.slice(1)], values: [0, 256, BUFFER_B, 0] });
   });
 });

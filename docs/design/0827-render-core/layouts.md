@@ -2995,3 +2995,19 @@ Task FX1, step 2's fix round (ruling R132). No row, no binding and no recorded k
   composer, both named (`FillError::OwnVaryingTwice`). The host leaves a layer's plugin off a material whose shader, or
   a plugin laid before it, writes a varying it writes (`ShaderRegistry.ownTaken`), and refuses a contribution on every
   material (`RenderHost.slots.register`) that writes either.
+
+### Resource handles after a device loss and in a worker
+
+Task FX10 (ruling R105).
+
+- **A host buffer's handle never comes back alive on the next device.** It dies with its device, and `buffer_alloc`
+  moves the slot's generation when it fills a slot whose buffer died that way, as `buffer_free` does: a late free or
+  write of the old handle answers `BadArgument`, never another owner's buffer (until 65,536 fills of one slot).
+- **In a worker a column that names a texture or a host buffer is mapped.** The packet carries the page's handle; the
+  worker writes its own core's in its place after `packet_apply` and before `plan` (`worker/workerHandles.ts`), 0 for
+  one it has nothing for yet, and writes the row again when that changes. Mapped: `Material`'s four surface textures,
+  its `textures` and the first word of its `values`; `CrowdArchetype.clips`; `Lightmap.light` and `direction`. **A task
+  that writes another such column adds it to the list in `worker/workerAssets.ts`**: `Terrain.height`, `splat`,
+  `albedo` and `normal` and `TerrainDetail.instances` have no writer yet, and `ClusterModel.data` is a handle of the
+  cluster store, whose bytes no packet carries. Import slots (`Light.cookie`, `Probe.texture`,
+  `FrameSettings.environment_map`) are the hybrid frame's, which has no worker.
