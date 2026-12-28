@@ -130,6 +130,9 @@ pub use exports::clusters::{
 /// The source hash `build.rs` embedded.
 static SOURCE_HASH: [u8; 16] = *include_bytes!(concat!(env!("OUT_DIR"), "/source_hash.bin"));
 
+/// What [`mesh_commit`] answers of a mesh a device refused for good (its notes).
+pub const MESH_REFUSED_FOR_GOOD: u32 = 2;
+
 /// The size of the argument block at `args_ptr`.
 pub const ARGS_BYTES: usize = 4096;
 
@@ -588,9 +591,11 @@ pub extern "C" fn mesh_alloc(mesh: u32, vertex_bytes: u32, index_bytes: u32, lay
 }
 
 /// `mesh_commit(mesh) -> u32` (A2): uploads a mesh's bytes. Without a device it gives their room back (C8b): a mesh
-/// kept for picking has its copy by then, and the host allocates again for a device that comes later. Returns 0 when
-/// the device refused the bytes, else 1: they are kept then, so the host commits again without `mesh_alloc`, and the
-/// refusal is on the error ring once, by name (`error_text`).
+/// kept for picking has its copy by then, and the host allocates again for a device that comes later. Returns 1, or
+/// when the device refused the bytes 0 or [`MESH_REFUSED_FOR_GOOD`]; the refusal is on the error ring once, by name
+/// (`error_text`). 0: it has no room for them now. They are kept, so the host commits again without `mesh_alloc`.
+/// [`MESH_REFUSED_FOR_GOOD`]: it can never hold them (a size past its limit). The core let them go, and each commit
+/// answers so, on any device, until the host allocates the mesh again.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn mesh_commit(mesh: u32) -> u32 {
     with(1, |i| {
@@ -598,12 +603,13 @@ pub extern "C" fn mesh_commit(mesh: u32) -> u32 {
         exports::queries::mesh_committing(i, mesh);
         if let Some(device) = i.device.device_mut() {
             let core = &mut i.core;
-            u32::from(passes::mesh_commit(
-                &mut core.passes,
-                &mut core.frame.results,
-                device,
-                mesh,
-            ))
+            if passes::mesh_commit(&mut core.passes, &mut core.frame.results, device, mesh) {
+                1
+            } else if core.passes.mesh_refused_for_good(mesh) {
+                MESH_REFUSED_FOR_GOOD
+            } else {
+                0
+            }
         } else {
             i.core.passes.mesh_unstage(mesh);
             1

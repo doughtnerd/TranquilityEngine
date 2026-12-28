@@ -828,7 +828,9 @@ pub fn mesh_alloc(
 /// `mesh_commit` (class A2): uploads `mesh`'s bytes and gives their room back. Until then, and after a refusal
 /// here, a frame that draws the mesh is not ready. False when the device refused them: they stay, so the host
 /// commits again without [`mesh_alloc`], and the refusal is on `results`' error ring once, by name (nothing is said
-/// on a device that is lost: it refused nothing of the mesh's). True for a mesh with nothing to send.
+/// on a device that is lost: it refused nothing of the mesh's). A refusal **for good**
+/// ([`PassesState::mesh_refused_for_good`]) keeps no byte, and each later commit is false without the device being
+/// asked, until the mesh is allocated again. True for a mesh with nothing to send.
 pub fn mesh_commit<D: Device>(
     state: &mut PassesState,
     results: &mut Results,
@@ -836,6 +838,9 @@ pub fn mesh_commit<D: Device>(
     mesh: u32,
 ) -> bool {
     const NAME: &str = "mesh";
+    if state.mesh_refused_for_good(mesh) {
+        return false; // said when it was
+    }
     let Err(refused) = state.geometry.commit(device, mesh) else {
         results.made(NAME, mesh);
         return true;

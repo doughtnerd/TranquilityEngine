@@ -3464,20 +3464,35 @@ layout's own limits, a group against the pipeline it is drawn with, a binding sm
 the layout states no minimum, dynamic offsets, a resource a pass both writes and reads, and buffers and textures there
 was no memory for.
 
-**A mesh the device refuses** (Q3, Q15). `mesh_commit(mesh)` answers 0 when the device refused one of the mesh's buffers
-as it was asked: one past the attached device's `maxBufferSize`, by the same rule on a browser as on the null device
-(which has WebGPU's default, 256 MiB). It answers 1 otherwise, for a buffer a browser found no memory for too: that the
-browser says after the call, as an uncaptured error, and the core never by the mesh's name. The core keeps the bytes of
-a refused mesh and says it once a mesh handle ("mesh row 7 is not drawn: the device refused the buffer
-cascades/casters/vertices: …", `arg` the handle). The host counts such a mesh as not sent: it commits again each frame,
-with no `mesh_alloc`, and a static cell that waits for it is said by its model's name after 60 frames.
-**Of a core in a worker** (Q13, Q20) the worker does the asking again, for a mesh whose `mesh_commit` or `mesh_alloc` its
-core refused, and names in every `framed` each mesh refused as of that frame (`refusedMeshes`, protocol 9). The page's
+**A mesh the device refuses** (Q3, Q15). `mesh_commit(mesh)` answers 0 or 2 when the device refused one of the mesh's
+buffers as it was asked: one past the attached device's `maxBufferSize`, by the same rule on a browser as on the null
+device (which has WebGPU's default, 256 MiB). It answers 1 otherwise, for a buffer a browser found no memory for
+too: that the browser says after the call, as an uncaptured error, and the core never by the mesh's name. The core says a
+refused mesh once a mesh handle ("mesh row 7 is not drawn: the device refused the buffer cascades/casters/vertices: …",
+`arg` the handle). The host counts such a mesh as not sent, and a static cell that waits for it is said by its model's
+name after 60 frames.
+**The device's word says which refusal it is** (Q27): 0 is one that may pass (no memory, a device going): the core keeps
+the bytes, and the host commits again each frame, with no `mesh_alloc`. **2 is one for good** (a descriptor the device
+can never take, such as a size past its limit): the core lets the bytes go, and answers 2 at once to every commit until a
+`mesh_alloc` of the mesh. The host hands every mesh's bytes over again for another device, whichever way it was refused.
+**Of a core in a worker** (Q13, Q20) the worker does the asking again, for a mesh whose `mesh_commit` answered 0 (it
+keeps the handle) or whose `mesh_alloc` its core refused (it keeps the bytes, which nobody else has); of one refused for
+good it keeps the handle and asks nothing. It lets go of each when the mesh is taken, freed or handed over anew, and
+names in every `framed` each mesh refused as of that frame (`refusedMeshes`, since protocol 9). The page's
 `meshCommit` answers no until a `framed` that was not `dropped`, of the frame that carried the mesh's last bytes or a
 later one, does not name it (`worker/pageMeshes.ts`): a mesh counts as sent one or two frames
 later than on the page's own surface. An answer to an earlier frame says nothing of bytes sent since, nor of a freed
 mesh. A device replaced, or a worker started again, with such a mesh on its way: every mesh's bytes are handed over
-again, that one's too.
+again, that one's too, and none counts as sent until the new core took it (D36): a static cell or an HLOD proxy that was
+waiting for its pipelines waits for its meshes again.
+**A frame is owed while something waits** (Q28): the row writers ask in a frame only, so on a World that builds none (a
+paused game drawn again after an edit) the surface asks for one after each answer, while a mesh waits for its answer or
+its writer, or a mark for its pipelines (`PageFrame.waiting`). A refused mesh alone asks for none.
+**A buffer the worker's core refuses** (Q23): `buffer_alloc` answered 0, or `buffer_write` had no room to stage the
+bytes. The page was answered at its call, so the worker keeps what was refused (the writes in order, less those a later
+one covers), tries it again each frame, and names the page's number of it in every `framed` meanwhile (`refusedBuffers`,
+protocol 10). No row is given the buffer before it is whole; the page says it once a buffer. As with a mesh, a browser
+that finds no memory after the call says so as an uncaptured error, and neither side by the buffer's name.
 
 **Once is once a World** (V5). When the host lets its World go (`releaseWorld`) it reads the ring, calls
 **`errors_forget()`** (A0; `Results::forget_said`) and drops its own memory of the codes warned of, so the next World

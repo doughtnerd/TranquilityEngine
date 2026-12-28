@@ -293,8 +293,9 @@ export class HlodRows {
 
   /** A made proxy one step nearer to drawing (the file's header, "When a proxy may stand in"). */
   private advance(e: Entry): void {
+    // (warming too: another device since has every mesh handed over again, and may refuse it: D36)
+    for (let i = 0; i < e.draws.length; i++) if (!e.draws[i]!.batch.mesh.sent) return void (e.stage = Stage.Sending);
     if (e.stage === Stage.Sending) {
-      for (let i = 0; i < e.draws.length; i++) if (!e.draws[i]!.batch.mesh.sent) return;
       e.stage = Stage.Warming; // listed by this frame, whose draws ask for its pipelines
       e.mark = corePipelines(this.host).mark();
     } else if (corePipelines(this.host).settled() >= e.mark) e.stage = Stage.Drawable;

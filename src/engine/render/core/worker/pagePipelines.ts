@@ -18,9 +18,20 @@ export class PagePipelines implements CorePipelines {
   private made = -1;
   /** The answers up to this id are of a core that lacks rows sent it. */
   private lacking = 0;
+  /** The last mark given out that no answer has settled yet (0: none), and whether one was settled since the last frame sent. */
+  private asked = 0;
+  private ripe = false;
 
   mark(): number {
-    return this.lastSent + 1;
+    return (this.asked = this.lastSent + 1);
+  }
+
+  /**
+   * Whether a row writer waits for a frame to go on: a mark it took is not settled yet, or was since the last frame
+   * sent, and only a frame looks ({@link settled}). A World that builds no frame of its own is owed one meanwhile.
+   */
+  waiting(): boolean {
+    return this.asked !== 0 || this.ripe;
   }
 
   settled(): number {
@@ -30,11 +41,16 @@ export class PagePipelines implements CorePipelines {
   /** The frame just built went to the worker as message `id`. */
   sent(id: number): void {
     this.lastSent = id;
+    this.ripe = false;
   }
 
   /** The worker drew frame message `id`, with `pending` pipelines still to be made after it. */
   drew(id: number, pending: number): void {
-    if (pending === 0 && id > this.lacking) this.made = id;
+    if (pending !== 0 || id <= this.lacking) return;
+    this.made = id;
+    if (this.asked === 0 || id < this.asked) return;
+    this.asked = 0;
+    this.ripe = true;
   }
 
   /** The worker missed a frame (it dropped its packet, or could not run it): the next packet brings the rows again. */

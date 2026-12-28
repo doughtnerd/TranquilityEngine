@@ -42,9 +42,11 @@
  * the browser scales the last frame into the new box; the canvas's `object-fit: cover` keeps that scale uniform (cropped,
  * not stretched) for the frame or two it lasts. A resize, and the device pixel ratio changing, ask for a frame (below).
  *
- * **A frame owed.** A page frame that waited, or a resize, owes the World a frame: when the worker's answer (or the
- * resize) comes, the surface asks for one animation frame, and redraws the World there (`World.redraw`) only if the
- * engine's own frame did not build first, so a paused World still shows its last change and its new size.
+ * **A frame owed.** A page frame that waited, a resize, or a frame the worker dropped owes the World a frame: when the
+ * worker's answer (or the resize) comes, the surface asks for one animation frame, and redraws the World there
+ * (`World.redraw`) only if the engine's own frame did not build first, so a paused World still shows its last change and
+ * its new size. So does an answer while a row writer waits for the worker (`PageFrame.waiting`: a static cell or an HLOD
+ * proxy, for its mesh and then its pipelines), since the writers look in a frame only.
  *
  * **Visibility:** while the page is hidden nothing is built, and the worker is told (`visibility`), so it stops
  * drawing; both resume when the page is shown.
@@ -614,7 +616,10 @@ export class WorkerSurface implements RenderSurface {
     // The readbacks the worker's core answered, for their readers' drain (`pageBuffers.ts`), before the row writers'
     // `apply`, which may drain them.
     if (data.readbacks) this.page?.answeredBuffers(data.readbacks, null);
-    if (!data.dropped) this.page?.meshesAnswered(data.id, data.refusedMeshes);
+    if (!data.dropped) {
+      this.page?.meshesAnswered(data.id, data.refusedMeshes);
+      if (data.refusedBuffers) this.page?.buffersRefused(data.refusedBuffers);
+    }
     if (data.status === OK && !data.dropped) this.page?.drew(data.id, data.pipelinesPending);
     // The plan's answers a game reads (W11), into the page module's columns, then the row writers' `apply`.
     if (answers?.planned && !data.dropped) this.page?.answered(answers, data.frame, data.views);
@@ -629,11 +634,12 @@ export class WorkerSurface implements RenderSurface {
     this.drawListsMs = data.drawListsMs;
     this.pipelinesMade += data.pipelinesMade;
     this.shadersMade += data.shadersMade;
-    if (this.owed) this.owe();
+    if (this.owed || this.page?.waiting()) this.owe();
     a.frames++;
     if (data.dropped || status === NOT_RUN) {
       a.resyncs++;
       this.page?.resyncNext();
+      this.owe(); // its rows are in no picture yet
     } else if (status !== OK) this.frameFailed(status);
     a.status = status;
     a.views = data.views;

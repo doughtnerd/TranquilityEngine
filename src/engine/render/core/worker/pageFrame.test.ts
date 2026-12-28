@@ -227,7 +227,10 @@ describe("the page half of a World drawn in a worker, through the page-side modu
     expect(framed[0]).toMatchObject({ views: 2, instances: 2 * 8 });
   }, 60_000);
 
-  it("a steady frame allocates nothing in the packet's path, takes no upload, and copies the worker's answers in place (W11)", async () => {
+  it.each([
+    ["", false],
+    [", nor while the worker's core refuses its mesh (FX28, Q27)", true],
+  ])("a steady frame allocates nothing in the packet's path, takes no upload, and copies the worker's answers in place (W11)%s", async (_, refuses) => {
     await SceneManager.load("s.json");
     const world = WorldClass.require();
     cameras();
@@ -237,6 +240,7 @@ describe("the page half of a World drawn in a worker, through the page-side modu
       let n = 0;
       let sent = 0;
       let uploads = 0;
+      let refused: number[] | null = null;
       // the worker's answers to each frame (W11), one buffer handed back each time, as the surface's pool does
       const answers: FrameAnswers = { buffer: new ArrayBuffer(4096), planned: true, drawables: 512, groups: 0 };
       new Uint32Array(answers.buffer).fill(0xffffffff);
@@ -248,8 +252,9 @@ describe("the page half of a World drawn in a worker, through the page-side modu
         const made = page.frame(clock(n));
         sent += made.packet ? 1 : 0;
         if (made.uploads && n > 1) uploads++;
+        if (made.uploads && refuses) refused = made.uploads.uploads!.flatMap((u) => (u.kind === "mesh" ? [u.mesh] : []));
         page.sent(n);
-        page.meshesAnswered(n, null); // the worker's core took the cubes' mesh
+        page.meshesAnswered(n, refused); // null: the worker's core took the cubes' mesh
         page.drew(n, 0);
         page.answered(answers, n, 2);
       };

@@ -13,6 +13,8 @@ import { Camera } from "../../camera";
 import { Fog, ReflectionProbe } from "../../components";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
+import { NO_INDEX } from "../../../scene/partition/cellFile";
+import { STATIC_ROW, staticBlockRoute } from "../../staticBlocks";
 import { CoreHost, type CoreHostOptions } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
 import { CoreSurface } from "./CoreSurface";
@@ -58,6 +60,8 @@ const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 
 let warn: MockInstance<typeof console.warn>;
 let error: MockInstance<typeof console.error>;
+/** The host's own, which {@link commits} calls. */
+const meshCommit = CoreHost.prototype.meshCommit;
 let commits: MockInstance<CoreHost["meshCommit"]>;
 let devices: ReturnType<typeof standInDevice>[];
 let surface: CoreSurface | null = null;
@@ -219,6 +223,48 @@ describe("a lost device on the core frame (task F7)", () => {
     for (const h of committed()) counts.set(h, (counts.get(h) ?? 0) + 1);
     expect(meshes.map((h) => counts.get(h))).toEqual(meshes.map(() => 2));
     expect(error).not.toHaveBeenCalled();
+  });
+
+  it("a cell waiting for its pipelines waits for its mesh again, which the next device may refuse (FX28, D36)", async () => {
+    const world = World.require();
+    scene();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:plane"]); // a mesh nothing else draws
+    const s = await start(world);
+    await frames(s, world, 3);
+    let compiling: number | null = 3;
+    const own = CoreHost.prototype.diagnostics;
+    vi.spyOn(CoreHost.prototype, "diagnostics").mockImplementation(function (this: CoreHost) {
+      const d = own.call(this);
+      if (compiling !== null) d.pipelinesPending = compiling;
+      return d;
+    });
+    const words = new Uint32Array(STATIC_ROW.WORDS), floats = new Float32Array(words.buffer);
+    words[STATIC_ROW.MATERIAL] = NO_INDEX;
+    floats.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 3], STATIC_ROW.MATRIX);
+    const before = new Set(committed());
+    route.blocks.show({ key: 7, header: { origin: [0, 0, 0], assets: [0], layerRuns: [{ layer: 0, draws: 1 }] }, json: { statics: { entries: [], materialSets: [] } }, draws: { words, floats, rows: 1 } }, 1);
+    await frames(s, world, 3);
+    const cells = committed().filter((mesh) => !before.has(mesh));
+    expect(cells, "taken by the first device").toHaveLength(1);
+    expect(route.blocks.drawn(7)).toBe(false);
+
+    let refusing = true;
+    commits.mockImplementation(function (this: CoreHost, mesh) {
+      return refusing && mesh === cells[0] ? false : meshCommit.call(this, mesh);
+    });
+    devices.at(-1)!.destroy();
+    await recover(s, world, 1);
+    compiling = null;
+    const states: boolean[] = [];
+    for (let i = 0; i < 12; i++) {
+      await frames(s, world);
+      states.push(route.blocks.drawn(7));
+    }
+    expect(states).toEqual(states.map(() => false));
+    refusing = false;
+    await frames(s, world, 5);
+    expect(route.blocks.drawn(7)).toBe(true);
   });
 
   it("recovers from a loss while the World waits behind its loading screen", async () => {

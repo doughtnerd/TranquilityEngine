@@ -55,14 +55,18 @@
 //! commit with a device after that finds nothing to send, as for a mesh never allocated.
 //!
 //! **A commit the device refuses** (Q3: a buffer past its `maxBufferSize`) is said once by name on the error ring and
-//! answered to the host, which commits again without allocating: the bytes stay staged until a device takes them, or
-//! the mesh is freed or allocated again. Only what a device refuses as it is asked: a browser that finds no memory for
-//! a buffer says so later, as an uncaptured error (counted by the device's owner), and the mesh counts as sent.
+//! answered to the host. **Two kinds, by the device's error** (task FX28, Q27): what it was asked cannot be had of it
+//! ([`for_good`]: a size past its limit), and no later commit would get another answer, so the bytes' room is given
+//! back and the entry keeps the answer alone ([`Geometry::refused_for_good`]) until the host allocates the mesh again,
+//! which it does for another device, or frees it; or it has no room for it now, and the bytes stay staged for the
+//! host's next commit, without allocating, until a device takes them or the mesh is freed or allocated again. Only
+//! what a device refuses as it is asked: a browser that finds no memory for a buffer says so later, as an uncaptured
+//! error (counted by the device's owner), and the mesh counts as sent.
 
 use alloc::vec::Vec;
 
 use render_abi::tables::mesh_vertex_layout;
-use render_device::{buffer_usage, BufferDesc, BufferId, Device, DeviceResult};
+use render_device::{buffer_usage, BufferDesc, BufferId, Device, DeviceError, DeviceResult};
 
 use super::kinds::streams::{self, At, MESH_STREAMS};
 use crate::gpu::LabelText;
@@ -78,6 +82,15 @@ pub const POOL_BYTES_MOST: u64 = 64 << 20;
 /// spare (so a buffer reused is never more than a quarter larger than a buffer made for the part would be).
 pub const fn fits(size: u64, bytes: u64) -> bool {
     size >= bytes && size - bytes <= bytes / 4
+}
+
+/// Whether a device that answered `error` to a buffer would answer it again however often it is asked: what was asked
+/// is not one it can make. The others pass: memory comes back, and a lost device is replaced.
+const fn for_good(error: DeviceError) -> bool {
+    matches!(
+        error,
+        DeviceError::BadDescriptor | DeviceError::Unsupported | DeviceError::NotImplemented
+    )
 }
 
 /// Part `part`'s label and usage (the vertices, the indices, then each stream of `streams::MESH`).
@@ -180,6 +193,9 @@ struct Entry {
     index_bytes: u32,
     /// The room `mesh_alloc` made, in 4-byte words so both parts are aligned. Empty once committed.
     staged: Vec<u32>,
+    /// A device refused these bytes for good: their room is given back, and nothing is asked again of any device
+    /// until the mesh is allocated again.
+    refused: bool,
     /// The buffers, by part (the vertices, the indices, each stream); null: none.
     held: [Held; BUFFERS],
     /// The buffers of what the row held before, until the next commit (or a free) gives them back.
@@ -290,6 +306,7 @@ impl Geometry {
             entry.old = core::mem::replace(&mut entry.held, [Held::NONE; BUFFERS]);
         }
         entry.handle = mesh;
+        entry.refused = false;
         entry.layout = layout as u16;
         entry.streams = mask;
         entry.vertex_bytes = vertex_bytes;
@@ -299,7 +316,8 @@ impl Geometry {
 
     /// `mesh_commit`: `mesh`'s bytes to the device, a buffer of the arena a part. False when nothing was allocated
     /// for the handle. [`Refused`] when the device refused a buffer, or the bytes of one: the bytes then stay, for
-    /// another try. Every buffer is taken before one is written, so a try that is refused a buffer writes nothing.
+    /// another try, unless it refused them for good ([`Self::refused_for_good`]). Every buffer is taken before one is
+    /// written, so a try that is refused a buffer writes nothing.
     pub fn commit<D: Device>(&mut self, device: &mut D, mesh: u32) -> Result<bool, Refused> {
         self.attach(device.epoch());
         let Some(entry) = self.entries.get_mut(index_of(mesh) as usize) else {
@@ -362,11 +380,23 @@ impl Geometry {
                 rule: device.refusal(),
             };
             self.arena.give_all(device, made);
+            if for_good(error) {
+                entry.staged = Vec::new();
+                entry.refused = true;
+            }
             return Err(refused);
         }
         entry.held = made;
         entry.staged = Vec::new();
         Ok(true)
+    }
+
+    /// Whether a device refused `mesh`'s last bytes for good: they are gone, on any device, until they are allocated
+    /// again.
+    pub fn refused_for_good(&self, mesh: u32) -> bool {
+        self.entries
+            .get(index_of(mesh) as usize)
+            .is_some_and(|entry| entry.refused && entry.handle == mesh)
     }
 
     /// `mesh_free`: mesh `mesh`'s geometry given back, its buffers to the arena (and those of what its row held
@@ -444,6 +474,12 @@ impl super::PassesState {
     /// ([`Geometry::unstage`]). Returns whether there was any.
     pub fn mesh_unstage(&mut self, mesh: u32) -> bool {
         self.geometry.unstage(mesh)
+    }
+
+    /// Whether [`super::mesh_commit`] answers false for `mesh` until its bytes are allocated again: a device refused
+    /// them for good, and the core let them go ([`Geometry::refused_for_good`]).
+    pub fn mesh_refused_for_good(&self, mesh: u32) -> bool {
+        self.geometry.refused_for_good(mesh)
     }
 
     /// `mesh_free` (class A2; task D24): mesh `mesh`'s geometry given back to the arena ([`Geometry::free`]), for a

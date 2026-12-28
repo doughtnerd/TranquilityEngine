@@ -15,25 +15,29 @@
  * over again under its handle waits for its own bytes' answer; a mesh freed is forgotten, and an answer that comes later
  * finds nothing; a row used again has another handle (its generation).
  *
- * **Another device or worker** ({@link PageMeshes.elsewhere}): what was carried is gone with the core that had it, taken
- * or not. The writers hand over again only what they count as sent (`worldRows.ts`' `sendAgain`; the bytes of the rest
- * they believe the core keeps), so these are said to be taken first, and `pageFrame.ts` runs one frame of the page that
- * asks before the writers are told of the device. What the outbox still holds goes with the next frame as it is.
+ * **Another device or worker, or another page module** ({@link PageMeshes.clear}): what was carried is gone with the core
+ * that had it, taken or not, and the writers hand every mesh's bytes over again (`worldRows.ts`' `sendAgain`), each of
+ * which then waits for its own answer. None is said to be taken meanwhile (task FX28, D36).
+ *
+ * **A World that builds no frame of its own** (a paused game drawn again after an edit; task FX28, Q28): the writers ask
+ * in a frame only, so the surface asks for one while a mesh waits ({@link PageMeshes.waits}). A mesh the core refuses
+ * does not count: only what waits for it knows how long that is worth (`staticBlockRows.ts`' `REFUSED_FRAMES`).
  *
  * A steady frame, with no mesh waiting, costs a size check here.
  */
 
 /** Taken by the worker's core; the writers have not asked since. */
 const TAKEN = 0;
+/** Refused by the worker's core as of the last answer. */
+const REFUSED = -1;
 
 /** See the file's header. One a page half, across its restarts: the ids go on. */
 export class PageMeshes {
-  /** Each mesh the writers have not been told of: the id of the first `frame` message that can carry its bytes, or {@link TAKEN}. */
+  /** Each mesh the writers have not been told of: the id of the first `frame` message that can carry its bytes, {@link TAKEN} or {@link REFUSED}. */
   private readonly waiting = new Map<number, number>();
   private lastSent = 0;
   /** The answer being read ({@link answered}). */
   private answer = 0;
-  private readonly refused = new Set<number>();
 
   /** Mesh `mesh`'s bytes are in the outbox, for the next frame sent. */
   committed(mesh: number): void {
@@ -54,13 +58,26 @@ export class PageMeshes {
   answered(id: number, refused: readonly number[] | null): void {
     if (this.waiting.size === 0) return;
     this.answer = id;
-    if (refused) for (let i = 0; i < refused.length; i++) this.refused.add(refused[i]!);
     this.waiting.forEach(this.settle);
-    if (refused) this.refused.clear();
+    // Of the settled ones alone: a refusal of bytes before the ones on their way is no answer to these.
+    if (refused) for (let i = 0; i < refused.length; i++) if (this.waiting.get(refused[i]!) === TAKEN) this.waiting.set(refused[i]!, REFUSED);
   }
 
   private readonly settle = (carrier: number, mesh: number): void => {
-    if (carrier <= this.answer && !this.refused.has(mesh)) this.waiting.set(mesh, TAKEN);
+    if (carrier <= this.answer) this.waiting.set(mesh, TAKEN);
+  };
+
+  /** Whether a mesh waits for its answer, or for the frame in which its writer hears of it. */
+  waits(): boolean {
+    if (this.waiting.size === 0) return false;
+    this.some = false;
+    this.waiting.forEach(this.look);
+    return this.some;
+  }
+
+  private some = false;
+  private readonly look = (carrier: number): void => {
+    if (carrier !== REFUSED) this.some = true;
   };
 
   /** Whether the worker's core holds mesh `mesh`'s last bytes (the writers' question; a yes is said once and then forgotten). */
@@ -72,18 +89,7 @@ export class PageMeshes {
     return true;
   }
 
-  /** The core that draws is another one (the file's header). Whether a mesh must be asked for before the writers hear of it. */
-  elsewhere(): boolean {
-    let asks = false;
-    this.waiting.forEach((carrier, mesh) => {
-      if (carrier > this.lastSent) return;
-      this.waiting.set(mesh, TAKEN);
-      asks = true;
-    });
-    return asks;
-  }
-
-  /** The page's module is another one: its writers hand every mesh over anew. */
+  /** The page's module, or the core that draws, is another one: the writers hand every mesh over anew (the file's header). */
   clear(): void {
     this.waiting.clear();
   }

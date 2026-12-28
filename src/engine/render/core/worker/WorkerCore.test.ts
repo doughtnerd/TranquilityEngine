@@ -121,8 +121,8 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
   });
 
   it("refuses a page that speaks another protocol, before making anything", async () => {
-    // 9: `framed`'s `refusedMeshes` and `warned`'s `id` (FX25). A page built before speaks 8.
-    expect(WORKER_PROTOCOL).toBe(9);
+    // 10: `framed`'s `refusedBuffers` (FX28). A page built before speaks 9.
+    expect(WORKER_PROTOCOL).toBe(10);
     const w = worker();
     await w.send({ type: "start", protocol: WORKER_PROTOCOL + 1, device: "null" });
     expect(w.said).toEqual([{ type: "failed", stage: "start", reason: `the page speaks protocol ${WORKER_PROTOCOL + 1} and this worker ${WORKER_PROTOCOL}` }]);
@@ -473,6 +473,33 @@ describe("a re-attach refused after a loss in the worker (D3)", () => {
     await turns();
     expect(deviceSaid(said).map((m) => m.state)).toEqual(["lost", "lost"]); // never "ready": the core draws on no device
     expect(said.filter((m) => m.type === "failed")).toEqual([{ type: "failed", stage: "present", reason: expect.stringContaining("replacement GPU device") as string }]);
+  });
+});
+
+describe("an attach in the worker whose device's loss is told a task after it failed (FX28, D37)", () => {
+  it.each([
+    ["at the start", 0],
+    ["to a replacement", 1],
+  ])("%s: the worker goes on with the owner's next device", async (_, which) => {
+    const gpu = standInGpu();
+    const said: FromWorker[] = [];
+    const attach = CoreHost.prototype.attachNullDevice;
+    let attaches = 0;
+    vi.spyOn(CoreHost.prototype, "attachNullDevice").mockImplementation(function (this: CoreHost) {
+      if (attaches++ !== which) return attach.call(this);
+      setTimeout(() => gpu.devices[which]!.lose("driver reset"), 0);
+      return STATUS_NO_DEVICE;
+    });
+    const core = new WorkerCore((m) => void said.push(m), new FakeWorkerClock(), gpu.gpu);
+    workers.push(core);
+    await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
+    await core.handle({ type: "canvas", canvas: { width: 0, height: 0 } as unknown as OffscreenCanvas, width: 640, height: 360 });
+    if (which === 1) gpu.devices[0]!.lose("driver reset");
+    await vi.waitFor(() => expect(attaches).toBe(which + 2));
+    await turns();
+    expect(said.filter((m) => m.type === "failed")).toEqual([]);
+    expect(gpu.devices).toHaveLength(which + 2);
+    if (which === 1) expect(deviceSaid(said).at(-1)!.state).toBe("ready");
   });
 });
 

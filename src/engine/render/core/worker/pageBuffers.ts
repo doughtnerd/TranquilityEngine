@@ -13,8 +13,10 @@
  *   on the same signal on either path.
  * - **Refusals the page can know are the core's, at the call:** a size, usage, range, alignment, channel or handle the
  *   core refuses (`render-wasm`'s `exports/buffers.rs`), 64 buffers live, more than 16 MiB read back. **What only the
- *   worker's device can refuse** (memory, all 16 readback slots on their way) answers `STATUS_OK` here and is a
- *   readback never answered: dropped, never late, as a readback the core drops.
+ *   worker's core can refuse** answers yes here, at the call. For want of room, a buffer or a write of one: the worker
+ *   keeps it and tries it again each frame, so a caller has nothing to do again, and what names the buffer draws nothing
+ *   until it is whole; it is said on the console once a buffer ({@link PageBuffers.refused}). All 16 readback slots on
+ *   their way: a readback never answered, dropped, never late, as a readback the core drops.
  * - **When the bytes come:** a readback is asked after the frame that carries it is drawn in the worker, answered a
  *   later frame there, and arrives with that frame's `framed`: the page's 2 to 4 frames, plus the one or two frames
  *   in flight (`pacing.ts`). The inbox holds the readbacks answered and not drained yet: at most 16 (the core's
@@ -48,6 +50,8 @@ const EMPTY = new ArrayBuffer(0);
 interface Shape {
   readonly size: number;
   readonly usage: number;
+  /** It was said that the worker's core refused it. */
+  said: boolean;
 }
 
 /** See the file's header. One a page half. */
@@ -79,7 +83,7 @@ export class PageBuffers implements CoreBuffers {
     if (!sized || usage === 0 || (usage & ~USAGE_MASK) !== 0 || this.live.size >= HOST_BUFFERS) return 0;
     const buffer = this.next;
     this.next = this.next >= 0x7fff_ffff ? 1 : this.next + 1;
-    this.live.set(buffer, { size: bytes, usage });
+    this.live.set(buffer, { size: bytes, usage, said: false });
     this.outbox.buffer(buffer, bytes, usage, 0, null);
     return buffer;
   }
@@ -148,6 +152,17 @@ export class PageBuffers implements CoreBuffers {
       r.frame = from.frame;
       r.bytes = from.bytes;
       inbox.push(r);
+    }
+  }
+
+  /** The surface's: the buffers the worker's core refuses as of an answer (`protocol.ts`' `refusedBuffers`), each said once. */
+  refused(numbers: readonly number[]): void {
+    this.follow();
+    for (let i = 0; i < numbers.length; i++) {
+      const shape = this.live.get(numbers[i]!);
+      if (!shape || shape.said) continue; // freed since, or of a core before
+      shape.said = true;
+      console.warn(`[myco] the render core has no room in its worker for a buffer of ${Math.ceil(shape.size / 1024)} KiB, or for what is written into it: what is drawn from it (a crowd's bakes, a material's own values) waits until it has. Said once a buffer.`);
     }
   }
 
