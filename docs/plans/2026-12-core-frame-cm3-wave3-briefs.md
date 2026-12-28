@@ -313,9 +313,14 @@ already has** (a mesh since Q27, a texture since Q30): never drawn as if it were
 ## Step 2 (final: the vertex seam merged 2026-12-28)
 
 **Three tasks: D14 part 1 (skinning and morphs), D8b4 with K29 (the clusters' shadows), D17a (terrain and
-details).** They start as slots free (three load-heavy agents at most): **D17a and D8b4 from the commit titled
-"CM3 wave 3: step 2's briefs final, after the vertex seam"; D14 part 1 after F25 and Q34 have merged** (it takes
-`kinds/mesh.rs` from F25 and `passes/geometry.rs` from Q34), from the commit the coordinator names then.
+details), and a fourth, F25b (below).** They start as slots free (three load-heavy agents at most), **all from
+the commit titled "CM3 wave 3: step 2 launched"** (F25 and Q34 are merged in it: D14 takes `kinds/mesh.rs` from
+F25 and `passes/geometry.rs` from Q34). Each has its own cargo build directory (below).
+
+- **Q34's device scopes are D14's to use next** (`render-device/src/scopes.rs`: `scope_open`, `scope_close`,
+  `scope_take` → `Waiting`, `Made`, `NoMemory`, `scope_forget`; one open at a time; answers arrive at `poll`;
+  tests drive `NullDevice::set_memory(Some(bytes))`): scope the output ranges' growth, take once a frame, draw
+  the rest pose until `Made`.
 
 - **The vertex contract is built.** Read `docs/design/0827-render-core/layouts.md` section 18 whole, and above
   all its last part, "The vertex contract as built": a kind's chunk declares
@@ -401,6 +406,52 @@ meshes, 8 layers, two splat maps, triplanar on slopes, and details with wind, th
 - **The terrain plugin's own tests do not change.** Layer tints already arrive linear by the exact curve
   (R131 does not touch them).
 
+## From step 2 on: each agent its own cargo build directory (a lesson of step 1)
+
+Two of step 1's agents found the shared `/tmp/myco-target` serving **another worktree's** compiled crates as
+fresh (cargo names a workspace member's artifacts by its place in the workspace, not by the worktree's path, and
+judges freshness by file times): a test run can then test someone else's code. So, replacing the rule above and
+wave 2's:
+
+- **`export CARGO_TARGET_DIR=/tmp/myco-target-<your branch's last word>`** (the brief's launch text gives the
+  exact path), with the other four variables as before. It is yours alone: nobody else builds there, and the
+  coordinator deletes it when your branch merges. Never use `/tmp/myco-target`.
+- The coordinator's checks on the merged result use a directory only the coordinator builds in; they are what a
+  merge stands on.
+- `flock /tmp/myco-heavy.lock` around the end-of-task checks stays (it is about load, not about the directory).
+
+## Step 2's fourth task: F25b — the instance group bound at a culled draw's region, the cull's counters, the switch on (the strongest model; about 2 days, est.). Branch `cm3/f25b-regions`
+
+Base: the commit titled "CM3 wave 3: step 2 launched". Read `layouts.md` section 19 whole first ("What the
+scene passes owe" and "Counters" are your task as F25 left it).
+
+**The goal.** F25's cull is built and tested but **off on real frames** (`GPU_CULL` in `frame/viewRows.ts` is
+false): an indirect draw starts at instance 0, and `passes/scene.rs` binds an `Instances::Buffers` buffer whole,
+so a culled draw whose region does not start the buffer would read the first region's records. After this task
+a culled draw reads its own region, the counters reach the host, and the switch is on.
+
+- **The binding.** Each record whose call is indirect and whose instances are `Instances::Buffers` draws with
+  group 2's instance entry bound at its region (`first × 144` bytes, `max(count, 1) × 144` long), in the
+  geometry and colour passes. **How is yours to choose and say first in your report:** a group a region from
+  the context's cache (a steady frame makes none anew: a sampled test), or a dynamic offset on the entry (a
+  layout change for every kind: say what it costs before choosing it). A direct draw and every other kind
+  bind what they bound, by the same ids: the pinned draw logs of a frame with no cull do not change.
+- **The counters.** `Diagnostics.gpu_culled_instances` from `instance_cull::counted(core).culled`;
+  `Diagnostics.indirect_draws` from `Drawn.indirect_calls`, kept by the frame's results;
+  `Graphics.frameStats`' occlusion figures read them if a key exists for them today (no new public key: a
+  missing one is a line in your report).
+- **The switch.** `GPU_CULL` true, with a test of a frame of two regions whose second draw reads the second
+  region's records (it fails with the whole-buffer binding). Every "no pyramid, no cull" case F25 tested
+  still draws every instance.
+- **Granted in the coordinator's files:** `passes/scene.rs` (the instance binding and nothing else),
+  `results.rs` and `passes/mod.rs` (the two counters), `frame/viewRows.ts` (the switch). **Yours too:**
+  `instance_cull/**`, `kinds/instance_cull.rs`, `gbuffer.rs` and `colour.rs` only where they bind group 2 for
+  a draw (say each line). **Not yours:** `kinds/mesh.rs` and `passes/geometry.rs` (D14), the clusters' and
+  the terrain's files, the templates.
+- **For the laptop:** `occluded3d` as its README says, now with the cull on: the pictures agree with
+  Babylon's at `scene` and `yaw15`, `frame.triangles` lower by 1,008 than with the cull off, 42 culled.
+  And every earlier fixture as before (the cull is on for them too: say which have `GPU_CULLED` batches).
+
 ## Step 3, noted ahead (W12b part b)
 
 **R143:** part b moves the worker protocol to 13, once, and owes what part a reported: the clusters' page marks,
@@ -408,3 +459,7 @@ counters and pixel error across the worker, `pass_ran`, the textures and cluster
 `framed`, a refused cluster mesh drawn plain, an export class for the page module's `diagnostics`; with
 `palette`, C5 and `graph3d`, `clusters3d` and `lightmap3d` added to `render-core-w12a`'s list. Part a's report
 gives the lines a hand run of each in a worker must and must not print.
+**From Q34:** the worker retries a mesh whose buffers the device had no memory for (`mesh_commit` 3: ask again
+each frame; 4: listed in `refusedMeshes`, the page hands the bytes over again) and reads `texture_answer(tex)`
+each frame (0 waiting, 1 made, 2: send every level again). Today a late refusal in a worker is named and not
+drawn, but not tried again.

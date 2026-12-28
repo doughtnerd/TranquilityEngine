@@ -2208,6 +2208,27 @@ their own entries above.
     normal-mapped cluster balls, one mirrored: the domes agree with Babylon's; its report's
     `frame.clusterTriangles` is not to be asked above 0, K-c).
   - **Estimate against actual:** about 5 days estimated; one agent, a little over two hours.
+- **Wave 3 step 1, F25 and Q34 merged (2026-12-28).**
+  - **F25, instances culled on the GPU against the frame before's pyramid: built and tested, off on real
+    frames.** The records, the CPU twin, the kernel (`cull` and `spread`, one pass of two steps a view), the
+    plan, the kind, the host's stage and `SEEN_ONLY`; every "no pyramid, no cull" case a test; a range with
+    no room drawn whole and counted. **Why off:** an indirect draw starts at instance 0 and the scene passes
+    bind the instance buffer whole, so a culled draw past a frame's first region would read the wrong
+    records; the binding is in the coordinator's `passes/scene.rs`, so the task left `GPU_CULL` false and said
+    so first. **F25b** (step 2) makes the binding, fills the two counters and turns it on. R146.
+  - **Q34, an allocation the device refuses:** error scopes in the device trait (`scope_open`, `scope_close`,
+    `scope_take`, `scope_forget`; the null device refuses on a stated budget), around a mesh commit's new
+    buffers and each table texture; a refusal is named once with its size, counted, tried again each frame
+    until yes, a free or a new device. New export `texture_answer` (no layout change). The first try stays
+    optimistic (R145). **Owed to W12b part b:** the worker's retry.
+  - **A lesson with teeth: the agents' shared cargo directory served another worktree's crates as fresh**
+    (both agents met it; one saw test binaries of a removed worktree run). From step 2 each agent has its own
+    build directory; the coordinator's checks on the merged result, in a directory of its own, are what a
+    merge stands on, and every merge of this wave was checked there.
+  - **Step 1's checks on the merged result (the vertex seam, F25, Q34, W12b part a, D22; a quiet machine):**
+    cargo 1,698 passed, 0 failed (null device 56); Vitest 135 files, 1,512 passed; the three compilers clean;
+    node's tests 424 pass, 2 skipped; the file names clean. The wasm rebuilt (2,482,475 bytes).
+  - **Estimate against actual:** F25 6 days estimated, one agent, 2 h 20 min; Q34 2 days, one agent, 75 min.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

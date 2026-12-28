@@ -334,6 +334,12 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   **R144 (the vertex seam's question):** K20 is closed as not built: no engine path gives a crowd an
   object-space normal map (Unreal has none on a deforming mesh; Babylon's turns by the mesh's matrix too), and
   the contract gains a member for a pose's turn when a path needs one.
+  **R145 (Q34's question):** an allocation's first try stays optimistic (written and drawn as today; the
+  answer comes one to three frames late and only a refusal costs those frames): holding every upload back for
+  an answer that is almost always yes would delay every mesh and texture. Later tries are held until answered.
+  **R146 (F25's questions):** orthographic views are not culled on the GPU in CM3 (they stay `SEEN_ONLY`; noted
+  for the frame's later milestones); the holes R139 accepts are the ones F25 lists as not bounded (an occluder
+  that moved, vanished or faded, a nearer edge, a pyramid two frames old), each for one frame.
   **S0i merged 2026-12-28** (`layouts.md` section 18 holds its frozen names and the vertex
   contract as corrected against the code); C5 goes to W12b part b.
 
