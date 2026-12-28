@@ -2,14 +2,14 @@
 // every pass that draws it, and every tone curve the present pass has, from a real World on the null device (what it
 // checks and what not: `coreReach.testSupport.ts`). Each case makes its pipelines and layouts, draws, and is
 // refused nothing. What the materials' rows hold is `graphShaders.test.ts`' and `hairSkinEye.test.ts`'.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Camera } from "../../camera";
 import { PostProcessing } from "../../components";
 import { GameObject } from "../../../index";
 import { loadModel } from "../../../scene/models";
 import { TONE_CURVE_ACES, TONE_CURVE_AGX, TONE_CURVE_NEUTRAL, TONE_CURVE_NONE, VIEW } from "../abi";
 import { CASTER, CoreReach, EVERY, graph, image, material, quad, renderer, SCENE, waves } from "./coreReach.testSupport";
-import { registerMaterialFeatures } from "./materialResolvers";
+import { registerMaterialFeatures, type PluginColumns } from "./materialResolvers";
 
 const reach = { now: null as CoreReach | null };
 const removers: (() => void)[] = [];
@@ -74,6 +74,23 @@ describe("a material with code of its own, in every pass that draws it, refused 
       });
       expect(r.refused()).toEqual([]);
       expect(r.reached()).toEqual(EVERY);
+    });
+  }
+
+  // one block holds the material's own values and the plugin's (binding 9), in the fragments and the vertices alike
+  for (const name of ["waves", "clipped", "hair", "skin", "eye"]) {
+    it(`${name} with a plugin that has values and a texture of its own`, async () => {
+      const slots = [{ slot: "albedoBlock", wgsl: "surface.albedo *= plugin.gust.level;" }, { slot: "vertex.position", wgsl: "vertex.pos_local.x += plugin.gust.level;" }] as const;
+      const write = vi.fn((_source: unknown, out: PluginColumns): void => void out.set("level", 0.5));
+      removers.push(registerMaterialFeatures({ name: "gust", plugin: { owner: "gust", slots, uniforms: [{ name: "level", type: "f32" }], textures: name === "eye" ? [{ name: "film", dim: "2d" }] : [] }, claims: () => true, write }));
+      const r = (reach.now = new CoreReach());
+      await r.start("High", await files(), async () => {
+        await loadModel("full.gltf");
+        renderer("full.gltf", { material: `${name}.material.json` });
+      });
+      expect(r.refused()).toEqual([]);
+      expect(r.reached()).toEqual(EVERY);
+      expect(write).toHaveBeenCalled();
     });
   }
 });

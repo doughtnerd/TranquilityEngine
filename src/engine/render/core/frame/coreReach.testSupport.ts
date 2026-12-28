@@ -247,7 +247,7 @@ export class CoreReach {
     for (const count of ["pipelinesFailed", "errorsReported", "errorsLost", "dispatchesRefused", "hostRefusals"] as const) if (d[count] !== 0) out.push(`${count} ${d[count]}`);
     if (this.leftOut !== 0) out.push(`material rows still left out: ${this.leftOut}`);
     for (const call of vi.mocked(console.error).mock.calls) out.push(String(call[0]));
-    for (const call of vi.mocked(console.warn).mock.calls) if (/render core reported|refused|not registered|cannot|can't|could not/.test(String(call[0]))) out.push(String(call[0]));
+    for (const call of vi.mocked(console.warn).mock.calls) if (/render core reported|threw or trapped|refused|not registered|cannot|can't|could not/.test(String(call[0]))) out.push(String(call[0]));
     return out;
   }
 
