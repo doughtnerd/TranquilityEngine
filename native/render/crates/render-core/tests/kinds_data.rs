@@ -841,7 +841,7 @@ fn a_kind_that_states_more_data_than_the_limit_fails_the_frame_by_name() {
 #[test]
 fn a_record_that_leaves_a_stated_buffer_unnamed_is_left_out_and_one_that_names_more_binds_what_is_stated() {
     let mut scene = Scene::new();
-    let mut two = Reader::<48>::new(&mut scene, DataLayout::buffers(2), 6);
+    let mut two = Reader::<48>::new(&mut scene, DataLayout::buffers(2).with_fragment(1), 6);
     two.named = 1;
     let mut kinds: render_core::kinds![Reader<48>; BuiltIn] = And(two, BuiltIn::default());
     assert!(kinds.reserve(&scene.host.capacities));

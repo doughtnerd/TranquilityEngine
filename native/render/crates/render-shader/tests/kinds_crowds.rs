@@ -163,6 +163,50 @@ fn a_tier_runs_a_materials_vertex_code_between_its_own_statements() {
     }
 }
 
+/// A graph whose vertex stage reads world positions and normals (the host's own code for one, D6's golden): on a crowd
+/// `mycoWorldMatrix` is the agent's matrix in all four templates, and a mesh's modules are those of the code without
+/// the kind's branch, but for that branch's empty lines.
+#[test]
+fn a_graphs_world_matrix_is_the_agents_on_a_crowd_and_the_instances_on_a_mesh() {
+    const BRANCH: &str = "#if defined(KIND_WORLD)\n  return kind_world();\n#elif defined(TEMPLATE_CASTER)";
+    let golden = include_str!("../../../../../src/engine/render/core/frame/graphPlacement/builtins.wgsl").replace("\r\n", "\n");
+    let without = golden.replace(BRANCH, "#if defined(TEMPLATE_CASTER)");
+    let [golden, without] = [&golden, &without].map(|text| {
+        let slots = text.split("//@@ slot ").skip(1).map(|part| part.split_once('\n').expect("a slot's name, then its text"));
+        slots.map(|(slot, wgsl)| Code::new(Contribution::new("graph", slot, wgsl, &[]))).collect::<Vec<_>>()
+    });
+    let shader = |code| Shader { id: 9, name: "graphs/builtins", model: ShadingModel::Default, keywords: &[], code };
+    let scene = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV).defines();
+    let caster = ["NORMAL", "CUTOUT", "FRAGMENT"].map(Define::on);
+    for (template, defines, own) in [
+        (&frame::GEOMETRY, &scene[..], "instances[instance].world"),
+        (&frame::COLOUR, &scene[..], "instances[instance].world"),
+        (&frame::CASTER, &caster[..], "worlds[instance]"),
+        (&frame::LOCAL_CASTER, &caster[..], "worlds[instance]"),
+    ] {
+        let matrix = |of: &str| format!("fn mycoWorldMatrix(instance: u32) -> mat4x4f {{\n  return {of};\n}}");
+        // a slot's code keeps its line numbers: a directive, and a line of a branch not taken, is an empty line
+        let coded = |code, hooks: &Hooks, label: &str| {
+            let text = coded(&shader(code), template, defines, hooks, label);
+            text.lines().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+        };
+        let mesh = coded(&golden, &Hooks::NONE, "mesh");
+        assert!(mesh.contains(&matrix(own)) && !mesh.contains("kind_world"), "{}", template.name);
+        assert_eq!(mesh, coded(&without, &Hooks::NONE, "mesh"), "{}", template.name);
+        for (tier, local) in TIERS {
+            let hooks = Hooks::NONE
+                .with(Hook::VertexInputs, VERTEX_INPUTS)
+                .with(Hook::Vertex, chunk(&[RECORDS, PULL, local, SLOTS, SCENE]))
+                .with(Hook::Varyings, VARYINGS)
+                .with(Hook::CasterVertex, chunk(&[RECORDS, PULL, local, SLOTS, CASTER]))
+                .around_vertex_code(SLOT_FRAME);
+            let text = coded(&golden, &hooks, tier);
+            assert!(text.contains(&matrix("kind_world()")), "{tier} {}", template.name);
+            assert!(text.contains("fn kind_world() -> mat4x4f {\n    return crowd_world;\n}"), "{tier} {}", template.name);
+        }
+    }
+}
+
 #[test]
 fn every_tiers_chunks_compose_into_the_caster_templates() {
     let cascades: [&[&str]; 3] = [

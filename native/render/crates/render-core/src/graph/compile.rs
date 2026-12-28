@@ -105,6 +105,11 @@ pub(crate) const fn is_depth(format: TextureFormat) -> bool {
     )
 }
 
+/// The width and height of level `mip` of a texture of `spec`: an attachment's size.
+fn level_size(spec: &TextureSpec, mip: u32) -> [u32; 2] {
+    [spec.width, spec.height].map(|side| side.checked_shr(mip).unwrap_or(0).max(1))
+}
+
 /// Whether a texture made as `held` serves a resource of `spec`: the same in all but usage, and its usage holds every
 /// bit `spec` needs (a history sampled but not drawn this frame keeps the texture it was drawn into before).
 fn fits(held: &TextureSpec, spec: &TextureSpec) -> bool {
@@ -277,8 +282,8 @@ impl GraphState {
                 let lifetime = self.resources[at].lifetime();
                 let written = self.written[at];
                 // the part it uses: inside the texture, of a shape its view can have, one layer of one level for an
-                // attachment, one level for a copy
-                if !part.is_whole() {
+                // attachment (so not the whole of an array or a mip chain either), one level for a copy
+                if !part.is_whole() || access.access.attaches() {
                     let spec = &self.specs[at];
                     let Some([_, layers, _, mips]) =
                         part.resolve(spec.depth_or_layers, spec.mip_levels)
@@ -399,7 +404,7 @@ impl GraphState {
                     }
                 }
                 if access.access.attaches() {
-                    let this = ([spec.width, spec.height], spec.samples);
+                    let this = (level_size(&spec, part.base_mip), spec.samples);
                     match extent {
                         None => extent = Some(this),
                         Some(first) if first != this => {
@@ -988,10 +993,10 @@ impl GraphState {
                             resource: access.name,
                         })?
                 };
-                // the size: the first attachment's, else the first texture written
+                // the size: the first attachment's level's, else the first texture written's
                 let first_attachment = access.access.attaches() && !attached;
                 if first_attachment || (access.access.writes() && out.samples == 0) {
-                    out.size = [spec.width, spec.height];
+                    out.size = level_size(&spec, if first_attachment { base_mip } else { 0 });
                     out.samples = spec.samples;
                     attached |= first_attachment;
                 }

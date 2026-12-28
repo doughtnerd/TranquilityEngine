@@ -12,7 +12,7 @@ use std::any::Any;
 
 use render_core::gpu::{self, GpuState, KEEP_FRAMES};
 use render_core::graph::{
-    self, names, GraphErrorKind, GraphState, PassId, Size, TextureDecl, MAX_PASSES,
+    self, names, GraphErrorKind, GraphState, PassId, Size, Subresource, TextureDecl, MAX_PASSES,
 };
 use render_core::{Capacities, FrameContext, Status};
 use render_device::{
@@ -356,7 +356,7 @@ fn three_passes(graph: &mut GraphState) -> Passes {
                 .mips(3)
                 .usage(texture_usage::COPY_SRC),
         )
-        .colour(LUT, ColorLoad::Load, true)
+        .colour_at(LUT, Subresource::layer(2), ColorLoad::Load, true)
         .id();
     Passes { gbuffer, half, lut }
 }
@@ -403,7 +403,7 @@ fn three_passes_cleared(graph: &mut GraphState) -> Passes {
                 .mips(3)
                 .usage(texture_usage::COPY_SRC),
         )
-        .colour(LUT, ColorLoad::Clear([0.0; 4]), true)
+        .colour_at(LUT, Subresource::layer(2), ColorLoad::Clear([0.0; 4]), true)
         .id();
     Passes { gbuffer, half, lut }
 }
@@ -505,7 +505,8 @@ fn declared_textures_are_made_by_name_format_size_and_usage() {
             .made_of(MadeKind::View)
             .filter(|view| view.label == made.label)
             .collect();
-        assert_eq!(views.len(), 1, "{name}");
+        // and of the LUT, the view of the layer its pass draws
+        assert_eq!(views.len(), 1 + usize::from(name == LUT), "{name}");
     }
     assert_eq!(device.inner.log().made_of(MadeKind::Texture).count(), 5);
     // what the graph hands the passes is what it made
@@ -593,7 +594,12 @@ fn passes_run_in_declared_order_with_the_attachments_declared() {
 
     let lut = host.graph.targets(passes.lut).unwrap();
     assert_eq!(lut.size, [32, 16]);
-    assert_eq!(lut.colour[0].view, view(LUT));
+    // one layer of one level of it, which is all a pass can draw into
+    let layer = lut.colour[0].view;
+    let shown = device.inner.view(layer).unwrap();
+    assert_eq!(shown.texture, host.graph.texture(LUT).unwrap().texture);
+    assert_eq!((shown.base_layer, shown.layer_count), (2, 1));
+    assert_eq!((shown.base_mip, shown.mip_count), (0, 1));
 
     // and what the device was given, pass by pass, in order
     let log = device.inner.log();
@@ -619,7 +625,7 @@ fn passes_run_in_declared_order_with_the_attachments_declared() {
                 Some(DepthLoad::Clear(0.0))
             ),
             ("downsample", vec![view(HALF)], None, None),
-            ("lut", vec![view(LUT)], None, None),
+            ("lut", vec![layer], None, None),
         ]
     );
     assert!(log.passes.iter().all(|pass| pass.submitted));
@@ -631,7 +637,10 @@ fn a_steady_frame_makes_nothing_over_a_hundred_frames() {
     let mut device = Recording::new();
     let first = host.frame(&mut device, three_passes_cleared);
     let warm = device.creations();
-    assert_eq!(warm, 10, "five textures and their views");
+    assert_eq!(
+        warm, 11,
+        "five textures, their views and one of the LUT's layer"
+    );
     let views: Vec<_> = host
         .graph
         .order()
@@ -858,7 +867,7 @@ fn a_read_of_a_resource_no_pass_wrote_is_a_status_and_runs_no_pass() {
 #[test]
 fn a_bad_declaration_is_a_status_never_a_panic() {
     type Setup = fn(&mut GraphState);
-    let cases: [(&str, Setup, GraphErrorKind); 9] = [
+    let cases: [(&str, Setup, GraphErrorKind); 11] = [
         (
             "a colour attachment of a depth format",
             |graph| {
@@ -927,6 +936,32 @@ fn a_bad_declaration_is_a_status_never_a_panic() {
             GraphErrorKind::AttachmentsDiffer,
         ),
         (
+            "a whole array as a colour attachment",
+            |graph| {
+                graph
+                    .add_pass("a")
+                    .create(
+                        "t",
+                        TextureDecl::fixed(TextureFormat::Rgba8Unorm, 8, 8).layers(2),
+                    )
+                    .colour("t", ColorLoad::Clear([0.0; 4]), true);
+            },
+            GraphErrorKind::BadSubresource,
+        ),
+        (
+            "a whole mip chain as a depth attachment",
+            |graph| {
+                graph
+                    .add_pass("a")
+                    .create(
+                        "t",
+                        TextureDecl::fixed(TextureFormat::Depth32Float, 8, 8).mips(4),
+                    )
+                    .depth("t", DepthLoad::Clear(1.0), true);
+            },
+            GraphErrorKind::BadSubresource,
+        ),
+        (
             "a fixed size of zero",
             |graph| {
                 graph
@@ -960,6 +995,33 @@ fn a_bad_declaration_is_a_status_never_a_panic() {
         assert_eq!(host.graph.error().unwrap().kind, kind, "{case}");
         assert_eq!(host.graph.order().count(), 0, "{case}");
     }
+}
+
+#[test]
+fn a_pass_that_draws_a_level_has_that_level_s_size() {
+    let mut host = Host::new(64, 64);
+    let mut device = Recording::new();
+    let pass = host.frame(&mut device, |graph| {
+        graph
+            .add_pass("p")
+            .create(
+                "chain",
+                TextureDecl::fixed(TextureFormat::Rgba8Unorm, 32, 2).mips(3),
+            )
+            .create(
+                "depth",
+                TextureDecl::fixed(TextureFormat::Depth32Float, 8, 1),
+            )
+            .colour_at(
+                "chain",
+                Subresource::mip(2),
+                ColorLoad::Clear([0.0; 4]),
+                true,
+            )
+            .depth("depth", DepthLoad::Clear(1.0), true)
+            .id()
+    });
+    assert_eq!(host.graph.targets(pass).unwrap().size, [8, 1]);
 }
 
 #[test]

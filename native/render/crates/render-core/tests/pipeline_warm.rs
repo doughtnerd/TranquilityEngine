@@ -12,7 +12,10 @@ use render_core::gpu::{self, GpuState, Label};
 use render_core::pipeline::keys::{self, Pass};
 use render_core::pipeline::{self, PipelineSource, PipelineState, WarmProgress, NO_SLOT};
 use render_core::{frame, Capacities, Core, FrameContext, FrameSettings, Status};
-use render_device::{CullMode, Device, FrontFace, RenderPipelineDesc, ShaderId, Topology};
+use render_device::{
+    CompareFunction, CullMode, DepthState, Device, FrontFace, RenderPipelineDesc, ShaderId,
+    TextureFormat, Topology,
+};
 use render_null::{MadeKind, NullDevice};
 
 thread_local! {
@@ -26,6 +29,16 @@ fn clock() -> u64 {
         now.get()
     })
 }
+
+/// The pipelines' one target: they draw depth alone.
+const DEPTH: DepthState = DepthState {
+    format: TextureFormat::Depth32Float,
+    write: true,
+    compare: CompareFunction::LessEqual,
+    bias: 0,
+    bias_slope_scale: 0.0,
+    bias_clamp: 0.0,
+};
 
 /// A pass's pipelines: the keys in `known` have a module each; `broken` ones have one with no text (the device fails
 /// what is made of it); any other key has no pipeline (`module_text` false: no pass owns it).
@@ -79,7 +92,7 @@ impl PipelineSource for Source {
             topology: Topology::TriangleList,
             cull: CullMode::Back,
             front_face: FrontFace::Ccw,
-            depth: None,
+            depth: Some(DEPTH),
             color_targets: &[],
             samples: 1,
         })

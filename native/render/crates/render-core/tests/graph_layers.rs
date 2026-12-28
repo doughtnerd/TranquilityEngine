@@ -66,6 +66,9 @@ impl Host {
                 graph::copy(&self.graph, pass, device, encoder).unwrap();
                 continue;
             }
+            if targets.colour.is_empty() && targets.depth.is_none() {
+                continue; // it draws to the surface, which is present's own pass (`passes::present`)
+            }
             device
                 .render_pass(
                     encoder,

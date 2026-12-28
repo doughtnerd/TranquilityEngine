@@ -6,8 +6,9 @@
 //! No wgpu in this file, so it builds and is tested on the host.
 
 use render_device::{
-    DeviceError, PresentMode, SurfaceDesc, TextureFormat, TextureViewDesc, TextureViewDimension,
-    TextureWrite,
+    texture_usage, ColorLoad, CopyTarget, DepthLoad, DeviceError, PassCommand, PipelineId,
+    PresentMode, RenderPassDesc, SurfaceDesc, TextureDimension, TextureFormat, TextureViewDesc,
+    TextureViewDimension, TextureWrite,
 };
 
 /// Whether a canvas can be configured as `desc` asks, on a device whose largest texture side is `max_side`: the
@@ -49,7 +50,8 @@ pub(crate) fn format_named(name: &str) -> Option<TextureFormat> {
 }
 
 /// The bytes of one texel as `writeTexture` takes them, or `None` for a format that can't be written from bytes
-/// (WebGPU leaves the layout of `depth24plus` to the implementation).
+/// (WebGPU leaves the layout of `depth24plus` to the implementation, and lets `depth32float` be copied out of and
+/// never into, since the bytes could hold a depth outside 0 to 1).
 pub(crate) fn texel_bytes(format: TextureFormat) -> Option<u32> {
     match format {
         TextureFormat::R8Unorm => Some(1),
@@ -59,10 +61,11 @@ pub(crate) fn texel_bytes(format: TextureFormat) -> Option<u32> {
         | TextureFormat::Bgra8Unorm
         | TextureFormat::Bgra8UnormSrgb
         | TextureFormat::R32Float
-        | TextureFormat::Rg16Float
-        | TextureFormat::Depth32Float => Some(4),
+        | TextureFormat::Rg16Float => Some(4),
         TextureFormat::Rgba16Float => Some(8),
-        TextureFormat::Depth24Plus | TextureFormat::Depth24PlusStencil8 => None,
+        TextureFormat::Depth24Plus
+        | TextureFormat::Depth24PlusStencil8
+        | TextureFormat::Depth32Float => None,
         // `TextureFormat` is non-exhaustive: a format added to the interface is not writable until it is named here.
         _ => None,
     }
@@ -89,7 +92,11 @@ pub(crate) fn buffer_range(whole: u64, offset: u64, size: u64) -> Option<(u64, u
 /// The part of a pass's dynamic offsets that a bind group takes: `count` of them from `first`, of the `len` the
 /// pass was given; `None` when they are not all there. wgpu's web backend slices them, and a slice past the end
 /// panics.
-pub(crate) fn dynamic_offsets(first: u32, count: u32, len: usize) -> Option<core::ops::Range<usize>> {
+pub(crate) fn dynamic_offsets(
+    first: u32,
+    count: u32,
+    len: usize,
+) -> Option<core::ops::Range<usize>> {
     let first = first as usize;
     let end = first.checked_add(count as usize)?;
     (end <= len).then_some(first..end)
@@ -112,7 +119,8 @@ pub(crate) fn buffer_write_fits(whole: u64, offset: u64, len: usize) -> bool {
 }
 
 /// Whether `len` bytes hold what `write` says they do, for texels of `texel` bytes: WebGPU's "validating linear
-/// texture data". An empty write needs no bytes.
+/// texture data". An empty write needs no bytes. A stride that is given (not 0) is checked even where one row or one
+/// image needs none.
 pub(crate) fn texture_write_fits(texel: u32, write: &TextureWrite, len: usize) -> bool {
     let [width, height, depth] = write.size.map(u64::from);
     if width == 0 || height == 0 || depth == 0 {
@@ -121,6 +129,11 @@ pub(crate) fn texture_write_fits(texel: u32, write: &TextureWrite, len: usize) -
     let row = width * u64::from(texel);
     let bytes_per_row = u64::from(write.bytes_per_row);
     let rows_per_image = u64::from(write.rows_per_image);
+    if (bytes_per_row != 0 && bytes_per_row < row)
+        || (rows_per_image != 0 && rows_per_image < height)
+    {
+        return false;
+    }
     if height > 1 && bytes_per_row < row {
         return false;
     }
@@ -134,9 +147,78 @@ pub(crate) fn texture_write_fits(texel: u32, write: &TextureWrite, len: usize) -
     needed <= len as u128
 }
 
+/// Whether `write` names a part of `of` that can be written: a texture of one sample made with `COPY_DST`, a level it
+/// has, a box inside that level (an array's layers, a volume's slices), and the whole of the level's sides for a depth
+/// format.
+pub(crate) fn texture_region_fits(of: &CopyTarget, write: &TextureWrite) -> bool {
+    if of.usage & texture_usage::COPY_DST == 0 || of.samples > 1 || write.mip >= of.mips.max(1) {
+        return false;
+    }
+    let level = |side: u32| side.checked_shr(write.mip).unwrap_or(0).max(1);
+    let sides = [
+        level(of.width),
+        level(of.height),
+        match of.dimension {
+            TextureDimension::D2 => of.layers.max(1),
+            TextureDimension::D3 => level(of.layers),
+        },
+    ];
+    let whole = of.format != TextureFormat::Depth16Unorm || write.size[..2] == sides[..2];
+    whole
+        && (0..3).all(|at| {
+            let end = write.origin[at].checked_add(write.size[at]);
+            end.is_some_and(|end| end <= sides[at])
+        })
+}
+
+/// Whether every clear and viewport of a pass is of finite numbers. On another, the browser throws a `TypeError` as the
+/// call is made (Web IDL's `double` and `float` have no NaN and no infinity), and an exception ends the module instance.
+pub(crate) fn pass_numbers_finite(desc: &RenderPassDesc<'_>, commands: &[PassCommand]) -> bool {
+    let colors = desc.color.iter().all(|target| match target.load {
+        ColorLoad::Clear(to) => to.iter().all(|channel| channel.is_finite()),
+        ColorLoad::Load => true,
+    });
+    let depth = match desc.depth.map(|target| target.load) {
+        Some(DepthLoad::Clear(to)) => to.is_finite(),
+        _ => true,
+    };
+    colors
+        && depth
+        && commands.iter().all(|command| match *command {
+            PassCommand::SetViewport {
+                x,
+                y,
+                width,
+                height,
+                min_depth,
+                max_depth,
+            } => [x, y, width, height, min_depth, max_depth]
+                .iter()
+                .all(|number| number.is_finite()),
+            _ => true,
+        })
+}
+
+/// Whether a pass draws indices with a pipeline `strip` says draws strips. WebGPU refuses it of a pipeline made with
+/// no `stripIndexFormat`, which is every one here: the browser would drop the whole pass's encoder at its finish.
+pub(crate) fn draws_an_indexed_strip(
+    commands: &[PassCommand],
+    strip: impl Fn(PipelineId) -> bool,
+) -> bool {
+    let mut set = false;
+    commands.iter().any(|command| match *command {
+        PassCommand::SetPipeline(pipeline) => {
+            set = strip(pipeline);
+            false
+        }
+        PassCommand::DrawIndexed { .. } | PassCommand::DrawIndexedIndirect { .. } => set,
+        _ => false,
+    })
+}
+
 /// Whether a view `desc` asks for fits a texture of `levels` mip levels and `layers` layers (CM2, seam S0b): its
-/// levels and layers inside the texture's, a `D2` view of one layer, a cube of six and a cube array of a multiple of
-/// six. The browser would refuse the others with an error the module never hears of, and the pass that drew with the
+/// levels and layers inside the texture's, a `D2` or a `D3` view of one layer, a cube of six and a cube array of a
+/// multiple of six. The browser would refuse the others with an error the module never hears of, and the pass that drew with the
 /// view later with another.
 pub(crate) fn view_fits(levels: u32, layers: u32, desc: &TextureViewDesc<'_>) -> bool {
     let rest = |base: u32, count: u32, whole: u32| {
@@ -152,10 +234,10 @@ pub(crate) fn view_fits(levels: u32, layers: u32, desc: &TextureViewDesc<'_>) ->
     let mips = rest(desc.base_mip, desc.mip_count, levels.max(1));
     let shown = rest(desc.base_layer, desc.layer_count, layers.max(1));
     let shape = match desc.dimension {
-        TextureViewDimension::D2 => shown == 1,
+        TextureViewDimension::D2 | TextureViewDimension::D3 => shown == 1,
         TextureViewDimension::Cube => shown == 6,
         TextureViewDimension::CubeArray => shown.is_multiple_of(6),
-        TextureViewDimension::D2Array | TextureViewDimension::D3 => true,
+        TextureViewDimension::D2Array => true,
     };
     shape
         && inside(desc.base_mip, mips, levels.max(1))
@@ -164,6 +246,8 @@ pub(crate) fn view_fits(levels: u32, layers: u32, desc: &TextureViewDesc<'_>) ->
 
 #[cfg(test)]
 mod tests {
+    use render_device::{ColorAttachment, DepthAttachment, TextureViewId};
+
     use super::*;
 
     #[test]
@@ -203,6 +287,13 @@ mod tests {
             ..TextureViewDesc::layers("point", 0, 4)
         };
         assert!(!view_fits(1, 12, &short));
+        // a D3 view of a texture with layers, which is no 3D texture
+        let volume = TextureViewDesc {
+            dimension: TextureViewDimension::D3,
+            ..TextureViewDesc::layers("volume", 0, 0)
+        };
+        assert!(view_fits(1, 1, &volume));
+        assert!(!view_fits(1, 4, &volume));
     }
 
     #[test]
@@ -315,10 +406,18 @@ mod tests {
         assert_eq!(texel_bytes(TextureFormat::R8Unorm), Some(1));
         assert_eq!(texel_bytes(TextureFormat::Depth16Unorm), Some(2));
         assert_eq!(texel_bytes(TextureFormat::Bgra8UnormSrgb), Some(4));
-        assert_eq!(texel_bytes(TextureFormat::Depth32Float), Some(4));
         assert_eq!(texel_bytes(TextureFormat::Rgba16Float), Some(8));
-        assert_eq!(texel_bytes(TextureFormat::Depth24Plus), None);
-        assert_eq!(texel_bytes(TextureFormat::Depth24PlusStencil8), None);
+    }
+
+    #[test]
+    fn a_depth_format_whose_texels_webgpu_takes_no_bytes_for_can_not_be_written() {
+        for format in [
+            TextureFormat::Depth24Plus,
+            TextureFormat::Depth24PlusStencil8,
+            TextureFormat::Depth32Float,
+        ] {
+            assert_eq!(texel_bytes(format), None, "{format:?}");
+        }
     }
 
     #[test]
@@ -380,10 +479,152 @@ mod tests {
     }
 
     #[test]
+    fn a_stride_that_is_given_is_checked_even_for_one_row_or_one_image() {
+        assert!(!texture_write_fits(4, &write([3, 1, 1], 8, 0), 1024));
+        assert!(!texture_write_fits(4, &write([3, 2, 1], 16, 1), 1024));
+        assert!(texture_write_fits(4, &write([3, 1, 1], 12, 1), 12));
+        assert!(texture_write_fits(4, &write([3, 2, 1], 16, 0), 28));
+    }
+
+    #[test]
     fn an_empty_write_needs_no_bytes() {
         assert!(texture_write_fits(4, &write([0, 2, 1], 0, 0), 0));
         assert!(texture_write_fits(4, &write([3, 0, 1], 0, 0), 0));
         assert!(texture_write_fits(4, &write([3, 2, 0], 0, 0), 0));
+    }
+
+    /// A texture of 16 × 8 with 3 levels, and 4 layers or slices.
+    fn target(dimension: TextureDimension) -> CopyTarget {
+        CopyTarget {
+            format: TextureFormat::Rgba8Unorm,
+            width: 16,
+            height: 8,
+            layers: 4,
+            mips: 3,
+            samples: 1,
+            usage: texture_usage::COPY_DST | texture_usage::TEXTURE_BINDING,
+            dimension,
+        }
+    }
+
+    fn part(mip: u32, origin: [u32; 3], size: [u32; 3]) -> TextureWrite {
+        TextureWrite {
+            mip,
+            origin,
+            ..write(size, 0, 0)
+        }
+    }
+
+    #[test]
+    fn a_write_is_inside_a_level_its_texture_has() {
+        let array = target(TextureDimension::D2);
+        assert!(texture_region_fits(&array, &part(0, [0; 3], [16, 8, 4])));
+        assert!(texture_region_fits(&array, &part(2, [2, 1, 3], [2, 1, 1])));
+        // a volume's slices halve with its levels, an array's layers do not
+        let volume = target(TextureDimension::D3);
+        assert!(texture_region_fits(&array, &part(1, [0; 3], [8, 4, 4])));
+        assert!(texture_region_fits(&volume, &part(1, [0; 3], [8, 4, 2])));
+        assert!(!texture_region_fits(&volume, &part(1, [0; 3], [8, 4, 4])));
+
+        assert!(
+            !texture_region_fits(&array, &part(3, [0; 3], [1, 1, 1])),
+            "a level it has not"
+        );
+        assert!(
+            !texture_region_fits(&array, &part(1, [0; 3], [16, 8, 1])),
+            "level 0's size"
+        );
+        assert!(!texture_region_fits(
+            &array,
+            &part(0, [1, 0, 0], [16, 8, 1])
+        ));
+        assert!(!texture_region_fits(
+            &array,
+            &part(0, [0, 0, 4], [16, 8, 1])
+        ));
+        assert!(!texture_region_fits(
+            &array,
+            &part(0, [u32::MAX, 0, 0], [2, 1, 1])
+        ));
+    }
+
+    #[test]
+    fn a_write_needs_copy_dst_one_sample_and_a_depths_whole_level() {
+        let array = target(TextureDimension::D2);
+        let all = part(0, [0; 3], [16, 8, 1]);
+        let sampled = CopyTarget {
+            usage: texture_usage::TEXTURE_BINDING,
+            ..array
+        };
+        assert!(!texture_region_fits(&sampled, &all));
+        assert!(!texture_region_fits(
+            &CopyTarget {
+                samples: 4,
+                ..array
+            },
+            &all
+        ));
+        let depth = CopyTarget {
+            format: TextureFormat::Depth16Unorm,
+            ..array
+        };
+        assert!(texture_region_fits(&depth, &all));
+        assert!(!texture_region_fits(&depth, &part(0, [0; 3], [8, 8, 1])));
+    }
+
+    #[test]
+    fn a_pass_s_clears_and_viewports_are_finite_numbers() {
+        let ok = |red: f64, depth: f32, x: f32| {
+            let color = [ColorAttachment {
+                view: TextureViewId(1),
+                load: ColorLoad::Clear([red, 0.0, 0.0, 1.0]),
+                store: true,
+            }];
+            let desc = RenderPassDesc {
+                label: "pass",
+                color: &color,
+                depth: Some(DepthAttachment {
+                    view: TextureViewId(2),
+                    load: DepthLoad::Clear(depth),
+                    store: true,
+                }),
+                timestamp: None,
+            };
+            let viewport = PassCommand::SetViewport {
+                x,
+                y: 0.0,
+                width: 8.0,
+                height: 8.0,
+                min_depth: 0.0,
+                max_depth: 1.0,
+            };
+            pass_numbers_finite(&desc, &[viewport])
+        };
+        assert!(ok(-3.0, 1.0, 0.5));
+        assert!(!ok(f64::NAN, 1.0, 0.5));
+        assert!(!ok(0.0, f32::NAN, 0.5));
+        assert!(!ok(0.0, 1.0, f32::INFINITY));
+    }
+
+    #[test]
+    fn an_indexed_draw_of_a_strip_is_found_and_a_strip_s_plain_draw_is_not() {
+        let set = |id| PassCommand::SetPipeline(PipelineId(id));
+        let indexed = PassCommand::DrawIndexed {
+            first_index: 0,
+            index_count: 4,
+            base_vertex: 0,
+            first_instance: 0,
+            instance_count: 1,
+        };
+        let plain = PassCommand::Draw {
+            first_vertex: 0,
+            vertex_count: 4,
+            first_instance: 0,
+            instance_count: 1,
+        };
+        let found = |commands: &[PassCommand]| draws_an_indexed_strip(commands, |id| id.0 == 1);
+        assert!(!found(&[set(1), plain, set(2), indexed]));
+        assert!(found(&[set(2), indexed, set(1), indexed]));
     }
 
     #[test]

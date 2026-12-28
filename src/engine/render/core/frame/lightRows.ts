@@ -70,6 +70,7 @@ import {
 } from "../abi";
 import type { FrameCapacities, FrameInputs } from "../CoreHost";
 import { LightWriter, lightRow, type LightRow } from "../LightWriter";
+import { listRoom } from "./listRoom";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 
 /** The tier's `shadows` as `FrameSettings.shadow_quality` (off: the plan writes no shadow row). */
@@ -221,12 +222,15 @@ class LightRows implements RowWriter {
    *   registers the light rows after the World's rows, whose views count the geometry rows): the casters' row, then
    *   at most three a layer (a draw, a save or a restore, a draw over it);
    * - the casters' pass's and each view's (a cascade, a spot map, a point light's face) **instances and ranges** after
-   *   batching's: every drawable once a view (its still draw and its movers' draw share them out) and every batch twice
-   *   (each draw can hold a range of each). A list that finds its table full is cut short, and the core says so once
-   *   and draws its layer again rather than keep it (`render-core/src/casters`), but with this room none is;
+   *   batching's, counted from what one list can hold (`listRoom.ts`, which the World's rows keep): its instances once
+   *   a view (every drawable, and a second copy of each that can crossfade; a view's still draw and its movers' draw
+   *   share them out) and its draws twice a view (each of the two draws can hold a range of every batch, drawn once a
+   *   submesh: the core sizes the shadow passes' draw lists from these rows). A list that finds its table full is
+   *   cut short, and the core says so once and draws its layer again rather than keep it (`render-core/src/casters`),
+   *   but with this room none is;
    * - the **caster feed** the cascade cache reads (`Capacities.casters`: the planner's lists of changed and moving
-   *   boxes): two boxes a drawable (a still caster that moved: where it stood and where it stands). With less, every
-   *   change is an overflow and the cache draws every cascade again.
+   *   boxes): two boxes an instance of the casters' list (a still caster that moved: where it stood and where it
+   *   stands). With less, every change is an overflow and the cache draws every cascade again.
    * Capacities only grow (`CoreHost.beginFrame` keeps the largest asked), so a steady frame reserves nothing new.
    *
    * And the frames a caster stays a mover after it last moved (`settle_frames`, ADR 0741's rule: `CASTER_SETTLE_FRAMES`,
@@ -246,10 +250,13 @@ class LightRows implements RowWriter {
     capacities.cascades = Math.max(capacities.cascades, views);
     capacities.passes = Math.max(capacities.passes, settings.passCount + 1 + 3 * views);
     // the casters' list, then each view's, a local light's as a cascade's: its draws (a still one and one of movers)
-    // share out the drawables, but each can hold a range of every batch
-    capacities.instances += capacities.drawables * (1 + views);
-    capacities.ranges += capacities.batches * (1 + 2 * views);
-    capacities.casters = Math.max(capacities.casters, 2 * capacities.drawables);
+    // share out the list's instances, but each can hold a range of every batch, drawn once a submesh. Counted by the
+    // World's rows (`listRoom.ts`); with no such feed on this host, from the row tables as before.
+    const room = listRoom(this.context.host);
+    const instances = Math.max(room.instances, capacities.drawables), draws = Math.max(room.draws, capacities.batches);
+    capacities.instances += instances * (1 + views);
+    capacities.ranges += draws * (1 + 2 * views);
+    capacities.casters = Math.max(capacities.casters, 2 * instances);
   }
 
   write(): void {
