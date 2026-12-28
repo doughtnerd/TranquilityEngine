@@ -126,6 +126,7 @@ pub struct Plan {
 /// The columns [`Plan::build`] reads.
 struct Columns<'a> {
     flags: &'a [u16],
+    world: &'a [[f32; 16]],
     level_batch: &'a [[u32; 8]],
     batch_mesh: &'a [u32],
     batch_material: &'a [u32],
@@ -267,6 +268,7 @@ impl Plan {
                 &passes.column(Pass::view)[..pass_rows],
                 Columns {
                     flags: &drawables.column(Drawable::flags)[..drawable_rows],
+                    world: drawables.column(Drawable::world),
                     level_batch: drawables.column(Drawable::level_batch),
                     batch_mesh: batches.column(Batch::mesh),
                     batch_material: batches.column(Batch::material),
@@ -350,7 +352,8 @@ impl Plan {
                 self.instances_left_out += 1;
                 continue;
             }
-            let mirrored = flags & drawable_flags::MIRRORED != 0;
+            // its matrix's to say, as for a mesh's range: no host writes `drawable_flags::MIRRORED`
+            let mirrored = c.world.get(row).is_some_and(mirrors);
             let base = index_of(c.batch_material[batch]);
             let count = usize::from(c.batch_material_count[batch]).max(1);
             self.rows.push(row as u32);
@@ -454,7 +457,7 @@ impl Plan {
         if flags & drawable_flags::OCCLUDABLE != 0 {
             bits |= INSTANCE_OCCLUDABLE;
         }
-        if flags & drawable_flags::MIRRORED != 0 {
+        if mirrors(world) {
             bits |= INSTANCE_MIRRORED;
         }
         out[INSTANCE_FLAGS] = bits;
@@ -599,6 +602,14 @@ pub fn cluster_views(frame: &FrameContext, out: &mut [u32; VIEWS_MOST]) -> usize
         }
     }
     count
+}
+
+/// Whether a matrix mirrors: the determinant of its three axes is negative (as `passes/cascades.rs` asks of a
+/// mesh's instances; a drawable's `MIRRORED` flag is not the host's to write, so it is not read).
+fn mirrors(m: &[f32; 16]) -> bool {
+    let det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9])
+        + m[8] * (m[1] * m[6] - m[2] * m[5]);
+    det < 0.0
 }
 
 /// Whether a pass row is a cluster view's.

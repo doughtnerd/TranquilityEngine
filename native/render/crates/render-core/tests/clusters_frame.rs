@@ -835,6 +835,55 @@ fn a_bin_s_draws_are_given_its_material_s_geometry_flags_a_word_a_bin_in_both_ph
     assert_eq!(flags, [3, 3], "the early bin's and the late bin's");
 }
 
+/// Found by FX12 while reproducing K11: no host sets `drawable_flags::MIRRORED` (the declaration says so: the core
+/// derives it from the matrix), and the cluster plan read that bit, so an instance whose matrix mirrors was binned and
+/// drawn as one that does not: its front faces culled. Whether an instance mirrors is its matrix's to say, as for a
+/// mesh's range (`passes/cascades.rs`' `mirrors`).
+#[test]
+fn an_instance_whose_matrix_mirrors_is_binned_and_drawn_mirrored_whatever_its_flags_say() {
+    use render_abi::Drawable;
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let look = |world: &mut World, kinds: &mut BuiltIn| {
+        let log = world.next(kinds);
+        let writes = world.scene.device.take_writes();
+        let instances = written(&writes, bound(world, computes(&log, WALK_LABEL)[0], 1));
+        let mirrored = instances[INSTANCE_FLAGS] & INSTANCE_MIRRORED != 0;
+        let bins: Vec<bool> = early(kinds).plan().bins().iter().map(|bin| bin.mirrored).collect();
+        let pipelines: Vec<_> = indirect(&log, GEOMETRY).iter().map(|draw| draw.pipeline).collect();
+        (mirrored, bins, pipelines)
+    };
+    let (mirrored, bins, plain) = look(&mut world, &mut kinds);
+    assert!(!mirrored);
+    assert_eq!(bins, [false]);
+    assert_eq!(plain.len(), 2, "the early bin's draw and the late bin's");
+
+    // the instance's X axis turned round: a negative determinant, and no flag written
+    let mut matrix = [0.0f32; 16];
+    (matrix[0], matrix[5], matrix[10], matrix[15]) = (-1.0, 1.0, 1.0, 1.0);
+    matrix[12..15].copy_from_slice(&clusters_frame_host::AT);
+    let log_rows = world.scene.host.capacities.log_rows;
+    world.begin();
+    gbuffer_host::common::write(
+        &mut world.scene.host.core,
+        Drawable::DESC.id,
+        Drawable::world.index(),
+        world.drawable,
+        matrix,
+        gbuffer_host::common::group("TRANSFORM"),
+        log_rows,
+    );
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    // (the frames a new pipeline takes on the null device)
+    world.warm(&mut kinds);
+    let (mirrored, bins, drawn) = look(&mut world, &mut kinds);
+    assert!(mirrored, "the instance's record says it mirrors");
+    assert_eq!(bins, [true], "its bin is the mirrored one of its material");
+    assert_eq!(drawn.len(), 2);
+    assert!(drawn.iter().all(|pipeline| !plain.contains(pipeline)), "drawn with the other winding's pipeline");
+}
+
 #[test]
 fn a_view_s_error_threshold_is_the_one_the_host_set_from_the_frame_it_is_set() {
     let mut kinds = BuiltIn::default();
