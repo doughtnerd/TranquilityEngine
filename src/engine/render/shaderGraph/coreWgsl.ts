@@ -29,6 +29,7 @@ import { ident, type CompiledUniform, type GraphLanguage, type WalkStage } from 
 import type { Builtin, FrameValue, ShaderStage } from "./nodes";
 import type { SurfaceDialect } from "./surfaceDialect";
 import { isFrameValue, sampleWgsl, wgslType } from "./wgsl";
+import { anyHolds, termsAt, type Term } from "./wgslConditionals";
 import { HELPERS_WGSL, type HelperName } from "./wgslHelpers";
 import { replaceNames, wgslNames } from "./wgslNames";
 
@@ -154,6 +155,14 @@ const ownAtModule = (name: string): boolean => !ASSET_ENTRIES.has(name) && name 
  *   every one it declares at module scope, where the templates and the composer declare theirs. A word of the language's
  *   in its own place (`@builtin(position)`) is not a use of what the code declares under it.
  *
+ * **A name it declares at module scope in a conditional's branches alone** (`#ifdef KW_FROST`, a `saturate` of its own)
+ * is the language's where they are left out, and one text serves every set of keywords. So a use of it asks: it is the
+ * renamed one where a declaration is kept with it, the plain one where none is, and where the keywords decide, both in a
+ * conditional of the same condition (B13). Not told apart: a condition from another that means the same in other words
+ * (both are written then, which is right too); and a name that is neither declared nor the language's, which the
+ * author's own mistake leaves plain, may read one of the core's module. A use where a local of the name is there under a
+ * keyword alone is the renamed one always.
+ *
  * A `uniforms` it declares at module scope under a keyword alone is there with the keyword only, so what reads it reads
  * the properties: with the keyword it is not drawn (`graphPlacement.ts`).
  */
@@ -163,9 +172,18 @@ function projectCode(code: string, textures: readonly string[] | null): string {
     ...names.filter((n) => (PLACED.has(n.name) && (n.use === "declared" || n.use === "module")) || (textures && n.use === "module" && ownAtModule(n.name))).map((n) => n.name),
     ...(textures ?? []).filter(ownAtModule),
   ]);
+  /** Where each name that only branches declare at module scope is declared, by the terms of the branch. */
+  const branches = new Map<string, Term[][]>();
+  for (const n of names) if (n.use === "module" && n.branch) branches.set(n.name, [...(branches.get(n.name) ?? []), termsAt(code, n.start)]);
+  for (const name of [...names.filter((n) => n.use === "module" && !n.branch).map((n) => n.name), ...(textures ?? [])]) branches.delete(name);
   return replaceNames(code, (n) => {
     if (n.use === "member" || n.use === "language") return null;
-    if (own.has(n.name)) return OWN + n.name;
+    if (own.has(n.name)) {
+      const declared = n.use === "global" ? branches.get(n.name) : undefined;
+      const kept = declared === undefined || anyHolds(declared, n.branch ? termsAt(code, n.start) : []);
+      if (kept === false) return null;
+      return kept === true ? OWN + n.name : `\n#if ${kept}\n${OWN}${n.name}\n#else\n${n.name}\n#endif\n`;
+    }
     return n.name === "uniforms" && (n.use === "free" || n.use === "global") && !/^\s*\.\s*uMyco(?!(?:Time|Resolution)\b)/.test(code.slice(n.end)) ? VALUES : null;
   })
     .replace(SHARED_TIME, "mycoTime()")

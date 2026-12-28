@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mayKeep } from "./wgslConditionals";
+import { anyHolds, mayKeep, termsAt } from "./wgslConditionals";
 
 /** Whether `HERE` in `code` may be kept with `A` 1, `B` 0 and `N` 3 defined, `OFF` not, and nothing known of any other name. */
 const kept = (code: string): boolean => {
@@ -8,6 +8,24 @@ const kept = (code: string): boolean => {
 };
 const inIf = (condition: string): [boolean, boolean] => [kept(`#if ${condition}\nHERE\n#endif`), kept(`#if ${condition}\n#else\nHERE\n#endif`)];
 const YES = [true, false], NO = [false, true], EITHER = [true, true];
+
+describe("whether a place is kept wherever another is", () => {
+  /** Of `code`: whether one of the places marked THERE is kept where HERE is, or the condition that asks it. */
+  const there = (code: string): boolean | string => anyHolds([...code.matchAll(/THERE/g)].map((m) => termsAt(code, m.index)), termsAt(code, code.search(/\bHERE/)));
+
+  it("knows it of the same branch, of one inside it, of the other branch, and of a place in every branch", () => {
+    expect(there("#ifdef A\nTHERE\n#endif\n#if defined(A)\n#if N > 2\nHERE")).toBe(true);
+    expect(there("#ifdef A\nTHERE\n#endif\n#ifndef A\nHERE")).toBe(false);
+    expect(there("#if N == 1\nTHERE\n#elif N == 2\n#else\nTHERE\n#endif\n#if N == 1\n#elif N == 2\nHERE")).toBe(false);
+    expect(there("#if N == 1\nTHERE\n#elif N == 2\nTHERE\n#else\nTHERE\n#endif\nHERE")).toBe(true);
+    expect(there("#ifdef A\n#ifdef B\nTHERE\n#else\nTHERE\n#endif\n#endif\n#ifdef A\nHERE")).toBe(true);
+  });
+
+  it("else asks for it with the conditions of the branch, an outer one before those in it", () => {
+    expect(there("#ifdef A\nTHERE\n#endif\nHERE")).toBe("defined(A)");
+    expect(there("#ifdef A\n#if N > 2 // c\n#else\nTHERE\n#endif\n#endif\n#ifndef B\nTHERE\n#endif\nHERE")).toBe("defined(A) && !(N > 2) || !(defined(B))");
+  });
+});
 
 describe("what the composer's conditionals keep of a text", () => {
   it("keeps what is in no branch, and what comes after one", () => {
