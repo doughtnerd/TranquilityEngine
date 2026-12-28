@@ -46,7 +46,8 @@
  * made: a call costs no closure and no object): whatever comes out of the module, a `WebAssembly.RuntimeError` or
  * anything else, marks the memory {@link CoreMemory.dead} with {@link CoreMemory.death} (the panic's text from
  * `panic_ptr` when the module wrote one) and is thrown on to the caller; every later call throws that death at once,
- * **without entering the module**. A panic outside a call (a callback the browser runs) is found by
+ * **without entering the module** (the calls that only give something back answer 0 instead, `GIVES_BACK`, so what
+ * is built on the core can be let go of to its end). A panic outside a call (a callback the browser runs) is found by
  * {@link CoreMemory.panicked}, which a host asks once a frame. The views stay readable and writable (the memory is
  * still there), so a writer that goes on for the rest of a frame harms nothing. {@link CoreMemory.load} gives a new
  * instance of the build once the one it has is dead.

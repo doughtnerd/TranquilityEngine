@@ -86,6 +86,11 @@ describe("a core call that throws (task FX13)", () => {
     expect(thrownBy(() => host.executeFrame(0))).toBe(death);
     expect(thrownBy(() => host.diagnostics())).toBe(death);
     expect(thrownBy(() => host.memory.call.abi_version())).toBe(death);
+    // The calls that only give something back answer 0 (what they would free went with the instance), so a part's
+    // dispose runs to its end; they enter nothing either.
+    expect(host.memory.call.present_surface_release(1)).toBe(0);
+    expect(host.memory.call.texture_free(1)).toBe(0);
+    expect(host.memory.call.buffer_free(1)).toBe(0);
     expect(error).not.toHaveBeenCalled();
     const memory = host.memory, at = thrownBy(() => memory.call.panic_ptr()) === death ? 0 : -1;
     expect(at).toBe(0);
