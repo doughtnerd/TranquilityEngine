@@ -658,7 +658,7 @@ describe("a plugin's own values and textures in the material rows (task D5a)", (
     expect(own(bare).values[2]).toBe(1024);
     await tick();
     expect(await steadyAllocations(/render\/core\/frame\/(material(Rows|Blocks|Resolvers)|shaderRegistry|uniformBlock)\.ts/, () => frames(s, world, 1), { tries: 40 })).toEqual([]);
-  });
+  }, 120_000);
 });
 
 describe("features laid over a material (S0h)", () => {

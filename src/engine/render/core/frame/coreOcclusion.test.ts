@@ -297,5 +297,5 @@ describe("occlusion in the whole core frame (task O1)", () => {
     };
     expect(await steadyAllocations(/Occluders|frame[\\/](worldRows|viewRows|hlodRows)/, steady, { tries: 40 })).toEqual([]);
     expect(behind.map((g) => g.visibility)).toEqual(["occluded", "occluded", "occluded"]);
-  });
+  }, 120_000);
 });

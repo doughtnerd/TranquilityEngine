@@ -519,7 +519,7 @@ describe("the core frame's material rows (task C15's host half)", () => {
     frames(s, world, 5);
     const sampled = await steadyAllocations(/materialRows\.ts/, () => frames(s, world, 1), { tries: 40 });
     expect(sampled).toEqual([]);
-  });
+  }, 120_000);
 
   it("with the engine's texture source in Node (no image decoder), writes the fallback's handle and says once a texture that it can't load", async () => {
     // `materialTextures.ts`: the page's decoder rejects without `createImageBitmap`; the source then keeps the texture's

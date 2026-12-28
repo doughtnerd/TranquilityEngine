@@ -459,7 +459,9 @@ export class ShaderRegistry {
 
   /**
    * Whether a material row of these words has code in the vertex slots: its shader's, or that of a plugin its features
-   * turn on, for the row's shading model. What a crowd draws without (ruling R132; `crowdRows.ts` says so).
+   * turn on, for the row's shading model. On a kind that places its own vertex (a crowd, a cluster) that code runs for the
+   * varyings it writes and the kind's position and normal win (ruling R132 as amended; `crowdRows.ts` and
+   * `worldRows.ts` say so once, by the material's name).
    */
   vertexCode(shader: number, low: number, high: number, model: number): boolean {
     const drawn = this.shaders.get(shader), bit = 1 << (model || (drawn?.model ?? 0));

@@ -93,6 +93,14 @@ on every row write (now once a core); an eye block kept values the core had refu
 | X9 | The eye's and a graph's value blocks are hand-declared at binding 9, so a plugin with values of its own is left off such a material: declare them through the registry's record (version 2). Needs `materialRows.ts` (values in `out.block` are refused there with a generic message and no wait), both golden tests on `Code::bringing`, `materialBlocks.ts` without its `subarray` a write, `coreWgsl.ts`' names, `layouts.md` §15 to 16; textures stay hand-declared (a user's code names them). About 1.5 human-days | open (after FX1: `materialRows.ts`) |
 | X10 | Still allocating per changed override in `materialRows.ts`: `layerValues`, `graphValues` | open (with X9) |
 | X11 | No fixture has a graph with a normal map, so X8b's picture is unchecked (and needs tangents from a World: D8b″) | open (a fixture change after D8b″) |
+| X12 | A graph's world-space vertex nodes on a crowd read the instance's world matrix directly (`mycoWorldMatrix` in `shaderGraph/coreWgsl.ts`), so what they hand on is the model's, not the agent's (FX1b's report; the slots' own `vertex.pos_world`, `vertex.normal`, `vertex.prev_world` are right) | open (FX1b part 7: a define where a kind has a slot frame, the function returns the kind's matrix, `graphPlacement/builtins.wgsl` regenerated) |
+
+**FX1b merged (`Merge FX1b`; R132 as amended, for crowds):** `without_vertex_code` is gone; `Hooks::around_vertex_code`
+puts a kind's own statements first at `vertex.world` and `previousPosition` and last at `vertex.end`, whatever the
+owners' layers, with no template edited (the clusters use it next: K-b, FX12); a crowd's position and normal win in
+views and casters; the casters carry `own0`/`own1` to the fragment code. Its test fails on the sources before.
+Cargo 1,400 passed, null device 53, core folder 768 of 769 (a sampled test's 5 s limit under load: T-f's class, all
+14 such tests of the core folder now have their siblings' limit), node 407, `tsc` clean.
 
 ## Host rows, handles, lifetimes (H)
 
@@ -128,7 +136,7 @@ on every row write (now once a core); an eye block kept values the core had refu
 | T-b | `pageBuffers`: the test's own clock emptied and refilled an array each frame, counted as the pacer's (the test's) | merged (`bdc9b614d`) |
 | T-c | `coreOcclusion`: bytes a frame under `worldRows.ts`. Two causes, both real: `LodRows.sync` held an arrow function, so its context was made every frame once inlined (found by D8b″ by experiment; now a method, `join`); and the LOD writer's `frame` took the clock as a parameter, a fraction boxed each frame where the call is not inlined (the clock is `settings.time`, which the caller sets) | merged (the coordinator, after D8b″) |
 | T-d | `coreFrameWorld` fails 2 runs in 5: a lazy feature's warning arrives in real time | open |
-| T-f | `lightRows.test.ts`' sampled allocation case had the default 5 s limit and timed out once under a load of 6 (passes alone): given the limit its siblings have | merged |
+| T-f | `lightRows.test.ts`' sampled allocation case had the default 5 s limit and timed out once under a load of 6 (passes alone): given the limit its siblings have | merged; then the class: every sampled test of the core folder without a limit of its own (14, `coreOcclusion`'s among them, which timed out under load at FX1b's merge) has 120 s |
 | T-e | Babylon's `materialPluginCode` eye snapshot: a double's last digit | open (the laptop says whether it is the container's) |
 | T-g | Five sampled allocation tests of Babylon's feeds into the core fail in the container, on the base too (found by FX6): `babylon/coreBatchFeed` 1, `coreCascades` 3, `coreCasterFeed` 1. Blamed: `coreMeshRows.ts` `readPart`, `meshes.ts` `sync`, `coreCascades.ts` `spent`/`group`/`before`/`after`, and the core's `Transforms.ts` `setOrigin` (it reads an `ArrayLike`, so a caller with another array kind makes its three loads boxed) | open: rerun on the laptop (`npx vitest run src/engine/render/babylon/coreBatchFeed src/engine/render/babylon/coreCascades src/engine/render/babylon/coreCasterFeed`); T-a and T-c were both real, so if they fail there too they get a task (Babylon's own files by the owner's word only) |
 

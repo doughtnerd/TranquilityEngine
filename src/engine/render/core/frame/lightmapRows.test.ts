@@ -252,5 +252,5 @@ describe("a baked scene's lightmaps on the core frame", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     await tick();
     expect(await steadyAllocations(/render\/core\/frame\/(lightmapRows|worldRows|materialTextures)\.ts|worldLightmaps\.ts/, frame, { tries: 40 })).toEqual([]);
-  });
+  }, 120_000);
 });

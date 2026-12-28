@@ -674,5 +674,5 @@ describe("the core frame's material rows, every kind the library resolves (task 
     frames(s, world, 5);
     const sampled = await steadyAllocations(/material(Rows|Values|Resolvers)\.ts/, () => frames(s, world, 1), { tries: 40 });
     expect(sampled).toEqual([]);
-  });
+  }, 120_000);
 });

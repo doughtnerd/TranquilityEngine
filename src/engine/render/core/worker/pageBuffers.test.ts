@@ -252,5 +252,5 @@ describe("the host's buffers through the worker (W12a)", { timeout: 120_000 }, (
     expect(allocated).toEqual([]);
     expect(answeredCount() - before).toBeGreaterThanOrEqual(200);
     expect(drained).toBeGreaterThan(400); // the readbacks went on coming back the whole time
-  });
+  }, 120_000);
 });
