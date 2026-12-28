@@ -87,7 +87,7 @@ export const texture_alloc: (a: number, b: number, c: number, d: number, e: numb
 export const texture_free: (a: number) => number;
 export const texture_import: (a: number, b: any) => void;
 export const texture_stage: (a: number) => number;
-export const texture_write: (a: number, b: number, c: number, d: number) => number;
+export const texture_write: (a: number, b: number, c: number, d: number, e: number) => number;
 export const warm_progress: (a: number) => number;
 export const warm_request: (a: number, b: number) => number;
 export const surface_create: (a: number) => number;
