@@ -1,7 +1,7 @@
 /**
  * @internal The worker's end of a frame's uploads (task W11; `protocol.ts`' `Upload`): the mesh bytes and texture levels
  * the page's row writers handed the page-side module, handed here to the worker's core, and the page's texture handles
- * in the material rows mapped to the core's own.
+ * and buffer numbers in the rows mapped to the core's own.
  *
  * **Meshes** keep their handle: the packet writes the page's mesh rows by the page's handles, so `mesh_alloc` and
  * `mesh_commit` take the handle the page sent. The core keys its geometry by the handle (`render-core`'s
@@ -13,12 +13,25 @@
  *
  * **Textures are mapped.** The page's texture handles are the page module's (`render-page`'s `textures.rs`); the
  * worker's core hands out its own. A level of a page texture the worker has no texture for makes one (`texture_alloc`
- * with the shape the upload carries), whose handle the map keeps; a free frees it. The page's handles reach the core in
- * the material rows' four texture columns, written by the packet: after each packet is applied (inside the frame's write
- * window) {@link WorkerAssets.mapRows} keeps the page's handle of each row the packet wrote, and writes the core's in its
- * place (0, the fallback, for one with no texture here yet). When the map moves (a texture made or freed), every row that
- * names a page handle is written again and marked written, so the core reads it this frame. A frame whose packet wrote
- * no material row and whose map did not move reads the material log's count and nothing more.
+ * with the shape the upload carries), whose handle the map keeps; a free frees it.
+ *
+ * **The rows are mapped** ({@link WorkerAssets.mapRows}, `workerHandles.ts`): the page's handles reach the core in the
+ * rows the packet writes, a texture's here and a host buffer's in `workerBuffers.ts`' map. Every column that names
+ * either, of the tables a page writes today:
+ *
+ * | Table | Textures | Host buffers |
+ * |---|---|---|
+ * | Material (5) | `base_color_texture`, `normal_texture`, `metal_rough_texture`, `emissive_texture`, `textures` (8) | `values`' first word |
+ * | CrowdArchetype (26) | | `clips` |
+ * | Lightmap (31) | `light`, `direction` | |
+ *
+ * After each packet is applied (inside the frame's write window) the page's handle of each row the packet wrote is kept,
+ * and the core's written in its place (0, none, for one the core has nothing for yet). When a map moves (a texture or a
+ * buffer made or freed), every row that names a page handle is written again and marked written, so the core reads it
+ * this frame. A frame whose packet wrote no such row and whose maps did not move reads three logs' counts and nothing
+ * more. **Not mapped, no page writes them in a worker yet:** the terrain's height, splat, albedo and normal textures and
+ * its details' instances (D17a), the cluster models' `data` (a handle of the cluster store's), each its task's to add
+ * here. A row's `MeshId`s and the ids of rows are the page's own in the worker too.
  *
  * **Why mapped, not the same:** a worker started again has a new core with no texture, and the page keeps its handles;
  * a texture the worker's core refuses (larger than its device takes) would put two allocators out of step for good.
@@ -27,12 +40,10 @@
  * level is written again, `render-core`'s `gpu/textures.rs`), and the page sends every level again
  * (`CoreHost.deviceReplacedElsewhere`). A new worker starts with a new map.
  */
-import { MATERIAL } from "../abi";
+import { CROWD_ARCHETYPE, LIGHTMAP, MATERIAL } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import type { Upload } from "./protocol";
-
-/** `MeshWriter`'s one group of tables 2 to 5: a written row travels whole. */
-const ALL = 0x1;
+import { HandleMap, TableHandles } from "./workerHandles";
 
 /** The texture table's calls (`render-wasm/src/exports/textures.rs`), read as a partial record of the host's calls. */
 interface TextureCalls {
@@ -50,14 +61,30 @@ interface MeshFreeCall {
 /** See the file's header. One a worker's core. */
 export class WorkerAssets {
   /** The page's texture handle → the core's. */
-  private readonly textures = new Map<number, number>();
-  /** By material row, its four texture columns as the page wrote them (`baseColor`, `normal`, `metalRough`, `emissive`). */
-  private pageIds = new Uint32Array(0);
-  /** The map moved since the rows were last mapped. */
-  private moved = false;
+  private readonly textures = new HandleMap();
+  /** The tables whose rows hold the page's handles (the file's header). */
+  private readonly tables: readonly TableHandles[];
   private refusedSaid = false;
-  /** The material table's four texture columns as last listed. */
-  private columns: Uint32Array[] = [];
+
+  /** @param buffers the page's buffer numbers → the core's handles (`WorkerBuffers.handles`) */
+  constructor(buffers: HandleMap) {
+    const textures = this.textures;
+    this.tables = [
+      new TableHandles(MATERIAL, [
+        { column: "baseColorTexture", lanes: 1, map: textures },
+        { column: "normalTexture", lanes: 1, map: textures },
+        { column: "metalRoughTexture", lanes: 1, map: textures },
+        { column: "emissiveTexture", lanes: 1, map: textures },
+        { column: "textures", lanes: 8, map: textures },
+        { column: "values", lanes: 1, map: buffers },
+      ]),
+      new TableHandles(CROWD_ARCHETYPE, [{ column: "clips", lanes: 1, map: buffers }]),
+      new TableHandles(LIGHTMAP, [
+        { column: "light", lanes: 1, map: textures },
+        { column: "direction", lanes: 1, map: textures },
+      ]),
+    ];
+  }
 
   /**
    * Hands the core a frame's uploads, in order (before `frame_begin`: each is a call on the may-grow list). Counts in
@@ -87,7 +114,7 @@ export class WorkerAssets {
   /** One level of a page texture, into the core's texture for it (made first when there is none). */
   private texture(host: CoreHost, calls: Partial<TextureCalls>, u: Extract<Upload, { kind: "texture" }>): void {
     if (!calls.texture_alloc || !calls.texture_stage || !calls.texture_write) return;
-    let handle = this.textures.get(u.texture) ?? 0;
+    let handle = this.textures.get(u.texture);
     if (handle === 0) {
       handle = calls.texture_alloc(u.width, u.height, 1, u.format, u.mips) >>> 0;
       if (handle === 0) {
@@ -98,7 +125,6 @@ export class WorkerAssets {
         return;
       }
       this.textures.set(u.texture, handle);
-      this.moved = true;
     }
     const length = u.bytes.byteLength;
     const at = calls.texture_stage(length) >>> 0;
@@ -108,69 +134,17 @@ export class WorkerAssets {
   }
 
   private free(calls: Partial<TextureCalls>, page: number): void {
-    const handle = this.textures.get(page);
-    if (handle === undefined) return;
-    this.textures.delete(page);
-    calls.texture_free?.(handle);
-    this.moved = true;
+    const handle = this.textures.take(page);
+    if (handle !== 0) calls.texture_free?.(handle);
   }
 
   /**
-   * After the packet is applied, inside the frame's write window: the material rows it wrote (`whole`: every row, a
-   * full resync or a table sent whole) keep the page's texture handles and get the core's; then, if the map moved, every
-   * row naming a page handle is written again and marked written (the file's header).
+   * After the packet is applied, inside the frame's write window: the rows it wrote (`whole`: every row, a full resync)
+   * get the core's handles in place of the page's, and every row a moved map changes is written again (the file's
+   * header; `workerHandles.ts`).
    */
   mapRows(host: CoreHost, whole: boolean): void {
-    const memory = host.memory;
-    memory.sync();
-    const t = memory.views(MATERIAL);
-    // the four columns, listed again only when the views were made again (a steady frame makes no list)
-    let columns = this.columns;
-    if (columns.length === 0 || columns[0] !== t.baseColorTexture || columns[1] !== t.normalTexture || columns[2] !== t.metalRoughTexture || columns[3] !== t.emissiveTexture) {
-      columns = this.columns = [t.baseColorTexture, t.normalTexture, t.metalRoughTexture, t.emissiveTexture];
-    }
-    const rows = columns[0].length;
-    if (rows === 0) return;
-    if (this.pageIds.length < rows * 4) {
-      const grown = new Uint32Array(rows * 4);
-      grown.set(this.pageIds);
-      this.pageIds = grown;
-    }
-    const ids = this.pageIds, map = this.textures;
-    const log = memory.log(MATERIAL.id), logRows = memory.logRows;
-    const count = log.length ? log[0]! : 0;
-    const all = whole || count > logRows;
-    const written = all ? rows - 1 : count;
-    for (let i = 0; i < written; i++) {
-      const row = all ? i + 1 : log[1 + i]!;
-      if (row >= rows) continue;
-      for (let k = 0; k < 4; k++) {
-        const page = columns[k]![row]!;
-        ids[row * 4 + k] = page;
-        columns[k]![row] = page === 0 ? 0 : (map.get(page) ?? 0);
-      }
-    }
-    if (!this.moved) return;
-    this.moved = false;
-    for (let row = 1; row < rows; row++) {
-      let changed = false;
-      for (let k = 0; k < 4; k++) {
-        const page = ids[row * 4 + k]!;
-        if (page === 0) continue;
-        const handle = map.get(page) ?? 0;
-        if (columns[k]![row] !== handle) {
-          columns[k]![row] = handle;
-          changed = true;
-        }
-      }
-      if (!changed) continue;
-      const was = t.dirty[row]!;
-      t.dirty[row] = was | ALL;
-      if (was === 0 && log.length) {
-        const n = log[0]!;
-        if (n < logRows) log[1 + n] = row;
-        log[0] = n + 1;
-      }
-    }
+    host.memory.sync();
+    for (let i = 0; i < this.tables.length; i++) this.tables[i]!.map(host, whole);
   }
 }

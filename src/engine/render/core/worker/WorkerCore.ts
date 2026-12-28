@@ -150,10 +150,10 @@ export class WorkerCore {
   private readonly stats = createFrameStats();
   /** `Diagnostics.shaders_made` at the last frame read (a running count). */
   private shadersSeen = 0;
-  /** The page's mesh bytes and texture levels given the core, and its texture handles mapped (W11, `workerAssets.ts`). */
-  private readonly assets = new WorkerAssets();
   /** The page's buffers on the core's device, and the readbacks asked of them (CM3, seam S0b; `workerBuffers.ts`). */
   private readonly buffers = new WorkerBuffers();
+  /** The page's mesh bytes and texture levels given the core, and its handles in the rows mapped (W11, `workerAssets.ts`). */
+  private readonly assets = new WorkerAssets(this.buffers.handles);
   /** The null build's draw log, whose draws each answer carries (null on the GPU build, which keeps none). */
   private drawLog: DrawLog | null = null;
   /** A view of each packet buffer received, while it lives (`run`). */
@@ -518,10 +518,8 @@ export class WorkerCore {
     }
     // The bytes the packet's rows name, before its rows (W11, `workerAssets.ts`). Dropped while no device: the page hands
     // them over again when one is ready.
-    if (uploads) {
-      this.assets.apply(host, uploads);
-      this.buffers.apply(host, uploads);
-    }
+    if (uploads) this.assets.apply(host, uploads);
+    this.buffers.apply(host, uploads);
     if (bytes.length < PACKET_FRAME_END) return STATUS_BAD_ARGUMENT;
     const memory = host.memory;
     const call = memory.call;
@@ -546,7 +544,7 @@ export class WorkerCore {
       call.packet_apply(arena, bytes.length);
     }
     r.dropped = arena === 0 || room < bytes.length || host.diagnostics().packetsDropped !== droppedBefore;
-    // The page's texture handles in the material rows, as the core's (W11): every row when the packet was a resync.
+    // The page's texture and buffer handles in the rows, as the core's (W11): every row when the packet was a resync.
     const flags = u32At(bytes, PACKET_SETTINGS_AT + FRAME_SETTINGS.fields.flags.offset);
     this.assets.mapRows(host, (flags & FRAME_FLAGS.FULL_RESYNC) !== 0);
     // The frame the host runs, which its draw log reads its newest draws by (`DrawLog.ts`).

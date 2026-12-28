@@ -2968,3 +2968,19 @@ rectangle is `VertexCtx.inst_st` and the second UV set `VertexCtx.uv2` (`uv` unt
 stream). The host sends an atlas with the PNG's top row first (v 0), linear, one level, its bytes unpremultiplied
 (`frame/lightmapRows.ts`). Nothing reads them until the decode (CM4), which has to fetch at level 0 inside the
 chart itself: the slots' sampler is the material row's, not the atlas's (`POINT`, clamp).
+
+### Resource handles after a device loss and in a worker
+
+Task FX10 (ruling R105).
+
+- **A host buffer's handle never comes back alive on the next device.** It dies with its device, and `buffer_alloc`
+  moves the slot's generation when it fills a slot whose buffer died that way, as `buffer_free` does: a late free or
+  write of the old handle answers `BadArgument`, never another owner's buffer (until 65,536 fills of one slot).
+- **In a worker a column that names a texture or a host buffer is mapped.** The packet carries the page's handle; the
+  worker writes its own core's in its place after `packet_apply` and before `plan` (`worker/workerHandles.ts`), 0 for
+  one it has nothing for yet, and writes the row again when that changes. Mapped: `Material`'s four surface textures,
+  its `textures` and the first word of its `values`; `CrowdArchetype.clips`; `Lightmap.light` and `direction`. **A task
+  that writes another such column adds it to the list in `worker/workerAssets.ts`**: `Terrain.height`, `splat`,
+  `albedo` and `normal` and `TerrainDetail.instances` have no writer yet, and `ClusterModel.data` is a handle of the
+  cluster store, whose bytes no packet carries. Import slots (`Light.cookie`, `Probe.texture`,
+  `FrameSettings.environment_map`) are the hybrid frame's, which has no worker.
