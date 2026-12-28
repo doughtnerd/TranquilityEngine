@@ -3335,7 +3335,11 @@ it takes as a lost device rather than something to patch around).
   frame throws at the game. What the surface said it cannot draw is not said again.
 - **Bounded** (`restartBound.ts`). Three restarts in a row at most; a restarted core that drew 600 frames (ten seconds
   at 60 Hz) counts no more. A core that dies as it is started, at the surface's first start too, and a device lost
-  before the core is attached to it, count as the death did, and go back to the owner for the next device. The fourth
+  before the core is attached to it, count as the death did, and go back to the owner for the next device. **So does an
+  attach that throws with the core alive, or answers a status that is not `Ok`, on a device that is still there** (D28,
+  D32, D33), at a start, as the parts are made or to a lost device's replacement: the surface says what the attach threw
+  or returned, destroys that device and starts the core on the next, so no core is given a device again that one did not
+  take. (Of a device lost under the attach nothing is said or counted: the next `"ready"` attaches again.) The fourth
   failure in a row is said as an error, and the surface then draws nothing more and holds neither the core (a surface
   that waits for it starts) nor a device: never a core restarted every frame. **`Graphics.deviceState` then reads
   `"unavailable"`** where no other surface is followed; so it does after a start that failed. Beside a surface that
