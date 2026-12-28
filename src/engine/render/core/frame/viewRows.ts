@@ -34,6 +34,12 @@
  * without one) and `exposure` its exposure (1 without one; an exposure of 0 is written as the least normal `f32`, since
  * 0 in the column reads 1). The planner writes 0 in both; no view request field holds them.
  *
+ * **A view the GPU culls** (task F25; `render-core`'s `instance_cull`): while the tier keeps an occlusion buffer and a
+ * camera asks for occlusion, {@link ViewRows.prepare} asks the core for `FRAME_FLAGS.GPU_CULLING`, and the pass of
+ * each camera that asks is written without `SEEN_ONLY`: the core then tests the instances of its `GPU_CULLED` batches
+ * against the depth of the frame before and draws the ones it keeps. Every other pass keeps `SEEN_ONLY` and is drawn
+ * as before. Off for every view while `GPU_CULL` is.
+ *
  * Per frame it allocates nothing once its cameras are seen: one request object, one view record a camera slot
  * (`visibility/views.ts`'s `cameraView` fills it again), a camera's key hashed once, when it is first drawn.
  *
@@ -43,6 +49,7 @@ import { fnv1aUtf16 } from "../../../core/hash";
 import type { World } from "../../../core/World";
 import { Camera } from "../../camera";
 import { PostProcessing } from "../../components";
+import { Graphics } from "../../Graphics";
 import { finishExposure, type ToneMappingName } from "../../postEffects";
 import { renderSpace } from "../../renderOrigin";
 import type { PixelGrid } from "../../RenderSurface";
@@ -50,6 +57,7 @@ import { viewportRectInto, type ViewportRect } from "../../viewportRect";
 import { cameraView } from "../../visibility/views";
 import type { VisibilityView } from "../../visibility/types";
 import {
+  FRAME_FLAGS,
   GEOMETRY_TARGETS,
   PASS,
   PASS_FLAGS,
@@ -76,6 +84,17 @@ const TONE_CURVE: Readonly<Record<ToneMappingName, number>> = { none: TONE_CURVE
 
 /** The views a frame draws clusters in at most: `render-core`'s `clusters::plan::VIEWS_MOST` (it takes the first that many flagged passes). */
 const CLUSTER_VIEWS_MOST = 16;
+
+/**
+ * Whether the core frame's views are culled on the GPU (task F25), unless a `ViewRows` is made with another answer.
+ * **Off** until the core's scene passes bind a culled draw's instance records at its region: an indirect draw starts
+ * at instance 0 (WebGPU's `indirect-first-instance` is optional and the core's device never asks for it), so a draw
+ * whose records do not start the buffer needs group 2's instances bound from its region's first record
+ * (`passes/scene.rs`, `docs/design/0827-render-core/layouts.md` §19, "What the scene passes owe"). With it on before
+ * that, every culled draw past a frame's first would read the first region's records. Everything else of the cull is
+ * built and tested with it on.
+ */
+const GPU_CULL = false;
 
 /** The least normal `f32`: what an exposure of 0 is written as, since 0 in `View.exposure` reads 1. */
 const LEAST_EXPOSURE = 1.1754943508222875e-38;
@@ -123,9 +142,17 @@ export class ViewRows {
     geometryTargets: CORE_FRAME_GEOMETRY_TARGETS,
   };
 
+  /** Whether this frame's views are culled on the GPU ({@link prepare}): the stage was asked for. */
+  private gpuCulls = false;
+
+  /**
+   * `gpuCull`: whether the views may be culled on the GPU at all (task F25; {@link GPU_CULL}, which see for why it is
+   * off).
+   */
   constructor(
     private readonly host: CoreHost,
     private readonly pixelGrid: () => PixelGrid,
+    private readonly gpuCull: boolean = GPU_CULL,
   ) {}
 
   /** The view rows the last {@link write} had the core plan (0 before the first, or when it could not plan). */
@@ -176,6 +203,10 @@ export class ViewRows {
     if (cameras.length !== n) cameras.length = n;
     this.firstView = settings.viewCount;
     this.firstPass = settings.passCount;
+    // Task F25: the core's GPU instance cull, asked for while the tier keeps an occlusion buffer and a camera asks for
+    // occlusion (the cameras `occludes` counts: no pyramid is tested for the others). Asked every frame it is wanted.
+    this.gpuCulls = this.gpuCull && Graphics.tier.occlusionBuffer !== "off" && this.occludes;
+    if (this.gpuCulls) this.host.requestStages(FRAME_FLAGS.GPU_CULLING);
     if (n === 0) return;
     settings.viewCount += n;
     settings.passCount += n;
@@ -275,12 +306,15 @@ export class ViewRows {
         pass.kind[p] = PASS_KIND_GEOMETRY;
         pass.which[p] = 0;
         // `SEEN_ONLY` (task O1): the pass leaves out what its view does not see (the occlusion stage's `hidden` 2), as
-        // Babylon's frame flags a view the GPU does not cull (`coreViewRows.ts`, `MeshBatches.culledOnGpu`). The core
-        // frame culls no view on the GPU yet (task F25, which clears it for the views it culls): without it, an
-        // occluded row of a `GPU_CULLED` batch would be listed for a GPU test that never runs.
+        // Babylon's frame flags a view the GPU does not cull (`coreViewRows.ts`, `MeshBatches.culledOnGpu`): without
+        // it, an occluded row of a `GPU_CULLED` batch would be listed for a GPU test that never runs. Clear (task F25)
+        // for a view the GPU culls: a frame that asked for the stage (`prepare`), a camera that asks for occlusion.
+        // Every other view (a camera with `occlusionCulling` off, an orthographic one, every view of a tier without
+        // an occlusion buffer) keeps it and draws every instance its lists hold.
         // `CLUSTERS` (task D8b″): the pass draws a `CLUSTERED` drawable by its cluster model's pages and leaves it
         // out of its mesh lists (`render-core`'s `clusters::plan`), for the first `CLUSTER_VIEWS_MOST` views.
-        pass.flags[p] = flagged && row < CLUSTER_VIEWS_MOST ? PASS_FLAGS.SEEN_ONLY | PASS_FLAGS.CLUSTERS : PASS_FLAGS.SEEN_ONLY;
+        const seen = this.gpuCulls && v.occlusion ? 0 : PASS_FLAGS.SEEN_ONLY;
+        pass.flags[p] = flagged && row < CLUSTER_VIEWS_MOST ? seen | PASS_FLAGS.CLUSTERS : seen;
         pass.view[p] = row;
         pass.layerMaskLo[p] = mask & 0xffff;
         pass.layerMaskHi[p] = mask >>> 16;

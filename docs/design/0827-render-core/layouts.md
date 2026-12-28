@@ -3809,3 +3809,134 @@ file speaks of `kind_hashed`, `kind_caster_vertex`, a `kind_world` a kind declar
   blended joints' linear part, with `position` the rest position), which contradicts "`position`: after the pose",
   or a tenth member (the pose's linear part, 3 by 3) that `object_frame` multiplies in. A tangent stream does not
   give it.
+
+## 19. Instances culled on the GPU against the frame before's depth (task F25; no revision)
+
+Milestone CM3's task F25 ([the briefs](../../plans/2026-12-core-frame-cm3-wave3-briefs.md), "F25"). The code is
+`render-core/src/instance_cull/` (the records, the twin, the kernel, a frame's plan) and
+`passes/kinds/instance_cull.rs` (the kind); the kernel is `native/render/shaders/kinds/instance_cull.wgsl`. No
+table, column or flag was added: `frame_flags::GPU_CULLING`, `batch_flags::GPU_CULLED`, `pass_flags::SEEN_ONLY` and
+`drawable_flags::OCCLUDABLE` were there, and `ABI_VERSION` did not move.
+
+### Who decides for which rows
+
+| Rows | Who hides them | Drawn by |
+|---|---|---|
+| A batch flagged `GPU_CULLED` (opaque, instanced: the host sets it), in a geometry pass without `SEEN_ONLY`, in a frame with `GPU_CULLING` | **The GPU's pyramid test alone.** The batch stage lists every such row the view's planes keep, hidden by the CPU's occlusion or not (`batch/lists.rs`), and the kernel tests each. | The cull's kind: indirect, from the records kept |
+| Every other row: a batch without the flag (a blended material, a batch of one), any row of a `SEEN_ONLY` view, any row in a frame without `GPU_CULLING` | **The CPU's occlusion** (task O1), as before | The mesh kinds, direct |
+| Casters | Neither (ruling R135: the shadow passes are not culled here) | As before |
+
+The frustum is the CPU's for every row: the kernel tests no plane (the ABI's note on `GPU_CULLED` says "each view's
+planes and the pyramid"; the planes were already tested when the range was listed, and `vis_mask` is read when the
+records are packed). A row is never decided twice and never drawn twice: the cull's kind is asked before the mesh
+kinds (`range_draws`) and a range it claims is not theirs; a range it does not claim is theirs whole
+(`tests/instance_cull_frame.rs`: each row once). `batch_flags::INDIRECT` is not read: the host never sets it, and
+every range the kind claims is drawn indirect.
+
+**Which views.** The host clears `SEEN_ONLY` and asks for the stage (`frame/viewRows.ts`, `CoreHost.requestStages`;
+core frames only, never a hybrid frame) for a camera that asks for occlusion culling (`occlusionCulling`, perspective,
+a scene camera) on a tier that keeps an occlusion buffer. A capture tool's view, a view with `occlusionCulling` off, an
+orthographic camera and every view of a tier whose occlusion buffer is off keep `SEEN_ONLY`: every instance the CPU
+left is drawn, direct.
+
+**Which instances are tested** (`ITEM_STILL`): one that is where it was the frame before (`world == previous`), whose
+drawable may be hidden (`OCCLUDABLE`: a renderer whose occlusion is "none" is always drawn) and has a box. The others
+are kept untested: a moving instance could be behind the depth it drew itself.
+
+### No pyramid, no cull
+
+A view's block carries `VIEW_TESTS` only when all of these hold; otherwise every instance of the view is kept:
+
+- the kept pyramid (`pyramid::BEFORE`, §18.2) is there, and the frame before was a frame of the cull that laid the
+  pyramid's views out exactly as this frame does (the kind remembers the places): not a view's first frame, not the
+  frame after a resize or after a view came or went;
+- the view (its key) was drawn the frame before with the same near, far and projection kind;
+- the device is the one the frame before drew on (a device made again: nothing is tested in its first frame);
+- the pyramid was written (the kernel takes a coarsest texel of 0 as never written).
+
+A frame whose kernel cannot run (its pipelines not made yet, no kept pyramid) writes every record as kept and every
+draw's whole count (`keep_all`): every instance is drawn, by the same indirect draws.
+
+### The test, and what bounds a frame-late hole
+
+The twin is `instance_cull/twin.rs` `hidden`, the kernel line for line: the instance's world box (this frame's,
+origin-relative) is grown on every axis by how far the view's eye moved since the frame before (`VIEW_GROW`),
+carried to the frame before's space (`VIEW_SHIFT`), and projected with the matrix the pyramid was drawn with
+(`VIEW_CLIP`). A box that crosses the camera's plane or the old picture's edge is kept. Otherwise the pyramid is
+read at the level whose texels are at least as wide as the box's longer side, over the texels the box covers, and
+the instance is left out when its nearest corner is farther than the farthest depth read by 0.2 % and 5 cm.
+
+The depth is a frame old and there is no second, late pass (ruling R139). So an instance can be left out for one
+frame after it came into view. What bounds that:
+
+- **The camera turned or zoomed**: exact. The test is made in the frame before's picture; what was not in it is
+  drawn.
+- **The camera moved by δ**: the grown box covers it when the edge that uncovers the instance is at least half as
+  far away as the instance. A sight line past an edge at distance `D_e` shifts, at the instance's distance `D_i`, by
+  `|δ| × (D_i / D_e − 1)`, which is at most `|δ|` (the growth) when `D_i ≤ 2 × D_e`.
+- **A camera cut** (a jump): the grown box crosses the camera's plane or the picture's edge and is drawn.
+- **The instance moved**: it is not tested.
+
+What does not bound it, and so can leave a hole for one frame (the next frame's depth has the change):
+
+- an occluder that moved, was hidden, destroyed, faded or changed level since the frame before: the depth still
+  holds it;
+- an edge nearer than half the instance's distance while the camera moves sideways: the sight line shifts by more
+  than the box grew (a doorframe at arm's length, a crowd far behind it);
+- a pyramid two frames old: the pyramid's kernel skipped a frame after it had run (the kind checks that the frame
+  before laid the pyramid out, not that its kernel wrote it).
+
+### Buffers and records
+
+All in words of 4 bytes; `instance_cull/layout.rs` names each and `tests/instance_cull_wgsl.rs` holds the WGSL's
+constants and structs to them.
+
+| Buffer | What | Stride |
+|---|---|---|
+| `instanceCull.views` | a block a view: the pyramid's clip matrix, the shift, the growth, the flags, the view's place in the pyramid, near and the unprojection, its items and draws, its counter slot | 36 words, 256 B apart |
+| `instanceCull.items` | an instance of a region: its box, its region (bit 31: tested), its record | 8 words |
+| `instanceCull.records` | the instance records given (`render_shader::geometry::write_instance`: world, previous, flags, crossfade, lightmap rectangle) | 36 words (144 B) |
+| `instanceCull.regions` | a range of a view with one value of the geometry flags: its first record, its instances, the count kept | 4 words |
+| `instanceCull.culled` | the records kept, compacted region by region | 36 words |
+| `instanceCull.args` | a draw: the five indirect arguments, then its region and its triangles an instance | 8 words (32 B) |
+| `instanceCull.counters` | a view's slot: tested, culled, triangles, kept; read back two frames in flight | 4 words |
+
+A **region** starts at a multiple of 16 records (`REGION_ALIGN`): 16 × 144 B is 2304 B, a multiple of 256, so a
+region can be bound at its first record. A range whose instances are of both handednesses is one region drawn
+twice (the mesh kinds' mirrored split, by the shader's own test); a multi-material batch whose submeshes differ in
+the geometry flags packs one region for each value. The compacted record is the record given, whole: the crossfade,
+the lightmap rectangle and the flags travel with the instance.
+
+The kernel is one compute pass of two steps a view (R112): `cull` (a thread an item) and `spread` (a thread a
+draw, which copies its region's count into the draw's arguments), 64 threads a group.
+
+**No room.** The buffers are sized once from the capacities. A range that does not fit whole (items, records,
+regions or draws), a 17th culled view and a view that comes back in the same frame are left to the mesh kinds,
+drawn whole and direct, and counted (`left_whole`): never cut short.
+
+### What the scene passes owe (not built: the host's switch is off)
+
+The device draws an indirect draw's instances from 0 (WebGPU's `indirect-first-instance` is optional and the core
+does not ask for it, `render-device/src/lib.rs`), and `passes/scene.rs` binds an `Instances::Buffers` buffer whole.
+A culled draw's records are its region of `instanceCull.culled`, which starts at `first` records. So the scene
+passes owe each record whose call is indirect and whose instances are `Instances::Buffers`: **group 2's instance
+entry bound at `first × 144` bytes, `max(count, 1) × 144` bytes long.** Until then only a frame whose one region
+starts the buffer draws the right records, so the host does not ask for the cull: `GPU_CULL` in `frame/viewRows.ts`
+is `false`, and the one who makes the binding turns it on. Nothing else is owed: the draw's pipeline, material and
+maps are the mesh kinds' own.
+
+### Counters
+
+- The kernel counts, a view's slot, the instances tested, culled and kept, and the triangles of what it kept.
+  `instance_cull::counted(core)` is the last count read back (two frames in flight); its `culled` is the value for
+  `Diagnostics.gpu_culled_instances`, which `results.rs` does not fill yet.
+- An indirect draw states its triangles to its pass (`Drawn::indirect`): the view's last count read back, on the
+  view's first draw; before any count is read back, each draw's triangles before the cull.
+- `Diagnostics.indirect_draws` is `Drawn.indirect_calls`, which the frame's results do not keep yet.
+- `kept_all` and `left_whole` are the kind's own (frames the kernel did not run in, ranges with no room).
+
+### The fixture
+
+`tools/render-core-frame/fixtures/occluded3d/`: a wall, 42 thin instances the test must leave out at both stations
+and 15 it must draw, laid out in Node by the twin's rule, on a tier with an occlusion buffer. Its README says what
+the laptop report must show (the pictures agree; `frame.triangles` lower by 1008 with the cull on).

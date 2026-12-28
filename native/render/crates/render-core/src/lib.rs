@@ -72,6 +72,7 @@ pub mod cull;
 pub mod frame;
 pub mod gpu;
 pub mod graph;
+pub mod instance_cull;
 pub mod lights;
 pub mod lod;
 pub mod occlusion;
