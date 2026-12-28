@@ -52,6 +52,21 @@
 //! bytes again, as `api-and-models.md` §5.4 has it ("texture bytes are dropped after upload and fetched again through
 //! the host after a lost device"). The host's side of that is `frame/materialTextures.ts` (its re-fetch: task F7).
 //!
+//! **A texture there is no memory for** (task Q34). A browser says so a frame or more after it made the texture, to the
+//! memory scope it was made in ([`Device::scope_open`]; one a texture, `make_slot`), and [`GpuContext`]'s
+//! `texture_answers` reads it once a frame, before any pass:
+//! - **the first try is taken as made** until the answer: its levels are taken, and one the host writes every level of
+//!   is bound as it always was (a browser that then says no drops the frames it was in, one to three, whole). A
+//!   chain is made only once the answer is in, so a texture whose chain the core makes is never drawn before it: it
+//!   shows the fallback a frame or two longer in a browser, as it does while its image is decoded;
+//! - **refused**: the texture is named once with its size and draws as the fallback; its views and it are destroyed;
+//!   where levels had been taken, the host is told once to write them all again ([`GpuContext::texture_answer`]);
+//! - **every later try** is a level offered again: the texture is made anew and the level refused for now (`Device`)
+//!   until the device has said yes, which ends it, as the free does.
+//!
+//! In no scope: the 1 × 1 fallbacks (nothing to draw in their place), and what [`GpuContext`] pools for the passes
+//! (made and used within a frame, before any answer can come).
+//!
 //! **Array textures** (CM3 seam S0i; impostors' atlases and the terrain's layers are their users). A texture is
 //! allocated with a **layer count** (`texture_alloc`'s depth: 1 to [`MAX_LAYERS`], and no more than the device's
 //! `max_array_layers`), every layer of one size, format and chain. One layer is the plain 2D texture every material
@@ -80,13 +95,14 @@ use render_device::{
     BindGroupLayoutEntry, BindGroupLayoutId, BindingResource, BindingType, ColorAttachment,
     ColorLoad, ColorTarget, CullMode, Device, DeviceError, DeviceResult, FilterMode, FrontFace,
     PassCommand, PipelineId, PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerBinding, SamplerDesc,
-    SamplerId, ShaderId, TextureAspect, TextureDesc, TextureDimension, TextureFormat, TextureId,
+    SamplerId, ScopeAnswer, ScopeId, ShaderId, TextureAspect, TextureDesc, TextureDimension, TextureFormat, TextureId,
     TextureSampleType, TextureViewDesc, TextureViewDimension, TextureViewId, TextureWrite,
     Topology,
 };
 
 use super::bind::Resource;
 use super::{GpuContext, Label, LabelText};
+use crate::results::Results;
 
 /// The formats `texture_alloc` takes (its `fmt`). Not yet in `render-abi` (a constant for layout revision 9).
 pub mod texture_format {
@@ -95,6 +111,19 @@ pub mod texture_format {
     /// `rgba8unorm`: a data texture (normals, metal and roughness), read as it is.
     pub const RGBA8: u32 = 2;
 }
+
+/// What [`GpuContext::texture_answer`] says of a texture's levels.
+pub mod texture_answer {
+    /// The device has yet to say whether it had the memory for the texture.
+    pub const WAITING: u32 = 0;
+    /// It had, or nothing waits.
+    pub const MADE: u32 = 1;
+    /// It had not, and the levels taken before it said so are gone: write every level again.
+    pub const AGAIN: u32 = 2;
+}
+
+/// What a texture's refusals are said under (`crate::refused`).
+const TEXTURE: &str = "texture";
 
 /// `texture_alloc`'s `mips` for the full chain, made by the core from level 0.
 pub const GENERATE_MIPS: u32 = 0;
@@ -181,9 +210,25 @@ struct Slot {
     ready: bool,
     /// Waiting for its chain to be made.
     pending: bool,
+    /// The memory scope `texture` was made in; null: the device has answered, or there was none to ask.
+    scope: ScopeId,
+    /// The device had no memory for it, said after it was made: until it has, no level is taken.
+    short: bool,
+    /// ... and levels taken before it said so went with it: the host is to write them all again
+    /// ([`GpuContext::texture_answer`]).
+    lost: bool,
 }
 
 impl Slot {
+    /// The bytes of every level of every layer.
+    fn bytes(&self) -> u64 {
+        let level = |level| {
+            let (width, height) = self.level_size(level);
+            u64::from(width) * u64::from(height)
+        };
+        (0..self.levels).map(level).sum::<u64>() * u64::from(self.layers) * u64::from(TEXEL)
+    }
+
     fn format(&self) -> TextureFormat {
         if self.srgb {
             TextureFormat::Rgba8UnormSrgb
@@ -247,6 +292,8 @@ pub(crate) struct TextureTable {
     free: Vec<u32>,
     /// Slots whose chain waits to be made.
     pending: Vec<u32>,
+    /// Slots whose texture waits for the device's word on its memory.
+    waiting: Vec<u32>,
     /// What the host writes a level into before `texture_write` (`texture_stage`).
     staging: Vec<u8>,
     /// Counts every view the table made: a view's generation.
@@ -283,11 +330,16 @@ impl TextureTable {
             slot.written = 0;
             slot.ready = false;
             slot.pending = false;
+            // (a scope went with its device, and what it had no memory for says nothing of the next)
+            slot.scope = ScopeId::NULL;
+            slot.short = false;
+            slot.lost = false;
         }
         for bits in &mut self.layer_bits {
             bits.fill(0);
         }
         self.pending.clear();
+        self.waiting.clear();
         self.samplers = [SamplerId::NULL; 16];
         self.white = Own::default();
         self.flat = Own::default();
@@ -383,6 +435,10 @@ impl GpuContext {
             || table
                 .pending
                 .try_reserve(slots.saturating_sub(table.pending.len()))
+                .is_err()
+            || table
+                .waiting
+                .try_reserve(slots.saturating_sub(table.waiting.len()))
                 .is_err()
         {
             table.free.push(index as u32);
@@ -495,7 +551,11 @@ impl GpuContext {
                 return refusal(error);
             }
         }
-        let texture = self.table.slots[index].texture;
+        let made = &self.table.slots[index];
+        if made.short && !made.scope.is_null() {
+            return Status::Device; // (the device had no memory for it before: nothing is taken until it says it has)
+        }
+        let texture = made.texture;
         let write = TextureWrite {
             mip,
             origin: [0, 0, layer],
@@ -547,8 +607,12 @@ impl GpuContext {
                 }
             }
             device.texture_destroy(slot.texture);
+            device.scope_forget(slot.scope);
         }
         let table = &mut self.table;
+        if !slot.scope.is_null() {
+            table.waiting.retain(|&waiting| waiting as usize != index);
+        }
         if slot.pending {
             table.pending.retain(|&waiting| waiting as usize != index);
         }
@@ -561,6 +625,86 @@ impl GpuContext {
         table.layer_bits[index].clear();
         table.free.push(index as u32);
         Status::Ok
+    }
+
+    /// What the device has said since of the memory for the textures made on it (the module's notes): once a frame,
+    /// after its poll and before any pass binds one. A texture there was no memory for is named, with its size. With
+    /// nothing waiting it does nothing.
+    pub fn texture_answers<D: Device>(&mut self, device: &mut D, results: &mut Results) {
+        self.sync(device);
+        let mut at = 0;
+        while at < self.table.waiting.len() {
+            let index = self.table.waiting[at] as usize;
+            let slot = self.table.slots[index];
+            let made = match device.scope_take(slot.scope) {
+                ScopeAnswer::Waiting => {
+                    at += 1;
+                    continue;
+                }
+                ScopeAnswer::Made => true,
+                ScopeAnswer::NoMemory => false,
+            };
+            self.table.waiting.swap_remove(at);
+            self.table.slots[index].scope = ScopeId::NULL;
+            let handle = (slot.generation << INDEX_BITS) | (index as u32 + 1);
+            if made {
+                self.table.slots[index].short = false;
+                results.made(TEXTURE, handle);
+                continue;
+            }
+            for view in [slot.view, slot.array_view] {
+                if !view.is_null() {
+                    self.forget(device, Resource::View(view.0));
+                    device.texture_view_destroy(view);
+                }
+            }
+            device.texture_destroy(slot.texture);
+            let table = &mut self.table;
+            if slot.pending {
+                table.pending.retain(|&waiting| waiting as usize != index);
+            }
+            let bits = &mut table.layer_bits[index];
+            table.slots[index] = Slot {
+                texture: TextureId::NULL,
+                view: TextureViewId::NULL,
+                array_view: TextureViewId::NULL,
+                level_zero: false,
+                written: 0,
+                ready: false,
+                pending: false,
+                scope: ScopeId::NULL,
+                short: true,
+                lost: slot.lost || slot.written != 0 || bits.iter().any(|&word| word != 0),
+                ..slot
+            };
+            bits.fill(0);
+            let (width, height, layers, bytes) =
+                (slot.width, slot.height, slot.layers, slot.bytes());
+            results.push_refused(
+                TEXTURE,
+                handle,
+                format_args!(
+                    "texture {handle} ({width} x {height}, {layers} layer(s), {bytes} bytes) draws as its fallback: \
+                     the device has no memory for it"
+                ),
+            );
+        }
+    }
+
+    /// What became of the levels taken of texture `handle` ([`texture_answer`]): asked by the host once a frame, of a
+    /// texture whose levels are all taken, until it is over. "Again" is answered once for each time they were lost.
+    pub fn texture_answer(&mut self, handle: u32) -> u32 {
+        let Some(index) = self.table.resolve(handle) else {
+            return texture_answer::MADE; // (freed: nothing waits)
+        };
+        let slot = &mut self.table.slots[index];
+        if core::mem::take(&mut slot.lost) {
+            texture_answer::AGAIN
+        } else if slot.scope.is_null() {
+            texture_answer::MADE
+        } else {
+            texture_answer::WAITING
+        }
     }
 
     /// What a slot a kind states as a 2D array binds for texture `handle` with the sampler `bits` name
@@ -862,6 +1006,8 @@ impl GpuContext {
         if slot.generate {
             usage |= render_device::texture_usage::RENDER_ATTACHMENT;
         }
+        // (refused: too many wait, and this one is made without one; or the device is lost, and says so again)
+        let scope = device.scope_open().unwrap_or_default();
         let texture = device.texture_create(&TextureDesc {
             label: text.as_str(),
             width: slot.width,
@@ -872,11 +1018,22 @@ impl GpuContext {
             dimension: TextureDimension::D2,
             format: slot.format(),
             usage,
-        })?;
-        let view = match device.texture_view_create(texture, &slot.whole_view(text.as_str(), 0)) {
-            Ok(view) => view,
-            Err(error) => {
+        });
+        // the rule stays the last call's refused: closing a scope refuses nothing
+        if !scope.is_null() {
+            device.scope_close();
+        }
+        let made = texture.and_then(|texture| {
+            let view = device.texture_view_create(texture, &slot.whole_view(text.as_str(), 0));
+            if view.is_err() {
                 device.texture_destroy(texture);
+            }
+            Ok((texture, view?))
+        });
+        let (texture, view) = match made {
+            Ok(made) => made,
+            Err(error) => {
+                device.scope_forget(scope);
                 return Err(error);
             }
         };
@@ -890,7 +1047,11 @@ impl GpuContext {
         slot.level_zero = false;
         slot.written = 0;
         slot.ready = false;
+        slot.scope = scope;
         self.table.layer_bits[index].fill(0);
+        if !scope.is_null() {
+            self.table.waiting.push(index as u32);
+        }
         Ok(())
     }
 
@@ -992,6 +1153,10 @@ impl GpuContext {
         while at < self.table.pending.len() {
             let index = self.table.pending[at] as usize;
             let slot = self.table.slots[index];
+            if !slot.scope.is_null() {
+                at += 1; // (nothing is drawn into a texture there may be no memory for)
+                continue;
+            }
             let pipeline = pass.pipelines[usize::from(!slot.srgb)];
             let made = match device.render_pipeline_state(pipeline) {
                 PipelineState::Pending => {
@@ -1047,6 +1212,7 @@ impl GpuContext {
                 device.texture_view_destroy(slot.array_view);
             }
             device.texture_destroy(slot.texture);
+            device.scope_forget(slot.scope);
         }
         for own in [table.white, table.flat, table.white_array] {
             device.texture_view_destroy(own.view);

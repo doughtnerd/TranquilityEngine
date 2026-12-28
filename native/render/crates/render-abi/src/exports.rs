@@ -95,6 +95,8 @@ pub const EXPORTS: &[ExportDesc] = &[
     // CM3, task D24: a mesh row's geometry given back (its buffers into the core's arena for reuse: A2). Beside the
     // buffers' free, for the reason the note above gives.
     export("mesh_free", Class::A2),
+    // CM3, task Q34: what the device said since of a texture's memory. Here for the same reason.
+    export("texture_answer", Class::A0),
     export("readback_request", Class::A2),
     export("readback_take", Class::A0),
     // CM3, task D8a (`render-wasm/src/exports/passes.rs`): the host's passes, declared as records the core runs in

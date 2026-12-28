@@ -71,6 +71,8 @@ const PLAIN_EXPORTS = [
   "buffer_write",
   "buffer_free",
   "mesh_free",
+  // what the device said since of a texture's memory (CM3, task Q34)
+  "texture_answer",
   "readback_request",
   "readback_take",
   // the host's passes (CM3, task D8a)

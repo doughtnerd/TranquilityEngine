@@ -74,6 +74,18 @@ pub extern "C" fn texture_write(tex: u32, mip: u32, ptr: u32, len: u32, layer: u
     })
 }
 
+/// `texture_answer(tex) -> u32` (A0; task Q34): what became of the levels taken of texture `tex`, since a browser says
+/// only later that it had no memory for a texture (`GpuContext::texture_answer`): 0 it has yet to say, 1 it had (or
+/// nothing waits: a handle not live, no core), 2 it had not, and what was taken is gone: the host writes every level
+/// again. 2 is answered once for each time; the core names the texture on the error ring and draws its fallback,
+/// whether or not the host asks. Asked once a frame, of a texture whose levels were all taken, until it is over.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn texture_answer(tex: u32) -> u32 {
+    with(render_core::gpu::texture_answer::MADE, |i| {
+        i.core.gpu.context.texture_answer(tex)
+    })
+}
+
 /// `texture_free(tex) -> u32` (A2; this task's, for revision 9's list): ends texture `tex` (destroyed on the device);
 /// its slot goes to a later texture with a new generation. Returns a status: `NotInitialised` without a core,
 /// `BadArgument` for a handle that is not live, `Ok`.

@@ -114,6 +114,7 @@ use render_device::{
 
 use crate::gpu::GpuContext;
 use crate::graph::{self, GraphState, PassId, PassSpan, PassWork};
+use geometry::Sent;
 use kinds::{Kinds, Run};
 use crate::pipeline::keys::Pass;
 use crate::pipeline::{self, PipelineState, Pipelines};
@@ -439,6 +440,9 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     // The meshes' buffers are the device's that made them: on another device every mesh is uncommitted before a pass
     // reads one, so no draw gets an id of the device before (the cascades' service says the same on its path).
     state.geometry.attach(device.epoch());
+    // Q34: what the device has said since of the memory it was asked for, before a pass draws with any of it.
+    state.geometry.answers(device, &mut frame.results);
+    gpu.texture_answers(device, &mut frame.results);
     // D23: the frame's present surface and the present pass's layout on this device, and the graph's surface size
     // from that surface, before any pass declares.
     present::begin(&mut state.present, graph, device, surface);
@@ -825,30 +829,42 @@ pub fn mesh_alloc(
         .alloc(mesh, vertex_bytes, index_bytes, layout)
 }
 
+/// What a mesh's refusals are said under (`crate::refused`).
+const MESH: &str = "mesh";
+
 /// `mesh_commit` (class A2): uploads `mesh`'s bytes and gives their room back. Until then, and after a refusal
 /// here, a frame that draws the mesh is not ready. False when the device refused them: they stay, so the host
 /// commits again without [`mesh_alloc`], and the refusal is on `results`' error ring once, by name (nothing is said
 /// on a device that is lost: it refused nothing of the mesh's). A refusal **for good**
 /// ([`PassesState::mesh_refused_for_good`]) keeps no byte, and each later commit is false without the device being
 /// asked, until the mesh is allocated again. True for a mesh with nothing to send.
+///
+/// True too while the device has yet to say whether it had the memory ([`PassesState::mesh_waits`], task Q34): the
+/// host asks the same again, once a frame, until it is over. When the device had not, the frame that hears so says it
+/// on the error ring once, by name and bytes, and this is false: with the bytes gone ([`PassesState::mesh_lost`]) until
+/// the mesh is allocated again, else the next try, as after any refusal ([`geometry`]).
 pub fn mesh_commit<D: Device>(
     state: &mut PassesState,
     results: &mut Results,
     device: &mut D,
     mesh: u32,
 ) -> bool {
-    const NAME: &str = "mesh";
     if state.mesh_refused_for_good(mesh) {
         return false; // said when it was
     }
-    let Err(refused) = state.geometry.commit(device, mesh) else {
-        results.made(NAME, mesh);
-        return true;
+    let refused = match state.geometry.commit(device, mesh) {
+        Ok(Sent::Nothing | Sent::Taken) => {
+            results.made(MESH, mesh);
+            return true;
+        }
+        Ok(Sent::Asked) => return true,
+        Ok(Sent::Lost) => return false, // said when the device did
+        Err(refused) => refused,
     };
     if refused.error != DeviceError::Lost {
         let row = index_of(mesh);
         results.push_refused(
-            NAME,
+            MESH,
             mesh,
             format_args!("mesh row {row} is not drawn: {refused}"),
         );

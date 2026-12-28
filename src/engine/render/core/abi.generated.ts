@@ -4961,6 +4961,7 @@ export const EXPORT_CLASS = {
   buffer_write: "A2",
   buffer_free: "A2",
   mesh_free: "A2",
+  texture_answer: "A0",
   readback_request: "A2",
   readback_take: "A0",
   pass_declare: "A2",

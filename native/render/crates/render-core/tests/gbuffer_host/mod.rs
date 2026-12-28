@@ -22,7 +22,7 @@ use render_core::{frame, passes, scene, Capacities, Core, FrameSettings, Status}
 use render_device::{
     BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BufferDesc, BufferId, Caps,
     Device, DeviceResult, EncoderId, PassCommand, PipelineId, PipelineState, RenderPassDesc,
-    RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId,
+    RenderPipelineDesc, SamplerDesc, SamplerId, ScopeAnswer, ScopeId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId,
     TextureDesc, TextureFormat, TextureId, TextureViewDesc, TextureViewId, TextureWrite, Timestamp,
 };
 use render_null::NullDevice;
@@ -687,6 +687,18 @@ impl Device for Watched {
     }
     fn poll(&mut self) {
         quiet(|| self.inner.poll())
+    }
+    fn scope_open(&mut self) -> DeviceResult<ScopeId> {
+        quiet(|| self.inner.scope_open())
+    }
+    fn scope_close(&mut self) {
+        quiet(|| self.inner.scope_close())
+    }
+    fn scope_take(&mut self, scope: ScopeId) -> ScopeAnswer {
+        quiet(|| self.inner.scope_take(scope))
+    }
+    fn scope_forget(&mut self, scope: ScopeId) {
+        quiet(|| self.inner.scope_forget(scope))
     }
     fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId> {
         quiet(|| self.inner.buffer_create(desc))

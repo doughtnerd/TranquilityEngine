@@ -59,18 +59,37 @@
 //! ([`for_good`]: a size past its limit), and no later commit would get another answer, so the bytes' room is given
 //! back and the entry keeps the answer alone ([`Geometry::refused_for_good`]) until the host allocates the mesh again,
 //! which it does for another device, or frees it; or it has no room for it now, and the bytes stay staged for the
-//! host's next commit, without allocating, until a device takes them or the mesh is freed or allocated again. Only
-//! what a device refuses as it is asked: a browser that finds no memory for a buffer says so later, as an uncaptured
-//! error (counted by the device's owner), and the mesh counts as sent.
+//! host's next commit, without allocating, until a device takes them or the mesh is freed or allocated again.
+//!
+//! **A commit the device refuses later** (task Q34). A browser answers a buffer it has no memory for as if it had made
+//! it, and says so a frame or more later, to the memory scope it was made in ([`Device::scope_open`]). So the buffers
+//! a commit has made anew are made in one scope a mesh, and [`Geometry::answers`] reads what the device said, once a
+//! frame, before any pass:
+//! - **the first try is taken as made** until the answer: the bytes are written and let go, and the mesh is drawn, so
+//!   a mesh the device has room for is drawn in the frame it always was, and a scene's bytes are not held twice. In a
+//!   browser that then answers no, the frames until its answer (one to three) had an object of no memory in them and
+//!   were dropped by it whole, as before this seam; none after is;
+//! - **refused**: the mesh is named once with its bytes and drawn no more, its new buffers are destroyed (never pooled)
+//!   and, its bytes being gone, the host is told to hand it over again ([`Geometry::lost`]);
+//! - **every later try** (the mesh handed over again) is held back: the bytes stay staged and nothing is written or
+//!   drawn until the device has said yes; on a no they are still there, and the host's next commit is the next try, as
+//!   after a refusal at the call. That ends when the device has the room, or with the mesh.
+//!
+//! A buffer reused from the arena is in no scope: the device has said yes to it (one it has not answered for yet is
+//! destroyed when it is given back, not pooled). With too many scopes waiting (`render_device::scopes::SCOPES`) a mesh
+//! is made without one, and taken as made. A scope is its device's: another device drops them all.
 
 use alloc::vec::Vec;
 
 use render_abi::tables::mesh_vertex_layout;
-use render_device::{buffer_usage, BufferDesc, BufferId, Device, DeviceError, DeviceResult};
+use render_device::{
+    buffer_usage, BufferDesc, BufferId, Device, DeviceError, ScopeAnswer, ScopeId,
+};
 
 use super::kinds::streams::{self, At, MESH_STREAMS};
 use crate::gpu::LabelText;
 use crate::refused::Refused;
+use crate::results::Results;
 use crate::scene::handles::index_of;
 
 /// The buffers a mesh row has at most: its vertices, its indices, and one a stream (the parts, in this order).
@@ -109,11 +128,21 @@ struct Held {
     size: u64,
 }
 
-impl Held {
-    const NONE: Held = Held {
-        buffer: BufferId::NULL,
-        size: 0,
-    };
+/// What a row's parts are in: their buffers (the vertices, the indices, each stream; null: none), and which of them
+/// wait for the device's word.
+#[derive(Clone, Copy, Debug, Default)]
+struct Buffers {
+    held: [Held; BUFFERS],
+    /// The memory scope of the ones made anew; null: the device has answered, or there was none to ask.
+    scope: ScopeId,
+    /// Bit `n`: part `n` was made in `scope`.
+    fresh: u8,
+}
+
+impl Buffers {
+    fn is_none(&self) -> bool {
+        self.held[0].buffer.is_null()
+    }
 }
 
 /// The arena's free lists: buffers given back, by part, for the next commit to take.
@@ -125,8 +154,8 @@ struct Arena {
 }
 
 impl Arena {
-    /// A buffer of part `part` for `bytes` bytes: the smallest free one that [`fits`], else a new one of `bytes`.
-    fn take<D: Device>(&mut self, device: &mut D, part: usize, bytes: u64) -> DeviceResult<Held> {
+    /// The smallest free buffer of part `part` that [`fits`] `bytes` bytes.
+    fn reuse(&mut self, part: usize, bytes: u64) -> Option<Held> {
         let list = &mut self.free[part];
         let mut best: Option<usize> = None;
         for (at, held) in list.iter().enumerate() {
@@ -134,21 +163,62 @@ impl Arena {
                 best = Some(at);
             }
         }
-        if let Some(at) = best {
-            let held = list.swap_remove(at);
-            self.pooled -= held.size;
-            return Ok(held);
+        let held = list.swap_remove(best?);
+        self.pooled -= held.size;
+        Some(held)
+    }
+
+    /// A buffer for each part of `sizes` that has bytes: a free one ([`Self::reuse`]), else a new one of its size, the
+    /// new ones in one memory scope. A refusal gives every buffer back and says the part.
+    fn take<D: Device>(
+        &mut self,
+        device: &mut D,
+        sizes: [u64; BUFFERS],
+    ) -> Result<Buffers, (usize, DeviceError, Option<&'static str>)> {
+        let mut made = Buffers::default();
+        let mut scoped = false;
+        let mut taken = Ok(());
+        for (part, &bytes) in sizes.iter().enumerate() {
+            if bytes == 0 {
+                continue;
+            }
+            if let Some(held) = self.reuse(part, bytes) {
+                made.held[part] = held;
+                continue;
+            }
+            if !scoped {
+                scoped = true;
+                // (refused: too many wait, and these are made without one; or the device is lost, and says so again)
+                made.scope = device.scope_open().unwrap_or_default();
+            }
+            let (label, usage) = part_of(part);
+            match device.buffer_create(&BufferDesc {
+                label,
+                size: bytes,
+                usage: usage | buffer_usage::COPY_DST,
+            }) {
+                Ok(buffer) => {
+                    made.held[part] = Held {
+                        buffer,
+                        size: bytes,
+                    };
+                    made.fresh |= 1 << part;
+                }
+                Err(error) => {
+                    // the rule first: giving the buffers back asks more of the device
+                    taken = Err((part, error, device.refusal()));
+                    break;
+                }
+            }
         }
-        let (label, usage) = part_of(part);
-        let buffer = device.buffer_create(&BufferDesc {
-            label,
-            size: bytes,
-            usage: usage | buffer_usage::COPY_DST,
-        })?;
-        Ok(Held {
-            buffer,
-            size: bytes,
-        })
+        if !made.scope.is_null() {
+            device.scope_close();
+        }
+        if let Err(refused) = taken {
+            self.give_all(device, made);
+            return Err(refused);
+        }
+        Ok(made)
     }
 
     /// `held` given back: kept for a later commit of its part, or destroyed past [`POOL_BYTES_MOST`] (or when the
@@ -166,10 +236,18 @@ impl Arena {
         self.pooled += held.size;
     }
 
-    /// Every buffer of `held` given back.
-    fn give_all<D: Device>(&mut self, device: &mut D, held: [Held; BUFFERS]) {
-        for (part, held) in held.into_iter().enumerate() {
-            self.give(device, part, held);
+    /// Every buffer of `buffers` given back; those the device has not said it had memory for are destroyed.
+    fn give_all<D: Device>(&mut self, device: &mut D, buffers: Buffers) {
+        let sure = buffers.scope.is_null() || device.scope_take(buffers.scope) == ScopeAnswer::Made;
+        if !sure {
+            device.scope_forget(buffers.scope);
+        }
+        for (part, held) in buffers.held.into_iter().enumerate() {
+            if sure || buffers.fresh & (1 << part) == 0 {
+                self.give(device, part, held);
+            } else {
+                device.buffer_destroy(held.buffer);
+            }
         }
     }
 
@@ -196,10 +274,75 @@ struct Entry {
     /// A device refused these bytes for good: their room is given back, and nothing is asked again of any device
     /// until the mesh is allocated again.
     refused: bool,
-    /// The buffers, by part (the vertices, the indices, each stream); null: none.
-    held: [Held; BUFFERS],
+    /// The device had no memory for this handle's buffers, said after the commit: until it has, a try writes nothing
+    /// and keeps the bytes (the module's notes).
+    short: bool,
+    /// ... and the bytes were gone by then: they are to be allocated again.
+    lost: bool,
+    /// The buffers. Beside bytes still staged they are a try the device has not answered for: not drawn.
+    now: Buffers,
     /// The buffers of what the row held before, until the next commit (or a free) gives them back.
-    old: [Held; BUFFERS],
+    old: Buffers,
+}
+
+impl Entry {
+    /// The staged bytes of each part, in the order of [`Buffers::held`]; empty for a stream the mesh has not.
+    fn parts(&self) -> [&[u8]; BUFFERS] {
+        // SAFETY: the words are plain bytes, and the slice is the vector's own length.
+        let bytes: &[u8] = unsafe {
+            core::slice::from_raw_parts(self.staged.as_ptr().cast(), self.staged.len() * 4)
+        };
+        let (vertices, indices) = bytes.split_at(words(self.vertex_bytes) * 4);
+        // the vertex bytes: the interleaved vertices, then each stream the mesh has, one entry a vertex
+        let each = vertex_bytes_of(self.layout, self.streams).unwrap_or(u32::MAX);
+        let count = (self.vertex_bytes / each) as usize;
+        let interleaved = count * mesh_vertex_layout::stride(self.layout).unwrap_or(0) as usize;
+        let (vertices, mut rest) = vertices.split_at(interleaved.min(vertices.len()));
+        let mut parts: [&[u8]; BUFFERS] = [&[]; BUFFERS];
+        parts[0] = vertices;
+        parts[1] = indices;
+        for (at, stream) in streams::MESH.iter().enumerate() {
+            if self.streams & stream.bit != 0 {
+                let bytes = (count * stream.stride as usize).min(rest.len());
+                let (part, after) = rest.split_at(bytes);
+                parts[2 + at] = part;
+                rest = after;
+            }
+        }
+        parts
+    }
+
+    /// Buffers nothing was written to go before the bytes they wait beside do, so they are never drawn.
+    fn hold_back(&mut self) {
+        if !self.staged.is_empty() && !self.now.is_none() {
+            self.old = core::mem::take(&mut self.now);
+        }
+    }
+
+    /// The staged bytes into `now`'s buffers; the first part the device refused.
+    fn write<D: Device>(&self, device: &mut D) -> Result<(), (usize, DeviceError)> {
+        for (part, (held, bytes)) in self.now.held.iter().zip(self.parts()).enumerate() {
+            if !bytes.is_empty() {
+                device
+                    .buffer_write(held.buffer, 0, bytes)
+                    .map_err(|error| (part, error))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a commit the device did not refuse did ([`Geometry::commit`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Sent {
+    /// Nothing was allocated for the handle.
+    Nothing,
+    /// The bytes are the device's, and it had the memory.
+    Taken,
+    /// The device has not said yet whether it has the memory: another commit says what became of it.
+    Asked,
+    /// The device had not the memory, and the bytes are gone: allocate them again ([`Geometry::lost`]).
+    Lost,
 }
 
 /// A committed mesh, as a draw needs it.
@@ -249,6 +392,8 @@ fn vertex_bytes_of(layout: u16, mask: u16) -> Option<u32> {
 pub(super) struct Geometry {
     entries: Vec<Entry>,
     arena: Arena,
+    /// The rows whose buffers wait for the device's word (and rows that did, until the next [`Self::answers`]).
+    waiting: Vec<u32>,
     /// The epoch of the device the buffers are of; 0 before the first.
     epoch: u32,
 }
@@ -296,15 +441,18 @@ impl Geometry {
         }
         let entry = &mut self.entries[row];
         let total = words(vertex_bytes) + words(index_bytes);
+        entry.hold_back();
         entry.staged.clear();
         if entry.staged.try_reserve_exact(total).is_err() {
             return core::ptr::null_mut();
         }
         entry.staged.resize(total, 0);
         // What the row drew with goes back to the arena at the commit; until then the row has no geometry.
-        if !entry.held[0].buffer.is_null() {
-            entry.old = core::mem::replace(&mut entry.held, [Held::NONE; BUFFERS]);
+        if !entry.now.is_none() {
+            entry.old = core::mem::take(&mut entry.now);
         }
+        entry.short &= entry.handle == mesh;
+        entry.lost = false;
         entry.handle = mesh;
         entry.refused = false;
         entry.layout = layout as u16;
@@ -314,81 +462,138 @@ impl Geometry {
         entry.staged.as_mut_ptr().cast()
     }
 
-    /// `mesh_commit`: `mesh`'s bytes to the device, a buffer of the arena a part. False when nothing was allocated
-    /// for the handle. [`Refused`] when the device refused a buffer, or the bytes of one: the bytes then stay, for
-    /// another try, unless it refused them for good ([`Self::refused_for_good`]). Every buffer is taken before one is
-    /// written, so a try that is refused a buffer writes nothing.
-    pub fn commit<D: Device>(&mut self, device: &mut D, mesh: u32) -> Result<bool, Refused> {
+    /// `mesh_commit`: `mesh`'s bytes to the device, a buffer of the arena a part; what became of them ([`Sent`]), or,
+    /// asked again of a commit the device had not answered for, what has. [`Refused`] when the device refused a buffer,
+    /// or the bytes of one: the bytes then stay, for another try, unless it refused them for good
+    /// ([`Self::refused_for_good`]). Every buffer is taken before one is written, so a try that is refused a buffer
+    /// writes nothing.
+    pub fn commit<D: Device>(&mut self, device: &mut D, mesh: u32) -> Result<Sent, Refused> {
         self.attach(device.epoch());
-        let Some(entry) = self.entries.get_mut(index_of(mesh) as usize) else {
-            return Ok(false);
+        let row = index_of(mesh);
+        // room to wait for the device's word, so a commit it has taken is never left without
+        let room = self.waiting.try_reserve(1).is_ok();
+        let Some(entry) = self.entries.get_mut(row as usize) else {
+            return Ok(Sent::Nothing);
         };
-        if entry.handle != mesh || entry.staged.is_empty() {
-            return Ok(false);
+        if entry.handle != mesh {
+            return Ok(Sent::Nothing);
+        }
+        if !entry.now.scope.is_null() {
+            return Ok(Sent::Asked);
+        }
+        if entry.lost {
+            return Ok(Sent::Lost);
+        }
+        if entry.staged.is_empty() {
+            return Ok(Sent::Nothing);
         }
         self.arena
-            .give_all(device, core::mem::replace(&mut entry.old, [Held::NONE; BUFFERS]));
-        let split = words(entry.vertex_bytes);
-        // SAFETY: the words are plain bytes, and the slice is the vector's own length.
-        let bytes: &[u8] = unsafe {
-            core::slice::from_raw_parts(entry.staged.as_ptr().cast(), entry.staged.len() * 4)
+            .give_all(device, core::mem::take(&mut entry.old));
+        let sizes = entry.parts().map(|bytes| bytes.len() as u64);
+        let taken = match self.arena.take(device, sizes) {
+            Ok(mut made) => {
+                if !room {
+                    device.scope_forget(core::mem::take(&mut made.scope));
+                }
+                entry.now = made;
+                if entry.short && !made.scope.is_null() {
+                    self.waiting.push(row);
+                    return Ok(Sent::Asked); // (nothing is written until it says yes)
+                }
+                entry
+                    .write(device)
+                    .map_err(|(part, error)| (part, error, device.refusal()))
+            }
+            Err(refused) => Err(refused),
         };
-        let (vertices, indices) = bytes.split_at(split * 4);
-        // the vertex bytes: the interleaved vertices, then each stream the mesh has, one entry a vertex
-        let each = vertex_bytes_of(entry.layout, entry.streams).unwrap_or(u32::MAX);
-        let count = (entry.vertex_bytes / each) as usize;
-        let interleaved = count * mesh_vertex_layout::stride(entry.layout).unwrap_or(0) as usize;
-        let (vertices, mut rest) = vertices.split_at(interleaved.min(vertices.len()));
-        // the bytes of each part, in the order of `held`: the vertices, the indices, each stream
-        let mut parts: [&[u8]; BUFFERS] = [&[]; BUFFERS];
-        parts[0] = vertices;
-        parts[1] = indices;
-        for (at, stream) in streams::MESH.iter().enumerate() {
-            if entry.streams & stream.bit != 0 {
-                let bytes = (count * stream.stride as usize).min(rest.len());
-                let (part, after) = rest.split_at(bytes);
-                parts[2 + at] = part;
-                rest = after;
-            }
-        }
-        let mut made = [Held::NONE; BUFFERS];
-        let mut taken = Ok(());
-        for (part, (held, bytes)) in made.iter_mut().zip(parts).enumerate() {
-            if taken.is_ok() && !bytes.is_empty() {
-                taken = match self.arena.take(device, part, bytes.len() as u64) {
-                    Ok(buffer) => {
-                        *held = buffer;
-                        Ok(())
-                    }
-                    Err(error) => Err((part, error)),
-                };
-            }
-        }
-        for (part, (held, bytes)) in made.iter().zip(parts).enumerate() {
-            if taken.is_ok() && !bytes.is_empty() {
-                taken = device
-                    .buffer_write(held.buffer, 0, bytes)
-                    .map_err(|error| (part, error));
-            }
-        }
-        if let Err((part, error)) = taken {
-            // the rule first: giving the buffers back asks more of the device
-            let refused = Refused {
-                what: "buffer",
-                label: LabelText::of(part_of(part).0),
-                error,
-                rule: device.refusal(),
-            };
-            self.arena.give_all(device, made);
+        if let Err((part, error, rule)) = taken {
+            self.arena
+                .give_all(device, core::mem::take(&mut entry.now));
             if for_good(error) {
                 entry.staged = Vec::new();
                 entry.refused = true;
             }
-            return Err(refused);
+            return Err(Refused {
+                what: "buffer",
+                label: LabelText::of(part_of(part).0),
+                error,
+                rule,
+            });
         }
-        entry.held = made;
         entry.staged = Vec::new();
-        Ok(true)
+        if entry.now.scope.is_null() {
+            entry.short = false;
+            return Ok(Sent::Taken);
+        }
+        self.waiting.push(row);
+        Ok(Sent::Asked)
+    }
+
+    /// What the device has said since of the buffers the commits made (the module's notes): once a frame, after its
+    /// poll and before any pass reads a mesh. A mesh there was no memory for is named, with its bytes. With nothing
+    /// waiting it does nothing.
+    pub fn answers<D: Device>(&mut self, device: &mut D, results: &mut Results) {
+        let Self {
+            entries,
+            arena,
+            waiting,
+            ..
+        } = self;
+        waiting.retain(|&row| {
+            let Some(entry) = entries.get_mut(row as usize) else {
+                return false;
+            };
+            if entry.now.scope.is_null() {
+                return false; // freed or allocated again since: its scope is given up
+            }
+            match device.scope_take(entry.now.scope) {
+                ScopeAnswer::Waiting => return true,
+                ScopeAnswer::Made => {
+                    entry.now.scope = ScopeId::NULL;
+                    if !entry.staged.is_empty() {
+                        if entry.write(device).is_err() {
+                            // (the next commit tries again, and says what the device says to it)
+                            arena.give_all(device, core::mem::take(&mut entry.now));
+                            return false;
+                        }
+                        entry.staged = Vec::new();
+                    }
+                    entry.short = false;
+                    results.made(super::MESH, entry.handle);
+                }
+                ScopeAnswer::NoMemory => {
+                    // (the scope is over, so what was made in it is destroyed, and the rest goes to the arena)
+                    arena.give_all(device, core::mem::take(&mut entry.now));
+                    entry.short = true;
+                    entry.lost = entry.staged.is_empty();
+                    let bytes = u64::from(entry.vertex_bytes) + u64::from(entry.index_bytes);
+                    results.push_refused(
+                        super::MESH,
+                        entry.handle,
+                        format_args!(
+                            "mesh row {row} is not drawn: the device has no memory for its {bytes} bytes"
+                        ),
+                    );
+                }
+            }
+            false
+        });
+    }
+
+    /// Whether the device has yet to say if it had the memory for `mesh`'s last commit.
+    pub fn waits(&self, mesh: u32) -> bool {
+        self.of(mesh).is_some_and(|entry| !entry.now.scope.is_null())
+    }
+
+    /// Whether the device had no memory for `mesh`'s last commit and its bytes are gone: they are to be allocated
+    /// again.
+    pub fn lost(&self, mesh: u32) -> bool {
+        self.of(mesh).is_some_and(|entry| entry.lost)
+    }
+
+    fn of(&self, mesh: u32) -> Option<&Entry> {
+        let entry = self.entries.get(index_of(mesh) as usize)?;
+        (entry.handle == mesh && mesh != 0).then_some(entry)
     }
 
     /// Whether a device refused `mesh`'s last bytes for good: they are gone, on any device, until they are allocated
@@ -412,7 +617,7 @@ impl Geometry {
             return false;
         }
         let entry = core::mem::take(entry);
-        self.arena.give_all(device, entry.held);
+        self.arena.give_all(device, entry.now);
         self.arena.give_all(device, entry.old);
         true
     }
@@ -426,6 +631,7 @@ impl Geometry {
         if entry.handle != mesh || entry.staged.is_empty() {
             return false;
         }
+        entry.hold_back();
         entry.staged = Vec::new();
         true
     }
@@ -433,20 +639,26 @@ impl Geometry {
     /// The committed geometry of mesh row `row`, if it is the one of `handle`.
     pub fn get(&self, row: u32, handle: u32) -> Option<Mesh> {
         let entry = self.entries.get(row as usize)?;
-        if entry.handle != handle || handle == 0 || entry.held[0].buffer.is_null() {
+        // (bytes still staged beside buffers: a try the device has not answered for)
+        if entry.handle != handle
+            || handle == 0
+            || entry.now.is_none()
+            || !entry.staged.is_empty()
+        {
             return None;
         }
+        let held = &entry.now.held;
         let mut streams = [At::NONE; MESH_STREAMS];
         for (at, out) in streams.iter_mut().enumerate() {
-            let buffer = entry.held[2 + at].buffer;
+            let buffer = held[2 + at].buffer;
             if !buffer.is_null() {
                 *out = At { buffer, offset: 0 };
             }
         }
         Some(Mesh {
             layout: entry.layout,
-            vertex: entry.held[0].buffer,
-            index: entry.held[1].buffer,
+            vertex: held[0].buffer,
+            index: held[1].buffer,
             index_bytes: entry.index_bytes,
             streams,
         })
@@ -462,9 +674,13 @@ impl Geometry {
         }
         self.epoch = epoch;
         self.arena.forget();
+        // (a scope went with its device, and what it had no memory for says nothing of this one)
+        self.waiting.clear();
         for entry in &mut self.entries {
-            entry.held = [Held::NONE; BUFFERS];
-            entry.old = [Held::NONE; BUFFERS];
+            entry.now = Buffers::default();
+            entry.old = Buffers::default();
+            entry.short = false;
+            entry.lost = false;
         }
     }
 }
@@ -482,6 +698,18 @@ impl super::PassesState {
         self.geometry.refused_for_good(mesh)
     }
 
+    /// Whether the device has yet to say if it had the memory for what [`super::mesh_commit`] took of `mesh`
+    /// ([`Geometry::waits`]): the same call, once a frame, says what became of it.
+    pub fn mesh_waits(&self, mesh: u32) -> bool {
+        self.geometry.waits(mesh)
+    }
+
+    /// Whether [`super::mesh_commit`] answers false for `mesh` until its bytes are allocated again because the device
+    /// said after the commit that it had no memory for them ([`Geometry::lost`]).
+    pub fn mesh_lost(&self, mesh: u32) -> bool {
+        self.geometry.lost(mesh)
+    }
+
     /// `mesh_free` (class A2; task D24): mesh `mesh`'s geometry given back to the arena ([`Geometry::free`]), for a
     /// mesh row the host frees. Returns whether the row held anything for that handle. Called between frames, as
     /// `mesh_commit` is.
@@ -492,7 +720,7 @@ impl super::PassesState {
 
 #[cfg(test)]
 mod tests {
-    use super::{fits, Geometry, POOL_BYTES_MOST};
+    use super::{fits, Geometry, Sent, POOL_BYTES_MOST};
     use alloc::vec::Vec;
     use render_abi::tables::mesh_vertex_layout::POSITION;
     use render_device::Device;
@@ -515,9 +743,12 @@ mod tests {
         assert!(!at.is_null());
     }
 
-    /// Commits `mesh` on a device that refuses nothing: whether there were bytes to send.
+    /// Commits `mesh` on a device that refuses nothing, which has said so by the next call: whether there were bytes
+    /// to send.
     fn commit(geometry: &mut Geometry, device: &mut NullDevice, mesh: u32) -> bool {
-        geometry.commit(device, mesh).unwrap()
+        let sent = geometry.commit(device, mesh).unwrap();
+        device.poll();
+        sent != Sent::Nothing
     }
 
     fn buffers(device: &NullDevice) -> usize {

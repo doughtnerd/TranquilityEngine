@@ -1806,6 +1806,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `buffer_write` | A2 |
 | `buffer_free` | A2 |
 | `mesh_free` | A2 |
+| `texture_answer` | A0 |
 | `readback_request` | A2 |
 | `readback_take` | A0 |
 | `pass_declare` | A2 |
@@ -2046,7 +2047,7 @@ index; one record grew at its end (the draw log's entry). What the wave's passes
   `maxTextureDimension2D`, which nothing said of a texture allocated before there was a device; a handle not live, a
   level the texture has not, a length that is not the level's): the host drops the level, says it once by the texture's
   file, draws the fallback (or the texture as it was, where the device holds that), and tries again when the file
-  changes or on another device. What a browser refuses only after the call, as an uncaptured error, is not in it.
+  changes or on another device. What a browser refuses only after the call is `texture_answer`'s (section 18, Q34).
   Last **`texture_free(tex) -> status`** (A2, appended): destroys the texture, its slot goes to a later one with
   a new generation; `NotInitialised` without a core, `BadArgument` for a handle not live, `Ok`.
 - **The samplers as Babylon's** (wave 3's review). [`material_sampler`](#material_sampler) gains bit 3, `MIRROR`
@@ -3476,8 +3477,8 @@ was no memory for.
 
 **A mesh the device refuses** (Q3, Q15). `mesh_commit(mesh)` answers 0 or 2 when the device refused one of the mesh's
 buffers as it was asked: one past the attached device's `maxBufferSize`, by the same rule on a browser as on the null
-device (which has WebGPU's default, 256 MiB). It answers 1 otherwise, for a buffer a browser found no memory for
-too: that the browser says after the call, as an uncaptured error, and the core never by the mesh's name. The core says a
+device (which has WebGPU's default, 256 MiB). What a browser says only after the call, that it had no memory, is
+the next paragraphs'. The core says a
 refused mesh once a mesh handle ("mesh row 7 is not drawn: the device refused the buffer cascades/casters/vertices: …",
 `arg` the handle). The host counts such a mesh as not sent, and a static cell that waits for it is said by its model's
 name after 60 frames.
@@ -3485,6 +3486,22 @@ name after 60 frames.
 the bytes, and the host commits again each frame, with no `mesh_alloc`. **2 is one for good** (a descriptor the device
 can never take, such as a size past its limit): the core lets the bytes go, and answers 2 at once to every commit until a
 `mesh_alloc` of the mesh. The host hands every mesh's bytes over again for another device, whichever way it was refused.
+**No memory, said later** (Q34). A mesh's new buffers, and a material texture, are made inside an error scope
+(`render_device::Device`'s `scope_open`, `scope_close`; `pushErrorScope("out-of-memory")` in a browser), whose answer
+the core reads once a frame, before any pass. The first try is taken as made until then: its bytes are written and let go
+and it is drawn, as before (the browser drops the frames of a refusal it has yet to tell of, one to three, whole). At a
+refusal the core says once, by the mesh's or the texture's handle, "mesh row 7 is not drawn: the device has no memory for
+its 912 bytes", or "texture 9 (2048 x 2048, 1 layer(s), 22369620 bytes) draws as its fallback: the device has no memory
+for it", destroys what was made and draws the mesh no more, or the texture's fallback. **`mesh_commit` then answers 3 or
+4**: 3, taken and the device's word to come (the host asks again once a frame, by the same call, until 1); 4, it had no
+memory and the bytes are gone (the host hands them over again, from `mesh_alloc`). For a texture whose levels were taken
+the host asks **`texture_answer(tex)`** (A0) once a frame: 0 the word is to come, 1 the device has it, 2 it had no memory
+and every level is to be written again (answered once). Of what was refused once the core keeps the bytes (a mesh) or
+answers 0 to the level (a texture) until the device has said yes, so nothing of a later try is drawn, or lost, before
+its answer; each try is the host's next frame's. It ends when the device says yes, the mesh or texture is freed, or
+another device takes its place, on which it is a first try again. At most 4,096 scopes wait at a time; what is made past
+that is in none, and not in one either are the fallback textures, buffers of the arena used again, the passes' own
+targets and buffers, and the host's buffers.
 **Of a core in a worker** (Q13, Q20) the worker does the asking again, for a mesh whose `mesh_commit` answered 0 (it
 keeps the handle) or whose `mesh_alloc` its core refused (it keeps the bytes, which nobody else has); of one refused for
 good it keeps the handle and asks nothing. It lets go of each when the mesh is taken, freed or handed over anew, and
