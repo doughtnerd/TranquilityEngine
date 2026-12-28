@@ -3026,6 +3026,30 @@ another. No clusters kernel binds more than eight, and `PassSpec::check` refuses
   model's record.
 - The view and the late state are uniform blocks, which count against another limit (12 a stage).
 
+**What a view's culls have room for, and what is said past it** (fix round 2, K9). A view's queues and a walk's
+stack are fixed rooms; what does not fit is not drawn in its frame (the frame after tests it again: a hole of one
+frame where a wall just left), is counted in the view's counters by cause and phase (16 words a view since this
+round), and is put on the error ring by name with the count over the frame's views: severity "pass", code
+`MemoryRefused`, `text_id` `0x636c0000` plus the counter's word, `arg` the count (`clusters/drops.rs`, whose
+`text_of` gives each line). A cause is said when it begins and again when its count has doubled; a frame without
+it ends the episode.
+
+| Counter word | Phase | What had no room | Room |
+|---|---|---|---|
+| 4 | early | nodes on a walk's stack | 64 a thread (`WALK_STACK`) |
+| 5 | early | clusters the walk reaches | 262 144 a view |
+| 6 | early | clusters to draw | 131 072 a view, both phases together |
+| 7 | early | instances kept back whole for the late phase | 4 096 a view |
+| 8 | early | nodes kept back | 16 384 a view |
+| 9 | early | clusters kept back | 65 536 a view |
+| 10 | late | nodes on a walk's stack | 64 a thread |
+| 11 | late | clusters the late walk uncovers (the same queue as word 9's) | 65 536 a view |
+| 12 | late | clusters to draw | 131 072 a view, both phases together |
+
+The early kind says words 4 to 9 from the early cut's answer and the late kind 10 to 12 from the late cut's.
+Words 0 to 3 are the instances walked, the clusters drawn, their triangles and the clusters tested; 13 to 15 are
+free.
+
 **Streaming** (task D8b″). The cuts of a frame, early and late, of every view, mark two bits a group of the scene
 in the marks of `clusters.counted` (from its word `COUNTED_MARKS`): a group a cluster was **drawn** from, and the
 finer group a drawn cluster stands for when that group's page is not in (**wanted**). The frame's upload clears the

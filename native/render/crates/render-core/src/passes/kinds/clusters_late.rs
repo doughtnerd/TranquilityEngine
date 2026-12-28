@@ -37,6 +37,7 @@ use super::clusters_early::{
 };
 use super::pyramid::{self, Place};
 use super::{key, Kind, Run, Setup, LATE_AFTER};
+use crate::clusters::drops;
 use crate::clusters::kernels;
 use crate::clusters::layout::*;
 use crate::clusters::plan::{
@@ -175,6 +176,8 @@ pub struct ClustersLate {
     counted: [Counted; plan::VIEWS_MOST],
     /// Readbacks of the counters the device dropped or answered short.
     pub readbacks_dropped: u32,
+    /// What the late phase had no room for, as last said on the error ring.
+    said: drops::Said,
 }
 
 impl ClustersLate {
@@ -291,6 +294,13 @@ impl Kind for ClustersLate {
                         ]);
                     }
                 }
+            });
+        }
+        if run.first {
+            // what the late phase had no room for, by name with its count (`clusters::drops`)
+            let results = &mut frame.frame.results;
+            self.said.report(self.counted.iter().map(|view| &view.words), drops::LATE, |error| {
+                results.push_error(error);
             });
         }
         let mut status = Status::Ok;

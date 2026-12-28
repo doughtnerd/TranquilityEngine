@@ -186,14 +186,27 @@ pub const BIN_BEFORE: usize = 3;
 /// A bin's indirect arguments (`drawIndirect`): vertices, instances, first vertex, first instance.
 pub const DRAW_ARGS_WORDS: usize = 4;
 /// A view's counters.
-pub const COUNTERS_WORDS: usize = 8;
+pub const COUNTERS_WORDS: usize = 16;
 pub const COUNTER_VISIBLE_INSTANCES: usize = 0;
 pub const COUNTER_VISIBLE_CLUSTERS: usize = 1;
 pub const COUNTER_TRIANGLES: usize = 2;
 pub const COUNTER_TESTED_CLUSTERS: usize = 3;
+/// What a view's kernels had no room for, a word a cause and a phase (the review's K9: nothing is dropped without
+/// its count, and the kinds say each on the error ring: [`super::drops`]). In the early phase: nodes past a walk's
+/// stack ([`WALK_STACK`]), clusters past the walk's queue, clusters to draw past the visible queue, and what the
+/// early phase keeps back for the late one past the late queues (whole instances, nodes, clusters): those are
+/// not drawn in their frame, and the frame after tests them again.
 pub const COUNTER_DROPPED_NODES: usize = 4;
 pub const COUNTER_DROPPED_CLUSTERS: usize = 5;
 pub const COUNTER_DROPPED_VISIBLE: usize = 6;
+pub const COUNTER_DROPPED_LATE_INSTANCES: usize = 7;
+pub const COUNTER_DROPPED_LATE_NODES: usize = 8;
+pub const COUNTER_DROPPED_LATE_CLUSTERS: usize = 9;
+/// In the late phase: nodes past a walk's stack, clusters the late walk found past the late clusters' queue, and
+/// clusters to draw past the visible queue.
+pub const COUNTER_LATE_DROPPED_NODES: usize = 10;
+pub const COUNTER_LATE_DROPPED_CLUSTERS: usize = 11;
+pub const COUNTER_LATE_DROPPED_VISIBLE: usize = 12;
 /// A view's dispatch record in each of the two places that size a dispatch (the cut's sizes, written by the walk;
 /// the scatter's, written by the cut): three workgroup counts and a word of padding. The host writes `[0, 1, 1, 0]`
 /// each frame and a kernel raises the first.

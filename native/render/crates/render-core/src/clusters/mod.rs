@@ -49,6 +49,7 @@
 //! [`streaming`] (task D8b″): the cuts' marks, read back by the early kind after the frame's last cut, become the
 //! cluster page table's `wanted` and `drawn`, from which the host fetches and evicts pages.
 
+pub mod drops;
 pub mod kernels;
 pub mod layout;
 pub mod plan;

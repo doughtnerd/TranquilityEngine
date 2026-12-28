@@ -97,7 +97,7 @@ fn cut_item(item: Item) {
         if (!late) {
             let deferred = reserve(QUEUE_LATE_CLUSTERS, 1u);
             if (deferred.y == 0u) {
-                count(COUNTER_DROPPED_CLUSTERS, 1u);
+                count(COUNTER_DROPPED_LATE_CLUSTERS, 1u);
                 return;
             }
             items[deferred.x] = item;
@@ -110,7 +110,7 @@ fn cut_item(item: Item) {
     }
     let room = reserve(QUEUE_VISIBLE, 1u);
     if (room.y == 0u) {
-        count(COUNTER_DROPPED_VISIBLE, 1u);
+        count(select(COUNTER_DROPPED_VISIBLE, COUNTER_LATE_DROPPED_VISIBLE, late), 1u);
         return;
     }
     items[room.x] = item;

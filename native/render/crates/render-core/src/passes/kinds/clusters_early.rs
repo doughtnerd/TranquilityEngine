@@ -69,6 +69,7 @@ use super::{
     key, raster, Buffer, BufferSlot, Call, DataLayout, DrawRecord, Hook, Hooks, Instances, Kind,
     Run, Setup, ViewPlan, BASE_MAP,
 };
+use crate::clusters::drops;
 use crate::clusters::kernels;
 use crate::clusters::layout::*;
 use crate::clusters::plan::{self, Phase, Plan, Tested};
@@ -325,6 +326,8 @@ pub struct ClustersEarly {
     pub marks_dropped: u32,
     /// Requests for the marks the device had no readback slot for: asked again the frame after.
     pub marks_refused: u32,
+    /// What the early phase had no room for, as last said on the error ring.
+    said: drops::Said,
 }
 
 impl ClustersEarly {
@@ -850,6 +853,11 @@ impl Kind for ClustersEarly {
                         ]);
                     }
                 }
+            });
+            // what the early phase had no room for, by name with its count (`clusters::drops`)
+            let results = &mut frame.frame.results;
+            self.said.report(self.counted.iter().map(|view| &view.words), drops::EARLY, |error| {
+                results.push_error(error);
             });
             self.take_marks(frame);
         }

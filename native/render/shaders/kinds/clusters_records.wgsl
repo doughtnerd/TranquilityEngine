@@ -27,19 +27,26 @@ const QUEUE_VISIBLE: u32 = 1u;
 const QUEUE_LATE_INSTANCES: u32 = 2u;
 const QUEUE_LATE_NODES: u32 = 3u;
 const QUEUE_LATE_CLUSTERS: u32 = 4u;
-const COUNTERS_WORDS: u32 = 8u;
+const COUNTERS_WORDS: u32 = 16u;
 const COUNTER_VISIBLE_INSTANCES: u32 = 0u;
 const COUNTER_VISIBLE_CLUSTERS: u32 = 1u;
 const COUNTER_TRIANGLES: u32 = 2u;
 const COUNTER_TESTED_CLUSTERS: u32 = 3u;
+// What a view's kernels had no room for, a word a cause and a phase: the early phase's, then the late phase's.
 const COUNTER_DROPPED_NODES: u32 = 4u;
 const COUNTER_DROPPED_CLUSTERS: u32 = 5u;
 const COUNTER_DROPPED_VISIBLE: u32 = 6u;
+const COUNTER_DROPPED_LATE_INSTANCES: u32 = 7u;
+const COUNTER_DROPPED_LATE_NODES: u32 = 8u;
+const COUNTER_DROPPED_LATE_CLUSTERS: u32 = 9u;
+const COUNTER_LATE_DROPPED_NODES: u32 = 10u;
+const COUNTER_LATE_DROPPED_CLUSTERS: u32 = 11u;
+const COUNTER_LATE_DROPPED_VISIBLE: u32 = 12u;
 const DISPATCH_WORDS: u32 = 4u;
 // What the cuts count is one buffer (`counted`): the views' counters from word 0, the scatter's sizes from
 // `COUNTED_SIZES`, the streaming marks from `COUNTED_MARKS`.
-const COUNTED_SIZES: u32 = 128u;
-const COUNTED_MARKS: u32 = 192u;
+const COUNTED_SIZES: u32 = 256u;
+const COUNTED_MARKS: u32 = 320u;
 const DRAW_ARGS_WORDS: u32 = 4u;
 const MARKS_PER_32: u32 = 2u;
 const MARK_WANTED: u32 = 0u;

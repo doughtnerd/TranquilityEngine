@@ -69,7 +69,12 @@ fn push_group(q: u32, instance: u32, g: u32) {
         items[room.x + k] = Item(instance, group.first_cluster + k);
     }
     if (room.y < group.clusters) {
-        count(COUNTER_DROPPED_CLUSTERS, group.clusters - room.y);
+        // by cause and phase: the walk's own queue, what the early phase keeps back, what the late walk finds
+        var which = COUNTER_DROPPED_CLUSTERS;
+        if (q == QUEUE_LATE_CLUSTERS) {
+            which = select(COUNTER_DROPPED_LATE_CLUSTERS, COUNTER_LATE_DROPPED_CLUSTERS, is_late());
+        }
+        count(which, group.clusters - room.y);
     }
     if (q == QUEUE_CLUSTERS && room.y > 0u) {
         let end = room.x - queues[view.first_queue + q].first + room.y;
@@ -107,7 +112,7 @@ fn walk_from(i: u32, node: u32) {
                 if (leaf) {
                     push_group(QUEUE_LATE_CLUSTERS, i, child & ~CHILD_LEAF);
                 } else if (!push_item(QUEUE_LATE_NODES, i, child)) {
-                    count(COUNTER_DROPPED_NODES, 1u);
+                    count(COUNTER_DROPPED_LATE_NODES, 1u);
                 }
                 continue;
             }
@@ -117,7 +122,7 @@ fn walk_from(i: u32, node: u32) {
                 stack[top] = child;
                 top++;
             } else {
-                count(COUNTER_DROPPED_NODES, 1u);
+                count(select(COUNTER_DROPPED_NODES, COUNTER_LATE_DROPPED_NODES, late), 1u);
             }
         }
     }
@@ -153,7 +158,7 @@ fn walk(@builtin(global_invocation_id) id: vec3u) {
     }
     if (tests_occlusion(flags) && (late || still(i)) && occluded(b)) {
         if (!late && !push_item(QUEUE_LATE_INSTANCES, i, root)) {
-            count(COUNTER_DROPPED_NODES, 1u);
+            count(COUNTER_DROPPED_LATE_INSTANCES, 1u);
         }
         return;
     }

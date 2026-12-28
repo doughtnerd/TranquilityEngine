@@ -321,10 +321,17 @@ fn push_group(scene: &Scene<'_>, view: &[u32], queue: u32, room: u32, i: u32, g:
     if group[GROUP_FLAGS] & GROUP_RESIDENT == 0 {
         return;
     }
-    let _ = view;
+    // by cause and phase: the walk's own queue, what the early phase keeps back, what the late walk finds
+    let which = if queue != QUEUE_LATE_CLUSTERS {
+        COUNTER_DROPPED_CLUSTERS
+    } else if view[VIEW_PHASE] == PHASE_LATE {
+        COUNTER_LATE_DROPPED_CLUSTERS
+    } else {
+        COUNTER_DROPPED_LATE_CLUSTERS
+    };
     for k in 0..group[GROUP_CLUSTERS] {
         if !out.push(queue, room, [i, group[GROUP_FIRST_CLUSTER] + k]) {
-            out.counters[COUNTER_DROPPED_CLUSTERS] += 1;
+            out.counters[which] += 1;
         }
     }
 }
@@ -363,7 +370,7 @@ fn walk_from(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, node: u32, py
                 if leaf {
                     push_group(scene, view, QUEUE_LATE_CLUSTERS, room.late_clusters, i, child & !CHILD_LEAF, out);
                 } else if !out.push(QUEUE_LATE_NODES, room.late_nodes, [i, child]) {
-                    out.counters[COUNTER_DROPPED_NODES] += 1;
+                    out.counters[COUNTER_DROPPED_LATE_NODES] += 1;
                 }
                 continue;
             }
@@ -374,6 +381,8 @@ fn walk_from(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, node: u32, py
             } else if top < WALK_STACK as usize {
                 stack[top] = child;
                 top += 1;
+            } else if late {
+                out.counters[COUNTER_LATE_DROPPED_NODES] += 1;
             } else {
                 out.counters[COUNTER_DROPPED_NODES] += 1;
             }
@@ -409,7 +418,7 @@ fn walk(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, pyramid: &[f32], o
         && occluded(view, &b, late, pyramid)
     {
         if !late && !out.push(QUEUE_LATE_INSTANCES, room.late_instances, [i, root]) {
-            out.counters[COUNTER_DROPPED_NODES] += 1;
+            out.counters[COUNTER_DROPPED_LATE_INSTANCES] += 1;
         }
         return;
     }
@@ -481,7 +490,7 @@ fn cut(scene: &Scene<'_>, view: &[u32], room: &Room, item: [u32; 2], pyramid: &[
         && occluded(view, &to_world(&seen_world(instance, late), lo, hi), late, pyramid)
     {
         if !late && !out.push(QUEUE_LATE_CLUSTERS, room.late_clusters, item) {
-            out.counters[COUNTER_DROPPED_CLUSTERS] += 1;
+            out.counters[COUNTER_DROPPED_LATE_CLUSTERS] += 1;
         }
         return;
     }
@@ -490,7 +499,8 @@ fn cut(scene: &Scene<'_>, view: &[u32], room: &Room, item: [u32; 2], pyramid: &[
         return;
     }
     if !out.push(QUEUE_VISIBLE, view[VIEW_VISIBLE_CAPACITY], item) {
-        out.counters[COUNTER_DROPPED_VISIBLE] += 1;
+        let which = if late { COUNTER_LATE_DROPPED_VISIBLE } else { COUNTER_DROPPED_VISIBLE };
+        out.counters[which] += 1;
         return;
     }
     // the phase's bins: the view's block names the late ones for the late phase

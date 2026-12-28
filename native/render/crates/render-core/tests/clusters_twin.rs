@@ -187,6 +187,60 @@ fn a_full_queue_drops_and_counts() {
 }
 
 #[test]
+fn what_the_late_queues_have_no_room_for_is_counted_by_cause_and_phase() {
+    let model = Model::two_levels(1);
+    let (width, height) = (64, 64);
+    let wall = vec![depth_at(2.0); (width * height) as usize];
+    let mut pyramid = Vec::new();
+    twin::pyramid_build(&wall, width, height, &mut pyramid);
+    let camera = testing(view([1.0, 0.0, 6.0], 1), width, height);
+    let (still, bins) = (instance(IDENTITY, 0), bin_map(1));
+    let scene = scene(&model, &still, &bins);
+    let only = |culled: &Culled, which: usize| {
+        let mut dropped = culled.counters;
+        dropped[..COUNTER_DROPPED_NODES].fill(0);
+        let mut want = [0u32; COUNTERS_WORDS];
+        want[which] = dropped[which];
+        dropped == want && dropped[which] != 0
+    };
+    // the instance is behind the wall and the late instances' queue has no room: one instance, by its own name
+    let tight = Room { late_instances: 0, ..ROOM };
+    let culled = twin::cull(&scene, &camera, &tight, model.group_count(), &pyramid);
+    assert_eq!(culled.counters[COUNTER_DROPPED_LATE_INSTANCES], 1);
+    assert_eq!(culled.dropped[QUEUE_LATE_INSTANCES as usize], 1);
+    assert!(only(&culled, COUNTER_DROPPED_LATE_INSTANCES), "{:?}", culled.counters);
+
+    // a moving instance is walked: its root's children are behind the wall, and the late queues have no room
+    let mut moving = instance(IDENTITY, 0);
+    moving[INSTANCE_PREVIOUS + 12] = 0.5f32.to_bits();
+    let scene = Scene { instances: &moving, ..scene };
+    let tight = Room { late_clusters: 0, late_nodes: 0, ..ROOM };
+    let culled = twin::cull(&scene, &camera, &tight, model.group_count(), &pyramid);
+    let (nodes, clusters) = (
+        culled.counters[COUNTER_DROPPED_LATE_NODES],
+        culled.counters[COUNTER_DROPPED_LATE_CLUSTERS],
+    );
+    assert!(nodes + clusters > 0, "{:?}", culled.counters);
+    assert_eq!(nodes, culled.dropped[QUEUE_LATE_NODES as usize]);
+    assert_eq!(clusters, culled.dropped[QUEUE_LATE_CLUSTERS as usize]);
+    assert_eq!(culled.counters[COUNTER_DROPPED_NODES], 0, "the walk's stack had room");
+    assert_eq!(culled.counters[COUNTER_DROPPED_CLUSTERS], 0, "the walk's own queue had room");
+
+    // the late phase's drops are the late phase's words: the wall gone, what was kept back is drawn late, into a
+    // visible queue with no room left
+    let culled_early = twin::cull(&Scene { instances: &still, ..scene }, &camera, &ROOM, model.group_count(), &pyramid);
+    assert_eq!(culled_early.queues[QUEUE_LATE_INSTANCES as usize].len(), 1);
+    let open = vec![depth_at(50.0); (width * height) as usize];
+    twin::pyramid_build(&open, width, height, &mut pyramid);
+    let mut late = late_of(camera);
+    late[VIEW_VISIBLE_CAPACITY] = 0;
+    let mut culled = culled_early;
+    twin::cull_late(&Scene { instances: &still, ..scene }, &late, &ROOM, &pyramid, &mut culled);
+    assert!(culled.counters[COUNTER_LATE_DROPPED_VISIBLE] > 0, "{:?}", culled.counters);
+    assert_eq!(culled.counters[COUNTER_DROPPED_VISIBLE], 0);
+}
+
+#[test]
 fn the_pyramid_keeps_the_farthest_depth_and_covers_odd_edges() {
     // 5 x 3: level 0 is 2 x 1, its last texel takes the odd column and both texels take the odd row
     let mut depth = vec![0.25f32; 15];
@@ -372,7 +426,8 @@ fn nodes_groups_and_clusters_kept_back_are_drawn_late_in_bins_that_follow_the_ea
     let tight = Room { late_clusters: 1, ..ROOM };
     let early = twin::cull(&scene, &camera, &tight, model.group_count(), &halves(4.0, 50.0));
     assert_eq!(early.queues[QUEUE_LATE_CLUSTERS as usize], [[0, 4]]);
-    assert_eq!(early.counters[COUNTER_DROPPED_CLUSTERS], 2);
+    assert_eq!(early.counters[COUNTER_DROPPED_LATE_CLUSTERS], 2, "by the late queue's own name");
+    assert_eq!(early.counters[COUNTER_DROPPED_CLUSTERS], 0, "the walk's own queue had room");
 }
 
 #[test]
