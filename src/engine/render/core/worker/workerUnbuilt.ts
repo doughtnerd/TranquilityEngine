@@ -1,13 +1,13 @@
 /**
  * @internal The uploads the worker has no builder for yet (protocol 12, CM3's seam S0i; `protocol.ts`'
- * `UPLOAD_BUILT`): wave 3's registrations, host passes, cluster bytes, occluders and palettes are named in the
- * protocol before the tasks that build them, so a worker that is sent one says so, by the upload's name and with the
- * task that builds it ("not built: W12b"), and draws the frame without it. Nothing is dropped without a word, and
- * nothing is half applied: an upload listed as not built reaches no call of the core's.
+ * `UPLOAD_BUILT`): the skin palettes are named in the protocol before the task that builds them, so a worker that is
+ * sent one says so, by the upload's name and with the task that builds it ("not built: W12b"), and draws the frame
+ * without it. Nothing is dropped without a word, and nothing is half applied: an upload listed as not built reaches no
+ * call of the core's.
  *
  * Each one refused is counted (`framed`'s `hostRefusals`: a call of the page's the worker's side refused); a kind is
  * said once a worker, on the page's console (`warned`). A frame that carries none costs a look at each upload's kind
- * and allocates nothing. The page sends none today (`pageUploads.ts` makes none of these kinds).
+ * and allocates nothing. The page sends none.
  */
 import { UNBUILT_UPLOADS, UPLOAD_BUILT, type Upload } from "./protocol";
 

@@ -31,6 +31,11 @@
  * (`occlusion_block`) and {@link Occluders.occluded} reads them in place. What `read` found holds until the next
  * `frame_begin` and until the memory grows.
  *
+ * **In a worker** (task W12b; the port `workerCalls(host)`) a declaration goes with the frame's uploads, each a block of
+ * its own (the record, then its arrays, its addresses counted from the block's start), and the worker's core has it
+ * before that frame's `plan`, as on the page. Whatever waits goes at once: no arena bounds it. After a device replaced,
+ * which may be a worker replaced, {@link Occluders.request} has everything declared again, once, under the ids it has.
+ *
  * Allocates nothing per frame: a frame with nothing to declare makes no call. A declaration allocates (a view of the
  * memory, the core's copy), as an asset load does. Internal to the render core: never part of the public API. Imports
  * nothing of the renderer.
@@ -38,6 +43,7 @@
 import { FRAME_FLAGS, OCCLUDER, OCCLUDER_GEOMETRY, OCCLUSION_BUFFER_HIGH, OCCLUSION_BUFFER_LOW, OCCLUSION_BUFFER_OFF, STATUS_OK, WIRE_HEADER } from "./abi";
 import type { CoreHost, FrameCapacities } from "./CoreHost";
 import { renderCoreSwitches } from "./flags";
+import { workerCalls, type WorkerCalls } from "./workerCalls";
 
 /** One mesh's occluder geometry in model space, as `occluders.ts` gives it (`OccluderGeometry`). */
 export interface OccluderGeometrySource {
@@ -135,6 +141,9 @@ export class Occluders {
   private words: Uint32Array = NO_WORDS;
   /** The stage was asked for through {@link request}: declarations are made from then on (while `extraction` is on). */
   private wanted = false;
+  /** The calls of a core in a worker, and the host's attach count they were last made for; null: the module's own. */
+  private worker: WorkerCalls | null = null;
+  private attaches = -1;
 
   /**
    * @param coreFrame The core frame's writer (see the file's header): it declares whatever `extraction` says. Default
@@ -222,6 +231,24 @@ export class Occluders {
     }
   }
 
+  /**
+   * The core in the worker may be another, or the same with everything it was told: each occluder and each geometry
+   * numbered is declared again under its id (not numbered anew as by {@link reset}: ids past the new ones would keep
+   * their triangles in a core that lived on). Rows go on naming the ids: the declarations come before the frame's plan.
+   */
+  private again(): void {
+    for (let id = 1; id < this.declared.length; id++) {
+      const d = this.declared[id];
+      if (!d?.made) continue;
+      for (const g of d.held) {
+        if (this.pendingGeometries.includes(g)) continue;
+        this.pendingGeometries.push(g);
+        this.pendingIds.push(this.numbered.get(g)!.id);
+      }
+      this.queue(id);
+    }
+  }
+
   /** Whether declarations (a geometry given back among them) wait for {@link flush}. */
   get pending(): boolean {
     return this.pendingIds.length + this.pendingOccluders.length + this.unnamed.length > 0;
@@ -242,7 +269,7 @@ export class Occluders {
    * for the core frame's writer).
    */
   prepare(capacities: FrameCapacities): void {
-    if (!this.wanted || !this.declaring || !this.pending) return;
+    if (!this.wanted || !this.declaring || !this.pending || this.worker) return;
     capacities.arenaBytes = Math.max(capacities.arenaBytes, this.bytes);
   }
 
@@ -257,12 +284,12 @@ export class Occluders {
   flush(host: CoreHost, declared?: OccluderDeclared): boolean {
     if (!this.wanted || !this.declaring || !this.pending) return !this.pending;
     this.number();
-    const room = host.sent.arenaBytes;
+    const room = this.worker ? Infinity : host.sent.arenaBytes;
     let kept = 0;
     for (let k = 0; k < this.pendingGeometries.length; k++) {
       const g = this.pendingGeometries[k]!, id = this.pendingIds[k]!;
       // A geometry the core refused (its arrays disagree; no memory) is not asked again: it counts no triangles.
-      if (geometryBytes(g) > room || !declareGeometry(host, id, g)) {
+      if (geometryBytes(g) > room || !this.declareGeometry(host, id, g)) {
         this.pendingGeometries[kept] = g;
         this.pendingIds[kept++] = id;
       }
@@ -289,12 +316,15 @@ export class Occluders {
 
   /**
    * Asks the host for the `OCCLUSION` stage this frame (a feed's `prepare`; only while `extraction` is on). Declarations
-   * are made from then on, where the host's module takes them: the page-side module of a World drawn in a worker
-   * (`CoreBuild` `"page"`) has no occlusion calls (task O1), so nothing is declared there, and the worker's stage,
-   * holding no occluder, hides nothing.
+   * are made from then on, where the host's module takes them or its core is in a worker (the file's header).
    */
   request(host: CoreHost): void {
-    this.wanted = !host.packets && "occlusion_geometry" in host.memory.call;
+    this.worker = workerCalls(host);
+    if (this.worker && this.attaches !== host.deviceAttaches) {
+      if (this.attaches >= 0) this.again();
+      this.attaches = host.deviceAttaches;
+    }
+    this.wanted = this.worker !== null || (!host.packets && "occlusion_geometry" in host.memory.call);
     host.requestStages(FRAME_FLAGS.OCCLUSION);
   }
 
@@ -379,7 +409,7 @@ export class Occluders {
       const g = this.unnamed[k]!, n = this.numbered.get(g)!;
       if (n.uses > 0) continue;
       const waiting = this.pendingGeometries.indexOf(g);
-      if (this.awaited(g) || (waiting < 0 && !declareGeometry(host, n.id, NO_TRIANGLES))) {
+      if (this.awaited(g) || (waiting < 0 && !this.declareGeometry(host, n.id, NO_TRIANGLES))) {
         this.unnamed[kept++] = g;
         continue;
       }
@@ -415,15 +445,30 @@ export class Occluders {
     return false;
   }
 
-  /** Occluder `id`'s record and its geometries' ids into the frame arena, and `occlusion_occluder`; false when there is no arena. */
+  /** Occluder `id`'s record and its geometries' ids into the frame arena, and `occlusion_occluder` (or to the worker); false when there is no arena. */
   private declareOccluder(host: CoreHost, id: number, d: Declared): boolean {
+    if (this.worker) {
+      if (d.owner === null) this.worker.freeOccluder("occluder", id);
+      else {
+        const block = new ArrayBuffer(OCCLUDER.stride + 4 * d.geometries.length);
+        this.layOccluder(new DataView(block), 0, d);
+        this.worker.declareOccluder("occluder", id, new Uint8Array(block));
+      }
+      return true;
+    }
     const memory = host.memory;
     const at = memory.call.arena_ptr() >>> 0;
     if (at === 0) return false;
     memory.sync();
-    const f = OCCLUDER.fields, data = memory.data, buffer = memory.memory.buffer;
-    const ids = at + OCCLUDER.stride;
-    new Uint8Array(buffer, at, OCCLUDER.stride).fill(0);
+    this.layOccluder(memory.data, at, d);
+    memory.call.occlusion_occluder(id, at);
+    return true;
+  }
+
+  /** Occluder `d`'s record at `at` of `data`, then its geometries' ids: the record's address is one of `data`'s. */
+  private layOccluder(data: DataView, at: number, d: Declared): void {
+    const f = OCCLUDER.fields, ids = at + OCCLUDER.stride;
+    new Uint8Array(data.buffer, at, OCCLUDER.stride).fill(0);
     for (let k = 0; k < d.geometries.length; k++) data.setUint32(ids + k * 4, this.geometryId(d.geometries[k]!), true);
     data.setUint16(at + WIRE_HEADER.opcode, OCCLUDER.opcode, true);
     data.setUint16(at + WIRE_HEADER.version, OCCLUDER.version, true);
@@ -431,7 +476,25 @@ export class Occluders {
     data.setUint32(at + f.geometryCount.offset, d.geometries.length, true);
     for (let k = 0; k < 6; k++) data.setFloat32(at + f.local.offset + k * 4, d.local[k]!, true);
     data.setUint32(at + f.opaque.offset, d.opaque ? 1 : 0, true);
-    memory.call.occlusion_occluder(id, at);
+  }
+
+  /** `g`'s record and arrays into the frame arena, and `occlusion_geometry` (or to the worker); false when there is no arena (a refusal is not asked again). */
+  private declareGeometry(host: CoreHost, id: number, g: OccluderGeometrySource): boolean {
+    if (this.worker) {
+      if (g === NO_TRIANGLES) this.worker.freeOccluder("geometry", id);
+      else {
+        const block = new ArrayBuffer(geometryBytes(g));
+        layGeometry(new DataView(block), 0, g);
+        this.worker.declareOccluder("geometry", id, new Uint8Array(block));
+      }
+      return true;
+    }
+    const memory = host.memory;
+    const at = memory.call.arena_ptr() >>> 0;
+    if (at === 0) return false;
+    memory.sync();
+    layGeometry(memory.data, at, g);
+    memory.call.occlusion_geometry(id, at);
     return true;
   }
 
@@ -448,13 +511,9 @@ function geometryBytes(g: OccluderGeometrySource): number {
   return OCCLUDER_GEOMETRY.stride + 4 * (g.positions.length + g.indices.length + g.errors.length + g.neighbors.length);
 }
 
-/** `g`'s record and arrays into the frame arena, and `occlusion_geometry`; false when there is no arena (a refusal is not asked again). */
-function declareGeometry(host: CoreHost, id: number, g: OccluderGeometrySource): boolean {
-  const memory = host.memory;
-  const at = memory.call.arena_ptr() >>> 0;
-  if (at === 0) return false;
-  memory.sync();
-  const f = OCCLUDER_GEOMETRY.fields, data = memory.data, buffer = memory.memory.buffer;
+/** `g`'s record at `at` of `data`, then its arrays: the record's addresses are `data`'s. */
+function layGeometry(data: DataView, at: number, g: OccluderGeometrySource): void {
+  const f = OCCLUDER_GEOMETRY.fields, buffer = data.buffer;
   let next = at + OCCLUDER_GEOMETRY.stride;
   const place = (values: Float32Array | Uint32Array): number => {
     const from = next;
@@ -473,6 +532,4 @@ function declareGeometry(host: CoreHost, id: number, g: OccluderGeometrySource):
   data.setUint32(at + f.errors.offset, place(g.errors), true);
   data.setUint32(at + f.neighbors.offset, place(g.neighbors), true);
   data.setFloat64(at + f.diagonal.offset, g.diagonal, true);
-  memory.call.occlusion_geometry(id, at);
-  return true;
 }

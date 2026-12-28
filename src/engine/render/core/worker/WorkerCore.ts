@@ -28,6 +28,11 @@
  * (each in a buffer of its own, transferred) and the frame's `readback` uploads are asked for. Skipped, like the
  * uploads, while the core has no device.
  *
+ * **The calls only a core has** (CM3 task W12b): the page's registrations, host passes, cluster bytes and occluders,
+ * each applied by a file of its own (`workerRegistry.ts`, `workerPasses.ts`, `workerClusters.ts`, `workerOccluders.ts`)
+ * at the step the page's own path makes its call: the first two before the packet, the others between `frame_begin` and
+ * `plan`. What the core refuses of them is said on the page's console and counted (`workerRefusals.ts`).
+ *
  * **A lost device** (task W5′): the worker's device owner is the page's own module (`gpu/DeviceOwner.ts`: the same
  * loss path, the same three requests, the same `"unavailable"` after them), and the worker tells the page each failure
  * it counts and each state it takes (`device`, `protocol.ts` step 7). While the device is lost no packet is applied:
@@ -69,6 +74,8 @@ import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker, type ToWorker, typ
 import { RING, ReusedList } from "./reuse";
 import { WorkerAssets } from "./workerAssets";
 import { WorkerBuffers, type WorkerBufferAnswer } from "./workerBuffers";
+import { WorkerClusters } from "./workerClusters";
+import { WorkerOccluders } from "./workerOccluders";
 import { WorkerPasses } from "./workerPasses";
 import { WorkerRefusals } from "./workerRefusals";
 import { WorkerRegistry } from "./workerRegistry";
@@ -185,8 +192,12 @@ export class WorkerCore {
   private readonly refusals = new WorkerRefusals(this.warn);
   /** The page's buffers on the core's device, and the readbacks asked of them (CM3, seam S0b; `workerBuffers.ts`). */
   private readonly buffers = new WorkerBuffers(this.refusals);
+  /** The page's cluster meshes' records and pages in the core's store (W12b, `workerClusters.ts`). */
+  private readonly clusters = new WorkerClusters(this.refusals);
+  /** The page's occluders in the core's occlusion stage (W12b, `workerOccluders.ts`). */
+  private readonly occluders = new WorkerOccluders(this.refusals);
   /** The page's mesh bytes and texture levels given the core, and its handles in the rows mapped (W11, `workerAssets.ts`). */
-  private readonly assets = new WorkerAssets(this.buffers.handles, this.refusals);
+  private readonly assets = new WorkerAssets(this.buffers.handles, this.refusals, this.clusters.tokens);
   /** The page's shaders, plugins and features registered with the core (W12b, `workerRegistry.ts`). */
   private readonly registry = new WorkerRegistry(this.refusals);
   /** The page's host passes declared in the core over those buffers (W12b, `workerPasses.ts`). */
@@ -644,6 +655,10 @@ export class WorkerCore {
     if (uploads) for (let i = 0; i < uploads.length; i++) if (uploads[i]!.kind === "worldGone") host.forgetErrors();
     // Another page module's first rows (FX25, D34): what was said once of a row was of another object's.
     if (bytes.length >= PACKET_FRAME_END && u32At(bytes, PACKET_FLAGS_AT) & PACKET_FLAGS.NEW_PAGE) host.forgetErrors();
+    // What the core holds without a device ends without one (W12b): a free dropped here would never be said again.
+    this.passes.take(host, uploads);
+    this.clusters.take(host, uploads);
+    this.occluders.take(uploads);
     if (!this.attached) {
       r.dropped = true; // not applied: the page brings the tables whole once the device is ready (the file's header)
       return STATUS_NO_DEVICE;
@@ -653,7 +668,7 @@ export class WorkerCore {
     this.registry.apply(host, uploads);
     this.assets.apply(host, uploads);
     this.buffers.apply(host, uploads);
-    this.passes.apply(host, uploads); // (over the buffers just made)
+    this.passes.apply(host); // (over the buffers just made)
     if (bytes.length < PACKET_FRAME_END) return STATUS_BAD_ARGUMENT;
     const memory = host.memory;
     const call = memory.call;
@@ -679,7 +694,10 @@ export class WorkerCore {
       call.packet_apply(arena, bytes.length);
     }
     r.dropped = arena === 0 || room < bytes.length || host.diagnostics().packetsDropped !== droppedBefore;
-    // The page's texture and buffer handles in the rows, as the core's (W11): every row when the packet was a resync.
+    // The cluster bytes and the occluders, where the core has begun the frame and before it plans it (W12b).
+    this.clusters.apply(host);
+    this.occluders.apply(host);
+    // The page's handles in the rows, as the core's (W11): every row when the packet was a resync.
     const flags = u32At(bytes, PACKET_SETTINGS_AT + FRAME_SETTINGS.fields.flags.offset);
     this.assets.mapRows(host, (flags & FRAME_FLAGS.FULL_RESYNC) !== 0);
     // The frame the host runs, which its draw log reads its newest draws by (`DrawLog.ts`).

@@ -17,7 +17,7 @@ describe("the worker's look at a frame's uploads for one no builder takes", () =
       { kind: "readback", buffer: 1, offset: 0, size: 16, channel: 1 },
       { kind: "bufferFree", buffer: 2 },
     ];
-    const again: readonly Upload[] = [{ kind: "clusterPageFree", model: 1, page: 0 }, ...steady];
+    const again: readonly Upload[] = [{ kind: "palette", joints: 1, bytes: new ArrayBuffer(48) }, ...steady];
     let frames = 0;
     const frame = (): void => {
       frames++;

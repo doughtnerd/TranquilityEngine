@@ -55,18 +55,21 @@ export class WorkerPasses {
     private readonly refusals: WorkerRefusals,
   ) {}
 
-  /** The frame's passes, after its buffers and before its packet. */
-  apply(host: CoreHost, uploads: readonly Upload[] | null): void {
-    if (uploads) {
-      for (let i = 0; i < uploads.length; i++) {
-        const u = uploads[i]!;
-        if (u.kind === "hostPassFree") this.free(host, u.pass);
-        else if (u.kind === "hostPass") {
-          const record = new DataView(u.record);
-          this.waiting.push({ u, record, buffers: u.handles.map((at) => record.getUint32(at, true)) });
-        }
+  /** The frame's passes as they arrive, whether or not the core has a device then: what is freed ends now. */
+  take(host: CoreHost, uploads: readonly Upload[] | null): void {
+    if (!uploads) return;
+    for (let i = 0; i < uploads.length; i++) {
+      const u = uploads[i]!;
+      if (u.kind === "hostPassFree") this.free(host, u.pass);
+      else if (u.kind === "hostPass") {
+        const record = new DataView(u.record);
+        this.waiting.push({ u, record, buffers: u.handles.map((at) => record.getUint32(at, true)) });
       }
     }
+  }
+
+  /** What waits is declared, after the frame's buffers and before its packet. */
+  apply(host: CoreHost): void {
     const waiting = this.waiting;
     let kept = 0;
     for (let i = 0; i < waiting.length; i++) if (!this.declare(host, waiting[i]!)) waiting[kept++] = waiting[i]!;

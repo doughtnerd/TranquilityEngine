@@ -57,7 +57,8 @@ async function workerHalf() {
   /** One frame of the worker's with `uploads`: how many of the passes the core was given ran in it. */
   const frame = (uploads: readonly Upload[] | null): number => {
     buffers.apply(host, uploads);
-    passes.apply(host, uploads);
+    passes.take(host, uploads);
+    passes.apply(host);
     n++;
     expect(host.frame({ frame: n, dt: 1 / 60, time: n / 60, origin: [0, 0, 0] }).refused).toBe(false);
     expect(host.executeFrame(0)).toBe(STATUS_OK);

@@ -583,22 +583,8 @@ describe("buffers and readbacks through the worker (S0b)", () => {
 });
 
 describe("the uploads protocol 12 names before their builders (S0i)", () => {
-  const bytes = (): ArrayBuffer => new ArrayBuffer(16);
   /** One upload of each kind `UPLOAD_BUILT` lists false, as a page that built them would send it. */
-  const unbuilt: Upload[] = [
-    { kind: "shader", record: bytes() },
-    { kind: "shaderFeature", name: "wetness", bit: 3 },
-    { kind: "plugin", record: bytes() },
-    { kind: "hostPass", pass: 1, record: bytes(), handles: [8] },
-    { kind: "hostPassFree", pass: 1 },
-    { kind: "clusterRecords", model: 2, bytes: bytes() },
-    { kind: "clusterRecordsFree", model: 2 },
-    { kind: "clusterPage", model: 2, page: 0, bytes: bytes() },
-    { kind: "clusterPageFree", model: 2, page: 0 },
-    { kind: "occluder", what: "geometry", id: 5, bytes: bytes() },
-    { kind: "occluderFree", what: "occluder", id: 5 },
-    { kind: "palette", joints: 1, bytes: new ArrayBuffer(48) },
-  ];
+  const unbuilt: Upload[] = [{ kind: "palette", joints: 1, bytes: new ArrayBuffer(48) }];
 
   /** A worker presenting on the null device and a page core's packets: frame `id` with `uploads`, its `framed` answer. */
   async function drawing() {

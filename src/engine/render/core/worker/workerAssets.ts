@@ -41,13 +41,15 @@
  * | CrowdArchetype (26) | | `clips` |
  * | Lightmap (31) | `light`, `direction` | |
  *
+ * and the cluster models' `data`, in which the page puts the model row's own handle and the core reads the token it gave
+ * for the model's records (`workerClusters.ts`' map).
+ *
  * After each packet is applied (inside the frame's write window) the page's handle of each row the packet wrote is kept,
  * and the core's written in its place (0, none, for one the core has nothing for yet). When a map moves (a texture or a
  * buffer made or freed), every row that names a page handle is written again and marked written, so the core reads it
  * this frame. A frame whose packet wrote no such row and whose maps did not move reads three logs' counts and nothing
  * more. **Not mapped, no page writes them in a worker yet:** the terrain's height, splat, albedo and normal textures and
- * its details' instances (D17a), the cluster models' `data` (a handle of the cluster store's), each its task's to add
- * here. A row's `MeshId`s and the ids of rows are the page's own in the worker too.
+ * its details' instances (D17a), its task's to add here. A row's `MeshId`s and the ids of rows are the page's own in the worker too.
  *
  * **Why mapped, not the same:** a worker started again has a new core with no texture, and the page keeps its handles;
  * a texture the worker's core refuses (larger than its device takes) would put two allocators out of step for good.
@@ -56,7 +58,7 @@
  * level is written again, `render-core`'s `gpu/textures.rs`), and the page sends every level again
  * (`CoreHost.deviceReplacedElsewhere`). A new worker starts with a new map.
  */
-import { CROWD_ARCHETYPE, LIGHTMAP, MATERIAL } from "../abi";
+import { CLUSTER_MODEL, CROWD_ARCHETYPE, LIGHTMAP, MATERIAL } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import type { Upload } from "./protocol";
 import type { ReusedList } from "./reuse";
@@ -114,10 +116,12 @@ export class WorkerAssets {
   /**
    * @param buffers the page's buffer numbers → the core's handles (`WorkerBuffers.handles`)
    * @param refusals where what the core refuses is counted and said
+   * @param clusters the page's cluster model rows → the core's tokens for their records (`WorkerClusters.tokens`)
    */
   constructor(
     buffers: HandleMap,
     private readonly refusals = new WorkerRefusals(),
+    clusters = new HandleMap(),
   ) {
     const textures = this.textures;
     this.tables = [
@@ -134,6 +138,7 @@ export class WorkerAssets {
         { column: "light", lanes: 1, map: textures },
         { column: "direction", lanes: 1, map: textures },
       ]),
+      new TableHandles(CLUSTER_MODEL, [{ column: "data", lanes: 1, map: clusters }]),
     ];
   }
 
