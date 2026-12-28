@@ -130,6 +130,7 @@ on every row write (now once a core); an eye block kept values the core had refu
 | T-d | `coreFrameWorld` fails 2 runs in 5: a lazy feature's warning arrives in real time | open |
 | T-f | `lightRows.test.ts`' sampled allocation case had the default 5 s limit and timed out once under a load of 6 (passes alone): given the limit its siblings have | merged |
 | T-e | Babylon's `materialPluginCode` eye snapshot: a double's last digit | open (the laptop says whether it is the container's) |
+| T-g | Five sampled allocation tests of Babylon's feeds into the core fail in the container, on the base too (found by FX6): `babylon/coreBatchFeed` 1, `coreCascades` 3, `coreCasterFeed` 1. Blamed: `coreMeshRows.ts` `readPart`, `meshes.ts` `sync`, `coreCascades.ts` `spent`/`group`/`before`/`after`, and the core's `Transforms.ts` `setOrigin` (it reads an `ArrayLike`, so a caller with another array kind makes its three loads boxed) | open: rerun on the laptop (`npx vitest run src/engine/render/babylon/coreBatchFeed src/engine/render/babylon/coreCascades src/engine/render/babylon/coreCasterFeed`); T-a and T-c were both real, so if they fail there too they get a task (Babylon's own files by the owner's word only) |
 
 ## Clusters (K): what D8b″ left, and its review
 
