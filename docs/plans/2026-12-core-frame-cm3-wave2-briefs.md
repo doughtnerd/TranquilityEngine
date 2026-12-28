@@ -753,3 +753,63 @@ reproduce": refuted with the lines that show why is a full answer.
 place (FX1b), `passes/scene.rs`, `batch/**`, `passes/shadows.rs`, `frame/viewRows.ts` (FX5), `render-null/**` and
 the test fixtures FX11b corrects, `passes/kinds/pyramid.rs` unless K7 is there (then that function alone).
 
+## Fix round 3 (2026-12-28): what round 2 left, and what the stricter device showed
+
+Everything of "What holds for every task of this round" (fix round 2) holds here. Merged and in every base: FX1,
+FX1b, FX1c, FX2, FX3, FX4, FX5, FX6, FX7, FX8, FX10, FX11 with FX11b (the null device refuses what WebGPU refuses:
+a test that asks for what no GPU accepts now fails, by the rule's name), D8b″. Running beside these: FX12 (the
+clusters: everything named `clusters*`, `passes/kinds/data.rs`, `graph/spec/mod.rs`' `check`, in `worldRows.ts`
+the choice of who draws by clusters and `tellClusters`).
+
+### FX9 — the host's rows follow their inputs (amended). Branch `cm3/fx9-rows`
+The brief above (fix round 2) with these changes. **T-c is done** (the coordinator). **Added, from FX5's report
+(the lists' table is `layouts.md` §17):** the crowd's bins by views are not in `ranges` (`frame/crowdRows.ts` adds
+them, as `frame/listRoom.ts` counts a batch's); the host mislabels the crowd's cut list (`listShort.ts`, `Results.ts`);
+the casters' "cut short" is the same on the wire as "frame skipped" (give it a word of its own on the error ring if
+that is a text id and no layout change; else report); a cascade's or local light's list cut short redraws the layer
+and says nothing (say it once, as the cameras' lists do). **Added: C8** (the renderer's `mesh` to
+`rendererOccluder`), **C9** (`cellShown` and `StaticBlocks.ready`), **C1's limit and C12** (occlusion and a
+renderer of several materials over 512 triangles; script Material instances and overrides: reproduce first).
+**Added: the hybrid frame's feeds** (`babylon/coreViewRows.ts` about 567, `babylon/coreCascades.ts` about 460:
+they are the core's feeds, kept under `babylon/` because Babylon draws in that frame) count one range a batch:
+count as `frame/listRoom.ts` does, reusing it, with a test of each that fails before; nothing else under
+`babylon/` is touched. `frame/worldRows.ts` is yours now except the cluster lines FX12 holds.
+
+### FX13 — the host survives a call that throws or traps (the strongest model; about 3, est.). Branch `cm3/fx13-recover`
+Id **D10**, with FX11b's list of what throws (the register's row and the log's entry). Today: a wgpu web call
+that throws, or a Rust panic (`unreachable`), leaves `with`'s borrow held (`render-wasm/src/lib.rs`), so every
+later call traps, `core_dispose` included; `CoreMemory.call` has no catch, `CoreSurface.render` throws,
+`CoreHost.dispose` throws before freeing its slot, `CoreSurface.stop` never disposes the provider, and every new
+host gets `CoreBusyError` for good. **The rule:** a core instance that threw or trapped is dead and is treated as
+a lost device is: the host catches any exception out of a core call (not only `RuntimeError`), marks the instance
+dead, frees what it can without calling into it, loads a new module instance and attaches again (the path device
+loss already takes: FX10's `failed` in the worker, the page's restart), warns once with the panic's text where
+there is one (`panic_ptr`), and gives up loudly after a bounded number of deaths in a row (never a loop that
+restarts every frame). Yours: `CoreMemory.ts`, `CoreHost.ts` (the calls and `dispose`), `CoreSurface.ts` (stop
+and restart), the provider that hands out module instances, `worker/WorkerCore.ts` where the worker's copy of the
+same path is, and in Rust only what closes a hole before the call (a sampler's non-finite LOD checked as the
+clear and the viewport now are). Tests on the null device: a core call made to throw (the null device has
+refusals; a test device that throws is a test double, written in the test, never a hook in the product) leaves
+the surface drawing again within a bounded number of frames, frees its slot, and a second surface can start.
+
+### FX14 — the host's tests reach every pipeline (Opus; about 3, est.). Branch `cm3/fx14-reach`
+From FX11b's run with refusals logged: **no host test reaches** the clusters' casters, a cluster or a crowd drawn
+into a local shadow map, cutout casters, the neutral tone map; and skin, the instance cull, the clusters' shadow
+cull, terrain, terrain details and the hair prepass made no pipeline or layout at all (stubs). A pipeline no test
+makes is one the stricter device cannot judge. **The work:** for each kind and pass the core frame draws today,
+one host-level test from a real World on the null device that makes its pipelines and layouts (the scene passes
+and both casters, cutout and hashed where the kind has them), asserting **no refusal** (`NullDevice::refusals()`
+through what the host already reads: the error ring and the results; no new test-only reader) and a draw
+counted. A refusal found is a core defect: listed with the rule's name; fixed only where it is a few lines in a
+file no running task holds. **C13 is yours:** the casters' fading keys are not warmed (C10's twin in
+`passes/shadows.rs` and `local_shadows.rs`: reproduce as `tests/fade_warm.rs` does, then warm them). What is a stub stays a stub: list it against its task. Yours: new test files under
+`src/engine/render/core/frame/` and `native/render/crates/render-core/tests/`; no product file without a finding.
+Starts when FX12 has merged (the clusters' layouts change under it).
+
+### FX15 — a material's value blocks through the registry (Opus; about 1.5, est.). Branch `cm3/fx15-blocks`
+Ids **X9, X10** (the register's rows are the brief). Yours: `frame/materialRows.ts`, `frame/materialBlocks.ts`,
+`frame/shaderRegistry.ts` (the record's version 2), `frame/graphShaders.ts`, `frame/hairSkinEye.ts`,
+`shaderGraph/coreWgsl.ts`' names, `layouts.md`'s section, with their tests and goldens (say which lines moved each
+golden). Not yours: `frame/crowdRows.ts`, `worldRows.ts`, `viewRows.ts` (FX9), `CoreHost.ts` and `CoreMemory.ts`
+(FX13).
+
