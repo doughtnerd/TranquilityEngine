@@ -33,10 +33,15 @@ const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 /** A decoder whose images arrive when the test says: each asked image waits until `arrive`. */
 class Images {
   readonly asked: MaterialTextureRef[] = [];
+  /** What the files hold now: an image asked for from here on is this wide and every byte of it `fill`; null: unreadable. */
+  file: { width: number; fill: number } | null = { width: 8, fill: 200 };
   private readonly waiting: (() => void)[] = [];
   readonly decode = (texture: MaterialTextureRef): Promise<DecodedImage> => {
     this.asked.push(texture);
-    return new Promise((done) => this.waiting.push(() => done({ width: 8, height: 4, data: new Uint8Array(8 * 4 * 4).fill(200) })));
+    const file = this.file;
+    return new Promise((done, failed) =>
+      this.waiting.push(() => (file === null ? failed(new Error("not an image")) : done({ width: file.width, height: 4, data: new Uint8Array(file.width * 4 * 4).fill(file.fill) }))),
+    );
   };
   /** Every image asked so far is decoded. */
   async arrive(): Promise<void> {
@@ -167,6 +172,77 @@ describe("the engine's material textures on the core frame (C15's texture half)"
     expect(images.asked).toHaveLength(2);
     expect(textures(r.handles[0]!)).toEqual([base, normal, 0, 0]);
     expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("a material's textures"))).toEqual([]);
+  });
+
+  it("reads a changed image file again into the texture its materials draw, whichever read lands last (H5)", async () => {
+    files["m/brick.material.json"] = material({ texture: "t/albedo.png" });
+    files["m/late.material.json"] = material({ texture: "t/late.png" });
+    register();
+    const r = run(["m/brick.material.json"]);
+    const world = World.require();
+    const s = await start(world);
+    const sent: [number, number][] = []; // the handle and the first byte of each level the core was given
+    const call = context.host.memory.call, write = call.texture_write!;
+    vi.spyOn(call, "texture_write").mockImplementation((handle, mip, at, length) => {
+      sent.push([handle, new Uint8Array(context.host.memory.memory.buffer, at, 1)[0]!]);
+      return write(handle, mip, at, length);
+    });
+    frames(s, world, 2);
+    // changed while it is still being read: what it holds now is what is drawn
+    images.file = { width: 8, fill: 10 };
+    Assets.notifyChanged("t/albedo.png");
+    await images.arrive();
+    frames(s, world, 2);
+    const [base] = textures(r.handles[0]!);
+    expect(base).not.toBe(0);
+    expect(sent).toEqual([[base, 10]]);
+
+    // changed twice, and another file
+    images.file = { width: 8, fill: 20 };
+    Assets.notifyChanged("t/albedo.png");
+    images.file = { width: 8, fill: 30 };
+    Assets.notifyChanged("asset:t/albedo.png");
+    Assets.notifyChanged("t/other.png");
+    await images.arrive();
+    frames(s, world, 2);
+    expect(textures(r.handles[0]!)[0], "the same texture").toBe(base);
+    expect(sent).toEqual([[base, 10], [base, 30]]);
+    const asked = images.asked.length;
+
+    // saved unreadable, or at another size: it draws as it was, and that is said
+    warn.mockClear();
+    const said = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("t/albedo.png"));
+    images.file = null;
+    Assets.notifyChanged("t/albedo.png");
+    await images.arrive();
+    expect(said()).toEqual([expect.stringContaining("not an image")]);
+    images.file = { width: 16, fill: 40 };
+    Assets.notifyChanged("t/albedo.png");
+    await images.arrive();
+    expect(said()).toHaveLength(2);
+    expect(said()[1]).toContain("16 × 4");
+    frames(s, world, 2);
+    expect(sent).toHaveLength(2);
+    expect(images.asked).toHaveLength(asked + 2);
+
+    // an image that could not be read, and then can
+    images.file = null;
+    const late = run(["m/late.material.json"]);
+    frames(s, world, 2);
+    await images.arrive();
+    frames(s, world, 1);
+    expect(textures(late.handles[0]!)[0]).toBe(0);
+    images.file = { width: 8, fill: 50 };
+    Assets.notifyChanged("t/late.png");
+    await images.arrive();
+    frames(s, world, 1);
+    expect(textures(late.handles[0]!)[0]).not.toBe(0);
+
+    // the surface gone, nothing is read
+    s.dispose();
+    const before = images.asked.length;
+    Assets.notifyChanged("t/albedo.png");
+    expect(images.asked).toHaveLength(before);
   });
 
   it("shares one texture between two materials that read one image the same way, and not across uses", async () => {
