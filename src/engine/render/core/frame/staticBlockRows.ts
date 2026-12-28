@@ -27,7 +27,8 @@
  * **Ready** (the HLOD crossfade waits for it, §2.1): shown, every row made and written, every mesh's bytes handed to
  * the core, and the pipelines its draws asked for made: from the frame that first lists it so, it waits for a later
  * one that finds no pipeline of the core's pending, as `hlodRows.ts` waits for a proxy's (the count is the core's, so
- * another object's pipelines are waited for too). Once ready it stays so, hidden and shown again too.
+ * another object's pipelines are waited for too). Of a core in a worker that later frame is one the worker answered
+ * (`corePipelines.ts`). Once ready it stays so, hidden and shown again too.
  *
  * **A mesh the core keeps refusing** ({@link REFUSED_FRAMES}: no memory for it, or a mesh it can't take) is said once a
  * cell, by the model's name, and the cell counts as ready without it: its proxy would stand over, and through, all
@@ -55,6 +56,7 @@ import { meshBounds } from "../../visibility/bounds";
 import { STATIC_ROW, staticRowLayer, staticRowMatrix, type StaticBlockAdd, type StaticBlockId, type StaticBlockSink } from "../../staticBlocks";
 import { BATCH_FLAGS, DRAWABLE_FLAGS, OCCLUSION_ROLE_NONE, STATIC_BLOCK, STATIC_BLOCK_FLAGS } from "../abi";
 import type { CoreHost, FrameCapacities } from "../CoreHost";
+import { corePipelines } from "../corePipelines";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
 import { HeldDraws, type HeldDraw, type StaticPaths, type StaticShared } from "./heldDraws";
 
@@ -112,6 +114,8 @@ interface Block {
   warming: boolean;
   /** A frame has listed it shown with its rows and meshes there, so its pipelines were asked for. */
   listed: boolean;
+  /** The mark of the frame that listed it: its pipelines are made once the host's settled one reaches it (`corePipelines.ts`). */
+  mark: number;
   /** Frames it waited, shown and made, for a mesh the core refused. */
   refused: number;
   /** Its block rows are to be written again (shown, hidden, made, or the origin moved). */
@@ -182,7 +186,7 @@ export class StaticBlockRows implements StaticBlockSink {
     try {
       const rows = this.rowsOf(add, this.drawables);
       if (rows === null) return false;
-      const block: Block = { id: add.id, add, rows, next: null, shown: 0, ready: false, warming: false, listed: false, refused: 0, dirty: true, queued: false, removed: false };
+      const block: Block = { id: add.id, add, rows, next: null, shown: 0, ready: false, warming: false, listed: false, mark: 0, refused: 0, dirty: true, queued: false, removed: false };
       this.blocks.set(block.id, block);
       this.list.push(block);
       this.queue(block);
@@ -283,8 +287,8 @@ export class StaticBlockRows implements StaticBlockSink {
 
   /** The blocks shown and not ready, each a step nearer (the file's header, "Ready"). After the frame's block rows were written. */
   private warm(): void {
-    const warming = this.warming;
-    let kept = 0, pipelines = -1;
+    const warming = this.warming, pipelines = corePipelines(this.host);
+    let kept = 0, settled: number | undefined;
     for (let i = 0; i < warming.length; i++) {
       const b = warming[i]!;
       if (b.removed || b.shown === 0) {
@@ -292,12 +296,13 @@ export class StaticBlockRows implements StaticBlockSink {
         continue;
       }
       if (b.listed) {
-        if (pipelines < 0) pipelines = this.host.diagnostics().pipelinesPending; // (once a frame, whatever waits)
-        b.ready = pipelines === 0;
+        settled ??= pipelines.settled(); // (once a frame, whatever waits)
+        b.ready = settled >= b.mark;
       } else if (b.rows.made) {
         const part = unsent(b.rows);
         // listed by this frame, whose draws ask for its pipelines
         b.listed = part < 0 || ++b.refused >= REFUSED_FRAMES;
+        b.mark = pipelines.mark();
         if (b.listed && part >= 0) this.say(b.add, `is drawn without a mesh of ${this.modelOfPart(b, part)}`, `the core has refused it for ${REFUSED_FRAMES} frames (no memory for it, or a mesh it can't draw)`);
       }
       if (b.ready) b.warming = false;

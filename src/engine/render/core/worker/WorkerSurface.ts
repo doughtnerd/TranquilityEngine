@@ -605,6 +605,7 @@ export class WorkerSurface implements RenderSurface {
     // The readbacks the worker's core answered, for their readers' drain (`pageBuffers.ts`), before the row writers'
     // `apply`, which may drain them.
     if (data.readbacks) this.page?.answeredBuffers(data.readbacks, null);
+    if (data.status === OK && !data.dropped) this.page?.drew(data.id, data.pipelinesPending);
     // The plan's answers a game reads (W11), into the page module's columns, then the row writers' `apply`.
     if (answers?.planned && !data.dropped) this.page?.answered(answers, data.frame, data.views);
     if (data.draws) this.draws = data.draws;
@@ -812,7 +813,9 @@ export class WorkerSurface implements RenderSurface {
       if (answers) transfer.push(answers);
       const carried = uploads?.transfer;
       if (carried) for (let i = 0; i < carried.length; i++) transfer.push(carried[i]!);
-      worker.postMessage({ type: "frame", id: this.pacer.sent(), buffer, length: packet.length, width, height, uploads: uploads?.uploads ?? null, answers, spares: uploads?.spares ?? null }, transfer);
+      const id = this.pacer.sent();
+      page.sent(id);
+      worker.postMessage({ type: "frame", id, buffer, length: packet.length, width, height, uploads: uploads?.uploads ?? null, answers, spares: uploads?.spares ?? null }, transfer);
       this.sentWidth = width;
       this.sentHeight = height;
       this.owed = false;

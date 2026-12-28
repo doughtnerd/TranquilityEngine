@@ -14,6 +14,10 @@ import { Light } from "../../components";
 import { Graphics } from "../../Graphics";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import type { RenderSurface } from "../../RenderSurface";
+import { meshesIfLoaded } from "../../../scene/models";
+import { DRAW_FLAGS, NO_INDEX } from "../../../scene/partition/cellFile";
+import { hlodProxiesOf } from "../../hlod/proxies";
+import { STATIC_ROW, staticBlockRoute, type StaticBlockCell } from "../../staticBlocks";
 import { CAPACITIES, FRAME_SETTINGS, LIGHT, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
 import { MESH_STREAMS, STATUS_OK } from "../abi";
 import { coreBuffers } from "../coreBuffers";
@@ -1988,6 +1992,127 @@ describe("the core frame in a worker: what is said once is said once a World (V7
     expect(cut()).toHaveLength(2);
     expect(uploadsOf(worker, "worldGone").flat()).toHaveLength(1);
     expect(s.diagnostics().device).toMatchObject({ state: "ready", failures: 1 });
+  });
+});
+
+describe("the core frame in a worker: a static cell and its HLOD proxy wait for the worker's pipelines (Q2)", { timeout: 60_000 }, () => {
+  /** The pipelines the worker's core says are still to be made (a device that takes a while over them), or null: its own count. */
+  let compiling: number | null = null;
+  /** The page half's own diagnostics read since the last look: the page module makes no pipeline and must not be asked. */
+  let pageReads = 0;
+
+  beforeEach(() => {
+    compiling = null;
+    pageReads = 0;
+    const own = CoreHostClass.prototype.diagnostics;
+    vi.spyOn(CoreHostClass.prototype, "diagnostics").mockImplementation(function (this: CoreHost) {
+      const d = own.call(this);
+      if (this.device === "page") pageReads++;
+      else if (compiling !== null) d.pipelinesPending = compiling;
+      return d;
+    });
+  });
+
+  /** A cell of one cube in front of the cameras. */
+  function cubeCell(key: number): StaticBlockCell {
+    const words = new Uint32Array(STATIC_ROW.WORDS), floats = new Float32Array(words.buffer);
+    words[STATIC_ROW.MATERIAL] = NO_INDEX;
+    words[STATIC_ROW.FLAGS] = DRAW_FLAGS.CASTS | DRAW_FLAGS.RECEIVES;
+    floats.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 3], STATIC_ROW.MATRIX);
+    return { key, header: { origin: [0, 0, 0], assets: [0], layerRuns: [{ layer: 0, draws: 1 }] }, json: { statics: { entries: [], materialSets: [] } }, draws: { words, floats, rows: 1 } };
+  }
+
+  /** A World with a cell's proxy decoded, drawn by a worker for a while; its cell's blocks and its proxies. */
+  async function drawnWithProxy(worker: FakeWorker) {
+    const world = World.require();
+    scene();
+    const route = staticBlockRoute(world), proxies = hlodProxiesOf(world);
+    route.bind(["builtin:cube"]);
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 2);
+    return { world, route, proxies, s };
+  }
+
+  function decode(proxies: ReturnType<typeof hlodProxiesOf>): void {
+    const header = { cell: "0,0,0", layer: "hlod", origin: [0, 0, 3], bounds: [-0.5, -0.5, 2.5, 0.5, 0.5, 3.5], triangles: 12, sourceTriangles: 48, materials: [""], casterTexel: 2 };
+    proxies.decoded.push({ header: header as never, meshes: meshesIfLoaded("builtin:cube")! });
+    proxies.opacity = new Float32Array([0]);
+    proxies.version++;
+  }
+
+  it("neither is ready while the worker compiles what the frame that listed it asked for, and both are once it has", async () => {
+    const { world, route, proxies, s } = await drawnWithProxy(new FakeWorker());
+    compiling = 3;
+    route.blocks.show(cubeCell(7), 1);
+    decode(proxies);
+    const states: boolean[] = [];
+    for (let i = 0; i < 8; i++) {
+      await frames(s, world, 1);
+      states.push(route.blocks.drawn(7), proxies.drawable!(0));
+    }
+    expect(states, "the cell's proxy stands in for it, and the proxy waits too").toEqual(states.map(() => false));
+    compiling = 0;
+    await frames(s, world, 3);
+    expect([route.blocks.drawn(7), proxies.drawable!(0)]).toEqual([true, true]);
+    // another object's pipelines are not theirs
+    compiling = 2;
+    await frames(s, world, 3);
+    expect([route.blocks.drawn(7), proxies.drawable!(0)]).toEqual([true, true]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("an answer to a frame before the one that listed it says nothing of its pipelines", async () => {
+    const worker = new FakeWorker();
+    const { world, route, proxies, s } = await drawnWithProxy(worker);
+    compiling = 0;
+    worker.hold = true;
+    await frames(s, world, 1); // a frame without them, its answer (none pending) on its way
+    compiling = 3;
+    route.blocks.show(cubeCell(7), 1);
+    decode(proxies);
+    await frames(s, world, 1); // the frame that lists the cell: its pipelines are asked for here
+    const quiet = [route.blocks.drawn(7), proxies.drawable!(0)];
+    worker.release(); // both answers, the one with none pending first
+    await settle();
+    for (let i = 0; i < 4; i++) {
+      await frames(s, world, 1);
+      quiet.push(route.blocks.drawn(7), proxies.drawable!(0));
+    }
+    expect(quiet).toEqual(quiet.map(() => false));
+    compiling = 0;
+    await frames(s, world, 3);
+    expect([route.blocks.drawn(7), proxies.drawable!(0)]).toEqual([true, true]);
+  });
+
+  it("waits again for a worker started in a dead one's place, and reads the page module's own count for neither", async () => {
+    const workers: FakeWorker[] = [];
+    const world = World.require();
+    scene();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube"]);
+    const s = surface(world, () => {
+      const made = new FakeWorker();
+      workers.push(made);
+      return made;
+    });
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    compiling = 3;
+    route.blocks.show(cubeCell(7), 1);
+    await frames(s, world, 4);
+    pageReads = 0;
+    await frames(s, world, 2);
+    expect(pageReads).toBe(0);
+    workers[0]!.onerror!({ message: "crash" });
+    await settle();
+    await frames(s, world, 4);
+    expect(workers).toHaveLength(2);
+    expect(route.blocks.drawn(7)).toBe(false);
+    compiling = 0;
+    await frames(s, world, 3);
+    expect(route.blocks.drawn(7)).toBe(true);
   });
 });
 

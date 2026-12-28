@@ -96,6 +96,7 @@ function blankAnswer(): Answer {
     drawListsMs: 0,
     pipelinesMade: 0,
     shadersMade: 0,
+    pipelinesPending: 0,
     buffer: new ArrayBuffer(0),
     answers: null,
     draws: null,
@@ -370,7 +371,7 @@ export class WorkerCore {
   }
 
   /** What `run` found, for the `framed` answer: one object, filled again each frame. */
-  private readonly ran = { frame: 0, code: 0, dropped: false, executed: false, views: 0, ranges: 0, instances: 0, drawCalls: 0, triangles: 0, drawListsMs: 0, pipelinesMade: 0, shadersMade: 0 };
+  private readonly ran = { frame: 0, code: 0, dropped: false, executed: false, views: 0, ranges: 0, instances: 0, drawCalls: 0, triangles: 0, drawListsMs: 0, pipelinesMade: 0, shadersMade: 0, pipelinesPending: 0 };
 
   /**
    * Step 5, at the frame's animation frame (`WorkerPacer`): one packet, one frame of the core (the file's header, "A
@@ -395,7 +396,7 @@ export class WorkerCore {
     const began = clock.now();
     const r = this.ran;
     r.dropped = r.executed = false;
-    r.views = r.ranges = r.instances = r.drawCalls = r.triangles = r.drawListsMs = r.pipelinesMade = r.shadersMade = 0;
+    r.views = r.ranges = r.instances = r.drawCalls = r.triangles = r.drawListsMs = r.pipelinesMade = r.shadersMade = r.pipelinesPending = 0;
     // The frame's own size, given the canvas and the present surface in this task, just before the draw (W9′).
     if (message.width > 0 && message.height > 0 && (message.width !== this.width || message.height !== this.height)) this.resize(message.width, message.height);
     this.retryPresent();
@@ -469,6 +470,7 @@ export class WorkerCore {
     a.drawListsMs = r.drawListsMs;
     a.pipelinesMade = r.pipelinesMade;
     a.shadersMade = r.shadersMade;
+    a.pipelinesPending = r.pipelinesPending;
     a.buffer = message.buffer;
     a.answers = null;
     const taken = this.taken;
@@ -575,7 +577,7 @@ export class WorkerCore {
   private answerUnrun(message: FrameMessage, status: number): void {
     const r = this.ran;
     r.dropped = r.executed = false;
-    r.views = r.ranges = r.instances = r.drawCalls = r.triangles = r.drawListsMs = r.pipelinesMade = r.shadersMade = 0;
+    r.views = r.ranges = r.instances = r.drawCalls = r.triangles = r.drawListsMs = r.pipelinesMade = r.shadersMade = r.pipelinesPending = 0;
     r.frame = message.length >= PACKET_HEADER.stride ? u32At(new Uint8Array(message.buffer, 0, PACKET_HEADER.stride), PACKET_HEADER.fields.frame.offset) : 0;
     r.code = status;
     this.planned = false;
@@ -672,7 +674,8 @@ export class WorkerCore {
   /**
    * Reads the results ring's records into the frame stats the core answers (as `frame/frameStats.ts` does on the page:
    * the passes' GPU times, the pipelines made, the plan's list time; the shaders made from the diagnostics' running
-   * count), then acknowledges them. A refused frame's stats are left as they were.
+   * count, and the pipelines still to be made, which this frame's draws asked for among others), then acknowledges
+   * them. A refused frame's stats are left as they were.
    */
   private acknowledge(host: CoreHost, summary: PlanResult): void {
     const writer = this.statsWriter, stats = this.stats, r = this.ran;
@@ -683,7 +686,8 @@ export class WorkerCore {
     if (summary.refused) return;
     r.drawListsMs = stats.drawListsMs;
     r.pipelinesMade = stats.pipelinesMade;
-    const made = host.diagnostics().shadersMade;
+    const counts = host.diagnostics(), made = counts.shadersMade;
+    r.pipelinesPending = counts.pipelinesPending;
     r.shadersMade = (made - this.shadersSeen) >>> 0;
     this.shadersSeen = made;
   }

@@ -15,7 +15,8 @@
  *
  * **When a proxy may stand in** (`HlodProxies.drawable`, which the rows answer for their World): once its rows are made,
  * its meshes' bytes are in the core, and the pipelines its first draw asks for are made. For the last, a proxy still
- * hidden is listed at {@link WARMING}, a fade that keeps no pixel, until the core has no pipeline pending. Until then
+ * hidden is listed at {@link WARMING}, a fade that keeps no pixel, until the core has no pipeline pending (of a core in a
+ * worker: until it answered so of a frame that listed the proxy, `corePipelines.ts`). Until then
  * the selection leaves the cell, or the coarser proxy, drawn.
  *
  * **Occlusion** (ADR 0786 §2.4; `layouts.md` §12, `occlusion_role` 4; as `OcclusionPass.gatherProxyOccluders`): each
@@ -50,6 +51,7 @@ import { BATCH_FLAGS, DRAWABLE_FLAGS, OCCLUSION_ROLE_PROXY, STATIC_BLOCK, STATIC
 import { meshBounds } from "../../visibility/bounds";
 import { occluderGeometry } from "../../visibility/occlusion/occluders";
 import type { CoreHost, FrameCapacities } from "../CoreHost";
+import { corePipelines } from "../corePipelines";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
 import { Occluders } from "../Occluders";
 import { HeldDraws, type HeldDraw, type StaticShared } from "./heldDraws";
@@ -97,6 +99,8 @@ interface Entry {
   /** Every row made and written. */
   made: boolean;
   stage: Stage;
+  /** The mark of the frame that first listed it, once {@link Stage.Warming} (`corePipelines.ts`). */
+  mark: number;
   /** Whether its block row was last written shown, and the fade it was written with (NaN: never written). */
   shown: boolean;
   fade: number;
@@ -267,7 +271,7 @@ export class HlodRows {
     this.drawables += meshes.length;
     this.blockRows++;
     this.host.reserve(STATIC_BLOCK.id, 1); // the table has no rows until it is asked for some (P13)
-    const entry: Entry = { proxy, draws, handles, occluders, sortIds, matrix, block: 0, made: false, stage: Stage.Sending, shown: false, fade: NaN };
+    const entry: Entry = { proxy, draws, handles, occluders, sortIds, matrix, block: 0, made: false, stage: Stage.Sending, mark: 0, shown: false, fade: NaN };
     for (let i = 0; i < meshes.length; i++) this.occlude(entry, i);
     return entry;
   }
@@ -292,7 +296,8 @@ export class HlodRows {
     if (e.stage === Stage.Sending) {
       for (let i = 0; i < e.draws.length; i++) if (!e.draws[i]!.batch.mesh.sent) return;
       e.stage = Stage.Warming; // listed by this frame, whose draws ask for its pipelines
-    } else if (this.host.diagnostics().pipelinesPending === 0) e.stage = Stage.Drawable;
+      e.mark = corePipelines(this.host).mark();
+    } else if (corePipelines(this.host).settled() >= e.mark) e.stage = Stage.Drawable;
   }
 
   private make(e: Entry): boolean {
