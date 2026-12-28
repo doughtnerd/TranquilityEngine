@@ -9,8 +9,9 @@
  * - **When.** Only as a frame begins, so all of a frame's renderers draw one bake: in `beginFrame` (Babylon's mesh
  *   feature calls it before it asks for any), or in `coming`, called once a frame by a drawer that keeps the old bake
  *   until the new one's images are there and takes it up itself (`defer`, `take`, `refuse`: the core frame's
- *   `lightmapRows.ts`). For the others a bake read is drawn at once. Where several surfaces draw one World each counts
- *   its frames, and the quiet time is as many times shorter.
+ *   `lightmapRows.ts`). For the others a bake read is drawn at once. What the quiet time counts is the World's frames,
+ *   each once, whoever looks and however often: its steps (`Time.frameCount`); of a World drawn without being stepped
+ *   (paused, or the editor's), the looks a sixtieth of a second apart.
  * - **Which entry.** By `lightmapNodeKey`: the node ids from just below its scene node down to it, joined by `/`. The
  *   editor's bake writes the same keys (it calls this function on its own World's nodes).
  * - **Static check (§1).** A renderer's world matrix is kept when it first gets its lightmap. If its node moves after
@@ -136,6 +137,9 @@ interface SurfaceState {
   matrix: Float32Array | null;
 }
 
+/** A frame of a World that is drawn without being stepped, and how much sooner than that its next look may come. */
+const FRAME_MS = 1000 / 60, EARLY_MS = 2;
+
 /** The last generation of any World's: Worlds drawn by one surface in turn share its textures, which it frees by it. */
 let generations = 0;
 const NONE_COMING: readonly ComingBake[] = [];
@@ -189,6 +193,9 @@ export class WorldLightmaps {
   /** Renderers given slots this frame and last frame (`beginFrame`): `active` reads both, so a frame's order doesn't matter. */
   private current = 0;
   private previous = 0;
+  /** The World's step counted last ({@link nextFrame}), and when a look was counted since (-1: none was). */
+  private frame = -1;
+  private frameAt = -1;
 
   constructor(
     private readonly world: World,
@@ -247,14 +254,19 @@ export class WorldLightmaps {
 
   /** The frame's look at the folders: reads those that hold a new bake. With nothing heard of, a few comparisons. */
   private look(): void {
-    let turned = false, moved = false;
+    let turned = false, moved = false, asked = false, frame = false;
     for (let i = 0; i < this.list.length; i++) {
       const s = this.list[i]!;
-      if (s.coming !== null && s.watch.pending) {
+      if (!s.watch.pending) continue;
+      if (s.coming !== null) {
         s.coming = null; // its files are being written again
         moved = true;
       }
-      if (!s.watch.step()) continue;
+      if (!asked) {
+        asked = true;
+        frame = this.nextFrame();
+      }
+      if (!s.watch.step(frame)) continue;
       const { bake, failed } = this.read(s.scene);
       if (this.deferring === 0) {
         s.bake = bake;
@@ -266,6 +278,22 @@ export class WorldLightmaps {
     }
     if (moved) this.arriving = this.list.flatMap((s) => s.coming ?? []);
     if (turned) this.turn();
+  }
+
+  /** Whether this look is the first in a frame of the World's (see the file's header). */
+  private nextFrame(): boolean {
+    const frame = this.world.time.frameCount;
+    if (frame !== this.frame) {
+      this.frame = frame;
+      this.frameAt = -1; // not asked for: a World that is stepped needs no clock
+      return true;
+    }
+    if (this.world.inFrame) return false;
+    const now = performance.now();
+    if (this.frameAt < 0) this.frameAt = now;
+    if (now - this.frameAt < FRAME_MS) return false;
+    this.frameAt = Math.max(this.frameAt + FRAME_MS, now - EARLY_MS);
+    return true;
   }
 
   /** `bake`, or every one, comes no more; the scene it was of, or null when it was not coming. */

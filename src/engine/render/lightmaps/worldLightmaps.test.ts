@@ -50,10 +50,11 @@ describe("a World's lightmaps read again", () => {
     return slot ? `${slot.atlas.lightUrl} at ${slot.scaleOffset[0]}` : "none";
   };
   const drawn = (): string[] => [drawnBy("a"), drawnBy("b")];
-  /** A frame of 20 ms, as the mesh feature begins one. */
-  function frame(): void {
-    now += 20;
-    lightmaps.beginFrame();
+  /** A frame of the World, `ms` long, as the mesh feature begins one: once for each of its `drawers`. */
+  function frame(ms = 20, drawers = 1): void {
+    now += ms;
+    engine.world.advanceClock(ms / 1000);
+    for (let i = 0; i < drawers; i++) lightmaps.beginFrame();
   }
   /** Frames, and what each distinct one drew. */
   function frames(n: number, seen = new Set<string>()): Set<string> {
@@ -127,6 +128,86 @@ describe("a World's lightmaps read again", () => {
     frame();
     expect(drawnBy("a")).toBe("new-0 at 1");
     expect(parses).toBe(2);
+  });
+
+  /** The frames until `a` draws other than now. */
+  function framesTo(next: () => void, most = 100_000): number {
+    const before = drawnBy("a");
+    for (let i = 1; i <= most; i++) {
+      next();
+      if (drawnBy("a") !== before) return i;
+    }
+    return Infinity;
+  }
+
+  it("counts a frame of the World once, however many drawers look and however often (Q40)", () => {
+    written(JSON_FILE, bake(0.25));
+    const alone = framesTo(() => frame(20, 1));
+    written(JSON_FILE, bake(1));
+    expect([alone, framesTo(() => frame(20, 3))]).toEqual([31, 31]);
+    // inside a step the second look may come late in a slow frame
+    written(JSON_FILE, bake(0.25));
+    const surface = { sync: () => [0, 1].forEach(() => ((now += 40), lightmaps.beginFrame())), render: () => {} };
+    expect(framesTo(() => engine.world.step(0.08, { surface }))).toBe(31);
+  });
+
+  it("counts the frames of a World drawn without being stepped, no more than 60 a second (Q40)", () => {
+    const redraw = (ms: number) => () => ((now += ms), lightmaps.beginFrame());
+    written(JSON_FILE, bake(0.25));
+    expect(framesTo(redraw(20))).toBe(32); // the first is still the last step's
+    written(JSON_FILE, bake(1));
+    expect(framesTo(redraw(5))).toBeGreaterThan(100); // half a second
+    const ended = _beginBakeWrite("s.lightmaps");
+    written(JSON_FILE, bake(0.5));
+    ended();
+    expect(framesTo(redraw(0))).toBe(1); // the editor's own bake: the first drawn after its end
+  });
+
+  it("gives up a writer that never ends after a minute, however many frames that is (Q40)", () => {
+    const seconds = (hertz: number, size: number): number => {
+      const never = _beginBakeWrite("s.lightmaps");
+      try {
+        written(JSON_FILE, bake(size));
+        return framesTo(() => frame(1000 / hertz)) / hertz;
+      } finally {
+        never();
+        frame(); // the end is read
+      }
+    };
+    expect(seconds(240, 0.25)).toBeCloseTo(60, 0);
+    expect(seconds(60, 1)).toBeCloseTo(60, 0);
+    expect(seconds(20, 0.25)).toBeCloseTo(180, 0); // slower than 60 a second, the frames count: 3,600
+  });
+
+  it("counts no time in which no frame ran: a writer is not given up for a page that was hidden (Q40)", () => {
+    const never = _beginBakeWrite("s.lightmaps");
+    written(JSON_FILE, bake(0.25));
+    frames(100);
+    now += 3_600_000;
+    frames(100);
+    expect(drawnBy("a")).toBe("old-0 at 0.5");
+    never();
+  });
+
+  it("gives a writer up for one World and not for another before its own count; one made since does not wait for it (Q40)", () => {
+    const never = _beginBakeWrite("s.lightmaps");
+    const other = new WorldLightmaps(engine.world); // as another World's of the scene, drawn less often
+    const draws = (l: WorldLightmaps) => l.slotsOf(engine.world._componentsOfType(MeshRenderer).find((r) => r.node.name === "a")!)?.slot(0)?.scaleOffset[0] ?? null;
+    other.beginFrame();
+    expect(draws(other)).toBeNull(); // first drawn while its folder is written
+    written(JSON_FILE, bake(0.25));
+    let n = 0;
+    const next = (): void => {
+      frame();
+      if (n++ % 2 === 0) other.beginFrame();
+    };
+    expect(framesTo(next)).toBeLessThan(3700);
+    expect(draws(other)).toBeNull();
+    const made = new WorldLightmaps(engine.world);
+    expect(draws(made)).toBe(0.25);
+    for (let i = 0; i < 3600; i++) next();
+    expect(draws(other)).toBe(0.25);
+    never();
   });
 
   it("has no lightmaps for a World first drawn while its folder is written, until it is", () => {
