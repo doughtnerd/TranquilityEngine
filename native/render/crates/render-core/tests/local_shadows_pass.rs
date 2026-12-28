@@ -1961,6 +1961,59 @@ fn two_losses_in_a_row_under_the_shadow_passes_post_nothing_and_the_last_device_
     assert_eq!(frames, first);
 }
 
+/// The correctness review's C13, `fade_warm.rs`' twin for the casters: while a casting batch crossfades, the shadow
+/// passes ask for the key without the fade beside the fading one (a point face's with the movers' over it), so the
+/// frame the batch stops fading its shadow is drawn in every map.
+#[test]
+fn the_frame_a_fading_caster_stops_fading_every_map_draws_it_with_a_pipeline_made_while_it_faded() {
+    use render_abi::{tables::batch_flags, Batch};
+    let mut scene = Scene::new();
+    scene.sun();
+    scene.spot(SPOT_AT);
+    scene.point(POINT_AT);
+    let material = scene.opaque();
+    let mesh = scene.host.cube(&mut scene.device);
+    let batch = scene.host.batch(mesh, material);
+    let fades = |scene: &mut Scene, flags: u16| {
+        let log_rows = scene.host.capacities.log_rows;
+        common::write(
+            &mut scene.host.core,
+            gbuffer_host::BATCH,
+            Batch::flags.index(),
+            common::row(batch),
+            flags,
+            1,
+            log_rows,
+        );
+    };
+    fades(&mut scene, batch_flags::LIVE | batch_flags::FADE);
+    let drawable = scene.host.drawable(batch, cube_at([0.0; 3], 2.0));
+    scene.casts(drawable, true);
+    let mut seen = [false; 3];
+    let mut log = scene.end();
+    for _ in 0..PATIENCE {
+        maps_drawing_the_cube(&log, &mut seen);
+        log = scene.frame();
+    }
+    assert_eq!(seen, [true; 3], "every map draws the fading cube");
+    let [pending, ready, failed] = *scene.host.core.pipeline.pipelines.stats();
+    assert_eq!((pending, failed), (0, 0));
+
+    // the crossfade ends, in a frame that draws every map again (the cube moved)
+    scene.begin();
+    fades(&mut scene, batch_flags::LIVE);
+    scene.place(drawable, cube_at([0.1, 0.0, 0.0], 2.0));
+    let log = scene.end();
+    let mut seen = [false; 3];
+    maps_drawing_the_cube(&log, &mut seen);
+    let stats = *scene.host.core.pipeline.pipelines.stats();
+    assert_eq!(
+        (seen, stats),
+        ([true; 3], [0, ready, 0]),
+        "the cascade, the spot map and the point face draw it at once, and no pipeline is first asked for then"
+    );
+}
+
 // --- A shadow list cut short -----------------------------------------------------------------------------------------
 
 #[test]
