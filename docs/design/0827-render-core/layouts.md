@@ -2040,9 +2040,14 @@ index; one record grew at its end (the draw log's entry). What the wave's passes
   per level the host writes, **`texture_stage(len) -> address`** (A1, appended): `len` bytes of the module's memory
   for one level, valid until the next `texture_stage`, `texture_write` or `texture_free`, 0 when refused;
   `texture_write(tex, mip, ptr, len) -> taken` (A2): the level's texels, rows top to bottom as sampled, `width × 4`
-  bytes a row; 1 when the core took the level, 0 when not (no core, no device yet, a handle not live, a level the
-  texture has not, a length that is not the level's, or the device refused): the host keeps a level not taken and
-  offers it again each frame until it is (wave 3's review; section 5.1 gave it no result). Last **`texture_free(tex) -> status`** (A2, appended): destroys the texture, its slot goes to a later one with
+  bytes a row; 1 when the core took the level; 0 when not and it may yet (no core, no device yet, no memory for it now,
+  a device going): the host keeps the level and offers it again each frame (wave 3's review; section 5.1 gave it no
+  result); **2 when this device never takes it** (Q30, as `mesh_commit`'s: a side past the device's
+  `maxTextureDimension2D`, which nothing said of a texture allocated before there was a device; a handle not live, a
+  level the texture has not, a length that is not the level's): the host drops the level, says it once by the texture's
+  file, draws the fallback (or the texture as it was, where the device holds that), and tries again when the file
+  changes or on another device. What a browser refuses only after the call, as an uncaptured error, is not in it.
+  Last **`texture_free(tex) -> status`** (A2, appended): destroys the texture, its slot goes to a later one with
   a new generation; `NotInitialised` without a core, `BadArgument` for a handle not live, `Ok`.
 - **The samplers as Babylon's** (wave 3's review). [`material_sampler`](#material_sampler) gains bit 3, `MIRROR`
   (mirrored repeat along the axes not clamped: an image whose import settings say `mirror`), and `NEAREST` is read as
@@ -3236,6 +3241,11 @@ rectangle is `VertexCtx.inst_st` and the second UV set `VertexCtx.uv2` (`uv` unt
 stream). The host sends an atlas with the PNG's top row first (v 0), linear, one level, its bytes unpremultiplied
 (`frame/lightmapRows.ts`). Nothing reads them until the decode (CM4), which has to fetch at level 0 inside the
 chart itself: the slots' sampler is the material row's, not the atlas's (`POINT`, clamp).
+
+**A scene that draws a bake keeps drawing it through a device loss**, whatever happened to its files since (Q36, Q31).
+The host keeps each atlas image's PNG, as it was read, for as long as the bake is the World's, and gives the row's
+textures from it again on a new device: about a byte a texel, 35 MB for four directional 2,048 × 2,048 atlases, which
+are 134 MB of textures.
 
 ### Kinds and casters against a material's code
 

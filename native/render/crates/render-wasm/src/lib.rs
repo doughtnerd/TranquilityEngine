@@ -97,7 +97,9 @@ pub use exports::lights::lights_block;
 pub use exports::lists::{batch_writes, batch_written, local_casters};
 pub use exports::occlusion::{occlusion_block, occlusion_geometry, occlusion_occluder};
 pub use exports::skin::skin_palette_ptr;
-pub use exports::textures::{texture_alloc, texture_free, texture_stage, texture_write};
+pub use exports::textures::{
+    texture_alloc, texture_free, texture_stage, texture_write, TEXTURE_REFUSED_FOR_GOOD,
+};
 
 // The core frame's exports (ADR 0834; seam T11 of `docs/plans/2026-12-core-frame.md`), stubs in their tasks' files
 // until each task fills its own: the frame (C6), present surfaces (D23; the attach, which takes a canvas, is in

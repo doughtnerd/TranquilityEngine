@@ -78,7 +78,12 @@ beforeEach(async () => {
   });
 });
 
+/** The end of a write a test began: a failed test's must not hold the next one's folder. */
+let ending: (() => void) | null = null;
+
 afterEach(() => {
+  ending?.();
+  ending = null;
   surface?.dispose();
   surface = null;
   host = null;
@@ -100,6 +105,7 @@ async function start(): Promise<World> {
 /** Frames, each with time for an atlas to be read and unpacked. */
 async function frames(world: World, n = 4): Promise<void> {
   for (let i = 0; i < n; i++) {
+    world.advanceClock(1 / 60);
     surface!.sync(world);
     surface!.render(world);
     await new Promise((done) => setTimeout(done, 10));
@@ -208,7 +214,8 @@ describe("a baked scene's lightmaps on the core frame", () => {
     await frames(world);
     expect(of("a").light).not.toBe(0);
     expect([of("c").lightmapped, of("c").light]).toEqual([true, 0]);
-    expect(warn.mock.calls.filter((w) => String(w[0]).includes("couldn't load the texture"))).toHaveLength(1);
+    // by its scene's file: its URL is a blob's name in the editor
+    expect(warn.mock.calls.map((w) => String(w[0])).filter((t) => t.includes("couldn't load the texture"))).toEqual([expect.stringContaining('light 1 of "s.scene.json"\'s lightmaps')]);
   });
 
   it("lets a renderer that moves, is turned off or is destroyed go back, and frees an atlas with its last batch", async () => {
@@ -347,7 +354,73 @@ describe("a baked scene's lightmaps on the core frame", () => {
     expect(live()).toBe(2);
   }, 60_000);
 
-  it.each(["texture_alloc", "texture_stage"] as const)("keeps a scene's old bake, said once with why, when the core refuses an atlas of the new one (%s), and takes another scene's meanwhile (Q25)", async (refusing) => {
+  /** An image of `data` at a URL a write can take away, as the editor's project serves its files (`editor/projects.ts`). */
+  const revocable = async (data: Uint8Array): Promise<string> => URL.createObjectURL(new Blob([(await encodePng({ width: 4, height: 2, channels: 4, depth: 8, data })) as BlobPart]));
+  /** Writes an image as the editor does: the old one's URL revoked, then the new one's announced. */
+  async function rewritten(file: string, data: Uint8Array): Promise<void> {
+    const old = files[`s.lightmaps/${file}`] as string, now = await revocable(data);
+    URL.revokeObjectURL(old);
+    written(file, now);
+  }
+
+  it.each(["is refused", "is being written", "still loads", "is refused, by a surface made since"])("draws the bake it drew after a device loss, though the editor's write took its files away, while the new one %s (Q36, Q31)", async (what) => {
+    files["s.lightmaps/light-0.png"] = await revocable(LIGHT);
+    files["s.lightmaps/dir-0.png"] = await revocable(DIRECTION);
+    files["s.lightmaps/light-1.png"] = await revocable(FLAT);
+    const { world, light, given } = await rebaking();
+    const asks = globalThis.fetch;
+    let asked = 0;
+    const ended = (ending = _beginBakeWrite("s.lightmaps"));
+    if (what === "still loads") vi.stubGlobal("fetch", (from: string) => (asked++, String(from).startsWith("blob:") ? new Promise(() => {}) : asks(from)));
+    await rewritten("light-0.png", texels(60));
+    await rewritten("dir-0.png", DIRECTION);
+    await rewritten("light-1.png", FLAT);
+    if (what.startsWith("is refused")) written("light-1.png", "data:image/png;base64,AAAA");
+    written("lightmaps.json", MOVED);
+    if (what !== "is being written") ended();
+    const refused = (): boolean => warn.mock.calls.some((w) => /new lightmaps of/.test(String(w[0])));
+    await framesUntil(world, () => what === "is being written" || (what === "still loads" ? asked > 0 : refused()));
+    await frames(world, 2);
+    expect(pair(light("a"))).toBe("old light, old place");
+
+    if (what.endsWith("made since")) {
+      surface!.dispose();
+      surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" });
+      expect(await surface.started).toBe(true);
+    } else {
+      given.forEach((texture) => (texture.bytes = new Uint8Array(0)));
+      host!.attachNullDevice();
+    }
+    await frames(world, 1);
+    expect(of("a").light).toBe(0);
+    await framesUntil(world, () => ["a", "c"].every((name) => of(name).light !== 0) && of("a").direction !== 0);
+    expect([of("a").light !== 0, of("a").direction !== 0, of("c").light !== 0, of("a").st[0]]).toEqual([true, true, true, 0.5]);
+    if (!what.endsWith("made since")) expect([light("a"), light("c")]).toEqual([LIGHT, FLAT]);
+    expect(warn.mock.calls.filter((w) => /couldn't be made|couldn't load/.test(String(w[0])))).toEqual([]);
+
+    // and the new one as ever, once it can be had
+    if (what !== "is being written") return;
+    ended();
+    await framesUntil(world, () => light("a")?.[0] === 60);
+    expect(pair(light("a"))).toBe("new light, new place");
+  }, 60_000);
+
+  it("draws the bytes it took after a device loss though the same URL serves another bake's by then (Q31)", async () => {
+    const png = async (data: Uint8Array): Promise<Uint8Array> => encodePng({ width: 4, height: 2, channels: 4, depth: 8, data });
+    const served: Record<string, Uint8Array> = { "http://game/light-0.png": await png(LIGHT), "http://game/dir-0.png": await png(DIRECTION), "http://game/light-1.png": await png(FLAT) };
+    for (const at of Object.keys(served)) files[at.replace("http://game", "s.lightmaps")] = at;
+    const read = globalThis.fetch;
+    vi.stubGlobal("fetch", (from: string) => (from in served ? Promise.resolve(new Response(served[from] as BodyInit)) : read(from)));
+    const { world, light, given } = await rebaking();
+    served["http://game/light-0.png"] = await png(texels(60));
+    given.forEach((texture) => (texture.bytes = new Uint8Array(0)));
+    host!.attachNullDevice();
+    await frames(world, 1);
+    await framesUntil(world, () => of("a").light !== 0 && of("c").light !== 0);
+    expect([light("a"), light("c")]).toEqual([LIGHT, FLAT]);
+  }, 60_000);
+
+  it.each(["texture_alloc", "texture_stage", "texture_write"] as const)("keeps a scene's old bake, said once with why, when the core refuses an atlas of the new one (%s), and takes another scene's meanwhile (Q25, Q30)", async (refusing) => {
     files["t.scene.json"] = { format: "myco.scene@5", nodes: [node("t", 5)] };
     const place = (x: number): object => ({ ...bake({ t: { atlas: 0, scaleOffset: [x, 1, 0, 0] } }), atlases: [{ width: 4, height: 2, light: "light-0.png" }] });
     files["t.lightmaps/lightmaps.json"] = place(0.5);
@@ -358,7 +431,11 @@ describe("a baked scene's lightmaps on the core frame", () => {
     const call = host!.memory.call, texture_stage = call.texture_stage!;
     const texture_alloc = vi.mocked(call.texture_alloc!).getMockImplementation()!; // (`rebaking` counts through it)
     if (refusing === "texture_alloc") vi.spyOn(call, "texture_alloc").mockImplementation((width, ...rest) => (width === 8 ? 0 : texture_alloc(width, ...rest)));
-    else vi.spyOn(call, "texture_stage").mockImplementation((length) => (length === larger.length ? 0 : texture_stage(length)));
+    else if (refusing === "texture_stage") vi.spyOn(call, "texture_stage").mockImplementation((length) => (length === larger.length ? 0 : texture_stage(length)));
+    else {
+      const texture_write = vi.mocked(call.texture_write!).getMockImplementation()!;
+      vi.spyOn(call, "texture_write").mockImplementation((handle, level, at, length) => (length === larger.length ? 2 : texture_write(handle, level, at, length))); // 2: refused for good
+    }
     warn.mockClear();
     written("light-0.png", wide);
     written("dir-0.png", await url(DIRECTION));
@@ -427,7 +504,7 @@ describe("a baked scene's lightmaps on the core frame", () => {
     const { world, light } = await rebaking();
     let asked = 0;
     vi.stubGlobal("fetch", () => (asked++, new Promise(() => {})));
-    const ended = _beginBakeWrite("s.lightmaps");
+    const ended = (ending = _beginBakeWrite("s.lightmaps"));
     written("lightmaps.json", MOVED);
     if (what !== "being written") {
       ended();
@@ -436,6 +513,7 @@ describe("a baked scene's lightmaps on the core frame", () => {
     vi.restoreAllMocks();
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const frame = (): void => {
+      world.advanceClock(1 / 60);
       surface!.sync(world);
       surface!.render(world);
     };

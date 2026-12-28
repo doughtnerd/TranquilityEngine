@@ -21,6 +21,13 @@
  * refused holds no other back. When a folder holds a new bake: `render/bakeWrites.ts`. The table has 65,535 textures, so
  * the old atlases and the new stand in it side by side.
  *
+ * **A scene that draws a bake keeps drawing it through a device loss**, whatever happened to its files since (Q36, Q31):
+ * a write of the editor takes the old images' URLs away before the new bake is even read, and a URL may serve another
+ * bake's image by then. So the PNG of each image read is kept, as it came, beside its atlas ({@link imagesOf}) for as
+ * long as the bake is the World's, coming or drawn, and is what a new device, or another surface, is given. The PNGs,
+ * not the texels: about a byte a texel, a quarter of what the GPU holds (the tech demo's 2,048 × 2,048 atlas: 4.5 MB of
+ * light, 4.2 MB of direction; a scene of four such, 35 MB beside 134 MB of textures).
+ *
  * **Counted:** a row and its textures go with the last batch that holds them. A steady frame compares a few numbers.
  */
 import { decodePng } from "../../../core/png";
@@ -43,17 +50,43 @@ export interface LightmapRow {
 interface Row extends LightmapRow {
   handle: number;
   /** The atlas's images (null: none; "" of a placeholder is none too). */
-  readonly light: TextureInfo | null;
-  readonly direction: TextureInfo | null;
+  readonly light: AtlasImage | null;
+  readonly direction: AtlasImage | null;
   users: number;
   /** The row names every texture it has, whole on the core's device. */
   settled: boolean;
 }
 
+/** An atlas's image, and its file's bytes from when they are first asked for (null: not yet, or they could not be read). */
+interface AtlasImage extends TextureInfo {
+  readonly name: string;
+  readonly src: string;
+  png: Promise<Uint8Array> | null;
+}
+
+/** The images of each atlas drawn, kept while the bake it is of is held by its World (see the file's header). */
+const images = new WeakMap<LightmapAtlas, { readonly light: AtlasImage | null; readonly direction: AtlasImage | null }>();
+
+function imagesOf(atlas: LightmapAtlas): { readonly light: AtlasImage | null; readonly direction: AtlasImage | null } {
+  let of = images.get(atlas);
+  if (of === undefined) {
+    const image = (url: string | null, what: string): AtlasImage | null => (url ? { image: null, src: url, mimeType: "image/png", name: `${what} ${atlas.index} of "${atlas.scene}"'s lightmaps`, png: null } : null);
+    images.set(atlas, (of = { light: image(atlas.lightUrl, "light"), direction: image(atlas.directionUrl, "direction") }));
+  }
+  return of;
+}
+
 /** The decoder of an atlas's image: exact bytes, the top row first (see the file's header). */
 const decodeAtlas: ImageDecoder = async (texture) => {
-  const png = await decodePng(await fetchAssetBytes((texture as TextureInfo).src!));
-  const { width, height, channels, depth, data } = png;
+  const image = texture as AtlasImage;
+  let bytes: Uint8Array;
+  try {
+    bytes = await (image.png ??= fetchAssetBytes(image.src));
+  } catch (err) {
+    image.png = null;
+    throw err;
+  }
+  const { width, height, channels, depth, data } = await decodePng(bytes);
   if (channels !== 4 || depth !== 8) throw new Error("a lightmap atlas is an 8-bit RGBA PNG");
   return { width, height, data: data as Uint8Array };
 };
@@ -79,7 +112,8 @@ export class LightmapRows {
   private readonly coming: Row[] = [];
 
   constructor(private readonly context: CoreFrameContext) {
-    this.textures = new MaterialTextures(context, decodeAtlas, 1, (image) => this.coming.some((row) => row.light === image || row.direction === image));
+    // (one of a bake that is coming is `follow`'s to say)
+    this.textures = new MaterialTextures(context, decodeAtlas, 1, (image) => (this.coming.some((row) => row.light === image || row.direction === image) ? null : (image as AtlasImage).name));
     this.attaches = context.host.deviceAttaches;
   }
 
@@ -138,7 +172,8 @@ export class LightmapRows {
   hold(atlas: LightmapAtlas): LightmapRow {
     let row = this.rows.get(atlas);
     if (row === undefined) {
-      row = { atlas, handle: 0, light: image(atlas.lightUrl), direction: image(atlas.directionUrl), users: 0, settled: false };
+      const { light, direction } = imagesOf(atlas);
+      row = { atlas, handle: 0, light, direction, users: 0, settled: false };
       this.rows.set(atlas, row);
       this.unsettled++;
       this.stale = true;
@@ -225,9 +260,4 @@ export class LightmapRows {
     }
     return (row.settled = (row.light === null || light !== 0) && (row.direction === null || direction !== 0));
   }
-}
-
-/** The image at `url` as a texture source takes one, or null for none and for a placeholder's "". */
-function image(url: string | null): TextureInfo | null {
-  return url ? { image: null, src: url, mimeType: "image/png" } : null;
 }

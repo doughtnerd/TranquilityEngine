@@ -89,10 +89,13 @@ fn with_a_device_texture_write_refuses_a_handle_not_live_a_level_it_has_not_and_
     assert_eq!(render_wasm::device_attach_null(), Status::Ok.code());
     let tex = render_wasm::texture_alloc(2, 2, 1, 1, 1);
     assert_ne!(tex, 0);
-    assert_eq!(render_wasm::texture_write(tex + 1, 0, 0, 0), 0); // a handle not live
-    assert_eq!(render_wasm::texture_write(tex, 1, 0, 0), 0); // one level
-    assert_eq!(render_wasm::texture_write(tex, 0, 0, 0), 0); // not the level's 16 bytes
+    // 2, refused for good (Q30): the same write is never taken, so the host does not offer it again
+    let refused = render_wasm::TEXTURE_REFUSED_FOR_GOOD;
+    assert_eq!(refused, 2);
+    assert_eq!(render_wasm::texture_write(tex + 1, 0, 0, 0), refused); // a handle not live
+    assert_eq!(render_wasm::texture_write(tex, 1, 0, 0), refused); // one level
+    assert_eq!(render_wasm::texture_write(tex, 0, 0, 0), refused); // not the level's 16 bytes
     assert_eq!(render_wasm::texture_free(tex), Status::Ok.code());
-    assert_eq!(render_wasm::texture_write(tex, 0, 0, 0), 0); // freed
+    assert_eq!(render_wasm::texture_write(tex, 0, 0, 0), refused); // freed
     render_wasm::core_dispose();
 }

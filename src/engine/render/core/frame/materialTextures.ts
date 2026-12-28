@@ -53,6 +53,12 @@
  * decoded image is dropped. A texture released while its level waits is no longer offered. A frame with nothing
  * waiting does nothing and allocates nothing.
  *
+ * **A level the device refuses for good** (`texture_write` answers 2: a texture past its largest side, which nothing
+ * said of one decoded before there was a device, or made on another) is dropped, not offered again (Q30). The texture is
+ * then as one that can't be read: said once, with why, the fallback, and {@link MaterialTextures.failure} answers it; or
+ * as it was, where the device holds it from before its file changed. It is tried again when its file changes, and on
+ * another device.
+ *
  * **A replaced device** (task F7): the core keeps every handle across an attach but not the texture (the fallback is
  * bound until its level 0 is written again), and no bytes. Every texture is declared in {@link MaterialTextures.assets}
  * (`assetsTextures.ts`) with a re-fetch key, and the source watches it for the core's own attaches: the frame's step
@@ -105,6 +111,8 @@ const FORMAT_SRGB = 1;
 const FORMAT_LINEAR = 2;
 /** `texture_alloc`'s `mips` for the full chain, made by the core (`GENERATE_MIPS`). */
 const GENERATE_MIPS = 0;
+/** What {@link MaterialTextures} hears of a level written: `texture_write`'s answers, and that it could not be staged. */
+const LATER = 0, TAKEN = 1, REFUSED_FOR_GOOD = 2, NOT_STAGED = -1;
 
 /** Every use a file's texture may be held under. */
 const USAGES: readonly TextureUsage[] = ["color", "data"];
@@ -113,7 +121,7 @@ const USAGES: readonly TextureUsage[] = ["color", "data"];
 interface TextureCalls {
   texture_alloc(width: number, height: number, depth: number, format: number, mips: number): number;
   texture_stage(length: number): number;
-  /** 1 when the core took the level, 0 when not (no device yet, a handle not live, a bad level or length). */
+  /** 1 when the core took the level, 0 when not and it may yet (no device, no memory now), 2 when this device never does. */
   texture_write(texture: number, mip: number, ptr: number, length: number): number;
   texture_free(texture: number): number;
 }
@@ -213,13 +221,13 @@ export class MaterialTextures implements MaterialTextureSource {
 
   /**
    * `levels`: every texture's `texture_alloc` `mips` (1: level 0 alone, a lightmap's), or absent, by the image's own
-   * settings. `saidByOwner`: whether an image that could not be made is its owner's to say ({@link failure}).
+   * settings. `called`: what a warning calls a texture; null for one whose failure is its owner's to say ({@link failure}).
    */
   constructor(
     private readonly context: CoreFrameContext,
     private readonly decode: ImageDecoder,
     private readonly levels?: 1,
-    private readonly saidByOwner: (texture: MaterialTextureRef) => boolean = () => false,
+    private readonly called: (texture: MaterialTextureRef) => string | null = nameOf,
   ) {
     this.calls = textureCalls(context.host);
     this.attaches = context.host.deviceAttaches;
@@ -312,8 +320,9 @@ export class MaterialTextures implements MaterialTextureSource {
     const kept = (why: string): null => {
       if (this.lost(entry)) {
         entry.failed = why;
-        console.warn(`[render] the texture ${nameOf(entry.texture)} went with the lost device and couldn't be made on the new device (${why}); it draws as the fallback until its file changes`);
-      } else if (changed) console.warn(`[render] the texture ${nameOf(entry.texture)} changed, and the core frame draws it as it was (${why})`);
+        const name = this.called(entry.texture);
+        if (name !== null) console.warn(`[render] the texture ${name} went with the lost device and couldn't be made on the new device (${why}); it draws as the fallback until its file changes`);
+      } else if (changed) this.sayAsItWas(entry, why);
       return null;
     };
     const done: Promise<number | null> = (entry.refetching = this.decode(entry.texture).then(
@@ -393,11 +402,18 @@ export class MaterialTextures implements MaterialTextureSource {
     }
     const offering = this.offering;
     for (let i = offering.length - 1; i >= 0; i--) {
-      const entry = offering[i]!;
-      if (this.write(entry.handle, entry.waiting!) !== 1) continue;
+      const entry = offering[i]!, image = entry.waiting!;
+      const taken = this.write(entry.handle, image);
+      if (taken !== TAKEN && taken !== REFUSED_FOR_GOOD) continue;
       this.stopOffering(entry);
-      entry.device = attaches;
-      this.taken++;
+      if (taken === TAKEN) {
+        entry.device = attaches;
+        this.taken++;
+        continue;
+      }
+      const why = `the device refused it at ${image.width} × ${image.height}`;
+      if (entry.device === attaches) this.sayAsItWas(entry, why);
+      else this.fail(entry, why);
     }
   }
 
@@ -441,14 +457,14 @@ export class MaterialTextures implements MaterialTextureSource {
   private make(entry: Entry, image: DecodedImage): boolean {
     const calls = this.calls!;
     const handle = calls.texture_alloc(image.width, image.height, 1, entry.usage === "color" ? FORMAT_SRGB : FORMAT_LINEAR, entry.mips) >>> 0;
-    const taken = handle === 0 ? -1 : this.write(handle, image);
-    if (taken < 0) {
+    const taken = handle === 0 ? NOT_STAGED : this.write(handle, image);
+    if (taken === NOT_STAGED || taken === REFUSED_FOR_GOOD) {
       if (handle !== 0) calls.texture_free(handle);
       return false;
     }
     if (entry.waiting !== null) this.stopOffering(entry); // (the level of the texture it had)
     // not taken (no device yet): offered again at each step until it is
-    if (taken === 0) {
+    if (taken !== TAKEN) {
       entry.device = -1;
       entry.waiting = image;
       this.offering.push(entry);
@@ -466,25 +482,31 @@ export class MaterialTextures implements MaterialTextureSource {
   }
 
   /**
-   * Stages `image` in the core's memory and writes it into level 0 of `handle`: 1 taken, 0 staged and not taken (no
-   * device yet), -1 not staged (the image's bytes are not its size, or the core gave no room).
+   * Stages `image` in the core's memory and writes it into level 0 of `handle`: {@link TAKEN}, {@link LATER} (no device
+   * yet, no memory now), {@link REFUSED_FOR_GOOD}, or {@link NOT_STAGED} (the image's bytes are not its size, or the core
+   * gave no room).
    */
   private write(handle: number, image: DecodedImage): number {
     const calls = this.calls!;
     const length = image.width * image.height * 4;
-    if (image.data.length !== length) return -1;
+    if (image.data.length !== length) return NOT_STAGED;
     const at = calls.texture_stage(length) >>> 0;
-    if (at === 0) return -1;
+    if (at === 0) return NOT_STAGED;
     // the staging call may grow the memory: its buffer is read after it
     new Uint8Array(this.context.host.memory.memory.buffer, at, length).set(image.data);
-    return calls.texture_write(handle, 0, at, length) >>> 0 === 1 ? 1 : 0;
+    const answer = calls.texture_write(handle, 0, at, length) >>> 0;
+    return answer === TAKEN || answer === REFUSED_FOR_GOOD ? answer : LATER;
   }
 
   private fail(entry: Entry, why: string): void {
     if (entry.failed !== null) return;
     entry.failed = why;
-    if (this.saidByOwner(entry.texture)) return;
-    console.warn(`[render] couldn't load the texture ${nameOf(entry.texture)} for the core frame (${why}); it draws as the fallback`);
+    const name = this.called(entry.texture);
+    if (name !== null) console.warn(`[render] couldn't load the texture ${name} for the core frame (${why}); it draws as the fallback`);
+  }
+
+  private sayAsItWas(entry: Entry, why: string): void {
+    console.warn(`[render] the texture ${this.called(entry.texture) ?? nameOf(entry.texture)} changed, and the core frame draws it as it was (${why})`);
   }
 }
 

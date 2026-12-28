@@ -19,6 +19,7 @@ import type { EditorProject } from "../../../editor/projects";
 import { closeTestProject, MemoryFileSystem, openTestProject, ROOT } from "../../../editor/testing";
 import { joinPath } from "../../../editor/projects";
 import { bakeLightmaps, clearLightmaps, lightmapStatus, type LightmapBakeOptions } from "./bake";
+import { loadWasmBakeCore, type BakeCore } from "./bakeCore";
 import { sceneInputs } from "./sceneInputs";
 import { memoryLightmapUvCache, setLightmapUvHost } from "../../../engine/models/lightmapUv/cache";
 import { lightmapUvsFor } from "../../../engine/models/lightmapUv/generate";
@@ -133,6 +134,7 @@ describe("baking lightmaps (ADR 0690)", () => {
       const seen: string[] = [];
       const frames = (n: number) => {
         for (let i = 0; i < n; i++) {
+          engine.world.advanceClock(1 / 60);
           lightmaps.beginFrame();
           const slot = lightmaps.slotsOf(ground)?.slot(0);
           const now = slot ? `${slot.atlas.lightUrl} ${slot.atlas.directionUrl} ${[...slot.scaleOffset]}` : "none";
@@ -193,6 +195,31 @@ describe("baking lightmaps (ADR 0690)", () => {
       frames(1);
       expect(seen).toHaveLength(3);
       expect(seen[2]).toContain(project.assets.get(`${FOLDER}/dir-0.png`) as string);
+    });
+
+    it("leaves the old bake whole when an image of the new one can't be encoded (Q37)", async () => {
+      await open();
+      await bakeLightmaps(options());
+      const { seen, frames } = drawing();
+      frames(1);
+      const before = new Map(fs.files);
+      const real = await loadWasmBakeCore();
+      // a baker whose direction image is short of texels: the light's is encoded, and that one can't be
+      const core: BakeCore = {
+        kind: "wasm",
+        loadScene: async (scene) => {
+          const loaded = await real.loadScene(scene);
+          return {
+            bakeAtlas: async (...args) => ({ ...(await loaded.bakeAtlas(...args)), direction: new Float32Array(3) }),
+            bakeProbes: (...args) => loaded.bakeProbes(...args),
+            dispose: () => loaded.dispose(),
+          };
+        },
+      };
+      await expect(bakeLightmaps(options({ settings: FINER, core }))).rejects.toThrow("fewer samples");
+      expect([...fs.files].filter(([path, content]) => before.get(path) !== content).map(([path]) => path)).toEqual([]);
+      frames(100);
+      expect(seen).toHaveLength(1);
     });
 
     it("draws without lightmaps once the bake is cleared", async () => {
