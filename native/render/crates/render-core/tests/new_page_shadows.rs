@@ -57,12 +57,17 @@ fn alloc(core: &mut Core, table: u32) -> u32 {
 
 /// A still caster whose box is `local`, with a mesh, a material and a batch of its own.
 fn caster(core: &mut Core, local: [f32; 6]) -> u32 {
-    let (mesh, submesh, material, batch, drawable) = (
+    let of = kind_of_caster(core, local);
+    drawn_as(core, of, 0.0)
+}
+
+/// A mesh whose box is `local`, with a material and a batch of its own: the mesh and the batch.
+fn kind_of_caster(core: &mut Core, local: [f32; 6]) -> (u32, u32) {
+    let (mesh, submesh, material, batch) = (
         alloc(core, Mesh::DESC.id),
         alloc(core, Submesh::DESC.id),
         alloc(core, Material::DESC.id),
         alloc(core, Batch::DESC.id),
-        alloc(core, Drawable::DESC.id),
     );
     row(core, Mesh::DESC.id, Mesh::flags.index(), mesh, mesh_flags::LIVE, ALL);
     row(core, Mesh::DESC.id, Mesh::local_bounds.index(), mesh, local, ALL);
@@ -74,9 +79,21 @@ fn caster(core: &mut Core, local: [f32; 6]) -> u32 {
     row(core, Batch::DESC.id, Batch::material.index(), batch, material, ALL);
     row(core, Batch::DESC.id, Batch::submesh_first.index(), batch, common::row(submesh) as u32, ALL);
     row(core, Batch::DESC.id, Batch::submesh_count.index(), batch, 1u16, ALL);
+    (mesh, batch)
+}
 
+/// The matrix of a drawable `x` along X.
+fn at(x: f32) -> [f32; 16] {
     let mut world = [0.0f32; 16];
     (world[0], world[5], world[10], world[15]) = (1.0, 1.0, 1.0, 1.0);
+    world[12] = x;
+    world
+}
+
+/// A drawable of `mesh` and `batch`, `x` along X.
+fn drawn_as(core: &mut Core, (mesh, batch): (u32, u32), x: f32) -> u32 {
+    let drawable = alloc(core, Drawable::DESC.id);
+    let world = at(x);
     let batches = [common::row(batch) as u32; 8];
     let flags = drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CAST_SHADOW;
     let (state, shape) = (common::group("FLAGS"), common::group("MESH"));
@@ -88,6 +105,11 @@ fn caster(core: &mut Core, local: [f32; 6]) -> u32 {
     row(core, Drawable::DESC.id, Drawable::caster_batch.index(), drawable, batches, shape);
     row(core, Drawable::DESC.id, Drawable::world.index(), drawable, world, common::group("TRANSFORM"));
     drawable
+}
+
+fn move_to(core: &mut Core, drawable: u32, x: f32) {
+    let group = common::group("TRANSFORM");
+    row(core, Drawable::DESC.id, Drawable::world.index(), drawable, at(x), group);
 }
 
 /// The page's cascaded sun, its first light.
@@ -231,11 +253,7 @@ fn a_still_caster_of_a_new_page_is_no_mover_for_the_one_that_had_its_row_nor_for
         for number in 2..=4 {
             let bytes = page_frame(&mut page, number, 0, |core| {
                 if moves {
-                    let mut world = [0.0f32; 16];
-                    (world[0], world[5], world[10], world[15]) = (1.0, 1.0, 1.0, 1.0);
-                    world[12] = number as f32 * 0.1;
-                    let group = common::group("TRANSFORM");
-                    row(core, Drawable::DESC.id, Drawable::world.index(), held, world, group);
+                    move_to(core, held, number as f32 * 0.1);
                 }
             });
             worker_frame(&mut worker, &bytes);
@@ -271,4 +289,84 @@ fn every_layer_a_caster_of_the_new_page_reaches_is_drawn_again() {
     assert_eq!(redrawn(&[], &[WIDE]), [true; CASCADES]);
     // the same box in the same rows: another object's all the same, with a material of its own
     assert_eq!(redrawn(&[WIDE], &[WIDE]), [true; CASCADES]);
+}
+
+/// How the free of a caster's row and its next object reach a worker that took no packet between the two.
+#[derive(Clone, Copy, Debug)]
+enum Reuse {
+    /// The two frames' packets merged.
+    Merged,
+    /// The same, the older of them with every table whole.
+    MergedOverWhole,
+    /// Both lost, and the page's full resync after them.
+    Resync,
+}
+
+/// A worker that holds two casters of one mesh, the first moved by `moves` a frame or still; then the page frees that
+/// one and makes another at `x` in its row, which the worker hears of by `reuse`. Whether each layer's still casters
+/// are drawn again in that frame, and whether it or the one after draws movers.
+fn reused(reuse: Reuse, moves: f32, x: f32) -> ([bool; CASCADES], bool) {
+    let (mut page, mut worker) = (common::core(), common::core());
+    let (mut of, mut held) = ((0, 0), 0);
+    let bytes = page_frame(&mut page, 1, 0, |core| {
+        sun(core);
+        of = kind_of_caster(core, SMALL);
+        held = drawn_as(core, of, 0.0);
+        drawn_as(core, of, 1.0);
+    });
+    worker_frame(&mut worker, &bytes);
+    for number in 2..=4 {
+        let bytes = page_frame(&mut page, number, 0, |core| {
+            if moves != 0.0 {
+                move_to(core, held, number as f32 * moves);
+            }
+        });
+        worker_frame(&mut worker, &bytes);
+    }
+    assert_eq!(drew_movers(&mut worker), moves != 0.0);
+
+    let whole = if let Reuse::MergedOverWhole = reuse { RESYNC } else { 0 };
+    let older = page_frame(&mut page, 5, whole, |core| {
+        scene::free(&mut core.scene, Drawable::DESC.id, held);
+    });
+    let newer = page_frame(&mut page, 6, 0, |core| {
+        let new = drawn_as(core, of, x);
+        assert_eq!(common::row(new), common::row(held), "the page hands the row out again");
+        assert_ne!(new, held, "for another drawable");
+    });
+    let (bytes, next) = match reuse {
+        Reuse::Resync => (page_frame(&mut page, 7, RESYNC, |_| {}), 8),
+        _ => {
+            let mut merged = vec![0u8; 1 << 20];
+            let length = packet::merge(&mut page, &older, &newer, &mut merged) as usize;
+            assert_ne!(length, 0, "the merge failed");
+            merged.truncate(length);
+            (merged, 7)
+        }
+    };
+    let drawn = worker_frame(&mut worker, &bytes);
+    let mut movers = drew_movers(&mut worker);
+    worker_frame(&mut worker, &page_frame(&mut page, next, 0, |_| {}));
+    movers |= drew_movers(&mut worker);
+    (drawn, movers)
+}
+
+/// The register's D35. The kept layers hold the still caster that was there and not the one that is there now, though
+/// nothing of the page's packet but its row says so: the mesh, the batch and the material are the same.
+#[test]
+fn a_caster_in_a_row_used_again_has_the_layers_of_the_one_before_and_its_own_drawn_again() {
+    for reuse in [Reuse::Merged, Reuse::MergedOverWhole, Reuse::Resync] {
+        let (drawn, movers) = reused(reuse, 0.0, 3.0);
+        assert!(drawn[0], "{reuse:?}: the nearest layer holds both places");
+        assert!(!movers, "{reuse:?}: a caster first seen is settled");
+    }
+}
+
+/// And it is no mover for what the one before did.
+#[test]
+fn a_still_caster_in_a_row_used_again_is_no_mover_for_the_one_that_had_it() {
+    for reuse in [Reuse::Merged, Reuse::MergedOverWhole, Reuse::Resync] {
+        let (_, movers) = reused(reuse, 0.1, 3.0);
+        assert!(!movers, "{reuse:?}");
+    }
 }

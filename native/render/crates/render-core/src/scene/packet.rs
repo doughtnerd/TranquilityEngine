@@ -51,7 +51,11 @@
 //! between the worker's packets. It arrives as a written row of a newer generation than the worker's, and [`apply`]
 //! takes the page's generation and makes the row fresh again, so the worker's plan reads it as any row written for
 //! the first time: every group, and for a drawable `prev_world = world` (R36), written by the plan, not the packet.
-//! Its free is not among the frees the worker's plan reports, exactly as for a row of a table read whole.
+//! A table read whole brings such a row too (an older whole packet with newer rows merged over it, or the resync
+//! after a packet that was lost), and [`apply`] takes it the same way. Its free is not among the frees the worker's
+//! plan reports: the plan reports the row as one that holds another object now (`Written::renewed`, task FX28), and
+//! the stages that keep something by a row from frame to frame forget it for these as for the freed ones: the LOD
+//! groups' levels and crossfades, how a caster moved and the place it stood in.
 //!
 //! # A new page (task FX20)
 //!
@@ -892,7 +896,7 @@ fn apply_rows(
             // a drawable `prev_world = world`, R36, which the plan writes, not the packet)
             Slot::Live if merged => {
                 gens[row] = generation;
-                row_table.handles.renew(row as u32);
+                row_table.hold_another(row as u32);
             }
             _ => {
                 refused += 1;
@@ -949,6 +953,9 @@ fn apply_rows(
 /// rows is another object than the one held here, which the generations cannot tell (both pages count from 0). The
 /// rows' generations start again, a row retired here is one the page may use, and a live row is made fresh, so this
 /// core's plan reads it as a row written for the first time (for a drawable `prev_world = world`, R36).
+///
+/// Of the page this core knows, a live row of another generation than the one held here was freed and handed out again
+/// since this core's last packet: the new row, fresh as in [`apply_rows`].
 fn apply_whole_rows(
     store: &Store,
     row_table: &mut RowTable,
@@ -979,6 +986,9 @@ fn apply_whole_rows(
             hand_out(row_table, gens, row);
             if new_page {
                 row_table.handles.renew(row as u32);
+            } else if gens[row] != generation {
+                // freed and handed out again on the page since this core's last packet, as in `apply_rows`
+                row_table.hold_another(row as u32);
             }
             match row_table.handles.slot(row as u32) {
                 Slot::Fresh | Slot::Live => {

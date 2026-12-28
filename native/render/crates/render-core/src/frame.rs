@@ -848,7 +848,7 @@ fn feed_lod(state: &mut lod::LodState, frame: &FrameContext, whole: bool) {
         } else {
             written.rows().iter().for_each(|&row| feed(row as usize));
         }
-        for &row in written.freed() {
+        for &row in written.freed().iter().chain(written.renewed()) {
             lod::forget_group(state, row);
         }
     }

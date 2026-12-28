@@ -508,8 +508,8 @@ pub fn run_with(
     // the `plan` that published them; each column's row type is the layout's; a column this stage writes (tables 11
     // and 12, and the rows of tables 10 and 13 after batching's) has one mutable slice and no other; and the host
     // does not write inside a call into the core.
-    let (log_rows, log_masks, freed) =
-        unsafe { (written.rows(), written.masks(), written.freed()) };
+    let (log_rows, log_masks, freed, renewed) =
+        unsafe { (written.rows(), written.masks(), written.freed(), written.renewed()) };
     let (d_flags, d_world, d_prev, d_bounds, d_mesh) = unsafe {
         (
             drawables.column(Drawable::flags),
@@ -525,6 +525,14 @@ pub fn run_with(
         if let Some(owner) = state.owners.get_mut(row as usize) {
             state.ids.give_back(owner.head, true);
             *owner = owners::EMPTY;
+        }
+    }
+    // A row that holds another drawable now moved as no other did: first seen, so settled. Its ids stay with the row (it
+    // is written with every group, so each counts as touched): given back they would cool this frame, and a full id
+    // room would leave the new drawable out.
+    for &row in renewed {
+        if let Some(owner) = state.owners.get_mut(row as usize) {
+            *owner = Owner { head: owner.head, ..owners::EMPTY };
         }
     }
 
@@ -685,7 +693,7 @@ pub fn run_with(
     let (mut row_count, mut moved_count, mut left_out, mut slot) = (0u32, 0u32, 0u32, 0u32);
     let mut feed = if follow {
         let feed = frame.shadow_plan.feed();
-        state.motion.begin(tick, freed, feed);
+        state.motion.begin(tick, freed.iter().chain(renewed), feed);
         state.crowds.feed(tick, scene, &settings, feed);
         Some(feed)
     } else {

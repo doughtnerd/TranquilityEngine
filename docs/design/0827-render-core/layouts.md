@@ -2404,6 +2404,13 @@ The additions, with the task that reads each:
   row moved, so a caster of the new page is settled as any first seen is. The worker says again what it says once a
   World, whose lines name rows (`CoreHost.forgetErrors`). What compares values instead (the instance streams, the kept
   shadow layers, which every caster of either page touches) is right as it is. A merge keeps the bit.
+- **A row freed and used again between two plans** (task FX28, D35; no layout). A merged packet, an older whole one
+  merged over, or a resync after a lost packet can carry a live row under another generation than the one applied last:
+  it was freed and given out again, and is not in the packet's freed rows. `packet_apply` compares the generations,
+  makes the row fresh (its `prev_world` starts at `world`) and tells the plan (`Written::renewed`). The plan forgets of
+  such a row what it forgets of a freed one: its LOD group's level and crossfade, and how its caster moved, whose
+  boxes are redrawn in the kept shadow layers. What names a row by its handle, or is computed anew for a written row,
+  needs no word of it.
 - **An annotation, no layout.** `ViewParams.layer_mask` (table 20) lists the occlusion stage beside the lights loop
   as its readers (task O1's whole-frame occlusion reads it). The loops a column lists are in no version: the
   generated file's `loops` changes, `ABI_VERSION` does not.

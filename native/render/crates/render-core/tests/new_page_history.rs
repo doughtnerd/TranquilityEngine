@@ -1,6 +1,7 @@
 //! What a core keeps of the page before when a packet says the page is a new one (`packet_flags::NEW_PAGE`; the
 //! register's D30 and D31): nothing by group row or by view key. The page made again hands out rows from the first
 //! and numbers the cameras in the order it meets them, so a row and a view key name other things than they did.
+//! And of a group whose row the same page used again before the worker heard of its free (D35): nothing either.
 //!
 //! Through the packet interface alone: a page's core written as the TypeScript writes it and packed, a worker's core
 //! that applies the packets and plans, and the levels it publishes.
@@ -88,6 +89,17 @@ fn add_group(host: &mut Host, g: &LodGroup) -> u32 {
     common::write(core, LOD_GROUP, Row::force_level.index(), row, g.force_level, ALL, log_rows);
     common::write(core, LOD_GROUP, Row::fade_duration.index(), row, g.fade_duration, ALL, log_rows);
     handle
+}
+
+impl Page {
+    /// `older` and `newer`, two packets of this page the worker took neither of, as one.
+    fn merge(&mut self, older: &[u8], newer: &[u8]) -> Vec<u8> {
+        let mut merged = vec![0u8; 1 << 20];
+        let length = packet::merge(&mut self.0.core, older, newer, &mut merged) as usize;
+        assert_ne!(length, 0, "the merge failed");
+        merged.truncate(length);
+        merged
+    }
 }
 
 /// The worker's core: it applies packets and plans, and selects the levels.
@@ -197,11 +209,7 @@ fn a_merged_packet_of_a_new_page_forgets_the_levels_too() {
         new = host.drawable(row, false);
     }));
     let newer = page.frame(4, 0, &views, |_| {});
-    let mut merged = vec![0u8; 1 << 20];
-    let length = packet::merge(&mut page.0.core, &older, &newer, &mut merged) as usize;
-    assert_ne!(length, 0, "the merge failed");
-    merged.truncate(length);
-    worker.frame(&merged);
+    worker.frame(&page.merge(&older, &newer));
     still_at(worker.seen(0, new), 0);
 }
 
@@ -240,6 +248,78 @@ fn a_resync_of_the_page_the_worker_knows_keeps_the_levels() {
     // the camera came near: the level changes, and its crossfade starts though the packet is whole
     let bytes = page.frame(2, RESYNC, &[(1, camera([0.0, 0.0, 2.5]))], |_| {});
     worker.frame(&bytes);
+    let seen = worker.seen(0, shown);
+    assert_eq!((seen.level, seen.fade_level, seen.fading), (0, 1, true));
+}
+
+/// How the free of a row and its next object reach a worker that took no packet between the two.
+#[derive(Clone, Copy, Debug)]
+enum Reuse {
+    /// The two frames' packets merged.
+    Merged,
+    /// The same, the older of them with every table whole.
+    MergedOverWhole,
+    /// Both lost, and the page's full resync after them.
+    Resync,
+}
+
+/// The register's D35: a row the page freed and handed out again between two packets of the worker's holds another
+/// object, though the page is the one the worker knows and no free reached it.
+#[test]
+fn a_group_in_a_row_used_again_starts_at_its_own_level_with_no_fade_from_the_one_before() {
+    for reuse in [Reuse::Merged, Reuse::MergedOverWhole, Reuse::Resync] {
+        // near: level 0 by its height; and inside the hysteresis band, where a group that was at 1 stays
+        for z in [1.5, 1.0 / 0.51] {
+            let (mut page, mut worker) = (Page::new(), Worker::new());
+            let views = [(1, camera(EYE))];
+            let (mut group, mut shown) = (0, 0);
+            let bytes = page.frame(1, 0, &views, |host| {
+                group = add_group(host, &fading(4.0));
+                shown = host.drawable(common::row(group) as u32, false);
+            });
+            worker.frame(&bytes);
+            worker.frame(&page.frame(2, 0, &views, |_| {}));
+            still_at(worker.seen(0, shown), 1);
+
+            let whole = if let Reuse::MergedOverWhole = reuse { RESYNC } else { 0 };
+            let older = page.frame(3, whole, &views, |host| {
+                scene::free(&mut host.core.scene, LOD_GROUP, group);
+            });
+            let newer = page.frame(4, 0, &views, |host| {
+                let new = add_group(host, &fading(z));
+                assert_eq!(common::row(new), common::row(group), "the page hands the row out again");
+                assert_ne!(new, group, "for another group");
+            });
+            let (bytes, number) = match reuse {
+                Reuse::Resync => (page.frame(5, RESYNC, &views, |_| {}), 6),
+                _ => (page.merge(&older, &newer), 5),
+            };
+            worker.frame(&bytes);
+            still_at(worker.seen(0, shown), 0);
+            worker.frame(&page.frame(number, 0, &views, |_| {}));
+            still_at(worker.seen(0, shown), 0);
+        }
+    }
+}
+
+/// The other groups of such a packet are the ones the worker knows.
+#[test]
+fn a_row_used_again_costs_no_other_group_its_level() {
+    let (mut page, mut worker) = (Page::new(), Worker::new());
+    let (mut group, mut shown) = (0, 0);
+    let bytes = page.frame(1, 0, &[(1, camera(EYE))], |host| {
+        group = add_group(host, &fading(4.0));
+        let row = common::row(add_group(host, &fading(4.0))) as u32;
+        shown = host.drawable(row, false);
+    });
+    worker.frame(&bytes);
+    // the camera came near as the other group's row was used again: this one's level changes, with its crossfade
+    let near = [(1, camera([0.0, 0.0, 2.5]))];
+    let older = page.frame(2, 0, &near, |host| scene::free(&mut host.core.scene, LOD_GROUP, group));
+    let newer = page.frame(3, 0, &near, |host| {
+        add_group(host, &fading(4.0));
+    });
+    worker.frame(&page.merge(&older, &newer));
     let seen = worker.seen(0, shown);
     assert_eq!((seen.level, seen.fade_level, seen.fading), (0, 1, true));
 }
