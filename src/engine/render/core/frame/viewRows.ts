@@ -8,8 +8,9 @@
  * are left out and said once). The surface's `CoreRenderHost.viewCamera` takes its main camera by the same test.
  *
  * **A frame.** Before `frame_begin` ({@link ViewRows.prepare}) it counts a view and a pass a camera into the frame's
- * inputs and capacities, and the instances and ranges the passes may list (every drawable in every pass, every batch
- * in every pass, as `render/babylon/coreViewRows.ts` counts them). Between `frame_begin` and `plan`
+ * inputs and capacities, and what the passes may list: for each camera's pass, the instances and the draws one list
+ * can hold (`listRoom.ts`, counted by `worldRows.ts` from its rows: every drawable and a second copy of each that can
+ * crossfade; a draw for each submesh of each batch, which is what the core's draw lists are sized from). Between `frame_begin` and `plan`
  * ({@link ViewRows.write}) it makes one view request a camera and has the core plan them (`CoreHost.requestView`,
  * `planViews`; `render-plan`'s `views.rs` states the rules): camera order (canvas cameras by ascending `depth`, ties
  * in the World's order), the matrices, the drawn size, and layout revision 8's columns. The previous view-projection
@@ -145,9 +146,10 @@ export class ViewRows {
 
   /**
    * Before `frame_begin`: this frame's cameras, a view and a geometry pass each counted into `settings` and
-   * `capacities`, with room for `drawables` instances and `batches` ranges a pass.
+   * `capacities`, with room for `instances` instances and `draws` draws of ranges a pass (`listRoom.ts`: what one list
+   * can hold; `Capacities.ranges` takes the draws, see there).
    */
-  prepare(world: World, capacities: FrameCapacities, settings: FrameInputs, drawables: number, batches: number): void {
+  prepare(world: World, capacities: FrameCapacities, settings: FrameInputs, instances: number, draws: number): void {
     const cameras = this.cameras;
     const all = world._componentsOfType(Camera);
     // filled in place and cut to length once (task O1): emptied and pushed again, the list's room was given back and
@@ -175,8 +177,8 @@ export class ViewRows {
     settings.passCount += n;
     capacities.views = Math.max(capacities.views, settings.viewCount);
     capacities.passes = Math.max(capacities.passes, settings.passCount);
-    capacities.instances += drawables * n;
-    capacities.ranges += batches * n;
+    capacities.instances += instances * n;
+    capacities.ranges += draws * n;
   }
 
   /**

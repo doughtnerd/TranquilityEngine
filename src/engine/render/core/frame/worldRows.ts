@@ -110,6 +110,7 @@ import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import { ClusterRows } from "./clusterRows";
 import { worldLightmaps, type LightmapAtlas, type RendererLightmap } from "../../lightmaps/worldLightmaps";
 import { LightmapRows, type LightmapRow } from "./lightmapRows";
+import { listRoom } from "./listRoom";
 import { LodRows } from "./lodRows";
 import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout } from "./meshBytes";
 import { HlodRows } from "./hlodRows";
@@ -235,6 +236,13 @@ class WorldRows implements RowWriter {
   private readonly newBatches: BatchRow[] = [];
   /** Live counts: drawable rows wanted, submesh and material rows held. */
   private held = 0;
+  /**
+   * What one list of a pass may hold beside a copy of every drawable row (`listRoom.ts`), kept as the rows change: the
+   * renderers' rows that can crossfade (those of an entry whose `fades` is set: a list holds such a row twice while
+   * it fades), and the draws a list makes of its ranges (the sum over the batches of their mesh's submesh rows).
+   */
+  private fading = 0;
+  private batchDraws = 0;
   private submeshesHeld = 0;
   private materialsHeld = 0;
   private sortIds = 0;
@@ -340,8 +348,11 @@ class WorldRows implements RowWriter {
   }
 
   prepare(capacities: FrameCapacities, settings: FrameInputs): void {
-    const world = this.world;
-    if (world === null) return;
+    const world = this.world, room = listRoom(this.host);
+    if (world === null) {
+      room.instances = room.draws = 0;
+      return;
+    }
     const pending = this.pending;
     for (let i = 0; i < pending.length; i++) this.resolve(pending[i]!);
     // Runs of rows next to each other, which rows the core reuses one at a time may not be: room for the runs still to
@@ -359,9 +370,12 @@ class WorldRows implements RowWriter {
     this.crowds.prepare(capacities, settings); // after the materials' line: its rows are beside theirs
     this.lod.prepare(capacities, settings);
     this.clusters.prepare(capacities);
-    // (every drawable these rows hold: with no light that casts, the cameras' passes alone ask for instance room, and
-    // a static block's rows and a proxy's are drawn by them as a renderer's are)
-    this.views.prepare(world, capacities, settings, this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld, this.batches.size);
+    // What one list of a pass can hold (`listRoom.ts`): a copy of every drawable these rows hold (a static block's rows
+    // and a proxy's are drawn as a renderer's are) and a second of each row that can crossfade; a draw for each submesh
+    // of each batch. The cameras' passes take it once each here, the shadow rows' lists in `lightRows.ts`.
+    room.instances = this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld + this.fading;
+    room.draws = this.batchDraws;
+    this.views.prepare(world, capacities, settings, room.instances, room.draws);
     // Task O1: the occlusion stage, as Babylon's frame asks for it (`coreViewRows.ts`' `askOcclusion`): while the
     // quality tier occludes (a buffer, a budget, a view) and a camera asks (`OCCLUDE` on its view row, `viewRows.ts`),
     // with the tier's fields in the frame's settings and the arena's room for the declarations waiting.
@@ -539,6 +553,8 @@ class WorldRows implements RowWriter {
     }
     this.useClusters(e, sources !== null ? this.clusterMeshes(r, sources, runs) : null);
     this.unuse(e);
+    // (its rows that can crossfade: those it had while it faded go, those it has now it fades come)
+    this.fading += (fades ? levels.length : 0) - (e.fades ? e.handles.length : 0);
     e.fades = fades;
     e.flags = -1; // its `FADE` bit is written again
     e.sources = sources;
@@ -760,6 +776,8 @@ class WorldRows implements RowWriter {
     const d = this.host.drawables;
     for (let i = 0; i < e.handles.length; i++) if (e.handles[i]) d.release(e.handles[i]!);
     this.held -= e.handles.length;
+    if (e.fades) this.fading -= e.handles.length;
+    e.fades = false;
     e.handles.length = e.sortIds.length = 0;
     this.useClusters(e, null);
     this.unuse(e);
@@ -845,6 +863,7 @@ class WorldRows implements RowWriter {
       run.users++; // the batch's hold on its run
       batch = { key, mesh: m, run, flags, twin, lightmap: atlas === null ? null : this.lightmaps.hold(atlas), handle: 0, users: 0 };
       this.batches.set(key, batch);
+      this.batchDraws += submeshRows(mesh); // a list draws its range of the batch once a submesh
       this.newBatches.push(batch);
     }
     return batch;
@@ -873,6 +892,7 @@ class WorldRows implements RowWriter {
   private dropBatch(batch: BatchRow): void {
     if (this.batches.get(batch.key) !== batch) return;
     this.batches.delete(batch.key);
+    this.batchDraws -= submeshRows(batch.mesh.src);
     if (batch.handle !== 0) this.host.free(BATCH.id, batch.handle);
     batch.handle = 0;
     const m = batch.mesh;
@@ -1025,7 +1045,7 @@ class WorldRows implements RowWriter {
     this.lightmaps.forget();
     this.baked = -1;
     this.newMeshes.length = this.newRuns.length = this.newBatches.length = 0;
-    this.held = this.submeshesHeld = this.materialsHeld = 0;
+    this.held = this.submeshesHeld = this.materialsHeld = this.fading = this.batchDraws = 0;
     this.structure = this.cursor = this.loads = this.lodVersion = this.materials = -1;
     this.recheck = false;
     this.world = null;
