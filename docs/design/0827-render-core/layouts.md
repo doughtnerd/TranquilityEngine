@@ -1820,6 +1820,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `cluster_state` | A0 |
 | `cluster_refusals` | A0 |
 | `error_text` | A0 |
+| `errors_forget` | A0 |
 | `shader_register` | A1 |
 | `shader_layout` | A0 |
 | `pipeline_request` | A1 |
@@ -3383,6 +3384,11 @@ rule the null device names, the browser's message for a pipeline, else what the 
 64; the last place says that the rest is not. **The draws left out** for a refused group are counted with those of a
 pipeline not ready (`Diagnostics.pipeline_skipped_draws`); a shadow draw that waits for its cutout texture is not a
 refusal and is not counted. A lost device's refusals are not said.
+
+**Once is once a World** (V5). When the host lets its World go (`releaseWorld`) it reads the ring, calls
+**`errors_forget()`** (A0; `Results::forget_said`) and drops its own memory of the codes warned of, so the next World
+on the surface is told of the lists it cuts and of what is refused it. A pipeline that failed is the core's and stays
+failed: it is not said again. A core in a worker is not told of the release yet, and says these once a worker.
 
 **A fading draw's two keys** (C10). While a batch that crossfades (`batch_flags::FADE`) is in a camera's list, the
 geometry and the colour pass ask for the key without `GeometryVariant::FADE` beside the fading one, so the frame the

@@ -504,6 +504,64 @@ describe("the engine's material textures on the core frame (C15's texture half)"
     expect(writes.mock.results.map((r) => r.value)).toEqual([1]);
   });
 
+  /** A source on a device with `t/a.png` whole, and the texture sizes the core was asked for and the levels it took. */
+  async function whole(): Promise<{ host: CoreHost; source: MaterialTextures; allocs: () => number[]; free: MockInstance }> {
+    const host = await CoreHost.create([], { device: "null" });
+    removers.push(() => host.dispose());
+    host.attachNullDevice();
+    const alloc = vi.spyOn(host.memory.call, "texture_alloc"), free = vi.spyOn(host.memory.call, "texture_free");
+    const source = new MaterialTextures({ host } as unknown as CoreFrameContext, images.decode);
+    source.textureId("t/a.png", "color");
+    await images.arrive();
+    source.step();
+    expect(source.whole("t/a.png", "color")).not.toBe(0);
+    return { host, source, allocs: () => alloc.mock.calls.map((c) => c[0]!), free };
+  }
+
+  it("makes a texture at the size its file has now when the device was replaced, and tells its rows (V3)", async () => {
+    const { host, source, allocs, free } = await whole();
+    const before = source.whole("t/a.png", "color"), remade = source.remade;
+    images.file = { width: 16, fill: 9 }; // saved while nobody listened
+    host.attachNullDevice();
+    source.step();
+    await images.arrive();
+    source.step();
+    const after = source.whole("t/a.png", "color");
+    expect([after === 0, after === before, source.remade]).toEqual([false, false, remade + 1]);
+    expect(allocs()).toEqual([8, 16]);
+    expect(free.mock.calls.map((c) => c[0])).toEqual([before]);
+  });
+
+  it("writes the image fetched after a replacement though its file changed to an unreadable one meanwhile (V3)", async () => {
+    const { host, source } = await whole();
+    const before = source.whole("t/a.png", "color");
+    host.attachNullDevice();
+    source.step(); // fetched again, on its way
+    images.file = null;
+    Assets.notifyChanged("t/a.png");
+    await images.arrive();
+    source.step();
+    expect(source.whole("t/a.png", "color")).toBe(before);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringContaining("the core frame draws it as it was")]);
+  });
+
+  it("says a texture that can't be read again after a replacement, and draws it once its file is right (V3)", async () => {
+    const { host, source } = await whole();
+    images.file = null;
+    host.attachNullDevice();
+    source.step();
+    await images.arrive();
+    source.step();
+    expect(source.whole("t/a.png", "color")).toBe(0);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/t\/a\.png.*new device.*not an image.*fallback/)]);
+    images.file = { width: 16, fill: 3 };
+    Assets.notifyChanged("t/a.png");
+    await images.arrive();
+    source.step();
+    expect(source.whole("t/a.png", "color")).not.toBe(0);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
   it("offers a level still waiting for the core as it is after a replacement, without decoding it again", async () => {
     // decoded before any device, then the first device and a replacement before the step that would offer it
     const host = await CoreHost.create([], { device: "null" });

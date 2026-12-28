@@ -221,6 +221,19 @@ describe("a list cut short all the same (a feed that counts less than it asks to
     ]);
   });
 
+  it("says a list again for the next World the surface draws, however little it is short by then (V5)", async () => {
+    camera("camera");
+    fourBatches();
+    miscount = (capacities) => (capacities.instances = 1);
+    await drawn();
+    expect(reported()).toHaveLength(1);
+    surface!.releaseWorld();
+    warned.length = 0;
+    miscount = (capacities) => (capacities.instances = 2); // two left out, fewer than the three said of the World before
+    await frames(surface!, World.require(), 14);
+    expect(reported()).toEqual([expect.stringContaining("the passes' instance streams were cut short: 2 instances were left out")]);
+  });
+
   it("says the passes' instance streams alone when instances count less than the drawables", async () => {
     camera("camera");
     fourBatches();

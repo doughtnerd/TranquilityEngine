@@ -274,10 +274,8 @@ pub struct LocalShadowsState {
     draws: Vec<DrawRecord>,
     slots: Vec<u32>,
     kind_buffers: kinds::Buffers,
-    /// The draws this frame's list had no room for, and the most of them a frame was said to leave out
-    /// (`Results::push_short`).
+    /// The draws this frame's list had no room for (said by `Results::push_short`).
     draws_left_out: u32,
-    said_draws: u32,
     /// The full keys asked for so far (`pipeline::keys`: a key's number names one of these).
     keys: KeyTable,
     /// The last key asked for and its slot.
@@ -333,7 +331,6 @@ impl Default for LocalShadowsState {
             slots: Vec::new(),
             kind_buffers: kinds::Buffers::default(),
             draws_left_out: 0,
-            said_draws: 0,
             keys: KeyTable::default(),
             asked: (u32::MAX, NO_SLOT),
             uniforms: Vec::new(),
@@ -1355,11 +1352,8 @@ pub fn execute<D: Device>(
         .keys
         .say_refused(keys::Pass::LocalShadows.id(), &mut frame.frame.results);
     // and draws the frame's list had no room for (their faces are drawn again: `Step::full`), once with the count
-    frame.frame.results.push_short(
-        short::LOCAL_DRAWS,
-        state.draws_left_out,
-        &mut state.said_draws,
-    );
+    let results = &mut frame.frame.results;
+    results.push_short(short::LOCAL_DRAWS, state.draws_left_out);
     if run.first {
         say_limited(state, frame);
     }

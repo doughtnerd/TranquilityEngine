@@ -238,6 +238,77 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     expect(blockDrawables()).toEqual([]);
   });
 
+  it("is ready once no pipeline its first shown frame asked for is still to be made, and stays so (V2)", async () => {
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube", "red.material.json"]);
+    const s = await start(world);
+    await frames(s, world, 1);
+    // a device that takes a while over the pipelines: the core counts them pending until the test lets it finish
+    let compiling = true;
+    const diagnostics = host!.diagnostics.bind(host!);
+    const read = vi.spyOn(host!, "diagnostics").mockImplementation(() => Object.assign(diagnostics(), compiling ? { pipelinesPending: 3 } : {}));
+    await frames(s, world, 1);
+    const steady = read.mock.calls.length; // what a frame with no cell reads
+    route.blocks.show(cell(7, [0, 0, 0]), 1);
+    route.blocks.show(cell(8, [50, 0, 0]), 1);
+    const states: boolean[] = [];
+    for (let i = 0; i < 4; i++) {
+      await frames(s, world, 1);
+      states.push(route.blocks.ready(7), route.blocks.drawn(8));
+    }
+    expect(states).toEqual(states.map(() => false));
+    read.mockClear();
+    await frames(s, world, 1);
+    expect(read.mock.calls.length - steady, "read once a frame, not once a cell").toBe(1);
+    compiling = false;
+    await frames(s, world, 1);
+    expect([route.blocks.ready(7), route.blocks.ready(8)]).toEqual([true, true]);
+    // another cell's pipelines are not theirs
+    compiling = true;
+    read.mockClear();
+    await frames(s, world, 1);
+    expect([route.blocks.ready(7), route.blocks.ready(8), read.mock.calls.length]).toEqual([true, true, steady]);
+  });
+
+  it("says a cell whose mesh the core keeps refusing once, by name, and lets its proxy go (V6)", async () => {
+    files["tri.gltf"] = triangle();
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube", "red.material.json", "tri.gltf"]);
+    const s = await start(world);
+    await loadModel("tri.gltf");
+    await frames(s, world, 1);
+    const alloc = host!.meshAlloc.bind(host!);
+    // the triangle's bytes: 3 indices, where the cube has 36
+    vi.spyOn(host!, "meshAlloc").mockImplementation((mesh, vertices, indices, layout) => (indices === 12 ? 0 : alloc(mesh, vertices, indices, layout)));
+    const warn = vi.mocked(console.warn);
+    warn.mockClear();
+    route.blocks.show(cell(8, [0, 0, 0], true), (1 << 0) | (1 << 3));
+    await frames(s, world, 10);
+    expect([route.blocks.drawn(8), warn.mock.calls.length], "it may still be taken").toEqual([false, 0]);
+    await frames(s, world, 120);
+    expect(route.blocks.drawn(8)).toBe(true);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/static cell .* is drawn without a mesh of tri\.gltf: the core has refused it/)]);
+  });
+
+  it("says a cell past the static rows' room once, by name, and offers it again without a word (V6)", async () => {
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube", "red.material.json"]);
+    const s = await start(world);
+    await frames(s, world, 1);
+    const warn = vi.mocked(console.warn);
+    warn.mockClear();
+    // 65,537 rows of a cube: one past the room
+    const one = cell(9, [0, 0, 0]), rows = 65_537, words = new Uint32Array(rows * STATIC_ROW.WORDS);
+    for (let r = 0; r < rows; r++) words.set(one.draws!.words.subarray(2 * STATIC_ROW.WORDS, 3 * STATIC_ROW.WORDS), r * STATIC_ROW.WORDS);
+    route.blocks.show({ ...one, draws: { words, floats: new Float32Array(words.buffer), rows } }, 1);
+    await frames(s, world, 3);
+    expect(route.blocks.drawn(9), "its proxy stays: nothing else is drawn of it").toBe(false);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/static cell .*65,537.*65,536/)]);
+  });
+
   /** What drawable row `row` draws with: its material row's kind and colour, and its batch's flags. */
   function drawn(row: number): { kind: number; color: number[]; batch: number; culled: boolean } {
     const d = host!.table(DRAWABLE), mat = host!.table(MATERIAL), b = host!.table(BATCH);

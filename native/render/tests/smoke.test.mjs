@@ -91,6 +91,7 @@ const PLAIN_EXPORTS = [
   "cluster_refusals",
   // the words of an error record's text id (CM3, task FX18)
   "error_text",
+  "errors_forget",
   "shader_register",
   "shader_layout",
   "pipeline_request",

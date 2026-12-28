@@ -498,6 +498,7 @@ class WorldRows implements RowWriter {
     if (world !== null && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);
     this.lod.release();
     this.forget();
+    this.host.forgetErrors(); // (V5: what this World was warned of is news to the next)
   }
 
   dispose(): void {

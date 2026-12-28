@@ -211,7 +211,7 @@ export class Results {
 
   /**
    * Reads the error ring to its head and acknowledges what it read, so the ring never fills with errors already
-   * seen. Each kind of error (its code and text id) is warned of once for this object, what a frame left out by name
+   * seen. Each kind of error (its code and text id) is warned of once a World ({@link Results.forgetErrors}), what a frame left out by name
    * with the count (`listShort.ts`), what the device refused by name (`errorWords.ts`);
    * `diagnostics().errorsReported` counts every error the core reported, however often its kind was (layout revision
    * 12), and `errorsLost` those the ring could not hold.
@@ -222,6 +222,17 @@ export class Results {
     memory.sync();
     const read = readRing(memory.data, ring, this.sayError);
     if (read) memory.call.errors_ack(read);
+  }
+
+  /**
+   * The World went: every kind of error is warned of again for the next one, and the core says again what it says once
+   * (`errors_forget`; absent on a build without it, the page-side module of a core in a worker). What the ring still
+   * holds is the old World's, and read first.
+   */
+  forgetErrors(): void {
+    this.readErrors();
+    this.errorsSaid.length = 0;
+    (this.memory.call as { errors_forget?(): void }).errors_forget?.();
   }
 
   /** The core's counters, as of now. The object is this one's and is filled again by the next call. */

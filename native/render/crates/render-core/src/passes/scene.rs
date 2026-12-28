@@ -239,11 +239,9 @@ pub struct SceneState {
     view_draws: Vec<ViewDraws>,
     buffers: Buffers,
     /// What this frame's plan left out for want of room: draws the list was full for, instance records the buffer
-    /// was full for; and the most of each a plan was said to leave out ([`plan`] says each once).
+    /// was full for ([`plan`] says each once).
     draws_left_out: u32,
     instances_left_out: u32,
-    said_draws: u32,
-    said_instances: u32,
     /// Counts plans, never 0 after the first: what `material_frame` and `material_bound` are stamped with.
     serial: u32,
     /// The plan [`prepare`] last ran for, and what it answered: the view's and the instances' groups, or `None`.
@@ -289,8 +287,6 @@ impl Default for SceneState {
             buffers: Buffers::default(),
             draws_left_out: 0,
             instances_left_out: 0,
-            said_draws: 0,
-            said_instances: 0,
             serial: 0,
             prepared: 0,
             groups: None,
@@ -843,12 +839,8 @@ pub fn plan<K: Kinds>(
 ) {
     plan_draws(state, kinds, graph, frame);
     let results = &mut frame.results;
-    results.push_short(short::VIEW_DRAWS, state.draws_left_out, &mut state.said_draws);
-    results.push_short(
-        short::VIEW_INSTANCES,
-        state.instances_left_out,
-        &mut state.said_instances,
-    );
+    results.push_short(short::VIEW_DRAWS, state.draws_left_out);
+    results.push_short(short::VIEW_INSTANCES, state.instances_left_out);
 }
 
 /// [`plan`]'s lists.

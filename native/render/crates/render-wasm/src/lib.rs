@@ -557,6 +557,13 @@ pub extern "C" fn error_text(text_id: u32, out_ptr: u32, out_len: u32) -> u32 {
     })
 }
 
+/// `errors_forget()` (A0): the host's World went: what the error ring says once is said again for the next one
+/// (`Results::forget_said`). The host has read the ring first: the ids of refusals' words start again.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn errors_forget() {
+    with((), |i| i.core.frame.results.forget_said());
+}
+
 /// `panic_ptr() -> u32` (A0): the 4 KiB panic buffer: a `u32` length (0: no panic), then the message. Valid without
 /// a core, and after a trap.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]

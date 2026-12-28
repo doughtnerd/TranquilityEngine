@@ -59,7 +59,9 @@
  * only once the replacement is attached) tells the assets of a loss and of its restore, and their re-fetch decodes each
  * image again ({@link MaterialTextures.refetch}) and offers its level 0 at each step until the core takes it, on the new
  * device: once a texture a replacement, however many come. An image still waiting to be taken is offered as it is, and
- * one being decoded is not decoded twice. Nothing is said: a texture comes back when its fetch does.
+ * one being decoded is not decoded twice. A file saved at another size meanwhile makes a texture of that size, as a
+ * change does (below). A texture comes back when its fetch does, with nothing said; one whose file can't be read any
+ * more is said, and draws as the fallback until its file changes (V3).
  *
  * **A file that changes** (`Assets.onChanged`: edited on disk, imported again, another language's variant; H5) is
  * decoded again and written into the texture it has, so the rows that draw it need no write; the read asked for last
@@ -286,12 +288,21 @@ export class MaterialTextures implements MaterialTextureSource {
   private readAgain(entry: Entry, changed: boolean): Promise<number | null> {
     const handle = entry.handle, read = ++entry.read;
     const kept = (why: string): null => {
-      if (changed) console.warn(`[render] the texture ${nameOf(entry.texture)} changed, and the core frame draws it as it was (${why})`);
+      if (this.lost(entry)) console.warn(`[render] the texture ${nameOf(entry.texture)} went with the lost device and couldn't be made on the new device (${why}); it draws as the fallback until its file changes`);
+      else if (changed) console.warn(`[render] the texture ${nameOf(entry.texture)} changed, and the core frame draws it as it was (${why})`);
       return null;
     };
     const done: Promise<number | null> = (entry.refetching = this.decode(entry.texture).then(
       (image) => {
-        if (entry.read !== read) return entry.refetching ?? handle; // asked for again since
+        if (entry.read !== read) {
+          // asked for again since; while the device holds nothing of it, this one will do until that lands (which may
+          // be never: a file changed to one that can't be read)
+          if (entry.handle === handle && image.width === entry.width && image.height === entry.height && this.lost(entry) && this.byRefetch.get(entry.refetch) === entry) {
+            entry.waiting = image;
+            this.offering.push(entry);
+          }
+          return entry.refetching ?? handle;
+        }
         entry.refetching = null;
         if (this.byRefetch.get(entry.refetch) !== entry || entry.handle !== handle) return null;
         if (image.width !== entry.width || image.height !== entry.height || entry.mips !== entry.made) {
@@ -314,6 +325,11 @@ export class MaterialTextures implements MaterialTextureSource {
       },
     ));
     return done;
+  }
+
+  /** Whether the core's device holds nothing of made texture `entry`, and no image of it waits to be taken. */
+  private lost(entry: Entry): boolean {
+    return entry.waiting === null && entry.device !== this.context.host.deviceAttaches;
   }
 
   /** The project file at `path` changed: each texture read from it is decoded again (the file's header). */

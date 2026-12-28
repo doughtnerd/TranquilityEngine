@@ -64,6 +64,8 @@ pub mod short {
     pub const CASCADE_DRAWS: u32 = 6;
     /// The local lights' draw list (`passes/local_shadows.rs`, sized as the cameras'): draws left out.
     pub const LOCAL_DRAWS: u32 = 7;
+    /// How many lists there are.
+    pub(super) const LISTS: usize = 8;
 }
 
 /// Where a ring's data starts, in bytes from its header.
@@ -310,6 +312,8 @@ pub struct Results {
     errors: Ring,
     /// Errors reported since the core started, kept or lost (`Diagnostics.errors_reported`); wraps.
     errors_reported: u32,
+    /// The most entries each list of [`short`] was said to be short of ([`Results::push_short`]).
+    short_said: [u32; short::LISTS],
     /// What the device refused, in words, for the host to read by an error's `text_id` ([`crate::refused`]).
     pub(crate) names: crate::refused::Names,
 }
@@ -329,6 +333,7 @@ impl Results {
             results: Ring::new(ring_bytes(config.result_ring_bytes, RESULT_RING_BYTES)),
             errors: Ring::new(ring_bytes(config.error_ring_bytes, ERROR_RING_BYTES)),
             errors_reported: 0,
+            short_said: [0; short::LISTS],
             names: Default::default(),
         }
     }
@@ -350,10 +355,11 @@ impl Results {
 
     /// Says on the error ring that list `list` (one of [`short`]'s) was cut short by `count` entries this frame:
     /// one record, `severity` [`short::SEVERITY`], `code` `Status::BadArgument` (the frame's capacities count less than
-    /// its rows ask to be drawn), `text_id` [`short::TEXT`]` + list`, `arg` the count. **Said once**: `said` is the
-    /// most the caller's list was said to be short of (the caller keeps it across frames, 0 at first), and a count
-    /// that is not more says nothing, so a list short every frame fills no ring. Allocates nothing.
-    pub fn push_short(&mut self, list: u32, count: u32, said: &mut u32) {
+    /// its rows ask to be drawn), `text_id` [`short::TEXT`]` + list`, `arg` the count. **Said once** a World
+    /// ([`Results::forget_said`]): a count that is not more than the list was said to be short of says nothing, so a
+    /// list short every frame fills no ring. Allocates nothing.
+    pub fn push_short(&mut self, list: u32, count: u32) {
+        let said = &mut self.short_said[list as usize];
         if count <= *said {
             return;
         }
@@ -364,6 +370,15 @@ impl Results {
             text_id: short::TEXT + list,
             arg: count,
         });
+    }
+
+    /// The host's World went (`errors_forget`, class A0): what is said once is said again for the next one, a list cut
+    /// short ([`Results::push_short`]) and what the device refused, by name ([`Results::push_refused`]: a material's
+    /// row is another's then). The refusals' `text_id`s start again, so the host has read the ring first. The records
+    /// and the counts stay.
+    pub fn forget_said(&mut self) {
+        self.short_said = [0; short::LISTS];
+        self.names = Default::default();
     }
 
     /// The bytes the rings hold.

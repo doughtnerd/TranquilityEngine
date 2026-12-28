@@ -123,6 +123,8 @@ pub const EXPORTS: &[ExportDesc] = &[
     // FX18 (P11, P12, K16): the words of an error record's text id (allocates nothing). Beside the other refusals'
     // words, for the reason the note above the buffers gives.
     export("error_text", Class::A0),
+    // V5: what the error ring says once is said again for the host's next World.
+    export("errors_forget", Class::A0),
     export("shader_register", Class::A1),
     export("shader_layout", Class::A0),
     export("pipeline_request", Class::A1),
