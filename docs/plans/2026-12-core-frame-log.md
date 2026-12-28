@@ -2060,6 +2060,29 @@ their own entries above.
     chains and each one's end. (2) **"Keeps the old one" is a promise about every later event**, a device
     loss among them: the brief for a fallback says what the fallback is drawn from after the source changed.
     (3) A sampled test that fails twice is read, not rerun (the skill's rule): it took ten minutes.
+- **Fix round 3, sixth and last batch (2026-12-28): FX29 and FX30 merged; the round is closed for the laptop.**
+  One batch, nothing else running: 1,627 / 1,429 of 1,429, null device 55, node 409 (2 skipped), the three
+  compilers clean. 17 of FX28's and 32 of FX29's and FX30's host tests fail on the sources from before their
+  merges. The shipped module 2,411,027 bytes; worker protocol 11. No review of these two: the coordinator read
+  their product diffs (`WorkerSurface.ts`, `owedFrames.ts`, `bakeWrites.ts`, `worldLightmaps.ts`,
+  `lightmapRows.ts`, `materialTextures.ts`, the texture export).
+  - **FX29** (about 2 human-days): frames a worker World's surface asks for of its own end (Q35, Q39); a
+    buffer the device can never make is refused for good (Q38); a LOD group's row re-used while selection is
+    off (D38). **What ends each chain of owed frames:** a waited frame or a resize, when sent; a mark with
+    pipelines pending, each compile made or failed; a mark under a failing status, a dropped or not-run
+    answer, a mesh awaiting its answer, a buffer refused for now: 120 frames; a refused mesh: its cell's 60;
+    a device replaced: three in a row, each lost within 10 s of a frame; a worker restarted: three, then the
+    page.
+  - **FX30** (about 2 to 3): a drawn bake outlives a device loss by keeping each atlas image's PNG (Q36,
+    Q31: **35 MB for a scene of four directional 2,048 atlases, beside 134 MB of textures**; the price of
+    the promise, taken); `texture_write` tells "not yet" from "never" (Q30); every image encoded before the
+    bracket (Q37); the watch counts a World's frame once and gives up by time (Q40). Q41 refuted: the core
+    frame draws no probes yet.
+  - **Left for wave 3's worker task (W12b), recorded:** the worker's half of Q30 (Q42), three paused-World
+    cases in `WorkerSurface.ts` (Q43), V7's rest.
+  - **The round in figures:** fix round 3 took FX9 to FX30; eleven reviews, 76 findings, each fixed, refuted
+    or carried by name. Nothing of step 2 has drawn on a GPU: the laptop's batch is next and is the first
+    evidence that is not a null device's.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
