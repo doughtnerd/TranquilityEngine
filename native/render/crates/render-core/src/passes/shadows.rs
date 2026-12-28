@@ -110,7 +110,8 @@
 //!
 //! **Plain directional maps** (task C18). Every casting directional light the frame does not cascade (the sun on a
 //! tier of `shadow_cascades` 1; each one past the tier's `cascaded_lights`) has one map, Babylon's `ShadowGenerator`
-//! (`fitShadowArea`; no depth clamp, no cache: drawn whole every frame), at most
+//! (`fitShadowArea`; no cache: drawn whole every frame; a caster nearer the light than its box is clamped to the near
+//! plane, `DEPTH_CLAMP`, but where the light filters with PCSS, whose range begins earlier instead), at most
 //! `render_plan::shadows::PLAIN_MAPS_MOST` (4) of them, the main light first. **Where it lives:** a layer of
 //! `shadow.cascades` after the cascades' layers, from `shadows_plan::cascade_layers(settings)` (0 on a tier of one
 //! cascade, so Low's array is the plain map alone), the array grown to them ([`names::shadow_cascades_with_plain`]).
@@ -1282,11 +1283,10 @@ pub fn execute<D: Device>(
         status
     };
     if status != Status::Ok {
-        // a refused device: nothing the frame drew or restored is counted on
+        // a refused device: nothing the frame drew, restored or saved is counted on (a save that was never made would
+        // be restored as zeros: full shadow)
         for step in &state.steps {
-            if step.kept != Kept::Nothing {
-                forget |= layer_bit(step.layer);
-            }
+            forget |= layer_bit(step.layer);
         }
     }
     if forget != 0 {

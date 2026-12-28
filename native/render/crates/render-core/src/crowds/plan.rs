@@ -729,6 +729,12 @@ impl Default for CrowdFeed {
 }
 
 impl CrowdFeed {
+    /// The archetypes' boxes as the last [`CrowdFeed::feed`] found them: once it ran for a frame, that frame's casting
+    /// agents' (before it runs, the frame's before: the boxes it then tells as touched). Allocates nothing.
+    pub fn boxes(&self) -> impl Iterator<Item = &[f32; 6]> {
+        self.boxes.iter().enumerate().filter(|(row, _)| self.held >> row & 1 != 0).map(|(_, b)| b)
+    }
+
     /// Tells `feed` this frame's boxes and last frame's (`tick`: the caster stage's frame count). Nothing when there
     /// is neither.
     pub fn feed(&mut self, tick: u32, scene: SceneOut, settings: &FrameSettings, feed: &mut CasterFeed) {

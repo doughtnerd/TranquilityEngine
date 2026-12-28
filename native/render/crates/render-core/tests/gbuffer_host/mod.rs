@@ -321,6 +321,11 @@ impl Host {
         );
     }
 
+    /// `material`'s `flags` column (`material_flags` bits).
+    pub fn material_flags(&mut self, material: u32, flags: u8) {
+        self.write(MATERIAL, Material::flags.index(), material, flags, ALL);
+    }
+
     /// `material`'s `uv_rotation` column (radians).
     pub fn material_uv_rotation(&mut self, material: u32, radians: f32) {
         self.write(
@@ -351,6 +356,35 @@ impl Host {
         self.write(BATCH, Batch::submesh_first.index(), batch, first, ALL);
         self.write(BATCH, Batch::submesh_count.index(), batch, 1u16, ALL);
         self.write(BATCH, Batch::material_count.index(), batch, 1u16, ALL);
+        batch
+    }
+
+    /// A batch of `mesh`'s cube in two halves (two submeshes, material slots 0 and 1), drawn with the two materials
+    /// `materials`, whose rows are consecutive as a multi-material's are.
+    pub fn two_slot_batch(&mut self, mesh: u32, materials: [u32; 2]) -> u32 {
+        assert_eq!(common::row(materials[1]), common::row(materials[0]) + 1);
+        let batch = self.batch(mesh, materials[0]);
+        let first: u32 = common::read(
+            &mut self.core,
+            BATCH,
+            Batch::submesh_first.index(),
+            common::row(batch),
+        );
+        let second = self.alloc(SUBMESH);
+        assert_eq!(common::row(second), first as usize + 1);
+        self.write(SUBMESH, Submesh::index_start.index(), second, 18u32, ALL);
+        self.write(SUBMESH, Submesh::index_count.index(), second, 18u32, ALL);
+        self.write(SUBMESH, Submesh::material_slot.index(), second, 1u16, ALL);
+        self.write(BATCH, Batch::submesh_count.index(), batch, 2u16, ALL);
+        self.write(BATCH, Batch::material_count.index(), batch, 2u16, ALL);
+        batch
+    }
+
+    /// [`Host::batch`] as a crossfade's (`batch_flags::FADE`): the shadow plan counts its casters as always moving.
+    pub fn fade_batch(&mut self, mesh: u32, material: u32) -> u32 {
+        let batch = self.batch(mesh, material);
+        let flags = batch_flags::LIVE | batch_flags::FADE;
+        self.write(BATCH, Batch::flags.index(), batch, flags, ALL);
         batch
     }
 
@@ -554,6 +588,10 @@ pub struct Watched {
     pub shaders: Vec<(ShaderId, String)>,
     /// Every bind group layout made, with the label and the entries the device was given for it.
     pub layouts: Vec<(BindGroupLayoutId, String, Vec<render_device::BindGroupLayoutEntry>)>,
+    /// While set, every buffer write is refused (nothing written).
+    pub refuse_writes: bool,
+    /// While set, every render pipeline asked for answers that the device is lost.
+    pub lose_pipelines: bool,
 }
 
 impl Watched {
@@ -564,6 +602,8 @@ impl Watched {
             writes: Vec::new(),
             shaders: Vec::new(),
             layouts: Vec::new(),
+            refuse_writes: false,
+            lose_pipelines: false,
         }
     }
 
@@ -622,6 +662,9 @@ impl Device for Watched {
         quiet(|| self.inner.buffer_create(desc))
     }
     fn buffer_write(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> DeviceResult<()> {
+        if self.refuse_writes {
+            return Err(render_device::DeviceError::OutOfMemory);
+        }
         quiet(|| {
             self.writes.push((buffer, offset, data.to_vec()));
             self.inner.buffer_write(buffer, offset, data)
@@ -705,6 +748,9 @@ impl Device for Watched {
         &mut self,
         desc: &RenderPipelineDesc<'_>,
     ) -> DeviceResult<PipelineId> {
+        if self.lose_pipelines {
+            return Err(render_device::DeviceError::Lost);
+        }
         quiet(|| self.inner.render_pipeline_request(desc))
     }
     fn render_pipeline_state(&self, pipeline: PipelineId) -> PipelineState {
