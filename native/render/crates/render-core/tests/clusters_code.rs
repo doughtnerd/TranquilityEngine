@@ -37,14 +37,20 @@ const VERTEX: [(&str, &str); 5] = [
     ("worldPosition", "vertex.pos_world.z += 0.375;"),
     ("previousPosition", "vertex.prev_world.y += 0.625;"),
 ];
-/// The template's call of the vertex slots, its call of the kind after them, and what the kind writes there.
-const SLOTS: &str = "let slots = slots_vertex(";
-const AFTER: &str = "kind_varyings(in, instance, &out);";
+/// The template's call of the vertex slots with the kind's vertex, the one place after them where the cluster's
+/// own position, normal and motion are taken again (`geometry.wgsl`, "WHICH RESULT WINS"), and what the template
+/// then writes of them: the varyings a displacement would have moved.
+const SLOTS: &str = "var slots = slots_vertex(in, kind, instance);";
+const WINS: [&str; 3] = [
+    "slots.pos_world = (kind.world * vec4f(kind.position, 1.0)).xyz;",
+    "slots.normal = world_normal(kind.world, kind.normal);",
+    "slots.prev_world = (kind.prev_world * vec4f(kind.previous, 1.0)).xyz;",
+];
 const WRITES: [&str; 4] = [
-    "(*out).position = view.view_projection * world_position;",
-    "(*out).world_position = world_position.xyz;",
-    "(*out).previous = clip_position(view.prev_view_projection, previous, in.position);",
-    "(*out).normal = world_normal(world, in.normal);",
+    "let world_position = vec4f(slots.pos_world, 1.0);",
+    "out.position = view.view_projection * world_position;",
+    "out.previous = view.prev_view_projection * vec4f(slots.prev_world, 1.0);",
+    "out.normal = slots.normal;",
 ];
 
 fn ember() -> Vec<u8> {
@@ -120,20 +126,19 @@ fn a_bins_module_runs_the_materials_vertex_code_and_the_kind_writes_its_position
             for (slot, code) in VERTEX {
                 assert!(text.contains(code), "{label}: `{slot}`'s code is not in the bin's module");
             }
-            let slots = text.find(SLOTS).expect("the template's call of the vertex slots");
-            let after = text.rfind(AFTER).expect("the template's call of the kind after them");
-            assert!(slots < after, "{label}: the kind writes before the slots");
-            for write in WRITES {
-                assert!(text.contains(write), "{label}: the kind does not write `{write}`");
-            }
-            // the code is shown the cluster's own instance's matrix, and the cluster's place is what the slots
-            // leave: the kind's statements are the first at `vertex.world` and `previousPosition` and the last at
-            // `vertex.end` (ruling R132 as amended; the review's K-b)
+            // the code is shown the cluster's own instance's matrix (the kind's vertex, read once), and the
+            // cluster's place is what the template draws: the one place after the slots, then the varyings
+            // (ruling R132, kept by R134; the review's K-b). No statement of the kind's stands in the slots.
             let at = |line: &str| text.find(line).unwrap_or_else(|| panic!("{label}: no `{line}`"));
-            assert!(at("myco_kind__vertex_world(&vertex);") < at("ember__vertex_world(&vertex);"), "{label}");
-            assert!(at("myco_kind__previousPosition(&vertex);") < at("ember__previousPosition(&vertex);"), "{label}");
-            assert!(at("ember__vertex_end(&vertex);") < at("myco_kind__vertex_end(&vertex);"), "{label}");
-            assert!(text.contains("(*vertex).pos_world = cluster_slots_place;"), "{label}");
+            assert!(at("let kind = kind_vertex(&in);") < at(SLOTS), "{label}");
+            assert!(text.contains("kind.world = cluster_instances[pulled.instance].world;"), "{label}");
+            for wins in WINS {
+                assert!(at(SLOTS) < at(wins), "{label}: `{wins}` before the slots");
+                for write in WRITES {
+                    assert!(at(wins) < at(write), "{label}: `{write}` before `{wins}`");
+                }
+            }
+            assert!(!text.contains("myco_kind") && !text.contains("kind_varyings"), "{label}");
         }
     }
 }
@@ -144,7 +149,7 @@ fn until_the_clusters_casters_are_drawn_the_instance_casts_by_its_plain_mesh_whi
     assert_eq!(with.shadow_bins + without.shadow_bins, 0, "a bin is drawn in a shadow pass");
     assert!(with.cast > without.cast, "the instance casts nothing: {} against {}", with.cast, without.cast);
     for (label, text) in &with.casters {
-        assert!(!text.contains("kind_caster_vertex"), "{label}: a caster of another kind than the mesh's");
+        assert!(!text.contains("kind_vertex") && !text.contains("KindVertex"), "{label}: a caster of another kind than the mesh's");
         // (a shadow has no motion: every vertex slot but the previous position's)
         for (slot, code) in VERTEX.into_iter().filter(|(slot, _)| *slot != "previousPosition") {
             assert!(text.contains(code), "{label}: `{slot}`'s code is not in the caster's module");

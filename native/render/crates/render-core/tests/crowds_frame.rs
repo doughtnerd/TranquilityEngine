@@ -292,7 +292,12 @@ fn a_bin_carries_its_materials_geometry_flags() {
     for label in [GEOMETRY, COLOUR] {
         for draw in indirect(&log, label) {
             let text = world.scene.device.module_text(draw.pipeline);
-            assert!(text.contains("let flags = crowd_bin_flags(in.kind_vertex_index);"), "{label}");
+            // (the tier hands them as its instance's tags: `KindVertex.tags.x`, which the template carries)
+            assert!(
+                text.contains("kind.tags = vec4u(crowd_bin_flags((*in).kind_vertex_index), 0u, 0u, 0u);"),
+                "{label}"
+            );
+            assert!(text.contains("let instance = Instance(kind.world, kind.prev_world, kind.tags);"), "{label}");
         }
     }
 }
@@ -325,6 +330,43 @@ fn a_crowds_object_space_normal_map_is_read_in_the_agents_space() {
         }
         assert_eq!(world.scene.host.core.frame.pipeline.skipped_draws, 0);
     }
+}
+
+/// The review's K18 for crowds: the skinned tiers read a tangent-space normal map in the model's own frame (the
+/// bake's tangents, turned with the joints), and in the derivatives' where a vertex has none; a vertex animation and
+/// a card have none, and read it in the derivatives' frame as before. No tier binds a tangent stream.
+#[test]
+fn a_skinned_tier_reads_a_tangent_space_normal_map_in_the_models_own_frame() {
+    use render_abi::tables::texture_format;
+    use render_abi::CrowdArchetype;
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds, every_tier());
+    let context = &mut world.scene.host.core.gpu.context;
+    let map = context.texture_alloc(Some(&mut world.scene.device), [4, 4, 1], texture_format::RGBA8, 1);
+    assert_eq!(context.texture_write(&mut world.scene.device, map, 0, &[200u8; 64]), Status::Ok);
+    let material = world.scene.host.material(material_surface::OPAQUE, 0);
+    world.scene.host.material_texture(material, 1, map);
+    world.put(CrowdArchetype::material.index(), material);
+    world.put(CrowdArchetype::impostor_material.index(), material);
+    world.warm(&mut kinds, builtin);
+    let log = world.next(&mut kinds, builtin);
+    for label in [GEOMETRY, COLOUR] {
+        let draws = indirect(&log, label);
+        assert_eq!(draws.len(), 5, "{label}");
+        let mut own = 0;
+        for draw in draws {
+            let text = world.scene.device.module_text(draw.pipeline);
+            assert!(text.contains("normal = perturb_normal(normal, normal_texel"), "{label}: the derivatives' frame");
+            assert!(!text.contains("@location(4) tangent"), "{label}: a crowd binds no tangent stream");
+            let skinned = text.contains("crowd_palettes");
+            assert_eq!(text.contains("normal = perturb_normal_mesh(in.normal, in.tangent"), skinned, "{label}");
+            assert_eq!(text.contains("out.tangent = world_tangent(instance.world, kind.tangent);"), skinned, "{label}");
+            assert_eq!(text.contains("crowd_bake[corner.part + BAKE_PART_TANGENT]"), skinned, "{label}");
+            own += usize::from(skinned);
+        }
+        assert_eq!(own, 3, "{label}: the three skinned slots");
+    }
+    assert_eq!(world.scene.host.core.frame.pipeline.skipped_draws, 0);
 }
 
 #[test]

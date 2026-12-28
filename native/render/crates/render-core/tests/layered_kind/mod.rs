@@ -22,8 +22,10 @@ fn kind_surface(in: VertexOut, front: bool, surface: ptr<function, Surface>) {
 const CARDS_CASTER: &str = "// The layered kind's casters: a layer of the array in the draw's slot 10.
 @group(1) @binding(22) var layered_cards: texture_2d_array<f32>;
 @group(1) @binding(23) var layered_cards_sampler: sampler;
-fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
-    (*in).position *= 1.0 + 0.25 * textureSampleLevel(layered_cards, layered_cards_sampler, vec2f(0.5), 1, 0.0).r;
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position *= 1.0 + 0.25 * textureSampleLevel(layered_cards, layered_cards_sampler, vec2f(0.5), 1, 0.0).r;
+    return kind;
 }
 ";
 /// What tells the layered kind's modules from every other.

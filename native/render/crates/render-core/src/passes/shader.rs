@@ -298,11 +298,13 @@ mod tests {
     @location(9) kind_weight: f32,
 ";
     const CASTER_VERTEX: &str =
-        "fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
-    (*in).position = (*in).position + (*in).kind_offset * (*in).kind_weight;
+        "fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = (*in).position + (*in).kind_offset * (*in).kind_weight;
 #ifdef NORMAL
-    (*in).normal = normalize((*in).normal + (*in).kind_offset);
+    kind.normal = normalize((*in).normal + (*in).kind_offset);
 #endif
+    return kind;
 }
 ";
     const KIND: Hooks = Hooks::NONE
@@ -358,18 +360,23 @@ mod tests {
                     let caster_vertex = hooks.get(Hook::CasterVertex).is_some();
                     assert_eq!(
                         resolved.contains(
-                            "fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {"
+                            "fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {"
                         ),
                         caster_vertex
                     );
-                    assert_eq!(
-                        resolved.contains("    kind_caster_vertex(&in, world);"),
-                        caster_vertex
-                    );
-                    assert_eq!(
-                        resolved.contains("fn project(vertex: VertexIn, world: mat4x4f)"),
-                        caster_vertex
-                    );
+                    // the vertex contract (`render_shader::kind`): the struct, the kind's vertex read once, and
+                    // the worlds bound at the instance index read by `kind_bound` alone
+                    for line in [
+                        "struct KindVertex {",
+                        "fn kind_bound(in: VertexIn) -> KindVertex {",
+                        "    let kind = kind_vertex(&in);",
+                        "    let world = kind.world;",
+                        "fn project(vertex: VertexIn, side: u32) -> VertexOut {",
+                    ] {
+                        assert_eq!(resolved.contains(line), caster_vertex, "{module} {names:?}: {line}");
+                    }
+                    let reads = resolved.matches("worlds[in.instance]").count();
+                    assert_eq!(reads == 1, caster_vertex, "{module} {names:?}: {reads} reads");
                     assert_eq!(
                         resolved.contains("fn project(in: VertexIn, world: mat4x4f)"),
                         !caster_vertex
@@ -379,7 +386,7 @@ mod tests {
                         !hooks.is_empty()
                     );
                     assert_eq!(
-                        resolved.contains("(*in).normal = normalize"),
+                        resolved.contains("kind.normal = normalize"),
                         caster_vertex && names.contains(&"NORMAL"),
                         "the chunk's own conditional"
                     );

@@ -69,8 +69,10 @@ const LAYOUT: &[(&str, u32)] = &[
     ("BLOCK_UV_STEP", l::BLOCK_UV_STEP),
     ("BLOCK_POSITION_WORDS", l::BLOCK_POSITION_WORDS),
     ("STREAM_NORMAL", l::STREAM_NORMAL),
+    ("STREAM_TANGENT", l::STREAM_TANGENT),
     ("STREAM_UV", l::STREAM_UV),
     ("STREAM_COLOR", l::STREAM_COLOR),
+    ("TANGENT_SIGN_BIT", l::TANGENT_SIGN_BIT),
 ];
 
 /// The `const NAME: u32 = Nu;` lines of `text`.
@@ -110,7 +112,7 @@ fn every_constant_of_the_wgsl_is_the_layouts() {
     // the records declare every constant of the table but the pull's own
     let records = constants(kernels::RECORDS);
     for (name, _) in LAYOUT {
-        let pulls = name.starts_with("BLOCK_") || name.starts_with("STREAM_");
+        let pulls = name.starts_with("BLOCK_") || name.starts_with("STREAM_") || *name == "TANGENT_SIGN_BIT";
         assert_eq!(
             records.iter().any(|(found, _)| found == name),
             !pulls,

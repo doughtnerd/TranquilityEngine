@@ -976,7 +976,14 @@ fn a_bin_of_a_hashed_cutout_is_drawn_hashed_as_a_mesh_of_the_material_is() {
         let bins = indirect(log, GEOMETRY);
         assert!(!bins.is_empty());
         bins.iter()
-            .map(|draw| world.scene.device.module_text(draw.pipeline).contains("out.hashed_position = in.position;"))
+            .map(|draw| {
+                // what a cluster hashes is its kind's to say (`KindVertex.rest`: the pulled vertex, which no pose
+                // moves), never the bound zero vertex
+                let text = world.scene.device.module_text(draw.pipeline);
+                assert!(!text.contains("out.hashed_position = in.position;"));
+                assert!(text.contains("kind.rest = pulled.position;"));
+                text.contains("out.hashed_position = kind.rest;")
+            })
             .collect()
     };
     let log = world.next(&mut kinds);
@@ -1054,6 +1061,60 @@ fn a_bin_draws_the_colours_of_its_meshes_where_the_material_reads_them() {
                 assert_eq!(corners.size, 48, "{what}: one vertex of the widest layout");
             }
         }
+    }
+}
+
+/// The review's K18: a bin one of whose instances is of a mesh with tangents is drawn with the `TANGENT` variant, as
+/// a mesh's range of that mesh is, from the pages' stored tangents (the pull hands them over; an instance of a mesh
+/// that has none pulls 0, and is shaded in the derivatives' frame a fragment). A bin binds no tangent stream: the
+/// module declares no tangent input and the draw's one vertex buffer is the zero vertex.
+#[test]
+fn a_bin_of_a_mesh_with_tangents_reads_a_normal_map_in_the_meshs_own_frame() {
+    use render_abi::tables::{mesh_streams, mesh_vertex_layout, texture_format};
+    use render_abi::Mesh;
+    for (streams, tangents) in [(mesh_streams::TANGENT, true), (0, false)] {
+        let mut kinds = BuiltIn::default();
+        let mut world = World::new(&mut kinds);
+        let material = world.scene.made.material_handle;
+        let context = &mut world.scene.host.core.gpu.context;
+        let map = context.texture_alloc(Some(&mut world.scene.device), [4, 4, 1], texture_format::RGBA8, 1);
+        assert_eq!(context.texture_write(&mut world.scene.device, map, 0, &[200u8; 64]), render_core::Status::Ok);
+        world.scene.host.material_texture(material, 1, map);
+        // a second instance in the first one's bin, of a mesh of its own (the first one's has no tangents)
+        let layout = mesh_vertex_layout::POSITION_NORMAL_UV;
+        let mesh = world.scene.host.cube_streams(&mut world.scene.device, layout, streams);
+        let log_rows = world.scene.host.capacities.log_rows;
+        let (column, row) = (Mesh::cluster_model.index(), gbuffer_host::common::row(mesh));
+        let groups = gbuffer_host::common::all_groups();
+        let model = world.model as u32;
+        gbuffer_host::common::write(&mut world.scene.host.core, Mesh::DESC.id, column, row, model, groups, log_rows);
+        let batch = world.scene.host.batch(mesh, material);
+        let drawable = world.scene.host.drawable(batch, kinds_host::cube_at([1.0, 0.0, 3.0], 1.0));
+        world.drawable = gbuffer_host::common::row(drawable);
+        world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED);
+        world.warm(&mut kinds);
+        let log = world.next(&mut kinds);
+        assert_eq!(early(&kinds).plan().instances(), 2);
+        assert!(early(&kinds).plan().bins().iter().any(|bin| bin.tangents) == tangents);
+        for label in [GEOMETRY, COLOUR] {
+            let draws = indirect(&log, label);
+            assert_eq!(draws.len(), 2, "{label}: one bin, early and late");
+            for draw in draws {
+                let text = world.scene.device.module_text(draw.pipeline);
+                let what = format!("{label}: streams {streams:#x}");
+                assert!(text.contains("normal_texture"), "{what}: the material's normal map is read");
+                assert!(text.contains("kind.tangent = pulled.tangent;"), "{what}");
+                assert_eq!(text.contains("out.tangent = world_tangent(instance.world, kind.tangent);"), tangents, "{what}");
+                assert_eq!(text.contains("normal = perturb_normal_mesh(in.normal, in.tangent"), tangents, "{what}");
+                // and where the vertex has none, the frame of the screen's derivatives, as without the variant
+                assert!(text.contains("normal = perturb_normal(normal, normal_texel"), "{what}");
+                assert_eq!(text.contains("if (dot(in.tangent.xyz, in.tangent.xyz) == 0.0) {"), tangents, "{what}");
+                assert!(!text.contains("@location(4) tangent"), "{what}: a bin binds no tangent stream");
+                let strides = &world.scene.device.inner.pipeline(draw.pipeline).unwrap().vertex_strides;
+                assert_eq!(strides[..], [0], "{what}: the one zero vertex");
+            }
+        }
+        assert_eq!(world.scene.host.core.frame.pipeline.skipped_draws, 0);
     }
 }
 

@@ -87,16 +87,18 @@ const LIFTED_INPUTS: &str = "    @location(8) kind_lift: f32,
 ";
 
 const LIFTED_VERTEX: &str = "// The lifted kind's vertex stage.
-fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
-    let previous = (*in).position;
-    (*in).position = (*in).position + vec3f(0.0, (*in).kind_lift, 0.0);
-    return previous;
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = (*in).position + vec3f(0.0, (*in).kind_lift, 0.0);
+    return kind;
 }
 ";
 
 const LIFTED_CASTER: &str = "// The lifted kind's caster stage.
-fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
-    (*in).position = (*in).position + vec3f(0.0, (*in).kind_lift, 0.0);
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = (*in).position + vec3f(0.0, (*in).kind_lift, 0.0);
+    return kind;
 }
 ";
 
