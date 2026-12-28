@@ -3,7 +3,8 @@
  * that threw or trapped"): {@link MAX_RESTARTS} times, and one that then drew {@link HEALTHY_FRAMES} frames counts no
  * more. A fault that survives three fresh instances is the machine's or the scene's: never a core restarted every frame.
  * One counter a thing that is restarted: the page's core frame (`frame/CoreSurface.ts`) and the page half of a World
- * drawn in a worker (`worker/pageFrame.ts`). Imports nothing.
+ * drawn in a worker (`worker/pageFrame.ts`); that World's workers (`worker/WorkerSurface.ts`) keep the same two numbers.
+ * Imports nothing.
  */
 
 /** The most restarts in a row; the next failure is the last. */

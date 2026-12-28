@@ -443,13 +443,11 @@ export class CoreHost {
   static async create(feeds: readonly CoreFeed[], options: CoreHostOptions = {}): Promise<CoreHost> {
     const device = options.device ?? "gpu";
     const place = places[device];
-    const refuse = (): void => {
-      reclaim(place);
-      if (place.current || (place.kept && place.kept !== options.place)) throw new CoreBusyError(place.released!);
-    };
+    const keptForAnother = (): boolean => place.kept !== null && place.kept !== options.place;
     // Before the module is asked for: a build whose instance is dead gets its next one here, which is the owner's to ask
-    // for while its place is kept.
-    refuse();
+    // for while it starts again.
+    reclaim(place);
+    if (place.current?.dead || keptForAnother()) throw new CoreBusyError(place.released!);
     // The module and the feeds' code load side by side; once loaded, each is a settled promise, so a host made again
     // waits for no task.
     const loads: Promise<void>[] = [];
@@ -459,7 +457,8 @@ export class CoreHost {
     }
     for (let retried = false; ; retried = true) {
       const [memory] = await Promise.all([CoreMemory.load(device), ...loads]);
-      refuse();
+      reclaim(place);
+      if (place.current || keptForAnother()) throw new CoreBusyError(place.released!);
       let status: number;
       try {
         status = startCore(memory);

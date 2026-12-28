@@ -3253,22 +3253,44 @@ it takes as a lost device rather than something to patch around).
 - **A new instance.** `CoreMemory.load` keeps one live instance a build and makes another after a death: the page-side
   module from its compiled module; the builds with wasm-bindgen's glue through the glue's `__wbg_reset_state` (built
   with `--experimental-reset-state-function`, `native/render/build.mjs`), after which a closure of the dead instance
-  that the browser still calls throws instead of running in the new instance's memory. `CoreHost.create` takes a dead
-  host's slot without waiting for its `dispose`.
+  that the browser still calls throws instead of running in the new instance's memory. Whether the instance it holds is
+  dead is looked up in the panic block (a callback may have panicked after the last host went), and an instance broken
+  without a panic's text is found by the next host's `core_init`, which then takes a new one, once. A load that failed
+  is not kept: the next asks again (task FX17).
+- **Whose the build's place is meanwhile** (task FX17). A build holds one core, and a surface may be waiting for it. An
+  owner that starts its core again lets go of the dead host with `CoreHost.disposeKeeping`: the place stays its own
+  until its next host is made with it (`CoreHostOptions.place`), and `CoreBusyError.released` does not settle; the owner
+  gives the place back when it stops. A host asked for while the owner has not noticed the death tells it
+  (`CoreHostOptions.died`) and is refused; a dead host whose owner asked for no such word gives its place to whoever asks.
+- **An attach always ends** (task FX17). `device_attach_web` answers in a later task, and an exception or a panic there
+  leaves its promise unsettled, which no call sees. `CoreHost.attachDevice` looks at the panic block four times a
+  second while it waits, on one timer, and after forty looks (ten seconds) gives the instance up as dead. What an attach
+  awaits is only the owner's own device handed back to it, a few of the page's tasks; ten seconds is what the page gives
+  a silent worker, and half of what it gives one to start. The looks are counted, so a page that was blocked or asleep
+  waits for longer, never shorter.
 - **The surface** (`frame/CoreSurface.ts`) warns once a death, with the panic's text or what was thrown; lets go of
   the parts, the features, the render host and the host; destroys the device and waits for the owner's replacement;
   then makes the core, the features and the parts again as at its start. Every row writer is new and the tables are
   empty, so **the World is drawn again from its rows**: the game sees a few frames not drawn (the restart's steps each
   wait for a task of the page: six frames in the null device's test; on a GPU, as long as the device's replacement)
-  and, on a GPU, `Graphics.deviceState` going `"lost"` then `"ready"` with a failure counted, as for any lost device. No frame throws at the game. What the surface said it cannot draw is not
-  said again.
-- **Bounded.** Three restarts in a row at most; a restarted core that drew 600 frames (ten seconds at 60 Hz) counts no
-  more. The fourth death in a row is said as an error, and the surface then draws nothing more and holds neither the
-  core nor a device: never a core restarted every frame.
+  and, on a GPU, `Graphics.deviceState` going `"lost"` then `"ready"` with a failure counted, as for any lost device. No
+  frame throws at the game. What the surface said it cannot draw is not said again.
+- **Bounded** (`restartBound.ts`). Three restarts in a row at most; a restarted core that drew 600 frames (ten seconds
+  at 60 Hz) counts no more. A core that dies as it is started, at the surface's first start too, and a device lost
+  before the core is attached to it, count as the death did, and go back to the owner for the next device. The fourth
+  failure in a row is said as an error, and the surface then draws nothing more and holds neither the core (a surface
+  that waits for it starts) nor a device: never a core restarted every frame. **`Graphics.deviceState` then reads
+  `"unavailable"`**, until that surface is disposed or a newer one starts; so it does after a start that failed.
 - **In a worker** (`worker/WorkerCore.ts`) a realm has one instance and the page already replaces a worker that fails:
   the worker lets go of the core, disposes its device's owner and says `failed` (stage `present` once it presents)
   with the same text; the frame the death was in is not answered. `WorkerSurface` starts another worker, at most three
   in a row, then draws on the page (its own rule, unchanged).
+- **The page half of a World drawn in a worker** (`worker/pageFrame.ts`, over the page-side module; task FX17) starts
+  again the same way and in the same bound, with no device to replace and the worker living on. The new module hands
+  out the dead one's handles again from the first, while the worker maps those to its own textures and buffers: the
+  first packet's uploads therefore free, before anything else, every mesh, texture and buffer the worker may hold under
+  them (`PageUploads.succeed`), then the packet is whole. Past the bound the World is drawn on the page, as when its
+  workers ran out.
 - **Before a call that throws.** The backend refuses with `BadDescriptor` what the browser would throw on as the call
   is made, because wgpu's web backend either passes the exception through (`createSampler`) or unwraps it into a panic:
   a pass's clears and viewports and a sampler's LOD clamps that are not finite, a buffer's size above 2^53 − 1, a

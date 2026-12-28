@@ -16,7 +16,7 @@ import type { RenderSurface } from "../../RenderSurface";
 import { CAPACITIES, FRAME_SETTINGS, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
 import { MESH_STREAMS, STATUS_OK } from "../abi";
 import { coreBuffers } from "../coreBuffers";
-import type { CoreHost } from "../CoreHost";
+import { CoreHost as CoreHostClass, type CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
 import { CoreSurface } from "../frame/CoreSurface";
 import { registerRowWriter } from "../frame/hooks";
@@ -1634,6 +1634,157 @@ describe("the core frame in a worker: mesh bytes, texture levels and answers (W1
     near.node.transform!.position.set(0, 0, -40);
     await frames(s, world, 3);
     expect(near.visibility).toBe("offScreen");
+  });
+});
+
+describe("the core frame in a worker: the page half's module dies (task FX17, D11)", { timeout: 60_000 }, () => {
+  /**
+   * A row writer of the test's, registered as any part's is, whose `write` makes the page module trap (`plan_views`
+   * reads its requests at an address past the memory's end) in each of the coming `trapping` frames.
+   */
+  let trapping = 0;
+  let unregister: (() => void) | null = null;
+  beforeEach(() => {
+    trapping = 0;
+    unregister = registerRowWriter(() => (context) => ({
+      sync: () => {},
+      write: () => {
+        if (trapping === 0) return;
+        trapping--;
+        context.host.memory.call.plan_views(0xffff_ff00, 1);
+      },
+    }));
+  });
+  afterEach(() => unregister?.());
+
+  const deaths = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((text) => text.includes("page half threw or trapped"));
+
+  it("starts it again on a new instance: the worker lives on, frees what it held under the dead one's handles, and draws the World again", async () => {
+    stubImages();
+    Assets.clearSources();
+    Assets.addSource(
+      Assets.fromObject({
+        "s.json": { format: "myco.scene@1", nodes: [] },
+        "m/brick.material.json": { format: "myco.material@1", texture: "t/albedo.png" },
+        "t/albedo.png": "image",
+      }),
+    );
+    const world = World.require();
+    scene();
+    GameObject.create("textured").addBehavior(MeshRenderer, { mesh: "builtin:sphere", material: "m/brick.material.json" } as never);
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 6);
+    const shape = () => geometryDraws(s).map((d) => [d.indexed, d.count, d.instances]);
+    const before = shape();
+    const sentBefore = worker.frames().length;
+    const meshes = meshUploadsOf(worker).flat(), textures = uploadsOf(worker, "texture").flat().map((u) => u.texture);
+    expect([meshes.length, textures.length]).toEqual([2, 1]);
+
+    trapping = 1;
+    expect(() => quickFrames(s, world, 1)).not.toThrow(); // before the fix: CoreDeadError, this frame and every later one
+    quickFrames(s, world, 2); // while it is started again: nothing is built, nothing said
+    expect(worker.frames()).toHaveLength(sentBefore);
+    await settle();
+    await frames(s, world, 8);
+
+    expect(deaths()).toHaveLength(1);
+    expect(deaths()[0]).toMatch(/\(a call into the module threw RuntimeError: .*\).*\(restart 1 of 3 in a row\)/);
+    expect(shape()).toEqual(before);
+    // The first packet after is whole, and its uploads free what the dead module's handles named before naming anything.
+    const after = worker.frames().slice(sentBefore);
+    expect(after.length).toBeGreaterThan(0);
+    expect(wholeOf(worker).slice(sentBefore).filter(Boolean)).toHaveLength(1);
+    const kinds = (after[0]!.uploads ?? []).map((u) => u.kind);
+    expect((after[0]!.uploads ?? []).flatMap((u) => (u.kind === "meshFree" ? [u.mesh] : [])).sort()).toEqual([...meshes].sort());
+    expect((after[0]!.uploads ?? []).flatMap((u) => (u.kind === "textureFree" ? [u.texture] : []))).toEqual(textures);
+    expect(kinds.indexOf("mesh")).toBeGreaterThan(Math.max(kinds.lastIndexOf("meshFree"), kinds.lastIndexOf("textureFree")));
+    expect(uploadsOf(worker, "mesh").slice(sentBefore).flat()).toHaveLength(2);
+    expect(uploadsOf(worker, "texture").slice(sentBefore).flat()).toHaveLength(1);
+    expect(worker.terminated).toBe(false);
+    expect(pacing(s).restarts).toBe(0);
+    expect(Graphics.deviceState).toBe("ready");
+    expect(error).not.toHaveBeenCalled();
+    // What this surface said once is not said again by the half that took its place.
+    expect(saidOnce(warn, "its render features")).toBe(1);
+  });
+
+  it("answers of the frames before the death change nothing, and there is room at once", async () => {
+    const world = World.require();
+    scene();
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    worker.hold = true;
+    await frames(s, world, 1);
+    expect(pacing(s).inFlight).toBe(1);
+    const answered = pacing(s).frames;
+    trapping = 1;
+    await frames(s, world, 1);
+    await settle();
+    page.animationFrame();
+    await settle();
+    expect(pacing(s).inFlight).toBe(1); // the first frame of the half that took its place, asked for by the surface itself
+    worker.release();
+    await settle();
+    expect(pacing(s).frames).toBe(answered + 1);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("is given up after three restarts in a row, and the page draws", async () => {
+    const world = World.require();
+    scene();
+    const worker = new FakeWorker();
+    const fallback = fakeFallback();
+    const s = surface(world, worker, fallback);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    trapping = Number.MAX_SAFE_INTEGER;
+    for (let i = 0; i < 40 && fallback.made.length === 0; i++) await frames(s, world, 1);
+    expect(fallback.made).toHaveLength(1);
+    expect(deaths().map((text) => /restart \d of 3/.exec(text)?.[0]).filter(Boolean)).toEqual(["restart 1 of 3", "restart 2 of 3", "restart 3 of 3"]);
+    expect(warn.mock.calls.filter((c) => /page half threw or trapped again \(.*\), after 3 restarts in a row: this World's core frame draws on the page instead\./.test(String(c[0])))).toHaveLength(1);
+    expect(worker.terminated).toBe(true);
+    await frames(s, world, 1);
+    expect(fallback.calls.slice(-2)).toEqual(["sync", "render"]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("disposed while its page half is started again, leaves the page module to the next surface", async () => {
+    const world = World.require();
+    scene();
+    const s = surface(world, new FakeWorker());
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    trapping = 1;
+    quickFrames(s, world, 1);
+    s.dispose();
+    await settle();
+    await Promise.all(leaving.splice(0));
+    const next = surface(world, new FakeWorker());
+    expect(await next.started).toBe(true);
+    await untilDrawn(next, world);
+    expect(saidOnce(warn, "has the page's render core module")).toBe(0);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("a page half that cannot be made at the start reads unavailable (D17)", async () => {
+    const world = World.require();
+    const instantiate = WebAssembly.instantiate.bind(WebAssembly) as (m: unknown, i: unknown) => Promise<unknown>;
+    // The page-side module is the one instantiated with no import: a dead one first, so that a new instance is asked for.
+    const held = await CoreHostClass.create([], { device: "page", wholeFrame: true, packets: true });
+    expect(() => held.memory.call.plan_views(0xffff_ff00, 1)).toThrow(WebAssembly.RuntimeError);
+    held.dispose();
+    vi.spyOn(WebAssembly, "instantiate").mockImplementation(((m: unknown, i: object) => (Object.keys(i).length === 0 ? Promise.reject(new RangeError("Out of memory")) : instantiate(m, i))) as never);
+    const s = surface(world, new FakeWorker());
+    expect(await s.started).toBe(false);
+    expect(Graphics.deviceState).toBe("unavailable");
+    expect(error).toHaveBeenCalledTimes(1);
+    s.dispose();
+    expect(Graphics.deviceState).toBe("ready");
   });
 });
 

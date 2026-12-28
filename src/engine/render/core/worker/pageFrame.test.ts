@@ -105,7 +105,7 @@ const clock = (n: number) => ({ frame: n, dt: 1 / 60, time: n / 60, origin: [0, 
 
 /** The W2 path: `PageFrame` over the page-side module. */
 async function pageModuleHalf(world: World): Promise<Half> {
-  const page = (await PageFrame.start({ settings: world.settings, pixelGrid: () => GRID, world: () => world, sink: sink(), disposal: new Promise(() => {}) }))!;
+  const page = (await PageFrame.start({ settings: world.settings, pixelGrid: () => GRID, world: () => world, sink: sink(), disposal: new Promise(() => {}), restarted: () => {}, gaveUp: () => {} }))!;
   return {
     sync: (w) => page.sync(w),
     frame: (n) => {
@@ -232,7 +232,7 @@ describe("the page half of a World drawn in a worker, through the page-side modu
     const world = WorldClass.require();
     cameras();
     const moving = cubes(16, 0);
-    const page = (await PageFrame.start({ settings: world.settings, pixelGrid: () => GRID, world: () => world, sink: sink(), disposal: new Promise(() => {}) }))!;
+    const page = (await PageFrame.start({ settings: world.settings, pixelGrid: () => GRID, world: () => world, sink: sink(), disposal: new Promise(() => {}), restarted: () => {}, gaveUp: () => {} }))!;
     try {
       let n = 0;
       let sent = 0;
