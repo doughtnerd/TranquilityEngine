@@ -70,6 +70,8 @@ pub mod data;
 mod instanced;
 mod mesh;
 mod objects;
+/// The depth pyramid's contract: the names a reader in any kind binds and the layout it finds its texels by.
+pub mod pyramid;
 pub mod registry;
 pub mod streams;
 pub mod tables;
@@ -83,7 +85,6 @@ mod crowd_shadow_cull;
 mod crowds;
 mod hair_prepass;
 mod instance_cull;
-mod pyramid;
 mod skin;
 mod terrain;
 mod terrain_details;

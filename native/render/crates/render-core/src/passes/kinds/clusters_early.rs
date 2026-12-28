@@ -25,8 +25,10 @@
 //! what it reads by name.
 //!
 //! - *Early* (here): a view tests the pyramid **the frame before** laid, through that frame's view-projection
-//!   and where each instance was. It reads it from [`PYRAMID_BEFORE`], a buffer of this kind's that the late kind
-//!   copies the frame's pyramid into at the end of its work: the pyramid's own buffer does hold the frame before's
+//!   and where each instance was. It reads it from [`PYRAMID_BEFORE`], the pyramid kind's kept pyramid
+//!   (`pyramid::BEFORE`; CM3 seam S0i, before which this kind made the buffer and the late kind filled it), which
+//!   that kind makes at the head of the frame and copies the frame's pyramid into at the pyramid's end: the
+//!   pyramid's own buffer does hold the frame before's
 //!   depth until this frame's pyramid pass, but the graph refuses a pass that uses a resource before the pass
 //!   that makes it (`GraphErrorKind::CreatedAfterUse`), and the pyramid's pass is after the geometry pass. What
 //!   is behind it is kept back in the late queues; the rest is drawn in the geometry pass. A view tests only when
@@ -128,9 +130,9 @@ pub const LATE_VIEWS: &str = "clusters.lateViews";
 pub const LATE_STATE: &str = "clusters.lateState";
 /// The depth pyramid the late cull tests (`pyramid.rs`' contract): the pyramid kind's, read by name.
 pub const PYRAMID: &str = pyramid::PYRAMID;
-/// The pyramid of the frame before, which the early cull tests: persistent, made here with the bytes of this
-/// frame's pyramid, and written by the late kind's copy of [`PYRAMID`] (the module's notes say why a copy).
-pub const PYRAMID_BEFORE: &str = "clusters.pyramidBefore";
+/// The pyramid of the frame before, which the early cull tests: the pyramid kind's kept pyramid, read by name
+/// (`pyramid.rs`' contract says who makes and fills it, and why a copy).
+pub const PYRAMID_BEFORE: &str = pyramid::BEFORE;
 /// The corners' vertex buffer: one vertex of zeros, which every corner reads wherever its bin's draw starts
 /// ([`StreamLayout::slot_0_constant`]; the chunk pulls the vertex by its index).
 pub const CORNERS: &str = "clusters.corners";
@@ -308,8 +310,6 @@ pub struct ClustersEarly {
     place_count: usize,
     places_before: [Place; plan::VIEWS_MOST],
     places_before_count: usize,
-    /// The bytes of this frame's pyramid: [`PYRAMID_BEFORE`]'s.
-    pyramid_bytes: u64,
     /// The last frame that declared a cull.
     culled: Option<u32>,
     /// Whether this frame's early blocks test the pyramid: the frame before declared a cull with these places.
@@ -572,15 +572,10 @@ impl ClustersEarly {
         let state = BufferDecl::new((LATE_STATE_WORDS * 4) as u64)
             .usage(buffer_usage::UNIFORM | buffer_usage::COPY_DST)
             .persistent();
-        // the size of the pyramid it is a copy of (a frame with no pyramid copies nothing into it)
-        let before = BufferDecl::new(self.pyramid_bytes.max(4))
-            .usage(buffer_usage::STORAGE | buffer_usage::COPY_DST)
-            .persistent();
         let mut pass = graph.add_pass(FRAME_PASS);
         pass.create_buffer(VIEWS, BufferDecl::new(views * VIEW_STRIDE))
             .create_buffer(LATE_VIEWS, BufferDecl::new(views * VIEW_STRIDE))
             .create_buffer(LATE_STATE, state)
-            .create_buffer(PYRAMID_BEFORE, before)
             .create_buffer(INSTANCES, words(instances * INSTANCE_WORDS as u64))
             .create_buffer(BIN_MAP, words(p.bin_map().len() as u64))
             .create_buffer(QUEUES, words(views * u64::from(QUEUES_A_VIEW) * QUEUE_WORDS as u64))
@@ -798,9 +793,13 @@ impl Kind for ClustersEarly {
         if self.store.held() {
             self.declare_store(setup.graph);
         }
-        let (places, texels) = pyramid::lay_out(setup.graph, setup.frame, &mut self.places);
+        let (mut places, _) = pyramid::lay_out(setup.graph, setup.frame, &mut self.places);
+        // the kept pyramid the early kernels bind is the pyramid kind's: a table without that kind made none, and
+        // is the frame with no place below
+        if !setup.graph.created(PYRAMID_BEFORE) {
+            places = 0;
+        }
         self.place_count = places;
-        self.pyramid_bytes = texels * 4;
         self.early_tests = false;
         // nothing to walk while no model's records are in
         let draws = self.plan.draws() && self.store.models() != 0;

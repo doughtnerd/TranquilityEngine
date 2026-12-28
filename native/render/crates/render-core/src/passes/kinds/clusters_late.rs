@@ -11,9 +11,9 @@
 //! 4. [`STATE_PASS`]: whether the three ran, written for the next frame's early kernels (`clusters_early`'s
 //!    `LATE_STATE`): an early cull keeps back what is behind the pyramid only when the late kernels ran the frame
 //!    before, since they alone draw what it keeps back.
-//! 5. [`KEEP_PASS`]: the frame's pyramid copied into the early kind's `PYRAMID_BEFORE`, which the next frame's
-//!    early kernels test (a copy of `w × h × 4 / 3` bytes a view a frame; `clusters_early.rs` says why the early
-//!    kernels cannot bind the pyramid itself).
+//!
+//! The pyramid the next frame's early kernels test is kept by the pyramid's kind (`pyramid::BEFORE`, copied at
+//! the pyramid's end; CM3 seam S0i: it was this kind's fifth pass, `clustersPyramidKeep`).
 //!
 //! Each is **one dispatch a view inside one pass** (R112), with the view's late block. The walk and the cut are
 //! sized by their queues' whole room, not by what the queues hold: the early kernels count the queues in a buffer
@@ -32,10 +32,9 @@ use render_device::{ComputePipelineDesc, Device, ShaderId};
 
 use super::clusters_early::{
     read, read_write, uniform, view_block, write, Counted, ARGS, BINS, BIN_MAP, COUNTED,
-    CUT_SIZES, GROUPS, INSTANCES, ITEMS, LATE_STATE, LATE_VIEWS, LIST, NODES, PYRAMID,
-    PYRAMID_BEFORE, QUEUES, RECORDS, SIZES_AT,
+    CUT_SIZES, GROUPS, INSTANCES, ITEMS, LATE_STATE, LATE_VIEWS, LIST, NODES, PYRAMID, QUEUES,
+    RECORDS, SIZES_AT,
 };
-use super::pyramid::{self, Place};
 use super::{key, Kind, Run, Setup, LATE_AFTER};
 use crate::clusters::drops;
 use crate::clusters::kernels;
@@ -45,15 +44,13 @@ use crate::clusters::plan::{
 };
 use crate::gpu::Label;
 use crate::graph::spec::{Args, Dispatch, PassSpec, Readback, Repeat, Source, SpecRun, Step};
-use crate::graph::{self, BufferRange, GraphState, PassId, PassWork};
+use crate::graph::{BufferRange, GraphState, PassId};
 use crate::passes::CoreFrame;
 use crate::pipeline::keys::Pass;
 use crate::{Capacities, FrameContext, Status};
 
 /// The graph pass that writes [`LATE_STATE`].
 pub const STATE_PASS: &str = "clustersLateState";
-/// The graph pass that copies the frame's pyramid into [`PYRAMID_BEFORE`].
-pub const KEEP_PASS: &str = "clustersPyramidKeep";
 
 pub const WALK_LABEL: &str = "clustersLateWalk/kernel/hierarchy";
 pub const CUT_LABEL: &str = "clustersLateCut/kernel/clusters";
@@ -167,9 +164,8 @@ pub struct ClustersLate {
     walk: SpecRun,
     cut: SpecRun,
     bin: SpecRun,
-    /// This frame's [`STATE_PASS`] and [`KEEP_PASS`].
+    /// This frame's [`STATE_PASS`].
     state_pass: PassId,
-    keep_pass: PassId,
     /// The frames whose three kernels all ran.
     frames_ran: u32,
     /// The frame's counters last read back, by cluster view: both phases'.
@@ -224,7 +220,7 @@ impl Kind for ClustersLate {
 
     fn passes_wanted(&self, before: Pass, _graph: &GraphState, frame: &FrameContext) -> usize {
         if before == Self::BEFORE && plan::Plan::wanted(frame) {
-            2 + SPECS.iter().map(|spec| spec.passes()).sum::<usize>()
+            1 + SPECS.iter().map(|spec| spec.passes()).sum::<usize>()
         } else {
             0
         }
@@ -235,7 +231,6 @@ impl Kind for ClustersLate {
             return;
         }
         self.state_pass = PassId::NONE;
-        self.keep_pass = PassId::NONE;
         let mut rows = [0u32; plan::VIEWS_MOST];
         let views = cluster_views(setup.frame, &mut rows);
         // the early kind made this frame's records, and the pyramid's kind its pyramid: both are bound below
@@ -256,17 +251,6 @@ impl Kind for ClustersLate {
         let mut pass = setup.graph.add_pass(STATE_PASS);
         pass.upload(LATE_STATE);
         self.state_pass = pass.id();
-        // the pyramid's bytes this frame: what its kind made it with, and the early kind its copy
-        let mut places = [Place::default(); plan::VIEWS_MOST];
-        let (_, texels) = pyramid::lay_out(setup.graph, setup.frame, &mut places);
-        let mut pass = setup.graph.add_pass(KEEP_PASS);
-        pass.work(PassWork::Copy).copy_buffer(
-            PYRAMID,
-            BufferRange::new(0, texels * 4),
-            PYRAMID_BEFORE,
-            0,
-        );
-        self.keep_pass = pass.id();
     }
 
     fn execute<D: Device>(&mut self, run: &Run<'_>, frame: &mut CoreFrame<'_, D>) -> Status {
@@ -331,20 +315,6 @@ impl Kind for ClustersLate {
                 if frame.device.buffer_write(buffer.id, 0, &bytes).is_err() && status == Status::Ok {
                     status = Status::Device;
                 }
-            }
-        }
-        if run.has(self.keep_pass) {
-            // in an encoder of its own, after the pyramid's pass was submitted
-            let device = &mut *frame.device;
-            let copied = match device.encoder_begin(KEEP_PASS) {
-                Ok(encoder) => {
-                    let copied = graph::copy(frame.graph, self.keep_pass, device, encoder);
-                    copied.is_ok() && device.submit(encoder).is_ok()
-                }
-                Err(_) => false,
-            };
-            if !copied && status == Status::Ok {
-                status = Status::Device;
             }
         }
         status
