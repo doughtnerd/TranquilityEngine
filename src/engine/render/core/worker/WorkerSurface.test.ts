@@ -10,10 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { Camera } from "../../camera";
+import { Light } from "../../components";
 import { Graphics } from "../../Graphics";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import type { RenderSurface } from "../../RenderSurface";
-import { CAPACITIES, FRAME_SETTINGS, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
+import { CAPACITIES, FRAME_SETTINGS, LIGHT, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
 import { MESH_STREAMS, STATUS_OK } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import { CoreHost as CoreHostClass, type CoreHost } from "../CoreHost";
@@ -1637,6 +1638,16 @@ describe("the core frame in a worker: mesh bytes, texture levels and answers (W1
   });
 });
 
+/** The rows of `table`'s first section in a packet, or null where it has none. */
+function sectionRows(packet: ArrayBuffer, table: number): number | null {
+  const view = new DataView(packet), header = PACKET_HEADER.fields, section = PACKET_SECTION.fields;
+  const end = view.getUint32(header.byteLength.offset, true);
+  for (let at = PACKET_HEADER.stride; at < end; at += view.getUint32(at + section.byteLength.offset, true)) {
+    if (view.getUint32(at + section.table.offset, true) === table) return view.getUint32(at + section.rows.offset, true);
+  }
+  return null;
+}
+
 describe("the core frame in a worker: the page half's module dies (task FX17, D11)", { timeout: 60_000 }, () => {
   /**
    * A row writer of the test's, registered as any part's is, whose `write` makes the page module trap (`plan_views`
@@ -1734,25 +1745,36 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
     expect(error).not.toHaveBeenCalled();
   });
 
-  it("what was destroyed in the frame of the death is not drawn on, though the World holds nothing of its kind any more (D21)", async () => {
+  it("the World's last light, destroyed in the frame of the death, goes in the worker too: the whole packet has the lights' section, empty (D21)", async () => {
     const world = World.require();
     scene();
+    const node = GameObject.create("lamp");
+    const light = node.addBehavior(Light, { type: "point", range: 5 } as never) as Light;
     const worker = new FakeWorker();
+    // The light rows each packet carries, read as it is posted: null, no section of theirs (the worker keeps its rows).
+    const lights: (number | null)[] = [];
+    worker.outgoing = (message) => {
+      if (message.type === "frame") lights.push(sectionRows(message.buffer, LIGHT.id));
+      return message;
+    };
     const s = surface(world, worker);
     expect(await s.started).toBe(true);
     await untilDrawn(s, world);
     await frames(s, world, 2);
-    expect(geometryDraws(s).length).toBeGreaterThan(0);
-    expect(pacing(s).instances).toBe(6);
+    expect(lights[0]).toBeGreaterThan(0);
+    const sent = lights.length;
 
-    for (const name of ["a", "b", "c"]) GameObject.find(name)!.destroy();
+    s.release(light); // as the engine does when a light goes (`Light._onDetach`)
+    GameObject.destroy(node);
+    world.applyDestroys();
     trapping = 1;
-    quickFrames(s, world, 1);
+    quickFrames(s, world, 1); // the page module dies before it could say so
     await settle();
-    await frames(s, world, 6);
+    await frames(s, world, 3);
     expect(deaths()).toHaveLength(1);
-    expect(geometryDraws(s)).toEqual([]); // before the fix: the three cubes, for good
-    expect(pacing(s)).toMatchObject({ views: 2, instances: 0 });
+    expect(lights.slice(sent)[0]).toBe(0); // before the fix: null, and the worker lit the World with it for good
+    // What a worker does with such a section is `render-core/tests/packet_revision11.rs`'s.
+    expect(pacing(s)).toMatchObject({ resyncs: 0, instances: 6, status: STATUS_OK });
     expect(error).not.toHaveBeenCalled();
   });
 
