@@ -654,6 +654,13 @@ pub fn octahedral(word: u32) -> [f32; 3] {
     [x / len, y / len, z / len]
 }
 
+/// The geometry flags a corner of a bin's draw carries (`cluster_bin_flags`): the word of the draw list's header
+/// for the bin its vertex index is in (a bin's draw starts at vertex `bin * DRAW_VERTICES`), which holds the bin's
+/// material's `geometry_flags`.
+pub fn bin_flags(list: &[u32], vertex_index: u32) -> u32 {
+    list[(LIST_FLAGS + vertex_index / DRAW_VERTICES) as usize]
+}
+
 /// Corner `corner` (0 to [`DRAW_VERTICES`] less 1) of cluster `cluster` (its record's words) from the pool
 /// (`cluster_pull`); `None` for a corner of a triangle the cluster has not (the vertex stage gives it no area).
 pub fn pull(pool: &[u32], cluster: &[u32], corner: u32) -> Option<Pulled> {

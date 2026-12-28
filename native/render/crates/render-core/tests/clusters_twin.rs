@@ -410,3 +410,22 @@ fn a_corner_is_pulled_from_its_block() {
     assert_eq!(second.uv, [0.75, 1.0]);
     assert_eq!(twin::pull(&pool, &cluster, 3), None, "the cluster has one triangle");
 }
+
+#[test]
+fn a_corner_carries_its_bins_geometry_flags_from_the_draw_lists_header() {
+    // bins 0, 1 and 5 of a frame; a bin's draw starts at vertex `bin * DRAW_VERTICES` (R126)
+    let mut list = vec![0u32; LIST_HEADER_WORDS as usize];
+    list[LIST_FLAGS as usize] = 1;
+    list[LIST_FLAGS as usize + 1] = 2;
+    list[LIST_FLAGS as usize + 5] = 3;
+    // the bins' first slots are the header's other plane
+    list[1] = 77;
+    for (bin, flags) in [(0, 1), (1, 2), (2, 0), (5, 3)] {
+        for corner in [0, 1, DRAW_VERTICES - 1] {
+            assert_eq!(twin::bin_flags(&list, bin * DRAW_VERTICES + corner), flags, "bin {bin}");
+        }
+    }
+    // a frame's bins fit both planes: every view's, both phases'
+    assert_eq!(LIST_HEADER_WORDS, 2 * LIST_BINS_MOST);
+    assert_eq!(LIST_FLAGS + LIST_BINS_MOST, LIST_HEADER_WORDS);
+}

@@ -36,7 +36,7 @@ pub const INSTANCES_MOST: u32 = 65_536;
 /// The bins a frame has at most: every cluster view has them all, once for each phase, and the draw list's header
 /// has a word for each of those. A surface whose material would make one more has no bin, and is counted
 /// ([`Plan::surfaces_without_bin`]).
-pub const BINS_A_FRAME: u32 = LIST_HEADER_WORDS / (2 * VIEWS_MOST as u32);
+pub const BINS_A_FRAME: u32 = LIST_BINS_MOST / (2 * VIEWS_MOST as u32);
 /// A view's queues' rooms, in items: the clusters the walk pushes, the clusters to draw, and what the early phase
 /// keeps for the late one.
 pub const ROOM_CLUSTERS: u32 = 262_144;
@@ -50,11 +50,14 @@ pub const ITEMS_A_VIEW: u32 =
 /// An error under this many pixels is not seen (ADR 0781 section 4.4's threshold; from memory, not re-read).
 pub const PIXEL_ERROR: f32 = 1.0;
 
-/// A bin: the material row its clusters draw with (0: the default material) and whether its instances mirror.
+/// A bin: the material row its clusters draw with (0: the default material), whether its instances mirror, and
+/// the material's `geometry_flags` (0 for the default material), which its draws carry as a mesh's do
+/// (`layout::LIST_FLAGS`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Bin {
     pub material: u32,
     pub mirrored: bool,
+    pub flags: u32,
 }
 
 /// A view's pyramid, as a phase of its cull tests it (`passes/kinds/pyramid.rs`' contract): the size of the depth
@@ -123,6 +126,7 @@ struct Columns<'a> {
     model_surfaces: &'a [u16],
     material_surface: &'a [u8],
     material_surface_flags: &'a [u16],
+    material_geometry_flags: &'a [u8],
 }
 
 impl Plan {
@@ -244,6 +248,7 @@ impl Plan {
                     model_surfaces: models.column(ClusterModel::surfaces),
                     material_surface: materials.column(Material::surface),
                     material_surface_flags: materials.column(Material::surface_flags),
+                    material_geometry_flags: materials.column(Material::geometry_flags),
                 },
             )
         };
@@ -356,7 +361,17 @@ impl Plan {
             return NONE;
         }
         *known = [serial, self.bins.len() as u32];
-        self.bins.push(Bin { material, mirrored });
+        // what a mesh's draw of the material carries in its instance's tags (`passes/kinds/mesh.rs`)
+        let flags = if material == 0 {
+            0
+        } else {
+            u32::from(c.material_geometry_flags[at])
+        };
+        self.bins.push(Bin {
+            material,
+            mirrored,
+            flags,
+        });
         known[1]
     }
 

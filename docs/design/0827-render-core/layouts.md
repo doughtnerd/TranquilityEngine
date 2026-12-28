@@ -2981,8 +2981,14 @@ uncovered.
 | the colour pass | `colour` | both phases' bins, depth `Equal` |
 
 - A view's late bins follow every view's early bins: with `v` cluster views of `b` bins, view `s`'s late bin `i`
-  is the frame's bin `(v + s) × b + i`. A frame has `LIST_HEADER_WORDS / (2 × 16)` = 4 096 bins a phase a view at
-  most (`LIST_HEADER_WORDS` is 131 072); a surface past that is left out and counted.
+  is the frame's bin `(v + s) × b + i`. A frame has `LIST_BINS_MOST / (2 × 16)` = 4 096 bins a phase a view at
+  most (`LIST_BINS_MOST` is 131 072); a surface past that is left out and counted.
+- **The draw list's header** (`clusters.list`, `LIST_HEADER_WORDS` = 262 144 words before the slots) is two planes of
+  `LIST_BINS_MOST` words, a word a bin of the frame in each. From word 0: the bin's first slot, which the bins'
+  kernel writes. From word `LIST_FLAGS` (131 072): the bin's material's `Material.geometry_flags` (0 for the default
+  material), which the frame's upload writes for every view's bins of both phases (fix round 2, K5). A bin's draw
+  gives that word as the template's `flags` varying, where a mesh's draw gives its instance's `tags.x` (receives
+  decals, planar receiver): a cluster instance has surfaces of several materials, so the word is the bin's.
 - A view's block has `VIEW_PYRAMID_TOP` at word 105: the pyramid's coarsest texel for the view. A cull tests
   only when that texel is not 0 (a pyramid never written is zeros, and depth 0 would hide everything).
 - An early cull tests only when the frame before declared a cull with the same pyramid places, and its kernels

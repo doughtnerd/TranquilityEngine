@@ -10,7 +10,8 @@
 // the cluster has not is given no area by the stage that calls this (`drawn`).
 
 const DRAW_VERTICES: u32 = 384u;
-const LIST_HEADER_WORDS: u32 = 131072u;
+const LIST_HEADER_WORDS: u32 = 262144u;
+const LIST_FLAGS: u32 = 131072u;
 const TRIANGLES_MASK: u32 = 255u;
 const BLOCK_HEADER_WORDS: u32 = 9u;
 const BLOCK_STREAMS: u32 = 0u;
@@ -48,7 +49,8 @@ struct ClusterInstance {
     root: u32,
 }
 
-// The draw list (a bin's first slot each, then the slots), the instances, the clusters and the pool.
+// The draw list (a header of a bin's first slot each and a bin's geometry flags each, then the slots), the
+// instances, the clusters and the pool.
 @group(2) @binding(8) var<storage, read> cluster_list: array<u32>;
 @group(2) @binding(9) var<storage, read> cluster_instances: array<ClusterInstance>;
 @group(2) @binding(10) var<storage, read> cluster_records: array<Cluster>;
@@ -67,6 +69,12 @@ struct ClusterPulled {
 // The word of the draw list that holds the slot a corner draws: its bin's first slot plus its instance.
 fn cluster_slot(vertex_index: u32, instance_index: u32) -> u32 {
     return LIST_HEADER_WORDS + (cluster_list[vertex_index / DRAW_VERTICES] + instance_index) * 2u;
+}
+
+// The geometry flags of the bin a corner draws in (its material's: receives decals, planar receiver), which a
+// mesh's draw reads from its instance's tags.
+fn cluster_bin_flags(vertex_index: u32) -> u32 {
+    return cluster_list[LIST_FLAGS + vertex_index / DRAW_VERTICES];
 }
 
 fn cluster_stream_count(bits: u32) -> u32 {

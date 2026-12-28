@@ -36,7 +36,9 @@ struct Bin {
 @group(0) @binding(4) var<storage, read> queues: array<Queue>;
 @group(0) @binding(5) var<storage, read> items: array<Item>;
 @group(0) @binding(6) var<storage, read_write> bins: array<Bin>;
-// The draw list: `LIST_HEADER_WORDS` words, a bin's first slot each, then the slots (an instance and a cluster).
+// The draw list: a header of `LIST_HEADER_WORDS` words (a bin's first slot each from word 0, which `prefix`
+// writes; a bin's geometry flags each from `LIST_FLAGS`, which the frame uploaded and no kernel writes), then the
+// slots (an instance and a cluster).
 @group(0) @binding(7) var<storage, read_write> list: array<u32>;
 @group(0) @binding(8) var<storage, read_write> args: array<u32>;
 

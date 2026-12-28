@@ -116,7 +116,8 @@ pub const ITEMS: &str = "clusters.items";
 pub const COUNTED: &str = "clusters.counted";
 /// The cut's dispatch sizes, a record a view: the walk writes them and the cut is sized by them.
 pub const CUT_SIZES: &str = "clusters.cutSizes";
-/// The bins (`BIN_*`), the draw list and the bins' draw arguments.
+/// The bins (`BIN_*`), the draw list (its header's flags are the frame's upload, the rest the bins' kernel's) and
+/// the bins' draw arguments.
 pub const BINS: &str = "clusters.bins";
 pub const LIST: &str = "clusters.list";
 pub const ARGS: &str = "clusters.args";
@@ -670,6 +671,15 @@ impl ClustersEarly {
         }
 
         put(upload::BIN_MAP, 0, self.plan.bin_map());
+        // the bins' geometry flags, in the draw list's header (`LIST_FLAGS`): the frame's bins are every view's
+        // early bins and then every view's late ones, each time the plan's bins in their order
+        self.scratch.clear();
+        self.scratch.extend(self.plan.bins().iter().map(|bin| bin.flags));
+        let each = self.scratch.len();
+        for repeat in 0..2 * views {
+            let at = LIST_FLAGS as usize + repeat * each;
+            put(upload::LIST, (at * 4) as u64, &self.scratch);
+        }
 
         let bins = self.bins_total();
         clear(&mut put, upload::BINS, bins * BIN_WORDS as u64);
@@ -684,8 +694,8 @@ impl ClustersEarly {
 }
 
 /// The buffers [`FRAME_PASS`] writes, and their places in [`UPLOADS`].
-const UPLOADS: [&str; 9] = [
-    VIEWS, INSTANCES, BIN_MAP, QUEUES, COUNTED, CUT_SIZES, BINS, ARGS, LATE_VIEWS,
+const UPLOADS: [&str; 10] = [
+    VIEWS, INSTANCES, BIN_MAP, QUEUES, COUNTED, CUT_SIZES, BINS, ARGS, LATE_VIEWS, LIST,
 ];
 mod upload {
     pub const VIEWS: usize = 0;
@@ -697,6 +707,7 @@ mod upload {
     pub const BINS: usize = 6;
     pub const ARGS: usize = 7;
     pub const LATE_VIEWS: usize = 8;
+    pub const LIST: usize = 9;
 }
 
 /// Words as the bytes a buffer holds (the targets are little-endian: wasm, and the hosts the tests run on).

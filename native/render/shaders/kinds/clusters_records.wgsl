@@ -47,7 +47,11 @@ const MARK_DRAWN: u32 = 1u;
 const DRAW_VERTICES: u32 = 384u;
 const WORKGROUP: u32 = 64u;
 const WALK_STACK: u32 = 64u;
-const LIST_HEADER_WORDS: u32 = 131072u;
+// The draw list's header is two planes of `LIST_BINS_MOST` words, a word a bin of the frame in each: a bin's first
+// slot from word 0, its material's geometry flags from `LIST_FLAGS`.
+const LIST_BINS_MOST: u32 = 131072u;
+const LIST_HEADER_WORDS: u32 = 262144u;
+const LIST_FLAGS: u32 = 131072u;
 const PYRAMID_LEVELS_MOST: u32 = 12u;
 
 // A view's block: its record and the kernels' parameters for it (`VIEW_*`, 108 words).

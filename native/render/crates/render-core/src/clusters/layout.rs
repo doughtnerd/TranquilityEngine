@@ -215,9 +215,18 @@ pub const COUNTED_SIZES: usize = VIEWS_MOST * COUNTERS_WORDS;
 /// The first word of the marks ([`marks_words`] of them).
 pub const COUNTED_MARKS: usize = COUNTED_SIZES + VIEWS_MOST * DISPATCH_WORDS;
 /// The bins a frame has at most, over every view and both phases (a view's bins twice: the early phase's, then
-/// after every view's the late phase's): the draw list starts with as many words, a bin's first slot each (the
-/// vertex stage reads its bin's there), and its slots follow. 4096 bins a view, twice, for 16 views.
-pub const LIST_HEADER_WORDS: u32 = 131_072;
+/// after every view's the late phase's): 4096 bins a view, twice, for 16 views.
+pub const LIST_BINS_MOST: u32 = 131_072;
+/// The draw list's header, which its slots follow: two words a bin of the frame, in two planes of
+/// [`LIST_BINS_MOST`] words. From word 0, a bin's first slot (the bins' kernel writes it, and the vertex stage
+/// reads its bin's there). From word [`LIST_FLAGS`], a bin's geometry flags.
+pub const LIST_HEADER_WORDS: u32 = 2 * LIST_BINS_MOST;
+/// The first word of the bins' geometry flags in the draw list's header: bin `g` of the frame has
+/// `Material.geometry_flags` of its material at `LIST_FLAGS + g` (0 for the default material), written by the
+/// frame's upload for each view's bins of each phase. A bin's draws give it as the template's `flags` varying, as
+/// a mesh's draw gives its instance's `tags.x` (receives decals, planar receiver): a cluster instance has
+/// surfaces of several materials, so the word is the bin's and not the instance's.
+pub const LIST_FLAGS: u32 = LIST_BINS_MOST;
 
 /// The marks: two words for every 32 groups, the groups a view wants finer and the groups it drew.
 pub const MARKS_PER_32: usize = 2;

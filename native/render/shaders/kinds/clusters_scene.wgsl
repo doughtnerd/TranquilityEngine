@@ -39,7 +39,7 @@ fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>
     (*out).view_z = view_depth(view.view, world_position.xyz);
     (*out).current = clip_position(view.view_projection, world, in.position);
     (*out).previous = clip_position(view.prev_view_projection, previous, in.position);
-    (*out).flags = 0u;
+    (*out).flags = cluster_bin_flags(in.kind_vertex_index);
 #ifdef NORMAL
     (*out).normal = world_normal(world, in.normal);
 #endif

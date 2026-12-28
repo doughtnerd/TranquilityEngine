@@ -790,6 +790,51 @@ fn records_handed_in_before_any_instance_is_seen_wait_in_the_store_s_own_pass() 
     assert!(binds(&world, indirect(&log, GEOMETRY)[0], pool));
 }
 
+#[test]
+fn a_bin_s_draws_are_given_its_material_s_geometry_flags_a_word_a_bin_in_both_phases() {
+    use render_abi::Material;
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let flags_of = |world: &mut World, kinds: &mut BuiltIn| -> (BufferId, Vec<u32>, DrawLog) {
+        let log = world.next(kinds);
+        let writes = world.scene.device.take_writes();
+        // the draw list: the bins' kernel writes it, and its header's second plane is the frame's
+        let list = bound(world, computes(&log, BIN_LABEL)[0], 7);
+        let early = written_at(&writes, list, u64::from(LIST_FLAGS) * 4);
+        let late = written_at(&writes, list, u64::from(LIST_FLAGS + 1) * 4);
+        (list, [early, late].concat(), log)
+    };
+    // one view of one bin: the frame's bin 0 is its early bin, bin 1 its late one; the fixture's material has no
+    // geometry flag
+    let (list, flags, log) = flags_of(&mut world, &mut kinds);
+    assert_eq!(flags, [0, 0]);
+    // the bins' draws read the list the flags are in, in the geometry pass and in the colour pass
+    for label in [GEOMETRY, COLOUR] {
+        for draw in indirect(&log, label) {
+            assert!(binds(&world, draw, list), "{label}");
+        }
+    }
+
+    // the material receives decals and is a planar receiver (`Material.geometry_flags`' bits 0 and 1, what a mesh
+    // draw's instance carries in `tags.x`): the word of each of its bins says so from the next frame
+    let material = gbuffer_host::common::row(world.scene.made.material_handle);
+    let log_rows = world.scene.host.capacities.log_rows;
+    world.begin();
+    gbuffer_host::common::write(
+        &mut world.scene.host.core,
+        Material::DESC.id,
+        Material::geometry_flags.index(),
+        material,
+        3u8,
+        gbuffer_host::common::all_groups(),
+        log_rows,
+    );
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    let (_, flags, _) = flags_of(&mut world, &mut kinds);
+    assert_eq!(flags, [3, 3], "the early bin's and the late bin's");
+}
+
 /// The readbacks of `buffer` from byte `at` asked for in `log`.
 fn readbacks(log: &DrawLog, buffer: BufferId, at: u64) -> Vec<render_null::ReadbackRecord> {
     log.readbacks
