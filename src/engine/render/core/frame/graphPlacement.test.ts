@@ -225,6 +225,17 @@ const CASES: Record<string, () => CompiledShaderGraph> = {
   "names-asset": () => asset(NAMES_CODE, { properties: NAMES }),
   "names-language": () => asset(LANGUAGE_CODE, { properties: LANGUAGE }),
   "names-keyword": () => asset(KEYWORD_CODE),
+  // every old name the core has (D22), in both stages: the Rust side composes it into the four templates
+  "old-names": () =>
+    asset(`fn seen() -> vec3f {
+  return (scene.view * scene.vEyePosition).xyz + finalWorld[3].xyz * uniforms.uMycoResolution.x * uniforms.uMycoTime;
+}
+fn vertexOffset(v: MycoVertex) -> vec3f {
+  return seen() * 0.0;
+}
+fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {
+  (*out).baseColor = seen() + fragmentInputs.vPositionW + fragmentInputs.vNormalW;
+}`),
   "names-function": () => {
     const port = (name: string) => ({ name, type: "float" });
     const own = (id: string, inputs: string[], output: string, wgsl: string): GraphNode => node(id, "customFunction", { function: { name: "plugin", inputs: inputs.map(port), outputs: [port(output)], wgsl } as never });
