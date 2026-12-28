@@ -282,6 +282,32 @@ fn a_write_past_its_level_is_refused_and_so_is_a_part_of_a_depth() {
 }
 
 #[test]
+fn a_write_into_a_layer_an_array_has_not_is_refused_and_one_into_its_last_is_taken() {
+    // CM3's seam S0i: an array texture's write names its layer
+    let mut stage = Stage::new();
+    let array = stage.texture_of(&TextureDesc {
+        depth_or_layers: 3,
+        ..writable(TextureFormat::Rgba8Unorm)
+    });
+    let layer = |layer: u32| TextureWrite {
+        origin: [0, 0, layer],
+        ..write([4, 4, 1], 16, 4)
+    };
+    refused!(
+        stage.device,
+        Rule::TextureWriteRange,
+        stage.device.texture_write(array, &layer(3), &[0; 64])
+    );
+    stage
+        .device
+        .texture_write(array, &layer(2), &[0; 64])
+        .unwrap();
+    let kept = stage.device.log().texture_writes.last().unwrap();
+    assert_eq!((kept.texture, kept.size), (array, [4, 4, 1]));
+    assert_eq!(stage.device.log().texture_writes.len(), 1, "the refused write is not logged");
+}
+
+#[test]
 fn a_write_of_short_strides_or_too_few_bytes_is_refused_for_every_format() {
     let mut stage = Stage::new();
     let half = stage.texture_of(&writable(TextureFormat::Rgba16Float));

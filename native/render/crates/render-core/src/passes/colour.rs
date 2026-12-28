@@ -116,7 +116,7 @@ use render_shader::colour::{
 use render_shader::geometry::{bind, GeometryVariant};
 
 use super::kinds::Run;
-use super::kinds::{data, End, Kinds};
+use super::kinds::{arrays, data, End, Kinds};
 use super::scene::{
     self, draws_of, feature, fill, own_targets, raster, room, vertex_layout, OwnTargets,
     SceneState, ViewDraws, KEY_COLOUR_BYTES, MAX_OWN, UNIFORM_STRIDE, VARIANT_BITS,
@@ -204,6 +204,9 @@ pub struct ColourState {
     /// Group 2's layout for each key kind, of the same generation (`kinds::data`): a kind with data of its own has
     /// its layout in place of the third above.
     kind_groups: data::Groups,
+    /// Group 1's layout for each key kind, likewise (`kinds::arrays`): a kind whose draws bind an array has its
+    /// layout in place of the second above.
+    array_groups: arrays::Groups,
     /// The fill's layout (one uniform at a dynamic offset).
     fill_layout: BindGroupLayoutId,
     /// The epoch of the device group 3's layout, the fill's, the table and the sampler are of; 0 before the first.
@@ -260,6 +263,7 @@ impl Default for ColourState {
             generation: 0,
             layouts: [BindGroupLayoutId::NULL; 4],
             kind_groups: data::Groups::default(),
+            array_groups: arrays::Groups::default(),
             fill_layout: BindGroupLayoutId::NULL,
             epoch: 0,
             made_for: 0,
@@ -558,6 +562,7 @@ pub fn setup(
     let shared = scene.layouts();
     state.layouts[..3].copy_from_slice(&shared);
     state.kind_groups = scene.kind_groups();
+    state.array_groups = scene.array_groups();
     let size = graph.surface_size();
     if size.contains(&0) {
         state.targets = OwnTargets::default();
@@ -1493,12 +1498,12 @@ impl ColourState {
         let Some((instances, _)) = self.kind_groups.of(of.kind) else {
             return make(&keys::unmade(shader));
         };
-        let layouts = [
-            self.layouts[0],
-            self.layouts[1],
-            instances,
-            self.layouts[3],
-        ];
+        // group 1 likewise: the material's, with the kind's own textures as arrays where it states them
+        // (`kinds::arrays`)
+        let Some(material) = self.array_groups.of(of.kind) else {
+            return make(&keys::unmade(shader));
+        };
+        let layouts = [self.layouts[0], material, instances, self.layouts[3]];
         let mut attributes = [VertexAttribute {
             location: 0,
             offset: 0,

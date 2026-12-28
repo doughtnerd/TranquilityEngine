@@ -815,6 +815,11 @@ pub(in crate::passes) mod own {
         Texture(u8),
         /// The draw names its own texture `n` (`DrawRecord::with_textures`) and it is not bound.
         DrawTexture(u8),
+        /// The row names a 2D array in this slot (4 to 11): a row's textures are plain (`kinds::arrays`; seam S0i),
+        /// and the layout does not state that view.
+        Shape(u8),
+        /// The draw names a 2D array as its own texture `n`, and its kind does not state that one as an array.
+        DrawShape(u8),
         /// The device refused a fallback, a sampler or the group.
         Device,
     }
@@ -831,6 +836,14 @@ pub(in crate::passes) mod own {
                 Short::DrawTexture(at) => {
                     write!(f, "a draw's own texture {at} is named and not bound")
                 }
+                Short::Shape(slot) => write!(
+                    f,
+                    "its texture slot {slot} (Material.textures) names a 2D array, and a row's textures are plain"
+                ),
+                Short::DrawShape(at) => write!(
+                    f,
+                    "a draw's own texture {at} is a 2D array and its kind states a plain texture there"
+                ),
                 Short::Device => f.write_str("the device refused its group"),
             }
         }
@@ -864,14 +877,17 @@ pub(in crate::passes) mod own {
     /// The entries of `row`'s own bindings, in [`layout_entries`]' order: its block (in the host buffer of `given`
     /// its handle names, or `zeroes`), and each of its textures with the sampler its bits name (the white fallback
     /// for a slot it leaves empty). `draw` is the draw's own textures (`DrawRecord::with_textures`; 0: none), each
-    /// bound in the place of the row's at its slot (`bind::DRAW_TEXTURE_SLOTS`). `samplers` is the generation the
-    /// caller's samplers are of (its layouts': a sampler is made once a device).
+    /// bound in the place of the row's at its slot (`bind::DRAW_TEXTURE_SLOTS`). `arrays` is the shape of the
+    /// draw's kind (`kinds::arrays`; bit `n`: the draw's own texture `n` is a 2D array, bound through its array
+    /// view, a one-layer white array where the draw names none; 0 for a row's own group and every plain kind).
+    /// `samplers` is the generation the caller's samplers are of (its layouts': a sampler is made once a device).
     pub fn entries<D: Device>(
         frame: &mut CoreFrame<'_, D>,
         given: &[HostBuffer],
         zeroes: PooledBuffer,
         row: &Row,
         draw: [u32; bind::DRAW_TEXTURES],
+        arrays: u8,
         samplers: u32,
     ) -> Result<[BindEntry; ENTRIES], Short> {
         let mut entries = [BindEntry::default(); ENTRIES];
@@ -916,21 +932,32 @@ pub(in crate::passes) mod own {
         };
         for at in 0..bind::OWN_TEXTURES {
             let slot = bind::OWN_TEXTURE_FIRST + at as u32;
-            let of_draw = bind::DRAW_TEXTURE_SLOTS
+            let place = bind::DRAW_TEXTURE_SLOTS
                 .iter()
-                .position(|&taken| taken == slot)
-                .filter(|&n| draw[n] != 0);
+                .position(|&taken| taken == slot);
+            let array = place.is_some_and(|n| arrays & (1 << n) != 0);
+            let of_draw = place.filter(|&n| draw[n] != 0);
             let handle = match of_draw {
                 Some(n) => draw[n],
+                // an array slot is the draw's alone: a row's textures are plain
+                None if array => 0,
                 None => row.textures[at],
             };
             let bits = (row.samplers >> (4 * at)) & 0xf;
-            // texture 0's place in the call: the white fallback, and the low four bits as the sampler's
-            let bound = frame
-                .gpu
-                .material_binding(frame.device, 0, handle, bits)
-                .map_err(|_| Short::Device)?;
+            let bound = if array {
+                frame.gpu.array_binding(frame.device, handle, bits)
+            } else {
+                // texture 0's place in the call: the white fallback, and the low four bits as the sampler's
+                frame.gpu.material_binding(frame.device, 0, handle, bits)
+            }
+            .map_err(|_| Short::Device)?;
             if handle != 0 && !bound.textured {
+                if !array && frame.gpu.texture_layers(handle) > 1 {
+                    return Err(match of_draw {
+                        Some(n) => Short::DrawShape(n as u8),
+                        None => Short::Shape(slot as u8),
+                    });
+                }
                 return Err(match of_draw {
                     Some(n) => Short::DrawTexture(n as u8),
                     None => Short::Texture(slot as u8),

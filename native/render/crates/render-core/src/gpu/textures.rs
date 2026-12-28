@@ -52,9 +52,24 @@
 //! bytes again, as `api-and-models.md` §5.4 has it ("texture bytes are dropped after upload and fetched again through
 //! the host after a lost device"). The host's side of that is `frame/materialTextures.ts` (its re-fetch: task F7).
 //!
-//! **Memory.** The slots grow when a texture is allocated (class A2, between frames); the staging block grows to the
-//! largest level the host sends and is given back after each write. A frame allocates nothing here: the mip draws use
-//! a fixed array, and a frame with nothing to draw touches nothing.
+//! **Array textures** (CM3 seam S0i; impostors' atlases and the terrain's layers are their users). A texture is
+//! allocated with a **layer count** (`texture_alloc`'s depth: 1 to [`MAX_LAYERS`], and no more than the device's
+//! `max_array_layers`), every layer of one size, format and chain. One layer is the plain 2D texture every material
+//! texture is; more is a 2D array. **A write names its layer** ([`GpuContext::texture_write_layer`];
+//! [`GpuContext::texture_write`] is layer 0), and a layer past the count is refused for good, as WebGPU refuses the
+//! write. An array is whole when every layer is: each layer's level 0 written and its chain made (the core makes a
+//! layer's chain as it makes a plain texture's, a layer at a time), or every level of every layer written.
+//!
+//! **What a slot binds.** A plain slot (a material's four and its own eight) binds a 2D view, which only a texture
+//! of one layer has: an array named there is not bound, and [`GpuContext::texture_layers`] says why (WebGPU refuses
+//! a view dimension the layout does not state). A slot a kind states as an array (`passes::kinds::arrays`: a draw's
+//! own two) binds a 2D array view ([`GpuContext::array_binding`]): the array's whole view, or a one-layer texture's
+//! array view of its one layer (made the first time one is asked for), or a one-layer white array where nothing is
+//! named or the texture is not whole.
+//!
+//! **Memory.** The slots grow when a texture is allocated (class A2, between frames), an array's written bits with
+//! it; the staging block grows to the largest level the host sends and is given back after each write. A frame
+//! allocates nothing here: the mip draws use a fixed array, and a frame with nothing to draw touches nothing.
 
 use alloc::vec::Vec;
 
@@ -91,6 +106,9 @@ const INDEX_MASK: u32 = (1 << INDEX_BITS) - 1;
 pub const MAX_TEXTURES: usize = INDEX_MASK as usize;
 /// The most levels a texture has (a side of 32768).
 const MAX_LEVELS: usize = 16;
+/// The most layers `texture_alloc` takes (WebGPU's `maxTextureArrayLayers` is 256 by default and 2,048 where a device
+/// has more); a device's own `max_array_layers` is held to where the texture is made on it.
+pub const MAX_LAYERS: u32 = 2048;
 /// Bytes of a texel of both formats.
 const TEXEL: u32 = 4;
 
@@ -141,15 +159,24 @@ struct Slot {
     live: bool,
     width: u32,
     height: u32,
+    /// 1: a plain 2D texture; more: a 2D array (0 only in a slot that is not live).
+    layers: u32,
     levels: u32,
     srgb: bool,
     /// The core makes levels 1 and up.
     generate: bool,
     /// On the context's device; null until made there.
     texture: TextureId,
+    /// Its whole view: 2D for one layer, a 2D array of every layer for more.
     view: TextureViewId,
     view_generation: u32,
-    /// Bit `m`: level `m` written on this device.
+    /// A one-layer texture's 2D array view of its one layer, for a slot a kind states as an array: null until one
+    /// asks ([`GpuContext::array_binding`]).
+    array_view: TextureViewId,
+    array_generation: u32,
+    /// Its views show level 0 alone: its chain could not be made.
+    level_zero: bool,
+    /// Bit `m`: level `m` written on this device (one layer; an array's bits are the table's `layer_bits`).
     written: u32,
     ready: bool,
     /// Waiting for its chain to be made.
@@ -168,6 +195,28 @@ impl Slot {
     /// Width and height of level `level`.
     fn level_size(&self, level: u32) -> (u32, u32) {
         ((self.width >> level).max(1), (self.height >> level).max(1))
+    }
+
+    /// The words of an array's written bits: a bit a level of a layer (`layer × levels + level`); none for one layer.
+    fn bit_words(&self) -> usize {
+        if self.layers > 1 {
+            (self.layers as usize * self.levels as usize).div_ceil(32)
+        } else {
+            0
+        }
+    }
+
+    /// Its whole view's description from level `base`: 2D for one layer, a 2D array of every layer for more.
+    fn whole_view<'a>(&self, label: &'a str, base: u32) -> TextureViewDesc<'a> {
+        if self.layers > 1 {
+            TextureViewDesc {
+                dimension: TextureViewDimension::D2Array,
+                layer_count: self.layers,
+                ..whole_view(label, base)
+            }
+        } else {
+            whole_view(label, base)
+        }
     }
 }
 
@@ -193,6 +242,8 @@ struct MipPass {
 #[derive(Debug, Default)]
 pub(crate) struct TextureTable {
     slots: Vec<Slot>,
+    /// By slot: an array's written bits ([`Slot::bit_words`] of them; empty for one layer).
+    layer_bits: Vec<Vec<u32>>,
     free: Vec<u32>,
     /// Slots whose chain waits to be made.
     pending: Vec<u32>,
@@ -204,6 +255,8 @@ pub(crate) struct TextureTable {
     samplers: [SamplerId; 16],
     white: Own,
     flat: Own,
+    /// A one-layer white 2D array: what an array slot binds where nothing is named or the texture is not whole.
+    white_array: Own,
     mips: MipPass,
 }
 
@@ -225,15 +278,38 @@ impl TextureTable {
         for slot in &mut self.slots {
             slot.texture = TextureId::NULL;
             slot.view = TextureViewId::NULL;
+            slot.array_view = TextureViewId::NULL;
+            slot.level_zero = false;
             slot.written = 0;
             slot.ready = false;
             slot.pending = false;
+        }
+        for bits in &mut self.layer_bits {
+            bits.fill(0);
         }
         self.pending.clear();
         self.samplers = [SamplerId::NULL; 16];
         self.white = Own::default();
         self.flat = Own::default();
+        self.white_array = Own::default();
         self.mips = MipPass::default();
+    }
+
+    /// Marks level `mip` of layer `layer` of the array in slot `index` written; whether every level the host writes
+    /// (level 0 of each layer where the core makes the chains, else every level of each) now is.
+    fn mark_layer(&mut self, index: usize, layer: u32, mip: u32) -> bool {
+        let slot = self.slots[index];
+        let Some(bits) = self.layer_bits.get_mut(index) else {
+            return false;
+        };
+        let bit = (layer * slot.levels + mip) as usize;
+        if let Some(word) = bits.get_mut(bit / 32) {
+            *word |= 1 << (bit % 32);
+        }
+        let step = if slot.generate { slot.levels as usize } else { 1 };
+        (0..slot.layers as usize * slot.levels as usize)
+            .step_by(step)
+            .all(|bit| bits.get(bit / 32).is_some_and(|word| word & (1 << (bit % 32)) != 0))
     }
 }
 
@@ -254,9 +330,10 @@ pub fn full_chain(width: u32, height: u32) -> u32 {
 }
 
 impl GpuContext {
-    /// `texture_alloc`'s body: a texture of `width` × `height` (`depth` 1: material textures are 2D) in `format`
-    /// ([`texture_format`]) with `mips` levels ([`GENERATE_MIPS`]: the full chain, made by the core). Returns its
-    /// handle; 0 when refused: a size of 0 or past the device's largest, a depth other than 1, an unknown format, more
+    /// `texture_alloc`'s body: a texture of `width` × `height` with `depth` layers (1: a plain 2D texture, as every
+    /// material texture is; more: a 2D array, the module's notes) in `format` ([`texture_format`]) with `mips` levels
+    /// ([`GENERATE_MIPS`]: the full chain, made by the core). Returns its handle; 0 when refused: a size of 0 or past
+    /// the device's largest, no layer or more than [`MAX_LAYERS`] (or than the device has), an unknown format, more
     /// levels than the chain has, or no room. Without a device the handle is given and the texture is made on the
     /// device its first write finds.
     pub fn texture_alloc<D: Device>(
@@ -273,17 +350,27 @@ impl GpuContext {
             _ => return 0,
         };
         let chain = full_chain(width, height);
-        if width == 0 || height == 0 || depth != 1 || mips > chain || chain as usize > MAX_LEVELS {
+        if width == 0
+            || height == 0
+            || depth == 0
+            || depth > MAX_LAYERS
+            || mips > chain
+            || chain as usize > MAX_LEVELS
+        {
             return 0;
         }
         let table = &mut self.table;
         let index = match table.free.pop() {
             Some(index) => index as usize,
             None => {
-                if table.slots.len() >= MAX_TEXTURES || table.slots.try_reserve(1).is_err() {
+                if table.slots.len() >= MAX_TEXTURES
+                    || table.slots.try_reserve(1).is_err()
+                    || table.layer_bits.try_reserve(1).is_err()
+                {
                     return 0;
                 }
                 table.slots.push(Slot::default());
+                table.layer_bits.push(Vec::new());
                 table.slots.len() - 1
             }
         };
@@ -302,16 +389,26 @@ impl GpuContext {
             return 0;
         }
         let generation = table.slots[index].generation.max(1);
-        table.slots[index] = Slot {
+        let made = Slot {
             generation,
             live: true,
             width,
             height,
+            layers: depth,
             levels: if mips == GENERATE_MIPS { chain } else { mips },
             srgb,
             generate: mips == GENERATE_MIPS && chain > 1,
             ..Slot::default()
         };
+        // an array's written bits, a level of a layer each
+        let bits = &mut table.layer_bits[index];
+        bits.clear();
+        if bits.try_reserve_exact(made.bit_words()).is_err() {
+            table.free.push(index as u32);
+            return 0;
+        }
+        bits.resize(made.bit_words(), 0);
+        table.slots[index] = made;
         let handle = (generation << INDEX_BITS) | (index as u32 + 1);
         if let Some(device) = device {
             self.sync(device);
@@ -335,12 +432,8 @@ impl GpuContext {
         staging.as_mut_ptr()
     }
 
-    /// `texture_write`'s body: `data` into level `mip` of texture `handle`: the level's texels, rows top to bottom as
-    /// the texture is sampled, tightly packed (`width × 4` bytes a row). Returns `Ok`; `BadArgument` for a handle that
-    /// is not live, a level the texture has not (or one the core makes), a length that is not the level's, or a texture
-    /// this device can never make (a size past its limit, which nothing said of one allocated without a device or on
-    /// another): the same write is refused however often it comes; `Device` when the device refused it for now (no
-    /// memory, lost). Gives the staging block back.
+    /// `texture_write`'s body for a texture's first layer (a plain texture's only one): [`Self::texture_write_layer`]
+    /// with layer 0.
     pub fn texture_write<D: Device>(
         &mut self,
         device: &mut D,
@@ -348,10 +441,34 @@ impl GpuContext {
         mip: u32,
         data: &[u8],
     ) -> Status {
+        self.texture_write_layer(device, handle, mip, 0, data)
+    }
+
+    /// `texture_write`'s body: `data` into level `mip` of layer `layer` of texture `handle`: the level's texels, rows
+    /// top to bottom as the texture is sampled, tightly packed (`width × 4` bytes a row). Returns `Ok`; `BadArgument`
+    /// for a handle that is not live, a level the texture has not (or one the core makes), **a layer past its count**,
+    /// a length that is not the level's, or a texture this device can never make (a size or a layer count past its
+    /// limit, which nothing said of one allocated without a device or on another): the same write is refused however
+    /// often it comes; `Device` when the device refused it for now (no memory, lost). Gives the staging block back.
+    pub fn texture_write_layer<D: Device>(
+        &mut self,
+        device: &mut D,
+        handle: u32,
+        mip: u32,
+        layer: u32,
+        data: &[u8],
+    ) -> Status {
         self.sync(device);
-        let status = self.write_level(device, handle, mip, data);
+        let status = self.write_level(device, handle, mip, layer, data);
         self.table.staging = Vec::new();
         status
+    }
+
+    /// How many layers texture `handle` has: 1 a plain texture, more an array; 0 for a handle that is not live.
+    pub fn texture_layers(&self, handle: u32) -> u32 {
+        self.table
+            .resolve(handle)
+            .map_or(0, |index| self.table.slots[index].layers)
     }
 
     fn write_level<D: Device>(
@@ -359,13 +476,14 @@ impl GpuContext {
         device: &mut D,
         handle: u32,
         mip: u32,
+        layer: u32,
         data: &[u8],
     ) -> Status {
         let Some(index) = self.table.resolve(handle) else {
             return Status::BadArgument;
         };
         let slot = self.table.slots[index];
-        if mip >= slot.levels || (slot.generate && mip != 0) {
+        if mip >= slot.levels || (slot.generate && mip != 0) || layer >= slot.layers {
             return Status::BadArgument;
         }
         let (width, height) = slot.level_size(mip);
@@ -380,7 +498,7 @@ impl GpuContext {
         let texture = self.table.slots[index].texture;
         let write = TextureWrite {
             mip,
-            origin: [0, 0, 0],
+            origin: [0, 0, layer],
             size: [width, height, 1],
             bytes_per_row: width * TEXEL,
             rows_per_image: height,
@@ -389,14 +507,21 @@ impl GpuContext {
             return refusal(error);
         }
         let table = &mut self.table;
+        // every level the host writes is written: of the one layer, or of each of an array's
+        let whole = if slot.layers > 1 {
+            table.mark_layer(index, layer, mip)
+        } else {
+            let slot = &mut table.slots[index];
+            slot.written |= 1 << mip;
+            slot.generate || slot.written == (1u32 << slot.levels) - 1
+        };
         let slot = &mut table.slots[index];
-        slot.written |= 1 << mip;
-        if slot.generate {
+        if whole && slot.generate {
             if !slot.pending {
                 slot.pending = true;
                 table.pending.push(index as u32);
             }
-        } else if slot.written == (1u32 << slot.levels) - 1 {
+        } else if whole {
             slot.ready = true;
         }
         Status::Ok
@@ -415,9 +540,11 @@ impl GpuContext {
             self.sync(device);
             // the sync may have forgotten the ids: read them again
             let slot = self.table.slots[index];
-            if !slot.view.is_null() {
-                self.forget(device, Resource::View(slot.view.0));
-                device.texture_view_destroy(slot.view);
+            for view in [slot.view, slot.array_view] {
+                if !view.is_null() {
+                    self.forget(device, Resource::View(view.0));
+                    device.texture_view_destroy(view);
+                }
             }
             device.texture_destroy(slot.texture);
         }
@@ -430,8 +557,68 @@ impl GpuContext {
             generation: next.max(1),
             ..Slot::default()
         };
+        // (its room is kept for the slot's next texture: a free allocates and gives back nothing)
+        table.layer_bits[index].clear();
         table.free.push(index as u32);
         Status::Ok
+    }
+
+    /// What a slot a kind states as a 2D array binds for texture `handle` with the sampler `bits` name
+    /// (`material_sampler`'s four): the texture's 2D array view when it is whole on `device` (an array's whole view;
+    /// a one-layer texture's array view of its one layer, made the first time it is asked for), else a one-layer
+    /// white array. Refused with the device's refusal when a view, the fallback or the sampler can't be made.
+    pub fn array_binding<D: Device>(
+        &mut self,
+        device: &mut D,
+        handle: u32,
+        bits: u32,
+    ) -> DeviceResult<MaterialBinding> {
+        self.sync(device);
+        let sampler = self
+            .material_sampler(device, bits & 0xf)
+            .map_err(|error| self.refuse_shared("sampler", "sampler", error, device))?;
+        if let Some(index) = self.table.resolve(handle) {
+            let slot = self.table.slots[index];
+            if slot.ready && !slot.view.is_null() {
+                let (view, generation) = if slot.layers > 1 {
+                    (slot.view, slot.view_generation)
+                } else if !slot.array_view.is_null() {
+                    (slot.array_view, slot.array_generation)
+                } else {
+                    let mut desc = TextureViewDesc {
+                        dimension: TextureViewDimension::D2Array,
+                        ..whole_view("frame/material/array", 0)
+                    };
+                    if slot.level_zero {
+                        desc.mip_count = 1;
+                    }
+                    let view = device
+                        .texture_view_create(slot.texture, &desc)
+                        .map_err(|error| self.refuse_shared("texture", "array", error, device))?;
+                    self.made += 1;
+                    let generation = self.table.next_view_generation();
+                    let slot = &mut self.table.slots[index];
+                    slot.array_view = view;
+                    slot.array_generation = generation;
+                    (view, generation)
+                };
+                return Ok(MaterialBinding {
+                    view,
+                    generation,
+                    sampler,
+                    textured: true,
+                });
+            }
+        }
+        let own = self
+            .white_array(device)
+            .map_err(|error| self.refuse_shared("texture", "fallback", error, device))?;
+        Ok(MaterialBinding {
+            view: own.view,
+            generation: own.generation,
+            sampler,
+            textured: false,
+        })
     }
 
     /// What a pass binds for texture `which` (`MATERIAL_TEXTURE_*`: 0 base colour, 1 normal, 2 metal and roughness,
@@ -452,7 +639,8 @@ impl GpuContext {
             .map_err(|error| self.refuse_shared("sampler", "sampler", error, device))?;
         if let Some(index) = self.table.resolve(handle) {
             let slot = &self.table.slots[index];
-            if slot.ready && !slot.view.is_null() {
+            // (an array has no 2D view: named in a plain slot it is not bound, `texture_layers` says why)
+            if slot.ready && !slot.view.is_null() && slot.layers == 1 {
                 return Ok(MaterialBinding {
                     view: slot.view,
                     generation: slot.view_generation,
@@ -604,11 +792,63 @@ impl GpuContext {
         Ok(own)
     }
 
+    /// The one-layer white 2D array, made on first use on this device.
+    fn white_array<D: Device>(&mut self, device: &mut D) -> DeviceResult<Own> {
+        let held = self.table.white_array;
+        if !held.view.is_null() {
+            return Ok(held);
+        }
+        let text = Label::new("frame", "material", "white-array").text()?;
+        let texture = device.texture_create(&TextureDesc {
+            label: text.as_str(),
+            width: 1,
+            height: 1,
+            depth_or_layers: 1,
+            mip_levels: 1,
+            samples: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: render_device::texture_usage::TEXTURE_BINDING
+                | render_device::texture_usage::COPY_DST,
+        })?;
+        let write = TextureWrite {
+            mip: 0,
+            origin: [0, 0, 0],
+            size: [1, 1, 1],
+            bytes_per_row: TEXEL,
+            rows_per_image: 1,
+        };
+        let desc = TextureViewDesc {
+            dimension: TextureViewDimension::D2Array,
+            ..whole_view(text.as_str(), 0)
+        };
+        let view = device
+            .texture_write(texture, &write, &[255u8; 4])
+            .and_then(|()| device.texture_view_create(texture, &desc));
+        let view = match view {
+            Ok(view) => view,
+            Err(error) => {
+                device.texture_destroy(texture);
+                return Err(error);
+            }
+        };
+        self.made += 2;
+        let own = Own {
+            texture,
+            view,
+            generation: self.table.next_view_generation(),
+        };
+        self.table.white_array = own;
+        Ok(own)
+    }
+
     /// Makes slot `index`'s texture and whole view on `device` (the context is in its epoch).
     fn make_slot<D: Device>(&mut self, device: &mut D, index: usize) -> DeviceResult<()> {
         let slot = self.table.slots[index];
         // (a browser answers a texture past its limit, and says so only later, as an error of no texture's)
-        if slot.width.max(slot.height) > device.caps().max_texture_size.max(1) {
+        if slot.width.max(slot.height) > device.caps().max_texture_size.max(1)
+            || slot.layers > device.caps().max_array_layers.max(1)
+        {
             return Err(DeviceError::BadDescriptor);
         }
         let text = Label::new(
@@ -626,14 +866,14 @@ impl GpuContext {
             label: text.as_str(),
             width: slot.width,
             height: slot.height,
-            depth_or_layers: 1,
+            depth_or_layers: slot.layers,
             mip_levels: slot.levels,
             samples: 1,
             dimension: TextureDimension::D2,
             format: slot.format(),
             usage,
         })?;
-        let view = match device.texture_view_create(texture, &whole_view(text.as_str(), 0)) {
+        let view = match device.texture_view_create(texture, &slot.whole_view(text.as_str(), 0)) {
             Ok(view) => view,
             Err(error) => {
                 device.texture_destroy(texture);
@@ -646,8 +886,11 @@ impl GpuContext {
         slot.texture = texture;
         slot.view = view;
         slot.view_generation = generation;
+        slot.array_view = TextureViewId::NULL;
+        slot.level_zero = false;
         slot.written = 0;
         slot.ready = false;
+        self.table.layer_bits[index].fill(0);
         Ok(())
     }
 
@@ -755,7 +998,10 @@ impl GpuContext {
                     at += 1;
                     continue;
                 }
-                PipelineState::Ready => draw_chain(device, &pass, pipeline, &slot).is_ok(),
+                // a layer at a time: every layer's chain, or level 0 alone for all of them
+                PipelineState::Ready => {
+                    (0..slot.layers).all(|layer| draw_chain(device, &pass, pipeline, &slot, layer).is_ok())
+                }
                 PipelineState::Failed => false,
             };
             if !made {
@@ -771,17 +1017,22 @@ impl GpuContext {
     /// Slot `index` bound with its level 0 alone: its chain could not be made.
     fn level_zero_only<D: Device>(&mut self, device: &mut D, index: usize) {
         let slot = self.table.slots[index];
-        let mut desc = whole_view("frame/material/level0", 0);
+        let mut desc = slot.whole_view("frame/material/level0", 0);
         desc.mip_count = 1;
         if let Ok(view) = device.texture_view_create(slot.texture, &desc) {
-            if !slot.view.is_null() {
-                self.forget(device, Resource::View(slot.view.0));
-                device.texture_view_destroy(slot.view);
+            // (a one-layer texture's array view is made again, of level 0, when a slot next asks for it)
+            for old in [slot.view, slot.array_view] {
+                if !old.is_null() {
+                    self.forget(device, Resource::View(old.0));
+                    device.texture_view_destroy(old);
+                }
             }
             let generation = self.table.next_view_generation();
             let slot = &mut self.table.slots[index];
             slot.view = view;
             slot.view_generation = generation;
+            slot.array_view = TextureViewId::NULL;
+            slot.level_zero = true;
         }
     }
 
@@ -792,9 +1043,12 @@ impl GpuContext {
             if !slot.view.is_null() {
                 device.texture_view_destroy(slot.view);
             }
+            if !slot.array_view.is_null() {
+                device.texture_view_destroy(slot.array_view);
+            }
             device.texture_destroy(slot.texture);
         }
-        for own in [table.white, table.flat] {
+        for own in [table.white, table.flat, table.white_array] {
             device.texture_view_destroy(own.view);
             device.texture_destroy(own.texture);
         }
@@ -825,32 +1079,36 @@ fn whole_view(label: &str, base: u32) -> TextureViewDesc<'_> {
     }
 }
 
-/// A view of level `level` alone.
-fn level_view(label: &str, level: u32) -> TextureViewDesc<'_> {
+/// A 2D view of level `level` of layer `layer` alone.
+fn level_view(label: &str, level: u32, layer: u32) -> TextureViewDesc<'_> {
     TextureViewDesc {
         mip_count: 1,
+        base_layer: layer,
         ..whole_view(label, level)
     }
 }
 
-/// Draws `slot`'s levels 1 and up, each from the one above, into one encoder, submitted; the views and groups made for
-/// it are destroyed after the submit.
+/// Draws layer `layer` of `slot`'s levels 1 and up, each from the one above, into one encoder, submitted; the views
+/// and groups made for it are destroyed after the submit.
 fn draw_chain<D: Device>(
     device: &mut D,
     pass: &MipPass,
     pipeline: PipelineId,
     slot: &Slot,
+    layer: u32,
 ) -> DeviceResult<()> {
     let mut made = [(TextureViewId::NULL, TextureViewId::NULL, BindGroupId::NULL); MAX_LEVELS];
     let encoder = device.encoder_begin("frame/mips/downsample")?;
     let mut result = Ok(());
     for level in 1..slot.levels.min(MAX_LEVELS as u32) {
         let step = (|| -> DeviceResult<()> {
-            let source = device
-                .texture_view_create(slot.texture, &level_view("frame/mips/source", level - 1))?;
+            let source = device.texture_view_create(
+                slot.texture,
+                &level_view("frame/mips/source", level - 1, layer),
+            )?;
             made[level as usize].0 = source;
             let target = device
-                .texture_view_create(slot.texture, &level_view("frame/mips/target", level))?;
+                .texture_view_create(slot.texture, &level_view("frame/mips/target", level, layer))?;
             made[level as usize].1 = target;
             let group = device.bind_group_create(&BindGroupDesc {
                 label: "frame/mips/source",

@@ -66,6 +66,7 @@
 //!   carries the fade ([`ViewPlan::pack_fading`], or the kind's own instance buffer).
 //! - **A mesh's streams** ([`streams`]): one table of slots and locations, bound by the passes from the key's mask.
 
+pub mod arrays;
 pub mod data;
 mod instanced;
 mod mesh;
@@ -103,6 +104,7 @@ use crate::pipeline::keys::{self, Pass};
 use crate::pipeline::Pipelines;
 use crate::FrameContext;
 
+pub use arrays::DrawTextures;
 pub use data::DataLayout;
 /// The most textures of its own a draw names ([`DrawRecord::with_textures`]).
 pub use render_shader::geometry::bind::DRAW_TEXTURES;
@@ -975,6 +977,14 @@ pub trait Kind {
         DataLayout::NONE
     }
 
+    /// Which of the two textures of their own its draws name ([`DrawRecord::with_textures`]; slots 10 and 11) are
+    /// 2D arrays ([`arrays`]; CM3's seam S0i): every pipeline of its draws is built with them as arrays in group 1,
+    /// in every pass, and its chunks declare them (`texture_2d_array<f32>`). It never changes while the kind draws.
+    /// Of two kinds of one [`Self::KEY`] the first in the table states it, as for its hooks.
+    fn draw_textures(&self) -> DrawTextures {
+        DrawTextures::PLAIN
+    }
+
     /// The kind's own pipelines ([`Self::KEYS`]), as `pipeline::PipelineSource` has them.
     fn pipeline_module_key(&self, key: u32) -> u64 {
         u64::from(keys::local(key))
@@ -1091,6 +1101,9 @@ pub trait Kinds {
     fn stream_layout(&self, key: u8, streams: u16) -> StreamLayout;
     /// Each kind's key kind and data layout ([`Kind::data_layout`]), in table order.
     fn each_data(&self, each: &mut impl FnMut(u8, DataLayout));
+    /// Each kind's key kind and which of its draws' own textures are arrays ([`Kind::draw_textures`]), in table
+    /// order.
+    fn each_draw_textures(&self, each: &mut impl FnMut(u8, DrawTextures));
     /// Whether a kind's own pipelines are in key range `range`.
     fn owns(&self, range: u8) -> bool;
     fn pipeline_module_key(&self, key: u32) -> u64;
@@ -1160,6 +1173,7 @@ impl Kinds for End {
         StreamLayout::NONE
     }
     fn each_data(&self, _each: &mut impl FnMut(u8, DataLayout)) {}
+    fn each_draw_textures(&self, _each: &mut impl FnMut(u8, DrawTextures)) {}
     fn owns(&self, _range: u8) -> bool {
         false
     }
@@ -1304,6 +1318,10 @@ impl<K: Kind, Rest: Kinds> Kinds for And<K, Rest> {
     fn each_data(&self, each: &mut impl FnMut(u8, DataLayout)) {
         each(K::KEY, self.0.data_layout());
         self.1.each_data(each);
+    }
+    fn each_draw_textures(&self, each: &mut impl FnMut(u8, DrawTextures)) {
+        each(K::KEY, self.0.draw_textures());
+        self.1.each_draw_textures(each);
     }
     fn owns(&self, range: u8) -> bool {
         K::KEYS == Some(range) || self.1.owns(range)

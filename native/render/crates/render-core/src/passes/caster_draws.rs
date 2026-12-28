@@ -98,7 +98,7 @@ impl Own {
         self.given[..self.given_count].copy_from_slice(&given[..self.given_count]);
         if let Some((row, short)) = self.refused.take() {
             match short {
-                own::Short::DrawTexture(_) => kinds.refuse(
+                own::Short::DrawTexture(_) | own::Short::DrawShape(_) => kinds.refuse(
                     self.refusals,
                     format_args!("a draw of material row {row} casts no shadow in {pass}: {short}"),
                 ),
@@ -123,14 +123,16 @@ impl Own {
     }
 
     /// The own entries of material row `row` (0: zeroes and the white fallback), with a draw's own textures `draw`
-    /// in their slots (`DrawRecord::with_textures`; zeroes: the row's) and the samplers' generation `samplers`.
-    /// `None` when something is short; a block or a texture the row or the draw names that is not there is kept
-    /// for the next [`Self::setup`] to hand on.
+    /// in their slots (`DrawRecord::with_textures`; zeroes: the row's), in the shape `arrays` of the draw's kind
+    /// (`kinds::arrays`; 0: every slot plain), and the samplers' generation `samplers`. `None` when something is
+    /// short; a block or a texture the row or the draw names that is not there is kept for the next
+    /// [`Self::setup`] to hand on.
     pub(super) fn entries<D: Device>(
         &mut self,
         frame: &mut CoreFrame<'_, D>,
         row: u32,
         draw: [u32; render_shader::geometry::bind::DRAW_TEXTURES],
+        arrays: u8,
         samplers: u32,
     ) -> Option<[BindEntry; own::ENTRIES]> {
         let zeroes = self.zeroes?;
@@ -141,6 +143,7 @@ impl Own {
             zeroes,
             &of_row,
             draw,
+            arrays,
             samplers,
         ) {
             Ok(entries) => Some(entries),
