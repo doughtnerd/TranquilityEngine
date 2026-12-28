@@ -20,6 +20,8 @@
 import { Assets } from "../../../scene/Assets";
 import { parseMaterial } from "../../../scene/material";
 import { DEFAULT_SLOT, materialSlots, type ModelMesh, type SurfaceInfo } from "../../../scene/models";
+import { isShaderAssetPath } from "../../../scene/shaderAsset";
+import { isShaderGraphPath } from "../../../scene/shaderGraph";
 import { modelMaterialMap } from "../../materialResolution";
 import { materialAssetSurface } from "../../materialSurface";
 import { queueOf } from "../../renderQueue";
@@ -89,14 +91,12 @@ export function opaqueMaterial(path: string, meshes: readonly ModelMesh[]): bool
   return true;
 }
 
-/** Whether `path` names a shader graph directly: it may move or cut its surface, so it never occludes ({@link opaqueMaterial}). */
+/**
+ * Whether `path` names a shader graph or a shader asset directly: it may move or cut its surface, so it never occludes
+ * ({@link opaqueMaterial}). Told from the path alone, so it holds before the file has loaded.
+ */
 export function namesGraph(path: string): boolean {
-  if (!path) return false;
-  try {
-    return typeof Assets.get(path) === "string";
-  } catch {
-    return false; // not there (yet)
-  }
+  return isShaderGraphPath(path) || isShaderAssetPath(path);
 }
 
 /** Whether a model's own surface is opaque. */

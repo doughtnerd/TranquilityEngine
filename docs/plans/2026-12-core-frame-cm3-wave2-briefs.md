@@ -879,3 +879,33 @@ Yours: `render-null/**`, `Results.ts`, `listShort.ts`, the error ring's text ids
 tests. **Not yours:** everything named `clusters*` beyond the drop's name in `Results.ts`, the crowd kind's shader
 chunks (FX16); `CoreMemory.ts`, `CoreHost.ts`, `CoreSurface.ts`, the worker (FX17).
 
+**Added to FX18 by message (2026-12-28), from the review of FX9:** V2, V3 (with H6), V5, V6 (the register).
+
+### FX19 — a material's code and values after their review; a camera's own view key (Opus; about 3, est.). Branch `cm3/fx19-values`
+Ids **B1, B2, B3, B4, B5, B6, B7, V4, K19** (the register; B and V were traced by an independent reader who ran
+nothing, K19 was read by two tasks: reproduce first).
+- **B1 and B2 together:** project WGSL (a Custom Function, a shader asset) that declares `uniforms` or `plugin`
+  in any scope, or a module-scope name the composer emits (`plugin_values`, `plugin_<owner>`), or a texture
+  property named so, is faulted **by name at placement** (comments stripped first), with the line a developer
+  reads; nothing reaches the device. Say what Babylon's path does with the same text (it is the one that ships:
+  a graph that works there and is refused here is a not-the-reference entry or a bug; decide which and why).
+  The better fix, if it is small: rewrite only reads the compiler itself emitted (a marker the compiler writes,
+  not a regex over a project's text), so that shadowing works as WGSL says; take it if it is, and say so.
+- **B3:** a textured material whose value changes each frame allocates nothing: the sampled test uses the real
+  texture source and has `materialTextures.ts` among its sampled files, with a time limit of its own.
+- **B4:** from the dialect's `readUniform`; the test compiles a graph with a float Alpha Clip property for the
+  core and reads `alphaClipValue`.
+- **B5:** the plugin is left off by name (or its owner refused at `registerPlugin` by name): the material draws.
+- **B6:** the allocation cases assert what they change. **B7:** a script's `setKeyword` on a graph material:
+  the host test first; if the core's rows ignore it, fix it (a keyword is part of the shader's identity).
+- **V4:** a `Camera` keeps a number of its own from first sight; a node's second camera keeps its history when
+  the first is destroyed, removed and added again, or reordered by a script reload.
+- **K19:** a hashed cutout on a crowd sets `ALPHA_HASHED` and `CASTER_HASHED` from the material, in the scene
+  passes and every shadow map; a reach cell beside FX14's.
+Yours: `shaderGraph/coreWgsl.ts`, `shaderGraph/compile.ts` (B4's line), `frame/graphPlacement.ts`,
+`graphShaders.ts`, `shaderRegistry.ts`, `materialValues.ts`, `materialResolvers.ts`, `materialBlocks.ts`,
+`viewRows.ts` (V4), the crowd's keys in `crowdRows.ts` (K19), `render-shader`'s `own.rs` where B2 or B5 needs
+it, with their tests. **Shared with FX18 (running): `materialRows.ts` and `materialTextures.ts`.** Yours there
+are B3's lines (`keyOf`, the take and release at a rewrite, `samplingOf`) and B5's check; FX18 has the reload
+and resize path (H6, V3). Keep to those functions, and merge the integration branch before your final checks.
+
