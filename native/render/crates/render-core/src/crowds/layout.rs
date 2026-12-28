@@ -155,6 +155,10 @@ pub const BAKE_PART_STRIDE: usize = 3;
 pub const BAKE_PART_VERTICES: usize = 4;
 pub const BAKE_PART_INFLUENCES: usize = 5;
 pub const BAKE_PART_VAT_AT: usize = 6;
+/// Where in a vertex's words its tangent is (x, y, z and the bitangent's sign, as the model's stream has them: the
+/// vertex seam of CM3, the review's K18); 0: its meshes have none. The skinned part's alone: a vertex animation's
+/// texel is a position and a normal, so its part says 0 and draws in the derivatives' frame.
+pub const BAKE_PART_TANGENT: usize = 7;
 /// A card's half width, bottom and top (metres), and its atlas: columns, rows, directions, frames.
 pub const BAKE_PART_HALF_WIDTH: usize = 8;
 pub const BAKE_PART_BOTTOM: usize = 9;
@@ -165,7 +169,8 @@ pub const BAKE_PART_DIRECTIONS: usize = 13;
 pub const BAKE_PART_FRAMES: usize = 14;
 pub const BAKE_PART_WORDS: usize = 16;
 
-/// A vertex: position, normal, UV, the tint's mask; then a skinned one's joints (two a word) and weights.
+/// A vertex: position, normal, UV, the tint's mask; then a skinned one's joints (two a word) and weights; then its
+/// tangent (four words) where the part has one (`BAKE_PART_TANGENT`).
 pub const BAKE_VERTEX_NORMAL: usize = 3;
 pub const BAKE_VERTEX_UV: usize = 6;
 pub const BAKE_VERTEX_MASK: usize = 8;

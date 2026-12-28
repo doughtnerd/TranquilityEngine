@@ -3735,3 +3735,77 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex
 - **Open for the vertex seam**: the entry points that split a range by handedness (`vertex_plain`,
   `vertex_mirrored`) test the bound instance's matrix before `project`. Under a kind the matrix is the kind's, so
   the test either moves after `kind_vertex` or a kind's ranges are never split; the seam's task says which.
+
+### The vertex contract as built (the vertex seam)
+
+The text above is built as written, with what follows added or decided. The struct and the function's signature are
+the ones above, word for word, in `geometry.wgsl` (and `colour.wgsl` through it), `caster.wgsl` and
+`local_caster.wgsl`; `render_shader::kind` says the same for a kind's author. Where an earlier subsection of this
+file speaks of `kind_hashed`, `kind_caster_vertex`, a `kind_world` a kind declares, a kind's `*_slots.wgsl`,
+`SlotFrame`, or a `kind_varyings` that writes the template's own varyings again, this one is what stands.
+
+- **What a kind's chunk writes.** `kind/vertex` (scene passes) and `kind/caster_vertex` (casters) each declare
+  `fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex` and whatever it reads. It starts from
+  `var kind: KindVertex;` (every member 0, `left_out` false) and writes the members it has; `(*in).uv`,
+  `(*in).colour`, `(*in).uv2` and its own inputs through the pointer, under the variant's defines. It writes no
+  varying and declares no `kind_world`, `kind_hashed` or statement for the slots. `kind/varyings`, with its
+  `kind_varyings(in, instance, &out)`, is for varyings of the kind's own alone: the clusters and the crowds fill
+  neither.
+- **`kind_bound(in: VertexIn) -> KindVertex`** is the templates' own: the struct of a vertex the bound instance
+  places (the mesh's position, normal and tangent; `previous` and `rest` the position; `world`, `prev_world` and
+  `tags` of `instances[in.instance]`; in a caster `worlds[in.instance]`, and `tags.y` the bits of
+  `fades[in.instance]` under FADE). A kind that moves a mesh's vertex starts there
+  (`var kind = kind_bound(*in); kind.position = ...; return kind;`). It is the only place a template reads the
+  bound instance under a kind, so a kind that places its own records (it never calls it) draws nothing of it.
+- **What the template does, in order.** `project(vertex, side)`: `var in = vertex; let kind = kind_vertex(&in);`
+  then the left-out test (with the handedness, below), then `in.position = kind.position`, `in.normal =
+  kind.normal`, and the instance every later line reads: `Instance(kind.world, kind.prev_world, kind.tags)` in the
+  scene passes, `let world = kind.world;` in a caster. From there the lines are a plain mesh's but for
+  `kind.previous` (motion), `kind.rest` (`hashed_position`, scene passes and casters), `kind.tangent` (the slots'
+  `vertex.tangent` and the `tangent` varying) and, in a caster, `kind.tags` (`inst_st` from z and w, the crossfade
+  from y).
+- **The handedness (decided here).** Under a kind the three entry points call `project(in, SIDE_ALL)`,
+  `project(in, SIDE_PLAIN)` and `project(in, SIDE_MIRRORED)` and read no matrix; `project` leaves a vertex out when
+  `kind.left_out`, or when the side is not `SIDE_ALL` and `handedness(kind.world) < 0` is not what the side draws.
+  So a range is split by the matrix the kind places the vertex with, tested once, after `kind_vertex`. A kind's
+  ranges can still be split by the planner as a mesh's are (the clusters bin by `mirrored`; their draws use
+  `vertex_all`); what the entry point tests is then the same matrix the planner tested.
+- **Which result wins: the one place.** In `project`, straight after `var slots = slots_vertex(...)`:
+  `slots.pos_world = (kind.world * vec4f(kind.position, 1.0)).xyz;`, `slots.normal = world_normal(kind.world,
+  kind.normal);` (NORMAL) and, in the scene passes, `slots.prev_world = (kind.prev_world * vec4f(kind.previous,
+  1.0)).xyz;`. Without these lines the slots' result is drawn; nothing else of a template or a chunk changes. What
+  the slots did to the UVs, the tangent and the own varyings is kept.
+- **`KIND_WORLD` stays, as the composer's.** The text above has the define go with `kind_world()`. A graph's
+  vertex code reads the matrix itself (`mycoWorldMatrix`, `shaderGraph/coreWgsl.ts`: `#if defined(KIND_WORLD)`,
+  `kind_world()`), and that file is not the seam's. So the composer still defines `KIND_WORLD` (for a module with
+  code in a vertex slot whose kind fills `kind/vertex` or `kind/caster_vertex`), and under it **the templates**
+  declare `fn kind_world() -> mat4x4f`: a private variable `project` sets from the kind's matrix before the slots.
+  A kind declares nothing. Removing the name is one change in `coreWgsl.ts` (the slots' context carrying the
+  matrix) and the lines under `KIND_WORLD` here.
+- **`KIND_OWN_TANGENT`.** A kind whose draws bind no tangent stream (it pulls its vertices: the clusters, the
+  crowds) writes `#define KIND_OWN_TANGENT` in its `kind/vertex` chunk. `VertexIn` then has no `tangent` at
+  location 4 under TANGENT, `kind_bound` does not read one, and the fragment stage tests the varying: where it is
+  0 (the kind handed none for that vertex: `tangent.w` 0), the normal map is read in the frame of the screen's
+  derivatives, as with no TANGENT at all; elsewhere in the mesh's own frame. So one bin may hold meshes with and
+  without tangents. Code in the surface slots sees the tangent as handed (a graph's `mycoMeshNormal` gives the
+  vertex normal for a zero tangent).
+- **A caster's tangent.** The casters declare the tangent input and `vertex.tangent` only under
+  `SLOTS`, `ATTRIBUTES` and `TANGENT`, which the shadow passes state from the record's mesh streams. Under a kind
+  the slots' `vertex.tangent` is `kind.tangent` always (0 where the chunk leaves it), so a pulling kind's caster
+  hands its own with no stream bound. A caster has no tangent varying.
+- **What the two kinds hand today.** Clusters: the pulled position, normal and stored tangent (`STREAM_TANGENT`:
+  octahedral, the bitangent's sign in `TANGENT_SIGN_BIT`; 0 for a block without), `previous` and `rest` the
+  position, their own instance's `world` and `previous` matrices, and `tags` = the bin's geometry flags, 0, and the
+  instance record's `scale_offset` packed as a mesh's `inst_st` is (`INSTANCE_SCALE_OFFSET`, which the plan writes
+  0, "none", until CM4's K12 writes a baked instance's rectangle there). Crowds: the posed position and normal,
+  `previous` the pose of the frame before, `rest` the vertex before its pose (a card: its corner), `world` and
+  `prev_world` the agent's turn and place now and before, `tags` = the bin's geometry flags and zeroes (a crowd has
+  no lightmap), and the tangent of the skinned tiers alone: the model's, from the bake (`BAKE_PART_TANGENT`, a part
+  record's word 7: where in a vertex's words the four tangent words are, 0 for none; `frame/crowdBake.ts` writes
+  them from `ModelMesh.tangents`), turned by the joints as the normal is. A vertex animation's texel is a position
+  and a normal (`.crowdvat`), so that tier and the cards hand 0.
+- **Not built: K20** (an object-space normal map on a posed crowd). Its frame is the agent's, not the limb's: the
+  contract has no member for the pose's turn of a vertex. It needs `world` to be per vertex (agent times the
+  blended joints' linear part, with `position` the rest position), which contradicts "`position`: after the pose",
+  or a tenth member (the pose's linear part, 3 by 3) that `object_frame` multiplies in. A tangent stream does not
+  give it.

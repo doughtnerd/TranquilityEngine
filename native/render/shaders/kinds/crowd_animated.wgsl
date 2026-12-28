@@ -12,15 +12,17 @@ fn crowd_local(corner: CrowdCorner, before: bool) -> CrowdLocal {
     if (count == 0u) {
         // the clip was not baked for this tier: the bind pose
         let at = crowd_vertex_at(corner);
-        return CrowdLocal(crowd_baked3(at), crowd_baked3(at + BAKE_VERTEX_NORMAL));
+        return CrowdLocal(crowd_baked3(at), crowd_baked3(at + BAKE_VERTEX_NORMAL), vec4f(0.0));
     }
     let phase = crowd_frame[corner.agent + select(CROWD_AGENT_PHASES, CROWD_AGENT_PHASES_BEFORE, before)] & 0xffffu;
     let frames = crowd_frames(phase, count);
     let first = crowd_bake[clip + BAKE_CLIP_VAT_FIRST];
     let a = crowd_texel(corner, first + frames.a);
     let b = crowd_texel(corner, first + frames.b);
+    // No tangent: a texel of the baked animation (the saved `.crowdvat`) is a position and a normal, so this tier's
+    // normal map is read in the derivatives' frame.
     return CrowdLocal(mix(crowd_baked3(a), crowd_baked3(b), vec3f(frames.t)),
-        mix(crowd_baked3(a + 3u), crowd_baked3(b + 3u), vec3f(frames.t)));
+        mix(crowd_baked3(a + 3u), crowd_baked3(b + 3u), vec3f(frames.t)), vec4f(0.0));
 }
 
 // The vertex before its pose: where the hashed cutout is read, so that its texels stay on a limb that moves.

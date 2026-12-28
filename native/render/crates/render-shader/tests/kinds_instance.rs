@@ -1,8 +1,9 @@
 //! A kind that draws an instance of its own records binds one scene instance for all of them, so whatever the
-//! templates read from `instances[...]` is not its instance's: `kind_varyings` writes each of those members again
-//! (finding K14 of CM3). Held here for every define of the scene templates that makes such a member, for the clusters
-//! and each tier of the crowds, whether or not the kind sets the define today: the list of members is read from the
-//! template's own text, so one that a later define adds is asked for too.
+//! templates read from `instances[...]` is not its instance's (finding K14 of CM3). Since the vertex seam (CM3 wave
+//! 3) the kind says once what its vertex is (`KindVertex`, `render_shader::kind`) and **the template reads nothing of
+//! the bound instance under a kind**: every varying is made from the kind's vertex and the slots' result, and the
+//! kind writes none of them. Held here for every define of the scene templates that makes a varying, for the clusters
+//! and each tier of the crowds, whether or not the kind sets the define today.
 
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use render_shader::context::ShadingModel;
@@ -10,10 +11,9 @@ use render_shader::fill::Contribution;
 use render_shader::frame::{self, Code, Request, Shader, Shaders};
 use render_shader::geometry::GeometryVariant as V;
 use render_shader::key::ShaderKey;
-use render_shader::kind::{Hook, Hooks, SlotFrame};
+use render_shader::kind::{Hook, Hooks};
 
 const VERTEX_INPUTS: &str = "    @builtin(vertex_index) kind_vertex_index: u32,\n";
-const VARYINGS: &str = "    // (the kind adds no varying)\n";
 
 macro_rules! kinds {
     ($($part:literal),*) => {
@@ -21,32 +21,13 @@ macro_rules! kinds {
     };
 }
 
-/// Each kind's name, its `kind/vertex` chunk as its `kernels` joins it, and its statements around a slot's code.
-const KINDS: [(&str, &str, SlotFrame); 4] = [
-    (
-        "clusters",
-        kinds!("clusters_pull", "clusters_slots", "clusters_scene"),
-        SlotFrame {
-            position: "cluster_slots_position(vertex);",
-            world: "cluster_slots_world(vertex);",
-            previous: "cluster_slots_previous(vertex);",
-            end: "cluster_slots_end(vertex);",
-        },
-    ),
-    ("skinned", kinds!("crowd_records", "crowd_pull", "crowd_skinned", "crowd_slots", "crowd_scene"), CROWD_FRAME),
-    ("animated", kinds!("crowd_records", "crowd_pull", "crowd_animated", "crowd_slots", "crowd_scene"), CROWD_FRAME),
-    ("cards", kinds!("crowd_records", "crowd_pull", "crowd_cards", "crowd_slots", "crowd_scene"), CROWD_FRAME),
+/// Each kind's name and its `kind/vertex` chunk as its `kernels` joins it.
+const KINDS: [(&str, &str); 4] = [
+    ("clusters", kinds!("clusters_pull", "clusters_scene")),
+    ("skinned", kinds!("crowd_records", "crowd_pull", "crowd_skinned", "crowd_scene")),
+    ("animated", kinds!("crowd_records", "crowd_pull", "crowd_animated", "crowd_scene")),
+    ("cards", kinds!("crowd_records", "crowd_pull", "crowd_cards", "crowd_scene")),
 ];
-const CROWD_FRAME: SlotFrame = SlotFrame {
-    position: "crowd_slots_position(vertex);",
-    world: "crowd_slots_world(vertex);",
-    previous: "crowd_slots_previous(vertex);",
-    end: "crowd_slots_end(vertex);",
-};
-
-/// Members of the varyings the template makes from the vertex alone (which `kind_vertex` gives) or from the slots
-/// (whose statements the kind puts around): the rest are the bound instance's.
-const OF_THE_VERTEX: [&str; 6] = ["uv", "uv2", "colour", "hashed_position", "own0", "own1"];
 
 /// The defines that change what the vertex stage makes, in the sets a variant may have.
 const SETS: [(&str, u16); 8] = [
@@ -60,12 +41,8 @@ const SETS: [(&str, u16); 8] = [
     ("object space, hashed", V::NORMAL | V::UV | V::MAPS | V::CUTOUT | V::NORMAL_MAP_OBJECT_SPACE | V::ALPHA_HASHED),
 ];
 
-fn hooks(chunk: &'static str, frame: SlotFrame) -> Hooks {
-    Hooks::NONE
-        .with(Hook::VertexInputs, VERTEX_INPUTS)
-        .with(Hook::Vertex, chunk)
-        .with(Hook::Varyings, VARYINGS)
-        .around_vertex_code(frame)
+fn hooks(chunk: &'static str) -> Hooks {
+    Hooks::NONE.with(Hook::VertexInputs, VERTEX_INPUTS).with(Hook::Vertex, chunk)
 }
 
 fn check(text: &str) -> Result<(), String> {
@@ -83,70 +60,82 @@ fn function(text: &str, name: &str) -> String {
     body.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
 }
 
-/// The members `prefix` is assigned on lines of `body`, by name.
-fn assigned<'a>(body: &'a str, prefix: &str) -> Vec<&'a str> {
-    body.lines()
-        .filter_map(|line| line.trim().strip_prefix(prefix)?.split_once(" = "))
-        .map(|(member, _)| member)
-        .collect()
-}
-
 #[test]
-fn a_kind_writes_every_varying_the_scene_templates_make_from_the_bound_instance() {
+fn under_a_kind_of_its_own_records_no_varying_is_made_from_the_bound_instance() {
     let mut wrong = Vec::new();
-    for (kind, chunk, frame) in KINDS {
+    for (kind, chunk) in KINDS {
         for (set, bits) in SETS {
             for (template, text) in [
-                ("geometry", V::new(bits).compose_with(&hooks(chunk, frame))),
-                ("colour", render_shader::colour::compose_with(V::new(bits), &hooks(chunk, frame))),
+                ("geometry", V::new(bits).compose_with(&hooks(chunk))),
+                ("colour", render_shader::colour::compose_with(V::new(bits), &hooks(chunk))),
             ] {
-                let text = text.unwrap_or_else(|e| panic!("{kind} {template} {set}: {e}")).into_text();
+                let what = format!("{kind} {template} {set}");
+                let text = text.unwrap_or_else(|e| panic!("{what}: {e}")).into_text();
                 if let Err(error) = check(&text) {
-                    wrong.push(format!("{kind} {template} {set}: {error}"));
+                    wrong.push(format!("{what}: {error}"));
                     continue;
                 }
-                let (project, varyings) = (function(&text, "project"), function(&text, "kind_varyings"));
-                let written = assigned(&varyings, "(*out).");
-                for member in assigned(&project, "out.") {
-                    if !OF_THE_VERTEX.contains(&member) && !written.contains(&member) {
-                        wrong.push(format!("{kind} {template} {set}: `{member}` is the bound instance's"));
-                    }
+                // the bound instance is read in one place, `kind_bound`, which a kind of its own records never calls
+                assert_eq!(text.matches("instances[in.instance]").count(), 1, "{what}");
+                assert!(function(&text, "kind_bound").contains("instances[in.instance]"), "{what}");
+                assert_eq!(text.matches("kind_bound(").count(), 1, "{what}: the kind reads the bound instance");
+                // the template's instance is the kind's, and the entry points hand `project` a side, not an instance
+                let project = function(&text, "project");
+                assert!(project.contains("let kind = kind_vertex(&in);"), "{what}");
+                assert!(project.contains("let instance = Instance(kind.world, kind.prev_world, kind.tags);"), "{what}");
+                for entry in ["vertex_all", "vertex_plain", "vertex_mirrored"] {
+                    assert!(!function(&text, entry).contains("instance"), "{what}: {entry}");
                 }
-                // what the template left there is the bound instance's: none of it is kept
-                for line in varyings.lines() {
-                    if line.split_once(" = ").is_some_and(|(_, value)| value.contains("(*out).")) {
-                        wrong.push(format!("{kind} {template} {set}: keeps the template's in `{}`", line.trim()));
-                    }
+                // the kind writes no varying: it has no `kind_varyings`, and names no member of the stage's output
+                assert!(!text.contains("kind_varyings") && !text.contains("(*out)."), "{what}");
+                // what has no place in a plain mesh's vertex comes from the struct
+                if bits & V::ALPHA_HASHED != 0 {
+                    assert!(project.contains("out.hashed_position = kind.rest;"), "{what}");
+                    assert!(!project.contains("out.hashed_position = in.position;"), "{what}");
                 }
-                assert!(!varyings.contains("instance.world") && !varyings.contains("instance.tags"), "{kind} {set}");
+                if bits & V::TANGENT != 0 {
+                    assert!(project.contains("out.tangent = world_tangent(instance.world, kind.tangent);"), "{what}");
+                    assert!(!text.contains("@location(4) tangent"), "{what}: no stream is bound for it");
+                    let vertex_stage = [&project, &function(&text, "kind_bound"), &function(&text, "kind_vertex")];
+                    assert!(vertex_stage.iter().all(|part| !part.contains("in.tangent")), "{what}");
+                }
             }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The one member of the vertex context the template fills from the instance: the lightmap's rectangle, which neither
-/// kind has (a lightmapped mesh draws plain, and no agent is lightmapped). A material's vertex code sees none, from
-/// its first slot on.
+/// The one member of the vertex context the template fills from the instance's tags: the lightmap's rectangle. It is
+/// the kind's own statement (`KindVertex.tags`, z and w), read once, before any slot, and nothing zeroes it
+/// afterwards: a cluster hands its instance's rectangle, a crowd says it has none.
 #[test]
-fn a_materials_vertex_code_sees_no_lightmap_rectangle_on_a_kind_of_its_own_records() {
+fn a_materials_vertex_code_sees_the_lightmap_rectangle_its_kind_hands() {
     let code = [Code::new(Contribution::new("ember", "vertex.position", "vertex.uv += vertex.inst_st.zw;", &[]))];
     let shader = Shader { id: 9, name: "graphs/ember", model: ShadingModel::Default, keywords: &[], code: &code };
     let shaders = Shaders { shaders: &[shader], features: &[], plugins: &[] };
     let defines = V::new(V::NORMAL | V::UV).defines();
     let key = ShaderKey::new(9);
-    for (kind, chunk, frame) in KINDS {
-        let hooks = hooks(chunk, frame);
+    for (kind, chunk) in KINDS {
+        let hooks = hooks(chunk);
         for template in [&frame::GEOMETRY, &frame::COLOUR] {
+            let what = format!("{kind} {}", template.name);
             let request = Request { template, defines: &defines, hooks: &hooks, key: &key };
-            let text = shaders.compose(&request).unwrap_or_else(|e| panic!("{kind}: {e}")).into_text();
-            check(&text).unwrap_or_else(|e| panic!("{kind} {}: {e}", template.name));
+            let text = shaders.compose(&request).unwrap_or_else(|e| panic!("{what}: {e}")).into_text();
+            check(&text).unwrap_or_else(|e| panic!("{what}: {e}"));
             let slots = function(&text, "slots_vertex");
-            let at = |call: &str| slots.find(call).unwrap_or_else(|| panic!("{kind} {}: {call}", template.name));
-            assert!(at("vertex.inst_st = ") < at("myco_kind__vertex_position(&vertex);"));
-            assert!(at("myco_kind__vertex_position(&vertex);") < at("ember__vertex_position(&vertex);"));
-            let own = if kind == "clusters" { "cluster_slots_position" } else { "crowd_slots_position" };
-            assert!(function(&text, own).contains("(*vertex).inst_st = vec4f(0.0);"), "{kind}");
+            let at = |call: &str| slots.find(call).unwrap_or_else(|| panic!("{what}: {call}"));
+            let filled = "vertex.inst_st = vec4f(unpack2x16unorm(instance.tags.z), unpack2x16unorm(instance.tags.w));";
+            assert!(at(filled) < at("ember__vertex_position(&vertex);"), "{what}");
+            // filled once, from the kind's tags: no statement of a kind's stands in the slots any more
+            assert_eq!(text.matches("inst_st = ").count(), 1, "{what}: the rectangle is written again");
+            assert!(!text.contains("myco_kind__"), "{what}");
+            let own = function(&text, "kind_vertex");
+            if kind == "clusters" {
+                assert!(own.contains("let rectangle = cluster_instances[pulled.instance].scale_offset;"), "{what}");
+                assert!(own.contains("pack2x16unorm(rectangle.xy)") && own.contains("pack2x16unorm(rectangle.zw));"), "{what}");
+            } else {
+                assert!(own.contains("kind.tags = vec4u(crowd_bin_flags((*in).kind_vertex_index), 0u, 0u, 0u);"), "{what}");
+            }
         }
     }
 }

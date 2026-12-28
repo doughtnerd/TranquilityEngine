@@ -67,10 +67,11 @@ const KIND: Hooks = Hooks::NONE
     )
     .with(
         Hook::Vertex,
-        "fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
-    let previous = (*in).position + (*in).kind_offset * 0.5;
-    (*in).position = (*in).position + (*in).kind_offset * (*in).kind_weight;
-    return previous;
+        "fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.previous = (*in).position + (*in).kind_offset * 0.5;
+    kind.position = (*in).position + (*in).kind_offset * (*in).kind_weight;
+    return kind;
 }
 ",
     );

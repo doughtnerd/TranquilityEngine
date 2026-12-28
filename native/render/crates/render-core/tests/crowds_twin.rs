@@ -3,7 +3,7 @@
 
 mod crowds_host;
 
-use crowds_host::{bake, CORNERS, JOINTS, ROW, TINTS};
+use crowds_host::{bake, bake_with_tangents, CORNERS, JOINTS, ROW, TINTS, TANGENT};
 use render_core::crowds::layout::*;
 use render_core::crowds::twin::{self, Tier};
 
@@ -227,6 +227,37 @@ fn a_skinned_agents_vertices_follow_its_palette_its_heading_and_its_tint() {
     assert_eq!(got[0].unwrap().colour, TINTS[2]);
     assert_eq!(got[2].unwrap().colour, TINTS[3]);
     assert_eq!(got[2].unwrap().uv, [0.5, 0.5]);
+}
+
+/// The review's K18 for crowds: a skinned agent's tangent is the model's (`BAKE_PART_TANGENT`), turned with its joints
+/// and its heading, its sign kept; a part without the stream, a vertex animation and a card hand none (all 0), and
+/// everything else a vertex has is what it is without the stream.
+#[test]
+fn a_skinned_agents_tangent_is_the_models_turned_with_it_and_the_other_tiers_have_none() {
+    let (plain, with) = (bake(), bake_with_tangents());
+    let mut a = agent([10.0, 0.0, 0.0], 1);
+    a.heading = core::f32::consts::FRAC_PI_2;
+    a.phases = 0x4000;
+    let words = frame(&[a], [0.0; 4]);
+    let got = pulled(Tier::Skinned, &words, &with, 0);
+    assert_eq!(got.iter().flatten().count() as u32, CORNERS[0]);
+    for (corner, vertex) in got.iter().flatten().enumerate() {
+        // a quarter turn takes +X to -Z; the joints of the bake only move
+        let [x, y, z, w] = vertex.tangent;
+        assert!(x.abs() < 1e-6 && y == 0.0 && (z + 1.0).abs() < 1e-6, "corner {corner}: {:?}", vertex.tangent);
+        assert_eq!(w, TANGENT[3], "corner {corner}: the bitangent's sign");
+    }
+    // the stream changes nothing else of a vertex
+    let without = pulled(Tier::Skinned, &words, &plain, 0);
+    for (a, b) in got.iter().flatten().zip(without.iter().flatten()) {
+        assert_eq!(b.tangent, [0.0; 4]);
+        assert_eq!(twin::Pulled { tangent: [0.0; 4], ..*a }, *b);
+    }
+    for (tier, of, slot) in [(Tier::Animated, 3, 3), (Tier::Card, 4, 4)] {
+        let got = pulled(tier, &frame(&[agent([0.0, 0.0, 7.0], of)], [0.0, 1.0, 0.0, 1.0]), &with, slot);
+        assert!(got.iter().flatten().count() > 0, "{tier:?}");
+        assert!(got.iter().flatten().all(|vertex| vertex.tangent == [0.0; 4]), "{tier:?}");
+    }
 }
 
 #[test]

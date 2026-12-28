@@ -33,10 +33,10 @@ const SCENE_KIND: Hooks = Hooks::NONE
     )
     .with(
         Hook::Vertex,
-        "fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
-    let previous = (*in).position;
-    (*in).position = (*in).position + (*in).kind_offset;
-    return previous;
+        "fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = kind.position + (*in).kind_offset;
+    return kind;
 }
 ",
     );
@@ -49,8 +49,10 @@ const CASTER_KIND: Hooks = Hooks::NONE
     )
     .with(
         Hook::CasterVertex,
-        "fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
-    (*in).position = (*in).position + (*in).kind_offset;
+        "fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = kind.position + (*in).kind_offset;
+    return kind;
 }
 ",
     );

@@ -153,13 +153,14 @@ const VERTEX_INPUTS: &str = "    @location(8) kind_offset: vec3f,
 ";
 
 const VERTEX: &str = "// The test kind's vertex stage.
-fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
-    let previous = (*in).position + (*in).kind_offset * 0.5;
-    (*in).position = (*in).position + (*in).kind_offset * (*in).kind_weight;
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.previous = (*in).position + (*in).kind_offset * 0.5;
+    kind.position = (*in).position + (*in).kind_offset * (*in).kind_weight;
 #ifdef NORMAL
-    (*in).normal = normalize((*in).normal + (*in).kind_offset);
+    kind.normal = normalize((*in).normal + (*in).kind_offset);
 #endif
-    return previous;
+    return kind;
 }
 #ifdef KIND_VARYINGS
 
@@ -187,11 +188,13 @@ const SURFACE: &str =
 }
 ";
 
-const CASTER_VERTEX: &str = "fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
-    (*in).position = (*in).position + (*in).kind_offset * (*in).kind_weight;
+const CASTER_VERTEX: &str = "fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = (*in).position + (*in).kind_offset * (*in).kind_weight;
 #ifdef NORMAL
-    (*in).normal = normalize((*in).normal + (*in).kind_offset);
+    kind.normal = normalize((*in).normal + (*in).kind_offset);
 #endif
+    return kind;
 }
 ";
 
@@ -256,10 +259,14 @@ fn a_kind_filling_every_scene_hook_composes_and_validates_in_both_scene_passes()
             for needle in [
                 "    @location(8) kind_offset: vec3f,",
                 "    @location(13) kind_fade: f32,",
-                "fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {",
-                "fn project(vertex: VertexIn, instance: Instance) -> VertexOut {",
-                "    let kind_previous = kind_vertex(&in, instance);",
-                "instance.prev_world, kind_previous);",
+                "struct KindVertex {",
+                "fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {",
+                "fn kind_bound(in: VertexIn) -> KindVertex {",
+                "fn project(vertex: VertexIn, side: u32) -> VertexOut {",
+                "    let kind = kind_vertex(&in);",
+                "    let instance = Instance(kind.world, kind.prev_world, kind.tags);",
+                "instance.prev_world, kind.previous);",
+                "    return project(in, SIDE_PLAIN);",
                 "fn kind_varyings(",
                 "    kind_varyings(in, instance, &out);",
                 "fn kind_keeps(in: VertexOut) -> bool {",
@@ -276,10 +283,12 @@ fn a_kind_filling_every_scene_hook_composes_and_validates_in_both_scene_passes()
                 "{pass} {variant:?}"
             );
             assert_eq!(
-                text.contains("(*in).normal = normalize"),
+                text.contains("kind.normal = normalize"),
                 variant.has(GeometryVariant::NORMAL),
                 "{pass} {variant:?}: the chunk's own conditional"
             );
+            // the template reads no bound instance of its own under a kind: only `kind_bound` does, for the kind
+            assert_eq!(text.matches("instances[in.instance]").count(), 1, "{pass} {variant:?}");
         }
     }
 }
@@ -383,19 +392,35 @@ fn the_casters_with_a_kinds_caster_hooks_compose_and_validate() {
             validated(&format!("{module} {names:?}"), &hooked);
             for needle in [
                 "    @location(8) kind_offset: vec3f,",
-                "fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {",
-                "fn project(vertex: VertexIn, world: mat4x4f) -> VertexOut {",
-                "    kind_caster_vertex(&in, world);",
+                "struct KindVertex {",
+                "fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {",
+                "fn kind_bound(in: VertexIn) -> KindVertex {",
+                "fn project(vertex: VertexIn, side: u32) -> VertexOut {",
+                "    let kind = kind_vertex(&in);",
+                "    let world = kind.world;",
+                "    return project(in, SIDE_MIRRORED);",
             ] {
                 assert!(hooked.contains(needle), "{module} {names:?}: no `{needle}`");
             }
             assert!(!hooked.contains("KIND_"), "{module} {names:?}");
+            // the template reads no bound matrix or crossfade of its own under a kind: only `kind_bound` does
+            assert_eq!(hooked.matches("worlds[in.instance]").count(), 1, "{module} {names:?}");
+            assert_eq!(
+                hooked.matches("fades[in.instance]").count(),
+                usize::from(names.contains(&"FADE")),
+                "{module} {names:?}"
+            );
+            assert_eq!(
+                hooked.contains("out.fade = bitcast<f32>(kind.tags.y);"),
+                names.contains(&"FADE"),
+                "{module} {names:?}"
+            );
             // the vertex stream alone: no caster vertex stage, the plain `project`
             let inputs = Hooks::NONE.with(Hook::VertexInputs, VERTEX_INPUTS);
             let streamed = caster_with(module, text, names, &inputs);
             validated(&format!("{module} {names:?}, inputs alone"), &streamed);
             assert!(streamed.contains("fn project(in: VertexIn, world: mat4x4f)"));
-            assert!(!streamed.contains("kind_caster_vertex"));
+            assert!(!streamed.contains("kind_vertex") && !streamed.contains("KindVertex"));
             // the scene passes' own hooks leave the casters as they are
             let scene_only = Hooks::NONE
                 .with(Hook::Vertex, VERTEX)
@@ -408,5 +433,51 @@ fn the_casters_with_a_kinds_caster_hooks_compose_and_validate() {
                 "{module} {names:?}"
             );
         }
+    }
+}
+
+/// The text of function `name`, to the line of its closing brace.
+fn function<'a>(text: &'a str, name: &str) -> &'a str {
+    let start = text.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("{name} is in the text"));
+    text[start..].split("\n}").next().expect("a function ends")
+}
+
+/// The handedness under a kind (the vertex seam's decision): the entry points that split a range by handedness hand
+/// `project` the side they draw and read no matrix; `project` tests the matrix the kind's vertex is placed by, after
+/// the kind has said it, and a vertex of the other side is left out with the ones the kind leaves out. So a kind
+/// that places its own records is split by its own instance's matrix, not by the one bound at the instance index.
+/// Without a kind the entry points test the bound matrix, as before.
+#[test]
+fn under_a_kind_a_range_is_split_by_the_handedness_of_the_kinds_own_matrix() {
+    const SPLIT: &str = "    if (kind.left_out || (side != SIDE_ALL && (handedness(kind.world) < 0.0) != (side == SIDE_MIRRORED))) {
+        return left_out();
+    }";
+    let variant = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV);
+    let caster = ["NORMAL", "FADE", "FRAGMENT"];
+    for (name, text, plain) in [
+        ("geometry", geometry_with(variant, &SCENE_KIND), geometry_with(variant, &Hooks::NONE)),
+        ("colour", colour_with(variant, &SCENE_KIND), colour_with(variant, &Hooks::NONE)),
+        ("caster", caster_with("caster", CASTER, &caster, &CASTER_KIND), caster_with("caster", CASTER, &caster, &Hooks::NONE)),
+        (
+            "local_caster",
+            caster_with("local_caster", LOCAL_CASTER, &caster, &CASTER_KIND),
+            caster_with("local_caster", LOCAL_CASTER, &caster, &Hooks::NONE),
+        ),
+    ] {
+        let project = function(&text, "project");
+        let (said, split) = (project.find("let kind = kind_vertex(&in);").expect("the kind's vertex"), project.find(SPLIT));
+        assert!(split.is_some_and(|split| said < split), "{name}: the split is not by the kind's matrix");
+        // nothing of the vertex is read before the split but the kind's own word
+        assert!(split.unwrap() < project.find("in.position = kind.position;").expect("the kind's position"), "{name}");
+        assert_eq!(text.matches("handedness(").count(), 2, "{name}: the function, and the one test");
+        for (entry, side) in [("vertex_all", "SIDE_ALL"), ("vertex_plain", "SIDE_PLAIN"), ("vertex_mirrored", "SIDE_MIRRORED")] {
+            let body = function(&text, entry);
+            assert!(body.ends_with(&format!("{{\n    return project(in, {side});")), "{name} {entry}: {body}");
+            // without a kind: the bound instance's matrix, tested by the entry point
+            let bound = function(&plain, entry);
+            assert_eq!(bound.contains("handedness("), entry != "vertex_all", "{name} {entry}");
+            assert!(bound.contains("[in.instance]"), "{name} {entry}");
+        }
+        assert!(!plain.contains("SIDE_"), "{name}");
     }
 }

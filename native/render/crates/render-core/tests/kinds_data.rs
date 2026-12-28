@@ -182,18 +182,20 @@ const OFFSETS_DECLARED: &str = "@group(2) @binding(8) var<storage, read> kind_of
 const ONE_VERTEX: &str = "// The kind's data: an offset an instance, beside the instances.
 @group(2) @binding(8) var<storage, read> kind_offsets: array<vec4f>;
 
-fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
-    let previous = (*in).position;
-    (*in).position = (*in).position + kind_offsets[0].xyz;
-    return previous;
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = (*in).position + kind_offsets[0].xyz;
+    return kind;
 }
 ";
 
 const ONE_CASTER: &str = "// The kind's data in a shadow map: the same offsets.
 @group(2) @binding(8) var<storage, read> kind_offsets: array<vec4f>;
 
-fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
-    (*in).position = (*in).position + kind_offsets[0].xyz;
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = (*in).position + kind_offsets[0].xyz;
+    return kind;
 }
 ";
 
@@ -371,7 +373,7 @@ fn a_kind_reads_a_buffer_its_kernel_wrote_at_binding_8_of_the_instances_group_in
         // the module the pipeline was made of declares the buffer and calls the kind's stage
         let text = scene.device.module_text(swayed.pipeline);
         assert!(text.contains(OFFSETS_DECLARED), "{label}");
-        assert!(text.contains("kind_vertex(&in, instance)"), "{label}");
+        assert!(text.contains("let kind = kind_vertex(&in);"), "{label}");
         assert!(!scene.device.module_text(plain.pipeline).contains("@binding(8)"), "{label}");
         assert_ne!(
             key_of(&scene, swayed.pipeline),
@@ -425,7 +427,7 @@ fn swayed_casters(scene: &Scene, log: &DrawLog) -> [(usize, usize); CASTER_PASSE
             assert_eq!(made[2], data_entry(data::FIRST, shader_stage::VERTEX), "{label}");
             let text = scene.device.module_text(draw.pipeline);
             assert!(text.contains(OFFSETS_DECLARED), "{label}");
-            assert!(text.contains("kind_caster_vertex(&in, world)"), "{label}");
+            assert!(text.contains("let kind = kind_vertex(&in);"), "{label}");
             // beside a mesh kind's caster: the pass's worlds and fades, the pass's other layouts, its own group 2
             let Some(mesh) = plain.first() else {
                 continue;
@@ -455,8 +457,8 @@ fn swayed_casters(scene: &Scene, log: &DrawLog) -> [(usize, usize); CASTER_PASSE
 const TINTS_DECLARED: &str = "@group(2) @binding(9) var<storage, read> kind_tints: array<vec4f>;";
 
 const NONE_VERTEX: &str = "// A vertex stage with no data.
-fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
-    return (*in).position;
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    return kind_bound(*in);
 }
 ";
 
@@ -464,10 +466,10 @@ const TWO_VERTEX: &str = "// The kind's data: the offsets, and tints the fragmen
 @group(2) @binding(8) var<storage, read> kind_offsets: array<vec4f>;
 @group(2) @binding(9) var<storage, read> kind_tints: array<vec4f>;
 
-fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
-    let previous = (*in).position;
-    (*in).position = (*in).position + kind_offsets[0].xyz;
-    return previous;
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = (*in).position + kind_offsets[0].xyz;
+    return kind;
 }
 ";
 

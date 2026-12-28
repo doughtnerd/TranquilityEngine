@@ -180,10 +180,11 @@ const BLOCKS_INPUTS: &str = "    @location(8) kind_offset: vec3f,
 ";
 
 const BLOCKS_VERTEX: &str = "// The blocks' vertex stage.
-fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
-    let previous = (*in).position + (*in).kind_offset * 0.5;
-    (*in).position = (*in).position + (*in).kind_offset * (*in).kind_weight;
-    return previous;
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.previous = (*in).position + (*in).kind_offset * 0.5;
+    kind.position = (*in).position + (*in).kind_offset * (*in).kind_weight;
+    return kind;
 }
 ";
 
@@ -441,8 +442,10 @@ pub const EXTRA_KERNEL: &str = "extraWorlds/kernel/worlds";
 pub const EXTRA_INSTANCES: u32 = 2;
 
 const EXTRA_CASTER: &str = "// The extra casters' vertex stage.
-fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
-    (*in).position = (*in).position * 1.25;
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = (*in).position * 1.25;
+    return kind;
 }
 ";
 
@@ -552,16 +555,18 @@ const OWN_INPUTS: &str = "    @location(8) kind_lift: f32,
 ";
 
 const OWN_VERTEX: &str = "// The own-buffer kind's vertex stage.
-fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
-    let previous = (*in).position;
-    (*in).position = (*in).position + vec3f(0.0, (*in).kind_lift, 0.0);
-    return previous;
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = (*in).position + vec3f(0.0, (*in).kind_lift, 0.0);
+    return kind;
 }
 ";
 
 const OWN_CASTER: &str = "// The own-buffer kind's caster stage.
-fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
-    (*in).position = (*in).position + vec3f(0.0, (*in).kind_lift, 0.0);
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = (*in).position + vec3f(0.0, (*in).kind_lift, 0.0);
+    return kind;
 }
 ";
 

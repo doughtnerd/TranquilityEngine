@@ -20,10 +20,10 @@ const DECLARED: &str = "// The kind's data, beside the instances.
 
 /// A vertex stage that reads the first two.
 const VERTEX: &str = "
-fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
-    let previous = (*in).position;
-    (*in).position = (*in).position * kind_scales[0].xyz + kind_offsets[0].xyz;
-    return previous;
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = kind.position * kind_scales[0].xyz + kind_offsets[0].xyz;
+    return kind;
 }
 ";
 
@@ -36,9 +36,11 @@ const SURFACE: &str =
 
 /// A caster stage that reads all four.
 const CASTER_VERTEX: &str = "
-fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
     let scale = kind_scales[0].xyz * kind_tints[0].x * kind_fades[0].x;
-    (*in).position = (*in).position * scale + kind_offsets[0].xyz;
+    kind.position = kind.position * scale + kind_offsets[0].xyz;
+    return kind;
 }
 ";
 
@@ -157,17 +159,13 @@ fn a_kind_declares_four_storage_buffers_at_bindings_8_to_11_of_group_2_in_every_
 /// A kind that reads one buffer, declared by `declared`, in its vertex stage: every template composed with it.
 fn one_buffer_texts(declared: &str) -> Vec<(String, String)> {
     let vertex = "
-fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
-    let previous = (*in).position;
-    (*in).position = (*in).position + kind_offsets[0].xyz;
-    return previous;
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = kind.position + kind_offsets[0].xyz;
+    return kind;
 }
 ";
-    let caster = "
-fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
-    (*in).position = (*in).position + kind_offsets[0].xyz;
-}
-";
+    let caster = vertex;
     let mut texts = scene_texts(&Hooks::NONE.with(Hook::Vertex, chunk(&[declared, vertex])));
     texts.extend(caster_texts(
         &Hooks::NONE.with(Hook::CasterVertex, chunk(&[declared, caster])),

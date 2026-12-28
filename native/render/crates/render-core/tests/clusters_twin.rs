@@ -528,6 +528,58 @@ fn a_corner_is_pulled_from_its_block() {
     assert_eq!((second.position, second.uv, second.colour), ([2.0, 4.0, 6.0], [0.75, 1.0], [0.0, 0.4, 1.0, 0.2]));
 }
 
+/// The review's K18: a block with tangents (`STREAM_TANGENT`, the word after the normal's) hands them over, octahedral
+/// as the normal with the bitangent's sign in `TANGENT_SIGN_BIT` (set: -1); a block with none hands 0, which says
+/// "none" to the template. The other fields are where they were.
+#[test]
+fn a_corners_stored_tangent_is_pulled_with_its_sign_and_a_block_without_hands_none() {
+    let header = |streams: u32| {
+        vec![
+            streams,
+            1.0f32.to_bits(),
+            2.0f32.to_bits(),
+            3.0f32.to_bits(),
+            0.5f32.to_bits(),
+            0.25f32.to_bits(),
+            0.5f32.to_bits(),
+            (1.0f32 / 65536.0).to_bits(),
+            (2.0f32 / 65536.0).to_bits(),
+        ]
+    };
+    let cluster_of = |pool: &mut Vec<u32>| {
+        let mut cluster = [0u32; CLUSTER_WORDS];
+        cluster[CLUSTER_PACKED] = 1;
+        cluster[CLUSTER_INDEX] = pool.len() as u32 * 4;
+        pool.push(1 << 8); // corners 0, 1, 2: vertices 0, 1, 0
+        cluster
+    };
+    // vertex 0: normal +z, tangent +x with a bitangent along +v; vertex 1: normal +x, tangent +y (0 in x, 32767 in
+    // y: an even word), mirrored (the sign bit, the y half's lowest)
+    let mut pool = header(STREAM_NORMAL | STREAM_TANGENT | STREAM_UV);
+    pool.extend_from_slice(&[0, 0, 0, 32767, 0]);
+    pool.extend_from_slice(&[2 | (4 << 21), 6 << 10, 32767, (32766 << 16) | TANGENT_SIGN_BIT, 32768 | (16384 << 16)]);
+    let cluster = cluster_of(&mut pool);
+    let first = twin::pull(&pool, &cluster, 0).expect("a corner");
+    assert_eq!(first.tangent, [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!((first.normal, first.uv), ([0.0, 0.0, 1.0], [0.25, 0.5]));
+    let second = twin::pull(&pool, &cluster, 1).expect("a corner");
+    let [x, y, z, w] = second.tangent;
+    assert!(x.abs() < 1e-4 && (y - 1.0).abs() < 1e-4 && z.abs() < 1e-4, "{:?}", second.tangent);
+    assert_eq!(w, -1.0, "the bitangent's sign");
+    assert_eq!((second.position, second.normal, second.uv), ([2.0, 4.0, 6.0], [1.0, 0.0, 0.0], [0.75, 1.0]));
+
+    // the same vertices in a block with no tangents: none, and nothing else moves
+    let mut plain = header(STREAM_NORMAL | STREAM_UV);
+    plain.extend_from_slice(&[0, 0, 0, 0]);
+    plain.extend_from_slice(&[2 | (4 << 21), 6 << 10, 32767, 32768 | (16384 << 16)]);
+    let cluster = cluster_of(&mut plain);
+    for (corner, with) in [(0, first), (1, second)] {
+        let without = twin::pull(&plain, &cluster, corner).expect("a corner");
+        assert_eq!(without.tangent, [0.0; 4], "corner {corner}");
+        assert_eq!(twin::Pulled { tangent: [0.0; 4], ..with }, without, "corner {corner}");
+    }
+}
+
 #[test]
 fn a_corner_carries_its_bins_geometry_flags_from_the_draw_lists_header() {
     // bins 0, 1 and 5 of a frame; a bin's draw starts at vertex `bin * DRAW_VERTICES` (R126)

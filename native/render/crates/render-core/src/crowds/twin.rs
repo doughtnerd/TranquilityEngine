@@ -174,6 +174,10 @@ pub struct Pulled {
     pub previous: [f32; 3],
     /// Turned with the agent, not normalised.
     pub normal: [f32; 3],
+    /// The model's tangent turned with the joints and the agent, not normalised, and the bitangent's sign; all 0
+    /// where the tier has none (a part without the stream, a vertex animation, a card), which the fragment stage
+    /// shades in the derivatives' frame.
+    pub tangent: [f32; 4],
     pub uv: [f32; 2],
     pub colour: [f32; 3],
     /// The place the hashed cutout's threshold is made from (`crowd_rest`): its vertex before the pose, the same
@@ -226,8 +230,11 @@ pub fn pull(
     let eye_yaw = if to[0].abs() + to[2].abs() < 1e-6 { 0.0 } else { libm::atan2f(to[0], to[2]) };
     let card = [(vertex & 1) as f32, (vertex >> 1 & 1) as f32];
 
-    let local = |before: bool| -> ([f32; 3], [f32; 3]) {
-        let rest = (vec3(bake, at), vec3(bake, at + BAKE_VERTEX_NORMAL));
+    // The model's tangent, where the skinned part has the stream (`BAKE_PART_TANGENT`); the other tiers have none.
+    let tangent_at = if tier == Tier::Skinned { bake[part + BAKE_PART_TANGENT] as usize } else { 0 };
+    let tangent = if tangent_at == 0 { [0.0; 4] } else { core::array::from_fn(|k| f(bake, at + tangent_at + k)) };
+    let local = |before: bool| -> ([f32; 3], [f32; 3], [f32; 4]) {
+        let rest = (vec3(bake, at), vec3(bake, at + BAKE_VERTEX_NORMAL), tangent);
         match tier {
             Tier::Skinned => {
                 let influences = bake[part + BAKE_PART_INFLUENCES] as usize;
@@ -253,7 +260,14 @@ pub fn pull(
                     return rest;
                 }
                 let dot = |row: [f32; 4], v: [f32; 3]| row[0] * v[0] + row[1] * v[1] + row[2] * v[2];
-                (rows.map(|row| (dot(row, rest.0) + row[3]) / total), rows.map(|row| dot(row, rest.1)))
+                // the tangent lies in the surface: it turns with the joints as the normal does, and keeps its sign
+                let along = [tangent[0], tangent[1], tangent[2]];
+                let turned = rows.map(|row| dot(row, along));
+                (
+                    rows.map(|row| (dot(row, rest.0) + row[3]) / total),
+                    rows.map(|row| dot(row, rest.1)),
+                    [turned[0], turned[1], turned[2], tangent[3]],
+                )
             }
             Tier::Animated => {
                 let clip = clip(before);
@@ -272,12 +286,12 @@ pub fn pull(
                     let (a, b) = (vec3(bake, a + k), vec3(bake, b + k));
                     [0, 1, 2].map(|i| mix(a[i], b[i], t))
                 };
-                (between(0), between(3))
+                (between(0), between(3), [0.0; 4])
             }
             Tier::Card => {
                 let x = (card[0] * 2.0 - 1.0) * f(bake, part + BAKE_PART_HALF_WIDTH);
                 let y = mix(f(bake, part + BAKE_PART_BOTTOM), f(bake, part + BAKE_PART_TOP), card[1]);
-                ([x, y, 0.0], [0.0, 0.0, 1.0])
+                ([x, y, 0.0], [0.0, 0.0, 1.0], [0.0; 4])
             }
         }
     };
@@ -288,6 +302,10 @@ pub fn pull(
         world: add(turn(yaw(CROWD_AGENT_HEADING), now.0), place),
         previous: add(turn(yaw(CROWD_AGENT_HEADING_BEFORE), before.0), vec3(frame, agent + CROWD_AGENT_BEFORE)),
         normal: turn(yaw(CROWD_AGENT_HEADING), now.1),
+        tangent: {
+            let along = turn(yaw(CROWD_AGENT_HEADING), [now.2[0], now.2[1], now.2[2]]);
+            [along[0], along[1], along[2], now.2[3]]
+        },
         uv: [0.0; 2],
         colour: [1.0; 3],
         hashed: if tier == Tier::Card { now.0 } else { vec3(bake, at) },

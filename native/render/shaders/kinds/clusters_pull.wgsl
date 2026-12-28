@@ -21,6 +21,8 @@ const BLOCK_UV_ORIGIN: u32 = 5u;
 const BLOCK_UV_STEP: u32 = 7u;
 const BLOCK_POSITION_WORDS: u32 = 2u;
 const STREAM_NORMAL: u32 = 1u;
+const STREAM_TANGENT: u32 = 2u;
+const TANGENT_SIGN_BIT: u32 = 65536u;
 const STREAM_UV: u32 = 4u;
 const STREAM_COLOR: u32 = 16u;
 
@@ -60,6 +62,9 @@ struct ClusterInstance {
 struct ClusterPulled {
     position: vec3f,
     normal: vec3f,
+    // The stored tangent (the review's K18): xyz the tangent, w its handedness; all 0 where the block has no tangents
+    // (the mesh had none), which the scene passes read as none.
+    tangent: vec4f,
     uv: vec2f,
 #ifdef VERTEX_COLOR
     // Linear; white where the block has no colours (a bin is coloured once one of its meshes is).
@@ -142,6 +147,12 @@ fn cluster_pull(vertex_index: u32, instance_index: u32) -> ClusterPulled {
     let grid = vec3f(f32(w0 & 2097151u), f32((w0 >> 21u) | ((w1 & 1023u) << 11u)), f32(w1 >> 10u));
     out.position = origin + grid * cluster_pool_f32(block + BLOCK_STEP);
     out.normal = cluster_octahedral(cluster_field(v, streams, STREAM_NORMAL));
+    // octahedral as the normal, the bitangent's sign in the y half's lowest bit (set: -1), as the pages' writer
+    // (`models/clusters/pages.ts`) packs it and the old renderer's pull (`render/clusters/vertexPull.ts`) reads it
+    if ((streams & STREAM_TANGENT) != 0u) {
+        let tangent = cluster_field(v, streams, STREAM_TANGENT);
+        out.tangent = vec4f(cluster_octahedral(tangent), select(1.0, -1.0, (tangent & TANGENT_SIGN_BIT) != 0u));
+    }
     let uv = cluster_field(v, streams, STREAM_UV);
     let uv_origin = vec2f(cluster_pool_f32(block + BLOCK_UV_ORIGIN), cluster_pool_f32(block + BLOCK_UV_ORIGIN + 1u));
     let uv_step = vec2f(cluster_pool_f32(block + BLOCK_UV_STEP), cluster_pool_f32(block + BLOCK_UV_STEP + 1u));

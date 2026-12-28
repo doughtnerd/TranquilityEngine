@@ -267,6 +267,8 @@ pub const BLOCK_UV_STEP: u32 = 7;
 pub const BLOCK_POSITION_WORDS: u32 = 2;
 pub const STREAM_NORMAL: u32 = 1;
 pub const STREAM_TANGENT: u32 = 2;
+/// In a tangent's word: the bitangent's sign, the y half's lowest bit (set: -1; `models/clusters/types.ts`).
+pub const TANGENT_SIGN_BIT: u32 = 1 << 16;
 pub const STREAM_UV: u32 = 4;
 pub const STREAM_LIGHTMAP_UV: u32 = 8;
 pub const STREAM_COLOR: u32 = 16;

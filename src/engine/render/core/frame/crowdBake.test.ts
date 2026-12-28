@@ -125,6 +125,36 @@ describe("the crowds' bake for the core (task D8c′)", () => {
     expect([slots[0]![CROWD_LOD_LOD0], slots[0]![CROWD_LOD_VAT], slots[0]![CROWD_LOD_IMPOSTOR]]).toEqual([(corners | (bones << joints)) >>> 0, corners, 6]);
   });
 
+  it("holds a mesh's tangents after a skinned vertex's weights, where the core's skinned tier reads them (K18)", () => {
+    const near = (words: Uint32Array): number => words[words[core("BAKE_HEADER_ROWS_AT")]! + core("BAKE_ROW_WORDS") + core("BAKE_ROW_PARTS") + CROWD_LOD_LOD0]!;
+    // the walker has none: no word of a vertex is a tangent's, and the part says so
+    const plain = encodeCrowdBake(table([archetype]), [1], () => meshes, 1 << 26)!.words;
+    const influences = plain[near(plain) + core("BAKE_PART_INFLUENCES")]!, skinned = core("BAKE_VERTEX_JOINTS") + influences / 2 + influences;
+    expect([plain[near(plain) + core("BAKE_PART_TANGENT")], plain[near(plain) + core("BAKE_PART_STRIDE")]]).toEqual([0, skinned]);
+
+    const count = meshes[0]!.data.positions.length / 3, tangents = new Float32Array(count * 4);
+    for (let v = 0; v < count; v++) tangents.set([v, 0.5, -v, v % 2 ? -1 : 1], v * 4);
+    const tangent = meshes.map((m, i) => (i === 0 ? { ...m, tangents } : m)) as unknown as ModelMesh[];
+    const { words, left } = encodeCrowdBake(table([archetype]), [1], () => tangent, 1 << 26)!, floats = new Float32Array(words.buffer);
+    expect(left).toEqual([]);
+    const part = near(words), stride = words[part + core("BAKE_PART_STRIDE")]!, verticesAt = words[part + core("BAKE_PART_VERTICES_AT")]!;
+    expect([words[part + core("BAKE_PART_TANGENT")], stride]).toEqual([skinned, skinned + 4]);
+    for (const v of [0, 25, count - 1]) {
+      const at = verticesAt + v * stride;
+      expect(Array.from(floats.subarray(at + skinned, at + stride))).toEqual([v, 0.5, -v, v % 2 ? -1 : 1]);
+      // the words before it are what they are without the stream
+      const from = plain[near(plain) + core("BAKE_PART_VERTICES_AT")]! + v * skinned;
+      expect(Array.from(words.subarray(at, at + skinned))).toEqual(Array.from(plain.subarray(from, from + skinned)));
+    }
+    // the vertex animation reads the same vertices by the same stride, and has no tangent of its own (a texel is a position and a normal)
+    const animated = words[words[core("BAKE_HEADER_ROWS_AT")]! + core("BAKE_ROW_WORDS") + core("BAKE_ROW_PARTS") + CROWD_LOD_VAT]!;
+    expect([words[animated + core("BAKE_PART_STRIDE")], words[animated + core("BAKE_PART_VERTICES_AT")], words[animated + core("BAKE_PART_TANGENT")]]).toEqual([stride, verticesAt, 0]);
+    // a tangent array of another length is no stream (as a mesh's own: `meshStreams`)
+    const short = meshes.map((m) => ({ ...m, tangents: new Float32Array(8) })) as unknown as ModelMesh[];
+    const none = encodeCrowdBake(table([archetype]), [1], () => short, 1 << 26)!.words;
+    expect(Array.from(none)).toEqual(Array.from(plain));
+  });
+
   it("holds a model's parts once for all its archetypes, each with its own tints", () => {
     // vertex colours are the tint's mask; without them nothing is tinted
     const masked = meshes.map((m) => ({ ...m, data: { ...m.data, colors: new Float32Array((m.data.positions.length / 3) * 4).fill(1) } })) as unknown as ModelMesh[];

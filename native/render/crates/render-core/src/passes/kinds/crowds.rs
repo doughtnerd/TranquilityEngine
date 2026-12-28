@@ -17,7 +17,7 @@ use render_abi::tables::{
     caster_key, material_flags, material_surface, mesh_vertex_layout, pass_name, surface_flags,
 };
 use render_device::{ComputePipelineDesc, Device, ShaderId};
-use render_shader::geometry::GeometryVariant;
+use render_shader::geometry::{GeometryVariant, MATERIAL_TEXTURES};
 
 use super::crowd_shadow_cull::{
     cull_bindings, cull_repeats, Seen, ARGS, BAKE, CAMERA_VIEWS, CORNERS, CULL_STEP, FRAME, INSTANCE, LIST,
@@ -57,6 +57,15 @@ pub struct Crowds {
     cull: SpecRun,
 }
 
+/// The bit of a material's maps (`ViewPlan::maps`) that is its normal map.
+const NORMAL_MAP: u8 = {
+    let mut at = 0;
+    while MATERIAL_TEXTURES[at].variant != GeometryVariant::NORMAL_MAP {
+        at += 1;
+    }
+    1 << at
+};
+
 /// A bin's record, but for its instances and its surface.
 fn record(bin: &Bin, global: u32, slots: &mut dyn FnMut(Buffer) -> BufferSlot) -> DrawRecord {
     let (kind, layout) = match bin.slot {
@@ -80,15 +89,14 @@ fn record(bin: &Bin, global: u32, slots: &mut dyn FnMut(Buffer) -> BufferSlot) -
 }
 
 /// The hooks of a tier's kind of draws: its vertex stage in the scene passes (`vertex`) and in the shadow maps
-/// (`caster`). Every tier's vertex is placed from the crowds' records alone: a material's vertex code runs for the
-/// varyings it writes, shown the agent's matrix, and moves nothing (ruling R132).
+/// (`caster`). Each says what the agent's vertex is from the crowds' records alone (`render_shader::kind`, the vertex
+/// contract): a material's vertex code runs for the varyings it writes, shown the agent's matrix, and moves nothing
+/// (ruling R132, which the templates hold in one place each).
 pub(super) const fn tier_hooks(vertex: &'static str, caster: &'static str) -> Hooks {
     Hooks::NONE
         .with(Hook::VertexInputs, kernels::VERTEX_INPUTS)
         .with(Hook::Vertex, vertex)
-        .with(Hook::Varyings, kernels::VARYINGS)
         .with(Hook::CasterVertex, caster)
-        .around_vertex_code(kernels::SLOT_FRAME)
 }
 
 impl Crowds {
@@ -183,6 +191,14 @@ impl Kind for Crowds {
                 if cutout && c.material_textures[0].get(at).is_some_and(|&handle| handle != 0) {
                     required = BASE_MAP;
                     maps |= BASE_MAP;
+                }
+                // The skinned tiers hand the model's tangents turned with the joints (the bake's
+                // `BAKE_PART_TANGENT`; the review's K18), so a tangent-space normal map is read in the model's own
+                // frame, and in the derivatives' where its meshes have none (the vertex hands 0, which the
+                // templates test a fragment: `KIND_OWN_TANGENT`). A vertex animation's texel and a card have none.
+                let object_space = variant & GeometryVariant::NORMAL_MAP_OBJECT_SPACE != 0;
+                if bin.slot <= CROWD_SLOT_FAR && maps & NORMAL_MAP != 0 && !object_space {
+                    variant |= GeometryVariant::TANGENT;
                 }
             }
             let instance = plan.buffer(Buffer::Graph(INSTANCE));

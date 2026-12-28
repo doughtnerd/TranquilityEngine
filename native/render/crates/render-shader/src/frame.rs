@@ -39,9 +39,10 @@
 //! ([`template_define`]: `TEMPLATE_GEOMETRY`, `TEMPLATE_CASTER`, ...) is given with them, so one owner's module-scope
 //! text can differ between the four templates it composes into.
 //!
-//! **A kind that places the vertex itself** ([`Hooks::slot_frame`]: a crowd) has its own statements around the vertex
-//! code of its modules (ruling R132), in all four templates alike: the first at `vertex.position`, `vertex.world` and
-//! `previousPosition`, the last at `vertex.end`.
+//! **A kind that says what its vertex is** ([`Hooks::places_vertex`]; `crate::kind`, the vertex contract) places
+//! nothing in the slots: the templates fill the slots' context from its vertex and decide, in one place each, what
+//! of the slots' result is drawn (ruling R132). A module of such a kind with vertex code has the define
+//! [`KIND_WORLD`], under which the templates declare `kind_world()`.
 //!
 //! A template that has no context of the slots (it does not include `composer/contexts`) takes module-scope code
 //! (`*.definitions`) only: code for another slot is refused by name ([`FrameError::NoContexts`]), never composed into
@@ -105,11 +106,10 @@ pub const SLOTS_VERTEX: &str = "SLOTS_VERTEX";
 /// The define of a variant with code for a slot of the surface context (`crate::context::SURFACE`), the value slots
 /// among them.
 pub const SLOTS_SURFACE: &str = "SLOTS_SURFACE";
-/// The define of a variant with vertex code around which its kind has a [`crate::kind::SlotFrame`]: the matrix of the
-/// vertex is `kind_world()`, not the bound instance's.
+/// The define of a variant with vertex code whose kind says what its vertex is ([`Hooks::places_vertex`]): the matrix
+/// of the vertex the slots are shown is `kind_world()`, which the templates declare under it, not the bound
+/// instance's. (Code that reads the matrix itself asks for it by this name: a graph's `mycoWorldMatrix`.)
 pub const KIND_WORLD: &str = "KIND_WORLD";
-/// The owner a kind's own statements are placed under ([`Hooks::slot_frame`]).
-const KIND_OWNER: &str = "myco-kind";
 /// The define of a variant with code for a lighting slot (the G-buffer's context).
 pub const SLOTS_LIGHTING: &str = "SLOTS_LIGHTING";
 
@@ -599,20 +599,9 @@ impl<'a> Shaders<'a> {
             codes.push((*code, guard));
             Ok(())
         })?;
-        // the kind's statements around the vertex code: first and last of their slots, whatever the owners' layers
-        let frame = request
-            .hooks
-            .slot_frame()
-            .filter(|_| codes.iter().any(|(code, _)| in_vertex(code.contribution.slot)));
-        if let Some(frame) = frame {
-            let of_kind = |slot, wgsl| (Code::new(Contribution::new(KIND_OWNER, slot, wgsl, &[])), 0);
-            codes.insert(0, of_kind("vertex.position", frame.position));
-            codes.insert(1, of_kind("vertex.world", frame.world));
-            codes.insert(2, of_kind("previousPosition", frame.previous));
-            let mut end = of_kind("vertex.end", frame.end);
-            end.0.contribution.layer = u32::MAX;
-            codes.push(end);
-        }
+        // vertex code of a kind that says what its vertex is: the matrix it is shown is the kind's
+        let kind_world = request.hooks.places_vertex()
+            && codes.iter().any(|(code, _)| in_vertex(code.contribution.slot));
         // the defines of a variant with code: which contexts its slots take, and the template's own
         let has = |context: &str| {
             codes.iter().any(|(code, _)| {
@@ -634,7 +623,7 @@ impl<'a> Shaders<'a> {
                 (SLOTS_SURFACE, has(SURFACE.name)),
                 (SLOTS_LIGHTING, has(GBUFFER.name)),
                 (OWN_VARYINGS, own),
-                (KIND_WORLD, frame.is_some()),
+                (KIND_WORLD, kind_world),
                 (of_template.as_str(), true),
             ] {
                 if on {

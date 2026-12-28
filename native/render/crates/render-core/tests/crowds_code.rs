@@ -106,13 +106,18 @@ fn a_crowd_runs_its_materials_code_and_places_the_vertex_itself_in_a_view_and_in
             }
             assert!(text.contains(FADE) && text.contains(CUT), "{label}: the surface's code");
             assert!(text.contains("out.own0 = slots.own0;") && text.contains(".own0 = in.own0;"), "{label}: `own0`");
+            // the vertex contract (`render_shader::kind`): the tier says what its vertex is once, the code runs on
+            // it, and one place after the slots takes the crowd's position, normal and motion again (ruling R132);
+            // no statement of the kind's stands in the slots, and the kind writes no varying
             let at = |line: &str| text.find(line).unwrap_or_else(|| panic!("{label}: no `{line}`"));
-            assert!(at("myco_kind__vertex_world(&vertex);") < at("ember__vertex_world(&vertex);"), "{label}");
-            assert!(at("ember__vertex_end(&vertex);") < at("myco_kind__vertex_end(&vertex);"), "{label}");
-            if SCENE.contains(&label) {
-                assert!(at("myco_kind__previousPosition(&vertex);") < at("ember__previousPosition(&vertex);"));
-                assert!(at("let slots = slots_vertex(") < at("kind_varyings(in, instance, &out);"), "{label}");
-            }
+            let scene = SCENE.contains(&label);
+            let called = if scene { "var slots = slots_vertex(in, kind, instance);" } else { "var slots = slots_vertex(in, world, kind);" };
+            assert!(at("let kind = kind_vertex(&in);") < at(called), "{label}");
+            assert!(at(called) < at("slots.pos_world = (kind.world * vec4f(kind.position, 1.0)).xyz;"), "{label}");
+            assert!(at(called) < at("slots.normal = world_normal(kind.world, kind.normal);"), "{label}");
+            assert_eq!(text.contains("slots.prev_world = (kind.prev_world * vec4f(kind.previous, 1.0)).xyz;"), scene, "{label}");
+            assert!(at("ember__vertex_world(&vertex);") < at("ember__vertex_end(&vertex);"), "{label}");
+            assert!(!text.contains("myco_kind") && !text.contains("kind_varyings"), "{label}");
         }
     }
 }
@@ -151,12 +156,11 @@ fn a_crowds_hashed_cutout_is_hashed_in_a_view_and_in_every_shadow_in_the_agents_
                 assert_eq!(modules(&texts), 3, "{label}: a module a kind");
                 for text in &texts {
                     assert_eq!(text.contains("let hashed = hashed_threshold("), hashed, "{label}, {shader}");
-                    let own = if SCENE.contains(&label) {
-                        "(*out).hashed_position = crowd_rest(crowd_at);"
-                    } else {
-                        "kind_hashed = vec4f(crowd_rest(corner), 1.0);"
-                    };
-                    assert_eq!(text.contains(own), hashed, "{label}, {shader}: {own}");
+                    // the tier hands the rest position in every pass, and the templates hash it where they hash at
+                    // all: the same line in a view and in a shadow (the vertex seam; K29's half)
+                    assert!(text.contains("kind.rest = crowd_rest(corner);"), "{label}, {shader}");
+                    assert_eq!(text.contains("out.hashed_position = kind.rest;"), hashed, "{label}, {shader}");
+                    assert!(!text.contains("kind_hashed"), "{label}, {shader}");
                 }
             }
         }

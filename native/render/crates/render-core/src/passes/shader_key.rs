@@ -472,16 +472,20 @@ mod tests {
         )
         .with(
             Hook::Vertex,
-            "fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
-    (*in).position = (*in).position + (*in).kind_offset;
-    return (*in).position;
+            "fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = (*in).position + (*in).kind_offset;
+    kind.previous = kind.position;
+    return kind;
 }
 ",
         )
         .with(
             Hook::CasterVertex,
-            "fn kind_caster_vertex(in: ptr<function, VertexIn>, instance_index: u32) {
-    (*in).position = (*in).position + (*in).kind_offset;
+            "fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position = (*in).position + (*in).kind_offset;
+    return kind;
 }
 ",
         );

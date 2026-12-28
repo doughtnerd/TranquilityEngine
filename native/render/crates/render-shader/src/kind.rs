@@ -16,17 +16,16 @@
 //!   built-in ones use 0 to 3, and 4 to 7 are the mesh's own streams': the tangents at 4, the second UV set at 5;
 //!   `render-core`'s `passes/kinds/streams.rs` holds the table).
 //! - [`Hook::Vertex`] (`kind/vertex`; geometry, so colour too): module-scope declarations of the kind's vertex stage
-//!   (its bindings, its helpers), among them
-//!   `fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f`, which moves the vertex to the kind's
-//!   own (writes `(*in).position`, and `(*in).normal` under `NORMAL`) and returns the previous frame's local position,
-//!   which the velocity's previous clip position is made from. `project` copies its vertex to a `var in`, calls it
-//!   first and reads the moved vertex from then on.
+//!   (its bindings, its helpers), among them `fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex`: **the
+//!   vertex contract**, below.
 //! - [`Hook::Varyings`] (`kind/varyings`; geometry): members added at the end of `struct VertexOut`, at `@location`s
 //!   from 13 on (the built-in ones use 0 to 7, 8 is the crossfade's, the template's `FADE`, 9 and 10 the second UV
 //!   set's and the tangent's, 11 and 12 a shader's own: ruling R119, `crate::geometry::varying`). **Only the members**:
 //!   a kind that fills it fills [`Hook::Vertex`] too,
 //!   whose chunk declares `fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>)`, which
-//!   `project` calls after it has written the built-in members.
+//!   `project` calls last, after it has written every built-in member from the slots' result: it writes the kind's
+//!   own varyings (`in` and `instance` are the kind's vertex), and may still give the vertex the position of
+//!   `left_out()`.
 //! - [`Hook::Coverage`] (`kind/coverage`; geometry's fragment side, so both scene passes): declares
 //!   `fn kind_keeps(in: VertexOut) -> bool`; `evaluate_surface` begins by discarding a pixel it does not keep (a
 //!   coverage of the kind's own: an impostor's hashed edge, a cluster's hole). **Not the LOD crossfade:** that is a
@@ -35,17 +34,53 @@
 //! - [`Hook::Surface`] (`kind/surface`; geometry): declares
 //!   `fn kind_surface(in: VertexOut, front: bool, surface: ptr<function, Surface>)`, called at the end of
 //!   `evaluate_surface`, just before the `fragment.beforeLights` slot (an impostor card's texels, a terrain's splat).
-//! - [`Hook::CasterVertex`] (`kind/caster_vertex`; the two casters): declares
-//!   `fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f)`, which moves the vertex as `kind_vertex`
-//!   does; the caster's `project` copies its vertex to a `var in` and calls it first.
+//! - [`Hook::CasterVertex`] (`kind/caster_vertex`; the two casters): the same function under the same name,
+//!   `fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex`, for the casters' `VertexIn`.
 //!
 //! A module-scope chunk is included at module scope (beside the `vertex.definitions` and `fragment.definitions` slots
 //! in the geometry template, before `project` in the casters). A chunk may use the templates' conditionals
 //! (`#ifdef NORMAL` ...) as their own lines do.
 //!
-//! **A kind that places the vertex itself** (a crowd: its matrix is its own records', not the bound instance's) gives
-//! statements to place around a material's vertex code ([`Hooks::around_vertex_code`], ruling R132): the code is shown
-//! the kind's matrix, and the kind's position wins in all four templates.
+//! # The vertex contract (the vertex seam, CM3 wave 3; `layouts.md` section 18)
+//!
+//! A kind says once what its vertex is, and the templates read that wherever they read the bound instance's record
+//! and the mesh's position, normal and tangent for a plain mesh. The templates declare the struct (all three texts
+//! the same):
+//!
+//! ```wgsl
+//! struct KindVertex {
+//!     position: vec3f,     // object space, after the pose or the pull: what `vertex.position` receives
+//!     normal: vec3f,       // object space; read under NORMAL
+//!     tangent: vec4f,      // xyz the tangent, w its handedness; w 0: none. Read under TANGENT, and by the slots
+//!     previous: vec3f,     // object space, the frame before, before the slots
+//!     rest: vec3f,         // before the pose: what a hashed cutout hashes
+//!     world: mat4x4f,      // local to world, origin-relative
+//!     prev_world: mat4x4f, // the frame before's `world`
+//!     tags: vec4u,         // as `Instance.tags`: x the geometry flags, y the crossfade's bits, z and w the
+//!                          // lightmap rectangle
+//!     left_out: bool,      // nothing is drawn of this vertex's instance: the template returns its empty triangle
+//! }
+//! ```
+//!
+//! - `kind_vertex` is called once, first in `project`, before any slot. A member it does not write is 0. The mesh's
+//!   attributes the struct has no member for (`uv`, `colour`, `uv2`, the kind's own inputs) are written through
+//!   `(*in)`, where the variant declares them.
+//! - The templates fill the slots' context from the struct and write **every** built-in varying from the slots'
+//!   result; a kind writes none of them.
+//! - **Which result wins** is one place in each template, straight after `slots_vertex` returns (ruling R132, kept
+//!   by R134): the kind's position, normal and motion win over a material's vertex code, which runs for its
+//!   varyings; a displacement is not applied.
+//! - **The handedness** of a range that is split (`vertex_plain`, `vertex_mirrored`) is tested on the struct's
+//!   `world`, after `kind_vertex`: the bound instance's matrix is not the kind's.
+//! - `kind_bound(in)` (the templates') gives the struct of a vertex the bound instance places, for a kind that
+//!   changes a part of it. A kind whose draws bind no tangent stream writes `#define KIND_OWN_TANGENT` in its
+//!   [`Hook::Vertex`] chunk: the scene templates then declare no `tangent` input under `TANGENT`, and a vertex whose
+//!   tangent is 0 is shaded with the derivatives' frame, as a mesh with no tangent stream.
+//! - A caster reads `position`, `normal`, `world`, `rest` and `tags.y` (the crossfade's bits, under `FADE`); the
+//!   slots are shown `tangent` and `tags.z`, `tags.w` besides. The rest may stay 0 there.
+//! - In a module with vertex code the composer defines `crate::frame::KIND_WORLD` for a kind that fills a vertex
+//!   hook, and the templates declare `fn kind_world() -> mat4x4f`, the matrix of the vertex the slots are shown, for
+//!   code that reads the matrix itself. A kind declares nothing for it.
 
 use crate::compose::{Define, Includes};
 use crate::text::fnv1a64_extend;
@@ -123,54 +158,17 @@ impl Hook {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Hooks {
     texts: [Option<&'static str>; 6],
-    frame: Option<SlotFrame>,
-}
-
-/// What a kind that places the vertex itself puts around a material's vertex code: statements over
-/// `vertex: ptr<function, VertexCtx>`, as a slot's own (they may call the kind's chunk). The composer places them in a
-/// module that has vertex code, and in no other, and gives it the define `crate::frame::KIND_WORLD`: there the kind's
-/// vertex chunks declare `fn kind_world() -> mat4x4f`, the matrix of the vertex the slots are shown, for code that
-/// reads the matrix itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SlotFrame {
-    /// Before every owner's code at `vertex.position`: what the template filled from the bound instance, which is
-    /// not the kind's (`VertexCtx.inst_st`).
-    pub position: &'static str,
-    /// Before every owner's code at `vertex.world`: the world position and normal by the kind's own matrix.
-    pub world: &'static str,
-    /// Before every owner's code at `previousPosition` (the scene templates'): the previous world position.
-    pub previous: &'static str,
-    /// After every owner's code at `vertex.end`: the kind's own position and normal again.
-    pub end: &'static str,
 }
 
 impl Hooks {
     /// No hook filled: every template as it is without a kind.
-    pub const NONE: Hooks = Hooks {
-        texts: [None; 6],
-        frame: None,
-    };
+    pub const NONE: Hooks = Hooks { texts: [None; 6] };
 
     /// These hooks with `hook` filled by `text` (replacing a text it had).
     pub const fn with(self, hook: Hook, text: &'static str) -> Hooks {
         let mut texts = self.texts;
         texts[hook.index()] = Some(text);
-        Hooks { texts, ..self }
-    }
-
-    /// These hooks, of a kind that places the vertex itself, from records of its own (ruling R132): a material's
-    /// vertex code runs between `frame`'s statements, for the varyings it writes, and a displacement moves neither
-    /// the surface nor the shadow.
-    pub const fn around_vertex_code(self, frame: SlotFrame) -> Hooks {
-        Hooks {
-            frame: Some(frame),
-            ..self
-        }
-    }
-
-    /// What the kind puts around a material's vertex code, if anything ([`Self::around_vertex_code`]).
-    pub const fn slot_frame(&self) -> Option<&SlotFrame> {
-        self.frame.as_ref()
+        Hooks { texts }
     }
 
     /// The text that fills `hook`, if any.
@@ -190,19 +188,17 @@ impl Hooks {
         true
     }
 
-    /// FNV-1a 64 over the filled hooks (each: its index byte, then its text), after the slot frame's four texts (each
-    /// after the byte 0xff) for a kind that has one; 0 when none is filled and it has none.
+    /// Whether the kind says what its vertex is in some template ([`Hook::Vertex`] or [`Hook::CasterVertex`]).
+    pub const fn places_vertex(&self) -> bool {
+        self.get(Hook::Vertex).is_some() || self.get(Hook::CasterVertex).is_some()
+    }
+
+    /// FNV-1a 64 over the filled hooks (each: its index byte, then its text); 0 when none is filled.
     pub fn hash(&self) -> u64 {
-        if self.is_empty() && self.frame.is_none() {
+        if self.is_empty() {
             return 0;
         }
         let mut hash = crate::fnv1a64(&[]);
-        if let Some(frame) = &self.frame {
-            for text in [frame.position, frame.world, frame.previous, frame.end] {
-                hash = fnv1a64_extend(hash, &[0xff]);
-                hash = fnv1a64_extend(hash, text.as_bytes());
-            }
-        }
         for hook in Hook::ALL {
             if let Some(text) = self.get(hook) {
                 hash = fnv1a64_extend(hash, &[hook.index() as u8]);
@@ -276,12 +272,9 @@ mod tests {
                 .with(Hook::VertexInputs, "s")
                 .hash()
         );
-        // a slot frame: the same chunks, another hash (its modules hold other text)
-        let frame = SlotFrame { position: "i", world: "w", previous: "p", end: "e" };
-        let framed = hooks.around_vertex_code(frame);
-        assert_eq!((hooks.slot_frame(), framed.slot_frame()), (None, Some(&frame)));
-        assert_eq!(framed.with(Hook::Varyings, "x").slot_frame(), Some(&frame));
-        assert_eq!(framed.get(Hook::Surface), Some("s"));
-        assert_eq!(framed.hash(), crate::fnv1a64(b"\xffi\xffw\xffp\xffe\x00v\x03s"));
+        // a kind says what its vertex is where it fills either vertex hook
+        assert!(!hooks.places_vertex());
+        assert!(hooks.with(Hook::Vertex, "x").places_vertex());
+        assert!(hooks.with(Hook::CasterVertex, "x").places_vertex());
     }
 }
