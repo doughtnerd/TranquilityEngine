@@ -61,7 +61,15 @@ function standInDevice() {
   return {
     queue: { label: "queue" },
     features: new Set(),
-    limits: { maxTextureDimension2D: 8192, maxTextureArrayLayers: 256 },
+    // WebGPU's defaults; every GPUDevice says the four of bindings, and a bind group is held to them (FX22, Q4)
+    limits: {
+      maxTextureDimension2D: 8192,
+      maxTextureArrayLayers: 256,
+      maxUniformBufferBindingSize: 65536,
+      maxStorageBufferBindingSize: 134217728,
+      minUniformBufferOffsetAlignment: 256,
+      minStorageBufferOffsetAlignment: 256,
+    },
     lost,
     lose: (reason = "unknown") => lose({ reason, message: "the stand-in was lost" }),
   };
@@ -418,6 +426,23 @@ test("pipelines asked for ahead are made by the host's device, and are pending u
   assert.equal(wasm.execute(), Status.Ok);
   assert.deepEqual(pipelineStats(), [0, 1, 1]);
   assert.equal(device.pipelines.length, 2, "a failed pipeline is not asked for again");
+});
+
+test("a bind group the browser would find invalid is refused before the browser is asked (Q4)", async () => {
+  // the groups the pass makes beside its pipelines: the uniform blocks are past what the second device lets one bind
+  for (const [most, status, groups] of [
+    [65536, Status.Ok, 3],
+    [4, Status.Device, 0],
+  ]) {
+    page(new StandInGpu());
+    const device = recordingDevice();
+    device.limits.maxUniformBufferBindingSize = most;
+    assert.equal(await attach(device), Status.Ok);
+    memory().setUint32(wasm.args_ptr(), 0, true);
+    wasm.pipeline_request(wasm.args_ptr(), 1);
+    assert.equal(wasm.execute(), status, `at most ${most} bytes`);
+    assert.equal(device.made.filter((object) => object.kind === "BindGroup").length, groups);
+  }
 });
 
 test("a mesh's geometry goes to the device as a vertex buffer and an index buffer", async () => {
