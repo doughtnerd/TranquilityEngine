@@ -123,7 +123,8 @@ pub use exports::materials::{
     material_feature, material_plugin_register, material_refusals, material_shader_register,
 };
 pub use exports::clusters::{
-    cluster_page, cluster_pool_limit, cluster_records, cluster_refusals, cluster_state,
+    cluster_page, cluster_pixel_error, cluster_pool_limit, cluster_records, cluster_refusals,
+    cluster_state,
 };
 
 /// The source hash `build.rs` embedded.

@@ -349,6 +349,12 @@ impl ClustersEarly {
         &self.store
     }
 
+    /// Sets the views' error threshold (`Plan::set_pixel_error`): the frame's blocks carry it from the next frame
+    /// declared. For the boundary's call (`crate::clusters::set_pixel_error`).
+    pub fn set_pixel_error(&mut self, pixels: f32) -> f32 {
+        self.plan.set_pixel_error(pixels)
+    }
+
     /// The store, for the boundary's calls (`crate::clusters::with_store`).
     pub fn store_mut(&mut self) -> &mut Store {
         &mut self.store

@@ -47,8 +47,15 @@ pub const ROOM_LATE_CLUSTERS: u32 = 65_536;
 /// A view's items, over its queues.
 pub const ITEMS_A_VIEW: u32 =
     ROOM_CLUSTERS + ROOM_VISIBLE + ROOM_LATE_INSTANCES + ROOM_LATE_NODES + ROOM_LATE_CLUSTERS;
-/// An error under this many pixels is not seen (ADR 0781 section 4.4's threshold; from memory, not re-read).
+/// An error under this many pixels is not seen (ADR 0781 section 4.4's threshold; from memory, not re-read), until
+/// the host says another ([`Plan::set_pixel_error`]): the quality tier's `clusterPixelError` over its `lodBias`, as
+/// the TypeScript renderer's views have it (`babylon/clusterDraws.ts`: `pixelError`).
 pub const PIXEL_ERROR: f32 = 1.0;
+/// The bounds a threshold the host sets is kept in: wider than the tiers reach (`clusterPixelError` 0.25 to 8 over
+/// a `lodBias` of 0.1 to 5: 0.05 to 80 pixels; the far end stops at 64, past which a cut is a few triangles a
+/// model whatever the number).
+pub const PIXEL_ERROR_LEAST: f32 = 1.0 / 64.0;
+pub const PIXEL_ERROR_MOST: f32 = 64.0;
 
 /// A bin: the material row its clusters draw with (0: the default material), whether its instances mirror, and
 /// the material's `geometry_flags` (0 for the default material), which its draws carry as a mesh's do
@@ -111,6 +118,9 @@ pub struct Plan {
     bin_map: Vec<u32>,
     /// By material row and winding: the frame it was last given a bin in (plus 1), and the bin.
     bin_of: Vec<[u32; 2]>,
+    /// The views' error threshold, in pixels, as the host set it ([`Plan::set_pixel_error`]); 0: none set,
+    /// [`PIXEL_ERROR`].
+    pixel_error: f32,
 }
 
 /// The columns [`Plan::build`] reads.
@@ -149,6 +159,25 @@ impl Plan {
             // eight surfaces an instance on average; an instance whose entries do not fit is left out and counted
             && grow(&mut self.bin_map, instances * 8 * BIN_MAP_WORDS, false)
             && grow(&mut self.bin_of, materials * 2, true)
+    }
+
+    /// The views' error threshold, in pixels: a cluster whose error projects under it is drawn, not refined.
+    pub fn pixel_error(&self) -> f32 {
+        if self.pixel_error > 0.0 {
+            self.pixel_error
+        } else {
+            PIXEL_ERROR
+        }
+    }
+
+    /// Sets the views' error threshold from the next block written ([`Plan::view`], each frame): `pixels`, kept
+    /// between [`PIXEL_ERROR_LEAST`] and [`PIXEL_ERROR_MOST`]. What is no threshold (zero, negative, not finite)
+    /// changes nothing. Returns the threshold in effect.
+    pub fn set_pixel_error(&mut self, pixels: f32) -> f32 {
+        if pixels.is_finite() && pixels > 0.0 {
+            self.pixel_error = pixels.clamp(PIXEL_ERROR_LEAST, PIXEL_ERROR_MOST);
+        }
+        self.pixel_error()
     }
 
     /// The cluster instances of the frame.
@@ -488,7 +517,7 @@ impl Plan {
         // draws at
         let drawn = f32::from(height) * if scale > 0.0 { scale } else { 1.0 };
         out[VIEW_PIXEL_SCALE] = (drawn * projection[5].abs() * 0.5).to_bits();
-        out[VIEW_PIXEL_ERROR] = PIXEL_ERROR.to_bits();
+        out[VIEW_PIXEL_ERROR] = self.pixel_error().to_bits();
         out[VIEW_NEAR] = near.to_bits();
         out[VIEW_PLANE_COUNT] = 6;
         let orthographic = projection[15] == 1.0;

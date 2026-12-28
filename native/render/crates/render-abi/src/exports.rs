@@ -116,6 +116,8 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("cluster_records", Class::A1),
     export("cluster_page", Class::A1),
     export("cluster_pool_limit", Class::A0),
+    // FX12 (K4): the cluster views' error threshold, the tier's `clusterPixelError` over its `lodBias`.
+    export("cluster_pixel_error", Class::A0),
     export("cluster_state", Class::A0),
     export("cluster_refusals", Class::A0),
     export("shader_register", Class::A1),

@@ -1816,6 +1816,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `cluster_records` | A1 |
 | `cluster_page` | A1 |
 | `cluster_pool_limit` | A0 |
+| `cluster_pixel_error` | A0 |
 | `cluster_state` | A0 |
 | `cluster_refusals` | A0 |
 | `shader_register` | A1 |
@@ -2917,7 +2918,7 @@ buffer in the rows from the frame after it gave it.
 ### The clusters' records
 
 Task D8b″ (no revision: the cluster model row's `data`, reserved by revision 11, is enough). A cluster model's
-node, group and cluster records and its pages' bytes cross by five exports (`render-wasm/src/exports/clusters.rs`)
+node, group and cluster records and its pages' bytes cross by the cluster exports (`render-wasm/src/exports/clusters.rs`; six with FX12's `cluster_pixel_error`)
 into the store of the engine's cluster kinds (`render-core/src/clusters/store.rs`); the host's caller is
 `src/engine/render/core/frame/clusterRows.ts`, which packs the block with `frame/clusterRecords.ts`.
 
@@ -2926,6 +2927,7 @@ into the store of the engine's cluster kinds (`render-core/src/clusters/store.rs
 | `cluster_records(model, ptr, len)` | the model row's handle and the block below; `len` 0 forgets the model's records and pages | the token for the row's `data`, never 0; 0 refused |
 | `cluster_page(model, page, ptr, len)` | the page's index in the model and its bytes as the model pipeline built them (version 2, quantised); `len` 0 takes the page out | 1 in (or taken out); 0 refused (or not in) |
 | `cluster_pool_limit(bytes)` | the size the pool never grows past (the device's largest storage binding, or a budget); 0 asks | the limit in effect, between 1 MiB and 2 GiB, a multiple of 4 |
+| `cluster_pixel_error(pixels)` (an `f32`) | the error in pixels under which a cluster view draws a cluster and does not refine it; 0, a negative or a value that is not finite asks | the threshold in effect (an `f32`), between 1/64 and 64; 1 until one is set |
 | `cluster_state(out_ptr, out_len)` | room for the words below | the first word |
 | `cluster_refusals(out_ptr, out_len)` | room for the last refusal's words (their byte length as a `u32`, then UTF-8) | how many calls the store refused |
 
@@ -2947,10 +2949,24 @@ group, cluster or page the model has not, is refused.
 **The token** is the row's `data`. An instance whose model row's `data` is not the store's token for that row is
 not walked (hidden in its record, counted): a row whose records are not in, or a row freed and made again.
 
-**`cluster_state`'s words** (nine): pools lost (below), pages in the pool, models whose records are in, the pool's
+**`cluster_state`'s words** (eleven): pools lost (below), pages in the pool, models whose records are in, the pool's
 bytes, the bytes its pages take, a number that steps whenever records or a page come in or leave; then the frame
 of the latest marks read back (0: none yet), the pages those marks drew and the pages they wanted (Streaming,
-below). A caller with room for fewer words gets the first ones.
+below); then (FX12) the pool's limit in effect, in bytes, and the store's last refusal as its `Refusal` plus 1 (0:
+none yet; 7, `PoolFull`: the pool has no room until a page leaves; 8, `StagingFull`: handed again after the next
+frame). A caller with room for fewer words gets the first ones.
+
+**The pool's limit is the device's** (FX12, K3). The host sets it when the core is given a device, and each device
+after: the smaller of the device's `maxStorageBufferBindingSize` and `maxBufferSize` (the pool is one buffer, bound
+whole), at most 2 GiB; a device that names neither (the null device) has WebGPU's default binding size, 128 MiB,
+which is also the store's own until the host says. The host keeps the pages it hands within the smaller of the
+quality tier's `clusterMemory` and this limit, and says once when the tier's is the larger. A page refused
+`PoolFull` (fragmentation, or roots past the limit) is not handed again until a page has left; for a page a view
+wanted, or a root, the host takes out pages that may go until it fits.
+
+**The views' threshold is the tier's** (FX12, K4): the quality tier's `clusterPixelError` over its `lodBias` (as
+the TypeScript renderer's views: `babylon/clusterDraws.ts`), which the host hands through `cluster_pixel_error`
+when it changes; the frame's view blocks (`VIEW_PIXEL_ERROR`, both phases) carry it from the next core frame.
 
 **Where the bytes are.** The records are three buffers the graph keeps from frame to frame (`clusters.nodes`,
 `clusters.groups`, `clusters.records`), written by the pass `clustersStore`, which the frame declares whenever the
@@ -2969,7 +2985,7 @@ buffer is not the one it last wrote takes every page out whose bytes do not wait
 written whole to a buffer they were not last written to.
 
 **A core frame drawn in a worker** takes no cluster records or pages until task W12b carries them in the frame's
-packet: the page-side module has none of the five exports, the host's port says so by name, and a cluster mesh
+packet: the page-side module has none of these exports, the host's port says so by name, and a cluster mesh
 draws as a plain mesh.
 
 **The two phases** (task D8b″; the kinds `clusters_early.rs` and `clusters_late.rs`). A view is culled twice a
@@ -3072,6 +3088,9 @@ marks.
   `ClusterMesh.pageSource` at once. Over the budget it takes out the resident page drawn longest ago that is no
   root, that no resident page depends on, that the latest marks did not draw, and that has been in more than eight
   frames (the answer's delay); when there is none, a wanted page is not handed and a warning says so once a budget.
+  "None may go" is remembered until a page moves, the marks step or a page's eight frames end, so a frame over its
+  budget with nothing to take out reads no page row. The budget in effect is the smaller of the tier's and the
+  pool's limit (above).
 - The null device runs no kernel: its marks are zeros, read back and answered all the same.
 - In a worker the page-side module has no `cluster_state`: nothing is streamed (W12b).
 

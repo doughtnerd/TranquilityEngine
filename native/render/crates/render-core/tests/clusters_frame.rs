@@ -836,6 +836,44 @@ fn a_bin_s_draws_are_given_its_material_s_geometry_flags_a_word_a_bin_in_both_ph
 }
 
 #[test]
+fn a_view_s_error_threshold_is_the_one_the_host_set_from_the_frame_it_is_set() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    // the threshold of the view's two blocks: the walk's uniform (early) and the late walk's
+    let thresholds = |world: &mut World, kinds: &mut BuiltIn| -> [f32; 2] {
+        let log = world.next(kinds);
+        let writes = world.scene.device.take_writes();
+        [WALK_LABEL, LATE_WALK_LABEL].map(|label| {
+            let views = bound(world, computes(&log, label)[0], 0);
+            f32::from_bits(written(&writes, views)[VIEW_PIXEL_ERROR])
+        })
+    };
+    // a host that said nothing: an error under a pixel is not seen
+    assert_eq!(thresholds(&mut world, &mut kinds), [plan::PIXEL_ERROR; 2]);
+    assert_eq!(plan::PIXEL_ERROR, 1.0);
+    // the Low tier's 2 pixels over a LOD bias of 0.5: 4 pixels, in the next frame's blocks, both phases
+    assert_eq!(render_core::clusters::set_pixel_error_of(&mut kinds, 4.0), 4.0);
+    assert_eq!(thresholds(&mut world, &mut kinds), [4.0; 2]);
+    // a finer threshold than a pixel is kept as given (the kernels compare, they do not round)
+    assert_eq!(render_core::clusters::set_pixel_error_of(&mut kinds, 0.25), 0.25);
+    assert_eq!(thresholds(&mut world, &mut kinds), [0.25; 2]);
+    // what is not a threshold changes nothing and answers the one in effect; one outside the bounds is brought in
+    for not in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        assert_eq!(render_core::clusters::set_pixel_error_of(&mut kinds, not), 0.25);
+    }
+    assert_eq!(
+        render_core::clusters::set_pixel_error_of(&mut kinds, 1.0e-6),
+        plan::PIXEL_ERROR_LEAST
+    );
+    assert_eq!(
+        render_core::clusters::set_pixel_error_of(&mut kinds, 1.0e6),
+        plan::PIXEL_ERROR_MOST
+    );
+    assert_eq!(thresholds(&mut world, &mut kinds), [plan::PIXEL_ERROR_MOST; 2]);
+}
+
+#[test]
 fn a_bin_of_a_hashed_cutout_is_drawn_hashed_as_a_mesh_of_the_material_is() {
     use render_abi::tables::{material_surface, surface_flags};
     use render_abi::Material;
