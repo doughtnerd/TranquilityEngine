@@ -1,6 +1,8 @@
 //! The crowds' WGSL (task D8c′; `native/render/shaders/kinds/crowd_*.wgsl`): the two kernels' modules and each
 //! crowd kind's vertex chunks, put together from their parts.
 
+use render_shader::kind::SlotFrame;
+
 /// The palettes: a thread a joint (entry `palette`).
 pub const PALETTE: &str = concat!(
     include_str!("../../../../shaders/kinds/crowd_records.wgsl"),
@@ -19,6 +21,14 @@ pub const VERTEX_INPUTS: &str = "    @builtin(vertex_index) kind_vertex_index: u
 /// The `kind/varyings` chunk: no member of its own; it is filled so that the template calls `kind_varyings`.
 pub const VARYINGS: &str = "    // (the crowds add no varying; `kind_varyings` rewrites the template's)\n";
 
+/// What every tier puts around a material's vertex code (`crowd_slots.wgsl`): the agent's matrix, now and before, and
+/// the crowd's own place last.
+pub const SLOT_FRAME: SlotFrame = SlotFrame {
+    world: "crowd_slots_world(vertex);",
+    previous: "crowd_slots_previous(vertex);",
+    end: "crowd_slots_end(vertex);",
+};
+
 macro_rules! chunks {
     ($scene:ident, $caster:ident, $local:literal, $what:literal) => {
         #[doc = concat!("The ", $what, "' `kind/vertex` chunk (the scene passes).")]
@@ -26,6 +36,7 @@ macro_rules! chunks {
             include_str!("../../../../shaders/kinds/crowd_records.wgsl"),
             include_str!("../../../../shaders/kinds/crowd_pull.wgsl"),
             include_str!($local),
+            include_str!("../../../../shaders/kinds/crowd_slots.wgsl"),
             include_str!("../../../../shaders/kinds/crowd_scene.wgsl"),
         );
         #[doc = concat!("The ", $what, "' `kind/caster_vertex` chunk (the shadow maps).")]
@@ -33,6 +44,7 @@ macro_rules! chunks {
             include_str!("../../../../shaders/kinds/crowd_records.wgsl"),
             include_str!("../../../../shaders/kinds/crowd_pull.wgsl"),
             include_str!($local),
+            include_str!("../../../../shaders/kinds/crowd_slots.wgsl"),
             include_str!("../../../../shaders/kinds/crowd_caster.wgsl"),
         );
     };

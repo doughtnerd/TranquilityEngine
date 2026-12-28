@@ -1,7 +1,7 @@
 //! A crowd whose material brings code of its own (step 2's fix round; rulings R100 and R132), on the null device
 //! through the engine's table of kinds: what each tier's draws compose to in the scene passes and the shadow maps.
 //!
-//! - Its vertex slots' code is in no module of a crowd's, in a view or in a shadow; its surface code is in all.
+//! - Its code is in every module of a crowd's; the crowd places the vertex, after the vertex slots, in all of them.
 //! - A cutout with code and no base colour texture cuts its shadow, as a mesh of it does; one with neither does not.
 //! - A material whose shadow moves (`SHADOW_MOVES`) casts when its row names the code, and not without.
 
@@ -33,11 +33,11 @@ const FADE: &str = "const EMBER_FADE: f32 = 0.5;";
 const VERTEX: [(&str, &str); 5] = [
     ("vertex.position", "vertex.pos_local.x += 0.125;"),
     ("vertex.world", "vertex.pos_world.y += 0.25;"),
-    ("vertex.end", "vertex.normal = -vertex.normal;"),
+    ("vertex.end", "vertex.own0 = vec4f(vertex.normal, 0.0);"),
     ("worldPosition", "vertex.pos_world.z += 0.375;"),
     ("previousPosition", "vertex.prev_world.y += 0.625;"),
 ];
-const CUT: &str = "surface.alpha *= EMBER_FADE;";
+const CUT: &str = "surface.alpha *= EMBER_FADE + surface.own0.x;";
 
 fn builtin(kinds: &mut BuiltIn) -> &mut Registry {
     &mut kinds.0
@@ -84,17 +84,29 @@ fn modules(texts: &[String]) -> usize {
     texts.iter().collect::<HashSet<_>>().len()
 }
 
+/// The vertex code runs, shown the agent's matrix, and hands `own0` to the surface's; the crowd places the vertex after
+/// it, in a view (`kind_varyings`) and in every shadow (the last statement of the slots).
 #[test]
-fn a_crowd_has_its_materials_surface_code_and_none_of_its_vertex_code_in_a_view_and_in_every_shadow() {
+fn a_crowd_runs_its_materials_code_and_places_the_vertex_itself_in_a_view_and_in_every_shadow() {
     let of = texts(material_surface::CUTOUT, material_flags::CASTS, EMBER);
     for label in SCENE.into_iter().chain(SHADOWS) {
         let texts = of(label);
         assert_eq!(modules(&texts), 3, "{label}: a module a kind");
         for text in &texts {
             for (slot, code) in VERTEX {
-                assert!(!text.contains(code), "{label}: `{slot}`'s code is in a crowd's module");
+                // a caster has no previous position
+                let placed = slot != "previousPosition" || SCENE.contains(&label);
+                assert_eq!(text.contains(code), placed, "{label}: `{slot}`'s code");
             }
-            assert!(text.contains(FADE) && text.contains(CUT), "{label}: the surface's code is not");
+            assert!(text.contains(FADE) && text.contains(CUT), "{label}: the surface's code");
+            assert!(text.contains("out.own0 = slots.own0;") && text.contains(".own0 = in.own0;"), "{label}: `own0`");
+            let at = |line: &str| text.find(line).unwrap_or_else(|| panic!("{label}: no `{line}`"));
+            assert!(at("myco_kind__vertex_world(&vertex);") < at("ember__vertex_world(&vertex);"), "{label}");
+            assert!(at("ember__vertex_end(&vertex);") < at("myco_kind__vertex_end(&vertex);"), "{label}");
+            if SCENE.contains(&label) {
+                assert!(at("myco_kind__previousPosition(&vertex);") < at("ember__previousPosition(&vertex);"));
+                assert!(at("let slots = slots_vertex(") < at("kind_varyings(in, instance, &out);"), "{label}");
+            }
         }
     }
 }

@@ -8,10 +8,10 @@
 //! pipelines take; the skinned tiers' are here. Every tier casts (R107 item 3: Babylon casts the skinned one alone).
 //!
 //! **A material with code of its own** (a registered shader, a plugin's feature) draws and casts a crowd with its
-//! surface code and **without its vertex code** (ruling R132, [`tier_hooks`]), and cuts its shadow as it cuts a mesh's
-//! (`super::mesh`, "A material with code of its own"): a cutout with no base colour texture runs its code over the
-//! white fallback's alpha. The casters' `ATTRIBUTES` is never asked for: what it declares is the vertex slots', and a
-//! crowd's UV set comes from its bake.
+//! code, but a displacement by its vertex code moves nothing (ruling R132, [`tier_hooks`]), and cuts its shadow as it
+//! cuts a mesh's (`super::mesh`, "A material with code of its own"): a cutout with no base colour texture runs its
+//! code over the white fallback's alpha. The casters' `ATTRIBUTES` is never asked for: what it declares is the vertex
+//! slots', and a crowd's UV set comes from its bake.
 
 use render_abi::tables::{
     caster_key, material_flags, material_surface, mesh_vertex_layout, pass_name, surface_flags,
@@ -80,15 +80,15 @@ fn record(bin: &Bin, global: u32, slots: &mut dyn FnMut(Buffer) -> BufferSlot) -
 }
 
 /// The hooks of a tier's kind of draws: its vertex stage in the scene passes (`vertex`) and in the shadow maps
-/// (`caster`). Every tier's vertex is made from the crowds' records alone, so none takes a material's vertex code
-/// (ruling R132); its surface code runs as on a mesh.
+/// (`caster`). Every tier's vertex is placed from the crowds' records alone: a material's vertex code runs for the
+/// varyings it writes, shown the agent's matrix, and moves nothing (ruling R132).
 pub(super) const fn tier_hooks(vertex: &'static str, caster: &'static str) -> Hooks {
     Hooks::NONE
         .with(Hook::VertexInputs, kernels::VERTEX_INPUTS)
         .with(Hook::Vertex, vertex)
         .with(Hook::Varyings, kernels::VARYINGS)
         .with(Hook::CasterVertex, caster)
-        .without_vertex_code()
+        .around_vertex_code(kernels::SLOT_FRAME)
 }
 
 impl Crowds {
@@ -208,7 +208,7 @@ impl Kind for Crowds {
             if at != 0 {
                 let bits = c.material_flags[at];
                 // a material that casts nothing, and a moving shadow whose code the row does not name (the host's,
-                // R48); one with code casts, as a mesh of it does (R100), here without what its vertex code moves
+                // R48); one with code casts, as a mesh of it does (R100), here where the crowd places it
                 if bits & material_flags::CASTS == 0 || (bits & material_flags::SHADOW_MOVES != 0 && !coded) {
                     continue;
                 }
