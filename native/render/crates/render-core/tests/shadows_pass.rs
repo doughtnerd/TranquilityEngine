@@ -790,6 +790,40 @@ fn a_saved_layer_is_restored_in_a_later_frame_with_nothing_drawn() {
     }
 }
 
+/// Task FX4 (finding S8): a frame the device refuses saved nothing, so the next one restores nothing from that save.
+#[test]
+fn a_save_the_device_refused_is_not_restored_and_the_layer_is_drawn_again() {
+    let mut scene = Scene::new(Tier::of(1, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
+    let material = scene.opaque();
+    scene.caster(material, 0.0, 400.0);
+    scene.settle();
+    let cascades = cascades_texture(&scene);
+    assert!(ours(&scene.frame()).is_empty(), "kept");
+
+    // a caster that always moves (a crossfade's batch) appears over the kept layers: they are saved as they are, with
+    // no still pass before the save, and the device refuses the frame's writes
+    scene.begin();
+    let mesh = scene.host.cube(&mut scene.device);
+    let batch = scene.host.fade_batch(mesh, material);
+    scene.cast(batch, big(2.0, 350.0));
+    scene.host.plan();
+    scene.device.refuse_writes = true;
+    let status = frame::execute_frame(&mut scene.host.core, &mut scene.device, scene.surface);
+    scene.device.refuse_writes = false;
+    assert_eq!(status, Status::Device);
+    assert!(
+        scene.device.inner.take_log().copies.is_empty(),
+        "nothing was saved"
+    );
+
+    // the next frame draws each layer's still casters, saves them and draws the mover over them
+    let (passes, copies) = rows_of(&scene.frame(), cascades);
+    let drawn: Vec<_> = passes.iter().map(|&(layer, clear, _)| (layer, clear)).collect();
+    assert_eq!(drawn, [(0, true), (0, false), (1, true), (1, false)]);
+    assert_eq!(copies, [(true, 0), (true, 1)], "saves, and no restore");
+}
+
 #[test]
 fn a_moving_pass_after_a_restore_loads_the_restored_layer() {
     let mut scene = Scene::new(Tier::of(1, 2, 10));

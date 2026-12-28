@@ -354,6 +354,14 @@ impl Host {
         batch
     }
 
+    /// [`Host::batch`] as a crossfade's (`batch_flags::FADE`): the shadow plan counts its casters as always moving.
+    pub fn fade_batch(&mut self, mesh: u32, material: u32) -> u32 {
+        let batch = self.batch(mesh, material);
+        let flags = batch_flags::LIVE | batch_flags::FADE;
+        self.write(BATCH, Batch::flags.index(), batch, flags, ALL);
+        batch
+    }
+
     /// A drawable of `batch` at `world`.
     pub fn drawable(&mut self, batch: u32, world: [f32; 16]) -> u32 {
         let handle = self.alloc(DRAWABLE);
@@ -554,6 +562,10 @@ pub struct Watched {
     pub shaders: Vec<(ShaderId, String)>,
     /// Every bind group layout made, with the label and the entries the device was given for it.
     pub layouts: Vec<(BindGroupLayoutId, String, Vec<render_device::BindGroupLayoutEntry>)>,
+    /// While set, every buffer write is refused (nothing written).
+    pub refuse_writes: bool,
+    /// While set, every render pipeline asked for answers that the device is lost.
+    pub lose_pipelines: bool,
 }
 
 impl Watched {
@@ -564,6 +576,8 @@ impl Watched {
             writes: Vec::new(),
             shaders: Vec::new(),
             layouts: Vec::new(),
+            refuse_writes: false,
+            lose_pipelines: false,
         }
     }
 
@@ -622,6 +636,9 @@ impl Device for Watched {
         quiet(|| self.inner.buffer_create(desc))
     }
     fn buffer_write(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> DeviceResult<()> {
+        if self.refuse_writes {
+            return Err(render_device::DeviceError::OutOfMemory);
+        }
         quiet(|| {
             self.writes.push((buffer, offset, data.to_vec()));
             self.inner.buffer_write(buffer, offset, data)
@@ -705,6 +722,9 @@ impl Device for Watched {
         &mut self,
         desc: &RenderPipelineDesc<'_>,
     ) -> DeviceResult<PipelineId> {
+        if self.lose_pipelines {
+            return Err(render_device::DeviceError::Lost);
+        }
         quiet(|| self.inner.render_pipeline_request(desc))
     }
     fn render_pipeline_state(&self, pipeline: PipelineId) -> PipelineState {

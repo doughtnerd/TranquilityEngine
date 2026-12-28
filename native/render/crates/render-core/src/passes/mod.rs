@@ -500,6 +500,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     )
     .is_err()
     {
+        frame.shadow_plan.forget_all(); // as above
         return Status::Device;
     }
     let mut order = [PassId::NONE; graph::MAX_PASSES];
@@ -551,6 +552,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
             first = status;
         }
         if status == Status::Device {
+            context.frame.shadow_plan.forget_all(); // a shadow pass after this one does not run
             break;
         }
     }
