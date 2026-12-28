@@ -2866,9 +2866,14 @@ a core). The owner is `myco_graph` for all of them (a material draws one).
 `vec2f`, `vec3f` or `vec4f`, placed by WGSL's rules from the block's first byte in the order its uniforms were made, a
 colour linear with its alpha as written. At most 1,024 bytes; none when the graph reads no property. The code reads
 `plugin.myco_graph.<name>`; a project's own WGSL (a Custom Function, a shader asset) goes on reading `uniforms.<Name>`,
-which the compiler rewrites, so a function of its own cannot call a parameter or a local `uniforms` and read a member of
-it, nor call one `plugin` and read a property where it is in scope. A row whose block the core has no buffer for draws
-the default surface until it has one.
+which the compiler rewrites by WGSL's scopes (`shaderGraph/wgslNames.ts`): a parameter or a local `uniforms` is the
+function's own. A row whose block the core has no buffer for draws the default surface until it has one.
+
+**A project's names (FX19)** never meet the core's: what a shader asset declares at module scope, its textures and their
+samplers with it, begins with `mycoOwn_` in the module (all but its two entry points, `surface` and `vertexOffset`), as
+does a parameter or a local, there or in a Custom Function, named `plugin`, `mycoTime` or `mycoResolution`, which the
+rewrite writes. So `fn plugin`, `struct Material` or a texture property `plugin` are the project's as in Babylon's
+shader. A device's message about the code has the name with that prefix.
 
 **Its textures** take the material's own slots from 4 in the order the code names them, at most six (4 to 9), so slots
 10 and 11 stay a draw's own. Their samplers are the image's import settings, in `textureSamplers`; id 0 binds white.
@@ -2893,8 +2898,10 @@ matrix read 0.
 **Refused by name**, the rest drawn: the physical layers and the Refraction output (the layer's task), translucency
 (CM4), and what a target draws with that the frame does not have (its lighting, its opacities, its sprite textures).
 **A node that reads 0**, a named problem: a main-light node (CM4), a 2D light's (D16), the vertex colour in the vertex
-stage. **Not drawn at all** (the default surface): a fog graph (KSL, D12b), more than six textures or 1,024 bytes, and
-code that reads a name of Babylon's shaders (D22).
+stage. **Not drawn at all** (the default surface): a fog graph (KSL, D12b), more than six textures or 1,024 bytes,
+code that reads a name of Babylon's shaders it does not declare itself (D22), and code whose `uniforms` could be two
+things: declared at module scope (a redeclaration in Babylon's shader too), or declared under a keyword and read after
+the `#endif` (Babylon's shader draws that one).
 
 **A graph's normal output (FX2, 2026-12-27)** is read in the mesh's tangent frame where the mesh has tangents and normals (the frame the lit surface uses: MikkTSpace, `meshNormal.ts`), else in the screen derivatives' frame; front and back faces alike. A graph's slot code is given normalised vectors, so between vertices it can differ slightly from the lit surface's.
 

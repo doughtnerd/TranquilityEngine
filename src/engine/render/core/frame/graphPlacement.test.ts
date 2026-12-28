@@ -106,6 +106,40 @@ const asset = (code: string, extra: Record<string, unknown> = {}): CompiledShade
     CORE_DIALECT,
   );
 
+/** Every name the core's own text has or puts in the code, as a name of the project's: at module scope, a parameter, a local. */
+const NAMES_CODE = `struct Params { Gain: f32, plugin: f32 }
+struct Material { plugin: vec3f }
+const plugin_values = 0.5;
+fn plugin_myco_graph(uniforms: Params) -> f32 {
+  return uniforms.Gain + uniforms.plugin;
+}
+fn world_normal(p: vec3f) -> vec3f {
+  return p;
+}
+fn mycoTime() -> f32 {
+  return uniforms.uMycoTime * plugin_values;
+}
+fn tinted(uv: vec2f) -> vec4f {
+  let plugin = textureSample(plugin, pluginSampler, uv);
+  return plugin * uniforms.Tint * mycoTime();
+}
+fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {
+  let gain = uniforms.Gain;
+  let uniforms = Params(gain * uniforms.Gain, 0.0);
+  let own = Material(world_normal(s.normal));
+  (*out).baseColor = tinted(s.uv).rgb * uniforms.Gain + own.plugin;
+  (*out).alpha = plugin_myco_graph(uniforms);
+}`;
+const NAMES: ShaderGraph["properties"] = [...PROPERTIES.slice(0, 2), { name: "plugin", type: "texture", value: "" }];
+/** The same in a Custom Function: ports and locals. */
+const NAMES_FUNCTION = `struct_like += uniforms * mycoTime;
+let plugin = struct_like;
+{
+  let uniforms = plugin;
+  struct_like += uniforms;
+}
+struct_like += plugin * sin(uniforms);`;
+
 const PHYSICAL = { ior: 1.4, specularIntensity: 0.8, specularColor: [0.9, 0.8, 0.7], metalness: 0.2 };
 
 /** A graph of every target, and the shapes whose code differs. */
@@ -137,6 +171,20 @@ const CASES: Record<string, () => CompiledShaderGraph> = {
       graph("lit", {}, [node("fn", "customFunction", { function: { name: "Glow", inputs: [{ name: "a", type: "float" }], outputs: [{ name: "o", type: "vec3" }], wgsl: "o = vec3f(a * sin(uniforms.uMycoTime));" } as never, inputs: { a: 2 } })], [["fn.o", "output.emission"], ["fn.o", "output.vertexOffset"]]),
     ),
   asset: () => asset(ASSET_CODE),
+  "names-asset": () => asset(NAMES_CODE, { properties: NAMES }),
+  "names-function": () => {
+    const port = (name: string) => ({ name, type: "float" });
+    const own = (id: string, inputs: string[], output: string, wgsl: string): GraphNode => node(id, "customFunction", { function: { name: "plugin", inputs: inputs.map(port), outputs: [port(output)], wgsl } as never });
+    return compile(
+      graph(
+        "lit",
+        {},
+        [property("Gain"), own("names", ["uniforms", "mycoTime"], "struct_like", NAMES_FUNCTION), own("reads", [], "plugin", "plugin = uniforms.uMycoTime;\nlet mycoTime = uniforms.uMycoResolution.x;\nplugin += mycoTime;")],
+        [["Gain.out", "names.uniforms"], ["reads.plugin", "names.mycoTime"], ["names.struct_like", "output.roughness"]],
+        { properties: PROPERTIES },
+      ),
+    );
+  },
 };
 
 /** A placed graph as its golden's text: `//@@` lines, then each slot's code. The Rust test reads the same. */
@@ -199,7 +247,7 @@ describe("shader graphs in the core frame's slots", () => {
   });
 
   it("knows the alpha clip that is one value for the whole material: a float property's, or the output's own number", () => {
-    const clipped = (edges: [string, string][], alphaClip?: number) => compile(graph("lit", { alphaClip }, [...SURFACE, node("half", "multiply")], [...SURFACE_EDGES, ...edges], { properties: PROPERTIES })).fragment.alphaClipValue;
+    const clipped = (edges: [string, string][], alphaClip = 0) => compile(graph("lit", { alphaClip }, [...SURFACE, node("half", "multiply")], [...SURFACE_EDGES, ...edges], { properties: PROPERTIES })).fragment.alphaClipValue;
     expect(clipped([["Gain.out", "output.alphaClip"]])).toMatch(/^uP\d+_Gain$/);
     expect(clipped([], 0.25)).toBe(0.25);
     expect(clipped([["Gain.out", "half.a"], ["map.a", "half.b"], ["half.out", "output.alphaClip"]])).toBeNull();
@@ -209,8 +257,32 @@ describe("shader graphs in the core frame's slots", () => {
     const placed = placeGraph(asset("struct Box { uniforms: f32 }\nfn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  var box: Box;\n  box.uniforms = uniforms . Gain;\n  let all = uniforms;\n  (*out).alpha = box.uniforms * all.Gain;\n}"));
     const text = placed.code.map((s) => s.wgsl).join("\n");
     expect(placed.fault).toBeNull();
-    for (const line of ["struct Box { uniforms: f32 }", "box.uniforms = plugin.myco_graph . Gain;", "let all = plugin.myco_graph;", "(*out).alpha = box.uniforms * all.Gain;"]) expect(text).toContain(line);
+    for (const line of ["{ uniforms: f32 }", "box.uniforms = plugin.myco_graph . Gain;", "let all = plugin.myco_graph;", "(*out).alpha = box.uniforms * all.Gain;"]) expect(text).toContain(line);
     expect(text).not.toContain("@binding(9)");
     expect(placed.uniforms).toContainEqual({ name: "Gain", type: "f32" });
+  });
+
+  it("leaves a parameter or a local named `uniforms` to the function that has it", () => {
+    const text = placeGraph(asset(NAMES_CODE, { properties: NAMES })).code[0].wgsl;
+    const lines = ["return uniforms.Gain + uniforms.plugin;", "let gain = plugin.myco_graph.Gain;", "(gain * plugin.myco_graph.Gain, 0.0);", "* uniforms.Gain + own.plugin;"];
+    for (const line of lines) expect(text).toContain(line);
+  });
+
+  it("has no two declarations of one name in a module, and hides none of the composer's", () => {
+    const module = placeGraph(asset(NAMES_CODE, { properties: NAMES })).code[0].wgsl;
+    for (const name of ["plugin", "plugin_values", "plugin_myco_graph", "Material", "world_normal", "pluginSampler"]) expect(module).not.toMatch(new RegExp(`(struct|fn|const|let|var(<\\w+>)?) ${name}\\b`));
+    expect(module.match(/fn mycoTime\(/g)).toHaveLength(1);
+    // the properties it names are read where the composer has them, under a local of the block's name too
+    expect(module).toContain("* plugin.myco_graph.Tint * ");
+  });
+
+  it("refuses by name a `uniforms` that no reading makes right: one at module scope, one under a keyword alone", () => {
+    const body = (lines: string, before = ""): string => `${before}fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n${lines}\n}`;
+    const reads = "  (*out).alpha = uniforms.Gain;";
+    expect(placeGraph(asset(body(reads, "// uniforms\nstruct P { Gain: f32 }\nvar<private> uniforms: P;\n"))).fault).toMatch(/declares "uniforms" at module scope.*rename it/);
+    expect(placeGraph(asset(body(reads), { properties: [...PROPERTIES, { name: "uniforms", type: "texture", value: "" }] })).fault).toMatch(/declares "uniforms" at module scope/);
+    expect(placeGraph(asset(body(`#ifdef KW_FROST\n  let uniforms = s;\n#endif\n${reads}`))).fault).toMatch(/"uniforms" under a keyword.*rename/);
+    // a name of Babylon's is only that where the project declares none of its own
+    expect(placeGraph(asset(body("  (*out).alpha = lit(s);", "fn lit(scene: MycoSurfaceInput) -> f32 { return scene.uv.x; }\n"))).fault).toBeNull();
   });
 });
