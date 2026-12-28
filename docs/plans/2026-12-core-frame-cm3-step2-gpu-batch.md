@@ -78,7 +78,7 @@ expected); `clusters3d` (FX12: no storage-buffer validation error, `frame.cluste
 `clusterMemory`; the real device's `limits` path in `CoreHost.deviceLimit` has never run); `static3d` and
 `impostor3d` (FX5's C10: more pipelines made ahead, no hitch at a fade's end).
 
-**After fix round 3, continued (FX9, FX14, FX16, FX18 to FX26).**
+**After fix round 3, continued (FX9, FX14, FX16, FX18 to FX28).**
 - **FX9 (the host's rows):** `static3d`, `crowds3d`, `lightmap3d`, `basic3d`, `instances3d`, `shadows3d` as
   regressions; specs `render-core-lists`, `render-core-o1`, `render-core-d24`, `render-core-d24b`,
   `render-core-d8c`, `render-core-c20` once more (their row writers changed).
@@ -127,6 +127,16 @@ expected); `clusters3d` (FX12: no storage-buffer validation error, `frame.cluste
   bake a scene's lighting again while it is drawn (no frame with new atlases under the old rectangles); bake a
   running crowd again (no mixed tiers; one encode a bake). **`npm run build` first**: the engine library's
   typecheck (`tsconfig.engine.json`) was failing until FX25's batch (T-j).
+- **FX27 (bakes read whole):** in the editor, with the scene drawn: Bake lighting again (the old lighting stays
+  until every file is written, then one switch, on the core frame and on Babylon alike); Clear lighting (the
+  lightmaps go at once); Bake crowd on a running crowd (the old bake until all three files are written, then
+  one switch). Outside the editor: overwrite one atlas PNG of a baked scene by hand: it is taken up about half
+  a second later (30 frames).
+- **FX28:** pictures unchanged on both paths. With `Graphics.renderCore.worker` on and the World paused
+  (on demand): a newly shown cell is finished, then the frames stop (the frame counter holds still). Device
+  loss (`render-core-device-loss`): recovery without a "could not be attached" line. **D37's question:**
+  whether Chrome answers the attach before `device.lost` settles: a "could not be attached" after an ordinary
+  loss is a finding.
 - **T-i:** `npx vitest run src/plugins/crowds/runtime/sim.test.ts src/engine/scene/partition/recycle.test.ts`
   (two sampled allocation tests that fail in the container).
 - **K27:** the clusters' WGSL kernels are executed for the first time by these runs (no test executes them: only

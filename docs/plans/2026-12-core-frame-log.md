@@ -2033,6 +2033,33 @@ their own entries above.
     small, and bought a heuristic with three defects: a scope limit in a brief is checked against the design
     it forces. (3) The yield of the reviews is falling (13, then 6 of a narrower kind): two more fix tasks,
     one more review, then the laptop.
+- **Fix round 3, fifth batch (2026-12-28): FX27 and FX28 merged; the last review.** One batch: 1,623 / 1,398
+  of 1,399 (the batch now takes `render/lightmaps` and the two plugins' bake tests in), null device 54, node
+  409 (2 skipped), the three compilers clean. 12 of FX27's new tests fail on the sources from before its
+  merge (FX28's: not spot-checked by the coordinator; its report names each as red on its base). The shipped
+  module 2,410,289 bytes; worker protocol 10.
+  - **FX27** (about 3 to 4 human-days): a bake is a transaction (`render/bakeWrites.ts`): the editor's writers
+    bracket their writes, the set is read in the first frame after the end, any other change after 30 quiet
+    frames; a refused atlas keeps its scene's old bake (Q22, Q24 to Q26, H11). `_reloadLightmaps` is gone;
+    ADR 0690's build notes say so.
+  - **FX28** (about 6): a row freed and used again between two plans is forgotten (D35); `mesh_commit` tells
+    "not now" from "never" and nothing is allocated a frame while a mesh stays refused (Q27); the worker's
+    refused buffers named (Q23); a frame owed while a mesh or a mark waits (Q28); a new device takes every
+    mesh again (D36); a loss told after the attach it made fail is not the core's fault (D37). Q29 refuted.
+  - **T-k settled:** the partition's sampled test failed a second time, so it was read: the 16 bytes a frame
+    are the clock's boxed read the test already leaves out, named by another function where V8 inlined it.
+    The test leaves it out under either name, bounded.
+  - **The review** (one reader, three and a half minutes): no high-severity defect; 7 findings of a narrower
+    kind again (Q35 to Q41): an owed frame that can go round without end where the worker answers the same
+    failure for good; a kept bake lost at a device loss because its images' URLs were revoked by the write.
+    **76 findings from eleven reviews.** Running: FX29 (owed frames that end, a buffer refused for good, D38),
+    FX30 (a bake kept through a device loss, a texture write refused, the watch's clock). **No review after
+    these two**: their merges are read by the coordinator, and the laptop is next.
+  - **Lessons.** (1) **Every "tried again" names what ends it.** Q28's fix asked for a frame while something
+    waits and the review found the case where it waits for good; the brief for FX29 asks for the table of
+    chains and each one's end. (2) **"Keeps the old one" is a promise about every later event**, a device
+    loss among them: the brief for a fallback says what the fallback is drawn from after the source changed.
+    (3) A sampled test that fails twice is read, not rerun (the skill's rule): it took ten minutes.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
