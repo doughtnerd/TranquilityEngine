@@ -1,0 +1,123 @@
+//! A crowd whose material brings code of its own (step 2's fix round; rulings R100 and R132), on the null device
+//! through the engine's table of kinds: what each tier's draws compose to in the scene passes and the shadow maps.
+//!
+//! - Its vertex slots' code is in no module of a crowd's, in a view or in a shadow; its surface code is in all.
+//! - A cutout with code and no base colour texture cuts its shadow, as a mesh of it does; one with neither does not.
+//! - A material whose shadow moves (`SHADOW_MOVES`) casts when its row names the code, and not without.
+
+mod crowds_frame_host;
+mod crowds_host;
+mod gbuffer_host;
+mod kinds_host;
+mod registry_record;
+
+use std::collections::HashSet;
+
+use crowds_frame_host::{agent, indirect, World};
+use gbuffer_host::common;
+use kinds_host::{CASCADE, COLOUR, GEOMETRY, POINT, SPOT};
+use registry_record::{Entry, Record};
+use render_abi::tables::{material_flags, material_surface, shading_model};
+use render_abi::CrowdArchetype;
+use render_core::passes::kinds::registry::record;
+use render_core::passes::kinds::{BuiltIn, Registry};
+
+const SCENE: [&str; 2] = [GEOMETRY, COLOUR];
+const SHADOWS: [&str; 3] = [CASCADE, SPOT, POINT];
+/// In the camera's view, under both local lights and in the first cascade.
+const IN: [f32; 3] = [1.0, -0.4, 0.5];
+
+const EMBER: u32 = 0x656d_6265;
+/// Module-scope text both stages read, a statement in every vertex slot, and the surface's.
+const FADE: &str = "const EMBER_FADE: f32 = 0.5;";
+const VERTEX: [(&str, &str); 5] = [
+    ("vertex.position", "vertex.pos_local.x += 0.125;"),
+    ("vertex.world", "vertex.pos_world.y += 0.25;"),
+    ("vertex.end", "vertex.normal = -vertex.normal;"),
+    ("worldPosition", "vertex.pos_world.z += 0.375;"),
+    ("previousPosition", "vertex.prev_world.y += 0.625;"),
+];
+const CUT: &str = "surface.alpha *= EMBER_FADE;";
+
+fn builtin(kinds: &mut BuiltIn) -> &mut Registry {
+    &mut kinds.0
+}
+
+fn ember() -> Vec<u8> {
+    let shader = Record::shader(EMBER, "graphs/ember", "ember")
+        .entry(Entry::new("vertex.definitions", FADE))
+        .entry(Entry::new("albedoBlock", CUT));
+    VERTEX
+        .iter()
+        .fold(shader, |shader, (slot, text)| shader.entry(Entry::new(slot, text)))
+        .bytes()
+}
+
+/// A frame of a crowd of one agent a tier, drawn (its cards too) with a material of `surface` and `flags` with no
+/// texture, whose row names `shader`: the texts of the modules of its draws in each pass, by label.
+fn texts(surface: u8, flags: u8, shader: u32) -> impl Fn(&str) -> Vec<String> {
+    let mut kinds = BuiltIn::default();
+    assert!(kinds.0.register(record::KIND_SHADER, &ember()), "{}", kinds.0.refusals().last());
+    let mut world = World::new(&mut kinds, (1..=4).map(|tier| agent(IN, tier)).collect());
+    let material = world.scene.host.material(surface, flags);
+    world.scene.material_shader(common::row(material), shader, [0, 0], shading_model::DEFAULT);
+    world.put(CrowdArchetype::material.index(), material);
+    world.put(CrowdArchetype::impostor_material.index(), material);
+    world.warm(&mut kinds, builtin);
+    let mut drawn: Vec<(String, String)> = Vec::new();
+    // a cascade or a face may be another frame's: a few
+    for _ in 0..4 {
+        let log = world.next(&mut kinds, builtin);
+        for label in SCENE.into_iter().chain(SHADOWS) {
+            for draw in indirect(&log, label) {
+                drawn.push((label.to_owned(), world.scene.device.module_text(draw.pipeline).to_owned()));
+            }
+        }
+    }
+    assert_eq!(kinds.0.refusals().count(), 0, "{}", kinds.0.refusals().last());
+    assert_eq!(world.scene.host.core.frame.pipeline.skipped_draws, 0);
+    move |label| drawn.iter().filter(|(of, _)| of == label).map(|(_, text)| text.clone()).collect()
+}
+
+/// How many of the texts are different modules: one a kind of the crowd's draws (skinned, vertex-animated, cards).
+fn modules(texts: &[String]) -> usize {
+    texts.iter().collect::<HashSet<_>>().len()
+}
+
+#[test]
+fn a_crowd_has_its_materials_surface_code_and_none_of_its_vertex_code_in_a_view_and_in_every_shadow() {
+    let of = texts(material_surface::CUTOUT, material_flags::CASTS, EMBER);
+    for label in SCENE.into_iter().chain(SHADOWS) {
+        let texts = of(label);
+        assert_eq!(modules(&texts), 3, "{label}: a module a kind");
+        for text in &texts {
+            for (slot, code) in VERTEX {
+                assert!(!text.contains(code), "{label}: `{slot}`'s code is in a crowd's module");
+            }
+            assert!(text.contains(FADE) && text.contains(CUT), "{label}: the surface's code is not");
+        }
+    }
+}
+
+#[test]
+fn a_coded_cutout_with_no_texture_cuts_a_crowds_shadow_and_one_without_code_does_not() {
+    let coded = texts(material_surface::CUTOUT, material_flags::CASTS, EMBER);
+    let plain = texts(material_surface::CUTOUT, material_flags::CASTS, 0);
+    for label in SHADOWS {
+        assert!(coded(label).iter().all(|text| text.contains("alpha_texture") && text.contains(CUT)), "{label}");
+        assert_eq!(modules(&plain(label)), 3, "{label}");
+        assert!(plain(label).iter().all(|text| !text.contains("alpha_texture")), "{label}: solid");
+    }
+}
+
+#[test]
+fn a_crowd_whose_shadow_moves_casts_with_the_code_its_row_names_and_not_without() {
+    let flags = material_flags::CASTS | material_flags::SHADOW_MOVES;
+    let coded = texts(material_surface::OPAQUE, flags, EMBER);
+    let plain = texts(material_surface::OPAQUE, flags, 0);
+    for label in SHADOWS {
+        assert_eq!(modules(&coded(label)), 3, "{label}");
+        assert_eq!(modules(&plain(label)), 0, "{label}: the host's (R48)");
+    }
+    assert_eq!(modules(&plain(GEOMETRY)), 3);
+}

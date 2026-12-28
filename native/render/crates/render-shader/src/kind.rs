@@ -42,6 +42,10 @@
 //! A module-scope chunk is included at module scope (beside the `vertex.definitions` and `fragment.definitions` slots
 //! in the geometry template, before `project` in the casters). A chunk may use the templates' conditionals
 //! (`#ifdef NORMAL` ...) as their own lines do.
+//!
+//! **A kind that makes the vertex itself** (a crowd: `kind_varyings` writes every position again from the kind's own
+//! records, and its caster's vertex is in world space before the slots see it) says so with
+//! [`Hooks::without_vertex_code`], and a material's vertex code is not placed in its modules (ruling R132).
 
 use crate::compose::{Define, Includes};
 use crate::text::fnv1a64_extend;
@@ -119,17 +123,37 @@ impl Hook {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Hooks {
     texts: [Option<&'static str>; 6],
+    deforms: bool,
 }
 
 impl Hooks {
     /// No hook filled: every template as it is without a kind.
-    pub const NONE: Hooks = Hooks { texts: [None; 6] };
+    pub const NONE: Hooks = Hooks {
+        texts: [None; 6],
+        deforms: false,
+    };
 
     /// These hooks with `hook` filled by `text` (replacing a text it had).
     pub const fn with(self, hook: Hook, text: &'static str) -> Hooks {
         let mut texts = self.texts;
         texts[hook.index()] = Some(text);
-        Hooks { texts }
+        Hooks { texts, ..self }
+    }
+
+    /// These hooks, of a kind that makes the vertex itself, from records of its own, whatever the vertex slots leave
+    /// (ruling R132): the composer places no vertex slot's code in its modules, in any template, so its surface and
+    /// its shadow agree. The rest of a material's code (its module-scope text, its surface slots) is placed as in any
+    /// kind's; the own varyings nobody writes then are 0.
+    pub const fn without_vertex_code(self) -> Hooks {
+        Hooks {
+            deforms: true,
+            ..self
+        }
+    }
+
+    /// Whether a material's vertex code is placed in the kind's modules ([`Self::without_vertex_code`]).
+    pub const fn takes_vertex_code(&self) -> bool {
+        !self.deforms
     }
 
     /// The text that fills `hook`, if any.
@@ -149,12 +173,13 @@ impl Hooks {
         true
     }
 
-    /// FNV-1a 64 over the filled hooks (each: its index byte, then its text); 0 when none is filled.
+    /// FNV-1a 64 over the filled hooks (each: its index byte, then its text), after the byte 0xff for a kind that takes
+    /// no vertex code (its modules are others); 0 when none is filled and it takes it.
     pub fn hash(&self) -> u64 {
-        if self.is_empty() {
+        if self.is_empty() && !self.deforms {
             return 0;
         }
-        let mut hash = crate::fnv1a64(&[]);
+        let mut hash = crate::fnv1a64(if self.deforms { &[0xff] } else { &[] });
         for hook in Hook::ALL {
             if let Some(text) = self.get(hook) {
                 hash = fnv1a64_extend(hash, &[hook.index() as u8]);
@@ -228,5 +253,12 @@ mod tests {
                 .with(Hook::VertexInputs, "s")
                 .hash()
         );
+        // a kind that takes no vertex code: the same chunks, another hash (its modules hold other text)
+        let deforms = hooks.without_vertex_code();
+        assert!(hooks.takes_vertex_code() && !deforms.takes_vertex_code());
+        assert!(!deforms.with(Hook::Varyings, "x").takes_vertex_code());
+        assert_eq!(deforms.get(Hook::Surface), Some("s"));
+        assert_eq!(deforms.hash(), crate::fnv1a64(b"\xff\x00v\x03s"));
+        assert_ne!(Hooks::NONE.without_vertex_code().hash(), 0);
     }
 }

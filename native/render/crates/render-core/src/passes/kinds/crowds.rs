@@ -6,6 +6,12 @@
 //! pass over the depth it laid (R104), and in the shadow rows that draw movers. A bin of the vertex-animated tier or
 //! of the cards has that kind's key (`super::CrowdAnimated`, `super::CrowdCards`), whose chunks and data layout its
 //! pipelines take; the skinned tiers' are here. Every tier casts (R107 item 3: Babylon casts the skinned one alone).
+//!
+//! **A material with code of its own** (a registered shader, a plugin's feature) draws and casts a crowd with its
+//! surface code and **without its vertex code** (ruling R132, [`tier_hooks`]), and cuts its shadow as it cuts a mesh's
+//! (`super::mesh`, "A material with code of its own"): a cutout with no base colour texture runs its code over the
+//! white fallback's alpha. The casters' `ATTRIBUTES` is never asked for: what it declares is the vertex slots', and a
+//! crowd's UV set comes from its bake.
 
 use render_abi::tables::{
     caster_key, material_flags, material_surface, mesh_vertex_layout, pass_name, surface_flags,
@@ -17,6 +23,7 @@ use super::crowd_shadow_cull::{
     cull_bindings, cull_repeats, Seen, ARGS, BAKE, CAMERA_VIEWS, CORNERS, CULL_STEP, FRAME, INSTANCE, LIST,
     PALETTE_ROWS, WORLDS,
 };
+use super::mesh::brings_code;
 use super::{
     key, Buffer, BufferSlot, Call, CasterPlan, DataLayout, DrawRecord, Hook, Hooks, Instances, Kind, Run, Setup,
     ShaderWords, ViewPlan, BASE_MAP, CASTER_COLOUR, CASTER_TURN,
@@ -70,6 +77,18 @@ fn record(bin: &Bin, global: u32, slots: &mut dyn FnMut(Buffer) -> BufferSlot) -
             triangles: 0,
         })
         .with_data(data)
+}
+
+/// The hooks of a tier's kind of draws: its vertex stage in the scene passes (`vertex`) and in the shadow maps
+/// (`caster`). Every tier's vertex is made from the crowds' records alone, so none takes a material's vertex code
+/// (ruling R132); its surface code runs as on a mesh.
+pub(super) const fn tier_hooks(vertex: &'static str, caster: &'static str) -> Hooks {
+    Hooks::NONE
+        .with(Hook::VertexInputs, kernels::VERTEX_INPUTS)
+        .with(Hook::Vertex, vertex)
+        .with(Hook::Varyings, kernels::VARYINGS)
+        .with(Hook::CasterVertex, caster)
+        .without_vertex_code()
 }
 
 impl Crowds {
@@ -179,6 +198,8 @@ impl Kind for Crowds {
                 continue;
             }
             let at = bin.material as usize;
+            let shader = c.material_shader.words(at);
+            let coded = brings_code(&shader);
             let mut variant = caster_key::NORMAL | caster_key::UV;
             if bin.slot != CROWD_SLOT_CARD {
                 variant |= u32::from(CASTER_COLOUR);
@@ -186,14 +207,16 @@ impl Kind for Crowds {
             let mut tested = 0;
             if at != 0 {
                 let bits = c.material_flags[at];
-                // a material that casts nothing, and a moving shadow, which is the host's (R48)
-                if bits & material_flags::CASTS == 0 || bits & material_flags::SHADOW_MOVES != 0 {
+                // a material that casts nothing, and a moving shadow whose code the row does not name (the host's,
+                // R48); one with code casts, as a mesh of it does (R100), here without what its vertex code moves
+                if bits & material_flags::CASTS == 0 || (bits & material_flags::SHADOW_MOVES != 0 && !coded) {
                     continue;
                 }
                 if bits & material_flags::DOUBLE_SIDED != 0 {
                     variant |= caster_key::DOUBLE_SIDED;
                 }
-                if c.material_surface[at] == material_surface::CUTOUT && c.material_texture[at] != 0 {
+                // a cutout tests its texture, or runs its own code over the white fallback's alpha
+                if c.material_surface[at] == material_surface::CUTOUT && (c.material_texture[at] != 0 || coded) {
                     variant |= caster_key::CUTOUT;
                     let radians = c.material_rotation[at];
                     if radians != 0.0 && radians.is_finite() {
@@ -203,7 +226,6 @@ impl Kind for Crowds {
                 }
             }
             let worlds = plan.buffer(Buffer::Graph(WORLDS));
-            let shader = c.material_shader.words(at);
             let mut record = record(bin, slot.first_bin + b as u32, &mut |buffer| plan.buffer(buffer))
                 .with_instances(Instances::Buffers { buffers: [worlds, BufferSlot::NONE], first: 0, count: 1 })
                 .with_shader(shader)
@@ -218,11 +240,7 @@ impl Kind for Crowds {
     }
 
     fn hooks(&self) -> Hooks {
-        Hooks::NONE
-            .with(Hook::VertexInputs, kernels::VERTEX_INPUTS)
-            .with(Hook::Vertex, kernels::SKINNED_VERTEX)
-            .with(Hook::Varyings, kernels::VARYINGS)
-            .with(Hook::CasterVertex, kernels::SKINNED_CASTER)
+        tier_hooks(kernels::SKINNED_VERTEX, kernels::SKINNED_CASTER)
     }
 
     /// The draw list, the frame's records, the bake, the palettes.

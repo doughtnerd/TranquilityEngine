@@ -6,7 +6,11 @@
 
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::ShaderStage;
+use render_shader::context::ShadingModel;
+use render_shader::fill::Contribution;
+use render_shader::frame::{self, Code, Request, Shader, Shaders, Template};
 use render_shader::geometry::GeometryVariant;
+use render_shader::key::ShaderKey;
 use render_shader::kind::{Hook, Hooks};
 use render_shader::{compose, Define};
 
@@ -76,6 +80,62 @@ fn every_tiers_chunks_compose_into_the_scene_templates() {
             if let Err(error) = module(&colour) {
                 panic!("{tier} colour {variant:?}: {error}");
             }
+        }
+    }
+}
+
+/// `shader`'s module in `template` for a kind of `hooks`, which naga takes.
+fn coded(shader: &Shader<'_>, template: &Template<'_>, defines: &[Define<'_>], hooks: &Hooks, label: &str) -> String {
+    let shaders = Shaders { shaders: &[*shader], features: &[], plugins: &[] };
+    let key = ShaderKey::new(shader.id);
+    let text = shaders
+        .compose(&Request { template, defines, hooks, key: &key })
+        .unwrap_or_else(|e| panic!("{label} {}: {e}", template.name))
+        .into_text();
+    if let Err(error) = module(&text) {
+        panic!("{label} {}: {error}", template.name);
+    }
+    text
+}
+
+/// Ruling R132: a kind that makes the vertex itself composes a material's surface code to what it composed, and none
+/// of its vertex slots'.
+#[test]
+fn a_tier_composes_a_materials_surface_code_unchanged_and_no_vertex_code() {
+    const SURFACE: [Code<'static>; 2] = [
+        Code::new(Contribution::new("ember", "vertex.definitions", "fn ember_gain(a: f32) -> f32 {\n    return a * 0.5;\n}", &[])),
+        Code::new(Contribution::new("ember", "albedoBlock", "surface.alpha = ember_gain(surface.alpha) + surface.own0.x;", &[])),
+    ];
+    const VERTEX: Code<'static> = Code::new(Contribution::new(
+        "ember",
+        "vertex.position",
+        "vertex.pos_local.x += ember_gain(1.0);\nvertex.own0 = vec4f(vertex.pos_local, 1.0);",
+        &[],
+    ));
+    let shader = |code| Shader { id: 9, name: "graphs/ember", model: ShadingModel::Default, keywords: &[], code };
+    let [both, surface] = [[SURFACE[0], VERTEX, SURFACE[1]].to_vec(), SURFACE.to_vec()];
+    let scene = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV | GeometryVariant::CUTOUT).defines();
+    let caster = ["NORMAL", "CUTOUT", "FRAGMENT"].map(Define::on);
+    for (tier, local) in TIERS {
+        let chunks = Hooks::NONE
+            .with(Hook::VertexInputs, VERTEX_INPUTS)
+            .with(Hook::Vertex, chunk(&[RECORDS, PULL, local, SCENE]))
+            .with(Hook::Varyings, VARYINGS)
+            .with(Hook::CasterVertex, chunk(&[RECORDS, PULL, local, CASTER]));
+        let hooks = chunks.without_vertex_code();
+        for (template, defines) in [
+            (&frame::GEOMETRY, &scene[..]),
+            (&frame::COLOUR, &scene[..]),
+            (&frame::CASTER, &caster[..]),
+            (&frame::LOCAL_CASTER, &caster[..]),
+        ] {
+            let without = coded(&shader(&surface), template, defines, &hooks, tier);
+            assert!(without.contains("surface.own0.x;"), "{tier} {}", template.name);
+            // surface code alone: the text a kind that takes vertex code has
+            assert_eq!(without, coded(&shader(&surface), template, defines, &chunks, tier), "{tier} {}", template.name);
+            // with vertex code: the same text, where a kind that takes it holds the code
+            assert_eq!(coded(&shader(&both), template, defines, &hooks, tier), without, "{tier} {}", template.name);
+            assert!(coded(&shader(&both), template, defines, &chunks, tier).contains("vertex.pos_local.x += ember_gain(1.0);"));
         }
     }
 }

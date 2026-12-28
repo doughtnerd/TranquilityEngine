@@ -18,6 +18,7 @@ import { coreBuffers } from "../coreBuffers";
 import type { CoreHost } from "../CoreHost";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type RowWriter } from "./hooks";
+import { registerMaterialFeatures } from "./materialResolvers";
 import "./parts";
 
 const FIXTURE = new URL("../../../../../tools/render-core-frame/fixtures/crowds3d/", import.meta.url);
@@ -298,6 +299,29 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
     expect(t.impostorMaterial[row]).toBe(0);
     expect(drawnAgents()).toHaveLength(3);
     expect(said()).toEqual([]);
+  });
+
+  it("says once a material, by name, that its vertex code is not run on a crowd, and nothing of fragment code", async () => {
+    const layer = (owner: string, slot: "vertex.position" | "albedoBlock", wgsl: string): (() => void) =>
+      registerMaterialFeatures({ name: owner, plugin: { owner, slots: [{ slot, wgsl }] }, claims: (source) => source.kind === "surface" });
+    const removers = [layer("tinted", "albedoBlock", "surface.albedo *= 0.5;")];
+    try {
+      const world = World.require();
+      camera();
+      const s = await start(world);
+      crowd(world, [1, 3, 4]);
+      await until(s, world);
+      for (let i = 0; i < 3; i++) await frame(s, world);
+      expect(said()).toEqual([]);
+      removers.push(layer("swaying", "vertex.position", "vertex.pos_local.x += 0.125;"));
+      for (let i = 0; i < 5; i++) await frame(s, world);
+      // the agents' material and the cards'
+      expect(said()).toHaveLength(2);
+      for (const line of said()) expect(line).toMatch(/crowds: the material "[^"]*" of models\/walker\.glb has vertex code, which a crowd draws and casts without/);
+      expect(new Set(said()).size).toBe(2);
+    } finally {
+      for (const remove of removers) remove();
+    }
   });
 
   it("tells the crowds the render origin and what the main view sees", async () => {

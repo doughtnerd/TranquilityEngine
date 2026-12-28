@@ -2972,3 +2972,24 @@ rectangle is `VertexCtx.inst_st` and the second UV set `VertexCtx.uv2` (`uv` unt
 stream). The host sends an atlas with the PNG's top row first (v 0), linear, one level, its bytes unpremultiplied
 (`frame/lightmapRows.ts`). Nothing reads them until the decode (CM4), which has to fetch at level 0 inside the
 chart itself: the slots' sampler is the material row's, not the atlas's (`POINT`, clamp).
+
+### Kinds and casters against a material's code
+
+Task FX1, step 2's fix round (ruling R132). No row, no binding and no recorded key changed its meaning.
+
+- **A kind that makes the vertex itself** says so on its hooks (`Hooks::without_vertex_code`, in the hooks' hash, so in
+  the module's key). The composer then places none of the five vertex slots' code (`vertex.position`, `vertex.world`,
+  `vertex.end`, `worldPosition`, `previousPosition`) in any of the four templates; `vertex.definitions` stays, since
+  surface code reads it. The crowds' three kinds are such (`kinds/crowds.rs`, `tier_hooks`). `own0` and `own1` read 0
+  there: a graph's object-space position and normal, the skin's and the eye's own varyings. The host says once, by the
+  material's name, that a crowd runs without its vertex code (`crowdRows.ts`).
+- **A coded cutout on a crowd** follows "The casters of a material with code of its own" above, but for `ATTRIBUTES`:
+  what it declares is the vertex slots', and a crowd's UV set comes from its bake.
+- **`SurfaceCtx.albedo` in the casters** is `vec3f(1)` before the first surface slot, as on a mesh with no vertex
+  colours. A mesh's own colours are not bound there: alpha made from one is cut by it in a view, by white in a shadow.
+- **A registration's trial** (`kinds/registry.rs`) composes each caster with four sets of names: none; a cutout; a
+  cutout with every name its passes define; a solid caster with the attributes.
+- **`own0` and `own1` have one writer each in a module.** Two owners whose vertex code writes one are refused by the
+  composer, both named (`FillError::OwnVaryingTwice`). The host leaves a layer's plugin off a material whose shader, or
+  a plugin laid before it, writes a varying it writes (`ShaderRegistry.ownTaken`), and refuses a contribution on every
+  material (`RenderHost.slots.register`) that writes either.
