@@ -1,33 +1,25 @@
-// The crowds' vertex stage in the shadow maps (task D8c'): the last part of each crowd kind's `kind/caster_vertex`
-// chunk. The caster templates transform the vertex by `worlds[instance_index]`; the kind binds worlds that are all
-// the identity (one an instance of the largest bin) and moves the vertex to world space here, or after a material's
-// vertex code where there is some (`crowd_slots.wgsl`).
+// The crowds' vertex stage in the shadow maps (task D8c'; the vertex seam, CM3 wave 3): the last part of each crowd
+// kind's `kind/caster_vertex` chunk. `kind_vertex` says what the agent's vertex is, as in the scene passes
+// (`crowd_scene.wgsl`): the caster templates place it by the agent's matrix, with their own `world_normal`, and hash a
+// hashed cutout at its rest position. The worlds bound at the draw's instance index are not read.
+//
+// A caster reads no motion, no geometry flags and no crossfade (a crowd's tiers switch: `tags.y` 0), so those stay 0.
 
-fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind: KindVertex;
     let corner = crowd_corner((*in).kind_vertex_index, (*in).instance);
     if (!corner.drawn) {
-        (*in).position = vec3f(0.0);
-        return;
+        kind.left_out = true;
+        return kind;
     }
     let local = crowd_local(corner, false);
-    let turn = crowd_turn(crowd_yaw(corner, false), crowd_vec3(corner.agent + CROWD_AGENT_POSITION));
-#ifdef HASHED
-    kind_hashed = vec4f(crowd_rest(corner), 1.0);
-#endif
-#ifdef SLOTS_VERTEX
-    // the slots see the agent's own space, as in the scene passes; `crowd_slots_end` gives the world's
-    crowd_slots_fill(turn, local);
-    (*in).position = local.position;
-#ifdef NORMAL
-    (*in).normal = local.normal;
-#endif
-#else
-    (*in).position = (turn * vec4f(local.position, 1.0)).xyz;
-#ifdef NORMAL
-    (*in).normal = normalize((turn * vec4f(local.normal, 0.0)).xyz);
-#endif
-#endif
+    kind.position = local.position;
+    kind.normal = local.normal;
+    kind.tangent = local.tangent;
+    kind.rest = crowd_rest(corner);
+    kind.world = crowd_turn(crowd_yaw(corner, false), crowd_vec3(corner.agent + CROWD_AGENT_POSITION));
 #ifdef CUTOUT
     (*in).uv = crowd_uv(corner);
 #endif
+    return kind;
 }

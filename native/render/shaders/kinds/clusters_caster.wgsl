@@ -1,40 +1,34 @@
-// The clusters' vertex stage in the shadow maps (task D8b'): the last part of the clusters' `kind/caster_vertex`
-// chunk, after `clusters_pull.wgsl` and `clusters_slots.wgsl`.
+// The clusters' vertex stage in the shadow maps (task D8b'; the vertex seam, CM3 wave 3): the last part of the
+// clusters' `kind/caster_vertex` chunk, after `clusters_pull.wgsl`.
 //
-// The caster templates transform the vertex by `worlds[instance_index]`, which is not the cluster's instance (a
-// bin's draw has a cluster an instance); so the kind binds worlds that are all the identity and the vertex is moved
-// to world space here, by the cluster's instance, with the normal by the templates' `world_normal` as in the scene
-// passes (the cofactors, ruling R107). The three corners of a triangle the cluster has not are one point, which has
-// no area.
+// `kind_vertex` says what the pulled vertex is, as in the scene passes (`clusters_scene.wgsl`): the caster templates
+// place it by the cluster's own instance's matrix, with their own `world_normal` (the cofactors, ruling R107), and
+// hash a hashed cutout at the pulled position (`rest`: the review's K29, so its holes do not swim). The worlds bound
+// at the draw's instance index are not read. A corner of a triangle the cluster has not is left out.
 //
-// With a material's vertex code (ruling R132 as amended) the slots are shown the pulled vertex in the cluster's own
-// space, as in the scene passes, and the cluster's place and normal are written after them (`clusters_slots.wgsl`):
-// a displacement moves the shadow no more than the surface.
+// A material's vertex code (ruling R132) is shown the pulled vertex, the cluster's instance's matrix and its lightmap
+// rectangle, as in the scene passes; a displacement moves the shadow no more than the surface. A caster reads no
+// motion, no geometry flags and no crossfade (`tags.y` 0: no cluster's instance fades), so those stay 0.
 //
 // Not drawn yet (the clusters' shadow cull is not built, ruling R133: a clustered instance casts by its plain mesh,
 // whose caster is the mesh kind's and has none of this).
 
-fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind: KindVertex;
     let pulled = cluster_pull((*in).kind_vertex_index, (*in).instance);
     if (!pulled.drawn) {
-        (*in).position = vec3f(0.0);
-        return;
+        kind.left_out = true;
+        return kind;
     }
-#ifdef SLOTS_VERTEX
-    // the slots see the cluster's own space; `cluster_slots_end` gives the world's
-    cluster_slots_fill(pulled);
-    (*in).position = pulled.position;
-#ifdef NORMAL
-    (*in).normal = pulled.normal;
-#endif
-#else
-    let of_cluster = cluster_instances[pulled.instance].world;
-    (*in).position = (of_cluster * vec4f(pulled.position, 1.0)).xyz;
-#ifdef NORMAL
-    (*in).normal = world_normal(of_cluster, pulled.normal);
-#endif
-#endif
+    kind.position = pulled.position;
+    kind.normal = pulled.normal;
+    kind.tangent = pulled.tangent;
+    kind.rest = pulled.position;
+    kind.world = cluster_instances[pulled.instance].world;
+    let rectangle = cluster_instances[pulled.instance].scale_offset;
+    kind.tags = vec4u(0u, 0u, pack2x16unorm(rectangle.xy), pack2x16unorm(rectangle.zw));
 #ifdef CUTOUT
     (*in).uv = pulled.uv;
 #endif
+    return kind;
 }

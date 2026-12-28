@@ -29,7 +29,7 @@ const CROWD_BAKE = {
   ROW_WORDS: 8,
   PART_WORDS: 16,
   JOINT_WORDS: 12,
-  /** Position, normal, UV, the tint's mask; a skinned vertex's joints (two a word) and weights follow. */
+  /** Position, normal, UV, the tint's mask; a skinned vertex's joints (two a word) and weights follow, then its tangent where the part has one. */
   VERTEX_JOINTS: 9,
   TEXEL_WORDS: 6,
   NONE: 0xffffffff,
@@ -192,13 +192,19 @@ function encodeModel(out: Pieces, bakes: CrowdAgentTable["archetypes"][number]["
   }
 
   const influences = skinnedSourceOf(joined[0]!).geometry.skin!.influences;
-  const stride = B.VERTEX_JOINTS + influences / 2 + influences;
+  // The model's tangents (`ModelMesh.tangents`: x, y, z and the bitangent's sign), after the weights, where a joined
+  // mesh has them (`BAKE_PART_TANGENT`; the review's K18): a mesh of the part without them writes 0, which the core
+  // shades in the frame of the screen's derivatives.
+  const skinnedWords = B.VERTEX_JOINTS + influences / 2 + influences;
+  const tangentAt = joined.some((mesh) => tangentsOf(mesh) !== null) ? skinnedWords : 0;
+  const stride = skinnedWords + (tangentAt ? 4 : 0);
   const indices = new Uint32Array(corners), words = new Uint32Array(vertices * stride), floats = new Float32Array(words.buffer);
   let first = 0, corner = 0, masked = false;
   for (const mesh of joined) {
     const { positions, normals, uvs, colors, indices: from } = mesh.data;
     const skin = skinnedSourceOf(mesh).geometry.skin!, count = positions.length / 3;
     const mask = colors && colors.length >= count * 4 ? colors : null;
+    const tangents = tangentAt ? tangentsOf(mesh) : null;
     if (mask) masked = true;
     for (let k = 0; k < from.length; k++) indices[corner++] = first + from[k]!;
     for (let v = 0; v < count; v++) {
@@ -212,12 +218,13 @@ function encodeModel(out: Pieces, bakes: CrowdAgentTable["archetypes"][number]["
       floats[at + 8] = mask ? mask[v * 4]! : 0;
       for (let k = 0; k < influences; k += 2) words[at + B.VERTEX_JOINTS + k / 2] = (skin.joints[v * influences + k]! | (skin.joints[v * influences + k + 1]! << 16)) >>> 0;
       for (let k = 0; k < influences; k++) floats[at + B.VERTEX_JOINTS + influences / 2 + k] = skin.weights[v * influences + k]!;
+      if (tangents) for (let k = 0; k < 4; k++) floats[at + tangentAt + k] = tangents[v * 4 + k]!;
     }
     first += count;
   }
   const indicesAt = out.add(indices), verticesAt = out.add(words);
   const parts = new Uint32Array(5), slots = new Uint32Array(5);
-  parts[CROWD_LOD_LOD0] = out.add(part([corners, indicesAt, verticesAt, stride, vertices, influences]));
+  parts[CROWD_LOD_LOD0] = out.add(part([corners, indicesAt, verticesAt, stride, vertices, influences, 0, tangentAt]));
   slots[CROWD_LOD_LOD0] = (corners | (joints << B.MESH_JOINTS_SHIFT)) >>> 0;
 
   const vat = bakes.vat;
@@ -245,6 +252,12 @@ function encodeModel(out: Pieces, bakes: CrowdAgentTable["archetypes"][number]["
     slots[CROWD_LOD_IMPOSTOR] = CARD.length;
   }
   return { parts, meshes: slots, masked };
+}
+
+/** A mesh's tangents where it has four numbers a vertex (as `meshBytes.ts`' `meshStreams` counts the stream), else null. */
+function tangentsOf(mesh: ModelMesh): Float32Array | null {
+  const tangents = mesh.tangents;
+  return tangents && tangents.length === (mesh.data.positions.length / 3) * 4 ? tangents : null;
 }
 
 /** A part's record from its first words. */

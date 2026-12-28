@@ -64,22 +64,44 @@
 //                       at `@location`s 8 to 15 (the built-in ones use 0 to 3; 4 to 7 are the mesh's own streams':
 //                       the tangents at 4, the second UV set at 5, `passes/kinds/streams.rs`).
 //   KIND_VERTEX         `kind/vertex`: module-scope declarations of the kind's vertex stage (bindings, helpers), among
-//                       them `fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f`, which moves
-//                       the vertex (writes `(*in).position`, and `(*in).normal` under NORMAL) and returns the previous
-//                       frame's local position, which `out.previous` is made from. `project` copies its vertex to a
-//                       `var in`, calls it first, and reads the moved vertex from then on.
+//                       them `fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex` (THE VERTEX CONTRACT, below):
+//                       what the kind hands this file about the vertex, once, before any slot.
 //   KIND_VARYINGS       `kind/varyings`: ONLY members added at the end of `struct VertexOut`, at `@location`s from 13 on
 //                       (8 is the crossfade's, FADE; 9 and 10 the second UV set's and the tangent's, 11 and 12 a
 //                       shader's own: ruling R119).
 //                       A kind that fills it fills KIND_VERTEX too, whose chunk declares
 //                       `fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>)`; `project`
-//                       calls it after the built-in members are written.
+//                       calls it last, after every built-in member is written from the slots' result. `in` and
+//                       `instance` are the kind's own vertex (`in.position` and `in.normal` its `KindVertex`'s,
+//                       `instance` its `world`, `prev_world` and `tags`). It writes the kind's own varyings; it may
+//                       still give the vertex the position of `left_out()`.
 //   KIND_COVERAGE       `kind/coverage`: declares `fn kind_keeps(in: VertexOut) -> bool`; `evaluate_surface` discards
 //                       a pixel it does not keep (a coverage of the kind's own; the LOD crossfade is not a kind's: it
 //                       is this template's FADE, which every kind has).
 //   KIND_SURFACE        `kind/surface`: declares `fn kind_surface(in: VertexOut, front: bool, surface: ptr<function,
 //                       Surface>)`, called at the end of `evaluate_surface`, just before `fragment.beforeLights`.
 // (KIND_CASTER_VERTEX is the casters' hook: `caster.wgsl`.) A chunk may use this file's conditionals (`#ifdef NORMAL`).
+//
+// THE VERTEX CONTRACT (the vertex seam, CM3 wave 3; `layouts.md` section 18, "The vertex contract"; the casters' two
+// templates hold the same struct word for word). A kind fills `KindVertex` once; under KIND_VERTEX this file reads it
+// wherever it reads `instances[in.instance]` and the mesh's position, normal and tangent for a plain mesh, fills the
+// slots' context from it, and writes every built-in varying from the slots' result.
+//   - `kind_vertex` is called once, first in `project`. With `left_out` true `project` returns `left_out()` and runs
+//     no slot. A member the kind does not write is 0 (`var kind: KindVertex;`).
+//   - The mesh's attributes the struct has no member for are still written through the pointer, where the variant
+//     declares them: `(*in).uv` (UV), `(*in).colour` (VERTEX_COLOR), `(*in).uv2` (UV2), the kind's own inputs.
+//   - `kind_bound(in)` gives the struct of a vertex the bound instance places, as this file reads a plain mesh's: a
+//     kind that changes a part of it starts there. A kind whose draws bind no tangent stream (it pulls its vertices)
+//     writes `#define KIND_OWN_TANGENT` in its chunk: `VertexIn` then has no `tangent` at location 4 under TANGENT, and
+//     the tangent is the struct's alone.
+//   - WHICH RESULT WINS is one place, in `project` straight after `slots_vertex` (ruling R132, kept by R134): a kind's
+//     position, normal and motion win over a material's vertex code, which runs for its varyings. A displacement is
+//     not applied. What the slots do to the UVs, the tangent and the own varyings is kept.
+//   - THE HANDEDNESS of a range that is split (`vertex_plain`, `vertex_mirrored`) is tested on the kind's matrix,
+//     after `kind_vertex`: the bound instance's is not the kind's.
+//   - KIND_WORLD (the composer's, for a variant with vertex code whose kind fills a vertex hook): `kind_world()` is
+//     the matrix of the vertex the slots are shown, for code that reads the matrix itself (a graph's
+//     `mycoWorldMatrix`). This file declares it; a kind does not.
 #endif
 #ifdef SLOTS_CONTRACT
 // (Nothing defines SLOTS_CONTRACT: these lines document the slots and never reach a composed text.)
@@ -233,7 +255,58 @@ struct Instance {
 #endif
 //@slot vertex.definitions
 #ifdef KIND_VERTEX
+// What a kind hands the templates about a vertex (the head's notes: THE VERTEX CONTRACT).
+struct KindVertex {
+    // Object space, after the pose or the pull: what `vertex.position` receives.
+    position: vec3f,
+    // Object space; read under NORMAL.
+    normal: vec3f,
+    // xyz the tangent in object space, w its handedness; w 0: none. Read under TANGENT, and by the slots.
+    tangent: vec4f,
+    // Object space, the frame before, before the slots.
+    previous: vec3f,
+    // Before the pose: what a hashed cutout hashes.
+    rest: vec3f,
+    // Local to world, origin-relative.
+    world: mat4x4f,
+    // The frame before's `world`.
+    prev_world: mat4x4f,
+    // As `Instance.tags`: x the geometry flags, y the crossfade's bits, z and w the lightmap rectangle.
+    tags: vec4u,
+    // Nothing is drawn of this vertex's instance: the template returns its empty triangle.
+    left_out: bool,
+}
+
 #include <kind/vertex>
+
+// The struct of a vertex the bound instance places: what this file reads for a plain mesh.
+fn kind_bound(in: VertexIn) -> KindVertex {
+    let instance = instances[in.instance];
+    var kind: KindVertex;
+    kind.position = in.position;
+#ifdef NORMAL
+    kind.normal = in.normal;
+#endif
+#ifdef TANGENT
+#ifndef KIND_OWN_TANGENT
+    kind.tangent = in.tangent;
+#endif
+#endif
+    kind.previous = in.position;
+    kind.rest = in.position;
+    kind.world = instance.world;
+    kind.prev_world = instance.prev_world;
+    kind.tags = instance.tags;
+    return kind;
+}
+#endif
+#ifdef KIND_WORLD
+// The matrix of the vertex the slots are shown (the head's notes on `kind_world()`), set by `project` before them.
+var<private> kind_shown_world: mat4x4f;
+
+fn kind_world() -> mat4x4f {
+    return kind_shown_world;
+}
 #endif
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -252,8 +325,10 @@ struct VertexIn {
     @location(3) colour: vec4f,
 #endif
 #ifdef TANGENT
+#ifndef KIND_OWN_TANGENT
     // xyz the tangent, w its handedness (the `TANGENT` stream).
     @location(4) tangent: vec4f,
+#endif
 #endif
 #ifdef UV2
     @location(5) uv2: vec2f,
@@ -394,7 +469,13 @@ fn transform_uv(uv: vec2f, transform: vec4f, turn: vec2f) -> vec2f {
 // position it adds to the previous one too, as Babylon's previous clip position is made from the updated position
 // (pbr.vertex 183: `positionUpdated`), so a displacement that does not change over time gives no motion; one that
 // does writes `prev_world` at `previousPosition`.
+#ifdef KIND_VERTEX
+// (Under a kind, `in` and `instance` are the kind's own: its vertex written into `in`, its matrices and tags as an
+// instance record. `kind` gives what `in` has no member for: the tangent, the place before.)
+fn slots_vertex(in: VertexIn, kind: KindVertex, instance: Instance) -> VertexCtx {
+#else
 fn slots_vertex(in: VertexIn, previous: vec3f, instance: Instance) -> VertexCtx {
+#endif
     var vertex: VertexCtx;
     vertex.pos_local = in.position;
 #ifdef NORMAL
@@ -409,8 +490,12 @@ fn slots_vertex(in: VertexIn, previous: vec3f, instance: Instance) -> VertexCtx 
 #else
     vertex.uv2 = vertex.uv;
 #endif
+#ifdef KIND_VERTEX
+    vertex.tangent = kind.tangent;
+#else
 #ifdef TANGENT
     vertex.tangent = in.tangent;
+#endif
 #endif
     vertex.inst_st = vec4f(unpack2x16unorm(instance.tags.z), unpack2x16unorm(instance.tags.w));
     //@slot vertex.position
@@ -421,7 +506,7 @@ fn slots_vertex(in: VertexIn, previous: vec3f, instance: Instance) -> VertexCtx 
     //@slot vertex.world
     //@slot worldPosition
 #ifdef KIND_VERTEX
-    vertex.prev_world = (instance.prev_world * vec4f(previous + (vertex.pos_local - in.position), 1.0)).xyz;
+    vertex.prev_world = (instance.prev_world * vec4f(kind.previous + (vertex.pos_local - in.position), 1.0)).xyz;
 #else
     vertex.prev_world = (instance.prev_world * vec4f(vertex.pos_local, 1.0)).xyz;
 #endif
@@ -432,16 +517,42 @@ fn slots_vertex(in: VertexIn, previous: vec3f, instance: Instance) -> VertexCtx 
 
 #endif
 #ifdef KIND_VERTEX
-fn project(vertex: VertexIn, instance: Instance) -> VertexOut {
+// Which of a range's instances an entry point draws (`project`'s `side`): all of them, those whose matrix does not
+// mirror, those whose matrix mirrors. The matrix is the kind's, so the test is here, after `kind_vertex`.
+const SIDE_ALL: u32 = 0u;
+const SIDE_PLAIN: u32 = 1u;
+const SIDE_MIRRORED: u32 = 2u;
+
+fn project(vertex: VertexIn, side: u32) -> VertexOut {
     var in = vertex;
-    let kind_previous = kind_vertex(&in, instance);
+    let kind = kind_vertex(&in);
+    if (kind.left_out || (side != SIDE_ALL && (handedness(kind.world) < 0.0) != (side == SIDE_MIRRORED))) {
+        return left_out();
+    }
+    // the kind's vertex in the places this file reads a plain mesh's
+    in.position = kind.position;
+#ifdef NORMAL
+    in.normal = kind.normal;
+#endif
+    let instance = Instance(kind.world, kind.prev_world, kind.tags);
 #else
 fn project(in: VertexIn, instance: Instance) -> VertexOut {
 #endif
     var out: VertexOut;
+#ifdef KIND_WORLD
+    kind_shown_world = instance.world;
+#endif
 #ifdef SLOTS_VERTEX
 #ifdef KIND_VERTEX
-    let slots = slots_vertex(in, kind_previous, instance);
+    var slots = slots_vertex(in, kind, instance);
+    // WHICH RESULT WINS (ruling R132, kept through wave 3 by R134): the kind's position, normal and motion, over
+    // what a material's vertex code left of them. The code ran for its varyings; a displacement is not applied.
+    // This is the one place: without these lines the slots' result is drawn.
+    slots.pos_world = (kind.world * vec4f(kind.position, 1.0)).xyz;
+#ifdef NORMAL
+    slots.normal = world_normal(kind.world, kind.normal);
+#endif
+    slots.prev_world = (kind.prev_world * vec4f(kind.previous, 1.0)).xyz;
 #else
     let slots = slots_vertex(in, in.position, instance);
 #endif
@@ -458,7 +569,7 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
 #else
     out.current = clip_position(view.view_projection, instance.world, in.position);
 #ifdef KIND_VERTEX
-    out.previous = clip_position(view.prev_view_projection, instance.prev_world, kind_previous);
+    out.previous = clip_position(view.prev_view_projection, instance.prev_world, kind.previous);
 #else
     out.previous = clip_position(view.prev_view_projection, instance.prev_world, in.position);
 #endif
@@ -478,7 +589,11 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
     out.object_z = object[2];
 #endif
 #ifdef ALPHA_HASHED
+#ifdef KIND_VERTEX
+    out.hashed_position = kind.rest;
+#else
     out.hashed_position = in.position;
+#endif
 #endif
 #ifdef NORMAL
 #ifdef SLOTS_VERTEX
@@ -508,7 +623,11 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
 #ifdef SLOTS_VERTEX
     out.tangent = world_tangent(instance.world, slots.tangent);
 #else
+#ifdef KIND_VERTEX
+    out.tangent = world_tangent(instance.world, kind.tangent);
+#else
     out.tangent = world_tangent(instance.world, in.tangent);
+#endif
 #endif
 #endif
 #ifdef SLOTS_OWN
@@ -538,27 +657,39 @@ fn handedness(world: mat4x4f) -> f32 {
 // round, as Babylon turns a mirrored mesh's side orientation round, so `front_facing` holds for the faces seen.
 @vertex
 fn vertex_all(in: VertexIn) -> VertexOut {
+#ifdef KIND_VERTEX
+    return project(in, SIDE_ALL);
+#else
     return project(in, instances[in.instance]);
+#endif
 }
 
 // Of a range with both kinds, the instances whose matrix does not mirror.
 @vertex
 fn vertex_plain(in: VertexIn) -> VertexOut {
+#ifdef KIND_VERTEX
+    return project(in, SIDE_PLAIN);
+#else
     let instance = instances[in.instance];
     if (handedness(instance.world) < 0.0) {
         return left_out();
     }
     return project(in, instance);
+#endif
 }
 
 // Of a range with both kinds, the instances whose matrix mirrors (drawn with the turned-round front face).
 @vertex
 fn vertex_mirrored(in: VertexIn) -> VertexOut {
+#ifdef KIND_VERTEX
+    return project(in, SIDE_MIRRORED);
+#else
     let instance = instances[in.instance];
     if (handedness(instance.world) < 0.0) {
         return project(in, instance);
     }
     return left_out();
+#endif
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -874,7 +1005,7 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
 #else
     let normal_texel = textureSample(normal_texture, normal_sampler, uv).xyz;
 #endif
-#if !defined(NORMAL_MAP_OBJECT_SPACE) && !(defined(TANGENT) && defined(NORMAL))
+#if !defined(NORMAL_MAP_OBJECT_SPACE) && (!(defined(TANGENT) && defined(NORMAL)) || defined(KIND_OWN_TANGENT))
     let tbn_uv = select(-uv, uv, front);
     let duv1 = dpdx(tbn_uv);
     let duv2 = -dpdy(tbn_uv); // as `dp2`: along Babylon's y
@@ -914,7 +1045,17 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
 #if defined(NORMAL_MAP_OBJECT_SPACE)
     normal = object_space_normal(normal_texel, in.object_x.xyz, in.object_y.xyz, in.object_z);
 #elif defined(TANGENT) && defined(NORMAL)
+#ifdef KIND_OWN_TANGENT
+    // A kind that hands its own tangents hands none for a vertex whose mesh had none (`KindVertex.tangent`, w 0):
+    // those are shaded in the derivatives' frame, as a mesh with no tangent stream is.
+    if (dot(in.tangent.xyz, in.tangent.xyz) == 0.0) {
+        normal = perturb_normal(normal, normal_texel, material.surface.z, dp1, dp2, duv1, duv2, vec2f(-1.0, -1.0));
+    } else {
+        normal = perturb_normal_mesh(in.normal, in.tangent, normal_texel, material.surface.z);
+    }
+#else
     normal = perturb_normal_mesh(in.normal, in.tangent, normal_texel, material.surface.z);
+#endif
 #else
     normal = perturb_normal(normal, normal_texel, material.surface.z, dp1, dp2, duv1, duv2, vec2f(-1.0, -1.0));
 #endif

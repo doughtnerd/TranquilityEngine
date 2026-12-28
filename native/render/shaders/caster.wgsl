@@ -24,10 +24,19 @@
 //                       at `@location`s 8 to 15 (the built-in ones use 0 to 2 here, 0 to 3 in the scene passes; 4 to
 //                       7 are the mesh's own streams': `passes/kinds/streams.rs`).
 //   KIND_CASTER_VERTEX  `kind/caster_vertex`: module-scope declarations, among them
-//                       `fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f)`, which moves the vertex as
-//                       the scene passes' `kind_vertex` does (writes `(*in).position`, and `(*in).normal` under NORMAL).
-//                       `project` copies its vertex to a `var in` and calls it first.
+//                       `fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex`: the scene passes' function and
+//                       struct, word for word (THE VERTEX CONTRACT in `geometry.wgsl`'s head; `layouts.md` section 18).
 // A chunk may use this file's conditionals (`#ifdef NORMAL`), resolved with the same defines.
+//
+// THE VERTEX CONTRACT HERE. `project` calls `kind_vertex` once, first; with `left_out` true it returns `left_out()`.
+// It reads the struct's `position`, `normal` (NORMAL), `world`, `rest` (HASHED) and `tags.y` (FADE: the crossfade's
+// bits, for `fades[in.instance]`); the slots are shown its `tangent` and its `tags.z`, `tags.w` (`inst_st`) besides.
+// A caster's kind may leave `previous`, `prev_world`, `tangent` and `tags.x`, `tags.z`, `tags.w` at 0. `(*in).uv`
+// (CUTOUT) is written through the pointer. `kind_bound(in)` gives the struct of a vertex the bound matrix places.
+// WHICH RESULT WINS is one place in `project`, straight after `slots_vertex` (R132): the kind's position and normal.
+// THE HANDEDNESS of a split range is tested on the kind's matrix, after `kind_vertex`. `kind_world()` (KIND_WORLD, the
+// composer's alone) is this file's, as there. A tangent reaches the surface slots only where the draw binds the
+// mesh's stream (TANGENT, with ATTRIBUTES): a kind that pulls its vertices hands the vertex slots its tangent alone.
 #endif
 #ifdef SLOTS_CONTRACT
 // (Nothing defines SLOTS_CONTRACT: these lines document the slots and give no line in a resolved text.)
@@ -82,6 +91,15 @@ struct Material {
 //@slot vertex.definitions
 //@slot fragment.top
 //@slot fragment.definitions
+#endif
+#ifdef KIND_WORLD
+// The matrix of the vertex the slots are shown (`geometry.wgsl`'s head, on `kind_world()`), set by `project` before
+// them.
+var<private> kind_shown_world: mat4x4f;
+
+fn kind_world() -> mat4x4f {
+    return kind_shown_world;
+}
 #endif
 
 struct VertexIn {
@@ -178,7 +196,12 @@ fn world_tangent(world: mat4x4f, tangent: vec4f) -> vec4f {
 #endif
 #ifdef SLOTS_VERTEX
 // The vertex slots (the head's notes): the vertex `in` of the instance whose matrix is `world`, as the slots leave it.
+#ifdef KIND_CASTER_VERTEX
+// (Under a kind, `in` and `world` are the kind's own; `kind` gives what they have no member for.)
+fn slots_vertex(in: VertexIn, world: mat4x4f, kind: KindVertex) -> VertexCtx {
+#else
 fn slots_vertex(in: VertexIn, world: mat4x4f) -> VertexCtx {
+#endif
     var vertex: VertexCtx;
     vertex.pos_local = in.position;
 #ifdef NORMAL
@@ -206,6 +229,10 @@ fn slots_vertex(in: VertexIn, world: mat4x4f) -> VertexCtx {
 #else
     vertex.uv2 = vertex.uv;
 #endif
+#ifdef KIND_CASTER_VERTEX
+    vertex.tangent = kind.tangent;
+    vertex.inst_st = vec4f(unpack2x16unorm(kind.tags.z), unpack2x16unorm(kind.tags.w));
+#endif
     //@slot vertex.position
     vertex.pos_world = (world * vec4f(vertex.pos_local, 1.0)).xyz;
 #ifdef NORMAL
@@ -219,21 +246,88 @@ fn slots_vertex(in: VertexIn, world: mat4x4f) -> VertexCtx {
 
 #endif
 #ifdef KIND_CASTER_VERTEX
-#ifdef HASHED
-// Where the hashed cutout reads its cells for a vertex its kind moves to the world: the vertex in its instance's own
-// space, w 1, as the kind writes it (a kind that does not: the position it leaves).
-var<private> kind_hashed: vec4f;
-#endif
+// What a kind hands the templates about a vertex (the head's notes; `geometry.wgsl`'s struct word for word).
+struct KindVertex {
+    // Object space, after the pose or the pull: what `vertex.position` receives.
+    position: vec3f,
+    // Object space; read under NORMAL.
+    normal: vec3f,
+    // xyz the tangent in object space, w its handedness; w 0: none. Read under TANGENT, and by the slots.
+    tangent: vec4f,
+    // Object space, the frame before, before the slots.
+    previous: vec3f,
+    // Before the pose: what a hashed cutout hashes.
+    rest: vec3f,
+    // Local to world, origin-relative.
+    world: mat4x4f,
+    // The frame before's `world`.
+    prev_world: mat4x4f,
+    // As `Instance.tags`: x the geometry flags, y the crossfade's bits, z and w the lightmap rectangle.
+    tags: vec4u,
+    // Nothing is drawn of this vertex's instance: the template returns its empty triangle.
+    left_out: bool,
+}
+
 #include <kind/caster_vertex>
 
-fn project(vertex: VertexIn, world: mat4x4f) -> VertexOut {
+// The struct of a vertex the bound matrix places: what this file reads for a plain mesh.
+fn kind_bound(in: VertexIn) -> KindVertex {
+    var kind: KindVertex;
+    kind.position = in.position;
+#ifdef NORMAL
+    kind.normal = in.normal;
+#endif
+#ifdef SLOTS
+#ifdef ATTRIBUTES
+#ifdef TANGENT
+    kind.tangent = in.tangent;
+#endif
+#endif
+#endif
+    kind.rest = in.position;
+    kind.world = worlds[in.instance];
+#ifdef FADE
+    kind.tags.y = bitcast<u32>(fades[in.instance]);
+#endif
+    return kind;
+}
+
+// Which of a range's instances an entry point draws (`project`'s `side`), as `geometry.wgsl`'s.
+const SIDE_ALL: u32 = 0u;
+const SIDE_PLAIN: u32 = 1u;
+const SIDE_MIRRORED: u32 = 2u;
+
+fn project(vertex: VertexIn, side: u32) -> VertexOut {
     var in = vertex;
-    kind_caster_vertex(&in, world);
+    let kind = kind_vertex(&in);
+    if (kind.left_out || (side != SIDE_ALL && (handedness(kind.world) < 0.0) != (side == SIDE_MIRRORED))) {
+        return left_out();
+    }
+    // the kind's vertex in the places this file reads a plain mesh's
+    in.position = kind.position;
+#ifdef NORMAL
+    in.normal = kind.normal;
+#endif
+    let world = kind.world;
 #else
 fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
 #endif
+#ifdef KIND_WORLD
+    kind_shown_world = world;
+#endif
 #ifdef SLOTS_VERTEX
+#ifdef KIND_CASTER_VERTEX
+    var slots = slots_vertex(in, world, kind);
+    // WHICH RESULT WINS (ruling R132, kept through wave 3 by R134): the kind's position and normal, over what a
+    // material's vertex code left of them. The code ran for its varyings; a displacement is not applied. This is the
+    // one place: without these lines the slots' result is drawn.
+    slots.pos_world = (kind.world * vec4f(kind.position, 1.0)).xyz;
+#ifdef NORMAL
+    slots.normal = world_normal(kind.world, kind.normal);
+#endif
+#else
     let slots = slots_vertex(in, world);
+#endif
     var at = vec4f(slots.pos_world, 1.0);
 #else
     var at = world * vec4f(in.position, 1.0);
@@ -301,7 +395,11 @@ fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
 #ifdef SLOTS_VERTEX
     out.tangent = world_tangent(world, slots.tangent);
 #else
+#ifdef KIND_CASTER_VERTEX
+    out.tangent = world_tangent(world, kind.tangent);
+#else
     out.tangent = world_tangent(world, in.tangent);
+#endif
 #endif
 #endif
 #endif
@@ -314,11 +412,15 @@ fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
 #endif
 #endif
 #ifdef FADE
+#ifdef KIND_CASTER_VERTEX
+    out.fade = bitcast<f32>(kind.tags.y);
+#else
     out.fade = fades[in.instance];
+#endif
 #endif
 #ifdef HASHED
 #ifdef KIND_CASTER_VERTEX
-    out.hashed_position = select(in.position, kind_hashed.xyz, kind_hashed.w != 0.0);
+    out.hashed_position = kind.rest;
 #else
     out.hashed_position = in.position;
 #endif
@@ -340,27 +442,39 @@ fn handedness(world: mat4x4f) -> f32 {
 // Every instance of the range.
 @vertex
 fn vertex_all(in: VertexIn) -> VertexOut {
+#ifdef KIND_CASTER_VERTEX
+    return project(in, SIDE_ALL);
+#else
     return project(in, worlds[in.instance]);
+#endif
 }
 
 // Of a range with both kinds, the instances whose matrix does not mirror.
 @vertex
 fn vertex_plain(in: VertexIn) -> VertexOut {
+#ifdef KIND_CASTER_VERTEX
+    return project(in, SIDE_PLAIN);
+#else
     let world = worlds[in.instance];
     if (handedness(world) < 0.0) {
         return left_out();
     }
     return project(in, world);
+#endif
 }
 
 // Of a range with both kinds, the instances whose matrix mirrors.
 @vertex
 fn vertex_mirrored(in: VertexIn) -> VertexOut {
+#ifdef KIND_CASTER_VERTEX
+    return project(in, SIDE_MIRRORED);
+#else
     let world = worlds[in.instance];
     if (handedness(world) < 0.0) {
         return project(in, world);
     }
     return left_out();
+#endif
 }
 
 #ifdef FADE

@@ -16,7 +16,7 @@ fn crowd_local(corner: CrowdCorner, before: bool) -> CrowdLocal {
     let at = crowd_card(corner);
     let x = (at.x * 2.0 - 1.0) * crowd_baked(corner.part + BAKE_PART_HALF_WIDTH);
     let y = mix(crowd_baked(corner.part + BAKE_PART_BOTTOM), crowd_baked(corner.part + BAKE_PART_TOP), at.y);
-    return CrowdLocal(vec3f(x, y, 0.0), vec3f(0.0, 0.0, 1.0));
+    return CrowdLocal(vec3f(x, y, 0.0), vec3f(0.0, 0.0, 1.0), vec4f(0.0));
 }
 
 // Where the hashed cutout is read: a card has no pose.

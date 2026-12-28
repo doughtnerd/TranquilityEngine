@@ -83,6 +83,7 @@ const BAKE_PART_STRIDE: u32 = 3u;
 const BAKE_PART_VERTICES: u32 = 4u;
 const BAKE_PART_INFLUENCES: u32 = 5u;
 const BAKE_PART_VAT_AT: u32 = 6u;
+const BAKE_PART_TANGENT: u32 = 7u;
 const BAKE_PART_HALF_WIDTH: u32 = 8u;
 const BAKE_PART_BOTTOM: u32 = 9u;
 const BAKE_PART_TOP: u32 = 10u;

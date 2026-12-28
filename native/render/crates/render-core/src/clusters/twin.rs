@@ -635,12 +635,14 @@ pub fn cull_late(scene: &Scene<'_>, view: &[u32], room: &Room, pyramid: &[f32], 
     scatter(scene, view, out);
 }
 
-/// A vertex of a cluster's draw as the vertex pull decodes it (`clusters_vertex.wgsl`): position, normal, UV and
-/// (in a coloured bin) the linear colour, white for a block with none.
+/// A vertex of a cluster's draw as the vertex pull decodes it (`clusters_pull.wgsl`): position, normal, the stored
+/// tangent (xyz, then its handedness; all 0 for a block with none), UV and (in a coloured bin) the linear colour,
+/// white for a block with none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pulled {
     pub position: [f32; 3],
     pub normal: [f32; 3],
+    pub tangent: [f32; 4],
     pub uv: [f32; 2],
     pub colour: [f32; 4],
 }
@@ -704,9 +706,17 @@ pub fn pull(pool: &[u32], cluster: &[u32], corner: u32) -> Option<Pulled> {
         (w1 >> 10) as f32,
     ];
     let uv = field(STREAM_UV);
+    let tangent = if streams & STREAM_TANGENT == 0 {
+        [0.0; 4]
+    } else {
+        let word = field(STREAM_TANGENT);
+        let [x, y, z] = octahedral(word);
+        [x, y, z, if word & TANGENT_SIGN_BIT != 0 { -1.0 } else { 1.0 }]
+    };
     Some(Pulled {
         position: core::array::from_fn(|i| f32::from_bits(word(BLOCK_ORIGIN + i as u32)) + grid[i] * cell),
         normal: octahedral(field(STREAM_NORMAL)),
+        tangent,
         uv: [
             f32::from_bits(word(BLOCK_UV_ORIGIN)) + (uv & 65535) as f32 * f32::from_bits(word(BLOCK_UV_STEP)),
             f32::from_bits(word(BLOCK_UV_ORIGIN + 1))

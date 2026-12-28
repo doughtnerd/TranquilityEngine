@@ -13,7 +13,7 @@ use render_shader::frame::{
 };
 use render_shader::geometry::{bind, GeometryVariant};
 use render_shader::key::ShaderKey;
-use render_shader::kind::{Hook, Hooks, SlotFrame};
+use render_shader::kind::{Hook, Hooks};
 use render_shader::own::{Field, Own, OwnTexture, ValueType, VALUE_TYPES};
 use render_shader::Define;
 
@@ -91,7 +91,6 @@ fn chunk(parts: &[&str]) -> &'static str {
 }
 
 const VERTEX_INPUTS: &str = "    @builtin(vertex_index) kind_vertex_index: u32,\n";
-const VARYINGS: &str = "    // (no varying more; `kind_varyings` rewrites the template's)\n";
 
 const SKINNED: &str = include_str!("../../../shaders/kinds/crowd_skinned.wgsl");
 const ANIMATED: &str = include_str!("../../../shaders/kinds/crowd_animated.wgsl");
@@ -101,39 +100,23 @@ const CARDS: &str = include_str!("../../../shaders/kinds/crowd_cards.wgsl");
 fn crowd(tier: &str) -> Hooks {
     const RECORDS: &str = include_str!("../../../shaders/kinds/crowd_records.wgsl");
     const PULL: &str = include_str!("../../../shaders/kinds/crowd_pull.wgsl");
-    const SLOTS: &str = include_str!("../../../shaders/kinds/crowd_slots.wgsl");
     const SCENE: &str = include_str!("../../../shaders/kinds/crowd_scene.wgsl");
     const CAST: &str = include_str!("../../../shaders/kinds/crowd_caster.wgsl");
     Hooks::NONE
         .with(Hook::VertexInputs, VERTEX_INPUTS)
-        .with(Hook::Vertex, chunk(&[RECORDS, PULL, tier, SLOTS, SCENE]))
-        .with(Hook::Varyings, VARYINGS)
-        .with(Hook::CasterVertex, chunk(&[RECORDS, PULL, tier, SLOTS, CAST]))
-        .around_vertex_code(SlotFrame {
-            position: "crowd_slots_position(vertex);",
-            world: "crowd_slots_world(vertex);",
-            previous: "crowd_slots_previous(vertex);",
-            end: "crowd_slots_end(vertex);",
-        })
+        .with(Hook::Vertex, chunk(&[RECORDS, PULL, tier, SCENE]))
+        .with(Hook::CasterVertex, chunk(&[RECORDS, PULL, tier, CAST]))
 }
 
 /// The clusters, as render-core's `clusters::kernels` joins their parts.
 fn clusters() -> Hooks {
     const PULL: &str = include_str!("../../../shaders/kinds/clusters_pull.wgsl");
-    const SLOTS: &str = include_str!("../../../shaders/kinds/clusters_slots.wgsl");
     const SCENE: &str = include_str!("../../../shaders/kinds/clusters_scene.wgsl");
     const CAST: &str = include_str!("../../../shaders/kinds/clusters_caster.wgsl");
     Hooks::NONE
         .with(Hook::VertexInputs, VERTEX_INPUTS)
-        .with(Hook::Vertex, chunk(&[PULL, SLOTS, SCENE]))
-        .with(Hook::Varyings, VARYINGS)
-        .with(Hook::CasterVertex, chunk(&[PULL, SLOTS, CAST]))
-        .around_vertex_code(SlotFrame {
-            position: "cluster_slots_position(vertex);",
-            world: "cluster_slots_world(vertex);",
-            previous: "cluster_slots_previous(vertex);",
-            end: "cluster_slots_end(vertex);",
-        })
+        .with(Hook::Vertex, chunk(&[PULL, SCENE]))
+        .with(Hook::CasterVertex, chunk(&[PULL, CAST]))
 }
 
 /// The members of the block at group 1, binding 9, each with its byte, and the struct's bytes.

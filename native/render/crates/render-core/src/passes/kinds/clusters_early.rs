@@ -938,6 +938,11 @@ impl Kind for ClustersEarly {
             let material = bin.material;
             let at = material as usize;
             let mut variant = GeometryVariant::NORMAL | GeometryVariant::UV;
+            // as a mesh's range of a mesh with tangents: the pages' stored tangents, which the pull hands the
+            // template (`clusters_pull.wgsl`), so a tangent-space normal map is read in the mesh's own frame
+            if bin.tangents {
+                variant |= GeometryVariant::TANGENT;
+            }
             let mut maps = 0u8;
             let mut needs_base = false;
             if material != 0 {
@@ -1006,12 +1011,11 @@ impl Kind for ClustersEarly {
     fn hooks(&self) -> Hooks {
         Hooks::NONE
             .with(Hook::VertexInputs, kernels::VERTEX_INPUTS)
+            // each says what the pulled vertex is (`render_shader::kind`, the vertex contract): a material's vertex
+            // code runs for the varyings it writes, shown the cluster's instance's matrix, and moves nothing, in a
+            // view and in a shadow alike (ruling R132, which the templates hold in one place each)
             .with(Hook::Vertex, kernels::VERTEX)
-            .with(Hook::Varyings, kernels::VARYINGS)
             .with(Hook::CasterVertex, kernels::CASTER_VERTEX)
-            // a material's vertex code runs for the varyings it writes, shown the cluster's instance's matrix, and
-            // moves nothing, in a view and in a shadow alike (ruling R132 as amended)
-            .around_vertex_code(kernels::SLOT_FRAME)
     }
 
     fn stream_layout(&self, _streams: u16) -> StreamLayout {

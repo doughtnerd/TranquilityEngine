@@ -61,12 +61,16 @@ pub const PIXEL_ERROR_MOST: f32 = 64.0;
 /// A bin: the material row its clusters draw with (0: the default material), whether its instances mirror, and
 /// the material's `geometry_flags` (0 for the default material), which its draws carry as a mesh's do
 /// (`layout::LIST_FLAGS`). `coloured`: the material multiplies by vertex colours and one of the bin's instances is of
-/// a mesh that has them (an instance of one that has none pulls white: what its own draw would show).
+/// a mesh that has them (an instance of one that has none pulls white: what its own draw would show). `tangents`: one
+/// of the bin's instances is of a mesh that has tangents, as a mesh's range says of its own (the review's K18: its
+/// pages store them, and the pull hands them over; an instance of a mesh that has none pulls a zero tangent, and is
+/// shaded in the derivatives' frame as its own draw would be).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Bin {
     pub material: u32,
     pub mirrored: bool,
     pub coloured: bool,
+    pub tangents: bool,
     pub flags: u32,
 }
 
@@ -365,6 +369,7 @@ impl Plan {
             // the colours are in the layout or in a stream, as for a mesh's range
             let coloured = mesh_vertex_layout::has_color(c.mesh_layout[mesh])
                 || c.mesh_streams[mesh] & mesh_streams::COLOR != 0;
+            let tangents = c.mesh_streams[mesh] & mesh_streams::TANGENT != 0;
             let base = index_of(c.batch_material[batch]);
             let count = usize::from(c.batch_material_count[batch]).max(1);
             self.rows.push(row as u32);
@@ -375,6 +380,11 @@ impl Plan {
                     material = base + surface as u32;
                 }
                 let bin = self.bin_for(c, material, mirrored, serial);
+                if tangents {
+                    if let Some(bin) = self.bins.get_mut(bin as usize) {
+                        bin.tangents = true;
+                    }
+                }
                 if coloured
                     && material != 0
                     && c.material_surface_flags[material as usize] & surface_flags::VERTEX_COLOR != 0
@@ -422,6 +432,7 @@ impl Plan {
             material,
             mirrored,
             coloured: false,
+            tangents: false,
             flags,
         });
         known[1]
@@ -453,9 +464,10 @@ impl Plan {
             out[INSTANCE_WORLD + k] = world[k].to_bits();
             out[INSTANCE_PREVIOUS + k] = previous[k].to_bits();
         }
-        // the lightmap's scale: none yet (the geometry template reads no lightmap)
-        out[INSTANCE_SCALE_OFFSET] = 1.0f32.to_bits();
-        out[INSTANCE_SCALE_OFFSET + 1] = 1.0f32.to_bits();
+        // The lightmap rectangle (`INSTANCE_SCALE_OFFSET`, four words): 0, none, as a mesh's instance with no lightmap
+        // carries it (`render_shader::geometry::write_instance`), which is what the vertex stage hands the slots
+        // (`clusters_scene.wgsl`: `VertexCtx.inst_st`). No lightmapped renderer is drawn by clusters yet (the
+        // review's K12, CM4's): whoever lets one be writes its `inst_st` here.
         for k in 0..3 {
             out[INSTANCE_BOX_MIN + k] = bounds[k].to_bits();
             out[INSTANCE_BOX_MAX + k] = bounds[4 + k].to_bits();

@@ -33,6 +33,18 @@ fn joint(words: &mut Vec<u32>, at: [f32; 3]) {
 /// The bake. Clip 0: two frames; joint 0 at x 0 then x 1, joint 1 at y 2 in both; in the vertex animation, vertex `v`
 /// of frame `f` is at (v, f, 0). Clip 1: one frame, joint 0 at z 4, no vertex animation, no card.
 pub fn bake() -> Vec<u32> {
+    made(false)
+}
+
+/// The tangent of the skinned parts' vertices in `bake_with_tangents`: along +X, a mirrored bitangent.
+pub const TANGENT: [f32; 4] = [1.0, 0.0, 0.0, -1.0];
+
+/// The bake, whose skinned parts have the model's tangents (`BAKE_PART_TANGENT`).
+pub fn bake_with_tangents() -> Vec<u32> {
+    made(true)
+}
+
+fn made(tangents: bool) -> Vec<u32> {
     let mut words = vec![0; BAKE_HEADER_WORDS];
     words[BAKE_HEADER_MAGIC] = BAKE_MAGIC;
     words[BAKE_HEADER_ROWS] = 2;
@@ -47,7 +59,8 @@ pub fn bake() -> Vec<u32> {
         let skinned = slot <= CROWD_SLOT_FAR as usize;
         let card = slot == CROWD_SLOT_CARD as usize;
         let (vertices, influences) = if card { (4u32, 0u32) } else { (3, if skinned { 4 } else { 0 }) };
-        let stride = BAKE_VERTEX_JOINTS as u32 + influences / 2 + influences;
+        let tangent_at = if tangents && skinned { BAKE_VERTEX_JOINTS as u32 + influences / 2 + influences } else { 0 };
+        let stride = BAKE_VERTEX_JOINTS as u32 + influences / 2 + influences + if tangent_at != 0 { 4 } else { 0 };
         let indices_at = words.len() as u32;
         words.extend((0..CORNERS[slot]).map(|k| if card { [0, 1, 2, 2, 1, 3][k as usize] } else { k % 3 }));
         let vertices_at = words.len() as u32;
@@ -59,6 +72,9 @@ pub fn bake() -> Vec<u32> {
                 // vertex 0 by joint 0, vertex 1 by joint 1, vertex 2 by both
                 words.extend([1 << 16, 0]);
                 put(&mut words, &[[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.5, 0.5, 0.0, 0.0]][v as usize]);
+            }
+            if tangent_at != 0 {
+                put(&mut words, &TANGENT);
             }
         }
         let vat_at = words.len() as u32;
@@ -78,6 +94,7 @@ pub fn bake() -> Vec<u32> {
         record[BAKE_PART_VERTICES] = vertices;
         record[BAKE_PART_INFLUENCES] = influences;
         record[BAKE_PART_VAT_AT] = vat_at;
+        record[BAKE_PART_TANGENT] = tangent_at;
         if card {
             record[BAKE_PART_HALF_WIDTH] = 0.5f32.to_bits();
             record[BAKE_PART_BOTTOM] = 0.0f32.to_bits();

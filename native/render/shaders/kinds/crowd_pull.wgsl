@@ -23,6 +23,8 @@ struct CrowdCorner {
 struct CrowdLocal {
     position: vec3f,
     normal: vec3f,
+    // xyz the tangent, posed as the normal, w its handedness; w 0: the tier has none for this vertex.
+    tangent: vec4f,
 }
 
 fn crowd_f32(at: u32) -> f32 {

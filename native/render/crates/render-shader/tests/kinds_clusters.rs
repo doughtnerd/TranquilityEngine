@@ -1,7 +1,7 @@
 //! The clusters' WGSL compiles (task D8b′ of CM3; `native/render/shaders/kinds/clusters_*.wgsl`, `pyramid.wgsl`):
 //! each kernel's module parses and validates with naga (every check, every capability), with the entry points the
-//! clusters' pass specs name; and the clusters' chunks (`kind/vertex_inputs`, `kind/vertex`, `kind/varyings`,
-//! `kind/caster_vertex`) compose into every template that draws a kind's records (geometry, colour, the cascade
+//! clusters' pass specs name; and the clusters' chunks (`kind/vertex_inputs`, `kind/vertex`, `kind/caster_vertex`)
+//! compose into every template that draws a kind's records (geometry, colour, the cascade
 //! caster and the local caster) and validate there. The parts are joined as render-core's `clusters::kernels` joins
 //! them (render-core cannot be named from here; its `clusters_wgsl.rs` holds the texts to the layout's constants).
 
@@ -12,7 +12,7 @@ use render_shader::fill::Contribution;
 use render_shader::frame::{self, Code, Request, Shader, Shaders, Template};
 use render_shader::geometry::GeometryVariant;
 use render_shader::key::ShaderKey;
-use render_shader::kind::{Hook, Hooks, SlotFrame};
+use render_shader::kind::{Hook, Hooks};
 use render_shader::{compose, Define};
 
 const RECORDS: &str = include_str!("../../../shaders/kinds/clusters_records.wgsl");
@@ -24,19 +24,16 @@ const CUT_LATE: &str = include_str!("../../../shaders/kinds/clusters_cut_late.wg
 const BIN: &str = include_str!("../../../shaders/kinds/clusters_bin.wgsl");
 const PYRAMID: &str = include_str!("../../../shaders/kinds/pyramid.wgsl");
 const PULL: &str = include_str!("../../../shaders/kinds/clusters_pull.wgsl");
-const SLOTS: &str = include_str!("../../../shaders/kinds/clusters_slots.wgsl");
 const SCENE: &str = include_str!("../../../shaders/kinds/clusters_scene.wgsl");
 const CASTER: &str = include_str!("../../../shaders/kinds/clusters_caster.wgsl");
-/// `render_core::clusters::kernels::SLOT_FRAME`'s texts.
-const SLOT_FRAME: SlotFrame = SlotFrame {
-    position: "cluster_slots_position(vertex);",
-    world: "cluster_slots_world(vertex);",
-    previous: "cluster_slots_previous(vertex);",
-    end: "cluster_slots_end(vertex);",
-};
 
 const VERTEX_INPUTS: &str = "    @builtin(vertex_index) kind_vertex_index: u32,\n";
-const VARYINGS: &str = "    // (the clusters add no varying; `kind_varyings` rewrites the template's)\n";
+
+/// The text of function `name`, to the line of its closing brace.
+fn function<'a>(text: &'a str, name: &str) -> &'a str {
+    let start = text.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("{name} is in the text"));
+    text[start..].split("\n}").next().expect("a function ends")
+}
 
 fn chunk(parts: &[&str]) -> &'static str {
     Box::leak(parts.concat().into_boxed_str())
@@ -106,22 +103,18 @@ fn each_kernel_validates_and_has_its_entry_points() {
 fn scene_hooks() -> Hooks {
     Hooks::NONE
         .with(Hook::VertexInputs, VERTEX_INPUTS)
-        .with(Hook::Vertex, chunk(&[PULL, SLOTS, SCENE]))
-        .with(Hook::Varyings, VARYINGS)
+        .with(Hook::Vertex, chunk(&[PULL, SCENE]))
 }
 
 fn caster_hooks() -> Hooks {
     Hooks::NONE
         .with(Hook::VertexInputs, VERTEX_INPUTS)
-        .with(Hook::CasterVertex, chunk(&[PULL, SLOTS, CASTER]))
+        .with(Hook::CasterVertex, chunk(&[PULL, CASTER]))
 }
 
-/// The kind's hooks as `passes/kinds/clusters_early.rs` gives them: every chunk, and the statements around a
-/// material's vertex code.
+/// The kind's hooks as `passes/kinds/clusters_early.rs` gives them: every chunk.
 fn kind_hooks() -> Hooks {
-    scene_hooks()
-        .with(Hook::CasterVertex, chunk(&[PULL, SLOTS, CASTER]))
-        .around_vertex_code(SLOT_FRAME)
+    scene_hooks().with(Hook::CasterVertex, chunk(&[PULL, CASTER]))
 }
 
 /// `shader`'s module in `template` for the clusters' kind, which naga takes.
@@ -138,9 +131,10 @@ fn coded(shader: &Shader<'_>, template: &Template<'_>, defines: &[Define<'_>], h
     text
 }
 
-/// Ruling R132 as amended, the review's K-b: a material's vertex code runs between the clusters' own statements in
-/// all four templates, whatever layer its owner gives it, so the cluster's place wins after the slots in a shadow as
-/// in a view; surface code alone composes to what it would with no such statements.
+/// Ruling R132 (kept by R134), the review's K-b: a material's vertex code runs on the pulled vertex in all four
+/// templates, shown the cluster's own instance's matrix, and **one place** of each template, straight after the
+/// slots, takes the cluster's position, normal and motion again, whatever layer the code's owner gives it: the
+/// cluster's place wins in a shadow as in a view. No statement of the kind's stands in the slots.
 #[test]
 fn the_clusters_place_wins_after_a_materials_vertex_code_in_views_and_in_the_casters() {
     const SURFACE: [Code<'static>; 2] = [
@@ -163,7 +157,6 @@ fn the_clusters_place_wins_after_a_materials_vertex_code_in_views_and_in_the_cas
     let scene = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV | GeometryVariant::CUTOUT).defines();
     let caster = ["NORMAL", "CUTOUT", "FRAGMENT"].map(Define::on);
     let hooks = kind_hooks();
-    let chunks = scene_hooks().with(Hook::CasterVertex, chunk(&[PULL, SLOTS, CASTER]));
     for (template, defines) in [
         (&frame::GEOMETRY, &scene[..]),
         (&frame::COLOUR, &scene[..]),
@@ -173,42 +166,74 @@ fn the_clusters_place_wins_after_a_materials_vertex_code_in_views_and_in_the_cas
         let name = template.name;
         let without = coded(&shader(&surface), template, defines, &hooks);
         assert!(without.contains("surface.own0.x;"), "{name}");
-        // surface code alone: none of the clusters' statements
-        assert_eq!(without, coded(&shader(&surface), template, defines, &chunks), "{name}");
-        assert!(!without.contains("fn cluster_slots"), "{name}");
-        // with vertex code: the calls of the slots' function, in order
+        // surface code alone: no vertex slots, so nothing to take again, and no matrix to show
+        assert!(!without.contains("fn slots_vertex") && !without.contains("kind_world"), "{name}");
+        // with vertex code: the calls of the slots' function are the owner's alone, in order
         let text = coded(&shader(&both), template, defines, &hooks);
         let calls: Vec<&str> = text.lines().filter_map(|line| line.trim().strip_suffix("(&vertex);")).collect();
         let in_view = [frame::GEOMETRY.name, frame::COLOUR.name].contains(&name);
-        let mut expected = vec!["myco_kind__vertex_position", "ember__vertex_position", "myco_kind__vertex_world", "ember__vertex_world"];
+        let mut expected = vec!["ember__vertex_position", "ember__vertex_world"];
         if in_view {
-            expected.extend(["myco_kind__previousPosition", "ember__previousPosition"]);
+            expected.push("ember__previousPosition");
         }
-        expected.extend(["ember__vertex_end", "myco_kind__vertex_end"]);
+        expected.push("ember__vertex_end");
         assert_eq!(calls, expected, "{name}");
-        // what they do: the cluster's instance's matrix first, the cluster's place last
-        for line in [
-            "(*vertex).pos_world = (cluster_slots_matrix * vec4f((*vertex).pos_local, 1.0)).xyz;",
-            "(*vertex).pos_world = cluster_slots_place;",
-            "(*vertex).normal = cluster_slots_normal;",
-        ] {
-            assert!(text.contains(line), "{name}: {line}");
+        assert!(!text.contains("myco_kind") && !text.contains("cluster_slots"), "{name}");
+        // the slots are shown the pulled vertex in the cluster's own space and its own instance's matrix
+        let project = function(&text, "project");
+        let slots = function(&text, "slots_vertex");
+        let own = function(&text, "kind_vertex");
+        assert!(own.contains("kind.position = pulled.position;"), "{name}: the slots are not shown the model's vertex");
+        assert!(own.contains("kind.world = cluster_instances[pulled.instance].world;"), "{name}");
+        let (matrix, called, by) = if in_view {
+            (
+                "let instance = Instance(kind.world, kind.prev_world, kind.tags);",
+                "var slots = slots_vertex(in, kind, instance);",
+                "instance.world",
+            )
+        } else {
+            ("let world = kind.world;", "var slots = slots_vertex(in, world, kind);", "world")
+        };
+        let at = |line: &str| project.find(line).unwrap_or_else(|| panic!("{name}: no `{line}`"));
+        assert!(at(matrix) < at(called), "{name}");
+        assert!(slots.contains(&format!("vertex.pos_world = ({by} * vec4f(vertex.pos_local, 1.0)).xyz;")), "{name}");
+        // the one place: straight after the slots, before anything reads their result
+        let mut wins = vec![
+            "slots.pos_world = (kind.world * vec4f(kind.position, 1.0)).xyz;",
+            "slots.normal = world_normal(kind.world, kind.normal);",
+        ];
+        if in_view {
+            wins.push("slots.prev_world = (kind.prev_world * vec4f(kind.previous, 1.0)).xyz;");
         }
-        // the stage fills them from the corner it pulled, and hands the slots the pulled vertex in the cluster's own
-        // space (a caster with no vertex code moves it to the world itself: its worlds are the identity)
-        assert!(text.contains("cluster_slots_fill(pulled);"), "{name}: the place is never filled");
-        assert!(text.contains("(*in).position = pulled.position;"), "{name}: the slots are not shown the model's vertex");
-        if !in_view {
-            assert!(!text.contains("(*in).position = (of_cluster * vec4f(pulled.position, 1.0)).xyz;"), "{name}");
-            assert!(without.contains("(*in).position = (of_cluster * vec4f(pulled.position, 1.0)).xyz;"), "{name}");
+        let first_read = project
+            .match_indices("slots.")
+            .map(|(place, _)| place)
+            .find(|&place| !wins.iter().any(|line| project[place..].starts_with(line)))
+            .expect("the slots' result is read");
+        for line in &wins {
+            assert!(at(called) < at(line) && at(line) < first_read, "{name}: `{line}`");
+            assert_eq!(text.matches(line).count(), 1, "{name}: `{line}`");
         }
+        for member in ["slots.pos_world = ", "slots.normal = ", "slots.prev_world = "] {
+            assert_eq!(text.matches(member).count(), usize::from(in_view || member != "slots.prev_world = "), "{name}");
+        }
+        // the lightmap rectangle the slots see is the cluster's instance's, in a shadow as in a view
+        assert!(own.contains("let rectangle = cluster_instances[pulled.instance].scale_offset;"), "{name}");
+        assert!(own.contains("pack2x16unorm(rectangle.xy)") && own.contains("pack2x16unorm(rectangle.zw));"), "{name}");
+        let filled = if in_view { "instance.tags" } else { "kind.tags" };
+        assert!(
+            slots.contains(&format!("vertex.inst_st = vec4f(unpack2x16unorm({filled}.z), unpack2x16unorm({filled}.w));")),
+            "{name}"
+        );
+        assert_eq!(text.matches("inst_st = ").count(), 1, "{name}: the rectangle is written again");
     }
 }
 
-/// FX1c's contract for a kind with statements around the vertex code (`render_shader::kind::SlotFrame`): a module
-/// that has such code is given `KIND_WORLD`, and the kind's vertex chunks declare `kind_world()`, the matrix of the
-/// vertex the slots are shown. A graph whose vertex stage reads world positions and normals (the host's own code for
-/// one, D6's golden) reads the cluster's own instance's matrix on a cluster, in all four templates.
+/// A module of a kind that says what its vertex is, with vertex code, is given `KIND_WORLD`, and the templates declare
+/// `kind_world()`, the matrix of the vertex the slots are shown, set from the kind's vertex before them (FX1c's
+/// contract, the templates' since the vertex seam). A graph whose vertex stage reads world positions and normals (the
+/// host's own code for one, D6's golden) reads the cluster's own instance's matrix on a cluster, in all four
+/// templates.
 #[test]
 fn a_graphs_world_matrix_is_the_clusters_instances_on_a_cluster() {
     let golden = include_str!("../../../../../src/engine/render/core/frame/graphPlacement/builtins.wgsl").replace("\r\n", "\n");
@@ -228,32 +253,77 @@ fn a_graphs_world_matrix_is_the_clusters_instances_on_a_cluster() {
         let text = coded(&shader, template, defines, &hooks);
         let text = text.lines().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n");
         assert!(text.contains("fn mycoWorldMatrix(instance: u32) -> mat4x4f {\n  return kind_world();\n}"), "{}", template.name);
-        assert!(text.contains("fn kind_world() -> mat4x4f {\n    return cluster_slots_matrix;\n}"), "{}", template.name);
+        assert!(text.contains("fn kind_world() -> mat4x4f {\n    return kind_shown_world;\n}"), "{}", template.name);
+        assert_eq!(text.matches("fn kind_world(").count(), 1, "{}: the chunk declares none", template.name);
+        let project = function(&text, "project");
+        let set = if project.contains("let world = kind.world;") { "kind_shown_world = world;" } else { "kind_shown_world = instance.world;" };
+        let at = |line: &str| project.find(line).unwrap_or_else(|| panic!("{}: no `{line}`", template.name));
+        assert!(at("let kind = kind_vertex(&in);") < at(set) && at(set) < at("slots_vertex(in, "), "{}", template.name);
+    }
+}
+
+/// A kind that moves a plain mesh's vertex (it starts from `kind_bound`) has the same `kind_world()`: the bound
+/// instance's matrix, by way of the struct.
+#[test]
+fn a_kind_of_the_bound_instance_shows_its_vertex_code_the_bound_matrix_through_the_struct() {
+    const MOVES: &str = "fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.position.y += 1.0;
+    return kind;
+}
+";
+    let hooks = Hooks::NONE.with(Hook::Vertex, MOVES).with(Hook::CasterVertex, MOVES);
+    let code = [Code::new(Contribution::new("ember", "vertex.world", "vertex.pos_world.y += vertex.inst_st.x;", &[]))];
+    let shader = Shader { id: 9, name: "graphs/ember", model: ShadingModel::Default, keywords: &[], code: &code };
+    let scene = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV).defines();
+    let caster = ["NORMAL", "FADE", "FRAGMENT"].map(Define::on);
+    for (template, defines) in [
+        (&frame::GEOMETRY, &scene[..]),
+        (&frame::COLOUR, &scene[..]),
+        (&frame::CASTER, &caster[..]),
+        (&frame::LOCAL_CASTER, &caster[..]),
+    ] {
+        let text = coded(&shader, template, defines, &hooks);
+        assert!(text.contains("fn kind_world() -> mat4x4f {\n    return kind_shown_world;\n}"), "{}", template.name);
+        assert!(function(&text, "kind_vertex").contains("kind_bound(*in)"), "{}", template.name);
     }
 }
 
 /// The review's K10: a cluster's normal is turned to the world by the templates' `world_normal` (the cofactors: exact
 /// under shear and with a flat axis, ruling R107) in the casters as in the scene passes, by the cluster's own
 /// instance's matrix; no chunk keeps the form that divides each axis by its squared length (up to 62 degrees off
-/// under shear, not a number without scale: `geometry_outputs.rs` holds `world_normal` to the moved surface).
+/// under shear, not a number without scale: `geometry_outputs.rs` holds `world_normal` to the moved surface). Since
+/// the vertex seam no chunk turns a normal at all: each hands the pulled normal and the instance's matrix, and the
+/// templates turn it.
 #[test]
-fn a_clusters_normal_is_turned_by_the_templates_world_normal_in_every_chunk() {
-    for (name, text) in [("pull", PULL), ("slots", SLOTS), ("scene", SCENE), ("caster", CASTER)] {
+fn a_clusters_normal_is_turned_by_the_templates_world_normal_and_by_no_chunk() {
+    for (name, text) in [("pull", PULL), ("scene", SCENE), ("caster", CASTER)] {
         let code: String = text.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
         assert!(!code.contains("/ vec3f(dot("), "{name}: a normal divided by its axes' squared lengths");
-        assert!(!code.contains("normalize(axes *"), "{name}");
+        assert!(!code.contains("normalize(axes *") && !code.contains("world_normal("), "{name}");
     }
-    let caster: String = CASTER.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
-    assert!(caster.contains("(*in).normal = world_normal(of_cluster, pulled.normal);"));
-    assert!(SCENE.contains("(*out).normal = world_normal(world, in.normal);"));
-    assert!(SLOTS.contains("cluster_slots_normal = world_normal(cluster_slots_matrix, pulled.normal);"));
+    for text in [SCENE, CASTER] {
+        assert!(text.contains("    kind.normal = pulled.normal;"));
+        assert!(text.contains("    kind.world = cluster_instances[pulled.instance].world;"));
+    }
+    let scene = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV).compose_with(&scene_hooks()).unwrap().into_text();
+    assert!(function(&scene, "project").contains("out.normal = world_normal(instance.world, in.normal);"));
+    let defines = ["NORMAL", "KIND_VERTEX_INPUTS", "KIND_CASTER_VERTEX"].map(Define::on);
+    for (name, text) in [
+        ("caster", include_str!("../../../shaders/caster.wgsl")),
+        ("local_caster", include_str!("../../../shaders/local_caster.wgsl")),
+    ] {
+        let caster = compose(name, text, &defines, &caster_hooks()).unwrap().into_text();
+        let project = function(&caster, "project");
+        assert!(project.contains("let world = kind.world;"), "{name}");
+        assert!(project.contains("let normal = world_normal(world, in.normal);"), "{name}");
+    }
 }
 
 /// An object-space normal map's frame (three flat columns, the geometry flags in the first's w: the variant has no
-/// `flags` varying) is the cluster's own instance's, written with the rest of what the template made of the bound
-/// instance.
+/// `flags` varying) is the cluster's own instance's: the template makes it of the kind's `world` and `tags`.
 #[test]
-fn the_scene_chunk_writes_an_object_space_normal_maps_frame_from_the_clusters_instance() {
+fn an_object_space_normal_maps_frame_is_made_from_the_clusters_instance() {
     use GeometryVariant as V;
     let hooks = scene_hooks();
     let variant = V::new(V::NORMAL | V::UV | V::MAPS | V::NORMAL_MAP_OBJECT_SPACE);
@@ -266,8 +336,54 @@ fn the_scene_chunk_writes_an_object_space_normal_maps_frame_from_the_clusters_in
         panic!("colour: {error}");
     }
     for text in [&geometry, &colour] {
-        assert!(text.contains("let object = object_frame(world);"));
-        assert!(text.contains("(*out).object_x = vec4f(object[0], f32(flags));"));
+        let project = function(text, "project");
+        let instance = project.find("let instance = Instance(kind.world, kind.prev_world, kind.tags);").expect("the kind's");
+        let frame = project.find("let object = object_frame(instance.world);").expect("the frame");
+        assert!(instance < frame);
+        assert!(project.contains("out.object_x = vec4f(object[0], f32(instance.tags.x));"));
+        assert!(function(text, "kind_vertex").contains("kind.tags = vec4u(cluster_bin_flags((*in).kind_vertex_index), 0u, "));
+    }
+}
+
+/// The review's K18 for clusters: the pull reads the pages' stored tangent (`STREAM_TANGENT`: octahedral as the
+/// normal, the bitangent's sign in bit 16) and hands it over, so a `TANGENT` variant reads a tangent-space normal map
+/// in the mesh's own frame; a block with no tangents hands 0, which the fragment stage shades in the derivatives'
+/// frame. A bin's draw binds no tangent stream, so the variant declares no tangent input.
+#[test]
+fn a_cluster_hands_the_pages_stored_tangent_to_a_tangent_variant() {
+    use GeometryVariant as V;
+    let pull = function(PULL, "cluster_pull");
+    assert!(pull.contains("if ((streams & STREAM_TANGENT) != 0u) {"));
+    assert!(pull.contains("let tangent = cluster_field(v, streams, STREAM_TANGENT);"));
+    assert!(pull.contains(
+        "out.tangent = vec4f(cluster_octahedral(tangent), select(1.0, -1.0, (tangent & TANGENT_SIGN_BIT) != 0u));"
+    ));
+    for text in [SCENE, CASTER] {
+        assert!(text.contains("    kind.tangent = pulled.tangent;"));
+    }
+    let hooks = scene_hooks();
+    for bits in [
+        V::NORMAL | V::UV | V::TANGENT,
+        V::NORMAL | V::UV | V::TANGENT | V::MAPS,
+        V::NORMAL | V::UV | V::TANGENT | V::NORMAL_MAP | V::TWO_SIDED | V::NORMAL_MAP_GREEN_DOWN | V::VERTEX_COLOR,
+        V::NORMAL | V::UV | V::TANGENT | V::MAPS | V::NORMAL_MAP_OBJECT_SPACE,
+    ] {
+        let variant = V::new(bits);
+        for (pass, text) in [
+            ("geometry", variant.compose_with(&hooks).unwrap_or_else(|e| panic!("{variant:?}: {e}")).into_text()),
+            ("colour", render_shader::colour::compose_with(variant, &hooks).unwrap_or_else(|e| panic!("{variant:?}: {e}")).into_text()),
+        ] {
+            if let Err(error) = module(&text) {
+                panic!("{pass} {variant:?}: {error}");
+            }
+            assert!(!text.contains("@location(4) tangent"), "{pass} {variant:?}: a bin binds no tangent stream");
+            assert!(text.contains("    out.tangent = world_tangent(instance.world, kind.tangent);"), "{pass} {variant:?}");
+            let mapped = variant.has(V::NORMAL_MAP) && !variant.has(V::NORMAL_MAP_OBJECT_SPACE);
+            let fragment = text.split("fn evaluate_surface(").nth(1).expect("the surface");
+            assert_eq!(fragment.contains("if (dot(in.tangent.xyz, in.tangent.xyz) == 0.0) {"), mapped, "{pass} {variant:?}");
+            assert_eq!(fragment.contains("normal = perturb_normal_mesh(in.normal, in.tangent"), mapped, "{pass} {variant:?}");
+            assert_eq!(fragment.contains("normal = perturb_normal(normal, normal_texel"), mapped, "{pass} {variant:?}");
+        }
     }
 }
 
@@ -285,7 +401,9 @@ fn the_clusters_chunks_compose_into_the_scene_templates() {
             .compose_with(&hooks)
             .unwrap_or_else(|e| panic!("{variant:?}: {e}"))
             .into_text();
-        assert!(geometry.contains("kind_varyings(in, instance, &out);"));
+        // the kind says what its vertex is, and writes no varying
+        assert!(geometry.contains("    let kind = kind_vertex(&in);"));
+        assert!(!geometry.contains("kind_varyings") && !geometry.contains("(*out)."));
         if let Err(error) = module(&geometry) {
             panic!("geometry {variant:?}: {error}");
         }
@@ -328,6 +446,12 @@ fn the_clusters_chunks_compose_into_the_caster_templates() {
             if let Err(error) = module(&composed) {
                 panic!("{name} {names:?}: {error}");
             }
+            // the caster places the pulled vertex by the cluster's own instance's matrix, as the scene passes do:
+            // the worlds bound at the instance index are read by `kind_bound` alone, which the clusters do not call
+            assert_eq!(composed.matches("worlds[in.instance]").count(), 1, "{name} {names:?}");
+            assert_eq!(composed.matches("kind_bound(").count(), 1, "{name} {names:?}");
+            assert!(!composed.contains("kind_hashed"), "{name} {names:?}");
+            assert!(composed.contains("    kind.rest = pulled.position;"), "{name} {names:?}");
         }
     }
 }
