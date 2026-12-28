@@ -171,6 +171,20 @@ fn a_bound_view_is_of_the_shape_the_use_and_the_numbers_its_binding_asks_for() {
     };
     assert_eq!(one(texture(TextureSampleType::Uint), stencil), Ok(()));
     assert_eq!(one(DEPTH, stencil), other);
+    // of a format of both, a view shows one: its depth, its stencil, not each (Q17)
+    let both = |aspect| Bound::View {
+        dimension: TextureViewDimension::D2,
+        aspect,
+        texture: Some(BoundTexture {
+            format: Depth24PlusStencil8,
+            usage: texture_usage::TEXTURE_BINDING,
+            samples: 1,
+        }),
+    };
+    for ty in [DEPTH, plain, texture(TextureSampleType::Uint)] {
+        assert_eq!(one(ty, both(TextureAspect::All)), Err(GroupRule::Aspect));
+    }
+    assert_eq!(one(DEPTH, both(TextureAspect::DepthOnly)), Ok(()));
     // 32-bit floats are filtered where the device can
     assert_eq!(one(plain, view(R32Float)), Ok(()));
     assert_eq!(one(FLOAT, view(R32Float)), other);

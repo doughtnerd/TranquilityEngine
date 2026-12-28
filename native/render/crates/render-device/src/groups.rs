@@ -24,6 +24,7 @@ pub enum GroupRule {
     StorageSize,
     TextureUsage,
     ViewDimension,
+    Aspect,
     SampleType,
     Samples,
     Sampler,
@@ -55,6 +56,9 @@ impl GroupRule {
             }
             GroupRule::TextureUsage => "a bound texture has the TEXTURE_BINDING usage",
             GroupRule::ViewDimension => "a bound view's dimension is its binding's",
+            GroupRule::Aspect => {
+                "a bound view of a format of both depth and stencil shows one of the two"
+            }
             GroupRule::SampleType => "a bound view's format gives its binding's sample type",
             GroupRule::Samples => "a bound texture is multisampled exactly when its binding is",
             GroupRule::Sampler => {
@@ -221,6 +225,10 @@ fn binding_check(ty: &BindingType, held: &Bound, limits: &GroupLimits) -> Result
             )?;
             must((of.samples > 1) == multisampled, GroupRule::Samples)?;
             must(
+                aspect != TextureAspect::All || of.format != TextureFormat::Depth24PlusStencil8,
+                GroupRule::Aspect,
+            )?;
+            must(
                 sample_type_fits(of.format, aspect, sample, limits.float32_filterable),
                 GroupRule::SampleType,
             )
@@ -233,7 +241,7 @@ fn binding_check(ty: &BindingType, held: &Bound, limits: &GroupLimits) -> Result
 }
 
 /// Whether a view of `format` showing `aspect` can be bound where a layout asks for `sample` (the "texture format
-/// capabilities" tables). A view of every aspect of a format of both depth and stencil is taken as its depth.
+/// capabilities" tables). A format of both depth and stencil is asked of one of them ([`GroupRule::Aspect`]).
 fn sample_type_fits(
     format: TextureFormat,
     aspect: TextureAspect,
