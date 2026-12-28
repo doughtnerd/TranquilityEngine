@@ -3,7 +3,7 @@
 // device records and the counters are not produced by the module yet, so those tests lay the bytes out by the generated
 // offsets in a ring the way the core lays them (a header, data after it, a zero word where a record would not fit); the
 // frame, the diagnostics and the empty ring go through the real built module.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ARGS, assetReady, counters, deviceLost, deviceRestored, frameDone, passTime, pipelineDone, plan, readback, rig, u32 } from "../../tests/resultsRig";
 import { createFrameStats, takeGpuMsRead, takeLightEnergyRead } from "../frameStats";
 import {
@@ -25,6 +25,10 @@ import {
   READBACK,
   READBACK_KIND_EXPOSURE,
   READBACK_KIND_PICK,
+  ERROR,
+  STATUS_BAD_ARGUMENT,
+  STATUS_DEVICE,
+  STATUS_MEMORY_REFUSED,
   STATUS_OK,
 } from "./abi";
 import { CoreHost } from "./CoreHost";
@@ -191,6 +195,59 @@ describe("Results.read and acknowledge: every kind of the results ring", () => {
     results.frameStats(createFrameStats(), plan());
     results.acknowledge();
     expect(r.acked).toEqual([]);
+  });
+});
+
+describe("Results.readErrors: what the host says of the error ring", () => {
+  const BAD = STATUS_BAD_ARGUMENT, MEMORY = STATUS_MEMORY_REFUSED;
+  /** What is warned when the ring holds `errors`: code, text id and argument each. */
+  function said(...errors: readonly (readonly [code: number, text: number, arg: number])[]): string[] {
+    const r = rig();
+    Object.assign(r.memory.call, { errors_ptr: r.memory.call.results_ptr, errors_ack: () => undefined });
+    const f = ERROR.fields, warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const [code, text, arg] of errors) {
+      r.push(ERROR, (at) => {
+        r.data.setUint8(at + f.severity.offset, 1);
+        r.data.setUint16(at + f.code.offset, code, true);
+        u32(r, at + f.textId.offset, text);
+        u32(r, at + f.arg.offset, arg);
+      });
+    }
+    try {
+      new Results(r.memory).readErrors();
+      return warn.mock.calls.map((c) => String(c[0]));
+    } finally {
+      warn.mockRestore();
+    }
+  }
+
+  it("warns once a code and text id: another cause under a code already said is not swallowed (K16)", () => {
+    // two of the clusters' drops (`clusters/drops.rs`: a text id a cause), the first twice; then the same text id under another code
+    const lines = said([MEMORY, 0x636c0008, 5], [MEMORY, 0x636c0009, 7], [MEMORY, 0x636c0008, 11], [STATUS_DEVICE, 0x636c0008, 3]);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain(`text ${0x636c0008}, argument 5`);
+    expect(lines[1]).toContain(`text ${0x636c0009}, argument 7`);
+    expect(lines[2]).toContain(`code ${STATUS_DEVICE}`);
+  });
+
+  it("says what the crowds left out by reason, and a skipped frame only of the record that says one", () => {
+    const lines = said([BAD, 3, 2], [BAD, 5, 4], [BAD, 0, 17], [BAD, 3, 9]);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toMatch(/crowds.*: 2 views/);
+    expect(lines[1]).toMatch(/crowds.*: 4 levels of detail/);
+    expect(lines[2]).toContain("frame 17 was skipped");
+    // an id this host has no words for is no skipped frame either
+    expect(said([BAD, 0x200, 1])[0]).toContain(`code ${BAD}, severity 1, text ${0x200}, argument 1`);
+  });
+
+  it("says each shadow list cut short by name with the count, once", () => {
+    const lines = said([BAD, 0x104, 3], [BAD, 0x105, 1], [BAD, 0x106, 8], [BAD, 0x107, 9], [BAD, 0x106, 12]);
+    expect(lines).toEqual([
+      expect.stringContaining("the shadow passes' instance lists were cut short: 3 instances were left out"),
+      expect.stringContaining("the shadow plan was cut short: 1 shadowed lights were left out"),
+      expect.stringContaining("the cascades' draw list was cut short: 8 draws were left out"),
+      expect.stringContaining("the local lights' shadow draw list was cut short: 9 draws were left out"),
+    ]);
   });
 });
 

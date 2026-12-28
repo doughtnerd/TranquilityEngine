@@ -6,7 +6,7 @@
  * **The results ring** is the feeds' to read ({@link Results.read}, raw; {@link Results.readDecoded}, the four records of
  * layout revision 6 decoded); several feeds may read the same records, since they are acknowledged only at the next
  * frame's start ({@link Results.acknowledge}). `rings.ts` walks all eight kinds. **The error ring** is read to its head after every call that can put an error in it
- * ({@link Results.readErrors}), and each kind of error (its code) is warned of once. **`Diagnostics`** is read on demand
+ * ({@link Results.readErrors}), and each kind of error (its code and text id) is warned of once. **`Diagnostics`** is read on demand
  * into one object filled again by every call ({@link Results.diagnostics}): every field of the record.
  *
  * **The memory rule.** Every read takes the memory as it is (`CoreMemory.sync`, then `data`) after the call that gives
@@ -48,7 +48,7 @@ import type { MutableFrameStats } from "../frameStats";
 import { DIAGNOSTICS, ERROR, STATUS_BAD_ARGUMENT } from "./abi";
 import type { CoreMemory } from "./CoreMemory";
 import { FrameStatsWriter } from "./FrameStatsWriter";
-import { listShort, listShortText } from "./listShort";
+import { listShortText } from "./listShort";
 import { ResultDecoder, type ResultSink } from "./ResultRecords";
 import { readRing, type RingVisitor } from "./rings";
 
@@ -102,7 +102,7 @@ export interface CoreDiagnostics {
   // Layout revision 12 (CM3 seam S0g): four counters since the core started, in words revision 11 reserved.
   /**
    * Errors the core reported: every record it put in the error ring and every one a full ring lost (`errorsLost` is
-   * those). {@link Results.readErrors} warns of an error's code once; this says how many errors there were in all.
+   * those). {@link Results.readErrors} warns of an error's code and text id once; this says how many errors there were in all.
    */
   errorsReported: number;
   /** Readbacks dropped: asked and never answered (their buffer freed, eight frames passed). 0 until a kernel that reads back fills it (tasks F25, D8b′). */
@@ -130,10 +130,8 @@ export interface PlanCounts {
 
 /** See the file's header. */
 export class Results {
-  /** The kinds of error (their codes) already warned of. */
-  private readonly errorsSaid = new Set<number>();
-  /** The lists cut short already warned of: bit `list` of `listShort.ts`. */
-  private listsSaid = 0;
+  /** The kinds of error already warned of: each one's code, then its text id (the core has a few dozen in all). */
+  private readonly errorsSaid: number[] = [];
   private readonly report: CoreDiagnostics = {
     staleWrites: 0,
     createRefused: 0,
@@ -212,10 +210,9 @@ export class Results {
 
   /**
    * Reads the error ring to its head and acknowledges what it read, so the ring never fills with errors already
-   * seen. Each kind of error (its code) is warned of once for this object, and each list of a frame that was cut
-   * short once, by name with the count (`listShort.ts`); `diagnostics().errorsReported` counts every
-   * error the core reported, however often its code was (layout revision 12), and `errorsLost` those the ring could
-   * not hold.
+   * seen. Each kind of error (its code and text id) is warned of once for this object, what a frame left out by name
+   * with the count (`listShort.ts`); `diagnostics().errorsReported` counts every error the core reported, however
+   * often its kind was (layout revision 12), and `errorsLost` those the ring could not hold.
    */
   readErrors(): void {
     const memory = this.memory;
@@ -285,21 +282,22 @@ export class Results {
     if (opcode !== ERROR.opcode) return;
     const f = ERROR.fields;
     const code = data.getUint16(at + f.code.offset, true);
+    const text = data.getUint32(at + f.textId.offset, true);
+    // (walked, not a set of a key of the two: a core that reports the same each frame costs no object)
+    const said = this.errorsSaid;
+    for (let i = 0; i < said.length; i += 2) if (said[i] === code && said[i + 1] === text) return;
+    said.push(code, text);
     const arg = data.getUint32(at + f.arg.offset, true);
-    // a list of a frame cut short (`listShort.ts`): each list said once, by name with the count
-    const list = listShort(code, data.getUint32(at + f.textId.offset, true));
-    if (list >= 0) {
-      if (this.listsSaid & (1 << list)) return;
-      this.listsSaid |= 1 << list;
-      console.warn(`[myco] the render core reported a list cut short: ${listShortText(list, arg)}. A list is reported once; the core's diagnostics count every report (errorsReported).`);
+    // something of a frame left out (`listShort.ts`), by name with the count
+    const short = listShortText(code, text, arg);
+    if (short !== null) {
+      console.warn(`[myco] the render core reported a list cut short: ${short}. A list is reported once; the core's diagnostics count every report (errorsReported).`);
       return;
     }
-    if (this.errorsSaid.has(code)) return;
-    this.errorsSaid.add(code);
     const what =
-      code === STATUS_BAD_ARGUMENT
+      code === STATUS_BAD_ARGUMENT && text === 0
         ? `frame ${arg} was skipped: its settings count more view, pass or cascade rows than its capacities hold (a feed raised a count and not the capacity)`
-        : `code ${code}, severity ${data.getUint8(at + f.severity.offset)}, text ${data.getUint32(at + f.textId.offset, true)}, argument ${arg}`;
+        : `code ${code}, severity ${data.getUint8(at + f.severity.offset)}, text ${text}, argument ${arg}`;
     console.warn(`[myco] the render core reported an error: ${what}. An error of this kind is reported once; the core's diagnostics count every one (errorsReported).`);
   };
 }
