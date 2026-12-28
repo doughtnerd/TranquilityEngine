@@ -2006,6 +2006,33 @@ their own entries above.
     acceptance** (Q3 was fixed on the page and its text in `layouts.md` claimed both; the brief had not asked
     for the worker). And: **a test whose double fails once proves one failure** (D33's attach rejected once;
     the bound was never reached on that path): a retry loop's test fails every time, and counts.
+- **Fix round 3, fourth batch (2026-12-28): FX26 and FX25 merged; one more review.** One batch: 1,618 / 1,306
+  of 1,307 (a sampled allocation test of the partition's failed once beside a reviewer and passes 3 of 3 alone:
+  T-k), null device 54, node 409 (2 skipped), **all three compilers of `npm run typecheck` clean**. 23 of
+  their new tests fail on the sources from before their merges. The shipped module 2,409,435 bytes; worker
+  protocol 9.
+  - **FX26** (about 4 human-days): reloads begin when they should and only then (Q10, Q14, H9); a crowd's bake
+    and a scene's lightmaps taken up whole (H8, Q11); a draw's own refusal said once (Q16); one aspect of a
+    depth and stencil view (Q17); the names' last limit (B13).
+  - **FX25** (about 6): in a worker a mesh is sent once the worker's core took it (Q13, Q20); an attach the
+    core did not take is a failure, counted, the device never given twice (D32, D33); a buffer past the
+    device's limit refused by name (Q15); a new page's packet forgets the occlusion back-off, the casters'
+    mover memory and what was said of rows (D34, with a survey of everything kept by row or view key).
+  - **The coordinator's own gap (T-j):** the batch had run one of `npm run typecheck`'s three compilers since
+    the relaunch; the engine library's had failed since FX14 on a `Buffer` in a test's support file. FX25
+    found it by running the script itself. Fixed; the batch runs all three.
+  - **The review** (one reader, four minutes): 6 findings and 2 open questions (Q24 to Q29, H11, D37). Three of
+    the six are in FX26's way of knowing when a bake is whole: it guessed from which files were announced and
+    from their bytes. **69 findings from ten reviews.** Running: FX27 (a bake is a transaction: its writer
+    brackets it; outside one, a quiet period; no guess), FX28 (the worker's refused meshes, a re-used row of a
+    merged packet, the attach's grace).
+  - **Lessons.** (1) **The coordinator runs the project's own check scripts, not his memory of them**
+    (`npm run typecheck`, not `tsc`): a gate that is three commands is three commands in the batch. (2) **A
+    reader that must infer a writer's transaction from its side effects will be wrong in some order of
+    events; the writer says begin and end.** The brief had forbidden touching the writer to keep the task
+    small, and bought a heuristic with three defects: a scope limit in a brief is checked against the design
+    it forces. (3) The yield of the reviews is falling (13, then 6 of a narrower kind): two more fix tasks,
+    one more review, then the laptop.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
