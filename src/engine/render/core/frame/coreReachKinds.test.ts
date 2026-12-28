@@ -164,14 +164,16 @@ describe("a crowd by its tiers, in every pass that draws it, refused nothing", (
   const FIXTURE = new URL("../../../../../tools/render-core-frame/fixtures/crowds3d/", import.meta.url);
   const WALKER = "models/walker.glb";
   const crowdFiles = Object.fromEntries(["", ".crowdclips", ".crowdvat", ".crowdimpostor"].map((kind) => [`${WALKER}${kind}`, `data:application/octet-stream;base64,${readFileSync(new URL(`${WALKER}${kind}`, FIXTURE)).toString("base64")}`]));
-  const cases = [["High", "tangent"], ["Plain", "tangent"], ["High", "object"]] as const;
-  for (const [tier, normalSpace] of cases) {
+  // (hair's cutout is hashed on a tier with TAA, High, and not on Medium)
+  const cases = [["High", ""], ["Plain", ""], ["High", "a normal map in object space"], ["High", "hair, a hashed cutout"], ["Medium", "hair, a plain cutout"]] as const;
+  for (const [tier, under] of cases) {
     for (const [name, agents] of [["skinned", 1], ["skinned, its coarser level", 2], ["vertex-animated", 3], ["cards", 4]] as const) {
-      const mapped = normalSpace === "object";
-      if (mapped && agents === 4) continue; // (a card has its bake's own normals)
-      it(`${name}${mapped ? ", under a normal map in object space" : ""} (${tier})`, async () => {
+      const mapped = under === "a normal map in object space", hair = under.startsWith("hair");
+      if (under !== "" && agents === 4) continue; // (a card has its bake's own normals and coverage)
+      it(`${name}${under === "" ? "" : `, under ${under}`} (${tier})`, async () => {
         const r = (reach.now = new CoreReach());
-        await r.start(tier, mapped ? { ...crowdFiles, ...(await files()) } : crowdFiles, async () => {
+        const haired = { "hair.material.json": material({ shader: "hair", texture: "a.png" }), [`${WALKER}.meta.json`]: { format: "myco.import@1", materials: { Walker: "hair.material.json" } } };
+        await r.start(tier, under === "" ? crowdFiles : { ...crowdFiles, ...(await files()), ...(hair ? haired : {}) }, async () => {
           if (mapped) {
             await Promise.all([loadModel(WALKER), loadModel("leaf.gltf")]);
             const surface = { normalMap: meshesIfLoaded("leaf.gltf")![0]!.surfaces[0]!.normalMap, normalMapSpace: "object" };
@@ -187,6 +189,12 @@ describe("a crowd by its tiers, in every pass that draws it, refused nothing", (
         });
         expect(r.refused()).toEqual([]);
         expect(r.reached()).toEqual(EVERY);
+        if (hair) {
+          // (the hashed bit too is past those ten: the material row says it, and `crowds_code.rs` what it makes of each draw)
+          for (const pass of VIEWS) expect(r.drewWith(pass, SCENE.CUTOUT), pass).toBe(true);
+          for (const pass of CASTERS) expect(r.drewWith(pass, CASTER.CUTOUT), pass).toBe(true);
+          expect(r.host.table(MATERIAL).surfaceFlags.some((flags) => (flags & SURFACE_FLAGS.HASHED_ALPHA) !== 0)).toBe(tier === "High");
+        }
         if (!mapped) return;
         // (the pipeline's object-space bit is past the ten a draw's key repeats: the material row says the space)
         for (const pass of VIEWS) expect(r.drewWith(pass, SCENE.NORMAL_MAP), pass).toBe(true);

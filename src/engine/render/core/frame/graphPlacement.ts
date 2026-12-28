@@ -13,11 +13,12 @@
  * **What is refused** ({@link PlacedGraph.refused}; each a phrase with who brings it) is left out and the rest drawn:
  * an output whose slot has no point in the templates, a target's lighting. {@link PlacedGraph.fault} is a graph that
  * cannot be drawn at all: a fog graph, more values or textures than a material holds, a project's own WGSL written
- * over Babylon's names.
+ * over Babylon's names, or one whose `uniforms` could be its own or its properties.
  */
 import type { ShadingModel } from "../../feature/slots";
 import type { CompiledShaderGraph, PhysicalInput } from "../../shaderGraph/compile";
 import { CORE_TEXTURES_MOST, CORE_VALUES_BYTES_MOST, coreValueLayout } from "../../shaderGraph/coreWgsl";
+import { wgslNames } from "../../shaderGraph/wgslNames";
 import { MESH_NORMAL } from "./meshNormal";
 import type { ShaderCode } from "./shaderRegistry";
 import type { UniformField } from "./uniformBlock";
@@ -59,8 +60,18 @@ const TARGET_REFUSALS: Partial<Record<CompiledShaderGraph["target"], string>> = 
 const PHYSICAL_LAYERS: Partial<Record<PhysicalInput, string>> = { clearcoat: "clear coat", sheenColor: "sheen", iridescence: "iridescence", anisotropy: "anisotropy" };
 
 /** Names only Babylon's shaders have, which a project's own WGSL (a Custom Function, a shader asset) may use. */
-const BABYLON_NAME = /\b(fragmentInputs|fragmentOutputs|vertexInputs|vertexOutputs|scene)\s*\.\s*\w+|\bfinalWorld\b|\buniforms\s*\.\s*uMyco\w+|\bmycoL2D\w+/;
-const stripComments = (code: string): string => code.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+const BABYLON_NAME = /^(?:(fragmentInputs|fragmentOutputs|vertexInputs|vertexOutputs|scene)\s*\.\s*\w+|finalWorld\b|uniforms\s*\.\s*uMyco\w+|mycoL2D\w+)/;
+
+/** What of a project's own WGSL cannot be drawn, by the names it reads and declares, or null. */
+function faultOfNames(code: string): string | null {
+  for (const n of wgslNames(code)) {
+    if (n.name === "uniforms" && n.use === "module") return `its WGSL (or a texture property) declares "uniforms" at module scope, which is what its properties are read by: rename it`;
+    if (n.name === "uniforms" && n.use === "conditional") return `its WGSL declares "uniforms" under a keyword and reads it after the #endif, where it is the function's own with the keyword and the properties without: rename the function's own`;
+    const babylon = n.use === "free" ? BABYLON_NAME.exec(code.slice(n.start)) : null;
+    if (babylon) return `its WGSL reads "${babylon[0]}", which ${/uMycoMainLight/.test(babylon[0]) ? "the render core's frame has from CM4" : "is a name of the Babylon renderer's shaders (task D22)"}`;
+  }
+  return null;
+}
 
 function faultOf(c: CompiledShaderGraph): string | null {
   if (c.target === "fog") return "a fog graph shades no surface; the core frame's fog is task D12b's";
@@ -69,9 +80,7 @@ function faultOf(c: CompiledShaderGraph): string | null {
   if (textures > CORE_TEXTURES_MOST) return `it reads ${textures} textures; a material of the render core's frame has ${CORE_TEXTURES_MOST} of its own`;
   const { bytes } = coreValueLayout(c.uniforms);
   if (bytes > CORE_VALUES_BYTES_MOST) return `its properties take ${bytes} bytes; a material of the render core's frame has ${CORE_VALUES_BYTES_MOST}`;
-  const babylon = BABYLON_NAME.exec(stripComments(`${c.vertex.declarations}\n${c.vertex.body}\n${c.fragment.body}`));
-  if (babylon) return `its WGSL reads "${babylon[0]}", which ${/uMycoMainLight/.test(babylon[0]) ? "the render core's frame has from CM4" : "is a name of the Babylon renderer's shaders (task D22)"}`;
-  return null;
+  return faultOfNames(`${c.vertex.declarations}\n${c.vertex.body}\n${c.fragment.body}`);
 }
 
 /**

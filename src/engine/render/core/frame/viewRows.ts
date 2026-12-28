@@ -35,7 +35,7 @@
  * 0 in the column reads 1). The planner writes 0 in both; no view request field holds them.
  *
  * Per frame it allocates nothing once its cameras are seen: one request object, one view record a camera slot
- * (`visibility/views.ts`'s `cameraView` fills it again), a camera's key hashed again only when its key changed.
+ * (`visibility/views.ts`'s `cameraView` fills it again), a camera's key hashed once, when it is first drawn.
  *
  * Owned by `worldRows.ts`, which calls it from its row writer's steps; never registered on its own.
  */
@@ -82,15 +82,13 @@ const LEAST_EXPOSURE = 1.1754943508222875e-38;
 
 /** See the file's header. One per core host and World. */
 export class ViewRows {
-  /** This frame's cameras, in the World's order (the planner orders them), and what each slot last saw. */
+  /** This frame's cameras, in the World's order (the planner orders them), each one's view and its key's hash. */
   private readonly cameras: Camera[] = [];
-  /** Which of its node's cameras each is (0 for the first), and the one its key was made for. */
-  private readonly ordinals: number[] = [];
-  private readonly keyed: number[] = [];
   private readonly views: (VisibilityView | null)[] = [];
-  private readonly keys: string[] = [];
-  private readonly entities: number[] = [];
   private readonly hashes: number[] = [];
+  /** The hash of each camera's own view key ({@link firstSeen}), and how many cameras were seen under each name. */
+  private readonly keyHashes = new WeakMap<Camera, number>();
+  private readonly seen = new Map<string, number>();
   private firstView = 0;
   private firstPass = 0;
   /** The view rows the last plan wrote. */
@@ -173,11 +171,6 @@ export class ViewRows {
       }
       if (n < cameras.length) cameras[n] = c;
       else cameras.push(c);
-      // its place among its node's cameras, enabled or not, so that turning one off moves no other's key (H4)
-      let ordinal = 0;
-      for (let j = 0; j < i; j++) if (all[j]!.gameObject === c.gameObject) ordinal++;
-      if (n < this.ordinals.length) this.ordinals[n] = ordinal;
-      else this.ordinals.push(ordinal);
       n++;
     }
     if (cameras.length !== n) cameras.length = n;
@@ -224,18 +217,7 @@ export class ViewRows {
       // own is a pixel off for the view that starts on an odd edge (P7).
       const size = viewPixelSize(this.size, rect, targetWidth, targetHeight);
       const v = (this.views[i] = cameraView(c, Math.max(1, size.width), Math.max(1, size.height), undefined, this.views[i] ?? null));
-      // The view's key: `cameraView`'s (the node's id), or for a node with no id (made at run time) its entity's, so
-      // two cameras never share a key and the planner's history (previous view-projection) is each camera's own. A
-      // node's second camera and those after it have their place on the node behind it.
-      const node = c.gameObject, ordinal = this.ordinals[i]!;
-      if (this.keys[i] !== v.key || this.entities[i] !== node.entity || this.keyed[i] !== ordinal) {
-        this.keys[i] = v.key;
-        this.entities[i] = node.entity;
-        this.keyed[i] = ordinal;
-        const key = node.id !== "" ? v.key : `#${node.entity}/camera`;
-        this.hashes[i] = fnv1aUtf16(ordinal === 0 ? key : `${key}#${ordinal}`);
-      }
-      r.keyHash = this.hashes[i]!;
+      r.keyHash = this.hashes[i] = this.keyHashes.get(c) ?? this.firstSeen(c, v.key);
       r.owner = c.gameObject.entity;
       r.layerMask = c.cullingMask >>> 0;
       r.projection = v.projection === "orthographic" ? 1 : 0;
@@ -333,9 +315,23 @@ export class ViewRows {
     }
   }
 
-  /** The host is gone, or the World let go: nothing is held. */
+  /**
+   * Gives camera `c`, drawn for the first time, its view key for its life: the planner's history (the previous
+   * view-projection) is kept under it. It is `cameraView`'s `key` (the node's id), or for a node with no id (made at run
+   * time) its entity's, and for a camera that is not the first seen under that name how many were before it: another
+   * on the same node, one added where one was destroyed, a new node in a destroyed one's place.
+   */
+  private firstSeen(c: Camera, key: string): number {
+    const node = c.gameObject, name = node.id !== "" ? key : `#${node.entity}/camera`, before = this.seen.get(name) ?? 0;
+    this.seen.set(name, before + 1);
+    const hash = fnv1aUtf16(before === 0 ? name : `${name}#${before}`);
+    this.keyHashes.set(c, hash);
+    return hash;
+  }
+
+  /** The host is gone, or the World let go: nothing of it is held, but the names seen (the next World's cameras are not this one's). */
   forget(): void {
-    this.cameras.length = this.ordinals.length = this.keyed.length = this.views.length = this.keys.length = this.entities.length = this.hashes.length = 0;
+    this.cameras.length = this.views.length = this.hashes.length = 0;
     this.plannedCount = 0;
   }
 

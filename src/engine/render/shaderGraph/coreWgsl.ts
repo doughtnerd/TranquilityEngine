@@ -12,10 +12,11 @@
  *   text here declares a binding for them, the core's composer does, beside those of the plugins laid over the
  *   material (`layouts.md` §16). They are read as `plugin.myco_graph.<name>` ({@link CORE_VALUES_OWNER}); a project's own
  *   WGSL (a Custom Function, a shader asset) reads them by its documented name, `uniforms.<Name>`, whose `uniforms` is
- *   rewritten ({@link sharedUniforms}). The limit of that: a function of such code cannot call a parameter or a local
- *   of its own `uniforms` and read a member of it, nor call one `plugin` and read a property where it is in scope.
+ *   rewritten where it is not the code's own by WGSL's scopes ({@link projectCode}, `wgslNames.ts`).
  * - **Its textures** are declared here, at the material's own slots 4 to 9 ({@link CORE_TEXTURE_FIRST}) in the order of
  *   the compiled uniforms: a project's own WGSL names each and its sampler (`Map`, `MapSampler`).
+ * - **What a project's WGSL declares cannot meet what the core does**, whatever it is called: its names begin with
+ *   `mycoOwn_` where they could ({@link projectCode}). A device's message about such code has the name with that.
  * - The frame's values are read through functions ({@link FRAME_FUNCTIONS}) declared where the code calls them. **The
  *   shadow casters have no view**: there the time, the target's size, the eye and the view matrix read zero.
  * - The screen's y derivative runs against Babylon's (its targets are drawn the other way up), so the tangent frame
@@ -29,6 +30,7 @@ import type { Builtin, FrameValue, ShaderStage } from "./nodes";
 import type { SurfaceDialect } from "./surfaceDialect";
 import { isFrameValue, sampleWgsl, wgslType } from "./wgsl";
 import { HELPERS_WGSL, type HelperName } from "./wgslHelpers";
+import { replaceNames, wgslNames } from "./wgslNames";
 
 /** The material's first own texture slot, and how many a shader's textures may take (10 and 11 are the draws' own). */
 export const CORE_TEXTURE_FIRST = 4;
@@ -133,16 +135,35 @@ const calls = (text: string, name: string): boolean => new RegExp(`\\b${name}\\s
 /** The core's text of a graph helper: the tangent frame's y derivative runs as Babylon's. */
 const coreHelper = (h: HelperName): string => (h === "tangentFrame" ? HELPERS_WGSL[h].replaceAll("dpdy(", "-dpdy(") : HELPERS_WGSL[h]);
 
+/** What {@link projectCode} puts in a project's code by name. */
+const PLACED = new Set(["plugin", "mycoTime", "mycoResolution"]);
+/** What a project's own names begin with where they could meet the core's. */
+const OWN = "mycoOwn_";
+/** What the compiler's own text calls in a shader asset by the asset's name for it. */
+const ASSET_ENTRIES = new Set(["surface", "vertexOffset"]);
+
 /**
- * A project's own WGSL with the documented shared uniforms read as the core has them: the time and the target's size by
- * their functions, its properties (`uniforms.<Name>`) where the composer declares them. Babylon's other `uMyco…` names
- * stay, which `graphPlacement.ts` refuses by them; a member of a struct named `uniforms` is no one's but the struct's.
+ * A project's own WGSL as the core's module can hold it.
+ * - **The documented shared uniforms** are read as the core has them: the time and the target's size by their functions,
+ *   the properties (`uniforms.<Name>`) where the composer declares them. A parameter or a local named `uniforms` is the
+ *   function's own, as WGSL says. Babylon's other `uMyco…` names stay, which `graphPlacement.ts` refuses by them.
+ * - **Its names give way to the core's**: one it declares that hides what is written here (`plugin`, `mycoTime`) begins
+ *   with {@link OWN}, and with `module` (a shader asset's whole text, its textures with it) so does every one it
+ *   declares at module scope, where the templates and the composer declare theirs.
  */
-const sharedUniforms = (code: string): string =>
-  code
-    .replace(/\buniforms\s*\.\s*uMycoTime\b/g, "mycoTime()")
-    .replace(/\buniforms\s*\.\s*uMycoResolution\b/g, "mycoResolution()")
-    .replace(/(?<!\.\s*)\buniforms\b(?!\s*:|\s*\.\s*uMyco)/g, VALUES);
+function projectCode(code: string, module: boolean): string {
+  const names = wgslNames(code);
+  const own = new Set(names.filter((n) => (PLACED.has(n.name) && (n.use === "declared" || n.use === "module")) || (module && n.use === "module" && !ASSET_ENTRIES.has(n.name) && n.name !== "uniforms")).map((n) => n.name));
+  return replaceNames(code, (n) => {
+    if (n.use === "member") return null;
+    if (own.has(n.name)) return OWN + n.name;
+    return n.name === "uniforms" && n.use === "free" && !/^\s*\.\s*uMyco(?!(?:Time|Resolution)\b)/.test(code.slice(n.end)) ? VALUES : null;
+  })
+    .replace(SHARED_TIME, "mycoTime()")
+    .replace(SHARED_RESOLUTION, "mycoResolution()");
+}
+const SHARED_TIME = /\bplugin\.myco_graph\s*\.\s*uMycoTime\b/g;
+const SHARED_RESOLUTION = /\bplugin\.myco_graph\s*\.\s*uMycoResolution\b/g;
 
 const CORE_LANGUAGE: GraphLanguage = {
   id: "wgsl",
@@ -172,7 +193,7 @@ function withFrameFunctions(parts: string[], text: string): string {
 function stageFunctions(vertex: WalkStage, fragment: WalkStage): string[] {
   const helpers = (Object.keys(HELPERS_WGSL) as HelperName[]).filter((h) => vertex.helpers.has(h) || fragment.helpers.has(h)).map(coreHelper);
   const own = new Map([...vertex.functions, ...fragment.functions]);
-  return [...helpers, ...[...own.values()].map(sharedUniforms)];
+  return [...helpers, ...[...own.values()].map((text) => projectCode(text, false))];
 }
 
 /** The vertex statements that fill the own varyings `text` reads. */
@@ -194,8 +215,7 @@ export const CORE_DIALECT: SurfaceDialect = {
     const parts = [
       "// Myco shader asset",
       structs,
-      ...textureBindings(uniforms),
-      ...(surface || vertexOffset ? [sharedUniforms(code)] : []),
+      projectCode([...textureBindings(uniforms), ...(surface || vertexOffset ? [code] : [])].join("\n"), true),
       ...(surface ? [`fn ${ASSET_CALL}(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  surface(s, out);\n}`, coreHelper("tangentFrame")] : []),
     ];
     return { vertex: withFrameFunctions(parts, `${CORE_DIALECT.assetVertex}\n${CORE_DIALECT.assetSurface}`), fragment: "", varyings: "" };

@@ -350,7 +350,13 @@ const REFUSAL_ROOM = new Uint8Array(REFUSAL_BYTES);
 const nothing = (): void => {};
 
 /** The feature a contribution registered through `RenderHost.slots` is turned on by: its owner's, a `-` made `_`. */
-const ownFeature = (owner: string): string => `PLUGIN_${owner.replace(/-/g, "_")}`;
+const ownFeature = (owner: string): string => `PLUGIN_${wgslOwner(owner)}`;
+
+/** An owner as the composer's WGSL names it (`render_shader::fill::function_owner`). */
+const wgslOwner = (owner: string): string => owner.replace(/-/g, "_");
+
+/** The owners the engine's own shaders are registered under (`hairSkinEye.ts`; `coreWgsl.ts`' `CORE_VALUES_OWNER`; the composer's own `myco_kind`). */
+const ENGINE_OWNERS = /^(hair|skin|eye|myco_.*)$/;
 
 /** The shader registry of one core: see the file's header. */
 export class ShaderRegistry {
@@ -407,8 +413,8 @@ export class ShaderRegistry {
    * Registers `contribution`'s code with the core as a plugin's, turned on by the feature named `feature` (given a
    * bit when it has none); `null`: the code is in every pipeline. True when it is registered (now, or before with the
    * same content and feature). False, warned once with the reason: what {@link contributionCode} refuses, an owner
-   * registered with other content, a feature that is no name a shader can test (a letter or `_`, then letters,
-   * digits and `_`), and what {@link registerShader} says of slots, text, a full table (64 plugins, 64 features) and
+   * registered with other content or that is an engine shader's or another plugin's name in WGSL, a feature that is no
+   * name a shader can test (a letter or `_`, then letters, digits and `_`), and what {@link registerShader} says of slots, text, a full table (64 plugins, 64 features) and
    * a worker; values or textures of its own with no feature to lay them by (`null`), or with no room left for them
    * (all plugins share {@link MATERIAL_BLOCK_BYTES} bytes and texture slots 4 to 9 of a material).
    */
@@ -417,6 +423,8 @@ export class ShaderRegistry {
     const { code, faults: said } = contributionCode(contribution), faults = said.slice();
     for (const fault of [unknownModel(contribution.shadingModel), unknownType(contribution.uniforms)]) if (fault !== null) faults.push(fault);
     const uniforms = contribution.uniforms ?? [], textures = contribution.textures ?? [];
+    const named = this.ownerTaken(contribution.owner);
+    if (named !== null) faults.push(named);
     if (feature === null && uniforms.length + textures.length !== 0) faults.push("it declares uniforms or textures and is in every pipeline: only a layer of features (`registerMaterialFeatures`) gives a material's values");
     if (faults.length !== 0) return this.refuse(who, faults.join("; "));
 
@@ -443,6 +451,14 @@ export class ShaderRegistry {
     else this.pluginList[this.pluginList.indexOf(before)] = plugin;
     this.plugins.set(contribution.owner, plugin);
     return true;
+  }
+
+  /** Whose name in WGSL a plugin's `owner` would be, in words: one of the engine's own shaders' or another plugin's; null for nobody's. */
+  private ownerTaken(owner: string): string | null {
+    const name = wgslOwner(owner);
+    if (ENGINE_OWNERS.test(name)) return "its owner is a name of the engine's own shaders (`hair`, `skin`, `eye` and every name that begins with `myco_`): a material of theirs could not hold its code; name it after the plugin";
+    for (const other of this.plugins.keys()) if (other !== owner && wgslOwner(other) === name) return `its owner is the plugin "${other}"'s in WGSL, where a \`-\` is \`_\`: name one of them otherwise`;
+    return null;
   }
 
   /**

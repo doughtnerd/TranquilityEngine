@@ -36,6 +36,8 @@ export class Material {
   private readonly keywordValues = new Map<string, KeywordValue>();
   /** @internal Bumped on every change, so the render backend applies it. */
   _version = 0;
+  /** @internal Bumped on every change of a keyword: a value's leaves the shader variant as it is. */
+  _keywordsVersion = 0;
 
   /** A new instance of a material asset ("" for the default lit material), with no values of its own. */
   constructor(asset: string) {
@@ -71,6 +73,7 @@ export class Material {
       if (m.values.size || m.keywordValues.size) m._version++;
       m.values.clear();
       m.keywordValues.clear();
+      m._keywordsVersion++;
     }
   }
 
@@ -131,6 +134,7 @@ export class Material {
     this.values.clear();
     this.keywordValues.clear();
     this._version++;
+    this._keywordsVersion++;
   }
 
   /**
@@ -142,6 +146,7 @@ export class Material {
     if (this.keywordValues.get(name) === value) return;
     this.keywordValues.set(name, value);
     this._version++;
+    this._keywordsVersion++;
   }
 
   /** The keyword's value this Material sets, or undefined when it reads the asset's. */
@@ -156,7 +161,9 @@ export class Material {
 
   /** Go back to the asset's value for a keyword. */
   clearKeyword(name: string): void {
-    if (this.keywordValues.delete(name)) this._version++;
+    if (!this.keywordValues.delete(name)) return;
+    this._version++;
+    this._keywordsVersion++;
   }
 
   /** @internal The values it sets, by name. */

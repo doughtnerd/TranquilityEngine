@@ -6,7 +6,7 @@ import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
-import { VIEW, VIEW_PARAMS } from "../abi";
+import { PASS, VIEW, VIEW_PARAMS } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type RowWriter } from "./hooks";
@@ -84,5 +84,56 @@ describe("a camera's view in pixels (P7)", () => {
     expect(views.height[0]! + views.height[1]!).toBe(451);
     // and each camera's half height is half its own rows, in units: a height rounded alone gave both 226
     for (let row = 0; row < 2; row++) expect(params.orthoHalfHeight[row]! / unitsPerPixel).toBeCloseTo(views.height[row]! / 2, 9);
+  });
+});
+
+// A view's key is what the planner keeps a camera's history under: the matrices it drew with last (V4).
+describe("a camera's view key", () => {
+  /** Frames of `world`, then each view's key by its camera's culling mask. */
+  async function keys(world: World): Promise<Record<number, number>> {
+    for (let i = 0; i < 2; i++) {
+      World._runIn(world, () => world._flushDestroyed());
+      surface!.sync(world);
+      surface!.render(world);
+      await tick();
+    }
+    const views = host!.table(VIEW), masks = host!.table(PASS).layerMaskLo, n = GameObject.findObjectsOfType(Camera).length;
+    return Object.fromEntries(Array.from({ length: n }, (_, row) => [masks[row]!, views.keyHash[row]!]));
+  }
+  async function start(world: World): Promise<void> {
+    surface = new CoreSurface(fakeDom(800, 450), world.settings, "runtime", { device: "null" });
+    expect(await surface.started).toBe(true);
+  }
+  const camera = (node: GameObject, n: number): Camera => node.addBehavior(Camera, { cullingMask: n, depth: n } as never) as Camera;
+
+  it("is its own for its life: its node's other cameras can be destroyed, added again and put in another order", async () => {
+    const world = World.require(), node = GameObject.create("eyes");
+    const first = camera(node, 1);
+    camera(node, 2);
+    await start(world);
+    const before = await keys(world);
+    expect(new Set(Object.values(before)).size).toBe(2);
+    node.removeBehavior(first);
+    expect(await keys(world)).toEqual({ 2: before[2] });
+    // another where the first was: a view no history is under, and the second's stays
+    const again = camera(node, 3);
+    const after = await keys(world);
+    expect(after[2]).toBe(before[2]);
+    expect(Object.values(before)).not.toContain(after[3]);
+    world._reorderComponents(node.entity, [again, ...world._componentsOf(node.entity).filter((c) => c !== again)]);
+    expect(await keys(world)).toEqual(after);
+  });
+
+  it("is not a destroyed node's, whose place in the World the next node takes", async () => {
+    const world = World.require(), node = GameObject.create("eye");
+    camera(node, 1);
+    await start(world);
+    const before = await keys(world), entity = node.entity;
+    GameObject.destroy(node);
+    World._runIn(world, () => world._flushDestroyed());
+    const next = GameObject.create("next");
+    expect(next.entity).toBe(entity);
+    camera(next, 2);
+    expect((await keys(world))[2]).not.toBe(before[1]);
   });
 });

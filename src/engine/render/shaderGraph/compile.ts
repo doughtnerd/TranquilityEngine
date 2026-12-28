@@ -293,9 +293,10 @@ const DECLARATION = /^var (\w+): [^=]+ = ([\s\S]*);$/;
  * ADR 0760 §1: what reaches the alpha clip, read from the fragment code. `lines` are the stage's statements, one local
  * each; the alpha's locals are followed back through the declarations they read. `textures` are the texture uniforms
  * whose names those declarations mention (a sample, or a Custom Function handed the texture); `clipValue` is the clip's
- * threshold followed back through plain copies to a number or a uniform read, else null.
+ * threshold followed back through plain copies to a number or the read of a number uniform (`numbers`: each one's name
+ * by the expression the dialect reads it with), else null.
  */
-function alphaReach(lines: readonly string[], alpha: string, clip: string | null, textureNames: readonly string[]): { textures: string[]; clipValue: number | string | null } {
+function alphaReach(lines: readonly string[], alpha: string, clip: string | null, textureNames: readonly string[], numbers: ReadonlyMap<string, string>): { textures: string[]; clipValue: number | string | null } {
   const declared = new Map<string, string>();
   for (const line of lines) {
     const m = DECLARATION.exec(line.trim());
@@ -320,9 +321,9 @@ function alphaReach(lines: readonly string[], alpha: string, clip: string | null
       clipValue = Number(e);
       break;
     }
-    const uniform = /^uniforms\.(\w+)$/.exec(e);
+    const uniform = numbers.get(e);
     if (uniform) {
-      clipValue = uniform[1];
+      clipValue = uniform;
       break;
     }
     e = declared.get(e)?.trim();
@@ -499,7 +500,8 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const authoringKey = Object.keys(authoring).length ? [JSON.stringify(authoring)] : [];
   const keyParts = [target, surface, ...authoringKey, graph.doubleSided, vertexDeclarations, vertexBody, offset, fragmentDeclarations, fragmentBody, normal, alphaClip, linearKey, JSON.stringify(physical), hair ? JSON.stringify(hair) : "", skin ? JSON.stringify(skin.diffusionProfile ? [skin.outputs, skin.translucent, skin.diffusionProfile] : [skin.outputs, skin.translucent]) : "", eye ? JSON.stringify([eye.prelude, eye.outputs]) : "", usesShaderLevel ? shaderLevel : "", ...(refraction ? [`refraction ${refraction}`] : []), ...(subsurface ? [JSON.stringify(subsurface)] : []), ...(decal ? [JSON.stringify(decal)] : [])];
   const key = hash(keyParts.join("\u0000"));
-  const reach = alphaReach([...(eye?.prelude.split("\n") ?? []), ...fragment.lines], alpha, alphaClip, uniforms.filter((u) => u.type === "sampler2D").map((u) => u.name));
+  const numbers = new Map(uniforms.filter((u) => u.type !== "sampler2D").map((u) => [dialect.language.readUniform(u.name), u.name]));
+  const reach = alphaReach([...(eye?.prelude.split("\n") ?? []), ...fragment.lines], alpha, alphaClip, textureNames(uniforms), numbers);
 
   return {
     target,

@@ -349,6 +349,40 @@ describe("shader graphs on the core frame", () => {
     expect(row(on).shader).toBe(id);
   });
 
+  it("turns a script Material's keywords on over the file's, a shared one's and an instance's, and the file's again when they are cleared", async () => {
+    const keyed = graphFile([node("wet", "keyword", { settings: { keyword: "WET" } }), node("look", "keyword", { settings: { keyword: "LOOK" } }), property("Gain")], ["wet.out>output.metalness", "look.out>output.roughness", "Gain.out>output.alpha"], {
+      keywords: [{ name: "WET" }, { name: "LOOK", values: ["A", "B", "C"] }],
+      properties: [{ name: "Gain", type: "float", value: 0.5 }],
+    });
+    const path = "m/on.material.json";
+    const { frames, rows } = await project({ "g/keyed.shadergraph.json": keyed, [path]: material({ shader: "g/keyed.shadergraph.json", keywords: { LOOK: "C" } }) }, [path, path]);
+    const [a, b] = rows as [Slot, Slot];
+    const registry = shaderRegistry(context.host), id = row(a).shader;
+    const bits = (...names: string[]): number[] => [names.reduce((m, n) => m | (1 << registry.keywordBit(id, n)), 0), 0];
+    const now = (): number[][] => (frames(2), [row(a).keywords, row(b).keywords]);
+    expect(now()).toEqual([bits("KW_LOOK_C"), bits("KW_LOOK_C")]);
+    const shared = Material.shared(path);
+    shared.setKeyword("WET", true);
+    expect(now()).toEqual([bits("KW_WET", "KW_LOOK_C"), bits("KW_WET", "KW_LOOK_C")]);
+    shared.setKeyword("LOOK", "B");
+    shared.setFloat("Gain", 0.25);
+    expect(now()).toEqual([bits("KW_WET", "KW_LOOK_B"), bits("KW_WET", "KW_LOOK_B")]);
+    // one renderer's own
+    const own = b.r.materialInstance;
+    own.setKeyword("WET", false);
+    own.setKeyword("LOOK", "A");
+    expect(now()).toEqual([bits("KW_WET", "KW_LOOK_B"), bits("KW_LOOK_A")]);
+    shared.clearKeyword("LOOK");
+    own.clearKeyword("LOOK");
+    expect(now()).toEqual([bits("KW_WET", "KW_LOOK_C"), bits("KW_LOOK_C")]);
+    shared.setKeyword("MISSPELT", true);
+    now();
+    expect(warnings('m/on.material.json: the shader has no keyword "MISSPELT"')).toHaveLength(1);
+    Material._resetShared();
+    expect(now()[0]).toEqual(bits("KW_LOOK_C"));
+    expect(row(a).shader).toBe(id);
+  });
+
   it("draws a file it cannot compile as the default surface, says why once, and draws it once it is there", async () => {
     const { frames, rows } = await project({ "m/a.material.json": material({ shader: "g/late.shadergraph.json" }), "s/raw.shader.json": { format: "myco.shader@1", target: "lit", wgsl: { code: "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) { (*out).alpha = fragmentInputs.vMycoUv.x; }" } } }, ["m/a.material.json", "s/raw.shader.json"]);
     const [late, raw] = rows as [Slot, Slot];

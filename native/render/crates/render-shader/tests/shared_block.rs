@@ -24,6 +24,9 @@ const GRAPH: &str = include_str!("../../../../../src/engine/render/core/frame/gr
 const ASSET: &str = include_str!("../../../../../src/engine/render/core/frame/graphPlacement/asset.wgsl");
 /// A graph with no vertex code.
 const SURFACE: &str = include_str!("../../../../../src/engine/render/core/frame/graphPlacement/cutout.wgsl");
+/// An asset and a Custom Function that declare the composer's names and the templates' as their own.
+const NAMES: &str = include_str!("../../../../../src/engine/render/core/frame/graphPlacement/names-asset.wgsl");
+const FUNCTION: &str = include_str!("../../../../../src/engine/render/core/frame/graphPlacement/names-function.wgsl");
 
 const GUST: Own<'static> = Own {
     offset: 1008,
@@ -162,6 +165,8 @@ fn an_eye_and_a_graph_have_one_block_with_a_plugins_on_a_mesh_a_crowd_and_the_cl
         ("graph", "myco_graph", ShadingModel::Default, graph(GRAPH)),
         ("asset", "myco_graph", ShadingModel::Default, graph(ASSET)),
         ("surface graph", "myco_graph", ShadingModel::Default, graph(SURFACE)),
+        ("asset of the core's names", "myco_graph", ShadingModel::Default, graph(NAMES)),
+        ("function of the core's names", "myco_graph", ShadingModel::Default, graph(FUNCTION)),
     ] {
         let fields: Vec<Field<'_>> = values.iter().map(|(name, ty)| Field { name, ty: *ty }).collect();
         assert!(!fields.is_empty(), "{name} has values");

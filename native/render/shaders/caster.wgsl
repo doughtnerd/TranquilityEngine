@@ -219,6 +219,11 @@ fn slots_vertex(in: VertexIn, world: mat4x4f) -> VertexCtx {
 
 #endif
 #ifdef KIND_CASTER_VERTEX
+#ifdef HASHED
+// Where the hashed cutout reads its cells for a vertex its kind moves to the world: the vertex in its instance's own
+// space, w 1, as the kind writes it (a kind that does not: the position it leaves).
+var<private> kind_hashed: vec4f;
+#endif
 #include <kind/caster_vertex>
 
 fn project(vertex: VertexIn, world: mat4x4f) -> VertexOut {
@@ -312,7 +317,11 @@ fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
     out.fade = fades[in.instance];
 #endif
 #ifdef HASHED
+#ifdef KIND_CASTER_VERTEX
+    out.hashed_position = select(in.position, kind_hashed.xyz, kind_hashed.w != 0.0);
+#else
     out.hashed_position = in.position;
+#endif
 #endif
     return out;
 }

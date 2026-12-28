@@ -191,6 +191,9 @@ describe("the core's shader registry (S0h), over the null-device build", () => {
     expect(warnings().at(-1)).toMatch(/contribution "odd" .*`two words`/);
     expect(registry.pluginPlace(wind({ owner: "half", uniforms: [value("f16" as UniformType)] }))).toBeNull();
     expect(warnings().at(-1)).toMatch(/contribution "half" .*its value "v" is of type "f16"/);
+    // a name that is another's in WGSL, where a `-` is `_`
+    expect(registry.pluginPlace(wind({ owner: "dust_2" }))).toBeNull();
+    expect(warnings().at(-1)).toMatch(/contribution "dust_2" .*its owner is the plugin "dust-2"'s in WGSL/);
     // values nothing gives: in every pipeline, or on every material
     expect(registry.registerPlugin(wind({ owner: "all", uniforms: [value("f32")] }), null)).toBe(false);
     expect(warnings().at(-1)).toMatch(/contribution "all" .*in every pipeline/);

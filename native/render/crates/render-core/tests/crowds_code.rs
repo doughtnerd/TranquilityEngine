@@ -3,6 +3,7 @@
 //!
 //! - Its code is in every module of a crowd's; the crowd places the vertex, after the vertex slots, in all of them.
 //! - A cutout with code and no base colour texture cuts its shadow, as a mesh of it does; one with neither does not.
+//! - A hashed cutout is hashed in every pass, in the agent's own space.
 //! - A material whose shadow moves (`SHADOW_MOVES`) casts when its row names the code, and not without.
 
 mod crowds_frame_host;
@@ -56,10 +57,15 @@ fn ember() -> Vec<u8> {
 /// A frame of a crowd of one agent a tier, drawn (its cards too) with a material of `surface` and `flags` with no
 /// texture, whose row names `shader`: the texts of the modules of its draws in each pass, by label.
 fn texts(surface: u8, flags: u8, shader: u32) -> impl Fn(&str) -> Vec<String> {
+    texts_of(shader, move |world| world.scene.host.material(surface, flags))
+}
+
+/// [`texts`] of the material `make` makes.
+fn texts_of(shader: u32, make: impl FnOnce(&mut World) -> u32) -> impl Fn(&str) -> Vec<String> {
     let mut kinds = BuiltIn::default();
     assert!(kinds.0.register(record::KIND_SHADER, &ember()), "{}", kinds.0.refusals().last());
     let mut world = World::new(&mut kinds, (1..=4).map(|tier| agent(IN, tier)).collect());
-    let material = world.scene.host.material(surface, flags);
+    let material = make(&mut world);
     world.scene.material_shader(common::row(material), shader, [0, 0], shading_model::DEFAULT);
     world.put(CrowdArchetype::material.index(), material);
     world.put(CrowdArchetype::impostor_material.index(), material);
@@ -119,6 +125,36 @@ fn a_coded_cutout_with_no_texture_cuts_a_crowds_shadow_and_one_without_code_does
         assert!(coded(label).iter().all(|text| text.contains("alpha_texture") && text.contains(CUT)), "{label}");
         assert_eq!(modules(&plain(label)), 3, "{label}");
         assert!(plain(label).iter().all(|text| !text.contains("alpha_texture")), "{label}: solid");
+    }
+}
+
+/// Finding K19: the kind never asked for the hashed cutout, so a hashed material's crowd was cut by the plain test.
+/// Its threshold is read at the vertex in the agent's own space in every pass, with vertex code and without, so its
+/// texels stay on an agent that walks and its shadow is cut where the agent is.
+#[test]
+fn a_crowds_hashed_cutout_is_hashed_in_a_view_and_in_every_shadow_in_the_agents_own_space() {
+    use render_abi::tables::{surface_flags, texture_format};
+    for shader in [0, EMBER] {
+        for (flags, hashed) in [(0, false), (surface_flags::HASHED_ALPHA, true)] {
+            let of = texts_of(shader, move |world| {
+                let context = &mut world.scene.host.core.gpu.context;
+                let map = context.texture_alloc(Some(&mut world.scene.device), [4, 4, 1], texture_format::RGBA8, 1);
+                assert_eq!(context.texture_write(&mut world.scene.device, map, 0, &[200u8; 64]), render_core::Status::Ok);
+                let material = world.scene.host.material(material_surface::CUTOUT, material_flags::CASTS);
+                world.scene.host.material_texture(material, 0, map);
+                world.scene.host.material_surface_flags(material, surface_flags::CORE_COMPOSES | flags);
+                material
+            });
+            for label in SCENE.into_iter().chain(SHADOWS) {
+                let texts = of(label);
+                assert_eq!(modules(&texts), 3, "{label}: a module a kind");
+                for text in &texts {
+                    assert_eq!(text.contains("let hashed = hashed_threshold("), hashed, "{label}, {shader}");
+                    let own = if SCENE.contains(&label) { "(*in).position = local.position;" } else { "kind_hashed = vec4f(local.position, 1.0);" };
+                    assert!(!hashed || text.contains(own), "{label}, {shader}: {own}");
+                }
+            }
+        }
     }
 }
 

@@ -127,6 +127,7 @@
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
 import { Assets } from "../../../scene/Assets";
+import type { ImportSettings } from "../../../scene/importSettings";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import { defaultMaterialSettings, isUnlitShader, materialGraph, parseMaterial, type MaterialSettings } from "../../../scene/material";
 import type { SurfaceInfo } from "../../../scene/models";
@@ -136,7 +137,7 @@ import type { TextureUsage } from "../../feature/services";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
 import { Material as ScriptMaterial } from "../../Material";
 import { materialAssetIsGlass, materialAssetRule } from "../../materialSurface";
-import { modelMaterialMap, readAsset, samplingOf, samplingSource } from "../../materialResolution";
+import { modelMaterialMap, readAsset, samplingOf, samplingSource, type Sampling } from "../../materialResolution";
 import type { MaterialPropertyValue, MeshRenderer } from "../../meshRenderer";
 import { resolveSurface, surfaceRule, type SurfaceRule } from "../../surfaceRules";
 import type { Surface } from "../../renderQueue";
@@ -358,6 +359,8 @@ const OWN_SLOTS = TEXTURE_SLOTS.length;
 const SLOTS = OWN_SLOTS + MATERIAL.columns[MATERIAL.column.textures]!.lanes;
 /** How each texture slot is read, until a resolver takes it another way: colour or data. */
 const USAGE: readonly TextureUsage[] = Array.from({ length: SLOTS }, (_, t): TextureUsage => (t === 0 || t === 3 ? "color" : "data"));
+/** How a mesh samples an image of each import settings, made once: a row is written again at every value that changes. */
+const samplings = new WeakMap<ImportSettings, Sampling>();
 /** A row's slots, none taken. */
 const noTextures = (): (MaterialTextureRef | null)[] => new Array<MaterialTextureRef | null>(SLOTS).fill(null);
 const isHeld = (texture: MaterialTextureRef | null): boolean => texture !== null;
@@ -1108,7 +1111,9 @@ class MaterialRows implements RowWriter, MaterialRuns {
     this.turnOn(place.feature);
     const features = contribution.features;
     if (features) for (let f = 0; f < features.length; f++) this.turnOn(features[f]!);
-    if (place.layout.bytes !== 0) this.blockEnd = Math.max(this.blockEnd, place.offset + place.layout.bytes);
+    // (not `Math.max`, whose number V8 boxes for the field)
+    const end = place.offset + place.layout.bytes;
+    if (place.layout.bytes !== 0 && end > this.blockEnd) this.blockEnd = end;
     if (layer.write === undefined) return;
     this.filling = contribution.owner;
     this.place = place;
@@ -1172,7 +1177,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
       alpha = surface.opacity;
       glass = false;
       doubleSided = surface.doubleSided;
-      cutoff = surface.alphaCutoff ?? 0.5;
+      cutoff = +(surface.alphaCutoff ?? 0.5); // (`+`, here and below: V8 boxes a number where it joins one that may be undefined)
     } else {
       // A graph or shader asset draws the default surface until its resolver says otherwise (see the header).
       const s = entry.kind === "graph" ? this.defaults : entry.settings!;
@@ -1190,7 +1195,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
       const t = slotNumber(slot, "transmission");
       if (t !== undefined && !hair) glass = t > 0;
       const c = slotNumber(slot, "alphaCutoff");
-      if (c !== undefined) cutoff = c;
+      if (c !== undefined) cutoff = +c;
     }
     const inputs = this.inputs;
     inputs.alpha = alpha;
@@ -1360,7 +1365,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
         this.taking[t] = image;
         if (id === 0) this.takingWaits = true;
         const settings = Assets.importSettings(image);
-        const sampling = samplingOf(settings, "surface");
+        let sampling = samplings.get(settings);
+        if (sampling === undefined) samplings.set(settings, (sampling = samplingOf(settings, "surface")));
         let bits = 0;
         // the header's table; a tiled texture repeats (`liveTextureTransforms.ts` 95)
         if (sampling.wrap === "clamp" && !tiled) bits |= MATERIAL_SAMPLER.CLAMP_U | MATERIAL_SAMPLER.CLAMP_V;

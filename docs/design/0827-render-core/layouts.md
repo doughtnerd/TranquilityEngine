@@ -2860,6 +2860,12 @@ with the same statements from the same varying, so they keep the same texels.
 **The casters** take it as `HASHED`: bit 11 of `caster_range`'s key (`kinds/mesh.rs` sets it), the sixth of a cascade
 caster's module bits (`caster.rs`, `MODULE_BITS`). Their salt is 0: a light's record holds no dither index, and a map
 kept over frames could not follow one. `CasterTables` holds the column `material_surface_flags`, read for the flag.
+**A crowd** sets both from its material as a mesh does (`kinds/crowds.rs`, K19; its cards draw with their impostor's
+material, a plain cutout). Its caster vertex hook moves the vertex to the world, so it gives the agent's own space to
+the templates' `kind_hashed` (a private `vec4f` they declare under `HASHED`, w 1 once written), which varying 15 is
+then written from: the threshold is read at the scene passes' position, and a shadow's holes stay on an agent that
+walks. A kind that writes none is hashed at the position its hook leaves (the clusters', in the world: a kind that
+casts and moves its vertices is to write it).
 The hybrid never defines `HASHED`, and a set that only `HASHED` reaches is outside the resolver's pinned digests.
 
 ### A shader graph's shader (task D6)
@@ -2876,9 +2882,18 @@ a core). The owner is `myco_graph` for all of them (a material draws one).
 `vec2f`, `vec3f` or `vec4f`, placed by WGSL's rules from the block's first byte in the order its uniforms were made, a
 colour linear with its alpha as written. At most 1,024 bytes; none when the graph reads no property. The code reads
 `plugin.myco_graph.<name>`; a project's own WGSL (a Custom Function, a shader asset) goes on reading `uniforms.<Name>`,
-which the compiler rewrites, so a function of its own cannot call a parameter or a local `uniforms` and read a member of
-it, nor call one `plugin` and read a property where it is in scope. A row whose block the core has no buffer for draws
-the default surface until it has one.
+which the compiler rewrites by WGSL's scopes (`shaderGraph/wgslNames.ts`): a parameter or a local `uniforms` is the
+function's own. A row whose block the core has no buffer for draws the default surface until it has one.
+
+**A project's names (FX19)** never meet the core's: what a shader asset declares at module scope, its textures and their
+samplers with it, begins with `mycoOwn_` in the module (all but its two entry points, `surface` and `vertexOffset`), as
+does a parameter or a local, there or in a Custom Function, named `plugin`, `mycoTime` or `mycoResolution`, which the
+rewrite writes. So `fn plugin`, `struct Material` or a texture property `plugin` are the project's as in Babylon's
+shader. A device's message about the code has the name with that prefix.
+
+**Its keywords** are the material file's with the script Material's (`setKeyword`, of the asset's shared Material or a
+renderer's instance) over them, by name: the row's `keywords`, worked out again when either changes. A keyword the
+shader has not is said once and does nothing.
 
 **Its textures** take the material's own slots from 4 in the order the code names them, at most six (4 to 9), so slots
 10 and 11 stay a draw's own. Their samplers are the image's import settings, in `textureSamplers`; id 0 binds white.
@@ -2903,8 +2918,10 @@ matrix read 0.
 **Refused by name**, the rest drawn: the physical layers and the Refraction output (the layer's task), translucency
 (CM4), and what a target draws with that the frame does not have (its lighting, its opacities, its sprite textures).
 **A node that reads 0**, a named problem: a main-light node (CM4), a 2D light's (D16), the vertex colour in the vertex
-stage. **Not drawn at all** (the default surface): a fog graph (KSL, D12b), more than six textures or 1,024 bytes, and
-code that reads a name of Babylon's shaders (D22).
+stage. **Not drawn at all** (the default surface): a fog graph (KSL, D12b), more than six textures or 1,024 bytes,
+code that reads a name of Babylon's shaders it does not declare itself (D22), and code whose `uniforms` could be two
+things: declared at module scope (a redeclaration in Babylon's shader too), or declared under a keyword and read after
+the `#endif` (Babylon's shader draws that one).
 
 **A graph's normal output (FX2, 2026-12-27)** is read in the mesh's tangent frame where the mesh has tangents and normals (the frame the lit surface uses: MikkTSpace, `meshNormal.ts`), else in the screen derivatives' frame; front and back faces alike. A graph's slot code is given normalised vectors, so between vertices it can differ slightly from the lit surface's.
 
@@ -3150,7 +3167,9 @@ hand does not compose with an owner that has it, and is refused by name, as are 
 
 **Who gives the places** (`shaderRegistry.ts`): a shader's values are from byte 0 up and its textures from slot 4
 up; a plugin's from byte 1,024 down and from slot 9 down (10 and 11 are the draw's), at its first registration, for
-the core's life. So all the plugins of a core share 1,024 bytes and six slots; one with no room is refused by name.
+the core's life. So all the plugins of a core share 1,024 bytes and six slots; one with no room is refused by name. So is
+one whose owner is a name of the engine's shaders (`hair`, `skin`, `eye`, whatever begins with `myco_`) or, with a `-` made
+`_`, another plugin's: two owners of one name have one struct, and the composer would refuse the material's whole module.
 
 **Who writes the bytes** (`materialRows.ts`, `materialBlocks.ts`): the material writer alone, one block of 1,024
 bytes a row that has values, carved out of shared uniform buffers of 64, 256, 1,024, … blocks. A resolver fills

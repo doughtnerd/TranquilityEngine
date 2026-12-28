@@ -69,6 +69,7 @@ import type { MaterialSettings } from "../../../scene/material";
 import type { SurfaceInfo, TextureInfo } from "../../../scene/models";
 import type { TextureUsage } from "../../feature/services";
 import type { SlotContribution } from "../../feature/slots";
+import type { Material } from "../../Material";
 import type { MaterialPropertyValue } from "../../meshRenderer";
 import type { CoreHost } from "../CoreHost";
 import type { MaterialSurface } from "../MeshWriter";
@@ -117,6 +118,11 @@ export interface MaterialSource {
    * A name whose value is undefined has none.
    */
   readonly values: Readonly<Record<string, MaterialPropertyValue | undefined>> | null;
+  /**
+   * The script Material whose values are in `settings` or `values` (the asset's shared one, a renderer's instance), or
+   * null: for what it sets beside them, its keywords, which lie over the file's (`settings.keywords`) in a `graph`.
+   */
+  readonly material?: Material | null;
   /** The renderer's overrides of this slot (`setMaterialProperty(name, value, slot)`: linear colours), or null. */
   readonly slotValues: ReadonlyMap<string, MaterialPropertyValue> | null;
 }

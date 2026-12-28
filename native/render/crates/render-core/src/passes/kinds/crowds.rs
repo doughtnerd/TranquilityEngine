@@ -23,7 +23,7 @@ use super::crowd_shadow_cull::{
     cull_bindings, cull_repeats, Seen, ARGS, BAKE, CAMERA_VIEWS, CORNERS, CULL_STEP, FRAME, INSTANCE, LIST,
     PALETTE_ROWS, WORLDS,
 };
-use super::mesh::brings_code;
+use super::mesh::{brings_code, CASTER_HASHED};
 use super::{
     key, Buffer, BufferSlot, Call, CasterPlan, DataLayout, DrawRecord, Hook, Hooks, Instances, Kind, Run, Setup,
     ShaderWords, StreamLayout, ViewPlan, BASE_MAP, CASTER_COLOUR, CASTER_TURN,
@@ -160,6 +160,9 @@ impl Kind for Crowds {
                 let cutout = c.material_surface[at] == material_surface::CUTOUT;
                 if cutout {
                     variant |= GeometryVariant::CUTOUT;
+                    if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
+                        variant |= GeometryVariant::ALPHA_HASHED;
+                    }
                 }
                 if c.material_flags[at] & material_flags::DOUBLE_SIDED != 0 {
                     variant |= GeometryVariant::TWO_SIDED;
@@ -225,6 +228,9 @@ impl Kind for Crowds {
                     let radians = c.material_rotation[at];
                     if radians != 0.0 && radians.is_finite() {
                         variant |= u32::from(CASTER_TURN);
+                    }
+                    if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
+                        variant |= CASTER_HASHED;
                     }
                     tested = bin.material;
                 }
