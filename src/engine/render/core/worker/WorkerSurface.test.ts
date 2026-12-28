@@ -2434,6 +2434,133 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
         expect(pacing(s)).toMatchObject({ inFlight: 0, status: STATUS_OK, instances: 6 });
       });
 
+      describe("with nothing waiting for the worker (Q43)", () => {
+        /** The container resized, as a paused game's window is: the surface owes the World a frame at the new size. */
+        function resized(width: number): void {
+          container.clientWidth = width;
+          container.clientHeight = (width * 9) / 16;
+          observed!();
+        }
+
+        /** `n` of the page's animation frames, in which only the surface draws. */
+        async function animationFrames(n: number): Promise<void> {
+          for (let i = 0; i < n; i++) {
+            page.animationFrame();
+            await settle();
+          }
+        }
+
+        /** The page core's frames refused `most` times from here on, as one whose memory was not given; how many were built. */
+        function refusingFrames(most: number): { built: number } {
+          const count = { built: 0 };
+          const frame = CoreHostClass.prototype.frame;
+          vi.spyOn(CoreHostClass.prototype, "frame").mockImplementation(function (this: CoreHost, clock) {
+            const summary = frame.call(this, clock);
+            if (this.device === "page" && count.built++ < most) summary.refused = true;
+            return summary;
+          });
+          return count;
+        }
+
+        it("(a) a redraw that builds no packet, for a while: the frame is asked for again until one is sent", async () => {
+          const worker = new FakeWorker();
+          await drawn(worker);
+          await untilQuiet(worker);
+          refusingFrames(5);
+          resized(640);
+          await animationFrames(20);
+          expect(worker.frames().at(-1)).toMatchObject({ width: 640, height: 360 });
+          expect(saidOnce(warn, STOPPED)).toBe(0);
+        });
+
+        it("(a) and so for the World's own frame, whose change it was", async () => {
+          const worker = new FakeWorker();
+          const { world, s } = await drawn(worker);
+          await untilQuiet(worker);
+          refusingFrames(3);
+          const sent = worker.sentIds.length;
+          const cube = GameObject.create("d");
+          cube.transform!.position.set(4, 0, 0);
+          cube.addBehavior(MeshRenderer, { mesh: "builtin:cube" } as never);
+          await frames(s, world, 1);
+          expect(worker.sentIds).toHaveLength(sent);
+          await animationFrames(20);
+          expect(worker.sentIds.length).toBeGreaterThan(sent);
+          expect(pacing(s)).toMatchObject({ status: STATUS_OK, instances: 8 });
+        });
+
+        it("(a) for good: a bounded count of frames built, said once", async () => {
+          const worker = new FakeWorker();
+          await drawn(worker);
+          await untilQuiet(worker);
+          const count = refusingFrames(Infinity);
+          resized(640);
+          await animationFrames(MOST + 80);
+          expect(count.built).toBeGreaterThan(REFUSED_CELL_FRAMES);
+          expect(count.built).toBeLessThanOrEqual(MOST);
+          expect(saidOnce(warn, STOPPED)).toBe(1);
+        });
+
+        it("(a) a World that draws every frame builds each once, though none is sent", async () => {
+          const worker = new FakeWorker();
+          const { world, s } = await drawn(worker);
+          await untilQuiet(worker);
+          const count = refusingFrames(Infinity);
+          await frames(s, world, 30);
+          expect(count.built).toBe(30);
+        });
+
+        it("(b) a frame the core fails to draw, for a while: asked for again until it is drawn", async () => {
+          const worker = new FakeWorker();
+          await drawn(worker);
+          await untilQuiet(worker);
+          let failing = 5;
+          worker.rewrite = (m) => (m.type === "framed" && failing-- > 0 ? { ...m, status: STATUS_DEVICE } : m);
+          resized(640);
+          expect(await untilQuiet(worker)).toBe(6);
+          expect(saidOnce(warn, STOPPED)).toBe(0);
+        });
+
+        it("(b) for good: a bounded count of frames, said once", async () => {
+          const worker = new FakeWorker();
+          await drawn(worker);
+          await untilQuiet(worker);
+          worker.rewrite = (m) => (m.type === "framed" ? { ...m, status: STATUS_DEVICE } : m);
+          resized(640);
+          const asked = await untilQuiet(worker, 400);
+          expect(asked).toBeGreaterThan(REFUSED_CELL_FRAMES);
+          expect(asked).toBeLessThanOrEqual(MOST);
+          expect(saidOnce(warn, STOPPED)).toBe(1);
+        });
+
+        it("(c) a present surface refused for a while: frames are asked for until one is shown on it", async () => {
+          const worker = new FakeWorker();
+          await drawn(worker);
+          await untilQuiet(worker);
+          const configure = vi.spyOn(CoreHostClass.prototype, "presentConfigure");
+          for (let i = 0; i < 3; i++) configure.mockReturnValueOnce(STATUS_DEVICE);
+          resized(640);
+          await untilQuiet(worker);
+          expect(configure.mock.calls.map(([, width]) => width)).toEqual([640, 640, 640, 640]);
+          expect(configure.mock.results.at(-1)!.value).toBe(STATUS_OK);
+          expect(saidOnce(warn, STOPPED)).toBe(0);
+          expect(saidOnce(error, "cannot present to its canvas yet")).toBe(1);
+          expect(saidOnce(error, "execute_frame returned status"), "the core drew: its present surface is what failed").toBe(0);
+        });
+
+        it("(c) for good: a bounded count of frames, said once", async () => {
+          const worker = new FakeWorker();
+          await drawn(worker);
+          await untilQuiet(worker);
+          vi.spyOn(CoreHostClass.prototype, "presentConfigure").mockReturnValue(STATUS_DEVICE);
+          resized(640);
+          const asked = await untilQuiet(worker, 400);
+          expect(asked).toBeGreaterThan(REFUSED_CELL_FRAMES);
+          expect(asked).toBeLessThanOrEqual(MOST);
+          expect(saidOnce(warn, STOPPED)).toBe(1);
+        });
+      });
+
       it("a World that draws every frame is sent every frame, and nothing is said of the frames owed", async () => {
         const worker = new FakeWorker();
         const { world, route, s } = await drawn(worker);

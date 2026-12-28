@@ -54,7 +54,7 @@
  * Calls the module's `frame_begin`, `arena_ptr`, `packet_apply` and `results_ack` through `CoreHost.memory.call`:
  * `CoreHost.beginFrame` writes its records from the page's own objects, and the worker's records are the packet's.
  */
-import { CAPACITIES, DRAWABLE, FRAME_FLAGS, FRAME_SETTINGS, LOD_GROUP, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_OK, VIEW, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW } from "../abi";
+import { CAPACITIES, DRAWABLE, FRAME_FLAGS, FRAME_SETTINGS, LOD_GROUP, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_NOT_READY, STATUS_OK, VIEW, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW } from "../abi";
 import { createFrameStats } from "../../frameStats";
 import { CoreHost, type PlanResult } from "../CoreHost";
 import type { CoreDevice } from "../CoreMemory";
@@ -120,6 +120,11 @@ const PACKET_SETTINGS_AT = PACKET_CAPACITIES_AT + CAPACITIES.stride;
 const PACKET_FRAME_END = PACKET_SETTINGS_AT + FRAME_SETTINGS.stride;
 /** What `framed` says of a frame `execute_frame` did not run for. */
 export const NOT_RUN = -1;
+/**
+ * What `framed` says of a frame the core drew while it refuses the present surface or its size: nobody saw it, so the
+ * page asks for another, up to its bound (Q43), which is what tries the surface again. No status `execute_frame` answers.
+ */
+export const NOT_SHOWN = STATUS_NOT_READY;
 
 /** The most frames the worker waits between tries of a present surface the core keeps refusing (`CoreSurface.ts`' own). */
 const PRESENT_BACKOFF_MAX = 64;
@@ -685,7 +690,7 @@ export class WorkerCore {
       r.drawCalls = summary.drawCalls;
       r.triangles = summary.triangles;
     }
-    return code;
+    return code === STATUS_OK && this.presentRetryIn >= 0 ? NOT_SHOWN : code;
   }
 
   /** Every canvas camera's view row (kinds camera and preview) is shown on the present surface, as `frame/present.ts` has it. */
