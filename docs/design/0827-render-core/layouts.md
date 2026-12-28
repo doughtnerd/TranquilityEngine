@@ -3457,10 +3457,10 @@ as it was asked: one past the attached device's `maxBufferSize`, by the same rul
 (which has WebGPU's default, 256 MiB). It answers 1 otherwise, for a buffer a browser found no memory for too: that the
 browser says after the call, as an uncaptured error, and the core never by the mesh's name. The core keeps the bytes of
 a refused mesh and says it once a mesh handle ("mesh row 7 is not drawn: the device refused the buffer
-cascades/casters/vertices: …", `arg` the handle). The host counts such a mesh as not sent: it commits again each frame, with no `mesh_alloc`, and a static cell that waits for it is said by its
-model's name after 60 frames. **Of a core in a worker** (Q13, Q20) the worker does the asking again, for a mesh whose
-`mesh_commit` or `mesh_alloc` its core refused, and names in every `framed` each mesh refused as of that frame
-(`refusedMeshes`, protocol 9). The page's `meshCommit` answers no until a `framed` that was not `dropped`, of the frame
+cascades/casters/vertices: …", `arg` the handle). The host counts such a mesh as not sent: it commits again each frame,
+with no `mesh_alloc`, and a static cell that waits for it is said by its model's name after 60 frames.
+**Of a core in a worker** (Q13, Q20) the worker does the asking again, for a mesh whose `mesh_commit` or `mesh_alloc` its
+core refused, and names in every `framed` each mesh refused as of that frame (`refusedMeshes`, protocol 9). The page's `meshCommit` answers no until a `framed` that was not `dropped`, of the frame
 that carried the mesh's last bytes or a later one, does not name it (`worker/pageMeshes.ts`): a mesh counts as sent one
 or two frames later than on the page's own surface. An answer to an earlier frame says nothing of bytes sent since, nor
 of a freed mesh. A device replaced, or a worker started again, with such a mesh on its way: every mesh's bytes are
