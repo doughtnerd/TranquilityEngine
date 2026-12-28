@@ -22,18 +22,22 @@ use render_shader::{compose, Define};
 /// bytes it did, which is what the goldens show).
 const VARIANT_COUNT: usize = 400;
 /// FNV-1a 64 over every variant's geometry text, in variant order, each preceded by its bits (2 bytes, LE). Pinned
-/// again once, by seam S0h (from `0x5d08_dc25_8618_b1c9`), for eleven comment lines: see [`GEOMETRY_CODE_DIGEST`].
-const GEOMETRY_DIGEST: u64 = 0x306f_3c2a_54d3_9105;
+/// again by seam S0h (from `0x5d08_dc25_8618_b1c9`), for eleven comment lines: see [`GEOMETRY_CODE_DIGEST`].
+///
+/// All four digests were pinned again by task FX6 (from `0x306f_3c2a_54d3_9105`, `0xa700_ccad_b295_aff5`,
+/// `0xdc9a_4852_beb1_e97d` and `0x3a82_49b4_018f_41ed`), for lines of code: `world_normal` is the matrix's cofactors
+/// (its note and body, both texts), and the geometry fragment names its flags once (`let flags = in.flags;` and its use).
+const GEOMETRY_DIGEST: u64 = 0x4747_48cf_f79b_676d;
 /// The same over every variant's colour text (before seam S0h, `0x7bc1_64d4_ccdb_5341`).
-const COLOUR_DIGEST: u64 = 0xa700_ccad_b295_aff5;
+const COLOUR_DIGEST: u64 = 0xdaf6_9022_9e93_76dd;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on
 /// the templates as they were before the slots** (seam S0h's base). The slots moved eleven markers under the
 /// composer's conditionals, so [`GEOMETRY_DIGEST`] and [`COLOUR_DIGEST`] were pinned again then; these two were not,
 /// and never are for a change that adds slots: they show that no line of code moved.
-const GEOMETRY_CODE_DIGEST: u64 = 0xdc9a_4852_beb1_e97d;
+const GEOMETRY_CODE_DIGEST: u64 = 0x73ec_4499_71c6_0695;
 /// The same for the colour texts.
-const COLOUR_CODE_DIGEST: u64 = 0x3a82_49b4_018f_41ed;
+const COLOUR_CODE_DIGEST: u64 = 0x0e42_6b62_a765_6585;
 
 fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
     let mut bytes = Vec::new();

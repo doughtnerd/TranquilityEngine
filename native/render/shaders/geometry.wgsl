@@ -122,7 +122,8 @@
 //   NORMAL_MAP_OBJECT_SPACE  the normal map holds object-space normals (an HLOD proxy's atlas): no tangent frame; the
 //                        texel is turned to the world as a vertex normal is (`object_space_normal`). Babylon's
 //                        OBJECTSPACE_NORMALMAP (bumpFragment) likewise reads no strength. The instance's normal
-//                        matrix rides varyings 13 and 14, flat, so a kind with varyings of its own cannot have it.
+//                        matrix rides varyings 13, 14 and 4 (the flags' place: they ride `object_x.w`), flat, so a
+//                        kind with varyings of its own, or one that writes `flags`, cannot have it.
 //   ALPHA_HASHED         with CUTOUT: the alpha is tested against a hashed threshold (Wyman and McGuire, "Hashed Alpha
 //                        Testing", I3D 2017, the isotropic form; the engine's `render/hashedAlpha.ts`) centred on the
 //                        cutoff: a pixel at the cutoff stays half the time, one of alpha 1 always, one of 0 never. The
@@ -270,7 +271,12 @@ struct VertexOut {
     // This frame's and the previous frame's clip positions, each with its frame's jitter (pbr.vertex 144).
     @location(2) current: vec4f,
     @location(3) previous: vec4f,
+#ifdef NORMAL_MAP_OBJECT_SPACE
+    // The third column of the instance's normal matrix, in the flags' place (the flags ride `object_x.w`).
+    @location(4) @interpolate(flat) object_z: vec3f,
+#else
     @location(4) @interpolate(flat) flags: u32,
+#endif
 #ifdef NORMAL
     @location(5) normal: vec3f,
 #endif
@@ -301,7 +307,8 @@ struct VertexOut {
     @location(12) own1: vec4f,
 #endif
 #ifdef NORMAL_MAP_OBJECT_SPACE
-    // The instance's normal matrix (`object_frame`); `object_y.w` its crossfade.
+    // The instance's normal matrix (`object_frame`), its first two columns; `object_x.w` the draw's geometry flags as
+    // a number (a small whole one, held exactly), `object_y.w` the instance's crossfade.
     @location(13) @interpolate(flat) object_x: vec4f,
     @location(14) @interpolate(flat) object_y: vec4f,
 #endif
@@ -314,12 +321,19 @@ struct VertexOut {
 #endif
 }
 
-// The world normal of an instance (pbr.vertex 160, Babylon's instanced form, which the engine's batches draw with:
-// each axis divided by its squared length, which is the inverse transpose for a matrix whose axes are orthogonal).
+// The world normal of an instance: the matrix's cofactors (the cross products of its axes) times the normal, turned
+// round where the matrix mirrors, made unit length. The cofactor matrix is the inverse transpose times the determinant,
+// so this is the inverse transpose's direction for every matrix: a sheared one (a turned child of a stretched parent),
+// and one with an axis of no scale, where the inverse does not exist and the normal is the flattened surface's. A
+// normal nothing is left of (a face that kept no area) stays 0. Not Babylon's form (pbr.vertex 160, each axis divided
+// by its squared length: the same for orthogonal axes, up to 62 degrees off under shear, not a number without scale;
+// ruling R107). The casters' `world_normal` is this one word for word.
 fn world_normal(world: mat4x4f, normal: vec3f) -> vec3f {
-    let axes = mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz);
-    let scaled = normal / vec3f(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
-    return normalize(axes * scaled);
+    let across = cross(world[1].xyz, world[2].xyz);
+    let turned = mat3x3f(across, cross(world[2].xyz, world[0].xyz), cross(world[0].xyz, world[1].xyz)) * normal;
+    let length2 = dot(turned, turned);
+    let mirrors = dot(world[0].xyz, across) < 0.0;
+    return select(turned, -turned, mirrors) * inverseSqrt(select(length2, 1.0, length2 == 0.0));
 }
 
 #ifdef TANGENT
@@ -337,15 +351,12 @@ fn world_tangent(world: mat4x4f, tangent: vec4f) -> vec4f {
 
 #endif
 #ifdef NORMAL_MAP_OBJECT_SPACE
-// The normal matrix of an instance as two vectors: its first two columns, each axis divided by its squared length as
-// `world_normal` divides them, and in the first's w what `cross` of the two is multiplied by to give the third (the
-// axes are orthogonal, `world_normal`'s assumption; negative where the matrix mirrors).
-fn object_frame(world: mat4x4f) -> mat2x4f {
-    let x = world[0].xyz / dot(world[0].xyz, world[0].xyz);
-    let y = world[1].xyz / dot(world[1].xyz, world[1].xyz);
-    let z = world[2].xyz / dot(world[2].xyz, world[2].xyz);
-    let across = cross(x, y);
-    return mat2x4f(vec4f(x, dot(z, across) / dot(across, across)), vec4f(y, 0.0));
+// The normal matrix of an instance up to a scale: `world_normal`'s cofactors, turned round where the matrix mirrors.
+// All three columns: under shear, or with an axis of no scale, the third does not follow from the other two.
+fn object_frame(world: mat4x4f) -> mat3x3f {
+    let across = cross(world[1].xyz, world[2].xyz);
+    let side = select(1.0, -1.0, dot(world[0].xyz, across) < 0.0);
+    return mat3x3f(across * side, cross(world[2].xyz, world[0].xyz) * side, cross(world[0].xyz, world[1].xyz) * side);
 }
 
 #endif
@@ -452,7 +463,9 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
     out.previous = clip_position(view.prev_view_projection, instance.prev_world, in.position);
 #endif
 #endif
+#ifndef NORMAL_MAP_OBJECT_SPACE
     out.flags = instance.tags.x;
+#endif
 #ifdef FADE
 #ifndef NORMAL_MAP_OBJECT_SPACE
     out.fade = bitcast<f32>(instance.tags.y);
@@ -460,8 +473,9 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
 #endif
 #ifdef NORMAL_MAP_OBJECT_SPACE
     let object = object_frame(instance.world);
-    out.object_x = object[0];
-    out.object_y = vec4f(object[1].xyz, bitcast<f32>(instance.tags.y));
+    out.object_x = vec4f(object[0], f32(instance.tags.x));
+    out.object_y = vec4f(object[1], bitcast<f32>(instance.tags.y));
+    out.object_z = object[2];
 #endif
 #ifdef ALPHA_HASHED
     out.hashed_position = in.position;
@@ -628,10 +642,12 @@ fn green_up(normal_texel: vec3f) -> vec3f {
 
 #ifdef NORMAL_MAP_OBJECT_SPACE
 // The shading normal of an object-space normal map: the texel's normal turned to the world by the instance's normal
-// matrix (`object_frame`).
-fn object_space_normal(normal_texel: vec3f, x: vec4f, y: vec4f) -> vec3f {
+// matrix (`object_frame`'s columns), 0 where the matrix leaves nothing of it (as `world_normal`).
+fn object_space_normal(normal_texel: vec3f, x: vec3f, y: vec3f, z: vec3f) -> vec3f {
     let held = normal_texel * 2.0 - 1.0;
-    return normalize(x.xyz * held.x + y.xyz * held.y + cross(x.xyz, y.xyz) * (x.w * held.z));
+    let turned = x * held.x + y * held.y + z * held.z;
+    let length2 = dot(turned, turned);
+    return turned * inverseSqrt(select(length2, 1.0, length2 == 0.0));
 }
 
 #endif
@@ -889,7 +905,7 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
 #endif
 #ifdef NORMAL_MAP
 #if defined(NORMAL_MAP_OBJECT_SPACE)
-    normal = object_space_normal(normal_texel, in.object_x, in.object_y);
+    normal = object_space_normal(normal_texel, in.object_x.xyz, in.object_y.xyz, in.object_z);
 #elif defined(TANGENT) && defined(NORMAL)
     normal = perturb_normal_mesh(in.normal, in.tangent, normal_texel, material.surface.z);
 #else
@@ -1065,12 +1081,17 @@ fn fragment(in: VertexOut, @builtin(front_facing) front: bool) -> GeometryOut {
 #endif
     // pbrBlockPrePass 2-6 (above): 1 for every draw this template makes.
     let write = 1.0;
+#ifdef NORMAL_MAP_OBJECT_SPACE
+    let flags = u32(in.object_x.w);
+#else
+    let flags = in.flags;
+#endif
     var out: GeometryOut;
     out.view_depth = encode_view_depth(in.view_z, write);
 #ifdef SLOTS_SURFACE
     // The two values the slots may change: the normal target's alpha and the velocity target's blue, as
     // `encode_normal` and `encode_velocity` write them.
-    var normal_alpha = write * f32(in.flags);
+    var normal_alpha = write * f32(flags);
     var velocity_blue = write * material.extra.x;
     {
         let made = &surface;
@@ -1083,7 +1104,7 @@ fn fragment(in: VertexOut, @builtin(front_facing) front: bool) -> GeometryOut {
     out.normal = vec4f(view_normal(view.view, surface.normal), normal_alpha);
     out.velocity = vec4f(linear_velocity(in.current, in.previous, view.jitter), velocity_blue, write);
 #else
-    out.normal = encode_normal(view_normal(view.view, surface.normal), in.flags, write);
+    out.normal = encode_normal(view_normal(view.view, surface.normal), flags, write);
     out.velocity = encode_velocity(linear_velocity(in.current, in.previous, view.jitter), material.extra.x, write);
 #endif
     out.reflectivity = encode_reflectivity(surface.f0, surface.micro_surface, write);

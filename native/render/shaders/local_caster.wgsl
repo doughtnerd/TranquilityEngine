@@ -147,6 +147,17 @@ fn distance_metric(world: vec3f, light: vec3f, depth_values: vec2f, depth_bias: 
     return (distance + depth_values.x) / depth_values.y + depth_bias;
 }
 
+#ifdef NORMAL
+// The world normal, `geometry.wgsl`'s `world_normal` word for word (its note is there).
+fn world_normal(world: mat4x4f, normal: vec3f) -> vec3f {
+    let across = cross(world[1].xyz, world[2].xyz);
+    let turned = mat3x3f(across, cross(world[2].xyz, world[0].xyz), cross(world[0].xyz, world[1].xyz)) * normal;
+    let length2 = dot(turned, turned);
+    let mirrors = dot(world[0].xyz, across) < 0.0;
+    return select(turned, -turned, mirrors) * inverseSqrt(select(length2, 1.0, length2 == 0.0));
+}
+
+#endif
 #ifdef SLOTS
 #ifdef ATTRIBUTES
 #ifdef TANGENT
@@ -196,11 +207,7 @@ fn slots_vertex(in: VertexIn, world: mat4x4f) -> VertexCtx {
     //@slot vertex.position
     vertex.pos_world = (world * vec4f(vertex.pos_local, 1.0)).xyz;
 #ifdef NORMAL
-    {
-        let axes = mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz);
-        let scaled = vertex.normal / vec3f(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
-        vertex.normal = normalize(axes * scaled);
-    }
+    vertex.normal = world_normal(world, vertex.normal);
 #endif
     //@slot vertex.world
     //@slot worldPosition
@@ -232,11 +239,9 @@ fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
 #ifdef NORMAL
     if (local_view.bias.y != 0.0) {
 #ifdef SLOTS_VERTEX
-        var normal = slots.normal;
+        let normal = slots.normal;
 #else
-        let axes = mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz);
-        var normal = in.normal / vec3f(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
-        normal = normalize(axes * normal);
+        let normal = world_normal(world, in.normal);
 #endif
         // `SM_DIRECTIONINLIGHTDATA` 0: towards the light's position from this vertex
         let to_light = normalize(local_view.light.xyz - at.xyz);

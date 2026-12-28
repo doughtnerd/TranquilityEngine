@@ -336,33 +336,115 @@ fn invert_rigid(m: &M4) -> M4 {
 // ---------------------------------------------------------------------------------------------------------------------
 // The normal target (location 1): the shading normal, in view space, and the geometry flags.
 
-#[test]
-fn the_world_normal_is_the_inverse_transpose_of_the_instance_matrix() {
-    // Babylon: pbr.vertex 160 (an instance's normal: each axis divided by its squared length). The oracle is the
-    // textbook rule it stands for, the inverse transpose of the 3x3, which agrees for a matrix with orthogonal axes.
-    let world = trs(30f64.to_radians(), [2.0, 1.0, 0.5], [5.0, 6.0, 7.0]);
-    let normal = normalize([1.0, 1.0, 0.0]);
-    let m3 = |r: usize, c: usize| world[c * 4 + r];
-    // The inverse transpose by cofactors: (M^-1)^T = cof(M) / det(M).
-    let cof = |r: usize, c: usize| {
-        let rows: Vec<usize> = (0..3).filter(|&i| i != r).collect();
-        let cols: Vec<usize> = (0..3).filter(|&i| i != c).collect();
-        let minor = m3(rows[0], cols[0]) * m3(rows[1], cols[1])
-            - m3(rows[0], cols[1]) * m3(rows[1], cols[0]);
-        if (r + c).is_multiple_of(2) {
-            minor
-        } else {
-            -minor
-        }
+/// The direction a surface's normal has after `world` moves the surface, from the definition and not from a normal
+/// matrix: the cross product of two moved tangents, on the side the moved normal is on (a mirror turns the cross
+/// product round). `None` where the moved surface has no area.
+fn carried_normal(world: &M4, normal: [f64; 3]) -> Option<[f64; 3]> {
+    let normal = normalize(normal);
+    let aside = if normal[0].abs() < 0.6 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let t = normalize(cross(normal, aside));
+    let b = cross(normal, t); // t, b, normal: right-handed as x, y, z
+    let along = |v: [f64; 3]| {
+        let moved = transform(world, [v[0], v[1], v[2], 0.0]);
+        [moved[0], moved[1], moved[2]]
     };
-    let n = [
-        cof(0, 0) * normal[0] + cof(0, 1) * normal[1] + cof(0, 2) * normal[2],
-        cof(1, 0) * normal[0] + cof(1, 1) * normal[1] + cof(1, 2) * normal[2],
-        cof(2, 0) * normal[0] + cof(2, 1) * normal[1] + cof(2, 2) * normal[2],
-    ];
-    let want = normalize(n);
-    let got = eval("world_normal", &[m4(&world), v3(to32(normal))]);
-    assert_close(&got, &want, 1e-6, "world normal");
+    let n = cross(along(t), along(b));
+    let mirrors = dot(along([1.0, 0.0, 0.0]), cross(along([0.0, 1.0, 0.0]), along([0.0, 0.0, 1.0]))) < 0.0;
+    let area = dot(n, n).sqrt();
+    (area > 1e-12).then(|| normalize(if mirrors { scale(n, -1.0) } else { n }))
+}
+
+/// Instance matrices whose axes are orthogonal: a rotation times a scale, mirrored ones too.
+fn orthogonal_worlds() -> Vec<(&'static str, M4)> {
+    let turn = |angle| trs(angle, [1.0; 3], [0.0; 3]);
+    vec![
+        ("a scale", trs(30f64.to_radians(), [2.0, 1.0, 0.5], [5.0, 6.0, 7.0])),
+        ("small", trs(1.1, [0.001, 0.002, 0.0005], [5.0, 6.0, 7.0])),
+        ("large", trs(-2.0, [4000.0, 1000.0, 90.0], [0.0; 3])),
+        ("one axis turned round", trs(0.6, [-1.0, 1.0, 2.0], [0.0; 3])),
+        ("all three turned round", trs(0.6, [-2.0, -3.0, -0.25], [0.0; 3])),
+        ("two turned round", mul(&turn(0.3), &trs(0.9, [-1.0, 1.0, -1.0], [0.0; 3]))),
+    ]
+}
+
+/// Instance matrices whose axes are not orthogonal: a child turned under a parent that stretches it (sheared).
+fn sheared_worlds() -> Vec<(&'static str, M4)> {
+    let under = |parent: [f64; 3], angle: f64, child: [f64; 3]| {
+        mul(&trs(0.4, parent, [5.0, 6.0, 7.0]), &trs(angle, child, [1.0, 0.0, 0.0]))
+    };
+    let turned = std::f64::consts::FRAC_PI_4;
+    vec![
+        // the register's: the exact normal of the child's +Z face is 62 degrees from each axis over its squared length
+        ("a parent stretched along x", under([4.0, 1.0, 1.0], turned, [1.0; 3])),
+        ("both stretched", under([1.0, 3.0, 0.2], -0.7, [2.0, 0.5, 1.0])),
+        ("the parent mirrors", under([-4.0, 1.0, 1.0], turned, [1.0; 3])),
+        ("the child mirrors", under([4.0, 1.0, 1.0], turned, [1.0, 1.0, -1.0])),
+        ("both mirror", under([4.0, 1.0, -1.0], turned, [-1.0, 1.0, 1.0])),
+        ("small", under([0.004, 0.001, 0.001], turned, [1.0; 3])),
+    ]
+}
+
+const LOCAL_NORMALS: [[f64; 3]; 7] = [
+    [1.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0],
+    [0.0, 0.0, 1.0],
+    [0.0, 0.0, -1.0],
+    [1.0, 1.0, 0.0],
+    [0.6, 0.0, 0.8],
+    [-0.48, 0.64, 0.6],
+];
+
+#[test]
+fn the_world_normal_is_the_moved_surfaces_for_every_matrix() {
+    // Babylon (pbr.vertex 160, an instance's normal) divides each axis by its squared length, which is the inverse
+    // transpose only where the axes are orthogonal: under a stretched parent and a turned child it is up to 62 degrees
+    // off. The surface's own normal is right (ruling R107), so the oracle is the moved surface.
+    for (what, world) in orthogonal_worlds().into_iter().chain(sheared_worlds()) {
+        for normal in LOCAL_NORMALS {
+            let normal = normalize(normal);
+            let want = carried_normal(&world, normal).unwrap();
+            let got = eval("world_normal", &[m4(&world), v3(to32(normal))]);
+            assert_close(&got, &want, 1e-6, &format!("{what}: the normal {normal:?}"));
+        }
+    }
+}
+
+#[test]
+fn an_axis_of_no_scale_gives_the_flattened_surfaces_normal_and_never_a_nan() {
+    // A mesh flattened onto a plane: whatever faces the plane keeps its side of it; what lay along the flattened axis
+    // alone has no area and its normal is 0 (never not a number: one reaches every filter over the frame).
+    let flat = trs(0.6, [1.0, 0.0, 1.0], [5.0, 6.0, 7.0]);
+    let up = [0.0, 1.0, 0.0];
+    for (normal, want) in [
+        (up, up),
+        ([0.0, -1.0, 0.0], [0.0, -1.0, 0.0]),
+        (normalize([0.6, 0.3, -0.5]), up),
+        ([1.0, 0.0, 0.0], [0.0; 3]),
+    ] {
+        let got = eval("world_normal", &[m4(&flat), v3(to32(normal))]);
+        assert_close(&got, &want, 1e-6, &format!("{normal:?} on a flat mesh"));
+        let frame = eval("object_frame", &[m4(&flat)]);
+        let texel = normal.map(|x| x * 0.5 + 0.5);
+        let got = eval("object_space_normal", &object_space_args(texel, &frame));
+        assert_close(&got, &want, 1e-6, &format!("{normal:?} of a map on a flat mesh"));
+    }
+    for scales in [[0.0, 1.0, 0.0], [0.0; 3]] {
+        for normal in LOCAL_NORMALS {
+            let got = eval("world_normal", &[m4(&trs(0.6, scales, [0.0; 3])), v3(to32(normal))]);
+            assert_eq!(got, [0.0; 3], "{normal:?} under {scales:?}: no surface");
+        }
+    }
+    // and a mesh's own normal of 0
+    assert_eq!(eval("world_normal", &[m4(&trs(0.6, [1.0; 3], [0.0; 3])), v3([0.0; 3])]), [0.0; 3]);
+}
+
+/// `object_space_normal`'s arguments for a texel and the frame `object_frame` gave (its three columns).
+fn object_space_args(texel: [f64; 3], frame: &[f64]) -> Vec<String> {
+    let mut args = vec![v3(to32(texel))];
+    for column in frame.chunks(3) {
+        args.push(v3(to32([column[0], column[1], column[2]])));
+    }
+    args
 }
 
 #[test]
@@ -584,21 +666,15 @@ fn a_mirroring_instance_turns_the_tangents_handedness_so_the_bitangent_still_run
 #[test]
 fn an_object_space_normal_map_is_turned_to_the_world_as_a_vertex_normal_is() {
     // Babylon: bumpFragment's OBJECTSPACE_NORMALMAP, `normalize(mat3(normalMatrix) * (texel * 2 - 1))`; the oracle is
-    // the inverse transpose by its definition: the normal of a plane carried by the matrix (each axis over its squared
-    // length, for orthogonal axes).
-    for scales in [[1.0, 1.0, 1.0], [2.0, 1.0, 0.5], [-1.0, 1.0, 1.0], [-2.0, -3.0, -0.25]] {
-        let world = trs(0.6, scales, [5.0, 6.0, 7.0]);
+    // the moved surface's normal, as the vertex normal's.
+    for (what, world) in orthogonal_worlds().into_iter().chain(sheared_worlds()) {
         let frame = eval("object_frame", &[m4(&world)]);
-        let part = |at: usize| v4([frame[at] as f32, frame[at + 1] as f32, frame[at + 2] as f32, frame[at + 3] as f32]);
-        for held in [[0.0, 0.0, -1.0], [0.6, 0.0, 0.8], [-0.48, 0.64, 0.6]] {
+        for held in LOCAL_NORMALS {
+            let held = normalize(held);
             let texel = held.map(|x: f64| x * 0.5 + 0.5);
-            let got = eval("object_space_normal", &[v3(to32(texel)), part(0), part(4)]);
-            let mut want = [0.0; 3];
-            for axis in 0..3 {
-                let column = [world[axis * 4], world[axis * 4 + 1], world[axis * 4 + 2]];
-                want = add(want, scale(column, held[axis] / dot(column, column)));
-            }
-            assert_close(&got, &normalize(want), 1e-5, &format!("{held:?} under {scales:?}"));
+            let got = eval("object_space_normal", &object_space_args(texel, &frame));
+            let want = carried_normal(&world, held).unwrap();
+            assert_close(&got, &want, 1e-5, &format!("{what}: {held:?}"));
         }
     }
 }
