@@ -578,6 +578,7 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
         occlusion::forget(occlusion);
         casters::forget(casters);
     }
+    forget_lod_groups(lod, frame);
     if frame.switches & frame_flags::LOD_SELECT != 0 {
         feed_lod(lod, frame, whole & frame_flags::LOD_SELECT != 0);
     }
@@ -773,8 +774,19 @@ fn view_rows(frame: &FrameContext) -> usize {
         .min(cull::MAX_VIEWS) as usize
 }
 
+/// The LOD groups this plan freed, or whose row a packet gave another group, forgotten: whether the core selects this
+/// frame or not (the register's D38), since a plan names them once and the levels are kept while the switch is off.
+fn forget_lod_groups(state: &mut lod::LodState, frame: &FrameContext) {
+    let written = frame.scene.written(LodGroup::DESC.id);
+    // SAFETY: inside `plan`, after the scene published its tables; the lists are this plan's.
+    let (freed, renewed) = unsafe { (written.freed(), written.renewed()) };
+    for &row in freed.iter().chain(renewed) {
+        lod::forget_group(state, row);
+    }
+}
+
 /// Every view's LOD input from the view table and the views' parameters; then the LOD groups written this frame (or,
-/// `whole`, every live one), and the rows freed forgotten. A group row the stage has no room for is refused by it.
+/// `whole`, every live one). A group row the stage has no room for is refused by it.
 fn feed_lod(state: &mut lod::LodState, frame: &FrameContext, whole: bool) {
     let (views, params) = (frame.scene.views(), frame.scene.view_params());
     // SAFETY: inside `plan`, after the scene published its tables; each column is read once at a time.
@@ -847,9 +859,6 @@ fn feed_lod(state: &mut lod::LodState, frame: &FrameContext, whole: bool) {
             (1..flags.len()).for_each(&mut feed);
         } else {
             written.rows().iter().for_each(|&row| feed(row as usize));
-        }
-        for &row in written.freed().iter().chain(written.renewed()) {
-            lod::forget_group(state, row);
         }
     }
 }

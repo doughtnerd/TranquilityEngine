@@ -41,10 +41,21 @@ impl Page {
         views: &[(u32, LodView)],
         writes: impl FnOnce(&mut Host),
     ) -> Vec<u8> {
+        self.frame_of(number, flags | frame_flags::LOD_SELECT, views, writes)
+    }
+
+    /// The same with `flags` alone: a frame whose levels the core does not select, unless they say so.
+    fn frame_of(
+        &mut self,
+        number: u32,
+        flags: u32,
+        views: &[(u32, LodView)],
+        writes: impl FnOnce(&mut Host),
+    ) -> Vec<u8> {
         let host = &mut self.0;
         let settings = FrameSettings {
             frame: number,
-            flags: flags | frame_flags::LOD_SELECT,
+            flags,
             view_count: views.len() as u16,
             time: f64::from(number) * 0.1,
             lod_bias: 1.0,
@@ -300,6 +311,63 @@ fn a_group_in_a_row_used_again_starts_at_its_own_level_with_no_fade_from_the_one
             still_at(worker.seen(0, shown), 0);
         }
     }
+}
+
+/// The register's D38: the row is used again while the core selects no level (`LOD_SELECT` off), and then it does.
+#[test]
+fn a_group_in_a_row_used_again_while_selection_is_off_starts_at_its_own_level_with_no_fade() {
+    // the free and the next group each in a packet the worker took (a freed row), or merged (a renewed one)
+    for merged in [false, true] {
+        // near: level 0 by its height; and inside the hysteresis band, where a group that was at 1 stays
+        for z in [1.5, 1.0 / 0.51] {
+            let (mut page, mut worker) = (Page::new(), Worker::new());
+            let views = [(1, camera(EYE))];
+            let (mut group, mut shown) = (0, 0);
+            let bytes = page.frame(1, 0, &views, |host| {
+                group = add_group(host, &fading(4.0));
+                shown = host.drawable(common::row(group) as u32, false);
+            });
+            worker.frame(&bytes);
+            worker.frame(&page.frame(2, 0, &views, |_| {}));
+            still_at(worker.seen(0, shown), 1);
+
+            worker.frame(&page.frame_of(3, 0, &views, |_| {}));
+            let older = page.frame_of(4, 0, &views, |host| {
+                scene::free(&mut host.core.scene, LOD_GROUP, group);
+            });
+            let newer = page.frame_of(5, 0, &views, |host| {
+                let new = add_group(host, &fading(z));
+                assert_eq!(common::row(new), common::row(group), "the page hands the row out again");
+            });
+            if merged {
+                worker.frame(&page.merge(&older, &newer));
+            } else {
+                worker.frame(&older);
+                worker.frame(&newer);
+            }
+            worker.frame(&page.frame(6, 0, &views, |_| {}));
+            still_at(worker.seen(0, shown), 0);
+            worker.frame(&page.frame(7, 0, &views, |_| {}));
+            still_at(worker.seen(0, shown), 0);
+        }
+    }
+}
+
+/// What the switch costs the groups that stay: nothing. A level changed while it was off is a change when it is on.
+#[test]
+fn a_group_that_stays_keeps_its_level_while_selection_is_off() {
+    let (mut page, mut worker) = (Page::new(), Worker::new());
+    let mut shown = 0;
+    let bytes = page.frame(1, 0, &[(1, camera(EYE))], |host| {
+        let row = common::row(add_group(host, &fading(4.0))) as u32;
+        shown = host.drawable(row, false);
+    });
+    worker.frame(&bytes);
+    let near = [(1, camera([0.0, 0.0, 2.5]))];
+    worker.frame(&page.frame_of(2, 0, &near, |_| {}));
+    worker.frame(&page.frame(3, 0, &near, |_| {}));
+    let seen = worker.seen(0, shown);
+    assert_eq!((seen.level, seen.fade_level, seen.fading), (0, 1, true));
 }
 
 /// The other groups of such a packet are the ones the worker knows.
