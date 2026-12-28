@@ -13,11 +13,14 @@
  * **What is refused** ({@link PlacedGraph.refused}; each a phrase with who brings it) is left out and the rest drawn:
  * an output whose slot has no point in the templates, a target's lighting. {@link PlacedGraph.fault} is a graph that
  * cannot be drawn at all: a fog graph, more values or textures than a material holds, a project's own WGSL written
- * over Babylon's names, or one whose `uniforms` could be its own or its properties.
+ * over Babylon's names, or one whose `uniforms` could be its own or its properties. {@link PlacedGraph.faultWith} is
+ * what only some of its keywords bring: the materials that turn them on cannot be drawn, the others are.
  */
 import type { ShadingModel } from "../../feature/slots";
 import type { CompiledShaderGraph, PhysicalInput } from "../../shaderGraph/compile";
 import { CORE_TEXTURES_MOST, CORE_VALUES_BYTES_MOST, coreValueLayout } from "../../shaderGraph/coreWgsl";
+import { KEYWORD_PREFIX } from "../../../scene/shaderKeywords";
+import { mayKeep } from "../../shaderGraph/wgslConditionals";
 import { wgslNames } from "../../shaderGraph/wgslNames";
 import { MESH_NORMAL } from "./meshNormal";
 import type { ShaderCode } from "./shaderRegistry";
@@ -33,6 +36,8 @@ export interface PlacedGraph {
   readonly refused: readonly string[];
   /** Why none of it can be drawn, or null. */
   readonly fault: string | null;
+  /** Why it cannot be drawn by a material whose keywords set the defines `on` (`keywordDefines`), or null. */
+  readonly faultWith: (on: ReadonlySet<string>) => string | null;
   /** Its surface reads the vertex colour. */
   readonly vertexColor: boolean;
 }
@@ -65,13 +70,34 @@ const BABYLON_NAME = /^(?:(fragmentInputs|fragmentOutputs|vertexInputs|vertexOut
 /** What of a project's own WGSL cannot be drawn, by the names it reads and declares, or null. */
 function faultOfNames(code: string): string | null {
   for (const n of wgslNames(code)) {
-    if (n.name === "uniforms" && n.use === "module") return `its WGSL (or a texture property) declares "uniforms" at module scope, which is what its properties are read by: rename it`;
+    if (n.name === "uniforms" && n.use === "module" && !n.branch) return `its WGSL (or a texture property) declares "uniforms" at module scope, which is what its properties are read by: rename it`;
     if (n.name === "uniforms" && n.use === "conditional") return `its WGSL declares "uniforms" under a keyword and reads it after the #endif, where it is the function's own with the keyword and the properties without: rename the function's own`;
     const babylon = n.use === "free" ? BABYLON_NAME.exec(code.slice(n.start)) : null;
     if (babylon) return `its WGSL reads "${babylon[0]}", which ${/uMycoMainLight/.test(babylon[0]) ? "the render core's frame has from CM4" : "is a name of the Babylon renderer's shaders (task D22)"}`;
   }
   return null;
 }
+
+const NO_FAULT = (): null => null;
+
+/**
+ * {@link PlacedGraph.faultWith} of a project's own WGSL: a `uniforms` it declares at module scope in a conditional's
+ * branch is there with the keywords that keep the branch alone, and what reads it was written as the properties'
+ * (`coreWgsl.ts`, `projectCode`), so it is with those that the code is not what it says.
+ */
+function faultWithKeywords(code: string): PlacedGraph["faultWith"] {
+  const declared = wgslNames(code).filter((n) => n.name === "uniforms" && n.use === "module" && n.branch);
+  if (declared.length === 0) return NO_FAULT;
+  return (on) => {
+    // (every define a keyword sets begins so, and those of one the file has not are never set; a template's are not known here)
+    const define = (name: string): number | null | undefined => (on.has(name) ? 1 : name.startsWith(KEYWORD_PREFIX) ? null : undefined);
+    if (!declared.some((n) => mayKeep(code, n.start, define))) return null;
+    return `its WGSL declares "uniforms" at module scope with ${on.size === 0 ? "no keyword" : [...on].join(", ")} on, and that is what its properties are read by: rename it`;
+  };
+}
+
+/** A project's own WGSL in a compiled graph, with the compiler's around it. */
+const textOf = (c: CompiledShaderGraph): string => `${c.vertex.declarations}\n${c.vertex.body}\n${c.fragment.body}`;
 
 function faultOf(c: CompiledShaderGraph): string | null {
   if (c.target === "fog") return "a fog graph shades no surface; the core frame's fog is task D12b's";
@@ -80,7 +106,7 @@ function faultOf(c: CompiledShaderGraph): string | null {
   if (textures > CORE_TEXTURES_MOST) return `it reads ${textures} textures; a material of the render core's frame has ${CORE_TEXTURES_MOST} of its own`;
   const { bytes } = coreValueLayout(c.uniforms);
   if (bytes > CORE_VALUES_BYTES_MOST) return `its properties take ${bytes} bytes; a material of the render core's frame has ${CORE_VALUES_BYTES_MOST}`;
-  return faultOfNames(`${c.vertex.declarations}\n${c.vertex.body}\n${c.fragment.body}`);
+  return faultOfNames(textOf(c));
 }
 
 /**
@@ -105,7 +131,7 @@ fn mycoGraphNormal(pos: vec3f, n: vec3f, uv: vec2f, tangent: vec4f, mapped: vec3
 export function placeGraph(c: CompiledShaderGraph): PlacedGraph {
   const model = MODELS[c.target] ?? "default";
   const fault = faultOf(c);
-  if (fault !== null) return { model, code: [], uniforms: [], refused: [], fault, vertexColor: false };
+  if (fault !== null) return { model, code: [], uniforms: [], refused: [], fault, faultWith: NO_FAULT, vertexColor: false };
   const f = c.fragment, physical = f.physical ?? {};
   const code: ShaderCode[] = [];
   const add = (slot: ShaderCode["slot"], lines: readonly (string | null)[]): void => {
@@ -169,5 +195,5 @@ export function placeGraph(c: CompiledShaderGraph): PlacedGraph {
     f.emission ? "surface.emissive = mycoGraphEmission;" : null,
   ]);
   const uniforms = coreValueLayout(c.uniforms).values.map(({ uniform, type }) => ({ name: uniform.name, type }));
-  return { model, code, uniforms, refused, fault: null, vertexColor };
+  return { model, code, uniforms, refused, fault: null, faultWith: faultWithKeywords(textOf(c)), vertexColor };
 }

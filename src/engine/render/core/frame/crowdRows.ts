@@ -16,6 +16,11 @@
  * so running crowds do not blink; then every row is `NEW` once (its number may be another agent's, its clips' another's).
  * A replaced device loses the buffer: it is encoded and given again.
  *
+ * **Loaded again** (H7). A model whose file or import settings changed, and a bake whose file did (`Assets.onChanged`: a
+ * crowd baked again, or for the first time while it runs), go the same way: once loaded, the whole bake is encoded with
+ * them, and its rows and the model's new materials come in one frame. Until then the crowd draws what it did, as it does
+ * where the new file cannot be read.
+ *
  * **Materials.** An archetype draws with one material: the first its model's skinned meshes draw with, resolved as
  * Babylon's path does (the asset the model's import settings map its name to, once it gives a material, else the model's
  * own). A model whose
@@ -35,7 +40,7 @@ import type { World } from "../../../core/World";
 import { decodeCrowdClips } from "../../../models/crowd/clipsFile";
 import { decodeImpostor, type CrowdImpostor } from "../../../models/crowd/impostor";
 import { decodeVat } from "../../../models/crowd/vat";
-import { Assets } from "../../../scene/Assets";
+import { Assets, normalizeAssetPath } from "../../../scene/Assets";
 import { DEFAULT_SLOT, loadMeshes, meshesIfLoaded, type ModelMesh, type SurfaceInfo } from "../../../scene/models";
 import { CrowdAgentTable, type CrowdBakes } from "../../crowds/agents";
 import { crowdFramesOf, type CrowdFrameArchetype, type CrowdFrames, type CrowdViewTest } from "../../crowds/frames";
@@ -80,10 +85,17 @@ interface OwnMaterial {
 /** A model the crowds draw. */
 interface Model {
   readonly model: string;
+  /** The files its bakes are read from: palettes, vertex animation, impostor. */
+  readonly files: readonly [palettes: string, vat: string, impostor: string];
+  /** The latest reading of its bakes, by number: an earlier one's answer is not listened to. */
+  reading: number;
+  /** The bakes read last, and those the table has. */
+  read: CrowdBakes | null;
   bakes: CrowdBakes | null;
-  failed: boolean;
-  /** Its bake and meshes are in the table. */
-  drawn: boolean;
+  /** The meshes the table's bakes are drawn with; null until both are there. */
+  meshes: readonly ModelMesh[] | null;
+  /** Its materials are to be made again with the bake of the table's layout. */
+  renewed: boolean;
   material: OwnMaterial | null;
   card: OwnMaterial | null;
 }
@@ -104,7 +116,6 @@ export class CrowdRows {
   private readonly models = new Map<string, Model>();
   /** The same models, for the frame's walks (a Map's iterator allocates). */
   private readonly list: Model[] = [];
-  private readonly waiting: Model[] = [];
   private readonly names: string[] = [];
   /** The archetype rows, one an archetype of the table; kept while the World's, so a layout reuses them. */
   private readonly rows: number[] = [];
@@ -127,6 +138,12 @@ export class CrowdRows {
   private materials = -1;
   private readonly state: MaterialRowState = { kind: 0, flags: 0, alphaCutoff: 0 };
   private readonly said = new Set<string>();
+  /** Ends listening for changed files (`Assets.onChanged`), while there is a crowd. */
+  private unheard: (() => void) | null = null;
+  // (apart from `sync`: a closure there would cost every frame an object)
+  private readonly fileChanged = (path: string): void => {
+    for (const m of this.list) if (m.files.includes(path)) this.read(m);
+  };
   /** The main view's planes (origin-relative), and the test the crowds read (§4.3). */
   private readonly planes = new Float32Array(PLANES);
   private readonly viewTest: CrowdViewTest;
@@ -143,7 +160,7 @@ export class CrowdRows {
     };
   }
 
-  /** The World's crowds as they started or stopped since the last call, and the bakes that arrived. */
+  /** The World's crowds as they started or stopped since the last call, and the bakes and meshes that arrived, or arrived anew. */
   sync(world: World): void {
     const frames = crowdFramesOf(world);
     if (frames !== this.frames) {
@@ -156,19 +173,21 @@ export class CrowdRows {
       return;
     }
     const table = (this.table ??= new CrowdAgentTable(CROWD_AGENTS_MOST));
+    this.unheard ??= Assets.onChanged(this.fileChanged);
     if (table.syncFrames(frames)) this.follow(table, frames);
-    const waiting = this.waiting;
-    for (let i = waiting.length - 1; i >= 0; i--) {
-      const m = waiting[i]!;
-      if (!m.failed) {
-        if (m.bakes === null) continue;
-        const meshes = meshesIfLoaded(m.model);
-        if (meshes === null || meshes.length === 0) continue;
-        this.materialsOf(m, meshes);
-        m.drawn = true;
-        table.setBakes(m.model, m.bakes);
-      }
-      waiting.splice(i, 1);
+    const list = this.list;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i]!;
+      if (m.read === null) continue;
+      // (asked each frame: it is what loads a model again whose file changed)
+      const meshes = meshesIfLoaded(m.model);
+      if (meshes === null || meshes.length === 0 || (m.read === m.bakes && m.meshes !== null && sameMeshes(meshes, m.meshes))) continue;
+      const first = m.meshes === null;
+      m.meshes = meshes;
+      m.bakes = m.read;
+      if (first) this.materialsOf(m);
+      else m.renewed = true;
+      table.setBakes(m.model, m.bakes);
     }
   }
 
@@ -204,6 +223,7 @@ export class CrowdRows {
     const layout = table.layoutVersion;
     if (this.live !== null) {
       if (this.live.layout === layout) {
+        this.renew();
         this.before = false;
         this.count = count;
       } else if (this.live.layout === this.lastLayout && !moved) {
@@ -258,9 +278,11 @@ export class CrowdRows {
   /** Everything forgotten without a call (the core's rows went with it). */
   forget(): void {
     if (this.frames !== null) this.frames.view = null;
+    this.unheard?.();
+    this.unheard = null;
     this.frames = this.table = this.live = this.next = this.encoded = null;
     this.models.clear();
-    this.waiting.length = this.rows.length = this.list.length = 0;
+    this.rows.length = this.list.length = 0;
     this.count = this.lastCount = 0;
     this.lastLayout = this.empty = this.materials = -1;
     this.stale = false;
@@ -277,8 +299,6 @@ export class CrowdRows {
       this.drop(m.card);
       this.models.delete(m.model);
       this.list.splice(this.list.indexOf(m), 1);
-      const at = this.waiting.indexOf(m);
-      if (at >= 0) this.waiting.splice(at, 1);
       table.setBakes(m.model, null);
     }
     const rows = table.archetypes.length - this.rows.length;
@@ -290,35 +310,54 @@ export class CrowdRows {
   }
 
   private load(a: CrowdFrameArchetype): void {
-    const m: Model = { model: a.model, bakes: null, failed: false, drawn: false, material: null, card: null };
+    const files = [a.palettes, a.vat, a.impostor].map(normalizeAssetPath) as [string, string, string];
+    const m: Model = { model: a.model, files, reading: 0, read: null, bakes: null, meshes: null, renewed: false, material: null, card: null };
     this.models.set(a.model, m);
     this.list.push(m);
-    this.waiting.push(m);
     void loadMeshes(a.model).catch(() => undefined);
+    this.read(m);
+  }
+
+  /** Reads `m`'s bakes from their files, for {@link sync} to take. Where they cannot be read it keeps those it has, and says so. */
+  private read(m: Model): void {
+    const [palettes, vatFile, impostorFile] = m.files, reading = ++m.reading;
     // `Assets.bytes` throws for a file that is not there: as a rejection, through a promise
     const bytes = (path: string): Promise<Uint8Array> => Promise.resolve(path).then((p) => Assets.bytes(p));
     const optional = (path: string): Promise<Uint8Array | null> => bytes(path).then((b) => b, () => null);
-    void Promise.all([bytes(a.palettes), optional(a.vat), optional(a.impostor)]).then(
+    void Promise.all([bytes(palettes), optional(vatFile), optional(impostorFile)]).then(
       ([clips, vat, impostor]) => {
         const decoded = decodeCrowdClips(clips);
-        if (!decoded) throw new Error(`${a.palettes} isn't a crowd clips file of this version`);
-        m.bakes = { clips: decoded, vat: vat ? decodeVat(vat) : null, impostor: impostor ? decodeImpostor(impostor) : null };
+        if (!decoded) throw new Error(`${palettes} isn't a crowd clips file of this version`);
+        const read = { clips: decoded, vat: vat ? decodeVat(vat) : null, impostor: impostor ? decodeImpostor(impostor) : null };
+        if (m.reading === reading) m.read = read;
       },
     ).catch((e: unknown) => {
-      m.failed = true;
-      this.say(`${a.model} has no baked clips (${(e as Error).message ?? e}); run Bake crowd on its crowd set`);
+      if (m.reading === reading) this.say(`${m.model} has no baked clips (${(e as Error).message ?? e}); run Bake crowd on its crowd set`);
     });
+  }
+
+  /** The bake of the table's layout is drawn from now on: each model that came anew in it takes its new materials. */
+  private renew(): void {
+    const list = this.list;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i]!;
+      if (!m.renewed) continue;
+      m.renewed = false;
+      this.drop(m.material);
+      this.drop(m.card);
+      this.materialsOf(m);
+    }
   }
 
   // --- Materials ----------------------------------------------------------------------------------------------------
 
   /** The materials `m`'s agents and cards draw with (their rows are made in `write`). */
-  private materialsOf(m: Model, meshes: readonly ModelMesh[]): void {
-    const surfaces = crowdSurfaces(crowdParts(meshes));
+  private materialsOf(m: Model): void {
+    const surfaces = crowdSurfaces(crowdParts(m.meshes!));
     if (surfaces.length > 1) this.say(`${m.model} draws with ${surfaces.length} materials; its crowd draws with the first alone, "${surfaces[0]!.name}"`);
     m.material = this.own(m.model, surfaces[0] ?? DEFAULT_SLOT);
     const card = m.bakes!.impostor;
-    if (card !== null) m.card = this.own("", cardSurface(card));
+    m.card = card === null ? null : this.own("", cardSurface(card));
   }
 
   private own(model: string, surface: SurfaceInfo): OwnMaterial {
@@ -403,7 +442,7 @@ export class CrowdRows {
       const a = live.archetypes[g], meshes = live.meshes[g], m = a && this.models.get(a.model);
       const material = m?.material?.handle ?? 0, card = m?.card?.handle ?? 0;
       const ready = m !== undefined && material !== 0 && (m.card === null || card !== 0);
-      if (m !== undefined && m.drawn && !ready) done = false;
+      if (m !== undefined && m.meshes !== null && !ready) done = false;
       if (a === undefined || meshes === undefined || meshes[0] === 0 || !ready) {
         t.flags[row] = 0;
         continue;
@@ -450,7 +489,7 @@ export class CrowdRows {
     if (this.encoded?.layout !== layout) {
       this.encoded = null;
       const at = this.rows.map((row) => row & HANDLE_INDEX_MASK);
-      const bake = encodeCrowdBake(table, at, (model) => (this.models.get(model)?.drawn ? meshesIfLoaded(model) : null), BAKE_BYTES_MOST);
+      const bake = encodeCrowdBake(table, at, (model) => this.models.get(model)?.meshes ?? null, BAKE_BYTES_MOST);
       if (bake === null) this.say(`the crowds' bakes are more than ${BAKE_BYTES_MOST >>> 20} MiB together: no crowd is drawn`);
       else for (const left of bake.left) this.say(left);
       if (bake === null || !bake.meshes.some((meshes) => meshes[0] !== 0)) {
@@ -490,6 +529,13 @@ export class CrowdRows {
     this.said.add(what);
     console.warn(`[myco] crowds: ${what}.`);
   }
+}
+
+/** Whether `a` and `b` are the same meshes (a reference to one mesh of a model is answered with a new list each time). */
+function sameMeshes(a: readonly ModelMesh[], b: readonly ModelMesh[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 /** The surface an impostor's cards draw with: its colour atlas, whose first row is the cards' top. */

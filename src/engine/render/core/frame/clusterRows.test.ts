@@ -153,6 +153,8 @@ interface Port extends ClusterBytes {
   asked: number;
   /** The thresholds it was handed. */
   thresholds: number[];
+  /** The pages it took whose write the device refused after, as `unwritten` names them, until they are taken out. */
+  gone: [model: number, page: number][];
 }
 
 /** A port that takes what it is not told to refuse, and remembers what it was handed. */
@@ -176,6 +178,7 @@ function taking(): Port {
     limits: 0,
     asked: 0,
     thresholds: [],
+    gone: [],
     records: (model) => (port.noRecords ? 0 : (port.models.push(model), 7)),
     page: (model, index, bytes) => {
       port.asked++;
@@ -190,6 +193,7 @@ function taking(): Port {
     evict: (model, index) => {
       port.held -= sizes.get(`${model}:${index}`) ?? 0;
       sizes.delete(`${model}:${index}`);
+      port.gone = port.gone.filter(([row, page]) => row !== (model & HANDLE_INDEX_MASK) || page !== index);
       port.evicted.push(index);
     },
     limit: () => (port.limits++, port.limitBytes),
@@ -199,6 +203,12 @@ function taking(): Port {
       out.lost = port.losses;
       out.marks = port.marks;
       out.wanted = port.wanted;
+      out.unwritten = port.gone.length;
+    },
+    unwritten: (out) => {
+      const pairs = port.gone.slice(0, out.length / 2);
+      out.set(pairs.flat());
+      return pairs.length;
     },
     why: () => "no room",
   };
@@ -915,6 +925,37 @@ describe("cluster rows: what goes for a page that does not fit (K23)", () => {
     expect(port.evicted).toEqual([]);
   });
 
+  it("counts the pages whose reads travel as in: no more are read than find room once they land (K31)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    await makeHost(port);
+    budget = 3 * PAGE;
+    const from = source(), m = tall(from);
+    rows.acquire(m);
+    frame();
+    from.reads[0]!.land(new Uint8Array(PAGE));
+    mark(port, m, 20, [1], [0]);
+    frame(2);
+    from.reads[1]!.land(new Uint8Array(PAGE));
+    frame();
+    // room for one page more, and two are wanted
+    mark(port, m, 21, [2, 3], [0, 1]);
+    frame();
+    expect(from.reads.map((read) => read.page)).toEqual([0, 1, 2]);
+    mark(port, m, 22, [2, 3], [0, 1]);
+    frame();
+    expect(from.reads).toHaveLength(3);
+    // the read fails: its room is another's
+    from.reads[2]!.land(null);
+    mark(port, m, 23, [2, 3], [0, 1]);
+    frame();
+    expect(from.reads.map((read) => read.page)).toEqual([0, 1, 2, 3]);
+    from.reads[3]!.land(new Uint8Array(PAGE));
+    frame();
+    expect(resident(rows.modelOf(m))).toEqual([true, true, false, true]);
+    expect(port.evicted).toEqual([]);
+  });
+
   it("takes nothing out for a root that all that may go leaves too little room for in the pool", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const port = taking();
@@ -932,6 +973,77 @@ describe("cluster rows: what goes for a page that does not fit (K23)", () => {
     frame(4);
     expect(port.evicted).toEqual([]);
     expect(resident(rows.modelOf(cache))).toEqual([true, true, true, true]);
+  });
+});
+
+describe("cluster rows: a page the port took whose write the device refused (K28)", () => {
+  const row = (m: ClusterMesh): number => rows.modelOf(m) & HANDLE_INDEX_MASK;
+
+  it("counts it out with the pages that rest on it, and does not hand it again until every page is", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    await makeHost(port);
+    const m = tall(), other = tall();
+    rows.acquire(m, "Rock");
+    rows.acquire(other);
+    frame();
+    expect(resident(rows.modelOf(m))).toEqual([true, true, true, true]);
+    const { version } = rows;
+    port.gone = [[row(m), 1]];
+    frame();
+    expect(resident(rows.modelOf(m))).toEqual([true, false, false, false]);
+    expect(resident(rows.modelOf(other))).toEqual([true, true, true, true]);
+    expect(port.evicted).toEqual([2, 3, 1]);
+    expect(port.gone).toEqual([]);
+    expect(rows.drawn(m)).toBe(true);
+    expect(rows.version).toBe(version);
+    expect(warn.mock.calls.map(([text]) => String(text)).filter((text) => text.includes("\"Rock\""))).toHaveLength(1);
+    // wanted, it is neither handed nor read again, nor are the pages that rest on it
+    const { asked } = port;
+    for (let n = 20; n < 23; n++) {
+      mark(port, m, n, [1, 2, 3], [0]);
+      frame();
+    }
+    expect(port.asked).toBe(asked);
+    // a device replaced: every page again
+    host!.attachNullDevice();
+    frame();
+    expect(resident(rows.modelOf(m))).toEqual([true, true, true, true]);
+  });
+
+  it("draws the mesh plain when it is a root, and frees the budget of all of its pages", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    await makeHost(port);
+    budget = 5 * PAGE;
+    const m = tall();
+    rows.acquire(m);
+    frame();
+    const { version } = rows;
+    // more than one answer holds, in no order of theirs
+    port.gone = [3, 0, 2].map((page) => [row(m), page]);
+    frame();
+    expect(rows.drawn(m)).toBe(false);
+    expect(rows.version).not.toBe(version);
+    expect(resident(rows.modelOf(m))).toEqual([false, false, false, false]);
+    expect(port.held).toBe(0);
+    const other = tall();
+    rows.acquire(other);
+    frame(3);
+    expect(resident(rows.modelOf(other))).toEqual([true, true, true, true]);
+    expect(rows.drawn(m)).toBe(false);
+  });
+
+  it("drops every page of more than one answer of the core's", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    await makeHost(port);
+    const meshes = Array.from({ length: 40 }, () => tall());
+    for (const m of meshes) rows.acquire(m);
+    frame();
+    port.gone = meshes.map((m) => [row(m), 3]);
+    frame();
+    for (const m of meshes) expect(resident(rows.modelOf(m))).toEqual([true, true, true, false]);
   });
 });
 
@@ -1192,9 +1304,11 @@ describe("cluster rows over the core's own port", () => {
     expect(state()[5]).toBe(version);
     // no view culls these clusters: the core has read no marks back, and the port says so
     expect(state().slice(6)).toEqual([0, 0, 0]);
-    const said = { lost: -1, marks: -1, wanted: -1 };
-    new CoreClusterBytes(host!).state(said);
-    expect(said).toEqual({ lost: 0, marks: 0, wanted: 0 });
+    const said = { lost: -1, marks: -1, wanted: -1, unwritten: -1 };
+    const port = new CoreClusterBytes(host!);
+    port.state(said);
+    expect(said).toEqual({ lost: 0, marks: 0, wanted: 0, unwritten: 0 });
+    expect(port.unwritten(new Uint32Array(2))).toBe(0);
 
     // the last user gone: the core forgets the model and its pages
     rows.release(m);

@@ -14,7 +14,8 @@ import { hlodProxiesOf } from "../../hlod/proxies";
 import { _reloadLightmaps } from "../../lightmaps/worldLightmaps";
 import { LODGroup } from "../../meshRenderer";
 import { STATIC_ROW, STATIC_ROW_FLAGS, staticBlockRoute, type StaticBlockCell } from "../../staticBlocks";
-import { BATCH, BATCH_FLAGS, MATERIAL, SURFACE_FLAGS } from "../abi";
+import { BATCH, BATCH_FLAGS, CROWD_ARCHETYPE, CROWD_ARCHETYPE_FLAGS, MATERIAL, SURFACE_FLAGS } from "../abi";
+import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import { CASTER, CoreReach, EVERY, image, material, quad, renderer, SCENE, VIEWS, waves } from "./coreReach.testSupport";
 
 /** Models of the test's own, by reference: what the import pipeline would have made. */
@@ -190,10 +191,24 @@ describe("a crowd by its tiers, in every pass that draws it, refused nothing", (
         expect(r.refused()).toEqual([]);
         expect(r.reached()).toEqual(EVERY);
         if (hair) {
-          // (the hashed bit too is past those ten: the material row says it, and `crowds_code.rs` what it makes of each draw)
+          const hashed = tier === "High", archetypes = r.host.table(CROWD_ARCHETYPE), row = archetypes.flags.findIndex((flags) => (flags & CROWD_ARCHETYPE_FLAGS.LIVE) !== 0);
           for (const pass of VIEWS) expect(r.drewWith(pass, SCENE.CUTOUT), pass).toBe(true);
           for (const pass of CASTERS) expect(r.drewWith(pass, CASTER.CUTOUT), pass).toBe(true);
-          expect(r.host.table(MATERIAL).surfaceFlags.some((flags) => (flags & SURFACE_FLAGS.HASHED_ALPHA) !== 0)).toBe(tier === "High");
+          expect(r.host.table(MATERIAL).surfaceFlags.some((flags) => (flags & SURFACE_FLAGS.HASHED_ALPHA) !== 0)).toBe(hashed);
+          // The hashed bit too is past those ten, so each pass is asked by its keys: with that one bit gone from the
+          // material's row every pass draws with other pipelines, whose ten bits are the same, and where it was not
+          // there every pass draws with those it had. (`crowds_code.rs` says what the bit makes of each draw.)
+          const was = Object.fromEntries(EVERY.map((pass) => [pass, r.pipelines(pass)]));
+          // (the crowds' draws are made from the column anew each frame: no mark is needed)
+          r.host.table(MATERIAL).surfaceFlags[archetypes.material[row]! & HANDLE_INDEX_MASK]! &= ~SURFACE_FLAGS.HASHED_ALPHA;
+          await r.redraw();
+          const echo = (keys: readonly number[]): number[] => keys.map((key) => key & 0x3ff).sort();
+          for (const pass of EVERY) {
+            const now = r.pipelines(pass);
+            expect(now.some((key) => was[pass]!.includes(key)), `${pass}: as it was`).toBe(!hashed);
+            expect(echo(now), pass).toEqual(echo(was[pass]!));
+          }
+          expect([r.refused(), r.reached()]).toEqual([[], EVERY]);
         }
         if (!mapped) return;
         // (the pipeline's object-space bit is past the ten a draw's key repeats: the material row says the space)

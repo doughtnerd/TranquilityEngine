@@ -2841,7 +2841,7 @@ green would point the wrong way.
 | 13 | `object_x` | `NORMAL_MAP_OBJECT_SPACE` | the normal matrix's first column (`object_frame`: the instance matrix's cofactors, up to a scale), flat; in w the draw's geometry flags as a number |
 | 14 | `object_y` | `NORMAL_MAP_OBJECT_SPACE` | its second, and in w the crossfade in place of varying 8's own location |
 | 4 | `object_z` | `NORMAL_MAP_OBJECT_SPACE` | its third, in place of `flags` (FX6: under shear, or with an axis of no scale, it does not follow from the other two; no varying more, three numbers more) |
-| 15 | `hashed_position` | `ALPHA_HASHED` | the vertex's object-space position after a kind's vertex hook, before any slot |
+| 15 | `hashed_position` | `ALPHA_HASHED` | the vertex's object-space position after a kind's vertex hook, before any slot; a kind that poses its vertex writes the one before the pose (`kind_varyings`: a crowd's `crowd_rest`) |
 
 13 to 15 are of the kinds' varyings (from 13 on): **a kind that takes 13 or 14, or writes `flags`, can have no
 object-space map, and one that takes 15 no hashed cutout.** No kind of today that does is given either.
@@ -2863,10 +2863,11 @@ with the same statements from the same varying, so they keep the same texels.
 caster's module bits (`caster.rs`, `MODULE_BITS`). Their salt is 0: a light's record holds no dither index, and a map
 kept over frames could not follow one. `CasterTables` holds the column `material_surface_flags`, read for the flag.
 **A crowd** sets both from its material as a mesh does (`kinds/crowds.rs`, K19; its cards draw with their impostor's
-material, a plain cutout). Its caster vertex hook moves the vertex to the world, so it gives the agent's own space to
-the templates' `kind_hashed` (a private `vec4f` they declare under `HASHED`, w 1 once written), which varying 15 is
-then written from: the threshold is read at the scene passes' position, and a shadow's holes stay on an agent that
-walks. A kind that writes none is hashed at the position its hook leaves (the clusters', in the world: a kind that
+material, a plain cutout). The place is the vertex **before its pose** (`crowd_rest`, FX24's K30), in the agent's own
+space, in every pass, so the texels stay on an agent that walks and on a limb that swings. The scene passes' hook
+writes varying 15 with it (`kind_varyings`). The caster vertex hook gives it to the templates' `kind_hashed` (a private
+`vec4f` they declare under `HASHED`, w 1 once written), which varying 15 is then written from. A skinned mesh is to
+keep the same rule when its skinning lands (D14): today no vertex is posed before `in.position` is read. A kind that writes none is hashed at the position its hook leaves (the clusters', in the world: a kind that
 casts and moves its vertices is to write it).
 The hybrid never defines `HASHED`, and a set that only `HASHED` reaches is outside the resolver's pinned digests.
 
@@ -2891,7 +2892,10 @@ function's own. A row whose block the core has no buffer for draws the default s
 samplers with it, begins with `mycoOwn_` in the module (all but its two entry points, `surface` and `vertexOffset`), as
 does a parameter or a local, there or in a Custom Function, named `plugin`, `mycoTime` or `mycoResolution`, which the
 rewrite writes. So `fn plugin`, `struct Material` or a texture property `plugin` are the project's as in Babylon's
-shader. A device's message about the code has the name with that prefix.
+shader. A device's message about the code has the name with that prefix. A word of WGSL's own in its own place stays
+beside a declaration of the same spelling (`@builtin(position)`, `@interpolate(flat)`, `ptr<function, …>`, a texel
+format: FX24). A module-scope `uniforms` is refused by name; one in a conditional's branch only for the materials whose
+keywords keep that branch (`PlacedGraph.faultWith`), which draw the default surface.
 
 **Its keywords** are the material file's with the script Material's (`setKeyword`, of the asset's shared Material or a
 renderer's instance) over them, by name: the row's `keywords`, worked out again when either changes. A keyword the
@@ -2981,12 +2985,16 @@ group, cluster or page the model has not, is refused.
 **The token** is the row's `data`. An instance whose model row's `data` is not the store's token for that row is
 not walked (hidden in its record, counted): a row whose records are not in, or a row freed and made again.
 
-**`cluster_state`'s words** (eleven): pools lost (below), pages in the pool, models whose records are in, the pool's
+**`cluster_state`'s words** (twelve, then the pages the last one counts): pools lost (below), pages in the pool, models whose records are in, the pool's
 bytes, the bytes its pages take, a number that steps whenever records or a page come in or leave; then the frame
 of the latest marks read back (0: none yet), the pages those marks drew and the pages they wanted (Streaming,
 below); then (FX12) the pool's limit in effect, in bytes, and the store's last refusal as its `Refusal` plus 1 (0:
 none yet; 7, `PoolFull`: the pool has no room until a page leaves; 8, `StagingFull`: handed again after the next
-frame). A caller with room for fewer words gets the first ones.
+frame); then (FX24, K28) how many pages `cluster_page` took are out all the same, because the device refused the write
+of their bytes in the frame's upload, and two words for each of them: its model's row (an index, not a handle) and its
+index in the model. A page is named until `cluster_page` takes it out or hands it again, or its model is forgotten.
+The host takes each out with the pages that rest on it and does not hand it again until every page is; a mesh whose
+root is among them draws plain. A caller with room for fewer words gets the first ones.
 
 **The pool's limit is the device's** (FX12, K3). The host sets it when the core is given a device, and each device
 after: the smaller of the device's `maxStorageBufferBindingSize` and `maxBufferSize` (the pool is one buffer, bound

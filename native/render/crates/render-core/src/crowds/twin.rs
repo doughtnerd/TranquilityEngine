@@ -176,6 +176,9 @@ pub struct Pulled {
     pub normal: [f32; 3],
     pub uv: [f32; 2],
     pub colour: [f32; 3],
+    /// The place the hashed cutout's threshold is made from (`crowd_rest`): its vertex before the pose, the same
+    /// whatever the agent does.
+    pub hashed: [f32; 3],
 }
 
 fn turn(yaw: f32, v: [f32; 3]) -> [f32; 3] {
@@ -287,6 +290,7 @@ pub fn pull(
         normal: turn(yaw(CROWD_AGENT_HEADING), now.1),
         uv: [0.0; 2],
         colour: [1.0; 3],
+        hashed: if tier == Tier::Card { now.0 } else { vec3(bake, at) },
     };
     if tier == Tier::Card {
         let card_clip = bake[clip(false) + BAKE_CLIP_CARD];

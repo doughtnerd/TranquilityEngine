@@ -12,7 +12,7 @@ fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
     let local = crowd_local(corner, false);
     let turn = crowd_turn(crowd_yaw(corner, false), crowd_vec3(corner.agent + CROWD_AGENT_POSITION));
 #ifdef HASHED
-    kind_hashed = vec4f(local.position, 1.0);
+    kind_hashed = vec4f(crowd_rest(corner), 1.0);
 #endif
 #ifdef SLOTS_VERTEX
     // the slots see the agent's own space, as in the scene passes; `crowd_slots_end` gives the world's

@@ -322,6 +322,93 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
     expect(colour()).toEqual([0, 1, 0, 0.25]);
   });
 
+  /** The walker with `to` in the place of `from` in its JSON (as long as it). */
+  function edited(from: string, to: string): string {
+    const bytes = readFileSync(new URL(WALKER, FIXTURE)), at = bytes.indexOf(from);
+    expect([at > 0, to.length]).toEqual([true, from.length]);
+    bytes.write(to, at, "utf8");
+    return `data:application/octet-stream;base64,${bytes.toString("base64")}`;
+  }
+
+  /** What the crowd's one archetype row draws: its mesh's corners, its material's roughness, its bake, and whether it has cards. */
+  function drawnWith(): { corners: number; roughness: number; bake: number; cards: boolean } {
+    const row = archetypes()[0]!, t = host!.table(CROWD_ARCHETYPE), material = t.material[row]! & 0x3fffff;
+    return { corners: t.meshes[row * 5]! & 0x3fffff, roughness: host!.table(MATERIAL).roughness[material]!, bake: t.clips[row]!, cards: t.impostorMaterial[row] !== 0 };
+  }
+
+  it("follows a reloaded model: its new mesh and material, the old ones drawn whole until those are in (H7)", async () => {
+    const files: Record<string, unknown> = {};
+    Assets.addSource(Assets.fromObject(files));
+    const world = World.require();
+    camera();
+    const s = await start(world);
+    crowd(world, [1, 3, 4]);
+    await until(s, world);
+    for (let i = 0; i < 3; i++) await frame(s, world);
+    const was = drawnWith(), rows = [live(TABLE_CROWD_ARCHETYPE), live(TABLE_MATERIAL)];
+    expect(was).toMatchObject({ corners: 216, roughness: Math.fround(0.7), cards: true });
+
+    // the model alone, imported again with fewer triangles
+    files[WALKER] = edited('"count":216', '"count":108');
+    Assets.notifyChanged(WALKER);
+    let turned = false;
+    for (let i = 0; i < 400 && !turned; i++) {
+      await frame(s, world);
+      expect(drawnAgents(), `drawn whole in frame ${i}`).toHaveLength(3);
+      const now = drawnWith();
+      turned = now.bake !== was.bake;
+      expect(now.corners, "the mesh is its bake's").toBe(turned ? 108 : 216);
+    }
+    expect(turned).toBe(true);
+    expect([live(TABLE_CROWD_ARCHETYPE), live(TABLE_MATERIAL)], "the old rows went").toEqual(rows);
+
+    files[WALKER] = edited('"roughnessFactor":0.7', '"roughnessFactor":0.3');
+    Assets.notifyChanged(WALKER);
+    const half = drawnWith();
+    for (let i = 0; i < 400 && drawnWith().bake === half.bake; i++) {
+      expect(drawnWith(), "the old surface on the old mesh").toEqual(half);
+      await frame(s, world);
+    }
+    expect(drawnWith()).toMatchObject({ corners: 216, roughness: Math.fround(0.3), cards: true });
+    expect([live(TABLE_CROWD_ARCHETYPE), live(TABLE_MATERIAL)]).toEqual(rows);
+    // and it settles
+    const { bake } = drawnWith();
+    for (let i = 0; i < 5; i++) await frame(s, world);
+    expect(drawnWith().bake).toBe(bake);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("follows its model's bakes: one made while it runs is drawn, and one made again takes the old one's place (H7)", async () => {
+    const files: Record<string, unknown> = {}, BAKE = "late.glb.crowdclips", CARDS = "late.glb.crowdimpostor";
+    Assets.addSource(Assets.fromObject(files));
+    const world = World.require();
+    camera();
+    const s = await start(world);
+    crowd(world, [1, 3, 4], 0, archetype({ palettes: BAKE, vat: "late.glb.crowdvat", impostor: CARDS }));
+    for (let i = 0; i < 20; i++) await frame(s, world);
+    expect(drawnAgents()).toEqual([]);
+    expect(said()).toEqual([expect.stringContaining("run Bake crowd on its crowd set")]);
+
+    files[BAKE] = data(`${WALKER}.crowdclips`);
+    Assets.notifyChanged(BAKE);
+    await until(s, world);
+    const was = drawnWith();
+    expect(was.cards).toBe(false);
+    files[CARDS] = data(`${WALKER}.crowdimpostor`);
+    Assets.notifyChanged(CARDS);
+    for (let i = 0; i < 400 && !drawnWith().cards; i++) {
+      await frame(s, world);
+      expect(drawnAgents()).toHaveLength(3);
+    }
+    expect(drawnWith()).toMatchObject({ corners: was.corners, cards: true });
+    // a bake that cannot be read leaves the one it has
+    files[BAKE] = "data:application/octet-stream;base64,AAAA";
+    Assets.notifyChanged(BAKE);
+    for (let i = 0; i < 20; i++) await frame(s, world);
+    expect(drawnAgents()).toHaveLength(3);
+    expect(said()).toHaveLength(2);
+  });
+
   it("draws a model with no vertex animation or impostor on every tier with its skinned mesh, with no card material", async () => {
     const world = World.require();
     camera();

@@ -107,8 +107,8 @@ pub extern "C" fn cluster_pixel_error(pixels: f32) -> f32 {
     with(0.0, |i| render_core::clusters::set_pixel_error(&mut i.core, pixels))
 }
 
-/// The words [`cluster_state`] writes.
-pub const STATE_WORDS: usize = 11;
+/// The words [`cluster_state`] writes before the pages the device refused.
+pub const STATE_WORDS: usize = 12;
 
 /// `cluster_state(out_ptr, out_len) -> u32` (A0): how many times the pool's bytes were lost (the host hands every
 /// page again when the count steps). With `out_len` of 4 or more, writes at `out_ptr` as many of these
@@ -119,7 +119,10 @@ pub const STATE_WORDS: usize = 11;
 /// pages those marks had drawn and wanted; then (FX12, K3) the pool's limit in effect, in bytes
 /// ([`cluster_pool_limit`]), and the last refusal: its `store::Refusal` plus 1 (0: nothing refused yet), by which
 /// the host tells a page to hand again after the next frame (`StagingFull`) from one the pool has no room for
-/// until a page leaves (`PoolFull`). 0 without a core.
+/// until a page leaves (`PoolFull`); then (FX24, K28) how many pages are out because the device refused the write
+/// of their bytes, though [`cluster_page`] took them, and after it two words for each of those that fits: its
+/// model's row (an index, no handle) and its index in the model. A page is no longer among them once
+/// [`cluster_page`] took it out or handed it again. 0 without a core.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn cluster_state(out_ptr: u32, out_len: u32) -> u32 {
     with(0, |i| {
@@ -137,10 +140,14 @@ pub extern "C" fn cluster_state(out_ptr: u32, out_len: u32) -> u32 {
                 wanted,
                 store.pool_limit() as u32,
                 store.refusals().1.map_or(0, |last| last as u32 + 1),
+                store.pages_refused(),
             ];
+            let refused = store
+                .refused_pages()
+                .flat_map(|(row, page)| [row as u32, page as u32]);
             // SAFETY: the boundary's contract (see `bytes`).
             let out = unsafe { bytes_mut(out_ptr, out_len) };
-            for (out, word) in out.chunks_exact_mut(4).zip(words) {
+            for (out, word) in out.chunks_exact_mut(4).zip(words.into_iter().chain(refused)) {
                 out.copy_from_slice(&word.to_le_bytes());
             }
             words[0]

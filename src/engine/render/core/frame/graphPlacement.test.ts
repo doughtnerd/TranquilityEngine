@@ -131,6 +131,33 @@ fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {
   (*out).alpha = plugin_myco_graph(uniforms);
 }`;
 const NAMES: ShaderGraph["properties"] = [...PROPERTIES.slice(0, 2), { name: "plugin", type: "texture", value: "" }];
+/** Declarations that spell the language's own words, each beside the place that takes the word; and names that only begin as one of the engine's. */
+const LANGUAGE_CODE = `const position = 0.5;
+const flat = 1.0;
+const off = 1.0;
+const derivative_uniformity = 1.0;
+const function = 1.0;
+const read_write = 1.0;
+const rgba8unorm = 1.0;
+const xy = 1.0;
+struct Lane { @builtin(position) at: vec4f, @location(0) @interpolate(flat) id: u32 }
+fn saturate(x: f32) -> f32 {
+  return clamp(x, 0.0, position);
+}
+fn stored(t: texture_storage_2d<rgba8unorm, read_write>) -> vec2f {
+  return textureLoad(t, vec2i(0)).xy * xy * rgba8unorm * read_write;
+}
+@diagnostic(off, derivative_uniformity) fn gainΔ(p: ptr<function, f32>) -> f32 {
+  *p = *p * function;
+  return saturate(*p) * flat * off * derivative_uniformity;
+}
+fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {
+  var uniformsΔ = uniforms.Gain;
+  let sampled = textureSample(sampler, samplerSampler, s.uv);
+  (*out).baseColor = sampled.rgb;
+  (*out).alpha = gainΔ(&uniformsΔ);
+}`;
+const LANGUAGE: ShaderGraph["properties"] = [...PROPERTIES.slice(0, 1), { name: "sampler", type: "texture", value: "" }];
 /** The same in a Custom Function: ports and locals. */
 const NAMES_FUNCTION = `struct_like += uniforms * mycoTime;
 let plugin = struct_like;
@@ -172,6 +199,7 @@ const CASES: Record<string, () => CompiledShaderGraph> = {
     ),
   asset: () => asset(ASSET_CODE),
   "names-asset": () => asset(NAMES_CODE, { properties: NAMES }),
+  "names-language": () => asset(LANGUAGE_CODE, { properties: LANGUAGE }),
   "names-function": () => {
     const port = (name: string) => ({ name, type: "float" });
     const own = (id: string, inputs: string[], output: string, wgsl: string): GraphNode => node(id, "customFunction", { function: { name: "plugin", inputs: inputs.map(port), outputs: [port(output)], wgsl } as never });
@@ -274,6 +302,45 @@ describe("shader graphs in the core frame's slots", () => {
     expect(module.match(/fn mycoTime\(/g)).toHaveLength(1);
     // the properties it names are read where the composer has them, under a local of the block's name too
     expect(module).toContain("* plugin.myco_graph.Tint * ");
+  });
+
+  it("renames what an asset declares, and no word of the language's spelt the same, in its own code and in its textures' bindings", () => {
+    const module = placeGraph(asset(LANGUAGE_CODE, { properties: LANGUAGE })).code[0].wgsl;
+    for (const kept of [
+      "struct mycoOwn_Lane { @builtin(position) at: vec4f, @location(0) @interpolate(flat) id: u32 }",
+      "texture_storage_2d<rgba8unorm, read_write>) -> vec2f",
+      ".xy * mycoOwn_xy * mycoOwn_rgba8unorm * mycoOwn_read_write;",
+      "@diagnostic(off, derivative_uniformity) fn mycoOwn_gainΔ(p: ptr<function, f32>)",
+      "return mycoOwn_saturate(*p) * mycoOwn_flat * mycoOwn_off * mycoOwn_derivative_uniformity;",
+      "var uniformsΔ = plugin.myco_graph.Gain;",
+      "var mycoOwn_sampler: texture_2d<f32>;",
+      "var mycoOwn_samplerSampler: sampler;",
+    ]) expect(module).toContain(kept);
+    // a property named as a type its own bindings are written with
+    const typed = placeGraph(asset("fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).baseColor = textureSample(f32, f32Sampler, s.uv).rgb;\n}", { properties: [{ name: "f32", type: "texture", value: "" }] })).code[0].wgsl;
+    expect(typed).toContain("var mycoOwn_f32: texture_2d<f32>;");
+    expect(typed).toContain("textureSample(mycoOwn_f32, mycoOwn_f32Sampler, s.uv)");
+  });
+
+  it("refuses a `uniforms` declared at module scope in a conditional's branch with the keywords that keep the branch alone (B8)", () => {
+    const surface = "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).alpha = uniforms.Gain;\n}";
+    const placed = (before: string) => placeGraph(asset(`${before}\n${surface}`));
+    const declared = "struct Box { Gain: f32 }\nvar<private> uniforms: Box;";
+    const on = new Set(["KW_FROST"]), off = new Set<string>();
+    const faults = (before: string): boolean[] => {
+      const p = placed(before);
+      expect(p.fault).toBeNull();
+      // what draws reads the properties
+      expect(p.code[0]!.wgsl).toContain("(*out).alpha = plugin.myco_graph.Gain;");
+      return [off, on].map((keywords) => p.faultWith(keywords) !== null);
+    };
+    expect(faults(`#ifdef KW_FROST\n${declared}\n#endif`)).toEqual([false, true]);
+    expect(faults(`#ifndef KW_FROST\n${declared}\n#endif`)).toEqual([true, false]);
+    expect(faults(`#if defined(KW_FROST) && !defined(KW_GONE)\n${declared}\n#endif`)).toEqual([false, true]);
+    // a define the placement knows nothing of may be there
+    expect(faults(`#if defined(TWO_SIDED)\n${declared}\n#endif`)).toEqual([true, true]);
+    expect(placed(`#ifdef KW_FROST\n${declared}\n#endif`).faultWith(on)).toMatch(/declares "uniforms" at module scope.*KW_FROST.*rename it/);
+    expect(placeGraph(asset(ASSET_CODE)).faultWith(on)).toBeNull();
   });
 
   it("refuses by name a `uniforms` that no reading makes right: one at module scope, one under a keyword alone", () => {

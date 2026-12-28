@@ -141,6 +141,8 @@ const PLACED = new Set(["plugin", "mycoTime", "mycoResolution"]);
 const OWN = "mycoOwn_";
 /** What the compiler's own text calls in a shader asset by the asset's name for it. */
 const ASSET_ENTRIES = new Set(["surface", "vertexOffset"]);
+/** Whether `name` begins with {@link OWN} where a shader asset declares it at module scope (`uniforms` there is refused by its name). */
+const ownAtModule = (name: string): boolean => !ASSET_ENTRIES.has(name) && name !== "uniforms";
 
 /**
  * A project's own WGSL as the core's module can hold it.
@@ -148,16 +150,23 @@ const ASSET_ENTRIES = new Set(["surface", "vertexOffset"]);
  *   the properties (`uniforms.<Name>`) where the composer declares them. A parameter or a local named `uniforms` is the
  *   function's own, as WGSL says. Babylon's other `uMyco…` names stay, which `graphPlacement.ts` refuses by them.
  * - **Its names give way to the core's**: one it declares that hides what is written here (`plugin`, `mycoTime`) begins
- *   with {@link OWN}, and with `module` (a shader asset's whole text, its textures with it) so does every one it
- *   declares at module scope, where the templates and the composer declare theirs.
+ *   with {@link OWN}, and with `textures` (a shader asset's whole text, which reads its textures of these names) so does
+ *   every one it declares at module scope, where the templates and the composer declare theirs. A word of the language's
+ *   in its own place (`@builtin(position)`) is not a use of what the code declares under it.
+ *
+ * A `uniforms` it declares at module scope under a keyword alone is there with the keyword only, so what reads it reads
+ * the properties: with the keyword it is not drawn (`graphPlacement.ts`).
  */
-function projectCode(code: string, module: boolean): string {
+function projectCode(code: string, textures: readonly string[] | null): string {
   const names = wgslNames(code);
-  const own = new Set(names.filter((n) => (PLACED.has(n.name) && (n.use === "declared" || n.use === "module")) || (module && n.use === "module" && !ASSET_ENTRIES.has(n.name) && n.name !== "uniforms")).map((n) => n.name));
+  const own = new Set([
+    ...names.filter((n) => (PLACED.has(n.name) && (n.use === "declared" || n.use === "module")) || (textures && n.use === "module" && ownAtModule(n.name))).map((n) => n.name),
+    ...(textures ?? []).filter(ownAtModule),
+  ]);
   return replaceNames(code, (n) => {
-    if (n.use === "member") return null;
+    if (n.use === "member" || n.use === "language") return null;
     if (own.has(n.name)) return OWN + n.name;
-    return n.name === "uniforms" && n.use === "free" && !/^\s*\.\s*uMyco(?!(?:Time|Resolution)\b)/.test(code.slice(n.end)) ? VALUES : null;
+    return n.name === "uniforms" && (n.use === "free" || n.use === "global") && !/^\s*\.\s*uMyco(?!(?:Time|Resolution)\b)/.test(code.slice(n.end)) ? VALUES : null;
   })
     .replace(SHARED_TIME, "mycoTime()")
     .replace(SHARED_RESOLUTION, "mycoResolution()");
@@ -177,11 +186,10 @@ const CORE_LANGUAGE: GraphLanguage = {
   limitedIn: "the render core's frame yet",
 };
 
-/** The material's textures, bound in the order of `uniforms`. */
-const textureBindings = (uniforms: readonly CompiledUniform[]): string[] =>
-  uniforms
-    .filter((u) => u.type === "sampler2D")
-    .flatMap((u, i) => [`@group(1) @binding(${TEXTURE_BINDING + 2 * i}) var ${u.name}: texture_2d<f32>;`, `@group(1) @binding(${TEXTURE_BINDING + 2 * i + 1}) var ${u.name}Sampler: sampler;`]);
+/** The names a project's code reads its textures by: each texture's, then its sampler's, in the order of `uniforms`. */
+const textureNames = (uniforms: readonly CompiledUniform[]): string[] => uniforms.filter((u) => u.type === "sampler2D").flatMap((u) => [u.name, `${u.name}Sampler`]);
+/** The textures `names` ({@link textureNames}), bound in their order. */
+const textureBindings = (names: readonly string[]): string[] => names.map((name, i) => `@group(1) @binding(${TEXTURE_BINDING + i}) var ${name}: ${i % 2 === 0 ? "texture_2d<f32>" : "sampler"};`);
 
 /** `parts` with the frame's functions that they or `text` call, after them. */
 function withFrameFunctions(parts: string[], text: string): string {
@@ -193,7 +201,7 @@ function withFrameFunctions(parts: string[], text: string): string {
 function stageFunctions(vertex: WalkStage, fragment: WalkStage): string[] {
   const helpers = (Object.keys(HELPERS_WGSL) as HelperName[]).filter((h) => vertex.helpers.has(h) || fragment.helpers.has(h)).map(coreHelper);
   const own = new Map([...vertex.functions, ...fragment.functions]);
-  return [...helpers, ...[...own.values()].map((text) => projectCode(text, false))];
+  return [...helpers, ...[...own.values()].map((text) => projectCode(text, null))];
 }
 
 /** The vertex statements that fill the own varyings `text` reads. */
@@ -208,14 +216,16 @@ const ASSET_CALL = "mycoAssetSurface";
 export const CORE_DIALECT: SurfaceDialect = {
   language: CORE_LANGUAGE,
   graph({ keywords, uniforms, vertex, fragment, fragmentText, vertexText, tangentFrame, offset }) {
-    const parts = ["// Myco shader graph", ...(keywords.length ? [keywordConstantsWgsl(keywords)] : []), ...textureBindings(uniforms), ...stageFunctions(vertex, fragment)];
+    const parts = ["// Myco shader graph", ...(keywords.length ? [keywordConstantsWgsl(keywords)] : []), ...textureBindings(textureNames(uniforms)), ...stageFunctions(vertex, fragment)];
     return { vertex: withFrameFunctions(parts, [fragmentText, vertexText, offset ?? "", tangentFrame ? "mycoFaceNormal(" : ""].join("\n")), fragment: "", varyings: ownVaryings(fragmentText) };
   },
   asset({ uniforms, structs, code, surface, vertexOffset }) {
+    const textures = textureNames(uniforms);
     const parts = [
       "// Myco shader asset",
       structs,
-      projectCode([...textureBindings(uniforms), ...(surface || vertexOffset ? [code] : [])].join("\n"), true),
+      ...textureBindings(textures.map((name) => (ownAtModule(name) ? OWN + name : name))),
+      ...(surface || vertexOffset ? [projectCode(code, textures)] : []),
       ...(surface ? [`fn ${ASSET_CALL}(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  surface(s, out);\n}`, coreHelper("tangentFrame")] : []),
     ];
     return { vertex: withFrameFunctions(parts, `${CORE_DIALECT.assetVertex}\n${CORE_DIALECT.assetSurface}`), fragment: "", varyings: "" };

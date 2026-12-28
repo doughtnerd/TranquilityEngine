@@ -83,10 +83,18 @@ interface Drawn {
   readonly values: readonly CoreValue[];
   readonly valueBytes: number;
   readonly textures: readonly Texture[];
-  /** The bits (`MaterialColumns.keywords`) of the keywords each material drawn with it chose, by the file's own list of them. */
-  readonly chosen: WeakMap<Keywords, Uint32Array>;
+  /** What the keywords each material drawn with it chose come to, by the file's own list of them. */
+  readonly chosen: WeakMap<Keywords, Chosen>;
   /** The same with a script Material's keywords over the file's: for the file's list and the Material's `_keywordsVersion` they were made from. */
-  readonly scripted: WeakMap<Material, { readonly chosen: Keywords; readonly version: number; readonly bits: Uint32Array }>;
+  readonly scripted: WeakMap<Material, { readonly chosen: Keywords; readonly version: number; readonly made: Chosen }>;
+}
+
+/** A material's keywords as a shader has them. */
+interface Chosen {
+  /** Their bits (`MaterialColumns.keywords`). */
+  readonly bits: Uint32Array;
+  /** The shader's code cannot be drawn with them ({@link PlacedGraph.faultWith}): the material draws the default surface. */
+  readonly fault: boolean;
 }
 
 /** A material file's `keywords`: the same object until the file is read anew. */
@@ -250,7 +258,7 @@ class GraphShaders implements MaterialResolver {
 
   rowState(source: MaterialSource, _surface: SurfaceInfo, out: MaterialRowState): void {
     const drawn = this.build(source.graph!).drawn;
-    if (!drawn) return;
+    if (!drawn || this.keywords(drawn, source).fault) return;
     const { surface, compiled } = drawn;
     const blended = surface.kind === "transparent", prepass = blended && surface.depthPrepass;
     out.kind = blended ? MATERIAL_SURFACE_TRANSPARENT : surface.kind === "cutout" ? MATERIAL_SURFACE_CUTOUT : MATERIAL_SURFACE_OPAQUE;
@@ -264,6 +272,8 @@ class GraphShaders implements MaterialResolver {
     this.plain(out);
     const drawn = this.build(source.graph!).drawn;
     if (!drawn) return false;
+    const { bits, fault } = this.keywords(drawn, source);
+    if (fault) return false;
     if (!this.registered(drawn, source.graph!, host)) return false;
     for (let i = 0; i < drawn.values.length; i++) {
       const { uniform, offset, size } = drawn.values[i]!;
@@ -277,32 +287,40 @@ class GraphShaders implements MaterialResolver {
     if (blended && drawn.surface.depthPrepass) out.surfaceFlags |= SURFACE_FLAGS.DEPTH_PREPASS_TRANSPARENT;
     out.geometryFlags = blended ? 0 : GEOMETRY_FLAG_RECEIVES_DECALS;
     out.reactive = drawn.surface.reactive;
-    const chosen = source.settings?.keywords ?? NO_KEYWORDS, script = source.material;
-    const on = script && script._keywords.size !== 0 ? this.scriptedBits(drawn, chosen, script, source.path) : (drawn.chosen.get(chosen) ?? this.keywordBits(drawn, chosen, source.path));
-    out.keywords[0] = on[0]!;
-    out.keywords[1] = on[1]!;
+    out.keywords[0] = bits[0]!;
+    out.keywords[1] = bits[1]!;
     return this.textures(drawn, source.values, out, textures);
   }
 
-  /** The bits of the keywords a material's `chosen` turn on, kept with `drawn`; what of them it has not is said. */
-  private keywordBits(drawn: Drawn, chosen: Keywords, path: string): Uint32Array {
-    const bits = new Uint32Array(2);
-    resolveKeywords(drawn.compiled.keywords, chosen, (m) => this.warn(`${path}|${m}`, `${normalizeAssetPath(path)}: ${m}`));
-    for (const keyword of keywordDefines(drawn.compiled.keywords, chosen)) {
+  /** What the keywords of the material `source` come to, the file's with its script Material's over them. */
+  private keywords(drawn: Drawn, source: MaterialSource): Chosen {
+    const chosen = source.settings?.keywords ?? NO_KEYWORDS, script = source.material;
+    return script && script._keywords.size !== 0 ? this.scripted(drawn, chosen, script, source.path) : (drawn.chosen.get(chosen) ?? this.chosen(drawn, chosen, source.path));
+  }
+
+  /** What `chosen`, a material's keywords, come to, kept with `drawn`; what of them the shader has not, or cannot be drawn with, is said. */
+  private chosen(drawn: Drawn, chosen: Keywords, path: string): Chosen {
+    const bits = new Uint32Array(2), where = normalizeAssetPath(path);
+    resolveKeywords(drawn.compiled.keywords, chosen, (m) => this.warn(`${path}|${m}`, `${where}: ${m}`));
+    const on = keywordDefines(drawn.compiled.keywords, chosen);
+    for (const keyword of on) {
       const bit = drawn.keywords.indexOf(keyword);
       bits[bit >> 5]! |= 1 << (bit & 31);
     }
-    drawn.chosen.set(chosen, bits);
-    return bits;
+    const why = drawn.placed.faultWith(new Set(on));
+    if (why !== null) this.warn(`${path}|${why}`, `${where}: ${why}. It draws the default surface with these keywords.`);
+    const made: Chosen = { bits, fault: why !== null };
+    drawn.chosen.set(chosen, made);
+    return made;
   }
 
-  /** The bits with a script Material's keywords over the file's, made again when either's changed (a value of the Material's is no such change). */
-  private scriptedBits(drawn: Drawn, chosen: Keywords, script: Material, path: string): Uint32Array {
+  /** The same with a script Material's keywords over the file's, made again when either's changed (a value of the Material's is no such change). */
+  private scripted(drawn: Drawn, chosen: Keywords, script: Material, path: string): Chosen {
     const kept = drawn.scripted.get(script);
-    if (kept !== undefined && kept.chosen === chosen && kept.version === script._keywordsVersion) return kept.bits;
-    const bits = this.keywordBits(drawn, { ...chosen, ...Object.fromEntries(script._keywords) }, path);
-    drawn.scripted.set(script, { chosen, version: script._keywordsVersion, bits });
-    return bits;
+    if (kept !== undefined && kept.chosen === chosen && kept.version === script._keywordsVersion) return kept.made;
+    const made = this.chosen(drawn, { ...chosen, ...Object.fromEntries(script._keywords) }, path);
+    drawn.scripted.set(script, { chosen, version: script._keywordsVersion, made });
+    return made;
   }
 
   /** The surface the graph's code starts from: white, rough, with nothing of the default material's or the slot's. */
