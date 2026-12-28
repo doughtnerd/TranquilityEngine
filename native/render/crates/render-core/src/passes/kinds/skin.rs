@@ -13,6 +13,11 @@
 //!   skinned mesh are not traded for the memory);
 //! - **firsts**: a word an entry of the casters stage's instance streams: the entry's first output vertex.
 //!
+//! And two more for the casters, by the same entries: **worlds** (64 bytes) and **fades** (4), copies of the
+//! stage's `inst_world` and `inst_fade`. A shadow pass uploads its own from a base of its own (the lowest entry
+//! its rows draw) and counts a record's first instance from it, which no kind is told; a table by entry is only
+//! read right by a record whose instances are the kind's own buffers (`Instances::Buffers`), counted from 0.
+//!
 //! A skin instance's **range** is its level-0 mesh's vertex count, from a first vertex it keeps for as long as it
 //! lives (`skin::ranges`), so the frame before's position is where the kernel finds it. Vertex 0 is no instance's:
 //! a first vertex of 0 means "none", and the chunk then keeps the mesh's own vertex, the rest pose.
@@ -34,8 +39,10 @@
 //! An instance is drawn deformed once the kernel has written its range. In its first frame it is drawn deformed
 //! too when the kernel ran the frame before and already deforms another instance of the same mesh (so its sources
 //! are where the kernel reads, and the pass before the shadow maps writes the range before any draw reads it);
-//! otherwise it draws its rest pose for that frame. A range whose instances all draw their rest pose is left to
-//! the mesh kinds.
+//! otherwise it draws its rest pose for that frame. Once the outputs are there every range of a mesh with joints
+//! or morphs is the kind's, deformed or not (an instance with no first vertex keeps the mesh's own vertex in the
+//! kind's chunk), so a mesh does not change pipelines when its first deformed frame comes; until they are, and
+//! when the device has no memory for them, such a range is the mesh kinds'.
 //!
 //! # The buffers grow with content (task Q34's scope)
 //!
@@ -43,8 +50,8 @@
 //! vertices, made in one memory scope, whose answer is taken once a frame. Until the device says it made them
 //! the instances with no range draw their rest pose; then what the old buffers held is copied across, after the
 //! frame's kernel, and the next frame draws from the new ones. Buffers the device had no memory for are named
-//! once (`skin`, by the vertices asked), given up, and not asked for again at that size or above: the instances
-//! without a range keep their rest pose, the others their ranges.
+//! once (`skin`, by the vertices asked), given up, and not asked for again until the vertices needed are another
+//! number (content came or went): the instances without a range keep their rest pose, the others their ranges.
 //!
 //! # A steady frame allocates nothing
 //!
@@ -56,7 +63,8 @@ use alloc::vec::Vec;
 use render_abi::tables::{mesh_streams, pass_name, skin_flags, SKIN_OUTPUT_STRIDE};
 use render_abi::{Capacities, Drawable, Instance, Mesh, MorphWeight, SkinInstance};
 use render_device::{
-    buffer_usage, BufferCopy, ComputePipelineDesc, Device, ScopeAnswer, ScopeId, ShaderId, DISPATCH_GROUPS_MOST,
+    buffer_usage, BufferCopy, ComputePipelineDesc, Device, DeviceError, ScopeAnswer, ScopeId, ShaderId,
+    DISPATCH_GROUPS_MOST,
 };
 
 use super::mesh::{self, Records};
@@ -64,7 +72,7 @@ use super::{
     key, Buffer, BufferSlot, CasterPlan, DataLayout, DrawRecord, Hook, Hooks, Instances, Kind, Range, Run, Setup,
     ViewPlan,
 };
-use crate::gpu::{Label, PooledBuffer};
+use crate::gpu::{Label, PooledBuffer, KEEP_FRAMES};
 use crate::graph::spec::{Args, Given, Repeat, SpecRun};
 use crate::graph::{BufferDecl, GraphState, PassId};
 use crate::passes::CoreFrame;
@@ -104,12 +112,19 @@ struct Slot {
 struct Out {
     now: PooledBuffer,
     previous: PooledBuffer,
-    firsts: PooledBuffer,
+    /// The casters' three: **firsts**, **worlds**, **fades**.
+    casters: [PooledBuffer; 3],
     /// Vertices **now** and **previous** hold.
     capacity: u32,
-    /// Entries **firsts** holds.
+    /// Entries each of the casters' three holds.
     entries: u32,
 }
+
+/// The casters' buffers: their place in [`Out::casters`], the last word of their label, and their bytes an entry.
+const FIRSTS: usize = 0;
+const WORLDS: usize = 1;
+const FADES: usize = 2;
+const CASTERS: [(&str, u64); 3] = [("firsts", 4), ("worlds", 64), ("fades", 4)];
 
 /// Larger outputs the device has not answered for.
 #[derive(Clone, Copy, Debug)]
@@ -129,13 +144,16 @@ pub struct Skin {
     /// The frame's runs and work, as uploaded.
     runs: Vec<u32>,
     work: Vec<u32>,
-    /// The casters' first vertices, by entry of the casters stage's streams, and how many the frame wrote.
+    /// The casters' first vertices, by entry of the casters stage's streams, and the entries the frame's skinned
+    /// ranges are in: from `firsts_low` up to `firsts_used`.
     firsts: Vec<u32>,
     firsts_used: usize,
+    firsts_low: usize,
     out: Option<Out>,
     asked: Option<Asked>,
-    /// The vertices of outputs the device had no memory for: nothing that large is asked for again on it.
-    refused: Option<u32>,
+    /// The vertices needed when the device last had no memory for the outputs, and the frame it said so in: they
+    /// are asked for again when the need is another (and the pool has let the buffers given up go).
+    refused: Option<(u64, u32)>,
     /// The device the buffers and the ranges are of.
     epoch: u32,
     /// The frame the kind last began.
@@ -159,7 +177,7 @@ pub struct Skin {
 }
 
 fn bytes<T: Copy>(values: &[T]) -> &[u8] {
-    // SAFETY: only called with `u32` and `f32`: four bytes with no padding, and `u8` has no alignment to meet
+    // SAFETY: only called with `u32`, `f32` and arrays of `f32`: no padding, and `u8` has no alignment to meet
     // (the targets are little-endian: wasm, and the hosts the tests run on).
     unsafe { core::slice::from_raw_parts(values.as_ptr().cast(), core::mem::size_of_val(values)) }
 }
@@ -283,7 +301,8 @@ impl Skin {
 
     /// The casters' first vertices the frame wrote, by entry of the casters stage's streams.
     pub fn caster_firsts(&self) -> &[u32] {
-        &self.firsts[..self.firsts_used.min(self.firsts.len())]
+        let used = self.firsts_used.min(self.firsts.len());
+        &self.firsts[self.firsts_low.min(used)..used]
     }
 
     /// Once a frame, before anything of it is planned: another device holds nothing of the one before's.
@@ -308,6 +327,7 @@ impl Skin {
         let used = self.firsts_used.min(self.firsts.len());
         self.firsts[..used].fill(0);
         self.firsts_used = 0;
+        self.firsts_low = usize::MAX;
     }
 
     /// Whether the kernel ran in the frame before this one, on this device: its pipeline is made, so the frame's
@@ -515,18 +535,23 @@ impl Skin {
         if self.wanted == 0 || self.asked.is_some() || need <= u64::from(capacity) {
             return;
         }
+        let number = frame.frame.settings.frame;
+        if self
+            .refused
+            .is_some_and(|(refused, at)| refused == need || number.wrapping_sub(at) <= KEEP_FRAMES)
+        {
+            return;
+        }
         let vertices = (need.next_power_of_two().max(u64::from(VERTICES_LEAST))).min(u64::from(OUT_VERTICES_MOST)) as u32;
-        if u64::from(vertices) < need || self.refused.is_some_and(|refused| vertices >= refused) {
-            if self.refused.is_none() {
-                self.refused = Some(vertices);
-                frame.frame.results.push_refused(
-                    SKIN,
-                    vertices,
-                    format_args!(
-                        "skinned meshes draw their rest pose: {need} skin output vertices are past the {OUT_VERTICES_MOST} one buffer holds"
-                    ),
-                );
-            }
+        if u64::from(vertices) < need {
+            self.refused = Some((need, number));
+            frame.frame.results.push_refused(
+                SKIN,
+                OUT_VERTICES_MOST,
+                format_args!(
+                    "skinned meshes draw their rest pose: {need} skin output vertices are past the {OUT_VERTICES_MOST} one buffer holds"
+                ),
+            );
             return;
         }
         // the work list's room for every range the new outputs can hold (the only place the kind allocates after
@@ -546,43 +571,69 @@ impl Skin {
         let previous = frame
             .gpu
             .buffer(device, Label::new("skin", "kernel", "previous"), u64::from(vertices) * u64::from(PREVIOUS_STRIDE), usage);
-        // the casters' table keeps its size: the one there is, when there is one
-        let kept = self.out.filter(|out| out.entries == entries).map(|out| out.firsts);
-        let firsts = match kept {
-            Some(firsts) => Ok(firsts),
-            None => frame.gpu.buffer(
-                device,
-                Label::new("skin", "kernel", "firsts"),
-                u64::from(entries) * 4,
-                buffer_usage::STORAGE | buffer_usage::COPY_DST,
-            ),
+        // the casters' buffers keep their size: the ones there are, when there are
+        let kept = self.out.filter(|out| out.entries == entries).map(|out| out.casters);
+        let casters = match kept {
+            Some(casters) => casters.map(Ok),
+            None => CASTERS.map(|(name, bytes)| {
+                frame.gpu.buffer(
+                    device,
+                    Label::new("skin", "kernel", name),
+                    u64::from(entries) * bytes,
+                    buffer_usage::STORAGE | buffer_usage::COPY_DST,
+                )
+            }),
         };
         device.scope_close();
-        match (now, previous, firsts) {
-            (Ok(now), Ok(previous), Ok(firsts)) => {
+        match (now, previous, casters) {
+            (Ok(now), Ok(previous), [Ok(firsts), Ok(worlds), Ok(fades)]) => {
                 self.asked = Some(Asked {
                     scope,
                     out: Out {
                         now,
                         previous,
-                        firsts,
+                        casters: [firsts, worlds, fades],
                         capacity: vertices,
                         entries,
                     },
                 });
             }
-            (now, previous, firsts) => {
+            (now, previous, casters) => {
                 // refused at the call: what was made goes back, and the size is not asked for again
                 device.scope_forget(scope);
                 for buffer in [now, previous].into_iter().flatten() {
                     frame.gpu.buffer_release(buffer);
                 }
-                if let (Ok(firsts), None) = (firsts, kept) {
-                    frame.gpu.buffer_release(firsts);
+                if kept.is_none() {
+                    for buffer in casters.into_iter().flatten() {
+                        frame.gpu.buffer_release(buffer);
+                    }
                 }
                 self.refuse(frame, vertices);
             }
         }
+    }
+
+    /// The casters' buffers of the frame: the first vertices, the matrices and the fades of the entries the skinned
+    /// ranges drew, from the lowest to the highest (the entries between are written and not read).
+    fn write_casters<D: Device>(&self, frame: &mut CoreFrame<'_, D>, out: &Out) -> Result<(), DeviceError> {
+        let (low, high) = (self.firsts_low, self.firsts_used.min(self.firsts.len()));
+        if low >= high {
+            return Ok(());
+        }
+        let Some(instances) = frame.frame.scene.instances(frame.frame.casters.instances) else {
+            return Ok(());
+        };
+        // SAFETY: as `live`'s.
+        let (worlds, fades) = unsafe { (instances.column(Instance::inst_world), instances.column(Instance::inst_fade)) };
+        if worlds.len() < high || fades.len() < high {
+            return Ok(());
+        }
+        let at = low as u64;
+        let device = &mut *frame.device;
+        device.buffer_write(out.casters[FIRSTS].id, at * 4, bytes(&self.firsts[low..high]))?;
+        device.buffer_write(out.casters[WORLDS].id, at * 64, bytes(&worlds[low..high]))?;
+        device.buffer_write(out.casters[FADES].id, at * 4, bytes(&fades[low..high]))
     }
 
     /// The outputs the device made: what the old ones held is copied across (after the frame's kernel wrote
@@ -623,25 +674,34 @@ impl Skin {
             }
             frame.gpu.buffer_release(old.now);
             frame.gpu.buffer_release(old.previous);
-            if old.firsts != out.firsts {
-                frame.gpu.buffer_release(old.firsts);
+            if old.casters != out.casters {
+                for buffer in old.casters {
+                    frame.gpu.buffer_release(buffer);
+                }
             }
         }
         self.out = Some(out);
+        self.refused = None;
+        // (what was refused of this size before is over: a later refusal is said again)
+        frame.frame.results.made(SKIN, out.capacity);
     }
 
-    /// The outputs the device had no memory for: given up, said once, and not asked for again at that size.
+    /// The outputs the device had no memory for: given up, said once, and not asked for again while the need is
+    /// the same.
     fn give_up<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>, out: Out) {
         frame.gpu.buffer_release(out.now);
         frame.gpu.buffer_release(out.previous);
-        if self.out.is_none_or(|held| held.firsts != out.firsts) {
-            frame.gpu.buffer_release(out.firsts);
+        if self.out.is_none_or(|held| held.casters != out.casters) {
+            for buffer in out.casters {
+                frame.gpu.buffer_release(buffer);
+            }
         }
         self.refuse(frame, out.capacity);
     }
 
     fn refuse<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>, vertices: u32) {
-        self.refused = Some(vertices);
+        let need = u64::from(self.ranges.end().max(1)) + u64::from(self.wanted);
+        self.refused = Some((need, frame.frame.settings.frame));
         let bytes = u64::from(vertices) * u64::from(SKIN_OUTPUT_STRIDE + PREVIOUS_STRIDE);
         frame.frame.results.push_refused(
             SKIN,
@@ -760,9 +820,8 @@ impl Kind for Skin {
             if self.kernel {
                 status = self.upload(frame);
             }
-            if let (Some(out), true) = (self.out, self.firsts_used != 0) {
-                let used = self.firsts_used.min(self.firsts.len());
-                if frame.device.buffer_write(out.firsts.id, 0, bytes(&self.firsts[..used])).is_err() {
+            if let Some(out) = self.out {
+                if self.write_casters(frame, &out).is_err() {
                     status = Status::Device;
                 }
             }
@@ -808,21 +867,10 @@ impl Kind for Skin {
         let Some(out) = self.out else {
             return false;
         };
-        // a range none of whose instances is drawn deformed is the mesh kinds': their pipelines, the rest pose
-        let first = (range.first as usize).min(c.inst_row.len());
-        let end = (first + range.count as usize).min(c.inst_row.len());
-        let mut any = false;
-        for &row in &c.inst_row[first..end] {
-            let skin = skin_of(plan.frame, row);
-            any |= self.first_of(plan.frame, skin, vertices, true) != 0;
-        }
-        if !any {
-            return false;
-        }
         let data = [
             plan.buffer(Buffer::Pooled(out.now)),
             plan.buffer(Buffer::Pooled(out.previous)),
-            plan.buffer(Buffer::Pooled(out.firsts)),
+            plan.buffer(Buffer::Pooled(out.casters[FIRSTS])),
         ];
         if data.iter().any(|slot| slot.is_none()) {
             return false;
@@ -853,27 +901,27 @@ impl Kind for Skin {
         let rows = unsafe { instances.column(Instance::inst_row) };
         let first = (range.first as usize).min(rows.len()).min(self.firsts.len());
         let end = (first + range.count as usize).min(rows.len()).min(self.firsts.len());
-        let mut any = false;
-        for entry in first..end {
-            let skin = skin_of(frame, rows[entry]);
-            let vertex = self.first_of(frame, skin, vertices, false);
-            self.firsts[entry] = vertex;
-            any |= vertex != 0;
-        }
-        if !any {
-            return false;
-        }
-        self.firsts_used = self.firsts_used.max(end);
         let data = [
             plan.buffer(Buffer::Pooled(out.now)),
             plan.buffer(Buffer::Pooled(out.previous)),
-            plan.buffer(Buffer::Pooled(out.firsts)),
+            plan.buffer(Buffer::Pooled(out.casters[FIRSTS])),
         ];
-        if data.iter().any(|slot| slot.is_none()) {
-            self.firsts[first..end].fill(0);
+        // the range's instances from the kind's own worlds and fades: a pass counts its own from a base no kind
+        // is told, and the first vertices are by the entry
+        let own = [
+            plan.buffer(Buffer::Pooled(out.casters[WORLDS])),
+            plan.buffer(Buffer::Pooled(out.casters[FADES])),
+        ];
+        if data.iter().chain(&own).any(|slot| slot.is_none()) || first >= end {
             return false;
         }
-        mesh::caster_range_from(key::SKIN, range, plan, &data);
+        for entry in first..end {
+            let skin = skin_of(frame, rows[entry]);
+            self.firsts[entry] = self.first_of(frame, skin, vertices, false);
+        }
+        self.firsts_low = self.firsts_low.min(first);
+        self.firsts_used = self.firsts_used.max(end);
+        mesh::caster_range_from(key::SKIN, range, plan, &data, Some(own));
         true
     }
 

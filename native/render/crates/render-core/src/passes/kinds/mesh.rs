@@ -353,13 +353,21 @@ pub(super) fn brings_code(words: &ShaderWords) -> bool {
 
 /// Plans `range`'s casters in a shadow row, as draws of kind `kind`.
 pub(super) fn caster_range(kind: u8, range: &Range, plan: &mut CasterPlan<'_>) {
-    caster_range_from(kind, range, plan, &[]);
+    caster_range_from(kind, range, plan, &[], None);
 }
 
 /// [`caster_range`] with the kind's own data buffers `data` on each record ([`DrawRecord::with_data`]; none: the
-/// two mesh kinds'). The skin kind's casters are the mesh kinds' record for record but for them: its chunk moves
-/// each vertex to where the skin kernel put it (`super::skin`).
-pub(super) fn caster_range_from(kind: u8, range: &Range, plan: &mut CasterPlan<'_>, data: &[BufferSlot]) {
+/// two mesh kinds'), and its instances read from the kind's own worlds and fades `own` (by the range's entries
+/// of the casters stage's streams, [`Instances::Buffers`]) in place of the pass's. The skin kind's casters are
+/// the mesh kinds' record for record but for them: its chunk moves each vertex to where the skin kernel put it
+/// (`super::skin`), and reads which vertices by the entry.
+pub(super) fn caster_range_from(
+    kind: u8,
+    range: &Range,
+    plan: &mut CasterPlan<'_>,
+    data: &[BufferSlot],
+    own: Option<[BufferSlot; 2]>,
+) {
     let c = plan.tables;
     let (first, count) = (range.first, range.count);
     let batch = range.batch as usize;
@@ -463,7 +471,10 @@ pub(super) fn caster_range_from(kind: u8, range: &Range, plan: &mut CasterPlan<'
         let record = DrawRecord::mesh(kind, mesh_row as u32, mesh_handle)
             .with_vertices(layout, if coded { code_streams } else { 0 }, index_u32)
             .with_indices(index_start, index_count)
-            .with_instances(Instances::Packed { first, count })
+            .with_instances(match own {
+                Some(buffers) => Instances::Buffers { buffers, first, count },
+                None => Instances::Packed { first, count },
+            })
             .with_shader(shader);
         let record = if data.is_empty() { record } else { record.with_data(data) };
         // and a shader that is not the built-in reads the row's own block and textures (seam S0h)
