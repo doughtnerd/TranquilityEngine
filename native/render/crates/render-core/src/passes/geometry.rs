@@ -81,13 +81,15 @@
 
 use alloc::vec::Vec;
 
-use render_abi::tables::mesh_vertex_layout;
+use render_abi::tables::{mesh_stream_bytes, mesh_streams, mesh_vertex_layout};
 use render_device::{
     buffer_usage, BufferDesc, BufferId, Device, DeviceError, ScopeAnswer, ScopeId,
 };
 
 use super::kinds::streams::{self, At, MESH_STREAMS};
 use crate::gpu::LabelText;
+use crate::skin::layout::NONE;
+use crate::skin::sources::{Bound, Pieces, Shape, Source, Sources};
 use crate::refused::Refused;
 use crate::results::Results;
 use crate::scene::handles::index_of;
@@ -266,6 +268,8 @@ struct Entry {
     layout: u16,
     /// The `mesh_streams` bits of the streams that follow the interleaved vertices in the vertex bytes.
     streams: u16,
+    /// The morph targets of its `MORPHS` stream (the layout word's top byte); 0 without one.
+    targets: u8,
     /// All the vertex bytes: the interleaved vertices, then the streams.
     vertex_bytes: u32,
     index_bytes: u32,
@@ -294,8 +298,7 @@ impl Entry {
         };
         let (vertices, indices) = bytes.split_at(words(self.vertex_bytes) * 4);
         // the vertex bytes: the interleaved vertices, then each stream the mesh has, one entry a vertex
-        let each = vertex_bytes_of(self.layout, self.streams).unwrap_or(u32::MAX);
-        let count = (self.vertex_bytes / each) as usize;
+        let count = self.vertices() as usize;
         let interleaved = count * mesh_vertex_layout::stride(self.layout).unwrap_or(0) as usize;
         let (vertices, mut rest) = vertices.split_at(interleaved.min(vertices.len()));
         let mut parts: [&[u8]; BUFFERS] = [&[]; BUFFERS];
@@ -312,6 +315,57 @@ impl Entry {
         parts
     }
 
+    /// The mesh's vertices: its vertex bytes over the bytes one takes.
+    fn vertices(&self) -> u32 {
+        self.vertex_bytes / vertex_bytes_of(self.layout, self.streams, self.targets).unwrap_or(u32::MAX)
+    }
+
+    /// What the skin kernel reads of the staged bytes (`skin::sources`): the interleaved vertices, the tangents, and
+    /// the joints and the morph deltas, which follow the vertex-buffer streams in the vertex bytes. `None` for a
+    /// mesh with neither joints nor morphs.
+    fn skin(&self) -> Option<(Shape, Pieces<'_>)> {
+        if self.streams & streams::STORAGE_READS == 0 || self.staged.is_empty() {
+            return None;
+        }
+        let parts = self.parts();
+        let count = self.vertices();
+        // SAFETY: as `parts`.
+        let bytes: &[u8] = unsafe {
+            core::slice::from_raw_parts(self.staged.as_ptr().cast(), self.staged.len() * 4)
+        };
+        let drawn: usize = parts[0].len() + parts[2..].iter().map(|part| part.len()).sum::<usize>();
+        let vertex_bytes = (self.vertex_bytes as usize).min(bytes.len());
+        let rest = &bytes[drawn.min(vertex_bytes)..vertex_bytes];
+        let joints_8 = self.streams & mesh_streams::JOINTS_8 != 0;
+        let influences = match (self.streams & mesh_streams::JOINTS != 0, joints_8) {
+            (false, _) => 0,
+            (true, false) => 4,
+            (true, true) => 8,
+        };
+        let joint_bytes = if influences == 0 {
+            0
+        } else {
+            count as usize * mesh_stream_bytes(mesh_streams::JOINTS, joints_8) as usize
+        };
+        let (joints, morphs) = rest.split_at(joint_bytes.min(rest.len()));
+        let stride = mesh_vertex_layout::stride(self.layout).unwrap_or(0);
+        let shape = Shape {
+            vertices: count,
+            stride: stride / 4,
+            // (the normal follows the position)
+            normal: if mesh_vertex_layout::has_normal(self.layout) { 3 } else { NONE },
+            influences,
+            targets: u32::from(self.targets),
+        };
+        let pieces = Pieces {
+            vertices: parts[0],
+            tangents: parts[2],
+            joints,
+            morphs,
+        };
+        Some((shape, pieces))
+    }
+
     /// Buffers nothing was written to go before the bytes they wait beside do, so they are never drawn.
     fn hold_back(&mut self) {
         if !self.staged.is_empty() && !self.now.is_none() {
@@ -319,14 +373,19 @@ impl Entry {
         }
     }
 
-    /// The staged bytes into `now`'s buffers; the first part the device refused.
-    fn write<D: Device>(&self, device: &mut D) -> Result<(), (usize, DeviceError)> {
+    /// The staged bytes into `now`'s buffers; the first part the device refused. Then what the skin kernel reads of
+    /// them into `skin` (mesh row `row`'s): a refusal there refuses nothing of the mesh, which then draws its rest
+    /// pose ([`Sources::answers`] has the bytes to say).
+    fn write<D: Device>(&self, device: &mut D, skin: &mut Sources, row: u32) -> Result<(), (usize, DeviceError)> {
         for (part, (held, bytes)) in self.now.held.iter().zip(self.parts()).enumerate() {
             if !bytes.is_empty() {
                 device
                     .buffer_write(held.buffer, 0, bytes)
                     .map_err(|error| (part, error))?;
             }
+        }
+        if let Some((shape, pieces)) = self.skin() {
+            let _ = skin.put(device, row, self.handle, shape, &pieces);
         }
         Ok(())
     }
@@ -377,15 +436,25 @@ impl Mesh {
 
 /// The bytes a vertex of a mesh in `layout` with the streams `mask` takes in all: the interleaved vertex, then each
 /// stream's entry. `None` for a layout that is none.
-fn vertex_bytes_of(layout: u16, mask: u16) -> Option<u32> {
+fn vertex_bytes_of(layout: u16, mask: u16, targets: u8) -> Option<u32> {
     let mut bytes = mesh_vertex_layout::stride(layout)?;
     for stream in &streams::MESH {
         if mask & stream.bit != 0 {
             bytes += stream.stride;
         }
     }
+    // the streams the skin kernel reads: four or eight influences, and a delta a morph target
+    if mask & mesh_streams::JOINTS != 0 {
+        bytes += mesh_stream_bytes(mesh_streams::JOINTS, mask & mesh_streams::JOINTS_8 != 0);
+    }
+    if mask & mesh_streams::MORPHS != 0 {
+        bytes += mesh_stream_bytes(mesh_streams::MORPHS, false) * u32::from(targets);
+    }
     Some(bytes)
 }
+
+/// The bit of the layout word its morph target count starts at (the word's top byte).
+const TARGETS_SHIFT: u32 = 24;
 
 /// Every mesh row's geometry, by row, and the arena its buffers come from.
 #[derive(Debug, Default)]
@@ -396,7 +465,12 @@ pub(super) struct Geometry {
     waiting: Vec<u32>,
     /// The epoch of the device the buffers are of; 0 before the first.
     epoch: u32,
+    /// What the skin kernel reads of the meshes with joints or morphs (task D14).
+    skin: Sources,
 }
+
+/// What the skin sources' refusals are said under (`crate::refused`).
+const SKIN_SOURCES: &str = "skinSources";
 
 /// `bytes` up to the next multiple of 4, in 4-byte words.
 const fn words(bytes: u32) -> usize {
@@ -416,12 +490,18 @@ impl Geometry {
         layout: u32,
     ) -> *mut u8 {
         let row = index_of(mesh) as usize;
-        let mask = (layout >> 16) as u16;
+        let targets = (layout >> TARGETS_SHIFT) as u8;
+        let mask = ((layout >> 16) & 0xFF) as u16;
         let layout = layout & 0xFFFF;
-        if mask & !streams::VERTEX_BUFFERS != 0 {
+        // a stream nothing reads; eight influences without the stream they widen; targets without morphs, or
+        // morphs without targets
+        if mask & !(streams::VERTEX_BUFFERS | streams::STORAGE_READS) != 0
+            || mask & (mesh_streams::JOINTS | mesh_streams::JOINTS_8) == mesh_streams::JOINTS_8
+            || (mask & mesh_streams::MORPHS != 0) != (targets != 0)
+        {
             return core::ptr::null_mut();
         }
-        let Some(stride) = vertex_bytes_of(layout as u16, mask) else {
+        let Some(stride) = vertex_bytes_of(layout as u16, mask, targets) else {
             return core::ptr::null_mut();
         };
         if row == 0
@@ -457,6 +537,9 @@ impl Geometry {
         entry.refused = false;
         entry.layout = layout as u16;
         entry.streams = mask;
+        entry.targets = targets;
+        // (what the kernel read of the row before is not this mesh's)
+        self.skin.take_back(row as u32);
         entry.vertex_bytes = vertex_bytes;
         entry.index_bytes = index_bytes;
         entry.staged.as_mut_ptr().cast()
@@ -501,7 +584,7 @@ impl Geometry {
                     return Ok(Sent::Asked); // (nothing is written until it says yes)
                 }
                 entry
-                    .write(device)
+                    .write(device, &mut self.skin, row)
                     .map_err(|(part, error)| (part, error, device.refusal()))
             }
             Err(refused) => Err(refused),
@@ -537,8 +620,20 @@ impl Geometry {
             entries,
             arena,
             waiting,
+            skin,
             ..
         } = self;
+        // the skin sources' buffer: one the device had no memory for is said once, by its bytes
+        let refused = skin.answers(device);
+        if refused != 0 {
+            results.push_refused(
+                SKIN_SOURCES,
+                0u32,
+                format_args!(
+                    "skinned meshes draw their rest pose: the device has no memory for {refused} bytes of skin sources"
+                ),
+            );
+        }
         waiting.retain(|&row| {
             let Some(entry) = entries.get_mut(row as usize) else {
                 return false;
@@ -551,7 +646,7 @@ impl Geometry {
                 ScopeAnswer::Made => {
                     entry.now.scope = ScopeId::NULL;
                     if !entry.staged.is_empty() {
-                        if entry.write(device).is_err() {
+                        if entry.write(device, skin, row).is_err() {
                             // (the next commit tries again, and says what the device says to it)
                             arena.give_all(device, core::mem::take(&mut entry.now));
                             return false;
@@ -617,6 +712,7 @@ impl Geometry {
             return false;
         }
         let entry = core::mem::take(entry);
+        self.skin.take_back(index_of(mesh));
         self.arena.give_all(device, entry.now);
         self.arena.give_all(device, entry.old);
         true
@@ -664,6 +760,22 @@ impl Geometry {
         })
     }
 
+    /// Where the skin kernel reads mesh row `row`'s vertices, joints and morphs, if they are those of `handle` and
+    /// the mesh has joints or morphs (`skin::sources`).
+    pub fn skin_source(&self, row: u32, handle: u32) -> Option<Source> {
+        self.skin.get(row, handle)
+    }
+
+    /// The skin sources' buffer, as the kernel binds it; `None` while no skinned mesh was committed.
+    pub fn skin_bound(&self) -> Option<Bound> {
+        self.skin.bound()
+    }
+
+    /// Whether the skin sources' buffer of generation `generation` is still there (`Sources::holds`).
+    pub fn skin_holds(&self, generation: u32) -> bool {
+        self.skin.holds(generation)
+    }
+
     /// Says which device the buffers are asked of from now on (its `Device::epoch`). When it is another than the
     /// one before, no buffer made on that one is this one's, and none is destroyed here (its id may name something
     /// else now): every mesh is uncommitted again and the arena is empty. A commit and a seam both say it, whichever
@@ -674,6 +786,7 @@ impl Geometry {
         }
         self.epoch = epoch;
         self.arena.forget();
+        self.skin.forget();
         // (a scope went with its device, and what it had no memory for says nothing of this one)
         self.waiting.clear();
         for entry in &mut self.entries {

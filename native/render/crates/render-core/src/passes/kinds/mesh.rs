@@ -36,7 +36,7 @@ use render_shader::geometry::GeometryVariant;
 
 use super::streams::VERTEX_BUFFERS;
 use super::{
-    handed, mirrors, raster, CasterPlan, DrawRecord, Instances, Range, ShaderWords, ViewPlan,
+    handed, mirrors, raster, BufferSlot, CasterPlan, DrawRecord, Instances, Range, ShaderWords, ViewPlan,
     BASE_MAP, CASTER_COLOUR, CASTER_TURN,
 };
 use crate::scene::handles::index_of;
@@ -353,6 +353,13 @@ pub(super) fn brings_code(words: &ShaderWords) -> bool {
 
 /// Plans `range`'s casters in a shadow row, as draws of kind `kind`.
 pub(super) fn caster_range(kind: u8, range: &Range, plan: &mut CasterPlan<'_>) {
+    caster_range_from(kind, range, plan, &[]);
+}
+
+/// [`caster_range`] with the kind's own data buffers `data` on each record ([`DrawRecord::with_data`]; none: the
+/// two mesh kinds'). The skin kind's casters are the mesh kinds' record for record but for them: its chunk moves
+/// each vertex to where the skin kernel put it (`super::skin`).
+pub(super) fn caster_range_from(kind: u8, range: &Range, plan: &mut CasterPlan<'_>, data: &[BufferSlot]) {
     let c = plan.tables;
     let (first, count) = (range.first, range.count);
     let batch = range.batch as usize;
@@ -458,6 +465,7 @@ pub(super) fn caster_range(kind: u8, range: &Range, plan: &mut CasterPlan<'_>) {
             .with_indices(index_start, index_count)
             .with_instances(Instances::Packed { first, count })
             .with_shader(shader);
+        let record = if data.is_empty() { record } else { record.with_data(data) };
         // and a shader that is not the built-in reads the row's own block and textures (seam S0h)
         let record = if record.shader == ShaderWords::default() {
             record
