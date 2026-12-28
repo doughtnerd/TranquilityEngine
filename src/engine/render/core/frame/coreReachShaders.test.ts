@@ -93,6 +93,23 @@ describe("a material with code of its own, in every pass that draws it, refused 
       expect(write).toHaveBeenCalled();
     });
   }
+
+  // the engine's own shaders keep their values under these names: the plugin is left off by name, and the material draws
+  for (const [name, owner] of [["eye", "eye"], ["waves", "myco_graph"], ["waves", "myco-graph"], ["hair", "hair"]] as const) {
+    it(`${name} with a plugin that has the engine's name "${owner}"`, async () => {
+      const slots = [{ slot: "albedoBlock", wgsl: `surface.albedo *= plugin.${owner.replace("-", "_")}.level;` }] as const;
+      const write = vi.fn();
+      removers.push(registerMaterialFeatures({ name: "own", plugin: { owner, slots, uniforms: [{ name: "level", type: "f32" }] }, claims: () => true, write }));
+      const r = (reach.now = new CoreReach());
+      await r.start("High", await files(), async () => {
+        await loadModel("full.gltf");
+        renderer("full.gltf", { material: `${name}.material.json` });
+      });
+      expect(r.reached()).toEqual(EVERY);
+      expect(r.refused()).toEqual([expect.stringMatching(new RegExp(`contribution "${owner}" is not registered with the render core: .*the engine's own shaders`))]);
+      expect(write).not.toHaveBeenCalled();
+    });
+  }
 });
 
 describe("every tone curve, refused nothing", () => {

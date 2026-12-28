@@ -3149,7 +3149,9 @@ hand does not compose with an owner that has it, and is refused by name, as are 
 
 **Who gives the places** (`shaderRegistry.ts`): a shader's values are from byte 0 up and its textures from slot 4
 up; a plugin's from byte 1,024 down and from slot 9 down (10 and 11 are the draw's), at its first registration, for
-the core's life. So all the plugins of a core share 1,024 bytes and six slots; one with no room is refused by name.
+the core's life. So all the plugins of a core share 1,024 bytes and six slots; one with no room is refused by name. So is
+one whose owner is a name of the engine's shaders (`hair`, `skin`, `eye`, whatever begins with `myco_`) or, with a `-` made
+`_`, another plugin's: two owners of one name have one struct, and the composer would refuse the material's whole module.
 
 **Who writes the bytes** (`materialRows.ts`, `materialBlocks.ts`): the material writer alone, one block of 1,024
 bytes a row that has values, carved out of shared uniform buffers of 64, 256, 1,024, … blocks. A resolver fills
