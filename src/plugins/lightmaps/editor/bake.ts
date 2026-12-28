@@ -590,13 +590,16 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
   const file: LightmapsFile = { settings, inputHash: inputs.inputHash, atlases, renderers };
 
   // Write: the atlases, the file, then drop what an older bake left. The World reads them together, when all is done.
+  // All are encoded before the first is written: one that can't be leaves the bake there was.
   const folder = lightmapsFolderOf(options.scenePath);
+  const encoded: { full: string; png: Uint8Array }[] = [];
+  for (const { path, image } of images) encoded.push({ full: `${folder}/${path}`, png: await encodePng(image) });
+  if (signal?.aborted) throw abortError();
   const written: string[] = [];
   const allWritten = _beginBakeWrite(normalizeAssetPath(folder));
   try {
-    for (const { path, image } of images) {
-      const full = `${folder}/${path}`;
-      await project.writeBinary(full, await encodePng(image));
+    for (const { full, png } of encoded) {
+      await project.writeBinary(full, png);
       written.push(full);
     }
     const jsonPath = `${folder}/${LIGHTMAPS_FILE}`;
