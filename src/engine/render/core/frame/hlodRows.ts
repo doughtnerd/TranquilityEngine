@@ -21,9 +21,13 @@
  * **Occlusion** (ADR 0786 §2.4; `layouts.md` §12, `occlusion_role` 4; as `OcclusionPass.gatherProxyOccluders`): each
  * mesh's drawable names an occluder declared through an `Occluders` writer (one of its own, or the World's shared one
  * when given): the mesh's occluder geometry (`occluderGeometry`: its generated stand-in, else its own triangles up to
- * 512), its model-space box, opaque when the proxy is approximate (its baked surface is opaque) or its material asset
- * is. A mesh with no geometry, or not opaque, names none. The core then takes it as an occluder whatever its width, only
- * while its block is whole (`fade` 0): never while it dissolves and the cell's own objects fade in.
+ * 512), its model-space box, while what it draws with is opaque (its material rows, as they are drawn). A mesh with no
+ * geometry, or not opaque, names none. The core then takes it as an occluder whatever its width, only while its block
+ * is whole (`fade` 0): never while it dissolves and the cell's own objects fade in.
+ *
+ * **Materials that change** (`heldDraws.ts`, {@link HlodRows.materialsChanged}): a merged proxy's material file loaded
+ * after it was decoded, or changed, gives its drawable the batch a renderer's would have, and it occludes or not by
+ * what it draws with then.
  *
  * **The drawables**: flagged live, visible, occludable, casting, receiving and `FADE`; occlusion role `PROXY`; on
  * layer 0 (a proxy is a node of no layer); their batches have crossfade twins; owner 0; their world matrix the proxy's
@@ -44,11 +48,11 @@ import type { ModelMesh } from "../../../scene/models";
 import { hlodProxiesOf, type HlodProxies, type HlodProxyDecoded } from "../../hlod/proxies";
 import { BATCH_FLAGS, DRAWABLE_FLAGS, OCCLUSION_ROLE_PROXY, STATIC_BLOCK, STATIC_BLOCK_FLAGS } from "../abi";
 import { meshBounds } from "../../visibility/bounds";
-import { occluderGeometry, opaqueMaterial } from "../../visibility/occlusion/occluders";
+import { occluderGeometry } from "../../visibility/occlusion/occluders";
 import type { CoreHost, FrameCapacities } from "../CoreHost";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
 import { Occluders } from "../Occluders";
-import type { StaticBatch, StaticShared } from "./staticBlockRows";
+import { HeldDraws, type HeldDraw, type StaticShared } from "./heldDraws";
 
 const ALL_LAYERS = 0xffffffff;
 const NO_PATHS: readonly string[] = [];
@@ -82,7 +86,7 @@ interface ProxyOccluder {
 /** One decoded proxy's rows. */
 interface Entry {
   readonly proxy: HlodProxyDecoded;
-  readonly batches: StaticBatch[];
+  readonly draws: HeldDraw[];
   readonly handles: number[];
   /** Each mesh's occluder owner, or null for a mesh that occludes with nothing. */
   readonly occluders: (ProxyOccluder | null)[];
@@ -113,6 +117,8 @@ export class HlodRows {
   private readonly occluders: Occluders;
   /** The writer is this one's own (a new core declares everything again): not the World's shared one. */
   private readonly ownsOccluders: boolean;
+  /** What the drawables draw with, followed as their materials change. */
+  private readonly draws: HeldDraws;
   /** A drawable names its occluder once the core holds it. */
   private readonly declared = (owner: object, id: number): void => {
     const handle = (owner as ProxyOccluder).handle;
@@ -132,6 +138,7 @@ export class HlodRows {
   ) {
     this.occluders = occluders ?? new Occluders();
     this.ownsOccluders = occluders === undefined;
+    this.draws = new HeldDraws(shared);
   }
 
   /** The World's proxies as they were decoded or dropped since the last call. */
@@ -154,6 +161,11 @@ export class HlodRows {
       this.free(h);
       entries[h] = proxy === null ? null : this.hold(proxy);
     }
+  }
+
+  /** The material writer's answers moved (`MaterialRuns.version`), before {@link prepare}: each draw's batch is asked for again. */
+  materialsChanged(): void {
+    this.draws.follow();
   }
 
   /** The drawables of the proxies held, made or not. */
@@ -182,6 +194,17 @@ export class HlodRows {
     const entries = this.entries, opacity = this.proxies?.opacity, target = this.proxies?.target;
     const moved = this.originMoved;
     this.originMoved = false;
+    if (this.draws.advance()) {
+      for (const e of entries) {
+        if (!e) continue;
+        for (let i = 0; i < e.draws.length; i++) {
+          if (!e.draws[i]!.moved) continue;
+          if (e.handles[i] !== 0) this.writeDraw(e.handles[i]!, e.draws[i]!);
+          this.occlude(e, i);
+        }
+      }
+      this.draws.settle();
+    }
     for (let h = 0; h < entries.length; h++) {
       const e = entries[h];
       if (!e) continue;
@@ -216,6 +239,7 @@ export class HlodRows {
   private clear(): void {
     if (this.proxies?.drawable === this.drawable) this.proxies.drawable = null;
     this.entries.length = 0;
+    this.draws.forget();
     this.proxies = null;
     this.version = -1;
     this.drawables = this.blockRows = 0;
@@ -224,21 +248,16 @@ export class HlodRows {
   private hold(proxy: HlodProxyDecoded): Entry {
     const { header, meshes } = proxy;
     const approximate = header.baked !== undefined;
-    const batches: StaticBatch[] = [], handles: number[] = [], sortIds: number[] = [], occluders: (ProxyOccluder | null)[] = [];
+    const draws: HeldDraw[] = [], handles: number[] = [], sortIds: number[] = [], occluders: (ProxyOccluder | null)[] = [];
     // the meshes as drawn: the normal atlas said to be in object space (see the file's header)
     const drawn = header.baked?.normalSpace === "object" ? meshes.map(withObjectNormals) : meshes;
     for (let i = 0; i < meshes.length; i++) {
-      const mesh = meshes[i]!, material = approximate ? "" : (header.materials[i] ?? "");
-      batches.push(this.shared.hold(drawn[i]!, drawn, { material, materials: NO_PATHS }, BATCH_BITS, true));
+      const material = approximate ? "" : (header.materials[i] ?? "");
+      // (a proxy's meshes are of no model asset: no import settings map their surfaces)
+      draws.push(this.draws.hold(drawn[i]!, drawn, { mesh: "", material, materials: NO_PATHS }, BATCH_BITS, true));
       handles.push(0);
       sortIds.push(this.shared.sortId());
-      // as `OcclusionPass.proxyOccluder`: an approximate proxy's baked surface is opaque
-      const geometry = occluderGeometry(mesh);
-      if (geometry && (approximate || opaqueMaterial(material, [mesh]))) {
-        const owner: ProxyOccluder = { handle: 0 };
-        this.occluders.occluder(owner, [geometry], meshBounds(mesh), true);
-        occluders.push(owner);
-      } else occluders.push(null);
+      occluders.push(null);
     }
     const matrix = new Float64Array(16);
     matrix[0] = matrix[5] = matrix[10] = matrix[15] = 1;
@@ -247,13 +266,30 @@ export class HlodRows {
     matrix[14] = header.origin[2];
     this.drawables += meshes.length;
     this.blockRows++;
-    return { proxy, batches, handles, occluders, sortIds, matrix, block: 0, made: false, stage: Stage.Sending, shown: false, fade: NaN };
+    const entry: Entry = { proxy, draws, handles, occluders, sortIds, matrix, block: 0, made: false, stage: Stage.Sending, shown: false, fade: NaN };
+    for (let i = 0; i < meshes.length; i++) this.occlude(entry, i);
+    return entry;
+  }
+
+  /** Proxy mesh `i` occludes with its geometry while what it draws with is opaque: its occluder declared, or given back. */
+  private occlude(e: Entry, i: number): void {
+    const mesh = e.proxy.meshes[i]!, geometry = e.draws[i]!.batch.run.opaque ? occluderGeometry(mesh) : null, owner = e.occluders[i]!;
+    if (geometry !== null && owner === null) {
+      const made: ProxyOccluder = { handle: e.handles[i]! };
+      this.occluders.occluder(made, [geometry], meshBounds(mesh), true);
+      e.occluders[i] = made;
+    } else if (geometry === null && owner !== null) {
+      if (owner.handle !== 0) this.host.drawables.setOcclusion(owner.handle, OCCLUSION_ROLE_PROXY, 0);
+      owner.handle = 0;
+      this.occluders.release(owner);
+      e.occluders[i] = null;
+    }
   }
 
   /** A made proxy one step nearer to drawing (the file's header, "When a proxy may stand in"). */
   private advance(e: Entry): void {
     if (e.stage === Stage.Sending) {
-      for (let i = 0; i < e.batches.length; i++) if (!e.batches[i]!.mesh.sent) return;
+      for (let i = 0; i < e.draws.length; i++) if (!e.draws[i]!.batch.mesh.sent) return;
       e.stage = Stage.Warming; // listed by this frame, whose draws ask for its pipelines
     } else if (this.host.diagnostics().pipelinesPending === 0) e.stage = Stage.Drawable;
   }
@@ -262,10 +298,9 @@ export class HlodRows {
     const host = this.host, d = host.drawables;
     if (e.block === 0 && (e.block = host.alloc(STATIC_BLOCK.id)) === 0) return false;
     let done = true;
-    const levelRows = this.levelRows;
-    for (let i = 0; i < e.batches.length; i++) {
+    for (let i = 0; i < e.draws.length; i++) {
       if (e.handles[i] !== 0) continue;
-      const batch = e.batches[i]!;
+      const batch = e.draws[i]!.batch;
       if (batch.handle === 0 || batch.run.handles.length === 0) {
         done = false;
         continue;
@@ -276,9 +311,7 @@ export class HlodRows {
         continue;
       }
       e.handles[i] = handle;
-      levelRows.fill(batch.handle & HANDLE_INDEX_MASK);
-      d.setLevels(handle, levelRows, levelRows, batch.mesh.handle & HANDLE_INDEX_MASK);
-      d.setMaterials(handle, batch.run.handles[0]! & HANDLE_INDEX_MASK, batch.run.handles.length);
+      this.writeDraw(handle, e.draws[i]!);
       d.setFlags(handle, DRAW_FLAGS, 1, NO_VIS_SLOT, e.sortIds[i]!, 0, 0);
       // its occluder once the core holds it (else `declared` names it when a flush declares it)
       const owner = e.occluders[i];
@@ -288,6 +321,14 @@ export class HlodRows {
       host.transforms.writeWorld(handle, e.matrix, 0);
     }
     return done;
+  }
+
+  /** What drawable `handle` draws with: its batch at every level and as a caster, and its material rows. */
+  private writeDraw(handle: number, draw: HeldDraw): void {
+    const d = this.host.drawables, batch = draw.batch, levelRows = this.levelRows;
+    levelRows.fill(batch.handle & HANDLE_INDEX_MASK);
+    d.setLevels(handle, levelRows, levelRows, batch.mesh.handle & HANDLE_INDEX_MASK);
+    d.setMaterials(handle, batch.run.handles[0]! & HANDLE_INDEX_MASK, batch.run.handles.length);
   }
 
   /** A proxy's block row, as `e.shown` and `e.fade` say. */
@@ -306,7 +347,7 @@ export class HlodRows {
     const host = this.host;
     for (let i = 0; i < e.handles.length; i++) {
       if (e.handles[i] !== 0) host.drawables.release(e.handles[i]!);
-      this.shared.drop(e.batches[i]!);
+      this.draws.drop(e.draws[i]!);
       const owner = e.occluders[i];
       if (owner) {
         owner.handle = 0;

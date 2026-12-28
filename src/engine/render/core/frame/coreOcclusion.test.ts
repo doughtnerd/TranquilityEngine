@@ -8,8 +8,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseGraphics } from "../../../core/graphics";
 import { World } from "../../../core/World";
-import { Assets, Engine, GameObject, SceneManager } from "../../../index";
-import { meshesIfLoaded } from "../../../scene/models";
+import { Assets, Color, Engine, GameObject, SceneManager } from "../../../index";
+import { loadModel, meshesIfLoaded } from "../../../scene/models";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Light } from "../../components";
@@ -111,6 +111,31 @@ function groupAt(name: string, mesh: string, x: number, y: number, z: number, va
   return group;
 }
 
+/** A glTF of a unit square facing both ways (four triangles), its one opaque surface named "Pane". */
+function quads(): string {
+  const square = [-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0];
+  const positions = new Float32Array([...square, ...square]), indices = new Uint16Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6]);
+  const bin = Buffer.concat([Buffer.from(positions.buffer), Buffer.from(indices.buffer)]);
+  const json = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ name: "Wall", mesh: 0 }],
+    meshes: [{ name: "Wall", primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    materials: [{ name: "Pane" }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 8, type: "VEC3", min: [-0.5, -0.5, 0], max: [0.5, 0.5, 0] },
+      { bufferView: 1, componentType: 5123, count: 12, type: "SCALAR" },
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 96 },
+      { buffer: 0, byteOffset: 96, byteLength: 24 },
+    ],
+    buffers: [{ uri: `data:application/octet-stream;base64,${bin.toString("base64")}`, byteLength: bin.length }],
+  };
+  return `data:model/gltf+json;base64,${Buffer.from(JSON.stringify(json)).toString("base64")}`;
+}
+
 interface Walled {
   readonly wall: GameObject;
   readonly behind: LODGroup[];
@@ -204,6 +229,57 @@ describe("occlusion in the whole core frame (task O1)", () => {
     wall.layer = 3;
     camera.cullingMask = ~(1 << 3) >>> 0;
     await settle(s, world, 2);
+    expect(behind.map((g) => g.visibility)).toEqual(["drawn", "drawn", "drawn"]);
+  });
+
+  it("occludes with a wall only while it is drawn opaque: an override, a script Material and its own file count (C12)", async () => {
+    const files: Record<string, unknown> = { "stone.material.json": { format: "myco.material@1", color: "#808080" } };
+    Assets.addSource(Assets.fromObject(files));
+    const world = World.require();
+    const { behind, wall } = walled();
+    const r = wall.getComponent(MeshRenderer)!;
+    r.material = "stone.material.json";
+    expect(Graphics._apply("Occluding")).toBe(true);
+    const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
+    expect(await s.started).toBe(true);
+    const seen = async (): Promise<string[]> => {
+      await settle(s, world);
+      return behind.map((g) => g.visibility);
+    };
+    const hidden = ["occluded", "occluded", "occluded"], drawn = ["drawn", "drawn", "drawn"];
+    expect(await seen()).toEqual(hidden);
+    r.setMaterialProperty("color", Color.from("#80808040"));
+    expect(await seen(), "faded by an override").toEqual(drawn);
+    r.clearMaterialProperties();
+    expect(await seen()).toEqual(hidden);
+    const own = r.getMaterialInstance(0);
+    expect(await seen(), "a script Material still opaque").toEqual(hidden);
+    own.setColor("color", Color.from("#80808040"));
+    expect(await seen(), "faded by its script Material").toEqual(drawn);
+    own.clearAll();
+    expect(await seen()).toEqual(hidden);
+    files["stone.material.json"] = { format: "myco.material@1", color: "#808080", alphaMode: "cutout" };
+    Assets.notifyChanged("stone.material.json");
+    expect(await seen(), "its file cut out").toEqual(drawn);
+  });
+
+  it("does not occlude with a wall its model's import settings make glass (C8)", async () => {
+    const files: Record<string, unknown> = { "wall.gltf": quads(), "wall.gltf.meta.json": { format: "myco.import@1", materials: { Pane: "glass.material.json" } } };
+    Assets.addSource(Assets.fromObject(files));
+    await loadModel("wall.gltf");
+    const world = World.require();
+    const { behind, wall } = walled();
+    const r = wall.getComponent(MeshRenderer)!;
+    r.mesh = "wall.gltf";
+    r.occlusion = "occluder"; // (a flat wall has no width for `auto` to go by)
+    expect(Graphics._apply("Occluding")).toBe(true);
+    const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
+    expect(await s.started).toBe(true);
+    await settle(s, world);
+    expect(behind.map((g) => g.visibility), "no such file: the model's own opaque surface").toEqual(["occluded", "occluded", "occluded"]);
+    files["glass.material.json"] = { format: "myco.material@1", shader: "physical", transmission: 1 };
+    Assets.notifyChanged("glass.material.json");
+    await settle(s, world);
     expect(behind.map((g) => g.visibility)).toEqual(["drawn", "drawn", "drawn"]);
   });
 

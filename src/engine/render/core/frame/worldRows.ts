@@ -100,7 +100,8 @@ import {
   SUBMESH,
 } from "../abi";
 import { Graphics } from "../../Graphics";
-import { rendererOccluder } from "../../visibility/occlusion/occluders";
+import { drawnOccluder, namesGraph } from "../../visibility/occlusion/occluders";
+import { modelMaterialMap } from "../../materialResolution";
 import { Occluders, occlusionTier } from "../Occluders";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT, type OtherTable } from "../MeshWriter";
@@ -115,7 +116,8 @@ import { LodRows } from "./lodRows";
 import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout } from "./meshBytes";
 import { HlodRows } from "./hlodRows";
 import { CrowdRows } from "./crowdRows";
-import { StaticBlockRows, type StaticBatch, type StaticPaths, type StaticShared } from "./staticBlockRows";
+import type { StaticBatch, StaticPaths, StaticShared } from "./heldDraws";
+import { StaticBlockRows } from "./staticBlockRows";
 import { staticBlockRoute } from "../../staticBlocks";
 import { ViewRows } from "./viewRows";
 import { VisibilityAnswer } from "./visibilityAnswer";
@@ -146,6 +148,12 @@ interface MaterialRun {
   /** One row state a surface, as the material writer resolved it when the run was keyed (part of the key). */
   readonly states: readonly MaterialRowState[];
   readonly transparent: boolean;
+  /**
+   * One a surface: its row is drawn opaque, whatever made it so (a file, a script Material, an override), so it hides
+   * what is behind it (part of the key: a graph named directly never does, `namesGraph`). `opaque`: they all do.
+   */
+  readonly hides: readonly boolean[];
+  readonly opaque: boolean;
   /**
    * Task D8b″: four words a surface, its row's words of code (shader, features low and high, shading model) as they
    * were when a renderer that draws it by clusters was last asked about its vertex code (`tellClusters`).
@@ -204,6 +212,22 @@ interface Entry {
 }
 
 const NO_RUN: readonly number[] = [];
+
+/** What the material port reads of a renderer to resolve its slots. */
+type SlotSource = Pick<MeshRenderer, "mesh" | "material" | "materials" | "_materialProperties" | "_slotMaterialProperties" | "_drawMaterial">;
+const NO_PROPERTIES: MeshRenderer["_materialProperties"] = new Map();
+const NO_SLOT_PROPERTIES: MeshRenderer["_slotMaterialProperties"] = new Map();
+const noMaterial = (): null => null;
+
+/** A static row's paths as the material port reads a renderer: one with no override and no script Material (H2). */
+const slotSource = ({ mesh, material, materials }: StaticPaths): SlotSource => ({
+  mesh,
+  material,
+  materials: materials as string[],
+  _materialProperties: NO_PROPERTIES,
+  _slotMaterialProperties: NO_SLOT_PROPERTIES,
+  _drawMaterial: noMaterial,
+});
 
 /** See the file's header. */
 export const worldRows: RowWriterFactory = (context) => new WorldRows(context);
@@ -337,8 +361,12 @@ class WorldRows implements RowWriter {
     }
     // A material file loaded or changed: every renderer's runs are keyed again (a run whose rows resolve the same is
     // kept; one of another kind is made, and the old one freed with its last user).
-    // A bake read or written: every renderer's place in it likewise.
+    // The static blocks' and the proxies' draws likewise (H1). A bake read or written: every renderer's place in it.
     const materials = materialRunsOf(this.host).version, baked = worldLightmaps(world).generation;
+    if (materials !== this.materials) {
+      this.statics.materialsChanged();
+      this.proxies.materialsChanged();
+    }
     if (materials !== this.materials || baked !== this.baked) {
       this.materials = materials;
       this.baked = baked;
@@ -525,9 +553,6 @@ class WorldRows implements RowWriter {
     const fades = this.lod.crossfades(r);
     const lightmap = sources === null ? null : worldLightmaps(this.world!).slotsOf(r);
     if (sources !== null) {
-      // What it occludes with (task O1, as `coreMeshRows.ts`' `resolve`), declared before `frame_begin` sizes the arena.
-      const o = rendererOccluder(r.materials, r.material, sources);
-      this.occluders.occluder(e, o.geometries, o.local, o.opaque, this.occluderDeclared);
       const slots = materialSlots(sources);
       let flags: number = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN;
       if (r.castShadows) flags |= BATCH_FLAGS.CAST_SHADOW;
@@ -545,6 +570,10 @@ class WorldRows implements RowWriter {
         }
         levels.push(perLevel);
       }
+      // What it occludes with (task O1), declared before `frame_begin` sizes the arena: by its rows as they are drawn,
+      // so a material its import settings name (C8), a script Material and an override (C12) count.
+      const o = drawnOccluder(sources, runs.map((run) => run.hides));
+      this.occluders.occluder(e, o.geometries, o.local, o.opaque, this.occluderDeclared);
     }
     // What it draws now is held before what it drew is let go, so the shared rows it keeps are not freed between.
     for (let i = 0; i < levels.length; i++) {
@@ -812,29 +841,32 @@ class WorldRows implements RowWriter {
    * kind, flags and cutoff are the material writer's answer (`rowState`) and part of the run's key, so a material that
    * resolves to another kind gets a run of its own.
    */
-  private runFor(r: MeshRenderer | StaticPaths, src: ModelMesh, slots: readonly { readonly surface: SurfaceInfo }[]): MaterialRun {
+  private runFor(r: SlotSource, src: ModelMesh, slots: readonly { readonly surface: SurfaceInfo }[]): MaterialRun {
     const surfaces = src.surfaces.length ? src.surfaces : [DEFAULT_SLOT];
     const port = materialRunsOf(this.host), state = this.state;
     const paths: string[] = [];
     const states: MaterialRowState[] = [];
+    const hides: boolean[] = [];
     let key = "";
     let transparent = false;
     for (let j = 0; j < surfaces.length; j++) {
       const surface = surfaces[j]!;
       let slot = 0;
       while (slot < slots.length && slots[slot]!.surface !== surface) slot++;
-      // A renderer's slot: the port's key (an override or instance has its own); a static row's: its asset's path, as
-      // streamed rows have no override.
-      const path = r instanceof MeshRenderer ? port.slotPath(r, slot, surface) : r.materials[slot] || r.material || "";
+      // The port's key: a material's path, or a key of the renderer's own for an override or an instance. (The port
+      // types a renderer and reads what `SlotSource` names: hence the cast.)
+      const path = port.slotPath(r as MeshRenderer, slot, surface);
       paths.push(path);
       port.rowState(surface, path, state);
       states.push({ kind: state.kind, flags: state.flags, alphaCutoff: state.alphaCutoff });
-      key += `${this.id(surface)}:${path}:${state.kind},${state.flags},${state.alphaCutoff}\u0000`;
+      const graph = namesGraph(r.materials[slot] ?? "") || namesGraph(r.material) || namesGraph(r._drawMaterial(slot)?.asset ?? "") || namesGraph(modelMaterialMap(r.mesh)?.[surface.name] ?? "");
+      hides.push(state.kind === MATERIAL_SURFACE_OPAQUE && !graph);
+      key += `${this.id(surface)}:${path}:${state.kind},${state.flags},${state.alphaCutoff}${graph ? ",graph" : ""}\u0000`;
       if (state.kind === MATERIAL_SURFACE_TRANSPARENT) transparent = true;
     }
     let run = this.runs.get(key);
     if (run === undefined) {
-      run = { key, surfaces, paths, states, transparent, code: new Uint32Array(states.length * 4), handles: NO_RUN, users: 0 };
+      run = { key, surfaces, paths, states, transparent, hides, opaque: !hides.includes(false), code: new Uint32Array(states.length * 4), handles: NO_RUN, users: 0 };
       this.runs.set(key, run);
       this.newRuns.push(run);
     }
@@ -875,7 +907,7 @@ class WorldRows implements RowWriter {
    * each held once more.
    */
   private holdBatch(src: ModelMesh, meshes: readonly ModelMesh[], paths: StaticPaths, flags: number, fades: boolean): StaticBatch {
-    const run = this.runFor(paths, src, materialSlots(meshes));
+    const run = this.runFor(slotSource(paths), src, materialSlots(meshes));
     const batch = this.batchFor(src, run, run.transparent ? flags : flags | BATCH_FLAGS.GPU_CULLED, fades);
     run.users++;
     batch.users++;

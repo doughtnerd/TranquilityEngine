@@ -89,6 +89,16 @@ export function opaqueMaterial(path: string, meshes: readonly ModelMesh[]): bool
   return true;
 }
 
+/** Whether `path` names a shader graph directly: it may move or cut its surface, so it never occludes ({@link opaqueMaterial}). */
+export function namesGraph(path: string): boolean {
+  if (!path) return false;
+  try {
+    return typeof Assets.get(path) === "string";
+  } catch {
+    return false; // not there (yet)
+  }
+}
+
 /** Whether a model's own surface is opaque. */
 function opaqueSurface(s: SurfaceInfo): boolean {
   // Its opacity below 1 keeps it out even when it says opaque: what shows through it mustn't be hidden.
@@ -153,19 +163,22 @@ export interface OccluderParts {
  * them gives its opaque surfaces' triangles ({@link opaquePart}); one with nothing opaque gives none.
  */
 export function occluderParts(materials: readonly string[], material: string, meshes: readonly ModelMesh[], meshRef = ""): OccluderParts {
-  const slots = materialSlots(meshes);
   const opaque = new Map<SurfaceInfo, boolean>();
-  slots.forEach(({ surface }, i) => {
+  materialSlots(meshes).forEach(({ surface }, i) => {
     const path = slotMaterialPath(materials, material, meshRef, i, surface.name);
     opaque.set(surface, path ? opaqueMaterial(path, meshes) : opaqueSurface(surface));
   });
-  const any = [...opaque.values()].includes(true);
+  return partsWhere(meshes, meshes.map((m) => (m.surfaces.length === 0 ? [DEFAULT_SLOT] : m.surfaces).map((s) => opaque.get(s)!)));
+}
+
+/** {@link occluderParts} by what each mesh's surfaces are: `opaque[mesh][surface]` (a mesh of none: its default slot). */
+function partsWhere(meshes: readonly ModelMesh[], opaque: readonly (readonly boolean[])[]): OccluderParts {
+  // a mesh without groups draws its first surface alone
+  const flags = meshes.map((m, i) => (m.data?.groups?.length ? opaque[i]! : opaque[i]!.slice(0, 1)));
+  const any = flags.some((f) => f.includes(true));
   const geometries: OccluderGeometry[] = [];
-  for (const mesh of meshes) {
-    // a mesh without groups draws its first surface alone; one without surfaces the default slot
-    const surfaces = mesh.surfaces.length === 0 ? [DEFAULT_SLOT] : mesh.data?.groups?.length ? mesh.surfaces : mesh.surfaces.slice(0, 1);
-    const flags = surfaces.map((s) => opaque.get(s)!);
-    const g = !any || !flags.includes(false) ? occluderGeometry(mesh) : flags.includes(true) ? opaquePart(mesh, flags) : null;
+  for (let i = 0; i < meshes.length; i++) {
+    const g = !any || !flags[i]!.includes(false) ? occluderGeometry(meshes[i]!) : flags[i]!.includes(true) ? opaquePart(meshes[i]!, flags[i]!) : null;
     if (g) geometries.push(g);
   }
   return { geometries, opaque: any };
@@ -185,6 +198,20 @@ export interface RendererOccluder extends OccluderParts {
  * the renderer changes.
  */
 export function rendererOccluder(materials: readonly string[], material: string, meshes: readonly ModelMesh[], meshRef = ""): RendererOccluder {
+  return { ...occluderParts(materials, material, meshes, meshRef), local: boxOf(meshes) };
+}
+
+/**
+ * {@link rendererOccluder} for a renderer whose surfaces' materials were resolved already (the core frame's rows, whose
+ * script Materials and property overrides no asset path tells of): `opaque[mesh][surface]` says whether that surface
+ * is drawn opaque (one entry for a mesh of no surfaces: the default slot's).
+ */
+export function drawnOccluder(meshes: readonly ModelMesh[], opaque: readonly (readonly boolean[])[]): RendererOccluder {
+  return { ...partsWhere(meshes, opaque), local: boxOf(meshes) };
+}
+
+/** The model-space box of the meshes' bounds. */
+function boxOf(meshes: readonly ModelMesh[]): Float32Array {
   const local = new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
   for (const mesh of meshes) {
     const b = meshBounds(mesh);
@@ -194,7 +221,7 @@ export function rendererOccluder(materials: readonly string[], material: string,
     }
   }
   if (meshes.length === 0) local.fill(0);
-  return { ...occluderParts(materials, material, meshes, meshRef), local };
+  return local;
 }
 
 /** A renderer's occluder triangles in world space, as the core takes them. */

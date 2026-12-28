@@ -4,7 +4,7 @@ import { Assets, Engine, SceneManager } from "../../../index";
 import { DRAW_FLAGS, NO_INDEX } from "../../../scene/partition/cellFile";
 import { Graphics } from "../../Graphics";
 import { STATIC_ROW, staticBlockRoute, type StaticBlockCell } from "../../staticBlocks";
-import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, OCCLUSION_ROLE_OCCLUDER, STATIC_BLOCK, STATIC_BLOCK_FLAGS, TABLE_BATCH, TABLE_DRAWABLE } from "../abi";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MATERIAL, MATERIAL_SURFACE_CUTOUT, MATERIAL_SURFACE_OPAQUE, MATERIAL_SURFACE_TRANSPARENT, OCCLUSION_ROLE_OCCLUDER, STATIC_BLOCK, STATIC_BLOCK_FLAGS, TABLE_BATCH, TABLE_DRAWABLE, TABLE_MATERIAL } from "../abi";
 import { loadModel } from "../../../scene/models";
 import type { CoreHost } from "../CoreHost";
 import { NO_VIS_SLOT } from "../MeshWriter";
@@ -32,6 +32,8 @@ let host: CoreHost | null = null;
 let unregister: (() => void)[] = [];
 let surface: CoreSurface | null = null;
 let tier = "";
+/** The project's files, served as they are now (a test changes one and calls `Assets.notifyChanged`). */
+let files: Record<string, unknown> = {};
 
 beforeEach(async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -39,7 +41,8 @@ beforeEach(async () => {
   tier = Graphics.quality;
   Graphics._apply("High");
   Assets.clearSources();
-  Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "red.material.json": { format: "myco.material@1", shader: "lit", color: "#ff0000" } }));
+  files = { "s.json": { format: "myco.scene@1", nodes: [] }, "red.material.json": { format: "myco.material@1", shader: "lit", color: "#ff0000" } };
+  Assets.addSource(Assets.fromObject(files));
   await Engine.create({ headless: true });
   await SceneManager.load("s.json");
   unregister = [
@@ -95,7 +98,8 @@ function triangle(): string {
     scene: 0,
     scenes: [{ nodes: [0] }],
     nodes: [{ name: "Tri", mesh: 0 }],
-    meshes: [{ name: "Tri", primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    meshes: [{ name: "Tri", primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    materials: [{ name: "Bark", pbrMetallicRoughness: { baseColorFactor: [0, 0, 1, 1] } }],
     accessors: [
       { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] },
       { bufferView: 1, componentType: 5123, count: 3, type: "SCALAR" },
@@ -229,5 +233,86 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     await frames(s, world, 2);
     expect([live(TABLE_DRAWABLE), live(TABLE_BATCH), liveBlocks()]).toEqual(before);
     expect(blockDrawables()).toEqual([]);
+  });
+
+  /** What drawable row `row` draws with: its material row's kind and colour, and its batch's flags. */
+  function drawn(row: number): { kind: number; color: number[]; batch: number; culled: boolean } {
+    const d = host!.table(DRAWABLE), mat = host!.table(MATERIAL), b = host!.table(BATCH);
+    const m = d.matFirst[row]!, batch = d.levelBatch[row * 8]!;
+    expect(b.flags[batch]! & BATCH_FLAGS.LIVE).toBe(BATCH_FLAGS.LIVE);
+    expect(b.material[batch]).toBe(m);
+    return { kind: mat.surface[m]!, color: Array.from(mat.baseColor.subarray(m * 4, m * 4 + 3)), batch, culled: (b.flags[batch]! & BATCH_FLAGS.GPU_CULLED) !== 0 };
+  }
+
+  it("follows a material file changed to another kind, or loaded after its cell, as a renderer's rows do (H1)", async () => {
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube", "red.material.json"]);
+    const s = await start(world);
+    await frames(s, world, 1);
+    route.blocks.show(cell(7, [0, 0, 0]), (1 << 0) | (1 << 3));
+    await frames(s, world, 3);
+    const [plain, red] = blockDrawables() as [number, number];
+    expect(drawn(red)).toMatchObject({ kind: MATERIAL_SURFACE_OPAQUE, culled: true });
+    const rows = [live(TABLE_DRAWABLE), live(TABLE_BATCH), live(TABLE_MATERIAL)], before = drawn(plain);
+
+    files["red.material.json"] = { format: "myco.material@1", color: "#ff000080" };
+    Assets.notifyChanged("red.material.json");
+    await frames(s, world, 3);
+    expect(drawn(red)).toMatchObject({ kind: MATERIAL_SURFACE_TRANSPARENT, culled: false });
+    expect(drawn(plain), "another material's rows are as they were").toEqual(before);
+    files["red.material.json"] = { format: "myco.material@1", color: "#ff0000", alphaMode: "cutout" };
+    Assets.notifyChanged("red.material.json");
+    await frames(s, world, 3);
+    expect(drawn(red)).toMatchObject({ kind: MATERIAL_SURFACE_CUTOUT, culled: true });
+    // the old runs and batches went with their last user
+    expect([live(TABLE_DRAWABLE), live(TABLE_BATCH), live(TABLE_MATERIAL)]).toEqual(rows);
+    expect(blockDrawables().slice(0, 2)).toEqual([plain, red]);
+
+    // a cell whose material is not there yet, and arrives blended
+    route.bind(["builtin:cube", "late.material.json"]);
+    route.blocks.show(cell(9, [50, 0, 0]), (1 << 0) | (1 << 3));
+    await frames(s, world, 3);
+    const late = blockDrawables().find((row) => host!.table(DRAWABLE).world[row * 16 + 12] === 52)!;
+    expect(drawn(late).kind).toBe(MATERIAL_SURFACE_OPAQUE);
+    files["late.material.json"] = { format: "myco.material@1", color: "#00ff0080" };
+    Assets.notifyChanged("late.material.json");
+    await frames(s, world, 3);
+    expect(drawn(late)).toMatchObject({ kind: MATERIAL_SURFACE_TRANSPARENT, culled: false });
+
+    route.blocks.release(7);
+    route.blocks.release(9);
+    await frames(s, world, 2);
+    expect([live(TABLE_DRAWABLE), live(TABLE_BATCH), live(TABLE_MATERIAL)]).toEqual([0, 0, 0]);
+    expect(host!.diagnostics().staleWrites).toBe(0);
+  });
+
+  it("draws a slot with the material its model's import settings map it to, and with the surface's own where a path gives none (H2)", async () => {
+    files["tri.gltf"] = triangle();
+    files["tri.gltf.meta.json"] = { format: "myco.import@1", materials: { Bark: "red.material.json" } };
+    files["blue.gltf"] = triangle();
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    const s = await start(world);
+    await Promise.all([loadModel("tri.gltf"), loadModel("blue.gltf")]);
+    await frames(s, world, 1);
+    const row2 = (): number => blockDrawables().at(-1)!;
+    // row 2 names no material: the import settings' "Bark"
+    route.bind(["builtin:cube", "red.material.json", "tri.gltf"]);
+    route.blocks.show(cell(8, [0, 0, 0], true), 1 << 3);
+    await frames(s, world, 3);
+    expect(drawn(row2()).color).toEqual([1, 0, 0]);
+    // row 2 of a cell whose asset gives no material: the surface's own, until the file is there
+    route.bind(["builtin:cube", "red.material.json", "blue.gltf", "gone.material.json"]);
+    const named = cell(9, [50, 0, 0], true);
+    named.draws!.words[2 * STATIC_ROW.WORDS + STATIC_ROW.MATERIAL] = 3;
+    route.blocks.show({ ...named, header: { ...named.header, assets: [0, 1, 2, 3] } }, 1 << 3);
+    await frames(s, world, 3);
+    const at = blockDrawables().find((row) => host!.table(DRAWABLE).world[row * 16 + 12] === 54)!;
+    expect(drawn(at).color).toEqual([0, 0, 1]);
+    files["gone.material.json"] = { format: "myco.material@1", color: "#00ff00" };
+    Assets.notifyChanged("gone.material.json");
+    await frames(s, world, 3);
+    expect(drawn(at).color).toEqual([0, 1, 0]);
   });
 });
