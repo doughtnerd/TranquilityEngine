@@ -2,7 +2,7 @@
 // memory's views, the handles and their pools, the writer's rows and the log, the rings, and the frame the feeds run
 // in. Everything goes through what a renderer calls: `CoreHost`, `CoreMemory`, `MeshWriter` and a list of feeds.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BATCH, CAPACITIES, DRAWABLE, DRAWABLE_FLAGS, FRAME_SETTINGS, GROUP_DEPTH, MATERIAL, MESH, STATUS_NO_DEVICE, STATUS_OK, SUBMESH, VIEW_INPUTS } from "./abi";
+import { BATCH, CAPACITIES, DRAWABLE, DRAWABLE_FLAGS, FRAME_SETTINGS, GROUP_DEPTH, MATERIAL, MESH, MESH_VERTEX_LAYOUT_POSITION, STATUS_NO_DEVICE, STATUS_OK, SUBMESH, VIEW_INPUTS } from "./abi";
 import { CoreBusyError, CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
 import { CoreMemory } from "./CoreMemory";
 import type { CoreFeed } from "./feeds";
@@ -338,6 +338,25 @@ describe("the mesh writer", () => {
     expect([live[DRAWABLE.id], live[BATCH.id], live[MESH.id], live[SUBMESH.id], live[MATERIAL.id]]).toEqual([1, 2, 1, 2, 2]);
   });
 
+  // Task FX25 (Q18): the whole way, from the device's rule to the answer: the null device refuses a buffer past WebGPU's
+  // default `maxBufferSize`, `mesh_commit` answers 0 and the host false.
+  it("answers false for a mesh the device refuses, each time it is asked, and true once the mesh fits", async () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {}), failed = vi.spyOn(console, "error").mockImplementation(() => {});
+    const host = await CoreHost.create([], { device: "null" });
+    made.push(host);
+    expect(host.attachNullDevice()).toBe(STATUS_OK);
+    host.beginFrame(capacities({ meshes: 1 }), settings(1));
+    const mesh = host.alloc(MESH.id);
+    const VERTEX = 12, MOST = 256 * 1024 * 1024; // a position; the limit in bytes
+    expect(host.meshAlloc(mesh, (Math.floor(MOST / VERTEX) + 1) * VERTEX, 6, MESH_VERTEX_LAYOUT_POSITION)).not.toBe(0);
+    expect(host.meshCommit(mesh)).toBe(false);
+    expect(host.meshCommit(mesh), "asked again, with no room made again").toBe(false);
+    const said = [...warned.mock.calls, ...failed.mock.calls].map((line) => String(line[0]));
+    expect(said.filter((line) => line.includes("a buffer has a size, within maxBufferSize"))).toHaveLength(1);
+
+    expect(host.meshAlloc(mesh, 3 * VERTEX, 6, MESH_VERTEX_LAYOUT_POSITION)).not.toBe(0);
+    expect(host.meshCommit(mesh)).toBe(true);
+  }, 60_000);
 });
 
 describe("the write window (ruling R55)", () => {

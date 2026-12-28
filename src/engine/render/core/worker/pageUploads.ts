@@ -27,6 +27,7 @@
  * and its lists (`reuse.ts`: a list is filled again {@link RING} frames sent after it was posted).
  */
 import type { UploadTap } from "../CoreMemory";
+import type { PageMeshes } from "./pageMeshes";
 import type { Upload } from "./protocol";
 import { RING, ReusedList } from "./reuse";
 
@@ -76,6 +77,9 @@ export class PageUploads implements UploadTap {
   /** What {@link take} returns: one object, filled again. */
   private readonly taken: TakenUploads = { uploads: null, transfer: null, spares: null };
 
+  /** @param told what the page half knows of the meshes the worker took (`pageMeshes.ts`): told of each handed over and freed here */
+  constructor(private readonly told: PageMeshes) {}
+
   private get slot(): Slot {
     return this.ring[this.filling]!;
   }
@@ -83,6 +87,7 @@ export class PageUploads implements UploadTap {
   meshCommitted(mesh: number, layout: number, vertexBytes: number, indexBytes: number, bytes: ArrayBuffer): void {
     this.dropMesh(mesh);
     this.meshes.add(mesh);
+    this.told.committed(mesh);
     this.push({ kind: "mesh", mesh, layout, vertexBytes, indexBytes, bytes });
   }
 
@@ -112,6 +117,7 @@ export class PageUploads implements UploadTap {
   meshFreed(mesh: number): void {
     this.dropMesh(mesh);
     this.meshes.delete(mesh);
+    this.told.freed(mesh);
     this.slot.uploads.push({ kind: "meshFree", mesh });
   }
 
@@ -162,6 +168,23 @@ export class PageUploads implements UploadTap {
     u.size = size;
     u.channel = channel;
     this.slot.uploads.push(u);
+  }
+
+  /** Every buffer number so far is dead (`pageBuffers.ts`): what was asked of them and is not sent yet is not sent. */
+  buffersGone(): void {
+    this.buffers.clear();
+    const slot = this.slot;
+    slot.uploads.filter(
+      (u) => u.kind !== "buffer" && u.kind !== "readback",
+      (u) => {
+        if (u.kind === "readback") this.freeReadbacks.push(u as ReadbackUpload);
+        if (u.kind !== "buffer") return;
+        const bytes = u.bytes;
+        if (bytes) slot.transfer.filter((b) => b !== bytes);
+        (u as BufferUpload).bytes = null;
+        this.freeBuffers.push(u as BufferUpload);
+      },
+    );
   }
 
   /** The page let its World go: the worker's core says again, for the next one, what it says once a World (V7). */

@@ -3,7 +3,7 @@
 // completion are the test's: never wall time). Its packets are made by a page core of the module's browser build whose
 // frames end with the packet (`CoreHostOptions.packets`, `packetFeed.ts`), as the page's surface makes them.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CAPACITIES, FRAME_SETTINGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_OK } from "../abi";
+import { CAPACITIES, FRAME_SETTINGS, MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_OK } from "../abi";
 import { CoreHost } from "../CoreHost";
 import type { Gpu } from "../gpu/webgpu";
 import { BUFFER_USAGE } from "../HostBuffers";
@@ -121,8 +121,8 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
   });
 
   it("refuses a page that speaks another protocol, before making anything", async () => {
-    // 8: `framed`'s `pipelinesPending` and the `warned` message (FX23). A page built before speaks 7.
-    expect(WORKER_PROTOCOL).toBe(8);
+    // 9: `framed`'s `refusedMeshes` and `warned`'s `id` (FX25). A page built before speaks 8.
+    expect(WORKER_PROTOCOL).toBe(9);
     const w = worker();
     await w.send({ type: "start", protocol: WORKER_PROTOCOL + 1, device: "null" });
     expect(w.said).toEqual([{ type: "failed", stage: "start", reason: `the page speaks protocol ${WORKER_PROTOCOL + 1} and this worker ${WORKER_PROTOCOL}` }]);
@@ -162,6 +162,31 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
     await w.clock.vsync(33);
     expect(framed(w.said).map((a) => a.dropped)).toEqual([true, false]);
   });
+
+  it("says of a new page's row what it said of the one before's, which was another object's (FX25, D34)", async () => {
+    const w = await presenting({ width: 0, height: 0 });
+    // A mesh whose vertices are past the null device's largest buffer (256 MiB): refused every frame.
+    const mesh: Upload = { kind: "mesh", mesh: 1, layout: MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV, vertexBytes: 256 * 1024 * 1024 + 32, indexBytes: 12, bytes: new ArrayBuffer(32) };
+    const lines = () => w.said.filter((m) => m.type === "warned" && m.text.includes("mesh row 1 ")).length;
+    const drawn = async (page: Awaited<ReturnType<typeof pageCore>>, frame: number, uploads: Upload[] | null) => {
+      await w.send({ ...(frameOf(frame, page.frame(frame)) as Extract<ToWorker, { type: "frame" }>), uploads });
+      await w.clock.vsync(frame * 16);
+      page.feed.applied(frame);
+    };
+    let page = await pageCore();
+    await drawn(page, 1, null); // (the core's error ring is made by its first frame)
+    await drawn(page, 2, [mesh]);
+    expect(lines()).toBe(1);
+    await drawn(page, 3, null);
+    expect(lines(), "said once").toBe(1);
+
+    hosts.splice(0).forEach((host) => host.dispose());
+    page = await pageCore();
+    await drawn(page, 4, [{ kind: "meshFree", mesh: 1 }, mesh]);
+    expect(lines()).toBe(2);
+    await drawn(page, 5, null);
+    expect(lines(), "and once again").toBe(2);
+  }, 60_000);
 
   it("answers a packet too short to hold its frame's records, and a frame after its disposal, without running them", async () => {
     const w = await presenting({ width: 0, height: 0 });

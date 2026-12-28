@@ -210,12 +210,25 @@ pub(crate) fn sampler_numbers_finite(desc: &SamplerDesc<'_>) -> bool {
 /// The largest whole number a JavaScript number holds exactly (`Number.MAX_SAFE_INTEGER`).
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
-/// Whether a buffer's size can be said to the browser at all. `GPUBufferDescriptor.size` is an `[EnforceRange]
-/// unsigned long long` given as a JavaScript number: above 2^53 - 1 `createBuffer` throws a `TypeError` as it is
-/// called, which wgpu's web backend unwraps into a panic (task FX13). A size the device has no room for, under that,
-/// is the browser's validation error, which throws nothing.
-pub(crate) fn buffer_size_sayable(size: u64) -> bool {
-    size <= MAX_SAFE_INTEGER
+/// The rule a buffer of `size` bytes with `usage` breaks on a device whose `maxBufferSize` is `most`, in the null
+/// device's words (its `buffer_create` holds the same two), or `None`. The browser would answer a buffer all the same,
+/// say so in its log alone, and drop every submit that uses it: a mesh of such a buffer would count as sent and never
+/// be drawn (task FX25, Q15).
+///
+/// Nor is a size past 2^53 - 1 ever said to it, whatever the limit: `GPUBufferDescriptor.size` is an `[EnforceRange]
+/// unsigned long long` given as a JavaScript number, and `createBuffer` throws a `TypeError` above that as it is
+/// called, which wgpu's web backend unwraps into a panic (task FX13).
+///
+/// **What stays the browser's:** a buffer within the limit that there is no memory for, an uncaptured error that comes
+/// after the call has answered.
+pub(crate) fn buffer_refusal(size: u64, usage: u32, most: u64) -> Option<&'static str> {
+    if size == 0 || size > most.min(MAX_SAFE_INTEGER) {
+        Some("a buffer has a size, within maxBufferSize")
+    } else if usage == 0 {
+        Some("a buffer has a usage")
+    } else {
+        None
+    }
 }
 
 /// Whether a pass draws indices with a pipeline `strip` says draws strips. WebGPU refuses it of a pipeline made with
@@ -620,11 +633,16 @@ mod tests {
     }
 
     #[test]
-    fn a_buffer_s_size_is_a_number_the_browser_takes() {
-        assert!(buffer_size_sayable(1));
-        assert!(buffer_size_sayable((1 << 53) - 1));
-        assert!(!buffer_size_sayable(1 << 53));
-        assert!(!buffer_size_sayable(u64::MAX));
+    fn a_buffer_is_within_the_device_s_limit_and_a_number_the_browser_takes() {
+        const MOST: u64 = 268_435_456; // WebGPU's default maxBufferSize
+        let size = Some("a buffer has a size, within maxBufferSize");
+        assert_eq!(buffer_refusal(1, 8, MOST), None);
+        assert_eq!(buffer_refusal(MOST, 8, MOST), None);
+        assert_eq!(buffer_refusal(MOST + 1, 8, MOST), size);
+        assert_eq!(buffer_refusal(0, 8, MOST), size);
+        assert_eq!(buffer_refusal(4, 0, MOST), Some("a buffer has a usage"));
+        assert_eq!(buffer_refusal((1 << 53) - 1, 8, u64::MAX), None);
+        assert_eq!(buffer_refusal(1 << 53, 8, u64::MAX), size);
     }
 
     #[test]

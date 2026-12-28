@@ -432,6 +432,11 @@ export interface CoreHostOptions {
    * console: a core in a worker hands them to its page, which knows its materials by name.
    */
   readonly warn?: (text: string) => void;
+  /**
+   * Task FX25 (Q13, Q20), the page host of a World drawn in a worker: whether the core that draws has taken mesh `mesh`'s
+   * last bytes, which {@link CoreHost.meshCommit} then answers in place of this module, which has no device.
+   */
+  readonly meshTaken?: (mesh: number) => boolean;
   /** Task FX17: the place kept for this owner when its last host went ({@link CoreHost.disposeKeeping}); spent by a host made with it. */
   readonly place?: KeptPlace;
 }
@@ -476,7 +481,7 @@ export class CoreHost {
       if (status !== STATUS_OK) throw new Error(`The render core did not start: core_init returned status ${status}.`);
       place.kept = null; // spent: whoever waits goes on waiting, for this host's end
       place.released ??= new Promise((done) => (place.release = done));
-      return (place.current = new CoreHost(feeds, memory, device, options.wholeFrame === true, options.packets === true, options.died ?? null, options.warn));
+      return (place.current = new CoreHost(feeds, memory, device, options.wholeFrame === true, options.packets === true, options.died ?? null, options.meshTaken ?? null, options.warn));
     }
   }
 
@@ -621,6 +626,8 @@ export class CoreHost {
     readonly packets: boolean,
     /** What tells the owner of this host's death when another host finds it (`CoreHostOptions.died`); null: nobody asked. */
     readonly died: (() => void) | null,
+    /** Whether the core that draws this host's rows took a mesh (`CoreHostOptions.meshTaken`); null: this one draws them. */
+    private readonly meshTaken: ((mesh: number) => boolean) | null,
     warn: ((text: string) => void) | undefined,
   ) {
     this.meshes = new MeshWriter(memory, this.open);
@@ -1187,13 +1194,15 @@ export class CoreHost {
   /**
    * Task P7b: mesh row `mesh`'s bytes to the device, and their room given back (`mesh_commit`). False when the device
    * refused them (said once by the core on the error ring): the core keeps the bytes, so another try is this call
-   * alone, with no {@link meshAlloc}. (The page's module of a core in a worker answers nothing: it has no device, and
-   * its worker's core says a refusal itself.)
+   * alone, with no {@link meshAlloc}. **On the page host of a World drawn in a worker** the module has no device and
+   * answers nothing: the answer is the worker's core's (`CoreHostOptions.meshTaken`), so it is false until a `framed`
+   * says that core took them, one or two frames later at the soonest; the same call asks again. The worker says and
+   * retries a refusal itself.
    */
   meshCommit(mesh: number): boolean {
     const taken = (this.memory.call.mesh_commit(mesh) as number | undefined) !== 0;
     this.readErrors();
-    return taken;
+    return taken && (this.meshTaken === null || this.meshTaken(mesh));
   }
 
   /**

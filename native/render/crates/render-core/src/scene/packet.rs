@@ -60,9 +60,9 @@
 //! its resync `packet_flags::NEW_PAGE` until the worker has applied one, and [`apply`] then takes no row of it for the
 //! object it held there: every generation is the packet's, a row retired here is in use again, and every live row is
 //! fresh again (as a merged packet's re-used row is), so a drawable has no previous matrix of another's. The plan
-//! that reads it is told (`SceneOut::new_page`), and forgets the LOD levels and crossfades it kept by group row and by
-//! view key, which name other groups and cameras now (task FX23). A resync without the flag is of the same objects,
-//! whose motion and levels are kept.
+//! that reads it is told (`SceneOut::new_page`), and forgets what it kept from frame to frame by row and by view key,
+//! which name other objects and cameras now: the LOD levels and crossfades (task FX23), the views' occlusion back-off
+//! and how each caster moved (task FX25). A resync without the flag is of the same objects, whose history is kept.
 //!
 //! # What a packet cannot do to the worker
 //!

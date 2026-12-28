@@ -248,6 +248,9 @@ describe("the page half of a World drawn in a worker, through the page-side modu
         const made = page.frame(clock(n));
         sent += made.packet ? 1 : 0;
         if (made.uploads && n > 1) uploads++;
+        page.sent(n);
+        page.meshesAnswered(n, null); // the worker's core took the cubes' mesh
+        page.drew(n, 0);
         page.answered(answers, n, 2);
       };
       for (let i = 0; i < 400; i++) frame();
@@ -263,7 +266,7 @@ describe("the page half of a World drawn in a worker, through the page-side modu
           ignore: /^(?!:[^:]*:[0-9]+ <- packetFeed\.ts:collect:)/,
         }),
         // The page half's own code, as far as V8 optimised it (as the engine's other zero-allocation tests sample).
-        allocated: await steadyAllocations(/render\/core\/worker\/(packetFeed|pageFrame|pageUploads)\.ts/, frame, { frames: 200, tries: 40 }),
+        allocated: await steadyAllocations(/render\/core\/worker\/(packetFeed|pageFrame|pageMeshes|pageUploads)\.ts/, frame, { frames: 200, tries: 40 }),
       }));
       expect(builtins).toEqual([]);
       expect(allocated).toEqual([]);

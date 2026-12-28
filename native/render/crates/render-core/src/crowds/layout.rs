@@ -52,7 +52,7 @@ pub const CROWD_VIEW_STRIDE: u64 = 512;
 pub const CROWD_CASTERS: u32 = 1;
 /// The cascade layer's small-caster rule (`render_plan::shadows::layer_big_enough`, ruling R113a).
 pub const CROWD_RULE_LAYER: u32 = 2;
-/// The plain map's (`render_plan::shadows::big_enough`, from the eye).
+/// The plain map's, from the eye (`vis_cull::Size`, which the casters stage culls the map's drawables by).
 pub const CROWD_RULE_EYE: u32 = 4;
 
 // ---- The frame's records (one storage buffer): a header, then the parts it names the places of.

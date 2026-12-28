@@ -22,6 +22,7 @@
  * and `meshCommit`, the `texture_*` calls) are copied out of it for the worker (`CoreMemory.tap`, `pageUploads.ts`) and
  * ride the next packet sent, applied in the worker before its rows ({@link PageFrame.frame}'s `uploads`). After a device
  * replaced in the worker or a worker started again ({@link PageFrame.deviceReplaced}) the writers hand them over again.
+ * A mesh counts as handed over for the writers once the worker's core has taken it (`pageMeshes.ts`, task FX25).
  *
  * **The answers** (task W11): the row writers' `apply` runs when the worker answers a frame ({@link PageFrame.answered}),
  * after the worker's plan's answers (the drawables' `vis_mask`, the LOD groups' `level` and `hidden`) are copied into
@@ -60,6 +61,7 @@ import { materialsNamed } from "../errorWords";
 import { MAX_RESTARTS, RestartBound } from "../restartBound";
 import { PacketFeed, type Packet, type PacketSink } from "./packetFeed";
 import { PageBuffers } from "./pageBuffers";
+import { PageMeshes } from "./pageMeshes";
 import { PagePipelines } from "./pagePipelines";
 import { PageUploads, type TakenUploads } from "./pageUploads";
 import type { FrameAnswers, WorkerReadback } from "./protocol";
@@ -115,7 +117,7 @@ export class PageFrame {
   private async take(): Promise<CoreHost | null> {
     for (let waited = false; ; ) {
       try {
-        const host = await CoreHost.create(this.feeds, { device: "page", wholeFrame: true, packets: true, died: this.hostDied, place: this.place ?? undefined });
+        const host = await CoreHost.create(this.feeds, { device: "page", wholeFrame: true, packets: true, died: this.hostDied, meshTaken: this.meshTaken, place: this.place ?? undefined });
         this.place = null; // spent on this host
         if (!this.disposed) return host;
         host.dispose();
@@ -146,8 +148,16 @@ export class PageFrame {
   private readonly scan: WorldScan;
   private rowWriters: RowWriter[] = [];
   private readonly packets: PacketFeed;
+  /** Which meshes the worker's core has taken (`pageMeshes.ts`): what this half's hosts answer a mesh's commit with. */
+  private readonly meshes = new PageMeshes();
+  private readonly meshTaken = (mesh: number): boolean => this.meshes.taken(mesh);
+  /** The core that draws is another one, and the writers hear of it after one frame more ({@link deviceReplaced}). */
+  private replaced = false;
+  /** The last `frame` message sent, and the last one of the page module before this one ({@link named}). */
+  private lastSent = 0;
+  private lastOfBefore = 0;
   /** The bytes the row writers handed the page module, and the buffers' calls, for the next packet sent (`pageUploads.ts`). */
-  private uploads = new PageUploads();
+  private uploads = new PageUploads(this.meshes);
   /** The host's buffers in the worker (`pageBuffers.ts`), the port `coreBuffers(host)` answers for this half's host. */
   private buffers: PageBuffers | null = null;
   /** Which frames' pipelines the worker's core has made (`pagePipelines.ts`), the port `corePipelines(host)` answers for this half's hosts. */
@@ -269,10 +279,13 @@ export class PageFrame {
       );
     }
     // What the worker still holds under the dead module's handles goes before the next module hands them out again.
-    const uploads = new PageUploads();
+    const uploads = new PageUploads(this.meshes);
     uploads.succeed(this.uploads);
     this.letGo(again);
     this.uploads = uploads;
+    this.meshes.clear();
+    this.replaced = false; // (the next module's writers hand everything over anyway)
+    this.lastOfBefore = this.lastSent;
     this.packets.startAgain();
     if (again) void this.restart();
     else this.parts.gaveUp(`threw or trapped again (${death?.why}), after ${MAX_RESTARTS} restarts in a row`);
@@ -333,6 +346,15 @@ export class PageFrame {
     result.packet = result.uploads = null;
     if (!host || this.died()) return result;
     try {
+      if (this.replaced) {
+        // The writers learn which meshes the core before had taken, and only then that it is another ({@link deviceReplaced}).
+        const asked = host.frame(clock);
+        if (asked.refused) {
+          result.summary = asked;
+          return result;
+        }
+        this.handOverAgain(host);
+      }
       const summary = host.frame(clock);
       const packet = this.packets.collect(host, summary);
       result.uploads = packet ? this.uploads.take() : null;
@@ -354,14 +376,25 @@ export class PageFrame {
     this.packets.resyncNext();
   }
 
-  /** A line the worker's core said, with the material's file in the place of its row (`errorWords.ts`): this half's writers wrote the rows. */
-  named(text: string): string {
-    return this.host ? materialsNamed(this.host.memory, text) : text;
+  /**
+   * A line the worker's core said with the rows of `frame` message `id` (0: none yet), with the material's file in the
+   * place of its row (`errorWords.ts`): this half's writers wrote the rows. A line about the rows of a page module that
+   * died keeps its row (task FX25, Q21): the module after it hands the same rows out again, to other materials.
+   */
+  named(text: string, id: number): string {
+    return this.host && id > this.lastOfBefore ? materialsNamed(this.host.memory, text) : text;
   }
 
   /** The packet {@link frame} last built went to the worker as `frame` message `id`. */
   sent(id: number): void {
+    this.lastSent = id;
     this.pipelines.sent(id);
+    this.meshes.sent(id);
+  }
+
+  /** The worker applied the uploads of the frames up to message `id`; the meshes its core refuses as of then (null: none). */
+  meshesAnswered(id: number, refused: readonly number[] | null): void {
+    this.meshes.answered(id, refused);
   }
 
   /** The worker drew `frame` message `id` (its `execute_frame` answered well), `pending` pipelines still to be made after it. */
@@ -373,10 +406,24 @@ export class PageFrame {
    * The worker's core is on another device, or a new worker took the old one's place: it holds none of the bytes the
    * writers handed over, so they hand them over again (`CoreHost.deviceReplacedElsewhere`), and the next packet brings
    * the tables whole.
+   *
+   * With a mesh on its way or refused at that moment (`pageMeshes.ts`), whose bytes its writer believes the core still
+   * holds, the next {@link frame} first runs one that goes nowhere, in which the writer is told they were taken; it then
+   * hands them over again with the rest (task FX25).
    */
   deviceReplaced(): void {
-    this.host?.deviceReplacedElsewhere(); // (a core being started again hands everything over anyway)
+    const host = this.host; // (a core being started again hands everything over anyway)
+    this.replaced = host !== null && this.meshes.elsewhere();
+    if (host && !this.replaced) this.handOverAgain(host);
     this.pipelines.forget();
+    this.packets.resyncNext();
+  }
+
+  /** The writers are told that the core that draws `host`'s rows is on another device. */
+  private handOverAgain(host: CoreHost): void {
+    this.replaced = false;
+    host.deviceReplacedElsewhere();
+    this.buffers?.follow(); // before the next buffer is asked for: what waits for the core before is of dead numbers
     this.packets.resyncNext();
   }
 

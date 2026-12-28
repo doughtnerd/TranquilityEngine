@@ -54,9 +54,10 @@
 //! after a lost device it allocates and commits every mesh again for the next (`babylon/casterGeometry.ts`). A
 //! commit with a device after that finds nothing to send, as for a mesh never allocated.
 //!
-//! **A commit the device refuses** (Q3: a buffer past its size limit, no memory) is said once by name on the error
-//! ring and answered to the host, which commits again without allocating: the bytes stay staged until a device takes
-//! them, or the mesh is freed or allocated again.
+//! **A commit the device refuses** (Q3: a buffer past its `maxBufferSize`) is said once by name on the error ring and
+//! answered to the host, which commits again without allocating: the bytes stay staged until a device takes them, or
+//! the mesh is freed or allocated again. Only what a device refuses as it is asked: a browser that finds no memory for
+//! a buffer says so later, as an uncaptured error (counted by the device's owner), and the mesh counts as sent.
 
 use alloc::vec::Vec;
 

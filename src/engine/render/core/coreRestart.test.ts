@@ -814,6 +814,137 @@ describe("an attach to a replacement device that rejects, the core alive and the
     expect(error).not.toHaveBeenCalled();
   }, 120_000);
 
+  /** The devices handed to an attach that did not end well, in order: none twice, or the core was given one it could not take again. */
+  const refusedOn: unknown[] = [];
+  const recording = (attach: Attach): Attach => async (call, device) => {
+    refusedOn.push(device);
+    return attach(call, device);
+  };
+  const returns = (status: number): Attach => async () => {
+    attaches++;
+    await tick();
+    return status;
+  };
+  /**
+   * The attach to the first device answers, and that device is lost while the parts are made; what comes after answers
+   * as `then`. The code of one of the parts (registered here, before the surface starts) comes later than that: the
+   * attach to the replacement ends while the parts are still being made.
+   */
+  const lostAsThePartsAreMade = (then: Attach): Attach => {
+    let loaded!: () => void;
+    const code = new Promise<void>((done) => (loaded = done));
+    noSlowPart = registerRowWriter(() => code.then(() => () => ({ sync: () => {}, write: () => {} })));
+    return async (call, device) => {
+      const status = await aTickLater(call, device);
+      attaching = then;
+      setTimeout(() => (device as { destroy(): void }).destroy(), 0);
+      setTimeout(loaded, 50);
+      return status;
+    };
+  };
+  let noSlowPart: (() => void) | null = null;
+  afterEach(() => {
+    noSlowPart?.();
+    noSlowPart = null;
+  });
+  const NOT_READY = 8;
+
+  for (const [how, bad, says] of [
+    ["throws", rejects, "threw TypeError: the device could not be taken over"],
+    ["returns a status that is not Ok (D32)", returns(NOT_READY), "returned NotReady (status 8)"],
+  ] as const) {
+    describe(`the attach ${how}`, () => {
+      beforeEach(() => void (refusedOn.length = 0));
+
+      it("as the parts are made, twice: each time on another device, and the World is drawn (D33)", async () => {
+        const world = World.require();
+        scene();
+        const badTwice: Attach = (call, device) => {
+          attaching = (c, d) => {
+            attaching = aTickLater;
+            return recording(bad)(c, d);
+          };
+          return recording(bad)(call, device);
+        };
+        attaching = lostAsThePartsAreMade(badTwice);
+        const s = await start(world, "gpu"); // before the fix: the second ended the surface
+        await frames(s, world, 40);
+        expect((await drawsOfAFrame(s, world)).some((d) => d.pass === "colour" && d.indexed)).toBe(true);
+        expect(refusedOn).toHaveLength(2);
+        expect(new Set(refusedOn).size).toBe(2); // before the fix: one device, given twice
+        const lines = warn.mock.calls.map((c) => String(c[0])).filter((text) => text.includes("restart "));
+        expect(lines.map((text) => /could not be attached to the (replacement )?GPU device: the attach (.*?)\. The core/.exec(text)?.slice(1))).toEqual([["replacement ", says], [undefined, says]]);
+        expect(error).not.toHaveBeenCalled();
+        expect(Graphics.deviceState).toBe("ready");
+      }, 120_000);
+
+      it("as the parts are made and ever after: the surface stops after three restarts, no device given twice", async () => {
+        const world = World.require();
+        scene();
+        attaching = lostAsThePartsAreMade(recording(bad));
+        const s = surface(world, "gpu");
+        expect(await s.started).toBe(false);
+        expect(error).toHaveBeenCalledTimes(1);
+        expect(String(error.mock.calls[0]![0])).toContain(`the attach ${says}, 4 times in a row`);
+        expect(refusedOn).toHaveLength(4);
+        expect(new Set(refusedOn).size).toBe(4);
+        expect(Graphics.deviceState).toBe("unavailable");
+      }, 120_000);
+
+      it("at the start, once: the core is started on another device", async () => {
+        const world = World.require();
+        scene();
+        nextAttach(recording(bad));
+        const s = await start(world, "gpu");
+        await frames(s, world, 40);
+        expect((await drawsOfAFrame(s, world)).some((d) => d.pass === "colour" && d.indexed)).toBe(true);
+        expect(devices.map((d) => d.destroyed)).toEqual([true, false]);
+        expect(error).not.toHaveBeenCalled();
+      }, 120_000);
+
+      it("at the start, every time: the surface stops after three restarts and says why", async () => {
+        const world = World.require();
+        attaching = recording(bad);
+        const s = surface(world, "gpu");
+        expect(await s.started).toBe(false);
+        expect(error).toHaveBeenCalledTimes(1);
+        expect(String(error.mock.calls[0]![0])).toContain(`the attach ${says}, 4 times in a row`);
+        expect(new Set(refusedOn).size).toBe(4);
+        expect(Graphics.deviceState).toBe("unavailable");
+      }, 120_000);
+
+      it("to the replacement, in a World that draws: said, and drawn again on another device", async () => {
+        const world = World.require();
+        scene();
+        const s = await start(world, "gpu");
+        await frames(s, world, 30);
+        const before = await drawsOfAFrame(s, world);
+        nextAttach(recording(bad));
+        devices.at(-1)!.destroy();
+        await frames(s, world, 2);
+        await framesUntilDrawn(s, world, before); // before the fix, of a status: never
+        expect(warn.mock.calls.filter((c) => String(c[0]).includes(`the replacement GPU device: the attach ${says}`))).toHaveLength(1);
+        expect(error).not.toHaveBeenCalled();
+        expect(Graphics.deviceState).toBe("ready");
+      }, 120_000);
+    });
+  }
+
+  it("as the parts are made, of a device lost again before them: nothing is said or counted", async () => {
+    const world = World.require();
+    scene();
+    attaching = lostAsThePartsAreMade(async (call, device) => {
+      attaching = aTickLater;
+      (device as { destroy(): void }).destroy();
+      return rejects(call, device);
+    });
+    const s = await start(world, "gpu");
+    await frames(s, world, 40);
+    expect((await drawsOfAFrame(s, world)).some((d) => d.pass === "colour" && d.indexed)).toBe(true);
+    expect(said().filter((text) => text.includes("restart"))).toEqual([]);
+    expect(creates).toHaveBeenCalledTimes(1);
+  }, 120_000);
+
   it("of a device lost again meanwhile: nothing is said or counted, and the core is attached to the next", async () => {
     const world = World.require();
     scene();

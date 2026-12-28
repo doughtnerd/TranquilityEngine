@@ -54,7 +54,7 @@
  * Calls the module's `frame_begin`, `arena_ptr`, `packet_apply` and `results_ack` through `CoreHost.memory.call`:
  * `CoreHost.beginFrame` writes its records from the page's own objects, and the worker's records are the packet's.
  */
-import { CAPACITIES, DRAWABLE, FRAME_FLAGS, FRAME_SETTINGS, LOD_GROUP, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_OK, VIEW, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW } from "../abi";
+import { CAPACITIES, DRAWABLE, FRAME_FLAGS, FRAME_SETTINGS, LOD_GROUP, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_OK, VIEW, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW } from "../abi";
 import { createFrameStats } from "../../frameStats";
 import { CoreHost, type PlanResult } from "../CoreHost";
 import type { CoreDevice } from "../CoreMemory";
@@ -102,9 +102,12 @@ function blankAnswer(): Answer {
     draws: null,
     readbacks: null,
     spares: null,
+    refusedMeshes: null,
   };
 }
 
+/** Where a packet's flags are ({@link PACKET_FLAGS}). */
+const PACKET_FLAGS_AT = PACKET_HEADER.fields.flags.offset;
 /** Where the page's `Capacities` and `FrameSettings` are in a packet (`render_core::scene::packet::CAPACITIES_AT`, `SETTINGS_AT`). */
 const PACKET_CAPACITIES_AT = PACKET_HEADER.stride + PACKET_SECTION.stride;
 const PACKET_SETTINGS_AT = PACKET_CAPACITIES_AT + CAPACITIES.stride;
@@ -159,6 +162,8 @@ export class WorkerCore {
   /** The frame stats the core answers, read from the results ring as the page's core frame reads them. */
   private readonly statsWriter = new FrameStatsWriter("passes");
   private readonly stats = createFrameStats();
+  /** The last `frame` message whose packet was handed to the core (0: none): whose rows the core's errors name (`protocol.ts`' `warned`). */
+  private applied = 0;
   /** `Diagnostics.shaders_made` at the last frame read (a running count). */
   private shadersSeen = 0;
   /** The page's buffers on the core's device, and the readbacks asked of them (CM3, seam S0b; `workerBuffers.ts`). */
@@ -213,7 +218,7 @@ export class WorkerCore {
         this.provider = await createDeviceProvider(this.gpu);
         if (this.disposed) return false;
       }
-      host = this.host = await CoreHost.create([], { device, wholeFrame: true, warn: (text) => this.post({ type: "warned", text }) });
+      host = this.host = await CoreHost.create([], { device, wholeFrame: true, warn: (text) => this.post({ type: "warned", text, id: this.applied }) });
       if (this.disposed) return false;
       this.drawLog = host.device === "null" ? new DrawLog(host) : null;
       const core = host;
@@ -402,7 +407,7 @@ export class WorkerCore {
     this.retryPresent();
     // The readbacks' buffers the page is done with, for the readbacks to come (W12a).
     this.buffers.given(message.spares);
-    r.code = this.run(message.buffer, message.length, message.uploads);
+    r.code = this.run(message.id, message.buffer, message.length, message.uploads);
     this.takeAnswers(message);
     // The readbacks answered by now, and this frame's asked for after its draw (while the core has a device); the
     // frame's write buffers handed back either way.
@@ -485,6 +490,8 @@ export class WorkerCore {
     a.draws = this.draws;
     a.readbacks = this.bufferAnswer.readbacks;
     a.spares = this.bufferAnswer.spares;
+    this.assets.refusedMeshes(slot.refused);
+    a.refusedMeshes = slot.refused.posted();
     // What it transfers: the packet's buffer, the answers' when it has one, each readback's and each spare's.
     const transfer = slot.transfer;
     transfer.clear();
@@ -507,6 +514,7 @@ export class WorkerCore {
   private readonly answerRing = Array.from({ length: RING }, () => ({
     answer: blankAnswer(),
     answers: { buffer: new ArrayBuffer(0), planned: false, drawables: 0, groups: 0 } as Mutable<FrameAnswers>,
+    refused: new ReusedList<number>(),
     transfer: new ReusedList<Transferable>(),
     list: [] as Transferable[],
   }));
@@ -588,7 +596,7 @@ export class WorkerCore {
   }
 
   /** The frame `buffer`'s packet describes, drawn: `execute_frame`'s status (and `ran`'s other fields filled). */
-  private run(buffer: ArrayBuffer, length: number, uploads: readonly Upload[] | null): number {
+  private run(id: number, buffer: ArrayBuffer, length: number, uploads: readonly Upload[] | null): number {
     const host = this.host;
     const r = this.ran;
     this.planned = false;
@@ -602,13 +610,15 @@ export class WorkerCore {
     if (!host || this.disposed) return STATUS_NOT_INITIALISED;
     // The page's World went before this frame (V7): said to the core with or without a device, as the page says it once.
     if (uploads) for (let i = 0; i < uploads.length; i++) if (uploads[i]!.kind === "worldGone") host.forgetErrors();
+    // Another page module's first rows (FX25, D34): what was said once of a row was of another object's.
+    if (bytes.length >= PACKET_FRAME_END && u32At(bytes, PACKET_FLAGS_AT) & PACKET_FLAGS.NEW_PAGE) host.forgetErrors();
     if (!this.attached) {
       r.dropped = true; // not applied: the page brings the tables whole once the device is ready (the file's header)
       return STATUS_NO_DEVICE;
     }
     // The bytes the packet's rows name, before its rows (W11, `workerAssets.ts`). Dropped while no device: the page hands
     // them over again when one is ready.
-    if (uploads) this.assets.apply(host, uploads);
+    this.assets.apply(host, uploads);
     this.buffers.apply(host, uploads);
     if (bytes.length < PACKET_FRAME_END) return STATUS_BAD_ARGUMENT;
     const memory = host.memory;
@@ -631,6 +641,7 @@ export class WorkerCore {
     if (arena !== 0 && room >= bytes.length) {
       heap = this.heapOf(host); // `frame_begin` may have grown the memory
       heap.set(bytes, arena);
+      this.applied = id;
       call.packet_apply(arena, bytes.length);
     }
     r.dropped = arena === 0 || room < bytes.length || host.diagnostics().packetsDropped !== droppedBefore;

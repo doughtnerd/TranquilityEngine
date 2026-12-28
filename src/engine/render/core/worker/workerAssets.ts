@@ -9,7 +9,9 @@
  * them, before its packet is applied. A mesh of several streams (ruling R108) is the same upload with its stream bits in
  * `layout`'s high 16 bits, handed over as it came (`protocol.ts`). A mesh's geometry the page freed (`meshFree`) is
  * freed here through `mesh_free` on a build that has it (task D24's); on one without, its buffers go when its row's
- * next mesh is committed, as on the page's own surface.
+ * next mesh is committed, as on the page's own surface. **A mesh the core refuses** (task FX25; `layouts.md`, "A mesh
+ * the device refuses") is tried again each frame, without the page, until it is taken, freed or handed over anew, and is
+ * named in every `framed` meanwhile ({@link WorkerAssets.refusedMeshes}), so the page does not count it as sent.
  *
  * **Textures are mapped.** The page's texture handles are the page module's (`render-page`'s `textures.rs`); the
  * worker's core hands out its own. A level of a page texture the worker has no texture for makes one (`texture_alloc`
@@ -43,6 +45,7 @@
 import { CROWD_ARCHETYPE, LIGHTMAP, MATERIAL } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import type { Upload } from "./protocol";
+import type { ReusedList } from "./reuse";
 import { HandleMap, TableHandles } from "./workerHandles";
 
 /** The texture table's calls (`render-wasm/src/exports/textures.rs`), read as a partial record of the host's calls. */
@@ -58,12 +61,16 @@ interface MeshFreeCall {
   mesh_free(mesh: number): number;
 }
 
+type MeshUpload = Extract<Upload, { kind: "mesh" }>;
+
 /** See the file's header. One a worker's core. */
 export class WorkerAssets {
   /** The page's texture handle → the core's. */
   private readonly textures = new HandleMap();
   /** The tables whose rows hold the page's handles (the file's header). */
   private readonly tables: readonly TableHandles[];
+  /** The meshes whose last bytes the core refuses: their upload where it has not even the bytes, null where they are staged in it. */
+  private readonly refused = new Map<number, MeshUpload | null>();
   private refusedSaid = false;
 
   /** @param buffers the page's buffer numbers → the core's handles (`WorkerBuffers.handles`) */
@@ -87,28 +94,56 @@ export class WorkerAssets {
   }
 
   /**
-   * Hands the core a frame's uploads, in order (before `frame_begin`: each is a call on the may-grow list). Counts in
-   * `meshes` and `textures` what the core took, for the caller's diagnostics.
+   * Hands the core the meshes it refused before, then a frame's uploads, in order (before `frame_begin`: each is a call
+   * on the may-grow list). Called for every frame the core has a device for, with null for one that carries nothing.
    */
-  apply(host: CoreHost, uploads: readonly Upload[]): void {
+  apply(host: CoreHost, uploads: readonly Upload[] | null): void {
+    this.retry(host);
+    if (!uploads) return;
     const calls = host.memory.call as unknown as Partial<TextureCalls>;
     for (let i = 0; i < uploads.length; i++) {
       const u = uploads[i]!;
       if (u.kind === "mesh") this.mesh(host, u);
-      else if (u.kind === "meshFree") (host.memory.call as unknown as Partial<MeshFreeCall>).mesh_free?.(u.mesh);
-      else if (u.kind === "texture") this.texture(host, calls, u);
+      else if (u.kind === "meshFree") {
+        this.refused.delete(u.mesh);
+        (host.memory.call as unknown as Partial<MeshFreeCall>).mesh_free?.(u.mesh);
+      } else if (u.kind === "texture") this.texture(host, calls, u);
       else if (u.kind === "textureFree") this.free(calls, u.texture);
       // the buffers' and readbacks' kinds are `workerBuffers.ts`'s, the World's end `WorkerCore.ts`'s
     }
   }
 
-  /** One mesh's bytes into the core's room for them, committed. */
-  private mesh(host: CoreHost, u: Extract<Upload, { kind: "mesh" }>): void {
+  /**
+   * One mesh's bytes into the core's room for them, committed. What the core refuses is {@link refused} until a later
+   * try is taken: a refusal of the device leaves the bytes staged in the core, so that try is the commit alone; one of
+   * the core's own room leaves them here.
+   */
+  private mesh(host: CoreHost, u: MeshUpload): void {
     const at = host.meshAlloc(u.mesh, u.vertexBytes, u.indexBytes, u.layout);
-    if (at === 0) return; // refused: the core counts it
+    if (at === 0) return void this.refused.set(u.mesh, u);
     const length = Math.min(u.bytes.byteLength, Math.ceil(u.vertexBytes / 4) * 4 + u.indexBytes);
     new Uint8Array(host.buffer(), at, length).set(new Uint8Array(u.bytes, 0, length));
-    host.meshCommit(u.mesh);
+    this.commit(host, u.mesh);
+  }
+
+  private commit(host: CoreHost, mesh: number): void {
+    if (host.meshCommit(mesh)) this.refused.delete(mesh);
+    else this.refused.set(mesh, null);
+  }
+
+  /** The meshes refused before this frame, tried again. */
+  private retry(host: CoreHost): void {
+    if (this.refused.size === 0) return;
+    for (const [mesh, upload] of [...this.refused]) {
+      if (upload) this.mesh(host, upload);
+      else this.commit(host, mesh);
+    }
+  }
+
+  /** The handles of the meshes the core refuses now, into `into`: what `framed` says of them (`refusedMeshes`). */
+  refusedMeshes(into: ReusedList<number>): void {
+    into.clear();
+    if (this.refused.size !== 0) for (const mesh of this.refused.keys()) into.push(mesh);
   }
 
   /** One level of a page texture, into the core's texture for it (made first when there is none). */

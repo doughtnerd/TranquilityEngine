@@ -2399,7 +2399,11 @@ The additions, with the task that reads each:
   one; `packet_apply` then makes every live row fresh (so a drawable's plan starts `prev_world` at `world`, and no
   velocity is made of two objects' places) and takes a row it had retired into use again. The plan that reads the
   packet forgets every LOD level and crossfade kept by group row and by view key, whose names are given out again too
-  (task FX23), so a group starts at the level its height gives, with no fade. A merge keeps the bit.
+  (task FX23), so a group starts at the level its height gives, with no fade. So it does with every other thing a stage
+  keeps by row or by view key (D34): a view's occlusion back-off and the scene view's reservation, and how each caster
+  row moved, so a caster of the new page is settled as any first seen is. The worker says again what it says once a
+  World, whose lines name rows (`CoreHost.forgetErrors`). What compares values instead (the instance streams, the kept
+  shadow layers, which every caster of either page touches) is right as it is. A merge keeps the bit.
 - **An annotation, no layout.** `ViewParams.layer_mask` (table 20) lists the occlusion stage beside the lights loop
   as its readers (task O1's whole-frame occlusion reads it). The loops a column lists are in no version: the
   generated file's `loops` changes, `ABI_VERSION` does not.
@@ -3337,7 +3341,11 @@ it takes as a lost device rather than something to patch around).
   frame throws at the game. What the surface said it cannot draw is not said again.
 - **Bounded** (`restartBound.ts`). Three restarts in a row at most; a restarted core that drew 600 frames (ten seconds
   at 60 Hz) counts no more. A core that dies as it is started, at the surface's first start too, and a device lost
-  before the core is attached to it, count as the death did, and go back to the owner for the next device. The fourth
+  before the core is attached to it, count as the death did, and go back to the owner for the next device. **So does an
+  attach that throws with the core alive, or answers a status that is not `Ok`, on a device that is still there** (D28,
+  D32, D33), at a start, as the parts are made or to a lost device's replacement: the surface says what the attach threw
+  or returned, destroys that device and starts the core on the next, so no core is given a device again that one did not
+  take. (Of a device lost under the attach nothing is said or counted: the next `"ready"` attaches again.) The fourth
   failure in a row is said as an error, and the surface then draws nothing more and holds neither the core (a surface
   that waits for it starts) nor a device: never a core restarted every frame. **`Graphics.deviceState` then reads
   `"unavailable"`** where no other surface is followed; so it does after a start that failed. Beside a surface that
@@ -3357,9 +3365,9 @@ it takes as a lost device rather than something to patch around).
   workers ran out.
 - **Before a call that throws.** The backend refuses with `BadDescriptor` what the browser would throw on as the call
   is made, because wgpu's web backend either passes the exception through (`createSampler`) or unwraps it into a panic:
-  a pass's clears and viewports and a sampler's LOD clamps that are not finite, a buffer's size above 2^53 − 1, a
-  write whose bytes do not fit, dynamic offsets past their list (`render-wgpu/src/checks.rs`). The null device refuses
-  the same sampler under `SamplerLod`.
+  a pass's clears and viewports and a sampler's LOD clamps that are not finite, a buffer's size past the device's
+  `maxBufferSize` (Q15; so never above 2^53 − 1), a write whose bytes do not fit, dynamic offsets past their list
+  (`render-wgpu/src/checks.rs`). The null device refuses the same sampler under `SamplerLod`.
 
 ## 17. The lists of a frame: their room, and what is said when one is cut short (no revision)
 
@@ -3424,7 +3432,8 @@ writes the words of such an id at `out_ptr` (UTF-8, whole characters) and answer
 other id. Said once a pipeline (its label and key:
 "the pipeline … was not made: …"), once a pass and material row ("material row 3 is not drawn: the device refused the
 bind group …", "… casts no shadow: …"; the host puts the material's path in the row's place; a worker's host has no paths, and hands the line to the
-page, which does and warns: `warned`, `worker/protocol.ts`), and once a label for any
+page, which does and warns: `warned`, `worker/protocol.ts`, with the frame whose rows the line is about, so rows of a
+page module that died since keep their number, Q21), and once a label for any
 other bind group, shader module, fallback texture or sampler (when the next frame begins). After the words comes the
 rule the device names, the browser's message for a pipeline, else what the `DeviceError` means. **Once is once for
 the same words** (Q5): another reason for the same row is said too, and a row whose group (or a mesh whose buffers)
@@ -3448,11 +3457,20 @@ layout's own limits, a group against the pipeline it is drawn with, a binding sm
 the layout states no minimum, dynamic offsets, a resource a pass both writes and reads, and buffers and textures there
 was no memory for.
 
-**A mesh the device refuses** (Q3). `mesh_commit(mesh)` answers 0 when the device refused one of the mesh's buffers (one
-past its size limit, no memory), 1 otherwise. The core keeps the bytes and says it once a mesh handle ("mesh row 7 is
-not drawn: the device refused the buffer cascades/casters/vertices: …", `arg` the handle). The host counts such a mesh
-as not sent: it commits again each frame, with no `mesh_alloc`, and a static cell that waits for it is said by its
-model's name after 60 frames.
+**A mesh the device refuses** (Q3, Q15). `mesh_commit(mesh)` answers 0 when the device refused one of the mesh's buffers
+as it was asked: one past the attached device's `maxBufferSize`, by the same rule on a browser as on the null device
+(which has WebGPU's default, 256 MiB). It answers 1 otherwise, for a buffer a browser found no memory for too: that the
+browser says after the call, as an uncaptured error, and the core never by the mesh's name. The core keeps the bytes of
+a refused mesh and says it once a mesh handle ("mesh row 7 is not drawn: the device refused the buffer
+cascades/casters/vertices: …", `arg` the handle). The host counts such a mesh as not sent: it commits again each frame,
+with no `mesh_alloc`, and a static cell that waits for it is said by its model's name after 60 frames.
+**Of a core in a worker** (Q13, Q20) the worker does the asking again, for a mesh whose `mesh_commit` or `mesh_alloc` its
+core refused, and names in every `framed` each mesh refused as of that frame (`refusedMeshes`, protocol 9). The page's
+`meshCommit` answers no until a `framed` that was not `dropped`, of the frame that carried the mesh's last bytes or a
+later one, does not name it (`worker/pageMeshes.ts`): a mesh counts as sent one or two frames
+later than on the page's own surface. An answer to an earlier frame says nothing of bytes sent since, nor of a freed
+mesh. A device replaced, or a worker started again, with such a mesh on its way: every mesh's bytes are handed over
+again, that one's too.
 
 **Once is once a World** (V5). When the host lets its World go (`releaseWorld`) it reads the ring, calls
 **`errors_forget()`** (A0; `Results::forget_said`) and drops its own memory of the codes warned of, so the next World

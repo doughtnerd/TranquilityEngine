@@ -4,12 +4,13 @@
 // level makes the worker's core a texture of its own, whose handle the material rows that name the page's texture get,
 // marked written so the core reads them that frame; a free gives the fallback back. What the page sends and when is
 // `WorkerSurface.test.ts`' (W11 cases).
-import { afterEach, describe, expect, it } from "vitest";
-import { CROWD_ARCHETYPE, MATERIAL, MATERIAL_SURFACE_OPAQUE, STATUS_OK } from "../abi";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CROWD_ARCHETYPE, MATERIAL, MATERIAL_SURFACE_OPAQUE, MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV, STATUS_OK } from "../abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "../CoreHost";
 import { BUFFER_USAGE } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import type { Upload } from "./protocol";
+import { ReusedList } from "./reuse";
 import { WorkerAssets } from "./workerAssets";
 import { WorkerBuffers } from "./workerBuffers";
 import { HandleMap } from "./workerHandles";
@@ -117,6 +118,41 @@ describe("the worker's uploads and texture handles (W11)", () => {
     expect(columns(host, material)).toEqual([0, both[1], 0, 0]);
     expect(logged(host, material)).toBe(true);
     expect(host.plan().refused).toBe(false);
+  });
+
+  it("keeps a mesh the core refused and tries it again each frame, until it is taken, freed or handed over anew (FX25, Q13)", async () => {
+    const host = await workerHost();
+    const assets = new WorkerAssets(new HandleMap());
+    const mesh = (handle: number, vertices = 3): Upload => ({ kind: "mesh", mesh: handle, layout: MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV, vertexBytes: vertices * 32, indexBytes: 12, bytes: new ArrayBuffer(vertices * 32 + 12) });
+    const refused = (): number[] => {
+      const list = new ReusedList<number>();
+      assets.refusedMeshes(list);
+      return [...(list.posted() ?? [])];
+    };
+    const allocs = vi.spyOn(host, "meshAlloc"), commits = vi.spyOn(host, "meshCommit");
+    commits.mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValueOnce(false);
+    assets.apply(host, [mesh(1), mesh(2), mesh(3)]);
+    expect(refused()).toEqual([1, 2, 3]);
+    expect(allocs).toHaveBeenCalledTimes(3);
+
+    // The next frame: the bytes are staged in the core, so a try is the commit alone. One is freed, one comes anew.
+    commits.mockReturnValueOnce(true).mockReturnValueOnce(false).mockReturnValueOnce(false).mockReturnValueOnce(false);
+    assets.apply(host, [{ kind: "meshFree", mesh: 2 }, mesh(3, 6)]);
+    expect(refused()).toEqual([3]);
+    expect(allocs).toHaveBeenCalledTimes(4);
+    expect(allocs.mock.lastCall!.slice(0, 2)).toEqual([3, 6 * 32]);
+
+    // Refused by the core's own room: the bytes wait here, and go in whole once there is room.
+    allocs.mockReturnValueOnce(0);
+    assets.apply(host, [mesh(4)]); // (3 is tried first, and taken)
+    expect(refused()).toEqual([4]);
+    assets.apply(host, null); // a frame that carries nothing
+    expect(refused()).toEqual([]);
+    expect(allocs.mock.lastCall![0]).toBe(4);
+    expect(commits.mock.lastCall![0]).toBe(4);
+    const calls = commits.mock.calls.length;
+    assets.apply(host, null);
+    expect(commits).toHaveBeenCalledTimes(calls); // taken: nothing is asked again
   });
 
   it("forgets the buffers of a replaced device before the first frame's rows are mapped, and names the ones made on the next (D1, D2)", async () => {

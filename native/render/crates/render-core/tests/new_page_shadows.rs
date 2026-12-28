@@ -105,7 +105,20 @@ fn sun(core: &mut Core) {
 
 /// One frame of `page` as its packet: the camera's view row, then `writes`.
 fn page_frame(page: &mut Core, number: u32, flags: u32, writes: impl FnOnce(&mut Core)) -> Vec<u8> {
+    page_frame_at(page, number, flags, [0.0; 3], writes)
+}
+
+/// [`page_frame`] with the render origin at `render_origin`.
+fn page_frame_at(
+    page: &mut Core,
+    number: u32,
+    flags: u32,
+    render_origin: [f64; 3],
+    writes: impl FnOnce(&mut Core),
+) -> Vec<u8> {
     let settings = FrameSettings {
+        render_origin,
+        settle_frames: 10,
         frame: number,
         flags: flags | frame_flags::CORE_FRAME,
         view_count: 1,
@@ -157,6 +170,15 @@ fn worker_frame(worker: &mut Core, bytes: &[u8]) -> [bool; CASCADES] {
     drawn
 }
 
+/// Whether the worker's last frame drew a cascade's movers apart.
+fn drew_movers(worker: &mut Core) -> bool {
+    (0..worker.frame.summary.pass_count as usize).any(|at| {
+        let kind: u8 = common::read(worker, Pass::DESC.id, Pass::kind.index(), at);
+        let which: u8 = common::read(worker, Pass::DESC.id, Pass::which.index(), at);
+        kind == pass_kind::CASCADE && which == pass_which::MOVING
+    })
+}
+
 fn of_a_new_page(mut packet: Vec<u8>) -> Vec<u8> {
     let mut header = PacketHeader::decode(&packet).unwrap();
     header.flags |= packet_flags::NEW_PAGE;
@@ -192,6 +214,45 @@ fn redrawn(before: &[[f32; 6]], after: &[[f32; 6]]) -> [bool; CASCADES] {
     let next = worker_frame(&mut worker, &page_frame(&mut page, 5, 0, |_| {}));
     assert_eq!(next, [false; CASCADES], "the frame after keeps them again");
     drawn
+}
+
+/// A caster of a new page counts as settled, as any first seen does (`casters/owners.rs`; the register's D34):
+/// whatever the drawable that had its row did, and wherever the origin of the page before was.
+#[test]
+fn a_still_caster_of_a_new_page_is_no_mover_for_the_one_that_had_its_row_nor_for_another_origin() {
+    for (moves, origin) in [(true, [0.0; 3]), (false, [64.0, 0.0, 0.0])] {
+        let (mut page, mut worker) = (common::core(), common::core());
+        let mut held = 0;
+        let bytes = page_frame(&mut page, 1, 0, |core| {
+            sun(core);
+            held = caster(core, SMALL);
+        });
+        worker_frame(&mut worker, &bytes);
+        for number in 2..=4 {
+            let bytes = page_frame(&mut page, number, 0, |core| {
+                if moves {
+                    let mut world = [0.0f32; 16];
+                    (world[0], world[5], world[10], world[15]) = (1.0, 1.0, 1.0, 1.0);
+                    world[12] = number as f32 * 0.1;
+                    let group = common::group("TRANSFORM");
+                    row(core, Drawable::DESC.id, Drawable::world.index(), held, world, group);
+                }
+            });
+            worker_frame(&mut worker, &bytes);
+        }
+        assert_eq!(drew_movers(&mut worker), moves);
+
+        let mut page = common::core();
+        let bytes = page_frame_at(&mut page, 5, RESYNC, origin, |core| {
+            sun(core);
+            assert_eq!(caster(core, SMALL), held, "the new page hands out the same row");
+        });
+        worker_frame(&mut worker, &of_a_new_page(bytes));
+        assert!(!drew_movers(&mut worker), "moved before: {moves}, origin {origin:?}");
+        let bytes = page_frame_at(&mut page, 6, 0, origin, |_| {});
+        worker_frame(&mut worker, &bytes);
+        assert!(!drew_movers(&mut worker), "the frame after: moved before: {moves}, origin {origin:?}");
+    }
 }
 
 #[test]
