@@ -2973,7 +2973,8 @@ when it changes; the frame's view blocks (`VIEW_PIXEL_ERROR`, both phases) carry
 store holds anything, drawn or not. A page's bytes are copied into the module's memory by `cluster_page` (which
 needs no device) and written to the pool (`clusters.pool`, or `clusters.pool.grown`) by the next frame's
 `clustersStore`, before any kernel or draw of that frame. **At most 32 MiB of pages wait between two frames**: a
-page past that is refused (`cluster_refusals` counts it) and the host hands it again after the frame.
+page past that is refused (`cluster_refusals` counts it) and the host hands it again after the frame. A page larger
+than 32 MiB is taken when nothing else waits.
 
 **The pool grows** by doubling, from 1 MiB to the limit: the frame that grows it declares the pool's other name
 at the new size and one pass, `clustersPoolGrow`, that copies the old pool into it; no page is handed again. A page
@@ -3096,6 +3097,10 @@ marks.
   "None may go" is remembered until a page moves, the marks step or a page's eight frames end, so a frame over its
   budget with nothing to take out reads no page row. The budget in effect is the smaller of the tier's and the
   pool's limit (above).
+- **A mesh whose roots can never all be in** (K17: together they are more than the pool's limit, or the read of one
+  failed) is given up once, by the mesh's name: its roots that are in leave the pool, nothing of it is handed or read
+  again until every page is (a device replaced, a pool lost), and it draws as a plain mesh. Roots that only other
+  meshes' roots leave no room for wait for one of those to go, and no page is taken out for them meanwhile.
 - The null device runs no kernel: its marks are zeros, read back and answered all the same.
 - In a worker the page-side module has no `cluster_state`: nothing is streamed (W12b).
 

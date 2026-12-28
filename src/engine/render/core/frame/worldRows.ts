@@ -793,7 +793,7 @@ class WorldRows implements RowWriter {
     if (meshes !== null) {
       for (let i = 0; i < meshes.length; i++) {
         if (meshes[i] === null) continue;
-        this.clusters.acquire(meshes[i]!);
+        this.clusters.acquire(meshes[i]!, e.renderer.mesh);
         this.binRun(runs[i], 1);
       }
     }

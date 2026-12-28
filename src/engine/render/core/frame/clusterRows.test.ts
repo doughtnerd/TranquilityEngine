@@ -784,6 +784,108 @@ describe("cluster rows: the core's pool (K3)", () => {
   });
 });
 
+describe("cluster rows: a root that can never be placed (K17)", () => {
+  /** {@link tall}'s four pages as two levels: pages 0 and 1 the roots, pages 2 and 3 the finest, one on each. */
+  function twoRoots(from?: Source): ClusterMesh {
+    const m = tall(from);
+    const pages = { ...m.pages, level: Uint8Array.of(1, 1, 0, 0), dependencyStart: Uint32Array.of(0, 0, 0, 1, 2), dependencies: Uint32Array.of(0, 1) };
+    return { ...m, levels: 2, pages } as ClusterMesh;
+  }
+
+  it("gives a mesh up whose roots are more than the pool ever holds: nothing goes out for it, and it is said once by name", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    port.limitBytes = port.room = 1.5 * PAGE;
+    await makeHost(port);
+    const first = mesh(true), m = twoRoots();
+    // (a small mesh with a page that may go: a root of a quarter page and a finer page of half a page)
+    first.pages.byteOffset.set([0, PAGE / 4]);
+    first.pages.byteLength.set([PAGE / 4, PAGE / 2]);
+    rows.acquire(first);
+    frame(2);
+    expect(port.pages).toEqual([0, 1]);
+    frame(12);
+    mark(port, first, 20, [], [0]);
+    rows.acquire(m, "models/cliff.glb");
+    frame(3);
+    // neither root was handed, and the page that may go was not taken out for them
+    expect(port.evicted).toEqual([]);
+    expect(port.asked).toBe(2);
+    expect(rows.drawn(m)).toBe(false);
+    expect(rows.drawn(first)).toBe(true);
+    // a page that leaves the pool does not start it over
+    budget = 0;
+    mark(port, first, 40, [], [0]);
+    frame(3);
+    expect(port.evicted).toEqual([1]);
+    expect(port.asked).toBe(2);
+    const said = warn.mock.calls.map((call) => String(call[0])).filter((line) => line.includes("coarsest"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/"models\/cliff\.glb".*coarsest pages.*more than the render core's cluster pool ever holds.*plain mesh/);
+
+    // a device whose pool holds them: both go in
+    port.limitBytes = port.room = 4 * PAGE;
+    host!.attachNullDevice();
+    frame(2);
+    expect(rows.drawn(m)).toBe(true);
+  });
+
+  it("takes no page out for roots that other meshes' roots leave no room for, and hands them once those left", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    port.limitBytes = port.room = 2 * PAGE;
+    await makeHost(port);
+    const first = tall(), second = twoRoots();
+    rows.acquire(first);
+    frame(2);
+    expect(port.pages).toEqual([0, 1]);
+    frame(12);
+    mark(port, first, 20, [], [0]);
+    rows.acquire(second);
+    frame(3);
+    // page 1 of the first mesh may go, but with it gone the second mesh's two roots still do not fit
+    expect(port.evicted).toEqual([]);
+    expect(port.asked).toBe(2);
+    rows.release(first);
+    port.held = 0; // (the port's `forget` took the model's pages out)
+    frame();
+    expect(rows.drawn(second)).toBe(true);
+  });
+
+  it("gives a mesh up whose root cannot be read: its other roots leave the pool, those that travel are not placed", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    await makeHost(port);
+    for (const landsFirst of [true, false]) {
+      port.pages.length = port.evicted.length = 0;
+      warn.mockClear();
+      const from = source(), name = `models/arch-${landsFirst}.glb`, m = twoRoots(from);
+      let looked = 0;
+      Object.defineProperty(m, "pageSource", { get: () => (looked++, from) });
+      rows.acquire(m, name);
+      frame();
+      expect(from.reads.map((read) => read.page)).toEqual([0, 1]);
+      if (landsFirst) from.reads[0]!.land(new Uint8Array(PAGE));
+      frame();
+      from.reads[1]!.land(null);
+      frame();
+      if (!landsFirst) from.reads[0]!.land(new Uint8Array(PAGE));
+      frame();
+      expect(port.pages).toEqual(landsFirst ? [0] : []);
+      expect(port.evicted).toEqual(landsFirst ? [0] : []);
+      expect(port.held).toBe(0);
+      expect(rows.drawn(m)).toBe(false);
+      // and it is not walked again
+      looked = 0;
+      frame(5);
+      expect(looked).toBe(0);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain(`"${name}"`);
+      rows.release(m);
+    }
+  });
+});
+
 describe("cluster rows: a steady frame (K6)", () => {
   it("looks at no page row while the roots alone are over the budget and nothing may go", async () => {
     const port = taking();

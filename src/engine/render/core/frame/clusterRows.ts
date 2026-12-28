@@ -49,7 +49,11 @@
  *   draws plain, said once), never for a page of the first fill that no view asked for.
  * - *"No page may go" is remembered* until a page comes in, leaves or travels, the marks step, or the grace of a page
  *   that only its grace kept in ends: a frame over its budget with nothing to take out looks at no page row.
- * - *A read that fails* leaves its page out until every page is handed again; a root's leaves the mesh plain.
+ * - *A read that fails* leaves its page out until every page is handed again.
+ * - *A mesh whose roots can never all be in* (the read of one failed, or together they are more than the pool's limit)
+ *   is given up once, by its name: it draws plain, its roots that are in leave the pool, and nothing of it is handed,
+ *   read or walked again until every page is handed again. Where only other meshes' roots leave its own no room, they
+ *   wait for one of those to go, and no page is taken out for them meanwhile.
  *
  * **A device replaced, a pool lost.** The core's pool goes with its device, and the core says when it found its
  * pages' bytes gone (`cluster_state`): either way every page is out and the roots, then the rest as above, are
@@ -276,6 +280,8 @@ const SLOT_FREE = 0, SLOT_TRAVELLING = 1, SLOT_LANDED = 2;
 
 interface Held {
   readonly mesh: ClusterMesh;
+  /** What a warning calls the mesh. */
+  readonly called: string;
   uses: number;
   /** The model row's handle; 0 until the table has room. */
   model: number;
@@ -319,6 +325,8 @@ export class ClusterRows {
   private frames = 0;
   /** The bytes of the pages in the core, roots among them, and what they are to stay under. */
   private residentBytes = 0;
+  /** The roots' share of {@link residentBytes}: what no page wanted can take the place of. */
+  private pinnedBytes = 0;
   private budget = Infinity;
   /**
    * The most bytes of pages the port's pool holds ({@link ClusterBytes.limit}): asked at the first {@link write} and
@@ -398,8 +406,11 @@ export class ClusterRows {
     return this.models !== 0;
   }
 
-  /** `mesh` is drawn by something: its rows are made at the next {@link write}. */
-  acquire(mesh: ClusterMesh): void {
+  /**
+   * `mesh` is drawn by something: its rows are made at the next {@link write}. `name`: what a warning calls it (the
+   * mesh asset of the renderer that draws it first).
+   */
+  acquire(mesh: ClusterMesh, name = ""): void {
     const held = this.held.get(mesh);
     if (held !== undefined) {
       held.uses++;
@@ -408,6 +419,7 @@ export class ClusterRows {
     const count = mesh.pages.count;
     const made: Held = {
       mesh,
+      called: name === "" ? "a cluster mesh" : `the cluster mesh "${name}"`,
       uses: 1,
       model: 0,
       pages: new Uint32Array(0),
@@ -435,7 +447,7 @@ export class ClusterRows {
     this.waiting.delete(mesh);
     this.models--;
     this.pages -= mesh.pages.count;
-    for (let i = 0; i < held.state.length; i++) if (held.state[i] === RESIDENT) this.residentBytes -= mesh.pages.byteLength[i]!;
+    for (let i = 0; i < held.state.length; i++) if (held.state[i] === RESIDENT) this.count(held, i, -1);
     // its pages leave the pool with its records: a page the pool had no room for may fit now
     this.refusedBytes = Infinity;
     this.moves++;
@@ -528,7 +540,7 @@ export class ClusterRows {
           } else {
             // offered again when a mesh's rows are given back: until then the core has no more room than it had
             held.refusedAt = this.changes;
-            this.warn(`a cluster mesh's records did not reach the render core (${this.bytes.refusal ?? (this.bytes.why() || "the module has no memory for them")}): it draws as a plain mesh`);
+            this.warn(`${held.called}'s records did not reach the render core (${this.bytes.refusal ?? (this.bytes.why() || "the module has no memory for them")}): it draws as a plain mesh`);
           }
         }
         if (held.data === 0) continue;
@@ -552,7 +564,7 @@ export class ClusterRows {
     this.all.length = 0;
     this.waiting.clear();
     this.models = this.pages = this.reservedModels = this.reservedPages = 0;
-    this.residentBytes = 0;
+    this.residentBytes = this.pinnedBytes = 0;
     this.refusedBytes = Infinity;
     this.poolLimit = -1;
     this.pixelError = 0;
@@ -632,10 +644,23 @@ export class ClusterRows {
    * Hands the port each root that is out: from the mesh's bytes, else by a read. A root goes in whatever is in: where
    * the pool has no room for it, pages that may go are taken out first. Stops at the first one that is not taken or
    * there is no read slot for: not now (the core takes more after its next frame), or no room and nothing to take out
-   * (said once: the mesh draws plain until a page leaves).
+   * (said once: the mesh draws plain until a page leaves). None is handed while they cannot all be in: with more
+   * bytes than the pool ever holds the mesh is given up ({@link giveUp}), and with more than the roots that are in
+   * leave of it they wait for some of those to go.
    */
   private handRoots(held: Held): void {
     const mesh = held.mesh, pages = mesh.pages, top = mesh.levels - 1, source = mesh.pageSource;
+    let all = 0, out = 0;
+    for (let i = 0; i < pages.count; i++) {
+      if (pages.level[i] !== top) continue;
+      all += pages.byteLength[i]!;
+      if (held.state[i] !== RESIDENT) out += pages.byteLength[i]!;
+    }
+    if (all > this.poolLimit) {
+      const mb = (bytes: number): string => (bytes / (1024 * 1024)).toFixed(1);
+      return this.giveUp(held, `${held.called} has coarsest pages of ${mb(all)} MB, more than the render core's cluster pool ever holds on this device (${mb(this.poolLimit)} MB): it draws as a plain mesh`);
+    }
+    if (this.pinnedBytes + out > this.poolLimit) return this.rootless();
     for (let i = 0; i < pages.count; i++) {
       if (pages.level[i] !== top || held.state[i] !== ABSENT) continue;
       if (mesh.pageBytes !== null) {
@@ -648,6 +673,22 @@ export class ClusterRows {
         if (source === undefined || !this.read(held, i, source)) return;
       }
     }
+  }
+
+  /**
+   * `held`'s roots can never all be in: `why` is said, those that are in leave the pool, one that travels is not
+   * placed when it lands, and the mesh waits for nothing until every page is handed again ({@link again}).
+   */
+  private giveUp(held: Held, why: string): void {
+    const pages = held.mesh.pages, top = held.mesh.levels - 1;
+    for (let i = 0; i < pages.count; i++) {
+      if (pages.level[i] !== top) continue;
+      if (held.state[i] === RESIDENT) this.take(held, i);
+      else if (held.state[i] === LOADING) this.hold(held, i, -1);
+      held.state[i] = FAILED;
+    }
+    this.waiting.delete(held.mesh);
+    this.warn(why);
   }
 
   /**
@@ -727,9 +768,10 @@ export class ClusterRows {
       // its mesh was given back while it travelled
       if (this.held.get(held.mesh) !== held || held.state[i] !== LOADING) continue;
       const mesh = held.mesh, root = mesh.pages.level[i] === mesh.levels - 1;
-      if (bytes === null) {
+      if (bytes === null && root) this.giveUp(held, `${held.called}'s coarsest page could not be read: it draws as a plain mesh`);
+      else if (bytes === null) {
         this.abandon(held, i, FAILED);
-        this.warn(root ? "a cluster mesh's coarsest page could not be read: it draws as a plain mesh" : "a cluster mesh's page could not be read: it draws its coarser clusters there");
+        this.warn(`${held.called}'s page could not be read: it draws its coarser clusters there`);
       } else if (!this.dependenciesIn(held, i)) this.abandon(held, i, ABSENT);
       else if (!root && !this.room(mesh.pages.byteLength[i]!)) {
         this.abandon(held, i, ABSENT);
@@ -769,7 +811,7 @@ export class ClusterRows {
     held.state[i] = RESIDENT;
     held.placed[i] = this.frames;
     this.moves++;
-    this.residentBytes += size;
+    this.count(held, i, 1);
     if (mesh.pages.level[i] === mesh.levels - 1 && --held.roots === 0) this.versionNow++;
     const at = this.host.meshes.markWritten(CLUSTER_PAGE, held.pages[i]!);
     this.host.table(CLUSTER_PAGE).flags[at]! |= CLUSTER_PAGE_FLAGS.RESIDENT;
@@ -802,11 +844,18 @@ export class ClusterRows {
     this.bytes.evict(held.model, i);
     held.state[i] = ABSENT;
     this.hold(held, i, -1);
-    this.residentBytes -= held.mesh.pages.byteLength[i]!;
+    this.count(held, i, -1);
     // a page left: one the pool had no room for may fit now
     this.refusedBytes = Infinity;
     const at = this.host.meshes.markWritten(CLUSTER_PAGE, held.pages[i]!);
     this.host.table(CLUSTER_PAGE).flags[at]! &= ~CLUSTER_PAGE_FLAGS.RESIDENT;
+  }
+
+  /** Page `i`'s bytes come into the core (`by` 1) or leave it (-1). */
+  private count(held: Held, i: number, by: 1 | -1): void {
+    const pages = held.mesh.pages, bytes = by * pages.byteLength[i]!;
+    this.residentBytes += bytes;
+    if (pages.level[i] === held.mesh.levels - 1) this.pinnedBytes += bytes;
   }
 
   /** Takes pages out until `bytes` more fit the budget. False when not enough can go. */
