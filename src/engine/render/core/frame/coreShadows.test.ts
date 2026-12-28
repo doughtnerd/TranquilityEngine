@@ -105,10 +105,8 @@ const at = (node: GameObject, x: number, y: number, z: number): GameObject => {
 
 /**
  * `shadows3d`'s layout, cut down: the camera 2.5 m up at z −8 looking along +Z; the sun from its upper left; the spot
- * and point lights in a bay behind the camera with their casters; casting cubes along the view. Below the floor, which
- * casts nothing, a block of ground 400 m deep that casts: the cascade cache keeps a cascade only while the casters'
- * depth range reaches past its ball (`cachedCascade.ts`' `holds`, `render_plan::shadows::cache`, the same rule on both
- * paths), as the fixture's pillar and far casters make it there.
+ * and point lights in a bay behind the camera with their casters; casting cubes along the view, over a floor that casts
+ * nothing: the cascades' depth range is the cubes' own, and it holds while it covers them (`render_plan::shadows`).
  */
 function shadows3d(): { mover: GameObject } {
   const camera = at(GameObject.create("camera"), 0, 2.5, -8);
@@ -124,9 +122,6 @@ function shadows3d(): { mover: GameObject } {
   const floor = at(GameObject.create("floor"), 0, -0.5, 0);
   floor.transform!.scale.set(40, 1, 40);
   floor.addBehavior(MeshRenderer, { mesh: "builtin:cube", castShadows: false } as never);
-  const ground = at(GameObject.create("ground"), 0, -201, 0);
-  ground.transform!.scale.set(400, 400, 400);
-  ground.addBehavior(MeshRenderer, { mesh: "builtin:cube" } as never);
   const cube = (name: string, x: number, y: number, z: number): GameObject => {
     const node = at(GameObject.create(name), x, y, z);
     node.addBehavior(MeshRenderer, { mesh: "builtin:cube" } as never);
