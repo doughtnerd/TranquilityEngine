@@ -17,8 +17,9 @@ use render_device::{
     DYNAMIC_OFFSET_ALIGNMENT,
 };
 
-use crate::bind::{Group, HeldPipeline, SharedLayout};
+use crate::bind::{Group, HeldCompute, HeldPipeline, SharedLayout};
 use crate::rules::{color_bytes_check, inside, is_depth, limits, must, Checked, Rule};
+use crate::wgsl::Least;
 use crate::{DispatchRecord, DrawRecord, NullDevice, ViewRecord, SLOTS, VERTEX_SLOTS};
 
 /// What a pass knows of a view it draws into.
@@ -277,6 +278,30 @@ impl<'a> Bound<'a> {
         Ok(())
     }
 
+    /// Whether each buffer binding a pipeline holds to its shader's variable has bytes enough. The groups [`Self::fit`]
+    /// the pipeline's layouts, so an entry's place in the layout is its place in the group.
+    fn holds(&self, device: &NullDevice, least: &[Least]) -> Checked {
+        for need in least {
+            let bound = self.groups.get(need.group).copied().flatten();
+            let Some(BindingResource::Buffer {
+                buffer,
+                offset,
+                size,
+            }) = bound.map(|(group, _)| group.bound[need.entry].resource)
+            else {
+                continue;
+            };
+            let bytes = if size == 0 {
+                let whole = device.buffer(buffer).ok_or(Rule::DeadBindGroup)?.size;
+                whole.saturating_sub(offset)
+            } else {
+                size
+            };
+            must(bytes >= need.bytes, Rule::DrawnBufferSize)?;
+        }
+        Ok(())
+    }
+
     /// The buffers bound at the indices `layouts` use.
     fn buffers<'b>(
         &'b self,
@@ -406,6 +431,7 @@ impl Render<'_> {
         let pipeline = self.pipeline.ok_or(Rule::NoPipeline)?;
         if !self.groups_fit {
             self.bound.fit(&pipeline.layouts)?;
+            self.bound.holds(device, &pipeline.least)?;
             self.bound.unaliased(device, &pipeline.layouts)?;
             self.groups_fit = true;
         }
@@ -697,7 +723,7 @@ pub(crate) fn compute(
     offsets: &[u32],
 ) -> Checked<Vec<DispatchRecord>> {
     let mut state = DispatchRecord::default();
-    let mut layouts: Option<&[SharedLayout]> = None;
+    let mut set: Option<&HeldCompute> = None;
     let mut bound = Bound::default();
     let mut fit = false;
     let mut dispatches = Vec::new();
@@ -709,7 +735,7 @@ pub(crate) fn compute(
                     .filter(|held| held.record.state == PipelineState::Ready)
                     .ok_or(Rule::PipelineNotReady)?;
                 state.pipeline = id;
-                layouts = Some(&pipeline.layouts);
+                set = Some(pipeline);
                 fit = false;
             }
             ComputeCommand::SetBindGroup {
@@ -731,8 +757,8 @@ pub(crate) fn compute(
                 fit = false;
             }
             ComputeCommand::Dispatch { x, y, z } => {
-                let layouts = layouts.ok_or(Rule::NoPipeline)?;
-                dispatches_with(device, &bound, layouts, &mut fit)?;
+                let pipeline = set.ok_or(Rule::NoPipeline)?;
+                dispatches_with(device, &bound, pipeline, &mut fit)?;
                 must(
                     [x, y, z].iter().all(|&count| count <= DISPATCH_GROUPS_MOST),
                     Rule::DispatchSize,
@@ -744,8 +770,9 @@ pub(crate) fn compute(
                 });
             }
             ComputeCommand::DispatchIndirect { buffer, offset } => {
-                let layouts = layouts.ok_or(Rule::NoPipeline)?;
-                dispatches_with(device, &bound, layouts, &mut fit)?;
+                let pipeline = set.ok_or(Rule::NoPipeline)?;
+                dispatches_with(device, &bound, pipeline, &mut fit)?;
+                let layouts = &pipeline.layouts;
                 let shape = device.buffer_shape(buffer).ok_or(Rule::DeadHandle)?;
                 indirect_check(&shape, offset, DISPATCH_INDIRECT_BYTES)
                     .map_err(|_| Rule::IndirectArguments)?;
@@ -770,13 +797,15 @@ pub(crate) fn compute(
 fn dispatches_with(
     device: &NullDevice,
     bound: &Bound<'_>,
-    layouts: &[SharedLayout],
+    pipeline: &HeldCompute,
     fit: &mut bool,
 ) -> Checked {
     if *fit {
         return Ok(());
     }
+    let layouts = &pipeline.layouts;
     bound.fit(layouts)?;
+    bound.holds(device, &pipeline.least)?;
     if layouts.iter().any(|layout| layout.writes) {
         let all = bound.buffers(device, layouts);
         for written in all.clone().filter(BoundBuffer::writes) {

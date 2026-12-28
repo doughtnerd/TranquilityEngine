@@ -176,12 +176,28 @@ rules! {
     WriteMask => BadDescriptor, "a colour target's write mask is below 16";
     DepthBiasTopology => BadDescriptor, "a pipeline of lines or points has no depth bias";
 
-    // Pipelines and their shaders' entry points.
+    // Pipelines and their shaders (naga's reflection of the module, `wgsl.rs`).
+    ShaderText => BadDescriptor, "the shader module has no text";
+    ShaderCompiles => BadDescriptor, "a pipeline's shader module compiles";
     EntryPoint => BadDescriptor, "a pipeline's module has the entry points it names, each of its stage";
+    BindingMissing => BadDescriptor, "a pipeline's layouts have each binding its stages use";
+    BindingVisibility => BadDescriptor, "a layout's binding is visible to each stage that uses it";
+    BindingKind => BadDescriptor, "a layout's binding is what its shader declares: a uniform buffer, a storage buffer, a texture or a sampler";
+    BindingAccess => BadDescriptor, "a layout's storage buffer is read-only exactly where its shader declares it so";
+    BindingMinSize => BadDescriptor, "a layout's minimum buffer size, where it states one, is no smaller than its shader's variable";
+    BindingSampler => BadDescriptor, "a layout's sampler is a comparison one exactly where its shader's is";
+    BindingDimension => BadDescriptor, "a layout's texture has the view dimension its shader declares, and is multisampled exactly where its shader's is";
+    BindingSampleType => BadDescriptor, "a layout's texture has the sample type its shader reads (a depth one may be read as floats)";
+    FilteredTexture => BadDescriptor, "a texture sampled with a filtering sampler is a filterable float in its layout";
+    DrawnBufferSize => BadDescriptor, "a draw's or dispatch's buffer binding is no smaller than its shader's variable, where the layout states no minimum";
     VertexInputs => BadDescriptor, "a pipeline's vertex buffers have an attribute at each location its vertex stage reads";
+    VertexInputType => BadDescriptor, "a vertex attribute's format gives the kind of number its location is read as: floats or unsigned integers";
     InterStageVariables => BadDescriptor, "a pipeline's stages pass at most maxInterStageShaderVariables variables (a fragment's built-in inputs such as front_facing among them), each at a location below it";
-    InterStageMatch => BadDescriptor, "a pipeline's vertex stage gives a variable at each location its fragment stage reads";
+    InterStageMatch => BadDescriptor, "a pipeline's vertex stage gives a variable at each location its fragment stage reads, of the same type and interpolation";
     FragmentOutputs => BadDescriptor, "a pipeline's fragment stage gives a colour for each target it writes";
+    FragmentOutputType => BadDescriptor, "a pipeline's fragment stage gives floats for each of a target's components";
+    BlendAlpha => BadDescriptor, "a target blended by its source's alpha is given four components";
+    FragmentDepth => BadDescriptor, "a pipeline whose fragment stage gives a depth has a depth target";
 }
 
 /// What a check answers: nothing, or the rule that was broken.

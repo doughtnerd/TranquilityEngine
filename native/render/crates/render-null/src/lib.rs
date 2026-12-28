@@ -91,9 +91,18 @@
 //!   compute pipeline asked for with a descriptor WebGPU refuses is made, and `Failed` at the next [`Device::poll`]
 //!   with the rule as its error, as a browser answers. The limits are WebGPU's defaults ([`limits`]).
 //!
-//! What it does not: it keeps no texture contents, and no buffer's but those above. No shader is compiled: only the
-//! locations of its entry points are read from its text, so a module's bindings are not compared with its pipeline's
-//! layouts, nor are the types of what crosses its stages. A
+//! - **a shader against its pipeline** (CM3, FX18): naga reads and validates a module's text when it is made, as a
+//!   browser compiles it, and a pipeline is refused where a stage's bindings do not match its layouts (the binding
+//!   there and visible to the stage; a uniform buffer, a storage buffer of the same access, a texture of the same
+//!   dimension, sample type and multisampling, a sampler that compares or not; a stated minimum size no smaller than
+//!   the variable; a filtering sampler on filterable floats alone), where its vertex inputs do not match the vertex
+//!   buffers' locations and kinds of number, where its stages do not match each other, and where its outputs do not
+//!   match its targets. A layout may hold what no stage uses. A buffer whose layout states no minimum is held to the
+//!   shader's variable at each draw and dispatch. [`Refusal::at`] and [`Device::pipeline_error`] name the variable,
+//!   its group and its binding.
+//!
+//! What it does not: it keeps no texture contents, and no buffer's but those above. A module with no entry point at
+//! all (a comment, where a test is not about its shader) is taken as right, and no shader runs. A
 //! surface here always has a frame: nothing makes it lost or outdated.
 //!
 //! **Surfaces without a canvas.** [`Device::surface_create`] takes any target (`&()`, or the `undefined` the null
@@ -112,6 +121,7 @@ mod wgsl;
 
 pub use rules::{limits, Rule};
 
+use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -481,6 +491,10 @@ pub struct Refusal {
     /// The number of the object the call was about (the buffer written, the texture viewed), or of the encoder of a
     /// pass; 0 for an object that was not made.
     pub id: u32,
+    /// Where in it the rule was broken, for the rules between a pipeline, its shader and its layouts: the shader's
+    /// variable with its group and binding, a location, a target; what naga said of a text that does not compile.
+    /// Empty for every other rule.
+    pub at: String,
 }
 
 impl DrawLog {
@@ -896,8 +910,35 @@ impl NullDevice {
             rule,
             label: String::from(label),
             id,
+            at: String::new(),
         });
         rule.error()
+    }
+
+    /// Logs what broke a pipeline that will fail, and gives its error in words; `None` for one nothing broke.
+    fn refuse_pipeline(&mut self, label: &str, fault: wgsl::Fault) -> String {
+        self.refuse(fault.rule, label, 0);
+        let says = fault.rule.says();
+        let words = if fault.at.is_empty() {
+            String::from(says)
+        } else {
+            format!("{says}: {}", fault.at)
+        };
+        if let Some(refusal) = self.refusals.last_mut() {
+            refusal.at = fault.at;
+        }
+        words
+    }
+
+    /// What `check` finds of a pipeline's shader.
+    fn shader_check<T>(
+        &self,
+        shader: ShaderId,
+        check: impl FnOnce(&wgsl::Module) -> Result<T, wgsl::Fault>,
+    ) -> Result<T, wgsl::Fault> {
+        held!(self.shaders, shader)
+            .ok_or_else(|| Rule::DeadHandle.into())
+            .and_then(check)
     }
 
     /// Whether `encoder` is open.
@@ -976,29 +1017,20 @@ impl Device for NullDevice {
                 self.readbacks.answered(slot);
             }
         }
-        let shaders = &self.shaders;
-        for (_, held) in &mut self.compute_pipelines {
-            let record = &mut held.record;
-            if record.state == PipelineState::Pending {
-                let compiles = held!(*shaders, record.shader).is_some_and(|held| held.has_text);
-                record.state = if compiles && held.broken.is_none() {
+        let answer = |state: &mut PipelineState, broken: &Option<String>| {
+            if *state == PipelineState::Pending {
+                *state = if broken.is_none() {
                     PipelineState::Ready
                 } else {
                     PipelineState::Failed
                 };
             }
+        };
+        for (_, held) in &mut self.compute_pipelines {
+            answer(&mut held.record.state, &held.broken);
         }
         for (_, held) in &mut self.pipelines {
-            let record = &mut held.record;
-            if record.state == PipelineState::Pending {
-                // A module with no text does not compile, and what is made of it fails.
-                let compiles = held!(*shaders, record.shader).is_some_and(|held| held.has_text);
-                record.state = if compiles && held.broken.is_none() {
-                    PipelineState::Ready
-                } else {
-                    PipelineState::Failed
-                };
-            }
+            answer(&mut held.record.state, &held.broken);
         }
     }
 
@@ -1195,19 +1227,20 @@ impl Device for NullDevice {
             .and_then(|()| self.pipeline_layouts(desc.layouts))
             .map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let entries = layouts.iter().flat_map(|layout| &layout.entries);
-        let broken = rules::layouts_check(layouts.len(), entries)
+        let checked = rules::layouts_check(layouts.len(), entries)
             .and_then(|()| rules::pipeline_check(desc))
-            .and_then(|()| match held!(self.shaders, desc.shader) {
-                Some(module) => module.render_check(desc),
-                None => Ok(()),
-            })
-            .err();
-        if let Some(rule) = broken {
-            self.refuse(rule, desc.label, 0);
-        }
+            .map_err(wgsl::Fault::from)
+            .and_then(|()| {
+                self.shader_check(desc.shader, |module| module.render_check(desc, &layouts))
+            });
+        let (least, broken) = match checked {
+            Ok(least) => (least, None),
+            Err(fault) => (Vec::new(), Some(self.refuse_pipeline(desc.label, fault))),
+        };
         let pipeline = PipelineId(self.make(MadeKind::Pipeline, desc.label));
         let held = HeldPipeline {
             layouts,
+            least,
             vertex: desc.vertex_buffers.iter().map(VertexNeed::of).collect(),
             strip: bind::is_strip(desc.topology),
             broken,
@@ -1244,7 +1277,7 @@ impl Device for NullDevice {
     fn pipeline_error(&self, pipeline: PipelineId) -> Option<&str> {
         self.held_pipeline(pipeline)
             .filter(|held| held.record.state == PipelineState::Failed)
-            .map(|held| failure(held.broken))
+            .and_then(|held| held.broken.as_deref())
     }
 
     fn render_pipeline_destroy(&mut self, pipeline: PipelineId) {
@@ -1259,18 +1292,19 @@ impl Device for NullDevice {
             .and_then(|()| self.pipeline_layouts(desc.layouts))
             .map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let entries = layouts.iter().flat_map(|layout| &layout.entries);
-        let broken = rules::layouts_check(layouts.len(), entries)
-            .and_then(|()| match held!(self.shaders, desc.shader) {
-                Some(module) => module.compute_check(desc.entry),
-                None => Ok(()),
-            })
-            .err();
-        if let Some(rule) = broken {
-            self.refuse(rule, desc.label, 0);
-        }
+        let checked = rules::layouts_check(layouts.len(), entries)
+            .map_err(wgsl::Fault::from)
+            .and_then(|()| {
+                self.shader_check(desc.shader, |module| module.compute_check(desc, &layouts))
+            });
+        let (least, broken) = match checked {
+            Ok(least) => (least, None),
+            Err(fault) => (Vec::new(), Some(self.refuse_pipeline(desc.label, fault))),
+        };
         let pipeline = ComputePipelineId(self.make(MadeKind::ComputePipeline, desc.label));
         let held = HeldCompute {
             layouts,
+            least,
             broken,
             record: ComputePipelineRecord {
                 label: String::from(desc.label),
@@ -1292,7 +1326,7 @@ impl Device for NullDevice {
     fn compute_pipeline_error(&self, pipeline: ComputePipelineId) -> Option<&str> {
         self.held_compute(pipeline)
             .filter(|held| held.record.state == PipelineState::Failed)
-            .map(|held| failure(held.broken))
+            .and_then(|held| held.broken.as_deref())
     }
 
     fn compute_pipeline_destroy(&mut self, pipeline: ComputePipelineId) {
@@ -1622,11 +1656,6 @@ impl Device for NullDevice {
     fn timestamps_take(&mut self, out: &mut [Timestamp]) -> usize {
         self.timing.take(out)
     }
-}
-
-/// Why a pipeline failed, in words.
-fn failure(broken: Option<Rule>) -> &'static str {
-    broken.map_or("the shader module has no text", Rule::says)
 }
 
 impl NullDevice {
