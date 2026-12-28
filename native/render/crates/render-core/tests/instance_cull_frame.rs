@@ -9,10 +9,10 @@
 mod gbuffer_host;
 mod kinds_host;
 
-use gbuffer_host::{common, BATCH, MATERIAL, PASSES};
+use gbuffer_host::{common, BATCH, FAR, MATERIAL, PASSES, VIEWS as VIEW_ROWS};
 use kinds_host::{cube_at, Scene, COLOUR, CUBE_INDICES, GEOMETRY};
 use render_abi::tables::{batch_flags, frame_flags, material_flags, material_surface, pass_flags};
-use render_abi::{Batch, Capacities, Drawable, Instance, Material, Pass as PassRow};
+use render_abi::{Batch, Capacities, Drawable, Instance, Material, Pass as PassRow, View};
 use render_core::clusters::layout::{pyramid_levels, pyramid_start};
 use render_core::instance_cull::layout::*;
 use render_core::instance_cull::{ARGS, COUNTERS, CULLED, ITEMS, LABEL, RECORDS, REGIONS, VIEWS};
@@ -31,6 +31,8 @@ struct World {
     kinds: BuiltIn,
     /// The drawables of the batch the GPU culls, in the order made.
     made: Vec<u32>,
+    /// The camera's far plane, metres: written into its view row every frame.
+    far: f32,
 }
 
 /// What a frame did on the device.
@@ -55,7 +57,7 @@ impl World {
         let mut kinds = BuiltIn::default();
         assert!(kinds.reserve(&capacities.unwrap_or(scene.host.capacities)));
         scene.end(&mut kinds);
-        World { scene, kinds, made }
+        World { scene, kinds, made, far: FAR }
     }
 
     /// Five cubes in a row in front of the camera.
@@ -78,8 +80,11 @@ impl World {
         if cull {
             self.scene.host.core.frame.settings.flags |= frame_flags::GPU_CULLING;
         }
-        // SAFETY: `cell` checks the row; the column's cells are `u16`.
-        unsafe { common::cell::<u16>(&mut self.scene.host.core, PASSES, PassRow::flags.index(), 0).write(pass) };
+        // SAFETY: `cell` checks the row; each column is written with its own cell type.
+        unsafe {
+            common::cell::<u16>(&mut self.scene.host.core, PASSES, PassRow::flags.index(), 0).write(pass);
+            common::cell::<f32>(&mut self.scene.host.core, VIEW_ROWS, View::far.index(), 0).write(self.far);
+        }
         self.scene.host.plan();
         between(&mut self.scene);
         let status = self.scene.execute(&mut self.kinds);
@@ -351,13 +356,13 @@ fn a_view_whose_place_or_projection_changed_tests_nothing_for_a_frame() {
     assert_eq!(block[VIEW_FLAGS] & VIEW_TESTS, VIEW_TESTS, "the frame after");
     assert_eq!([block[VIEW_PYRAMID_WIDTH], block[VIEW_PYRAMID_HEIGHT]], [320, 360]);
     // another far plane: the frame before's depth is not unprojected with this frame's projection
-    world.scene.host.views[0].far = 250.0;
+    world.far = 250.0;
     world.culled();
     assert_eq!(world.kind().block(0)[VIEW_FLAGS] & VIEW_TESTS, 0, "the frame the projection changed");
     world.culled();
     let block = *world.kind().block(0);
     assert_eq!(block[VIEW_FLAGS] & VIEW_TESTS, VIEW_TESTS);
-    assert_eq!(f32::from_bits(block[VIEW_UNPROJECT_B]), 25.0);
+    assert_eq!(f32::from_bits(block[VIEW_UNPROJECT_A]), 1.0 / 250.0 - 1.0 / 0.1);
     // a frame the GPU does not cull in between: the pyramid kept after it is not the frame before's
     world.frame_with(false, 0, |_| {});
     world.culled();
@@ -510,7 +515,7 @@ fn two_materials(second: u8) -> World {
     let mut kinds = BuiltIn::default();
     assert!(kinds.reserve(&scene.host.capacities));
     scene.end(&mut kinds);
-    World { scene, kinds, made }
+    World { scene, kinds, made, far: FAR }
 }
 
 #[test]
