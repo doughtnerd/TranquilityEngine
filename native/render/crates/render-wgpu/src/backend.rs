@@ -37,7 +37,8 @@
 //!
 //! A bind group is held to its layout before the browser is asked (`render_device::groups`, the null device's rules;
 //! task FX22), and refused by name ([`Device::refusal`]): its bindings, each buffer's use, range and sizes, each view's
-//! dimension, use, samples and sample type, each sampler's kind, within this GPU's own limits.
+//! dimension, use, samples and sample type, each sampler's kind, within this GPU's own limits. So is a buffer to its
+//! `maxBufferSize` (task FX25); one there is no memory for is the browser's to say.
 //!
 //! What the browser still validates, at the pass's end or the submit, and reports only as an uncaptured error (the
 //! device owner on the host counts those): a bind-group layout's own limits, a draw or dispatch with no pipeline set, a
@@ -180,6 +181,8 @@ pub struct WgpuDevice {
     groups: Pool<Group>,
     /// What this GPU lets a group bind.
     group_limits: GroupLimits,
+    /// WebGPU's `maxBufferSize` of this device: a buffer past it is refused.
+    buffer_most: u64,
     /// The rule the last call broke ([`Device::refusal`]); emptied as the next begins ([`Self::alive`]).
     refused: Cell<Option<&'static str>>,
     pipelines: Pool<Pipeline>,
@@ -376,6 +379,7 @@ impl WgpuDevice {
                 storage_alignment: u64::from(limits.min_storage_buffer_offset_alignment),
                 float32_filterable,
             },
+            buffer_most: limits.max_buffer_size,
             refused: Cell::new(None),
             pipelines: Pool::default(),
             finished: Rc::default(),
@@ -897,7 +901,9 @@ impl Device for WgpuDevice {
 
     fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId> {
         self.alive()?;
-        if desc.size == 0 || !checks::buffer_size_sayable(desc.size) {
+        // the browser would answer a buffer all the same, and drop each submit that uses it
+        if let Some(rule) = checks::buffer_refusal(desc.size, desc.usage, self.buffer_most) {
+            self.refused.set(Some(rule));
             return Err(DeviceError::BadDescriptor);
         }
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {

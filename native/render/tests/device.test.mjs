@@ -61,8 +61,10 @@ function standInDevice() {
   return {
     queue: { label: "queue" },
     features: new Set(),
-    // WebGPU's defaults; every GPUDevice says the four of bindings, and a bind group is held to them (FX22, Q4)
+    // WebGPU's defaults; every GPUDevice says all of these: a bind group is held to the four of bindings (FX22, Q4), a
+    // buffer to its largest size (FX25, Q15)
     limits: {
+      maxBufferSize: 268435456,
       maxTextureDimension2D: 8192,
       maxTextureArrayLayers: 256,
       maxUniformBufferBindingSize: 65536,
@@ -475,6 +477,30 @@ test("a mesh's geometry goes to the device as a vertex buffer and an index buffe
   // a second commit of the same mesh has nothing to send
   wasm.mesh_commit(mesh);
   assert.equal(device.writes.length, 2);
+  wasm.core_dispose();
+});
+
+test("a mesh past the device's maxBufferSize is refused before the browser is asked, and taken by a device with room (Q15)", async () => {
+  page(new StandInGpu());
+  const device = recordingDevice();
+  device.limits.maxBufferSize = 32;
+  assert.equal(wasm.core_init(0, 0), Status.Ok);
+  assert.equal(await attach(device), Status.Ok);
+  assert.equal(beginFrame(1, 4), Status.Ok);
+  const mesh = wasm.table_try_alloc(MESH.id);
+  assert.notEqual(wasm.mesh_alloc(mesh, 36, 6, MESH_VERTEX_LAYOUT_POSITION), 0);
+  assert.equal(wasm.mesh_commit(mesh), 0, "36 bytes of vertices on a device whose buffers hold 32");
+  assert.equal(wasm.mesh_commit(mesh), 0, "nor when asked again");
+  assert.deepEqual(device.made.filter((object) => object.descriptor.size > 32), [], "the browser would have answered an invalid buffer");
+  assert.deepEqual(device.writes, []);
+
+  // the replacement of a lost device: the bytes the core kept go to it
+  device.lose();
+  await settled();
+  const roomy = recordingDevice();
+  assert.equal(await attach(roomy), Status.Ok);
+  assert.equal(wasm.mesh_commit(mesh), 1);
+  assert.deepEqual(roomy.made.filter((object) => object.kind === "Buffer").map((buffer) => buffer.descriptor.size), [36, 8]);
   wasm.core_dispose();
 });
 
