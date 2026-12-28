@@ -159,6 +159,40 @@ fn a_level_is_written_whole_and_only_where_the_host_writes_levels() {
     );
 }
 
+/// Q30: a texture asked for before there was a device, or on a larger one, is made at its first write. A device that can
+/// never make it says so as for any write that cannot be taken; one that has no room, or is lost, may take it later.
+#[test]
+fn a_write_the_device_can_never_take_is_told_from_one_it_may_take_later() {
+    let mut state = context();
+    let cx = &mut state.context;
+    let mut device = Watching::default();
+    let past = device.caps().max_texture_size + 1;
+    let tex = cx.texture_alloc(NO_DEVICE, [past, 1, 1], texture_format::RGBA8, 1);
+    assert_ne!(tex, 0, "without a device nothing says it is too large");
+    assert_eq!(
+        cx.texture_write(&mut device, tex, 0, &level(past, 1)),
+        Status::BadArgument
+    );
+
+    let small = cx.texture_alloc(NO_DEVICE, [2, 2, 1], texture_format::RGBA8, 1);
+    for error in [
+        render_device::DeviceError::OutOfMemory,
+        render_device::DeviceError::Lost,
+    ] {
+        device.no_textures = Some(error);
+        assert_eq!(
+            cx.texture_write(&mut device, small, 0, &level(2, 2)),
+            Status::Device,
+            "{error:?}"
+        );
+    }
+    device.no_textures = None;
+    assert_eq!(
+        cx.texture_write(&mut device, small, 0, &level(2, 2)),
+        Status::Ok
+    );
+}
+
 #[test]
 fn a_texture_of_host_levels_is_bound_once_every_level_is_written() {
     let mut state = context();
@@ -388,6 +422,8 @@ struct Watching {
     /// The render pipelines asked for, and which of those requests (from 1) the device refuses in the call.
     pipeline_requests: u32,
     refused_requests: Vec<u32>,
+    /// What it answers to every texture asked for, while it makes none.
+    no_textures: Option<render_device::DeviceError>,
 }
 
 /// A sampler's description, without its label.
@@ -455,7 +491,10 @@ impl Device for Watching {
         &mut self,
         desc: &render_device::TextureDesc<'_>,
     ) -> render_device::DeviceResult<render_device::TextureId> {
-        self.inner.texture_create(desc)
+        match self.no_textures {
+            Some(error) => Err(error),
+            None => self.inner.texture_create(desc),
+        }
     }
     fn texture_write(
         &mut self,

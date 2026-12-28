@@ -424,6 +424,44 @@ describe("the engine's material textures on the core frame (C15's texture half)"
     expect(images.asked).toEqual(["t/early.png"]);
   });
 
+  it("gives up on a texture the device can never hold: offered once, said once by its file with why, until its file changes (Q30)", async () => {
+    const host = await CoreHost.create([], { device: "null" });
+    removers.push(() => host.dispose());
+    const writes = vi.spyOn(host.memory.call, "texture_write");
+    const source = new MaterialTextures({ host } as unknown as CoreFrameContext, images.decode);
+    images.file = { width: 8193, fill: 1 }; // a texel wider than the device takes, which nothing says before there is one
+    source.textureId("t/huge.png", "color");
+    await images.arrive();
+    source.step();
+    expect([source.failure("t/huge.png", "color"), warn.mock.calls]).toEqual([null, []]); // it may come yet
+    host.attachNullDevice();
+    writes.mockClear();
+    for (let i = 0; i < 5; i++) source.step();
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/t\/huge\.png.*the device refused it at 8193 × 4.*fallback/)]);
+    expect([source.whole("t/huge.png", "color"), source.failure("t/huge.png", "color")]).toEqual([0, "the device refused it at 8193 × 4"]);
+
+    images.file = { width: 8, fill: 1 };
+    Assets.notifyChanged("t/huge.png");
+    await images.arrive();
+    source.step();
+    expect(source.whole("t/huge.png", "color")).not.toBe(0);
+    expect(source.failure("t/huge.png", "color")).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws a texture as it was when the device refuses its file's new content for good, said once (Q30)", async () => {
+    const { host, source } = await whole();
+    const before = source.whole("t/a.png", "color");
+    const refusing = vi.spyOn(host.memory.call, "texture_write").mockReturnValue(2); // refused for good
+    Assets.notifyChanged("t/a.png");
+    await images.arrive();
+    for (let i = 0; i < 5; i++) source.step();
+    expect(refusing).toHaveBeenCalledTimes(1);
+    expect([source.whole("t/a.png", "color"), source.failure("t/a.png", "color")]).toEqual([before, null]);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/t\/a\.png changed.*draws it as it was \(the device refused it at 8 × 4\)/)]);
+  });
+
   it("stops offering a waiting level when its texture is freed first", async () => {
     const host = await CoreHost.create([], { device: "null" });
     removers.push(() => host.dispose());

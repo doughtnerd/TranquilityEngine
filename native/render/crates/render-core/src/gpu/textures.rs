@@ -237,6 +237,17 @@ impl TextureTable {
     }
 }
 
+/// What `texture_write` answers of a device's `error`: `BadArgument` where it would answer the same however often it is
+/// asked (`passes/geometry.rs`' rule for a mesh's buffers), `Device` where it may pass.
+const fn refusal(error: DeviceError) -> Status {
+    match error {
+        DeviceError::BadDescriptor | DeviceError::Unsupported | DeviceError::NotImplemented => {
+            Status::BadArgument
+        }
+        _ => Status::Device,
+    }
+}
+
 /// Levels of the full chain of a `width` × `height` texture.
 pub fn full_chain(width: u32, height: u32) -> u32 {
     32 - width.max(height).max(1).leading_zeros()
@@ -304,9 +315,7 @@ impl GpuContext {
         let handle = (generation << INDEX_BITS) | (index as u32 + 1);
         if let Some(device) = device {
             self.sync(device);
-            if width.max(height) > device.caps().max_texture_size.max(1)
-                || self.make_slot(device, index).is_err()
-            {
+            if self.make_slot(device, index).is_err() {
                 self.texture_free(Some(device), handle);
                 return 0;
             }
@@ -328,8 +337,10 @@ impl GpuContext {
 
     /// `texture_write`'s body: `data` into level `mip` of texture `handle`: the level's texels, rows top to bottom as
     /// the texture is sampled, tightly packed (`width × 4` bytes a row). Returns `Ok`; `BadArgument` for a handle that
-    /// is not live, a level the texture has not (or one the core makes), or a length that is not the level's;
-    /// `Device` when the device refused. Gives the staging block back.
+    /// is not live, a level the texture has not (or one the core makes), a length that is not the level's, or a texture
+    /// this device can never make (a size past its limit, which nothing said of one allocated without a device or on
+    /// another): the same write is refused however often it comes; `Device` when the device refused it for now (no
+    /// memory, lost). Gives the staging block back.
     pub fn texture_write<D: Device>(
         &mut self,
         device: &mut D,
@@ -361,8 +372,10 @@ impl GpuContext {
         if data.len() as u64 != u64::from(width) * u64::from(height) * u64::from(TEXEL) {
             return Status::BadArgument;
         }
-        if slot.texture.is_null() && self.make_slot(device, index).is_err() {
-            return Status::Device;
+        if slot.texture.is_null() {
+            if let Err(error) = self.make_slot(device, index) {
+                return refusal(error);
+            }
         }
         let texture = self.table.slots[index].texture;
         let write = TextureWrite {
@@ -372,8 +385,8 @@ impl GpuContext {
             bytes_per_row: width * TEXEL,
             rows_per_image: height,
         };
-        if device.texture_write(texture, &write, data).is_err() {
-            return Status::Device;
+        if let Err(error) = device.texture_write(texture, &write, data) {
+            return refusal(error);
         }
         let table = &mut self.table;
         let slot = &mut table.slots[index];
@@ -594,6 +607,10 @@ impl GpuContext {
     /// Makes slot `index`'s texture and whole view on `device` (the context is in its epoch).
     fn make_slot<D: Device>(&mut self, device: &mut D, index: usize) -> DeviceResult<()> {
         let slot = self.table.slots[index];
+        // (a browser answers a texture past its limit, and says so only later, as an error of no texture's)
+        if slot.width.max(slot.height) > device.caps().max_texture_size.max(1) {
+            return Err(DeviceError::BadDescriptor);
+        }
         let text = Label::new(
             "frame",
             "material",
