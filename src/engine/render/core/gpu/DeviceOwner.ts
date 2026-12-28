@@ -307,9 +307,16 @@ class DeviceOwner implements DeviceProvider {
     }
   }
 
+  /** Moves to `state` and tells every listener. One that throws is warned of: the others, and the recovery that goes on after this call, are not its to stop. */
   private set(state: DeviceState): void {
     this.state = state;
-    for (const listener of [...this.listeners]) listener(state);
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(state);
+      } catch (error) {
+        console.warn("[myco] a listener of the GPU device's state threw; the others are told:", error);
+      }
+    }
   }
 }
 
