@@ -336,6 +336,10 @@ function bindgenAndOptimise(dir, targetDir, name, features, keepNames) {
     "--out-name",
     name,
     "--omit-default-module-path",
+    // The glue can make a new instance of the module in place of one that threw or trapped (`__wbg_reset_state`; task
+    // FX13, `CoreMemory.load`): a closure of the instance before then throws rather than run in the new one's memory.
+    // The flag changes the glue only; the module's bytes are the same with and without it.
+    "--experimental-reset-state-function",
     ...(keepNames ? [] : ["--remove-name-section", "--remove-producers-section"]),
   ]);
   const wasm = `${dir}${name}.wasm`;
