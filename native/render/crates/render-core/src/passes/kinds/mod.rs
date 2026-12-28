@@ -776,13 +776,16 @@ pub struct CasterPlan<'a> {
     pub view: usize,
     pub(in crate::passes) records: &'a mut Vec<DrawRecord>,
     pub(in crate::passes) buffers: &'a mut Buffers,
+    /// The records the list had no room for.
+    pub(in crate::passes) left_out: u32,
 }
 
 impl CasterPlan<'_> {
-    /// Adds a caster's record. False when the frame's list is full (the row is then drawn again later: the pass
-    /// tells the shadow plan).
+    /// Adds a caster's record. False when the frame's list is full: the caster is left out and counted, the pass says
+    /// so, and tells the shadow plan to draw the row's layer again, so a kind need do nothing with the answer.
     pub fn push(&mut self, record: DrawRecord) -> bool {
-        if self.records.len() == self.records.capacity() {
+        if self.is_full() {
+            self.left_out += 1;
             return false;
         }
         self.records.push(record);

@@ -387,9 +387,8 @@ pub(super) fn caster_range(kind: u8, range: &Range, plan: &mut CasterPlan<'_>) {
             ]
         };
         for side in sides.into_iter().flatten() {
-            if !plan.push(record.with_surface(tested, variant, side)) {
-                return;
-            }
+            // (a caster the list is full for is left out and counted there)
+            plan.push(record.with_surface(tested, variant, side));
         }
     }
 }

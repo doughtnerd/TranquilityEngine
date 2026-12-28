@@ -942,6 +942,37 @@ fn a_cascade_with_more_draws_than_a_device_pass_takes_is_drawn_in_several() {
 }
 
 #[test]
+fn a_seam_draws_every_submesh_of_a_range_with_room_for_a_range_a_batch() {
+    // The hybrid frame's count (`babylon/coreViewRows.ts`, `coreCascades.ts`): a range a batch a pass. It is enough
+    // there: a seam walks its ranges and their submeshes as it draws, and keeps no list of draws to fill (the core
+    // frame's passes do, `passes/scene.rs`' `draws_of`, which is why its host counts a draw a submesh).
+    const BATCHES: u32 = 300;
+    let parts: Vec<Part> = (0..12)
+        .map(|at| Part { index_start: at * 3, index_count: 3, slot: 0 })
+        .collect();
+    let mut device = NullDevice::new();
+    import(&mut device, u32::from(MAP_SLOT));
+    // the casters' pass and the cascade's: exactly a range a batch each
+    let mut room = capacities(BATCHES, BATCHES, BATCHES * 12, 2 * BATCHES, 2 * BATCHES);
+    room.submeshes = BATCHES * 12 + 1;
+    let mut scene = Scene::new(room);
+    let near = scene.view(view(0));
+    scene.pass(near, pass_which::ALL);
+    scene.begin();
+    let mesh = cube_mesh(&mut scene, &mut device, FULL);
+    let material = solid(&mut scene);
+    for i in 0..BATCHES {
+        let batch = scene.batch(0, mesh, material, 1, &parts);
+        scene.instance(batch, translation(i as f32, 0.0, 0.0), 0, 0.0);
+    }
+    scene.plan();
+    warm(&mut scene, &mut device);
+    assert_eq!(scene.seam(&mut device, BEFORE), Status::Ok);
+    assert_eq!(device.log().draw_count() as u32, BATCHES * 12);
+    assert!(!scene.host.core.frame.casters.truncated);
+}
+
+#[test]
 fn mesh_geometry_is_refused_or_committed() {
     let mut device = NullDevice::new();
     import(&mut device, u32::from(MAP_SLOT));

@@ -182,7 +182,7 @@ pub(super) const NO_TABLES: CasterTables<'static> = CasterTables {
 /// Plans shadow row `row` (of cascade view row `view`) through the kinds into `records`, after those it holds: each
 /// range of the row's list offered to the kinds in table order, then each kind's casters that are not ranges. The
 /// records whose instances are the casters stage's are kept only from `instance_base` on, their first instance
-/// counted from it. Returns how many records the row has.
+/// counted from it. Returns how many records the row has, and how many `records` had no room for.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plan_row<K: Kinds>(
     kinds: &mut K,
@@ -193,7 +193,7 @@ pub(super) fn plan_row<K: Kinds>(
     instance_base: u32,
     records: &mut Vec<DrawRecord>,
     buffers: &mut Buffers,
-) -> u32 {
+) -> (u32, u32) {
     let before = records.len();
     let span = frame.casters.spans().get(row).copied().unwrap_or_default();
     let first_range = span.first_range.min(frame.casters.ranges);
@@ -205,6 +205,7 @@ pub(super) fn plan_row<K: Kinds>(
         view,
         records,
         buffers,
+        left_out: 0,
     };
     for range in first_range..last_range {
         let at = range as usize;
@@ -225,6 +226,7 @@ pub(super) fn plan_row<K: Kinds>(
         kinds.caster_range_draws(&range, &mut plan);
     }
     kinds.caster_draws(&mut plan);
+    let left_out = plan.left_out;
     // the stage's instances are in the pass's buffers from its base on
     let mut kept = before;
     for at in before..records.len() {
@@ -239,7 +241,7 @@ pub(super) fn plan_row<K: Kinds>(
         kept += 1;
     }
     records.truncate(kept);
-    (kept - before) as u32
+    ((kept - before) as u32, left_out)
 }
 
 // A shadow pass's full key of a caster's bits is put together in `shader_key` (`shader_key::caster`).
