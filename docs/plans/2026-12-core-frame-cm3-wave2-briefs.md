@@ -1136,3 +1136,38 @@ Ids **Q27, Q28, Q29, Q23, D35, D36, D37** (read, not run: reproduce first). Your
 **Not yours:** `src/engine/render/lightmaps/**`, `frame/lightmapRows.ts`, `frame/materialTextures.ts`,
 `frame/crowdRows.ts`, `frame/crowdBakeFiles.ts`, both plugins (FX27); `deviceState.ts` (D29 is the owner's).
 
+### FX29 — owed frames that end, a buffer refused for good, a group re-used while selection is off (Opus; about 2, est.). Branch `cm3/fx29-owed`
+Ids **Q35, Q38, Q39, D38** (read, not run: reproduce first). **The last fixes before the GPU batch: nothing
+beyond these ids.** Yours: `worker/**`, `render-wasm/src/exports/buffers.rs` (and what carries its answer),
+`render-core/src/frame.rs` (`feed_lod`), `lod/**`.
+- **Q35 first:** on a paused or on-demand World no chain of owed frames is without end. A status that is not
+  OK does not leave a mark waiting for good; frames owed after dropped or `NOT_RUN` answers are bounded (say
+  the bound and why) and said once when the bound is reached. Tests with the worker double answering the
+  same failing status for good: the frames stop; with one that recovers: the cell is finished.
+- **Q39** by the same bound: a refused buffer owes a bounded count of frames. **Q38:** a buffer the device can
+  never make is refused for good as a mesh is (Q27's answer 2): the bytes dropped, no further try, the line
+  true. No allocation a frame, refused or not (the sampled tests of FX28 stay green).
+- **D38:** reproduce (a group's row freed and used again while `LOD_SELECT` is off, then selection on): the new
+  group begins at the level its height gives, with no fade.
+**Not yours:** `frame/materialTextures.ts`, `frame/lightmapRows.ts`, `src/engine/render/lightmaps/**`,
+`src/engine/render/bakeWrites.ts`, the plugins, the texture exports (FX30).
+
+### FX30 — a bake kept through a device loss, a texture write refused, the watch's clock (Opus; about 2, est.). Branch `cm3/fx30-kept`
+Ids **Q36 (with Q31), Q37, Q40, Q30, Q41** (read, not run: reproduce first). **The last fixes before the GPU
+batch: nothing beyond these ids.** Yours: `frame/materialTextures.ts`, `frame/lightmapRows.ts`,
+`src/engine/render/lightmaps/**`, `src/engine/render/bakeWrites.ts`, `src/plugins/lightmaps/editor/bake.ts`,
+the core's `texture_write` export and what carries its answer to the host.
+- **Q36 first:** a scene that keeps its old bake (the new one refused, coming, or its bracket open) still draws
+  it after a device loss, though the editor revoked the old images' URLs: the bytes the row drew from are
+  what it sends again, or, where they are gone, what the project holds now is taken up whole. Say what is
+  held, for how long, and its size for a fixture-sized scene.
+- **Q30:** `texture_write` tells a refusal from "no device yet" (as `mesh_commit` does); the host gives up on
+  a texture the device refuses, says it once by its file, and a bake that waits on it counts it broken (Q25).
+- **Q37:** `bakeLightmaps` encodes every PNG before it begins its write bracket.
+- **Q40:** a watch steps at most once a World's frame, whoever looks; a bracket never ended is given up after
+  a time no refresh rate makes short (frames and time, or frames alone with the reason), and one World's
+  giving up does not end the writer for the others before their own count.
+- **Q41:** reproduce; reflection probes captured after a bake see the new lightmaps on the core frame.
+**Not yours:** `worker/**`, `render-wasm/src/exports/buffers.rs`, `frame.rs`, `lod/**` (FX29);
+`src/editor/projects.ts` (the revoke stays where it is).
+

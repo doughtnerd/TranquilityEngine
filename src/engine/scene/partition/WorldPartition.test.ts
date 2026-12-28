@@ -247,7 +247,12 @@ describe("WorldPartition (ADR 0786 §1.7, T28)", () => {
     // counted: the clock's reads (`performance.now()`'s double is boxed when the call isn't inlined, 16 bytes a read) and
     // the service's own double arithmetic (`service.ts`, `grid.ts`), whose steady-tick test runs on whole-number positions.
     const ours = /scene\/partition\/(runtime|sources|stats|activation|assetResidency|bufferPool|cellLoader|hlodLoader)\.ts|render\/(partitionPorts|hlod\/(selection|proxies))\.ts/;
-    expect(await steadyAllocations(ours, run, { tries: 40, ignore: /^runtime\.ts:now:/ })).toEqual([]);
+    const sampled = await steadyAllocations(ours, run, { tries: 40, ignore: /^runtime\.ts:now:/ });
+    // The same clock read where V8 inlined `clock.now` into the residency's tick (a sample names the outermost function
+    // of an optimised frame, and what is inlined differs from run to run): one boxed double a frame, 16 bytes over the
+    // sample's 400 frames, with a quarter's room for the sampling. Anything more of the tick's is counted.
+    const clockRead = 400 * 16 * 1.25;
+    expect(sampled.filter(([at, bytes]) => !(at.startsWith("assetResidency.ts:tick:") && bytes <= clockRead))).toEqual([]);
   });
 
   it("counts recycled instances in stats: a vendor parked by one cell comes back for the next (T35)", async () => {
