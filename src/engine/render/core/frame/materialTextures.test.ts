@@ -463,6 +463,39 @@ describe("the engine's material textures on the core frame (C15's texture half)"
     expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/t\/a\.png changed.*draws it as it was \(the device refused it at 8 × 4\)/)]);
   });
 
+  it("decodes a texture again that a browser says later it had no memory for, and offers it until the core takes it (Q34)", async () => {
+    const { host, source } = await whole();
+    const call = host.memory.call as unknown as Record<"texture_answer" | "texture_write", (...args: number[]) => number>;
+    const answers = [0, 0, 2, 1], writes = vi.spyOn(call, "texture_write");
+    const asked = vi.spyOn(call, "texture_answer").mockReturnValue(1);
+    source.step(); // (the texture there was before)
+    asked.mockClear();
+    asked.mockImplementation(() => answers.shift()!);
+    source.textureId("t/large.png", "color");
+    await images.arrive();
+    const handle = source.whole("t/large.png", "color"), decoded = images.asked.length;
+    expect(handle).not.toBe(0);
+    source.step();
+    source.step();
+    expect([source.whole("t/large.png", "color"), source.gone]).toEqual([handle, 0]); // the word is still to come
+    source.step();
+    expect([source.whole("t/large.png", "color"), source.gone, images.asked.slice(decoded)]).toEqual([0, 1, ["t/large.png"]]);
+    writes.mockClear();
+    // the core holds the level back while there is no memory: offered each frame, decoded once
+    writes.mockReturnValueOnce(0).mockReturnValueOnce(0);
+    await images.arrive();
+    source.step();
+    source.step();
+    expect(source.whole("t/large.png", "color")).toBe(0);
+    source.step();
+    expect(source.whole("t/large.png", "color")).toBe(handle);
+    expect(writes.mock.calls.map((c) => c[0])).toEqual([handle, handle, handle]);
+    for (let i = 0; i < 3; i++) source.step();
+    // asked until the device has it, and no more
+    expect([asked.mock.calls, images.asked.length - decoded, writes.mock.calls.length]).toEqual([[[handle], [handle], [handle], [handle]], 1, 3]);
+    expect([source.textureId("t/large.png", "color"), warn.mock.calls]).toEqual([handle, []]); // (the core says it)
+  });
+
   it("stops offering a waiting level when its texture is freed first", async () => {
     const host = await CoreHost.create([], { device: "null" });
     removers.push(() => host.dispose());

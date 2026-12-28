@@ -357,6 +357,28 @@ describe("the mesh writer", () => {
     expect(host.meshAlloc(mesh, 3 * VERTEX, 6, MESH_VERTEX_LAYOUT_POSITION)).not.toBe(0);
     expect(host.meshCommit(mesh)).toBe(true);
   }, 60_000);
+
+  // Task Q34: the export's own answers from the null build's device, which has the memory and says so at the next poll.
+  it("says a mesh's memory is not vouched for until the device has answered, a frame later", async () => {
+    const host = await CoreHost.create([], { device: "null" });
+    made.push(host);
+    expect(host.attachNullDevice()).toBe(STATUS_OK);
+    host.beginFrame(capacities({ meshes: 1 }), settings(1));
+    const mesh = host.alloc(MESH.id);
+    expect(host.meshAlloc(mesh, 36, 6, MESH_VERTEX_LAYOUT_POSITION)).not.toBe(0);
+    expect([host.meshCommit(mesh), host.meshWaits, host.meshAnswer(mesh)]).toEqual([true, true, "waits"]);
+    host.plan();
+    expect(host.executeFrame()).toBe(STATUS_OK);
+    expect(host.meshAnswer(mesh)).toBe("taken");
+    expect([host.meshCommit(mesh), host.meshWaits]).toEqual([true, false]);
+    // the words of the other answers, which this device never gives
+    const answer = vi.spyOn(host.memory.call, "mesh_commit").mockReturnValue(4);
+    expect([host.meshCommit(mesh), host.meshAnswer(mesh), host.meshRefusedForGood]).toEqual([false, "lost", false]);
+    answer.mockReturnValue(0);
+    expect(host.meshAnswer(mesh)).toBe("refused");
+    answer.mockReturnValue(2);
+    expect([host.meshAnswer(mesh), host.meshRefusedForGood]).toEqual(["refused", true]);
+  });
 });
 
 describe("the write window (ruling R55)", () => {

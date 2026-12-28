@@ -3472,8 +3472,8 @@ and samples, its format's sample type; a sampler's kind. The sizes, the alignmen
 attached device's own; the null device has WebGPU's defaults. Its words are then those above, on a browser as in a
 test. **What stays the browser's**, said as an uncaptured error (counted by the device's owner) and never by row: a
 layout's own limits, a group against the pipeline it is drawn with, a binding smaller than its shader's variable where
-the layout states no minimum, dynamic offsets, a resource a pass both writes and reads, and buffers and textures there
-was no memory for.
+the layout states no minimum, dynamic offsets, a resource a pass both writes and reads, and what there was no memory for
+that was made in no scope (Q34, below).
 
 **A mesh the device refuses** (Q3, Q15). `mesh_commit(mesh)` answers 0 or 2 when the device refused one of the mesh's
 buffers as it was asked: one past the attached device's `maxBufferSize`, by the same rule on a browser as on the null
