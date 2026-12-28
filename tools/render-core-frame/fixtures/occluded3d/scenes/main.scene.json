@@ -1,0 +1,1564 @@
+{
+  "format": "myco.scene@5",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0, 2.5, -8],
+            "rotation": [0.1045285, 0, 0, 0.9945219]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0, 6, 0],
+            "rotation": [0.2849746, -0.4703967, 0.163681, 0.818978]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "color": [1, 0.96, 0.9, 1],
+            "intensity": 1.4,
+            "castShadows": true,
+            "shadowQuality": "pcf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambient",
+      "name": "Ambient Light",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "ambient",
+            "intensity": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "Environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "crates",
+      "name": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "scale": [8, 1, 8]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/floor.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall",
+      "name": "wall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0, 1.6, 0],
+            "scale": [8, 3.2, 0.4]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/wall.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-000",
+      "name": "crate-000",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-1.841, 0.188, 2],
+            "rotation": [0, 0.4587349, 0, 0.8885732],
+            "scale": [0.373, 0.375, 0.332]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-001",
+      "name": "crate-001",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-1.067, 0.157, 2],
+            "rotation": [0, 0.5639225, 0, 0.8258277],
+            "scale": [0.415, 0.313, 0.359]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-002",
+      "name": "crate-002",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-0.394, 0.206, 2],
+            "rotation": [0, 0.2678018, 0, 0.963474],
+            "scale": [0.318, 0.412, 0.383]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-003",
+      "name": "crate-003",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.375, 0.23, 2],
+            "rotation": [0, 0.2007274, 0, 0.9796471],
+            "scale": [0.337, 0.46, 0.413]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-004",
+      "name": "crate-004",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [1.109, 0.21, 2],
+            "rotation": [0, 0.0808513, 0, 0.9967262],
+            "scale": [0.339, 0.42, 0.36]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-005",
+      "name": "crate-005",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [1.816, 0.21, 2],
+            "rotation": [0, 0.285404, 0, 0.9584073],
+            "scale": [0.315, 0.42, 0.33]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-006",
+      "name": "crate-006",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-2.098, 0.231, 3.5],
+            "rotation": [0, 0.2807086, 0, 0.959793],
+            "scale": [0.402, 0.461, 0.344]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-007",
+      "name": "crate-007",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-1.29, 0.193, 3.5],
+            "rotation": [0, 0.5967432, 0, 0.8024323],
+            "scale": [0.407, 0.386, 0.37]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-008",
+      "name": "crate-008",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-0.402, 0.19, 3.5],
+            "rotation": [0, 0.4744877, 0, 0.8802621],
+            "scale": [0.355, 0.379, 0.307]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-009",
+      "name": "crate-009",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.391, 0.189, 3.5],
+            "rotation": [0, 0.6392243, 0, 0.7690204],
+            "scale": [0.37, 0.377, 0.402]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-010",
+      "name": "crate-010",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [1.293, 0.242, 3.5],
+            "rotation": [0, 0.421297, 0, 0.9069227],
+            "scale": [0.342, 0.484, 0.358]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-011",
+      "name": "crate-011",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [2.123, 0.248, 3.5],
+            "rotation": [0, 0.673619, 0, 0.7390788],
+            "scale": [0.389, 0.495, 0.33]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-012",
+      "name": "crate-012",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-2.375, 0.225, 5],
+            "rotation": [0, 0.3043905, 0, 0.9525473],
+            "scale": [0.403, 0.45, 0.311]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-013",
+      "name": "crate-013",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-1.458, 0.194, 5],
+            "rotation": [0, 0.4465726, 0, 0.8947474],
+            "scale": [0.403, 0.387, 0.387]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-014",
+      "name": "crate-014",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-0.513, 0.179, 5],
+            "rotation": [0, 0.1576324, 0, 0.9874979],
+            "scale": [0.306, 0.358, 0.32]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-015",
+      "name": "crate-015",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.476, 0.152, 5],
+            "rotation": [0, 0.2395757, 0, 0.9708777],
+            "scale": [0.406, 0.304, 0.333]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-016",
+      "name": "crate-016",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [1.383, 0.228, 5],
+            "rotation": [0, 0.1887441, 0, 0.9820263],
+            "scale": [0.398, 0.455, 0.364]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-017",
+      "name": "crate-017",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [2.347, 0.17, 5],
+            "rotation": [0, 0.6213803, 0, 0.7835091],
+            "scale": [0.408, 0.34, 0.385]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-018",
+      "name": "crate-018",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-2.66, 0.179, 6.5],
+            "rotation": [0, 0.2294807, 0, 0.9733132],
+            "scale": [0.377, 0.358, 0.343]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-019",
+      "name": "crate-019",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-1.602, 0.232, 6.5],
+            "rotation": [0, 0.5922593, 0, 0.8057474],
+            "scale": [0.413, 0.464, 0.353]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-020",
+      "name": "crate-020",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-0.558, 0.185, 6.5],
+            "rotation": [0, 0.0020595, 0, 0.9999979],
+            "scale": [0.363, 0.369, 0.401]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-021",
+      "name": "crate-021",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.577, 0.24, 6.5],
+            "rotation": [0, 0.3257249, 0, 0.9454646],
+            "scale": [0.416, 0.48, 0.415]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-022",
+      "name": "crate-022",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [1.544, 0.167, 6.5],
+            "rotation": [0, 0.4235434, 0, 0.9058758],
+            "scale": [0.392, 0.334, 0.335]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-023",
+      "name": "crate-023",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [2.605, 0.153, 6.5],
+            "rotation": [0, 0.6821069, 0, 0.7312525],
+            "scale": [0.373, 0.306, 0.351]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-024",
+      "name": "crate-024",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-2.893, 0.213, 8],
+            "rotation": [0, 0.4909874, 0, 0.8711667],
+            "scale": [0.327, 0.425, 0.358]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-025",
+      "name": "crate-025",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-1.761, 0.178, 8],
+            "rotation": [0, 0.0612227, 0, 0.9981241],
+            "scale": [0.317, 0.356, 0.399]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-026",
+      "name": "crate-026",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-0.535, 0.239, 8],
+            "rotation": [0, 0.5706132, 0, 0.8212189],
+            "scale": [0.419, 0.478, 0.363]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-027",
+      "name": "crate-027",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.584, 0.236, 8],
+            "rotation": [0, 0.4620814, 0, 0.8868375],
+            "scale": [0.4, 0.471, 0.356]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-028",
+      "name": "crate-028",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [1.806, 0.171, 8],
+            "rotation": [0, 0.0302158, 0, 0.9995434],
+            "scale": [0.382, 0.341, 0.387]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-029",
+      "name": "crate-029",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [2.959, 0.236, 8],
+            "rotation": [0, 0.7007536, 0, 0.7134033],
+            "scale": [0.405, 0.472, 0.377]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-030",
+      "name": "crate-030",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-3.173, 0.17, 9.5],
+            "rotation": [0, 0.4086252, 0, 0.9127023],
+            "scale": [0.371, 0.339, 0.308]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-031",
+      "name": "crate-031",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-1.964, 0.213, 9.5],
+            "rotation": [0, 0.5153447, 0, 0.856983],
+            "scale": [0.36, 0.426, 0.317]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-032",
+      "name": "crate-032",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-0.581, 0.242, 9.5],
+            "rotation": [0, 0.1429226, 0, 0.9897339],
+            "scale": [0.407, 0.484, 0.412]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-033",
+      "name": "crate-033",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.684, 0.227, 9.5],
+            "rotation": [0, 0.485443, 0, 0.8742683],
+            "scale": [0.339, 0.454, 0.341]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-034",
+      "name": "crate-034",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [1.873, 0.198, 9.5],
+            "rotation": [0, 0.398501, 0, 0.9171679],
+            "scale": [0.333, 0.395, 0.377]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-035",
+      "name": "crate-035",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [3.242, 0.187, 9.5],
+            "rotation": [0, 0.3895098, 0, 0.9210223],
+            "scale": [0.318, 0.374, 0.367]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-036",
+      "name": "crate-036",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-3.458, 0.19, 11],
+            "rotation": [0, 0.2475994, 0, 0.9688625],
+            "scale": [0.359, 0.38, 0.319]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-037",
+      "name": "crate-037",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-2.066, 0.154, 11],
+            "rotation": [0, 0.223752, 0, 0.9746461],
+            "scale": [0.375, 0.308, 0.314]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-038",
+      "name": "crate-038",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-0.664, 0.23, 11],
+            "rotation": [0, 0.6826172, 0, 0.7307761],
+            "scale": [0.348, 0.459, 0.373]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-039",
+      "name": "crate-039",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.764, 0.179, 11],
+            "rotation": [0, 0.517915, 0, 0.8554321],
+            "scale": [0.333, 0.357, 0.307]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-040",
+      "name": "crate-040",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [2.139, 0.151, 11],
+            "rotation": [0, 0.6230882, 0, 0.7821516],
+            "scale": [0.351, 0.302, 0.391]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-041",
+      "name": "crate-041",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [3.532, 0.249, 11],
+            "rotation": [0, 0.1151365, 0, 0.9933497],
+            "scale": [0.314, 0.498, 0.399]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-042",
+      "name": "crate-042",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-2.9, 2.2, 2.75],
+            "scale": [0.6, 4.4, 0.4]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-043",
+      "name": "crate-043",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.4, 2.2, 2.75],
+            "scale": [0.6, 4.4, 0.4]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-044",
+      "name": "crate-044",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [3.4, 2.2, 2.75],
+            "scale": [0.6, 4.4, 0.4]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-045",
+      "name": "crate-045",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-3.1, 0.35, -4.4],
+            "rotation": [0, 0.6203473, 0, 0.7843273],
+            "scale": [0.7, 0.7, 0.7]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-046",
+      "name": "crate-046",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [3, 0.35, -4.6],
+            "rotation": [0, 0.6070222, 0, 0.7946849],
+            "scale": [0.7, 0.7, 0.7]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-047",
+      "name": "crate-047",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-1.2, 0.35, -2.9],
+            "rotation": [0, 0.3988691, 0, 0.9170079],
+            "scale": [0.7, 0.7, 0.7]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-048",
+      "name": "crate-048",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [1.4, 0.35, -3.1],
+            "rotation": [0, 0.453065, 0, 0.8914775],
+            "scale": [0.7, 0.7, 0.7]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-049",
+      "name": "crate-049",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-2.4, 0.35, -1.4],
+            "rotation": [0, 0.6480003, 0, 0.7616401],
+            "scale": [0.7, 0.7, 0.7]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-mirrored",
+      "name": "crate-mirrored",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [2.6, 0.35, -1.6],
+            "rotation": [0, 0.1736482, 0, 0.9848078],
+            "scale": [-0.7, 0.7, 0.7]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-050",
+      "name": "crate-050",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [7.4, 0.45, 3],
+            "rotation": [0, 0.6842162, 0, 0.7292792],
+            "scale": [0.8, 0.9, 0.8]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-051",
+      "name": "crate-051",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [9.2, 0.45, 3],
+            "rotation": [0, 0.509079, 0, 0.8607198],
+            "scale": [0.8, 0.9, 0.8]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-052",
+      "name": "crate-052",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [9.4, 0.45, 6.5],
+            "rotation": [0, 0.0872514, 0, 0.9961863],
+            "scale": [0.8, 0.9, 0.8]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-053",
+      "name": "crate-053",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [11.4, 0.45, 6.5],
+            "rotation": [0, 0.4318732, 0, 0.9019343],
+            "scale": [0.8, 0.9, 0.8]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-054",
+      "name": "crate-054",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-7.4, 0.45, 3],
+            "rotation": [0, 0.2948159, 0, 0.9555541],
+            "scale": [0.8, 0.9, 0.8]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    },
+    {
+      "id": "crate-055",
+      "name": "crate-055",
+      "parent": "crates",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-9.4, 0.45, 6.5],
+            "rotation": [0, 0.591774, 0, 0.8061039],
+            "scale": [0.8, 0.9, 0.8]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/crate.material.json",
+            "castShadows": false,
+            "receiveShadows": false,
+            "occlusion": "occludee"
+          }
+        }
+      ]
+    }
+  ]
+}

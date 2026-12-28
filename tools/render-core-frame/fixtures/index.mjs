@@ -47,6 +47,7 @@ export const FIXTURES = Object.freeze({
   lightmap3d: Object.freeze({ readme: "a baked scene: draws that bind their atlases, not yet lit by them (D5a)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
   graph3d: Object.freeze({ readme: "a lit shader graph: a texture, properties and a vertex displacement (D6)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
   straightalpha3d: Object.freeze({ readme: "a texture's colour under an alpha of 0, beside its opaque twin (FX8)", sets: ["geometry", "colour"], kind: null }),
+  occluded3d: Object.freeze({ readme: "a wall and instances behind it: the GPU's instance cull (F25)", sets: ["geometry", "colour"], tier: "Occluded", kind: null }),
 });
 
 /**
