@@ -3225,6 +3225,56 @@ Task FX10 (ruling R105).
   cluster store, whose bytes no packet carries. Import slots (`Light.cookie`, `Probe.texture`,
   `FrameSettings.environment_map`) are the hybrid frame's, which has no worker.
 
+### A core instance that threw or trapped
+
+Task FX13 (the register's D10). The module is built with `panic = "abort"` and one `RefCell` holds its state, so
+nothing unwinds: after an exception that left through an export (a browser call the core made threw, as
+`createSampler` does on a number that is not finite), a trap, or a Rust panic, the borrow is held for good and every
+later call would panic on it. **Such an instance is dead, and is treated as a lost device is**: a renderer fault takes
+the device with it, the engine starts the renderer again, and the game goes on (Unreal's answer to a GPU crash, which
+it takes as a lost device rather than something to patch around).
+
+- **One place catches it.** Every export is called through `CoreMemory.call`, whose functions are made once at the
+  instance's start: whatever a call throws marks the instance dead, the first death stands (`CoreMemory.death`: what
+  was thrown, and the text the module's panic hook wrote at `panic_ptr`, if any), and the thrown value goes on to the
+  caller. From then on no call enters the module: each throws the death (`CoreDeadError`), except the calls that only
+  give something back (`table_free`, `mesh_free`, `texture_free`, `buffer_free`, `pass_free`,
+  `present_surface_release`, `seam_texture_release`), which answer 0 so that what is built on the core can be let go
+  of to its end. A panic in a callback the browser ran (a pipeline's promise), which no call saw, is found by a read of
+  the panic block (`CoreMemory.panicked`, `CoreHost.dead`: the surface and the worker look once a frame, before they
+  call). The page-side module (`"page"`) has no panic block: its deaths are found by the calls alone.
+- **What is freed and what goes with the instance.** `CoreHost.dispose` asks a dead core nothing and always gives the
+  build's slot back (`CoreBusyError.released` settles). The instance's linear memory and tables go to the garbage
+  collector with the last reference to its `CoreMemory`. Its GPU objects cannot be freed through it, so **the device
+  is destroyed**: on the page the surface calls `GPUDevice.destroy()` on the owner's device, which frees every buffer,
+  texture and pipeline made on it at once and sends the owner down its loss path (a replacement, the restore steps,
+  `"ready"`); in a worker the owner is disposed with the worker. Nothing is leaked past that. On the null device there
+  is nothing to free.
+- **A new instance.** `CoreMemory.load` keeps one live instance a build and makes another after a death: the page-side
+  module from its compiled module; the builds with wasm-bindgen's glue through the glue's `__wbg_reset_state` (built
+  with `--experimental-reset-state-function`, `native/render/build.mjs`), after which a closure of the dead instance
+  that the browser still calls throws instead of running in the new instance's memory. `CoreHost.create` takes a dead
+  host's slot without waiting for its `dispose`.
+- **The surface** (`frame/CoreSurface.ts`) warns once a death, with the panic's text or what was thrown; lets go of
+  the parts, the features, the render host and the host; destroys the device and waits for the owner's replacement;
+  then makes the core, the features and the parts again as at its start. Every row writer is new and the tables are
+  empty, so **the World is drawn again from its rows**: the game sees a few frames not drawn (the restart's steps each
+  wait for a task of the page: six frames in the null device's test; on a GPU, as long as the device's replacement)
+  and, on a GPU, `Graphics.deviceState` going `"lost"` then `"ready"` with a failure counted, as for any lost device. No frame throws at the game. What the surface said it cannot draw is not
+  said again.
+- **Bounded.** Three restarts in a row at most; a restarted core that drew 600 frames (ten seconds at 60 Hz) counts no
+  more. The fourth death in a row is said as an error, and the surface then draws nothing more and holds neither the
+  core nor a device: never a core restarted every frame.
+- **In a worker** (`worker/WorkerCore.ts`) a realm has one instance and the page already replaces a worker that fails:
+  the worker lets go of the core, disposes its device's owner and says `failed` (stage `present` once it presents)
+  with the same text; the frame the death was in is not answered. `WorkerSurface` starts another worker, at most three
+  in a row, then draws on the page (its own rule, unchanged).
+- **Before a call that throws.** The backend refuses with `BadDescriptor` what the browser would throw on as the call
+  is made, because wgpu's web backend either passes the exception through (`createSampler`) or unwraps it into a panic:
+  a pass's clears and viewports and a sampler's LOD clamps that are not finite, a buffer's size above 2^53 − 1, a
+  write whose bytes do not fit, dynamic offsets past their list (`render-wgpu/src/checks.rs`). The null device refuses
+  the same sampler under `SamplerLod`.
+
 ## 17. The lists of a frame: their room, and what is said when one is cut short (no revision)
 
 Task FX5 (the correctness review's P1, C5, C3 and C10). No field, offset or `ABI_VERSION` changes: what changes is

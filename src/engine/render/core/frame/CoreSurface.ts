@@ -41,6 +41,20 @@
  * when a replacement is ready the core is attached to it and the present surface made again (a re-attach that fails is
  * said once on the console, and the surface waits for the owner's next replacement).
  *
+ * **A core that threw or trapped** (task FX13; `layouts.md`, "A core instance that threw or trapped"): the core's module
+ * instance is dead (`CoreMemory.ts`), and the surface treats it as a renderer fault that takes the device with it, as a
+ * lost device is taken. Found where a step of the surface catches what a core call threw, or at the next frame's start
+ * (`CoreHost.dead`, one read of the memory), the surface: warns, with the module's panic text where it wrote one; lets
+ * go of everything built on that core (the parts, the features, the render host, the host: none is asked to give
+ * anything back to the dead instance, whose memory goes with it) and so frees the page's one core; **destroys the GPU
+ * device**, which frees every GPU object the dead instance made on it at once and sends the owner down its loss path
+ * (`Graphics.deviceState` reads lost, then ready: what a game sees of the restart); then takes a new instance of the
+ * module on a new host, attaches it to the replacement device and makes the parts again, as at the start. The row
+ * writers are new, so the World is drawn again from its rows after a few frames not drawn; what the surface said it
+ * cannot draw is not said again. {@link MAX_DEATHS} deaths in a row (a restarted core counts no more once it drew
+ * {@link HEALTHY_FRAMES} frames) end it: the surface says so as an error and draws nothing more, never a core
+ * restarted every frame.
+ *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
 import type { Component } from "../../../core/Component";
@@ -103,6 +117,25 @@ export interface CoreSurfaceOptions {
   readonly canvas?: HTMLCanvasElement;
 }
 
+/** What a surface's starts are made from, loaded once (`CoreSurface.start`): the classes, and the hooks' factories once their code is in. */
+interface CoreKit {
+  readonly CoreHost: typeof import("../CoreHost").CoreHost;
+  readonly CoreBusyError: typeof import("../CoreHost").CoreBusyError;
+  readonly CoreRenderHost: typeof import("./CoreRenderHost").CoreRenderHost;
+  readonly CoreFeatureSet: typeof import("./coreFeatures").CoreFeatureSet;
+  readonly WorldScan: typeof import("./worldScan").WorldScan;
+  readonly WorldWarnings: typeof import("./worldScan").WorldWarnings;
+  readonly parts: Promise<
+    [
+      (((context: CoreFrameContext) => RowWriter) | null)[],
+      ((context: CoreFrameContext) => Presenter) | null,
+      ((context: CoreFrameContext) => FrameStatsPart) | null,
+      ((context: CoreFrameContext) => WarmWait) | null,
+      ((context: CoreFrameContext) => DrawsPart) | null,
+    ]
+  >;
+}
+
 /** The core's status for a call that did what it was asked (`STATUS_OK`). */
 const OK = 0;
 /** `STATUS_NO_DEVICE` and `STATUS_NOT_READY`: what `execute_frame` answers while the device is attaching or lost. */
@@ -111,6 +144,10 @@ const NO_DEVICE = 6, NOT_READY = 8;
 const PRESENT_BACKOFF_MAX = 64;
 /** What the frame stats are told `execute_frame` returned on a frame it did not run. */
 const NOT_RUN = -1;
+/** The most times in a row a surface starts its core again after it threw or trapped; the next death ends the surface's drawing (the worker's `MAX_RESTARTS`). */
+const MAX_DEATHS = 3;
+/** Frames a restarted core draws before its death no longer counts toward {@link MAX_DEATHS} (ten seconds at 60 Hz; the worker's `HEALTHY_FRAMES`). */
+const HEALTHY_FRAMES = 600;
 /** The row tables a loader's counts reserve (`ROW_TABLE_IDS`): drawables, meshes, submeshes, materials. */
 const TABLE_DRAWABLE = 1, TABLE_MESH = 3, TABLE_SUBMESH = 4, TABLE_MATERIAL = 5;
 /** A game World on the core frame has no renderer policy to steer (the editor's play mode sets none it reads yet). */
@@ -148,6 +185,8 @@ export class CoreSurface implements RenderSurface {
   private bufferHeight = 0;
   private renderHost: CoreRenderHost | null = null;
   private cannotDraw: CannotDraw | null = null;
+  /** The same, as the surface made it: kept through a core started again, so what was said is not said again. */
+  private warnings: InstanceType<CoreKit["WorldWarnings"]> | null = null;
   /** Every registered render feature, built from the render host (`coreFeatures.ts`). */
   private features: CoreFeatureSet | null = null;
   /** The World's scan for what the core frame cannot draw yet (`worldScan.ts`). */
@@ -158,7 +197,7 @@ export class CoreSurface implements RenderSurface {
   private warmWait: WarmWait | null = null;
   private draws: DrawsPart | null = null;
   /** The parts whose throw was already said (`said`). */
-  private readonly partsSaid = new Set<object>();
+  private readonly partsSaid = new WeakSet<object>(); // weak: a part let go of with a dead core is not kept, nor the core's memory through it
   /** The project's background as last parsed into the clock's clear colour (`settings.display.backgroundColor`). */
   private background = "";
   /** This frame's `sync`: when it began (-1 before the first), what it took, and the time since the frame before's. */
@@ -176,6 +215,16 @@ export class CoreSurface implements RenderSurface {
   private presentBackoff = 1;
   /** "A re-attach failed" was said for this surface. */
   private reattachSaid = false;
+  /** What a start makes the core and its parts from, kept for the starts after a death (`build`). */
+  private kit: CoreKit | null = null;
+  /** The owner's state is listened to (once, whatever the starts). */
+  private stateHeard = false;
+  /** Deaths of the core in a row, the frames the core drew since the last, and whether a death is being recovered from. */
+  private deaths = 0;
+  private healthy = 0;
+  private restarting = false;
+  /** {@link build} is at work: the core is set, its parts not all made yet. */
+  private building = false;
   /** Settles when the surface is disposed: a start waiting for the core stops waiting then. */
   private readonly disposal: Promise<void>;
   private settleDisposal!: () => void;
@@ -252,7 +301,6 @@ export class CoreSurface implements RenderSurface {
 
   /** See the file's header, "Starting". */
   private async start(): Promise<boolean> {
-    let host: CoreHost | null = null;
     try {
       const [{ CoreHost, CoreBusyError }, { createDeviceProvider }, { coreFrameHooks }, { CoreRenderHost }, { CoreFeatureSet }, { WorldScan, WorldWarnings }, abi] = await Promise.all([
         import("../CoreHost"),
@@ -266,13 +314,14 @@ export class CoreSurface implements RenderSurface {
       this.statusNames = statusNamesOf(abi);
       const hooks = coreFrameHooks();
       // The parts' code loads while the device and the core are made.
-      const sources = Promise.all([
+      const parts = Promise.all([
         Promise.all(hooks.rowWriters.map((s) => this.resolve(s))),
         this.resolve(hooks.presenter),
         this.resolve(hooks.frameStats),
         this.resolve(hooks.warmWait),
         this.resolve(hooks.draws),
       ]);
+      this.kit = { CoreHost, CoreBusyError, CoreRenderHost, CoreFeatureSet, WorldScan, WorldWarnings, parts };
       if (this.device === "gpu") {
         try {
           this.provider = await createDeviceProvider();
@@ -283,60 +332,83 @@ export class CoreSurface implements RenderSurface {
         if (this.disposed) return this.stop();
         followDeviceOwner(this, this.provider);
       }
-      // One core a page (the file's header, "One core a page"): while another surface has it, wait for that one's end.
-      let taken: CoreHost | null = null;
-      for (let waited = false; !taken; ) {
-        try {
-          taken = host = await CoreHost.create([this.feed], { device: this.device, wholeFrame: true });
-        } catch (err) {
-          if (!(err instanceof CoreBusyError)) throw err;
-          if (!waited) {
-            waited = true;
-            console.warn("[myco] Graphics.renderCore.frame is on, and another World's surface has the render core: a page has one core frame, so this World waits for it and starts when that surface is disposed.");
-          }
-          await Promise.race([err.released, this.disposal]);
-        }
-        if (this.disposed) {
-          taken?.dispose();
-          return this.stop();
-        }
-      }
-      const core = taken;
-      this.host = core;
-      const provider = this.provider;
-      const status = provider ? await provider.attachCore((device, queue) => core.attachDevice(device, queue)) : core.attachNullDevice();
-      if (this.disposed) return this.stop();
-      if (status !== OK) throw new Error(`the core's device attach returned status ${status}`);
-      this.attached = true;
-      provider?.onStateChange((state) => this.deviceState(state));
-
-      // Said once for each World the surface draws: forgotten with the scan when the surface lets its World go.
-      const cannotDraw = new WorldWarnings();
-      this.cannotDraw = cannotDraw;
-      // The moment Babylon's renderer makes its feature host and hands it to the render features.
-      const renderHost = (this.renderHost = new CoreRenderHost({ core, settings: this.settings, cannotDraw, pixelGrid: () => this.pixelGrid(), world: () => this.owner }));
-      this.scan = new WorldScan(cannotDraw);
-      const context: CoreFrameContext = { host: core, renderHost, cannotDraw, settings: this.settings, pixelGrid: () => this.pixelGrid() };
-      const [[rowWriters, presenter, frameStats, warmWait, draws], features] = await Promise.all([sources, CoreFeatureSet.load({ host: renderHost, cannotDraw })]);
-      if (this.disposed) {
-        features.dispose();
-        return this.stop();
-      }
-      this.features = features;
-      this.rowWriters = rowWriters.flatMap((f) => this.make(f, context) ?? []);
-      this.presenter = this.make(presenter, context);
-      this.frameStats = this.make(frameStats, context);
-      this.warmWait = this.make(warmWait, context);
-      this.draws = this.make(draws, context);
-      this.attachPresent();
-      this.applyQuality();
-      return true;
+      return await this.build(this.kit);
     } catch (err) {
       console.error("[myco] Graphics.renderCore.frame is on, and the render core could not start for this World: it draws nothing.", err);
-      if (host && this.host !== host) host.dispose();
       this.stop();
       return false;
     }
+  }
+
+  /**
+   * The core and everything made on it, from `kit`: at the start, and again after each death of the core (the file's
+   * header, "A core that threw or trapped"). True once the core is attached and its parts are made; false when the
+   * surface was disposed meanwhile (everything let go of). Throws what the core's making or its attach threw: the
+   * caller says it and stops the surface.
+   */
+  private async build(kit: CoreKit): Promise<boolean> {
+    this.building = true;
+    try {
+      return await this.assemble(kit);
+    } finally {
+      this.building = false;
+    }
+  }
+
+  private async assemble(kit: CoreKit): Promise<boolean> {
+    const { CoreHost, CoreBusyError } = kit;
+    // One core a page (the file's header, "One core a page"): while another surface has it, wait for that one's end.
+    let taken: CoreHost | null = null;
+    for (let waited = false; !taken; ) {
+      try {
+        taken = await CoreHost.create([this.feed], { device: this.device, wholeFrame: true });
+      } catch (err) {
+        if (!(err instanceof CoreBusyError)) throw err;
+        if (!waited) {
+          waited = true;
+          console.warn("[myco] Graphics.renderCore.frame is on, and another World's surface has the render core: a page has one core frame, so this World waits for it and starts when that surface is disposed.");
+        }
+        await Promise.race([err.released, this.disposal]);
+      }
+      if (this.disposed) {
+        taken?.dispose();
+        return this.stop();
+      }
+    }
+    const core = taken;
+    this.host = core;
+    const provider = this.provider;
+    const status = provider ? await provider.attachCore((device, queue) => core.attachDevice(device, queue)) : core.attachNullDevice();
+    if (this.disposed) return this.stop();
+    if (status !== OK) throw new Error(`the core's device attach returned status ${status}`);
+    this.attached = true;
+    if (provider && !this.stateHeard) {
+      this.stateHeard = true;
+      provider.onStateChange((state) => this.deviceState(state));
+    }
+
+    // Said once for each World the surface draws: forgotten with the scan when the surface lets its World go. Kept
+    // through a core started again, so what was said is not said again.
+    const cannotDraw = (this.warnings ??= new kit.WorldWarnings());
+    this.cannotDraw = cannotDraw;
+    // The moment Babylon's renderer makes its feature host and hands it to the render features.
+    const renderHost = (this.renderHost = new kit.CoreRenderHost({ core, settings: this.settings, cannotDraw, pixelGrid: () => this.pixelGrid(), world: () => this.owner }));
+    this.scan ??= new kit.WorldScan(cannotDraw);
+    const context: CoreFrameContext = { host: core, renderHost, cannotDraw, settings: this.settings, pixelGrid: () => this.pixelGrid() };
+    const [[rowWriters, presenter, frameStats, warmWait, draws], features] = await Promise.all([kit.parts, kit.CoreFeatureSet.load({ host: renderHost, cannotDraw })]);
+    if (this.disposed || this.host !== core) {
+      features.dispose();
+      return this.disposed ? this.stop() : false;
+    }
+    this.features = features;
+    this.rowWriters = rowWriters.flatMap((f) => this.make(f, context) ?? []);
+    this.presenter = this.make(presenter, context);
+    this.frameStats = this.make(frameStats, context);
+    this.warmWait = this.make(warmWait, context);
+    this.draws = this.make(draws, context);
+    this.attachPresent();
+    this.applyQuality();
+    return true;
   }
 
   /** A slot's source resolved, or null for an empty slot or one whose source threw (said once). */
@@ -363,13 +435,96 @@ export class CoreSurface implements RenderSurface {
 
   /** Says once for `part` that its `step` threw: the frame goes on without that step. */
   private said(part: object, step: string, err: unknown): void {
+    // What a part throws on a dead core, or as it is let go of with one, is the core's death: said once, by `recover`.
+    if (this.host?.dead || (this.restarting && this.host === null)) return;
     if (this.partsSaid.has(part)) return;
     this.partsSaid.add(part);
     console.error(`[myco] the core frame's ${step} threw: the frame goes on without it. Said once for this part:`, err);
   }
 
+  /**
+   * A step's catch: whether `err` is the core's death (its module instance threw or trapped), which is then handled
+   * here ({@link recover}). False: the error is the caller's to throw on.
+   */
+  private died(err: unknown): boolean {
+    const host = this.host;
+    if (host?.dead) {
+      this.recover(host);
+      return true;
+    }
+    // Thrown by something of a core already let go of, while the next is made.
+    return this.restarting && err instanceof Error && err.name === "CoreDeadError";
+  }
+
+  /**
+   * The core `host` is dead (the file's header, "A core that threw or trapped"): said, everything built on it let go
+   * of, and unless this was one death too many in a row, the device replaced and the core started again.
+   */
+  private recover(host: CoreHost): void {
+    // While the core is being made (`build`), a death found by a frame is left to the frame after the making ends.
+    if (this.restarting || this.building || this.host !== host) return;
+    this.restarting = true;
+    const death = host.memory.death;
+    const why = death?.panic ? `the module panicked: ${death.panic}` : `a call into the module threw ${death?.cause instanceof Error ? `${death.cause.name}: ${death.cause.message}` : String(death?.cause)}`;
+    this.healthy = 0;
+    const last = ++this.deaths > MAX_DEATHS;
+    if (last) {
+      console.error(`[myco] the render core threw or trapped again (${why}), ${this.deaths} times in a row: the core frame is not started again, and this World draws nothing more.`, death);
+    } else {
+      console.warn(
+        `[myco] the render core threw or trapped (${why}): its module instance is dead. The core frame starts again on a new instance${this.provider ? " and a new GPU device" : ""}, and draws this World again from its rows after a few frames not drawn (restart ${this.deaths} of ${MAX_DEATHS} in a row).`,
+        death,
+      );
+    }
+    if (last) {
+      this.stop();
+      this.restarting = false;
+      return;
+    }
+    this.dropCore();
+    void this.restart();
+  }
+
+  /** The core started again after a death: the device replaced first (a GPU's), then {@link build}. A failure ends the surface's drawing, said as an error. */
+  private async restart(): Promise<void> {
+    try {
+      const kit = this.kit, provider = this.provider;
+      if (!kit) throw new Error("the surface never loaded the core's code");
+      if (provider) {
+        // The dead instance's buffers, textures and pipelines are on a device that lives, and nothing can ask that
+        // instance to free them: the device goes with the instance (a renderer fault is taken as a lost device), which
+        // frees them at once, and the owner's loss path brings the replacement the new core is attached to.
+        const grant = provider.grant;
+        if (grant) {
+          grant.device.destroy();
+          await grant.device.lost; // the owner hears of it first, so `provide` below waits for the replacement
+        }
+        await provider.provide();
+        if (this.disposed) return;
+      }
+      await this.build(kit);
+      this.restarting = false;
+    } catch (err) {
+      if (this.disposed) return;
+      this.restarting = false;
+      // The new core died as it was started: one more death in a row, bounded as the others.
+      const host = this.host;
+      if (host?.dead) return this.recover(host);
+      console.error("[myco] the render core could not be started again after it threw or trapped: this World draws nothing more.", err);
+      this.stop();
+    }
+  }
+
   /** The owner's device changed state: frames stop while it is lost, and the core follows a replacement. */
   private deviceState(state: DeviceProvider["state"]): void {
+    try {
+      this.followDevice(state);
+    } catch (err) {
+      if (!this.died(err)) throw err;
+    }
+  }
+
+  private followDevice(state: DeviceProvider["state"]): void {
     if (state !== "ready") {
       // The core's present surface went with the device it was made on: released in the core too, which would
       // otherwise keep its entry (and the canvas) beside the one the replacement device's attach makes.
@@ -399,9 +554,17 @@ export class CoreSurface implements RenderSurface {
           return;
         }
         this.attached = true;
-        this.attachPresent();
+        try {
+          this.attachPresent();
+        } catch (err) {
+          if (!this.died(err)) throw err;
+        }
       },
-      () => {}, // lost again before the attach: the owner's next "ready" tries again
+      // Lost again before the attach: the owner's next "ready" tries again. Or the attach threw in the core, which is
+      // then dead: no frame runs to find that (the core is not attached), so it is taken up here.
+      () => {
+        if (this.host === host && host.dead) this.recover(host);
+      },
     );
   }
 
@@ -487,7 +650,11 @@ export class CoreSurface implements RenderSurface {
     const bufferHeight = Math.max(1, Math.round(size.height * this.pixelRatio));
     if (this.canvas.width !== bufferWidth) this.canvas.width = bufferWidth;
     if (this.canvas.height !== bufferHeight) this.canvas.height = bufferHeight;
-    this.configurePresent();
+    try {
+      this.configurePresent();
+    } catch (err) {
+      if (!this.died(err)) throw err;
+    }
   }
 
   /** The tier's render scale (ADR 0050), as Babylon's surface applies it. */
@@ -511,7 +678,18 @@ export class CoreSurface implements RenderSurface {
 
   sync(world: World): void {
     this.claim(world);
-    if (!this.host || !this.attached) return;
+    const host = this.host;
+    if (!host || !this.attached) return;
+    // A death no step caught (a part's own catch took the throw, or the module panicked in a callback): found here.
+    if (host.dead) return this.recover(host);
+    try {
+      this.syncRows(world);
+    } catch (err) {
+      if (!this.died(err)) throw err;
+    }
+  }
+
+  private syncRows(world: World): void {
     const began = performance.now();
     if (Graphics._version !== this.appliedQuality) this.applyQuality();
     this.retryPresent();
@@ -535,6 +713,16 @@ export class CoreSurface implements RenderSurface {
     this.claim(world);
     const host = this.host;
     if (!host || !this.attached) return;
+    if (host.dead) return this.recover(host);
+    try {
+      this.renderFrame(world, host);
+    } catch (err) {
+      // What a core call threw: the frame is not drawn, and the core is started again (the file's header).
+      if (!this.died(err)) throw err;
+    }
+  }
+
+  private renderFrame(world: World, host: CoreHost): void {
     // The project's background (Babylon's path: `BabylonRenderer.clearColor`), parsed again only when it changes.
     const background = this.settings.display.backgroundColor;
     if (background !== this.background) {
@@ -566,6 +754,8 @@ export class CoreSurface implements RenderSurface {
     }
     const status = summary.refused ? NOT_RUN : host.executeFrame(this.presentSurface);
     if (status !== OK && status !== NOT_RUN) this.frameFailed(status);
+    // A core started again after a death that has drawn long enough: its death no longer counts toward the bound.
+    else if (this.deaths !== 0 && status === OK && ++this.healthy >= HEALTHY_FRAMES) this.deaths = 0;
     const stats = this.frameStats;
     if (stats) {
       try {
@@ -620,8 +810,12 @@ export class CoreSurface implements RenderSurface {
         this.said(w, "row writer's release", err);
       }
     }
-    this.features?.release(c);
-    this.renderHost?.release(c);
+    try {
+      this.features?.release(c);
+      this.renderHost?.release(c);
+    } catch (err) {
+      if (!this.died(err)) throw err;
+    }
   }
 
   releaseWorld(): void {
@@ -652,55 +846,95 @@ export class CoreSurface implements RenderSurface {
 
   /** Lets go of the parts, the core and the device, in that order. False: what a start that ends here returns. */
   private stop(): false {
+    try {
+      this.dropCore();
+    } finally {
+      this.scan = null;
+      // The owner's disposal ends `Graphics.deviceState`'s following of it (`followDeviceOwner`).
+      const provider = this.provider;
+      this.provider = null;
+      provider?.dispose();
+    }
+    return false;
+  }
+
+  /**
+   * Lets go of everything built on the core, then of the core: the present surface, the parts, the features, the render
+   * host, the host. **The host is always disposed** (which gives the page's one core back), whatever a step before it
+   * throws: a part's throw is said once and the rest still goes. A dead core is asked nothing: what it held went with
+   * its instance.
+   */
+  private dropCore(): void {
     const host = this.host;
-    if (host && this.presentSurface !== 0) {
+    try {
       const surface = this.presentSurface;
-      if (this.presenter?.released) {
+      this.presentSurface = 0;
+      if (host && surface !== 0) {
+        const presenter = this.presenter;
+        if (presenter?.released) {
+          try {
+            presenter.released(surface);
+          } catch (err) {
+            this.said(presenter, "presenter's released", err);
+          }
+        }
         try {
-          this.presenter.released(surface);
+          host.presentRelease(surface);
         } catch (err) {
-          this.said(this.presenter, "presenter's released", err);
+          this.said(host, "present surface's release", err);
         }
       }
-      host.presentRelease(surface);
-    }
-    this.presentSurface = 0;
-    const parts: (CoreFramePart | null)[] = [...this.rowWriters, this.presenter, this.frameStats, this.warmWait, this.draws];
-    for (const part of parts) {
-      if (!part?.dispose) continue;
-      try {
-        part.dispose();
-      } catch (err) {
-        this.said(part, "part's dispose", err);
+      const parts: (CoreFramePart | null)[] = [...this.rowWriters, this.presenter, this.frameStats, this.warmWait, this.draws];
+      for (const part of parts) {
+        if (!part?.dispose) continue;
+        try {
+          part.dispose();
+        } catch (err) {
+          this.said(part, "part's dispose", err);
+        }
       }
+      this.rowWriters = [];
+      this.presenter = this.frameStats = this.warmWait = this.draws = null;
+      // Features before the host they were built from (ADR 0130's order: reverse registration, then the host).
+      const features = this.features, renderHost = this.renderHost;
+      this.features = null;
+      this.renderHost = null;
+      if (features) {
+        try {
+          features.dispose();
+        } catch (err) {
+          this.said(features, "render features' dispose", err);
+        }
+      }
+      if (renderHost) {
+        try {
+          renderHost.dispose();
+        } catch (err) {
+          this.said(renderHost, "render host's dispose", err);
+        }
+      }
+    } finally {
+      this.attached = false;
+      this.host = null;
+      host?.dispose();
     }
-    this.rowWriters = [];
-    this.presenter = this.frameStats = this.warmWait = this.draws = null;
-    // Features before the host they were built from (ADR 0130's order: reverse registration, then the host).
-    this.features?.dispose();
-    this.features = null;
-    this.scan = null;
-    this.renderHost?.dispose();
-    this.renderHost = null;
-    this.attached = false;
-    this.host = null;
-    host?.dispose();
-    // The owner's disposal ends `Graphics.deviceState`'s following of it (`followDeviceOwner`).
-    this.provider?.dispose();
-    this.provider = null;
-    return false;
   }
 
   diagnostics(): RenderDiagnostics {
     const tier = Graphics.tier;
     const quality = { tier: tier.name, pixelRatio: this.pixelRatio, shadows: tier.shadows !== "off", shadowMapSize: SHADOW_MAP_SIZE[tier.shadows], msaa: tier.antialias === "msaa" };
     const out: RenderDiagnostics = { ...noRenderDiagnostics(), started: this.host !== null, quality };
-    const draws = this.draws?.draws();
-    if (draws) out.draws = draws;
-    const renderHost = this.renderHost, features = this.features;
-    if (renderHost && features) {
-      features.diagnose(out.features);
-      out.features.coreFrame = { memory: renderHost.memory(), features: features.built(), cannotDraw: this.cannotDraw?.saidKeys() ?? [] };
+    try {
+      const draws = this.draws?.draws();
+      if (draws) out.draws = draws;
+      const renderHost = this.renderHost, features = this.features;
+      if (renderHost && features) {
+        features.diagnose(out.features);
+        out.features.coreFrame = { memory: renderHost.memory(), features: features.built(), cannotDraw: this.cannotDraw?.saidKeys() ?? [] };
+      }
+    } catch (err) {
+      if (!this.died(err)) throw err; // a dead core has no draws and no memory to report
+      out.started = false;
     }
     const device = deviceReportOf(this);
     if (device) out.device = device;
@@ -736,10 +970,15 @@ export class CoreSurface implements RenderSurface {
     const host = this.host;
     if (!host) return; // not started: its first frame's capacities say what is held
     const counts = count(source);
-    if (counts.drawables) host.reserve(TABLE_DRAWABLE, counts.drawables);
-    if (counts.meshes) host.reserve(TABLE_MESH, counts.meshes);
-    if (counts.submeshes) host.reserve(TABLE_SUBMESH, counts.submeshes);
-    if (counts.materials) host.reserve(TABLE_MATERIAL, counts.materials);
+    try {
+      if (counts.drawables) host.reserve(TABLE_DRAWABLE, counts.drawables);
+      if (counts.meshes) host.reserve(TABLE_MESH, counts.meshes);
+      if (counts.submeshes) host.reserve(TABLE_SUBMESH, counts.submeshes);
+      if (counts.materials) host.reserve(TABLE_MATERIAL, counts.materials);
+    } catch (err) {
+      // a dead core reserves nothing: the next one's first frame says what is held
+      if (!this.died(err)) throw err;
+    }
   }
 
   async preloadTextures(_paths: string[], onProgress?: (p: number) => void): Promise<void> {

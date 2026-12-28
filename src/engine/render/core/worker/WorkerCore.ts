@@ -38,6 +38,15 @@
  * wait draw nothing onto the canvas); a core that will not attach has nothing to draw on until the next loss, so the
  * worker says `failed` and the page starts another. A worker replaced whole is the page's (`WorkerSurface.ts`).
  *
+ * **A core that threw or trapped** (task FX13; `layouts.md`, "A core instance that threw or trapped"): the core's
+ * module instance is dead (`CoreMemory.ts`), and a worker has one. Found in the catch of the step whose core call threw
+ * (the start, the canvas, a resize, a frame, the device's states), or at the next frame's start for a panic in a
+ * callback the browser ran, the worker lets go of the core without asking it anything, destroys its device (which frees
+ * every GPU object the dead instance made) and says `failed`, with the module's panic text where it wrote one
+ * (`coreDied`). The page then puts a new worker in this one's place, on the path a worker that failed or stopped
+ * already takes (`WorkerSurface.ts`: at most three in a row, then the page draws); the frame the death was in is not
+ * answered, and counts there as one of the frames lost with the worker.
+ *
  * **The device's GPU** is the worker's `navigator.gpu` for the `"gpu"` build; a `Gpu` given to the constructor is used
  * instead, by either build (the null build attaches its recording device each time the owner has a device), so a
  * headless run follows a stand-in GPU's devices through the owner's real loss path.
@@ -219,8 +228,35 @@ export class WorkerCore {
       this.post({ type: "ready", protocol: WORKER_PROTOCOL });
       return true;
     } catch (err) {
+      if (this.coreDied()) return false;
       return this.fail("start", String((err as Error)?.stack ?? err));
     }
+  }
+
+  /**
+   * A catch's question, and a frame's first (task FX13; the file's header, "A core that threw or trapped"): whether the
+   * core's module instance is dead. If so the worker lets go of it without asking it anything, destroys its device
+   * (which frees what the dead instance made on it) and says `failed` once, with the module's panic text where it wrote
+   * one: the page puts a new worker in this one's place, as for any worker that fails.
+   */
+  private coreDied(): boolean {
+    const host = this.host;
+    if (!host?.dead) return false;
+    const death = host.memory.death;
+    const cause = death?.cause;
+    const why = death?.panic ? `the module panicked: ${death.panic}` : `a call into the module threw ${cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause)}`;
+    this.host = null;
+    this.surface = 0;
+    this.attached = false;
+    this.presentRetryIn = -1;
+    this.queue = null;
+    this.gpuWaitEnd?.();
+    host.dispose();
+    const provider = this.provider;
+    this.provider = null;
+    provider?.dispose();
+    this.post({ type: "failed", stage: this.presenting ? "present" : "start", reason: `the render core threw or trapped (${why}): its module instance is dead` });
+    return true;
   }
 
   /** Step 3: the canvas as the core's present surface, sized. */
@@ -230,7 +266,14 @@ export class WorkerCore {
     this.presenting = true;
     this.width = width;
     this.height = height;
-    if (!this.attachPresent()) {
+    let attached: boolean;
+    try {
+      attached = this.attachPresent();
+    } catch (err) {
+      if (this.coreDied()) return;
+      throw err;
+    }
+    if (!attached) {
       this.fail("present", "the core could not make a present surface on the canvas (present_surface_attach returned 0)");
       return;
     }
@@ -252,7 +295,11 @@ export class WorkerCore {
   private resize(width: number, height: number): void {
     this.width = width;
     this.height = height;
-    this.configure();
+    try {
+      this.configure();
+    } catch (err) {
+      if (!this.coreDied()) throw err;
+    }
   }
 
   /** Sizes the canvas's drawing buffer and the present surface to the page's last size. */
@@ -305,6 +352,19 @@ export class WorkerCore {
    * answer was posted at once (nothing was submitted).
    */
   private frame(message: FrameMessage, arrivedAt: number): Promise<void> | null {
+    // A death no call of a frame saw (the module panicked in a callback the browser ran) is found here; one a call of
+    // this frame throws, in the catch. Either way the frame is not answered: the page replaces the worker on `failed`,
+    // and counts the frames it had with this one as lost, as with a worker that stopped.
+    if (this.host?.dead && this.coreDied()) return null;
+    try {
+      return this.drawFrame(message, arrivedAt);
+    } catch (err) {
+      if (this.coreDied()) return null;
+      throw err;
+    }
+  }
+
+  private drawFrame(message: FrameMessage, arrivedAt: number): Promise<void> | null {
     const clock = this.clock;
     const began = clock.now();
     const r = this.ran;
@@ -628,6 +688,14 @@ export class WorkerCore {
 
   /** The device's owner changed state: frames stop while it is lost, and the core follows a replacement. */
   private deviceState(state: DeviceState): void {
+    try {
+      this.followDevice(state);
+    } catch (err) {
+      if (!this.coreDied()) throw err;
+    }
+  }
+
+  private followDevice(state: DeviceState): void {
     const host = this.host, provider = this.provider;
     if (state !== "ready") {
       this.attached = false;
@@ -647,12 +715,19 @@ export class WorkerCore {
         if (status !== STATUS_OK) return void this.reattachFailed(`returned status ${status}`);
         this.attached = true;
         // The core draws, whatever becomes of the present surface: the page's frames are what asks for it again.
-        if (this.presenting && !this.attachPresent()) this.presentRefused("present_surface_attach returned no surface (0) on the replacement GPU device");
+        try {
+          if (this.presenting && !this.attachPresent()) this.presentRefused("present_surface_attach returned no surface (0) on the replacement GPU device");
+        } catch (err) {
+          if (this.coreDied()) return;
+          throw err;
+        }
         this.sayDevice("ready");
       },
       (err: unknown) => {
+        if (this.disposed || this.host !== host) return;
+        if (this.coreDied()) return; // the attach threw in the core
         // Lost again before the attach: the owner's next "ready" tries again.
-        if (this.disposed || this.host !== host || provider.state !== "ready") return;
+        if (provider.state !== "ready") return;
         this.reattachFailed(`failed: ${String(err)}`);
       },
     );
