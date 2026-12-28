@@ -33,8 +33,9 @@
 //!
 //! # What the core adds (no `planFrame()` output holds it)
 //!
-//! - **Drawn size** (`width`, `height`, at most 65,535): a canvas view's is its rectangle times its target's size,
-//!   each rounded to whole pixels (as `Camera._devicePixelSize()` rounds); a texture view's is its texture's; the
+//! - **Drawn size** (`width`, `height`, at most 65,535): a canvas view's is that of the pixels it draws, its
+//!   rectangle with each edge rounded ([`crate::rect`]: up to a pixel from `Camera._devicePixelSize()`, which rounds
+//!   the width and the height, so split screen's halves of an odd width differ); a texture view's is its texture's; the
 //!   preview's height is its rectangle's height on the canvas, and its width the rectangle's width, or for an
 //!   orthographic camera with an `aspect`, the height times that (planFrame's "an orthographic camera takes `aspect`
 //!   instead of the canvas's"). The matrices use the drawn size's width over height as `cameraView()` does.
@@ -443,19 +444,16 @@ pub fn plan_views(
         let background = background_of(cam, settings);
 
         let (w, h) = match output {
-            Output::Canvas(_) => (
-                pixels(cam.rect[2], cam.target_width),
-                pixels(cam.rect[3], cam.target_height),
-            ),
+            Output::Canvas(_) => drawn_size(cam.rect, cam.target_width, cam.target_height),
             Output::Texture => (cam.target_width as f64, cam.target_height as f64),
             Output::Preview(_) => {
-                let h = pixels(request.rect[3], request.target_height);
-                let w = if orthographic && request.aspect > 0.0 {
-                    round(h * request.aspect as f64)
+                let (w, h) =
+                    drawn_size(request.rect, request.target_width, request.target_height);
+                if orthographic && request.aspect > 0.0 {
+                    (round(h * request.aspect as f64), h)
                 } else {
-                    pixels(request.rect[2], request.target_width)
-                };
-                (w, h)
+                    (w, h)
+                }
             }
         };
         let (w, h) = (w.min(65535.0), h.min(65535.0));
@@ -683,9 +681,13 @@ fn with_w(colour: Option<[f64; 3]>) -> [f32; 4] {
     }
 }
 
-/// A fraction of a target's pixels, rounded to whole pixels (no fewer than 0).
-fn pixels(fraction: f32, size: u16) -> f64 {
-    round(fraction as f64 * size as f64)
+/// The width and height of the pixels a view of rectangle `rect` draws on a target of this size
+/// ([`crate::rect::view_pixels`]); 0 and 0 for one that covers none.
+fn drawn_size(rect: [f32; 4], width: u16, height: u16) -> (f64, f64) {
+    match crate::rect::view_pixels(rect, [width.into(), height.into()]) {
+        Some([_, _, w, h]) => (w as f64, h as f64),
+        None => (0.0, 0.0),
+    }
 }
 
 /// `Math.round` for the sizes here: half up; 0 for a negative or NaN size.
