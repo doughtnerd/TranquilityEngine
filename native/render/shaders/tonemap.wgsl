@@ -54,9 +54,11 @@ const NEUTRAL_START: f32 = 0.76;
 
 // The scene colour exposed and graded at the grade's neutral values (`finishShader.ts:155-162`,
 // `colorGrading.ts:26-29,38-46`): `max(source, 0) * exposure`, the white balance's trip through LMS with a scale of 1
-// (Unity's LIN_2_LMS_MAT and LMS_2_LIN_MAT), then `max(…, 0)`.
+// (Unity's LIN_2_LMS_MAT and LMS_2_LIN_MAT), then `max(…, 0)`. The source is bounded first by the largest half float,
+// 65504: a texel past the target's range holds +Inf, of which the balance's negative terms make `Inf - Inf`, not a
+// number, drawn black (Babylon's does: ruling R107). A texel in range keeps its value.
 fn exposed(source: vec3f, exposure: f32) -> vec3f {
-    let c = max(source, vec3f(0.0)) * exposure;
+    let c = min(max(source, vec3f(0.0)), vec3f(65504.0)) * exposure;
     let lms = vec3f(dot(vec3f(0.390405, 0.549941, 0.00892632), c), dot(vec3f(0.0708416, 0.963172, 0.00135775), c), dot(vec3f(0.0231082, 0.128021, 0.936245), c));
     let back = vec3f(dot(vec3f(2.85847, -1.62879, -0.024891), lms), dot(vec3f(-0.210182, 1.1582, 0.000324281), lms), dot(vec3f(-0.041812, -0.118169, 1.06867), lms));
     return max(back, vec3f(0.0));
