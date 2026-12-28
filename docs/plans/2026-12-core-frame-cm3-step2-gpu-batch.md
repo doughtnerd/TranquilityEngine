@@ -78,7 +78,7 @@ expected); `clusters3d` (FX12: no storage-buffer validation error, `frame.cluste
 `clusterMemory`; the real device's `limits` path in `CoreHost.deviceLimit` has never run); `static3d` and
 `impostor3d` (FX5's C10: more pipelines made ahead, no hitch at a fade's end).
 
-**After fix round 3, continued (FX9, FX14, FX16, FX18 to FX28).**
+**After fix round 3, continued (FX9, FX14, FX16, FX18 to FX30).**
 - **FX9 (the host's rows):** `static3d`, `crowds3d`, `lightmap3d`, `basic3d`, `instances3d`, `shadows3d` as
   regressions; specs `render-core-lists`, `render-core-o1`, `render-core-d24`, `render-core-d24b`,
   `render-core-d8c`, `render-core-c20` once more (their row writers changed).
@@ -137,6 +137,15 @@ expected); `clusters3d` (FX12: no storage-buffer validation error, `frame.cluste
   loss (`render-core-device-loss`): recovery without a "could not be attached" line. **D37's question:**
   whether Chrome answers the attach before `device.lost` settles: a "could not be attached" after an ordinary
   loss is a finding.
+- **FX29 (worker path, a paused World):** after an edit the World goes idle again (the frame counter holds
+  still within two seconds) with **no** "stops asking for frames" line; after a device loss it redraws once.
+  No "can never make a buffer" line in any fixture. Either line is a finding: read it whole (it names what
+  the worker answered).
+- **FX30:** in the editor on the core frame, bake a scene's lighting again, then lose the device
+  (`render-core-device-loss`'s way) while the new bake is written or refused: the lightmap rows get the old
+  atlases back, with no "couldn't be made on the new device" line. (Nothing of it is on screen before CM4's
+  decode: the rows and the console are what is read.) A texture past the device's largest side gives one
+  named warning and its fallback.
 - **T-i:** `npx vitest run src/plugins/crowds/runtime/sim.test.ts src/engine/scene/partition/recycle.test.ts`
   (two sampled allocation tests that fail in the container).
 - **K27:** the clusters' WGSL kernels are executed for the first time by these runs (no test executes them: only
