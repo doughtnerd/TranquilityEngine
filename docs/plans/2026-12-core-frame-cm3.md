@@ -284,6 +284,16 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   come from the slots' result: D14's skinning needs the same, so the survey before wave 3 designs it once), **a
   material with vertex code on such a kind draws and casts as that kind without the vertex code, said once by
   the material's name**; its fragment code runs as on a mesh.
+  **Amended 2026-12-28 (FX1's report):** leaving the whole vertex code out also leaves `own0` and `own1` at 0,
+  which skin, the eye and a graph's object-space position and normal nodes read in the fragment stage: a crowd's
+  characters are the materials most likely to be skin and eyes, and in views those varyings were written before
+  (from the model's undeformed vertex). So the rule is narrower: **on such a kind a material's vertex code runs,
+  in views and in the casters alike, for the varyings it writes; the kind's own position, normal and motion win
+  in both** (the caster does what the scene pass does: the kind writes them after the slots), so a displacement
+  is not applied anywhere, surface and shadow agree, and that is what is said once by the material's name. What
+  the vertex code is shown stays the undeformed model's vertex, and the matrix it is shown is the kind's to fix
+  where that is a small change in the kind's own files (the agent's matrix); the deformed vertex is wave 3's
+  seam.
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);

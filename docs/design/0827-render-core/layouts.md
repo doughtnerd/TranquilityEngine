@@ -665,7 +665,9 @@ Twenty records, kinds 1 to 20 of the render family (32). `FrameSettings` and `Ca
 into the args block before `frame_begin`; `PlanSummary` and `Diagnostics` are the core's answers; kinds 4 and 5 are
 the worker packet's; 6 to 10 and 14 to 17 are ring entries, and each ring starts with a `RingHeader` (12);
 `CoreConfig` is read once by `core_init`; `ViewRequest` is what `plan_views` reads, back to back, and
-`OccluderGeometry` and `Occluder` are what `occlusion_geometry` and `occlusion_occluder` read. `FrameSettings` keeps
+`OccluderGeometry` and `Occluder` are what `occlusion_geometry` and `occlusion_occluder` read (a geometry of no
+triangles, and an occluder of no geometries, free what the id held; the host may then use the id again, a geometry's
+once no occluder names it). `FrameSettings` keeps
 its 520 bytes for good: revisions 6 and 7 took its reserved words, and what is left of them is `reserved`.
 
 ### Record 1: `FrameSettings`
@@ -2192,7 +2194,9 @@ The additions, with the task that reads each:
 - **Static blocks and HLOD proxies** (D24). Table 23 `StaticBlock`, one row a loaded cell's block
   (`babylon/staticBlocks.ts`, whose rows each make drawables) or an HLOD proxy (`hlodProxies.ts`, flag `PROXY`):
   `layer_mask` (the block's shown layers, `show(id, layers)`; 0xFFFFFFFF all), `fade` (a proxy's crossfade, signed as
-  `inst_fade`: minus its opacity while it fades, 0 when whole), `bounds`, `caster_texel` (a proxy casts only into a
+  `inst_fade`: minus its opacity `o` while it dissolves in, `1 - o` while it dissolves out, so that a proxy and the finer
+  ones replacing it share no pixel and leave none out, 0 when whole; a hidden proxy whose pipelines are still to be made
+  is listed for a few frames at -10⁻⁶, which keeps no pixel), `bounds`, `caster_texel` (a proxy casts only into a
   cascade whose texel is at least this many metres; 0 every map), `cell` (the host's cell id, or the FNV-1a hash of a
   proxy's key) and `level` (the HLOD layer). The drawable's 32nd and last column, **`Drawable.block`**, names its
   block's row (0 none); the drawable table is now full. **`occlusion_role` 4 `PROXY`** (the role B26 found missing):
@@ -3079,3 +3083,24 @@ rectangle is `VertexCtx.inst_st` and the second UV set `VertexCtx.uv2` (`uv` unt
 stream). The host sends an atlas with the PNG's top row first (v 0), linear, one level, its bytes unpremultiplied
 (`frame/lightmapRows.ts`). Nothing reads them until the decode (CM4), which has to fetch at level 0 inside the
 chart itself: the slots' sampler is the material row's, not the atlas's (`POINT`, clamp).
+
+### Kinds and casters against a material's code
+
+Task FX1, step 2's fix round (ruling R132). No row, no binding and no recorded key changed its meaning.
+
+- **A kind that makes the vertex itself** says so on its hooks (`Hooks::without_vertex_code`, in the hooks' hash, so in
+  the module's key). The composer then places none of the five vertex slots' code (`vertex.position`, `vertex.world`,
+  `vertex.end`, `worldPosition`, `previousPosition`) in any of the four templates; `vertex.definitions` stays, since
+  surface code reads it. The crowds' three kinds are such (`kinds/crowds.rs`, `tier_hooks`). `own0` and `own1` read 0
+  there: a graph's object-space position and normal, the skin's and the eye's own varyings. The host says once, by the
+  material's name, that a crowd runs without its vertex code (`crowdRows.ts`).
+- **A coded cutout on a crowd** follows "The casters of a material with code of its own" above, but for `ATTRIBUTES`:
+  what it declares is the vertex slots', and a crowd's UV set comes from its bake.
+- **`SurfaceCtx.albedo` in the casters** is `vec3f(1)` before the first surface slot, as on a mesh with no vertex
+  colours. A mesh's own colours are not bound there: alpha made from one is cut by it in a view, by white in a shadow.
+- **A registration's trial** (`kinds/registry.rs`) composes each caster with four sets of names: none; a cutout; a
+  cutout with every name its passes define; a solid caster with the attributes.
+- **`own0` and `own1` have one writer each in a module.** Two owners whose vertex code writes one are refused by the
+  composer, both named (`FillError::OwnVaryingTwice`). The host leaves a layer's plugin off a material whose shader, or
+  a plugin laid before it, writes a varying it writes (`ShaderRegistry.ownTaken`), and refuses a contribution on every
+  material (`RenderHost.slots.register`) that writes either.

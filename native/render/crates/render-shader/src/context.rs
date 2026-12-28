@@ -46,7 +46,8 @@ const fn f(name: &'static str, ty: &'static str) -> Field {
 ///   stream, variant `TANGENT`); `vec4f(0)` without it. The template turns it to world space after `vertex.end`.
 /// - `own0`, `own1`: a registered shader's or a plugin's own varyings, written by code at `vertex.end` or before and
 ///   read as `SurfaceCtx.own0`, `own1` from `fragment.begin` on; 0 until written. The varyings are declared only for
-///   a variant whose code names them ([`uses_own_varyings`], the define [`OWN_VARYINGS`]).
+///   a variant whose code names them ([`uses_own_varyings`], the define [`OWN_VARYINGS`]). Each has one writer in a
+///   module: two owners that write it are refused by name (`crate::fill::check_contributions`).
 /// - `inst_st`: the instance's lightmap rectangle, xy the scale and zw the offset (the instance record's words 34
 ///   and 35 as 16-bit fixed point, `render_shader::geometry::write_instance`); 0 for an instance with none, and in
 ///   the casters, whose records hold a matrix alone.
@@ -118,6 +119,78 @@ pub fn uses_own_varyings(text: &str) -> bool {
             })
         })
     })
+}
+
+/// The two own varyings, by the lane [`writes_own_varying`] takes.
+pub const OWN_LANES: [&str; 2] = ["own0", "own1"];
+
+/// Whether `text` (vertex code's WGSL) writes the own varying `OWN_LANES[lane]`: a member access of it, or of a
+/// component of it, before an assignment (`vertex.own0 = …`, `(*vertex).own1.xy *= …`), or behind an address-of
+/// (`&vertex.own0`, handed to a function that may write it), outside comments. Reading it is not writing it.
+pub fn writes_own_varying(text: &str, lane: usize) -> bool {
+    let code = without_comments(text);
+    let name = OWN_LANES[lane];
+    code.match_indices(name).any(|(at, _)| {
+        let after = &code[at + name.len()..];
+        let named = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let Some(object) = code[..at].trim_end().strip_suffix('.') else {
+            return false;
+        };
+        !after.starts_with(named) && (is_assigned(after) || has_address_taken(object))
+    })
+}
+
+/// `text` with each comment made a space.
+fn without_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('/') {
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        let end = if from.starts_with("//") {
+            from.find('\n').unwrap_or(from.len())
+        } else if from.starts_with("/*") {
+            from[2..].find("*/").map_or(from.len(), |end| end + 4)
+        } else {
+            out.push('/');
+            rest = &from[1..];
+            continue;
+        };
+        out.push(' ');
+        rest = &from[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether what follows a member access is an assignment to it, past the components it takes (`.xy`, `[1]`).
+fn is_assigned(after: &str) -> bool {
+    let mut rest = after.trim_start();
+    loop {
+        if let Some(component) = rest.strip_prefix('.') {
+            rest = component
+                .trim_start()
+                .trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                .trim_start();
+        } else if let Some((_, past)) = rest.strip_prefix('[').and_then(|index| index.split_once(']')) {
+            rest = past.trim_start();
+        } else {
+            break;
+        }
+    }
+    let operator = ["<<", ">>", "+", "-", "*", "/", "%", "&", "|", "^"];
+    let value = operator.iter().find_map(|op| rest.strip_prefix(op)).unwrap_or(rest);
+    value.starts_with('=') && !value.starts_with("==")
+}
+
+/// Whether the object a member is taken of (the text before its `.`) stands behind an address-of: `&vertex`,
+/// `&(*vertex)`; not behind the `&&` of a condition.
+fn has_address_taken(object: &str) -> bool {
+    let before = object
+        .trim_end_matches(|c: char| c.is_whitespace() || c == ')')
+        .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        .trim_end_matches(|c: char| c.is_whitespace() || c == '(' || c == '*');
+    before.ends_with('&') && !before.ends_with("&&")
 }
 
 /// What a G-buffer could hold: all a lighting slot reads of the surface. `params` is the material's `shadingParams`.

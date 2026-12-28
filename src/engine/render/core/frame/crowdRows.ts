@@ -19,7 +19,9 @@
  * **Materials.** An archetype draws with one material: the first its model's skinned meshes draw with, resolved as
  * Babylon's path does (the asset the model's import settings map its name to, else the model's own). A model whose
  * meshes draw with more is said once, by name. Its cards draw with a surface of their own: the impostor's colour atlas,
- * cut out at half coverage, rough and two-sided (`crowdDraws.ts`' `impostorMaterial`).
+ * cut out at half coverage, rough and two-sided (`crowdDraws.ts`' `impostorMaterial`). A material's vertex code (a
+ * graph's Vertex Offset, a plugin's vertex slot) is in no module of a crowd's (R132, the core's `tier_hooks`): said
+ * once, by the material's name.
  *
  * **Back to the crowds:** the render origin the rows are taken in, and the main view's test, by which they spawn agents
  * out of sight.
@@ -45,6 +47,7 @@ import { BUFFER_USAGE } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import { crowdParts, crowdSurfaces, encodeCrowdBake, type EncodedCrowdBake } from "./crowdBake";
 import { materialRunsOf, type MaterialRowState } from "./materialRows";
+import { shaderRegistry } from "./shaderRegistry";
 
 /** The agent rows a frame may hold, every crowd's capacity together (`crowds/plan.rs`' `AGENTS_MOST`). */
 export const CROWD_AGENTS_MOST = 65_536;
@@ -67,6 +70,8 @@ interface OwnMaterial {
   path: string;
   readonly state: MaterialRowState;
   handle: number;
+  /** The row's words of code as last looked at (`told`): shader, features, shading model. */
+  readonly code: Uint32Array;
 }
 
 /** A model the crowds draw. */
@@ -212,8 +217,11 @@ export class CrowdRows {
     this.watch(frames, planned);
     const list = this.list;
     for (let i = 0; i < list.length; i++) {
-      this.make(list[i]!.material);
-      this.make(list[i]!.card);
+      const { model, material, card } = list[i]!;
+      this.make(material);
+      this.make(card);
+      this.tell(model, material);
+      this.tell(model, card);
     }
     if (this.stale) this.stale = !this.writeArchetypes();
     if (this.count > 0) this.writeAgents(table);
@@ -302,7 +310,7 @@ export class CrowdRows {
   }
 
   private own(model: string, surface: SurfaceInfo): OwnMaterial {
-    const own: OwnMaterial = { surface, path: modelMaterialMap(model)?.[surface.name] ?? "", state: { kind: 0, flags: 0, alphaCutoff: 0 }, handle: 0 };
+    const own: OwnMaterial = { surface, path: modelMaterialMap(model)?.[surface.name] ?? "", state: { kind: 0, flags: 0, alphaCutoff: 0 }, handle: 0, code: new Uint32Array(4) };
     materialRunsOf(this.host).rowState(surface, own.path, own.state);
     return own;
   }
@@ -336,6 +344,21 @@ export class CrowdRows {
     host.meshes.writeMaterial(own.handle, own.state.kind, own.state.flags, own.state.alphaCutoff, 0, NO_UV_TRANSFORM, 1);
     materialRunsOf(host).runMade([own.handle], [own.surface], [own.path]);
     this.stale = true;
+  }
+
+  /** Says, once a material, that its vertex code is not run on a crowd (R132): asked when its row's words of code move. */
+  private tell(model: string, own: OwnMaterial | null): void {
+    if (own === null || own.handle === 0) return;
+    const t = this.host.table(MATERIAL), row = own.handle & HANDLE_INDEX_MASK, was = own.code;
+    const shader = t.shader[row]!, low = t.features[row * 2]!, high = t.features[row * 2 + 1]!, lit = t.shadingModel[row]!;
+    if (was[0] === shader && was[1] === low && was[2] === high && was[3] === lit) return;
+    was[0] = shader;
+    was[1] = low;
+    was[2] = high;
+    was[3] = lit;
+    if (!shaderRegistry(this.host).vertexCode(shader, low, high, lit)) return;
+    const name = own.path !== "" ? `"${own.path}"` : `"${own.surface.name}" of ${model}`;
+    this.say(`the material ${name} has vertex code, which a crowd draws and casts without (its fragment code runs, and reads 0 for what the vertex code hands it)`);
   }
 
   private drop(own: OwnMaterial | null): void {

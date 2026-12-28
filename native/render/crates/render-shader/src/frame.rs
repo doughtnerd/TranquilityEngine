@@ -39,6 +39,10 @@
 //! ([`template_define`]: `TEMPLATE_GEOMETRY`, `TEMPLATE_CASTER`, ...) is given with them, so one owner's module-scope
 //! text can differ between the four templates it composes into.
 //!
+//! **A kind that makes the vertex itself** ([`Hooks::takes_vertex_code`]: a crowd) has no vertex slot's code in any of
+//! its modules (ruling R132): the selected code but for the slots with the vertex context is composed, here and so in
+//! all four templates alike.
+//!
 //! A template that has no context of the slots (it does not include `composer/contexts`) takes module-scope code
 //! (`*.definitions`) only: code for another slot is refused by name ([`FrameError::NoContexts`]), never composed into
 //! text that cannot compile. Code for a slot whose point the frame's templates do not have yet ([`crate::placed`]:
@@ -70,7 +74,7 @@ use crate::context::{
     contexts_wgsl, shading_models_wgsl, uses_own_varyings, ShadingModel, BUILTIN_SHADERS, GBUFFER,
     OWN_VARYINGS, SHADING_MODELS, SURFACE, VERTEX,
 };
-use crate::fill::{check_contributions, fill_guarded, rule, Contribution, FillError, SlotKind};
+use crate::fill::{check_contributions, fill_guarded, in_vertex, rule, Contribution, FillError, SlotKind};
 use crate::key::ShaderKey;
 use crate::kind::Hooks;
 use crate::own::{self, Own, OwnError};
@@ -586,8 +590,11 @@ impl<'a> Shaders<'a> {
         let template = request.template;
         // the code the key selects
         let mut codes: Vec<(Code<'a>, u8)> = Vec::new();
+        let vertex_code = request.hooks.takes_vertex_code();
         self.selected(key, |code, guard| {
-            codes.push((*code, guard));
+            if vertex_code || !in_vertex(code.contribution.slot) {
+                codes.push((*code, guard));
+            }
             Ok(())
         })?;
         // the defines of a variant with code: which contexts its slots take, and the template's own

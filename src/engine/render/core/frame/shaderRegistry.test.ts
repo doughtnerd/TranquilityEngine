@@ -578,6 +578,58 @@ describe("a plugin's own values and textures in the material rows (task D5a)", (
     expect(registry.refusals()).toBe(0);
   });
 
+  it("leaves a plugin off a material whose `own0` or `own1` has a writer, its shader or a plugin laid before", async () => {
+    const GRAPH = 14, EYE = 15;
+    let shader = GRAPH;
+    removers.push(
+      registerMaterialResolver({
+        name: "graphs",
+        version: 0,
+        claims: (s) => s.kind === "graph",
+        write: (_s, _f, out) => {
+          out.shader = shader;
+          return false;
+        },
+      }),
+    );
+    // a graph that hands its surface the object's position, and one that writes the other varying in a helper
+    const code = (wgsl: string): MaterialShader["code"] => [{ slot: "vertex.position", wgsl }, { slot: "fragment.alpha", wgsl: "surface.alpha *= surface.own0.x + surface.own1.x;" }];
+    const lay = (owner: string, wgsl: string, claims: (s: { kind: string }) => boolean = (s) => s.kind !== "default") => {
+      const layer = { name: owner, version: 0, plugin: { owner, slots: [{ slot: "vertex.end" as const, wgsl }] }, claims };
+      removers.push(registerMaterialFeatures(layer));
+      return layer;
+    };
+    const gust = lay("gust", "// vertex.own1 = vec4f(0.0);\nvertex.own0 = vec4f(vertex.uv, 0.0, 0.0);");
+    lay("late", "(*vertex).own0.x += 1.0;", (s) => s.kind === "surface");
+    lay("reads", "if (vertex.own0.x == 1.0 && vertex.own1.x <= 2.0) { vertex.pos_world.y += vertex.own0.w; }");
+    const { s, world, water, lit, own: bare } = await scene();
+    const registry = shaderRegistry(context.host);
+    expect(registry.registerShader(ember({ id: GRAPH, code: code("vertex.own0 = vec4f(vertex.pos_local, 1.0);") }))).toBe(true);
+    expect(registry.registerShader(ember({ id: EYE, name: "graphs/other", owner: "other", code: code("vertex.own1 = vec4f(vertex.normal, 0.0);") }))).toBe(true);
+    const bit = (owner: string): number => 1 << registry.featureBit(`PLUGIN_${owner}`);
+    gust.version++;
+    frames(s, world, 1);
+    expect(words(water).features).toEqual([bit("reads"), 0]);
+    expect(words(lit).features).toEqual([bit("gust") | bit("reads"), 0]);
+    expect(words(bare).features).toEqual([bit("gust") | bit("reads"), 0]); // the one laid first stays
+    const off = (owner: string): string[] => warnings().filter((line) => line.startsWith(`[myco] plugin "${owner}" is left off material `));
+    expect(off("gust")).toEqual([expect.stringMatching(/"m\/water\.material\.json": its shader's vertex code writes `own0`/)]);
+    expect(off("late")).toEqual([expect.stringMatching(/the plugin "gust" writes `own0`/)]);
+    expect(off("reads")).toEqual([]);
+
+    // the graph writes the other varying: nothing meets
+    shader = EYE;
+    gust.version++;
+    frames(s, world, 1);
+    expect(words(water).features).toEqual([bit("gust") | bit("reads"), 0]);
+    expect(registry.refusals()).toBe(0);
+
+    // on every material it would meet every graph's: refused by name
+    context.renderHost.slots.register({ owner: "all", slots: [{ slot: "vertex.end", wgsl: "vertex.own1 = vec4f(0.0);" }] });
+    expect([...registry.everywhere]).toEqual([0, 0]);
+    expect(warnings().filter((line) => /contribution "all" is not registered .*`own0` or `own1`/.test(line))).toHaveLength(1);
+  });
+
   it("takes few buffers for many rows, and uses a freed row's block again", async () => {
     const buffers = deviceBytes();
     removers.push(registerMaterialFeatures({ name: "gust", plugin: GUST, claims: (s) => s.kind === "surface" }));

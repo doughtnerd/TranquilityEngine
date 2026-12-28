@@ -362,6 +362,72 @@ describe("Occluders", () => {
     expect(o.occluded(0, row(behind))).toBe(false);
   });
 
+  it("gives the core's room back: declared and let go a hundred times, the occluders hold what the first few did (C6)", async () => {
+    renderCoreSwitches.extraction = true;
+    const { host, o, frame, drawable } = await small();
+    const wall = {}, unit = cube();
+    let behind = 0;
+    o.occluder(wall, [unit], UNIT, true);
+    frame(() => {
+      behind = drawable(1, placed(0, 0, 20, 1, 1, 1));
+      drawable(0, placed(0, 0, 5, 20, 20, 1), wall);
+    });
+    expect(o.read(host) && o.occluded(0, row(behind))).toBe(true);
+    // each a mesh of its own, as a decoded proxy's: 2048 triangles, about 57 KB of arrays
+    const big = (): OccluderGeometrySource => {
+      const n = 2048;
+      return { positions: new Float32Array(9), indices: new Uint32Array(n * 3), errors: new Float32Array(n), neighbors: new Uint32Array(n * 3).fill(0xffffffff), diagonal: 0 };
+    };
+    const held = (): number => host.memory.memory.buffer.byteLength;
+    let settled = 0;
+    for (let k = 0; k < 100; k++) {
+      const proxy = {};
+      // it shares the wall's geometry, which stays when it goes
+      o.occluder(proxy, [big(), unit], UNIT, true);
+      frame(() => {});
+      expect(o.idOf(proxy)).toBeGreaterThan(0);
+      o.release(proxy);
+      if (k % 3 !== 0) frame(() => {}); // the next one comes the frame this one goes, or later
+      if (k === 10) settled = held();
+    }
+    expect(held() - settled, "bytes the core's memory grew after the first ten").toBe(0);
+    // one given back before the core ever held it, and one declared again as it was: nothing is left waiting
+    const brief = {}, again = big();
+    o.occluder(brief, [again], UNIT, true);
+    o.release(brief);
+    frame(() => {});
+    expect(o.pending).toBe(false);
+    o.occluder(brief, [again], UNIT, true);
+    frame(() => {});
+    expect(o.pending).toBe(false);
+    expect(o.read(host) && o.occluded(0, row(behind)), "the wall still hides what is behind it").toBe(true);
+  });
+
+  it("numbers a geometry let go and used again for the core anew, and hides with it", async () => {
+    renderCoreSwitches.extraction = true;
+    const { host, o, frame, drawable } = await small();
+    const wall = {}, unit = cube();
+    let behind = 0;
+    o.occluder(wall, [unit], UNIT, true);
+    frame(() => {
+      behind = drawable(1, placed(0, 0, 20, 1, 1, 1));
+      drawable(0, placed(0, 0, 5, 20, 20, 1), wall);
+    });
+    const hides = (): boolean => o.read(host) && o.occluded(0, row(behind));
+    expect(hides()).toBe(true);
+    o.occluder(wall, [], UNIT, true); // drawn with nothing that occludes
+    frame(() => {});
+    expect(hides()).toBe(false);
+    o.occluder(wall, [unit], UNIT, true);
+    frame(() => {});
+    expect(hides()).toBe(true);
+    // let go and wanted again before the frame that would free it
+    o.occluder(wall, [], UNIT, true);
+    o.occluder(wall, [unit], UNIT, true);
+    frame(() => {});
+    expect(hides()).toBe(true);
+  });
+
   it("with extraction off declares nothing and the core occludes nothing; a declaration waits until it is on", async () => {
     const { host, o, frame, drawable } = await small();
     const wall = {};

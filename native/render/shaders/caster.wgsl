@@ -413,6 +413,8 @@ fn fragment(in: VertexOut) {
     {
         var surface: SurfaceCtx;
         surface.alpha = textureSample(alpha_texture, alpha_sampler, in.uv).a;
+        // what a mesh without vertex colours has: a graph's Vertex Color node reads it
+        surface.albedo = vec3f(1.0);
         surface.uv = in.uv;
         surface.pos_w = in.slots_world;
         surface.uv2 = in.uv;

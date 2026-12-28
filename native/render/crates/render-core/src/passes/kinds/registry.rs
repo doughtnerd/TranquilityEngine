@@ -298,14 +298,28 @@ fn is_define(name: &str) -> bool {
 }
 
 /// The scene variants and the casters' names a registration is composed into before it is kept: none of the bits
-/// and what the slots' conditionals read.
+/// and what the slots' conditionals read. In each caster every name its passes define for a draw is on in one set and
+/// off in another (`shadows/caster.rs`' `defines`, `local_shadows/key.rs`'): solid with no name, a cutout with no
+/// attribute, a cutout with all of them, a solid caster whose vertex code reads the attributes.
 const TRIAL_VARIANTS: [u16; 3] = [
     0,
     GeometryVariant::ALL_BITS,
     GeometryVariant::NORMAL | GeometryVariant::UV | GeometryVariant::CUTOUT | GeometryVariant::BASE_COLOUR_MAP,
 ];
-const TRIAL_CASTERS: [&[&str]; 2] = [&[], &["NORMAL", "CUTOUT", "FADE", "FRAGMENT"]];
-const TRIAL_LOCAL_CASTERS: [&[&str]; 2] = [&[], &["NORMAL", "CUTOUT", "POINT", "FRAGMENT"]];
+const TRIAL_CASTERS: [&[&str]; 4] = [
+    &[],
+    &["NORMAL", "CUTOUT", "FADE", "FRAGMENT"],
+    &["NORMAL", "CUTOUT", "CLAMP", "FADE", "TURN", "HASHED", "FRAGMENT", "ATTRIBUTES", "UV", "TANGENT", "UV2"],
+    &["NORMAL", "ATTRIBUTES", "UV", "TANGENT", "UV2"],
+];
+const TRIAL_LOCAL_CASTERS: [&[&str]; 4] = [
+    &[],
+    &["NORMAL", "CUTOUT", "POINT", "FRAGMENT"],
+    &["NORMAL", "CUTOUT", "FADE", "TURN", "HASHED", "FRAGMENT", "ATTRIBUTES", "UV", "TANGENT", "UV2", "POINT", "OVER"],
+    &["NORMAL", "ATTRIBUTES", "UV", "TANGENT", "UV2"],
+];
+/// The most names of a set above.
+const TRIAL_NAMES: usize = 12;
 
 impl Registry {
     /// Registers the shader or the plugin of `record` ([`record`]), which must be of `kind`
@@ -621,7 +635,7 @@ impl Registry {
             }
             for (template, sets) in [(&CASTER, TRIAL_CASTERS), (&LOCAL_CASTER, TRIAL_LOCAL_CASTERS)] {
                 for names in sets {
-                    let mut defines = [Define::on(""); 4];
+                    let mut defines = [Define::on(""); TRIAL_NAMES];
                     for (define, name) in defines.iter_mut().zip(names) {
                         *define = Define::on(name);
                     }
