@@ -91,7 +91,7 @@ interface Rows {
   readonly parts: Part[];
   readonly layers: Layer[];
   readonly matrices: Float64Array;
-  /** Each draw row's model meshes (`meshesIfLoaded`), by row: another list once its model was loaded again. */
+  /** Each draw row's model meshes (`meshesIfLoaded`), by row: other meshes once its model was loaded again. */
   readonly sources: (readonly ModelMesh[])[];
   /** Every row made and written. */
   made: boolean;
@@ -214,9 +214,18 @@ export class StaticBlockRows implements StaticBlockSink {
     }
   }
 
-  /** Whether a draw row's model has other meshes than `sources`, those the row was made of. */
+  /**
+   * Whether a draw row's model has other meshes than `sources`, those the row was made of (or loads). Asked of the
+   * meshes and not of their list: one mesh of a model (`tree.glb#LOD0`) and a model that failed are given a new list
+   * at each look, and every block of such a row would be made again whenever any model loads (Q1).
+   */
   private reloaded(add: StaticBlockAdd, sources: readonly (readonly ModelMesh[])[]): boolean {
-    for (let r = 0; r < sources.length; r++) if (meshesIfLoaded(modelOf(add, r)) !== sources[r]) return true;
+    for (let r = 0; r < sources.length; r++) {
+      const held = sources[r]!, now = meshesIfLoaded(modelOf(add, r));
+      if (now === held) continue;
+      if (now === null || now.length !== held.length) return true;
+      for (let i = 0; i < now.length; i++) if (now[i] !== held[i]) return true;
+    }
     return false;
   }
 

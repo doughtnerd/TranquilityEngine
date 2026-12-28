@@ -404,6 +404,44 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     expect(host!.diagnostics().staleWrites).toBe(0);
   });
 
+  it("keeps its rows while other models load, those of one mesh of a model and of a model that failed too (Q1)", async () => {
+    files["tri.gltf"] = triangle();
+    files["bad.gltf"] = "data:model/gltf+json;base64,e30=x";
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    // what a partition's build writes for a mesh of a model: the asset's lookup gives an array of its own each time
+    route.bind(["tri.gltf#Tri", "red.material.json", "bad.gltf"]);
+    const s = await start(world);
+    await loadModel("tri.gltf");
+    await expect(loadModel("bad.gltf")).rejects.toThrow();
+    await frames(s, world, 1);
+    route.blocks.show(cell(8, [0, 0, 0], true), (1 << 0) | (1 << 3));
+    await frames(s, world, 3);
+    const rows = blockDrawables();
+    expect([rows.length, liveBlocks(), route.blocks.drawn(8)], "two of the triangle, none of the failed model").toEqual([2, 2, true]);
+
+    const spies = [vi.spyOn(host!, "alloc"), vi.spyOn(host!, "free"), vi.spyOn(host!.drawables, "create"), vi.spyOn(host!.drawables, "release")];
+    for (const name of ["one.gltf", "two.gltf"]) {
+      files[name] = triangle(2);
+      await loadModel(name); // two steps of the load version each, nothing of the cell's among them
+      await frames(s, world, 2);
+    }
+    expect(spies.map((spy) => spy.mock.calls.length), "nothing made or freed").toEqual([0, 0, 0, 0]);
+    expect(blockDrawables()).toEqual(rows);
+
+    // the models themselves loaded again are still followed, by the slice and once the failed one is mended
+    files["tri.gltf"] = triangle(3);
+    files["bad.gltf"] = triangle();
+    Assets.notifyChanged("tri.gltf");
+    Assets.notifyChanged("bad.gltf");
+    await frames(s, world, 1);
+    await Promise.all([loadModel("tri.gltf"), loadModel("bad.gltf")]);
+    await frames(s, world, 3);
+    const d = host!.table(DRAWABLE), after = blockDrawables();
+    expect(after).toHaveLength(3);
+    expect(after.map((row) => -host!.table(MESH).localBounds[host!.table(BATCH).mesh[d.levelBatch[row * 8]!]! * 6]!).sort()).toEqual([1, 3, 3]);
+  });
+
   it("draws a slot with the material its model's import settings map it to, and with the surface's own where a path gives none (H2)", async () => {
     files["tri.gltf"] = triangle();
     files["tri.gltf.meta.json"] = { format: "myco.import@1", materials: { Bark: "red.material.json" } };
