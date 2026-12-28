@@ -16,6 +16,10 @@
  *   `babylon/babylonDeviceState.ts` follows Babylon's lost and restored notifications (removed with Babylon in stage
  *   (e)).
  *
+ * **A surface that draws nothing more** though it is not disposed (its core could not be started, or died too many times
+ * in a row: `core/frame/CoreSurface.ts`) reads `"unavailable"` until it is, or until a newer surface: to a game that is
+ * what a device gone for good is ({@link FollowedSurface.drawsNoMore}).
+ *
  * **No reason in the state** (point 5, ADR 0010): the browser's reason for a loss goes to the console and to the
  * renderer's diagnostics ({@link deviceReportOf}), with the failures counted on that device.
  */
