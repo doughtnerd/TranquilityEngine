@@ -59,8 +59,9 @@ pub const ITEM_REGION: usize = 3;
 pub const ITEM_HI: usize = 4;
 /// Its record among the records given.
 pub const ITEM_RECORD: usize = 7;
-/// The instance did not move since the frame before: the only instances the pyramid may hide (a moving one could be
-/// behind the depth it drew itself).
+/// The pyramid may hide the instance: it did not move since the frame before (a moving one could be behind the depth
+/// it drew itself), its drawable may be hidden (`drawable_flags::OCCLUDABLE`: a renderer whose occlusion is "none" is
+/// always drawn) and it has a box. An item without the bit is kept untested.
 pub const ITEM_STILL: u32 = 1 << 31;
 pub const ITEM_REGION_MASK: u32 = 0x7fff_ffff;
 

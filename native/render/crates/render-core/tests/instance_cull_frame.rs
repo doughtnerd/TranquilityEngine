@@ -11,7 +11,7 @@ mod kinds_host;
 
 use gbuffer_host::{common, BATCH, FAR, MATERIAL, PASSES, VIEWS as VIEW_ROWS};
 use kinds_host::{cube_at, Scene, COLOUR, CUBE_INDICES, GEOMETRY};
-use render_abi::tables::{batch_flags, frame_flags, material_flags, material_surface, pass_flags};
+use render_abi::tables::{batch_flags, drawable_flags, frame_flags, material_flags, material_surface, pass_flags};
 use render_abi::{Batch, Capacities, Drawable, Instance, Material, Pass as PassRow, View};
 use render_core::clusters::layout::{pyramid_levels, pyramid_start};
 use render_core::instance_cull::layout::*;
@@ -33,12 +33,28 @@ struct World {
     made: Vec<u32>,
     /// The camera's far plane, metres: written into its view row every frame.
     far: f32,
+    /// The batch the GPU culls (its handle).
+    batch: u32,
 }
 
 /// What a frame did on the device.
 struct Frame {
     log: DrawLog,
     writes: Vec<(BufferId, u64, Vec<u8>)>,
+}
+
+/// A drawable of `batch` at `world` that the pyramid may hide (`OCCLUDABLE`: a renderer whose occlusion is not
+/// "none"), or one that it may not.
+fn drawable(scene: &mut Scene, batch: u32, world: [f32; 16], occludable: bool) -> u32 {
+    let handle = scene.host.drawable(batch, world);
+    let mut flags = drawable_flags::LIVE | drawable_flags::VISIBLE;
+    if occludable {
+        flags |= drawable_flags::OCCLUDABLE;
+    }
+    let log_rows = scene.host.capacities.log_rows;
+    let (column, group) = (Drawable::flags.index(), common::group("FLAGS"));
+    common::write(&mut scene.host.core, 1, column, common::row(handle), flags, group, log_rows);
+    handle
 }
 
 fn set_batch_flags(scene: &mut Scene, batch: u32, flags: u16) {
@@ -53,11 +69,11 @@ impl World {
         let mut scene = Scene::new();
         let batch = scene.host.batch(scene.made.first.1, scene.made.material_handle);
         set_batch_flags(&mut scene, batch, flags);
-        let made = at.iter().map(|world| scene.host.drawable(batch, *world)).collect();
+        let made = at.iter().map(|world| drawable(&mut scene, batch, *world, true)).collect();
         let mut kinds = BuiltIn::default();
         assert!(kinds.reserve(&capacities.unwrap_or(scene.host.capacities)));
         scene.end(&mut kinds);
-        World { scene, kinds, made, far: FAR }
+        World { scene, kinds, made, batch, far: FAR }
     }
 
     /// Five cubes in a row in front of the camera.
@@ -473,6 +489,49 @@ fn the_records_keep_each_instances_crossfade_and_lightmap_rectangle() {
 }
 
 #[test]
+fn an_instance_that_moved_or_that_may_not_be_hidden_is_kept_untested() {
+    let mut world = World::new();
+    // a sixth drawable of the batch whose renderer's occlusion is "none"
+    let batch = world.batch;
+    world.scene.begin();
+    let never = drawable(&mut world.scene, batch, cube_at([4.5, 0.0, 4.0], 1.0), false);
+    world.scene.end(&mut world.kinds);
+    world.made.push(never);
+    for _ in 0..WARM {
+        world.culled();
+    }
+    // the second one moves in the frame looked at: it is not where the pyramid drew it
+    let mover = world.made[1];
+    let frame = world.frame_with(true, 0, |_| {});
+    let still = world.upload(&frame, ITEMS);
+    let moved = {
+        let log_rows = world.scene.host.capacities.log_rows;
+        world.scene.device.inner.take_log();
+        world.scene.device.take_writes();
+        world.scene.begin();
+        world.scene.host.core.frame.settings.flags |= frame_flags::GPU_CULLING;
+        let group = common::group("TRANSFORM");
+        let to = cube_at([-1.5, 0.5, 4.0], 1.0);
+        common::write(&mut world.scene.host.core, 1, Drawable::world.index(), common::row(mover), to, group, log_rows);
+        world.scene.host.plan();
+        assert_eq!(world.scene.execute(&mut world.kinds), Status::Ok);
+        let frame = Frame {
+            log: world.scene.device.inner.take_log(),
+            writes: world.scene.device.take_writes(),
+        };
+        world.upload(&frame, ITEMS)
+    };
+    let tested = |items: &[u32]| -> Vec<bool> {
+        items.chunks_exact(ITEM_WORDS).map(|item| item[ITEM_REGION] & ITEM_STILL != 0).collect()
+    };
+    assert_eq!(tested(&still), [true, true, true, true, true, false], "the one that may not be hidden");
+    assert_eq!(tested(&moved), [true, false, true, true, true, false], "and the one that moved");
+    // the frame after, it is still again
+    let frame = world.culled();
+    assert_eq!(tested(&world.upload(&frame, ITEMS)), [true, true, true, true, true, false]);
+}
+
+#[test]
 fn a_range_of_both_handednesses_is_one_region_drawn_twice() {
     let mut mirrored = cube_at([1.5, 0.0, 4.0], 1.0);
     mirrored[0] = -1.0;
@@ -511,11 +570,11 @@ fn two_materials(second: u8) -> World {
     common::write(&mut scene.host.core, MATERIAL, column, common::row(materials[1]), second, 1, log_rows);
     let batch = scene.host.two_slot_batch(scene.made.first.1, materials);
     set_batch_flags(&mut scene, batch, CULLED_BATCH);
-    let made = row(3).iter().map(|world| scene.host.drawable(batch, *world)).collect();
+    let made = row(3).iter().map(|world| drawable(&mut scene, batch, *world, true)).collect();
     let mut kinds = BuiltIn::default();
     assert!(kinds.reserve(&scene.host.capacities));
     scene.end(&mut kinds);
-    World { scene, kinds, made, far: FAR }
+    World { scene, kinds, made, batch, far: FAR }
 }
 
 #[test]

@@ -15,7 +15,7 @@
 //! view's first draw (the others state none); until a count was read back each states its triangles before the
 //! cull.
 
-use render_abi::tables::{batch_flags, frame_flags, pass_flags, pass_name};
+use render_abi::tables::{batch_flags, drawable_flags, frame_flags, pass_flags, pass_name};
 use render_abi::{Capacities, Drawable, Pass as PassRow, View};
 use render_device::{buffer_usage, BufferId, ComputePipelineDesc, Device, ShaderId};
 
@@ -126,7 +126,7 @@ impl Records for Culled<'_> {
         let lightmapped = batch_bits & batch_flags::LIGHTMAP != 0;
         let drawables = view.frame.scene.drawables();
         // SAFETY: read between the plan that published the tables and the frame's last pass; nothing writes them.
-        let bounds = unsafe { drawables.column(Drawable::world_bounds) };
+        let (bounds, rows) = unsafe { (drawables.column(Drawable::world_bounds), drawables.column(Drawable::flags)) };
         let region = self.plan.region(seen(view, range));
         let first = range.first as usize;
         let end = (first + range.count as usize).min(c.inst_world.len());
@@ -158,7 +158,10 @@ impl Records for Culled<'_> {
             } else {
                 [0.0; 4]
             };
-            let record = self.plan.push(region, lo, hi, has_box && world == previous);
+            // tested: a drawable that may be hidden (a renderer whose occlusion is "none" is always drawn), where it
+            // was the frame before (a moving one could be behind the depth it drew itself)
+            let occludable = rows.get(row).is_some_and(|flags| flags & drawable_flags::OCCLUDABLE != 0);
+            let record = self.plan.push(region, lo, hi, has_box && occludable && world == previous);
             render_shader::geometry::write_instance(world, previous, flags, fade, &st, record);
         }
         (region, self.plan.region_of(region).1, kinds)
