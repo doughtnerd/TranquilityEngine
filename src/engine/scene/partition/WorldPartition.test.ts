@@ -274,6 +274,34 @@ describe("WorldPartition (ADR 0786 §1.7, T28)", () => {
     await until(() => WorldPartition.stats.hlodDrawn === 2);
   });
 
+  it("keeps a proxy over an active cell until the cell's rows are drawn, and not for a cell with none to draw (C9)", async () => {
+    await SceneManager.load("scenes/city.scene.json");
+    const route = staticBlockRoute(World.require());
+    let drawn = false, taken = true;
+    route.attach({ add: () => taken, show: () => {}, hide: () => {}, remove: () => {}, ready: () => drawn });
+    const step = (n: number): void => {
+      for (let i = 0; i < n; i++) {
+        route.frame(); // as the renderer does
+        engine.step(1 / 60);
+      }
+    };
+    await until(() => WorldPartition.stats.active === 2 && WorldPartition.stats.hlodLoaded === 4);
+    step(20); // past a crossfade
+    // the far cell's proxy, and that of the near cell, whose rows are not drawn yet; the night cell has no rows
+    expect(WorldPartition.stats.hlodDrawn).toBe(2);
+    drawn = true;
+    step(20);
+    expect(WorldPartition.stats.hlodDrawn).toBe(1);
+    // refused by a full table: nothing of it is drawn
+    taken = false;
+    route.attach({ add: () => taken, show: () => {}, hide: () => {}, remove: () => {}, ready: () => true });
+    step(20);
+    expect(WorldPartition.stats.hlodDrawn).toBe(2);
+    taken = true;
+    step(20);
+    expect(WorldPartition.stats.hlodDrawn).toBe(1);
+  });
+
   it("loads a partitioned scene without a build whole, with one warning", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await SceneManager.load("scenes/unbuilt.scene.json");

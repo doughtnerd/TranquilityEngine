@@ -61,6 +61,7 @@ function rowsPort(world: World, assets: readonly string[]): CellRowsPort {
     show: (cell, layers) => blocks.show(cell, layers),
     hide: (key) => blocks.hide(key),
     release: (key) => blocks.release(key),
+    drawn: (key) => route.drawn(key),
   };
 }
 

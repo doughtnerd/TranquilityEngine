@@ -81,6 +81,8 @@ interface Block {
   shown: number;
   /** Every row made and written. */
   made: boolean;
+  /** `ready` answered yes since its rows were made. */
+  ready: boolean;
   /** Its block rows are to be written again (shown, hidden, made, or the origin moved). */
   dirty: boolean;
   /** In the list of blocks to write. */
@@ -140,7 +142,7 @@ export class StaticBlockRows implements StaticBlockSink {
         parts += meshes.length;
       }
       if (this.drawables + parts > STATIC_ROW_CAPACITY) return false;
-      const block: Block = { id: add.id, cell: add.cell, parts: [], layers: [], matrices: new Float64Array(parts * 16), shown: 0, made: false, dirty: true, queued: false, removed: false };
+      const block: Block = { id: add.id, cell: add.cell, parts: [], layers: [], matrices: new Float64Array(parts * 16), shown: 0, made: false, ready: false, dirty: true, queued: false, removed: false };
       for (let r = 0; r < rows; r++) this.addRow(block, add, statics, r);
       this.blocks.set(block.id, block);
       this.list.push(block);
@@ -178,8 +180,9 @@ export class StaticBlockRows implements StaticBlockSink {
   ready(id: StaticBlockId): boolean {
     const b = this.blocks.get(id);
     if (!b || b.shown === 0 || !b.made) return false;
+    if (b.ready) return true; // (asked each frame for every active cell: once is enough)
     for (let i = 0; i < b.parts.length; i++) if (!b.parts[i]!.draw.batch.mesh.sent) return false;
-    return true;
+    return (b.ready = true);
   }
 
   /** The material writer's answers moved (`MaterialRuns.version`), before {@link prepare}: each draw's batch is asked for again. */
