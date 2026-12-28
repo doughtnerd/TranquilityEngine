@@ -92,7 +92,9 @@ beforeEach(async () => {
   });
   const camera = GameObject.create("camera");
   camera.transform!.position.set(0, 0, -5);
-  camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.05, far: 100 } as never);
+  // `occlusionCulling` off: the view is not culled on the GPU (task F25), whose draws would be indirect ones the null
+  // device logs with no instance count; the draws these cases count are the mesh kinds' direct ones
+  camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.05, far: 100, occlusionCulling: false } as never);
   // (a sun that casts, whose passes ask room for every drawable: the instance room `worldRows.ts` asks for the camera's
   // passes counts the renderers' rows and not the static blocks' and the proxies')
   GameObject.create("sun").addBehavior(Light, { type: "directional", castShadows: true } as never);

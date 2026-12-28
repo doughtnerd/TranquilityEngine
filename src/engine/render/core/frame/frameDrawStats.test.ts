@@ -12,8 +12,10 @@ import { Light } from "../../components";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
 import { PASS_NAME_COLOUR } from "../abi";
+import type { CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
 import { CoreSurface } from "./CoreSurface";
+import { registerRowWriter, type RowWriter } from "./hooks";
 import "./parts";
 
 /** Just enough DOM for a surface in Node (as `draws.test.ts`): an 800 × 450 CSS canvas at ratio 1. */
@@ -69,11 +71,16 @@ function counted(draws: readonly CoreDraw[]): [number, number] {
   return [draws.length, draws.reduce((sum, d) => sum + Math.floor(d.count / 3) * d.instances, 0)];
 }
 
-/** A camera looking along +Z at three cubes of one mesh and material (instanced together), lit by a sun that casts nothing. */
-function scene(): void {
+/**
+ * A camera looking along +Z at three cubes of one mesh and material (instanced together), lit by a sun that casts
+ * nothing. `occlusionCulling` is the camera's: without it (the default here) no view is culled on the GPU, so every
+ * draw is a direct one the null device logs with its count; with it, on a tier that keeps an occlusion buffer, the
+ * cubes' draws are the GPU cull's indirect ones (task F25).
+ */
+function scene(occlusionCulling = false): void {
   const camera = GameObject.create("camera");
   camera.transform!.position.set(0, 0, -8);
-  camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100 } as never);
+  camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100, occlusionCulling } as never);
   const sun = GameObject.create("sun");
   sun.transform!.eulerAngles = [0.9, -0.5, 0];
   sun.addBehavior(Light, { type: "directional", castShadows: false } as never);
@@ -103,5 +110,34 @@ describe("the core frame's draw calls and triangles (task S1)", () => {
     draws = await frame(s, world);
     expect([stats.drawCalls, stats.triangles]).toEqual(counted(draws));
     expect([stats.drawCalls, stats.triangles]).toEqual([14, 74]);
+  });
+
+  it("count a draw the GPU culls as one call: a camera that occludes draws its meshes indirect, as many draws (task F25b)", async () => {
+    const world = World.require();
+    expect(Graphics.tier.occlusionBuffer).not.toBe("off");
+    scene(true);
+    // the surface's host, as a row writer is given it: its diagnostics record
+    let host: CoreHost | null = null;
+    const off = registerRowWriter(() => (context): RowWriter => {
+      host = context.host;
+      return { sync() {} };
+    });
+    const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
+    const started = await s.started;
+    off();
+    expect(started).toBe(true);
+    // until the colour pass draws: later than without the cull, whose kernels' pipelines are started before its own
+    let draws: CoreDraw[] = [];
+    for (let i = 0; i < 24 && !draws.some((d) => d.passName === PASS_NAME_COLOUR); i++) draws = await frame(s, world);
+    const stats = Graphics.frameStats;
+    // the same 14 draws; the twelve of the cubes are indirect, which the null device logs without a count (their
+    // triangles are what the passes state of the kernel's count, and the null device runs no kernel)
+    expect(stats.drawCalls).toBe(14);
+    expect(draws.length).toBe(14);
+    expect(draws.filter((d) => d.count === 0).length).toBe(12);
+    // and the diagnostics record says how many of the frame's draws were indirect
+    expect((host as CoreHost | null)?.diagnostics().indirectDraws).toBe(12);
+    draws = await frame(s, world);
+    expect([stats.drawCalls, draws.length]).toEqual([14, 14]);
   });
 });

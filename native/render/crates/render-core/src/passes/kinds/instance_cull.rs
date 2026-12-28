@@ -8,8 +8,13 @@
 //! maps, mirrored split and index range, so the same pipelines), but for their instances and their call: the
 //! compacted records of the draw's region ([`Instances::Buffers`], `first` the region's first record, `count` its
 //! room) and the arguments the kernel writes ([`Call::Indirect`]). An indirect draw starts at instance 0, so the
-//! scene passes owe each such draw its region of [`CULLED`] bound at `first × INSTANCE_STRIDE` bytes (a multiple of
-//! 256: `layout::REGION_ALIGN`); `layouts.md` section 19 says so.
+//! scene passes bind each such draw its region of [`CULLED`] as its instance records: `first × INSTANCE_STRIDE`
+//! bytes in (a multiple of 256: `layout::REGION_ALIGN`), `count × INSTANCE_STRIDE` bytes long (task F25b;
+//! `passes/scene.rs` `region_of`, `layouts.md` section 19).
+//!
+//! **Counters** (task F25b). What the kernel counted is read back a frame or more late ([`InstanceCull::counted`]);
+//! its `culled` is `Diagnostics.gpu_culled_instances`. A frame the kernel is not declared in counts nothing: the
+//! last count is dropped, and one still on its way then is not taken when the kernel is back.
 //!
 //! **Triangles.** A view's indirect draws state the triangles the kernel last counted for the view's slot, on the
 //! view's first draw (the others state none); until a count was read back each states its triangles before the

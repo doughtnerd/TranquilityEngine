@@ -27,7 +27,8 @@
 //! 3. [`SPEC`], one compute pass with two dispatches a view (R112): `cull` tests each instance that did not move and
 //!    may be hidden (`ITEM_STILL`) and copies the record of each one kept to its region's next slot of [`CULLED`];
 //!    `spread` writes each draw's instance count into [`ARGS`].
-//! 4. The scene passes draw the records the kind gave, indirect.
+//! 4. The scene passes draw the records the kind gave, indirect, each draw with its region of [`CULLED`] bound as
+//!    its instance records (an indirect draw's instances count from 0 of what it binds: `passes/scene.rs`).
 //!
 //! In a frame the kernel does not run in (its pipelines not made yet, its layout new, the pyramid's kind absent),
 //! the kind writes the records given into [`CULLED`] and every instance into [`ARGS`]: every instance is drawn.
@@ -157,10 +158,8 @@ pub fn kind_of(kinds: &mut BuiltIn) -> &mut InstanceCull {
     &mut kinds.1 .1 .1 .1 .0
 }
 
-/// What `core`'s cull last read back: `Diagnostics.gpu_culled_instances` is its `culled`.
+/// What `core`'s cull last read back (`InstanceCull::counted`: nothing once a frame culled nothing):
+/// `Diagnostics.gpu_culled_instances` is its `culled` (`results::diagnostics`).
 pub fn counted(core: &mut crate::Core) -> Counted {
-    let mut kinds = core.passes.take_kinds();
-    let out = kind_of(&mut kinds).counted();
-    core.passes.put_kinds(kinds);
-    out
+    kind_of(core.passes.kinds_mut()).counted()
 }

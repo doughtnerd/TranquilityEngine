@@ -5,6 +5,10 @@
 // the engine runs: a `CoreSurface` over the core's null-device build with the engine's parts, the frame stats'
 // `drawCalls` and `triangles`, the null device's draw log (`diagnostics().draws`) and the scripts' `LODGroup.visibility`.
 // Each case compares the tier that occludes with the same tier whose occlusion buffer is off.
+// Since task F25b a view that occludes is also culled on the GPU (`frame/viewRows.ts`' `GPU_CULL`): its opaque meshes'
+// draws are indirect, which the null device logs without a count, and what the kernel leaves out no null device shows
+// (`render-core`'s `tests/instance_cull_*.rs` test it). So of what is hidden a case reads the scripts' `visibility`
+// and how many draws the frame has.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseGraphics } from "../../../core/graphics";
 import { World } from "../../../core/World";
@@ -162,7 +166,7 @@ function walled(projection: "perspective" | "orthographic" = "perspective"): Wal
 }
 
 describe("occlusion in the whole core frame (task O1)", () => {
-  it("draws fewer draws behind a wall than with the tier's occlusion off; the hidden read occluded, nothing in front or beside is hidden", async () => {
+  it("answers what is behind a wall occluded and leaves its draws to the GPU's cull; nothing in front or beside is hidden", async () => {
     const world = World.require();
     const { behind, beside, front } = walled();
     expect(Graphics._apply("Open")).toBe(true);
@@ -180,12 +184,17 @@ describe("occlusion in the whole core frame (task O1)", () => {
     expect(behind.map((g) => g.visibility)).toEqual(["occluded", "occluded", "occluded"]);
     // what is beside the wall and in front of it is drawn
     expect([beside.visibility, front.visibility]).toEqual(["drawn", "drawn"]);
-    // the spheres' one instanced draw goes from the geometry and colour passes: two draws fewer, and their triangles
-    expect(occludingStats[0]).toBe(openStats[0] - 2);
-    expect(occludingStats[1]).toBeLessThan(openStats[1]);
+    // Opaque meshes in a view that occludes are the GPU's to cull (task F25, on since F25b): the view's lists keep the
+    // spheres, and each range of the scene passes is one indirect draw whose instances the kernel counts against the
+    // depth of the frame before. So the frame has as many draws as the open tier's, and none of the scene passes'
+    // states a count: the null device logs an indirect draw without one and runs no kernel, so what the GPU leaves out
+    // is `render-core`'s to test (`tests/instance_cull_frame.rs`), not this file's.
+    expect(occludingStats[0]).toBe(openStats[0]);
     for (const pass of [PASS_NAME_GEOMETRY, PASS_NAME_COLOUR]) {
-      const sphere = (meshesIfLoaded("builtin:sphere")![0]!.data.indices.length / 3) * 3;
-      expect(triangles(occluding, pass)).toBe(triangles(open, pass) - sphere);
+      const drawn = occluding.filter((d) => d.passName === pass);
+      expect(drawn.length).toBe(open.filter((d) => d.passName === pass).length);
+      expect(drawn.map((d) => d.count)).toEqual(drawn.map(() => 0));
+      expect(triangles(open, pass)).toBeGreaterThan(0);
     }
 
     // the tier's occlusion off again: drawn again
@@ -340,9 +349,12 @@ describe("occlusion in the whole core frame (task O1)", () => {
     expect(sunMap(open).length).toBeGreaterThan(0);
     expect(Graphics._apply("Occluding1")).toBe(true);
     const occluding = await settle(s, world);
-    // the camera's passes leave the two spheres out; the sun's map draws what it drew
-    const sphere = meshesIfLoaded("builtin:sphere")![0]!.data.indices.length / 3;
-    expect(triangles(occluding, PASS_NAME_COLOUR)).toBe(triangles(open, PASS_NAME_COLOUR) - 2 * sphere);
+    // the camera's passes leave the two spheres to the GPU's cull (as many draws, indirect: no count in the log); the
+    // sun's map draws what it drew (the GPU culls no caster, ruling R135)
+    const colour = (draws: CoreDraw[]): CoreDraw[] => draws.filter((d) => d.passName === PASS_NAME_COLOUR);
+    expect(colour(occluding).length).toBe(colour(open).length);
+    expect(triangles(occluding, PASS_NAME_COLOUR)).toBe(0);
+    expect(triangles(open, PASS_NAME_COLOUR)).toBeGreaterThan(0);
     expect(sunMap(occluding)).toEqual(sunMap(open));
   });
 

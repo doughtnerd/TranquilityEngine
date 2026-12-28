@@ -160,6 +160,12 @@ impl PassesState {
         self.kinds = kinds;
     }
 
+    /// The engine's kinds where they are, for a reader between frames (task F25b: the diagnostics record reads what
+    /// the GPU instance cull last counted, `instance_cull::counted`, without moving the table out and back).
+    pub(crate) fn kinds_mut(&mut self) -> &mut kinds::BuiltIn {
+        &mut self.kinds
+    }
+
     /// The engine's registry (seam S0h; [`kinds::Registry`], the first of [`kinds::BuiltIn`]): what the boundary
     /// registers shaders and plugins with, gives the host's buffers to before a frame, and reads refusals from.
     pub fn registry(&mut self) -> &mut kinds::Registry {

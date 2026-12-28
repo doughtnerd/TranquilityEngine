@@ -1545,7 +1545,8 @@ fn region_of(record: &DrawRecord) -> Option<(u64, u64)> {
 /// view starts set `packed` as the instances' group: its mesh's buffers (or its kind's own), its material row's
 /// group (its own, when it names textures of its own: `DrawRecord::with_textures`), its stream, the group of
 /// its instances (the packed records', or one over the buffer its kind names and its kind's data, with the layout
-/// of its kind, from the context's cache: `kinds::data`) and its indirect arguments. `None` leaves the draw out: a
+/// of its kind, from the context's cache: `kinds::data`; an indirect draw's is over its region of that buffer,
+/// [`region_of`]) and its indirect arguments. `None` leaves the draw out: a
 /// mesh not committed yet or without a stream the record's mask names, a record of buffers of its kind's own that
 /// names a mesh stream, a material row the device refused, an index range past the mesh's, a buffer the pass does
 /// not have (one of its kind's data the record does not name is one), a kind whose data layout was refused.
