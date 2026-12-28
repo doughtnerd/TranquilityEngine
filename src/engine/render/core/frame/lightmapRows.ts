@@ -15,12 +15,16 @@
  * **Until an atlas is whole** on the core's device (loading, lost with a device) its row names no texture: a draw that
  * names one that is not whole is left out, and a renderer must not vanish while its lightmap loads.
  *
+ * **A new bake** (H7, Q11) of a scene drawn is taken up whole ({@link LightmapRows.follow}): the scene draws with the old
+ * one, its file and its images, until every atlas of the new one is on the core's device, and goes on with it where one
+ * of them could not be read. When a folder holds a new bake: `lightmaps/bakeWrites.ts`.
+ *
  * **Counted:** a row and its textures go with the last batch that holds them. A steady frame compares a few numbers.
  */
 import { decodePng } from "../../../core/png";
 import { fetchAssetBytes } from "../../../scene/Assets";
 import type { TextureInfo } from "../../../scene/models";
-import type { LightmapAtlas } from "../../lightmaps/worldLightmaps";
+import type { LightmapAtlas, WorldLightmaps } from "../../lightmaps/worldLightmaps";
 import { LIGHTMAP, LIGHTMAP_FLAGS } from "../abi";
 import type { FrameCapacities } from "../CoreHost";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
@@ -65,10 +69,68 @@ export class LightmapRows {
   /** The textures' `taken` when the rows were last looked at. */
   private taken = 0;
   private attaches: number;
+  /** The World's lightmaps whose new bakes are taken up here ({@link follow}), and the end of that. */
+  private lightmaps: WorldLightmaps | null = null;
+  private undefer: (() => void) | null = null;
+  /** The atlases coming, as last asked, and the rows held of them until they are taken up. */
+  private next: readonly LightmapAtlas[] | null = null;
+  private readonly coming: Row[] = [];
+  /** The images that could not be read. */
+  private readonly broken = new WeakSet<TextureInfo>();
 
   constructor(private readonly context: CoreFrameContext) {
-    this.textures = new MaterialTextures(context, decodeAtlas, 1);
+    const decode: ImageDecoder = (texture) =>
+      decodeAtlas(texture).catch((e: unknown) => {
+        this.broken.add(texture as TextureInfo);
+        throw e;
+      });
+    this.textures = new MaterialTextures(context, decode, 1);
     this.attaches = context.host.deviceAttaches;
+  }
+
+  /**
+   * Before the renderers' places are looked at: a new bake of a scene drawn is taken up in the frame that finds each of
+   * its atlases whole or not to be read, and its rows are held meanwhile. A scene with one that could not be read keeps
+   * the bake it has.
+   */
+  follow(lightmaps: WorldLightmaps): void {
+    if (lightmaps !== this.lightmaps) {
+      this.unfollow();
+      this.lightmaps = lightmaps;
+      this.undefer = lightmaps.defer();
+    }
+    const next = lightmaps.coming(), coming = this.coming;
+    if (next !== this.next) {
+      // (after a take: the batches hold those they draw)
+      const before = coming.splice(0);
+      this.next = next;
+      if (next !== null) for (const atlas of next) if (this.draws(atlas.scene)) coming.push(this.hold(atlas) as Row);
+      for (const row of before) this.drop(row);
+    }
+    if (next === null) return;
+    const broken = new Set<string>();
+    for (const row of coming) {
+      if (this.unread(row.light) || this.unread(row.direction)) broken.add(row.atlas.scene);
+      else if (!row.settled) return;
+    }
+    lightmaps.take(broken);
+  }
+
+  /** Its World goes: nothing is taken up for it any more, and what was coming is let go. */
+  unfollow(): void {
+    for (const row of this.coming.splice(0)) this.drop(row);
+    this.undefer?.();
+    this.undefer = this.lightmaps = this.next = null;
+  }
+
+  /** Whether a batch draws with an atlas of `scene`. */
+  private draws(scene: string): boolean {
+    for (const atlas of this.rows.keys()) if (atlas.scene === scene) return true;
+    return false;
+  }
+
+  private unread(image: TextureInfo | null): boolean {
+    return image !== null && this.broken.has(image);
   }
 
   /** The row of `atlas`, held once more; made (and its textures asked for) when nothing holds it. */
@@ -130,6 +192,7 @@ export class LightmapRows {
    * otherwise be sent when it lands, to a core that may be another surface's by then (H3).
    */
   forget(): void {
+    this.unfollow();
     for (const row of this.rows.values()) {
       if (row.light !== null) this.textures.release(row.light, "data");
       if (row.direction !== null) this.textures.release(row.direction, "data");

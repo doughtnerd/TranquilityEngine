@@ -374,6 +374,7 @@ class WorldRows implements RowWriter {
     // A material file loaded or changed: every renderer's runs are keyed again (a run whose rows resolve the same is
     // kept; one of another kind is made, and the old one freed with its last user).
     // The static blocks' and the proxies' draws likewise (H1). A bake read or written: every renderer's place in it.
+    this.lightmaps.follow(worldLightmaps(world));
     const materials = materialRunsOf(this.host).version, baked = worldLightmaps(world).generation;
     if (materials !== this.materials) {
       this.statics.materialsChanged();
@@ -502,6 +503,7 @@ class WorldRows implements RowWriter {
     this.statics.release();
     this.proxies.release();
     this.crowds.release();
+    this.lightmaps.unfollow();
     const world = this.world;
     if (world !== null && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);
     this.lod.release();
