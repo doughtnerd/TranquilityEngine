@@ -39,7 +39,9 @@
  * ({@link StaticBlockRows.materialsChanged}). A block stays shown, and `ready`, while its rows are written again.
  *
  * **Models that change** (H6): a model loaded again gives the blocks that draw it rows of its new meshes
- * ({@link StaticBlockRows.modelsChanged}), which replace the old ones in one frame, once they can draw.
+ * ({@link StaticBlockRows.modelsChanged}), which replace the old ones in one frame, once they can draw. New meshes the
+ * core keeps refusing leave the old ones drawn; that is said too after {@link REFUSED_FRAMES}, by the model's name, and
+ * they are still offered (Q6).
  *
  * **Not here** (reported, not built): the statics section (decals, lights, distance-field rows, probes) and cluster
  * instances.
@@ -63,6 +65,10 @@ export const STATIC_ROW_CAPACITY = 65_536;
 
 /** The frames a shown block waits for a mesh the core refuses before it is ready without it (a second at 60 Hz). */
 const REFUSED_FRAMES = 60;
+const REFUSED_WHY = `for ${REFUSED_FRAMES} frames (no memory for it, or a mesh it can't draw)`;
+
+/** What is said of a cell: it is past the room for rows, it draws without a mesh, it keeps a reloaded model's old one. */
+const ROOM = 0, WITHOUT = 1, KEPT = 2;
 
 /** One drawable: a model mesh of a draw row. */
 interface Part {
@@ -104,6 +110,8 @@ interface Block {
   rows: Rows;
   /** Its rows of a model loaded again, which take the place of `rows` once they are made and their meshes sent. */
   next: Rows | null;
+  /** Frames `next` waited, made, for a mesh the core refused. */
+  kept: number;
   /** The content layers shown (bit `l` for manifest layer `l`; 0: hidden). */
   shown: number;
   /** Drawn whole once since it was added (the file's header, "Ready"). */
@@ -138,6 +146,13 @@ const nameOf = (add: StaticBlockAdd): string => `the static cell ${cellKeyText(a
 /** The model draw row `r` of `add` names. */
 const modelOf = (add: StaticBlockAdd, r: number): string => add.assets[add.words[r * STATIC_ROW.WORDS + STATIC_ROW.ASSET]!] ?? "";
 
+/** The model part `part` of `rows` (those of `add`) is a mesh of. */
+function modelOfPart(add: StaticBlockAdd, rows: Rows, part: number): string {
+  let r = 0;
+  for (let left = part; left >= rows.sources[r]!.length; r++) left -= rows.sources[r]!.length;
+  return modelOf(add, r);
+}
+
 /** Unions the world box of model-space box `local` under the doubles matrix `m` (at `o`) into `out`. */
 function unionBox(local: ArrayLike<number>, m: ArrayLike<number>, o: number, out: Float64Array): void {
   const cx = (local[0]! + local[3]!) / 2, cy = (local[1]! + local[4]!) / 2, cz = (local[2]! + local[5]!) / 2;
@@ -157,8 +172,8 @@ export class StaticBlockRows implements StaticBlockSink {
   private readonly pending: Block[] = [];
   /** The blocks shown and not ready yet. */
   private readonly warming: Block[] = [];
-  /** The cells said to be past the room for rows, or to lack a mesh the core refused (once each a World). */
-  private readonly said = new Set<number>();
+  /** The cells each cause ({@link ROOM}, {@link WITHOUT}, {@link KEPT}) was said of: once each a World. */
+  private readonly said = [new Set<number>(), new Set<number>(), new Set<number>()] as const;
   /** Drawables and block rows held (made or to be made). */
   private drawables = 0;
   private blockRows = 0;
@@ -182,7 +197,7 @@ export class StaticBlockRows implements StaticBlockSink {
     try {
       const rows = this.rowsOf(add, this.drawables);
       if (rows === null) return false;
-      const block: Block = { id: add.id, add, rows, next: null, shown: 0, ready: false, warming: false, listed: false, refused: 0, dirty: true, queued: false, removed: false };
+      const block: Block = { id: add.id, add, rows, next: null, kept: 0, shown: 0, ready: false, warming: false, listed: false, refused: 0, dirty: true, queued: false, removed: false };
       this.blocks.set(block.id, block);
       this.list.push(block);
       this.queue(block);
@@ -207,6 +222,7 @@ export class StaticBlockRows implements StaticBlockSink {
         if (next === null) continue; // one still loads (looked at again when it has), or there is no room for it
         if (b.next !== null) this.freeRows(b.next);
         b.next = next;
+        b.kept = 0;
         this.queue(b);
       }
     } finally {
@@ -241,7 +257,7 @@ export class StaticBlockRows implements StaticBlockSink {
     }
     if (held + parts > STATIC_ROW_CAPACITY) {
       const n = (count: number): string => count.toLocaleString("en-US");
-      this.say(add, this.blocks.has(add.id) ? "draws its models as they were before one was loaded again" : "is not drawn, and its proxy stays where it has one", `it takes ${n(parts)} static rows beside the ${n(held)} held, and a World has room for ${n(STATIC_ROW_CAPACITY)}`);
+      this.say(ROOM, add, this.blocks.has(add.id) ? "draws its models as they were before one was loaded again" : "is not drawn, and its proxy stays where it has one", `it takes ${n(parts)} static rows beside the ${n(held)} held, and a World has room for ${n(STATIC_ROW_CAPACITY)}`);
       return null;
     }
     const rows: Rows = { parts: [], layers: [], matrices: new Float64Array(parts * 16), sources, made: false };
@@ -264,10 +280,11 @@ export class StaticBlockRows implements StaticBlockSink {
     this.warming.push(b);
   }
 
-  /** Warns once a cell. */
-  private say(add: StaticBlockAdd, what: string, why: string): void {
-    if (this.said.has(add.cell)) return;
-    this.said.add(add.cell);
+  /** Warns once a cell of `cause`. */
+  private say(cause: number, add: StaticBlockAdd, what: string, why: string): void {
+    const said = this.said[cause]!;
+    if (said.has(add.cell)) return;
+    said.add(add.cell);
     console.warn(`[render] ${nameOf(add)} ${what}: ${why}`);
   }
 
@@ -307,19 +324,12 @@ export class StaticBlockRows implements StaticBlockSink {
         const part = unsent(b.rows);
         // listed by this frame, whose draws ask for its pipelines
         b.listed = part < 0 || ++b.refused >= REFUSED_FRAMES;
-        if (b.listed && part >= 0) this.say(b.add, `is drawn without a mesh of ${this.modelOfPart(b, part)}`, `the core has refused it for ${REFUSED_FRAMES} frames (no memory for it, or a mesh it can't draw)`);
+        if (b.listed && part >= 0) this.say(WITHOUT, b.add, `is drawn without a mesh of ${modelOfPart(b.add, b.rows, part)}`, `the core has refused it ${REFUSED_WHY}`);
       }
       if (b.ready) b.warming = false;
       else warming[kept++] = b;
     }
     warming.length = kept;
-  }
-
-  /** The model part `part` of block `b` is a mesh of. */
-  private modelOfPart(b: Block, part: number): string {
-    let r = 0;
-    for (let left = part; left >= b.rows.sources[r]!.length; r++) left -= b.rows.sources[r]!.length;
-    return modelOf(b.add, r);
   }
 
   /** The material writer's answers moved (`MaterialRuns.version`), before {@link prepare}: each draw's batch is asked for again. */
@@ -367,11 +377,15 @@ export class StaticBlockRows implements StaticBlockSink {
       const b = pending[i]!;
       if (b.removed) continue;
       const next = b.next;
-      if (next !== null && (next.made ||= this.make(next)) && unsent(next) < 0) {
-        this.freeRows(b.rows);
-        b.rows = next;
-        b.next = null;
-        b.dirty = true;
+      if (next !== null && (next.made ||= this.make(next))) {
+        const part = unsent(next);
+        if (part < 0) {
+          this.freeRows(b.rows);
+          b.rows = next;
+          b.next = null;
+          b.dirty = true;
+          this.said[KEPT]!.delete(b.add.cell);
+        } else if (++b.kept === REFUSED_FRAMES) this.say(KEPT, b.add, `draws ${modelOfPart(b.add, next, part)} as it was before it was loaded again`, `the core has refused its new mesh ${REFUSED_WHY}`);
       }
       if (b.next === null && !b.rows.made) b.rows.made = this.make(b.rows);
       if (b.rows.made && b.dirty) {
@@ -403,7 +417,7 @@ export class StaticBlockRows implements StaticBlockSink {
     this.list.length = 0;
     this.pending.length = 0;
     this.warming.length = 0;
-    this.said.clear();
+    for (const cells of this.said) cells.clear();
     this.draws.forget();
     this.drawables = this.blockRows = 0;
   }

@@ -336,6 +336,51 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     expect(device.offered, "taken: not offered again").toBe(taken);
   });
 
+  it("says a cell that keeps drawing a model as it was because its reloaded mesh stays refused (Q6)", async () => {
+    files["tri.gltf"] = triangle();
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube", "red.material.json", "tri.gltf"]);
+    const s = await start(world);
+    await loadModel("tri.gltf");
+    await frames(s, world, 1);
+    route.blocks.show(cell(8, [0, 0, 0], true), (1 << 0) | (1 << 3));
+    await frames(s, world, 3);
+    const reload = async (size: number): Promise<void> => {
+      files["tri.gltf"] = triangle(size);
+      Assets.notifyChanged("tri.gltf");
+      await frames(s, world, 1);
+      await loadModel("tri.gltf");
+    };
+    /** How wide the triangle drawn is. */
+    const width = (): number => {
+      const d = host!.table(DRAWABLE), row = blockDrawables().find((r) => d.world[r * 16 + 12] === 4 && host!.table(STATIC_BLOCK).layerMask[d.block[r]!] !== 0)!;
+      return -host!.table(MESH).localBounds[host!.table(BATCH).mesh[d.levelBatch[row * 8]!]! * 6]!;
+    };
+    const device = refuseTriangles(), warn = vi.mocked(console.warn);
+    const said = (): string[] => warn.mock.calls.map((c) => String(c[0]));
+    const kept = /static cell .* draws tri\.gltf as it was before it was loaded again: the core has refused its new mesh/;
+    warn.mockClear();
+    await reload(3);
+    await frames(s, world, 10);
+    expect([width(), said()], "it may still be taken").toEqual([1, []]);
+    await frames(s, world, 120);
+    expect([width(), route.blocks.ready(8)]).toEqual([1, true]);
+    expect(said()).toEqual([expect.stringMatching(kept)]);
+    // the refused mesh gives way to the next one, which the core takes: drawn, and the next refusal is news
+    device.refusing = false;
+    await reload(5);
+    await frames(s, world, 3);
+    expect([width(), said().length]).toEqual([5, 1]);
+    device.refusing = true;
+    await reload(7);
+    await frames(s, world, 70);
+    expect([width(), said()]).toEqual([5, [expect.stringMatching(kept), expect.stringMatching(kept)]]);
+    device.refusing = false;
+    await frames(s, world, 3);
+    expect(width(), "still offered").toBe(7);
+  });
+
   it("says a cell past the static rows' room once, by name, and offers it again without a word (V6)", async () => {
     const world = World.require();
     const route = staticBlockRoute(world);
