@@ -9,8 +9,9 @@
 use render_core::gpu::{self, BindEntry, GpuContext, GpuState, Label, TextureSpec};
 use render_core::{Capacities, FrameContext};
 use render_device::{
-    buffer_usage, texture_usage, BindGroupLayoutDesc, BindGroupLayoutId, BindingResource, BufferId,
-    Device, TextureDimension, TextureFormat,
+    buffer_usage, shader_stage, texture_usage, BindGroupLayoutDesc, BindGroupLayoutEntry,
+    BindGroupLayoutId, BindingResource, BindingType, BufferId, Device, TextureDimension,
+    TextureFormat, TextureSampleType, TextureViewDimension,
 };
 use render_null::{MadeKind, NullDevice};
 
@@ -52,6 +53,7 @@ impl Stage {
 }
 
 const COPY_VERTEX: u32 = buffer_usage::VERTEX | buffer_usage::COPY_DST;
+const COPY_UNIFORM: u32 = buffer_usage::UNIFORM | buffer_usage::COPY_DST;
 
 fn label(asset: &str) -> Label<'_> {
     Label::new("test", "pool", asset)
@@ -75,11 +77,31 @@ fn well_formed(label: &str) -> bool {
     matches!((pass, feature, asset), (Some(p), Some(f), Some(a)) if !p.is_empty() && !f.is_empty() && !a.is_empty())
 }
 
-fn layout(device: &mut NullDevice) -> BindGroupLayoutId {
+/// A uniform buffer at 0, and with a `texture` a texture of that dimension at 1.
+fn layout(device: &mut NullDevice, texture: Option<TextureViewDimension>) -> BindGroupLayoutId {
+    let entries = [
+        BindGroupLayoutEntry {
+            binding: 0,
+            visibility: shader_stage::VERTEX,
+            ty: BindingType::UniformBuffer {
+                dynamic_offset: false,
+                min_size: 0,
+            },
+        },
+        BindGroupLayoutEntry {
+            binding: 1,
+            visibility: shader_stage::FRAGMENT,
+            ty: BindingType::Texture {
+                sample: TextureSampleType::Float { filterable: true },
+                dimension: texture.unwrap_or(TextureViewDimension::D2),
+                multisampled: false,
+            },
+        },
+    ];
     device
         .bind_group_layout_create(&BindGroupLayoutDesc {
             label: "test/bind/layout",
-            entries: &[],
+            entries: &entries[..1 + usize::from(texture.is_some())],
         })
         .unwrap()
 }
@@ -107,7 +129,14 @@ fn view_entry(binding: u32, texture: &gpu::PooledTexture) -> BindEntry {
 #[test]
 fn every_object_the_context_makes_has_a_three_part_label() {
     let mut device = NullDevice::new();
-    let group_layout = layout(&mut device);
+    // the layouts of the textures below, in their order: 2D and arrays in turn, the last 3D
+    let [flat, array, volume] = [
+        TextureViewDimension::D2,
+        TextureViewDimension::D2Array,
+        TextureViewDimension::D3,
+    ]
+    .map(|dimension| layout(&mut device, Some(dimension)));
+    let group_layouts = [flat, array, flat, array, flat, volume];
     device.take_log();
     let mut stage = Stage::new();
 
@@ -121,7 +150,7 @@ fn every_object_the_context_makes_has_a_three_part_label() {
             buffers.push(
                 stage
                     .cx()
-                    .buffer(&mut device, label("instances"), size, COPY_VERTEX)
+                    .buffer(&mut device, label("instances"), size, COPY_UNIFORM)
                     .unwrap(),
             );
         }
@@ -148,11 +177,10 @@ fn every_object_the_context_makes_has_a_three_part_label() {
                 .bind_group(
                     &mut device,
                     Label::new("geometry", "draw", "main"),
-                    group_layout,
+                    group_layouts[i],
                     &[buffer_entry(0, b), view_entry(1, t)],
                 )
                 .unwrap();
-            let _ = i;
         }
         for b in buffers {
             assert!(stage.cx().buffer_release(b));
@@ -473,7 +501,7 @@ fn the_pool_never_hands_out_a_live_buffer_and_reuses_what_it_can_over_seeds() {
 #[test]
 fn the_cache_answers_the_same_group_until_an_entry_s_generation_changes() {
     let mut device = NullDevice::new();
-    let group_layout = layout(&mut device);
+    let group_layout = layout(&mut device, Some(TextureViewDimension::D2));
     let mut stage = Stage::new();
     let b = stage
         .cx()
@@ -508,7 +536,7 @@ fn the_cache_answers_the_same_group_until_an_entry_s_generation_changes() {
     assert_eq!(device.log().made.len(), made + 1);
 
     // another layout or binding: another group
-    let other_layout = layout(&mut device);
+    let other_layout = layout(&mut device, Some(TextureViewDimension::D2));
     let fourth = stage
         .cx()
         .bind_group(&mut device, bind, other_layout, &entries)
@@ -538,7 +566,7 @@ fn the_cache_answers_the_same_group_until_an_entry_s_generation_changes() {
 #[test]
 fn a_destroyed_pool_object_takes_its_groups_and_its_slot_s_generation_steps() {
     let mut device = NullDevice::new();
-    let group_layout = layout(&mut device);
+    let group_layout = layout(&mut device, None);
     let mut stage = Stage::new();
     let b = stage
         .cx()

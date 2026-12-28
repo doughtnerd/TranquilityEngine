@@ -13,8 +13,9 @@ use render_core::pipeline::{
 };
 use render_core::{Capacities, FrameContext, Status};
 use render_device::{
-    ComputePipelineDesc, ComputePipelineId, CullMode, Device, FrontFace, PipelineId,
-    PipelineState as Made, RenderPipelineDesc, ShaderId, Topology,
+    CompareFunction, ComputePipelineDesc, ComputePipelineId, CullMode, DepthState, Device,
+    FrontFace, PipelineId, PipelineState as Made, RenderPipelineDesc, ShaderId, TextureFormat,
+    Topology,
 };
 use render_null::{MadeKind, NullDevice};
 
@@ -34,6 +35,16 @@ fn clock() -> u64 {
 const KERNELS: u32 = 100;
 /// A kernel key the source says is one and has no pipeline for.
 const MISSING: u32 = 199;
+
+/// The render pipelines' one target: they draw depth alone.
+const DEPTH: DepthState = DepthState {
+    format: TextureFormat::Depth32Float,
+    write: true,
+    compare: CompareFunction::LessEqual,
+    bias: 0,
+    bias_slope_scale: 0.0,
+    bias_clamp: 0.0,
+};
 
 /// A pass's pipelines: keys below [`KERNELS`] draw, the keys from it are kernels.
 struct Source;
@@ -77,7 +88,7 @@ impl PipelineSource for Source {
             topology: Topology::TriangleList,
             cull: CullMode::Back,
             front_face: FrontFace::Ccw,
-            depth: None,
+            depth: Some(DEPTH),
             color_targets: &[],
             samples: 1,
         })

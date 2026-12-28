@@ -594,7 +594,7 @@ fn column<T>(scene: &mut Scene, table: u32, column: usize, handle: u32, value: T
 /// A plugin that carries the lightmap coordinate to the fragment as code would before it reads the atlas (CM4's
 /// decode): the second UV set by the instance's rectangle, on a varying of its own.
 const CARRY_CODE: &str = "vertex.own0 = vec4f(vertex.uv2 * vertex.inst_st.xy + vertex.inst_st.zw, 0.0, 0.0);";
-const READ_CODE: &str = "surface.alpha *= textureSampleLevel(own_texture_10, own_sampler_10, surface.own0.xy, 0.0).a;";
+const READ_CODE: &str = "surface.alpha *= textureSampleLevel(carry_atlas, carry_atlas_sampler, surface.own0.xy, 0.0).a;";
 
 #[test]
 fn a_lightmapped_batch_binds_its_atlases_and_its_instances_carry_their_rectangle_to_the_fragment() {
@@ -606,6 +606,7 @@ fn a_lightmapped_batch_binds_its_atlases_and_its_instances_carry_their_rectangle
     let carry = Record::plugin("CARRY", "carry")
         .entry(Entry::new("vertex.end", CARRY_CODE))
         .entry(Entry::new("fragment.alpha", READ_CODE))
+        .texture("atlas", 10)
         .bytes();
     assert!(registry(&mut kinds).register(record::KIND_PLUGIN, &carry), "{:?}", registry(&mut kinds).refusals().last());
     assert_eq!(registry(&mut kinds).feature("CARRY"), Some(0));

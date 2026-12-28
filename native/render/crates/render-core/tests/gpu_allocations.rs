@@ -8,7 +8,8 @@ use std::cell::Cell;
 use render_core::gpu::{self, BindEntry, GpuState, Label, TextureSpec};
 use render_core::{Capacities, FrameContext};
 use render_device::{
-    buffer_usage, texture_usage, BindGroupLayoutDesc, BindingResource, Device, TextureFormat,
+    buffer_usage, shader_stage, texture_usage, BindGroupLayoutDesc, BindGroupLayoutEntry,
+    BindingResource, BindingType, Device, TextureFormat, TextureSampleType, TextureViewDimension,
 };
 use render_null::NullDevice;
 
@@ -60,7 +61,25 @@ fn a_warm_frame_allocates_nothing() {
     let layout = device
         .bind_group_layout_create(&BindGroupLayoutDesc {
             label: "test/bind/layout",
-            entries: &[],
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: shader_stage::VERTEX,
+                    ty: BindingType::UniformBuffer {
+                        dynamic_offset: false,
+                        min_size: 0,
+                    },
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: shader_stage::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample: TextureSampleType::Depth,
+                        dimension: TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                },
+            ],
         })
         .unwrap();
     let mut state = GpuState::default();
@@ -86,7 +105,7 @@ fn a_warm_frame_allocates_nothing() {
                     device,
                     Label::new("test", "instances", "main"),
                     256 << (i % 4),
-                    buffer_usage::VERTEX | buffer_usage::COPY_DST,
+                    buffer_usage::UNIFORM | buffer_usage::COPY_DST,
                 )
                 .unwrap(),
             );

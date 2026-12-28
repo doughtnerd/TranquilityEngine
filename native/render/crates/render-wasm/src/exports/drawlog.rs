@@ -658,7 +658,7 @@ mod null {
             let indices = device
                 .buffer_create(&BufferDesc {
                     label: "mesh/indices",
-                    size: 64,
+                    size: 42 * 4,
                     usage: buffer_usage::INDEX,
                 })
                 .unwrap();

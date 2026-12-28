@@ -17,10 +17,10 @@ use render_core::pipeline::{self, KeyState, PipelineSource, PipelineState, NO_SL
 use render_core::FrameContext;
 use render_device::{
     BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BufferDesc, BufferId, Caps,
-    CullMode, Device, DeviceResult, EncoderId, FrontFace, PassCommand, PipelineId,
-    PipelineState as Made, RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc,
-    ShaderId, SurfaceDesc, SurfaceId, TextureDesc, TextureFormat, TextureId, TextureViewDesc,
-    TextureViewId, TextureWrite, Timestamp, Topology,
+    CompareFunction, CullMode, DepthState, Device, DeviceResult, EncoderId, FrontFace, PassCommand,
+    PipelineId, PipelineState as Made, RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId,
+    ShaderDesc, ShaderId, SurfaceDesc, SurfaceId, TextureDesc, TextureFormat, TextureId,
+    TextureViewDesc, TextureViewId, TextureWrite, Timestamp, Topology,
 };
 use render_null::NullDevice;
 
@@ -234,6 +234,16 @@ impl Device for Timed {
     }
 }
 
+/// The pipelines' one target: they draw depth alone.
+const DEPTH: DepthState = DepthState {
+    format: TextureFormat::Depth32Float,
+    write: true,
+    compare: CompareFunction::LessEqual,
+    bias: 0,
+    bias_slope_scale: 0.0,
+    bias_clamp: 0.0,
+};
+
 /// A pass's shaders: key `k` is module `k` (named `k<k>`), but for the keys `shared` maps onto another's text, the
 /// keys whose text is `large`, the keys with no text (`broken`), whose pipelines fail, and the keys the pass can no
 /// longer describe (`dead`: a key of a generation of layouts made on a device since replaced), which fail as asked.
@@ -300,7 +310,7 @@ impl PipelineSource for Shaders {
             topology: Topology::TriangleList,
             cull: CullMode::Back,
             front_face: FrontFace::Ccw,
-            depth: None,
+            depth: Some(DEPTH),
             color_targets: &[],
             samples: 1,
         })

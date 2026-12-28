@@ -3,26 +3,30 @@
 
 use render_core::gpu::{self, BindEntry, GpuState, Label, KEEP_FRAMES};
 use render_core::{Capacities, FrameContext};
-use render_device::{BindGroupLayoutDesc, BindingResource, Device, SamplerId};
+use render_device::{
+    shader_stage, AddressMode, BindGroupLayoutDesc, BindGroupLayoutEntry, BindingResource,
+    BindingType, Device, FilterMode, SamplerBinding, SamplerDesc, SamplerId,
+};
 use render_null::{MadeKind, NullDevice};
 
 fn clock() -> u64 {
     0
 }
 
-fn entries(n: u32) -> [BindEntry; 2] {
-    [
-        BindEntry {
-            binding: 0,
-            resource: BindingResource::Sampler(SamplerId(n + 1)),
-            generation: n,
-        },
-        BindEntry {
-            binding: 1,
-            resource: BindingResource::Sampler(SamplerId(1)),
-            generation: 0,
-        },
-    ]
+fn sampler(device: &mut NullDevice) -> SamplerId {
+    device
+        .sampler_create(&SamplerDesc {
+            label: "test/bind/sampler",
+            address: [AddressMode::Repeat; 3],
+            mag: FilterMode::Linear,
+            min: FilterMode::Linear,
+            mip: FilterMode::Linear,
+            compare: None,
+            lod_min: 0.0,
+            lod_max: 32.0,
+            anisotropy: 1,
+        })
+        .unwrap()
 }
 
 #[test]
@@ -31,9 +35,24 @@ fn thousands_of_groups_each_answer_their_own_after_collects_and_refills() {
     let layout = device
         .bind_group_layout_create(&BindGroupLayoutDesc {
             label: "test/bind/layout",
-            entries: &[],
+            entries: &[0, 1].map(|binding| BindGroupLayoutEntry {
+                binding,
+                visibility: shader_stage::FRAGMENT,
+                ty: BindingType::Sampler(SamplerBinding::Filtering),
+            }),
         })
         .unwrap();
+    const N: u32 = 3000;
+    let samplers: Vec<SamplerId> = (0..N + N / 2).map(|_| sampler(&mut device)).collect();
+    let entries = |n: u32| {
+        [(0, samplers[n as usize], n), (1, samplers[0], 0)].map(|(binding, sampler, generation)| {
+            BindEntry {
+                binding,
+                resource: BindingResource::Sampler(sampler),
+                generation,
+            }
+        })
+    };
     let mut state = GpuState::default();
     let mut frame = FrameContext::new(clock);
     assert!(gpu::reserve(&mut state, &Capacities::default()).is_ok());
@@ -41,7 +60,6 @@ fn thousands_of_groups_each_answer_their_own_after_collects_and_refills() {
     let label = Label::new("test", "bind", "group");
     let made = |device: &NullDevice| device.log().made_of(MadeKind::BindGroup).count();
 
-    const N: u32 = 3000;
     let mut ids = Vec::new();
     for n in 0..N {
         let group = state
