@@ -5,6 +5,7 @@
 // `worldRows.ts` leaves plain (one that refuses decals, one in an `LODGroup`) draw the plain mesh.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseGraphics } from "../../../core/graphics";
+import { encodePng } from "../../../core/png";
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { buildClusterMesh } from "../../../models/clusters/index";
@@ -14,6 +15,7 @@ import type { ModelMesh } from "../../../scene/models";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
+import { _reloadLightmaps } from "../../lightmaps/worldLightmaps";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import { PASS_NAME_GEOMETRY } from "../abi";
 import type { CoreDraw } from "../DrawLog";
@@ -270,6 +272,57 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
     const sampled = await steadyAllocations(/frame[\\/](clusterRows|clusterRecords|worldRows|viewRows)/, steady, { tries: 40 });
     expect(sampled).toEqual([]);
   }, 120_000);
+
+  it("draws a lightmapped renderer by its plain mesh, which carries its lightmap, beside one drawn by clusters (K2)", async () => {
+    // a scene with a bake: the node "lit" has a place in atlas 0, the node "unlit" has none
+    const texels = Uint8Array.from({ length: 32 }, (_, i) => 1 + i);
+    const png = `data:image/png;base64,${Buffer.from(await encodePng({ width: 4, height: 2, channels: 4, depth: 8, data: texels })).toString("base64")}`;
+    const at = (id: string, x: number): object => ({
+      id,
+      name: id,
+      components: [{ type: "engine.Transform", data: { position: [x, 0, 0] } }, { type: "engine.MeshRenderer", data: { mesh: "builtin:cube", castShadows: false, contributeGI: true } }],
+    });
+    Assets.addSource(
+      Assets.fromObject({
+        "lit.scene.json": { format: "myco.scene@5", nodes: [at("lit", 0), at("unlit", -2.5)] },
+        "lit.lightmaps/lightmaps.json": {
+          format: "myco.lightmaps@1",
+          settings: { filtering: "bilinear" },
+          inputHash: "0",
+          atlases: [{ width: 4, height: 2, light: "light-0.png" }],
+          renderers: { lit: { atlas: 0, scaleOffset: [0.5, 0.25, 0.125, 0.75] } },
+        },
+        "lit.lightmaps/light-0.png": png,
+      }),
+    );
+    _reloadLightmaps();
+    await SceneManager.load("lit.scene.json");
+    const w = World.require();
+    const camera = GameObject.create("camera");
+    camera.transform!.position.set(0, 1, -4);
+    camera.transform!.eulerAngles = [0.2, 0, 0];
+    camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200 } as never);
+    // both draw the grid, which has a cluster mesh
+    const find = (name: string): MeshRenderer => GameObject.findObjectsOfType(MeshRenderer).find((r) => r.node.name === name)!;
+    const lit = find("lit");
+    lit.mesh = "grid.glb";
+    find("unlit").mesh = "grid.glb";
+    const s = await start(w);
+    let last = { plain: 0, bins: 0, others: 0 };
+    for (let i = 0; i < 12; i++) {
+      last = geometry(await frame(s, w));
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    // the lightmapped grid draws plain (a bin's draw binds no atlas, rectangle or second UV set); the other by its bin
+    expect(last).toEqual({ plain: 1, bins: BIN, others: 0 });
+    // without its place in the bake it draws by clusters like the other
+    lit.contributeGI = false;
+    for (let i = 0; i < 4; i++) last = geometry(await frame(s, w));
+    expect(last).toEqual({ plain: 0, bins: BIN, others: 0 });
+    lit.contributeGI = true;
+    for (let i = 0; i < 4; i++) last = geometry(await frame(s, w));
+    expect(last).toEqual({ plain: 1, bins: BIN, others: 0 });
+  });
 
   it("draws a renderer in an LODGroup by its plain mesh", async () => {
     const w = await world();

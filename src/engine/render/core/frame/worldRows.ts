@@ -62,6 +62,8 @@
  * every row's plain mesh. A material with vertex code moves nothing where its mesh draws by clusters (ruling R132: the
  * kind writes its own position after the code), which is said once by the material's name (`tellClusters`).
  * What draws plain on purpose: a renderer that refuses decals (a bin's draw has no bit a renderer), a
+ * mesh with a place in its scene's bake (a bin's draw binds no atlas and no rectangle, and the pull reads no second UV
+ * set: by its clusters it would lose its baked light, so it draws from its lightmapped batch until a bin carries one), a
  * mesh with a surface whose material is not opaque or cutout (a bin is one of those), a renderer in an `LODGroup` (the
  * cluster plan does not read a group's level yet), a node-space part (its cluster mesh is its model-space twin's,
  * drawn through a pose the instance has no column for yet), a static block's rows and an HLOD proxy's.
@@ -537,7 +539,7 @@ class WorldRows implements RowWriter {
       runs[i]!.users++;
       for (let k = 0; k < DRAWABLE_LEVELS; k++) levels[i]![k]!.users++;
     }
-    this.useClusters(e, sources !== null ? this.clusterMeshes(r, sources, runs) : null);
+    this.useClusters(e, sources !== null ? this.clusterMeshes(r, sources, runs, lightmap) : null);
     this.unuse(e);
     e.fades = fades;
     e.flags = -1; // its `FADE` bit is written again
@@ -701,14 +703,17 @@ class WorldRows implements RowWriter {
   /**
    * Task D8b″: the cluster mesh each of a renderer's model meshes draws by (null: it draws plain), or null when none
    * does. As Babylon's `syncCluster`: a renderer that refuses decals draws plain (a bin's draw carries no bit a
-   * renderer), and so does a mesh with a surface no bin draws (a bin is an opaque or cutout material row).
+   * renderer), and so does a mesh with a surface no bin draws (a bin is an opaque or cutout material row). Unlike
+   * Babylon's, a mesh with a place in the bake (`lightmap`) draws plain too: a bin's draw binds no lightmap atlas and
+   * carries no rectangle, and the clusters' pull reads no second UV set, so only its lightmapped batch has its light.
    */
-  private clusterMeshes(r: MeshRenderer, sources: readonly ModelMesh[], runs: readonly MaterialRun[]): (ClusterMesh | null)[] | null {
+  private clusterMeshes(r: MeshRenderer, sources: readonly ModelMesh[], runs: readonly MaterialRun[], lightmap: RendererLightmap | null): (ClusterMesh | null)[] | null {
     if (this.clusters.refusal !== null || !r.receiveDecals) return null;
     let meshes: (ClusterMesh | null)[] | null = null;
     for (let i = 0; i < sources.length; i++) {
       const mesh = sources[i]!.lods?.clusters?.mesh;
       if (mesh === undefined || !binned(runs[i]!, mesh.surfaces)) continue;
+      if (lightmap !== null && lightmap.slot(i) !== null) continue;
       meshes ??= new Array<ClusterMesh | null>(sources.length).fill(null);
       meshes[i] = mesh;
     }
