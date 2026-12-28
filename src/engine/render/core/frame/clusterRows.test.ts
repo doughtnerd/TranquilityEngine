@@ -915,6 +915,37 @@ describe("cluster rows: what goes for a page that does not fit (K23)", () => {
     expect(port.evicted).toEqual([]);
   });
 
+  it("counts the pages whose reads travel as in: no more are read than find room once they land (K31)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    await makeHost(port);
+    budget = 3 * PAGE;
+    const from = source(), m = tall(from);
+    rows.acquire(m);
+    frame();
+    from.reads[0]!.land(new Uint8Array(PAGE));
+    mark(port, m, 20, [1], [0]);
+    frame(2);
+    from.reads[1]!.land(new Uint8Array(PAGE));
+    frame();
+    // room for one page more, and two are wanted
+    mark(port, m, 21, [2, 3], [0, 1]);
+    frame();
+    expect(from.reads.map((read) => read.page)).toEqual([0, 1, 2]);
+    mark(port, m, 22, [2, 3], [0, 1]);
+    frame();
+    expect(from.reads).toHaveLength(3);
+    // the read fails: its room is another's
+    from.reads[2]!.land(null);
+    mark(port, m, 23, [2, 3], [0, 1]);
+    frame();
+    expect(from.reads.map((read) => read.page)).toEqual([0, 1, 2, 3]);
+    from.reads[3]!.land(new Uint8Array(PAGE));
+    frame();
+    expect(resident(rows.modelOf(m))).toEqual([true, true, false, true]);
+    expect(port.evicted).toEqual([]);
+  });
+
   it("takes nothing out for a root that all that may go leaves too little room for in the pool", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const port = taking();

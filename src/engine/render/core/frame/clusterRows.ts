@@ -40,7 +40,7 @@
  *   and `cluster_state` says which frame's marks they are up to. When that steps and a page was wanted, each page
  *   wanted by those marks is asked for: its dependencies first when one is out (pages load top-down: a page is in only
  *   while the coarser pages its groups were made into are), else itself, from memory or by a read ({@link FETCHES}
- *   reads travel at once at most). A page that lands is handed to the port when the budget has room for it, or once
+ *   reads travel at once at most, and no more than find room together with those on their way). A page that lands is handed to the port when the budget has room for it, or once
  *   room is made.
  * - *Room is made* by taking out the page drawn longest ago, the finest first among equals: never a root, a page a
  *   resident or travelling page depends on, a page the wanted page itself depends on, a page the latest marks drew, or
@@ -757,9 +757,10 @@ export class ClusterRows {
       if (!this.room(held, i)) this.full(this.clamped);
       else if (this.placeEvicting(held, i, null) === PAGE_FULL) this.full(true);
     } else if (mesh.pageSource !== undefined) {
-      // (not read to find no room: neither within the budget nor in the pool)
-      if (!this.enough(held, i, this.budget)) this.full(this.clamped);
-      else if (this.hopeless(held, i)) this.full(true);
+      // (not read to find no room: neither within the budget nor in the pool, once the reads on their way have landed)
+      const travelling = this.travelling();
+      if (!this.enough(held, i, this.budget, travelling)) this.full(this.clamped);
+      else if (this.hopeless(held, i, travelling)) this.full(true);
       else this.read(held, i, mesh.pageSource);
     }
   }
@@ -900,9 +901,24 @@ export class ClusterRows {
     return this.residentBytes <= most;
   }
 
-  /** Whether page `i` fits within `limit` bytes of pages once every page that may go for it has gone. Takes nothing out. */
-  private enough(held: Held, i: number, limit: number): boolean {
-    const over = this.residentBytes + held.mesh.pages.byteLength[i]! - limit;
+  /** The bytes of the pages whose reads travel, or landed and wait to be placed. */
+  private travelling(): number {
+    let bytes = 0;
+    for (let slot = 0; slot < FETCHES; slot++) {
+      if (this.slotState[slot] === SLOT_FREE) continue;
+      const held = this.slotHeld[slot]!, i = this.slotPage[slot]!;
+      // (one whose mesh was given back or given up meanwhile is not placed: `arrive`)
+      if (held.state[i] === LOADING && this.held.get(held.mesh) === held) bytes += held.mesh.pages.byteLength[i]!;
+    }
+    return bytes;
+  }
+
+  /**
+   * Whether page `i` fits within `limit` bytes of pages once every page that may go for it has gone, beside `coming`
+   * bytes that are to come in too (what a read is asked after: {@link travelling}). Takes nothing out.
+   */
+  private enough(held: Held, i: number, limit: number, coming = 0): boolean {
+    const over = this.residentBytes + coming + held.mesh.pages.byteLength[i]! - limit;
     if (over <= 0) return true;
     const all = this.countFree();
     if (all < over) return false;
@@ -911,9 +927,9 @@ export class ClusterRows {
     return all - kept >= over;
   }
 
-  /** Whether the pool refused a page of page `i`'s size or less since one left it, and all that may go is too little for it: it is neither handed nor read. */
-  private hopeless(held: Held, i: number): boolean {
-    return held.mesh.pages.byteLength[i]! >= this.refusedBytes && (!this.pickVictim() || !this.enough(held, i, this.poolLimit));
+  /** Whether the pool refused a page of page `i`'s size or less since one left it, and all that may go is too little for it (with the `coming` bytes of {@link enough}): it is neither handed nor read. */
+  private hopeless(held: Held, i: number, coming = 0): boolean {
+    return held.mesh.pages.byteLength[i]! >= this.refusedBytes && (!this.pickVictim() || !this.enough(held, i, this.poolLimit, coming));
   }
 
   /**
