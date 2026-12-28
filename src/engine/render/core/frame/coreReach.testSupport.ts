@@ -134,13 +134,14 @@ export class CoreReach {
     vi.stubGlobal("ResizeObserver", class { observe(): void {} disconnect(): void {} });
     // (the page's decoder asks that the platform has one; `image`'s PNG, with its alpha, is decoded by the engine's own codec)
     vi.stubGlobal("createImageBitmap", () => Promise.reject(new Error("no platform decoder in Node")));
-    const high = defaults.tiers.find((t) => t.name === "High")!;
-    Graphics._configure({ ...defaults, tiers: [...defaults.tiers, { ...high, name: "Plain", shadowCascades: 1, virtualShadows: false }] });
-    expect(Graphics._apply(tier)).toBe(true);
     Assets.clearSources();
     Assets.addSource(Assets.fromObject({ "s.scene.json": { format: "myco.scene@1", nodes: [] }, ...files }));
     Material._resetShared();
     await Engine.create({ headless: true });
+    // (after the engine is made, which sets the project's own tiers and default)
+    const high = defaults.tiers.find((t) => t.name === "High")!;
+    Graphics._configure({ ...defaults, tiers: [...defaults.tiers, { ...high, name: "Plain", shadowCascades: 1, virtualShadows: false }] });
+    expect(Graphics._apply(tier)).toBe(true);
     await SceneManager.load("s.scene.json");
     this.offs.push(registerRowWriter(() => (context): RowWriter => {
       this.host = context.host;

@@ -43,7 +43,7 @@ use crate::scene::handles::index_of;
 
 /// A caster's bit for a cutout tested against a hashed threshold (`passes/shadows/caster.rs`, `HASHED`), beside
 /// [`CASTER_TURN`] and [`CASTER_COLOUR`].
-const CASTER_HASHED: u32 = 1 << 11;
+pub(super) const CASTER_HASHED: u32 = 1 << 11;
 
 /// The packings of one range [`view_range`] remembers: one for each value of the geometry flags (two bits today:
 /// receives decals, planar receiver).

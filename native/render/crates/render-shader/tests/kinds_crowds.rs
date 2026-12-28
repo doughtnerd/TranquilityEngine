@@ -70,6 +70,8 @@ fn every_tiers_chunks_compose_into_the_scene_templates() {
         for bits in [
             V::NORMAL | V::UV | tint,
             V::NORMAL | V::UV | tint | V::CUTOUT | V::BASE_COLOUR_MAP,
+            V::NORMAL | V::UV | tint | V::CUTOUT | V::BASE_COLOUR_MAP | V::ALPHA_HASHED,
+            V::NORMAL | V::UV | tint | V::MAPS | V::NORMAL_MAP_OBJECT_SPACE | V::CUTOUT | V::ALPHA_HASHED,
             V::NORMAL | V::UV | tint | V::MAPS | V::NORMAL_MAP_GREEN_DOWN | V::TWO_SIDED,
         ] {
             let variant = V::new(bits);
@@ -210,15 +212,17 @@ fn a_graphs_world_matrix_is_the_agents_on_a_crowd_and_the_instances_on_a_mesh() 
 
 #[test]
 fn every_tiers_chunks_compose_into_the_caster_templates() {
-    let cascades: [&[&str]; 3] = [
+    let cascades: [&[&str]; 4] = [
         &["NORMAL"],
         &["NORMAL", "CUTOUT", "TURN", "FRAGMENT"],
         &["NORMAL", "CLAMP"],
+        &["NORMAL", "CUTOUT", "HASHED", "FRAGMENT"],
     ];
-    let local: [&[&str]; 3] = [
+    let local: [&[&str]; 4] = [
         &["NORMAL"],
         &["NORMAL", "POINT", "OVER", "FRAGMENT"],
         &["NORMAL", "CUTOUT", "POINT", "FRAGMENT"],
+        &["NORMAL", "CUTOUT", "HASHED", "POINT", "FRAGMENT"],
     ];
     for (tier, vertex) in TIERS {
         let hooks = Hooks::NONE

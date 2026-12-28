@@ -2850,6 +2850,12 @@ with the same statements from the same varying, so they keep the same texels.
 **The casters** take it as `HASHED`: bit 11 of `caster_range`'s key (`kinds/mesh.rs` sets it), the sixth of a cascade
 caster's module bits (`caster.rs`, `MODULE_BITS`). Their salt is 0: a light's record holds no dither index, and a map
 kept over frames could not follow one. `CasterTables` holds the column `material_surface_flags`, read for the flag.
+**A crowd** sets both from its material as a mesh does (`kinds/crowds.rs`, K19; its cards draw with their impostor's
+material, a plain cutout). Its caster vertex hook moves the vertex to the world, so it gives the agent's own space to
+the templates' `kind_hashed` (a private `vec4f` they declare under `HASHED`, w 1 once written), which varying 15 is
+then written from: the threshold is read at the scene passes' position, and a shadow's holes stay on an agent that
+walks. A kind that writes none is hashed at the position its hook leaves (the clusters', in the world: a kind that
+casts and moves its vertices is to write it).
 The hybrid never defines `HASHED`, and a set that only `HASHED` reaches is outside the resolver's pinned digests.
 
 ### A shader graph's shader (task D6)
