@@ -2173,6 +2173,24 @@ their own entries above.
     `scene.vEyePosition.w` is -1 in a mirror's view too; a caster reads zero for the eye, the view and the
     time. Never drawn: no sample uses the names.
   - **Estimate against actual:** 5 days estimated; one agent, eleven minutes.
+- **Wave 3 step 1, W12b part a merged (2026-12-28): the calls only a core has cross to the worker.** Shader,
+  plugin and feature registrations, host passes, cluster records and pages, occluder declarations: each an
+  upload of protocol 12 with a builder in the worker, a sender on the page (`worker/pageCalls.ts` behind the
+  port `core/workerCalls.ts`), a free, and sent again once after a device or a worker is replaced.
+  `framed.hostRefusals` reaches `Results.hostRefusals`. No Rust changed.
+  - **Q42:** a texture level the worker has no room for is kept and tried each frame until taken, freed or
+    sent again; one the device refuses for good is named and counted once. **Q43:** the three paused-World
+    cases (a redraw that builds no packet, a failing status, a refused present surface) each end at a drawn
+    frame or 120 asks, said once; 7 of its 8 tests failed first.
+  - **Gaps it reported, ruled R143 (part b, protocol 13):** `framed` carries no cluster marks (pages fill
+    coarsest first within 128 MB, the finest left out and said), no cluster counters, no `pass_ran`, no
+    waiting textures or pages; no upload carries the pixel error (the worker keeps 1 px, said); a cluster mesh
+    whose records are refused is not drawn (the page path draws it plain).
+  - **Checks (the agent's, the base):** cargo 1,646 passed; Vitest's core folder with the guards 1,213 passed;
+    on the merged result (with D22): Vitest 133 files, 1,500 passed; the three compilers clean; node's tests
+    411 pass, 2 skipped; the file names clean. Spot-checked: with the refusal count's hand-over taken out, two
+    worker tests fail.
+  - **Estimate against actual:** 5 days estimated; one agent, 65 minutes.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

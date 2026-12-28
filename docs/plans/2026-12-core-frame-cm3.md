@@ -325,6 +325,12 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   `uniforms.uMycoResolution`) are rewritten with nothing said: they are the names a project is told to write and
   no other is published (the design's "each rewrite is reported" waits for the owner's word on publishing the
   new names, D22's open decision); Babylon's five reachable names are said once with file and line.
+  **R143 (W12b part a's gaps):** the worker draws what the page draws (R140), so **W12b part b moves the worker
+  protocol to 13, once** (the freeze at 12 kept step 1's tasks apart; part b is `worker/**`'s one writer in step
+  3): `framed` carries the clusters' page marks (so streaming is by the view, not coarsest first), their
+  counters, the passes that ran (`HostPasses.ran`) and the textures and cluster pages still waiting (so a paused
+  World is asked for their frames); an upload carries the clusters' pixel error; a cluster mesh whose records
+  the worker refuses is drawn by its plain mesh, as the page path draws it. With `palette` and C5.
   **S0i merged 2026-12-28** (`layouts.md` section 18 holds its frozen names and the vertex
   contract as corrected against the code); C5 goes to W12b part b.
 

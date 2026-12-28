@@ -386,3 +386,11 @@ meshes, 8 layers, two splat maps, triplanar on slopes, and details with wind, th
   starting part 2, and report after part 1 if part 2 will not fit.
 - **The terrain plugin's own tests do not change.** Layer tints already arrive linear by the exact curve
   (R131 does not touch them).
+
+## Step 3, noted ahead (W12b part b)
+
+**R143:** part b moves the worker protocol to 13, once, and owes what part a reported: the clusters' page marks,
+counters and pixel error across the worker, `pass_ran`, the textures and cluster pages still waiting in
+`framed`, a refused cluster mesh drawn plain, an export class for the page module's `diagnostics`; with
+`palette`, C5 and `graph3d`, `clusters3d` and `lightmap3d` added to `render-core-w12a`'s list. Part a's report
+gives the lines a hand run of each in a worker must and must not print.
