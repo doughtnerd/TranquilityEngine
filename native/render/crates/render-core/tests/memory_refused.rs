@@ -297,10 +297,12 @@ fn a_texture_freed_before_the_answer_says_nothing() {
     host.begin();
     let context = &mut host.core.gpu.context;
     let format = texture_format::RGBA8;
-    let texture = context.texture_alloc(Some(&mut device), [4, 4, 1], format, 1);
-    assert_eq!(context.texture_free(Some(&mut device), texture), Status::Ok);
+    let freed = [0; 2].map(|_| context.texture_alloc(Some(&mut device), [4, 4, 1], format, 1));
+    for texture in freed {
+        assert_eq!(context.texture_free(Some(&mut device), texture), Status::Ok);
+    }
     device.inner.set_memory(None);
-    // its slot's next texture is another, with an answer of its own
+    // the next texture of one's slot is another, with an answer of its own; the other's slot stays free
     let next = context.texture_alloc(Some(&mut device), [4, 4, 1], format, 1);
     assert_eq!(context.texture_write(&mut device, next, 0, &[1; 64]), Status::Ok);
     host.plan();
