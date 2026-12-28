@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x3ea29ab8;
+export const ABI_VERSION = 0x634ed689;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -1254,6 +1254,13 @@ export const PACKET_FLAGS = {
    * Set by the page's merge, task B17; until it lands no packet has it.
    */
   MERGED: 0x2,
+  /**
+   * Revision 12, added by task FX20. The packet is a full resync from a page half this core has taken no packet
+   * of yet (its module died and was made again): its rows are other objects than the ones this core holds at
+   * the same places, whatever their generations, so nothing of theirs is kept (`prev_world` among it). Set by
+   * the page's packet feed (`worker/packetFeed.ts`) until a packet that carried it was applied.
+   */
+  NEW_PAGE: 0x4,
 } as const;
 
 /**
@@ -2051,7 +2058,7 @@ export const PACKET_HEADER = {
     abiVersion: { offset: 8, type: "u32", lanes: 1 },
     /** The frame number. */
     frame: { offset: 12, type: "u32", lanes: 1 },
-    /** Bits of `packet_flags` (revision 6 named the set): `FULL_RESYNC`, `MERGED`. */
+    /** Bits of `packet_flags` (revision 6 named the set): `FULL_RESYNC`, `MERGED`, `NEW_PAGE`. */
     flags: { offset: 16, type: "u32", lanes: 1 },
     /** Sections that follow. */
     sectionCount: { offset: 20, type: "u16", lanes: 1 },
