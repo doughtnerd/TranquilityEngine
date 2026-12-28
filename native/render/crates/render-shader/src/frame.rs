@@ -39,9 +39,9 @@
 //! ([`template_define`]: `TEMPLATE_GEOMETRY`, `TEMPLATE_CASTER`, ...) is given with them, so one owner's module-scope
 //! text can differ between the four templates it composes into.
 //!
-//! **A kind that makes the vertex itself** ([`Hooks::takes_vertex_code`]: a crowd) has no vertex slot's code in any of
-//! its modules (ruling R132): the selected code but for the slots with the vertex context is composed, here and so in
-//! all four templates alike.
+//! **A kind that places the vertex itself** ([`Hooks::slot_frame`]: a crowd) has its own statements around the vertex
+//! code of its modules (ruling R132), in all four templates alike: the first at `vertex.world` and `previousPosition`,
+//! the last at `vertex.end`.
 //!
 //! A template that has no context of the slots (it does not include `composer/contexts`) takes module-scope code
 //! (`*.definitions`) only: code for another slot is refused by name ([`FrameError::NoContexts`]), never composed into
@@ -105,6 +105,8 @@ pub const SLOTS_VERTEX: &str = "SLOTS_VERTEX";
 /// The define of a variant with code for a slot of the surface context (`crate::context::SURFACE`), the value slots
 /// among them.
 pub const SLOTS_SURFACE: &str = "SLOTS_SURFACE";
+/// The owner a kind's own statements are placed under ([`Hooks::slot_frame`]).
+const KIND_OWNER: &str = "myco-kind";
 /// The define of a variant with code for a lighting slot (the G-buffer's context).
 pub const SLOTS_LIGHTING: &str = "SLOTS_LIGHTING";
 
@@ -590,13 +592,21 @@ impl<'a> Shaders<'a> {
         let template = request.template;
         // the code the key selects
         let mut codes: Vec<(Code<'a>, u8)> = Vec::new();
-        let vertex_code = request.hooks.takes_vertex_code();
         self.selected(key, |code, guard| {
-            if vertex_code || !in_vertex(code.contribution.slot) {
-                codes.push((*code, guard));
-            }
+            codes.push((*code, guard));
             Ok(())
         })?;
+        // the kind's statements around the vertex code: first and last of their slots, whatever the owners' layers
+        if let Some(frame) = request.hooks.slot_frame() {
+            if codes.iter().any(|(code, _)| in_vertex(code.contribution.slot)) {
+                let of_kind = |slot, wgsl| (Code::new(Contribution::new(KIND_OWNER, slot, wgsl, &[])), 0);
+                codes.insert(0, of_kind("vertex.world", frame.world));
+                codes.insert(1, of_kind("previousPosition", frame.previous));
+                let mut end = of_kind("vertex.end", frame.end);
+                end.0.contribution.layer = u32::MAX;
+                codes.push(end);
+            }
+        }
         // the defines of a variant with code: which contexts its slots take, and the template's own
         let has = |context: &str| {
             codes.iter().any(|(code, _)| {

@@ -20,8 +20,8 @@
  * Babylon's path does (the asset the model's import settings map its name to, else the model's own). A model whose
  * meshes draw with more is said once, by name. Its cards draw with a surface of their own: the impostor's colour atlas,
  * cut out at half coverage, rough and two-sided (`crowdDraws.ts`' `impostorMaterial`). A material's vertex code (a
- * graph's Vertex Offset, a plugin's vertex slot) is in no module of a crowd's (R132, the core's `tier_hooks`): said
- * once, by the material's name.
+ * graph's Vertex Offset, a plugin's vertex slot) runs for the varyings it writes and moves nothing of a crowd, in view
+ * or in shadow (R132, the core's `tier_hooks`): said once, by the material's name.
  *
  * **Back to the crowds:** the render origin the rows are taken in, and the main view's test, by which they spawn agents
  * out of sight.
@@ -346,7 +346,7 @@ export class CrowdRows {
     this.stale = true;
   }
 
-  /** Says, once a material, that its vertex code is not run on a crowd (R132): asked when its row's words of code move. */
+  /** Says, once a material, that a displacement by its vertex code is not applied on a crowd (R132): asked when its row's words of code move. */
   private tell(model: string, own: OwnMaterial | null): void {
     if (own === null || own.handle === 0) return;
     const t = this.host.table(MATERIAL), row = own.handle & HANDLE_INDEX_MASK, was = own.code;
@@ -358,7 +358,7 @@ export class CrowdRows {
     was[3] = lit;
     if (!shaderRegistry(this.host).vertexCode(shader, low, high, lit)) return;
     const name = own.path !== "" ? `"${own.path}"` : `"${own.surface.name}" of ${model}`;
-    this.say(`the material ${name} has vertex code, which a crowd draws and casts without (its fragment code runs, and reads 0 for what the vertex code hands it)`);
+    this.say(`the material ${name} has vertex code: a displacement by it is not applied on a crowd, in view or in shadow (the code runs on each agent's posed vertex, for what it hands the fragment code)`);
   }
 
   private drop(own: OwnMaterial | null): void {

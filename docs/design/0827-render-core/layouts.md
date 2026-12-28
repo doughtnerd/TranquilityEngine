@@ -3094,14 +3094,20 @@ chart itself: the slots' sampler is the material row's, not the atlas's (`POINT`
 
 ### Kinds and casters against a material's code
 
-Task FX1, step 2's fix round (ruling R132). No row, no binding and no recorded key changed its meaning.
+Task FX1, step 2's fix round (ruling R132, as amended). No row, no binding and no recorded key changed its
+meaning.
 
-- **A kind that makes the vertex itself** says so on its hooks (`Hooks::without_vertex_code`, in the hooks' hash, so in
-  the module's key). The composer then places none of the five vertex slots' code (`vertex.position`, `vertex.world`,
-  `vertex.end`, `worldPosition`, `previousPosition`) in any of the four templates; `vertex.definitions` stays, since
-  surface code reads it. The crowds' three kinds are such (`kinds/crowds.rs`, `tier_hooks`). `own0` and `own1` read 0
-  there: a graph's object-space position and normal, the skin's and the eye's own varyings. The host says once, by the
-  material's name, that a crowd runs without its vertex code (`crowdRows.ts`).
+- **A kind that places the vertex itself** gives its hooks statements around a material's vertex code
+  (`Hooks::around_vertex_code`, a `SlotFrame`; in the hooks' hash, so in the module's key). The composer places them, in
+  a module that has vertex code, first at `vertex.world` and `previousPosition` and last at `vertex.end`, whatever the
+  owners' layers, in all four templates. The crowds' three kinds are such (`kinds/crowds.rs`, `tier_hooks`;
+  `crowd_slots.wgsl`): the code sees the agent's posed vertex in the agent's own space, then the world position, the
+  normal and the previous position by the agent's matrix, and what it writes to `own0` and `own1` reaches the surface
+  slots in views and casters alike. The crowd's place and normal win: a displacement moves neither surface nor shadow,
+  which the host says once, by the material's name (`crowdRows.ts`). A changed `uv` is kept in both. The normal shown at
+  `vertex.world` is the crowd's, not what `vertex.position` made of it; a card's vertex is the card's. **Open:** a
+  graph's world-space nodes in the vertex stage read the bound matrix themselves (`coreWgsl.ts`, `mycoWorldMatrix`:
+  `instances[instance].world`, `worlds[instance]`), which on a crowd is not the agent's; what they hand on is wrong.
 - **A coded cutout on a crowd** follows "The casters of a material with code of its own" above, but for `ATTRIBUTES`:
   what it declares is the vertex slots', and a crowd's UV set comes from its bake.
 - **`SurfaceCtx.albedo` in the casters** is `vec3f(1)` before the first surface slot, as on a mesh with no vertex

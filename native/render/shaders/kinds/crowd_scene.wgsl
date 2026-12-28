@@ -4,6 +4,16 @@
 
 var<private> crowd_at: CrowdCorner;
 var<private> crowd_before: vec3f;
+#ifdef SLOTS_VERTEX
+var<private> crowd_now: vec3f;
+
+// First at `previousPosition`: the place before by the agent's matrix before, moved as `vertex.position` moved the
+// vertex (the template's rule).
+fn crowd_slots_previous(vertex: ptr<function, VertexCtx>) {
+    let previous = crowd_turn(crowd_yaw(crowd_at, true), crowd_vec3(crowd_at.agent + CROWD_AGENT_BEFORE));
+    (*vertex).prev_world = (previous * vec4f(crowd_before + ((*vertex).pos_local - crowd_now), 1.0)).xyz;
+}
+#endif
 
 fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
     crowd_at = crowd_corner((*in).kind_vertex_index, (*in).instance);
@@ -13,6 +23,10 @@ fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
     }
     let local = crowd_local(crowd_at, false);
     crowd_before = crowd_local(crowd_at, true).position;
+#ifdef SLOTS_VERTEX
+    crowd_slots_fill(crowd_turn(crowd_yaw(crowd_at, false), crowd_vec3(crowd_at.agent + CROWD_AGENT_POSITION)), local);
+    crowd_now = local.position;
+#endif
     (*in).position = local.position;
 #ifdef NORMAL
     (*in).normal = local.normal;

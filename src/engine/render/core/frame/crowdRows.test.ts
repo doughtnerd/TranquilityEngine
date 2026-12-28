@@ -301,7 +301,7 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
     expect(said()).toEqual([]);
   });
 
-  it("says once a material, by name, that its vertex code is not run on a crowd, and nothing of fragment code", async () => {
+  it("says once a material, by name, that a displacement is not applied on a crowd, and nothing of fragment code", async () => {
     const layer = (owner: string, slot: "vertex.position" | "albedoBlock", wgsl: string): (() => void) =>
       registerMaterialFeatures({ name: owner, plugin: { owner, slots: [{ slot, wgsl }] }, claims: (source) => source.kind === "surface" });
     const removers = [layer("tinted", "albedoBlock", "surface.albedo *= 0.5;")];
@@ -317,7 +317,7 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
       for (let i = 0; i < 5; i++) await frame(s, world);
       // the agents' material and the cards'
       expect(said()).toHaveLength(2);
-      for (const line of said()) expect(line).toMatch(/crowds: the material "[^"]*" of models\/walker\.glb has vertex code, which a crowd draws and casts without/);
+      for (const line of said()) expect(line).toMatch(/crowds: the material "[^"]*" of models\/walker\.glb has vertex code: a displacement by it is not applied on a crowd, in view or in shadow/);
       expect(new Set(said()).size).toBe(2);
     } finally {
       for (const remove of removers) remove();
