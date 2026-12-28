@@ -12,6 +12,7 @@ import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, Material, SceneManager } from "../../../index";
 import { DEFAULT_SLOT } from "../../../scene/models";
 import { steadyAllocations } from "../../../tests/allocationProfile";
+import type { SlotContribution } from "../../feature/slots";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
 import { MATERIAL, MATERIAL_SAMPLER, MATERIAL_SURFACE_CUTOUT, MATERIAL_SURFACE_OPAQUE, SHADING_MODEL_EYE, SHADING_MODEL_HAIR, SHADING_MODEL_SKIN, STATUS_OK, SURFACE_FLAGS } from "../abi";
@@ -20,7 +21,7 @@ import { HostBuffers } from "../HostBuffers";
 import { CoreSurface } from "./CoreSurface";
 import { hairSkinEyeResolver } from "./hairSkinEye";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
-import { registerMaterialResolver } from "./materialResolvers";
+import { registerMaterialFeatures, registerMaterialResolver } from "./materialResolvers";
 import { materialRowsWith, materialRunsOf, type MaterialRowState, type MaterialTextureRef, type MaterialTextureSource } from "./materialRows";
 import { ShaderRegistry, shaderRegistry, type MaterialShader, type ShaderCode } from "./shaderRegistry";
 
@@ -476,6 +477,34 @@ describe("the core frame's hair, skin and eye materials (task D18′)", () => {
     frames(3);
     expect([columns(eye).shader, columns(eye).values]).toEqual([EYE_SHADER, [0, 0, 0, 0]]); // zeroes: no iris, no ring
     expect(said()).toEqual([LIGHTS, "[myco] m/eye.material.json: the render core has no buffer left for the eye's values; it draws without its iris"]);
+  });
+
+  it("shares an eye with a plugin that has values of its own, and says by name a texture slot the two both want", async () => {
+    files["m/eye.material.json"] = material({ shader: "eye", irisRadius: 0.2, irisDepth: 3 });
+    register();
+    const plugin = (owner: string, textures: SlotContribution["textures"]): SlotContribution => ({
+      owner,
+      slots: [{ slot: "fragment.alpha", wgsl: `surface.alpha *= plugin.${owner}.level;` }],
+      uniforms: [{ name: "level", type: "f32" }],
+      textures,
+    });
+    const claims = (s: { settings: { shader: string } | null }): boolean => s.settings?.shader === "eye";
+    // the first takes a texture in slot 9; the second three more, down to the sclera map's 6
+    const wide = ["a", "b", "c"].map((name) => ({ name, dim: "2d" as const }));
+    for (const [owner, textures, level] of [["wet", [{ name: "film", dim: "2d" }], 0.5], ["wide", wide, 0.25]] as const) {
+      removers.push(registerMaterialFeatures({ name: owner, plugin: plugin(owner, textures), claims, write: (_s, out) => out.set("level", level) }));
+    }
+    const sent = vi.spyOn(HostBuffers.prototype, "write"), blocks: number[][] = [];
+    const eye = slotOf("m/eye.material.json");
+    await start();
+    for (const call of sent.mock.calls) if (call[2].byteLength === 1024) blocks.push(Array.from(new Float32Array(call[2].slice().buffer)));
+    const registry = shaderRegistry(context.host), c = columns(eye);
+    const features = context.host.table(MATERIAL).features[(eye.handle & 0x3fffff) * 2];
+    expect([c.shader, features, c.values[2]]).toEqual([EYE_SHADER, 1 << registry.featureBit("PLUGIN_wet"), 1024]);
+    near(blocks.at(-1)!.slice(0, 2), [0.2, 3]);
+    near(blocks.at(-1)!.slice(252), [0.5, 0, 0, 0]);
+    expect(said().filter((t) => t.includes("left off"))).toEqual([expect.stringMatching(/plugin "wide" is left off material "m\/eye\.material\.json": its shader's text declares by hand a binding/)]);
+    expect(registry.refusals()).toBe(0);
   });
 
   it("claims those three alone: a subsurface material is still said, by name, not to be drawn", async () => {
