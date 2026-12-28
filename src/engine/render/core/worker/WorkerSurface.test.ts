@@ -14,8 +14,13 @@ import { Light } from "../../components";
 import { Graphics } from "../../Graphics";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import type { RenderSurface } from "../../RenderSurface";
+import { meshesIfLoaded } from "../../../scene/models";
+import { DRAW_FLAGS, NO_INDEX } from "../../../scene/partition/cellFile";
+import { hlodProxiesOf } from "../../hlod/proxies";
+import { STATIC_ROW, staticBlockRoute, type StaticBlockCell } from "../../staticBlocks";
 import { CAPACITIES, FRAME_SETTINGS, LIGHT, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
-import { MESH_STREAMS, STATUS_OK } from "../abi";
+import { ERROR, MESH_STREAMS, RING_HEADER, STATUS_DEVICE, STATUS_OK, WIRE_HEADER } from "../abi";
+import { RING_DATA } from "../rings";
 import { coreBuffers } from "../coreBuffers";
 import { CoreHost as CoreHostClass, type CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
@@ -1567,6 +1572,58 @@ describe("the core frame in a worker: mesh bytes, texture levels and answers (W1
     expect(error).not.toHaveBeenCalled();
   });
 
+  it("what the worker's device refuses names the material's file, as on the page (Q9)", async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "m/brick.material.json": { format: "myco.material@1" } }));
+    const cores: CoreHost[] = [];
+    const create = CoreHostClass.create.bind(CoreHostClass);
+    vi.spyOn(CoreHostClass, "create").mockImplementation(async (feeds, options) => {
+      const host = await create(feeds, options);
+      if (options?.device === "null") cores.push(host);
+      return host;
+    });
+    const world = World.require();
+    scene();
+    GameObject.create("brick").addBehavior(MeshRenderer, { mesh: "builtin:sphere", material: "m/brick.material.json" } as never);
+    const s = surface(world, new FakeWorker());
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 2);
+    // The worker core's error ring and its words, stood in for at the module's edge (as `materialRows.test.ts` does:
+    // the null device refuses nothing a true frame asks): one refusal a material row, of rows 1 to 4 and one no feed
+    // wrote. The ring lies in the arguments block, past what a call of the frame writes there.
+    expect(cores).toHaveLength(1);
+    const memory = cores[0]!.memory, own = memory.call, rows = [1, 2, 3, 4, 9999], RING_AT = 2048;
+    let told = false;
+    const call = {
+      ...own,
+      errors_ptr: () => {
+        if (told) return own.errors_ptr();
+        const at = own.args_ptr() + RING_AT, data = new DataView(memory.data.buffer), h = RING_HEADER.fields, f = ERROR.fields;
+        data.setUint32(at + h.head.offset, rows.length * ERROR.stride, true);
+        data.setUint32(at + h.tail.offset, 0, true);
+        data.setUint32(at + h.capacity.offset, 1024, true);
+        rows.forEach((row, i) => {
+          const record = at + RING_DATA + i * ERROR.stride;
+          data.setUint16(record + WIRE_HEADER.opcode, ERROR.opcode, true);
+          data.setUint16(record + f.code.offset, STATUS_DEVICE, true);
+          data.setUint32(record + f.textId.offset, 0x72650000 + row, true);
+          data.setUint32(record + f.arg.offset, row, true);
+        });
+        return at;
+      },
+      errors_ack: () => void (told = true),
+      error_text: (id: number, at: number, room: number) =>
+        new TextEncoder().encodeInto(`material row ${id - 0x72650000} is not drawn: the device refused the bind group gbuffer/material/scene: a rule`, new Uint8Array(memory.data.buffer, at, room)).written,
+    };
+    Object.defineProperty(memory, "call", { value: call });
+    await frames(s, world, 3);
+    const refusals = warn.mock.calls.map((c) => String(c[0])).filter((text) => text.includes("is not drawn: the device refused"));
+    expect(refusals).toHaveLength(rows.length);
+    expect(refusals.filter((text) => text.includes('error: material "m/brick.material.json" is not drawn: the device refused the bind group'))).toHaveLength(1);
+    expect(refusals.at(-1)).toContain("error: material row 9999 is not drawn"); // a row no feed wrote
+  });
+
   it("bytes are sent again once after the worker's device is replaced", async () => {
     const world = World.require();
     scene();
@@ -1988,6 +2045,147 @@ describe("the core frame in a worker: what is said once is said once a World (V7
     expect(cut()).toHaveLength(2);
     expect(uploadsOf(worker, "worldGone").flat()).toHaveLength(1);
     expect(s.diagnostics().device).toMatchObject({ state: "ready", failures: 1 });
+  });
+
+  it("still tells the worker when its device is lost and replaced between the release and the next frame (FX23)", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const { gpu, devices } = standInGpu();
+    const worker = new FakeWorker(null, workerClock(), gpu);
+    const s = await drawnShort(worker);
+    s.releaseWorld();
+    const second = await nextWorld();
+    room = 2;
+    const sent = worker.frames().length;
+    devices.at(-1)!.lose("the driver was reset");
+    for (let i = 0; i < 20 && s.diagnostics().device?.failures !== 1; i++) await settle();
+    for (let i = 0; i < 20 && s.diagnostics().device?.state !== "ready"; i++) await settle();
+    expect(s.diagnostics().device).toMatchObject({ state: "ready", failures: 1 });
+    expect(devices).toHaveLength(2);
+    expect(worker.frames()).toHaveLength(sent); // the whole loss passed with no frame to carry it
+    await frames(s, second, 10);
+    expect(uploadsOf(worker, "worldGone").flat()).toHaveLength(1);
+    expect(cut()).toHaveLength(2);
+  });
+});
+
+describe("the core frame in a worker: a static cell and its HLOD proxy wait for the worker's pipelines (Q2)", { timeout: 60_000 }, () => {
+  /** The pipelines the worker's core says are still to be made (a device that takes a while over them), or null: its own count. */
+  let compiling: number | null = null;
+  /** The page half's own diagnostics read since the last look: the page module makes no pipeline and must not be asked. */
+  let pageReads = 0;
+
+  beforeEach(() => {
+    compiling = null;
+    pageReads = 0;
+    const own = CoreHostClass.prototype.diagnostics;
+    vi.spyOn(CoreHostClass.prototype, "diagnostics").mockImplementation(function (this: CoreHost) {
+      const d = own.call(this);
+      if (this.device === "page") pageReads++;
+      else if (compiling !== null) d.pipelinesPending = compiling;
+      return d;
+    });
+  });
+
+  /** A cell of one cube in front of the cameras. */
+  function cubeCell(key: number): StaticBlockCell {
+    const words = new Uint32Array(STATIC_ROW.WORDS), floats = new Float32Array(words.buffer);
+    words[STATIC_ROW.MATERIAL] = NO_INDEX;
+    words[STATIC_ROW.FLAGS] = DRAW_FLAGS.CASTS | DRAW_FLAGS.RECEIVES;
+    floats.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 3], STATIC_ROW.MATRIX);
+    return { key, header: { origin: [0, 0, 0], assets: [0], layerRuns: [{ layer: 0, draws: 1 }] }, json: { statics: { entries: [], materialSets: [] } }, draws: { words, floats, rows: 1 } };
+  }
+
+  /** A World with a cell's proxy decoded, drawn by a worker for a while; its cell's blocks and its proxies. */
+  async function drawnWithProxy(worker: FakeWorker) {
+    const world = World.require();
+    scene();
+    const route = staticBlockRoute(world), proxies = hlodProxiesOf(world);
+    route.bind(["builtin:cube"]);
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 2);
+    return { world, route, proxies, s };
+  }
+
+  function decode(proxies: ReturnType<typeof hlodProxiesOf>): void {
+    const header = { cell: "0,0,0", layer: "hlod", origin: [0, 0, 3], bounds: [-0.5, -0.5, 2.5, 0.5, 0.5, 3.5], triangles: 12, sourceTriangles: 48, materials: [""], casterTexel: 2 };
+    proxies.decoded.push({ header: header as never, meshes: meshesIfLoaded("builtin:cube")! });
+    proxies.opacity = new Float32Array([0]);
+    proxies.version++;
+  }
+
+  it("neither is ready while the worker compiles what the frame that listed it asked for, and both are once it has", async () => {
+    const { world, route, proxies, s } = await drawnWithProxy(new FakeWorker());
+    compiling = 3;
+    route.blocks.show(cubeCell(7), 1);
+    decode(proxies);
+    const states: boolean[] = [];
+    for (let i = 0; i < 8; i++) {
+      await frames(s, world, 1);
+      states.push(route.blocks.drawn(7), proxies.drawable!(0));
+    }
+    expect(states, "the cell's proxy stands in for it, and the proxy waits too").toEqual(states.map(() => false));
+    compiling = 0;
+    await frames(s, world, 3);
+    expect([route.blocks.drawn(7), proxies.drawable!(0)]).toEqual([true, true]);
+    // another object's pipelines are not theirs
+    compiling = 2;
+    await frames(s, world, 3);
+    expect([route.blocks.drawn(7), proxies.drawable!(0)]).toEqual([true, true]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("an answer to a frame before the one that listed it says nothing of its pipelines", async () => {
+    const worker = new FakeWorker();
+    const { world, route, proxies, s } = await drawnWithProxy(worker);
+    compiling = 0;
+    worker.hold = true;
+    await frames(s, world, 1); // a frame without them, its answer (none pending) on its way
+    compiling = 3;
+    route.blocks.show(cubeCell(7), 1);
+    decode(proxies);
+    await frames(s, world, 1); // the frame that lists the cell: its pipelines are asked for here
+    const quiet = [route.blocks.drawn(7), proxies.drawable!(0)];
+    worker.release(); // both answers, the one with none pending first
+    await settle();
+    for (let i = 0; i < 4; i++) {
+      await frames(s, world, 1);
+      quiet.push(route.blocks.drawn(7), proxies.drawable!(0));
+    }
+    expect(quiet).toEqual(quiet.map(() => false));
+    compiling = 0;
+    await frames(s, world, 3);
+    expect([route.blocks.drawn(7), proxies.drawable!(0)]).toEqual([true, true]);
+  });
+
+  it("waits again for a worker started in a dead one's place, and reads the page module's own count for neither", async () => {
+    const workers: FakeWorker[] = [];
+    const world = World.require();
+    scene();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube"]);
+    const s = surface(world, () => {
+      const made = new FakeWorker();
+      workers.push(made);
+      return made;
+    });
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    compiling = 3;
+    route.blocks.show(cubeCell(7), 1);
+    await frames(s, world, 4);
+    pageReads = 0;
+    await frames(s, world, 2);
+    expect(pageReads).toBe(0);
+    workers[0]!.onerror!({ message: "crash" });
+    await settle();
+    await frames(s, world, 4);
+    expect(workers).toHaveLength(2);
+    expect(route.blocks.drawn(7)).toBe(false);
+    compiling = 0;
+    await frames(s, world, 3);
+    expect(route.blocks.drawn(7)).toBe(true);
   });
 });
 

@@ -34,6 +34,17 @@ export function errorWords(memory: CoreMemory, textId: number): string | null {
   if (length === 0) return null;
   memory.sync();
   // (copied: a decoder takes no view of a shared memory)
-  const words = decoder.decode(new Uint8Array(memory.data.buffer, at, length).slice());
-  return words.replace(/^material row (\d+)/, (whole, row: string) => names.get(memory)?.(Number(row)) ?? whole);
+  return materialsNamed(memory, decoder.decode(new Uint8Array(memory.data.buffer, at, length).slice()));
+}
+
+/**
+ * `text` with the material's name in the place of its row, where it is about one: the words of an error, or the whole
+ * line a worker's core said with them (`worker/protocol.ts`' `warned`: the worker has the rows and no names, and
+ * `memory` is the page half's, whose feeds wrote them).
+ */
+export function materialsNamed(memory: CoreMemory, text: string): string {
+  return text.replace(/(^|error: )material row (\d+)/, (whole, before: string, row: string) => {
+    const name = names.get(memory)?.(Number(row));
+    return name == null ? whole : before + name;
+  });
 }

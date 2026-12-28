@@ -2397,7 +2397,9 @@ The additions, with the task that reads each:
   from the first at generation 0, so row and generation name another object than the one the worker holds there. The
   page's feed (`worker/packetFeed.ts`) sets the bit in each whole packet until the worker answers that it applied
   one; `packet_apply` then makes every live row fresh (so a drawable's plan starts `prev_world` at `world`, and no
-  velocity is made of two objects' places) and takes a row it had retired into use again. A merge keeps the bit.
+  velocity is made of two objects' places) and takes a row it had retired into use again. The plan that reads the
+  packet forgets every LOD level and crossfade kept by group row and by view key, whose names are given out again too
+  (task FX23), so a group starts at the level its height gives, with no fade. A merge keeps the bit.
 - **An annotation, no layout.** `ViewParams.layer_mask` (table 20) lists the occlusion stage beside the lights loop
   as its readers (task O1's whole-frame occlusion reads it). The loops a column lists are in no version: the
   generated file's `loops` changes, `ABI_VERSION` does not.
@@ -3411,7 +3413,8 @@ list and whose `arg` is the material's row, the pipeline's key, or 0. **`error_t
 writes the words of such an id at `out_ptr` (UTF-8, whole characters) and answers their bytes, 0 for any
 other id. Said once a pipeline (its label and key:
 "the pipeline … was not made: …"), once a pass and material row ("material row 3 is not drawn: the device refused the
-bind group …", "… casts no shadow: …"; the host puts the material's path in the row's place), and once a label for any
+bind group …", "… casts no shadow: …"; the host puts the material's path in the row's place; a worker's host has no paths, and hands the line to the
+page, which does and warns: `warned`, `worker/protocol.ts`), and once a label for any
 other bind group, shader module, fallback texture or sampler (when the next frame begins). After the words comes the
 rule the null device names, the browser's message for a pipeline, else what the `DeviceError` means. The core names
 64; the last place says that the rest is not. **The draws left out** for a refused group are counted with those of a

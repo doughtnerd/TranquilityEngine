@@ -46,13 +46,13 @@ import type { CoreDraw } from "../DrawLog";
  * 5: CM3's seam S0b (a frame's buffers and readback requests among its uploads; `framed`'s readbacks). 6: CM3's task
  * W12a (the `meshFree` upload; a frame's `spares` and `framed`'s `spares`, the buffers each side hands back to be
  * used again, so a steady frame that writes and reads back buffers allocates none on either thread). 7: CM3's task FX20
- * (the `worldGone` upload).
+ * (the `worldGone` upload). 8: CM3's task FX23 (`framed`'s `pipelinesPending`; the `warned` message).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 7;
+export const WORKER_PROTOCOL = 8;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
@@ -205,7 +205,10 @@ export type FromWorker =
    * `workerMs` the draw's CPU time in the worker (begin, apply, plan, execute); `gpuDoneMs` from the end of the draw to
    * the GPU's completion of its work. **The frame stats the core answers** (`FrameStatsWriter`, as the page's core frame
    * fills them): `gpuMs` (NaN while no pass is timed) and `passMs` (null likewise), a few frames late as on the page;
-   * `drawListsMs`, `pipelinesMade`, `shadersMade` this frame's.
+   * `drawListsMs`, `pipelinesMade`, `shadersMade` this frame's. `pipelinesPending` (FX23): the pipelines the worker's
+   * core had asked for and not made yet once this frame's draws were recorded, whoever's they are (0 for a frame that
+   * did not run: read it only where `status` is `STATUS_OK`); with `id`, it says when what a frame listed can draw
+   * (`pagePipelines.ts`).
    *
    * **What the page reads back** (W11): `answers`, the planned frame's visibility and LOD answers ({@link FrameAnswers};
    * transferred; null when the page gave no buffer and nothing was planned); `draws`, the frame's draws from the null
@@ -233,6 +236,7 @@ export type FromWorker =
       readonly drawListsMs: number;
       readonly pipelinesMade: number;
       readonly shadersMade: number;
+      readonly pipelinesPending: number;
       readonly buffer: ArrayBuffer;
       readonly answers: FrameAnswers | null;
       readonly draws: readonly WorkerDraw[] | null;
@@ -250,11 +254,17 @@ export type FromWorker =
       readonly failures: number;
       readonly failure: { readonly kind: "error" | "lost"; readonly message: string } | null;
     }
+  /**
+   * The worker's core reported an error (FX23): the line `CoreHost` would warn of, `text`, for the page's console, once
+   * a kind of error and World. The page puts a material's file in the place of its row (`errorWords.ts`), which only
+   * the page can. At any time, `dispose` included.
+   */
+  | { readonly type: "warned"; readonly text: string }
   /** The worker let go of everything: it may be terminated. */
   | { readonly type: "disposed" };
 
 const TO_WORKER = new Set<string>(["start", "canvas", "resize", "frame", "visibility", "dispose"]);
-const FROM_WORKER = new Set<string>(["ready", "failed", "presenting", "framed", "device", "disposed"]);
+const FROM_WORKER = new Set<string>(["ready", "failed", "presenting", "framed", "device", "warned", "disposed"]);
 
 /** Whether `data` is a message the page sends (the worker ignores anything else posted to it). */
 export function isToWorker(data: unknown): data is ToWorker {

@@ -400,6 +400,16 @@ pub fn forget_group(state: &mut LodState, row: u32) {
     }
 }
 
+/// Forgets every view's hysteresis, crossfades and levels drawn: the group rows and the view keys name other groups and
+/// cameras from this frame on (a page made again, `SceneOut::new_page`). The next [`run`] starts each view as one never
+/// seen: every group at the level its height gives, with no fade.
+pub fn forget(state: &mut LodState) {
+    // a slot is cleared as a view takes it (`reset_slot`)
+    for slot in &mut state.slot {
+        slot.used = false;
+    }
+}
+
 // --- Memory -----------------------------------------------------------------------------------------------------
 
 /// `values` (`old_blocks` blocks of `old_stride` entries) as `blocks` blocks of `stride`, each keeping what its old

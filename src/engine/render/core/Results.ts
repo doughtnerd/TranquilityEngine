@@ -170,7 +170,11 @@ export class Results {
   private sink: ResultSink | null = null;
   private sinkFrame = 0;
 
-  constructor(private readonly memory: CoreMemory) {}
+  /** @param warn where an error's line goes ({@link readErrors}): the console, or the page of a worker's core (`CoreHostOptions.warn`) */
+  constructor(
+    private readonly memory: CoreMemory,
+    private readonly warn: (text: string) => void = (text) => console.warn(text),
+  ) {}
 
   /**
    * The results ring's records the core produced and the host has not acknowledged, oldest first: pass times,
@@ -304,7 +308,7 @@ export class Results {
     // something of a frame left out (`listShort.ts`), by name with the count
     const short = listShortText(code, text, arg);
     if (short !== null) {
-      console.warn(`[myco] the render core reported a list cut short: ${short}. A list is reported once; the core's diagnostics count every report (errorsReported).`);
+      this.warn(`[myco] the render core reported a list cut short: ${short}. A list is reported once; the core's diagnostics count every report (errorsReported).`);
       return;
     }
     // what the core itself has words for (`errorWords.ts`): a refusal, by name
@@ -314,6 +318,6 @@ export class Results {
       (code === STATUS_BAD_ARGUMENT && text === 0
         ? `frame ${arg} was skipped: its settings count more view, pass or cascade rows than its capacities hold (a feed raised a count and not the capacity)`
         : `code ${code}, severity ${data.getUint8(at + f.severity.offset)}, text ${text}, argument ${arg}`);
-    console.warn(`[myco] the render core reported an error: ${what}. An error of this kind is reported once; the core's diagnostics count every one (errorsReported).`);
+    this.warn(`[myco] the render core reported an error: ${what}. An error of this kind is reported once; the core's diagnostics count every one (errorsReported).`);
   };
 }

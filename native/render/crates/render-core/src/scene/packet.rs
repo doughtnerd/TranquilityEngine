@@ -59,8 +59,10 @@
 //! rows name other objects than the ones the worker holds under the same rows and generations. The page's host flags
 //! its resync `packet_flags::NEW_PAGE` until the worker has applied one, and [`apply`] then takes no row of it for the
 //! object it held there: every generation is the packet's, a row retired here is in use again, and every live row is
-//! fresh again (as a merged packet's re-used row is), so a drawable has no previous matrix of another's. A resync
-//! without the flag is of the same objects, whose motion is kept.
+//! fresh again (as a merged packet's re-used row is), so a drawable has no previous matrix of another's. The plan
+//! that reads it is told (`SceneOut::new_page`), and forgets the LOD levels and crossfades it kept by group row and by
+//! view key, which name other groups and cameras now (task FX23). A resync without the flag is of the same objects,
+//! whose motion and levels are kept.
 //!
 //! # What a packet cannot do to the worker
 //!
@@ -1095,8 +1097,11 @@ pub fn apply(core: &mut Core, packet: &[u8]) -> bool {
         rows,
         log_rows,
         stale_writes,
+        new_page: told,
         ..
     } = &mut core.scene;
+    // until a plan has read it: the stages forget what they keep by row and by view
+    *told |= new_page;
 
     let mut at = HEADER + FRAME_SECTION;
     for _ in 1..header.section_count {

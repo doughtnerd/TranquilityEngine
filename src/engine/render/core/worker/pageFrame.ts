@@ -26,7 +26,8 @@
  * **The answers** (task W11): the row writers' `apply` runs when the worker answers a frame ({@link PageFrame.answered}),
  * after the worker's plan's answers (the drawables' `vis_mask`, the LOD groups' `level` and `hidden`) are copied into
  * the page module's own columns, where `frame/visibilityAnswer.ts` reads them: the answer of the frame the worker drew
- * last, one or two page frames before the one the page builds (the frames in flight, `pacing.ts`).
+ * last, one or two page frames before the one the page builds (the frames in flight, `pacing.ts`). What waits for the
+ * core's pipelines (a static cell, an HLOD proxy) reads them in the same answers (`pagePipelines.ts`, task FX23).
  *
  * The page-side module holds one staging store (`CoreBusyError`): a second World drawn in a worker waits for the first,
  * as `CoreSurface` does for the browser build, which a World drawn on the page (or a worker that could not start)
@@ -54,9 +55,12 @@ import { coreFrameHooks, type CoreFrameContext, type RowWriter, type RowWriterFa
 import { WorldScan, WorldWarnings } from "../frame/worldScan";
 import { DRAWABLE, LOD_GROUP } from "../abi";
 import { provideBuffers } from "../coreBuffers";
+import { providePipelines } from "../corePipelines";
+import { materialsNamed } from "../errorWords";
 import { MAX_RESTARTS, RestartBound } from "../restartBound";
 import { PacketFeed, type Packet, type PacketSink } from "./packetFeed";
 import { PageBuffers } from "./pageBuffers";
+import { PagePipelines } from "./pagePipelines";
 import { PageUploads, type TakenUploads } from "./pageUploads";
 import type { FrameAnswers, WorkerReadback } from "./protocol";
 
@@ -146,6 +150,8 @@ export class PageFrame {
   private uploads = new PageUploads();
   /** The host's buffers in the worker (`pageBuffers.ts`), the port `coreBuffers(host)` answers for this half's host. */
   private buffers: PageBuffers | null = null;
+  /** Which frames' pipelines the worker's core has made (`pagePipelines.ts`), the port `corePipelines(host)` answers for this half's hosts. */
+  private readonly pipelines = new PagePipelines();
   /** A view of each answers buffer the worker handed back, while the buffer lives: its bytes and its words. */
   private readonly answerBytes = new WeakMap<ArrayBuffer, Uint8Array>();
   private readonly answerWords = new WeakMap<ArrayBuffer, Uint32Array>();
@@ -219,6 +225,7 @@ export class PageFrame {
     host.memory.tap = this.uploads; // before any writer hands the module a byte
     // before any writer asks for the host's buffers: theirs are the worker's (`coreBuffers.ts`)
     provideBuffers(host, (this.buffers = new PageBuffers(host, this.uploads)));
+    providePipelines(host, this.pipelines); // (nor is a pipeline made here)
     const parts = this.parts;
     const renderHost = (this.renderHost = new CoreRenderHost({ core: host, settings: parts.settings, cannotDraw: this.cannotDraw, pixelGrid: parts.pixelGrid, world: parts.world }));
     const context: CoreFrameContext = { host, renderHost, cannotDraw: this.cannotDraw, settings: parts.settings, pixelGrid: parts.pixelGrid };
@@ -343,7 +350,23 @@ export class PageFrame {
 
   /** The worker missed a packet (it dropped one, or one was lost): the next packet brings it whole. */
   resyncNext(): void {
+    this.pipelines.missed();
     this.packets.resyncNext();
+  }
+
+  /** A line the worker's core said, with the material's file in the place of its row (`errorWords.ts`): this half's writers wrote the rows. */
+  named(text: string): string {
+    return this.host ? materialsNamed(this.host.memory, text) : text;
+  }
+
+  /** The packet {@link frame} last built went to the worker as `frame` message `id`. */
+  sent(id: number): void {
+    this.pipelines.sent(id);
+  }
+
+  /** The worker drew `frame` message `id` (its `execute_frame` answered well), `pending` pipelines still to be made after it. */
+  drew(id: number, pending: number): void {
+    this.pipelines.drew(id, pending);
   }
 
   /**
@@ -353,6 +376,7 @@ export class PageFrame {
    */
   deviceReplaced(): void {
     this.host?.deviceReplacedElsewhere(); // (a core being started again hands everything over anyway)
+    this.pipelines.forget();
     this.packets.resyncNext();
   }
 
