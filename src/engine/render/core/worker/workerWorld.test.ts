@@ -286,6 +286,7 @@ describe("what a row writer registers and declares, its core in a worker (W12b)"
     await d.frames(1);
     const passes = new HostPasses(() => host!, () => {});
     passes.declare(fill);
+    shaderRegistry(host!).featureBit("SNOW"); // (so that the plugin's feature has not the bit a core gives first)
     expect(shaderRegistry(host!).registerPlugin({ owner: "wind", slots: [{ slot: "fragment.alpha", wgsl: "surface.alpha *= 0.25;" }] }, "WIND")).toBe(true);
     const bit = shaderRegistry(host!).featureBit("WIND");
     const inWorker = (): { ran: number; bit: number } => {
