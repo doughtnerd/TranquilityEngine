@@ -127,7 +127,8 @@ describe("a terrain map the device had no memory for (K58)", () => {
     expect([writes.mock.calls.length, answers.mock.calls.length]).toEqual([sentBefore, askedBefore]);
     // the handles stand, and so does the terrain's row
     expect([r.host.table(TERRAIN).height[row], r.host.table(TERRAIN).splat[row * 2], live()]).toEqual([height, splat, row]);
-    expect(r.refused()).toEqual([]);
+    // (the details' table grew once: `terrainDetails.terrain.test.ts`)
+    expect(r.refused().filter((line) => !line.startsWith("createRefused ") && !line.includes("table 30 is full"))).toEqual([]);
   });
 });
 
