@@ -178,6 +178,16 @@ export class Handles {
     return true;
   }
 
+  /**
+   * How many rows {@link alloc} can surely still give of `table` before the next `frame_begin`: 0 for a table on demand
+   * nobody asked for yet. For a writer that learns inside the write window how many it wants: with no room it asks for
+   * them ({@link reserve}) and makes them in the next frame, where an `alloc` would count and warn of a row lost.
+   */
+  room(table: RowTableId): number {
+    if (this.asked[table] === 0) return 0;
+    return Math.max(0, this.reserved[table]! - 1 - this.live[table]! - this.freedNow[table]! - this.freedBefore[table]!);
+  }
+
   /** Fills `table`'s pool again from the core; `scratch` is an address the core may write the handles at. */
   private refill(table: RowTableId, scratch: number): void {
     const pool = this.pools[table]!;

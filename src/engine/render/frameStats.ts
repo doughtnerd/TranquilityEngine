@@ -72,7 +72,8 @@ export interface FrameStats {
   /**
    * Cluster mesh instances with at least one cluster drawn, summed over the cameras' views (an instance in two
    * views counts twice); the renderer the render core's frame replaces adds the shadow maps' views, the core's frame
-   * does not. These three cluster counters (ADR 0788) are read back from the GPU, so they lag the frame by 2–3 frames; they are 0 where clusters don't draw (WebGL2, a headless game, `Graphics.clusters` off).
+   * does not. These three cluster counters (ADR 0788) are read back from the GPU, so they lag the frame by
+   * 2–3 frames; they are 0 where clusters don't draw (WebGL2, a headless game, `Graphics.clusters` off).
    */
   readonly clusterInstances: number;
   /** Clusters drawn, over the same views (lags 2–3 frames; see `clusterInstances`). */

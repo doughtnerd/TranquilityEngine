@@ -2,7 +2,7 @@
 // through its own interface, against the committed module. The pools, the fallback past them and a full table are
 // covered through `CoreHost` (`CoreHost.test.ts`, "handles"); this file covers how many rows a frame asks for.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DRAWABLE, DRAWABLE_FLAGS, SUBMESH } from "./abi";
+import { DRAWABLE, DRAWABLE_FLAGS, SKIN_INSTANCE, SUBMESH } from "./abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
 import { Handles, POOL_ROWS } from "./Handles";
 import { HANDLE_INDEX_MASK, NO_VIS_SLOT } from "./MeshWriter";
@@ -93,6 +93,20 @@ describe("the supply past the pool", () => {
     }
     expect(calls.mock.calls.length).toBeGreaterThan(0);
     expect(calls.mock.calls.length).toBeLessThanOrEqual(1000);
+    host.plan();
+    expect(host.diagnostics().createRefused).toBe(0);
+  });
+
+  it("says how many rows it can give, freed rows apart until the core has them back, and none of a table nobody asked for (K63)", async () => {
+    frameNumber = 1;
+    const host = await started(10);
+    expect(host.room(SKIN_INSTANCE.id)).toBe(0);
+    const room = host.room(DRAWABLE.id), taken: number[] = [];
+    expect(room).toBeGreaterThan(0);
+    while (host.room(DRAWABLE.id) !== 0) taken.push(host.alloc(DRAWABLE.id));
+    expect([taken.length, taken.includes(0)]).toEqual([room, false]);
+    host.free(DRAWABLE.id, taken[0]!);
+    expect(host.room(DRAWABLE.id)).toBe(0);
     host.plan();
     expect(host.diagnostics().createRefused).toBe(0);
   });

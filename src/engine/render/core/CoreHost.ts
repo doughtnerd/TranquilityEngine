@@ -1018,6 +1018,11 @@ export class CoreHost {
     this.handles.free(table, handle);
   }
 
+  /** How many rows of `table` {@link alloc} can surely give before the next `frame_begin` (`Handles.room`). */
+  room(table: RowTableId): number {
+    return this.handles.room(table);
+  }
+
   /**
    * Task B15: reserves `table` for `objects` more objects (`scene_reserve`), for a loader about to make a scene's
    * objects before the frame that creates them. Reserves since the last `frame_begin` add up: the table has room for

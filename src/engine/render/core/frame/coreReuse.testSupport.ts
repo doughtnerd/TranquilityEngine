@@ -474,12 +474,9 @@ export async function builtAgain(
  * Expects of {@link builtAgain}'s three records that the second is the first, and the third the first but for a draw's
  * places. `places` false: the second too but for a draw's places, for a World whose rows come back in another order
  * than they were made in (its batches then stand in other rows than the first time, and a pass's instances are in
- * batch row order). `growing`: what a build may say of a table that had to grow (a row not made in the frame that
- * found the table full is made in the next: a World that takes rows it held is not told so again).
+ * batch row order).
  */
-export function expectSame(built: Builds, places = true, growing: (line: string) => boolean = () => false): void {
-  const said = (drawn: Drawn): Drawn => ({ ...drawn, refused: drawn.refused.filter((line) => !growing(line)) });
-  const first = said(built.first), second = said(built.second), between = said(built.between);
+export function expectSame({ first, second, between }: Builds, places = true): void {
   expect(first.refused).toEqual([]);
   if (places) expect(second).toEqual(first);
   else expect(loosely(second)).toEqual(loosely(first));

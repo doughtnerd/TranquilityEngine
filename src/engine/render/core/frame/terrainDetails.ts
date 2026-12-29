@@ -684,7 +684,7 @@ export class TerrainDetailRows {
     for (let p = 0; p < n; p++) {
       if (!chunk.rows[p]) {
         // (a slot names its row: a row given now has its instances written)
-        if ((chunk.rows[p] = host.alloc(TERRAIN_DETAIL.id)) === 0) short++;
+        if ((chunk.rows[p] = host.room(TERRAIN_DETAIL.id) === 0 ? 0 : host.alloc(TERRAIN_DETAIL.id)) === 0) short++;
         else chunk.dirty = chunk.stale = true;
       }
       if (!chunk.firsts[p]) {
@@ -692,7 +692,7 @@ export class TerrainDetailRows {
         else chunk.dirty = chunk.stale = true;
       }
     }
-    if (short > 0) host.reserve(TERRAIN_DETAIL.id, short); // the table has no rows until it is asked for some
+    if (short > 0) host.reserve(TERRAIN_DETAIL.id, short); // (a chunk is known in the write only: its rows are the next frame's)
     return lacking;
   }
 
