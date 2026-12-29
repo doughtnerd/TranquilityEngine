@@ -16,7 +16,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use gbuffer_host::IN_DEVICE;
-use kinds_host::{Blocks, Culled, Extra, Scene, CASCADE, COLOUR, GEOMETRY, POINT, SPOT};
+use kinds_host::{cube_at, Blocks, Culled, Extra, Scene, CASCADE, COLOUR, GEOMETRY, POINT, SPOT};
+use render_abi::tables::{material_flags, material_surface};
 use render_core::passes::kinds::{And, BuiltIn, Kinds};
 use render_core::Status;
 
@@ -110,6 +111,29 @@ fn a_steady_frame_of_a_stream_kind_and_added_casters_allocates_nothing() {
     let counted = steady(&mut scene, &mut kinds);
     assert_covered(&scene, 2);
     assert_eq!(counted, 0);
+}
+
+/// A batch with a crossfade twin, drawn whole in every view and shadow map, has the twin's pipelines asked for in
+/// each frame beside its own (the register's K60).
+#[test]
+fn a_steady_frame_that_asks_for_a_crossfade_twins_pipelines_allocates_nothing() {
+    let drawn = |twin: bool| {
+        let mut scene = Scene::new();
+        let material = scene.host.material(material_surface::OPAQUE, material_flags::CASTS);
+        let batch = scene.host.batch(scene.made.first.1, material);
+        if twin {
+            scene.host.twin(batch);
+        }
+        scene.made.mover = scene.cast(batch, cube_at([0.0, 0.0, 0.0], 1.0));
+        let counted = steady(&mut scene, &mut BuiltIn::default());
+        assert_covered(&scene, 0);
+        assert_eq!(counted, 0);
+        let [pending, ready, failed] = *scene.host.core.pipeline.pipelines.stats();
+        assert_eq!((pending, failed), (0, 0), "every pipeline is made");
+        ready
+    };
+    let (whole, both) = (drawn(false), drawn(true));
+    assert!(both > whole, "the twin's keys were asked for: {both} against {whole}");
 }
 
 #[test]
