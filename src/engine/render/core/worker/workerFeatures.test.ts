@@ -11,8 +11,12 @@ import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
 import type { RenderFeature, SkinHost } from "../../feature/host";
 import { skinnedSourceOf, type SkinnedMeshSource } from "../../skinning/skinData";
-import { DEFAULT_SLOT, type MeshData, type ModelMesh } from "../../../scene/models";
-import { DRAWABLE, FRAME_SETTINGS, MATERIAL, MESH, MESH_STREAMS, MORPH_WEIGHT, PASS_NAME_GEOMETRY, SKIN_FLAGS, SKIN_INSTANCE, TERRAIN, TERRAIN_DETAIL, TERRAIN_DETAIL_FLAGS, TERRAIN_FLAGS, TERRAIN_PATCH } from "../abi";
+import { modelImpostor } from "../../../models/impostor";
+import { DEFAULT_SLOT, loadModel, meshesIfLoaded, type MeshData, type ModelMesh } from "../../../scene/models";
+import { Light } from "../../components";
+import { LODGroup, MeshRenderer } from "../../meshRenderer";
+import { BATCH, BATCH_FLAGS, DRAWABLE, FRAME_SETTINGS, MATERIAL, MESH, MESH_STREAMS, MORPH_WEIGHT, PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_SHADOW_FIRST, SHADING_MODEL_IMPOSTOR, SKIN_FLAGS, SKIN_INSTANCE, TERRAIN, TERRAIN_DETAIL, TERRAIN_DETAIL_FLAGS, TERRAIN_FLAGS, TERRAIN_PATCH } from "../abi";
+import { image, quad as quadModel } from "../frame/coreReach.testSupport";
 import { coreBuffers } from "../coreBuffers";
 import type { CoreHost } from "../CoreHost";
 import { registerRowWriter, type CoreFrameContext, type RowWriter } from "../frame/hooks";
@@ -20,6 +24,13 @@ import "../frame/parts";
 import { BUFFER_USAGE } from "../HostBuffers";
 import { skinDrawer } from "../frame/skinDrawer";
 import { drive, kinds } from "./workerDrive.testSupport";
+
+/** Models of a test's own, by reference: what the import pipeline would have made (the impostor's case). */
+const injected = vi.hoisted(() => new Map<string, readonly unknown[]>());
+vi.mock("../../../scene/models", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../../scene/models")>();
+  return { ...original, meshesIfLoaded: (ref: string) => (injected.get(ref) as readonly ModelMesh[] | undefined) ?? original.meshesIfLoaded(ref) };
+});
 
 /** Samples a side: 64 cells, so two levels. */
 const N = 65;
@@ -276,5 +287,99 @@ describe("a World's terrain, its core in a worker (W12b)",{ timeout: 60_000 }, (
     GameObject.destroy(node);
     World.require().applyDestroys();
     await d.until(() => terrains(d.worker.host).length === 0);
+  });
+});
+
+describe("a model's impostor level, its core in a worker (K61, for D14 part 2)", { timeout: 60_000 }, () => {
+  it("is drawn there as on the page: the card's batch and material row, its atlases and its block the worker core's own, the casters the last mesh level's", async () => {
+    // `frame/impostorRows.test.ts`' tree: a trunk (two triangles; its coarser level one) and its leaves (one triangle),
+    // the model's impostor at group level 2, in an `LODGroup` of three levels.
+    vi.stubGlobal("createImageBitmap", () => Promise.reject(new Error("no platform decoder in Node")));
+    ends.push(() => vi.unstubAllGlobals());
+    const TREE = "tree.glb", atlas = await image();
+    Assets.addSource(Assets.fromObject({ "opaque.gltf": quadModel(), [`${TREE}.impostor.color.png`]: atlas, [`${TREE}.impostor.normal.png`]: atlas }));
+    await loadModel("opaque.gltf");
+    const whole = meshesIfLoaded("opaque.gltf")![0]!;
+    const impostor = modelImpostor(TREE, { layout: "hemisphere", frames: 4, resolution: 10, center: [0, 0.25, 0], radius: 0.75, roughness: 0.7, metallic: 0.1, key: "k" } as never, 2);
+    const part = (name: string, indices: Uint32Array | Uint16Array): ModelMesh => {
+      const fine = { ...whole, name, data: { ...whole.data, indices, groups: [] } } as ModelMesh & { lods?: unknown };
+      const coarse = { ...whole, name: `${name}, coarse`, data: { ...whole.data, indices: whole.data.indices.slice(0, 3), groups: [] } };
+      fine.lods = { levels: [{ mesh: fine, error: 0, drawError: 0, triangles: indices.length / 3 }, { mesh: coarse, error: 0.01, drawError: 0.01, triangles: 1 }], occluder: null, bounds: [-0.5, -0.5, 0, 0.5, 0.5, 0], pixelError: 1, impostor };
+      return fine;
+    };
+    injected.set(TREE, [part("trunk", whole.data.indices as Uint32Array), part("leaves", whole.data.indices.slice(3) as Uint32Array)]);
+    ends.push(() => injected.clear());
+
+    const eye = GameObject.create("camera");
+    eye.transform!.position.set(0, 0.5, -5);
+    eye.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100, occlusionCulling: false } as never);
+    const sun = GameObject.create("sun");
+    sun.transform!.eulerAngles = [0.9, -0.5, 0];
+    sun.addBehavior(Light, { type: "directional", castShadows: true, sun: true } as never);
+    const node = GameObject.create("group");
+    const group = node.addBehavior(LODGroup, { levels: [0.5, 0.2, 0.01], size: 1, fade: "none" } as never) as LODGroup;
+    group.forceLevel = 2;
+    const tree = GameObject.create(TREE, { parent: node });
+    tree.transform!.position.set(0, 0.5, 0);
+    tree.addBehavior(MeshRenderer, { mesh: TREE } as never);
+
+    let page: CoreHost | null = null;
+    ends.push(registerRowWriter(() => (context): RowWriter => ((page = context.host), { sync() {} })));
+    const d = await drive(World.require(), ends);
+    // (a texture of the worker core's own first, so that its handles and the page's do not agree by accident)
+    expect((d.worker.host.memory.call as unknown as { texture_alloc(width: number, height: number, depth: number, format: number, mips: number): number }).texture_alloc(4, 4, 1, 1, 1)).not.toBe(0);
+    const CARD = BATCH_FLAGS.LIVE | BATCH_FLAGS.IMPOSTOR;
+    const cards = (host: CoreHost): number[] => {
+      const { flags } = host.table(BATCH), out: number[] = [];
+      for (let row = 1; row < flags.length; row++) if ((flags[row]! & CARD) === CARD) out.push(row);
+      return out;
+    };
+    /** A pass's index counts in the frame, sorted: the views draw the card (6) or the two meshes; the sun's maps the meshes. */
+    const counts = (f: { draws: readonly { passName: number; count: number }[] | null }, pass: (name: number) => boolean): string => (f.draws ?? []).filter((draw) => pass(draw.passName)).map((draw) => draw.count).sort((x, y) => x - y).join();
+    const views = (name: number): boolean => name === PASS_NAME_GEOMETRY || name === PASS_NAME_COLOUR;
+    // the sun turns a little each frame, so each frame draws its maps (a light that stands still has them kept)
+    let turn = 0;
+    const framed = (ready: (f: Parameters<Parameters<typeof d.until>[0]>[0]) => boolean) =>
+      d.until((f) => {
+        sun.transform!.eulerAngles = [0.9, -0.5 + (++turn % 2) * 1e-3, 0];
+        return ready(f);
+      }, 400);
+
+    // The card stands once its two atlases are whole (until then the last mesh level stands in), and is drawn alone.
+    const last = await framed((f) => cards(d.worker.host).length === 1 && counts(f, views) === "6,6" && counts(f, (name) => name >= PASS_NAME_SHADOW_FIRST && name < PASS_NAME_SHADOW_FIRST + 4) !== "");
+    const { host } = d.worker, card = cards(host)[0]!;
+    // the same batch row as on the page, flagged as there, with its own mesh of six vertices
+    const b = host.table(BATCH), pb = page!.table(BATCH);
+    expect(cards(page!)).toEqual([card]);
+    expect(b.flags[card]).toBe(BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN | BATCH_FLAGS.IMPOSTOR | BATCH_FLAGS.FADE | BATCH_FLAGS.RECEIVE_SHADOW);
+    expect([b.flags[card], b.fadeBatch[card], b.mesh[card], b.material[card]]).toEqual([pb.flags[card], pb.fadeBatch[card], pb.mesh[card], pb.material[card]]);
+    const mesh = b.mesh[card]! & 0x3fffff;
+    expect([host.table(MESH).vertexCount[mesh], host.table(MESH).indexCount[mesh]]).toEqual([6, 6]);
+    // its material row: the impostor's shading model and parameters as on the page; its two atlases and its block are
+    // the worker core's own texture and buffer handles where the page's row has the page's
+    const row = b.material[card]!, m = host.table(MATERIAL), pm = page!.table(MATERIAL);
+    expect(m.shadingModel[row]).toBe(SHADING_MODEL_IMPOSTOR);
+    expect(Array.from(m.shadingParams.subarray(row * 8, row * 8 + 8))).toEqual(Array.from(pm.shadingParams.subarray(row * 8, row * 8 + 8)));
+    const textures = Array.from(m.textures.subarray(row * 8, row * 8 + 8)), there = Array.from(pm.textures.subarray(row * 8, row * 8 + 8));
+    expect(textures.map((t) => t !== 0)).toEqual([true, true, false, false, false, false, false, false]);
+    expect(there.map((t) => t !== 0)).toEqual([true, true, false, false, false, false, false, false]);
+    expect(textures[0]).not.toBe(textures[1]);
+    expect([textures[0] === there[0], textures[1] === there[1]]).toEqual([false, false]);
+    expect([m.values[row * 4] !== 0, pm.values[row * 4] !== 0, m.values[row * 4 + 2]]).toEqual([true, true, pm.values[row * 4 + 2]]);
+    // both atlases crossed, every level 0 of them, and the worker's device vouched for them
+    const sentOf = (texture: number): number => kinds(d.sent, "texture").filter((u) => u.texture === texture && u.mip === 0).length;
+    expect([sentOf(there[0]!), sentOf(there[1]!)]).toEqual([1, 1]);
+    expect([last.waitingTextures, last.lostTextures, last.refusedBuffers, last.refusedMeshes]).toEqual([null, null, null, null]);
+    // drawn: the card alone in the view's two passes, and the sun's maps draw each mesh's coarser level (3 indices), never the card
+    const shadows = counts(last, (name) => name >= PASS_NAME_SHADOW_FIRST && name < PASS_NAME_SHADOW_FIRST + 4).split(",");
+    expect(new Set(shadows)).toEqual(new Set(["3"]));
+    expect(shadows.length % 2).toBe(0);
+
+    // a mesh level again: the two coarser meshes in the views, no card; and the card again
+    group.forceLevel = 1;
+    await framed((f) => counts(f, views) === "3,3,3,3");
+    group.forceLevel = 2;
+    await framed((f) => counts(f, views) === "6,6");
+    expect(d.worker.said.filter((message) => message.type === "warned")).toEqual([]);
   });
 });
