@@ -604,10 +604,11 @@ fn the_diagnostics_record_carries_the_clusters_shadow_counters_in_its_reserved_w
         }
     }
     // word 1: the two cascade layers the clusters drew into, in the frame they did; word 0 is the GPU's count of
-    // instances (no kernel runs here); words 2 and 3 are no one's
-    assert_eq!(most, [0, 2, 0, 0]);
+    // instances (no kernel runs here); words 2 and 3 are not the clusters' (the meshes and textures the core holds,
+    // `tests/diagnostics_held.rs`)
+    assert_eq!(most[..2], [0, 2]);
     // and the last frame, whose layers are kept, says none
-    assert_eq!(Diagnostics::decode(&record).unwrap().reserved_kinds, [0; 4]);
+    assert_eq!(Diagnostics::decode(&record).unwrap().reserved_kinds[..2], [0; 2]);
 }
 
 /// The frame's errors that say what the shadow plan left out of the clusters' shadows: each one's id and count.

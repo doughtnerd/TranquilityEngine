@@ -4562,8 +4562,16 @@ or never), and `tests/clusters_shadows.rs` holds these rules at 2, 3, 6, 12 poll
 `Diagnostics.reserved_kinds`, read by index: **word 0** the cluster instances drawn into cascades, every shadow
 view summed (an instance once a view that takes it), as the views' counters last read back; **word 1** the cascade
 layers the clusters drew into in the last frame. Both 0 for a frame with no shadow view and for one whose shadow
-kernels did not run. Words 2 and 3 stay 0. What the shadow views' queues had no room for is said on the error ring
-as the early phase's is (words 4 to 6).
+kernels did not run. What the shadow views' queues had no room for is said on the error ring as the early phase's
+is (words 4 to 6).
+
+Words 2 and 3 are not the clusters': they count **what the core holds for the host** (the review's K63), read by
+index as well and named when the layout is next revised. **Word 2** the meshes the core holds anything for
+(`mesh_alloc`'s that `mesh_free` has not given back, committed or not; a row handed to another mesh without a free
+is one). **Word 3** the textures live (`texture_alloc`'s not freed; the core's own white and flat textures are not
+counted). A host that loads, frees everything and loads again reads the same two numbers
+(`tests/diagnostics_held.rs`). The host's buffers (`buffer_alloc`) are not the core's but the boundary's
+(`render-wasm`'s), and have no word: the record has no spare one left.
 
 **What the shadow plan leaves out (the review's K66)** is counted by the plan, not by a kernel, and said on the
 error ring under two ids of its own, past the counters' sixteen words (`clusters::drops::SaidPlan`; severity

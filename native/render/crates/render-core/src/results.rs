@@ -488,7 +488,11 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 ///   0 for a frame the core did not draw the passes of;
 /// - `reserved_kinds` (ruling R141, read by index; task D8b4): word 0 the cluster instances drawn into cascades,
 ///   every shadow view summed, as last read back, and word 1 the cascade layers the clusters drew into in the last
-///   frame ([`crate::clusters::shadow_counted`]); both 0 for a frame with no cluster shadow view; words 2 and 3 are 0;
+///   frame ([`crate::clusters::shadow_counted`]); both 0 for a frame with no cluster shadow view; word 2 the
+///   meshes the core holds anything for (`mesh_alloc`'s that `mesh_free` has not given back:
+///   `passes::PassesState::meshes_held`) and word 3 the textures live (`texture_alloc`'s not freed:
+///   `gpu::GpuContext::textures_live`), read by index too (the review's K63: a host that frees what it loaded reads
+///   what it read before);
 /// - `skinned_vertices` (layout revision 11's word, filled by task D14b): the vertices the last frame's skin kernel
 ///   deformed, those of the instances a view or a shadow map drew (`passes::kinds::Skin::skinned_in`); 0 for a frame
 ///   the kernel did not run in;
@@ -556,8 +560,15 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         // draws of the last frame
         gpu_culled_instances,
         indirect_draws: rings.indirect_draws,
-        // R141, task D8b4: the clusters' shadow counters in words 0 and 1 (`clusters::shadow_counted`)
-        reserved_kinds: [cluster_shadows[0], cluster_shadows[1], 0, 0],
+        // R141, task D8b4: the clusters' shadow counters in words 0 and 1 (`clusters::shadow_counted`); the review's
+        // K63: what the core holds for the host in words 2 and 3, the meshes allocated and not freed and the
+        // textures live
+        reserved_kinds: [
+            cluster_shadows[0],
+            cluster_shadows[1],
+            core.passes.meshes_held(),
+            core.gpu.context.textures_live(),
+        ],
         // (task D14b, K43) the vertices the last frame's skin kernel deformed: those of the instances it drew
         skinned_vertices: passes::kinds::Skin::skinned_in(core),
         // layout revision 11's words, filled by task D17a (the review's K37): what the last frame drew of the
