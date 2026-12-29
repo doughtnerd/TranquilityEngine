@@ -104,6 +104,7 @@ fn settings(number: u32) -> FrameSettings {
         view_count: 1,
         pass_count: 2,
         time: f64::from(number) * 0.1,
+        fade_time: f64::from(number) * 0.1,
         occlusion_buffer: 1,
         occluder_budget: 4000,
         occlusion_views: 1,

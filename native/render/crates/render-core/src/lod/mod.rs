@@ -24,9 +24,14 @@
 //!   (`levelsFrom: "parent"`) and the scene view's level preview. The key (`key_hash`) and the casters flag are the
 //!   view table's.
 //! - **The tier** ([`set_tier`]): `lodBias`, `lodFirstLevel`, `shadowDistance`, `lodCrossfade`.
-//! - **The clock** is `FrameSettings.time`, in seconds: a fade advances by the time since the view was last selected,
-//!   as `selectLevels` advances by its `time` argument. For the core to equal the TypeScript the host writes there the
-//!   clock the visibility service gives the selection (`VisibilityService.now`). No wall clock is read.
+//! - **The clock** is `FrameSettings.fade_time` (layout revision 14), in seconds: a fade advances by its change since
+//!   the view was last selected, as `selectLevels` advances by its `time` argument. For the core to equal the
+//!   TypeScript the host writes there a clock that runs as the one the visibility service gives the selection
+//!   (`VisibilityService.clock`: real time, and a 60th of a second for a frame drawn of a World that did not step).
+//!   It is not `FrameSettings.time`, the game's clock, which stands still while a game is paused and runs at the
+//!   game's time scale: until revision 14 the stage read that one, and a fade in a paused World never ended (the
+//!   review's K68). Only this stage reads `fade_time`; `time` stays the shaders' and the details' wind's. No wall
+//!   clock is read.
 //!
 //! # Units and numbers
 //!
@@ -631,7 +636,8 @@ pub fn run(state: &mut LodState, frame: &mut FrameContext) {
     let g_rows = state.group_rows as usize;
     let group_count = (state.groups as usize).min(g_rows);
     let tier = state.tier;
-    let time = settings.time;
+    // the fades' own clock, not the game's (`settings.time`): the module notes, "The clock"
+    let time = settings.fade_time;
     for v in 0..views as usize {
         let view = state.views_in[v];
         let s = state.view_slot[v] as usize;

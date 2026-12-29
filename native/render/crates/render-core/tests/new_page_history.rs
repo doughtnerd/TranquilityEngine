@@ -58,6 +58,7 @@ impl Page {
             flags,
             view_count: views.len() as u16,
             time: f64::from(number) * 0.1,
+            fade_time: f64::from(number) * 0.1,
             lod_bias: 1.0,
             tier_flags: tier_flags::LOD_CROSSFADE,
             ..FrameSettings::default()
