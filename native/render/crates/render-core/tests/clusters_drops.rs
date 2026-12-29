@@ -4,7 +4,7 @@
 
 mod gbuffer_host;
 
-use render_core::clusters::drops::{self, Said};
+use render_core::clusters::drops::{self, Said, SaidPlan};
 use render_core::clusters::layout::*;
 use render_core::results::{self, Results};
 use render_core::{Capacities, Status};
@@ -145,4 +145,48 @@ fn each_phase_says_its_own_causes_by_the_ids_and_rooms_the_host_names() {
     assert_eq!(plan::ROOM_LATE_INSTANCES, 4_096);
     assert_eq!(plan::ROOM_LATE_NODES, 16_384);
     assert_eq!(plan::ROOM_LATE_CLUSTERS, 65_536);
+}
+
+/// What the shadow plan's memo says of a frame that left out `views` cascade rows and `surfaces` surfaces.
+fn plan_says(said: &mut SaidPlan, results: &mut Results, read: &mut usize, views: u32, surfaces: u32) -> Vec<(u32, u32)> {
+    said.report(results, views, surfaces);
+    let errors = gbuffer_host::errors(results);
+    let new = errors[*read..].iter().map(|error| {
+        assert_eq!((error.severity, error.code), (1, Status::MemoryRefused as u16));
+        (error.text_id, error.arg)
+    });
+    let new = new.collect();
+    *read = errors.len();
+    new
+}
+
+#[test]
+fn what_a_shadow_plan_leaves_out_is_said_once_a_world_by_ids_of_its_own_with_the_count() {
+    // (the review's K66: both were counted and had no reader)
+    let mut results = Results::default();
+    assert!(results::reserve(&mut results, &Capacities::default()).is_ok());
+    let (mut said, mut read) = (SaidPlan::default(), 0);
+    let mut says = |results: &mut Results, views, surfaces| plan_says(&mut said, results, &mut read, views, surfaces);
+    assert_eq!(says(&mut results, 0, 0), [], "nothing left out: nothing said");
+    // the ids, past the counters' sixteen words; the host's words are held to them (`listShort.ts`)
+    assert_eq!(says(&mut results, 0, 6), [(0x636c_0011, 6)]);
+    assert_eq!(drops::TEXT_SHADOW_SURFACES, 0x636c_0011);
+    assert_eq!(says(&mut results, 3, 6), [(0x636c_0010, 3)]);
+    assert_eq!(drops::TEXT_SHADOW_VIEWS, 0x636c_0010);
+    // a plan leaves the same out every frame: said once, and a frame without it does not start it anew
+    for _ in 0..4 {
+        assert_eq!(says(&mut results, 3, 6), []);
+    }
+    assert_eq!(says(&mut results, 0, 0), []);
+    assert_eq!(says(&mut results, 3, 7), []);
+    // twice what was said: said again, with the new count
+    assert_eq!(says(&mut results, 5, 12), [(0x636c_0011, 12)]);
+    assert_eq!(says(&mut results, 6, 12), [(0x636c_0010, 6)]);
+    // the host's next World is told of its own
+    results.forget_said();
+    assert_eq!(says(&mut results, 6, 1), [(0x636c_0010, 6), (0x636c_0011, 1)]);
+    assert_eq!(says(&mut results, 6, 1), []);
+    // the limits the words state
+    use render_core::clusters::shadow;
+    assert_eq!((SHADOW_VIEWS_MOST, shadow::LAYERS_MOST, SHADOW_BINS_A_VIEW), (32, 16, 1_024));
 }

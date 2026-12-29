@@ -55,9 +55,12 @@
 //!
 //! A run is **seeded** (`skin::layout::RUN_SEED`) unless the kernel wrote its range in the frame before: the frame
 //! a skin first appears, the frame after a device is made again (every range is given again), a range given to
-//! another skin, and **the frame an instance is drawn again after frames it was not** (what its range holds is the
-//! pose it was last drawn in, frames ago). The kernel then writes the position it deforms as the previous one. A
-//! change of level keeps the range and seeds nothing: every level's mesh shares level 0's vertices.
+//! another skin (also when the skin's row was freed and handed to the other inside one core frame, the row live
+//! before and after: the slot is the row's *generation's*; and every range in the first frame of a page made
+//! again, whose rows keep their generations: K65), and **the frame an instance is drawn again after
+//! frames it was not** (what its range holds is the pose it was last drawn in, frames ago). The kernel then writes
+//! the position it deforms as the previous one. A change of level keeps the range and seeds nothing: every level's
+//! mesh shares level 0's vertices.
 //!
 //! # What is drawn deformed, and when
 //!
@@ -128,8 +131,10 @@ struct Slot {
     /// The first vertex; 0 with `count` 0: the row has no range.
     first: u32,
     count: u32,
-    /// The mesh handle the range was given for.
+    /// The mesh handle the range was given for, and the generation of the skin instance row it is the range of:
+    /// a row of another generation holds another skin.
     mesh: u32,
+    generation: u16,
     /// The kernel wrote the range, on this device, since it was given: last in frame `at`.
     written: bool,
     at: u32,
@@ -248,16 +253,26 @@ fn bytes<T: Copy>(values: &[T]) -> &[u8] {
     unsafe { core::slice::from_raw_parts(values.as_ptr().cast(), core::mem::size_of_val(values)) }
 }
 
-/// The level-0 mesh and its vertex count of skin instance row `row`, when the row is live and its mesh has
-/// vertices.
-fn live(frame: &FrameContext, row: usize) -> Option<(u32, u32)> {
+/// A live skin instance row: its level-0 mesh, the mesh's vertex count, and the row's generation (which skin of
+/// those the row has held this is).
+#[derive(Clone, Copy, Debug)]
+struct Live {
+    mesh: u32,
+    vertices: u32,
+    generation: u16,
+}
+
+/// Skin instance row `row`, when the row is live and its mesh has vertices.
+fn live(frame: &FrameContext, row: usize) -> Option<Live> {
     let skins = frame.scene.skin_instances();
     let meshes = frame.scene.meshes();
-    // SAFETY: read between the plan that published the tables and the frame's last pass; nothing writes them.
-    let (flags, of_mesh, counts) = unsafe {
+    // SAFETY: read between the plan that published the tables and the frame's last pass; nothing writes them
+    // (`gen` is the scene's, written by the plan and by a packet applied before it).
+    let (flags, of_mesh, generations, counts) = unsafe {
         (
             skins.column(SkinInstance::flags),
             skins.column(SkinInstance::mesh),
+            skins.column(SkinInstance::gen),
             meshes.column(Mesh::vertex_count),
         )
     };
@@ -265,8 +280,13 @@ fn live(frame: &FrameContext, row: usize) -> Option<(u32, u32)> {
         return None;
     }
     let mesh = *of_mesh.get(row)?;
+    let generation = *generations.get(row)?;
     let vertices = *counts.get(index_of(mesh) as usize)?;
-    (mesh != 0 && vertices != 0).then_some((mesh, vertices))
+    (mesh != 0 && vertices != 0).then_some(Live {
+        mesh,
+        vertices,
+        generation,
+    })
 }
 
 /// The skin instance row drawable row `drawable` names; 0: none.
@@ -410,9 +430,13 @@ impl Skin {
         for table in &mut self.firsts {
             table.clear();
         }
+        // a page made again (`SceneOut::new_page`): every row may hold another skin than it did, of the generation
+        // it had too, and none of them is freed or renewed. No range holds a pose of its row's skin (K65)
+        let new_page = frame.scene.new_page;
         // nothing of this frame is drawn yet
         for slot in &mut self.slots {
             slot.drawn = false;
+            slot.written &= !new_page;
         }
     }
 
@@ -495,13 +519,26 @@ impl Skin {
         *slot = Slot::default();
     }
 
-    /// The range of row `row` for a live instance of `mesh` with `vertices` vertices: the one it has, or, where
-    /// `may_take`, a new one. False when it has none.
-    fn hold(&mut self, row: usize, mesh: u32, vertices: u32, may_take: bool) -> bool {
-        let slot = self.slots[row];
+    /// The range of row `row` for the live instance `of`: the one it has, or, where `may_take`, a new one. False
+    /// when it has none.
+    ///
+    /// A range the row had as **another skin** (the row's generation is not the one it was given for: the row
+    /// was freed and handed out again, which a core that takes merged packets or a resync sees in one frame, with
+    /// the row live before and after; the review's K65) is this skin's when its mesh and vertices are the same,
+    /// and nothing the kernel wrote of it: its next run is seeded.
+    fn hold(&mut self, row: usize, of: Live, may_take: bool) -> bool {
+        let Live {
+            mesh,
+            vertices,
+            generation,
+        } = of;
+        let slot = &mut self.slots[row];
         if slot.count != 0 && (slot.mesh != mesh || slot.count != vertices) {
             // (another mesh, or the mesh allocated again with other vertices: its range is not this one)
             self.give(row);
+        } else if slot.count != 0 && slot.generation != generation {
+            slot.generation = generation;
+            slot.written = false;
         }
         if self.slots[row].count != 0 {
             return true;
@@ -519,6 +556,7 @@ impl Skin {
             first,
             count: vertices,
             mesh,
+            generation,
             ..Slot::default()
         };
         true
@@ -531,11 +569,12 @@ impl Skin {
         if row >= self.slots.len() {
             return 0;
         }
-        let Some((mesh, of_skin)) = live(frame, row) else {
+        let Some(of) = live(frame, row) else {
             return 0;
         };
+        let mesh = of.mesh;
         // (a level's mesh shares level 0's vertices: one with another count is not this skin's)
-        if of_skin != vertices || !self.hold(row, mesh, of_skin, may_take) {
+        if of.vertices != vertices || !self.hold(row, of, may_take) {
             return 0;
         }
         let slot = self.slots[row];
@@ -561,9 +600,9 @@ impl Skin {
         self.wanted = 0;
         for row in 1..self.slots.len() {
             match live(frame, row) {
-                Some((mesh, vertices)) => {
-                    if !self.hold(row, mesh, vertices, true) {
-                        self.wanted = self.wanted.saturating_add(vertices);
+                Some(of) => {
+                    if !self.hold(row, of, true) {
+                        self.wanted = self.wanted.saturating_add(of.vertices);
                     }
                 }
                 None => self.give(row),

@@ -520,6 +520,13 @@ impl GpuContext {
         status
     }
 
+    /// How many textures are live: allocated ([`Self::texture_alloc`]) and not freed, whatever the device made of
+    /// them (the diagnostics' count, the review's K63: a host that frees what it loaded reads what it read before).
+    /// Every slot is live or on the free list.
+    pub fn textures_live(&self) -> u32 {
+        (self.table.slots.len() - self.table.free.len()) as u32
+    }
+
     /// How many layers texture `handle` has: 1 a plain texture, more an array; 0 for a handle that is not live.
     pub fn texture_layers(&self, handle: u32) -> u32 {
         self.table

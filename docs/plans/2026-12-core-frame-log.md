@@ -2422,6 +2422,23 @@ their own entries above.
   impostor's casters. Not done: an allocation sample of its own; two worker traces. **A lesson:** the null
   device answers a readback at its second poll, so a late or dropped answer cannot be reached in a test:
   FX31 gives the device a latency. The fix round: FX31 (core), FX32 (host).
+- **FX31 merged (2026-12-29): the review's fixes in the core.** The null device's readback latency is its
+  caller's to set (default 2 as before; `None` never answers). K64: a still or whole shadow row whose draw
+  is not asked, does not fit, or is older than the device keeps a readback forgets its layer; the ledger of
+  asked frames is as long as the device keeps a readback (8, was 4: an answer 6 frames late was dropped
+  unseen); a device that answers none of 8 draws of a layer in a row is taken not to answer, and the layer
+  is then drawn once per change of the store. K65: a skin's range is its row's generation's, and a page made
+  again un-writes every range. K66: the shadow plan's two limits are said (`0x636c0010`, `0x636c0011`), with
+  words on the host. K67: the core's three tests, each failing under its mutation. K63: the diagnostics
+  count the meshes held and the textures live (`reserved_kinds` words 2 and 3, by index); the host's
+  buffers need a layout word. No WGSL and no CPU twin changed. Checks on the merged result (the host's
+  agent running beside them): cargo 1,866 passed, 0 failed, 3 ignored; null device exit 0; Vitest 152
+  files, 1,618 passed and 1 timed out, `frame/staticBlockFade.test.ts`' allocation case at 163 s against
+  its 120 s; alone the file passes 4 of 4 in 87 s, and in 89 s with the wasm of before the merge, so the
+  time is the test's own and not this merge's. **It is a work item, not a flake:** a case that takes most of
+  its limit alone fails under any load (the second such in this wave, after `WorldPartition.test.ts`).
+  tsc clean three times; node 440 passed, 2 skipped; names clean; wasm 2,672,721 bytes. Spot-check: K65's
+  generation branch removed fails its test (restored). **Nothing of it was seen on a GPU.**
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
