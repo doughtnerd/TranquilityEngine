@@ -19,6 +19,30 @@
  * (so each drawable's own `layer_mask` meets it), a hidden one 0. One write a content layer, never one a drawable
  * (`render-core`'s batch rule 4 reads the block's mask). Rows are made hidden (§1.5 "prepared hidden").
  *
+ * **Fade** (task D14 part 2; ADR 0786 §2.1, 0542 §4): a cell crossfades with the HLOD proxy that stands for it. The
+ * World's selection says which proxy that is and each side's share (`HlodProxies.cellProxy`, `cellFade`, by the cell's
+ * key through `HlodProxies.cells`; given by {@link StaticBlockRows.follow}), and the block rows carry it as `fade`,
+ * signed as `inst_fade` is, so the batch's rule 4 lists the cell's drawables in their batches' crossfade twins:
+ * - no proxy draws over the cell (or the World has no HLOD): 0, whole; until the cell is ready, {@link WARM}, whole
+ *   and listed in the twins, so the pipelines its first fade draws with are made before it is ready (a pipeline
+ *   first asked for by a fade's first frame leaves that side undrawn until it is made);
+ * - a proxy at opacity `o` dissolves out over the shown cell: `-(1 - o)`, the cell coming in; the proxy's own row is
+ *   `1 - o` (`hlodRows.ts`);
+ * - a proxy at `o` dissolves in over the leaving cell: `o`, the cell going out; the proxy's row is `-o`;
+ * - a proxy draws over a cell the selection gives no share (`cellFade` 0: it is not ready yet, or the proxy is whole
+ *   over it): {@link HIDDEN}, a fade that keeps no pixel, so the cell is still listed and its pipelines asked for, and
+ *   it is ready, under a proxy that is not drawn through.
+ * The cell's value is the proxy's negated, from the same number (`o` in single precision, as the proxy's row is made),
+ * not from `cellFade` (`1 - (1 - o)` is not `o` in every bit): the template keeps a pixel whose rank in the 4 x 4
+ * pattern is under `round(16 |fade|)` for the side coming in and from it up for the side going out
+ * (`geometry.wgsl`'s `fade_keeps`; the casters' the same), so two rows whose fades are each other's negative keep
+ * each pixel exactly once, in the views and in every shadow map, at every opacity. At the ends nothing pops: one frame
+ * before the proxy is gone the cell keeps every rank and the frame after it is whole; under a whole proxy it keeps
+ * none. The parts are held with crossfade twins only in a World that streams HLOD proxies (asked when the block is
+ * added: a partition's view is made before its first cell is offered, `scene/partition/runtime.ts`), so a World
+ * without them has no batch row more. No renderer drew this before (Babylon's apply half never read `cellFade`): the
+ * reference is the rule, which `staticBlockFade.test.ts` states.
+ *
  * **Refusals.** A block whose models have not all loaded, or whose drawables would pass {@link STATIC_ROW_CAPACITY}
  * beside those held, is refused whole (the gather half offers it again, `StaticBlockRoute.frame`). Rows the core has
  * no room for yet (a table reserved at the next `frame_begin`, from {@link StaticBlockRows.prepare}'s capacities) are
@@ -47,13 +71,15 @@
  * **Not here** (reported, not built): the statics section (decals, lights, distance-field rows, probes) and cluster
  * instances.
  *
- * A steady frame walks nothing but the bounds' origin check: the blocks waiting to be written are a list, and those
+ * A steady frame walks nothing but the bounds' origin check, and in a World that streams HLOD proxies each block's
+ * fade (three reads a block, written only when it moved): the blocks waiting to be written are a list, and those
  * waiting to be ready another.
  */
 import { cellKeyText } from "../../../scene/partition/grid";
 import { DRAW_FLAGS, NO_INDEX } from "../../../scene/partition/cellFile";
 import type { CellStaticsSection } from "../../../scene/partition/cellSections";
 import { beginMeshLookups, endMeshLookups, meshesIfLoaded, type ModelMesh } from "../../../scene/models";
+import type { HlodProxies } from "../../hlod/proxies";
 import { meshBounds } from "../../visibility/bounds";
 import { STATIC_ROW, staticRowLayer, staticRowMatrix, type StaticBlockAdd, type StaticBlockId, type StaticBlockSink } from "../../staticBlocks";
 import { BATCH_FLAGS, DRAWABLE_FLAGS, OCCLUSION_ROLE_NONE, STATIC_BLOCK, STATIC_BLOCK_FLAGS } from "../abi";
@@ -69,6 +95,19 @@ export const STATIC_ROW_CAPACITY = 65_536;
 /** The frames a shown block waits for a mesh the core refuses before it is ready without it (a second at 60 Hz). */
 const REFUSED_FRAMES = 60;
 const REFUSED_WHY = `for ${REFUSED_FRAMES} frames (no memory for it, or a mesh it can't draw)`;
+
+/**
+ * The fade of a cell a proxy draws over while the cell has no share (the file's header, "Fade"): the side coming in,
+ * with no rank kept (`hlodRows.ts` lists a proxy that warms the same way).
+ */
+const HIDDEN = -1e-6;
+
+/**
+ * The fade of a cell that is whole and not ready yet, where a proxy can stand for it: the side going out, with every
+ * rank kept, so the cell is drawn whole from its batches' fading twins and their pipelines are made before a fade
+ * needs them (the core asks for the unfading ones beside them, `passes/scene.rs`' `unfaded`).
+ */
+const WARM = 1e-6;
 
 /** What is said of a cell: it is past the room for rows, it draws without a mesh, it keeps a reloaded model's old one. */
 const ROOM = 0, WITHOUT = 1, KEPT = 2;
@@ -117,6 +156,11 @@ interface Block {
   kept: number;
   /** The content layers shown (bit `l` for manifest layer `l`; 0: hidden). */
   shown: number;
+  /** Its block rows' `fade` (the file's header, "Fade"). */
+  fade: number;
+  /** Its cell's place in the selection's arrays (-1: not a cell of it), looked up in `cells`. */
+  cell: number;
+  cells: ReadonlyMap<number, number> | null;
   /** Drawn whole once since it was added (the file's header, "Ready"). */
   ready: boolean;
   /** In the list of blocks waiting to be ready. */
@@ -170,6 +214,23 @@ function unionBox(local: ArrayLike<number>, m: ArrayLike<number>, o: number, out
   }
 }
 
+/** The `fade` of `b`'s block rows by the selection `p` (the file's header, "Fade"). */
+function fadeOf(b: Block, p: HlodProxies): number {
+  if (b.cells !== p.cells) {
+    b.cells = p.cells;
+    b.cell = p.cells.get(b.add.cell) ?? -1;
+  }
+  const c = b.cell;
+  if (c < 0 || c >= p.cellProxy.length) return 0;
+  const h = p.cellProxy[c]!;
+  if (h < 0 || h >= p.opacity.length) return b.ready ? 0 : WARM;
+  const o = p.opacity[h]!;
+  if (!(o > 0)) return b.ready ? 0 : WARM;
+  if (!(o < 1) || !(p.cellFade[c]! > 0)) return HIDDEN;
+  // the proxy's row, negated (`hlodRows.ts`: `1 - o` going out, `-o` coming in; without a target it comes in)
+  return h < p.target.length && p.target[h] === 0 ? -Math.fround(1 - o) : o;
+}
+
 /** See the file's header. */
 export class StaticBlockRows implements StaticBlockSink {
   private readonly blocks = new Map<StaticBlockId, Block>();
@@ -189,6 +250,8 @@ export class StaticBlockRows implements StaticBlockSink {
   private readonly box = new Float32Array(6);
   /** What the parts draw with, followed as their materials change. */
   private readonly draws: HeldDraws;
+  /** The World's HLOD proxies, whose selection fades the cells (the file's header, "Fade"); null: none followed. */
+  private proxies: HlodProxies | null = null;
 
   constructor(
     private readonly host: CoreHost,
@@ -197,12 +260,17 @@ export class StaticBlockRows implements StaticBlockSink {
     this.draws = new HeldDraws(shared);
   }
 
+  /** The proxies of the World whose blocks these are (null: of none), before its blocks are offered. */
+  follow(proxies: HlodProxies | null): void {
+    this.proxies = proxies;
+  }
+
   add(add: StaticBlockAdd): boolean {
     beginMeshLookups();
     try {
       const rows = this.rowsOf(add, this.drawables);
       if (rows === null) return false;
-      const block: Block = { id: add.id, add, rows, next: null, kept: 0, shown: 0, ready: false, warming: false, listed: false, mark: 0, refused: 0, dirty: true, queued: false, removed: false };
+      const block: Block = { id: add.id, add, rows, next: null, kept: 0, shown: 0, fade: 0, cell: -1, cells: null, ready: false, warming: false, listed: false, mark: 0, refused: 0, dirty: true, queued: false, removed: false };
       this.blocks.set(block.id, block);
       this.list.push(block);
       this.queue(block);
@@ -376,6 +444,7 @@ export class StaticBlockRows implements StaticBlockSink {
       }
       this.draws.settle();
     }
+    this.fade();
     const pending = this.pending;
     let kept = 0;
     for (let i = 0; i < pending.length; i++) {
@@ -404,6 +473,25 @@ export class StaticBlockRows implements StaticBlockSink {
     if (this.warming.length > 0) this.warm();
   }
 
+  /** Each shown block's fade as the World's selection has it now; a block whose fade moved is written again. */
+  private fade(): void {
+    const p = this.proxies;
+    // (a World that streams no HLOD proxies: every block whole, nothing walked)
+    if (p === null || p.cells.size === 0) return;
+    const list = this.list;
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i]!;
+      if (b.shown === 0) continue; // (hidden: looked at in the frame that shows it, before it is written)
+      const fade = fadeOf(b, p);
+      if (fade === b.fade) continue;
+      b.fade = fade;
+      // (a block that waits is written by the frame's walk of those; one that does not has its rows, and nothing else
+      // to write: no list grows in a frame of a fade)
+      if (b.queued) b.dirty = true;
+      else this.writeLayers(b);
+    }
+  }
+
   /** The drawables of `rows` whose draw was given another batch, written again. */
   private writeMoved(rows: Rows): void {
     const parts = rows.parts;
@@ -425,6 +513,7 @@ export class StaticBlockRows implements StaticBlockSink {
     for (const cells of this.said) cells.clear();
     this.draws.forget();
     this.drawables = this.blockRows = 0;
+    this.proxies = null;
   }
 
   // --- rows ---------------------------------------------------------------------------------------------------------
@@ -460,13 +549,15 @@ export class StaticBlockRows implements StaticBlockSink {
       block.layers.push({ layer: contentLayer, bounds, handle: 0 });
     }
     const box = block.layers[layer]!.bounds;
+    // with crossfade twins where a proxy can stand for the cell (the file's header, "Fade")
+    const fades = this.proxies !== null && this.proxies.cells.size > 0;
     for (let i = 0; i < meshes.length; i++) {
       const src = meshes[i]!;
       const at = block.parts.length * 16;
       // world space, doubles: the core subtracts its render origin (`Transforms.writeWorld`)
       staticRowMatrix(add.floats, r, add.origin, ORIGIN, block.matrices, at);
       unionBox(meshBounds(src), block.matrices, at, box);
-      const draw = this.draws.hold(src, meshes, paths, batchFlags, false);
+      const draw = this.draws.hold(src, meshes, paths, batchFlags, fades);
       block.parts.push({ draw, layer, flags: drawFlags, layerMask: (1 << renderLayer) >>> 0, role, casts, sortId: this.shared.sortId(), at, handle: 0 });
     }
   }
@@ -509,7 +600,7 @@ export class StaticBlockRows implements StaticBlockSink {
     const d = this.host.drawables, batch = p.draw.batch, row = batch.handle & HANDLE_INDEX_MASK;
     this.levelRows.fill(row);
     this.casterRows.fill(p.casts ? row : 0);
-    d.setLevels(p.handle, this.levelRows, this.casterRows, batch.mesh.handle & HANDLE_INDEX_MASK);
+    d.setLevels(p.handle, this.levelRows, this.casterRows, batch.mesh.handle);
     d.setMaterials(p.handle, batch.run.handles[0]! & HANDLE_INDEX_MASK, batch.run.handles.length);
   }
 
@@ -524,7 +615,7 @@ export class StaticBlockRows implements StaticBlockSink {
         box[3 + k] = l.bounds[3 + k]! - o[k]!;
       }
       const shown = (b.shown >>> l.layer) & 1;
-      w.writeStaticBlock(l.handle, STATIC_BLOCK_FLAGS.LIVE, shown ? ALL_LAYERS : 0, 0, box, 0, b.add.cell, 0);
+      w.writeStaticBlock(l.handle, STATIC_BLOCK_FLAGS.LIVE, shown ? ALL_LAYERS : 0, b.fade, box, 0, b.add.cell, 0);
     }
   }
 

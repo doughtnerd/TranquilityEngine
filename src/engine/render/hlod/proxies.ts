@@ -16,6 +16,7 @@
 import type { World } from "../../core/World";
 import { decodeBakedModel } from "../../models/bakedModel";
 import { HLOD_PROXY_BAKE_SETTINGS, readHlodProxyEntry, type HlodProxyHeader } from "../../models/hlod/proxyFile";
+import { parseCellKey } from "../../scene/partition/grid";
 import type { PartitionHlodInput, PartitionHlodSetup, PartitionHlodView } from "../../scene/partition/ports";
 import type { ModelMesh } from "../../scene/models";
 import { HlodSelection } from "./selection";
@@ -52,6 +53,16 @@ export class HlodProxies {
    * shown; between while a proxy crossfades over it); empty without a view.
    */
   cellFade: Float32Array = new Float32Array(0);
+  /**
+   * By partition cell: the proxy its content crossfades with (the one of the largest opacity over it), or -1 while
+   * none draws over it (`HlodSelection.cellProxy`); empty without a view.
+   */
+  cellProxy: Int32Array = new Int32Array(0);
+  /**
+   * The partition cells' places in `cellFade` and `cellProxy` by their key (`scene/partition/grid.ts`' `CellKey`, as a
+   * static block names its cell); empty without a view. Another map when another view takes the World.
+   */
+  cells: ReadonlyMap<number, number> = new Map();
   /** Bumped when a proxy is decoded or dropped. */
   version = 0;
   /** Proxies whose entry failed to decode (warned once each). */
@@ -96,6 +107,8 @@ export class HlodProxyView implements PartitionHlodView {
     this.out.opacity = this.selection.opacity;
     this.out.target = this.selection.target;
     this.out.cellFade = this.selection.cellFade;
+    this.out.cellProxy = this.selection.cellProxy;
+    this.out.cells = new Map(setup.cells.map((cell, index) => [parseCellKey(cell.key), index]));
     this.out.version++;
     this.tried = new Uint8Array(n);
     this.drawable = new Uint8Array(n);

@@ -334,7 +334,7 @@ export class HlodRows {
   private writeDraw(handle: number, draw: HeldDraw): void {
     const d = this.host.drawables, batch = draw.batch, levelRows = this.levelRows;
     levelRows.fill(batch.handle & HANDLE_INDEX_MASK);
-    d.setLevels(handle, levelRows, levelRows, batch.mesh.handle & HANDLE_INDEX_MASK);
+    d.setLevels(handle, levelRows, levelRows, batch.mesh.handle);
     d.setMaterials(handle, batch.run.handles[0]! & HANDLE_INDEX_MASK, batch.run.handles.length);
   }
 

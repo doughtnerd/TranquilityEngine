@@ -20,8 +20,22 @@
  * `material`, for slot `i` of `materialSlots`), are a run of material rows, one a surface of the mesh, shared by the
  * renderers that resolve the same. A batch row is a mesh row, a material run and the renderer's shadow switches; a
  * drawable names a batch a LOD level (`meshes.ts`'s `meshLevel`: the mesh's level `min(level, last)`, the mesh itself
- * without levels; an impostor level is not drawn as one yet: the last mesh level stands in) and, while it casts, the
- * same as its caster batches. A row is freed with its last user.
+ * without levels) and, while it casts, the same as its caster batches. A row is freed with its last user.
+ *
+ * **Impostors** (ADR 0770; task D14 part 2). From its model's impostor level on (`ModelImpostor.level`, one past the
+ * model's last mesh level) the first of a renderer's model meshes that carries the impostor names the impostor's
+ * batch, and the model's other meshes name none: one card draws the whole model (`meshes.ts`' `meshLevel`). The
+ * batch is the impostor's card (a mesh row as any other) drawn with the impostor's material row (`impostorRows.ts`),
+ * flagged `IMPOSTOR` so the core's impostor kind draws it, instanced, **its own fading twin** (`FADE`, and
+ * `Batch.fade_batch` itself): its draws always carry the view's dither, which its coverage reads, and a row that
+ * crossfades to or from the card is listed in the same batch with its fade. It is unlightmapped, casts nothing and
+ * is **never `GPU_CULLED`**: the cull's kind draws what it culls with the mesh's own template, which would show the
+ * card as the flat square it is (as for a skinned batch, R150). **Its casters** are the model's last mesh level's,
+ * for every mesh of the model, at the impostor's levels too (a card turned to the light would cast a flat shape; the
+ * caster's batch does not change when the view's level becomes the impostor, so a kept shadow layer stays true).
+ * Until the impostor is drawable (its atlases whole on the core's device, `ImpostorRows.materialOf`) the last mesh
+ * level stands in at those levels, as it does for a model with no impostor; the renderers that carry one are
+ * resolved again when that changes.
  *
  * **Materials.** Each material row's kind, flags and cutoff are what the material writer (`materialRows.ts`, C15)
  * resolves for its surface and path (`MaterialRuns.rowState`: the material asset's surface where a path overrides the
@@ -84,6 +98,7 @@ import type { World } from "../../../core/World";
 import { submeshRows } from "../../../scene/modelRows";
 import type { ClusterMesh } from "../../../models/clusters/types";
 import { Assets } from "../../../scene/Assets";
+import type { ModelImpostor } from "../../../scene/lod/types";
 import { beginMeshLookups, DEFAULT_SLOT, endMeshLookups, materialSlots, meshesIfLoaded, modelLoadVersion, type ModelMesh, type SurfaceInfo } from "../../../scene/models";
 import { MeshRenderer } from "../../meshRenderer";
 import { meshBounds } from "../../visibility/bounds";
@@ -93,6 +108,7 @@ import {
   DRAWABLE,
   DRAWABLE_FLAGS,
   MATERIAL,
+  MATERIAL_FLAGS,
   MATERIAL_SURFACE_CUTOUT,
   MATERIAL_SURFACE_OPAQUE,
   MATERIAL_SURFACE_TRANSPARENT,
@@ -123,10 +139,12 @@ import { sameMeshes } from "./meshLists";
 import { LodRows } from "./lodRows";
 import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout, type MeshDeform } from "./meshBytes";
 import { HlodRows } from "./hlodRows";
+import { ImpostorRows } from "./impostorRows";
 import { CrowdRows } from "./crowdRows";
 import { slotSource, type SlotSource, type StaticBatch, type StaticPaths, type StaticShared } from "./heldDraws";
 import { StaticBlockRows } from "./staticBlockRows";
 import { skinRows, type SkinRows } from "./skinDrawer";
+import { hlodProxiesOf } from "../../hlod/proxies";
 import { staticBlockRoute } from "../../staticBlocks";
 import { ViewRows } from "./viewRows";
 import { VisibilityAnswer } from "./visibilityAnswer";
@@ -183,6 +201,11 @@ interface MaterialRun {
   binned: number;
   handles: readonly number[];
   users: number;
+  /**
+   * Task D14: the impostor whose material row this run is (`impostorRows.ts` makes, writes and frees the row; the
+   * material writer knows nothing of it); null for a model mesh's surfaces.
+   */
+  readonly impostor: ModelImpostor | null;
 }
 
 /** A batch: a mesh row drawn with a material run, under a renderer's switches. */
@@ -206,10 +229,20 @@ interface BatchRow {
 interface Entry {
   readonly renderer: MeshRenderer;
   readonly entity: number;
-  /** The model meshes it draws (null: not loaded), and per model mesh its batch a level and its material run. */
+  /**
+   * The model meshes it draws (null: not loaded), and per model mesh its batch a level (null: nothing at that level,
+   * where another mesh's impostor card draws the model) and its material run.
+   */
   sources: readonly ModelMesh[] | null;
-  levels: BatchRow[][];
+  levels: (BatchRow | null)[][];
   runs: MaterialRun[];
+  /**
+   * Task D14. Per model mesh, the last level whose own batch its casters are of: the levels past it cast as that one
+   * (the last level before a drawn impostor's; the last level of all without one). And the impostors its model
+   * meshes carry, each held once (`ImpostorRows.hold`).
+   */
+  tops: number[];
+  impostors: readonly ModelImpostor[];
   /** Where its model meshes sample their lightmaps; null when none does. */
   lightmap: RendererLightmap | null;
   /** Its drawable rows, one a model mesh (0: not made yet). */
@@ -236,6 +269,14 @@ interface Entry {
 const NO_RUN: readonly number[] = [];
 /** The runs of a renderer that draws nothing by clusters from now on (`useClusters`). */
 const NO_RUNS: readonly MaterialRun[] = [];
+/** The impostors of a renderer whose model has none. */
+const NO_IMPOSTORS: readonly ModelImpostor[] = [];
+/** An impostor's material run: its one row, as `impostorRows.ts` writes it (opaque, drawn from both sides). */
+const IMPOSTOR_SURFACES: readonly SurfaceInfo[] = [DEFAULT_SLOT];
+const IMPOSTOR_PATHS: readonly string[] = [""];
+const IMPOSTOR_STATES: readonly MaterialRowState[] = [{ kind: MATERIAL_SURFACE_OPAQUE, flags: MATERIAL_FLAGS.DOUBLE_SIDED, alphaCutoff: 0 }];
+/** (A card hides nothing behind it: its coverage is its atlas's.) */
+const IMPOSTOR_HIDES: readonly boolean[] = [false];
 
 /** See the file's header. */
 export const worldRows: RowWriterFactory = (context) => new WorldRows(context);
@@ -254,6 +295,9 @@ class WorldRows implements RowWriter {
   /** The atlases the World's batches draw with, and the bake generation the renderers were last resolved under. */
   private readonly lightmaps: LightmapRows;
   private baked = -1;
+  /** Task D14: the impostors' material rows (`impostorRows.ts`), and its `version` when the renderers that carry one were last resolved. */
+  private readonly impostors: ImpostorRows;
+  private impostorVersion = 0;
   /** The World's crowds (`crowdRows.ts`). */
   private readonly crowds: CrowdRows;
   private world: World | null = null;
@@ -331,6 +375,8 @@ class WorldRows implements RowWriter {
     this.lod = new LodRows(host);
     this.clusters = new ClusterRows(host);
     this.lightmaps = new LightmapRows(context);
+    this.impostors = new ImpostorRows(context);
+    this.impostorVersion = this.impostors.version;
     this.views = new ViewRows(host, () => context.pixelGrid());
     this.answer = new VisibilityAnswer(host, {
       handlesOf: (renderer) => this.byRenderer.get(renderer)?.handles ?? null,
@@ -366,7 +412,11 @@ class WorldRows implements RowWriter {
     // feature does); refused ones are offered again.
     const route = staticBlockRoute(world);
     if (route.attached === null) route.attach(this.statics);
-    if (route.attached === this.statics) route.frame();
+    if (route.attached === this.statics) {
+      // (the World's HLOD selection fades its cells: `staticBlockRows.ts`, "Fade")
+      this.statics.follow(hlodProxiesOf(world));
+      route.frame();
+    }
     this.proxies.sync(world);
     this.crowds.sync(world);
     this.lod.sync(world);
@@ -405,6 +455,14 @@ class WorldRows implements RowWriter {
       const entries = this.entries;
       for (let i = 0; i < entries.length; i++) this.queue(entries[i]!);
     }
+    // (D14) an impostor became drawable, or stopped being (its atlases taken, or lost with a device): the renderers
+    // that carry one name its batch, or their last mesh level, from this frame on
+    const impostors = this.impostors.version;
+    if (impostors !== this.impostorVersion) {
+      this.impostorVersion = impostors;
+      const entries = this.entries;
+      for (let i = 0; i < entries.length; i++) if (entries[i]!.impostors.length !== 0) this.queue(entries[i]!);
+    }
   }
 
   prepare(capacities: FrameCapacities, settings: FrameInputs): void {
@@ -428,7 +486,8 @@ class WorldRows implements RowWriter {
     capacities.batches = Math.max(capacities.batches, this.batches.size);
     capacities.meshes = Math.max(capacities.meshes, this.meshes.size);
     capacities.submeshes = Math.max(capacities.submeshes, this.submeshesHeld + submeshRuns);
-    capacities.materials = Math.max(capacities.materials, this.materialsHeld + materialRuns);
+    // (D14: and a row each impostor held, which `impostorRows.ts` makes)
+    capacities.materials = Math.max(capacities.materials, this.materialsHeld + materialRuns + this.impostors.materials);
     this.lightmaps.prepare(capacities);
     this.crowds.prepare(capacities, settings); // after the materials' line: its rows are beside theirs
     this.lod.prepare(capacities, settings);
@@ -468,6 +527,8 @@ class WorldRows implements RowWriter {
     }
     this.makeMeshes();
     this.makeRuns();
+    // (D14) the impostors' material rows, before the batches that name them
+    this.impostors.step();
     this.lightmaps.write();
     this.writeBatches();
     this.statics.write();
@@ -527,6 +588,7 @@ class WorldRows implements RowWriter {
     this.proxies.release();
     this.skins.release();
     this.crowds.release();
+    this.impostors.release();
     this.lightmaps.unfollow();
     const world = this.world;
     if (world !== null && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);
@@ -542,6 +604,7 @@ class WorldRows implements RowWriter {
     this.proxies.forget();
     this.skins.forget();
     this.crowds.forget();
+    this.impostors.forget();
     this.lod.forget();
     this.clusters.forget();
     this.clustered.clear();
@@ -562,7 +625,7 @@ class WorldRows implements RowWriter {
       const r = list[i]!;
       let e = this.byRenderer.get(r);
       if (e === undefined) {
-        e = { renderer: r, entity: r.node.entity, sources: null, levels: [], runs: [], lightmap: null, handles: [], sortIds: [], tv: -1, layer: -1, flags: -1, group: -2, role: -1, settled: false, fades: false, queued: false, seen: -2 };
+        e = { renderer: r, entity: r.node.entity, sources: null, levels: [], runs: [], tops: [], impostors: NO_IMPOSTORS, lightmap: null, handles: [], sortIds: [], tv: -1, layer: -1, flags: -1, group: -2, role: -1, settled: false, fades: false, queued: false, seen: -2 };
         this.byRenderer.set(r, e);
         entries.push(e);
       }
@@ -607,9 +670,19 @@ class WorldRows implements RowWriter {
     if (e.seen === -1) return; // dropped since it was queued
     const r = e.renderer;
     const sources = meshesIfLoaded(r.mesh);
-    const levels: BatchRow[][] = [], runs: MaterialRun[] = [];
+    const levels: (BatchRow | null)[][] = [], runs: MaterialRun[] = [], tops: number[] = [];
     const fades = this.lod.crossfades(r);
     const lightmap = sources === null ? null : worldLightmaps(this.world!).slotsOf(r);
+    // (D14) the impostors its model meshes carry, held before those it held are let go (`unuse`)
+    let impostors = NO_IMPOSTORS;
+    if (sources !== null) {
+      for (let i = 0; i < sources.length; i++) {
+        const impostor = sources[i]!.lods?.impostor;
+        if (impostor === undefined || impostors.includes(impostor)) continue;
+        this.impostors.hold(impostor);
+        impostors = impostors === NO_IMPOSTORS ? [impostor] : [...impostors, impostor];
+      }
+    }
     if (sources !== null) {
       const slots = materialSlots(sources);
       let flags: number = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN;
@@ -619,14 +692,26 @@ class WorldRows implements RowWriter {
         const src = sources[i]!;
         const run = this.runFor(r, src, slots);
         runs.push(run);
-        const perLevel: BatchRow[] = [];
+        const perLevel: (BatchRow | null)[] = [];
         const n = src.lods?.levels.length ?? 1;
         const atlas = lightmap?.slot(i)?.atlas ?? null;
+        // (D14) from its model's impostor level on, once the impostor is drawable: the card for the first mesh that
+        // carries it, nothing for the others (`meshes.ts`' `meshLevel`)
+        const impostor = src.lods?.impostor;
+        const material = impostor !== undefined && impostor.level >= 1 ? this.impostors.materialOf(impostor) : 0;
+        const top = material !== 0 ? Math.min(impostor!.level, DRAWABLE_LEVELS) - 1 : DRAWABLE_LEVELS - 1;
+        let card: BatchRow | null = null;
+        if (top < DRAWABLE_LEVELS - 1 && sources.findIndex((s) => s.lods?.impostor === impostor) === i) card = this.impostorBatch(impostor!, material, flags);
         for (let k = 0; k < DRAWABLE_LEVELS; k++) {
+          if (k > top) {
+            perLevel.push(card);
+            continue;
+          }
           const mesh = src.lods ? src.lods.levels[Math.min(k, n - 1)]!.mesh : src;
           perLevel.push(this.batchFor(mesh, run, this.culledFlags(mesh, run, flags), fades, atlas));
         }
         levels.push(perLevel);
+        tops.push(top);
       }
       // What it occludes with (task O1), declared before `frame_begin` sizes the arena: by its rows as they are drawn,
       // so a material its import settings name (C8), a script Material and an override (C12) count.
@@ -636,10 +721,15 @@ class WorldRows implements RowWriter {
     // What it draws now is held before what it drew is let go, so the shared rows it keeps are not freed between.
     for (let i = 0; i < levels.length; i++) {
       runs[i]!.users++;
-      for (let k = 0; k < DRAWABLE_LEVELS; k++) levels[i]![k]!.users++;
+      for (let k = 0; k < DRAWABLE_LEVELS; k++) {
+        const batch = levels[i]![k] ?? null;
+        if (batch !== null) batch.users++;
+      }
     }
     this.useClusters(e, sources !== null ? this.clusterMeshes(r, sources, runs, lightmap) : null, runs);
     this.unuse(e);
+    e.impostors = impostors;
+    e.tops = tops;
     // (its rows that can crossfade: those it had while it faded go, those it has now it fades come)
     this.fading += (fades ? levels.length : 0) - (e.fades ? e.handles.length : 0);
     e.fades = fades;
@@ -668,7 +758,7 @@ class WorldRows implements RowWriter {
     for (let i = 0; i < e.handles.length; i++) {
       const levels = e.levels[i]!, run = e.runs[i]!;
       let ready = run.handles.length > 0;
-      for (let k = 0; k < DRAWABLE_LEVELS && ready; k++) ready = levels[k]!.handle !== 0;
+      for (let k = 0; k < DRAWABLE_LEVELS && ready; k++) ready = (levels[k] ?? null) === null || levels[k]!.handle !== 0;
       if (!ready) {
         done = false;
         continue;
@@ -682,12 +772,8 @@ class WorldRows implements RowWriter {
         }
         e.handles[i] = handle;
       }
-      const casts = e.renderer.castShadows;
-      for (let k = 0; k < DRAWABLE_LEVELS; k++) {
-        levelRows[k] = levels[k]!.handle & HANDLE_INDEX_MASK;
-        casterRows[k] = casts ? levelRows[k]! : 0;
-      }
-      d.setLevels(handle, levelRows, casterRows, levels[0]!.mesh.handle & HANDLE_INDEX_MASK);
+      this.levelsOf(e, i);
+      d.setLevels(handle, levelRows, casterRows, levels[0]!.mesh.handle);
       d.setMaterials(handle, run.handles[0]! & HANDLE_INDEX_MASK, run.handles.length);
       this.host.transforms.writeWorld(handle, world.worldMatrix64(e.entity), e.entity * 16);
       const st = e.lightmap?.slot(i)?.scaleOffset;
@@ -701,6 +787,21 @@ class WorldRows implements RowWriter {
     this.writeGroup(e);
     e.settled = done && e.group >= 0;
     return e.settled || e.handles.length === 0;
+  }
+
+  /**
+   * Fills `levelRows` and `casterRows` for model mesh `i` of renderer `e`, whose batches are made: the batch row a
+   * level (0: nothing drawn there), and while it casts the caster's, which past the mesh's top level (`Entry.tops`:
+   * where a drawn impostor's levels begin) stays that level's (task D14: a card casts as its model's last mesh level).
+   */
+  private levelsOf(e: Entry, i: number): void {
+    const levels = e.levels[i]!, top = e.tops[i]!, casts = e.renderer.castShadows;
+    const levelRows = this.levelRows, casterRows = this.casterRows;
+    for (let k = 0; k < DRAWABLE_LEVELS; k++) {
+      const batch = levels[k] ?? null;
+      levelRows[k] = batch === null ? 0 : batch.handle & HANDLE_INDEX_MASK;
+      casterRows[k] = casts ? levels[Math.min(k, top)]!.handle & HANDLE_INDEX_MASK : 0;
+    }
   }
 
   /** A moved node's matrix into its renderer's rows. */
@@ -903,12 +1004,8 @@ class WorldRows implements RowWriter {
     for (let i = 0; i < e.handles.length; i++) {
       const handle = e.handles[i]!;
       if (handle === 0) continue;
-      const levels = e.levels[i]!, casts = e.renderer.castShadows;
-      for (let k = 0; k < DRAWABLE_LEVELS; k++) {
-        levelRows[k] = levels[k]!.handle & HANDLE_INDEX_MASK;
-        casterRows[k] = casts ? levelRows[k]! : 0;
-      }
-      d.setLevels(handle, levelRows, casterRows, levels[0]!.mesh.handle & HANDLE_INDEX_MASK);
+      this.levelsOf(e, i);
+      d.setLevels(handle, levelRows, casterRows, e.levels[i]![0]!.mesh.handle);
       const row = host.meshes.rowOf(handle);
       if (row !== 0) host.table(DRAWABLE).lodGroup[row] = group;
     }
@@ -930,6 +1027,7 @@ class WorldRows implements RowWriter {
     e.sources = null;
     e.levels = [];
     e.runs = [];
+    e.tops = [];
     e.seen = -1;
     e.settled = false;
   }
@@ -940,8 +1038,15 @@ class WorldRows implements RowWriter {
       const run = e.runs[i]!;
       if (--run.users === 0) this.dropRun(run);
       const levels = e.levels[i]!;
-      for (let k = 0; k < levels.length; k++) if (--levels[k]!.users === 0) this.dropBatch(levels[k]!);
+      for (let k = 0; k < levels.length; k++) {
+        const batch = levels[k] ?? null;
+        if (batch !== null && --batch.users === 0) this.dropBatch(batch);
+      }
     }
+    // (D14) after the batches that name their rows
+    const impostors = e.impostors;
+    for (let i = 0; i < impostors.length; i++) this.impostors.drop(impostors[i]!);
+    e.impostors = NO_IMPOSTORS;
   }
 
   // --- Shared rows --------------------------------------------------------------------------------------------------
@@ -982,11 +1087,27 @@ class WorldRows implements RowWriter {
     }
     let run = this.runs.get(key);
     if (run === undefined) {
-      run = { key, surfaces, paths, states, transparent, hides, opaque: !hides.includes(false), code: new Uint32Array(states.length * 4), clustered: 0, clusteredAt: -1, clusteredMesh: "", binned: 0, handles: NO_RUN, users: 0 };
+      run = { key, surfaces, paths, states, transparent, hides, opaque: !hides.includes(false), code: new Uint32Array(states.length * 4), clustered: 0, clusteredAt: -1, clusteredMesh: "", binned: 0, handles: NO_RUN, users: 0, impostor: null };
       this.runs.set(key, run);
       this.newRuns.push(run);
     }
     return run;
+  }
+
+  /**
+   * Task D14: the batch of `impostor`'s card drawn with its material row `material` (`ImpostorRows.materialOf`, not
+   * 0), for a renderer whose batches have `flags`: see the file's header ("Impostors"). The run is the one row, which
+   * `impostorRows.ts` made and frees: it is named here, held by its batches, and forgotten with the last of them.
+   */
+  private impostorBatch(impostor: ModelImpostor, material: number, flags: number): BatchRow {
+    const key = `impostor:${this.id(impostor)}:${material}`;
+    let run = this.runs.get(key);
+    if (run === undefined) {
+      run = { key, surfaces: IMPOSTOR_SURFACES, paths: IMPOSTOR_PATHS, states: IMPOSTOR_STATES, transparent: false, hides: IMPOSTOR_HIDES, opaque: false, code: new Uint32Array(4), clustered: 0, clusteredAt: -1, clusteredMesh: "", binned: 0, handles: [material], users: 0, impostor };
+      this.runs.set(key, run);
+    }
+    const own = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN | BATCH_FLAGS.IMPOSTOR | BATCH_FLAGS.FADE | (flags & BATCH_FLAGS.RECEIVE_SHADOW);
+    return this.batchFor(impostor.card, run, own);
   }
 
   /**
@@ -1081,6 +1202,11 @@ class WorldRows implements RowWriter {
   private dropRun(run: MaterialRun): void {
     if (this.runs.get(run.key) !== run) return;
     this.runs.delete(run.key);
+    if (run.impostor !== null) {
+      // (D14) an impostor's row is `impostorRows.ts`': not the material writer's, and not freed here
+      run.handles = NO_RUN;
+      return;
+    }
     if (run.handles.length) materialRunsOf(this.host).runFreed(run.handles); // the material writer forgets the rows (C15)
     for (let i = 0; i < run.handles.length; i++) this.host.free(MATERIAL.id, run.handles[i]!);
     this.materialsHeld -= run.handles.length;
@@ -1226,7 +1352,10 @@ class WorldRows implements RowWriter {
         list[kept++] = batch;
         continue;
       }
-      w.writeBatch(batch.handle, batch.flags, m.handle & HANDLE_INDEX_MASK, run.handles[0]! & HANDLE_INDEX_MASK, run.handles.length, m.submeshes[0]! & HANDLE_INDEX_MASK, m.submeshes.length, twin === null ? 0 : twin.handle & HANDLE_INDEX_MASK);
+      // (the mesh by its handle, generation included: the passes find its buffers by it, K50)
+      // (D14) an impostor's batch is its own fading twin: its rows that crossfade are listed in it with their fade
+      const fading = twin !== null ? twin.handle : (batch.flags & BATCH_FLAGS.IMPOSTOR) !== 0 ? batch.handle : 0;
+      w.writeBatch(batch.handle, batch.flags, m.handle, run.handles[0]! & HANDLE_INDEX_MASK, run.handles.length, m.submeshes[0]! & HANDLE_INDEX_MASK, m.submeshes.length, fading & HANDLE_INDEX_MASK);
       if (lightmap !== null) host.table(BATCH).lightmap[batch.handle & HANDLE_INDEX_MASK] = lightmap.handle & HANDLE_INDEX_MASK;
     }
     list.length = kept;

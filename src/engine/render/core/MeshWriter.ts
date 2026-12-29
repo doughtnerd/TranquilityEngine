@@ -302,10 +302,11 @@ export class MeshWriter {
   /**
    * What a drawable draws at each LOD level (group `MESH`): `levels[k]` is the row of the batch a view draws it in
    * at the visibility service's level `k`, and `casters[k]` the row of the batch it casts shadows in at caster level
-   * `k` (0: nothing at that level); `meshRow` is its mesh's row at level 0. Both lists have
-   * {@link DRAWABLE_LEVELS} entries.
+   * `k` (0: nothing at that level); `mesh` is the handle of its mesh at level 0, its generation included: the core
+   * takes the mesh's box for the drawable's bounds only while the handle is the row's (a bare row reads as a point
+   * once the row was another mesh's). Both lists have {@link DRAWABLE_LEVELS} entries.
    */
-  setLevels(handle: number, levels: ArrayLike<number>, casters: ArrayLike<number>, meshRow: number): void {
+  setLevels(handle: number, levels: ArrayLike<number>, casters: ArrayLike<number>, mesh: number): void {
     const row = this.touch(handle, MESH_GROUP);
     if (row === 0) return;
     const at = row * DRAWABLE_LEVELS;
@@ -314,7 +315,7 @@ export class MeshWriter {
       levelBatch[at + k] = levels[k]!;
       casterBatch[at + k] = casters[k]!;
     }
-    this.mesh[row] = meshRow;
+    this.mesh[row] = mesh;
   }
 
   /**
@@ -435,7 +436,8 @@ export class MeshWriter {
   }
 
   /**
-   * A batch's row (table 2), whole: bits of `BATCH_FLAGS`; its mesh's row; the first of its `materialCount`
+   * A batch's row (table 2), whole: bits of `BATCH_FLAGS`; its mesh's handle (`meshRow`, generation
+   * included: the passes find the mesh's buffers by it, and a bare row finds none once the row was another mesh's); the first of its `materialCount`
    * material rows (one a material slot of its mesh); its submeshes' rows; and the row of the batch that draws the
    * same while it crossfades (0: none).
    */

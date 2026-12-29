@@ -88,8 +88,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "lightmaps", what: "lightmaps (baked lights still light at runtime)", task: "CM4" },
   { key: "lightLayers", what: "light layers (a light's culling mask)", task: "CM4" },
   { key: "materialVariants", what: "model material variants", task: "CM5" },
-  { key: "impostors", what: "impostor levels of LOD groups (the last mesh level is drawn instead)", task: "D14" },
-  { key: "morphTargets", what: "morph targets (meshes are drawn unmorphed)", task: "D14" },
   // The passes the quality tier asks for (`worldScan.ts`).
   { key: "msaa", what: "MSAA", task: "F21" },
   { key: "taa", what: "TAA", task: "D10′" },

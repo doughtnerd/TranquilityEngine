@@ -404,7 +404,8 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     }, 120_000);
   });
 
-  describe("meshes, partition and LOD groups the core does not draw yet (D14, D24)", () => {
+  describe("meshes, partition and LOD groups, which the core draws (D14, D24)", () => {
+    /** The keys the scan said of these before the core drew them. */
     const NEW_KEYS = ["impostors", "morphTargets"];
     /** Every key a scan of the World says. */
     const scanKeys = (syncs = 1): string[] => {
@@ -438,19 +439,18 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       expect(vi.mocked(console.warn).mock.calls.filter((c) => /cluster/.test(String(c[0])))).toHaveLength(0);
     });
 
-    it("says impostors once, for a drawn mesh whose model has a baked impostor", () => {
+    it("says nothing for a drawn mesh whose model has a baked impostor: its card is drawn at its level (task D14 part 2)", () => {
       Graphics._apply("Low");
       drawnWith({ lods: lodsOf({ impostor: { level: 1 } }) });
-      expect(newKeysSaid(SCAN_EVERY * 2)).toEqual(["impostors"]);
+      expect(newKeysSaid(SCAN_EVERY * 2)).toEqual([]);
+      expect(vi.mocked(console.warn).mock.calls.filter((c) => /impostor/.test(String(c[0])))).toHaveLength(0);
     });
 
-    it("says morph targets once, for a drawn mesh that has some, and not for an empty list", () => {
+    it("says nothing for a drawn mesh with morph targets: a MeshRenderer gives no weights on either path, and the skinning drawer's drawables are morphed (task D14 part 1)", () => {
       Graphics._apply("Low");
-      drawnWith({ morphTargets: [] });
-      expect(newKeysSaid()).toEqual([]);
-      injected.clear();
       drawnWith({ morphTargets: [{ name: "smile", positions: null, normals: null }] });
-      expect(newKeysSaid(SCAN_EVERY * 2)).toEqual(["morphTargets"]);
+      expect(newKeysSaid(SCAN_EVERY * 2)).toEqual([]);
+      expect(vi.mocked(console.warn).mock.calls.filter((c) => /morph/.test(String(c[0])))).toHaveLength(0);
     });
 
     it("says nothing for static blocks (a streamed cell's block, held or waiting), as the GPU draws them (task D24)", () => {
@@ -477,7 +477,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       expect(vi.mocked(console.warn).mock.calls.filter((c) => /crossfade/i.test(String(c[0])))).toHaveLength(0);
     });
 
-    it("says both still-missing keys, and allocates nothing in a steady scan of a World holding none of them or a few", async () => {
+    it("says neither key, and allocates nothing in a steady scan of a World holding none of them or all", async () => {
       Graphics._apply("Low");
       drawnWith({ lods: lodsOf({}), morphTargets: [] });
       const warnings = new WorldWarnings();
@@ -486,11 +486,11 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       expect(warnings.saidKeys().filter((k) => NEW_KEYS.includes(k))).toEqual([]);
       const sampled = await steadyAllocations(/render\/core\/frame\/(worldScan|cannotDraw)\.ts/, () => scan.sync(World.require()), { frames: SCAN_EVERY * 200, tries: 40 });
       expect(sampled).toEqual([]);
-      // Once each is held, both are said (a World holding every one, and a cluster mesh, which says nothing).
+      // A World holding every one (and a cluster mesh): nothing is said of them either.
       injected.clear();
       drawnWith({ lods: lodsOf({ clusters: { key: "k", mesh: {} }, impostor: { level: 1 } }), morphTargets: [{ name: "a", positions: null, normals: null }] });
       for (let i = 0; i < SCAN_EVERY * 3; i++) scan.sync(World.require());
-      expect(warnings.saidKeys().filter((k) => NEW_KEYS.includes(k)).sort()).toEqual([...NEW_KEYS].sort());
+      expect(warnings.saidKeys().filter((k) => NEW_KEYS.includes(k))).toEqual([]);
     }, 120_000);
   });
 

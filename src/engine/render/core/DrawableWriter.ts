@@ -120,10 +120,10 @@ export class DrawableWriter {
 
   /**
    * Group `MESH`: the batch row drawn and the batch row cast at each of `DRAWABLE_LEVELS` levels (0: nothing), and the
-   * mesh row at level 0.
+   * mesh's handle at level 0 (its generation included).
    */
-  setLevels(handle: number, levels: ArrayLike<number>, casters: ArrayLike<number>, meshRow: number): void {
-    this.meshes.setLevels(handle, levels, casters, meshRow);
+  setLevels(handle: number, levels: ArrayLike<number>, casters: ArrayLike<number>, mesh: number): void {
+    this.meshes.setLevels(handle, levels, casters, mesh);
   }
 
   /** Group `MATERIAL`: the first of the drawable's `count` material rows (one a submesh slot, rows one after another). */
