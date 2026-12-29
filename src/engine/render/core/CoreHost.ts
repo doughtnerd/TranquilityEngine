@@ -102,6 +102,7 @@ import {
   type TableViews,
 } from "./abi";
 import { CoreMemory, ROW_TABLE_IDS, type CoreBuild, type CoreCalls, type CoreDevice, type CoreTable, type RowTableId } from "./CoreMemory";
+import { coreReport, PLAN_STAGES, type CoreReport } from "./coreReport";
 import type { CoreFeed, CorePart } from "./feeds";
 import type { MutableFrameStats } from "../frameStats";
 import { DrawableWriter } from "./DrawableWriter";
@@ -296,8 +297,10 @@ export interface PlanResult {
    */
   drawCalls: number;
   triangles: number;
-  /** Microseconds of each stage: log, bounds, cull, lists, streams, casters. */
+  /** Microseconds of each stage of the plan, in `PLAN_STAGES`' order (`coreReport.ts`): log, bounds, cull, lists, streams, casters, then the six after. */
   readonly stageUs: Uint32Array;
+  /** Microseconds of the cascade planner, in none of the stages. */
+  passUs: number;
 }
 
 /**
@@ -628,7 +631,7 @@ export class CoreHost {
   private readonly reserving = new Float64Array(BY_ID);
   private readonly reserveWaits = new Uint8Array(BY_ID);
 
-  private readonly summary: PlanResult = { frame: 0, refused: false, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(6) };
+  private readonly summary: PlanResult = { frame: 0, refused: false, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(PLAN_STAGES.length), passUs: 0 };
   private readonly ranges: CoreList<typeof PASS_RANGE>;
   private readonly instances: CoreList<typeof INSTANCE>;
   private readonly casters: CoreList<typeof CASTER>;
@@ -934,7 +937,10 @@ export class CoreHost {
     out.movedCount = data.getUint32(at + f.movedCount.offset, true);
     out.drawCalls = data.getUint32(at + f.drawCalls.offset, true);
     out.triangles = data.getUint32(at + f.triangles.offset, true);
-    for (let i = 0; i < out.stageUs.length; i++) out.stageUs[i] = data.getUint32(at + f.stageUs.offset + i * 4, true);
+    const first = f.stageUs.lanes;
+    for (let i = 0; i < first; i++) out.stageUs[i] = data.getUint32(at + f.stageUs.offset + i * 4, true);
+    for (let i = 0; i < f.stageUsMore.lanes; i++) out.stageUs[first + i] = data.getUint32(at + f.stageUsMore.offset + i * 4, true);
+    out.passUs = data.getUint32(at + f.passUs.offset, true);
     this.readErrors();
     return out;
   }
@@ -974,6 +980,7 @@ export class CoreHost {
     out.fullResync = false;
     out.viewCount = out.passCount = out.rangeCount = out.instanceCount = out.casterCount = out.movedCount = out.drawCalls = out.triangles = 0;
     out.stageUs.fill(0);
+    out.passUs = 0;
     this.readErrors();
     return out;
   }
@@ -1477,6 +1484,11 @@ export class CoreHost {
   /** The core's counters, as of now. The object is the host's and is filled again by the next call. */
   diagnostics(): CoreDiagnostics {
     return this.results.diagnostics();
+  }
+
+  /** The last frame's counters and its plan's times, for a surface's diagnostics: made anew by each call, so not a frame's to make. */
+  report(): CoreReport {
+    return coreReport(this.diagnostics(), this.summary.stageUs, this.summary.passUs);
   }
 
   /**

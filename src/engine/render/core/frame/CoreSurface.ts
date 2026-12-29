@@ -35,7 +35,8 @@
  *
  * **Diagnostics** are the engine's facts for the core frame: started, the tier as applied, the draws part's answer, the
  * device's report, each render feature's own part, and the core frame's own (`features.coreFrame`): the GPU memory
- * report of the assets handed to the core (`Assets.memory()`), the features built and what was said it cannot draw.
+ * report of the assets handed to the core (`Assets.memory()`), the features built, what was said it cannot draw, and the
+ * core's counters and its plan's times (`coreReport.ts`).
  *
  * **A lost device** is the core's alone (ADR 0834 decision 8): while the owner's state is not `"ready"` no frame runs;
  * when a replacement is ready the core is attached to it and the present surface made again. An
@@ -85,6 +86,7 @@ import { surfaceOf } from "../../webSurface";
 import type { AssetMemory } from "../assets";
 import type { CoreDevice, CoreHost, FrameCapacities, FrameInputs, KeptPlace, PlanResult } from "../CoreHost";
 import type { CoreDeadError } from "../CoreMemory";
+import type { CoreReport } from "../coreReport";
 import type { CoreFeed } from "../feeds";
 import type { DeviceProvider } from "../gpu/DeviceOwner";
 import { lossUnderAttach } from "../gpu/lossUnderAttach";
@@ -95,8 +97,12 @@ import type { CoreRenderHost } from "./CoreRenderHost";
 import type { BuiltinDrawerFactory, CoreFrameContext, CoreFramePart, DrawsPart, FrameStatsPart, HookSource, Presenter, RowWriter, WarmWait } from "./hooks";
 import type { WorldScan } from "./worldScan";
 
-/** The core frame's own part of a surface's diagnostics (`RenderDiagnostics.features.coreFrame`). */
-export interface CoreFrameDiagnostics {
+/**
+ * The core frame's own part of a surface's diagnostics (`RenderDiagnostics.features.coreFrame`). `counters`, `stagesUs`
+ * and `passUs` (`coreReport.ts`) are the core's last frame's; absent where the core is in a worker, whose surface has
+ * them in its own part (`CoreWorkerDiagnostics`).
+ */
+export interface CoreFrameDiagnostics extends Partial<CoreReport> {
   /** The GPU memory report of the assets handed to the core (`Assets.memory()`, `render/core/assets.ts`). */
   readonly memory: AssetMemory;
   /** The render features built from the core's render host, in registration order. */
@@ -1098,7 +1104,7 @@ export class CoreSurface implements RenderSurface {
       const renderHost = this.renderHost, features = this.features;
       if (renderHost && features) {
         features.diagnose(out.features);
-        out.features.coreFrame = { memory: renderHost.memory(), features: features.built(), cannotDraw: this.cannotDraw?.saidKeys() ?? [] };
+        out.features.coreFrame = { memory: renderHost.memory(), features: features.built(), cannotDraw: this.cannotDraw?.saidKeys() ?? [], ...this.host?.report() };
       }
     } catch (err) {
       if (!this.died(err)) throw err; // a dead core has no draws and no memory to report

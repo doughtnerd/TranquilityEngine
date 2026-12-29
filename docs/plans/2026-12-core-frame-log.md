@@ -2478,6 +2478,13 @@ their own entries above.
   FX32's own batch before X3 and X7: Vitest 154 files, 1,638 passed. Spot-check: K67's mutation fails the
   worker's new test (restored). `staticBlockFade.test.ts` did not time out in either batch on a quiet
   machine. **Nothing of it was seen on a GPU.**
+- **X6 merged (2026-12-29): the slow fade test.** As the survey read it: the sampler took 14, 1 and 40
+  samples in the case's three calls, the third never under the helper's 8 bytes a frame while the case
+  accepts 64. `steadyAllocations` takes the caller's `rate` (default 8, so no other caller changes); the
+  assertion is unchanged, and a frame made to allocate still fails it. The file alone: 99 s to 18 s; with
+  three agents running, the two files and the helper's own test pass in 25 s. `WorldPartition`'s steady
+  case has a 20 s limit of its own (1.6 s alone). X6 also ran all 73 callers of the sampler by name: ten
+  cases fail in the container on the base too, none in the core's frame (register T-p).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

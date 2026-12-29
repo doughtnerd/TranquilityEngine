@@ -159,7 +159,7 @@ export interface PlanCounts {
   readonly refused: boolean;
   readonly drawCalls: number;
   readonly triangles: number;
-  /** Microseconds of each stage of the plan: log, bounds, cull, lists, streams, casters. */
+  /** Microseconds of each stage of the plan, in `PLAN_STAGES`' order (`coreReport.ts`): lists, streams and casters are read. */
   readonly stageUs: Uint32Array;
 }
 
