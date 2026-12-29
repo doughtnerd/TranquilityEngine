@@ -558,6 +558,37 @@ K40, K42, K43.
 - **For the laptop:** `skinmorph3d` and `skinned3d` as part 1's README says, plus what shows posed bounds (a
   capture whose camera sees only the posed part).
 
+## K27 — the kernels' pure functions evaluated in tests (Opus; about 3 days, est.; tests only). Branch `cm3/k27-eval`
+
+Base: the commit titled "CM3 wave 3: F25c merged; K27's brief". Read the survey's note on K27 (section 1,
+"K27, running the clusters' WGSL in a test": way 1 is this task), register row K27, and the two tests that
+already evaluate WGSL through naga's constant evaluator (`render-shader/tests/tonemap_oracle.rs`,
+`geometry_outputs.rs`).
+
+**The goal.** No test executes a kernel's WGSL: constants, struct words and compilation tie each kernel to its
+CPU twin, so a wrong formula in the WGSL alone shows only on a GPU, and the cull's and the skin's kernels have
+never run anywhere. After this task the **pure functions** of the kernels (straight-line arithmetic: no loop
+over a buffer, no atomic, no texture read) are evaluated by naga's constant evaluator on the same inputs the
+twin's tests use, and compared with the twin: the clusters' (`clusters/twin.rs`: the error and cut tests, the
+bounds' projection), the instance cull's (`instance_cull/twin.rs` `hidden`: the box's growth and carry, the
+projection, the level chosen, the comparison), the skin's (`skin/twin.rs`: the weights' normalising, a
+position, normal and tangent blended, a morph applied), and the terrain's patch arithmetic if it has a twin.
+
+- **One helper, many kernels:** a test helper that takes a composed kernel's text, a function's name and
+  argument values, and returns what naga evaluates (the two existing tests are the model; lift what they share
+  into a module under `tests/` that every such test uses: a real helper of the tests, not an export of the
+  crates).
+- **Tests only.** You do not edit a kernel, a twin or a chunk. Where a kernel's arithmetic is not reachable as
+  a pure function (it is inline in a loop, it reads a buffer), list it in your report with the smallest change
+  that would make it reachable (a function lifted out, same text): the kernel's owner makes it later. Where
+  naga's evaluator cannot evaluate something (say exactly what: a builtin, a pointer argument), say so.
+- **A found difference is the point:** if the WGSL and the twin disagree on an input, do not adjust the test:
+  report it first, with the input and both answers.
+- **Yours:** new files under `native/render/crates/render-shader/tests/` and `render-core/tests/`. Three
+  agents are editing kernels now (the clusters' shadow cull, the skin's, the terrain details'): read the
+  kernels as your base has them and expect the coordinator to rerun your tests on the merged result.
+- No new dependency (naga is there). No GPU, no rendering.
+
 ## Step 3, noted ahead (W12b part b)
 
 **R143:** part b moves the worker protocol to 13, once, and owes what part a reported: the clusters' page marks,

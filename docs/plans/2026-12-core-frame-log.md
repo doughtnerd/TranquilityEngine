@@ -2285,6 +2285,29 @@ their own entries above.
     file names clean. The wasm rebuilt (2,567,276 bytes). **Seen to fail by the coordinator:** with
     `culledFlags` flagging a skinned batch `GPU_CULLED`, `skinDrawer.test.ts`' first case fails (134, not 6).
   - **Estimate against actual:** D14 part 1, 5 days estimated, one agent, 1 h 52 min.
+- **Wave 3 step 2, F25c merged (2026-12-29): the three things the switch showed, fixed and measured.**
+  - **R147:** a geometry pass lists no row the CPU's occlusion hides; the GPU tests what is left (a moving
+    instance behind an occluder, a still one, a view's first frame: each a test). The hybrid frame's view
+    passes keep the old rule (the host's own cull tests those rows against the planes too; changing them
+    re-records two digests of a mode CM4 removes).
+  - **R148, measured on the null device** (a camera turning a degree a frame for 90 frames over 233 to 241
+    culled ranges; bind groups asked of the device in total): F25b as merged **18,621** (worst frame 241, no
+    frame with none); bound to the buffer's end **8,790**; with the cache's share reserved **709**; with the
+    region groups kept while their buffer lives **131**, all for start places not seen before, none in 84 of
+    the 90 frames. No dynamic offset was needed. The cost is memory (K44).
+  - **R149:** a key the picture is whole without (`Pipelines::defer`: the cull's two kernels always; the
+    pyramid's twelve when no cluster view reads the pyramid) starts only when no other key waits. The colour
+    pass draws from frame 3 with or without the cull (frame 10 before).
+  - **The test that failed twice in full runs** (`workerWorld`, "are drawn by their bins"): the pipeline
+    manager's pacing reads the wall clock and halves its budget after a frame gap over 100 ms, and the case
+    asked at a fixed frame. The cases wait for the bins now, and a new case holds a frame late on purpose.
+    **The rule of section 1.10 again: a count of frames is not a clock the product keeps under load.**
+  - **Checks on the merged result, with D17a part 1 and D14 part 1 (three agents running beside):** cargo
+    1,754 passed, 0 failed (null device exit 0); Vitest 139 files, 1,536 passed; the three compilers clean;
+    node's tests 433 pass, 2 skipped; the file names clean. The wasm rebuilt (2,568,729 bytes). **Seen to fail
+    by the coordinator:** with R147's rule taken out of `batch/lists.rs`, `tests/batch.rs`' case of the pass
+    the core's cull takes fails.
+  - **Estimate against actual:** F25c 2 days estimated, one agent, 70 min.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
