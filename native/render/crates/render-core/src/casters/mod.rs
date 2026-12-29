@@ -99,6 +99,7 @@ use crate::scene::Written;
 use crate::{Capacities, FrameContext, Stage};
 
 mod cascades;
+mod clustered;
 mod ids;
 pub mod local;
 mod motion;
@@ -288,6 +289,9 @@ pub struct CastersState {
     /// drawable row holds. Their boxes are the frame before's until [`run_with`] feeds the shadow plan, this
     /// frame's from then on.
     sources: sources::BuiltIn,
+    /// *(Task D8b4.)* The drawables that cast through their clusters, and what the cache hears of them
+    /// ([`clustered`]).
+    clustered: clustered::Clustered,
 }
 
 impl fmt::Debug for CastersState {
@@ -334,6 +338,9 @@ pub struct CastersOut {
     pub local: LocalOut,
     spans: *const PassSpan,
     passes: u32,
+    /// *(Task D8b4.)* The drawables that cast through their clusters this frame ([`clustered`]).
+    clustered: *const u32,
+    clustered_words: u32,
 }
 
 impl Default for CastersOut {
@@ -353,6 +360,8 @@ impl Default for CastersOut {
             local: LocalOut::default(),
             spans: ptr::null(),
             passes: 0,
+            clustered: ptr::null(),
+            clustered_words: 0,
         }
     }
 }
@@ -369,6 +378,22 @@ impl CastersOut {
         // `frame_begin`, and this value is only read by the stages that run after it in the same `plan` (a skipped
         // frame resets it).
         unsafe { slice::from_raw_parts(self.spans, self.passes as usize) }
+    }
+
+    /// *(Task D8b4.)* Whether drawable row `drawable` casts through its clusters this frame: the stage found it
+    /// among the casters pass's instances, flagged `CLUSTERED` (and not as its impostor), with a material that
+    /// casts. `Some(moving)` then: whether it is a mover by the cascades' rule (moved within the settle frames, or
+    /// one that always moves), which is what a cascade's still and moving rows split their casters by. `None` for
+    /// every other drawable, before the first [`run`] and on a skipped frame. What the clusters' instance records
+    /// carry into the shadow views (`crate::clusters::plan`).
+    pub fn cluster_caster(&self, drawable: u32) -> Option<bool> {
+        if self.clustered.is_null() {
+            return None;
+        }
+        // SAFETY: as `spans`': the stage's own words, from the `run` that published this until the next
+        // `frame_begin`.
+        let words = unsafe { slice::from_raw_parts(self.clustered, self.clustered_words as usize) };
+        clustered::caster(words, drawable)
     }
 }
 
@@ -406,6 +431,9 @@ pub fn reserve(state: &mut CastersState, capacities: &Capacities) -> Status {
         return Status::MemoryRefused;
     }
     if !state.motion.reserve(c.drawables, c.instances).is_ok() {
+        return Status::MemoryRefused;
+    }
+    if !state.clustered.reserve(c.drawables, c.cluster_models).is_ok() {
         return Status::MemoryRefused;
     }
     if c.instances > state.slots {
@@ -705,6 +733,7 @@ pub fn run_with<X: Sources>(
         state.material_marks.set(&small[2]);
     }
     let (mut row_count, mut moved_count, mut left_out, mut slot) = (0u32, 0u32, 0u32, 0u32);
+    state.clustered.begin();
     let mut feed = if follow {
         let feed = frame.shadow_plan.feed();
         state.motion.begin(tick, freed.iter().chain(renewed), feed);
@@ -769,6 +798,7 @@ pub fn run_with<X: Sources>(
             material_marks,
             split,
             motion,
+            clustered: by_clusters,
             ..
         } = state;
         let mut swept = false;
@@ -823,6 +853,9 @@ pub fn run_with<X: Sources>(
             // out; its impostor card is still an instance (batching's rule 1 for a view pass, the same here)
             let impostor = batch_bits & batch_flags::IMPOSTOR != 0;
             let rewritten = batch_marks.has(batch_row) || mesh_marks.has(mesh_row) || edited;
+            // R58: the host's own shadow pass draws this batch's casters, so no cascade lists them and no cluster
+            // of theirs casts
+            let host_casts = batch_bits & batch_flags::HOST_CASTS != 0;
 
             for (j, &drawable) in inst_row[first as usize..(first + count) as usize]
                 .iter()
@@ -843,6 +876,13 @@ pub fn run_with<X: Sources>(
                 let ever = always || owner.bits & owners::ALWAYS != 0;
                 let moving = ever || tick < owner.quiet_from;
                 let local_moving = ever || local_moving(&owner, tick, settings.settle_frames);
+                // D8b4: what the clusters' shadow views draw of it and how (`clustered`'s notes), and whether a
+                // kept layer holds it another way than this frame draws it
+                let by_its_clusters = clustered != 0 && casts && !host_casts;
+                if by_its_clusters {
+                    by_clusters.list(drawable, moving);
+                }
+                let recast = by_its_clusters != by_clusters.was(drawable);
                 let bounds = d_bounds.get(at).copied().unwrap_or([0.0; 8]);
                 if fill_boxes {
                     let s = slot as usize + j;
@@ -869,7 +909,7 @@ pub fn run_with<X: Sources>(
                             // moved to another place this frame and still at once: a settle time of 0
                             moved: owner.quiet_from == tick && owner.changed == tick,
                             moved_now: owner.moved_at == tick,
-                            rewritten,
+                            rewritten: rewritten || recast,
                             bounds: [
                                 bounds[0], bounds[1], bounds[2], bounds[4], bounds[5], bounds[6],
                             ],
@@ -1150,6 +1190,8 @@ pub fn run_with<X: Sources>(
         local,
         spans: state.spans.as_ptr(),
         passes: span_count as u32,
+        clustered: state.clustered.words().as_ptr(),
+        clustered_words: state.clustered.words().len() as u32,
     };
     frame.summary.range_count = out.ranges;
     frame.summary.instance_count = out.instances;

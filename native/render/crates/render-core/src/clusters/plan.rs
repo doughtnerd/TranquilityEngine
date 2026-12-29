@@ -14,6 +14,10 @@
 //!   late phase after every view's ([`Plan::late_first_bin`]).
 //! - **A view's two phases** (task D8b″) are two blocks ([`Plan::view`]): the early one tests the pyramid the
 //!   frame before drew, the late one this frame's, each where the caller says the view's pyramid is.
+//! - **The shadow views and their bins** (task D8b4) are [`Plan::shadows`] ([`super::shadow`]): a view a cascade
+//!   pass row flagged `CLUSTERS`, and a shadow bin for every surface that casts, in the bin map's second column.
+//!   An instance casts, and is a mover or not, as the casters stage says of its drawable
+//!   (`casters::CastersOut::cluster_caster`): its record's `INSTANCE_CASTS` and `INSTANCE_MOVING`.
 //!
 //! Allocates in [`Plan::reserve`] alone. The drawable scan is a plain loop over the flags column (one test a row);
 //! it is not yet on the SIMD path.
@@ -27,6 +31,7 @@ use render_abi::tables::{
 use render_abi::{Batch, Capacities, ClusterModel, Drawable, Material, Mesh, Pass, View};
 
 use super::layout::*;
+use super::shadow::{self, Shadows};
 use crate::scene::handles::index_of;
 use crate::FrameContext;
 
@@ -37,7 +42,7 @@ pub const INSTANCES_MOST: u32 = 65_536;
 /// The bins a frame has at most: every cluster view has them all, once for each phase, and the draw list's header
 /// has a word for each of those. A surface whose material would make one more has no bin, and is counted
 /// ([`Plan::surfaces_without_bin`]).
-pub const BINS_A_FRAME: u32 = LIST_BINS_MOST / (2 * VIEWS_MOST as u32);
+pub const BINS_A_FRAME: u32 = CAMERA_BINS_MOST / (2 * VIEWS_MOST as u32);
 /// A view's queues' rooms, in items: the clusters the walk pushes, the clusters to draw, and what the early phase
 /// keeps for the late one.
 pub const ROOM_CLUSTERS: u32 = 262_144;
@@ -128,6 +133,8 @@ pub struct Plan {
     /// The views' error threshold, in pixels, as the host set it ([`Plan::set_pixel_error`]); 0: none set,
     /// [`PIXEL_ERROR`].
     pixel_error: f32,
+    /// The frame's shadow views and shadow bins, and their rooms (task D8b4).
+    pub shadows: Shadows,
 }
 
 /// The columns [`Plan::build`] reads.
@@ -147,6 +154,8 @@ struct Columns<'a> {
     material_surface: &'a [u8],
     material_surface_flags: &'a [u16],
     material_geometry_flags: &'a [u8],
+    /// What a surface's shadow bin is found by.
+    casting: shadow::Materials<'a>,
 }
 
 impl Plan {
@@ -169,6 +178,7 @@ impl Plan {
             // eight surfaces an instance on average; an instance whose entries do not fit is left out and counted
             && grow(&mut self.bin_map, instances * 8 * BIN_MAP_WORDS, false)
             && grow(&mut self.bin_of, materials * 2, true)
+            && self.shadows.reserve(capacities)
     }
 
     /// The views' error threshold, in pixels: a cluster whose error projects under it is drawn, not refined.
@@ -251,6 +261,7 @@ impl Plan {
         self.first_bin.clear();
         self.bins.clear();
         self.bin_map.clear();
+        self.shadows.begin();
         let scene = &frame.scene;
         if scene.rows(Pass::DESC.id) == 0
             || scene.rows(View::DESC.id) == 0
@@ -291,6 +302,13 @@ impl Plan {
                     material_surface: materials.column(Material::surface),
                     material_surface_flags: materials.column(Material::surface_flags),
                     material_geometry_flags: materials.column(Material::geometry_flags),
+                    casting: shadow::Materials {
+                        flags: materials.column(Material::flags),
+                        surface: materials.column(Material::surface),
+                        texture: materials.column(Material::base_color_texture),
+                        shader: materials.column(Material::shader),
+                        features: materials.column(Material::features),
+                    },
                 },
             )
         };
@@ -319,6 +337,8 @@ impl Plan {
             };
             self.view_count += 1;
         }
+        // the shadow views, after the cameras' in every buffer the views share
+        self.shadows.find(frame, self.view_count, self.bins_total());
     }
 
     /// The bins of the frame, over every cluster view and both phases.
@@ -393,8 +413,9 @@ impl Plan {
                         bin.coloured = true;
                     }
                 }
-                // the shadow maps' bins are not built yet (the module's report): no cluster casts
-                self.bin_map.extend_from_slice(&[bin, NONE]);
+                // the surface's bin in a shadow view: one for what casts as a mesh of the material would
+                let casts = self.shadows.bin_for(&c.casting, material, mirrored, serial);
+                self.bin_map.extend_from_slice(&[bin, casts]);
             }
         }
     }
@@ -483,8 +504,12 @@ impl Plan {
         out[INSTANCE_MODEL] = model;
         out[INSTANCE_FIRST_BIN] = self.first_bin[i];
         let mut bits = 0;
-        if flags & drawable_flags::CAST_SHADOW != 0 {
-            bits |= INSTANCE_CASTS;
+        // who casts through its clusters, and as a mover or not, is the casters stage's to say: it found the
+        // drawable among the casters pass's instances with a material that casts, and knows how it moved
+        match frame.casters.cluster_caster(row as u32) {
+            Some(true) => bits |= INSTANCE_CASTS | INSTANCE_MOVING,
+            Some(false) => bits |= INSTANCE_CASTS,
+            None => {}
         }
         if flags & drawable_flags::OCCLUDABLE != 0 {
             bits |= INSTANCE_OCCLUDABLE;

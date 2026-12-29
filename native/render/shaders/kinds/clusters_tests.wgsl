@@ -28,6 +28,9 @@ fn big_enough(b: Bounds) -> bool {
         return true;
     }
     let half = (b.hi - b.lo) * 0.5;
+    if ((view.flags & VIEW_SIZE_FIXED) != 0u) {
+        return dot(half, half) >= least * least;
+    }
     let away = b.lo + half - view.eye.xyz;
     return dot(half, half) >= least * least * dot(away, away);
 }

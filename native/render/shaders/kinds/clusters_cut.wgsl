@@ -120,6 +120,7 @@ fn cut_item(item: Item) {
     mark(cluster.group, MARK_DRAWN);
     if (wants_finer(cluster.packed, cluster.refined, fine_enough)) {
         mark(cluster.refined, MARK_WANTED);
+        count(COUNTER_WANTED, 1u);
     }
     count(COUNTER_VISIBLE_CLUSTERS, 1u);
     count(COUNTER_TRIANGLES, cluster.packed & TRIANGLES_MASK);

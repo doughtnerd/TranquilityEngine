@@ -148,6 +148,11 @@ fn walk(@builtin(global_invocation_id) id: vec3u) {
     if (view.bin_set == BIN_SET_SHADOW && (flags & INSTANCE_CASTS) == 0u) {
         return;
     }
+    // a cascade's still view and its moving view split the casters as its passes split the plain ones
+    let moving = (flags & INSTANCE_MOVING) != 0u;
+    if ((view.casters == CASTERS_STILL && moving) || (view.casters == CASTERS_MOVING && !moving)) {
+        return;
+    }
     let root = instances[i].root;
     if (root == NONE) {
         return;

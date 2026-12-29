@@ -6,10 +6,11 @@
 //!   the world position, the motion and the normal after it, from the cluster's own instance: a displacement is not
 //!   applied.
 //! - The clusters' caster chunk does the same (`render-shader`'s `kinds_clusters.rs` composes it into both caster
-//!   templates: the cluster's place is the last statement of the slots), but no shadow pass draws a bin: until the
-//!   clusters' casters are drawn (ruling R133, task D8b4), the instance casts by its plain mesh, whose caster is the
-//!   mesh kind's, has the same code and takes its position from it. That is where surface and shadow still differ,
-//!   and the second test pins it so that D8b4 turns it round.
+//!   templates: the cluster's place is the last statement of the slots), and **a cascade draws the instance by its
+//!   bins** (ruling R133, task D8b4; the review's K-b turned round): the cascade's list leaves the plain mesh out,
+//!   so surface and shadow are one shape there, the code run and its displacement not applied in either. A local
+//!   light's map and face are no cluster views (cascades only): there the instance still casts by its plain mesh,
+//!   whose caster is the mesh kind's and takes its position from the code. The second test holds both.
 
 mod clusters_frame_host;
 mod clusters_host;
@@ -73,12 +74,13 @@ fn draws<'a>(log: &'a DrawLog, label: &str, bins: bool) -> Vec<&'a DrawRecord> {
 
 /// What the first frames of the cluster world draw (a cascade or a face may be another frame's), its instance a caster
 /// or not, its material's row naming the shader: the texts of the bins' modules in each scene pass, those of the
-/// other draws' in the shadow passes, the instances those draw, and the bins drawn in a shadow pass.
+/// other draws' in the shadow passes, the instances those draw in each kind of shadow pass ([`SHADOWS`]' order), and
+/// the texts of the bins' modules in the shadow passes.
 struct Drawn {
     bins: Vec<(&'static str, String)>,
     casters: Vec<(&'static str, String)>,
-    cast: u32,
-    shadow_bins: usize,
+    cast: [u32; 3],
+    shadow_bins: Vec<(&'static str, String)>,
 }
 
 fn drawn(casts: bool) -> Drawn {
@@ -89,7 +91,7 @@ fn drawn(casts: bool) -> Drawn {
     world.scene.material_shader(material, EMBER, [0, 0], shading_model::DEFAULT);
     let cast = if casts { drawable_flags::CAST_SHADOW } else { 0 };
     world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED | drawable_flags::OCCLUDABLE | cast);
-    let mut out = Drawn { bins: Vec::new(), casters: Vec::new(), cast: 0, shadow_bins: 0 };
+    let mut out = Drawn { bins: Vec::new(), casters: Vec::new(), cast: [0; 3], shadow_bins: Vec::new() };
     // from the frame begun on: a caster that stays still is drawn to a map once, in one of its first frames
     for frame in 0..WARM + 4 {
         let log = if frame == 0 {
@@ -103,10 +105,10 @@ fn drawn(casts: bool) -> Drawn {
         for label in SCENE {
             out.bins.extend(draws(&log, label, true).into_iter().map(|draw| (label, text(draw))));
         }
-        for label in SHADOWS {
-            out.shadow_bins += draws(&log, label, true).len();
+        for (at, label) in SHADOWS.into_iter().enumerate() {
+            out.shadow_bins.extend(draws(&log, label, true).into_iter().map(|draw| (label, text(draw))));
             for draw in draws(&log, label, false) {
-                out.cast += draw.instance_count;
+                out.cast[at] += draw.instance_count;
                 out.casters.push((label, text(draw)));
             }
         }
@@ -143,16 +145,42 @@ fn a_bins_module_runs_the_materials_vertex_code_and_the_kind_writes_its_position
     }
 }
 
+/// The caster templates' call of the vertex slots with the kind's vertex, and the one place after it where the
+/// cluster's own position is taken again (`caster.wgsl`, "WHICH RESULT WINS").
+const CASTER_SLOTS: &str = "var slots = slots_vertex(in, world, kind);";
+const CASTER_WINS: &str = "slots.pos_world = (kind.world * vec4f(kind.position, 1.0)).xyz;";
+
 #[test]
-fn until_the_clusters_casters_are_drawn_the_instance_casts_by_its_plain_mesh_which_moves_by_the_code() {
+fn a_cascade_draws_the_instance_by_its_bins_and_a_local_map_by_its_plain_mesh() {
     let (with, without) = (drawn(true), drawn(false));
-    assert_eq!(with.shadow_bins + without.shadow_bins, 0, "a bin is drawn in a shadow pass");
-    assert!(with.cast > without.cast, "the instance casts nothing: {} against {}", with.cast, without.cast);
-    for (label, text) in &with.casters {
-        assert!(!text.contains("kind_vertex") && !text.contains("KindVertex"), "{label}: a caster of another kind than the mesh's");
+    let [cascade, spot, point] = [0, 1, 2];
+
+    // The cascades (R133): the instance's clusters are drawn there, bin by bin, through the clusters' caster chunk
+    // with the material's code in it, and the cluster's place is what is drawn (R132: surface and shadow agree).
+    let bins: Vec<&String> = with.shadow_bins.iter().filter(|(of, _)| *of == CASCADE).map(|(_, text)| text).collect();
+    assert!(!bins.is_empty(), "no bin is drawn in a cascade");
+    for text in bins {
+        let at = |line: &str| text.find(line).unwrap_or_else(|| panic!("a cascade's bin: no `{line}`"));
+        assert!(at("let kind = kind_vertex(&in);") < at(CASTER_SLOTS));
+        assert!(at(CASTER_SLOTS) < at(CASTER_WINS));
+        assert!(text.contains("kind.world = cluster_instances[pulled.instance].world;"));
         // (a shadow has no motion: every vertex slot but the previous position's)
         for (slot, code) in VERTEX.into_iter().filter(|(slot, _)| *slot != "previousPosition") {
-            assert!(text.contains(code), "{label}: `{slot}`'s code is not in the caster's module");
+            assert!(text.contains(code), "a cascade's bin: `{slot}`'s code is not in its module");
         }
+    }
+    // and its plain mesh is in no cascade's list: the cascades' other draws are the same instances whether the
+    // instance casts or not (the world's cubes)
+    assert_eq!(with.cast[cascade], without.cast[cascade], "the plain mesh casts into a cascade beside its clusters");
+
+    // Cascades only: a local light's map and a face draw no bin, and the instance casts there by its plain mesh,
+    // whose caster is the mesh kind's.
+    for (label, _) in with.shadow_bins.iter().chain(&without.shadow_bins) {
+        assert_eq!(*label, CASCADE, "a bin is drawn in a local light's pass");
+    }
+    let local = |seen: &Drawn| seen.cast[spot] + seen.cast[point];
+    assert!(local(&with) > local(&without), "no local map: {} against {}", local(&with), local(&without));
+    for (label, text) in &with.casters {
+        assert!(!text.contains("kind_vertex") && !text.contains("KindVertex"), "{label}: a caster of another kind than the mesh's");
     }
 }

@@ -15,11 +15,18 @@ const INSTANCE_CASTS: u32 = 1u;
 const INSTANCE_OCCLUDABLE: u32 = 2u;
 const INSTANCE_HIDDEN: u32 = 4u;
 const INSTANCE_MIRRORED: u32 = 8u;
+// A moving caster, by the casters stage's rule: what a shadow view's `casters` splits by (task D8b4).
+const INSTANCE_MOVING: u32 = 16u;
 const BIN_MAP_WORDS: u32 = 2u;
 const BIN_SET_SHADOW: u32 = 1u;
 const MAX_PLANES: u32 = 12u;
 const VIEW_ORTHOGRAPHIC: u32 = 1u;
 const VIEW_OCCLUSION: u32 = 2u;
+// `min_size` is a radius in metres, whatever the distance: a cascade's small-caster rule (R113a).
+const VIEW_SIZE_FIXED: u32 = 4u;
+// A view's `casters`: every instance, or only the still ones, or only the moving ones.
+const CASTERS_STILL: u32 = 1u;
+const CASTERS_MOVING: u32 = 2u;
 const PHASE_LATE: u32 = 1u;
 const QUEUES_A_VIEW: u32 = 5u;
 const QUEUE_CLUSTERS: u32 = 0u;
@@ -42,11 +49,13 @@ const COUNTER_DROPPED_LATE_CLUSTERS: u32 = 9u;
 const COUNTER_LATE_DROPPED_NODES: u32 = 10u;
 const COUNTER_LATE_DROPPED_CLUSTERS: u32 = 11u;
 const COUNTER_LATE_DROPPED_VISIBLE: u32 = 12u;
+// Clusters drawn while the group that refines them was wanted and out of the pool (R137).
+const COUNTER_WANTED: u32 = 13u;
 const DISPATCH_WORDS: u32 = 4u;
 // What the cuts count is one buffer (`counted`): the views' counters from word 0, the scatter's sizes from
 // `COUNTED_SIZES`, the streaming marks from `COUNTED_MARKS`.
-const COUNTED_SIZES: u32 = 256u;
-const COUNTED_MARKS: u32 = 320u;
+const COUNTED_SIZES: u32 = 768u;
+const COUNTED_MARKS: u32 = 960u;
 const DRAW_ARGS_WORDS: u32 = 4u;
 const MARKS_PER_32: u32 = 2u;
 const MARK_WANTED: u32 = 0u;
@@ -56,9 +65,9 @@ const WORKGROUP: u32 = 64u;
 const WALK_STACK: u32 = 64u;
 // The draw list's header is two planes of `LIST_BINS_MOST` words, a word a bin of the frame in each: a bin's first
 // slot from word 0, its material's geometry flags from `LIST_FLAGS`.
-const LIST_BINS_MOST: u32 = 131072u;
-const LIST_HEADER_WORDS: u32 = 262144u;
-const LIST_FLAGS: u32 = 131072u;
+const LIST_BINS_MOST: u32 = 163840u;
+const LIST_HEADER_WORDS: u32 = 327680u;
+const LIST_FLAGS: u32 = 163840u;
 const PYRAMID_LEVELS_MOST: u32 = 12u;
 
 // A view's block: its record and the kernels' parameters for it (`VIEW_*`, 108 words).
@@ -89,7 +98,8 @@ struct View {
     unproject_b: f32,
     pyramid_first: u32,
     pyramid_top: u32,
-    pad1: u32,
+    // Which casters a shadow view takes (`CASTERS_*`; 0: every instance).
+    casters: u32,
     pad2: u32,
 }
 

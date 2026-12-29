@@ -53,11 +53,24 @@ pub mod drops;
 pub mod kernels;
 pub mod layout;
 pub mod plan;
+pub mod shadow;
 pub mod store;
 pub mod streaming;
 pub mod twin;
 
 use crate::passes::kinds::{BuiltIn, ClustersEarly};
+
+/// Whether the clusters can draw this frame, as the shadow plan asks before it writes its rows
+/// (`render_plan::shadows::ShadowIn::clusters`; task D8b4): some pass row of the host's is a cluster view's and the
+/// World has a cluster model row ([`plan::Plan::wanted`]: what the early kind declares its buffers by). Every
+/// cascade's draw rows are then flagged `pass_flags::CLUSTERS`: the casters stage leaves each drawable flagged
+/// `CLUSTERED` out of them, and the early kind culls and draws those drawables' clusters into them
+/// ([`shadow`]). Known from the frame's rows alone, so the plan can ask before any pass is declared; a frame it
+/// holds for in which the kind then cannot draw (its kernels' pipelines are not made yet, a queue had no room) is
+/// told to the plan layer by layer (`ShadowPlanner::forget_layers`), as a plain caster skipped is.
+pub fn can_draw(frame: &crate::FrameContext) -> bool {
+    plan::Plan::wanted(frame)
+}
 
 /// The early cluster kind in the engine's table of kinds.
 fn early_of(kinds: &mut BuiltIn) -> &mut ClustersEarly {

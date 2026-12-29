@@ -49,7 +49,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 use render_abi::tables::{
-    cascade_flags, frame_flags, light_flags, light_kind, pass_kind, pass_which, shadow_filter,
+    cascade_flags, frame_flags, light_flags, light_kind, pass_flags, pass_kind, pass_which, shadow_filter,
     shadow_quality, shadow_target, tier_flags, view_flags, CascadeView, Light, Pass, View,
     CASCADED_LIGHTS_MOST, CASCADES_MOST,
 };
@@ -228,6 +228,10 @@ pub struct ShadowPlanner {
     /// The shadowed lights the last [`plan_shadow_rows`] left out because their rows did not fit
     /// ([`ShadowOut::left_out`]): what the core says once (`render-core`'s casters stage).
     left_out: u32,
+    /// [`ShadowIn::clusters`] as the last [`plan_shadow_rows`] of a core frame was given it: a change of it is a
+    /// change of what every cascade's layer holds (its clustered casters went from their plain meshes to their
+    /// clusters, or back), so that plan lets every cascade's cache go.
+    clusters: bool,
 }
 
 impl ShadowPlanner {
@@ -318,6 +322,10 @@ pub struct ShadowIn<'a> {
     pub casters: Option<([f64; 3], [f64; 3])>,
     /// The device the maps live on (a new one holds none of them).
     pub epoch: u32,
+    /// Whether the clusters can draw this frame (task D8b4; `passes/shadows.rs`' contract of a shadow row's
+    /// `flags`): every cascade's draw rows (all, still and moving) are flagged `pass_flags::CLUSTERS`, or none is.
+    /// The kind that draws the clusters' casters says how it is known (`render-core`'s `clusters::can_draw`).
+    pub clusters: bool,
 }
 
 /// What [`plan_shadows`] wrote.
@@ -543,6 +551,8 @@ struct Passes<'a> {
 struct Row {
     kind: u8,
     which: u8,
+    /// `pass_flags`: 0, or `CLUSTERS` on a cascade's draw rows (the module's contract in `passes/shadows.rs`).
+    flags: u16,
     view: u16,
     target: u8,
     layer: u16,
@@ -560,7 +570,7 @@ impl Passes<'_> {
         let i = self.next;
         self.kind[i] = r.kind;
         self.which[i] = r.which;
-        self.flags[i] = 0;
+        self.flags[i] = r.flags;
         self.view[i] = r.view;
         self.lo[i] = EVERY_LAYER;
         self.hi[i] = EVERY_LAYER;
@@ -575,8 +585,9 @@ impl Passes<'_> {
         self.next += 1;
     }
 
-    /// A layer's rows for `draw`: `draw_kind` draws (2, 3 or 4), saves and restores into `target`'s cache.
-    fn layer(&mut self, draw: &Draw, draw_kind: u8, target: u8, layer: u16, view: u16) {
+    /// A layer's rows for `draw`: `draw_kind` draws (2, 3 or 4), saves and restores into `target`'s cache. `flags`
+    /// is each draw row's (all, still and moving alike; a save's and a restore's are 0): no part of a row's key.
+    fn layer(&mut self, draw: &Draw, draw_kind: u8, flags: u16, target: u8, layer: u16, view: u16) {
         let name = match draw_kind {
             pass_kind::CASCADE => "cascade:",
             pass_kind::LOCAL_SPOT => "spot:",
@@ -585,6 +596,7 @@ impl Passes<'_> {
         let drawn = |which: u8, load: bool| Row {
             kind: draw_kind,
             which,
+            flags,
             view,
             target,
             layer,
@@ -600,6 +612,7 @@ impl Passes<'_> {
         let copy = |kind: u8| Row {
             kind,
             which: pass_which::ALL,
+            flags: 0,
             view,
             target,
             layer,
@@ -772,6 +785,7 @@ pub fn plan_casters_row(input: &ShadowIn<'_>, passes: &Pass) -> u32 {
     p.push(Row {
         kind: pass_kind::CASTERS,
         which: pass_which::ALL,
+        flags: 0,
         view: casters_view as u16,
         target: shadow_target::IMPORT,
         layer: 0,
@@ -811,11 +825,22 @@ pub fn plan_shadow_rows(
     cascade_views: &CascadeView,
 ) -> ShadowOut {
     let s = input.settings;
-    let forget = core::mem::take(&mut planner.forget);
+    let mut forget = core::mem::take(&mut planner.forget);
     planner.left_out = 0;
     if s.flags & frame_flags::CORE_FRAME == 0 {
         return ShadowOut::default();
     }
+    // D8b4: the clusters draw into every cascade of the frame or into none, and a frame where that changes draws
+    // every cascade whole (a kept layer would hold its clustered casters the other way: twice, or not at all)
+    if planner.clusters != input.clusters {
+        planner.clusters = input.clusters;
+        forget = u32::MAX;
+    }
+    let cluster_flags = if input.clusters {
+        pass_flags::CLUSTERS
+    } else {
+        0
+    };
     let pass_first = (input.pass_first as usize).min(passes.capacity() as usize);
     // SAFETY: the columns are the tables', each slice the only one of its column while this runs, and the host does
     // not write inside a call into the core.
@@ -1186,6 +1211,7 @@ pub fn plan_shadow_rows(
                 p.layer(
                     &draw,
                     pass_kind::CASCADE,
+                    cluster_flags,
                     shadow_target::CASCADES,
                     layer as u16,
                     row,
@@ -1291,9 +1317,11 @@ pub fn plan_shadow_rows(
             all: true,
             ..Draw::default()
         };
+        // (a plain map's clustered casters are their plain meshes: the clusters draw into cascades only)
         p.layer(
             &every,
             pass_kind::CASCADE,
+            0,
             shadow_target::CASCADES,
             layer as u16,
             row,
@@ -1441,7 +1469,7 @@ pub fn plan_shadow_rows(
                 light_pos: pr,
                 split: [0.0; 2],
             });
-            p.layer(&draw, draw_kind, target, layer as u16, row);
+            p.layer(&draw, draw_kind, 0, target, layer as u16, row);
         }
     }
 

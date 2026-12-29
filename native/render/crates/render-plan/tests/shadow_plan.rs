@@ -4,7 +4,7 @@
 //! and the light's counts and sizes, and the cascade cache's draws, saves and restores over frames.
 
 use render_abi::tables::{
-    cascade_flags, frame_flags, light_flags, light_kind, pass_kind, pass_which, shadow_filter,
+    cascade_flags, frame_flags, light_flags, light_kind, pass_flags, pass_kind, pass_which, shadow_filter,
     shadow_target, tier_flags, view_flags, CascadeView, Light, Pass, View,
 };
 use render_abi::{Capacities, FrameSettings, Status};
@@ -229,8 +229,41 @@ fn run_with(
         pass_first,
         casters,
         epoch: 1,
+        clusters: false,
     };
     plan_shadows(p, &input, &t.passes, &t.cascades)
+}
+
+/// [`run`] on a frame whose clusters can draw (`clusters`), or cannot.
+fn run_clusters(p: &mut ShadowPlanner, t: &Tables, s: &FrameSettings, clusters: bool) -> ShadowOut {
+    let input = ShadowIn {
+        settings: s,
+        lights: &t.lights,
+        views: &t.views,
+        view_rows: 1,
+        pass_first: 0,
+        casters: Some(([-500.0, 0.0, -500.0], [500.0, 10.0, 500.0])),
+        epoch: 1,
+        clusters,
+    };
+    plan_shadows(p, &input, &t.passes, &t.cascades)
+}
+
+/// Pass rows `0..n` as (kind, which, flags, key).
+fn flagged(t: &Tables, n: usize) -> Vec<(u8, u8, u16, u32)> {
+    // SAFETY: read only.
+    unsafe {
+        (0..n)
+            .map(|i| {
+                (
+                    t.passes.column(Pass::kind)[i],
+                    t.passes.column(Pass::which)[i],
+                    t.passes.column(Pass::flags)[i],
+                    t.passes.column(Pass::key_hash)[i],
+                )
+            })
+            .collect()
+    }
 }
 
 // --- Babylon's vectors ------------------------------------------------------------------------------------------
@@ -1772,4 +1805,127 @@ fn a_view_whose_near_is_not_above_zero_or_that_is_orthographic_splits_its_range_
         assert!(r.transform.iter().all(|v| v.is_finite()), "cascade {i}: {:?}", r.transform);
         assert!((r.split[1] - 37.5 * (i + 1) as f32).abs() < 1e-3, "{:?}", r.split);
     }
+}
+
+// --- The clusters' flag on a cascade's rows (task D8b4) --------------------------------------------------------
+
+/// A cascaded sun (two cascades), a plain sun, a spot light and a point light.
+fn every_kind_of_map() -> (Tables, FrameSettings) {
+    let t = tables(8, 64, 32);
+    t.main_camera(0.0);
+    t.sun(0, light_flags::MAIN, [0.3, -1.0, 0.2]);
+    // past the tier's one cascaded light: a plain map
+    t.sun(1, 0, [0.0, -1.0, 0.0]);
+    t.light(2, CASTING, light_kind::SPOT, [0.0, 5.0, 0.0, 20.0], [0.0, -1.0, 0.0]);
+    t.light(3, CASTING, light_kind::POINT, [1.0, 2.0, 3.0, 10.0], [0.0, 0.0, 1.0]);
+    let mut s = settings();
+    s.shadow_cascades = 2;
+    s.cascaded_lights = 1;
+    (t, s)
+}
+
+#[test]
+fn the_clusters_flag_is_on_every_cascade_draw_row_and_on_no_other_shadow_row() {
+    let (t, s) = every_kind_of_map();
+    let mut p = planner(&t);
+    // the first frame: each cascade's still row, the plain map, the local maps
+    let out = run_clusters(&mut p, &t, &s, true);
+    let rows = flagged(&t, out.passes as usize);
+    let cascades = rows
+        .iter()
+        .filter(|r| r.0 == pass_kind::CASCADE && r.2 & pass_flags::CLUSTERS != 0)
+        .count();
+    assert_eq!(cascades, 2, "{rows:?}");
+    // the local maps' rows (a spot map, six point faces) and the plain map's are there, none flagged
+    let others: Vec<_> = rows.iter().filter(|r| r.2 == 0).collect();
+    assert!(others.iter().filter(|r| r.0 > pass_kind::CASCADE).count() >= 7, "{rows:?}");
+    assert_eq!(others.iter().filter(|r| r.0 == pass_kind::CASCADE).count(), 1, "{rows:?}");
+    // a mover over a kept layer: its save, then its moving row; then its restore and its moving row
+    for _ in 0..2 {
+        p.feed().clear();
+        p.feed().mover([0.0, 0.0, 5.0, 1.0, 2.0, 6.0]);
+        let out = run_clusters(&mut p, &t, &s, true);
+        let rows = flagged(&t, out.passes as usize);
+        let mut seen = [0; 3];
+        for (i, &(kind, which, flags, _)) in rows.iter().enumerate() {
+            // the cascaded sun's rows are the first after the casters': its two layers' (0 and 1)
+            let layer = t.pass_rows(i, 1)[0].4;
+            let cascaded = kind == pass_kind::CASCADE && layer < 2;
+            if cascaded {
+                assert_eq!(flags, pass_flags::CLUSTERS, "row {i} of {rows:?}");
+                seen[usize::from(which == pass_which::MOVING)] += 1;
+            } else {
+                // the casters' row, a save, a restore, the plain map (kind 2, its layer after the cascades'), a
+                // spot map, a point face
+                assert_eq!(flags, 0, "row {i} of {rows:?}");
+                seen[2] += 1;
+            }
+        }
+        assert!(seen[1] >= 1, "a moving row: {rows:?}");
+        assert!(rows.iter().any(|r| r.0 == pass_kind::CACHE_SAVE || r.0 == pass_kind::CACHE_RESTORE));
+    }
+    // the plain map is a row of kind 2 too, and never flagged
+    p.feed().clear();
+    let out = run_clusters(&mut p, &t, &s, true);
+    let plain: Vec<_> = (0..out.passes as usize)
+        .filter(|&i| {
+            let r = t.pass_rows(i, 1)[0];
+            r.0 == pass_kind::CASCADE && r.4 >= 2
+        })
+        .collect();
+    assert_eq!(plain.len(), 1);
+    assert_eq!(flagged(&t, out.passes as usize)[plain[0]].2, 0);
+}
+
+#[test]
+fn without_the_input_no_shadow_row_is_flagged_and_the_keys_are_the_same() {
+    let (t, s) = every_kind_of_map();
+    let out = run_clusters(&mut planner(&t), &t, &s, false);
+    let plain = flagged(&t, out.passes as usize);
+    assert!(plain.iter().all(|r| r.2 == 0), "{plain:?}");
+    let out = run_clusters(&mut planner(&t), &t, &s, true);
+    let with = flagged(&t, out.passes as usize);
+    // the same rows with the same keys: the input is no part of a row's key
+    assert_eq!(
+        plain.iter().map(|r| (r.0, r.1, r.3)).collect::<Vec<_>>(),
+        with.iter().map(|r| (r.0, r.1, r.3)).collect::<Vec<_>>()
+    );
+    assert!(with.iter().any(|r| r.2 == pass_flags::CLUSTERS));
+}
+
+#[test]
+fn a_change_of_the_clusters_input_draws_every_cascade_whole_once() {
+    let (t, s) = every_kind_of_map();
+    let mut p = planner(&t);
+    // the cascades' draw rows of a frame: (layer, which)
+    let drawn = |t: &Tables, out: &ShadowOut| -> Vec<(u16, u8)> {
+        t.pass_rows(0, out.passes as usize)
+            .into_iter()
+            .filter(|r| r.0 == pass_kind::CASCADE && r.4 < 2)
+            .map(|r| (r.4, r.1))
+            .collect()
+    };
+    let whole = vec![(0, pass_which::STILL), (1, pass_which::STILL)];
+    let out = run_clusters(&mut p, &t, &s, false);
+    assert_eq!(drawn(&t, &out), whole);
+    let out = run_clusters(&mut p, &t, &s, false);
+    assert_eq!(drawn(&t, &out), vec![], "kept while nothing changes");
+    // the clusters start drawing: every cascade is drawn again, flagged, and then kept
+    let out = run_clusters(&mut p, &t, &s, true);
+    assert_eq!(drawn(&t, &out), whole);
+    assert!(flagged(&t, out.passes as usize)
+        .iter()
+        .filter(|r| r.0 == pass_kind::CASCADE)
+        .take(2)
+        .all(|r| r.2 == pass_flags::CLUSTERS));
+    assert_eq!(t.view_row(0).flags & cascade_flags::CACHED, 0);
+    let out = run_clusters(&mut p, &t, &s, true);
+    assert_eq!(drawn(&t, &out), vec![], "kept while the input holds");
+    assert_ne!(t.view_row(0).flags & cascade_flags::CACHED, 0);
+    // and they stop: drawn again, unflagged
+    let out = run_clusters(&mut p, &t, &s, false);
+    assert_eq!(drawn(&t, &out), whole);
+    assert!(flagged(&t, out.passes as usize).iter().all(|r| r.2 == 0));
+    let out = run_clusters(&mut p, &t, &s, false);
+    assert_eq!(drawn(&t, &out), vec![]);
 }
