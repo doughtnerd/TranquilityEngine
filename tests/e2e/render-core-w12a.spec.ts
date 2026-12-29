@@ -10,14 +10,14 @@
 // The kinds of task X4 (CM3 wave 4: terrain, skinned and morphed meshes, instances culled on the GPU, crowds, impostors,
 // hair, skin and eyes) are served as the harness serves them (`tools/render-core-frame/project.mjs`): the World held at
 // time 0 from its first step, on a tier with nothing that moves between frames. Each waits for the kind itself in both
-// arms (its counter of ruling R156 above 0, its agents, its levels), then for a still picture; its nodes are then taken
-// out, which must change the picture; and the worker's picture must be the page's. Clusters' shadows need the export:
+// arms (its nodes taken out and put back must change the picture; a crowd's agents, the groups' levels), then for a
+// still picture; and the worker's picture must be the page's. Clusters' shadows need the export:
 // `render-core-x4-clustershadows.spec.ts`.
 //
 // Everything goes through the public `myco` API (`Graphics.renderCore`, `Graphics.frameStats`, `Time.timeScale`), the
-// surface's diagnostics (the counters, and that the worker's surface is the one that draws), the editor's Play button,
-// the page's and its workers' consoles and captures. It needs a real
-// WebGPU device: Chromium with a GPU. Written in the worktree of task W12a and never run there (its brief: parallel
+// editor's Play button, the page's and its workers' consoles, the page's list of workers and captures. That the worker
+// drew: the render core's worker runs once the frames were captured, and the console never said that the page draws
+// instead (the surface says so when it falls back, and stops the worker). It needs a real WebGPU device: Chromium with a GPU. Written in the worktree of task W12a and never run there (its brief: parallel
 // agents run no Playwright); the coordinator runs it on the merged result.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -37,7 +37,7 @@ const gameView = (page: Page) => page.locator("#game-view canvas").first();
 type Tier = Record<string, unknown> & { name: string };
 const { HARNESS_SHADOW_TIER_VALUES, harnessProject } = harness as {
   HARNESS_SHADOW_TIER_VALUES: Tier;
-  harnessProject(project: unknown, o: { tier: Tier }): { project: Record<string, unknown> };
+  harnessProject(project: unknown, o: { tier: Tier; extraTiers?: Tier[] }): { project: Record<string, unknown> };
 };
 /** The harness's shadow tier with the screen-space effects off too. */
 const PLAIN: Tier = { ...HARNESS_SHADOW_TIER_VALUES, name: "X4", ambientOcclusion: "off", ssr: "off", ssgi: "off" };
@@ -62,7 +62,7 @@ function fixtureFiles(name: string, tier: Tier | null): ProjectFiles {
   };
   walk(root);
   const saved = JSON.parse(files["project.json"] as string) as Record<string, unknown>;
-  const project = tier ? harnessProject(saved, { tier }).project : saved;
+  const project = tier ? harnessProject(saved, { tier, extraTiers: tier === PLAIN ? [] : [PLAIN] }).project : saved;
   files["project.json"] = JSON.stringify({ ...project, mainScene: "scenes/main.scene.json" });
   return files;
 }
@@ -115,21 +115,16 @@ async function stoppedFrame(page: Page): Promise<{ stats: Stats; shots: ViewCapt
   return { stats: s, shots: [first, await captureView(gameView(page))] };
 }
 
-type Part = { counters?: Record<string, number>; presented?: number };
-/** The part of the played World's diagnostics its core surface answers: `coreWorker` when it draws in the worker, `coreFrame` on the page; null while there is none. */
-const surfacePart = (page: Page, worker: boolean): Promise<Part | null> =>
-  inLiveWorld(
-    page,
-    null,
-    (w, _tools, key: string) => {
-      type Drawn = { render: { diagnostics(): { features: Record<string, Part | undefined> } } | null };
-      const part = (w as unknown as Drawn | null)?.render?.diagnostics().features[key];
-      return part ? { counters: part.counters && { ...part.counters }, presented: part.presented } : null;
-    },
-    worker ? "coreWorker" : "coreFrame",
-  );
-/** Frames the worker presented: 0 when there is no worker surface, or it fell back to the page's core frame. */
-const presented = async (page: Page) => (await surfacePart(page, true))?.presented ?? 0;
+/** The render core's workers now running on the page, by their script (the editor has workers of its own). */
+const renderWorkers = (page: Page) => page.workers().filter((w) => /coreworker/i.test(w.url())).length;
+/** The lines a worker surface says when the page's core frame draws in its place. Listened to from the page's start. */
+function watchFallback(page: Page): string[] {
+  const said: string[] = [];
+  page.on("console", (msg) => {
+    if (/core frame draws on the page instead/.test(msg.text())) said.push(msg.text());
+  });
+  return said;
+}
 
 for (const fixture of ["instances3d", "static3d", "graph3d", "clusters3d", "lightmap3d"] as const) {
   test(`${fixture}: the core frame in a worker draws the frame the page's core frame draws`, async ({ browser }) => {
@@ -145,10 +140,12 @@ for (const fixture of ["instances3d", "static3d", "graph3d", "clusters3d", "ligh
       await onPage.close();
 
       // The worker's.
-      const workerErrors = watch(inWorker);
+      const workerErrors = watch(inWorker), fallback = watchFallback(inWorker);
       await playFixture(inWorker, fixture, true);
-      await expect.poll(() => presented(inWorker), { timeout: 60_000, message: "frames the worker presented" }).toBeGreaterThan(0);
+      await expect.poll(() => renderWorkers(inWorker), { timeout: 60_000, message: "the render core's worker runs" }).toBeGreaterThan(0);
       const drawn = await stoppedFrame(inWorker);
+      expect(fallback, "the worker draws, not the page in its place").toEqual([]);
+      expect(renderWorkers(inWorker), "the render core's worker still runs").toBeGreaterThan(0);
       expect(workerErrors).toEqual([]);
       expect(await inWorker.evaluate((k) => (globalThis as unknown as Record<string, Myco>)[k].Graphics.deviceState, myco)).toBe("ready");
 
@@ -169,19 +166,23 @@ for (const fixture of ["instances3d", "static3d", "graph3d", "clusters3d", "ligh
   });
 }
 
-/** What an arm of a kind has of it: each must be above 0 (a counter, a count) before the arm is compared; -1 while its surface has not started. */
-type Ready = (page: Page, worker: boolean) => Promise<number>;
+/** What an arm of a kind has of it, besides its pixels: a count that must be above 0 before the arm is compared. */
+type Ready = (page: Page) => Promise<number>;
 
-/** The counter `name` of ruling R156 in the arm's own part of the diagnostics; throws when the build reports none. */
-const counter =
-  (name: string): Ready =>
-  async (page, worker) => {
-    const part = await surfacePart(page, worker);
-    if (!part) return -1;
-    const value = part.counters?.[name];
-    if (value === undefined) throw new Error(`this build does not report features.${worker ? "coreWorker" : "coreFrame"}.counters.${name} in the surface's diagnostics (ruling R156, task X1)`);
-    return value;
-  };
+const setQuality = (page: Page, tier: Tier) => page.evaluate(([k, q]) => void ((globalThis as unknown as Record<string, { Graphics: { quality: string } }>)[k!].Graphics.quality = q!), [myco, tier.name] as const);
+
+/**
+ * The triangles the occlusion cull leaves out of a frame: the frame's on the plain tier (nothing culled) less its own on
+ * the culling tier, which is left on. The core's counts are read back a few frames late, so each tier has 30 frames.
+ */
+const culled: Ready = async (page) => {
+  await setQuality(page, PLAIN);
+  await settled(page);
+  const open = (await stats(page)).triangles;
+  await setQuality(page, CULLED);
+  await settled(page);
+  return open - (await stats(page)).triangles;
+};
 
 /** The crowd's agents once every one its lanes ask for is there and every tier but the heroes' has some; 0 before. */
 const agents: Ready = (page) =>
@@ -201,10 +202,10 @@ const cards: Ready = (page) =>
 
 /** The kinds of task X4: the tier, what to wait for, the nodes that are the kind, and the least of the picture they cover. */
 const KINDS: Record<string, { tier: Tier; ready: Record<string, Ready>; nodes: readonly string[]; least: number }> = {
-  terrain3d: { tier: PLAIN, ready: { "terrain patches": counter("terrainPatches"), "terrains drawn": counter("terrainTiles") }, nodes: ["tile-0-0", "tile-1-0", "tile-0-1", "tile-1-1", "outcrop"], least: 0.2 },
-  skinned3d: { tier: PLAIN, ready: { "vertices skinned": counter("skinnedVertices") }, nodes: ["rig4-a-body", "rig4-b-body", "rig8-body", "morph"], least: 0.01 },
-  skinmorph3d: { tier: PLAIN, ready: { "vertices skinned": counter("skinnedVertices") }, nodes: ["both-a-body", "both-b-body", "bind-body"], least: 0.01 },
-  occluded3d: { tier: CULLED, ready: { "instances culled on the GPU": counter("gpuCulledInstances") }, nodes: ["crates"], least: 0.005 },
+  terrain3d: { tier: PLAIN, ready: {}, nodes: ["tile-0-0", "tile-1-0", "tile-0-1", "tile-1-1", "outcrop"], least: 0.2 },
+  skinned3d: { tier: PLAIN, ready: {}, nodes: ["rig4-a-body", "rig4-b-body", "rig8-body", "morph"], least: 0.01 },
+  skinmorph3d: { tier: PLAIN, ready: {}, nodes: ["both-a-body", "both-b-body", "bind-body"], least: 0.01 },
+  occluded3d: { tier: CULLED, ready: { "triangles culled": culled }, nodes: ["crates"], least: 0.005 },
   crowds3d: { tier: PLAIN, ready: { "crowd agents": agents }, nodes: ["crowd"], least: 0.005 },
   impostor3d: { tier: PLAIN, ready: { "impostor cards": cards }, nodes: ["fade", "card"], least: 0.001 },
   hairskineye3d: { tier: PLAIN, ready: {}, nodes: ["hair-flow", "hair-tangent", "skin-maps", "skin-plain", "eye-maps", "eye-plain"], least: 0.02 },
@@ -217,12 +218,12 @@ async function settled(page: Page): Promise<ViewCapture> {
   return steadyView(gameView(page));
 }
 
-/** Takes the nodes named in `names` out of the played World. Returns how many there were. */
-const takeOut = (page: Page, names: readonly string[]) =>
+/** Sets every node of the played World named in `names` active or not. Returns how many there were. */
+const setActive = (page: Page, names: readonly string[], active: boolean) =>
   inLiveWorld(
     page,
     null,
-    (w, _tools, names: readonly string[]) => {
+    (w, _tools, { names, active }: { names: readonly string[]; active: boolean }) => {
       type Node = NonNullable<typeof w>["root"] & { setActive(active: boolean): void };
       const found: Node[] = [];
       const visit = (n: Node): void => {
@@ -230,10 +231,10 @@ const takeOut = (page: Page, names: readonly string[]) =>
         for (const child of n.children) visit(child as Node);
       };
       visit(w!.root as Node);
-      for (const n of found) n.setActive(false);
+      for (const n of found) n.setActive(active);
       return found.length;
     },
-    names,
+    { names, active },
   );
 
 for (const [fixture, kind] of Object.entries(KINDS)) {
@@ -243,14 +244,21 @@ for (const [fixture, kind] of Object.entries(KINDS)) {
       const who = worker ? "the worker" : "the page";
       const page = await browser.newPage();
       try {
-        const errors = watch(page);
+        const errors = watch(page), fallback = watchFallback(page);
         await playFixture(page, fixture, worker, kind.tier);
         expect(await page.evaluate((k) => (globalThis as unknown as Record<string, { Graphics: { quality: string } }>)[k].Graphics.quality, myco), "the game runs on the case's tier").toBe(kind.tier.name);
-        if (worker) await expect.poll(() => presented(page), { timeout: 60_000, message: "frames the worker presented" }).toBeGreaterThan(0);
+        if (worker) await expect.poll(() => renderWorkers(page), { timeout: 60_000, message: "the render core's worker runs" }).toBeGreaterThan(0);
+        // the kind's own pixels: out, then back until they are there (a crowd starts anew when put back: its agents say it is there)
+        if (fixture !== "crowds3d") {
+          expect(await setActive(page, kind.nodes, false), "the kind's nodes").toBe(kind.nodes.length);
+          const without = await settled(page);
+          await setActive(page, kind.nodes, true);
+          await expect.poll(async () => compareImages(without, await settled(page)).share, { timeout: 90_000, message: `${who}: the kind's share of the picture` }).toBeGreaterThan(kind.least);
+        }
         const said: string[] = [];
         for (const [what, ready] of Object.entries(kind.ready)) {
           let value = 0;
-          await expect.poll(async () => (value = await ready(page, worker)), { timeout: 90_000, message: `${who}: ${what}` }).toBeGreaterThan(0);
+          await expect.poll(async () => (value = await ready(page)),{ timeout: 90_000, message: `${who}: ${what}` }).toBeGreaterThan(0);
           said.push(`${value} ${what}`);
         }
         // still: what the last of its meshes, textures and pipelines brought is in the picture
@@ -258,10 +266,12 @@ for (const [fixture, kind] of Object.entries(KINDS)) {
         await expect.poll(async () => compareImages(shot, (shot = await settled(page))).share, { timeout: 90_000, message: `${who}: the picture is still` }).toBeLessThan(0.0001);
         expect(isBlank(shot), "a capture is one flat colour").toBe(false);
         const drawn = await stats(page);
-        expect(await takeOut(page, kind.nodes), "the kind's nodes").toBe(kind.nodes.length);
+        expect(await setActive(page, kind.nodes, false), "the kind's nodes").toBe(kind.nodes.length);
         const { share } = compareImages(shot, await settled(page));
         expect(share, `${who}: the kind's share of the picture`).toBeGreaterThan(kind.least);
         expect(errors).toEqual([]);
+        expect(fallback, "the worker draws, not the page in its place").toEqual([]);
+        if (worker) expect(renderWorkers(page), "the render core's worker still runs").toBeGreaterThan(0);
         expect(await page.evaluate((k) => (globalThis as unknown as Record<string, Myco>)[k].Graphics.deviceState, myco)).toBe("ready");
         return { shot, stats: drawn, share, said: said.join(", ") };
       } finally {

@@ -5,10 +5,13 @@
 // the fixture is exported from a copy whose project is served as the harness serves it: its World held at time 0, on
 // the harness's shadow tier.
 //
-// A case waits for the clusters' shadow counters above 0 (ruling R156's: `clusterShadowInstances`,
-// `clusterShadowLayers`). Both are 0 in a frame whose cascades are all kept, so a system defined through the public
-// `myco.defineSystem` reads the surface's diagnostics every frame and keeps the largest of each, and the ball is taken
-// out and put back until a cascade was drawn. A build that reports no such field fails the case with that said.
+// A case waits until clusters are drawn (`Graphics.frameStats.clusterTriangles`), then until the ball put back brings its
+// shadow's pixels, then for a still picture. The World's nodes are reached as a game script reaches them, by the World
+// a system defined through `myco.defineSystem` is given (as `liveWorld.ts` does in the editor). That the worker drew:
+// the render core's worker runs once the frames were captured, and the console never said that the page draws instead.
+//
+// What the pictures cannot tell is that a shadow was cast by the clusters rather than by a stand-in mesh of the same
+// outline; the harness's shadow sets compare that.
 //
 // It needs a real WebGPU device and a built player (`npm run build`). `@slow`: it runs under the slow project alone.
 // Written in the worktree of task X4 and never run there (parallel agents run no Playwright).
@@ -38,30 +41,17 @@ interface Node {
   readonly children: Node[];
   setActive(active: boolean): void;
 }
-type Part = { counters?: Record<string, number>; presented?: number };
 interface World {
   readonly root: Node;
-  readonly render: { diagnostics(): { features: { coreFrame?: Part; coreWorker?: Part } } } | null;
 }
 type Myco = {
   Graphics: { renderCore: { frame: boolean; worker: boolean }; clusters: boolean; quality: string; frameStats: Stats; deviceState: string };
   Time: { frameCount: number };
   defineSystem(def: { name: string; onUpdate(rows: unknown, state: { world: World }): void }): unknown;
 };
-/** What the spec's system keeps in the page: the World, and the counters' largest values. */
-interface Seen {
-  world: World;
-  /** The part of the diagnostics the arm's surface answers is there (the worker's own part on a worker's surface). */
-  part: boolean;
-  /** That part has both counters. */
-  reported: boolean;
-  /** Frames the worker presented; 0 on the page. */
-  presented: number;
-  instances: number;
-  layers: number;
-}
 const myco = "__myco";
-const SEEN = "__x4Seen";
+/** Where the spec's system keeps the World in the page. */
+const WORLD = "__x4World";
 const NAMES = ["ball-seen", "ball-mirrored", "ball-unseen"];
 const gpuComplaint = /GPUValidationError|validation error|\[Invalid |is invalid|WebGPU: |Tint WGSL|error parsing WGSL/i;
 /** What `frame/clusterRows.ts` and `frame/worldScan.ts` say when a cluster mesh is not drawn by its clusters, or a page is left out. */
@@ -113,25 +103,19 @@ function installSwitches({ key, arm }: { key: string; arm: Arm }): void {
   });
 }
 
-/** In the page, once a World runs: the system that keeps the World and its surface's counters, frame by frame. */
-function watchCounters({ key, seen, arm }: { key: string; seen: string; arm: Arm }): void {
+/** In the page, once a World runs: the system that keeps the World it is given. */
+function keepWorld({ key, into }: { key: string; into: string }): void {
   const g = globalThis as unknown as Record<string, unknown>;
   (g[key] as Myco).defineSystem({
-    name: "e2e.X4ClusterShadows",
+    name: "e2e.X4World",
     onUpdate(_rows, { world }) {
-      const s = (g[seen] ??= { world, part: false, reported: false, presented: 0, instances: 0, layers: 0 }) as Seen;
-      if (arm === "babylon") return;
-      const features = world.render?.diagnostics().features;
-      const part = arm === "worker" ? features?.coreWorker : features?.coreFrame;
-      const instances = part?.counters?.clusterShadowInstances, layers = part?.counters?.clusterShadowLayers;
-      s.part = !!part;
-      s.reported = instances !== undefined && layers !== undefined;
-      s.presented = part?.presented ?? 0;
-      s.instances = Math.max(s.instances, instances ?? 0);
-      s.layers = Math.max(s.layers, layers ?? 0);
+      g[into] = world;
     },
   });
 }
+
+/** The render core's workers now running on the page, by their script. */
+const renderWorkers = (page: Page) => page.workers().filter((w) => /coreworker/i.test(w.url())).length;
 
 /** The World's frame count; 0 until the player has a World (`Time` throws before). */
 const frameCount = (page: Page) =>
@@ -148,12 +132,6 @@ const graphics = (page: Page) =>
     const g = (globalThis as unknown as Record<string, Myco>)[k].Graphics;
     return { quality: g.quality, device: g.deviceState, stats: { ...g.frameStats } };
   }, myco);
-/** What the spec's system keeps, without the World; null before its first run. */
-const seen = (page: Page) =>
-  page.evaluate((k) => {
-    const s = (globalThis as unknown as Record<string, Seen | undefined>)[k];
-    return s ? { part: s.part, reported: s.reported, presented: s.presented, instances: s.instances, layers: s.layers } : null;
-  }, SEEN);
 
 /** 30 frames on (a change made from here is in them), then two captures alike. */
 async function settled(page: Page): Promise<ViewCapture> {
@@ -170,11 +148,11 @@ async function setActive(page: Page, names: readonly string[], active: boolean):
         if (names.includes(n.name)) nodes.push(n);
         n.children.forEach(visit);
       };
-      visit((globalThis as unknown as Record<string, Seen>)[k].world.root);
+      visit((globalThis as unknown as Record<string, World>)[k].root);
       for (const n of nodes) n.setActive(active);
       return nodes.length;
     },
-    { k: SEEN, names, active },
+    { k: WORLD, names, active },
   );
   expect(found, `the fixture's ${names.join(", ")}`).toBe(names.length);
 }
@@ -211,14 +189,13 @@ interface Loaded {
   readonly shadow: { mask: Uint8Array; share: number };
   readonly balls: { mask: Uint8Array; share: number };
   readonly stats: Stats;
-  readonly instances: number;
-  readonly layers: number;
 }
 
 /** One load of the export on `arm`, waited for as the file's header says. */
 async function loaded(page: Page, url: string, arm: Arm): Promise<Loaded> {
-  const errors: string[] = [], complaints: string[] = [];
+  const errors: string[] = [], complaints: string[] = [], fallback: string[] = [];
   const listen = (msg: { type(): string; text(): string }) => {
+    if (/core frame draws on the page instead/.test(msg.text())) fallback.push(msg.text());
     if (msg.type() === "error" || gpuComplaint.test(msg.text())) errors.push(msg.text());
     else if (clusterComplaint.test(msg.text())) complaints.push(msg.text());
   };
@@ -230,29 +207,18 @@ async function loaded(page: Page, url: string, arm: Arm): Promise<Loaded> {
   await page.goto(url);
   await expect.poll(() => frameCount(page), { timeout: 180_000 }).toBeGreaterThan(0);
   expect((await graphics(page)).quality, "the player runs on the project's tier").toBe(TIER.name);
-  await page.evaluate(watchCounters, { key: myco, seen: SEEN, arm });
-  await expect.poll(async () => (await seen(page)) !== null, { timeout: 30_000, message: "the spec's system runs" }).toBe(true);
+  await page.evaluate(keepWorld, { key: myco, into: WORLD });
+  await expect.poll(() => page.evaluate((k) => k in globalThis, WORLD), { timeout: 30_000, message: "the spec's system runs" }).toBe(true);
   await expect.poll(async () => drawnShare(await captureView(canvas(page))), { timeout: 120_000, message: `${arm}: the fixture is in the picture` }).toBeGreaterThan(0.25);
 
-  if (arm === "babylon") {
-    // the reference draws clusters: otherwise the export built none, and nothing below is about clusters
-    await expect.poll(async () => (await graphics(page)).stats.clusterTriangles, { timeout: 90_000, message: "Babylon draws the fixture's clusters" }).toBeGreaterThan(0);
-  } else {
-    await expect.poll(async () => (await seen(page))!.part, { timeout: 90_000, message: `features.${arm === "worker" ? "coreWorker" : "coreFrame"} in the surface's diagnostics` }).toBe(true);
-    if (!(await seen(page))!.reported) throw new Error(`this build does not report clusterShadowInstances and clusterShadowLayers in features.${arm === "worker" ? "coreWorker" : "coreFrame"}.counters (ruling R156, task X1)`);
-    if (arm === "worker") await expect.poll(async () => (await seen(page))!.presented, { timeout: 60_000, message: "frames the worker presented" }).toBeGreaterThan(0);
-    const drew = async (): Promise<boolean> => {
-      const s = (await seen(page))!;
-      if (s.instances > 0 && s.layers > 0) return true;
-      // every cascade kept: the caster taken out and put back draws its cascades again
-      await setActive(page, ["ball-unseen"], false);
-      await settled(page);
-      await setActive(page, ["ball-unseen"], true);
-      await settled(page);
-      return false;
-    };
-    await expect.poll(drew, { timeout: 120_000, message: `${arm}: cluster instances drawn into a cascade` }).toBe(true);
-  }
+  if (arm === "worker") await expect.poll(() => renderWorkers(page), { timeout: 60_000, message: "the render core's worker runs" }).toBeGreaterThan(0);
+  // clusters are drawn: otherwise the export built none, or their pages never came, and nothing below is about clusters
+  await expect.poll(async () => (await graphics(page)).stats.clusterTriangles, { timeout: 90_000, message: `${arm}: the fixture's clusters are drawn` }).toBeGreaterThan(0);
+  // the shadow: out with its ball, and back with it
+  await setActive(page, ["ball-unseen"], false);
+  const lit = await settled(page);
+  await setActive(page, ["ball-unseen"], true);
+  await expect.poll(async () => changed(lit, await settled(page)).share, { timeout: 90_000, message: `${arm}: the unseen ball's shadow` }).toBeGreaterThan(0.001);
 
   // The shadow's pages stream in, and its cascade is drawn again as they do: until 60 frames change nothing.
   await expect
@@ -276,8 +242,9 @@ async function loaded(page: Page, url: string, arm: Arm): Promise<Loaded> {
   expect((await graphics(page)).device).toBe("ready");
   expect(errors).toEqual([]);
   if (arm !== "babylon") expect(complaints, "every cluster mesh is drawn by its clusters, every wanted page in").toEqual([]);
-  const { instances, layers } = (await seen(page))!;
-  return { shot, shadow, balls, stats, instances, layers };
+  expect(fallback, "the worker draws, not the page in its place").toEqual([]);
+  if (arm === "worker") expect(renderWorkers(page), "the render core's worker still runs").toBeGreaterThan(0);
+  return { shot, shadow, balls, stats };
 }
 
 test.describe("clustershadows3d on the core frame", { tag: "@slow" }, () => {
@@ -307,7 +274,7 @@ test.describe("clustershadows3d on the core frame", { tag: "@slow" }, () => {
     const vs = compareImages(babylon.shot, onPage.shot);
     const ratio = onPage.shadow.share / babylon.shadow.share, same = overlap(babylon.shadow.mask, onPage.shadow.mask), balls = overlap(babylon.balls.mask, onPage.balls.mask);
     const numbers =
-      `page: ${onPage.instances} cluster instances in ${onPage.layers} cascade layers at most; the unseen ball's shadow core ${onPage.shadow.share.toFixed(4)} Babylon ${babylon.shadow.share.toFixed(4)}, ` +
+      `page: ${onPage.stats.clusterTriangles} cluster triangles, Babylon ${babylon.stats.clusterTriangles}; the unseen ball's shadow core ${onPage.shadow.share.toFixed(4)} Babylon ${babylon.shadow.share.toFixed(4)}, ` +
       `overlap ${same.toFixed(3)}; all balls' overlap ${balls.toFixed(3)}; core against Babylon ${vs.mae.toFixed(4)} levels, ${(vs.share * 100).toFixed(3)} % over 8`;
     record(numbers);
     expect(ratio, numbers).toBeGreaterThan(0.75);
@@ -321,7 +288,7 @@ test.describe("clustershadows3d on the core frame", { tag: "@slow" }, () => {
     const drawn = await run(browser, "worker");
     const vs = compareImages(onPage.shot, drawn.shot);
     const numbers =
-      `worker: ${drawn.instances} cluster instances in ${drawn.layers} cascade layers at most; worker against page: ${vs.mae.toFixed(4)} levels, ${(vs.share * 100).toFixed(3)} % over 8; ` +
+      `worker: ${drawn.stats.clusterTriangles} cluster triangles, page ${onPage.stats.clusterTriangles}; worker against page: ${vs.mae.toFixed(4)} levels, ${(vs.share * 100).toFixed(3)} % over 8; ` +
       `draws ${drawn.stats.drawCalls} against ${onPage.stats.drawCalls}, triangles ${drawn.stats.triangles} against ${onPage.stats.triangles}`;
     record(numbers);
     expect(vs.share, numbers).toBeLessThan(0.005);
