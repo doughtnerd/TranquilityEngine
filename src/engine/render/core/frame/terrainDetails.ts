@@ -622,6 +622,8 @@ export class TerrainDetailRows {
     capacities.submeshes += submeshes;
     capacities.materials += materials;
     capacities.terrainDetails = Math.max(capacities.terrainDetails ?? 0, rows);
+    // (a table on demand has no row, whatever the capacities say, until it is asked for once: a World's first chunks)
+    if (this.host.room(TERRAIN_DETAIL.id) === 0) this.host.reserve(TERRAIN_DETAIL.id, Math.max(1, rows));
     settings.detailWind = this.wind;
     settings.detailPulse = this.pulse;
   }
@@ -692,7 +694,7 @@ export class TerrainDetailRows {
         else chunk.dirty = chunk.stale = true;
       }
     }
-    if (short > 0) host.reserve(TERRAIN_DETAIL.id, short); // (a chunk is known in the write only: its rows are the next frame's)
+    if (short > 0) host.reserve(TERRAIN_DETAIL.id, short); // (more chunks in one write than there was room for: the rest's rows are the next frame's)
     return lacking;
   }
 
