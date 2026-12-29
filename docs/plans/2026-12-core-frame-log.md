@@ -2516,6 +2516,21 @@ their own entries above.
   (the optimiser starved, as at CM2's exit), **once: a second time it is a task**. `tsc` clean three
   times; node 467 passed, 2 skipped; names clean. Spot-check: the wait removed fails `clusterWait.test.ts`
   (restored).
+- **S0k merged (2026-12-29): layout revision 14** (ABI `0xc2957da5`), **worker protocol 15.** K68:
+  `FrameSettings.fade_time`, the crossfades' own clock, written by both surfaces from the World's real
+  seconds (a 60th where real time did not move), so a fade takes its time paused and at any time scale;
+  a caller that gives none (the mixed mode) gets `time` as before. K63: what the core holds by name, with
+  the host's buffers. K45: the diagnostics' pipeline counts are the pipeline manager's as well as the
+  cascade cache's. No kernel's WGSL or twin changed. `lodfade3d` holds its fades by real time on both
+  arms; `impostor3d`'s `@fade0.375` station holds the core's arm at 0.375 where it stood at 0. Checks on
+  the merged result, **no agent running**: cargo 1,886 passed, 0 failed, 3 ignored; null device exit 0;
+  Vitest 158 files, 1,664 passed (the cluster allocation case that failed under load at FX34's merge
+  passes); `tsc` clean three times; node 467 passed, 2 skipped, and the timing tool's 117; names clean;
+  wasm rebuilt. Spot-check: the host writing the game's time into the fade clock fails
+  `coreFadeClock.test.ts`' two cases (restored). Left with the owner: the stale comment at
+  `babylon/coreViewRows.ts:264` and a fade clock of the mixed mode's own (Babylon's folder);
+  `lodfade3d` on a worker would hold past 0.375 if a frame is skipped (the harness does not run it there).
+  Next: FX35 (K57's end), then the laptop's run 1.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

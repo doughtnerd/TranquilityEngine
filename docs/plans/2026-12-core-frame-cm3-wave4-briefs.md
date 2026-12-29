@@ -211,3 +211,32 @@ Files: `src/engine/render/core/frame/clusterRows.ts` and its tests, `worker/page
 worker's half needs it. Not the Rust crates (if the core needs to tell the host more than "nothing left to
 make", say what, do not build it), not the layout, not `CoreHost.ts`, `CoreSurface.ts`, `worker/protocol.ts`
 (S0k is in them). Base: the commit your launch names.
+
+## FX35 — K57's end: a bin's pipelines asked ahead; a kernel that failed is said (the strongest model; about 2 days, est.). Branch `cm3/fx35-bins`
+
+The register's row K57, whole, to its last paragraph (FX34's report). Two things are left, both the core's
+first:
+
+1. **A bin's own pipelines** (its material's: the cluster draw of each pass and of each shadow view the bin
+   casts into) are first asked for by the bin's first clustered draw, so a cluster mesh with a material not
+   yet drawn through clusters has neither draw for the frames those compiles take. Ask for them **ahead**, as
+   FX33's `ask_ahead` does the kernels': from the frame a model row, its surfaces' materials and a view that
+   draws clusters exist, whether or not the drawable is flagged `CLUSTERED` yet (the host holds the flag back
+   until the core has settled: `frame/clusterRows.ts`, FX34). Then the host's wait covers them with no host
+   change; if it does need one (the wait's mark), the lines in `frame/clusterRows.ts` are granted. Test, on
+   the null device with the pipeline budget low: from the model's first row to its first clustered draw the
+   mesh has a draw in the geometry pass, the colour pass and each shadow map every frame (plain, then
+   clusters; never neither), with a material no other mesh uses; the same after a device is made again.
+2. **A cluster kernel that failed** (its pipeline refused by the device) counts as settled, so the host flags
+   the mesh and it stays a hole. The core says it: an error record naming the kernel (it may say one
+   already: read first), and a way for the host to know the kernels cannot draw (prefer what exists: the
+   `PipelineDone` records FX34 reads, or the refusal the cluster rows already hear); the host then keeps the
+   mesh plain for that device and says once why. Test with the null device refusing a kernel's pipeline (find
+   how the existing tests make a pipeline fail).
+
+Also read, and test or fix if it is real: FX34's third gap (a first `Graphics.clusters` or cascades
+switch-on after the wait).
+
+Rust: the cluster kinds, the pipeline manager's asking; not the layout (revision 14 is merged: a need for a
+word is reported, not made). Host: `frame/clusterRows.ts`, `worker/pageClusters.ts` and their tests. Your
+cargo directory `/tmp/myco-target-fx35`. Base: the commit your launch names.
