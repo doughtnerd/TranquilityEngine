@@ -2401,6 +2401,13 @@ their own entries above.
     about 2 h 3 min each.
   - **Next:** the GPU run ([its list](2026-12-core-frame-cm3-wave3-gpu-run.md)) at this commit; R131 is built
     on its own branch meanwhile and not merged until the run is back.
+- **R131 built and held (2026-12-29):** branch `cm3/r131-srgb` (4 commits on "K55's brief"), not merged until
+  the GPU run of step 3 is back. One function a side with a shared table; the material rows, hair, skin and
+  eye, the light rows with the ranking, the fog and the clear colour moved. Its own checks: cargo 1,855 passed,
+  Vitest core 1,294, the compilers clean, node 440. The two curves differ by up to 8.5 levels of 8 bits before
+  tone mapping (darker in Babylon near byte 16) and about 17 after AgX on saturated colours, more under strong
+  light: per-sample no-reference entries are written from the run that follows the merge (K62 has what the
+  merge owes). Estimate 3 days; one agent, about 1 h.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
