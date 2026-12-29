@@ -29,6 +29,16 @@
 // blocks, so its clock is set each frame it steps to where the run's clock is (`T0 + (k + 1) · fixedDt` after frame k):
 // on the first frame after a swap it jumps the frames it missed (that frame is in the block's unsampled settle), then
 // moves a step a frame. `clock: "held"` stops both clocks instead (time scale 0: a still scene, as the harness holds it).
+//
+// A PROFILE (`cfg.profile`, task X2: `{ drawFrames, clockStart }`). One arm a page, with the recorder (recorder.mjs) put in
+// before any page script. Two pages are compared path frame by path frame, so what moves must be in the same place in
+// both: the warm-up steps the content clock to `clockStart` and waits there, and path frame j of the first pass is at
+// the same time in both pages whatever each took to load. Every measured frame is recorded; a sampled one is cut into the
+// parts of its CPU time (`lib.frameParts`) and reads the core frame's own times and counters from the surface's
+// diagnostics (`features.coreFrame`: `stagesUs`, `passUs`, `counters`; what is absent makes no column); the `drawFrames`
+// of the first measured pass list their draws instead, and are not sampled. One entry point more is used:
+// - `engine._setTiming({ frame, world })` (@internal, the editor's Stats): when each World's render phase ended and how
+//   long it took, the one moment that lays the surface's own durations over the recorder's clock (frameParts.mjs).
 
 /**
  * Sets the station up and starts it; resolves once slot 1 (if any) has its surface, with `{ names, switchAtCreation }`.
@@ -51,6 +61,13 @@ export function startTimingStation(g, cfg, lib) {
   }
   if (typeof m.defineSystem !== "function" || !m.PresentationSystemGroup) fail("this build's engine module has no defineSystem or PresentationSystemGroup");
   const single = cfg.arms.length === 1;
+  const recorder = cfg.profile ? g.__mycoProfile : null;
+  if (cfg.profile) {
+    if (!single) fail("a profile has one World a page");
+    if (!recorder) fail("the recorder was not put in before the page's scripts (recorder.mjs)");
+    if (!recorder.supported) fail("this page has no WebGPU (no GPUDevice): there is nothing to wrap, so no profile");
+    if (typeof engine._setTiming !== "function") fail("this build's Engine has no _setTiming(): without it the plan's end is not known, so the passes cannot be cut");
+  }
   const plan = cfg.plan;
   const main = engine._viewStates().find((v) => v.mainView);
   if (!main) fail("no World has the main view: the project draws nothing");
@@ -160,6 +177,7 @@ export function startTimingStation(g, cfg, lib) {
   let ready = single ? [false] : [false, false];
   let loadFrames = 0, k = 0, i = 0, shown = -1, warmupFrames = 0, settled = false, T0 = 0, beganAt = 0;
   let pending = null, removeHook = null;
+  const drawn = []; // a profile's draw frames
   const worldOf = (slot) => engine._world(names[slot]);
   const show = (slot) => {
     if (slot === shown) return;
@@ -173,12 +191,17 @@ export function startTimingStation(g, cfg, lib) {
   const setClock = (slot, dt) => {
     const w = worldOf(slot);
     if (!w) return;
-    if (cfg.clock === "held") {
+    if (cfg.clock === "held" && !cfg.profile) {
       w.time.timeScale = 0;
       return;
     }
     const real = Math.min(Math.max(dt, 0), w.settings.time.maxFrameTime);
-    const target = T0 + (k + 1) * cfg.fixedDt;
+    let target = T0 + (k + 1) * cfg.fixedDt;
+    if (cfg.profile) {
+      const start = cfg.profile.clockStart;
+      if (st.phase === "warm") target = Math.min(start, w.time.time + cfg.fixedDt);
+      else target = cfg.clock === "held" ? start : start + i * cfg.fixedDt; // `i` is past this frame already
+    }
     w.time.timeScale = real > 1e-4 ? Math.max(0, Math.min(1000, (target - w.time.time) / real)) : 1;
   };
   const record = (p, dt) => {
@@ -189,13 +212,27 @@ export function startTimingStation(g, cfg, lib) {
       peakTriangles[p.slot] = Math.max(peakTriangles[p.slot], s.triangles);
       return;
     }
+    if (p.full) {
+      const { draws, indirect, dispatches, passes } = p.raw;
+      drawn.push({ at: p.at, clock: worldOf(p.slot)?.time.time ?? null, made, drawCalls: s.drawCalls, draws, indirect, dispatches, passes });
+      return;
+    }
     if (!p.sampled) return;
     const c = cols[p.slot];
     if (made > 0 || !Number.isFinite(s.cpuMs)) {
       c.excluded++;
       return;
     }
-    c.add(s, { pageMs: dt * 1000, stepMs: p.stepMs }, p.unit, p.pass);
+    c.add(s, { pageMs: dt * 1000, stepMs: p.stepMs, ...(recorder ? profiled(p, s) : null) }, p.unit, p.pass);
+  };
+  /** A sampled frame's columns of a profile: its parts, and what the core frame's diagnostics say of it. */
+  const profiled = (p, s) => {
+    const own = lib.frameParts(p.raw, s, { renderEnd: p.renderEnd, renderMs: p.renderMs });
+    const core = worldOf(p.slot)?.render?.diagnostics?.()?.features?.coreFrame;
+    for (const k in core?.stagesUs) if (Number.isFinite(core.stagesUs[k])) own[`profile.stage:${k}`] = core.stagesUs[k];
+    if (Number.isFinite(core?.passUs)) own["profile.passUs"] = core.passUs;
+    for (const k in core?.counters) if (Number.isFinite(core.counters[k])) own[`profile.counter:${k}`] = core.counters[k];
+    return own;
   };
   const surfaceOf = (slot) => {
     try {
@@ -209,6 +246,7 @@ export function startTimingStation(g, cfg, lib) {
   const finish = () => {
     st.driving = false;
     removeHook?.();
+    if (recorder) engine._setTiming(null);
     for (let s = 0; s < names.length; s++) {
       const w = worldOf(s);
       if (w) w.time.timeScale = 1;
@@ -232,6 +270,7 @@ export function startTimingStation(g, cfg, lib) {
       notes: st.notes,
       problems: st.problems,
       slots: cols.map((c) => c.report()),
+      ...(recorder ? { profile: { wrapped: recorder.wrapped, draws: drawn } } : null),
     };
     st.phase = "done";
     st.progress = "done";
@@ -250,14 +289,17 @@ export function startTimingStation(g, cfg, lib) {
       T0 = Math.max(...names.map((_, s) => worldOf(s)?.time.time ?? 0));
       st.driving = true;
       k = 0;
+      if (cfg.profile && T0 > cfg.profile.clockStart) st.problems.push(`the content clock was already at ${T0.toFixed(1)} s when the World was loaded, past --clock-start ${cfg.profile.clockStart}: raise it for both arms`);
     }
     let slot = 0;
     if (st.phase === "warm") {
-      const enough = k >= plan.warmup && quiet.slice(0, names.length).every((q) => q >= plan.quiet);
+      const clockReady = !cfg.profile || (worldOf(0)?.time.time ?? 0) >= cfg.profile.clockStart - 1e-6;
+      const enough = k >= plan.warmup && quiet.slice(0, names.length).every((q) => q >= plan.quiet) && clockReady;
       if (enough || k >= plan.maxWarm) {
         settled = enough;
         warmupFrames = k;
-        if (!enough) st.problems.push(`the warm-up did not settle: shaders or pipelines were still being made after ${plan.maxWarm} frames`);
+        if (!clockReady) st.problems.push(`the content clock had not reached ${cfg.profile.clockStart} s after ${plan.maxWarm} warm-up frames`);
+        else if (!enough) st.problems.push(`the warm-up did not settle: shaders or pipelines were still being made after ${plan.maxWarm} frames`);
         st.phase = "measure";
         i = 0;
       } else {
@@ -273,16 +315,24 @@ export function startTimingStation(g, cfg, lib) {
       slot = single ? 0 : f.slot;
       st.t = f.t;
       pending = { kind: "measure", slot, unit: f.unit, pass: f.measuredPass, sampled: f.sampled, stepMs: NaN };
+      if (recorder) {
+        pending.at = Math.round(f.t * plan.frames);
+        pending.full = f.measuredPass === 0 && cfg.profile.drawFrames.includes(pending.at);
+        pending.renderEnd = pending.renderMs = NaN;
+      }
       if (i % 60 === 0) st.progress = `${f.measuredPass < 0 ? "cold pass" : `pass ${f.measuredPass + 1} of ${plan.passes}`}: frame ${i} of ${total}`;
       i++;
     }
     show(slot);
     setClock(slot, dt);
     k++;
+    if (recorder && pending?.kind === "measure") recorder.begin(pending.full);
     beganAt = now;
   };
   const end = () => {
-    if (pending) pending.stepMs = performance.now() - beganAt;
+    if (!pending) return;
+    pending.stepMs = performance.now() - beganAt;
+    if (recorder) pending.raw = recorder.end();
   };
 
   return (async () => {
@@ -326,6 +376,17 @@ export function startTimingStation(g, cfg, lib) {
     }
     st.notes.push("autoloads (game-wide nodes) are in slot 0's World only: the engine puts them in the default World");
     st.phase = "load";
+    if (recorder) {
+      engine._setTiming({
+        frame() {},
+        world(name, _fixedMs, _updateMs, renderMs) {
+          if (pending && name === names[0]) {
+            pending.renderEnd = performance.now();
+            pending.renderMs = renderMs;
+          }
+        },
+      });
+    }
     removeHook = engine._addFrameHook({
       begin(dt) {
         try {
