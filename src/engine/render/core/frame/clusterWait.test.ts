@@ -267,6 +267,43 @@ describe("a mesh with clusters whose kernels are still to be made (K57)", { time
     expect(said()).toHaveLength(1);
   });
 
+  it("a renderer disabled from its first frame is drawn from the first frame it is enabled in, by its clusters (FX36)", async () => {
+    const g = await grids();
+    // (a material no other mesh uses: its bins are keyed as none before them, and nothing of it is drawn while it is hidden)
+    const hidden = g.add({ material: "two.material.json" });
+    hidden.enabled = false;
+    const before: Drawn[] = [];
+    for (let i = 0; i < 40; i++) before.push(await g.frame());
+    expect(before.filter((f) => f.plain !== 1 || f.plainColour !== 1 || f.bins + f.binsColour !== 0)).toEqual([]);
+    expect(before.at(-1)!.kernels, "the kernels are made for a mesh that is not shown yet").toBe(KERNELS);
+    hidden.enabled = true;
+    const frames: Drawn[] = [];
+    for (let i = 0; i < 12; i++) frames.push(await g.frame());
+    // its bins' pipelines were made while it was hidden: no frame draws the first grid alone in the geometry or the colour pass
+    expect(frames.filter((f) => !oneByClusters(f))).toEqual([]);
+    // nor a cascade: the frame it is shown in draws them again, with its bin
+    expect(frames[0]!.sunBins).toBeGreaterThan(0);
+    expect(frames.filter((f) => f.sunHoles + f.sunBoth !== 0)).toEqual([]);
+  });
+
+  it("and so where another mesh is drawn by its clusters already: both bins from its first shown frame, in the cascades too (FX36)", async () => {
+    const g = await grids();
+    g.add();
+    await g.until(byClusters);
+    for (let i = 0; i < 10; i++) await g.frame();
+    const hidden = g.add({ material: "two.material.json" });
+    hidden.enabled = false;
+    for (let i = 0; i < 40; i++) expect(await g.frame()).toMatchObject({ plain: 1, plainColour: 1, bins: 2, binsColour: 2 });
+    hidden.enabled = true;
+    for (let i = 0; i < 12; i++) {
+      const f = await g.frame();
+      expect(f, `frame ${i}`).toMatchObject({ plain: 1, plainColour: 1, bins: 4, binsColour: 4, sunHoles: 0, sunBoth: 0 });
+      // the frame it is shown in draws the cascades again: a bin a grid in each
+      const cast = r!.drawn("sun").filter((d) => !d.indexed && d.count === 0).length;
+      if (i === 0) expect([f.sunBins > 0, cast]).toEqual([true, 2 * f.sunBins]);
+    }
+  });
+
   // FX34's third gap: what the core asks for only once something is switched on, after the wait was over.
   it("is drawn by its plain mesh while Graphics.clusters is off, with no kernel made, and after it is switched on until they are", async () => {
     const g = await grids();

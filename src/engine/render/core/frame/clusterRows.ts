@@ -44,7 +44,9 @@
  *   the model (`worldRows.ts` writes it as soon as both rows are made, and says so: {@link ClusterRows.linked}), while
  *   the drawable still draws plain; {@link ClusterRows.drawn} answers yes for that row only once the core has had a
  *   frame with it and has no pipeline left to make. So a row is plain for one frame at least, also where the device
- *   has the kernels and the very pipelines already (the answer is of a frame, and a frame later).
+ *   has the kernels and the very pipelines already (the answer is of a frame, and a frame later). A row that is not
+ *   shown (its renderer disabled) names its model and is flagged the same way: the core asks for the bins of a
+ *   hidden row too (FX36), so the frame it is first shown in draws it by its clusters.
  * - *The wait starts again when the core asks for more* (FX34's third gap): the first frame a camera draws clusters
  *   after one in which none did (`Graphics.clusters` switched on, a first camera), and the first frame of a tier with
  *   cascades after one without (the shadow views' kernels are asked for only then). Every mesh draws plain meanwhile.

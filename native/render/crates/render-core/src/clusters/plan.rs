@@ -20,9 +20,11 @@
 //!   (`casters::CastersOut::cluster_caster`): its record's `INSTANCE_CASTS` and `INSTANCE_MOVING`.
 //!
 //! - **A bin to come** (FX35, the end of the register's K57; [`Plan::ahead`], [`Shadows::ahead`]) is the bin a
-//!   drawable that is live and visible but not `CLUSTERED` yet would draw in once it is: its level 0 batch's mesh
+//!   drawable that is live but not `CLUSTERED` yet, or not visible yet (FX36: a renderer disabled, pooled, spawned
+//!   hidden; flagged or not, as a component's pipelines are made when it is registered, seen or not), would draw in
+//!   once it is both: its level 0 batch's mesh
 //!   names a live cluster model already (the host writes `Mesh.cluster_model` with the model's row, and flags the
-//!   drawable only once the core has settled). The early kind gives each cluster view a record of it that draws
+//!   drawable only once it is shown and the core has settled). The early kind gives each cluster view a record of it that draws
 //!   nothing, so the passes ask for its pipelines (`clusters_early.rs`, "The kernels are asked for ahead"), and
 //!   the frame that flags the drawable draws its clusters at once. A bin is keyed by its material, its winding
 //!   and what its meshes carry ([`Bin::coloured`], [`Bin::tangents`]: of every instance in it), so what is to come
@@ -30,7 +32,7 @@
 //!   flags some of three or more meshes of one material that differ in those asks for the rest then.
 //!
 //! Allocates in [`Plan::reserve`] alone. The drawable scan is a plain loop over the flags column (one test a row,
-//! and for a row that is seen its batch's mesh, to know a bin to come); it is not yet on the SIMD path.
+//! and for a row that is live its batch's mesh, to know a bin to come); it is not yet on the SIMD path.
 
 use alloc::vec::Vec;
 
@@ -389,9 +391,8 @@ impl Plan {
 
     /// The instances and the bins, and the bins to come.
     fn instances_of(&mut self, c: &Columns<'_>, serial: u32) {
-        const SEEN: u16 = drawable_flags::LIVE | drawable_flags::VISIBLE;
         for (row, &flags) in c.flags.iter().enumerate().skip(1) {
-            if flags & SEEN != SEEN {
+            if flags & drawable_flags::LIVE == 0 {
                 continue;
             }
             let batch = index_of(c.level_batch[row][0]) as usize;
@@ -406,8 +407,8 @@ impl Plan {
             {
                 continue;
             }
-            // drawn as a mesh until the host flags it: its bins are known already
-            if flags & drawable_flags::CLUSTERED == 0 {
+            // drawn as a mesh until the host flags it, or not shown yet (flagged or not): its bins are known already
+            if flags & drawable_flags::CLUSTERED == 0 || flags & drawable_flags::VISIBLE == 0 {
                 self.to_come(c, row, flags, batch, mesh, model, serial);
                 continue;
             }
@@ -466,7 +467,7 @@ impl Plan {
         self.bins_to_come(serial);
     }
 
-    /// Drawable `row` is drawn as a mesh and will be drawn by its clusters (its mesh names `model`): the bins its
+    /// Drawable `row` is drawn as a mesh, or not shown yet, and will be drawn by its clusters (its mesh names `model`): the bins its
     /// surfaces will draw in are noted, as [`Self::instances_of`] finds an instance's.
     #[allow(clippy::too_many_arguments)]
     fn to_come(
