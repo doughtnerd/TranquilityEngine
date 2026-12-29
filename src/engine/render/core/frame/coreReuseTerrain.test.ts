@@ -3,7 +3,7 @@
 // rows, their maps, the frame's patch list, the details' rows with their meshes, materials and the one buffer of
 // instances. How a row is taken again and what is compared: `coreReuse.testSupport.ts`; how a terrain is put in a
 // World: `terrainRows.test.ts` and `terrainDetails.test.ts`.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HEIGHT_MAX } from "../../../../plugins/terrain/runtime/heightmap";
 import { encodePng } from "../../../core/png";
 import { GameObject, Terrain } from "../../../../myco";
@@ -72,6 +72,64 @@ function terrains(r: CoreReuse): { terrains: string[]; details: string[]; patche
   }
   return { terrains: of.sort(), details: details.sort(), patches: host.settings.terrainPatchCount ?? 0 };
 }
+
+describe("a terrain map the device had no memory for (K58)", () => {
+  interface Texture {
+    texture_write(texture: number, mip: number, ptr: number, length: number, layer: number): number;
+    texture_answer(texture: number): number;
+  }
+
+  it("is sent again, once for each time the device says so, as a material's texture is (Q34)", async () => {
+    const r = (reuse.now = await new CoreReuse().start("High", await files()));
+    // The device's first word of each texture is that it had no memory for it (`texture_answer::AGAIN`, 2), and of the
+    // first texture asked about, its second word too; after that, what the core says (the null device has the memory).
+    const calls = r.host.memory.call as unknown as Texture;
+    const answer = calls.texture_answer.bind(calls);
+    const said = new Map<number, number>();
+    let first = 0;
+    const answers = vi.spyOn(calls, "texture_answer").mockImplementation((texture) => {
+      const real = answer(texture) >>> 0;
+      if (real === 0) return 0; // (the device has yet to say)
+      first ||= texture;
+      const words = said.get(texture) ?? 0;
+      said.set(texture, words + 1);
+      return words < (texture === first ? 2 : 1) ? 2 : real;
+    });
+    const writes = vi.spyOn(calls, "texture_write");
+    const sent = (texture: number): number => writes.mock.calls.filter((call) => call[0] === texture && call[4] === 0).length;
+
+    r.camera();
+    const node = GameObject.create("ground");
+    node.transform!.position.set(-50, -17, -35);
+    const terrain = node.addBehavior(Terrain, { terrain: "asset:terrain/ground.terrain.json" });
+    for (let i = 0; i < 200 && !terrain.loaded; i++) {
+      await new Promise((done) => setTimeout(done, 5));
+      r.engine.step(1 / 60);
+    }
+    const live = (): number => {
+      const flags = r.host.table(TERRAIN).flags;
+      for (let row = 1; row < flags.length; row++) if (flags[row]! & TERRAIN_FLAGS.LIVE) return row;
+      return 0;
+    };
+    // until the device has vouched for both maps (the thing waited for: its last word of each is not "again")
+    for (let i = 0; i < 400 && (live() === 0 || !r.drew("colour") || said.size < 2 || (said.get(first) ?? 0) < 3); i++) await r.frames(1);
+    const row = live();
+    expect(row).not.toBe(0);
+    const height = r.host.table(TERRAIN).height[row]!, splat = r.host.table(TERRAIN).splat[row * 2]!;
+    expect([height !== 0, splat !== 0, height !== splat]).toEqual([true, true, true]);
+    // each map's level went once, and once more for each time the device said it was gone
+    expect([first === height || first === splat, sent(first), sent(first === height ? splat : height)]).toEqual([true, 3, 2]);
+    expect([...said.keys()].sort()).toEqual([height, splat].sort());
+
+    // what ends it: the device has them, so nothing more is sent, and nothing more is asked
+    const [sentBefore, askedBefore] = [writes.mock.calls.length, answers.mock.calls.length];
+    await r.frames(8);
+    expect([writes.mock.calls.length, answers.mock.calls.length]).toEqual([sentBefore, askedBefore]);
+    // the handles stand, and so does the terrain's row
+    expect([r.host.table(TERRAIN).height[row], r.host.table(TERRAIN).splat[row * 2], live()]).toEqual([height, splat, row]);
+    expect(r.refused()).toEqual([]);
+  });
+});
 
 describe("a World built again in the rows it held draws as it did (K55): terrains", () => {
   it("two terrains with grass, blades of a material asset and scattered cubes", async () => {
