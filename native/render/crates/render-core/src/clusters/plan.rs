@@ -156,6 +156,8 @@ struct Columns<'a> {
     material_geometry_flags: &'a [u8],
     /// What a surface's shadow bin is found by.
     casting: shadow::Materials<'a>,
+    /// Who casts through its clusters: the casters stage's word.
+    casters: &'a crate::casters::CastersOut,
 }
 
 impl Plan {
@@ -309,6 +311,7 @@ impl Plan {
                         shader: materials.column(Material::shader),
                         features: materials.column(Material::features),
                     },
+                    casters: &frame.casters,
                 },
             )
         };
@@ -392,6 +395,9 @@ impl Plan {
             let tangents = c.mesh_streams[mesh] & mesh_streams::TANGENT != 0;
             let base = index_of(c.batch_material[batch]);
             let count = usize::from(c.batch_material_count[batch]).max(1);
+            // an instance that casts nothing through its clusters has no shadow bin: a frame none casts in has no
+            // shadow view
+            let caster = c.casters.cluster_caster(row as u32).is_some();
             self.rows.push(row as u32);
             self.first_bin.push((self.bin_map.len() / BIN_MAP_WORDS) as u32);
             for surface in 0..surfaces {
@@ -414,7 +420,11 @@ impl Plan {
                     }
                 }
                 // the surface's bin in a shadow view: one for what casts as a mesh of the material would
-                let casts = self.shadows.bin_for(&c.casting, material, mirrored, serial);
+                let casts = if caster {
+                    self.shadows.bin_for(&c.casting, material, mirrored, serial)
+                } else {
+                    NONE
+                };
                 self.bin_map.extend_from_slice(&[bin, casts]);
             }
         }

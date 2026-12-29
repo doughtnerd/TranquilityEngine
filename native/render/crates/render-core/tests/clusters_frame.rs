@@ -180,7 +180,7 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
     let bin_map = written(&writes, bound(&world, cut, 3));
     assert_eq!(view.len(), VIEW_WORDS);
     assert_eq!(instances.len(), INSTANCE_WORDS);
-    assert_eq!(bin_map, [0, 0], "one surface: the camera's bin 0, and the solid casters' shadow bin (task D8b4)");
+    assert_eq!(bin_map, [0, NONE], "one surface: the camera's bin 0, and no shadow bin (the instance casts nothing)");
     assert_eq!(view[VIEW_INSTANCES], 1);
     assert_eq!(view[VIEW_BINS], 1);
     // the early block tests the frame before's pyramid: the whole 640 by 360 view's, from the buffer's start

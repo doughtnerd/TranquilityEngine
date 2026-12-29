@@ -888,6 +888,12 @@ impl Scene {
         assert_eq!(status, Status::Ok, "{:?}", self.host.core.graph.error());
     }
 
+    /// The present surface the frames finish on: for a test that draws a frame with the core's own table
+    /// (`frame::execute_frame`).
+    pub fn surface(&self) -> u32 {
+        self.surface
+    }
+
     /// `frame::execute_frame_with` of the frame planned, with the table of kinds `kinds`.
     pub fn execute<K: Kinds>(&mut self, kinds: &mut K) -> Status {
         frame::execute_frame_with(&mut self.host.core, kinds, &mut self.device, self.surface)
