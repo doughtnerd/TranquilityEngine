@@ -27,6 +27,7 @@
  */
 import type { OccluderKind, WorkerCalls } from "../workerCalls";
 import type { PageUploads } from "./pageUploads";
+import { ReusedList } from "./reuse";
 
 /** The features a material row has bits for (`render-core`'s `registry::FEATURES_MOST`), and the names a shader can test. */
 const FEATURES_MOST = 64;
@@ -47,6 +48,8 @@ export class PageCalls implements WorkerCalls {
   private readonly models = new Set<number>();
   private readonly occluders: Readonly<Record<OccluderKind, Set<number>>> = { geometry: new Set(), occluder: new Set() };
   private lastPass = 0;
+  /** The passes that ran, as last answered: a list copied, since the answer's own is filled again (`reuse.ts`). */
+  private readonly ran = new ReusedList<number>();
 
   constructor(private outbox: PageUploads) {}
 
@@ -88,6 +91,18 @@ export class PageCalls implements WorkerCalls {
     if (!this.passes.delete(pass)) return;
     this.outbox.withdraw((u) => u.kind === "hostPass" && u.pass === pass);
     this.outbox.add({ kind: "hostPassFree", pass }, null);
+  }
+
+  passRan(pass: number): boolean {
+    const ran = this.ran;
+    for (let i = 0; i < ran.length; i++) if (ran.at(i) === pass) return true;
+    return false;
+  }
+
+  /** The passes that ran in the frame the worker answers (`framed`'s `passesRan`). */
+  passesRan(passes: readonly number[] | null): void {
+    this.ran.clear();
+    if (passes) for (let i = 0; i < passes.length; i++) this.ran.push(passes[i]!);
   }
 
   clusterRecords(model: number, records: Uint8Array): void {
@@ -141,6 +156,7 @@ export class PageCalls implements WorkerCalls {
 
   /** The worker's core may know no registration (the file's header): every one is sent again, in its order. */
   again(): void {
+    this.ran.clear(); // (the passes are declared again, under numbers of their own)
     this.outbox.withdraw((u) => u.kind === "shader" || u.kind === "plugin" || u.kind === "shaderFeature");
     for (const r of this.registered) this.sendRegistration(r);
   }

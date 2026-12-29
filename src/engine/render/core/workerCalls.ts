@@ -27,6 +27,8 @@ export interface WorkerCalls {
    */
   declarePass(record: Uint8Array, handles: readonly number[]): number;
   freePass(pass: number): void;
+  /** Whether pass `pass` ran in the last frame the worker answered. */
+  passRan(pass: number): boolean;
   /** Hands over cluster model row `model`'s records. */
   clusterRecords(model: number, records: Uint8Array): void;
   /** The core forgets model row `model`'s records and pages. */

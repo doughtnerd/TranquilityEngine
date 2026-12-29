@@ -39,6 +39,8 @@
  */
 import type { CoreDevice } from "../CoreMemory";
 import type { CoreDraw } from "../DrawLog";
+import type { DrawnCounter } from "../Results";
+import type { FrameStats } from "../../frameStats";
 
 /**
  * The protocol's version: a worker that answers another (a stale cached chunk) is not used. 2: W4′ and W9′ (ids, sizes
@@ -51,13 +53,15 @@ import type { CoreDraw } from "../DrawLog";
  * 11: CM3's task FX29 (`framed`'s `impossibleBuffers`, which `refusedBuffers` named before). 12: CM3's seam S0i
  * (every upload wave 3 is known to need, named with its type: `shader`, `shaderFeature`, `plugin`, `hostPass`,
  * `clusterRecords`, `clusterPage`, `occluder` and their frees, `palette`; a `texture`'s `layers` and `layer`;
- * `framed`'s `hostRefusals`). No task of wave 3 moves it again: one that finds a type short says so first.
+ * `framed`'s `hostRefusals`). 13: CM3's task W12b part b (`framed`'s `counters`, `passesRan`, `waitingMeshes`,
+ * `lostMeshes`, `waitingTextures`, `lostTextures` and `clusters`, with the cluster pages' columns in `answers`; the
+ * `clusterPixelError` upload).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 12;
+export const WORKER_PROTOCOL = 13;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
@@ -72,8 +76,9 @@ export const WORKER_PROTOCOL = 12;
  *   `framed` names either (`refusedMeshes`). **A mesh of
  *   several streams** (layout revision 11, ruling R108; the core's `passes/geometry.rs` and
  *   `passes/kinds/streams.rs`) crosses as one upload, unchanged: `layout`'s low 16 bits are the `mesh_vertex_layout`,
- *   its high 16 the `mesh_streams` bits of the streams that follow the interleaved vertices (only `TANGENT` 16 bytes a
- *   vertex, `UV2` 8 and `COLOR` 16: the streams a draw binds as vertex buffers); `vertexBytes` is the vertex count
+ *   the 8 above the `mesh_streams` bits of the streams that follow the interleaved vertices (`TANGENT` 16 bytes a
+ *   vertex, `UV2` 8 and `COLOR` 16, which a draw binds as vertex buffers; `JOINTS` 24, or 48 with `JOINTS_8`, and
+ *   `MORPHS` 24 a target, which the skin kernel reads), the top 8 the count of morph targets; `vertexBytes` is the vertex count
  *   times the interleaved stride plus each stream's bytes, laid out as the interleaved block, then each stream's block
  *   in bit order. The page-side module takes such a mesh as the core does (`render-page`'s `mesh_alloc`), so the bytes
  *   the page's mesh writer hands it are the bytes the worker's core commits, byte for byte; the worker reads no word of
@@ -208,6 +213,16 @@ export interface FrameAnswers {
   readonly groups: number;
 }
 
+/** `Graphics.frameStats`' cluster counters. */
+export type ClusterStats = Pick<FrameStats, "clusterInstances" | "clusters" | "clusterTriangles">;
+
+/**
+ * What the worker's core last counted of what it drew (protocol 13), which on a page whose core is its own is read from
+ * the core: `Results.diagnostics()`'s counters of the object kinds, and the cluster counters its results ring carries.
+ * Counts the GPU makes are a few frames late, as on the page.
+ */
+export type WorkerCounters = Readonly<Record<DrawnCounter, number>> & ClusterStats;
+
 /** One draw of the worker core's draw log (`DrawLog.ts`' `CoreDraw`): only the null-device build keeps a log. */
 export type WorkerDraw = CoreDraw;
 
@@ -303,6 +318,10 @@ export type FromWorker =
    * `Results.hostRefusals` is for on a page whose core is in a worker, which never sees a call's status
    * (`workerRefusals.ts`).
    *
+   * **What was drawn, counted** (protocol 13): `counters` ({@link WorkerCounters}), of every answer, a frame not run
+   * included (then as last counted). `passesRan`, the page's host passes that ran in the core's last frame (`pass_ran`;
+   * null: none).
+   *
    * **`status`** is `execute_frame`'s, -1 for a frame the core did not run, and `STATUS_NOT_READY` (`WorkerCore.ts`'
    * `NOT_SHOWN`) for one it drew while it refuses the present surface: nobody saw it, and the page asks for another.
    */
@@ -335,6 +354,8 @@ export type FromWorker =
       readonly refusedBuffers: readonly number[] | null;
       readonly impossibleBuffers: readonly number[] | null;
       readonly hostRefusals: number;
+      readonly counters: WorkerCounters;
+      readonly passesRan: readonly number[] | null;
     }
   /**
    * Step 7 (W5′): the worker's device owner counted a failure (`failure`: an error no error scope caught, or a loss; a

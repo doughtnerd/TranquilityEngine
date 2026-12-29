@@ -121,15 +121,15 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
   });
 
   it("refuses a page that speaks another protocol, before making anything", async () => {
-    // 12: wave 3's uploads named, a texture's layers, `framed`'s `hostRefusals` (S0i). A page built before speaks 11.
-    expect(WORKER_PROTOCOL).toBe(12);
+    // 13: what the worker's core counted, holds and waits for, said by `framed` (W12b part b). A page built before speaks 12.
+    expect(WORKER_PROTOCOL).toBe(13);
     const w = worker();
     await w.send({ type: "start", protocol: WORKER_PROTOCOL + 1, device: "null" });
     expect(w.said).toEqual([{ type: "failed", stage: "start", reason: `the page speaks protocol ${WORKER_PROTOCOL + 1} and this worker ${WORKER_PROTOCOL}` }]);
-    // An older page (protocol 11, before S0i) is refused the same way, by a worker of its own.
+    // An older page (protocol 12, before W12b part b) is refused the same way, by a worker of its own.
     const older = worker();
-    await older.send({ type: "start", protocol: 11, device: "null" });
-    expect(older.said).toEqual([{ type: "failed", stage: "start", reason: "the page speaks protocol 11 and this worker 12" }]);
+    await older.send({ type: "start", protocol: 12, device: "null" });
+    expect(older.said).toEqual([{ type: "failed", stage: "start", reason: "the page speaks protocol 12 and this worker 13" }]);
     // No core was made: the build's one host is free for another.
     const other = await CoreHost.create([], { device: "null" });
     other.dispose();

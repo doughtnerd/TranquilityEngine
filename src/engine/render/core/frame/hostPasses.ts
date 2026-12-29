@@ -34,9 +34,8 @@
  *
  * **In a worker** (task W12b; the port `workerCalls(host)`) a declaration goes with the frame's uploads, with this
  * page's buffer numbers for the worker to put its own in, and is taken here at once: what only the core refuses of it is
- * said by the worker and counted (`Results.diagnostics().hostRefusals`). **{@link HostPasses.ran} answers false there**:
- * nothing of the worker's answer says which passes ran. An owner that waits for a pass's result asks for its buffer's
- * readback, whose bytes are what the frame's passes wrote.
+ * said by the worker and counted (`Results.diagnostics().hostRefusals`). {@link HostPasses.ran} answers for the last
+ * frame the worker answered, a frame or two before the one the page builds.
  *
  * **A device lost and replaced.** The buffers and the passes' pipelines go with the device. When the core is given
  * its next (`CoreHost.onDeviceAttached`), every buffer is made again under its name, zeroed, and every pass is
@@ -200,11 +199,13 @@ export class HostPasses implements PassHost {
   /**
    * Whether pass `p` ran in the last core frame drawn: its pipelines ready and its buffers there. What its owner
    * waits for before it reads the pass's buffers back. False for an id that names no pass, a pass turned off,
-   * while a replaced device's pipelines compile, and for every pass of a core in a worker (the file's header).
+   * and while a replaced device's pipelines compile. For a core in a worker the last frame is the last it answered.
    */
   ran(p: PassId): boolean {
     const declared = this.passes.get(p);
     if (!declared || declared.handle === 0) return false;
+    const worker = workerCalls(this.core());
+    if (worker) return worker.passRan(declared.handle);
     return (this.calls().pass_ran?.(declared.handle) ?? 0) >>> 0 === 1;
   }
 

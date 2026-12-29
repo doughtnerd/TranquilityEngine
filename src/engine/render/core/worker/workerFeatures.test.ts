@@ -12,7 +12,7 @@ import { Graphics } from "../../Graphics";
 import type { RenderFeature, SkinHost } from "../../feature/host";
 import { skinnedSourceOf, type SkinnedMeshSource } from "../../skinning/skinData";
 import { DEFAULT_SLOT, type MeshData, type ModelMesh } from "../../../scene/models";
-import { DRAWABLE, MATERIAL, MESH, MESH_STREAMS, MORPH_WEIGHT, SKIN_FLAGS, SKIN_INSTANCE, TERRAIN, TERRAIN_FLAGS, TERRAIN_PATCH } from "../abi";
+import { DRAWABLE, MATERIAL, MESH, MESH_STREAMS, MORPH_WEIGHT, PASS_NAME_GEOMETRY, SKIN_FLAGS, SKIN_INSTANCE, TERRAIN, TERRAIN_FLAGS, TERRAIN_PATCH } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import { registerRowWriter, type CoreFrameContext, type RowWriter } from "../frame/hooks";
 import "../frame/parts";
@@ -155,6 +155,14 @@ describe("a World's skinned drawables, its core in a worker (W12b, for D14)", { 
     expect(host.table(MESH).streams[mesh]).toBe(MESH_STREAMS.TANGENT | MESH_STREAMS.JOINTS | MESH_STREAMS.MORPHS);
     expect(host.table(MESH).streams[mesh]).toBe(page.streams[mesh]);
     expect(host.table(DRAWABLE).skinMeshInstance).toContain(row);
+    // drawn there: its mesh's bytes crossed, the joints and the morphs with them, and its six indices are drawn
+    await d.until((f) => (f.draws ?? []).some((draw) => draw.passName === PASS_NAME_GEOMETRY && draw.count === 6));
+    // and the page reads what the worker's core counted, by the name it has there (protocol 13)
+    const counted = (): number => context!.host.diagnostics().skinnedVertices;
+    let from = 100;
+    await d.until(() => counted() > 0 || (pose(++from), false)); // (only a frame in which it moves skins it)
+    expect(counted()).toBe(host.diagnostics().skinnedVertices);
+    await d.until(posed(from));
 
     // a skeleton at rest sends nothing; one that moves, its joints with the next frame
     const before = kinds(d.sent, "palette").length;
@@ -179,6 +187,8 @@ describe("a World's terrain, its core in a worker (W12b)",{ timeout: 60_000 }, (
       await new Promise((done) => setTimeout(done, 5));
       engine!.step(1 / 60);
     }
+    let page: CoreHost | null = null;
+    ends.push(registerRowWriter(() => (context): RowWriter => ((page = context.host), { sync() {} })));
     const d = await drive(World.require(), ends);
     const patches = (f: { draws: readonly { passName: number; indexed: boolean; instances: number }[] | null }): number => (f.draws ?? []).reduce((sum, draw) => sum + draw.instances, 0);
     const last = await d.until((f) => terrains(d.worker.host).length === 1 && patches(f) > 0);
@@ -197,6 +207,11 @@ describe("a World's terrain, its core in a worker (W12b)",{ timeout: 60_000 }, (
     expect(chosen).toBeGreaterThan(0);
     expect([...host.table(TERRAIN_PATCH).terrain.subarray(0, chosen)].map((of) => of & 0x3fffff)).toEqual(Array.from({ length: chosen }, () => row));
     expect(features.coreFrame!.features).toContain("terrain");
+    // counted there, and read here by the same names (protocol 13)
+    const { terrainPatches, terrainTiles, indirectDraws } = (page as unknown as CoreHost).diagnostics(), there = host.diagnostics();
+    expect([terrainPatches, terrainTiles, indirectDraws]).toEqual([there.terrainPatches, there.terrainTiles, there.indirectDraws]);
+    expect(terrainPatches).toBeGreaterThan(0);
+    expect(terrainTiles).toBe(1);
     // gone with its node
     GameObject.destroy(node);
     World.require().applyDestroys();

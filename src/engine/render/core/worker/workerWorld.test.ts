@@ -256,7 +256,7 @@ describe("what a row writer registers and declares, its core in a worker (W12b)"
     const d = await drive(world);
     await d.frames(1);
     const passes = new HostPasses(() => host!, () => {});
-    passes.declare(fill);
+    const pass = passes.declare(fill);
     shaderRegistry(host!).featureBit("SNOW"); // (so that the plugin's feature has not the bit a core gives first)
     expect(shaderRegistry(host!).registerPlugin({ owner: "wind", slots: [{ slot: "fragment.alpha", wgsl: "surface.alpha *= 0.25;" }] }, "WIND")).toBe(true);
     const bit = shaderRegistry(host!).featureBit("WIND");
@@ -264,12 +264,14 @@ describe("what a row writer registers and declares, its core in a worker (W12b)"
       const ran = (d.worker.host.memory.call as PassCalls).pass_ran(1) >>> 0;
       return { ran, bit: shaderRegistry(d.worker.host).featureBit("WIND") };
     };
-    await d.frames(4);
+    expect(passes.ran(pass)).toBe(false);
+    await d.until(() => passes.ran(pass)); // (the worker's answer says which passes ran, protocol 13)
     expect(inWorker()).toEqual({ ran: 1, bit });
 
     d.sent.length = 0;
     await d.another();
-    await d.frames(5);
+    expect(passes.ran(pass)).toBe(false);
+    await d.until(() => passes.ran(pass));
     expect(inWorker()).toEqual({ ran: 1, bit });
     expect([kinds(d.sent, "hostPass").length, kinds(d.sent, "plugin").length]).toEqual([1, 1]);
     passes.dispose();

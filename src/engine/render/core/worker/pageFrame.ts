@@ -71,6 +71,7 @@ import { DIAGNOSTICS, DRAWABLE, LOD_GROUP, STATUS_OK } from "../abi";
 import { provideBuffers } from "../coreBuffers";
 import { providePipelines } from "../corePipelines";
 import { materialsNamed } from "../errorWords";
+import { DRAWN_COUNTER_NAMES, DRAWN_COUNTERS } from "../Results";
 import { MAX_RESTARTS, RestartBound } from "../restartBound";
 import { provideWorkerCalls } from "../workerCalls";
 import { PacketFeed, type Packet, type PacketSink } from "./packetFeed";
@@ -80,7 +81,7 @@ import { PageMeshes } from "./pageMeshes";
 import { PagePalettes } from "./pagePalettes";
 import { PagePipelines } from "./pagePipelines";
 import { PageUploads, type TakenUploads } from "./pageUploads";
-import type { FrameAnswers, FromWorker, WorkerReadback } from "./protocol";
+import type { FrameAnswers, FromWorker, WorkerCounters, WorkerReadback } from "./protocol";
 
 type Framed = Extract<FromWorker, { type: "framed" }>;
 
@@ -204,6 +205,8 @@ export class PageFrame {
   private readonly answeredSummary: PlanResult = { frame: 0, refused: false, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(6) };
   /** The worker's count of refused calls, as it last answered ({@link callsRefused}). */
   private refusals = 0;
+  /** What the worker's core counted of what it drew, as it last answered (null before): the answer's own record, valid for several answers more (`reuse.ts`) and taken anew by each. */
+  private counters: WorkerCounters | null = null;
   /** The page module's own `diagnostics`, while {@link answerRefusals}' stands in its place. */
   private moduleDiagnostics: DiagnosticsCall["diagnostics"] | null = null;
 
@@ -438,7 +441,9 @@ export class PageFrame {
    */
   framed(data: Framed): void {
     this.callsRefused(data.hostRefusals);
+    this.counters = data.counters;
     if (data.dropped) return; // (its uploads may not have been applied: nothing is known of them)
+    this.calls.passesRan(data.passesRan);
     this.meshesAnswered(data.id, data.refusedMeshes);
     this.buffersRefused(data.refusedBuffers, data.impossibleBuffers);
     if (data.status === STATUS_OK) this.drew(data.id, data.pipelinesPending);
@@ -553,16 +558,21 @@ export class PageFrame {
     this.refusals = count;
   }
 
-  /** `host`'s `Diagnostics` record says the worker's count, until {@link moduleDiagnostics} is put back: the page module makes none of the calls a core refuses, and writes 0. */
+  /**
+   * `host`'s `Diagnostics` record says the worker's counts, until {@link moduleDiagnostics} is put back: of the calls
+   * refused, and of what was drawn (`Results.ts`' `DRAWN_COUNTERS`). The page module makes none of the calls a core
+   * refuses and draws nothing, and writes 0.
+   */
   private answerRefusals(host: CoreHost): void {
     const memory = host.memory, call: DiagnosticsCall = memory.call, own = (this.moduleDiagnostics = call.diagnostics);
     const { offset } = DIAGNOSTICS.fields.hostRefusals;
     call.diagnostics = (out, length) => {
-      const written = own(out, length);
-      if (written >= offset + 4) {
-        memory.sync();
-        memory.data.setUint32((out >>> 0) + offset, this.refusals, true);
-      }
+      const written = own(out, length), at = out >>> 0;
+      if (written < DIAGNOSTICS.stride) return written; // (a caller of an older record: nothing here)
+      memory.sync();
+      memory.data.setUint32(at + offset, this.refusals, true);
+      const counters = this.counters;
+      if (counters) for (const name of DRAWN_COUNTER_NAMES) memory.data.setUint32(at + DRAWN_COUNTERS[name], counters[name], true);
       return written;
     };
   }

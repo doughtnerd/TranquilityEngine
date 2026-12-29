@@ -30,7 +30,7 @@
  * **`Graphics.frameStats`**, under the keys the page's core frame fills (`frame/frameStats.ts`, `CoreSurface`): the
  * page's own CPU time (`cpuMs`, `syncMs`, `prepareMs` the page core's pack, `passesMs` the post, `submitMs` 0,
  * `frameMs` between frames built), the size the frame was built for, and from the worker's answers the core's stats
- * (`gpuMs`, `passMs`, `drawListsMs`, `drawCalls`, `triangles`; `pipelinesMade` and `shadersMade` summed over the
+ * (`gpuMs`, `passMs`, `drawListsMs`, `drawCalls`, `triangles`, `clusterInstances`, `clusters`, `clusterTriangles`; `pipelinesMade` and `shadersMade` summed over the
  * answers since the last frame built). What pacing adds (frames in flight, waits, the presented frame's id and age, the
  * worker's CPU time `workerMs` and its waits) is the surface's diagnostics (`CoreWorkerDiagnostics`): ADR 0832 decision
  * 9 gives the worker's frame stats a record of their own before any is a public `FrameStats` key.
@@ -325,6 +325,8 @@ export class WorkerSurface implements RenderSurface {
   private drawListsMs = 0;
   private pipelinesMade = 0;
   private shadersMade = 0;
+  /** What the worker's core counted of what it drew, as last answered (`protocol.ts`' `WorkerCounters`); null before. */
+  private counters: Extract<FromWorker, { type: "framed" }>["counters"] | null = null;
   private readonly answered = { frames: 0, resyncs: 0, views: 0, ranges: 0, instances: 0, status: NOT_RUN, workerMs: 0, queuedMs: 0, gpuDoneMs: 0 };
   private syncBegan = -1;
   private syncMs = 0;
@@ -656,6 +658,7 @@ export class WorkerSurface implements RenderSurface {
     this.drawListsMs = data.drawListsMs;
     this.pipelinesMade += data.pipelinesMade;
     this.shadersMade += data.shadersMade;
+    this.counters = data.counters;
     const lost = data.dropped || status === NOT_RUN; // its rows are in no picture yet
     const waits = this.page?.waiting() === true;
     if (drew && (data.pipelinesPending > 0 || !waits)) this.asked.again();
@@ -914,6 +917,12 @@ export class WorkerSurface implements RenderSurface {
     s.drawListsMs = this.drawListsMs;
     s.pipelinesMade = this.pipelinesMade;
     s.shadersMade = this.shadersMade;
+    const drawn = this.counters;
+    if (drawn) {
+      s.clusterInstances = drawn.clusterInstances;
+      s.clusters = drawn.clusters;
+      s.clusterTriangles = drawn.clusterTriangles;
+    }
     this.pipelinesMade = this.shadersMade = 0;
     s.coreSeamMs = 0;
     s.backend = "webgpu";

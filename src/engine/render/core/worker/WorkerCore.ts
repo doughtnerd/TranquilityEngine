@@ -69,8 +69,9 @@ import { createDeviceProvider, type DeviceFailure, type DeviceProvider, type Dev
 import { lossUnderAttach } from "../gpu/lossUnderAttach";
 import type { Gpu } from "../gpu/webgpu";
 import { MAX_RESTARTS } from "../restartBound";
+import { DRAWN_COUNTER_NAMES, type DrawnCounter } from "../Results";
 import { WorkerPacer, workerClock, type WorkerClock } from "./pacing";
-import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker, type ToWorker, type Upload, type WorkerDraw } from "./protocol";
+import { WORKER_PROTOCOL, type ClusterStats, type FrameAnswers, type FromWorker, type ToWorker, type Upload, type WorkerCounters, type WorkerDraw } from "./protocol";
 import { RING, ReusedList } from "./reuse";
 import { WorkerAssets } from "./workerAssets";
 import { WorkerBuffers, type WorkerBufferAnswer } from "./workerBuffers";
@@ -118,7 +119,23 @@ function blankAnswer(): Answer {
     refusedBuffers: null,
     impossibleBuffers: null,
     hostRefusals: 0,
+    counters: blankCounters(),
+    passesRan: null,
   };
+}
+
+function blankCounters(): Mutable<WorkerCounters> {
+  return { gpuCulledInstances: 0, indirectDraws: 0, skinnedVertices: 0, terrainPatches: 0, terrainTiles: 0, clusterShadowInstances: 0, clusterShadowLayers: 0, clusterInstances: 0, clusters: 0, clusterTriangles: 0 };
+}
+
+function copyCounters(from: Readonly<Record<DrawnCounter, number>>, into: Record<DrawnCounter, number>): void {
+  for (let i = 0; i < DRAWN_COUNTER_NAMES.length; i++) into[DRAWN_COUNTER_NAMES[i]!] = from[DRAWN_COUNTER_NAMES[i]!];
+}
+
+function copyClusterStats(from: ClusterStats, into: Mutable<ClusterStats>): void {
+  into.clusterInstances = from.clusterInstances;
+  into.clusters = from.clusters;
+  into.clusterTriangles = from.clusterTriangles;
 }
 
 /** Where a packet's flags are ({@link PACKET_FLAGS}). */
@@ -410,6 +427,9 @@ export class WorkerCore {
     return this.heap;
   }
 
+  /** What the core last counted of what it drew, for each `framed` ({@link acknowledge}). */
+  private readonly counters = blankCounters();
+
   /** What `run` found, for the `framed` answer: one object, filled again each frame. */
   private readonly ran = { frame: 0, code: 0, dropped: false, executed: false, views: 0, ranges: 0, instances: 0, drawCalls: 0, triangles: 0, drawListsMs: 0, pipelinesMade: 0, shadersMade: 0, pipelinesPending: 0 };
 
@@ -531,6 +551,10 @@ export class WorkerCore {
     a.refusedBuffers = slot.refusedBuffers.posted();
     a.impossibleBuffers = slot.impossibleBuffers.posted();
     a.hostRefusals = this.refusals.count;
+    copyCounters(this.counters, slot.counters);
+    copyClusterStats(this.counters, slot.counters);
+    this.passes.ran(this.host, slot.passesRan);
+    a.passesRan = slot.passesRan.posted();
     // What it transfers: the packet's buffer, the answers' when it has one, each readback's and each spare's.
     const transfer = slot.transfer;
     transfer.clear();
@@ -550,8 +574,10 @@ export class WorkerCore {
   }
 
   /** The answer objects, with the list each transfers (the file's notes on {@link answerOf}). */
-  private readonly answerRing = Array.from({ length: RING }, () => ({
-    answer: blankAnswer(),
+  private readonly answerRing = Array.from({ length: RING }, blankAnswer).map((answer) => ({
+    answer,
+    counters: answer.counters as Mutable<WorkerCounters>,
+    passesRan: new ReusedList<number>(),
     answers: { buffer: new ArrayBuffer(0), planned: false, drawables: 0, groups: 0 } as Mutable<FrameAnswers>,
     refused: new ReusedList<number>(),
     refusedBuffers: new ReusedList<number>(),
@@ -752,6 +778,8 @@ export class WorkerCore {
     r.pipelinesPending = counts.pipelinesPending;
     r.shadersMade = (made - this.shadersSeen) >>> 0;
     this.shadersSeen = made;
+    copyCounters(counts, this.counters);
+    copyClusterStats(stats, this.counters);
   }
 
   /** How the owner's device is given to `core`: the browser build's `device_attach_web`, or the null build's recording device. */

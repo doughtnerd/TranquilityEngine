@@ -11,6 +11,8 @@
  * buffers again under new numbers, frees each pass and declares it again over them (`HostPasses.restore`), once; so
  * nothing is declared again here on its own. A new worker starts with none and is sent the same.
  *
+ * **Which passes ran** is asked of the core after each frame and said with its answer ({@link WorkerPasses.ran}).
+ *
  * **What the core refuses** is counted and said on the page's console, by the pass's entry point (a record has no name).
  */
 import {
@@ -25,6 +27,7 @@ import type { CoreHost } from "../CoreHost";
 import type { PassCalls } from "../CoreMemory";
 import type { HostBuffers } from "../HostBuffers";
 import type { Upload } from "./protocol";
+import type { ReusedList } from "./reuse";
 import type { HandleMap } from "./workerHandles";
 import type { WorkerRefusals } from "./workerRefusals";
 
@@ -75,6 +78,23 @@ export class WorkerPasses {
     for (let i = 0; i < waiting.length; i++) if (!this.declare(host, waiting[i]!)) waiting[kept++] = waiting[i]!;
     if (kept !== waiting.length) waiting.length = kept;
   }
+
+  /** The page's passes that ran in the core's last frame (`pass_ran`), into `into`: what each `framed` says. */
+  ran(host: CoreHost | null, into: ReusedList<number>): void {
+    into.clear();
+    if (!host || this.declared.size === 0) return;
+    this.asked = host.memory.call as PassCalls;
+    this.into = into;
+    this.declared.forEach(this.addRan);
+    this.asked = this.into = null;
+  }
+
+  /** {@link ran}'s step for one pass, made once (a walk of the map by its iterator would allocate each frame). */
+  private readonly addRan = (handle: number, pass: number): void => {
+    if (this.asked!.pass_ran(handle) >>> 0 === 1) this.into!.push(pass);
+  };
+  private asked: PassCalls | null = null;
+  private into: ReusedList<number> | null = null;
 
   private free(host: CoreHost, pass: number): void {
     const handle = this.declared.get(pass);
