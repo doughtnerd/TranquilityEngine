@@ -1,0 +1,335 @@
+/**
+ * What the `coreReuse*.test.ts` files share (task K55): a World drawn by a `CoreSurface` over the core's null-device
+ * build with the engine's parts, **built, unloaded as a scene unload does, and built again in the rows the first build
+ * held**, so that what a frame draws can be compared between a World whose rows are all at generation 0 and the same
+ * World in rows that were freed and handed out again. K50 (a drawable's mesh word written as a row where the core
+ * reads a handle) was of this class, and no other test or fixture has a row past generation 0.
+ *
+ * **How a row is taken again.** The host hands out the handles it pooled (`Handles.ts`: 256 a table, filled again
+ * after every `frame_begin`) before the rows the core gives back, and the core gives freed rows back first, in the
+ * order they were freed. So after the unload {@link CoreReuse.unload} takes a pool's worth of handles of every table
+ * and frees them at once, as a row writer would (`CoreHost.alloc` and `free` in a registered writer's `sync`), three
+ * times: the pool then starts with the first build's rows, a generation or two on, and every row behind them was
+ * freed once too. Nothing of the core or the host is read or set but through `CoreHost`'s own interface.
+ *
+ * **How it is shown.** A freed row's generation steps. {@link CoreReuse.unload} answers, for each table, the rows
+ * whose generation stepped across that unload: the rows the World held. The second build's rows (the second unload's
+ * answer) must each have been at generation 1 or more when it was built ({@link CoreReuse.generations} before it), and
+ * hold every row the first build held.
+ *
+ * **What is compared** ({@link CoreReuse.record}): the draws by pass (each pass's draws as the null device logged them,
+ * sorted), the live drawables' bounds, visibility and level, the live rows of every table, the kinds' counters and
+ * the plan's counts, and what was refused. Row numbers are left out of it: a freed row comes back in the order it was
+ * freed, which need not be the order it was made in.
+ */
+import { expect, vi } from "vitest";
+import { parseGraphics } from "../../../core/graphics";
+import { World } from "../../../core/World";
+import { Assets, Engine, GameObject, Material, SceneManager } from "../../../index";
+import { Camera } from "../../camera";
+import { Light } from "../../components";
+import { Graphics } from "../../Graphics";
+import { DRAWABLE, DRAWABLE_FLAGS, TABLES } from "../abi";
+import type { CoreHost, PlanResult } from "../CoreHost";
+import { ROW_TABLE_IDS, type CoreTable, type RowTableId } from "../CoreMemory";
+import type { CoreDraw } from "../DrawLog";
+import { POOL_ROWS } from "../Handles";
+import { passNameLabel } from "../passNames";
+import { DRAWN_COUNTER_NAMES } from "../Results";
+import { CoreSurface } from "./CoreSurface";
+import { registerRowWriter, type RowWriter } from "./hooks";
+import { shaderRegistry } from "./shaderRegistry";
+import "./parts";
+
+type Files = Record<string, unknown>;
+
+/** What a frame of a settled World draws and says, without a row number in it. */
+export interface Drawn {
+  /** By pass name: its draws over {@link CoreReuse.record}'s frames, each as a line, sorted. */
+  readonly draws: Readonly<Record<string, readonly string[]>>;
+  /** The live drawables: bounds, flags, layers, the views that see it, its level; sorted. */
+  readonly drawables: readonly string[];
+  /** Live rows by table id. */
+  readonly rows: Readonly<Record<number, number>>;
+  /** The kinds' counters of the last frame, and the plan's counts. */
+  readonly counters: Readonly<Record<string, number>>;
+  /** Everything refused or warned of; empty when nothing was. */
+  readonly refused: readonly string[];
+}
+
+/** By table id: rows. */
+export type Rows = ReadonlyMap<number, readonly number[]>;
+
+const defaults = parseGraphics(undefined).graphics;
+
+/** Every row table by its id. */
+const ROW_TABLES = new Map<number, CoreTable>(TABLES.filter((table) => (ROW_TABLE_IDS as readonly number[]).includes(table.id)).map((table) => [table.id, table]));
+
+/** One draw as a line: its pipeline's key, what it draws of its buffers, and its instances. */
+const line = (d: CoreDraw): string => `${d.pipelineKey.toString(16)} ${d.indexed ? (d.indexU32 ? "u32" : "u16") : "plain"} ${d.count}@${d.first}+${d.baseVertex} x${d.instances}@${d.firstInstance}`;
+
+const round = (v: number): number => Math.round(v * 1e4) / 1e4;
+
+/** One started surface, whose World is built, unloaded and built again. */
+export class CoreReuse {
+  world!: World;
+  host!: CoreHost;
+  /** The last plan's summary. */
+  summary: PlanResult | null = null;
+  private surface: CoreSurface | null = null;
+  private readonly offs: (() => void)[] = [];
+  private readonly tier = Graphics.quality;
+  private seen: CoreDraw[] = [];
+  /** How many times the next `sync` takes and frees a pool of each of `tables`. */
+  private pools = 0;
+  private tables: readonly RowTableId[] = [];
+  private leftOut = 0;
+
+  /** A started surface on tier `tier` (a tier of the engine's, or `Plain`: `coreReach.testSupport.ts`) over a project of `files`, its World empty. */
+  async start(tier: string, files: Files): Promise<this> {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const canvas = { style: {}, tabIndex: 0, width: 800, height: 450, clientWidth: 800, clientHeight: 450, remove() {} };
+    vi.stubGlobal("document", { createElement: () => canvas });
+    vi.stubGlobal("ResizeObserver", class { observe(): void {} disconnect(): void {} });
+    vi.stubGlobal("createImageBitmap", () => Promise.reject(new Error("no platform decoder in Node")));
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "s.scene.json": { format: "myco.scene@1", nodes: [] }, ...files }));
+    Material._resetShared();
+    await Engine.create({ headless: true });
+    const high = defaults.tiers.find((t) => t.name === "High")!;
+    Graphics._configure({ ...defaults, tiers: [...defaults.tiers, { ...high, name: "Plain", shadowCascades: 1, virtualShadows: false }] });
+    expect(Graphics._apply(tier)).toBe(true);
+    await SceneManager.load("s.scene.json");
+    this.offs.push(
+      registerRowWriter(() => (context): RowWriter => {
+        this.host = context.host;
+        return {
+          // A row writer that makes rows and gives them back at once (see the file's header).
+          sync: () => {
+            if (this.pools === 0) return;
+            this.pools--; // a pool a frame: each frame's `frame_begin` fills the pools again
+            for (const table of this.tables) {
+              for (let i = 0; i < POOL_ROWS; i++) {
+                const handle = context.host.alloc(table);
+                if (handle === 0) break;
+                context.host.free(table, handle);
+              }
+            }
+          },
+          apply: (summary) => void (this.summary = summary),
+        };
+      }),
+    );
+    this.world = World.require();
+    const dom = { clientWidth: 800, clientHeight: 450, appendChild() {} } as unknown as HTMLElement;
+    this.surface = new CoreSurface(dom, this.world.settings, "runtime", { device: "null" });
+    expect(await this.surface.started).toBe(true);
+    await this.frames(1);
+    return this;
+  }
+
+  /** A camera at the World's middle height, five metres back, looking along +Z. */
+  camera(): Camera {
+    const camera = GameObject.create("camera");
+    camera.transform!.position.set(0, 0.5, -5);
+    return camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100 } as never) as Camera;
+  }
+
+  /** The three lights that cast (`coreReach.testSupport.ts`): the sun, a spot light above, a point light in front. */
+  lights(): void {
+    const light = (name: string, position: readonly [number, number, number], angles: readonly [number, number, number], props: Files): void => {
+      const node = GameObject.create(name);
+      node.transform!.position.set(...position);
+      node.transform!.eulerAngles = [...angles];
+      node.addBehavior(Light, { castShadows: true, ...props } as never);
+    };
+    light("sun", [0, 0, 0], [0.9, -0.5, 0], { type: "directional", sun: true });
+    light("spot", [0, 4, 0], [Math.PI / 2, 0, 0], { type: "spot", spotAngle: 90, range: 8 });
+    light("point", [0, 1.5, -2], [0, 0, 0], { type: "point", range: 8 });
+  }
+
+  /** `n` frames; their draws are kept with those before. */
+  async frames(n: number): Promise<void> {
+    for (let i = 0; i < n; i++) {
+      this.world.advanceClock(1 / 60);
+      this.surface!.sync(this.world);
+      this.surface!.render(this.world);
+      await new Promise((done) => setTimeout(done, 1));
+      this.seen.push(...((this.surface!.diagnostics().draws ?? []) as readonly CoreDraw[]));
+    }
+  }
+
+  /** Frames until nothing is left to make: the files read, the pipelines made, and drawn with them. */
+  async settle(): Promise<void> {
+    for (let i = 0, quiet = 0, done = -1; i < 200 && (i < 24 || quiet < 8); i++) {
+      await this.frames(1);
+      const now = this.host.diagnostics();
+      quiet = now.pipelinesPending === 0 && now.pipelinesDone === done ? quiet + 1 : 0;
+      done = now.pipelinesDone;
+    }
+    expect(this.host.diagnostics().pipelinesPending).toBe(0);
+    const registry = shaderRegistry(this.host), before = registry.refusals();
+    await this.frames(2);
+    this.leftOut = registry.refusals() - before;
+  }
+
+  /** Forgets the draws so far. */
+  forget(): void {
+    this.seen = [];
+  }
+
+  /** The draws kept so far, by pass, sorted. */
+  draws(): Record<string, string[]> {
+    const draws: Record<string, string[]> = {};
+    for (const d of this.seen) (draws[passNameLabel(d.passName)] ??= []).push(line(d));
+    for (const pass of Object.keys(draws)) draws[pass]!.sort();
+    return draws;
+  }
+
+  /**
+   * The settled World as drawn: settles, has every light's shadow map drawn again (each light moves a little; a map
+   * is kept while nothing changes) and settles again, then keeps the draws of `frames` frames more, each light moved
+   * again before the first of them.
+   */
+  async record(frames = 3): Promise<Drawn> {
+    await this.settle();
+    this.nudge();
+    await this.settle();
+    this.forget();
+    this.nudge();
+    await this.frames(frames);
+    return this.drawn();
+  }
+
+  /** What the frames since the last {@link forget} drew, and the World's rows now. */
+  drawn(): Drawn {
+    const host = this.host, now = host.diagnostics();
+    const d = host.table(DRAWABLE), drawables: string[] = [];
+    for (let row = 1; row < d.flags.length; row++) {
+      if (!(d.flags[row]! & DRAWABLE_FLAGS.LIVE)) continue;
+      const bounds = Array.from(d.worldBounds.subarray(row * 8, row * 8 + 8), round).join(",");
+      drawables.push(`bounds ${bounds} flags ${d.flags[row]} layers ${d.layerMask[row]} seen ${d.visMask[row]} level ${d.level[row]} role ${d.occlusionRole[row]}`);
+    }
+    drawables.sort();
+    const rows: Record<number, number> = {};
+    for (const id of ROW_TABLE_IDS) rows[id] = id < 16 ? now.rowsLive[id]! : now.rowsLiveHigh[id - 16]!;
+    const counters: Record<string, number> = {};
+    for (const name of DRAWN_COUNTER_NAMES) counters[name] = now[name];
+    for (const name of ["clusterPagesDrawn", "clusterPagesRequested", "crowdInstances", "pipelineFallbackDraws", "pipelineSkippedDraws"] as const) counters[name] = now[name];
+    const s = this.summary!;
+    for (const name of ["viewCount", "passCount", "rangeCount", "instanceCount", "drawCalls", "triangles"] as const) counters[name] = s[name] as number;
+    return { draws: this.draws(), drawables, rows, counters, refused: this.refused() };
+  }
+
+  /** Every light moves a little, so the next frame draws its shadow map again. */
+  private nudge(): void {
+    for (const light of GameObject.findObjectsOfType(Light)) {
+      const transform = light.node.transform!, { x, y, z } = transform.position;
+      if (light.type === "directional") transform.rotateX(0.01);
+      else transform.position.set(x + 0.01, y, z);
+    }
+  }
+
+  /** Everything the core says was refused, by where it says it; empty when nothing was (`coreReach.testSupport.ts`). */
+  refused(): string[] {
+    const d = this.host.diagnostics(), out: string[] = [];
+    for (const count of ["pipelinesFailed", "errorsReported", "errorsLost", "dispatchesRefused", "hostRefusals", "staleWrites", "createRefused"] as const) if (d[count] !== 0) out.push(`${count} ${d[count]}`);
+    if (this.leftOut !== 0) out.push(`material rows still left out: ${this.leftOut}`);
+    for (const call of vi.mocked(console.error).mock.calls) out.push(String(call[0]));
+    for (const call of vi.mocked(console.warn).mock.calls) if (/render core reported|threw or trapped|refused|not registered|cannot|can't|could not|is full/.test(String(call[0]))) out.push(String(call[0]));
+    return out;
+  }
+
+  /** Each row table's generations now, by table id. A copy: a table's view is not held across a frame. */
+  generations(): Map<number, Uint16Array> {
+    const out = new Map<number, Uint16Array>();
+    for (const [id, table] of ROW_TABLES) {
+      const gen = (this.host.table(table) as unknown as { gen?: Uint16Array }).gen;
+      if (gen && gen.length > 0) out.set(id, gen.slice());
+    }
+    return out;
+  }
+
+  /**
+   * Unloads the World as a scene unload does (every scene node destroyed, each component released to the surface as
+   * `world.render` would be told), after `drop` has taken back what the World holds outside its nodes; waits until no
+   * table has a live row; then has the freed rows handed out first (the file's header) and loads an empty scene.
+   * Answers the rows the World held: those whose generation stepped across the unload.
+   */
+  async unload(drop: () => void = () => {}): Promise<Rows> {
+    const before = this.generations();
+    const live = this.liveTables();
+    const world = this.world, surface = this.surface!;
+    drop();
+    world.render = surface as never;
+    for (const scene of [...world.sceneNodes]) SceneManager.unload(scene);
+    world.applyDestroys(); // (the frame's end, which these frames do not run)
+    world.render = null;
+    await this.frames(1);
+    for (let i = 0; i < 100 && this.liveTables().length > 0; i++) await this.frames(1);
+    expect(this.liveTables(), "tables that still hold a live row after the unload").toEqual([]);
+    await this.frames(2); // the plan that frees the last rows, and the frame that takes them back
+    const held = new Map<number, number[]>();
+    for (const [id, gen] of this.generations()) {
+      const was = before.get(id), rows: number[] = [];
+      for (let row = 1; row < gen.length; row++) if (gen[row]! > (was?.[row] ?? 0)) rows.push(row);
+      if (rows.length > 0) held.set(id, rows);
+    }
+    // The pools: three times a pool of every table the World had rows in, each in a frame of its own.
+    this.tables = ROW_TABLE_IDS.filter((id) => live.includes(id) || held.has(id));
+    this.pools = 3;
+    for (let i = 0; i < 100 && this.pools > 0; i++) await this.frames(1);
+    expect(this.pools).toBe(0);
+    await this.frames(3);
+    await SceneManager.load("s.scene.json");
+    return held;
+  }
+
+  /** The tables with a live row, by id. */
+  liveTables(): number[] {
+    const now = this.host.diagnostics();
+    return ROW_TABLE_IDS.filter((id) => (id < 16 ? now.rowsLive[id]! : now.rowsLiveHigh[id - 16]!) > 0);
+  }
+
+  /** Disposes the surface and puts everything {@link start} set back. */
+  end(): void {
+    this.surface?.dispose();
+    for (const off of this.offs.splice(0)) off();
+    Graphics._configure(defaults);
+    Graphics._apply(this.tier);
+    Material._resetShared();
+    Assets.clearSources();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+}
+
+/**
+ * The whole of a reuse case: `build` makes the World (after a camera and the lights); it is recorded, unloaded
+ * (`drop` first), built and recorded again, and unloaded again. Expects that the second build stood in rows at
+ * generation 1 or more, among them every row the first build held, and answers both records for the case to compare
+ * (and to say what its kind must have drawn).
+ */
+export async function builtTwice(r: CoreReuse, build: () => void | Promise<void>, drop: () => void = () => {}, extra: () => Promise<void> = async () => {}): Promise<{ first: Drawn; second: Drawn; held: Rows }> {
+  const once = async (): Promise<Drawn> => {
+    r.camera();
+    r.lights();
+    await build();
+    const drawn = await r.record();
+    await extra();
+    return drawn;
+  };
+  const first = await once();
+  const held = await r.unload(drop);
+  const before = r.generations();
+  const second = await once();
+  const again = await r.unload(drop);
+  for (const [table, rows] of held) {
+    const taken = again.get(table) ?? [];
+    expect(taken.filter((row) => (before.get(table)?.[row] ?? 0) === 0), `table ${table}: rows of the second build that were never freed before`).toEqual([]);
+    expect(rows.filter((row) => !taken.includes(row)), `table ${table}: rows of the first build the second did not take`).toEqual([]);
+  }
+  expect([...again.keys()].sort(), "the tables the second build held rows of").toEqual([...held.keys()].sort());
+  return { first, second, held };
+}
