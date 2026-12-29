@@ -643,15 +643,8 @@ export class WorkerSurface implements RenderSurface {
     // The readbacks the worker's core answered, for their readers' drain (`pageBuffers.ts`), before the row writers'
     // `apply`, which may drain them.
     if (data.readbacks) this.page?.answeredBuffers(data.readbacks, null);
-    this.page?.callsRefused(data.hostRefusals);
-    if (!data.dropped) {
-      this.page?.meshesAnswered(data.id, data.refusedMeshes);
-      this.page?.buffersRefused(data.refusedBuffers, data.impossibleBuffers);
-    }
+    this.page?.framed(data);
     const drew = data.status === OK && !data.dropped;
-    if (drew) this.page?.drew(data.id, data.pipelinesPending);
-    // The plan's answers a game reads (W11), into the page module's columns, then the row writers' `apply`.
-    if (answers?.planned && !data.dropped) this.page?.answered(answers, data.frame, data.views);
     if (data.draws) this.draws = data.draws;
     if (++this.healthy >= HEALTHY_FRAMES) this.attempts = 0; // a worker that lasted: its restart no longer counts
     const status = data.status, a = this.answered;
@@ -965,6 +958,7 @@ export class WorkerSurface implements RenderSurface {
       const p = this.pacer;
       out.features.coreWorker = { ...this.answered, maxInFlight: p.most, inFlight: p.inFlight, waits: p.waits, presented: p.presented, presentedAgeMs: p.presentedAgeMs, restarts: this.restarts };
     }
+    this.page?.diagnose(out.features);
     if (this.draws) out.draws = this.draws;
     const device = deviceReportOf(this);
     if (device) out.device = device;

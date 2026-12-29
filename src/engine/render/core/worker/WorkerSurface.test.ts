@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { Camera } from "../../camera";
-import { Light } from "../../components";
+import { Light, ReflectionProbe } from "../../components";
 import { Graphics } from "../../Graphics";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import type { RenderSurface } from "../../RenderSurface";
@@ -1785,6 +1785,7 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
     const world = World.require();
     scene();
     GameObject.create("textured").addBehavior(MeshRenderer, { mesh: "builtin:sphere", material: "m/brick.material.json" } as never);
+    GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
     const worker = new FakeWorker();
     const s = surface(world, worker);
     expect(await s.started).toBe(true);
@@ -1821,7 +1822,7 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
     expect(Graphics.deviceState).toBe("ready");
     expect(error).not.toHaveBeenCalled();
     // What this surface said once is not said again by the half that took its place.
-    expect(saidOnce(warn, "its render features")).toBe(1);
+    expect(saidOnce(warn, "does not draw reflection probes yet")).toBe(1);
   });
 
   it("answers of the frames before the death change nothing, and there is room at once", async () => {

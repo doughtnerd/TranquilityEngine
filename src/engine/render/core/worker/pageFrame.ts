@@ -12,11 +12,21 @@
  * writer's `sync`, `prepare` and `write` around `frame_begin`, `release` and `releaseWorld`, and the core's reserve for
  * a loader (`reserveObjects`). A part's throw is said once and the frame goes on without that step.
  *
+ * **Render features (task C5): the rule.** *A feature runs whole on the page, and only what it says crosses.* Every
+ * registered feature (`frame/coreFeatures.ts`) and each built-in drawer's core half (`hooks.ts`,
+ * `registerBuiltinDrawer`: skinning, terrain) is built here from this half's render host and runs its `sync`,
+ * `beforeFrame`, `release` and `dispose` where the page's own core frame runs them, since it reads the World, which is
+ * the page's. What it wants drawn it says in rows (the packet), in bytes and host passes (the uploads of
+ * `protocol.ts`, through the ports `coreBuffers`, `workerCalls` and the module's own tapped calls) and in skin palettes;
+ * the worker holds no feature code, loads no plugin and calls nothing back. So a drawer that follows the rule draws in a
+ * worker with no line written for it, and three things break it: a call into the module that neither a port nor the
+ * packet carries, a WebGPU object, and an answer wanted in the frame that asks (an answer comes with a later `framed`).
+ * What the core frame has no piece for is said by the "cannot draw yet" table, in the same words as on the page.
+ *
  * **What does not run here:** `plan`; the presenter (the worker shows each canvas camera's view on its own present
  * surface, `WorkerCore.ts`); the frame stats part, the warm-up wait and the draws (the page module has no device: no
  * pass timings, no pipelines, no draw log; the worker reads its own frame stats and draws and sends them with each
- * answer, `protocol.ts`); the render features (`coreFeatures.ts`: what they draw goes through the render host's
- * device-side services, which the worker does not receive yet: said once on the console).
+ * answer, `protocol.ts`).
  *
  * **The bytes** (task W11): the mesh bytes and texture levels the row writers hand the page module (`CoreHost.meshAlloc`
  * and `meshCommit`, the `texture_*` calls) are copied out of it for the worker (`CoreMemory.tap`, `pageUploads.ts`) and
@@ -48,13 +58,16 @@
 import type { Component } from "../../../core/Component";
 import type { ProjectSettings } from "../../../core/settings";
 import type { World } from "../../../core/World";
-import type { PixelGrid } from "../../RenderSurface";
+import type { BuiltinFeatureKey, BuiltinFeatures, RenderFeature } from "../../feature/host";
+import type { PixelGrid, RenderFeatureDiagnostics } from "../../RenderSurface";
 import { CoreBusyError, CoreHost, type FrameCapacities, type FrameClock, type FrameInputs, type KeptPlace, type PlanResult } from "../CoreHost";
 import type { CoreFeed } from "../feeds";
+import { CoreFeatureSet } from "../frame/coreFeatures";
 import { CoreRenderHost } from "../frame/CoreRenderHost";
-import { coreFrameHooks, type CoreFrameContext, type RowWriter, type RowWriterFactory } from "../frame/hooks";
+import type {} from "../frame/CoreSurface"; // (`RenderFeatureDiagnostics.coreFrame`)
+import { coreFrameHooks, type BuiltinDrawerFactory, type CoreFrameContext, type HookSource, type RowWriter, type RowWriterFactory } from "../frame/hooks";
 import { WorldScan, WorldWarnings } from "../frame/worldScan";
-import { DIAGNOSTICS, DRAWABLE, LOD_GROUP } from "../abi";
+import { DIAGNOSTICS, DRAWABLE, LOD_GROUP, STATUS_OK } from "../abi";
 import { provideBuffers } from "../coreBuffers";
 import { providePipelines } from "../corePipelines";
 import { materialsNamed } from "../errorWords";
@@ -66,7 +79,9 @@ import { PageCalls } from "./pageCalls";
 import { PageMeshes } from "./pageMeshes";
 import { PagePipelines } from "./pagePipelines";
 import { PageUploads, type TakenUploads } from "./pageUploads";
-import type { FrameAnswers, WorkerReadback } from "./protocol";
+import type { FrameAnswers, FromWorker, WorkerReadback } from "./protocol";
+
+type Framed = Extract<FromWorker, { type: "framed" }>;
 
 /** A frame of the page half: its summary, the packet to send (null: none) and the uploads that go with it (null: none). */
 export interface PageFrameResult {
@@ -112,11 +127,13 @@ export class PageFrame {
     const hooks = coreFrameHooks();
     const said = new Said();
     const sources = Promise.all(hooks.rowWriters.map((source) => resolve(source, said)));
+    const halves = Promise.all((Object.keys(hooks.builtinDrawers) as BuiltinFeatureKey[]).map(async (key) => [key, await resolve(hooks.builtinDrawers[key] as HookSource<BuiltinDrawerFactory>, said)] as const));
     const page = new PageFrame(parts, said);
     const host = await page.take();
     if (!host) return null;
     page.factories = await sources;
-    page.begin(host);
+    for (const [key, factory] of await halves) if (factory) page.drawers.set(key, factory);
+    await page.begin(host);
     return page;
   }
 
@@ -149,7 +166,13 @@ export class PageFrame {
   /** The core's deaths in a row (`restartBound.ts`). */
   private readonly bound = new RestartBound();
   private disposed = false;
+  /** Everything on {@link host} is made ({@link begin}): its frames may be built. */
+  private begun = false;
   private factories: (RowWriterFactory | null)[] = [];
+  /** The built-in drawers' core halves by drawer key (`hooks.ts`, `registerBuiltinDrawer`). */
+  private readonly drawers = new Map<BuiltinFeatureKey, BuiltinDrawerFactory>();
+  /** Every registered render feature, built from the render host (the file's header, "Render features"). */
+  private features: CoreFeatureSet | null = null;
   private renderHost: CoreRenderHost | null = null;
   private readonly cannotDraw = new WorldWarnings();
   private readonly scan: WorldScan;
@@ -180,8 +203,6 @@ export class PageFrame {
   private refusals = 0;
   /** The page module's own `diagnostics`, while {@link answerRefusals}' stands in its place. */
   private moduleDiagnostics: DiagnosticsCall["diagnostics"] | null = null;
-  /** "The worker build runs no render feature yet" was said. */
-  private featuresSaid = false;
 
   /** The feed the page core runs each frame: the row writers' steps around `frame_begin` and `plan`. */
   private readonly writers: CoreFeed = {
@@ -238,10 +259,11 @@ export class PageFrame {
 
   /** Whether the page's core is there: not while it is started again after a death, nor once this half is done. */
   get running(): boolean {
-    return this.host !== null;
+    return this.host !== null && this.begun;
   }
 
-  private begin(host: CoreHost): void {
+  /** Everything this half makes on `host`, its page's core. The features' code loads meanwhile: no frame is built until it has. */
+  private async begin(host: CoreHost): Promise<void> {
     this.host = host;
     host.memory.tap = this.uploads; // before any writer hands the module a byte
     // before any writer asks for the host's buffers: theirs are the worker's (`coreBuffers.ts`)
@@ -250,8 +272,16 @@ export class PageFrame {
     providePipelines(host, this.pipelines); // (nor is a pipeline made here)
     this.answerRefusals(host);
     const parts = this.parts;
-    const renderHost = (this.renderHost = new CoreRenderHost({ core: host, settings: parts.settings, cannotDraw: this.cannotDraw, pixelGrid: parts.pixelGrid, world: parts.world }));
+    const drawer = <K extends BuiltinFeatureKey>(key: K): ((options: BuiltinFeatures[K]) => RenderFeature) | null => {
+      const factory = this.drawers.get(key) as BuiltinDrawerFactory<K> | undefined;
+      return factory ? (options) => factory(context, options) : null;
+    };
+    const renderHost = (this.renderHost = new CoreRenderHost({ core: host, settings: parts.settings, cannotDraw: this.cannotDraw, pixelGrid: parts.pixelGrid, world: parts.world, drawer }));
     const context: CoreFrameContext = { host, renderHost, cannotDraw: this.cannotDraw, settings: parts.settings, pixelGrid: parts.pixelGrid };
+    const features = await CoreFeatureSet.load({ host: renderHost, cannotDraw: this.cannotDraw });
+    if (this.host !== host) return features.dispose(); // (let go of meanwhile, or dead and started again)
+    this.features = features;
+    this.begun = true;
     for (const factory of this.factories) {
       if (!factory) continue;
       try {
@@ -308,7 +338,8 @@ export class PageFrame {
     try {
       const host = await this.take();
       if (!host) return;
-      this.begin(host);
+      await this.begin(host);
+      if (this.host !== host) return; // (it died again meanwhile, or this half was let go of)
     } catch (err) {
       if (this.disposed) return;
       this.letGo(false);
@@ -318,9 +349,9 @@ export class PageFrame {
     this.parts.restarted();
   }
 
-  /** The frame's step 8 (`RenderSurface.sync`): the scan, then every row writer's `sync`. */
+  /** The frame's step 8 (`RenderSurface.sync`): the scan, the features phase by phase, then every row writer's `sync`. */
   sync(world: World): void {
-    if (!this.host || this.died()) return;
+    if (!this.running || this.died()) return;
     try {
       this.syncRows(world);
     } catch (err) {
@@ -329,11 +360,8 @@ export class PageFrame {
   }
 
   private syncRows(world: World): void {
-    if (!this.featuresSaid) {
-      this.featuresSaid = true;
-      console.warn("[myco] Graphics.renderCore.worker is on: the core frame's worker build draws the World's meshes only; its render features (particles, sprites, UI and the rest) do not reach the worker yet (task W2).");
-    }
     this.scan.sync(world);
+    this.features?.sync(world);
     const writers = this.rowWriters;
     for (let i = 0; i < writers.length; i++) {
       const w = writers[i]!;
@@ -357,8 +385,9 @@ export class PageFrame {
     const result = this.result, host = this.host;
     result.summary = NO_FRAME;
     result.packet = result.uploads = null;
-    if (!host || this.died()) return result;
+    if (!host || !this.begun || this.died()) return result;
     try {
+      this.features?.beforeFrame();
       const summary = host.frame(clock);
       const packet = this.packets.collect(host, summary);
       result.uploads = packet ? this.uploads.take() : null;
@@ -394,6 +423,20 @@ export class PageFrame {
     this.lastSent = id;
     this.pipelines.sent(id);
     this.meshes.sent(id);
+  }
+
+  /**
+   * What the worker's core says in its answer to a frame sent and not given up (`protocol.ts`' `framed`): everything of
+   * it that is this half's, but the buffers ({@link answeredBuffers}).
+   */
+  framed(data: Framed): void {
+    this.callsRefused(data.hostRefusals);
+    if (data.dropped) return; // (its uploads may not have been applied: nothing is known of them)
+    this.meshesAnswered(data.id, data.refusedMeshes);
+    this.buffersRefused(data.refusedBuffers, data.impossibleBuffers);
+    if (data.status === STATUS_OK) this.drew(data.id, data.pipelinesPending);
+    // The plan's answers a game reads (W11), into the page module's columns, then the row writers' `apply`.
+    if (data.answers) this.answered(data.answers, data.frame, data.views);
   }
 
   /** The worker applied the uploads of the frames up to message `id`; the meshes its core refuses as of then (null: none). */
@@ -439,7 +482,7 @@ export class PageFrame {
    */
   answered(answers: FrameAnswers, frame: number, views: number): void {
     const host = this.host;
-    if (!answers.planned || !host || this.died()) return;
+    if (!answers.planned || !host || !this.begun || this.died()) return;
     this.packets.applied(frame);
     try {
       this.takeAnswers(host, answers, frame, views);
@@ -519,6 +562,7 @@ export class PageFrame {
   release(c: Component): void {
     for (const w of this.rowWriters) if (w.release) this.step(w, "row writer's release", () => w.release!(c));
     try {
+      this.features?.release(c);
       this.renderHost?.release(c);
     } catch (err) {
       if (!this.died()) throw err;
@@ -545,12 +589,15 @@ export class PageFrame {
     }
   }
 
-  /** What the scan said the core frame cannot draw yet, by key, in the order said. */
-  cannotDrawSaid(): string[] {
-    return this.cannotDraw.saidKeys();
+  /** What the page's own core frame puts in a surface's diagnostics (`CoreSurface.diagnostics`): each feature's own part, and `coreFrame`. */
+  diagnose(out: RenderFeatureDiagnostics): void {
+    const { renderHost, features } = this;
+    if (!renderHost || !features) return;
+    features.diagnose(out);
+    out.coreFrame = { memory: renderHost.memory(), features: features.built(), cannotDraw: this.cannotDraw.saidKeys() };
   }
 
-  /** Lets go of the row writers, the render host and the page's core, in that order. */
+  /** Lets go of the row writers, the features, the render host and the page's core, in that order. */
   dispose(): void {
     this.disposed = true;
     this.letGo(false);
@@ -565,8 +612,12 @@ export class PageFrame {
     try {
       for (const w of this.rowWriters) if (w.dispose) this.step(w, "part's dispose", () => w.dispose!());
       this.rowWriters = [];
-      const renderHost = this.renderHost;
+      const features = this.features, renderHost = this.renderHost;
+      this.features = null;
       this.renderHost = null;
+      this.begun = false;
+      // features before the host they were built from (as `CoreSurface.ts`)
+      if (features) this.step(features, "render features' dispose", () => features.dispose());
       if (renderHost) this.step(renderHost, "render host's dispose", () => renderHost.dispose());
       if (host) {
         if (host.memory.tap === this.uploads) host.memory.tap = null;
@@ -611,8 +662,8 @@ class Said {
   }
 }
 
-/** A row writer slot's source resolved, or null when it threw (said once). */
-async function resolve(source: () => RowWriterFactory | Promise<RowWriterFactory>, said: Said): Promise<RowWriterFactory | null> {
+/** A slot's source resolved, or null when it threw (said once). */
+async function resolve<F>(source: HookSource<F>, said: Said): Promise<F | null> {
   try {
     return await source();
   } catch (err) {

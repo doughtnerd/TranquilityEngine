@@ -17,7 +17,7 @@ import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
 import { PASS_NAME_GEOMETRY, STATUS_OK } from "../abi";
 import { coreBuffers } from "../coreBuffers";
-import { CoreHost } from "../CoreHost";
+import type { CoreHost } from "../CoreHost";
 import type { ClusterCalls, PassCalls } from "../CoreMemory";
 import type { PassSpec } from "../../feature/passes";
 import { registerRowWriter } from "../frame/hooks";
@@ -25,23 +25,13 @@ import { HostPasses } from "../frame/hostPasses";
 import { shaderRegistry } from "../frame/shaderRegistry";
 import type { HostBuffers } from "../HostBuffers";
 import "../frame/parts";
-import type { PacketSink } from "./packetFeed";
-import { workerClock } from "./pacing";
-import { PageFrame } from "./pageFrame";
-import { WORKER_PROTOCOL, type FromWorker, type Upload } from "./protocol";
-import { WorkerCore } from "./WorkerCore";
+import { drive as driveIt, kinds, tick, type Driven, type Framed } from "./workerDrive.testSupport";
 
 const injected = vi.hoisted(() => new Map<string, readonly unknown[]>());
 vi.mock("../../../scene/models", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../../scene/models")>();
   return { ...original, meshesIfLoaded: (ref: string) => (injected.get(ref) as readonly ModelMesh[] | undefined) ?? original.meshesIfLoaded(ref) };
 });
-
-type Framed = Extract<FromWorker, { type: "framed" }>;
-const GRID = { width: 800, height: 450, pixelRatio: 1 };
-const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
-
-const sink: PacketSink = { sending: () => true, mostInFlight: 2, buffer: (length) => new ArrayBuffer(Math.max(length, 1 << 16)) };
 
 /** An n × n quad grid over [-1, 1]² with a height that waves, so its levels simplify with an error. */
 function bumpy(n: number): LodSource {
@@ -130,59 +120,7 @@ function cube(name: string, z: number, scale: number, material?: string): GameOb
   return node;
 }
 
-/** A worker's logic, presenting on the null device, and what it said; its core, whose calls a test watches. */
-async function startWorker() {
-  const create = CoreHost.create.bind(CoreHost), made: CoreHost[] = [];
-  const spy = vi.spyOn(CoreHost, "create").mockImplementation(async (feeds, options) => {
-    const host = await create(feeds, options);
-    made.push(host);
-    return host;
-  });
-  const said: FromWorker[] = [];
-  const core = new WorkerCore((m) => void said.push({ ...m }), workerClock());
-  await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
-  await core.handle({ type: "canvas", canvas: null, width: GRID.width, height: GRID.height });
-  spy.mockRestore();
-  ends.push(() => core.handle({ type: "dispose" }));
-  return { core, said, host: made[0]! };
-}
-
-/** The World drawn by a worker: `frames(n)` answers what the last of `n` frames said, and `sent` holds every frame's uploads. */
-async function drive(world: World) {
-  const page = (await PageFrame.start({ settings: world.settings, pixelGrid: () => GRID, world: () => world, sink, disposal: new Promise(() => {}), restarted: () => {}, gaveUp: () => {} }))!;
-  ends.push(() => page.dispose());
-  let n = 0;
-  const sent: Upload[][] = [];
-  const driven = {
-    page,
-    sent,
-    worker: await startWorker(),
-    /** One frame of the page's: null while it builds none. */
-    async frame(): Promise<Framed | null> {
-      n++;
-      page.sync(world);
-      const { packet, uploads } = page.frame({ frame: n, dt: 1 / 60, time: n / 60, origin: [0, 0, 0] });
-      if (!packet) return null;
-      const list = [...(uploads?.uploads ?? [])];
-      sent.push(list);
-      await driven.worker.core.handle({ type: "frame", id: n, buffer: packet.buffer.slice(0), length: packet.length, width: GRID.width, height: GRID.height, uploads: list.length ? list : null, answers: null, spares: null });
-      page.sent(n);
-      for (let k = 0; k < 4; k++) await tick();
-      page.meshesAnswered(n, null);
-      page.drew(n, 0);
-      return driven.worker.said.filter((m): m is Framed => m.type === "framed").at(-1)!;
-    },
-    async frames(count: number): Promise<Framed> {
-      let last: Framed | null = null;
-      for (let i = 0; i < count; i++) last = (await driven.frame()) ?? last;
-      expect([last!.status, last!.dropped, last!.hostRefusals]).toEqual([STATUS_OK, false, 0]);
-      return last!;
-    },
-  };
-  return driven;
-}
-
-const kinds = (sent: readonly Upload[][], kind: Upload["kind"]): Upload[] => sent.flat().filter((u) => u.kind === kind);
+const drive = (world: World): Promise<Driven> => driveIt(world, ends);
 
 /** The geometry pass's draws: the grid's plain ones, and the bins' indirect ones (logged without a count). */
 function drawn(framed: Framed): { plain: number; bins: number } {
@@ -205,7 +143,7 @@ function store(host: CoreHost): { models: number; pages: number } {
  * frame and by the seventh at one, so a case that asked after six frames failed whenever one of its first frames was
  * late, which a machine running every test file at once makes them (task F25c found it).
  */
-async function untilBins(d: Awaited<ReturnType<typeof drive>>, most = 40): Promise<Framed> {
+async function untilBins(d: Driven, most = 40): Promise<Framed> {
   let last = await d.frames(1);
   for (let i = 1; i < most && drawn(last).bins < 2; i++) last = await d.frames(1);
   return last;
@@ -252,9 +190,7 @@ describe("a World's cluster meshes, its core in a worker (W12b)", { timeout: 60_
     const d = await drive(world);
     await d.frames(6);
     d.sent.length = 0;
-    await d.worker.core.handle({ type: "dispose" });
-    d.worker = await startWorker();
-    d.page.deviceReplaced();
+    await d.another();
     await d.frames(8);
     expect(drawn(await untilBins(d))).toEqual({ plain: 0, bins: 2 });
     expect([kinds(d.sent, "clusterRecords").length, kinds(d.sent, "clusterPage").length]).toEqual([1, mesh.pages.count]);
@@ -332,9 +268,7 @@ describe("what a row writer registers and declares, its core in a worker (W12b)"
     expect(inWorker()).toEqual({ ran: 1, bit });
 
     d.sent.length = 0;
-    await d.worker.core.handle({ type: "dispose" });
-    d.worker = await startWorker();
-    d.page.deviceReplaced();
+    await d.another();
     await d.frames(5);
     expect(inWorker()).toEqual({ ran: 1, bit });
     expect([kinds(d.sent, "hostPass").length, kinds(d.sent, "plugin").length]).toEqual([1, 1]);
@@ -375,9 +309,7 @@ describe("a World's occluders, its core in a worker (W12b)", { timeout: 60_000 }
     const { d } = await wall();
     await d.frames(3);
     d.sent.length = 0;
-    await d.worker.core.handle({ type: "dispose" });
-    d.worker = await startWorker();
-    d.page.deviceReplaced();
+    await d.another();
     expect((await d.frames(4)).instances).toBe(1);
     expect(kinds(d.sent, "occluder")).toHaveLength(3);
   });
