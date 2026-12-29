@@ -1,0 +1,8 @@
+{
+  "name": "fixture.foil",
+  "version": "1.0.0",
+  "title": "Foil",
+  "description": "A metallic, banded surface that ripples its mesh, put on a renderer by a Component.",
+  "sdk": "^1.0.0",
+  "runtime": "runtime/index.ts"
+}

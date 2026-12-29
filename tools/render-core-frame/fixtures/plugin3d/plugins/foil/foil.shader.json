@@ -1,0 +1,10 @@
+{
+  "format": "myco.shader@1",
+  "target": "lit",
+  "properties": [
+    { "name": "Tint", "type": "color", "value": "#ffffff" },
+    { "name": "Bulge", "type": "float", "value": 0 },
+    { "name": "Metal", "type": "float", "value": 0 }
+  ],
+  "wgsl": "asset:plugins/foil/foil.wgsl"
+}
