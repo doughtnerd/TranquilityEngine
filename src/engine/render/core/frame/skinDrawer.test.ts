@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../../../core/World";
-import { Assets, Engine, SceneManager } from "../../../index";
+import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { DEFAULT_SLOT, type MeshData, type ModelMesh } from "../../../scene/models";
+import { steadyAllocations } from "../../../tests/allocationProfile";
+import { Camera } from "../../camera";
+import { Light } from "../../components";
 import type { RenderFeature, SkinHost } from "../../feature/host";
 import { Graphics } from "../../Graphics";
 import { skinnedSourceOf, type SkinnedModelFields, type SkinnedMeshSource } from "../../skinning/skinData";
-import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MESH, MESH_STREAMS, MORPH_WEIGHT, SKIN_FLAGS, SKIN_INSTANCE } from "../abi";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MESH, MESH_STREAMS, MORPH_WEIGHT, PASS_NAME_COLOUR, PASS_NAME_SHADOW_FIRST, SKIN_FLAGS, SKIN_INSTANCE } from "../abi";
 import type { CoreHost } from "../CoreHost";
+import type { CoreDraw } from "../DrawLog";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext, type RowWriter } from "./hooks";
@@ -70,6 +74,7 @@ async function start(world: World): Promise<CoreHost> {
 
 async function frames(world: World, n = 1): Promise<void> {
   for (let i = 0; i < n; i++) {
+    world.advanceClock(1 / 60); // a frame number of its own: the draw log is the newest frame's
     surface!.sync(world);
     surface!.render(world);
     await tick();
@@ -144,7 +149,7 @@ describe("the skinning drawer's core half (task D14 part 1)", () => {
     expect(row).not.toBe(0);
     expect(drawn.level(2)).toBe(drawn.drawable);
     const d = host.table(DRAWABLE);
-    expect(d.flags[row]).toBe(DRAWABLE_FLAGS.LIVE | DRAWABLE_FLAGS.VISIBLE | DRAWABLE_FLAGS.CAST_SHADOW);
+    expect(d.flags[row]).toBe(DRAWABLE_FLAGS.LIVE | DRAWABLE_FLAGS.VISIBLE | DRAWABLE_FLAGS.CAST_SHADOW | DRAWABLE_FLAGS.SKINNED);
     expect(d.layerMask[row]).toBe(1 << 3);
     // the skin instance: live, of the drawable's mesh, its palette's run in the arena and its one morph weight
     const skins = liveSkins(host);
@@ -225,4 +230,141 @@ describe("the skinning drawer's core half (task D14 part 1)", () => {
     await frames(world, 2);
     expect(liveSkins(host)).toEqual([]);
   });
+});
+
+/** A node at (x, y, z). */
+function at(node: GameObject, x: number, y: number, z: number): GameObject {
+  node.transform!.position.set(x, y, z);
+  return node;
+}
+
+/** `n` joints that move what they deform by `x` along x. */
+const moved = (n: number, x: number): Float32Array => new Float32Array(Array.from({ length: n }, () => [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]).flat());
+const HERE = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+/** One frame, and the quad's draws in it (its six indices; nothing else of these scenes has six) in passes named `pass`. */
+async function quadDraws(world: World, pass: number): Promise<CoreDraw[]> {
+  await frames(world);
+  return ((surface!.diagnostics().draws ?? []) as readonly CoreDraw[]).filter((d) => d.passName === pass && d.count === 6);
+}
+
+describe("a skinned drawable's bounds are its pose's (task D14b, K40)", () => {
+  it("a pose well outside the rest box, the camera on the pose and off the rest box, is drawn; and culled again where its bounds leave the view", async () => {
+    const world = World.require();
+    // the camera looks along +z at x 50.5: 8 m away its view is under 10 m to either side, so the rest box (x 0 to 1) is off it
+    at(GameObject.create("camera"), 50.5, 0.5, -8).addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100 } as never);
+    const host = await start(world);
+    const { skin } = drawer();
+    const palette = skin.palette("hero");
+    skin.writePalette(palette, moved(3, 50));
+    const drawn = skin.create(quad(0), "hero");
+    drawn.setPalette(palette);
+    drawn.setWorldMatrix(HERE, 0);
+    drawn.setEnabled(true);
+    drawn.setShadows(false, false);
+    // no bounds given yet: the rest box, which the camera does not see
+    for (let i = 0; i < 6; i++) expect(await quadDraws(world, PASS_NAME_COLOUR)).toEqual([]);
+    const row = drawn.drawable & HANDLE_INDEX_MASK;
+    expect(row).not.toBe(0);
+    const box = (): number[] => Array.from(host.table(DRAWABLE).worldBounds.subarray(row * 8, row * 8 + 8)).filter((_, i) => i % 4 !== 3);
+    for (const [i, value] of [0, 0, 0, 1, 1, 0].entries()) expect(box()[i]).toBeCloseTo(value, 4);
+    // the pose's bounds, as the animation gives them at each dispatch
+    drawn.setBounds([50, 0, 0, 51, 1, 0]);
+    let draws: CoreDraw[] = [];
+    for (let i = 0; i < 60 && draws.length === 0; i++) draws = await quadDraws(world, PASS_NAME_COLOUR);
+    expect(draws.map((d) => d.instances)).toEqual([1]);
+    for (const [i, value] of [50, 0, 0, 51, 1, 0].entries()) expect(box()[i]).toBeCloseTo(value, 4);
+    // the same box again writes nothing; another one moves the bounds with it, off the view again
+    for (let i = 0; i < 3; i++) {
+      drawn.setBounds([50, 0, 0, 51, 1, 0]);
+      expect(await quadDraws(world, PASS_NAME_COLOUR)).toHaveLength(1);
+    }
+    drawn.setBounds([-51, 0, 0, -50, 1, 0]);
+    expect(await quadDraws(world, PASS_NAME_COLOUR)).toEqual([]);
+    for (const [i, value] of [-51, 0, 0, -50, 1, 0].entries()) expect(box()[i]).toBeCloseTo(value, 4);
+    // its bounds are its own: a second drawable of the same mesh keeps the rest box until it is given one
+    const other = skin.create(drawn.source, "other");
+    other.setPalette(palette);
+    other.setWorldMatrix(HERE, 0);
+    other.setEnabled(true);
+    drawn.setBounds([50, 0, 0, 51, 1, 0]);
+    await frames(world, 3);
+    const second = other.drawable & HANDLE_INDEX_MASK;
+    expect(Array.from(host.table(DRAWABLE).worldBounds.subarray(second * 8, second * 8 + 3)).map((v) => Math.round(v) + 0)).toEqual([0, 0, 0]);
+    expect(await quadDraws(world, PASS_NAME_COLOUR)).toHaveLength(1);
+    // a drawable that goes gives its bounds' row back; the next one's bounds are its own, in a row handed out again
+    const meshesLive = host.diagnostics().rowsLiveHigh[MESH.id - 1];
+    drawn.dispose();
+    other.dispose();
+    await frames(world, 2);
+    const third = skin.create(drawn.source, "third");
+    third.setPalette(palette);
+    third.setWorldMatrix(HERE, 0);
+    third.setEnabled(true);
+    third.setShadows(false, false);
+    third.setBounds([50, 0, 0, 51, 1, 0]);
+    draws = [];
+    for (let i = 0; i < 60 && draws.length === 0; i++) draws = await quadDraws(world, PASS_NAME_COLOUR);
+    expect(draws).toHaveLength(1);
+    expect(host.diagnostics().rowsLiveHigh[MESH.id - 1]).toBe(meshesLive);
+    expect(vi.mocked(console.warn).mock.calls.map((call) => String(call[0])).filter((text) => /skin|refus|mesh|stale/i.test(text))).toEqual([]);
+  });
+
+  it("a skinned caster is drawn into the sun's maps every frame, still or not, and where its pose's bounds put it", async () => {
+    const world = World.require();
+    at(GameObject.create("camera"), 0.5, 0.5, -8).addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100 } as never);
+    const sun = GameObject.create("Sun");
+    sun.transform!.eulerAngles = [0.9, -0.5, 0];
+    sun.addBehavior(Light, { type: "directional", intensity: 1.4, castShadows: true, sun: true } as never);
+    await start(world);
+    const { skin } = drawer();
+    const drawn = skin.create(quad(0), "hero");
+    drawn.setWorldMatrix(HERE, 0);
+    drawn.setEnabled(true);
+    drawn.setShadows(true, true);
+    let cast = 0;
+    for (let i = 0; i < 60 && cast === 0; i++) cast = (await quadDraws(world, PASS_NAME_SHADOW_FIRST)).length;
+    expect(cast).toBeGreaterThan(0);
+    // (the skin kind's outputs are made and its casters' pipelines come: the frames between, the maps wait for them)
+    await frames(world, 16);
+    // nothing of its rows is written from here on, and its vertices still move: no map keeps it from the frame before
+    for (let i = 0; i < 12; i++) expect((await quadDraws(world, PASS_NAME_SHADOW_FIRST)).length).toBeGreaterThan(0);
+    // its pose leaves the view and every cascade with it: nothing casts; back, it casts again
+    drawn.setBounds([5000, 0, 0, 5001, 1, 0]);
+    await frames(world, 2);
+    expect(await quadDraws(world, PASS_NAME_SHADOW_FIRST)).toEqual([]);
+    drawn.setBounds([0, 0, 0, 1, 1, 0]);
+    await frames(world);
+    expect((await quadDraws(world, PASS_NAME_SHADOW_FIRST)).length).toBeGreaterThan(0);
+  });
+
+  it("a frame that gives every drawable another box allocates nothing in the drawer", async () => {
+    const world = World.require();
+    at(GameObject.create("camera"), 0.5, 0.5, -8).addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100 } as never);
+    await start(world);
+    const { skin } = drawer();
+    const source = quad(1);
+    const drawn = Array.from({ length: 8 }, (_, i) => skin.create(source, `d${i}`));
+    for (const d of drawn) {
+      d.setWorldMatrix(HERE, 0);
+      d.setEnabled(true);
+    }
+    await frames(world, 20);
+    const box: [number, number, number, number, number, number] = [0, 0, 0, 1, 1, 0];
+    let n = 0;
+    const steady = (): void => {
+      n++;
+      box[3] = 1 + (n % 7) * 0.125;
+      for (let i = 0; i < drawn.length; i++) {
+        drawn[i]!.setBounds(box);
+        drawn[i]!.setMorphWeights(box);
+      }
+      world.advanceClock(1 / 60);
+      surface!.sync(world);
+      surface!.render(world);
+    };
+    expect(await steadyAllocations(/frame[\\/](skinDrawer|worldRows)/, steady, { tries: 40 })).toEqual([]);
+    const rows = context!.host.table(DRAWABLE).worldBounds, row = drawn[7]!.drawable & HANDLE_INDEX_MASK;
+    expect(rows[row * 8 + 4]).toBeCloseTo(box[3], 4);
+  }, 120_000);
 });

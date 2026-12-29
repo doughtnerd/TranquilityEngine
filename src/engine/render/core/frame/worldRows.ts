@@ -416,7 +416,7 @@ class WorldRows implements RowWriter {
     for (let i = 0; i < this.newRuns.length; i++) materialRuns += this.newRuns[i]!.surfaces.length;
     this.statics.prepare(capacities, this.held, settings.renderOrigin);
     this.proxies.prepare(capacities, this.held + this.statics.drawablesHeld, this.statics.blockRowsHeld, settings.renderOrigin);
-    this.skins.prepare(capacities, settings, this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld);
+    this.skins.prepare(capacities, settings, this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld, this.meshes.size);
     capacities.batches = Math.max(capacities.batches, this.batches.size);
     capacities.meshes = Math.max(capacities.meshes, this.meshes.size);
     capacities.submeshes = Math.max(capacities.submeshes, this.submeshesHeld + submeshRuns);

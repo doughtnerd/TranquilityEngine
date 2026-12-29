@@ -27,10 +27,22 @@
  * the rows, `write` makes and writes them. `dispatch` and `endDispatches` do nothing here: the kernel runs once a frame
  * for every live skin instance, from the arena and the list as they are at `plan`.
  *
+ * **Bounds (task D14b, K40).** A skinned drawable's bounds are its pose's: the box `setBounds` gives (the skeleton's
+ * model space, as the animation makes it at each dispatch), not its mesh's rest box. The core makes a drawable's world
+ * box from the local box of the mesh row its `mesh` column names (`render_core::cull`), which no draw reads (a draw's
+ * mesh is its batch's). So each skinned drawable has a **bounds row**: a mesh row of its own with no geometry, whose
+ * `local_bounds` is the box, named by the drawable's `mesh` by its whole handle. It is written when `setBounds` gives
+ * another box than the last (the rest box until it gives one), and the core then makes the drawable's world box again
+ * (the cull's rule for the drawables of a mesh row written this frame). What reads the world box reads the pose's:
+ * every view's frustum test, the cascades' and the local lights' caster lists, the casters' box, the caster feed (the
+ * shadow planner is told the box of a caster that always moves every frame), the occlusion test and the queries.
+ * The drawable carries `DRAWABLE_FLAGS.SKINNED`: its vertices move whatever its rows do, so it is a caster that always
+ * moves, and no shadow map keeps it from the frame before.
+ *
  * **What is not here yet** (said in the task's report): a drawable's LOD levels (`levelCount` is 1: the model mesh
- * itself is drawn at every distance), its skinned bounds (`setBounds` is kept and not written: the core culls by the
- * mesh's rest box), a warm item's draw (the core's warm-up waits on pipelines by key, `warmWait.ts`), and
- * `drawableOf` (no drawn object names a core row). The worker's copy of the palette is task W12b part b's.
+ * itself is drawn at every distance), a warm item's draw (the core's warm-up waits on pipelines by key,
+ * `warmWait.ts`), and `drawableOf` (no drawn object names a core row). The worker's copy of the palette is task W12b
+ * part b's.
  *
  * Imports nothing of Babylon. A steady frame writes the morph weights and allocates nothing.
  */
@@ -40,7 +52,8 @@ import type { PaletteId, RenderFeature, SkinHost, SkinMaterials, SkinnedDrawable
 import type { DrawableId } from "../../feature/ids";
 import type { Box6 } from "../../skinning/skinBounds";
 import type { SkinnedMeshSource } from "../../skinning/skinData";
-import { BATCH_FLAGS, DRAWABLE_FLAGS, MORPH_WEIGHT, OCCLUSION_ROLE_NONE, SKIN_FLAGS, SKIN_INSTANCE } from "../abi";
+import { meshBounds } from "../../visibility/bounds";
+import { BATCH_FLAGS, DRAWABLE_FLAGS, MESH, MESH_FLAGS, MESH_INDEX_FORMAT_U32, MESH_VERTEX_LAYOUT_POSITION, MORPH_WEIGHT, OCCLUSION_ROLE_NONE, SKIN_FLAGS, SKIN_INSTANCE } from "../abi";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
 import { PALETTE_JOINT_FLOATS } from "../Palettes";
@@ -86,6 +99,11 @@ class Skinned implements SkinnedDrawable {
   dirtyFlags = true;
   dirtyMatrix = true;
   dirtySkin = true;
+  /** Its bounds' mesh row (0: not made yet), see the header's "Bounds". */
+  bounds = 0;
+  /** The box `setBounds` last gave, model space; the mesh's rest box until it gives one. */
+  readonly box = new Float32Array(6);
+  dirtyBox = true;
   readonly sortId: number;
 
   constructor(
@@ -96,6 +114,8 @@ class Skinned implements SkinnedDrawable {
     this.weights = new Float32Array(meshMorphTargets(source.model.data, source.geometry));
     this.matrix[0] = this.matrix[5] = this.matrix[10] = this.matrix[15] = 1;
     this.sortId = rows.sortId();
+    const rest = meshBounds(source.model);
+    for (let k = 0; k < 6; k++) this.box[k] = rest[k]!;
   }
 
   /** The drawable row's handle; 0 until the frame after it was made writes its rows. */
@@ -128,7 +148,20 @@ class Skinned implements SkinnedDrawable {
     this.dirtyMatrix = true;
   }
 
-  setBounds(_box: Box6): void {}
+  /** The pose's box (K40): kept, and written to its bounds' row at the next write when it is another than the last. */
+  setBounds(box: Box6): void {
+    const own = this.box;
+    let same = true;
+    for (let k = 0; k < 6; k++) {
+      const value = Math.fround(box[k]!);
+      // (a box that is no box, from a pose that is none: the one before stands)
+      if (!Number.isFinite(value)) return;
+      if (value !== own[k]) same = false;
+    }
+    if (same) return;
+    for (let k = 0; k < 6; k++) own[k] = box[k]!;
+    this.dirtyBox = true;
+  }
 
   setEnabled(enabled: boolean): void {
     if (enabled === this.enabled) return;
@@ -239,10 +272,12 @@ export class SkinRows {
   }
 
   /** Before `frame_begin`, beside the World's rows (`others` drawables): raises the capacities this part's rows need. */
-  prepare(capacities: FrameCapacities, settings: FrameInputs, others: number): void {
+  prepare(capacities: FrameCapacities, settings: FrameInputs, others: number, meshes: number): void {
     const drawn = this.drawn;
     if (this.shared === null || drawn.length === 0) return;
     capacities.drawables = Math.max(capacities.drawables, others + drawn.length);
+    // (a mesh row each for its bounds, beside the `meshes` the shared rows hold)
+    capacities.meshes = Math.max(capacities.meshes, meshes + drawn.length);
     capacities.skinInstances = Math.max(capacities.skinInstances ?? 0, drawn.length);
     capacities.morphWeights = Math.max(capacities.morphWeights ?? 0, this.morphs);
     settings.morphWeightCount = Math.max(settings.morphWeightCount ?? 0, this.morphs);
@@ -267,10 +302,20 @@ export class SkinRows {
       const s = drawn[i]!, batch = s.batch;
       if (batch === null || batch.handle === 0 || batch.run.handles.length === 0) continue;
       if (s.skin === 0 && (s.skin = host.alloc(SKIN_INSTANCE.id)) === 0) continue;
+      if (s.bounds === 0) {
+        if ((s.bounds = host.alloc(MESH.id)) === 0) continue;
+        s.dirtyBox = s.dirtyFlags = true;
+      }
       if (s.handle === 0) {
         if ((s.handle = d.create(0)) === 0) continue;
         d.setOcclusion(s.handle, OCCLUSION_ROLE_NONE, 0);
         s.dirtyFlags = s.dirtyMatrix = s.dirtySkin = true;
+      }
+      if (s.dirtyBox) {
+        // a mesh row of no geometry: the box alone, which the core's bounds are made from (and made again from, for
+        // the drawables that name a mesh row written this frame)
+        w.writeMesh(s.bounds, MESH_FLAGS.LIVE, MESH_VERTEX_LAYOUT_POSITION, MESH_INDEX_FORMAT_U32, 0, 0, s.box, 0, 0, 0);
+        s.dirtyBox = false;
       }
       const palette = this.palettes[s.palette] ?? null;
       if (s.dirtySkin || (palette !== null && palette.version !== s.paletteVersion)) {
@@ -293,9 +338,11 @@ export class SkinRows {
         const row = batch.handle & HANDLE_INDEX_MASK;
         this.levelRows.fill(row);
         this.casterRows.fill(s.casts ? row : 0);
-        d.setLevels(s.handle, this.levelRows, this.casterRows, batch.mesh.handle & HANDLE_INDEX_MASK);
+        // its mesh is its bounds' row, by its handle (the core reads the box of a row whose generation is the handle's)
+        d.setLevels(s.handle, this.levelRows, this.casterRows, s.bounds);
         d.setMaterials(s.handle, batch.run.handles[0]! & HANDLE_INDEX_MASK, batch.run.handles.length);
-        let flags: number = DRAWABLE_FLAGS.LIVE;
+        // (`SKINNED`: its vertices move whatever its rows do, so no shadow map keeps it from the frame before)
+        let flags: number = DRAWABLE_FLAGS.LIVE | DRAWABLE_FLAGS.SKINNED;
         if (s.enabled) flags |= DRAWABLE_FLAGS.VISIBLE;
         if (s.casts) flags |= DRAWABLE_FLAGS.CAST_SHADOW;
         if (s.receives) flags |= DRAWABLE_FLAGS.RECEIVE_SHADOW;
@@ -335,7 +382,7 @@ export class SkinRows {
   /** The surface's core went (`RowWriter.dispose`): its rows went with it, so nothing is freed. */
   forget(): void {
     for (const s of this.drawn) {
-      s.handle = s.skin = 0;
+      s.handle = s.skin = s.bounds = 0;
       s.batch = null;
       s.dirtyBatch = true;
     }
@@ -346,8 +393,9 @@ export class SkinRows {
     const host = this.host;
     if (s.handle !== 0) host.drawables.release(s.handle);
     if (s.skin !== 0) host.free(SKIN_INSTANCE.id, s.skin);
+    if (s.bounds !== 0) host.free(MESH.id, s.bounds);
     if (s.batch !== null) this.shared?.drop(s.batch);
-    s.handle = s.skin = 0;
+    s.handle = s.skin = s.bounds = 0;
     s.batch = null;
     s.dirtyBatch = true;
     s.morphFirst = -1;
