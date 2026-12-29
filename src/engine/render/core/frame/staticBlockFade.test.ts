@@ -224,7 +224,7 @@ describe("a streamed cell's crossfade with the proxy that stands for it", () => 
       select(Math.fround((o + 0.5) / 64), 0, true);
       void r.frames(1);
     };
-    const sampled = await steadyAllocations(/render\/core\/frame\/staticBlockRows\.ts/, moving, { tries: 40 });
+    const sampled = await steadyAllocations(/render\/core\/frame\/staticBlockRows\.ts/, moving, { rate: 64, tries: 40 });
     expect(sampled.reduce((sum, [, bytes]) => sum + bytes, 0)).toBeLessThan(400 * 64);
     await r.frames(1);
   }, 120_000);
