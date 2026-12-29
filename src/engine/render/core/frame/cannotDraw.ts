@@ -42,7 +42,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "skinning", what: "skinned meshes", task: "D14" },
   { key: "sprites", what: "sprites", task: "D16" },
   { key: "particles", what: "particle systems", task: "D15b" },
-  { key: "terrainDetails", what: "a terrain's details (grass and scattered meshes)", task: "D17a part 2" },
   { key: "water", what: "water", task: "D17b" },
   { key: "sky", what: "the procedural sky", task: "D12b" },
   { key: "ui", what: "UI canvases", task: "E1" },

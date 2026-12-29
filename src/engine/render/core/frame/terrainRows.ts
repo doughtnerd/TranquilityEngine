@@ -33,7 +33,9 @@
  *
  * **A terrain is drawn upright and unscaled at its node's place** (the table has an origin, no matrix): a node turned
  * or scaled is said once, by name. **Its baked lightmap is not drawn** (the core frame lights with none yet: the
- * "cannot draw yet" table's `lightmaps`). **Its details** (grass, plants) are part 2 of the task: said once.
+ * "cannot draw yet" table's `lightmaps`). **Its details** (grass, plants) are `terrainDetails.ts`' (part 2 of the
+ * task): the rows of table 30, their meshes, materials and instances, prepared and written in this writer's two steps,
+ * after the terrains' rows.
  *
  * **A device replaced** forgets the maps' texels and keeps their handles: the height and splat maps are written again
  * from the plugin's arrays, the layers decoded again. A level the core does not take yet (no device) is offered each
@@ -45,7 +47,7 @@
 import { Assets } from "../../../scene/Assets";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import type { RenderFeature } from "../../feature/host";
-import type { TerrainCameraInfo, TerrainDetailsPort, TerrainDrawingHost, TerrainDrawingPort, TerrainDrawLayer, TerrainDrawPatches } from "../../feature/terrain";
+import type { TerrainCameraInfo, TerrainDrawingHost, TerrainDrawingPort, TerrainDrawLayer, TerrainDrawPatches, TerrainGrassGeometry } from "../../feature/terrain";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
 import { renderSpace } from "../../renderOrigin";
 import {
@@ -66,6 +68,7 @@ import {
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { HANDLE_INDEX_MASK, type MaterialSurface } from "../MeshWriter";
 import type { BuiltinDrawerFactory, CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
+import { TerrainDetailRows } from "./terrainDetails";
 import { albedoLayer, encodeHeightMap, normalLayer } from "./terrainMaps";
 
 /** Texels a side of each layer's textures in the layer arrays (as Babylon's path). */
@@ -235,6 +238,10 @@ class CoreTerrain implements TerrainDrawingPort {
   private materialStale = true;
   /** The row as written last is live: its patches are in the list. */
   private live = false;
+  /** Whether the row as written last is live: its details' rows are live with it (`terrainDetails.ts`). */
+  get rowLive(): boolean {
+    return this.live;
+  }
   private version = 0;
   private attaches: number;
   private refusedSaid = false;
@@ -568,21 +575,6 @@ function upright(m: ArrayLike<number>, o: number): boolean {
   return near(m[o]!, 1) && near(m[o + 5]!, 1) && near(m[o + 10]!, 1) && near(m[o + 1]!, 0) && near(m[o + 2]!, 0) && near(m[o + 4]!, 0) && near(m[o + 6]!, 0) && near(m[o + 8]!, 0) && near(m[o + 9]!, 0);
 }
 
-/** A terrain's details on the core frame: part 2 of the task. Said once, when there is something to draw. */
-function detailsNotDrawn(context: CoreFrameContext): TerrainDetailsPort {
-  return {
-    setKinds: () => {},
-    setChunk: (_chunk, _kind, count) => {
-      if (count > 0) context.cannotDraw.warnOnce("terrainDetails");
-    },
-    setMatrix: () => {},
-    setFrame: () => {},
-    setVisible: () => {},
-    casters: () => {},
-    dispose: () => {},
-  };
-}
-
 /** One core's terrains: what the drawer's half and the row writer share. */
 class Terrains {
   readonly calls: TextureCalls | null;
@@ -608,22 +600,35 @@ class Terrains {
   /** The list's first row of this frame's patches (the count the writers before left), and how many `prepare` counted. */
   private first = 0;
   private counted = 0;
+  /** The terrains' details (`terrainDetails.ts`), once the drawer's half was asked for its ports. */
+  private details: TerrainDetailRows | null = null;
 
   constructor(readonly host: CoreHost) {
     this.calls = textureCalls(host);
   }
 
-  /** The ports the plugin's feature draws through. */
-  drawing(context: CoreFrameContext): TerrainDrawingHost {
+  /**
+   * The ports the plugin's feature draws through; `grass` is the clump its `builtin:grass` details draw. The port has
+   * no word for which terrain a details port is of: the plugin makes a terrain's drawing, then its details
+   * (`plugins/terrain/runtime/terrainRenderer.ts`' `entry`), so a details port is of the terrain made last.
+   */
+  drawing(context: CoreFrameContext, grass: TerrainGrassGeometry): TerrainDrawingHost {
+    const details = (this.details ??= new TerrainDetailRows(this.host, grass));
+    let made: CoreTerrain | null = null;
     return {
       create: (name) => {
         const terrain = new CoreTerrain(this, name);
         this.list.push(terrain);
         // the terrain table has no row until it is asked for one
         this.host.reserve(TERRAIN.id, 1);
+        made = terrain;
         return terrain;
       },
-      createDetails: () => detailsNotDrawn(context),
+      createDetails: (name) => {
+        const of = made;
+        made = null;
+        return details.create(name, of);
+      },
       view: (out) => mainView(context, out),
     };
   }
@@ -643,6 +648,7 @@ class Terrains {
     if (list.length === 0) return;
     for (let i = 0; i < list.length; i++) list[i]!.upload();
     for (let i = 0; i < list.length; i++) list[i]!.write();
+    this.details?.prepare(capacities, settings);
     let patches = 0;
     for (let i = 0; i < list.length; i++) patches += list[i]!.patchCount;
     this.first = settings.terrainPatchCount ?? 0;
@@ -656,6 +662,8 @@ class Terrains {
   /** Between `frame_begin` and `plan`: the frame's patches into the list, from the row the writers before left. */
   write(): void {
     const list = this.list;
+    // (the details first: their rows name the terrains' rows as `prepare` wrote them)
+    this.details?.write();
     if (this.counted === 0) return;
     const t = this.host.table(TERRAIN_PATCH), end = this.first + this.counted;
     let at = this.first;
@@ -695,7 +703,7 @@ function terrainsOf(host: CoreHost): Terrains {
 }
 
 /** The `terrain` drawer's core half: the plugin's feature over the core's terrain rows. */
-export const terrainDrawer: BuiltinDrawerFactory<"terrain"> = (context, options): RenderFeature => options.feature(terrainsOf(context.host).drawing(context));
+export const terrainDrawer: BuiltinDrawerFactory<"terrain"> = (context, options): RenderFeature => options.feature(terrainsOf(context.host).drawing(context, options.grass));
 
 /** The row writer that sends the terrains the drawer holds: registered beside {@link terrainDrawer} (the file's header). */
 export const terrainRows: RowWriterFactory = (context): RowWriter => {
