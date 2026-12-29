@@ -346,7 +346,9 @@ export class WorkerSurface implements RenderSurface {
   /** The project's background as last parsed into the clock's clear colour (`settings.display.backgroundColor`). */
   private background = "";
   /** The frame's clock; its clear colour rides in the packet's `FrameSettings`, which the worker's core takes whole. */
-  private readonly frameClock = { frame: 0, dt: 0, time: 0, origin: [0, 0, 0], clearColor: new Float32Array(3) };
+  private readonly frameClock = { frame: 0, dt: 0, time: 0, fade: 0, origin: [0, 0, 0], clearColor: new Float32Array(3) };
+  /** The World's real time at the frame built before, for the fade clock; -1 before the first. */
+  private lastRealtime = -1;
 
   /** Where the page half's packets take their buffers, and whether the worker takes another now. */
   private readonly sink: PacketSink = {
@@ -875,6 +877,12 @@ export class WorkerSurface implements RenderSurface {
     clock.frame = time.frameCount;
     clock.dt = time.deltaTime;
     clock.time = time.time;
+    // The fade clock (K68), as `CoreSurface` makes it and for its reasons: the World's real time, a 60th of a second for
+    // a frame it did not move in. The packet's settings carry it to the worker's core, which fades by it (protocol 15).
+    const real = time.realtimeSinceStartup;
+    const moved = this.lastRealtime >= 0 ? real - this.lastRealtime : 0;
+    this.lastRealtime = real;
+    clock.fade += moved > 0 ? moved : 1 / 60;
     clock.origin[0] = origin.x;
     clock.origin[1] = origin.y;
     clock.origin[2] = origin.z;

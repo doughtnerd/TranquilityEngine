@@ -268,7 +268,9 @@ export class CoreSurface implements RenderSurface {
   /** Settles when the surface is disposed: a start waiting for the core stops waiting then. */
   private readonly disposal: Promise<void>;
   private settleDisposal!: () => void;
-  private readonly clock = { frame: 0, dt: 0, time: 0, origin: [0, 0, 0], clearColor: new Float32Array(3) };
+  private readonly clock = { frame: 0, dt: 0, time: 0, fade: 0, origin: [0, 0, 0], clearColor: new Float32Array(3) };
+  /** The World's real time at the frame before, for the fade clock ({@link renderFrame}); -1 before the first. */
+  private lastRealtime = -1;
 
   /** The one feed the core's host runs each frame: the row writers' steps around `frame_begin` and `plan`. */
   private readonly feed: CoreFeed = {
@@ -903,6 +905,14 @@ export class CoreSurface implements RenderSurface {
     clock.frame = time.frameCount;
     clock.dt = time.deltaTime;
     clock.time = time.time;
+    // The fade clock (K68), by the visibility service's rule (`visibility/service.ts`, which does not run on this
+    // path): the World's real time, so a crossfade takes its seconds paused and at any time scale, and a 60th of a
+    // second for a frame real time did not move in (a World drawn and not stepped). Here and not in a method: a
+    // fraction handed across a call that is not inlined is a heap number a frame (`babylon/meshes.ts` found it so).
+    const real = time.realtimeSinceStartup;
+    const moved = this.lastRealtime >= 0 ? real - this.lastRealtime : 0;
+    this.lastRealtime = real;
+    clock.fade += moved > 0 ? moved : 1 / 60;
     clock.origin[0] = origin.x;
     clock.origin[1] = origin.y;
     clock.origin[2] = origin.z;

@@ -124,6 +124,7 @@ const defaults = parseGraphics(undefined).graphics;
 export class CoreReach {
   world!: World;
   host!: CoreHost;
+  private engine!: Engine;
   private surface: CoreSurface | null = null;
   private readonly offs: (() => void)[] = [];
   private readonly tier = Graphics.quality;
@@ -146,7 +147,7 @@ export class CoreReach {
     Assets.clearSources();
     Assets.addSource(Assets.fromObject({ "s.scene.json": { format: "myco.scene@1", nodes: [] }, ...files }));
     Material._resetShared();
-    await Engine.create({ headless: true });
+    this.engine = await Engine.create({ headless: true });
     // (after the engine is made, which sets the project's own tiers and default)
     const high = defaults.tiers.find((t) => t.name === "High")!;
     Graphics._configure({ ...defaults, tiers: [...defaults.tiers, { ...high, name: "Plain", shadowCascades: 1, virtualShadows: false }] });
@@ -192,6 +193,18 @@ export class CoreReach {
       await new Promise((done) => setTimeout(done, 1));
       this.seen.push(...((this.surface!.diagnostics().draws ?? []) as readonly CoreDraw[]));
     }
+  }
+
+  /**
+   * One frame as a game's loop makes it: the engine stepped by `seconds` of real time (its real clock moves by them,
+   * the World's own by them at its time scale), then drawn. {@link frames} moves the World's clock alone.
+   */
+  async stepped(seconds: number): Promise<void> {
+    this.engine.step(seconds);
+    this.surface!.sync(this.world);
+    this.surface!.render(this.world);
+    await new Promise((done) => setTimeout(done, 1));
+    this.seen.push(...((this.surface!.diagnostics().draws ?? []) as readonly CoreDraw[]));
   }
 
   /** Frames until nothing is left to make: the subject's files read, its pipelines made, and drawn with them. */

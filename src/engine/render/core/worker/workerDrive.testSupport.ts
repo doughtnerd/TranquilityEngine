@@ -48,11 +48,11 @@ export async function drive(world: World, ends: (() => unknown)[]) {
     page,
     sent,
     worker: await startWorker(ends),
-    /** One frame of the page's: null while it builds none. */
-    async frame(): Promise<Framed | null> {
+    /** One frame of the page's: null while it builds none. `clock`: the frame's clocks, where a test tells them (the game's, 60 frames a second, with no fade clock of its own otherwise). */
+    async frame(clock?: { readonly time: number; readonly fade: number }): Promise<Framed | null> {
       n++;
       page.sync(world);
-      const { packet, uploads } = page.frame({ frame: n, dt: 1 / 60, time: n / 60, origin: [0, 0, 0] });
+      const { packet, uploads } = page.frame({ frame: n, dt: 1 / 60, time: n / 60, origin: [0, 0, 0], ...clock });
       if (!packet) return null;
       const list = [...(uploads?.uploads ?? [])];
       sent.push(list);
