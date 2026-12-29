@@ -4077,8 +4077,8 @@ records, the grid, the patch choice, a frame's plan, the caster feed), `passes/k
 and `native/render/shaders/kinds/terrain_{records,scene,caster,varyings,surface}.wgsl`; the host half is
 `src/engine/render/core/frame/terrainRows.ts` and `terrainMaps.ts`. No table, column or flag was added and
 `ABI_VERSION` did not move. The details (key 10, table 30) are part 2 (section 23). **Layout revision 13** (seam
-S0j, section 24) gave the terrain its matrix and its material column: "The matrix" below, and the paragraph on the
-material row, are as of it.
+S0j, section 24) gave the terrain its matrix and its material column: "A terrain's matrix" below, and the paragraph
+on the material row, are as of it.
 
 ### Who does what
 
@@ -4135,7 +4135,7 @@ its patch record, so the draws take their instances as `Instances::Buffers` (a p
 
 `TerrainPatch.span` is one number, the span along x: the span along z is the terrain's own ratio of it.
 
-### The matrix (layout revision 13, K34)
+### A terrain's matrix (layout revision 13, K34)
 
 A terrain follows its node's whole matrix, `Terrain.world`: its place, its turn and its scale, as
 `TerrainDrawingPort.setMatrix` hands them (render space, column-major, affine). Until revision 13 the row held an

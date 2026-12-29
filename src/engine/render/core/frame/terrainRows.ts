@@ -35,7 +35,8 @@
  * scale, as `TerrainDrawingPort.setMatrix` gives them, in render space. A patch's corner is written in the terrain's
  * own space (`TerrainPatch.corner`), which the matrix places. The plugin chooses the patches by an error it measures
  * in the terrain's own space: a scale alike along the axes scales that error with it, and one that differs by axis
- * leaves a patch's error on screen off by as much as the axes' scales differ (`layouts.md` §24 says what that is).
+ * leaves a patch's error on screen off by as much as the axes' scales differ (`layouts.md` §20, "A terrain's
+ * matrix", says what that is).
  * **Its baked lightmap is not drawn** (the core frame lights with none yet: the "cannot draw yet" table's
  * `lightmaps`). **Its details** (grass, plants) are `terrainDetails.ts`' (part 2 of the task): the rows of table 30,
  * their meshes, materials and instances, prepared and written in this writer's two steps, after the terrains' rows.
