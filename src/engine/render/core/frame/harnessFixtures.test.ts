@@ -111,7 +111,7 @@ class Fixture {
   async until(ready: () => boolean, bound = 600): Promise<void> {
     for (let i = 0; i < bound; i++) {
       await this.frames();
-      if (i > 10 && ready() && this.host.diagnostics().pipelinesPending === 0) return;
+      if (i > 10 && ready() && this.host.diagnostics().pipelinesSettled) return;
     }
     throw new Error(`not ready in ${bound} frames`);
   }
@@ -141,7 +141,7 @@ class Fixture {
   /** What the core refused, and what the console was told of it; empty when nothing was. */
   refused(): string[] {
     const d = this.host.diagnostics(), out: string[] = [];
-    for (const count of ["pipelinesFailed", "errorsReported", "errorsLost", "dispatchesRefused", "hostRefusals"] as const) if (d[count] !== 0) out.push(`${count} ${d[count]}`);
+    for (const count of ["errorsReported", "errorsLost", "dispatchesRefused", "hostRefusals"] as const) if (d[count] !== 0) out.push(`${count} ${d[count]}`);
     return [...out, ...vi.mocked(console.error).mock.calls.map((call) => call.join(" ")), ...this.warnings()];
   }
 

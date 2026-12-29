@@ -2456,6 +2456,28 @@ their own entries above.
   checked against the test folder's own README first. What it costs: a spec cannot tell that a kernel ran
   (the GPU cull from the CPU's, a cluster's shadow from a stand-in's); only the tools print the counters,
   unless the owner gives them public keys.
+- **FX32, X3 and X7 merged (2026-12-29).** FX32, the review's fixes in the host and the worker: a fading
+  twin's pipelines asked for when its batch is made (K60, `frame/fadeTwins.ts`); the worker's missing test
+  (K67); a cluster page's late refusal heard, which had left a hole for good (K57); the pipelines' counts,
+  always 0 before, replaced by whether the core has one left to make (K45, `pipelinesSettled`); the leak
+  counts read and a lost free shown (K63); a writer that learns its row count inside the write window asks
+  and makes the rows next frame (`Handles.room`, the first-use warning); T-o's first item; K33 in the host.
+  X3: the clusters' counters say zeros once when clusters stop (the host kept the last counts for ever), and
+  the draw log flags an indirect draw (K-c; the record itself was published since W12b). X7: the fixtures
+  `plugin3d` and `lodfade3d` with null-device tests. **Two findings of X7:** K68, the core's LOD crossfade
+  runs on the game's clock where the old path and the LOD stage's own notes say real time (a paused World
+  never finishes a fade: the coordinator read the same in `CoreSurface.ts`, `lod/mod.rs`,
+  `visibility/service.ts`), which needs a field of its own, so revision 14 (S0k); K69, a project cannot
+  reach a plugin's slots on the core (`defineRenderFeature` is not exported: the owner's). **Where two
+  branches met:** X7's new test read `pipelinesPending` and `pipelinesFailed` from the diagnostics, which
+  FX32 removed: three of its four cases never became ready and `tsc` failed, on the merged result only. The
+  coordinator changed the two reads (`pipelinesSettled`; a failed pipeline is an error, already listed).
+  Checks on the merged result, no agent running: cargo 1,870 passed, 0 failed, 3 ignored; null device exit
+  0; Vitest 155 files, 1,639 passed and those 3 failed, the file 4 of 4 after the fix; `tsc` clean three
+  times after it; node 463 passed, 2 skipped, and the timing tool's 117; names clean; wasm rebuilt.
+  FX32's own batch before X3 and X7: Vitest 154 files, 1,638 passed. Spot-check: K67's mutation fails the
+  worker's new test (restored). `staticBlockFade.test.ts` did not time out in either batch on a quiet
+  machine. **Nothing of it was seen on a GPU.**
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
