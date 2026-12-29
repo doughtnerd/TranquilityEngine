@@ -3839,14 +3839,28 @@ table, column or flag was added: `frame_flags::GPU_CULLING`, `batch_flags::GPU_C
 
 | Rows | Who hides them | Drawn by |
 |---|---|---|
-| A batch flagged `GPU_CULLED` (opaque, instanced: the host sets it), in a geometry pass without `SEEN_ONLY`, in a frame with `GPU_CULLING` | **The GPU's pyramid test alone.** The batch stage lists every such row the view's planes keep, hidden by the CPU's occlusion or not (`batch/lists.rs`), and the kernel tests each. | The cull's kind: indirect, from the records kept |
+| A batch flagged `GPU_CULLED` (opaque, instanced: the host sets it), in a geometry pass without `SEEN_ONLY`, in a frame with `GPU_CULLING` | **The CPU's occlusion, then the GPU's pyramid test** (ruling R147, task F25c). The batch stage lists no row the CPU's occlusion hides (`hidden` not 0: `batch/lists.rs`), in this view as in every other; the kernel tests what is left. | The cull's kind: indirect, from the records kept |
 | Every other row: a batch without the flag (a blended material, a batch of one), any row of a `SEEN_ONLY` view, any row in a frame without `GPU_CULLING` | **The CPU's occlusion** (task O1), as before | The mesh kinds, direct |
 | Casters | Neither (ruling R135: the shadow passes are not culled here) | As before |
 
-The frustum is the CPU's for every row: the kernel tests no plane (the ABI's note on `GPU_CULLED` says "each view's
-planes and the pyramid"; the planes were already tested when the range was listed, and `vis_mask` is read when the
-records are packed). A row is never decided twice and never drawn twice: the cull's kind is asked before the mesh
-kinds (`range_draws`) and a range it claims is not theirs; a range it does not claim is theirs whole
+**Why both, and the CPU's first** (as Unreal's primitive occlusion precedes its instance culling). The two answers
+are of different frames and of different things. The CPU's is of this frame: every instance, moving or still,
+against this frame's occluders. The GPU's is of the frame before's depth, and it tests no instance that moved
+(`ITEM_STILL`) and nothing in a frame with no pyramid of the view (its first frame, the frame after a resize, a
+device made again). With the GPU's test alone (task F25, as built until F25c) a view the GPU culled drew every moving
+instance behind a wall, and everything behind it in the view's first frame, which every other view left out. Now no
+view lists what the CPU hides, and the GPU's test takes out more: what the CPU's coarser buffer and its budget of
+occluders kept.
+
+**The rule is the geometry passes'** (`pass_kind::GEOMETRY`: the core's frame). A view pass (the hybrid frame's,
+drawn by the host) without `SEEN_ONLY` still lists the unseen rows of a `GPU_CULLED` batch, as revision 2 has it:
+the host's own GPU cull tests every instance, against the planes too, and the hybrid frame's lists are the bits they
+were (`tests/batch_hybrid_frame.rs`). The ABI's notes on `GPU_CULLED` and `SEEN_ONLY` say both; no byte of the
+layout moved.
+
+The frustum is the CPU's for every row: the kernel tests no plane (the planes were already tested when the range was
+listed, and `vis_mask` is read when the records are packed). A row is never drawn twice: the cull's kind is asked
+before the mesh kinds (`range_draws`) and a range it claims is not theirs; a range it does not claim is theirs whole
 (`tests/instance_cull_frame.rs`: each row once). `batch_flags::INDIRECT` is not read: the host never sets it, and
 every range the kind claims is drawn indirect.
 
@@ -3854,7 +3868,7 @@ every range the kind claims is drawn indirect.
 core frames only, never a hybrid frame) for a camera that asks for occlusion culling (`occlusionCulling`, perspective,
 a scene camera) on a tier that keeps an occlusion buffer. A capture tool's view, a view with `occlusionCulling` off, an
 orthographic camera and every view of a tier whose occlusion buffer is off keep `SEEN_ONLY`: every instance the CPU
-left is drawn, direct.
+left is drawn, direct. On a geometry pass that is all the flag says now: whose the `GPU_CULLED` ranges are to draw.
 
 **Which instances are tested** (`ITEM_STILL`): one that is where it was the frame before (`world == previous`), whose
 drawable may be hidden (`OCCLUDABLE`: a renderer whose occlusion is "none" is always drawn) and has a box. The others
@@ -3927,39 +3941,66 @@ the lightmap rectangle and the flags travel with the instance.
 The kernel is one compute pass of two steps a view (R112): `cull` (a thread an item) and `spread` (a thread a
 draw, which copies its region's count into the draw's arguments), 64 threads a group.
 
-**No room.** The buffers are sized once from the capacities. A range that does not fit whole (items, records,
+**No room.** The plan's room is made once from the capacities; the device's buffers are sized by the frame's counts,
+each rounded up to a power of two (the records' to 16 at least), so a buffer is made anew only when its count crosses
+one. A range that does not fit whole (items, records,
 regions or draws), a 17th culled view and a view that comes back in the same frame are left to the mesh kinds,
 drawn whole and direct, and counted (`left_whole`): never cut short.
 
-### What the scene passes bind (task F25b: the host's switch is on)
+### What the scene passes bind (tasks F25b and F25c: the host's switch is on)
 
 The device draws an indirect draw's instances from 0 (WebGPU's `indirect-first-instance` is optional and the core
 does not ask for it, `render-device/src/lib.rs`). A culled draw's records are its region of `instanceCull.culled`,
 which starts at `first` records. So the scene passes bind, for each record whose call is indirect and whose
-instances are `Instances::Buffers`: **group 2's instance entry at `first × 144` bytes, `max(count, 1) × 144` bytes
-long** (`passes/scene.rs`, `region_of`; the geometry pass and the colour pass both draw through `scene::ready`).
-`GPU_CULL` in `frame/viewRows.ts` is `true`. Nothing else differs: the draw's pipeline, material and maps are the
-mesh kinds' own, a direct draw and an indirect draw of the packed records bind what they bound, and a frame with no
-cull has the draw log it had.
+instances are `Instances::Buffers`: **group 2's instance entry from `first × 144` bytes to the buffer's end** (a
+length of 0; ruling R148, `passes/scene.rs`, `region_of`; the geometry pass and the colour pass both draw through
+`scene::ready`). The draw reads as many records as its indirect arguments say, which the kernel writes and are at
+most the region's: the binding's length adds nothing the draw reads, and left out of the group's key it lets a
+region be found again by **where it starts** alone. `GPU_CULL` in `frame/viewRows.ts` is `true`. Nothing else
+differs: the draw's pipeline, material and maps are the mesh kinds' own, a direct draw and an indirect draw of the
+packed records bind what they bound, and a frame with no cull has the draw log it had.
 
-**A group a region, from the context's bind group cache; not a dynamic offset.**
+**A group a place a region starts at, kept while the buffer lives; not a dynamic offset.**
 
-| | A group a region (built) | A dynamic offset on the entry |
+| | A group a place (built) | A dynamic offset on the entry |
 |---|---|---|
 | Layouts and pipelines | none changes: the kinds' group 2 layouts and every pinned draw log are what they were | the instance entry is the family's own, the first entry of every kind's group 2: it becomes dynamic in every scene pipeline's layout, and every draw log is pinned again |
 | A draw's commands | group 2 set once a region (the two draws of a mirrored range share it) | group 2 set with an offset for every draw whose offset differs; a direct draw sets 0 |
-| Device objects | one group a region a frame draws; found in the cache while the region is where it was and as long as it was (a steady frame makes none: `tests/instance_cull_allocations.rs`) | one group a buffer |
-| When regions move (the camera turns, an instance enters the view) | one `bind_group_create` for each region whose first record or length changed; the old groups go after `gpu::KEEP_FRAMES` frames unasked | nothing made |
-| The binding's length | each region's own: a draw cannot read past its region | one for every offset, so the buffer needs the longest region's room after its last region |
+| Device objects | one group for each multiple of 16 records a region has started at in the buffer's life: `records / 16` at most | one group a buffer |
+| When regions move (the camera turns, an instance enters the view) | one `bind_group_create` for each region that starts where none started before in the buffer's life; none for a region that grew, shrank or came back | nothing made |
+| The binding's length | to the buffer's end for every region | one for every offset |
 
-The cache has `gpu::GROUP_SLOTS` slots and one a material row; a frame that asks for more groups than it has slots
-grows it once (an allocation in that frame, none after). The regions are `plan::REGIONS_MOST` (4,096) a frame at
-most, so `gpu::reserve` has no share for them yet: a scene of more culled ranges than the cache has free slots pays
-that growth in its first frames.
+**The groups are kept** (`GpuContext::bind_group_kept`, `gpu/mod.rs`): the cache's collection does not drop one for
+not being asked for, since a camera that turns comes back to the places it left. A kept group goes when the pool
+destroys its buffer (the records' count crossed a power of two and the smaller buffer waited out its frames), with
+its device, and as the cache's oldest when the cache is full. **The cache has their share**: `gpu::reserve` adds one
+slot for each place a region can start at in a frame's most records (`instance_cull::plan::starts_most`:
+`(instances + min(ranges, 4096) × 15) / 16`), so no frame grows the cache. A slot is about 1.1 KB (32 entries of
+32 bytes, and its other columns), which is 69 bytes a record of `Capacities.instances` (every list's room, the
+shadow lists' too) and of the regions' padding: 0.5 MB for 4,096 instances and 256 ranges, 3.2 MB for 16,384 and
+2,048, 8.7 MB for 65,536 and 4,096 or more ranges; held whether the frames cull on the GPU or not, beside the plan's
+own 144 bytes a record. A table of its own for these groups (a buffer, an offset and a group: 24 bytes a place)
+would cost a fortieth; it is not built.
+
+**Measured** on the null device (`tests/instance_cull_turn.rs`): 600 culled batches of 1 to 37 instances on a ring,
+a camera that sees 120° of it turning a degree a frame for 90 frames, 233 to 241 culled ranges a frame, the
+regions' starts other than the frame before's in 88 of 89 frames.
+
+| | Groups asked of the device in the 90 frames | Worst frame | Frames with none |
+|---|---|---|---|
+| As built by F25b (the region's length in the key, 128 slots and one a material) | 18,621 | 241 | 0 |
+| To the buffer's end, the cache as it was | 8,790 | 194 | 2 |
+| To the buffer's end and the cache's share, groups dropped after `KEEP_FRAMES` unasked | 709 | 107 | 45 |
+| As built: kept while the buffer lives | 131 | 107 | 84 |
+
+Every one of the 131 is for a place no region had started at (107 of them in the turn's first frame, when the
+regions first moved off the places of a camera that stood); the test holds that for each frame, and that the
+frames allocate nothing. "None, ever" would take the dynamic offset of the table above, or making a buffer's groups
+ahead (`records / 16` device calls when the buffer is made, most of them for places no region ever starts at).
 
 **Every other kind's indirect draws** follow the same rule and bind what they bound: the clusters' and the crowds'
-records name one record of a buffer of one record (`first` 0, `count` 1), which is that buffer whole. A region whose
-first byte is not a multiple of 256 or that ends past its buffer is refused by the device as any group is: the draw
+records name the first record of a buffer of one record (`first` 0), which is that buffer whole. A region whose
+first byte is not a multiple of 256 or lies past its buffer's end is refused by the device as any group is: the draw
 is left out, counted, and said by the group's label.
 
 ### Counters
@@ -3981,20 +4022,29 @@ is left out, counted, and said by the group's label.
   is `triangles`, lower by what the kernel left out once a count is read back, and `drawCalls`, unchanged.
 - `kept_all` and `left_whole` are the kind's own (frames the kernel did not run in, ranges with no room).
 
-### What the switch changed in a frame (F25b, seen in the host's tests on the null device)
+### What the switch changed in a frame (F25b and F25c, seen in the host's tests on the null device)
 
-- **A view that occludes draws as many draws as one that does not.** An opaque mesh the CPU's occlusion hides is
-  listed for the GPU's test (the first table of this section), so its range is still one draw, indirect, and the
-  frame's instance count holds it; the scripts still read it occluded (`LODGroup.visibility`). Before the switch
-  the CPU left it out and its draw went. A blended batch is the CPU's as before.
+- **A view that occludes has fewer draws for what the CPU hides**, as it had before the switch and as every view
+  the GPU does not cull has (ruling R147; `frame/coreOcclusion.test.ts`: two draws fewer for three spheres behind a
+  wall, in the geometry and the colour pass). An opaque mesh the CPU's occlusion hides is in no list: its range is
+  no draw, the frame's instance count does not hold it, and the scripts read it occluded (`LODGroup.visibility`).
+  What the CPU left of the view's opaque meshes is drawn indirect, a draw a range, and the kernel leaves out more.
+  (Between F25b and F25c the hidden mesh was listed for the GPU's test and the view had as many draws as one that
+  does not occlude.) A blended batch is the CPU's alone, as before.
 - **The null device shows no cull.** It logs an indirect draw with no count and runs no kernel, so the counters it
   reads back are 0: `triangles` of a culled view's meshes reads 0 there once the first answer is in, and
   `gpu_culled_instances` 0. A host test that counts a mesh's direct draws gives its camera `occlusionCulling: false`;
   the cull itself is tested in `render-core` (`tests/instance_cull_*.rs`).
-- **The first frames.** The pyramid's and the cull's kernels are pipelines like any other, started two a frame in
-  the order asked (`pipeline/manager.rs`), before the colour pass's: on the null device a World of one camera
-  and one mesh draws its geometry pass from frame 3 and its colour pass from frame 9, where it drew both from
-  frame 2 without the cull (`frame/frameDrawStats.test.ts`). The order of starts is the pipeline manager's.
+- **The first frames are the frames without the cull** (ruling R149). The cull's two kernels and the pyramid's
+  twelve are keys that draw nothing (`Pipelines::defer`, `pipeline/manager.rs`): each is started only when no other
+  pipeline waits to be started, so the picture's pipelines are made in the frames they are made in without the cull,
+  and on the null device a World of one camera and one mesh draws its colour pass from frame 3 with the cull or
+  without (`frame/frameDrawStats.test.ts`; as F25b built it the kernels were started in the order asked and the
+  colour pass drew from frame 10). Until the cull's own two kernels are made every instance the CPU left is drawn
+  (`keep_all`), and until the pyramid's are, nothing is tested: the cull begins when its kernels are made.
+  **The pyramid's kernels are the picture's when a cluster view reads the pyramid** (the clusters draw nothing of a
+  view before its pyramid was built): in such a frame they are started in their turn, and only the cull's two wait
+  (`tests/pyramid_kept.rs`).
 
 ### The fixture
 

@@ -747,9 +747,11 @@ pub fn reserve(state: &mut GpuState, capacities: &Capacities) -> Status {
 /// regions move asks for a slot the cache has, and no frame grows the cache.
 ///
 /// **What it costs:** a slot is [`MAX_ENTRIES`] entries of 32 bytes and about 70 bytes of its other columns and
-/// the index, so about 1.1 KB a place: 0.3 MB for 4,096 instances and 256 ranges, 3.2 MB for 16,384 and 2,048,
-/// 8.7 MB at the most a frame's records can be for 65,536 instances (4,096 regions). Held whether the frames cull on
-/// the GPU or not, as the cull's own records are.
+/// the index, so about 1.1 KB a place, which is 69 bytes a record of `Capacities.instances` (every list's room, the
+/// shadow lists' too) and of the regions' padding: 0.5 MB for 4,096 instances and 256 ranges, 3.2 MB for 16,384
+/// and 2,048, 8.7 MB for 65,536 and 4,096 ranges or more. Held whether the frames cull on the GPU or not, as the
+/// cull's own records are (144 bytes a record, `instance_cull::plan`). A table of its own for these groups (a
+/// buffer, an offset and a group: 24 bytes a place) would cost a fortieth; it is not built.
 pub fn region_groups(capacities: &Capacities) -> usize {
     crate::instance_cull::plan::starts_most(capacities)
 }
