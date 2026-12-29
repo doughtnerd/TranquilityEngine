@@ -713,6 +713,7 @@ fn plan_casters_row(frame: &mut FrameContext) {
         pass_first: u32::from(frame.settings.pass_count),
         casters: None,
         epoch: frame.device_epoch,
+        clusters: false,
     };
     let written = render_plan::shadows::plan_casters_row(&input, &scene.passes());
     count_pass_rows(frame, written);
@@ -733,6 +734,9 @@ fn plan_shadows(frame: &mut FrameContext, sources: &dyn Boxes) {
         pass_first: u32::from(frame.settings.pass_count),
         casters: casters_box(frame, sources),
         epoch: frame.device_epoch,
+        // D8b4 (`passes/shadows.rs`' contract of a shadow row's `flags`): the kind that draws the clusters' casters
+        // says whether it can this frame
+        clusters: crate::clusters::can_draw(frame),
     };
     let out = render_plan::shadows::plan_shadow_rows(
         &mut frame.shadow_plan,

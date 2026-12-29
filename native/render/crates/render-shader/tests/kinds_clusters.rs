@@ -455,3 +455,47 @@ fn the_clusters_chunks_compose_into_the_caster_templates() {
         }
     }
 }
+
+/// K29 (task D8b4): a hashed cutout's caster drawn by clusters hashes at the pulled position (the contract's
+/// `rest`), not at the corner stream's `in.position` (zeros, the same for every corner): its holes stand still on
+/// the surface. The variants the cascades draw a hashed bin with, in both templates (a local light's map draws no
+/// bin today, and its template composes the same).
+#[test]
+fn a_hashed_cutouts_caster_hashes_at_the_pulled_position() {
+    let hooks = caster_hooks();
+    let cascades: [&[&str]; 3] = [
+        &["NORMAL", "CUTOUT", "HASHED", "FRAGMENT"],
+        &["NORMAL", "CUTOUT", "TURN", "HASHED", "FRAGMENT"],
+        &["NORMAL", "CUTOUT", "CLAMP", "HASHED", "FRAGMENT"],
+    ];
+    let local: [&[&str]; 3] = [
+        &["NORMAL", "CUTOUT", "HASHED", "FRAGMENT"],
+        &["NORMAL", "CUTOUT", "TURN", "HASHED", "POINT", "FRAGMENT"],
+        &["NORMAL", "CUTOUT", "HASHED", "POINT", "OVER", "FRAGMENT"],
+    ];
+    for (name, text, sets) in [
+        ("caster", include_str!("../../../shaders/caster.wgsl"), cascades),
+        ("local_caster", include_str!("../../../shaders/local_caster.wgsl"), local),
+    ] {
+        for names in sets {
+            let mut defines: Vec<Define<'_>> = names.iter().map(|name| Define::on(name)).collect();
+            for hook in Hook::ALL {
+                if hooks.get(hook).is_some() {
+                    defines.push(Define::on(hook.define()));
+                }
+            }
+            let composed = compose(name, text, &defines, &hooks)
+                .unwrap_or_else(|e| panic!("{name} {names:?}: {e}"))
+                .into_text();
+            if let Err(error) = module(&composed) {
+                panic!("{name} {names:?}: {error}");
+            }
+            // the chunk hands the pulled position over, the template hashes at it, and the corner stream's
+            // position is not what is hashed
+            let at = |line: &str| composed.find(line).unwrap_or_else(|| panic!("{name} {names:?}: no `{line}`"));
+            assert!(at("    kind.rest = pulled.position;") < at("    out.hashed_position = kind.rest;"), "{name} {names:?}");
+            assert!(!composed.contains("out.hashed_position = in.position;"), "{name} {names:?}");
+            assert!(composed.contains("hashed_cell(in.hashed_position"), "{name} {names:?}: the fragment's test");
+        }
+    }
+}

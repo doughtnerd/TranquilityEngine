@@ -87,6 +87,10 @@ pub const INSTANCE_CASTS: u32 = 1;
 pub const INSTANCE_OCCLUDABLE: u32 = 2;
 pub const INSTANCE_HIDDEN: u32 = 4;
 pub const INSTANCE_MIRRORED: u32 = 8;
+/// The instance is a moving caster (task D8b4): the casters stage's own word for it (moved within the settle
+/// frames, or one that always moves), so a cascade's still view and its moving view split the clusters' casters
+/// exactly as its still and moving passes split the plain ones ([`VIEW_CASTERS`]).
+pub const INSTANCE_MOVING: u32 = 16;
 
 /// The bin map: an instance's surface `s` draws in bin `map[first_bin + s][set]`, [`NONE`] for none.
 pub const BIN_MAP_WORDS: usize = 2;
@@ -144,8 +148,19 @@ pub const VIEW_PYRAMID_FIRST: usize = 104;
 /// view). 0 there says the pyramid was never written, and no box is tested against it: a buffer just made is
 /// zeros, and depth 0 would hide everything.
 pub const VIEW_PYRAMID_TOP: usize = 105;
+/// Which casters a shadow view takes (task D8b4; a view of the camera's bin set reads 0, every instance):
+/// [`CASTERS_ALL`], or only those that stand still ([`CASTERS_STILL`]: no [`INSTANCE_MOVING`]) or only those that
+/// move ([`CASTERS_MOVING`]), as a cascade's pass row's `which` says of the plain casters.
+pub const VIEW_CASTERS: usize = 106;
+pub const CASTERS_ALL: u32 = 0;
+pub const CASTERS_STILL: u32 = 1;
+pub const CASTERS_MOVING: u32 = 2;
 pub const VIEW_ORTHOGRAPHIC: u32 = 1;
 pub const VIEW_OCCLUSION: u32 = 2;
+/// `VIEW_MIN_SIZE` is a radius in metres, whatever the distance (task D8b4): an instance is big enough when the
+/// half diagonal of its box is at least that. A cascade's rule (R113a: `render_plan::shadows::layer_big_enough`,
+/// the threshold at the cascade's near split, in the same 32-bit arithmetic), which no eye plays a part in.
+pub const VIEW_SIZE_FIXED: u32 = 4;
 
 pub const PHASE_EARLY: u32 = 0;
 pub const PHASE_LATE: u32 = 1;
@@ -207,6 +222,11 @@ pub const COUNTER_DROPPED_LATE_CLUSTERS: usize = 9;
 pub const COUNTER_LATE_DROPPED_NODES: usize = 10;
 pub const COUNTER_LATE_DROPPED_CLUSTERS: usize = 11;
 pub const COUNTER_LATE_DROPPED_VISIBLE: usize = 12;
+/// The clusters the view drew while it wanted the group that refines them and the group was out of the pool (task
+/// D8b4, ruling R137): what the view drew coarser than its error asks. Each such cluster also marks the group
+/// wanted ([`MARK_WANTED`]); the marks are every view's, this is the view's own count, by which a kept shadow
+/// layer knows it was drawn before its pages were in.
+pub const COUNTER_WANTED: usize = 13;
 /// A view's dispatch record in each of the two places that size a dispatch (the cut's sizes, written by the walk;
 /// the scatter's, written by the cut): three workgroup counts and a word of padding. The host writes `[0, 1, 1, 0]`
 /// each frame and a kernel raises the first.
@@ -214,6 +234,13 @@ pub const DISPATCH_WORDS: usize = 4;
 
 /// The cluster views a frame has at most (`plan::VIEWS_MOST`): what sizes the per-view records below.
 pub const VIEWS_MOST: usize = 16;
+/// The shadow views a frame has at most (task D8b4): a view a cascade pass row the clusters draw into, two a
+/// cascade layer (its still row and its moving row; a layer drawn whole has one), for the 16 layers 4 cascaded
+/// lights of 4 cascades have. A shadow view's place among the frame's views ([`VIEW_INDEX`]) is [`VIEWS_MOST`]
+/// plus its place among the shadow views, whatever the frame's cameras.
+pub const SHADOW_VIEWS_MOST: usize = 32;
+/// The views the per-view records below have room for: the cameras', then the shadow views'.
+pub const COUNTED_VIEWS: usize = VIEWS_MOST + SHADOW_VIEWS_MOST;
 /// **What the cuts count, in one buffer** (`clusters.counted`): the views' counters, then the scatter's sizes, then
 /// the streaming marks, each from a fixed word. All three are atomic words the frame's upload clears and the cuts
 /// of both phases write, and none is read by a kernel that writes another buffer in their place, so one binding
@@ -224,12 +251,18 @@ pub const VIEWS_MOST: usize = 16;
 /// dispatch of the same pass.
 pub const COUNTED_COUNTERS: usize = 0;
 /// The first word of the scatter's sizes: a [`DISPATCH_WORDS`] record a view.
-pub const COUNTED_SIZES: usize = VIEWS_MOST * COUNTERS_WORDS;
+pub const COUNTED_SIZES: usize = COUNTED_VIEWS * COUNTERS_WORDS;
 /// The first word of the marks ([`marks_words`] of them).
-pub const COUNTED_MARKS: usize = COUNTED_SIZES + VIEWS_MOST * DISPATCH_WORDS;
-/// The bins a frame has at most, over every view and both phases (a view's bins twice: the early phase's, then
-/// after every view's the late phase's): 4096 bins a view, twice, for 16 views.
-pub const LIST_BINS_MOST: u32 = 131_072;
+pub const COUNTED_MARKS: usize = COUNTED_SIZES + COUNTED_VIEWS * DISPATCH_WORDS;
+/// The bins the frame's cameras have at most, over every cluster view and both phases (a view's bins twice: the
+/// early phase's, then after every view's the late phase's): 4096 bins a view, twice, for 16 views.
+pub const CAMERA_BINS_MOST: u32 = 131_072;
+/// The bins a shadow view has at most (task D8b4; `super::shadow`): one for every solid caster of a winding, one a
+/// material a caster is tested or coded with. And the shadow views' bins of a frame, which follow the cameras'.
+pub const SHADOW_BINS_A_VIEW: u32 = 1024;
+pub const SHADOW_BINS_MOST: u32 = SHADOW_VIEWS_MOST as u32 * SHADOW_BINS_A_VIEW;
+/// The bins a frame has at most: the cameras', then the shadow views'.
+pub const LIST_BINS_MOST: u32 = CAMERA_BINS_MOST + SHADOW_BINS_MOST;
 /// The draw list's header, which its slots follow: two words a bin of the frame, in two planes of
 /// [`LIST_BINS_MOST`] words. From word 0, a bin's first slot (the bins' kernel writes it, and the vertex stage
 /// reads its bin's there). From word [`LIST_FLAGS`], a bin's geometry flags.

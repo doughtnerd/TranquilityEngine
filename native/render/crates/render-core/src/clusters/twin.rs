@@ -85,6 +85,10 @@ pub fn big_enough(view: &[u32], b: &Bounds) -> bool {
         half2 += half * half;
         away2 += away * away;
     }
+    // a cascade's rule (R113a): a radius in metres, whatever the distance
+    if view[VIEW_FLAGS] & VIEW_SIZE_FIXED != 0 {
+        return half2 >= least * least;
+    }
     half2 >= least * least * away2
 }
 
@@ -405,6 +409,12 @@ fn walk(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, pyramid: &[f32], o
     if view[VIEW_BIN_SET] == BIN_SET_SHADOW && flags & INSTANCE_CASTS == 0 {
         return;
     }
+    // a cascade's still view and its moving view split the casters as its passes split the plain ones
+    let moving = flags & INSTANCE_MOVING != 0;
+    let casters = view[VIEW_CASTERS];
+    if (casters == CASTERS_STILL && moving) || (casters == CASTERS_MOVING && !moving) {
+        return;
+    }
     // its model's root, which the frame's upload wrote from the store: none for a model the store has not
     let root = instance[INSTANCE_ROOT];
     if root == NONE {
@@ -514,6 +524,7 @@ fn cut(scene: &Scene<'_>, view: &[u32], room: &Room, item: [u32; 2], pyramid: &[
     out.marks[mark_word(0, group, MARK_DRAWN) as usize] |= mark_bit(group);
     if wants_finer(packed, refined, fine_enough) {
         out.marks[mark_word(0, refined, MARK_WANTED) as usize] |= mark_bit(refined);
+        out.counters[COUNTER_WANTED] += 1;
     }
     out.counters[COUNTER_VISIBLE_CLUSTERS] += 1;
     out.counters[COUNTER_TRIANGLES] += packed & TRIANGLES_MASK;

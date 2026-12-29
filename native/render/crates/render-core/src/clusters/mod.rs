@@ -36,6 +36,13 @@
 //! first vertex of its own instead, by which the vertex stage finds the bin. The templates want a vertex buffer and
 //! an instance record a draw, which a cluster's draw has no use for: the kind binds a buffer of zeros for the first
 //! and rewrites what the template made of the second (`clusters_scene.wgsl`, `clusters_caster.wgsl`).
+//!
+//! # Shadows
+//!
+//! [`shadow`] (task D8b4; rulings R133 and R137): a cascade's draw rows are cluster views too, culled by the same
+//! three kernels with an orthographic view and an error of one shadow texel, still and moving casters apart, before
+//! the shadow passes, and drawn a shadow bin a view through the caster templates. Their records follow the cameras'
+//! in the same buffers. Cascades only: a plain directional map and a local light's maps keep the plain meshes.
 
 //!
 //! # The models' records and pages
@@ -53,17 +60,37 @@ pub mod drops;
 pub mod kernels;
 pub mod layout;
 pub mod plan;
+pub mod shadow;
 pub mod store;
 pub mod streaming;
 pub mod twin;
 
 use crate::passes::kinds::{BuiltIn, ClustersEarly};
 
+/// Whether the clusters can draw this frame, as the shadow plan asks before it writes its rows
+/// (`render_plan::shadows::ShadowIn::clusters`; task D8b4): some pass row of the host's is a cluster view's and the
+/// World has a cluster model row ([`plan::Plan::wanted`]: what the early kind declares its buffers by). Every
+/// cascade's draw rows are then flagged `pass_flags::CLUSTERS`: the casters stage leaves each drawable flagged
+/// `CLUSTERED` out of them, and the early kind culls and draws those drawables' clusters into them
+/// ([`shadow`]). Known from the frame's rows alone, so the plan can ask before any pass is declared; a frame it
+/// holds for in which the kind then cannot draw (its kernels' pipelines are not made yet, a queue had no room) is
+/// told to the plan layer by layer (`ShadowPlanner::forget_layers`), as a plain caster skipped is.
+pub fn can_draw(frame: &crate::FrameContext) -> bool {
+    plan::Plan::wanted(frame)
+}
+
 /// The early cluster kind in the engine's table of kinds.
 fn early_of(kinds: &mut BuiltIn) -> &mut ClustersEarly {
     // Registry, Skin, ClusterShadowCull, CrowdShadowCull, InstanceCull, then the early kind: a table in another
     // order does not compile
     &mut kinds.1 .1 .1 .1 .1 .0
+}
+
+/// The clusters' shadow counters of `core`'s kinds (R141; task D8b4): the cluster instances drawn into cascades,
+/// as last read back, and the cascade layers the clusters drew into in the last frame
+/// ([`ClustersEarly::shadow_stats`]). `Diagnostics.reserved_kinds`' words 0 and 1 (`results::diagnostics`).
+pub fn shadow_counted(core: &mut crate::Core) -> [u32; 2] {
+    early_of(core.passes.kinds_mut()).shadow_stats()
 }
 
 /// The clusters' store in the engine's table of kinds: the early kind's.

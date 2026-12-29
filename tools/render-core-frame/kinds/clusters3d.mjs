@@ -12,9 +12,11 @@
 // so the strip's crests (to 0.625 m) stand in front of the troughs and crests behind them, and `ridge-near` hides
 // clusters of its own. Its captures are judged like any station's; a hole is a difference there.
 //
-// The shadow sets. A cluster mesh casts by its plain mesh's levels on the core until its casters cull by layer
-// (D8b″ part 4, not built), so a shadow map's silhouette is the classic level's the caster stage picked, not the cut's:
-// a difference in the shadow sets is read with that in mind.
+// The shadow sets. A cluster mesh casts into the cascades by its clusters on both renderers (the core since task D8b4,
+// ruling R133): a cascade is a view of the clusters' own cull with an error of one shadow texel, so a shadow map's
+// silhouette is that cut's. A cascade is kept between frames and drawn again as the pages its cut wanted arrive (R137),
+// so the shadow sets are judged once the counters are idle, like the rest. fixtures/clustershadows3d is the fixture for
+// what this one does not show (a caster no camera sees, a mirrored one).
 //
 // Where Babylon is not the reference for this kind (R107; reference/notReference.mjs has the entries): which clusters
 // are culled. Babylon tests against a 512 × 256 pyramid of linear depth (`render/clusters/index.ts` 116) and walks its

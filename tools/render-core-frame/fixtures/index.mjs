@@ -50,6 +50,7 @@ export const FIXTURES = Object.freeze({
   clustertangents3d: Object.freeze({ readme: "a normal-mapped cluster mesh with a tangent frame of its own, plain, stretched and mirrored (the vertex seam, K18)", sets: ["shadows", "geometry", "colour"], sequence: NO_SEQUENCE, kind: null }),
   occluded3d: Object.freeze({ readme: "a wall and instances behind it: the GPU's instance cull (F25)", sets: ["geometry", "colour"], tier: "Occluded", kind: null }),
   skinmorph3d: Object.freeze({ readme: "one mesh morphed and then skinned, three times: the skin kernel's order (D14 part 1)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
+  clustershadows3d: Object.freeze({ readme: "cluster meshes that cast by their clusters: in view, mirrored, and seen only by its shadow (D8b4)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
 });
 
 /**
