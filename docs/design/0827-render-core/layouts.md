@@ -4001,3 +4001,128 @@ is left out, counted, and said by the group's label.
 `tools/render-core-frame/fixtures/occluded3d/`: a wall, 42 thin instances the test must leave out at both stations
 and 15 it must draw, laid out in Node by the twin's rule, on a tier with an occlusion buffer. Its README says what
 the laptop report must show (the pictures agree; `frame.triangles` lower by 1008 with the cull on).
+
+## 20. The terrain (task D17a part 1; no revision)
+
+Milestone CM3's task D17a ([the briefs](../../plans/2026-12-core-frame-cm3-wave3-briefs.md), "D17a"), part 1: a
+terrain's patches lit in the views and cast into the shadow maps. The code is `render-core/src/terrain/` (the
+records, the grid, the patch choice, a frame's plan, the caster feed), `passes/kinds/terrain.rs` (the kind, key 9)
+and `native/render/shaders/kinds/terrain_{records,scene,caster,varyings,surface}.wgsl`; the host half is
+`src/engine/render/core/frame/terrainRows.ts` and `terrainMaps.ts`. No table, column or flag was added and
+`ABI_VERSION` did not move. The details (key 10, table 30) are part 2 and not built.
+
+### Who does what
+
+The Terrain plugin keeps the terrain's data and its quadtree and chooses the cameras' patches, once a frame, for
+the main view (`quadtree.ts`); it writes through `render/feature/terrain.ts`. The host half makes of that the
+terrain's row (28), a material row of the terrain's own, the frame's patch list (29) and five textures. The core
+draws: the list in runs of one terrain and one stitch mask (16 index runs over one shared grid of 1,221 vertices,
+`terrain/grid.rs`, a port of the plugin's `patchIndices.ts`), and for each shadow map patches of its own choosing.
+
+### The five maps: textures, not storage buffers
+
+The brief put the height and splat maps in storage buffers of the kind. They are textures, for four reasons: the
+layout's columns hold `TextureId`s; a host buffer has no content version and there are 64 of them; nothing copies
+a texture into a buffer, so a sculpt stroke would rewrite megabytes through a second path; and the fragment code
+wants the hardware's filter over the splat weights and the normals. A kind has two slots of its own for a draw's
+textures, so the other three are the material row's own textures:
+
+| Map | Where | Group 1 binding | Format |
+|---|---|---|---|
+| Height (and normal) | the material row's `textures`, slot 5 | 12 (sampler 13) | RGBA8, mips |
+| Splat 0, splat 1 | the material row's `textures`, slots 6 and 7 | 14, 16 (samplers 15, 17) | RGBA8, mips |
+| Layers' albedo | the draw's own slot 10 (`Terrain.albedo`) | 22 (sampler 23) | RGBA8 sRGB array, mips |
+| Layers' normal | the draw's own slot 11 (`Terrain.normal`) | 24 (sampler 25) | RGBA8 array, mips |
+
+**The terrain table has no material column**, so the core finds a terrain's material row by the maps it binds: the
+row whose own slots 5 to 7 hold `Terrain.height` and `Terrain.splat` (a scan of the material table kept by terrain
+row and looked at again only when a material row or the terrain's is written). A terrain no material row binds is
+left out and counted. A column would be plainer; it is a layout revision, asked for with part 2's.
+
+**The height map's blue and alpha are the surface's normal** (x and z, `(byte − 128) / 127`, y rebuilt), of the
+finest heights, by central differences. The layout's note on `Terrain.height` gives red and green only; blue and
+alpha were free. The fragment code reads the normal a pixel, filtered through the mip chain, so a hillside is
+shaded the same whatever patch level is drawn (Unreal's landscape keeps its normal in its heightmap the same way).
+Babylon's path takes the normal a vertex from heights one step of the patch's own level apart, so the shading
+moves when a patch changes level: not the reference (R107). The vertex code reads the height with `textureLoad` at
+level 0 (the mips of red and green mean nothing and are not read).
+
+Other places where Babylon's terrain is not the reference, each said at the head of `terrain_surface.wgsl`: the
+albedo array is sRGB and decoded before it is filtered and blended (Babylon filters the encoded bytes and decodes
+by a power of 2.2); the triplanar projections read the terrain's own space (Babylon's read world space, which
+swims when the render origin moves); the triplanar share's `smoothstep` has its edges in order.
+
+### The frame's records
+
+One storage buffer, `terrain.frame` (group 2, binding 8, read by both stages): word 0 is where the patch records
+start; a terrain record of 44 words a drawn terrain (origin, flags, size, height range, samples, layer count,
+triplanar cosine, the material's geometry flags, eight layers of tint and tiling); then patch records of 6 words
+(corner x and z in the terrain's own space, span x and z, skirt, the terrain's record). The camera's patches come
+first, sorted by terrain and stitch mask (a counting sort), then each shadow row's. `terrain/layout.rs` and
+`terrain_records.wgsl` hold the offsets, compared both ways by `tests/terrain_wgsl.rs`. A draw's instance index is
+its patch record, so the draws take their instances as `Instances::Buffers` (a packed caster's are rebased).
+
+**No matrix.** The table has an origin: a terrain is drawn upright and unscaled at its node's place. The host half
+says a turned or scaled node once. `TerrainPatch.span` is one number, the span along x: the span along z is the
+terrain's own ratio of it.
+
+### Shadows choose their own patches (R136)
+
+The camera's list is the main view's: patches outside its frustum are not in it, and their level follows the eye.
+A shadow map drawn from it would change whenever the camera moved, and a kept layer would be wrong (R113). So for
+each shadow row (a cascade, a spot map, a point map's face; the moving-only rows aside) and each casting terrain
+the plan takes **one level by the row's texel** (a cascade: the first level whose vertex spacing is no wider than
+a texel of the map, from its orthographic matrix; a local map: the finest) and **every patch of that level the
+row's planes meet** over the patch's full height range (`terrain/select.rs`), drawn with the unstitched index run
+and no skirt (one level: no seams). More than 1,024 patches coarsen the level until they fit. The choice is a
+function of the row and the terrain, nothing of the camera: `tests/terrain_frame.rs` moves the camera's list under
+a kept map and shows it kept, and compares each row's draws with `select::choose` over that row's planes.
+
+What it costs: a caster's level is not the view's, so at a distance the shadow is of finer ground than the ground
+it falls on. The bias covers a level's error in practice; the laptop run of `terrain3d` is what shows it.
+
+### What keeps a kept layer true (R137)
+
+`terrain::feed::TerrainFeed` is a `CasterSource` (section 18, piece 3): it tells the shadow plan a terrain's box
+when a casting, drawable terrain comes or goes, where it was and is when it moves, and where it is when its row
+was written. The host half writes the row only when something of it changed (the heights among it), so a sculpt
+stroke redraws the maps over the terrain once and a still terrain never. A map drawn while the terrain's draw was
+skipped (its pipeline not made yet, a texture not whole) is drawn again by the pass's own rule until the terrain
+was in it once.
+
+### What is left out, and counted
+
+`Plan::left_out`: terrains past 64 rows or with no quadtree (a heightmap that is not 32 · 2ⁿ + 1 samples a side);
+terrains whose maps no material binds; patches that name no drawn terrain or a stitch mask past 15; shadow runs
+past their room (256 runs, 16,384 patches). Each is said once to the results ring while it lasts.
+`Plan::drawn` gives the two numbers of `Diagnostics.terrain_patches` and `terrain_tiles`, which `results.rs` does
+not fill yet.
+
+### The host half
+
+`terrainRows.ts` exports two things for `parts.ts`: `terrainDrawer` (`registerBuiltinDrawer("terrain", …)`) and
+`terrainRows` (`registerRowWriter`). A built-in drawer's feature runs in the render features' sync alone; the
+capacities, the patch count and the list need the frame's steps before and after `frame_begin`, which only a row
+writer has. Before `frame_begin` it offers the maps and writes the two rows; after it, the list. A map is written
+whole (the core has no write of part of a level). A replaced device gets every map again.
+
+### What a worker must carry (W12b)
+
+Tables 28 and 29 and `FrameSettings.terrain_patch_count`; `texture_write`'s layer for the two arrays; and one rule:
+`Terrain.height`, `Terrain.splat` and the material row's `textures` are the same handles on the page, so they must
+map to the same handles in the worker, and a row that names a handle is written again when the handle maps.
+
+### The fixture
+
+`tools/render-core-frame/fixtures/terrain3d/` (four tiles of 128 m, 129 samples, two layers, casters on the
+relief). Its README says how to run it; what the report must show is in the task's report.
+
+### What the kind adds to every frame, and what it is not
+
+Six bind group layouts a device, whether or not a World has a terrain: the kind states one data buffer that both
+stages read, and its draws' two own textures as arrays, so each of the three families (`gbuffer`, `shadows`,
+`localShadows`) makes one `*/layout/kind` and one `*/layout/material-arrays` more. The pinned null-device log
+(`tests/draw_log_pinned.rs`) moved by those six records and no draw.
+
+A terrain's draws are the kind's own, never a batch of the mesh kinds: the instance cull (task F25b) does not claim
+them.

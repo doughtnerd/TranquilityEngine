@@ -75,7 +75,14 @@ use render_shader::geometry::GeometryVariant;
 /// data buffers, which no kind did, so each of the three `*/layout/kind` families above has one layout more (the
 /// skinned tiers' four are the clusters' layout). Shown by stating no data for those two kinds: the digest was then
 /// the one before (`0xdfb5_67f5_2cff_0b68`).
-const GOLDEN: u64 = 0x225a_4237_7add_fb78;
+///
+/// Task D17a pinned it again for six layouts, not for a draw: the terrain's kind states one data buffer both stages
+/// read, which no kind did (one more layout in each of the three `*/layout/kind` families), and is the first kind to
+/// state its draws' two own textures as arrays (the group 1 layout with slots 10 and 11 as arrays, once a family:
+/// `gbuffer/layout/material-arrays`, `shadows/layout/material-arrays`, `localShadows/layout/material-arrays`). The
+/// text was compared before and after: those six `MadeRecord`s more (30 lines), every count below the same. Shown
+/// too by stating neither for the kind: the digest was then the one before (`0x225a_4237_7add_fb78`).
+const GOLDEN: u64 = 0x3f9b_0bb2_d022_ab79;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).
