@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0xdf9e2d41u
+#define RENDER_ABI_VERSION 0xc2957da5u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -1566,7 +1566,7 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_OPCODE 0x2001u
 #define RENDER_FRAME_SETTINGS_VERSION 1u
 #define RENDER_FRAME_SETTINGS_STRIDE 520u
-#define RENDER_FRAME_SETTINGS_FIELD_COUNT 59u
+#define RENDER_FRAME_SETTINGS_FIELD_COUNT 60u
 #define RENDER_FRAME_SETTINGS_FRAME_OFFSET 4u
 #define RENDER_FRAME_SETTINGS_FRAME_SIZE 4u
 #define RENDER_FRAME_SETTINGS_FRAME_LANES 1u
@@ -1799,9 +1799,13 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_TEXTURE_MIP_BIAS_SIZE 4u
 #define RENDER_FRAME_SETTINGS_TEXTURE_MIP_BIAS_LANES 1u
 #define RENDER_FRAME_SETTINGS_TEXTURE_MIP_BIAS_TYPE RENDER_SCALAR_F32
-#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 336u
-#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 180u
-#define RENDER_FRAME_SETTINGS_RESERVED_LANES 45u
+#define RENDER_FRAME_SETTINGS_FADE_TIME_OFFSET 336u
+#define RENDER_FRAME_SETTINGS_FADE_TIME_SIZE 8u
+#define RENDER_FRAME_SETTINGS_FADE_TIME_LANES 1u
+#define RENDER_FRAME_SETTINGS_FADE_TIME_TYPE RENDER_SCALAR_F64
+#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 344u
+#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 172u
+#define RENDER_FRAME_SETTINGS_RESERVED_LANES 43u
 #define RENDER_FRAME_SETTINGS_RESERVED_TYPE RENDER_SCALAR_U32
 typedef struct RenderFrameSettings {
     /** RENDER_FRAME_SETTINGS_OPCODE. */
@@ -1821,7 +1825,10 @@ typedef struct RenderFrameSettings {
     /** Rows written this frame. */
     uint16_t cascade_count;
     uint8_t pad_0_[2];
-    /** Seconds. */
+    /**
+     * Seconds: the game's clock (scaled by the time scale, standing still while the game is paused). The
+     * shaders' time and the details' wind; a crossfade runs on `fade_time`.
+     */
     double time;
     /** The writer has already subtracted it; the core keeps it for queries. */
     double render_origin[3];
@@ -2023,10 +2030,18 @@ typedef struct RenderFrameSettings {
      */
     float texture_mip_bias;
     /**
-     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
-     * revision 8 one, revision 10 four, revision 11 eight, revision 12 two).
+     * Revision 14. The fade clock, in seconds: what the LOD stage's crossfades advance by (a view's fades step
+     * by its change since that view was last selected), and nothing else reads. The host writes real time
+     * here, as the visibility service's clock runs (`render/visibility/service.ts`): it moves while the game
+     * is paused and at any time scale, by a 60th of a second for a frame drawn of a World that did not step.
+     * `time` is the game's clock, which the shaders and the details' wind read. A double, as `time` is.
      */
-    uint32_t reserved[45];
+    double fade_time;
+    /**
+     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
+     * revision 8 one, revision 10 four, revision 11 eight, revision 12 two, revision 14 two).
+     */
+    uint32_t reserved[43];
     uint8_t pad_1_[4];
 } RenderFrameSettings;
 typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_FRAME_SETTINGS_STRIDE) ? 1 : -1];
@@ -2627,8 +2642,8 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 /** `Diagnostics` (kind 11): the counters the host reads (`proof-layouts.md` section 4). Payload 128 B. */
 #define RENDER_DIAGNOSTICS_OPCODE 0x200bu
 #define RENDER_DIAGNOSTICS_VERSION 1u
-#define RENDER_DIAGNOSTICS_STRIDE 264u
-#define RENDER_DIAGNOSTICS_FIELD_COUNT 32u
+#define RENDER_DIAGNOSTICS_STRIDE 268u
+#define RENDER_DIAGNOSTICS_FIELD_COUNT 35u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_OFFSET 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_SIZE 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_LANES 1u
@@ -2754,9 +2769,21 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 #define RENDER_DIAGNOSTICS_HOST_REFUSALS_LANES 1u
 #define RENDER_DIAGNOSTICS_HOST_REFUSALS_TYPE RENDER_SCALAR_U32
 #define RENDER_DIAGNOSTICS_RESERVED_KINDS_OFFSET 248u
-#define RENDER_DIAGNOSTICS_RESERVED_KINDS_SIZE 16u
-#define RENDER_DIAGNOSTICS_RESERVED_KINDS_LANES 4u
+#define RENDER_DIAGNOSTICS_RESERVED_KINDS_SIZE 8u
+#define RENDER_DIAGNOSTICS_RESERVED_KINDS_LANES 2u
 #define RENDER_DIAGNOSTICS_RESERVED_KINDS_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_MESHES_HELD_OFFSET 256u
+#define RENDER_DIAGNOSTICS_MESHES_HELD_SIZE 4u
+#define RENDER_DIAGNOSTICS_MESHES_HELD_LANES 1u
+#define RENDER_DIAGNOSTICS_MESHES_HELD_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_TEXTURES_LIVE_OFFSET 260u
+#define RENDER_DIAGNOSTICS_TEXTURES_LIVE_SIZE 4u
+#define RENDER_DIAGNOSTICS_TEXTURES_LIVE_LANES 1u
+#define RENDER_DIAGNOSTICS_TEXTURES_LIVE_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_BUFFERS_LIVE_OFFSET 264u
+#define RENDER_DIAGNOSTICS_BUFFERS_LIVE_SIZE 4u
+#define RENDER_DIAGNOSTICS_BUFFERS_LIVE_LANES 1u
+#define RENDER_DIAGNOSTICS_BUFFERS_LIVE_TYPE RENDER_SCALAR_U32
 typedef struct RenderDiagnostics {
     /** RENDER_DIAGNOSTICS_OPCODE. */
     uint16_t wire_opcode;
@@ -2866,8 +2893,29 @@ typedef struct RenderDiagnostics {
      * host passes fill it (task W12b).
      */
     uint32_t host_refusals;
-    /** Revision 12, appended. Reserved for the kinds' counters a task finds it needs; zero. */
-    uint32_t reserved_kinds[4];
+    /**
+     * Revision 12, appended. Reserved for the kinds' counters a task finds it needs. Both are taken (ruling
+     * R141, task D8b4; read by index): word 0 the cluster instances drawn into cascades, every shadow view
+     * summed, as last read back; word 1 the cascade layers the clusters drew into in the last frame. Four words
+     * until revision 14, which named the last two where they were (`meshes_held`, `textures_live`).
+     */
+    uint32_t reserved_kinds[2];
+    /**
+     * Revision 14 (word 2 of `reserved_kinds` since wave 3's fix round). Meshes the core holds anything for:
+     * those `mesh_alloc` gave room that `mesh_free` has not given back.
+     */
+    uint32_t meshes_held;
+    /**
+     * Revision 14 (word 3 of `reserved_kinds` since wave 3's fix round). Textures live: those `texture_alloc`
+     * made that `texture_free` has not freed.
+     */
+    uint32_t textures_live;
+    /**
+     * Revision 14, appended. Host buffers live on the attached device: those `buffer_alloc` made that
+     * `buffer_free` has not freed. A buffer dies with its device, so a device replaced starts at 0. The wasm
+     * instance holds them, not the core, and writes this word itself; a core without it reports 0.
+     */
+    uint32_t buffers_live;
 } RenderDiagnostics;
 typedef char render_check_diagnostics[(sizeof(RenderDiagnostics) == RENDER_DIAGNOSTICS_STRIDE) ? 1 : -1];
 

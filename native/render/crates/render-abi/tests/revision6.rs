@@ -484,7 +484,9 @@ fn frame_settings_keep_their_size_and_the_fields_before() {
         ("morph_weight_count", 296),
         // and revision 12 two more (revision12_additions.rs)
         ("texture_anisotropy", 328),
-        ("reserved", 336),
+        // and revision 14 two more (revision14_additions.rs)
+        ("fade_time", 336),
+        ("reserved", 344),
     ] {
         assert_eq!(at(d, name), offset, "{name}");
     }

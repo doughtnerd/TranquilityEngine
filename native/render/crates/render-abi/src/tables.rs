@@ -181,6 +181,21 @@
 //! had cannot hold a turn: `Terrain.origin` and `TerrainPatch.origin` are read by nothing and written 0 (`world` and
 //! `corner` say it).
 //!
+//! **Revision 14** (milestone CM3's seam S0k, wave 4, `docs/plans/2026-12-core-frame-cm3-wave4-briefs.md`;
+//! `layouts.md` section 25 lists it whole) only adds, in two records; no table changes.
+//!
+//! - **A fade clock of its own:** `FrameSettings.fade_time` (two of its reserved words; the review's K68). The LOD
+//!   stage's crossfades advance by it and nothing else reads it. `time` stays the game's clock (scaled, standing
+//!   still while the game is paused), which the shaders and the details' wind read: a crossfade that ran on it
+//!   stopped with the game and ran twice as fast at a time scale of 2.
+//! - **What the core holds, named:** `Diagnostics.meshes_held` and `textures_live`, the words 2 and 3 of
+//!   `reserved_kinds` that wave 3's fix round gave those counts (K63), where they were; and `buffers_live`,
+//!   appended: the host's buffers, which the wasm instance holds and no spare word was left for.
+//!
+//! Every field of revision 13 keeps its name, place and meaning; `FrameSettings.reserved` is two words shorter and
+//! `Diagnostics.reserved_kinds` is its first two words (the clusters' shadow counters, ruling R141, read by index as
+//! before). `FrameSettings` keeps its 520 bytes; `Diagnostics` grows by a word after its last field.
+//!
 //! **Every table is held by the scene** (seam T3 gave it tables 14 to 18, revision 7 adds 19 and 20): its memory is
 //! the scene module's, sized by `frame_begin` from the capacities (R38).
 //!
@@ -2932,7 +2947,8 @@ wire_record! {
         pass_count: u16,
         /// Rows written this frame.
         cascade_count: u16,
-        /// Seconds.
+        /// Seconds: the game's clock (scaled by the time scale, standing still while the game is paused). The
+        /// shaders' time and the details' wind; a crossfade runs on `fade_time`.
         time: f64,
         /// The writer has already subtracted it; the core keeps it for queries.
         render_origin: [f64; 3],
@@ -3093,9 +3109,16 @@ wire_record! {
         /// view takes from its drawn scale (`render/upscaling.ts`' `mipBias`). A device sampler has no bias, so
         /// the templates add it where they sample. Unread until the upscaler's task (D10′) takes it.
         texture_mip_bias: f32,
+        // Revision 14 (seam S0k; the review's K68): the crossfades' own clock, in two of the reserved words.
+        /// Revision 14. The fade clock, in seconds: what the LOD stage's crossfades advance by (a view's fades step
+        /// by its change since that view was last selected), and nothing else reads. The host writes real time
+        /// here, as the visibility service's clock runs (`render/visibility/service.ts`): it moves while the game
+        /// is paused and at any time scale, by a 60th of a second for a frame drawn of a World that did not step.
+        /// `time` is the game's clock, which the shaders and the details' wind read. A double, as `time` is.
+        fade_time: f64,
         /// Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
-        /// revision 8 one, revision 10 four, revision 11 eight, revision 12 two).
-        reserved: [u32; 45],
+        /// revision 8 one, revision 10 four, revision 11 eight, revision 12 two, revision 14 two).
+        reserved: [u32; 43],
     }
 }
 
@@ -3402,8 +3425,23 @@ wire_record! {
         /// host buffer, a readback, a host pass): in a worker the page never saw the status. 0 until the worker's
         /// host passes fill it (task W12b).
         host_refusals: u32,
-        /// Revision 12, appended. Reserved for the kinds' counters a task finds it needs; zero.
-        reserved_kinds: [u32; 4],
+        /// Revision 12, appended. Reserved for the kinds' counters a task finds it needs. Both are taken (ruling
+        /// R141, task D8b4; read by index): word 0 the cluster instances drawn into cascades, every shadow view
+        /// summed, as last read back; word 1 the cascade layers the clusters drew into in the last frame. Four words
+        /// until revision 14, which named the last two where they were (`meshes_held`, `textures_live`).
+        reserved_kinds: [u32; 2],
+        // Revision 14 (seam S0k; the review's K63): what is held for the host now, whatever was drawn. A host that
+        // frees what it loaded reads what it read before it loaded.
+        /// Revision 14 (word 2 of `reserved_kinds` since wave 3's fix round). Meshes the core holds anything for:
+        /// those `mesh_alloc` gave room that `mesh_free` has not given back.
+        meshes_held: u32,
+        /// Revision 14 (word 3 of `reserved_kinds` since wave 3's fix round). Textures live: those `texture_alloc`
+        /// made that `texture_free` has not freed.
+        textures_live: u32,
+        /// Revision 14, appended. Host buffers live on the attached device: those `buffer_alloc` made that
+        /// `buffer_free` has not freed. A buffer dies with its device, so a device replaced starts at 0. The wasm
+        /// instance holds them, not the core, and writes this word itself; a core without it reports 0.
+        buffers_live: u32,
     }
 }
 
