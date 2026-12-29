@@ -600,7 +600,7 @@ give `undefined`, bitwise tests give 0). Ask for the table at each read.
 
 ## D14 part 2 — impostors and the fade twins (the strongest model; about 5 days, est.). Branch `cm3/d14-impostors`
 
-Base: the commit titled "CM3 wave 3: D14b merged; D14 part 2's brief". Read the survey's "D14" section
+Base: the commit titled "CM3 wave 3: D17a part 2 merged; step 3's briefs". Read the survey's "D14" section
 (**Impostors** and **Fade twins**), `layouts.md` section 18 (S0i's `kinds::Impostors`, `key::IMPOSTORS`, array
 textures, "The vertex contract as built") and section 21 (skinning as built, for what a skinned drawable's last
 level is), and the batch stage's rules for a fading row (`batch/lists.rs` `view_row`: `twin_of`, the outgoing
@@ -630,8 +630,82 @@ level, `batch_flags::IMPOSTOR`).
   stage's files only if a rule there is wrong (say it first), `frame/cannotDraw.ts`' two rows and the tests
   that name them, `parts.ts` only if a line is needed (say it). **Not yours:** the skin's files, the cull's,
   the clusters', the terrain's (an agent is in them), the templates, the layout, the worker.
+- **Beside you (step 3):** S0j has the layout (revision 13), the terrain's files and `casters/**`; W12b part b
+  has `worker/**` and `Results.ts`. A caster source of the impostors' own is a new file under `casters/` and
+  its one registration line (say it). The layout is not yours: if the impostor is short of a column, say so
+  first in your report. Say what a worker World must carry for an impostor (W12b part b reads it).
 - **The fixtures:** `impostor3d` and `static3d` exist; say what a laptop's report must show for each (the
   impostor against Babylon's at the stations; the fade by its rule, since Babylon draws none).
+
+## S0j — revision 13 and what step 2 found short (the strongest model; about 3 days, est.). Branch `cm3/s0j-rev13`
+
+Base: the commit titled "CM3 wave 3: D17a part 2 merged; step 3's briefs". Read `layouts.md` sections 20, 21
+and 23 (the terrain, skinning, the details as built, with what each says it rides in spare words) and the
+register's rows K34, K35 and K41.
+
+**The layout's revision 13, made once, here** (R95: no other task of the wave revises it):
+
+- **Table 28, a terrain's matrix (K34).** A terrain follows its node's whole matrix (place, turn, scale), as
+  the old path does (`TerrainDrawing.setMatrix`): the patches' choice and error, their bounds, the shadows'
+  own choice by texel (R136), the caster feed's boxes, the normals (by the inverse transpose), and the details,
+  which stand in their terrain's axes (section 23). The "turned or scaled node" warning leaves. Say what a
+  scale that differs by axis does to a patch's error, and test a turned, scaled terrain against the twin.
+- **Table 28, a material column (K35).** The scan of the material table goes; a terrain whose column names no
+  live row is left out and counted as today.
+- **Table 30, the details' own columns:** first instance, sway, density, mesh height and material count are
+  named columns (today `healthy.w` and a head slot hold them); the slot's stride is said as it is (64 bytes).
+  Whether the head slot stays is yours to say.
+- Nothing else moves unless a section above says a row's word is borrowed; a spare word left spare stays.
+
+**K41.** `CasterPlan` tells a kind the base a shadow pass shifts a packed record's first instance by; the skin
+kind's own copies of the casters' worlds and fades go (68 bytes an instance of the capacity). A test shows a
+shadow pass's bytes unchanged and the buffers gone.
+
+**Two ports (the engine's own, not the public API).** `createDetails(name)` (`render/feature/terrain.ts`) is
+told its terrain, so the drawer no longer pairs details with terrains by the order they were made;
+`lodRows.groupRowOf` takes a `LodMember` (the cast in `worldRows.ts` goes: that one line is granted).
+
+- **Yours:** `render-abi`'s tables with their generated files and pins, `terrain/**`, `passes/kinds/terrain*.rs`,
+  `kinds/terrain*.wgsl`, `frame/terrain*.ts`, `casters/**` and `passes/kinds/skin.rs` for K41 only,
+  `render/feature/terrain.ts` and the terrain plugin's call, `frame/lodRows.ts`, `layouts.md`' sections of
+  those. **Not yours:** the impostors' files and the rest of `frame/worldRows.ts` (D14 part 2), `worker/**`
+  and `Results.ts` (W12b part b: say what a worker must carry of revision 13), the cull's, the clusters'.
+- **K27:** a function `render-shader/tests/kernels_terrain.rs` evaluates that you change is changed with its
+  test; say in your report whether the coordinator must regenerate any twin's vectors.
+- **The fixture:** `terrain3d` gains what shows the matrix (a turned, scaled terrain, or the one it has
+  turned: say which); say what a laptop's report must show.
+
+## W12b part b — a worker draws every kind; protocol 13 (Opus; about 5 days, est.). Branch `cm3/w12b-kinds`
+
+Base: the commit titled "CM3 wave 3: D17a part 2 merged; step 3's briefs". Read part a's section above (its
+rules hold: what ends each chain is written beside it), R143, and the notes below this section, which are the
+task's list. **The goal:** a World drawn in a worker draws what the page path draws for everything steps 1
+and 2 built, and says what the page path says.
+
+- **Protocol 13, once (R143):** everything in "Step 3, noted ahead" (R143's owed list, Q34's answers, the
+  terrain's tables and textures, the palettes and the skin's tables).
+- **From D17a part 2:** the details' rows (table 30) and their one buffer of instances cross (the page's
+  drawer writes them when a chunk is handed over, never in a steady frame: the worker's copy follows the same
+  rule); `FrameSettings`' detail wind and pulse cross with the settings; `TableHandles(TERRAIN_DETAIL,
+  instances)` is already in `workerAssets.ts`.
+- **From D14b:** a skinned drawable's own mesh row (bounds only, no geometry) crosses as a row with no bytes.
+- **From D8b4 and F25b (K48, K-c):** the host reads the counters by name: the clusters' shadow counters
+  (`Diagnostics.reserved_kinds` words 0 and 1), `gpu_culled_instances`, `indirect_draws`, `skinned_vertices`,
+  `terrain_patches`, `terrain_tiles`, each on the page path and across the worker, and the harness's report
+  prints them (`tools/render-core-frame`: a line a counter, no rendering run here).
+- **C5 (render features in a worker):** decide it now that the kinds exist: the drawers write rows on the
+  page, so say what of a feature's sync must run where, build it, and state the rule in `pageFrame.ts`.
+- **Beside you:** S0j makes the layout's revision 13 (a terrain's matrix and material column, the details'
+  columns) and has the terrain's files; D14 part 2 builds impostors (rows of tables that already cross, and
+  array textures; what else it needs it reports, and that is a follow-up inside protocol 13, which is not
+  final until the wave merges). Tables cross by the layout, so a column added there needs nothing of you; say
+  if that is not so.
+- **Yours:** `worker/**`, the page crate, `Results.ts` and its tests, the harness's report lines,
+  `tests/e2e/render-core-w12a.spec.ts`' list (edited, never run: no Playwright here). **Not yours:** the
+  terrain's, the skin's, the impostors' files, the layout; a row writer that must write a row again when a
+  handle maps is said in your report with the exact need, unless it is one line (then say it and make it).
+- **For the laptop:** the lines a hand run of each fixture in a worker must and must not print
+  (`terrain3d`, `skinned3d`, `skinmorph3d`, `clustershadows3d`, `occluded3d`, with part a's three).
 
 ## Step 3, noted ahead (W12b part b)
 
