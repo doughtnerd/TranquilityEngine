@@ -42,6 +42,32 @@ test("kindStats: no partition, no crowd plugin, no LODGroup class: those parts a
   assert.match(notes.join("\n"), /LODGroup component's class is not published/);
 });
 
+test("kindStats: the core's counters, from its part of the diagnostics or the worker surface's; none on Babylon's arm; a build without them says so", () => {
+  const counters = { gpuCulledInstances: 42, indirectDraws: 0, meshesHeld: 7 };
+  const read = (features) => {
+    const { values, notes } = fakePage({ features }).evaluate(source(kindStats, E));
+    return { counters: Object.fromEntries(Object.entries(values).filter(([k]) => k.startsWith("counters."))), notes: notes.filter((n) => n.includes("counters")) };
+  };
+  const found = { counters: { "counters.gpuCulledInstances": 42, "counters.indirectDraws": 0, "counters.meshesHeld": 7 }, notes: [] };
+  assert.deepEqual(read({ coreFrame: { counters } }), found);
+  assert.deepEqual(read({ coreFrame: { memory: {} }, coreWorker: { counters } }), found, "a worker's page half has no counters of its own");
+  assert.deepEqual(read(null), { counters: {}, notes: [] });
+  assert.deepEqual(read({ coreFrame: { memory: {} } }), { counters: {}, notes: ["this build does not report the core's counters (features.coreFrame.counters)"] });
+});
+
+test("waitIdle: a requirement of one tier is waited for on that tier alone", async () => {
+  const spec = { stable: [], require: [{ key: "counters.gpuCulledInstances", op: ">", value: 0, tier: "Occluded" }], frames: 1, bound: 20 };
+  const wait = async (quality) => {
+    const counters = { gpuCulledInstances: 0 };
+    const page = fakePage({ features: { coreFrame: { counters } }, onFrame: (p) => p.frames === 8 && quality === "Occluded" && (counters.gpuCulledInstances = 42) });
+    page.engine.Graphics.quality = quality;
+    const { idle, frames } = await page.run(page.evaluate(source(waitIdle, E, JSON.stringify(spec), kindStats)));
+    return { idle, frames };
+  };
+  assert.deepEqual(await wait("Occluded"), { idle: true, frames: 8 });
+  assert.deepEqual(await wait("Harness"), { idle: true, frames: 1 });
+});
+
 test("waitIdle: idle once the requirements hold and the stable keys stand still for the frames asked", async () => {
   const partition = { loading: 2, cellsPending: 1, active: 0, hlodDrawn: 0 };
   const page = fakePage({

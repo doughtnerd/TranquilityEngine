@@ -7,6 +7,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { RUN_OPTIONS, exitCode, exportCommand, main, parseArgs, readReport, runCommand, runsOf, summaryText } from "./all.mjs";
 import { FIXTURES } from "./fixtures/index.mjs";
+import { fakePage } from "./kinds/fakePage.mjs";
+import { kindRecord } from "./kinds/lib.mjs";
+import { kindStats } from "./kinds/page.mjs";
+import { reportText } from "./report.mjs";
 
 const row = (target, status, extra = {}) => ({ station: "scene", set: "colour", camera: 0, target, status, ...extra });
 
@@ -89,6 +93,19 @@ test("a report read: the core's counters, one line a set and station, loads that
   assert.deepEqual(readReport(counted()).counters, ["colour scene: gpuCulledInstances 0, indirectDraws 3"]);
   const nested = report({ kinds: { stations: [{ arm: "core", load: 0, set: "shadows", station: "scene", values: { counters: { meshesHeld: 4 } } }] } });
   assert.deepEqual(readReport(nested).counters, ["shadows scene: meshesHeld 4"]);
+});
+
+test("a report made as run.mjs makes it: the counters read on the page are a line a core station in report.txt, the same words here", () => {
+  const counters = { gpuCulledInstances: 0, indirectDraws: 3, skinnedVertices: 1234, terrainPatches: 5, terrainTiles: 6, clusterShadowInstances: 7, clusterShadowLayers: 2, meshesHeld: 11, texturesLive: 9 };
+  const station = (arm) => {
+    const page = fakePage({ features: arm === "core" ? { coreFrame: { counters } } : null });
+    const { values, notes } = page.evaluate(`(${kindStats})(globalThis.__myco)`);
+    return kindRecord(null, { arm, load: 0, set: "colour", station: "scene" }, values, notes);
+  };
+  const run = { when: "now", sample: "skinned3d", build: "b", browser: "msedge", size: "1280x720", projectNotes: [], arms: [], stations: ["scene"], sets: ["colour"], perStation: 1, hold: 0, between: 0, rows: [], captures: [], problems: [], kinds: { fixture: null, waits: [], fades: [], stations: [station("babylon"), station("core")] } };
+  const words = "gpuCulledInstances 0, indirectDraws 3, skinnedVertices 1234, terrainPatches 5, terrainTiles 6, clusterShadowInstances 7, clusterShadowLayers 2, meshesHeld 11, texturesLive 9";
+  assert.deepEqual(reportText(run).split("\n").filter((l) => l.includes(" counters: ")), [`  core load 1 colour scene counters: ${words}`]);
+  assert.deepEqual(readReport(JSON.parse(JSON.stringify(run))).counters, [`colour scene: ${words}`]);
 });
 
 test("the summary: a row a fixture, run and target; counters and problems under it; the runs with no report", () => {

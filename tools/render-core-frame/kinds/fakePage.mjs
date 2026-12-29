@@ -7,9 +7,10 @@ import vm from "node:vm";
  * A page: `engine` (the `__myco`), `frame()` (one engine frame: `onFrame` runs, the frame count steps, then the animation
  * frame callbacks asked for before it), `evaluate(source)` and `run(promise, max)` (frames until the promise settles).
  * `groups` are LOD groups `{ name, level, fade, fadeDuration, forceLevel }`, `crowds` crowd stats, `partition` the
- * partition's stats (null: no partition), `stats` the frame stats.
+ * partition's stats (null: no partition), `stats` the frame stats. `features` (the core's arm alone: null is Babylon's) is
+ * the part of the running World's diagnostics of that name, on the player's `window.engine`.
  */
-export function fakePage({ groups = [], crowds = [], partition = null, stats = {}, realtimeStep = 1 / 60, onFrame = null } = {}) {
+export function fakePage({ groups = [], crowds = [], partition = null, stats = {}, features = null, realtimeStep = 1 / 60, onFrame = null } = {}) {
   class LODGroup {
     constructor(g) {
       Object.assign(this, { fade: "crossfade", fadeDuration: 0.3, forceLevel: -1, writes: [] }, g);
@@ -29,14 +30,14 @@ export function fakePage({ groups = [], crowds = [], partition = null, stats = {
   const crowdList = crowds.map((c) => new Crowd(c));
   const engine = {
     Time: { frameCount: 0, realtimeSinceStartup: 0, time: 0 },
-    Graphics: { quality: "Harness", frameStats: { drawCalls: 10, triangles: 1000, clusters: 0, clusterTriangles: 0, clusterInstances: 0, backend: "webgpu", ...stats } },
+    Graphics: { quality: "Harness", renderCore: { frame: features !== null }, frameStats: { drawCalls: 10, triangles: 1000, clusters: 0, clusterTriangles: 0, clusterInstances: 0, backend: "webgpu", ...stats } },
     WorldPartition: partition ? { enabled: true, stats: partition } : { enabled: false, stats: {} },
     LODGroup,
     GameObject: { findObjectsOfType: (C) => (C === LODGroup ? lods : C === Crowd ? crowdList : []) },
     getComponentClass: (name) => (name === "engine.Crowd" && crowds.length ? Crowd : name === "engine.LODGroup" ? LODGroup : null),
   };
   let queue = [];
-  const g = { __myco: engine, requestAnimationFrame: (f) => queue.push(f) };
+  const g = { __myco: engine, engine: { world: { render: { diagnostics: () => ({ features: features ?? {} }) } } }, requestAnimationFrame: (f) => queue.push(f) };
   g.globalThis = g;
   const context = vm.createContext(g);
   const page = {

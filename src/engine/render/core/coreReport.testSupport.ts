@@ -24,7 +24,7 @@ export const reported = (n = 1) => ({
 
 /** From now on `host`'s module answers its plans' times and its counters as {@link reported} `(n)` has them. */
 export function reportAs(host: CoreHost, n = 1): void {
-  const { memory } = host, call = memory.call, plan = call.plan.bind(call), diagnostics = call.diagnostics.bind(call);
+  const { memory } = host, call: { -readonly [K in keyof typeof memory.call]: (typeof memory.call)[K] } = memory.call, plan = call.plan.bind(call), diagnostics = call.diagnostics.bind(call);
   const put = (at: number, value: number): void => memory.data.setUint32(at, value, true);
   call.plan = () => {
     const at = plan() >>> 0, f = PLAN_SUMMARY.fields;
@@ -39,7 +39,7 @@ export function reportAs(host: CoreHost, n = 1): void {
   call.diagnostics = (out, length) => {
     const written = diagnostics(out, length), f = DIAGNOSTICS.fields;
     memory.sync();
-    const words = [f.gpuCulledInstances, f.indirectDraws, f.skinnedVertices, f.terrainPatches, f.terrainTiles].map((field) => field.offset);
+    const words: number[] = [f.gpuCulledInstances, f.indirectDraws, f.skinnedVertices, f.terrainPatches, f.terrainTiles].map((field) => field.offset);
     for (let word = 0; word < 4; word++) words.push(f.reservedKinds.offset + word * 4);
     words.forEach((offset, i) => put((out >>> 0) + offset, (101 + i) * n));
     return written;
