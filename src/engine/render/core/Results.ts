@@ -45,8 +45,8 @@
  * `counterLanes.ts` explains why the lanes are chosen there: the layout names no lane of `Counters.values`.
  */
 import type { MutableFrameStats } from "../frameStats";
-import { DIAGNOSTICS, ERROR, STATUS_BAD_ARGUMENT } from "./abi";
-import type { CoreMemory } from "./CoreMemory";
+import { DIAGNOSTICS, ERROR, STATUS_BAD_ARGUMENT, STATUS_OK } from "./abi";
+import type { CoreCalls, CoreMemory } from "./CoreMemory";
 import { errorWords, isRefusal } from "./errorWords";
 import { FrameStatsWriter } from "./FrameStatsWriter";
 import { listShortText } from "./listShort";
@@ -64,9 +64,14 @@ export interface CoreDiagnostics {
   readonly rowsLive: Uint32Array;
   /** Live rows of the tables whose id is 16 to 31, by id less 16. */
   readonly rowsLiveHigh: Uint32Array;
-  pipelinesPending: number;
-  pipelinesDone: number;
-  pipelinesFailed: number;
+  /**
+   * Whether the core frame's pipeline manager has nothing left to make: every pipeline a pass or the warm-up asked for
+   * is ready or failed, and a frame drawn since found none to start (`warm_progress`' fourth word). False of the page's
+   * module of a core in a worker, which makes none (`corePipelines.ts` answers for the worker's). The record's own
+   * `pipelinesPending`, `pipelinesDone` and `pipelinesFailed` are not read: they count the hybrid frame's cascade
+   * pipelines and stay 0 here (K45). Made ones are counted by `frameStats.pipelinesMade`; a failed one is an error.
+   */
+  pipelinesSettled: boolean;
   resultsLost: number;
   errorsLost: number;
   /** Worker packets the worker's `packet_apply` dropped whole (filled by task B17; 0 until then). */
@@ -168,9 +173,7 @@ export class Results {
     growCount: 0,
     rowsLive: new Uint32Array(DIAGNOSTICS.fields.rowsLive.lanes),
     rowsLiveHigh: new Uint32Array(DIAGNOSTICS.fields.rowsLiveHigh.lanes),
-    pipelinesPending: 0,
-    pipelinesDone: 0,
-    pipelinesFailed: 0,
+    pipelinesSettled: false,
     resultsLost: 0,
     errorsLost: 0,
     packetsDropped: 0,
@@ -283,9 +286,6 @@ export class Results {
     out.memoryBytes = data.getUint32(at + f.memoryBytes.offset, true);
     out.growCount = data.getUint32(at + f.growCount.offset, true);
     for (let i = 0; i < out.rowsLive.length; i++) out.rowsLive[i] = data.getUint32(at + f.rowsLive.offset + i * 4, true);
-    out.pipelinesPending = data.getUint32(at + f.pipelinesPending.offset, true);
-    out.pipelinesDone = data.getUint32(at + f.pipelinesDone.offset, true);
-    out.pipelinesFailed = data.getUint32(at + f.pipelinesFailed.offset, true);
     out.resultsLost = data.getUint32(at + f.resultsLost.offset, true);
     out.errorsLost = data.getUint32(at + f.errorsLost.offset, true);
     out.packetsDropped = data.getUint32(at + f.packetsDropped.offset, true);
@@ -308,6 +308,9 @@ export class Results {
     out.hostRefusals = data.getUint32(at + f.hostRefusals.offset, true);
     out.clusterShadowInstances = data.getUint32(at + DRAWN_COUNTERS.clusterShadowInstances, true);
     out.clusterShadowLayers = data.getUint32(at + DRAWN_COUNTERS.clusterShadowLayers, true);
+    // (over the record, which has been read: four words, the last whether nothing is left to make)
+    const progress = (memory.call as Partial<CoreCalls>).warm_progress;
+    out.pipelinesSettled = progress !== undefined && progress(at) >>> 0 === STATUS_OK && data.getUint32(at + 12, true) === 1;
     return out;
   }
 

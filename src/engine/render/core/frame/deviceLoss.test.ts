@@ -236,7 +236,7 @@ describe("a lost device on the core frame (task F7)", () => {
     const own = CoreHost.prototype.diagnostics;
     vi.spyOn(CoreHost.prototype, "diagnostics").mockImplementation(function (this: CoreHost) {
       const d = own.call(this);
-      if (compiling !== null) d.pipelinesPending = compiling;
+      if (compiling !== null) d.pipelinesSettled = compiling === 0;
       return d;
     });
     const words = new Uint32Array(STATIC_ROW.WORDS), floats = new Float32Array(words.buffer);

@@ -173,13 +173,11 @@ export class CoreReuse {
 
   /** Frames until nothing is left to make: the files read, the pipelines made, and drawn with them. */
   async settle(): Promise<void> {
-    for (let i = 0, quiet = 0, done = -1; i < 200 && (i < 24 || quiet < 8); i++) {
+    for (let i = 0, quiet = 0; i < 200 && (i < 24 || quiet < 8); i++) {
       await this.frames(1);
-      const now = this.host.diagnostics();
-      quiet = now.pipelinesPending === 0 && now.pipelinesDone === done ? quiet + 1 : 0;
-      done = now.pipelinesDone;
+      quiet = this.host.diagnostics().pipelinesSettled ? quiet + 1 : 0;
     }
-    expect(this.host.diagnostics().pipelinesPending).toBe(0);
+    expect(this.host.diagnostics().pipelinesSettled).toBe(true);
     const registry = shaderRegistry(this.host), before = registry.refusals();
     await this.frames(2);
     this.leftOut = registry.refusals() - before;
@@ -274,7 +272,7 @@ export class CoreReuse {
   /** Everything the core says was refused, by where it says it; empty when nothing was (`coreReach.testSupport.ts`). */
   refused(): string[] {
     const d = this.host.diagnostics(), out: string[] = [];
-    for (const count of ["pipelinesFailed", "errorsReported", "errorsLost", "dispatchesRefused", "hostRefusals", "staleWrites", "createRefused"] as const) if (d[count] !== 0) out.push(`${count} ${d[count]}`);
+    for (const count of ["errorsReported", "errorsLost", "dispatchesRefused", "hostRefusals", "staleWrites", "createRefused"] as const) if (d[count] !== 0) out.push(`${count} ${d[count]}`);
     if (this.leftOut !== 0) out.push(`material rows still left out: ${this.leftOut}`);
     for (const call of vi.mocked(console.error).mock.calls) out.push(String(call[0]));
     for (const call of vi.mocked(console.warn).mock.calls) if (/render core reported|threw or trapped|refused|not registered|cannot|can't|could not|is full/.test(String(call[0]))) out.push(String(call[0]));

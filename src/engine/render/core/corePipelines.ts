@@ -1,7 +1,7 @@
 /**
  * @internal Whether the pipelines a host's rows asked for are made, whichever thread draws them (task FX23, the
  * register's Q2). What fades in once it can draw whole (a static cell's block, `frame/staticBlockRows.ts`; an HLOD
- * proxy, `frame/hlodRows.ts`) lists its rows, then waits until the core has no pipeline pending. In a core on the page
+ * proxy, `frame/hlodRows.ts`) lists its rows, then waits until the core has no pipeline left to make. In a core on the page
  * that is a read of its diagnostics; the page half of a core in a worker makes no pipeline, and reads the answer of a
  * frame that had the rows (`worker/pagePipelines.ts`). A row writer asks `corePipelines(context.host)` and never knows
  * which it is.
@@ -17,7 +17,7 @@ export interface CorePipelines {
   settled(): number;
 }
 
-/** A core on the page: every row it holds was drawn by its last frame, so nothing pending is everything made. */
+/** A core on the page: every row it holds was drawn by its last frame, so nothing left to make is everything made. */
 class HostPipelines implements CorePipelines {
   constructor(private readonly host: CoreHost) {}
 
@@ -26,7 +26,7 @@ class HostPipelines implements CorePipelines {
   }
 
   settled(): number {
-    return this.host.diagnostics().pipelinesPending === 0 ? 0 : -1;
+    return this.host.diagnostics().pipelinesSettled ? 0 : -1;
   }
 }
 

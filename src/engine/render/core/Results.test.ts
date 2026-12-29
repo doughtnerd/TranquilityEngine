@@ -389,9 +389,6 @@ describe("Results.diagnostics: the whole record", () => {
       ["logOverflows", 3],
       ["memoryBytes", 0xfffffff0], // above 2^31: an unsigned count
       ["growCount", 5],
-      ["pipelinesPending", 6],
-      ["pipelinesDone", 7],
-      ["pipelinesFailed", 8],
       ["resultsLost", 9],
       ["errorsLost", 10],
       ["packetsDropped", 11],
@@ -406,7 +403,7 @@ describe("Results.diagnostics: the whole record", () => {
     const results = new Results(r.memory);
     const a = results.diagnostics();
     expect(r.diagnosticsCalls).toBe(1);
-    expect(a).toMatchObject({ staleWrites: 1, createRefused: 2, logOverflows: 3, memoryBytes: 0xfffffff0, growCount: 5, pipelinesPending: 6, pipelinesDone: 7, pipelinesFailed: 8, resultsLost: 9, errorsLost: 10, packetsDropped: 11, packetsMerged: 12, pipelineFallbackDraws: 13, pipelineSkippedDraws: 14, shadersMade: 15 });
+    expect(a).toMatchObject({ staleWrites: 1, createRefused: 2, logOverflows: 3, memoryBytes: 0xfffffff0, growCount: 5, resultsLost: 9, errorsLost: 10, packetsDropped: 11, packetsMerged: 12, pipelineFallbackDraws: 13, pipelineSkippedDraws: 14, shadersMade: 15 });
     expect([...a.rowsLive]).toEqual(Array.from({ length: 16 }, (_, i) => 100 + i));
     expect([...a.rowsLiveHigh]).toEqual(Array.from({ length: 16 }, (_, i) => 200 + i));
     u32(r, ARGS + f.packetsDropped.offset, 99);
@@ -467,7 +464,7 @@ describe("Results against the built module", () => {
     const d = host.diagnostics();
     expect(d.rowsLive.length).toBe(16);
     expect(d.rowsLiveHigh.length).toBe(16);
-    expect([d.packetsDropped, d.packetsMerged, d.resultsLost, d.errorsLost, d.pipelinesFailed]).toEqual([0, 0, 0, 0, 0]);
+    expect([d.packetsDropped, d.packetsMerged, d.resultsLost, d.errorsLost]).toEqual([0, 0, 0, 0]);
     expect([d.pipelineFallbackDraws, d.pipelineSkippedDraws]).toEqual([0, 0]);
     expect(d.memoryBytes).toBeGreaterThan(0);
     expect(d.growCount).toBeGreaterThan(0);

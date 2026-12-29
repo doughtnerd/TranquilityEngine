@@ -198,7 +198,7 @@ describe("a model's impostor level, drawn by the core", () => {
     }
     for (const pass of EVERY) expect(counts(r.drawn(pass)), pass).toEqual([pass === "geometry" || pass === "colour" ? 0 : 3]);
     const d = r.host.diagnostics();
-    expect([d.pipelinesFailed, d.hostRefusals, d.dispatchesRefused]).toEqual([0, 0, 0]);
+    expect([d.errorsReported, d.hostRefusals, d.dispatchesRefused]).toEqual([0, 0, 0]);
     expect(vi.mocked(console.warn).mock.calls.filter((call) => String(call[0]).includes(NORMAL))).toHaveLength(1);
   }, 120_000);
 
