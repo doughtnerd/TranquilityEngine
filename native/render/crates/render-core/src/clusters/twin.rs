@@ -314,8 +314,11 @@ fn instance_of<'a>(scene: &Scene<'a>, i: u32) -> &'a [u32] {
     &scene.instances[i as usize * INSTANCE_WORDS..][..INSTANCE_WORDS]
 }
 
+/// Whether the instance is where it was: its two matrices compared as numbers, as the kernel compares them
+/// (`clusters_walk.wgsl` `still`), so a zero of either sign is the same place and a NaN is never still. (Compared as
+/// words, a zero that changed its sign read "moved" here and "still" there: register K46, found by K27's tests.)
 fn still(instance: &[u32]) -> bool {
-    instance[INSTANCE_WORLD..INSTANCE_WORLD + 16] == instance[INSTANCE_PREVIOUS..INSTANCE_PREVIOUS + 16]
+    (0..16).all(|k| f32::from_bits(instance[INSTANCE_WORLD + k]) == f32::from_bits(instance[INSTANCE_PREVIOUS + k]))
 }
 
 /// The matrix a box is tested against the pyramid through (`seenWorld`): where the instance was when the pyramid

@@ -357,6 +357,9 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   **R150:** a skinned or morphed batch is not `GPU_CULLED` in CM3 (the cull's kind draws a mesh's own buffers;
   such an instance moves, so the GPU would not test it anyway): the CPU's occlusion hides it, the mesh kind
   draws it.
+  **R151 (D8b4's question):** a cluster's error in a shadow view is held to one texel of the map, not divided
+  by the tier's LOD bias (Babylon divides): a shadow's detail is the map's, and a bias that coarsens the view
+  on a low tier already has a coarser map; Unreal's virtual shadow maps cut clusters by the map's texel too.
   **S0i merged 2026-12-28** (`layouts.md` section 18 holds its frozen names and the vertex
   contract as corrected against the code); C5 goes to W12b part b.
 

@@ -97,7 +97,6 @@ fn an_instance_is_still_when_the_twin_says_so() {
 }
 
 #[test]
-#[ignore = "K27's one difference: -0 beside 0 is still in the WGSL (numbers compared) and moved in the twin (words compared)"]
 fn a_zero_that_changed_its_sign_is_the_same_place_to_both() {
     let mut vectors = vectors!("clusters_still.txt");
     vectors.retain(|case| case.name.starts_with("differs"));

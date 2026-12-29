@@ -348,10 +348,11 @@ fn whether_an_instance_is_still() {
         moved[INSTANCE_PREVIOUS + k] = (f32::from_bits(still[INSTANCE_PREVIOUS + k]) + 0.001).to_bits();
         assert_eq!(ask(&format!("moved in word {k}"), &moved), 0);
     }
-    // the same number with the other sign of zero: the twin compares the words, WGSL compares the numbers
+    // the same number with the other sign of zero: still to both, which compare numbers (the twin compared the words
+    // once, and K27's tests found it: register K46)
     let mut zero = still;
     zero[INSTANCE_PREVIOUS + 1] = (-0.0f32).to_bits();
-    ask("differs: a zero that changed its sign", &zero);
+    assert_eq!(ask("differs: a zero that changed its sign", &zero), 1);
     out.hold("clusters_still.txt");
 }
 

@@ -2324,6 +2324,25 @@ their own entries above.
   - **For every merge that touches a kernel or a twin from now on:** the coordinator runs these tests on the
     merged result and regenerates the cases when the twin changed with its kernel.
   - **Estimate against actual:** K27 3 days estimated, one agent, 21 min.
+- **Wave 3 step 2, D8b4 merged (2026-12-29): cluster meshes cast into the cascades by their clusters.**
+  - **Built against R133's four needs:** the plan flags every cascade row or none from one input (whether the
+    clusters can draw), and a change forgets every layer; the store, the pool's growth and the frame's uploads
+    moved before the shadow passes, with three shadow kernels (walk, cut, bin) a shadow view; the casters stage
+    says who casts by clusters and who moves, so a kept layer is redrawn when its casters change; the rooms
+    follow the last read-back (1.5 times, a power of two).
+  - **R137:** the cut counts what it wanted and did not have; a layer drawn while something was wanted is
+    forgotten and redrawn when the store next changes, and kept once a draw wanted nothing.
+  - **K29:** a hashed cutout's bins cast hashed at the rest position. **R141:** the two counters by index.
+  - **K46 fixed by the coordinator at this merge** (the clusters' twin compares numbers as its kernel does),
+    and K27's cases regenerated: the merged kernels answer as the merged twin on every evaluated call.
+  - **Unseen on a GPU:** every kernel answer, the read-back counters, the shadow images, a hashed hole standing
+    still, the first rooms sufficing. The fixture `clustershadows3d` is what shows them.
+  - **Checks on the merged result (two agents running beside):** cargo 1,792 passed, 0 failed (null device
+    exit 0); Vitest 139 files, 1,535 passed and 1 timed out at its 5 s limit
+    (`scene/partition/WorldPartition.test.ts`, "allocates nothing in a steady streaming frame": not the render
+    core's; it passes alone in 11 of 11; first time seen: watch for a second); the three compilers clean;
+    node's tests 438 pass, 2 skipped; the file names clean. The wasm rebuilt (2,597,915 bytes).
+  - **Estimate against actual:** D8b4 6 days estimated, one agent, 1 h 55 min.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
