@@ -1,0 +1,638 @@
+{
+  "format": "myco.scene@5",
+  "settings": {
+    "partition": {
+      "enabled": true,
+      "cellSize": 6,
+      "loadRange": 7,
+      "activateRange": 7,
+      "levels": 1,
+      "is2D": true,
+      "physicsOrigin": [
+        0,
+        0,
+        0
+      ],
+      "hlod": "asset:scenes/main.hlod.json"
+    }
+  },
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              7,
+              5.5,
+              -13
+            ],
+            "rotation": [
+              0.1305262,
+              0,
+              0,
+              0.9914449
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              6,
+              0
+            ],
+            "rotation": [
+              0.2849746,
+              -0.4703967,
+              0.163681,
+              0.818978
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "color": [
+              1,
+              0.96,
+              0.9,
+              1
+            ],
+            "intensity": 1.4,
+            "castShadows": true,
+            "shadowQuality": "pcf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambient",
+      "name": "Ambient Light",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "ambient",
+            "intensity": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "Environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              8,
+              0,
+              10
+            ],
+            "scale": [
+              6,
+              1,
+              6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/floor.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        },
+        {
+          "type": "engine.Streaming",
+          "data": {
+            "mode": "always"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fine",
+      "name": "fine",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.6,
+              1,
+              -4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/knob.obj",
+            "material": "asset:materials/knob.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "levels": [
+              0.4,
+              0
+            ],
+            "fade": "crossfade",
+            "fadeDuration": 0.3,
+            "forceLevel": 0,
+            "size": 1.6
+          }
+        },
+        {
+          "type": "engine.Streaming",
+          "data": {
+            "mode": "always"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fading",
+      "name": "fading",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              6.6,
+              1,
+              -4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/knob.obj",
+            "material": "asset:materials/knob.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "levels": [
+              0.4,
+              0
+            ],
+            "fade": "crossfade",
+            "fadeDuration": 0.3,
+            "forceLevel": -1,
+            "size": 1.6
+          }
+        },
+        {
+          "type": "engine.Streaming",
+          "data": {
+            "mode": "always"
+          }
+        }
+      ]
+    },
+    {
+      "id": "coarse",
+      "name": "coarse",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              9.6,
+              1,
+              -4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/knob.obj",
+            "material": "asset:materials/knob.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "levels": [
+              0.4,
+              0
+            ],
+            "fade": "crossfade",
+            "fadeDuration": 0.3,
+            "forceLevel": 1,
+            "size": 1.6
+          }
+        },
+        {
+          "type": "engine.Streaming",
+          "data": {
+            "mode": "always"
+          }
+        }
+      ]
+    },
+    {
+      "id": "source",
+      "name": "source",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2,
+              0,
+              3
+            ]
+          }
+        },
+        {
+          "type": "engine.StreamingSource",
+          "data": {
+            "rangeScale": 1,
+            "priority": "normal",
+            "predict": 0
+          }
+        },
+        {
+          "type": "fixture.HoldFades",
+          "data": {
+            "model": {
+              "$node": "fading"
+            }
+          }
+        },
+        {
+          "type": "engine.Streaming",
+          "data": {
+            "mode": "always"
+          }
+        }
+      ]
+    },
+    {
+      "id": "whole-box",
+      "name": "whole-box",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.6,
+              1,
+              3.8
+            ],
+            "rotation": [
+              0,
+              0.1736482,
+              0,
+              0.9848078
+            ],
+            "scale": [
+              1.6,
+              2,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/block-a.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "whole-ball",
+      "name": "whole-ball",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.9,
+              0.9,
+              2.2
+            ],
+            "scale": [
+              1.8,
+              1.8,
+              1.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/block-b.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "whole-mirrored",
+      "name": "whole-mirrored",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4.2,
+              0.6,
+              4.6
+            ],
+            "rotation": [
+              0,
+              0.3007058,
+              0,
+              0.953717
+            ],
+            "scale": [
+              -1.2,
+              1.2,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/block-c.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fading-box",
+      "name": "fading-box",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              7.6,
+              1,
+              3.8
+            ],
+            "rotation": [
+              0,
+              0.1736482,
+              0,
+              0.9848078
+            ],
+            "scale": [
+              1.6,
+              2,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/block-a.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fading-ball",
+      "name": "fading-ball",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              9.9,
+              0.9,
+              2.2
+            ],
+            "scale": [
+              1.8,
+              1.8,
+              1.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/block-b.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fading-mirrored",
+      "name": "fading-mirrored",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              10.2,
+              0.6,
+              4.6
+            ],
+            "rotation": [
+              0,
+              0.3007058,
+              0,
+              0.953717
+            ],
+            "scale": [
+              -1.2,
+              1.2,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/block-c.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "proxy-box",
+      "name": "proxy-box",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              13.6,
+              1,
+              3.8
+            ],
+            "rotation": [
+              0,
+              0.1736482,
+              0,
+              0.9848078
+            ],
+            "scale": [
+              1.6,
+              2,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/block-a.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "proxy-ball",
+      "name": "proxy-ball",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              15.9,
+              0.9,
+              2.2
+            ],
+            "scale": [
+              1.8,
+              1.8,
+              1.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/block-b.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "proxy-mirrored",
+      "name": "proxy-mirrored",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              16.2,
+              0.6,
+              4.6
+            ],
+            "rotation": [
+              0,
+              0.3007058,
+              0,
+              0.953717
+            ],
+            "scale": [
+              -1.2,
+              1.2,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/block-c.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}

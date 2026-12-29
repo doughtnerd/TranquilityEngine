@@ -3,9 +3,15 @@
 // project.mjs`), its plugin and scripts running, its scene drawn by a `CoreSurface` as the player's frames draw it. What
 // is read back is what each fixture's report rests on: that the World makes the rows of the kind it is for, and that the
 // core drew them, refused nothing. No shader runs here: the pictures are the harness's to show, on a GPU.
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Assets, Engine, GameObject, Material, SceneManager } from "../../../../myco";
+import { Assets, Engine, GameObject, LODGroup, Material, SceneManager, Time, WorldPartition } from "../../../../myco";
+import { buildPartition, partitionFiles } from "../../../../editor/partition/build";
+import { addHlods, inThreadHlodPorts } from "../../../../editor/partition/hlodBuild";
+import { bakeModelFile } from "../../../models";
+import { resolveScene } from "../../../scene/resolvedScene";
+import { readPartitionSettings } from "../../../scene/partition/settings";
 import { readProject } from "../../../../node/projectFolder";
 import { planPluginCode, toRuntimePlugin } from "../../../../plugins/thirdParty";
 import { runtimeActivator } from "../../../../plugins/runtimeContext";
@@ -14,7 +20,7 @@ import type { ProjectSettingsInput } from "../../../core/settings";
 import type { World } from "../../../core/World";
 import { parseGraphics } from "../../../core/graphics";
 import { Graphics } from "../../Graphics";
-import { BATCH, DRAWABLE, DRAWABLE_FLAGS, MATERIAL, PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_SHADOW_FIRST } from "../abi";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MATERIAL, PASS, PASS_KIND_GEOMETRY, PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_SHADOW_FIRST, STATIC_BLOCK, STATIC_BLOCK_FLAGS } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
@@ -59,16 +65,15 @@ class Fixture {
     vi.stubGlobal("document", { createElement: () => canvas });
     vi.stubGlobal("ResizeObserver", class { observe(): void {} disconnect(): void {} });
     const folder = await readProject(folderOf(fixture));
-    // the project as run.mjs serves it: the World paused, the harness's tiers beside the project's unless its entry names one
+    // the project as run.mjs serves it: the World paused, the harness's tiers added for a run on one of them
     const { harnessProject, HARNESS_TIER_VALUES, HARNESS_SHADOW_TIER_VALUES } = await harness("project.mjs");
-    const { FIXTURES } = await harness("fixtures/index.mjs");
-    const own = (FIXTURES as Record<string, { tier?: string }>)[fixture]?.tier !== undefined;
-    const served = (harnessProject as (project: unknown, options: object) => { project: ProjectSettingsInput })(folder.settings, own ? { tier: null } : { tier: HARNESS_TIER_VALUES, shadowTier: HARNESS_SHADOW_TIER_VALUES });
+    const serve = harnessProject as (project: unknown, options: object) => { project: ProjectSettingsInput };
+    const served = serve(folder.settings, tier.startsWith("Harness") ? { tier: HARNESS_TIER_VALUES, shadowTier: HARNESS_SHADOW_TIER_VALUES } : { tier: null });
     const assets: AssetSource = { has: (p) => files.has(p) || folder.assets.has(p), get: (p) => (files.has(p) ? files.get(p) : folder.assets.get(p)), paths: () => new Set([...folder.assets.paths!(), ...files.keys()]).values() };
     Assets.clearSources();
     Material._resetShared();
     // its scripts and its plugins' runtime halves, as every host loads them
-    const plan = await planPluginCode({ json: folder.json, code: folder.scripts, disabled }, {});
+    const plan = await planPluginCode({ json: folder.json, code: folder.scripts, disabled }, { editor: false });
     expect(plan.problems).toEqual([]);
     for (const path of folder.scripts.keys()) if (path.startsWith("scripts/")) await import(/* @vite-ignore */ `${folder.root}/${path}`);
     for (const { manifest, runtime } of plan.runtime) {
@@ -82,6 +87,8 @@ class Fixture {
       this.host = context.host;
       return { sync() {} };
     }));
+    Graphics.renderCore.frame = true; // the core's arm, as page.mjs switches it
+    this.offs.push(() => void (Graphics.renderCore.frame = false));
     await SceneManager.load(SCENE);
     const dom = { clientWidth: 1280, clientHeight: 720, appendChild() {} } as unknown as HTMLElement;
     this.surface = new CoreSurface(dom, this.world.settings, "runtime", { device: "null" });
@@ -188,4 +195,84 @@ describe("plugin3d: a surface a project plugin brings, drawn by the core", () =>
     fixture = new Fixture();
     await expect(fixture.start("plugin3d", { tier: "HarnessShadows", disabled: ["fixture.foil"] })).rejects.toThrow("fixture.Foil");
   }, 60_000);
+});
+
+const KNOB = "models/knob.obj";
+
+/** The files the export adds to lodfade3d's folder: the partition's build and the baked model, as data addresses. */
+async function lodfadeBuild(): Promise<ReadonlyMap<string, unknown>> {
+  const folder = await readProject(folderOf("lodfade3d"));
+  const data = (bytes: Uint8Array): string => `data:application/octet-stream;base64,${Buffer.from(bytes).toString("base64")}`;
+  const files = new Map<string, unknown>([[KNOB, data(readFileSync(`${folder.root}/${KNOB}`))]]);
+  Assets.clearSources();
+  Assets.addSource({ has: (p) => files.has(p) || folder.assets.has(p), get: (p) => (files.has(p) ? files.get(p) : folder.assets.get(p)) });
+  files.set(`${KNOB}.mycomesh`, data((await bakeModelFile(KNOB)).bytes));
+  const settings = readPartitionSettings((Assets.get(SCENE) as { settings: { partition: unknown } }).settings.partition, [])!;
+  const { build } = await addHlods(await buildPartition({ scenePath: SCENE, scene: resolveScene(SCENE), settings, scripts: [...folder.scripts.values()] }), inThreadHlodPorts());
+  for (const f of partitionFiles(build)) files.set(`scenes/main.partition/${f.path}`, f.path.endsWith(".json") ? JSON.parse(new TextDecoder().decode(f.bytes)) : data(f.bytes));
+  return files;
+}
+
+describe("lodfade3d: two crossfades held part-way", () => {
+  /**
+   * What the geometry pass lists of what may fade, each once: a model by its node's name and the mesh level it is drawn
+   * at, a static block as a cell's own content or an HLOD proxy; "whole", or its share of the fade (the pixels kept: a
+   * positive share, or the ones a positive share of the same size leaves out).
+   */
+  function listed(f: Fixture): string[] {
+    const { host } = f, d = host.table(DRAWABLE), b = host.table(BATCH), blocks = host.table(STATIC_BLOCK), passes = host.table(PASS);
+    const names = new Map(["fine", "fading", "coarse"].map((name) => [f.node(name).entity, name]));
+    const ranges = host.batchRanges(), streams = host.instanceStreams(), out = new Set<string>();
+    for (let i = 0; i < ranges.count; i++) {
+      if (passes.kind[ranges.columns.pass[i]!] !== PASS_KIND_GEOMETRY) continue;
+      const batch = ranges.columns.batch[i]!, first = ranges.columns.first[i]!;
+      const fades = (b.flags[batch]! & BATCH_FLAGS.FADE) !== 0;
+      for (let k = first; k < first + ranges.columns.count[i]!; k++) {
+        const row = streams.columns.instRow[k]!, block = d.block[row]!, name = names.get(d.owner[row]!);
+        const share = fades ? String(Number(streams.columns.instFade[k]!.toFixed(4))) : "whole";
+        if (block !== 0) out.add(`${blocks.flags[block]! & STATIC_BLOCK_FLAGS.PROXY ? "proxy" : "cell"} ${share}`);
+        else if (name !== undefined) {
+          const level = [0, 1].find((l) => [d.levelBatch[row * 8 + l]!, b.fadeBatch[d.levelBatch[row * 8 + l]!]!].includes(batch));
+          out.add(`${name} level ${level} ${share}`);
+        }
+      }
+    }
+    return [...out].sort();
+  }
+
+  it("holds the model between its two meshes and a cell against its proxy: both sides listed in one frame, each pair's shares complementary", async () => {
+    const f = (fixture = await new Fixture().start("lodfade3d", { tier: "Fading", files: await lodfadeBuild() }));
+    // what the harness waits for (kinds/lodfade3d.mjs), on a frame it captures: an even one
+    const group = f.node("fading").getComponent(LODGroup)!;
+    await f.until(() => group.currentLevel === 0 && WorldPartition.stats.hlodDrawn === 2 && WorldPartition.stats.active === 2);
+    await f.frames(10 + (Time.frameCount % 2));
+    const held = ["cell 0.5", "cell whole", "coarse level 1 whole", "fading level 0 -0.375", "fading level 1 0.375", "fine level 0 whole", "proxy -0.5", "proxy whole"];
+    expect(Time.frameCount % 2).toBe(0);
+    expect(listed(f)).toEqual(held);
+    // drawn by the core in both views' passes and in the sun's maps
+    expect(f.drawn(PASS_NAME_GEOMETRY).length).toBeGreaterThanOrEqual(held.length);
+    expect(f.drawn(PASS_NAME_COLOUR).length).toBe(f.drawn(PASS_NAME_GEOMETRY).length);
+    expect(f.drawn(PASS_NAME_SHADOW_FIRST).length).toBeGreaterThan(0);
+    // held: the frame between is a step away (the cell coming in), and every even one after it is the same
+    await f.frames(1);
+    expect(listed(f)).toEqual(expect.arrayContaining(["cell -0.5313", "proxy 0.5313"]));
+    for (const n of [1, 2, 60, 240]) {
+      await f.frames(n);
+      expect(listed(f), `${n} frames on`).toEqual(held);
+    }
+    // the World paused again, its clock where every load leaves it (the harness compares its captures' `Time.time`)
+    expect([Time.timeScale, Time.time]).toEqual([0, 0.001]);
+    expect(f.refused()).toEqual([]);
+  }, 120_000);
+
+  it("fades nothing on the harness's own tiers, which is why the fixture's entry names its own", async () => {
+    const f = (fixture = await new Fixture().start("lodfade3d", { tier: "HarnessShadows", files: await lodfadeBuild() }));
+    const group = f.node("fading").getComponent(LODGroup)!;
+    await f.until(() => WorldPartition.stats.hlodLoaded === 3 && WorldPartition.stats.active === 2 && group.currentLevel === 1);
+    for (let i = 0; i < 120; i++) {
+      await f.frames();
+      // (a block may be listed with a share of all or nothing while it warms)
+      expect(listed(f).filter((line) => !/ (whole|-?[01])$/.test(line))).toEqual([]);
+    }
+  }, 120_000);
 });

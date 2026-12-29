@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { KIND as clusters3d } from "../kinds/clusters3d.mjs";
 import { KIND as crowds3d } from "../kinds/crowds3d.mjs";
 import { KIND as impostor3d } from "../kinds/impostor3d.mjs";
+import { KIND as lodfade3d } from "../kinds/lodfade3d.mjs";
 import { KIND as static3d } from "../kinds/static3d.mjs";
 
 /** This folder: a fixture's project is `FIXTURES_DIR/<name>`. */
@@ -52,6 +53,7 @@ export const FIXTURES = Object.freeze({
   skinmorph3d: Object.freeze({ readme: "one mesh morphed and then skinned, three times: the skin kernel's order (D14 part 1)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
   clustershadows3d: Object.freeze({ readme: "cluster meshes that cast by their clusters: in view, mirrored, and seen only by its shadow (D8b4)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
   plugin3d: Object.freeze({ readme: "a surface a project plugin brings, with a vertex displacement (X7)", sets: ["shadows", "geometry", "colour"], sequence: NO_SEQUENCE, kind: null }),
+  lodfade3d: Object.freeze({ readme: "a mesh level fading to another, and a streamed cell with its HLOD proxy, both held (X7)", sets: ["shadows", "geometry", "colour"], sequence: NO_SEQUENCE, tier: "Fading", kind: lodfade3d }),
 });
 
 /**
