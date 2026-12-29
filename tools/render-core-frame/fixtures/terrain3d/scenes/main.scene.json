@@ -190,6 +190,29 @@
       ]
     },
     {
+      "id": "outcrop",
+      "name": "outcrop",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [137.402, 12.476, 37.038],
+            "rotation": [-0.0996906, 0.2990585, 0.0314323, 0.9484924],
+            "scale": [1.5, 1.25, 0.75]
+          }
+        },
+        {
+          "type": "engine.Terrain",
+          "data": {
+            "terrain": "asset:terrain/outcrop.terrain.json",
+            "castShadows": true,
+            "lodBias": 1,
+            "contributeGI": false
+          }
+        }
+      ]
+    },
+    {
       "id": "near-block",
       "name": "near-block",
       "components": [

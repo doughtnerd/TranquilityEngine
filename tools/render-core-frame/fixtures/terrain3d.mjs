@@ -205,6 +205,76 @@ function tileTerrain(ix, iz) {
   };
 }
 
+// --- the outcrop: a terrain turned and scaled by its node -------------------------------------------------------------------
+
+/**
+ * The outcrop (CM3 seam S0j; the core's layout revision 13: a terrain follows its node's whole matrix): a fifth
+ * terrain, no tile of the grid (a tile stands at its key × the size and its patches take its neighbours' levels: turning
+ * one would break what the four are there to show). 8 × 8 m of its own with a 2.4 m height range, on 65 samples (2 × 2
+ * leaf patches of 32 cells); its node turns it 35° about the up axis and tips its far edge 12° up, and scales it by
+ * axis: 1.5 along its x, 1.25 up, 0.75 along its z, so it is 12 × 6 m on the ground with a mound 3 m tall. `centre` is
+ * where the middle of its sheet (its own (4, 0, 4)) stands, `sink` metres under the ground there: 34 m from the camera,
+ * inside the 40 m the harness's shadows reach, in the picture's right half. It grows grass that sways and casts, to
+ * `grassDistance` (far enough that none of it fades where it stands).
+ */
+export const OUTCROP = Object.freeze({ name: "outcrop", size: 8, resolution: 65, height: 2.4, centre: [144, 36], sink: 0.4, rotation: [35, -12], scale: [1.5, 1.25, 0.75], grassDistance: 120 });
+
+/** The outcrop's height, 0 to 1 of its range, at its own (u, v) metres: a mound off its middle with a ridge running from it, and ripples. */
+export function outcropHeight(u, v) {
+  // (in sixteenths of its side)
+  const a = (u / OUTCROP.size) * 16, b = (v / OUTCROP.size) * 16;
+  const mound = Math.exp(-((a - 9) ** 2 + (b - 7) ** 2) / 14);
+  const ridge = 0.45 * Math.exp(-((b - 7 - 0.5 * (a - 9)) ** 2) / 3) * Math.max(0, Math.min(1, (9 - a) / 6));
+  const ripples = 0.04 * Math.sin(a / 0.7) * Math.cos(b / 0.9);
+  return Math.max(0, Math.min(1, 0.1 + 0.8 * Math.max(mound, ridge) + ripples));
+}
+
+/** The outcrop's height samples (16-bit), row j along its +z. */
+function outcropHeights() {
+  const n = OUTCROP.resolution, cell = OUTCROP.size / (n - 1), out = new Uint16Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) out[j * n + i] = Math.round(outcropHeight(i * cell, j * cell) * 65535);
+  return out;
+}
+
+/** The outcrop's splat map: rock where it is high, grass around (they sum to 255). */
+function outcropSplat() {
+  const n = OUTCROP.resolution, cell = OUTCROP.size / (n - 1), out = new Uint8Array(n * n * 4);
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const s = Math.max(0, Math.min(1, (outcropHeight(i * cell, j * cell) - 0.4) / 0.25)), rock = Math.round(255 * s * s * (3 - 2 * s)), k = (j * n + i) * 4;
+      out[k] = 255 - rock;
+      out[k + 1] = rock;
+    }
+  }
+  return out;
+}
+
+/** The outcrop's `myco.terrain@1` JSON. */
+function outcropTerrain() {
+  return {
+    format: "myco.terrain@1",
+    size: [OUTCROP.size, OUTCROP.size],
+    height: OUTCROP.height,
+    heightmap: `asset:terrain/${OUTCROP.name}.heightmap.png`,
+    splat: [`asset:terrain/${OUTCROP.name}.splat.png`],
+    layers: [
+      { albedo: "asset:textures/grass-mips.png", normal: "", mask: "", tiling: 4, tint: "#ffffff", details: [{ ...GRASS, distance: OUTCROP.grassDistance, castShadows: true, wind: 1 }] },
+      { albedo: "asset:textures/rock-mips.png", normal: "", mask: "", tiling: 3, tint: "#ffffff" },
+    ],
+    triplanarAngle: 45,
+  };
+}
+
+/** The outcrop's node as `place` reads one: where its own origin (its sheet's least x and z, height 0) stands, its turn and its scale. */
+export function outcropNode() {
+  const half = OUTCROP.size / 2, turned = { position: [0, 0, 0], rotation: OUTCROP.rotation, scale: OUTCROP.scale };
+  const [cx, cz] = OUTCROP.centre, middle = place(turned, [half, 0, half]);
+  return { position: [r3(cx - middle[0]), r3(groundAt(cx, cz) - OUTCROP.sink - middle[1]), r3(cz - middle[2])], rotation: OUTCROP.rotation, scale: OUTCROP.scale };
+}
+
+/** The outcrop's point at its own (u, v) metres, on its surface, in the world. */
+export const outcropAt = (u, v) => place(outcropNode(), [u, outcropHeight(u, v) * OUTCROP.height, v]);
+
 // --- materials and the scene ------------------------------------------------------------------------------------------------
 
 const MATERIAL = "myco.material@1";
@@ -249,6 +319,16 @@ export function scene() {
       ],
     });
   }
+  // The outcrop: a terrain on its own (no `tile`), turned and scaled by its node.
+  const outcrop = outcropNode();
+  nodes.push({
+    id: OUTCROP.name,
+    name: OUTCROP.name,
+    components: [
+      transform(outcrop.position, outcrop.rotation, outcrop.scale),
+      { type: "engine.Terrain", data: { terrain: `asset:terrain/${OUTCROP.name}.terrain.json`, castShadows: true, lodBias: 1, contributeGI: false } },
+    ],
+  });
   for (const o of objects()) {
     nodes.push({ id: o.id, name: o.name, components: [transform(o.position, o.rotation, o.scale), { type: "engine.MeshRenderer", data: { mesh: o.mesh, material: `asset:materials/${o.material}.material.json`, castShadows: true, receiveShadows: true } }] });
   }
@@ -346,6 +426,65 @@ export function lodMap(eye = CAMERA.position) {
 
 // --- the layout check ----------------------------------------------------------------------------------------------------------
 
+/** The outcrop's summit, in its own (u, v) metres: the highest of its samples. */
+export function outcropSummit() {
+  const n = OUTCROP.resolution, cell = OUTCROP.size / (n - 1);
+  let best = [0, 0], high = -1;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (outcropHeight(i * cell, j * cell) > high) (high = outcropHeight(i * cell, j * cell)), (best = [i * cell, j * cell]);
+  return best;
+}
+
+/**
+ * Where the outcrop fails at `stations`: a corner of its sheet or its summit outside the frame; a summit the ground
+ * hides from the camera, or one that does not stand clear of the ground; a sheet all under the ground or all over it
+ * (it is meant to rise out of the ground: one edge up, one down); an object of the scene standing in it; or a node whose
+ * turn and scale would not show (no turn about each axis, or two axes scaled alike). Returns sentences.
+ */
+export function outcropProblems(sts = stations(), margin = 0.03, outcrop = OUTCROP, node = outcropNode()) {
+  const problems = [], size = outcrop.size, at = (u, v) => place(node, [u, outcropHeight(u, v) * outcrop.height, v]);
+  const sheet = [[0, 0], [size, 0], [0, size], [size, size]].map(([u, v]) => place(node, [u, 0, v]));
+  const [su, sv] = outcropSummit(), summit = at(su, sv);
+  for (const s of sts) {
+    const v = viewAt(s, CAMERA);
+    sheet.forEach((p, i) => v.inFrame(p, margin) || problems.push(`${s.name}: the outcrop's corner ${i} leaves the frame`));
+    if (!v.inFrame(summit, margin)) problems.push(`${s.name}: the outcrop's summit leaves the frame`);
+  }
+  // The sight line from the camera to the summit, and to the middle of the sheet's near half, clears the tiles' ground.
+  for (const [what, p] of [["summit", summit], ["near slope", at(size / 2, size / 4)]]) {
+    for (let k = 1; k < 64; k++) {
+      const q = add(CAMERA.position, scale3(sub(p, CAMERA.position), k / 64));
+      if (groundAt(q[0], q[2]) > q[1]) {
+        problems.push(`the ground hides the outcrop's ${what} from the camera`);
+        break;
+      }
+    }
+  }
+  if (summit[1] - groundAt(summit[0], summit[2]) < 2) problems.push(`the outcrop's summit stands ${r3(summit[1] - groundAt(summit[0], summit[2]))} m over the ground: under 2`);
+  const clear = sheet.map((p) => p[1] - groundAt(p[0], p[2]));
+  if (Math.max(...clear) < 0.5 || Math.min(...clear) > -0.5) problems.push(`the outcrop's sheet does not rise out of the ground: its corners stand ${clear.map(r3).join(", ")} m off it`);
+  // No object of the scene stands in its box on the ground, and it hides no object's upper half from the camera: no
+  // point of the sight lines to an object's middle and to its top is under its surface (the point in the outcrop's
+  // own metres, by its three axes, which stand square to each other).
+  const xs = sheet.map((p) => p[0]), zs = sheet.map((p) => p[2]);
+  const origin = place(node, [0, 0, 0]), axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map((e) => sub(place(node, e), origin));
+  const own = (p) => axes.map((e) => (e[0] * (p[0] - origin[0]) + e[1] * (p[1] - origin[1]) + e[2] * (p[2] - origin[2])) / (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]));
+  for (const o of objects()) {
+    if (o.position[0] > Math.min(...xs) - 2 && o.position[0] < Math.max(...xs) + 2 && o.position[2] > Math.min(...zs) - 2 && o.position[2] < Math.max(...zs) + 2) problems.push(`${o.name} stands in the outcrop's box`);
+    const hidden = (target) => {
+      for (let k = 1; k < 256; k++) {
+        const [u, h, v] = own(add(CAMERA.position, scale3(sub(target, CAMERA.position), k / 256)));
+        if (u >= 0 && u <= size && v >= 0 && v <= size && h <= outcropHeight(u, v) * outcrop.height + 0.25) return true;
+      }
+      return false;
+    };
+    if (hidden(o.position) || hidden(place(o, [0, 0.5, 0]))) problems.push(`the outcrop hides ${o.name} from the camera`);
+  }
+  const [yaw, pitch] = node.rotation, [sx, sy, sz] = node.scale;
+  if (Math.abs(yaw) < 10 || Math.abs(pitch) < 5) problems.push("the outcrop is not turned about two axes");
+  if (Math.min(Math.abs(sx - sy), Math.abs(sy - sz), Math.abs(sx - sz)) < 0.2) problems.push("the outcrop's axes are not each scaled apart from the others");
+  return problems;
+}
+
 /**
  * Where the layout fails at `stations`: an object with a corner outside the frame (with `margin` to spare), a caster whose
  * top's shadow on the ground at its foot falls outside the frame, an object that sinks into the ground or floats clear of
@@ -368,6 +507,7 @@ export function layoutProblems(list = objects(), sts = stations(), margin = 0.03
     if (SHAPE[o.mesh] === "box" && (low > 1.5 || low < -2.5)) problems.push(`${o.name} stands ${r3(low)} m off the ground`);
   }
   if (CAMERA.position[1] < groundAt(CAMERA.position[0], CAMERA.position[2]) + 1) problems.push("the camera is under the ground");
+  problems.push(...outcropProblems(sts, margin));
   const { grid, seams } = lodMap();
   const levels = new Set(grid);
   if (levels.size < 2) problems.push(`every patch is at one level (${[...levels]}): near and far tiles must differ`);
@@ -392,6 +532,9 @@ export function files() {
     out.set(`terrain/${name}.heightmap.png`, encodeSamples(TILE.resolution, TILE.resolution, 1, 16, tileHeights(ix, iz)));
     out.set(`terrain/${name}.splat.png`, encodeSamples(TILE.resolution, TILE.resolution, 4, 8, tileSplat(ix, iz)));
   }
+  out.set(`terrain/${OUTCROP.name}.terrain.json`, json(outcropTerrain()));
+  out.set(`terrain/${OUTCROP.name}.heightmap.png`, encodeSamples(OUTCROP.resolution, OUTCROP.resolution, 1, 16, outcropHeights()));
+  out.set(`terrain/${OUTCROP.name}.splat.png`, encodeSamples(OUTCROP.resolution, OUTCROP.resolution, 4, 8, outcropSplat()));
   for (const kind of ["grass", "rock"]) {
     out.set(`textures/${kind}-mips.png`, encodeSamples(64, 64, 4, 8, layerTexture(kind)));
     out.set(`textures/${kind}-mips.png.meta.json`, json({ format: "myco.import@1", wrap: "repeat", filter: "linear", mipmaps: true }));
