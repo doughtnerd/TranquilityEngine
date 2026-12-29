@@ -625,6 +625,142 @@ fn a_world_whose_views_draw_no_cluster_asks_for_no_kernel_of_theirs() {
     assert_eq!(first_frame_drawn(&mut world, &mut kinds), [] as [&str; 0]);
 }
 
+// FX35 (K57's end): a bin's own pipelines (its material's, over the clusters' vertices: the geometry pass's, the
+// colour pass's and the cascades') are asked for while its mesh is still drawn plain, from the frame the mesh names
+// its model, so the frame that flags the drawable draws its clusters at once.
+
+/// The drawable as the host leaves it until the core has settled: seen and casting, not `CLUSTERED` yet.
+const PLAIN: u16 = drawable_flags::VISIBLE | drawable_flags::OCCLUDABLE | drawable_flags::CAST_SHADOW;
+
+/// Pipelines pending, ready and failed.
+fn pipelines(world: &World) -> [u32; 3] {
+    *world.scene.host.core.pipeline.pipelines.stats()
+}
+
+/// A world whose cluster mesh is still drawn plain (its rows there, its mesh naming its model), run until the core
+/// has no pipeline left to make.
+fn settled_plain(kinds: &mut BuiltIn) -> World {
+    let mut world = World::bare(kinds);
+    world.flags(PLAIN);
+    world.warm(kinds);
+    assert_eq!(pipelines(&world)[0], 0, "none pending");
+    world
+}
+
+/// The frame that flags the drawable (its records and pages handed over), and what it drew through clusters in the
+/// geometry pass, the colour pass and the cascades.
+fn first_clustered(world: &mut World, kinds: &mut BuiltIn) -> [usize; 3] {
+    world.flags(CASTER);
+    world.hand(kinds);
+    let log = world.next(kinds);
+    [GEOMETRY, COLOUR, kinds_host::CASCADE].map(|label| indirect(&log, label).len())
+}
+
+#[test]
+fn a_bin_s_pipelines_are_made_while_its_mesh_is_still_drawn_plain() {
+    let mut kinds = BuiltIn::default();
+    let mut world = settled_plain(&mut kinds);
+    let [_, ready, failed] = pipelines(&world);
+    assert_eq!(failed, 0);
+    let log = world.next(&mut kinds);
+    assert!(indirect(&log, GEOMETRY).is_empty(), "the mesh is drawn plain: no cluster draw");
+    assert!(indirect(&log, COLOUR).is_empty());
+    assert!(indirect(&log, kinds_host::CASCADE).is_empty());
+
+    let [geometry, colour, cascades] = first_clustered(&mut world, &mut kinds);
+    assert_eq!(pipelines(&world), [0, ready, 0], "the first clustered frame asks for no pipeline not made already");
+    assert_eq!(geometry, 2, "the bin and its late bin, in the frame the drawable is flagged");
+    assert_eq!(colour, 2);
+    assert!(cascades > 0, "and its casters in the cascades");
+}
+
+#[test]
+fn a_bin_s_pipelines_are_made_again_on_a_device_made_again_while_its_mesh_is_drawn_plain() {
+    let mut kinds = BuiltIn::default();
+    let mut world = settled_plain(&mut kinds);
+    world.scene.restore();
+    world.scene.commit_meshes();
+    for _ in 0..clusters_frame_host::WARM {
+        world.frame(&mut kinds);
+    }
+    let [pending, ready, _] = pipelines(&world);
+    assert_eq!(pending, 0);
+    let [geometry, colour, cascades] = first_clustered(&mut world, &mut kinds);
+    assert_eq!(pipelines(&world)[..2], [0, ready]);
+    assert_eq!([geometry, colour], [2, 2]);
+    assert!(cascades > 0);
+}
+
+#[test]
+fn a_bin_a_plain_mesh_will_change_the_key_of_has_that_key_made_while_the_bin_is_drawn() {
+    use render_abi::tables::{mesh_streams, mesh_vertex_layout, surface_flags};
+    use render_abi::Mesh;
+    let mut kinds = BuiltIn::default();
+    // an instance drawn by its clusters, of a mesh without colours, in a material that multiplies by them
+    let mut world = World::new(&mut kinds);
+    let material = world.scene.made.material_handle;
+    world.scene.host.material_surface_flags(material, surface_flags::CORE_COMPOSES | surface_flags::VERTEX_COLOR);
+    // and a mesh with colours in the same material, still drawn plain: once flagged, the bin draws colours
+    let mesh = world.scene.host.cube_streams(
+        &mut world.scene.device,
+        mesh_vertex_layout::POSITION_NORMAL_UV,
+        mesh_streams::COLOR,
+    );
+    let log_rows = world.scene.host.capacities.log_rows;
+    let (column, row) = (Mesh::cluster_model.index(), gbuffer_host::common::row(mesh));
+    let groups = gbuffer_host::common::all_groups();
+    let model = world.model as u32;
+    gbuffer_host::common::write(&mut world.scene.host.core, Mesh::DESC.id, column, row, model, groups, log_rows);
+    let batch = world.scene.host.batch(mesh, material);
+    let drawable = world.scene.host.drawable(batch, kinds_host::cube_at([1.0, 0.0, 3.0], 1.0));
+    world.drawable = gbuffer_host::common::row(drawable);
+    world.flags(drawable_flags::VISIBLE);
+    world.warm(&mut kinds);
+    let before = pipelines(&world);
+    assert_eq!(before[0], 0);
+    let log = world.next(&mut kinds);
+    assert_eq!(early(&kinds).plan().instances(), 1);
+    assert_eq!(indirect(&log, GEOMETRY).len(), 2);
+
+    world.begin();
+    world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED);
+    world.scene.device.inner.take_log();
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    let log = world.scene.device.inner.take_log();
+    assert_eq!(early(&kinds).plan().instances(), 2);
+    assert_eq!(pipelines(&world), before, "the bin's new key was made while the mesh was plain");
+    for label in [GEOMETRY, COLOUR] {
+        assert_eq!(indirect(&log, label).len(), 2, "{label}: the bin, early and late, with no frame missed");
+    }
+}
+
+#[test]
+fn a_mesh_no_view_draws_through_clusters_has_no_pipeline_of_a_bin_asked_for() {
+    /// The pipelines the geometry pass, the colour pass and the cascades have made once nothing is pending, in a
+    /// world whose cluster mesh is drawn plain, with a cluster view or without.
+    fn made(clusters: bool) -> [usize; 3] {
+        let mut kinds = BuiltIn::default();
+        let mut world = World::bare(&mut kinds);
+        world.flags(PLAIN);
+        if !clusters {
+            // (the frame `bare` left begun has the flag written already)
+            world.clusters = false;
+            world.begin();
+        }
+        world.warm(&mut kinds);
+        assert_eq!(pipelines(&world)[0], 0);
+        let log = world.scene.device.inner.log();
+        ["gbuffer/all/scene", "colour/all/scene", "shadows/solid/cascades"].map(|label| {
+            log.made_of(render_null::MadeKind::Pipeline)
+                .filter(|made| made.label == label)
+                .count()
+        })
+    }
+    // the cubes' own, which the mesh is drawn with while it is plain; and with a cluster view the bin's beside each
+    assert_eq!(made(false), [1, 1, 1], "no cluster view: no pipeline of a bin");
+    assert_eq!(made(true), [2, 2, 2]);
+}
+
 #[test]
 fn a_device_lost_and_restored_culls_and_draws_the_same() {
     let mut kinds = BuiltIn::default();

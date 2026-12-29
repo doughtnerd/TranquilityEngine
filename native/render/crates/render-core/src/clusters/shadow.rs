@@ -122,6 +122,13 @@ pub struct Shadows {
     bin_of: Vec<[u32; 2]>,
     /// The solid bins, by sidedness and winding: as `bin_of`.
     solid: [[u32; 2]; 4],
+    /// The shadow bins to come ([`Shadows::ahead_for`]), and the frame each was last noted in (plus 1): by material
+    /// row and winding, and for the solid ones by sidedness and winding.
+    ahead: Vec<Bin>,
+    ahead_of: Vec<u32>,
+    ahead_solid: [u32; 4],
+    /// The frame (plus 1) a bin was last asked for in, drawn or to come.
+    serial: u32,
     /// By [`Slot::key`]: what the row needed when last counted; 0: never counted.
     needs: [Room; LAYERS_MOST * 2],
     /// Layers a still or whole row drew while it wanted a group the pool had not, and the store has not changed
@@ -147,6 +154,10 @@ impl Default for Shadows {
             bins: Vec::new(),
             bin_of: Vec::new(),
             solid: [[0; 2]; 4],
+            ahead: Vec::new(),
+            ahead_of: Vec::new(),
+            ahead_solid: [0; 4],
+            serial: 0,
             needs: [Room::default(); LAYERS_MOST * 2],
             waiting: 0,
             version_seen: 0,
@@ -156,6 +167,35 @@ impl Default for Shadows {
             visible: 0,
         }
     }
+}
+
+/// What a surface of material row `material` (0: none, a solid caster) casts as on an instance that mirrors or not:
+/// whether its caster has a bin of its own (tested or coded), whether it is drawn from both sides, and whether its
+/// winding parts it. `None` for a surface that casts nothing (the module's notes, "A shadow bin").
+fn casts_as(c: &Materials<'_>, material: u32, mirrored: bool) -> Option<(bool, bool, bool)> {
+    let at = material as usize;
+    let mut two_sided = false;
+    let mut own = false;
+    if material != 0 {
+        let (Some(&bits), Some(&surface)) = (c.flags.get(at), c.surface.get(at)) else {
+            return None;
+        };
+        // its shader's code or a plugin's may move the caster or cut it (`mesh.rs`' `brings_code`)
+        let coded = c.shader.get(at).is_some_and(|&shader| shader != 0)
+            || c.features.get(at).is_some_and(|&features| features != [0, 0]);
+        if bits & material_flags::CASTS == 0
+            || (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
+            || (bits & material_flags::SHADOW_MOVES != 0 && !coded)
+        {
+            return None;
+        }
+        two_sided = bits & material_flags::DOUBLE_SIDED != 0;
+        let tested = surface == material_surface::CUTOUT
+            && (c.texture.get(at).is_some_and(|&texture| texture != 0) || coded);
+        own = coded || tested;
+    }
+    // nothing is culled from both sides, so the winding does not part such casters
+    Some((own, two_sided, mirrored && !two_sided))
 }
 
 /// The room a queue has for a need of `need` items: half as much again, a power of two, inside the bounds.
@@ -182,11 +222,22 @@ impl Shadows {
                 .bin_of
                 .try_reserve_exact(materials.saturating_sub(self.bin_of.len()))
                 .is_err()
+            || self
+                .ahead
+                .try_reserve_exact(super::plan::BINS_AHEAD.saturating_sub(self.ahead.len()))
+                .is_err()
+            || self
+                .ahead_of
+                .try_reserve_exact(materials.saturating_sub(self.ahead_of.len()))
+                .is_err()
         {
             return false;
         }
         if self.bin_of.len() < materials {
             self.bin_of.resize(materials, [0; 2]);
+        }
+        if self.ahead_of.len() < materials {
+            self.ahead_of.resize(materials, 0);
         }
         true
     }
@@ -197,6 +248,7 @@ impl Shadows {
         self.views_left_out = 0;
         self.surfaces_without_bin = 0;
         self.bins.clear();
+        self.ahead.clear();
         self.items = 0;
         self.visible = 0;
     }
@@ -235,28 +287,10 @@ impl Shadows {
     /// `serial` is the frame's ([`super::plan::Plan::build`]'s).
     pub fn bin_for(&mut self, c: &Materials<'_>, material: u32, mirrored: bool, serial: u32) -> u32 {
         let at = material as usize;
-        let mut two_sided = false;
-        let mut own = false;
-        if material != 0 {
-            let (Some(&bits), Some(&surface)) = (c.flags.get(at), c.surface.get(at)) else {
-                return NONE;
-            };
-            // its shader's code or a plugin's may move the caster or cut it (`mesh.rs`' `brings_code`)
-            let coded = c.shader.get(at).is_some_and(|&shader| shader != 0)
-                || c.features.get(at).is_some_and(|&features| features != [0, 0]);
-            if bits & material_flags::CASTS == 0
-                || (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
-                || (bits & material_flags::SHADOW_MOVES != 0 && !coded)
-            {
-                return NONE;
-            }
-            two_sided = bits & material_flags::DOUBLE_SIDED != 0;
-            let tested = surface == material_surface::CUTOUT
-                && (c.texture.get(at).is_some_and(|&texture| texture != 0) || coded);
-            own = coded || tested;
-        }
-        // nothing is culled from both sides, so the winding does not part such casters
-        let mirrored = mirrored && !two_sided;
+        let Some((own, two_sided, mirrored)) = casts_as(c, material, mirrored) else {
+            return NONE;
+        };
+        self.serial = serial;
         let known = if own {
             match self.bin_of.get_mut(at * 2 + usize::from(mirrored)) {
                 Some(known) => known,
@@ -280,6 +314,47 @@ impl Shadows {
             mirrored,
         });
         bin
+    }
+
+    /// Notes the shadow bin to come of a surface of material row `material` on an instance that mirrors or not,
+    /// whose drawable casts and is not drawn by its clusters yet (FX35; `plan.rs`' notes, "A bin to come"): the
+    /// bin [`Self::bin_for`] will give it. Nothing for a surface that casts nothing, and past the room.
+    pub fn ahead_for(&mut self, c: &Materials<'_>, material: u32, mirrored: bool, serial: u32) {
+        let Some((own, two_sided, mirrored)) = casts_as(c, material, mirrored) else {
+            return;
+        };
+        self.serial = serial;
+        let stamp = if own {
+            match self.ahead_of.get_mut(material as usize * 2 + usize::from(mirrored)) {
+                Some(stamp) => stamp,
+                None => return,
+            }
+        } else {
+            &mut self.ahead_solid[usize::from(two_sided) * 2 + usize::from(mirrored)]
+        };
+        if *stamp == serial || self.ahead.len() == self.ahead.capacity() {
+            return;
+        }
+        *stamp = serial;
+        self.ahead.push(Bin {
+            material: if own { material } else { 0 },
+            two_sided,
+            mirrored,
+        });
+    }
+
+    /// The shadow bins to come: those [`Self::ahead_for`] noted that are no bin of the frame (whose draw asks for
+    /// its pipeline itself).
+    pub fn ahead(&self) -> impl Iterator<Item = &Bin> + '_ {
+        self.ahead.iter().filter(|bin| {
+            let winding = usize::from(bin.mirrored);
+            let known = if bin.material != 0 {
+                self.bin_of.get(bin.material as usize * 2 + winding).copied()
+            } else {
+                Some(self.solid[usize::from(bin.two_sided) * 2 + winding])
+            };
+            known.is_none_or(|known| known[0] != self.serial)
+        })
     }
 
     /// Finds the frame's shadow views from its pass rows and gives each its rooms and its places after the

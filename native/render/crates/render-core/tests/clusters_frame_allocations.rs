@@ -94,6 +94,29 @@ fn a_steady_frame_that_asks_for_the_kernels_ahead_allocates_nothing() {
     }
 }
 
+/// FX35: a mesh still drawn plain whose bins' pipelines are asked for ahead (a record a bin to come in the cameras'
+/// lists and in the cascades' that draw) costs no allocation once they are made.
+#[test]
+fn a_steady_frame_that_asks_for_a_bin_s_pipelines_ahead_allocates_nothing() {
+    use render_abi::drawable_flags;
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    let plain = drawable_flags::VISIBLE | drawable_flags::OCCLUDABLE | drawable_flags::CAST_SHADOW;
+    world.flags(plain);
+    world.warm(&mut kinds);
+    assert_eq!(world.scene.host.core.pipeline.pipelines.stats()[0], 0, "none pending");
+    for step in 0..4 {
+        world.begin();
+        // (it moves, so the cascades are drawn again and ask too)
+        if step % 2 == 1 {
+            world.flags(plain);
+        }
+        let mut status = Status::NotReady;
+        assert_eq!(allocations(|| status = world.end(&mut kinds)), 0);
+        assert_eq!(status, Status::Ok);
+    }
+}
+
 /// The frame that says the clusters stopped drawing (register K-c), the frames after it and those that draw them
 /// again allocate nothing either.
 #[test]

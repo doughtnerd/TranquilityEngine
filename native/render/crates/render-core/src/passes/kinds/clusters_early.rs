@@ -86,8 +86,16 @@
 //! ([`Plan::wanted`]) asks for the kernels whether or not it has an instance to cull: the cameras' both phases
 //! (`clusters_late.rs` asks for its own) and, where the frame's settings give the sun cascades, the shadow views'.
 //! So a mesh that starts to be drawn by its clusters does not wait for them. On a device they have no layouts on,
-//! [`KERNELS_PASS`] is declared to make them, and the keys are asked for in the frame after. A bin's own pipelines
-//! (its material's, with this kind's chunks) are asked for by its first draw, as a mesh's are.
+//! [`KERNELS_PASS`] is declared to make them, and the keys are asked for in the frame after.
+//!
+//! **So are a bin's own pipelines** (its material's, with this kind's chunks; FX35, K57's end): the geometry
+//! pass's, the colour pass's and the cascades'. The passes own those keys and ask for each record's, so the kind
+//! gives every cluster view a record of each bin to come (`plan.rs`: the bins of a drawable that is seen, not
+//! flagged `CLUSTERED` yet, and whose mesh names a live model) that is keyed as the bin's draws will be and draws
+//! nothing ([`bin_record`]; the scene passes' `scene::warms`), and every cascade row the clusters draw into one of
+//! each shadow bin to come ([`caster_record`]; such a row is in the frame only when its layer is drawn, which the
+//! frame a caster comes in and the frame the clusters start to draw in both are). Nothing is given where no view
+//! draws clusters, and a bin the frame draws asks by its draw.
 //!
 //! **Streaming** (task D8b″; `crate::clusters::streaming`). The cuts of both phases mark the groups they drew and
 //! the finer groups they found out of the pool ([`COUNTED`]'s marks). [`MARKS_PASS`], declared before the tonemap's module (so
@@ -106,8 +114,10 @@
 use alloc::vec::Vec;
 
 use render_abi::tables::{
-    caster_key, material_flags, material_surface, mesh_vertex_layout, pass_name, surface_flags,
+    caster_key, material_flags, material_surface, mesh_vertex_layout, pass_flags, pass_kind, pass_name,
+    surface_flags,
 };
+use render_abi::Pass as PassRow;
 use render_device::readback::READBACK_KEEP_FRAMES;
 use render_device::{
     buffer_usage, ComputePipelineDesc, Device, DeviceError, ReadbackId, ReadbackState, ShaderId,
@@ -210,6 +220,120 @@ const fn corner_layout(coloured: bool) -> u16 {
     } else {
         mesh_vertex_layout::POSITION_NORMAL_UV
     }
+}
+
+/// What a scene pass keys a draw of `bin` by, as a record of this kind over `corners`: its vertices' layout, its
+/// material's variant, shader and maps, and its winding. The bin's draws add where their clusters are; a bin to
+/// come's record is this alone, which draws nothing (no instance) and is asked for all the same.
+fn bin_record(plan: &ViewPlan<'_>, bin: &plan::Bin, corners: BufferSlot) -> DrawRecord {
+    let c = plan.tables;
+    let material = bin.material;
+    let at = material as usize;
+    let mut variant = GeometryVariant::NORMAL | GeometryVariant::UV;
+    // as a mesh's range of a mesh with tangents: the pages' stored tangents, which the pull hands the
+    // template (`clusters_pull.wgsl`), so a tangent-space normal map is read in the mesh's own frame
+    if bin.tangents {
+        variant |= GeometryVariant::TANGENT;
+    }
+    let mut maps = 0u8;
+    let mut needs_base = false;
+    if material != 0 {
+        if c.material_surface[at] == material_surface::CUTOUT {
+            variant |= GeometryVariant::CUTOUT;
+        }
+        if c.material_flags[at] & material_flags::DOUBLE_SIDED != 0 {
+            variant |= GeometryVariant::TWO_SIDED;
+        }
+        if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
+            variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
+        }
+        // as a mesh of the material (`passes/kinds/mesh.rs`): an object-space normal map's frame is the
+        // cluster's instance's (`clusters_scene.wgsl`), a hashed cutout's threshold is made from the
+        // pulled vertex, and its meshes' colours are pulled where it multiplies by them.
+        if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_OBJECT_SPACE != 0 {
+            variant |= GeometryVariant::NORMAL_MAP_OBJECT_SPACE;
+        }
+        if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
+            variant |= GeometryVariant::ALPHA_HASHED;
+        }
+        if bin.coloured {
+            variant |= GeometryVariant::VERTEX_COLOR;
+        }
+        maps = plan.maps(material);
+        for (texture, handles) in c.material_textures.iter().enumerate() {
+            if handles.get(at).is_none_or(|&handle| handle == 0) {
+                maps &= !(1 << texture);
+            }
+        }
+        needs_base = c.material_surface[at] == material_surface::CUTOUT
+            && c.material_textures[0]
+                .get(at)
+                .is_some_and(|&handle| handle != 0);
+        if needs_base {
+            maps |= BASE_MAP;
+        }
+    }
+    let winding = if bin.mirrored { raster::MIRRORED } else { 0 };
+    DrawRecord::own(ClustersEarly::KEY, corners, BufferSlot::NONE)
+        .with_vertices(corner_layout(bin.coloured), 0, false)
+        .with_surface(material, variant, winding)
+        .with_shader(c.material_shader.words(at))
+        .with_maps(maps, if needs_base { BASE_MAP } else { 0 })
+}
+
+/// What a shadow pass keys a caster of `bin` by, as a record of this kind over `corners`: the caster a mesh of the
+/// bin's material is drawn as (`mesh.rs`' `caster_range`). As [`bin_record`]: the bin's draw adds its clusters.
+fn caster_record(plan: &CasterPlan<'_>, bin: &shadow::Bin, corners: BufferSlot) -> DrawRecord {
+    let c = plan.tables;
+    // solid for row 0, which is every material with nothing to test and no code
+    let at = bin.material as usize;
+    let shader = c.material_shader.words(at);
+    let coded = brings_code(&shader);
+    let mut variant = caster_key::NORMAL | caster_key::UV;
+    if bin.two_sided {
+        variant |= caster_key::DOUBLE_SIDED;
+    }
+    let mut tested = 0;
+    // a cutout tests its texture, or runs its own code over the white fallback's alpha
+    if at != 0
+        && at < c.material_surface.len()
+        && c.material_surface[at] == material_surface::CUTOUT
+        && (c.material_texture[at] != 0 || coded)
+    {
+        variant |= caster_key::CUTOUT;
+        let radians = c.material_rotation[at];
+        if radians != 0.0 && radians.is_finite() {
+            variant |= u32::from(CASTER_TURN);
+        }
+        // K29: the hash is taken at the pulled position (`clusters_caster.wgsl`: the contract's `rest`)
+        if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
+            variant |= CASTER_HASHED;
+        }
+        tested = bin.material;
+    }
+    // nothing is culled from both sides, so the winding does not matter there
+    let winding = if bin.mirrored && !bin.two_sided { raster::MIRRORED } else { 0 };
+    let mut record = DrawRecord::own(ClustersEarly::KEY, corners, BufferSlot::NONE)
+        .with_vertices(corner_layout(false), 0, false)
+        .with_shader(shader)
+        .with_surface(tested, variant as u16, winding);
+    // a shader that is not the built-in reads the row's own block and textures (seam S0h)
+    if shader != ShaderWords::default() {
+        record = record.with_own(bin.material);
+    }
+    record
+}
+
+/// Whether pass row `row` is a cascade's that the clusters draw into (`shadow.rs`, "A shadow view"): where a shadow
+/// bin to come is asked for, whether or not the frame has a shadow view yet.
+fn is_shadow_row(frame: &FrameContext, row: usize) -> bool {
+    let passes = frame.scene.passes();
+    if row >= usize::from(frame.settings.pass_count).min(passes.capacity() as usize) {
+        return false;
+    }
+    // SAFETY: read between the plan that published the tables and the frame's last pass; nothing writes them.
+    let (kinds, flags) = unsafe { (passes.column(PassRow::kind), passes.column(PassRow::flags)) };
+    kinds[row] == pass_kind::CASCADE && flags[row] & pass_flags::CLUSTERS != 0
 }
 /// The template's instance record.
 const INSTANCE_BYTES: u64 = 144;
@@ -1469,184 +1593,39 @@ impl Kind for ClustersEarly {
 
     fn view_draws(&mut self, plan: &mut ViewPlan<'_>) {
         self.plan.build(plan.frame);
-        if !self.plan.draws() {
-            return;
-        }
         let Some(slot) = self.plan.slot_of(plan.view as u32) else {
             return;
         };
-        // no page is in: no cluster has a vertex to pull
-        let Some(pool) = self.store.pool() else {
-            return;
-        };
-        if self.store.models() == 0 {
-            return;
-        }
-        let first_bin = self.plan.views[slot].first_bin;
-        let late_first_bin = self.plan.late_first_bin(slot);
-        let corners = plan.buffer(Buffer::Graph(CORNERS));
-        let instance = plan.buffer(Buffer::Graph(INSTANCE));
-        let args = plan.buffer(Buffer::Graph(ARGS));
-        let data = [
-            plan.buffer(Buffer::Graph(LIST)),
-            plan.buffer(Buffer::Graph(INSTANCES)),
-            plan.buffer(Buffer::Graph(RECORDS)),
-            plan.buffer(Buffer::Graph(pool.name)),
-        ];
-        let c = plan.tables;
-        for (b, bin) in self.plan.bins().iter().enumerate() {
-            let material = bin.material;
-            let at = material as usize;
-            let mut variant = GeometryVariant::NORMAL | GeometryVariant::UV;
-            // as a mesh's range of a mesh with tangents: the pages' stored tangents, which the pull hands the
-            // template (`clusters_pull.wgsl`), so a tangent-space normal map is read in the mesh's own frame
-            if bin.tangents {
-                variant |= GeometryVariant::TANGENT;
+        self.bin_draws(plan, slot);
+        // the bins to come (the module's notes, "The kernels are asked for ahead"): a record each that draws
+        // nothing and is keyed as the bin's draws will be, which the scene passes ask for (`scene::warms`)
+        for bin in self.plan.ahead() {
+            if plan.is_full() {
+                break;
             }
-            let mut maps = 0u8;
-            let mut needs_base = false;
-            if material != 0 {
-                if c.material_surface[at] == material_surface::CUTOUT {
-                    variant |= GeometryVariant::CUTOUT;
-                }
-                if c.material_flags[at] & material_flags::DOUBLE_SIDED != 0 {
-                    variant |= GeometryVariant::TWO_SIDED;
-                }
-                if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
-                    variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
-                }
-                // as a mesh of the material (`passes/kinds/mesh.rs`): an object-space normal map's frame is the
-                // cluster's instance's (`clusters_scene.wgsl`), a hashed cutout's threshold is made from the
-                // pulled vertex, and its meshes' colours are pulled where it multiplies by them.
-                if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_OBJECT_SPACE != 0 {
-                    variant |= GeometryVariant::NORMAL_MAP_OBJECT_SPACE;
-                }
-                if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
-                    variant |= GeometryVariant::ALPHA_HASHED;
-                }
-                if bin.coloured {
-                    variant |= GeometryVariant::VERTEX_COLOR;
-                }
-                maps = plan.maps(material);
-                for (texture, handles) in c.material_textures.iter().enumerate() {
-                    if handles.get(at).is_none_or(|&handle| handle == 0) {
-                        maps &= !(1 << texture);
-                    }
-                }
-                needs_base = c.material_surface[at] == material_surface::CUTOUT
-                    && c.material_textures[0]
-                        .get(at)
-                        .is_some_and(|&handle| handle != 0);
-                if needs_base {
-                    maps |= BASE_MAP;
-                }
-            }
-            // the bin's clusters are counted on the GPU: the triangles drawn are the counters', read back
-            let call = |global: u32| Call::Indirect {
-                buffer: args,
-                offset: global * (DRAW_ARGS_WORDS * 4) as u32,
-                triangles: 0,
-            };
-            let winding = if bin.mirrored { raster::MIRRORED } else { 0 };
-            let early = DrawRecord::own(Self::KEY, corners, BufferSlot::NONE)
-                .with_vertices(corner_layout(bin.coloured), 0, false)
-                .with_instances(Instances::Buffers {
-                    buffers: [instance, BufferSlot::NONE],
-                    first: 0,
-                    count: 1,
-                })
-                .with_call(call(first_bin + b as u32))
-                .with_surface(material, variant, winding)
-                .with_shader(c.material_shader.words(at))
-                .with_maps(maps, if needs_base { BASE_MAP } else { 0 })
-                .with_data(&data);
-            plan.push(early);
-            // the bin again for what the late phase uncovers: the view's late bin, drawn after it is filled
-            let mut late = early.with_call(call(late_first_bin + b as u32));
-            late.raster |= raster::LATE;
-            plan.push(late);
+            plan.push(bin_record(plan, bin, BufferSlot::NONE));
         }
     }
 
     /// A shadow view's draws (task D8b4): one indirect record a shadow bin, in the cascade row the view is of. A
     /// row that is no shadow view of the frame (a plain map's, a local light's, a cascade's on a frame the
-    /// clusters do not draw in) gets none.
+    /// clusters do not draw in) gets none. Then, in every cascade row the clusters draw into, the shadow bins to
+    /// come: a record each that draws nothing, for its key (as [`Self::view_draws`] gives a view).
     fn caster_draws(&mut self, plan: &mut CasterPlan<'_>) {
-        let frame = plan.frame.settings.frame;
-        // the kernels that fill the bins were declared this frame (`setup_frame`, which every shadow pass's setup
-        // follows): without them the buffers below may not be there
-        if self.shadow_culled != Some(frame) {
+        self.shadow_bin_draws(plan);
+        if !is_shadow_row(plan.frame, plan.row) {
             return;
         }
-        let Some(n) = self.plan.shadows.slot_of(plan.row as u32) else {
-            return;
+        // (the pass counts a record's instances from its base, and drops one before it: `caster_draws::plan_row`)
+        let none = Instances::Packed {
+            first: plan.instance_base,
+            count: 0,
         };
-        let Some(pool) = self.store.pool() else {
-            return;
-        };
-        let first_bin = self.plan.shadows.views()[n].first_bin;
-        let corners = plan.buffer(Buffer::Graph(CORNERS));
-        let worlds = plan.buffer(Buffer::Graph(WORLDS));
-        let args = plan.buffer(Buffer::Graph(ARGS));
-        let data = [
-            plan.buffer(Buffer::Graph(LIST)),
-            plan.buffer(Buffer::Graph(INSTANCES)),
-            plan.buffer(Buffer::Graph(RECORDS)),
-            plan.buffer(Buffer::Graph(pool.name)),
-        ];
-        let c = plan.tables;
-        for (b, bin) in self.plan.shadows.bins().iter().enumerate() {
-            // the caster a mesh of the bin's material is drawn as (`mesh.rs`' `caster_range`): solid for row 0,
-            // which is every material with nothing to test and no code
-            let at = bin.material as usize;
-            let shader = c.material_shader.words(at);
-            let coded = brings_code(&shader);
-            let mut variant = caster_key::NORMAL | caster_key::UV;
-            if bin.two_sided {
-                variant |= caster_key::DOUBLE_SIDED;
+        for bin in self.plan.shadows.ahead() {
+            if plan.is_full() {
+                break;
             }
-            let mut tested = 0;
-            // a cutout tests its texture, or runs its own code over the white fallback's alpha
-            if at != 0
-                && at < c.material_surface.len()
-                && c.material_surface[at] == material_surface::CUTOUT
-                && (c.material_texture[at] != 0 || coded)
-            {
-                variant |= caster_key::CUTOUT;
-                let radians = c.material_rotation[at];
-                if radians != 0.0 && radians.is_finite() {
-                    variant |= u32::from(CASTER_TURN);
-                }
-                // K29: the hash is taken at the pulled position (`clusters_caster.wgsl`: the contract's `rest`)
-                if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
-                    variant |= CASTER_HASHED;
-                }
-                tested = bin.material;
-            }
-            // nothing is culled from both sides, so the winding does not matter there
-            let winding = if bin.mirrored && !bin.two_sided { raster::MIRRORED } else { 0 };
-            let mut record = DrawRecord::own(Self::KEY, corners, BufferSlot::NONE)
-                .with_vertices(corner_layout(false), 0, false)
-                .with_instances(Instances::Buffers {
-                    buffers: [worlds, BufferSlot::NONE],
-                    first: 0,
-                    count: 1,
-                })
-                // the bin's clusters are counted on the GPU
-                .with_call(Call::Indirect {
-                    buffer: args,
-                    offset: (first_bin + b as u32) * (DRAW_ARGS_WORDS * 4) as u32,
-                    triangles: 0,
-                })
-                .with_shader(shader)
-                .with_surface(tested, variant as u16, winding)
-                .with_data(&data);
-            // a shader that is not the built-in reads the row's own block and textures (seam S0h)
-            if shader != ShaderWords::default() {
-                record = record.with_own(bin.material);
-            }
-            // (a caster the list is full for is left out and counted there)
-            plan.push(record);
+            plan.push(caster_record(plan, bin, BufferSlot::NONE).with_instances(none));
         }
     }
 
@@ -1708,6 +1687,99 @@ impl Kind for ClustersEarly {
             self.shadow_bin.describe_compute(&SHADOW_BIN, key, shader, make)
         } else {
             self.bin.describe_compute(&BIN, key, shader, make)
+        }
+    }
+}
+
+impl ClustersEarly {
+    /// The frame's bins' draws in cluster view `slot`: two indirect records a bin, the second for what the late
+    /// phase uncovers. None while no instance is drawn by its clusters or no page is in.
+    fn bin_draws(&mut self, plan: &mut ViewPlan<'_>, slot: usize) {
+        if !self.plan.draws() {
+            return;
+        }
+        // no page is in: no cluster has a vertex to pull
+        let Some(pool) = self.store.pool() else {
+            return;
+        };
+        if self.store.models() == 0 {
+            return;
+        }
+        let first_bin = self.plan.views[slot].first_bin;
+        let late_first_bin = self.plan.late_first_bin(slot);
+        let corners = plan.buffer(Buffer::Graph(CORNERS));
+        let instance = plan.buffer(Buffer::Graph(INSTANCE));
+        let args = plan.buffer(Buffer::Graph(ARGS));
+        let data = [
+            plan.buffer(Buffer::Graph(LIST)),
+            plan.buffer(Buffer::Graph(INSTANCES)),
+            plan.buffer(Buffer::Graph(RECORDS)),
+            plan.buffer(Buffer::Graph(pool.name)),
+        ];
+        for (b, bin) in self.plan.bins().iter().enumerate() {
+            // the bin's clusters are counted on the GPU: the triangles drawn are the counters', read back
+            let call = |global: u32| Call::Indirect {
+                buffer: args,
+                offset: global * (DRAW_ARGS_WORDS * 4) as u32,
+                triangles: 0,
+            };
+            let early = bin_record(plan, bin, corners)
+                .with_instances(Instances::Buffers {
+                    buffers: [instance, BufferSlot::NONE],
+                    first: 0,
+                    count: 1,
+                })
+                .with_call(call(first_bin + b as u32))
+                .with_data(&data);
+            plan.push(early);
+            // the bin again for what the late phase uncovers: the view's late bin, drawn after it is filled
+            let mut late = early.with_call(call(late_first_bin + b as u32));
+            late.raster |= raster::LATE;
+            plan.push(late);
+        }
+    }
+
+    /// The frame's shadow bins' draws in cascade row `plan.row`, where it is a shadow view of the frame: one indirect
+    /// record a shadow bin.
+    fn shadow_bin_draws(&mut self, plan: &mut CasterPlan<'_>) {
+        let frame = plan.frame.settings.frame;
+        // the kernels that fill the bins were declared this frame (`setup_frame`, which every shadow pass's setup
+        // follows): without them the buffers below may not be there
+        if self.shadow_culled != Some(frame) {
+            return;
+        }
+        let Some(n) = self.plan.shadows.slot_of(plan.row as u32) else {
+            return;
+        };
+        let Some(pool) = self.store.pool() else {
+            return;
+        };
+        let first_bin = self.plan.shadows.views()[n].first_bin;
+        let corners = plan.buffer(Buffer::Graph(CORNERS));
+        let worlds = plan.buffer(Buffer::Graph(WORLDS));
+        let args = plan.buffer(Buffer::Graph(ARGS));
+        let data = [
+            plan.buffer(Buffer::Graph(LIST)),
+            plan.buffer(Buffer::Graph(INSTANCES)),
+            plan.buffer(Buffer::Graph(RECORDS)),
+            plan.buffer(Buffer::Graph(pool.name)),
+        ];
+        for (b, bin) in self.plan.shadows.bins().iter().enumerate() {
+            let record = caster_record(plan, bin, corners)
+                .with_instances(Instances::Buffers {
+                    buffers: [worlds, BufferSlot::NONE],
+                    first: 0,
+                    count: 1,
+                })
+                // the bin's clusters are counted on the GPU
+                .with_call(Call::Indirect {
+                    buffer: args,
+                    offset: (first_bin + b as u32) * (DRAW_ARGS_WORDS * 4) as u32,
+                    triangles: 0,
+                })
+                .with_data(&data);
+            // (a caster the list is full for is left out and counted there)
+            plan.push(record);
         }
     }
 }
