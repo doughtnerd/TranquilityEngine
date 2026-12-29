@@ -254,6 +254,24 @@ function said(): string[] {
 }
 
 describe("a terrain's details on the core frame (task D17a part 2)", () => {
+  it("gives a World's first chunks their rows in the frame that brings them, none refused (K63)", async () => {
+    const world = World.require();
+    await scene();
+    const s = await start(world);
+    const marked: number[] = [];
+    for (let i = 0; i < 600 && marked.length === 0; i++) {
+      const buffers = host === null ? null : vi.spyOn(coreBuffers(host), "alloc");
+      const written = host === null ? null : vi.spyOn(host.meshes, "markWritten");
+      await frame(s, world);
+      // (the details' buffer is made in the frame of the first chunks: one of each kind, as all three reach the camera)
+      if (buffers?.mock.calls.some((c) => c[0] === 4096 * DETAIL_SLOT_BYTES)) marked.push(...written!.mock.calls.filter((c) => c[0] === TERRAIN_DETAIL).map((c) => c[1] & HANDLE_INDEX_MASK));
+      buffers?.mockRestore();
+      written?.mockRestore();
+    }
+    expect(new Set(marked).size).toBe(3);
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes("is full"))).toEqual([]);
+  });
+
   it("writes a row a chunk, kind and mesh, with the mesh and the material rows it draws with", async () => {
     const world = World.require();
     await scene();
@@ -280,11 +298,11 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
       expect(r.bounds[3]! - r.bounds[0]!).toBeGreaterThan(8);
     }
     // one buffer for all of them, and no two rows' runs of slots (an instance a slot, and no slot between two runs:
-    // a run has no head) meet
+    // a run has no head) meet. (Where the lowest starts is not said: a chunk that grows leaves its run free, and how the
+    // chunks grow is the plugin's budget of wall-clock time.)
     expect(new Set([...grass, ...cubes].map((r) => r.buffer)).size).toBe(1);
     const runs = rows().map((r) => [r.first, r.first + r.count] as const).sort((a, b) => a[0] - b[0]);
     for (let i = 1; i < runs.length; i++) expect(runs[i]![0]).toBeGreaterThanOrEqual(runs[i - 1]![1]);
-    expect(runs[0]![0]).toBe(1);
     expect(runs.some((run, i) => i > 0 && run[0] === runs[i - 1]![1]), "two runs touch").toBe(true);
 
     // The grass: the plugin's clump, one mesh row for every chunk, with its colours as a stream; a material row of its

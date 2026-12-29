@@ -1322,12 +1322,15 @@ describe("cluster rows of a core in a worker, which answers later (W12b)", () =>
   /** What the worker's core said last, and what it refused that nobody heard of. */
   let core: { -readonly [K in keyof ClusterWord]: ClusterWord[K] };
   let refusals: [what: ClusterRefusal, model: number, page: number][];
+  /** What it has yet to answer for: nothing, but where a test says otherwise. */
+  let open: (model: number, page: number) => boolean;
   let warn: MockInstance<typeof console.warn>;
 
   async function inWorker(): Promise<void> {
     sent = [];
     taking = true;
     refusals = [];
+    open = () => false;
     warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     core = {
       lost: 0,
@@ -1340,6 +1343,7 @@ describe("cluster rows of a core in a worker, which answers later (W12b)", () =>
       take: (each) => {
         for (const refusal of refusals.splice(0)) each(...refusal);
       },
+      unanswered: (model, page) => open(model, page),
     };
     await makeHost({} as ClusterBytes); // (replaced below, by rows that choose their own port)
     provideWorkerCalls(host!, {
@@ -1405,6 +1409,32 @@ describe("cluster rows of a core in a worker, which answers later (W12b)", () =>
     expect(land()).toEqual([3]);
     frame();
     expect(taken()).toEqual(["-2", "3"]);
+  });
+
+  it("draws a mesh plain until the worker's core said that its coarsest page is in, whatever else is on its way (K57)", async () => {
+    await inWorker();
+    const m = flat(), other = flat();
+    rows.acquire(m);
+    open = () => true;
+    frame(3);
+    expect(taken()).toEqual(["r", "0", "1", "2", "3"]);
+    expect(rows.drawn(m)).toBe(false);
+    const before = rows.version;
+    open = (model, page) => model !== rows.modelOf(m) || page !== 0;
+    rows.acquire(other);
+    frame();
+    expect([rows.drawn(m), rows.drawn(other), rows.version === before]).toEqual([true, false, false]);
+    // a pool the core lost: its word on the page handed again is waited for
+    open = () => true;
+    core.lost++;
+    frame(2);
+    expect(rows.drawn(m)).toBe(false);
+    open = () => false;
+    frame();
+    expect([rows.drawn(m), rows.drawn(other)]).toEqual([true, true]);
+    const steady = rows.version;
+    frame(3);
+    expect(rows.version).toBe(steady);
   });
 
   it("goes back to the plain mesh when the worker's core refused the records after all, and offers them once another mesh went", async () => {

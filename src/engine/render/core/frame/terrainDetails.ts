@@ -622,6 +622,8 @@ export class TerrainDetailRows {
     capacities.submeshes += submeshes;
     capacities.materials += materials;
     capacities.terrainDetails = Math.max(capacities.terrainDetails ?? 0, rows);
+    // (a table on demand has no row, whatever the capacities say, until it is asked for once: a World's first chunks)
+    if (this.host.room(TERRAIN_DETAIL.id) === 0) this.host.reserve(TERRAIN_DETAIL.id, Math.max(1, rows));
     settings.detailWind = this.wind;
     settings.detailPulse = this.pulse;
   }
@@ -684,7 +686,7 @@ export class TerrainDetailRows {
     for (let p = 0; p < n; p++) {
       if (!chunk.rows[p]) {
         // (a slot names its row: a row given now has its instances written)
-        if ((chunk.rows[p] = host.alloc(TERRAIN_DETAIL.id)) === 0) short++;
+        if ((chunk.rows[p] = host.room(TERRAIN_DETAIL.id) === 0 ? 0 : host.alloc(TERRAIN_DETAIL.id)) === 0) short++;
         else chunk.dirty = chunk.stale = true;
       }
       if (!chunk.firsts[p]) {
@@ -692,7 +694,7 @@ export class TerrainDetailRows {
         else chunk.dirty = chunk.stale = true;
       }
     }
-    if (short > 0) host.reserve(TERRAIN_DETAIL.id, short); // the table has no rows until it is asked for some
+    if (short > 0) host.reserve(TERRAIN_DETAIL.id, short); // (more chunks in one write than there was room for: the rest's rows are the next frame's)
     return lacking;
   }
 

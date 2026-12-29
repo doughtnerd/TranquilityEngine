@@ -118,9 +118,7 @@ describe("a World built again in the rows it held draws as it did (K55): skinned
         expect(later.drawn.drawables).toEqual(moved[0]!.drawn.drawables);
         expect(later.drawn.counters).toEqual(moved[0]!.drawn.counters);
       }
-      // (the first skin of a World finds table 21 with no room, which the next frame's reserve mends: its rows are
-      // made a frame after the others', so a later build's batches stand in another order)
-      expectSame(built, false,(line) => line.startsWith("createRefused ") || line.includes("table 21 is full"));
+      expectSame(built, false);
     });
   }
 });

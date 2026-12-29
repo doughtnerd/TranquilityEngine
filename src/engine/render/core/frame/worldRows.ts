@@ -37,6 +37,9 @@
  * level stands in at those levels, as it does for a model with no impostor; the renderers that carry one are
  * resolved again when that changes.
  *
+ * **Before a first fade** (`fadeTwins.ts`): a batch that can fade, or is a card, is handed over as it is first resolved,
+ * so the pipelines of its crossfade twin are made before a level change draws with them.
+ *
  * **Materials.** Each material row's kind, flags and cutoff are what the material writer (`materialRows.ts`, C15)
  * resolves for its surface and path (`MaterialRuns.rowState`: the material asset's surface where a path overrides the
  * model's, the model surface's own otherwise), and a batch is blended (no `GPU_CULLED`) when a row of its run is (a
@@ -140,6 +143,7 @@ import { LodRows } from "./lodRows";
 import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout, type MeshDeform } from "./meshBytes";
 import { HlodRows } from "./hlodRows";
 import { ImpostorRows } from "./impostorRows";
+import { FadeTwins } from "./fadeTwins";
 import { CrowdRows } from "./crowdRows";
 import { slotSource, type SlotSource, type StaticBatch, type StaticPaths, type StaticShared } from "./heldDraws";
 import { StaticBlockRows } from "./staticBlockRows";
@@ -298,6 +302,8 @@ class WorldRows implements RowWriter {
   /** Task D14: the impostors' material rows (`impostorRows.ts`), and its `version` when the renderers that carry one were last resolved. */
   private readonly impostors: ImpostorRows;
   private impostorVersion = 0;
+  /** What has the pipelines of the batches' crossfades made before they fade (`fadeTwins.ts`). */
+  private readonly twins: FadeTwins;
   /** The World's crowds (`crowdRows.ts`). */
   private readonly crowds: CrowdRows;
   private world: World | null = null;
@@ -377,6 +383,7 @@ class WorldRows implements RowWriter {
     this.lightmaps = new LightmapRows(context);
     this.impostors = new ImpostorRows(context);
     this.impostorVersion = this.impostors.version;
+    this.twins = new FadeTwins(host);
     this.views = new ViewRows(host, () => context.pixelGrid());
     this.answer = new VisibilityAnswer(host, {
       handlesOf: (renderer) => this.byRenderer.get(renderer)?.handles ?? null,
@@ -480,9 +487,11 @@ class WorldRows implements RowWriter {
     let submeshRuns = 0, materialRuns = 0;
     for (let i = 0; i < this.newMeshes.length; i++) if (this.newMeshes[i]!.handle === 0) submeshRuns += submeshRows(this.newMeshes[i]!.src);
     for (let i = 0; i < this.newRuns.length; i++) materialRuns += this.newRuns[i]!.surfaces.length;
-    this.statics.prepare(capacities, this.held, settings.renderOrigin);
-    this.proxies.prepare(capacities, this.held + this.statics.drawablesHeld, this.statics.blockRowsHeld, settings.renderOrigin);
-    this.skins.prepare(capacities, settings, this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld, this.meshes.size);
+    const held = this.held + this.twins.rows;
+    this.statics.prepare(capacities, held, settings.renderOrigin);
+    this.proxies.prepare(capacities, held + this.statics.drawablesHeld, this.statics.blockRowsHeld, settings.renderOrigin);
+    this.twins.prepare(capacities);
+    this.skins.prepare(capacities, settings, held + this.statics.drawablesHeld + this.proxies.drawablesHeld, this.meshes.size);
     capacities.batches = Math.max(capacities.batches, this.batches.size);
     capacities.meshes = Math.max(capacities.meshes, this.meshes.size);
     capacities.submeshes = Math.max(capacities.submeshes, this.submeshesHeld + submeshRuns);
@@ -495,7 +504,7 @@ class WorldRows implements RowWriter {
     // and a proxy's are drawn as a renderer's are) and a second of each row that can crossfade; a draw for each submesh
     // of each batch, and one for each bin of the crowds (which draw in the shadow rows' lists too). The cameras' passes
     // take it once each here, the shadow rows' lists in `lightRows.ts`.
-    room.instances = this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld + this.skins.drawablesHeld + this.fading;
+    room.instances = held + this.statics.drawablesHeld + this.proxies.drawablesHeld + this.skins.drawablesHeld + this.fading;
     room.draws = this.batchDraws + this.crowds.bins;
     this.views.prepare(world, capacities, settings, room.instances, room.draws);
     // (after the views': a cluster view's bins are draws of its camera's list that are no range, counted a camera)
@@ -531,6 +540,7 @@ class WorldRows implements RowWriter {
     this.impostors.step();
     this.lightmaps.write();
     this.writeBatches();
+    this.twins.write();
     this.statics.write();
     this.proxies.write();
     this.skins.write();
@@ -588,6 +598,7 @@ class WorldRows implements RowWriter {
     this.proxies.release();
     this.skins.release();
     this.crowds.release();
+    this.twins.release();
     this.impostors.release();
     this.lightmaps.unfollow();
     const world = this.world;
@@ -604,6 +615,7 @@ class WorldRows implements RowWriter {
     this.proxies.forget();
     this.skins.forget();
     this.crowds.forget();
+    this.twins.forget();
     this.impostors.forget();
     this.lod.forget();
     this.clusters.forget();
@@ -723,7 +735,9 @@ class WorldRows implements RowWriter {
       runs[i]!.users++;
       for (let k = 0; k < DRAWABLE_LEVELS; k++) {
         const batch = levels[i]![k] ?? null;
-        if (batch !== null) batch.users++;
+        if (batch === null) continue;
+        batch.users++;
+        if (batch.twin !== null || (batch.flags & BATCH_FLAGS.IMPOSTOR) !== 0) this.twins.ask(batch, this.world!.worldMatrix64(e.entity), e.entity * 16, ++this.sortIds);
       }
     }
     this.useClusters(e, sources !== null ? this.clusterMeshes(r, sources, runs, lightmap) : null, runs);
@@ -1173,6 +1187,7 @@ class WorldRows implements RowWriter {
   private dropBatch(batch: BatchRow): void {
     if (this.batches.get(batch.key) !== batch) return;
     this.batches.delete(batch.key);
+    this.twins.forgetBatch(batch);
     this.batchDraws -= submeshRows(batch.mesh.src);
     if (batch.handle !== 0) this.host.free(BATCH.id, batch.handle);
     batch.handle = 0;
@@ -1274,6 +1289,7 @@ class WorldRows implements RowWriter {
    * the core before refused, or was still taking: that core let them go, or is another worker's.
    */
   private sendAgain(): void {
+    this.twins.again();
     this.unheard.length = 0;
     for (const m of this.meshes.values()) {
       m.staged = m.short = false;

@@ -39,6 +39,8 @@ export interface ClusterWord {
   readonly refused: boolean;
   /** Says each refusal once, by the model row's handle and, of a page, its index. */
   take(each: (what: ClusterRefusal, model: number, page: number) => void): void;
+  /** Whether the core has yet to say if it took model row `model`'s records and its page `page`, as last handed over. */
+  unanswered(model: number, page: number): boolean;
 }
 
 export interface WorkerCalls {

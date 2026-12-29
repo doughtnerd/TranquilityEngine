@@ -7,7 +7,7 @@ import { GameObject } from "../../../index";
 import { modelImpostor } from "../../../models/impostor";
 import { loadModel, meshesIfLoaded, type ModelMesh } from "../../../scene/models";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
-import { BATCH, BATCH_FLAGS, HIDDEN_OCCLUDED, TABLE_BATCH, TABLE_DRAWABLE,TABLE_LIGHT, TABLE_LOD_GROUP, TABLE_MATERIAL, TABLE_MESH, TABLE_SUBMESH } from "../abi";
+import { BATCH, BATCH_FLAGS, HIDDEN_OCCLUDED, STATUS_OK, TABLE_BATCH, TABLE_DRAWABLE,TABLE_LIGHT, TABLE_LOD_GROUP, TABLE_MATERIAL, TABLE_MESH, TABLE_SUBMESH } from "../abi";
 import { image, material, quad, renderer, waves } from "./coreReach.testSupport";
 import { builtAgain, CoreReuse, expectSame, inOrder } from "./coreReuse.testSupport";
 
@@ -64,6 +64,30 @@ describe("a World built again in the rows it held draws as it did (K55): mesh re
       expectSame(built);
     });
   }
+
+  it("a mesh or a texture whose free never reaches the core is one the core still holds after the unload (K63)", async () => {
+    const r = (reuse.now = await new CoreReuse().start("High", await files()));
+    const build = async (): Promise<void> => {
+      r.camera();
+      await loadModel("leaf.gltf");
+      renderer("builtin:cube", {}, -1.5);
+      renderer("leaf.gltf", { material: "leaf.material.json" }, 0.6);
+      await r.settle();
+    };
+    await build();
+    const drawn = r.holds();
+    expect([drawn.meshes, drawn.textures > 0]).toEqual([2, true]);
+    await r.unload();
+    expect(r.holds()).toEqual({ meshes: 0, textures: 0 });
+    // The same World again, the first free of a mesh and the first of a texture lost on their way to the core.
+    await build();
+    expect(r.holds()).toEqual(drawn);
+    const calls = r.host.memory.call as unknown as Record<"mesh_free" | "texture_free", (handle: number) => number>;
+    const lost = [vi.spyOn(calls, "mesh_free").mockImplementationOnce(() => 1), vi.spyOn(calls, "texture_free").mockImplementationOnce(() => STATUS_OK)];
+    await r.unload();
+    expect(lost.map((free) => free.mock.calls.length)).toEqual([drawn.meshes, drawn.textures]);
+    expect(r.holds()).toEqual({ meshes: 1, textures: 1 });
+  });
 
   it("occluders: a wall that hides what is behind it, and what is beside and in front of it drawn", async () => {
     const r = (reuse.now = await new CoreReuse().start("High", await files()));

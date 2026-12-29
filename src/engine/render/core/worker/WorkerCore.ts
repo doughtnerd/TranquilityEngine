@@ -802,7 +802,7 @@ export class WorkerCore {
     r.drawListsMs = stats.drawListsMs;
     r.pipelinesMade = stats.pipelinesMade;
     const counts = host.diagnostics(), made = counts.shadersMade;
-    r.pipelinesPending = counts.pipelinesPending;
+    r.pipelinesPending = counts.pipelinesSettled ? 0 : 1;
     r.shadersMade = (made - this.shadersSeen) >>> 0;
     this.shadersSeen = made;
     copyCounters(counts, this.counters);

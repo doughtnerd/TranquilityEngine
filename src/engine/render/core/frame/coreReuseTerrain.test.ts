@@ -127,8 +127,7 @@ describe("a terrain map the device had no memory for (K58)", () => {
     expect([writes.mock.calls.length, answers.mock.calls.length]).toEqual([sentBefore, askedBefore]);
     // the handles stand, and so does the terrain's row
     expect([r.host.table(TERRAIN).height[row], r.host.table(TERRAIN).splat[row * 2], live()]).toEqual([height, splat, row]);
-    // (the details' table grew once: `terrainDetails.terrain.test.ts`)
-    expect(r.refused().filter((line) => !line.startsWith("createRefused ") && !line.includes("table 30 is full"))).toEqual([]);
+    expect(r.refused()).toEqual([]);
   });
 });
 
@@ -166,8 +165,7 @@ describe("a World built again in the rows it held draws as it did (K55): terrain
     expect(seen[0]!.details.length).toBeGreaterThan(2);
     expect(seen[1]).toEqual(seen[0]);
     expect(seen[2]).toEqual(seen[0]);
-    // (the details' rows are made as the plugin places cells: the rows come back in another order; and the first build
-    // finds table 30 full once, which the next frame's reserve mends: `terrainDetails.terrain.test.ts`)
-    expectSame(built, false, (line) => line.startsWith("createRefused ") || line.includes("table 30 is full"));
+    // (the details' rows are made as the plugin places cells: the rows come back in another order)
+    expectSame(built, false);
   });
 });

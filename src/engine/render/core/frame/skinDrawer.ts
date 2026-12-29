@@ -348,6 +348,8 @@ export class SkinRows {
     // (a mesh row each for its bounds, beside the `meshes` the shared rows hold)
     capacities.meshes = Math.max(capacities.meshes, meshes + drawn.length);
     capacities.skinInstances = Math.max(capacities.skinInstances ?? 0, drawn.length);
+    // (a table on demand has no row, whatever the capacities say, until it is asked for once)
+    if (this.host.room(SKIN_INSTANCE.id) === 0) this.host.reserve(SKIN_INSTANCE.id, drawn.length);
     capacities.morphWeights = Math.max(capacities.morphWeights ?? 0, this.morphs);
     settings.morphWeightCount = Math.max(settings.morphWeightCount ?? 0, this.morphs);
   }

@@ -2188,7 +2188,7 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
     vi.spyOn(CoreHostClass.prototype, "diagnostics").mockImplementation(function (this: CoreHost) {
       const d = own.call(this);
       if (this.device === "page") pageReads++;
-      else if (compiling !== null) d.pipelinesPending = compiling;
+      else if (compiling !== null) d.pipelinesSettled = compiling === 0;
       return d;
     });
   });
@@ -2672,6 +2672,11 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
         it("for good so far: a bounded count of frames, said once", async () => {
           const worker = new FakeWorker();
           const { world, s } = await drawn(worker);
+          // (the frames are counted from the last pipeline made on: let the worker make them first)
+          let left = 1;
+          worker.rewrite = (m) => (m.type === "framed" && (left = m.pipelinesPending), m);
+          for (let i = 0; i < 100 && left !== 0; i++) await frames(s, world, 1);
+          expect(left).toBe(0);
           await untilQuiet(worker);
           coreBuffers(host!).alloc(64, BUFFER_USAGE.COPY_DST | BUFFER_USAGE.STORAGE);
           await frames(s, world, 1);
@@ -2719,6 +2724,7 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
       expect(again[0]).toHaveLength(2); // the cubes' and the cell's, with its first packet
       expect(again.slice(1).flat()).toEqual([]);
       expect(new Set(took).size).toBe(2);
+      for (let i = 0; i < 100 && !route.blocks.drawn(7); i++) await frames(s, world, 1); // (the new core makes its pipelines)
       expect(route.blocks.drawn(7)).toBe(true);
       expect(error).not.toHaveBeenCalled();
     });
@@ -2742,6 +2748,7 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
       await frames(s, world, 8);
       expect(meshUploadsOf(worker).slice(sent + 1).flat()).toHaveLength(2); // the cubes' and the cell's
       expect(took).toHaveLength(2);
+      for (let i = 0; i < 100 && !route.blocks.drawn(7); i++) await frames(s, world, 1); // (the new device makes its pipelines)
       expect(route.blocks.drawn(7)).toBe(true);
     });
 

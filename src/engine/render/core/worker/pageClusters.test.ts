@@ -40,6 +40,37 @@ describe("PageClusters", () => {
     expect([c.refused, c.waits()]).toEqual([false, false]);
   });
 
+  it("tells of a page the worker's device did not write when nothing else was refused, so it is sent again (K67)", () => {
+    const c = new PageClusters();
+    c.pages.committed(clusterPageKey(MODEL, 5));
+    c.sent(1);
+    c.answered(1, store({ unwrittenPages: [clusterPageKey(MODEL, 5)] }));
+    expect(c.refused).toBe(true);
+    expect(told(c)).toEqual([["unwritten", MODEL, 5]]);
+    expect([c.refused, c.waits()]).toEqual([false, false]);
+  });
+
+  it("knows of nothing on its way that it is in while the worker holds bytes its core has yet to take, and hears what becomes of them (K57)", () => {
+    const c = new PageClusters();
+    c.records.committed(MODEL);
+    c.pages.committed(clusterPageKey(MODEL, 0));
+    c.sent(1);
+    c.answered(1, store({ waiting: 1 }));
+    expect([c.unanswered(MODEL, 0), c.refused]).toEqual([true, false]);
+    c.sent(2);
+    c.answered(2, store({ refusedPages: [clusterPageKey(MODEL, 0)] }));
+    expect([c.unanswered(MODEL, 0), told(c)]).toEqual([true, [["full", MODEL, 0]]]);
+    // handed over again, and taken: the frame built before that was known is followed by one more
+    c.pages.committed(clusterPageKey(MODEL, 0));
+    expect(c.unanswered(MODEL, 0)).toBe(true);
+    c.sent(3);
+    c.answered(3, store());
+    expect(c.waits()).toBe(true);
+    expect(c.unanswered(MODEL, 0)).toBe(false);
+    c.sent(4);
+    expect(c.waits()).toBe(false);
+  });
+
   it("forgets the pages of a model freed, and waits while the worker has bytes to hand its core", () => {
     const c = new PageClusters();
     c.pages.committed(clusterPageKey(MODEL, 3));

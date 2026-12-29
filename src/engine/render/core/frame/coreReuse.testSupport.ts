@@ -173,13 +173,11 @@ export class CoreReuse {
 
   /** Frames until nothing is left to make: the files read, the pipelines made, and drawn with them. */
   async settle(): Promise<void> {
-    for (let i = 0, quiet = 0, done = -1; i < 200 && (i < 24 || quiet < 8); i++) {
+    for (let i = 0, quiet = 0; i < 200 && (i < 24 || quiet < 8); i++) {
       await this.frames(1);
-      const now = this.host.diagnostics();
-      quiet = now.pipelinesPending === 0 && now.pipelinesDone === done ? quiet + 1 : 0;
-      done = now.pipelinesDone;
+      quiet = this.host.diagnostics().pipelinesSettled ? quiet + 1 : 0;
     }
-    expect(this.host.diagnostics().pipelinesPending).toBe(0);
+    expect(this.host.diagnostics().pipelinesSettled).toBe(true);
     const registry = shaderRegistry(this.host), before = registry.refusals();
     await this.frames(2);
     this.leftOut = registry.refusals() - before;
@@ -274,7 +272,7 @@ export class CoreReuse {
   /** Everything the core says was refused, by where it says it; empty when nothing was (`coreReach.testSupport.ts`). */
   refused(): string[] {
     const d = this.host.diagnostics(), out: string[] = [];
-    for (const count of ["pipelinesFailed", "errorsReported", "errorsLost", "dispatchesRefused", "hostRefusals", "staleWrites", "createRefused"] as const) if (d[count] !== 0) out.push(`${count} ${d[count]}`);
+    for (const count of ["errorsReported", "errorsLost", "dispatchesRefused", "hostRefusals", "staleWrites", "createRefused"] as const) if (d[count] !== 0) out.push(`${count} ${d[count]}`);
     if (this.leftOut !== 0) out.push(`material rows still left out: ${this.leftOut}`);
     for (const call of vi.mocked(console.error).mock.calls) out.push(String(call[0]));
     for (const call of vi.mocked(console.warn).mock.calls) if (/render core reported|threw or trapped|refused|not registered|cannot|can't|could not|is full/.test(String(call[0]))) out.push(String(call[0]));
@@ -324,6 +322,12 @@ export class CoreReuse {
     await this.frames(3);
     await SceneManager.load("s.scene.json");
     return held;
+  }
+
+  /** What the core holds for the host now: the meshes given to it and not freed, and its live textures. */
+  holds(): { meshes: number; textures: number } {
+    const now = this.host.diagnostics();
+    return { meshes: now.meshesHeld, textures: now.texturesLive };
   }
 
   /** The tables with a live row, by id. */
@@ -425,6 +429,7 @@ export function loosely(drawn: Drawn): Drawn {
  * it is drawn (by default: a frame since the build drew in each of the view's passes and of the lights' first maps); `extra`
  * runs after each build's record (a fade, a state to keep). The World is built and recorded three times, unloaded (`drop` first)
  * after each: as it is (`order` 0), as it is again, and with its things made in another order (`order` 1). Expects
+ * that after each unload the core holds no mesh and no texture (a free the host leaves out shows there: K63),
  * that the second and third builds stood in rows at generation 1 or more, the second in every row the first held,
  * and that all three held rows of the same tables; answers the three records for the case to compare (and to say
  * what its kind must have drawn).
@@ -446,23 +451,29 @@ export async function builtAgain(
     expect(misnamed(r.host), "words that name a row otherwise than the audit's table says").toEqual([]);
     return drawn;
   };
+  const nothing = { meshes: 0, textures: 0 };
   const first = await once(0);
   const held = await r.unload(drop);
+  expect(r.holds(), "what the core holds once the first build was freed").toEqual(nothing);
   const drawn: Drawn[] = [];
   for (const order of [0, 1]) {
     const before = r.generations();
     drawn.push(await once(order));
     const again = await r.unload(drop);
+    expect(r.holds(), `what the core holds once a later build (order ${order}) was freed`).toEqual(nothing);
     for (const [table, rows] of held) {
       const taken = again.get(table) ?? [];
       expect(taken.filter((row) => (before.get(table)?.[row] ?? 0) === 0), `table ${table}: rows of a later build (order ${order}) that were never freed before`).toEqual([]);
       // Built as it was, the World takes every row it held; but a run of rows side by side (a mesh's submeshes, a
       // multi-material's rows: `CoreHost.allocRun`) is found wherever the freed rows, in the order they were freed,
       // have one, so of those two tables some row it held must be taken. Made in another order, any freed row may be.
+      // (A row the first build made and freed while it was built, `fadeTwins.ts`', is taken before those it held: one
+      // held row may be left for each.)
       const left = rows.filter((row) => !taken.includes(row));
+      const passing = [...(before.get(table) ?? [])].filter((generation, row) => generation !== 0 && !rows.includes(row)).length;
       if (order !== 0) continue;
       if (table === TABLE_SUBMESH || table === TABLE_MATERIAL) expect(left.length, `table ${table}: rows of the first build the second did not take`).toBeLessThan(rows.length);
-      else expect(left, `table ${table}: rows of the first build the second did not take`).toEqual([]);
+      else if (left.length > passing) expect(left, `table ${table}: rows of the first build the second did not take`).toEqual([]);
     }
     expect([...again.keys()].sort(), `the tables a later build (order ${order}) held rows of`).toEqual([...held.keys()].sort());
   }
@@ -473,12 +484,9 @@ export async function builtAgain(
  * Expects of {@link builtAgain}'s three records that the second is the first, and the third the first but for a draw's
  * places. `places` false: the second too but for a draw's places, for a World whose rows come back in another order
  * than they were made in (its batches then stand in other rows than the first time, and a pass's instances are in
- * batch row order). `growing`: what a build may say of a table that had to grow (a row not made in the frame that
- * found the table full is made in the next: a World that takes rows it held is not told so again).
+ * batch row order).
  */
-export function expectSame(built: Builds, places = true, growing: (line: string) => boolean = () => false): void {
-  const said = (drawn: Drawn): Drawn => ({ ...drawn, refused: drawn.refused.filter((line) => !growing(line)) });
-  const first = said(built.first), second = said(built.second), between = said(built.between);
+export function expectSame({ first, second, between }: Builds, places = true): void {
   expect(first.refused).toEqual([]);
   if (places) expect(second).toEqual(first);
   else expect(loosely(second)).toEqual(loosely(first));

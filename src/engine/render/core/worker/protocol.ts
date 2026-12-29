@@ -320,8 +320,8 @@ export type FromWorker =
    * `workerMs` the draw's CPU time in the worker (begin, apply, plan, execute); `gpuDoneMs` from the end of the draw to
    * the GPU's completion of its work. **The frame stats the core answers** (`FrameStatsWriter`, as the page's core frame
    * fills them): `gpuMs` (NaN while no pass is timed) and `passMs` (null likewise), a few frames late as on the page;
-   * `drawListsMs`, `pipelinesMade`, `shadersMade` this frame's. `pipelinesPending` (FX23): the pipelines the worker's
-   * core had asked for and not made yet once this frame's draws were recorded, whoever's they are (0 for a frame that
+   * `drawListsMs`, `pipelinesMade`, `shadersMade` this frame's. `pipelinesPending` (FX23): 1 while the worker's
+   * core has a pipeline left to make once this frame's draws were recorded, whoever's it is, else 0 (0 for a frame that
    * did not run: read it only where `status` is `STATUS_OK`); with `id`, it says when what a frame listed can draw
    * (`pagePipelines.ts`).
    *

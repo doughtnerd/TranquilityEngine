@@ -281,8 +281,9 @@ describe("room for the instances of rows that crossfade", () => {
     camera("camera");
     fadingGroup();
     await drawn();
-    // one list: the three rows, and the second copy of the two that fade
-    expect(host!.sent.instances).toBe(3 + 2);
+    // one list: the three rows, the second copy of the two that fade, and the row that asks for the fade's pipelines
+    // while they are made (`fadeTwins.ts`; what a frame asked for once is kept)
+    expect(host!.sent.instances).toBe(3 + 2 + 1);
     expect(reported()).toEqual([]);
   });
 
@@ -291,10 +292,10 @@ describe("room for the instances of rows that crossfade", () => {
     fadingGroup();
     GameObject.create("sun").addBehavior(Light, { type: "directional", castShadows: true, intensity: 1 } as never);
     await drawn();
-    // the camera's list, the casters' list and a list a cascade, five instances each
-    expect(host!.sent.instances).toBe((1 + 1 + Graphics.tier.shadowCascades) * (3 + 2));
+    // the camera's list, the casters' list and a list a cascade, six instances each
+    expect(host!.sent.instances).toBe((1 + 1 + Graphics.tier.shadowCascades) * (3 + 2 + 1));
     // and the caster feed: two boxes an instance of the casters' list
-    expect(host!.sent.casters).toBe(2 * (3 + 2));
+    expect(host!.sent.casters).toBe(2 * (3 + 2 + 1));
     expect(reported()).toEqual([]);
   });
 
@@ -310,7 +311,8 @@ describe("room for the instances of rows that crossfade", () => {
     await frames(s, world, 3);
     expect(asked.mock.lastCall![0].instances).toBe(3);
     Graphics._apply("High");
-    await frames(s, world, 3);
+    // (until the fade's pipelines are made, and the row that asks for them is given back)
+    for (let i = 0; i < 100 && asked.mock.lastCall![0].instances !== 3 + 2; i++) await frames(s, world, 1);
     expect(asked.mock.lastCall![0].instances).toBe(3 + 2);
   });
 });
