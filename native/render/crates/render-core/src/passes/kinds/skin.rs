@@ -314,6 +314,14 @@ impl Skin {
         self.skinned
     }
 
+    /// [`Self::skinned`] of `core`'s own table of kinds: `Diagnostics.skinned_vertices` (task D14b, K43;
+    /// `results::diagnostics`).
+    pub fn skinned_in(core: &crate::Core) -> u32 {
+        // Registry, then the skin kind: a table in another order does not compile
+        let kind: &Skin = &core.passes.kinds.1 .0;
+        kind.skinned()
+    }
+
     /// Frames the kernel ran in, since the kind was made.
     pub fn kernel_frames(&self) -> u32 {
         self.kernel_frames

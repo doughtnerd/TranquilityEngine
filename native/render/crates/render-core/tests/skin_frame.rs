@@ -6,8 +6,9 @@
 //! under other indices) draws from the skin's one range, and a level change seeds nothing (task D14b, K42); a
 //! frame deforms the skins a view or a shadow map draws and no other (1,000 live with 10 drawn dispatch the 10's
 //! workgroups, none drawn one workgroup of no vertex), and one drawn again after frames it was not, or seen for
-//! the first time, is deformed, seeded and drawn from its range in that frame (K39); outputs the device has no
-//! memory for are named once and the mesh keeps its rest pose; the outputs grow by a copy made after the frame's kernel; and a steady frame allocates nothing, of one
+//! the first time, is deformed, seeded and drawn from its range in that frame (K39); the host reads the vertices
+//! the last frame deformed (K43); outputs the device has no memory for are named once and the mesh keeps its rest
+//! pose; the outputs grow by a copy made after the frame's kernel; and a steady frame allocates nothing, of one
 //! skin or of a thousand, drawn or not. (No test runs the kernel: `skin_twin.rs` is what a GPU must answer.)
 
 mod gbuffer_host;
@@ -870,6 +871,51 @@ fn a_frame_of_a_thousand_live_skins_allocates_nothing_drawn_or_not() {
         world.begin();
         counted(&mut world, 1);
     }
+}
+
+#[test]
+fn the_host_reads_the_vertices_the_last_frames_kernel_deformed() {
+    // (task D14b, K43: `Diagnostics.skinned_vertices`, `results::diagnostics`.) Frames drawn through the engine's
+    // own table of kinds (`frame::execute_frame`, as `render-wasm` draws them), on a surface of their own.
+    let mut world = World::new();
+    let core = &mut world.scene.host.core;
+    let surface = passes::present_surface_attach(&mut core.passes, &mut world.scene.device, Box::new(()));
+    assert_ne!(surface, 0);
+    let configured =
+        passes::present_surface_configure(&mut core.passes, &mut core.graph, Some(&mut world.scene.device), surface, 640, 360);
+    assert_eq!(configured, Status::Ok);
+    let frame = |world: &mut World| {
+        world.scene.host.plan();
+        let core = &mut world.scene.host.core;
+        let status = render_core::frame::execute_frame(core, &mut world.scene.device, surface);
+        assert_eq!(status, Status::Ok, "{:?}", core.graph.error());
+        common::diagnostics(core).skinned_vertices
+    };
+    // three live skins of 100 vertices: two in the view, one where nothing draws it
+    world.scene.host.views[0].planes[..4].copy_from_slice(&[-1.0, 0.0, 0.0, 100.0]);
+    world.scene.begin();
+    let mesh = world.mesh(100);
+    let near = [world.skinned_at(mesh, 0.1), world.skinned_at(mesh, 0.6)];
+    world.skinned_at(mesh, 2000.0);
+    // nothing until the kernel runs, then the vertices of the two the frames draw
+    let mut read = vec![frame(&mut world)];
+    for _ in 0..2 * WARM {
+        world.scene.begin();
+        read.push(frame(&mut world));
+    }
+    assert_eq!(read[0], 0);
+    assert!(read.iter().all(|&vertices| vertices == 0 || vertices == 200), "{read:?}");
+    assert_eq!(read[read.len() - 3..], [200; 3]);
+    // one hidden: the other's; both: none, though the kernel's pass still runs
+    world.scene.begin();
+    world.show(near[0].1, false);
+    assert_eq!(frame(&mut world), 100);
+    world.scene.begin();
+    world.show(near[1].1, false);
+    assert_eq!(frame(&mut world), 0);
+    world.scene.begin();
+    world.show(near[1].1, true);
+    assert_eq!(frame(&mut world), 100);
 }
 
 #[test]

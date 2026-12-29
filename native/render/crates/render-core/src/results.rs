@@ -475,6 +475,9 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 /// - `indirect_draws` (layout revision 11's word, filled by task F25b): the indirect draws the last frame's passes
 ///   recorded, whichever kind made them (`passes::Drawn::indirect_calls`: the cull's, the clusters', the crowds');
 ///   0 for a frame the core did not draw the passes of;
+/// - `skinned_vertices` (layout revision 11's word, filled by task D14b): the vertices the last frame's skin kernel
+///   deformed, those of the instances a view or a shadow map drew (`passes::kinds::Skin::skinned_in`); 0 for a frame
+///   the kernel did not run in;
 /// - `rows_live_high`, by table id less 16: the live rows of the fog volume table (16); 0 for the overlay's two lists
 ///   (17 and 18), whose filled rows the layout gives the core no count of.
 pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
@@ -535,6 +538,8 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         // draws of the last frame
         gpu_culled_instances,
         indirect_draws: rings.indirect_draws,
+        // (task D14b, K43) the vertices the last frame's skin kernel deformed: those of the instances it drew
+        skinned_vertices: passes::kinds::Skin::skinned_in(core),
         ..Diagnostics::default()
     };
     match record.encode_into(out) {
