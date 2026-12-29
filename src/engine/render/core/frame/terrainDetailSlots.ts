@@ -3,63 +3,48 @@
  * `docs/design/0827-render-core/layouts.md` §23): the layout of the host's one buffer of instances, what fills a slot,
  * and which slots of the buffer are whose.
  *
- * **The layout** is `native/render/crates/render-core/src/terrain/details/layout.rs`' (which has each word's meaning;
- * `terrainDetailSlots.test.ts` compares the numbers here with that file's, name for name): {@link DETAIL_SLOT_WORDS}
- * 32-bit words a slot. Slot 0 is zeros and nobody's. **A row's range** (a row of table 30: a chunk of one kind, drawn
- * with one mesh) is a head slot, then its instances:
+ * **The layout** is the layout's own (`render-abi`'s `terrain_detail_slot`, layout revision 13: the constants
+ * `TERRAIN_DETAIL_SLOT_*` of `abi.generated.ts`, which `render-core/src/terrain/details/layout.rs` and its WGSL read
+ * too): {@link DETAIL_SLOT_WORDS} 32-bit words a slot, **an instance a slot and nothing else**. Slot 0 is zeros and
+ * nobody's (a row whose first instance is 0 has none). **A row's range** (a row of table 30: a chunk of one kind,
+ * drawn with one mesh) is its instances, from `TerrainDetail.firstInstance`.
  *
- * - an instance: the plugin's matrix (column-major, in the terrain's own space), whose four `w` lanes hold instead the
- *   instance's thinning random and its colour noise (floats), the slot of its row's head (a whole number, as a `u32`)
- *   and 0;
- * - a head: the row's index in table 30 (a `u32`), then the kind's sway, the share of its instances the tier keeps
- *   near the camera and the mesh's height in mesh units (floats); the rest 0.
+ * An instance: the plugin's matrix (column-major, in the terrain's own space), whose four `w` lanes hold instead the
+ * instance's thinning random and its colour noise (floats), its row's index in table 30 (a whole number, as a `u32`:
+ * the core's vertex stage finds the row's record by it) and 0.
+ *
+ * (Until revision 13 a range began with a head slot: the row's index, the kind's sway, the tier's density and the
+ * mesh's height. Those are the row's own columns now, and a row is one slot shorter.)
  *
  * Pure: plain arrays in and out, no core call. `terrainDetails.ts` writes the buffer and the rows with them.
  */
+import { TERRAIN_DETAIL_SLOT_BYTES, TERRAIN_DETAIL_SLOT_NOISE, TERRAIN_DETAIL_SLOT_RANDOM, TERRAIN_DETAIL_SLOT_ROW } from "../abi";
 
-/** Words (of 4 bytes) a slot. */
-export const DETAIL_SLOT_WORDS = 16;
 /** Bytes a slot. */
-export const DETAIL_SLOT_BYTES = DETAIL_SLOT_WORDS * 4;
-/** An instance's words that are not its matrix's: its thinning random, its colour noise and its head's slot. */
-export const DETAIL_INSTANCE_RANDOM = 3;
-export const DETAIL_INSTANCE_NOISE = 7;
-export const DETAIL_INSTANCE_HEAD = 11;
-/** A head's words: its row of table 30, its kind's sway, the tier's density and its mesh's height. */
-export const DETAIL_HEAD_ROW = 0;
-export const DETAIL_HEAD_WIND = 1;
-export const DETAIL_HEAD_DENSITY = 2;
-export const DETAIL_HEAD_HEIGHT = 3;
+export const DETAIL_SLOT_BYTES = TERRAIN_DETAIL_SLOT_BYTES;
+/** Words (of 4 bytes) a slot. */
+export const DETAIL_SLOT_WORDS = DETAIL_SLOT_BYTES / 4;
+/** An instance's words that are not its matrix's: its thinning random, its colour noise and its row of table 30. */
+export const DETAIL_INSTANCE_RANDOM = TERRAIN_DETAIL_SLOT_RANDOM;
+export const DETAIL_INSTANCE_NOISE = TERRAIN_DETAIL_SLOT_NOISE;
+export const DETAIL_INSTANCE_ROW = TERRAIN_DETAIL_SLOT_ROW;
 
 /** The floats of a matrix and of an instance's params, as the plugin hands them (`render/feature/terrain.ts`' `setChunk`). */
 const MATRIX_FLOATS = 16;
 const PARAM_FLOATS = 4;
 
 /**
- * A head into slot `at` of `floats` and `words` (two views of the same bytes): row `row` of table 30, whose kind sways
- * by `sway`, keeps `density` of its instances near the camera and whose mesh is `height` mesh units tall.
- */
-export function fillHead(floats: Float32Array, words: Uint32Array, at: number, row: number, sway: number, density: number, height: number): void {
-  const o = at * DETAIL_SLOT_WORDS;
-  words.fill(0, o, o + DETAIL_SLOT_WORDS);
-  words[o + DETAIL_HEAD_ROW] = row;
-  floats[o + DETAIL_HEAD_WIND] = sway;
-  floats[o + DETAIL_HEAD_DENSITY] = density;
-  floats[o + DETAIL_HEAD_HEIGHT] = height;
-}
-
-/**
  * `count` instances, from instance `first` of `matrices` (16 floats each) and `params` (4 each: the thinning random,
- * the colour noise), into the slots from `at` of `floats` and `words` (two views of the same bytes). `head` is the
- * slot of their row's head in the buffer.
+ * the colour noise), into the slots from `at` of `floats` and `words` (two views of the same bytes). `row` is their
+ * row's index in table 30.
  */
-export function fillInstances(floats: Float32Array, words: Uint32Array, at: number, matrices: Float32Array, params: Float32Array, first: number, count: number, head: number): void {
+export function fillInstances(floats: Float32Array, words: Uint32Array, at: number, matrices: Float32Array, params: Float32Array, first: number, count: number, row: number): void {
   let o = at * DETAIL_SLOT_WORDS, m = first * MATRIX_FLOATS, p = first * PARAM_FLOATS;
   for (let i = 0; i < count; i++, o += DETAIL_SLOT_WORDS, m += MATRIX_FLOATS, p += PARAM_FLOATS) {
     for (let k = 0; k < MATRIX_FLOATS; k++) floats[o + k] = matrices[m + k]!;
     floats[o + DETAIL_INSTANCE_RANDOM] = params[p]!;
     floats[o + DETAIL_INSTANCE_NOISE] = params[p + 1]!;
-    words[o + DETAIL_INSTANCE_HEAD] = head;
+    words[o + DETAIL_INSTANCE_ROW] = row;
     words[o + 15] = 0;
   }
 }

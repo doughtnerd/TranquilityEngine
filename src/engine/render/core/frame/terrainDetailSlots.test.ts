@@ -4,39 +4,47 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import * as slots from "./terrainDetailSlots";
-import { DETAIL_SLOT_WORDS, fillHead, fillInstances, SlotRanges } from "./terrainDetailSlots";
+import { DETAIL_SLOT_WORDS, fillInstances, SlotRanges } from "./terrainDetailSlots";
 
-describe("the details' slots (task D17a part 2)", () => {
-  it("has the core's layout, name for name", () => {
+describe("the details' slots (task D17a part 2; layout revision 13)", () => {
+  it("has the layout's slot, which the core's WGSL names too", () => {
+    // the layout's constants (`render-abi`'s `terrain_detail_slot`), as the core's layout module reads them
     const rust = readFileSync("native/render/crates/render-core/src/terrain/details/layout.rs", "utf8");
-    const core = new Map<string, number>();
-    for (const m of rust.matchAll(/pub const (DETAIL_(?:SLOT|INSTANCE|HEAD)_[A-Z_]+): usize = (\d+);/g)) core.set(m[1]!, Number(m[2]));
-    expect([...core.keys()].sort()).toEqual(["DETAIL_HEAD_DENSITY", "DETAIL_HEAD_HEIGHT", "DETAIL_HEAD_ROW", "DETAIL_HEAD_WIND", "DETAIL_INSTANCE_HEAD", "DETAIL_INSTANCE_NOISE", "DETAIL_INSTANCE_RANDOM", "DETAIL_SLOT_WORDS"]);
+    const named = [...rust.matchAll(/pub const (DETAIL_(?:SLOT|INSTANCE)_[A-Z_]+): (?:usize|u64) =[^;]*terrain_detail_slot::([A-Z]+)/g)].map((m) => [m[1], m[2]]);
+    expect(named).toEqual([
+      ["DETAIL_SLOT_BYTES", "BYTES"],
+      ["DETAIL_INSTANCE_RANDOM", "RANDOM"],
+      ["DETAIL_INSTANCE_NOISE", "NOISE"],
+      ["DETAIL_INSTANCE_ROW", "ROW"],
+    ]);
+    // and the numbers the WGSL holds, which a core test compares with that module
+    const wgsl = readFileSync("native/render/shaders/kinds/terrain_detail_records.wgsl", "utf8");
     const host = slots as unknown as Record<string, number>;
-    for (const [name, value] of core) expect([name, host[name]]).toEqual([name, value]);
-    expect(slots.DETAIL_SLOT_BYTES).toBe(DETAIL_SLOT_WORDS * 4);
+    for (const name of ["DETAIL_SLOT_WORDS", "DETAIL_INSTANCE_RANDOM", "DETAIL_INSTANCE_NOISE", "DETAIL_INSTANCE_ROW"]) {
+      const value = new RegExp(`const ${name}: u32 = (\\d+)u;`).exec(wgsl);
+      expect([name, host[name]]).toEqual([name, Number(value?.[1])]);
+    }
+    expect([slots.DETAIL_SLOT_BYTES, DETAIL_SLOT_WORDS]).toEqual([64, 16]);
+    // no head: a range is its instances
+    expect(Object.keys(slots).filter((name) => name.includes("HEAD") || name === "fillHead")).toEqual([]);
   });
 
-  it("fills a head with its row, and an instance with its matrix, its two values and its head's slot", () => {
+  it("fills an instance with its matrix, its two values and its row", () => {
     const floats = new Float32Array(4 * DETAIL_SLOT_WORDS).fill(9), words = new Uint32Array(floats.buffer);
-    fillHead(floats, words, 1, 37, 0.5, 0.75, 1.25);
-    expect([...words.subarray(16, 17)]).toEqual([37]);
-    expect([...floats.subarray(17, 20)]).toEqual([0.5, 0.75, 1.25]);
-    expect([...words.subarray(20, 32)]).toEqual(new Array(12).fill(0));
-
-    // two instances, the second of which is written (from instance 1) into slot 2, under the head of slot 5
+    // two instances, the second of which is written (from instance 1) into slot 2, of row 37 of table 30
     const matrices = new Float32Array(32), params = new Float32Array(8);
     for (let i = 0; i < 32; i++) matrices[i] = 100 + i;
     params.set([0.125, 0.25, 7, 7, 0.375, 0.625, 7, 7]);
-    fillInstances(floats, words, 2, matrices, params, 1, 1, 5);
+    fillInstances(floats, words, 2, matrices, params, 1, 1, 37);
     const at = 2 * DETAIL_SLOT_WORDS;
     const want = [...matrices.subarray(16, 32)];
     want[3] = 0.375; // the thinning random
     want[7] = 0.625; // the colour noise
     for (const k of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14]) expect([k, floats[at + k]]).toEqual([k, want[k]]);
-    expect([words[at + 11], words[at + 15]]).toEqual([5, 0]);
+    expect([words[at + 11], words[at + 15]]).toEqual([37, 0]);
     // nothing else was touched
     expect(floats[0]).toBe(9);
+    expect(floats[DETAIL_SLOT_WORDS]).toBe(9);
     expect(floats[3 * DETAIL_SLOT_WORDS]).toBe(9);
   });
 

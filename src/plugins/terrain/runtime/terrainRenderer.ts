@@ -258,9 +258,10 @@ export class TerrainRenderer implements RenderFeature {
     let e = this.entries.get(t);
     if (e) return e;
     const box = new Float32Array(16);
+    const drawing = this.host.create(t.node.name);
     const created: Entry = {
       terrain: t,
-      drawing: this.host.create(t.node.name),
+      drawing,
       data: null,
       selection: null,
       shape: { tree: null as unknown as TerrainTree, sizeX: 1, sizeZ: 1, height: 1 },
@@ -274,7 +275,8 @@ export class TerrainRenderer implements RenderFeature {
       },
       box,
       drawn: { component: t, shape: { kind: "box", matrix: box }, order: PICK_ORDER.depthTested, pickable: false },
-      details: new DetailField(this.host.createDetails(t.node.name)),
+      // the details are told the terrain they stand on
+      details: new DetailField(this.host.createDetails(t.node.name, drawing)),
       seen: 0,
       visible: false,
     };

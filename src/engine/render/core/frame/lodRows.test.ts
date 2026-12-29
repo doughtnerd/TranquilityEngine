@@ -3,8 +3,13 @@
 // the table is read back from the host the way the core's LOD stage reads it.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
+import { Component } from "../../../core/Component";
+import { component } from "../../../core/registry";
 import { World } from "../../../core/World";
+import type { ModelMesh } from "../../../scene/models";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
+import { registerLodMemberType } from "../../visibility/lodMember";
+import type { LodMember, OcclusionRole } from "../../visibility/types";
 import { LOD_GROUP, LOD_GROUP_FLAGS } from "../abi";
 import { CoreHost } from "../CoreHost";
 import type { CoreFeed } from "../feeds";
@@ -65,6 +70,17 @@ function groupOf(n: number): { node: GameObject; group: LODGroup; renderers: Mes
   return { node, group, renderers };
 }
 
+/** A member kind a plugin would register (as the animation plugin's skinned mesh): no MeshRenderer. */
+@component("test.LodRowProbe")
+class RowProbe extends Component implements LodMember {
+  readonly occlusion: OcclusionRole = "auto";
+  readonly castShadows = true;
+  lodMeshes(): readonly ModelMesh[] | null {
+    return PROBE_MESHES;
+  }
+}
+const PROBE_MESHES = [{ name: "probe", materials: [], surfaces: [], data: { positions: new Float32Array([-0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), normals: null, uvs: null, indices: new Uint32Array(0), groups: [] } } as ModelMesh];
+registerLodMemberType(RowProbe);
 
 describe("LodRows", () => {
   it("costs nothing for a World with no LODGroup", () => {
@@ -99,6 +115,19 @@ describe("LodRows", () => {
     expect(t.sphere[a! * 4 + 2]).toBeCloseTo(3, 4);
     expect(t.sphere[a! * 4 + 3]).toBeGreaterThanOrEqual(0.5);
     expect(host!.sent.lodGroups).toBeGreaterThanOrEqual(1);
+  });
+
+  it("answers for a member of any registered kind, as it does for a MeshRenderer", () => {
+    // (what a skinned mesh's drawer asks: `skinDrawer.ts`' `groupRowOf` is given the member the plugin made it with)
+    const { node, renderers } = groupOf(1);
+    const inside = GameObject.create("probe", { parent: node }).addBehavior(RowProbe) as RowProbe;
+    const outside = GameObject.create("probe alone").addBehavior(RowProbe) as RowProbe;
+    frame(world());
+    const row = rows.groupRowOf(renderers[0]!);
+    expect(row).toBeGreaterThan(0);
+    const member: LodMember = inside;
+    expect(rows.groupRowOf(member)).toBe(row);
+    expect(rows.groupRowOf(outside)).toBe(0);
   });
 
   it("writes a still group once and follows a changed setting", () => {

@@ -8,10 +8,10 @@
  *
  * **How a chunk's instances reach the GPU.** The plugin hands a chunk of a kind as plain arrays (`setChunk`), which
  * stay its own. They are written into **one host buffer** (`HostBuffers.ts`; `terrainDetailSlots.ts` has the
- * layout: a head slot, then the chunk's instances) **when the chunk is handed, and never in a steady frame**: a chunk
- * handed again is written again in place, one of another size takes another run of slots. Everything else that changes
- * a chunk's look (the terrain's place, the kind's colours and distance, whether it shows) is in its row, which has no
- * instance in it. The buffer doubles when it is full: a new buffer (the core has no call that grows one), every chunk
+ * layout: an instance a slot) **when the chunk is handed, and never in a steady frame**: a chunk handed again is
+ * written again in place, one of another size takes another run of slots. Everything else that changes a chunk's
+ * look (the terrain's matrix, the kind's colours, distance, sway and density, whether it shows) is in its row, which
+ * has no instance in it. The buffer doubles when it is full: a new buffer (the core has no call that grows one), every chunk
  * written again at the slots it had, from the arrays the plugin left with the port; the same after the core's device
  * was replaced (`CoreHost.deviceAttaches`). The core never copies the instances through its memory: the kind copies
  * the ranges of the rows written in a frame, device to device.
@@ -19,8 +19,10 @@
  * **Rows.** One row of table 30 a chunk, kind and mesh (a model kind draws each of its model's meshes: a row and a
  * run of slots each, since a slot names its row). A row is live while its terrain's row is, the terrain shows, its
  * mesh's bytes are with the device, its material rows are made and its instances are written; until then it is
- * written not live, so the core says nothing of it. `healthy`'s fourth lane is the slot of the row's first instance,
- * `material` the first row of the mesh's material run (one a surface, as a batch's), `instances` the buffer.
+ * written not live, so the core says nothing of it. A row's own columns (layout revision 13): `firstInstance` the
+ * slot of its first instance, `sway`, `density` and `meshHeight` what its kind and its mesh say, `material` the first
+ * row of the mesh's material run (one a surface, as a batch's) and `materialCount` the run's rows; `instances` the
+ * buffer. `bounds` is the world's: the chunk's box, in the terrain's own space, through the terrain's matrix.
  *
  * **Meshes and materials.** `builtin:grass` is the plugin's clump, one mesh row a core, drawn two-sided with its
  * vertex colours over a rough white surface unless the kind names a material (as `babylon/terrain/detailDrawing.ts`).
@@ -33,9 +35,13 @@
  * **The frame.** `setFrame`'s wind goes into the frame's settings (`FrameInputs.detailWind`, `detailPulse`); the eye
  * and the time are the core's own (the main camera's view row, `FrameSettings.time`), and so is last frame's of each.
  *
- * **What it does not do.** A terrain turned or scaled by its node: details stand upright at their terrain's corner, as
- * the terrain is drawn (said once by `terrainRows.ts`). `casters` appends nothing: a detail is no drawable of the
- * core's, and the core's shadow maps take the details that cast from table 30 (`details/feed.rs`).
+ * **A detail stands in its terrain's axes**: the core places an instance by its terrain's matrix (`Terrain.world`,
+ * which `terrainRows.ts` writes), so details turn and scale with their terrain. The port's own `setMatrix` (the same
+ * node's matrix) makes the rows' boxes. A kind's distance is written as the port hands it, and the core holds the
+ * world's metres from the camera to an instance's root against it, as Babylon's shader does.
+ *
+ * **What it does not do.** `casters` appends nothing: a detail is no drawable of the core's, and the core's shadow
+ * maps take the details that cast from table 30 (`details/feed.rs`).
  *
  * **Cost.** A steady frame compares a few numbers a terrain and a kind and allocates nothing.
  */
@@ -51,13 +57,14 @@ import { slotSource, type SlotSource } from "./heldDraws";
 import { materialRunsOf, type MaterialRowState } from "./materialRows";
 import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout, type MeshTangents } from "./meshBytes";
 import { sameMeshes } from "./meshLists";
-import { DETAIL_SLOT_BYTES, DETAIL_SLOT_WORDS, fillHead, fillInstances, SlotRanges } from "./terrainDetailSlots";
+import { DETAIL_SLOT_BYTES, DETAIL_SLOT_WORDS, fillInstances, SlotRanges } from "./terrainDetailSlots";
 
 /** The reference of the plugin's grass clump (`plugins/terrain/runtime/format.ts`' `BUILTIN_GRASS`). */
 const BUILTIN_GRASS_MESH = "builtin:grass";
-/** The buffer's slots when it is first made, and the most a buffer can have: a slot's index is a whole `f32` in its row. */
+/** The buffer's slots when it is first made, and the most a buffer can have (1 GiB of instances; a device's own limit is under it). */
 const FIRST_SLOTS = 4096;
 const SLOTS_MOST = 1 << 24;
+const IDENTITY: readonly number[] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 /** The slots written in one call: what the staging block of the core's memory grows to (64 KiB). */
 const PIECE_SLOTS = 1024;
 /** The clump's widest reach from its root, in mesh units (`detailDrawing.ts`' grass template). */
@@ -73,6 +80,19 @@ function one(handle: number): readonly number[] {
 
 /** The built-in grass look: rough, no metal, seen from both sides, lit by the clump's vertex colours. */
 const GRASS_SURFACE: SurfaceInfo = Object.freeze<SurfaceInfo>({ name: "Grass", color: [1, 1, 1], opacity: 1, transparent: false, metalness: 0, roughness: 0.8, doubleSided: true, map: null, vertexColors: true });
+
+/**
+ * The box of the world's axes around the box `x0, y0, z0` to `x1, y1, z1` as the matrix `m` (column-major) places it,
+ * into `out` from `at`: min x, y, z, max x, y, z. Along each of the world's axes, the matrix's place plus the lesser
+ * and the greater of each of its axes' two ends.
+ */
+function worldBox(m: ArrayLike<number>, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, out: Float32Array, at: number): void {
+  for (let k = 0; k < 3; k++) {
+    const ax = m[k]!, ay = m[4 + k]!, az = m[8 + k]!;
+    out[at + k] = m[12 + k]! + Math.min(ax * x0, ax * x1) + Math.min(ay * y0, ay * y1) + Math.min(az * z0, az * z1);
+    out[at + 3 + k] = m[12 + k]! + Math.max(ax * x0, ax * x1) + Math.max(ay * y0, ay * y1) + Math.max(az * z0, az * z1);
+  }
+}
 
 /** The terrain a port's details stand on, as its rows read it (`terrainRows.ts`' terrain). */
 export interface DetailTerrain {
@@ -139,8 +159,8 @@ interface Chunk {
   readonly box: Float64Array;
   /** A row of table 30 a part; 0: not given yet. */
   rows: number[];
-  /** The head slot of each part's run of `held` slots; 0: none yet. */
-  heads: number[];
+  /** The first slot of each part's run of `held` slots (an instance a slot); 0: none yet. */
+  firsts: number[];
   held: number;
   /** Its instances are to be written; its rows are. */
   dirty: boolean;
@@ -156,7 +176,8 @@ interface Chunk {
 class CoreDetails implements TerrainDetailsPort {
   kinds: Kind[] = [];
   visible = true;
-  readonly origin = new Float64Array(3);
+  /** The terrain node's matrix, column-major, in render space: what the rows' boxes are made through. */
+  readonly world = new Float64Array(IDENTITY);
   /** The terrain's row and whether it was live, as the rows were last written with. */
   private row = 0;
   private live = false;
@@ -189,7 +210,7 @@ class CoreDetails implements TerrainDetailsPort {
       return;
     }
     if (!c) {
-      c = { owner: this, kind: k, count: 0, matrices, params, box: new Float64Array(6), rows: [], heads: [], held: 0, dirty: true, stale: true, live: 0, queued: false, dropped: false };
+      c = { owner: this, kind: k, count: 0, matrices, params, box: new Float64Array(6), rows: [], firsts: [], held: 0, dirty: true, stale: true, live: 0, queued: false, dropped: false };
       k.chunks.set(chunk, c);
     }
     c.count = count;
@@ -207,13 +228,16 @@ class CoreDetails implements TerrainDetailsPort {
   }
 
   setMatrix(m: ArrayLike<number> | null, offset = 0): void {
-    const o = this.origin;
-    const x = m ? m[offset + 12]! : 0, y = m ? m[offset + 13]! : 0, z = m ? m[offset + 14]! : 0;
-    if (o[0] === x && o[1] === y && o[2] === z) return;
-    o[0] = x;
-    o[1] = y;
-    o[2] = z;
-    this.touchAll(); // the rows' boxes; the instances are in the terrain's own space
+    const w = this.world;
+    let moved = false;
+    for (let i = 0; i < 16; i++) {
+      const value = m ? m[offset + i]! : IDENTITY[i]!;
+      if (w[i] !== value) {
+        w[i] = value;
+        moved = true;
+      }
+    }
+    if (moved) this.touchAll(); // the rows' boxes; the instances are in the terrain's own space
   }
 
   setFrame(frame: Readonly<DetailFrame>): void {
@@ -300,7 +324,7 @@ export class TerrainDetailRows {
 
   /** A new terrain's details, on `terrain` (null: none is known, and nothing of them is drawn). */
   create(name: string, terrain: DetailTerrain | null): TerrainDetailsPort {
-    if (terrain === null) this.say("unpaired", `the details of the terrain "${name}" were made before its drawing: the core frame draws none of them.`);
+    if (terrain === null) this.say("unpaired", `the details of the terrain "${name}" were made for a terrain that is none of this core's: the core frame draws none of them.`);
     const details = new CoreDetails(this, terrain);
     this.list.push(details);
     return details;
@@ -467,8 +491,8 @@ export class TerrainDetailRows {
   }
 
   /**
-   * Every chunk drawn with `source` writes its rows again; with `slots`, its instances too (their heads hold the mesh's
-   * height and their rows' indices).
+   * Every chunk drawn with `source` writes its rows again (they hold the mesh's height and its material run); with
+   * `slots`, its instances too (they name their rows).
    */
   private touchSource(source: Source, slots: boolean): void {
     const list = this.list;
@@ -652,8 +676,8 @@ export class TerrainDetailRows {
     const parts = chunk.kind.source.parts;
     if (parts === null || parts.length === 0) return 0; // its mesh is not there yet, or names none
     this.placed++;
-    const n = parts.length, want = chunk.count + 1;
-    if (chunk.held !== want || chunk.heads.length !== n) this.unplace(chunk, n);
+    const n = parts.length, want = chunk.count; // an instance a slot
+    if (chunk.held !== want || chunk.firsts.length !== n) this.unplace(chunk, n);
     chunk.held = want;
     const host = this.host;
     let lacking = 0, short = 0;
@@ -663,8 +687,8 @@ export class TerrainDetailRows {
         if ((chunk.rows[p] = host.alloc(TERRAIN_DETAIL.id)) === 0) short++;
         else chunk.dirty = chunk.stale = true;
       }
-      if (!chunk.heads[p]) {
-        if ((chunk.heads[p] = this.ranges.alloc(want)) === 0) lacking += want;
+      if (!chunk.firsts[p]) {
+        if ((chunk.firsts[p] = this.ranges.alloc(want)) === 0) lacking += want;
         else chunk.dirty = chunk.stale = true;
       }
     }
@@ -674,8 +698,8 @@ export class TerrainDetailRows {
 
   /** Gives back `chunk`'s runs of slots, and its rows past the first `keep` (the core frees a row at the frame's plan: it draws no more). */
   private unplace(chunk: Chunk, keep: number): void {
-    for (let p = 0; p < chunk.heads.length; p++) if (chunk.heads[p]! !== 0) this.ranges.free(chunk.heads[p]!, chunk.held);
-    chunk.heads.length = 0;
+    for (let p = 0; p < chunk.firsts.length; p++) if (chunk.firsts[p]! !== 0) this.ranges.free(chunk.firsts[p]!, chunk.held);
+    chunk.firsts.length = 0;
     chunk.held = 0;
     for (let p = keep; p < chunk.rows.length; p++) if (chunk.rows[p]) this.host.free(TERRAIN_DETAIL.id, chunk.rows[p]!);
     if (chunk.rows.length > keep) chunk.rows.length = keep;
@@ -721,8 +745,8 @@ export class TerrainDetailRows {
     if (parts === null) return false;
     const n = parts.length;
     if (n === 0) return true; // a mesh reference that names none: nothing to draw
-    let placed = this.buffer !== 0 && chunk.heads.length === n;
-    for (let p = 0; p < n && placed; p++) placed = chunk.rows[p]! !== 0 && chunk.heads[p]! !== 0;
+    let placed = this.buffer !== 0 && chunk.firsts.length === n;
+    for (let p = 0; p < n && placed; p++) placed = chunk.rows[p]! !== 0 && chunk.firsts[p]! !== 0;
     // (Whatever marks a chunk dirty marks it stale too: the core copies the slots of the rows written in a frame, so
     // instances written without their row would stay off the device.)
     if (placed && chunk.dirty && this.sendSlots(chunk, n)) chunk.dirty = false;
@@ -739,24 +763,17 @@ export class TerrainDetailRows {
     return live === n || !chunk.owner.shows;
   }
 
-  /** `chunk`'s head and instances into each of its runs of slots; false when the core did not take them all. */
+  /** `chunk`'s instances into each of its runs of slots, each naming its row; false when the core did not take them all. */
   private sendSlots(chunk: Chunk, parts: number): boolean {
     const buffers = coreBuffers(this.host), floats = this.floats, words = this.words;
-    const kind = chunk.kind.kind, source = chunk.kind.source;
-    const sway = Math.min(Math.max(kind.wind, 0), 1);
     for (let p = 0; p < parts; p++) {
-      const head = chunk.heads[p]!;
-      fillHead(floats, words, 0, chunk.rows[p]! & HANDLE_INDEX_MASK, sway, kind.density, source.top);
-      let filled = 1, done = 0, slot = head;
-      for (;;) {
-        const count = Math.min(chunk.count - done, PIECE_SLOTS - filled);
-        fillInstances(floats, words, filled, chunk.matrices, chunk.params, done, count, head);
-        filled += count;
+      const row = chunk.rows[p]! & HANDLE_INDEX_MASK;
+      for (let done = 0, slot = chunk.firsts[p]!; done < chunk.count; ) {
+        const count = Math.min(chunk.count - done, PIECE_SLOTS);
+        fillInstances(floats, words, 0, chunk.matrices, chunk.params, done, count, row);
+        if (buffers.write(this.buffer, slot * DETAIL_SLOT_BYTES, this.bytes.subarray(0, count * DETAIL_SLOT_BYTES)) !== STATUS_OK) return false;
+        slot += count;
         done += count;
-        if (buffers.write(this.buffer, slot * DETAIL_SLOT_BYTES, this.bytes.subarray(0, filled * DETAIL_SLOT_BYTES)) !== STATUS_OK) return false;
-        slot += filled;
-        filled = 0;
-        if (done >= chunk.count) break;
       }
     }
     return true;
@@ -771,24 +788,24 @@ export class TerrainDetailRows {
     const owner = chunk.owner, kind = chunk.kind.kind, source = chunk.kind.source;
     t.flags[row] = live && owner.shows ? TERRAIN_DETAIL_FLAGS.LIVE | (kind.castShadows ? TERRAIN_DETAIL_FLAGS.CASTS : 0) : 0;
     t.terrain[row] = owner.terrain?.row ?? 0;
-    // The chunk's box grown by what an instance reaches when tilted or swaying (`detailDrawing.ts`' `upload`).
-    const o = owner.origin, b = chunk.box, scale = kind.maxScale, reach = (source.radius + source.top) * scale;
-    const at = row * 6;
-    t.bounds[at] = o[0]! + b[0]! - reach;
-    t.bounds[at + 1] = o[1]! + b[4]! - reach;
-    t.bounds[at + 2] = o[2]! + b[1]! - reach;
-    t.bounds[at + 3] = o[0]! + b[2]! + reach;
-    t.bounds[at + 4] = o[1]! + b[5]! + source.top * scale + reach;
-    t.bounds[at + 5] = o[2]! + b[3]! + reach;
+    // The chunk's box grown by what an instance reaches when tilted or swaying (`detailDrawing.ts`' `upload`), in the
+    // terrain's own space; then the world's box of its eight corners through the terrain's matrix.
+    const b = chunk.box, scale = kind.maxScale, reach = (source.radius + source.top) * scale;
+    worldBox(owner.world, b[0]! - reach, b[4]! - reach, b[1]! - reach, b[2]! + reach, b[5]! + source.top * scale + reach, b[3]! + reach, t.bounds, row * 6);
     t.distance[row] = kind.distance;
     t.mesh[row] = part.mesh;
     t.material[row] = part.run.length > 0 ? part.run[0]! : 0;
+    t.materialCount[row] = part.run.length;
     for (let k = 0; k < 3; k++) {
       t.healthy[row * 4 + k] = kind.healthy[k]!;
       t.dry[row * 4 + k] = kind.dry[k]!;
     }
-    t.healthy[row * 4 + 3] = chunk.heads[p]! + 1; // the slot of its first instance (the table has no column for it)
-    t.dry[row * 4 + 3] = 0;
+    t.healthy[row * 4 + 3] = t.dry[row * 4 + 3] = 0;
+    // the row's own columns of revision 13 (a head slot held the three of the kind, `healthy`'s spare lane the first)
+    t.firstInstance[row] = chunk.firsts[p]!;
+    t.sway[row] = Math.min(Math.max(kind.wind, 0), 1);
+    t.density[row] = kind.density;
+    t.meshHeight[row] = source.top;
     t.instanceCount[row] = chunk.count;
     t.instances[row] = this.buffer;
     t.kind[row] = chunk.kind.index;

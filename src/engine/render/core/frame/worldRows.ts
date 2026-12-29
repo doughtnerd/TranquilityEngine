@@ -351,7 +351,7 @@ class WorldRows implements RowWriter {
       get version() {
         return lod.version;
       },
-      groupRowOf: (member) => lod.groupRowOf(member as MeshRenderer),
+      groupRowOf: (member) => lod.groupRowOf(member),
     });
     this.crowds = new CrowdRows(host);
   }

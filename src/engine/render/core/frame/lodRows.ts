@@ -22,6 +22,7 @@ import type { World } from "../../../core/World";
 import { Graphics } from "../../Graphics";
 import { LODGroup, type MeshRenderer } from "../../meshRenderer";
 import { VisibilityMembership, type MemberEntry } from "../../visibility/membership";
+import type { LodMember } from "../../visibility/types";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { LOD_GROUP_LEVELS, LodWriter, lodGroupRow, type LodGroupRow } from "../LodWriter";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
@@ -151,11 +152,12 @@ export class LodRows {
   }
 
   /**
-   * The row (`handle & HANDLE_INDEX_MASK`) of the `LODGroup` `renderer` belongs to, which its drawables' `lod_group`
-   * names: 0 for none (outside any group, disabled, or not seen yet), -1 for a group that has no row yet.
+   * The row (`handle & HANDLE_INDEX_MASK`) of the `LODGroup` `member` belongs to, which its drawables' `lod_group`
+   * names: 0 for none (outside any group, disabled, or not seen yet), -1 for a group that has no row yet. A member of
+   * any registered kind (`visibility/lodMember.ts`): a MeshRenderer, a skinned mesh (`skinDrawer.ts` asks for its).
    */
-  groupRowOf(renderer: MeshRenderer): number {
-    const group = this.membership?.memberOf(renderer)?.group;
+  groupRowOf(member: LodMember): number {
+    const group = this.membership?.memberOf(member)?.group;
     if (group === undefined || group === null || group.owner === null) return 0;
     const handle = group.index < this.indices ? this.handles[group.index]! : 0;
     return handle === 0 ? -1 : handle & HANDLE_INDEX_MASK;
