@@ -29,6 +29,7 @@
  */
 import type { UploadTap } from "../CoreMemory";
 import type { PageMeshes } from "./pageMeshes";
+import type { PageTextures } from "./pageTextures";
 import type { Upload } from "./protocol";
 import { RING, ReusedList } from "./reuse";
 
@@ -88,8 +89,14 @@ export class PageUploads implements UploadTap {
   /** What {@link take} returns: one object, filled again. */
   private readonly taken: TakenUploads = { uploads: null, transfer: null, spares: null };
 
-  /** @param told what the page half knows of the meshes the worker took (`pageMeshes.ts`): told of each handed over and freed here */
-  constructor(private readonly told: PageMeshes) {}
+  /**
+   * What the page half knows of the meshes and the textures the worker took (`pageMeshes.ts`, `pageTextures.ts`): told
+   * of each handed over and freed here.
+   */
+  constructor(
+    private readonly told: PageMeshes,
+    private readonly toldTextures: PageTextures,
+  ) {}
 
   private get slot(): Slot {
     return this.ring[this.filling]!;
@@ -144,12 +151,14 @@ export class PageUploads implements UploadTap {
     const shape = this.shapes.get(texture);
     if (!shape) return; // not a texture this outbox saw made: the module refuses such a write
     this.withdraw((u) => u.kind === "texture" && u.texture === texture && u.mip === mip && u.layer === layer);
+    this.toldTextures.committed(texture);
     this.add({ kind: "texture", texture, width: shape.width, height: shape.height, layers: shape.layers, format: shape.format, mips: shape.mips, mip, layer, bytes }, bytes);
   }
 
   textureFreed(texture: number): void {
     this.shapes.delete(texture);
     this.withdraw((u) => u.kind === "texture" && u.texture === texture);
+    this.toldTextures.freed(texture);
     this.slot.uploads.push({ kind: "textureFree", texture });
   }
 

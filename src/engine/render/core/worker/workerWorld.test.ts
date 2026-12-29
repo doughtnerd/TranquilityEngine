@@ -222,7 +222,7 @@ describe("the page's steady frame of a World with cluster meshes and occluders (
       d.page.sync(world);
       if (d.page.frame({ frame: n, dt: 1 / 60, time: n / 60, origin: [0, 0, 0] }).uploads) uploads++;
       d.page.sent(n);
-      d.page.meshesAnswered(n, null);
+      d.page.meshesAnswered(n, null, null, null);
       d.page.drew(n, 0);
     };
     for (let i = 0; i < 400; i++) frame();
@@ -278,7 +278,62 @@ describe("what a row writer registers and declares, its core in a worker (W12b)"
   });
 });
 
-describe("a World's occluders, its core in a worker (W12b)", { timeout: 60_000 }, () => {
+describe("what the worker's device says a frame later it had no memory for (Q34)", { timeout: 60_000 }, () => {
+  interface Texture {
+    texture_alloc(width: number, height: number, depth: number, format: number, mips: number): number;
+    texture_stage(length: number): number;
+    texture_write(texture: number, mip: number, ptr: number, length: number, layer: number): number;
+    texture_answer(texture: number): number;
+  }
+
+  it("a mesh's bytes are handed over again by the page's writer, once, and it is drawn", async () => {
+    const world = WorldClass.require();
+    camera();
+    cube("cube", 2, 1);
+    const d = await drive(world), calls = d.worker.host.memory.call;
+    // the core's first word of the mesh once taken is that its bytes are gone (`MESH_LOST`)
+    const commit = calls.mesh_commit.bind(calls);
+    let asked = 0;
+    const spy = vi.spyOn(calls, "mesh_commit").mockImplementation((mesh) => (++asked === 2 ? 4 : commit(mesh)));
+    await d.until(() => asked >= 2);
+    expect(d.page.waiting()).toBe(true); // (a paused World is asked for the frame in which its writer hears of it)
+    await d.until(() => kinds(d.sent, "mesh").length === 2);
+    const drew = await d.until(() => !d.page.waiting());
+    expect((drew.draws ?? []).some((draw) => draw.passName === PASS_NAME_GEOMETRY)).toBe(true);
+    await d.frames(5);
+    const [first, second] = kinds(d.sent, "mesh");
+    expect(kinds(d.sent, "mesh")).toHaveLength(2);
+    expect(second).toEqual(first);
+    spy.mockRestore();
+  });
+
+  it("a texture's writer hears it from `texture_answer`, as from a core on the page, and sends its level again", async () => {
+    let host: CoreHost | null = null;
+    ends.push(registerRowWriter(() => (context) => ((host = context.host), { sync: () => {} })));
+    camera();
+    cube("cube", 2, 1);
+    const d = await drive(WorldClass.require());
+    await d.frames(1);
+    const page = host!.memory.call as unknown as Texture, core = d.worker.host.memory.call as unknown as Texture;
+    const texture = page.texture_alloc(4, 4, 1, 1, 1) >>> 0;
+    const write = (): number => page.texture_write(texture, 0, page.texture_stage(64) >>> 0, 64, 0) >>> 0;
+    const answers = vi.spyOn(core, "texture_answer").mockReturnValue(0);
+    expect([write(), page.texture_answer(texture)]).toEqual([1, 0]);
+    await d.until(() => answers.mock.calls.length >= 3);
+    expect([page.texture_answer(texture), d.page.waiting()]).toEqual([0, true]);
+    answers.mockReturnValueOnce(2);
+    await d.frames(1);
+    expect(d.page.waiting()).toBe(true);
+    expect([page.texture_answer(texture), page.texture_answer(texture)]).toEqual([2, 1]);
+    expect([write(), page.texture_answer(texture)]).toEqual([1, 0]);
+    answers.mockRestore(); // the null device has the memory, and says so at its next poll
+    await d.until(() => page.texture_answer(texture) === 1);
+    expect(kinds(d.sent, "texture")).toHaveLength(2);
+    await d.until(() => !d.page.waiting());
+  });
+});
+
+describe("a World's occluders, its core in a worker (W12b)",{ timeout: 60_000 }, () => {
   /**
    * A wall before a camera that occludes and a small cube behind it: the instances drawn, all views together. The
    * small cube is opaque or blends (`fade.material.json`): what the occluders hide is listed in no view, whether its

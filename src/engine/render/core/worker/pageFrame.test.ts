@@ -26,6 +26,7 @@ import { PacketFeed, type PacketSink } from "./packetFeed";
 import { PageCalls } from "./pageCalls";
 import { PageFrame } from "./pageFrame";
 import { PageMeshes } from "./pageMeshes";
+import { PageTextures } from "./pageTextures";
 import { PageUploads } from "./pageUploads";
 import { workerClock } from "./pacing";
 import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker } from "./protocol";
@@ -134,7 +135,7 @@ async function browserBuildHalf(world: World): Promise<Half> {
   const packets = new PacketFeed(sink());
   const host = await CoreHost.create([feed, packets], { device: "gpu", wholeFrame: true, packets: true });
   // what the packets' rows name beside them (the occluders' ids) goes to the worker's core from here too (W12b)
-  provideWorkerCalls(host, new PageCalls(new PageUploads(new PageMeshes())));
+  provideWorkerCalls(host, new PageCalls(new PageUploads(new PageMeshes(), new PageTextures())));
   const cannotDraw = new WorldWarnings();
   const scan = new WorldScan(cannotDraw);
   const renderHost = new CoreRenderHost({ core: host, settings: world.settings, cannotDraw, pixelGrid: () => GRID, world: () => world });
@@ -261,7 +262,7 @@ describe("the page half of a World drawn in a worker, through the page-side modu
         if (made.uploads && n > 1) uploads++;
         if (made.uploads && refuses) refused = made.uploads.uploads!.flatMap((u) => (u.kind === "mesh" ? [u.mesh] : []));
         page.sent(n);
-        page.meshesAnswered(n, refused); // null: the worker's core took the cubes' mesh
+        page.meshesAnswered(n, refused, null, null); // null: the worker's core took the cubes' mesh
         page.drew(n, 0);
         page.answered(answers, n, 2);
       };

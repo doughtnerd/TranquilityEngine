@@ -32,7 +32,8 @@
  * and `meshCommit`, the `texture_*` calls) are copied out of it for the worker (`CoreMemory.tap`, `pageUploads.ts`) and
  * ride the next packet sent, applied in the worker before its rows ({@link PageFrame.frame}'s `uploads`). After a device
  * replaced in the worker or a worker started again ({@link PageFrame.deviceReplaced}) the writers hand them over again.
- * A mesh counts as handed over for the writers once the worker's core has taken it (`pageMeshes.ts`, task FX25).
+ * A mesh counts as handed over for the writers once the worker's core has taken it (`pageMeshes.ts`, task FX25), and one
+ * its device had no memory for is handed over again, a texture too (`pageTextures.ts`, task Q34).
  *
  * **The answers** (task W11): the row writers' `apply` runs when the worker answers a frame ({@link PageFrame.answered}),
  * after the worker's plan's answers (the drawables' `vis_mask`, the LOD groups' `level` and `hidden`) are copied into
@@ -60,7 +61,7 @@ import type { ProjectSettings } from "../../../core/settings";
 import type { World } from "../../../core/World";
 import type { BuiltinFeatureKey, BuiltinFeatures, RenderFeature } from "../../feature/host";
 import type { PixelGrid, RenderFeatureDiagnostics } from "../../RenderSurface";
-import { CoreBusyError, CoreHost, type FrameCapacities, type FrameClock, type FrameInputs, type KeptPlace, type PlanResult } from "../CoreHost";
+import { CoreBusyError, CoreHost, type FrameCapacities, type FrameClock, type FrameInputs, type KeptPlace, type MeshWord, type PlanResult } from "../CoreHost";
 import type { CoreFeed } from "../feeds";
 import { CoreFeatureSet } from "../frame/coreFeatures";
 import { CoreRenderHost } from "../frame/CoreRenderHost";
@@ -80,6 +81,7 @@ import { PageCalls } from "./pageCalls";
 import { PageMeshes } from "./pageMeshes";
 import { PagePalettes } from "./pagePalettes";
 import { PagePipelines } from "./pagePipelines";
+import { PageTextures } from "./pageTextures";
 import { PageUploads, type TakenUploads } from "./pageUploads";
 import type { FrameAnswers, FromWorker, WorkerCounters, WorkerReadback } from "./protocol";
 
@@ -111,6 +113,11 @@ export interface PageFrameParts {
 /** The host's `diagnostics` call, as this half puts its own in its place. */
 interface DiagnosticsCall {
   diagnostics(out: number, length: number): number;
+}
+
+/** `texture_answer`, which the page-side module has not and this half answers for the worker's core. */
+interface TextureAnswerCall {
+  texture_answer?(texture: number): number;
 }
 
 /** What {@link PageFrame.frame} says of a frame there was no core for. */
@@ -182,12 +189,14 @@ export class PageFrame {
   private readonly packets: PacketFeed;
   /** Which meshes the worker's core has taken (`pageMeshes.ts`): what this half's hosts answer a mesh's commit with. */
   private readonly meshes = new PageMeshes();
-  private readonly meshTaken = (mesh: number): boolean => this.meshes.taken(mesh);
+  private readonly meshTaken = (mesh: number): MeshWord => this.meshes.word(mesh);
+  /** Which textures it has (`pageTextures.ts`): what `texture_answer` says on this half's hosts. */
+  private readonly textures = new PageTextures();
   /** The last `frame` message sent, and the last one of the page module before this one ({@link named}). */
   private lastSent = 0;
   private lastOfBefore = 0;
   /** The bytes the row writers handed the page module, and the buffers' calls, for the next packet sent (`pageUploads.ts`). */
-  private uploads = new PageUploads(this.meshes);
+  private uploads = new PageUploads(this.meshes, this.textures);
   /** The calls only a core has, for the worker's (`pageCalls.ts`), the port `workerCalls(host)` answers for this half's hosts. */
   private readonly calls = new PageCalls(this.uploads);
   /** The host's buffers in the worker (`pageBuffers.ts`), the port `coreBuffers(host)` answers for this half's host. */
@@ -279,6 +288,7 @@ export class PageFrame {
     provideWorkerCalls(host, this.calls); // nor has the page module what only a core has (`workerCalls.ts`)
     providePipelines(host, this.pipelines); // (nor is a pipeline made here)
     this.answerRefusals(host);
+    (host.memory.call as TextureAnswerCall).texture_answer = this.textures.answer; // (nor has the page module that call)
     const parts = this.parts;
     const drawer = <K extends BuiltinFeatureKey>(key: K): ((options: BuiltinFeatures[K]) => RenderFeature) | null => {
       const factory = this.drawers.get(key) as BuiltinDrawerFactory<K> | undefined;
@@ -330,12 +340,13 @@ export class PageFrame {
       );
     }
     // What the worker still holds under the dead module's handles goes before the next module hands them out again.
-    const uploads = new PageUploads(this.meshes);
+    const uploads = new PageUploads(this.meshes, this.textures);
     uploads.succeed(this.uploads);
     this.calls.succeed(uploads); // (before the dead module's parts are let go of: what they free then is freed already)
     this.letGo(again);
     this.uploads = uploads;
     this.meshes.clear();
+    this.textures.clear();
     this.lastOfBefore = this.lastSent;
     this.packets.startAgain();
     if (again) void this.restart();
@@ -433,6 +444,7 @@ export class PageFrame {
     this.lastSent = id;
     this.pipelines.sent(id);
     this.meshes.sent(id);
+    this.textures.sent(id);
   }
 
   /**
@@ -444,25 +456,27 @@ export class PageFrame {
     this.counters = data.counters;
     if (data.dropped) return; // (its uploads may not have been applied: nothing is known of them)
     this.calls.passesRan(data.passesRan);
-    this.meshesAnswered(data.id, data.refusedMeshes);
+    this.meshesAnswered(data.id, data.refusedMeshes, data.waitingMeshes, data.lostMeshes);
+    this.textures.answered(data.id, null, data.waitingTextures, data.lostTextures);
     this.buffersRefused(data.refusedBuffers, data.impossibleBuffers);
     if (data.status === STATUS_OK) this.drew(data.id, data.pipelinesPending);
     // The plan's answers a game reads (W11), into the page module's columns, then the row writers' `apply`.
     if (data.answers) this.answered(data.answers, data.frame, data.views);
   }
 
-  /** The worker applied the uploads of the frames up to message `id`; the meshes its core refuses as of then (null: none). */
-  meshesAnswered(id: number, refused: readonly number[] | null): void {
-    this.meshes.answered(id, refused);
+  /** The worker applied the uploads of the frames up to message `id`; the meshes its core refuses, waits for and lost as of then (null: none). */
+  meshesAnswered(id: number, refused: readonly number[] | null, waits: readonly number[] | null, lost: readonly number[] | null): void {
+    this.meshes.answered(id, refused, waits, lost);
   }
 
   /**
-   * Whether a row writer waits for the worker and needs a frame of the page to go on: for a mesh taken or on its way, or
-   * for pipelines (`pageMeshes.ts`, `pagePipelines.ts`); or whether the worker's core has no room yet for a buffer, which
-   * it tries again in a frame (`pageBuffers.ts`). Asked after each answer; no refused mesh counts of itself.
+   * Whether a row writer waits for the worker and needs a frame of the page to go on: for a mesh or a texture taken or on
+   * its way, or for pipelines (`pageMeshes.ts`, `pageTextures.ts`, `pagePipelines.ts`); or whether the worker's core has
+   * no room yet for a buffer, which it tries again in a frame (`pageBuffers.ts`). Asked after each answer; no refused
+   * mesh counts of itself.
    */
   waiting(): boolean {
-    return this.meshes.waits() || this.pipelines.waiting() || this.buffers?.waits() === true;
+    return this.meshes.waits() || this.textures.waits() || this.pipelines.waiting() || this.buffers?.waits() === true;
   }
 
   /** The worker drew `frame` message `id` (its `execute_frame` answered well), `pending` pipelines still to be made after it. */
@@ -478,6 +492,7 @@ export class PageFrame {
   deviceReplaced(): void {
     const host = this.host; // (null: a core being started again hands everything over anyway)
     this.meshes.clear();
+    this.textures.clear();
     this.calls.again(); // (the registrations: with no host too, whose next writers count on them; the rest is its holders')
     if (host) {
       host.deviceReplacedElsewhere();
@@ -643,6 +658,7 @@ export class PageFrame {
         provideWorkerCalls(host, null);
         // (the module may serve another half after this one)
         if (this.moduleDiagnostics) (host.memory.call as DiagnosticsCall).diagnostics = this.moduleDiagnostics;
+        delete (host.memory.call as TextureAnswerCall).texture_answer;
       }
       this.moduleDiagnostics = null;
       this.buffers = null;

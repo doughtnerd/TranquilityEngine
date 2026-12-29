@@ -664,7 +664,7 @@ export class WorkerSurface implements RenderSurface {
     if (drew && (data.pipelinesPending > 0 || !waits)) this.asked.again();
     if (this.owed || ((!drew || waits) && this.asked.more())) this.owe();
     else if (!drew) this.stopped(`after ${MOST_ASKED} in a row the worker still does not draw them (its last answer: ${data.dropped ? "the packet refused" : `status ${status}`})`, "What changed last is not shown");
-    else if (waits) this.stopped(`after ${MOST_ASKED} in a row the worker still has not taken a mesh or a buffer`, "What is drawn from it is not shown");
+    else if (waits) this.stopped(`after ${MOST_ASKED} in a row the worker still has not taken a mesh, a texture or a buffer`, "What is drawn from it is not shown");
     a.frames++;
     if (lost) {
       a.resyncs++;

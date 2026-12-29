@@ -308,6 +308,14 @@ export type FromWorker =
    * bytes went with frame `id` or an earlier one, and which is not listed, was taken; the page then counts it as sent
    * (`pageMeshes.ts`), and not before. Nothing is said of a mesh whose bytes ride a later frame, whatever its handle
    * had before, and nothing at all where `dropped` is true: the frame's uploads may not have been applied.
+   * `waitingMeshes` (protocol 13, Q34): those it took whose device has yet to say that it had the memory, as a browser
+   * says a frame or more later; `lostMeshes`: those it had not, whose bytes are gone, until the page hands them over
+   * again. No mesh is in two of the lists.
+   *
+   * **The textures likewise** (protocol 13): `waitingTextures`, the page's handle of every texture sent up to this frame,
+   * and not freed since, with a level the core has yet to take or whose device has yet to vouch for it (one with two
+   * such levels is named twice); `lostTextures`: those whose device had no memory for them, until their levels come
+   * again (`pageTextures.ts`). One the device never takes is in neither, and is said by `warned`. Null: none.
    *
    * **The buffers likewise** (FX28): `refusedBuffers`, the page's number of every buffer made up to this frame, and not
    * freed since, that the worker's core has not made, or has not written whole, for want of room; null: none.
@@ -351,6 +359,10 @@ export type FromWorker =
       readonly readbacks: readonly WorkerReadback[] | null;
       readonly spares: readonly ArrayBuffer[] | null;
       readonly refusedMeshes: readonly number[] | null;
+      readonly waitingMeshes: readonly number[] | null;
+      readonly lostMeshes: readonly number[] | null;
+      readonly waitingTextures: readonly number[] | null;
+      readonly lostTextures: readonly number[] | null;
       readonly refusedBuffers: readonly number[] | null;
       readonly impossibleBuffers: readonly number[] | null;
       readonly hostRefusals: number;

@@ -7,6 +7,7 @@ import { STATUS_OK } from "../abi";
 import { CoreHost } from "../CoreHost";
 import { PageBuffers } from "./pageBuffers";
 import { PageMeshes } from "./pageMeshes";
+import { PageTextures } from "./pageTextures";
 import { PagePalettes } from "./pagePalettes";
 import { PageUploads } from "./pageUploads";
 import { WorkerBuffers } from "./workerBuffers";
@@ -30,7 +31,7 @@ describe("the skin palettes' upload (W12b)", () => {
     page.frame({ frame: 1, dt: 1 / 60, time: 0, origin: [0, 0, 0] });
     core.frame({ frame: 1, dt: 1 / 60, time: 0, origin: [0, 0, 0] });
 
-    const outbox = new PageUploads(new PageMeshes()), buffers = new PageBuffers(page, outbox), sending = new PagePalettes(page, buffers);
+    const outbox = new PageUploads(new PageMeshes(), new PageTextures()), buffers = new PageBuffers(page, outbox), sending = new PagePalettes(page, buffers);
     const back = new WorkerBuffers(), taking = new WorkerPalettes(back.done);
     let sent = 0;
     const frame = (): void => {

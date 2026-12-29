@@ -116,6 +116,10 @@ function blankAnswer(): Answer {
     readbacks: null,
     spares: null,
     refusedMeshes: null,
+    waitingMeshes: null,
+    lostMeshes: null,
+    waitingTextures: null,
+    lostTextures: null,
     refusedBuffers: null,
     impossibleBuffers: null,
     hostRefusals: 0,
@@ -547,6 +551,14 @@ export class WorkerCore {
     a.spares = this.bufferAnswer.spares;
     this.assets.refusedMeshes(slot.refused);
     a.refusedMeshes = slot.refused.posted();
+    this.assets.waitingMeshes(slot.waitingMeshes);
+    a.waitingMeshes = slot.waitingMeshes.posted();
+    this.assets.lostMeshes(slot.lostMeshes);
+    a.lostMeshes = slot.lostMeshes.posted();
+    this.assets.waitingTextures(slot.waitingTextures);
+    a.waitingTextures = slot.waitingTextures.posted();
+    this.assets.lostTextures(slot.lostTextures);
+    a.lostTextures = slot.lostTextures.posted();
     this.buffers.refusedBuffers(slot.refusedBuffers, slot.impossibleBuffers);
     a.refusedBuffers = slot.refusedBuffers.posted();
     a.impossibleBuffers = slot.impossibleBuffers.posted();
@@ -580,6 +592,10 @@ export class WorkerCore {
     passesRan: new ReusedList<number>(),
     answers: { buffer: new ArrayBuffer(0), planned: false, drawables: 0, groups: 0 } as Mutable<FrameAnswers>,
     refused: new ReusedList<number>(),
+    waitingMeshes: new ReusedList<number>(),
+    lostMeshes: new ReusedList<number>(),
+    waitingTextures: new ReusedList<number>(),
+    lostTextures: new ReusedList<number>(),
     refusedBuffers: new ReusedList<number>(),
     impossibleBuffers: new ReusedList<number>(),
     transfer: new ReusedList<Transferable>(),
