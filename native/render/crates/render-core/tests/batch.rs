@@ -18,8 +18,8 @@ use batch_host::{
     capacities, row, translation, Host, Input, CLUSTERS, DRAWN, FADES, KIND_CASCADE, KIND_CASTERS,
     KIND_VIEW, NONE, SEEN_ONLY,
 };
-use render_abi::tables::{batch_flags, drawable_flags, range_flags};
-use render_core::frame_flags;
+use render_abi::tables::{batch_flags, drawable_flags, pass_kind, range_flags};
+use render_core::{frame_flags, Status};
 
 const ALL_LAYERS: u32 = 0xFFFF_FFFF;
 const CHANGED: u16 = range_flags::CHANGED;
@@ -215,6 +215,55 @@ fn a_row_the_view_did_not_see_is_listed_only_where_the_gpu_culls_its_batch() {
     );
     assert_eq!(summary.instance_count, 4);
     let _ = (occluded_cpu, culled);
+}
+
+#[test]
+fn a_geometry_pass_lists_no_row_its_view_did_not_see_and_a_view_pass_the_host_culls_still_does() {
+    // Ruling R147, on the core's frame. Pass 0: the geometry pass of a view no GPU culls. Pass 1: the geometry pass
+    // of a view the core's GPU cull takes (no `SEEN_ONLY`). Pass 2: a view pass without `SEEN_ONLY`, the hybrid
+    // frame's (its host's own GPU cull tests every instance, so it is given the unseen ones as before).
+    let mut host = host(1, 3);
+    host.pass(0, pass_kind::GEOMETRY, SEEN_ONLY, 0, ALL_LAYERS);
+    host.pass(1, pass_kind::GEOMETRY, 0, 0, ALL_LAYERS);
+    host.pass(2, KIND_VIEW, 0, 0, ALL_LAYERS);
+    let gpu = host.batch(batch_flags::GPU_CULLED);
+    let cpu = host.batch(0);
+    let (near, _) = host.fading_batch(batch_flags::GPU_CULLED);
+    let (far, _) = host.fading_batch(batch_flags::GPU_CULLED);
+
+    let seen = leveled(&mut host, DRAWN, gpu, gpu, 0);
+    host.input(0, 0, Input::at(0));
+    let occluded = leveled(&mut host, DRAWN, gpu, gpu, 1);
+    host.input(0, 1, Input::at(0).hidden(2));
+    let off_screen = leveled(&mut host, DRAWN, gpu, gpu, 2);
+    host.input(0, 2, Input::at(0).hidden(1));
+    let occluded_cpu = leveled(&mut host, DRAWN, cpu, cpu, 3);
+    host.input(0, 3, Input::at(0).hidden(2));
+    // not seen while its view fades it
+    let fading = leveled(&mut host, FADES, near, far, 4);
+    host.input(0, 4, Input::fading(1, 0, -0.3).hidden(2));
+
+    // (the host's first frame is a hybrid one: its geometry passes list nothing)
+    host.plan();
+    assert_eq!(host.begin_with(frame_flags::CORE_FRAME), Status::Ok);
+    host.plan();
+    let unseen_too = [
+        (row(gpu), rows(&[seen, occluded, off_screen])),
+        (row(far), rows(&[fading])),
+    ];
+    assert_eq!(host.pass_lists(0), [(row(gpu), rows(&[seen]))]);
+    assert_eq!(host.pass_lists(1), [(row(gpu), rows(&[seen]))], "the view the core's GPU cull takes");
+    assert_eq!(host.pass_lists(2), unseen_too);
+
+    // and in lists made from last frame's: the row seen is hidden now, the occluded one is seen
+    assert_eq!(host.begin_with(frame_flags::CORE_FRAME), Status::Ok);
+    host.input(0, 0, Input::at(0).hidden(2));
+    host.input(0, 1, Input::at(0));
+    host.plan();
+    assert_eq!(host.pass_lists(0), [(row(gpu), rows(&[occluded]))]);
+    assert_eq!(host.pass_lists(1), [(row(gpu), rows(&[occluded]))], "the view the core's GPU cull takes");
+    assert_eq!(host.pass_lists(2), unseen_too);
+    let _ = occluded_cpu;
 }
 
 #[test]

@@ -106,8 +106,9 @@ impl Default for InstanceCull {
     }
 }
 
-/// Whether the GPU culls the view of pass row `pass`: the frame asks for the cull and the pass lists the instances
-/// its view does not see (`pyramid::views`' rule for this reader, which lays the pyramid out by it).
+/// Whether the GPU culls the view of pass row `pass`: the frame asks for the cull and the pass is not `SEEN_ONLY`
+/// (`pyramid::views`' rule for this reader, which lays the pyramid out by it). The pass's lists hold what the CPU's
+/// occlusion left (ruling R147): the cull tests those.
 fn culls(frame: &FrameContext, pass: usize) -> bool {
     if frame.settings.flags & frame_flags::GPU_CULLING == 0 || frame.scene.rows(PassRow::DESC.id) == 0 {
         return false;

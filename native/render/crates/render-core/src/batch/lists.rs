@@ -13,7 +13,7 @@
 //! the scalar and the SIMD build list the same instances with the same bits.
 
 use render_abi::drawable_flags;
-use render_abi::tables::{batch_flags, pass_flags, static_block_flags};
+use render_abi::tables::{batch_flags, pass_flags, pass_kind, static_block_flags};
 
 /// A view input's `levels` for a row the view's level-of-detail culled, `fade_levels` for no outgoing level, and
 /// `caster_levels` for a row that does not cast.
@@ -431,9 +431,13 @@ fn view_row(columns: &Columns, pass: &PassRow, row: usize, inputs: Inputs) -> Sh
     let batches = &columns.level_batch[row];
     let into = batch_at(batches, level);
 
-    // Not seen: only a pass the GPU culls keeps it, in its level's batch, whole.
+    // Not seen. A geometry pass (the core's frame) lists it in no case (ruling R147): the core's GPU cull tests what
+    // the CPU left, and neither an instance that moved nor anything in a view's first frame, so a hidden row it was
+    // given would be drawn. A view pass (the hybrid frame's, drawn by the host) keeps it in its level's batch, whole,
+    // when the host's own GPU cull takes the pass: that cull tests every instance, against the planes too.
     if hidden != 0 {
-        if pass.flags & pass_flags::SEEN_ONLY == 0
+        if pass.kind != pass_kind::GEOMETRY
+            && pass.flags & pass_flags::SEEN_ONLY == 0
             && columns.flags_of(into) & batch_flags::GPU_CULLED != 0
         {
             return Shown::of_block(columns, into, block_fade);

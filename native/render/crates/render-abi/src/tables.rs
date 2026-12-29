@@ -596,8 +596,11 @@ wire_flags! {
         /// The cluster-mesh variant. Unused in the proof (revision 2: the clusters are not batches; the drawable's
         /// `CLUSTERED` and the pass's `CLUSTERS` say where they draw instead).
         CLUSTERED = 6;
-        /// The GPU-culled passes may test it: its material is not blended. A pass without `SEEN_ONLY` lists its
-        /// instances the view does not see, too (revision 2).
+        /// The GPU-culled passes may test it: its material is not blended. A geometry pass (the core's frame) without
+        /// `SEEN_ONLY` hands its instances to the core's GPU cull, which tests what the CPU left: an instance the
+        /// view does not see (`hidden` not 0) is listed in no geometry pass (ruling R147). A view pass (the hybrid
+        /// frame's, drawn by the host) without `SEEN_ONLY` lists its instances the view does not see, too (revision
+        /// 2: the host's own GPU cull tests every instance).
         GPU_CULLED = 7;
         /// The batch draws a model's impostor card (revision 2): a `clusters` view pass lists it for a clustered
         /// drawable, whose clusters draw only its mesh levels.
@@ -686,8 +689,11 @@ wire_flags! {
         /// A cascade pass: the cluster-mesh variant, which leaves out the casters flagged `clustered`. A view pass
         /// (revision 2): the view draws clusters, so a `CLUSTERED` drawable is listed only at an impostor level.
         CLUSTERS = 0;
-        /// Leaves out instances kept but not seen (`hidden` not 0). Clear for a view the GPU culls: it lists the
-        /// unseen instances of `GPU_CULLED` batches too.
+        /// The pass's `GPU_CULLED` ranges are drawn as every other range is, by the mesh kinds, direct. Clear for a
+        /// view the GPU culls. On a geometry pass (the core's frame) that is all it says: the core's GPU cull draws
+        /// the pass's `GPU_CULLED` ranges, indirect, and an instance not seen (`hidden` not 0) is left out either
+        /// way (ruling R147). On a view pass (the hybrid frame's) a pass with it leaves out instances kept but not
+        /// seen, and one without lists the unseen instances of `GPU_CULLED` batches too, for the host's GPU cull.
         SEEN_ONLY = 1;
     }
 }

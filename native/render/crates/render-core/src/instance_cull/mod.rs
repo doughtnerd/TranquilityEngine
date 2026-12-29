@@ -11,11 +11,13 @@
 //! # What is culled, and by whom
 //!
 //! A range of a batch flagged `batch_flags::GPU_CULLED`, in a view the GPU culls (a frame with
-//! `frame_flags::GPU_CULLING`, a geometry pass without `pass_flags::SEEN_ONLY`). The batch stage lists every row of
-//! such a batch the view's planes keep, hidden by the CPU's occlusion or not (`batch/lists.rs`), so for those rows
-//! **the GPU's pyramid test alone decides**; the planes stay the CPU cull's (`vis_mask`, read when the records are
-//! packed). Every other row (a batch without the flag, any row of a `SEEN_ONLY` view) is the CPU's occlusion's, and
-//! is drawn by the mesh kinds as before.
+//! `frame_flags::GPU_CULLING`, a geometry pass without `pass_flags::SEEN_ONLY`). **Both tests apply, the CPU's
+//! first** (ruling R147, as Unreal's primitive occlusion precedes its instance culling): the batch stage lists no
+//! row the CPU's occlusion hides, in this view as in any other (`batch/lists.rs`), and the kernel tests what is
+//! left against the pyramid. The CPU's answer is of this frame; the kernel tests no instance that moved and nothing
+//! in a view's first frame, so on its own it would draw every moving thing behind a wall. The planes stay the CPU
+//! cull's (`vis_mask`, read when the records are packed). Every other row (a batch without the flag, any row of a
+//! `SEEN_ONLY` view) is the CPU's occlusion's alone, and is drawn by the mesh kinds as before.
 //!
 //! # A frame
 //!
