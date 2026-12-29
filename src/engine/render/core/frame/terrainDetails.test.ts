@@ -29,7 +29,7 @@ const SIZE = 128, HEIGHT = 30;
 /** Where the terrain's node stands. */
 const AT = [10, 5, -20] as const;
 /** The grass's distance and the cube's, metres (the High tier's `detailDistance` is 1). */
-const GRASS_FAR = 30, CUBE_FAR = 24;
+const GRASS_FAR = 30, CUBE_FAR = 24, BLADE_FAR = 18;
 const h01 = (i: number, j: number): number => (i + 2 * j) / (3 * (N - 1));
 
 async function png(channels: 1 | 4, depth: 8 | 16, data: Uint8Array | Uint16Array): Promise<string> {
@@ -56,6 +56,8 @@ let host: CoreHost | null = null;
 let unregister: (() => void)[] = [];
 let surface: CoreSurface | null = null;
 let engine: Engine | null = null;
+/** The camera's node. */
+let eye: GameObject | null = null;
 let tier = "";
 let warn: MockInstance<typeof console.warn>;
 
@@ -73,11 +75,14 @@ beforeEach(async () => {
   // Grass that casts where the first layer weighs, a few cubes where the second does.
   const grass = { mesh: "builtin:grass", material: "", density: 0.5, minWeight: 0.3, scale: [0.8, 1.2], maxSlope: 60, alignToGround: 0.3, distance: GRASS_FAR, colors: ["#ffffff", "#808080"], castShadows: true, wind: 0.75 };
   const cubes = { mesh: "builtin:cube", material: "", density: 0.05, minWeight: 0.3, scale: [0.5, 1], maxSlope: 60, alignToGround: 0, distance: CUBE_FAR, colors: ["#ffffff", "#ffffff"], castShadows: false, wind: 0 };
-  const layers = [{ tint: "#ffffff", tiling: 4, details: [grass] }, { tint: "#808080", tiling: 8, details: [cubes] }];
+  // and, with the grass, the same clump drawn with a material asset (one that is not two-sided)
+  const blades = { ...grass, material: "asset:blade.material.json", density: 0.2, distance: BLADE_FAR, castShadows: false };
+  const layers = [{ tint: "#ffffff", tiling: 4, details: [grass, blades] }, { tint: "#808080", tiling: 8, details: [cubes] }];
   Assets.clearSources();
   Assets.addSource(
     Assets.fromObject({
       "s.json": { format: "myco.scene@1", nodes: [] },
+      "blade.material.json": { format: "myco.material@1", shader: "lit", color: "#00ff00", roughness: 0.25 },
       "terrain/ground.terrain.json": { format: "myco.terrain@1", size: [SIZE, SIZE], height: HEIGHT, heightmap: "asset:terrain/ground.png", splat: ["asset:terrain/ground.splat.png"], layers },
       "terrain/ground.png": await png(1, 16, heights),
       "terrain/ground.splat.png": await png(4, 8, splat),
@@ -119,7 +124,7 @@ async function frame(s: CoreSurface, world: World): Promise<void> {
 
 /** A camera low over the terrain looking along +Z, a sun that casts, and the terrain at {@link AT}. */
 async function scene(): Promise<Terrain> {
-  const camera = GameObject.create("camera");
+  const camera = (eye = GameObject.create("camera"));
   camera.transform!.position.set(60, 22, 10);
   // (no occlusion: the cases count draws on the null device, where a view that occludes starts its colour pass frames later)
   camera.addBehavior(Camera, { projection: "perspective", occlusionCulling: false } as never);
@@ -179,6 +184,7 @@ function rows(): Row[] {
 
 const grassRows = (): Row[] => rows().filter((r) => r.distance === GRASS_FAR);
 const cubeRows = (): Row[] => rows().filter((r) => r.distance === CUBE_FAR);
+const bladeRows = (): Row[] => rows().filter((r) => r.distance === BLADE_FAR);
 
 /** Frames until both kinds' chunks near the camera are rows (the plugin places a few cells a frame) and nothing more arrives. */
 async function settled(s: CoreSurface, world: World): Promise<void> {
@@ -284,6 +290,14 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
     expect(c.material).not.toBe(g.material);
     expect(meshes.indexCount[c.mesh]).toBe(36);
     expect(c.flags).toBe(TERRAIN_DETAIL_FLAGS.LIVE);
+    expect(c.kind).toBe(2); // the terrain's third kind, after its first layer's two
+
+    // The clump with a material asset: the asset's surface (its roughness), still seen from both sides.
+    const b = bladeRows()[0]!;
+    expect(b.material).not.toBe(g.material);
+    expect(materials.roughness[b.material]).toBeCloseTo(0.25, 6);
+    expect(materials.flags[b.material]! & MATERIAL_FLAGS.DOUBLE_SIDED).not.toBe(0);
+    expect(meshes.indexCount[b.mesh]).toBe(clump.indices.length);
     expect(said()).toEqual([]);
   });
 
@@ -333,7 +347,7 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
     const grass = grassRows(), cubes = cubeRows();
     for (const r of [...grass, ...cubes]) expect([0, 2 * submeshesOf(r)]).toContain(drawsOf(s, r, views));
     // and nothing else is drawn from those slots: every instanced draw of the scene passes is one of the rows'
-    const all = [...grass, ...cubes];
+    const all = rows();
     for (const d of s.diagnostics().draws!.filter((d) => views(d.pass) && d.firstInstance >= 2)) expect(all.some((r) => r.first === d.firstInstance && r.count === d.instances)).toBe(true);
     // The grass casts: its rows are drawn into the sun's maps, in every frame (details move with the wind and with
     // the camera's distance, so no kept layer holds them); the cubes, which do not cast, never are.
@@ -362,8 +376,20 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
     const data = terrain._data!;
     // (samples 11 to 15 along x: metres 22 to 30 of the first 64-metre chunk, well short of the second)
     data.heightsChanged(sculpt(data.heights, "raise", 13, 14, { radius: 2, strength: 1, falloff: 0.5 }));
+    const marked = vi.spyOn(host!.meshes, "markWritten");
     for (let i = 0; i < 60; i++) await frame(s, world);
     expect(write.mock.calls.length).toBeGreaterThan(0);
+    // The core copies the slots of the rows written in a frame: a row whose slots were written was written too, and a
+    // chunk the stroke did not touch has neither.
+    const touched = new Set(marked.mock.calls.filter((c) => c[0] === TERRAIN_DETAIL).map((c) => c[1] & HANDLE_INDEX_MASK));
+    const now = rows();
+    for (const [, offset] of write.mock.calls) {
+      const slot = offset / DETAIL_SLOT_BYTES;
+      const of = now.find((r) => slot >= r.first - 1 && slot < r.first + r.count);
+      expect(of).toBeDefined();
+      expect(touched.has(of!.row)).toBe(true);
+    }
+    expect(now.some((r) => !touched.has(r.row))).toBe(true);
     // every write is inside the one buffer, at a whole slot, of whole slots
     const buffer = rows()[0]!.buffer;
     for (const [handle, offset, bytes] of write.mock.calls) {
@@ -387,19 +413,41 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
     const s = await start(world);
     await settled(s, world);
     for (let i = 0; i < PIPELINES; i++) await frame(s, world);
-    const count = rows().length;
-    expect(count).toBeGreaterThan(1);
+    const before = rows();
+    expect(before.length).toBeGreaterThan(1);
+    const write = vi.spyOn(coreBuffers(host!), "write");
 
+    // Hidden: its rows are written not live, and nothing is drawn. Whether it shows is in a row, not in an instance.
     terrain.enabled = false;
     await frame(s, world);
     await frame(s, world);
     expect(rows()).toEqual([]);
     expect(s.diagnostics().draws!.filter((d) => views(d.pass)).length).toBe(0);
-
     terrain.enabled = true;
     await settled(s, world);
-    expect(rows().length).toBe(count);
+    expect(rows()).toEqual(before);
     await eventually(s, world, () => grassRows().some((r) => inViews(s, r)), "the grass drawn again");
+
+    // Moved (and the camera with it, so the plugin places nothing anew): the rows' boxes follow the terrain's place;
+    // the instances, which are in the terrain's own space, stay.
+    terrain.gameObject.transform!.position.set(AT[0] + 3, AT[1] - 2, AT[2] + 7);
+    eye!.transform!.position.set(60 + 3, 22 - 2, 10 + 7);
+    await frame(s, world);
+    await frame(s, world);
+    const moved = rows();
+    expect(moved.map((r) => [r.row, r.first, r.count])).toEqual(before.map((r) => [r.row, r.first, r.count]));
+    for (let i = 0; i < moved.length; i++) {
+      const delta = moved[i]!.bounds.map((v, k) => v - before[i]!.bounds[k]!);
+      for (let k = 0; k < 6; k++) expect(delta[k]).toBeCloseTo([3, -2, 7][k % 3]!, 3);
+    }
+    expect(write).not.toHaveBeenCalled();
+
+    // Destroyed: its rows are gone.
+    GameObject.destroy(terrain.gameObject);
+    engine!.step(1 / 60); // (a node is destroyed at the end of the World's frame)
+    await frame(s, world);
+    await frame(s, world);
+    expect(rows()).toEqual([]);
     expect(said()).toEqual([]);
   });
 
