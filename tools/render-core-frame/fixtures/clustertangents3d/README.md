@@ -48,5 +48,5 @@ from a quarter turn away.
   the colour set and in the geometry set's normals.
 - **The mirrored ball.** Its domes stand out and are lit from the sun's side as the plain ball's are. A frame whose
   handedness is not turned with the instance shows them pressed in on that ball alone.
-- **The shadow sets** are a ball's silhouettes: a cluster mesh casts by its plain mesh's levels on the core
-  (clusters3d's kind says so), and a normal map moves no shadow.
+- **The shadow sets** are a ball's silhouettes: a cluster mesh casts into the cascades by its clusters on both
+  renderers (the core since task D8b4; clusters3d's kind says so), and a normal map moves no shadow.
