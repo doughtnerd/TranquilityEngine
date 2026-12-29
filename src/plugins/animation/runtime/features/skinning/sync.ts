@@ -306,7 +306,7 @@ export class SkinningSync {
       this.disposeDraws(e);
       e.sources = sources;
       e.weights = [];
-      e.draws = (sources ?? []).map((s) => this.createDraw(s, `${r.node.name}:${s.model.name}`));
+      e.draws = (sources ?? []).map((s) => this.createDraw(s, `${r.node.name}:${s.model.name}`, r));
       e.drawables = e.draws.map((d) => d.draw.drawable);
       e.levels = e.draws.map((d) => d.level);
     }
@@ -416,9 +416,10 @@ export class SkinningSync {
 
   // --- helpers ---------------------------------------------------------------------------------------------
 
-  private createDraw(s: SkinnedMeshSource, name: string): DrawState {
+  private createDraw(s: SkinnedMeshSource, name: string, r: SkinnedRenderer): DrawState {
     const g = s.geometry;
-    const draw = this.skin.create(s, name);
+    // (the renderer is the draw's LOD member: a drawer that chooses levels itself finds its group through it)
+    const draw = this.skin.create(s, name, r);
     const all: DrawableId[] = [draw.drawable];
     this.owned.add(draw.drawable);
     const levels = draw.levelCount;

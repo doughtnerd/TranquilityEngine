@@ -7,8 +7,9 @@ import { Camera } from "../../camera";
 import { Light } from "../../components";
 import type { RenderFeature, SkinHost } from "../../feature/host";
 import { Graphics } from "../../Graphics";
+import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import { skinnedSourceOf, type SkinnedModelFields, type SkinnedMeshSource } from "../../skinning/skinData";
-import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MESH, MESH_STREAMS, MORPH_WEIGHT, PASS_NAME_COLOUR, PASS_NAME_SHADOW_FIRST, SKIN_FLAGS, SKIN_INSTANCE } from "../abi";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MESH, MESH_STREAMS, MORPH_WEIGHT, OCCLUSION_ROLE_NONE, OCCLUSION_ROLE_OCCLUDEE, PASS_NAME_COLOUR, PASS_NAME_SHADOW_FIRST, SKIN_FLAGS, SKIN_INSTANCE } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
@@ -299,6 +300,55 @@ describe("a skinned drawable's levels (task D14b, K42)", () => {
     drawn.dispose();
     await frames(world, 2);
     expect(batchesByIndices(host).size).toBe(0);
+  });
+
+  it("a drawable made for a member of an LODGroup draws the level its group chooses in the view, and is tested for occlusion as its member says", async () => {
+    const world = World.require();
+    const camera = at(GameObject.create("camera"), 0.5, 0.5, -8);
+    camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100 } as never);
+    // a group of two levels, one metre tall: level 0 while it fills half the view's height, level 1 from there on.
+    // Its member is a renderer of the group's node (any component an `LODGroup` controls: the plugin's is its
+    // `SkinnedMeshRenderer`), which draws nothing of its own here.
+    const node = at(GameObject.create("hero"), 0.5, 0.5, 0);
+    node.addBehavior(LODGroup, { levels: [0.5, 0.0001], size: 1 } as never);
+    const member = GameObject.create("hero mesh", { parent: node }).addBehavior(MeshRenderer, { mesh: "" } as never) as MeshRenderer;
+    const host = await start(world);
+    const { skin } = drawer();
+    const drawn = skin.create(quadWithLevels(), "hero", member);
+    drawn.setWorldMatrix(HERE, 0);
+    drawn.setEnabled(true);
+    drawn.setShadows(false, false);
+    const colour = async (): Promise<number[]> => {
+      await frames(world);
+      const draws = (surface!.diagnostics().draws ?? []) as readonly CoreDraw[];
+      return draws.filter((d) => d.passName === PASS_NAME_COLOUR && (d.count === 6 || d.count === 3)).map((d) => d.count);
+    };
+    // eight metres away it is a ninth of the view's height: level 1, the one triangle
+    let counts: number[] = [];
+    for (let i = 0; i < 60 && counts.length === 0; i++) counts = await colour();
+    expect(counts).toEqual([3]);
+    const row = drawn.drawable & HANDLE_INDEX_MASK, d = host.table(DRAWABLE);
+    expect(d.lodGroup[row]).not.toBe(0);
+    // one metre away it fills most of it: level 0
+    camera.transform!.position.set(0.5, 0.5, -1);
+    counts = [];
+    for (let i = 0; i < 60 && !counts.includes(6); i++) counts = await colour();
+    expect(counts).toEqual([6]);
+    // and back: the level changes again (nothing of the drawable's rows was written between)
+    camera.transform!.position.set(0.5, 0.5, -8);
+    for (let i = 0; i < 60 && !counts.includes(3); i++) counts = await colour();
+    expect(counts).toEqual([3]);
+    // its occlusion role is its member's: tested (by its pose's bounds) and never an occluder; "none": never hidden
+    expect([d.occlusionRole[row], d.flags[row]! & DRAWABLE_FLAGS.OCCLUDABLE]).toEqual([OCCLUSION_ROLE_OCCLUDEE, DRAWABLE_FLAGS.OCCLUDABLE]);
+    member.occlusion = "none";
+    await frames(world, 2);
+    expect([d.occlusionRole[row], d.flags[row]! & DRAWABLE_FLAGS.OCCLUDABLE]).toEqual([OCCLUSION_ROLE_NONE, 0]);
+    // the member leaves its group (the group is disabled): level 0 at any distance
+    node.getBehavior(LODGroup)!.enabled = false;
+    counts = [];
+    for (let i = 0; i < 60 && !counts.includes(6); i++) counts = await colour();
+    expect(counts).toEqual([6]);
+    expect(d.lodGroup[row]).toBe(0);
   });
 });
 
