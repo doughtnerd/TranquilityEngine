@@ -48,6 +48,7 @@ const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 let host: CoreHost | null = null;
 let unregister: (() => void)[] = [];
 let surface: CoreSurface | null = null;
+let engine: Engine | null = null;
 let tier = "";
 let warn: MockInstance<typeof console.warn>;
 
@@ -72,7 +73,7 @@ beforeEach(async () => {
       "terrain/ground.splat.png": await png(4, 8, splat),
     }),
   );
-  await Engine.create({ headless: true });
+  engine = await Engine.create({ headless: true });
   await SceneManager.load("s.json");
   unregister = [
     registerRowWriter(() => (context): RowWriter => {
@@ -108,16 +109,24 @@ async function frame(s: CoreSurface, world: World): Promise<void> {
 }
 
 /** A camera 12 m over the terrain's near corner looking along +Z, a sun that casts, and the terrain at (10, 5, -20). */
-function scene(): Terrain {
+async function scene(turned = 0): Promise<Terrain> {
   const camera = GameObject.create("camera");
   camera.transform!.position.set(40, 30, -10);
   camera.addBehavior(Camera, { projection: "perspective" } as never);
   const sun = GameObject.create("sun");
-  sun.transform!.rotation = { x: 0.4, y: 0.2, z: 0, w: 0.9 } as never;
+  sun.transform!.eulerAngles = [0.9, -0.5, 0];
   sun.addBehavior(Light, { type: "directional", castShadows: true, sun: true } as never);
   const node = GameObject.create("ground");
   node.transform!.position.set(10, 5, -20);
-  return node.addBehavior(Terrain, { terrain: "asset:terrain/ground.terrain.json" });
+  node.transform!.eulerAngles = [0, turned, 0];
+  const terrain = node.addBehavior(Terrain, { terrain: "asset:terrain/ground.terrain.json" });
+  // its asset is read by the plugin's service, in the World's steps (as `plugins/terrain/terrain.test.ts` waits)
+  for (let i = 0; i < 200 && !terrain.loaded; i++) {
+    await new Promise((done) => setTimeout(done, 5));
+    engine!.step(1 / 60);
+  }
+  expect(terrain.loaded).toBe(true);
+  return terrain;
 }
 
 /** The live terrain rows. */
@@ -143,12 +152,13 @@ const views = (name: string): boolean => name === "geometry" || name === "colour
 const shadows = (name: string): boolean => name.startsWith("shadow");
 /** Frames in which every pipeline a new draw needs is made (a few a frame). */
 const PIPELINES = 12;
-const said = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((t) => t.includes("terrain"));
+/** What was said of a terrain (the "cannot draw yet" table's own line for the feature aside: its row leaves at the task's merge). */
+const said = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((t) => t.includes("terrain") && !t.includes("does not draw terrain yet"));
 
 describe("a World's terrains on the core frame (task D17a)", () => {
   it("writes the terrain's row, its material row with the maps the kind reads, and the frame's patches", async () => {
     const world = World.require();
-    const terrain = scene();
+    const terrain = await scene();
     const s = await start(world);
     await until(s, world);
 
@@ -202,7 +212,7 @@ describe("a World's terrains on the core frame (task D17a)", () => {
 
   it("is drawn in the views and casts into the sun's shadow maps; hidden, it leaves the list and the draws", async () => {
     const world = World.require();
-    const terrain = scene();
+    const terrain = await scene();
     const s = await start(world);
     await until(s, world);
     for (let i = 0; i < PIPELINES; i++) await frame(s, world);
@@ -243,7 +253,7 @@ describe("a World's terrains on the core frame (task D17a)", () => {
 
   it("has the shadow maps over a terrain drawn again when its heights change, and not while nothing does (R137)", async () => {
     const world = World.require();
-    const terrain = scene();
+    const terrain = await scene();
     const s = await start(world);
     await until(s, world);
     // until the terrain's caster pipelines are made and it was drawn into its maps once, which then keep it
@@ -262,20 +272,61 @@ describe("a World's terrains on the core frame (task D17a)", () => {
     expect(draws(s, shadows)).toBe(0);
   });
 
-  it("says once that a turned terrain is drawn upright, and that details are not drawn yet", async () => {
+  it("draws the layers' images as two arrays once they are decoded and taken, and the tints until then", async () => {
+    // A platform that decodes images (Node has none): every image is `size`² texels of one grey.
+    const asked: string[] = [];
+    vi.stubGlobal("createImageBitmap", async (_blob: Blob, options: { resizeWidth: number; resizeHeight: number }) => {
+      asked.push(`${options.resizeWidth}x${options.resizeHeight}`);
+      return { close() {} };
+    });
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        constructor(
+          private readonly width: number,
+          private readonly height: number,
+        ) {}
+        getContext(): unknown {
+          return { drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(this.width * this.height * 4).fill(200) }) };
+        }
+      },
+    );
     const world = World.require();
-    const terrain = scene();
-    terrain.node.transform!.rotation = { x: 0, y: 0.3826834, z: 0, w: 0.9238795 } as never; // 45° about y
+    const terrain = await scene();
+    const s = await start(world);
+    await until(s, world);
+    const t = (): number => host!.table(TERRAIN).flags[terrains()[0]!]!;
+    expect(t()).toBe(TERRAIN_FLAGS.LIVE | TERRAIN_FLAGS.CASTS);
+    // The first layer takes a colour image and a mask, the second a normal map: both arrays are made, two layers each.
+    const data = terrain._data!, [first, second] = data.settings.layers;
+    data.setSettings({ ...data.settings, layers: [{ ...first!, albedo: "asset:terrain/ground.png", mask: "asset:terrain/ground.splat.png" }, { ...second!, normal: "asset:terrain/ground.splat.png" }] });
+    for (let i = 0; i < 20 && t() !== (TERRAIN_FLAGS.LIVE | TERRAIN_FLAGS.CASTS | TERRAIN_FLAGS.HAS_ALBEDO | TERRAIN_FLAGS.HAS_NORMAL); i++) await frame(s, world);
+    expect(t()).toBe(TERRAIN_FLAGS.LIVE | TERRAIN_FLAGS.CASTS | TERRAIN_FLAGS.HAS_ALBEDO | TERRAIN_FLAGS.HAS_NORMAL);
+    expect(asked).toEqual(["1024x1024", "1024x1024", "1024x1024"]);
+    const rows = host!.table(TERRAIN), row = terrains()[0]!;
+    const maps = [rows.height[row]!, rows.splat[row * 2]!, rows.albedo[row]!, rows.normal[row]!];
+    expect(maps.every((handle) => handle !== 0)).toBe(true);
+    expect(new Set(maps).size).toBe(4);
+    // and it is drawn with them: a draw whose array is not whole is left out by the core
+    for (let i = 0; i < PIPELINES; i++) await frame(s, world);
+    expect(draws(s, views)).toBeGreaterThan(0);
+    expect(said()).toEqual([]);
+  });
+
+  it("says once, by its name, that a turned terrain is drawn upright, and draws it at its node's place", async () => {
+    const world = World.require();
+    await scene(45);
     const s = await start(world);
     await until(s, world);
     for (let i = 0; i < 4; i++) await frame(s, world);
-    expect(said().filter((t) => t.includes("turned or scaled"))).toHaveLength(1);
-    expect(said()[0]).toContain('"ground"');
+    expect(said()).toEqual(['[myco] the terrain "ground" is turned or scaled by its node: the core frame draws a terrain upright and unscaled at its node\'s position.']);
+    const t = host!.table(TERRAIN), row = terrains()[0]!;
+    expect(Array.from(t.origin.subarray(row * 4, row * 4 + 3))).toEqual([10, 5, -20]);
   });
 
   it("allocates nothing in a steady frame", async () => {
     const world = World.require();
-    scene();
+    await scene();
     const s = await start(world);
     await until(s, world);
     const steady = (): void => {
