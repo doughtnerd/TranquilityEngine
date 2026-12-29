@@ -36,17 +36,19 @@ export async function allocationsIn(
 
 /**
  * A steady frame allocates nothing: runs `frame` exactly `frames` times (default 400) in one sample and returns the sampled entries
- * only if their summed bytes reach `frames × 8`, else `[]`. That is less than half the smallest object a frame can make (16
- * bytes), so code that allocates even one small object every second frame fails, while the few hundred bytes V8 charges once
- * to a function still in an unoptimised tier (boxed numbers) do not. `interval`, `tries` and `ignore` are as for `allocationsIn`:
- * `tries` samples again until one is under the rate, and the last sample is returned otherwise.
+ * only if their summed bytes reach `frames × rate`, else `[]`. The default `rate` of 8 bytes a frame is less than half the
+ * smallest object a frame can make (16 bytes), so code that allocates even one small object every second frame fails, while the
+ * few hundred bytes V8 charges once to a function still in an unoptimised tier (boxed numbers) do not. A caller whose frame
+ * may allocate passes the `rate` it accepts, so sampling stops at the first sample it would accept. `interval`, `tries` and
+ * `ignore` are as for `allocationsIn`: `tries` samples again until one is under the rate, and the last sample is returned
+ * otherwise.
  */
 export async function steadyAllocations(
   files: RegExp,
   frame: () => void,
-  { frames = 400, interval, tries, ignore }: { frames?: number; interval?: number; tries?: number; ignore?: RegExp } = {},
+  { frames = 400, rate = 8, interval, tries, ignore }: { frames?: number; rate?: number; interval?: number; tries?: number; ignore?: RegExp } = {},
 ): Promise<[string, number][]> {
-  const limit = frames * 8;
+  const limit = frames * rate;
   const run = (): void => {
     for (let i = 0; i < frames; i++) frame();
   };
