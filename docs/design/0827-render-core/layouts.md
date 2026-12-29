@@ -4243,10 +4243,57 @@ out at its first write. **The worker's core needs:** the arena's bytes of the jo
 `skin_palette_ptr`, before `plan`), tables 21 and 22 with the frame's inputs, and the mesh's layout word and bytes
 unchanged.
 
+### Bounds, levels and what is deformed (task D14b; no revision)
+
+**Posed bounds (K40).** A skinned drawable has a mesh row of its own that holds no geometry, only `local_bounds`:
+the box `SkinHost.setBounds` gave in the drawable's own space (the rest box until the first one). Its drawable
+row's `mesh` names that row; its batches name the level meshes as before. So `world_bounds` is the pose's wherever
+the core reads it: the views' frustum test, the casters stage (a caster row's bounds, the cascades' and the local
+maps' lists, the motion the shadow planner is fed), the CPU occlusion test and the clusters. A box given again
+unchanged writes nothing; another writes the mesh row, and the cull recomputes the bounds of the drawables of a
+mesh row written this frame. The drawable has `drawable_flags::SKINNED`: the casters stage counts it a caster
+that moves every frame, so no shadow map keeps it from the frame before (part 1 wrote neither that flag nor
+`mesh_flags::SKINNED`, and a still skinned caster froze in its maps while its pose moved). Its occlusion role is
+`OCCLUDEE` (tested by the posed box, never an occluder), `NONE` where its renderer says none or the host names no
+renderer.
+
+**Levels (K42).** `level_batch` and `caster_batch` name one batch a level of the model (`ModelMesh.levels` whose
+vertex arrays are level 0's: a level made by the importer shares them and has indices of its own); a level past
+the last names the last. `lod_group` is the row of the `LODGroup` its renderer is a member of (`SkinHost.create`'s
+third argument; 0 without one, and level 0 is drawn). Table 21's `mesh` stays level 0's. The core picks the level
+as for a plain mesh and the kind draws that level's batch from **the skin's one range**: a level's mesh has level
+0's vertex count (a batch of a mesh of another count draws its rest pose), so one deform a frame serves every
+level. **A change of level seeds nothing**: the previous position is the same vertex's of the frame before,
+whichever level drew it, so the motion vectors stay true through the change. Each level's mesh is uploaded as a
+mesh of its own with the joints and morphs streams, so the kernel's sources hold a copy a level that nothing reads.
+
+**What is deformed (K39)**, in place of "deformed every frame, seen or not" above. Every live row keeps its range;
+the frame's runs and work are those of the instances the frame **draws**:
+- in a view: the views are planned before the kinds are set up, and the kind packs a skinned range's records
+  itself; an entry the view packs is marked (a skinned batch is never `GPU_CULLED`, so that is what is drawn);
+- in a shadow map: the kind's setup walks the pass rows of kind `CASCADE`, `LOCAL_SPOT` and `LOCAL_POINT_FACE`,
+  their spans of the casters stage's ranges whose batch's mesh has `JOINTS` or `MORPHS`, and marks each entry's
+  instance. A row a shadow pass then leaves out is marked all the same: more is deformed than drawn, never less.
+
+Nothing is allocated for it. 1,000 live instances with 10 drawn dispatch the 10's workgroups. Ranges held and
+nothing drawn: one workgroup of a run of no vertex (`RUN_VERTICES` 0, which the kernel leaves at its first test),
+so the kernel's pipeline stays asked for and the kind knows it ready.
+
+**Previous is current (R138), in place of the list above.** A run is seeded unless the kernel wrote its range in
+the frame before (`FrameInputs.frame` less one, or the same number again): a skin's first frame, a range given to
+another skin, a device made again, and **the frame an instance is drawn again after frames it was not**. That
+instance, and one seen for the first time, is drawn from its range in that same frame when the kernel ran the
+frame before and the last frame pass found its mesh's words in the sources (kept for every held range: a lookup,
+no dispatch); else it draws its rest pose for the frame.
+
+**The counter (K43).** `Diagnostics.skinned_vertices`: the vertices of the last frame's drawn instances whose
+runs had their sources; 0 for a frame the kernel did not run in.
+
 ### What is not built
 
-A drawable's LOD levels (level 0's mesh at every distance), its skinned bounds (culled by the rest box), impostors
-and fade twins (part 2), `SkinInstance.output` and `Diagnostics.skinned_vertices` (a kind cannot write them).
+Impostors and fade twins of a skinned drawable (D14's next step), `SkinInstance.output` (a kind cannot write a
+table; `Skin::range_of` answers it), and two savings: a range is held for every live instance, drawn or not (the
+outputs' memory is the live instances'), and a level's mesh carries the kernel's streams again.
 
 ### The fixtures
 

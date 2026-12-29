@@ -488,3 +488,45 @@ describe("a skinned drawable's bounds are its pose's (task D14b, K40)", () => {
     expect(rows[row * 8 + 4]).toBeCloseTo(box[3], 4);
   }, 120_000);
 });
+
+describe("the frame deforms the skinned drawables it draws (task D14b, K39 and K43)", () => {
+  it("the diagnostics' skinned vertices are those of the drawables a view draws: one whose pose is off the view is not deformed, and is again when it is back", async () => {
+    const world = World.require();
+    at(GameObject.create("camera"), 0.5, 0.5, -8).addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100 } as never);
+    const host = await start(world);
+    const { skin } = drawer();
+    const source = quad(0);
+    // three drawables of the quad (four vertices each), none casting: only the view draws them
+    const drawn = [0, 1, 2].map((i) => skin.create(source, `d${i}`));
+    for (const d of drawn) {
+      d.setPalette(joints(3));
+      d.setWorldMatrix(HERE, 0);
+      d.setEnabled(true);
+      d.setShadows(false, false);
+    }
+    const skinned = async (): Promise<number> => {
+      await frames(world);
+      return host.diagnostics().skinnedVertices;
+    };
+    // (the kind's outputs are made and its kernel's pipeline comes: nothing is deformed until then)
+    let vertices = 0;
+    for (let i = 0; i < 60 && vertices === 0; i++) vertices = await skinned();
+    expect(vertices).toBe(12);
+    // one's pose leaves the view (its bounds say so): the other two's vertices; two: one's; all three: none
+    drawn[0]!.setBounds([500, 0, 0, 501, 1, 0]);
+    expect(await skinned()).toBe(8);
+    drawn[1]!.setBounds([500, 0, 0, 501, 1, 0]);
+    expect(await skinned()).toBe(4);
+    drawn[2]!.setEnabled(false);
+    expect(await skinned()).toBe(0);
+    expect(await skinned()).toBe(0);
+    // back in the view: deformed in the frame they are back in
+    drawn[0]!.setBounds([0, 0, 0, 1, 1, 0]);
+    drawn[2]!.setEnabled(true);
+    expect(await skinned()).toBe(8);
+    // a drawable that goes is no longer deformed
+    drawn[0]!.dispose();
+    expect(await skinned()).toBe(4);
+    expect(vi.mocked(console.warn).mock.calls.map((call) => String(call[0])).filter((text) => /skin|refus|mesh|stale/i.test(text))).toEqual([]);
+  });
+});

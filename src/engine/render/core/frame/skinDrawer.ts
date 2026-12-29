@@ -53,6 +53,10 @@
  * group (level 0 everywhere) and is never hidden by occlusion. A group's crossfade is not drawn for a skinned
  * drawable (no fade twins: step 3's): its level switches at once.
  *
+ * **What is deformed (task D14b, K39)** is the core's own choice and nothing here: the skin kind deforms the skin
+ * instances a view or a shadow map draws this frame (`passes/kinds/skin.rs`), so a drawable whose bounds leave every
+ * view and every map costs no dispatch, and the bounds above decide it. `Diagnostics.skinned_vertices` counts them.
+ *
  * **What is not here yet** (said in the task's report): a warm item's draw (the core's warm-up waits on pipelines by
  * key, `warmWait.ts`), and `drawableOf` (no drawn object names a core row). The worker's copy of the palette is task
  * W12b part b's.
