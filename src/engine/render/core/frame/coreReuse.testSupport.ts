@@ -459,10 +459,13 @@ export async function builtAgain(
       // Built as it was, the World takes every row it held; but a run of rows side by side (a mesh's submeshes, a
       // multi-material's rows: `CoreHost.allocRun`) is found wherever the freed rows, in the order they were freed,
       // have one, so of those two tables some row it held must be taken. Made in another order, any freed row may be.
+      // (A row the first build made and freed while it was built, `fadeTwins.ts`', is taken before those it held: one
+      // held row may be left for each.)
       const left = rows.filter((row) => !taken.includes(row));
+      const passing = [...(before.get(table) ?? [])].filter((generation, row) => generation !== 0 && !rows.includes(row)).length;
       if (order !== 0) continue;
       if (table === TABLE_SUBMESH || table === TABLE_MATERIAL) expect(left.length, `table ${table}: rows of the first build the second did not take`).toBeLessThan(rows.length);
-      else expect(left, `table ${table}: rows of the first build the second did not take`).toEqual([]);
+      else if (left.length > passing) expect(left, `table ${table}: rows of the first build the second did not take`).toEqual([]);
     }
     expect([...again.keys()].sort(), `the tables a later build (order ${order}) held rows of`).toEqual([...held.keys()].sort());
   }
