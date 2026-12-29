@@ -303,12 +303,12 @@ export class ViewRows {
       if (p < pass.kind.length) {
         pass.kind[p] = PASS_KIND_GEOMETRY;
         pass.which[p] = 0;
-        // `SEEN_ONLY` (task O1): the pass leaves out what its view does not see (the occlusion stage's `hidden` 2), as
-        // Babylon's frame flags a view the GPU does not cull (`coreViewRows.ts`, `MeshBatches.culledOnGpu`): without
-        // it, an occluded row of a `GPU_CULLED` batch would be listed for a GPU test that never runs. Clear (task F25)
-        // for a view the GPU culls: a frame that asked for the stage (`prepare`), a camera that asks for occlusion.
-        // Every other view (a camera with `occlusionCulling` off, an orthographic one, every view of a tier without
-        // an occlusion buffer) keeps it and draws every instance its lists hold.
+        // `SEEN_ONLY` (tasks O1, F25): the pass's `GPU_CULLED` ranges are drawn direct, by the mesh kinds, as every
+        // other range. Clear for a view the GPU culls (a frame that asked for the stage, `prepare`, and a camera that
+        // asks for occlusion): the core's GPU cull then draws those ranges, indirect. Either way a geometry pass
+        // lists nothing its view does not see (the occlusion stage's `hidden` 2; ruling R147, task F25c): the GPU
+        // tests what the occluders left. Every other view (a camera with `occlusionCulling` off, an orthographic
+        // one, every view of a tier without an occlusion buffer) keeps the flag and draws every instance listed.
         // `CLUSTERS` (task D8b″): the pass draws a `CLUSTERED` drawable by its cluster model's pages and leaves it
         // out of its mesh lists (`render-core`'s `clusters::plan`), for the first `CLUSTER_VIEWS_MOST` views.
         const seen = this.gpuCulls && v.occlusion ? 0 : PASS_FLAGS.SEEN_ONLY;

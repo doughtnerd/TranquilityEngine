@@ -113,9 +113,9 @@ afterEach(() => {
 
 /**
  * A camera looking down +Z from `z` behind the origin, drawing in `rect` (x, y, width, height of the canvas).
- * `occlusionCulling` is its own, off unless a case asks: then no view is culled on the GPU (task F25), the
- * draws are the mesh kinds' (whose room these cases are about), and the scene passes' pipelines are the first started
- * (a culled view's kernels are started before the colour pass's, two a frame, so its colour pass draws frames later).
+ * `occlusionCulling` is its own, off unless a case asks: then no view is culled on the GPU (task F25) and the draws
+ * are the mesh kinds' (whose room these cases are about). (A culled view draws in the frame it would without the cull:
+ * its kernels are started after the picture's pipelines, task F25c.)
  */
 function camera(name: string, rect: readonly [number, number, number, number] = [0, 0, 1, 1], occlusionCulling = false): void {
   const node = GameObject.create(name);
@@ -183,9 +183,9 @@ describe("room for the draws of batches that share a mesh of several submeshes",
     const world = World.require();
     const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
     expect(await s.started).toBe(true);
-    // until the colour pass draws its meshes (its pipelines are started after the cull's and the pyramid's kernels)
+    // until the colour pass draws its meshes (as soon as without the cull: its kernels wait for the picture's pipelines)
     let draws: CoreDraw[] = [];
-    for (let i = 0; i < 80 && of(draws, PASS_NAME_COLOUR).length === 0; i++) draws = await frames(s, world, 1);
+    for (let i = 0; i < 12 && of(draws, PASS_NAME_COLOUR).length === 0; i++) draws = await frames(s, world, 1);
     draws = await frames(s, world, 2);
     // each submesh of each batch is a range of its own: a region of the cull's records each, bound by its own group,
     // and a draw in each pass whose count the null device does not log (the arguments are the GPU's)

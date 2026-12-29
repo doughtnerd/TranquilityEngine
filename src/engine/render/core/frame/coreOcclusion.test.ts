@@ -7,8 +7,9 @@
 // Each case compares the tier that occludes with the same tier whose occlusion buffer is off.
 // Since task F25b a view that occludes is also culled on the GPU (`frame/viewRows.ts`' `GPU_CULL`): its opaque meshes'
 // draws are indirect, which the null device logs without a count, and what the kernel leaves out no null device shows
-// (`render-core`'s `tests/instance_cull_*.rs` test it). So of what is hidden a case reads the scripts' `visibility`
-// and how many draws the frame has.
+// (`render-core`'s `tests/instance_cull_*.rs` test it). What the CPU's occlusion hides is listed in no view, culled
+// on the GPU or not (task F25c, ruling R147: the GPU tests what the CPU left), so a view that occludes has fewer draws
+// for it. Of what is hidden a case reads the scripts' `visibility` and how many draws the frame has.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseGraphics } from "../../../core/graphics";
 import { World } from "../../../core/World";
@@ -89,13 +90,13 @@ async function frame(s: CoreSurface, world: World): Promise<CoreDraw[]> {
 }
 
 /**
- * Frames of `world` until the colour pass draws, then `more` frames; the last frame's draws. (The bound is wide: a
- * view the GPU culls has the pyramid's and the cull's kernels started before the colour pass's pipelines, at most two
- * a frame and one after a slow frame.)
+ * Frames of `world` until the colour pass draws, then `more` frames; the last frame's draws. (A view the GPU culls
+ * draws when it would without the cull: the pyramid's and the cull's kernels are started after the picture's
+ * pipelines, task F25c.)
  */
 async function settle(s: CoreSurface, world: World, more = 3): Promise<CoreDraw[]> {
   let draws: CoreDraw[] = [];
-  for (let i = 0; i < 60 && !draws.some((d) => d.passName === PASS_NAME_COLOUR); i++) draws = await frame(s, world);
+  for (let i = 0; i < 12 && !draws.some((d) => d.passName === PASS_NAME_COLOUR); i++) draws = await frame(s, world);
   for (let i = 0; i < more; i++) draws = await frame(s, world);
   return draws;
 }
@@ -170,7 +171,7 @@ function walled(projection: "perspective" | "orthographic" = "perspective"): Wal
 }
 
 describe("occlusion in the whole core frame (task O1)", () => {
-  it("answers what is behind a wall occluded and leaves its draws to the GPU's cull; nothing in front or beside is hidden", async () => {
+  it("draws fewer draws behind a wall than with the tier's occlusion off; the hidden read occluded, nothing in front or beside is hidden", async () => {
     const world = World.require();
     const { behind, beside, front } = walled();
     expect(Graphics._apply("Open")).toBe(true);
@@ -188,15 +189,17 @@ describe("occlusion in the whole core frame (task O1)", () => {
     expect(behind.map((g) => g.visibility)).toEqual(["occluded", "occluded", "occluded"]);
     // what is beside the wall and in front of it is drawn
     expect([beside.visibility, front.visibility]).toEqual(["drawn", "drawn"]);
-    // Opaque meshes in a view that occludes are the GPU's to cull (task F25, on since F25b): the view's lists keep the
-    // spheres, and each range of the scene passes is one indirect draw whose instances the kernel counts against the
-    // depth of the frame before. So the frame has as many draws as the open tier's, and none of the scene passes'
-    // states a count: the null device logs an indirect draw without one and runs no kernel, so what the GPU leaves out
-    // is `render-core`'s to test (`tests/instance_cull_frame.rs`), not this file's.
-    expect(occludingStats[0]).toBe(openStats[0]);
+    // the spheres' one instanced draw goes from the geometry and colour passes: two draws fewer, and their triangles.
+    // What the CPU's occlusion hides is listed in no view (ruling R147), the ones the GPU culls too: the GPU's kernel
+    // tests what is left (task F25), no instance that moved and nothing in a view's first frame.
+    expect(occludingStats[0]).toBe(openStats[0] - 2);
+    expect(occludingStats[1]).toBeLessThan(openStats[1]);
     for (const pass of [PASS_NAME_GEOMETRY, PASS_NAME_COLOUR]) {
+      // What is left of the view's opaque meshes is the GPU's to cull: each range is one indirect draw, which the null
+      // device logs without a count (it runs no kernel: what the GPU leaves out is `render-core`'s to test,
+      // `tests/instance_cull_frame.rs`).
       const drawn = occluding.filter((d) => d.passName === pass);
-      expect(drawn.length).toBe(open.filter((d) => d.passName === pass).length);
+      expect(drawn.length).toBe(open.filter((d) => d.passName === pass).length - 1);
       expect(drawn.map((d) => d.count)).toEqual(drawn.map(() => 0));
       expect(triangles(open, pass)).toBeGreaterThan(0);
     }
@@ -353,10 +356,11 @@ describe("occlusion in the whole core frame (task O1)", () => {
     expect(sunMap(open).length).toBeGreaterThan(0);
     expect(Graphics._apply("Occluding1")).toBe(true);
     const occluding = await settle(s, world);
-    // the camera's passes leave the two spheres to the GPU's cull (as many draws, indirect: no count in the log); the
-    // sun's map draws what it drew (the GPU culls no caster, ruling R135)
+    // the camera's passes leave the two spheres out (one draw fewer; the draws left are the GPU's to cull, indirect:
+    // no count in the log); the sun's map draws what it drew (the camera's buffer hides no caster, and the GPU culls
+    // none, ruling R135)
     const colour = (draws: CoreDraw[]): CoreDraw[] => draws.filter((d) => d.passName === PASS_NAME_COLOUR);
-    expect(colour(occluding).length).toBe(colour(open).length);
+    expect(colour(occluding).length).toBe(colour(open).length - 1);
     expect(triangles(occluding, PASS_NAME_COLOUR)).toBe(0);
     expect(triangles(open, PASS_NAME_COLOUR)).toBeGreaterThan(0);
     expect(sunMap(occluding)).toEqual(sunMap(open));
