@@ -134,3 +134,55 @@ expected to differ and why), its line in `fixtures/index.mjs`, a `kinds/*.mjs` w
 unit test on the null device that the World it loads makes the rows the kind needs (the pattern of the
 existing fixtures' tests). Fixture data is authored as the existing fixtures' is (scripts under the fixture
 import `"myco"`).
+
+## S0k — revision 14: a fade clock of its own (K68), what the core holds (K63), the pipelines' counts (K45) (the strongest model; about 2 days, est.). Branch `cm3/s0k-rev14`
+
+A layout revision, made as S0j made revision 13 ([wave 3's briefs](2026-12-core-frame-cm3-wave3-briefs.md),
+"S0j": the layout crate, `layouts.md`, the generated TypeScript, the ABI number, the worker's protocol number
+where a message changes; read how its commits did each). Alone in `native/render/crates/render-abi` and
+`native/common/wire`. Base: the commit your launch names.
+
+1. **K68 (the register's row; read it whole).** `FrameSettings` gains a fade clock, in seconds, beside `time`:
+   the LOD stage's crossfades advance by it and nothing else reads it; `time` stays the game's clock for the
+   shaders and the details' wind. The host writes it from the clock the visibility service gives the selection
+   (`visibility/service.ts`: real time, a 60th of a second in a World that is drawn and not stepped), on the
+   page and across the worker (the worker's frame message carries it: a new protocol number with its tests).
+   Tests that fail first: on the null device, a World at a time scale of 0 whose camera crosses a level's
+   switch distance finishes the crossfade in the crossfade's own seconds of real time (step the World's real
+   clock, not a frame count); at a time scale of 2 it takes the same real seconds; the same through the worker's
+   packet. In Rust: the LOD stage reads the fade clock and not `time` (two settings that differ only in each).
+   Then the fixture `tools/render-core-frame/fixtures/lodfade3d/scripts/HoldFades.ts`: its clock line is
+   written around the fault (its README and X7's commit say where); change it and its test
+   (`frame/harnessFixtures.test.ts`) with the fix, and say what `impostor3d`'s `@fade0.375` station now holds.
+2. **K63's last third.** `Diagnostics` gains a word of its own for the host's buffers live (`render-wasm`'s
+   instance holds them: count there, report through the diagnostics), and words 2 and 3 of `reserved_kinds`
+   move to named fields (`meshes_held`, `textures_live`) with the host reading them by name; the reuse test
+   (`frame/coreReuseMeshes.test.ts` "(K63)") gains the buffers.
+3. **K45's core half.** `results.rs` fills `pipelines_*` from the core frame's own pipelines (FX32's report:
+   the old counts were always 0, so the host reads a boolean it derives); the host's `pipelinesSettled` then
+   reads the real counts, same meaning, its test unchanged or tightened.
+
+The host edits are small and last: before them, `git merge --no-edit claude/quirky-bell-s3hug7` (X1 is in
+`CoreHost.ts`, `CoreSurface.ts` and the worker beside you; keep both sides). Your cargo directory
+`/tmp/myco-target-s0k`. Build the wasm to run the host's tests; do not commit it. Report the new ABI number and
+protocol number first.
+
+## FX33 — what the host's fixes left to the core (Opus; about 2 days, est.). Branch `cm3/fx33-core`
+
+FX32's report, "Rust side" (the register's rows K57, K60, K33 say what each is). Rust only, no layout change,
+not `render-abi`, not `results.rs`, not `lod/` (S0k is in them); your cargo directory `/tmp/myco-target-fx33`.
+
+1. **K57:** the cluster kernels' pipelines are asked for once a model row and a view that draws clusters exist,
+   not at the first cluster draw, so the first cluster mesh does not show a hole while they are made. Test: a
+   frame with the rows and no draw yet has the kernels pending or made (through the pipeline service's own
+   interface the kinds' tests use).
+2. **K60:** the `FADE` variant of a batch's pipelines (main passes and every shadow map the batch casts into)
+   is asked for whenever a batch has a `fade_batch`, whichever renderer stands first; a skinned batch's twin
+   too if the kind draws one (say if skins have no twin by design: R154). Test: the first frame of a fade draws
+   both sides in every pass the whole batch drew in.
+3. **K33:** slot code gets a define for `KIND_OWN_TANGENT` (the composer's define set, beside the kinds it has),
+   so a graph's placement can tell a mesh with its own tangents from one without; the host's test then uses it
+   (one line in `frame/graphPlacement.ts` and its "(K33)" test is granted). naga accepts every composed module
+   (the workspace's shader tests).
+
+Each with a test seen failing first. If a kernel's WGSL or its CPU twin changes, say so first in the report.
