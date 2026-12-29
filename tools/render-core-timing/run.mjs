@@ -11,6 +11,9 @@
 // and hands back each slot's per-frame columns. Each launch is written to <out>/launch-<n>-<mode>.json with the page's
 // console lines, then report.json and report.txt (report.mjs) from all of them. The rows are recorded, not gated.
 //
+// `--profile` (task X2, the design's F12) is another run of the same station: one page load an arm with the recorder
+// (recorder.mjs) put in before any page script, and a report of its own (profile.mjs, profileReport.mjs): shares and draws.
+//
 // Exit 0 when every launch ran with no problem; 1 when one had a problem (the report lists it); 2 on a usage error; 3
 // when the idle check refused to start a launch (what ran is reported).
 import { spawnSync } from "node:child_process";
@@ -26,9 +29,13 @@ import { installFrameSwitch } from "../render-core-frame/page.mjs";
 import { call, checkBuildProject } from "../render-core-frame/run.mjs";
 import { parseArgs, usage } from "./args.mjs";
 import { coreDrew } from "./drew.mjs";
+import { frameParts } from "./frameParts.mjs";
 import { playerStarted, startTimingStation, stationProgress } from "./page.mjs";
 import { PATH, forwardOfQuaternion, orbitOf, poseAt } from "./path.mjs";
+import { buildProfile } from "./profile.mjs";
+import { profileText } from "./profileReport.mjs";
 import { timingProject } from "./project.mjs";
+import { installRecorder } from "./recorder.mjs";
 import { buildReport, reportText } from "./report.mjs";
 import { planFrame, slotsOf, warmSlot } from "./schedule.mjs";
 
@@ -41,12 +48,12 @@ const FIXED_DT = 1 / 60;
 
 /** The functions the page gets as `lib`, as source text (each self-contained). */
 export function pageLib() {
-  return `{ planFrame: ${planFrame}, warmSlot: ${warmSlot}, poseAt: ${poseAt}, orbitOf: ${orbitOf}, forwardOfQuaternion: ${forwardOfQuaternion} }`;
+  return `{ planFrame: ${planFrame}, warmSlot: ${warmSlot}, poseAt: ${poseAt}, orbitOf: ${orbitOf}, forwardOfQuaternion: ${forwardOfQuaternion}, frameParts: ${frameParts} }`;
 }
 
 /** The station's configuration for a launch of `mode` under options `o`. */
 export function stationConfig(o, mode) {
-  return { arms: slotsOf(mode), plan: o.plan, clock: o.clock, worker: o.worker, fixedDt: FIXED_DT, pathNode: PATH.node, lookAhead: PATH.lookAhead, orbitRadius: PATH.orbitRadius, maxLoadFrames: 6000 };
+  return { arms: slotsOf(mode), plan: o.plan, clock: o.clock, worker: o.worker, fixedDt: FIXED_DT, pathNode: PATH.node, lookAhead: PATH.lookAhead, orbitRadius: PATH.orbitRadius, maxLoadFrames: 6000, profile: o.profile };
 }
 
 /** The launch file's name: `launch-01-ab.json`. */
@@ -92,6 +99,7 @@ async function runLaunch(browser, url, o, at) {
     });
     page.on("pageerror", (err) => record.console.push({ type: "pageerror", text: err.message }));
     await page.addInitScript({ content: `${call(installFrameSwitch, "globalThis", JSON.stringify(arms[0] === "core"))};` });
+    if (o.profile) await page.addInitScript({ content: `${call(installRecorder, "globalThis")};` });
     console.log(`${PREFIX} launch ${at.index} of ${at.of}: ${at.mode} (slot 0 ${arms[0]}${arms[1] ? `, slot 1 ${arms[1]}` : ""})`);
     const deadline = began + o.timeoutMin * 60_000;
     await page.goto(url, { waitUntil: "load", timeout: o.timeoutMin * 60_000 });
@@ -134,11 +142,11 @@ export function readLaunches(dir) {
     .map((n) => JSON.parse(readFileSync(join(dir, n), "utf8")));
 }
 
-/** report.json and report.txt in `out` from the run's facts and launches; returns the report. */
+/** report.json and report.txt in `out` from the run's facts and launches (a timing's or a profile's); returns the report. */
 function writeReport(out, meta, launches) {
-  const report = buildReport(meta, launches);
+  const report = meta.profile ? buildProfile(meta, launches) : buildReport(meta, launches);
   writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2));
-  const text = reportText(report);
+  const text = meta.profile ? profileText(report) : reportText(report);
   writeFileSync(join(out, "report.txt"), text);
   return { report, text };
 }
@@ -188,7 +196,8 @@ export async function main(argv) {
   mkdirSync(o.out, { recursive: true });
   const meta = {
     generated: null,
-    method: o.method,
+    method: o.profile ? "profile" : o.method,
+    profile: o.profile,
     sample: o.sample,
     tier: o.tier,
     size: o.size,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
-import { MIN_LOADS_C, parseArgs, usage } from "./args.mjs";
+import { DEFAULT_CLOCK_START, MIN_LOADS_C, parseArgs, usage } from "./args.mjs";
 
 const base = ["--build", "out/nc", "--project", "samples/nightcity"];
 
@@ -58,6 +58,33 @@ test("option C: at least ten loads an arm, alternating, no A/A launch of its own
   assert.match(o.out, /nightcity-High-loads$/);
   assert.throws(() => parseArgs([...base, "--method", "loads", "--loads", "5"]), /at least 10 loads an arm/);
   assert.throws(() => parseArgs([...base, "--method", "loads", "--control", "1"]), /split-half/);
+});
+
+test("--profile: one page load an arm, four path frames' draws, its own folder; without it, none of it", () => {
+  const o = parseArgs([...base, "--profile"], "/repo");
+  assert.deepEqual(o.order, ["core", "babylon"]);
+  assert.deepEqual(o.profile, { drawFrames: [120, 360, 600, 840], clockStart: DEFAULT_CLOCK_START });
+  assert.equal(o.out, join("/repo", "test-results", "render-core-profile", "nightcity-High"));
+  assert.equal(parseArgs([...base, "--profile", "--out", "x", "--sample", "town"]).out, "x");
+  assert.equal(parseArgs(base).profile, null);
+});
+
+test("--draw-frames and --clock-start, in and out of a profile", () => {
+  const o = parseArgs([...base, "--profile", "--draw-frames", "300, 7,300", "--clock-start", "0", "--clock", "held"]);
+  assert.deepEqual(o.profile, { drawFrames: [7, 300], clockStart: 0 });
+  assert.equal(o.clock, "held");
+  assert.deepEqual(parseArgs([...base, "--profile", "--frames", "480"]).profile.drawFrames, [60, 180, 300, 420]);
+  assert.throws(() => parseArgs([...base, "--profile", "--draw-frames", "960"]), /0 to 959, not 960/);
+  assert.throws(() => parseArgs([...base, "--profile", "--draw-frames", "1,,2"]), /--draw-frames is a whole number/);
+  assert.throws(() => parseArgs([...base, "--profile", "--clock-start", "60"]), /takes 3600 warm-up frames.*--max-warm is 3000/);
+  assert.equal(parseArgs([...base, "--profile", "--clock-start", "60", "--max-warm", "4000"]).profile.clockStart, 60);
+  assert.throws(() => parseArgs([...base, "--draw-frames", "5"]), /are --profile's/);
+  assert.throws(() => parseArgs([...base, "--clock-start", "5"]), /are --profile's/);
+});
+
+test("--profile sets its own launches, on the page", () => {
+  for (const more of [["--method", "loads"], ["--loads", "4"], ["--control", "0"], ["--order", "ab"], ["--worker"]]) assert.throws(() => parseArgs([...base, "--profile", ...more]), new RegExp(`leave out ${more[0]}`));
+  assert.throws(() => parseArgs(["--report", "runs/a", "--profile"]), /runs no browser: leave out --profile/);
 });
 
 test("--report runs no browser and writes beside the run by default", () => {

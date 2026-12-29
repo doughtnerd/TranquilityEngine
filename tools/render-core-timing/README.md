@@ -55,6 +55,41 @@ Other options are listed by `--help`. The ones most often needed:
 - `--worker` (the core frame in a worker);
 - `--no-idle-check`, which records that the check was skipped.
 
+## Where the time goes: `--profile` (F12)
+
+A second kind of run, for the design's F12: each stage's **share** of the core's own CPU time, and which draws only one
+renderer makes. It is not a timing. It wraps WebGPU's own methods in the page, which costs time in every frame, so its
+report prints shares and counts, and no millisecond; the times are F11's, from the runs above.
+
+```
+node tools/render-core-timing/run.mjs --profile --build test-results/timing/nightcity-build --project samples/nightcity
+node tools/render-core-timing/run.mjs --profile --build test-results/timing/techdemo-build --project samples/techdemo
+```
+
+Each writes `test-results/render-core-profile/<sample>-High/` from two page loads, one World each: the core's frame, then
+Babylon's. The report's first line starts `# Render core profile (F12): <sample>, High.` and its last is
+`Problems: none.`; with problems the last line gives their number, the list stands above it, and the exit code is 1.
+
+- **Shares.** The whole is `Graphics.frameStats.cpuMs`: the sync, the plan's twelve stages and its remainder, setup and
+  compile (to the first command encoder), encoding by pass, the gaps between encoders, `queue.submit`, the remainder.
+  They are ratios of means over the sampled frames, because the core's stage times are whole microseconds. The stages,
+  the cascade planner's time and the counters come from the surface's diagnostics (`features.coreFrame`, ruling R156);
+  a build without them is said to be without them, and the plan is given whole.
+- **Draws.** At `--draw-frames` (four path frames by default) both renderers' draws are listed by pass and matched by
+  index count and instance count. What is left on either side is the extra draws, each with a reading: cut into another
+  number of draws, another number of instances, one side's alone, or counted by the GPU. The rows add up to the
+  difference. Babylon draws indirectly from arguments the CPU wrote, so those are read; an instance count from a buffer
+  a shader may write, or that a buffer copy or clear wrote, is said to be the GPU's.
+- **Indirect arguments not seen.** Each path frame has a line with the indirect draws whose arguments were read, for
+  every pass that has some. It is a problem when one draw or more has arguments that nothing was seen to write (either
+  renderer), or when a pass of Babylon's in the table had none read at all. The second rule leaves out `vsm raster` and
+  `clusterLate#`, whose arguments the GPU writes by design. A pass where only some are the GPU's (crowds) is not a problem.
+- **Nothing seen.** A path frame where a renderer recorded no pass, no draw or no `queue.submit` is a problem that says which.
+- **The same moment.** Both pages step their content clock to `--clock-start` (20 s) before the path begins. What moves by
+  that clock is in the same place in both; what scripts place at random is not. `--clock held` keeps it at that time.
+
+## The fallback
+
 **Fallback (option C).** If the two-World page fails on a real run, `--method loads` interleaves page loads with one
 renderer each, at least ten per arm (babylon, core, core, babylon…). The floor is the split-half spread of each arm's
 loads. That report says in its header that it is **not** the in-page method.
@@ -96,17 +131,25 @@ A frame that made a shader or pipeline is excluded and counted.
 
 ## How long it takes
 
-These are estimates; nothing has been timed yet. One launch is about 3 to 4 minutes on the owner's machine: loading
-two Worlds, then a warm-up and 5 × 960 frames at roughly 40 to 60 fps. The estimate comes from stage (b)'s Night City
-row, 854 s for six one-World loads of 4,500 frames. A row of six launches takes 20 to 25 minutes, so both rows take
-40 to 50 minutes. Option C with ten loads per arm takes 50 to 70 minutes per row.
+A launch of CM2's two rows took 121 to 143 s on the owner's machine, at 20 ms a frame, so a row of six launches is about
+14 minutes with the rests. By the same rate (an estimate) option C with ten loads per arm is about 45 minutes a row, and
+a profile about 5 minutes: two launches, each with 1,200 warm-up frames for the content clock and 4,800 frames of path.
 
-## Not yet run
+## What has run
 
-The station has not run once in a browser. Its unit tests (`node --test tools/render-core-timing/`) drive the
-schedule, the path, the statistics, the report and the page against a stand-in player. The first real run is where
-these are confirmed:
-- the built player keeps the Engine's underscored method names;
-- a CoreSurface starts in an attached tile;
-- freezing a World and hiding its canvas leave the other World's timings clean;
-- the samples' scripts tolerate a second copy of their scene in the page.
+The timing ran for CM2's two rows (`docs/design/0827-render-core/cm2-data/timing-*-high.txt`). The A/B launches all
+finished. **The A/A launches did not:** two Babylon Worlds in one page crashed it on the tech demo every time and on Night
+City once of twice. Give the tech demo `--control 0`: its report then lists "no A/A launch" as a problem and exits 1,
+which is expected, and claims no difference against a floor.
+
+**`--profile` has not run in a browser yet.** The unit tests (`node --test tools/render-core-timing/*.test.mjs`) drive it
+against a stand-in WebGPU and a stand-in player.
+
+### What the first run confirms
+
+Each of these, when it is not so, is a problem in the report or stops the launch with its reason, unless noted:
+- the browser's WebGPU objects take the wrapped prototypes, in both renderers;
+- the built player's Engine has `_setTiming`, as it has the station's other underscored methods;
+- the core's encoders and passes carry the labels `groups.mjs` groups, and Babylon's passes are named by their tasks;
+- the World's clock has not passed `--clock-start` by the time the scene is loaded;
+- the arguments of Babylon's indirect draws are written with `queue.writeBuffer`.

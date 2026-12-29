@@ -1,6 +1,7 @@
 // The timing station's command line (task F9). Pure: argv in, options out; args.test.mjs drives it.
 import { basename, join, resolve } from "node:path";
 import { IDLE_REFUSE_CORES, IDLE_WARN_CORES } from "../render-core-proof/idle.mjs";
+import { PROFILE_ORDER } from "./profile.mjs";
 import { DEFAULT_PLAN, NO_CC, checkPlan, launchOrder, slotsOf } from "./schedule.mjs";
 
 /** Launches a row by default: four A/B launches (two ab, two ba) and two A/A (the first and the last). */
@@ -8,6 +9,10 @@ export const DEFAULT_LOADS = 4;
 export const DEFAULT_CONTROL = 2;
 /** Option C wants at least this many loads an arm (core-frame.md §4.4). */
 export const MIN_LOADS_C = 10;
+/** --profile: where the content clock stands when the path starts, in both arms (seconds; past any load's own frames). */
+export const DEFAULT_CLOCK_START = 20;
+/** What a profile sets itself: it is one page load an arm, and the recorder wraps the page's WebGPU, not a worker's. */
+const NOT_WITH_PROFILE = ["--method", "--loads", "--control", "--order", "--worker"];
 
 export function usage() {
   return `node tools/render-core-timing/run.mjs --build DIR --project DIR [options]
@@ -39,6 +44,13 @@ node tools/render-core-timing/run.mjs --report RUN_DIR [--out DIR]
   --out DIR          where the launches and the report go (default test-results/render-core-timing/<sample>-<tier>)
   --timeout MINUTES  for one launch (default 20); --rest SECONDS idle before each launch (default 10); --port N
   --idle-warn N, --idle-refuse N  busy cores before each launch (default ${IDLE_WARN_CORES}, ${IDLE_REFUSE_CORES}); --no-idle-check
+  --profile          not a timing: where the core's CPU time goes, by share, and the draws only one renderer makes (the
+                     design's F12). One page load an arm, the core then Babylon, with WebGPU's methods wrapped; to
+                     test-results/render-core-profile/<sample>-<tier>. Not with ${NOT_WITH_PROFILE.join(", ")}
+  --draw-frames LIST --profile: the path frames whose draws are listed (default: an eighth, three, five and seven
+                     eighths of --frames)
+  --clock-start N    --profile: seconds on the content clock when the path starts, the same in both arms (default ${DEFAULT_CLOCK_START});
+                     with --clock held it stays there: only the camera moves
   --report RUN_DIR   no browser: the report again from a finished run's launch files (to --out, default RUN_DIR)`;
 }
 
@@ -48,7 +60,9 @@ export function parseArgs(argv, root = ".") {
     build: null, project: null, sample: null, tier: "High", size: "1920x1080", browser: "msedge", headless: false, method: "two-worlds",
     loads: null, control: DEFAULT_CONTROL, order: null, plan: { ...DEFAULT_PLAN }, clock: "path", worker: false, isolation: true,
     out: null, timeoutMin: 20, rest: 10, port: 0, idleWarn: IDLE_WARN_CORES, idleRefuse: IDLE_REFUSE_CORES, idleCheck: true, report: null, help: false,
+    profile: null,
   };
+  let profile = false, drawFrames = null, clockStart = null;
   const given = new Set();
   const whole = (flag, v, min) => {
     const n = Number(v);
@@ -86,13 +100,16 @@ export function parseArgs(argv, root = ".") {
     else if (a === "--idle-warn") o.idleWarn = Number(value());
     else if (a === "--idle-refuse") o.idleRefuse = Number(value());
     else if (a === "--no-idle-check") o.idleCheck = false;
+    else if (a === "--profile") profile = true;
+    else if (a === "--draw-frames") drawFrames = value().split(",").map((s) => whole(a, s.trim() || "?", 0));
+    else if (a === "--clock-start") clockStart = whole(a, value(), 0);
     else if (a === "--report") o.report = value();
     else if (a === "-h" || a === "--help") o.help = true;
     else throw new Error(`unknown option ${a}`);
   }
   if (o.help) return o;
   if (o.report) {
-    const browserFlags = ["--build", "--project", "--order", "--loads", "--control", "--method"].filter((f) => given.has(f));
+    const browserFlags = ["--build", "--project", "--order", "--loads", "--control", "--method", "--profile", "--draw-frames", "--clock-start"].filter((f) => given.has(f));
     if (browserFlags.length) throw new Error(`--report runs no browser: leave out ${browserFlags.join(" ")}`);
     o.out ??= o.report;
     return o;
@@ -105,6 +122,23 @@ export function parseArgs(argv, root = ".") {
   if (!["path", "held"].includes(o.clock)) throw new Error(`--clock is path or held, not "${o.clock}"`);
   if (!(o.idleWarn > 0) || !(o.idleRefuse >= o.idleWarn)) throw new Error("--idle-warn and --idle-refuse are busy cores, the refusal at least the warning");
   checkPlan(o.plan);
+  if (!profile && (drawFrames || clockStart !== null)) throw new Error("--draw-frames and --clock-start are --profile's");
+  if (profile) {
+    const not = NOT_WITH_PROFILE.filter((f) => given.has(f));
+    if (not.length) throw new Error(`--profile is one page load an arm, on the page: leave out ${not.join(" ")}`);
+    const { frames, quiet, maxWarm } = o.plan;
+    drawFrames = [...new Set(drawFrames ?? [1, 3, 5, 7].map((n) => Math.floor((n * frames) / 8)))].sort((a, b) => a - b);
+    const past = drawFrames.filter((f) => f >= frames);
+    if (past.length) throw new Error(`--draw-frames names frames of a pass, 0 to ${frames - 1}, not ${past.join(", ")}`);
+    clockStart ??= DEFAULT_CLOCK_START;
+    // the warm-up advances the content clock 1/60 s a frame to its start, and has to end quiet
+    if (clockStart * 60 + quiet > maxWarm) throw new Error(`--clock-start ${clockStart} takes ${clockStart * 60} warm-up frames, and --quiet ${quiet} more: --max-warm is ${maxWarm}`);
+    o.profile = { drawFrames, clockStart };
+    o.order = [...PROFILE_ORDER];
+    o.sample ??= basename(resolve(o.project));
+    o.out ??= join(root, "test-results", "render-core-profile", `${o.sample}-${o.tier}`);
+    return o;
+  }
   const single = o.method === "loads";
   if (o.order) {
     const known = single ? ["babylon", "core"] : ["ab", "ba", "aa"];

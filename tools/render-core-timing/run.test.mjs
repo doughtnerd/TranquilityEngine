@@ -3,13 +3,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { launch, meta } from "./fixtures.mjs";
+import { launch, meta, profileBabylon, profileCore, profileMeta } from "./fixtures.mjs";
 import { launchFile, main, pageLib, readLaunches, stationConfig } from "./run.mjs";
 import { parseArgs } from "./args.mjs";
 
 test("the page's lib is one object of self-contained functions", () => {
   const lib = new Function(`return ${pageLib()}`)();
-  assert.deepEqual(Object.keys(lib).sort(), ["forwardOfQuaternion", "orbitOf", "planFrame", "poseAt", "warmSlot"]);
+  assert.deepEqual(Object.keys(lib).sort(), ["forwardOfQuaternion", "frameParts", "orbitOf", "planFrame", "poseAt", "warmSlot"]);
   assert.equal(lib.warmSlot(70, 60), 1);
 });
 
@@ -44,6 +44,32 @@ test("launch files sort in launch order and --report writes the report again fro
     assert.equal(report.inPage, true);
     assert.match(readFileSync(join(dir, "report.txt"), "utf8"), /recorded, not gated/);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a profile's launches: one arm a page, with what the page needs of the options", () => {
+  const o = parseArgs(["--build", "b", "--project", "samples/nightcity", "--profile", "--draw-frames", "10,20", "--clock-start", "12"]);
+  assert.deepEqual(o.order.map((mode) => stationConfig(o, mode).arms), [["core"], ["babylon"]]);
+  assert.deepEqual(stationConfig(o, "core").profile, { drawFrames: [10, 20], clockStart: 12 });
+  assert.equal(stationConfig(parseArgs(["--build", "b", "--project", "p"]), "ab").profile, null);
+});
+
+test("--report writes a profile's report again from its files, and its exit code says whether it had a problem", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "render-core-profile-"));
+  const log = console.log;
+  console.log = () => {};
+  try {
+    const c = profileCore(), b = profileBabylon();
+    for (const l of [c, b]) writeFileSync(join(dir, launchFile(l.index, l.mode)), JSON.stringify(l));
+    writeFileSync(join(dir, "run.json"), JSON.stringify(profileMeta()));
+    assert.equal(await main(["--report", dir]), 0);
+    assert.equal(JSON.parse(readFileSync(join(dir, "report.json"), "utf8")).schema, "render-core-profile");
+    assert.match(readFileSync(join(dir, "report.txt"), "utf8"), /^# Render core profile \(F12\).*\n[^]*\nProblems: none\.\n$/);
+    writeFileSync(join(dir, launchFile(1, "core")), JSON.stringify({ ...c, station: null }));
+    assert.equal(await main(["--report", dir]), 1);
+  } finally {
+    console.log = log;
     rmSync(dir, { recursive: true, force: true });
   }
 });
