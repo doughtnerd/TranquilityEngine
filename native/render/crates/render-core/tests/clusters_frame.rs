@@ -761,6 +761,47 @@ fn a_mesh_no_view_draws_through_clusters_has_no_pipeline_of_a_bin_asked_for() {
     assert_eq!(made(true), [2, 2, 2]);
 }
 
+// FX35, K57's end: a kernel the device refused. The core has nothing left to make (so a host that waits for that
+// alone would flag its meshes), says which kernel in words, and says that a pipeline of the early kernels' key range
+// failed, which is what the host reads to keep its meshes plain (`frame/clusterRows.ts`).
+#[test]
+fn a_kernel_the_device_refused_is_named_and_said_failed_in_the_early_kernels_key_range_and_never_runs() {
+    use render_abi::PipelineDone;
+    use render_core::pipeline::{keys, DONE_FAILED};
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    world.flags(PLAIN);
+    // the cut's pipeline is asked for without its layouts: it fails at a poll of a later frame
+    world.scene.device.bare_kernels = Some("clustersCut/");
+    world.warm(&mut kinds);
+    let [pending, _, failed] = pipelines(&world);
+    assert_eq!((pending, failed), (0, 1), "nothing is left to make: the kernel is not waited for");
+
+    let done: Vec<PipelineDone> = results_of(&mut world, PipelineDone::OPCODE)
+        .iter()
+        .map(|bytes| PipelineDone::decode(bytes).unwrap())
+        .filter(|done| done.status == DONE_FAILED)
+        .collect();
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert_eq!(keys::range_name(keys::range_of(done[0].key_hash)), Some("clustersEarly"));
+    let results = &mut world.scene.host.core.frame.results;
+    let said: Vec<&str> = gbuffer_host::errors(results)
+        .iter()
+        .map(|error| results.refused(error.text_id).unwrap_or("(no words)"))
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("the pipeline clustersCut/kernel/cut was not made: "), "{said:?}");
+
+    // a drawable flagged all the same has its bins' indirect draws, of records no cut ever writes (the kernel never
+    // runs): the hole the host keeps its meshes plain to avoid
+    first_clustered(&mut world, &mut kinds);
+    for _ in 0..clusters_frame_host::WARM {
+        let log = world.next(&mut kinds);
+        assert!(computes(&log, CUT_LABEL).is_empty());
+    }
+    assert_eq!(pipelines(&world)[2], 1, "and it is not asked for again");
+}
+
 #[test]
 fn a_device_lost_and_restored_culls_and_draws_the_same() {
     let mut kinds = BuiltIn::default();
@@ -1379,6 +1420,18 @@ fn the_marks_are_read_back_after_the_frame_s_last_cut_and_reach_the_store() {
 
 /// The clusters' `Counters` records on the results ring, oldest first.
 fn cluster_counters(world: &mut World) -> Vec<Counters> {
+    let mut out = Vec::new();
+    for bytes in results_of(world, Counters::OPCODE) {
+        let record = Counters::decode(&bytes).unwrap();
+        if record.kind == counters_kind::CLUSTERS {
+            out.push(record);
+        }
+    }
+    out
+}
+
+/// The bytes of each record of `wanted`'s kind on the results ring, oldest first.
+fn results_of(world: &mut World, wanted: u16) -> Vec<Vec<u8>> {
     let at = render_core::results::results_ptr(&mut world.scene.host.core.frame.results);
     assert!(!at.is_null());
     // SAFETY: a ring starts with its header record, and its data is `capacity` bytes, `RING_DATA` after it.
@@ -1396,11 +1449,8 @@ fn cluster_counters(world: &mut World) -> Vec<Counters> {
             continue;
         }
         let kind = render_abi::FAMILY.records.iter().find(|r| r.opcode == opcode).unwrap();
-        if opcode == Counters::OPCODE {
-            let record = Counters::decode(&data[tail..tail + kind.stride as usize]).unwrap();
-            if record.kind == counters_kind::CLUSTERS {
-                out.push(record);
-            }
+        if opcode == wanted {
+            out.push(data[tail..tail + kind.stride as usize].to_vec());
         }
         tail = (tail + kind.stride as usize) % data.len();
     }

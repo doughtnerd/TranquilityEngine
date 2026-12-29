@@ -367,6 +367,9 @@ describe("what the worker's core says of a World's clusters (W12b, protocol 13)"
     expect(waiting.length).toBeGreaterThan(3);
     expect(waiting.filter((f) => f.plain !== 2 || f.bins !== 0)).toEqual([]);
     expect(frames.at(-1)).toMatchObject({ plain: 1, kernels: KERNELS });
+    // FX35: nor is it drawn by neither once the kernels are made, while its bin's own pipelines are (the worker's
+    // core is asked for them while the mesh is plain, and the page waits for its answer that none is left to make)
+    expect(frames.filter((f) => !(f.plain === 2 && f.bins === 0) && !(f.plain === 1 && f.bins !== 0))).toEqual([]);
   });
 
   it("and so again in a worker started in its place, and on another device of the same worker (K57)", async () => {
@@ -387,6 +390,7 @@ describe("what the worker's core says of a World's clusters (W12b, protocol 13)"
       expect(waiting.filter((f) => f.plain === 2).length).toBeGreaterThan(3);
       expect(waiting.filter((f) => f.plain === 1 || f.bins !== 0)).toEqual([]);
       expect(frames.at(-1)).toMatchObject({ plain: 1, kernels: KERNELS });
+      expect(frames.filter((f) => f.plain === 1 && f.bins === 0), "FX35: by neither").toEqual([]);
     }
   });
 

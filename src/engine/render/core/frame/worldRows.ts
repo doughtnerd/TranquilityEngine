@@ -72,10 +72,12 @@
  * sent yet is sent once as before.
  *
  * **Clusters** (task D8b″; Babylon's frame: `meshes.ts`' `syncCluster`). A model mesh with a cluster mesh
- * (`ModelLods.clusters`) is held as the core's cluster model and page rows (`clusterRows.ts`). A renderer's row of it is
- * flagged `CLUSTERED`, and the mesh row of its level 0 names the model (`Mesh.cluster_model`), once the model's records
- * and its coarsest pages are in the core (`ClusterRows.drawn`); until then, and whenever the core refuses them, the row
- * draws its plain mesh and levels. The views' passes are flagged `CLUSTERS` while the World holds a cluster mesh
+ * (`ModelLods.clusters`) is held as the core's cluster model and page rows (`clusterRows.ts`). The mesh row of a
+ * renderer's level 0 names the model (`Mesh.cluster_model`) as soon as both rows are made: the core then asks for the
+ * pipelines of the bins the row will draw in while it still draws plain (task FX35, the register's K57). The row is
+ * flagged `CLUSTERED` once the model's records and its coarsest pages are in the core and what the core asked for since
+ * the row named the model is made (`ClusterRows.drawn`, with the row's `ClusterRows.linked`); until then, and whenever
+ * the core refuses them, the row draws its plain mesh and levels. The views' passes are flagged `CLUSTERS` while the World holds a cluster mesh
  * (`viewRows.ts`) and `Graphics.clusters` is on (the public switch, read every frame): a pass without the flag draws
  * every row's plain mesh. A material with vertex code moves nothing where its mesh draws by clusters (ruling R132: the
  * kind writes its own position after the code), which is said once by the material's name (`tellClusters`: asked a
@@ -172,6 +174,8 @@ interface ClusterUse {
   readonly meshes: readonly (ClusterMesh | null)[];
   /** One a model mesh: 1 while its row is flagged `CLUSTERED`. */
   readonly flagged: Uint8Array;
+  /** One a model mesh: the wait its row began when its mesh row named the model (`ClusterRows.linked`); 0: not yet. */
+  readonly since: Uint32Array;
 }
 
 /** A run of material rows: a model mesh's surfaces as a renderer resolves them. */
@@ -508,7 +512,8 @@ class WorldRows implements RowWriter {
     room.draws = this.batchDraws + this.crowds.bins;
     this.views.prepare(world, capacities, settings, room.instances, room.draws);
     // (after the views': a cluster view's bins are draws of its camera's list that are no range, counted a camera)
-    this.clusters.prepare(capacities, this.binSurfaces, this.views.cameraCount);
+    // (`Graphics.clusters` off: no camera draws clusters, and the core asks for nothing of theirs)
+    this.clusters.prepare(capacities, this.binSurfaces, Graphics.clusters ? this.views.cameraCount : 0);
     // Task O1: the occlusion stage, as Babylon's frame asks for it (`coreViewRows.ts`' `askOcclusion`): while the
     // quality tier occludes (a buffer, a budget, a view) and a camera asks (`OCCLUDE` on its view row, `viewRows.ts`),
     // with the tier's fields in the frame's settings and the arena's room for the declarations waiting.
@@ -862,9 +867,10 @@ class WorldRows implements RowWriter {
 
   /**
    * Task D8b″: which of a renderer's rows draw by their clusters now, and the cluster model their level 0's mesh row
-   * names. A row does once its cluster model's records and coarsest pages are in the core, its mesh row is made, and the
-   * renderer is in no `LODGroup` (the cluster plan draws an instance whatever level its group chose). True when a
-   * row's answer changed: its flags are written again.
+   * names. The mesh row names the model once both are made and the renderer is in no `LODGroup` (the cluster plan draws
+   * an instance whatever level its group chose); the row draws by its clusters once its cluster model's records and
+   * coarsest pages are in the core and the pipelines the core asked for since the mesh row named the model are made
+   * (FX35: its bins', asked for while it draws plain). True when a row's answer changed: its flags are written again.
    */
   private flagClusters(e: Entry, use: ClusterUse): boolean {
     const host = this.host, clusters = this.clusters;
@@ -873,15 +879,17 @@ class WorldRows implements RowWriter {
     for (let i = 0; i < use.meshes.length && i < e.handles.length; i++) {
       const mesh = use.meshes[i]!;
       let on = 0;
-      if (mesh !== null && !grouped && e.handles[i] !== 0 && clusters.drawn(mesh)) {
-        const row = e.levels[i]![0]!.mesh.handle, model = clusters.modelOf(mesh) & HANDLE_INDEX_MASK;
+      if (mesh !== null && !grouped && e.handles[i] !== 0) {
+        // (its level 0's batch may be still to make, and with it its mesh row)
+        const row = e.levels[i]?.[0]?.mesh.handle ?? 0, model = clusters.modelOf(mesh) & HANDLE_INDEX_MASK;
         // (written each time it is looked at, which is when something changed: a model's row may be another by then)
         // (`markWritten` marks a mesh row as it marks any row table's, but its type lists the tables other writers
         // fill and not this one, whose only other column writer is `writeMesh`: hence the cast)
         const at = row !== 0 && model !== 0 ? host.meshes.markWritten(MESH as unknown as OtherTable, row) : 0;
         if (at !== 0) {
           host.table(MESH).clusterModel[at] = model;
-          on = 1;
+          if (use.since[i] === 0) use.since[i] = clusters.linked();
+          if (clusters.drawn(mesh, use.since[i])) on = 1;
         }
       }
       if (use.flagged[i] !== on) {
@@ -984,7 +992,7 @@ class WorldRows implements RowWriter {
         this.binRun(e.runs[i], -1);
       }
     }
-    if (meshes !== null) this.clustered.set(e, { meshes, flagged: new Uint8Array(meshes.length) });
+    if (meshes !== null) this.clustered.set(e, { meshes, flagged: new Uint8Array(meshes.length), since: new Uint32Array(meshes.length) });
     else this.clustered.delete(e);
   }
 
