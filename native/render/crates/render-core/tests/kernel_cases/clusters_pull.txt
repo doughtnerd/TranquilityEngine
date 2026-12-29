@@ -1,0 +1,323 @@
+# the vertex pull: inputs and the CPU twin's answers. Written by render-core's tests (tests/kernel_cases/mod.rs); not edited by hand.
+case plain: normals and UVs
+bind cluster_list : 0 0 1 0*131071 3 0*131071 4 1 6 0
+bind cluster_records : 0*11 80000602 3 61 0*13 80000602 3 61 0 0
+bind cluster_pool : 4d*3 5 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0*4 800002 1800 7fff 40008000 bfffff 48d15bff 9234c321 ffffffff 2010000 102
+call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 300 1 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 300 : 3
+call cluster_pull : 301 0 : 40000000 40800000 40c00000 3f800000 0*6 3f400000 3f800000 4 1
+call cluster_pull : 301 1 : 40000000 40800000 40c00000 3f800000 0*6 3f400000 3f800000 6 1
+call cluster_bin_flags : 301 : 3
+call cluster_pull : 302 0 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 0*4 3f9fff80 401fff80 4 1
+call cluster_pull : 302 1 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 0*4 3f9fff80 401fff80 6 1
+call cluster_bin_flags : 302 : 3
+call cluster_pull : 303 0 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 0*4 3f9fff80 401fff80 4 1
+call cluster_pull : 303 1 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 0*4 3f9fff80 401fff80 6 1
+call cluster_bin_flags : 303 : 3
+call cluster_pull : 304 0 : 40000000 40800000 40c00000 3f800000 0*6 3f400000 3f800000 4 1
+call cluster_pull : 304 1 : 40000000 40800000 40c00000 3f800000 0*6 3f400000 3f800000 6 1
+call cluster_bin_flags : 304 : 3
+call cluster_pull : 305 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 305 1 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 305 : 3
+call cluster_pull : 306 0 : 0*5 3f800000 0*6 4 0
+call cluster_pull : 306 1 : 0*5 3f800000 0*6 6 0
+call cluster_bin_flags : 306 : 3
+case plain: tangents
+bind cluster_list : 0 0 1 0*131071 3 0*131071 4 1 6 0
+bind cluster_records : 0*11 80000602 3 6d 0*13 80000602 3 6d 0 0
+bind cluster_pool : 4d*3 7 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0*3 7fff 0 800002 1800 7fff 7fff0000 40008000 bfffff 48d15bff 9234c321 43218000 ffffffff 2010000 102
+call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 4 1
+call cluster_pull : 300 1 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 6 1
+call cluster_bin_flags : 300 : 3
+call cluster_pull : 301 0 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000 4 1
+call cluster_pull : 301 1 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000 6 1
+call cluster_bin_flags : 301 : 3
+call cluster_pull : 302 0 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 4 1
+call cluster_pull : 302 1 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 6 1
+call cluster_bin_flags : 302 : 3
+call cluster_pull : 303 0 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 4 1
+call cluster_pull : 303 1 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 6 1
+call cluster_bin_flags : 303 : 3
+call cluster_pull : 304 0 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000 4 1
+call cluster_pull : 304 1 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000 6 1
+call cluster_bin_flags : 304 : 3
+call cluster_pull : 305 0 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 4 1
+call cluster_pull : 305 1 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 6 1
+call cluster_bin_flags : 305 : 3
+call cluster_pull : 306 0 : 0*5 3f800000 0*6 4 0
+call cluster_pull : 306 1 : 0*5 3f800000 0*6 6 0
+call cluster_bin_flags : 306 : 3
+case plain: every stream
+bind cluster_list : 0 0 1 0*131071 3 0*131071 4 1 6 0
+bind cluster_records : 0*11 80000602 3 85 0*13 80000602 3 85 0 0
+bind cluster_pool : 4d*3 1f 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0*3 7fff 0 1 ff0000ff 800002 1800 7fff 7fff0000 40008000 2 33ff6600 bfffff 48d15bff 9234c321 43218000 ffffffff 3 1807ffe 2010000 102
+call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 4 1
+call cluster_pull : 300 1 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 6 1
+call cluster_bin_flags : 300 : 3
+call cluster_pull : 301 0 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000 4 1
+call cluster_pull : 301 1 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000 6 1
+call cluster_bin_flags : 301 : 3
+call cluster_pull : 302 0 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 4 1
+call cluster_pull : 302 1 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 6 1
+call cluster_bin_flags : 302 : 3
+call cluster_pull : 303 0 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 4 1
+call cluster_pull : 303 1 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 6 1
+call cluster_bin_flags : 303 : 3
+call cluster_pull : 304 0 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000 4 1
+call cluster_pull : 304 1 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000 6 1
+call cluster_bin_flags : 304 : 3
+call cluster_pull : 305 0 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 4 1
+call cluster_pull : 305 1 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 6 1
+call cluster_bin_flags : 305 : 3
+call cluster_pull : 306 0 : 0*5 3f800000 0*6 4 0
+call cluster_pull : 306 1 : 0*5 3f800000 0*6 6 0
+call cluster_bin_flags : 306 : 3
+case plain: positions alone
+bind cluster_list : 0 0 1 0*131071 3 0*131071 4 1 6 0
+bind cluster_records : 0*11 80000602 3 49 0*13 80000602 3 49 0 0
+bind cluster_pool : 4d*3 0 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0 0 800002 1800 bfffff 48d15bff 2010000 102
+call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 300 1 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 300 : 3
+call cluster_pull : 301 0 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 301 1 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 301 : 3
+call cluster_pull : 302 0 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 302 1 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 302 : 3
+call cluster_pull : 303 0 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 303 1 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 303 : 3
+call cluster_pull : 304 0 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 304 1 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 304 : 3
+call cluster_pull : 305 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 305 1 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 305 : 3
+call cluster_pull : 306 0 : 0*5 3f800000 0*6 4 0
+call cluster_pull : 306 1 : 0*5 3f800000 0*6 6 0
+call cluster_bin_flags : 306 : 3
+case plain: colours alone
+bind cluster_list : 0 0 1 0*131071 3 0*131071 4 1 6 0
+bind cluster_records : 0*11 80000602 3 55 0*13 80000602 3 55 0 0
+bind cluster_pool : 4d*3 10 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0 0 ff0000ff 800002 1800 33ff6600 bfffff 48d15bff 1807ffe 2010000 102
+call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 300 1 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 300 : 3
+call cluster_pull : 301 0 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 301 1 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 301 : 3
+call cluster_pull : 302 0 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 302 1 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 302 : 3
+call cluster_pull : 303 0 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 303 1 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 303 : 3
+call cluster_pull : 304 0 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 304 1 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 304 : 3
+call cluster_pull : 305 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 4 1
+call cluster_pull : 305 1 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 6 1
+call cluster_bin_flags : 305 : 3
+call cluster_pull : 306 0 : 0*5 3f800000 0*6 4 0
+call cluster_pull : 306 1 : 0*5 3f800000 0*6 6 0
+call cluster_bin_flags : 306 : 3
+case coloured: normals and UVs
+bind cluster_list : 0 0 1 0*131071 3 0*131071 4 1 6 0
+bind cluster_records : 0*11 80000602 3 61 0*13 80000602 3 61 0 0
+bind cluster_pool : 4d*3 5 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0*4 800002 1800 7fff 40008000 bfffff 48d15bff 9234c321 ffffffff 2010000 102
+call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 4 1
+call cluster_pull : 300 1 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 6 1
+call cluster_bin_flags : 300 : 3
+call cluster_pull : 301 0 : 40000000 40800000 40c00000 3f800000 0*6 3f400000 3f800000*5 4 1
+call cluster_pull : 301 1 : 40000000 40800000 40c00000 3f800000 0*6 3f400000 3f800000*5 6 1
+call cluster_bin_flags : 301 : 3
+call cluster_pull : 302 0 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 0*4 3f9fff80 401fff80 3f800000*4 4 1
+call cluster_pull : 302 1 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 0*4 3f9fff80 401fff80 3f800000*4 6 1
+call cluster_bin_flags : 302 : 3
+call cluster_pull : 303 0 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 0*4 3f9fff80 401fff80 3f800000*4 4 1
+call cluster_pull : 303 1 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 0*4 3f9fff80 401fff80 3f800000*4 6 1
+call cluster_bin_flags : 303 : 3
+call cluster_pull : 304 0 : 40000000 40800000 40c00000 3f800000 0*6 3f400000 3f800000*5 4 1
+call cluster_pull : 304 1 : 40000000 40800000 40c00000 3f800000 0*6 3f400000 3f800000*5 6 1
+call cluster_bin_flags : 304 : 3
+call cluster_pull : 305 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 4 1
+call cluster_pull : 305 1 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 6 1
+call cluster_bin_flags : 305 : 3
+call cluster_pull : 306 0 : 0*5 3f800000 0*10 4 0
+call cluster_pull : 306 1 : 0*5 3f800000 0*10 6 0
+call cluster_bin_flags : 306 : 3
+case coloured: tangents
+bind cluster_list : 0 0 1 0*131071 3 0*131071 4 1 6 0
+bind cluster_records : 0*11 80000602 3 6d 0*13 80000602 3 6d 0 0
+bind cluster_pool : 4d*3 7 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0*3 7fff 0 800002 1800 7fff 7fff0000 40008000 bfffff 48d15bff 9234c321 43218000 ffffffff 2010000 102
+call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 3f800000*4 4 1
+call cluster_pull : 300 1 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 3f800000*4 6 1
+call cluster_bin_flags : 300 : 3
+call cluster_pull : 301 0 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000*5 4 1
+call cluster_pull : 301 1 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000*5 6 1
+call cluster_bin_flags : 301 : 3
+call cluster_pull : 302 0 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 3f800000*4 4 1
+call cluster_pull : 302 1 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 3f800000*4 6 1
+call cluster_bin_flags : 302 : 3
+call cluster_pull : 303 0 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 3f800000*4 4 1
+call cluster_pull : 303 1 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 3f800000*4 6 1
+call cluster_bin_flags : 303 : 3
+call cluster_pull : 304 0 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000*5 4 1
+call cluster_pull : 304 1 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000*5 6 1
+call cluster_bin_flags : 304 : 3
+call cluster_pull : 305 0 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 3f800000*4 4 1
+call cluster_pull : 305 1 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 3f800000*4 6 1
+call cluster_bin_flags : 305 : 3
+call cluster_pull : 306 0 : 0*5 3f800000 0*10 4 0
+call cluster_pull : 306 1 : 0*5 3f800000 0*10 6 0
+call cluster_bin_flags : 306 : 3
+case coloured: every stream
+bind cluster_list : 0 0 1 0*131071 3 0*131071 4 1 6 0
+bind cluster_records : 0*11 80000602 3 85 0*13 80000602 3 85 0 0
+bind cluster_pool : 4d*3 1f 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0*3 7fff 0 1 ff0000ff 800002 1800 7fff 7fff0000 40008000 2 33ff6600 bfffff 48d15bff 9234c321 43218000 ffffffff 3 1807ffe 2010000 102
+call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 3f800000 0 0 3f800000 4 1
+call cluster_pull : 300 1 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 3f800000 0 0 3f800000 6 1
+call cluster_bin_flags : 300 : 3
+call cluster_pull : 301 0 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000 0 3ecccccd 3f800000 3e4ccccd 4 1
+call cluster_pull : 301 1 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000 0 3ecccccd 3f800000 3e4ccccd 6 1
+call cluster_bin_flags : 301 : 3
+call cluster_pull : 302 0 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 3f7efeff 3efefeff 3f008081 3b808081 4 1
+call cluster_pull : 302 1 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 3f7efeff 3efefeff 3f008081 3b808081 6 1
+call cluster_bin_flags : 302 : 3
+call cluster_pull : 303 0 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 3f7efeff 3efefeff 3f008081 3b808081 4 1
+call cluster_pull : 303 1 : 49800004 497fc048 4911a2e0 be6464ef bf529965 bf05e129 bf2bf53f 0 bf3da5f1 bf800000 3f9fff80 401fff80 3f7efeff 3efefeff 3f008081 3b808081 6 1
+call cluster_bin_flags : 303 : 3
+call cluster_pull : 304 0 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000 0 3ecccccd 3f800000 3e4ccccd 4 1
+call cluster_pull : 304 1 : 40000000 40800000 40c00000 3f800000 0*3 3f800000 0 bf800000 3f400000 3f800000 0 3ecccccd 3f800000 3e4ccccd 6 1
+call cluster_bin_flags : 304 : 3
+call cluster_pull : 305 0 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 3f800000 0 0 3f800000 4 1
+call cluster_pull : 305 1 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 3f800000 0 0 3f800000 6 1
+call cluster_bin_flags : 305 : 3
+call cluster_pull : 306 0 : 0*5 3f800000 0*10 4 0
+call cluster_pull : 306 1 : 0*5 3f800000 0*10 6 0
+call cluster_bin_flags : 306 : 3
+case coloured: positions alone
+bind cluster_list : 0 0 1 0*131071 3 0*131071 4 1 6 0
+bind cluster_records : 0*11 80000602 3 49 0*13 80000602 3 49 0 0
+bind cluster_pool : 4d*3 0 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0 0 800002 1800 bfffff 48d15bff 2010000 102
+call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 4 1
+call cluster_pull : 300 1 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 6 1
+call cluster_bin_flags : 300 : 3
+call cluster_pull : 301 0 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 4 1
+call cluster_pull : 301 1 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 6 1
+call cluster_bin_flags : 301 : 3
+call cluster_pull : 302 0 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 4 1
+call cluster_pull : 302 1 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 6 1
+call cluster_bin_flags : 302 : 3
+call cluster_pull : 303 0 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 4 1
+call cluster_pull : 303 1 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 6 1
+call cluster_bin_flags : 303 : 3
+call cluster_pull : 304 0 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 4 1
+call cluster_pull : 304 1 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 6 1
+call cluster_bin_flags : 304 : 3
+call cluster_pull : 305 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 4 1
+call cluster_pull : 305 1 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 6 1
+call cluster_bin_flags : 305 : 3
+call cluster_pull : 306 0 : 0*5 3f800000 0*10 4 0
+call cluster_pull : 306 1 : 0*5 3f800000 0*10 6 0
+call cluster_bin_flags : 306 : 3
+case coloured: colours alone
+bind cluster_list : 0 0 1 0*131071 3 0*131071 4 1 6 0
+bind cluster_records : 0*11 80000602 3 55 0*13 80000602 3 55 0 0
+bind cluster_pool : 4d*3 10 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0 0 ff0000ff 800002 1800 33ff6600 bfffff 48d15bff 1807ffe 2010000 102
+call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000 0 0 3f800000 4 1
+call cluster_pull : 300 1 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000 0 0 3f800000 6 1
+call cluster_bin_flags : 300 : 3
+call cluster_pull : 301 0 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 0 3ecccccd 3f800000 3e4ccccd 4 1
+call cluster_pull : 301 1 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 0 3ecccccd 3f800000 3e4ccccd 6 1
+call cluster_bin_flags : 301 : 3
+call cluster_pull : 302 0 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 3f7efeff 3efefeff 3f008081 3b808081 4 1
+call cluster_pull : 302 1 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 3f7efeff 3efefeff 3f008081 3b808081 6 1
+call cluster_bin_flags : 302 : 3
+call cluster_pull : 303 0 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 3f7efeff 3efefeff 3f008081 3b808081 4 1
+call cluster_pull : 303 1 : 49800004 497fc048 4911a2e0 0 0 3f800000 0*4 3e800000 3f000000 3f7efeff 3efefeff 3f008081 3b808081 6 1
+call cluster_bin_flags : 303 : 3
+call cluster_pull : 304 0 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 0 3ecccccd 3f800000 3e4ccccd 4 1
+call cluster_pull : 304 1 : 40000000 40800000 40c00000 0 0 3f800000 0*4 3e800000 3f000000 0 3ecccccd 3f800000 3e4ccccd 6 1
+call cluster_bin_flags : 304 : 3
+call cluster_pull : 305 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000 0 0 3f800000 4 1
+call cluster_pull : 305 1 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000 0 0 3f800000 6 1
+call cluster_bin_flags : 305 : 3
+call cluster_pull : 306 0 : 0*5 3f800000 0*10 4 0
+call cluster_pull : 306 1 : 0*5 3f800000 0*10 6 0
+call cluster_bin_flags : 306 : 3
+case plain: directions of every octant
+call cluster_octahedral : 0 : 0 0 3f800000
+call cluster_octahedral : 9e377939 : 3ea0e694 bd904c80 bf725c2c
+call cluster_octahedral : 3c6ef272 : be28e85e 3f3c41b1 3f284342
+call cluster_octahedral : daa66cab : 3f75c47d be519eb4 be437860
+call cluster_octahedral : 78dde4e4 : bd8db2b1 3f7a85c4 be466c72
+call cluster_octahedral : 1715621d : 3f78a1a5 3e69f89a 3d89df55
+call cluster_octahedral : b54cd956 : bee7dca5 bf5ffdb7 3e2f7449
+call cluster_octahedral : 5384578f : 3f19f886 3f0bf9d6 bf151dd4
+call cluster_octahedral : f1bbc9c8 : bf29c49e be32b8a2 3f3a5438
+call cluster_octahedral : 8ff34301 : 3e4944fb bf4077dc bf211f1e
+call cluster_octahedral : 2e2ac43a : bf427bce 3f1633fc 3e8f8b10
+call cluster_octahedral : cc623f73 : 3f442681 bf1f927c 3e1fe2dc
+call cluster_octahedral : 6a99b2ac : be8bab33 3f255b33 bf36872a
+call cluster_octahedral : 8d128e5 : 3eebe3c8 3dcb6bbd 3f61c8b9
+call cluster_octahedral : a708af1e : bf06c8ac bf22b592 bf108d10
+call cluster_octahedral : 45402657 : 3ef02491 3f58dff2 3e7fa15d
+call cluster_octahedral : e3779390 : bf7a35cf be44cfb1 bdb4a7f6
+call cluster_octahedral : 81af1dc9 : 3c86ae72 bf761640 be8cd8fc
+call cluster_octahedral : 1fe68602 : bf76bc1f 3d76a503 be84f87b
+call cluster_octahedral : be1e013b : 3c60b62f bf3bfed1 3f2dba5b
+call cluster_octahedral : 5c558874 : bec7798f 3dbd0809 bf6a95c3
+call cluster_octahedral : fa8cf6ad : bda7e6f8 bd4463d9 3f7ed7c2
+call cluster_octahedral : 98c47ee6 : 3e7140d4 bc2b1c60 bf78c782
+call cluster_octahedral : 36fbe41f : bebad346 3f38387e 3f173cd6
+call cluster_octahedral : d5336558 : 3f706bce be966d02 be364891
+call cluster_octahedral : 736aef91 : bde56236 3f7e3cdc bd0c6fae
+call cluster_octahedral : 11a251ca : 3f6cd20a 3e4c3933 3ea57936
+call cluster_octahedral : afd9db03 : bed4eded bf66b494 3df9f725
+call cluster_octahedral : 4e115e3c : 3f2adf2d 3ee714fa bf179f23
+call cluster_octahedral : ec48c775 : bf36ea2f be7f2882 3f275bf0
+call cluster_octahedral : 8a804cae : 3dfeaf14 bf1ba590 bf48bd78
+call cluster_octahedral : 28b7b2e7 : bf60d82a 3eed7a68 3ded9795
+call cluster_octahedral : c6ef2720 : 3f03877c bf3fd818 3ed5d70f
+call cluster_octahedral : 6526a059 : beaa7c2a 3ecd62bd bf5a753f
+call cluster_octahedral : 35e3b92 : 3f2cc121 3d1c3ceb 3f3caba5
+call cluster_octahedral : a195b5cb : bee4492a bf36d8af bf0a1c5e
+call cluster_octahedral : 3fcd0c04 : 3e13b870 3f441798 3f205fea
+call cluster_octahedral : de04853d : bf74764d bd59c739 be9584f4
+call cluster_octahedral : 7c3c0276 : 3ca23bb4 3f7fef8e 3c2b80e4
+call cluster_octahedral : 1a7398af : bf78b917 3e71cbc5 bc8ab19c
+call cluster_octahedral : b8ab10e8 : 3e4f9700 bf5af829 3ef4173a
+call cluster_octahedral : 56e26a21 : 3f039bd3 3e8bffc6 bf501f82
+call cluster_octahedral : f519ed5a : be3d77d4 bddd891c 3f7a0d12
+call cluster_octahedral : 93516793 : 3e5c2626 be8b323a bf702197
+call cluster_octahedral : 3188fdcc : bcc669b9 3f0b6631 3f56a0ea
+call cluster_octahedral : cfc07305 : 3f6791d7 be16ba32 beccdb4e
+call cluster_octahedral : 6df7c83e : be5d365f 3f5d8f52 bee76b85
+call cluster_octahedral : c2f4f77 : 3f66926d 3e0d67db 3ed2ee04
+call cluster_octahedral : aa66cab0 : befabcc2 bf5cda80 be012563
+call cluster_octahedral : 489e54e9 : 3f3a3a76 3f10e3b7 bec69d94
+call cluster_octahedral : e6d5df22 : becf0278 be9e8463 3f5c51e1
+call cluster_octahedral : 850d265b : 3d57de47 bf6fa2b4 beb21655
+call cluster_octahedral : 2344a394 : bf6f2da7 3eb68713 3b4c7155
+call cluster_octahedral : c17c29cd : 3f07b9a9 bf4afc44 3e99c615
+call cluster_octahedral : 5fb3b606 : bedb0e36 3f373205 bf0d58f7
+call cluster_octahedral : fdeb3d3f : 3f2ffca1 bcbf715b 3f39d1c3
+call cluster_octahedral : 9c22bc78 : beb9eeb8 bf47d635 bf02399a
+call cluster_octahedral : 3a5a06b1 : 3d9f2b1e 3f2d8043 3f3b2ee5
+call cluster_octahedral : d8918eea : bf738801 be240051 be86dec8
+call cluster_octahedral : 76c91023 : 3da7c09f 3f7ea6f2 bd7c44c8
+call cluster_octahedral : 1500995c : bf7a9688 3e4d141d 3d2a22c0
+call cluster_octahedral : b3381f95 : 3ebd89d0 bf66665c 3e6ba6b3
+call cluster_octahedral : 516f65ce : 3f1b1c0b 3eae7f8e bf3805ff
+call cluster_octahedral : efa6eb07 : be6347b4 be313391 3f75a6f2
+call cluster_octahedral : 80008000 : 80000000 80000000 bf800000
+call cluster_octahedral : 7fff7fff : 0 0 bf800000
+call cluster_octahedral : 80000000 : 0 bf800000 0
+call cluster_octahedral : 8000 : bf800000 0 0
+call cluster_octahedral : 80017fff : 0 80000000 bf800000
+call cluster_octahedral : 40004000 : 3f3504f3 3f3504f3 b835065d
+call cluster_octahedral : c000bfff : bf35065d bf350389 b8b507c7

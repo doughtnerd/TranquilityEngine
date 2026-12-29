@@ -8,7 +8,8 @@
 //!
 //! What this module adds, because the evaluator refuses it: reading and writing memory (a buffer's words by the type's
 //! own layout, `arrayLength`, a local variable), `bitcast` (the same bits as another type) and `unpack4x8unorm` (a
-//! byte over 255). What neither does: an atomic, a texture read, a barrier, a `switch`; and naga's evaluator refuses a
+//! byte over 255). What neither does: an atomic that reads and writes (`atomicAdd`; a plain `atomicLoad` and
+//! `atomicStore` are memory), a texture read, a barrier, a `switch`; and naga's evaluator refuses a
 //! result that is infinite or not a number, and `normalize` of a zero vector.
 //!
 //! [`cases`] reads the files `render-core/tests/kernel_vectors.rs` writes: inputs, and what the CPU twin answers.
@@ -150,7 +151,8 @@ impl Evaluator {
         self.buffers.insert(variable, words);
     }
 
-    /// What the variable `name`, an array of scalars or of vectors with no gap, holds after the calls so far.
+    /// What the variable `name` holds after the calls so far: an array of scalars, or of vectors with no gap, by its
+    /// scalars; of structs, by its words.
     pub fn held(&self, name: &str) -> Vec<Literal> {
         let variable = self.variable(name);
         let TypeInner::Array { base, .. } = self.module.types[self.source.global_variables[variable].ty].inner else {
@@ -158,6 +160,7 @@ impl Evaluator {
         };
         let scalar = match self.module.types[base].inner {
             TypeInner::Scalar(scalar) | TypeInner::Vector { scalar, .. } => scalar,
+            TypeInner::Struct { .. } => Scalar::U32,
             ref other => panic!("{name}: elements of {other:?}"),
         };
         self.buffers[&variable].iter().map(|&word| literal(scalar, word)).collect()
@@ -244,7 +247,8 @@ impl Evaluator {
     fn of_words(&mut self, ty: Handle<Type>, words: &mut dyn Iterator<Item = u32>) -> Value {
         let mut scalar = |scalar| Value::Scalar(literal(scalar, words.next().expect("a word a scalar")));
         match self.module.types[ty].inner.clone() {
-            TypeInner::Scalar(of) => scalar(of),
+            // an atomic read or written whole (`atomicLoad`, `atomicStore`) is its scalar: one thread runs here
+            TypeInner::Scalar(of) | TypeInner::Atomic(of) => scalar(of),
             TypeInner::Vector { size, scalar: of } => {
                 Value::Composite(ty, (0..components(size)).map(|_| scalar(of)).collect())
             }
@@ -301,7 +305,7 @@ impl Evaluator {
             TypeInner::Array { size: ArraySize::Constant(count), .. } => count.get(),
             TypeInner::Vector { size, .. } => components(size) as u32,
             TypeInner::Matrix { columns, .. } => components(columns) as u32,
-            TypeInner::Scalar(_) => 0,
+            TypeInner::Scalar(_) | TypeInner::Atomic(_) => 0,
             ref other => panic!("not read or written whole: {other:?}"),
         }
     }
