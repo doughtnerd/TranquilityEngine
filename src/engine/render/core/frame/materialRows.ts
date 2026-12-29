@@ -28,8 +28,9 @@
  * **What a row holds**, read from Babylon's backend as the oracle of this file's tests (each rule with its file and line;
  * `src/engine/render/babylon/coreMaterialRowsOracle.test.ts` compares the rows with the library's built materials):
  * - a material asset (`*.material.json`) of the `lit` shader (`render/babylon/builtinMaterials.ts`):
- *   - the base colour's rgb in linear space, each channel to the power 2.2 (155: `linearColor3`, `linearColor.ts` 27,
- *     Babylon's `toLinearSpace`), and its alpha as the opacity only where the surface blends, 1 otherwise (161 to 163:
+ *   - the base colour's rgb in linear space, by the sRGB curve (`core/colorSpace.ts`), as the GPU decodes a texel and a
+ *     graph its colours: one hex is one colour whichever way it is authored (ruling R131; Babylon raises each channel to
+ *     2.2, 155), and its alpha as the opacity only where the surface blends, 1 otherwise (161 to 163:
  *     `resolveSurface(materialAssetRule(settings), { alpha })`);
  *   - metal and roughness as authored (173, 174); the emission in linear space times `emissionIntensity` (175);
  *   - the normal map's strength, `normalScale` (226: `tex.level`); the F0 factor 1 (Babylon's `metallicF0Factor`
@@ -126,6 +127,7 @@
  *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
+import { srgbToLinear } from "../../../core/colorSpace";
 import { Assets } from "../../../scene/Assets";
 import type { ImportSettings } from "../../../scene/importSettings";
 import { normalizeAssetPath } from "../../../scene/assetPath";
@@ -364,9 +366,6 @@ const samplings = new WeakMap<ImportSettings, Sampling>();
 /** A row's slots, none taken. */
 const noTextures = (): (MaterialTextureRef | null)[] => new Array<MaterialTextureRef | null>(SLOTS).fill(null);
 const isHeld = (texture: MaterialTextureRef | null): boolean => texture !== null;
-
-/** Babylon's `toLinearSpace` is an sRGB component to this power (`linearColor.ts` 27). */
-const GAMMA = 2.2;
 
 /** The surface rule a model surface authors (`modelMaterials.ts` 90 to 93). */
 function modelMode(s: SurfaceInfo): "auto" | "opaque" | "cutout" | "blend" {
@@ -1342,17 +1341,16 @@ class MaterialRows implements RowWriter, MaterialRuns {
       else if (shader === "subsurface") said.warnOnce("subsurfaceMaterials");
     }
     const c = s.color, base = out.baseColor as Float32Array, emissive = out.emissive as Float32Array;
-    // (the power here and not in a function: one that is not inlined boxes the number it is handed)
-    base[0] = Math.pow(c.r, GAMMA);
-    base[1] = Math.pow(c.g, GAMMA);
-    base[2] = Math.pow(c.b, GAMMA);
+    base[0] = srgbToLinear(c.r);
+    base[1] = srgbToLinear(c.g);
+    base[2] = srgbToLinear(c.b);
     out.metallic = s.metalness;
     out.roughness = s.roughness;
     out.normalScale = s.normalScale;
     const e = s.emission, k = unlit ? 0 : s.emissionIntensity;
-    emissive[0] = Math.pow(e.r, GAMMA) * k;
-    emissive[1] = Math.pow(e.g, GAMMA) * k;
-    emissive[2] = Math.pow(e.b, GAMMA) * k;
+    emissive[0] = srgbToLinear(e.r) * k;
+    emissive[1] = srgbToLinear(e.g) * k;
+    emissive[2] = srgbToLinear(e.b) * k;
     out.f0Factor = shader === "physical" || shader === "skin" || shader === "eye" || shader === "subsurface" ? s.specularIntensity : 1;
     out.uvRotation = 0; // builtinMaterials.ts sets no `wAng`: a material asset has tiling only (liveTextureTransforms.ts 89 to 97)
     out.shadingModel = shadingModelOf(shader);

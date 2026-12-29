@@ -7,7 +7,8 @@
  * **What a row holds** is what Babylon's lighting rig hands its lights (`render/babylon/lighting.ts`, read as the oracle
  * of this file's tests, each rule with its line there):
  * - the position and the way it shines: the node's render-space world matrix, its +Z axis normalised (`pose`, 1131 to 1158);
- * - the colour in linear space, a 2.2 power of each channel (`mirror`, 985: `toLinearSpaceToRef`);
+ * - the colour in linear space, by the sRGB curve (`core/colorSpace.ts`, ruling R131; Babylon raises each channel to 2.2:
+ *   `mirror`, 985);
  * - the intensity in the shader's scale: `intensity × lightIntensityScale` for a physical unit, the intensity itself for
  *   `legacy`, never below 0 (`intensityOf`, 994; an IES profile's peak candela waits for D9″);
  * - the reach (`range`; a range of 0 or less is "no limit", as Babylon's `lightRange`, 193) and a spot's cone: the full
@@ -39,6 +40,7 @@
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
 import type { Component } from "../../../core/Component";
+import { srgbToLinear } from "../../../core/colorSpace";
 import { SHADOW_MAP_SIZE, type ShadowQuality } from "../../../core/graphics";
 import type { World } from "../../../core/World";
 import { Light } from "../../components";
@@ -107,16 +109,17 @@ interface Mirrored {
 
 const DEG = Math.PI / 180;
 
-/** Babylon's `toLinearSpace` (`Color3.toLinearSpaceToRef`, a 2.2 power: `lighting.ts` 985). */
-const linear = (c: number): number => Math.pow(Math.max(0, c), 2.2);
+/** A channel of a light's colour as linear light; below 0 there is none, above 1 a light may be. */
+const linear = (c: number): number => srgbToLinear(Math.max(0, c));
 
 /**
  * How bright a light looks, to pick the sun: `worldSun`'s measure (`sunLight.ts`: intensity × the colour's Rec. 709
- * luminance in linear space), here for the light as written.
+ * luminance in linear space), here for the light as written, so by the row's own linear colour: the core ranks the rows
+ * by the same number (`render-core/src/lights/mod.rs`).
  */
 function brightness(l: Light): number {
   const { r, g, b } = l.color;
-  return Math.max(0, l.intensity) * (0.2126 * r ** 2.2 + 0.7152 * g ** 2.2 + 0.0722 * b ** 2.2);
+  return Math.max(0, l.intensity) * (0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b));
 }
 
 /** The kind column of a light's type, or −1 for the types the core frame has no rows for yet (area lights). */

@@ -202,8 +202,8 @@ function row(slot: Slot) {
   return { shader: t.shader[at]!, model: SHADING_MODELS[t.shadingModel[at]!], keywords: words(t.keywords, 2), values: { buffer, offset, bytes, zero }, textures: words(t.textures, 8), samplers: t.textureSamplers[at]!, flags: t.surfaceFlags[at]! };
 }
 
-/** Keeps every write to the core's buffers: `floats` reads a row's block back as the numbers last written to it. */
-function watchValues(): { writes: () => number; floats: (slot: Slot) => number[] } {
+/** Keeps every write to the core's buffers: `block` reads a row's block back as the numbers last written to it, `floats` to three decimals. */
+function watchValues(): { writes: () => number; block: (slot: Slot) => number[]; floats: (slot: Slot) => number[] } {
   const port = coreBuffers(context.host), last = new Map<string, number[]>();
   let writes = 0;
   const write = port.write.bind(port);
@@ -212,13 +212,11 @@ function watchValues(): { writes: () => number; floats: (slot: Slot) => number[]
     last.set(`${buffer}:${offset}`, Array.from(new Float32Array(data.slice().buffer)));
     return write(buffer, offset, data);
   });
-  return {
-    writes: () => writes,
-    floats: (slot) => {
-      const { buffer, offset } = row(slot).values;
-      return last.get(`${buffer}:${offset}`)!.map((x) => Math.round(x * 1000) / 1000);
-    },
+  const block = (slot: Slot): number[] => {
+    const { buffer, offset } = row(slot).values;
+    return last.get(`${buffer}:${offset}`)!;
   };
+  return { writes: () => writes, block, floats: (slot) => block(slot).map((x) => Math.round(x * 1000) / 1000) };
 }
 
 const overlay = (files: Json): void => Assets.addSource(Assets.fromObject(files));
@@ -261,6 +259,31 @@ describe("shader graphs on the core frame", () => {
     const count = values.writes();
     frames(5);
     expect(values.writes()).toBe(count);
+  });
+
+  it("gives one hex the same linear colour as a lit material's, as a texture's texel and as a graph's (R131)", async () => {
+    // a channel on the curve's power, one near its foot and one on its straight piece (5 / 255 is under the knee)
+    const HEX = "#c02005", BYTES = [0xc0, 0x20, 0x05];
+    const { frames, rows } = await project(
+      {
+        "g/waves.shadergraph.json": WAVES,
+        "m/graph.material.json": material({ shader: "g/waves.shadergraph.json", properties: { Tint: HEX } }),
+        "m/lit.material.json": material({ color: HEX, emission: HEX }),
+        "m/textured.material.json": material({ texture: "tex/one.png" }),
+      },
+      ["m/graph.material.json", "m/lit.material.json", "m/textured.material.json"],
+    );
+    const [graph, lit] = rows as [Slot, Slot, Slot], values = watchValues();
+    // A texel of a 1 by 1 image of that hex: a colour texture is made in an sRGB format, which the GPU decodes a
+    // channel at a time by the curve's definition (WebGPU's `rgba8unorm-srgb`), here worked from it, as an f32.
+    expect(textures.asked).toContain("tex/one.png color");
+    const texel = BYTES.map((byte) => Math.fround(byte / 255 <= 0.04045 ? byte / 255 / 12.92 : ((byte / 255 + 0.055) / 1.055) ** 2.4));
+    const t = context.host.table(MATERIAL), at = (lit.handle & 0x3fffff) * 4;
+    expect(Array.from(t.baseColor.subarray(at, at + 3))).toEqual(texel);
+    expect(Array.from(t.emissive.subarray(at, at + 3))).toEqual(texel);
+    graph.r.setMaterialProperty("Gain", 2); // its block is written again, the file's tint in it at 16
+    frames(2);
+    expect(values.block(graph).slice(4, 7)).toEqual(texel);
   });
 
   it("gives one id to the same code whatever file it is in, and each material its own values", async () => {
