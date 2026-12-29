@@ -2308,6 +2308,22 @@ their own entries above.
     by the coordinator:** with R147's rule taken out of `batch/lists.rs`, `tests/batch.rs`' case of the pass
     the core's cull takes fails.
   - **Estimate against actual:** F25c 2 days estimated, one agent, 70 min.
+- **Wave 3, K27 merged early (2026-12-29): the kernels' arithmetic runs in a test for the first time.**
+  - **Why early:** the cull's and the skin's kernels had run nowhere, and no GPU is attached. Tests only.
+  - **Built:** a helper that walks naga's tree and hands each operator to naga's constant evaluator
+    (`render-shader/tests/kernel_eval/`), so a function that branches and loops is evaluated, with memory,
+    `arrayLength` and `bitcast` supplied. The twins' answers cross from `render-core`'s tests as text files
+    (`tests/kernel_cases/`; regenerate after a twin or layout change with `MYCO_WRITE_KERNEL_VECTORS=1 cargo
+    test -p render-core --test kernel_vectors_<clusters|instance_cull|skin>`).
+  - **Result:** 2,404 calls, the same bits as the twins everywhere but one: the clusters' `still` on a zero
+    that changed its sign (K46, harmless). The skin kernel's whole entry point is evaluated (145 threads).
+  - **Not reached (K47):** entry points with atomics, texture reads. Of 72 wrong formulas the agent tried, 69
+    were caught and 2 were not (no input tells them apart yet).
+  - **Seen to fail by the coordinator:** the cull kernel's `+ 0.05` made `- 0.05` fails
+    `kernels_instance_cull`.
+  - **For every merge that touches a kernel or a twin from now on:** the coordinator runs these tests on the
+    merged result and regenerates the cases when the twin changed with its kernel.
+  - **Estimate against actual:** K27 3 days estimated, one agent, 21 min.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
