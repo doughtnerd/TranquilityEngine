@@ -27,6 +27,9 @@ test("meets: each comparison; an absent value meets nothing; an unknown one thro
 test("idleSpec: the requirements for another arm are left out; no kind or no wait is null", () => {
   assert.deepEqual(idleSpec(KIND, "babylon").require.map((r) => r.key), ["partition.loading", "partition.hlodDrawn"]);
   assert.deepEqual(idleSpec(KIND, "core"), { stable: ["partition.active"], require: [{ key: "partition.loading", op: "==", value: 0 }], frames: 30, bound: 900 });
+  const tiered = { idle: { require: [{ key: "counters.gpuCulledInstances", op: ">", value: 0, arms: ["core"], tier: "Occluded" }], frames: 1, bound: 9 } };
+  assert.deepEqual(idleSpec(tiered, "core").require, [{ key: "counters.gpuCulledInstances", op: ">", value: 0, tier: "Occluded" }], "its tier goes with it");
+  assert.deepEqual(idleSpec(tiered, "babylon").require, []);
   assert.equal(idleSpec(null, "core"), null);
   assert.equal(idleSpec({ fixture: "x" }, "core"), null);
 });
@@ -80,7 +83,10 @@ test("kindLines: the kind, its waits, the phase, the fades, and each station's d
     "  fade: babylon load 1: fade held at progress 0.3672 (dither rank 6 of 16) after 347 frame(s)",
     "  babylon load 1 colour scene@fade0.375: 40 draw calls, 9000 triangles, 180 clusters (7000 triangles, 2 instances); ok partition.active 2 == 2, ok lod.fade.level 0 == 0",
     "  core load 1 colour scene: 0 draw calls, 0 triangles; differs (recorded) partition.active 1 == 2, differs (recorded) lod.fade.level nothing == 1",
+    "  core load 1 colour scene counters: not reported by this build (features.coreFrame.counters)",
   ]);
+  const some = kindLines({ fixture: null, waits: [], fades: [], stations: [kindRecord(null, { arm: "core", load: 1, set: "shadows", station: "yaw15" }, { "counters.gpuCulledInstances": 0, "counters.meshesHeld": 4 })] });
+  assert.equal(some[2], "  core load 2 shadows yaw15 counters: gpuCulledInstances 0, indirectDraws not reported, skinnedVertices not reported, terrainPatches not reported, terrainTiles not reported, clusterShadowInstances not reported, clusterShadowLayers not reported, meshesHeld 4, texturesLive not reported");
   assert.deepEqual(kindLines({ fixture: null, waits: [], fades: [], stations: [kindRecord(null, { arm: "babylon", load: 0, set: "colour", station: "scene" }, { "frame.drawCalls": 3, "frame.triangles": 12 })] }), ["Draws", "  babylon load 1 colour scene: 3 draw calls, 12 triangles"]);
   assert.deepEqual(kindLines(null), []);
   assert.equal(drawWords({}), "? draw calls, ? triangles");

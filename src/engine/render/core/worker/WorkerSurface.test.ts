@@ -23,6 +23,7 @@ import { ERROR, MESH_STREAMS, RING_HEADER, STATUS_DEVICE, STATUS_OK, WIRE_HEADER
 import { RING_DATA } from "../rings";
 import { coreBuffers } from "../coreBuffers";
 import { CoreHost as CoreHostClass, type CoreHost } from "../CoreHost";
+import { reportAs, reported } from "../coreReport.testSupport";
 import type { CoreDraw } from "../DrawLog";
 import { CoreSurface } from "../frame/CoreSurface";
 import { registerRowWriter } from "../frame/hooks";
@@ -640,8 +641,8 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
         },
       ],
       ["speaks protocol 99", () => new FakeWorker({ type: "ready", protocol: 99 })],
-      // A worker built before CM3's task W12b part b (protocol 13: what the worker's core counted, holds and waits for) is refused the same way.
-      ["speaks protocol 12 and this page 13", () => new FakeWorker({ type: "ready", protocol: 12 })],
+      // A worker built before CM3's task X1 (protocol 14: the plan's times and what the worker's core holds) is refused the same way.
+      ["speaks protocol 13 and this page 14", () => new FakeWorker({ type: "ready", protocol: 13 })],
     ];
     for (const [reason, spawn] of cases) {
       const fallback = fakeFallback();
@@ -887,6 +888,28 @@ describe("the core frame in a worker: pacing (W4′)", { timeout: 30_000 }, () =
     const stats = Graphics.frameStats;
     expect([stats.clusterInstances, stats.clusters, stats.clusterTriangles]).toEqual([3, 35, 470]);
     expect(cores.page[0]!.diagnostics()).toMatchObject({ gpuCulledInstances: 7, clusterShadowInstances: 9, clusterShadowLayers: 2 });
+  });
+
+  it("reports the worker core's counters and its plan's times by name in its own part, and none before the worker answered a frame (R156)", async () => {
+    const cores = coresMade(), world = World.require();
+    scene();
+    const s = surface(world, new FakeWorker());
+    expect(await s.started).toBe(true);
+    const own = () => s.diagnostics().features.coreWorker!;
+    // absent, not 0: nothing was measured yet
+    expect(own()).toMatchObject({ frames: 0 });
+    for (const field of ["counters", "stagesUs", "passUs"]) expect(own()).not.toHaveProperty(field);
+    reportAs(cores.null[0]!);
+    await frames(s, world, 2);
+    const first = own();
+    expect(first).toMatchObject({ frames: 2, ...reported() });
+    expect([Object.keys(first.counters!).length, Object.keys(first.stagesUs!).length]).toEqual([9, 12]);
+    // the page half's part leaves them out: its module plans and draws nothing
+    for (const field of ["counters", "stagesUs", "passUs"]) expect(s.diagnostics().features.coreFrame).not.toHaveProperty(field);
+    reportAs(cores.null[0]!, 3);
+    await frames(s, world, 1);
+    expect(own()).toMatchObject(reported(3));
+    expect(first).toMatchObject(reported()); // what was read is its reader's
   });
 });
 

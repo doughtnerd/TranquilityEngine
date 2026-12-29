@@ -9,6 +9,7 @@ import { Graphics } from "../../Graphics";
 import { _registerRenderFeature } from "../../renderFeatures";
 import { STATUS_DEVICE, STATUS_NOT_READY, STATUS_OK } from "../abi";
 import { CoreHost } from "../CoreHost";
+import { reportAs, reported } from "../coreReport.testSupport";
 import { CoreSurface } from "./CoreSurface";
 import { registerBuiltinDrawer, registerDraws, registerFrameStats, registerPresenter, registerRowWriter, registerWarmWait, type RowWriter } from "./hooks";
 
@@ -168,6 +169,26 @@ describe("the core frame's surface (seam T12)", () => {
     expect(d.started).toBe(true);
     expect(d.draws).toEqual([{ pass: "geometry", pipeline: "geometry/meshes/test", firstInstance: 0, instances: 1 }]);
     expect(d.device).toBeUndefined(); // a null device is not followed by Graphics.deviceState
+  });
+
+  it("reports the core's counters and its plan's times by name, of the last frame, made anew each time it is asked (R156)", async () => {
+    let host!: CoreHost;
+    removers.push(registerRowWriter(() => (context): RowWriter => ((host = context.host), { sync() {} })));
+    const world = new World();
+    const s = surface(world);
+    expect(s.diagnostics().features.coreFrame).toBeUndefined(); // no core yet: absent, never 0
+    await s.started;
+    reportAs(host);
+    s.sync(world);
+    s.render(world);
+    const first = s.diagnostics().features.coreFrame!;
+    expect(first).toMatchObject(reported());
+    expect([Object.keys(first.counters!).length, Object.keys(first.stagesUs!).length]).toEqual([9, 12]);
+    reportAs(host, 3);
+    s.sync(world);
+    s.render(world);
+    expect(s.diagnostics().features.coreFrame).toMatchObject(reported(3));
+    expect(first).toMatchObject(reported()); // what was read is its reader's
   });
 
   it("hands releases to the row writers and disposes every part, leaving the core to the next surface", async () => {

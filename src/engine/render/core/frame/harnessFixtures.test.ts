@@ -2,10 +2,12 @@
 // folder, read as `npm run export` reads it, its project.json as the harness serves it (`tools/render-core-frame/
 // project.mjs`), its plugin and scripts running, its scene drawn by a `CoreSurface` as the player's frames draw it. What
 // is read back is what each fixture's report rests on: that the World makes the rows of the kind it is for, and that the
-// core drew them, refused nothing. No shader runs here: the pictures are the harness's to show, on a GPU.
+// core drew them, refused nothing; and, for the fixtures whose kind waits on a counter of the core (task X1), that a held
+// scene keeps meeting the wait. No shader runs here: the pictures are the harness's to show, on a GPU.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as myco from "../../../../myco";
 import { Assets, Engine, GameObject, LODGroup, Material, SceneManager, Time, WorldPartition } from "../../../../myco";
 import { buildPartition, partitionFiles } from "../../../../editor/partition/build";
 import { addHlods, inThreadHlodPorts } from "../../../../editor/partition/hlodBuild";
@@ -195,6 +197,34 @@ describe("plugin3d: a surface a project plugin brings, drawn by the core", () =>
     fixture = new Fixture();
     await expect(fixture.start("plugin3d", { tier: "HarnessShadows", disabled: ["fixture.foil"] })).rejects.toThrow("fixture.Foil");
   }, 60_000);
+});
+
+describe("the harness's waits on the core's counters are ones a held scene meets", () => {
+  for (const name of ["skinned3d", "skinmorph3d", "terrain3d"]) {
+    it(`${name}: the counter its kind waits for is above 0 in every frame once the scene is drawn, at each station the harness holds, though nothing moves`, async () => {
+      const { KIND } = (await harness(`kinds/${name}.mjs`)) as { KIND: { idle: { require: readonly { key: string; op: string; value: number }[] } } };
+      const [wait] = KIND.idle.require;
+      expect(KIND.idle.require).toHaveLength(1);
+      // the stations of its plain run (run.mjs) and of the GPU run's list (all.mjs)
+      const { runsOf } = (await harness("all.mjs")) as { runsOf: (fixture: string) => { args: readonly string[] }[] };
+      const { DEFAULT_STATIONS, parseStations } = (await harness("stations.mjs")) as { DEFAULT_STATIONS: readonly string[]; parseStations: (list: string) => { name: string }[] };
+      const { holdStation } = (await harness("page.mjs")) as { holdStation: (engine: unknown, station: object) => unknown };
+      const asked = runsOf(name).flatMap(({ args }) => (args.includes("--stations") ? [args[args.indexOf("--stations") + 1]!] : []));
+      const stations = parseStations([...DEFAULT_STATIONS, ...asked].join(","));
+      // the colour set's tier: with no shadow map, only what the camera sees is counted
+      const f = (fixture = await new Fixture().start(name, { tier: "Harness" }));
+      const read = (): number => (f.host.report().counters as Readonly<Record<string, number>>)[wait!.key.replace("counters.", "")]!;
+      await f.until(() => read() > 0);
+      for (const station of stations) {
+        holdStation(myco, station);
+        await f.frames(2);
+        for (let i = 0; i < 20; i++) {
+          await f.frames();
+          expect(read(), `${station.name}, ${i + 1} frames on`).toBeGreaterThan(0);
+        }
+      }
+    }, 120_000);
+  }
 });
 
 const KNOB = "models/knob.obj";
