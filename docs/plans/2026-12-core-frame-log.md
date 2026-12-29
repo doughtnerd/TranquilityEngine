@@ -2229,6 +2229,22 @@ their own entries above.
     cargo 1,698 passed, 0 failed (null device 56); Vitest 135 files, 1,512 passed; the three compilers clean;
     node's tests 424 pass, 2 skipped; the file names clean. The wasm rebuilt (2,482,475 bytes).
   - **Estimate against actual:** F25 6 days estimated, one agent, 2 h 20 min; Q34 2 days, one agent, 75 min.
+- **Wave 3 step 2, F25b merged (2026-12-29): the GPU cull is on, and turning it on showed three things.**
+  - **Built:** a culled draw binds its region of the records kept (a group a region from the context's cache;
+    `region_of` in `passes/scene.rs`), `Diagnostics.gpu_culled_instances` and `indirect_draws` are filled, and
+    `GPU_CULL` is true. A frame of two regions whose second draw read the first's records is the test.
+  - **What the switch showed, each a ruling and F25c's work:** (1) the batch stage listed rows the CPU's
+    occlusion had hidden for the GPU's test alone, and the GPU tests nothing that moved, so a moving thing
+    behind a wall was drawn again (R147: the CPU's answer stands in every view); (2) a region's group had the
+    region's length in its key, so a batch whose listed instances changed made a group, every frame a camera
+    turns (R148: bound to the buffer's end, measured by a test); (3) the cull's kernels were started before the
+    colour pass's pipelines, two a frame, so a first picture came at frame 9 where it came at frame 2 (R149).
+    None is a wrong pixel; each would have been found on a GPU as a slow frame, later and dearer.
+  - **A meeting of two tasks nobody owned:** the cull's kind claims every opaque batch before the mesh kinds and
+    draws the mesh's own buffers, so a skinned mesh under D14 would have drawn its rest pose in any camera that
+    occludes. D14 was told while it ran (R150: such a batch is not `GPU_CULLED`).
+  - **Checks on the merged result (two agents running beside):** cargo 1702 passed, 0 failed, 3 ignored; Vitest  135 passed (135) files,  1514 passed (1514); the three compilers clean; node's tests (# pass 424 # skipped 2); the file names clean. The wasm rebuilt (2,482,451 bytes).
+  - **Estimate against actual:** F25b 2 days estimated, one agent, 69 min.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

@@ -340,6 +340,23 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   **R146 (F25's questions):** orthographic views are not culled on the GPU in CM3 (they stay `SEEN_ONLY`; noted
   for the frame's later milestones); the holes R139 accepts are the ones F25 lists as not bounded (an occluder
   that moved, vanished or faded, a nearer edge, a pyramid two frames old), each for one frame.
+  **R147 (found when the cull was turned on, F25b):** in a view the GPU culls, an instance the CPU's occlusion
+  hides is **not listed** (it was listed for the GPU's test alone, the ABI's revision 2 note). Both tests apply,
+  the CPU's first, as Unreal's primitive occlusion precedes its instance culling: the CPU's answer is of this
+  frame and costs nothing more, while the GPU tests no instance that moved and nothing in a view's first frame,
+  so "the GPU alone" drew every moving thing behind a wall that the CPU had hidden before the switch.
+  `pass_flags::SEEN_ONLY` then only says who draws a `GPU_CULLED` range. No layout change.
+  **R148:** a culled draw's region is bound from its first record **to the buffer's end** (the arguments bound
+  what a draw reads), so a group is found again wherever a region starts where one started before; a group a
+  region with the region's length in its key (F25b as built) made a group whenever a batch's listed instances
+  changed. A dynamic offset (no group at all) changes every kind's group 2 layout and needs room past the last
+  region: not taken now; the count of groups a turning camera makes is measured by a test, and the question is
+  open again if a GPU shows the calls cost.
+  **R149:** a kernel whose absence only means "nothing is culled" (the pyramid's for the cull, the cull's) is
+  started after every pipeline a picture needs: the first picture comes no later with the cull than without.
+  **R150:** a skinned or morphed batch is not `GPU_CULLED` in CM3 (the cull's kind draws a mesh's own buffers;
+  such an instance moves, so the GPU would not test it anyway): the CPU's occlusion hides it, the mesh kind
+  draws it.
   **S0i merged 2026-12-28** (`layouts.md` section 18 holds its frozen names and the vertex
   contract as corrected against the code); C5 goes to W12b part b.
 

@@ -452,6 +452,54 @@ a culled draw reads its own region, the counters reach the host, and the switch 
   Babylon's at `scene` and `yaw15`, `frame.triangles` lower by 1,008 than with the cull off, 42 culled.
   And every earlier fixture as before (the cull is on for them too: say which have `GPU_CULLED` batches).
 
+## F25c — what turning the cull on showed: the CPU's answer kept, a region's group found again, the picture's pipelines first (the strongest model; about 2 days, est.). Branch `cm3/f25c-cull`
+
+Base: the commit titled "CM3 wave 3: F25b merged; F25c and D8b4 launched". Read `layouts.md` section 19 whole
+(F25b's "What the switch changed in a frame" is the list this task answers) and rulings R147 to R150.
+
+1. **R147: an instance the CPU's occlusion hides is not listed, in any view.** `batch/lists.rs` `view_row`
+   lists a hidden row for a pass without `SEEN_ONLY` when its batch is `GPU_CULLED`; it lists none after this
+   task. The GPU tests what the CPU left. Tests that fail before: a moving instance behind an occluder is in no
+   list of a culled view (it was drawn whole: the GPU tests nothing that moved); a still one likewise; a view's
+   first frame draws no hidden row. The ABI's two notes (`batch_flags::GPU_CULLED`, `pass_flags::SEEN_ONLY`)
+   say the new rule (words only: `ABI_VERSION` does not move; if a generated file carries the words, regenerate
+   it and say so). The host's occlusion cases F25b rewrote (`coreOcclusion.test.ts` and the others it lists)
+   say again what is true: a view that occludes has **fewer draws** for what the CPU hides.
+2. **R148: a region's group is found again.** `region_of` binds from the region's first byte to the buffer's
+   end. Then measure, by a test on the null device: a camera turning a degree a frame for 90 frames over at
+   least 200 culled ranges of mixed sizes — how many groups the device is asked for a frame, as built before
+   you and after. **The goal: none in a frame whose regions start where regions started before in the buffer's
+   life** (if the cache's drop of a group unasked for `KEEP_FRAMES` frames stands in the way, the region
+   groups of a buffer live as long as it does: bounded by its records / 16 a layout; say the memory), and
+   `gpu::reserve` has their share, so no frame grows the cache. Report the numbers. If you cannot reach "none"
+   without a dynamic offset, stop there and say what it would take: the layout change is not this task's.
+3. **R149: the picture's pipelines first.** A kernel whose absence only means nothing is culled starts after
+   every pipeline without which something is not drawn (the pipeline manager starts two modules a frame in the
+   order asked: a second class asked "later", or the kinds ask later; yours to choose, nothing allocated a
+   frame). The test F25b pinned the wrong way round (`frameDrawStats.test.ts`: colour from frame 9) says the
+   colour pass draws in the frame it drew in without the cull, and the cull begins when its kernels are made.
+   Say which kernels are in the later class and why each is safe there (a kernel the clusters need to draw is
+   not).
+4. **The failure F25b saw once** (`worker/workerWorld.test.ts`, "are drawn by their bins": no bin after 6
+   frames, in a full run, not alone): establish the cause (run the file with the others it ran beside) and fix
+   it or say exactly why it is the machine's.
+
+- **Yours:** `batch/lists.rs` (the one rule) and its tests, `render-abi/src/tables.rs` (the two notes),
+  `passes/scene.rs` (`region_of` only), `gpu/mod.rs` (the group cache's keep and reserve), `pipeline/manager.rs`
+  and the kernels' asks in `passes/kinds/{instance_cull,pyramid}.rs`, `instance_cull/**`, the host tests F25b
+  changed, `layouts.md` section 19, the fixture's README. **Not yours:** `kinds/mesh.rs`, `passes/geometry.rs`,
+  `frame/worldRows.ts` (D14, which also makes R150), the clusters', the casters' and the shadow planner's files
+  (D8b4), the terrain's, the templates.
+- **For the laptop:** `occluded3d` as F25b's README says; say what changes in it, if anything.
+
+## D8b4's launch (2026-12-29): what changed since its brief was written
+
+Base: the commit titled "CM3 wave 3: F25b merged; F25c and D8b4 launched". Your cargo directory is your own
+(the section above this one's rule). The GPU instance cull is on (F25b): a host test on the null device that
+counts a plain mesh's direct draws gives its camera `occlusionCulling: false`. D17a adds a line to the
+`CasterSource` table while you work: add yours and expect the coordinator to keep both. The cull's kind, the
+pipeline manager, `batch/lists.rs` and `gpu/mod.rs` are F25c's while you work.
+
 ## Step 3, noted ahead (W12b part b)
 
 **R143:** part b moves the worker protocol to 13, once, and owes what part a reported: the clusters' page marks,
