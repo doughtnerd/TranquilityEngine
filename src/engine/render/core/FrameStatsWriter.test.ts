@@ -2,10 +2,13 @@
 // the newest frame's `PassTime` records and `passMs` those records, with no `FrameDone`. The records are laid out in a
 // ring as the core lays them (`resultsRig`), with the times the null device's clock gives a timed pass: the oracle is
 // `render-null/src/lib.rs` lines 69 to 71, `PASS_NANOS` 10 000 ns a pass plus `DRAW_NANOS` 1 000 ns a draw.
-import { describe, expect, it } from "vitest";
-import { frameDone, passTime, pipelineDone, plan, rig, type Rig } from "../../tests/resultsRig";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { counters, frameDone, passTime, pipelineDone, plan, rig, type Rig } from "../../tests/resultsRig";
 import { createFrameStats } from "../frameStats";
+import { Graphics } from "../Graphics";
 import {
+  COUNTERS_KIND_CLUSTERS,
+  COUNTERS_KIND_MANY_LIGHTS,
   PASS_NAME_CLUSTER_SHADOW_CULL,
   PASS_NAME_CLUSTERS_EARLY,
   PASS_NAME_CLUSTERS_LATE,
@@ -129,6 +132,34 @@ describe("FrameStatsWriter on the core frame: gpuMs and passMs from the passes",
     readRing(r.data, ring(r), writer.visit); // the ring walked by its reader, as `CoreHost.readResults` walks it
     writer.finish(stats, plan());
     expect(stats.gpuMs).toBeCloseTo(0.042, 12);
+  });
+});
+
+describe("FrameStatsWriter on the core frame: the clusters' three keys of Graphics.frameStats (K-c)", () => {
+  it("sets them from a Counters record of the clusters' kind, leaves them through a frame without one, and clears them with a record of zeros", () => {
+    const writer = new FrameStatsWriter("passes");
+    const stats = Graphics._frameStats;
+    const { clusters, clusterTriangles, clusterInstances } = stats;
+    onTestFinished(() => void Object.assign(stats, { clusters, clusterTriangles, clusterInstances }));
+    const read = (): number[] => [Graphics.frameStats.clusters, Graphics.frameStats.clusterTriangles, Graphics.frameStats.clusterInstances];
+
+    const drew = rig();
+    counters(drew, 12, COUNTERS_KIND_MANY_LIGHTS, [1, 2, 3]); // another kind's record beside it
+    counters(drew, 12, COUNTERS_KIND_CLUSTERS, [3, 35, 470]); // instances, clusters, triangles (`counterLanes.ts`)
+    writer.write(stats, plan({ frame: 14 }), drew.data, ring(drew));
+    expect(read()).toEqual([35, 470, 3]);
+
+    const without = rig();
+    passTime(without, PASS_NAME_COLOUR, 10, 13);
+    counters(without, 13, COUNTERS_KIND_MANY_LIGHTS, [4, 5, 6]);
+    writer.write(stats, plan({ frame: 15 }), without.data, ring(without));
+    expect(read()).toEqual([35, 470, 3]);
+
+    // the last cluster view gone: the core says so once, with zeros
+    const gone = rig();
+    counters(gone, 14, COUNTERS_KIND_CLUSTERS, [0, 0, 0]);
+    writer.write(stats, plan({ frame: 16 }), gone.data, ring(gone));
+    expect(read()).toEqual([0, 0, 0]);
   });
 });
 

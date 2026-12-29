@@ -71,6 +71,7 @@ import { WorldScan, WorldWarnings } from "../frame/worldScan";
 import { CLUSTER_PAGE, DIAGNOSTICS, DRAWABLE, LOD_GROUP, STATUS_OK } from "../abi";
 import { provideBuffers } from "../coreBuffers";
 import { providePipelines } from "../corePipelines";
+import { PLAN_STAGES } from "../coreReport";
 import { materialsNamed } from "../errorWords";
 import { DRAWN_COUNTER_NAMES, DRAWN_COUNTERS } from "../Results";
 import { MAX_RESTARTS, RestartBound } from "../restartBound";
@@ -121,7 +122,7 @@ interface TextureAnswerCall {
 }
 
 /** What {@link PageFrame.frame} says of a frame there was no core for. */
-const NO_FRAME: PlanResult = { frame: 0, refused: true, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(6) };
+const NO_FRAME: PlanResult = { frame: 0, refused: true, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(PLAN_STAGES.length), passUs: 0 };
 
 /** The row tables a loader's counts reserve (`ROW_TABLE_IDS`): drawables, meshes, submeshes, materials. */
 const TABLE_DRAWABLE = 1, TABLE_MESH = 3, TABLE_SUBMESH = 4, TABLE_MATERIAL = 5;
@@ -211,7 +212,7 @@ export class PageFrame {
   /** The drawables' words of each answers buffer, as many as the last answer copied: made again when that count changes. */
   private readonly answerRows = new WeakMap<ArrayBuffer, Uint32Array>();
   /** The summary the row writers' `apply` is given for a frame the worker answered. */
-  private readonly answeredSummary: PlanResult = { frame: 0, refused: false, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(6) };
+  private readonly answeredSummary: PlanResult = { frame: 0, refused: false, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(PLAN_STAGES.length), passUs: 0 };
   /** The worker's count of refused calls, as it last answered ({@link callsRefused}). */
   private refusals = 0;
   /** What the worker's core counted of what it drew, as it last answered (null before): the answer's own record, valid for several answers more (`reuse.ts`) and taken anew by each. */
@@ -645,7 +646,10 @@ export class PageFrame {
     }
   }
 
-  /** What the page's own core frame puts in a surface's diagnostics (`CoreSurface.diagnostics`): each feature's own part, and `coreFrame`. */
+  /**
+   * What the page's own core frame puts in a surface's diagnostics (`CoreSurface.diagnostics`): each feature's own part,
+   * and `coreFrame`, without the core's report (this half's module draws nothing: `WorkerSurface` has the worker's).
+   */
   diagnose(out: RenderFeatureDiagnostics): void {
     const { renderHost, features } = this;
     if (!renderHost || !features) return;

@@ -63,13 +63,14 @@ import { CAPACITIES, CLUSTER_PAGE, DRAWABLE, FRAME_FLAGS, FRAME_SETTINGS, LOD_GR
 import { createFrameStats } from "../../frameStats";
 import { CoreHost, type PlanResult } from "../CoreHost";
 import type { CoreDevice } from "../CoreMemory";
+import { PLAN_STAGES, type CoreCounters } from "../coreReport";
 import { DrawLog } from "../DrawLog";
 import { FrameStatsWriter } from "../FrameStatsWriter";
 import { createDeviceProvider, type DeviceFailure, type DeviceProvider, type DeviceState } from "../gpu/DeviceOwner";
 import { lossUnderAttach } from "../gpu/lossUnderAttach";
 import type { Gpu } from "../gpu/webgpu";
 import { MAX_RESTARTS } from "../restartBound";
-import { DRAWN_COUNTER_NAMES, type DrawnCounter } from "../Results";
+import { DRAWN_COUNTER_NAMES } from "../Results";
 import { WorkerPacer, workerClock, type WorkerClock } from "./pacing";
 import { WORKER_PROTOCOL, type ClusterStats, type FrameAnswers, type FromWorker, type ToWorker, type Upload, type WorkerCounters, type WorkerDraw } from "./protocol";
 import { RING, ReusedList } from "./reuse";
@@ -124,17 +125,25 @@ function blankAnswer(): Answer {
     impossibleBuffers: null,
     hostRefusals: 0,
     counters: blankCounters(),
+    stagesUs: PLAN_STAGES.map(() => 0),
+    passUs: 0,
     passesRan: null,
     clusters: null,
   };
 }
 
 function blankCounters(): Mutable<WorkerCounters> {
-  return { gpuCulledInstances: 0, indirectDraws: 0, skinnedVertices: 0, terrainPatches: 0, terrainTiles: 0, clusterShadowInstances: 0, clusterShadowLayers: 0, clusterInstances: 0, clusters: 0, clusterTriangles: 0 };
+  return { gpuCulledInstances: 0, indirectDraws: 0, skinnedVertices: 0, terrainPatches: 0, terrainTiles: 0, clusterShadowInstances: 0, clusterShadowLayers: 0, meshesHeld: 0, texturesLive: 0, clusterInstances: 0, clusters: 0, clusterTriangles: 0 };
 }
 
-function copyCounters(from: Readonly<Record<DrawnCounter, number>>, into: Record<DrawnCounter, number>): void {
+function copyCounters(from: CoreCounters, into: Mutable<CoreCounters>): void {
   for (let i = 0; i < DRAWN_COUNTER_NAMES.length; i++) into[DRAWN_COUNTER_NAMES[i]!] = from[DRAWN_COUNTER_NAMES[i]!];
+  into.meshesHeld = from.meshesHeld;
+  into.texturesLive = from.texturesLive;
+}
+
+function copyStages(from: ArrayLike<number>, into: number[]): void {
+  for (let i = 0; i < into.length; i++) into[i] = from[i]!;
 }
 
 function copyClusterStats(from: ClusterStats, into: Mutable<ClusterStats>): void {
@@ -434,6 +443,8 @@ export class WorkerCore {
 
   /** What the core last counted of what it drew, for each `framed` ({@link acknowledge}). */
   private readonly counters = blankCounters();
+  /** Where the time of the core's last plan went, for each `framed` ({@link acknowledge}). */
+  private readonly plan = { stagesUs: PLAN_STAGES.map(() => 0), passUs: 0 };
 
   /** What `run` found, for the `framed` answer: one object, filled again each frame. */
   private readonly ran = { frame: 0, code: 0, dropped: false, executed: false, views: 0, ranges: 0, instances: 0, drawCalls: 0, triangles: 0, drawListsMs: 0, pipelinesMade: 0, shadersMade: 0, pipelinesPending: 0 };
@@ -567,6 +578,8 @@ export class WorkerCore {
     a.hostRefusals = this.refusals.count;
     copyCounters(this.counters, slot.counters);
     copyClusterStats(this.counters, slot.counters);
+    copyStages(this.plan.stagesUs, slot.stagesUs);
+    a.passUs = this.plan.passUs;
     this.passes.ran(this.host, slot.passesRan);
     a.passesRan = slot.passesRan.posted();
     a.clusters = this.clusters.answer(slot.clusters);
@@ -592,6 +605,7 @@ export class WorkerCore {
   private readonly answerRing = Array.from({ length: RING }, blankAnswer).map((answer) => ({
     answer,
     counters: answer.counters as Mutable<WorkerCounters>,
+    stagesUs: answer.stagesUs as number[],
     passesRan: new ReusedList<number>(),
     clusters: new ClusterAnswer(),
     answers: { buffer: new ArrayBuffer(0), planned: false, drawables: 0, groups: 0, clusterPages: 0 } as Mutable<FrameAnswers>,
@@ -790,10 +804,12 @@ export class WorkerCore {
    * Reads the results ring's records into the frame stats the core answers (as `frame/frameStats.ts` does on the page:
    * the passes' GPU times, the pipelines made, the plan's list time; the shaders made from the diagnostics' running
    * count, and the pipelines still to be made, which this frame's draws asked for among others), then acknowledges
-   * them. A refused frame's stats are left as they were.
+   * them, with where the plan's time went. A refused frame's stats are left as they were.
    */
   private acknowledge(host: CoreHost, summary: PlanResult): void {
     const writer = this.statsWriter, stats = this.stats, r = this.ran;
+    copyStages(summary.stageUs, this.plan.stagesUs);
+    this.plan.passUs = summary.passUs;
     writer.begin();
     const read = host.readResults(writer.visit);
     writer.finish(stats, summary);
