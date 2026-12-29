@@ -121,6 +121,8 @@ beforeEach(async () => {
 afterEach(() => {
   surface?.dispose();
   surface = null;
+  unwatch?.();
+  unwatch = core = null;
   injected.clear();
   Graphics._configure(defaults);
   Graphics._apply(tier);
@@ -137,7 +139,15 @@ async function frame(s: CoreSurface, world: World): Promise<CoreDraw[]> {
   return [...((s.diagnostics().draws ?? []) as readonly CoreDraw[])];
 }
 
+/** The core of the surface started last. */
+let core: CoreHost | null = null;
+let unwatch: (() => void) | null = null;
+
 async function start(w: World): Promise<CoreSurface> {
+  unwatch = registerRowWriter(() => (context): RowWriter => {
+    core = context.host;
+    return { sync() {} };
+  });
   const s = (surface = new CoreSurface(fakeDom(), w.settings, "runtime", { device: "null" }));
   expect(await s.started).toBe(true);
   return s;
@@ -175,16 +185,21 @@ function geometry(draws: readonly CoreDraw[]): { plain: number; bins: number; ot
   return { plain, bins, others };
 }
 
-/** Frames until the geometry pass draws (the pipelines are ready from the second frame: the null device's rule), then `more` frames; the last one's draws. */
-async function settled(s: CoreSurface, w: World, more = 3): Promise<{ plain: number; bins: number; others: number }> {
+/**
+ * Frames until the core has had no pipeline left to make for {@link QUIET} of them; the last one's draws. A mesh is drawn
+ * plain until the core has made the cluster kernels, and its bin's pipelines are asked for by its first draw after
+ * that (`clusterRows.ts`, K57), so what is drawn is settled only once nothing was made for longer than those steps take.
+ */
+async function settled(s: CoreSurface, w: World): Promise<{ plain: number; bins: number; others: number }> {
   let last = { plain: 0, bins: 0, others: 0 };
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0, quiet = 0; quiet < QUIET; i++) {
+    if (i === 2000) throw new Error("the core's pipelines did not settle");
     last = geometry(await frame(s, w));
-    if (last.plain + last.bins + last.others > 0) break;
+    quiet = core!.diagnostics().pipelinesSettled ? quiet + 1 : 0;
   }
-  for (let i = 0; i < more; i++) last = geometry(await frame(s, w));
   return last;
 }
+const QUIET = 6;
 
 describe("cluster meshes on the core frame (task D8b″)", () => {
   it("draws a model mesh with a cluster mesh by its bin's indirect draw, not by its plain mesh, and the cube beside it as before", async () => {
@@ -316,6 +331,7 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
       last = geometry(await frame(s, w));
       await new Promise((done) => setTimeout(done, 10));
     }
+    last = await settled(s, w);
     // the lightmapped grid draws plain (a bin's draw binds no atlas, rectangle or second UV set); the other by its bin
     expect(last).toEqual({ plain: 1, bins: BIN, others: 0 });
     // without its place in the bake it draws by clusters like the other
@@ -409,9 +425,7 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
       }
     }
     const s = await start(w);
-    let last = { plain: 0, bins: 0, others: 0 };
-    for (let i = 0; i < 12; i++) last = await settled(s, w, 0);
-    expect(last).toEqual({ plain: 0, bins: CAMERAS * MATERIALS * 2 * BIN, others: CAMERAS * CUBE });
+    expect(await settled(s, w)).toEqual({ plain: 0, bins: CAMERAS * MATERIALS * 2 * BIN, others: CAMERAS * CUBE });
     expect(warn!.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.includes("cut short") || line.includes("the render core reported"))).toEqual([]);
   });
 

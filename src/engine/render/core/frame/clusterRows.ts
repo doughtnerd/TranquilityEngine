@@ -30,6 +30,18 @@
  * are in: those pages are the roots every cut ends in, so from then on there is always something to draw. Until
  * then the caller does not flag its drawables `CLUSTERED`, and they draw as the plain mesh and its LOD levels.
  *
+ * **Not before the kernels are made** (the register's K57). The core asks for the kernels that cull and cut clusters
+ * once it has a model row and a view that draws clusters (`clusters_early.rs`, "The kernels are asked for ahead"), and
+ * makes a few pipelines a frame; a drawable flagged before that would be drawn by neither path. So the rows are written
+ * at once and nothing is {@link drawn} until the core has no pipeline left to make for them (`corePipelines.ts`: on the
+ * page and in a worker alike). That is waited for twice ({@link awaitKernels}): the first frame on a device makes the
+ * layouts the kernels' keys are made of and asks for none, so its "nothing left to make" says nothing of them; the
+ * frame after it asks. Once a device: a mesh that comes later finds them made, and a device replaced starts the wait again. The
+ * answer is for every pipeline of the core, not the kernels' alone, so whatever else compiles meanwhile keeps the first
+ * meshes plain longer (whole, only not by clusters); a pipeline that failed is not waited for.
+ * *Not covered:* the pipelines a bin itself is drawn with (its material's, over the clusters' vertices) are asked for by
+ * its first draw.
+ *
  * **Streaming** (what `render/clusters/streaming.ts` is for the TypeScript renderer, by the core's page rows here).
  * - *Roots* (the coarsest level's pages) are handed first and whatever the budget: from the mesh's bytes in memory
  *   (`pageBytes`), else read from its file (`pageSource`). They are pinned: never taken out.
@@ -89,6 +101,7 @@ import { CLUSTER_MODEL, CLUSTER_MODEL_FLAGS, CLUSTER_PAGE, CLUSTER_PAGE_FLAGS, T
 import { coreBuffers } from "../coreBuffers";
 import type { CoreHost, FrameCapacities } from "../CoreHost";
 import type { ClusterCalls } from "../CoreMemory";
+import { corePipelines } from "../corePipelines";
 import { HostBuffers } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import { workerCalls, type ClusterRefusal, type WorkerCalls } from "../workerCalls";
@@ -442,6 +455,12 @@ const ABSENT = 0, LOADING = 1, RESIDENT = 2, FAILED = 3;
 /** A read slot: free, its read travelling, or landed and waiting for the next {@link ClusterRows.write}. */
 const SLOT_FREE = 0, SLOT_TRAVELLING = 1, SLOT_LANDED = 2;
 
+/**
+ * The cluster kernels on the core's device ({@link ClusterRows.awaitKernels}): no frame with a model row and a camera
+ * yet; their layouts being made by such a frame; asked for by a frame after it; made.
+ */
+const KERNELS_UNASKED = 0, KERNELS_LAID_OUT = 1, KERNELS_ASKED = 2, KERNELS_MADE = 3;
+
 interface Held {
   readonly mesh: ClusterMesh;
   /** What a warning calls the mesh. */
@@ -481,6 +500,11 @@ export class ClusterRows {
   private readonly bytes: ClusterBytes;
   /** A mesh has all its roots in, of which the core has yet to say so ({@link hear}). */
   private unheard = false;
+  /** How far the kernels are (`KERNELS_*`), and the mark of the rows the step waits for (`corePipelines.ts`). */
+  private kernels = KERNELS_UNASKED;
+  private kernelsMark = 0;
+  /** The cameras the frame draws ({@link prepare}). */
+  private cameras = 0;
   /** {@link GRACE}, and what the port's marks may be later still. */
   private readonly grace: number;
   private readonly warned = new Set<string>();
@@ -647,12 +671,12 @@ export class ClusterRows {
   }
 
   /**
-   * Whether `mesh` is drawn by its clusters: its records and the pages of its coarsest level are known to be in the core. Its
-   * drawables are flagged `CLUSTERED` only then.
+   * Whether `mesh` is drawn by its clusters: its records and the pages of its coarsest level are known to be in the core,
+   * which has made its cluster kernels. Its drawables are flagged `CLUSTERED` only then.
    */
   drawn(mesh: ClusterMesh): boolean {
     const held = this.held.get(mesh);
-    return held !== undefined && held.data !== 0 && held.roots === 0 && held.known;
+    return held !== undefined && this.kernels === KERNELS_MADE && held.data !== 0 && held.roots === 0 && held.known;
   }
 
   /**
@@ -664,6 +688,7 @@ export class ClusterRows {
    * a bin a view, within what the core's cluster plan has at most of each.
    */
   prepare(capacities: FrameCapacities, surfaces = 0, cameras = 0): void {
+    this.cameras = cameras;
     if (this.models === 0) return;
     capacities.ranges += Math.min(2 * surfaces, BINS_A_FRAME) * Math.min(cameras, CLUSTER_VIEWS);
     capacities.clusterModels = Math.max(capacities.clusterModels ?? 0, this.models);
@@ -680,10 +705,14 @@ export class ClusterRows {
    * handed to the core when it changes; 0 (left out) says none, and the core keeps its own.
    */
   write(budgetBytes = Infinity, pixelError = 0): void {
-    if (this.models === 0) return;
+    if (this.models === 0) {
+      if (this.kernels !== KERNELS_MADE) this.kernels = KERNELS_UNASKED;
+      return;
+    }
     this.frames++;
     const attaches = this.host.deviceAttaches, state = this.state;
     const replaced = attaches !== this.attaches;
+    if (replaced) this.kernels = KERNELS_UNASKED;
     // the pool's limit is its device's: asked once a device
     if (replaced || this.poolLimit < 0) this.poolLimit = this.bytes.limit();
     this.bytes.state(state);
@@ -742,6 +771,26 @@ export class ClusterRows {
     if (this.landedSlots !== 0) this.arrive();
     while (this.residentBytes > this.budget && this.pickVictim()) this.take(this.victim!, this.victimPage);
     if (this.unheard) this.hear();
+    if (this.kernels !== KERNELS_MADE) this.awaitKernels();
+  }
+
+  /**
+   * A step nearer to the cluster kernels being made on the core's device (the file's header, "Not before the kernels
+   * are made"), after the frame's rows were written: a frame with a model row and a camera lays the kernels out, one
+   * after it asks for them, and each is waited for until the core has nothing left to make. A frame with neither
+   * starts again: the core asked for nothing in it.
+   */
+  private awaitKernels(): void {
+    let listed = false;
+    for (let i = 0; i < this.all.length && !listed; i++) listed = this.all[i]!.model !== 0;
+    if (!listed || this.cameras === 0) {
+      this.kernels = KERNELS_UNASKED;
+      return;
+    }
+    const pipelines = corePipelines(this.host);
+    if (this.kernels !== KERNELS_UNASKED && pipelines.settled() < this.kernelsMark) return;
+    if (++this.kernels === KERNELS_MADE) this.versionNow++;
+    else this.kernelsMark = pipelines.mark();
   }
 
   /** Meshes with every root in are drawn by their clusters from here on, once the core is known to have taken what was handed. */
@@ -775,6 +824,7 @@ export class ClusterRows {
     this.refusedBytes = Infinity;
     this.poolLimit = -1;
     this.pixelError = 0;
+    this.kernels = KERNELS_UNASKED;
     this.moves++;
     this.versionNow++;
     this.changes++;

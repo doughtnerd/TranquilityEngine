@@ -15,7 +15,7 @@ import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
-import { CLUSTER_PAGE, PASS_NAME_GEOMETRY, STATUS_OK } from "../abi";
+import { CLUSTER_PAGE, PASS_NAME_GEOMETRY, PIPELINE_DONE, STATUS_OK } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import type { CoreHost } from "../CoreHost";
 import type { ClusterCalls, PassCalls } from "../CoreMemory";
@@ -24,6 +24,7 @@ import { registerRowWriter } from "../frame/hooks";
 import { HostPasses } from "../frame/hostPasses";
 import { shaderRegistry } from "../frame/shaderRegistry";
 import type { HostBuffers } from "../HostBuffers";
+import { keyRangeLabel } from "../passNames";
 import "../frame/parts";
 import type { FrameAnswers } from "./protocol";
 import { drive as driveIt, kinds, tick, type Driven, type Framed } from "./workerDrive.testSupport";
@@ -140,11 +141,11 @@ function store(host: CoreHost): { models: number; pages: number } {
 /**
  * Frames until the bins draw in both phases (`most` at most); the last frame. Not a count of frames: the core starts
  * two pipelines a frame, and one a frame for the thirty after a frame that came over 100 ms late by the clock
- * (`performance.now()`; `render-core`'s `pipeline/pacing.rs`). The bins' kernels are made by the fifth frame at two a
- * frame and by the seventh at one, so a case that asked after six frames failed whenever one of its first frames was
- * late, which a machine running every test file at once makes them (task F25c found it).
+ * (`performance.now()`; `render-core`'s `pipeline/pacing.rs`). The mesh is drawn plain until every cluster kernel is made (K57), so a case that asked after a
+ * few frames failed whenever one of its first frames was late, which a machine running every test file at once makes
+ * them (task F25c found it).
  */
-async function untilBins(d: Driven, most = 40): Promise<Framed> {
+async function untilBins(d: Driven, most = 200): Promise<Framed> {
   let last = await d.frames(1);
   for (let i = 1; i < most && drawn(last).bins < 2; i++) last = await d.frames(1);
   return last;
@@ -328,6 +329,65 @@ describe("what the worker's core says of a World's clusters (W12b, protocol 13)"
     while (d.page.waiting() && counts.length < 200);
     expect([counts[0], counts.at(-1)]).toEqual([2, 1]);
     expect(drawn(await untilBins(d)).bins).toBeGreaterThan(0);
+  });
+
+  /** The cluster kernels of a tier with sun cascades: four for the views, four for the shadow views, five for what the late cull uncovers. */
+  const KERNELS = 13;
+  /** Frames until one draws bins: what each drew by the plain mesh and by bins, and how many of the kernels its worker's core had made by its end. */
+  async function untilClustered(d: Driven, plain: (framed: Framed) => number): Promise<{ plain: number; bins: number; kernels: number }[]> {
+    const frames: { plain: number; bins: number; kernels: number }[] = [], made = new Set<number>();
+    const { host } = d.worker, read = host.readResults.bind(host);
+    // (heard as the worker hears them: it lets them go in the frame)
+    const heard = vi.spyOn(host, "readResults").mockImplementation((visit) =>
+      read((opcode, data, at) => {
+        visit(opcode, data, at);
+        if (opcode !== PIPELINE_DONE.opcode || data.getUint32(at + PIPELINE_DONE.fields.status.offset, true) !== STATUS_OK) return;
+        const key = data.getUint32(at + PIPELINE_DONE.fields.keyHash.offset, true);
+        if (/^clusters(Early|Late)$/.test(keyRangeLabel(key >>> 24))) made.add(key);
+      }),
+    );
+    try {
+      while (frames.length < 300) {
+        const framed = (await d.frame())!;
+        expect(framed.status).toBe(STATUS_OK);
+        const { bins } = drawn(framed);
+        frames.push({ plain: plain(framed), bins, kernels: made.size });
+        if (bins !== 0) return frames;
+      }
+    } finally {
+      heard.mockRestore();
+    }
+    throw new Error("no bin was drawn in 300 frames");
+  }
+
+  it("a mesh is drawn plain in every frame until the worker's core has made its cluster kernels, and by its clusters alone from then on (K57)", async () => {
+    const { d, add, plain } = await second();
+    add();
+    const frames = await untilClustered(d, plain), waiting = frames.filter((f) => f.kernels < KERNELS);
+    expect(waiting.length).toBeGreaterThan(3);
+    expect(waiting.filter((f) => f.plain !== 2 || f.bins !== 0)).toEqual([]);
+    expect(frames.at(-1)).toMatchObject({ plain: 1, kernels: KERNELS });
+  });
+
+  it("and so again in a worker started in its place, and on another device of the same worker (K57)", async () => {
+    const { d, add, plain } = await second();
+    add();
+    await untilClustered(d, plain);
+    const replaced = [
+      () => d.another(),
+      () => {
+        expect(d.worker.host.attachNullDevice()).toBe(STATUS_OK);
+        d.page.deviceReplaced();
+      },
+    ];
+    for (const replace of replaced) {
+      await replace();
+      const frames = await untilClustered(d, plain), waiting = frames.filter((f) => f.kernels < KERNELS);
+      // (the plain mesh's own pipelines are made again too: a frame before that draws neither grid, never one of the two)
+      expect(waiting.filter((f) => f.plain === 2).length).toBeGreaterThan(3);
+      expect(waiting.filter((f) => f.plain === 1 || f.bins !== 0)).toEqual([]);
+      expect(frames.at(-1)).toMatchObject({ plain: 1, kernels: KERNELS });
+    }
   });
 
   it("a World asks for frames while its core has yet to take a page, and is drawn by clusters once it did", async () => {
