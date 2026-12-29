@@ -974,7 +974,7 @@ impl Scene {
     }
 
     /// A drawable of `batch` at `world` that casts.
-    fn cast(&mut self, batch: u32, world: [f32; 16]) -> u32 {
+    pub fn cast(&mut self, batch: u32, world: [f32; 16]) -> u32 {
         let drawable = self.host.drawable(batch, world);
         let flags = drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CAST_SHADOW;
         let group = common::group("FLAGS");

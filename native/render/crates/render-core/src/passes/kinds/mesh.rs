@@ -35,6 +35,7 @@ use render_abi::tables::{
 use render_shader::geometry::GeometryVariant;
 
 use super::streams::VERTEX_BUFFERS;
+use super::tables::fades_with;
 use super::{
     handed, mirrors, raster, BufferSlot, CasterPlan, DrawRecord, Instances, Range, ShaderWords, ViewPlan,
     BASE_MAP, CASTER_COLOUR, CASTER_TURN,
@@ -192,6 +193,8 @@ pub(super) fn view_range_from(kind: u8, range: &Range, plan: &mut ViewPlan<'_>, 
     if fades {
         of_mesh |= GeometryVariant::FADE;
     }
+    // a batch drawn whole that crossfades in a twin: the passes ask for the twin's keys beside its own
+    let twin = if fades_with(c.batch_flags, c.batch_fade, batch) { raster::TWIN } else { 0 };
     // the mesh's streams a vertex stage reads, each bound at its slot (`streams`): the tangents, the second UV set,
     // and the colours unless the layout holds them
     let mut stream_mask = c.mesh_streams.get(mesh_row).copied().unwrap_or(0) & VERTEX_BUFFERS;
@@ -335,7 +338,7 @@ pub(super) fn view_range_from(kind: u8, range: &Range, plan: &mut ViewPlan<'_>, 
             plan.push(
                 records
                     .draw(record, first_instance, instances)
-                    .with_surface(material, variant, split | mirrored),
+                    .with_surface(material, variant, twin | split | mirrored),
             );
         }
     }
@@ -389,6 +392,7 @@ pub(super) fn caster_range_from(kind: u8, range: &Range, plan: &mut CasterPlan<'
     if c.batch_flags[batch] & batch_flags::FADE != 0 {
         of_mesh |= caster_key::FADE;
     }
+    let twin = if fades_with(c.batch_flags, c.batch_fade, batch) { raster::TWIN } else { 0 };
     // the streams a material's own code may read here (a caster's vertex context has no colour)
     let code_streams = c.mesh_streams.get(mesh_row).copied().unwrap_or(0)
         & (mesh_streams::TANGENT | mesh_streams::UV2);
@@ -490,7 +494,7 @@ pub(super) fn caster_range_from(kind: u8, range: &Range, plan: &mut CasterPlan<'
         };
         for side in sides.into_iter().flatten() {
             // (a caster the list is full for is left out and counted there)
-            plan.push(record.with_surface(tested, variant, side));
+            plan.push(record.with_surface(tested, variant, twin | side));
         }
     }
 }

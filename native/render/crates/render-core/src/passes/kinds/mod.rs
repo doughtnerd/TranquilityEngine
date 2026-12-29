@@ -223,6 +223,10 @@ pub mod raster {
     /// The range has instances that mirror and instances that do not, and this draw takes one of the two (the
     /// template's `vertex_plain`, or with [`MIRRORED`] `vertex_mirrored`).
     pub const SPLIT: u8 = 1 << 1;
+    /// The draw's batch crossfades in a twin of its own (`Batch.fade_batch`; no raster state of its own, and no
+    /// pipeline key holds the bit): the passes ask for the twin's key beside the draw's, so the first frame of a
+    /// fade draws (K60).
+    pub const TWIN: u8 = 1 << 6;
     /// **A late record** (task D8b″; no raster state of its own): what the draw draws is known only after passes
     /// that read the depth the geometry pass laid (a cull against the depth pyramid). The geometry pass leaves it
     /// out of its first pass and draws it in a second one over the same targets, which loads them and runs after

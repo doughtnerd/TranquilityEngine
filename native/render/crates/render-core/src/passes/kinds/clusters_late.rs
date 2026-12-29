@@ -64,6 +64,9 @@ pub const STATE_PASS: &str = "clustersLateState";
 /// The graph pass of the first frame that draws no cluster after counts were published: it uses no resource and
 /// records nothing on the device, and is there for the kind's `execute` to publish the zeros in.
 pub const STOPPED_PASS: &str = "clustersStopped";
+/// The graph pass of a frame that asks for the kernels ahead on a device they have no layouts on yet, as the early
+/// kind's (`clusters_early::KERNELS_PASS`).
+pub const KERNELS_PASS: &str = "clustersLateKernels";
 
 pub const WALK_LABEL: &str = "clustersLateWalk/kernel/hierarchy";
 pub const CUT_LABEL: &str = "clustersLateCut/kernel/clusters";
@@ -181,6 +184,8 @@ pub struct ClustersLate {
     state_pass: PassId,
     /// This frame's [`STOPPED_PASS`].
     stopped_pass: PassId,
+    /// This frame's [`KERNELS_PASS`].
+    kernels_pass: PassId,
     /// Whether the record published last says that a cluster was drawn: the host still shows it.
     shown: bool,
     /// The frame whose zeros were published last, until an answer of a later one is heard.
@@ -218,6 +223,19 @@ impl ClustersLate {
         self.walk.idle();
         self.cut.idle();
         self.bin.idle();
+    }
+
+    /// Asks for the kernels in a frame that declares none of them but has a model row and a view that draws clusters
+    /// (`clusters_early.rs`, "The kernels are asked for ahead").
+    fn ask_ahead(&mut self, setup: &mut Setup<'_>) {
+        let mut ready = self.walk.ask_ahead(&WALK, setup);
+        ready &= self.cut.ask_ahead(&CUT, setup);
+        ready &= self.bin.ask_ahead(&BIN, setup);
+        if !ready {
+            let mut pass = setup.graph.add_pass(KERNELS_PASS);
+            pass.work(PassWork::Copy);
+            self.kernels_pass = pass.id();
+        }
     }
 
     /// Publishes what the frame's views drew of the clusters, when last read back (register K-c): the host's frame
@@ -282,7 +300,7 @@ impl Kind for ClustersLate {
         if before != Self::BEFORE {
             0
         } else if plan::Plan::wanted(frame) {
-            // the state's pass, or the stopped one in place of all of them
+            // the state's pass; or, in place of all of them, the stopped one and the one that makes the layouts
             1 + SPECS.iter().map(|spec| spec.passes()).sum::<usize>()
         } else {
             usize::from(self.shown)
@@ -295,6 +313,7 @@ impl Kind for ClustersLate {
         }
         self.state_pass = PassId::NONE;
         self.stopped_pass = PassId::NONE;
+        self.kernels_pass = PassId::NONE;
         let mut rows = [0u32; plan::VIEWS_MOST];
         let views = cluster_views(setup.frame, &mut rows);
         // the early kind made this frame's records, and the pyramid's kind its pyramid: both are bound below
@@ -305,6 +324,9 @@ impl Kind for ClustersLate {
                 let mut pass = setup.graph.add_pass(STOPPED_PASS);
                 pass.work(PassWork::Copy);
                 self.stopped_pass = pass.id();
+            }
+            if views != 0 {
+                self.ask_ahead(setup);
             }
             return;
         }
@@ -372,6 +394,18 @@ impl Kind for ClustersLate {
             let this = spec_run.execute(spec, run, frame);
             if status == Status::Ok {
                 status = this;
+            }
+        }
+        if run.has(self.kernels_pass) {
+            for (spec, spec_run) in [
+                (&WALK, &mut self.walk),
+                (&CUT, &mut self.cut),
+                (&BIN, &mut self.bin),
+            ] {
+                let this = spec_run.attach(spec, frame.device);
+                if status == Status::Ok {
+                    status = this;
+                }
             }
         }
         // the state's pass follows the three: they have run, or have not

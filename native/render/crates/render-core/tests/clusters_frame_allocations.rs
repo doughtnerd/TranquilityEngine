@@ -79,6 +79,21 @@ fn a_steady_frame_with_clusters_allocates_nothing() {
     assert_eq!(walks, 1);
 }
 
+/// A frame with a model row and nothing of it drawn asks for the kernels it does not run (K57), every frame, and
+/// allocates nothing for it.
+#[test]
+fn a_steady_frame_that_asks_for_the_kernels_ahead_allocates_nothing() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    world.warm(&mut kinds);
+    for _ in 0..3 {
+        world.begin();
+        let mut status = Status::NotReady;
+        assert_eq!(allocations(|| status = world.end(&mut kinds)), 0);
+        assert_eq!(status, Status::Ok);
+    }
+}
+
 /// The frame that says the clusters stopped drawing (register K-c), the frames after it and those that draw them
 /// again allocate nothing either.
 #[test]

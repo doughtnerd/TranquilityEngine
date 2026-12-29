@@ -2022,6 +2022,45 @@ fn the_frame_a_fading_caster_stops_fading_every_map_draws_it_with_a_pipeline_mad
     );
 }
 
+/// The register's K60: a casting batch with a crossfade twin has the twin's pipelines made in every map it is drawn
+/// into whole (a point face's with the movers' over it: a fading caster is one), so the first frame of its fade
+/// draws its shadow in every one of them.
+#[test]
+fn the_first_frame_of_a_crossfade_every_map_draws_it_with_a_pipeline_made_while_it_was_whole() {
+    let mut scene = Scene::new();
+    scene.sun();
+    scene.spot(SPOT_AT);
+    scene.point(POINT_AT);
+    let material = scene.opaque();
+    let mesh = scene.host.cube(&mut scene.device);
+    let batch = scene.host.batch(mesh, material);
+    let twin = scene.host.twin(batch);
+    let drawable = scene.host.drawable(batch, cube_at([0.0; 3], 2.0));
+    scene.casts(drawable, true);
+    let mut seen = [false; 3];
+    let mut log = scene.end();
+    for _ in 0..PATIENCE {
+        maps_drawing_the_cube(&log, &mut seen);
+        log = scene.frame();
+    }
+    assert_eq!(seen, [true; 3], "every map draws the cube whole");
+    let [pending, ready, failed] = *scene.host.core.pipeline.pipelines.stats();
+    assert_eq!((pending, failed), (0, 0));
+
+    // the crossfade begins
+    scene.begin();
+    scene.host.relist(drawable, twin);
+    let log = scene.end();
+    let mut seen = [false; 3];
+    maps_drawing_the_cube(&log, &mut seen);
+    let stats = *scene.host.core.pipeline.pipelines.stats();
+    assert_eq!(
+        (seen, stats),
+        ([true; 3], [0, ready, 0]),
+        "the cascade, the spot map and the point face draw it at once, and no pipeline is first asked for then"
+    );
+}
+
 // --- A shadow list cut short -----------------------------------------------------------------------------------------
 
 #[test]

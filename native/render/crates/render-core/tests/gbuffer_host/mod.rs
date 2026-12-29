@@ -409,6 +409,27 @@ impl Host {
         batch
     }
 
+    /// `batch`'s crossfade twin, as the host writes one: a batch of the same mesh, submesh and material under
+    /// `batch_flags::FADE`, named by its `fade_batch`.
+    pub fn twin(&mut self, batch: u32) -> u32 {
+        let row = common::row(batch);
+        let mesh = common::read(&mut self.core, BATCH, Batch::mesh.index(), row);
+        let material = common::read(&mut self.core, BATCH, Batch::material.index(), row);
+        let twin = self.fade_batch(mesh, material);
+        let named = common::row(twin) as u32;
+        self.write(BATCH, Batch::fade_batch.index(), batch, named, ALL);
+        twin
+    }
+
+    /// Lists `drawable` in `batch` from the frame begun on, in the views and as a caster, once a plan has listed it
+    /// ([`Host::plan`]): what the batch stage does with the twin of a row that starts to fade.
+    pub fn relist(&mut self, drawable: u32, batch: u32) {
+        let batches = [common::row(batch) as u32; 8];
+        let group = common::group("MESH");
+        self.write(DRAWABLE, Drawable::level_batch.index(), drawable, batches, group);
+        self.write(DRAWABLE, Drawable::caster_batch.index(), drawable, batches, group);
+    }
+
     /// A drawable of `batch` at `world`.
     pub fn drawable(&mut self, batch: u32, world: [f32; 16]) -> u32 {
         let handle = self.alloc(DRAWABLE);

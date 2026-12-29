@@ -82,6 +82,13 @@
 //!   (`raster::LATE`): the geometry pass draws them in a second pass over its targets after the late bins are
 //!   filled, and the colour pass with the rest.
 //!
+//! **The kernels are asked for ahead** (the review's K57). A frame with a model row and a view that draws clusters
+//! ([`Plan::wanted`]) asks for the kernels whether or not it has an instance to cull: the cameras' both phases
+//! (`clusters_late.rs` asks for its own) and, where the frame's settings give the sun cascades, the shadow views'.
+//! So a mesh that starts to be drawn by its clusters does not wait for them. On a device they have no layouts on,
+//! [`KERNELS_PASS`] is declared to make them, and the keys are asked for in the frame after. A bin's own pipelines
+//! (its material's, with this kind's chunks) are asked for by its first draw, as a mesh's are.
+//!
 //! **Streaming** (task D8b″; `crate::clusters::streaming`). The cuts of both phases mark the groups they drew and
 //! the finer groups they found out of the pool ([`COUNTED`]'s marks). [`MARKS_PASS`], declared before the tonemap's module (so
 //! after the late kind's cut, whichever frame has one) reads the marks back, at most [`MARKS_IN_FLIGHT`] requests on
@@ -105,6 +112,7 @@ use render_device::readback::READBACK_KEEP_FRAMES;
 use render_device::{
     buffer_usage, ComputePipelineDesc, Device, DeviceError, ReadbackId, ReadbackState, ShaderId,
 };
+use render_plan::shadows::cascade_layers;
 use render_shader::geometry::GeometryVariant;
 
 use super::mesh::{brings_code, CASTER_HASHED};
@@ -133,6 +141,9 @@ use crate::{Capacities, FrameContext, Status};
 pub const FRAME_PASS: &str = "clustersFrame";
 /// The graph pass that keeps the store's buffers and writes what changed in them.
 pub const STORE_PASS: &str = "clustersStore";
+/// The graph pass of a frame that asks for the kernels ahead on a device they have no layouts on yet (K57): it uses no
+/// resource and records nothing, and is there for the kind's `execute` to make the layouts in.
+pub const KERNELS_PASS: &str = "clustersKernels";
 /// The graph pass that copies the pool into the larger one, in a frame that grows it.
 pub const GROW_PASS: &str = "clustersPoolGrow";
 /// The graph pass that reads the frame's marks back (the module's notes, "Streaming").
@@ -506,6 +517,8 @@ pub struct ClustersEarly {
     frame_pass: PassId,
     store_pass: PassId,
     grow_pass: PassId,
+    /// This frame's [`KERNELS_PASS`].
+    kernels_pass: PassId,
     /// The pool's buffers this frame, as declared.
     pool: Option<PoolFrame>,
     /// The pyramid's places this frame ([`pyramid::lay_out`]), and those of the last frame that declared a cull.
@@ -613,6 +626,51 @@ impl ClustersEarly {
         self.shadow_walk.setup(&SHADOW_WALK, setup, &args);
         self.shadow_cut.setup(&SHADOW_CUT, setup, &args);
         self.shadow_bin.setup(&SHADOW_BIN, setup, &args);
+    }
+
+    /// Asks for the kernels this frame does not declare, where a model row and a view that draws clusters are there
+    /// (the module's notes, "The kernels are asked for ahead"). After [`Self::setup_frame`].
+    fn ask_ahead(&mut self, setup: &mut Setup<'_>) {
+        self.kernels_pass = PassId::NONE;
+        if !Plan::wanted(setup.frame) {
+            return;
+        }
+        let frame = setup.frame.settings.frame;
+        let mut ready = true;
+        if self.declared != Some(frame) {
+            ready &= self.walk.ask_ahead(&WALK, setup);
+            ready &= self.cut.ask_ahead(&CUT, setup);
+            ready &= self.bin.ask_ahead(&BIN, setup);
+        }
+        if self.shadow_culled != Some(frame) && cascade_layers(&setup.frame.settings) != 0 {
+            ready &= self.shadow_walk.ask_ahead(&SHADOW_WALK, setup);
+            ready &= self.shadow_cut.ask_ahead(&SHADOW_CUT, setup);
+            ready &= self.shadow_bin.ask_ahead(&SHADOW_BIN, setup);
+        }
+        if !ready {
+            let mut pass = setup.graph.add_pass(KERNELS_PASS);
+            pass.work(PassWork::Copy);
+            self.kernels_pass = pass.id();
+        }
+    }
+
+    /// Makes every kernel's layout on the frame's device: [`KERNELS_PASS`]'s work.
+    fn attach_kernels<D: Device>(&mut self, device: &mut D) -> Status {
+        let mut status = Status::Ok;
+        for (spec, run) in [
+            (&WALK, &mut self.walk),
+            (&CUT, &mut self.cut),
+            (&BIN, &mut self.bin),
+            (&SHADOW_WALK, &mut self.shadow_walk),
+            (&SHADOW_CUT, &mut self.shadow_cut),
+            (&SHADOW_BIN, &mut self.shadow_bin),
+        ] {
+            let this = run.attach(spec, device);
+            if status == Status::Ok {
+                status = this;
+            }
+        }
+        status
     }
 
     /// The frame's clusters: its views, instances and bins, and what was left out.
@@ -1232,7 +1290,8 @@ impl Kind for ClustersEarly {
             passes += 1 + usize::from(self.store.pool().is_some_and(|pool| pool.from.is_some()));
         }
         if Plan::wanted(frame) {
-            passes += 1 + SHADOW_SPECS.iter().map(|spec| spec.passes()).sum::<usize>();
+            // (and the pass that makes the kernels' layouts, in a frame that asks for them ahead)
+            passes += 2 + SHADOW_SPECS.iter().map(|spec| spec.passes()).sum::<usize>();
         }
         passes
     }
@@ -1254,6 +1313,7 @@ impl Kind for ClustersEarly {
         }
         if before == Self::SHADOWS_BEFORE {
             self.setup_frame(setup);
+            self.ask_ahead(setup);
             return;
         }
         if before != Self::BEFORE {
@@ -1390,6 +1450,12 @@ impl Kind for ClustersEarly {
             } else {
                 // no cluster was drawn into the layers a still or whole row draws this frame: not kept as whole
                 self.let_go(frame);
+            }
+        }
+        if run.has(self.kernels_pass) {
+            let this = self.attach_kernels(frame.device);
+            if status == Status::Ok {
+                status = this;
             }
         }
         if run.has(self.marks_pass) {
