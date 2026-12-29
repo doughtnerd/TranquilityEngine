@@ -2,7 +2,8 @@
 // The reference harness's terrain fixture (task S0d-1; serves core-frame task D17a): a project whose picture on Babylon's
 // path uses only what the core frame draws at this milestone, with the built-in terrain: a 2 × 2 grid of terrain tiles
 // (ADR 0786 §1.9: `Terrain.tile`, each node placed at its key × the tile's size) with relief, two splat layers and a
-// grass detail on the first, a camera low enough that the tiles near it and the ones far from it draw at other levels
+// grass detail on the first (on one tile it sways in a wind zone's wind and casts, and stones stand on the second
+// layer: task D17a part 2), a camera low enough that the tiles near it and the ones far from it draw at other levels
 // of detail. A terrain is a `Terrain` component on a node, naming a `*.terrain.json` (`myco.terrain@1`,
 // `src/plugins/terrain/runtime/format.ts`): its size, its height range, a 16-bit greyscale heightmap png and RGBA8 splat
 // pngs (four layers each) the same size in samples as the heightmap, and layers (colour map, tiling, tint, and `details`:
@@ -166,9 +167,23 @@ function layerTexture(kind) {
   return out;
 }
 
+/**
+ * The grass every tile's first layer grows: still (wind 0), casting nothing. The tile at the screen's right, `WINDY`,
+ * grows it swaying with the wind and casting, and stones on its second layer (core-frame task D17a part 2: a terrain's
+ * details): one half of the picture holds what does not move and casts nothing, the other what does.
+ */
+export const GRASS = Object.freeze({ mesh: "builtin:grass", material: "", density: 6, minWeight: 0.35, scale: [0.8, 1.2], maxSlope: 32, alignToGround: 0.3, distance: 30, colors: ["#7fae4a", "#b9b565"], castShadows: false, wind: 0 });
+/** The stones of `WINDY`'s rock: small cubes with the boulders' material, a few a square metre, casting, to 40 m. */
+export const STONES = Object.freeze({ mesh: "builtin:cube", material: "asset:materials/boulder.material.json", density: 0.2, minWeight: 0.6, scale: [0.25, 0.5], maxSlope: 40, alignToGround: 1, distance: 40, colors: ["#ffffff", "#ffffff"], castShadows: true, wind: 0 });
+/** The key of the tile whose details sway and cast: the near tile at x 128 to 256. */
+export const WINDY = Object.freeze([1, 0]);
+/** The wind: along +X (the screen's right), 4 m/s, gusts half as strong, a swell every 5 s. */
+export const WIND = Object.freeze({ yaw: 90, strength: 4, turbulence: 0.5, pulseFrequency: 0.2 });
+
 /** A tile's `myco.terrain@1` JSON (the key order `formatTerrain` writes). */
 function tileTerrain(ix, iz) {
-  const name = tileName(ix, iz);
+  const name = tileName(ix, iz), windy = ix === WINDY[0] && iz === WINDY[1];
+  const rock = { albedo: "asset:textures/rock-mips.png", normal: "", mask: "", tiling: 4, tint: "#ffffff" };
   return {
     format: "myco.terrain@1",
     size: [TILE.size, TILE.size],
@@ -182,11 +197,9 @@ function tileTerrain(ix, iz) {
         mask: "",
         tiling: 6,
         tint: "#ffffff",
-        details: [
-          { mesh: "builtin:grass", material: "", density: 6, minWeight: 0.35, scale: [0.8, 1.2], maxSlope: 32, alignToGround: 0.3, distance: 30, colors: ["#7fae4a", "#b9b565"], castShadows: false, wind: 0 },
-        ],
+        details: [windy ? { ...GRASS, castShadows: true, wind: 1 } : { ...GRASS }],
       },
-      { albedo: "asset:textures/rock-mips.png", normal: "", mask: "", tiling: 4, tint: "#ffffff" },
+      windy ? { ...rock, details: [{ ...STONES }] } : rock,
     ],
     triplanarAngle: 45,
   };
@@ -224,6 +237,8 @@ export function objects() {
 /** The scene file's JSON. */
 export function scene() {
   const nodes = sceneHead(CAMERA);
+  // The wind (a `WindZone` blows along its node's +Z, the same everywhere): what a detail kind with `wind` sways in.
+  nodes.push({ id: "wind", name: "Wind", components: [transform([0, 0, 0], [WIND.yaw, 0]), { type: "engine.WindZone", data: { strength: WIND.strength, turbulence: WIND.turbulence, pulseFrequency: WIND.pulseFrequency } }] });
   for (const [ix, iz] of KEYS) {
     nodes.push({
       id: tileName(ix, iz),

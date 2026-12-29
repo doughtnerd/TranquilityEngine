@@ -84,6 +84,26 @@
       ]
     },
     {
+      "id": "wind",
+      "name": "Wind",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "rotation": [0, 0.7071068, 0, 0.7071068]
+          }
+        },
+        {
+          "type": "engine.WindZone",
+          "data": {
+            "strength": 4,
+            "turbulence": 0.5,
+            "pulseFrequency": 0.2
+          }
+        }
+      ]
+    },
+    {
       "id": "tile-0-0",
       "name": "tile-0-0",
       "components": [

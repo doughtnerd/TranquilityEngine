@@ -27,8 +27,8 @@
             "#7fae4a",
             "#b9b565"
           ],
-          "castShadows": false,
-          "wind": 0
+          "castShadows": true,
+          "wind": 1
         }
       ]
     },
@@ -37,7 +37,25 @@
       "normal": "",
       "mask": "",
       "tiling": 4,
-      "tint": "#ffffff"
+      "tint": "#ffffff",
+      "details": [
+        {
+          "mesh": "builtin:cube",
+          "material": "asset:materials/boulder.material.json",
+          "density": 0.2,
+          "minWeight": 0.6,
+          "scale": [0.25, 0.5],
+          "maxSlope": 40,
+          "alignToGround": 1,
+          "distance": 40,
+          "colors": [
+            "#ffffff",
+            "#ffffff"
+          ],
+          "castShadows": true,
+          "wind": 0
+        }
+      ]
     }
   ],
   "triplanarAngle": 45
