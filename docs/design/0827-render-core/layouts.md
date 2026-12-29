@@ -4076,7 +4076,9 @@ terrain's patches lit in the views and cast into the shadow maps. The code is `r
 records, the grid, the patch choice, a frame's plan, the caster feed), `passes/kinds/terrain.rs` (the kind, key 9)
 and `native/render/shaders/kinds/terrain_{records,scene,caster,varyings,surface}.wgsl`; the host half is
 `src/engine/render/core/frame/terrainRows.ts` and `terrainMaps.ts`. No table, column or flag was added and
-`ABI_VERSION` did not move. The details (key 10, table 30) are part 2 and not built.
+`ABI_VERSION` did not move. The details (key 10, table 30) are part 2 (section 23). **Layout revision 13** (seam
+S0j, section 24) gave the terrain its matrix and its material column: "The matrix" below, and the paragraph on the
+material row, are as of it.
 
 ### Who does what
 
@@ -4101,10 +4103,11 @@ textures, so the other three are the material row's own textures:
 | Layers' albedo | the draw's own slot 10 (`Terrain.albedo`) | 22 (sampler 23) | RGBA8 sRGB array, mips |
 | Layers' normal | the draw's own slot 11 (`Terrain.normal`) | 24 (sampler 25) | RGBA8 array, mips |
 
-**The terrain table has no material column**, so the core finds a terrain's material row by the maps it binds: the
-row whose own slots 5 to 7 hold `Terrain.height` and `Terrain.splat` (a scan of the material table kept by terrain
-row and looked at again only when a material row or the terrain's is written). A terrain no material row binds is
-left out and counted. A column would be plainer; it is a layout revision, asked for with part 2's.
+**The terrain's row names its material row** (`Terrain.material`, a handle: layout revision 13, K35, section 24).
+The core reads the row the handle names when it is live and of the handle's generation; a terrain whose column
+names no such row is left out and counted (`LeftOut::maps`), as one no material row bound was before. (Until
+revision 13 the table had no such column, and the core scanned the material table for the row whose own slots 5 to
+7 held the terrain's maps; the scan and what it kept by terrain row are gone.)
 
 **The height map's blue and alpha are the surface's normal** (x and z, `(byte − 128) / 127`, y rebuilt), of the
 finest heights, by central differences. The layout's note on `Terrain.height` gives red and green only; blue and
@@ -4122,16 +4125,53 @@ swims when the render origin moves); the triplanar share's `smoothstep` has its 
 ### The frame's records
 
 One storage buffer, `terrain.frame` (group 2, binding 8, read by both stages): word 0 is where the patch records
-start; a terrain record of 44 words a drawn terrain (origin, flags, size, height range, samples, layer count,
-triplanar cosine, the material's geometry flags, eight layers of tint and tiling); then patch records of 6 words
-(corner x and z in the terrain's own space, span x and z, skirt, the terrain's record). The camera's patches come
+start; a terrain record of 52 words a drawn terrain (its matrix's three axes and its place, twelve words; flags,
+size, height range, samples, layer count, triplanar cosine, the material's geometry flags, eight layers of tint and
+tiling); then patch records of 6 words (corner x and z in the terrain's own space, span x and z, skirt, the
+terrain's record). The camera's patches come
 first, sorted by terrain and stitch mask (a counting sort), then each shadow row's. `terrain/layout.rs` and
 `terrain_records.wgsl` hold the offsets, compared both ways by `tests/terrain_wgsl.rs`. A draw's instance index is
 its patch record, so the draws take their instances as `Instances::Buffers` (a packed caster's are rebased).
 
-**No matrix.** The table has an origin: a terrain is drawn upright and unscaled at its node's place. The host half
-says a turned or scaled node once. `TerrainPatch.span` is one number, the span along x: the span along z is the
-terrain's own ratio of it.
+`TerrainPatch.span` is one number, the span along x: the span along z is the terrain's own ratio of it.
+
+### The matrix (layout revision 13, K34)
+
+A terrain follows its node's whole matrix, `Terrain.world`: its place, its turn and its scale, as
+`TerrainDrawingPort.setMatrix` hands them (render space, column-major, affine). Until revision 13 the row held an
+origin, a terrain was drawn upright and unscaled there, and the host half said a turned or scaled node once: the
+warning is gone. `terrain/placing.rs` (`Placing`) is the matrix as the CPU reads it. What follows it:
+
+- **The vertices.** A patch's corner is in the terrain's own space (`TerrainPatch.corner`); the vertex code builds
+  the vertex there (the skirt hangs down the terrain's own up axis) and places it with the matrix
+  (`terrain_records.wgsl`' `terrain_world`).
+- **The normals.** The height map's normal is of the terrain's own space; the fragment code brings it into the
+  world through the inverse transpose of the matrix's axes (the cross products of the axes, which are the inverse
+  transpose times the determinant, then a unit: a mirrored terrain's determinant is negative and the sign is kept).
+  The triplanar projections still read the terrain's own space.
+- **The winding.** A matrix that mirrors (a negative determinant) draws the grid's triangles the other way round:
+  the kind's raster state says so (`raster::MIRRORED`), in the views and in the shadow maps.
+- **The bounds.** A patch's and a terrain's box in the world is the box of the eight corners of its own box
+  through the matrix (`Placing::bounds`): what the caster feed tells the shadow plan (R137).
+- **The shadows' own choice (R136).** A shadow row's planes are brought into the terrain's space (`Placing::plane`)
+  and the patches are chosen there, as for an unscaled terrain. The level is by the row's texel against the grid's
+  spacing as the matrix stretches it on the ground (`Shape::spacing`: the wider of the two sides' cells, each times
+  the length of its axis), so a terrain scaled up takes a finer level into the same map.
+- **A matrix that is no number** (a lane not finite): the terrain is left out and counted (`LeftOut::terrains`),
+  and so are its details' rows.
+
+**What a scale that differs by axis does to a patch's error.** The plugin chooses the camera's patches
+(`quadtree.ts`): it brings the eye into the terrain's own space and splits a node while its error (metres of
+height, of the terrain's own) times the view's pixels a metre over its distance (metres of the terrain's own) is
+over the tier's pixels. A scale alike along the three axes scales the error and the distance alike, so the choice
+is the one an unscaled terrain of that size would have. A scale that differs by axis does not: the error is a
+height, stretched by the up axis' scale, and the distance is mostly along the ground, stretched by the other two.
+A patch's error on screen is then the tier's times the up scale over the ground scale along the line of sight, at
+most the largest of the three scales over the smallest: a terrain scaled 2 up and 1 along the ground shows up to
+twice the tier's pixels of error; one scaled 1 up and 2 along the ground refines twice as far as it need. The
+core draws the patches it is given, so this is the plugin's on both paths, and the same picture on both. Making
+the choice exact is the plugin's selection measuring its error and its distance in the world (two scales into
+`PatchSelection.select`): not this seam's file, and said to the owner.
 
 ### Shadows choose their own patches (R136)
 
@@ -4159,8 +4199,9 @@ was in it once.
 
 ### What is left out, and counted
 
-`Plan::left_out`: terrains past 64 rows or with no quadtree (a heightmap that is not 32 · 2ⁿ + 1 samples a side);
-terrains whose maps no material binds; patches that name no drawn terrain or a stitch mask past 15; shadow runs
+`Plan::left_out`: terrains past 64 rows, with no quadtree (a heightmap that is not 32 · 2ⁿ + 1 samples a side) or
+whose matrix is no number; terrains with no height map or whose `material` names no live material row; patches
+that name no drawn terrain or a stitch mask past 15; shadow runs
 past their room (256 runs, 16,384 patches). Each is said once to the results ring while it lasts.
 `Plan::drawn` gives the two numbers of `Diagnostics.terrain_patches` and `terrain_tiles`, which `results.rs` does
 not fill yet.
@@ -4179,10 +4220,19 @@ Tables 28 and 29 and `FrameSettings.terrain_patch_count`; `texture_write`'s laye
 `Terrain.height`, `Terrain.splat` and the material row's `textures` are the same handles on the page, so they must
 map to the same handles in the worker, and a row that names a handle is written again when the handle maps.
 
+**Of revision 13** (section 24): the new columns travel as any column does (`Terrain.world`, sixteen floats;
+`TerrainPatch.corner`, two), and one of them is a handle: **`Terrain.material` is a material row's handle**, so it
+is mapped as `Terrain.height` is, and the terrain's row is written again when the material row's handle maps (the
+core reads the row the handle names, and leaves the terrain out while it names none). The two retired `origin`
+columns are written 0 and need nothing. The details' part is in section 23.
+
 ### The fixture
 
 `tools/render-core-frame/fixtures/terrain3d/` (four tiles of 128 m, 129 samples, two layers, casters on the
-relief). Its README says how to run it; what the report must show is in the task's report.
+relief). Its README says how to run it; what the report must show is in the task's report. Since revision 13 it
+has a fifth terrain, `outcrop`, that its node turns about two axes and scales by axis (none of the tiles is turned:
+a tile stands at its key × the size); the README's "What a report must show of the matrix" lists what a GPU's
+pictures must show of it.
 
 ### What the kind adds to every frame, and what it is not
 
@@ -4516,7 +4566,9 @@ at every station whose shadow is in it. Its README says what the laptop report m
 The grass and the scattered meshes of the Terrain plugin's detail kinds: the kind of key 10
 (`passes/kinds/terrain_details.rs`, `terrain/details/`), table 30 (a row a 64-metre chunk of one kind and one mesh
 of it), `shaders/kinds/terrain_detail_*.wgsl`. `ABI_VERSION` does not move. Babylon's `terrain/detailDrawing.ts`
-and `detailMaterial.ts` are what it replaces.
+and `detailMaterial.ts` are what it replaces. **Layout revision 13** (seam S0j, section 24) gave a row its own
+columns, took the head slot away and has a detail stand in its terrain's axes: this section is as of it, and says
+where it was otherwise.
 
 ### Who does what
 
@@ -4531,15 +4583,25 @@ thins it and fades it.
 | Slot | Words |
 |---|---|
 | 0 | zeros (no row's) |
-| a row's head | 0 the row's index in table 30 (u32); 1 the kind's sway, 0 to 1; 2 the tier's density, the share kept near the camera; 3 the mesh's height in mesh units (f32); the rest 0 |
-| an instance | the plugin's matrix, column-major, in the terrain's own space; its four `w` lanes hold: word 3 the thinning random (f32), 7 the colour noise (f32), 11 the slot of its row's head (u32), 15 zero |
+| an instance | the plugin's matrix, column-major, in the terrain's own space; its four `w` lanes hold: word 3 the thinning random (f32), 7 the colour noise (f32), 11 its row's index in table 30 (u32), 15 zero |
 
-A row's range is its head, then its instances. The row (table 30) says where: `instances` the host buffer's
-handle, `instance_count`, and **`healthy`'s fourth lane the slot of its first instance** (a whole number, 2 or
-more). `material` is the first row of a run, one a surface of the mesh (a submesh draws with `material + slot`, as
-a batch's does). A slot is 64 bytes: the ABI's comment on the column says 80 (a matrix and a vec4); the four `w`
-lanes of an affine matrix hold the vec4 and the head's slot instead, so an instance is read with one index and
-nothing is padded.
+A slot is an instance and nothing else, 64 bytes (`TERRAIN_DETAIL_SLOT_BYTES`; the words are
+`TERRAIN_DETAIL_SLOT_RANDOM`, `_NOISE` and `_ROW`, which the core's `details/layout.rs`, its WGSL and the host's
+`terrainDetailSlots.ts` all take from the layout): the four `w` lanes of an affine matrix hold the instance's own
+values, so an instance is read with one index and nothing is padded. A row's range is its instances. The row
+(table 30) says where and what, in columns of its own since revision 13: `instances` the host buffer's handle,
+`first_instance` the slot of its first, `instance_count`; `sway`, `density` and `mesh_height` what the vertex
+stage bends, thins and measures by; `material` the first row of a run and `material_count` the run's rows (a
+submesh draws with `material + slot` while its slot is in the run, as a batch's does, and with the default
+material past it).
+
+**The head slot is gone** (the seam's call, which the brief left open). Until revision 13 a range began with a head:
+the row's index, the kind's sway, the tier's density and the mesh's height, because table 30 had no column for
+them; an instance's word 11 was its head's slot, and `healthy`'s fourth lane the slot of the row's first instance.
+With the columns a head holds nothing a row does not, so it went: a row costs one slot (64 bytes) less, the vertex
+stage reads the row's record straight from the instance's word 11 (one read less a vertex), and a kind's sway or
+density that changes is a row written, not a slot. An instance still names its row, because a draw's instance index
+is a slot's and nothing else says which row a slot is of.
 
 **When it is written.** The host half writes a chunk's range when the plugin hands the chunk, and when the buffer
 is another (grown, or the device replaced): never in a steady frame (`terrainDetails.test.ts` spies the port's
@@ -4558,10 +4620,12 @@ buffers only (the seam's gap, below).
 
 `terrainDetails.frame`, the kind's first data buffer: 20 words of header (the main camera's eye and the time; the
 same of the frame before, that eye in this frame's render space; the wind's direction, strength and turbulence,
-and the frame before's; the pulse and the one before; the render origin's x and z), then 16 words a row of table
-30 by row index: the terrain's corner (table 28's origin), the mesh's geometry flags, the kind's distance, and the
-two tints. The wind comes in `FrameSettings.detail_wind` and `detail_pulse`, which the host half sets in its
-`prepare` (and `CoreHost.beginFrame` writes: it wrote neither before this task).
+and the frame before's; the pulse and the one before; the render origin's x and z), then 24 words a row of table
+30 by row index: its terrain's matrix (table 28's `world`: the three axes and the place, twelve words), the healthy
+tint, the mesh's geometry flags, the dry tint, the kind's distance, its sway, the tier's density and the mesh's
+height (16 words until revision 13, with the terrain's corner where the matrix is). The wind comes in
+`FrameSettings.detail_wind` and `detail_pulse`, which the host half sets in its `prepare` (and
+`CoreHost.beginFrame` writes: it wrote neither before this task).
 
 ### The wind, and the position before (R138, K30)
 
@@ -4579,6 +4643,28 @@ world (the render origin added), so a rebase moves no gust.
   multiple of a sine, whose value depends on the device's `sin` and loses its bits as the lattice point grows with
   the time: wrong as a reference (R107). The shape of the sway is otherwise Babylon's; a blade's lean differs from
   Babylon's by the gust's noise alone.
+
+### A detail stands in its terrain's axes (layout revision 13, K34)
+
+An instance's matrix is in its terrain's own space, and the vertex stage places it with the terrain's matrix
+(`detail_instance`: the terrain's matrix, from the row's record, times the instance's; `kernels_terrain_details.rs`
+runs it with naga's evaluator). So a terrain's grass turns, tips and scales with the terrain, and a mirrored
+terrain's is drawn with the winding turned (`raster::MIRRORED`). Until revision 13 an instance was moved to the
+terrain's corner and stood upright. What reads the matrix besides:
+
+- **The wind's direction** is the world's; `detail_wind` brings it into the terrain's space and then into the
+  mesh's as the plugin's own shader does (`detailMaterial.ts`' `mycoDirT` and `mycoDirM`: through the terrain's
+  axes over the square of its x axis' length, then through the instance's axes over its up axis' length). A blade
+  leans by a share of its height in its terrain's own metres. For a terrain scaled by axis the first step is not
+  the inverse of the matrix, so its blades lean a little off the wind: on both paths alike.
+- **The distance** is the world's metres from the main camera's eye to an instance's root, held against the
+  kind's distance as the port hands it. The plugin hands the game's distance over the node's up scale (it builds
+  its cells in the terrain's own metres), so under a terrain scaled 2 the grass ends at half the distance the
+  terrain file says, in the world: Babylon's shader holds the same two numbers against each other, and the two
+  paths end the grass at the same place.
+- **A row's box** (`TerrainDetail.bounds`) is the world's: the host half makes it from the chunk's box, in the
+  terrain's space, through the matrix its port's `setMatrix` is given (`terrainDetails.ts`' `worldBox`).
+- **A terrain whose matrix is no number** draws no detail: its rows are left out and counted.
 
 ### Thinning and the distance fade
 
@@ -4607,9 +4693,10 @@ The cost is that grass which casts is drawn into its cascades' moving layers eve
 
 ### What is left out, and counted
 
-`Plan::left_out`: live rows with no live terrain, no live mesh with a known layout and submeshes, or instances
-outside their buffer (`rows`); a buffer the device does not have (`buffers`). Each is said once while it lasts
-(`LEFT_OUT_TEXT`, `0x7464_0001` and the reason; `listShort.ts` has no words for them yet, nor is it this task's).
+`Plan::left_out`: live rows with no live terrain, a terrain whose matrix is no number, no live mesh with a known
+layout and submeshes, or instances outside their buffer (`rows`); a buffer the device does not have (`buffers`).
+Each is said once while it lasts (`LEFT_OUT_TEXT`, `0x7464_0001` and the reason; `listShort.ts` has no words for
+them yet, nor is it this task's).
 The host half writes a row live only when its terrain's row is, its mesh's bytes are with the core and its
 material run is made, so the engine's own frame says none (`terrainDetails.test.ts` counts the core's errors).
 
@@ -4629,23 +4716,35 @@ the plugin's `TerrainDetailsPort`:
   two-sided surface with vertex colours; with a material asset it takes the asset's surface and stays two-sided. A
   model already drawn by a `MeshRenderer` has its bytes on the device twice: a detail is not a drawable, and the
   mesh rows of drawables are their feed's to free.
-- **Its terrain.** `createDetails(name)` gives no word of which terrain the details are of; the plugin makes a
-  terrain's drawing and then its details, and the drawer pairs them in that order. The details' rows are live only
-  while the terrain's row is (`terrainDetails.terrain.test.ts`).
-- **A turned or scaled terrain** is drawn upright at its corner (table 28 holds an origin), as the terrain itself.
+- **Its terrain.** `createDetails(name, terrain)` is told the terrain the details are of (the engine's own port,
+  `render/feature/terrain.ts`; seam S0j): the port `create` made. Until then the drawer paired a terrain's details
+  with the terrain made last. Details told a port that is no terrain of this core's are said once and draw
+  nothing. The details' rows are live only while the terrain's row is (`terrainDetails.terrain.test.ts`).
+- **A turned or scaled terrain**: the rows' boxes follow the matrix; the instances stay as they were written (they
+  are in the terrain's space), so a terrain that moves or turns writes rows and no instance.
 
-### What table 30 lacks (the next revision's to decide)
+### What table 30 lacked, and what the seam still lacks
 
-A column for a row's first instance (it lives in `healthy.w`); the kind's sway and the tier's density (the head
-slot); the count of a row's material run. With them a row would need no head slot, and an instance no word 11. The
-seam lacks: a draw record that names a host buffer (the copy on the device would go), and
-`createDetails` saying its terrain.
+Revision 13 gave the table what this section asked for (a row's first instance, its kind's sway, the tier's
+density, the mesh's height, the count of its material run), and `createDetails` says its terrain. An instance keeps
+its word 11 (its row). The seam still lacks a draw record that names a host buffer: the copy of the instances on
+the device stays.
 
 ### What a worker must carry (W12b)
 
 Table 30, with its `instances` column mapped through the worker's buffer handles (`worker/workerAssets.ts`'
 `TableHandles`, as table 26's `clips`), and a row written again when its handle maps. The settings block's wind
 already crosses with the block. The instances' bytes cross through `coreBuffers`' port as any host buffer's.
+
+**Of revision 13**: the five new columns travel as any column does and none is a handle (`first_instance` is a
+slot of the buffer, `material_count` a number; `material`, `mesh`, `terrain` and `instances` were handles before
+and are mapped as they were). **One word inside the instances' bytes is a row's index of table 30** (word 11 of
+every slot, `TERRAIN_DETAIL_SLOT_ROW`): the page writes it with its own row's index, and the core reads the row's
+record at that index of its own table. So a worker must either give a detail row the index the page gave it, or
+write word 11 of a row's slots anew with its own row's index when it maps the row (and again when the row maps to
+another). Until revision 13 the same held of a head slot's word 0; nothing else in a host buffer's bytes names a
+row. This seam did not look at `worker/**` (not its files): which of the two the worker does is W12b part b's to
+say.
 
 ### The fixture
 
