@@ -14,6 +14,7 @@ import { provideWorkerCalls } from "../workerCalls";
 import { PageBuffers } from "./pageBuffers";
 import { PageCalls } from "./pageCalls";
 import { PageMeshes } from "./pageMeshes";
+import { PageTextures } from "./pageTextures";
 import { PageUploads } from "./pageUploads";
 import type { Upload } from "./protocol";
 import { WorkerBuffers } from "./workerBuffers";
@@ -37,7 +38,7 @@ afterEach(() => {
 async function pageHalf() {
   const host = await CoreHost.create([], { device: "page", wholeFrame: true, packets: true });
   cores.push(host);
-  const outbox = new PageUploads(new PageMeshes()), calls = new PageCalls(outbox);
+  const outbox = new PageUploads(new PageMeshes(), new PageTextures()), calls = new PageCalls(outbox);
   provideWorkerCalls(host, calls);
   provideBuffers(host, new PageBuffers(host, outbox));
   const said: string[] = [];
@@ -175,7 +176,7 @@ describe("host passes of a core in a worker (W12b)", () => {
     const page = await pageHalf(), worker = await workerHalf();
     const fill = page.passes.declare(kernel("fill"));
     worker.frame(page.sent());
-    const next = new PageUploads(new PageMeshes());
+    const next = new PageUploads(new PageMeshes(), new PageTextures());
     next.succeed(page.outbox);
     page.calls.succeed(next);
     page.passes.free(fill); // the dead module's parts let go of theirs

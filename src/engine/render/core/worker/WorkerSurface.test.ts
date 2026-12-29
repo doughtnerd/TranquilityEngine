@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { Camera } from "../../camera";
-import { Light } from "../../components";
+import { Light, ReflectionProbe } from "../../components";
 import { Graphics } from "../../Graphics";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import type { RenderSurface } from "../../RenderSurface";
@@ -18,7 +18,7 @@ import { meshesIfLoaded } from "../../../scene/models";
 import { DRAW_FLAGS, NO_INDEX } from "../../../scene/partition/cellFile";
 import { hlodProxiesOf } from "../../hlod/proxies";
 import { STATIC_ROW, staticBlockRoute, type StaticBlockCell } from "../../staticBlocks";
-import { CAPACITIES, FRAME_SETTINGS, LIGHT, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
+import { CAPACITIES, COUNTERS, COUNTERS_KIND_CLUSTERS, FRAME_SETTINGS, LIGHT, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
 import { ERROR, MESH_STREAMS, RING_HEADER, STATUS_DEVICE, STATUS_OK, WIRE_HEADER } from "../abi";
 import { RING_DATA } from "../rings";
 import { coreBuffers } from "../coreBuffers";
@@ -640,8 +640,8 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
         },
       ],
       ["speaks protocol 99", () => new FakeWorker({ type: "ready", protocol: 99 })],
-      // A worker built before CM3's seam S0i (protocol 12: wave 3's uploads, a texture's layers) is refused the same way.
-      ["speaks protocol 11 and this page 12", () => new FakeWorker({ type: "ready", protocol: 11 })],
+      // A worker built before CM3's task W12b part b (protocol 13: what the worker's core counted, holds and waits for) is refused the same way.
+      ["speaks protocol 12 and this page 13", () => new FakeWorker({ type: "ready", protocol: 12 })],
     ];
     for (const [reason, spawn] of cases) {
       const fallback = fakeFallback();
@@ -867,6 +867,26 @@ describe("the core frame in a worker: pacing (W4′)", { timeout: 30_000 }, () =
     await frames(s, world, 1);
     expect([stats.drawCalls, stats.triangles]).toEqual([14, 74]);
     expect(error).not.toHaveBeenCalled();
+  });
+
+  it("carries what the worker's clusters drew, and the core's counters, to where the page reads its own core's (K48, K-c)", async () => {
+    const cores = coresMade(), world = World.require();
+    scene();
+    const s = surface(world, new FakeWorker());
+    expect(await s.started).toBe(true);
+    const core = cores.null[0]!;
+    // no kernel runs on the null device: the record the core puts in its results ring once the counts are read back
+    // (`render-core`'s `clusters_frame.rs` tests the core's end), and its own counters
+    const record = new DataView(new ArrayBuffer(COUNTERS.stride)), f = COUNTERS.fields;
+    record.setUint32(f.kind.offset, COUNTERS_KIND_CLUSTERS, true);
+    [3, 35, 470].forEach((n, lane) => record.setUint32(f.values.offset + lane * 4, n, true));
+    vi.spyOn(core, "readResults").mockImplementation((visit) => (visit(COUNTERS.opcode, record, 0), 0));
+    const own = core.diagnostics.bind(core);
+    vi.spyOn(core, "diagnostics").mockImplementation(() => ({ ...own(), gpuCulledInstances: 7, clusterShadowInstances: 9, clusterShadowLayers: 2 }));
+    await frames(s, world, 3);
+    const stats = Graphics.frameStats;
+    expect([stats.clusterInstances, stats.clusters, stats.clusterTriangles]).toEqual([3, 35, 470]);
+    expect(cores.page[0]!.diagnostics()).toMatchObject({ gpuCulledInstances: 7, clusterShadowInstances: 9, clusterShadowLayers: 2 });
   });
 });
 
@@ -1785,6 +1805,7 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
     const world = World.require();
     scene();
     GameObject.create("textured").addBehavior(MeshRenderer, { mesh: "builtin:sphere", material: "m/brick.material.json" } as never);
+    GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
     const worker = new FakeWorker();
     const s = surface(world, worker);
     expect(await s.started).toBe(true);
@@ -1821,7 +1842,7 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
     expect(Graphics.deviceState).toBe("ready");
     expect(error).not.toHaveBeenCalled();
     // What this surface said once is not said again by the half that took its place.
-    expect(saidOnce(warn, "its render features")).toBe(1);
+    expect(saidOnce(warn, "does not draw reflection probes yet")).toBe(1);
   });
 
   it("answers of the frames before the death change nothing, and there is room at once", async () => {

@@ -9,7 +9,7 @@ import type { Gpu } from "../gpu/webgpu";
 import { BUFFER_USAGE } from "../HostBuffers";
 import { PacketFeed, type PacketSink } from "./packetFeed";
 import type { WorkerClock } from "./pacing";
-import { UPLOAD_BUILT, WORKER_PROTOCOL, type FromWorker, type ToWorker, type Upload } from "./protocol";
+import { WORKER_PROTOCOL, type FromWorker, type ToWorker, type Upload } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
 
 /** The arena the packet feed first asks for (`packetFeed.ts`). */
@@ -121,15 +121,15 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
   });
 
   it("refuses a page that speaks another protocol, before making anything", async () => {
-    // 12: wave 3's uploads named, a texture's layers, `framed`'s `hostRefusals` (S0i). A page built before speaks 11.
-    expect(WORKER_PROTOCOL).toBe(12);
+    // 13: what the worker's core counted, holds and waits for, said by `framed` (W12b part b). A page built before speaks 12.
+    expect(WORKER_PROTOCOL).toBe(13);
     const w = worker();
     await w.send({ type: "start", protocol: WORKER_PROTOCOL + 1, device: "null" });
     expect(w.said).toEqual([{ type: "failed", stage: "start", reason: `the page speaks protocol ${WORKER_PROTOCOL + 1} and this worker ${WORKER_PROTOCOL}` }]);
-    // An older page (protocol 11, before S0i) is refused the same way, by a worker of its own.
+    // An older page (protocol 12, before W12b part b) is refused the same way, by a worker of its own.
     const older = worker();
-    await older.send({ type: "start", protocol: 11, device: "null" });
-    expect(older.said).toEqual([{ type: "failed", stage: "start", reason: "the page speaks protocol 11 and this worker 12" }]);
+    await older.send({ type: "start", protocol: 12, device: "null" });
+    expect(older.said).toEqual([{ type: "failed", stage: "start", reason: "the page speaks protocol 12 and this worker 13" }]);
     // No core was made: the build's one host is free for another.
     const other = await CoreHost.create([], { device: "null" });
     other.dispose();
@@ -579,46 +579,6 @@ describe("buffers and readbacks through the worker (S0b)", () => {
     // a readback of a number the worker has no buffer for answers nothing, and a frame goes on
     const eight = await frame(8, [{ kind: "readback", buffer: 99, offset: 0, size: 4, channel: 4 }]);
     expect(eight.answer.status).toBe(STATUS_OK);
-  });
-});
-
-describe("the uploads protocol 12 names before their builders (S0i)", () => {
-  /** One upload of each kind `UPLOAD_BUILT` lists false, as a page that built them would send it. */
-  const unbuilt: Upload[] = [{ kind: "palette", joints: 1, bytes: new ArrayBuffer(48) }];
-
-  /** A worker presenting on the null device and a page core's packets: frame `id` with `uploads`, its `framed` answer. */
-  async function drawing() {
-    const w = await presenting({ width: 0, height: 0 });
-    const page = await pageCore();
-    const frame = async (id: number, uploads: Upload[] | null) => {
-      const packet = page.frame(id);
-      await w.send({ type: "frame", id, buffer: packet.buffer, length: packet.length, width: 640, height: 360, uploads, answers: null, spares: null });
-      await w.clock.vsync(id * 16);
-      return framed(w.said).find((m) => m.id === id)!;
-    };
-    const warned = () => w.said.filter((m): m is Extract<FromWorker, { type: "warned" }> => m.type === "warned").map((m) => m.text);
-    return { frame, warned };
-  }
-
-  it("names an upload of every kind that has no builder, and of no kind that has one", () => {
-    const listed = (Object.keys(UPLOAD_BUILT) as Upload["kind"][]).filter((kind) => !UPLOAD_BUILT[kind]);
-    expect(unbuilt.map((u) => u.kind).sort()).toEqual(listed.sort());
-  });
-
-  it.each(unbuilt.map((u) => [u.kind, u] as const))("refuses a %s upload by its name with the task that builds it, counts it, and draws the frame", async (kind, upload) => {
-    const { frame, warned } = await drawing();
-    const none = await frame(1, null);
-    expect([none.status, none.hostRefusals]).toEqual([STATUS_OK, 0]);
-    expect(warned()).toEqual([]);
-    const one = await frame(2, [upload]);
-    expect([one.status, one.dropped, one.hostRefusals]).toEqual([STATUS_OK, false, 1]);
-    expect(warned()).toEqual([`the core frame's worker refuses the upload "${kind}" (not built: W12b): the frame is drawn without it. Said once a kind of upload.`]);
-    // Again with a later frame, beside one the worker builds: counted again, said once, and the built one is taken.
-    const two = await frame(3, [upload, { kind: "buffer", buffer: 7, size: 8, usage: BUFFER_USAGE.COPY_SRC | BUFFER_USAGE.COPY_DST, offset: 0, bytes: new ArrayBuffer(8) }]);
-    expect([two.status, two.hostRefusals, two.refusedBuffers]).toEqual([STATUS_OK, 2, null]);
-    expect(warned()).toHaveLength(1);
-    // The count is the worker's, not the frame's: a frame that carries none still says it.
-    expect((await frame(4, null)).hostRefusals).toBe(2);
   });
 });
 

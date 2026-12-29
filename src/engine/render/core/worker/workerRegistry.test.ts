@@ -9,6 +9,7 @@ import { FIRST_SHADER_ID, shaderRegistry, type MaterialShader } from "../frame/s
 import { provideWorkerCalls } from "../workerCalls";
 import { PageCalls } from "./pageCalls";
 import { PageMeshes } from "./pageMeshes";
+import { PageTextures } from "./pageTextures";
 import { PageUploads } from "./pageUploads";
 import type { Upload } from "./protocol";
 import { WorkerRefusals } from "./workerRefusals";
@@ -31,7 +32,7 @@ afterEach(() => {
 async function pageHalf() {
   const host = await CoreHost.create([], { device: "page", wholeFrame: true, packets: true });
   cores.push(host);
-  const outbox = new PageUploads(new PageMeshes()), calls = new PageCalls(outbox);
+  const outbox = new PageUploads(new PageMeshes(), new PageTextures()), calls = new PageCalls(outbox);
   provideWorkerCalls(host, calls);
   return { host, outbox, calls, registry: shaderRegistry(host), sent: () => [...(outbox.take()?.uploads ?? [])] };
 }
@@ -130,7 +131,7 @@ describe("registrations for a core in a worker (W12b)", () => {
     page.registry.registerPlugin(plugin("wind"), "WIND");
     page.sent();
     page.registry.featureBit("SNOW");
-    const next = new PageUploads(new PageMeshes());
+    const next = new PageUploads(new PageMeshes(), new PageTextures());
     next.succeed(page.outbox);
     page.calls.succeed(next);
     const host = await CoreHost.create([], { device: "null", wholeFrame: true }); // (a host of its own: the page build has one instance)

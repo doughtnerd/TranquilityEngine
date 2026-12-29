@@ -18,15 +18,17 @@
 //!   the queries test rays against triangles; the room is given back at the commit (there is no device to upload to);
 //! - the queries are `render_plan::query`'s, over a `Scene` made of the scene's columns as they are when asked;
 //! - `texture_alloc`, `texture_stage`, `texture_write` and `texture_free` hand out and check texture handles as the
-//!   core's table does, with no texture behind them (`textures.rs`; the worker's core makes the textures, task W11).
+//!   core's table does, with no texture behind them (`textures.rs`; the worker's core makes the textures, task W11);
+//! - `skin_palette_ptr` is a palette arena laid out as the core's, which the page's host hands to the worker
+//!   (`palettes.rs`, task W12b): nothing is skinned here.
 //!
 //! **World boxes.** `world_bounds` is a column only the core's plan writes, and the page runs no plan: every query
 //! recomputes a drawable's box from its matrix and its mesh's local box (the queries' rule for a row written since the
 //! last `plan`, here read as true for every mesh row), so the answers are the core's whatever `world_bounds` holds.
 //!
 //! **What the page does not have:** the core's planning stages (culling, LOD selection, batching, lights, casters),
-//! the device, the rings (their addresses are 0, as a core's before its first frame), the skin palette arena and the
-//! group call's masks. What depends on them is the worker's.
+//! the device, the rings (their addresses are 0, as a core's before its first frame) and the group call's masks. What
+//! depends on them is the worker's.
 
 use render_abi::tables::mesh_flags;
 use render_abi::{
@@ -37,6 +39,7 @@ use render_plan::query::{self, DownGrid, QueryRay, QueryRect, RayHit, Scene};
 use render_plan::views::{self, ViewPlanner};
 
 use crate::frame::Core;
+use crate::palettes::Palettes;
 use crate::scene::{self, packet, SceneOut, SceneState};
 use crate::textures::Textures;
 
@@ -81,6 +84,8 @@ pub struct Page {
     recompute: Vec<u8>,
     /// The texture handles the page's material texture source is given (`textures.rs`, task W11).
     pub(crate) textures: Textures,
+    /// The skin palettes the host writes for the worker (`palettes.rs`, task W12b).
+    palettes: Palettes,
 }
 
 /// Column `column` of table `table` in `scene` as a slice of its rows (empty before the table has any).
@@ -162,6 +167,10 @@ impl Page {
         if !status.is_ok() {
             return status;
         }
+        let status = self.palettes.reserve(capacities.palette_joints);
+        if !status.is_ok() {
+            return status;
+        }
         let status = self.grow_recompute();
         if !status.is_ok() {
             return status;
@@ -218,6 +227,11 @@ impl Page {
         } else {
             self.arena.as_mut_ptr().cast()
         }
+    }
+
+    /// `skin_palette_ptr`: the palette arena's first float, null while no frame asked for a joint.
+    pub fn palette_ptr(&mut self) -> *mut f32 {
+        self.palettes.as_mut_ptr()
     }
 
     /// `packet_pack`: the page's end of frame, in place of `plan` (the scene's stage), and the worker's packet into
@@ -284,13 +298,14 @@ impl Page {
     }
 
     /// `mesh_alloc`: room for mesh `mesh`'s bytes (`vertex_bytes` of vertices, then `index_bytes` of indices from the
-    /// next 4-byte boundary), or `None`: the core's refusals (the null handle, a layout that is none, a stream that is
-    /// not a vertex buffer's, a size of 0, bytes that are not whole vertices or 16-bit indices) and a refused
+    /// next 4-byte boundary), or `None`: the core's refusals (the null handle, a layout that is none, streams that
+    /// do not go together, a size of 0, bytes that are not whole vertices or 16-bit indices) and a refused
     /// allocation.
     ///
     /// **A mesh of several streams** (layout revision 11, ruling R108; the core's `passes/geometry.rs`): `layout`'s
-    /// low 16 bits are the `mesh_vertex_layout`, its high 16 the `mesh_streams` bits of the streams that follow the
-    /// interleaved vertices in the vertex bytes, in bit order, one entry a vertex each. The page takes the bytes as the
+    /// low 16 bits are the `mesh_vertex_layout`, the 8 above the `mesh_streams` bits of the streams that follow the
+    /// interleaved vertices in the vertex bytes, in bit order, one entry a vertex each (a morph target's delta once a
+    /// target), and the top 8 the count of morph targets (task D14). The page takes the bytes as the
     /// core does (the worker's core is handed them whole, `CoreMemory.tap`); its picking copy keeps the interleaved
     /// vertices only, which is where the positions are.
     pub fn mesh_alloc(

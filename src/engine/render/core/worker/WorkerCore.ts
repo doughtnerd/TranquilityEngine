@@ -59,7 +59,7 @@
  * Calls the module's `frame_begin`, `arena_ptr`, `packet_apply` and `results_ack` through `CoreHost.memory.call`:
  * `CoreHost.beginFrame` writes its records from the page's own objects, and the worker's records are the packet's.
  */
-import { CAPACITIES, DRAWABLE, FRAME_FLAGS, FRAME_SETTINGS, LOD_GROUP, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_NOT_READY, STATUS_OK, VIEW, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW } from "../abi";
+import { CAPACITIES, CLUSTER_PAGE, DRAWABLE, FRAME_FLAGS, FRAME_SETTINGS, LOD_GROUP, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_NOT_READY, STATUS_OK, VIEW, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW } from "../abi";
 import { createFrameStats } from "../../frameStats";
 import { CoreHost, type PlanResult } from "../CoreHost";
 import type { CoreDevice } from "../CoreMemory";
@@ -69,17 +69,18 @@ import { createDeviceProvider, type DeviceFailure, type DeviceProvider, type Dev
 import { lossUnderAttach } from "../gpu/lossUnderAttach";
 import type { Gpu } from "../gpu/webgpu";
 import { MAX_RESTARTS } from "../restartBound";
+import { DRAWN_COUNTER_NAMES, type DrawnCounter } from "../Results";
 import { WorkerPacer, workerClock, type WorkerClock } from "./pacing";
-import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker, type ToWorker, type Upload, type WorkerDraw } from "./protocol";
+import { WORKER_PROTOCOL, type ClusterStats, type FrameAnswers, type FromWorker, type ToWorker, type Upload, type WorkerCounters, type WorkerDraw } from "./protocol";
 import { RING, ReusedList } from "./reuse";
 import { WorkerAssets } from "./workerAssets";
 import { WorkerBuffers, type WorkerBufferAnswer } from "./workerBuffers";
-import { WorkerClusters } from "./workerClusters";
+import { ClusterAnswer, WorkerClusters } from "./workerClusters";
 import { WorkerOccluders } from "./workerOccluders";
+import { WorkerPalettes } from "./workerPalettes";
 import { WorkerPasses } from "./workerPasses";
 import { WorkerRefusals } from "./workerRefusals";
 import { WorkerRegistry } from "./workerRegistry";
-import { UnbuiltUploads } from "./workerUnbuilt";
 
 /** A `frame` message, as the pacer holds it until its animation frame. */
 type FrameMessage = Extract<ToWorker, { type: "frame" }>;
@@ -115,10 +116,31 @@ function blankAnswer(): Answer {
     readbacks: null,
     spares: null,
     refusedMeshes: null,
+    waitingMeshes: null,
+    lostMeshes: null,
+    waitingTextures: null,
+    lostTextures: null,
     refusedBuffers: null,
     impossibleBuffers: null,
     hostRefusals: 0,
+    counters: blankCounters(),
+    passesRan: null,
+    clusters: null,
   };
+}
+
+function blankCounters(): Mutable<WorkerCounters> {
+  return { gpuCulledInstances: 0, indirectDraws: 0, skinnedVertices: 0, terrainPatches: 0, terrainTiles: 0, clusterShadowInstances: 0, clusterShadowLayers: 0, clusterInstances: 0, clusters: 0, clusterTriangles: 0 };
+}
+
+function copyCounters(from: Readonly<Record<DrawnCounter, number>>, into: Record<DrawnCounter, number>): void {
+  for (let i = 0; i < DRAWN_COUNTER_NAMES.length; i++) into[DRAWN_COUNTER_NAMES[i]!] = from[DRAWN_COUNTER_NAMES[i]!];
+}
+
+function copyClusterStats(from: ClusterStats, into: Mutable<ClusterStats>): void {
+  into.clusterInstances = from.clusterInstances;
+  into.clusters = from.clusters;
+  into.clusterTriangles = from.clusterTriangles;
 }
 
 /** Where a packet's flags are ({@link PACKET_FLAGS}). */
@@ -202,8 +224,8 @@ export class WorkerCore {
   private readonly registry = new WorkerRegistry(this.refusals);
   /** The page's host passes declared in the core over those buffers (W12b, `workerPasses.ts`). */
   private readonly passes = new WorkerPasses(this.buffers.handles, this.refusals);
-  /** The uploads of the protocol no builder takes yet, refused by name and counted (seam S0i, `workerUnbuilt.ts`). */
-  private readonly unbuilt = new UnbuiltUploads();
+  /** The page's skin palettes, in the core's own arena (W12b, `workerPalettes.ts`). */
+  private readonly palettes = new WorkerPalettes(this.buffers.done);
   /** The null build's draw log, whose draws each answer carries (null on the GPU build, which keeps none). */
   private drawLog: DrawLog | null = null;
   /** A view of each packet buffer received, while it lives (`run`). */
@@ -410,6 +432,9 @@ export class WorkerCore {
     return this.heap;
   }
 
+  /** What the core last counted of what it drew, for each `framed` ({@link acknowledge}). */
+  private readonly counters = blankCounters();
+
   /** What `run` found, for the `framed` answer: one object, filled again each frame. */
   private readonly ran = { frame: 0, code: 0, dropped: false, executed: false, views: 0, ranges: 0, instances: 0, drawCalls: 0, triangles: 0, drawListsMs: 0, pipelinesMade: 0, shadersMade: 0, pipelinesPending: 0 };
 
@@ -520,6 +545,7 @@ export class WorkerCore {
       into.planned = taken.planned;
       into.drawables = taken.drawables;
       into.groups = taken.groups;
+      into.clusterPages = taken.clusterPages;
       a.answers = into;
     }
     a.draws = this.draws;
@@ -527,10 +553,23 @@ export class WorkerCore {
     a.spares = this.bufferAnswer.spares;
     this.assets.refusedMeshes(slot.refused);
     a.refusedMeshes = slot.refused.posted();
+    this.assets.waitingMeshes(slot.waitingMeshes);
+    a.waitingMeshes = slot.waitingMeshes.posted();
+    this.assets.lostMeshes(slot.lostMeshes);
+    a.lostMeshes = slot.lostMeshes.posted();
+    this.assets.waitingTextures(slot.waitingTextures);
+    a.waitingTextures = slot.waitingTextures.posted();
+    this.assets.lostTextures(slot.lostTextures);
+    a.lostTextures = slot.lostTextures.posted();
     this.buffers.refusedBuffers(slot.refusedBuffers, slot.impossibleBuffers);
     a.refusedBuffers = slot.refusedBuffers.posted();
     a.impossibleBuffers = slot.impossibleBuffers.posted();
-    a.hostRefusals = this.unbuilt.refused + this.refusals.count;
+    a.hostRefusals = this.refusals.count;
+    copyCounters(this.counters, slot.counters);
+    copyClusterStats(this.counters, slot.counters);
+    this.passes.ran(this.host, slot.passesRan);
+    a.passesRan = slot.passesRan.posted();
+    a.clusters = this.clusters.answer(slot.clusters);
     // What it transfers: the packet's buffer, the answers' when it has one, each readback's and each spare's.
     const transfer = slot.transfer;
     transfer.clear();
@@ -550,10 +589,17 @@ export class WorkerCore {
   }
 
   /** The answer objects, with the list each transfers (the file's notes on {@link answerOf}). */
-  private readonly answerRing = Array.from({ length: RING }, () => ({
-    answer: blankAnswer(),
-    answers: { buffer: new ArrayBuffer(0), planned: false, drawables: 0, groups: 0 } as Mutable<FrameAnswers>,
+  private readonly answerRing = Array.from({ length: RING }, blankAnswer).map((answer) => ({
+    answer,
+    counters: answer.counters as Mutable<WorkerCounters>,
+    passesRan: new ReusedList<number>(),
+    clusters: new ClusterAnswer(),
+    answers: { buffer: new ArrayBuffer(0), planned: false, drawables: 0, groups: 0, clusterPages: 0 } as Mutable<FrameAnswers>,
     refused: new ReusedList<number>(),
+    waitingMeshes: new ReusedList<number>(),
+    lostMeshes: new ReusedList<number>(),
+    waitingTextures: new ReusedList<number>(),
+    lostTextures: new ReusedList<number>(),
     refusedBuffers: new ReusedList<number>(),
     impossibleBuffers: new ReusedList<number>(),
     transfer: new ReusedList<Transferable>(),
@@ -570,7 +616,7 @@ export class WorkerCore {
   }
 
   /** The planned frame's answers for its `framed` (`protocol.ts`' `FrameAnswers`), filled by {@link takeAnswers}; a null buffer: none. */
-  private readonly taken: { buffer: ArrayBuffer | null; planned: boolean; drawables: number; groups: number } = { buffer: null, planned: false, drawables: 0, groups: 0 };
+  private readonly taken: { buffer: ArrayBuffer | null; planned: boolean; drawables: number; groups: number; clusterPages: number } = { buffer: null, planned: false, drawables: 0, groups: 0, clusterPages: 0 };
   /** The frame's draws from the draw log (the null build's), made by {@link takeAnswers}; null: none kept. */
   private draws: readonly WorkerDraw[] | null = null;
   /** The frame `run` planned (and did not refuse): its answers are read. */
@@ -578,8 +624,8 @@ export class WorkerCore {
 
   /**
    * The answers a game reads of the frame just run (`protocol.ts`' `FrameAnswers`): the drawables' `vis_mask` and the LOD
-   * groups' `level` and `hidden` as the plan left them, into the buffer the page handed with the frame (one made when
-   * it handed none, or one too small), and the draw log's draws (the null build only).
+   * groups' `level` and `hidden` as the plan left them, and the cluster pages' `wanted` and `drawn` as the marks read
+   * back in it did, into the buffer the page handed with the frame (one made when it handed none, or one too small), and the draw log's draws (the null build only).
    */
   private takeAnswers(message: FrameMessage): void {
     const host = this.host;
@@ -589,22 +635,29 @@ export class WorkerCore {
     if (!host || !this.planned) {
       taken.buffer = given;
       taken.planned = false;
-      taken.drawables = taken.groups = 0;
+      taken.drawables = taken.groups = taken.clusterPages = 0;
       return;
     }
+    this.clusters.look(host);
     const visMask = host.table(DRAWABLE).visMask, groups = host.table(LOD_GROUP);
     const drawables = visMask.length, count = groups.level.length;
-    const length = drawables * 4 + count * 2;
+    const marked = this.clusters.any && this.clusters.marks !== 0 ? host.table(CLUSTER_PAGE) : null, pages = marked?.wanted.length ?? 0;
+    const at = drawables * 4, pagesAt = Math.ceil((at + count * 2) / 4);
+    const length = (pagesAt + 2 * pages) * 4;
     const buffer = given && given.byteLength >= length ? given : new ArrayBuffer(Math.max(64, Math.ceil(length * 1.5 / 8) * 8));
     const words = this.answerWords(buffer), bytes = this.answerBytes!;
     words.set(visMask);
-    const at = drawables * 4;
     bytes.set(groups.level, at);
     bytes.set(groups.hidden, at + count);
+    if (marked) {
+      words.set(marked.wanted, pagesAt);
+      words.set(marked.drawn, pagesAt + pages);
+    }
     taken.buffer = buffer;
     taken.planned = true;
     taken.drawables = drawables;
     taken.groups = count;
+    taken.clusterPages = pages;
     this.draws = this.drawLog?.last() ?? null;
   }
 
@@ -649,8 +702,6 @@ export class WorkerCore {
     if (!bytes || bytes.length !== wanted) this.packetViews.set(buffer, (bytes = new Uint8Array(buffer, 0, wanted)));
     r.frame = bytes.length >= PACKET_HEADER.stride ? u32At(bytes, PACKET_HEADER.fields.frame.offset) : 0;
     if (!host || this.disposed) return STATUS_NOT_INITIALISED;
-    // The uploads no builder takes yet (protocol 12): refused by name, with or without a device, and counted.
-    this.unbuilt.refuse(uploads, this.warn);
     // The page's World went before this frame (V7): said to the core with or without a device, as the page says it once.
     if (uploads) for (let i = 0; i < uploads.length; i++) if (uploads[i]!.kind === "worldGone") host.forgetErrors();
     // Another page module's first rows (FX25, D34): what was said once of a row was of another object's.
@@ -683,6 +734,7 @@ export class WorkerCore {
       r.dropped = true; // the packet's rows never reached the tables
       return NOT_RUN;
     }
+    this.palettes.apply(host, uploads); // (into the arena `frame_begin` sized by the page's joints)
     // The frame arena is the page's size: the page packed into one as large (`packetFeed.ts`).
     const arena = call.arena_ptr() >>> 0;
     const room = u32At(bytes, PACKET_CAPACITIES_AT + CAPACITIES.fields.arenaBytes.offset);
@@ -753,6 +805,8 @@ export class WorkerCore {
     r.pipelinesPending = counts.pipelinesPending;
     r.shadersMade = (made - this.shadersSeen) >>> 0;
     this.shadersSeen = made;
+    copyCounters(counts, this.counters);
+    copyClusterStats(stats, this.counters);
   }
 
   /** How the owner's device is given to `core`: the browser build's `device_attach_web`, or the null build's recording device. */

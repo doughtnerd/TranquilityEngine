@@ -3,7 +3,7 @@
 // read back from the host the way the core's cluster plan reads them. The bytes cross through a port: one that
 // remembers what it was handed (and can refuse), and the core's own (`cluster_records`, `cluster_page`), with a mesh
 // the cluster builder made, whose state is read back from the core (`cluster_state`).
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { buildClusterMesh } from "../../../models/clusters/index";
 import type { ClusterMesh } from "../../../models/clusters/types";
 import type { LodSource } from "../../../models/lod/generate";
@@ -14,9 +14,9 @@ import { CoreHost } from "../CoreHost";
 import type { CoreFeed } from "../feeds";
 import { HostBuffers } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
-import { provideWorkerCalls, type WorkerCalls } from "../workerCalls";
+import { provideWorkerCalls, type ClusterRefusal, type ClusterWord, type WorkerCalls } from "../workerCalls";
 import { clusterRecords, clusterRecordsWords, HEADER_WORDS, PAGE_WORDS, RECORDS_MAGIC } from "./clusterRecords";
-import { ClusterRows, CoreClusterBytes, FETCHES, PAGE_FULL, PAGE_LATER, PAGE_TAKEN, type ClusterBytes } from "./clusterRows";
+import { ClusterRows, CoreClusterBytes, FETCHES, GRACE, PAGE_FULL, PAGE_LATER, PAGE_TAKEN, type ClusterBytes } from "./clusterRows";
 
 let host: CoreHost | null = null;
 let rows: ClusterRows;
@@ -222,7 +222,7 @@ function taking(): Port {
  * The core's marks of frame `frame`, as its frame writes them in the page rows of `mesh` and says them in its state:
  * the pages `wanted` and the pages `drawn`, by page index.
  */
-function mark(port: Port, mesh: ClusterMesh, frame: number, wanted: number[], drawn: number[]): void {
+function mark(port: { marks: number; wanted: number }, mesh: ClusterMesh, frame: number, wanted: number[], drawn: number[]): void {
   const p = host!.table(CLUSTER_PAGE), model = rows.modelOf(mesh);
   for (let at = 1; at < p.flags.length; at++) {
     if ((p.flags[at]! & CLUSTER_PAGE_FLAGS.LIVE) === 0 || p.model[at] !== model) continue;
@@ -1314,30 +1314,51 @@ describe("cluster records", () => {
   });
 });
 
-describe("cluster rows of a core in a worker, which answers nothing (W12b)", () => {
-  /** What went to the worker, in order: records `r`, a page's index, and `-r`, `-<index>` for the frees. */
+describe("cluster rows of a core in a worker, which answers later (W12b)", () => {
+  /** What went to the worker, in order: records `r`, a page's index, a threshold `e`, and `-r`, `-<index>` for the frees. */
   let sent: string[];
   /** Whether it takes pages now. */
   let taking: boolean;
+  /** What the worker's core said last, and what it refused that nobody heard of. */
+  let core: { -readonly [K in keyof ClusterWord]: ClusterWord[K] };
+  let refusals: [what: ClusterRefusal, model: number, page: number][];
+  let warn: MockInstance<typeof console.warn>;
 
   async function inWorker(): Promise<void> {
     sent = [];
     taking = true;
+    refusals = [];
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    core = {
+      lost: 0,
+      marks: 0,
+      wanted: 0,
+      limit: 0,
+      get refused() {
+        return refusals.length !== 0;
+      },
+      take: (each) => {
+        for (const refusal of refusals.splice(0)) each(...refusal);
+      },
+    };
     await makeHost({} as ClusterBytes); // (replaced below, by rows that choose their own port)
     provideWorkerCalls(host!, {
       clusterRecords: () => void sent.push("r"),
       clusterRecordsFree: () => void sent.push("-r"),
       clusterPage: (_model, page) => taking && (sent.push(String(page)), true),
       clusterPageFree: (_model, page) => void sent.push(`-${page}`),
+      clusterPixelError: (pixels) => void sent.push(`e${pixels}`),
+      clusters: core,
     } as Partial<WorkerCalls> as WorkerCalls);
     rows = new ClusterRows(host!);
     holder.rows = rows;
   }
   const taken = (): string[] => sent.splice(0);
+  const warned = (text: string): number => warn.mock.calls.filter((c) => String(c[0]).includes(text)).length;
   /** {@link tall}, whose records are written into a block here: of no node, group or cluster, as it has none. */
   const flat = (from?: Source): ClusterMesh => ({ ...tall(from), bvh: { count: 0 }, groups: { count: 0 }, clusters: { count: 0 } }) as unknown as ClusterMesh;
 
-  it("sends a mesh's records, then every page that has room, the coarsest first, with no view asking", async () => {
+  it("sends a mesh's records, then every page that has room, the coarsest first", async () => {
     await inWorker();
     const m = flat();
     rows.acquire(m);
@@ -1355,49 +1376,124 @@ describe("cluster rows of a core in a worker, which answers nothing (W12b)", () 
     expect(taken()).toEqual(["-r"]);
   });
 
-  it("reads the pages of a mesh whose bytes are a file's, each once what it rests on is in", async () => {
+  it("streams by the views' marks: a file's page is read when one wanted it, and the page drawn longest ago makes room", async () => {
     await inWorker();
     const s = source(), m = flat(s);
     const land = (): number[] => s.reads.splice(0).map((r) => (r.land(new Uint8Array(PAGE)), r.page));
+    budget = 3 * PAGE;
     rows.acquire(m);
     frame();
     expect(land()).toEqual([0]);
+    frame(3);
+    expect(land(), "no view wanted another").toEqual([]);
+    mark(core, m, 4, [1], [0]);
     frame();
     expect(land()).toEqual([1]);
     frame();
-    expect(land()).toEqual([2, 3]);
-    frame(3);
-    expect(land()).toEqual([]);
-    expect(taken()).toEqual(["r", "0", "1", "2", "3"]);
+    mark(core, m, 6, [2], [0, 1]);
+    frame();
+    expect(land()).toEqual([2]);
+    frame();
+    expect(taken()).toEqual(["r", "0", "1", "2"]);
+    // the view turns to page 3: page 2 leaves for it, but not before the marks can have seen it in, two frames later than on the page
+    for (let n = 9; n < 20; n++) {
+      mark(core, m, n, [3], [0, 1]);
+      frame();
+      if (s.reads.length !== 0) break;
+    }
+    expect(frameNo - 8, "frames since page 2 was placed").toBe(GRACE + 3);
+    expect(land()).toEqual([3]);
+    frame();
+    expect(taken()).toEqual(["-2", "3"]);
   });
 
-  it("leaves out the finest pages the budget has no room for, said once, and sends them once a mesh leaves", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("goes back to the plain mesh when the worker's core refused the records after all, and offers them once another mesh went", async () => {
     await inWorker();
-    budget = 5 * PAGE;
     const m = flat(), other = flat();
+    rows.acquire(other);
+    rows.acquire(m, "statue.glb");
+    frame();
+    const model = rows.modelOf(m), before = rows.version;
+    expect(rows.drawn(m)).toBe(true);
+    taken();
+    refusals.push(["records", model, 0]);
+    frame();
+    expect(rows.drawn(m)).toBe(false);
+    expect(rows.drawn(other)).toBe(true);
+    expect(rows.version).not.toBe(before);
+    expect([host!.table(CLUSTER_MODEL).data[rowOf(model)], resident(model)]).toEqual([0, [false, false, false, false]]);
+    expect(warned('the cluster mesh "statue.glb"\'s records did not reach the render core')).toBe(1);
+    expect(taken().at(-1)).toBe("-r");
+    frame(3);
+    expect(taken()).toEqual([]);
+    rows.release(other);
+    frame();
+    expect(taken()).toEqual(["-r", "r", "0", "1", "2", "3"]);
+    expect(rows.drawn(m)).toBe(true);
+  });
+
+  it("takes a page the pool had no room for out again: a root makes room for itself, another waits for a view's wish", async () => {
+    await inWorker();
+    const m = flat(), other = flat();
+    rows.acquire(other);
     rows.acquire(m);
     frame();
-    rows.acquire(other);
-    frame(3);
-    expect(resident(rows.modelOf(m))).toEqual([true, true, true, true]);
-    expect(resident(rows.modelOf(other))).toEqual([true, false, false, false]);
-    expect(warn.mock.calls.filter((c) => String(c[0]).includes("left out"))).toHaveLength(1);
-    rows.release(m);
-    frame(2);
-    expect(resident(rows.modelOf(other))).toEqual([true, true, true, true]);
+    mark(core, other, 1, [], [0, 1, 2]); // (page 3 of it was never drawn)
+    frame(GRACE + 3);
+    taken();
+    refusals.push(["full", rows.modelOf(m), 3], ["full", rows.modelOf(m), 0]);
+    frame();
+    // all of it out (each page rests on the root), the other mesh's page not drawn makes room, and the root goes again
+    expect(taken().filter((w) => !w.startsWith("-"))).toEqual(["0"]);
+    expect(resident(rows.modelOf(other))).toEqual([true, true, true, false]);
+    expect(resident(rows.modelOf(m))).toEqual([true, false, false, false]);
+    expect(rows.drawn(m)).toBe(true);
   });
 
-  it("sends records and pages again, once, after a device replaced, as the worker may be another", async () => {
+  it("leaves a page whose write the device refused out, and a mesh whose coarsest it is draws plain", async () => {
     await inWorker();
+    const m = flat(), other = flat();
+    rows.acquire(m);
+    rows.acquire(other);
+    frame();
+    refusals.push(["unwritten", rows.modelOf(m), 2], ["unwritten", rows.modelOf(other), 0]);
+    frame(3);
+    expect(resident(rows.modelOf(m))).toEqual([true, true, false, true]);
+    expect([rows.drawn(m), rows.drawn(other)]).toEqual([true, false]);
+    expect([warned("the device refused a page of"), warned("coarsest page: it draws as a plain mesh")]).toEqual([1, 1]);
+  });
+
+  it("goes by the pool's limit of the worker's device once that is said, and says the tier's budget is over it only then", async () => {
+    await inWorker();
+    budget = 200 * 1024 * 1024;
+    // a root more than the pool every device has holds
+    const big = 130 * 1024 * 1024, m = flat();
+    const wide = { ...m, pages: { ...m.pages, byteLength: Uint32Array.of(big, PAGE, PAGE, PAGE) }, pageBytes: new Uint8Array(big + PAGE) } as ClusterMesh;
+    rows.acquire(wide);
+    frame(2);
+    expect(taken()).toEqual(["r"]);
+    core.limit = 150 * 1024 * 1024;
+    frame();
+    expect(taken()).toEqual(["0", "1", "2", "3"]);
+    expect(rows.drawn(wide)).toBe(true);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringContaining("(200 MB) is more than the render core's cluster pool holds on this device (150 MB)")]);
+  });
+
+  it("sends records, pages and the threshold again, once, after a device replaced, as the worker may be another", async () => {
+    await inWorker();
+    threshold = 2;
     const m = flat();
     rows.acquire(m);
     frame(2);
-    taken();
+    expect(taken()).toEqual(["e2", "r", "0", "1", "2", "3"]);
     host!.attachNullDevice();
     frame(3);
-    expect(taken().filter((w) => !w.startsWith("-"))).toEqual(["r", "0", "1", "2", "3"]);
+    expect(taken().filter((w) => !w.startsWith("-"))).toEqual(["e2", "r", "0", "1", "2", "3"]);
     expect(rows.drawn(m)).toBe(true);
+    // a pool the same core lost: the pages alone
+    core.lost++;
+    frame(3);
+    expect(taken().filter((w) => !w.startsWith("-"))).toEqual(["0", "1", "2", "3"]);
   });
 });
 
@@ -1426,10 +1522,10 @@ describe("cluster rows over the core's own port", () => {
     expect(state()[5]).toBe(version);
     // no view culls these clusters: the core has read no marks back, and the port says so
     expect(state().slice(6)).toEqual([0, 0, 0]);
-    const said = { lost: -1, marks: -1, wanted: -1, unwritten: -1 };
+    const said = { lost: -1, marks: -1, wanted: -1, unwritten: -1, limit: -1 };
     const port = new CoreClusterBytes(host!);
     port.state(said);
-    expect(said).toEqual({ lost: 0, marks: 0, wanted: 0, unwritten: 0 });
+    expect(said).toEqual({ lost: 0, marks: 0, wanted: 0, unwritten: 0, limit: 0 });
     expect(port.unwritten(new Uint32Array(2))).toBe(0);
 
     // the last user gone: the core forgets the model and its pages

@@ -136,6 +136,9 @@ export class WorkerBuffers {
     if (spares) for (let i = 0; i < spares.length; i++) this.pool.give(spares[i]!);
   }
 
+  /** Another upload's bytes, read by whoever applies it (`workerPalettes.ts`): their buffer goes back to the page with the frame's own. */
+  readonly done = (bytes: ArrayBuffer): void => this.ring[this.filling]!.spares.push(bytes);
+
   /**
    * The frame's buffers, before its packet: made (once a number), written, freed, in the uploads' order. Called with
    * null too (a frame that carries none): the buffers of a device since replaced are forgotten before the rows are mapped.

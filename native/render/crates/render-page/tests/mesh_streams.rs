@@ -1,9 +1,9 @@
 //! A mesh of several streams on the page-side module (CM3 task W12a; layout revision 11, ruling R108): `mesh_alloc`'s
-//! `layout` carries the `mesh_streams` bits in its high 16 bits, and the vertex bytes are the interleaved vertices
-//! then each stream's entries. The page takes such a mesh as the core's geometry does (so the worker's core is handed
-//! its bytes, `CoreMemory.tap`), refuses what the core refuses, and picks it on its interleaved positions, exactly as
-//! the same mesh of one stream. Through the calls a host makes: the columns at `column_ptr`, then `mesh_alloc`,
-//! `mesh_commit` and `query_ray`.
+//! `layout` carries the `mesh_streams` bits above its low 16 (and in the top 8 the count of morph targets), and the
+//! vertex bytes are the interleaved vertices then each stream's entries. The page takes such a mesh as the core's
+//! geometry does (so the worker's core is handed its bytes, `CoreMemory.tap`), refuses what the core refuses, and picks
+//! it on its interleaved positions, exactly as the same mesh of one stream. Through the calls a host makes: the columns
+//! at `column_ptr`, then `mesh_alloc`, `mesh_commit` and `query_ray`.
 
 use render_abi::tables::{
     drawable_flags, mesh_flags, mesh_index_format, mesh_streams, mesh_vertex_layout,
@@ -62,15 +62,26 @@ fn page() -> Page {
     page
 }
 
+/// The morph targets of a mesh here that has any.
+const MORPHS: u32 = 2;
+
 /// The quad's vertex bytes: its positions, then for each stream of `mask` in bit order an entry a vertex of the
 /// stream's size filled with `9.0` (no position is 9, so a picker that read a stream as a position would miss).
 fn vertex_bytes(mask: u16) -> Vec<u8> {
     let mut out: Vec<u8> = QUAD.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
-    for bit in [mesh_streams::TANGENT, mesh_streams::UV2, mesh_streams::COLOR] {
+    let wide = mask & mesh_streams::JOINTS_8 != 0;
+    for bit in [
+        mesh_streams::TANGENT,
+        mesh_streams::UV2,
+        mesh_streams::COLOR,
+        mesh_streams::JOINTS,
+        mesh_streams::MORPHS,
+    ] {
         if mask & bit == 0 {
             continue;
         }
-        let floats = render_abi::tables::mesh_stream_bytes(bit, false) / 4;
+        let entries = if bit == mesh_streams::MORPHS { MORPHS } else { 1 };
+        let floats = render_abi::tables::mesh_stream_bytes(bit, wide) / 4 * entries;
         for _ in 0..QUAD.len() as u32 * floats {
             out.extend_from_slice(&9.0f32.to_le_bytes());
         }
@@ -82,7 +93,8 @@ fn vertex_bytes(mask: u16) -> Vec<u8> {
 fn commit(page: &mut Page, mask: u16) -> bool {
     let vertex = vertex_bytes(mask);
     let index: Vec<u8> = INDICES.iter().flat_map(|i| i.to_le_bytes()).collect();
-    let layout = u32::from(mesh_vertex_layout::POSITION) | (u32::from(mask) << 16);
+    let targets = if mask & mesh_streams::MORPHS != 0 { MORPHS } else { 0 };
+    let layout = u32::from(mesh_vertex_layout::POSITION) | (u32::from(mask) << 16) | (targets << 24);
     let Some(room) = page.mesh_alloc(1, vertex.len() as u32, index.len() as u32, layout) else {
         return false;
     };
@@ -118,6 +130,10 @@ fn a_mesh_of_several_streams_is_taken_and_picked_on_its_positions_as_the_same_me
         mesh_streams::COLOR,
         mesh_streams::TANGENT | mesh_streams::UV2,
         mesh_streams::TANGENT | mesh_streams::UV2 | mesh_streams::COLOR,
+        // a skinned mesh's and a morphed one's (task D14: what the skin kernel of the worker's core reads)
+        mesh_streams::JOINTS,
+        mesh_streams::JOINTS | mesh_streams::JOINTS_8,
+        mesh_streams::TANGENT | mesh_streams::JOINTS | mesh_streams::MORPHS,
     ];
     let probes = [(0.25, 0.5), (-0.9, -0.9), (0.99, 0.0), (1.5, 0.0)];
     let mut plain = None;
@@ -144,9 +160,9 @@ fn what_the_core_refuses_the_page_refuses() {
     let mut page = page();
     let index = INDICES.len() as u32 * 4;
     let position = u32::from(mesh_vertex_layout::POSITION);
-    // storage reads are never vertex streams of a mesh's bytes (the core's `passes/geometry.rs`)
-    for bit in [mesh_streams::JOINTS, mesh_streams::JOINTS_8, mesh_streams::MORPHS] {
-        let bytes = vertex_bytes(0).len() as u32 + 4 * 64;
+    // eight influences without joints, and morphs without a count of targets (the core's `passes/geometry.rs`)
+    for bit in [mesh_streams::JOINTS_8, mesh_streams::MORPHS] {
+        let bytes = 12 * 36 * 60; // (whole vertices either way)
         assert!(
             page.mesh_alloc(1, bytes, index, position | (u32::from(bit) << 16)).is_none(),
             "stream {bit:#x}"

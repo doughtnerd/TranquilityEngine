@@ -15,7 +15,8 @@ mod kinds_host;
 use clusters_frame_host::{page_bytes, World};
 use clusters_host::{within, Model, PAGES};
 use kinds_host::{COLOUR, GEOMETRY};
-use render_abi::drawable_flags;
+use render_abi::tables::counters_kind;
+use render_abi::{drawable_flags, Counters, RingHeader, WireRecord};
 use render_core::clusters::layout::*;
 use render_core::clusters::plan;
 use render_core::clusters::store::{
@@ -1173,6 +1174,66 @@ fn the_marks_are_read_back_after_the_frame_s_last_cut_and_reach_the_store() {
     assert_eq!(counted, [0, 0]);
     assert!(of > frame && of <= frame + 5, "marks of frame {of}, asked from {frame} on");
     assert_eq!([world.page_frames(0), world.page_frames(1)], [[0, 0]; 2]);
+}
+
+/// The clusters' `Counters` records on the results ring, oldest first.
+fn cluster_counters(world: &mut World) -> Vec<Counters> {
+    let at = render_core::results::results_ptr(&mut world.scene.host.core.frame.results);
+    assert!(!at.is_null());
+    // SAFETY: a ring starts with its header record, and its data is `capacity` bytes, `RING_DATA` after it.
+    let (header, data) = unsafe {
+        let header = RingHeader::decode(std::slice::from_raw_parts(at, RingHeader::STRIDE as usize)).unwrap();
+        let from = at.add(render_core::results::RING_DATA as usize);
+        (header, std::slice::from_raw_parts(from, header.capacity as usize))
+    };
+    let (mut tail, mut out) = (header.tail as usize, Vec::new());
+    while tail != header.head as usize {
+        let end = data.len() - tail < 4;
+        let opcode = if end { 0 } else { u16::from_le_bytes([data[tail], data[tail + 1]]) };
+        if opcode == 0 {
+            tail = 0; // the rest of the ring is skipped: the next record is at its start
+            continue;
+        }
+        let kind = render_abi::FAMILY.records.iter().find(|r| r.opcode == opcode).unwrap();
+        if opcode == Counters::OPCODE {
+            let record = Counters::decode(&data[tail..tail + kind.stride as usize]).unwrap();
+            if record.kind == counters_kind::CLUSTERS {
+                out.push(record);
+            }
+        }
+        tail = (tail + kind.stride as usize) % data.len();
+    }
+    out
+}
+
+#[test]
+fn what_the_views_counters_say_is_drawn_reaches_the_host_as_a_counters_record() {
+    // K-c: `Graphics.frameStats.clusters` and the two beside it read these records' first three values
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let log = world.next(&mut kinds);
+    let counted = bound(&world, computes(&log, LATE_CUT_LABEL)[0], 7);
+    // no kernel runs on this device: what the cuts would have counted of the first two views, in the buffer they
+    // count in
+    let mut words = [0u32; 2 * COUNTERS_WORDS];
+    for (view, [instances, clusters, triangles]) in [[2, 30, 400], [1, 5, 70]].into_iter().enumerate() {
+        let at = view * COUNTERS_WORDS;
+        words[at + COUNTER_VISIBLE_INSTANCES] = instances;
+        words[at + COUNTER_VISIBLE_CLUSTERS] = clusters;
+        words[at + COUNTER_TRIANGLES] = triangles;
+        words[at + COUNTER_TESTED_CLUSTERS] = 9_999;
+    }
+    world.scene.device.kernels_wrote = Some((counted, le(&words)));
+    let mut said = Vec::new();
+    for _ in 0..6 {
+        world.frame(&mut kinds);
+        said.extend(cluster_counters(&mut world));
+    }
+    let of_them = said.iter().find(|record| record.values[0] != 0).expect("the counts read back");
+    assert_eq!(of_them.values, [3, 35, 470, 0, 0, 0, 0, 0]);
+    let now = world.scene.host.core.frame.settings.frame;
+    assert!(of_them.frame < now && of_them.frame + 6 >= now, "of frame {}, read by {now}", of_them.frame);
 }
 
 #[test]

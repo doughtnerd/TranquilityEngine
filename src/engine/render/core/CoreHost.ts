@@ -416,6 +416,12 @@ const REFUSED_FOR_GOOD = 2;
 /** `mesh_commit`'s answers of a mesh whose memory the device has yet to vouch for, and had not (`MESH_WAITS`, `MESH_LOST`). */
 const MESH_WAITS = 3, MESH_LOST = 4;
 
+/**
+ * What became of a mesh's last bytes in the core that draws, in {@link CoreHost.meshAnswer}'s words, as the page host of a
+ * World drawn in a worker is told it; and `"sent"`: they are on their way there.
+ */
+export type MeshWord = "sent" | "waits" | "taken" | "lost" | "refused";
+
 /** How a host is made ({@link CoreHost.create}). */
 export interface CoreHostOptions {
   /**
@@ -450,10 +456,11 @@ export interface CoreHostOptions {
    */
   readonly warn?: (text: string) => void;
   /**
-   * Task FX25 (Q13, Q20), the page host of a World drawn in a worker: whether the core that draws has taken mesh `mesh`'s
-   * last bytes, which {@link CoreHost.meshCommit} then answers in place of this module, which has no device.
+   * Task FX25 (Q13, Q20; Q34), the page host of a World drawn in a worker: what became of mesh `mesh`'s last bytes in
+   * the core that draws, which {@link CoreHost.meshCommit} and {@link CoreHost.meshAnswer} then answer with in place of
+   * this module, which has no device.
    */
-  readonly meshTaken?: (mesh: number) => boolean;
+  readonly meshTaken?: (mesh: number) => MeshWord;
   /** Task FX17: the place kept for this owner when its last host went ({@link CoreHost.disposeKeeping}); spent by a host made with it. */
   readonly place?: KeptPlace;
 }
@@ -644,7 +651,7 @@ export class CoreHost {
     /** What tells the owner of this host's death when another host finds it (`CoreHostOptions.died`); null: nobody asked. */
     readonly died: (() => void) | null,
     /** Whether the core that draws this host's rows took a mesh (`CoreHostOptions.meshTaken`); null: this one draws them. */
-    private readonly meshTaken: ((mesh: number) => boolean) | null,
+    private readonly meshTaken: ((mesh: number) => MeshWord) | null,
     warn: ((text: string) => void) | undefined,
   ) {
     this.meshes = new MeshWriter(memory, this.open);
@@ -1231,7 +1238,13 @@ export class CoreHost {
     this.refusedForGood = answer === REFUSED_FOR_GOOD;
     this.waits = answer === MESH_WAITS;
     this.readErrors();
-    return answer !== 0 && !this.refusedForGood && answer !== MESH_LOST && (this.meshTaken === null || this.meshTaken(mesh));
+    if (this.meshTaken !== null) {
+      // (lost before the page heard it was taken: taken here, and the next question says what became of it)
+      const word = this.meshTaken(mesh);
+      this.waits = word === "waits" || word === "lost";
+      return this.waits || word === "taken";
+    }
+    return answer !== 0 && !this.refusedForGood && answer !== MESH_LOST;
   }
 
   /**
@@ -1247,9 +1260,14 @@ export class CoreHost {
    * Task Q34: what became of mesh row `mesh`, taken by a {@link meshCommit} that {@link meshWaits}; asked once a frame
    * while it is `"waits"`. `"taken"`: the device has it. `"lost"`: it had no memory for it, and the bytes are gone; the
    * core said so by the mesh's name, draws it no more, and is given them again ({@link meshAlloc}): it keeps those until
-   * the device has them. `"refused"`: refused as a {@link meshCommit} that answers false.
+   * the device has them. `"refused"`: refused as a {@link meshCommit} that answers false. On the page host of a World
+   * drawn in a worker it is the worker's core's answer, as of its last `framed`.
    */
   meshAnswer(mesh: number): "waits" | "taken" | "lost" | "refused" {
+    if (this.meshTaken !== null) {
+      const word = this.meshTaken(mesh);
+      return word === "sent" ? "waits" : word;
+    }
     const answer = this.memory.call.mesh_commit(mesh) as number | undefined;
     this.refusedForGood = answer === REFUSED_FOR_GOOD;
     this.readErrors();

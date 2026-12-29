@@ -16,6 +16,7 @@ import type { WorkerClock } from "./pacing";
 import { PacketFeed, type PacketSink } from "./packetFeed";
 import { PageBuffers } from "./pageBuffers";
 import { PageMeshes } from "./pageMeshes";
+import { PageTextures } from "./pageTextures";
 import { PageUploads } from "./pageUploads";
 import { WORKER_PROTOCOL, type FromWorker } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
@@ -90,7 +91,7 @@ async function pageAndWorker() {
   const packets = new PacketFeed(sink);
   const page = await CoreHost.create([arena, packets], { device: "page", packets: true });
   hosts.push(page);
-  const uploads = new PageUploads(new PageMeshes());
+  const uploads = new PageUploads(new PageMeshes(), new PageTextures());
   const port = new PageBuffers(page, uploads);
   provideBuffers(page, port);
   const clock = new StepClock();
@@ -133,7 +134,7 @@ async function pageAndWorker() {
 
 describe("a mesh's geometry freed on the page (W12a)", () => {
   it("goes as a meshFree with the next frame, in place of its bytes when they had not gone yet", () => {
-    const uploads = new PageUploads(new PageMeshes());
+    const uploads = new PageUploads(new PageMeshes(), new PageTextures());
     uploads.meshCommitted(5, 3, 32, 12, new ArrayBuffer(44));
     uploads.meshCommitted(6, 3, 32, 12, new ArrayBuffer(44));
     uploads.meshFreed(5); // committed and freed in one frame: its bytes never cross

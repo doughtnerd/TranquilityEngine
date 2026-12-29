@@ -33,7 +33,8 @@
 //! | `frame_open`, `table_try_alloc`, `table_free`, `table_stale` | A0 | the scene's, as the core's |
 //! | `arena_ptr`, `packet_pack` | A0 | the frame arena, [`Page::pack`] (the scene's stage and the packet) |
 //! | `diagnostics` | A0 | [`Page::diagnostics`] |
-//! | `results_ptr`, `errors_ptr`, `seam_masks_ptr`, `skin_palette_ptr` | A0 | 0: the page has none of them |
+//! | `results_ptr`, `errors_ptr`, `seam_masks_ptr` | A0 | 0: the page has none of them |
+//! | `skin_palette_ptr` | A0 | the page's palette arena (`palettes.rs`, task W12b) |
 //! | `results_ack`, `errors_ack` | A0 | nothing |
 //! | `plan_views` | A0 | [`Page::plan_views`] (`render_plan::views::plan_block`) |
 //! | `mesh_alloc`, `mesh_commit` | A1 | [`Page::mesh_alloc`], [`Page::mesh_commit`] (the geometry store) |
@@ -58,6 +59,7 @@ use render_plan::query::{DownGrid, QueryRay, QueryRect, RayHit, DOWN_BYTES_PER_R
 
 mod frame;
 mod page;
+mod palettes;
 /// The core's scene module, from its own source (see the crate's doc). Parts of it the page never calls (the packet's
 /// `apply` and `merge`, the published table accessors) are compiled and left unused.
 #[allow(dead_code, unused_imports, clippy::all)]
@@ -294,10 +296,11 @@ pub extern "C" fn seam_masks_ptr() -> u32 {
     0
 }
 
-/// `skin_palette_ptr() -> u32` (A0): 0, the page has no palette arena (the core answers 0 while it has none).
+/// `skin_palette_ptr() -> u32` (A0): the page's palette arena, 0 before a frame asked for a joint (as the core's).
+/// Stale after the next `frame_begin`.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn skin_palette_ptr() -> u32 {
-    0
+    with(0, |p| address(p.palette_ptr()))
 }
 
 /// `frame_begin(capacities_ptr, settings_ptr) -> u32` (A1): reads the `Capacities` and `FrameSettings` wire records

@@ -202,11 +202,11 @@ describe("the worker's core takes every revision-11 table the page fills (W12a)"
 
 describe("the page's handles in the worker's rows are the worker core's own (D2)", { timeout: 60_000 }, () => {
   // The page's handles, in an order and with numbers the worker's core never hands out alike.
-  const TEXTURE_A = (3 << 16) | 7, TEXTURE_B = (2 << 16) | 9, TEXTURE_C = (5 << 16) | 4;
+  const TEXTURE_A = (3 << 16) | 7, TEXTURE_B = (2 << 16) | 9, TEXTURE_C = (5 << 16) | 4, TEXTURE_D = (4 << 16) | 6, TEXTURE_E = (6 << 16) | 8;
   const BUFFER_A = 41, BUFFER_B = 42;
   const level = (texture: number): Upload => ({ kind: "texture", texture, width: 4, height: 2, layers: 1, format: 2, mips: 1, mip: 0, layer: 0, bytes: new Uint8Array(32).fill(9).buffer });
   const buffer = (number: number): Upload => ({ kind: "buffer", buffer: number, size: 256, usage: BUFFER_USAGE.UNIFORM | BUFFER_USAGE.COPY_DST, offset: 0, bytes: null });
-  const PAGES = [TEXTURE_A, TEXTURE_B, TEXTURE_C, BUFFER_A, BUFFER_B];
+  const PAGES = [TEXTURE_A, TEXTURE_B, TEXTURE_C, TEXTURE_D, TEXTURE_E, BUFFER_A, BUFFER_B];
 
   /** Every value of `handles` a handle of the core's own: not 0, no page handle, and no two alike. */
   const ownAndApart = (...handles: number[]): void => {
@@ -275,6 +275,39 @@ describe("the page's handles in the worker's rows are the worker core's own (D2)
     expect(read()).toEqual([second, second]);
     await frame([{ kind: "bufferFree", buffer: BUFFER_B }]);
     expect(read()).toEqual([0, 0]);
+  });
+
+  it("a terrain's height, two splat maps and two arrays, and its details' instances (W12b)", async () => {
+    const { page, worker, frame } = await pageAndWorker();
+    expect(page.reserve(TERRAIN.id, 4)).toBe(true);
+    expect(page.reserve(TERRAIN_DETAIL.id, 4)).toBe(true);
+    const terrain = page.alloc(TERRAIN.id), detail = page.alloc(TERRAIN_DETAIL.id);
+    const at = page.meshes.markWritten(TERRAIN, terrain), t = page.memory.views(TERRAIN);
+    t.height[at] = TEXTURE_A;
+    t.splat.set([TEXTURE_B, TEXTURE_C], at * 2);
+    t.albedo[at] = TEXTURE_D;
+    t.normal[at] = TEXTURE_E;
+    t.owner[at] = TEXTURE_A; // an entity id that is a number of a texture's too: not a handle
+    page.memory.views(TERRAIN_DETAIL).instances[page.meshes.markWritten(TERRAIN_DETAIL, detail)] = BUFFER_A;
+    const array = (texture: number, layer: number): Upload => ({ ...(level(texture) as Extract<Upload, { kind: "texture" }>), layers: 2, layer });
+    const read = (): number[] => {
+      const w = worker.views(TERRAIN), row = index(terrain);
+      return [w.height[row]!, w.splat[row * 2]!, w.splat[row * 2 + 1]!, w.albedo[row]!, w.normal[row]!, worker.views(TERRAIN_DETAIL).instances[index(detail)]!];
+    };
+    // the rows come first, as the page's writer writes them once its own module took the bytes; the normals follow
+    await frame([level(TEXTURE_C), array(TEXTURE_D, 0), array(TEXTURE_D, 1), level(TEXTURE_B), level(TEXTURE_A)]);
+    const first = read();
+    ownAndApart(...first.slice(0, 4));
+    expect(first.slice(4)).toEqual([0, 0]);
+    // no row written: the normals' array and the instances' buffer are named by the rows from the frame that made them
+    await frame([array(TEXTURE_E, 0), array(TEXTURE_E, 1), buffer(BUFFER_A)]);
+    const all = read();
+    expect(all.slice(0, 4)).toEqual(first.slice(0, 4));
+    ownAndApart(...all.slice(0, 5));
+    ownAndApart(all[5]!);
+    expect(worker.views(TERRAIN).owner[index(terrain)]).toBe(TEXTURE_A);
+    await frame([{ kind: "textureFree", texture: TEXTURE_D }, { kind: "bufferFree", buffer: BUFFER_A }]);
+    expect(read()).toEqual([...all.slice(0, 3), 0, all[4], 0]);
   });
 
   it("a material's eight further textures and its values' buffer, the values' other words as they came", async () => {

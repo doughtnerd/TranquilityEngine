@@ -4,9 +4,11 @@
  * `meshCommit`, `worldRows.ts`; a mesh's geometry freed; texture levels through the `texture_*` calls,
  * `materialTextures.ts`), which the module takes and keeps no copy of, and what the page's host code asks of the
  * worker's buffers (`pageBuffers.ts`: buffers made, written and freed, readbacks asked, and the readbacks' buffers handed
- * back) and of the calls only a core has (`pageCalls.ts`: registrations, host passes, clusters, occluders). The module's memory hands each byte upload to this outbox as the caller's bytes copied into a buffer of their
- * own (`CoreMemory.tap`); the outbox holds them, in the order they were made, until the next frame that is sent, which
- * carries them with its packet ({@link PageUploads.take}) and transfers their buffers: the page keeps nothing.
+ * back) and of the calls only a core has (`pageCalls.ts`: registrations, host passes, clusters, occluders). The
+ * module's memory hands each byte upload to this outbox as the caller's bytes copied into a buffer of their own
+ * (`CoreMemory.tap`); the outbox holds them, in the order they were made, until the next frame that is sent, which
+ * carries them with its packet ({@link PageUploads.take}) and transfers their buffers: the page keeps nothing. What it
+ * takes and frees of a mesh or a texture it tells `pageMeshes.ts` and `pageTextures.ts`, which await the worker's answer.
  *
  * **Once each.** A mesh committed again before the frame that carries it was sent goes once, with its last bytes; a
  * mesh freed before then sends only its free; a texture's level written again likewise (a level is of one layer:
@@ -24,11 +26,12 @@
  * one begins by freeing what this one left in the worker ({@link PageUploads.succeed}).
  *
  * **A steady frame allocates nothing here:** a frame with nothing to carry costs nothing, and one that carries only the
- * steady traffic (a buffer written, a readback asked, a readback's buffer handed back, each frame) reuses its records
- * and its lists (`reuse.ts`: a list is filled again {@link RING} frames sent after it was posted).
+ * steady traffic (a buffer written, a readback asked, a readback's buffer handed back, the skin palettes, each frame)
+ * reuses its records and its lists (`reuse.ts`: a list is filled again {@link RING} frames sent after it was posted).
  */
 import type { UploadTap } from "../CoreMemory";
 import type { PageMeshes } from "./pageMeshes";
+import type { PageTextures } from "./pageTextures";
 import type { Upload } from "./protocol";
 import { RING, ReusedList } from "./reuse";
 
@@ -46,6 +49,8 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 type BufferUpload = Mutable<Extract<Upload, { kind: "buffer" }>>;
 type BufferFreeUpload = Mutable<Extract<Upload, { kind: "bufferFree" }>>;
 type ReadbackUpload = Mutable<Extract<Upload, { kind: "readback" }>>;
+type PaletteUpload = Mutable<Extract<Upload, { kind: "palette" }>>;
+const EMPTY = new ArrayBuffer(0);
 
 /** One frame's worth of the outbox: its uploads, every buffer to transfer with them, and the spares among those. */
 interface Slot {
@@ -82,11 +87,18 @@ export class PageUploads implements UploadTap {
   private readonly freeBuffers = new ReusedList<BufferUpload>();
   private readonly freeFrees = new ReusedList<BufferFreeUpload>();
   private readonly freeReadbacks = new ReusedList<ReadbackUpload>();
+  private readonly freePalettes = new ReusedList<PaletteUpload>();
   /** What {@link take} returns: one object, filled again. */
   private readonly taken: TakenUploads = { uploads: null, transfer: null, spares: null };
 
-  /** @param told what the page half knows of the meshes the worker took (`pageMeshes.ts`): told of each handed over and freed here */
-  constructor(private readonly told: PageMeshes) {}
+  /**
+   * What the page half knows of the meshes and the textures the worker took (`pageMeshes.ts`, `pageTextures.ts`): told
+   * of each handed over and freed here.
+   */
+  constructor(
+    private readonly told: PageMeshes,
+    private readonly toldTextures: PageTextures,
+  ) {}
 
   private get slot(): Slot {
     return this.ring[this.filling]!;
@@ -141,12 +153,14 @@ export class PageUploads implements UploadTap {
     const shape = this.shapes.get(texture);
     if (!shape) return; // not a texture this outbox saw made: the module refuses such a write
     this.withdraw((u) => u.kind === "texture" && u.texture === texture && u.mip === mip && u.layer === layer);
+    this.toldTextures.committed(texture);
     this.add({ kind: "texture", texture, width: shape.width, height: shape.height, layers: shape.layers, format: shape.format, mips: shape.mips, mip, layer, bytes }, bytes);
   }
 
   textureFreed(texture: number): void {
     this.shapes.delete(texture);
     this.withdraw((u) => u.kind === "texture" && u.texture === texture);
+    this.toldTextures.freed(texture);
     this.slot.uploads.push({ kind: "textureFree", texture });
   }
 
@@ -180,6 +194,14 @@ export class PageUploads implements UploadTap {
     u.size = size;
     u.channel = channel;
     this.slot.uploads.push(u);
+  }
+
+  /** The skin palettes' first `joints` joints, at the start of `bytes`, for the frame being sent (`pagePalettes.ts`). */
+  palette(joints: number, bytes: ArrayBuffer): void {
+    const u = this.freePalettes.length > 0 ? this.freePalettes.pop() : ({ kind: "palette" } as PaletteUpload);
+    u.joints = joints;
+    u.bytes = bytes;
+    this.add(u, bytes);
   }
 
   /** Every buffer number so far is dead (`pageBuffers.ts`): what was asked of them and is not sent yet is not sent. */
@@ -246,6 +268,10 @@ export class PageUploads implements UploadTap {
         this.freeBuffers.push(u as BufferUpload);
       } else if (u.kind === "bufferFree") this.freeFrees.push(u as BufferFreeUpload);
       else if (u.kind === "readback") this.freeReadbacks.push(u as ReadbackUpload);
+      else if (u.kind === "palette") {
+        (u as PaletteUpload).bytes = EMPTY;
+        this.freePalettes.push(u as PaletteUpload);
+      }
     }
     uploads.clear();
     slot.transfer.clear();

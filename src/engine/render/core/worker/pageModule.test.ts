@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { DRAWABLE, LIGHT, STATUS_OK, TABLES, VIEW } from "../abi";
 import { CoreMemory } from "../CoreMemory";
 import { PageMeshes } from "./pageMeshes";
+import { PageTextures } from "./pageTextures";
 import { PageUploads } from "./pageUploads";
 
 describe("the page-side module as a build of the core's memory", () => {
@@ -43,7 +44,7 @@ describe("the page-side module as a build of the core's memory", () => {
   it("hands its tap an array's layer count and the layer each level is of, so the outbox sends them (S0i)", async () => {
     const memory = await CoreMemory.load("page");
     expect(memory.call.core_init(0, 0)).toBe(STATUS_OK);
-    const outbox = new PageUploads(new PageMeshes());
+    const outbox = new PageUploads(new PageMeshes(), new PageTextures());
     memory.tap = outbox;
     try {
       // the texture table's calls, read as a record: the layer is the write's last argument, which a call of four leaves out

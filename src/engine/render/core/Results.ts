@@ -112,7 +112,30 @@ export interface CoreDiagnostics {
   dispatchesRefused: number;
   /** Calls of the host's the core refused for want of memory or of a free slot, which a page whose core is in a worker never saw the status of. 0 until task W12b fills it. */
   hostRefusals: number;
+  // Words 0 and 1 of `reservedKinds`, which the layout has no names for yet (`layouts.md`, "Counters (R141)"). Counts of
+  // the last frame the core read them for, like the kinds' above.
+  /** Cluster instances drawn into the sun's cascades, every shadow view summed (task D8b4). */
+  clusterShadowInstances: number;
+  /** Cascade layers the clusters drew into (task D8b4). */
+  clusterShadowLayers: number;
 }
+
+/**
+ * The counters above that are of what a frame drew: 0 on a page whose core is in a worker, unless its page half puts
+ * the worker's there (`worker/pageFrame.ts`, from each `framed`). Name → its byte offset in the record.
+ */
+export const DRAWN_COUNTERS = {
+  gpuCulledInstances: DIAGNOSTICS.fields.gpuCulledInstances.offset,
+  indirectDraws: DIAGNOSTICS.fields.indirectDraws.offset,
+  skinnedVertices: DIAGNOSTICS.fields.skinnedVertices.offset,
+  terrainPatches: DIAGNOSTICS.fields.terrainPatches.offset,
+  terrainTiles: DIAGNOSTICS.fields.terrainTiles.offset,
+  clusterShadowInstances: DIAGNOSTICS.fields.reservedKinds.offset,
+  clusterShadowLayers: DIAGNOSTICS.fields.reservedKinds.offset + 4,
+} as const satisfies Partial<Record<keyof CoreDiagnostics, number>>;
+
+export type DrawnCounter = keyof typeof DRAWN_COUNTERS;
+export const DRAWN_COUNTER_NAMES = Object.keys(DRAWN_COUNTERS) as readonly DrawnCounter[];
 
 /**
  * What {@link Results.frameStats} reads of the last `plan`'s summary: the part of `CoreHost`'s `PlanResult` it needs,
@@ -167,6 +190,8 @@ export class Results {
     readbacksDropped: 0,
     dispatchesRefused: 0,
     hostRefusals: 0,
+    clusterShadowInstances: 0,
+    clusterShadowLayers: 0,
   };
   private readonly decoder = new ResultDecoder();
   private readonly stats = new FrameStatsWriter();
@@ -281,6 +306,8 @@ export class Results {
     out.readbacksDropped = data.getUint32(at + f.readbacksDropped.offset, true);
     out.dispatchesRefused = data.getUint32(at + f.dispatchesRefused.offset, true);
     out.hostRefusals = data.getUint32(at + f.hostRefusals.offset, true);
+    out.clusterShadowInstances = data.getUint32(at + DRAWN_COUNTERS.clusterShadowInstances, true);
+    out.clusterShadowLayers = data.getUint32(at + DRAWN_COUNTERS.clusterShadowLayers, true);
     return out;
   }
 

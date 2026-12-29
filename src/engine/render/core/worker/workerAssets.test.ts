@@ -275,6 +275,51 @@ describe("the worker's uploads and texture handles (W11)", () => {
     expect(commits).toHaveBeenCalledTimes(calls); // taken: nothing is asked again
   });
 
+  it("asks each frame after a mesh and a texture taken, until their device has vouched for them, and names those it lost until they come again (Q34)", async () => {
+    const host = await workerHost(), refusals = new WorkerRefusals();
+    const assets = new WorkerAssets(new HandleMap(), refusals);
+    const list = new ReusedList<number>();
+    const named = (kind: "refusedMeshes" | "waitingMeshes" | "lostMeshes" | "waitingTextures" | "lostTextures"): number[] => {
+      assets[kind](list);
+      return [...(list.posted() ?? [])];
+    };
+    const all = () => [named("refusedMeshes"), named("waitingMeshes"), named("lostMeshes"), named("waitingTextures"), named("lostTextures")];
+    const mesh: Upload = { kind: "mesh", mesh: 1, layout: MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV, vertexBytes: 96, indexBytes: 12, bytes: new ArrayBuffer(108) };
+    const calls = host.memory.call as unknown as { mesh_commit(mesh: number): number; texture_answer(texture: number): number };
+    const commit = vi.spyOn(calls, "mesh_commit").mockReturnValue(3), answer = vi.spyOn(calls, "texture_answer").mockReturnValue(0);
+    assets.apply(host, [mesh, level(PAGE_ALBEDO)]);
+    expect(all()).toEqual([[], [1], [], [PAGE_ALBEDO], []]);
+    assets.apply(host, null);
+    expect([commit.mock.calls.length, answer.mock.calls.length], "asked once a frame").toEqual([2, 2]);
+    expect(refusals.count).toBe(0);
+    // no memory for either after all: named until the page hands them over again, and not asked for again
+    commit.mockReturnValue(4);
+    answer.mockReturnValue(2);
+    for (let i = 0; i < 3; i++) assets.apply(host, null);
+    expect(all()).toEqual([[], [], [1], [], [PAGE_ALBEDO]]);
+    expect([commit.mock.calls.length, answer.mock.calls.length, refusals.count]).toEqual([3, 3, 0]);
+    // handed over again: the core keeps this mesh's bytes and has no room yet, which is a refusal, tried each frame
+    commit.mockReturnValue(0);
+    answer.mockReturnValue(0);
+    assets.apply(host, [mesh, level(PAGE_ALBEDO)]);
+    expect(all()).toEqual([[1], [], [], [PAGE_ALBEDO], []]);
+    expect(refusals.count).toBe(1);
+    commit.mockReturnValue(1);
+    answer.mockReturnValue(1);
+    assets.apply(host, null);
+    expect(all()).toEqual([[], [], [], [], []]);
+    const asked = commit.mock.calls.length + answer.mock.calls.length;
+    assets.apply(host, null);
+    expect(commit.mock.calls.length + answer.mock.calls.length, "vouched for: nothing is asked again").toBe(asked);
+    // freed as it waits
+    answer.mockReturnValue(0);
+    assets.apply(host, [level(PAGE_ALBEDO)]);
+    assets.apply(host, [{ kind: "textureFree", texture: PAGE_ALBEDO }]);
+    expect(named("waitingTextures")).toEqual([]);
+    commit.mockRestore();
+    answer.mockRestore();
+  });
+
   it("does not try again a mesh the device can never hold, names it as long, and takes other bytes for it (FX28, Q27)", async () => {
     const host = await workerHost();
     const assets = new WorkerAssets(new HandleMap());

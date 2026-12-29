@@ -432,9 +432,10 @@ describe("Results.diagnostics: the whole record", () => {
     // layout revision 12's four (seam S0g), in the words revision 11 reserved after them
     const since = ["errorsReported", "readbacksDropped", "dispatchesRefused", "hostRefusals"] as const;
     since.forEach((name, i) => u32(r, ARGS + f[name].offset, 0x9000_0000 + i + 1));
-    // the reserved words after them hold something the decoder must not read as a counter
-    for (let i = 0; i < f.reservedKinds.lanes; i++) u32(r, ARGS + f.reservedKinds.offset + i * 4, 0xdead);
+    // of the reserved words after them the first two are the clusters' shadow counters (D8b4), read by index
+    for (let i = 0; i < f.reservedKinds.lanes; i++) u32(r, ARGS + f.reservedKinds.offset + i * 4, 0xdead + i);
     const a = new Results(r.memory).diagnostics();
+    expect([a.clusterShadowInstances, a.clusterShadowLayers]).toEqual([0xdead, 0xdeae]);
     counters.forEach((name, i) => expect(a[name], name).toBe(0x8000_0000 + i + 1));
     since.forEach((name, i) => expect(a[name], name).toBe(0x9000_0000 + i + 1));
     // the words follow `shadersMade`, the record's last field before revision 11

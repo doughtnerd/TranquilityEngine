@@ -15,9 +15,9 @@ import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
-import { PASS_NAME_GEOMETRY, STATUS_OK } from "../abi";
+import { CLUSTER_PAGE, PASS_NAME_GEOMETRY, STATUS_OK } from "../abi";
 import { coreBuffers } from "../coreBuffers";
-import { CoreHost } from "../CoreHost";
+import type { CoreHost } from "../CoreHost";
 import type { ClusterCalls, PassCalls } from "../CoreMemory";
 import type { PassSpec } from "../../feature/passes";
 import { registerRowWriter } from "../frame/hooks";
@@ -25,23 +25,14 @@ import { HostPasses } from "../frame/hostPasses";
 import { shaderRegistry } from "../frame/shaderRegistry";
 import type { HostBuffers } from "../HostBuffers";
 import "../frame/parts";
-import type { PacketSink } from "./packetFeed";
-import { workerClock } from "./pacing";
-import { PageFrame } from "./pageFrame";
-import { WORKER_PROTOCOL, type FromWorker, type Upload } from "./protocol";
-import { WorkerCore } from "./WorkerCore";
+import type { FrameAnswers } from "./protocol";
+import { drive as driveIt, kinds, tick, type Driven, type Framed } from "./workerDrive.testSupport";
 
 const injected = vi.hoisted(() => new Map<string, readonly unknown[]>());
 vi.mock("../../../scene/models", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../../scene/models")>();
   return { ...original, meshesIfLoaded: (ref: string) => (injected.get(ref) as readonly ModelMesh[] | undefined) ?? original.meshesIfLoaded(ref) };
 });
-
-type Framed = Extract<FromWorker, { type: "framed" }>;
-const GRID = { width: 800, height: 450, pixelRatio: 1 };
-const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
-
-const sink: PacketSink = { sending: () => true, mostInFlight: 2, buffer: (length) => new ArrayBuffer(Math.max(length, 1 << 16)) };
 
 /** An n × n quad grid over [-1, 1]² with a height that waves, so its levels simplify with an error. */
 function bumpy(n: number): LodSource {
@@ -130,59 +121,7 @@ function cube(name: string, z: number, scale: number, material?: string): GameOb
   return node;
 }
 
-/** A worker's logic, presenting on the null device, and what it said; its core, whose calls a test watches. */
-async function startWorker() {
-  const create = CoreHost.create.bind(CoreHost), made: CoreHost[] = [];
-  const spy = vi.spyOn(CoreHost, "create").mockImplementation(async (feeds, options) => {
-    const host = await create(feeds, options);
-    made.push(host);
-    return host;
-  });
-  const said: FromWorker[] = [];
-  const core = new WorkerCore((m) => void said.push({ ...m }), workerClock());
-  await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
-  await core.handle({ type: "canvas", canvas: null, width: GRID.width, height: GRID.height });
-  spy.mockRestore();
-  ends.push(() => core.handle({ type: "dispose" }));
-  return { core, said, host: made[0]! };
-}
-
-/** The World drawn by a worker: `frames(n)` answers what the last of `n` frames said, and `sent` holds every frame's uploads. */
-async function drive(world: World) {
-  const page = (await PageFrame.start({ settings: world.settings, pixelGrid: () => GRID, world: () => world, sink, disposal: new Promise(() => {}), restarted: () => {}, gaveUp: () => {} }))!;
-  ends.push(() => page.dispose());
-  let n = 0;
-  const sent: Upload[][] = [];
-  const driven = {
-    page,
-    sent,
-    worker: await startWorker(),
-    /** One frame of the page's: null while it builds none. */
-    async frame(): Promise<Framed | null> {
-      n++;
-      page.sync(world);
-      const { packet, uploads } = page.frame({ frame: n, dt: 1 / 60, time: n / 60, origin: [0, 0, 0] });
-      if (!packet) return null;
-      const list = [...(uploads?.uploads ?? [])];
-      sent.push(list);
-      await driven.worker.core.handle({ type: "frame", id: n, buffer: packet.buffer.slice(0), length: packet.length, width: GRID.width, height: GRID.height, uploads: list.length ? list : null, answers: null, spares: null });
-      page.sent(n);
-      for (let k = 0; k < 4; k++) await tick();
-      page.meshesAnswered(n, null);
-      page.drew(n, 0);
-      return driven.worker.said.filter((m): m is Framed => m.type === "framed").at(-1)!;
-    },
-    async frames(count: number): Promise<Framed> {
-      let last: Framed | null = null;
-      for (let i = 0; i < count; i++) last = (await driven.frame()) ?? last;
-      expect([last!.status, last!.dropped, last!.hostRefusals]).toEqual([STATUS_OK, false, 0]);
-      return last!;
-    },
-  };
-  return driven;
-}
-
-const kinds = (sent: readonly Upload[][], kind: Upload["kind"]): Upload[] => sent.flat().filter((u) => u.kind === kind);
+const drive = (world: World): Promise<Driven> => driveIt(world, ends);
 
 /** The geometry pass's draws: the grid's plain ones, and the bins' indirect ones (logged without a count). */
 function drawn(framed: Framed): { plain: number; bins: number } {
@@ -205,7 +144,7 @@ function store(host: CoreHost): { models: number; pages: number } {
  * frame and by the seventh at one, so a case that asked after six frames failed whenever one of its first frames was
  * late, which a machine running every test file at once makes them (task F25c found it).
  */
-async function untilBins(d: Awaited<ReturnType<typeof drive>>, most = 40): Promise<Framed> {
+async function untilBins(d: Driven, most = 40): Promise<Framed> {
   let last = await d.frames(1);
   for (let i = 1; i < most && drawn(last).bins < 2; i++) last = await d.frames(1);
   return last;
@@ -252,9 +191,7 @@ describe("a World's cluster meshes, its core in a worker (W12b)", { timeout: 60_
     const d = await drive(world);
     await d.frames(6);
     d.sent.length = 0;
-    await d.worker.core.handle({ type: "dispose" });
-    d.worker = await startWorker();
-    d.page.deviceReplaced();
+    await d.another();
     await d.frames(8);
     expect(drawn(await untilBins(d))).toEqual({ plain: 0, bins: 2 });
     expect([kinds(d.sent, "clusterRecords").length, kinds(d.sent, "clusterPage").length]).toEqual([1, mesh.pages.count]);
@@ -270,6 +207,95 @@ describe("a World's cluster meshes, its core in a worker (W12b)", { timeout: 60_
   });
 });
 
+/** Words of `cluster_state`: the store's last refusal plus one, and that for bytes that wait for the core's next frame. */
+const STATE_REFUSAL = 10, STAGING_FULL = 8;
+
+describe("what the worker's core says of a World's clusters (W12b, protocol 13)", { timeout: 60_000 }, () => {
+  async function world(): Promise<{ d: Driven; mesh: ClusterMesh; page: CoreHost }> {
+    const mesh = await injectGrid();
+    camera();
+    GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+    let page: CoreHost | null = null;
+    ends.push(registerRowWriter(() => (context) => ((page = context.host), { sync: () => {} })));
+    return { d: await drive(WorldClass.require()), mesh, page: page! };
+  }
+  /** What the worker's core counted in `cluster_state`, by word, in place of the null device's, which reads no marks back. */
+  function says(host: CoreHost, words: Readonly<Record<number, number>>, also: () => void = () => {}): void {
+    const calls = host.memory.call as ClusterCalls, state = calls.cluster_state.bind(calls);
+    vi.spyOn(calls, "cluster_state").mockImplementation((at, length) => {
+      const lost = state(at, length), view = new Uint32Array(host.memory.memory.buffer, at, length >>> 2);
+      for (const [word, value] of Object.entries(words)) if (Number(word) < view.length) view[Number(word)] = value;
+      also();
+      return lost;
+    });
+  }
+
+  it("the marks its frames read back reach the page's rows, whose streaming asks for what they wanted", async () => {
+    const { d, mesh, page } = await world();
+    await d.until(() => !d.page.waiting());
+    const { host } = d.worker;
+    // (words 6 and 8 of the state: the marks' frame, and the pages they wanted)
+    says(host, { 6: 5, 8: 1 }, () => {
+      const there = host.table(CLUSTER_PAGE);
+      there.wanted[2] = there.drawn[1] = 5;
+    });
+    await d.until(() => page.table(CLUSTER_PAGE).wanted[2] === 5);
+    const here = page.table(CLUSTER_PAGE);
+    expect([here.drawn[1], here.wanted[1]]).toEqual([5, 0]);
+    expect(kinds(d.sent, "clusterPage")).toHaveLength(mesh.pages.count); // (all of it is in: nothing to send)
+  });
+
+  it("a pool its core lost is filled again, the records kept", async () => {
+    const { d, mesh } = await world();
+    await untilBins(d);
+    d.sent.length = 0;
+    says(d.worker.host, { 0: 1 });
+    await d.until(() => kinds(d.sent, "clusterPage").length !== 0);
+    await d.frames(4);
+    expect([kinds(d.sent, "clusterRecords").length, kinds(d.sent, "clusterPage").length]).toEqual([0, mesh.pages.count]);
+    expect(store(d.worker.host)).toEqual({ models: 1, pages: mesh.pages.count });
+  });
+
+  it("a mesh whose records it refuses is drawn by its plain mesh, as on the page", async () => {
+    const { d } = await world();
+    const records = vi.spyOn(d.worker.host.memory.call as ClusterCalls, "cluster_records").mockReturnValue(0);
+    let last: Framed | null = null;
+    for (let i = 0; i < 40 && (last === null || drawn(last).plain === 0); i++) last = (await d.frame()) ?? last;
+    expect([last!.status, drawn(last!)]).toEqual([STATUS_OK, { plain: 1, bins: 0 }]);
+    expect(records.mock.calls.filter((c) => c[2] !== 0)).toHaveLength(1);
+    expect(warn.mock.calls.filter((c: unknown[]) => String(c[0]).includes("records did not reach the render core"))).toHaveLength(1);
+    await d.frame();
+    await d.frame();
+    expect(d.page.waiting(), "nothing is waited for").toBe(false);
+  });
+
+  it("a World asks for frames while its core has yet to take a page, and is drawn by clusters once it did", async () => {
+    const { d, mesh } = await world();
+    const call = vi.spyOn(d.worker.host.memory.call as ClusterCalls, "cluster_page").mockReturnValue(0), full = { [STATE_REFUSAL]: STAGING_FULL };
+    says(d.worker.host, full);
+    await d.until(() => call.mock.calls.length > 1);
+    await d.frames(20); // (whatever else was on its way has arrived)
+    expect(d.page.waiting()).toBe(true);
+    expect(store(d.worker.host).pages).toBe(0);
+    call.mockRestore();
+    await d.until(() => store(d.worker.host).pages === mesh.pages.count);
+    await d.until(() => !d.page.waiting());
+  });
+
+  it("the tier's pixel error reaches it with the first mesh, and a worker started in its place", async () => {
+    const { d } = await world();
+    await d.frames(1);
+    const sent = kinds(d.sent, "clusterPixelError");
+    expect(sent).toHaveLength(1);
+    d.sent.length = 0;
+    await d.another();
+    const handed = vi.spyOn(d.worker.host.memory.call as ClusterCalls, "cluster_pixel_error");
+    await d.frames(3);
+    expect(kinds(d.sent, "clusterPixelError")).toEqual(sent);
+    expect(handed.mock.calls).toEqual([[sent[0]!.pixels]]);
+  });
+});
+
 describe("the page's steady frame of a World with cluster meshes and occluders (W12b)", () => {
   it("allocates nothing where their bytes cross, and sends nothing", { timeout: 120_000 }, async () => {
     await injectGrid();
@@ -280,17 +306,22 @@ describe("the page's steady frame of a World with cluster meshes and occluders (
     const d = await drive(world);
     await d.frames(6);
     let n = 100, uploads = 0;
+    // the worker's answers, whose marks step with each frame and want nothing: read by the page's streaming
+    const answers: FrameAnswers = { buffer: new ArrayBuffer(4096), planned: true, drawables: 64, groups: 0, clusterPages: 32 };
+    const store = { lost: 0, marks: 0, wanted: 0, limit: 128 * 1024 * 1024, waiting: 0, refusedRecords: null, refusedPages: null, unwrittenPages: null };
     const frame = (): void => {
       n++;
       moving.transform!.position.y = (n & 1) * 0.5;
       d.page.sync(world);
       if (d.page.frame({ frame: n, dt: 1 / 60, time: n / 60, origin: [0, 0, 0] }).uploads) uploads++;
       d.page.sent(n);
-      d.page.meshesAnswered(n, null);
+      d.page.meshesAnswered(n, null, null, null);
       d.page.drew(n, 0);
+      store.marks = n;
+      d.page.answered(answers, n, 1, store);
     };
     for (let i = 0; i < 400; i++) frame();
-    expect(await steadyAllocations(/render\/core\/(worker\/pageCalls|frame\/clusterRows|Occluders)\.ts/, frame, { tries: 40 })).toEqual([]);
+    expect(await steadyAllocations(/render\/core\/(worker\/(pageCalls|pageClusters|pageFrame)|frame\/clusterRows|Occluders)\.ts/, frame, { tries: 40 })).toEqual([]);
     expect(uploads).toBe(0);
   });
 });
@@ -320,7 +351,7 @@ describe("what a row writer registers and declares, its core in a worker (W12b)"
     const d = await drive(world);
     await d.frames(1);
     const passes = new HostPasses(() => host!, () => {});
-    passes.declare(fill);
+    const pass = passes.declare(fill);
     shaderRegistry(host!).featureBit("SNOW"); // (so that the plugin's feature has not the bit a core gives first)
     expect(shaderRegistry(host!).registerPlugin({ owner: "wind", slots: [{ slot: "fragment.alpha", wgsl: "surface.alpha *= 0.25;" }] }, "WIND")).toBe(true);
     const bit = shaderRegistry(host!).featureBit("WIND");
@@ -328,21 +359,76 @@ describe("what a row writer registers and declares, its core in a worker (W12b)"
       const ran = (d.worker.host.memory.call as PassCalls).pass_ran(1) >>> 0;
       return { ran, bit: shaderRegistry(d.worker.host).featureBit("WIND") };
     };
-    await d.frames(4);
+    expect(passes.ran(pass)).toBe(false);
+    await d.until(() => passes.ran(pass)); // (the worker's answer says which passes ran, protocol 13)
     expect(inWorker()).toEqual({ ran: 1, bit });
 
     d.sent.length = 0;
-    await d.worker.core.handle({ type: "dispose" });
-    d.worker = await startWorker();
-    d.page.deviceReplaced();
-    await d.frames(5);
+    await d.another();
+    expect(passes.ran(pass)).toBe(false);
+    await d.until(() => passes.ran(pass));
     expect(inWorker()).toEqual({ ran: 1, bit });
     expect([kinds(d.sent, "hostPass").length, kinds(d.sent, "plugin").length]).toEqual([1, 1]);
     passes.dispose();
   });
 });
 
-describe("a World's occluders, its core in a worker (W12b)", { timeout: 60_000 }, () => {
+describe("what the worker's device says a frame later it had no memory for (Q34)", { timeout: 60_000 }, () => {
+  interface Texture {
+    texture_alloc(width: number, height: number, depth: number, format: number, mips: number): number;
+    texture_stage(length: number): number;
+    texture_write(texture: number, mip: number, ptr: number, length: number, layer: number): number;
+    texture_answer(texture: number): number;
+  }
+
+  it("a mesh's bytes are handed over again by the page's writer, once, and it is drawn", async () => {
+    const world = WorldClass.require();
+    camera();
+    cube("cube", 2, 1);
+    const d = await drive(world), calls = d.worker.host.memory.call;
+    // the core's first word of the mesh once taken is that its bytes are gone (`MESH_LOST`)
+    const commit = calls.mesh_commit.bind(calls);
+    let asked = 0;
+    const spy = vi.spyOn(calls, "mesh_commit").mockImplementation((mesh) => (++asked === 2 ? 4 : commit(mesh)));
+    await d.until(() => asked >= 2);
+    expect(d.page.waiting()).toBe(true); // (a paused World is asked for the frame in which its writer hears of it)
+    await d.until(() => kinds(d.sent, "mesh").length === 2);
+    const drew = await d.until(() => !d.page.waiting());
+    expect((drew.draws ?? []).some((draw) => draw.passName === PASS_NAME_GEOMETRY)).toBe(true);
+    await d.frames(5);
+    const [first, second] = kinds(d.sent, "mesh");
+    expect(kinds(d.sent, "mesh")).toHaveLength(2);
+    expect(second).toEqual(first);
+    spy.mockRestore();
+  });
+
+  it("a texture's writer hears it from `texture_answer`, as from a core on the page, and sends its level again", async () => {
+    let host: CoreHost | null = null;
+    ends.push(registerRowWriter(() => (context) => ((host = context.host), { sync: () => {} })));
+    camera();
+    cube("cube", 2, 1);
+    const d = await drive(WorldClass.require());
+    await d.frames(1);
+    const page = host!.memory.call as unknown as Texture, core = d.worker.host.memory.call as unknown as Texture;
+    const texture = page.texture_alloc(4, 4, 1, 1, 1) >>> 0;
+    const write = (): number => page.texture_write(texture, 0, page.texture_stage(64) >>> 0, 64, 0) >>> 0;
+    const answers = vi.spyOn(core, "texture_answer").mockReturnValue(0);
+    expect([write(), page.texture_answer(texture)]).toEqual([1, 0]);
+    await d.until(() => answers.mock.calls.length >= 3);
+    expect([page.texture_answer(texture), d.page.waiting()]).toEqual([0, true]);
+    answers.mockReturnValueOnce(2);
+    await d.frames(1);
+    expect(d.page.waiting()).toBe(true);
+    expect([page.texture_answer(texture), page.texture_answer(texture)]).toEqual([2, 1]);
+    expect([write(), page.texture_answer(texture)]).toEqual([1, 0]);
+    answers.mockRestore(); // the null device has the memory, and says so at its next poll
+    await d.until(() => page.texture_answer(texture) === 1);
+    expect(kinds(d.sent, "texture")).toHaveLength(2);
+    await d.until(() => !d.page.waiting());
+  });
+});
+
+describe("a World's occluders, its core in a worker (W12b)",{ timeout: 60_000 }, () => {
   /**
    * A wall before a camera that occludes and a small cube behind it: the instances drawn, all views together. The
    * small cube is opaque or blends (`fade.material.json`): what the occluders hide is listed in no view, whether its
@@ -375,9 +461,7 @@ describe("a World's occluders, its core in a worker (W12b)", { timeout: 60_000 }
     const { d } = await wall();
     await d.frames(3);
     d.sent.length = 0;
-    await d.worker.core.handle({ type: "dispose" });
-    d.worker = await startWorker();
-    d.page.deviceReplaced();
+    await d.another();
     expect((await d.frames(4)).instances).toBe(1);
     expect(kinds(d.sent, "occluder")).toHaveLength(3);
   });

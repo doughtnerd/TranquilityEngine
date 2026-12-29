@@ -30,7 +30,7 @@
  * **`Graphics.frameStats`**, under the keys the page's core frame fills (`frame/frameStats.ts`, `CoreSurface`): the
  * page's own CPU time (`cpuMs`, `syncMs`, `prepareMs` the page core's pack, `passesMs` the post, `submitMs` 0,
  * `frameMs` between frames built), the size the frame was built for, and from the worker's answers the core's stats
- * (`gpuMs`, `passMs`, `drawListsMs`, `drawCalls`, `triangles`; `pipelinesMade` and `shadersMade` summed over the
+ * (`gpuMs`, `passMs`, `drawListsMs`, `drawCalls`, `triangles`, `clusterInstances`, `clusters`, `clusterTriangles`; `pipelinesMade` and `shadersMade` summed over the
  * answers since the last frame built). What pacing adds (frames in flight, waits, the presented frame's id and age, the
  * worker's CPU time `workerMs` and its waits) is the surface's diagnostics (`CoreWorkerDiagnostics`): ADR 0832 decision
  * 9 gives the worker's frame stats a record of their own before any is a public `FrameStats` key.
@@ -325,6 +325,8 @@ export class WorkerSurface implements RenderSurface {
   private drawListsMs = 0;
   private pipelinesMade = 0;
   private shadersMade = 0;
+  /** What the worker's core counted of what it drew, as last answered (`protocol.ts`' `WorkerCounters`); null before. */
+  private counters: Extract<FromWorker, { type: "framed" }>["counters"] | null = null;
   private readonly answered = { frames: 0, resyncs: 0, views: 0, ranges: 0, instances: 0, status: NOT_RUN, workerMs: 0, queuedMs: 0, gpuDoneMs: 0 };
   private syncBegan = -1;
   private syncMs = 0;
@@ -643,15 +645,8 @@ export class WorkerSurface implements RenderSurface {
     // The readbacks the worker's core answered, for their readers' drain (`pageBuffers.ts`), before the row writers'
     // `apply`, which may drain them.
     if (data.readbacks) this.page?.answeredBuffers(data.readbacks, null);
-    this.page?.callsRefused(data.hostRefusals);
-    if (!data.dropped) {
-      this.page?.meshesAnswered(data.id, data.refusedMeshes);
-      this.page?.buffersRefused(data.refusedBuffers, data.impossibleBuffers);
-    }
+    this.page?.framed(data);
     const drew = data.status === OK && !data.dropped;
-    if (drew) this.page?.drew(data.id, data.pipelinesPending);
-    // The plan's answers a game reads (W11), into the page module's columns, then the row writers' `apply`.
-    if (answers?.planned && !data.dropped) this.page?.answered(answers, data.frame, data.views);
     if (data.draws) this.draws = data.draws;
     if (++this.healthy >= HEALTHY_FRAMES) this.attempts = 0; // a worker that lasted: its restart no longer counts
     const status = data.status, a = this.answered;
@@ -663,12 +658,13 @@ export class WorkerSurface implements RenderSurface {
     this.drawListsMs = data.drawListsMs;
     this.pipelinesMade += data.pipelinesMade;
     this.shadersMade += data.shadersMade;
+    this.counters = data.counters;
     const lost = data.dropped || status === NOT_RUN; // its rows are in no picture yet
     const waits = this.page?.waiting() === true;
     if (drew && (data.pipelinesPending > 0 || !waits)) this.asked.again();
     if (this.owed || ((!drew || waits) && this.asked.more())) this.owe();
     else if (!drew) this.stopped(`after ${MOST_ASKED} in a row the worker still does not draw them (its last answer: ${data.dropped ? "the packet refused" : `status ${status}`})`, "What changed last is not shown");
-    else if (waits) this.stopped(`after ${MOST_ASKED} in a row the worker still has not taken a mesh or a buffer`, "What is drawn from it is not shown");
+    else if (waits) this.stopped(`after ${MOST_ASKED} in a row the worker still has not taken a mesh, a texture, a cluster page or a buffer`, "What is drawn from it is not shown");
     a.frames++;
     if (lost) {
       a.resyncs++;
@@ -921,6 +917,12 @@ export class WorkerSurface implements RenderSurface {
     s.drawListsMs = this.drawListsMs;
     s.pipelinesMade = this.pipelinesMade;
     s.shadersMade = this.shadersMade;
+    const drawn = this.counters;
+    if (drawn) {
+      s.clusterInstances = drawn.clusterInstances;
+      s.clusters = drawn.clusters;
+      s.clusterTriangles = drawn.clusterTriangles;
+    }
     this.pipelinesMade = this.shadersMade = 0;
     s.coreSeamMs = 0;
     s.backend = "webgpu";
@@ -965,6 +967,7 @@ export class WorkerSurface implements RenderSurface {
       const p = this.pacer;
       out.features.coreWorker = { ...this.answered, maxInFlight: p.most, inFlight: p.inFlight, waits: p.waits, presented: p.presented, presentedAgeMs: p.presentedAgeMs, restarts: this.restarts };
     }
+    this.page?.diagnose(out.features);
     if (this.draws) out.draws = this.draws;
     const device = deviceReportOf(this);
     if (device) out.device = device;

@@ -1,10 +1,11 @@
-// Task W12a (CM3 wave 1): the core frame in a worker draws what wave 1 makes drawable as the page's core frame draws it.
-// Each fixture of the reference harness (`tools/render-core-frame/fixtures/`: `instances3d`, groups of renderers drawn
-// as instances; `static3d`, static blocks) is opened as the editor's test project from its saved files, played with
+// Tasks W12a and W12b (CM3 waves 1 to 3): the core frame in a worker draws what the page's core frame draws. Each
+// fixture of the reference harness (`tools/render-core-frame/fixtures/`: `instances3d`, groups of renderers drawn as
+// instances; `static3d`, static blocks; `graph3d`, a lit shader graph registered with the core; `clusters3d`, a mesh
+// drawn by clusters, its pages streamed; `lightmap3d`, a baked scene and its atlases) is opened as the editor's test project from its saved files, played with
 // `Graphics.renderCore.frame` on, once with `Graphics.renderCore.worker` off and once on, its clock stopped, and the
 // two frames compared: the same draws (`Graphics.frameStats.drawCalls` and `triangles`, which the worker's answers
 // carry, task S1), and the worker's picture against the page's by the proof's picture measure, recorded as an
-// annotation (the worker runs no render feature yet, `pageFrame.ts`: a fixture that has one differs there).
+// annotation.
 //
 // Everything goes through the public `myco` API (`Graphics.renderCore`, `Graphics.frameStats`, `Time.timeScale`), the
 // editor's Play button, the page's and its workers' consoles, the page's list of workers and captures. It needs a real
@@ -33,7 +34,7 @@ function fixtureFiles(name: string): ProjectFiles {
     for (const entry of readdirSync(dir)) {
       const path = join(dir, entry);
       if (statSync(path).isDirectory()) walk(path);
-      else if (entry !== "README.md") files[relative(root, path).split("\\").join("/")] = readFileSync(path, "utf8");
+      else if (entry !== "README.md") files[relative(root, path).split("\\").join("/")] = entry.endsWith(".png") ? new Uint8Array(readFileSync(path)) : readFileSync(path, "utf8");
     }
   };
   walk(root);
@@ -90,7 +91,7 @@ async function stoppedFrame(page: Page): Promise<{ stats: Stats; shots: ViewCapt
   return { stats: s, shots: [first, await captureView(gameView(page))] };
 }
 
-for (const fixture of ["instances3d", "static3d"] as const) {
+for (const fixture of ["instances3d", "static3d", "graph3d", "clusters3d", "lightmap3d"] as const) {
   test(`${fixture}: the core frame in a worker draws the frame the page's core frame draws`, async ({ browser }) => {
     const onPage = await browser.newPage();
     const inWorker = await browser.newPage();
