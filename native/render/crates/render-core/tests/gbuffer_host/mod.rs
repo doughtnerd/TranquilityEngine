@@ -617,6 +617,9 @@ pub struct Watched {
     pub refuse_group: Option<&'static str>,
     /// The start of the labels of the render pipelines given to the device without their layouts, which fail.
     pub bare_pipelines: Option<&'static str>,
+    /// What a frame's kernels would have written, which the null device does not run: the buffer and its first bytes,
+    /// there before each submit's copies and readbacks run.
+    pub kernels_wrote: Option<(BufferId, Vec<u8>)>,
 }
 
 impl Watched {
@@ -631,6 +634,7 @@ impl Watched {
             lose_pipelines: false,
             refuse_group: None,
             bare_pipelines: None,
+            kernels_wrote: None,
         }
     }
 
@@ -869,7 +873,12 @@ impl Device for Watched {
         quiet(|| self.inner.texture_copy(encoder, copy))
     }
     fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()> {
-        quiet(|| self.inner.submit(encoder))
+        quiet(|| {
+            if let Some((buffer, bytes)) = &self.kernels_wrote {
+                self.inner.buffer_write(*buffer, 0, bytes)?;
+            }
+            self.inner.submit(encoder)
+        })
     }
     fn frame_end(&mut self) -> DeviceResult<()> {
         quiet(|| self.inner.frame_end())

@@ -5,7 +5,10 @@
 //!
 //! 1. [`WALK`]: the instances and the nodes the early walk kept back (`walk_late_instances`, `walk_late_nodes`).
 //! 2. [`CUT`]: the late queue's clusters, which the early cut and the walk above filled (`cut_late`); then the
-//!    frame's counters are read back ([`ClustersLate::counters`]: both phases', as both count in one record).
+//!    frame's counters are read back ([`ClustersLate::counters`]: both phases', as both count in one record). What
+//!    comes back is the host's too: a `Counters` record of kind `counters_kind::CLUSTERS` on the results ring, whose
+//!    first three values are the instances, the clusters and the triangles drawn, over the camera views
+//!    (`Graphics.frameStats`; `counterLanes.ts`).
 //! 3. [`BIN`], under the name `kinds::LATE_AFTER`: the late bins' starts and arguments, and the clusters into
 //!    their slots. The geometry pass's late pass runs after it.
 //! 4. [`STATE_PASS`]: whether the three ran, written for the next frame's early kernels (`clusters_early`'s
@@ -27,7 +30,8 @@
 //!
 //! Not here yet: the marks' readback (the streaming's requests, which must follow this phase).
 
-use render_abi::tables::pass_name;
+use render_abi::tables::{counters_kind, pass_name};
+use render_abi::Counters;
 use render_device::{ComputePipelineDesc, Device, ShaderId};
 
 use super::clusters_early::{
@@ -261,11 +265,13 @@ impl Kind for ClustersLate {
                 readbacks_dropped,
                 ..
             } = self;
+            let mut heard = false;
             cut.answers(&CUT, frame.device, |_, asked, answer| {
                 if answer.len() != COUNTERS_BYTES as usize {
                     *readbacks_dropped += 1;
                     return;
                 }
+                heard = true;
                 for (slot, view) in counted.iter_mut().enumerate() {
                     view.frame = asked;
                     for (k, word) in view.words.iter_mut().enumerate() {
@@ -279,6 +285,19 @@ impl Kind for ClustersLate {
                     }
                 }
             });
+            // the host's frame statistics (register K-c): the camera views' counts summed, as they were read back
+            if heard {
+                let sum = |word: usize| counted.iter().fold(0u32, |sum, view| sum.saturating_add(view.words[word]));
+                let mut values = [0u32; 8];
+                values[0] = sum(COUNTER_VISIBLE_INSTANCES);
+                values[1] = sum(COUNTER_VISIBLE_CLUSTERS);
+                values[2] = sum(COUNTER_TRIANGLES);
+                frame.frame.results.push(&Counters {
+                    frame: counted[0].frame,
+                    kind: counters_kind::CLUSTERS,
+                    values,
+                });
+            }
         }
         if run.first {
             // what the late phase had no room for, by name with its count (`clusters::drops`)
