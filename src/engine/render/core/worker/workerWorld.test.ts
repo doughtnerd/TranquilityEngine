@@ -112,8 +112,8 @@ afterEach(async () => {
 
 /**
  * The camera. `occlusionCulling` is its own: off (the default here), no view is culled on the GPU (task F25), whose
- * draws of a plain mesh are indirect ones the null device logs with no count and whose kernels' pipelines are started
- * before the scene passes'; on, the view occludes, and its opaque meshes are the GPU's to cull.
+ * draws of a plain mesh are indirect ones the null device logs with no count; on, the view occludes, and what its
+ * occluders leave of its opaque meshes is the GPU's to cull.
  */
 function camera(occlusionCulling = false): void {
   const node = GameObject.create("camera");
@@ -198,7 +198,34 @@ function store(host: CoreHost): { models: number; pages: number } {
   return { pages: memory.data.getUint32(at + 4, true), models: memory.data.getUint32(at + 8, true) };
 }
 
+/**
+ * Frames until the bins draw in both phases (`most` at most); the last frame. Not a count of frames: the core starts
+ * two pipelines a frame, and one a frame for the thirty after a frame that came over 100 ms late by the clock
+ * (`performance.now()`; `render-core`'s `pipeline/pacing.rs`). The bins' kernels are made by the fifth frame at two a
+ * frame and by the seventh at one, so a case that asked after six frames failed whenever one of its first frames was
+ * late, which a machine running every test file at once makes them (task F25c found it).
+ */
+async function untilBins(d: Awaited<ReturnType<typeof drive>>, most = 40): Promise<Framed> {
+  let last = await d.frames(1);
+  for (let i = 1; i < most && drawn(last).bins < 2; i++) last = await d.frames(1);
+  return last;
+}
+
 describe("a World's cluster meshes, its core in a worker (W12b)", { timeout: 60_000 }, () => {
+  it("are drawn by their bins after a frame that came late too: the kernels are started one a frame then", async () => {
+    await injectGrid();
+    const world = WorldClass.require();
+    camera();
+    GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+    const d = await drive(world);
+    await d.frames(1);
+    // the second frame begins more than 100 ms after the first: the core's budget is one pipeline a frame from it
+    for (const t = performance.now(); performance.now() - t < 120; );
+    const late = await d.frames(5);
+    expect(drawn(late)).toEqual({ plain: 0, bins: 0 }); // (six frames in: drawn by now at two a frame)
+    expect(drawn(await untilBins(d))).toEqual({ plain: 0, bins: 2 });
+  });
+
   it("are drawn by their bins, with every page in, and go from the worker's core with their last renderer", async () => {
     const mesh = await injectGrid();
     const world = WorldClass.require();
@@ -206,7 +233,7 @@ describe("a World's cluster meshes, its core in a worker (W12b)", { timeout: 60_
     const grid = GameObject.create("grid");
     grid.addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
     const d = await drive(world);
-    expect(drawn(await d.frames(6))).toEqual({ plain: 0, bins: 2 }); // (the bin, once a phase, as on the page)
+    expect(drawn(await untilBins(d))).toEqual({ plain: 0, bins: 2 }); // (the bin, once a phase, as on the page)
     expect(store(d.worker.host)).toEqual({ models: 1, pages: mesh.pages.count });
     expect([kinds(d.sent, "clusterRecords").length, kinds(d.sent, "clusterPage").length]).toEqual([1, mesh.pages.count]);
 
@@ -228,14 +255,16 @@ describe("a World's cluster meshes, its core in a worker (W12b)", { timeout: 60_
     await d.worker.core.handle({ type: "dispose" });
     d.worker = await startWorker();
     d.page.deviceReplaced();
-    expect(drawn(await d.frames(8))).toEqual({ plain: 0, bins: 2 });
+    await d.frames(8);
+    expect(drawn(await untilBins(d))).toEqual({ plain: 0, bins: 2 });
     expect([kinds(d.sent, "clusterRecords").length, kinds(d.sent, "clusterPage").length]).toEqual([1, mesh.pages.count]);
     expect(store(d.worker.host)).toEqual({ models: 1, pages: mesh.pages.count });
     // the same worker, whose core kept the records: replaced by what is sent, not doubled
     d.sent.length = 0;
     expect(d.worker.host.attachNullDevice()).toBe(STATUS_OK);
     d.page.deviceReplaced();
-    expect(drawn(await d.frames(8))).toEqual({ plain: 0, bins: 2 });
+    await d.frames(8);
+    expect(drawn(await untilBins(d))).toEqual({ plain: 0, bins: 2 });
     expect([kinds(d.sent, "clusterRecords").length, kinds(d.sent, "clusterPage").length]).toEqual([1, mesh.pages.count]);
     expect(store(d.worker.host)).toEqual({ models: 1, pages: mesh.pages.count });
   });
@@ -316,18 +345,22 @@ describe("what a row writer registers and declares, its core in a worker (W12b)"
 describe("a World's occluders, its core in a worker (W12b)", { timeout: 60_000 }, () => {
   /**
    * A wall before a camera that occludes and a small cube behind it: the instances drawn, all views together. The
-   * small cube blends (`fade.material.json`): a blended batch is not the GPU's to cull (task F25), so the occluders
-   * alone decide whether its instance is listed, where an opaque one hidden by them is listed for the GPU's test.
+   * small cube is opaque or blends (`fade.material.json`): what the occluders hide is listed in no view, whether its
+   * batch is the GPU's to cull (an opaque one, task F25) or not (a blended one): the GPU tests what the occluders
+   * left (task F25c, ruling R147).
    */
-  async function wall() {
+  async function wall(material?: string) {
     const world = WorldClass.require();
     camera(true);
-    const front = cube("wall", 4, 6), hidden = cube("hidden", 12, 0.5, "fade.material.json");
+    const front = cube("wall", 4, 6), hidden = cube("hidden", 12, 0.5, material);
     return { world, front, hidden, d: await drive(world) };
   }
 
-  it("hide what they cover from the frame that names them on, and nothing once the wall is gone", async () => {
-    const { world, front, d } = await wall();
+  it.each([
+    ["an opaque cube, the GPU's to cull", undefined],
+    ["a blended cube", "fade.material.json"],
+  ])("hide what they cover (%s) from the frame that names them on, and nothing once the wall is gone", async (_, material) => {
+    const { world, front, d } = await wall(material);
     expect((await d.frames(1)).instances).toBe(1);
     expect((await d.frames(3)).instances).toBe(1);
     // one geometry the two share, an occluder each, once
