@@ -113,6 +113,7 @@ test("a frame that is not full counts its draws and lists none; nothing is recor
   draw();
   const f = rec.end();
   draw();
+  assert.equal(rec.end(), null, "what was drawn outside a frame opened none");
   assert.deepEqual([f.draws, f.encoders.length, f.submits.length, f.passes], [1, 1, 1, null]);
 });
 

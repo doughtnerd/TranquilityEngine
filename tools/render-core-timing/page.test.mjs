@@ -247,8 +247,8 @@ test("a profile: sampled frames cut and read, the draw frames of the first measu
 });
 
 test("both arms are at the same content time at a path frame, however long each took to load; a held clock stays at its start", async () => {
-  const clocks = async (arm, load, clock) => {
-    const p = player({ frame: arm === "core" });
+  const clocks = async (arm, load, clock, shadersUntil = 4) => {
+    const p = player({ frame: arm === "core", shadersUntil });
     recorderFor(p);
     p.worlds[0].time.time = load;
     await startTimingStation(p.g, profileCfg(arm, { clock }), profileLib);
@@ -259,7 +259,7 @@ test("both arms are at the same content time at a path frame, however long each 
   const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-6, `${a} is not ${b}`));
   const at = [1 + (40 + 6) / 60, 1 + (40 + 26) / 60]; // past the cold pass, the frame itself included
   near(await clocks("core", 0.05, "path"), at);
-  near(await clocks("babylon", 0.4, "path"), at);
+  near(await clocks("babylon", 0.4, "path", 150), at); // still making shaders long after its clock reached the start: it waits there
   near(await clocks("core", 0.05, "held"), [1, 1]);
 });
 
