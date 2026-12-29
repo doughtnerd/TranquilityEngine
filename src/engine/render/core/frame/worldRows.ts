@@ -344,7 +344,15 @@ class WorldRows implements RowWriter {
     this.statics = new StaticBlockRows(host, shared);
     this.proxies = new HlodRows(host, shared, this.occluders);
     this.skins = skinRows(host);
-    this.skins.attach(shared);
+    // (D14b) a skinned drawable's `LODGroup` is its member's, as a renderer's is its own (`LodRows` asks the
+    // membership, which knows every kind of member; its parameter names the renderers' type: hence the cast)
+    const lod = this.lod;
+    this.skins.attach(shared, {
+      get version() {
+        return lod.version;
+      },
+      groupRowOf: (member) => lod.groupRowOf(member as MeshRenderer),
+    });
     this.crowds = new CrowdRows(host);
   }
 

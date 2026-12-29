@@ -232,6 +232,76 @@ describe("the skinning drawer's core half (task D14 part 1)", () => {
   });
 });
 
+/**
+ * The quad with generated levels as a model's are (`models/lod/meshLods.ts`): level 1 is the quad's vertex arrays
+ * under one triangle's indices; level 2 has vertex arrays of its own (which no generated level has).
+ */
+function quadWithLevels(): SkinnedMeshSource {
+  const lod0 = { ...quad(1).model } as { -readonly [K in keyof ModelMesh]: ModelMesh[K] };
+  const coarse = { ...lod0, data: { ...lod0.data, indices: new Uint32Array([0, 1, 2]) } } as ModelMesh;
+  const foreign = { ...lod0, data: { ...lod0.data, positions: new Float32Array(lod0.data.positions), indices: new Uint32Array([1, 3, 2]) } } as ModelMesh;
+  const level = (mesh: ModelMesh, error: number) => ({ mesh, error, drawError: error, triangles: mesh.data.indices.length / 3 });
+  lod0.lods = { levels: [level(lod0, 0), level(coarse, 0.01), level(foreign, 0.02)], occluder: null, bounds: [0, 0, 0, 1, 1, 0], pixelError: 1 };
+  return skinnedSourceOf(lod0);
+}
+
+/** The rows of the live batches of `host`, by the index count of each one's mesh. */
+function batchesByIndices(host: CoreHost): Map<number, number[]> {
+  const b = host.table(BATCH), m = host.table(MESH), out = new Map<number, number[]>();
+  for (let row = 1; row < b.flags.length; row++) {
+    if (!(b.flags[row]! & BATCH_FLAGS.LIVE)) continue;
+    const indices = m.indexCount[b.mesh[row]! & HANDLE_INDEX_MASK]!;
+    out.set(indices, [...(out.get(indices) ?? []), row]);
+  }
+  return out;
+}
+
+describe("a skinned drawable's levels (task D14b, K42)", () => {
+  it("its one row draws each level's batch, a level past the last the last one's; the skin is level 0's, and every level's mesh has the kernel's streams", async () => {
+    const world = World.require();
+    const host = await start(world);
+    const { skin } = drawer();
+    const drawn = skin.create(quadWithLevels(), "hero");
+    // the levels that share level 0's vertices: one range of the skin's output serves them all
+    expect(drawn.levelCount).toBe(2);
+    drawn.setEnabled(true);
+    await frames(world, 3);
+    const row = drawn.drawable & HANDLE_INDEX_MASK;
+    expect(row).not.toBe(0);
+    expect([drawn.level(0), drawn.level(1), drawn.level(7)]).toEqual([drawn.drawable, drawn.drawable, drawn.drawable]);
+    const batches = batchesByIndices(host);
+    const fine = batches.get(6)!, coarse = batches.get(3)!;
+    expect([fine.length, coarse.length, batches.size]).toEqual([1, 1, 2]);
+    const d = host.table(DRAWABLE);
+    const levels = (column: Uint32Array): number[] => Array.from(column.subarray(row * 8, row * 8 + 8));
+    expect(levels(d.levelBatch)).toEqual([fine[0], ...Array.from({ length: 7 }, () => coarse[0])]);
+    expect(levels(d.casterBatch)).toEqual(levels(d.levelBatch));
+    expect(d.lodGroup[row]).toBe(0);
+    // no batch of a skinned level is culled on the GPU (R150), and each level's mesh row has the kernel's streams and
+    // level 0's vertices: the kind draws it from the skin's range
+    const b = host.table(BATCH), m = host.table(MESH);
+    for (const batch of [fine[0]!, coarse[0]!]) {
+      const mesh = b.mesh[batch]! & HANDLE_INDEX_MASK;
+      expect(b.flags[batch]! & BATCH_FLAGS.GPU_CULLED).toBe(0);
+      expect(m.streams[mesh]).toBe(MESH_STREAMS.TANGENT | MESH_STREAMS.JOINTS | MESH_STREAMS.MORPHS);
+      expect(m.vertexCount[mesh]).toBe(4);
+    }
+    // one skin instance, of level 0's mesh
+    const skins = liveSkins(host);
+    expect(skins).toHaveLength(1);
+    expect(host.table(SKIN_INSTANCE).mesh[skins[0]!]! & HANDLE_INDEX_MASK).toBe(b.mesh[fine[0]!]! & HANDLE_INDEX_MASK);
+    // it stops casting: no level casts
+    drawn.setShadows(false, true);
+    await frames(world, 2);
+    expect(levels(d.casterBatch)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(new Set(levels(d.levelBatch)).size).toBe(2);
+    // gone: every level's rows are given back
+    drawn.dispose();
+    await frames(world, 2);
+    expect(batchesByIndices(host).size).toBe(0);
+  });
+});
+
 /** A node at (x, y, z). */
 function at(node: GameObject, x: number, y: number, z: number): GameObject {
   node.transform!.position.set(x, y, z);
