@@ -706,12 +706,33 @@ pub extern "C" fn query_probe_ray_down(grid_ptr: u32, out_ptr: u32) -> u32 {
 }
 
 /// `diagnostics(out_ptr, cap) -> u32` (A0): the diagnostics record into `cap` bytes at `out_ptr`. Returns the bytes
-/// written.
+/// written. The core fills the record but one word: `buffers_live` (layout revision 14) counts the host's buffers,
+/// which this instance holds (`exports/buffers.rs`), so it is written here.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn diagnostics(out_ptr: u32, cap: u32) -> u32 {
     // SAFETY: the boundary's contract (see `bytes`).
     let out = unsafe { bytes_mut(out_ptr, cap) };
-    with(0, |i| results::diagnostics(&mut i.core, out))
+    with(0, |i| {
+        let written = results::diagnostics(&mut i.core, out);
+        if written != 0 {
+            let live = match i.device.device_mut() {
+                Some(device) => i.buffers.live_count(render_device::Device::epoch(device)),
+                None => 0,
+            };
+            diagnostics_buffers(out, live);
+        }
+        written
+    })
+}
+
+/// Writes `live` into the `buffers_live` word of the diagnostics record the core encoded into `out`.
+fn diagnostics_buffers(out: &mut [u8], live: u32) {
+    use render_abi::Diagnostics;
+    if let Ok(mut record) = Diagnostics::decode(out) {
+        record.buffers_live = live;
+        // the record was encoded into `out` a moment ago: it fits
+        let _ = record.encode_into(out);
+    }
 }
 
 /// `mesh_free(mesh) -> u32` (A2; task D24): mesh row `mesh`'s geometry given back (its buffers into the core's arena,

@@ -79,7 +79,8 @@ impl Layout {
             frame: number,
             flags,
             view_count: views,
-            time: f64::from(number) * 0.1,
+            // the crossfades' clock (layout revision 14: `time`, the game's, is not read by the LOD stage)
+            fade_time: f64::from(number) * 0.1,
             lod_bias: TIER.lod_bias,
             lod_first_level: TIER.first_level,
             shadow_distance: TIER.shadow_distance,

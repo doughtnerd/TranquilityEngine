@@ -398,9 +398,10 @@ fn the_proof_records_have_the_strides_the_layouts_give() {
     assert_eq!(Error::STRIDE, 16, "4 + 1, padded to 2, 2, 4, 4: 12");
     assert_eq!(
         Diagnostics::STRIDE,
-        200 + 48 + 16,
+        200 + 48 + 16 + 4,
         "4 + 128 payload, revision 6's rows_live_high (64) and revision 7's shaders_made (4); revision 11's eight \
-         kind counters (32) and four reserved words (16), which revision 12 named, appending four more (16)"
+         kind counters (32) and four reserved words (16), which revision 12 named, appending four more (16); \
+         revision 14's buffers_live (4)"
     );
     // R45: a slot of `rows_live` for each table id, in the reserved space, so the payload is still 128 B; revision 6
     // appended `rows_live_high` for the ids from 16.
@@ -473,13 +474,15 @@ fn frame_settings_offsets() {
     // revision 12 took two more, from 328
     assert_eq!(at("texture_anisotropy"), 328);
     assert_eq!(at("texture_mip_bias"), 332);
-    assert_eq!(at("reserved"), 336);
+    // revision 14 took two more, from 336: a double
+    assert_eq!(at("fade_time"), 336);
+    assert_eq!(at("reserved"), 344);
     assert_eq!(
         d.lanes(d.fields.iter().position(|f| *f == "reserved").unwrap()),
-        45
+        43
     );
-    // 336 + 45 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
-    assert_eq!(336 + 45 * 4, 4 + 512);
+    // 344 + 43 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
+    assert_eq!(344 + 43 * 4, 4 + 512);
     assert_eq!(FrameSettings::STRIDE, 520);
 }
 
@@ -558,8 +561,8 @@ fn the_records_round_trip_and_default_to_zero() {
         ..FrameSettings::default()
     };
     // the last reserved word (revision 7 took 13 of revision 6's 73, revision 8 one more, revision 10 four, revision
-    // 11 eight, revision 12 two)
-    settings.reserved[44] = 0xFFFF_FFFF;
+    // 11 eight, revision 12 two, revision 14 two)
+    settings.reserved[42] = 0xFFFF_FFFF;
     settings.fog_color = [0.7, 0.75, 0.8, 0.0];
     settings.height_fog = [0.05, -12.5, 0.2, 0.0];
     let bytes = settings.encode();

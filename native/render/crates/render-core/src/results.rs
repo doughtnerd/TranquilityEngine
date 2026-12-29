@@ -468,9 +468,11 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 /// - `rows_live`, by table id: the live rows of the row tables (1 to 5, the light table 14 and the probe table 15);
 ///   for the others the rows the last frame used (views, passes and cascades from the frame's settings, the view
 ///   inputs `view_count × vis_slots`, the lists from the plan summary);
-/// - `pipelines_pending`, `pipelines_done`, `pipelines_failed`: the pipeline cache's counts, as `pipeline_stats`
-///   gives them (the cascade pass's pipelines, as the last `execute` or `execute_seam` found them; layout revision 6,
-///   task B1: before it these were left at zero);
+/// - `pipelines_pending`, `pipelines_done`, `pipelines_failed`: the pipelines being made, made and refused. The
+///   core frame's own, the pipeline manager's as they stand ([`crate::pipeline::Pipelines::stats`]: a key is pending
+///   from the call that asks for it; the review's K45), added to the hybrid frame's cascade cache's, as
+///   `pipeline_stats` gives them (the cascade pass's pipelines, as the last `execute` or `execute_seam` found them;
+///   layout revision 6, task B1). A frame is of one kind, so one of the two is empty;
 /// - `results_lost`, `errors_lost`: each ring's `lost`;
 /// - `errors_reported` (layout revision 12): every error [`Results::push_error`] was given since the core started,
 ///   kept in the ring or lost;
@@ -488,11 +490,13 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 ///   0 for a frame the core did not draw the passes of;
 /// - `reserved_kinds` (ruling R141, read by index; task D8b4): word 0 the cluster instances drawn into cascades,
 ///   every shadow view summed, as last read back, and word 1 the cascade layers the clusters drew into in the last
-///   frame ([`crate::clusters::shadow_counted`]); both 0 for a frame with no cluster shadow view; word 2 the
-///   meshes the core holds anything for (`mesh_alloc`'s that `mesh_free` has not given back:
-///   `passes::PassesState::meshes_held`) and word 3 the textures live (`texture_alloc`'s not freed:
-///   `gpu::GpuContext::textures_live`), read by index too (the review's K63: a host that frees what it loaded reads
-///   what it read before);
+///   frame ([`crate::clusters::shadow_counted`]); both 0 for a frame with no cluster shadow view;
+/// - `meshes_held`, `textures_live` (layout revision 14's names for what were words 2 and 3 of `reserved_kinds`;
+///   the review's K63): the meshes the core holds anything for (`mesh_alloc`'s that `mesh_free` has not given back:
+///   `passes::PassesState::meshes_held`) and the textures live (`texture_alloc`'s not freed:
+///   `gpu::GpuContext::textures_live`): a host that frees what it loaded reads what it read before;
+/// - `buffers_live` (layout revision 14): left 0 here. The host's buffers are the boundary's, which writes the word
+///   after this call (`render-wasm`'s `diagnostics`);
 /// - `skinned_vertices` (layout revision 11's word, filled by task D14b): the vertices the last frame's skin kernel
 ///   deformed, those of the instances a view or a shadow map drew (`passes::kinds::Skin::skinned_in`); 0 for a frame
 ///   the kernel did not run in;
@@ -529,11 +533,16 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
     let made = u32::from(!rings.results.block.is_null()) + u32::from(!rings.errors.block.is_null());
     // SAFETY: `pipeline_stats` answers the address of the pass state's three counters, which `core.passes` owns and
     // nothing writes while this reads them.
-    let [pipelines_pending, pipelines_done, pipelines_failed] = unsafe {
+    let cascade = unsafe {
         passes::pipeline_stats(&mut core.passes)
             .cast::<[u32; 3]>()
             .read()
     };
+    // The review's K45: the core frame's own pipelines (the manager's) with the hybrid frame's cascade cache. A frame
+    // is one or the other, so one of the two is empty; a core that ran both kinds of frame has made both.
+    let managed = *core.pipeline.pipelines.stats();
+    let [pipelines_pending, pipelines_done, pipelines_failed] =
+        [0, 1, 2].map(|at| cascade[at].saturating_add(managed[at]));
     let record = Diagnostics {
         stale_writes: counts.stale_writes,
         create_refused: counts.create_refused,
@@ -560,15 +569,12 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         // draws of the last frame
         gpu_culled_instances,
         indirect_draws: rings.indirect_draws,
-        // R141, task D8b4: the clusters' shadow counters in words 0 and 1 (`clusters::shadow_counted`); the review's
-        // K63: what the core holds for the host in words 2 and 3, the meshes allocated and not freed and the
-        // textures live
-        reserved_kinds: [
-            cluster_shadows[0],
-            cluster_shadows[1],
-            core.passes.meshes_held(),
-            core.gpu.context.textures_live(),
-        ],
+        // R141, task D8b4: the clusters' shadow counters in words 0 and 1 (`clusters::shadow_counted`)
+        reserved_kinds: [cluster_shadows[0], cluster_shadows[1]],
+        // the review's K63, named by layout revision 14: what the core holds for the host, the meshes allocated and
+        // not freed and the textures live. (`buffers_live` is the boundary's to write: `render-wasm`'s `diagnostics`.)
+        meshes_held: core.passes.meshes_held(),
+        textures_live: core.gpu.context.textures_live(),
         // (task D14b, K43) the vertices the last frame's skin kernel deformed: those of the instances it drew
         skinned_vertices: passes::kinds::Skin::skinned_in(core),
         // layout revision 11's words, filled by task D17a (the review's K37): what the last frame drew of the

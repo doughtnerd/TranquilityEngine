@@ -19,6 +19,7 @@ it("says the pipelines are not all made while the core still makes them, and tha
   renderer("leaf.gltf", { material: "waves.shadergraph.json" });
   // after each, what is said, and how many the frame after it finished
   const said: { settled: boolean; made: number }[] = [];
+  const before = r.host.diagnostics().pipelinesDone;
   for (let quiet = 0; quiet < 40 && said.length < 400; ) {
     const settled = corePipelines(r.host).settled() !== -1;
     await r.frames(1);
@@ -29,4 +30,9 @@ it("says the pipelines are not all made while the core still makes them, and tha
   expect(said.filter((s) => s.made > 0).length, "frames that finished some").toBeGreaterThan(2);
   expect(said.filter((s) => s.settled && s.made > 0)).toEqual([]);
   expect(said.at(-1)).toEqual({ settled: true, made: 0 });
+  // The answer is the core frame's own counts (layout revision 14, S0k): none waiting, none refused, and as many more
+  // done as the frames said they finished.
+  const now = r.host.diagnostics();
+  expect([now.pipelinesPending, now.pipelinesFailed]).toEqual([0, 0]);
+  expect(now.pipelinesDone - before).toBe(said.reduce((sum, s) => sum + s.made, 0));
 });

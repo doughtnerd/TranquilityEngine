@@ -56,13 +56,15 @@ import type { FrameStats } from "../../frameStats";
  * `framed`'s `hostRefusals`). 13: CM3's task W12b part b (`framed`'s `counters`, `passesRan`, `waitingMeshes`,
  * `lostMeshes`, `waitingTextures`, `lostTextures` and `clusters`, with the cluster pages' columns in `answers`; the
  * `clusterPixelError` upload). 14: CM3's task X1 (`framed`'s `stagesUs` and `passUs`, and its `counters`' `meshesHeld`
- * and `texturesLive`).
+ * and `texturesLive`). 15: CM3's seam S0k (layout revision 14: a frame's packet carries the fade clock in its
+ * `FrameSettings`, `fade_time`, which the worker's core runs its crossfades on; no message changed its fields, but a
+ * worker of protocol 14 would fade on a word a page of 15 no longer writes the fades' clock into).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 14;
+export const WORKER_PROTOCOL = 15;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core

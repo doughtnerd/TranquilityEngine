@@ -290,8 +290,9 @@ describe("lodfade3d: two crossfades held part-way", () => {
       await f.frames(n);
       expect(listed(f), `${n} frames on`).toEqual(held);
     }
-    // the World paused again, its clock where every load leaves it (the harness compares its captures' `Time.time`)
-    expect([Time.timeScale, Time.time]).toEqual([0, 0.001]);
+    // the World paused throughout: the fades ran on real time (K68), and its own clock reads what the harness's
+    // captures compare, 0
+    expect([Time.timeScale, Time.time]).toEqual([0, 0]);
     expect(f.refused()).toEqual([]);
   }, 120_000);
 

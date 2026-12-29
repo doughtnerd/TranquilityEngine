@@ -278,6 +278,7 @@ class FakeWorker implements WorkerLike {
       const settings = PACKET_HEADER.stride + PACKET_SECTION.stride + CAPACITIES.stride;
       const at = settings + FRAME_SETTINGS.fields.clearColor.offset;
       this.clears.push([0, 1, 2].map((i) => view.getFloat32(at + i * 4, true)));
+      this.clocks.push({ time: view.getFloat64(settings + FRAME_SETTINGS.fields.time.offset, true), fade: view.getFloat64(settings + FRAME_SETTINGS.fields.fadeTime.offset, true) });
       this.maxInFlight.push(view.getUint8(settings + FRAME_SETTINGS.fields.maxFramesInFlight.offset));
       this.sentIds.push(message.id);
       this.mostUnanswered = Math.max(this.mostUnanswered, this.sentIds.length - this.answeredIds.length);
@@ -338,6 +339,12 @@ class FakeWorker implements WorkerLike {
   packetClears(): number[][] {
     return this.clears.map((c) => [...c]);
   }
+
+  /** The two clocks in each packet's `FrameSettings`, as they were when posted: the game's (`time`) and the crossfades' (`fade_time`). */
+  private readonly clocks: { time: number; fade: number }[] = [];
+  packetClocks(): { time: number; fade: number }[] {
+    return this.clocks.map((c) => ({ ...c }));
+  }
 }
 
 /** A fallback that records what it was made on and what it was asked. */
@@ -373,6 +380,8 @@ const settle = async (): Promise<void> => {
 let warn: MockInstance<typeof console.warn>;
 let error: MockInstance<typeof console.error>;
 let tier = "";
+/** The engine of the test's World: stepped where a test moves the World's clocks. */
+let engine: Engine;
 const surfaces: WorkerSurface[] = [];
 
 beforeEach(async () => {
@@ -382,7 +391,7 @@ beforeEach(async () => {
   Graphics._apply("High");
   Assets.clearSources();
   Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
-  await Engine.create({ headless: true });
+  engine = await Engine.create({ headless: true });
   await SceneManager.load("s.json");
 });
 
@@ -491,6 +500,47 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
     expect(near(two!, one!)).toBe(true); // unchanged: the same colour again
     expect([three![0], three![2]]).toEqual([0, 1]);
     expect(near(four!, three!)).toBe(true);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("sends the fade clock in each packet's settings beside the game's: the World's real seconds at any time scale, a 60th of a second for a frame it did not move in (K68)", async () => {
+    const world = World.require();
+    scene();
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    /** One page frame after the engine was stepped by `seconds` (0: the World is drawn again, not stepped): the clocks of the packet it sent. */
+    const packet = async (seconds: number): Promise<{ time: number; fade: number }> => {
+      const before = worker.packetClocks().length;
+      if (seconds > 0) engine.step(seconds);
+      await frames(s, world, 1);
+      const sent = worker.packetClocks();
+      expect(sent.length, "one packet a frame").toBe(before + 1);
+      return sent.at(-1)!;
+    };
+    // a World drawn and not stepped (the editor's, a paused game's redraw): the fade clock moves a 60th a frame
+    const first = await packet(0);
+    expect(first).toEqual({ time: 0, fade: 1 / 60 });
+    const second = await packet(0);
+    expect(second.time).toBe(0);
+    expect(second.fade - first.fade).toBeCloseTo(1 / 60, 12);
+    // stepped at a time scale of 0: the game's clock stands still, and the fade clock moves by the real seconds
+    world.time.timeScale = 0;
+    let last = second;
+    for (let i = 0; i < 4; i++) {
+      const now = await packet(0.125);
+      expect(now.time).toBe(0);
+      expect(now.fade - last.fade).toBeCloseTo(0.125, 12);
+      last = now;
+    }
+    // at a time scale of 2 the game's clock runs twice as far, and the fade clock by the same real seconds
+    world.time.timeScale = 2;
+    for (let i = 0; i < 4; i++) {
+      const now = await packet(0.125);
+      expect(now.time - last.time).toBe(0.25);
+      expect(now.fade - last.fade).toBeCloseTo(0.125, 12);
+      last = now;
+    }
     expect(error).not.toHaveBeenCalled();
   });
 
@@ -641,8 +691,8 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
         },
       ],
       ["speaks protocol 99", () => new FakeWorker({ type: "ready", protocol: 99 })],
-      // A worker built before CM3's task X1 (protocol 14: the plan's times and what the worker's core holds) is refused the same way.
-      ["speaks protocol 13 and this page 14", () => new FakeWorker({ type: "ready", protocol: 13 })],
+      // A worker built before CM3's seam S0k (protocol 15: the packet's settings carry the fade clock its core fades by) is refused the same way.
+      ["speaks protocol 14 and this page 15", () => new FakeWorker({ type: "ready", protocol: 14 })],
     ];
     for (const [reason, spawn] of cases) {
       const fallback = fakeFallback();

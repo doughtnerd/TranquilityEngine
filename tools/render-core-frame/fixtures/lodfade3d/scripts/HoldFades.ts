@@ -1,4 +1,4 @@
-import { GameBehavior, GameObject, Graphics, LODGroup, StreamingSource, Time, WorldPartition, behavior, field } from "myco";
+import { GameBehavior, GameObject, LODGroup, StreamingSource, Time, WorldPartition, behavior, field } from "myco";
 
 /** Frames everything must have stood still before a fade starts. */
 const SETTLED = 60;
@@ -21,9 +21,10 @@ const STILL = 1e9;
  * The partition's count of drawn proxies says when the opacity leaves 0, which is all a game can read of it.
  *
  * The model: forced to its other level with a crossfade that stands still, which is then given one frame whose length is
- * `FRACTION` of it. Babylon's frame runs crossfades on real time and the core's on the World's, which is paused: so the
- * World runs for that one frame, whose length on its clock is the project's `maxFrameTime` (a millisecond, under any
- * real frame's), the same in every run: the harness compares the clocks of its captures.
+ * `FRACTION` of it. Both frames run a crossfade on real time, the World's `Time.realtimeSinceStartup` (Babylon's by the
+ * visibility service's clock, the core's by the fade clock its surface gives it: layout revision 14), so the one frame's
+ * length is the real seconds since the frame before, and the World stays paused throughout: its own clock reads 0 in
+ * every capture.
  */
 @behavior("fixture.HoldFades")
 export class HoldFades extends GameBehavior {
@@ -38,7 +39,7 @@ export class HoldFades extends GameBehavior {
   private steps = 0;
   private going = false;
   private seconds = 0;
-  private stage: "still" | "forced" | "running" | "stepped" | "held" = "still";
+  private stage: "still" | "forced" | "stepped" | "held" = "still";
 
   update(): void {
     const source = this.node.getComponent(StreamingSource)!, group = this.model!.getComponent(LODGroup)!;
@@ -77,11 +78,7 @@ export class HoldFades extends GameBehavior {
       group.forceLevel = group.currentLevel === 0 ? 1 : 0;
       this.stage = "forced";
     } else if (this.stage === "forced" && group.currentLevel === group.forceLevel) {
-      Time.timeScale = 1; // the World's clock moves on the next frame, and on that one alone
-      this.stage = "running";
-    } else if (this.stage === "running") {
-      group.fadeDuration = (Graphics.renderCore.frame ? Time.deltaTime : real) / FRACTION;
-      Time.timeScale = 0;
+      group.fadeDuration = real / FRACTION; // this frame's real seconds are `FRACTION` of the crossfade, on either frame
       this.stage = "stepped";
     } else if (this.stage === "stepped") {
       group.fadeDuration = STILL;

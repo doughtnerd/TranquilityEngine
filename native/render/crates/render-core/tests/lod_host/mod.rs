@@ -54,12 +54,18 @@ impl Host {
         Host { core, capacities }
     }
 
-    /// `frame_begin` for frame `number` with `views` views at clock `time`.
-    pub fn begin(&mut self, number: u32, views: u16, time: f64) {
+    /// `frame_begin` for frame `number` with `views` views at fade clock `fade`, the game's clock standing at 0.
+    pub fn begin(&mut self, number: u32, views: u16, fade: f64) {
+        self.begin_at(number, views, 0.0, fade);
+    }
+
+    /// `frame_begin` for frame `number` with `views` views, the game's clock at `time` and the fade clock at `fade`.
+    pub fn begin_at(&mut self, number: u32, views: u16, time: f64, fade: f64) {
         let settings = FrameSettings {
             frame: number,
             view_count: views,
             time,
+            fade_time: fade,
             ..FrameSettings::default()
         };
         assert_eq!(

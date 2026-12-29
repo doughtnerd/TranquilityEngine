@@ -440,22 +440,49 @@ describe("Results.diagnostics: the whole record", () => {
     // layout revision 12's four (seam S0g), in the words revision 11 reserved after them
     const since = ["errorsReported", "readbacksDropped", "dispatchesRefused", "hostRefusals"] as const;
     since.forEach((name, i) => u32(r, ARGS + f[name].offset, 0x9000_0000 + i + 1));
-    // of the reserved words after them the first two are the clusters' shadow counters (D8b4), read by index
+    // the two reserved words after them are the clusters' shadow counters (D8b4), read by index
     for (let i = 0; i < f.reservedKinds.lanes; i++) u32(r, ARGS + f.reservedKinds.offset + i * 4, 0xdead + i);
+    // then what the core holds, each a field of its own since layout revision 14 (K63): its meshes, its live
+    // textures, and the host's buffers live
+    const held = ["meshesHeld", "texturesLive", "buffersLive"] as const;
+    held.forEach((name, i) => u32(r, ARGS + f[name].offset, 0xa000_0000 + i + 1));
     const a = new Results(r.memory).diagnostics();
-    // and the last two what the core holds: its meshes and its live textures (K63)
-    expect([a.clusterShadowInstances, a.clusterShadowLayers, a.meshesHeld, a.texturesLive]).toEqual([0xdead, 0xdeae, 0xdeaf, 0xdeb0]);
+    expect([a.clusterShadowInstances, a.clusterShadowLayers]).toEqual([0xdead, 0xdeae]);
+    held.forEach((name, i) => expect(a[name], name).toBe(0xa000_0000 + i + 1));
     counters.forEach((name, i) => expect(a[name], name).toBe(0x8000_0000 + i + 1));
     since.forEach((name, i) => expect(a[name], name).toBe(0x9000_0000 + i + 1));
     // the words follow `shadersMade`, the record's last field before revision 11
     expect(f.gpuCulledInstances.offset).toBe(f.shadersMade.offset + 4);
     expect(f.terrainTiles.offset + 4).toBe(f.errorsReported.offset);
     expect(f.hostRefusals.offset + 4).toBe(f.reservedKinds.offset);
-    expect(f.reservedKinds.offset + f.reservedKinds.lanes * 4).toBe(DIAGNOSTICS.stride);
+    expect([f.reservedKinds.lanes, f.reservedKinds.offset + 8]).toEqual([2, f.meshesHeld.offset]);
+    expect([f.texturesLive.offset, f.buffersLive.offset, DIAGNOSTICS.stride]).toEqual([f.meshesHeld.offset + 4, f.meshesHeld.offset + 8, f.meshesHeld.offset + 12]);
     // and a record of revision 10's fields alone reads each as 0: what today's core writes
     const empty = rig();
     const b = new Results(empty.memory).diagnostics();
-    for (const name of [...counters, ...since]) expect(b[name], name).toBe(0);
+    for (const name of [...counters, ...since, ...held]) expect(b[name], name).toBe(0);
+  });
+
+  it("reads the pipelines' three counts from their words, and settled as none pending in a module that makes pipelines (K45)", () => {
+    const r = rig();
+    const f = DIAGNOSTICS.fields;
+    const put = (pending: number, done: number, failed: number): void => {
+      u32(r, ARGS + f.pipelinesPending.offset, pending);
+      u32(r, ARGS + f.pipelinesDone.offset, done);
+      u32(r, ARGS + f.pipelinesFailed.offset, failed);
+    };
+    const results = new Results(r.memory);
+    const read = () => (({ pipelinesPending, pipelinesDone, pipelinesFailed, pipelinesSettled }) => [pipelinesPending, pipelinesDone, pipelinesFailed, pipelinesSettled])(results.diagnostics());
+    // the page's module of a core in a worker makes none, and has no warm-up: never settled, whatever its words say
+    put(0, 0, 0);
+    expect(read()).toEqual([0, 0, 0, false]);
+    // a module that makes them: settled exactly while none is pending, made or failed ones aside
+    (r.memory.call as { warm_progress?: (at: number) => number }).warm_progress = () => 0;
+    expect(read()).toEqual([0, 0, 0, true]);
+    put(0x8000_0002, 7, 3);
+    expect(read()).toEqual([0x8000_0002, 7, 3, false]);
+    put(0, 9, 3);
+    expect(read()).toEqual([0, 9, 3, true]);
   });
 });
 

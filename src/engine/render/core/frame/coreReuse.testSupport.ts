@@ -324,10 +324,10 @@ export class CoreReuse {
     return held;
   }
 
-  /** What the core holds for the host now: the meshes given to it and not freed, and its live textures. */
-  holds(): { meshes: number; textures: number } {
+  /** What the core holds for the host now: the meshes given to it and not freed, its live textures, and the host's buffers live. */
+  holds(): { meshes: number; textures: number; buffers: number } {
     const now = this.host.diagnostics();
-    return { meshes: now.meshesHeld, textures: now.texturesLive };
+    return { meshes: now.meshesHeld, textures: now.texturesLive, buffers: now.buffersLive };
   }
 
   /** The tables with a live row, by id. */
@@ -451,9 +451,14 @@ export async function builtAgain(
     expect(misnamed(r.host), "words that name a row otherwise than the audit's table says").toEqual([]);
     return drawn;
   };
-  const nothing = { meshes: 0, textures: 0 };
   const first = await once(0);
+  const live = r.holds().buffers;
   const held = await r.unload(drop);
+  // No mesh and no texture. Of the host's buffers a writer may keep some for the next World (the materials' blocks are
+  // carved out of buffers their writer frees with the surface, `materialBlocks.ts`): no more than the World held
+  // drawn, and the same after every unload, or each build leaves one behind.
+  const nothing = { meshes: 0, textures: 0, buffers: r.holds().buffers };
+  expect(nothing.buffers, "the host's buffers left once the first build was freed, against those it held drawn").toBeLessThanOrEqual(live);
   expect(r.holds(), "what the core holds once the first build was freed").toEqual(nothing);
   const drawn: Drawn[] = [];
   for (const order of [0, 1]) {

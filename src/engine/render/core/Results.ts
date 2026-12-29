@@ -45,7 +45,7 @@
  * `counterLanes.ts` explains why the lanes are chosen there: the layout names no lane of `Counters.values`.
  */
 import type { MutableFrameStats } from "../frameStats";
-import { DIAGNOSTICS, ERROR, STATUS_BAD_ARGUMENT, STATUS_OK } from "./abi";
+import { DIAGNOSTICS, ERROR, STATUS_BAD_ARGUMENT } from "./abi";
 import type { CoreCalls, CoreMemory } from "./CoreMemory";
 import { errorWords, isRefusal } from "./errorWords";
 import { FrameStatsWriter } from "./FrameStatsWriter";
@@ -65,11 +65,19 @@ export interface CoreDiagnostics {
   /** Live rows of the tables whose id is 16 to 31, by id less 16. */
   readonly rowsLiveHigh: Uint32Array;
   /**
-   * Whether the core frame's pipeline manager has nothing left to make: every pipeline a pass or the warm-up asked for
-   * is ready or failed, and a frame drawn since found none to start (`warm_progress`' fourth word). False of the page's
-   * module of a core in a worker, which makes none (`corePipelines.ts` answers for the worker's). The record's own
-   * `pipelinesPending`, `pipelinesDone` and `pipelinesFailed` are not read: they count the hybrid frame's cascade
-   * pipelines and stay 0 here (K45). Made ones are counted by `frameStats.pipelinesMade`; a failed one is an error.
+   * The core's pipelines as they stand (K45): asked for and not yet made, made, and refused by the device. The core
+   * frame's own (its pipeline manager's: a pipeline is pending from the call that asks for it, in a frame or between
+   * two) with the hybrid frame's cascade pipelines, of which a core has one kind or the other. All 0 in the page's
+   * module of a core in a worker, which makes none. A frame's own are `frameStats.pipelinesMade`; a failed one is
+   * an error too.
+   */
+  pipelinesPending: number;
+  pipelinesDone: number;
+  pipelinesFailed: number;
+  /**
+   * Whether the core has nothing left to make: no pipeline a pass or the warm-up asked for is pending
+   * (`pipelinesPending` is 0). False of the page's module of a core in a worker, which makes none
+   * (`corePipelines.ts` answers for the worker's).
    */
   pipelinesSettled: boolean;
   resultsLost: number;
@@ -117,18 +125,20 @@ export interface CoreDiagnostics {
   dispatchesRefused: number;
   /** Calls of the host's the core refused for want of memory or of a free slot, which a page whose core is in a worker never saw the status of. 0 until task W12b fills it. */
   hostRefusals: number;
-  // Words 0 and 1 of `reservedKinds`, which the layout has no names for yet (`layouts.md`, "Counters (R141)"). Counts of
+  // The two words of `reservedKinds`, which the layout has no names for yet (`layouts.md`, "Counters (R141)"). Counts of
   // the last frame the core read them for, like the kinds' above.
   /** Cluster instances drawn into the sun's cascades, every shadow view summed (task D8b4). */
   clusterShadowInstances: number;
   /** Cascade layers the clusters drew into (task D8b4). */
   clusterShadowLayers: number;
-  // Words 2 and 3 of `reservedKinds`: what the core holds now, whatever was drawn (K63). Its own, so on a page whose core
-  // is in a worker they are the page-side module's.
+  // What the core holds now, whatever was drawn (K63; fields of their own since layout revision 14). Its own, so on a
+  // page whose core is in a worker they are the page-side module's.
   /** Meshes the core holds: given room (`mesh_alloc`) and not freed. */
   meshesHeld: number;
   /** Textures the core has made and not freed. */
   texturesLive: number;
+  /** The host's buffers on the attached device: made (`buffer_alloc`) and not freed. 0 with no device, and after another is attached. */
+  buffersLive: number;
 }
 
 /**
@@ -179,6 +189,9 @@ export class Results {
     growCount: 0,
     rowsLive: new Uint32Array(DIAGNOSTICS.fields.rowsLive.lanes),
     rowsLiveHigh: new Uint32Array(DIAGNOSTICS.fields.rowsLiveHigh.lanes),
+    pipelinesPending: 0,
+    pipelinesDone: 0,
+    pipelinesFailed: 0,
     pipelinesSettled: false,
     resultsLost: 0,
     errorsLost: 0,
@@ -203,6 +216,7 @@ export class Results {
     clusterShadowLayers: 0,
     meshesHeld: 0,
     texturesLive: 0,
+    buffersLive: 0,
   };
   private readonly decoder = new ResultDecoder();
   private readonly stats = new FrameStatsWriter();
@@ -316,11 +330,14 @@ export class Results {
     out.hostRefusals = data.getUint32(at + f.hostRefusals.offset, true);
     out.clusterShadowInstances = data.getUint32(at + DRAWN_COUNTERS.clusterShadowInstances, true);
     out.clusterShadowLayers = data.getUint32(at + DRAWN_COUNTERS.clusterShadowLayers, true);
-    out.meshesHeld = data.getUint32(at + f.reservedKinds.offset + 8, true);
-    out.texturesLive = data.getUint32(at + f.reservedKinds.offset + 12, true);
-    // (over the record, which has been read: four words, the last whether nothing is left to make)
-    const progress = (memory.call as Partial<CoreCalls>).warm_progress;
-    out.pipelinesSettled = progress !== undefined && progress(at) >>> 0 === STATUS_OK && data.getUint32(at + 12, true) === 1;
+    out.meshesHeld = data.getUint32(at + f.meshesHeld.offset, true);
+    out.texturesLive = data.getUint32(at + f.texturesLive.offset, true);
+    out.buffersLive = data.getUint32(at + f.buffersLive.offset, true);
+    out.pipelinesPending = data.getUint32(at + f.pipelinesPending.offset, true);
+    out.pipelinesDone = data.getUint32(at + f.pipelinesDone.offset, true);
+    out.pipelinesFailed = data.getUint32(at + f.pipelinesFailed.offset, true);
+    // (a module that makes pipelines has the warm-up's calls: the page's module of a core in a worker has neither)
+    out.pipelinesSettled = out.pipelinesPending === 0 && (memory.call as Partial<CoreCalls>).warm_progress !== undefined;
     return out;
   }
 

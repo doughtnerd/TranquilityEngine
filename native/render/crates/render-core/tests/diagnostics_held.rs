@@ -1,8 +1,10 @@
-//! What the core holds for the host, counted in the diagnostics record (the review's K63, first half): the meshes
-//! allocated and not freed and the textures live, in words 2 and 3 of `Diagnostics.reserved_kinds`, read by index as
-//! words 0 and 1 are (`layouts.md`, "Counters (R141)"). A host that loads, frees everything and loads again reads the
-//! same two numbers: one that skips a `mesh_free` or a `texture_free` reads more. Through the interface `render-wasm`
-//! uses (`mesh_alloc`, `mesh_commit`, `mesh_free`, `texture_alloc`, `texture_free`, `diagnostics`).
+//! What the core holds for the host, counted in the diagnostics record (the review's K63): the meshes allocated and
+//! not freed and the textures live, in `Diagnostics.meshes_held` and `textures_live` (layout revision 14 named them;
+//! they were words 2 and 3 of `reserved_kinds`, read by index). A host that loads, frees everything and loads again
+//! reads the same two numbers: one that skips a `mesh_free` or a `texture_free` reads more. Through the interface
+//! `render-wasm` uses (`mesh_alloc`, `mesh_commit`, `mesh_free`, `texture_alloc`, `texture_free`, `diagnostics`).
+//! The host's buffers are `render-wasm`'s to count (`buffers_live`; its `tests/buffer_exports.rs`): the core leaves
+//! that word 0.
 
 mod gbuffer_host;
 
@@ -10,10 +12,12 @@ use gbuffer_host::{common, Host, Watched};
 use render_abi::tables::{mesh_vertex_layout, texture_format};
 use render_core::{passes, Status};
 
-/// The record's words 2 and 3: the meshes held and the textures live.
+/// The record's two fields: the meshes held and the textures live. The words beside them are not theirs: the
+/// clusters' two (`reserved_kinds`) and the boundary's buffers stay 0 in a core that drew no cluster.
 fn held(host: &mut Host) -> [u32; 2] {
-    let words = common::diagnostics(&mut host.core).reserved_kinds;
-    [words[2], words[3]]
+    let record = common::diagnostics(&mut host.core);
+    assert_eq!((record.reserved_kinds, record.buffers_live), ([0, 0], 0));
+    [record.meshes_held, record.textures_live]
 }
 
 #[test]

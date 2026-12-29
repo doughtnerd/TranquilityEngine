@@ -90,9 +90,11 @@ export class LodWriter {
 
   /**
    * The frame's LOD inputs into `settings` (a feed's `prepare`, before `frame_begin`): the tier's fields. The clock the
-   * selection's crossfades advance on is `settings.time`, which the caller has set (only the LOD stage reads it: the
-   * core equals the visibility service only on the service's own clock, `VisibilityService.clock`). Not a parameter on
-   * purpose: a fraction handed across a call that is not inlined is a heap number a frame.
+   * selection's crossfades advance on is `settings.fadeTime` (`FrameSettings.fade_time`, layout revision 14; K68),
+   * which the caller has set: the frame's clock gave it (`FrameClock.fade`), or it is unset and the host writes
+   * `settings.time` (the core equals the visibility service only on the service's own clock,
+   * `VisibilityService.clock`). Only the LOD stage reads it. Not a parameter on purpose: a fraction handed across a
+   * call that is not inlined is a heap number a frame.
    */
   frame(settings: FrameInputs, tier: LodTier): void {
     const s = settings as FrameInputs & LodFrameInputs;

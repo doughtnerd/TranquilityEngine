@@ -117,6 +117,50 @@ fn a_row_a_new_drawable_takes_is_new_to_every_view() {
     assert!(host.seen(0, second).changed && host.seen(1, second).changed);
 }
 
+/// The review's K68: a crossfade advances by the frame's fade clock (`FrameSettings.fade_time`) and nothing else. The
+/// game's clock (`time`, which the shaders and the details' wind read) stands still while a game is paused and runs
+/// at the game's time scale, and a fade that followed it never ended in a paused World.
+#[test]
+fn a_fade_advances_by_the_fade_clock_and_not_by_the_games_clock() {
+    // One crossing of a level's switch distance, the fade a second long: the frame it starts in and the one after,
+    // each at its own pair of clocks (the game's, the fade's). The fade's value at each.
+    let run = |clocks: [(f64, f64); 3]| {
+        let mut host = Host::new(capacities(1, 1), true);
+        host.tier(tier());
+        host.begin_at(1, 1, clocks[0].0, clocks[0].1);
+        host.group(1, fading(1.0));
+        let d = host.drawable(1, true);
+        host.view(0, 7, true, at(1.0));
+        host.plan();
+        host.begin_at(2, 1, clocks[1].0, clocks[1].1);
+        host.view(0, 7, true, at(3.0));
+        host.plan();
+        let started = host.seen(0, d);
+        assert_eq!((started.level, started.fade_level), (1, 0));
+        assert!(started.fading);
+        host.begin_at(3, 1, clocks[2].0, clocks[2].1);
+        host.view(0, 7, true, at(3.0));
+        host.plan();
+        let on = host.seen(0, d);
+        assert_eq!((on.level, on.fade_level), (1, 0));
+        (started.fade_bits, on.fade_bits)
+    };
+    let quarter = (-0.25f32).to_bits();
+    // the game's clock stands still (a time scale of 0) and the fade clock runs a quarter of a second
+    let (start, paused) = run([(0.0, 0.0), (0.0, 0.1), (0.0, 0.35)]);
+    assert_eq!(paused, quarter, "a time scale of 0");
+    assert_ne!(start, quarter);
+    // the game's clock runs twice as fast: the same quarter
+    let (_, doubled) = run([(0.0, 0.0), (0.2, 0.1), (0.7, 0.35)]);
+    assert_eq!(doubled, quarter, "a time scale of 2");
+    // two frames' settings that differ only in the game's clock fade alike
+    let (_, late) = run([(100.0, 0.0), (250.0, 0.1), (1.0e6, 0.35)]);
+    assert_eq!(late, quarter, "the game's clock far on");
+    // and the game's clock alone moves nothing: the fade stands where it started
+    let (start, held) = run([(0.0, 5.0), (0.1, 5.0), (0.35, 5.0)]);
+    assert_eq!(held, start, "the fade clock standing still");
+}
+
 #[test]
 fn a_view_keys_fade_follows_the_key_to_another_row() {
     let mut host = Host::new(capacities(2, 2), true);

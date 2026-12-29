@@ -28,7 +28,8 @@ fn settings(number: u32) -> FrameSettings {
         occlusion_buffer: 1,
         occluder_budget: 4000,
         occlusion_views: 1,
-        time: f64::from(number) * 0.1,
+        // the crossfades' clock (layout revision 14: `time`, the game's, is not read by the LOD stage)
+        fade_time: f64::from(number) * 0.1,
         tier_flags: tier_flags::LOD_CROSSFADE,
         ..FrameSettings::default()
     }
