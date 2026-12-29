@@ -182,6 +182,23 @@ fn an_instance_shrunk_to_nothing_is_left_out() {
     assert!(place.contains("let share = fade * thin;") && place.contains("return vec4f(q * share, share);"));
 }
 
+/// A slot past the instances' end, a head past it, or a row past the frame's records, is read as an instance of
+/// density 0 before anything is read at it: a row whose range the host did not write draws nothing on any device.
+#[test]
+fn a_slot_or_a_record_outside_its_buffer_is_an_instance_left_out() {
+    let instance = function(RECORDS, "detail_instance");
+    let slot = instance.find("if (at + DETAIL_SLOT_WORDS > slots) {").expect("the slot's bound");
+    let head = instance.find("if (head + DETAIL_SLOT_WORDS > slots) {").expect("the head's bound");
+    let record = instance.find("if (record + DETAIL_ROW_WORDS > arrayLength(&detail_frame)) {").expect("the record's");
+    let first_read = instance.find("out.local = ").expect("the matrix");
+    assert!(slot < head && head < record && record < first_read);
+    assert!(instance.contains("let slots = arrayLength(&detail_slots);"));
+    assert_eq!(instance.matches("return out;").count(), 4, "three early, one whole");
+    // density 0 thins an instance away whatever its random is
+    let place = function(RECORDS, "detail_place");
+    assert!(place.contains("let thin = 1.0 - smoothstep(keep - 0.04, keep, instance.random);"));
+}
+
 /// The gusts' noise hashes whole numbers: no `sin` of a large argument, whose bits a device's `sin` decides (ruling
 /// R107: the plugin's Babylon shader's hash is not the reference).
 #[test]
