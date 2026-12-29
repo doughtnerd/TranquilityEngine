@@ -777,6 +777,36 @@ again (every table's rows at generation 1 or more) draws what it drew the first 
 meshes, HLOD, static blocks, clusters, crowds, terrain and details, skinned meshes, impostors): K50 was of this
 class and no fixture or test reuses a row.
 
+## Wave 3's review, launched 2026-12-29 (the strongest model; a reader, not a builder). Branch `cm3/w3-review`
+
+Base: the commit titled "CM3 wave 3: K55 merged; its records". R131 is built and held on its own branch until
+a GPU run of this commit is back, so the review reads steps 1 to 3 as merged; R131's diff
+(`git diff 08190503c cm3/r131-srgb`) is read too, as a change not yet merged.
+
+**You fix nothing.** You read where the wave's tasks meet, and for each fault you can show, you commit a test
+that fails because of it (named for the fault), and nothing else. A fault you can only argue from the code is
+reported with the lines and the argument. The list in "Wave 3's review, noted ahead" above is where to start;
+K55's row is done (read its audit in `frame/coreReuse.testSupport.ts`, do not repeat it). Beyond that list,
+in the order of what a game would meet first:
+
+1. **A frame's order and a frame's lateness.** The cull's answer is a frame late (R145, R147); the skin's
+   "previous" (R138); cluster shadows' counters read back (R137); the details' previous wind; the first frame
+   after a World loads, after a camera cut, after a device is replaced, after a tier change: for each kind,
+   what is drawn in that frame, and is anything drawn from a buffer that was never written?
+2. **Kept shadow layers** (R137) against everything that moves without a row being written: skinned casters,
+   wind-bent details, cluster pages arriving, a terrain sculpted, an impostor swapping for its mesh.
+3. **Limits and what is said.** Every "left out and counted" path of steps 1 to 3: is it said once, with words
+   (`listShort.ts`), and does the frame after it draw what fits? Capacities at exactly the limit and one over.
+4. **The worker against the page**, kind by kind: an upload that arrives a frame after the row that names it;
+   a free and an upload of the same handle in one frame; a worker replaced mid-fade.
+5. **Zero allocation in a steady frame** for each new per-frame path (sample one a kind where no test does).
+6. **Tests that cannot fail:** pick ten of the wave's tests at random across tasks and mutate the source each
+   claims to cover; report any that still pass.
+
+- **Report (at most 700 words):** a table, most serious first: the fault, where, how it is shown (the failing
+  test's name, or the lines), what a game would see, and the smallest fix you would propose. Then what you
+  read and found sound, in one line a meeting point, so the next reader need not repeat it.
+
 ## Step 3, noted ahead (W12b part b)
 
 **R143:** part b moves the worker protocol to 13, once, and owes what part a reported: the clusters' page marks,
