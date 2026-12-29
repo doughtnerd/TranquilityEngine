@@ -40,6 +40,8 @@
  * | Material (5) | `base_color_texture`, `normal_texture`, `metal_rough_texture`, `emissive_texture`, `textures` (8) | `values`' first word |
  * | CrowdArchetype (26) | | `clips` |
  * | Lightmap (31) | `light`, `direction` | |
+ * | Terrain (28) | `height`, `splat` (2), `albedo`, `normal` | |
+ * | TerrainDetail (30) | | `instances` |
  *
  * and the cluster models' `data`, in which the page puts the model row's own handle and the core reads the token it gave
  * for the model's records (`workerClusters.ts`' map).
@@ -47,9 +49,8 @@
  * After each packet is applied (inside the frame's write window) the page's handle of each row the packet wrote is kept,
  * and the core's written in its place (0, none, for one the core has nothing for yet). When a map moves (a texture or a
  * buffer made or freed), every row that names a page handle is written again and marked written, so the core reads it
- * this frame. A frame whose packet wrote no such row and whose maps did not move reads three logs' counts and nothing
- * more. **Not mapped, no page writes them in a worker yet:** the terrain's height, splat, albedo and normal textures and
- * its details' instances (D17a), its task's to add here. A row's `MeshId`s and the ids of rows are the page's own in the worker too.
+ * this frame. A frame whose packet wrote no such row and whose maps did not move reads each table's log's count and
+ * nothing more. A row's `MeshId`s and the ids of rows are the page's own in the worker too.
  *
  * **Why mapped, not the same:** a worker started again has a new core with no texture, and the page keeps its handles;
  * a texture the worker's core refuses (larger than its device takes) would put two allocators out of step for good.
@@ -58,7 +59,7 @@
  * level is written again, `render-core`'s `gpu/textures.rs`), and the page sends every level again
  * (`CoreHost.deviceReplacedElsewhere`). A new worker starts with a new map.
  */
-import { CLUSTER_MODEL, CROWD_ARCHETYPE, LIGHTMAP, MATERIAL } from "../abi";
+import { CLUSTER_MODEL, CROWD_ARCHETYPE, LIGHTMAP, MATERIAL, TERRAIN, TERRAIN_DETAIL } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import type { Upload } from "./protocol";
 import type { ReusedList } from "./reuse";
@@ -139,6 +140,13 @@ export class WorkerAssets {
         { column: "direction", lanes: 1, map: textures },
       ]),
       new TableHandles(CLUSTER_MODEL, [{ column: "data", lanes: 1, map: clusters }]),
+      new TableHandles(TERRAIN, [
+        { column: "height", lanes: 1, map: textures },
+        { column: "splat", lanes: 2, map: textures },
+        { column: "albedo", lanes: 1, map: textures },
+        { column: "normal", lanes: 1, map: textures },
+      ]),
+      new TableHandles(TERRAIN_DETAIL, [{ column: "instances", lanes: 1, map: buffers }]),
     ];
   }
 
