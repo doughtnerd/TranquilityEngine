@@ -77,6 +77,7 @@ import { PacketFeed, type Packet, type PacketSink } from "./packetFeed";
 import { PageBuffers } from "./pageBuffers";
 import { PageCalls } from "./pageCalls";
 import { PageMeshes } from "./pageMeshes";
+import { PagePalettes } from "./pagePalettes";
 import { PagePipelines } from "./pagePipelines";
 import { PageUploads, type TakenUploads } from "./pageUploads";
 import type { FrameAnswers, FromWorker, WorkerReadback } from "./protocol";
@@ -190,6 +191,8 @@ export class PageFrame {
   private readonly calls = new PageCalls(this.uploads);
   /** The host's buffers in the worker (`pageBuffers.ts`), the port `coreBuffers(host)` answers for this half's host. */
   private buffers: PageBuffers | null = null;
+  /** The skeletons' joints of this half's host, for the worker's core (`pagePalettes.ts`). */
+  private palettes: PagePalettes | null = null;
   /** Which frames' pipelines the worker's core has made (`pagePipelines.ts`), the port `corePipelines(host)` answers for this half's hosts. */
   private readonly pipelines = new PagePipelines();
   /** A view of each answers buffer the worker handed back, while the buffer lives: its bytes and its words. */
@@ -267,7 +270,9 @@ export class PageFrame {
     this.host = host;
     host.memory.tap = this.uploads; // before any writer hands the module a byte
     // before any writer asks for the host's buffers: theirs are the worker's (`coreBuffers.ts`)
-    provideBuffers(host, (this.buffers = new PageBuffers(host, this.uploads)));
+    const buffers = (this.buffers = new PageBuffers(host, this.uploads));
+    provideBuffers(host, buffers);
+    this.palettes = new PagePalettes(host, buffers);
     provideWorkerCalls(host, this.calls); // nor has the page module what only a core has (`workerCalls.ts`)
     providePipelines(host, this.pipelines); // (nor is a pipeline made here)
     this.answerRefusals(host);
@@ -390,6 +395,7 @@ export class PageFrame {
       this.features?.beforeFrame();
       const summary = host.frame(clock);
       const packet = this.packets.collect(host, summary);
+      if (packet) this.palettes?.send(this.uploads);
       result.uploads = packet ? this.uploads.take() : null;
       result.packet = packet;
       result.summary = summary;
@@ -406,6 +412,7 @@ export class PageFrame {
   /** The worker missed a packet (it dropped one, or one was lost): the next packet brings it whole. */
   resyncNext(): void {
     this.pipelines.missed();
+    this.palettes?.again();
     this.packets.resyncNext();
   }
 
@@ -472,6 +479,7 @@ export class PageFrame {
       this.buffers?.follow(); // before the next buffer is asked for: what waits for the core before is of dead numbers
     }
     this.pipelines.forget();
+    this.palettes?.again();
     this.packets.resyncNext();
   }
 
@@ -628,6 +636,7 @@ export class PageFrame {
       }
       this.moduleDiagnostics = null;
       this.buffers = null;
+      this.palettes = null;
       this.uploads.clear();
     } finally {
       this.host = null;

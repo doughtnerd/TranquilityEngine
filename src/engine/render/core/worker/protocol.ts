@@ -115,9 +115,7 @@ export const WORKER_PROTOCOL = 12;
  *
  * **The calls only a core has** (protocol 12, CM3's seam S0i; built by W12b, `pageCalls.ts` and a `worker*.ts` for
  * each): what the page hands its own core through calls the page-side module does not have. `pageCalls.ts` says what
- * becomes of each after a device or a worker was replaced: everything is sent again, once. **`palette` alone is not
- * built yet** ({@link UNBUILT_UPLOADS}; with D14): the page sends none, and a worker that is sent one refuses it by its
- * name (`workerUnbuilt.ts`), draws the frame without it and counts it in `framed`'s `hostRefusals`. Each carries what
+ * becomes of each after a device or a worker was replaced: everything is sent again, once. Each carries what
  * the core's own call takes, as the page's writer makes it:
  *
  * - `shader`, `plugin`: the registration record `material_shader_register` or `material_plugin_register` reads
@@ -143,8 +141,10 @@ export const WORKER_PROTOCOL = 12;
  *   worker adds the address it copies the block to). Applied after the worker's `frame_begin`, before its `plan`,
  *   as on the page. `occluderFree`: declared again with nothing, which is how the core gives one back.
  * - `palette`: the frame's skin palettes (`Palettes.ts`; `skin_palette_ptr`): the arena's first `joints` joints, 12
- *   `f32` each, the header joint first, copied whole into the worker core's arena after its `frame_begin`. The
- *   arena is the frame's: there is no free.
+ *   `f32` each, the header joint first, at the start of `bytes` (which may be longer), copied into the worker core's
+ *   arena after its `frame_begin`. Sent with a frame in which a joint was written, and with the first after the worker
+ *   may lack them (`pagePalettes.ts`); a frame without one leaves the arena as it was. There is no free. `bytes` comes
+ *   back in `spares`.
  */
 export type Upload =
   | { readonly kind: "mesh"; readonly mesh: number; readonly layout: number; readonly vertexBytes: number; readonly indexBytes: number; readonly bytes: ArrayBuffer }
@@ -181,37 +181,6 @@ export type Upload =
 
 /** What an `occluder` upload declares: a mesh's occluder geometry, or an occluder made of geometries. */
 export type OccluderUpload = "geometry" | "occluder";
-
-/**
- * Whether each kind of upload has a builder on the worker's side yet. Every kind is listed (a new one does not
- * compile until it is), so none is dropped without a word: a kind listed false is refused by its name
- * (`workerUnbuilt.ts`), and the task that builds it turns its line.
- */
-export const UPLOAD_BUILT: Readonly<Record<Upload["kind"], boolean>> = {
-  mesh: true,
-  meshFree: true,
-  texture: true,
-  textureFree: true,
-  buffer: true,
-  bufferFree: true,
-  worldGone: true,
-  readback: true,
-  shader: true,
-  shaderFeature: true,
-  plugin: true,
-  hostPass: true,
-  hostPassFree: true,
-  clusterRecords: true,
-  clusterRecordsFree: true,
-  clusterPage: true,
-  clusterPageFree: true,
-  occluder: true,
-  occluderFree: true,
-  palette: false,
-};
-
-/** The task that builds the uploads listed false in {@link UPLOAD_BUILT}: what a refusal names. */
-export const UNBUILT_UPLOADS = "not built: W12b";
 
 /**
  * One readback the worker's core answered (CM3, seam S0b): the bytes asked for by a `readback` upload under
@@ -331,9 +300,8 @@ export type FromWorker =
    *
    * **The page's calls the worker's side refused** (protocol 12, seam S0i): `hostRefusals`, how many of the calls
    * the page's uploads carried the worker has refused since it started, a running count that only grows: what
-   * `Results.hostRefusals` is for on a page whose core is in a worker, which never sees a call's status. It
-   * counts what the worker's core refuses of the calls it builds (`workerRefusals.ts`) and the uploads refused for want
-   * of a builder ({@link UPLOAD_BUILT}).
+   * `Results.hostRefusals` is for on a page whose core is in a worker, which never sees a call's status
+   * (`workerRefusals.ts`).
    *
    * **`status`** is `execute_frame`'s, -1 for a frame the core did not run, and `STATUS_NOT_READY` (`WorkerCore.ts`'
    * `NOT_SHOWN`) for one it drew while it refuses the present surface: nobody saw it, and the page asks for another.

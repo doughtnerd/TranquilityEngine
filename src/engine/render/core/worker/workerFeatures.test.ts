@@ -9,10 +9,15 @@ import { World } from "../../../core/World";
 import type { RenderFeatureDiagnostics } from "../../RenderSurface";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
-import { MATERIAL, TERRAIN, TERRAIN_FLAGS, TERRAIN_PATCH } from "../abi";
+import type { RenderFeature, SkinHost } from "../../feature/host";
+import { skinnedSourceOf, type SkinnedMeshSource } from "../../skinning/skinData";
+import { DEFAULT_SLOT, type MeshData, type ModelMesh } from "../../../scene/models";
+import { DRAWABLE, MATERIAL, MESH, MESH_STREAMS, MORPH_WEIGHT, SKIN_FLAGS, SKIN_INSTANCE, TERRAIN, TERRAIN_FLAGS, TERRAIN_PATCH } from "../abi";
 import type { CoreHost } from "../CoreHost";
+import { registerRowWriter, type CoreFrameContext, type RowWriter } from "../frame/hooks";
 import "../frame/parts";
-import { drive } from "./workerDrive.testSupport";
+import { skinDrawer } from "../frame/skinDrawer";
+import { drive, kinds } from "./workerDrive.testSupport";
 
 /** Samples a side: 64 cells, so two levels. */
 const N = 65;
@@ -62,6 +67,42 @@ function camera(): void {
   node.addBehavior(Camera, { projection: "perspective", occlusionCulling: false } as never);
 }
 
+/** A quad of four vertices with a skin of four influences, one morph target and tangents. */
+function quad(): SkinnedMeshSource {
+  const data = {
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    uvs: null,
+    indices: new Uint32Array([0, 1, 2, 1, 3, 2]),
+    groups: [],
+  } as unknown as MeshData;
+  return skinnedSourceOf({
+    name: "Quad",
+    data,
+    surfaces: [DEFAULT_SLOT],
+    skin: { influences: 4, joints: [0, 0, 0, 0, 1, 0, 0, 0, 2, 1, 0, 0, 1, 2, 0, 0], weights: [1, 0, 0, 0, 1, 0, 0, 0, 0.5, 0.5, 0, 0, 0.25, 0.75, 0, 0] },
+    morphTargets: [{ name: "smile", positions: new Float32Array(12).fill(0.25), normals: null }],
+    tangents: new Float32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, -1, 1, 0, 0, -1]),
+  } as unknown as ModelMesh);
+}
+
+/** `count` joints whose every float is `from` and up. */
+const jointsFrom = (from: number, count: number): Float32Array => Float32Array.from({ length: count * 12 }, (_, i) => from + i);
+
+/** `count` joints of `host`'s arena from joint `at`. */
+function arena(host: CoreHost, at: number, count: number): number[] {
+  const address = host.memory.call.skin_palette_ptr() >>> 0;
+  host.memory.sync();
+  return [...new Float32Array(host.memory.memory.buffer, address + at * 48, count * 12)];
+}
+
+/** The skin instance rows that are live in `host`'s core. */
+function skins(host: CoreHost): number[] {
+  const { flags } = host.table(SKIN_INSTANCE), out: number[] = [];
+  for (let row = 1; row < flags.length; row++) if (flags[row]! & SKIN_FLAGS.LIVE) out.push(row);
+  return out;
+}
+
 /** The terrain rows that are live in `host`'s core. */
 function terrains(host: CoreHost): number[] {
   host.memory.sync();
@@ -70,7 +111,66 @@ function terrains(host: CoreHost): number[] {
   return out;
 }
 
-describe("a World's terrain, its core in a worker (W12b)", { timeout: 60_000 }, () => {
+describe("a World's skinned drawables, its core in a worker (W12b, for D14)", { timeout: 60_000 }, () => {
+  it("are drawn there by their skeletons: rows, morph weights and the joints written, sent once and again to a worker that lacks them", async () => {
+    camera();
+    let context: CoreFrameContext | null = null;
+    const off = registerRowWriter(() => (made): RowWriter => {
+      context = made;
+      return { sync() {} };
+    });
+    ends.push(off);
+    const d = await drive(World.require(), ends);
+    let skin!: SkinHost;
+    skinDrawer(context!, {
+      feature: (port) => {
+        skin = port;
+        return { dispose() {} } as unknown as RenderFeature;
+      },
+    });
+    const palette = skin.palette("hero");
+    const pose = (from: number): void => {
+      skin.writePalette(palette, jointsFrom(from, 3));
+      drawn.dispatch();
+      skin.endDispatches();
+    };
+    const drawn = skin.create(quad(), "hero");
+    drawn.setPalette(palette);
+    drawn.setMorphWeights([0.5]);
+    drawn.setWorldMatrix([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 40, 30, 0, 1], 0);
+    drawn.setEnabled(true);
+    pose(100);
+    const posed = (from: number) => (): boolean => {
+      const row = skins(d.worker.host)[0];
+      return row !== undefined && arena(d.worker.host, d.worker.host.table(SKIN_INSTANCE).palette[row]!, 1)[0] === from;
+    };
+    await d.until(posed(100));
+
+    const { host } = d.worker, row = skins(host)[0]!, t = host.table(SKIN_INSTANCE);
+    expect([t.joints[row], t.morphFirst[row], t.morphCount[row], host.table(MORPH_WEIGHT).weight[0]]).toEqual([3, 0, 1, 0.5]);
+    expect(t.palette[row]).toBeGreaterThan(0); // (joint 0 is the arena's header, the worker core's own)
+    expect(arena(host, t.palette[row]!, 3)).toEqual([...jointsFrom(100, 3)]);
+    // its mesh there has the streams the skin kernel reads, and as many morph targets as on the page
+    const mesh = t.mesh[row]! & 0x3fffff, page = context!.host.table(MESH);
+    expect(host.table(MESH).streams[mesh]).toBe(MESH_STREAMS.TANGENT | MESH_STREAMS.JOINTS | MESH_STREAMS.MORPHS);
+    expect(host.table(MESH).streams[mesh]).toBe(page.streams[mesh]);
+    expect(host.table(DRAWABLE).skinMeshInstance).toContain(row);
+
+    // a skeleton at rest sends nothing; one that moves, its joints with the next frame
+    const before = kinds(d.sent, "palette").length;
+    await d.frames(6);
+    expect(kinds(d.sent, "palette")).toHaveLength(before);
+    pose(500);
+    await d.until(posed(500), 3);
+    expect(kinds(d.sent, "palette")).toHaveLength(before + 1);
+    // and another worker has them again with no skeleton moving
+    await d.another();
+    await d.until(posed(500), 200);
+    expect(arena(d.worker.host, d.worker.host.table(SKIN_INSTANCE).palette[skins(d.worker.host)[0]!]!, 3)).toEqual([...jointsFrom(500, 3)]);
+  });
+});
+
+describe("a World's terrain, its core in a worker (W12b)",{ timeout: 60_000 }, () => {
   it("is drawn there: the plugin's feature runs on the page, its rows, maps and patches in the worker, whose handles they name", async () => {
     camera();
     const node = GameObject.create("ground");

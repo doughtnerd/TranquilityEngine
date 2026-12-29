@@ -99,9 +99,7 @@ export class PageBuffers implements CoreBuffers {
     const length = data.byteLength;
     if (!shape || (shape.usage & BUFFER_USAGE.COPY_DST) === 0 || offset % 4 !== 0 || length % 4 !== 0 || offset + length > shape.size) return STATUS_BAD_ARGUMENT;
     if (length === 0) return STATUS_OK;
-    const bytes = this.spares.take(length) ?? new ArrayBuffer(length);
-    this.viewOf(bytes).set(data);
-    this.outbox.buffer(buffer >>> 0, shape.size, shape.usage, offset, bytes);
+    this.outbox.buffer(buffer >>> 0, shape.size, shape.usage, offset, this.filled(data, length));
     return STATUS_OK;
   }
 
@@ -191,6 +189,13 @@ export class PageBuffers implements CoreBuffers {
   /** The surface's: buffers of the page's writes, written into the worker's core and handed back. */
   handedBack(spares: readonly ArrayBuffer[]): void {
     for (let i = 0; i < spares.length; i++) this.spares.give(spares[i]!);
+  }
+
+  /** A buffer of `room` bytes, one the worker handed back where there is one of that length, that begins with `view`'s: for another upload written each frame (`pagePalettes.ts`). */
+  filled(view: Uint8Array, room: number): ArrayBuffer {
+    const bytes = this.spares.take(room) ?? new ArrayBuffer(room);
+    this.viewOf(bytes).set(view);
+    return bytes;
   }
 
   /**

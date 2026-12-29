@@ -3,7 +3,6 @@
 import { describe, expect, it } from "vitest";
 import { PageMeshes } from "./pageMeshes";
 import { PageUploads } from "./pageUploads";
-import { UPLOAD_BUILT } from "./protocol";
 
 const bytes = (): ArrayBuffer => new ArrayBuffer(16);
 const kinds = (outbox: PageUploads): unknown[] =>
@@ -84,23 +83,5 @@ describe("a texture's layers in the outbox (CM3's seam S0i, protocol 12)", () =>
     // layer 1's level 0 again: the one before is not sent; layer 0's and layer 1's level 1 are untouched
     outbox.textureWritten(5, 0, filled(4), 1);
     expect(levels(outbox)).toEqual([[5, 2, 0, 0, 1], [5, 2, 1, 1, 3], [5, 2, 1, 0, 4]]);
-  });
-});
-
-describe("what the page's outbox sends (protocol 12)", () => {
-  it("is of the kinds the worker has a builder for: no upload is named in the protocol alone", () => {
-    const outbox = new PageUploads(new PageMeshes());
-    outbox.meshCommitted(1, 0, 8, 8, bytes());
-    outbox.meshFreed(2);
-    outbox.textureAllocated(3, 2, 2, 0, 1, 2);
-    outbox.textureWritten(3, 0, bytes(), 1);
-    outbox.textureFreed(4);
-    outbox.buffer(5, 16, 8, 0, null);
-    outbox.bufferFree(6);
-    outbox.readback(5, 0, 8, 1);
-    outbox.worldGone();
-    const sent = (outbox.take()?.uploads ?? []).map((u) => u.kind);
-    expect(sent).toHaveLength(8);
-    expect(sent.filter((kind) => !UPLOAD_BUILT[kind])).toEqual([]);
   });
 });
