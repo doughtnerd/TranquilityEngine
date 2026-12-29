@@ -247,9 +247,10 @@ const TABLES: &[(u32, &TableDesc, u32, TableKind, usize, u32)] = &[
     (4, &ClusterPage::DESC, 25, TableKind::Row, 12, 36),
     (5, &CrowdArchetype::DESC, 26, TableKind::Row, 10, 53),
     (5, &CrowdAgent::DESC, 27, TableKind::List, 7, 32),
-    (6, &Terrain::DESC, 28, TableKind::Row, 13, 194),
-    (6, &TerrainPatch::DESC, 29, TableKind::List, 7, 30),
-    (6, &TerrainDetail::DESC, 30, TableKind::Row, 13, 86),
+    // revision 13 appended to the terrain's three (revision13_additions.rs): 2 columns and 68 bytes, 1 and 8, 5 and 18
+    (6, &Terrain::DESC, 28, TableKind::Row, 13 + 2, 194 + 68),
+    (6, &TerrainPatch::DESC, 29, TableKind::List, 7 + 1, 30 + 8),
+    (6, &TerrainDetail::DESC, 30, TableKind::Row, 13 + 5, 86 + 18),
     (9, &Lightmap::DESC, 31, TableKind::Row, 6, 17),
 ];
 

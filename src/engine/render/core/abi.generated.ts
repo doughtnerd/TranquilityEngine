@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x634ed689;
+export const ABI_VERSION = 0xdf9e2d41;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -912,6 +912,18 @@ export const PASS_RECORD_STEP_WORD_ENTRY_OFFSET = 4;
 
 /** Revision 12. Step word: the entry point's bytes. */
 export const PASS_RECORD_STEP_WORD_ENTRY_LENGTH = 5;
+
+/** Revision 13. Bytes of a slot of a terrain's details' instances (`TerrainDetail.instances`): a matrix of 16 words. */
+export const TERRAIN_DETAIL_SLOT_BYTES = 64;
+
+/** Revision 13. The word of a slot that holds the instance's thinning random (f32). */
+export const TERRAIN_DETAIL_SLOT_RANDOM = 3;
+
+/** Revision 13. The word of a slot that holds the instance's colour noise (f32). */
+export const TERRAIN_DETAIL_SLOT_NOISE = 7;
+
+/** Revision 13. The word of a slot that holds its row's index in the terrain detail table (u32). */
+export const TERRAIN_DETAIL_SLOT_ROW = 11;
 
 /** Bits of `Drawable.flags` (`api-and-models.md` section 3.3, `proof-layouts.md` section 2.1). */
 export const DRAWABLE_FLAGS = {
@@ -4679,7 +4691,10 @@ export const TERRAIN = {
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
     /** Bit set of `terrain_flags`: live, casts, albedo, normal. */
     { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["terrain"] },
-    /** x, y, z of the tile's corner (its least x and z, height 0), origin-relative metres; w unused. */
+    /**
+     * **Retired at revision 13** (`world` says it, with the turn and the scale an origin cannot): not read,
+     * written 0. Until then: x, y, z of the tile's corner (its least x and z, height 0), origin-relative metres.
+     */
     { name: "origin", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["terrain"] },
     /**
      * The tile's size along x and z in metres, its height range in metres (a sample's metres are its value over
@@ -4708,6 +4723,19 @@ export const TERRAIN = {
     { name: "triplanar", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /** The ECS entity id of the terrain's node (the TypeScript side owns it). */
     { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 13. The terrain's matrix, its node's whole one (place, turn, scale): the terrain's own space
+     * (x and z metres from its corner, y metres above its lowest height) to origin-relative metres. Its
+     * patches, its normals (by the inverse transpose), its shadows and its details follow it. A terrain whose
+     * matrix holds a value that is no number is not drawn, and counted.
+     */
+    { name: "world", scalar: "f32", lanes: 16, stride: 64, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["terrain"] },
+    /**
+     * Revision 13. The material row (`MaterialId`, table 5) whose own textures are the terrain's maps (slot 5
+     * the height map, slots 6 and 7 the splat maps) and whose surface columns its pixels read. A terrain that
+     * names no live row is not drawn, and counted.
+     */
+    { name: "material", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -4724,9 +4752,11 @@ export const TERRAIN = {
     layers: 10,
     triplanar: 11,
     owner: 12,
+    world: 13,
+    material: 14,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 21008, 37008, 41008, 49008, 53008, 57008, 58016, 186016, 190016], bytes: 194016 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 21008, 37008, 41008, 49008, 53008, 57008, 58016, 186016, 190016, 194016, 258016], bytes: 262016 },
 } as const;
 
 /**
@@ -4746,9 +4776,15 @@ export const TERRAIN_PATCH = {
   columns: [
     /** Its terrain, a row of the terrain table. */
     { name: "terrain", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
-    /** x and z of its corner, origin-relative metres. */
+    /**
+     * **Retired at revision 13** (`corner` says it in the terrain's own space, where a turned terrain's patch
+     * has a corner): not read, written 0. Until then: x and z of its corner, origin-relative metres.
+     */
     { name: "origin", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
-    /** Metres a side (its 32 cells' span). */
+    /**
+     * Metres a side along x, in its terrain's own space (its 32 cells' span); its span along z is the
+     * terrain's own ratio of it (a patch is as many cells along each).
+     */
     { name: "span", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
     /** Its skirt's depth, metres. */
     { name: "skirt", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
@@ -4758,6 +4794,11 @@ export const TERRAIN_PATCH = {
     { name: "level", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
     /** Bits of `patch_stitch`. */
     { name: "stitch", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
+    /**
+     * Revision 13 (seam S0j; the review's K34). x and z of its corner in its terrain's own space: metres from
+     * the terrain's corner along the terrain's own axes (`Terrain.world` places it).
+     */
+    { name: "corner", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -4768,9 +4809,10 @@ export const TERRAIN_PATCH = {
     range: 4,
     level: 5,
     stitch: 6,
+    corner: 7,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 4000, 12000, 16000, 20000, 28000, 29008], bytes: 30008 },
+  check: { capacity: 1000, offsets: [0, 4000, 12000, 16000, 20000, 28000, 29008, 30016], bytes: 38016 },
 } as const;
 
 /**
@@ -4815,12 +4857,34 @@ export const TERRAIN_DETAIL = {
     /** Its instances. */
     { name: "instanceCount", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /**
-     * **Reserved for task D17a:** the handle of its instances' bytes (a local matrix and four values each, 80
-     * bytes) as they cross to the core; 0 until then.
+     * The host buffer its instances are in (a buffer handle; 0: none): slots of `TERRAIN_DETAIL_SLOT_BYTES`
+     * (64) bytes, an instance a slot: its matrix in its terrain's own space, column-major, whose four `w`
+     * lanes hold the instance's thinning random, its colour noise, its row's index in this table, and 0
+     * (`layouts.md` section 23). Slot 0 is no row's.
      */
     { name: "instances", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /** Its kind's index in its terrain (0 to 63). */
     { name: "kind", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 13. The slot of its first instance in `instances`; its `instance_count` slots follow. 0: none
+     * (slot 0 is no row's), and the row is not drawn.
+     */
+    { name: "firstInstance", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Revision 13. How far its kind sways in the wind, 0 to 1. */
+    { name: "sway", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 13. The share of its instances drawn near the camera (the tier's `detailDensity`), 0 to 1;
+     * fewer with distance.
+     */
+    { name: "density", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Revision 13. Its mesh's height in mesh units (its tallest vertex), which the bend is measured along. */
+    { name: "meshHeight", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 13. The rows of its material run, from `material`: a submesh draws with the row its slot is at,
+     * and with the default material where its slot is past the run (as a batch's `material_count`). 0 is read
+     * as 1.
+     */
+    { name: "materialCount", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -4837,9 +4901,14 @@ export const TERRAIN_DETAIL = {
     instanceCount: 10,
     instances: 11,
     kind: 12,
+    firstInstance: 13,
+    sway: 14,
+    density: 15,
+    meshHeight: 16,
+    materialCount: 17,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 33008, 37008, 41008, 45008, 61008, 77008, 81008, 85008], bytes: 86008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 33008, 37008, 41008, 45008, 61008, 77008, 81008, 85008, 86016, 90016, 94016, 98016, 102016], bytes: 104016 },
 } as const;
 
 /**

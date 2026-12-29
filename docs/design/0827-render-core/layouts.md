@@ -11,7 +11,8 @@ yet): `ABI_VERSION` `0xffbc4a4b`; then to **layout revision 10** by milestone CM
 `ABI_VERSION` `0xfa850107`; then to **layout revision 11** by milestone CM3's seam S0a (section 12):
 `ABI_VERSION` `0x2f5aa420`; then to **layout revision 12** by milestone CM3's seam S0g (section 13):
 `ABI_VERSION` `0x3ea29ab8`, amended in place by CM3's fix round 3 (the packet flag `NEW_PAGE`; nothing shipped
-revision 12 yet): `ABI_VERSION` `0x634ed689`.
+revision 12 yet): `ABI_VERSION` `0x634ed689`; then to **layout revision 13** by milestone CM3's seam S0j
+(section 24): `ABI_VERSION` `0xdf9e2d41`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -27,12 +28,15 @@ revision 12 yet): `ABI_VERSION` `0x634ed689`.
   in `render-abi/tests/revision9_additions.rs`; revision 10 is [milestone CM2](../../plans/2026-12-core-frame-cm2.md)'s
   seam S0a, section 11, with a layout test a row in `render-abi/tests/revision10_additions.rs`; revision 11 is
   [milestone CM3](../../plans/2026-12-core-frame-cm3.md)'s seam S0a ("Revision 11 carries"), section 12, with a
-  layout test a row in `render-abi/tests/revision11_additions.rs`.
+  layout test a row in `render-abi/tests/revision11_additions.rs`; revision 12 is CM3's seam S0g, section 13
+  (`revision12_additions.rs`); revision 13 is CM3's seam S0j
+  ([wave 3's briefs](../../plans/2026-12-core-frame-cm3-wave3-briefs.md), "S0j"), section 24
+  (`revision13_additions.rs`).
 - **Additive.** Every revision after the proof only adds: a new column goes after its table's last, a new record
   field after its record's last or into its reserved words, a new bit takes a free bit, a meaning that changes takes
   a new name. So every offset, index and bit of a revision is where the revision before put it. `ABI_VERSION` is a
   hash over every descriptor's names, types and order, so no module built for one revision is read as another.
-- **The `Rev` column** names the revision that added a row: 6, 7, 8, 9, 10 or 11. Empty: one of the proof's revisions, 1
+- **The `Rev` column** names the revision that added a row: 6 to 13. Empty: one of the proof's revisions, 1
   to 5, which `proof-layouts.md` marks one by one.
 
 ## 1. The rules every layout follows
@@ -595,7 +599,7 @@ A list, 7 columns, no dirty group; 32 bytes a row, 32000 bytes at 1,000 rows.
 
 ### Table 28: `Terrain`
 
-A row table, 13 columns, dirty groups ALL; 194 bytes a row, 194016 bytes at 1,000 rows.
+A row table, 15 columns, dirty groups ALL; 262 bytes a row, 262016 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -612,10 +616,12 @@ A row table, 13 columns, dirty groups ALL; 194 bytes a row, 194016 bytes at 1,00
 | 10 | `layers` | f32×32 | Ts | cold | ALL | 58016 | 11 |
 | 11 | `triplanar` | f32 | Ts | cold | ALL | 186016 | 11 |
 | 12 | `owner` | u32 | Ts | cold | ALL | 190016 | 11 |
+| 13 | `world` | f32×16 | Ts | hot | ALL | 194016 | 13 |
+| 14 | `material` | u32 | Ts | cold | ALL | 258016 | 13 |
 
 ### Table 29: `TerrainPatch`
 
-A list, 7 columns, no dirty group; 30 bytes a row, 30008 bytes at 1,000 rows.
+A list, 8 columns, no dirty group; 38 bytes a row, 38016 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -626,10 +632,11 @@ A list, 7 columns, no dirty group; 30 bytes a row, 30008 bytes at 1,000 rows.
 | 4 | `range` | f32×2 | Ts | hot |  | 20000 | 11 |
 | 5 | `level` | u8 | Ts | hot |  | 28000 | 11 |
 | 6 | `stitch` | u8 | Ts | hot |  | 29008 | 11 |
+| 7 | `corner` | f32×2 | Ts | hot |  | 30016 | 13 |
 
 ### Table 30: `TerrainDetail`
 
-A row table, 13 columns, dirty groups ALL; 86 bytes a row, 86008 bytes at 1,000 rows.
+A row table, 18 columns, dirty groups ALL; 104 bytes a row, 104016 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -646,6 +653,11 @@ A row table, 13 columns, dirty groups ALL; 86 bytes a row, 86008 bytes at 1,000 
 | 10 | `instance_count` | u32 | Ts | cold | ALL | 77008 | 11 |
 | 11 | `instances` | u32 | Ts | cold | ALL | 81008 | 11 |
 | 12 | `kind` | u8 | Ts | cold | ALL | 85008 | 11 |
+| 13 | `first_instance` | u32 | Ts | cold | ALL | 86016 | 13 |
+| 14 | `sway` | f32 | Ts | cold | ALL | 90016 | 13 |
+| 15 | `density` | f32 | Ts | cold | ALL | 94016 | 13 |
+| 16 | `mesh_height` | f32 | Ts | cold | ALL | 98016 | 13 |
+| 17 | `material_count` | u16 | Ts | cold | ALL | 102016 | 13 |
 
 ### Table 31: `Lightmap`
 
@@ -1765,6 +1777,10 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `PASS_RECORD_STEP_WORD_C` | 3 | 12 |
 | `PASS_RECORD_STEP_WORD_ENTRY_OFFSET` | 4 | 12 |
 | `PASS_RECORD_STEP_WORD_ENTRY_LENGTH` | 5 | 12 |
+| `TERRAIN_DETAIL_SLOT_BYTES` | 64 | 13 |
+| `TERRAIN_DETAIL_SLOT_RANDOM` | 3 | 13 |
+| `TERRAIN_DETAIL_SLOT_NOISE` | 7 | 13 |
+| `TERRAIN_DETAIL_SLOT_ROW` | 11 | 13 |
 
 ## 6. Exports
 
@@ -3569,7 +3585,8 @@ without a second cache. They can, with five facts:
 5. A draw's own textures are declared by the chunk that reads them (section 15, "A draw's own textures"), so no
    template's text moves: a kind that states an array declares `texture_2d_array<f32>` at the same binding.
 
-**The layout did not move.** `ABI_VERSION` stays `0x634ed689` (revision 12): there is no revision 13. The exports'
+**The layout did not move.** `ABI_VERSION` stays `0x634ed689` (revision 12): this seam made no revision 13 (seam
+S0j did, later: section 24). The exports'
 signatures are not hashed (the list holds names and classes), and what changed is one signature: `texture_write`
 gained a last parameter, `layer`. `texture_alloc`'s third parameter, `d`, was already there and refused anything but
 1; it is now the layer count. `pass_flags::CLUSTERS` existed. No table, record, constant or flag was added.
@@ -4633,3 +4650,40 @@ the details" lists the two runs (the clock at 0, and `--no-pause`) and what each
 Three bind group layouts a device (`*/layout/kind` of the three families: the kind states two data buffers), which
 the pinned null-device log counts, and no draw without a detail row. A detail's draws are the kind's own, never a
 batch: the instance cull does not claim them, and they are tested against no depth pyramid.
+
+## 24. Revision 13
+
+Milestone CM3's seam S0j ([wave 3's briefs](../../plans/2026-12-core-frame-cm3-wave3-briefs.md), "S0j — revision 13
+and what step 2 found short"; ruling R95: the layout moves once more, here; `ABI_VERSION` `0x634ed689` →
+`0xdf9e2d41`). It only adds: every column of revision 12 keeps its name, type, place and index, no table, record,
+flag or export is new, and no record changes. Three tables grow at their ends:
+
+| Table | Columns | A row's bytes | At 1,000 rows |
+|---|---|---|---|
+| 28 `Terrain` | 13 → 15 | 194 → 262 | 194016 → 262016 |
+| 29 `TerrainPatch` | 7 → 8 | 30 → 38 | 30008 → 38016 |
+| 30 `TerrainDetail` | 13 → 18 | 86 → 104 | 86008 → 104016 |
+
+| # | Addition | For |
+|---|---|---|
+| 1 | `Terrain.world` (f32×16, hot, the terrain loop's) | The review's K34: a terrain follows its node's whole matrix. Its own space (x and z metres from its corner, y metres above its lowest height) to origin-relative metres, column-major. |
+| 2 | `Terrain.material` (u32, cold) | K35: the material row whose own textures are the terrain's maps. The core scanned the material table for the row whose slot 5 named the height map. |
+| 3 | `TerrainPatch.corner` (f32×2, hot) | K34: a patch's corner in its terrain's own space. A turned terrain's patch has no corner in the world's x and z alone, which is what `origin` held. |
+| 4 | `TerrainDetail.first_instance` (u32), `sway`, `density`, `mesh_height` (f32), `material_count` (u16), all cold | What a row needs to draw, as named columns. They rode in `healthy`'s fourth lane (the first instance) and in a head slot of the instances' buffer (the rest). |
+| 5 | `TERRAIN_DETAIL_SLOT_BYTES` (64), `_RANDOM` (3), `_NOISE` (7), `_ROW` (11) | A slot of the buffer `TerrainDetail.instances` names, said as it is: 64 bytes, a matrix whose `w` lanes hold the instance's own values. The column's text said 80 bytes, which no code ever wrote. |
+
+**Two columns are retired, in place.** A meaning that changes takes a new name (the rule at the top), and these two
+meanings cannot hold a turn: `Terrain.origin` (index 3) and `TerrainPatch.origin` (index 1) keep their type, place
+and index, are written 0 and are read by nothing. `world` and `corner` say what they said. The 24 bytes a terrain
+row and a patch row spend on them are the price of every other offset standing where revision 12 put it.
+
+**What did not move.** `TerrainDetail.healthy` keeps its four lanes; the fourth is unused again, as its text always
+said. `TerrainDetail.instances` keeps its name and its meaning (the handle of the host buffer): only its text
+changed, to the stride that is true. The head slot is gone (section 23): no word of a slot is a row's any more but
+`TERRAIN_DETAIL_SLOT_ROW`, which is the row's index in table 30 itself.
+
+**The tests.** `render-abi/tests/revision13_additions.rs` holds each addition to its index, type, heat, group and
+its offset at 7 and 1,000 rows, in the declarations, the generated TypeScript and the C header, and each of the three
+tables to its size before and after. `revision11_additions.rs`' sizes of the three tables and
+`revision12_additions.rs`' `ABI_VERSION` were changed to say so, each with a comment naming revision 13.
+`layouts_doc.rs` learned the `Rev` value 13.

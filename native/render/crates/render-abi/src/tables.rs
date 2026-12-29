@@ -165,6 +165,22 @@
 //! and `FrameSettings` keeps its 520 bytes.
 //! A row of revision 11 has shader 0 and no keyword or feature, and draws as it did.
 //!
+//! **Revision 13** (milestone CM3's seam S0j, wave 3's step 3, `docs/plans/2026-12-core-frame-cm3-wave3-briefs.md`;
+//! `layouts.md` section 24 lists it whole) only adds: what wave 3's terrain tasks found the terrain's tables short of
+//! (the review's K34 and K35, `layouts.md` sections 20 and 23).
+//!
+//! - **A terrain's matrix and its material row:** `Terrain.world` (its node's whole matrix: place, turn and scale)
+//!   and `Terrain.material` (the material row its maps are bound in, which the core found by scanning the material
+//!   table).
+//! - **A patch in its terrain's own space:** `TerrainPatch.corner`. A turned terrain's patch has no corner in the
+//!   world's x and z alone.
+//! - **A detail row's own columns:** `TerrainDetail.first_instance`, `sway`, `density`, `mesh_height` and
+//!   `material_count`, which rode in `healthy`'s fourth lane and in a head slot of the instances' buffer.
+//!
+//! Every column of revision 12 keeps its name, type, place and index. Two are **retired**, because the meaning they
+//! had cannot hold a turn: `Terrain.origin` and `TerrainPatch.origin` are read by nothing and written 0 (`world` and
+//! `corner` say it).
+//!
 //! **Every table is held by the scene** (seam T3 gave it tables 14 to 18, revision 7 adds 19 and 20): its memory is
 //! the scene module's, sized by `frame_begin` from the capacities (R38).
 //!
@@ -1496,6 +1512,21 @@ pub mod crowd_lod {
 /// maps, four layers each. `TERRAIN_LAYERS_MOST` in `CONSTS`.
 pub const TERRAIN_LAYERS_MOST: u32 = 8;
 
+/// Revision 13. **A slot of a terrain's details' instances** (the host buffer `TerrainDetail.instances` names;
+/// `layouts.md` section 23): an instance's matrix in its terrain's own space, column-major, 16 words of 4 bytes, whose
+/// four `w` lanes (an affine matrix's 0, 0, 0, 1) hold values of the instance's instead. `TERRAIN_DETAIL_SLOT_*` in
+/// `CONSTS`.
+pub mod terrain_detail_slot {
+    /// A slot's bytes: its stride in the buffer.
+    pub const BYTES: u32 = 64;
+    /// The word of the instance's thinning random, 0 to 1 (`f32`): under the share kept at its distance it is drawn.
+    pub const RANDOM: u32 = 3;
+    /// The word of its colour noise, 0 to 1 (`f32`): how dry its tint is.
+    pub const NOISE: u32 = 7;
+    /// The word of its row's index in the terrain detail table (`u32`).
+    pub const ROW: u32 = 11;
+}
+
 /// Revision 10. Values of `Pass.graph_target`: which of the core frame's shadow targets (`render_core::graph::names`) a
 /// shadow row (kinds 2 to 6) draws into, saves or restores. `SHADOW_TARGET_*` in `CONSTS`.
 pub mod shadow_target {
@@ -2749,7 +2780,8 @@ wire_columns! {
     pub table Terrain: family(RENDER, RENDER_VERSION), id(28), rows(u32), align(16) {
         /// Bit set of `terrain_flags`: live, casts, albedo, normal.
         hot   flags:          u16       @ Ts, loop(terrain), group(ALL);
-        /// x, y, z of the tile's corner (its least x and z, height 0), origin-relative metres; w unused.
+        /// **Retired at revision 13** (`world` says it, with the turn and the scale an origin cannot): not read,
+        /// written 0. Until then: x, y, z of the tile's corner (its least x and z, height 0), origin-relative metres.
         hot   origin:         [f32; 4]  @ Ts, loop(terrain), group(ALL);
         /// The tile's size along x and z in metres, its height range in metres (a sample's metres are its value over
         /// 65,535 times this), and its heightmap's resolution in samples a side (2ⁿ + 1).
@@ -2772,6 +2804,16 @@ wire_columns! {
         cold  triplanar:      f32       @ Ts, group(ALL);
         /// The ECS entity id of the terrain's node (the TypeScript side owns it).
         cold  owner:          u32       @ Ts, group(ALL);
+        // Revision 13, appended (seam S0j; the review's K34 and K35).
+        /// Revision 13. The terrain's matrix, its node's whole one (place, turn, scale): the terrain's own space
+        /// (x and z metres from its corner, y metres above its lowest height) to origin-relative metres. Its
+        /// patches, its normals (by the inverse transpose), its shadows and its details follow it. A terrain whose
+        /// matrix holds a value that is no number is not drawn, and counted.
+        hot   world:          [f32; 16] @ Ts, loop(terrain), group(ALL);
+        /// Revision 13. The material row (`MaterialId`, table 5) whose own textures are the terrain's maps (slot 5
+        /// the height map, slots 6 and 7 the splat maps) and whose surface columns its pixels read. A terrain that
+        /// names no live row is not drawn, and counted.
+        cold  material:       u32       @ Ts, group(ALL);
     }
     dirty_groups { ALL }
 }
@@ -2783,9 +2825,11 @@ wire_columns! {
     pub list TerrainPatch: family(RENDER, RENDER_VERSION), id(29), rows(u32), align(16) {
         /// Its terrain, a row of the terrain table.
         hot   terrain:        u32       @ Ts, loop(terrain);
-        /// x and z of its corner, origin-relative metres.
+        /// **Retired at revision 13** (`corner` says it in the terrain's own space, where a turned terrain's patch
+        /// has a corner): not read, written 0. Until then: x and z of its corner, origin-relative metres.
         hot   origin:         [f32; 2]  @ Ts, loop(terrain);
-        /// Metres a side (its 32 cells' span).
+        /// Metres a side along x, in its terrain's own space (its 32 cells' span); its span along z is the
+        /// terrain's own ratio of it (a patch is as many cells along each).
         hot   span:           f32       @ Ts, loop(terrain);
         /// Its skirt's depth, metres.
         hot   skirt:          f32       @ Ts, loop(terrain);
@@ -2795,6 +2839,9 @@ wire_columns! {
         hot   level:          u8        @ Ts, loop(terrain);
         /// Bits of `patch_stitch`.
         hot   stitch:         u8        @ Ts, loop(terrain);
+        /// Revision 13 (seam S0j; the review's K34). x and z of its corner in its terrain's own space: metres from
+        /// the terrain's corner along the terrain's own axes (`Terrain.world` places it).
+        hot   corner:         [f32; 2]  @ Ts, loop(terrain);
     }
 }
 
@@ -2822,11 +2869,28 @@ wire_columns! {
         cold  dry:            [f32; 4]  @ Ts, group(ALL);
         /// Its instances.
         cold  instance_count: u32       @ Ts, group(ALL);
-        /// **Reserved for task D17a:** the handle of its instances' bytes (a local matrix and four values each, 80
-        /// bytes) as they cross to the core; 0 until then.
+        /// The host buffer its instances are in (a buffer handle; 0: none): slots of `TERRAIN_DETAIL_SLOT_BYTES`
+        /// (64) bytes, an instance a slot: its matrix in its terrain's own space, column-major, whose four `w`
+        /// lanes hold the instance's thinning random, its colour noise, its row's index in this table, and 0
+        /// (`layouts.md` section 23). Slot 0 is no row's.
         cold  instances:      u32       @ Ts, group(ALL);
         /// Its kind's index in its terrain (0 to 63).
         cold  kind:           u8        @ Ts, group(ALL);
+        // Revision 13, appended (seam S0j): what rode in `healthy`'s fourth lane and in a head slot of the buffer.
+        /// Revision 13. The slot of its first instance in `instances`; its `instance_count` slots follow. 0: none
+        /// (slot 0 is no row's), and the row is not drawn.
+        cold  first_instance: u32       @ Ts, group(ALL);
+        /// Revision 13. How far its kind sways in the wind, 0 to 1.
+        cold  sway:           f32       @ Ts, group(ALL);
+        /// Revision 13. The share of its instances drawn near the camera (the tier's `detailDensity`), 0 to 1;
+        /// fewer with distance.
+        cold  density:        f32       @ Ts, group(ALL);
+        /// Revision 13. Its mesh's height in mesh units (its tallest vertex), which the bend is measured along.
+        cold  mesh_height:    f32       @ Ts, group(ALL);
+        /// Revision 13. The rows of its material run, from `material`: a submesh draws with the row its slot is at,
+        /// and with the default material where its slot is past the run (as a batch's `material_count`). 0 is read
+        /// as 1.
+        cold  material_count: u16       @ Ts, group(ALL);
     }
     dirty_groups { ALL }
 }
@@ -4664,6 +4728,11 @@ pub const CONSTS: &[Const] = &[
     Const { name: "PASS_RECORD_STEP_WORD_C", value: pass_record::step_word::C, doc: "Revision 12. Step word: z workgroups, or 0." },
     Const { name: "PASS_RECORD_STEP_WORD_ENTRY_OFFSET", value: pass_record::step_word::ENTRY_OFFSET, doc: "Revision 12. Step word: the entry point's offset, bytes from the record's start." },
     Const { name: "PASS_RECORD_STEP_WORD_ENTRY_LENGTH", value: pass_record::step_word::ENTRY_LENGTH, doc: "Revision 12. Step word: the entry point's bytes." },
+    // Revision 13 (`layouts.md` section 24): a slot of a terrain's details' instances.
+    Const { name: "TERRAIN_DETAIL_SLOT_BYTES", value: terrain_detail_slot::BYTES, doc: "Revision 13. Bytes of a slot of a terrain's details' instances (`TerrainDetail.instances`): a matrix of 16 words." },
+    Const { name: "TERRAIN_DETAIL_SLOT_RANDOM", value: terrain_detail_slot::RANDOM, doc: "Revision 13. The word of a slot that holds the instance's thinning random (f32)." },
+    Const { name: "TERRAIN_DETAIL_SLOT_NOISE", value: terrain_detail_slot::NOISE, doc: "Revision 13. The word of a slot that holds the instance's colour noise (f32)." },
+    Const { name: "TERRAIN_DETAIL_SLOT_ROW", value: terrain_detail_slot::ROW, doc: "Revision 13. The word of a slot that holds its row's index in the terrain detail table (u32)." },
 ];
 
 /// The whole boundary, in declaration order: what the generator writes and `ABI_VERSION` hashes. Adding a record, a

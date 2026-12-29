@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x634ed689u
+#define RENDER_ABI_VERSION 0xdf9e2d41u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -846,6 +846,18 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 
 /** Revision 12. Step word: the entry point's bytes. */
 #define RENDER_PASS_RECORD_STEP_WORD_ENTRY_LENGTH 5u
+
+/** Revision 13. Bytes of a slot of a terrain's details' instances (`TerrainDetail.instances`): a matrix of 16 words. */
+#define RENDER_TERRAIN_DETAIL_SLOT_BYTES 64u
+
+/** Revision 13. The word of a slot that holds the instance's thinning random (f32). */
+#define RENDER_TERRAIN_DETAIL_SLOT_RANDOM 3u
+
+/** Revision 13. The word of a slot that holds the instance's colour noise (f32). */
+#define RENDER_TERRAIN_DETAIL_SLOT_NOISE 7u
+
+/** Revision 13. The word of a slot that holds its row's index in the terrain detail table (u32). */
+#define RENDER_TERRAIN_DETAIL_SLOT_ROW 11u
 
 /* ------------------------------------------------------------------------------------------------------------------
  * Flag bits
@@ -8231,7 +8243,7 @@ static inline uint64_t render_crowd_agent_column_offset(uint32_t column, uint32_
 #define RENDER_TERRAIN_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_TERRAIN_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_TERRAIN_ALIGNMENT 16u
-#define RENDER_TERRAIN_COLUMN_COUNT 13u
+#define RENDER_TERRAIN_COLUMN_COUNT 15u
 #define RENDER_TERRAIN_GROUP_ALL 0x1u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
@@ -8266,7 +8278,10 @@ typedef uint16_t RenderTerrainGen;
 #define RENDER_TERRAIN_COL_FLAGS_HEAT RENDER_HEAT_HOT
 #define RENDER_TERRAIN_COL_FLAGS_CHECK_OFFSET 3008u
 typedef uint16_t RenderTerrainFlags;
-/** x, y, z of the tile's corner (its least x and z, height 0), origin-relative metres; w unused. */
+/**
+ * **Retired at revision 13** (`world` says it, with the turn and the scale an origin cannot): not read,
+ * written 0. Until then: x, y, z of the tile's corner (its least x and z, height 0), origin-relative metres.
+ */
 /*   hot, written by ts, read by: terrain; dirty group: ALL. */
 #define RENDER_TERRAIN_COL_ORIGIN 3u
 #define RENDER_TERRAIN_COL_ORIGIN_TYPE RENDER_SCALAR_F32
@@ -8385,12 +8400,43 @@ typedef float RenderTerrainTriplanar;
 #define RENDER_TERRAIN_COL_OWNER_HEAT RENDER_HEAT_COLD
 #define RENDER_TERRAIN_COL_OWNER_CHECK_OFFSET 190016u
 typedef uint32_t RenderTerrainOwner;
-#define RENDER_TERRAIN_CHECK_BYTES 194016u
+/**
+ * Revision 13. The terrain's matrix, its node's whole one (place, turn, scale): the terrain's own space
+ * (x and z metres from its corner, y metres above its lowest height) to origin-relative metres. Its
+ * patches, its normals (by the inverse transpose), its shadows and its details follow it. A terrain whose
+ * matrix holds a value that is no number is not drawn, and counted.
+ */
+/*   hot, written by ts, read by: terrain; dirty group: ALL. */
+#define RENDER_TERRAIN_COL_WORLD 13u
+#define RENDER_TERRAIN_COL_WORLD_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_COL_WORLD_LANES 16u
+#define RENDER_TERRAIN_COL_WORLD_SIZE 64u
+#define RENDER_TERRAIN_COL_WORLD_ALIGN 16u
+#define RENDER_TERRAIN_COL_WORLD_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_COL_WORLD_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_COL_WORLD_CHECK_OFFSET 194016u
+typedef float RenderTerrainWorld[16];
+/**
+ * Revision 13. The material row (`MaterialId`, table 5) whose own textures are the terrain's maps (slot 5
+ * the height map, slots 6 and 7 the splat maps) and whose surface columns its pixels read. A terrain that
+ * names no live row is not drawn, and counted.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_COL_MATERIAL 14u
+#define RENDER_TERRAIN_COL_MATERIAL_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_COL_MATERIAL_LANES 1u
+#define RENDER_TERRAIN_COL_MATERIAL_SIZE 4u
+#define RENDER_TERRAIN_COL_MATERIAL_ALIGN 16u
+#define RENDER_TERRAIN_COL_MATERIAL_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_COL_MATERIAL_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_COL_MATERIAL_CHECK_OFFSET 258016u
+typedef uint32_t RenderTerrainMaterial;
+#define RENDER_TERRAIN_CHECK_BYTES 262016u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_TERRAIN_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_terrain_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[13] = {1u, 2u, 2u, 16u, 16u, 4u, 8u, 4u, 4u, 1u, 128u, 4u, 4u};
-    static const uint32_t align[13] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 13u, column, capacity);
+    static const uint32_t stride[15] = {1u, 2u, 2u, 16u, 16u, 4u, 8u, 4u, 4u, 1u, 128u, 4u, 4u, 64u, 4u};
+    static const uint32_t align[15] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 15u, column, capacity);
 }
 
 /**
@@ -8402,7 +8448,7 @@ static inline uint64_t render_terrain_column_offset(uint32_t column, uint32_t ca
 #define RENDER_TERRAIN_PATCH_KIND RENDER_TABLE_KIND_LIST
 #define RENDER_TERRAIN_PATCH_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_TERRAIN_PATCH_ALIGNMENT 16u
-#define RENDER_TERRAIN_PATCH_COLUMN_COUNT 7u
+#define RENDER_TERRAIN_PATCH_COLUMN_COUNT 8u
 /** Its terrain, a row of the terrain table. */
 /*   hot, written by ts, read by: terrain; dirty group: none. */
 #define RENDER_TERRAIN_PATCH_COL_TERRAIN 0u
@@ -8414,7 +8460,10 @@ static inline uint64_t render_terrain_column_offset(uint32_t column, uint32_t ca
 #define RENDER_TERRAIN_PATCH_COL_TERRAIN_HEAT RENDER_HEAT_HOT
 #define RENDER_TERRAIN_PATCH_COL_TERRAIN_CHECK_OFFSET 0u
 typedef uint32_t RenderTerrainPatchTerrain;
-/** x and z of its corner, origin-relative metres. */
+/**
+ * **Retired at revision 13** (`corner` says it in the terrain's own space, where a turned terrain's patch
+ * has a corner): not read, written 0. Until then: x and z of its corner, origin-relative metres.
+ */
 /*   hot, written by ts, read by: terrain; dirty group: none. */
 #define RENDER_TERRAIN_PATCH_COL_ORIGIN 1u
 #define RENDER_TERRAIN_PATCH_COL_ORIGIN_TYPE RENDER_SCALAR_F32
@@ -8425,7 +8474,10 @@ typedef uint32_t RenderTerrainPatchTerrain;
 #define RENDER_TERRAIN_PATCH_COL_ORIGIN_HEAT RENDER_HEAT_HOT
 #define RENDER_TERRAIN_PATCH_COL_ORIGIN_CHECK_OFFSET 4000u
 typedef float RenderTerrainPatchOrigin[2];
-/** Metres a side (its 32 cells' span). */
+/**
+ * Metres a side along x, in its terrain's own space (its 32 cells' span); its span along z is the
+ * terrain's own ratio of it (a patch is as many cells along each).
+ */
 /*   hot, written by ts, read by: terrain; dirty group: none. */
 #define RENDER_TERRAIN_PATCH_COL_SPAN 2u
 #define RENDER_TERRAIN_PATCH_COL_SPAN_TYPE RENDER_SCALAR_F32
@@ -8480,12 +8532,26 @@ typedef uint8_t RenderTerrainPatchLevel;
 #define RENDER_TERRAIN_PATCH_COL_STITCH_HEAT RENDER_HEAT_HOT
 #define RENDER_TERRAIN_PATCH_COL_STITCH_CHECK_OFFSET 29008u
 typedef uint8_t RenderTerrainPatchStitch;
-#define RENDER_TERRAIN_PATCH_CHECK_BYTES 30008u
+/**
+ * Revision 13 (seam S0j; the review's K34). x and z of its corner in its terrain's own space: metres from
+ * the terrain's corner along the terrain's own axes (`Terrain.world` places it).
+ */
+/*   hot, written by ts, read by: terrain; dirty group: none. */
+#define RENDER_TERRAIN_PATCH_COL_CORNER 7u
+#define RENDER_TERRAIN_PATCH_COL_CORNER_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_PATCH_COL_CORNER_LANES 2u
+#define RENDER_TERRAIN_PATCH_COL_CORNER_SIZE 8u
+#define RENDER_TERRAIN_PATCH_COL_CORNER_ALIGN 16u
+#define RENDER_TERRAIN_PATCH_COL_CORNER_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_PATCH_COL_CORNER_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_PATCH_COL_CORNER_CHECK_OFFSET 30016u
+typedef float RenderTerrainPatchCorner[2];
+#define RENDER_TERRAIN_PATCH_CHECK_BYTES 38016u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_TERRAIN_PATCH_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_terrain_patch_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[7] = {4u, 8u, 4u, 4u, 8u, 1u, 1u};
-    static const uint32_t align[7] = {16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 7u, column, capacity);
+    static const uint32_t stride[8] = {4u, 8u, 4u, 4u, 8u, 1u, 1u, 8u};
+    static const uint32_t align[8] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 8u, column, capacity);
 }
 
 /**
@@ -8497,7 +8563,7 @@ static inline uint64_t render_terrain_patch_column_offset(uint32_t column, uint3
 #define RENDER_TERRAIN_DETAIL_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_TERRAIN_DETAIL_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_TERRAIN_DETAIL_ALIGNMENT 16u
-#define RENDER_TERRAIN_DETAIL_COLUMN_COUNT 13u
+#define RENDER_TERRAIN_DETAIL_COLUMN_COUNT 18u
 #define RENDER_TERRAIN_DETAIL_GROUP_ALL 0x1u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
@@ -8624,8 +8690,10 @@ typedef float RenderTerrainDetailDry[4];
 #define RENDER_TERRAIN_DETAIL_COL_INSTANCE_COUNT_CHECK_OFFSET 77008u
 typedef uint32_t RenderTerrainDetailInstanceCount;
 /**
- * **Reserved for task D17a:** the handle of its instances' bytes (a local matrix and four values each, 80
- * bytes) as they cross to the core; 0 until then.
+ * The host buffer its instances are in (a buffer handle; 0: none): slots of `TERRAIN_DETAIL_SLOT_BYTES`
+ * (64) bytes, an instance a slot: its matrix in its terrain's own space, column-major, whose four `w`
+ * lanes hold the instance's thinning random, its colour noise, its row's index in this table, and 0
+ * (`layouts.md` section 23). Slot 0 is no row's.
  */
 /*   cold, written by ts, read by: -; dirty group: ALL. */
 #define RENDER_TERRAIN_DETAIL_COL_INSTANCES 11u
@@ -8648,12 +8716,77 @@ typedef uint32_t RenderTerrainDetailInstances;
 #define RENDER_TERRAIN_DETAIL_COL_KIND_HEAT RENDER_HEAT_COLD
 #define RENDER_TERRAIN_DETAIL_COL_KIND_CHECK_OFFSET 85008u
 typedef uint8_t RenderTerrainDetailKind;
-#define RENDER_TERRAIN_DETAIL_CHECK_BYTES 86008u
+/**
+ * Revision 13. The slot of its first instance in `instances`; its `instance_count` slots follow. 0: none
+ * (slot 0 is no row's), and the row is not drawn.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_FIRST_INSTANCE 13u
+#define RENDER_TERRAIN_DETAIL_COL_FIRST_INSTANCE_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_DETAIL_COL_FIRST_INSTANCE_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_FIRST_INSTANCE_SIZE 4u
+#define RENDER_TERRAIN_DETAIL_COL_FIRST_INSTANCE_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_FIRST_INSTANCE_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_FIRST_INSTANCE_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_DETAIL_COL_FIRST_INSTANCE_CHECK_OFFSET 86016u
+typedef uint32_t RenderTerrainDetailFirstInstance;
+/** Revision 13. How far its kind sways in the wind, 0 to 1. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_SWAY 14u
+#define RENDER_TERRAIN_DETAIL_COL_SWAY_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_DETAIL_COL_SWAY_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_SWAY_SIZE 4u
+#define RENDER_TERRAIN_DETAIL_COL_SWAY_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_SWAY_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_SWAY_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_DETAIL_COL_SWAY_CHECK_OFFSET 90016u
+typedef float RenderTerrainDetailSway;
+/**
+ * Revision 13. The share of its instances drawn near the camera (the tier's `detailDensity`), 0 to 1;
+ * fewer with distance.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_DENSITY 15u
+#define RENDER_TERRAIN_DETAIL_COL_DENSITY_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_DETAIL_COL_DENSITY_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_DENSITY_SIZE 4u
+#define RENDER_TERRAIN_DETAIL_COL_DENSITY_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_DENSITY_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_DENSITY_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_DETAIL_COL_DENSITY_CHECK_OFFSET 94016u
+typedef float RenderTerrainDetailDensity;
+/** Revision 13. Its mesh's height in mesh units (its tallest vertex), which the bend is measured along. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_MESH_HEIGHT 16u
+#define RENDER_TERRAIN_DETAIL_COL_MESH_HEIGHT_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_DETAIL_COL_MESH_HEIGHT_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_MESH_HEIGHT_SIZE 4u
+#define RENDER_TERRAIN_DETAIL_COL_MESH_HEIGHT_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_MESH_HEIGHT_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_MESH_HEIGHT_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_DETAIL_COL_MESH_HEIGHT_CHECK_OFFSET 98016u
+typedef float RenderTerrainDetailMeshHeight;
+/**
+ * Revision 13. The rows of its material run, from `material`: a submesh draws with the row its slot is at,
+ * and with the default material where its slot is past the run (as a batch's `material_count`). 0 is read
+ * as 1.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_COUNT 17u
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_COUNT_TYPE RENDER_SCALAR_U16
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_COUNT_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_COUNT_SIZE 2u
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_COUNT_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_COUNT_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_COUNT_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_COUNT_CHECK_OFFSET 102016u
+typedef uint16_t RenderTerrainDetailMaterialCount;
+#define RENDER_TERRAIN_DETAIL_CHECK_BYTES 104016u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_TERRAIN_DETAIL_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_terrain_detail_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[13] = {1u, 2u, 2u, 4u, 24u, 4u, 4u, 4u, 16u, 16u, 4u, 4u, 1u};
-    static const uint32_t align[13] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 13u, column, capacity);
+    static const uint32_t stride[18] = {1u, 2u, 2u, 4u, 24u, 4u, 4u, 4u, 16u, 16u, 4u, 4u, 1u, 4u, 4u, 4u, 4u, 2u};
+    static const uint32_t align[18] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 18u, column, capacity);
 }
 
 /**
