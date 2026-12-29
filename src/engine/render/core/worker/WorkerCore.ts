@@ -61,6 +61,7 @@
  */
 import { CAPACITIES, CLUSTER_PAGE, DRAWABLE, FRAME_FLAGS, FRAME_SETTINGS, LOD_GROUP, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_NOT_READY, STATUS_OK, VIEW, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW } from "../abi";
 import { createFrameStats } from "../../frameStats";
+import { kernelRefused } from "../clusterKernels";
 import { CoreHost, type PlanResult } from "../CoreHost";
 import type { CoreDevice } from "../CoreMemory";
 import { PLAN_STAGES, type CoreCounters } from "../coreReport";
@@ -71,6 +72,7 @@ import { lossUnderAttach } from "../gpu/lossUnderAttach";
 import type { Gpu } from "../gpu/webgpu";
 import { MAX_RESTARTS } from "../restartBound";
 import { DRAWN_COUNTER_NAMES } from "../Results";
+import type { RingVisitor } from "../rings";
 import { WorkerPacer, workerClock, type WorkerClock } from "./pacing";
 import { WORKER_PROTOCOL, type ClusterStats, type FrameAnswers, type FromWorker, type ToWorker, type Upload, type WorkerCounters, type WorkerDraw } from "./protocol";
 import { RING, ReusedList } from "./reuse";
@@ -129,6 +131,7 @@ function blankAnswer(): Answer {
     passUs: 0,
     passesRan: null,
     clusters: null,
+    kernelsRefused: false,
   };
 }
 
@@ -217,6 +220,17 @@ export class WorkerCore {
   private applied = 0;
   /** `Diagnostics.shaders_made` at the last frame read (a running count). */
   private shadersSeen = 0;
+  /**
+   * Whether the device the core is on refused a cluster kernel's pipeline (`protocol.ts`' `kernelsRefused`): until the
+   * core is on another, which {@link kernelsOn} (`CoreHost.deviceAttaches` at the last frame read) tells.
+   */
+  private kernelsRefused = false;
+  private kernelsOn = 0;
+  /** The results ring's records, to the frame stats and to {@link kernelsRefused}. Made once. */
+  private readonly visit: RingVisitor = (opcode, data, at) => {
+    if (kernelRefused(opcode, data, at)) this.kernelsRefused = true;
+    this.statsWriter.visit(opcode, data, at);
+  };
   /** A line for the page's console (`protocol.ts`' `warned`). */
   private readonly warn = (text: string): void => this.post({ type: "warned", text, id: this.applied });
   /** What the core refused of the page's calls (task W12b, `workerRefusals.ts`). */
@@ -583,6 +597,7 @@ export class WorkerCore {
     this.passes.ran(this.host, slot.passesRan);
     a.passesRan = slot.passesRan.posted();
     a.clusters = this.clusters.answer(slot.clusters);
+    a.kernelsRefused = this.kernelsRefused;
     // What it transfers: the packet's buffer, the answers' when it has one, each readback's and each spare's.
     const transfer = slot.transfer;
     transfer.clear();
@@ -803,15 +818,21 @@ export class WorkerCore {
   /**
    * Reads the results ring's records into the frame stats the core answers (as `frame/frameStats.ts` does on the page:
    * the passes' GPU times, the pipelines made, the plan's list time; the shaders made from the diagnostics' running
-   * count, and the pipelines still to be made, which this frame's draws asked for among others), then acknowledges
-   * them, with where the plan's time went. A refused frame's stats are left as they were.
+   * count, and the pipelines still to be made, which this frame's draws asked for among others) and into
+   * {@link kernelsRefused}, then acknowledges them, with where the plan's time went. A refused frame's stats are left
+   * as they were.
    */
   private acknowledge(host: CoreHost, summary: PlanResult): void {
     const writer = this.statsWriter, stats = this.stats, r = this.ran;
     copyStages(summary.stageUs, this.plan.stagesUs);
     this.plan.passUs = summary.passUs;
     writer.begin();
-    const read = host.readResults(writer.visit);
+    if (host.deviceAttaches !== this.kernelsOn) {
+      // (what the device before refused says nothing of this one)
+      this.kernelsOn = host.deviceAttaches;
+      this.kernelsRefused = false;
+    }
+    const read = host.readResults(this.visit);
     writer.finish(stats, summary);
     if (read) host.memory.call.results_ack(read);
     if (summary.refused) return;

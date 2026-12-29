@@ -463,6 +463,7 @@ export class PageFrame {
     this.buffersRefused(data.refusedBuffers, data.impossibleBuffers);
     if (data.status === STATUS_OK) this.drew(data.id, data.pipelinesPending);
     // The plan's answers a game reads (W11), into the page module's columns, then the row writers' `apply`.
+    this.calls.clusters.kernels(data.id, data.kernelsRefused);
     const clusters = this.calls.clusters.answered(data.id, data.clusters) ? data.clusters : null;
     if (data.answers) this.answered(data.answers, data.frame, data.views, clusters);
   }

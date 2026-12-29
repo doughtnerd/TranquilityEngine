@@ -738,10 +738,10 @@ fn a_bin_a_plain_mesh_will_change_the_key_of_has_that_key_made_while_the_bin_is_
 fn a_mesh_no_view_draws_through_clusters_has_no_pipeline_of_a_bin_asked_for() {
     /// The pipelines the geometry pass, the colour pass and the cascades have made once nothing is pending, in a
     /// world whose cluster mesh is drawn plain, with a cluster view or without.
-    fn made(clusters: bool) -> [usize; 3] {
+    fn made(clusters: bool, flags: u16) -> [usize; 3] {
         let mut kinds = BuiltIn::default();
         let mut world = World::bare(&mut kinds);
-        world.flags(PLAIN);
+        world.flags(flags);
         if !clusters {
             // (the frame `bare` left begun has the flag written already)
             world.clusters = false;
@@ -757,8 +757,62 @@ fn a_mesh_no_view_draws_through_clusters_has_no_pipeline_of_a_bin_asked_for() {
         })
     }
     // the cubes' own, which the mesh is drawn with while it is plain; and with a cluster view the bin's beside each
-    assert_eq!(made(false), [1, 1, 1], "no cluster view: no pipeline of a bin");
-    assert_eq!(made(true), [2, 2, 2]);
+    assert_eq!(made(false, PLAIN), [1, 1, 1], "no cluster view: no pipeline of a bin");
+    assert_eq!(made(true, PLAIN), [2, 2, 2]);
+    // FX36: nor for a row that is not shown
+    assert_eq!(made(false, PLAIN & !drawable_flags::VISIBLE), [1, 1, 1]);
+    assert_eq!(made(false, CASTER & !drawable_flags::VISIBLE), [1, 1, 1]);
+}
+
+// FX36: a row that is not shown yet (a renderer disabled, pooled, spawned hidden). Its bins are asked for while it is
+// hidden, flagged or not, as a component's pipelines are made when it is registered, seen or not.
+#[test]
+fn a_hidden_row_s_bins_are_asked_for_so_its_first_shown_frame_by_clusters_asks_for_none() {
+    use render_abi::tables::{material_flags, material_surface, surface_flags};
+    for flagged in [0, drawable_flags::CLUSTERED] {
+        let mut kinds = BuiltIn::default();
+        let mut world = World::bare(&mut kinds);
+        world.flags(PLAIN);
+        // hidden from its first frame, in a material no other row has (drawn from both sides: keys of its own in
+        // the geometry pass, the colour pass and the cascades)
+        let material = world
+            .scene
+            .host
+            .material(material_surface::OPAQUE, material_flags::CASTS | material_flags::DOUBLE_SIDED);
+        world.scene.host.material_surface_flags(material, surface_flags::CORE_COMPOSES);
+        let (_, mesh, _) = world.scene.made.first;
+        let batch = world.scene.host.batch(mesh, material);
+        let drawable = world.scene.host.drawable(batch, kinds_host::cube_at([1.0, 0.0, 3.0], 1.0));
+        world.drawable = gbuffer_host::common::row(drawable);
+        let hidden = drawable_flags::OCCLUDABLE | drawable_flags::CAST_SHADOW | flagged;
+        world.flags(hidden);
+        world.warm(&mut kinds);
+        let [pending, _, failed] = pipelines(&world);
+        assert_eq!((pending, failed), (0, 0));
+        let log = world.next(&mut kinds);
+        assert!(indirect(&log, GEOMETRY).is_empty(), "nothing of a hidden row is drawn");
+        assert_eq!(early(&kinds).plan().instances(), 0);
+        // the pipelines of the passes a bin is drawn in
+        let made = |world: &World| {
+            let log = world.scene.device.inner.log();
+            ["gbuffer/all/scene", "colour/all/scene", "shadows/solid/cascades"].map(|label| {
+                log.made_of(render_null::MadeKind::Pipeline)
+                    .filter(|made| made.label == label)
+                    .count()
+            })
+        };
+        let hidden = made(&world);
+
+        // shown, and flagged as the host flags it: a draw whose pipeline is not made is not in the log
+        let [geometry, colour, cascades] = first_clustered(&mut world, &mut kinds);
+        assert_eq!([geometry, colour], [2, 2], "flagged {flagged}: the bin and its late bin, in its first shown frame");
+        assert!(cascades > 0, "and its casters in the cascades");
+        for _ in 0..clusters_frame_host::WARM {
+            world.frame(&mut kinds);
+        }
+        // (what its plain mesh casts into a local light's map with is asked for at its first draw, as any mesh's)
+        assert_eq!(made(&world), hidden, "flagged {flagged}: its bins' pipelines were made while it was hidden");
+    }
 }
 
 // FX35, K57's end: a kernel the device refused. The core has nothing left to make (so a host that waits for that

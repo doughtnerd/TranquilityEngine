@@ -121,16 +121,16 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
   });
 
   it("refuses a page that speaks another protocol, before making anything", async () => {
-    // 15: the packet's settings carry the fade clock the worker's core fades by (S0k). A page built before speaks 14
-    // (X1: the plan's times and what the worker's core holds, said by `framed`).
-    expect(WORKER_PROTOCOL).toBe(15);
+    // 16: `framed` says whether the worker's device refused a cluster kernel (FX36). A page built before speaks 15
+    // (S0k: the packet's settings carry the fade clock the worker's core fades by).
+    expect(WORKER_PROTOCOL).toBe(16);
     const w = worker();
     await w.send({ type: "start", protocol: WORKER_PROTOCOL + 1, device: "null" });
     expect(w.said).toEqual([{ type: "failed", stage: "start", reason: `the page speaks protocol ${WORKER_PROTOCOL + 1} and this worker ${WORKER_PROTOCOL}` }]);
-    // An older page (protocol 13, before X1) is refused the same way, by a worker of its own.
+    // An older page (protocol 15, before FX36) is refused the same way, by a worker of its own.
     const older = worker();
-    await older.send({ type: "start", protocol: 14, device: "null" });
-    expect(older.said).toEqual([{ type: "failed", stage: "start", reason: "the page speaks protocol 14 and this worker 15" }]);
+    await older.send({ type: "start", protocol: 15, device: "null" });
+    expect(older.said).toEqual([{ type: "failed", stage: "start", reason: "the page speaks protocol 15 and this worker 16" }]);
     // No core was made: the build's one host is free for another.
     const other = await CoreHost.create([], { device: "null" });
     other.dispose();

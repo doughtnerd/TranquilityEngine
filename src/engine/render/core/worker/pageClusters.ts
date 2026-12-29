@@ -12,8 +12,11 @@
  * worker holds any its core has yet to take (it says how many, not which), nothing on its way is known to be taken. A frame built while
  * something was asked for in vain is followed by another ({@link PageClusters.waits}), which goes by the answer.
  *
+ * **The kernels** ({@link PageClusters.kernelsRefused}, FX36): whether the worker's device refused a cluster kernel's
+ * pipeline, as its last answer said; the rows keep every cluster mesh plain while it does.
+ *
  * **Another device or worker, or another page module** ({@link PageClusters.again}): the answers of the frames before say
- * nothing any more, and the count of the pool's losses is the next core's, whose first answer sets where it is counted
+ * nothing any more (no kernel is known to be refused), and the count of the pool's losses is the next core's, whose first answer sets where it is counted
  * from. (The rows hand everything over again for the replacement itself.)
  *
  * A steady frame, with nothing on its way, costs a few numbers here.
@@ -90,6 +93,7 @@ export class PageClusters implements ClusterWord {
   marks = 0;
   wanted = 0;
   limit = 0;
+  kernelsRefused = false;
   readonly records = new Handed();
   readonly pages = new Handed();
   /** The first frame message whose answer counts, and the worker's count of losses as last answered (-1: not yet). */
@@ -126,6 +130,11 @@ export class PageClusters implements ClusterWord {
     this.pages.sent(id);
   }
 
+  /** Whether the worker's device refused a cluster kernel, as the answer to frame message `id` says (`protocol.ts`' `kernelsRefused`). */
+  kernels(id: number, refused: boolean): void {
+    if (id >= this.from) this.kernelsRefused = refused;
+  }
+
   /** The worker's store as of frame message `id` (null: it holds nothing). False for an answer that says nothing any more. */
   answered(id: number, store: WorkerClusterStore | null): boolean {
     if (id < this.from) return false;
@@ -158,7 +167,7 @@ export class PageClusters implements ClusterWord {
     this.from = this.lastSent + 1;
     this.lostThere = -1;
     this.marks = this.wanted = this.limit = this.waiting = 0;
-    this.asked = this.asking = false;
+    this.asked = this.asking = this.kernelsRefused = false;
     this.records.clear();
     this.pages.clear();
   }

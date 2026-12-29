@@ -115,6 +115,18 @@ fn a_steady_frame_that_asks_for_a_bin_s_pipelines_ahead_allocates_nothing() {
         assert_eq!(allocations(|| status = world.end(&mut kinds)), 0);
         assert_eq!(status, Status::Ok);
     }
+    // FX36: nor for a row that is not shown, flagged or not
+    for hidden in [plain & !drawable_flags::VISIBLE, (plain & !drawable_flags::VISIBLE) | drawable_flags::CLUSTERED] {
+        world.begin();
+        world.flags(hidden);
+        assert_eq!(world.end(&mut kinds), Status::Ok);
+        for _ in 0..3 {
+            world.begin();
+            let mut status = Status::NotReady;
+            assert_eq!(allocations(|| status = world.end(&mut kinds)), 0);
+            assert_eq!(status, Status::Ok);
+        }
+    }
 }
 
 /// The frame that says the clusters stopped drawing (register K-c), the frames after it and those that draw them

@@ -58,13 +58,14 @@ import type { FrameStats } from "../../frameStats";
  * `clusterPixelError` upload). 14: CM3's task X1 (`framed`'s `stagesUs` and `passUs`, and its `counters`' `meshesHeld`
  * and `texturesLive`). 15: CM3's seam S0k (layout revision 14: a frame's packet carries the fade clock in its
  * `FrameSettings`, `fade_time`, which the worker's core runs its crossfades on; no message changed its fields, but a
- * worker of protocol 14 would fade on a word a page of 15 no longer writes the fades' clock into).
+ * worker of protocol 14 would fade on a word a page of 15 no longer writes the fades' clock into). 16: CM3's task FX36
+ * (`framed`'s `kernelsRefused`: without it a page would flag meshes to draw by clusters whose kernels never run).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 15;
+export const WORKER_PROTOCOL = 16;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
@@ -369,6 +370,10 @@ export type FromWorker =
    * empty (0s); one it never planned (`dropped` for want of a device) leaves the plan's before it.
    *
    * **The clusters** (protocol 13): `clusters` ({@link WorkerClusterStore}); null: the worker's core holds none.
+   * `kernelsRefused` (protocol 16, FX36): whether the device the worker's core draws on refused the pipeline of a
+   * cluster kernel (`clusterKernels.ts`), in a frame up to this one: said in every answer from then on until the core
+   * is on another device. A mesh flagged to draw by its clusters on such a device is drawn by nothing, so the page
+   * keeps every one plain (`frame/clusterRows.ts`).
    *
    * **`status`** is `execute_frame`'s, -1 for a frame the core did not run, and `STATUS_NOT_READY` (`WorkerCore.ts`'
    * `NOT_SHOWN`) for one it drew while it refuses the present surface: nobody saw it, and the page asks for another.
@@ -411,6 +416,7 @@ export type FromWorker =
       readonly passUs: number;
       readonly passesRan: readonly number[] | null;
       readonly clusters: WorkerClusterStore | null;
+      readonly kernelsRefused: boolean;
     }
   /**
    * Step 7 (W5′): the worker's device owner counted a failure (`failure`: an error no error scope caught, or a loss; a
