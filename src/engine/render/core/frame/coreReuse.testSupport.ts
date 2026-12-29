@@ -29,7 +29,7 @@ import { Assets, Engine, GameObject, Material, SceneManager } from "../../../ind
 import { Camera } from "../../camera";
 import { Light } from "../../components";
 import { Graphics } from "../../Graphics";
-import { DRAWABLE, DRAWABLE_FLAGS, TABLES } from "../abi";
+import { DRAWABLE, DRAWABLE_FLAGS, LOD_GROUP, LOD_GROUP_FLAGS, TABLE_MATERIAL, TABLE_SUBMESH, TABLES } from "../abi";
 import type { CoreHost, PlanResult } from "../CoreHost";
 import { ROW_TABLE_IDS, type CoreTable, type RowTableId } from "../CoreMemory";
 import type { CoreDraw } from "../DrawLog";
@@ -49,6 +49,8 @@ export interface Drawn {
   readonly draws: Readonly<Record<string, readonly string[]>>;
   /** The live drawables: bounds, flags, layers, the views that see it, its level; sorted. */
   readonly drawables: readonly string[];
+  /** The live LOD groups: sphere, the level the core chose, and why it is hidden (0: it is not; 2: occluded); sorted. */
+  readonly groups: readonly string[];
   /** Live rows by table id. */
   readonly rows: Readonly<Record<number, number>>;
   /** The kinds' counters of the last frame, and the plan's counts. */
@@ -241,6 +243,12 @@ export class CoreReuse {
       drawables.push(`bounds ${bounds} flags ${d.flags[row]} layers ${d.layerMask[row]} seen ${d.visMask[row]} level ${d.level[row]} role ${d.occlusionRole[row]}`);
     }
     drawables.sort();
+    const g = host.table(LOD_GROUP), groups: string[] = [];
+    for (let row = 1; row < g.flags.length; row++) {
+      if (!(g.flags[row]! & LOD_GROUP_FLAGS.LIVE)) continue;
+      groups.push(`sphere ${Array.from(g.sphere.subarray(row * 4, row * 4 + 4), round).join(",")} level ${g.level[row]} hidden ${g.hidden[row]}`);
+    }
+    groups.sort();
     const rows: Record<number, number> = {};
     for (const id of ROW_TABLE_IDS) rows[id] = id < 16 ? now.rowsLive[id]! : now.rowsLiveHigh[id - 16]!;
     const counters: Record<string, number> = {};
@@ -248,7 +256,7 @@ export class CoreReuse {
     for (const name of ["clusterPagesDrawn", "clusterPagesRequested", "crowdInstances", "pipelineFallbackDraws", "pipelineSkippedDraws"] as const) counters[name] = now[name];
     const s = this.summary!;
     for (const name of ["viewCount", "passCount", "rangeCount", "instanceCount", "drawCalls", "triangles"] as const) counters[name] = s[name] as number;
-    return { draws: this.draws(), drawables, rows, counters, refused: this.refused() };
+    return { draws: this.draws(), drawables, groups, rows, counters, refused: this.refused() };
   }
 
   /** Every light moves a little (`way` 1) or back (-1), so the next frame draws its shadow map again. */
@@ -397,17 +405,28 @@ export async function builtAgain(
     for (const [table, rows] of held) {
       const taken = again.get(table) ?? [];
       expect(taken.filter((row) => (before.get(table)?.[row] ?? 0) === 0), `table ${table}: rows of a later build (order ${order}) that were never freed before`).toEqual([]);
-      // (made in another order, a run of rows side by side, a mesh's submeshes, is found elsewhere among the freed)
-      if (order === 0) expect(rows.filter((row) => !taken.includes(row)), `table ${table}: rows of the first build the second did not take`).toEqual([]);
+      // Built as it was, the World takes every row it held; but a run of rows side by side (a mesh's submeshes, a
+      // multi-material's rows: `CoreHost.allocRun`) is found wherever the freed rows, in the order they were freed,
+      // have one, so of those two tables some row it held must be taken. Made in another order, any freed row may be.
+      const left = rows.filter((row) => !taken.includes(row));
+      if (order !== 0) continue;
+      if (table === TABLE_SUBMESH || table === TABLE_MATERIAL) expect(left.length, `table ${table}: rows of the first build the second did not take`).toBeLessThan(rows.length);
+      else expect(left, `table ${table}: rows of the first build the second did not take`).toEqual([]);
     }
     expect([...again.keys()].sort(), `the tables a later build (order ${order}) held rows of`).toEqual([...held.keys()].sort());
   }
   return { first, second: drawn[0]!, between: drawn[1]!, held };
 }
 
-/** Expects of {@link builtAgain}'s three records that the second is the first, and the third the first but for a draw's places. */
-export function expectSame(built: Builds): void {
+/**
+ * Expects of {@link builtAgain}'s three records that the second is the first, and the third the first but for a draw's
+ * places. `places` false: the second too but for a draw's places, for a World whose rows come back in another order
+ * than they were made in (its batches then stand in other rows than the first time, and a pass's instances are in
+ * batch row order).
+ */
+export function expectSame(built: Builds, places = true): void {
   expect(built.first.refused).toEqual([]);
-  expect(built.second).toEqual(built.first);
+  if (places) expect(built.second).toEqual(built.first);
+  else expect(loosely(built.second)).toEqual(loosely(built.first));
   expect(loosely(built.between)).toEqual(loosely(built.first));
 }

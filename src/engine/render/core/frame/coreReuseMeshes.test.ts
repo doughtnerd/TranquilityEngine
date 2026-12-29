@@ -5,8 +5,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GameObject } from "../../../index";
 import { loadModel, meshesIfLoaded, type ModelMesh } from "../../../scene/models";
-import { LODGroup } from "../../meshRenderer";
-import { TABLE_BATCH, TABLE_DRAWABLE, TABLE_LIGHT, TABLE_LOD_GROUP, TABLE_MATERIAL, TABLE_MESH, TABLE_SUBMESH } from "../abi";
+import { LODGroup, MeshRenderer } from "../../meshRenderer";
+import { HIDDEN_OCCLUDED, TABLE_BATCH,TABLE_DRAWABLE, TABLE_LIGHT, TABLE_LOD_GROUP, TABLE_MATERIAL, TABLE_MESH, TABLE_SUBMESH } from "../abi";
 import { image, material, quad, renderer, waves } from "./coreReach.testSupport";
 import { builtAgain, CoreReuse, expectSame, inOrder } from "./coreReuse.testSupport";
 
@@ -63,6 +63,35 @@ describe("a World built again in the rows it held draws as it did (K55): mesh re
       expectSame(built);
     });
   }
+
+  it("occluders: a wall that hides what is behind it, and what is beside and in front of it drawn", async () => {
+    const r = (reuse.now = await new CoreReuse().start("High", await files()));
+    /** A node at (x, 0.5, z) with an `LODGroup` of one level drawn at any size, holding one renderer of `mesh` (`coreOcclusion.test.ts`). */
+    const group = (name: string, mesh: string, x: number, z: number, props: Record<string, unknown> = {}) => (): void => {
+      const node = GameObject.create(name);
+      node.transform!.position.set(x, 0.5, z);
+      node.addBehavior(LODGroup, { levels: [0.0001], size: 1 } as never);
+      GameObject.create(`${name} mesh`, { parent: node }).addBehavior(MeshRenderer, { mesh, castShadows: false, ...props } as never);
+    };
+    const wall = (): void => {
+      const node = GameObject.create("wall");
+      node.transform!.position.set(0, 0.5, 0);
+      node.transform!.scale.set(10, 9, 0.5);
+      node.addBehavior(MeshRenderer, { mesh: "builtin:cube", castShadows: false } as never);
+    };
+    const built = await builtAgain(
+      r,
+      // (the camera stands at z = -5: the wall at z = 0 hides what is at z = 5 behind it, not the two in front of it)
+      (order) => inOrder(order * 2, [wall, group("behind -2", "builtin:sphere", -2, 5), group("behind 0", "builtin:sphere", 0, 5, { material: "red.material.json" }), group("behind 2", "builtin:cylinder", 2, 5), group("beside", "builtin:capsule", 2.5, -1.5), group("front", "builtin:cylinder", 0, -2, { occlusion: "occludee" })]),
+      () => {},
+      async () => {},
+      () => r.drew("geometry", "colour"), // (nothing here casts)
+    );
+    expectSame(built, false); // (the batches' rows come back in another order than they were made in)
+    // what the case is for: the wall occludes, so three of the five groups are hidden as occluded, in every build
+    const hidden = (groups: readonly string[]): number => groups.filter((line) => line.endsWith(` hidden ${HIDDEN_OCCLUDED}`)).length;
+    expect([built.first.groups.length, hidden(built.first.groups), hidden(built.second.groups), hidden(built.between.groups)]).toEqual([5, 3, 3, 3]);
+  });
 
   it("an LOD group's levels, steady and while they crossfade", async () => {
     const r = (reuse.now = await new CoreReuse().start("High", await files()));
