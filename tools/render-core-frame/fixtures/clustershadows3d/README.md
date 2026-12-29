@@ -46,4 +46,5 @@ a ball 1 m across of 3,968 triangles, plain and opaque. Its import settings turn
 - **The clusters' shadow counters** (the diagnostics record's `reserved_kinds`, read by index; ruling R141): word 0,
   the cluster instances drawn into cascades as last read back, is above 0 in a frame that drew a cascade, and word 1,
   the cascade layers the clusters drew into, is the number of cascades drawn in that frame; both are 0 in a frame
-  whose cascades are all kept.
+  whose cascades are all kept. The host has no reader of those words yet (`Results.diagnostics()` names none of
+  them) and the harness prints none: until one is added, the pictures above are what a run shows.

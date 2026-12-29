@@ -75,11 +75,14 @@ fn draws<'a>(log: &'a DrawLog, label: &str, bins: bool) -> Vec<&'a DrawRecord> {
 /// What the first frames of the cluster world draw (a cascade or a face may be another frame's), its instance a caster
 /// or not, its material's row naming the shader: the texts of the bins' modules in each scene pass, those of the
 /// other draws' in the shadow passes, the instances those draw in each kind of shadow pass ([`SHADOWS`]' order), and
-/// the texts of the bins' modules in the shadow passes.
+/// the texts of the bins' modules in the shadow passes. `cascade_lists`: the instances the other draws of one
+/// cascade pass draw, each count once (a layer whose clusters were not culled in yet is drawn again, R133, so the
+/// frames' sum says how often a layer was drawn, not what is in it).
 struct Drawn {
     bins: Vec<(&'static str, String)>,
     casters: Vec<(&'static str, String)>,
     cast: [u32; 3],
+    cascade_lists: std::collections::BTreeSet<u32>,
     shadow_bins: Vec<(&'static str, String)>,
 }
 
@@ -91,7 +94,13 @@ fn drawn(casts: bool) -> Drawn {
     world.scene.material_shader(material, EMBER, [0, 0], shading_model::DEFAULT);
     let cast = if casts { drawable_flags::CAST_SHADOW } else { 0 };
     world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED | drawable_flags::OCCLUDABLE | cast);
-    let mut out = Drawn { bins: Vec::new(), casters: Vec::new(), cast: [0; 3], shadow_bins: Vec::new() };
+    let mut out = Drawn {
+        bins: Vec::new(),
+        casters: Vec::new(),
+        cast: [0; 3],
+        cascade_lists: Default::default(),
+        shadow_bins: Vec::new(),
+    };
     // from the frame begun on: a caster that stays still is drawn to a map once, in one of its first frames
     for frame in 0..WARM + 4 {
         let log = if frame == 0 {
@@ -104,6 +113,13 @@ fn drawn(casts: bool) -> Drawn {
         let text = |draw: &DrawRecord| world.scene.device.module_text(draw.pipeline).to_owned();
         for label in SCENE {
             out.bins.extend(draws(&log, label, true).into_iter().map(|draw| (label, text(draw))));
+        }
+        for pass in log.passes.iter().filter(|pass| pass.label == CASCADE) {
+            let direct = pass.draws.iter().filter(|draw| draw.indirect.is_none());
+            let instances: u32 = direct.map(|draw| draw.instance_count).sum();
+            if instances != 0 {
+                out.cascade_lists.insert(instances);
+            }
         }
         for (at, label) in SHADOWS.into_iter().enumerate() {
             out.shadow_bins.extend(draws(&log, label, true).into_iter().map(|draw| (label, text(draw))));
@@ -169,9 +185,12 @@ fn a_cascade_draws_the_instance_by_its_bins_and_a_local_map_by_its_plain_mesh() 
             assert!(text.contains(code), "a cascade's bin: `{slot}`'s code is not in its module");
         }
     }
-    // and its plain mesh is in no cascade's list: the cascades' other draws are the same instances whether the
+    // and its plain mesh is in no cascade's list: a cascade pass's other draws are the same instances whether the
     // instance casts or not (the world's cubes)
-    assert_eq!(with.cast[cascade], without.cast[cascade], "the plain mesh casts into a cascade beside its clusters");
+    assert!(!without.cascade_lists.is_empty(), "no cascade draws the cubes");
+    assert_eq!(with.cascade_lists, without.cascade_lists, "the plain mesh casts into a cascade beside its clusters");
+    // (its layers are drawn again until its clusters were culled in, so the cubes are drawn there more often)
+    assert!(with.cast[cascade] >= without.cast[cascade]);
 
     // Cascades only: a local light's map and a face draw no bin, and the instance casts there by its plain mesh,
     // whose caster is the mesh kind's.
