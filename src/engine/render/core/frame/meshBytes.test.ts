@@ -126,4 +126,54 @@ describe("the core frame's mesh bytes (task F3)", () => {
     expect(meshStreams(broken)).toBe(0);
     expect(meshVertexBytes(broken)).toBe(3 * 6 * 4);
   });
+
+  it("writes a skin's joints and weights and the morph deltas after the other streams, and the layout word counts the targets (task D14)", () => {
+    const p = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+    const plain = mesh(p, [0, 1, 2]);
+    const skin = { influences: 4, joints: [1, 2, 3, 4, 5, 6, 7, 8, 300, 0, 0, 0], weights: [0.5, 0.25, 0.25, 0, 1, 0, 0, 0, 0.75, 0.25, 0, 0] };
+    const colors = new Float32Array(12).fill(0.5);
+
+    // four influences: two words of joints (16 bits each) then four weights, 24 bytes a vertex, after the colours
+    const skinned = mesh(p, [0, 1, 2], { colors });
+    expect(meshStreams(skinned, null, { skin })).toBe(MESH_STREAMS.COLOR | MESH_STREAMS.JOINTS);
+    expect(meshLayoutWord(skinned, null, { skin })).toBe(MESH_VERTEX_LAYOUT_POSITION_NORMAL | ((MESH_STREAMS.COLOR | MESH_STREAMS.JOINTS) << 16));
+    expect(meshVertexBytes(skinned, null, { skin })).toBe(3 * (24 + 16 + 24));
+    const out = new Float32Array(meshVertexBytes(skinned, null, { skin }) / 4);
+    fillMesh(skinned, out, null, { skin });
+    const words = new Uint32Array(out.buffer), at = 3 * (6 + 4);
+    expect(Array.from(words.subarray(at, at + 2))).toEqual([1 | (2 << 16), 3 | (4 << 16)]);
+    expect(Array.from(out.subarray(at + 2, at + 6))).toEqual([0.5, 0.25, 0.25, 0]);
+    expect(Array.from(words.subarray(at + 12, at + 14))).toEqual([300, 0]);
+    expect(Array.from(out.subarray(at + 14, at + 18))).toEqual([0.75, 0.25, 0, 0]);
+
+    // eight influences: four words of joints then eight weights, 48 bytes a vertex, and both bits
+    const eight = { influences: 8, joints: Array.from({ length: 24 }, (_, i) => i), weights: Array.from({ length: 24 }, (_, i) => i / 32) };
+    expect(meshStreams(plain, null, { skin: eight })).toBe(MESH_STREAMS.JOINTS | MESH_STREAMS.JOINTS_8);
+    expect(meshVertexBytes(plain, null, { skin: eight })).toBe(3 * (24 + 48));
+    const out8 = new Float32Array(3 * 18);
+    fillMesh(plain, out8, null, { skin: eight });
+    const words8 = new Uint32Array(out8.buffer);
+    expect(Array.from(words8.subarray(18 + 12, 18 + 16))).toEqual([8 | (9 << 16), 10 | (11 << 16), 12 | (13 << 16), 14 | (15 << 16)]);
+    expect(Array.from(out8.subarray(18 + 16, 18 + 24))).toEqual(f32(eight.weights.slice(8, 16)));
+
+    // morph targets: six floats a vertex a target, target after target, zeros for the deltas a target lacks; the
+    // layout word's top byte is their count
+    const morphTargets = [
+      { positions: new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]), normals: null },
+      { positions: null, normals: new Float32Array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]) },
+    ];
+    expect(meshStreams(plain, null, { morphTargets })).toBe(MESH_STREAMS.MORPHS);
+    expect(meshLayoutWord(plain, null, { skin, morphTargets })).toBe((MESH_VERTEX_LAYOUT_POSITION_NORMAL | ((MESH_STREAMS.JOINTS | MESH_STREAMS.MORPHS) << 16) | (2 << 24)) >>> 0);
+    expect(meshVertexBytes(plain, null, { skin, morphTargets })).toBe(3 * (24 + 24 + 2 * 24));
+    const morphed = new Float32Array(3 * (6 + 6 + 12));
+    fillMesh(plain, morphed, null, { skin, morphTargets });
+    expect(Array.from(morphed.subarray(36, 42))).toEqual([1, 2, 3, 0, 0, 0]);
+    expect(Array.from(morphed.subarray(48, 54))).toEqual([7, 8, 9, 0, 0, 0]);
+    expect(Array.from(morphed.subarray(54, 60))).toEqual(f32([0, 0, 0, 0.1, 0.2, 0.3]));
+
+    // a skin of another length (a broken import) and a mesh with nothing to deform are left out
+    expect(meshStreams(plain, null, { skin: { influences: 4, joints: [0], weights: [1] } })).toBe(0);
+    expect(meshStreams(plain, null, { skin: { ...skin, influences: 6 } })).toBe(0);
+    expect(meshLayoutWord(plain, null, { skin: null, morphTargets: [] })).toBe(MESH_VERTEX_LAYOUT_POSITION_NORMAL);
+  });
 });

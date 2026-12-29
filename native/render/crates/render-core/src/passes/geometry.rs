@@ -11,14 +11,19 @@
 //! # The bytes at the boundary (what the host writes, and what the worker carries: task D24, read by W12a)
 //!
 //! - **`layout`**, one 32-bit word: its low 16 bits are the `mesh_vertex_layout` (`render_abi`: position, then normal,
-//!   UV and colour as the layout names them, interleaved, 32-bit floats: 12 to 48 bytes a vertex), its high 16 the
-//!   `mesh_streams` bits of the streams that follow the interleaved vertices. Only the streams a draw binds as vertex
-//!   buffers are taken here (`kinds::streams::VERTEX_BUFFERS`: `TANGENT` f32×4, 16 bytes a vertex; `UV2` f32×2, 8;
-//!   `COLOR` f32×4, 16, linear rgba, for a mesh whose layout holds no colour); a `layout` naming any other stream
-//!   (joints, morphs: task D14's kernel reads those as storage) is refused.
-//! - **`vertex_bytes`**: the interleaved vertices (`vertex_count × stride`), then each stream the high bits name, **in
-//!   bit order**, `vertex_count` entries each, back to back. Every stride is a multiple of 4, so each stream starts on
-//!   4 bytes. `vertex_bytes` must be a whole number of (stride + the streams' bytes) vertices.
+//!   UV and colour as the layout names them, interleaved, 32-bit floats: 12 to 48 bytes a vertex), bits 16 to 23 the
+//!   `mesh_streams` bits of the streams that follow the interleaved vertices, and (task D14) **bits 24 to 31 the
+//!   mesh's morph targets** (1 to 255 with `MORPHS`, 0 without: a word that says otherwise is refused). The streams a
+//!   draw binds as vertex buffers (`kinds::streams::VERTEX_BUFFERS`: `TANGENT` f32×4, 16 bytes a vertex; `UV2` f32×2,
+//!   8; `COLOR` f32×4, 16, linear rgba, for a mesh whose layout holds no colour) get a buffer each; the streams the
+//!   skin kernel reads as storage (task D14: `JOINTS`, with `JOINTS_8` for eight influences: the joints as 16-bit
+//!   pairs, two a word, then a 32-bit float a weight, 24 or 48 bytes a vertex; `MORPHS`: six floats a vertex a target,
+//!   a position delta then a normal delta, target after target) go to the skin's sources (`skin/sources.rs`) with
+//!   the mesh's positions, normals and tangents. Any other bit is refused.
+//! - **`vertex_bytes`**: the interleaved vertices (`vertex_count × stride`), then each stream the bits name, **in
+//!   bit order**, `vertex_count` entries each (the morphs `vertex_count` a target), back to back. Every stride is a
+//!   multiple of 4, so each stream starts on 4 bytes. `vertex_bytes` must be a whole number of (stride + the streams'
+//!   bytes) vertices.
 //! - **`index_bytes`**: the indices, 16 or 32 bits as the mesh row's `index_format` says (a whole number of 16-bit
 //!   values either way), from the first 4-byte boundary at or after `vertex_bytes`.
 //!
