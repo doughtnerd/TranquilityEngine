@@ -18,7 +18,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use gbuffer_host::{at_x, common, cube_in, errors, IN_DEVICE};
-use kinds_host::{Scene, CASCADE, COLOUR, GEOMETRY};
+use kinds_host::{Scene, CASCADE, COLOUR, GEOMETRY, POINT, SPOT};
 use render_abi::tables::{
     drawable_flags, mesh_flags, mesh_index_format, mesh_streams, mesh_vertex_layout, skin_flags,
 };
@@ -455,19 +455,22 @@ fn a_skinned_mesh_draws_its_rest_pose_until_the_outputs_are_made_then_from_the_k
         assert!(!frame.log.computes.iter().any(|compute| compute.label == LABEL));
     }
     assert_ne!(rest, 0, "drawn in its rest pose while the outputs are made");
-    // the outputs: the least size, and the three buffers once
+    // the outputs: the least size, and the buffers once: the two outputs, and the casters' two tables of first
+    // vertices, a word an instance each
     assert_eq!(world.kind().capacity(), 4096);
     for (label, bytes) in [
         ("skin/kernel/now", 4096 * 48),
         ("skin/kernel/previous", 4096 * 16),
         ("skin/kernel/firsts", u64::from(world.scene.host.capacities.instances) * 4),
-        ("skin/kernel/worlds", u64::from(world.scene.host.capacities.instances) * 64),
-        ("skin/kernel/fades", u64::from(world.scene.host.capacities.instances) * 4),
+        ("skin/kernel/firstsSecond", u64::from(world.scene.host.capacities.instances) * 4),
     ] {
         let made = world.labelled(label);
         assert_eq!(made.len(), 1, "{label}");
         assert_eq!(world.scene.device.inner.buffer(BufferId(made[0])).expect("alive").size, bytes, "{label}");
     }
+    // and no copy of the casters stage's matrices and fades (K41: 68 bytes an instance of capacity)
+    let own: Vec<&String> = world.made.iter().map(|(_, label)| label).filter(|label| label.starts_with("skin/")).collect();
+    assert!(!own.iter().any(|label| label.ends_with("/worlds") || label.ends_with("/fades")), "{own:?}");
     // the kernel: one compute pass a frame, a workgroup for the mesh's 24 vertices, before every render pass
     let frame = world.until_ran(2);
     let kernel: Vec<_> = frame.log.computes.iter().filter(|compute| compute.label == LABEL).collect();
@@ -566,53 +569,67 @@ fn the_frames_uploads_are_what_the_twin_reads_and_a_run_is_seeded_until_the_kern
 }
 
 #[test]
-fn a_caster_reads_its_first_vertex_from_the_kinds_table() {
+fn a_caster_draws_the_shadow_passs_own_instances_and_reads_its_first_vertex_by_them() {
     let mut world = World::new();
     let (skin, _) = world.warm(2);
     assert_eq!(world.kind().range_of(skin), Some((1, true)));
     let frame = world.until_ran(WARM as u32 / 2);
-    let draws = draws_of(&frame.log, CASCADE);
-    assert!(!draws.is_empty(), "the skinned mesh casts");
-    // the kind's chunk, and its own buffers: the worlds and the fades in place of the pass's (bindings 0 and 1),
-    // the outputs, and the table of first vertices (binding 10)
-    let [firsts, worlds, fades] =
-        ["firsts", "worlds", "fades"].map(|name| world.labelled(&format!("skin/kernel/{name}"))[0]);
-    for draw in &draws {
-        assert!(world.module_has(draw, "skin_firsts"), "the kind's caster chunk");
-        let group = world.scene.device.inner.bind_group(draw.bind_groups[2]).expect("group 2");
-        let bound = |binding: u32| {
-            group.iter().find(|entry| entry.binding == binding).map(|entry| match entry.resource {
-                render_device::BindingResource::Buffer { buffer, .. } => buffer.0,
-                _ => 0,
-            })
-        };
-        assert_eq!(bound(0), Some(worlds));
-        assert_eq!(bound(1), Some(fades));
-        assert_eq!(bound(8), Some(world.labelled("skin/kernel/now")[0]));
-        assert_eq!(bound(10), Some(firsts));
-    }
-    // the three are written from the lowest entry a skinned range drew: the table is what the kind holds, and
-    // each draw's instances, counted from entry 0 (not from the pass's base), name vertex 1 and the instance's
-    // own matrix
-    let of = |id: u32| frame.writes.iter().find(|(buffer, ..)| buffer.0 == id).expect("written");
-    let (_, at, table) = of(firsts);
-    let low = (*at / 4) as usize;
-    let table = words(table);
-    assert_eq!(table, world.kind().caster_firsts());
-    let (_, at, matrices) = of(worlds);
-    assert_eq!(*at, low as u64 * 64);
-    assert_eq!(matrices.len(), table.len() * 64);
-    assert_eq!((of(fades).1, of(fades).2.len()), (low as u64 * 4, table.len() * 4));
-    for draw in &draws {
-        let first = draw.first_instance as usize;
-        assert!(first >= low, "an entry of the casters stage's streams");
-        for entry in first - low..first - low + draw.instance_count as usize {
-            assert_eq!(table[entry], 1);
-            let matrix = &matrices[entry * 64..(entry + 1) * 64];
-            let floats: Vec<f32> = words(matrix).into_iter().map(f32::from_bits).collect();
-            assert_eq!(floats, at_x(0.1));
+    // the kind keeps no copy of the casters stage's matrices and fades (the review's K41): its own are the outputs
+    // and two tables of first vertices, one a base the frame's shadow passes count their instances from
+    assert_eq!(world.labelled("skin/kernel/worlds"), [0u32; 0]);
+    assert_eq!(world.labelled("skin/kernel/fades"), [0u32; 0]);
+    let tables = ["firsts", "firstsSecond"].map(|name| world.labelled(&format!("skin/kernel/{name}"))[0]);
+    let now = world.labelled("skin/kernel/now")[0];
+    let bases: Vec<u32> = world.kind().caster_bases().collect();
+    let written = |id: u32| frame.writes.iter().find(|(buffer, ..)| buffer.0 == id);
+    let label_of = |id: u32| world.made.iter().find(|(made, _)| *made == id).map(|(_, label)| label.as_str());
+    let mut cast = Vec::new();
+    for label in [CASCADE, SPOT, POINT] {
+        for draw in draws_of(&frame.log, label) {
+            assert!(world.module_has(draw, "skin_firsts"), "{label}: the kind's caster chunk");
+            let group = world.scene.device.inner.bind_group(draw.bind_groups[2]).expect("group 2");
+            let bound = |binding: u32| {
+                group.iter().find(|entry| entry.binding == binding).map(|entry| match entry.resource {
+                    render_device::BindingResource::Buffer { buffer, .. } => buffer.0,
+                    _ => 0,
+                })
+            };
+            // its instances are the pass's own buffers (bindings 0 and 1), as a mesh's caster's: no buffer of the
+            // kind's
+            let (worlds, fades) = (bound(0).expect("the worlds"), bound(1).expect("the fades"));
+            let pass = label.split('/').next().expect("the pass's module");
+            for (buffer, name) in [(worlds, "worlds"), (fades, "fades")] {
+                let made = label_of(buffer).expect("a buffer the device made");
+                assert!(made.starts_with(&format!("{pass}/{name}/")), "{label}: {made}");
+            }
+            assert_eq!(bound(8), Some(now), "{label}");
+            // the table of first vertices (binding 10) is the one of the pass's base, written from the lowest
+            // instance a skinned range drew
+            let which = tables.iter().position(|&table| Some(table) == bound(10)).expect("a table of the kind's");
+            let base = bases[which];
+            let (_, at, table) = written(tables[which]).expect("the table is written");
+            let low = (*at / 4) as usize;
+            let table = words(table);
+            assert_eq!(table, world.kind().caster_firsts(base), "{label}");
+            // the pass's bytes, which the kind changed nothing of: its instances uploaded from its base, where each
+            // of the draw's instances is the skinned instance's own matrix; and the kind's table names vertex 1 at
+            // the same instance
+            let (_, at, matrices) = written(worlds).expect("the pass uploads its instances");
+            assert_eq!(*at, 0, "{label}: from the pass's base");
+            let first = draw.first_instance as usize;
+            assert!(first >= low, "{label}");
+            for instance in first..first + draw.instance_count as usize {
+                assert_eq!(table[instance - low], 1, "{label}: instance {instance}");
+                let matrix = &matrices[instance * 64..(instance + 1) * 64];
+                let floats: Vec<f32> = words(matrix).into_iter().map(f32::from_bits).collect();
+                assert_eq!(floats, at_x(0.1), "{label}: instance {instance}");
+            }
+            cast.push((label, base));
         }
     }
+    assert!(cast.iter().any(|(label, _)| *label == CASCADE), "the skinned mesh casts in the cascades: {cast:?}");
+    // a pass whose base is not entry 0 drew it: the table is by the pass's instance, not by the entry
+    assert!(cast.iter().any(|(_, base)| *base != 0), "a pass that counts from a base of its own: {cast:?}");
 }
 
 #[test]
@@ -651,7 +668,11 @@ fn a_levels_mesh_draws_from_the_skins_one_range_and_a_level_change_keeps_the_pre
     }
     let tagged = World::tagged(&frame);
     assert!(!tagged.is_empty() && tagged.iter().all(|&first| first == 1), "{tagged:?}");
-    assert!(world.kind().caster_firsts().contains(&1));
+    let cast = |world: &World| -> Vec<u32> {
+        let kind = world.kind();
+        kind.caster_bases().flat_map(|base| kind.caster_firsts(base).to_vec()).collect()
+    };
+    assert!(cast(&world).contains(&1));
     let kernel: Vec<_> = frame.log.computes.iter().filter(|compute| compute.label == LABEL).collect();
     assert_eq!(kernel.len(), 1);
     assert_eq!(kernel[0].dispatches[0].groups, [1, 1, 1]);
@@ -679,7 +700,7 @@ fn a_levels_mesh_draws_from_the_skins_one_range_and_a_level_change_keeps_the_pre
     assert!(!draws.is_empty());
     assert!(draws.iter().all(|draw| world.module_has(draw, "skin_now")));
     assert_eq!(World::tagged(&frame), [0u32; 0], "no record names an output vertex");
-    assert!(world.kind().caster_firsts().iter().all(|&first| first == 0));
+    assert!(cast(&world).iter().all(|&first| first == 0));
 }
 
 /// The workgroups of each dispatch of the frame's kernel.
@@ -1026,7 +1047,9 @@ fn the_outputs_grow_by_a_copy_after_the_frames_kernel_and_each_range_keeps_its_p
         .map(|(copy, after)| (copy.source.0, copy.destination.0, copy.size, *after))
         .collect();
     assert_eq!(moved, [(old, now, 25 * 48, true), (old_previous, previous, 25 * 16, true)]);
-    assert_eq!(world.labelled("skin/kernel/firsts").len(), 1, "the casters' table is kept");
+    for table in ["firsts", "firstsSecond"] {
+        assert_eq!(world.labelled(&format!("skin/kernel/{table}")).len(), 1, "the casters' tables are kept");
+    }
     // the first keeps its range and stays written (its previous position came across); the other has its own
     assert_eq!(world.kind().range_of(skin), Some((1, true)));
     assert_eq!(world.kind().range_of(other), Some((25, true)));

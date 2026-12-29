@@ -4265,8 +4265,12 @@ The kind's own pooled buffers (`skin/kernel/…`), all made in one memory scope:
 |---|---|---|
 | `now` | 48 a vertex | the draws (group 2, binding 8) and the kernel |
 | `previous` | 16 a vertex | the draws (binding 9) and the kernel |
-| `firsts` | 4 an entry of the casters stage's instance streams | a caster's draw (binding 10) |
-| `worlds`, `fades` | 64 and 4 an entry | a caster's draw, as its instance buffers (bindings 0 and 1) |
+| `firsts`, `firstsSecond` | 4 an instance of capacity each | a caster's draw (binding 10): the table of its pass's base |
+
+(Until seam S0j, the review's K41, there was one `firsts` by entry of the casters stage's instance streams, and
+`worlds` and `fades`, 64 and 4 bytes an entry: copies of the stage's `inst_world` and `inst_fade`. They are gone: 72
+bytes an instance of capacity became 8. The brief counted 68 saved, with one table; the tables are two because the
+cascades' pass and the local maps' pass each count from a base of their own, so 64 are saved.)
 
 - **A range** is a skin instance's mesh's vertex count, first fit, from a first vertex it keeps while the row lives.
   Vertex 0 is nobody's: a first vertex of 0 means none, and the chunk keeps the mesh's own vertex (the rest pose).
@@ -4274,9 +4278,13 @@ The kind's own pooled buffers (`skin/kernel/…`), all made in one memory scope:
 - **A view's draw** is the mesh kinds' record, but each instance's packed record carries its first output vertex
   above the geometry flags: `tags.x = flags | first << 8` (`FIRST_SHIFT`; so at most 2²⁴ output vertices). The
   chunk (`kinds/skin_scene.wgsl`) reads vertex `first + vertex_index` of `now` and `previous`.
-- **A caster's draw** reads its first vertex from `firsts` by its instance's entry, and binds the kind's `worlds`
-  and `fades` as its own instance buffers (`Instances::Buffers`): a shadow pass counts a packed record's first
-  instance from a base no kind is told, so a table by entry is only read right from the kind's own copies.
+- **A caster's draw** is the mesh kinds' record, the shadow pass's own instances included (`Instances::Packed`). A
+  shadow pass uploads the casters stage's matrices and fades from a base (the lowest entry its rows draw) and
+  counts a packed record's first instance from it; **`CasterPlan.instance_base` tells a kind that base** (K41), and
+  the skin kind keeps a table of first vertices by the entry less the base, which is the draw's instance: the
+  chunk (`kinds/skin_caster.wgsl`) reads `skin_firsts[instance]`. One table a base met in a frame, two at most
+  (the cascades' and the local maps'); a range of a third base is not claimed, and the mesh kinds cast it in its
+  rest pose.
 - **The mesh's own streams stay bound** in both: the contract's `rest` is the mesh's position, which a hashed
   cutout hashes (K30).
 - Once the outputs exist, every range of a mesh with `JOINTS` or `MORPHS` is the skin kind's, deformed or not, so a

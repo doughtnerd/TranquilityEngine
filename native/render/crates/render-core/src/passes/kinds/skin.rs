@@ -11,12 +11,17 @@
 //! - **now**: `SKIN_OUTPUT_STRIDE` (48) bytes a vertex: position, normal, tangent;
 //! - **previous**: 16 bytes a vertex: the position of the frame before (ruling R138: the motion vectors of a
 //!   skinned mesh are not traded for the memory);
-//! - **firsts**: a word an entry of the casters stage's instance streams: the entry's first output vertex.
+//! - **firsts**: a word an instance of a shadow pass's draw: the instance's first output vertex.
 //!
-//! And two more for the casters, by the same entries: **worlds** (64 bytes) and **fades** (4), copies of the
-//! stage's `inst_world` and `inst_fade`. A shadow pass uploads its own from a base of its own (the lowest entry
-//! its rows draw) and counts a record's first instance from it, which no kind is told; a table by entry is only
-//! read right by a record whose instances are the kind's own buffers (`Instances::Buffers`), counted from 0.
+//! **The casters' instances are the shadow pass's own** (the review's K41). A shadow pass uploads the casters
+//! stage's matrices and fades from a base of its own (the lowest entry its rows draw) and counts a record's first
+//! instance from it; the pass tells the kind that base ([`CasterPlan::instance_base`]), and the kind keeps its
+//! table by the entry less the base, which is the draw's instance. So a skinned caster's record is a mesh's,
+//! instances and all, and the kind holds no copy of the stage's `inst_world` and `inst_fade` (until K41 it kept
+//! both by entry, 68 bytes an instance of capacity, because no kind was told the base). The cascades' pass and the
+//! local maps' pass each have a base, so the tables are **two**, one a base met in the frame ([`TABLES`]): 8 bytes
+//! an instance of capacity where 72 were. A third base in one frame has no table: its ranges are not claimed, and
+//! the mesh kinds cast them in their rest pose (no pass of today's brings one).
 //!
 //! A skin instance's **range** is its level-0 mesh's vertex count, from a first vertex it keeps for as long as it
 //! lives (`skin::ranges`), so the frame before's position is where the kernel finds it. Vertex 0 is no instance's:
@@ -25,8 +30,8 @@
 //! **A view's draw** is the mesh kinds' own, record for record (`mesh::view_range_from`), but each instance's
 //! record carries its first output vertex above the geometry flags (`skin::layout::FIRST_SHIFT`), and the draw
 //! names the three buffers. **A caster's draw** is the mesh kinds' too (`mesh::caster_range_from`); its instances
-//! are the casters stage's entries, so their first vertices are in **firsts**, written in the frame pass. The
-//! mesh's own streams stay bound in both: the rest position is what a hashed cutout hashes (K30).
+//! are the pass's, so their first vertices are in the **firsts** of the pass's base, written in the frame pass.
+//! The mesh's own streams stay bound in both: the rest position is what a hashed cutout hashes (K30).
 //!
 //! # What is deformed: what the frame draws (task D14b, K39)
 //!
@@ -149,19 +154,45 @@ impl Slot {
 struct Out {
     now: PooledBuffer,
     previous: PooledBuffer,
-    /// The casters' three: **firsts**, **worlds**, **fades**.
-    casters: [PooledBuffer; 3],
+    /// The casters' tables of first vertices, one a shadow pass's instance base ([`Firsts`]).
+    casters: [PooledBuffer; TABLES],
     /// Vertices **now** and **previous** hold.
     capacity: u32,
-    /// Entries each of the casters' three holds.
+    /// Instances each of the casters' tables holds.
     entries: u32,
 }
 
-/// The casters' buffers: their place in [`Out::casters`], the last word of their label, and their bytes an entry.
-const FIRSTS: usize = 0;
-const WORLDS: usize = 1;
-const FADES: usize = 2;
-const CASTERS: [(&str, u64); 3] = [("firsts", 4), ("worlds", 64), ("fades", 4)];
+/// The casters' tables: one a base a frame's shadow passes count their instances from (the cascades', the local
+/// maps'). The last word of each's label; a word an instance.
+const TABLES: usize = 2;
+const CASTERS: [&str; TABLES] = ["firsts", "firstsSecond"];
+
+/// One of the casters' tables: the first output vertex of each instance of a shadow pass's draws, by the instance
+/// (the entry of the casters stage's streams less the pass's base).
+#[derive(Debug, Default)]
+struct Firsts {
+    /// The base the frame's passes that read the table count from; `None`: no pass read it this frame.
+    base: Option<u32>,
+    words: Vec<u32>,
+    /// The instances the frame's skinned ranges are in: from `low` up to `used`.
+    low: usize,
+    used: usize,
+}
+
+impl Firsts {
+    /// Nothing of the frame is in the table yet.
+    fn clear(&mut self) {
+        let used = self.used.min(self.words.len());
+        self.words[..used].fill(0);
+        (self.base, self.low, self.used) = (None, usize::MAX, 0);
+    }
+
+    /// What the frame wrote: from the lowest instance to the highest.
+    fn written(&self) -> &[u32] {
+        let used = self.used.min(self.words.len());
+        &self.words[self.low.min(used)..used]
+    }
+}
 
 /// Larger outputs the device has not answered for.
 #[derive(Clone, Copy, Debug)]
@@ -181,11 +212,8 @@ pub struct Skin {
     /// The frame's runs and work, as uploaded.
     runs: Vec<u32>,
     work: Vec<u32>,
-    /// The casters' first vertices, by entry of the casters stage's streams, and the entries the frame's skinned
-    /// ranges are in: from `firsts_low` up to `firsts_used`.
-    firsts: Vec<u32>,
-    firsts_used: usize,
-    firsts_low: usize,
+    /// The casters' first vertices: a table a base of the frame's shadow passes, in the order the bases are met.
+    firsts: [Firsts; TABLES],
     out: Option<Out>,
     asked: Option<Asked>,
     /// The vertices needed when the device last had no memory for the outputs, and the frame it said so in: they
@@ -348,10 +376,16 @@ impl Skin {
         &self.work
     }
 
-    /// The casters' first vertices the frame wrote, by entry of the casters stage's streams.
-    pub fn caster_firsts(&self) -> &[u32] {
-        let used = self.firsts_used.min(self.firsts.len());
-        &self.firsts[self.firsts_low.min(used)..used]
+    /// The casters' first vertices the frame wrote for the shadow passes that count their instances from entry
+    /// `base` of the casters stage's streams ([`CasterPlan::instance_base`]): by instance, from the lowest written.
+    /// Empty: no skinned range was cast in a pass of that base.
+    pub fn caster_firsts(&self, base: u32) -> &[u32] {
+        self.firsts.iter().find(|table| table.base == Some(base)).map_or(&[], Firsts::written)
+    }
+
+    /// The bases of the frame's shadow passes that cast a skinned range, in the order of the kind's tables.
+    pub fn caster_bases(&self) -> impl Iterator<Item = u32> + '_ {
+        self.firsts.iter().filter_map(|table| table.base)
     }
 
     /// Once a frame, before anything of it is planned: another device holds nothing of the one before's.
@@ -373,10 +407,9 @@ impl Skin {
             self.ranges.clear();
             self.slots.fill(Slot::default());
         }
-        let used = self.firsts_used.min(self.firsts.len());
-        self.firsts[..used].fill(0);
-        self.firsts_used = 0;
-        self.firsts_low = usize::MAX;
+        for table in &mut self.firsts {
+            table.clear();
+        }
         // nothing of this frame is drawn yet
         for slot in &mut self.slots {
             slot.drawn = false;
@@ -701,7 +734,7 @@ impl Skin {
         if self.work.try_reserve(groups * WORK_WORDS).is_err() {
             return;
         }
-        let entries = self.firsts.len().max(1) as u32;
+        let entries = self.firsts[0].words.len().max(1) as u32;
         let device = &mut *frame.device;
         // (with too many scopes waiting they are made without one, and taken as made)
         let scope = device.scope_open().unwrap_or(ScopeId::NULL);
@@ -716,24 +749,24 @@ impl Skin {
         let kept = self.out.filter(|out| out.entries == entries).map(|out| out.casters);
         let casters = match kept {
             Some(casters) => casters.map(Ok),
-            None => CASTERS.map(|(name, bytes)| {
+            None => CASTERS.map(|name| {
                 frame.gpu.buffer(
                     device,
                     Label::new("skin", "kernel", name),
-                    u64::from(entries) * bytes,
+                    u64::from(entries) * 4,
                     buffer_usage::STORAGE | buffer_usage::COPY_DST,
                 )
             }),
         };
         device.scope_close();
         match (now, previous, casters) {
-            (Ok(now), Ok(previous), [Ok(firsts), Ok(worlds), Ok(fades)]) => {
+            (Ok(now), Ok(previous), [Ok(firsts), Ok(second)]) => {
                 self.asked = Some(Asked {
                     scope,
                     out: Out {
                         now,
                         previous,
-                        casters: [firsts, worlds, fades],
+                        casters: [firsts, second],
                         capacity: vertices,
                         entries,
                     },
@@ -755,26 +788,16 @@ impl Skin {
         }
     }
 
-    /// The casters' buffers of the frame: the first vertices, the matrices and the fades of the entries the skinned
-    /// ranges drew, from the lowest to the highest (the entries between are written and not read).
+    /// The casters' tables of the frame: the first vertices of the instances the skinned ranges drew in the passes
+    /// of each base, from the lowest to the highest (the instances between are written and not read).
     fn write_casters<D: Device>(&self, frame: &mut CoreFrame<'_, D>, out: &Out) -> Result<(), DeviceError> {
-        let (low, high) = (self.firsts_low, self.firsts_used.min(self.firsts.len()));
-        if low >= high {
-            return Ok(());
+        for (table, buffer) in self.firsts.iter().zip(&out.casters) {
+            let written = table.written();
+            if !written.is_empty() {
+                frame.device.buffer_write(buffer.id, table.low as u64 * 4, bytes(written))?;
+            }
         }
-        let Some(instances) = frame.frame.scene.instances(frame.frame.casters.instances) else {
-            return Ok(());
-        };
-        // SAFETY: as `live`'s.
-        let (worlds, fades) = unsafe { (instances.column(Instance::inst_world), instances.column(Instance::inst_fade)) };
-        if worlds.len() < high || fades.len() < high {
-            return Ok(());
-        }
-        let at = low as u64;
-        let device = &mut *frame.device;
-        device.buffer_write(out.casters[FIRSTS].id, at * 4, bytes(&self.firsts[low..high]))?;
-        device.buffer_write(out.casters[WORLDS].id, at * 64, bytes(&worlds[low..high]))?;
-        device.buffer_write(out.casters[FADES].id, at * 4, bytes(&fades[low..high]))
+        Ok(())
     }
 
     /// The outputs the device made: what the old ones held is copied across (after the frame's kernel wrote
@@ -874,7 +897,7 @@ impl Kind for Skin {
         grow(&mut self.slots, rows, true)
             && self.ranges.reserve(rows)
             && grow(&mut self.runs, rows * RUN_WORDS, false)
-            && grow(&mut self.firsts, capacities.instances as usize, true)
+            && self.firsts.iter_mut().all(|table| grow(&mut table.words, capacities.instances as usize, true))
             && self.run.reserve(&SPEC, 1, 0)
     }
 
@@ -1023,7 +1046,8 @@ impl Kind for Skin {
         let data = [
             plan.buffer(Buffer::Pooled(out.now)),
             plan.buffer(Buffer::Pooled(out.previous)),
-            plan.buffer(Buffer::Pooled(out.casters[FIRSTS])),
+            // (a view reads no first vertex there: its instances' records carry theirs)
+            plan.buffer(Buffer::Pooled(out.casters[0])),
         ];
         if data.iter().any(|slot| slot.is_none()) {
             return false;
@@ -1052,29 +1076,37 @@ impl Kind for Skin {
         };
         // SAFETY: as `live`'s.
         let rows = unsafe { instances.column(Instance::inst_row) };
-        let first = (range.first as usize).min(rows.len()).min(self.firsts.len());
-        let end = (first + range.count as usize).min(rows.len()).min(self.firsts.len());
+        // the range's instances are the pass's own, counted from its base (K41): the table of that base, or the
+        // first no pass of the frame has read yet
+        let base = plan.instance_base;
+        let Some(which) = (0..TABLES)
+            .find(|&at| self.firsts[at].base == Some(base))
+            .or_else(|| (0..TABLES).find(|&at| self.firsts[at].base.is_none()))
+        else {
+            return false;
+        };
+        let room = self.firsts[which].words.len();
+        // (an entry under the base is none of the pass's: it keeps no record of it)
+        let first = (range.first as usize).min(rows.len());
+        let end = (first + range.count as usize).min(rows.len());
         let data = [
             plan.buffer(Buffer::Pooled(out.now)),
             plan.buffer(Buffer::Pooled(out.previous)),
-            plan.buffer(Buffer::Pooled(out.casters[FIRSTS])),
+            plan.buffer(Buffer::Pooled(out.casters[which])),
         ];
-        // the range's instances from the kind's own worlds and fades: a pass counts its own from a base no kind
-        // is told, and the first vertices are by the entry
-        let own = [
-            plan.buffer(Buffer::Pooled(out.casters[WORLDS])),
-            plan.buffer(Buffer::Pooled(out.casters[FADES])),
-        ];
-        if data.iter().chain(&own).any(|slot| slot.is_none()) || first >= end {
+        if data.iter().any(|slot| slot.is_none()) || first >= end || first < base as usize || end - base as usize > room {
             return false;
         }
         for entry in first..end {
             let skin = skin_of(frame, rows[entry]);
-            self.firsts[entry] = self.first_of(frame, skin, vertices, false);
+            let vertex = self.first_of(frame, skin, vertices, false);
+            self.firsts[which].words[entry - base as usize] = vertex;
         }
-        self.firsts_low = self.firsts_low.min(first);
-        self.firsts_used = self.firsts_used.max(end);
-        mesh::caster_range_from(key::SKIN, range, plan, &data, Some(own));
+        let table = &mut self.firsts[which];
+        table.base = Some(base);
+        table.low = table.low.min(first - base as usize);
+        table.used = table.used.max(end - base as usize);
+        mesh::caster_range_from(key::SKIN, range, plan, &data);
         true
     }
 
