@@ -1504,11 +1504,49 @@ impl Ready {
     }
 }
 
+/// The bytes of its instances' buffer an indirect draw binds as group 2's instance records (task F25b): the byte its
+/// region starts at and the region's length. `None` for a record that binds its instances' buffer whole: every
+/// direct draw, and an indirect draw of the packed records.
+///
+/// **Why a region.** The device draws an indirect draw's instances from 0 (WebGPU's `indirect-first-instance` is
+/// optional and the core's device does not ask for it), so a record's `first_instance` reaches no indirect draw:
+/// instance `i` of the draw reads record `i` of what group 2 binds. A kind whose indirect draws share one buffer
+/// (the GPU instance cull: each draw's records are its region of the records kept, `layouts.md` section 19) therefore
+/// names the region in the record ([`kinds::Instances::Buffers`]' `first` and `count`, in records of
+/// [`INSTANCE_STRIDE`] bytes; a region of no record is bound one record long, since a length of 0 means "to the
+/// buffer's end"), and the draw binds exactly it. A kind whose buffer is one record (the clusters', the crowds':
+/// `first` 0, `count` 1) binds that record, which is its buffer whole.
+///
+/// **A group a region, from the context's cache**, not a dynamic offset: the cache keys a group by its entries'
+/// buffer, offset and size, so a frame whose regions are where they were finds every group and makes none (a steady
+/// frame calls no device for them); a frame whose regions moved makes one group a region that moved, and the old
+/// ones go when they have not been asked for in `gpu::KEEP_FRAMES` frames. A dynamic offset would make one group a
+/// buffer, but the entry is the family's own (`instance_entries`), which every kind's group 2 layout starts with: it
+/// would be dynamic for every pipeline of the scene passes, every draw (the packed records' too) would set group 2
+/// with an offset, and a dynamic binding has one length for every offset, so the buffer would need the longest
+/// region's room past its last region.
+///
+/// The region's first byte must be a multiple of the device's storage offset alignment
+/// (`render_device::DYNAMIC_OFFSET_ALIGNMENT`, 256: the cull's regions start at a multiple of 16 records), and the
+/// region must lie inside the buffer: the device refuses a group that breaks either, and the draw is left out,
+/// counted and said by the group's label, as any group the device refuses.
+fn region_of(record: &DrawRecord) -> Option<(u64, u64)> {
+    if record.indirect.is_none() || record.instance_buffers[0].is_none() {
+        return None;
+    }
+    let stride = INSTANCE_STRIDE as u64;
+    Some((
+        u64::from(record.first_instance) * stride,
+        u64::from(record.instances.max(1)) * stride,
+    ))
+}
+
 /// Finds what `record` (draw `at` of the frame's) draws with in a scene pass whose graph pass is `pass` and whose
 /// view starts set `packed` as the instances' group: its mesh's buffers (or its kind's own), its material row's
 /// group (its own, when it names textures of its own: `DrawRecord::with_textures`), its stream, the group of
 /// its instances (the packed records', or one over the buffer its kind names and its kind's data, with the layout
-/// of its kind, from the context's cache: `kinds::data`) and its indirect arguments. `None` leaves the draw out: a
+/// of its kind, from the context's cache: `kinds::data`; an indirect draw's is over its region of that buffer,
+/// [`region_of`]) and its indirect arguments. `None` leaves the draw out: a
 /// mesh not committed yet or without a stream the record's mask names, a record of buffers of its kind's own that
 /// names a mesh stream, a material row the device refused, an index range past the mesh's, a buffer the pass does
 /// not have (one of its kind's data the record does not name is one), a kind whose data layout was refused.
@@ -1604,7 +1642,19 @@ pub(super) fn ready<D: Device>(
             generation: buffer.generation,
         };
         let mut entries = [BindEntry::default(); 1 + data::MOST];
-        entries[0] = whole(instances, bind::INSTANCES);
+        entries[0] = match region_of(record) {
+            // an indirect draw of a buffer of its kind's: its region of the buffer, and nothing past it
+            Some((offset, size)) => BindEntry {
+                binding: bind::INSTANCES,
+                resource: BindingResource::Buffer {
+                    buffer: instances.id,
+                    offset,
+                    size,
+                },
+                generation: instances.generation,
+            },
+            None => whole(instances, bind::INSTANCES),
+        };
         for (at, slot) in record.data[..own].iter().enumerate() {
             let buffer = scene.buffers.resolve(*slot, &targets)?;
             entries[1 + at] = whole(buffer, data::FIRST + at as u32);

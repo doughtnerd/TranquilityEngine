@@ -96,7 +96,8 @@ beforeEach(async () => {
   tier = Graphics.quality;
   Graphics._apply("High");
   Assets.clearSources();
-  Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
+  // (`fade.material.json`: white at alpha 0.5 on an `auto` surface, which blends)
+  Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "fade.material.json": { format: "myco.material@1", color: "#ffffff80" } }));
   await Engine.create({ headless: true });
   await SceneManager.load("s.json");
 });
@@ -109,18 +110,23 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-function camera(): void {
+/**
+ * The camera. `occlusionCulling` is its own: off (the default here), no view is culled on the GPU (task F25), whose
+ * draws of a plain mesh are indirect ones the null device logs with no count and whose kernels' pipelines are started
+ * before the scene passes'; on, the view occludes, and its opaque meshes are the GPU's to cull.
+ */
+function camera(occlusionCulling = false): void {
   const node = GameObject.create("camera");
   node.transform!.position.set(0, 1, -4);
   node.transform!.eulerAngles = [0.2, 0, 0];
-  node.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200 } as never);
+  node.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200, occlusionCulling } as never);
 }
 
-function cube(name: string, z: number, scale: number): GameObject {
+function cube(name: string, z: number, scale: number, material?: string): GameObject {
   const node = GameObject.create(name);
   node.transform!.position.set(0, 0, z);
   node.transform!.scale.set(scale, scale, scale);
-  node.addBehavior(MeshRenderer, { mesh: "builtin:cube", castShadows: false } as never);
+  node.addBehavior(MeshRenderer, { mesh: "builtin:cube", castShadows: false, ...(material ? { material } : {}) } as never);
   return node;
 }
 
@@ -308,11 +314,15 @@ describe("what a row writer registers and declares, its core in a worker (W12b)"
 });
 
 describe("a World's occluders, its core in a worker (W12b)", { timeout: 60_000 }, () => {
-  /** A wall before the camera and a small cube behind it: the instances drawn, all views together. */
+  /**
+   * A wall before a camera that occludes and a small cube behind it: the instances drawn, all views together. The
+   * small cube blends (`fade.material.json`): a blended batch is not the GPU's to cull (task F25), so the occluders
+   * alone decide whether its instance is listed, where an opaque one hidden by them is listed for the GPU's test.
+   */
   async function wall() {
     const world = WorldClass.require();
-    camera();
-    const front = cube("wall", 4, 6), hidden = cube("hidden", 12, 0.5);
+    camera(true);
+    const front = cube("wall", 4, 6), hidden = cube("hidden", 12, 0.5, "fade.material.json");
     return { world, front, hidden, d: await drive(world) };
   }
 

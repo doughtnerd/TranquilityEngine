@@ -54,19 +54,23 @@ The harness draws the scene on Babylon's path and on the core's and compares the
    should be drawn is a hole the size of a crate in the core's picture: any of the 15 `over`, `front` and `side` crates
    missing fails the run. A hidden crate that is drawn changes no pixel (it is behind the wall), so the pictures alone
    do not show that the cull ran; the counts do.
-2. **The cull ran**, once the host's switch is on (`GPU_CULL` in `viewRows.ts`, off until the scene passes bind a culled
-   draw's records at its region; `docs/design/0827-render-core/layouts.md` §19). With it on, the core's
-   `frame.triangles` at a held station is lower than the same build's with the switch off by **1008**: the 42 hidden
-   crates' 12 triangles each, in each of the two scene passes that draw the group (`trianglesLeftOut()`). The count is
-   read back a few frames late; a station is held long past that. `frame.drawCalls` does not change (a culled range is
-   as many draws as it was).
-3. Once the frame's results carry it (`Diagnostics.gpu_culled_instances`, which nothing fills yet), **42** culled
-   instances a view at a held station, and 0 in the first frame after the page loads and in the frame after a resize
-   (no pyramid of that view at that size: nothing is tested). Turning to a station does not stop the test: in the
-   frame of the turn a crate whose box crosses the old picture's edge is drawn, the others are tested as before.
+2. **The cull ran.** The host's switch is on since task F25b (`GPU_CULL` in `viewRows.ts`: the scene passes bind a
+   culled draw's records at its region; `docs/design/0827-render-core/layouts.md` §19), so on this fixture's tier the
+   core's `frame.triangles` at a held station is lower by **1008** than the same build's on the harness tier
+   (`node tools/render-core-frame/run.mjs --project occluded3d --tier harness`: no occlusion buffer, so no view is
+   culled and every crate is drawn): the 42 hidden crates' 12 triangles each, in each of the two scene passes that draw
+   the group (`trianglesLeftOut()`). The count is read back a few frames late; a station is held long past that.
+   `frame.drawCalls` is the same on both tiers (a culled range is as many draws as it was). Babylon's counts are its
+   own on either tier and are not part of this point.
+3. The frame's results carry the count (`Diagnostics.gpu_culled_instances`, read as
+   `Results.diagnostics().gpuCulledInstances`; no key of `Graphics.frameStats` shows it, so the harness's report does
+   not print it and point 2's 1008 is what stands for it there): **42** culled instances at a held station, and 0 in
+   the first frame after the page loads and in the frame after a resize (no pyramid of that view at that size: nothing
+   is tested). Turning to a station does not stop the test: in the frame of the turn a crate whose box crosses the old
+   picture's edge is drawn, the others are tested as before.
 
-With the switch off (today's default) the fixture is a plain instancing scene: every crate is drawn, and point 1 is what
-the run checks.
+On the harness tier (`--tier harness`) the fixture is a plain instancing scene: every crate is drawn, and point 1 is
+what that run checks.
 
 ## What is left out, and why
 

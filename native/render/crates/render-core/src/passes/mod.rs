@@ -160,6 +160,12 @@ impl PassesState {
         self.kinds = kinds;
     }
 
+    /// The engine's kinds where they are, for a reader between frames (task F25b: the diagnostics record reads what
+    /// the GPU instance cull last counted, `instance_cull::counted`, without moving the table out and back).
+    pub(crate) fn kinds_mut(&mut self) -> &mut kinds::BuiltIn {
+        &mut self.kinds
+    }
+
     /// The engine's registry (seam S0h; [`kinds::Registry`], the first of [`kinds::BuiltIn`]): what the boundary
     /// registers shaders and plugins with, gives the host's buffers to before a frame, and reads refusals from.
     pub fn registry(&mut self) -> &mut kinds::Registry {
@@ -566,6 +572,8 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     }
     context.frame.summary.draw_calls = context.drawn.calls;
     context.frame.summary.triangles = context.drawn.triangles;
+    // F25b: of those calls, the indirect ones, for the diagnostics record (`Diagnostics.indirect_draws`)
+    context.frame.results.drew(context.drawn.indirect_calls);
     first
 }
 
@@ -734,6 +742,9 @@ pub fn run(state: &mut PassesState, frame: &mut FrameContext) {
     frame.passes = PassesOut { draws, triangles };
     frame.summary.draw_calls = draws;
     frame.summary.triangles = triangles;
+    // F25b: no pass has recorded an indirect draw yet; a core frame's passes say how many they did
+    // ([`execute_core_frame_with`]), and a frame whose passes the core does not draw keeps none
+    frame.results.drew(0);
     let micros = frame.now_micros().saturating_sub(started);
     frame.summary.pass_us = u32::try_from(micros).unwrap_or(u32::MAX);
 }

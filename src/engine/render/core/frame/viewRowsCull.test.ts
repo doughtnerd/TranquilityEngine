@@ -106,11 +106,13 @@ describe("the views the GPU culls (F25)", () => {
     expect(passes[1]! & PASS_FLAGS.SEEN_ONLY).toBe(PASS_FLAGS.SEEN_ONLY);
   });
 
-  it("are none by the writer's own answer, until the scene passes bind a culled draw's records at its region", async () => {
+  it("are the cameras that ask by the writer's own answer: the switch is on (F25b)", async () => {
     const world = World.require();
     camera(1);
+    camera(2, { occlusionCulling: false });
     const { flags, passes } = await frames(world);
-    expect(flags & FRAME_FLAGS.GPU_CULLING).toBe(0);
-    expect(passes[1]! & PASS_FLAGS.SEEN_ONLY).toBe(PASS_FLAGS.SEEN_ONLY);
+    expect(flags & FRAME_FLAGS.GPU_CULLING).toBe(FRAME_FLAGS.GPU_CULLING);
+    expect(passes[1]! & PASS_FLAGS.SEEN_ONLY).toBe(0);
+    expect(passes[2]! & PASS_FLAGS.SEEN_ONLY).toBe(PASS_FLAGS.SEEN_ONLY);
   });
 });

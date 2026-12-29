@@ -8,8 +8,13 @@
 //! maps, mirrored split and index range, so the same pipelines), but for their instances and their call: the
 //! compacted records of the draw's region ([`Instances::Buffers`], `first` the region's first record, `count` its
 //! room) and the arguments the kernel writes ([`Call::Indirect`]). An indirect draw starts at instance 0, so the
-//! scene passes owe each such draw its region of [`CULLED`] bound at `first × INSTANCE_STRIDE` bytes (a multiple of
-//! 256: `layout::REGION_ALIGN`); `layouts.md` section 19 says so.
+//! scene passes bind each such draw its region of [`CULLED`] as its instance records: `first × INSTANCE_STRIDE`
+//! bytes in (a multiple of 256: `layout::REGION_ALIGN`), `count × INSTANCE_STRIDE` bytes long (task F25b;
+//! `passes/scene.rs` `region_of`, `layouts.md` section 19).
+//!
+//! **Counters** (task F25b). What the kernel counted is read back a frame or more late ([`InstanceCull::counted`]);
+//! its `culled` is `Diagnostics.gpu_culled_instances`. A frame the kernel is not declared in counts nothing: the
+//! last count is dropped, and one still on its way then is not taken when the kernel is back.
 //!
 //! **Triangles.** A view's indirect draws state the triangles the kernel last counted for the view's slot, on the
 //! view's first draw (the others state none); until a count was read back each states its triangles before the
@@ -67,6 +72,9 @@ pub struct InstanceCull {
     culled: Option<BufferId>,
     args: Option<BufferId>,
     counted: Counted,
+    /// The first frame of the run of frames the kernel is declared in now (`None`: the last frame declared none).
+    /// A count asked for before it is of a frame before one the GPU culled nothing in: it is not taken.
+    since: Option<u32>,
     /// Frames drawn with every instance because the kernel did not run, answers of another size than the
     /// counters', and ranges left whole for want of room, since the kind was made.
     kept_all: u32,
@@ -90,6 +98,7 @@ impl Default for InstanceCull {
             culled: None,
             args: None,
             counted: Counted::default(),
+            since: None,
             kept_all: 0,
             answers_dropped: 0,
             left_whole: 0,
@@ -212,7 +221,9 @@ impl InstanceCull {
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Gbuffer;
 
-    /// What the kernel last counted, read back a frame or more late.
+    /// What the kernel last counted, read back a frame or more late: nothing (the default) until the first answer,
+    /// and again from a frame the GPU culls nothing in (its draws then state their triangles before the cull until
+    /// the kernel answers anew, which is what a view's first frame back draws: no pyramid, no cull).
     pub fn counted(&self) -> Counted {
         self.counted
     }
@@ -235,6 +246,16 @@ impl InstanceCull {
     /// Ranges left whole to the mesh kinds for want of room, since the kind was made.
     pub fn left_whole(&self) -> u32 {
         self.left_whole
+    }
+
+    /// A frame the kernel is not declared in (the frame does not ask for the cull, none of its ranges was claimed,
+    /// no kept pyramid): nothing of it is the kernel's to count. What the kernel last counted is no longer what is
+    /// left out (`Diagnostics.gpu_culled_instances` reads 0, and the draws of the next frame it is declared in state
+    /// their triangles before the cull), and a count still on its way is not taken when the kernel is back.
+    fn uncounted(&mut self) {
+        self.run.idle();
+        self.counted = Counted::default();
+        self.since = None;
     }
 
     /// The views' blocks of the frame, and what is remembered of the frame for the next: the pyramid's places and
@@ -454,23 +475,24 @@ impl Kind for InstanceCull {
         // a frame none of whose ranges was claimed planned nothing: what an earlier frame planned is not this one's
         self.plan.begin(frame.settings.frame);
         if frame.settings.flags & frame_flags::GPU_CULLING == 0 || frame.scene.rows(View::DESC.id) == 0 {
-            self.run.idle();
+            self.uncounted();
             self.laid = None;
             return;
         }
         let kept = setup.graph.created(pyramid::BEFORE);
         self.lay_out(setup, kept);
         if self.plan.draw_count() == 0 {
-            self.run.idle();
+            self.uncounted();
             return;
         }
         self.declare(setup);
         // the kernel binds the kept pyramid: a table without the pyramid's kind made none, and every instance is
         // drawn by the records given
         if !kept {
-            self.run.idle();
+            self.uncounted();
             return;
         }
+        self.since.get_or_insert(frame.settings.frame);
         let mut repeats = [Repeat::ONCE; VIEWS_MOST];
         let views = self.plan.views();
         for (repeat, view) in repeats.iter_mut().zip(views) {
@@ -493,12 +515,21 @@ impl Kind for InstanceCull {
             let InstanceCull {
                 run: spec,
                 counted,
+                since,
                 answers_dropped,
                 ..
             } = self;
-            spec.answers(&SPEC, frame.device, |_, asked, answer| match Counted::read(asked, answer) {
-                Some(read) => *counted = read,
-                None => *answers_dropped += 1,
+            let since = *since;
+            spec.answers(&SPEC, frame.device, |_, asked, answer| {
+                // a count asked for before this run of frames began is of frames before one the kernel was not
+                // declared in: not what these frames leave out (frame numbers wrap)
+                if !since.is_some_and(|since| asked.wrapping_sub(since) < 1 << 31) {
+                    return;
+                }
+                match Counted::read(asked, answer) {
+                    Some(read) => *counted = read,
+                    None => *answers_dropped += 1,
+                }
             });
         }
         if run.has(self.frame_pass) {

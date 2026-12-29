@@ -150,7 +150,9 @@ async function world(): Promise<World> {
   const camera = GameObject.create("camera");
   camera.transform!.position.set(0, 1, -4);
   camera.transform!.eulerAngles = [0.2, 0, 0];
-  camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200 } as never);
+  // `occlusionCulling` off: the view is not culled on the GPU (task F25), whose draws of a plain mesh would be indirect
+  // ones, logged with no count as the bins' are; a plain draw here is a direct one, which `geometry` tells from a bin's
+  camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200, occlusionCulling: false } as never);
   const cube = GameObject.create("cube");
   cube.transform!.position.set(1.5, 0, 0);
   cube.transform!.scale.set(0.5, 0.5, 0.5);
@@ -301,7 +303,8 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
     const camera = GameObject.create("camera");
     camera.transform!.position.set(0, 1, -4);
     camera.transform!.eulerAngles = [0.2, 0, 0];
-    camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200 } as never);
+    // (not culled on the GPU, as `world`'s camera: a plain draw is a direct one)
+    camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200, occlusionCulling: false } as never);
     // both draw the grid, which has a cluster mesh
     const find = (name: string): MeshRenderer => GameObject.findObjectsOfType(MeshRenderer).find((r) => r.node.name === name)!;
     const lit = find("lit");

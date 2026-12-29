@@ -845,9 +845,10 @@ describe("the core frame in a worker: pacing (W4′)", { timeout: 30_000 }, () =
   it("carries the draws every pass in the worker issued and their triangles to Graphics.frameStats (task S1)", async () => {
     const world = World.require();
     // one camera over three cubes of one mesh and material, as `frame/frameDrawStats.test.ts` draws them on the page
+    // (`occlusionCulling` off, as there: no view culled on the GPU, so each draw is a direct one logged with its count)
     const camera = GameObject.create("camera");
     camera.transform!.position.set(0, 0, -8);
-    camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100 } as never);
+    camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100, occlusionCulling: false } as never);
     for (const x of [-2, 0, 2]) {
       const cube = GameObject.create(`cube ${x}`);
       cube.transform!.position.set(x, 0, 0);

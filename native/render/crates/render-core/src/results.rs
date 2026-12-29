@@ -318,6 +318,8 @@ pub struct Results {
     pub(crate) names: crate::refused::Names,
     /// The host's World, counted: one more at each [`Results::forget_said`] ([`SaidIn`]).
     world: u32,
+    /// The indirect draws the last frame recorded, every pass (`Diagnostics.indirect_draws`; [`Results::drew`]).
+    indirect_draws: u32,
 }
 
 /// Which World of the host's a memo of what was said is of: whoever keeps one beside [`Results`] (a full key table, a
@@ -352,7 +354,15 @@ impl Results {
             short_said: [0; short::LISTS],
             names: Default::default(),
             world: 0,
+            indirect_draws: 0,
         }
+    }
+
+    /// Keeps what the frame's passes recorded of indirect draws (task F25b; `passes::Drawn::indirect_calls`): told
+    /// once the frame is planned (none yet, so a frame whose passes the core does not draw reads 0) and again when
+    /// the core frame's passes have run.
+    pub(crate) fn drew(&mut self, indirect_draws: u32) {
+        self.indirect_draws = indirect_draws;
     }
 
     /// Appends `record` to the results ring. When the ring is full its oldest records make room and are counted
@@ -459,9 +469,16 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 /// - `shaders_made` (layout revision 7's word, filled from revision 9): the shader modules the pipeline manager made
 ///   since start ([`crate::pipeline::Pipelines::shaders_made`]: the core frame's passes; the hybrid frame's cascade
 ///   pass makes its own, not counted);
+/// - `gpu_culled_instances` (layout revision 11's word, filled by task F25b): the instances the GPU instance cull's
+///   kernel left out, every culled view summed, as last read back ([`crate::instance_cull::counted`]: a frame or
+///   more late); 0 before the first answer and after a frame the GPU culled nothing in;
+/// - `indirect_draws` (layout revision 11's word, filled by task F25b): the indirect draws the last frame's passes
+///   recorded, whichever kind made them (`passes::Drawn::indirect_calls`: the cull's, the clusters', the crowds');
+///   0 for a frame the core did not draw the passes of;
 /// - `rows_live_high`, by table id less 16: the live rows of the fog volume table (16); 0 for the overlay's two lists
 ///   (17 and 18), whose filled rows the layout gives the core no count of.
 pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
+    let gpu_culled_instances = crate::instance_cull::counted(core).culled;
     let counts = scene::counts(&core.scene);
     let packets = scene::packet::counts(&core.scene);
     let frame = &core.frame;
@@ -514,6 +531,10 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         group_passes_left_last_frame: frame.masks.left(),
         // layout revision 7's word, filled from revision 9: the modules the pipeline manager made since start
         shaders_made: core.pipeline.pipelines.shaders_made(),
+        // layout revision 11's words, filled by task F25b: the instance cull's last count read back, and the indirect
+        // draws of the last frame
+        gpu_culled_instances,
+        indirect_draws: rings.indirect_draws,
         ..Diagnostics::default()
     };
     match record.encode_into(out) {

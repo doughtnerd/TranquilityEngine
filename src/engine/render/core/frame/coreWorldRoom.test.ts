@@ -89,7 +89,10 @@ beforeEach(async () => {
   // a camera and no light: nothing but the camera's passes asks for instance room
   const camera = GameObject.create("camera");
   camera.transform!.position.set(0, 0, -5);
-  camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.05, far: 100 } as never);
+  // `occlusionCulling` off: the view is not culled on the GPU (task F25), whose draws read the cull's own records and
+  // are indirect ones the null device logs with no instance count; these cases are the packed records' room, and count
+  // the mesh kinds' direct draws
+  camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.05, far: 100, occlusionCulling: false } as never);
 });
 
 afterEach(() => {

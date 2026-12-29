@@ -38,7 +38,7 @@
  * camera asks for occlusion, {@link ViewRows.prepare} asks the core for `FRAME_FLAGS.GPU_CULLING`, and the pass of
  * each camera that asks is written without `SEEN_ONLY`: the core then tests the instances of its `GPU_CULLED` batches
  * against the depth of the frame before and draws the ones it keeps. Every other pass keeps `SEEN_ONLY` and is drawn
- * as before. Off for every view while `GPU_CULL` is.
+ * as before. `GPU_CULL` is the switch for every view (on since task F25b).
  *
  * Per frame it allocates nothing once its cameras are seen: one request object, one view record a camera slot
  * (`visibility/views.ts`'s `cameraView` fills it again), a camera's key hashed once, when it is first drawn.
@@ -87,14 +87,13 @@ const CLUSTER_VIEWS_MOST = 16;
 
 /**
  * Whether the core frame's views are culled on the GPU (task F25), unless a `ViewRows` is made with another answer.
- * **Off** until the core's scene passes bind a culled draw's instance records at its region: an indirect draw starts
- * at instance 0 (WebGPU's `indirect-first-instance` is optional and the core's device never asks for it), so a draw
- * whose records do not start the buffer needs group 2's instances bound from its region's first record
- * (`passes/scene.rs`, `docs/design/0827-render-core/layouts.md` §19, "What the scene passes owe"). With it on before
- * that, every culled draw past a frame's first would read the first region's records. Everything else of the cull is
- * built and tested with it on.
+ * **On** since task F25b: the core's scene passes bind each culled draw's instance records at its region (an indirect
+ * draw starts at instance 0, since WebGPU's `indirect-first-instance` is optional and the core's device never asks for
+ * it, so a draw whose records do not start the buffer binds group 2's instances from its region's first record:
+ * `passes/scene.rs`, `docs/design/0827-render-core/layouts.md` §19, "What the scene passes bind"). What was culled is
+ * `Results.diagnostics().gpuCulledInstances`, and the draws it made are in `indirectDraws`.
  */
-const GPU_CULL = false;
+const GPU_CULL = true;
 
 /** The least normal `f32`: what an exposure of 0 is written as, since 0 in `View.exposure` reads 1. */
 const LEAST_EXPOSURE = 1.1754943508222875e-38;
@@ -146,8 +145,7 @@ export class ViewRows {
   private gpuCulls = false;
 
   /**
-   * `gpuCull`: whether the views may be culled on the GPU at all (task F25; {@link GPU_CULL}, which see for why it is
-   * off).
+   * `gpuCull`: whether the views may be culled on the GPU at all (task F25; {@link GPU_CULL}).
    */
   constructor(
     private readonly host: CoreHost,
