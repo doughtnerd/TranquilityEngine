@@ -79,6 +79,47 @@ fn a_steady_frame_with_clusters_allocates_nothing() {
     assert_eq!(walks, 1);
 }
 
+/// The frame that says the clusters stopped drawing (register K-c), the frames after it and those that draw them
+/// again allocate nothing either.
+#[test]
+fn clusters_that_stop_and_draw_again_allocate_nothing() {
+    use render_abi::drawable_flags;
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let drawn = drawable_flags::VISIBLE | drawable_flags::CLUSTERED | drawable_flags::OCCLUDABLE;
+    let mut run = |flags: u16| {
+        // no kernel runs on this device: what one would have counted, so that there are counts to end
+        let log = world.scene.device.inner.take_log();
+        let cut = log.computes.iter().find(|pass| pass.label == "clustersLateCut/kernel/clusters");
+        world.scene.device.kernels_wrote = cut.map(|cut| {
+            let group = cut.dispatches[0].bind_groups[0];
+            let entries = world.scene.device.inner.bind_group(group).expect("a bind group");
+            let counted = entries.iter().find(|entry| entry.binding == 7).expect("the counters");
+            let render_device::BindingResource::Buffer { buffer, .. } = counted.resource else {
+                panic!("a buffer");
+            };
+            (buffer, vec![1; 12])
+        });
+        world.flags(flags);
+        world.begin();
+        let mut status = Status::NotReady;
+        let counted = allocations(|| status = world.end(&mut kinds));
+        assert_eq!(status, Status::Ok);
+        counted
+    };
+    // once round for what is made on the way (the graph's rooms)
+    let mut counted = 0;
+    for turn in 0..2 {
+        counted = 0;
+        for flags in [[drawn; 6], [drawable_flags::CLUSTERED; 6]].concat() {
+            counted += run(flags);
+        }
+        assert!(turn == 0 || counted == 0, "{counted} in the second round");
+    }
+    assert_eq!(counted, 0);
+}
+
 /// The clusters' shadows (task D8b4): a cluster instance that casts and moves every frame has a shadow view a
 /// cascade it is in, every frame: the casters stage's list of who casts by clusters, the shadow views and bins of
 /// the plan, their blocks, queues and sizes, the three shadow kernels, the casters' records and indirect draws,

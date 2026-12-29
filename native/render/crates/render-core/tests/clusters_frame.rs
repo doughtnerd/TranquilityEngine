@@ -1262,6 +1262,12 @@ fn counting_frame(world: &mut World, kinds: &mut BuiltIn, counted: BufferId) -> 
     (frame, take_cluster_counters(world))
 }
 
+/// One frame no kernel counts in: as [`counting_frame`].
+fn quiet_frame(world: &mut World, kinds: &mut BuiltIn) -> (u32, Vec<Counters>) {
+    world.frame(kinds);
+    (world.scene.host.core.frame.settings.frame, take_cluster_counters(world))
+}
+
 /// [`cluster_counters`], and every record of the ring read.
 fn take_cluster_counters(world: &mut World) -> Vec<Counters> {
     let records = cluster_counters(world);
@@ -1334,25 +1340,31 @@ fn clusters_that_stop_drawing_are_said_as_zeros_once_and_no_older_answer_after()
                 }
 
                 stop(&mut world);
-                let (stopped, records) = counting_frame(&mut world, &mut kinds, counted);
+                // no kernel runs from here, and the buffer they count in is given back after a while
+                world.scene.device.kernels_wrote = None;
+                let (stopped, records) = quiet_frame(&mut world, &mut kinds);
                 let last = records.last().unwrap_or_else(|| panic!("{what}: nothing said"));
                 assert_eq!((last.frame, last.values), (stopped, [0; 8]), "{what}");
                 assert_eq!(records.len(), 1, "{what}: {records:?}");
                 for _ in 1..idle {
-                    let (_, records) = counting_frame(&mut world, &mut kinds, counted);
+                    let (_, records) = quiet_frame(&mut world, &mut kinds);
                     assert_eq!(records, [], "{what}: said once");
                 }
 
-                // drawn again: the counts of the frames after, and never one of before the stop
+                // drawn again: the counts of the frames after, and never one of before the stop (the first frame's
+                // are zeros here: it shows which buffer the kernels count in now)
                 start(&mut world);
-                let mut said = Vec::new();
+                let counted = counted_in(&mut world, &mut kinds);
+                let first = world.scene.host.core.frame.settings.frame;
+                let mut said = take_cluster_counters(&mut world);
                 for _ in 0..16 {
                     said.extend(counting_frame(&mut world, &mut kinds, counted).1);
                 }
                 assert!(said.len() > 2, "{what}: {said:?}");
                 for record in said {
                     assert!(record.frame > stopped, "{what}: frame {} after {stopped}", record.frame);
-                    assert_eq!(record.values, counts_of(record.frame), "{what}");
+                    let counts = if record.frame == first { [0; 8] } else { counts_of(record.frame) };
+                    assert_eq!(record.values, counts, "{what}");
                 }
             }
         }

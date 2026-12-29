@@ -18,11 +18,10 @@
 //!   pipeline it was, not which of them; and 0 when no pass labelled it, or the pipeline is gone. The texture table's
 //!   mip pipelines are such (made by `gpu/textures.rs` outside the manager, labelled `frame/mips/<format>`): their
 //!   draws, one a level in render passes labelled `frame/mips/level` with no timing tag, log key 0 and pass name 0.
-//! - `first`, `count`, `base_vertex`, `first_instance`, `instance_count`: the draw as recorded (an indirect draw,
-//!   CM3's seam S0b, is recorded with zeros here: its arguments are in a buffer the GPU reads, and the record has no
-//!   field that says so until a layout revision adds one); `flags`:
-//!   `INDEXED`, and `INDEX_U32` for 32-bit indices; `VIEWPORT_SET` and `SCISSOR_SET` when the pass had set a viewport
-//!   or a scissor before the draw.
+//! - `first`, `count`, `base_vertex`, `first_instance`, `instance_count`: the draw as recorded; `flags`: `INDEXED`,
+//!   and `INDEX_U32` for 32-bit indices; `INDIRECT` for an indirect draw (layout revision 12), whose five numbers are
+//!   then zeros and say nothing: its arguments are in a buffer the GPU reads; `VIEWPORT_SET` and `SCISSOR_SET` when
+//!   the pass had set a viewport or a scissor before the draw.
 //! - `viewport` (x, y, width, height in pixels from the top left, min and max depth) and `scissor` (x, y, width,
 //!   height): those in force at the draw, as the null device recorded them (`render_null::DrawRecord`); zeros, with
 //!   the flag clear, when the pass set none (the whole target).
@@ -199,6 +198,9 @@ mod null {
                     Some(_) => draw_log_flags::INDEXED,
                     None => 0,
                 };
+                if draw.indirect.is_some() {
+                    flags |= draw_log_flags::INDIRECT;
+                }
                 if draw.viewport.is_some() {
                     flags |= draw_log_flags::VIEWPORT_SET;
                 }
@@ -648,6 +650,71 @@ mod null {
                 ]
             );
             assert!(device.log().passes.is_empty());
+        }
+
+        #[test]
+        fn an_indirect_draw_is_flagged_and_its_counts_are_zeros() {
+            let mut device = NullDevice::new();
+            let view = target(&mut device);
+            let colour = pipeline(&mut device, "colour/clusters/scene");
+            let mut buffer = |label, usage| {
+                device
+                    .buffer_create(&BufferDesc {
+                        label,
+                        size: 256,
+                        usage,
+                    })
+                    .unwrap()
+            };
+            let indices = buffer("mesh/indices", buffer_usage::INDEX);
+            let arguments = buffer("mesh/arguments", buffer_usage::INDIRECT);
+            record(
+                &mut device,
+                "colour/draw/scene",
+                view,
+                &[
+                    PassCommand::SetPipeline(colour),
+                    TRIANGLE,
+                    PassCommand::DrawIndirect {
+                        buffer: arguments,
+                        offset: 16,
+                    },
+                    PassCommand::SetIndexBuffer {
+                        buffer: indices,
+                        format: IndexFormat::Uint32,
+                        offset: 0,
+                        size: 0,
+                    },
+                    PassCommand::DrawIndexedIndirect {
+                        buffer: arguments,
+                        offset: 32,
+                    },
+                    PassCommand::DrawIndexed {
+                        first_index: 0,
+                        index_count: 6,
+                        base_vertex: 0,
+                        first_instance: 0,
+                        instance_count: 1,
+                    },
+                ],
+            );
+            let mut at = Cursor::NEW;
+            let mut out = vec![0u8; 5 * STRIDE];
+            let n = copy(&mut device, 1, &mut at, &mut out, unmanaged);
+            let got: Vec<_> = entries(&out, n)
+                .iter()
+                .map(|e| (e.flags, e.count, e.instance_count))
+                .collect();
+            let indexed = draw_log_flags::INDEXED | draw_log_flags::INDEX_U32;
+            assert_eq!(
+                got,
+                vec![
+                    (0, 3, 1),
+                    (draw_log_flags::INDIRECT, 0, 0),
+                    (draw_log_flags::INDIRECT | indexed, 0, 0),
+                    (indexed, 6, 1),
+                ]
+            );
         }
 
         #[test]
