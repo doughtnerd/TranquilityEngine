@@ -817,6 +817,53 @@ fn the_two_draws_of_a_region_of_both_handednesses_bind_the_one_region() {
     }
 }
 
+/// A world's frames from its second on, the GPU cull asked for in each or in none: the frame the colour pass first
+/// draws in, the frame the cull's kernel first runs in (if it did), and for each frame the labels of the render
+/// and the compute pipelines the device was asked for in it.
+fn first_frames(cull: bool) -> (usize, Option<usize>, Vec<(Vec<String>, Vec<String>)>) {
+    let mut world = World::new();
+    let (mut colour, mut kernel, mut made) = (None, None, Vec::new());
+    for at in 0..40 {
+        let frame = world.frame_with(cull, 0, |_| {});
+        if colour.is_none() && !draws_of(&frame.log, COLOUR).is_empty() {
+            colour = Some(at);
+        }
+        if kernel.is_none() && frame.log.computes.iter().any(|compute| compute.label == LABEL) {
+            kernel = Some(at);
+        }
+        let labels = |kind| frame.log.made_of(kind).map(|made| made.label.clone()).collect::<Vec<_>>();
+        made.push((labels(MadeKind::Pipeline), labels(MadeKind::ComputePipeline)));
+    }
+    (colour.expect("the colour pass drew"), kernel, made)
+}
+
+#[test]
+fn the_kernels_are_made_after_the_pictures_pipelines_so_the_colour_pass_draws_when_it_did_without_the_cull() {
+    let (plain, none, plain_made) = first_frames(false);
+    let (culled, kernel, culled_made) = first_frames(true);
+    assert_eq!(none, None);
+    // the colour pass draws in the frame it drew in without the cull (ruling R149)
+    assert_eq!(culled, plain, "without: {plain_made:?}\nwith: {culled_made:?}");
+    // the picture's pipelines are asked of the device in the frames they were without the cull, each of them
+    let render = |made: &[(Vec<String>, Vec<String>)]| made.iter().map(|(render, _)| render.clone()).collect::<Vec<_>>();
+    assert_eq!(render(&culled_made), render(&plain_made));
+    // and no kernel in a frame before the last of them: a kernel is started once no other pipeline waits
+    let last_render = culled_made.iter().rposition(|(render, _)| !render.is_empty()).expect("pipelines");
+    let first_kernel = culled_made.iter().position(|(_, compute)| !compute.is_empty()).expect("kernels");
+    assert!(first_kernel >= last_render, "with: {culled_made:?}");
+    // the kernels: the pyramid's twelve and the cull's two; the cull's kernel runs from the frame after its two
+    // were made (until then every instance is drawn), which is after the picture began
+    let kernels: usize = culled_made.iter().map(|(_, compute)| compute.len()).sum();
+    assert_eq!(kernels, 14, "with: {culled_made:?}");
+    let own = culled_made
+        .iter()
+        .rposition(|(_, compute)| compute.iter().any(|label| label.starts_with("instanceCull/")))
+        .expect("the cull's kernels");
+    let kernel = kernel.expect("the kernel ran");
+    assert_eq!(kernel, own + 1, "with: {culled_made:?}");
+    assert!(kernel > culled, "the cull begins after the picture");
+}
+
 #[test]
 fn a_range_with_no_room_is_drawn_whole_and_counted() {
     // the kinds have room for four instances a frame: the batch's five do not fit

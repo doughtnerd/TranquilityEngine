@@ -9,7 +9,16 @@
 //! [`MODULES_A_FRAME`] a frame, and found again by the hash of its resolved text, so two keys whose text is the same
 //! share one), then started (at most the frame's budget, [`super::pacing`], and at most [`COMPILING_AT_ONCE`] in
 //! flight), then ready or failed. Started in this order: fallbacks first, then keys a draw asked for this frame or
-//! the last (the visible set), then the rest (the warm-up), each in the order they were asked for.
+//! the last (the visible set), then the rest (the warm-up), each in the order they were asked for; and last of all,
+//! once none of those waits, the keys that draw nothing.
+//!
+//! **A key that draws nothing** (task F25c, ruling R149). A pass may say of a key that the picture is whole without
+//! it ([`Pipelines::defer`]): a kernel whose absence only means that nothing is culled (the GPU instance cull's,
+//! and the depth pyramid's when only that cull reads the pyramid). Such a key is started **only when no other key
+//! waits to be started**, however early it was asked for and though a dispatch asks for it every frame: the frame's
+//! budget and its modules go to the pipelines without which something is not drawn, so a frame draws when it would
+//! have drawn without the kernel. What is said holds until it is said otherwise (a pass says it each frame it asks),
+//! and a key another names as its fallback is a fallback first.
 //!
 //! **The fallback.** A key may name another key's slot as its fallback when it is asked for. A draw whose pipeline
 //! is not ready, or failed, is drawn with the fallback's if that one is ready, and counted
@@ -70,6 +79,8 @@ use crate::FrameContext;
 
 /// The slot no key has.
 pub const NO_SLOT: u32 = u32::MAX;
+/// The class of the keys that draw nothing ([`Pipelines::defer`]): after every other.
+const LATER: u8 = 3;
 /// Shader modules made a frame (`architecture.md` section 5.2: 13 ms of GPU-process work each).
 pub const MODULES_A_FRAME: u32 = 2;
 /// Pipelines compiling at once (`architecture.md` section 5.2, estimated: keeps the GPU process's queue short).
@@ -194,6 +205,8 @@ pub struct Pipelines {
     /// ([`Self::request_on`]); 0: the device's the manager is serviced on (the pass made what it describes with
     /// before it asked). A key of another epoch than the device's is never described on it (the module notes).
     epochs: Vec<u32>,
+    /// Whether the picture is whole without the key ([`Self::defer`]): started once no other key waits.
+    later: Vec<bool>,
     index: Index,
 
     // One entry a module.
@@ -273,6 +286,7 @@ impl Pipelines {
             self.warm.try_reserve_exact(more).map_err(drop)?;
             self.seen.try_reserve_exact(more).map_err(drop)?;
             self.epochs.try_reserve_exact(more).map_err(drop)?;
+            self.later.try_reserve_exact(more).map_err(drop)?;
             let more = want.saturating_sub(self.shaders.len());
             self.shaders.try_reserve_exact(more).map_err(drop)?;
             self.index.reserve(want)?;
@@ -351,6 +365,7 @@ impl Pipelines {
         self.warm.push(false);
         self.seen.push(self.frame);
         self.epochs.push(epoch);
+        self.later.push(false);
         self.index.insert(u64::from(key), slot);
         if fallback != NO_SLOT {
             self.is_fallback[fallback as usize] = true;
@@ -359,6 +374,15 @@ impl Pipelines {
             self.waiting += 1;
         }
         slot
+    }
+
+    /// Says whether the picture is whole without `key` (the module notes, "A key that draws nothing"): with `later`
+    /// the key is started only when no other key waits to be started; without, as any key. For a key asked for
+    /// ([`Self::request`]); of one that was not, nothing is kept. Allocates nothing; calls no device.
+    pub fn defer(&mut self, key: u32, later: bool) {
+        if let Some(slot) = self.index.get(u64::from(key)) {
+            self.later[slot as usize] = later;
+        }
     }
 
     /// The pipeline a draw of `slot` is drawn with this frame: its own when ready, else its fallback's when that is
@@ -642,6 +666,7 @@ impl Pipelines {
         self.warm.clear();
         self.seen.clear();
         self.epochs.clear();
+        self.later.clear();
         self.warm_asked = 0;
         self.index.clear();
         self.requeue(false);
@@ -728,9 +753,13 @@ impl Pipelines {
                 }
             }
         }
-        // fallbacks, then the visible set, then the warm-up
-        for class in 0..3u8 {
+        // fallbacks, then the visible set, then the warm-up; then the keys that draw nothing, once none of those
+        // waits (one that waited for its module this frame still waits)
+        for class in 0..=LATER {
             if self.waiting == 0 || self.counts.started >= self.budget {
+                break;
+            }
+            if class == LATER && self.picture_waits() {
                 break;
             }
             let mut at = 0;
@@ -748,15 +777,23 @@ impl Pipelines {
         Ok(())
     }
 
-    /// 0: a fallback; 1: asked for by a draw this frame or the last; 2: the warm-up.
+    /// 0: a fallback; 1: asked for by a draw this frame or the last; 2: the warm-up; [`LATER`]: a key that draws
+    /// nothing ([`Self::defer`]), whoever asks for it.
     fn class(&self, at: usize) -> u8 {
         if self.is_fallback[at] {
             0
+        } else if self.later[at] {
+            LATER
         } else if self.needed[at] != 0 && self.frame.wrapping_sub(self.needed[at]) <= 1 {
             1
         } else {
             2
         }
+    }
+
+    /// Whether a key without which something is not drawn still waits to be started.
+    fn picture_waits(&self) -> bool {
+        (0..self.keys.len()).any(|at| self.states[at] == KeyState::Requested && self.class(at) != LATER)
     }
 
     /// Makes `at`'s module if it has none and the frame may make one, then starts its pipeline.

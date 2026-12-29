@@ -510,6 +510,13 @@ impl Kind for InstanceCull {
                 given: &[],
             },
         );
+        // the picture is whole without the kernels (a frame they do not run in draws every instance: `keep_all`), so
+        // they are made once no pipeline a draw waits for is left to start (ruling R149)
+        for step in 0..SPEC.steps.len() {
+            if let Some(key) = SPEC.key(step) {
+                setup.pipelines.defer(key, true);
+            }
+        }
     }
 
     fn execute<D: Device>(&mut self, run: &Run<'_>, frame: &mut CoreFrame<'_, D>) -> Status {
