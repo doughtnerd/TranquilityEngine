@@ -30,7 +30,9 @@ import {
   VIEW,
   VIEW_FLAGS,
   BATCH,
+  MESH,
 } from "../abi";
+import { meshBounds } from "../../visibility/bounds";
 import type { CoreHost, PlanResult } from "../CoreHost";
 import { NO_VIS_SLOT } from "../MeshWriter";
 import { CoreSurface } from "./CoreSurface";
@@ -310,6 +312,39 @@ describe("the World's rows on the core frame (task F3)", () => {
     await frames(s, world, 2);
     expect([live(TABLE_DRAWABLE), live(TABLE_MESH), live(TABLE_BATCH), live(TABLE_MATERIAL)]).toEqual([2, 1, 1, 1]);
     expect(rowOf(b)).toBeGreaterThan(0);
+  });
+
+  it("bounds a renderer whose mesh took a freed mesh row by its mesh's box, not as a point (K50)", async () => {
+    const world = World.require();
+    const { c } = scene();
+    const s = await start(world);
+    await frames(s, world, 2);
+    // The sphere's renderer draws one mesh after another: each time the mesh it drew, whose last user it was, gives its
+    // row back. The host hands out the handles it pooled before the rows the core gives back (`Handles.ts`: 256 a
+    // table), so past those a mesh takes a row another had, a generation on.
+    c.node.transform!.position.set(4, 1, 2);
+    const names = ["builtin:cylinder", "builtin:capsule", "builtin:plane", "builtin:quad"];
+    let reused = 0;
+    for (let i = 0; i < 270; i++) {
+      const name = names[i % names.length]!;
+      c.mesh = name;
+      await frames(s, world, 2);
+      const row = rowOf(c);
+      expect(row).toBeGreaterThan(0);
+      expect(live(TABLE_MESH)).toBe(2);
+      const meshRow = host!.table(DRAWABLE).mesh[row]! & 0x3fffff, generation = host!.table(MESH).gen[meshRow]!;
+      if (generation > 0) reused++;
+      const local = meshBounds(meshesIfLoaded(name)![0]!);
+      const box = Array.from(host!.table(DRAWABLE).worldBounds.subarray(row * 8, row * 8 + 8)).filter((_, k) => k % 4 !== 3);
+      const want = [local[0]! + 4, local[1]! + 1, local[2]! + 2, local[3]! + 4, local[4]! + 1, local[5]! + 2];
+      expect(local[3]! - local[0]!).toBeGreaterThan(0.5);
+      for (let k = 0; k < 6; k++) expect(box[k], `${name} (generation ${generation}) bound ${k}`).toBeCloseTo(want[k]!, 4);
+      // and the batch that draws it names the mesh the core holds the bytes of: the handle, its generation included
+      const batch = host!.table(DRAWABLE).levelBatch[row * 8]!;
+      expect(host!.table(BATCH).mesh[batch]! >>> 22, `${name} batch`).toBe(generation);
+    }
+    // (the case this test is for: a mesh in a row that was another mesh's)
+    expect(reused).toBeGreaterThan(0);
   });
 
   it("gives a renderer's overridden slot a material row of its own, keyed by the material port's slot key", async () => {

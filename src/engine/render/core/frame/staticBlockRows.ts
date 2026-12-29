@@ -509,7 +509,7 @@ export class StaticBlockRows implements StaticBlockSink {
     const d = this.host.drawables, batch = p.draw.batch, row = batch.handle & HANDLE_INDEX_MASK;
     this.levelRows.fill(row);
     this.casterRows.fill(p.casts ? row : 0);
-    d.setLevels(p.handle, this.levelRows, this.casterRows, batch.mesh.handle & HANDLE_INDEX_MASK);
+    d.setLevels(p.handle, this.levelRows, this.casterRows, batch.mesh.handle);
     d.setMaterials(p.handle, batch.run.handles[0]! & HANDLE_INDEX_MASK, batch.run.handles.length);
   }
 

@@ -687,7 +687,7 @@ class WorldRows implements RowWriter {
         levelRows[k] = levels[k]!.handle & HANDLE_INDEX_MASK;
         casterRows[k] = casts ? levelRows[k]! : 0;
       }
-      d.setLevels(handle, levelRows, casterRows, levels[0]!.mesh.handle & HANDLE_INDEX_MASK);
+      d.setLevels(handle, levelRows, casterRows, levels[0]!.mesh.handle);
       d.setMaterials(handle, run.handles[0]! & HANDLE_INDEX_MASK, run.handles.length);
       this.host.transforms.writeWorld(handle, world.worldMatrix64(e.entity), e.entity * 16);
       const st = e.lightmap?.slot(i)?.scaleOffset;
@@ -908,7 +908,7 @@ class WorldRows implements RowWriter {
         levelRows[k] = levels[k]!.handle & HANDLE_INDEX_MASK;
         casterRows[k] = casts ? levelRows[k]! : 0;
       }
-      d.setLevels(handle, levelRows, casterRows, levels[0]!.mesh.handle & HANDLE_INDEX_MASK);
+      d.setLevels(handle, levelRows, casterRows, levels[0]!.mesh.handle);
       const row = host.meshes.rowOf(handle);
       if (row !== 0) host.table(DRAWABLE).lodGroup[row] = group;
     }
@@ -1226,7 +1226,8 @@ class WorldRows implements RowWriter {
         list[kept++] = batch;
         continue;
       }
-      w.writeBatch(batch.handle, batch.flags, m.handle & HANDLE_INDEX_MASK, run.handles[0]! & HANDLE_INDEX_MASK, run.handles.length, m.submeshes[0]! & HANDLE_INDEX_MASK, m.submeshes.length, twin === null ? 0 : twin.handle & HANDLE_INDEX_MASK);
+      // (the mesh by its handle, generation included: the passes find its buffers by it, K50)
+      w.writeBatch(batch.handle, batch.flags, m.handle, run.handles[0]! & HANDLE_INDEX_MASK, run.handles.length, m.submeshes[0]! & HANDLE_INDEX_MASK, m.submeshes.length, twin === null ? 0 : twin.handle & HANDLE_INDEX_MASK);
       if (lightmap !== null) host.table(BATCH).lightmap[batch.handle & HANDLE_INDEX_MASK] = lightmap.handle & HANDLE_INDEX_MASK;
     }
     list.length = kept;
