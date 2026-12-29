@@ -10,7 +10,7 @@ use render_device::{
     BindGroupLayoutEntry, BindingResource, BindingType, BufferCopy, BufferDesc, BufferId,
     ColorAttachment, ColorLoad, ColorTarget, ComputeCommand, ComputePassDesc, ComputePipelineDesc,
     ComputePipelineId, CullMode, Device, DeviceError, EncoderId, FrontFace, IndexFormat,
-    PassCommand, PipelineId, PipelineState, ReadbackDesc, ReadbackState, RenderPassDesc,
+    PassCommand, PipelineId, PipelineState, ReadbackDesc, ReadbackId, ReadbackState, RenderPassDesc,
     RenderPipelineDesc, ShaderDesc, TextureDesc, TextureDimension, TextureFormat, TextureViewDesc,
     TextureViewId, Topology, DRAW_INDEXED_INDIRECT_BYTES, DRAW_INDIRECT_BYTES,
 };
@@ -747,6 +747,79 @@ fn a_readback_nobody_takes_is_dropped_after_the_keep_frames_and_its_slot_is_used
     assert_eq!(device.readback_state(again), ReadbackState::Gone);
     // Cancelling is the caller's choice, not a drop.
     assert_eq!(device.readbacks_dropped(), READBACK_SLOTS as u32);
+}
+
+/// Asks for `source`'s first 4 bytes in an encoder of its own, submitted, and ends the frame.
+fn ask_in_a_frame(device: &mut NullDevice, source: BufferId, frame: u32) -> ReadbackId {
+    let encoder = device.encoder_begin("frame").unwrap();
+    let id = device.readback_request(encoder, &readback(source, 4, frame)).unwrap();
+    device.submit(encoder).unwrap();
+    device.frame_end().unwrap();
+    id
+}
+
+#[test]
+fn a_devices_readback_latency_is_the_one_it_was_set_and_applies_to_what_is_submitted_after() {
+    // (the review's K64: a GPU's map arrives a frame late or five, and a kind's rules must hold at each)
+    let mut device = NullDevice::new();
+    assert_eq!(device.readback_latency(), Some(READBACK_LATENCY), "as it is made");
+    let source = buffer(&mut device, "counters", 8, buffer_usage::COPY_SRC | buffer_usage::COPY_DST);
+    let before = ask_in_a_frame(&mut device, source, 1);
+    device.set_readback_latency(Some(5));
+    assert_eq!(device.readback_latency(), Some(5));
+    let late = ask_in_a_frame(&mut device, source, 2);
+    // the one submitted before keeps the latency it was submitted with
+    for poll in 1..=5 {
+        device.poll();
+        let ready = |id| device.readback_state(id) == ReadbackState::Ready;
+        assert_eq!(ready(before), poll >= READBACK_LATENCY, "poll {poll}");
+        assert_eq!(ready(late), poll >= 5, "poll {poll}");
+    }
+    let mut out = [0u8; 4];
+    assert_eq!(device.readback_take(before, &mut out), Ok(4));
+    assert_eq!(device.readback_take(late, &mut out), Ok(4));
+    // at the first poll after its submit, the least there is: never inside the frame that asked
+    device.set_readback_latency(Some(0));
+    assert_eq!(device.readback_latency(), Some(1));
+    let soon = ask_in_a_frame(&mut device, source, 3);
+    assert_eq!(device.readback_state(soon), ReadbackState::Pending);
+    device.poll();
+    assert_eq!(device.readback_state(soon), ReadbackState::Ready);
+    assert_eq!(device.readbacks_dropped(), 0);
+}
+
+#[test]
+fn a_device_set_never_to_answer_holds_each_readback_until_the_ring_gives_it_up_and_its_slot_for_good() {
+    let mut device = NullDevice::new();
+    device.set_readback_latency(None);
+    assert_eq!(device.readback_latency(), None);
+    let source = buffer(&mut device, "counters", 8, buffer_usage::COPY_SRC);
+    let first = ask_in_a_frame(&mut device, source, 1);
+    // the frame that asked ended once; the ring gives a readback up at its keep frames
+    for frame in 2..=READBACK_KEEP_FRAMES {
+        device.poll();
+        assert_eq!(device.readback_state(first), ReadbackState::Pending, "frame {frame}");
+        assert_eq!(device.readback_next(), None);
+        device.frame_end().unwrap();
+    }
+    assert_eq!(device.readback_state(first), ReadbackState::Gone);
+    assert_eq!(device.readbacks_dropped(), 1);
+    // a map that never arrives keeps its staging buffer: the slot is not used again, so a device that never answers
+    // refuses the request after its last slot's
+    for _ in 1..READBACK_SLOTS {
+        ask_in_a_frame(&mut device, source, 2);
+    }
+    let encoder = device.encoder_begin("frame").unwrap();
+    assert_eq!(
+        device.readback_request(encoder, &readback(source, 4, 3)),
+        Err(DeviceError::OutOfMemory)
+    );
+    // answering again is for what is submitted from then on: the slots held stay held
+    device.set_readback_latency(Some(1));
+    assert_eq!(
+        device.readback_request(encoder, &readback(source, 4, 3)),
+        Err(DeviceError::OutOfMemory)
+    );
 }
 
 #[test]
