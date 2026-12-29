@@ -327,8 +327,10 @@ describe("a skinned drawable's levels (task D14b, K42)", () => {
     let counts: number[] = [];
     for (let i = 0; i < 60 && counts.length === 0; i++) counts = await colour();
     expect(counts).toEqual([3]);
-    const row = drawn.drawable & HANDLE_INDEX_MASK, d = host.table(DRAWABLE);
-    expect(d.lodGroup[row]).not.toBe(0);
+    // (the table's views are asked for anew at each read: frames between may grow the core's memory, which detaches
+    // a view held across them)
+    const row = drawn.drawable & HANDLE_INDEX_MASK, d = () => host.table(DRAWABLE);
+    expect(d().lodGroup[row]).not.toBe(0);
     // one metre away it fills most of it: level 0
     camera.transform!.position.set(0.5, 0.5, -1);
     counts = [];
@@ -339,16 +341,16 @@ describe("a skinned drawable's levels (task D14b, K42)", () => {
     for (let i = 0; i < 60 && !counts.includes(3); i++) counts = await colour();
     expect(counts).toEqual([3]);
     // its occlusion role is its member's: tested (by its pose's bounds) and never an occluder; "none": never hidden
-    expect([d.occlusionRole[row], d.flags[row]! & DRAWABLE_FLAGS.OCCLUDABLE]).toEqual([OCCLUSION_ROLE_OCCLUDEE, DRAWABLE_FLAGS.OCCLUDABLE]);
+    expect([d().occlusionRole[row], d().flags[row]! & DRAWABLE_FLAGS.OCCLUDABLE]).toEqual([OCCLUSION_ROLE_OCCLUDEE, DRAWABLE_FLAGS.OCCLUDABLE]);
     member.occlusion = "none";
     await frames(world, 2);
-    expect([d.occlusionRole[row], d.flags[row]! & DRAWABLE_FLAGS.OCCLUDABLE]).toEqual([OCCLUSION_ROLE_NONE, 0]);
+    expect([d().occlusionRole[row], d().flags[row]! & DRAWABLE_FLAGS.OCCLUDABLE]).toEqual([OCCLUSION_ROLE_NONE, 0]);
     // the member leaves its group (the group is disabled): level 0 at any distance
     node.getBehavior(LODGroup)!.enabled = false;
     counts = [];
     for (let i = 0; i < 60 && !counts.includes(6); i++) counts = await colour();
     expect(counts).toEqual([6]);
-    expect(d.lodGroup[row]).toBe(0);
+    expect(d().lodGroup[row]).toBe(0);
   });
 });
 

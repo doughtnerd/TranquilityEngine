@@ -2343,6 +2343,22 @@ their own entries above.
     core's; it passes alone in 11 of 11; first time seen: watch for a second); the three compilers clean;
     node's tests 438 pass, 2 skipped; the file names clean. The wasm rebuilt (2,597,915 bytes).
   - **Estimate against actual:** D8b4 6 days estimated, one agent, 1 h 55 min.
+- **Wave 3 step 2, D14b merged (2026-12-29): what skinning's first part left.**
+  - **K40 (correctness):** a skinned drawable is culled, cast and occluded by its posed bounds (a mesh row of
+    its own that holds `setBounds`' box). **Found on the way:** part 1 set neither `SKINNED` flag, so a still
+    skinned caster froze in a kept shadow map. **K42:** LOD levels (a batch a level over the skin's one range).
+    **K39:** only skins a view or a shadow map draws are deformed (1,000 live with 10 drawn dispatch 20 groups,
+    2,000 before), and one that comes back has its previous seeded. **K43:** the counter.
+  - **A port changed:** `SkinHost.create` takes the drawable's LOD member as an optional third argument (the
+    engine's own port to its plugins, not the public API), so the drawer finds the drawable's group.
+  - **Checks on the merged result (one agent running beside):** cargo 1796 passed, 0 failed, 3 ignored (null device exit 0); Vitest
+    139 files, 1,541 passed and 1 failed, **a real failure of the merge and the test's own fault**:
+    `skinDrawer.test.ts`' level case held a table's view across frames, and on the merged core (cluster shadows'
+    larger buffers) the memory grew between, which detaches the view (`undefined`, not a wrong value). The case
+    asks for the table anew at each read now; the file passes (9 of 9). The three compilers clean; node's tests
+    438 pass, 2 skipped; the file names clean.
+  - **A rule for every host test from here:** a table's view (`host.table(...)`) is not held across a frame.
+  - **Estimate against actual:** D14b 3 days estimated, one agent, 1 h 44 min.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

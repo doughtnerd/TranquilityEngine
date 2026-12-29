@@ -589,6 +589,50 @@ position, normal and tangent blended, a morph applied), and the terrain's patch 
   kernels as your base has them and expect the coordinator to rerun your tests on the merged result.
 - No new dependency (naga is there). No GPU, no rendering.
 
+## From D14b on: logs in a folder of the agent's own
+
+Two agents wrote their check logs under one scratch folder and one overwrote the other's. An agent's logs go
+under its own cargo directory (`/tmp/myco-target-<name>/logs/`), nowhere shared.
+
+**And a rule for host tests (found at D14b's merge):** a table's typed-array view (`host.table(...)`) is not
+held across a frame: the core's memory may grow in a frame, which detaches every view made before it (reads
+give `undefined`, bitwise tests give 0). Ask for the table at each read.
+
+## D14 part 2 — impostors and the fade twins (the strongest model; about 5 days, est.). Branch `cm3/d14-impostors`
+
+Base: the commit titled "CM3 wave 3: D14b merged; D14 part 2's brief". Read the survey's "D14" section
+(**Impostors** and **Fade twins**), `layouts.md` section 18 (S0i's `kinds::Impostors`, `key::IMPOSTORS`, array
+textures, "The vertex contract as built") and section 21 (skinning as built, for what a skinned drawable's last
+level is), and the batch stage's rules for a fading row (`batch/lists.rs` `view_row`: `twin_of`, the outgoing
+level, `batch_flags::IMPOSTOR`).
+
+**Two parts in one branch; part A committed whole before part B.**
+
+- **A. Impostors.** An LOD group's impostor level is drawn by the core (today the last mesh level is drawn in
+  its place and `cannotDraw`'s `impostors` row says so): the kind `kinds::Impostors` (key `IMPOSTORS`), the
+  card, three baked views blended with parallax and dithered coverage, lit as the frame lights a surface
+  (`src/engine/render/impostorShading.ts` is the shading; `babylon/impostorMaterial.ts` what it replaces; where
+  that is wrong or unstable it is not the reference, R107: say what the right answer is). Its batches are
+  flagged `IMPOSTOR` (a `clusters` view lists it for a clustered drawable); its shadows as the old path casts
+  them (say what it does, and whether a kept layer stays true: R136, R137). The host's rows
+  (`frame/impostorRows.ts`, new; the level choice in `frame/worldRows.ts`). The `impostors` row leaves the
+  table. An impostor batch is not `GPU_CULLED` unless the cull's draw is right for it (say which and why).
+- **B. The fade twins.** A drawable fading between two levels is in each level's fading twin batch with its own
+  value (the batch stage already lists it so); a static block's fade (`cellFade`,
+  `src/engine/render/hlod/selection.ts`, read by no renderer today) is written by the host and its twin batch
+  made, so a block crossfades with the HLOD level that replaces it. There is no Babylon picture: the reference
+  is the rule (the two coverages sum to one at every pixel through the hashed fade; the hash is of the rest
+  position, K30; nothing pops at either end). Tests state it.
+- **Also:** `cannotDraw`'s `morphTargets` row says meshes are drawn unmorphed; part 1 draws morphs. Remove the
+  row if nothing still says it truthfully, or say what remains.
+- **Yours:** `passes/kinds/impostors.rs` (the stub), new `kinds/impostor*.wgsl`, `frame/impostorRows.ts`,
+  `frame/worldRows.ts` and `frame/staticBlockRows.ts` (the level choice, the twins, the fade), the batch
+  stage's files only if a rule there is wrong (say it first), `frame/cannotDraw.ts`' two rows and the tests
+  that name them, `parts.ts` only if a line is needed (say it). **Not yours:** the skin's files, the cull's,
+  the clusters', the terrain's (an agent is in them), the templates, the layout, the worker.
+- **The fixtures:** `impostor3d` and `static3d` exist; say what a laptop's report must show for each (the
+  impostor against Babylon's at the stations; the fade by its rule, since Babylon draws none).
+
 ## Step 3, noted ahead (W12b part b)
 
 **R143:** part b moves the worker protocol to 13, once, and owes what part a reported: the clusters' page marks,
