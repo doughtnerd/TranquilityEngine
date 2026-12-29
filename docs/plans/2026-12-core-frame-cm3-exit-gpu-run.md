@@ -92,7 +92,9 @@ Register T-g and T-p: sampled allocation tests that fail in the container. Wante
   distance, the crossfade finishes in its usual time; at `timeScale = 2` it takes the same time.
 - K60: the first frame of a fade (a model's level, a static cell with its HLOD proxy, on a tier that fades)
   shows both sides: nothing pops at either end, no hole mid-fade, in the picture or in the shadow.
-- K57: a cluster mesh's first appearance shows no hole; a page refused and sent again fills.
+- K57: a cluster mesh's first appearance shows no hole (it draws as its plain mesh for the frames its
+  pipelines take, then by clusters: a change of detail, never a gap), also one enabled after being hidden,
+  and its shadow with it; a page refused and sent again fills.
 - K64: cluster shadows stay whole while the camera stands still and after a caster moves and stops.
 - K65: no smear of motion blur or TAA on a skinned character the frame it is spawned where another was freed.
 - K30: a hashed cutout on a skinned or wind-bent mesh does not swim.

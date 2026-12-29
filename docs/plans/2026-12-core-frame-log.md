@@ -2542,6 +2542,14 @@ their own entries above.
   `tsc` clean three times; node 467 passed, 2 skipped, and the timing tool's 117; names clean; wasm
   rebuilt. Spot-check: `to_come` not called fails four of `clusters_frame`'s tests (restored). Left
   (FX36): the worker's refusal word, and a hidden renderer shown later.
+- **FX36 merged (2026-12-29): K57's two leftovers; worker protocol 16.** A hidden renderer's cluster bins
+  are asked for while it is hidden (Unreal's rule: pipelines precached at registration, seen or not); the
+  worker's `framed` says a refused cluster kernel and the page half keeps the cluster meshes plain. Left,
+  small and in the register: a hidden caster's cascade bin where every layer is kept. Checks on the merged
+  result, no agent running: cargo 1,893 passed, 0 failed, 3 ignored; null device exit 0; Vitest 158 files,
+  1,672 passed; `tsc` clean three times; node 467 passed, 2 skipped, and the timing tool's 117; names
+  clean; wasm rebuilt. Spot-check: the worker's word withheld fails `workerWorld.test.ts`' two FX36 cases
+  (restored). **Wave 4's building is done in the container; what is left is the laptop's.**
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
