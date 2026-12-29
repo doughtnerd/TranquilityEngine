@@ -111,11 +111,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** A camera looking down +Z from `z` behind the origin, drawing in `rect` (x, y, width, height of the canvas). */
-function camera(name: string, rect: readonly [number, number, number, number] = [0, 0, 1, 1]): void {
+/**
+ * A camera looking down +Z from `z` behind the origin, drawing in `rect` (x, y, width, height of the canvas).
+ * `occlusionCulling` is its own, off unless a case asks: then no view is culled on the GPU (task F25), the
+ * draws are the mesh kinds' (whose room these cases are about), and the scene passes' pipelines are the first started
+ * (a culled view's kernels are started before the colour pass's, two a frame, so its colour pass draws frames later).
+ */
+function camera(name: string, rect: readonly [number, number, number, number] = [0, 0, 1, 1], occlusionCulling = false): void {
   const node = GameObject.create(name);
   node.transform!.position.set(0.3, 0.3, -5);
-  node.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.05, far: 100, viewportPosition: { x: rect[0], y: rect[1] }, viewportSize: { x: rect[2], y: rect[3] } } as never);
+  node.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.05, far: 100, viewportPosition: { x: rect[0], y: rect[1] }, viewportSize: { x: rect[2], y: rect[3] }, occlusionCulling } as never);
 }
 
 /** `n` frames of `world` on `s`; the last frame's draws. */
@@ -168,6 +173,24 @@ describe("room for the draws of batches that share a mesh of several submeshes",
     const draws = await drawn();
     expect(host!.sent.batches).toBeGreaterThanOrEqual(4);
     expect([of(draws, PASS_NAME_GEOMETRY).length, of(draws, PASS_NAME_COLOUR).length]).toEqual([4 * PARTS, 4 * PARTS]);
+    expect(reported()).toEqual([]);
+  });
+
+  it("draws them all, indirect, in the passes of a camera whose meshes the GPU culls: a region a draw (task F25b)", async () => {
+    expect(Graphics.tier.occlusionBuffer).not.toBe("off");
+    camera("camera", [0, 0, 1, 1], true);
+    fourBatches();
+    const world = World.require();
+    const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
+    expect(await s.started).toBe(true);
+    // until the colour pass draws its meshes (its pipelines are started after the cull's and the pyramid's kernels)
+    let draws: CoreDraw[] = [];
+    for (let i = 0; i < 80 && of(draws, PASS_NAME_COLOUR).length === 0; i++) draws = await frames(s, world, 1);
+    draws = await frames(s, world, 2);
+    // each submesh of each batch is a range of its own: a region of the cull's records each, bound by its own group,
+    // and a draw in each pass whose count the null device does not log (the arguments are the GPU's)
+    expect([of(draws, PASS_NAME_GEOMETRY).length, of(draws, PASS_NAME_COLOUR).length]).toEqual([4 * PARTS, 4 * PARTS]);
+    expect(of(draws, PASS_NAME_COLOUR).filter((d) => d.count !== 0)).toEqual([]);
     expect(reported()).toEqual([]);
   });
 

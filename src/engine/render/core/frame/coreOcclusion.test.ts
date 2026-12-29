@@ -88,10 +88,14 @@ async function frame(s: CoreSurface, world: World): Promise<CoreDraw[]> {
   return [...((s.diagnostics().draws ?? []) as readonly CoreDraw[])];
 }
 
-/** Frames of `world` until the colour pass draws, then `more` frames; the last frame's draws. */
+/**
+ * Frames of `world` until the colour pass draws, then `more` frames; the last frame's draws. (The bound is wide: a
+ * view the GPU culls has the pyramid's and the cull's kernels started before the colour pass's pipelines, at most two
+ * a frame and one after a slow frame.)
+ */
 async function settle(s: CoreSurface, world: World, more = 3): Promise<CoreDraw[]> {
   let draws: CoreDraw[] = [];
-  for (let i = 0; i < 12 && !draws.some((d) => d.passName === PASS_NAME_COLOUR); i++) draws = await frame(s, world);
+  for (let i = 0; i < 60 && !draws.some((d) => d.passName === PASS_NAME_COLOUR); i++) draws = await frame(s, world);
   for (let i = 0; i < more; i++) draws = await frame(s, world);
   return draws;
 }
