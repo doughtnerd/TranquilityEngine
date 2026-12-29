@@ -105,11 +105,12 @@ fn data_entry(binding: u32, visibility: u32) -> (u32, u32, BindingType) {
     (binding, visibility, ty)
 }
 
-/// The layouts the engine's own kinds make under each of the kinds' labels, whatever a frame draws: three, the four
+/// The layouts the engine's own kinds make under each of the kinds' labels, whatever a frame draws: four, the four
 /// data buffers of the clusters and of the skinned crowds (`passes/kinds/clusters_early.rs`, task D8b′; `crowds.rs`,
-/// task D8c′), the three of the crowds' other tiers, and the terrain's one buffer that both stages read
-/// (`passes/kinds/terrain.rs`, task D17a), none of which a kind here states.
-const BUILT_IN_LAYOUTS: usize = 3;
+/// task D8c′), the three of the crowds' other tiers, the terrain's one buffer that both stages read
+/// (`passes/kinds/terrain.rs`, task D17a) and the details' two that the vertex stage reads
+/// (`passes/kinds/terrain_details.rs`, task D17a part 2), none of which a kind here states.
+const BUILT_IN_LAYOUTS: usize = 4;
 
 /// How many layouts the device made under `label` for the kinds of a test: beyond the engine's own.
 fn made_layouts(scene: &Scene, label: &str) -> usize {
