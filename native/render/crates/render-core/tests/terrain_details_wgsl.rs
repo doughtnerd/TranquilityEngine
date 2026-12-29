@@ -15,10 +15,9 @@ macro_rules! table {
 const LAYOUT: &[(&str, u32)] = table! {
     DETAIL_FRAME_EYE DETAIL_FRAME_TIME DETAIL_FRAME_PREV_EYE DETAIL_FRAME_PREV_TIME DETAIL_FRAME_WIND
     DETAIL_FRAME_PREV_WIND DETAIL_FRAME_PULSE DETAIL_FRAME_PREV_PULSE DETAIL_FRAME_ORIGIN DETAIL_FRAME_WORDS
-    DETAIL_ROW_ORIGIN DETAIL_ROW_GEOMETRY_FLAGS DETAIL_ROW_DISTANCE DETAIL_ROW_HEALTHY DETAIL_ROW_DRY
-    DETAIL_ROW_WORDS
-    DETAIL_SLOT_WORDS DETAIL_INSTANCE_RANDOM DETAIL_INSTANCE_NOISE DETAIL_INSTANCE_HEAD
-    DETAIL_HEAD_ROW DETAIL_HEAD_WIND DETAIL_HEAD_DENSITY DETAIL_HEAD_HEIGHT
+    DETAIL_ROW_WORLD DETAIL_ROW_WORLD_WORDS DETAIL_ROW_HEALTHY DETAIL_ROW_GEOMETRY_FLAGS DETAIL_ROW_DRY
+    DETAIL_ROW_DISTANCE DETAIL_ROW_SWAY DETAIL_ROW_DENSITY DETAIL_ROW_HEIGHT DETAIL_ROW_WORDS
+    DETAIL_SLOT_WORDS DETAIL_INSTANCE_RANDOM DETAIL_INSTANCE_NOISE DETAIL_INSTANCE_ROW
 };
 
 /// The `const NAME: u32 = ...;` lines of `text`.
@@ -53,13 +52,20 @@ fn the_records_fit_what_the_layout_says_they_hold() {
     assert_eq!(l::DETAIL_FRAME_PREV_TIME, l::DETAIL_FRAME_PREV_EYE + 3);
     assert_eq!(l::DETAIL_FRAME_PREV_WIND, l::DETAIL_FRAME_WIND + 4);
     assert_eq!(l::DETAIL_FRAME_ORIGIN + 2, l::DETAIL_FRAME_WORDS);
-    // a row's record: its colours end where it does
-    assert!(l::DETAIL_ROW_GEOMETRY_FLAGS == l::DETAIL_ROW_ORIGIN + 3 && l::DETAIL_ROW_DISTANCE < l::DETAIL_ROW_HEALTHY);
-    assert!(l::DETAIL_ROW_HEALTHY + 4 == l::DETAIL_ROW_DRY && l::DETAIL_ROW_DRY + 4 == l::DETAIL_ROW_WORDS);
-    // a slot is a matrix's 16 floats, and the instance's own words are the matrix's `w` lanes
+    // a row's record: its terrain's matrix (three axes and a place), two colours each with a word after it, then
+    // the kind's own words, in 24 words
+    assert_eq!((l::DETAIL_ROW_WORLD, l::DETAIL_ROW_WORLD_WORDS), (0, 12));
+    assert_eq!(l::DETAIL_ROW_HEALTHY, l::DETAIL_ROW_WORLD + l::DETAIL_ROW_WORLD_WORDS);
+    assert!(l::DETAIL_ROW_GEOMETRY_FLAGS == l::DETAIL_ROW_HEALTHY + 3 && l::DETAIL_ROW_DRY == l::DETAIL_ROW_HEALTHY + 4);
+    assert!(l::DETAIL_ROW_DISTANCE == l::DETAIL_ROW_DRY + 3 && l::DETAIL_ROW_SWAY == l::DETAIL_ROW_DISTANCE + 1);
+    assert!(l::DETAIL_ROW_DENSITY == l::DETAIL_ROW_SWAY + 1 && l::DETAIL_ROW_HEIGHT == l::DETAIL_ROW_DENSITY + 1);
+    assert!(l::DETAIL_ROW_HEIGHT < l::DETAIL_ROW_WORDS && l::DETAIL_ROW_WORDS == 24);
+    // a slot is a matrix's 16 floats, as the layout says (`TERRAIN_DETAIL_SLOT_BYTES`), and the instance's own
+    // words are the matrix's `w` lanes
     assert_eq!(l::DETAIL_SLOT_WORDS, 16);
+    assert_eq!(l::DETAIL_SLOT_BYTES, u64::from(render_abi::tables::terrain_detail_slot::BYTES));
     assert_eq!(l::DETAIL_SLOT_BYTES, 64);
-    for lane in [l::DETAIL_INSTANCE_RANDOM, l::DETAIL_INSTANCE_NOISE, l::DETAIL_INSTANCE_HEAD] {
+    for lane in [l::DETAIL_INSTANCE_RANDOM, l::DETAIL_INSTANCE_NOISE, l::DETAIL_INSTANCE_ROW] {
         assert_eq!(lane % 4, 3);
     }
 }

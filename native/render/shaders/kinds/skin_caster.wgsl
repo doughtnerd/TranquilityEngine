@@ -1,7 +1,8 @@
 // A skinned mesh's vertex in the shadow maps (task D14 part 1; the vertex contract, `render_shader::kind`): as
-// `skin_scene.wgsl`, but a caster's instance is an entry of the casters stage's streams, so its first output vertex
-// is read from the kind's table of them (`skin_firsts`, an entry a caster instance; 0: the rest pose). `rest` stays
-// the mesh's own position: what a hashed cutout hashes (K30).
+// `skin_scene.wgsl`, but a caster's instance is the shadow pass's own (an entry of the casters stage's streams, counted
+// from the pass's base), so its first output vertex is read from the kind's table of that base (`skin_firsts`, a word
+// an instance of the pass; 0: the rest pose; K41). `rest` stays the mesh's own position: what a hashed cutout hashes
+// (K30).
 
 @group(2) @binding(8) var<storage, read> skin_now: array<vec4f>;
 @group(2) @binding(10) var<storage, read> skin_firsts: array<u32>;

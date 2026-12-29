@@ -4,25 +4,26 @@
 //!
 //! # What draws
 //!
-//! - **A terrain draws** when its row is `LIVE`, its shape has a quadtree ([`Shape::depth`]), it names a height map
-//!   and a material row binds its maps (below). What does not is counted by reason ([`LeftOut`]) and
-//!   reported once by the kind.
+//! - **A terrain draws** when its row is `LIVE`, its shape has a quadtree ([`Shape::depth`]), its matrix is one
+//!   ([`Placing::of`]), it names a height map and its material row is live (below). What does not is counted by
+//!   reason ([`LeftOut`]) and reported once by the kind.
 //! - **The cameras' patches** are the patch list's rows (`FrameSettings.terrain_patch_count`), which the plugin's
 //!   quadtree chose for the main view: every geometry pass draws them, as Babylon's every camera does. They are
 //!   sorted by terrain and stitch mask (a counting sort over the list, no allocation), so a terrain draws one
-//!   instanced draw a stitch mask it uses.
+//!   instanced draw a stitch mask it uses. A patch's corner is in its terrain's own space (`TerrainPatch.corner`),
+//!   and so is its record's: the terrain's matrix places both.
 //! - **A shadow row's patches** are chosen here for that row: a cascade's by its texel, a local map's at the
-//!   finest level, over the row's own planes. A row that draws the still casters, or every caster, draws them (a
-//!   terrain stands still); the movers' pass draws none.
+//!   finest level, over the row's own planes brought into the terrain's space ([`super::placing`]). A row that
+//!   draws the still casters, or every caster, draws them (a terrain stands still); the movers' pass draws none.
 //!
 //! # The maps' material row
 //!
 //! The height map and the two splat maps are bound in group 1 at a material row's own texture slots
 //! ([`TERRAIN_SLOT_HEIGHT`], [`TERRAIN_SLOT_SPLAT`]): the registry binds a row's own textures for both stages in
-//! every template, where a draw has two textures of its own (the layer arrays take those). **Table 28 has no
-//! column for that row**, so the plan finds it: the material row whose own slots 5, 6 and 7 name the terrain's
-//! `height` and `splat` handles (the host half makes one a terrain). The row found is remembered by terrain row
-//! and looked at again each frame, so the table is searched only when a terrain's maps change.
+//! every template, where a draw has two textures of its own (the layer arrays take those). **The terrain's row
+//! names that row** (`Terrain.material`, layout revision 13; the review's K35): a handle, read while its generation
+//! is the row's ([`material_row`]). A terrain that names no live row is left out and counted with those that name
+//! no height map ([`LeftOut::maps`]); what the row's slots hold is the host half's to have written.
 
 use alloc::vec::Vec;
 
@@ -30,8 +31,9 @@ use render_abi::tables::{pass_kind, pass_which, terrain_flags, FrameSettings};
 use render_abi::{Capacities, CascadeView, Material, Pass, Terrain, TerrainPatch, View};
 
 use super::layout::*;
+use super::placing::Placing;
 use super::select::{self, Node, Shape};
-use crate::scene::handles::index_of;
+use crate::scene::handles::{generation_of, index_of};
 use crate::scene::SceneOut;
 use crate::FrameContext;
 
@@ -52,10 +54,10 @@ const PLANES: usize = 16;
 /// What a frame's terrains did not draw, by reason.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LeftOut {
-    /// Live terrains past [`ROWS_MOST`], or whose shape has no quadtree (a heightmap that is not 2ⁿ + 1 samples a
-    /// side, a size that is not positive).
+    /// Live terrains past [`ROWS_MOST`], whose shape has no quadtree (a heightmap that is not 2ⁿ + 1 samples a
+    /// side, a size that is not positive), or whose matrix holds a value that is no number.
     pub terrains: u32,
-    /// Live terrains with no height map, or whose maps no material row binds.
+    /// Live terrains with no height map, or whose `material` names no live material row.
     pub maps: u32,
     /// Patches of the list that name no drawn terrain, or a stitch mask past 15.
     pub patches: u32,
@@ -70,6 +72,8 @@ pub struct Slot {
     pub drawn: bool,
     pub casts: bool,
     pub shape: Shape,
+    /// Its matrix: its own space to the world.
+    pub placing: Placing,
     /// The material row that binds its maps.
     pub material: u32,
     /// The layer arrays: albedo, normal (0: none).
@@ -101,7 +105,6 @@ pub struct ShadowRun {
 #[derive(Clone, Copy)]
 struct Terrains<'a> {
     flags: &'a [u16],
-    origin: &'a [[f32; 4]],
     size: &'a [[f32; 4]],
     height: &'a [u32],
     splat: &'a [[u32; 2]],
@@ -110,6 +113,8 @@ struct Terrains<'a> {
     layer_count: &'a [u8],
     layers: &'a [[f32; 32]],
     triplanar: &'a [f32],
+    world: &'a [[f32; 16]],
+    material: &'a [u32],
 }
 
 impl<'a> Terrains<'a> {
@@ -119,7 +124,6 @@ impl<'a> Terrains<'a> {
         unsafe {
             Terrains {
                 flags: table.column(Terrain::flags),
-                origin: table.column(Terrain::origin),
                 size: table.column(Terrain::size),
                 height: table.column(Terrain::height),
                 splat: table.column(Terrain::splat),
@@ -128,6 +132,8 @@ impl<'a> Terrains<'a> {
                 layer_count: table.column(Terrain::layer_count),
                 layers: table.column(Terrain::layers),
                 triplanar: table.column(Terrain::triplanar),
+                world: table.column(Terrain::world),
+                material: table.column(Terrain::material),
             }
         }
     }
@@ -136,65 +142,42 @@ impl<'a> Terrains<'a> {
         row != 0 && self.flags.get(row).is_some_and(|&flags| flags & terrain_flags::LIVE != 0)
     }
 
-    fn shape(&self, row: usize) -> Shape {
-        let ([x, y, z, _], [sx, sz, height, samples]) = (self.origin[row], self.size[row]);
+    /// The row's shape and matrix; `None` for a matrix that is none ([`Placing::of`]).
+    fn placed(&self, row: usize) -> Option<(Shape, Placing)> {
+        let [sx, sz, height, samples] = self.size[row];
         let samples = if samples.is_finite() && samples >= 0.0 { samples as u32 } else { 0 };
-        Shape { origin: [x, y, z], size: [sx, sz], height, samples }
+        let placing = Placing::of(&self.world[row])?;
+        Some((Shape { size: [sx, sz], height, samples, stretch: placing.stretch() }, placing))
     }
 }
 
-/// **Which material row binds a terrain's maps** (the module's notes), remembered a terrain row: the row found is
-/// looked at again each frame (three handles), and the table is searched only when it no longer names them.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Bound {
-    rows: [u32; ROWS_MOST],
-}
-
-impl Default for Bound {
-    fn default() -> Self {
-        Bound { rows: [0; ROWS_MOST] }
+/// **The material row a terrain names** (`Terrain.material`; the module's notes): the handle's row while its
+/// generation is the row's, as a drawable's mesh is read. 0: none, a row that was freed, or a row past the table.
+pub(super) fn material_row(scene: &SceneOut, handle: u32) -> u32 {
+    let at = index_of(handle);
+    let table = scene.materials();
+    // SAFETY: as `Terrains::of`'s.
+    let generations: &[u16] = unsafe { table.column(Material::gen) };
+    match generations.get(at as usize) {
+        Some(&generation) if at != 0 && generation == generation_of(handle) => at,
+        _ => 0,
     }
 }
 
-impl Bound {
-    /// The material row whose own slots name `height` and `splat` for terrain row `row`: the row remembered while
-    /// it still names them, else the first row of the table that does. 0: none, and for a terrain with no height
-    /// map.
-    fn of(&mut self, scene: &SceneOut, row: usize, height: u32, splat: [u32; 2]) -> u32 {
-        if height == 0 {
-            self.rows[row] = 0;
-            return 0;
-        }
-        let table = scene.materials();
-        // SAFETY: as `Terrains::of`'s.
-        let textures: &[[u32; 8]] = unsafe { table.column(Material::textures) };
-        let own = TERRAIN_SLOT_HEIGHT - render_shader::geometry::bind::OWN_TEXTURE_FIRST as usize;
-        let binds = |at: usize| {
-            textures.get(at).is_some_and(|slots| {
-                slots[own] == height && slots[own + 1] == splat[0] && slots[own + 2] == splat[1]
-            })
-        };
-        let held = self.rows[row] as usize;
-        if held != 0 && binds(held) {
-            return held as u32;
-        }
-        let found = (1..textures.len()).find(|&at| binds(at)).unwrap_or(0) as u32;
-        self.rows[row] = found;
-        found
-    }
-}
-
-/// Hands `take` the row and the box of every terrain that casts and can be drawn (live, `CASTS`, a shape with a
-/// quadtree, its maps bound by a material row), of the rows a frame draws: what [`super::feed`] follows. A terrain
-/// the plan leaves out for its maps is no caster yet, and comes as one in the frame they are bound.
-pub(super) fn casting(scene: &SceneOut, bound: &mut Bound, take: &mut dyn FnMut(usize, [f32; 6])) {
+/// Hands `take` the row and the world box of every terrain that casts and can be drawn (live, `CASTS`, a shape with
+/// a quadtree, a matrix, a height map, a live material row), of the rows a frame draws: what [`super::feed`]
+/// follows. A terrain the plan leaves out for its maps is no caster yet, and comes as one in the frame they are
+/// bound.
+pub(super) fn casting(scene: &SceneOut, take: &mut dyn FnMut(usize, [f32; 6])) {
     let table = scene.terrains();
     let c = Terrains::of(&table);
     for row in 1..c.flags.len().min(ROWS_MOST) {
         if c.live(row) && c.flags[row] & terrain_flags::CASTS != 0 {
-            let shape = c.shape(row);
-            if shape.depth().is_some() && bound.of(scene, row, c.height[row], c.splat[row]) != 0 {
-                take(row, shape.bounds());
+            let Some((shape, placing)) = c.placed(row) else {
+                continue;
+            };
+            if shape.depth().is_some() && c.height[row] != 0 && material_row(scene, c.material[row]) != 0 {
+                take(row, placing.bounds(&shape.bounds()));
             }
         }
     }
@@ -243,8 +226,6 @@ pub struct Plan {
     camera_patches: u32,
     /// The terrains with a camera's patch.
     tiles: u32,
-    /// By terrain row: the material row that bound its maps when last found.
-    bound: Bound,
     pub left_out: LeftOut,
 }
 
@@ -260,7 +241,6 @@ impl Default for Plan {
             instances: 0,
             camera_patches: 0,
             tiles: 0,
-            bound: Bound::default(),
             left_out: LeftOut::default(),
         }
     }
@@ -339,13 +319,13 @@ impl Plan {
             if !c.live(row) {
                 continue;
             }
-            let shape = c.shape(row);
-            if row >= ROWS_MOST || shape.depth().is_none() {
+            let Some((shape, placing)) = c.placed(row).filter(|(shape, _)| row < ROWS_MOST && shape.depth().is_some())
+            else {
                 self.left_out.terrains += 1;
                 continue;
-            }
+            };
             let (height, splat) = (c.height[row], c.splat[row]);
-            let material = self.bound.of(scene, row, height, splat);
+            let material = if height == 0 { 0 } else { material_row(scene, c.material[row]) };
             if material == 0 {
                 self.left_out.maps += 1;
                 continue;
@@ -353,9 +333,7 @@ impl Plan {
             let flags = c.flags[row];
             let record_at = self.words.len() as u32;
             let mut words = [0u32; TERRAIN_RECORD_WORDS];
-            for k in 0..3 {
-                words[TERRAIN_ORIGIN + k] = shape.origin[k].to_bits();
-            }
+            words[TERRAIN_WORLD..TERRAIN_WORLD + TERRAIN_WORLD_WORDS].copy_from_slice(&placing.words());
             let mut bits = u32::from(flags & (terrain_flags::HAS_ALBEDO | terrain_flags::HAS_NORMAL));
             // a flag without its array reads the white fallback: the tint alone, a flat normal
             if c.albedo[row] == 0 {
@@ -377,7 +355,7 @@ impl Plan {
             words[TERRAIN_SAMPLES] = shape.samples;
             words[TERRAIN_LAYER_COUNT] = u32::from(c.layer_count[row]).min(TERRAIN_LAYERS_MOST as u32);
             words[TERRAIN_TRIPLANAR] = c.triplanar[row].to_bits();
-            // SAFETY: as `Terrains::of`'s; `material` is a row `Bound::of` found in the table.
+            // SAFETY: as `Terrains::of`'s; `material` is a row `material_row` found in the table.
             words[TERRAIN_GEOMETRY_FLAGS] =
                 u32::from(unsafe { scene.materials().column(Material::geometry_flags) }[material as usize]);
             for (word, value) in words[TERRAIN_LAYERS..].iter_mut().zip(c.layers[row]) {
@@ -388,6 +366,7 @@ impl Plan {
                 drawn: true,
                 casts: flags & terrain_flags::CASTS != 0,
                 shape,
+                placing,
                 material,
                 arrays: [
                     if bits & TERRAIN_HAS_ALBEDO != 0 { c.albedo[row] } else { 0 },
@@ -415,10 +394,10 @@ impl Plan {
         }
         let table = scene.terrain_patches();
         // SAFETY: as `Terrains::of`'s; the list's first `rows` rows are the frame's.
-        let (terrain, origin, span, skirt, stitch): (&[u32], &[[f32; 2]], &[f32], &[f32], &[u8]) = unsafe {
+        let (terrain, corner, span, skirt, stitch): (&[u32], &[[f32; 2]], &[f32], &[f32], &[u8]) = unsafe {
             (
                 table.column(TerrainPatch::terrain),
-                table.column(TerrainPatch::origin),
+                table.column(TerrainPatch::corner),
                 table.column(TerrainPatch::span),
                 table.column(TerrainPatch::skirt),
                 table.column(TerrainPatch::stitch),
@@ -464,13 +443,12 @@ impl Plan {
             let run = &mut self.runs[row][mask];
             let at = base + (run.first - self.instances + run.count) as usize * TERRAIN_PATCH_WORDS;
             run.count += 1;
-            // the list's corner is origin-relative; the record's is in the terrain's own space
-            let local = [origin[i][0] - slot.shape.origin[0], origin[i][1] - slot.shape.origin[2]];
             // a patch is as many cells along z as along x: its span along z is by the terrain's shape
             let along_z = span[i] * slot.shape.size[1] / slot.shape.size[0];
             let words = &mut self.words[at..at + TERRAIN_PATCH_WORDS];
-            words[TERRAIN_PATCH_ORIGIN] = local[0].to_bits();
-            words[TERRAIN_PATCH_ORIGIN + 1] = local[1].to_bits();
+            // the list's corner is in the terrain's own space, as the record's is
+            words[TERRAIN_PATCH_ORIGIN] = corner[i][0].to_bits();
+            words[TERRAIN_PATCH_ORIGIN + 1] = corner[i][1].to_bits();
             words[TERRAIN_PATCH_SPAN] = span[i].to_bits();
             words[TERRAIN_PATCH_SPAN + 1] = along_z.to_bits();
             words[TERRAIN_PATCH_SKIRT] = skirt[i].to_bits();
@@ -512,12 +490,21 @@ impl Plan {
             for (plane, floats) in row_planes.iter_mut().zip(planes[at].chunks_exact(4)).take(count) {
                 plane.copy_from_slice(floats);
             }
-            let row_planes = &row_planes[..count];
+            let world_planes = row_planes;
             // a cascade's texel is one width everywhere; a local map's narrows towards its light: the finest level
             let texel = if kind[p] == pass_kind::CASCADE { ortho_texel(&matrix[at], size[at]) } else { 0.0 };
             for terrain in 1..ROWS_MOST {
                 let slot = self.slots[terrain];
-                if !slot.drawn || !slot.casts || select::outside(&slot.shape.bounds(), row_planes) {
+                if !slot.drawn || !slot.casts {
+                    continue;
+                }
+                // the row's planes in the terrain's own space, where its nodes are boxes on the axes
+                let mut row_planes = [[0f32; 4]; PLANES];
+                for (own, &plane) in row_planes.iter_mut().zip(&world_planes[..count]) {
+                    *own = slot.placing.plane(plane);
+                }
+                let row_planes = &row_planes[..count];
+                if select::outside(&slot.shape.bounds(), row_planes) {
                     continue;
                 }
                 let Some(level) = select::choose(&slot.shape, texel, row_planes, SHADOW_PATCHES_MOST) else {

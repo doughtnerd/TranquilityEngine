@@ -26,16 +26,20 @@
  * has no write of a part of a level, so a sculpt stroke sends the height map's level 0 again (a 513² terrain: 1 MiB).
  *
  * **The terrain's row is live once the core holds what it needs**: a row of each table, the height map and every
- * splat map taken by the device. The core finds the material by the maps it binds (the terrain table has no material
- * column), so the two rows are written together. **A row is written only when something of it changed**, because a
- * written row has every shadow map over the terrain drawn again (the core's `TerrainFeed`, R137): its place, its
- * shape, its heights, its maps, its layers' tints, whether it is shown or casts.
+ * splat map taken by the device. The terrain's row names its material row (`Terrain.material`, layout revision 13:
+ * the core searches no table for it). **A row is written only when something of it changed**, because a written row
+ * has every shadow map over the terrain drawn again (the core's `TerrainFeed`, R137): its matrix, its shape, its
+ * heights, its maps, its layers' tints, whether it is shown or casts.
  *
- * **A terrain is drawn upright and unscaled at its node's place** (the table has an origin, no matrix): a node turned
- * or scaled is said once, by name. **Its baked lightmap is not drawn** (the core frame lights with none yet: the
- * "cannot draw yet" table's `lightmaps`). **Its details** (grass, plants) are `terrainDetails.ts`' (part 2 of the
- * task): the rows of table 30, their meshes, materials and instances, prepared and written in this writer's two steps,
- * after the terrains' rows.
+ * **A terrain follows its node's whole matrix** (`Terrain.world`, layout revision 13): its place, its turn and its
+ * scale, as `TerrainDrawingPort.setMatrix` gives them, in render space. A patch's corner is written in the terrain's
+ * own space (`TerrainPatch.corner`), which the matrix places. The plugin chooses the patches by an error it measures
+ * in the terrain's own space: a scale alike along the axes scales that error with it, and one that differs by axis
+ * leaves a patch's error on screen off by as much as the axes' scales differ (`layouts.md` §20, "A terrain's
+ * matrix", says what that is).
+ * **Its baked lightmap is not drawn** (the core frame lights with none yet: the "cannot draw yet" table's
+ * `lightmaps`). **Its details** (grass, plants) are `terrainDetails.ts`' (part 2 of the task): the rows of table 30,
+ * their meshes, materials and instances, prepared and written in this writer's two steps, after the terrains' rows.
  *
  * **A device replaced** forgets the maps' texels and keeps their handles: the height and splat maps are written again
  * from the plugin's arrays, the layers decoded again. A level the core does not take yet (no device) is offered each
@@ -86,6 +90,7 @@ const CLAMPED = MATERIAL_SAMPLER.CLAMP_U | MATERIAL_SAMPLER.CLAMP_V;
 /** The three maps' sampler words: each clamped along both axes, filtered. */
 const SAMPLERS = (CLAMPED << ((SLOT_HEIGHT - OWN_SLOT_FIRST) * MATERIAL_SAMPLER_BITS)) | (CLAMPED << ((SLOT_SPLAT - OWN_SLOT_FIRST) * MATERIAL_SAMPLER_BITS)) | (CLAMPED << ((SLOT_SPLAT + 1 - OWN_SLOT_FIRST) * MATERIAL_SAMPLER_BITS));
 const NO_UV_TRANSFORM: readonly number[] = [1, 1, 0, 0];
+const IDENTITY: readonly number[] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const NO_LAYER: readonly number[] = [0.5, 0.5, 0.5, 10];
 
 /** The texture table's exports (`render-wasm/src/exports/textures.rs`), as `materialTextures.ts` reads them. */
@@ -215,7 +220,8 @@ class CoreTerrain implements TerrainDrawingPort {
   private dirtyLast = -1;
   private splatSize = 0;
   private splats: readonly Uint8Array[] = [];
-  private readonly origin = new Float64Array(3);
+  /** The node's matrix, column-major, in render space. */
+  private readonly world = new Float64Array(IDENTITY);
   private readonly layers = new Float32Array(TERRAIN_LAYERS_MOST * 4);
   private layerCount = 0;
   private triplanar = Math.cos(Math.PI / 4);
@@ -227,7 +233,6 @@ class CoreTerrain implements TerrainDrawingPort {
   private hasNormal = false;
   private visible = true;
   private casts = false;
-  private turned = false;
   /** This frame's patches: the plugin's selection, kept by it, and how its levels are read. */
   private patches: TerrainDrawPatches | null = null;
   private cells = 0;
@@ -327,18 +332,15 @@ class CoreTerrain implements TerrainDrawingPort {
     void this.loadLayers(this.layerFiles, key);
   }
 
+  /** The node's whole matrix (place, turn and scale), in render space: the row's `world` (layout revision 13). */
   setMatrix(m: ArrayLike<number> | null, offset = 0): void {
-    const o = this.origin;
-    const x = m ? m[offset + 12]! : 0, y = m ? m[offset + 13]! : 0, z = m ? m[offset + 14]! : 0;
-    if (o[0] !== x || o[1] !== y || o[2] !== z) {
-      o[0] = x;
-      o[1] = y;
-      o[2] = z;
-      this.stale = true;
-    }
-    if (m && !this.turned && !upright(m, offset)) {
-      this.turned = true;
-      console.warn(`[myco] the terrain "${this.name}" is turned or scaled by its node: the core frame draws a terrain upright and unscaled at its node's position.`);
+    const w = this.world;
+    for (let i = 0; i < 16; i++) {
+      const value = m ? m[offset + i]! : IDENTITY[i]!;
+      if (w[i] !== value) {
+        w[i] = value;
+        this.stale = true;
+      }
     }
   }
 
@@ -466,11 +468,11 @@ class CoreTerrain implements TerrainDrawingPort {
       return;
     }
     t.flags[row] = TERRAIN_FLAGS.LIVE | (this.casts ? TERRAIN_FLAGS.CASTS : 0) | (this.hasAlbedo ? TERRAIN_FLAGS.HAS_ALBEDO : 0) | (this.hasNormal ? TERRAIN_FLAGS.HAS_NORMAL : 0);
-    const o = this.origin;
-    t.origin[row * 4] = o[0]!;
-    t.origin[row * 4 + 1] = o[1]!;
-    t.origin[row * 4 + 2] = o[2]!;
-    t.origin[row * 4 + 3] = 0;
+    t.world.set(this.world, row * 16);
+    // the material row it draws with (the core searches no table for it)
+    t.material[row] = this.material;
+    // (retired at revision 13: `world` holds the place)
+    for (let i = 0; i < 4; i++) t.origin[row * 4 + i] = 0;
     t.size[row * 4] = this.sizeX;
     t.size[row * 4 + 1] = this.sizeZ;
     t.size[row * 4 + 2] = this.heightRange;
@@ -491,12 +493,15 @@ class CoreTerrain implements TerrainDrawingPort {
     const p = this.patches, skirt = this.skirt;
     if (!this.live || p === null || skirt === null) return 0;
     const count = Math.min(p.count, most, t.terrain.length - first);
-    const cellX = this.sizeX / this.cells, cellZ = this.sizeZ / this.cells, o = this.origin, handle = this.row;
+    const cellX = this.sizeX / this.cells, cellZ = this.sizeZ / this.cells, handle = this.row;
     for (let i = 0; i < count; i++) {
       const at = first + i, level = p.level[i]!, span = this.cells >> level;
       t.terrain[at] = handle;
-      t.origin[at * 2] = o[0]! + p.ix[i]! * span * cellX;
-      t.origin[at * 2 + 1] = o[2]! + p.iz[i]! * span * cellZ;
+      // its corner in the terrain's own space: the terrain's matrix places it
+      t.corner[at * 2] = p.ix[i]! * span * cellX;
+      t.corner[at * 2 + 1] = p.iz[i]! * span * cellZ;
+      // (retired at revision 13)
+      t.origin[at * 2] = t.origin[at * 2 + 1] = 0;
       t.span[at] = span * cellX;
       t.skirt[at] = Math.max(skirt(level), 1e-3);
       t.range[at * 2] = p.low[i]!;
@@ -569,12 +574,6 @@ class CoreTerrain implements TerrainDrawingPort {
 /** The patch list's columns. */
 type PatchViews = TableViews<typeof TERRAIN_PATCH>;
 
-/** Whether the matrix at `m[o]` turns and scales nothing. */
-function upright(m: ArrayLike<number>, o: number): boolean {
-  const near = (value: number, to: number): boolean => Math.abs(value - to) <= 1e-4;
-  return near(m[o]!, 1) && near(m[o + 5]!, 1) && near(m[o + 10]!, 1) && near(m[o + 1]!, 0) && near(m[o + 2]!, 0) && near(m[o + 4]!, 0) && near(m[o + 6]!, 0) && near(m[o + 8]!, 0) && near(m[o + 9]!, 0);
-}
-
 /** One core's terrains: what the drawer's half and the row writer share. */
 class Terrains {
   readonly calls: TextureCalls | null;
@@ -608,27 +607,21 @@ class Terrains {
   }
 
   /**
-   * The ports the plugin's feature draws through; `grass` is the clump its `builtin:grass` details draw. The port has
-   * no word for which terrain a details port is of: the plugin makes a terrain's drawing, then its details
-   * (`plugins/terrain/runtime/terrainRenderer.ts`' `entry`), so a details port is of the terrain made last.
+   * The ports the plugin's feature draws through; `grass` is the clump its `builtin:grass` details draw. A details
+   * port is told its terrain (`createDetails`' second argument): one that is no terrain of this store (another
+   * backend's port) has no rows here, and its details draw nothing.
    */
   drawing(context: CoreFrameContext, grass: TerrainGrassGeometry): TerrainDrawingHost {
     const details = (this.details ??= new TerrainDetailRows(this.host, grass));
-    let made: CoreTerrain | null = null;
     return {
       create: (name) => {
         const terrain = new CoreTerrain(this, name);
         this.list.push(terrain);
         // the terrain table has no row until it is asked for one
         this.host.reserve(TERRAIN.id, 1);
-        made = terrain;
         return terrain;
       },
-      createDetails: (name) => {
-        const of = made;
-        made = null;
-        return details.create(name, of);
-      },
+      createDetails: (name, terrain) => details.create(name, terrain instanceof CoreTerrain && this.list.includes(terrain) ? terrain : null),
       view: (out) => mainView(context, out),
     };
   }

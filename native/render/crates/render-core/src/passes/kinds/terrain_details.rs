@@ -1,5 +1,5 @@
 //! A terrain's details: grass cards and scattered meshes (task D17a part 2; `crate::terrain::details` says who does
-//! what, where the instances are and what table 30 has no column for).
+//! what and where the instances are).
 //!
 //! **One pass of its own**, [`FRAME_PASS`], before the shadow passes: it uploads the frame's records ([`FRAME`]) and
 //! keeps the instances' buffer ([`SLOTS`]) a copy of the host's, device to device: whole when the copy is new or
@@ -32,8 +32,8 @@ use render_shader::geometry::GeometryVariant;
 use super::mesh::{brings_code, CASTER_HASHED};
 use super::streams::VERTEX_BUFFERS;
 use super::{
-    key, Buffer, BufferSlot, CasterPlan, DataLayout, DrawRecord, Hook, Hooks, HostBuffer, Instances, Kind, Run,
-    Setup, ShaderWords, ViewPlan, BASE_MAP, CASTER_COLOUR, CASTER_TURN,
+    key, raster, Buffer, BufferSlot, CasterPlan, DataLayout, DrawRecord, Hook, Hooks, HostBuffer, Instances, Kind,
+    Run, Setup, ShaderWords, ViewPlan, BASE_MAP, CASTER_COLOUR, CASTER_TURN,
 };
 use crate::graph::spec::Given;
 use crate::graph::{BufferDecl, GraphState, PassId};
@@ -212,8 +212,8 @@ impl TerrainDetails {
                     whole = true;
                     break;
                 }
-                // the row's head, then its instances
-                ranges[count] = (row.first - 1, row.count + 1);
+                // the row's instances: a slot each, and nothing before them
+                ranges[count] = (row.first, row.count);
                 count += 1;
             }
         }
@@ -285,6 +285,16 @@ impl TerrainDetails {
             Status::Ok
         } else {
             Status::Device
+        }
+    }
+
+    /// The raster bits of a row's draws: a terrain whose matrix mirrors mirrors every instance that stands in its
+    /// axes, so their draws take the pipeline whose front face is turned round, as a mirrored mesh's range does.
+    fn raster(row: &Row) -> u8 {
+        if row.mirrored {
+            raster::MIRRORED
+        } else {
+            0
         }
     }
 
@@ -400,8 +410,9 @@ impl Kind for TerrainDetails {
                 else {
                     continue;
                 };
-                // the row of the submesh's slot in the row's run; a row with no material draws the default
-                let material = if row.material == 0 { 0 } else { row.material + u32::from(slot) };
+                // the row of the submesh's slot in the row's run; a row with no material, and a slot past its run,
+                // draw the default
+                let material = row.material_of(slot);
                 if index_count == 0 || material as usize >= c.material_flags.len() {
                     continue;
                 }
@@ -422,7 +433,7 @@ impl Kind for TerrainDetails {
                     })
                     .with_shader(c.material_shader.words(material as usize))
                     .with_maps(maps, if needs_base { BASE_MAP } else { 0 })
-                    .with_surface(material, variant, 0);
+                    .with_surface(material, variant, Self::raster(row));
                 plan.push(record);
             }
         }
@@ -457,7 +468,7 @@ impl Kind for TerrainDetails {
                 else {
                     continue;
                 };
-                let material = if row.material == 0 { 0 } else { (row.material + u32::from(slot)) as usize };
+                let material = row.material_of(slot) as usize;
                 if index_count == 0 || material >= c.material_flags.len() {
                     continue;
                 }
@@ -504,7 +515,7 @@ impl Kind for TerrainDetails {
                         count: row.count,
                     })
                     .with_shader(shader)
-                    .with_surface(tested, (of_mesh | of_material) as u16, 0);
+                    .with_surface(tested, (of_mesh | of_material) as u16, Self::raster(row));
                 // a shader that is not the built-in reads the row's own block and textures (seam S0h)
                 if shader != ShaderWords::default() {
                     record = record.with_own(material as u32);

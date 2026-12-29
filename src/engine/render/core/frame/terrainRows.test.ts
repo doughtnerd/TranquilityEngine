@@ -109,7 +109,7 @@ async function frame(s: CoreSurface, world: World): Promise<void> {
 }
 
 /** A camera 12 m over the terrain's near corner looking along +Z, a sun that casts, and the terrain at (10, 5, -20). */
-async function scene(turned = 0): Promise<Terrain> {
+async function scene(turned = 0, scale: readonly [number, number, number] = [1, 1, 1]): Promise<Terrain> {
   const camera = GameObject.create("camera");
   camera.transform!.position.set(40, 30, -10);
   // (no occlusion: the cases count draws on the null device, where a view that occludes starts its colour pass frames later)
@@ -120,6 +120,7 @@ async function scene(turned = 0): Promise<Terrain> {
   const node = GameObject.create("ground");
   node.transform!.position.set(10, 5, -20);
   node.transform!.eulerAngles = [0, turned, 0];
+  node.transform!.scale.set(scale[0], scale[1], scale[2]);
   const terrain = node.addBehavior(Terrain, { terrain: "asset:terrain/ground.terrain.json" });
   // its asset is read by the plugin's service, in the World's steps (as `plugins/terrain/terrain.test.ts` waits)
   for (let i = 0; i < 200 && !terrain.loaded; i++) {
@@ -167,7 +168,9 @@ describe("a World's terrains on the core frame (task D17a)", () => {
     expect(rows).toHaveLength(1);
     const row = rows[0]!, t = host!.table(TERRAIN);
     expect(t.flags[row]).toBe(TERRAIN_FLAGS.LIVE | TERRAIN_FLAGS.CASTS); // tints alone: Node decodes no layer image
-    expect(Array.from(t.origin.subarray(row * 4, row * 4 + 3))).toEqual([10, 5, -20]);
+    // its node's matrix (layout revision 13): here a place alone; the origin it had is retired, and written 0
+    expect(Array.from(t.world.subarray(row * 16, row * 16 + 16))).toEqual([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 5, -20, 1]);
+    expect(Array.from(t.origin.subarray(row * 4, row * 4 + 4))).toEqual([0, 0, 0, 0]);
     expect(Array.from(t.size.subarray(row * 4, row * 4 + 4))).toEqual([SIZE, SIZE, HEIGHT, N]);
     expect(t.layerCount[row]).toBe(2);
     const layers = Array.from(t.layers.subarray(row * 32, row * 32 + 8));
@@ -181,32 +184,40 @@ describe("a World's terrains on the core frame (task D17a)", () => {
     expect(t.splat[row * 2 + 1]).toBe(0);
     expect([t.albedo[row], t.normal[row]]).toEqual([0, 0]);
 
-    // the material row the core finds the terrain's maps by: the height map in own slot 5, the splat map in 6, clamped
+    // the material row the terrain's row names (layout revision 13: the core searches no table for it), the one row
+    // with the terrain's maps: the height map in own slot 5, the splat map in 6, clamped
     const m = host!.table(MATERIAL), mine: number[] = [];
     for (let r = 1; r < m.textureSamplers.length; r++) if (m.textures[r * 8 + 1] === height) mine.push(r);
     expect(mine).toHaveLength(1);
     const material = mine[0]!;
+    expect(t.material[row]).not.toBe(0);
+    expect(t.material[row]! & 0x3fffff).toBe(material);
     expect(Array.from(m.textures.subarray(material * 8, material * 8 + 8))).toEqual([0, height, splat, 0, 0, 0, 0, 0]);
     const clamped = MATERIAL_SAMPLER.CLAMP_U | MATERIAL_SAMPLER.CLAMP_V;
     expect(m.textureSamplers[material]).toBe((clamped << 4) | (clamped << 8) | (clamped << 12));
     expect([m.roughness[material], m.metallic[material]]).toEqual([Math.fround(0.9), 0]);
 
-    // the patch list: the plugin's selection, each patch of this terrain, its corner in the terrain's place
+    // the patch list: the plugin's selection, each patch of this terrain, its corner in the terrain's own space (the
+    // terrain's matrix places it), on the grid of its level
     const count = patchCount(), p = host!.table(TERRAIN_PATCH);
     expect(count).toBe(s.diagnostics().features.terrain!.patches);
-    let area = 0;
+    let area = 0, away = 0;
     for (let i = 0; i < count; i++) {
       expect(p.terrain[i]! & 0x3fffff, `patch ${i}`).toBe(row);
       const span = p.span[i]!, level = p.level[i]!;
       expect(span).toBe(SIZE >> level);
-      expect((p.origin[i * 2]! - 10) % span).toBe(0);
-      expect((p.origin[i * 2 + 1]! + 20) % span).toBe(0);
+      const x = p.corner[i * 2]!, z = p.corner[i * 2 + 1]!;
+      expect([x % span, z % span]).toEqual([0, 0]);
+      expect(x >= 0 && z >= 0 && x + span <= SIZE && z + span <= SIZE, `patch ${i} at ${x}, ${z}`).toBe(true);
+      if (x > 0 || z > 0) away++;
+      expect([p.origin[i * 2], p.origin[i * 2 + 1]]).toEqual([0, 0]); // retired
       expect(p.skirt[i]).toBeGreaterThan(0);
       expect(p.range[i * 2]).toBeLessThanOrEqual(p.range[i * 2 + 1]!);
       expect(p.stitch[i]).toBeLessThan(16);
       area += span * span;
     }
     expect(area).toBeLessThanOrEqual(SIZE * SIZE); // (the plugin leaves out patches outside the main view)
+    expect(away).toBeGreaterThan(0);
     expect(terrain.loaded).toBe(true);
     expect(said()).toEqual([]);
   });
@@ -314,15 +325,50 @@ describe("a World's terrains on the core frame (task D17a)", () => {
     expect(said()).toEqual([]);
   });
 
-  it("says once, by its name, that a turned terrain is drawn upright, and draws it at its node's place", async () => {
+  it("writes a turned, scaled node's whole matrix, says nothing of it, and draws the terrain; a matrix that changes is a row written", async () => {
     const world = World.require();
-    await scene(45);
+    const terrain = await scene(0.6, [2, 1.5, 0.5]);
     const s = await start(world);
     await until(s, world);
-    for (let i = 0; i < 4; i++) await frame(s, world);
-    expect(said()).toEqual(['[myco] the terrain "ground" is turned or scaled by its node: the core frame draws a terrain upright and unscaled at its node\'s position.']);
-    const t = host!.table(TERRAIN), row = terrains()[0]!;
-    expect(Array.from(t.origin.subarray(row * 4, row * 4 + 3))).toEqual([10, 5, -20]);
+    for (let i = 0; i < PIPELINES; i++) await frame(s, world);
+    expect(said()).toEqual([]);
+    const row = terrains()[0]!;
+    const matrix = (): number[] => Array.from(host!.table(TERRAIN).world.subarray(row * 16, row * 16 + 16));
+    // the node's axes and place, as its transform places points (the render origin is the world's here)
+    const transform = terrain.gameObject.transform!;
+    const expected = (): number[] => {
+      const at = transform.transformPoint([0, 0, 0]);
+      const out: number[] = [];
+      for (const axis of [[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const) {
+        const tip = transform.transformPoint(axis);
+        out.push(tip.x - at.x, tip.y - at.y, tip.z - at.z, 0);
+      }
+      return [...out, at.x, at.y, at.z, 1];
+    };
+    const first = expected();
+    for (let k = 0; k < 16; k++) expect([k, matrix()[k]]).toEqual([k, expect.closeTo(first[k]!, 5)]);
+    // turned and scaled indeed: its x axis is 2 long and leaves the world's, its y axis 1.5 up
+    expect(Math.hypot(first[0]!, first[1]!, first[2]!)).toBeCloseTo(2, 5);
+    expect(Math.abs(first[2]!)).toBeGreaterThan(0.5);
+    expect(first[5]).toBeCloseTo(1.5, 5);
+    // the patches' corners stay in the terrain's own space, and it is drawn
+    const p = host!.table(TERRAIN_PATCH);
+    for (let i = 0; i < patchCount(); i++) expect(p.corner[i * 2]! + p.span[i]!).toBeLessThanOrEqual(SIZE);
+    expect(draws(s, views)).toBeGreaterThan(0);
+
+    // Turned further: the row is written with the new matrix (which has every shadow map over it drawn again, R137);
+    // while nothing changes, no row is written.
+    const written = vi.spyOn(host!.meshes, "markWritten");
+    const terrainWrites = (): number => written.mock.calls.filter((c) => c[0] === TERRAIN).length;
+    for (let i = 0; i < 3; i++) await frame(s, world);
+    expect(terrainWrites()).toBe(0);
+    transform.eulerAngles = [0, 0.9, 0];
+    await frame(s, world);
+    expect(terrainWrites()).toBe(1);
+    const second = expected();
+    expect(second[0]).not.toBeCloseTo(first[0]!, 3);
+    for (let k = 0; k < 16; k++) expect([k, matrix()[k]]).toEqual([k, expect.closeTo(second[k]!, 5)]);
+    expect(said()).toEqual([]);
   });
 
   it("allocates nothing in a steady frame", async () => {

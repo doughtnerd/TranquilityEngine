@@ -93,7 +93,7 @@ fn the_chunks_compose_into_the_scene_templates_and_naga_takes_every_variant() {
             assert!(text.contains("    let kind = kind_vertex(&in);"), "{name} {variant:?}");
             assert!(text.contains("    kind_varyings(in, instance, &out);"), "{name} {variant:?}");
             assert!(text.contains("    kind_surface(in, front, &surface);"), "{name} {variant:?}");
-            assert!(text.contains("@location(13) terrain_at: vec2f,"), "{name} {variant:?}");
+            assert!(text.contains("@location(13) terrain_at: vec3f,"), "{name} {variant:?}");
             assert!(text.contains("@location(14) @interpolate(flat) terrain_record: u32,"), "{name} {variant:?}");
             // a terrain binds no vertex stream but its grid's position and normal
             assert!(!text.contains("@location(2) uv") && !text.contains("@location(4) tangent"), "{name} {variant:?}");

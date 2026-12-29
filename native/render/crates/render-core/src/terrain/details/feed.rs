@@ -11,8 +11,9 @@
 //! because the details are not in it, and R137 because a frame's details are in that frame's movers' pass, drawn
 //! with that frame's camera, so a shadow is of the grass that is seen.
 //!
-//! **A box a terrain**: the union of its casting rows' boxes that are within their kind's distance of the main
-//! camera's eye (past it nothing of a row is drawn, in a view or in a shadow map). Each frame the boxes are told as
+//! **A box a terrain**: the union of its casting rows' boxes (`TerrainDetail.bounds`: the world's, which the host
+//! half makes through the terrain's matrix) that are within their kind's distance of the main camera's eye (past it
+//! nothing of a row is drawn, in a view or in a shadow map). Each frame the boxes are told as
 //! movers and touched, and the boxes of the frame before as touched, by which a map that keeps no still casters
 //! apart is drawn again once the details have left it. Terrain rows past the 64 the terrain plan draws share one
 //! box.
@@ -28,6 +29,7 @@ use super::plan::{main_eye, reach};
 use crate::casters::sources::CasterSource;
 use crate::scene::handles::index_of;
 use crate::scene::SceneOut;
+use crate::terrain::placing::Placing;
 
 /// The boxes kept: one a terrain row the terrain plan draws, and box 0 for the rows past them.
 const BOXES: usize = crate::terrain::plan::ROWS_MOST;
@@ -97,14 +99,19 @@ impl CasterSource for DetailFeed {
             )
         };
         // SAFETY: as above.
-        let terrain_bits: &[u16] = unsafe { terrains.column(Terrain::flags) };
+        let (terrain_bits, terrain_world): (&[u16], &[[f32; 16]]) =
+            unsafe { (terrains.column(Terrain::flags), terrains.column(Terrain::world)) };
         let casting = terrain_detail_flags::LIVE | terrain_detail_flags::CASTS;
         for row in 1..flags.len() {
             if flags[row] & casting != casting || count[row] == 0 {
                 continue;
             }
+            // its terrain is live and has a matrix, or the row draws nothing (`details::plan`)
             let of = index_of(terrain[row]) as usize;
-            if of == 0 || terrain_bits.get(of).is_none_or(|&bits| bits & terrain_flags::LIVE == 0) {
+            if of == 0
+                || terrain_bits.get(of).is_none_or(|&bits| bits & terrain_flags::LIVE == 0)
+                || Placing::of(&terrain_world[of]).is_none()
+            {
                 continue;
             }
             let b = bounds[row];

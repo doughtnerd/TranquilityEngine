@@ -29,7 +29,8 @@ describe("the calls into the core's module allocate nothing in a steady frame (t
       if (h.frame(clock).refused) refused++;
       if (h.executeFrame(0) !== STATUS_OK) failed++;
       // and calls of each kind the wrappers are made in: one that may grow the memory, one that cannot
-      words += call.abi_version();
+      // (the version as the unsigned word it is: the module hands an i32, and revision 13's has its top bit set)
+      words += call.abi_version() >>> 0;
       words += call.args_ptr() >>> 31;
       h.memory.sync();
     };

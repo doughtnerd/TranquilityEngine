@@ -780,6 +780,13 @@ pub struct CasterPlan<'a> {
     /// The pass row and its cascade view row.
     pub row: usize,
     pub view: usize,
+    /// **The pass's instance base** (the review's K41): the entry of the casters stage's instance streams the pass
+    /// uploads its own instances from. A record whose instances are the pass's ([`Instances::Packed`]) names its
+    /// first by the entry, and the pass counts it from this base: such a draw's instance `i` is entry
+    /// `instance_base + i`. A kind that keeps a value an entry of its own (the skin kind's first vertices) keeps it
+    /// at the entry less the base, and needs no copy of the instances to count from 0. The base is one for every
+    /// row of a pass, and may be another in another pass (the cascades' and the local maps').
+    pub instance_base: u32,
     pub(in crate::passes) records: &'a mut Vec<DrawRecord>,
     pub(in crate::passes) buffers: &'a mut Buffers,
     /// The records the list had no room for.

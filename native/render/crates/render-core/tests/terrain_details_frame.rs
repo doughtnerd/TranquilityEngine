@@ -28,10 +28,10 @@ use render_core::passes::kinds::BuiltIn;
 use render_core::terrain::details::layout::*;
 use render_core::terrain::details::plan::LeftOut;
 use render_core::terrain::details::{names, LEFT_OUT_TEXT};
-use render_device::{BufferId, IndexFormat};
+use render_device::{BufferId, FrontFace, IndexFormat};
 use render_null::DrawLog;
 use terrain_details_host::{details, draws, Details, ARENA, FAR, NEAR, SIDE, SLOTS};
-use terrain_host::{drawn, written, SHAPE, WARM};
+use terrain_host::{drawn, written, CORNER, WARM};
 
 const MAPS: [&str; 3] = [CASCADE, SPOT, POINT];
 const TERRAIN_LIVE: u16 =
@@ -112,11 +112,17 @@ fn a_view_draws_a_row_in_one_instanced_draw_a_submesh_over_its_slots() {
         let chunk = world.chunks[at];
         let record = DETAIL_FRAME_WORDS + world.row(at) as usize * DETAIL_ROW_WORDS;
         let word = |at: usize| &words[record + at..];
-        assert_eq!(f32s(&word(DETAIL_ROW_ORIGIN)[..3]), SHAPE.origin, "row {at}: its terrain's corner");
+        // its terrain's matrix: upright at its corner
+        let world_words = f32s(&word(DETAIL_ROW_WORLD)[..DETAIL_ROW_WORLD_WORDS]);
+        assert_eq!(world_words[..9], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], "row {at}: its terrain's axes");
+        assert_eq!(world_words[9..], CORNER, "row {at}: its terrain's place");
         assert_eq!(word(DETAIL_ROW_GEOMETRY_FLAGS)[0], u32::from(geometry_flags), "row {at}");
         assert_eq!(f32::from_bits(word(DETAIL_ROW_DISTANCE)[0]), chunk.distance, "row {at}");
         assert_eq!(f32s(&word(DETAIL_ROW_HEALTHY)[..3]), chunk.healthy, "row {at}");
         assert_eq!(f32s(&word(DETAIL_ROW_DRY)[..3]), chunk.dry, "row {at}");
+        // its own columns of revision 13: the kind's sway, the tier's density, the mesh's height
+        let kind = [DETAIL_ROW_SWAY, DETAIL_ROW_DENSITY, DETAIL_ROW_HEIGHT].map(|w| f32::from_bits(word(w)[0]));
+        assert_eq!(kind, chunk.kind, "row {at}");
     }
     assert_eq!(words.len(), DETAIL_FRAME_WORDS + 4 * DETAIL_ROW_WORDS, "the header and the rows up to the third");
     assert_eq!(details(&kinds).plan().drawn(), (3, 9), "three rows, nine instances before the fade");
@@ -262,14 +268,14 @@ fn the_instances_are_copied_whole_when_new_a_range_when_a_row_changes_and_not_in
     }
 
     // the plugin hands the near chunk again, with two instances: the host writes its range and its row, and the
-    // core copies the head and the two instances
+    // core copies the two instances and no slot before them (a row's range is its instances: no head, revision 13)
     world.begin();
     world.chunks[NEAR].count = 2;
     world.fill(NEAR);
-    world.upload(1, 3);
+    world.upload(2, 2);
     world.write(NEAR);
     let log = world.finish(&mut kinds);
-    assert_eq!(copies(&log, slots), [(host, DETAIL_SLOT_BYTES, 3 * DETAIL_SLOT_BYTES)]);
+    assert_eq!(copies(&log, slots), [(host, 2 * DETAIL_SLOT_BYTES, 2 * DETAIL_SLOT_BYTES)]);
     assert_eq!(ranges(&draws(&world, &log, GEOMETRY))[0], (0, 18, 2, 2));
     assert_eq!(copies(&world.next(&mut kinds), slots), [], "once");
 
@@ -277,7 +283,7 @@ fn the_instances_are_copied_whole_when_new_a_range_when_a_row_changes_and_not_in
     world.begin();
     world.chunks[FAR].kind = [0.1, 0.2, 0.3];
     world.fill(FAR);
-    world.upload(5, 3);
+    world.upload(6, 2);
     world.write(FAR);
     world.put(FAR, TerrainDetail::mesh.index(), late);
     let log = world.finish(&mut kinds);
@@ -287,7 +293,7 @@ fn the_instances_are_copied_whole_when_new_a_range_when_a_row_changes_and_not_in
     world.begin();
     world.mesh_flags(late, mesh_flags::LIVE);
     let log = world.finish(&mut kinds);
-    assert_eq!(copies(&log, slots), [(host, 5 * DETAIL_SLOT_BYTES, 3 * DETAIL_SLOT_BYTES)]);
+    assert_eq!(copies(&log, slots), [(host, 6 * DETAIL_SLOT_BYTES, 2 * DETAIL_SLOT_BYTES)]);
     assert_eq!(details(&kinds).plan().left_out, LeftOut::default());
     assert_eq!(copies(&world.next(&mut kinds), slots), [], "once");
     assert_eq!(details(&kinds).copies(), [1, 2]);
@@ -465,10 +471,9 @@ fn what_cannot_be_drawn_is_counted_and_said_once() {
     world.finish(&mut kinds);
     assert_eq!(details(&kinds).plan().left_out, LeftOut::default());
 
-    // the side row names a slot that is none (0 is the buffer's zeros, 1 the first head)
+    // the side row names no slot (slot 0 is no row's)
     world.begin();
-    let healthy = world.chunks[SIDE].healthy;
-    world.put(SIDE, TerrainDetail::healthy.index(), [healthy[0], healthy[1], healthy[2], 1.0]);
+    world.put(SIDE, TerrainDetail::first_instance.index(), 0u32);
     let log = world.finish(&mut kinds);
     assert_eq!(details(&kinds).plan().left_out, LeftOut { rows: 1, buffers: 0 });
     assert_eq!(firsts(&world, &log, GEOMETRY), [2]);
@@ -502,4 +507,107 @@ fn what_cannot_be_drawn_is_counted_and_said_once() {
     // the text ids are the details' own, and the host's words are keyed by them (`listShort.ts`, pinned there by
     // `Results.test.ts`)
     assert_eq!(LEFT_OUT_TEXT, 0x7464_0001);
+}
+
+/// The front faces of the details' draws in the passes labelled `label`, waiting the frames a pipeline that is
+/// first asked for takes to be made.
+fn front_faces(world: &mut Details, kinds: &mut BuiltIn, mut log: DrawLog, label: &str, most: usize) -> Vec<FrontFace> {
+    for _ in 0..4 {
+        if draws(world, &log, label).len() == most {
+            break;
+        }
+        log = world.next(kinds);
+    }
+    let found = draws(world, &log, label);
+    found.iter().map(|draw| world.world.scene.device.inner.pipeline(draw.pipeline).unwrap().front_face).collect()
+}
+
+#[test]
+fn a_detail_stands_in_its_terrains_axes_and_a_terrain_with_no_matrix_draws_none() {
+    let (mut world, mut kinds) = start();
+    let log = world.next(&mut kinds);
+    let front = front_faces(&mut world, &mut kinds, log, GEOMETRY, 4);
+    assert_eq!(front.len(), 4);
+
+    // the terrain's node turns a quarter about y and doubles its x: its matrix is every row's record's, three axes
+    // and a place, and a turn that mirrors nothing changes no draw
+    let mut matrix = terrain_host::upright(CORNER);
+    (matrix[0], matrix[2]) = (0.0, 2.0);
+    (matrix[8], matrix[10]) = (-1.0, 0.0);
+    world.begin();
+    world.world.place(matrix);
+    let log = world.finish(&mut kinds);
+    let words = records(&mut world, &log);
+    for at in [NEAR, FAR, SIDE] {
+        let record = DETAIL_FRAME_WORDS + world.row(at) as usize * DETAIL_ROW_WORDS + DETAIL_ROW_WORLD;
+        let held = f32s(&words[record..record + DETAIL_ROW_WORLD_WORDS]);
+        assert_eq!(held[..9], [0.0, 0.0, 2.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0], "row {at}: its terrain's axes");
+        assert_eq!(held[9..], CORNER, "row {at}: its terrain's place");
+    }
+    assert_eq!(ranges(&draws(&world, &log, GEOMETRY)), [(0, 18, 2, 3), (18, 18, 2, 3), (0, 18, 9, 4), (18, 18, 9, 4)]);
+    assert_eq!(front_faces(&mut world, &mut kinds, log, GEOMETRY, 4), front);
+
+    // a matrix that mirrors (its z axis turned round) mirrors every instance that stands in it: the views' draws
+    // and the shadow maps' take the front face turned round
+    world.inputs.time += 1.0 / 60.0;
+    let log = world.next(&mut kinds);
+    let cast = front_faces(&mut world, &mut kinds, log, CASCADE, 2);
+    assert!(!cast.is_empty());
+    (matrix[8], matrix[10]) = (1.0, 0.0);
+    world.begin();
+    world.world.place(matrix);
+    let log = world.finish(&mut kinds);
+    let mirrored = front_faces(&mut world, &mut kinds, log, GEOMETRY, 4);
+    assert_eq!(mirrored.len(), 4);
+    assert!(mirrored.iter().zip(&front).all(|(now, was)| now != was), "{mirrored:?} and {front:?}");
+    world.inputs.time += 1.0 / 60.0;
+    let log = world.next(&mut kinds);
+    let cast_mirrored = front_faces(&mut world, &mut kinds, log, CASCADE, 2);
+    assert_eq!(cast_mirrored.len(), cast.len());
+    assert!(cast_mirrored.iter().zip(&cast).all(|(now, was)| now != was), "{cast_mirrored:?} and {cast:?}");
+
+    // a terrain whose matrix is no number places nothing: its rows are left out, counted and said
+    let errors = |world: &mut Details| common::diagnostics(&mut world.world.scene.host.core).errors_reported;
+    let said = errors(&mut world);
+    matrix[13] = f32::NAN;
+    world.begin();
+    world.world.place(matrix);
+    let log = world.finish(&mut kinds);
+    assert!(draws(&world, &log, GEOMETRY).is_empty());
+    assert_eq!(MAPS.map(|label| draws(&world, &log, label).len()), [0; 3]);
+    assert_eq!(details(&kinds).plan().left_out, LeftOut { rows: 3, buffers: 0 });
+    assert!(errors(&mut world) > said);
+}
+
+#[test]
+fn a_submesh_draws_with_the_row_its_slot_is_at_in_the_rows_run_and_the_default_past_it() {
+    let (mut world, mut kinds) = start();
+    world.next(&mut kinds);
+    let material = common::row(world.material) as u32;
+    let near = world.row(NEAR);
+    let of = |kinds: &BuiltIn, slot: u16| {
+        let rows = details(kinds).plan().rows();
+        rows.iter().find(|row| row.row == near).expect("the near row draws").material_of(slot)
+    };
+    // the run is two rows: a submesh's slot is its row in the run, and a slot past the run draws the default
+    assert_eq!([0, 1, 2].map(|slot| of(&kinds, slot)), [material, material + 1, 0]);
+    // the row's column says the run is one row: the second submesh is past it
+    world.begin();
+    world.chunks[NEAR].materials = 1;
+    world.write(NEAR);
+    let log = world.finish(&mut kinds);
+    assert_eq!([0, 1].map(|slot| of(&kinds, slot)), [material, 0]);
+    assert_eq!(draws(&world, &log, GEOMETRY).len(), 4, "the second submesh draws, with the default material");
+    // a count of 0 is one row; a row that names no material draws the default whatever its count
+    world.begin();
+    world.chunks[NEAR].materials = 0;
+    world.write(NEAR);
+    world.finish(&mut kinds);
+    assert_eq!([0, 1].map(|slot| of(&kinds, slot)), [material, 0]);
+    world.begin();
+    world.chunks[NEAR].materials = 2;
+    world.write(NEAR);
+    world.put(NEAR, TerrainDetail::material.index(), 0u32);
+    world.finish(&mut kinds);
+    assert_eq!([0, 1].map(|slot| of(&kinds, slot)), [0, 0]);
 }

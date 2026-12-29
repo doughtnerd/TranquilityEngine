@@ -64,6 +64,7 @@ export interface TerrainDrawingPort {
   setHeights(resolution: number, data: Uint16Array, z0?: number, z1?: number): void;
   setSplat(resolution: number, maps: readonly Uint8Array[]): void;
   setLayers(layers: readonly TerrainDrawLayer[], triplanarAngleDeg: number): void;
+  /** The terrain node's world matrix (column-major at `offset`; null: identity): its place, turn and scale. */
   setMatrix(m: ArrayLike<number> | null, offset?: number): void;
   /** ADR 0808: the baked lightmap it draws with, or none. */
   setLightmap(slot: LightmapSlot | null): void;
@@ -147,8 +148,12 @@ export interface TerrainDetailsPort {
 export interface TerrainDrawingHost {
   /** A new terrain's backend objects. */
   create(name: string): TerrainDrawingPort;
-  /** A new terrain's details' backend objects (ADR 0761). */
-  createDetails(name: string): TerrainDetailsPort;
+  /**
+   * A new terrain's details' backend objects (ADR 0761): the details of `terrain`, a port this host's {@link create}
+   * made. A backend whose details stand on the terrain's own rows reads which terrain here; one whose details draw by
+   * themselves needs nothing of it.
+   */
+  createDetails(name: string, terrain: TerrainDrawingPort): TerrainDetailsPort;
   /** The frame's main view into `out`; false when there is none. */
   view(out: TerrainCameraInfo): boolean;
 }

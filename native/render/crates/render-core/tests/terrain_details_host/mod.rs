@@ -12,7 +12,7 @@
 #![allow(dead_code)]
 
 use crate::gbuffer_host::common;
-use crate::terrain_host::{self, World, SHAPE};
+use crate::terrain_host::{self, World, CORNER};
 use render_abi::tables::{material_flags, material_surface, mesh_streams, mesh_vertex_layout, terrain_detail_flags};
 use render_abi::{Mesh, Submesh, TerrainDetail, View};
 use render_core::graph::spec::Given;
@@ -39,13 +39,15 @@ pub struct Chunk {
     pub flags: u16,
     pub bounds: [f32; 6],
     pub distance: f32,
-    /// The slot of its first instance (its head is the slot before) and its instances.
+    /// The slot of its first instance and its instances.
     pub first: u32,
     pub count: u32,
     pub healthy: [f32; 3],
     pub dry: [f32; 3],
-    /// What its head says of its kind: sway, density, mesh height.
+    /// What its row says of its kind: sway, density, mesh height.
     pub kind: [f32; 3],
+    /// The rows of its material run.
+    pub materials: u16,
 }
 
 /// What the host says of a frame beside the rows.
@@ -132,6 +134,7 @@ impl Details {
             healthy: [0.2, 0.6, 0.1],
             dry: [0.6, 0.5, 0.2],
             kind: [0.75, 0.9, 1.25],
+            materials: 2,
         };
         let chunks = [
             chunk(casts, [-4.0, 0.0, -4.0, 4.0, 1.0, 4.0], 40.0, 2, 3),
@@ -184,27 +187,22 @@ impl Details {
         common::row(self.chunks[at].handle) as u32
     }
 
-    /// Chunk `at`'s head and instances in [`Details::slots`], as the host half lays a range out: instance `i` at
-    /// the chunk's box's low corner plus `i` metres along x, in the terrain's own space.
+    /// Chunk `at`'s instances in [`Details::slots`], as the host half lays a range out: instance `i` at the
+    /// chunk's box's low corner plus `i` metres along x, in the terrain's own space (the terrain stands upright at
+    /// [`CORNER`]).
     pub fn fill(&mut self, at: usize) {
         let chunk = self.chunks[at];
         let row = self.row(at);
-        let head = (chunk.first - 1) as usize * DETAIL_SLOT_WORDS;
-        self.slots[head..head + DETAIL_SLOT_WORDS].fill(0);
-        self.slots[head + DETAIL_HEAD_ROW] = row;
-        self.slots[head + DETAIL_HEAD_WIND] = chunk.kind[0].to_bits();
-        self.slots[head + DETAIL_HEAD_DENSITY] = chunk.kind[1].to_bits();
-        self.slots[head + DETAIL_HEAD_HEIGHT] = chunk.kind[2].to_bits();
         for i in 0..chunk.count {
             let slot = (chunk.first + i) as usize * DETAIL_SLOT_WORDS;
-            let own = [0, 1, 2].map(|k| chunk.bounds[k] - SHAPE.origin[k]);
+            let own = [0, 1, 2].map(|k| chunk.bounds[k] - CORNER[k]);
             let m = matrix([own[0] + i as f32, own[1], own[2]], 0.5);
             for (word, value) in self.slots[slot..slot + DETAIL_SLOT_WORDS].iter_mut().zip(m) {
                 *word = value.to_bits();
             }
             self.slots[slot + DETAIL_INSTANCE_RANDOM] = (i as f32 / 8.0).to_bits();
             self.slots[slot + DETAIL_INSTANCE_NOISE] = (0.25 + i as f32 / 8.0).to_bits();
-            self.slots[slot + DETAIL_INSTANCE_HEAD] = chunk.first - 1;
+            self.slots[slot + DETAIL_INSTANCE_ROW] = row;
             self.slots[slot + 15] = 0;
         }
     }
@@ -219,8 +217,13 @@ impl Details {
         self.put(at, TerrainDetail::distance.index(), chunk.distance);
         self.put(at, TerrainDetail::mesh.index(), mesh);
         self.put(at, TerrainDetail::material.index(), material);
-        self.put(at, TerrainDetail::healthy.index(), [h[0], h[1], h[2], chunk.first as f32]);
+        self.put(at, TerrainDetail::healthy.index(), [h[0], h[1], h[2], 0.0]);
         self.put(at, TerrainDetail::dry.index(), [d[0], d[1], d[2], 0.0]);
+        self.put(at, TerrainDetail::first_instance.index(), chunk.first);
+        self.put(at, TerrainDetail::sway.index(), chunk.kind[0]);
+        self.put(at, TerrainDetail::density.index(), chunk.kind[1]);
+        self.put(at, TerrainDetail::mesh_height.index(), chunk.kind[2]);
+        self.put(at, TerrainDetail::material_count.index(), chunk.materials);
         self.put(at, TerrainDetail::instance_count.index(), chunk.count);
         self.put(at, TerrainDetail::instances.index(), ARENA);
         self.put(at, TerrainDetail::flags.index(), chunk.flags);

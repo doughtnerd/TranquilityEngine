@@ -3,7 +3,8 @@
 A project for the reference harness (`tools/render-core-frame/`, task S0d-1) whose picture on Babylon's path uses only
 what the core frame draws at this milestone: one cascaded sun that casts, the built-in terrain as the ground that
 receives (four tiles, two splat layers, a grass detail; on one tile the grass sways in a wind zone's wind and casts, and
-stones stand on the rock), and a few built-in lit opaque blocks and boulders standing on it.
+stones stand on the rock; and a fifth terrain, the outcrop, that its node turns and scales), and a few built-in lit
+opaque blocks and boulders standing on it.
 It serves the core-frame task **D17a** (terrain patches: the quadtree's levels of detail, the stitched edges, the splat
 blend, the details). Every file here but this README is made by `node tools/render-core-frame/fixtures/terrain3d.mjs`;
 change the script and run it again, never the files. `node --test tools/render-core-frame/` checks that the files are the
@@ -55,6 +56,19 @@ still. A `WindZone` node (`Wind`) blows along +X, the screen's right: 4 m/s, tur
 camera is 6 m inside the tiles' south edge, so the grass's last metres (it shrinks away over 24 to 30 m from the
 camera) and the ground past them are both in the frame.
 
+**The outcrop** (CM3 seam S0j: the core's layout revision 13, a terrain follows its node's whole matrix). The fixture
+**gains a fifth terrain; none of the four tiles is turned** (a tile stands at its key × the size and its patches take
+its neighbours' levels, so a turned tile would break the grid the four are there to show). `outcrop` is a terrain on its
+own (no `tile` key): 8 × 8 m of its own on 65 samples (2 × 2 leaf patches) with a 2.4 m height range, a mound off its
+middle with a ridge running from it. Its node turns it 35° about the up axis, tips its far edge 12° up and scales it
+1.5 along its x, 1.25 up and 0.75 along its z: 12 × 6 m on the ground, a mound 3 m tall, the middle of its sheet 0.4 m
+under the ground at (144, 36), so one edge rises out of the ground and the other sinks into it. It stands 34 m from the
+camera in the right half, inside the 40 m the shadows reach. Its two layers are the tiles' (grass, and rock where it is
+high); its grass is the tiles' clump, swaying and casting, to 120 m (so none of it fades where it stands). The layout
+check (`outcropProblems`) refuses an outcrop whose sheet's corners or summit leave the frame at a station, one the
+ground hides, one that does not rise out of the ground, one that hides an object's upper half from the camera, and a
+node that is not turned about two axes or that scales two axes alike.
+
 **Levels of detail.** The nearest tiles' near patches are the finest the tree has, the farthest tiles are one patch each,
 and the ones between differ: the layout check estimates them with a port of `quadtree.ts`'s split rule (`lodLevels`; the
 engine's selection, with its balance pass and frustum cull, decides what is drawn) and refuses a layout in which the levels
@@ -68,6 +82,7 @@ them, and level 0 (the whole tile one patch) for the far tiles.
 | `tile-1-0` | `Terrain`, key [1, 0], at (128, 0, 0) | the near tile at x 128 to 256 (the right half); it shares an edge with `tile-0-0` that runs away from the camera; its grass sways and casts, its rock grows stones |
 | `tile-0-1` | `Terrain`, key [0, 1], at (0, 0, 128) | the far tile, patches coarse and one level: the stitched edges against the near tiles |
 | `tile-1-1` | `Terrain`, key [1, 1], at (128, 0, 128) | the farthest tile |
+| `outcrop` | `Terrain`, no key, turned 35° about the up axis and tipped 12°, scaled 1.5 × 1.25 × 0.75 | a terrain that follows its node's whole matrix (seam S0j): its patches, its normals, its shadows and its grass, 34 m out in the right half |
 | `near-block` | cube, tipped 30° | a 1.4 m block 9 m out |
 | `post` | cube 0.8 × 5 × 0.8 | a 5 m post: a long shadow across the relief |
 | `boulder` | sphere 2.4 m | a boulder on a slope |
@@ -108,7 +123,8 @@ loads stop a frame or two apart, and the report says where a capture's `Time.tim
    core drew bare ground there). In the left half the blades stand where Babylon's stand: the instances are the
    plugin's own, the same on both paths.
 2. **Stones present**, in the right half only, on the rock: small grey cubes to 40 m, lit as the boulders are.
-3. **Absent past the distance.** No blade stands past 30 m from the camera and no stone past 40 m, on either path;
+3. **Absent past the distance.** No blade of a tile's stands past 30 m from the camera (the outcrop's grass, 28 to
+   40 m out, is its own kind: point 4 of the next section) and no stone past 40 m, on either path;
    over the last 6 m (24 to 30 m) the blades shrink towards their roots instead of ending in a line, and from 7.5 m
    out fewer of them are kept (the kept share falls to 0.35 of the tier's at 30 m), each shrinking away in its turn.
    A straight edge of full-height grass at 30 m, or blades that end at a tile's or a 64 m chunk's edge, is a fault.
@@ -135,6 +151,49 @@ loads stop a frame or two apart, and the report says where a capture's `Time.tim
    main camera's distance, as the picture's is).
 7. **Nothing said.** Neither run's notes hold a warning that names the terrain or its details (before this task the
    core frame said once that it does not draw a terrain's details), nor an error of the core's.
+
+## What a report must show of the matrix
+
+Nothing in the repository's tests runs the terrain's or the details' shaders: that a turned, scaled terrain is drawn
+where its node puts it is checked on the CPU (the core's rows, patches, planes and boxes against a twin, the matrix
+arithmetic of the details' instance with naga's evaluator), and what it looks like is this section's to show, on a
+machine with a GPU. The same two runs as above (`run.mjs --project terrain3d`, then with `--no-pause --warm 90`); in
+`report.txt` and the core's `canvas.png` at `scene` and at `yaw15`:
+
+1. **The outcrop is there, where Babylon draws it.** A grassy slab with a rocky mound, 34 m out in the right half,
+   lying across the view at an angle (its long side runs from the lower left to the upper right of its place), its far
+   edge raised and its near edge in the ground. Before this seam the core drew it upright and unscaled at its node's
+   place (an 8 × 8 m square with a 2.4 m mound, said once as "turned or scaled by its node"): a square slab square to
+   the tiles is that fault. The core against Babylon on `scene_colour` reads over the outcrop what it reads over the
+   tiles around it, and the difference image shows no outline of the slab.
+2. **Its patches meet.** No crack between its four leaf patches or along a stitched edge, and its skirts hang under
+   its edges (down its own up axis, which is tipped: a skirt that hangs straight down the world's is a fault, seen as
+   a wall under its raised edge that leans away from the slab).
+3. **It is lit by its own normals.** The mound's side towards the sun (the camera's upper right) is lighter than the
+   side away from it, as on Babylon; the slab's flat part is lit as a plane tipped 12° towards the camera is, not as
+   the tiles' ground is. A terrain scaled by axis has its normals through the inverse transpose of its matrix: a mound
+   whose shading is that of a taller or flatter mound than the one drawn (the core's against Babylon's differs over
+   the mound's flanks and nowhere on the flat) is that fault.
+4. **Its grass stands in its axes.** The blades on the slab stand along the slab's up axis (tipped with it, not
+   upright), are 1.25 times a tile's blades' height and wider along the slab's long side, lean with the wind in both
+   runs and stand where Babylon's stand. Blades that stand upright through a tipped slab, that float over it or sink
+   under it, or that stand in an 8 × 8 m square beside it, are a fault. None of it fades or thins away visibly (its
+   kind's distance is 120 m).
+5. **It casts and receives.** In the `scene/shadows` set the cascade that covers 34 m holds the outcrop (its mound
+   and its raised edge) in the core's `shadow.cascades` layer where Babylon's map holds it, at the slab's turn; the
+   lit picture has the mound's shadow on the slab and the raised edge's shadow on the ground behind it (away from the
+   sun: to the screen's left), and the tiles' ground's shadows and the stones' fall across the slab. A shadow shaped
+   like an upright square, a shadow with holes where a patch was left out (the shadows choose their own patches by
+   texel, R136, with the slab's spacing as it lies in the world), or a slab with no shadow at all, is a fault. The
+   grass's shadows lie on the slab between its blades.
+6. **Nothing said.** Neither run's notes hold "turned or scaled by its node" (the warning left with this seam), a
+   line naming the outcrop, or an error of the core's (a terrain whose material row is not live, or whose matrix is no
+   number, is counted there).
+
+At `yaw15` the same, with the outcrop nearer the picture's middle. What these runs do not show of the matrix: a
+terrain mirrored by its node (a negative scale: the core draws its triangles the other way round, which only its
+tests see), and a terrain that moves, turns or is scaled between frames (its shadow maps are drawn again when its row
+is written, R137: seen in the host's tests, not here).
 
 What these runs do not show: motion vectors (the fixture's sets are `shadows` and `colour`, and the clock is stopped
 before a capture, so the grass's velocity is 0 in every one), and the grass in motion from frame to frame.

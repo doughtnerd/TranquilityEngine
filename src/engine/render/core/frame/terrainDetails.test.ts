@@ -151,12 +151,16 @@ interface Row {
   distance: number;
   mesh: number;
   material: number;
+  materials: number;
   first: number;
   count: number;
   buffer: number;
   kind: number;
   healthy: number[];
   dry: number[];
+  sway: number;
+  density: number;
+  meshHeight: number;
 }
 
 function rows(): Row[] {
@@ -171,12 +175,17 @@ function rows(): Row[] {
       distance: t.distance[row]!,
       mesh: t.mesh[row]! & HANDLE_INDEX_MASK,
       material: t.material[row]! & HANDLE_INDEX_MASK,
-      first: t.healthy[row * 4 + 3]!,
+      materials: t.materialCount[row]!,
+      first: t.firstInstance[row]!,
       count: t.instanceCount[row]!,
       buffer: t.instances[row]!,
       kind: t.kind[row]!,
-      healthy: Array.from(t.healthy.subarray(row * 4, row * 4 + 3)),
-      dry: Array.from(t.dry.subarray(row * 4, row * 4 + 3)),
+      // (all four lanes: the fourth is spare, and holds nothing since revision 13)
+      healthy: Array.from(t.healthy.subarray(row * 4, row * 4 + 4)),
+      dry: Array.from(t.dry.subarray(row * 4, row * 4 + 4)),
+      sway: t.sway[row]!,
+      density: t.density[row]!,
+      meshHeight: t.meshHeight[row]!,
     });
   }
   return out;
@@ -259,8 +268,8 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
       expect(meshes.flags[r.mesh]! & MESH_FLAGS.LIVE).not.toBe(0);
       expect(r.buffer).not.toBe(0);
       expect(r.count).toBeGreaterThan(0);
-      // the slot of its first instance: a whole number past slot 0 and its head
-      expect(Number.isInteger(r.first) && r.first >= 2).toBe(true);
+      // the slot of its first instance (its own column): past slot 0, which is nobody's
+      expect(r.first).toBeGreaterThanOrEqual(1);
       // its box is around its terrain's ground (which stands at the node's place), grown by what an instance reaches
       expect(r.bounds[0]!).toBeGreaterThanOrEqual(AT[0] - 4);
       expect(r.bounds[3]!).toBeLessThanOrEqual(AT[0] + SIZE + 4);
@@ -270,10 +279,13 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
       expect(r.bounds[4]!).toBeLessThanOrEqual(AT[1] + HEIGHT + 4);
       expect(r.bounds[3]! - r.bounds[0]!).toBeGreaterThan(8);
     }
-    // one buffer for all of them, and no two rows' runs of slots (a head, then the instances) meet
+    // one buffer for all of them, and no two rows' runs of slots (an instance a slot, and no slot between two runs:
+    // a run has no head) meet
     expect(new Set([...grass, ...cubes].map((r) => r.buffer)).size).toBe(1);
-    const runs = [...grass, ...cubes].map((r) => [r.first - 1, r.first + r.count] as const).sort((a, b) => a[0] - b[0]);
+    const runs = rows().map((r) => [r.first, r.first + r.count] as const).sort((a, b) => a[0] - b[0]);
     for (let i = 1; i < runs.length; i++) expect(runs[i]![0]).toBeGreaterThanOrEqual(runs[i - 1]![1]);
+    expect(runs[0]![0]).toBe(1);
+    expect(runs.some((run, i) => i > 0 && run[0] === runs[i - 1]![1]), "two runs touch").toBe(true);
 
     // The grass: the plugin's clump, one mesh row for every chunk, with its colours as a stream; a material row of its
     // own, seen from both sides; it casts, as its kind says; tinted white where healthy, grey where dry.
@@ -288,8 +300,15 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
     expect(materials.metallic[g.material]).toBe(0);
     expect(g.flags).toBe(TERRAIN_DETAIL_FLAGS.LIVE | TERRAIN_DETAIL_FLAGS.CASTS);
     expect(g.kind).toBe(0);
-    expect(g.healthy).toEqual([1, 1, 1]);
+    expect(g.healthy).toEqual([1, 1, 1, 0]);
     expect(g.dry[0]).toBeCloseTo(0.2158, 3); // #808080, linear
+    expect(g.dry[3]).toBe(0);
+    // what a head slot held until revision 13, in the row's own columns: the kind's sway, the tier's density, the
+    // clump's height; and its material run's rows (one surface)
+    expect(g.sway).toBeCloseTo(0.75, 6);
+    expect(g.density).toBeCloseTo(Graphics.tier.detailDensity ?? 1, 6);
+    expect(g.meshHeight).toBeCloseTo(clump.height, 6);
+    expect(g.materials).toBe(1);
 
     // The cubes: a model's mesh (the built-in cube, with its UVs), another mesh and material row; they cast nothing.
     const c = cubes[0]!;
@@ -298,6 +317,9 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
     expect(meshes.indexCount[c.mesh]).toBe(36);
     expect(c.flags).toBe(TERRAIN_DETAIL_FLAGS.LIVE);
     expect(c.kind).toBe(2); // the terrain's third kind, after its first layer's two
+    // its material run: a row a surface (the cube's six faces are one surface, and each names slot 0 of the run)
+    expect(c.materials).toBe(1);
+    for (let i = 0; i < meshes.submeshCount[c.mesh]!; i++) expect(submeshes.materialSlot[meshes.submeshFirst[c.mesh]! + i]).toBeLessThan(c.materials);
 
     // The clump with a material asset: the asset's surface (its roughness), still seen from both sides.
     const b = bladeRows()[0]!;
@@ -308,22 +330,16 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
     expect(said()).toEqual([]);
   });
 
-  it("writes a chunk's head and instances into the buffer as the core reads them", async () => {
+  it("writes a chunk's instances into the buffer as the core reads them, each naming its row", async () => {
     const world = World.require();
     await scene();
     const s = await start(world);
     await settled(s, world);
-    const r = grassRows()[0]!;
-    const { floats, words } = await readBack(s, world, r.buffer, r.first - 1, 3);
-    // the head: its row, the kind's sway, the tier's density, the clump's height
-    expect(words[0]).toBe(r.row);
-    expect(floats[1]).toBeCloseTo(0.75, 6);
-    expect(floats[2]).toBeCloseTo(Graphics.tier.detailDensity ?? 1, 6);
-    expect(floats[3]).toBeCloseTo(grassClump().height, 6);
-    expect([...words.subarray(4, 16)]).toEqual(new Array(12).fill(0));
-    // two instances: each a matrix in the terrain's own space, inside the row's box once at the terrain's place, whose
-    // `w` lanes hold its two values (0 to 1), its head's slot and 0
-    for (const at of [16, 32]) {
+    const r = grassRows().find((row) => row.count >= 2)!;
+    const { floats, words } = await readBack(s, world, r.buffer, r.first, 2);
+    // two instances, from the row's first slot (no head before them): each a matrix in the terrain's own space, inside
+    // the row's box once at the terrain's place, whose `w` lanes hold its two values (0 to 1), its row of table 30 and 0
+    for (const at of [0, 16]) {
       const place = [floats[at + 12]! + AT[0], floats[at + 13]! + AT[1], floats[at + 14]! + AT[2]];
       for (let k = 0; k < 3; k++) {
         expect(place[k]!).toBeGreaterThanOrEqual(r.bounds[k]!);
@@ -336,8 +352,11 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
       expect(floats[at + 3]!).toBeLessThan(1);
       expect(floats[at + 7]!).toBeGreaterThanOrEqual(0);
       expect(floats[at + 7]!).toBeLessThanOrEqual(1);
-      expect([words[at + 11], words[at + 15]]).toEqual([r.first - 1, 0]);
+      expect([words[at + 11], words[at + 15]]).toEqual([r.row, 0]);
     }
+    // the last of the run is its own too
+    const last = await readBack(s, world, r.buffer, r.first + r.count - 1, 1);
+    expect(last.words[11]).toBe(r.row);
     // slot 0 is nobody's: zeros
     const zero = await readBack(s, world, r.buffer, 0, 1);
     expect([...zero.words]).toEqual(new Array(16).fill(0));
@@ -485,10 +504,11 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
     expect(after.map((r) => [r.row, r.first, r.count])).toEqual(before.map((r) => [r.row, r.first, r.count]));
     expect(new Set(after.map((r) => r.buffer)).size).toBe(1);
     const written = write.mock.calls.filter((c) => c[0] === after[0]!.buffer).reduce((sum, c) => sum + c[2].byteLength, 0);
-    expect(written).toBe(after.reduce((sum, r) => sum + (r.count + 1) * DETAIL_SLOT_BYTES, 0));
+    // (an instance a slot, and nothing else: no head)
+    expect(written).toBe(after.reduce((sum, r) => sum + r.count * DETAIL_SLOT_BYTES, 0));
     const r = grassRows()[0]!;
-    const { words } = await readBack(s, world, r.buffer, r.first - 1, 2);
-    expect([words[0], words[16 + 11]]).toEqual([r.row, r.first - 1]);
+    const { words } = await readBack(s, world, r.buffer, r.first, 1);
+    expect(words[11]).toBe(r.row);
     await eventually(s, world, () => grassRows().some((g) => inViews(s, g)), "the grass drawn on the new device");
     expect(said()).toEqual([]);
   });

@@ -13,7 +13,7 @@ macro_rules! table {
 /// The layout's constants the texts name.
 const LAYOUT: &[(&str, u32)] = table! {
     TERRAIN_FRAME_PATCHES_AT
-    TERRAIN_ORIGIN TERRAIN_FLAGS TERRAIN_SIZE TERRAIN_HEIGHT TERRAIN_SAMPLES TERRAIN_LAYER_COUNT TERRAIN_TRIPLANAR
+    TERRAIN_WORLD TERRAIN_WORLD_WORDS TERRAIN_FLAGS TERRAIN_SIZE TERRAIN_HEIGHT TERRAIN_SAMPLES TERRAIN_LAYER_COUNT TERRAIN_TRIPLANAR
     TERRAIN_GEOMETRY_FLAGS TERRAIN_LAYERS TERRAIN_LAYER_WORDS TERRAIN_LAYERS_MOST
     TERRAIN_HAS_ALBEDO TERRAIN_HAS_NORMAL TERRAIN_SPLAT_0 TERRAIN_SPLAT_1
     TERRAIN_PATCH_ORIGIN TERRAIN_PATCH_SPAN TERRAIN_PATCH_SKIRT TERRAIN_PATCH_TERRAIN TERRAIN_PATCH_WORDS
@@ -49,6 +49,10 @@ fn the_records_fit_what_the_layout_says_they_hold() {
     // a terrain's record: its last layer ends where the record does
     assert_eq!(l::TERRAIN_LAYERS + l::TERRAIN_LAYERS_MOST * l::TERRAIN_LAYER_WORDS, l::TERRAIN_RECORD_WORDS);
     assert!(l::TERRAIN_GEOMETRY_FLAGS < l::TERRAIN_LAYERS && l::TERRAIN_TRIPLANAR < l::TERRAIN_GEOMETRY_FLAGS);
+    // its matrix is its first twelve words (three axes and a place, three words each), then its flags
+    assert_eq!((l::TERRAIN_WORLD, l::TERRAIN_WORLD_WORDS), (0, 12));
+    assert_eq!(l::TERRAIN_WORLD + l::TERRAIN_WORLD_WORDS, l::TERRAIN_FLAGS);
+    assert_eq!(l::TERRAIN_RECORD_WORDS, 52);
     // the table's layers, each a tint and a tiling
     assert_eq!(l::TERRAIN_LAYERS_MOST * l::TERRAIN_LAYER_WORDS, 32);
     assert_eq!(l::TERRAIN_PATCH_TERRAIN + 1, l::TERRAIN_PATCH_WORDS);

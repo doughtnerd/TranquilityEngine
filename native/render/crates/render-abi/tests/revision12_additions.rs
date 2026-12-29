@@ -434,8 +434,9 @@ fn revision_12_adds_no_table_no_record_and_no_export_and_is_another_version() {
     assert_ne!(ABI_VERSION, REVISION_11);
     // the view's layers name both their readers (task O1's occlusion beside the lights loop): an annotation, which
     // is in no version (the `ABI_VERSION` `layouts.md` names, which `layouts_doc.rs` compares, stands with it)
-    // (0x3ea2_9ab8 until `packet_flags::NEW_PAGE`, task FX20)
-    assert_eq!(ABI_VERSION, 0x634e_d689);
+    // (0x3ea2_9ab8 until `packet_flags::NEW_PAGE`, task FX20; 0x634e_d689 was revision 12's, until revision 13:
+    // revision13_additions.rs)
+    assert_ne!(ABI_VERSION, 0x634e_d689);
     let layers = render_abi::ViewParams::DESC
         .columns
         .iter()

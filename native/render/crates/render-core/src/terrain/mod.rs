@@ -29,13 +29,19 @@
 //! columns name textures, because a host buffer has no content version and there are 64 of them at most, and
 //! because a texture is filtered by the hardware across its mip chain where a buffer would be filtered by hand a
 //! texel at a time. A draw has two textures of its own, which the two arrays take; the other three are a material
-//! row's own textures, which every template binds for both stages. Table 28 has no column for that row, so
-//! [`plan`] finds it by the handles it holds (its notes).
+//! row's own textures, which every template binds for both stages: the row the terrain's own row names
+//! (`Terrain.material`, layout revision 13).
+//!
+//! # A terrain's matrix
+//!
+//! A terrain follows its node's whole matrix (`Terrain.world`, layout revision 13; the review's K34): place, turn
+//! and scale. [`placing`] says what that changes and what it leaves in the terrain's own space; the chunks place a
+//! vertex and turn a normal from the record's twelve words. **A scale that differs by axis** is drawn exactly; what
+//! it bends is the plugin's choice of a camera's patches, which measures a patch's error in the terrain's own space
+//! (`layouts.md` section 20, "A terrain's matrix").
 //!
 //! # What the core does not know
 //!
-//! - **A terrain's turn or scale.** Table 28 holds an origin, no matrix: a terrain is drawn axis-aligned at its
-//!   corner. The host half says so once for a terrain node that is turned or scaled.
 //! - **A patch's span along z** when a terrain is not square: table 29's `span` is one number, read as the span
 //!   along x; the span along z follows from the terrain's shape (a patch is as many cells along each).
 
@@ -44,6 +50,7 @@ pub mod details;
 pub mod feed;
 pub mod grid;
 pub mod layout;
+pub mod placing;
 pub mod plan;
 pub mod select;
 

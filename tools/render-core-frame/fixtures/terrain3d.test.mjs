@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, harnessProject } from "../project.mjs";
 import { writeFiles } from "./instances3d.mjs";
-import { CAMERA, FIXTURE_DIR, GRASS, STONES, TILE, WIND, WINDY, decodeSamples, differences, files, grassWeight, groundAt, groundHeight, layoutProblems, lodLevels, lodMap, objects, tileName } from "./terrain3d.mjs";
+import { CAMERA, FIXTURE_DIR, GRASS, OUTCROP, STONES, TILE, WIND, WINDY, decodeSamples, differences, files, grassWeight, groundAt, groundHeight, layoutProblems, lodLevels, lodMap, objects, outcropAt, outcropNode, outcropProblems, outcropSummit, tileName } from "./terrain3d.mjs";
 
 const read = (path) => readFileSync(join(FIXTURE_DIR, path), "utf8");
 const json = (path) => JSON.parse(read(path));
@@ -67,7 +67,10 @@ test("terrain3d: the camera is low and the levels of detail differ near and far:
 
 test("terrain3d: four tiles of 129 samples a side meet edge to edge: the node at its key × the size, equal sizes and resolutions, shared edge samples", async () => {
   const scene = json("scenes/main.scene.json");
-  const tiles = scene.nodes.filter((n) => n.components.some((c) => c.type === "engine.Terrain"));
+  const terrains = scene.nodes.filter((n) => n.components.some((c) => c.type === "engine.Terrain"));
+  // (the fifth terrain, the outcrop, is no tile: it has no key)
+  const tiles = terrains.filter((n) => n.components.find((c) => c.type === "engine.Terrain").data.tile !== undefined);
+  assert.deepEqual(terrains.filter((n) => !tiles.includes(n)).map((n) => n.name), [OUTCROP.name]);
   assert.equal(tiles.length, 4);
   const seen = new Set();
   const heights = new Map();
@@ -142,6 +145,55 @@ test("terrain3d: each terrain file is what the loader reads: myco.terrain@1, 2�
   assert.ok(grassWeight(0, 0) >= 0 && grassWeight(128, 128) <= 1);
 });
 
+test("terrain3d: the outcrop is a terrain on its own that its node turns about two axes and scales by axis, in the frame, clear of the ground and inside the shadows' reach, growing grass that sways and casts (CM3 seam S0j)", async () => {
+  const scene = json("scenes/main.scene.json");
+  const node = scene.nodes.find((n) => n.name === OUTCROP.name);
+  const [transform, terrain] = node.components;
+  assert.equal(terrain.type, "engine.Terrain");
+  assert.equal(terrain.data.tile, undefined, "no tile: a terrain on its own");
+  assert.equal(terrain.data.castShadows, true);
+  // The node: a place, a turn that is about no single axis of the world, and three scales that all differ.
+  const expected = outcropNode();
+  assert.deepEqual(transform.data.position, expected.position);
+  assert.deepEqual(transform.data.scale, [...OUTCROP.scale]);
+  assert.equal(new Set(transform.data.scale).size, 3);
+  const [qx, qy, qz, qw] = transform.data.rotation;
+  assert.ok(Math.abs(Math.hypot(qx, qy, qz, qw) - 1) < 1e-6, "a unit quaternion");
+  assert.ok(Math.abs(qx) > 0.05 && Math.abs(qy) > 0.2, `turned about the up axis and tipped: ${transform.data.rotation}`);
+  // Its file: what the loader reads, 65 samples a side (2 × 2 leaf patches), a splat map as large, two layers.
+  const t = json(assetPath(terrain.data.terrain));
+  assert.deepEqual(Object.keys(t), ["format", "size", "height", "heightmap", "splat", "layers", "triplanarAngle"]);
+  assert.deepEqual([t.format, t.size, t.height], ["myco.terrain@1", [OUTCROP.size, OUTCROP.size], OUTCROP.height]);
+  const h = await png(assetPath(t.heightmap)), s = await png(assetPath(t.splat[0]));
+  assert.deepEqual([h.width, h.height, h.channels, h.depth], [OUTCROP.resolution, OUTCROP.resolution, 1, 16]);
+  assert.deepEqual([s.width, s.height, s.channels, s.depth], [OUTCROP.resolution, OUTCROP.resolution, 4, 8]);
+  assert.ok(Math.max(...h.samples) > 0.85 * 65535 && Math.min(...h.samples) < 0.2 * 65535, "a mound over a low sheet");
+  let grass = 0, rock = 0;
+  for (let i = 0; i < s.samples.length; i += 4) {
+    assert.equal(s.samples[i] + s.samples[i + 1], 255);
+    if (s.samples[i] > 128) grass++;
+    else rock++;
+  }
+  assert.ok(grass > rock && rock > s.samples.length / 4 / 20, `grass at ${grass} texels, rock at ${rock}`);
+  // Its grass: the tiles' clump, swaying and casting, to a distance none of it fades at.
+  assert.deepEqual(t.layers[0].details, [{ ...GRASS, distance: OUTCROP.grassDistance, castShadows: true, wind: 1 }]);
+  assert.equal(t.layers[1].details, undefined);
+  const far = Math.max(...[[0, 0], [OUTCROP.size, 0], [0, OUTCROP.size], [OUTCROP.size, OUTCROP.size]].map(([u, v]) => Math.hypot(...outcropAt(u, v).map((x, k) => x - CAMERA.position[k]))));
+  // (the plugin hands the kind's distance over the node's up scale, and the shader fades over its last fifth)
+  assert.ok(far < 0.8 * (OUTCROP.grassDistance / OUTCROP.scale[1]), `its farthest corner is ${far} m from the camera`);
+  // Where it stands: its summit in the frame and clear of the ground, and its middle inside the harness's shadow distance.
+  assert.deepEqual(outcropProblems(), []);
+  const [su, sv] = outcropSummit(), summit = outcropAt(su, sv);
+  assert.ok(summit[1] - groundAt(summit[0], summit[2]) > 2, "its summit stands over the ground");
+  const middle = outcropAt(OUTCROP.size / 2, OUTCROP.size / 2);
+  assert.ok(Math.hypot(middle[0] - CAMERA.position[0], middle[2] - CAMERA.position[2]) < HARNESS_SHADOW_TIER_VALUES.shadowDistance, "inside the shadows' reach");
+  // The check refuses an outcrop that is not turned, one scaled alike along two axes, and one moved out of the frame.
+  const at = outcropNode();
+  assert.ok(outcropProblems(undefined, 0.03, OUTCROP, { ...at, rotation: [0, 0] }).some((p) => /not turned about two axes/.test(p)));
+  assert.ok(outcropProblems(undefined, 0.03, OUTCROP, { ...at, scale: [1.5, 1.5, 0.75] }).some((p) => /not each scaled apart/.test(p)));
+  assert.ok(outcropProblems(undefined, 0.03, OUTCROP, { ...at, position: [at.position[0] + 60, at.position[1], at.position[2]] }).some((p) => /leaves the frame/.test(p)));
+});
+
 test("terrain3d: only what the core frame draws: one cascaded sun, terrain tiles with a grass cutout detail, built-in lit opaque blocks, no post effects, no sky, no water", () => {
   const scene = json("scenes/main.scene.json");
   const components = scene.nodes.flatMap((n) => n.components.map((c) => ({ node: n.name, ...c })));
@@ -164,7 +216,7 @@ test("terrain3d: only what the core frame draws: one cascaded sun, terrain tiles
   for (const c of of("engine.Terrain")) {
     assert.equal(c.data.castShadows, true);
     assert.equal(c.data.contributeGI, false, "no baked lighting");
-    assert.deepEqual(Object.keys(c.data).sort(), ["castShadows", "contributeGI", "lodBias", "terrain", "tile"]);
+    assert.deepEqual(Object.keys(c.data).sort(), c.node === OUTCROP.name ? ["castShadows", "contributeGI", "lodBias", "terrain"] : ["castShadows", "contributeGI", "lodBias", "terrain", "tile"]);
   }
   for (const c of of("engine.MeshRenderer")) {
     assert.ok(["builtin:cube", "builtin:sphere"].includes(c.data.mesh), c.node);
@@ -205,4 +257,7 @@ test("terrain3d: the README names every tile and object and gives the harness's 
   // and what a report must show of the details (task D17a part 2), with the run whose clock is not 0
   assert.match(readme, /## What a report must show of the details/);
   assert.match(readme, /--no-pause/);
+  // and the outcrop, with what a report must show of a terrain's matrix (CM3 seam S0j)
+  assert.ok(readme.includes(`\`${OUTCROP.name}\``));
+  assert.match(readme, /## What a report must show of the matrix/);
 });

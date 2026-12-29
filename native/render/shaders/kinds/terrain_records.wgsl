@@ -10,15 +10,16 @@
 // (`terrain_surface.wgsl`), so the shading does not change when a patch changes its level.
 
 const TERRAIN_FRAME_PATCHES_AT: u32 = 0u;
-const TERRAIN_ORIGIN: u32 = 0u;
-const TERRAIN_FLAGS: u32 = 3u;
-const TERRAIN_SIZE: u32 = 4u;
-const TERRAIN_HEIGHT: u32 = 6u;
-const TERRAIN_SAMPLES: u32 = 7u;
-const TERRAIN_LAYER_COUNT: u32 = 8u;
-const TERRAIN_TRIPLANAR: u32 = 9u;
-const TERRAIN_GEOMETRY_FLAGS: u32 = 10u;
-const TERRAIN_LAYERS: u32 = 12u;
+const TERRAIN_WORLD: u32 = 0u;
+const TERRAIN_WORLD_WORDS: u32 = 12u;
+const TERRAIN_FLAGS: u32 = 12u;
+const TERRAIN_SIZE: u32 = 13u;
+const TERRAIN_HEIGHT: u32 = 15u;
+const TERRAIN_SAMPLES: u32 = 16u;
+const TERRAIN_LAYER_COUNT: u32 = 17u;
+const TERRAIN_TRIPLANAR: u32 = 18u;
+const TERRAIN_GEOMETRY_FLAGS: u32 = 19u;
+const TERRAIN_LAYERS: u32 = 20u;
 const TERRAIN_LAYER_WORDS: u32 = 4u;
 const TERRAIN_LAYERS_MOST: u32 = 8u;
 const TERRAIN_HAS_ALBEDO: u32 = 4u;
@@ -44,14 +45,29 @@ fn terrain_of(instance: u32) -> u32 {
     return terrain_frame[terrain_frame[TERRAIN_FRAME_PATCHES_AT] + instance * TERRAIN_PATCH_WORDS + TERRAIN_PATCH_TERRAIN];
 }
 
-// The unit normal a height map's texel holds in its blue and alpha: x and z as a byte each, 128 for 0, 127 a unit.
+// The matrix of the terrain whose record is at word `t` (layout revision 13, `Terrain.world`): the terrain's own space
+// to the world. The record holds its three axes and then its place, three words each; a terrain's matrix is affine, so
+// the fourth row is 0, 0, 0, 1. The templates place a vertex with it and turn its normal by its cofactors
+// (`world_normal`), and the surface turns the pixel's normal the same way.
+fn terrain_world(t: u32) -> mat4x4f {
+    let a = t + TERRAIN_WORLD;
+    return mat4x4f(
+        vec4f(terrain_f32(a), terrain_f32(a + 1u), terrain_f32(a + 2u), 0.0),
+        vec4f(terrain_f32(a + 3u), terrain_f32(a + 4u), terrain_f32(a + 5u), 0.0),
+        vec4f(terrain_f32(a + 6u), terrain_f32(a + 7u), terrain_f32(a + 8u), 0.0),
+        vec4f(terrain_f32(a + 9u), terrain_f32(a + 10u), terrain_f32(a + 11u), 1.0),
+    );
+}
+
+// The unit normal a height map's texel holds in its blue and alpha, in the terrain's own space: x and z as a byte
+// each, 128 for 0, 127 a unit.
 fn terrain_normal(packed: vec2f) -> vec3f {
     let xz = clamp((packed * 255.0 - vec2f(128.0)) / 127.0, vec2f(-1.0), vec2f(1.0));
     return normalize(vec3f(xz.x, sqrt(max(1.0 - dot(xz, xz), 0.0)), xz.y));
 }
 
-// A vertex of a patch, in the terrain's own space (metres from its corner, height from its lowest), and the matrix
-// that places the terrain.
+// A vertex of a patch, in the terrain's own space (metres from its corner, height from its lowest), its normal in
+// that space too, and the matrix that places the terrain: its node's whole one, with its turn and its scale.
 struct TerrainVertex {
     position: vec3f,
     normal: vec3f,
@@ -80,7 +96,6 @@ fn terrain_vertex(unit: vec3f, instance: u32) -> TerrainVertex {
     var out: TerrainVertex;
     out.position = vec3f(local.x, height, local.y);
     out.normal = terrain_normal(texel.ba);
-    let corner = vec3f(terrain_f32(t + TERRAIN_ORIGIN), terrain_f32(t + TERRAIN_ORIGIN + 1u), terrain_f32(t + TERRAIN_ORIGIN + 2u));
-    out.world = mat4x4f(vec4f(1.0, 0.0, 0.0, 0.0), vec4f(0.0, 1.0, 0.0, 0.0), vec4f(0.0, 0.0, 1.0, 0.0), vec4f(corner, 1.0));
+    out.world = terrain_world(t);
     return out;
 }

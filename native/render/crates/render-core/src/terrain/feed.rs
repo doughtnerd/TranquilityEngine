@@ -2,14 +2,16 @@
 //! R137): a terrain casts without a drawable row, so this tells the shadow plan where the casting terrains are and
 //! when one changed.
 //!
-//! **A terrain is a still caster.** Its box is its whole shape (its size by its height range). It is told as
-//! *changed* (the cascades' and the local maps' still rule) and *touched* (a map that keeps no still casters apart)
+//! **A terrain is a still caster.** Its box is the world box of its whole shape (its size by its height range, as
+//! its matrix places it: the eight corners', `super::placing`). It is told as *changed* (the cascades' and the
+//! local maps' still rule) and *touched* (a map that keeps no still casters apart)
 //!
-//! - in the frame it **comes**: the first frame it is live, casts and can be drawn (its maps bound by a material
-//!   row, as the plan asks: `super::plan`);
-//! - in a frame its row is **written** (the host half writes it when the terrain moves or changes shape, when its
-//!   heights are written again by a sculpt or a tile that arrived, and when a device's maps are given again);
-//! - where it **was**, in the frame it went, stopped casting, moved or changed shape.
+//! - in the frame it **comes**: the first frame it is live, casts and can be drawn (a height map and a live
+//!   material row, as the plan asks: `super::plan`);
+//! - in a frame its row is **written** (the host half writes it when the terrain moves, turns or changes shape,
+//!   when its heights are written again by a sculpt or a tile that arrived, and when a device's maps are given
+//!   again);
+//! - where it **was**, in the frame it went, stopped casting, moved, turned or changed shape.
 //!
 //! A frame in which none of that happens tells nothing, so a kept layer over a terrain stays kept.
 //!
@@ -28,7 +30,7 @@ use render_abi::tables::{frame_flags, FrameSettings};
 use render_abi::{Capacities, Terrain};
 use render_plan::shadows::CasterFeed;
 
-use super::plan::{casting, terrain_rows, Bound, ROWS_MOST};
+use super::plan::{casting, terrain_rows, ROWS_MOST};
 use crate::casters::sources::CasterSource;
 use crate::scene::SceneOut;
 
@@ -41,12 +43,11 @@ pub struct TerrainFeed {
     /// The stage's frame count when the boxes were told.
     followed: u32,
     origin: [f64; 3],
-    bound: Bound,
 }
 
 impl Default for TerrainFeed {
     fn default() -> Self {
-        TerrainFeed { boxes: [[0.0; 6]; ROWS_MOST], held: 0, followed: 0, origin: [0.0; 3], bound: Bound::default() }
+        TerrainFeed { boxes: [[0.0; 6]; ROWS_MOST], held: 0, followed: 0, origin: [0.0; 3] }
     }
 }
 
@@ -94,7 +95,7 @@ impl CasterSource for TerrainFeed {
         let mut held = 0u128;
         if rows > 1 {
             let boxes = &mut self.boxes;
-            casting(&scene, &mut self.bound, &mut |row, b| {
+            casting(&scene, &mut |row, b| {
                 held |= 1 << row;
                 boxes[row] = b;
             });

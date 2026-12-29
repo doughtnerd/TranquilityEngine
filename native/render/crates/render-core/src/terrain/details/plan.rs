@@ -3,9 +3,12 @@
 //!
 //! # What draws
 //!
-//! A row draws when it is `LIVE` with an instance, its terrain's row is live, its mesh's row is live with a vertex
-//! layout the passes know and a submesh, and it names a slot for its first instance. **A frame draws from one
-//! buffer**, the first such a row names; a row that names another is left out.
+//! A row draws when it is `LIVE` with an instance, its terrain's row is live with a matrix
+//! (`terrain::placing`: the details stand in their terrain's axes), its mesh's row is live with a vertex layout the
+//! passes know and a submesh, and it names a slot for its first instance (`TerrainDetail.first_instance`; slot 0 is
+//! no row's). **A frame draws from one buffer**, the first such a row names; a row that names another is left out.
+//! What a row's record holds of its kind (the sway, the tier's density, its mesh's height) is its own columns'
+//! (layout revision 13), and so is the count of its material run ([`Row::material_of`]).
 //!
 //! **In two steps**, because the cameras' draws are planned before a frame's host buffers are to be had
 //! (`passes/scene.rs`' `plan` runs before any kind's `setup`): [`Plan::build`] chooses the rows from the tables
@@ -43,6 +46,7 @@ use super::layout::*;
 use crate::graph::spec::Given;
 use crate::scene::handles::index_of;
 use crate::scene::SceneOut;
+use crate::terrain::placing::Placing;
 use crate::terrain::select::outside;
 use crate::FrameContext;
 
@@ -54,8 +58,8 @@ pub const VIEW_PLANES: usize = 6;
 /// What a frame's details did not draw, by reason.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LeftOut {
-    /// Live rows whose terrain or mesh is not there (a row that is not live, a layout the passes do not know, no
-    /// submesh), that name no slot, or whose range is not inside the buffer.
+    /// Live rows whose terrain or mesh is not there (a row that is not live, a terrain whose matrix is no number, a
+    /// layout the passes do not know, no submesh), that name no slot, or whose range is not inside the buffer.
     pub rows: u32,
     /// Live rows whose buffer is not the one the frame draws from, or was not given to the core.
     pub buffers: u32,
@@ -75,8 +79,12 @@ pub struct Row {
     /// The mesh's submesh rows.
     pub submesh_first: u32,
     pub submesh_count: u32,
-    /// The first material row of its run (a submesh draws with the row its slot is at); 0: the default material.
+    /// The first material row of its run and the run's rows (a submesh draws with the row its slot is at, see
+    /// [`Row::material_of`]); 0: the default material.
     pub material: u32,
+    pub material_count: u32,
+    /// Its terrain's matrix mirrors, and so does every instance of it: its draws turn the front face round.
+    pub mirrored: bool,
     /// Its instances' slots in the buffer.
     pub first: u32,
     pub count: u32,
@@ -87,6 +95,19 @@ pub struct Row {
     pub bounds: [f32; 6],
     /// Metres from the main camera's eye past which nothing of it draws.
     pub distance: f32,
+}
+
+impl Row {
+    /// The material row a submesh of material slot `slot` draws with: the row its slot is at in the row's run, and
+    /// the default material (0) for a row that names none or a slot past the run, as a batch's submesh
+    /// (`Batch.material_count`).
+    pub fn material_of(&self, slot: u16) -> u32 {
+        if self.material == 0 || u32::from(slot) >= self.material_count {
+            0
+        } else {
+            self.material + u32::from(slot)
+        }
+    }
 }
 
 /// What a frame was drawn with.
@@ -126,10 +147,9 @@ pub(super) fn reach(b: &[f32; 6], eye: &[f32; 3]) -> f32 {
     sum.sqrt()
 }
 
-/// The slot a row's `healthy` fourth lane names as its first instance's; `None` for a value that is no slot after
-/// a head: slot 0 is the buffer's zeros, so the first head is slot 1 and the first instance slot 2 at the least.
-pub(super) fn first_slot(lane: f32) -> Option<u32> {
-    (lane.is_finite() && lane >= 2.0 && lane < 16_777_216.0 && lane.fract() == 0.0).then_some(lane as u32)
+/// The rows of a row's material run (`TerrainDetail.material_count`): 0 is read as 1.
+fn material_run(count: u16) -> u32 {
+    u32::from(count).max(1)
 }
 
 /// The frame's details.
@@ -317,9 +337,19 @@ impl Plan {
                 details.column(TerrainDetail::instances),
             )
         };
+        // SAFETY: as `main_eye`'s. The row's own columns of layout revision 13.
+        let (first_instance, sway, density, mesh_height, material_count): (&[u32], &[f32], &[f32], &[f32], &[u16]) = unsafe {
+            (
+                details.column(TerrainDetail::first_instance),
+                details.column(TerrainDetail::sway),
+                details.column(TerrainDetail::density),
+                details.column(TerrainDetail::mesh_height),
+                details.column(TerrainDetail::material_count),
+            )
+        };
         // SAFETY: as `main_eye`'s.
-        let (terrain_flags, terrain_origin): (&[u16], &[[f32; 4]]) =
-            unsafe { (terrains.column(Terrain::flags), terrains.column(Terrain::origin)) };
+        let (terrain_flags, terrain_world): (&[u16], &[[f32; 16]]) =
+            unsafe { (terrains.column(Terrain::flags), terrains.column(Terrain::world)) };
         // SAFETY: as `main_eye`'s.
         let (mesh_bits, layouts, formats, streams, submesh_first, submesh_count) = unsafe {
             (
@@ -346,36 +376,43 @@ impl Plan {
             let terrain_row = index_of(terrain[row]) as usize;
             let mesh_row = index_of(mesh[row]) as usize;
             let material_row = index_of(material[row]) as usize;
-            let first = first_slot(healthy[row][3]);
-            let stands = terrain_row != 0
-                && terrain_flags.get(terrain_row).is_some_and(|&bits| bits & terrain_flags::LIVE != 0);
+            // slot 0 is no row's
+            let first = first_instance[row];
+            // its terrain is live and has a matrix (`terrain::placing`): the details stand in its axes
+            let placing = (terrain_row != 0
+                && terrain_flags.get(terrain_row).is_some_and(|&bits| bits & terrain_flags::LIVE != 0))
+            .then(|| Placing::of(&terrain_world[terrain_row]))
+            .flatten();
             let meshed = mesh_row != 0
                 && mesh_bits.get(mesh_row).is_some_and(|&bits| bits & mesh_flags::LIVE != 0)
                 && mesh_vertex_layout::stride(layouts[mesh_row]).is_some()
                 && submesh_count[mesh_row] != 0;
             let record = DETAIL_FRAME_WORDS + row * DETAIL_ROW_WORDS;
-            if first.is_none()
-                || !stands
-                || !meshed
-                || material_row >= geometry_flags.len()
-                || record + DETAIL_ROW_WORDS > room
-                || self.rows.len() == self.rows.capacity()
-            {
+            let Some(placing) = placing.filter(|_| {
+                first != 0
+                    && meshed
+                    && material_row < geometry_flags.len()
+                    && record + DETAIL_ROW_WORDS <= room
+                    && self.rows.len() < self.rows.capacity()
+            }) else {
                 self.left_out.rows += 1;
                 continue;
-            }
+            };
             self.handle = handle;
             if self.words.len() < record + DETAIL_ROW_WORDS {
                 self.words.resize(record + DETAIL_ROW_WORDS, 0);
             }
             let words = &mut self.words[record..record + DETAIL_ROW_WORDS];
+            words[DETAIL_ROW_WORLD..DETAIL_ROW_WORLD + DETAIL_ROW_WORLD_WORDS].copy_from_slice(&placing.words());
             for k in 0..3 {
-                words[DETAIL_ROW_ORIGIN + k] = terrain_origin[terrain_row][k].to_bits();
                 words[DETAIL_ROW_HEALTHY + k] = healthy[row][k].to_bits();
                 words[DETAIL_ROW_DRY + k] = dry[row][k].to_bits();
             }
             words[DETAIL_ROW_GEOMETRY_FLAGS] = u32::from(geometry_flags[material_row]);
             words[DETAIL_ROW_DISTANCE] = distance[row].to_bits();
+            words[DETAIL_ROW_SWAY] = sway[row].to_bits();
+            words[DETAIL_ROW_DENSITY] = density[row].to_bits();
+            words[DETAIL_ROW_HEIGHT] = mesh_height[row].to_bits();
             self.instances = self.instances.saturating_add(count[row]);
             self.rows.push(Row {
                 row: row as u32,
@@ -387,7 +424,9 @@ impl Plan {
                 submesh_first: submesh_first[mesh_row],
                 submesh_count: u32::from(submesh_count[mesh_row]),
                 material: material_row as u32,
-                first: first.unwrap_or(0),
+                material_count: material_run(material_count[row]),
+                mirrored: placing.mirrors(),
+                first,
                 count: count[row],
                 inside: true,
                 casts: flags[row] & terrain_detail_flags::CASTS != 0,

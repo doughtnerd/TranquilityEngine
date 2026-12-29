@@ -230,6 +230,7 @@ pub(super) fn plan_row<K: Kinds>(
         tables,
         row,
         view,
+        instance_base,
         records,
         buffers,
         left_out: 0,
