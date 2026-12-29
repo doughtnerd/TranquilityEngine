@@ -1,0 +1,134 @@
+# CM3 wave 4 (the exit): the briefs
+
+Wave 4 is the milestone's exit ([the plan](2026-12-core-frame-cm3.md), "Wave 4, the exit"): F12's profile, F11's
+two timed rows, the comparison kind by kind, the smoke spec with a case a kind on the page and in the worker,
+both browser projects, `npm test`, the exit entry, the merge. Everything that draws or times runs on the owner's
+laptop. This file is what is **built here first**, so that the laptop's part is a list of commands that print
+what the exit needs. It is cut from [the survey](2026-12-core-frame-cm3-wave4-survey.md) (read at the commit
+titled "CM3 wave 3: FX31 merged (the review's fixes in the core); wasm; records"; nothing in it was run) and
+rulings R155 to R157. Where this file and the survey differ, this file decides; the survey's `file:line`
+citations are a guide to check.
+
+## What holds for every task of wave 4
+
+Wave 3's rules stand, in [its briefs](2026-12-core-frame-cm3-wave3-briefs.md): "What holds for every task of
+wave 3", "From step 2 on: each agent its own cargo build directory", "From D14b on: logs in a folder of the
+agent's own" (with the rule for host tests beneath it). Read them first. In short, and where it differs:
+
+- **Base:** the commit your launch names by its title; your branch as named here; never push.
+- **No GPU, no browser, no timing here.** `cargo test`, the null device, `node --test`, `tsc`, named Vitest
+  files. A tool or spec you write runs first on the laptop, by someone who cannot ask you what you meant: so it
+  **fails loudly and says what it could not do** (a wrapper that found nothing to wrap, a counter that is
+  absent, a fixture file that is missing), it never prints a figure it did not measure, and your report gives
+  the literal command lines and the line each must print.
+- **The contract of R156** (frozen by this file; X1 builds it, X2 and X4 read it): on a core surface,
+  `World.render.diagnostics().features.coreFrame` gains
+  - `counters`: `{ gpuCulledInstances, indirectDraws, skinnedVertices, terrainPatches, terrainTiles,
+    clusterShadowInstances, clusterShadowLayers, meshesHeld, texturesLive }`, numbers, the last frame's;
+  - `stagesUs`: `{ log, bounds, cull, lists, streams, casters, occlusion, lod, lights, skin, gpu, pipeline }`,
+    whole microseconds of the last plan;
+  - `passUs`: a number, the cascade planner's microseconds.
+  On a worker surface the same three sit in the worker surface's own part beside what it reports today. A
+  reader treats an absent field as "this build does not report it" and says so; it does not read 0.
+- **Heavy commands** (`npm run build:render`, `npx tsc`, the end checks) under
+  `flock -w 3600 /tmp/myco-heavy.lock timeout 1800 <command>`: five agents share 4 cores and 15 GB.
+- **Tests go through the interface callers use** (CLAUDE.md): a spec reads the public `myco` API, the surface's
+  diagnostics, captures and saved files; never an internal by property name.
+- **Report:** at most 450 words, gaps first; branch and commits; what was built; the checks with counts; how
+  each new test was seen failing; the laptop's commands and expected lines; deviations; what the owner might
+  decide. Say plainly that nothing was seen on a GPU.
+
+## X1 — the exit's numbers in the diagnostics (Opus; about 2 days, est.). Branch `cm3/x1-diagnostics`. After FX32 merges
+
+R156's contract, built: `CoreHost` reads the plan's six other stages (`stage_us_more`) and `pass_us` (the
+generated layout names them already); `CoreFrameDiagnostics` gains `counters`, `stagesUs`, `passUs`, filled
+without allocating in a frame (the diagnostics object is made when asked, not each frame); the same on a
+worker surface (the figures cross with what the worker already sends: a protocol change is a new protocol
+number with its tests, said in the report). Then K48's second half: `tools/render-core-frame`'s report prints
+one line a station of the nine counters, and a fixture's `kinds/*.mjs` may wait on one (a counter above 0)
+where it now waits on pixels alone. And the host test of K-c: `Graphics.frameStats.clusters`,
+`clusterTriangles`, `clusterInstances` read what a `Counters` record of kind `COUNTERS_KIND_CLUSTERS` holds
+(X3 publishes it in the core).
+
+Files: `src/engine/render/core/CoreHost.ts`, `frame/CoreSurface.ts`, `worker/{protocol,WorkerCore,WorkerSurface}.ts`,
+their tests, `tools/render-core-frame/{page,report}.mjs` and `kinds/`, their tests. Not `Graphics.frameStats`'
+keys, not `src/engine/index.ts`.
+
+## X2 — F12's profile: `--profile` in the timing tool (Opus; about 4 days, est.). Branch `cm3/x2-profile`
+
+Survey section 1, "Smallest change", items 2 and 3, in `tools/render-core-timing/` only (`args`, `run`, `page`,
+`report`, a new `profile.mjs`, tests, README; the README's stale "Not yet run" corrected). One page load an arm
+(the core's frame; Babylon's frame), no A/B claim. An init script wraps WebGPU's prototypes as
+`tools/render-core-frame/core/page.mjs` and `babylon/page.mjs` do, and records by pass label: draws, indirect
+draws, dispatches, each draw's `(indexCount, instanceCount)`, CPU from the encoder's creation to its finish,
+time in `queue.submit`, and the time from the frame's start to its first encoder. Each sampled frame it reads
+R156's `stagesUs`, `passUs` and `counters` (absent: said once, and the profile prints the shares it has).
+
+The report, per row: (1) each stage's **share** of the core's own CPU time in a frame, by means over the
+sampled frames (stage timers truncate to whole microseconds): sync, each of the twelve plan stages, the plan's
+remainder, setup and compile (to the first encoder), encoding by pass, submit, remainder; (2) a draw table by
+pass, the core against Babylon, at fixed path frames, with the draws only one side has listed by
+`(indexCount, instanceCount)`: "the extra draws explained" is that list. The wrappers cost time: the report
+says in its first line that absolute times are F11's and only shares are this tool's.
+
+Pure parts (the label grouping, the shares' arithmetic, the two sides' draw matching, the report's text) are
+modules with `node --test` tests; the page part is thin. Every option is exercised by a test of the argument
+parser.
+
+## X3 — K-c: the clusters' counters published, the draw log's indirect flag (Opus; about 1.5 days, est.). Branch `cm3/x3-cluster-counters`
+
+Register K-c. The late cut's counters are read back (`ClustersLate::counters`) and nothing publishes them: a
+`Counters` record of kind `COUNTERS_KIND_CLUSTERS` (record, kind and constant exist: no layout change; a need
+for one is reported, not made) each frame an answer is held, with what the record's doc says each word is.
+And `render-wasm/src/exports/drawlog.rs` writes the `INDIRECT` flag for an indirect draw. Tests on the null
+device with a readback latency of more than one frame too (`NullDevice::set_readback_latency`): the record is
+the last answer's, never a frame's that was not heard. Rust only (`render-core`, `render-wasm`); the host's
+test is X1's. Your own cargo directory `/tmp/myco-target-x3`. Do not commit the wasm.
+
+## X4 — the smoke spec: a case a kind, on the page and in the worker (Opus; about 3 days, est.). Branch `cm3/x4-smoke`
+
+Survey sections 3 and 4. Missing page cases: `terrain3d` (with details), `skinned3d`, `skinmorph3d`,
+`occluded3d` as **GPU-culled instances** (its counter above 0, R156; `render-core-o1.spec.ts` checks occlusion,
+not the cull), `clustershadows3d`. Missing worker cases: those, with `crowds3d`, `impostor3d`,
+`hairskineye3d`, in `render-core-w12a.spec.ts`, whose loader must read binary bakes as bytes (the loader of
+`render-core-d24.spec.ts` or `-d8c.spec.ts`). New specs are `tests/e2e/render-core-x4-*.spec.ts`; the models to
+follow are `-d3`, `-fx8`, `-o1`, `-device`, `-d24`, `-d8c` as they stand, and "What the first GPU run taught"
+in wave 3's rules. Each case waits for the thing (a share of pixels that is the kind's, a counter above 0),
+then compares: page against Babylon's frame where a reference stands, worker against the page. A counter read
+from R156's diagnostics that is absent fails the case with that said. Slow cases are tagged `@slow` as
+`-d8b`'s is. Checks here: `npx tsc -p tsconfig.node.json` (or whichever project types `tests/e2e`: say which)
+and nothing else can run: so read each API you call at its source, and list in your report every assumption a
+laptop run must confirm.
+
+## X5 — one command for the kind-by-kind run (Sonnet; about 2 days, est.). Branch `cm3/x5-all`
+
+A new `tools/render-core-frame/all.mjs` with `all.test.mjs` (and a README paragraph): for each fixture of
+`fixtures/index.mjs` (or those named), export it to a new empty folder, run `run.mjs` with the fixture's own
+options (a table in `all.mjs`: `--warm 300` for `clustertangents3d` and `clustershadows3d`; the extra runs
+[the GPU run's list](2026-12-core-frame-cm3-wave3-gpu-run.md) names for `skinned3d` and `terrain3d`), keep
+going after a failure, and print at the end one table: a row a fixture and target, with the status words
+`compare.mjs` gives and the counters' line where the report has one. Exit code 1 when any run failed to
+produce a report (a difference is recorded, not a failure: rows are not gated). It spawns the two existing
+commands; it does not reimplement them. Tests: the options table, the summary's text from canned reports, the
+exit code. Only those files.
+
+## X6 — two slow tests (Sonnet; about 1 day, est.). Branch `cm3/x6-slow-tests`. After FX32 merges
+
+`frame/staticBlockFade.test.ts`' allocation case takes 87 s alone against a 120 s limit (survey section 5:
+the helper samples again, up to 40 times of 400 frames, until under 8 bytes a frame, while the case accepts up
+to 64). Give `steadyAllocations` the caller's own rate so it stops at the first sample the assertion would
+accept; the assertion is unchanged and an over-rate still runs every try. Say the file's time before and
+after (one run each, alone; a duration of a unit test is not a benchmark). `WorldPartition.test.ts`' steady
+streaming case gets a time limit of its own that its 1,600 warm steps fit under load. No other test's
+behaviour changes: run every test file that calls the helper.
+
+## X7 — the two missing fixtures (Opus; about 3 days, est.). Branch `cm3/x7-fixtures`. After X4 and X5 are launched
+
+R157. `tools/render-core-frame/fixtures/plugin3d` (a surface a plugin registers, drawn by the core: the
+geometry outputs) and `fixtures/lodfade3d` (a model whose mesh level fades to another mesh level across the
+stations, and a streamed cell that fades with its HLOD proxy: the survey says the harness's tiers do not fade
+HLOD, so say what the fixture sets to make it fade). Each with its README (what its report must show, what is
+expected to differ and why), its line in `fixtures/index.mjs`, a `kinds/*.mjs` wait where it needs one, and a
+unit test on the null device that the World it loads makes the rows the kind needs (the pattern of the
+existing fixtures' tests). Fixture data is authored as the existing fixtures' is (scripts under the fixture
+import `"myco"`).
