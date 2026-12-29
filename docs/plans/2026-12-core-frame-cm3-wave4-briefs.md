@@ -186,3 +186,28 @@ not `render-abi`, not `results.rs`, not `lod/` (S0k is in them); your cargo dire
    (the workspace's shader tests).
 
 Each with a test seen failing first. If a kernel's WGSL or its CPU twin changes, say so first in the report.
+
+## FX34 — K57's last gap: a cluster mesh is drawn plain until its kernels can draw it (Opus; about 1.5 days, est.). Branch `cm3/fx34-clusters`
+
+The register's row K57, whole, with FX32's and FX33's parts. What is left: when a model's page bytes are in
+memory already, `frame/clusterRows.ts` writes the cluster rows and the drawable's `CLUSTERED` flag in one
+frame; the cluster kernels' pipelines are asked for from that frame (FX33's `ask_ahead`) and made at the
+service's budget over the next ones, so for those frames the mesh draws through neither path: a hole.
+
+The fix is the host's, by the rule the fades already follow (`corePipelines.ts`: what cannot draw whole yet is
+not shown as if it could): the host writes the cluster rows (so the kernels are asked for) and keeps the
+drawable **plain** (its fallback mesh level, as it draws where clusters are off) until the core has no
+pipeline left to make for a frame that had those rows (`corePipelines(context.host)`, which answers for a
+core on the page and for a worker's alike), then sets `CLUSTERED`. A device made again starts the wait again.
+A row whose records the core refused stays plain (K57's earlier part) as now.
+
+Tests, failing first, on the null device with the pipeline budget held low so the kernels take several
+frames: in every frame from the model's first row to the kernels' readiness the mesh has a draw (plain), and
+from the frame after it draws through clusters only (never both, never neither); the same through the
+worker's page half (`worker/` tests' way); after `deviceLoss`' restore the same again. Nothing allocated in a
+steady frame by the wait.
+
+Files: `src/engine/render/core/frame/clusterRows.ts` and its tests, `worker/pageClusters.ts` only if the
+worker's half needs it. Not the Rust crates (if the core needs to tell the host more than "nothing left to
+make", say what, do not build it), not the layout, not `CoreHost.ts`, `CoreSurface.ts`, `worker/protocol.ts`
+(S0k is in them). Base: the commit your launch names.
