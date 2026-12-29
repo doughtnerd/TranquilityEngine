@@ -723,10 +723,9 @@ export class TerrainDetailRows {
     if (n === 0) return true; // a mesh reference that names none: nothing to draw
     let placed = this.buffer !== 0 && chunk.heads.length === n;
     for (let p = 0; p < n && placed; p++) placed = chunk.rows[p]! !== 0 && chunk.heads[p]! !== 0;
-    if (placed && chunk.dirty && this.sendSlots(chunk, n)) {
-      chunk.dirty = false;
-      chunk.stale = true; // the core copies the slots of the rows written in a frame: instances written, rows written
-    }
+    // (Whatever marks a chunk dirty marks it stale too: the core copies the slots of the rows written in a frame, so
+    // instances written without their row would stay off the device.)
+    if (placed && chunk.dirty && this.sendSlots(chunk, n)) chunk.dirty = false;
     const written = placed && !chunk.dirty;
     // How many of its rows are live: the rows are written when that changed, or when something of theirs did.
     let live = 0;

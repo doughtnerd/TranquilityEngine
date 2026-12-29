@@ -234,8 +234,15 @@ async function eventually(s: CoreSurface, world: World, ready: () => boolean, wh
   }
   throw new Error(`never: ${what}`);
 }
-/** What was said of the details or the terrain. */
-const said = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((t) => t.includes("terrain") || t.includes("detail"));
+/**
+ * What was said of the details or the terrain, and the core's errors, counted (a detail row that is live while its
+ * terrain's, its mesh's or its buffer's is not is one: `terrain/details/plan.rs`' `LeftOut`).
+ */
+function said(): string[] {
+  const lines = warn.mock.calls.map((c) => String(c[0])).filter((t) => t.includes("terrain") || t.includes("detail"));
+  const errors = host!.diagnostics().errorsReported;
+  return errors === 0 ? lines : [...lines, `${errors} errors of the core's`];
+}
 
 describe("a terrain's details on the core frame (task D17a part 2)", () => {
   it("writes a row a chunk, kind and mesh, with the mesh and the material rows it draws with", async () => {
@@ -405,6 +412,8 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
     write.mockClear();
     for (let i = 0; i < 30; i++) await frame(s, world);
     expect(write).not.toHaveBeenCalled();
+    // (while the stroke's heights were on their way the terrain's row was not live: its details' rows were not either)
+    expect(said()).toEqual([]);
   });
 
   it("leaves with its terrain and comes back with it", async () => {
@@ -427,6 +436,17 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
     await settled(s, world);
     expect(rows()).toEqual(before);
     await eventually(s, world, () => grassRows().some((r) => inViews(s, r)), "the grass drawn again");
+
+    // With no main view the plugin hides the details alone (the terrain's row stays live): the same.
+    const camera = eye!.getBehavior(Camera)!;
+    camera.enabled = false;
+    await frame(s, world);
+    await frame(s, world);
+    expect(rows()).toEqual([]);
+    expect(host!.table(TERRAIN).flags[before[0]!.terrain]! & TERRAIN_FLAGS.LIVE).not.toBe(0);
+    camera.enabled = true;
+    await settled(s, world);
+    expect(rows()).toEqual(before);
 
     // Moved (and the camera with it, so the plugin places nothing anew): the rows' boxes follow the terrain's place;
     // the instances, which are in the terrain's own space, stay.
@@ -470,6 +490,7 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
     const { words } = await readBack(s, world, r.buffer, r.first - 1, 2);
     expect([words[0], words[16 + 11]]).toEqual([r.row, r.first - 1]);
     await eventually(s, world, () => grassRows().some((g) => inViews(s, g)), "the grass drawn on the new device");
+    expect(said()).toEqual([]);
   });
 
   it("hands the wind to the core in the frame's settings, and still air without a wind zone", async () => {
