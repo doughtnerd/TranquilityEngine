@@ -2,7 +2,9 @@
 //! with the **generation** of what it binds ([`super::PooledBuffer::generation`], [`super::PooledTexture::generation`],
 //! or the caller's own count for a resource the context did not make); the same layout, entries and generations
 //! answer the same group, and a generation that changed answers a new one. A group not asked for in a while is
-//! destroyed by [`super::GpuContext::collect`]; one that binds a pool object the pool destroys goes with it.
+//! destroyed by [`super::GpuContext::collect`], unless it was asked for as one to keep
+//! ([`super::GpuContext::bind_group_kept`]: a group over a part of a buffer that the frames come back to); one that
+//! binds a pool object the pool destroys goes with it, kept or not.
 //!
 //! Kept in columns: a key hash a slot, the layout, the frame last asked for, and the entries in a flat column of
 //! [`MAX_ENTRIES`] a slot. A lookup goes through [`Index`], an open-addressed table from the key hash to the slots
@@ -93,6 +95,9 @@ pub(crate) struct Groups {
     free: Vec<u32>,
     /// Whether the slot is on [`Self::free`], so it is there at most once and the stack never outgrows the slots.
     listed: Vec<bool>,
+    /// Whether the slot's group is kept while what it binds lives ([`super::GpuContext::bind_group_kept`]): not
+    /// destroyed for not being asked for. Cleared when the slot is emptied.
+    pub(crate) kept: Vec<bool>,
 }
 
 impl Groups {
@@ -107,6 +112,7 @@ impl Groups {
         self.entries.reserve(more * MAX_ENTRIES);
         self.free.reserve(slots.saturating_sub(self.free.len()));
         self.listed.reserve(more);
+        self.kept.reserve(more);
         self.index.reserve(slots);
     }
 
@@ -151,6 +157,7 @@ impl Groups {
             && self.counts.capacity() > len
             && self.used.capacity() > len
             && self.listed.capacity() > len
+            && self.kept.capacity() > len
             && self.entries.capacity() >= (len + 1) * MAX_ENTRIES
             && self.index.fits(len + 1);
         if has_room {
@@ -169,6 +176,7 @@ impl Groups {
         self.counts.push(0);
         self.used.push(0);
         self.listed.push(false);
+        self.kept.push(false);
         self.entries
             .extend(core::iter::repeat_n(BindEntry::default(), MAX_ENTRIES));
         // the index keeps room for every slot at a load of at most one half
@@ -213,6 +221,7 @@ impl Groups {
             }
         }
         self.counts[slot] = 0;
+        self.kept[slot] = false;
         group
     }
 

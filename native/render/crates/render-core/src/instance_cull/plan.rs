@@ -60,12 +60,31 @@ fn room(list: &mut Vec<u32>, words: usize) -> bool {
     true
 }
 
+/// The regions a frame of `capacities` has at most.
+fn regions_most(capacities: &Capacities) -> usize {
+    capacities.ranges.min(REGIONS_MOST) as usize
+}
+
+/// The records a frame of `capacities` holds at most, the regions' padding included.
+fn records_most(capacities: &Capacities) -> u32 {
+    let instances = capacities.instances as usize;
+    aligned((instances + regions_most(capacities) * (REGION_ALIGN as usize - 1)).min(u32::MAX as usize / 2) as u32)
+}
+
+/// The places a region can start at in the records of a frame of `capacities`: one each [`REGION_ALIGN`] records
+/// of the most a frame holds. What bounds the bind groups the scene passes keep for the regions of one buffer of
+/// records (`passes/scene.rs` `region_of`: a group a place, kept while the buffer lives), and so their share of
+/// the context's cache (`gpu::reserve`).
+pub fn starts_most(capacities: &Capacities) -> usize {
+    (records_most(capacities) / REGION_ALIGN) as usize
+}
+
 impl Plan {
     /// Makes room for the frames `capacities` allows. The only place it allocates; false when there is no memory.
     pub fn reserve(&mut self, capacities: &Capacities) -> bool {
-        let regions = capacities.ranges.min(REGIONS_MOST) as usize;
+        let regions = regions_most(capacities);
         let instances = capacities.instances as usize;
-        let records = aligned((instances + regions * (REGION_ALIGN as usize - 1)).min(u32::MAX as usize / 2) as u32);
+        let records = records_most(capacities);
         room(&mut self.records, records as usize * INSTANCE_WORDS)
             && room(&mut self.items, instances * ITEM_WORDS)
             && room(&mut self.regions, regions * REGION_WORDS)

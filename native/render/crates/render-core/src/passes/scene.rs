@@ -1504,41 +1504,42 @@ impl Ready {
     }
 }
 
-/// The bytes of its instances' buffer an indirect draw binds as group 2's instance records (task F25b): the byte its
-/// region starts at and the region's length. `None` for a record that binds its instances' buffer whole: every
-/// direct draw, and an indirect draw of the packed records.
+/// The bytes of its instances' buffer an indirect draw binds as group 2's instance records (tasks F25b and F25c):
+/// the byte its region starts at, and a length of 0, which is **to the buffer's end** (ruling R148). `None` for a
+/// record that binds its instances' buffer whole: every direct draw, and an indirect draw of the packed records.
 ///
 /// **Why a region.** The device draws an indirect draw's instances from 0 (WebGPU's `indirect-first-instance` is
 /// optional and the core's device does not ask for it), so a record's `first_instance` reaches no indirect draw:
 /// instance `i` of the draw reads record `i` of what group 2 binds. A kind whose indirect draws share one buffer
 /// (the GPU instance cull: each draw's records are its region of the records kept, `layouts.md` section 19) therefore
-/// names the region in the record ([`kinds::Instances::Buffers`]' `first` and `count`, in records of
-/// [`INSTANCE_STRIDE`] bytes; a region of no record is bound one record long, since a length of 0 means "to the
-/// buffer's end"), and the draw binds exactly it. A kind whose buffer is one record (the clusters', the crowds':
-/// `first` 0, `count` 1) binds that record, which is its buffer whole.
+/// names the region's first record in the draw record ([`kinds::Instances::Buffers`]' `first`, in records of
+/// [`INSTANCE_STRIDE`] bytes), and the draw binds from it. A kind whose buffer is one record (the clusters', the
+/// crowds': `first` 0) binds its buffer whole.
 ///
-/// **A group a region, from the context's cache**, not a dynamic offset: the cache keys a group by its entries'
-/// buffer, offset and size, so a frame whose regions are where they were finds every group and makes none (a steady
-/// frame calls no device for them); a frame whose regions moved makes one group a region that moved, and the old
-/// ones go when they have not been asked for in `gpu::KEEP_FRAMES` frames. A dynamic offset would make one group a
-/// buffer, but the entry is the family's own (`instance_entries`), which every kind's group 2 layout starts with: it
-/// would be dynamic for every pipeline of the scene passes, every draw (the packed records' too) would set group 2
-/// with an offset, and a dynamic binding has one length for every offset, so the buffer would need the longest
-/// region's room past its last region.
+/// **Why to the buffer's end, and not the region's length.** The draw reads as many records as its indirect
+/// arguments say, which are at most the region's (`instance_cull/kernels.rs` writes them); what the binding's
+/// length adds is nothing the draw reads. Left out of the key, a region is found again by **where it starts**
+/// alone: a frame whose regions changed size and not place makes no group, where the length in the key made one
+/// for each. The regions start at multiples of 16 records, so a buffer has as many groups as it has such places
+/// (`instance_cull::plan::starts_most`), whatever the frames list.
+///
+/// **A group a place, kept while the buffer lives** (`GpuContext::bind_group_kept`), not a dynamic offset: a frame
+/// asks the device for a group only for a region that starts where none started before in the buffer's life, and
+/// a camera that turns comes back to the places it left (`tests/instance_cull_turn.rs` counts it). The cache has
+/// their share from `gpu::reserve` (`gpu::region_groups` says what it costs), so no frame grows it. A dynamic
+/// offset would make one group a buffer and none ever after, but the entry is the family's own
+/// (`instance_entries`), which every kind's group 2 layout starts with: it would be dynamic for every pipeline of
+/// the scene passes, and every draw (the packed records' too) would set group 2 with an offset.
 ///
 /// The region's first byte must be a multiple of the device's storage offset alignment
-/// (`render_device::DYNAMIC_OFFSET_ALIGNMENT`, 256: the cull's regions start at a multiple of 16 records), and the
-/// region must lie inside the buffer: the device refuses a group that breaks either, and the draw is left out,
-/// counted and said by the group's label, as any group the device refuses.
+/// (`render_device::DYNAMIC_OFFSET_ALIGNMENT`, 256: the cull's regions start at a multiple of 16 records) and
+/// inside the buffer (a region has room for a record at least): the device refuses a group that breaks either,
+/// and the draw is left out, counted and said by the group's label, as any group the device refuses.
 fn region_of(record: &DrawRecord) -> Option<(u64, u64)> {
     if record.indirect.is_none() || record.instance_buffers[0].is_none() {
         return None;
     }
-    let stride = INSTANCE_STRIDE as u64;
-    Some((
-        u64::from(record.first_instance) * stride,
-        u64::from(record.instances.max(1)) * stride,
-    ))
+    Some((u64::from(record.first_instance) * INSTANCE_STRIDE as u64, 0))
 }
 
 /// Finds what `record` (draw `at` of the frame's) draws with in a scene pass whose graph pass is `pass` and whose
@@ -1642,8 +1643,9 @@ pub(super) fn ready<D: Device>(
             generation: buffer.generation,
         };
         let mut entries = [BindEntry::default(); 1 + data::MOST];
-        entries[0] = match region_of(record) {
-            // an indirect draw of a buffer of its kind's: its region of the buffer, and nothing past it
+        let region = region_of(record);
+        entries[0] = match region {
+            // an indirect draw of a buffer of its kind's: from its region's first byte
             Some((offset, size)) => BindEntry {
                 binding: bind::INSTANCES,
                 resource: BindingResource::Buffer {
@@ -1659,17 +1661,15 @@ pub(super) fn ready<D: Device>(
             let buffer = scene.buffers.resolve(*slot, &targets)?;
             entries[1 + at] = whole(buffer, data::FIRST + at as u32);
         }
-        ready.instances = frame
-            .gpu
-            .bind_group(
-                frame.device,
-                Label::new(keys::Pass::Gbuffer.name(), "instances", "kind"),
-                layout,
-                &entries[..1 + own],
-            )
-            // left out: counted, and the group said by its label (`GpuContext::take_refused`)
-            .map_err(|_| frame.pipelines.skip())
-            .ok()?;
+        let label = Label::new(keys::Pass::Gbuffer.name(), "instances", "kind");
+        let entries = &entries[..1 + own];
+        // a region's group is kept while its buffer lives: the frames come back to where it starts (`region_of`)
+        let group = match region {
+            Some(_) => frame.gpu.bind_group_kept(frame.device, label, layout, entries),
+            None => frame.gpu.bind_group(frame.device, label, layout, entries),
+        };
+        // left out: counted, and the group said by its label (`GpuContext::take_refused`)
+        ready.instances = group.map_err(|_| frame.pipelines.skip()).ok()?;
     }
     Some(ready)
 }

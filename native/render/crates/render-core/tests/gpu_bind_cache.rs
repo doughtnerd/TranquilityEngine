@@ -276,3 +276,116 @@ fn thousands_of_groups_each_answer_their_own_after_collects_and_refills() {
     assert_ne!(again, ids[1]);
     assert_eq!(made(&device), before + 1);
 }
+
+#[test]
+fn a_group_to_keep_lives_while_its_buffer_does_and_goes_with_it() {
+    use render_device::buffer_usage;
+    let mut device = NullDevice::new();
+    let layout = device
+        .bind_group_layout_create(&BindGroupLayoutDesc {
+            label: "test/bind/parts",
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: shader_stage::VERTEX,
+                ty: BindingType::StorageBuffer {
+                    read_only: true,
+                    dynamic_offset: false,
+                    min_size: 0,
+                },
+            }],
+        })
+        .unwrap();
+    let mut state = GpuState::default();
+    let mut frame = FrameContext::new(clock);
+    assert!(gpu::reserve(&mut state, &Capacities::default()).is_ok());
+    gpu::run(&mut state, &mut frame);
+    let label = Label::new("test", "bind", "part");
+    let usage = buffer_usage::STORAGE | buffer_usage::COPY_DST;
+    let buffer = state
+        .context
+        .buffer(&mut device, Label::new("test", "bind", "buffer"), 4096, usage)
+        .unwrap();
+    // two parts of the one buffer, each to its end: one asked for as a group to keep, one as any group
+    let part = |offset: u64| {
+        [BindEntry {
+            binding: 0,
+            resource: BindingResource::Buffer {
+                buffer: buffer.id,
+                offset,
+                size: 0,
+            },
+            generation: buffer.generation,
+        }]
+    };
+    let made = |device: &NullDevice| device.log().made_of(MadeKind::BindGroup).count();
+    let kept = state
+        .context
+        .bind_group_kept(&mut device, label, layout, &part(256))
+        .unwrap();
+    let plain = state
+        .context
+        .bind_group(&mut device, label, layout, &part(512))
+        .unwrap();
+    assert_eq!(made(&device), 2);
+
+    // neither is asked for, for many times the frames a group is kept: the plain one is collected, the kept one not
+    for _ in 0..KEEP_FRAMES * 8 {
+        gpu::run(&mut state, &mut frame);
+        state.context.collect(&mut device, KEEP_FRAMES);
+    }
+    gpu::run(&mut state, &mut frame);
+    assert_eq!(frame.gpu.bind_groups, 1, "the group to keep is the one left");
+    assert!(device.bind_group(kept).is_some());
+    assert!(device.bind_group(plain).is_none(), "any other group goes unasked");
+    // asked for again, either way: the same group, nothing made; the plain one is made anew
+    for _ in 0..2 {
+        let found = state
+            .context
+            .bind_group_kept(&mut device, label, layout, &part(256))
+            .unwrap();
+        assert_eq!(found, kept);
+        let found = state
+            .context
+            .bind_group(&mut device, label, layout, &part(256))
+            .unwrap();
+        assert_eq!(found, kept);
+    }
+    assert_eq!(made(&device), 2);
+    assert_ne!(
+        state
+            .context
+            .bind_group(&mut device, label, layout, &part(512))
+            .unwrap(),
+        plain
+    );
+    assert_eq!(made(&device), 3);
+
+    // the buffer given back and collected: the group goes with it, kept or not
+    assert!(state.context.buffer_release(buffer));
+    for _ in 0..KEEP_FRAMES + 2 {
+        gpu::run(&mut state, &mut frame);
+        state.context.collect(&mut device, KEEP_FRAMES);
+    }
+    gpu::run(&mut state, &mut frame);
+    assert_eq!(frame.gpu.bind_groups, 0);
+    assert!(device.bind_group(kept).is_none(), "destroyed before its buffer");
+}
+
+#[test]
+fn the_cache_has_room_for_a_group_a_place_a_culled_region_can_start_at() {
+    // 4,096 instances in 256 ranges: 4,096 + 256 × 15 records at most, a place each 16
+    let capacities = Capacities {
+        instances: 4096,
+        ranges: 256,
+        ..Capacities::default()
+    };
+    assert_eq!(gpu::region_groups(&capacities), (4096 + 256 * 15) / 16);
+    // no more regions than the cull's most, however many ranges
+    let many = Capacities {
+        instances: 65_536,
+        ranges: 1 << 20,
+        ..Capacities::default()
+    };
+    assert_eq!(gpu::region_groups(&many), (65_536 + 4096 * 15) / 16);
+    assert_eq!(gpu::region_groups(&Capacities::default()), 0);
+}

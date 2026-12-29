@@ -757,17 +757,18 @@ fn each_culled_draw_binds_its_own_region_of_the_records_kept() {
         let bound = regions_bound(&world, &frame, label);
         assert_eq!(
             bound,
+            // from the region's first byte to the buffer's end (a length of 0; ruling R148)
             [
-                ((0, 3), Some((culled, 0, 3 * STRIDE))),
-                ((REGION_ALIGN, 3), Some((culled, u64::from(REGION_ALIGN) * STRIDE, 3 * STRIDE))),
+                ((0, 3), Some((culled, 0, 0))),
+                ((REGION_ALIGN, 3), Some((culled, u64::from(REGION_ALIGN) * STRIDE, 0))),
             ],
             "{label}"
         );
         // an indirect draw's instances count from 0 of what it binds: the second draw's are the second region's
         // records (the flags its material carries), never the first region's
-        for (region, (_, binding)) in bound.iter().enumerate() {
-            let (_, offset, size) = binding.expect("bound");
-            let read = &kept[(offset / 4) as usize..((offset + size) / 4) as usize];
+        for (region, ((_, instances), binding)) in bound.iter().enumerate() {
+            let (_, offset, _) = binding.expect("bound");
+            let read = &kept[(offset / 4) as usize..][..*instances as usize * INSTANCE_WORDS];
             assert_eq!(read.len(), 3 * INSTANCE_WORDS);
             for (at, record) in read.chunks_exact(INSTANCE_WORDS).enumerate() {
                 assert_eq!(record[32], region as u32, "{label}: record {at} of draw {region}");
@@ -790,7 +791,7 @@ fn each_culled_draw_binds_its_own_region_of_the_records_kept() {
     assert!(frame.log.computes.iter().any(|compute| compute.label == LABEL));
     for label in [GEOMETRY, COLOUR] {
         let bound: Vec<_> = regions_bound(&world, &frame, label).iter().map(|(_, binding)| binding.expect("bound")).collect();
-        assert_eq!(bound, [(culled, 0, 3 * STRIDE), (culled, u64::from(REGION_ALIGN) * STRIDE, 3 * STRIDE)], "{label}");
+        assert_eq!(bound, [(culled, 0, 0), (culled, u64::from(REGION_ALIGN) * STRIDE, 0)], "{label}");
     }
     assert_eq!(frame.log.made_of(MadeKind::BindGroup).count(), 0);
 }
@@ -810,8 +811,7 @@ fn the_two_draws_of_a_region_of_both_handednesses_bind_the_one_region() {
         let draws = draws_of(&frame.log, label);
         let indirect: Vec<&&DrawRecord> = draws.iter().filter(|draw| draw.indirect.is_some()).collect();
         assert_eq!(indirect.len(), 2, "{label}");
-        let stride = INSTANCE_WORDS as u64 * 4;
-        assert_eq!(world.bound_of(indirect[0]), Some((culled, 0, 2 * stride)), "{label}");
+        assert_eq!(world.bound_of(indirect[0]), Some((culled, 0, 0)), "{label}");
         // the same region: the same group, set once for the two draws
         assert_eq!(indirect[0].bind_groups[2], indirect[1].bind_groups[2], "{label}");
     }
