@@ -40,6 +40,7 @@
 //!   along x; the span along z follows from the terrain's shape (a patch is as many cells along each).
 
 pub mod chunks;
+pub mod details;
 pub mod feed;
 pub mod grid;
 pub mod layout;

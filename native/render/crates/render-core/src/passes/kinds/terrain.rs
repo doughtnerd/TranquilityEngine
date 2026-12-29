@@ -132,6 +132,9 @@ impl Terrain {
             ok &= device.buffer_write(worlds, 0, bytes(&identity)).is_ok();
         }
         self.say(frame);
+        // what the host reads as `Diagnostics.terrain_patches` and `terrain_tiles` (the review's K37)
+        let (patches, tiles) = self.plan.drawn();
+        frame.frame.results.terrain_drew(frame.frame.settings.frame, patches, tiles);
         if ok {
             Status::Ok
         } else {

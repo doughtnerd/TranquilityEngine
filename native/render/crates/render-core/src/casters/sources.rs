@@ -111,5 +111,8 @@ impl<A: Boxes, B: Boxes> Boxes for Both<'_, A, B> {
 /// **The engine's sources, one line each**, in the order they are fed: `(First, (Second, ()))`.
 pub type BuiltIn = (
     CrowdFeed, // D8c′: the crowds' casting agents, a box an archetype
-    (crate::terrain::feed::TerrainFeed, ()), // D17a: the casting terrains, a box each
+    (
+        crate::terrain::feed::TerrainFeed, // D17a: the casting terrains, a box each
+        (crate::terrain::details::feed::DetailFeed, ()), // D17a part 2: the casting details, a box a terrain
+    ),
 );
