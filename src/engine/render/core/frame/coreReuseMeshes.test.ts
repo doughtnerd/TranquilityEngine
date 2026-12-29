@@ -4,9 +4,10 @@
 // compared: `coreReuse.testSupport.ts`.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GameObject } from "../../../index";
+import { modelImpostor } from "../../../models/impostor";
 import { loadModel, meshesIfLoaded, type ModelMesh } from "../../../scene/models";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
-import { HIDDEN_OCCLUDED, TABLE_BATCH,TABLE_DRAWABLE, TABLE_LIGHT, TABLE_LOD_GROUP, TABLE_MATERIAL, TABLE_MESH, TABLE_SUBMESH } from "../abi";
+import { BATCH, BATCH_FLAGS, HIDDEN_OCCLUDED, TABLE_BATCH, TABLE_DRAWABLE,TABLE_LIGHT, TABLE_LOD_GROUP, TABLE_MATERIAL, TABLE_MESH, TABLE_SUBMESH } from "../abi";
 import { image, material, quad, renderer, waves } from "./coreReach.testSupport";
 import { builtAgain, CoreReuse, expectSame, inOrder } from "./coreReuse.testSupport";
 
@@ -139,5 +140,62 @@ describe("a World built again in the rows it held draws as it did (K55): mesh re
       expect(fades[0]![pass]!.some((draw) => !steady.has(draw.split(" ")[0]!)), pass).toBe(true);
     }
     expect(fades[1]).toEqual(fades[0]);
+  });
+
+  it("two models' impostor levels: each one's card with its own atlases, and its last mesh level cast", async () => {
+    const png = await image();
+    // Two bakes, each with its own two atlases (`impostorRows.test.ts`' tree, twice).
+    const bakes = [
+      { ref: "tree.glb", bake: { layout: "hemisphere", frames: 4, resolution: 10, center: [0, 0.25, 0], radius: 0.75, roughness: 0.7, metallic: 0.1, key: "k" } },
+      { ref: "bush.glb", bake: { layout: "hemisphere", frames: 2, resolution: 6, center: [0, 0.1, 0], radius: 0.5, roughness: 0.4, metallic: 0, key: "b" } },
+    ] as const;
+    const atlases = Object.fromEntries(bakes.flatMap(({ ref }) => [[`${ref}.impostor.color.png`, png], [`${ref}.impostor.normal.png`, png]]));
+    const r = (reuse.now = await new CoreReuse().start("High", { ...(await files()), ...atlases }));
+    const cards = (): number => {
+      const b = r.host.table(BATCH);
+      let n = 0;
+      for (let row = 1; row < b.flags.length; row++) if ((b.flags[row]! & (BATCH_FLAGS.LIVE | BATCH_FLAGS.IMPOSTOR)) === (BATCH_FLAGS.LIVE | BATCH_FLAGS.IMPOSTOR)) n++;
+      return n;
+    };
+    const counted: number[] = [];
+    const built = await builtAgain(
+      r,
+      async (order) => {
+        await loadModel("opaque.gltf");
+        const whole = meshesIfLoaded("opaque.gltf")![0]!;
+        const makers = bakes.map(({ ref, bake }, i) => (): void => {
+          const impostor = modelImpostor(ref, bake as never, 2);
+          const part = (name: string, indices: Uint32Array | Uint16Array): ModelMesh => {
+            const fine = { ...whole, name, data: { ...whole.data, indices, groups: [] } } as ModelMesh & { lods?: unknown };
+            const coarse = { ...whole, name: `${name}, coarse`, data: { ...whole.data, indices: whole.data.indices.slice(0, 3), groups: [] } };
+            fine.lods = {
+              levels: [{ mesh: fine, error: 0, drawError: 0, triangles: indices.length / 3 }, { mesh: coarse, error: 0.01, drawError: 0.01, triangles: 1 }],
+              occluder: null,
+              bounds: [-0.5, -0.5, 0, 0.5, 0.5, 0],
+              pixelError: 1,
+              impostor,
+            };
+            return fine;
+          };
+          injected.set(ref, [part("trunk", whole.data.indices as Uint32Array), part("leaves", whole.data.indices.slice(3) as Uint32Array)]);
+          const node = GameObject.create(ref);
+          node.transform!.position.set(i * 2 - 1, 0, 0);
+          const group = node.addBehavior(LODGroup, { levels: [0.5, 0.2, 0.01], size: 1, fade: "none" } as never) as LODGroup;
+          group.forceLevel = 2;
+          renderer(ref, {}, 0, node);
+        });
+        await inOrder(order, [...makers, () => void renderer("builtin:cube", {}, 3)]);
+      },
+      () => {},
+      async () => void counted.push(cards()),
+      // (a card stands once its two atlases are whole; until then the last mesh level stands in)
+      () => cards() === 2 && r.drew("geometry", "colour", ...SHADOWS),
+    );
+    expect(counted).toEqual([2, 2, 2]);
+    expect(built.first.drawables).toHaveLength(5);
+    // a card is a draw of its own six vertices in the views; the lights' maps draw each tree's two coarser meshes (3 indices)
+    expect(built.first.draws.colour!.filter((draw) => / 6@/.test(draw)).length).toBeGreaterThanOrEqual(2);
+    expect(built.first.draws.shadow0!.filter((draw) => / 3@/.test(draw)).length).toBeGreaterThanOrEqual(2);
+    expectSame(built, false); // (a card's batch is made when its atlases are whole: the batches' rows come back in another order)
   });
 });
