@@ -424,6 +424,8 @@ fn a_detail_casts_in_the_passes_that_draw_movers_and_a_kept_layer_never_holds_on
     world.put(NEAR, TerrainDetail::flags.index(), terrain_detail_flags::LIVE);
     let log = world.finish(&mut kinds);
     assert_eq!(casts(&world, &log), [0; 3]);
+    // the spot's map keeps no still casters apart: it held the details, so it is drawn again without them
+    assert_ne!(drawn(&log, SPOT), 0, "where the details were is told once more");
     let mut quiet = 0;
     for _ in 0..4 {
         let log = world.next(&mut kinds);
