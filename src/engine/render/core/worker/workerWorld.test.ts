@@ -160,8 +160,6 @@ describe("a World's cluster meshes, its core in a worker (W12b)", { timeout: 60_
     await d.frames(1);
     // the second frame begins more than 100 ms after the first: the core's budget is one pipeline a frame from it
     for (const t = performance.now(); performance.now() - t < 120; );
-    const late = await d.frames(5);
-    expect(drawn(late)).toEqual({ plain: 0, bins: 0 }); // (six frames in: drawn by now at two a frame)
     expect(drawn(await untilBins(d))).toEqual({ plain: 0, bins: 2 });
   });
 
@@ -264,9 +262,72 @@ describe("what the worker's core says of a World's clusters (W12b, protocol 13)"
     expect([last!.status, drawn(last!)]).toEqual([STATUS_OK, { plain: 1, bins: 0 }]);
     expect(records.mock.calls.filter((c) => c[2] !== 0)).toHaveLength(1);
     expect(warn.mock.calls.filter((c: unknown[]) => String(c[0]).includes("records did not reach the render core"))).toHaveLength(1);
-    await d.frame();
-    await d.frame();
+    for (let i = 0; i < 40 && d.page.waiting(); i++) await d.frame();
     expect(d.page.waiting(), "nothing is waited for").toBe(false);
+  });
+
+  /**
+   * A World whose grid is drawn plain, then gets a second one, a metre to the side, whose model mesh has its clusters by
+   * then: what a frame draws of the two by the plain mesh, instances told apart from none.
+   */
+  async function second(): Promise<{ d: Driven; add: () => void; plain: (framed: Framed) => number }> {
+    await injectGrid();
+    const grid = injected.get("grid.glb")![0] as { lods?: unknown }, { lods } = grid;
+    grid.lods = undefined;
+    camera();
+    const renderer = (x: number): void => {
+      const node = GameObject.create("grid");
+      node.transform!.position.set(x, 0, 0);
+      node.addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+    };
+    renderer(0);
+    const d = await drive(WorldClass.require());
+    const plain = (framed: Framed): number => (framed.draws ?? []).filter((draw) => draw.passName === PASS_NAME_GEOMETRY && draw.count === built!.source.indices.length).reduce((sum, draw) => sum + draw.instances, 0);
+    await d.until((framed) => plain(framed) === 1);
+    await d.until(() => !d.page.waiting());
+    return { d, add: () => ((grid.lods = lods), renderer(1)), plain };
+  }
+  /** Frames (refusals among their answers) until `ready`, 200 at most; what each drew by `plain`. */
+  async function drew(d: Driven, plain: (framed: Framed) => number, ready: () => boolean): Promise<number[]> {
+    const counts: number[] = [];
+    for (let i = 0; i < 200; i++) {
+      const framed = (await d.frame())!;
+      expect(framed.status).toBe(STATUS_OK);
+      counts.push(plain(framed));
+      if (ready()) return counts;
+    }
+    throw new Error("what was waited for did not come in 200 frames");
+  }
+
+  it("a mesh whose records it refuses is drawn plain from its first frame: none has neither (K57)", async () => {
+    const { d, add, plain } = await second();
+    const records = vi.spyOn(d.worker.host.memory.call as ClusterCalls, "cluster_records").mockReturnValue(0);
+    add();
+    const refused = await drew(d, plain, () => records.mock.calls.some((c) => c[2] !== 0));
+    expect([...refused, ...(await drew(d, plain, () => !d.page.waiting()))].filter((n) => n !== 2)).toEqual([]);
+  });
+
+  it("a mesh whose coarsest page it has no room for, found after the page waited, is drawn plain throughout (K57)", async () => {
+    const { d, add, plain } = await second();
+    const page = vi.spyOn(d.worker.host.memory.call as ClusterCalls, "cluster_page").mockReturnValue(0);
+    // (the bytes wait for the core's next frame, then it has no room)
+    const words: Record<number, number> = { [STATE_REFUSAL]: STAGING_FULL };
+    says(d.worker.host, words);
+    add();
+    const waited = await drew(d, plain, () => page.mock.calls.length > 4);
+    words[STATE_REFUSAL] = 0;
+    const refused = await drew(d, plain, () => kinds(d.sent, "clusterPageFree").length !== 0 && !d.page.waiting()); // (heard: taken out)
+    expect([...waited, ...refused].filter((n) => n !== 2)).toEqual([]);
+  });
+
+  it("a mesh whose bytes it took is drawn by its clusters on the frames the page asks for: the word that they are in brings one (K57)", async () => {
+    const { d, add, plain } = await second();
+    add();
+    const counts: number[] = [];
+    do counts.push(plain((await d.frame())!));
+    while (d.page.waiting() && counts.length < 200);
+    expect([counts[0], counts.at(-1)]).toEqual([2, 1]);
+    expect(drawn(await untilBins(d)).bins).toBeGreaterThan(0);
   });
 
   it("a World asks for frames while its core has yet to take a page, and is drawn by clusters once it did", async () => {

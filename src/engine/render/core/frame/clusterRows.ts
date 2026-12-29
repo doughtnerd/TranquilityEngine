@@ -74,8 +74,10 @@
  * - *the pool's limit* is the one every WebGPU device has ({@link POOL_BYTES_DEFAULT}) until the worker has said its
  *   device's, with its first answer after a mesh's bytes;
  * - *a refusal* ({@link LaterAnswers.take}) undoes then what a refusal in the call never did: records refused take the
- *   mesh back to its plain mesh, and a page refused leaves again, as if it had been answered {@link PAGE_FULL}. Until it
- *   is heard the mesh is flagged drawn by clusters the core does not have: a frame or two may show a hole there;
+ *   mesh back to its plain mesh, and a page refused leaves again, as if it had been answered {@link PAGE_FULL};
+ * - *a mesh is drawn by its clusters* ({@link ClusterRows.drawn}) only once the worker has said that its records and
+ *   roots are in ({@link LaterAnswers.unanswered}): its plain mesh is drawn until then, a frame or two longer than on
+ *   the page, so no frame has neither (K57);
  * - *after a device replaced*, which may be a worker replaced, the records are handed again with the pages.
  *
  * **Cost.** A World with no cluster mesh costs nothing a frame beyond a length check. A frame in which no mesh came
@@ -117,6 +119,8 @@ export interface LaterAnswers {
   readonly refused: boolean;
   /** Says once each what the core did not take of what {@link ClusterBytes.records} and {@link ClusterBytes.page} answered taken. */
   take(each: (what: ClusterRefusal, model: number, page: number) => void): void;
+  /** Whether the core has yet to say if it took model row `model`'s records and its page `page`, as last handed over. */
+  unanswered(model: number, page: number): boolean;
 }
 
 /**
@@ -357,6 +361,7 @@ export class WorkerClusterBytes implements ClusterBytes {
         return clusters.refused;
       },
       take: (each) => clusters.take(each),
+      unanswered: (model, page) => clusters.unanswered(model, page),
     };
   }
 
@@ -452,6 +457,8 @@ interface Held {
   refusedAt: number;
   /** Pages of the coarsest level that are not in. */
   roots: number;
+  /** The core has said, in its call or later, that it took the records and the roots that are in ({@link ClusterRows.hear}). */
+  known: boolean;
   /** The pages in memory are still to be offered, the coarsest first, while the budget has room. */
   fill: boolean;
   /** By page index: `ABSENT`, `LOADING`, `RESIDENT` or `FAILED`. */
@@ -472,6 +479,8 @@ export class ClusterRows {
   /** Meshes whose rows are still to make or whose bytes are still to cross. */
   private readonly waiting = new Set<ClusterMesh>();
   private readonly bytes: ClusterBytes;
+  /** A mesh has all its roots in, of which the core has yet to say so ({@link hear}). */
+  private unheard = false;
   /** {@link GRACE}, and what the port's marks may be later still. */
   private readonly grace: number;
   private readonly warned = new Set<string>();
@@ -598,6 +607,7 @@ export class ClusterRows {
       data: 0,
       refusedAt: -1,
       roots: 0,
+      known: false,
       fill: true,
       state: new Uint8Array(count),
       holders: new Uint32Array(count),
@@ -637,12 +647,12 @@ export class ClusterRows {
   }
 
   /**
-   * Whether `mesh` is drawn by its clusters: its records and the pages of its coarsest level are in the core. Its
+   * Whether `mesh` is drawn by its clusters: its records and the pages of its coarsest level are known to be in the core. Its
    * drawables are flagged `CLUSTERED` only then.
    */
   drawn(mesh: ClusterMesh): boolean {
     const held = this.held.get(mesh);
-    return held !== undefined && held.data !== 0 && held.roots === 0;
+    return held !== undefined && held.data !== 0 && held.roots === 0 && held.known;
   }
 
   /**
@@ -731,6 +741,28 @@ export class ClusterRows {
     // a read answered inside its call (pages in memory) is placed in this frame
     if (this.landedSlots !== 0) this.arrive();
     while (this.residentBytes > this.budget && this.pickVictim()) this.take(this.victim!, this.victimPage);
+    if (this.unheard) this.hear();
+  }
+
+  /** Meshes with every root in are drawn by their clusters from here on, once the core is known to have taken what was handed. */
+  private hear(): void {
+    const later = this.bytes.later;
+    this.unheard = false;
+    for (const held of this.all) {
+      if (held.known || held.data === 0 || held.roots !== 0) continue;
+      if (later !== undefined && this.open(later, held)) this.unheard = true;
+      else {
+        held.known = true;
+        this.versionNow++;
+      }
+    }
+  }
+
+  /** Whether the core has yet to answer for `held`'s records or one of its roots. */
+  private open(later: LaterAnswers, held: Held): boolean {
+    const { count, level } = held.mesh.pages, top = held.mesh.levels - 1;
+    for (let i = 0; i < count; i++) if (level[i] === top && later.unanswered(held.model, i)) return true;
+    return false;
   }
 
   /** The host is gone, and its rows and the core's records with it: nothing is held, and nothing is given back. */
@@ -1089,7 +1121,10 @@ export class ClusterRows {
     held.placed[i] = this.frames;
     this.moves++;
     this.count(held, i, 1);
-    if (mesh.pages.level[i] === mesh.levels - 1 && --held.roots === 0) this.versionNow++;
+    if (mesh.pages.level[i] === mesh.levels - 1 && --held.roots === 0) {
+      held.known = false;
+      this.unheard = true; // ({@link hear}, at the end of this {@link write})
+    }
     const at = this.host.meshes.markWritten(CLUSTER_PAGE, held.pages[i]!);
     this.host.table(CLUSTER_PAGE).flags[at]! |= CLUSTER_PAGE_FLAGS.RESIDENT;
     return PAGE_TAKEN;
