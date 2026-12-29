@@ -3,10 +3,11 @@
 //! layout.rs`): an instance's matrix is its terrain's matrix (the twelve words of its row's record) times its own
 //! (its slot, but the four `w` lanes), its row is the slot's word 11, and its kind's sway, density, height and
 //! distance are its row's record's. A slot past the instances' end, or one whose row is past the frame's records, is
-//! an instance of density 0.
+//! an instance of density 0. `detail_wind` (the wind's direction in an instance's mesh space) is held to the
+//! plugin's own shader's arithmetic (`render/babylon/terrain/detailMaterial.ts`).
 //!
-//! Not run: `detail_place` (naga's evaluator does not compute `smoothstep`, `mix` or `distance`), so where the wind
-//! bends a blade and where the fade ends is unseen until a GPU draws it.
+//! Not run: `detail_place` (naga's evaluator does not compute `smoothstep`, `mix` or `distance`), so how far the
+//! wind bends a blade and where the fade ends is unseen until a GPU draws it.
 
 mod kernel_eval;
 
@@ -32,6 +33,10 @@ fn detail_record(i: u32) -> u32 {{
 fn detail_own(i: u32) -> vec2f {{
     let instance = detail_instance(i);
     return vec2f(instance.random, instance.noise);
+}}
+fn detail_lean(i: u32) -> vec3f {{
+    let instance = detail_instance(i);
+    return detail_wind(instance.terrain, instance.local, vec3f(0.6, 0.0, 0.8));
 }}
 "
     )
@@ -120,6 +125,38 @@ fn an_instance_stands_in_its_terrains_axes_and_reads_its_kind_from_its_rows_reco
     assert_eq!(floats(module.call("detail_kind", &[5])), [0.75, f64::from(0.9f32), 1.25, 60.0]);
     assert_eq!(floats(module.call("detail_own", &[5])), [0.375, 0.625]);
     assert_eq!(word(module.call("detail_record", &[5])[0]), (FRAME_WORDS + 3 * ROW_WORDS) as u32);
+
+    // The wind's direction (0.6, 0, 0.8) in the instance's mesh space, as the plugin's own shader turns it
+    // (`detailMaterial.ts`): through the terrain's axes over the square of its x axis' length, then through the
+    // instance's axes over its up axis' length.
+    let along = [0.6, 0.0, 0.8];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let in_terrain: [f64; 3] = core::array::from_fn(|k| dot(axes[k], along) / dot(axes[0], axes[0]));
+    let up = dot(local[1], local[1]).sqrt();
+    let expected: [f64; 3] = core::array::from_fn(|k| dot(local[k], in_terrain) / up);
+    let got = floats(module.call("detail_lean", &[5]));
+    for k in 0..3 {
+        assert!((got[k] - expected[k]).abs() < 2e-6, "lane {k}: {} and {}", got[k], expected[k]);
+    }
+    // (not through the instance's whole matrix over its up axis' length in the world, which leans a blade of a
+    // terrain scaled up further: the two differ here, where the terrain is 1.5 times as long)
+    let whole: [f64; 3] = core::array::from_fn(|k| dot(turn(local[k]), along) / dot(turn(local[1]), turn(local[1])).sqrt());
+    assert!((expected[0] - whole[0]).abs() > 0.05, "{expected:?} and {whole:?}");
+}
+
+#[test]
+fn the_wind_is_turned_through_the_instance_alone_on_a_terrain_that_is_not_turned() {
+    // (what the function was before revision 13, when a terrain had a place and no matrix)
+    let mut module = Evaluator::new(&text());
+    let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let local = [[0.0, 0.0, -0.8], [0.0, 1.25, 0.0], [0.8, 0.0, 0.0], [12.0, 0.25, 40.0]];
+    module.bind("detail_frame", frame(1, 0, axes, [5.0, 6.0, 7.0], [1.0, 1.0, 1.0, 40.0]));
+    module.bind("detail_slots", slots(2, 1, local, [0.5, 0.5], 0));
+    let got = floats(module.call("detail_lean", &[1]));
+    let expected = [-0.8 * 0.8 / 1.25, 0.0, 0.8 * 0.6 / 1.25];
+    for k in 0..3 {
+        assert!((got[k] - expected[k]).abs() < 2e-6, "lane {k}: {} and {}", got[k], expected[k]);
+    }
 }
 
 #[test]

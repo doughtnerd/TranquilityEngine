@@ -65,6 +65,10 @@ struct DetailInstance {
     // The instance's matrix, origin-relative: its own (mesh units to metres in its terrain's own space) placed by
     // its terrain's (place, turn and scale: a detail stands in its terrain's axes).
     world: mat4x4f,
+    // The two it is the product of: its terrain's matrix, and its own in its terrain's space (the wind's direction
+    // is turned through each in its turn, `detail_wind`).
+    terrain: mat4x4f,
+    local: mat4x4f,
     // 0 to 1, fixed for the instance: under the kept share it is drawn.
     random: f32,
     // 0 to 1: how dry its tint is.
@@ -130,6 +134,8 @@ fn detail_instance(instance: u32) -> DetailInstance {
         detail_through(terrain, local[2]),
         detail_through(terrain, local[3]),
     );
+    out.terrain = terrain;
+    out.local = local;
     out.random = detail_slot_f32(at + DETAIL_INSTANCE_RANDOM);
     out.noise = detail_slot_f32(at + DETAIL_INSTANCE_NOISE);
     out.sway = detail_f32(record + DETAIL_ROW_SWAY);
@@ -168,6 +174,19 @@ fn detail_noise(p: vec2f) -> f32 {
     return mix(low, high, u.y);
 }
 
+// The wind's direction `along` (the world's, a unit) in an instance's mesh space, as the plugin's own shader turns
+// it (`detailMaterial.ts`' `mycoDirT` and `mycoDirM`): into the terrain's space through the terrain's axes over the
+// square of its x axis' length (the inverse of the matrix of a terrain scaled alike along its axes), then into mesh
+// space through the instance's axes over its up axis' length. So a blade leans by a share of its height as it stands
+// in its terrain's own metres, and a terrain scaled up does not lean its blades further in the world. A terrain
+// scaled by axis leans them a little off the wind, as on the plugin's own path.
+fn detail_wind(terrain: mat4x4f, local: mat4x4f, along: vec3f) -> vec3f {
+    let tx = terrain[0].xyz;
+    let in_terrain = vec3f(dot(tx, along), dot(terrain[1].xyz, along), dot(terrain[2].xyz, along)) / max(dot(tx, tx), 1e-8);
+    let up = local[1].xyz;
+    return vec3f(dot(local[0].xyz, in_terrain), dot(up, in_terrain), dot(local[2].xyz, in_terrain)) / max(sqrt(dot(up, up)), 1e-4);
+}
+
 // Where the vertex `p` (mesh units) of `instance` is drawn with one frame's camera, time and wind: xyz the vertex in
 // mesh units, bent by the wind and shrunk towards the instance's origin; w the share it is shrunk to, 0 where the
 // instance is not drawn (past the kind's distance, or thinned away).
@@ -199,13 +218,7 @@ fn detail_place(p: vec3f, instance: DetailInstance, eye_time: vec4f, wind: vec4f
     let gust = wind.z * wind.w * ((gust_noise * 2.0 - 1.0) * 0.8 + (beat - 0.5) * 0.6);
     let flutter = sin(time * (5.0 + 3.0 * instance.random) + instance.random * 40.0) * 0.12 * wind.z * wind.w;
     let bend = clamp((wind.z + gust + flutter) * 0.06, -0.3, 0.9) * instance.sway;
-    // the wind's direction (the world's) in mesh space, through the instance's whole matrix: a unit for an instance
-    // scaled alike along its axes, so the blade leans by a share of its height as it stands in the world
-    let x = instance.world[0].xyz;
-    let y = instance.world[1].xyz;
-    let z = instance.world[2].xyz;
-    let along = vec3f(dir.x, 0.0, dir.y);
-    let dir_mesh = vec3f(dot(x, along), dot(y, along), dot(z, along)) / max(length(y), 1e-4);
+    let dir_mesh = detail_wind(instance.terrain, instance.local, vec3f(dir.x, 0.0, dir.y));
     let off = dir_mesh * (t * t * bend * height);
     var q = p + off;
     q.y -= 0.5 * dot(off, off) / height;
