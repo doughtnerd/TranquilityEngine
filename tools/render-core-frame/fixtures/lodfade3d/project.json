@@ -6,8 +6,7 @@
     "backgroundColor": "#6d7f94"
   },
   "time": {
-    "fixedDeltaTime": 0.016666666666666666,
-    "maxFrameTime": 0.001
+    "fixedDeltaTime": 0.016666666666666666
   },
   "render": {
     "sortingLayers": [

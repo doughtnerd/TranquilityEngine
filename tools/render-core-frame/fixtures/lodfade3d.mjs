@@ -132,12 +132,10 @@ export function scene() {
 }
 
 export const materials = () => materialFiles({ floor: { color: "#8a8a8a", roughness: 0.8 }, knob: { color: "#d8c27a", roughness: 0.5 }, "block-a": { color: "#c06a3a", roughness: 0.6 }, "block-b": { color: "#4f7fb5", roughness: 0.5 }, "block-c": { color: "#7d5ba6", roughness: 0.5 } });
-/** The longest a frame may be on the World's clock, seconds: so short that every frame is, and the one frame the script runs is the same length in every load. */
-export const MAX_FRAME_TIME = 0.001;
 
 export function project() {
   const base = baseProject("Render core fixture: fades 3D");
-  return { ...base, time: { ...base.time, maxFrameTime: MAX_FRAME_TIME }, graphics: { tiers: [{ ...TIER }], defaultTier: TIER.name, autoDetect: false } };
+  return { ...base, graphics: { tiers: [{ ...TIER }], defaultTier: TIER.name, autoDetect: false } };
 }
 
 /** Every file the script makes. */

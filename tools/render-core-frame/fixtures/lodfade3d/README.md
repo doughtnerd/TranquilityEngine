@@ -47,9 +47,11 @@ public API:
   between 15/32 and 16/32. On every even `Time.frameCount` it is a half, the proxy coming in. The kind
   (`kinds/lodfade3d.mjs`) takes every capture on an even frame. On the odd frames between, the two swap patterns.
 - **The model.** The script forces the other level with a crossfade of 1e9 s, gives it one frame that is 0.375 of its
-  duration, and stops it again. Babylon's frame runs this fade on real time and the core's on `Time.time`
-  (`CoreSurface.ts`), which the harness pauses, so the script runs the World for that one frame. `time.maxFrameTime` is
-  1 ms so that the frame has the same length in every load: `Time.time` reads 0.001 in every capture, not 0.
+  duration, and stops it again. Both frames run this fade on real time (`Time.realtimeSinceStartup`: Babylon's by the
+  visibility service's clock, the core's by the fade clock its surface writes, `FrameSettings.fade_time`, layout
+  revision 14), so the frame's length is the real seconds since the frame before and the World stays paused:
+  `Time.time` reads 0 in every capture. (Until revision 14 the core faded on `Time.time`, and the script ran the World
+  for that one frame.)
 
 The model is held after the cell, so its level reading 0 says both are held: that is what the kind waits for.
 
@@ -81,4 +83,6 @@ shares (−0.375 and 0.375; −0.5 and 0.5), and still are hundreds of frames la
 ## Not verified without a GPU
 
 The picture itself; that both arms' passes read the shares alike; and that Babylon's frame, whose fade clock no test here
-runs, holds the model at the same 0.375.
+runs, holds the model at the same 0.375. The hold takes one frame's real seconds as the script reads them and as the
+surface reads them: a frame the surface did not draw between two of the script's (none is expected on the page; a core
+in a worker skips one when its worker is behind) would hold the model further on than 0.375.
