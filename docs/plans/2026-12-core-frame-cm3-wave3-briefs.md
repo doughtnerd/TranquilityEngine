@@ -707,6 +707,43 @@ and 2 built, and says what the page path says.
 - **For the laptop:** the lines a hand run of each fixture in a worker must and must not print
   (`terrain3d`, `skinned3d`, `skinmorph3d`, `clustershadows3d`, `occluded3d`, with part a's three).
 
+## Step 4: R131 — an authored colour by the sRGB curve (Opus; about 3 days, est.; alone). Branch `cm3/r131-srgb`
+
+Base: the commit titled "CM3 wave 3: step 3 merged; R131's brief" (the commit before it is the one a laptop's
+comparison run of wave 3 is taken at, so a changed picture has one cause; the log names it). Read ruling R131
+and the survey's section 1, "R131" (the list of every power-2.2 decode found then: find them again by search,
+the lines have moved, and steps 1 to 3 added kinds: the terrain's and its details' tints, the impostor's
+material, anything else that decodes a hex colour).
+
+- **One function a side.** TypeScript has it (`src/engine/core/colorSpace.ts`); Rust gets one, a pure function
+  in a module of its own that the lights, the fog and the clear colour import. The two are pinned to each other
+  by one table of inputs and outputs (0, the knee 0.04045 and each side of it, 0.5, 1, a negative and a value
+  over 1 if either caller can pass one: say what each does).
+- **Every decode of an authored colour moves in this one change**: the material rows, hair, skin and eye, the
+  light rows, the fog, the clear colour, and the main light's ranking on both sides together
+  (`lights/mod.rs` with `lightRows.ts`). **What stays:** the lightmap's own encoding, the AGX curve, the fog's
+  factor. A decode you find that the survey did not list is said in your report.
+- **Tests:** each test that pins 2.2 states the exact curve's value from the curve's definition, not from the
+  function's output. One case shows the reason for the task: one hex colour gives the same linear value as a
+  lit material's row, as a 1 by 1 texture's texel decoded by the GPU's rule, and as a graph's colour.
+- **The harness's generators that decode by 2.2** (`terrain3d`, `vertexcolour3d`, `lightmap3d`, `instances3d`,
+  `shadows/lib`, `page.test`) move with it where they stand for the core; where one stands for Babylon's
+  picture it stays, and you say which is which.
+- **For the no-reference table (the coordinator's, written from a laptop's run):** give the entry's text, the
+  targets it holds for, and the largest difference the two curves can make in an 8-bit channel before and
+  after tone mapping, so a run can tell R131's difference from a fault.
+- **Yours:** the files above and their tests. **Not yours:** Babylon (it keeps its 2.2: R107), the tone map.
+
+## Wave 3's review, noted ahead (an independent reader, after step 4)
+
+Where the tasks meet, first: the cull and the kinds that are not culled (R150); cluster shadows and kept
+layers (R137) with the details' and the skin's casters; the terrain's matrix through its shadows and details;
+the worker against the page for each kind. Then the register's open rows it was promised: T-o, K33, K44, K45,
+K47, K51, D22's minor items. **And one test of a class (K55):** a World whose rows were all freed and taken
+again (every table's rows at generation 1 or more) draws what it drew the first time, for each kind (plain
+meshes, HLOD, static blocks, clusters, crowds, terrain and details, skinned meshes, impostors): K50 was of this
+class and no fixture or test reuses a row.
+
 ## Step 3, noted ahead (W12b part b)
 
 **R143:** part b moves the worker protocol to 13, once, and owes what part a reported: the clusters' page marks,
