@@ -2414,6 +2414,14 @@ their own entries above.
   identical):** Vitest 152 files, 1,619 passed; the three compilers clean; node 440 pass, 2 skipped; names
   clean. Spot-check: K58's fix taken out fails its test (restored). Estimate 4 days; one agent, 1 h 47 min.
   **The GPU run's commit moves to this merge** (tests and one host fix past step 3's).
+- **Wave 3's review (2026-12-29), a reader who built none of it:** no fault it could show on the null device;
+  three argued from the code (K64 a kept shadow layer whose readback was never asked or was dropped; K65 a
+  skin row renewed within a frame; K66 two cluster-shadow limits never said) and four of eighteen source
+  mutations that no test fails (K67). Sound by its reading: the cull against the kinds that are not culled,
+  its lateness, skinned casters, the terrain's sculpt and uploads, the details' casters and wind, the
+  impostor's casters. Not done: an allocation sample of its own; two worker traces. **A lesson:** the null
+  device answers a readback at its second poll, so a late or dropped answer cannot be reached in a test:
+  FX31 gives the device a latency. The fix round: FX31 (core), FX32 (host).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

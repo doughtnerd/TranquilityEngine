@@ -807,6 +807,51 @@ in the order of what a game would meet first:
   test's name, or the lines), what a game would see, and the smallest fix you would propose. Then what you
   read and found sound, in one line a meeting point, so the next reader need not repeat it.
 
+## The review's fix round (2026-12-29): FX31 in the core, FX32 in the host
+
+Base for both: the commit titled "CM3 wave 3: the review's findings; the fix round's briefs". The review's
+report is the register's rows K64 to K67; the rows named below say where and what. Every fix has its failing
+test first (a commit of its own where it can be), and each report says how the test was seen to fail.
+
+### FX31 — the core (the strongest model; about 4 days, est.). Branch `cm3/fx31-core`
+
+- **K64:** a kept shadow layer is only as true as its last answered draw. First give the null device a
+  readback latency a caller sets (a property of that device, in `render-null`, used through the device's own
+  interface: it is the device tests run on, so this is its feature and not a hook), and show the fault with it:
+  a still layer drawn while pages were wanted, its answer late or dropped, stays kept. Then the fix: a still or
+  whole row whose readback was not asked, or whose answer was dropped or did not fit, forgets its layers. Say
+  what ends the chain on a device that never answers.
+- **K65:** a skin row freed or renewed resets the kind's slot (the frame tells stages which rows were; the kind
+  must hear it). A test of a free and a new skin in one core frame: the new skin's previous is seeded.
+- **K66:** `views_left_out` and `surfaces_without_bin` are said once a World for each count, with ids of their
+  own; say the ids in your report (the host's words are FX32's: one line of `listShort.ts`, granted to you if
+  FX32 has not taken it: say which of you wrote it).
+- **K67's three in the core:** a test each (the skin's local spot and point faces marked; `hold` with another
+  mesh in the row; the shadow answers' `store_at` result).
+- **K63's first half:** a count of the core's live meshes, textures and buffers that a host test can read, if
+  `Diagnostics` has it or a spare word the layout already names; if it needs a layout change, say so and stop
+  there (R95).
+- **Yours:** `render-null`, `graph/spec/run.rs`, `passes/kinds/skin.rs`, `passes/kinds/clusters_early.rs`,
+  `clusters/**`, their tests. **Not yours:** the host (`src/**`) but the one line named above; the layout.
+
+### FX32 — the host and the worker (Opus; about 4 days, est.). Branch `cm3/fx32-host`
+
+- **K60:** a fading twin's pipeline is asked for when its batch is made, not when it first fades, for LOD
+  levels' twins, an impostor card's first use and the casters' keys, as static cells' twins already are (find
+  how those are warmed and use the same way). A test: the first frame of a fade draws both sides.
+- **K67's one in the host:** `pageClusters.ts` `hear` and a page that was lost and never written.
+- **K57:** in a worker, a cluster mesh refused late keeps its plain mesh drawn until the refusal is known (no
+  frame with neither). **K56:** `frameStats`' cluster counts and their doc agree (the shadow views' counts
+  added if the read-back has them, else the doc corrected). **K45:** `diagnostics().pipelinesDone` and
+  `pipelinesPending` filled from what the core reports, or the two keys dropped from the core frame's record
+  (say which and why). **K63's second half:** tables 21 and 30 warn "table is full" at a World's first skin or
+  first details: find why (a capacity that starts at 0, or a warning that fires on growth), fix the cause, and
+  take the allowance out of K55's tests.
+- **T-o's first item and K33**, if time remains (the register's rows say what).
+- **Yours:** `src/engine/render/core/**` but `listShort.ts`' cluster-shadow line if FX31 writes it first.
+  **Not yours:** the Rust crates (a need there is said in your report), the colour decodes (R131 is held on a
+  branch: `frame/materialRows.ts`, `frame/lightRows.ts`, `frame/hairSkinEye.ts`: stay off the decode lines).
+
 ## Step 3, noted ahead (W12b part b)
 
 **R143:** part b moves the worker protocol to 13, once, and owes what part a reported: the clusters' page marks,
