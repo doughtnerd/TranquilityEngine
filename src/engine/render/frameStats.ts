@@ -70,14 +70,14 @@ export interface FrameStats {
   readonly scale: number;
   readonly backend: "webgpu" | "webgl2" | "none";
   /**
-   * Cluster mesh instances with at least one cluster drawn, summed over the frame's views (camera and shadow; an
-   * instance in two views counts twice). These three cluster counters (ADR 0788) are read back from the GPU, so they lag
-   * the frame by 2–3 frames; they are 0 where clusters don't draw (WebGL2, a headless game, `Graphics.clusters` off).
+   * Cluster mesh instances with at least one cluster drawn, summed over the cameras' views (an instance in two
+   * views counts twice); the renderer the render core's frame replaces adds the shadow maps' views, the core's frame
+   * does not. These three cluster counters (ADR 0788) are read back from the GPU, so they lag the frame by 2–3 frames; they are 0 where clusters don't draw (WebGL2, a headless game, `Graphics.clusters` off).
    */
   readonly clusterInstances: number;
-  /** Clusters drawn, over the frame's views (lags 2–3 frames; see `clusterInstances`). */
+  /** Clusters drawn, over the same views (lags 2–3 frames; see `clusterInstances`). */
   readonly clusters: number;
-  /** Triangles drawn through clusters, over the frame's views (lags 2–3 frames; see `clusterInstances`). */
+  /** Triangles drawn through clusters, over the same views (lags 2–3 frames; see `clusterInstances`). */
   readonly clusterTriangles: number;
   /**
    * Local lights sampled per pixel this frame (rows of the many-lights light table, ADR 0783). These six many-lights
