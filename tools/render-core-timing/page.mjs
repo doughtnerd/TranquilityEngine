@@ -214,7 +214,7 @@ export function startTimingStation(g, cfg, lib) {
     }
     if (p.full) {
       const { draws, indirect, dispatches, passes } = p.raw;
-      drawn.push({ at: p.at, clock: worldOf(p.slot)?.time.time ?? null, made, drawCalls: s.drawCalls, draws, indirect, dispatches, passes });
+      drawn.push({ at: p.at, clock: worldOf(p.slot)?.time.time ?? null, made, drawCalls: s.drawCalls, draws, indirect, dispatches, submits: p.raw.submits.length, passes });
       return;
     }
     if (!p.sampled) return;

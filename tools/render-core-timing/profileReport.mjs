@@ -83,6 +83,13 @@ export function profileText(r) {
       lines.push(`| **${g.name}** | ${g.core.draws} (${g.core.indirect}) | ${g.babylon.draws} (${g.babylon.indirect}) | ${signed(g.core.draws - g.babylon.draws)} | ${g.matched} |`);
       for (const p of g.passes) lines.push(`| · ${p.arm === "core" ? "core" : "Babylon"} ${p.name}, ${plural(p.passes, "pass", "passes")} | ${p.arm === "core" ? `${p.draws} (${p.indirect})` : ""} | ${p.arm === "core" ? "" : `${p.draws} (${p.indirect})`} | | |`);
     }
+    if (f.arguments.length) {
+      const say = f.arguments.map((a) => {
+        const rest = [a.gpu ? `${a.gpu} the GPU's` : "", a.unseen ? `${a.unseen} not seen written` : ""].filter(Boolean).join(", ");
+        return `${a.arm === "core" ? "core" : "Babylon"} ${a.name} ${a.read} of ${a.indirect}${rest ? ` (${rest})` : ""}`;
+      });
+      lines.push("", `Indirect draws whose arguments were read: ${say.join("; ")}.`);
+    }
     for (const g of f.groups) {
       if (!g.only.length) continue;
       const why = explained(g).map((e) => `${signed(e.difference)} ${READINGS[e.reading]}`).join("; ");

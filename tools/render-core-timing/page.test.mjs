@@ -235,7 +235,7 @@ test("a profile: sampled frames cut and read, the draw frames of the first measu
   const r = await runToEnd(p);
   assert.deepEqual(r.problems, []);
   assert.deepEqual(r.profile.wrapped, ["GPUQueue.submit"]);
-  assert.deepEqual(r.profile.draws.map((d) => [d.at, d.made, d.draws, d.drawCalls, d.passes.length]), [[5, 0, 10, 10, 1], [25, 0, 10, 10, 1]]);
+  assert.deepEqual(r.profile.draws.map((d) => [d.at, d.made, d.draws, d.drawCalls, d.passes.length, d.submits]), [[5, 0, 10, 10, 1, 1], [25, 0, 10, 10, 1, 1]]);
   assert.equal(begun.length, 120, "the cold pass and the two measured, and no warm-up frame");
   assert.equal(begun.filter(Boolean).length, 2);
   assert.equal(r.slots[0].frames, 64 - 2);

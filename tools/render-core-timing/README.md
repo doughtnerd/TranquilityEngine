@@ -78,8 +78,13 @@ Babylon's. The report's first line starts `# Render core profile (F12): <sample>
 - **Draws.** At `--draw-frames` (four path frames by default) both renderers' draws are listed by pass and matched by
   index count and instance count. What is left on either side is the extra draws, each with a reading: cut into another
   number of draws, another number of instances, one side's alone, or counted by the GPU. The rows add up to the
-  difference. Babylon draws indirectly from arguments the CPU wrote, so those are read; an instance count a shader or a
-  buffer copy wrote is said to be the GPU's.
+  difference. Babylon draws indirectly from arguments the CPU wrote, so those are read; an instance count from a buffer
+  a shader may write, or that a buffer copy or clear wrote, is said to be the GPU's.
+- **Indirect arguments not seen.** Each path frame has a line with the indirect draws whose arguments were read, for
+  every pass that has some. It is a problem when one draw or more has arguments that nothing was seen to write (either
+  renderer), or when a pass of Babylon's in the table had none read at all. The second rule leaves out `vsm raster` and
+  `clusterLate#`, whose arguments the GPU writes by design. A pass where only some are the GPU's (crowds) is not a problem.
+- **Nothing seen.** A path frame where a renderer recorded no pass, no draw or no `queue.submit` is a problem that says which.
 - **The same moment.** Both pages step their content clock to `--clock-start` (20 s) before the path begins. What moves by
   that clock is in the same place in both; what scripts place at random is not. `--clock held` keeps it at that time.
 
@@ -147,5 +152,4 @@ Each of these, when it is not so, is a problem in the report or stops the launch
 - the built player's Engine has `_setTiming`, as it has the station's other underscored methods;
 - the core's encoders and passes carry the labels `groups.mjs` groups, and Babylon's passes are named by their tasks;
 - the World's clock has not passed `--clock-start` by the time the scene is loaded;
-- the arguments of Babylon's indirect draws are written with `queue.writeBuffer` (not a problem in the report when it is not
-  so: the draws are read as the GPU's, and little matches).
+- the arguments of Babylon's indirect draws are written with `queue.writeBuffer`.

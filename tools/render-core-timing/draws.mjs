@@ -99,3 +99,19 @@ export function compareFrame(core, babylon) {
     unknown: [...unknown].sort(),
   };
 }
+
+/**
+ * Where the arguments of a frame's indirect draws came from, by pass: `[{ arm, name, compared, indirect, read, gpu,
+ * unseen }]` for each pass that has some, `compared` whether its draws are matched against the other renderer's.
+ */
+export function argumentsOf(arm, passes) {
+  const by = new Map();
+  for (const p of passes ?? []) {
+    if (!p.indirect) continue;
+    const at = drawGroup(arm, p.label);
+    let row = by.get(at.name);
+    if (!row) by.set(at.name, (row = { arm, name: at.name, compared: at.group !== null, indirect: 0, read: 0, gpu: 0, unseen: 0 }));
+    for (const k of ["indirect", "read", "gpu", "unseen"]) row[k] += p[k];
+  }
+  return [...by.values()];
+}

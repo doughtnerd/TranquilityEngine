@@ -96,12 +96,41 @@ test("what could not be done is a problem in words", () => {
   assert.match(problemsOf([unwrapped, profileBabylon()]), /core: this browser has no GPUQueue\.submit to wrap/);
   assert.match(problemsOf([profileCore({ draws: [] }), profileBabylon()]), /core: path frame 120 was not recorded/);
   assert.match(problemsOf([profileCore({ draws: [profileDraw({ made: 2 })] }), profileBabylon()]), /path frame 120 made 2 shader/);
-  assert.match(problemsOf([profileCore({ draws: [profileDraw({ passes: [] })] }), profileBabylon()]), /core: no draw was seen/);
+  assert.match(problemsOf([profileCore({ draws: [profileDraw({ passes: [] })] }), profileBabylon()]), /core: path frame 120 recorded no pass, no draw:/);
   assert.match(problemsOf([profileCore({ draws: [profileDraw({ drawCalls: 12 })] }), profileBabylon()]), /the wrappers saw 9 draws and Graphics\.frameStats\.drawCalls says 12/);
   assert.match(problemsOf([profileCore({ draws: [profileDraw({ clock: 22.5 })] }), profileBabylon()]), /clocks read 22\.500 s \(core\) and 22\.000 s/);
   const open = profileCore();
   open.station.crossOriginIsolated = false;
   assert.match(problemsOf([open, profileBabylon()], profileMeta({ isolation: false })), /not cross-origin isolated/);
+});
+
+/** Babylon's draws at the path frame with its geometry pass's indirect arguments found as `found` says. */
+const babylonFinding = (found) => {
+  const d = profileDraw({ babylon: true });
+  Object.assign(d.passes[0], found);
+  return profileBabylon({ draws: [d] });
+};
+
+test("indirect draws nothing was seen to write are a problem that names the arm, the pass and the counts", () => {
+  const text = "babylon: path frame 120, pass geometry#: of 4 indirect draws, the arguments of 3 were read, 0 are the GPU's, and 1 nothing was seen to write: the draw table for this pass compares numbers of draws only for them; the recorder did not see the arguments written: Babylon may write them another way in this build";
+  assert.ok(problemsOf([profileCore(), babylonFinding({ read: 3, gpu: 0, unseen: 1 })]).split("\n").includes(text));
+  const core = profileDraw();
+  Object.assign(core.passes[2], { read: 0, gpu: 0, unseen: 1 });
+  assert.match(problemsOf([profileCore({ draws: [core] }), profileBabylon()]), /^core: path frame 120, pass geometry: of 1 indirect draws, .* the core may write/m);
+});
+
+test("no argument read in a mesh pass of Babylon's is a problem even when all look like the GPU's; one read is not", () => {
+  assert.match(problemsOf([profileCore(), babylonFinding({ read: 0, gpu: 4, unseen: 0 })]), /babylon: path frame 120, pass geometry#: of 4 indirect draws, the arguments of 0 were read, 4 are the GPU's/);
+  assert.equal(problemsOf([profileCore(), babylonFinding({ read: 1, gpu: 3, unseen: 0 })]), "");
+  const vsm = profileDraw({ babylon: true });
+  vsm.passes.push({ label: "vsm raster", kind: "render", count: 1, draws: 2, indirect: 2, read: 0, gpu: 2, unseen: 0, dispatches: 0, list: [[0, null, null, 2]] });
+  assert.equal(problemsOf([profileCore(), profileBabylon({ draws: [vsm] })]), "", "the virtual shadow maps' draws are the GPU's by design");
+});
+
+test("an arm that recorded no pass, no draw or no submit says which", () => {
+  const empty = { ...profileDraw({ passes: [] }), submits: 0 };
+  assert.match(problemsOf([profileCore(), profileBabylon({ draws: [empty] })]), /^babylon: path frame 120 recorded no pass, no draw, no queue\.submit: /m);
+  assert.match(problemsOf([profileCore({ draws: [{ ...profileDraw(), submits: 0 }] }), profileBabylon()]), /^core: path frame 120 recorded no queue\.submit: /m);
 });
 
 test("a compared group with draws on one side alone is a problem: a label changed", () => {

@@ -35,6 +35,10 @@ test("the draws: a row a group, the extra ones explained and adding up", () => {
   assert.match(text, /Babylon's passes with no pass of the core's beside them: bloomDown#_# 1 draw\./);
 });
 
+test("how many indirect draws' arguments were read, for every pass that has some", () => {
+  assert.match(textOf([profileCore(), profileBabylon()]), /Indirect draws whose arguments were read: core geometry 0 of 1 \(1 the GPU's\); Babylon geometry# 4 of 4; Babylon render# 1 of 1\./);
+});
+
 test("what a build does not report is said, never a 0", () => {
   const text = textOf([profileCore({ stages: null, passUs: null, counters: null }), profileBabylon()]);
   assert.match(text, /Not reported by this build, so not in the table:\n- this build does not report the plan's stages/);

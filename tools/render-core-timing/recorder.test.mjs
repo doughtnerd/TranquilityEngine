@@ -33,6 +33,7 @@ function page() {
     copyBufferToBuffer(...args) {
       calls.push(["copy", ...args]);
     }
+    clearBuffer() {}
     finish() {
       return { commands: true };
     }
@@ -44,6 +45,9 @@ function page() {
     queue = new GPUQueue();
     createBuffer(d) {
       return { size: d.size };
+    }
+    createBindGroup() {
+      return {};
     }
     createCommandEncoder() {
       return new GPUCommandEncoder();
@@ -94,8 +98,8 @@ test("a full frame: encoders and submits in time, passes by label with their dra
   assert.deepEqual(f.submits, [{ from: 3, to: 4 }]);
   assert.deepEqual([f.draws, f.indirect, f.dispatches], [4, 0, 2]);
   assert.deepEqual(f.passes, [
-    { label: "gbuffer/draw/scene", kind: "render", count: 2, draws: 4, indirect: 0, dispatches: 0, list: [[1, 36, 5, 2], [0, 3, 1, 1], [1, 36, 1, 1]] },
-    { label: "cull", kind: "compute", count: 1, draws: 0, indirect: 0, dispatches: 2, list: [] },
+    { label: "gbuffer/draw/scene", kind: "render", count: 2, draws: 4, indirect: 0, read: 0, gpu: 0, unseen: 0, dispatches: 0, list: [[1, 36, 5, 2], [0, 3, 1, 1], [1, 36, 1, 1]] },
+    { label: "cull", kind: "compute", count: 1, draws: 0, indirect: 0, read: 0, gpu: 0, unseen: 0, dispatches: 2, list: [] },
   ]);
   assert.deepEqual(calls[0], ["drawIndexed", 36, 5, 0, 0, 0], "the call goes on as it was made");
   assert.equal(rec.end(), null);
@@ -126,6 +130,7 @@ test("an indirect draw's arguments are what the CPU last wrote before the submit
   gpu.queue.writeBuffer(cpu, 20, args(9, 9, 36, 2, 0, 0, 0).buffer, 8, 20); // an ArrayBuffer: bytes
   gpu.queue.writeBuffer(shader, 0, args(0, 90, 7, 0, 0, 0), 1); // a typed array: elements
   gpu.queue.writeBuffer(copied, 0, new Uint8Array(args(60, 3, 0, 0, 0).buffer));
+  gpu.createBindGroup({ entries: [{ binding: 0, resource: { buffer: shader } }] });
   rec.begin(true);
   const e = gpu.createCommandEncoder();
   const pass = e.beginRenderPass({ label: "a" });
@@ -138,6 +143,23 @@ test("an indirect draw's arguments are what the CPU last wrote before the submit
   const f = rec.end();
   assert.deepEqual([f.draws, f.indirect], [5, 5]);
   assert.deepEqual(f.passes[0].list, [[1, 36, 5, 1], [1, 90, null, 1], [1, 60, null, 1], [1, null, null, 1], [0, 36, 5, 1]]);
+});
+
+test("STORAGE usage alone does not make the arguments the GPU's: Babylon's own buffer has it, and is bound to nothing", () => {
+  const { rec, gpu } = installed();
+  const usage = INDIRECT | STORAGE | COPY_DST; // as webgpuDrawContext.js makes `IndirectDrawBuffer`
+  const [own, bound, plain, cleared, silent] = Array.from({ length: 5 }, () => gpu.createBuffer({ size: 20, usage }));
+  for (const b of [own, bound, plain, cleared]) gpu.queue.writeBuffer(b, 0, args(36, 2, 0, 0, 0));
+  gpu.createBindGroup({ entries: [{ binding: 0, resource: { buffer: bound } }, { binding: 1, resource: plain }, { binding: 2, resource: {} }] });
+  rec.begin(true);
+  const e = gpu.createCommandEncoder();
+  e.clearBuffer(cleared);
+  const pass = e.beginRenderPass({ label: "a" });
+  for (const b of [own, bound, plain, cleared, silent, { made: "before the recorder" }]) pass.drawIndexedIndirect(b, 0);
+  gpu.queue.submit([e.finish()]);
+  const [p] = rec.end().passes;
+  assert.deepEqual(p.list, [[1, 36, 2, 1], [1, 36, null, 3], [1, null, null, 2]]);
+  assert.deepEqual([p.indirect, p.read, p.gpu, p.unseen], [6, 1, 3, 2], "read, the GPU's, and those nothing was seen to write");
 });
 
 test("the short form of copyBufferToBuffer names its destination second", () => {

@@ -112,8 +112,13 @@ export function profileDraw({ at = 120, babylon = false, clock = 22, made = 0, p
         { label: "tonemap/draw/finish", kind: "render", count: 1, draws: 1, indirect: 0, dispatches: 0, list: [[0, 3, 1, 1]] },
         { label: "present/canvas/surface", kind: "render", count: 1, draws: 1, indirect: 0, dispatches: 0, list: [[0, 3, 1, 1]] },
       ];
+  // Where the indirect draws' arguments came from: read, but those whose instance count is the GPU's.
+  passes = passes.map((p) => {
+    const gpu = p.list.reduce((n, d) => n + (d[2] === null ? d[3] : 0), 0);
+    return { read: p.indirect - gpu, gpu, unseen: 0, ...p };
+  });
   const sum = (k) => passes.reduce((n, p) => n + p[k], 0);
-  return { at, clock, made, drawCalls: drawCalls ?? sum("draws"), draws: sum("draws"), indirect: sum("indirect"), dispatches: sum("dispatches"), passes };
+  return { at, clock, made, drawCalls: drawCalls ?? sum("draws"), draws: sum("draws"), indirect: sum("indirect"), dispatches: sum("dispatches"), submits: 1, passes };
 }
 
 /** A profile's Babylon launch, with its draws at one path frame. */

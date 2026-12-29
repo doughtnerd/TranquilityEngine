@@ -7,9 +7,9 @@
 // leaves this file. The whole is `Graphics.frameStats.cpuMs`: the sync, the plan (`prepareMs`) and the passes. What a
 // build does not report is `missing`, in words, and its time stays in the plan's remainder: never a 0.
 import { coreDrew, drewSentence } from "./drew.mjs";
-import { compareFrame } from "./draws.mjs";
+import { argumentsOf, compareFrame } from "./draws.mjs";
 import { ENCODE_PREFIX } from "./frameParts.mjs";
-import { CORE_GROUPS, coreGroup } from "./groups.mjs";
+import { CORE_GROUPS, coreGroup, GPU_DRAWN } from "./groups.mjs";
 import { REQUIRED } from "./recorder.mjs";
 import { launchSummary } from "./report.mjs";
 import { median } from "./stats.mjs";
@@ -137,6 +137,18 @@ export function countersOf(slot) {
   return { values, missing };
 }
 
+/**
+ * The passes of a frame whose indirect draws' arguments the recorder missed, in words. Certain: a draw whose arguments
+ * nothing was seen to write. Also one of Babylon's compared passes with none read at all, unless the GPU writes that
+ * pass's by design: Babylon writes its meshes' from the CPU.
+ */
+function argumentProblems(arm, f) {
+  const writer = arm === "core" ? "the core" : "Babylon";
+  return argumentsOf(arm, f.passes)
+    .filter((a) => a.unseen > 0 || (arm === "babylon" && a.compared && !a.read && !GPU_DRAWN.includes(a.name)))
+    .map((a) => `${arm}: path frame ${f.at}, pass ${a.name}: of ${a.indirect} indirect draws, the arguments of ${a.read} were read, ${a.gpu} are the GPU's, and ${a.unseen} nothing was seen to write: the draw table for this pass compares numbers of draws only for them; the recorder did not see the arguments written: ${writer} may write them another way in this build`);
+}
+
 /** The problems in one arm's draw frames and recorder, in words. */
 function armProblems(arm, station, wanted) {
   const p = station?.profile;
@@ -149,9 +161,11 @@ function armProblems(arm, station, wanted) {
     if (!f) out.push(`${arm}: path frame ${at} was not recorded`);
     else {
       if (f.made > 0) out.push(`${arm}: path frame ${at} made ${f.made} shader(s) or pipeline(s): draws that waited for one are not in it`);
-      if (!f.draws) out.push(`${arm}: no draw was seen at path frame ${at}`);
+      const none = [[f.passes?.length, "pass"], [f.draws, "draw"], [f.submits, "queue.submit"]].filter(([n]) => !n).map(([, what]) => `no ${what}`);
+      if (none.length) out.push(`${arm}: path frame ${at} recorded ${none.join(", ")}: the wrappers did not see this renderer's work, so its draws there are not measured`);
+      out.push(...argumentProblems(arm, f));
       // drawCalls is what the core's device recorded, each draw through the methods wrapped here
-      else if (arm === "core" && f.draws < f.drawCalls) out.push(`core: at path frame ${at} the wrappers saw ${f.draws} draws and Graphics.frameStats.drawCalls says ${f.drawCalls}: some went past them`);
+      if (arm === "core" && f.draws && f.draws < f.drawCalls) out.push(`core: at path frame ${at} the wrappers saw ${f.draws} draws and Graphics.frameStats.drawCalls says ${f.drawCalls}: some went past them`);
     }
   }
   return out;
@@ -188,7 +202,7 @@ export function buildProfile(meta, launches) {
       if (c && b && g.name !== "shadow maps" && !g.core.draws !== !g.babylon.draws) problems.push(`path frame ${at}: only ${g.core.draws ? "the core" : "Babylon"} has draws in the group "${g.name}": a pass label changed, or the other side did not draw it (groups.mjs COMPARED)`);
     }
     const side = (d) => (d ? { draws: d.draws, indirect: d.indirect, dispatches: d.dispatches, drawCalls: d.drawCalls, clock: d.clock } : null);
-    draws.push({ at, core: side(c), babylon: side(b), groups: compared.groups, alone: compared.alone });
+    draws.push({ at, core: side(c), babylon: side(b), groups: compared.groups, alone: compared.alone, arguments: [...argumentsOf("core", c?.passes), ...argumentsOf("babylon", b?.passes)] });
   }
   const unsaid = [...unknown].filter((u) => !shares?.unknown.includes(u)).sort();
   if (unsaid.length) problems.push(`the core drew or dispatched under labels this tool has no group for (groups.mjs CORE_GROUPS): ${unsaid.join(", ")}`);

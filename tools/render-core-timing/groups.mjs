@@ -31,6 +31,9 @@ export const COMPARED = Object.freeze([
   { name: "finish and canvas", core: ["tone map", "present"], babylon: /^(finish#|canvas)$/ },
 ]);
 
+/** Babylon's passes whose indirect draws take the GPU's arguments by design: the virtual shadow maps' and the clusters'. */
+export const GPU_DRAWN = Object.freeze(["vsm raster", "clusterLate#"]);
+
 /** The core group of a label, or null: a label this file does not know. */
 export function coreGroup(label) {
   const pass = String(label).split("/")[0];

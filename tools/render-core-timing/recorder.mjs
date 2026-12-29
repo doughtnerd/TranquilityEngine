@@ -13,13 +13,16 @@
 // WebGPU engine out of compatibility mode, src/engine/render/babylon/drawBundles.ts), so an indirect draw left unread
 // would leave nothing to compare. Every buffer made with INDIRECT usage has its `queue.writeBuffer`s copied here, and an
 // indirect draw's arguments are read from that copy at the next `queue.submit` (when the GPU's own copy is settled; a
-// played bundle reads them then too). A buffer a shader may write (STORAGE usage) or that was the destination of a
-// buffer copy has its instance count from the GPU: it is `null` here, never a guess, and its index count is the one the
-// CPU wrote (`null` when it wrote none).
+// played bundle reads them then too). A buffer the GPU may write has its instance count from there: it is `null` here,
+// never a guess, and its index count is the one the CPU wrote (`null` when it wrote none). The GPU may write one that has
+// STORAGE usage and was put in a bind group, or that was the destination of a buffer copy or a clear. STORAGE usage alone
+// says nothing: Babylon gives it to every one of its own arguments buffers (webgpuDrawContext.js) and binds none.
+// Each pass counts its indirect draws three ways: `read` (the CPU's arguments), `gpu` (the GPU's), `unseen` (nothing was
+// seen to write them: the renderer writes them in a way this file does not wrap).
 
 /** What must be there to wrap: without one of these the profile would leave something out in silence. */
 export const REQUIRED = Object.freeze([
-  "GPUDevice.createCommandEncoder", "GPUDevice.createBuffer", "GPUCommandEncoder.beginRenderPass", "GPUCommandEncoder.beginComputePass", "GPUCommandEncoder.copyBufferToBuffer",
+  "GPUDevice.createCommandEncoder", "GPUDevice.createBuffer", "GPUDevice.createBindGroup", "GPUCommandEncoder.beginRenderPass", "GPUCommandEncoder.beginComputePass", "GPUCommandEncoder.copyBufferToBuffer", "GPUCommandEncoder.clearBuffer",
   "GPUCommandEncoder.finish", "GPUQueue.submit", "GPUQueue.writeBuffer", "GPURenderPassEncoder.draw", "GPURenderPassEncoder.drawIndexed", "GPURenderPassEncoder.drawIndirect",
   "GPURenderPassEncoder.drawIndexedIndirect", "GPURenderPassEncoder.executeBundles", "GPURenderBundleEncoder.draw", "GPURenderBundleEncoder.drawIndexed", "GPURenderBundleEncoder.drawIndirect",
   "GPURenderBundleEncoder.drawIndexedIndirect", "GPURenderBundleEncoder.finish", "GPUComputePassEncoder.dispatchWorkgroups", "GPUComputePassEncoder.dispatchWorkgroupsIndirect",
@@ -30,7 +33,7 @@ export const REQUIRED = Object.freeze([
  * `supported` is false where the page has no WebGPU (nothing was wrapped); `wrapped` names each method that was. `end`
  * returns the frame, or null when none was begun: `{ encoders: [{ label, from, to }], submits: [{ from, to }], draws,
  * indirect, dispatches, passes }` in `performance.now()` milliseconds (`to` null for an encoder not finished in the frame),
- * `passes` null but in a full frame, where it is `[{ label, kind, count, draws, indirect, dispatches, list }]`, one a
+ * `passes` null but in a full frame, where it is `[{ label, kind, count, draws, indirect, read, gpu, unseen, dispatches, list }]`, one a
  * label, `list` its distinct draws `[indexed, index or vertex count, instances, how many]` (null: written by the GPU).
  */
 export function installRecorder(g) {
@@ -53,12 +56,12 @@ export function installRecorder(g) {
   const encoders = new WeakMap(); // GPUCommandEncoder -> its record, when made in a recorded frame
   const passes = new WeakMap(); // pass encoder -> its label's record, in a full frame
   const bundles = new WeakMap(); // GPURenderBundleEncoder or GPURenderBundle -> { draws, indirect, list }
-  const shadows = new WeakMap(); // GPUBuffer with INDIRECT usage -> { bytes, gpu }
+  const shadows = new WeakMap(); // GPUBuffer with INDIRECT usage -> { size, bytes, storage, gpu }
 
   const passOf = (label, kind) => {
     const key = `${kind}/${label}`;
     let p = frame.passes.get(key);
-    if (!p) frame.passes.set(key, (p = { label, kind, count: 0, draws: 0, indirect: 0, dispatches: 0, list: new Map(), waiting: [] }));
+    if (!p) frame.passes.set(key, (p = { label, kind, count: 0, draws: 0, indirect: 0, read: 0, gpu: 0, unseen: 0, dispatches: 0, list: new Map(), waiting: [] }));
     return p;
   };
   const count = (pass, indexed, n, instances) => {
@@ -79,6 +82,9 @@ export function installRecorder(g) {
           n = words.getUint32(0, true);
           instances = words.getUint32(4, true);
         }
+        if (shadow?.gpu) pass.gpu++;
+        else if (n) pass.read++;
+        else pass.unseen++;
         count(pass, d.indexed, n || null, !n || shadow.gpu ? null : instances);
       }
       pass.waiting.length = 0;
@@ -87,8 +93,15 @@ export function installRecorder(g) {
 
   wrap("GPUDevice", "createBuffer", (original) => function (descriptor) {
     const buffer = original.apply(this, arguments);
-    if (descriptor && descriptor.usage & INDIRECT) shadows.set(buffer, { size: Number(descriptor.size), bytes: null, gpu: (descriptor.usage & STORAGE) !== 0 });
+    if (descriptor && descriptor.usage & INDIRECT) shadows.set(buffer, { size: Number(descriptor.size), bytes: null, storage: (descriptor.usage & STORAGE) !== 0, gpu: false });
     return buffer;
+  });
+  wrap("GPUDevice", "createBindGroup", (original) => function (descriptor) {
+    for (const entry of descriptor?.entries ?? []) {
+      const shadow = shadows.get(entry.resource?.buffer ?? entry.resource); // a GPUBufferBinding, or the buffer itself
+      if (shadow?.storage) shadow.gpu = true;
+    }
+    return original.apply(this, arguments);
   });
   wrap("GPUQueue", "writeBuffer", (original) => function (buffer, at, data, dataOffset, size) {
     const shadow = shadows.get(buffer);
@@ -102,6 +115,11 @@ export function installRecorder(g) {
   });
   wrap("GPUCommandEncoder", "copyBufferToBuffer", (original) => function (source, a, b) {
     const shadow = shadows.get(typeof a === "object" && a ? a : b); // (source, destination, size?) or (source, offset, destination, offset, size)
+    if (shadow) shadow.gpu = true;
+    return original.apply(this, arguments);
+  });
+  wrap("GPUCommandEncoder", "clearBuffer", (original) => function (buffer) {
+    const shadow = shadows.get(buffer);
     if (shadow) shadow.gpu = true;
     return original.apply(this, arguments);
   });
