@@ -4072,3 +4072,13 @@ map to the same handles in the worker, and a row that names a handle is written 
 
 `tools/render-core-frame/fixtures/terrain3d/` (four tiles of 128 m, 129 samples, two layers, casters on the
 relief). Its README says how to run it; what the report must show is in the task's report.
+
+### What the kind adds to every frame, and what it is not
+
+Six bind group layouts a device, whether or not a World has a terrain: the kind states one data buffer that both
+stages read, and its draws' two own textures as arrays, so each of the three families (`gbuffer`, `shadows`,
+`localShadows`) makes one `*/layout/kind` and one `*/layout/material-arrays` more. The pinned null-device log
+(`tests/draw_log_pinned.rs`) moved by those six records and no draw.
+
+A terrain's draws are the kind's own, never a batch of the mesh kinds: the instance cull (task F25b) does not claim
+them.
