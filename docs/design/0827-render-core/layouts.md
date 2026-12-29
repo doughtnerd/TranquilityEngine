@@ -4406,7 +4406,10 @@ so the kernel's pipeline stays asked for and the kind knows it ready.
 
 **Previous is current (R138), in place of the list above.** A run is seeded unless the kernel wrote its range in
 the frame before (`FrameInputs.frame` less one, or the same number again): a skin's first frame, a range given to
-another skin, a device made again, and **the frame an instance is drawn again after frames it was not**. That
+another skin, a device made again, and **the frame an instance is drawn again after frames it was not**. A range is
+its row's *generation's* (the review's K65): a row freed and handed to another skin inside one core frame (a
+merged packet, a resync), live before and after with the same mesh, is another skin's and its run is seeded; so is
+every run in the first frame of a page made again, whose rows keep their generations. That
 instance, and one seen for the first time, is drawn from its range in that same frame when the kernel ran the
 frame before and the last frame pass found its mesh's words in the sources (kept for every held range: a lookup,
 no dispatch); else it draws its rest pose for the frame.
