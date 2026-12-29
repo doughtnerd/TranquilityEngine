@@ -2377,6 +2377,30 @@ their own entries above.
     of wall time with up to four agents at once.
   - **Step 3 launched:** S0j (the layout's revision 13: K34, K35, K41, K54), D14 part 2 (impostors, the fade
     twins), W12b part b (a worker draws every kind; protocol 13).
+- **Wave 3 step 3 merged (2026-12-29): S0j, W12b part b, D14 part 2. The GPU run comes before R131.**
+  - **S0j (revision 13):** a terrain follows its node's whole matrix (patches, bounds, shadows by texel, normals,
+    details); `Terrain.material` (the scan gone); table 30's own columns (the head slot gone); the casters'
+    base on `CasterPlan` (the skin's copies gone: 72 to 8 bytes an instance of capacity); `createDetails` told
+    its terrain. ABI `0x634ed689` to `0xdf9e2d41` (its top bit set: a raw wasm export reads it negative, and
+    one test read it so).
+  - **W12b part b (protocol 13):** a worker draws terrain with details, skinned and morphed meshes, cluster
+    shadows; `framed` carries marks, counters, passes run, late answers; Q34's answers honoured; a refused
+    cluster mesh draws plain. **A bug found:** `interleaved_bytes` refused a skinned or morphed mesh's bytes
+    (the worker's upload and the core's picking copy). C5 decided (R153). The harness's counter lines were not
+    built: they need a public key (K48, the owner's).
+  - **D14 part 2:** the impostor kind (a card, two atlases, lit as a surface; never GPU-culled; casts through
+    the last mesh level); the fade twins (R154), a static block against its HLOD proxy. **K50 fixed** (found
+    by D14b, confirmed by the coordinator, handed over mid-task).
+  - **Checks on the merged result (no agent running):** cargo 1,853 passed, 0 failed, 3 ignored (null device
+    exit 0); Vitest 147 files, 1,592 passed, 0 failed; the three compilers clean; node's tests 440 pass, 2
+    skipped; the file names clean; K27's twin vectors unchanged. The wasm rebuilt (2,670,345 bytes). The two
+    first merges were checked together before the third (cargo 1,838, Vitest 1,581, all clean).
+  - **Spot-check of "fails before":** K50's two calls put back to the bare row fail its test with the bound of
+    a point (restored).
+  - **Estimate against actual:** S0j 3 days, W12b part b 5, D14 part 2 5 estimated; three agents side by side,
+    about 2 h 3 min each.
+  - **Next:** the GPU run ([its list](2026-12-core-frame-cm3-wave3-gpu-run.md)) at this commit; R131 is built
+    on its own branch meanwhile and not merged until the run is back.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

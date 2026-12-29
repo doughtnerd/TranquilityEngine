@@ -364,6 +364,12 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   large sine, which differs between devices (R107): a core picture's bent grass is not compared with
   Babylon's where the wind blows and the clock runs, only with itself (`terrain3d`'s README says where: the
   right half, in the run whose clock is not 0; no entry of the no-reference table, which is by whole target).
+  **R153 (W12b part b, C5 decided):** a render feature runs whole on the page; only what it says (rows,
+  uploads, settings) crosses to the worker. No feature code runs in a worker.
+  **R154 (D14 part 2):** two levels crossfade by the pixel's dither rank against the view's fade value, the
+  outgoing side with the complement, so the two coverages are exact complements at every pixel; a hash of the
+  rest position (K30) is the hashed cutout's and cannot make two different meshes complementary. An impostor's
+  card casts nothing: the last mesh level casts for it (as the old path), so a kept layer stays true.
   **S0i merged 2026-12-28** (`layouts.md` section 18 holds its frozen names and the vertex
   contract as corrected against the code); C5 goes to W12b part b.
 

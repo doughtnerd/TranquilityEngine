@@ -709,8 +709,8 @@ and 2 built, and says what the page path says.
 
 ## Step 4: R131 — an authored colour by the sRGB curve (Opus; about 3 days, est.; alone). Branch `cm3/r131-srgb`
 
-Base: the commit titled "CM3 wave 3: step 3 merged; R131's brief" (the commit before it is the one a laptop's
-comparison run of wave 3 is taken at, so a changed picture has one cause; the log names it). Read ruling R131
+Base: the commit titled "CM3 wave 3: step 3 merged; the GPU run's list" (the commit a laptop's comparison run
+of wave 3 is taken at, so a changed picture has one cause; R131's branch is not merged until that run is back). Read ruling R131
 and the survey's section 1, "R131" (the list of every power-2.2 decode found then: find them again by search,
 the lines have moved, and steps 1 to 3 added kinds: the terrain's and its details' tints, the impostor's
 material, anything else that decodes a hex colour).
