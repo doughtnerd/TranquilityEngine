@@ -2266,6 +2266,25 @@ their own entries above.
     count of frames against a pipeline budget that halves after a slow frame; F25c's item 4); the three
     compilers clean; node's tests 424 pass, 2 skipped; the file names clean. The wasm rebuilt (2,531,931 bytes).
   - **Estimate against actual:** D17a 12 days estimated for both parts; part 1, one agent, 1 h 42 min.
+- **Wave 3 step 2, D14 part 1 merged (2026-12-29): skinned and morphed meshes drawn by the core.**
+  - **Built:** one compute dispatch a frame (`skinFrame`, before the shadow maps) with a CPU twin pinned by
+    vectors from the old kernel's CPU path (4 and 8 influences, unnormalised and zero weights, a mirrored
+    tangent, morphs with and without normal deltas); outputs of 48 bytes a vertex now and 16 previous (R138:
+    seeded on a skin's first frame, on a reused range and on a new device), grown under one memory scope (Q34:
+    a refusal is named once and the rest pose drawn). The skin kind draws a skinned mesh's ranges in the views
+    and as casters; the mesh's own streams stay bound as the rest position (K30). The host's `SkinHost`.
+  - **A real bug its own test found:** a caster read the kind's table at an instance index the shadow pass had
+    shifted. The kind keeps its own copies of the casters' worlds until the plan gives the base (K41).
+  - **Not built, each in the register:** posed bounds (K40: a skinned mesh is culled by its rest box, a
+    correctness gap), LOD levels (K42), deforming only what is drawn (K39), two counters (K43). D14b takes them.
+  - **R150 held:** a skinned or morphed batch is never `GPU_CULLED`; a test asserts the batch row's flags.
+  - **The coordinator's wiring at the merge:** `parts.ts`' line, the table's `skinning` row gone, three host
+    tests' example of a thing not drawn moved to the water.
+  - **Checks on the merged result (three agents running beside):** cargo 1,747 passed, 0 failed (null device
+    exit 0); Vitest 139 files, 1,533 passed; the three compilers clean; node's tests 433 pass, 2 skipped; the
+    file names clean. The wasm rebuilt (2,567,276 bytes). **Seen to fail by the coordinator:** with
+    `culledFlags` flagging a skinned batch `GPU_CULLED`, `skinDrawer.test.ts`' first case fails (134, not 6).
+  - **Estimate against actual:** D14 part 1, 5 days estimated, one agent, 1 h 52 min.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

@@ -532,6 +532,32 @@ are not the reference (R107): say what the right answer is.
   and the count moved), and its README says what a laptop's report must show: grass present, swaying only in
   the capture that asks for time, absent past the fade distance, its shadows on the relief.
 
+## D14b — posed bounds, LOD levels, deforming what is drawn, the counters (the strongest model; about 3 days, est.). Branch `cm3/d14b-skin`
+
+Base: the commit titled "CM3 wave 3: D14 part 1 merged; D14b's brief". Read `layouts.md` section 21 whole
+(part 1 as built; "What is not built" is this task but for impostors and fade twins) and register rows K39,
+K40, K42, K43.
+
+1. **K40, first (correctness): posed bounds.** A skinned drawable is culled by its rest box; a pose that
+   leaves it is culled while on screen. `SkinHost.setBounds` is applied: the drawable's bounds are the posed
+   ones in the views, the shadow maps (the caster feed tells the planner when they change: R137) and the CPU's
+   occlusion test. A test: a pose well outside the rest box, the camera on the pose and off the rest box, is
+   drawn; it fails today.
+2. **K42: LOD levels.** A skinned drawable's levels draw as a plain mesh's do (each level's mesh has its own
+   sources and range; a level change keeps the previous position true or seeds it: say which and why).
+3. **K39: deform what is drawn.** A skin no view and no shadow map draws this frame is not deformed (Unreal's
+   skin cache updates what was rendered); when it is drawn again its previous is its current (R138's rule: no
+   motion vector from a stale pose). Say what "drawn" is read from (the lists the frame already has; nothing
+   allocated) and what a frame of 1,000 live skins with 10 on screen dispatches (a test).
+4. **K43:** `Diagnostics.skinned_vertices` filled (granted: `results.rs`, that line), with a test.
+
+- **Yours:** `skin/**`, `kinds/skin.rs`, the skin's chunks, `frame/skinDrawer.ts`, `frame/worldRows.ts` and
+  `frame/meshBytes.ts` where a skinned drawable's rows are written. **Not yours:** the casters' files and the
+  shadow planner (D8b4: K41's base on `CasterPlan` waits for it), the cull's files (F25c), the terrain's, the
+  templates, the worker. Impostors and fade twins are step 3's.
+- **For the laptop:** `skinmorph3d` and `skinned3d` as part 1's README says, plus what shows posed bounds (a
+  capture whose camera sees only the posed part).
+
 ## Step 3, noted ahead (W12b part b)
 
 **R143:** part b moves the worker protocol to 13, once, and owes what part a reported: the clusters' page marks,
@@ -547,3 +573,7 @@ drawn, but not tried again.
 for the two arrays; `Terrain.height`, `Terrain.splat` and the material row's `textures` are the same handles on
 the page, so they map to the same handles in the worker, and a row that names a handle is written again when
 the handle maps.
+**From D14 part 1:** protocol 12's `palette` upload carries the joints written this frame (`joints`, and
+`bytes` of 12 `f32` a joint from the header joint, into the arena at `skin_palette_ptr`, before `plan`); tables
+21 and 22 and `FrameInputs.morph_weight_count` cross; a mesh's layout word crosses unchanged (its bits 24 to 31
+are the mesh's morph target count) with the mesh's bytes.
