@@ -3,7 +3,7 @@
 // and the worker's own logic as they are, over the null-device build (`workerDrive.testSupport.ts`): no shader runs.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HEIGHT_MAX } from "../../../../plugins/terrain/runtime/heightmap";
-import { Assets, Engine, GameObject, SceneManager, Terrain } from "../../../../myco";
+import { Assets, Engine, GameObject, SceneManager, Terrain, WindZone } from "../../../../myco";
 import { encodePng } from "../../../core/png";
 import { World } from "../../../core/World";
 import type { RenderFeatureDiagnostics } from "../../RenderSurface";
@@ -12,10 +12,12 @@ import { Graphics } from "../../Graphics";
 import type { RenderFeature, SkinHost } from "../../feature/host";
 import { skinnedSourceOf, type SkinnedMeshSource } from "../../skinning/skinData";
 import { DEFAULT_SLOT, type MeshData, type ModelMesh } from "../../../scene/models";
-import { DRAWABLE, MATERIAL, MESH, MESH_STREAMS, MORPH_WEIGHT, PASS_NAME_GEOMETRY, SKIN_FLAGS, SKIN_INSTANCE, TERRAIN, TERRAIN_FLAGS, TERRAIN_PATCH } from "../abi";
+import { DRAWABLE, FRAME_SETTINGS, MATERIAL, MESH, MESH_STREAMS, MORPH_WEIGHT, PASS_NAME_GEOMETRY, SKIN_FLAGS, SKIN_INSTANCE, TERRAIN, TERRAIN_DETAIL, TERRAIN_DETAIL_FLAGS, TERRAIN_FLAGS, TERRAIN_PATCH } from "../abi";
+import { coreBuffers } from "../coreBuffers";
 import type { CoreHost } from "../CoreHost";
 import { registerRowWriter, type CoreFrameContext, type RowWriter } from "../frame/hooks";
 import "../frame/parts";
+import { BUFFER_USAGE } from "../HostBuffers";
 import { skinDrawer } from "../frame/skinDrawer";
 import { drive, kinds } from "./workerDrive.testSupport";
 
@@ -27,6 +29,9 @@ async function png(channels: 1 | 4, depth: 8 | 16, data: Uint8Array | Uint16Arra
 }
 
 let engine: Engine | null = null;
+/** Grass where the first layer weighs. */
+const GRASS = { mesh: "builtin:grass", material: "", density: 0.5, minWeight: 0.3, scale: [0.8, 1.2], maxSlope: 60, alignToGround: 0.3, distance: 30, colors: ["#ffffff", "#808080"], castShadows: false, wind: 0.75 };
+
 let tier = "";
 const ends: (() => unknown)[] = [];
 
@@ -46,6 +51,7 @@ beforeEach(async () => {
     Assets.fromObject({
       "s.json": { format: "myco.scene@1", nodes: [] },
       "terrain/ground.terrain.json": { format: "myco.terrain@1", size: [128, 128], height: 30, heightmap: "asset:terrain/ground.png", splat: ["asset:terrain/ground.splat.png"], layers: [{ tint: "#ffffff", tiling: 4 }, { tint: "#808080", tiling: 8 }] },
+      "terrain/grassy.terrain.json": { format: "myco.terrain@1", size: [128, 128], height: 30, heightmap: "asset:terrain/ground.png", splat: ["asset:terrain/ground.splat.png"], layers: [{ tint: "#ffffff", tiling: 4, details: [GRASS] }, { tint: "#808080", tiling: 8 }] },
       "terrain/ground.png": await png(1, 16, heights),
       "terrain/ground.splat.png": await png(4, 8, splat),
     }),
@@ -175,6 +181,60 @@ describe("a World's skinned drawables, its core in a worker (W12b, for D14)", { 
     await d.another();
     await d.until(posed(500), 200);
     expect(arena(d.worker.host, d.worker.host.table(SKIN_INSTANCE).palette[skins(d.worker.host)[0]!]!, 3)).toEqual([...jointsFrom(500, 3)]);
+  });
+});
+
+describe("a terrain's details, its core in a worker (W12b, for D17a part 2)", { timeout: 60_000 }, () => {
+  it("are drawn there: their rows, their instances' buffer and the wind cross, and nothing but the packet once they stand", async () => {
+    camera();
+    GameObject.create("wind").addBehavior(WindZone, { strength: 4, turbulence: 0.25, pulseFrequency: 0.5 } as never);
+    const terrain = GameObject.create("ground").addBehavior(Terrain, { terrain: "asset:terrain/grassy.terrain.json" });
+    for (let i = 0; i < 200 && !terrain.loaded; i++) {
+      await new Promise((done) => setTimeout(done, 5));
+      engine!.step(1 / 60);
+    }
+    let page: CoreHost | null = null;
+    ends.push(registerRowWriter(() => (context): RowWriter => ((page = context.host), { sync() {} })));
+    const d = await drive(World.require(), ends);
+    // (a buffer of the worker core's own first, so that no handle there is the page's number by chance)
+    expect(coreBuffers(d.worker.host).alloc(16, BUFFER_USAGE.STORAGE | BUFFER_USAGE.COPY_DST)).not.toBe(0);
+    const live = (host: CoreHost): number[] => {
+      host.memory.sync();
+      const { flags } = host.table(TERRAIN_DETAIL), out: number[] = [];
+      for (let row = 1; row < flags.length; row++) if (flags[row]! & TERRAIN_DETAIL_FLAGS.LIVE) out.push(row);
+      return out;
+    };
+    // (the chunks are planted a few a frame: every one the page has written, and at least one)
+    let still = 0, before = -1;
+    const last = await d.until(() => {
+      const count = live(page!).length;
+      still = count === before && live(d.worker.host).length === count ? still + 1 : 0;
+      before = count;
+      return count > 0 && still > 5;
+    });
+    const { host } = d.worker, rows = live(host), t = host.table(TERRAIN_DETAIL), own = page!.table(TERRAIN_DETAIL);
+    expect(rows).toEqual(live(page!));
+    for (const row of rows) {
+      expect([t.terrain[row], t.mesh[row]]).toEqual([own.terrain[row], own.mesh[row]]);
+      expect(t.instances[row], "the worker core's own buffer").toBe(t.instances[rows[0]!]);
+    }
+    expect([0, own.instances[rows[0]!]]).not.toContain(t.instances[rows[0]!]);
+    // the clumps, as instances of one mesh in the geometry pass
+    expect(Math.max(...last.draws!.filter((draw) => draw.passName === PASS_NAME_GEOMETRY).map((draw) => draw.instances))).toBeGreaterThan(50);
+    // the frame's settings, with the wind the plugin gave the port
+    const call = host.memory.call, begin = call.frame_begin.bind(call), wind = new Float32Array(4);
+    const spy = vi.spyOn(call, "frame_begin").mockImplementation((capacities, settings) => {
+      host.memory.sync();
+      wind.set(new Float32Array(host.memory.memory.buffer, settings + FRAME_SETTINGS.fields.detailWind.offset, 4));
+      return begin(capacities, settings);
+    });
+    // standing: no upload, whatever sways
+    const sent = d.sent.length;
+    await d.frames(10);
+    expect(d.sent.slice(sent).flat()).toEqual([]);
+    spy.mockRestore();
+    expect(Math.hypot(wind[0]!, wind[1]!)).toBeCloseTo(1, 5);
+    expect([wind[2], wind[3]]).toEqual([4, 0.25]);
   });
 });
 
