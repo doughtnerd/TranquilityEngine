@@ -2550,6 +2550,9 @@ their own entries above.
   1,672 passed; `tsc` clean three times; node 467 passed, 2 skipped, and the timing tool's 117; names
   clean; wasm rebuilt. Spot-check: the worker's word withheld fails `workerWorld.test.ts`' two FX36 cases
   (restored). **Wave 4's building is done in the container; what is left is the laptop's.**
+- **The laptop's run 1 is ready (2026-12-29)** at the commit titled "CM3 wave 4: the laptop's run list
+  (run 1)": [the exit's runs](2026-12-core-frame-cm3-exit-gpu-run.md), sections 1 to 4. R131 stays on
+  its branch until that run is back.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
