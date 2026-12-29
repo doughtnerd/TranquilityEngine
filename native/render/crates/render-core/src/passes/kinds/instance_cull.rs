@@ -8,9 +8,10 @@
 //! maps, mirrored split and index range, so the same pipelines), but for their instances and their call: the
 //! compacted records of the draw's region ([`Instances::Buffers`], `first` the region's first record, `count` its
 //! room) and the arguments the kernel writes ([`Call::Indirect`]). An indirect draw starts at instance 0, so the
-//! scene passes bind each such draw its region of [`CULLED`] as its instance records: `first × INSTANCE_STRIDE`
-//! bytes in (a multiple of 256: `layout::REGION_ALIGN`), `count × INSTANCE_STRIDE` bytes long (task F25b;
-//! `passes/scene.rs` `region_of`, `layouts.md` section 19).
+//! scene passes bind each such draw [`CULLED`] from its region's first record as its instance records:
+//! `first × INSTANCE_STRIDE` bytes in (a multiple of 256: `layout::REGION_ALIGN`), to the buffer's end (tasks F25b
+//! and F25c, ruling R148: a group a place a region starts at, kept while the buffer lives; `passes/scene.rs`
+//! `region_of`, `layouts.md` section 19).
 //!
 //! **Counters** (task F25b). What the kernel counted is read back a frame or more late ([`InstanceCull::counted`]);
 //! its `culled` is `Diagnostics.gpu_culled_instances`. A frame the kernel is not declared in counts nothing: the
@@ -106,8 +107,9 @@ impl Default for InstanceCull {
     }
 }
 
-/// Whether the GPU culls the view of pass row `pass`: the frame asks for the cull and the pass lists the instances
-/// its view does not see (`pyramid::views`' rule for this reader, which lays the pyramid out by it).
+/// Whether the GPU culls the view of pass row `pass`: the frame asks for the cull and the pass is not `SEEN_ONLY`
+/// (`pyramid::views`' rule for this reader, which lays the pyramid out by it). The pass's lists hold what the CPU's
+/// occlusion left (ruling R147): the cull tests those.
 fn culls(frame: &FrameContext, pass: usize) -> bool {
     if frame.settings.flags & frame_flags::GPU_CULLING == 0 || frame.scene.rows(PassRow::DESC.id) == 0 {
         return false;
@@ -508,6 +510,13 @@ impl Kind for InstanceCull {
                 given: &[],
             },
         );
+        // the picture is whole without the kernels (a frame they do not run in draws every instance: `keep_all`), so
+        // they are made once no pipeline a draw waits for is left to start (ruling R149)
+        for step in 0..SPEC.steps.len() {
+            if let Some(key) = SPEC.key(step) {
+                setup.pipelines.defer(key, true);
+            }
+        }
     }
 
     fn execute<D: Device>(&mut self, run: &Run<'_>, frame: &mut CoreFrame<'_, D>) -> Status {

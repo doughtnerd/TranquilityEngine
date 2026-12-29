@@ -180,3 +180,58 @@ fn a_view_the_clusters_and_the_gpu_cull_both_ask_for_has_one_place_and_the_clust
     assert_eq!(both.computes.len(), alone.computes.len());
     assert_eq!(both.buffer_copies.len(), alone.buffer_copies.len());
 }
+
+/// The frames (from 0) the device was asked for the kernels whose label starts with `prefix` in, first and last.
+fn kernels_made(frames: &[Vec<String>], prefix: &str) -> (usize, usize) {
+    let has = |labels: &Vec<String>| labels.iter().any(|label| label.starts_with(prefix));
+    let first = frames.iter().position(has).unwrap_or_else(|| panic!("no {prefix} in {frames:?}"));
+    (first, frames.iter().rposition(has).expect("found"))
+}
+
+#[test]
+fn the_pyramids_kernels_wait_for_the_picture_only_when_no_cluster_view_reads_them() {
+    // (task F25c, ruling R149) the GPU cull asked for from the scene's second frame on, in a scene whose view the
+    // clusters draw in and in one with no cluster: the kernels the device is asked for, frame by frame
+    // (a render pipeline's label is given as `render:<label>`)
+    let kernels = |scene: &mut Scene| -> Vec<String> {
+        let log = scene.device.inner.take_log();
+        let render = log.made_of(render_null::MadeKind::Pipeline).map(|made| format!("render:{}", made.label));
+        log.made_of(render_null::MadeKind::ComputePipeline).map(|made| made.label.clone()).chain(render).collect()
+    };
+    let made = |clusters: bool| -> Vec<Vec<String>> {
+        let mut kinds = BuiltIn::default();
+        let mut frames = Vec::new();
+        if clusters {
+            let mut world = World::new(&mut kinds);
+            for at in 0..40 {
+                if at != 0 {
+                    world.begin();
+                }
+                world.scene.host.core.frame.settings.flags |= frame_flags::GPU_CULLING;
+                assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+                frames.push(kernels(&mut world.scene));
+            }
+        } else {
+            let mut scene = scene(&mut kinds);
+            for _ in 0..40 {
+                scene.begin();
+                scene.host.core.frame.settings.flags |= frame_flags::GPU_CULLING;
+                scene.end(&mut kinds);
+                frames.push(kernels(&mut scene));
+            }
+        }
+        frames
+    };
+    // the clusters draw nothing of a view before its pyramid was built: its kernels are the picture's, made in
+    // their turn (the order asked: after the clusters' early kernels, before their late ones)
+    let with = made(true);
+    let (_, pyramid_last) = kernels_made(&with, "pyramid/");
+    let (late_first, _) = kernels_made(&with, "clustersLate");
+    assert!(pyramid_last <= late_first, "{with:?}");
+    // with no cluster the pyramid is only the GPU cull's, which draws every instance without it: no kernel of it is
+    // asked of the device before the last pipeline of the picture was
+    let without = made(false);
+    let (pyramid_first, _) = kernels_made(&without, "pyramid/");
+    let (_, render_last) = kernels_made(&without, "render:");
+    assert!(pyramid_first >= render_last, "{without:?}");
+}

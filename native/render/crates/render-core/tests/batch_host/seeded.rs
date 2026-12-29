@@ -375,7 +375,8 @@ impl Seeded {
                 of.levels[level as usize]
             };
             if input.hidden != 0 {
-                if spec.flags & SEEN_ONLY == 0 && flags(into) & batch_flags::GPU_CULLED != 0 {
+                // (a geometry pass lists no row its view did not see: ruling R147)
+                if spec.kind == KIND_VIEW && spec.flags & SEEN_ONLY == 0 && flags(into) & batch_flags::GPU_CULLED != 0 {
                     list(into, of, false, 0.0);
                 }
                 continue;

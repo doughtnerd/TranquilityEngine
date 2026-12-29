@@ -12,7 +12,7 @@ mod kinds_host;
 use gbuffer_host::{common, BATCH, FAR, MATERIAL, PASSES, VIEWS as VIEW_ROWS};
 use kinds_host::{cube_at, Scene, COLOUR, CUBE_INDICES, GEOMETRY};
 use render_abi::tables::{batch_flags, drawable_flags, frame_flags, material_flags, material_surface, pass_flags};
-use render_abi::{Batch, Capacities, Drawable, Instance, Material, Pass as PassRow, View};
+use render_abi::{Batch, Capacities, Drawable, Instance, Material, Pass as PassRow, View, ViewInputs};
 use render_core::clusters::layout::{pyramid_levels, pyramid_start};
 use render_core::instance_cull::layout::*;
 use render_core::instance_cull::{ARGS, COUNTERS, CULLED, ITEMS, LABEL, RECORDS, REGIONS, VIEWS};
@@ -89,6 +89,18 @@ impl World {
     /// One frame: the GPU cull asked for or not, the camera's pass with `pass` flags, and `between` run between
     /// the frame's plan and its execution.
     fn frame_with(&mut self, cull: bool, pass: u16, between: impl FnOnce(&mut Scene)) -> Frame {
+        self.frame_of(cull, pass, |_| {}, between)
+    }
+
+    /// [`Self::frame_with`], with `before` run between the frame's begin and its plan: what the host writes of the
+    /// frame's rows.
+    fn frame_of(
+        &mut self,
+        cull: bool,
+        pass: u16,
+        before: impl FnOnce(&mut Scene),
+        between: impl FnOnce(&mut Scene),
+    ) -> Frame {
         self.scene.device.inner.take_log();
         self.scene.device.take_writes();
         self.scene.device.take();
@@ -101,6 +113,7 @@ impl World {
             common::cell::<u16>(&mut self.scene.host.core, PASSES, PassRow::flags.index(), 0).write(pass);
             common::cell::<f32>(&mut self.scene.host.core, VIEW_ROWS, View::far.index(), 0).write(self.far);
         }
+        before(&mut self.scene);
         self.scene.host.plan();
         between(&mut self.scene);
         let status = self.scene.execute(&mut self.kinds);
@@ -541,6 +554,86 @@ fn an_instance_that_moved_or_that_may_not_be_hidden_is_kept_untested() {
     assert_eq!(tested(&world.upload(&frame, ITEMS)), [true, true, true, true, true, false]);
 }
 
+/// Gives each of `drawables` a visibility slot (its place in the list) and writes view 0's `hidden` for it: 2, the
+/// value of a row the CPU's occlusion hides, for those `hides` names; 0 for the others.
+fn hide(scene: &mut Scene, drawables: &[u32], hides: &[usize]) {
+    let log_rows = scene.host.capacities.log_rows;
+    let (column, group) = (Drawable::vis_slot.index(), common::group("FLAGS"));
+    for (slot, &drawable) in drawables.iter().enumerate() {
+        common::write(&mut scene.host.core, 1, column, common::row(drawable), slot as u32, group, log_rows);
+        let hidden = if hides.contains(&slot) { 2u8 } else { 0 };
+        // SAFETY: `cell` checks the row; the column's cells are bytes.
+        unsafe {
+            common::cell::<u8>(&mut scene.host.core, ViewInputs::DESC.id, ViewInputs::hidden.index(), slot).write(hidden);
+        }
+    }
+}
+
+#[test]
+fn an_instance_the_cpu_hides_is_given_to_no_culled_view_still_or_moving_from_the_views_first_frame() {
+    // (ruling R147) five cubes of a batch the GPU culls; the CPU's occlusion hides the second and the fourth
+    let mut world = World::new();
+    world.scene.host.capacities.vis_slots = 8;
+    let made = world.made.clone();
+    const HIDDEN: [usize; 2] = [1, 3];
+    // the scene's own pipelines are made in frames the GPU does not cull
+    for _ in 0..WARM {
+        world.frame_with(false, 0, |_| {});
+    }
+    // The view's first frame of the cull: no pyramid, no kernel, so every record given is drawn. The hidden two
+    // are not given.
+    let frame = world.frame_of(true, 0, |scene| hide(scene, &made, &HIDDEN), |_| {});
+    assert_eq!(world.kind().kept_all(), 1);
+    assert_eq!(world.kind().block(0)[VIEW_FLAGS] & VIEW_TESTS, 0);
+    let seen = [made[0], made[2], made[4]];
+    let kept = world.upload(&frame, CULLED);
+    assert_eq!(kept.len(), 3 * INSTANCE_WORDS, "the view's first frame draws no hidden row");
+    for (at, &drawable) in seen.iter().enumerate() {
+        let matrix = world.world_of(drawable);
+        assert_eq!(kept[at * INSTANCE_WORDS..][..INSTANCE_WORDS], record(&matrix, 0, 0.0, [0.0; 4]), "record {at}");
+    }
+    assert_eq!(world.written(&frame, ARGS).last().expect("written").1, [CUBE_INDICES, 3, 0, 0, 0, 0, CUBE_INDICES / 3, 0]);
+
+    // Once the kernel runs: one of the hidden two moves every frame (the kernel tests no instance that moved: given,
+    // it would be drawn), the other stands still. Neither is an item of the view.
+    let mover = made[HIDDEN[1]];
+    let mut last = None;
+    for step in 0..WARM {
+        let to = cube_at([1.5, 0.01 * (step + 1) as f32, 4.0], 1.0);
+        let made = &made;
+        last = Some(world.frame_of(
+            true,
+            0,
+            |scene| {
+                hide(scene, made, &HIDDEN);
+                let (log_rows, group) = (scene.host.capacities.log_rows, common::group("TRANSFORM"));
+                common::write(&mut scene.host.core, 1, Drawable::world.index(), common::row(mover), to, group, log_rows);
+            },
+            |_| {},
+        ));
+    }
+    let frame = last.expect("a frame");
+    assert!(frame.log.computes.iter().any(|compute| compute.label == LABEL), "the kernel ran");
+    let items = world.upload(&frame, ITEMS);
+    assert_eq!(items.len(), 3 * ITEM_WORDS, "the hidden two are no items, still or moving");
+    assert!(items.chunks_exact(ITEM_WORDS).all(|item| item[ITEM_REGION] & ITEM_STILL != 0));
+    let given = world.upload(&frame, RECORDS);
+    assert_eq!(given.len(), 3 * INSTANCE_WORDS);
+    for (at, &drawable) in seen.iter().enumerate() {
+        let matrix = world.world_of(drawable);
+        assert_eq!(given[at * INSTANCE_WORDS..][..INSTANCE_WORDS], record(&matrix, 0, 0.0, [0.0; 4]), "record {at}");
+    }
+
+    // a view the GPU does not cull lists them no more than before: three instances, direct
+    let frame = world.frame_of(false, pass_flags::SEEN_ONLY, |scene| hide(scene, &made, &HIDDEN), |_| {});
+    let cubes: Vec<u32> = draws_of(&frame.log, GEOMETRY)
+        .iter()
+        .filter(|draw| draw.indirect.is_none() && draw.count == CUBE_INDICES)
+        .map(|draw| draw.instance_count)
+        .collect();
+    assert!(cubes.contains(&3), "{cubes:?}");
+}
+
 #[test]
 fn a_range_of_both_handednesses_is_one_region_drawn_twice() {
     let mut mirrored = cube_at([1.5, 0.0, 4.0], 1.0);
@@ -664,17 +757,18 @@ fn each_culled_draw_binds_its_own_region_of_the_records_kept() {
         let bound = regions_bound(&world, &frame, label);
         assert_eq!(
             bound,
+            // from the region's first byte to the buffer's end (a length of 0; ruling R148)
             [
-                ((0, 3), Some((culled, 0, 3 * STRIDE))),
-                ((REGION_ALIGN, 3), Some((culled, u64::from(REGION_ALIGN) * STRIDE, 3 * STRIDE))),
+                ((0, 3), Some((culled, 0, 0))),
+                ((REGION_ALIGN, 3), Some((culled, u64::from(REGION_ALIGN) * STRIDE, 0))),
             ],
             "{label}"
         );
         // an indirect draw's instances count from 0 of what it binds: the second draw's are the second region's
         // records (the flags its material carries), never the first region's
-        for (region, (_, binding)) in bound.iter().enumerate() {
-            let (_, offset, size) = binding.expect("bound");
-            let read = &kept[(offset / 4) as usize..((offset + size) / 4) as usize];
+        for (region, ((_, instances), binding)) in bound.iter().enumerate() {
+            let (_, offset, _) = binding.expect("bound");
+            let read = &kept[(offset / 4) as usize..][..*instances as usize * INSTANCE_WORDS];
             assert_eq!(read.len(), 3 * INSTANCE_WORDS);
             for (at, record) in read.chunks_exact(INSTANCE_WORDS).enumerate() {
                 assert_eq!(record[32], region as u32, "{label}: record {at} of draw {region}");
@@ -697,7 +791,7 @@ fn each_culled_draw_binds_its_own_region_of_the_records_kept() {
     assert!(frame.log.computes.iter().any(|compute| compute.label == LABEL));
     for label in [GEOMETRY, COLOUR] {
         let bound: Vec<_> = regions_bound(&world, &frame, label).iter().map(|(_, binding)| binding.expect("bound")).collect();
-        assert_eq!(bound, [(culled, 0, 3 * STRIDE), (culled, u64::from(REGION_ALIGN) * STRIDE, 3 * STRIDE)], "{label}");
+        assert_eq!(bound, [(culled, 0, 0), (culled, u64::from(REGION_ALIGN) * STRIDE, 0)], "{label}");
     }
     assert_eq!(frame.log.made_of(MadeKind::BindGroup).count(), 0);
 }
@@ -717,11 +811,57 @@ fn the_two_draws_of_a_region_of_both_handednesses_bind_the_one_region() {
         let draws = draws_of(&frame.log, label);
         let indirect: Vec<&&DrawRecord> = draws.iter().filter(|draw| draw.indirect.is_some()).collect();
         assert_eq!(indirect.len(), 2, "{label}");
-        let stride = INSTANCE_WORDS as u64 * 4;
-        assert_eq!(world.bound_of(indirect[0]), Some((culled, 0, 2 * stride)), "{label}");
+        assert_eq!(world.bound_of(indirect[0]), Some((culled, 0, 0)), "{label}");
         // the same region: the same group, set once for the two draws
         assert_eq!(indirect[0].bind_groups[2], indirect[1].bind_groups[2], "{label}");
     }
+}
+
+/// A world's frames from its second on, the GPU cull asked for in each or in none: the frame the colour pass first
+/// draws in, the frame the cull's kernel first runs in (if it did), and for each frame the labels of the render
+/// and the compute pipelines the device was asked for in it.
+fn first_frames(cull: bool) -> (usize, Option<usize>, Vec<(Vec<String>, Vec<String>)>) {
+    let mut world = World::new();
+    let (mut colour, mut kernel, mut made) = (None, None, Vec::new());
+    for at in 0..40 {
+        let frame = world.frame_with(cull, 0, |_| {});
+        if colour.is_none() && !draws_of(&frame.log, COLOUR).is_empty() {
+            colour = Some(at);
+        }
+        if kernel.is_none() && frame.log.computes.iter().any(|compute| compute.label == LABEL) {
+            kernel = Some(at);
+        }
+        let labels = |kind| frame.log.made_of(kind).map(|made| made.label.clone()).collect::<Vec<_>>();
+        made.push((labels(MadeKind::Pipeline), labels(MadeKind::ComputePipeline)));
+    }
+    (colour.expect("the colour pass drew"), kernel, made)
+}
+
+#[test]
+fn the_kernels_are_made_after_the_pictures_pipelines_so_the_colour_pass_draws_when_it_did_without_the_cull() {
+    let (plain, none, plain_made) = first_frames(false);
+    let (culled, kernel, culled_made) = first_frames(true);
+    assert_eq!(none, None);
+    // the colour pass draws in the frame it drew in without the cull (ruling R149)
+    assert_eq!(culled, plain, "without: {plain_made:?}\nwith: {culled_made:?}");
+    // the picture's pipelines are asked of the device in the frames they were without the cull, each of them
+    let render = |made: &[(Vec<String>, Vec<String>)]| made.iter().map(|(render, _)| render.clone()).collect::<Vec<_>>();
+    assert_eq!(render(&culled_made), render(&plain_made));
+    // and no kernel in a frame before the last of them: a kernel is started once no other pipeline waits
+    let last_render = culled_made.iter().rposition(|(render, _)| !render.is_empty()).expect("pipelines");
+    let first_kernel = culled_made.iter().position(|(_, compute)| !compute.is_empty()).expect("kernels");
+    assert!(first_kernel >= last_render, "with: {culled_made:?}");
+    // the kernels: the pyramid's twelve and the cull's two; the cull's kernel runs from the frame after its two
+    // were made (until then every instance is drawn), which is after the picture began
+    let kernels: usize = culled_made.iter().map(|(_, compute)| compute.len()).sum();
+    assert_eq!(kernels, 14, "with: {culled_made:?}");
+    let own = culled_made
+        .iter()
+        .rposition(|(_, compute)| compute.iter().any(|label| label.starts_with("instanceCull/")))
+        .expect("the cull's kernels");
+    let kernel = kernel.expect("the kernel ran");
+    assert_eq!(kernel, own + 1, "with: {culled_made:?}");
+    assert!(kernel > culled, "the cull begins after the picture");
 }
 
 #[test]

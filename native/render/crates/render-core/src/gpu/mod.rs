@@ -560,6 +560,37 @@ impl GpuContext {
         layout: BindGroupLayoutId,
         entries: &[BindEntry],
     ) -> DeviceResult<BindGroupId> {
+        self.group(device, label, layout, entries, false)
+    }
+
+    /// [`Self::bind_group`] for a group to keep **while what it binds lives**: [`Self::collect`] does not destroy
+    /// it for not being asked for. It goes when a pool buffer or texture it binds is destroyed, with its device,
+    /// and at [`Self::clear`]; and, as any group, it gives its slot when the cache has no room and it is the one
+    /// asked for longest ago.
+    ///
+    /// For a group one of many over parts of one buffer, which a frame asks for or not as its data falls (task
+    /// F25c, ruling R148: an indirect draw's region of the GPU instance cull's records, `passes/scene.rs`): the
+    /// parts a buffer has are bounded, the frames come back to them, and a group dropped after [`KEEP_FRAMES`]
+    /// frames would be made again a few frames later. The caller's share of the cache is its bound
+    /// ([`reserve`]).
+    pub fn bind_group_kept<D: Device>(
+        &mut self,
+        device: &mut D,
+        label: Label<'_>,
+        layout: BindGroupLayoutId,
+        entries: &[BindEntry],
+    ) -> DeviceResult<BindGroupId> {
+        self.group(device, label, layout, entries, true)
+    }
+
+    fn group<D: Device>(
+        &mut self,
+        device: &mut D,
+        label: Label<'_>,
+        layout: BindGroupLayoutId,
+        entries: &[BindEntry],
+        kept: bool,
+    ) -> DeviceResult<BindGroupId> {
         const WHAT: &str = "bind group";
         self.sync(device);
         let text = label
@@ -571,6 +602,8 @@ impl GpuContext {
         let hash = bind::key(layout, entries);
         if let Some(slot) = self.groups.find(hash, layout, entries) {
             self.groups.used[slot] = self.frame;
+            // (kept once asked for so: the same group asked for both ways is one group)
+            self.groups.kept[slot] |= kept;
             return Ok(self.groups.groups[slot]);
         }
         let mut made = [BindGroupEntry {
@@ -603,11 +636,13 @@ impl GpuContext {
         };
         self.groups
             .fill(slot, hash, layout, entries, group, self.frame);
+        self.groups.kept[slot] = kept;
         Ok(group)
     }
 
     /// Destroys what has waited more than `keep` frames: free buffers and textures freed that long ago, and cached
-    /// groups not asked for since. Called once a frame from `execute`; allocates nothing.
+    /// groups not asked for since (but those to keep, [`Self::bind_group_kept`], which go with what they bind).
+    /// Called once a frame from `execute`; allocates nothing.
     pub fn collect<D: Device>(&mut self, device: &mut D, keep: u32) {
         self.sync(device);
         // the material textures' chains that wait, drawn once their pipeline is ready (`textures.rs`)
@@ -625,6 +660,7 @@ impl GpuContext {
         }
         for slot in 0..self.groups.len() {
             if !self.groups.groups[slot].is_null()
+                && !self.groups.kept[slot]
                 && frame.wrapping_sub(self.groups.used[slot]) > keep
             {
                 device.bind_group_destroy(self.groups.empty(slot));
@@ -691,16 +727,33 @@ pub struct GpuOut {
 }
 
 /// Makes room in the context's columns, the bind-group cache's for every group a frame of `capacities` can ask for:
-/// [`GROUP_SLOTS`] for the passes' own, and one a material row (the geometry pass binds each row it draws with a group
-/// of its own textures, `passes/gbuffer.rs`; a pass that adds groups a row or a view adds its share here). The only
-/// place the stage allocates.
+/// [`GROUP_SLOTS`] for the passes' own, one a material row (the geometry pass binds each row it draws with a group
+/// of its own textures, `passes/gbuffer.rs`; a pass that adds groups a row or a view adds its share here), and one
+/// a place a region of the GPU instance cull's records can start at (`region_groups`). The only place the stage
+/// allocates.
 pub fn reserve(state: &mut GpuState, capacities: &Capacities) -> Status {
     state.context.reserve();
     state
         .context
         .groups
-        .reserve(GROUP_SLOTS + capacities.materials as usize);
+        .reserve(GROUP_SLOTS + capacities.materials as usize + region_groups(capacities));
     Status::Ok
+}
+
+/// The cache's share for the groups kept over the regions of the GPU instance cull's records
+/// ([`GpuContext::bind_group_kept`], task F25c): a group a place a region can start at
+/// (`instance_cull::plan::starts_most`: one each 16 records the frame's lists can hold, and nearly one a range for
+/// the regions' padding), under the one layout the culled draws bind their instances with. With it a frame whose
+/// regions move asks for a slot the cache has, and no frame grows the cache.
+///
+/// **What it costs:** a slot is [`MAX_ENTRIES`] entries of 32 bytes and about 70 bytes of its other columns and
+/// the index, so about 1.1 KB a place, which is 69 bytes a record of `Capacities.instances` (every list's room, the
+/// shadow lists' too) and of the regions' padding: 0.5 MB for 4,096 instances and 256 ranges, 3.2 MB for 16,384
+/// and 2,048, 8.7 MB for 65,536 and 4,096 ranges or more. Held whether the frames cull on the GPU or not, as the
+/// cull's own records are (144 bytes a record, `instance_cull::plan`). A table of its own for these groups (a
+/// buffer, an offset and a group: 24 bytes a place) would cost a fortieth; it is not built.
+fn region_groups(capacities: &Capacities) -> usize {
+    crate::instance_cull::plan::starts_most(capacities)
 }
 
 /// Moves the context to the next frame, says what the device refused in the last one that no pass said itself, and

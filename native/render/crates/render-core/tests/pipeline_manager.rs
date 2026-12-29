@@ -797,6 +797,67 @@ fn a_made_pipeline_answers_the_key_it_was_asked_under() {
 /// One frame as the core frame runs a pass: `plan`'s stages, the pass's `setup` asking for `keys` (each with the
 /// fallback `fallbacks` names for it, if any), then the manager's service, then one draw of each key asked. Returns the
 /// frame and the slots asked.
+#[test]
+fn a_key_that_draws_nothing_is_started_after_every_key_that_waits_though_asked_first_and_every_frame() {
+    let mut device = Timed::new();
+    let shaders = Shaders::with_keys(0..12);
+    let mut core = Core::new();
+    // keys 0 and 1 are asked first, and asked for by a dispatch every frame; the picture is whole without them
+    let later: Vec<u32> = (0..2)
+        .map(|key| core.pipeline.pipelines.request(key, NO_SLOT))
+        .collect();
+    for key in 0..2 {
+        core.pipeline.pipelines.defer(key, true);
+    }
+    // seven keys of the picture after them, one of them drawn
+    let picture: Vec<u32> = (2..9)
+        .map(|key| core.pipeline.pipelines.request(key, NO_SLOT))
+        .collect();
+    let asks = [later[0], later[1], picture[6]];
+    // two a frame (the budget): the picture's first, the drawn one ahead of the others from the frame after its draw
+    core.frame(&mut device, &shaders, &asks);
+    assert_eq!(pipelines_made(&device), [2, 3]);
+    core.frame(&mut device, &shaders, &asks);
+    core.frame(&mut device, &shaders, &asks);
+    assert_eq!(pipelines_made(&device), [2, 3, 8, 4, 5, 6]);
+    for &slot in &later {
+        assert_eq!(core.pipeline.pipelines.state(slot), Some(KeyState::Requested));
+    }
+    // a key of the picture asked for now is ahead of them too
+    let late = core.pipeline.pipelines.request(9, NO_SLOT);
+    core.frame(&mut device, &shaders, &asks);
+    assert_eq!(pipelines_made(&device), [2, 3, 8, 4, 5, 6, 7, 9]);
+    assert_ne!(core.pipeline.pipelines.state(late), Some(KeyState::Requested));
+    // no other key waits: theirs is the frame's budget
+    core.frame(&mut device, &shaders, &asks);
+    assert_eq!(pipelines_made(&device), [2, 3, 8, 4, 5, 6, 7, 9, 0, 1]);
+
+    // said otherwise, a key is started as any key a draw asks for: ahead of the warm-up, and of one that draws
+    // nothing though that one was asked first
+    let mut device = Timed::new();
+    let mut core = Core::new();
+    let slots: Vec<u32> = (0..12)
+        .map(|key| core.pipeline.pipelines.request(key, NO_SLOT))
+        .collect();
+    core.pipeline.pipelines.defer(0, true);
+    core.pipeline.pipelines.defer(11, true);
+    core.pipeline.pipelines.defer(11, false);
+    // (a key not asked for: nothing is kept of it)
+    core.pipeline.pipelines.defer(400, true);
+    core.frame(&mut device, &shaders, &[slots[0], slots[11]]);
+    core.frame(&mut device, &shaders, &[slots[0], slots[11]]);
+    assert_eq!(pipelines_made(&device), [1, 2, 11, 3]);
+    // a key another names as its fallback is a fallback first, whatever was said of it
+    let mut device = Timed::new();
+    let mut core = Core::new();
+    let fallback = core.pipeline.pipelines.request(0, NO_SLOT);
+    core.pipeline.pipelines.defer(0, true);
+    core.pipeline.pipelines.request(1, NO_SLOT);
+    core.pipeline.pipelines.request(2, fallback);
+    core.frame(&mut device, &shaders, &[]);
+    assert_eq!(pipelines_made(&device), [0, 1]);
+}
+
 fn pass_frame(
     core: &mut Core,
     device: &mut Timed,

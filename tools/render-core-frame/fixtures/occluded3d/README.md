@@ -29,7 +29,9 @@ one thin-instance buffer, which the core's host flags `GPU_CULLED` (opaque), and
 They are named `crate-000`… by the order the script makes them, from a seeded generator.
 
 Every renderer's `occlusion` is `"occludee"`: it is hidden when covered and hides nothing. So the CPU's occlusion stage
-(task O1) has no occluder and hides nothing here, on either path; what is left out is left out by the GPU's test.
+(task O1) has no occluder and hides nothing here, on either path; what is left out is left out by the GPU's test. That
+matters since task F25c (ruling R147): an instance the CPU's occlusion hides is listed in no view and never reaches
+the GPU's test, so a wall that occluded on the CPU would hide the 42 crates itself and the GPU's count would be 0.
 
 | Kind | Crates | Where | What must happen |
 |---|---|---|---|
@@ -55,19 +57,25 @@ The harness draws the scene on Babylon's path and on the core's and compares the
    missing fails the run. A hidden crate that is drawn changes no pixel (it is behind the wall), so the pictures alone
    do not show that the cull ran; the counts do.
 2. **The cull ran.** The host's switch is on since task F25b (`GPU_CULL` in `viewRows.ts`: the scene passes bind a
-   culled draw's records at its region; `docs/design/0827-render-core/layouts.md` §19), so on this fixture's tier the
-   core's `frame.triangles` at a held station is lower by **1008** than the same build's on the harness tier
-   (`node tools/render-core-frame/run.mjs --project occluded3d --tier harness`: no occlusion buffer, so no view is
-   culled and every crate is drawn): the 42 hidden crates' 12 triangles each, in each of the two scene passes that draw
-   the group (`trianglesLeftOut()`). The count is read back a few frames late; a station is held long past that.
-   `frame.drawCalls` is the same on both tiers (a culled range is as many draws as it was). Babylon's counts are its
-   own on either tier and are not part of this point.
+   culled draw's records from its region's first record; `docs/design/0827-render-core/layouts.md` §19), so on this
+   fixture's tier the core's `frame.triangles` at a held station is lower by **1008** than the same build's on the
+   harness tier (`node tools/render-core-frame/run.mjs --project occluded3d --tier harness`: no occlusion buffer, so
+   no view is culled and every crate is drawn): the 42 hidden crates' 12 triangles each, in each of the two scene
+   passes that draw the group (`trianglesLeftOut()`). The count is read back a few frames late; a station is held long
+   past that. `frame.drawCalls` is the same on both tiers (a culled range is as many draws as it was).
+   Babylon's counts are its own on either tier and are not part of this point.
 3. The frame's results carry the count (`Diagnostics.gpu_culled_instances`, read as
    `Results.diagnostics().gpuCulledInstances`; no key of `Graphics.frameStats` shows it, so the harness's report does
    not print it and point 2's 1008 is what stands for it there): **42** culled instances at a held station, and 0 in
    the first frame after the page loads and in the frame after a resize (no pyramid of that view at that size: nothing
    is tested). Turning to a station does not stop the test: in the frame of the turn a crate whose box crosses the old
    picture's edge is drawn, the others are tested as before.
+
+Task F25c changed none of the three numbers on this fixture (1008, the same draw calls, 42): no renderer occludes on
+the CPU, so the lists hold what they held. What it changed is when: after the page loads the picture comes as early as
+on the harness tier (the cull's two kernels and the pyramid's twelve are made once every pipeline of the picture is,
+two a frame), so the count starts some frames later than it did, long before a station's hold ends; and the turn to
+`yaw15` asks the device for a bind group only for a region that starts where none started before.
 
 On the harness tier (`--tier harness`) the fixture is a plain instancing scene: every crate is drawn, and point 1 is
 what that run checks.

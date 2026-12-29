@@ -126,9 +126,9 @@ describe("the core frame's draw calls and triangles (task S1)", () => {
     const started = await s.started;
     off();
     expect(started).toBe(true);
-    // until the colour pass draws: later than without the cull, whose kernels' pipelines are started before its own
+    // until the colour pass draws
     let draws: CoreDraw[] = [];
-    for (let i = 0; i < 24 && !draws.some((d) => d.passName === PASS_NAME_COLOUR); i++) draws = await frame(s, world);
+    for (let i = 0; i < 8 && !draws.some((d) => d.passName === PASS_NAME_COLOUR); i++) draws = await frame(s, world);
     const stats = Graphics.frameStats;
     // the same 14 draws; the twelve of the cubes are indirect, which the null device logs without a count (their
     // triangles are what the passes state of the kernel's count, and the null device runs no kernel)
@@ -139,5 +139,57 @@ describe("the core frame's draw calls and triangles (task S1)", () => {
     expect((host as CoreHost | null)?.diagnostics().indirectDraws).toBe(12);
     draws = await frame(s, world);
     expect([stats.drawCalls, draws.length]).toEqual([14, 14]);
+  });
+
+  it("draw the colour pass in the frame it is drawn in without the GPU's cull, whose kernels are made after the picture's pipelines; the cull begins once its kernels are made (task F25c)", async () => {
+    const world = World.require();
+    expect(Graphics.tier.occlusionBuffer).not.toBe("off");
+    scene(false);
+    const stats = Graphics.frameStats;
+    interface Frame {
+      /** Pipelines made up to this frame (`FrameStats.pipelinesMade`, the core's `PipelineDone` records, summed). */
+      readonly made: number;
+      readonly triangles: number;
+      readonly draws: number;
+    }
+    /** A surface of its own over the World, for 30 frames: the frame (from 1) its colour pass first drew in, and each frame. */
+    const run = async (): Promise<{ colour: number; frames: Frame[] }> => {
+      const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
+      expect(await s.started).toBe(true);
+      const frames: Frame[] = [];
+      let colour = 0, made = 0;
+      for (let i = 1; i <= 30; i++) {
+        const draws = await frame(s, world);
+        if (colour === 0 && draws.some((d) => d.passName === PASS_NAME_COLOUR)) colour = i;
+        made += stats.pipelinesMade;
+        frames.push({ made, triangles: stats.triangles, draws: draws.length });
+      }
+      s.dispose();
+      surface = null;
+      return { colour, frames };
+    };
+    // no view culled on the GPU, then the same World with a camera that occludes: its meshes are the GPU's to cull
+    const plain = await run();
+    GameObject.findObjectsOfType(Camera)[0]!.occlusionCulling = true;
+    const culled = await run();
+    expect(plain.colour).toBeGreaterThan(0);
+    // the colour pass draws in the frame it drew in without the cull
+    expect(culled.colour).toBe(plain.colour);
+    // the picture's pipelines are made as they were: at each frame up to that one, as many made
+    const upTo = (frames: Frame[]): number[] => frames.slice(0, plain.colour).map((f) => f.made);
+    expect(upTo(culled.frames)).toEqual(upTo(plain.frames));
+    // then the kernels: the cull's two and the pyramid's twelve, made after every pipeline of the picture
+    const picture = plain.frames.at(-1)!.made;
+    expect(picture).toBeGreaterThan(0);
+    expect(plain.frames[plain.colour - 1]!.made).toBe(picture);
+    expect(culled.frames.at(-1)!.made).toBe(picture + 14);
+    // The cull begins once its two kernels are made. Until then every instance is drawn and each indirect draw states
+    // its triangles whole (the 74 of the frame without the cull); from the kernel's first count read back the draws
+    // state what it counted, which on the null device (no kernel runs) is none: the two fullscreen triangles are left.
+    const began = culled.frames.findIndex((f, i) => i >= culled.colour - 1 && f.triangles !== 74);
+    expect(began).toBeGreaterThanOrEqual(culled.colour);
+    expect(culled.frames[began]!.made).toBeGreaterThanOrEqual(picture + 2);
+    for (const f of culled.frames.slice(culled.colour - 1, began)) expect([f.draws, f.triangles]).toEqual([14, 74]);
+    for (const f of culled.frames.slice(began)) expect([f.draws, f.triangles]).toEqual([14, 2]);
   });
 });

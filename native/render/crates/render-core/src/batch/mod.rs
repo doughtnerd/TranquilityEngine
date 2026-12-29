@@ -16,8 +16,8 @@
 //!
 //! **The core's frame** (`frame_flags::CORE_FRAME`, ADR 0834) draws every view from these lists whatever the hybrid
 //! switches say: its view passes and its geometry passes are always listed. A geometry pass (kind 7) lists by the
-//! view pass's rule (rule 1 below), with its own flags, view and layers; the geometry pass of `passes/gbuffer.rs`
-//! draws its span. A hybrid frame (the flag clear) lists no pass of kind 7, and lists everything else as it did
+//! view pass's rule (rule 1 below, but for a row its view does not see, which it never lists), with its own flags,
+//! view and layers; the geometry pass of `passes/gbuffer.rs` draws its span. A hybrid frame (the flag clear) lists no pass of kind 7, and lists everything else as it did
 //! before the core frame existed (`tests/batch_hybrid_frame.rs` holds it to the bits).
 //!
 //! # The rules
@@ -31,8 +31,11 @@
 //! 1. **A view pass** (kind 0, and kind 7 on the core's frame) takes a row that is `live` and `visible` and whose `layer_mask` meets the pass's.
 //!    Write `bL` for `level_batch[L]` (none when `L` is 255) and `bO` for `level_batch[O]` (none when `O` is 255 or
 //!    `f` is 0).
-//!    - **Not seen** (`H != 0`): one instance in `bL`, without a fade, when the pass has no `seen_only` and `bL` is
-//!      `gpu_culled`; else nothing.
+//!    - **Not seen** (`H != 0`): nothing in a geometry pass (kind 7), whatever its flags (ruling R147: the core's GPU
+//!      cull tests what the CPU left, and neither an instance that moved nor anything in a view's first frame, so
+//!      a hidden row it was given would be drawn). In a view pass (kind 0, the hybrid frame's): one instance in
+//!      `bL`, without a fade, when the pass has no `seen_only` and `bL` is `gpu_culled` (the host's own GPU cull
+//!      tests every instance, against the planes too); else nothing.
 //!    - **Seen, steady** (`f = 0`, or `bL = bO`): one instance in `bL`, without a fade.
 //!    - **Seen, fading** (`f != 0` and `bL != bO`; either may be none, which is a fade from or to a culled level):
 //!      when the row has `fade` and each of the two that exists has a `fade_batch`, one instance in `fade_batch` of

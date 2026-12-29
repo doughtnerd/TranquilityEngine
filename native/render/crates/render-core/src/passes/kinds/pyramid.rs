@@ -370,6 +370,16 @@ impl Kind for Pyramid {
                 given: &[],
             },
         );
+        // Who waits for the kernels (ruling R149). The clusters draw nothing of a view until its pyramid was built
+        // (their cull reads it), so in a frame with a view of theirs the kernels are pipelines of the picture. With
+        // only the GPU instance cull to read it, the picture is whole without the pyramid (that cull then keeps
+        // every instance), and the kernels are made once no pipeline a draw waits for is left to start.
+        let later = cluster_views(setup.frame, &mut [0; VIEWS_MOST]) == 0;
+        for step in 0..SPEC.steps.len() {
+            if let Some(key) = SPEC.key(step) {
+                setup.pipelines.defer(key, later);
+            }
+        }
         // the frame's pyramid kept for the next frame's readers: whole, at the pyramid's end (when the spec was
         // refused there is no pyramid to copy)
         if self.before_pass != PassId::NONE && setup.graph.created(PYRAMID) {

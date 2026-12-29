@@ -73,7 +73,7 @@ describe("the views the GPU culls (F25)", () => {
     camera(4, { projection: "orthographic" });
     const { flags, passes } = await frames(world, true);
     expect(flags & FRAME_FLAGS.GPU_CULLING).toBe(FRAME_FLAGS.GPU_CULLING);
-    // the camera that asks lists what its view does not see for the GPU's test; one with `occlusionCulling` off and an
+    // the camera that asks hands what its occluders left to the GPU's test; one with `occlusionCulling` off and an
     // orthographic one (no occlusion is asked of it) keep `SEEN_ONLY` and draw every instance listed
     expect(passes[1]! & PASS_FLAGS.SEEN_ONLY).toBe(0);
     expect(passes[2]! & PASS_FLAGS.SEEN_ONLY).toBe(PASS_FLAGS.SEEN_ONLY);
