@@ -319,6 +319,51 @@ fn a_drawable_that_starts_to_cast_by_its_clusters_has_its_layers_drawn_again() {
     assert!(bins > 0, "the layers kept the plain mesh's shadow");
 }
 
+#[test]
+fn a_hashed_cutouts_bin_is_cast_hashed_at_the_pulled_position_with_its_texture_tested() {
+    use render_abi::tables::{surface_flags, texture_format};
+    use render_abi::Material;
+    // K29. The instance's material: a cutout with a texture to test, hashed or not.
+    for (flags, hashed) in [(0, false), (surface_flags::HASHED_ALPHA, true)] {
+        let mut kinds = BuiltIn::default();
+        let mut world = casting(&mut kinds);
+        let material = world.scene.made.material_handle;
+        let context = &mut world.scene.host.core.gpu.context;
+        let map = context.texture_alloc(Some(&mut world.scene.device), [4, 4, 1], texture_format::RGBA8, 1);
+        assert_eq!(context.texture_write(&mut world.scene.device, map, 0, &[200u8; 64]), Status::Ok);
+        let log_rows = world.scene.host.capacities.log_rows;
+        common::write(
+            &mut world.scene.host.core,
+            Material::DESC.id,
+            Material::surface.index(),
+            common::row(material),
+            material_surface::CUTOUT,
+            common::all_groups(),
+            log_rows,
+        );
+        world.scene.host.material_texture(material, 0, map);
+        world.scene.host.material_surface_flags(material, surface_flags::CORE_COMPOSES | flags);
+        let mut texts = Vec::new();
+        for frame in 0..WARM + 4 {
+            let (log, _) = run(&mut world, &mut kinds, frame == 0);
+            for draw in draws(&log, CASCADE, true) {
+                texts.push(world.scene.device.module_text(draw.pipeline).to_owned());
+            }
+        }
+        assert!(!texts.is_empty(), "no bin drawn in a cascade");
+        // the bin is the material's own, tested: not the solid casters'
+        let own = shadow::Bin { material: common::row(material) as u32, two_sided: false, mirrored: false };
+        assert_eq!(early(&kinds).plan().shadows.bins(), [own]);
+        for text in &texts {
+            assert!(text.contains("kind.rest = pulled.position;"));
+            assert!(text.contains("(*in).uv = pulled.uv;"), "a cutout's caster tests its texture at the pulled uv");
+            assert!(!text.contains("out.hashed_position = in.position;"), "hashed at the corner stream's zeros");
+            assert_eq!(text.contains("out.hashed_position = kind.rest;"), hashed, "hashed alpha {flags}");
+        }
+        assert_eq!(world.scene.host.core.frame.pipeline.skipped_draws, 0);
+    }
+}
+
 /// The material columns of a table of `rows` rows, every row opaque and casting.
 struct Columns {
     flags: Vec<u8>,

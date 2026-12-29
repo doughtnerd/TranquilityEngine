@@ -78,3 +78,72 @@ fn a_steady_frame_with_clusters_allocates_nothing() {
         .count();
     assert_eq!(walks, 1);
 }
+
+/// The clusters' shadows (task D8b4): a cluster instance that casts and moves every frame has a shadow view a
+/// cascade it is in, every frame: the casters stage's list of who casts by clusters, the shadow views and bins of
+/// the plan, their blocks, queues and sizes, the three shadow kernels, the casters' records and indirect draws,
+/// and the shadow counters' readback asked, answered and taken.
+#[test]
+fn a_steady_frame_with_a_moving_cluster_caster_allocates_nothing() {
+    use gbuffer_host::common;
+    use render_abi::{drawable_flags, Drawable};
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.flags(
+        drawable_flags::VISIBLE
+            | drawable_flags::CLUSTERED
+            | drawable_flags::OCCLUDABLE
+            | drawable_flags::CAST_SHADOW,
+    );
+    let log_rows = world.scene.host.capacities.log_rows;
+    let mut step = 0u32;
+    let mut moved = |world: &mut World| {
+        step += 1;
+        let mut at = [0.0f32; 16];
+        at[0] = 1.0;
+        at[5] = 1.0;
+        at[10] = 1.0;
+        at[15] = 1.0;
+        at[12] = clusters_frame_host::AT[0] + 0.01 * step as f32;
+        at[13] = clusters_frame_host::AT[1];
+        at[14] = clusters_frame_host::AT[2];
+        let (table, column) = (Drawable::DESC.id, Drawable::world.index());
+        common::write(&mut world.scene.host.core, table, column, world.drawable, at, common::group("TRANSFORM"), log_rows);
+    };
+    // the frame begun, and enough more for every pipeline, buffer and room: the instance moving in each
+    moved(&mut world);
+    assert_eq!(world.end(&mut kinds), Status::Ok, "{:?}", world.scene.host.core.graph.error());
+    for _ in 0..clusters_frame_host::WARM {
+        world.begin();
+        moved(&mut world);
+        assert_eq!(world.end(&mut kinds), Status::Ok);
+    }
+    let mut counted = 0;
+    let mut shadow_walks = 0;
+    let mut bins = 0;
+    for _ in 0..3 {
+        world.scene.device.inner.take_log();
+        world.begin();
+        moved(&mut world);
+        let mut status = Status::NotReady;
+        counted += allocations(|| status = world.end(&mut kinds));
+        assert_eq!(status, Status::Ok);
+        // and the frame counted did cull shadow views and draw their bins
+        let log = world.scene.device.inner.log();
+        shadow_walks += log
+            .computes
+            .iter()
+            .filter(|pass| pass.label == "clustersShadowWalk/kernel/hierarchy")
+            .map(|pass| pass.dispatches.len())
+            .sum::<usize>();
+        bins += log
+            .passes
+            .iter()
+            .filter(|pass| pass.label == "shadows/casters/cascades")
+            .flat_map(|pass| pass.draws.iter())
+            .filter(|draw| draw.indirect.is_some())
+            .count();
+    }
+    assert_eq!(counted, 0);
+    assert!(shadow_walks >= 3 && bins >= 3, "{shadow_walks} shadow views, {bins} bins");
+}
