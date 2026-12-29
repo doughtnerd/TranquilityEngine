@@ -77,15 +77,15 @@ describe("the version check (api-and-models.md section 4.3)", () => {
     expect(() => checkAbiVersion(other)).toThrow("npm run build:render");
   });
 
-  it("refuses a module of layout revision 12 against this host of revision 13 (CM3 seam S0j)", () => {
-    // what a module built before revision 13 answers from `abi_version()` (`layouts.md` section 13; 0x2f5aa420 was
-    // revision 11's)
-    const revision12 = 0x634ed689;
-    expect(ABI_VERSION).toBe(0xdf9e2d41);
-    expect(() => checkAbiVersion(revision12)).toThrow("the module reports ABI 0x634ed689, this engine was generated for ABI 0xdf9e2d41");
-    expect(() => checkAbiVersion(revision12 | 0)).toThrow("npm run build:render");
-    // and a revision 13 module against a host generated for revision 12
-    expect(() => checkAbiVersion(ABI_VERSION, revision12)).toThrow("the module reports ABI 0xdf9e2d41");
+  it("refuses a module of layout revision 13 against this host of revision 14 (CM3 seam S0k)", () => {
+    // what a module built before revision 14 answers from `abi_version()` (`layouts.md` section 24; 0x634ed689 was
+    // revision 12's)
+    const revision13 = 0xdf9e2d41;
+    expect(ABI_VERSION).toBe(0xc2957da5);
+    expect(() => checkAbiVersion(revision13)).toThrow("the module reports ABI 0xdf9e2d41, this engine was generated for ABI 0xc2957da5");
+    expect(() => checkAbiVersion(revision13 | 0)).toThrow("npm run build:render");
+    // and a revision 14 module against a host generated for revision 13
+    expect(() => checkAbiVersion(ABI_VERSION, revision13)).toThrow("the module reports ABI 0xc2957da5");
   });
 });
 
@@ -137,9 +137,9 @@ describe("the generated layout", () => {
     expect(DIAGNOSTICS.fields.rowsLive.lanes).toBe(16);
     expect(Math.max(...TABLES.map((table) => table.id))).toBeLessThan(DIAGNOSTICS.fields.rowsLive.lanes + DIAGNOSTICS.fields.rowsLiveHigh.lanes);
     // Layout revision 7 appended `shadersMade` (196) to revision 6's 196 bytes; revision 11 its kinds' counters after
-    // it; revision 12 named four of revision 11's reserved words and appended four more.
+    // it; revision 12 named four of revision 11's reserved words and appended four more; revision 14 one more.
     expect(DIAGNOSTICS.fields.shadersMade.offset).toBe(196);
-    expect(DIAGNOSTICS.stride).toBe(264);
+    expect(DIAGNOSTICS.stride).toBe(268);
     expect([PASS_WHICH_MOVING, MATERIAL_SURFACE_TRANSPARENT, MESH_INDEX_FORMAT_U32]).toEqual([2, 3, 1]);
   });
 
@@ -192,17 +192,32 @@ describe("the generated layout", () => {
     // the frame's texture filtering, in two of the settings' reserved words
     expect(FRAME_SETTINGS.fields.textureAnisotropy).toMatchObject({ offset: 328, type: "u32" });
     expect(FRAME_SETTINGS.fields.textureMipBias).toMatchObject({ offset: 332, type: "f32" });
-    expect(FRAME_SETTINGS.fields.reserved).toMatchObject({ offset: 336, lanes: 45 });
+    // (revision 14 took two more for the fade clock: below)
+    expect(FRAME_SETTINGS.fields.reserved).toMatchObject({ offset: 344, lanes: 43 });
     expect(FRAME_SETTINGS.stride).toBe(520);
     // the counters, named in what revision 11 reserved
     const counters = DIAGNOSTICS.fields;
     expect([counters.errorsReported.offset, counters.readbacksDropped.offset, counters.dispatchesRefused.offset, counters.hostRefusals.offset]).toEqual([232, 236, 240, 244]);
-    expect(counters.reservedKinds).toMatchObject({ offset: 248, lanes: 4 });
+    // (four words until revision 14 named the last two: below)
+    expect(counters.reservedKinds).toMatchObject({ offset: 248, lanes: 2 });
     // the host's pass record and its key range
     expect([PASS_RECORD_VERSION, PASS_RECORD_HEADER_WORDS, PASS_RECORD_BINDING_WORDS, PASS_RECORD_STEP_WORDS]).toEqual([1, 8, 4, 6]);
     expect([PASS_RECORD_BINDINGS_MOST, PASS_RECORD_STEPS_MOST, PASS_RECORD_PASSES_MOST, PASS_RECORD_MODULE_BYTES_MOST]).toEqual([8, 16, 8, 65536]);
     expect(KEY_RANGE_HOST).toBe(255);
     // nothing new to carry: the tables and the exports are revision 11's
+    expect(TABLES).toHaveLength(31);
+  });
+
+  it("carries layout revision 14's fields where revision 13 had reserved words (milestone CM3, seam S0k)", () => {
+    // the crossfades' clock, a double beside the game's, in two of the settings' reserved words
+    expect(FRAME_SETTINGS.fields.fadeTime).toMatchObject({ offset: 336, type: "f64" });
+    expect(FRAME_SETTINGS.fields.time).toMatchObject({ type: "f64" });
+    expect(FRAME_SETTINGS.stride).toBe(520);
+    // what the core holds, named where words 2 and 3 of the kinds' reserved words were, and the buffers' word after
+    const counters = DIAGNOSTICS.fields;
+    expect([counters.meshesHeld.offset, counters.texturesLive.offset, counters.buffersLive.offset]).toEqual([256, 260, 264]);
+    expect(Object.keys(counters).slice(-4)).toEqual(["reservedKinds", "meshesHeld", "texturesLive", "buffersLive"]);
+    expect(DIAGNOSTICS.stride).toBe(268);
     expect(TABLES).toHaveLength(31);
   });
 

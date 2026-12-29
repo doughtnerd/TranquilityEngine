@@ -72,13 +72,16 @@ describe("a World built again in the rows it held draws as it did (K55): mesh re
       await loadModel("leaf.gltf");
       renderer("builtin:cube", {}, -1.5);
       renderer("leaf.gltf", { material: "leaf.material.json" }, 0.6);
+      // (a shader graph's material has values of its own, in a block of a host buffer: `materialBlocks.ts`)
+      renderer("leaf.gltf", { material: "graph.material.json" }, 2.4);
       await r.settle();
     };
     await build();
     const drawn = r.holds();
-    expect([drawn.meshes, drawn.textures > 0]).toEqual([2, true]);
+    expect([drawn.meshes, drawn.textures > 0, drawn.buffers]).toEqual([2, true, 1]);
     await r.unload();
-    expect(r.holds()).toEqual({ meshes: 0, textures: 0 });
+    // (the materials' blocks stay in their buffer for the next World: a buffer is the writer's until the surface goes)
+    expect(r.holds()).toEqual({ meshes: 0, textures: 0, buffers: 1 });
     // The same World again, the first free of a mesh and the first of a texture lost on their way to the core.
     await build();
     expect(r.holds()).toEqual(drawn);
@@ -86,7 +89,7 @@ describe("a World built again in the rows it held draws as it did (K55): mesh re
     const lost = [vi.spyOn(calls, "mesh_free").mockImplementationOnce(() => 1), vi.spyOn(calls, "texture_free").mockImplementationOnce(() => STATUS_OK)];
     await r.unload();
     expect(lost.map((free) => free.mock.calls.length)).toEqual([drawn.meshes, drawn.textures]);
-    expect(r.holds()).toEqual({ meshes: 1, textures: 1 });
+    expect(r.holds()).toEqual({ meshes: 1, textures: 1, buffers: 1 });
   });
 
   it("occluders: a wall that hides what is behind it, and what is beside and in front of it drawn", async () => {

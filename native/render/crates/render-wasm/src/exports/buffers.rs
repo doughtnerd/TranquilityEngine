@@ -135,6 +135,13 @@ impl HostBuffers {
             })
     }
 
+    /// How many buffers of the device of `epoch` are live: made by [`buffer_alloc`] and not freed. A buffer of a
+    /// device since replaced died with it and is not counted. What `Diagnostics.buffers_live` holds (layout
+    /// revision 14; the review's K63).
+    pub(crate) fn live_count(&self, epoch: u32) -> u32 {
+        self.live_of(epoch).count() as u32
+    }
+
     /// A slot that holds no buffer of the device of `epoch`: a free one, or one whose device is gone.
     fn free(&self, epoch: u32) -> Option<usize> {
         self.slots
