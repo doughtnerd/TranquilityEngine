@@ -1,9 +1,9 @@
 //! A mesh of several streams on the page-side module (CM3 task W12a; layout revision 11, ruling R108): `mesh_alloc`'s
 //! `layout` carries the `mesh_streams` bits above its low 16 (and in the top 8 the count of morph targets), and the
 //! vertex bytes are the interleaved vertices then each stream's entries. The page takes such a mesh as the core's
-//! geometry does (so the worker's core is handed its bytes, `CoreMemory.tap`), refuses what the core refuses, and picks it on its interleaved positions, exactly as
-//! the same mesh of one stream. Through the calls a host makes: the columns at `column_ptr`, then `mesh_alloc`,
-//! `mesh_commit` and `query_ray`.
+//! geometry does (so the worker's core is handed its bytes, `CoreMemory.tap`), refuses what the core refuses, and picks
+//! it on its interleaved positions, exactly as the same mesh of one stream. Through the calls a host makes: the columns
+//! at `column_ptr`, then `mesh_alloc`, `mesh_commit` and `query_ray`.
 
 use render_abi::tables::{
     drawable_flags, mesh_flags, mesh_index_format, mesh_streams, mesh_vertex_layout,

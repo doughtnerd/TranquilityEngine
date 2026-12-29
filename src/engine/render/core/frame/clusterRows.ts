@@ -67,13 +67,16 @@
  * handed again, in the same {@link write}.
  *
  * **In a worker** (task W12b; {@link WorkerClusterBytes} over the port `workerCalls(host)`) records and pages go with
- * the frame's uploads and nothing comes back ({@link ClusterBytes.unanswered}): no marks, no refusal, no limit. So
- * - a mesh's pages come in the coarsest levels first while the budget has room, those of a file read here too, whatever
- *   the views look at; what is left out is said once a budget. A mesh let go of makes the others fill again;
- * - room for a root is made of the finest pages placed longest ago; no page is ever wanted by a view;
- * - the pool counted on is the one every WebGPU device has ({@link POOL_BYTES_DEFAULT}), which the worker's holds too;
- * - after a device replaced, which may be a worker replaced, the records are handed again with the pages;
- * - what the worker's core refuses all the same it says itself and counts (`worker/workerClusters.ts`).
+ * the frame's uploads, are counted in at once, and what the core says of them comes with the worker's answers, a frame or
+ * more later (protocol 13). Everything above holds, with these differences:
+ * - *the marks* are the worker core's, its page rows' `wanted` and `drawn` copied into the ones here, so many frames
+ *   later that a page placed is kept as many more ({@link LaterAnswers.lag});
+ * - *the pool's limit* is the one every WebGPU device has ({@link POOL_BYTES_DEFAULT}) until the worker has said its
+ *   device's, with its first answer after a mesh's bytes;
+ * - *a refusal* ({@link LaterAnswers.take}) undoes then what a refusal in the call never did: records refused take the
+ *   mesh back to its plain mesh, and a page refused leaves again, as if it had been answered {@link PAGE_FULL}. Until it
+ *   is heard the mesh is flagged drawn by clusters the core does not have: a frame or two may show a hole there;
+ * - *after a device replaced*, which may be a worker replaced, the records are handed again with the pages.
  *
  * **Cost.** A World with no cluster mesh costs nothing a frame beyond a length check. A frame in which no mesh came
  * or went, no page landed and no marks wanted a page makes one call (`cluster_state`), writes nothing and allocates
@@ -86,7 +89,7 @@ import type { CoreHost, FrameCapacities } from "../CoreHost";
 import type { ClusterCalls } from "../CoreMemory";
 import { HostBuffers } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
-import { workerCalls, type WorkerCalls } from "../workerCalls";
+import { workerCalls, type ClusterRefusal, type WorkerCalls } from "../workerCalls";
 import { clusterRecords } from "./clusterRecords";
 
 /** What the core says of its cluster store (`cluster_state`). */
@@ -99,6 +102,21 @@ export interface ClusterState {
   wanted: number;
   /** The pages {@link ClusterBytes.unwritten} has to name. */
   unwritten: number;
+  /**
+   * What the port knows of the pool's limit beyond what {@link ClusterBytes.limit} answered: 0, nothing (that stands);
+   * -1, that it was a guess, the core having said nothing yet; else the limit.
+   */
+  limit: number;
+}
+
+/** What a port whose core answers a frame or more after the call (a core in a worker) has to say, beyond {@link ClusterBytes.state}. */
+export interface LaterAnswers {
+  /** How many frames later than on the page the marks may come: a page placed is kept as many more ({@link GRACE}). */
+  readonly lag: number;
+  /** Whether {@link take} has a refusal to say. */
+  readonly refused: boolean;
+  /** Says once each what the core did not take of what {@link ClusterBytes.records} and {@link ClusterBytes.page} answered taken. */
+  take(each: (what: ClusterRefusal, model: number, page: number) => void): void;
 }
 
 /**
@@ -113,10 +131,10 @@ export interface ClusterBytes {
   /** Why nothing crosses, for the path's list of what it cannot draw; `null` for a port that carries bytes. */
   readonly refusal: string | null;
   /**
-   * True for a port that hands bytes over and hears nothing back (a core in a worker): {@link state} never says marks,
-   * and a device replaced may have taken the records too (the file's header, "In a worker").
+   * Of a port whose core answers later (the file's header, "In a worker"); a device replaced may then have taken the
+   * records too. Left out: every call answers for itself.
    */
-  readonly unanswered?: boolean;
+  readonly later?: LaterAnswers;
   /**
    * Hands the core `mesh`'s node, group and cluster records for model row `model` (a handle). Returns what the row's
    * `data` column is to hold (not 0), or 0 when they did not cross.
@@ -191,8 +209,8 @@ const REFUSAL_NO_MEMORY = 4, REFUSAL_STAGING_FULL = 7;
  * a `u32` byte offset).
  */
 const POOL_BYTES_DEFAULT = 128 * 1024 * 1024, POOL_BYTES_EVER = 2 ** 31;
-/** The error a cluster is refined to until the host says another (`clusters::plan::PIXEL_ERROR`). */
-const PIXEL_ERROR = 1;
+/** The frames that may be with a worker unanswered (`worker/pacing.ts`' `MAX_FRAMES_IN_FLIGHT`). */
+const WORKER_LAG = 2;
 const decoder = new TextDecoder();
 
 /** The port of the render core: its `cluster_records` and `cluster_page` exports (`render-wasm/src/exports/clusters.rs`). */
@@ -252,7 +270,7 @@ export class CoreClusterBytes implements ClusterBytes {
   }
 
   state(out: ClusterState): void {
-    out.lost = out.marks = out.wanted = out.unwritten = 0;
+    out.lost = out.marks = out.wanted = out.unwritten = out.limit = 0;
     const call = this.calls().cluster_state;
     if (call === undefined) return;
     const at = this.stateAt();
@@ -320,18 +338,27 @@ export class CoreClusterBytes implements ClusterBytes {
 
 /**
  * The port of a core in a worker (the file's header, "In a worker"): what the page's module has no call for goes with the
- * frame's uploads. The model row's handle stands for the token the worker's core will give, which the worker puts in the
- * row's `data` in its place. The pool's room is counted here, as nothing says it.
+ * frame's uploads, and what the core says of it comes with the worker's answers. The model row's handle stands for the
+ * token the worker's core will give, which the worker puts in the row's `data` in its place. The pool's room is counted
+ * here too, so that a page there is none for is known to be before it is sent.
  */
 export class WorkerClusterBytes implements ClusterBytes {
   readonly refusal = null;
-  readonly unanswered = true;
+  readonly later: LaterAnswers;
   /** The bytes of each page handed and not taken out, by model row and page index, and their sum. */
   private readonly sizes = new Map<number, Map<number, number>>();
   private used = 0;
-  private thresholdSaid = false;
 
-  constructor(private readonly calls: WorkerCalls) {}
+  constructor(private readonly calls: WorkerCalls) {
+    const { clusters } = calls;
+    this.later = {
+      lag: WORKER_LAG,
+      get refused() {
+        return clusters.refused;
+      },
+      take: (each) => clusters.take(each),
+    };
+  }
 
   records(model: number, mesh: ClusterMesh): number {
     this.empty(model); // (the core lets the pages of a model whose records it takes anew go)
@@ -342,7 +369,7 @@ export class WorkerClusterBytes implements ClusterBytes {
   page(model: number, index: number, bytes: Uint8Array): PageAnswer {
     const size = Math.ceil(bytes.byteLength / 4) * 4;
     this.evictCount(model, index);
-    if (this.used + size > POOL_BYTES_DEFAULT) return PAGE_FULL;
+    if (this.used + size > this.limit()) return PAGE_FULL;
     if (!this.calls.clusterPage(model, index, bytes)) return PAGE_LATER;
     let pages = this.sizes.get(model);
     if (pages === undefined) this.sizes.set(model, (pages = new Map()));
@@ -351,16 +378,13 @@ export class WorkerClusterBytes implements ClusterBytes {
     return PAGE_TAKEN;
   }
 
-  /** What every device's pool holds. */
+  /** What the worker said its device's pool holds; until it has, what every device's does. */
   limit(): number {
-    return POOL_BYTES_DEFAULT;
+    return this.calls.clusters.limit || POOL_BYTES_DEFAULT;
   }
 
-  /** No upload carries it: the worker's core keeps its own, said once where the tier's is another. */
   threshold(pixels: number): void {
-    if (pixels === PIXEL_ERROR || this.thresholdSaid) return;
-    this.thresholdSaid = true;
-    console.warn(`[myco] a core frame drawn in a worker refines cluster meshes to an error of ${PIXEL_ERROR} pixel: the quality tier's (${pixels.toFixed(2)}: its clusterPixelError over its lodBias) does not reach it yet`);
+    this.calls.clusterPixelError(pixels);
   }
 
   evict(model: number, index: number): void {
@@ -388,7 +412,12 @@ export class WorkerClusterBytes implements ClusterBytes {
   }
 
   state(out: ClusterState): void {
-    out.lost = out.marks = out.wanted = out.unwritten = 0;
+    const { lost, marks, wanted, limit } = this.calls.clusters;
+    out.lost = lost;
+    out.marks = marks;
+    out.wanted = wanted;
+    out.unwritten = 0; // (said by {@link later})
+    out.limit = limit || -1;
   }
 
   unwritten(): number {
@@ -443,6 +472,8 @@ export class ClusterRows {
   /** Meshes whose rows are still to make or whose bytes are still to cross. */
   private readonly waiting = new Set<ClusterMesh>();
   private readonly bytes: ClusterBytes;
+  /** {@link GRACE}, and what the port's marks may be later still. */
+  private readonly grace: number;
   private readonly warned = new Set<string>();
   private models = 0;
   private pages = 0;
@@ -497,7 +528,7 @@ export class ClusterRows {
   private freeUntil = 0;
   /** The core's marks the wanted pages were last asked for from. */
   private marks = 0;
-  private readonly state: ClusterState = { lost: 0, marks: 0, wanted: 0, unwritten: 0 };
+  private readonly state: ClusterState = { lost: 0, marks: 0, wanted: 0, unwritten: 0, limit: 0 };
   /** What {@link ClusterBytes.unwritten} answers in. */
   private readonly named = new Uint32Array(2 * UNWRITTEN_AT_ONCE);
   // The read slots, {@link FETCHES} of them: whose page each reads, its bytes once landed.
@@ -528,6 +559,7 @@ export class ClusterRows {
   ) {
     const worker = workerCalls(host);
     this.bytes = bytes ?? (worker ? new WorkerClusterBytes(worker) : new CoreClusterBytes(host));
+    this.grace = GRACE + (this.bytes.later?.lag ?? 0);
     this.attaches = host.deviceAttaches;
   }
 
@@ -595,17 +627,8 @@ export class ClusterRows {
     if (held.data !== 0) this.bytes.forget(held.model);
     for (const page of held.pages) if (page !== 0) this.host.free(TABLE_CLUSTER_PAGE, page);
     if (held.model !== 0) this.host.free(TABLE_CLUSTER_MODEL, held.model);
-    // (no mark will ask for what the room it leaves holds)
-    if (this.bytes.unanswered) for (const other of this.all) this.refill(other);
     this.versionNow++;
     this.changes++;
-  }
-
-  /** `held`'s pages that are out are offered again while the budget has room (one that was given up stays so). */
-  private refill(held: Held): void {
-    if (held.roots !== 0) return;
-    held.fill = true;
-    this.waiting.add(held.mesh);
   }
 
   /** The handle of `mesh`'s model row, for the `cluster_model` column of the mesh row that draws it; 0 while it has none. */
@@ -653,10 +676,15 @@ export class ClusterRows {
     const replaced = attaches !== this.attaches;
     // the pool's limit is its device's: asked once a device
     if (replaced || this.poolLimit < 0) this.poolLimit = this.bytes.limit();
+    this.bytes.state(state);
+    if (state.limit > 0 && state.limit !== this.poolLimit) {
+      this.poolLimit = state.limit;
+      this.refusedBytes = Infinity; // (a page was held against another)
+    }
     this.clamped = budgetBytes > this.poolLimit;
     if (this.clamped) {
       // (a budget left out is none of the tier's: nothing to say)
-      if (budgetBytes !== Infinity && (budgetBytes !== this.clampedBudget || this.poolLimit !== this.clampedLimit)) {
+      if (state.limit >= 0 && budgetBytes !== Infinity && (budgetBytes !== this.clampedBudget || this.poolLimit !== this.clampedLimit)) {
         this.clampedBudget = budgetBytes;
         this.clampedLimit = this.poolLimit;
         const mb = megabytes(this.poolLimit);
@@ -664,19 +692,19 @@ export class ClusterRows {
       }
       budgetBytes = this.poolLimit;
     }
-    if (this.bytes.unanswered && budgetBytes > this.budget) for (const held of this.all) this.refill(held);
     this.budget = budgetBytes;
     if (pixelError > 0 && (replaced || pixelError !== this.pixelError)) {
       this.pixelError = pixelError;
       this.bytes.threshold(pixelError);
     }
     // the pool went with the device, or the core found its pages' bytes gone: every page again
-    this.bytes.state(state);
     if (replaced || state.lost !== this.lost) {
       this.attaches = attaches;
       this.lost = state.lost;
-      this.again();
+      this.again(replaced);
     } else if (state.unwritten !== 0) this.drop();
+    const later = this.bytes.later;
+    if (later?.refused) later.take(this.refusedLater);
     if (this.landedSlots !== 0) this.arrive();
     if (this.waiting.size !== 0) {
       for (const mesh of this.waiting) {
@@ -688,11 +716,7 @@ export class ClusterRows {
             this.host.table(CLUSTER_MODEL).data[this.host.meshes.markWritten(CLUSTER_MODEL, held.model)] = held.data;
             held.refusedAt = -1;
             this.versionNow++;
-          } else {
-            // offered again when a mesh's rows are given back: until then the core has no more room than it had
-            held.refusedAt = this.changes;
-            this.warn(`${held.called}'s records did not reach the render core (${this.bytes.refusal ?? (this.bytes.why() || "the module has no memory for them")}): it draws as a plain mesh`);
-          }
+          } else this.recordless(held, this.bytes.refusal ?? (this.bytes.why() || "the module has no memory for them"));
         }
         if (held.data === 0) continue;
         if (held.roots !== 0) this.handRoots(held);
@@ -727,28 +751,71 @@ export class ClusterRows {
   /**
    * Every page the port took is to be handed again: none is resident, here or in the core (a page the core still
    * counted in, whose bytes this frame cannot hand it, would be found lost by its next frame, and everything handed a
-   * second time). A page whose read failed is read again.
+   * second time). A page whose read failed is read again. `replaced`: the device was.
    */
-  private again(): void {
+  private again(replaced: boolean): void {
     for (const held of this.all) {
       if (held.model === 0) continue;
-      const mesh = held.mesh, top = mesh.levels - 1;
-      let roots = 0;
-      for (let i = 0; i < held.pages.length; i++) {
-        if (held.state[i] === RESIDENT) this.take(held, i);
-        else if (held.state[i] === FAILED) held.state[i] = ABSENT;
-        if (mesh.pages.level[i] === top) roots++;
-      }
-      held.roots = roots;
-      held.fill = true;
-      if (this.bytes.unanswered) held.data = 0; // the records too: the core may be another
-      this.waiting.add(mesh);
+      this.allOut(held);
+      if (replaced && this.bytes.later) held.data = 0; // the records too: the core may be another
     }
     // what the pool refused was another's to refuse: a page that large is offered to this one (with nothing in, no
     // page leaves to say so)
     this.refusedBytes = Infinity;
     this.versionNow++;
     this.changes++;
+  }
+
+  /** Every page of `held` is out, here and in the core, and is to be handed again. */
+  private allOut(held: Held): void {
+    const mesh = held.mesh, top = mesh.levels - 1;
+    let roots = 0;
+    for (let i = 0; i < held.pages.length; i++) {
+      if (held.state[i] === RESIDENT) this.take(held, i);
+      else if (held.state[i] === FAILED) held.state[i] = ABSENT;
+      if (mesh.pages.level[i] === top) roots++;
+    }
+    held.roots = roots;
+    held.fill = true;
+    this.waiting.add(mesh);
+  }
+
+  /** What a core in a worker did not take after all ({@link LaterAnswers}): done here as when a core on the page answers so in the call. */
+  private readonly refusedLater = (what: ClusterRefusal, model: number, i: number): void => {
+    const held = this.all.find((one) => one.model === model);
+    if (held === undefined || held.data === 0) return;
+    if (what === "records") {
+      this.allOut(held);
+      this.bytes.forget(model);
+      held.data = 0;
+      this.host.table(CLUSTER_MODEL).data[this.host.meshes.markWritten(CLUSTER_MODEL, model)] = 0;
+      this.versionNow++;
+      return this.recordless(held, "its worker says why");
+    }
+    if (held.state[i] !== RESIDENT) return;
+    if (what === "unwritten") return this.writeRefused(held, i);
+    this.takeWith(held, i);
+    this.refusedBytes = Math.min(this.refusedBytes, held.mesh.pages.byteLength[i]!);
+    if (held.mesh.pages.level[i] !== held.mesh.levels - 1) return; // (the marks ask for it, as for any page out)
+    if (held.roots++ === 0) this.versionNow++;
+    this.waiting.add(held.mesh);
+  };
+
+  /** The core refused `held`'s records: they are offered again when a mesh's rows are given back; until then it has no more room than it had. */
+  private recordless(held: Held, why: string): void {
+    held.refusedAt = this.changes;
+    this.warn(`${held.called}'s records did not reach the render core (${why}): it draws as a plain mesh`);
+  }
+
+  /** The device refused the write of resident page `i`, which is out of the core. */
+  private writeRefused(held: Held, i: number): void {
+    if (held.state[i] === RESIDENT) this.takeWith(held, i);
+    if (held.mesh.pages.level[i] === held.mesh.levels - 1) {
+      this.giveUp(held, `the device refused ${held.called}'s coarsest page: it draws as a plain mesh`);
+    } else {
+      held.state[i] = FAILED;
+      this.warn(`the device refused a page of ${held.called}: it draws its coarser clusters there`);
+    }
   }
 
   /**
@@ -765,13 +832,7 @@ export class ClusterRows {
         // (out already: it rested on one named before it)
         if (held === undefined || held.state[i] === FAILED) continue;
         dropped = true;
-        if (held.state[i] === RESIDENT) this.takeWith(held, i);
-        if (held.mesh.pages.level[i] === held.mesh.levels - 1) {
-          this.giveUp(held, `the device refused ${held.called}'s coarsest page: it draws as a plain mesh`);
-        } else {
-          held.state[i] = FAILED;
-          this.warn(`the device refused a page of ${held.called}: it draws its coarser clusters there`);
-        }
+        this.writeRefused(held, i);
       }
       // (nothing here answers for what is left)
       if (!dropped) return;
@@ -852,6 +913,8 @@ export class ClusterRows {
       all += pages.byteLength[i]!;
       if (held.state[i] !== RESIDENT) out += pages.byteLength[i]!;
     }
+    // (a limit that is a guess gives no mesh up: the core says its own with the answer to the records)
+    if (this.state.limit < 0 && this.pinnedBytes + out > this.poolLimit) return;
     if (all > this.poolLimit) {
       const mb = (bytes: number): string => (bytes / (1024 * 1024)).toFixed(1);
       return this.giveUp(held, `${held.called} has coarsest pages of ${mb(all)} MB, more than the render core's cluster pool ever holds on this device (${mb(this.poolLimit)} MB): it draws as a plain mesh`);
@@ -904,62 +967,16 @@ export class ClusterRows {
    */
   private handRest(held: Held): boolean {
     const mesh = held.mesh, pages = mesh.pages;
-    if (mesh.pageBytes === null) return mesh.pageSource !== undefined && (!this.bytes.unanswered || this.readRest(held, mesh.pageSource));
-    let left = false;
+    if (mesh.pageBytes === null) return mesh.pageSource !== undefined;
     for (let level = mesh.levels - 2; level >= 0; level--) {
       for (let i = 0; i < pages.count; i++) {
         if (pages.level[i] !== level || held.state[i] !== ABSENT) continue;
         if (!this.dependenciesIn(held, i)) continue; // (left out with what it rests on)
-        if (this.residentBytes + pages.byteLength[i]! > this.budget) {
-          left = true;
-          continue;
-        }
-        const answer = this.place(held, i, null);
-        if (answer === PAGE_LATER) return false;
-        left ||= answer === PAGE_FULL;
+        if (this.residentBytes + pages.byteLength[i]! > this.budget) continue;
+        if (this.place(held, i, null) === PAGE_LATER) return false;
       }
     }
-    if (left && this.bytes.unanswered) this.leftOut();
     return true;
-  }
-
-  /**
-   * {@link handRest} of a mesh whose pages are read, for a core whose marks ask for none: each page that is out, what it
-   * rests on in and room for it beside those on their way, is read, the coarsest first. True once nothing is left to
-   * read that has room, and nothing of the mesh's is on its way.
-   */
-  private readRest(held: Held, source: ClusterPageSource): boolean {
-    const pages = held.mesh.pages;
-    let coming = this.travelling(), left = false, busy = false;
-    for (let level = held.mesh.levels - 2; level >= 0; level--) {
-      for (let i = 0; i < pages.count; i++) {
-        if (pages.level[i] !== level || held.state[i] === RESIDENT || held.state[i] === FAILED) continue;
-        const size = pages.byteLength[i]!;
-        if (held.state[i] === LOADING) busy = true;
-        else if (!this.dependenciesIn(held, i)) continue;
-        else if (this.residentBytes + coming + size > this.budget) left = true;
-        else if (!this.read(held, i, source)) return false;
-        else {
-          coming += size;
-          busy = true;
-        }
-      }
-    }
-    if (busy) return false;
-    if (left) this.leftOut();
-    return true;
-  }
-
-  /** The budget has no room for every page, and no view's wish chooses among them: said once a budget. */
-  private leftOut(): void {
-    if (this.fullAt === this.budget) return;
-    this.fullAt = this.budget;
-    this.warn(`the World's cluster meshes hold more than the ${megabytes(this.budget)} MB of pages a core frame drawn in a worker keeps: their finest pages are left out, whatever the views look at (nothing says there yet which pages a view wants)`);
-  }
-
-  /** The frame of the marks a page drawn since may not leave ({@link pickVictim}): with no marks to come, every page was drawn before them. */
-  private get marksNow(): number {
-    return this.bytes.unanswered ? 1 : this.marks;
   }
 
   /** Asks for each page the core's latest marks wanted. */
@@ -1020,6 +1037,10 @@ export class ClusterRows {
       this.free[this.freeSlots++] = slot;
       // its mesh was given back while it travelled
       if (this.held.get(held.mesh) !== held || held.state[i] !== LOADING) continue;
+      if (held.data === 0) {
+        this.abandon(held, i, ABSENT); // (its records went, or are to go again: no page goes before them)
+        continue;
+      }
       const mesh = held.mesh, root = mesh.pages.level[i] === mesh.levels - 1;
       if (bytes === null && root) this.giveUp(held, `${held.called}'s coarsest page could not be read: it draws as a plain mesh`);
       else if (bytes === null) {
@@ -1167,7 +1188,7 @@ export class ClusterRows {
    * a page's grace ends.
    */
   private countFree(): number {
-    const marks = this.marksNow, frames = this.frames, all = this.all;
+    const marks = this.marks, frames = this.frames, all = this.all;
     if (this.freeMoves === this.moves && this.freeMarks === marks && frames < this.freeUntil) return this.freeBytes;
     const drawn = this.host.table(CLUSTER_PAGE).drawn;
     let soonest = Infinity, bytes = 0;
@@ -1176,7 +1197,7 @@ export class ClusterRows {
       for (let i = 0; i < handles.length; i++) {
         held.mayGo[i] = 0;
         if (held.state[i] !== RESIDENT || level[i] === top || drawn[handles[i]! & HANDLE_INDEX_MASK]! >= marks) continue;
-        const until = held.placed[i]! + GRACE + 1;
+        const until = held.placed[i]! + this.grace + 1;
         if (frames >= until) held.mayGo[i] = 1;
         else soonest = Math.min(soonest, until);
       }
@@ -1214,7 +1235,7 @@ export class ClusterRows {
    * marks stepped, or the grace of a page that only its grace kept in has ended.
    */
   private pickVictim(): boolean {
-    const marks = this.marksNow, frames = this.frames;
+    const marks = this.marks, frames = this.frames;
     this.victim = null;
     if (this.noVictimMoves === this.moves && this.noVictimMarks === marks && frames < this.noVictimUntil) return false;
     const drawn = this.host.table(CLUSTER_PAGE).drawn, all = this.all;
@@ -1226,8 +1247,8 @@ export class ClusterRows {
         if (held.state[i] !== RESIDENT || held.holders[i] !== 0 || level[i] === top) continue;
         const last = drawn[handles[i]! & HANDLE_INDEX_MASK]!;
         if (last >= marks) continue;
-        if (frames - held.placed[i]! <= GRACE) {
-          soonest = Math.min(soonest, held.placed[i]! + GRACE + 1);
+        if (frames - held.placed[i]! <= this.grace) {
+          soonest = Math.min(soonest, held.placed[i]! + this.grace + 1);
           continue;
         }
         if (last < best || (last === best && level[i]! < bestLevel)) {

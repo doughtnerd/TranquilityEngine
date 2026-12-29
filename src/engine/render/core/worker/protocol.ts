@@ -78,9 +78,9 @@ export const WORKER_PROTOCOL = 13;
  *   `passes/kinds/streams.rs`) crosses as one upload, unchanged: `layout`'s low 16 bits are the `mesh_vertex_layout`,
  *   the 8 above the `mesh_streams` bits of the streams that follow the interleaved vertices (`TANGENT` 16 bytes a
  *   vertex, `UV2` 8 and `COLOR` 16, which a draw binds as vertex buffers; `JOINTS` 24, or 48 with `JOINTS_8`, and
- *   `MORPHS` 24 a target, which the skin kernel reads), the top 8 the count of morph targets; `vertexBytes` is the vertex count
- *   times the interleaved stride plus each stream's bytes, laid out as the interleaved block, then each stream's block
- *   in bit order. The page-side module takes such a mesh as the core does (`render-page`'s `mesh_alloc`), so the bytes
+ *   `MORPHS` 24 a target, which the skin kernel reads), the top 8 the count of morph targets; `vertexBytes` is the
+ *   vertex count times the interleaved stride plus each stream's bytes, laid out as the interleaved block, then each
+ *   stream's block in bit order. The page-side module takes such a mesh as the core does (`render-page`'s `mesh_alloc`), so the bytes
  *   the page's mesh writer hands it are the bytes the worker's core commits, byte for byte; the worker reads no word of
  *   them. Whatever arena the page keeps its meshes in, a mesh's bytes cross as the room `mesh_alloc` gave that mesh.
  * - `meshFree`: the page freed mesh row `mesh`'s geometry (`mesh_free`): the worker's core frees its own, when its
@@ -138,7 +138,10 @@ export const WORKER_PROTOCOL = 13;
  *   page's number for it, which the worker maps to the token its core answers, in the cluster model rows' `data`.
  *   `clusterRecordsFree`: the page forgot the model (`cluster_records` with no bytes).
  * - `clusterPage`: page `page` of cluster model `model` (`cluster_page`). `clusterPageFree`: the page evicted it
- *   (`cluster_page` with no bytes).
+ *   (`cluster_page` with no bytes). What the worker's core does not take of either upload, each `framed` names
+ *   ({@link WorkerClusterStore}): the page then draws the plain mesh, or makes room.
+ * - `clusterPixelError` (protocol 13): the error in pixels under which its cluster views do not refine a cluster
+ *   (`cluster_pixel_error`), from this frame on; the page says it again to a worker started in another's place.
  * - `occluder`: one declaration of the occlusion stage's (`Occluders.ts`), `what` it is and its id `id` as the page
  *   numbered it: a geometry's (`occlusion_geometry`: the `OCCLUDER_GEOMETRY` record, then its arrays) or an
  *   occluder's (`occlusion_occluder`: the `OCCLUDER` record, then its geometries' ids), in `bytes` as the page's
@@ -180,6 +183,7 @@ export type Upload =
   | { readonly kind: "clusterRecordsFree"; readonly model: number }
   | { readonly kind: "clusterPage"; readonly model: number; readonly page: number; readonly bytes: ArrayBuffer }
   | { readonly kind: "clusterPageFree"; readonly model: number; readonly page: number }
+  | { readonly kind: "clusterPixelError"; readonly pixels: number }
   | { readonly kind: "occluder"; readonly what: OccluderUpload; readonly id: number; readonly bytes: ArrayBuffer }
   | { readonly kind: "occluderFree"; readonly what: OccluderUpload; readonly id: number }
   | { readonly kind: "palette"; readonly joints: number; readonly bytes: ArrayBuffer };
@@ -203,7 +207,9 @@ export interface WorkerReadback {
 /**
  * **The answers a game reads of a planned frame** (task W11), from the worker's tables after its `plan`, for the page's
  * copy of them (`pageFrame.ts`): in `buffer`, the drawable table's `vis_mask` (`drawables` little-endian `u32`, one a
- * row), then the LOD group table's `level` and `hidden` (`groups` bytes each, one a row). `planned` false: the frame
+ * row), then the LOD group table's `level` and `hidden` (`groups` bytes each, one a row), then, from the next
+ * 4-byte boundary (protocol 13), the cluster page table's `wanted` and `drawn` (`clusterPages` words each, one a row; 0
+ * rows while the core has read no marks back). `planned` false: the frame
  * planned nothing (refused, dropped, not run) and the buffer is only handed back.
  */
 export interface FrameAnswers {
@@ -211,6 +217,30 @@ export interface FrameAnswers {
   readonly planned: boolean;
   readonly drawables: number;
   readonly groups: number;
+  readonly clusterPages: number;
+}
+
+/**
+ * The worker core's cluster store after a frame (protocol 13; `cluster_state`): how many times it found its pages' bytes
+ * gone (`lost`); the frame of the views' marks it last read back and wrote into the cluster page rows (`marks`, 0: none
+ * yet; the rows' columns are in the same answer's {@link FrameAnswers}) and the pages they wanted (`wanted`); the most
+ * bytes of pages its pool holds on its device (`limit`, 0: nothing was handed yet); and how many of the page's uploads it
+ * has yet to take, which it does in a later frame (`waiting`).
+ *
+ * What it did not take, whole each time as `refusedMeshes` is, until the page frees it or hands it over again (null:
+ * none): `refusedRecords`, the models (the page's handles) whose records it refused, with every page that came after
+ * them; `refusedPages`, the pages its pool had no room for; `unwrittenPages`, those whose write its device refused in a
+ * frame after. A page is named by `clusterPageKey` (`pageClusters.ts`).
+ */
+export interface WorkerClusterStore {
+  readonly lost: number;
+  readonly marks: number;
+  readonly wanted: number;
+  readonly limit: number;
+  readonly waiting: number;
+  readonly refusedRecords: readonly number[] | null;
+  readonly refusedPages: readonly number[] | null;
+  readonly unwrittenPages: readonly number[] | null;
 }
 
 /** `Graphics.frameStats`' cluster counters. */
@@ -330,6 +360,8 @@ export type FromWorker =
    * included (then as last counted). `passesRan`, the page's host passes that ran in the core's last frame (`pass_ran`;
    * null: none).
    *
+   * **The clusters** (protocol 13): `clusters` ({@link WorkerClusterStore}); null: the worker's core holds none.
+   *
    * **`status`** is `execute_frame`'s, -1 for a frame the core did not run, and `STATUS_NOT_READY` (`WorkerCore.ts`'
    * `NOT_SHOWN`) for one it drew while it refuses the present surface: nobody saw it, and the page asks for another.
    */
@@ -368,6 +400,7 @@ export type FromWorker =
       readonly hostRefusals: number;
       readonly counters: WorkerCounters;
       readonly passesRan: readonly number[] | null;
+      readonly clusters: WorkerClusterStore | null;
     }
   /**
    * Step 7 (W5′): the worker's device owner counted a failure (`failure`: an error no error scope caught, or a loss; a

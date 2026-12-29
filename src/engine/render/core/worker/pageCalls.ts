@@ -1,6 +1,6 @@
 /**
  * @internal The page's end of the calls only a core has, for a core in a worker (CM3 task W12b, ruling R140; the port of
- * `workerCalls.ts`): each becomes an upload of protocol 12 in the page's outbox (`pageUploads.ts`), which rides the next
+ * `workerCalls.ts`): each becomes an upload of `protocol.ts` in the page's outbox (`pageUploads.ts`), which rides the next
  * packet sent and is made in the worker (`workerRegistry.ts`, `workerPasses.ts`, `workerClusters.ts`,
  * `workerOccluders.ts`). One a page half, across its module's deaths, as the worker it speaks to lives across them.
  *
@@ -26,6 +26,7 @@
  * A frame in which nothing is called costs nothing here.
  */
 import type { OccluderKind, WorkerCalls } from "../workerCalls";
+import { clusterPageKey, PageClusters } from "./pageClusters";
 import type { PageUploads } from "./pageUploads";
 import { ReusedList } from "./reuse";
 
@@ -51,7 +52,15 @@ export class PageCalls implements WorkerCalls {
   /** The passes that ran, as last answered: a list copied, since the answer's own is filled again (`reuse.ts`). */
   private readonly ran = new ReusedList<number>();
 
+  /** What the worker's core says of the records and pages handed over (`pageClusters.ts`). */
+  readonly clusters = new PageClusters();
+
   constructor(private outbox: PageUploads) {}
+
+  /** The frame just built went to the worker as message `id`. */
+  sent(id: number): void {
+    this.clusters.sent(id);
+  }
 
   register(kind: "shader" | "plugin", record: Uint8Array): void {
     for (const r of this.registered) if (r.kind === kind && same(r.record, record)) return;
@@ -108,6 +117,7 @@ export class PageCalls implements WorkerCalls {
   clusterRecords(model: number, records: Uint8Array): void {
     this.withdrawModel(model);
     this.models.add(model);
+    this.clusters.records.committed(model);
     const bytes = copied(records);
     this.outbox.add({ kind: "clusterRecords", model, bytes }, bytes);
   }
@@ -115,11 +125,13 @@ export class PageCalls implements WorkerCalls {
   clusterRecordsFree(model: number): void {
     if (!this.models.delete(model)) return;
     this.withdrawModel(model);
+    this.clusters.records.freed(model);
     this.outbox.add({ kind: "clusterRecordsFree", model }, null);
   }
 
   /** Nothing of `model` not sent yet is sent: its records go, or others take their place, and its pages with them. */
   private withdrawModel(model: number): void {
+    this.clusters.pages.freedOf(model);
     this.outbox.withdraw((u) => (u.kind === "clusterRecords" || u.kind === "clusterPage" || u.kind === "clusterPageFree") && u.model === model);
   }
 
@@ -127,6 +139,7 @@ export class PageCalls implements WorkerCalls {
     const waiting = this.outbox.bytesOf("clusterPage");
     if (waiting !== 0 && waiting + bytes.byteLength > CLUSTER_PAGES_MOST) return false;
     this.outbox.withdraw((u) => u.kind === "clusterPage" && u.model === model && u.page === page);
+    this.clusters.pages.committed(clusterPageKey(model, page));
     const copy = copied(bytes);
     this.outbox.add({ kind: "clusterPage", model, page, bytes: copy }, copy);
     return true;
@@ -134,7 +147,14 @@ export class PageCalls implements WorkerCalls {
 
   clusterPageFree(model: number, page: number): void {
     this.outbox.withdraw((u) => u.kind === "clusterPage" && u.model === model && u.page === page);
+    this.clusters.pages.freed(clusterPageKey(model, page));
     this.outbox.add({ kind: "clusterPageFree", model, page }, null);
+  }
+
+  /** The last one alone goes with a frame. `ClusterRows` says it again for another device. */
+  clusterPixelError(pixels: number): void {
+    this.outbox.withdraw((u) => u.kind === "clusterPixelError");
+    this.outbox.add({ kind: "clusterPixelError", pixels }, null);
   }
 
   declareOccluder(what: OccluderKind, id: number, block: Uint8Array): void {
@@ -157,6 +177,7 @@ export class PageCalls implements WorkerCalls {
   /** The worker's core may know no registration (the file's header): every one is sent again, in its order. */
   again(): void {
     this.ran.clear(); // (the passes are declared again, under numbers of their own)
+    this.clusters.again();
     this.outbox.withdraw((u) => u.kind === "shader" || u.kind === "plugin" || u.kind === "shaderFeature");
     for (const r of this.registered) this.sendRegistration(r);
   }
@@ -169,6 +190,7 @@ export class PageCalls implements WorkerCalls {
     // the occluders before the geometries they name
     for (const id of this.occluders.occluder) outbox.add({ kind: "occluderFree", what: "occluder", id }, null);
     for (const id of this.occluders.geometry) outbox.add({ kind: "occluderFree", what: "geometry", id }, null);
+    this.clusters.again();
     this.passes.clear();
     this.models.clear();
     this.occluders.occluder.clear();

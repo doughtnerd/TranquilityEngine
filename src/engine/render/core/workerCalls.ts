@@ -4,10 +4,11 @@
  * pages, occluder declarations. The page half of a core in a worker provides it for its host (`worker/pageCalls.ts`,
  * over the frame's uploads); a host on the page has none, and its code calls the module.
  *
- * What differs from the module's own calls is what an upload cannot do: **answer**. A call here is taken at once, and
- * what the worker's core refuses of it is said on the page's console by the worker and counted in the page's
- * `Results.diagnostics().hostRefusals`. The numbers the caller needs at once (a feature's bit, a pass's number) are
- * given here and kept true by the worker.
+ * What differs from the module's own calls is what an upload cannot do: **answer** in the call. A call here is taken at
+ * once, and what the worker's core refuses of it is said on the page's console by the worker and counted in the page's
+ * `Results.diagnostics().hostRefusals`. What a caller goes by later comes with the worker's answers: the passes that ran
+ * ({@link WorkerCalls.passRan}) and the cluster store's state and refusals ({@link WorkerCalls.clusters}). The numbers
+ * the caller needs at once (a feature's bit, a pass's number) are given here and kept true by the worker.
  *
  * Every block of bytes is copied: the caller keeps its own. Imports the host's type only.
  */
@@ -15,6 +16,30 @@ import type { CoreHost } from "./CoreHost";
 
 /** What an occluder's declaration is of: a mesh's occluder geometry, or an occluder made of geometries. */
 export type OccluderKind = "geometry" | "occluder";
+
+/**
+ * What the worker's core did not take of cluster bytes taken here: a model's records, a page its pool has no room for, or
+ * a page whose write the device refused in a frame after.
+ */
+export type ClusterRefusal = "records" | "full" | "unwritten";
+
+/**
+ * What the worker's core last said of its cluster store (`cluster_state`), a frame or more late: one object, whose fields
+ * move with the answers.
+ */
+export interface ClusterWord {
+  /** Steps when the core found its pages' bytes gone. */
+  readonly lost: number;
+  /** The frame of the marks the page rows' `wanted` and `drawn` are up to here (0: none yet), and the pages they wanted. */
+  readonly marks: number;
+  readonly wanted: number;
+  /** The most bytes of pages the pool holds on the worker's device; 0: not said yet. */
+  readonly limit: number;
+  /** Whether {@link take} has a refusal to say. */
+  readonly refused: boolean;
+  /** Says each refusal once, by the model row's handle and, of a page, its index. */
+  take(each: (what: ClusterRefusal, model: number, page: number) => void): void;
+}
 
 export interface WorkerCalls {
   /** Registers `record`, a shader's or a plugin's (`frame/shaderRegistry.ts`), for the core's life. */
@@ -39,6 +64,9 @@ export interface WorkerCalls {
    */
   clusterPage(model: number, page: number, bytes: Uint8Array): boolean;
   clusterPageFree(model: number, page: number): void;
+  /** The error in pixels under which the core's cluster views draw a cluster and do not refine it (`cluster_pixel_error`). */
+  clusterPixelError(pixels: number): void;
+  readonly clusters: ClusterWord;
   /** Declares occluder or geometry `id` by `block`: its record, then its arrays, the record's addresses counted from the block's start. */
   declareOccluder(what: OccluderKind, id: number, block: Uint8Array): void;
   /** Declares occluder or geometry `id` as nothing. */

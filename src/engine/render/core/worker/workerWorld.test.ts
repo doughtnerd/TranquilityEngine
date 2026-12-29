@@ -15,7 +15,7 @@ import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
-import { PASS_NAME_GEOMETRY, STATUS_OK } from "../abi";
+import { CLUSTER_PAGE, PASS_NAME_GEOMETRY, STATUS_OK } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import type { CoreHost } from "../CoreHost";
 import type { ClusterCalls, PassCalls } from "../CoreMemory";
@@ -25,6 +25,7 @@ import { HostPasses } from "../frame/hostPasses";
 import { shaderRegistry } from "../frame/shaderRegistry";
 import type { HostBuffers } from "../HostBuffers";
 import "../frame/parts";
+import type { FrameAnswers } from "./protocol";
 import { drive as driveIt, kinds, tick, type Driven, type Framed } from "./workerDrive.testSupport";
 
 const injected = vi.hoisted(() => new Map<string, readonly unknown[]>());
@@ -206,6 +207,95 @@ describe("a World's cluster meshes, its core in a worker (W12b)", { timeout: 60_
   });
 });
 
+/** Words of `cluster_state`: the store's last refusal plus one, and that for bytes that wait for the core's next frame. */
+const STATE_REFUSAL = 10, STAGING_FULL = 8;
+
+describe("what the worker's core says of a World's clusters (W12b, protocol 13)", { timeout: 60_000 }, () => {
+  async function world(): Promise<{ d: Driven; mesh: ClusterMesh; page: CoreHost }> {
+    const mesh = await injectGrid();
+    camera();
+    GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+    let page: CoreHost | null = null;
+    ends.push(registerRowWriter(() => (context) => ((page = context.host), { sync: () => {} })));
+    return { d: await drive(WorldClass.require()), mesh, page: page! };
+  }
+  /** What the worker's core counted in `cluster_state`, by word, in place of the null device's, which reads no marks back. */
+  function says(host: CoreHost, words: Readonly<Record<number, number>>, also: () => void = () => {}): void {
+    const calls = host.memory.call as ClusterCalls, state = calls.cluster_state.bind(calls);
+    vi.spyOn(calls, "cluster_state").mockImplementation((at, length) => {
+      const lost = state(at, length), view = new Uint32Array(host.memory.memory.buffer, at, length >>> 2);
+      for (const [word, value] of Object.entries(words)) if (Number(word) < view.length) view[Number(word)] = value;
+      also();
+      return lost;
+    });
+  }
+
+  it("the marks its frames read back reach the page's rows, whose streaming asks for what they wanted", async () => {
+    const { d, mesh, page } = await world();
+    await d.until(() => !d.page.waiting());
+    const { host } = d.worker;
+    // (words 6 and 8 of the state: the marks' frame, and the pages they wanted)
+    says(host, { 6: 5, 8: 1 }, () => {
+      const there = host.table(CLUSTER_PAGE);
+      there.wanted[2] = there.drawn[1] = 5;
+    });
+    await d.until(() => page.table(CLUSTER_PAGE).wanted[2] === 5);
+    const here = page.table(CLUSTER_PAGE);
+    expect([here.drawn[1], here.wanted[1]]).toEqual([5, 0]);
+    expect(kinds(d.sent, "clusterPage")).toHaveLength(mesh.pages.count); // (all of it is in: nothing to send)
+  });
+
+  it("a pool its core lost is filled again, the records kept", async () => {
+    const { d, mesh } = await world();
+    await untilBins(d);
+    d.sent.length = 0;
+    says(d.worker.host, { 0: 1 });
+    await d.until(() => kinds(d.sent, "clusterPage").length !== 0);
+    await d.frames(4);
+    expect([kinds(d.sent, "clusterRecords").length, kinds(d.sent, "clusterPage").length]).toEqual([0, mesh.pages.count]);
+    expect(store(d.worker.host)).toEqual({ models: 1, pages: mesh.pages.count });
+  });
+
+  it("a mesh whose records it refuses is drawn by its plain mesh, as on the page", async () => {
+    const { d } = await world();
+    const records = vi.spyOn(d.worker.host.memory.call as ClusterCalls, "cluster_records").mockReturnValue(0);
+    let last: Framed | null = null;
+    for (let i = 0; i < 40 && (last === null || drawn(last).plain === 0); i++) last = (await d.frame()) ?? last;
+    expect([last!.status, drawn(last!)]).toEqual([STATUS_OK, { plain: 1, bins: 0 }]);
+    expect(records.mock.calls.filter((c) => c[2] !== 0)).toHaveLength(1);
+    expect(warn.mock.calls.filter((c: unknown[]) => String(c[0]).includes("records did not reach the render core"))).toHaveLength(1);
+    await d.frame();
+    await d.frame();
+    expect(d.page.waiting(), "nothing is waited for").toBe(false);
+  });
+
+  it("a World asks for frames while its core has yet to take a page, and is drawn by clusters once it did", async () => {
+    const { d, mesh } = await world();
+    const call = vi.spyOn(d.worker.host.memory.call as ClusterCalls, "cluster_page").mockReturnValue(0), full = { [STATE_REFUSAL]: STAGING_FULL };
+    says(d.worker.host, full);
+    await d.until(() => call.mock.calls.length > 1);
+    await d.frames(20); // (whatever else was on its way has arrived)
+    expect(d.page.waiting()).toBe(true);
+    expect(store(d.worker.host).pages).toBe(0);
+    call.mockRestore();
+    await d.until(() => store(d.worker.host).pages === mesh.pages.count);
+    await d.until(() => !d.page.waiting());
+  });
+
+  it("the tier's pixel error reaches it with the first mesh, and a worker started in its place", async () => {
+    const { d } = await world();
+    await d.frames(1);
+    const sent = kinds(d.sent, "clusterPixelError");
+    expect(sent).toHaveLength(1);
+    d.sent.length = 0;
+    await d.another();
+    const handed = vi.spyOn(d.worker.host.memory.call as ClusterCalls, "cluster_pixel_error");
+    await d.frames(3);
+    expect(kinds(d.sent, "clusterPixelError")).toEqual(sent);
+    expect(handed.mock.calls).toEqual([[sent[0]!.pixels]]);
+  });
+});
+
 describe("the page's steady frame of a World with cluster meshes and occluders (W12b)", () => {
   it("allocates nothing where their bytes cross, and sends nothing", { timeout: 120_000 }, async () => {
     await injectGrid();
@@ -216,6 +306,9 @@ describe("the page's steady frame of a World with cluster meshes and occluders (
     const d = await drive(world);
     await d.frames(6);
     let n = 100, uploads = 0;
+    // the worker's answers, whose marks step with each frame and want nothing: read by the page's streaming
+    const answers: FrameAnswers = { buffer: new ArrayBuffer(4096), planned: true, drawables: 64, groups: 0, clusterPages: 32 };
+    const store = { lost: 0, marks: 0, wanted: 0, limit: 128 * 1024 * 1024, waiting: 0, refusedRecords: null, refusedPages: null, unwrittenPages: null };
     const frame = (): void => {
       n++;
       moving.transform!.position.y = (n & 1) * 0.5;
@@ -224,9 +317,11 @@ describe("the page's steady frame of a World with cluster meshes and occluders (
       d.page.sent(n);
       d.page.meshesAnswered(n, null, null, null);
       d.page.drew(n, 0);
+      store.marks = n;
+      d.page.answered(answers, n, 1, store);
     };
     for (let i = 0; i < 400; i++) frame();
-    expect(await steadyAllocations(/render\/core\/(worker\/pageCalls|frame\/clusterRows|Occluders)\.ts/, frame, { tries: 40 })).toEqual([]);
+    expect(await steadyAllocations(/render\/core\/(worker\/(pageCalls|pageClusters|pageFrame)|frame\/clusterRows|Occluders)\.ts/, frame, { tries: 40 })).toEqual([]);
     expect(uploads).toBe(0);
   });
 });

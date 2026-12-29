@@ -250,7 +250,7 @@ describe("the page half of a World drawn in a worker, through the page-side modu
       let uploads = 0;
       let refused: number[] | null = null;
       // the worker's answers to each frame (W11), one buffer handed back each time, as the surface's pool does
-      const answers: FrameAnswers = { buffer: new ArrayBuffer(4096), planned: true, drawables: 512, groups: 0 };
+      const answers: FrameAnswers = { buffer: new ArrayBuffer(4096), planned: true, drawables: 512, groups: 0, clusterPages: 0 };
       new Uint32Array(answers.buffer).fill(0xffffffff);
       const frame = (): void => {
         n++;

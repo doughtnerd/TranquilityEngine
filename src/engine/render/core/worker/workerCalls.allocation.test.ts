@@ -6,7 +6,7 @@ import { steadyAllocations } from "../../../tests/allocationProfile";
 import { STATUS_OK } from "../abi";
 import { CoreHost } from "../CoreHost";
 import type { Upload } from "./protocol";
-import { WorkerClusters } from "./workerClusters";
+import { ClusterAnswer, WorkerClusters } from "./workerClusters";
 import { HandleMap } from "./workerHandles";
 import { WorkerOccluders } from "./workerOccluders";
 import { WorkerPasses } from "./workerPasses";
@@ -29,6 +29,15 @@ describe("the worker's steady frames (W12b)", () => {
     // a pass whose buffer never comes: looked at again each frame
     const waiting: Upload = { kind: "hostPass", pass: 1, record: new ArrayBuffer(64), handles: [8] };
     passes.take(core, [waiting]);
+    // a model whose records the core refused, and one that waits for memory: both are named each frame
+    const answer = new ClusterAnswer(), records = (model: number, bytes = 64): Upload => ({ kind: "clusterRecords", model, bytes: new ArrayBuffer(bytes) });
+    clusters.take(core, [records(1)]);
+    clusters.apply(core);
+    const stage = core.memory.call as unknown as { buffer_stage(length: number): number };
+    stage.buffer_stage = () => 0;
+    clusters.take(core, [records(2, 1 << 20)]);
+    clusters.apply(core);
+    expect([clusters.answer(answer)!.refusedRecords, answer.store.waiting]).toEqual([[1], 1]);
     const steady: readonly Upload[] = [{ kind: "readback", buffer: 1, offset: 0, size: 16, channel: 1 }];
     const one = (uploads: readonly Upload[] | null): void => {
       registry.apply(core, uploads);
@@ -37,6 +46,8 @@ describe("the worker's steady frames (W12b)", () => {
       occluders.take(uploads);
       passes.apply(core);
       clusters.apply(core);
+      clusters.look(core);
+      clusters.answer(answer);
       occluders.apply(core);
     };
     const frame = (): void => {
@@ -45,6 +56,6 @@ describe("the worker's steady frames (W12b)", () => {
     };
     for (let i = 0; i < 2000; i++) frame();
     expect(await steadyAllocations(/render\/core\/worker\/worker(Registry|Passes|Clusters|Occluders)\.ts/, frame, { tries: 40 })).toEqual([]);
-    expect(refusals.count).toBe(0);
+    expect(refusals.count).toBe(1);
   });
 });

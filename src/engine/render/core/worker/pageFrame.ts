@@ -68,7 +68,7 @@ import { CoreRenderHost } from "../frame/CoreRenderHost";
 import type {} from "../frame/CoreSurface"; // (`RenderFeatureDiagnostics.coreFrame`)
 import { coreFrameHooks, type BuiltinDrawerFactory, type CoreFrameContext, type HookSource, type RowWriter, type RowWriterFactory } from "../frame/hooks";
 import { WorldScan, WorldWarnings } from "../frame/worldScan";
-import { DIAGNOSTICS, DRAWABLE, LOD_GROUP, STATUS_OK } from "../abi";
+import { CLUSTER_PAGE, DIAGNOSTICS, DRAWABLE, LOD_GROUP, STATUS_OK } from "../abi";
 import { provideBuffers } from "../coreBuffers";
 import { providePipelines } from "../corePipelines";
 import { materialsNamed } from "../errorWords";
@@ -83,7 +83,7 @@ import { PagePalettes } from "./pagePalettes";
 import { PagePipelines } from "./pagePipelines";
 import { PageTextures } from "./pageTextures";
 import { PageUploads, type TakenUploads } from "./pageUploads";
-import type { FrameAnswers, FromWorker, WorkerCounters, WorkerReadback } from "./protocol";
+import type { FrameAnswers, FromWorker, WorkerClusterStore, WorkerCounters, WorkerReadback } from "./protocol";
 
 type Framed = Extract<FromWorker, { type: "framed" }>;
 
@@ -445,6 +445,7 @@ export class PageFrame {
     this.pipelines.sent(id);
     this.meshes.sent(id);
     this.textures.sent(id);
+    this.calls.sent(id);
   }
 
   /**
@@ -461,7 +462,8 @@ export class PageFrame {
     this.buffersRefused(data.refusedBuffers, data.impossibleBuffers);
     if (data.status === STATUS_OK) this.drew(data.id, data.pipelinesPending);
     // The plan's answers a game reads (W11), into the page module's columns, then the row writers' `apply`.
-    if (data.answers) this.answered(data.answers, data.frame, data.views);
+    const clusters = this.calls.clusters.answered(data.id, data.clusters) ? data.clusters : null;
+    if (data.answers) this.answered(data.answers, data.frame, data.views, clusters);
   }
 
   /** The worker applied the uploads of the frames up to message `id`; the meshes its core refuses, waits for and lost as of then (null: none). */
@@ -472,11 +474,12 @@ export class PageFrame {
   /**
    * Whether a row writer waits for the worker and needs a frame of the page to go on: for a mesh or a texture taken or on
    * its way, or for pipelines (`pageMeshes.ts`, `pageTextures.ts`, `pagePipelines.ts`); or whether the worker's core has
-   * no room yet for a buffer, which it tries again in a frame (`pageBuffers.ts`). Asked after each answer; no refused
-   * mesh counts of itself.
+   * no room yet for a buffer, which it tries again in a frame (`pageBuffers.ts`), or for cluster bytes, or refused some,
+   * which the page's streaming answers (`pageClusters.ts`). Asked after each answer; no
+   * refused mesh counts of itself.
    */
   waiting(): boolean {
-    return this.meshes.waits() || this.textures.waits() || this.pipelines.waiting() || this.buffers?.waits() === true;
+    return this.meshes.waits() || this.textures.waits() || this.calls.clusters.waits() || this.pipelines.waiting() || this.buffers?.waits() === true;
   }
 
   /** The worker drew `frame` message `id` (its `execute_frame` answered well), `pending` pipelines still to be made after it. */
@@ -506,28 +509,48 @@ export class PageFrame {
   /**
    * The worker answered frame `frame` it planned with `views` view rows: its `answers` copied into the page module's
    * own columns (the drawables' `vis_mask`, the LOD groups' `level` and `hidden`: columns only a plan writes, which no
-   * packet carries), then every row writer's `apply`, as after a plan on the page.
+   * packet carries), then every row writer's `apply`, as after a plan on the page. `clusters`: the worker's cluster store
+   * as of that frame, whose marks' columns come the same way (`wanted`, `drawn`).
    */
-  answered(answers: FrameAnswers, frame: number, views: number): void {
+  answered(answers: FrameAnswers, frame: number, views: number, clusters: WorkerClusterStore | null = null): void {
     const host = this.host;
     if (!answers.planned || !host || !this.begun || this.died()) return;
     this.packets.applied(frame);
     try {
+      if (clusters) this.takeMarks(host, answers, clusters);
       this.takeAnswers(host, answers, frame, views);
     } catch (err) {
       if (!this.died()) throw err;
     }
   }
 
+  /**
+   * The marks the worker's core read back last, once each: its cluster page rows' `wanted` and `drawn` into this half's,
+   * whose streaming goes by them (`frame/clusterRows.ts`). They hold frame numbers: a loop of them boxes nothing.
+   */
+  private takeMarks(host: CoreHost, answers: FrameAnswers, clusters: WorkerClusterStore): void {
+    if (answers.clusterPages === 0 || clusters.marks === this.calls.clusters.marks) return;
+    const words = this.wordsOf(answers.buffer), rows = answers.clusterPages, at = Math.ceil((answers.drawables * 4 + answers.groups * 2) / 4);
+    const { wanted, drawn } = host.table(CLUSTER_PAGE);
+    for (let i = Math.min(rows, wanted.length) - 1; i >= 0; i--) {
+      wanted[i] = words[at + i]!;
+      drawn[i] = words[at + rows + i]!;
+    }
+    this.calls.clusters.marked(clusters);
+  }
+
+  /** The words of an answers buffer: one view while the buffer lives. */
+  private wordsOf(buffer: ArrayBuffer): Uint32Array {
+    let words = this.answerWords.get(buffer);
+    if (!words) this.answerWords.set(buffer, (words = new Uint32Array(buffer, 0, buffer.byteLength >>> 2)));
+    return words;
+  }
+
   private takeAnswers(host: CoreHost, answers: FrameAnswers, frame: number, views: number): void {
     const buffer = answers.buffer;
-    let words = this.answerWords.get(buffer), bytes = this.answerBytes.get(buffer);
-    if (!words || !bytes) {
-      words = new Uint32Array(buffer, 0, buffer.byteLength >>> 2);
-      bytes = new Uint8Array(buffer);
-      this.answerWords.set(buffer, words);
-      this.answerBytes.set(buffer, bytes);
-    }
+    const words = this.wordsOf(buffer);
+    let bytes = this.answerBytes.get(buffer);
+    if (!bytes) this.answerBytes.set(buffer, (bytes = new Uint8Array(buffer)));
     const visMask = host.table(DRAWABLE).visMask;
     const rows = Math.min(answers.drawables, visMask.length, words.length);
     // One typed array copy, not a loop of elements: a loop reads each word as a number, which V8 boxes for a mask

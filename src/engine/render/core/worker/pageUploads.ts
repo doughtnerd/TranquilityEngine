@@ -4,9 +4,11 @@
  * `meshCommit`, `worldRows.ts`; a mesh's geometry freed; texture levels through the `texture_*` calls,
  * `materialTextures.ts`), which the module takes and keeps no copy of, and what the page's host code asks of the
  * worker's buffers (`pageBuffers.ts`: buffers made, written and freed, readbacks asked, and the readbacks' buffers handed
- * back) and of the calls only a core has (`pageCalls.ts`: registrations, host passes, clusters, occluders). The module's memory hands each byte upload to this outbox as the caller's bytes copied into a buffer of their
- * own (`CoreMemory.tap`); the outbox holds them, in the order they were made, until the next frame that is sent, which
- * carries them with its packet ({@link PageUploads.take}) and transfers their buffers: the page keeps nothing.
+ * back) and of the calls only a core has (`pageCalls.ts`: registrations, host passes, clusters, occluders). The
+ * module's memory hands each byte upload to this outbox as the caller's bytes copied into a buffer of their own
+ * (`CoreMemory.tap`); the outbox holds them, in the order they were made, until the next frame that is sent, which
+ * carries them with its packet ({@link PageUploads.take}) and transfers their buffers: the page keeps nothing. What it
+ * takes and frees of a mesh or a texture it tells `pageMeshes.ts` and `pageTextures.ts`, which await the worker's answer.
  *
  * **Once each.** A mesh committed again before the frame that carries it was sent goes once, with its last bytes; a
  * mesh freed before then sends only its free; a texture's level written again likewise (a level is of one layer:
@@ -24,8 +26,8 @@
  * one begins by freeing what this one left in the worker ({@link PageUploads.succeed}).
  *
  * **A steady frame allocates nothing here:** a frame with nothing to carry costs nothing, and one that carries only the
- * steady traffic (a buffer written, a readback asked, a readback's buffer handed back, the skin palettes, each frame) reuses its records
- * and its lists (`reuse.ts`: a list is filled again {@link RING} frames sent after it was posted).
+ * steady traffic (a buffer written, a readback asked, a readback's buffer handed back, the skin palettes, each frame)
+ * reuses its records and its lists (`reuse.ts`: a list is filled again {@link RING} frames sent after it was posted).
  */
 import type { UploadTap } from "../CoreMemory";
 import type { PageMeshes } from "./pageMeshes";

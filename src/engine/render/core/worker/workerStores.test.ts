@@ -13,7 +13,8 @@ import type { CoreFeed } from "../feeds";
 import { clusterRecords } from "../frame/clusterRecords";
 import type { HostBuffers } from "../HostBuffers";
 import type { Upload } from "./protocol";
-import { WorkerClusters } from "./workerClusters";
+import { clusterPageKey } from "./pageClusters";
+import { ClusterAnswer, WorkerClusters } from "./workerClusters";
 import { WorkerOccluders } from "./workerOccluders";
 import { WorkerRefusals } from "./workerRefusals";
 
@@ -55,7 +56,10 @@ async function worker() {
       n++;
       expect(host.frame({ frame: n, dt: 1 / 60, time: n / 60, origin: [0, 0, 0] }).refused).toBe(false);
       expect(host.executeFrame(0)).toBe(STATUS_OK);
+      clusters.look(host);
     },
+    /** What `framed` says of the store. */
+    answer: () => clusters.answer(new ClusterAnswer()),
     /** The models and pages in the core's store. */
     store(): [number, number] {
       const words = new Uint8Array(48), at = (coreBuffers(host) as HostBuffers).staged(words);
@@ -120,16 +124,42 @@ describe("cluster bytes in the worker (W12b)", { timeout: 60_000 }, () => {
     expect(w.store()).toEqual([1, m.pages.count - 1]);
   });
 
-  it("a page the pool has no room for is offered again only once something has left, and counted once", async () => {
+  it("a page the pool has no room for is named until the page frees it or sends it again, counted once, and not offered again", async () => {
     const m = await built(), w = await worker();
+    expect(w.answer(), "nothing held").toBeNull();
     const call = vi.spyOn(w.clusterCalls, "cluster_page").mockClear().mockReturnValueOnce(0);
-    w.frame(records(1, m), records(2, m), page(1, m, 0));
-    expect(w.store()).toEqual([2, 0]);
-    expect(w.refusals.count).toBe(1);
+    w.frame(records(1, m), page(1, m, 0));
+    expect(w.store()).toEqual([1, 0]);
     w.frame();
-    expect(call, "not offered again while nothing leaves").toHaveBeenCalledTimes(1);
-    w.frame({ kind: "clusterRecordsFree", model: 2 });
-    expect([w.store(), w.refusals.count, w.said.length]).toEqual([[1, 1], 1, 1]);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(w.answer()).toEqual({ lost: 0, marks: 0, wanted: 0, limit: 128 * 1024 * 1024, waiting: 0, refusedRecords: null, refusedPages: [clusterPageKey(1, 0)], unwrittenPages: null });
+    w.frame(page(1, m, 0));
+    expect([w.answer()!.refusedPages, w.store(), w.refusals.count]).toEqual([null, [1, 1], 1]);
+    call.mockReturnValueOnce(0);
+    w.frame(page(1, m, 1));
+    w.frame({ kind: "clusterPageFree", model: 1, page: 1 });
+    expect([w.answer()!.refusedPages, w.store(), w.refusals.count]).toEqual([null, [1, 1], 2]);
+  });
+
+  it("a page whose write the device refused is taken out and named by its model's handle until the page answers", async () => {
+    const m = await built(), w = await worker();
+    const handle = 1 + (3 << 22); // (a row used before: the core names it by its row alone)
+    w.frame(...whole(handle, m));
+    const state = w.clusterCalls.cluster_state.bind(w.clusterCalls);
+    let refused = 1;
+    const evicted = vi.spyOn(w.clusterCalls, "cluster_page").mockClear();
+    vi.spyOn(w.clusterCalls, "cluster_state").mockImplementation((at, length) => {
+      const lost = state(at, length), words = new Uint32Array(w.host.memory.memory.buffer, at, length >>> 2);
+      words[11] = refused;
+      if (refused !== 0 && words.length > 12) words.set([1, 2], 12);
+      return lost;
+    });
+    evicted.mockImplementationOnce(() => (refused = 0));
+    w.frame();
+    expect(evicted.mock.calls).toEqual([[handle, 2, 0, 0]]);
+    expect([w.answer()!.unwrittenPages, w.refusals.count]).toEqual([[clusterPageKey(handle, 2)], 1]);
+    w.frame({ kind: "clusterPageFree", model: handle, page: 2 });
+    expect(w.answer()!.unwrittenPages).toBeNull();
   });
 
   it("more pages than a core takes in one frame follow with the next", async () => {
@@ -140,25 +170,29 @@ describe("cluster bytes in the worker (W12b)", { timeout: 60_000 }, () => {
     const first = (model: number): Upload => ({ kind: "clusterPage", model, page: 0, bytes: new ArrayBuffer(big) });
     w.frame(records(1, wide), records(2, wide), first(1), first(2), page(2, m, 1));
     expect(w.store()).toEqual([2, 1]);
+    expect(w.answer()!.waiting).toBe(2);
     w.frame();
+    expect(w.answer()!.waiting).toBe(0);
     expect(w.store()).toEqual([2, 3]);
     expect(w.refusals.count).toBe(0);
   });
 
-  it("records the core refuses are counted and said once, their pages kept from it, and offered again once a model has left", async () => {
+  it("records the core refuses are counted, said and named, and their pages kept from it, until the page frees or sends them again", async () => {
     const m = await built(), w = await worker();
     const call = vi.spyOn(w.clusterCalls, "cluster_records").mockClear();
     const broken: Upload = { kind: "clusterRecords", model: 1, bytes: new ArrayBuffer(64) };
     w.frame(records(2, m), broken, page(1, m, 0));
-    w.frame();
+    w.frame(page(1, m, 1));
+    expect([w.answer()!.refusedRecords, w.answer()!.refusedPages, w.answer()!.waiting]).toEqual([[1], null, 0]);
     expect([call.mock.calls.length, w.store(), w.refusals.count, w.tokens.get(1)]).toEqual([2, [1, 0], 1, 0]);
     expect(w.said).toHaveLength(1);
-    expect(w.said[0]).toMatch(/a cluster mesh's records did not reach the worker's render core \(.+\): it is not drawn/);
-    w.frame({ kind: "clusterRecordsFree", model: 2 }); // (a call of its own, and the offer)
-    expect([call.mock.calls.length, w.refusals.count]).toEqual([4, 1]);
-    // the page's next records for the row end the wait
+    expect(w.said[0]).toMatch(/a cluster mesh's records did not reach the worker's render core \(.+\): it draws as a plain mesh/);
     w.frame(...whole(1, m));
-    expect([w.store(), w.refusals.count]).toEqual([[1, m.pages.count], 1]);
+    expect([w.store(), w.answer()!.refusedRecords, w.refusals.count]).toEqual([[2, m.pages.count], null, 1]);
+    w.frame(broken);
+    expect(w.answer()!.refusedRecords).toEqual([1]);
+    w.frame({ kind: "clusterRecordsFree", model: 1 });
+    expect(w.answer()!.refusedRecords).toBeNull();
   });
 });
 
