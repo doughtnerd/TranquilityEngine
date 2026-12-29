@@ -10,9 +10,10 @@
 //! run. Every draw names the terrain's material row (a view's as its material, a caster's as its own row), whose
 //! own textures are the height and splat maps, and a view's names the two layer arrays as its own textures.
 //!
-//! **The template's instance.** The chunks say where a vertex is from the records alone; the instance buffer the
-//! templates bind ([`INSTANCE`], the casters' [`WORLDS`]) is one record nobody reads, there because a draw's
-//! instance index is its patch record's, not a packed instance's.
+//! **The template's instance.** The chunks say where a vertex is from the records alone (the terrain's matrix is in
+//! its record: `terrain::placing`); the instance buffer the templates bind ([`INSTANCE`], the casters' [`WORLDS`])
+//! is one record nobody reads, there because a draw's instance index is its patch record's, not a packed
+//! instance's. A terrain whose matrix mirrors draws with the front face turned round.
 //!
 //! **A terrain's surface** is opaque, one-sided, and never cut out: its material row's surface columns (metal,
 //! roughness, the reflectance) are read as any material's, the colour and the normal are the layers'
@@ -25,8 +26,8 @@ use render_device::{buffer_usage, Device};
 use render_shader::geometry::GeometryVariant;
 
 use super::{
-    key, Buffer, BufferSlot, Call, CasterPlan, DataLayout, DrawRecord, DrawTextures, Hook, Hooks, Instances, Kind,
-    Run, Setup, ViewPlan,
+    key, raster, Buffer, BufferSlot, Call, CasterPlan, DataLayout, DrawRecord, DrawTextures, Hook, Hooks, Instances,
+    Kind, Run, Setup, ViewPlan,
 };
 use crate::graph::{BufferDecl, GraphState, PassId};
 use crate::passes::CoreFrame;
@@ -35,7 +36,7 @@ use crate::results::SaidIn;
 use crate::terrain::chunks::{CASTER_VERTEX, SURFACE, VARYINGS, VERTEX};
 use crate::terrain::grid::{self, Indices};
 use crate::terrain::names::{FRAME, FRAME_PASS, INDICES, INSTANCE, VERTICES, WORLDS};
-use crate::terrain::plan::{LeftOut, Plan, MASKS, ROWS_MOST};
+use crate::terrain::plan::{LeftOut, Plan, Slot, MASKS, ROWS_MOST};
 use crate::{Capacities, FrameContext, Status};
 
 const INSTANCE_BYTES: u64 = render_shader::geometry::INSTANCE_STRIDE as u64;
@@ -80,6 +81,16 @@ impl Terrain {
             .with_indices(start, count)
             .with_call(Call::Direct)
             .with_data(&data)
+    }
+
+    /// The raster bits of a terrain's draws: a matrix that mirrors turns the grid's triangles round, so its draws
+    /// take the pipeline whose front face is turned round, as a mirrored mesh's range does.
+    fn raster(slot: &Slot) -> u8 {
+        if slot.placing.mirrors() {
+            raster::MIRRORED
+        } else {
+            0
+        }
     }
 
     /// Reports what the frame left out on the error ring, once a World for each set of counts: `text_id` the reason
@@ -230,7 +241,7 @@ impl Kind for Terrain {
                         first: run.first,
                         count: run.count,
                     })
-                    .with_surface(slot.material, GeometryVariant::NORMAL, 0)
+                    .with_surface(slot.material, GeometryVariant::NORMAL, Self::raster(&slot))
                     .with_textures(slot.arrays);
                 plan.push(record);
             }
@@ -256,7 +267,7 @@ impl Kind for Terrain {
                     first: shadow.run.first,
                     count: shadow.run.count,
                 })
-                .with_surface(0, caster_key::NORMAL as u16, 0)
+                .with_surface(0, caster_key::NORMAL as u16, Self::raster(&slot))
                 .with_own(slot.material);
             // (a caster the list is full for is left out and counted there)
             plan.push(record);

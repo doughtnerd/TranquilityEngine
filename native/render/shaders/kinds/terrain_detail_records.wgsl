@@ -4,10 +4,10 @@
 // details' `kind/vertex` and `kind/caster_vertex` chunks, so a view and a shadow map place a vertex with one function.
 //
 // Two buffers. `detail_frame` is the frame's: a header (the main camera's eye, the time and the wind, this frame's
-// and the frame before's) and a record a row of table 30, at the row's index. `detail_slots` is the host's instances,
-// 16 words a slot: a draw's instance `i` is slot `i`, the plugin's matrix with its four `w` lanes holding the
-// instance's thinning random, its colour noise and the slot of its row's head (the slot before the row's first
-// instance: the row's index, the kind's sway, the tier's density, the mesh's height).
+// and the frame before's) and a record a row of table 30, at the row's index: its terrain's matrix, its kind's
+// colours, distance and sway, the tier's density, its mesh's height. `detail_slots` is the host's instances, 16 words
+// a slot: a draw's instance `i` is slot `i`, the plugin's matrix (in its terrain's own space) with its four `w` lanes
+// holding the instance's thinning random, its colour noise and its row's index in table 30.
 
 const DETAIL_FRAME_EYE: u32 = 0u;
 const DETAIL_FRAME_TIME: u32 = 3u;
@@ -19,20 +19,20 @@ const DETAIL_FRAME_PULSE: u32 = 16u;
 const DETAIL_FRAME_PREV_PULSE: u32 = 17u;
 const DETAIL_FRAME_ORIGIN: u32 = 18u;
 const DETAIL_FRAME_WORDS: u32 = 20u;
-const DETAIL_ROW_ORIGIN: u32 = 0u;
-const DETAIL_ROW_GEOMETRY_FLAGS: u32 = 3u;
-const DETAIL_ROW_DISTANCE: u32 = 4u;
-const DETAIL_ROW_HEALTHY: u32 = 8u;
-const DETAIL_ROW_DRY: u32 = 12u;
-const DETAIL_ROW_WORDS: u32 = 16u;
+const DETAIL_ROW_WORLD: u32 = 0u;
+const DETAIL_ROW_WORLD_WORDS: u32 = 12u;
+const DETAIL_ROW_HEALTHY: u32 = 12u;
+const DETAIL_ROW_GEOMETRY_FLAGS: u32 = 15u;
+const DETAIL_ROW_DRY: u32 = 16u;
+const DETAIL_ROW_DISTANCE: u32 = 19u;
+const DETAIL_ROW_SWAY: u32 = 20u;
+const DETAIL_ROW_DENSITY: u32 = 21u;
+const DETAIL_ROW_HEIGHT: u32 = 22u;
+const DETAIL_ROW_WORDS: u32 = 24u;
 const DETAIL_SLOT_WORDS: u32 = 16u;
 const DETAIL_INSTANCE_RANDOM: u32 = 3u;
 const DETAIL_INSTANCE_NOISE: u32 = 7u;
-const DETAIL_INSTANCE_HEAD: u32 = 11u;
-const DETAIL_HEAD_ROW: u32 = 0u;
-const DETAIL_HEAD_WIND: u32 = 1u;
-const DETAIL_HEAD_DENSITY: u32 = 2u;
-const DETAIL_HEAD_HEIGHT: u32 = 3u;
+const DETAIL_INSTANCE_ROW: u32 = 11u;
 
 // The share of its instances a kind keeps at its far distance (the plugin's: `detailMaterial.ts`' FAR_DENSITY).
 const DETAIL_FAR_DENSITY: f32 = 0.35;
@@ -60,18 +60,17 @@ fn detail_slot_vec3(at: u32) -> vec3f {
     return vec3f(detail_slot_f32(at), detail_slot_f32(at + 1u), detail_slot_f32(at + 2u));
 }
 
-// One instance of a row, with what its row's head and record say of its kind.
+// One instance of a row, with what its row's record says of its kind and of its terrain.
 struct DetailInstance {
-    // The instance's matrix in its terrain's own space (mesh units to metres from the terrain's corner).
-    local: mat4x4f,
-    // The terrain's corner, origin-relative.
-    corner: vec3f,
+    // The instance's matrix, origin-relative: its own (mesh units to metres in its terrain's own space) placed by
+    // its terrain's (place, turn and scale: a detail stands in its terrain's axes).
+    world: mat4x4f,
     // 0 to 1, fixed for the instance: under the kept share it is drawn.
     random: f32,
     // 0 to 1: how dry its tint is.
     noise: f32,
     // The kind's sway (0 to 1), the share of the instances the tier keeps near the camera, the mesh's height in
-    // mesh units, and the metres from the camera where the kind ends.
+    // mesh units, and the metres of the world from the camera where the kind ends.
     sway: f32,
     density: f32,
     height: f32,
@@ -80,46 +79,70 @@ struct DetailInstance {
     record: u32,
 }
 
-// A slot outside the buffer, a head outside it, or a row past the frame's records, is an instance of density 0,
-// which `detail_place` shrinks to nothing: a row whose range the host did not write (the core counts and says it)
-// draws nothing, whatever the device answers a read past a buffer's end with.
-fn detail_instance(instance: u32) -> DetailInstance {
-    var out: DetailInstance;
-    let slots = arrayLength(&detail_slots);
-    let at = instance * DETAIL_SLOT_WORDS;
-    if (at + DETAIL_SLOT_WORDS > slots) {
-        return out;
-    }
-    let head = detail_slots[at + DETAIL_INSTANCE_HEAD] * DETAIL_SLOT_WORDS;
-    if (head + DETAIL_SLOT_WORDS > slots) {
-        return out;
-    }
-    let record = DETAIL_FRAME_WORDS + detail_slots[head + DETAIL_HEAD_ROW] * DETAIL_ROW_WORDS;
-    if (record + DETAIL_ROW_WORDS > arrayLength(&detail_frame)) {
-        return out;
-    }
-    out.local = mat4x4f(
+// The matrix of the terrain of the row whose record is at word `record` (layout revision 13, `Terrain.world`): its
+// three axes and then its place, three words each; affine, so its fourth row is 0, 0, 0, 1.
+fn detail_terrain(record: u32) -> mat4x4f {
+    let a = record + DETAIL_ROW_WORLD;
+    return mat4x4f(
+        vec4f(detail_vec3(a), 0.0),
+        vec4f(detail_vec3(a + 3u), 0.0),
+        vec4f(detail_vec3(a + 6u), 0.0),
+        vec4f(detail_vec3(a + 9u), 1.0),
+    );
+}
+
+// The matrix of the instance at word `at` of the slots, in its terrain's own space: the slot's sixteen words but the
+// four `w` lanes, which hold the instance's own values where an affine matrix holds 0, 0, 0, 1.
+fn detail_local(at: u32) -> mat4x4f {
+    return mat4x4f(
         vec4f(detail_slot_vec3(at), 0.0),
         vec4f(detail_slot_vec3(at + 4u), 0.0),
         vec4f(detail_slot_vec3(at + 8u), 0.0),
         vec4f(detail_slot_vec3(at + 12u), 1.0),
     );
-    out.corner = detail_vec3(record + DETAIL_ROW_ORIGIN);
+}
+
+// `m * v`.
+fn detail_through(m: mat4x4f, v: vec4f) -> vec4f {
+    return m[0] * v.x + m[1] * v.y + m[2] * v.z + m[3] * v.w;
+}
+
+// A slot outside the buffer, or one whose row is past the frame's records, is an instance of density 0, which
+// `detail_place` shrinks to nothing: a row whose range the host did not write (the core counts and says it) draws
+// nothing, whatever the device answers a read past a buffer's end with.
+fn detail_instance(instance: u32) -> DetailInstance {
+    var out: DetailInstance;
+    let at = instance * DETAIL_SLOT_WORDS;
+    if (at + DETAIL_SLOT_WORDS > arrayLength(&detail_slots)) {
+        return out;
+    }
+    let record = DETAIL_FRAME_WORDS + detail_slots[at + DETAIL_INSTANCE_ROW] * DETAIL_ROW_WORDS;
+    if (record + DETAIL_ROW_WORDS > arrayLength(&detail_frame)) {
+        return out;
+    }
+    // the terrain's matrix times the instance's, a column at a time (a sum of the terrain's columns: what the
+    // product is, written so that the tests' evaluator, which multiplies no two matrices, runs it)
+    let terrain = detail_terrain(record);
+    let local = detail_local(at);
+    out.world = mat4x4f(
+        detail_through(terrain, local[0]),
+        detail_through(terrain, local[1]),
+        detail_through(terrain, local[2]),
+        detail_through(terrain, local[3]),
+    );
     out.random = detail_slot_f32(at + DETAIL_INSTANCE_RANDOM);
     out.noise = detail_slot_f32(at + DETAIL_INSTANCE_NOISE);
-    out.sway = detail_slot_f32(head + DETAIL_HEAD_WIND);
-    out.density = detail_slot_f32(head + DETAIL_HEAD_DENSITY);
-    out.height = detail_slot_f32(head + DETAIL_HEAD_HEIGHT);
+    out.sway = detail_f32(record + DETAIL_ROW_SWAY);
+    out.density = detail_f32(record + DETAIL_ROW_DENSITY);
+    out.height = detail_f32(record + DETAIL_ROW_HEIGHT);
     out.distance = detail_f32(record + DETAIL_ROW_DISTANCE);
     out.record = record;
     return out;
 }
 
-// The instance's matrix, origin-relative: its terrain stands upright at its corner (table 28 holds no turn).
+// The instance's matrix, origin-relative.
 fn detail_world(instance: DetailInstance) -> mat4x4f {
-    var world = instance.local;
-    world[3] = vec4f(world[3].xyz + instance.corner, 1.0);
-    return world;
+    return instance.world;
 }
 
 // A lattice point's value, 0 to 1: an integer hash (PCG's output step over the two coordinates), so the gusts are
@@ -160,7 +183,8 @@ fn detail_noise(p: vec2f) -> f32 {
 // flutter of the instance's own, and the tip is lowered by what the arc takes.
 fn detail_place(p: vec3f, instance: DetailInstance, eye_time: vec4f, wind: vec4f, pulse: f32, origin: vec2f) -> vec4f {
     let far = max(instance.distance, 1e-3);
-    let root = instance.local[3].xyz + instance.corner;
+    // the instance's root in the world, where the camera and the gusts are
+    let root = instance.world[3].xyz;
     let d = distance(root, eye_time.xyz);
     let fade = clamp((far - d) / (0.2 * far), 0.0, 1.0);
     let keep = instance.density * mix(1.0, DETAIL_FAR_DENSITY, smoothstep(0.25 * far, far, d));
@@ -175,10 +199,11 @@ fn detail_place(p: vec3f, instance: DetailInstance, eye_time: vec4f, wind: vec4f
     let gust = wind.z * wind.w * ((gust_noise * 2.0 - 1.0) * 0.8 + (beat - 0.5) * 0.6);
     let flutter = sin(time * (5.0 + 3.0 * instance.random) + instance.random * 40.0) * 0.12 * wind.z * wind.w;
     let bend = clamp((wind.z + gust + flutter) * 0.06, -0.3, 0.9) * instance.sway;
-    // the wind's direction in mesh space, a unit for an instance scaled alike along its axes
-    let x = instance.local[0].xyz;
-    let y = instance.local[1].xyz;
-    let z = instance.local[2].xyz;
+    // the wind's direction (the world's) in mesh space, through the instance's whole matrix: a unit for an instance
+    // scaled alike along its axes, so the blade leans by a share of its height as it stands in the world
+    let x = instance.world[0].xyz;
+    let y = instance.world[1].xyz;
+    let z = instance.world[2].xyz;
     let along = vec3f(dir.x, 0.0, dir.y);
     let dir_mesh = vec3f(dot(x, along), dot(y, along), dot(z, along)) / max(length(y), 1e-4);
     let off = dir_mesh * (t * t * bend * height);

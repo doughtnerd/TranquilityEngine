@@ -6,7 +6,7 @@
 //!
 //! The plugin places the instances on the CPU, a chunk at a time, near the main camera. The host half
 //! (`src/engine/render/core/frame/terrainDetails.ts`) keeps them in **one host buffer** ([`layout`]: 16 words a
-//! slot; a row's range is a head slot, then its instances) and writes a chunk's range when the plugin hands the
+//! slot, an instance a slot; a row's range is its instances) and writes a chunk's range when the plugin hands the
 //! chunk, never in a steady frame; it writes the chunk's row (table 30) in the same frame. The core draws:
 //!
 //! - **in a view** one instanced draw a row and submesh of its mesh that the view's planes and the kind's distance
@@ -23,18 +23,27 @@
 //! new or the host's buffer is another. Nothing of the instances crosses the core's memory. A buffer that is new
 //! (a grown one, a device's replacement) draws in its first frame ([`plan`]'s two steps).
 //!
-//! # What table 30 has no column for
+//! # A row's own columns (layout revision 13)
 //!
-//! - **A row's first instance** in the buffer: `healthy`'s unused fourth lane holds it, a whole number.
-//! - **The kind's sway, the tier's density and the mesh's height**: the head slot before a row's instances holds
-//!   them, with the row's index (the vertex stage finds the row's record by it).
-//! - **How many material rows a mesh's surfaces have**: `material` names the first of a run, one a surface, and a
-//!   submesh draws with the row its slot is at, as a batch's does; the count is the host's to keep true.
-//! - **The frame's eye**: the main camera's (the first geometry pass's view), read from the view table.
+//! - **A row's first instance** in the buffer: `first_instance` (it rode in `healthy`'s fourth lane).
+//! - **The kind's sway, the tier's density and the mesh's height**: `sway`, `density`, `mesh_height`, which the plan
+//!   writes into the row's record (a head slot before a row's instances held them: it is gone, and an instance
+//!   names its row).
+//! - **How many material rows a mesh's surfaces have**: `material` names the first of a run, one a surface, and
+//!   `material_count` how many; a submesh draws with the row its slot is at, and with the default material past
+//!   the run, as a batch's does.
 //!
-//! # What the core does not know
+//! Not a column: **the frame's eye** is the main camera's (the first geometry pass's view), read from the view
+//! table.
 //!
-//! A terrain's turn or scale (table 28 holds an origin): details stand in their terrain's own axes at its corner.
+//! # A detail stands in its terrain's axes
+//!
+//! An instance's matrix is in its terrain's own space, and the terrain's matrix (`Terrain.world`, layout revision
+//! 13; `super::placing`) places it: a detail on a turned, scaled terrain is turned and scaled with it, as a child
+//! of the terrain's node would be. What is measured from the camera is measured in the world: a row's box
+//! (`TerrainDetail.bounds`, which the host half makes from the chunk's box through the matrix), its kind's distance
+//! (metres of the world) and an instance's own distance, from where the matrix puts its root. The wind blows along
+//! the world's x and z, and bends a blade by a share of its height as it stands in the world.
 
 pub mod feed;
 pub mod layout;

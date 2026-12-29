@@ -14,17 +14,23 @@
 //!
 //! The walk is the quadtree's own shape (a node's four children halve it), top down, so a map that sees a corner of
 //! a large terrain visits a few nodes a level. Nothing here allocates.
+//!
+//! **Everything here is in the terrain's own space** (x and z metres from its corner, y metres above its lowest
+//! height), where a node is a box on the axes whatever the terrain's matrix: the caller brings the map's planes into
+//! that space ([`super::placing::Placing::plane`]). The one thing of the world a shape holds is how far its matrix
+//! stretches a metre along x and along z ([`Shape::stretch`]), because a texel is a width of the world.
 
 use super::layout::TERRAIN_CELLS;
 
-/// A terrain's shape, from its row: its corner (origin-relative metres, height 0), its size along x and z, its
-/// height range, and its heightmap's samples a side (2ⁿ + 1, 33 at least).
+/// A terrain's shape, from its row: its size along x and z and its height range (metres of its own space), its
+/// heightmap's samples a side (2ⁿ + 1, 33 at least), and how long a metre of its own x and z is in the world (its
+/// matrix's: 1 and 1 for a terrain that is not scaled).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Shape {
-    pub origin: [f32; 3],
     pub size: [f32; 2],
     pub height: f32,
     pub samples: u32,
+    pub stretch: [f32; 2],
 }
 
 impl Shape {
@@ -40,15 +46,17 @@ impl Shape {
         Some(patches.trailing_zeros())
     }
 
-    /// Metres between two vertices of a patch of `level`, along the wider-celled axis.
+    /// Metres of the world between two vertices of a patch of `level`, along the axis whose cells are wider there:
+    /// the terrain's own spacing, as its matrix stretches it. (Along a row of vertices the height changes too, by
+    /// the matrix's y axis: a map's level is by the grid's spacing on the ground, as an unscaled terrain's is.)
     pub fn spacing(&self, level: u32) -> f32 {
-        self.size[0].max(self.size[1]) / (TERRAIN_CELLS as f32 * (1u32 << level) as f32)
+        let wide = (self.size[0] * self.stretch[0]).max(self.size[1] * self.stretch[1]);
+        wide / (TERRAIN_CELLS as f32 * (1u32 << level) as f32)
     }
 
-    /// The terrain's box: min x, y, z, max x, y, z.
+    /// The terrain's box in its own space: min x, y, z, max x, y, z.
     pub fn bounds(&self) -> [f32; 6] {
-        let [x, y, z] = self.origin;
-        [x, y, z, x + self.size[0], y + self.height.max(0.0), z + self.size[1]]
+        [0.0, 0.0, 0.0, self.size[0], self.height.max(0.0), self.size[1]]
     }
 }
 
@@ -71,8 +79,7 @@ impl Node {
 
     fn bounds(&self, shape: &Shape) -> [f32; 6] {
         let (at, span) = self.place(shape);
-        let [x, y, z] = shape.origin;
-        [x + at[0], y, z + at[1], x + at[0] + span[0], y + shape.height.max(0.0), z + at[1] + span[1]]
+        [at[0], 0.0, at[1], at[0] + span[0], shape.height.max(0.0), at[1] + span[1]]
     }
 }
 
@@ -90,7 +97,7 @@ pub fn level_for(shape: &Shape, texel: f32) -> u32 {
 }
 
 /// Whether `b` (min xyz, max xyz) is wholly behind one of `planes` (inward: a point is inside where
-/// `dot(n, p) + d >= 0`).
+/// `dot(n, p) + d >= 0`), box and planes in one space.
 pub fn outside(b: &[f32; 6], planes: &[[f32; 4]]) -> bool {
     planes.iter().any(|&[nx, ny, nz, d]| {
         // the box's corner furthest along the plane's normal
@@ -104,8 +111,9 @@ pub fn outside(b: &[f32; 6], planes: &[[f32; 4]]) -> bool {
 /// The nodes the walk holds at most: three siblings a level below the root's, and the node in hand.
 const STACK: usize = 3 * 24 + 4;
 
-/// Hands `take` every patch of `level` of `shape` that `planes` do not put wholly outside, in the quadtree's
-/// order (so the same map gives the same list). Returns how many. A shape with no quadtree gives none.
+/// Hands `take` every patch of `level` of `shape` that `planes` (in the terrain's own space) do not put wholly
+/// outside, in the quadtree's order (so the same map gives the same list). Returns how many. A shape with no
+/// quadtree gives none.
 pub fn walk(shape: &Shape, level: u32, planes: &[[f32; 4]], take: &mut dyn FnMut(Node)) -> u32 {
     let Some(depth) = shape.depth() else {
         return 0;
@@ -157,7 +165,7 @@ mod tests {
 
     /// A 1,024 m terrain of 1,025 samples a side: levels 0 to 5, a metre a cell.
     fn terrain() -> Shape {
-        Shape { origin: [-512.0, 0.0, -512.0], size: [1024.0, 1024.0], height: 100.0, samples: 1025 }
+        Shape { size: [1024.0, 1024.0], height: 100.0, samples: 1025, stretch: [1.0, 1.0] }
     }
 
     /// The planes of the box `min`..`max`, inward.
@@ -205,17 +213,34 @@ mod tests {
     }
 
     #[test]
+    fn a_stretched_terrain_takes_a_finer_level_of_the_same_texel() {
+        // three times as long along x in the world: its vertices are 96, 48, 24, 12, 6, 3 metres apart there
+        let wide = Shape { stretch: [3.0, 1.0], ..terrain() };
+        assert_eq!(wide.spacing(0), 96.0);
+        assert_eq!(level_for(&wide, 32.0), 2);
+        assert_eq!(level_for(&terrain(), 32.0), 0);
+        assert_eq!(level_for(&wide, 3.0), 5);
+        // shrunk to a quarter along both: a coarser level is enough
+        let small = Shape { stretch: [0.25, 0.25], ..terrain() };
+        assert_eq!(level_for(&small, 2.5), 2);
+        assert_eq!(level_for(&terrain(), 2.5), 4);
+        // the wider-celled axis in the world, not in the terrain's space
+        let other = Shape { size: [1024.0, 512.0], stretch: [1.0, 4.0], ..terrain() };
+        assert_eq!(other.spacing(0), 64.0);
+    }
+
+    #[test]
     fn a_map_takes_the_patches_its_box_meets_and_no_other() {
         let shape = terrain();
-        // a 40 m box about the origin, where four finest patches (32 m) meet
-        let planes = box_planes([-20.0, -10.0, -20.0], [20.0, 200.0, 20.0]);
+        // a 40 m box about the terrain's middle, where four finest patches (32 m) meet
+        let planes = box_planes([492.0, -10.0, 492.0], [532.0, 200.0, 532.0]);
         let got = patches(&shape, 5, &planes);
         assert_eq!(got.len(), 4);
         for node in &got {
             assert!((15..=16).contains(&node.ix) && (15..=16).contains(&node.iz), "{node:?}");
         }
         // above the terrain's height range: nothing
-        assert!(patches(&shape, 5, &box_planes([-20.0, 150.0, -20.0], [20.0, 200.0, 20.0])).is_empty());
+        assert!(patches(&shape, 5, &box_planes([492.0, 150.0, 492.0], [532.0, 200.0, 532.0])).is_empty());
         // the whole terrain at level 2: its 16 patches, each once
         let all = patches(&shape, 2, &[]);
         assert_eq!(all.len(), 16);
@@ -228,7 +253,7 @@ mod tests {
     #[test]
     fn the_same_map_gives_the_same_patches_in_the_same_order() {
         let shape = terrain();
-        let planes = box_planes([-70.0, -10.0, 3.0], [41.0, 200.0, 90.0]);
+        let planes = box_planes([442.0, -10.0, 515.0], [553.0, 200.0, 602.0]);
         assert_eq!(patches(&shape, 5, &planes), patches(&shape, 5, &planes));
         assert!(!patches(&shape, 5, &planes).is_empty());
     }
@@ -236,8 +261,8 @@ mod tests {
     #[test]
     fn a_map_past_its_cap_takes_the_next_coarser_level() {
         let shape = terrain();
-        let planes = box_planes([-100.0, -10.0, -100.0], [100.0, 200.0, 100.0]);
-        // -100 to 100 m at 32 m a patch: it reaches eight of the finest a side
+        let planes = box_planes([412.0, -10.0, 412.0], [612.0, 200.0, 612.0]);
+        // 412 to 612 m at 32 m a patch: it reaches eight of the finest a side
         let finest = patches(&shape, 5, &planes).len() as u32;
         assert_eq!(finest, 64);
         assert_eq!(choose(&shape, 0.05, &planes, 64), Some(5));

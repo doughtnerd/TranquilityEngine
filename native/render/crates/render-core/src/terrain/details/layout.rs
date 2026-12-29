@@ -18,21 +18,26 @@
 //! After a gap (the first frame, a frame number that does not follow, a time that went back or jumped more than
 //! [`DETAIL_GAP_SECONDS`]) the frame before's values are this frame's: nothing was drawn to move from.
 //!
-//! **A row's record**: its terrain's corner (origin-relative metres), the geometry flags its pixels carry (its
-//! first material row's), the distance its kind ends at, and its kind's healthy and dry colours (linear).
+//! **A row's record** ([`DETAIL_ROW_WORDS`] words): its terrain's matrix ([`DETAIL_ROW_WORLD`], twelve words: its
+//! three axes, then its place, origin-relative metres; `terrain::placing`), its kind's healthy and dry colours
+//! (linear), the geometry flags its pixels carry (its first material row's), the metres of the world from the main
+//! camera's eye its kind ends at, its kind's sway (0 to 1), the share of its instances the tier keeps near the
+//! camera, and its mesh's height in mesh units. All of the row's own columns (layout revision 13); a word is spare.
 //!
 //! # The instances' buffer (the host's; its copy is `terrainDetails.slots`, `array<u32>`)
 //!
-//! [`DETAIL_SLOT_WORDS`] words a slot. Slot 0 is zeros (a head of density 0 draws nothing). **A row's range** is a
-//! head slot, then its instances; `TerrainDetail.healthy`'s fourth lane is the slot of its first instance.
+//! [`DETAIL_SLOT_WORDS`] words a slot (`render_abi`'s `terrain_detail_slot`), **an instance a slot and nothing
+//! else**: a row's range is its `instance_count` slots from `TerrainDetail.first_instance`. Slot 0 is no row's
+//! (a row whose first instance is 0 has none), and zeros.
 //!
-//! - **An instance**: the plugin's matrix (column-major, mesh units to metres in the terrain's own space), whose
-//!   four `w` lanes hold instead: [`DETAIL_INSTANCE_RANDOM`] the instance's thinning random (0 to 1, a float),
-//!   [`DETAIL_INSTANCE_NOISE`] its colour noise (0 to 1, a float), [`DETAIL_INSTANCE_HEAD`] the slot of its row's
-//!   head (a whole number), and 0.
-//! - **A head**: [`DETAIL_HEAD_ROW`] the row's index in table 30 (a whole number), [`DETAIL_HEAD_WIND`] the kind's
-//!   sway (0 to 1), [`DETAIL_HEAD_DENSITY`] the share of its instances the tier keeps near the camera,
-//!   [`DETAIL_HEAD_HEIGHT`] the mesh's height in mesh units (its tallest vertex); the rest 0.
+//! **An instance**: the plugin's matrix (column-major, mesh units to metres in the terrain's own space), whose
+//! four `w` lanes hold instead: [`DETAIL_INSTANCE_RANDOM`] the instance's thinning random (0 to 1, a float),
+//! [`DETAIL_INSTANCE_NOISE`] its colour noise (0 to 1, a float), [`DETAIL_INSTANCE_ROW`] its row's index in table
+//! 30 (a whole number: the vertex stage finds the row's record by it), and 0.
+//!
+//! Until layout revision 13 a row's range began with a head slot (the row's index, the kind's sway, the tier's
+//! density, the mesh's height) and an instance named its head: the row's columns hold those now, and a row costs
+//! one slot (64 bytes) less.
 
 pub const DETAIL_FRAME_EYE: usize = 0;
 pub const DETAIL_FRAME_TIME: usize = 3;
@@ -45,24 +50,24 @@ pub const DETAIL_FRAME_PREV_PULSE: usize = 17;
 pub const DETAIL_FRAME_ORIGIN: usize = 18;
 pub const DETAIL_FRAME_WORDS: usize = 20;
 
-pub const DETAIL_ROW_ORIGIN: usize = 0;
-pub const DETAIL_ROW_GEOMETRY_FLAGS: usize = 3;
-pub const DETAIL_ROW_DISTANCE: usize = 4;
-pub const DETAIL_ROW_HEALTHY: usize = 8;
-pub const DETAIL_ROW_DRY: usize = 12;
-pub const DETAIL_ROW_WORDS: usize = 16;
+/// The row's terrain's matrix: [`DETAIL_ROW_WORLD_WORDS`] words, an axis three (x, y, z), then its place.
+pub const DETAIL_ROW_WORLD: usize = 0;
+pub const DETAIL_ROW_WORLD_WORDS: usize = 12;
+pub const DETAIL_ROW_HEALTHY: usize = 12;
+pub const DETAIL_ROW_GEOMETRY_FLAGS: usize = 15;
+pub const DETAIL_ROW_DRY: usize = 16;
+pub const DETAIL_ROW_DISTANCE: usize = 19;
+pub const DETAIL_ROW_SWAY: usize = 20;
+pub const DETAIL_ROW_DENSITY: usize = 21;
+pub const DETAIL_ROW_HEIGHT: usize = 22;
+pub const DETAIL_ROW_WORDS: usize = 24;
 
-pub const DETAIL_SLOT_WORDS: usize = 16;
-pub const DETAIL_INSTANCE_RANDOM: usize = 3;
-pub const DETAIL_INSTANCE_NOISE: usize = 7;
-pub const DETAIL_INSTANCE_HEAD: usize = 11;
-pub const DETAIL_HEAD_ROW: usize = 0;
-pub const DETAIL_HEAD_WIND: usize = 1;
-pub const DETAIL_HEAD_DENSITY: usize = 2;
-pub const DETAIL_HEAD_HEIGHT: usize = 3;
-
-/// A slot's bytes.
-pub const DETAIL_SLOT_BYTES: u64 = (DETAIL_SLOT_WORDS * 4) as u64;
+/// A slot's bytes: the layout's (`TERRAIN_DETAIL_SLOT_BYTES`), and its words.
+pub const DETAIL_SLOT_BYTES: u64 = render_abi::tables::terrain_detail_slot::BYTES as u64;
+pub const DETAIL_SLOT_WORDS: usize = (DETAIL_SLOT_BYTES / 4) as usize;
+pub const DETAIL_INSTANCE_RANDOM: usize = render_abi::tables::terrain_detail_slot::RANDOM as usize;
+pub const DETAIL_INSTANCE_NOISE: usize = render_abi::tables::terrain_detail_slot::NOISE as usize;
+pub const DETAIL_INSTANCE_ROW: usize = render_abi::tables::terrain_detail_slot::ROW as usize;
 
 /// The longest step of the time the frame before's values are kept over (the plugin's Babylon drawing's
 /// `MAX_FRAME_GAP`): past it, or back in time, the details have no motion for a frame.

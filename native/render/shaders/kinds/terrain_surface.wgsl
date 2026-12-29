@@ -12,6 +12,10 @@
 // - **Triplanar reads the terrain's own space**, so its three projections line up with the top-down one (the y
 //   projection is the top-down sample, read once) and nothing swims when the render origin moves. Babylon's reads
 //   world space, whose origin is neither the terrain's nor fixed.
+// - **The whole surface is evaluated in the terrain's own space** (layout revision 13; the review's K34): the maps,
+//   the layers' tiling (metres of the terrain a repeat, so a scaled terrain's layers scale with it, as a scaled
+//   mesh's texture does), the slope and the normals. Only the two normals handed on are turned to the world, by the
+//   terrain's matrix (`terrain_world`, `world_normal`).
 // - **The triplanar share** is `1 - smoothstep(c - 0.05, c + 0.05, |n.y|)`: Babylon's `smoothstep` with its edges the
 //   wrong way round, which the shading languages leave undefined.
 //
@@ -33,11 +37,14 @@ const TERRAIN_WEIGHT_LEAST: f32 = 0.004;
 
 fn kind_surface(in: VertexOut, front: bool, surface: ptr<function, Surface>) {
     let t = in.terrain_record;
-    let at = in.terrain_at;
-    let at_dx = dpdx(at);
-    let at_dy = dpdy(at);
-    let up_dx = dpdx(in.world_position.y);
-    let up_dy = dpdy(in.world_position.y);
+    // The pixel in the terrain's own space: x and z across it (the maps and the top-down projection), y for the
+    // triplanar projections.
+    let local = in.terrain_at;
+    let local_dx = dpdx(local);
+    let local_dy = dpdy(local);
+    let at = local.xz;
+    let at_dx = local_dx.xz;
+    let at_dy = local_dy.xz;
 
     let size = vec2f(terrain_f32(t + TERRAIN_SIZE), terrain_f32(t + TERRAIN_SIZE + 1u));
     let samples = f32(terrain_frame[t + TERRAIN_SAMPLES]);
@@ -51,10 +58,6 @@ fn kind_surface(in: VertexOut, front: bool, surface: ptr<function, Surface>) {
     let height_texel = textureSampleGrad(terrain_height_map, terrain_height_sampler, at * to_height + vec2f(0.5 / samples), at_dx * to_height, at_dy * to_height);
     let n0 = terrain_normal(height_texel.ba);
 
-    // The pixel in the terrain's own space, for the triplanar projections.
-    let local = vec3f(at.x, in.world_position.y - terrain_f32(t + TERRAIN_ORIGIN + 1u), at.y);
-    let local_dx = vec3f(at_dx.x, up_dx, at_dx.y);
-    let local_dy = vec3f(at_dy.x, up_dy, at_dy.y);
     let slope = terrain_f32(t + TERRAIN_TRIPLANAR);
     let triplanar = 1.0 - smoothstep(slope - 0.05, slope + 0.05, abs(n0.y));
     var share = pow(abs(n0), vec3f(4.0));
@@ -113,6 +116,10 @@ fn kind_surface(in: VertexOut, front: bool, surface: ptr<function, Surface>) {
     (*surface).base_colour = base;
     (*surface).albedo = surface_albedo(base, (*surface).metal, material.extra.y);
     (*surface).f0 = surface_f0(base, (*surface).metal, material.extra.y);
-    (*surface).normal = normal;
-    (*surface).geometric_normal = n0;
+    // Both normals are of the terrain's own space; its matrix turns them to the world's by its cofactors (the
+    // inverse transpose's direction, as a mesh's normal: a scale that differs by axis leans a slope's normal, and
+    // the cofactors lean it the right way).
+    let world = terrain_world(t);
+    (*surface).normal = world_normal(world, normal);
+    (*surface).geometric_normal = world_normal(world, n0);
 }

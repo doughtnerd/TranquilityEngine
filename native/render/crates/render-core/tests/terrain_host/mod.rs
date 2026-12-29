@@ -1,7 +1,8 @@
 //! A core frame with a terrain in it, for the terrain's frame tests: `kinds_host`'s scene (a camera, a sun with two
 //! cascades, a spot and a point light, still cubes that cast) plus what the host half makes of a terrain: its five
 //! maps in the core's texture table, a material row that names the height and splat maps in its own slots 5 to 7,
-//! the terrain's row (table 28) and, each frame, the patch list (table 29).
+//! the terrain's row (table 28: its matrix and its material row among its columns) and, each frame, the patch list
+//! (table 29).
 
 #![allow(dead_code)]
 
@@ -19,17 +20,26 @@ use render_null::{DrawLog, DrawRecord};
 /// Frames before the one asserted on: the pipelines are ready and every shadow map is kept.
 pub const WARM: usize = 24;
 
-/// The terrain: 128 m a side about the scene's origin, 129 samples a side (16 finest patches, levels 0 to 2), its
-/// heights from 2 m under the origin to 2 m over it.
-pub const SHAPE: Shape = Shape { origin: [-64.0, -2.0, -64.0], size: [128.0, 128.0], height: 4.0, samples: 129 };
+/// The terrain: 128 m a side, 129 samples a side (16 finest patches, levels 0 to 2), its heights 4 m apart; not
+/// scaled.
+pub const SHAPE: Shape = Shape { size: [128.0, 128.0], height: 4.0, samples: 129, stretch: [1.0, 1.0] };
+/// Where the terrain's corner stands until a test places it otherwise: the terrain is about the scene's origin, its
+/// heights from 2 m under it to 2 m over it.
+pub const CORNER: [f32; 3] = [-64.0, -2.0, -64.0];
 /// The layers the terrain has.
 pub const LAYERS: u8 = 3;
+
+/// The matrix of a terrain that stands upright and unscaled with its corner at `corner`.
+pub fn upright(corner: [f32; 3]) -> [f32; 16] {
+    let [x, y, z] = corner;
+    [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, y, z, 1.0]
+}
 
 /// A patch of the list, as the plugin's quadtree writes it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Patch {
-    /// Its corner, origin-relative.
-    pub origin: [f32; 2],
+    /// Its corner in the terrain's own space.
+    pub corner: [f32; 2],
     pub span: f32,
     pub skirt: f32,
     pub level: u8,
@@ -38,8 +48,7 @@ pub struct Patch {
 
 /// The finest patch `(ix, iz)` of [`SHAPE`], stitched as `stitch`.
 pub fn patch(ix: u32, iz: u32, stitch: u8) -> Patch {
-    let origin = [SHAPE.origin[0] + ix as f32 * 32.0, SHAPE.origin[2] + iz as f32 * 32.0];
-    Patch { origin, span: 32.0, skirt: 1.5, level: 0, stitch }
+    Patch { corner: [ix as f32 * 32.0, iz as f32 * 32.0], span: 32.0, skirt: 1.5, level: 0, stitch }
 }
 
 /// The terrain's five maps, handles of the core's texture table.
@@ -90,7 +99,8 @@ impl World {
         assert_ne!(terrain, 0);
         let mut world = World { scene, patches, maps, terrain, material };
         world.bind(maps);
-        world.put(TerrainRow::origin.index(), [SHAPE.origin[0], SHAPE.origin[1], SHAPE.origin[2], 0.0]);
+        world.place(upright(CORNER));
+        world.put(TerrainRow::material.index(), material);
         world.put(TerrainRow::size.index(), [SHAPE.size[0], SHAPE.size[1], SHAPE.height, SHAPE.samples as f32]);
         world.put(TerrainRow::layer_count.index(), LAYERS);
         let mut layers = [0f32; 32];
@@ -128,6 +138,11 @@ impl World {
         common::write(&mut self.scene.host.core, table, column, row, value, 1, log_rows);
     }
 
+    /// The terrain's matrix (`Terrain.world`): its own space to the world, column-major.
+    pub fn place(&mut self, world: [f32; 16]) {
+        self.put(TerrainRow::world.index(), world);
+    }
+
     /// The terrain's flags.
     pub fn flags(&mut self, flags: u16) {
         self.put(TerrainRow::flags.index(), flags);
@@ -142,7 +157,7 @@ impl World {
             // SAFETY: `cell` checked the row; each column is written with its own row type.
             unsafe {
                 common::cell::<u32>(core, table, TerrainPatch::terrain.index(), row).write(self.terrain);
-                common::cell::<[f32; 2]>(core, table, TerrainPatch::origin.index(), row).write(p.origin);
+                common::cell::<[f32; 2]>(core, table, TerrainPatch::corner.index(), row).write(p.corner);
                 common::cell::<f32>(core, table, TerrainPatch::span.index(), row).write(p.span);
                 common::cell::<f32>(core, table, TerrainPatch::skirt.index(), row).write(p.skirt);
                 common::cell::<[f32; 2]>(core, table, TerrainPatch::range.index(), row).write([0.0, SHAPE.height]);

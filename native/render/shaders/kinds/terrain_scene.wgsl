@@ -23,8 +23,9 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
 }
 
 // The terrain's own varyings (`terrain_varyings.wgsl`): where the pixel is in the terrain's own space, and which
-// terrain's record its surface reads. `in.position` is the vertex `kind_vertex` made.
+// terrain's record its surface reads. `in.position` is the vertex `kind_vertex` made, in that space: all three, since
+// the world's up is not the terrain's once its matrix turns it.
 fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>) {
-    (*out).terrain_at = in.position.xz;
+    (*out).terrain_at = in.position;
     (*out).terrain_record = terrain_of(in.instance);
 }

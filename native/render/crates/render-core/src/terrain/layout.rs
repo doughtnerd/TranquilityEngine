@@ -10,11 +10,12 @@
 //! | [`TERRAIN_FRAME_WORDS`] on | a terrain record a drawn terrain, [`TERRAIN_RECORD_WORDS`] each |
 //! | from the patches' word on | a patch record an instance, [`TERRAIN_PATCH_WORDS`] each: a draw's instance `i` reads record `i` |
 //!
-//! **A terrain record**: its corner (origin-relative metres, height 0), its flags ([`TERRAIN_HAS_ALBEDO`] and
-//! [`TERRAIN_HAS_NORMAL`] as `terrain_flags` has them, [`TERRAIN_SPLAT_0`] and [`TERRAIN_SPLAT_1`] for each splat
-//! map it names), its size along x and z, its height range, its heightmap's samples a side, its layers (how many,
-//! then tint r, g, b and tiling each), the cosine past which a layer is read triplanar, and the geometry flags its
-//! pixels carry (its material row's, as a mesh's draw reads them from its instance's tags).
+//! **A terrain record**: its matrix (twelve words: its three axes, then its place, origin-relative metres;
+//! `super::placing`), its flags ([`TERRAIN_HAS_ALBEDO`] and [`TERRAIN_HAS_NORMAL`] as `terrain_flags` has them,
+//! [`TERRAIN_SPLAT_0`] and [`TERRAIN_SPLAT_1`] for each splat map it names), its size along x and z, its height
+//! range, its heightmap's samples a side, its layers (how many, then tint r, g, b and tiling each), the cosine past
+//! which a layer is read triplanar, and the geometry flags its pixels carry (its material row's, as a mesh's draw
+//! reads them from its instance's tags).
 //!
 //! **A patch record**: its corner in its terrain's own space (x, z metres from the terrain's corner), its span
 //! along x and along z, its skirt's depth, and the word its terrain's record is at.
@@ -23,15 +24,17 @@
 pub const TERRAIN_FRAME_WORDS: usize = 1;
 pub const TERRAIN_FRAME_PATCHES_AT: usize = 0;
 
-pub const TERRAIN_ORIGIN: usize = 0;
-pub const TERRAIN_FLAGS: usize = 3;
-pub const TERRAIN_SIZE: usize = 4;
-pub const TERRAIN_HEIGHT: usize = 6;
-pub const TERRAIN_SAMPLES: usize = 7;
-pub const TERRAIN_LAYER_COUNT: usize = 8;
-pub const TERRAIN_TRIPLANAR: usize = 9;
-pub const TERRAIN_GEOMETRY_FLAGS: usize = 10;
-pub const TERRAIN_LAYERS: usize = 12;
+/// The terrain's matrix: [`TERRAIN_WORLD_WORDS`] words, an axis three (x, y, z), then its place.
+pub const TERRAIN_WORLD: usize = 0;
+pub const TERRAIN_WORLD_WORDS: usize = 12;
+pub const TERRAIN_FLAGS: usize = 12;
+pub const TERRAIN_SIZE: usize = 13;
+pub const TERRAIN_HEIGHT: usize = 15;
+pub const TERRAIN_SAMPLES: usize = 16;
+pub const TERRAIN_LAYER_COUNT: usize = 17;
+pub const TERRAIN_TRIPLANAR: usize = 18;
+pub const TERRAIN_GEOMETRY_FLAGS: usize = 19;
+pub const TERRAIN_LAYERS: usize = 20;
 pub const TERRAIN_LAYER_WORDS: usize = 4;
 pub const TERRAIN_LAYERS_MOST: usize = render_abi::tables::TERRAIN_LAYERS_MOST as usize;
 pub const TERRAIN_RECORD_WORDS: usize = TERRAIN_LAYERS + TERRAIN_LAYERS_MOST * TERRAIN_LAYER_WORDS;
