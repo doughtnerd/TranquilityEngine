@@ -21,7 +21,8 @@ agent's own" (with the rule for host tests beneath it). Read them first. In shor
   **fails loudly and says what it could not do** (a wrapper that found nothing to wrap, a counter that is
   absent, a fixture file that is missing), it never prints a figure it did not measure, and your report gives
   the literal command lines and the line each must print.
-- **The contract of R156** (frozen by this file; X1 builds it, X2 and X4 read it): on a core surface,
+- **The contract of R156** (frozen by this file; X1 builds it; the tools read it, X2's and the harness's;
+  **no Playwright spec reads it**: corrected after X4's first report, see the ruling): on a core surface,
   `World.render.diagnostics().features.coreFrame` gains
   - `counters`: `{ gpuCulledInstances, indirectDraws, skinnedVertices, terrainPatches, terrainTiles,
     clusterShadowInstances, clusterShadowLayers, meshesHeld, texturesLive }`, numbers, the last frame's;
@@ -32,8 +33,9 @@ agent's own" (with the rule for host tests beneath it). Read them first. In shor
   reader treats an absent field as "this build does not report it" and says so; it does not read 0.
 - **Heavy commands** (`npm run build:render`, `npx tsc`, the end checks) under
   `flock -w 3600 /tmp/myco-heavy.lock timeout 1800 <command>`: five agents share 4 cores and 15 GB.
-- **Tests go through the interface callers use** (CLAUDE.md): a spec reads the public `myco` API, the surface's
-  diagnostics, captures and saved files; never an internal by property name.
+- **Tests go through the interface callers use** (CLAUDE.md, `tests/e2e/README.md`): a spec reads the public
+  `myco` API, the editor's UI, captures and saved files; never the renderer (`world.render`, its diagnostics)
+  and never an internal by property name. (This line first allowed the diagnostics to a spec: wrong.)
 - **Report:** at most 450 words, gaps first; branch and commits; what was built; the checks with counts; how
   each new test was seen failing; the laptop's commands and expected lines; deviations; what the owner might
   decide. Say plainly that nothing was seen on a GPU.
@@ -88,14 +90,14 @@ test is X1's. Your own cargo directory `/tmp/myco-target-x3`. Do not commit the 
 ## X4 — the smoke spec: a case a kind, on the page and in the worker (Opus; about 3 days, est.). Branch `cm3/x4-smoke`
 
 Survey sections 3 and 4. Missing page cases: `terrain3d` (with details), `skinned3d`, `skinmorph3d`,
-`occluded3d` as **GPU-culled instances** (its counter above 0, R156; `render-core-o1.spec.ts` checks occlusion,
-not the cull), `clustershadows3d`. Missing worker cases: those, with `crowds3d`, `impostor3d`,
+`occluded3d` as **GPU-culled instances** (corrected: by its picture and `Graphics.frameStats`' triangles with
+and without the occlusion buffer; the kernel's counter is the harness's to print, not a spec's to read), `clustershadows3d`. Missing worker cases: those, with `crowds3d`, `impostor3d`,
 `hairskineye3d`, in `render-core-w12a.spec.ts`, whose loader must read binary bakes as bytes (the loader of
 `render-core-d24.spec.ts` or `-d8c.spec.ts`). New specs are `tests/e2e/render-core-x4-*.spec.ts`; the models to
 follow are `-d3`, `-fx8`, `-o1`, `-device`, `-d24`, `-d8c` as they stand, and "What the first GPU run taught"
 in wave 3's rules. Each case waits for the thing (a share of pixels that is the kind's, a counter above 0),
-then compares: page against Babylon's frame where a reference stands, worker against the page. A counter read
-from R156's diagnostics that is absent fails the case with that said. Slow cases are tagged `@slow` as
+then compares: page against Babylon's frame where a reference stands, worker against the page. (Corrected:
+no case reads a counter from the diagnostics.) Slow cases are tagged `@slow` as
 `-d8b`'s is. Checks here: `npx tsc -p tsconfig.node.json` (or whichever project types `tests/e2e`: say which)
 and nothing else can run: so read each API you call at its source, and list in your report every assumption a
 laptop run must confirm.

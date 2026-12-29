@@ -380,6 +380,11 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   name: `log`, `bounds`, `cull`, `lists`, `streams`, `casters`, `occlusion`, `lod`, `lights`, `skin`, `gpu`,
   `pipeline`) and `passUs`; the same three on a worker surface's part. No key is added to
   `Graphics.frameStats`: that stays the owner's, with a decision record.
+  **Corrected the same day:** this is for the tools under `tools/` (the timing tool and the comparison
+  harness), **not for Playwright specs**: `tests/e2e/README.md` and CLAUDE.md forbid a spec to read the
+  renderer's diagnostics from a page, and the first wording here let X4 do it. A spec proves a kind by
+  captures and the keys `Graphics.frameStats` has; a kernel's counter is seen by a spec only if the owner
+  gives it a public key.
   **R157 (wave 4, a fixture a kind):** the two kinds the survey found without a fixture (a plugin's surface;
   a mesh level fading to another mesh level, and a cell fading with its HLOD proxy) get one each, and every
   kind the core draws gets a page case and a worker case in the smoke specs. R131 merges before the exit's
