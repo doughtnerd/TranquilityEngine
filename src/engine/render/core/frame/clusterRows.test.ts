@@ -1418,6 +1418,7 @@ describe("cluster rows of a core in a worker, which answers later (W12b)", () =>
       get refused() {
         return refusals.length !== 0;
       },
+      kernelsRefused: false,
       take: (each) => {
         for (const refusal of refusals.splice(0)) each(...refusal);
       },

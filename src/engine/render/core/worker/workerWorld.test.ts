@@ -394,6 +394,75 @@ describe("what the worker's core says of a World's clusters (W12b, protocol 13)"
     }
   });
 
+  /** What the page said of a cluster kernel refused. */
+  const saidRefused = (): unknown[][] => warn.mock.calls.filter((c: unknown[]) => String(c[0]).includes("refused the pipeline of a cluster kernel"));
+  /** The high byte of the keys of the kernels that cull and cut for the views. */
+  function earlyRange(): number {
+    let early = 0;
+    while (keyRangeLabel(early) !== "clustersEarly") early++;
+    return early;
+  }
+
+  it("a mesh is drawn plain for good where the worker's device refused a cluster kernel, which the page says once; by its clusters in a worker started in its place (FX36)", async () => {
+    // What the worker's core hears of it is a pipeline of the early kernels' key range that failed (`clusterKernels.ts`),
+    // which its core is made to say with a key of that range no kernel has, as `frame/clusterWait.test.ts` does on the page.
+    const { d, add, plain } = await second(), { host } = d.worker;
+    const said = saidRefused, early = earlyRange();
+    add();
+    expect((await d.frame())!.kernelsRefused).toBe(false);
+    const at = host.memory.call.args_ptr() >>> 0;
+    host.memory.u32[at >>> 2] = ((early << 24) | 0x00ff_ffff) >>> 0;
+    expect(host.warmRequest(at, 1)).toBe(STATUS_OK);
+    const frames: { plain: number; bins: number; refused: boolean }[] = [];
+    for (let i = 0; i < 80; i++) {
+      const framed = (await d.frame())!;
+      frames.push({ plain: plain(framed), bins: drawn(framed).bins, refused: framed.kernelsRefused });
+    }
+    const first = frames.findIndex((f) => f.refused);
+    expect(first >= 0 && first < 8, "the worker says so within a few frames").toBe(true);
+    expect(frames.filter((f, i) => i > first && !f.refused), "and in every answer from then on").toEqual([]);
+    expect(frames.filter((f) => f.plain !== 2 || f.bins !== 0)).toEqual([]);
+    expect(said()).toHaveLength(1);
+    expect(String(said()[0]![0])).toContain("draw as plain meshes on this device");
+    // a mesh that comes later is plain too
+    add();
+    for (let i = 0; i < 20; i++) expect(drawn((await d.frame())!).bins).toBe(0);
+    // a worker started in its place refuses none: the wait starts again, and nothing more is said
+    await d.another();
+    const again = await untilClustered(d, plain);
+    expect(again.at(-1)).toMatchObject({ plain: 1, kernels: KERNELS });
+    expect(again.filter((f) => f.plain === 1 && f.bins === 0)).toEqual([]);
+    expect((await d.frame())!.kernelsRefused).toBe(false);
+    expect(said()).toHaveLength(1);
+  });
+
+  it("and what one device of a worker refused says nothing of its next: a mesh drawn by its clusters goes plain, then is drawn by them again (FX36)", async () => {
+    const { d, add, plain } = await second(), { host } = d.worker;
+    add();
+    await untilClustered(d, plain);
+    // (said once, among the core's own records, as the worker hears them: a core's key that failed stays asked on its
+    // next device too, and would fail there again)
+    const read = host.readResults.bind(host), record = new DataView(new ArrayBuffer(64));
+    record.setUint32(PIPELINE_DONE.fields.status.offset, STATUS_OK + 1, true);
+    record.setUint32(PIPELINE_DONE.fields.keyHash.offset, ((earlyRange() << 24) | 1) >>> 0, true);
+    const once = vi.spyOn(host, "readResults").mockImplementationOnce((visit) => (visit(PIPELINE_DONE.opcode, record, 0), read(visit)));
+    const frames: { plain: number; bins: number; refused: boolean }[] = [];
+    for (let i = 0; i < 12; i++) {
+      const framed = (await d.frame())!;
+      frames.push({ plain: plain(framed), bins: drawn(framed).bins, refused: framed.kernelsRefused });
+    }
+    once.mockRestore();
+    expect(frames.filter((f) => !f.refused)).toEqual([]);
+    expect(frames.slice(3).filter((f) => f.plain !== 2 || f.bins !== 0), "plain within the worker's lag").toEqual([]);
+    expect(frames.filter((f) => f.plain === 1 && f.bins === 0), "by neither").toEqual([]);
+    expect(saidRefused()).toHaveLength(1);
+    expect(host.attachNullDevice()).toBe(STATUS_OK);
+    d.page.deviceReplaced();
+    const again = await untilClustered(d, plain);
+    expect(again.at(-1)).toMatchObject({ plain: 1, kernels: KERNELS });
+    expect((await d.frame())!.kernelsRefused).toBe(false);
+  });
+
   it("a World asks for frames while its core has yet to take a page, and is drawn by clusters once it did", async () => {
     const { d, mesh } = await world();
     const call = vi.spyOn(d.worker.host.memory.call as ClusterCalls, "cluster_page").mockReturnValue(0), full = { [STATE_REFUSAL]: STAGING_FULL };

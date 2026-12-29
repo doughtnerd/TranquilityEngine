@@ -51,9 +51,10 @@
  *   after one in which none did (`Graphics.clusters` switched on, a first camera), and the first frame of a tier with
  *   cascades after one without (the shadow views' kernels are asked for only then). Every mesh draws plain meanwhile.
  * - *A kernel the device refused* never draws, and a mesh flagged then would be a hole. The core says which in its
- *   error ring and in a `PipelineDone` record that failed, of the early kernels' key range ({@link ClusterRows.prepare}
- *   reads the results ring while it waits): every mesh then draws plain until the device is replaced, said once.
- *   A core in a worker has no way yet to say so to the page (no such record crosses): there the hole stands.
+ *   error ring and in a `PipelineDone` record that failed, of the early kernels' key range (`clusterKernels.ts`;
+ *   {@link ClusterRows.prepare} reads the results ring while it waits): every mesh then draws plain until the device
+ *   is replaced, said once. A core in a worker reads its own ring and says so in each frame's answer (FX36, protocol
+ *   16: {@link LaterAnswers.kernelsRefused}), and the same holds for as long as it does.
  *
  * **Streaming** (what `render/clusters/streaming.ts` is for the TypeScript renderer, by the core's page rows here).
  * - *Roots* (the coarsest level's pages) are handed first and whatever the budget: from the mesh's bytes in memory
@@ -110,14 +111,14 @@
  * nothing; marks that want a page cost a pass over the held meshes' page rows.
  */
 import type { ClusterMesh, ClusterPageLanded, ClusterPageSource } from "../../../models/clusters/types";
-import { CLUSTER_MODEL, CLUSTER_MODEL_FLAGS, CLUSTER_PAGE, CLUSTER_PAGE_FLAGS, PIPELINE_DONE, STATUS_OK, TABLE_CLUSTER_MODEL, TABLE_CLUSTER_PAGE } from "../abi";
+import { CLUSTER_MODEL, CLUSTER_MODEL_FLAGS, CLUSTER_PAGE, CLUSTER_PAGE_FLAGS, TABLE_CLUSTER_MODEL, TABLE_CLUSTER_PAGE } from "../abi";
+import { kernelRefused } from "../clusterKernels";
 import { coreBuffers } from "../coreBuffers";
 import type { CoreHost, FrameCapacities } from "../CoreHost";
 import type { ClusterCalls } from "../CoreMemory";
 import { corePipelines } from "../corePipelines";
 import { HostBuffers } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
-import { keyRangeLabel } from "../passNames";
 import type { RingVisitor } from "../rings";
 import { workerCalls, type ClusterRefusal, type WorkerCalls } from "../workerCalls";
 import { clusterRecords } from "./clusterRecords";
@@ -145,6 +146,8 @@ export interface LaterAnswers {
   readonly lag: number;
   /** Whether {@link take} has a refusal to say. */
   readonly refused: boolean;
+  /** Whether the core last said that the device it draws on refused a cluster kernel's pipeline (`clusterKernels.ts`). */
+  readonly kernelsRefused: boolean;
   /** Says once each what the core did not take of what {@link ClusterBytes.records} and {@link ClusterBytes.page} answered taken. */
   take(each: (what: ClusterRefusal, model: number, page: number) => void): void;
   /** Whether the core has yet to say if it took model row `model`'s records and its page `page`, as last handed over. */
@@ -388,6 +391,9 @@ export class WorkerClusterBytes implements ClusterBytes {
       get refused() {
         return clusters.refused;
       },
+      get kernelsRefused() {
+        return clusters.kernelsRefused;
+      },
       take: (each) => clusters.take(each),
       unanswered: (model, page) => clusters.unanswered(model, page),
     };
@@ -477,8 +483,6 @@ const SLOT_FREE = 0, SLOT_TRAVELLING = 1, SLOT_LANDED = 2;
 const KERNELS_UNASKED = 0, KERNELS_LAID_OUT = 1, KERNELS_ASKED = 2, KERNELS_MADE = 3, KERNELS_REFUSED = 4;
 /** What a frame's rows make the core ask the kernels for ({@link ClusterRows.awaitKernels}): a camera's views, the cascades' shadow views. */
 const FOR_CAMERAS = 1, FOR_CASCADES = 2;
-/** The key range of the kernels that cull and cut for the views and the shadow views (`passNames.ts`; a key's high byte). */
-const EARLY_KERNELS = "clustersEarly";
 
 interface Held {
   readonly mesh: ClusterMesh;
@@ -535,8 +539,7 @@ export class ClusterRows {
   private madeAt = 0;
   /** Reads the results ring for an early kernel the device refused, into {@link refused} ({@link prepare}). Made once. */
   private readonly refusedKernel: RingVisitor = (opcode, data, at) => {
-    if (opcode !== PIPELINE_DONE.opcode || data.getUint32(at + PIPELINE_DONE.fields.status.offset, true) === STATUS_OK) return;
-    if (keyRangeLabel(data.getUint32(at + PIPELINE_DONE.fields.keyHash.offset, true) >>> 24) === EARLY_KERNELS) this.refused = true;
+    if (kernelRefused(opcode, data, at)) this.refused = true;
   };
   private refused = false;
   /** {@link GRACE}, and what the port's marks may be later still. */
@@ -736,14 +739,20 @@ export class ClusterRows {
   prepare(capacities: FrameCapacities, surfaces = 0, cameras = 0): void {
     this.cameras = cameras;
     if (this.models === 0) return;
-    // while the kernels are waited for: whether the frame before said that the device refused one (its records are
-    // still the ring's until `frame_begin`)
-    if (this.kernels === KERNELS_LAID_OUT || this.kernels === KERNELS_ASKED) {
+    const later = this.bytes.later;
+    if (later !== undefined) {
+      // a core in a worker says in its answers whether the device it draws on now refused one (FX36): for as long
+      // as it says so (the answers of another device say otherwise, and the kernels are waited for anew)
+      if (later.kernelsRefused) {
+        if (this.kernels !== KERNELS_REFUSED) this.refuse();
+      } else if (this.kernels === KERNELS_REFUSED) this.kernels = KERNELS_UNASKED;
+    } else if (this.kernels === KERNELS_LAID_OUT || this.kernels === KERNELS_ASKED) {
+      // while the kernels are waited for: whether the frame before said that the device refused one (its records are
+      // still the ring's until `frame_begin`)
       this.host.readResults(this.refusedKernel);
       if (this.refused) {
         this.refused = false;
-        this.kernels = KERNELS_REFUSED;
-        this.warn("the device refused the pipeline of a cluster kernel (the render core's error names it): meshes with clusters draw as plain meshes on this device");
+        this.refuse();
       }
     }
     capacities.ranges += Math.min(2 * surfaces, BINS_A_FRAME) * Math.min(cameras, CLUSTER_VIEWS);
@@ -833,6 +842,13 @@ export class ClusterRows {
       this.madeAt = this.namedAt;
       this.versionNow++;
     }
+  }
+
+  /** The device refused a cluster kernel's pipeline: no mesh is {@link drawn} on it, which is said once. */
+  private refuse(): void {
+    if (this.kernels === KERNELS_MADE) this.versionNow++;
+    this.kernels = KERNELS_REFUSED;
+    this.warn("the device refused the pipeline of a cluster kernel (the render core's error names it): meshes with clusters draw as plain meshes on this device");
   }
 
   /** The kernels are to be waited for anew (another device, or a frame the core asked for none in): no mesh is {@link drawn} meanwhile. */

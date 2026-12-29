@@ -691,8 +691,8 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
         },
       ],
       ["speaks protocol 99", () => new FakeWorker({ type: "ready", protocol: 99 })],
-      // A worker built before CM3's seam S0k (protocol 15: the packet's settings carry the fade clock its core fades by) is refused the same way.
-      ["speaks protocol 14 and this page 15", () => new FakeWorker({ type: "ready", protocol: 14 })],
+      // A worker built before CM3's task FX36 (protocol 16: `framed` says whether its device refused a cluster kernel) is refused the same way.
+      ["speaks protocol 15 and this page 16", () => new FakeWorker({ type: "ready", protocol: 15 })],
     ];
     for (const [reason, spawn] of cases) {
       const fallback = fakeFallback();

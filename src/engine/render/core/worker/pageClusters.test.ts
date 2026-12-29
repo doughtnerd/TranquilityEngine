@@ -97,4 +97,21 @@ describe("PageClusters", () => {
     expect(c.answered(6, store({ lost: 0, limit: 200 }))).toBe(true);
     expect([c.lost, c.limit]).toEqual([1, 200]);
   });
+
+  it("knows a cluster kernel refused for as long as the worker's answers say so, and of another core by its own answers alone (FX36)", () => {
+    const c = new PageClusters();
+    expect(c.kernelsRefused).toBe(false);
+    c.sent(1);
+    c.kernels(1, true);
+    expect(c.kernelsRefused).toBe(true);
+    c.sent(2);
+    c.again(); // another device: nothing is known of it
+    expect(c.kernelsRefused).toBe(false);
+    c.kernels(2, true); // (the device before's)
+    expect(c.kernelsRefused).toBe(false);
+    c.kernels(3, true);
+    expect(c.kernelsRefused).toBe(true);
+    c.kernels(4, false);
+    expect(c.kernelsRefused).toBe(false);
+  });
 });

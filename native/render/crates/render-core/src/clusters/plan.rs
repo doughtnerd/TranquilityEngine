@@ -23,10 +23,13 @@
 //!   drawable that is live but not `CLUSTERED` yet, or not visible yet (FX36: a renderer disabled, pooled, spawned
 //!   hidden; flagged or not, as a component's pipelines are made when it is registered, seen or not), would draw in
 //!   once it is both: its level 0 batch's mesh
-//!   names a live cluster model already (the host writes `Mesh.cluster_model` with the model's row, and flags the
-//!   drawable only once it is shown and the core has settled). The early kind gives each cluster view a record of it that draws
-//!   nothing, so the passes ask for its pipelines (`clusters_early.rs`, "The kernels are asked for ahead"), and
-//!   the frame that flags the drawable draws its clusters at once. A bin is keyed by its material, its winding
+//!   names a live cluster model already (the host writes `Mesh.cluster_model` with the model's row, shown or not,
+//!   and flags the drawable only once the core has settled, shown or not). The early kind gives each cluster view
+//!   a record of it that draws nothing, so the passes ask for its pipelines (`clusters_early.rs`, "The kernels are
+//!   asked for ahead"), and the frame that flags the drawable, or first shows a flagged one, draws its clusters at
+//!   once. **Its shadow bin is asked for only in a frame that draws a cascade** (the shadow pass keys a bin by a
+//!   cascade row's view, and cached layers have none): a row hidden where nothing makes the cascades draw has its
+//!   caster bin's pipeline asked for in the frame that shows it, which draws them. A bin is keyed by its material, its winding
 //!   and what its meshes carry ([`Bin::coloured`], [`Bin::tangents`]: of every instance in it), so what is to come
 //!   is what each such mesh would make of the frame's bin alone, and what they all would together; a frame that
 //!   flags some of three or more meshes of one material that differ in those asks for the rest then.
