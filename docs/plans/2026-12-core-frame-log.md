@@ -2495,6 +2495,18 @@ their own entries above.
   running): Vitest 155 files, 1,648 passed; `tsc` clean three times; node 467 passed, 2 skipped, and the
   timing tool's 117; names clean. Spot-check: the report left out of the diagnostics fails
   `CoreSurface.test.ts` (restored). K48 is closed for the tools; a spec still has no key.
+- **FX33 merged (2026-12-29): the core's halves of three host fixes.** K57, the cluster kernels asked
+  for ahead of the first draw; K60, the `FADE` key asked beside a batch's own in the geometry, colour,
+  cascade and local shadow passes; K33, `KIND_OWN_TANGENT` in slot code. No kernel's WGSL or twin changed;
+  five golden shaders of the graph's placement changed a line each. **K57 is not closed:** with a mesh's
+  pages in memory the host flags it clustered in the frame it writes the rows, so a hole can still show
+  while the kernels are made (the register says what would close it). Checks on the merged result (one
+  agent running): cargo 1,879 passed, 0 failed, 3 ignored; null device exit 0; Vitest 155 files, 1,648
+  passed; `tsc` clean three times; node 467 passed, 2 skipped; names clean; wasm rebuilt. Spot-check: the
+  twin's mark removed fails `fade_warm`'s first-frame test (restored). **A lesson from its report:** in
+  `vitest run`, `-u` goes after the path; before it, it takes the path as its value and the whole suite
+  runs. The laptop's run list for the exit is drafted
+  ([the exit's runs](2026-12-core-frame-cm3-exit-gpu-run.md)); its run commit is named when S0k merges.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
