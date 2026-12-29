@@ -360,6 +360,10 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   **R151 (D8b4's question):** a cluster's error in a shadow view is held to one texel of the map, not divided
   by the tier's LOD bias (Babylon divides): a shadow's detail is the map's, and a bias that coarsens the view
   on a low tier already has a coarser map; Unreal's virtual shadow maps cut clusters by the map's texel too.
+  **R152 (D17a part 2):** the details' gusts take an integer hash of the instance, not Babylon's fraction of a
+  large sine, which differs between devices (R107): a core picture's bent grass is not compared with
+  Babylon's where the wind blows and the clock runs, only with itself (`terrain3d`'s README says where: the
+  right half, in the run whose clock is not 0; no entry of the no-reference table, which is by whole target).
   **S0i merged 2026-12-28** (`layouts.md` section 18 holds its frozen names and the vertex
   contract as corrected against the code); C5 goes to W12b part b.
 

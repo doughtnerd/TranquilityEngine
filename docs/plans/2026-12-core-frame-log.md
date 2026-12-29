@@ -2359,6 +2359,24 @@ their own entries above.
     438 pass, 2 skipped; the file names clean.
   - **A rule for every host test from here:** a table's view (`host.table(...)`) is not held across a frame.
   - **Estimate against actual:** D14b 3 days estimated, one agent, 1 h 44 min.
+- **Wave 3 step 2 complete: D17a part 2 merged (2026-12-29), a terrain's details.**
+  - **Built:** grass and scattered meshes from one host buffer of 64-byte slots, written when the plugin hands
+    a chunk over and never in a steady frame; bent by the wind (the previous position bent with the frame
+    before's eye, time and wind; the rest position unbent, K30); thinned and faded by distance from the main
+    camera; casting only in the moving shadow passes, so no kept layer holds a detail (R137). K37's counters.
+    R152: the gusts' hash is the core's own.
+  - **At the merge:** the design section is 23 (21 and 22 were taken); the host has words for what the details
+    leave out (`listShort.ts`, the id pinned on both sides); the results' three counters kept side by side.
+  - **Checks on the merged result (three agents starting beside):** cargo 1814 passed, 0 failed, 3 ignored (null device exit 0);
+    Vitest 142 files, 1,557 passed, 0 failed; the three compilers clean; node's tests 439 pass, 2 skipped; the
+    file names clean. The wasm rebuilt (2,644,557 bytes). K27's twin vectors unchanged.
+  - **Spot-checks of "fails before":** the skinned drawable's `SKINNED` flag removed fails two cases of
+    `skinDrawer.test.ts` (D14b); the wind's pulse not handed over fails `terrainDetails.test.ts` (both restored).
+  - **Estimate against actual:** D17a part 2 5 days estimated, one agent, 2 h 3 min. Step 2 whole: 37 days
+    estimated (F25b 3, F25c 2, D17a 12, D14 5 + 3, D8b4 6, K27 3, with the merges' own fixes), about 14 hours
+    of wall time with up to four agents at once.
+  - **Step 3 launched:** S0j (the layout's revision 13: K34, K35, K41, K54), D14 part 2 (impostors, the fade
+    twins), W12b part b (a worker draws every kind; protocol 13).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
