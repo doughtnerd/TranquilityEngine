@@ -74,6 +74,24 @@ fn a_view_lists_its_other_lights_after_its_clustered_ones_by_falling_importance(
     }
 }
 
+#[test]
+fn the_main_light_is_the_one_that_looks_brightest_by_its_rows_linear_colour() {
+    // A row's colour is linear, as the host writes it. The second light's luminance is 0.2126 + 0.7152 × 0.25 = 0.3914,
+    // under the first's 0.5; decoded once more, by a 2.2 power or by the sRGB curve, the second would pass it.
+    let mut case = scene("main");
+    case.lights = [[0.5, 0.5, 0.5], [1.0, 0.25, 0.0]]
+        .iter()
+        .zip(1..)
+        .map(|(colour, row)| {
+            let mut s = light(row, 0, ON, [0.0; 4], 1.0);
+            s.truncate(s.len() - 3);
+            s.extend(colour.iter().map(|&v: &f32| hex(v)));
+            s
+        })
+        .collect();
+    assert_eq!(run(&case).frame.lights.main, 1);
+}
+
 /// A probe record of the vectors' format, blending over 100 m (so a drawable inside two takes both).
 fn probe(row: u32, layers: u32, priority: i32, c: [f32; 3], e: [f32; 3]) -> Vec<String> {
     let mut s = vec![

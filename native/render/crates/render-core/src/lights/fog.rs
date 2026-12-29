@@ -1,7 +1,8 @@
 //! The frame's fog values (task B9): the numbers `babylon/fog.ts` (`FogFeature.sync`, `syncVolumetric`, `syncGraphs`)
 //! derives from the World's `Fog`, from the `Fog` fields the host writes into [`FrameSettings`], in the form the
 //! frame's uniforms take. Equal to the TypeScript on vectors (`native/render/testdata/lights/fog.vectors.*`,
-//! `tests/lights_fog_vectors.rs`).
+//! `tests/lights_fog_vectors.rs`) but for the linear colours: those are decoded by the sRGB curve
+//! ([`crate::colour_space`], ruling R131), where the TypeScript raises them to 2.2.
 //!
 //! **What the host writes** (layout revision 6, raw component values, no clamping, no colour conversion):
 //! `fog_mode` (`Fog.mode`: 0 none, 1 linear, 2 exponential; 0 with no `Fog`), `fog_flags` (`fog_flags`), `fog_color`
@@ -11,6 +12,8 @@
 
 use render_abi::tables::{fog_flags, fog_mode};
 use render_abi::FrameSettings;
+
+use crate::colour_space::srgb_to_linear;
 
 /// The fog's values for the frame's uniforms. All zero (and every `on` false) without a `Fog`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -22,7 +25,7 @@ pub struct FogValues {
     pub end: f32,
     /// The exponential-squared density per metre with PBR's power undone (`Scene.fogDensity`, ADR 0708).
     pub density: f32,
-    /// The colour Babylon is handed (`Scene.fogColor`: sRGB, from the linear colour).
+    /// The fog's colour as authored, sRGB (what Babylon is handed: `Scene.fogColor`).
     pub color: [f32; 3],
     /// The fog's linear colour: what height fog and PBR surfaces fog towards.
     pub linear: [f32; 3],
@@ -67,19 +70,9 @@ fn min(a: f64, b: f64) -> f64 {
     }
 }
 
-/// `Color3.toLinearSpaceToRef` (not exact: `Math.pow(c, 2.2)`; the engine's `useExactSrgbConversions` is off).
+/// An authored colour (sRGB, as the component gives it: not clamped) as linear light.
 fn to_linear(c: [f64; 3]) -> [f64; 3] {
-    [
-        libm::pow(c[0], 2.2),
-        libm::pow(c[1], 2.2),
-        libm::pow(c[2], 2.2),
-    ]
-}
-
-/// `Color3.toGammaSpaceToRef` (not exact: `Math.pow(c, 1 / 2.2)`).
-fn to_gamma(c: [f64; 3]) -> [f64; 3] {
-    let e = 1.0 / 2.2;
-    [libm::pow(c[0], e), libm::pow(c[1], e), libm::pow(c[2], e)]
+    c.map(srgb_to_linear)
 }
 
 fn f32x3(c: [f64; 3]) -> [f32; 3] {
@@ -109,8 +102,8 @@ pub fn fog_values(settings: &FrameSettings) -> FogValues {
         fog_mode::EXPONENTIAL => 2,
         _ => 3,
     };
-    let linear = to_linear([c[0], c[1], c[2]]);
-    let color = to_gamma(linear);
+    let color = [c[0], c[1], c[2]];
+    let linear = to_linear(color);
     // The share (ADR 0814) is 1 and the reach 1 / max(1, 1e-6).
     let share = 1.0;
     let reach = 1.0 / max(share, 1e-6);
