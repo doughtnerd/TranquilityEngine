@@ -2408,6 +2408,12 @@ their own entries above.
   tone mapping (darker in Babylon near byte 16) and about 17 after AgX on saturated colours, more under strong
   light: per-sample no-reference entries are written from the run that follows the merge (K62 has what the
   merge owes). Estimate 3 days; one agent, about 1 h.
+- **K55 merged (2026-12-29): rows freed and taken again.** No fault of K50's class in any kind, on the page or
+  in a worker; the audit of every word that names a row or an asset is pinned by a test; K58 fixed (a terrain
+  map lost for memory is sent again); K61 passes. **Checks on the merged result (no Rust changed, the wasm
+  identical):** Vitest 152 files, 1,619 passed; the three compilers clean; node 440 pass, 2 skipped; names
+  clean. Spot-check: K58's fix taken out fails its test (restored). Estimate 4 days; one agent, 1 h 47 min.
+  **The GPU run's commit moves to this merge** (tests and one host fix past step 3's).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
