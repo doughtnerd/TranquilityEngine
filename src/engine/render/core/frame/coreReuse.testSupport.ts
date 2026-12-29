@@ -15,7 +15,8 @@
  * **How it is shown.** A freed row's generation steps. {@link CoreReuse.unload} answers, for each table, the rows
  * whose generation stepped across that unload: the rows the World held. The second build's rows (the second unload's
  * answer) must each have been at generation 1 or more when it was built ({@link CoreReuse.generations} before it), and
- * hold every row the first build held.
+ * hold every row the first build held (of the two tables whose rows are taken in runs, some of them): {@link builtAgain}.
+ * Every build's tables are also read against the audit's table ({@link misnamed}): what each word that names a row is.
  *
  * **What is compared** ({@link CoreReuse.record}): the draws by pass (each pass's draws as the null device logged them,
  * sorted), the live drawables' bounds, visibility and level, the live rows of every table, the kinds' counters and
