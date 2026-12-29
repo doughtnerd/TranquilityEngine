@@ -568,6 +568,26 @@ impl SpecRun {
         self.refusal = None;
     }
 
+    /// Asks for the keys of a spec that declares nothing this frame ([`Self::idle`]), ahead of the first frame that
+    /// does: true when they were asked for, false when the run has no layout of this device to describe them with
+    /// yet. The kind then declares a pass of its own and calls [`Self::attach`] in it, and asks again in the next
+    /// `setup`. A key asked for so is one no dispatch waits for: it is started after those that something of the
+    /// frame does, within the frame's budget. Allocates nothing.
+    pub fn ask_ahead(&mut self, spec: &PassSpec<'_>, setup: &mut Setup<'_>) -> bool {
+        if spec.check().is_err() {
+            return true; // no key of it is ever asked for
+        }
+        if self.epoch == 0 || self.epoch != setup.frame.device_epoch {
+            return false;
+        }
+        for step in 0..spec.steps.len() {
+            if let Some(key) = spec.key(step) {
+                setup.pipelines.request_on(key, NO_SLOT, self.epoch);
+            }
+        }
+        true
+    }
+
     /// Why the spec does not run this frame, by name: refused when declared ([`PassSpec::check`], from `setup` on),
     /// or its work refused in `execute` ([`Refusal::Short`], counted in [`Stats::buffers_short`]). `None` when it
     /// ran, waited (a pipeline or a resource not ready) or was left out.
@@ -719,8 +739,12 @@ impl SpecRun {
         }
     }
 
-    /// Makes the layout and the samplers on `device`.
-    fn attach<D: Device>(&mut self, spec: &PassSpec<'_>, device: &mut D) -> Status {
+    /// Makes the layout and the samplers on `device`, unless they are its already. [`Self::execute`] does so for a
+    /// spec whose work runs; a kind calls it for one it asks for ahead ([`Self::ask_ahead`]).
+    pub fn attach<D: Device>(&mut self, spec: &PassSpec<'_>, device: &mut D) -> Status {
+        if self.epoch == device.epoch() {
+            return Status::Ok;
+        }
         // what the run held was the device before's: dead with it, never given to this one
         self.layout = BindGroupLayoutId::NULL;
         self.samplers = [SamplerId::NULL; BINDINGS_MOST];

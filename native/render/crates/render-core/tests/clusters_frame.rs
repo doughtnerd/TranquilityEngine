@@ -560,6 +560,71 @@ fn a_model_whose_records_are_not_in_the_core_and_a_pass_without_clusters_draw_no
     assert_eq!(indirect(&log, GEOMETRY).len(), 2, "the bin, and its late bin");
 }
 
+// K57: the kernels are asked for once a model row and a view that draws clusters exist, not at the first cluster
+// draw: a mesh that starts to be drawn by its clusters has them.
+
+/// The cameras' kernels of both phases, then the shadow views'.
+const KERNELS: [&str; 9] = [
+    WALK_LABEL,
+    CUT_LABEL,
+    BIN_LABEL,
+    "clustersLateWalk/kernel/hierarchy",
+    "clustersLateCut/kernel/clusters",
+    "lateFill/kernel/draws",
+    "clustersShadowWalk/kernel/hierarchy",
+    "clustersShadowCut/kernel/clusters",
+    "clustersShadowBin/kernel/draws",
+];
+const CASTER: u16 = drawable_flags::VISIBLE
+    | drawable_flags::CLUSTERED
+    | drawable_flags::OCCLUDABLE
+    | drawable_flags::CAST_SHADOW;
+
+/// The model's records and pages handed over, its instance a caster, and the kernels the next frame ran.
+fn first_frame_drawn(world: &mut World, kinds: &mut BuiltIn) -> Vec<&'static str> {
+    world.flags(CASTER);
+    world.hand(kinds);
+    let log = world.next(kinds);
+    KERNELS.into_iter().filter(|label| !computes(&log, label).is_empty()).collect()
+}
+
+#[test]
+fn a_model_s_first_drawn_frame_runs_every_kernel_made_while_only_its_rows_were_there() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    world.warm(&mut kinds);
+    let log = world.next(&mut kinds);
+    for label in KERNELS {
+        assert!(computes(&log, label).is_empty(), "nothing is drawn yet: {label}");
+    }
+    assert_eq!(world.scene.host.core.pipeline.pipelines.stats()[0], 0, "none pending");
+    assert_eq!(first_frame_drawn(&mut world, &mut kinds), KERNELS);
+}
+
+#[test]
+fn a_device_restored_with_only_the_rows_there_has_the_kernels_made_again() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    world.warm(&mut kinds);
+    world.scene.restore();
+    for _ in 0..clusters_frame_host::WARM {
+        world.frame(&mut kinds);
+    }
+    assert_eq!(first_frame_drawn(&mut world, &mut kinds), KERNELS);
+}
+
+#[test]
+fn a_world_whose_views_draw_no_cluster_asks_for_no_kernel_of_theirs() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    // (the frame `bare` left begun has the flag written already)
+    world.clusters = false;
+    world.begin();
+    world.warm(&mut kinds);
+    world.clusters = true;
+    assert_eq!(first_frame_drawn(&mut world, &mut kinds), [] as [&str; 0]);
+}
+
 #[test]
 fn a_device_lost_and_restored_culls_and_draws_the_same() {
     let mut kinds = BuiltIn::default();
