@@ -498,8 +498,10 @@ describe("the frame deforms the skinned drawables it draws (task D14b, K39 and K
     const source = quad(0);
     // three drawables of the quad (four vertices each), none casting: only the view draws them
     const drawn = [0, 1, 2].map((i) => skin.create(source, `d${i}`));
+    const palette = skin.palette("three");
+    skin.writePalette(palette, joints(3));
     for (const d of drawn) {
-      d.setPalette(joints(3));
+      d.setPalette(palette);
       d.setWorldMatrix(HERE, 0);
       d.setEnabled(true);
       d.setShadows(false, false);

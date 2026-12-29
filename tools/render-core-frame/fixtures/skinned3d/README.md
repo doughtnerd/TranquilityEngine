@@ -51,7 +51,8 @@ node tools/render-core-frame/run.mjs --project skinned3d --stations yaw-19pitch-
 
 Two more stations of the same export, each turned so that one rig's **rest box** (the straight tube: what the core
 culled a skinned drawable by before K40) is wholly out of the frame while a good part of its **posed** tube is in it:
-`yaw-19pitch-16` for `rig4-a` (65 of its 194 posed vertices in the frame), `yaw-49pitch-12` for `rig8` (101 of 194).
+`yaw-19pitch-16` for `rig4-a`, with 65 of its 194 posed vertices in the frame, and `yaw-49pitch-12` for `rig8`, with
+101 of 194.
 The fixture's test holds both. The core's pictures must show the bent part of that tube as Babylon's do, in both
 sets, with its shadow. A picture with nothing of the rig where Babylon draws it is the drawable culled by its rest
 box: `SkinHost.setBounds` did not reach the core's rows (`frame/skinDrawer.ts`).
