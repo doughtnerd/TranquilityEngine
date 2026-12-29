@@ -49,6 +49,10 @@ pub const ROOM_FIRST_CLUSTERS: u32 = 16_384;
 pub const ROOM_FIRST_VISIBLE: u32 = 8_192;
 /// The cascade layers a frame has at most (4 cascaded lights of 4 cascades): a layer past it has no view.
 pub const LAYERS_MOST: usize = 16;
+/// The draws of a layer's still or whole row in a row, none of them heard, that are each drawn again
+/// ([`Shadows::unheard`]): as many as the frames a device keeps a readback (`READBACK_KEEP_FRAMES`). A device that
+/// answered none of them is taken not to answer, and the layer is drawn again for its silence no more.
+pub const UNHEARD_MOST: u8 = 8;
 
 /// A shadow bin: the material row its casters are drawn with (0: solid, every such material's), whether they are
 /// drawn from both sides, and whether their instances mirror.
@@ -124,6 +128,10 @@ pub struct Shadows {
     /// since (R137; [`Shadows::answer`]). And the store's version when last looked at ([`Shadows::store_at`]).
     waiting: u32,
     version_seen: u32,
+    /// By layer: the draws of its still or whole row in a row nothing was heard of ([`Shadows::unheard`]). And
+    /// the layers whose wait is of such a draw: no other draw's answer ends it.
+    unheard: [u8; LAYERS_MOST],
+    waiting_unheard: u32,
     /// The items and the draw list's slots the frame's shadow views have, over them all.
     items: u32,
     visible: u32,
@@ -142,6 +150,8 @@ impl Default for Shadows {
             needs: [Room::default(); LAYERS_MOST * 2],
             waiting: 0,
             version_seen: 0,
+            unheard: [0; LAYERS_MOST],
+            waiting_unheard: 0,
             items: 0,
             visible: 0,
         }
@@ -368,6 +378,8 @@ impl Shadows {
     ///   ends the wait: the layer is kept from then. A pool that never lets the page in changes nothing in the
     ///   store, and costs no redraw.
     ///
+    /// A draw nothing is answered of is [`Self::unheard`]'s.
+    ///
     /// A moving row answers 0: it is drawn again every frame it has movers, and nothing kept counts on it.
     pub fn answer(
         &mut self,
@@ -385,6 +397,8 @@ impl Shadows {
             return 0;
         }
         let layer = 1u32 << (key / 2);
+        // the device answers
+        self.unheard[key / 2] = 0;
         let mut forget = 0;
         let short = (counters[COUNTER_DROPPED_CLUSTERS] != 0 && had.clusters < ROOM_CLUSTERS)
             || (counters[COUNTER_DROPPED_VISIBLE] != 0 && had.visible < ROOM_VISIBLE);
@@ -392,7 +406,8 @@ impl Shadows {
             forget |= layer;
         }
         if counters[COUNTER_WANTED] == 0 {
-            self.waiting &= !layer;
+            // (a wait of a draw nobody heard is not this draw's to end: `unheard`)
+            self.waiting &= !layer | self.waiting_unheard;
         } else if drawn_at != now {
             forget |= layer;
         } else {
@@ -401,12 +416,47 @@ impl Shadows {
         forget
     }
 
+    /// A row of [`Slot::key`] `key` drew while the store's version was `drawn_at`, the store's is `now`, and
+    /// **nothing will say what it counted** (the review's K64): its counters were not asked of the device (two
+    /// answers on their way already, or its ring full), or the answer was dropped, came after the device keeps
+    /// one, or did not fit. A kept layer is as true as its last *heard* draw, so the layers returned are drawn
+    /// again, as [`Self::answer`]'s are:
+    ///
+    /// - the layer, for each of the first [`UNHEARD_MOST`] such draws of it in a row: the next draw may be asked
+    ///   and heard, which is all a device that answers late needs (it is asked in two frames of its latency);
+    /// - past them the device is taken **not to answer**, which ends the chain: the draw is held to have wanted a
+    ///   page (R137's rule, with nothing to say otherwise). The layer is drawn again now if the store has changed
+    ///   since it drew; else it **waits**, and [`Self::store_at`] lets it go when the store next changes: one
+    ///   draw for each change of the store, and none for the silence. Its rows keep the rooms they had: nothing
+    ///   says what they need. An answer for the layer ([`Self::answer`]) starts the count again, but does not end
+    ///   this wait: the draw it is of is another.
+    ///
+    /// A moving row answers 0, as in [`Self::answer`]. Allocates nothing.
+    pub fn unheard(&mut self, key: usize, drawn_at: u32, now: u32) -> u32 {
+        if key >= self.needs.len() || key & 1 != 0 {
+            return 0;
+        }
+        let layer = 1u32 << (key / 2);
+        let count = &mut self.unheard[key / 2];
+        if *count < UNHEARD_MOST {
+            *count += 1;
+            return layer;
+        }
+        if drawn_at != now {
+            return layer;
+        }
+        self.waiting |= layer;
+        self.waiting_unheard |= layer;
+        0
+    }
+
     /// The store's version is `version`, looked at once a frame after the frame's answers: the layers that waited
     /// for a page ([`Self::answer`]) when it is not the version last looked at, which wait no longer.
     pub fn store_at(&mut self, version: u32) -> u32 {
         let changed = version != self.version_seen;
         self.version_seen = version;
         if changed {
+            self.waiting_unheard = 0;
             core::mem::take(&mut self.waiting)
         } else {
             0

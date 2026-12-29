@@ -26,6 +26,7 @@ use render_core::clusters::store_of;
 use render_core::clusters::twin;
 use render_core::passes::kinds::BuiltIn;
 use render_core::{frame, results, Status};
+use render_device::readback::READBACK_KEEP_FRAMES;
 use render_device::{BindingResource, BufferId};
 use render_null::{ComputeRecord, DrawLog, DrawRecord};
 
@@ -522,6 +523,53 @@ fn a_kept_layer_whose_pages_were_arriving_is_drawn_again_until_a_draw_wanted_not
 }
 
 #[test]
+fn a_draw_nothing_is_heard_of_is_drawn_again_and_a_device_that_never_answers_ends_the_chain() {
+    // K64. Layer 2's still row (key 4): its counters were not asked, or the answer was dropped or did not fit.
+    let room = Room { clusters: 16_384, visible: 8_192 };
+    let (waits, whole) = (counters(100, 50, [0, 0], 3), counters(100, 50, [0, 0], 0));
+    let mut s = shadows();
+    assert_eq!(s.store_at(7), 0);
+    // drawn again each time, so that a draw of it may be heard: as many times as a device keeps a readback
+    for draw in 0..shadow::UNHEARD_MOST {
+        assert_eq!(s.unheard(4, 7, 7), 1 << 2, "draw {draw}");
+    }
+    // the device does not answer: no more for its silence. The draw is held to have wanted a page: it waits for
+    // the store, as R137's does, however many more are not heard
+    assert_eq!(s.unheard(4, 7, 7), 0);
+    assert_eq!(s.unheard(4, 7, 7), 0);
+    assert_eq!(s.store_at(7), 0);
+    assert_eq!(s.store_at(8), 1 << 2, "once for the store's change");
+    assert_eq!(s.store_at(8), 0);
+    // not heard after the store changed under it: at once, the page may be in
+    assert_eq!(s.unheard(4, 8, 9), 1 << 2);
+    assert_eq!(s.store_at(9), 0);
+    // an answer of the layer: the device answers after all, and the count starts again
+    assert_eq!(s.answer(4, room, 9, 9, &whole), 0);
+    assert_eq!(s.unheard(4, 9, 9), 1 << 2);
+    assert_eq!(s.store_at(10), 0, "drawn again for the silence, not waiting");
+    // a heard draw that waits, then draws nobody heard: each counted from the last answer
+    assert_eq!(s.answer(4, room, 10, 10, &waits), 0);
+    for _ in 0..shadow::UNHEARD_MOST {
+        assert_eq!(s.unheard(4, 10, 10), 1 << 2);
+    }
+    assert_eq!(s.store_at(11), 1 << 2, "the heard draw's wait");
+    // the wait of a draw nobody heard is not ended by the answer of an older draw that wanted nothing
+    assert_eq!(s.unheard(4, 11, 11), 0);
+    assert_eq!(s.answer(4, room, 11, 11, &whole), 0);
+    assert_eq!(s.store_at(12), 1 << 2);
+    // and from the store's change the layer's waits are a heard draw's to end again
+    assert_eq!(s.answer(4, room, 12, 12, &waits), 0);
+    assert_eq!(s.answer(4, room, 12, 12, &whole), 0);
+    assert_eq!(s.store_at(13), 0, "kept");
+    // a moving row lets no layer go, and a key that is no row's changes nothing
+    assert_eq!(s.unheard(5, 13, 14), 0);
+    assert_eq!(s.unheard(999, 13, 14), 0);
+    // two layers are counted apart
+    assert_eq!(s.unheard(10, 13, 13), 1 << 5);
+    assert_eq!(s.store_at(14), 0);
+}
+
+#[test]
 fn the_diagnostics_record_carries_the_clusters_shadow_counters_in_its_reserved_words() {
     // the engine's own table (the core's), which `results::diagnostics` reads: the world's rows, the records and
     // pages handed to its store as the boundary's calls hand them, and the frames drawn by `execute_frame`
@@ -559,4 +607,176 @@ fn the_diagnostics_record_carries_the_clusters_shadow_counters_in_its_reserved_w
     assert_eq!(most, [0, 2, 0, 0]);
     // and the last frame, whose layers are kept, says none
     assert_eq!(Diagnostics::decode(&record).unwrap().reserved_kinds, [0; 4]);
+}
+
+// What a kept layer must hear, in the core frame, at the latencies a device answers a readback with (the review's
+// K64 and K67). The null device runs no kernel, so the shadow cuts' counters are the test's own, put in the buffer
+// the cuts count in before the frame's readback copies it (`Watched::kernels_wrote`): every shadow view drew
+// clusters in place of a finer group the pool had not.
+
+/// The buffer the frame's cuts count in, and where the shadow views' counters start in it.
+fn counted(world: &World) -> BufferId {
+    world.scene.host.core.graph.buffer("clusters.counted").expect("the counters' buffer").id
+}
+const SHADOW_COUNTERS_AT: u64 = (plan::VIEWS_MOST * COUNTERS_WORDS * 4) as u64;
+
+/// The shadow cuts' kernel, played: every shadow view counts `wanted` clusters drawn for a finer group that was
+/// wanted and absent, from the next submit on.
+fn kernel_counts(world: &mut World, wanted: u32) {
+    let mut words = vec![0u32; COUNTED_VIEWS * COUNTERS_WORDS];
+    for view in plan::VIEWS_MOST..COUNTED_VIEWS {
+        words[view * COUNTERS_WORDS + COUNTER_VISIBLE_INSTANCES] = 1;
+        words[view * COUNTERS_WORDS + COUNTER_VISIBLE_CLUSTERS] = 2;
+        words[view * COUNTERS_WORDS + COUNTER_WANTED] = wanted;
+    }
+    let bytes = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    world.scene.device.kernels_wrote = Some((counted(world), bytes));
+}
+
+/// A frame of the kept layers' tests: the still and whole rows the clusters drew into (a layer's kept part: 0 for
+/// a frame that kept every layer), and whether the shadow views' counters were asked of the device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Kept {
+    still: usize,
+    asked: bool,
+}
+
+/// One more frame, in which the instance stands `moved` hundredths of a metre along x when it is given.
+fn kept_frame(world: &mut World, kinds: &mut BuiltIn, moved: Option<u32>) -> Kept {
+    world.begin();
+    if let Some(step) = moved {
+        move_instance(world, step);
+    }
+    let (log, _) = run(world, kinds, true);
+    let counted = counted(world);
+    Kept {
+        still: early(kinds).plan().shadows.views().iter().filter(|slot| !slot.moving()).count(),
+        asked: log.readbacks.iter().any(|asked| asked.desc.source == counted && asked.desc.offset == SHADOW_COUNTERS_AT),
+    }
+}
+
+/// A page of the model comes in again: the store is another from the next frame's first run.
+fn page_in(world: &World, kinds: &mut BuiltIn) {
+    store_of(kinds).page(world.model, 1, &page_bytes(1)).expect("the page");
+}
+
+/// A cluster world whose cascade layers are kept and wait for nothing: every shadow view's counters, answered,
+/// wanted nothing the pool had not.
+fn kept_world(kinds: &mut BuiltIn) -> World {
+    let mut world = casting(kinds);
+    run(&mut world, kinds, true);
+    kernel_counts(&mut world, 0);
+    for _ in 0..WARM + 20 {
+        kept_frame(&mut world, kinds, None);
+    }
+    assert_eq!(kept_frame(&mut world, kinds, None), Kept { still: 0, asked: false }, "kept, and nothing on its way");
+    world
+}
+
+/// The instance moves for `frames` frames and comes to rest: the frame the still rows drew it in again.
+fn come_to_rest(world: &mut World, kinds: &mut BuiltIn, frames: u32) -> Kept {
+    for step in 0..frames {
+        kept_frame(world, kinds, Some(1 + step % 2));
+    }
+    (0..16)
+        .map(|_| kept_frame(world, kinds, None))
+        .find(|frame| frame.still != 0)
+        .expect("the still rows draw the instance at rest")
+}
+
+/// The two frames after a page came in: the first hears of the store, the second draws what waited for it.
+fn after_a_page(world: &mut World, kinds: &mut BuiltIn) -> Kept {
+    page_in(world, kinds);
+    kept_frame(world, kinds, None);
+    kept_frame(world, kinds, None)
+}
+
+#[test]
+fn a_layer_that_drew_before_its_pages_is_drawn_again_when_the_store_changes_and_not_before() {
+    // (the review's K67: the frame's own use of `Shadows::store_at`'s answer, which a kernel-less test never saw)
+    let mut kinds = BuiltIn::default();
+    let mut world = kept_world(&mut kinds);
+    // the still rows draw once more, and this time a finer group was wanted and absent
+    kernel_counts(&mut world, 3);
+    let rest = come_to_rest(&mut world, &mut kinds, 4);
+    assert!(rest.asked, "the test's ground: its counters are asked");
+    // answered with the store as it was when it drew: it waits, and a pool that lets nothing in costs no redraw
+    for frame in 0..24 {
+        assert_eq!(kept_frame(&mut world, &mut kinds, None).still, 0, "frame {frame}");
+    }
+    assert_ne!(after_a_page(&mut world, &mut kinds).still, 0, "the page it waited for came in");
+    // that draw wanted a group too: it waits again
+    for frame in 0..24 {
+        assert_eq!(kept_frame(&mut world, &mut kinds, None).still, 0, "frame {frame}");
+    }
+    assert_ne!(after_a_page(&mut world, &mut kinds).still, 0);
+    for frame in 0..8 {
+        assert_eq!(kept_frame(&mut world, &mut kinds, None).still, 0, "frame {frame}");
+    }
+    // a draw that wanted nothing absent ends it
+    kernel_counts(&mut world, 0);
+    assert_ne!(after_a_page(&mut world, &mut kinds).still, 0, "the one before waited");
+    for frame in 0..8 {
+        assert_eq!(kept_frame(&mut world, &mut kinds, None).still, 0, "frame {frame}");
+    }
+    assert_eq!(after_a_page(&mut world, &mut kinds).still, 0, "kept: nothing waits");
+}
+
+#[test]
+fn a_still_row_drawn_in_a_frame_that_asked_no_counters_is_drawn_again_until_a_draw_of_it_is_asked() {
+    // K64: two answers are on their way at most, so a device that answers `latency` frames late is asked in two
+    // frames of `latency`. A still row drawn in one of the others is drawn again: nothing would say what it wanted.
+    for (latency, moves) in [(3, 14), (6, 12)] {
+        let mut kinds = BuiltIn::default();
+        let mut world = kept_world(&mut kinds);
+        world.scene.device.inner.set_readback_latency(Some(latency));
+        kernel_counts(&mut world, 3);
+        let rest = come_to_rest(&mut world, &mut kinds, moves);
+        assert!(!rest.asked, "the test's ground at {latency}: two readbacks on their way when the still rows draw");
+        let mut again = 0;
+        loop {
+            let frame = kept_frame(&mut world, &mut kinds, None);
+            assert_ne!(frame.still, 0, "at {latency}: drawn again, {again} draws after the one nobody asked of");
+            again += 1;
+            if frame.asked {
+                break;
+            }
+            assert!(again < latency, "at {latency}: asked within the device's latency");
+        }
+        // heard: it wanted a group the pool had not, the store as it was. Kept, and it waits for the store
+        for frame in 0..2 * latency + 8 {
+            assert_eq!(kept_frame(&mut world, &mut kinds, None).still, 0, "at {latency}, frame {frame}");
+        }
+        assert_ne!(after_a_page(&mut world, &mut kinds).still, 0, "at {latency}: the page it waited for");
+        // and an answer as late as the device keeps one is heard
+        assert_eq!(early(&kinds).readbacks_dropped, 0, "at {latency}");
+    }
+}
+
+#[test]
+fn a_still_row_whose_counters_never_come_is_drawn_again_a_bounded_number_of_times_then_once_a_change_of_the_store() {
+    // K64, and what ends the chain: a device whose answers are all dropped (later than it keeps a readback), and
+    // one that never answers, whose ring fills and refuses
+    for latency in [Some(READBACK_KEEP_FRAMES + 4), None] {
+        let mut kinds = BuiltIn::default();
+        let mut world = kept_world(&mut kinds);
+        world.scene.device.inner.set_readback_latency(latency);
+        kernel_counts(&mut world, 3);
+        come_to_rest(&mut world, &mut kinds, 12);
+        // (a hundred frames: fewer than a kept cascade's own refresh comes after, `REFRESH_FRAMES` staggered)
+        let frames: Vec<Kept> = (0..100).map(|_| kept_frame(&mut world, &mut kinds, None)).collect();
+        let redraws = frames.iter().filter(|frame| frame.still != 0).count();
+        assert!(
+            (1..=usize::from(shadow::UNHEARD_MOST)).contains(&redraws),
+            "at {latency:?}: {redraws} redraws for the silence"
+        );
+        assert!(frames[80..].iter().all(|frame| frame.still == 0), "at {latency:?}: the chain ended");
+        // from then the layer is as one that waits for its pages: drawn again once for each change of the store
+        for change in 0..3 {
+            page_in(&world, &mut kinds);
+            let after: Vec<Kept> = (0..24).map(|_| kept_frame(&mut world, &mut kinds, None)).collect();
+            assert_ne!(after[1].still, 0, "at {latency:?}, change {change}");
+            assert_eq!(after.iter().filter(|frame| frame.still != 0).count(), 1, "at {latency:?}, change {change}");
+        }
+    }
 }

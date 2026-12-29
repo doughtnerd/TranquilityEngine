@@ -4535,9 +4535,24 @@ again (`ShadowPlanner::forget_layers`, read by the next plan) when a still or wh
   changes (a page came in). A draw that wanted nothing absent ends it: the layer is kept from then. A pool that never
   lets the page in changes nothing in the store and costs no redraw. The store has one version, not one a model:
   while a layer waits, a page of any model coming in or leaving draws it again (one more draw of that layer's
-  still row; it then waits again or is kept).
+  still row; it then waits again or is kept);
+- **drew and nothing is heard of it (the review's K64)**. A kept layer is as true as its last heard draw. The
+  views' counters are read back with two answers on their way at most, so a device that answers `n` frames late is
+  asked in two frames of `n`; a request can also find the device's readback ring full, an answer can be dropped
+  (not taken within the 8 frames a device keeps one) or not fit. Every frame's shadow views end heard or not
+  heard: at the frame itself when its counters were not asked, when a misfit answer arrives, and otherwise 8
+  frames later. A still or whole row not heard has its layer drawn again, so that a draw of it is asked and
+  heard. **What ends the chain on a device that never answers:** after 8 draws of a layer in a row with none
+  heard (`shadow::UNHEARD_MOST`) the layer is drawn again for the silence no more. Each further unheard draw is
+  held to have wanted a page: drawn again at once if the store changed since it drew, else it waits for the
+  store as R137's does, so the layer costs one draw for each change of the store (and the cache's own refresh).
+  Its rows keep the rooms they had, since nothing says what they need. An answer starts the count again; it does
+  not end the wait of a draw nobody heard, which only the store's next change ends.
 
 A moving row is drawn every frame it has movers, and nothing kept counts on it.
+
+The null device's readback latency is its caller's to set (`NullDevice::set_readback_latency`: a number of polls,
+or never), and `tests/clusters_shadows.rs` holds these rules at 2, 3, 6, 12 polls and never.
 
 ### Counters (R141)
 
