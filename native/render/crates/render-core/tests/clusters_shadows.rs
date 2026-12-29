@@ -312,13 +312,9 @@ fn a_drawable_that_starts_to_cast_by_its_clusters_has_its_layers_drawn_again() {
     // lists and the clusters must be drawn in its place
     world.begin();
     world.flags(CASTER);
-    let (_, _) = run(&mut world, &mut kinds, true);
-    let mut bins = 0;
-    for _ in 0..4 {
-        let (log, _) = run(&mut world, &mut kinds, false);
-        bins += draws(&log, CASCADE, true).len();
-    }
-    assert!(bins > 0, "the layers kept the plain mesh's shadow");
+    // FX35: in that very frame, its shadow bin's pipeline having been made while its plain mesh was drawn
+    let (log, _) = run(&mut world, &mut kinds, true);
+    assert!(!draws(&log, CASCADE, true).is_empty(), "the layers kept the plain mesh's shadow");
 }
 
 #[test]

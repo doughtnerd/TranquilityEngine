@@ -39,8 +39,19 @@
  * frame after it asks. Once a device: a mesh that comes later finds them made, and a device replaced starts the wait again. The
  * answer is for every pipeline of the core, not the kernels' alone, so whatever else compiles meanwhile keeps the first
  * meshes plain longer (whole, only not by clusters); a pipeline that failed is not waited for.
- * *Not covered:* the pipelines a bin itself is drawn with (its material's, over the clusters' vertices) are asked for by
- * its first draw.
+ * - *Nor before a bin's own pipelines are* (task FX35, K57's end): its material's, over the clusters' vertices, in the
+ *   geometry pass, the colour pass and the cascades. The core asks for them from the frame a drawable's mesh row names
+ *   the model (`worldRows.ts` writes it as soon as both rows are made, and says so: {@link ClusterRows.linked}), while
+ *   the drawable still draws plain; {@link ClusterRows.drawn} answers yes for that row only once the core has had a
+ *   frame with it and has no pipeline left to make. So a row is plain for one frame at least, also where the device
+ *   has the kernels and the very pipelines already (the answer is of a frame, and a frame later).
+ * - *The wait starts again when the core asks for more* (FX34's third gap): the first frame a camera draws clusters
+ *   after one in which none did (`Graphics.clusters` switched on, a first camera), and the first frame of a tier with
+ *   cascades after one without (the shadow views' kernels are asked for only then). Every mesh draws plain meanwhile.
+ * - *A kernel the device refused* never draws, and a mesh flagged then would be a hole. The core says which in its
+ *   error ring and in a `PipelineDone` record that failed, of the early kernels' key range ({@link ClusterRows.prepare}
+ *   reads the results ring while it waits): every mesh then draws plain until the device is replaced, said once.
+ *   A core in a worker has no way yet to say so to the page (no such record crosses): there the hole stands.
  *
  * **Streaming** (what `render/clusters/streaming.ts` is for the TypeScript renderer, by the core's page rows here).
  * - *Roots* (the coarsest level's pages) are handed first and whatever the budget: from the mesh's bytes in memory
@@ -97,13 +108,15 @@
  * nothing; marks that want a page cost a pass over the held meshes' page rows.
  */
 import type { ClusterMesh, ClusterPageLanded, ClusterPageSource } from "../../../models/clusters/types";
-import { CLUSTER_MODEL, CLUSTER_MODEL_FLAGS, CLUSTER_PAGE, CLUSTER_PAGE_FLAGS, TABLE_CLUSTER_MODEL, TABLE_CLUSTER_PAGE } from "../abi";
+import { CLUSTER_MODEL, CLUSTER_MODEL_FLAGS, CLUSTER_PAGE, CLUSTER_PAGE_FLAGS, PIPELINE_DONE, STATUS_OK, TABLE_CLUSTER_MODEL, TABLE_CLUSTER_PAGE } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import type { CoreHost, FrameCapacities } from "../CoreHost";
 import type { ClusterCalls } from "../CoreMemory";
 import { corePipelines } from "../corePipelines";
 import { HostBuffers } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
+import { keyRangeLabel } from "../passNames";
+import type { RingVisitor } from "../rings";
 import { workerCalls, type ClusterRefusal, type WorkerCalls } from "../workerCalls";
 import { clusterRecords } from "./clusterRecords";
 
@@ -457,9 +470,13 @@ const SLOT_FREE = 0, SLOT_TRAVELLING = 1, SLOT_LANDED = 2;
 
 /**
  * The cluster kernels on the core's device ({@link ClusterRows.awaitKernels}): no frame with a model row and a camera
- * yet; their layouts being made by such a frame; asked for by a frame after it; made.
+ * yet; their layouts being made by such a frame; asked for by a frame after it; made; one of them refused by the device.
  */
-const KERNELS_UNASKED = 0, KERNELS_LAID_OUT = 1, KERNELS_ASKED = 2, KERNELS_MADE = 3;
+const KERNELS_UNASKED = 0, KERNELS_LAID_OUT = 1, KERNELS_ASKED = 2, KERNELS_MADE = 3, KERNELS_REFUSED = 4;
+/** What a frame's rows make the core ask the kernels for ({@link ClusterRows.awaitKernels}): a camera's views, the cascades' shadow views. */
+const FOR_CAMERAS = 1, FOR_CASCADES = 2;
+/** The key range of the kernels that cull and cut for the views and the shadow views (`passNames.ts`; a key's high byte). */
+const EARLY_KERNELS = "clustersEarly";
 
 interface Held {
   readonly mesh: ClusterMesh;
@@ -503,8 +520,23 @@ export class ClusterRows {
   /** How far the kernels are (`KERNELS_*`), and the mark of the rows the step waits for (`corePipelines.ts`). */
   private kernels = KERNELS_UNASKED;
   private kernelsMark = 0;
-  /** The cameras the frame draws ({@link prepare}). */
+  /** What the rows of the frame before made the core ask the kernels for (`FOR_*`). */
+  private asked = 0;
+  /** The cameras that draw clusters in the frame ({@link prepare}). */
   private cameras = 0;
+  /**
+   * The last {@link write} after which a mesh row began to name its model ({@link linked}), the mark of that frame's
+   * rows, and the last such write whose pipelines are all made.
+   */
+  private namedAt = 0;
+  private namedMark = 0;
+  private madeAt = 0;
+  /** Reads the results ring for an early kernel the device refused, into {@link refused} ({@link prepare}). Made once. */
+  private readonly refusedKernel: RingVisitor = (opcode, data, at) => {
+    if (opcode !== PIPELINE_DONE.opcode || data.getUint32(at + PIPELINE_DONE.fields.status.offset, true) === STATUS_OK) return;
+    if (keyRangeLabel(data.getUint32(at + PIPELINE_DONE.fields.keyHash.offset, true) >>> 24) === EARLY_KERNELS) this.refused = true;
+  };
+  private refused = false;
   /** {@link GRACE}, and what the port's marks may be later still. */
   private readonly grace: number;
   private readonly warned = new Set<string>();
@@ -671,12 +703,24 @@ export class ClusterRows {
   }
 
   /**
-   * Whether `mesh` is drawn by its clusters: its records and the pages of its coarsest level are known to be in the core,
-   * which has made its cluster kernels. Its drawables are flagged `CLUSTERED` only then.
+   * A drawable's mesh row names a cluster model from this frame on (the caller wrote `Mesh.cluster_model`, after this
+   * frame's {@link write}), so the core asks for the pipelines of the bins the drawable will draw in. Returns the wait
+   * that begins, for {@link drawn}: over once the core has had a frame with the row and has no pipeline left to make.
    */
-  drawn(mesh: ClusterMesh): boolean {
+  linked(): number {
+    this.namedAt = this.frames;
+    this.namedMark = corePipelines(this.host).mark();
+    return this.frames;
+  }
+
+  /**
+   * Whether `mesh` is drawn by its clusters: its records and the pages of its coarsest level are known to be in the core,
+   * which has made its cluster kernels and, for a drawable whose wait is `since` ({@link linked}), every pipeline it
+   * asked for since. Its drawables are flagged `CLUSTERED` only then.
+   */
+  drawn(mesh: ClusterMesh, since = 0): boolean {
     const held = this.held.get(mesh);
-    return held !== undefined && this.kernels === KERNELS_MADE && held.data !== 0 && held.roots === 0 && held.known;
+    return held !== undefined && this.kernels === KERNELS_MADE && this.madeAt >= since && held.data !== 0 && held.roots === 0 && held.known;
   }
 
   /**
@@ -690,6 +734,16 @@ export class ClusterRows {
   prepare(capacities: FrameCapacities, surfaces = 0, cameras = 0): void {
     this.cameras = cameras;
     if (this.models === 0) return;
+    // while the kernels are waited for: whether the frame before said that the device refused one (its records are
+    // still the ring's until `frame_begin`)
+    if (this.kernels === KERNELS_LAID_OUT || this.kernels === KERNELS_ASKED) {
+      this.host.readResults(this.refusedKernel);
+      if (this.refused) {
+        this.refused = false;
+        this.kernels = KERNELS_REFUSED;
+        this.warn("the device refused the pipeline of a cluster kernel (the render core's error names it): meshes with clusters draw as plain meshes on this device");
+      }
+    }
     capacities.ranges += Math.min(2 * surfaces, BINS_A_FRAME) * Math.min(cameras, CLUSTER_VIEWS);
     capacities.clusterModels = Math.max(capacities.clusterModels ?? 0, this.models);
     capacities.clusterPages = Math.max(capacities.clusterPages ?? 0, this.pages);
@@ -706,13 +760,13 @@ export class ClusterRows {
    */
   write(budgetBytes = Infinity, pixelError = 0): void {
     if (this.models === 0) {
-      if (this.kernels !== KERNELS_MADE) this.kernels = KERNELS_UNASKED;
+      if (this.kernels !== KERNELS_MADE && this.kernels !== KERNELS_REFUSED) this.kernels = KERNELS_UNASKED;
       return;
     }
     this.frames++;
     const attaches = this.host.deviceAttaches, state = this.state;
     const replaced = attaches !== this.attaches;
-    if (replaced) this.kernels = KERNELS_UNASKED;
+    if (replaced) this.unask();
     // the pool's limit is its device's: asked once a device
     if (replaced || this.poolLimit < 0) this.poolLimit = this.bytes.limit();
     this.bytes.state(state);
@@ -771,19 +825,39 @@ export class ClusterRows {
     if (this.landedSlots !== 0) this.arrive();
     while (this.residentBytes > this.budget && this.pickVictim()) this.take(this.victim!, this.victimPage);
     if (this.unheard) this.hear();
-    if (this.kernels !== KERNELS_MADE) this.awaitKernels();
+    if (this.kernels !== KERNELS_REFUSED) this.awaitKernels();
+    // the rows that named their model in an earlier frame: what the core asked for with them is made
+    if (this.madeAt !== this.namedAt && corePipelines(this.host).settled() >= this.namedMark) {
+      this.madeAt = this.namedAt;
+      this.versionNow++;
+    }
+  }
+
+  /** The kernels are to be waited for anew (another device, or a frame the core asked for none in): no mesh is {@link drawn} meanwhile. */
+  private unask(): void {
+    if (this.kernels === KERNELS_MADE) this.versionNow++;
+    this.kernels = KERNELS_UNASKED;
   }
 
   /**
    * A step nearer to the cluster kernels being made on the core's device (the file's header, "Not before the kernels
-   * are made"), after the frame's rows were written: a frame with a model row and a camera lays the kernels out, one
-   * after it asks for them, and each is waited for until the core has nothing left to make. A frame with neither
-   * starts again: the core asked for nothing in it.
+   * are made"), after the frame's rows were written: a frame with a model row and a camera that draws clusters lays
+   * the kernels out, one after it asks for them, and each is waited for until the core has nothing left to make. A
+   * frame with neither, before they are made, starts again: the core asked for nothing in it. So does a frame that
+   * makes the core ask for what the frame before did not, made or not (FX34's third gap): the views' kernels and
+   * bins after a frame no camera drew clusters in (`Graphics.clusters` switched on), the shadow views' in the first
+   * frame of a tier with cascades. Every mesh draws plain until that is made too.
    */
   private awaitKernels(): void {
     let listed = false;
     for (let i = 0; i < this.all.length && !listed; i++) listed = this.all[i]!.model !== 0;
-    if (!listed || this.cameras === 0) {
+    // (`CoreHost.settings` is the frame's by now: the core gives the sun cascades on a tier of more than one)
+    const asks = !listed || this.cameras === 0 ? 0 : FOR_CAMERAS | ((this.host.settings.shadowCascades ?? 0) > 1 ? FOR_CASCADES : 0);
+    const more = (asks & ~this.asked) !== 0;
+    this.asked = asks;
+    if (more) this.unask();
+    if (this.kernels === KERNELS_MADE) return;
+    if (asks === 0) {
       this.kernels = KERNELS_UNASKED;
       return;
     }
@@ -825,6 +899,7 @@ export class ClusterRows {
     this.poolLimit = -1;
     this.pixelError = 0;
     this.kernels = KERNELS_UNASKED;
+    this.asked = 0;
     this.moves++;
     this.versionNow++;
     this.changes++;

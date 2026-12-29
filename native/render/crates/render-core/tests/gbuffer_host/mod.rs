@@ -638,6 +638,8 @@ pub struct Watched {
     pub refuse_group: Option<&'static str>,
     /// The start of the labels of the render pipelines given to the device without their layouts, which fail.
     pub bare_pipelines: Option<&'static str>,
+    /// The start of the labels of the compute pipelines given to the device without their layouts, which fail.
+    pub bare_kernels: Option<&'static str>,
     /// What a frame's kernels would have written, which the null device does not run: the buffer and its first bytes,
     /// there before each submit's copies and readbacks run.
     pub kernels_wrote: Option<(BufferId, Vec<u8>)>,
@@ -655,6 +657,7 @@ impl Watched {
             lose_pipelines: false,
             refuse_group: None,
             bare_pipelines: None,
+            bare_kernels: None,
             kernels_wrote: None,
         }
     }
@@ -841,7 +844,11 @@ impl Device for Watched {
         &mut self,
         desc: &render_device::ComputePipelineDesc<'_>,
     ) -> DeviceResult<render_device::ComputePipelineId> {
-        quiet(|| self.inner.compute_pipeline_request(desc))
+        let mut given = *desc;
+        if self.bare_kernels.is_some_and(|start| desc.label.starts_with(start)) {
+            given.layouts = &[];
+        }
+        quiet(|| self.inner.compute_pipeline_request(&given))
     }
     fn compute_pipeline_state(&self, pipeline: render_device::ComputePipelineId) -> PipelineState {
         quiet(|| self.inner.compute_pipeline_state(pipeline))
