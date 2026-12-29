@@ -176,11 +176,25 @@ fn a_kind_that_states_an_array_draws_with_one_in_slot_10_in_all_four_passes() {
     // other entry changed
     for family in ["gbuffer", "shadows", "localShadows"] {
         let name = format!("{family}/layout/material-arrays");
+        // (a layout a statement: the terrain's kind states slots 10 and 11 both, a layout of its own under the same
+        // label, task D17a; this kind's is the one whose slot 11 is a plain texture)
         let made: Vec<_> = scene
             .device
             .layouts
             .iter()
-            .filter(|(_, label, _)| *label == name)
+            .filter(|(_, label, entries)| {
+                *label == name
+                    && entries.iter().any(|entry| {
+                        entry.binding == bind::own_texture(11)
+                            && matches!(
+                                entry.ty,
+                                BindingType::Texture {
+                                    dimension: TextureViewDimension::D2,
+                                    ..
+                                }
+                            )
+                    })
+            })
             .collect();
         assert_eq!(made.len(), 1, "{name}");
         let dimension = |binding: u32| {

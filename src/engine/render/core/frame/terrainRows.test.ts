@@ -112,7 +112,8 @@ async function frame(s: CoreSurface, world: World): Promise<void> {
 async function scene(turned = 0): Promise<Terrain> {
   const camera = GameObject.create("camera");
   camera.transform!.position.set(40, 30, -10);
-  camera.addBehavior(Camera, { projection: "perspective" } as never);
+  // (no occlusion: the cases count draws on the null device, where a view that occludes starts its colour pass frames later)
+  camera.addBehavior(Camera, { projection: "perspective", occlusionCulling: false } as never);
   const sun = GameObject.create("sun");
   sun.transform!.eulerAngles = [0.9, -0.5, 0];
   sun.addBehavior(Light, { type: "directional", castShadows: true, sun: true } as never);
