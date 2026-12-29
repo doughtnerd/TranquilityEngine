@@ -2507,6 +2507,15 @@ their own entries above.
   `vitest run`, `-u` goes after the path; before it, it takes the path as its value and the whole suite
   runs. The laptop's run list for the exit is drafted
   ([the exit's runs](2026-12-core-frame-cm3-exit-gpu-run.md)); its run commit is named when S0k merges.
+- **FX34 merged (2026-12-29): a cluster mesh is drawn plain until its kernels are made** (K57's kernel
+  gap, the host's). Left for FX35: a bin's own pipelines are asked for only by its first clustered draw,
+  and a failed kernel leaves a hole. Checks on the merged result (S0k running): Vitest 156 files, 1,655
+  passed and 1 failed, `coreClusterDraws.test.ts`' steady-frame allocation case (146 s; 9.5 KB sampled
+  under `clusterRows.ts` `write` and 6.5 KB under `viewRows.ts` `write`); alone the file passes twice in
+  12 s, and the core folder again under the same load passes whole (129 files, 1,356). Read as load
+  (the optimiser starved, as at CM2's exit), **once: a second time it is a task**. `tsc` clean three
+  times; node 467 passed, 2 skipped; names clean. Spot-check: the wait removed fails `clusterWait.test.ts`
+  (restored).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
