@@ -42,7 +42,8 @@
 //! **A kind that says what its vertex is** ([`Hooks::places_vertex`]; `crate::kind`, the vertex contract) places
 //! nothing in the slots: the templates fill the slots' context from its vertex and decide, in one place each, what
 //! of the slots' result is drawn (ruling R132). A module of such a kind with vertex code has the define
-//! [`KIND_WORLD`], under which the templates declare `kind_world()`.
+//! [`KIND_WORLD`], under which the templates declare `kind_world()`. A module with code of a kind that hands its own
+//! tangents has [`OWN_TANGENT`], so slot code can tell its vertices from those of a mesh's bound stream.
 //!
 //! A template that has no context of the slots (it does not include `composer/contexts`) takes module-scope code
 //! (`*.definitions`) only: code for another slot is refused by name ([`FrameError::NoContexts`]), never composed into
@@ -77,7 +78,7 @@ use crate::context::{
 };
 use crate::fill::{check_contributions, fill_guarded, in_vertex, rule, Contribution, FillError, SlotKind};
 use crate::key::ShaderKey;
-use crate::kind::Hooks;
+use crate::kind::{Hooks, OWN_TANGENT};
 use crate::own::{self, Own, OwnError};
 use crate::placed::{has_marker, placed};
 use crate::text::{fnv1a64, fnv1a64_extend};
@@ -610,7 +611,7 @@ impl<'a> Shaders<'a> {
             })
         };
         let of_template = template_define(template.name);
-        let mut slots = [Define::on(""); 7];
+        let mut slots = [Define::on(""); 8];
         let mut slot_count = 0;
         if !codes.is_empty() {
             // the own varyings (R119): declared where the code names them
@@ -624,6 +625,8 @@ impl<'a> Shaders<'a> {
                 (SLOTS_LIGHTING, has(GBUFFER.name)),
                 (OWN_VARYINGS, own),
                 (KIND_WORLD, kind_world),
+                // (the kind's chunk defines it for the template; a slot's text is resolved apart from it)
+                (OWN_TANGENT, request.hooks.own_tangent()),
                 (of_template.as_str(), true),
             ] {
                 if on {

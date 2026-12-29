@@ -354,7 +354,7 @@ describe("shader graphs in the core frame's slots", () => {
 
   it("reads a normal map in the derivatives' frame for a mesh without tangents among ones that have them, where the kind hands its own (K33)", () => {
     // The lines of the graph's normal that a variant with `defines` keeps, as the composer reads a slot's text: by the
-    // defines it is given alone. (`KIND_OWN_TANGENT`, which the template asks by, is a chunk's and never among them.)
+    // defines it is given alone, `KIND_OWN_TANGENT` among them for a kind that hands its own tangents.
     const text = placeGraph(CASES.lit()).code.find((s) => s.slot === "vertex.definitions")!.wgsl;
     const from = text.indexOf("fn mycoGraphNormal("), to = text.indexOf("\n}", from);
     const kept = (...defines: string[]): string => {
@@ -367,12 +367,14 @@ describe("shader graphs in the core frame's slots", () => {
     };
     const fallback = "let screen = mycoTangentFrame(pos, n, uv);\nreturn select(mycoMeshNormal(n, tangent, across, mapped), mycoFaceNormal(screen * mapped), dot(tangent.xyz, tangent.xyz) == 0.0);\n";
     for (const sides of [[], ["TWO_SIDED"]]) {
-      const lines = kept("NORMAL", "TANGENT", "KIND_VERTEX", ...sides);
+      const lines = kept("NORMAL", "TANGENT", "KIND_VERTEX", "KIND_OWN_TANGENT", ...sides);
       expect(lines).toContain(fallback);
       expect(lines).not.toMatch(/\bif\b/); // (derivatives need uniform control flow, which naga does not check)
     }
-    // a mesh that binds its own tangent stream takes no derivative for it
-    expect(kept("NORMAL", "TANGENT")).toMatch(/\{\nlet across = vec3f\(0\.0\);\nreturn mycoMeshNormal\(n, tangent, across, mapped\);\n$/);
+    // a mesh that binds its own tangent stream takes no derivative for it, nor does a kind that binds it (a skin's)
+    for (const kind of [[], ["KIND_VERTEX"]]) {
+      expect(kept("NORMAL", "TANGENT", ...kind)).toMatch(/\{\nlet across = vec3f\(0\.0\);\nreturn mycoMeshNormal\(n, tangent, across, mapped\);\n$/);
+    }
   });
 
   describe("a fragment's value read by vertex code, which Babylon does not compile (T-o)", () => {

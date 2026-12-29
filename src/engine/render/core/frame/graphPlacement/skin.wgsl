@@ -45,7 +45,7 @@ fn mycoGraphNormal(pos: vec3f, n: vec3f, uv: vec2f, tangent: vec4f, mapped: vec3
 #else
   let across = vec3f(0.0);
 #endif
-#ifdef KIND_VERTEX
+#ifdef KIND_OWN_TANGENT
   let screen = mycoTangentFrame(pos, n, uv);
   return select(mycoMeshNormal(n, tangent, across, mapped), mycoFaceNormal(screen * mapped), dot(tangent.xyz, tangent.xyz) == 0.0);
 #else

@@ -289,6 +289,41 @@ fn a_kind_of_the_bound_instance_shows_its_vertex_code_the_bound_matrix_through_t
     }
 }
 
+/// The register's K33: a slot's text is resolved apart from the chunks, by the composer's defines, so the composer
+/// gives it `KIND_OWN_TANGENT` where the kind's vertex chunk writes it: slot code tells a kind that hands its own
+/// tangents (0 for a mesh that had none) from one whose draws bind the mesh's stream, and from a plain mesh.
+#[test]
+fn slot_code_sees_which_kind_hands_its_own_tangents() {
+    const BOUND: &str = "// A kind that binds the stream writes no `#define KIND_OWN_TANGENT`.
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    return kind_bound(*in);
+}
+";
+    const ASKS: &str = "#ifdef KIND_OWN_TANGENT
+fn ember_own() -> f32 { return 1.0; }
+#else
+fn ember_bound() -> f32 { return 0.0; }
+#endif
+";
+    let bound = Hooks::NONE.with(Hook::Vertex, BOUND).with(Hook::CasterVertex, BOUND);
+    let code = [Code::new(Contribution::new("ember", "vertex.definitions", ASKS, &[]))];
+    let shader = Shader { id: 9, name: "graphs/ember", model: ShadingModel::Default, keywords: &[], code: &code };
+    let scene = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV | GeometryVariant::TANGENT).defines();
+    let caster = ["NORMAL", "CUTOUT", "FRAGMENT"].map(Define::on);
+    for (template, defines) in [
+        (&frame::GEOMETRY, &scene[..]),
+        (&frame::COLOUR, &scene[..]),
+        (&frame::CASTER, &caster[..]),
+        (&frame::LOCAL_CASTER, &caster[..]),
+    ] {
+        for (hooks, own) in [(kind_hooks(), true), (bound, false), (Hooks::NONE, false)] {
+            let text = coded(&shader, template, defines, &hooks);
+            assert_eq!(text.contains("fn ember_own()"), own, "{}", template.name);
+            assert_eq!(text.contains("fn ember_bound()"), !own, "{}", template.name);
+        }
+    }
+}
+
 /// The review's K10: a cluster's normal is turned to the world by the templates' `world_normal` (the cofactors: exact
 /// under shear and with a flat axis, ruling R107) in the casters as in the scene passes, by the cluster's own
 /// instance's matrix; no chunk keeps the form that divides each axis by its squared length (up to 62 degrees off

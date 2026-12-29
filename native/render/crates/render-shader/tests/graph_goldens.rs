@@ -16,7 +16,7 @@ use render_shader::frame::{
 };
 use render_shader::geometry::GeometryVariant;
 use render_shader::key::ShaderKey;
-use render_shader::kind::Hooks;
+use render_shader::kind::{Hook, Hooks};
 use render_shader::own::{layout, Field, Own, ValueType, VALUE_TYPES};
 use render_shader::Define;
 
@@ -85,6 +85,11 @@ fn goldens() -> Vec<Golden> {
 impl Golden {
     /// `template`'s text for `defines` with the keywords of `on`, the golden registered as a material's shader.
     fn compose(&self, template: &Template<'_>, defines: &[Define<'_>], on: u64) -> String {
+        self.compose_for(&Hooks::NONE, template, defines, on)
+    }
+
+    /// [`Self::compose`] for the draws of the kind that fills `hooks`.
+    fn compose_for(&self, hooks: &Hooks, template: &Template<'_>, defines: &[Define<'_>], on: u64) -> String {
         const ID: u32 = 0x6d79_636f;
         let keywords: Vec<&str> = self.keywords.iter().map(String::as_str).collect();
         let fields: Vec<Field<'_>> = self.values.iter().map(|(name, ty)| Field { name, ty: *ty }).collect();
@@ -102,7 +107,7 @@ impl Golden {
         let mut key = ShaderKey::new(ID);
         key.features[WORD_KEYWORDS] = on;
         shaders
-            .compose(&Request { template, defines, hooks: &Hooks::NONE, key: &key })
+            .compose(&Request { template, defines, hooks, key: &key })
             .unwrap_or_else(|e| panic!("{} in {} {defines:?} with keywords {on:b}: {e}", self.name, template.name))
             .into_text()
     }
@@ -185,6 +190,41 @@ fn a_graphs_normal_map_is_read_in_the_meshs_own_frame_where_it_has_tangents() {
                 // which face it is, is asked of the derivatives on a two-sided surface alone
                 let asks = text.contains("let across = mycoTangentFrame(");
                 assert_eq!(asks, mesh && bits & V::TWO_SIDED != 0, "{label}");
+            }
+        }
+    }
+}
+
+/// The register's K33: a kind that hands its own tangents hands 0 for a mesh without, which a graph's normal map
+/// reads in the derivatives' frame, as the template's own does (`KIND_OWN_TANGENT`). A kind whose draws bind the
+/// mesh's stream (a skin's) is a mesh with tangents, and its graph takes the mesh's frame with no such question.
+#[test]
+fn a_graphs_normal_map_asks_for_a_missing_tangent_of_a_kind_that_hands_its_own_alone() {
+    use GeometryVariant as V;
+    const BOUND: &str = "fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    return kind_bound(*in);
+}
+";
+    const OWN: &str = "#define KIND_OWN_TANGENT
+fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
+    var kind = kind_bound(*in);
+    kind.tangent = vec4f(0.0);
+    return kind;
+}
+";
+    let goldens = goldens();
+    let lit = goldens.iter().find(|golden| golden.name == "lit").expect("the lit target's golden");
+    for template in [&GEOMETRY, &COLOUR] {
+        for sides in [0, V::TWO_SIDED] {
+            let defines = V::new(V::NORMAL | V::UV | V::TANGENT | sides).defines();
+            for (chunk, own) in [(OWN, true), (BOUND, false)] {
+                let label = format!("{} own {own} sides {sides:#x}", template.name);
+                let text = lit.compose_for(&Hooks::NONE.with(Hook::Vertex, chunk), template, &defines, 0);
+                validated(&label, &text);
+                let asks = "return select(mycoMeshNormal(n, tangent, across, mapped), mycoFaceNormal(screen * mapped), \
+                            dot(tangent.xyz, tangent.xyz) == 0.0);";
+                assert_eq!(text.contains(asks), own, "{label}");
+                assert_eq!(text.contains("return mycoMeshNormal(n, tangent, across, mapped);"), !own, "{label}");
             }
         }
     }
