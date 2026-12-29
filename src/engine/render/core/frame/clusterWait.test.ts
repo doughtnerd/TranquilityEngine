@@ -47,7 +47,7 @@ function bumpy(n: number): LodSource {
   return { streams: { positions, normals, uvs, uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] }, indices: Uint32Array.from(indices), groups: [] };
 }
 
-/** The kernels of a World with a sun in cascades: four for the views, four for the shadow views, five for what the late cull uncovers. */
+/** The cluster kernels of a tier with sun cascades:four for the views, four for the shadow views, five for what the late cull uncovers. */
 const KERNELS = 13;
 
 /** What a frame drew of the grids, and how many of the cluster kernels its device had by its end. */
