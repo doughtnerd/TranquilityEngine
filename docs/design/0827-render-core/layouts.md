@@ -3957,3 +3957,130 @@ maps are the mesh kinds' own.
 `tools/render-core-frame/fixtures/occluded3d/`: a wall, 42 thin instances the test must leave out at both stations
 and 15 it must draw, laid out in Node by the twin's rule, on a tier with an occlusion buffer. Its README says what
 the laptop report must show (the pictures agree; `frame.triangles` lower by 1008 with the cull on).
+
+## 21. Skinned and morphed meshes (task D14 part 1; no revision)
+
+A live row of the skin instance table (21) is deformed once a frame by one compute pass into a range of the skin
+kind's output buffers, and every pass of its drawables reads its vertices there in place of the mesh's own
+(Unreal's GPU skin cache; Babylon's `skinnedMeshes.ts`, `builtinSkinning.ts` and `skinning/skinKernel.ts` are what
+it replaces). The code: `render-core/src/skin/` (records, twin, sources, ranges, WGSL), `passes/kinds/skin.rs` (the
+kind), `shaders/kinds/skin*.wgsl`. No table, column or `ABI_VERSION` moved. Crowds keep their own skinning (R125).
+
+### What a mesh hands over (`mesh_alloc`'s layout word, `passes/geometry.rs`)
+
+- **The layout word:** bits 0 to 15 the vertex layout, bits 16 to 23 the `mesh_streams` bits, **bits 24 to 31 the
+  mesh's morph targets** (1 to 255 with `MORPHS`, 0 without; a word that says otherwise is refused). The top byte is
+  new here: `Mesh.morph_targets` is not written by the host's mesh writer, and the stream's length alone does not
+  say how many targets it holds. The worker carries the word unchanged.
+- **`JOINTS`** (with `JOINTS_8` for eight influences): a vertex's joints as 16-bit values, two a 32-bit word (joint
+  `i` in word `i / 2`, the low half for an even `i`), then one `f32` a weight: 24 bytes a vertex for four
+  influences, 48 for eight.
+- **`MORPHS`:** six `f32` a vertex a target (a position delta, a normal delta; zeros for a delta the target has
+  not), target after target.
+- The streams follow the vertex-buffer streams in bit order. They get no vertex buffer: a committed mesh with
+  either has its interleaved vertices and its `TANGENT`, `JOINTS` and `MORPHS` streams copied, as words, into the
+  **sources** buffer (`skin/kernel/sources`, storage; `skin/sources.rs`): one buffer for every mesh, because the
+  kernel is one dispatch. It grows by a power of two (65 536 words at least, 128 MiB at most) with a copy on the
+  device, in a memory scope (Q34); the buffer before lives two more frames. No memory: named once under
+  `skinSources`, and the meshes draw their rest pose until committed again.
+
+The host's writer is `frame/meshBytes.ts` (`meshLayoutWord`, `fillMesh` with a mesh's `skin` and `morphTargets`).
+
+### The kernel's pass (`skinFrame`, before the shadow maps)
+
+One dispatch a frame, 64 vertices a workgroup (`skin::SPEC`). Group 0:
+
+| Binding | Buffer | What |
+|---|---|---|
+| 0 | sources (given) | every skinned mesh's words |
+| 1 | `skin.palette` | the palette arena as it is at `plan`: 12 `f32` a joint (a 3 × 4 matrix, three rows of four), joint 0 the header |
+| 2 | `skin.weights` | the morph weight list (table 22), `FrameInputs.morph_weight_count` rows; not uploaded when there are none |
+| 3 | `skin.runs` | 16 words a skin instance (below) |
+| 4 | `skin.work` | 2 words a workgroup: the run's index, its first vertex in the run |
+| 5 | now (given) | 48 bytes a vertex: position, normal, tangent (`vec4` each; the tangent's `w` is the handedness, kept) |
+| 6 | previous (given) | 16 bytes a vertex: the position of the frame before |
+
+**A run** (`skin/layout.rs`, words): 0 vertices; 1 the mesh's first word in the sources; 2 its vertex stride in
+words; 3 the normal's word in a vertex; 4, 5, 7 the first word of its tangents, joints and morphs (`NONE`, all
+ones, for a stream it has not); 6 influences (0, 4 or 8); 8 targets read; 9 the palette's first joint (0: none); 10
+its joints; 11 its first morph weight; 12 its first output vertex; 13 flags (`RUN_SEED` = 1); 14, 15 zero.
+
+**The kernel** (`skin/twin.rs` is its CPU twin, line for line): the morph deltas times their weights are added to
+the rest position and normal; then the joints' matrices are blended by their weights and the blend divided by the
+weights' sum (a run with no palette, and a joint past its palette's count, blend the identity; a sum of 1e-6 or
+less keeps the vertex where the morphs left it: zero weights keep the rest pose); the normal and the tangent's
+direction are turned by the blend and
+normalised (a length under 1e-20 keeps the vector), the tangent's `w` passes through, and a mesh with no tangents
+writes zeros. Before it writes `now`, a run that is not seeded copies `now`'s position to `previous`; a seeded run
+writes the new position to both.
+
+**The vectors** (`render-core/tests/skin_vectors.txt`, made by `frame/skinVectors.test.ts` from the old kernel's CPU
+path, `JsSkinRuns`, and held bit for bit by it): four and eight influences, weights that do not sum to 1, a vertex
+of zero weights, a mirrored tangent, a mesh with no tangents, morphs with and without normal deltas, morphs alone.
+`tests/skin_twin.rs` holds the twin to them within 4e-6 (the old path sums in doubles). Nothing in this repository
+executes the WGSL: `tests/skin_wgsl.rs` ties its constants and bindings to the layout, and
+`render-shader/tests/kinds_skin.rs` has naga validate the kernel and the chunks in the four templates.
+
+### The outputs, and who is drawn from them
+
+The kind's own pooled buffers (`skin/kernel/…`), all made in one memory scope:
+
+| Buffer | Bytes | Read by |
+|---|---|---|
+| `now` | 48 a vertex | the draws (group 2, binding 8) and the kernel |
+| `previous` | 16 a vertex | the draws (binding 9) and the kernel |
+| `firsts` | 4 an entry of the casters stage's instance streams | a caster's draw (binding 10) |
+| `worlds`, `fades` | 64 and 4 an entry | a caster's draw, as its instance buffers (bindings 0 and 1) |
+
+- **A range** is a skin instance's mesh's vertex count, first fit, from a first vertex it keeps while the row lives.
+  Vertex 0 is nobody's: a first vertex of 0 means none, and the chunk keeps the mesh's own vertex (the rest pose).
+  Every live row has a range and is deformed every frame, seen or not.
+- **A view's draw** is the mesh kinds' record, but each instance's packed record carries its first output vertex
+  above the geometry flags: `tags.x = flags | first << 8` (`FIRST_SHIFT`; so at most 2²⁴ output vertices). The
+  chunk (`kinds/skin_scene.wgsl`) reads vertex `first + vertex_index` of `now` and `previous`.
+- **A caster's draw** reads its first vertex from `firsts` by its instance's entry, and binds the kind's `worlds`
+  and `fades` as its own instance buffers (`Instances::Buffers`): a shadow pass counts a packed record's first
+  instance from a base no kind is told, so a table by entry is only read right from the kind's own copies.
+- **The mesh's own streams stay bound** in both: the contract's `rest` is the mesh's position, which a hashed
+  cutout hashes (K30).
+- Once the outputs exist, every range of a mesh with `JOINTS` or `MORPHS` is the skin kind's, deformed or not, so a
+  mesh does not change pipelines at its first deformed frame; before, and when they were refused, the mesh kinds
+  draw it (the rest pose).
+- **A batch of such a mesh is never `GPU_CULLED`** (`frame/worldRows.ts` `culledFlags`): section 19's kind draws
+  what it culls from the mesh's own buffers.
+
+### Previous is current (R138)
+
+A run is seeded until the kernel has written its range once: the frame a skin first appears, a range given to
+another skin, and after a device is made again (every range is given again, every run seeded).
+
+### Growth and refusal (Q34)
+
+The outputs are asked for when the live rows' vertices do not fit: a power of two of vertices (4 096 at least; at
+most 128 MiB of `now`, about 2.79 million vertices), in one scope whose answer is taken once a frame. Rows with no
+range draw their rest pose until the device says `Made`; then the old `now` and `previous` are copied across after
+the frame's kernel, and each range keeps its place. `NoMemory` (or a refused call): the new buffers are released,
+`skin` is named once on the error ring with the vertices asked, and they are not asked for again until the
+vertices needed are another number and `KEEP_FRAMES` frames have passed. A steady frame allocates nothing.
+
+### The host (`frame/skinDrawer.ts`), and what the worker needs
+
+A skinned drawable is a held batch of its model mesh, a row of table 21 (`flags` `LIVE`, `mesh`, `palette` (its
+first joint in the arena), `joints`, `morph_first`, `morph_count`) and a drawable row that names it
+(`skin_mesh_instance`, `skin_palette`). The morph weight list (table 22) is written whole every frame from row 0,
+with `FrameInputs.morph_weight_count`. A palette is a run of the arena (`Palettes.allocate`, `writePalette`), laid
+out at its first write. **The worker's core needs:** the arena's bytes of the joints written this frame (protocol
+12's `palette` upload: `joints`, `bytes` of 12 `f32` a joint from the header joint, into the arena at
+`skin_palette_ptr`, before `plan`), tables 21 and 22 with the frame's inputs, and the mesh's layout word and bytes
+unchanged.
+
+### What is not built
+
+A drawable's LOD levels (level 0's mesh at every distance), its skinned bounds (culled by the rest box), impostors
+and fade twins (part 2), `SkinInstance.output` and `Diagnostics.skinned_vertices` (a kind cannot write them).
+
+### The fixtures
+
+`tools/render-core-frame/fixtures/skinned3d/` (four and eight influences, two poses of one mesh, a morphed mesh)
+and `skinmorph3d/` (one mesh morphed and then skinned, three times: the kernel's order). Each README says what the
+laptop's pictures must show.
