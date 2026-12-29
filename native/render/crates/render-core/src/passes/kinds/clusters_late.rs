@@ -8,7 +8,10 @@
 //!    frame's counters are read back ([`ClustersLate::counters`]: both phases', as both count in one record). What
 //!    comes back is the host's too: a `Counters` record of kind `counters_kind::CLUSTERS` on the results ring, whose
 //!    first three values are the instances, the clusters and the triangles drawn, over the camera views
-//!    (`Graphics.frameStats`; `counterLanes.ts`).
+//!    (`Graphics.frameStats`; `counterLanes.ts`), and whose frame is the one that drew them. One in each frame that
+//!    hears an answer (the newest it hears), none in the others: the host keeps the last. So the first frame that
+//!    draws no cluster after such a record says it with a record of its own number and zeros ([`STOPPED_PASS`]),
+//!    and an answer of an earlier frame is published no more. A World that never drew one publishes none.
 //! 3. [`BIN`], under the name `kinds::LATE_AFTER`: the late bins' starts and arguments, and the clusters into
 //!    their slots. The geometry pass's late pass runs after it.
 //! 4. [`STATE_PASS`]: whether the three ran, written for the next frame's early kernels (`clusters_early`'s
@@ -32,6 +35,7 @@
 
 use render_abi::tables::{counters_kind, pass_name};
 use render_abi::Counters;
+use render_device::readback::READBACK_KEEP_FRAMES;
 use render_device::{ComputePipelineDesc, Device, ShaderId};
 
 use super::clusters_early::{
@@ -48,13 +52,18 @@ use crate::clusters::plan::{
 };
 use crate::gpu::Label;
 use crate::graph::spec::{Args, Dispatch, PassSpec, Readback, Repeat, Source, SpecRun, Step};
-use crate::graph::{BufferRange, GraphState, PassId};
+use crate::graph::{BufferRange, GraphState, PassId, PassWork};
 use crate::passes::CoreFrame;
 use crate::pipeline::keys::Pass;
+use crate::results::Results;
 use crate::{Capacities, FrameContext, Status};
 
 /// The graph pass that writes [`LATE_STATE`].
 pub const STATE_PASS: &str = "clustersLateState";
+
+/// The graph pass of the first frame that draws no cluster after counts were published: it uses no resource and
+/// records nothing on the device, and is there for the kind's `execute` to publish the zeros in.
+pub const STOPPED_PASS: &str = "clustersStopped";
 
 pub const WALK_LABEL: &str = "clustersLateWalk/kernel/hierarchy";
 pub const CUT_LABEL: &str = "clustersLateCut/kernel/clusters";
@@ -170,6 +179,12 @@ pub struct ClustersLate {
     bin: SpecRun,
     /// This frame's [`STATE_PASS`].
     state_pass: PassId,
+    /// This frame's [`STOPPED_PASS`].
+    stopped_pass: PassId,
+    /// Whether the record published last says that a cluster was drawn: the host still shows it.
+    shown: bool,
+    /// The frame whose zeros were published last, until an answer of a later one is heard.
+    stopped: Option<u32>,
     /// The frames whose three kernels all ran.
     frames_ran: u32,
     /// The frame's counters last read back, by cluster view: both phases'.
@@ -204,6 +219,47 @@ impl ClustersLate {
         self.cut.idle();
         self.bin.idle();
     }
+
+    /// Publishes what the frame's views drew of the clusters, when last read back (register K-c): the host's frame
+    /// statistics. Not for an answer of a frame before the one that said they stopped (as old as a readback is kept
+    /// at most: an older number is another count of frames).
+    fn publish(&mut self, results: &mut Results) {
+        let frame = self.counted[0].frame;
+        if let Some(stopped) = self.stopped {
+            if (1..=READBACK_KEEP_FRAMES).contains(&stopped.wrapping_sub(frame)) {
+                return;
+            }
+            self.stopped = None;
+        }
+        let sum = |word: usize| {
+            self.counted
+                .iter()
+                .fold(0u32, |sum, view| sum.saturating_add(view.words[word]))
+        };
+        let drawn = [
+            sum(COUNTER_VISIBLE_INSTANCES),
+            sum(COUNTER_VISIBLE_CLUSTERS),
+            sum(COUNTER_TRIANGLES),
+        ];
+        self.shown = drawn != [0; 3];
+        push(results, frame, drawn);
+    }
+
+    /// Publishes that frame `frame` draws no cluster: known without the GPU, so nothing is waited for.
+    fn publish_stopped(&mut self, results: &mut Results, frame: u32) {
+        self.shown = false;
+        self.stopped = Some(frame);
+        push(results, frame, [0; 3]);
+    }
+}
+
+/// The clusters' record of `frame`: the instances, the clusters and the triangles drawn (`counterLanes.ts`).
+fn push(results: &mut Results, frame: u32, [instances, clusters, triangles]: [u32; 3]) {
+    results.push(&Counters {
+        frame,
+        kind: counters_kind::CLUSTERS,
+        values: [instances, clusters, triangles, 0, 0, 0, 0, 0],
+    });
 }
 
 impl Kind for ClustersLate {
@@ -223,10 +279,13 @@ impl Kind for ClustersLate {
     }
 
     fn passes_wanted(&self, before: Pass, _graph: &GraphState, frame: &FrameContext) -> usize {
-        if before == Self::BEFORE && plan::Plan::wanted(frame) {
+        if before != Self::BEFORE {
+            0
+        } else if plan::Plan::wanted(frame) {
+            // the state's pass, or the stopped one in place of all of them
             1 + SPECS.iter().map(|spec| spec.passes()).sum::<usize>()
         } else {
-            0
+            usize::from(self.shown)
         }
     }
 
@@ -235,12 +294,18 @@ impl Kind for ClustersLate {
             return;
         }
         self.state_pass = PassId::NONE;
+        self.stopped_pass = PassId::NONE;
         let mut rows = [0u32; plan::VIEWS_MOST];
         let views = cluster_views(setup.frame, &mut rows);
         // the early kind made this frame's records, and the pyramid's kind its pyramid: both are bound below
         let made = setup.graph.created(LATE_VIEWS) && setup.graph.created(PYRAMID);
         if !made || views == 0 {
             self.idle();
+            if self.shown {
+                let mut pass = setup.graph.add_pass(STOPPED_PASS);
+                pass.work(PassWork::Copy);
+                self.stopped_pass = pass.id();
+            }
             return;
         }
         let repeats = [Repeat::ONCE; plan::VIEWS_MOST];
@@ -285,18 +350,11 @@ impl Kind for ClustersLate {
                     }
                 }
             });
-            // the host's frame statistics (register K-c): the camera views' counts summed, as they were read back
-            if heard {
-                let sum = |word: usize| counted.iter().fold(0u32, |sum, view| sum.saturating_add(view.words[word]));
-                let mut values = [0u32; 8];
-                values[0] = sum(COUNTER_VISIBLE_INSTANCES);
-                values[1] = sum(COUNTER_VISIBLE_CLUSTERS);
-                values[2] = sum(COUNTER_TRIANGLES);
-                frame.frame.results.push(&Counters {
-                    frame: counted[0].frame,
-                    kind: counters_kind::CLUSTERS,
-                    values,
-                });
+            if run.has(self.stopped_pass) {
+                let now = frame.frame.settings.frame;
+                self.publish_stopped(&mut frame.frame.results, now);
+            } else if heard {
+                self.publish(&mut frame.frame.results);
             }
         }
         if run.first {

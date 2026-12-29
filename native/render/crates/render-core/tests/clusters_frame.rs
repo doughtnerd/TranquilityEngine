@@ -1236,6 +1236,149 @@ fn what_the_views_counters_say_is_drawn_reaches_the_host_as_a_counters_record() 
     assert!(of_them.frame < now && of_them.frame + 6 >= now, "of frame {}, read by {now}", of_them.frame);
 }
 
+/// The buffer the cuts of `world` count in, once it is warm.
+fn counted_in(world: &mut World, kinds: &mut BuiltIn) -> BufferId {
+    let log = world.next(kinds);
+    bound(world, computes(&log, LATE_CUT_LABEL)[0], 7)
+}
+
+/// What [`counting_frame`]'s kernels count in frame `frame`: numbers no other frame's are.
+fn counts_of(frame: u32) -> [u32; 8] {
+    [frame, 1_000 + frame, 100_000 + frame, 0, 0, 0, 0, 0]
+}
+
+/// One frame whose kernels count [`counts_of`] it in `counted`: its number, and the clusters' records it published
+/// (the ring is read whole after each frame, as the host reads it).
+fn counting_frame(world: &mut World, kinds: &mut BuiltIn, counted: BufferId) -> (u32, Vec<Counters>) {
+    world.begin();
+    let frame = world.scene.host.core.frame.settings.frame;
+    let mut words = [0u32; COUNTERS_WORDS];
+    let [instances, clusters, triangles, ..] = counts_of(frame);
+    words[COUNTER_VISIBLE_INSTANCES] = instances;
+    words[COUNTER_VISIBLE_CLUSTERS] = clusters;
+    words[COUNTER_TRIANGLES] = triangles;
+    world.scene.device.kernels_wrote = Some((counted, le(&words)));
+    assert_eq!(world.end(kinds), render_core::Status::Ok);
+    (frame, take_cluster_counters(world))
+}
+
+/// One frame no kernel counts in: as [`counting_frame`].
+fn quiet_frame(world: &mut World, kinds: &mut BuiltIn) -> (u32, Vec<Counters>) {
+    world.frame(kinds);
+    (world.scene.host.core.frame.settings.frame, take_cluster_counters(world))
+}
+
+/// [`cluster_counters`], and every record of the ring read.
+fn take_cluster_counters(world: &mut World) -> Vec<Counters> {
+    let records = cluster_counters(world);
+    render_core::results::results_ack(&mut world.scene.host.core.frame.results, u32::MAX);
+    records
+}
+
+#[test]
+fn a_counters_record_is_of_the_frame_it_names_at_every_readback_latency_and_none_is_said_unheard() {
+    for latency in [Some(1), Some(2), Some(3), Some(6), None] {
+        let mut kinds = BuiltIn::default();
+        let mut world = World::new(&mut kinds);
+        world.warm(&mut kinds);
+        let counted = counted_in(&mut world, &mut kinds);
+        // what was asked at the device's first latency is heard before the frames below
+        world.scene.device.inner.set_readback_latency(latency);
+        for _ in 0..12 {
+            counting_frame(&mut world, &mut kinds, counted);
+        }
+        let mut said = Vec::new();
+        for _ in 0..24 {
+            let (now, records) = counting_frame(&mut world, &mut kinds, counted);
+            assert!(records.len() <= 1, "at {latency:?}: {records:?} in frame {now}");
+            for record in records {
+                assert_eq!(record.values, counts_of(record.frame), "at {latency:?}: another frame's counts");
+                let late = latency.expect("a device that never answers was heard");
+                assert_eq!(now - record.frame, late, "at {latency:?}: the newest answer");
+                assert_eq!(late_words(&kinds), record.values[..3], "at {latency:?}: the last answer heard");
+                said.push(record.frame);
+            }
+        }
+        assert!(said.is_sorted_by(|before, after| before < after), "at {latency:?}: {said:?}");
+        // two answers are on their way at most: a device `n` frames late is asked in two frames of `n`
+        let least = latency.map_or(0, |late| (24 * 2 / late.max(2) as usize) - 2);
+        assert!(said.len() >= least, "at {latency:?}: {said:?}");
+    }
+}
+
+/// The three counts the late kind holds of the first view.
+fn late_words(kinds: &BuiltIn) -> [u32; 3] {
+    let words = late(kinds).counters(0).words;
+    [COUNTER_VISIBLE_INSTANCES, COUNTER_VISIBLE_CLUSTERS, COUNTER_TRIANGLES].map(|word| words[word])
+}
+
+#[test]
+fn clusters_that_stop_drawing_are_said_as_zeros_once_and_no_older_answer_after() {
+    // the host keeps the last record's counts until the next: `FrameStats` says 0 where clusters don't draw
+    type Turn = fn(&mut World);
+    let turns: [(&str, Turn, Turn); 3] = [
+        (
+            "hidden",
+            |world| world.flags(drawable_flags::CLUSTERED),
+            |world| world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED),
+        ),
+        ("no pass draws clusters", |world| world.clusters = false, |world| world.clusters = true),
+        ("the model gone", |world| world.data(0), |world| world.data(world.token)),
+    ];
+    for latency in [1, 2, 4] {
+        // stopped for less time than the answers on their way take, and for longer than a device keeps one
+        for idle in [1, 2, 12] {
+            for (name, stop, start) in turns {
+                let what = format!("{name}, at {latency}, for {idle}");
+                let mut kinds = BuiltIn::default();
+                let mut world = World::new(&mut kinds);
+                world.warm(&mut kinds);
+                let counted = counted_in(&mut world, &mut kinds);
+                world.scene.device.inner.set_readback_latency(Some(latency));
+                for _ in 0..12 {
+                    counting_frame(&mut world, &mut kinds, counted);
+                }
+
+                stop(&mut world);
+                // no kernel runs from here, and the buffer they count in is given back after a while
+                world.scene.device.kernels_wrote = None;
+                let (stopped, records) = quiet_frame(&mut world, &mut kinds);
+                let last = records.last().unwrap_or_else(|| panic!("{what}: nothing said"));
+                assert_eq!((last.frame, last.values), (stopped, [0; 8]), "{what}");
+                assert_eq!(records.len(), 1, "{what}: {records:?}");
+                for _ in 1..idle {
+                    let (_, records) = quiet_frame(&mut world, &mut kinds);
+                    assert_eq!(records, [], "{what}: said once");
+                }
+
+                // drawn again: the counts of the frames after, and never one of before the stop (the first frame's
+                // are zeros here: it shows which buffer the kernels count in now)
+                start(&mut world);
+                let counted = counted_in(&mut world, &mut kinds);
+                let first = world.scene.host.core.frame.settings.frame;
+                let mut said = take_cluster_counters(&mut world);
+                for _ in 0..16 {
+                    said.extend(counting_frame(&mut world, &mut kinds, counted).1);
+                }
+                assert!(said.len() > 2, "{what}: {said:?}");
+                for record in said {
+                    assert!(record.frame > stopped, "{what}: frame {} after {stopped}", record.frame);
+                    let counts = if record.frame == first { [0; 8] } else { counts_of(record.frame) };
+                    assert_eq!(record.values, counts, "{what}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_world_that_never_drew_a_cluster_publishes_no_counters_record() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    world.warm(&mut kinds);
+    assert_eq!(cluster_counters(&mut world), []);
+}
+
 #[test]
 fn what_the_marks_say_of_a_page_is_written_in_its_row_by_the_next_frame() {
     let mut kinds = BuiltIn::default();
