@@ -116,6 +116,16 @@ fn the_file_holds_what_the_twin_answers() {
     let of_hole = [cube([0.3, -0.3, 20.0], 1.0), cube([-12.0, 8.0, 20.0], 0.5)];
     assert_eq!(boxes(&mut out, "a hole in the wall", &block, &pyramid, &of_hole), 1);
 
+    // a deep box over or under the middle, whose near corners alone reach the open row
+    for (row, name) in [(8, "above"), (23, "below")] {
+        let open = |pixel: u32| if pixel / SIZE[0] == row { 1.0 } else { depth(&clip(false), 10.0) };
+        let drawn: Vec<f32> = (0..SIZE[0] * SIZE[1]).map(open).collect();
+        let mut pyramid = Vec::new();
+        pyramid_build(&drawn, SIZE[0], SIZE[1], &mut pyramid);
+        let deep = [([-1.0, 4.0, 20.0], [1.0, 10.0, 60.0]), ([-1.0, -10.0, 20.0], [1.0, -4.0, 60.0])];
+        assert_eq!(boxes(&mut out, &format!("an open row {name} the middle"), &block, &pyramid, &deep), 1);
+    }
+
     let pyramid = wall(false, 0, 10.0);
     let edges = [
         ([15.0, -1.0, 19.5], [17.0, 1.0, 20.5]),
@@ -172,7 +182,9 @@ fn the_file_holds_what_the_twin_answers() {
             let part = |step: u32, of: u32| (k * step % of) as f32 / of as f32 * 1.9 - 0.95;
             let half = [0.01, 0.04, 0.12, 0.4][k as usize / 6 % 4];
             let lo = [(part(5, 17) - half) * across, (part(7, 13) - half) * across, away];
-            let hi = [(part(5, 17) + half) * across, (part(7, 13) + half) * across, away + 0.5];
+            // (every third one deep: its far corners are elsewhere in the picture)
+            let deep = if k % 3 == 0 { 20.0 } else { 0.5 };
+            let hi = [(part(5, 17) + half) * across, (part(7, 13) + half) * across, away + deep];
             asked.push((lo, hi));
         }
         let what = if orthographic { "orthographic" } else { "perspective" };

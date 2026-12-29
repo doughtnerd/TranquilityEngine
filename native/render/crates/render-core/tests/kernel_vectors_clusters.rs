@@ -92,6 +92,9 @@ fn the_culls_tests() {
     let instances = [instance(IDENTITY, 0), instance(translation([0.0, 1.5, 0.0]), 1), turned()];
     let mut small = view([1.0, 0.0, 400.0], 2);
     small[VIEW_MIN_SIZE] = 0.0023f32.to_bits();
+    // a quarter of the distance to a box's middle: 0.27 of it for the first group's, 0.23 of the way to its corner
+    let mut large = view([1.0, 0.0, 3.0], 2);
+    large[VIEW_MIN_SIZE] = 0.25f32.to_bits();
     let mut six = view([1.0, 0.0, 3.0], 2);
     six[VIEW_PLANE_COUNT] = 40;
     let mut shadow = orthographic([1.0, 0.0, 6.0]);
@@ -103,14 +106,15 @@ fn the_culls_tests() {
         ("beside the second group", view([-0.4, 0.0, 0.7], 2)),
         ("within the model", view([0.3, -0.6, 0.2], 2)),
         ("a smallest size", small),
+        ("a smallest size close up", large),
         ("more planes than a block holds", six),
         ("orthographic", shadow),
     ];
     // both answers of each test are among the cases
     let mut seen = [[0usize; 2]; 4];
-    // (a map that is short of the second instance's second surface, and names a bin the view has not)
+    // (a map that ends before the second instance's third surface, and names the first bin the view has not)
     let mut bins = bin_map(2);
-    bins.extend([5, 0]);
+    bins.extend([2, 1]);
     for (name, block) in &views {
         out.case(name);
         out.bind("view", block);
@@ -226,11 +230,22 @@ fn the_test_against_the_pyramid() {
         seen.ask(&format!("open in column {column} of 21"), &camera, true, &open, &boxes);
     }
 
+    // a deep box over or under the middle, whose near corners alone reach the open row
+    let size = [64u32, 32];
+    let camera = testing(view([0.0; 3], 1), size, 0);
+    let deep = [-10.0f32, 4.0].map(|y| Bounds { lo: [-1.0, y, -60.0], hi: [1.0, y + 6.0, -20.0] });
+    for (row, name) in [(8, "above"), (23, "below")] {
+        let open = pyramid_of(size, &|texel| if texel / size[0] == row { 900.0 } else { 10.0 });
+        seen.ask(&format!("an open row {name} the middle"), &camera, true, &open, &deep);
+    }
+
     // when a view tests at all
     let size = [64, 64];
     let camera = testing(view([1.0, 0.0, 6.0], 1), size, 0);
     let wall = pyramid_of(size, &|_| 2.0);
-    let ahead = [Bounds { lo: [-0.5; 3], hi: [2.5, 0.5, 0.5] }];
+    // behind the wall; and just behind it, inside the test's margin (0.2 % and 5 cm: seen) and past it
+    let before = |metres: f32| Bounds { lo: [0.9, -0.1, 3.0], hi: [1.1, 0.1, 6.0 - metres] };
+    let ahead = [Bounds { lo: [-0.5; 3], hi: [2.5, 0.5, 0.5] }, before(2.03), before(2.06), before(2.5)];
     seen.ask("a wall", &camera, true, &wall, &ahead);
     seen.ask("the late kernels did not run", &camera, false, &wall, &[]);
     seen.ask("a pyramid never written", &camera, true, &vec![0.0; wall.len()], &[]);
@@ -269,8 +284,10 @@ fn the_test_against_the_pyramid() {
                 let part = |step: u32, of: u32| (k * step % of) as f32 / of as f32 * 1.9 - 0.95;
                 let half = [0.01, 0.04, 0.12, 0.4][k as usize / 6 % 4];
                 let centre = [part(5, 17), part(7, 13)];
+                // (every third one deep: its far corners are elsewhere in the picture)
+                let deep = if k % 3 == 0 { 20.0 } else { 0.5 };
                 Bounds {
-                    lo: [eye[0] + (centre[0] - half) * wide, eye[1] + (centre[1] - half) * wide, eye[2] - away - 0.5],
+                    lo: [eye[0] + (centre[0] - half) * wide, eye[1] + (centre[1] - half) * wide, eye[2] - away - deep],
                     hi: [eye[0] + (centre[0] + half) * wide, eye[1] + (centre[1] + half) * wide, eye[2] - away],
                 }
             })

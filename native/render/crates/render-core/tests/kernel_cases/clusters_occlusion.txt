@@ -118,6 +118,32 @@ call occluded : c0f99999 bf000000 c1200419 c07fffff 3f000000 c1200000 : 1
 call occluded : c0f99999 bf000000 c1200419 4019999a 3f000000 c1200000 : 0
 call occluded : c07fffff bf000000 c1200419 41166667 3f000000 c1200000 : 0
 call occluded : c0c00000 bf000000 c1200419 c07fffff 3f000000 c1200000 : 1
+case an open row above the middle
+bind view : 3f3504f3 0 bf3504f3 0 bf3504f3 0 bf3504f3 0 0 3f3504f3 bf3504f3 0 0 bf3504f3 bf3504f3 0*3 bf800000 bdcccccd 0 0 3f800000 4479fbc8 0*24 3f800000 0*4 3f800000 0*4 bf800347 bf800000 0 0 bdccd20b 0 3f800000 0*4 3f800000 0*4 bf800347 bf800000 0 0 bdccd20b 0*5 43b40000 3f800000 3dcccccd 0 6 2 0 1 0 40 0*3 ffffffff 1 0 40 20 c11ffbe7 41200000 0 2aa 0 0
+bind late_state : 1 0*3
+bind pyramid : 3f7d7721*128 3f7fff46*32 3f7d7721*384 3f7fff46*16 3f7d7721*88 3f7fff46*8 3f7d7721*16 3f7fff46*4 3f7d7721*4 3f7fff46*3
+bind instances : 3f666666 3f8a3d71 3f050481 0 becccccd 3dcccccd 3ef837b5 0 bf050481 3f99999a bfc00000 0 3f333333 be99999a bfa00000 3f800000 3f800000 0*4 3f800000 0*4 3f800000 0 3e800000 0 bf800000 3f800000 0*4 3e4ccccc bf4ccccd bfe00000 40000000 404ccccd 3e4ccccc bf400000 0 1 3 1 0
+call is_late : : 0
+call seen_world : 0 : 3f800000 0*4 3f800000 0*4 3f800000 0 3e800000 0 bf800000 3f800000
+call tests_occlusion : 0 : 0
+call tests_occlusion : 1 : 0
+call tests_occlusion : 2 : 1
+call tests_occlusion : 3 : 1
+call occluded : bf800000 c1200000 c2700000 3f800000 c0800000 c1a00000 : 1
+call occluded : bf800000 40800000 c2700000 3f800000 41200000 c1a00000 : 0
+case an open row below the middle
+bind view : 3f3504f3 0 bf3504f3 0 bf3504f3 0 bf3504f3 0 0 3f3504f3 bf3504f3 0 0 bf3504f3 bf3504f3 0*3 bf800000 bdcccccd 0 0 3f800000 4479fbc8 0*24 3f800000 0*4 3f800000 0*4 bf800347 bf800000 0 0 bdccd20b 0 3f800000 0*4 3f800000 0*4 bf800347 bf800000 0 0 bdccd20b 0*5 43b40000 3f800000 3dcccccd 0 6 2 0 1 0 40 0*3 ffffffff 1 0 40 20 c11ffbe7 41200000 0 2aa 0 0
+bind late_state : 1 0*3
+bind pyramid : 3f7d7721*352 3f7fff46*32 3f7d7721*208 3f7fff46*16 3f7d7721*48 3f7fff46*8 3f7d7721*12 3f7fff46*7
+bind instances : 3f666666 3f8a3d71 3f050481 0 becccccd 3dcccccd 3ef837b5 0 bf050481 3f99999a bfc00000 0 3f333333 be99999a bfa00000 3f800000 3f800000 0*4 3f800000 0*4 3f800000 0 3e800000 0 bf800000 3f800000 0*4 3e4ccccc bf4ccccd bfe00000 40000000 404ccccd 3e4ccccc bf400000 0 1 3 1 0
+call is_late : : 0
+call seen_world : 0 : 3f800000 0*4 3f800000 0*4 3f800000 0 3e800000 0 bf800000 3f800000
+call tests_occlusion : 0 : 0
+call tests_occlusion : 1 : 0
+call tests_occlusion : 2 : 1
+call tests_occlusion : 3 : 1
+call occluded : bf800000 c1200000 c2700000 3f800000 c0800000 c1a00000 : 0
+call occluded : bf800000 40800000 c2700000 3f800000 41200000 c1a00000 : 1
 case a wall
 bind view : 3f3504f3 0 bf3504f3 40624630 bf3504f3 0 bf3504f3 409e6455 0 3f3504f3 bf3504f3 4087c3b7 0 bf3504f3 bf3504f3 4087c3b7 0 0 bf800000 40bccccc 0 0 3f800000 44787be1 0*24 3f800000 0*4 3f800000 0*4 bf800347 bf800000 bf800000 0 40bcd1a2 40c00000 3f800000 0*4 3f800000 0*4 bf800347 bf800000 bf800000 0 40bcd1a2 40c00000 3f800000 0 40c00000 0 43b40000 3f800000 3dcccccd 0 6 2 0 1 0 40 0*3 ffffffff 1 0 40 40 c11ffbe7 41200000 0 554 0 0
 bind late_state : 1 0*3
@@ -130,6 +156,9 @@ call tests_occlusion : 1 : 0
 call tests_occlusion : 2 : 1
 call tests_occlusion : 3 : 1
 call occluded : bf000000*3 40200000 3f000000 3f000000 : 1
+call occluded : 3f666666 bdcccccd 40400000 3f8ccccd 3dcccccd 407e147b : 0
+call occluded : 3f666666 bdcccccd 40400000 3f8ccccd 3dcccccd 407c28f6 : 1
+call occluded : 3f666666 bdcccccd 40400000 3f8ccccd 3dcccccd 40600000 : 1
 case the late kernels did not run
 bind view : 3f3504f3 0 bf3504f3 40624630 bf3504f3 0 bf3504f3 409e6455 0 3f3504f3 bf3504f3 4087c3b7 0 bf3504f3 bf3504f3 4087c3b7 0 0 bf800000 40bccccc 0 0 3f800000 44787be1 0*24 3f800000 0*4 3f800000 0*4 bf800347 bf800000 bf800000 0 40bcd1a2 40c00000 3f800000 0*4 3f800000 0*4 bf800347 bf800000 bf800000 0 40bcd1a2 40c00000 3f800000 0 40c00000 0 43b40000 3f800000 3dcccccd 0 6 2 0 1 0 40 0*3 ffffffff 1 0 40 40 c11ffbe7 41200000 0 554 0 0
 bind late_state : 0*4
@@ -164,6 +193,9 @@ call tests_occlusion : 1 : 0
 call tests_occlusion : 2 : 1
 call tests_occlusion : 3 : 1
 call occluded : bf000000*3 40200000 3f000000 3f000000 : 1
+call occluded : 3f666666 bdcccccd 40400000 3f8ccccd 3dcccccd 407e147b : 0
+call occluded : 3f666666 bdcccccd 40400000 3f8ccccd 3dcccccd 407c28f6 : 1
+call occluded : 3f666666 bdcccccd 40400000 3f8ccccd 3dcccccd 40600000 : 1
 case a view that does not ask
 bind view : 3f3504f3 0 bf3504f3 40624630 bf3504f3 0 bf3504f3 409e6455 0 3f3504f3 bf3504f3 4087c3b7 0 bf3504f3 bf3504f3 4087c3b7 0 0 bf800000 40bccccc 0 0 3f800000 44787be1 0*24 3f800000 0*4 3f800000 0*4 bf800347 bf800000 bf800000 0 40bcd1a2 40c00000 3f800000 0*4 3f800000 0*4 bf800347 bf800000 bf800000 0 40bcd1a2 40c00000 3f800000 0 40c00000 0 43b40000 3f800000 3dcccccd 0 6 0 0 1 0 40 0*3 ffffffff 1 0*3 c11ffbe7 41200000 0*4
 bind late_state : 1 0*3
@@ -197,76 +229,76 @@ call tests_occlusion : 0 : 0
 call tests_occlusion : 1 : 0
 call tests_occlusion : 2 : 1
 call tests_occlusion : 3 : 1
-call occluded : c0b7ae14 c0cfae14 c0a00000 c0b3851f c0cb851f c0900000 : 0
+call occluded : c0b7ae14 c0cfae14 c1c40000 c0b3851f c0cb851f c0900000 : 0
 call occluded : c04713e0 3ea2a8b0 c0f00000 c03b8ec2 3efed1a4 c0e00000 : 0
 call occluded : 401e1e1e c126c4ec c1300000 402e1e1f c122c4ec c1280000 : 1
-call occluded : 41287d4b 402b7888 c1480000 412cf82c 403d640d c1400000 : 0
+call occluded : 41287d4b 402b7888 c2000000 412cf82c 403d640d c1400000 : 0
 call occluded : c191eded c1a23f04 c1e40000 c18d2121 c19d7237 c1e00000 : 1
 call occluded : c0b84844 42060bd2 c2bb0000 c076f6f0 420da56b c2ba0000 : 1
-call occluded : 40609563 c07570a4 c0a00000 4080ee88 c05428f6 c0900000 : 0
+call occluded : 40609563 c07570a4 c1c40000 4080ee88 c05428f6 c0900000 : 0
 call occluded : c0ecee88 407f9b2c c0f00000 c0d5e44a 4096d7d4 c0e00000 : 0
 call occluded : c05f8785 c0aa2761 c1300000 c01f8786 c08a2762 c1280000 : 1
-call occluded : 40768356 41065cf3 c1480000 409f18b5 41184879 c1400000 : 0
+call occluded : 40768356 41065cf3 c2000000 409f18b5 41184879 c1400000 : 0
 call occluded : 41c39394 c1006e46 c1e40000 41d6c6c8 c0b40fc2 c1e00000 : 1
 call occluded : c24c5151 4290a17a c2bb0000 c22deaea 429fd4ae c2ba0000 : 1
-call occluded : 3daa776c bfc0a3d6 c0a00000 3fd2558b 3d6147c8 c0900000 : 0
+call occluded : 3daa776c bfc0a3d6 c1c40000 3fd2558b 3d6147c8 c0900000 : 0
 call occluded : 409e79ac c11e147a c0f00000 40e39865 c0f70a3d c0e00000 : 0
 call occluded : c1214b4b bf56274d c1300000 c0e29696 400a762d c1280000 : 0
-call occluded : c061bb56 c152f108 c1480000 be2b1180 c11d2e79 c1400000 : 0
+call occluded : c061bb56 c152f108 c2000000 be2b1180 c11d2e79 c1400000 : 0
 call occluded : 410a2a2c 402e85f0 c1e40000 417d5d5f 411ed4af c1e00000 : 0
 call occluded : c2ca4ccc c29442f4 c2bb0000 c29cb333 c24d52b5 c2ba0000 : 0
-call occluded : c0949090 bef33330 c0a00000 3f0eaeb0 40973334 c0900000 : 0
+call occluded : c0949090 bef33330 c1c40000 3f0eaeb0 40973334 c0900000 : 0
 call occluded : bfcbabac c10742f4 c0f00000 40b37b7c bfa07e06 c0e00000 : 0
 call occluded : 40929698 3f927625 c1300000 41694b4d 41324ec5 c1280000 : 0
-call occluded : c15b4b4c c12f7236 c1480000 c020605f 3e703f2c c1400000 : 0
+call occluded : c15b4b4c c12f7236 c2000000 c020605f 3e703f2c c1400000 : 0
 call occluded : c152d2d2 40ef627a c1e40000 412d2d2e 41fbd89f c1e00000 : 0
 call occluded : 41247879 c26c4ec4 c2bb0000 42ac8f10 41876276 c2ba0000 : 1
-call occluded : c0a06ed5 409d1eb9 c0a00000 c09c45df 40a147ae c0900000 : 0
+call occluded : c0a06ed5 409d1eb9 c1c40000 c09c45df 40a147ae c0900000 : 0
 call occluded : c006b37f bf7f68c0 c0f00000 bff65cc2 bf515446 c0e00000 : 0
 call occluded : 4077878d c1440000 c1300000 4083c3c6 c1400000 c1280000 : 1
-call occluded : 41418654 3f22116c c1480000 41460135 3f69bf80 c1400000 : 1
+call occluded : 41418654 3f22116c c2000000 41460135 3f69bf80 c1400000 : 0
 call occluded : c16e3634 c1c552b4 c1e40000 c1649c9c c1c085e8 c1e00000 : 1
 call occluded : 409b7b84 419d03f3 c2bb0000 40d84850 41ac3727 c2ba0000 : 1
-call occluded : 408789f0 c0991eb9 c0a00000 40982dc7 c0887ae1 c0900000 : 0
+call occluded : 408789f0 c0991eb9 c1c40000 40982dc7 c0887ae1 c0900000 : 0
 call occluded : c0ccbe58 402b6beb c0f00000 c0b5b41a 40598065 c0e00000 : 0
 call occluded : c0061e1e c0e49d8a c1300000 bf8c3c3e c0c49d8a c1280000 : 1
-call occluded : 40ad53bc 40cb3fcd c1480000 40d12ac6 40ef16d8 c1400000 : 1
+call occluded : 40ad53bc 40cb3fcd c2000000 40d12ac6 40ef16d8 c1400000 : 0
 call occluded : c1e9999a c14695a8 c1e40000 c1d66666 c1202f42 c1e00000 : 1
 call occluded : c221d8d8 4269b91d c2bb0000 c2037272 42840fc2 c2ba0000 : 1
-call occluded : 3f4f48e4 c01d1eb8 c0a00000 4017a943 bf651eb9 c0900000 : 0
+call occluded : 3f4f48e4 c01d1eb8 c1c40000 4017a943 bf651eb9 c0900000 : 0
 call occluded : 40bea9de 40bcf29c c0f00000 4101e44c 410108aa c0e00000 : 0
 call occluded : c10af0f1 c02a7627 c1300000 c0b5e1e1 3eac4ecc c1280000 : 0
-call occluded : bffb2e60 c173ae14 c1480000 3fb2e61b c13deb85 c1400000 : 0
+call occluded : bffb2e60 c173ae14 c2000000 3fb2e61b c13deb85 c1400000 : 0
 call occluded : 413fcfd0 bfd42f29 c1e40000 41998182 40b15a9c c1e00000 : 0
 call occluded : c2b51090 c2b007e0 c2bb0000 c28776f6 c2826e46 c2ba0000 : 1
-call occluded : c07aa2a2 bfb66663 c0a00000 3fa45456 4071999c c0900000 : 0
+call occluded : c07aa2a2 bfb66663 c1c40000 3fa45456 4071999c c0900000 : 0
 call occluded : bf15d5ca c11c4ec5 c0f00000 40d3abae c0246e47 c0e00000 : 0
 call occluded : 40bf4b4c bf2ec4e9 c1300000 417fa5a6 411513b2 c1280000 : 0
-call occluded : c1424241 c1502f43 c1480000 bf70f0e4 bfe7e07c c1400000 : 0
+call occluded : c1424241 c1502f43 c2000000 bf70f0e4 bfe7e07c c1400000 : 0
 call occluded : c11d2d2c 40462760 c1e40000 4162d2d4 41d8c4ed c1e00000 : 0
 call occluded : 41a72d2c c291ec4e c2bb0000 42c1cb4b 40427638 c2ba0000 : 0
-call occluded : c0892f96 407d70a6 c0a00000 c08506a0 4082e148 c0900000 : 0
+call occluded : c0892f96 407d70a6 c1c40000 c08506a0 4082e148 c0900000 : 0
 call occluded : bf8ca641 c0140974 c0f00000 bf6b3804 c0088455 c0e00000 : 0
 call occluded : 40a8787a 411ac4ed c1300000 40b0787a 411ec4ed c1280000 : 1
-call occluded : c14f0a3d bfb4dfb2 c1480000 c14a8f5c bf9108a8 c1400000 : 1
+call occluded : c14f0a3d bfb4dfb2 c2000000 c14a8f5c bf9108a8 c1400000 : 0
 call occluded : c1389090 c1e86666 c1e40000 c12ef6f7 c1e3999a c1e00000 : 1
 call occluded : 41779fa0 40b7c110 c2bb0000 418b0304 40f48ddc c2ba0000 : 1
-call occluded : 409ec930 c0b7851f c0a00000 40af6d08 c0a6e147 c0900000 : 0
+call occluded : 409ec930 c0b7851f c1c40000 40af6d08 c0a6e147 c0900000 : 0
 call occluded : c0ac8e28 3fae7953 c0f00000 c09583ea 40055124 c0e00000 : 0
 call occluded : bf32d2ce c10f89d9 c1300000 3e9a5a62 c0ff13b1 c1280000 : 1
-call occluded : 40df65cd 4089c5b7 c1480000 41019e6c 40ad9cc1 c1400000 : 1
+call occluded : 40df65cd 4089c5b7 c2000000 41019e6c 40ad9cc1 c1400000 : 0
 call occluded : c1cec6c7 c1865e86 c1e40000 c1bb9393 c16656a5 c1e00000 : 0
 call occluded : c1eec0bf 42322f43 c2bb0000 c1b1f3f3 425095aa c2ba0000 : 1
-call occluded : 3fc4a173 c059eb84 c0a00000 404627c4 bfec28f4 c0900000 : 0
+call occluded : 3fc4a173 c059eb84 c1c40000 404627c4 bfec28f4 c0900000 : 0
 call occluded : 40deda0e 4092dafc c0f00000 4111fc63 40d7f9b4 c0e00000 : 0
 call occluded : c0e92d2c c08fb13b c1300000 c0892d2c bfbec4ed c1280000 : 0
-call occluded : becb9850 41152e7a c1480000 403d9734 414af109 c1400000 : 0
+call occluded : becb9850 41152e7a c2000000 403d9734 414af109 c1400000 : 0
 call occluded : 41757575 c0c15a95 c1e40000 41b45454 3f942f47 c1e00000 : 0
 call occluded : c29fd454 c2cbcccc c2bb0000 c2647575 c29e3333 c2ba0000 : 0
-call occluded : c04c2425 c017fffd c0a00000 4000a8a8 4034ccd0 c0900000 : 0
+call occluded : c04c2425 c017fffd c1c40000 4000a8a8 4034ccd0 c0900000 : 0
 call occluded : 3ed75765 c1315a95 c0f00000 40f3dbde c0789d88 c0e00000 : 0
 call occluded : c1830000 c0209d87 c1300000 c0cbffff 40efb13e c1280000 : 0
-call occluded : c1293939 c170ec4e c1480000 3f1f9fa3 c076e46e c1400000 : 0
+call occluded : c1293939 c170ec4e c2000000 3f1f9fa3 c076e46e c1400000 : 0
 call occluded : c0cf0f0f bfa4ec4a c1e40000 418c3c3d 41b5b13c c1e00000 : 0
 call occluded : 41fc1e21 c2adb13b c2bb0000 42d70789 c12d89d6 c2ba0000 : 0
 call occluded : 0 bf000000 bf800000 3f000000 0 40400000 : 0
@@ -282,76 +314,76 @@ call tests_occlusion : 0 : 0
 call tests_occlusion : 1 : 0
 call tests_occlusion : 2 : 1
 call tests_occlusion : 3 : 1
-call occluded : c0b7ae14 c0cfae14 c0a00000 c0b3851f c0cb851f c0900000 : 0
+call occluded : c0b7ae14 c0cfae14 c1c40000 c0b3851f c0cb851f c0900000 : 0
 call occluded : c04713e0 3ea2a8b0 c0f00000 c03b8ec2 3efed1a4 c0e00000 : 0
 call occluded : 401e1e1e c126c4ec c1300000 402e1e1f c122c4ec c1280000 : 1
-call occluded : 41287d4b 402b7888 c1480000 412cf82c 403d640d c1400000 : 0
+call occluded : 41287d4b 402b7888 c2000000 412cf82c 403d640d c1400000 : 0
 call occluded : c191eded c1a23f04 c1e40000 c18d2121 c19d7237 c1e00000 : 1
 call occluded : c0b84844 42060bd2 c2bb0000 c076f6f0 420da56b c2ba0000 : 1
-call occluded : 40609563 c07570a4 c0a00000 4080ee88 c05428f6 c0900000 : 0
+call occluded : 40609563 c07570a4 c1c40000 4080ee88 c05428f6 c0900000 : 0
 call occluded : c0ecee88 407f9b2c c0f00000 c0d5e44a 4096d7d4 c0e00000 : 0
 call occluded : c05f8785 c0aa2761 c1300000 c01f8786 c08a2762 c1280000 : 1
-call occluded : 40768356 41065cf3 c1480000 409f18b5 41184879 c1400000 : 0
+call occluded : 40768356 41065cf3 c2000000 409f18b5 41184879 c1400000 : 0
 call occluded : 41c39394 c1006e46 c1e40000 41d6c6c8 c0b40fc2 c1e00000 : 1
 call occluded : c24c5151 4290a17a c2bb0000 c22deaea 429fd4ae c2ba0000 : 1
-call occluded : 3daa776c bfc0a3d6 c0a00000 3fd2558b 3d6147c8 c0900000 : 0
+call occluded : 3daa776c bfc0a3d6 c1c40000 3fd2558b 3d6147c8 c0900000 : 0
 call occluded : 409e79ac c11e147a c0f00000 40e39865 c0f70a3d c0e00000 : 0
 call occluded : c1214b4b bf56274d c1300000 c0e29696 400a762d c1280000 : 0
-call occluded : c061bb56 c152f108 c1480000 be2b1180 c11d2e79 c1400000 : 0
+call occluded : c061bb56 c152f108 c2000000 be2b1180 c11d2e79 c1400000 : 0
 call occluded : 410a2a2c 402e85f0 c1e40000 417d5d5f 411ed4af c1e00000 : 0
 call occluded : c2ca4ccc c29442f4 c2bb0000 c29cb333 c24d52b5 c2ba0000 : 0
-call occluded : c0949090 bef33330 c0a00000 3f0eaeb0 40973334 c0900000 : 0
+call occluded : c0949090 bef33330 c1c40000 3f0eaeb0 40973334 c0900000 : 0
 call occluded : bfcbabac c10742f4 c0f00000 40b37b7c bfa07e06 c0e00000 : 0
 call occluded : 40929698 3f927625 c1300000 41694b4d 41324ec5 c1280000 : 0
-call occluded : c15b4b4c c12f7236 c1480000 c020605f 3e703f2c c1400000 : 0
+call occluded : c15b4b4c c12f7236 c2000000 c020605f 3e703f2c c1400000 : 0
 call occluded : c152d2d2 40ef627a c1e40000 412d2d2e 41fbd89f c1e00000 : 0
 call occluded : 41247879 c26c4ec4 c2bb0000 42ac8f10 41876276 c2ba0000 : 1
-call occluded : c0a06ed5 409d1eb9 c0a00000 c09c45df 40a147ae c0900000 : 0
+call occluded : c0a06ed5 409d1eb9 c1c40000 c09c45df 40a147ae c0900000 : 0
 call occluded : c006b37f bf7f68c0 c0f00000 bff65cc2 bf515446 c0e00000 : 0
 call occluded : 4077878d c1440000 c1300000 4083c3c6 c1400000 c1280000 : 1
-call occluded : 41418654 3f22116c c1480000 41460135 3f69bf80 c1400000 : 1
+call occluded : 41418654 3f22116c c2000000 41460135 3f69bf80 c1400000 : 0
 call occluded : c16e3634 c1c552b4 c1e40000 c1649c9c c1c085e8 c1e00000 : 1
 call occluded : 409b7b84 419d03f3 c2bb0000 40d84850 41ac3727 c2ba0000 : 1
-call occluded : 408789f0 c0991eb9 c0a00000 40982dc7 c0887ae1 c0900000 : 0
+call occluded : 408789f0 c0991eb9 c1c40000 40982dc7 c0887ae1 c0900000 : 0
 call occluded : c0ccbe58 402b6beb c0f00000 c0b5b41a 40598065 c0e00000 : 0
 call occluded : c0061e1e c0e49d8a c1300000 bf8c3c3e c0c49d8a c1280000 : 1
-call occluded : 40ad53bc 40cb3fcd c1480000 40d12ac6 40ef16d8 c1400000 : 1
+call occluded : 40ad53bc 40cb3fcd c2000000 40d12ac6 40ef16d8 c1400000 : 0
 call occluded : c1e9999a c14695a8 c1e40000 c1d66666 c1202f42 c1e00000 : 1
 call occluded : c221d8d8 4269b91d c2bb0000 c2037272 42840fc2 c2ba0000 : 1
-call occluded : 3f4f48e4 c01d1eb8 c0a00000 4017a943 bf651eb9 c0900000 : 0
+call occluded : 3f4f48e4 c01d1eb8 c1c40000 4017a943 bf651eb9 c0900000 : 0
 call occluded : 40bea9de 40bcf29c c0f00000 4101e44c 410108aa c0e00000 : 0
 call occluded : c10af0f1 c02a7627 c1300000 c0b5e1e1 3eac4ecc c1280000 : 0
-call occluded : bffb2e60 c173ae14 c1480000 3fb2e61b c13deb85 c1400000 : 0
+call occluded : bffb2e60 c173ae14 c2000000 3fb2e61b c13deb85 c1400000 : 0
 call occluded : 413fcfd0 bfd42f29 c1e40000 41998182 40b15a9c c1e00000 : 0
 call occluded : c2b51090 c2b007e0 c2bb0000 c28776f6 c2826e46 c2ba0000 : 1
-call occluded : c07aa2a2 bfb66663 c0a00000 3fa45456 4071999c c0900000 : 0
+call occluded : c07aa2a2 bfb66663 c1c40000 3fa45456 4071999c c0900000 : 0
 call occluded : bf15d5ca c11c4ec5 c0f00000 40d3abae c0246e47 c0e00000 : 0
 call occluded : 40bf4b4c bf2ec4e9 c1300000 417fa5a6 411513b2 c1280000 : 0
-call occluded : c1424241 c1502f43 c1480000 bf70f0e4 bfe7e07c c1400000 : 0
+call occluded : c1424241 c1502f43 c2000000 bf70f0e4 bfe7e07c c1400000 : 0
 call occluded : c11d2d2c 40462760 c1e40000 4162d2d4 41d8c4ed c1e00000 : 0
 call occluded : 41a72d2c c291ec4e c2bb0000 42c1cb4b 40427638 c2ba0000 : 0
-call occluded : c0892f96 407d70a6 c0a00000 c08506a0 4082e148 c0900000 : 0
+call occluded : c0892f96 407d70a6 c1c40000 c08506a0 4082e148 c0900000 : 0
 call occluded : bf8ca641 c0140974 c0f00000 bf6b3804 c0088455 c0e00000 : 0
 call occluded : 40a8787a 411ac4ed c1300000 40b0787a 411ec4ed c1280000 : 1
-call occluded : c14f0a3d bfb4dfb2 c1480000 c14a8f5c bf9108a8 c1400000 : 1
+call occluded : c14f0a3d bfb4dfb2 c2000000 c14a8f5c bf9108a8 c1400000 : 0
 call occluded : c1389090 c1e86666 c1e40000 c12ef6f7 c1e3999a c1e00000 : 1
 call occluded : 41779fa0 40b7c110 c2bb0000 418b0304 40f48ddc c2ba0000 : 1
-call occluded : 409ec930 c0b7851f c0a00000 40af6d08 c0a6e147 c0900000 : 0
+call occluded : 409ec930 c0b7851f c1c40000 40af6d08 c0a6e147 c0900000 : 0
 call occluded : c0ac8e28 3fae7953 c0f00000 c09583ea 40055124 c0e00000 : 0
 call occluded : bf32d2ce c10f89d9 c1300000 3e9a5a62 c0ff13b1 c1280000 : 1
-call occluded : 40df65cd 4089c5b7 c1480000 41019e6c 40ad9cc1 c1400000 : 1
+call occluded : 40df65cd 4089c5b7 c2000000 41019e6c 40ad9cc1 c1400000 : 0
 call occluded : c1cec6c7 c1865e86 c1e40000 c1bb9393 c16656a5 c1e00000 : 1
 call occluded : c1eec0bf 42322f43 c2bb0000 c1b1f3f3 425095aa c2ba0000 : 1
-call occluded : 3fc4a173 c059eb84 c0a00000 404627c4 bfec28f4 c0900000 : 0
+call occluded : 3fc4a173 c059eb84 c1c40000 404627c4 bfec28f4 c0900000 : 0
 call occluded : 40deda0e 4092dafc c0f00000 4111fc63 40d7f9b4 c0e00000 : 0
 call occluded : c0e92d2c c08fb13b c1300000 c0892d2c bfbec4ed c1280000 : 0
-call occluded : becb9850 41152e7a c1480000 403d9734 414af109 c1400000 : 0
+call occluded : becb9850 41152e7a c2000000 403d9734 414af109 c1400000 : 0
 call occluded : 41757575 c0c15a95 c1e40000 41b45454 3f942f47 c1e00000 : 0
 call occluded : c29fd454 c2cbcccc c2bb0000 c2647575 c29e3333 c2ba0000 : 0
-call occluded : c04c2425 c017fffd c0a00000 4000a8a8 4034ccd0 c0900000 : 0
+call occluded : c04c2425 c017fffd c1c40000 4000a8a8 4034ccd0 c0900000 : 0
 call occluded : 3ed75765 c1315a95 c0f00000 40f3dbde c0789d88 c0e00000 : 0
 call occluded : c1830000 c0209d87 c1300000 c0cbffff 40efb13e c1280000 : 0
-call occluded : c1293939 c170ec4e c1480000 3f1f9fa3 c076e46e c1400000 : 0
+call occluded : c1293939 c170ec4e c2000000 3f1f9fa3 c076e46e c1400000 : 0
 call occluded : c0cf0f0f bfa4ec4a c1e40000 418c3c3d 41b5b13c c1e00000 : 0
 call occluded : 41fc1e21 c2adb13b c2bb0000 42d70789 c12d89d6 c2ba0000 : 0
 call occluded : 0 bf000000 bf800000 3f000000 0 40400000 : 0
@@ -367,76 +399,76 @@ call tests_occlusion : 0 : 0
 call tests_occlusion : 1 : 0
 call tests_occlusion : 2 : 1
 call tests_occlusion : 3 : 1
-call occluded : c0e5c28f c0fdc28f c0a00000 c0e0a3d7 c0f8a3d7 c0900000 : 0
+call occluded : c0e5c28f c0fdc28f c1c40000 c0e0a3d7 c0f8a3d7 c0900000 : 0
 call occluded : c02d6700 3e825d0e c0f00000 c0232990 3ed44892 c0e00000 : 0
 call occluded : 3fe16e3b c0d85838 c1300000 3ff5e91d c0d33980 c1280000 : 1
-call occluded : 40c76a9f 3fb6409b c1480000 40cc8957 3fcabb7d c1400000 : 0
+call occluded : 40c76a9f 3fb6409b c2000000 40cc8957 3fcabb7d c1400000 : 0
 call occluded : c08fecb9 c0b2ede2 c1e40000 c08ace01 c0adcf2a c1e00000 : 1
 call occluded : bcddaa20 4025f4fa c2bb0000 3e0821c4 4030326a c2ba0000 : 1
-call occluded : 40868350 c09531a0 c0a00000 409afe32 c080b6be c0900000 : 0
+call occluded : 40868350 c09531a0 c1c40000 409afe32 c080b6be c0900000 : 0
 call occluded : c0d0d407 40616d7d c0f00000 c0bc5925 408531a0 c0e00000 : 0
 call occluded : c00389ef c05f8e91 c1300000 bfb5285a c03698cf c1280000 : 1
-call occluded : 401a9431 40962116 c1480000 404389f3 40aa9bf8 c1400000 : 0
+call occluded : 401a9431 40962116 c2000000 404389f3 40aa9bf8 c1400000 : 0
 call occluded : 40dc5926 c014b9e5 c1e40000 40f0d408 bfd78846 c1e00000 : 1
 call occluded : c075fc62 40bb8b6c c2bb0000 c04d069f 40d0064e c2ba0000 : 1
-call occluded : bc5405c0 bfe5b5f4 c0a00000 3ff41a84 3e0064dc c0900000 : 0
+call occluded : bc5405c0 bfe5b5f4 c1c40000 3ff41a84 3e0064dc c0900000 : 0
 call occluded : 408ea50b c10cf5c2 c0f00000 40cc15af c0dc7ae1 c0e00000 : 0
 call occluded : c0c8b24c bf201927 c1300000 c08b41a8 3fa5b5fc c1280000 : 0
-call occluded : bfe68cf4 c0f4812e c1480000 3df359b8 c0b7108a c1400000 : 0
+call occluded : bfe68cf4 c0f4812e c2000000 3df359b8 c0b7108a c1400000 : 0
 call occluded : 402ad7a6 3f0b3989 c1e40000 4092dc77 401dafaa c1e00000 : 0
 call occluded : c100f5c2 c0cf16d8 c2bb0000 c0c47ae1 c091a634 c2ba0000 : 0
-call occluded : c0ba8a8a bf06e46c c0a00000 3f121214 40bbf040 c0900000 : 0
+call occluded : c0ba8a8a bf06e46c c1c40000 3f121214 40bbf040 c0900000 : 0
 call occluded : bfadedee c0f15a96 c0f00000 40a15152 bf923722 c0e00000 : 0
 call occluded : 40472729 3f246e44 c1300000 41183031 40e15a96 c1280000 : 0
-call occluded : c0f3c3c4 c0cbf03e c1480000 bf9bdbda 3cdc8e80 c1400000 : 0
+call occluded : c0f3c3c4 c0cbf03e c2000000 bf9bdbda 3cdc8e80 c1400000 : 0
 call occluded : c0496969 3fe7e082 c1e40000 40503031 41036277 c1e00000 : 0
 call occluded : 3fa9696a c0a685e8 c2bb0000 40f72728 3f991b92 c2ba0000 : 1
-call occluded : c0c925f2 40c33981 c0a00000 c0c4073a 40c85839 c0900000 : 0
+call occluded : c0c925f2 40c33981 c1c40000 c0c4073a 40c85839 c0900000 : 0
 call occluded : bfe85b8c bf6a2439 c0f00000 bfd3e0ac bf412e77 c0e00000 : 0
 call occluded : 4029f05a c0fdc28f c1300000 40342dca c0f8a3d7 c1280000 : 1
-call occluded : 40e4073b 3e825d0e c1480000 40e925f3 3ed44892 c1400000 : 1
+call occluded : 40e4073b 3e825d0e c2000000 40e925f3 3ed44892 c1400000 : 1
 call occluded : c066a038 c0d85838 c1e40000 c05c62c8 c0d33980 c1e00000 : 1
 call occluded : 3f5df797 3fb6409b c2bb0000 3f8376ac 3fcabb7d c2ba0000 : 1
-call occluded : 40a31fec c0ba9bf7 c0a00000 40b79ace c0a62115 c0900000 : 0
+call occluded : 40a31fec c0ba9bf7 c1c40000 40b79ace c0a62115 c0900000 : 0
 call occluded : c0b4376b 401698d1 c0f00000 c09fbc89 403f8e93 c0e00000 : 0
 call occluded : bf94a16e c09531a0 c1300000 bf056bd4 c080b6be c1280000 : 1
-call occluded : 4053cd69 40616d7d c1480000 407cc32b 408531a0 c1400000 : 1
+call occluded : 4053cd69 40616d7d c2000000 407cc32b 408531a0 c1400000 : 1
 call occluded : c0ed70a4 c05f8e91 c1e40000 c0d8f5c2 c03698cf c1e00000 : 1
 call occluded : c03cc329 40962116 c2bb0000 c013cd67 40aa9bf8 c2ba0000 : 1
-call occluded : 3f6194c9 c03dafa8 c0a00000 4033467a bf859cc0 c0900000 : 0
+call occluded : 3f6194c9 c03dafa8 c1c40000 4033467a bf859cc0 c0900000 : 0
 call occluded : 40ab41a9 40a7108b c0f00000 40e8b24d 40e4812f c0e00000 : 0
 call occluded : c0ac15af bfe5b5f4 c1300000 c05d4a16 3e0064dc c1280000 : 0
-call occluded : bf683500 c10cf5c2 c1480000 3f81a810 c0dc7ae1 c1400000 : 0
+call occluded : bf683500 c10cf5c2 c2000000 3f81a810 c0dc7ae1 c1400000 : 0
 call occluded : 406410de bf201927 c1e40000 40af7913 3fa5b5fc c1e00000 : 0
 call occluded : c0e54ee8 c0f4812e c2bb0000 c0a7de44 c0b7108a c2ba0000 : 1
-call occluded : c09dedee bfd91b8e c0a00000 3fbb7b7e 409685ea c0900000 : 0
+call occluded : c09dedee bfd91b8e c1c40000 3fbb7b7e 409685ea c0900000 : 0
 call occluded : beededd8 c10b6276 c0f00000 40bdedf0 c013f03f c0e00000 : 0
 call occluded : 40803030 bf06e46c c1300000 41267e7f 40bbf040 c1280000 : 0
-call occluded : c0d72726 c0f15a96 c1480000 bea5a598 bf923722 c1400000 : 0
+call occluded : c0d72726 c0f15a96 c2000000 bea5a598 bf923722 c1400000 : 0
 call occluded : c010302f 3f246e44 c1e40000 4084b4b6 40e15a96 c1e00000 : 0
 call occluded : 400deded c0cbf03e c2bb0000 4109e1e2 3cdc8e80 c2ba0000 : 0
-call occluded : c0ac8956 409dcf2b c0a00000 c0a76a9e 40a2ede3 c0900000 : 0
+call occluded : c0ac8956 409dcf2b c1c40000 c0a76a9e 40a2ede3 c0900000 : 0
 call occluded : bf6bd23a c0055dbc c0f00000 bf42dc76 bff64097 c0e00000 : 0
 call occluded : 40632992 40c33981 c1300000 406d6702 40c85839 c1280000 : 1
-call occluded : c0e5c28f bf6a2439 c1480000 c0e0a3d7 bf412e77 c1400000 : 1
+call occluded : c0e5c28f bf6a2439 c2000000 c0e0a3d7 bf412e77 c1400000 : 1
 call occluded : c02d6700 c0fdc28f c1e40000 c0232990 c0f8a3d7 c1e00000 : 1
 call occluded : 3fe16e3b 3e825d0e c2bb0000 3ff5e91d 3ed44892 c2ba0000 : 1
-call occluded : 40bfbc8a c0e0064d c0a00000 40d4376c c0cb8b6b c0900000 : 0
+call occluded : 40bfbc8a c0e0064d c1c40000 40d4376c c0cb8b6b c0900000 : 0
 call occluded : c0979ace 3f97884a c0f00000 c0831fec 3fe973ce c0e00000 : 0
 call occluded : be88bbea c0ba9bf7 c1300000 3ebef22a c0a62115 c1280000 : 1
-call occluded : 40868350 401698d1 c1480000 409afe32 403f8e93 c1400000 : 1
+call occluded : 40868350 401698d1 c2000000 409afe32 403f8e93 c1400000 : 1
 call occluded : c0d0d407 c09531a0 c1e40000 c0bc5925 c080b6be c1e00000 : 1
 call occluded : c00389ef 40616d7d c2bb0000 bfb5285a 408531a0 c2ba0000 : 1
-call occluded : 3fe33cdc c084422a c0a00000 406c7fb6 c00da30c c0900000 : 0
+call occluded : 3fe33cdc c084422a c1c40000 406c7fb6 c00da30c c0900000 : 0
 call occluded : 40c7de45 4081a635 c0f00000 4102a774 40bf16d9 c0e00000 : 0
 call occluded : c08f7912 c03dafa8 c1300000 c02410dc bf859cc0 c1280000 : 0
-call occluded : bc5405c0 40a7108b c1480000 3ff41a84 40e4812f c1400000 : 0
+call occluded : bc5405c0 40a7108b c2000000 3ff41a84 40e4812f c1400000 : 0
 call occluded : 408ea50b bfe5b5f4 c1e40000 40cc15af 3e0064dc c1e00000 : 0
 call occluded : c0c8b24c c10cf5c2 c2bb0000 c08b41a8 c0dc7ae1 c2ba0000 : 0
-call occluded : c0815152 c0376273 c0a00000 4016f6f7 40623727 c0900000 : 0
+call occluded : c0815152 c0376273 c1c40000 4016f6f7 40623727 c0900000 : 0
 call occluded : 3edbdbe8 c11e17a1 c0f00000 40da8a8c c05ec4eb c0e00000 : 0
 call occluded : c124cccd bfd91b8e c1300000 c0799998 409685ea c1280000 : 0
-call occluded : c0ba8a8a c10b6276 c1480000 3f121214 c013f03f c1400000 : 0
+call occluded : c0ba8a8a c10b6276 c2000000 3f121214 c013f03f c1400000 : 0
 call occluded : bfadedee bf06e46c c1e40000 40a15152 40bbf040 c1e00000 : 0
 call occluded : 40472729 c0f15a96 c2bb0000 41183031 bf923722 c2ba0000 : 0
 call occluded : 0 bf000000 bf800000 3f000000 0 40400000 : 0
@@ -452,76 +484,76 @@ call tests_occlusion : 0 : 0
 call tests_occlusion : 1 : 0
 call tests_occlusion : 2 : 1
 call tests_occlusion : 3 : 1
-call occluded : c0e5c28f c0fdc28f c0a00000 c0e0a3d7 c0f8a3d7 c0900000 : 0
+call occluded : c0e5c28f c0fdc28f c1c40000 c0e0a3d7 c0f8a3d7 c0900000 : 0
 call occluded : c02d6700 3e825d0e c0f00000 c0232990 3ed44892 c0e00000 : 0
 call occluded : 3fe16e3b c0d85838 c1300000 3ff5e91d c0d33980 c1280000 : 1
-call occluded : 40c76a9f 3fb6409b c1480000 40cc8957 3fcabb7d c1400000 : 0
+call occluded : 40c76a9f 3fb6409b c2000000 40cc8957 3fcabb7d c1400000 : 0
 call occluded : c08fecb9 c0b2ede2 c1e40000 c08ace01 c0adcf2a c1e00000 : 1
 call occluded : bcddaa20 4025f4fa c2bb0000 3e0821c4 4030326a c2ba0000 : 1
-call occluded : 40868350 c09531a0 c0a00000 409afe32 c080b6be c0900000 : 0
+call occluded : 40868350 c09531a0 c1c40000 409afe32 c080b6be c0900000 : 0
 call occluded : c0d0d407 40616d7d c0f00000 c0bc5925 408531a0 c0e00000 : 0
 call occluded : c00389ef c05f8e91 c1300000 bfb5285a c03698cf c1280000 : 1
-call occluded : 401a9431 40962116 c1480000 404389f3 40aa9bf8 c1400000 : 0
+call occluded : 401a9431 40962116 c2000000 404389f3 40aa9bf8 c1400000 : 0
 call occluded : 40dc5926 c014b9e5 c1e40000 40f0d408 bfd78846 c1e00000 : 1
 call occluded : c075fc62 40bb8b6c c2bb0000 c04d069f 40d0064e c2ba0000 : 1
-call occluded : bc5405c0 bfe5b5f4 c0a00000 3ff41a84 3e0064dc c0900000 : 0
+call occluded : bc5405c0 bfe5b5f4 c1c40000 3ff41a84 3e0064dc c0900000 : 0
 call occluded : 408ea50b c10cf5c2 c0f00000 40cc15af c0dc7ae1 c0e00000 : 0
 call occluded : c0c8b24c bf201927 c1300000 c08b41a8 3fa5b5fc c1280000 : 0
-call occluded : bfe68cf4 c0f4812e c1480000 3df359b8 c0b7108a c1400000 : 0
+call occluded : bfe68cf4 c0f4812e c2000000 3df359b8 c0b7108a c1400000 : 0
 call occluded : 402ad7a6 3f0b3989 c1e40000 4092dc77 401dafaa c1e00000 : 0
 call occluded : c100f5c2 c0cf16d8 c2bb0000 c0c47ae1 c091a634 c2ba0000 : 0
-call occluded : c0ba8a8a bf06e46c c0a00000 3f121214 40bbf040 c0900000 : 0
+call occluded : c0ba8a8a bf06e46c c1c40000 3f121214 40bbf040 c0900000 : 0
 call occluded : bfadedee c0f15a96 c0f00000 40a15152 bf923722 c0e00000 : 0
 call occluded : 40472729 3f246e44 c1300000 41183031 40e15a96 c1280000 : 0
-call occluded : c0f3c3c4 c0cbf03e c1480000 bf9bdbda 3cdc8e80 c1400000 : 0
+call occluded : c0f3c3c4 c0cbf03e c2000000 bf9bdbda 3cdc8e80 c1400000 : 0
 call occluded : c0496969 3fe7e082 c1e40000 40503031 41036277 c1e00000 : 0
 call occluded : 3fa9696a c0a685e8 c2bb0000 40f72728 3f991b92 c2ba0000 : 1
-call occluded : c0c925f2 40c33981 c0a00000 c0c4073a 40c85839 c0900000 : 0
+call occluded : c0c925f2 40c33981 c1c40000 c0c4073a 40c85839 c0900000 : 0
 call occluded : bfe85b8c bf6a2439 c0f00000 bfd3e0ac bf412e77 c0e00000 : 0
 call occluded : 4029f05a c0fdc28f c1300000 40342dca c0f8a3d7 c1280000 : 1
-call occluded : 40e4073b 3e825d0e c1480000 40e925f3 3ed44892 c1400000 : 1
+call occluded : 40e4073b 3e825d0e c2000000 40e925f3 3ed44892 c1400000 : 1
 call occluded : c066a038 c0d85838 c1e40000 c05c62c8 c0d33980 c1e00000 : 1
 call occluded : 3f5df797 3fb6409b c2bb0000 3f8376ac 3fcabb7d c2ba0000 : 1
-call occluded : 40a31fec c0ba9bf7 c0a00000 40b79ace c0a62115 c0900000 : 0
+call occluded : 40a31fec c0ba9bf7 c1c40000 40b79ace c0a62115 c0900000 : 0
 call occluded : c0b4376b 401698d1 c0f00000 c09fbc89 403f8e93 c0e00000 : 0
 call occluded : bf94a16e c09531a0 c1300000 bf056bd4 c080b6be c1280000 : 1
-call occluded : 4053cd69 40616d7d c1480000 407cc32b 408531a0 c1400000 : 1
+call occluded : 4053cd69 40616d7d c2000000 407cc32b 408531a0 c1400000 : 1
 call occluded : c0ed70a4 c05f8e91 c1e40000 c0d8f5c2 c03698cf c1e00000 : 1
 call occluded : c03cc329 40962116 c2bb0000 c013cd67 40aa9bf8 c2ba0000 : 1
-call occluded : 3f6194c9 c03dafa8 c0a00000 4033467a bf859cc0 c0900000 : 0
+call occluded : 3f6194c9 c03dafa8 c1c40000 4033467a bf859cc0 c0900000 : 0
 call occluded : 40ab41a9 40a7108b c0f00000 40e8b24d 40e4812f c0e00000 : 0
 call occluded : c0ac15af bfe5b5f4 c1300000 c05d4a16 3e0064dc c1280000 : 0
-call occluded : bf683500 c10cf5c2 c1480000 3f81a810 c0dc7ae1 c1400000 : 0
+call occluded : bf683500 c10cf5c2 c2000000 3f81a810 c0dc7ae1 c1400000 : 0
 call occluded : 406410de bf201927 c1e40000 40af7913 3fa5b5fc c1e00000 : 0
 call occluded : c0e54ee8 c0f4812e c2bb0000 c0a7de44 c0b7108a c2ba0000 : 1
-call occluded : c09dedee bfd91b8e c0a00000 3fbb7b7e 409685ea c0900000 : 0
+call occluded : c09dedee bfd91b8e c1c40000 3fbb7b7e 409685ea c0900000 : 0
 call occluded : beededd8 c10b6276 c0f00000 40bdedf0 c013f03f c0e00000 : 0
 call occluded : 40803030 bf06e46c c1300000 41267e7f 40bbf040 c1280000 : 0
-call occluded : c0d72726 c0f15a96 c1480000 bea5a598 bf923722 c1400000 : 0
+call occluded : c0d72726 c0f15a96 c2000000 bea5a598 bf923722 c1400000 : 0
 call occluded : c010302f 3f246e44 c1e40000 4084b4b6 40e15a96 c1e00000 : 0
 call occluded : 400deded c0cbf03e c2bb0000 4109e1e2 3cdc8e80 c2ba0000 : 0
-call occluded : c0ac8956 409dcf2b c0a00000 c0a76a9e 40a2ede3 c0900000 : 0
+call occluded : c0ac8956 409dcf2b c1c40000 c0a76a9e 40a2ede3 c0900000 : 0
 call occluded : bf6bd23a c0055dbc c0f00000 bf42dc76 bff64097 c0e00000 : 0
 call occluded : 40632992 40c33981 c1300000 406d6702 40c85839 c1280000 : 1
-call occluded : c0e5c28f bf6a2439 c1480000 c0e0a3d7 bf412e77 c1400000 : 1
+call occluded : c0e5c28f bf6a2439 c2000000 c0e0a3d7 bf412e77 c1400000 : 1
 call occluded : c02d6700 c0fdc28f c1e40000 c0232990 c0f8a3d7 c1e00000 : 1
 call occluded : 3fe16e3b 3e825d0e c2bb0000 3ff5e91d 3ed44892 c2ba0000 : 1
-call occluded : 40bfbc8a c0e0064d c0a00000 40d4376c c0cb8b6b c0900000 : 0
+call occluded : 40bfbc8a c0e0064d c1c40000 40d4376c c0cb8b6b c0900000 : 0
 call occluded : c0979ace 3f97884a c0f00000 c0831fec 3fe973ce c0e00000 : 0
 call occluded : be88bbea c0ba9bf7 c1300000 3ebef22a c0a62115 c1280000 : 1
-call occluded : 40868350 401698d1 c1480000 409afe32 403f8e93 c1400000 : 1
+call occluded : 40868350 401698d1 c2000000 409afe32 403f8e93 c1400000 : 1
 call occluded : c0d0d407 c09531a0 c1e40000 c0bc5925 c080b6be c1e00000 : 1
 call occluded : c00389ef 40616d7d c2bb0000 bfb5285a 408531a0 c2ba0000 : 1
-call occluded : 3fe33cdc c084422a c0a00000 406c7fb6 c00da30c c0900000 : 0
+call occluded : 3fe33cdc c084422a c1c40000 406c7fb6 c00da30c c0900000 : 0
 call occluded : 40c7de45 4081a635 c0f00000 4102a774 40bf16d9 c0e00000 : 0
 call occluded : c08f7912 c03dafa8 c1300000 c02410dc bf859cc0 c1280000 : 0
-call occluded : bc5405c0 40a7108b c1480000 3ff41a84 40e4812f c1400000 : 0
+call occluded : bc5405c0 40a7108b c2000000 3ff41a84 40e4812f c1400000 : 0
 call occluded : 408ea50b bfe5b5f4 c1e40000 40cc15af 3e0064dc c1e00000 : 0
 call occluded : c0c8b24c c10cf5c2 c2bb0000 c08b41a8 c0dc7ae1 c2ba0000 : 0
-call occluded : c0815152 c0376273 c0a00000 4016f6f7 40623727 c0900000 : 0
+call occluded : c0815152 c0376273 c1c40000 4016f6f7 40623727 c0900000 : 0
 call occluded : 3edbdbe8 c11e17a1 c0f00000 40da8a8c c05ec4eb c0e00000 : 0
 call occluded : c124cccd bfd91b8e c1300000 c0799998 409685ea c1280000 : 0
-call occluded : c0ba8a8a c10b6276 c1480000 3f121214 c013f03f c1400000 : 0
+call occluded : c0ba8a8a c10b6276 c2000000 3f121214 c013f03f c1400000 : 0
 call occluded : bfadedee bf06e46c c1e40000 40a15152 40bbf040 c1e00000 : 0
 call occluded : 40472729 c0f15a96 c2bb0000 41183031 bf923722 c2ba0000 : 0
 call occluded : 0 bf000000 bf800000 3f000000 0 40400000 : 0
