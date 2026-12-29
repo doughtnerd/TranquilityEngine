@@ -32,13 +32,13 @@
 //! next plan reads; a moving row's layer is never told, nothing kept counts on it):
 //! - the shadow kernels did not run this frame (a pipeline not made yet, a device's refusal): every layer a still
 //!   or whole row drew holds no cluster;
-//! - a row's queue had no room (its counters, a frame or more late: `shadow::Shadows::learn` gives it enough from
-//!   the next frame) while a larger room is to be had;
+//! - a row's queue had no room (its counters, a frame or more late: `shadow::Shadows::answer` gives it enough
+//!   from the next frame) while a larger room is to be had;
 //! - **R137**: a row drew clusters whose finer group it wanted and the pool had not ([`COUNTER_WANTED`]). If the
 //!   store has changed since the row was drawn the layer is drawn again at once; else it waits, and is drawn
-//!   again when the store next changes (a page came in). So a layer drawn before its pages is redrawn as they
-//!   arrive, until a draw of it wanted nothing absent, and is kept from then; a pool that never lets the page in
-//!   costs no redraw.
+//!   again when the store next changes (a page came in; `shadow::Shadows::store_at`). So a layer drawn before its
+//!   pages is redrawn as they arrive, until a draw of it wanted nothing absent, and is kept from then; a pool that
+//!   never lets the page in costs no redraw.
 //!
 //! *The shadow counters* (R141): [`ClustersEarly::shadow_stats`], the two words `Diagnostics.reserved_kinds`
 //! carries.
@@ -478,10 +478,6 @@ pub struct ClustersEarly {
     asked: [Asked; ASKED_KEPT],
     /// The shadow views' counters last read back, by shadow view of the frame they are of.
     shadow_counted: [Counted; SHADOW_VIEWS_MOST],
-    /// Layers a still or whole row drew while it wanted a group the pool had not, and the store has not changed
-    /// since (R137): drawn again when it does. And the store's version when last looked at.
-    waiting: u32,
-    version_seen: u32,
     /// The shadow counters (R141): see [`Self::shadow_stats`].
     shadow_stats: [u32; 2],
     /// What the shadow views had no room for, as last said on the error ring.
@@ -736,7 +732,6 @@ impl ClustersEarly {
             shadow_counted,
             asked,
             plan,
-            waiting,
             readbacks_dropped,
             ..
         } = self;
@@ -764,34 +759,13 @@ impl ClustersEarly {
                     ]);
                 }
                 let key = usize::from(entry.keys[n]);
-                plan.shadows.learn(key, &view.words);
-                if key & 1 != 0 {
-                    // a moving row: drawn again every frame it has movers, with the room it now has
-                    continue;
-                }
-                let layer = 1u32 << (key / 2);
-                let had = entry.rooms[n];
-                let short = (view.words[COUNTER_DROPPED_CLUSTERS] != 0 && had.clusters < plan::ROOM_CLUSTERS)
-                    || (view.words[COUNTER_DROPPED_VISIBLE] != 0 && had.visible < plan::ROOM_VISIBLE);
-                if short {
-                    forget |= layer;
-                }
-                if view.words[COUNTER_WANTED] == 0 {
-                    *waiting &= !layer;
-                } else if entry.version != version {
-                    // a page came in (or left) since the row was drawn: drawn again now
-                    forget |= layer;
-                } else {
-                    *waiting |= layer;
-                }
+                forget |= plan
+                    .shadows
+                    .answer(key, entry.rooms[n], entry.version, version, &view.words);
             }
         });
         // R137: the store changed while a layer waited for a page it wanted
-        if self.waiting != 0 && version != self.version_seen {
-            forget |= self.waiting;
-            self.waiting = 0;
-        }
-        self.version_seen = version;
+        forget |= self.plan.shadows.store_at(version);
         if forget != 0 {
             frame.frame.shadow_plan.forget_layers(forget);
         }

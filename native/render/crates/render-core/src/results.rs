@@ -475,10 +475,14 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 /// - `indirect_draws` (layout revision 11's word, filled by task F25b): the indirect draws the last frame's passes
 ///   recorded, whichever kind made them (`passes::Drawn::indirect_calls`: the cull's, the clusters', the crowds');
 ///   0 for a frame the core did not draw the passes of;
+/// - `reserved_kinds` (ruling R141, read by index; task D8b4): word 0 the cluster instances drawn into cascades,
+///   every shadow view summed, as last read back, and word 1 the cascade layers the clusters drew into in the last
+///   frame ([`crate::clusters::shadow_counted`]); both 0 for a frame with no cluster shadow view; words 2 and 3 are 0;
 /// - `rows_live_high`, by table id less 16: the live rows of the fog volume table (16); 0 for the overlay's two lists
 ///   (17 and 18), whose filled rows the layout gives the core no count of.
 pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
     let gpu_culled_instances = crate::instance_cull::counted(core).culled;
+    let cluster_shadows = crate::clusters::shadow_counted(core);
     let counts = scene::counts(&core.scene);
     let packets = scene::packet::counts(&core.scene);
     let frame = &core.frame;
@@ -535,6 +539,8 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         // draws of the last frame
         gpu_culled_instances,
         indirect_draws: rings.indirect_draws,
+        // R141, task D8b4: the clusters' shadow counters in words 0 and 1 (`clusters::shadow_counted`)
+        reserved_kinds: [cluster_shadows[0], cluster_shadows[1], 0, 0],
         ..Diagnostics::default()
     };
     match record.encode_into(out) {

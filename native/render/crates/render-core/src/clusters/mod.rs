@@ -36,6 +36,13 @@
 //! first vertex of its own instead, by which the vertex stage finds the bin. The templates want a vertex buffer and
 //! an instance record a draw, which a cluster's draw has no use for: the kind binds a buffer of zeros for the first
 //! and rewrites what the template made of the second (`clusters_scene.wgsl`, `clusters_caster.wgsl`).
+//!
+//! # Shadows
+//!
+//! [`shadow`] (task D8b4; rulings R133 and R137): a cascade's draw rows are cluster views too, culled by the same
+//! three kernels with an orthographic view and an error of one shadow texel, still and moving casters apart, before
+//! the shadow passes, and drawn a shadow bin a view through the caster templates. Their records follow the cameras'
+//! in the same buffers. Cascades only: a plain directional map and a local light's maps keep the plain meshes.
 
 //!
 //! # The models' records and pages
@@ -77,6 +84,13 @@ fn early_of(kinds: &mut BuiltIn) -> &mut ClustersEarly {
     // Registry, Skin, ClusterShadowCull, CrowdShadowCull, InstanceCull, then the early kind: a table in another
     // order does not compile
     &mut kinds.1 .1 .1 .1 .1 .0
+}
+
+/// The clusters' shadow counters of `core`'s kinds (R141; task D8b4): the cluster instances drawn into cascades,
+/// as last read back, and the cascade layers the clusters drew into in the last frame
+/// ([`ClustersEarly::shadow_stats`]). `Diagnostics.reserved_kinds`' words 0 and 1 (`results::diagnostics`).
+pub fn shadow_counted(core: &mut crate::Core) -> [u32; 2] {
+    early_of(core.passes.kinds_mut()).shadow_stats()
 }
 
 /// The clusters' store in the engine's table of kinds: the early kind's.

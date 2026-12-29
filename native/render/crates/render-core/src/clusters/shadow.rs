@@ -19,7 +19,7 @@
 //!   drawn by (`passes/kinds/mesh.rs`, `caster_range`), so a surface casts through its clusters exactly when its
 //!   mesh would. A surface that casts nothing has no bin. Every shadow view has the frame's shadow bins
 //!   ([`SHADOW_BINS_A_VIEW`] at most, the surplus counted), after the cameras' bins.
-//! - **Room** ([`Shadows::rooms`], R133's fourth need): a shadow view's queues are not a fixed share. Each has what
+//! - **Room** ([`Shadows::find`], R133's fourth need): a shadow view's queues are not a fixed share. Each has what
 //!   its layer and kind of row needed when its counters were last read back, half as much again, in powers of two
 //!   between [`ROOM_LEAST`] and a camera view's rooms; a row never counted starts at [`ROOM_FIRST_CLUSTERS`] and
 //!   [`ROOM_FIRST_VISIBLE`]. A row whose room was short (its counters say how many it dropped) has enough from the
@@ -42,7 +42,8 @@ use crate::FrameContext;
 /// A shadow view's error threshold, in the layer's texels: a cluster whose error projects under one texel is
 /// drawn, not refined (Babylon's `clusterShadows.ts`: "an error of one shadow texel").
 pub const TEXEL_ERROR: f32 = 1.0;
-/// The least room of a shadow view's queue, and the room of one never counted.
+/// The least room of a shadow view's queue, and the rooms of a row never counted: its clusters' queue and its
+/// draw list.
 pub const ROOM_LEAST: u32 = 1024;
 pub const ROOM_FIRST_CLUSTERS: u32 = 16_384;
 pub const ROOM_FIRST_VISIBLE: u32 = 8_192;
@@ -119,6 +120,10 @@ pub struct Shadows {
     solid: [[u32; 2]; 4],
     /// By [`Slot::key`]: what the row needed when last counted; 0: never counted.
     needs: [Room; LAYERS_MOST * 2],
+    /// Layers a still or whole row drew while it wanted a group the pool had not, and the store has not changed
+    /// since (R137; [`Shadows::answer`]). And the store's version when last looked at ([`Shadows::store_at`]).
+    waiting: u32,
+    version_seen: u32,
     /// The items and the draw list's slots the frame's shadow views have, over them all.
     items: u32,
     visible: u32,
@@ -135,6 +140,8 @@ impl Default for Shadows {
             bin_of: Vec::new(),
             solid: [[0; 2]; 4],
             needs: [Room::default(); LAYERS_MOST * 2],
+            waiting: 0,
+            version_seen: 0,
             items: 0,
             visible: 0,
         }
@@ -343,6 +350,66 @@ impl Shadows {
                     .saturating_add(counters[COUNTER_DROPPED_VISIBLE])
                     .max(1),
             };
+        }
+    }
+
+    /// Takes the counters a row of [`Slot::key`] `key` was answered: the row drew with the rooms `had` while the
+    /// store's version was `drawn_at`, and the store's is `now`. Learns the row's need ([`Self::learn`]) and
+    /// returns **the layers a kept map must draw again** (bits by layer; `ShadowPlanner::forget_layers`), which is
+    /// what keeps a kept layer true:
+    ///
+    /// - *no room*: a queue of the row dropped clusters while it had less than a camera view's room. The need just
+    ///   learnt gives the next view of the row enough, so the layer is drawn again with it. A row that had the most
+    ///   there is drops what a redraw would drop again: said on the error ring, not redrawn.
+    /// - *pages still arriving* (R137): the row drew a cluster whose refining group it wanted and the pool had not
+    ///   ([`COUNTER_WANTED`]; the cut marks the page wanted, so a thing seen only by its shadow refines). If the
+    ///   store has changed since the row drew, a page may be in: the layer is drawn again now. If not, the layer
+    ///   **waits**, and [`Self::store_at`] lets it go when the store next changes. A row that wanted nothing absent
+    ///   ends the wait: the layer is kept from then. A pool that never lets the page in changes nothing in the
+    ///   store, and costs no redraw.
+    ///
+    /// A moving row answers 0: it is drawn again every frame it has movers, and nothing kept counts on it.
+    pub fn answer(
+        &mut self,
+        key: usize,
+        had: Room,
+        drawn_at: u32,
+        now: u32,
+        counters: &[u32; COUNTERS_WORDS],
+    ) -> u32 {
+        if key >= self.needs.len() {
+            return 0;
+        }
+        self.learn(key, counters);
+        if key & 1 != 0 {
+            return 0;
+        }
+        let layer = 1u32 << (key / 2);
+        let mut forget = 0;
+        let short = (counters[COUNTER_DROPPED_CLUSTERS] != 0 && had.clusters < ROOM_CLUSTERS)
+            || (counters[COUNTER_DROPPED_VISIBLE] != 0 && had.visible < ROOM_VISIBLE);
+        if short {
+            forget |= layer;
+        }
+        if counters[COUNTER_WANTED] == 0 {
+            self.waiting &= !layer;
+        } else if drawn_at != now {
+            forget |= layer;
+        } else {
+            self.waiting |= layer;
+        }
+        forget
+    }
+
+    /// The store's version is `version`, looked at once a frame after the frame's answers: the layers that waited
+    /// for a page ([`Self::answer`]) when it is not the version last looked at, which wait no longer.
+    pub fn store_at(&mut self, version: u32) -> u32 {
+        let changed = version != self.version_seen;
+        self.version_seen = version;
+        if changed {
+            core::mem::take(&mut self.waiting)
+        } else {
+            0
         }
     }
 

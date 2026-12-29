@@ -597,4 +597,151 @@ fn a_corner_carries_its_bins_geometry_flags_from_the_draw_lists_header() {
     // a frame's bins fit both planes: every view's, both phases'
     assert_eq!(LIST_HEADER_WORDS, 2 * LIST_BINS_MOST);
     assert_eq!(LIST_FLAGS + LIST_BINS_MOST, LIST_HEADER_WORDS);
+    // (task D8b4) the cameras' bins and the shadow views' after them
+    assert_eq!(LIST_BINS_MOST, CAMERA_BINS_MOST + SHADOW_BINS_MOST);
+    assert_eq!(SHADOW_BINS_MOST, SHADOW_VIEWS_MOST as u32 * SHADOW_BINS_A_VIEW);
+}
+
+// The shadow views (task D8b4; rulings R133 and R137): a cascade's block as `clusters::shadow` writes it.
+
+/// A cascade 16 m wide and high and 200 m deep about the origin, looking down -z, on a square map `map` texels
+/// wide: its orthographic view-projection (column-major), and its block with the box's six planes, the error of
+/// one texel, the shadow bin set and every caster; `bins` shadow bins; a draw list of 64 slots.
+fn cascade(map: u16, bins: u32) -> [u32; VIEW_WORDS] {
+    use render_core::clusters::shadow::{texels_a_metre, TEXEL_ERROR};
+    let mut clip = [0.0f32; 16];
+    clip[0] = 1.0 / 8.0;
+    clip[5] = 1.0 / 8.0;
+    clip[10] = -1.0 / 200.0;
+    clip[14] = 0.5;
+    clip[15] = 1.0;
+    let mut v = [0u32; VIEW_WORDS];
+    let planes: [[f32; 4]; 6] = [
+        [1.0, 0.0, 0.0, 8.0],
+        [-1.0, 0.0, 0.0, 8.0],
+        [0.0, 1.0, 0.0, 8.0],
+        [0.0, -1.0, 0.0, 8.0],
+        [0.0, 0.0, -1.0, 100.0],
+        [0.0, 0.0, 1.0, 100.0],
+    ];
+    for (p, plane) in planes.iter().enumerate() {
+        for i in 0..4 {
+            v[VIEW_PLANES + p * 4 + i] = plane[i].to_bits();
+        }
+    }
+    v[VIEW_PLANE_COUNT] = 6;
+    for k in 0..16 {
+        v[VIEW_CLIP + k] = clip[k].to_bits();
+    }
+    v[VIEW_PIXEL_SCALE] = texels_a_metre(&clip, map).to_bits();
+    v[VIEW_PIXEL_ERROR] = TEXEL_ERROR.to_bits();
+    v[VIEW_NEAR] = 0.1f32.to_bits();
+    v[VIEW_FLAGS] = VIEW_ORTHOGRAPHIC | VIEW_SIZE_FIXED;
+    v[VIEW_BIN_SET] = BIN_SET_SHADOW;
+    v[VIEW_LAYERS] = u32::MAX;
+    v[VIEW_VISIBLE_CAPACITY] = 64;
+    v[VIEW_INSTANCES] = u32::MAX;
+    v[VIEW_BINS] = bins;
+    v[VIEW_CASTERS] = CASTERS_ALL;
+    v
+}
+
+#[test]
+fn a_shadow_view_refines_to_an_error_of_one_texel_wherever_the_caster_stands_in_the_cascade() {
+    let model = Model::two_levels(1);
+    // the coarse cluster's error is half a metre: half a texel on a 16-texel map of 16 m, two texels on a 64
+    assert_eq!(f32::from_bits(cascade(16, 1)[VIEW_PIXEL_SCALE]), 1.0, "a texel a metre");
+    assert_eq!(f32::from_bits(cascade(64, 1)[VIEW_PIXEL_SCALE]), 4.0);
+    assert_eq!(f32::from_bits(cascade(64, 1)[VIEW_PIXEL_ERROR]), 1.0, "one texel");
+    for z in [0.0, 90.0, -90.0] {
+        let at = instance(translation([0.0, 0.0, z]), 0);
+        let coarse = cull(&model, &at, &bin_map(1), &cascade(16, 1), &[]);
+        assert_eq!(drawn(&coarse), [2, 3, 4], "z {z}: under a texel, the coarse cluster stands");
+        let fine = cull(&model, &at, &bin_map(1), &cascade(64, 1), &[]);
+        assert_eq!(drawn(&fine), [0, 1, 2, 3], "z {z}: two texels are refined");
+        // the shadow bin set: the bin map's second column
+        assert_eq!(fine.args[0], [DRAW_VERTICES, 4, 0, 0]);
+    }
+    // outside the cascade's box nothing casts
+    let outside = instance(translation([20.0, 0.0, 0.0]), 0);
+    assert!(cull(&model, &outside, &bin_map(1), &cascade(64, 1), &[]).list.is_empty());
+}
+
+#[test]
+fn a_cascades_still_view_and_its_moving_view_split_the_casters_between_them() {
+    let model = Model::two_levels(1);
+    // instance 0 stands still, instance 1 moves; both cast
+    let mut instances = Vec::new();
+    instances.extend_from_slice(&instance(translation([-4.0, 0.0, 0.0]), 0));
+    let mut mover = instance(translation([2.0, 0.0, 0.0]), 0);
+    mover[INSTANCE_FLAGS] |= INSTANCE_MOVING;
+    instances.extend_from_slice(&mover);
+    let of = |casters: u32| {
+        let mut view = cascade(64, 1);
+        view[VIEW_CASTERS] = casters;
+        let culled = cull(&model, &instances, &bin_map(1), &view, &[]);
+        let mut who: Vec<u32> = culled.list.iter().map(|slot| slot[0]).collect();
+        who.dedup();
+        (culled.counters[COUNTER_VISIBLE_INSTANCES], who)
+    };
+    assert_eq!(of(CASTERS_ALL), (2, vec![0, 1]), "a row of every caster");
+    assert_eq!(of(CASTERS_STILL), (1, vec![0]), "the still row: what a kept layer holds");
+    assert_eq!(of(CASTERS_MOVING), (1, vec![1]), "the moving row: drawn over the kept layer");
+    // a camera's view takes both, whatever the word's bits (its block has 0 there)
+    let camera = cull(&model, &instances, &bin_map(1), &view([0.0, 0.0, 10.0], 1), &[]);
+    assert_eq!(camera.counters[COUNTER_VISIBLE_INSTANCES], 2);
+}
+
+#[test]
+fn a_cascade_leaves_a_caster_out_by_its_layers_size_in_metres_as_the_plain_casters_are() {
+    use render_plan::shadows::layer_big_enough;
+    let model = Model::two_levels(1);
+    // the instance's box is 3 by 1 by 1: a radius of sqrt(2.75), 1.658 m
+    let at = instance(IDENTITY, 0);
+    let b = [-0.5f32, -0.5, -0.5, 2.5, 0.5, 0.5];
+    let bounds = twin::Bounds { lo: [b[0], b[1], b[2]], hi: [b[3], b[4], b[5]] };
+    for (threshold, near) in [(0.0f32, 3.0f32), (0.01, 10.0), (0.5, 3.0), (0.55, 3.0), (0.56, 3.0), (0.01, 165.0), (0.01, 166.0), (2.0, 1.0)] {
+        let mut view = cascade(64, 1);
+        // as `shadow::Shadows::view` writes it: no rule for a threshold that is not above 0
+        view[VIEW_MIN_SIZE] = (if threshold > 0.0 { threshold * near } else { 0.0 }).to_bits();
+        // the eye plays no part: the layer is kept while the camera moves in its guard
+        for eye in [[0.0f32; 3], [500.0, -30.0, 9.0]] {
+            for k in 0..3 {
+                view[VIEW_EYE + k] = eye[k].to_bits();
+            }
+            let plain = layer_big_enough(&b, near, threshold);
+            assert_eq!(twin::big_enough(&view, &bounds), plain, "threshold {threshold} near {near}");
+            let culled = cull(&model, &at, &bin_map(1), &view, &[]);
+            assert_eq!(culled.counters[COUNTER_VISIBLE_INSTANCES], u32::from(plain), "threshold {threshold} near {near}");
+        }
+    }
+    // both sides of the rule are in the vectors
+    assert!(layer_big_enough(&b, 165.0, 0.01) && !layer_big_enough(&b, 166.0, 0.01));
+    // a camera's rule is by the distance: the same block without the flag leaves the caster out 500 m away
+    let mut camera = cascade(64, 1);
+    camera[VIEW_FLAGS] &= !VIEW_SIZE_FIXED;
+    camera[VIEW_MIN_SIZE] = 0.01f32.to_bits();
+    camera[VIEW_EYE] = 500.0f32.to_bits();
+    assert!(!twin::big_enough(&camera, &bounds));
+}
+
+#[test]
+fn a_cut_counts_the_clusters_it_drew_in_place_of_a_finer_group_it_wanted() {
+    // R137: what a kept shadow layer is redrawn by. A coarse cluster drawn for a group that is not in the pool, its
+    // own error in sight, counts; nothing counts when every group wanted is in, or when the coarse one is fine enough
+    let mut model = Model::two_levels(1);
+    let at = instance(IDENTITY, 0);
+    let whole = cull(&model, &at, &bin_map(1), &cascade(64, 1), &[]);
+    assert_eq!(whole.counters[COUNTER_WANTED], 0);
+    model.evict_finest();
+    let waiting = cull(&model, &at, &bin_map(1), &cascade(64, 1), &[]);
+    assert_eq!(drawn(&waiting), [2, 3, 4]);
+    assert_eq!(waiting.counters[COUNTER_WANTED], 1, "cluster 4 stands for group 0");
+    assert_eq!(waiting.marks[0], 0b001, "and the group is asked for: a thing seen only by its shadow refines");
+    let enough = cull(&model, &at, &bin_map(1), &cascade(16, 1), &[]);
+    assert_eq!(enough.counters[COUNTER_WANTED], 0, "under a texel: the coarse cluster is the one wanted");
+    assert_eq!(enough.marks[0], 0);
+    // a camera's cut counts the same way
+    let camera = cull(&model, &at, &bin_map(1), &view(CLOSE, 1), &[]);
+    assert_eq!(camera.counters[COUNTER_WANTED], 1);
 }

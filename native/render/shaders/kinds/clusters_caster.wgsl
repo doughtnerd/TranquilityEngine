@@ -10,8 +10,9 @@
 // rectangle, as in the scene passes; a displacement moves the shadow no more than the surface. A caster reads no
 // motion, no geometry flags and no crossfade (`tags.y` 0: no cluster's instance fades), so those stay 0.
 //
-// Not drawn yet (the clusters' shadow cull is not built, ruling R133: a clustered instance casts by its plain mesh,
-// whose caster is the mesh kind's and has none of this).
+// Drawn in the cascades (ruling R133, task D8b4): one indirect draw a shadow bin a shadow view, the early kind's
+// `caster_draws`. A plain directional map and a local light's map or face are no cluster views: there a clustered
+// instance casts by its plain mesh, whose caster is the mesh kind's and has none of this.
 
 fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
     var kind: KindVertex;
