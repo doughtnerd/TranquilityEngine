@@ -40,6 +40,16 @@ describe("PageClusters", () => {
     expect([c.refused, c.waits()]).toEqual([false, false]);
   });
 
+  it("tells of a page the worker's device did not write when nothing else was refused, so it is sent again (K67)", () => {
+    const c = new PageClusters();
+    c.pages.committed(clusterPageKey(MODEL, 5));
+    c.sent(1);
+    c.answered(1, store({ unwrittenPages: [clusterPageKey(MODEL, 5)] }));
+    expect(c.refused).toBe(true);
+    expect(told(c)).toEqual([["unwritten", MODEL, 5]]);
+    expect([c.refused, c.waits()]).toEqual([false, false]);
+  });
+
   it("forgets the pages of a model freed, and waits while the worker has bytes to hand its core", () => {
     const c = new PageClusters();
     c.pages.committed(clusterPageKey(MODEL, 3));
