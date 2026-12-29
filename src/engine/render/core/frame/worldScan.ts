@@ -61,8 +61,6 @@ const KEYS = [
   "lightmaps",
   "lightLayers",
   "materialVariants",
-  "impostors",
-  "morphTargets",
   "msaa",
   "taa",
   "fxaa",
@@ -210,16 +208,19 @@ export class WorldScan {
    *   `active` is counted by Babylon's mesh feature, which a World on the core frame does not run, so it is asked here.
    * - `studioLight`: a lit renderer (a surface of its own that is not unlit, or a material asset) while Babylon would
    *   light lit materials with the studio room (`environment`).
-   * - `clusters`, `impostors`, `morphTargets`: a mesh with a cluster mesh (`ModelLods.clusters`, which Babylon's
-   *   `meshes.ts` `syncCluster` reads), a baked impostor (`ModelLods.impostor`) or morph targets (`ModelMesh.morphTargets`).
    * - `lightLayers`: a renderer on a layer a light the core lights with leaves out (`lights`' mask): the core lights
    *   every layer alike.
+   *
+   * Nothing is said of a mesh with a cluster mesh (drawn by clusters, task D8b″), of a model with a baked impostor
+   * (its card is drawn at its level, task D14 part 2: `impostorRows.ts`), or of a mesh with morph targets: a
+   * `MeshRenderer` gives no weights on either path (Babylon's mesh feature reads none), so its mesh is at rest on
+   * both, and the drawables that morph are the skinning drawer's, which the core morphs (task D14 part 1).
    */
   private renderers(world: World): void {
     const said = this.said;
     const studio = this.studio && !said.hasSaid("studioLight");
     const mask = said.hasSaid("lightLayers") ? ALL_LAYERS : this.lightMask;
-    if (!studio && mask === ALL_LAYERS && said.hasSaid("materialVariants") && said.hasSaid("lightmaps") && said.hasSaid("impostors") && said.hasSaid("morphTargets")) return;
+    if (!studio && mask === ALL_LAYERS && said.hasSaid("materialVariants") && said.hasSaid("lightmaps")) return;
     const renderers = world._componentsOfType(MeshRenderer);
     const layers = world.layers;
     let lightmaps: WorldLightmaps | null = null;
@@ -242,12 +243,7 @@ export class WorldScan {
         for (let p = 0; plain && p < paths.length; p++) if (paths[p]) plain = false;
         if (!plain) lit = true;
         for (let m = 0; m < meshes.length; m++) {
-          const mesh = meshes[m]!, surfaces = mesh.surfaces;
-          const lods = mesh.lods;
-          // (a cluster mesh is drawn by clusters, task D8b″: `worldRows.ts`; its shadow is its plain mesh's)
-          if (lods !== undefined && lods.impostor !== undefined) this.say("impostors");
-          const morphs = mesh.morphTargets;
-          if (morphs !== undefined && morphs.length > 0) this.say("morphTargets");
+          const surfaces = meshes[m]!.surfaces;
           if (surfaces.length === 0) lit = true; // the default slot: the default lit material
           for (let s = 0; s < surfaces.length; s++) if (!surfaces[s]!.unlit) lit = true;
         }
