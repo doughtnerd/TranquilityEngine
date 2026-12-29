@@ -4406,7 +4406,10 @@ so the kernel's pipeline stays asked for and the kind knows it ready.
 
 **Previous is current (R138), in place of the list above.** A run is seeded unless the kernel wrote its range in
 the frame before (`FrameInputs.frame` less one, or the same number again): a skin's first frame, a range given to
-another skin, a device made again, and **the frame an instance is drawn again after frames it was not**. That
+another skin, a device made again, and **the frame an instance is drawn again after frames it was not**. A range is
+its row's *generation's* (the review's K65): a row freed and handed to another skin inside one core frame (a
+merged packet, a resync), live before and after with the same mesh, is another skin's and its run is seeded; so is
+every run in the first frame of a page made again, whose rows keep their generations. That
 instance, and one seen for the first time, is drawn from its range in that same frame when the kernel ran the
 frame before and the last frame pass found its mesh's words in the sources (kept for every held range: a lookup,
 no dispatch); else it draws its rest pose for the frame.
@@ -4535,17 +4538,52 @@ again (`ShadowPlanner::forget_layers`, read by the next plan) when a still or wh
   changes (a page came in). A draw that wanted nothing absent ends it: the layer is kept from then. A pool that never
   lets the page in changes nothing in the store and costs no redraw. The store has one version, not one a model:
   while a layer waits, a page of any model coming in or leaving draws it again (one more draw of that layer's
-  still row; it then waits again or is kept).
+  still row; it then waits again or is kept);
+- **drew and nothing is heard of it (the review's K64)**. A kept layer is as true as its last heard draw. The
+  views' counters are read back with two answers on their way at most, so a device that answers `n` frames late is
+  asked in two frames of `n`; a request can also find the device's readback ring full, an answer can be dropped
+  (not taken within the 8 frames a device keeps one) or not fit. Every frame's shadow views end heard or not
+  heard: at the frame itself when its counters were not asked, when a misfit answer arrives, and otherwise 8
+  frames later. A still or whole row not heard has its layer drawn again, so that a draw of it is asked and
+  heard. **What ends the chain on a device that never answers:** after 8 draws of a layer in a row with none
+  heard (`shadow::UNHEARD_MOST`) the layer is drawn again for the silence no more. Each further unheard draw is
+  held to have wanted a page: drawn again at once if the store changed since it drew, else it waits for the
+  store as R137's does, so the layer costs one draw for each change of the store (and the cache's own refresh).
+  Its rows keep the rooms they had, since nothing says what they need. An answer starts the count again; it does
+  not end the wait of a draw nobody heard, which only the store's next change ends.
 
 A moving row is drawn every frame it has movers, and nothing kept counts on it.
+
+The null device's readback latency is its caller's to set (`NullDevice::set_readback_latency`: a number of polls,
+or never), and `tests/clusters_shadows.rs` holds these rules at 2, 3, 6, 12 polls and never.
 
 ### Counters (R141)
 
 `Diagnostics.reserved_kinds`, read by index: **word 0** the cluster instances drawn into cascades, every shadow
 view summed (an instance once a view that takes it), as the views' counters last read back; **word 1** the cascade
 layers the clusters drew into in the last frame. Both 0 for a frame with no shadow view and for one whose shadow
-kernels did not run. Words 2 and 3 stay 0. What the shadow views' queues had no room for is said on the error ring
-as the early phase's is (words 4 to 6).
+kernels did not run. What the shadow views' queues had no room for is said on the error ring as the early phase's
+is (words 4 to 6).
+
+Words 2 and 3 are not the clusters': they count **what the core holds for the host** (the review's K63), read by
+index as well and named when the layout is next revised. **Word 2** the meshes the core holds anything for
+(`mesh_alloc`'s that `mesh_free` has not given back, committed or not; a row handed to another mesh without a free
+is one). **Word 3** the textures live (`texture_alloc`'s not freed; the core's own white and flat textures are not
+counted). A host that loads, frees everything and loads again reads the same two numbers
+(`tests/diagnostics_held.rs`). The host's buffers (`buffer_alloc`) are not the core's but the boundary's
+(`render-wasm`'s), and have no word: the record has no spare one left.
+
+**What the shadow plan leaves out (the review's K66)** is counted by the plan, not by a kernel, and said on the
+error ring under two ids of its own, past the counters' sixteen words (`clusters::drops::SaidPlan`; severity
+"pass", code `MemoryRefused`, `arg` the count), once a World of the host's each and again only when the count has
+doubled:
+
+| `text_id` | What | Limit |
+|---|---|---|
+| `0x636c0010` | cascade rows that are no shadow view: no cluster casts in them | 32 shadow views a frame, 16 cascade layers |
+| `0x636c0011` | casting surfaces with no shadow bin: they cast nothing through their clusters | 1,024 shadow bins a view |
+
+The host's words for the two are `listShort.ts`' to add (`Results.test.ts` pins the ids on its side).
 
 ### What is not done
 

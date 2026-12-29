@@ -472,6 +472,8 @@ pub(super) struct Geometry {
     epoch: u32,
     /// What the skin kernel reads of the meshes with joints or morphs (task D14).
     skin: Sources,
+    /// The entries with a handle: the meshes allocated and not freed ([`super::PassesState::meshes_held`]).
+    held: u32,
 }
 
 /// What the skin sources' refusals are said under (`crate::refused`).
@@ -538,6 +540,8 @@ impl Geometry {
         }
         entry.short &= entry.handle == mesh;
         entry.lost = false;
+        // (a row handed to another mesh without a free is still one mesh held)
+        self.held += u32::from(entry.handle == 0);
         entry.handle = mesh;
         entry.refused = false;
         entry.layout = layout as u16;
@@ -717,6 +721,7 @@ impl Geometry {
             return false;
         }
         let entry = core::mem::take(entry);
+        self.held -= 1;
         self.skin.take_back(index_of(mesh));
         self.arena.give_all(device, entry.now);
         self.arena.give_all(device, entry.old);
@@ -833,6 +838,13 @@ impl super::PassesState {
     /// `mesh_commit` is.
     pub fn mesh_free<D: Device>(&mut self, device: &mut D, mesh: u32) -> bool {
         self.geometry.free(device, mesh)
+    }
+
+    /// How many meshes the core holds anything for: those `mesh_alloc` took and `mesh_free` has not given back,
+    /// committed or not, on this device or one before (the diagnostics' count, the review's K63: a host that frees
+    /// what it loaded reads what it read before, and one that skips a `mesh_free` reads more).
+    pub fn meshes_held(&self) -> u32 {
+        self.geometry.held
     }
 }
 

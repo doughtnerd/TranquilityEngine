@@ -16,16 +16,18 @@ use clusters_frame_host::{page_bytes, World, WARM};
 use clusters_host::{Model, PAGES};
 use gbuffer_host::common;
 use kinds_host::{CASCADE, GEOMETRY, POINT, SPOT};
-use render_abi::tables::{material_flags, material_surface, pass_which};
+use render_abi::tables::{material_flags, material_surface, pass_which, texture_format};
 use render_abi::{drawable_flags, Capacities, Diagnostics, Drawable, WireRecord};
+use render_core::clusters::drops;
 use render_core::clusters::layout::*;
 use render_core::clusters::plan;
 use render_core::clusters::shadow::{self, Materials, Room, Shadows};
 use render_core::clusters::store::{TABLE_CLUSTERS, TABLE_GROUPS, TABLE_NODES};
 use render_core::clusters::store_of;
 use render_core::clusters::twin;
-use render_core::passes::kinds::BuiltIn;
+use render_core::passes::kinds::{BuiltIn, Kinds};
 use render_core::{frame, results, Status};
+use render_device::readback::READBACK_KEEP_FRAMES;
 use render_device::{BindingResource, BufferId};
 use render_null::{ComputeRecord, DrawLog, DrawRecord};
 
@@ -522,6 +524,53 @@ fn a_kept_layer_whose_pages_were_arriving_is_drawn_again_until_a_draw_wanted_not
 }
 
 #[test]
+fn a_draw_nothing_is_heard_of_is_drawn_again_and_a_device_that_never_answers_ends_the_chain() {
+    // K64. Layer 2's still row (key 4): its counters were not asked, or the answer was dropped or did not fit.
+    let room = Room { clusters: 16_384, visible: 8_192 };
+    let (waits, whole) = (counters(100, 50, [0, 0], 3), counters(100, 50, [0, 0], 0));
+    let mut s = shadows();
+    assert_eq!(s.store_at(7), 0);
+    // drawn again each time, so that a draw of it may be heard: as many times as a device keeps a readback
+    for draw in 0..shadow::UNHEARD_MOST {
+        assert_eq!(s.unheard(4, 7, 7), 1 << 2, "draw {draw}");
+    }
+    // the device does not answer: no more for its silence. The draw is held to have wanted a page: it waits for
+    // the store, as R137's does, however many more are not heard
+    assert_eq!(s.unheard(4, 7, 7), 0);
+    assert_eq!(s.unheard(4, 7, 7), 0);
+    assert_eq!(s.store_at(7), 0);
+    assert_eq!(s.store_at(8), 1 << 2, "once for the store's change");
+    assert_eq!(s.store_at(8), 0);
+    // not heard after the store changed under it: at once, the page may be in
+    assert_eq!(s.unheard(4, 8, 9), 1 << 2);
+    assert_eq!(s.store_at(9), 0);
+    // an answer of the layer: the device answers after all, and the count starts again
+    assert_eq!(s.answer(4, room, 9, 9, &whole), 0);
+    assert_eq!(s.unheard(4, 9, 9), 1 << 2);
+    assert_eq!(s.store_at(10), 0, "drawn again for the silence, not waiting");
+    // a heard draw that waits, then draws nobody heard: each counted from the last answer
+    assert_eq!(s.answer(4, room, 10, 10, &waits), 0);
+    for _ in 0..shadow::UNHEARD_MOST {
+        assert_eq!(s.unheard(4, 10, 10), 1 << 2);
+    }
+    assert_eq!(s.store_at(11), 1 << 2, "the heard draw's wait");
+    // the wait of a draw nobody heard is not ended by the answer of an older draw that wanted nothing
+    assert_eq!(s.unheard(4, 11, 11), 0);
+    assert_eq!(s.answer(4, room, 11, 11, &whole), 0);
+    assert_eq!(s.store_at(12), 1 << 2);
+    // and from the store's change the layer's waits are a heard draw's to end again
+    assert_eq!(s.answer(4, room, 12, 12, &waits), 0);
+    assert_eq!(s.answer(4, room, 12, 12, &whole), 0);
+    assert_eq!(s.store_at(13), 0, "kept");
+    // a moving row lets no layer go, and a key that is no row's changes nothing
+    assert_eq!(s.unheard(5, 13, 14), 0);
+    assert_eq!(s.unheard(999, 13, 14), 0);
+    // two layers are counted apart
+    assert_eq!(s.unheard(10, 13, 13), 1 << 5);
+    assert_eq!(s.store_at(14), 0);
+}
+
+#[test]
 fn the_diagnostics_record_carries_the_clusters_shadow_counters_in_its_reserved_words() {
     // the engine's own table (the core's), which `results::diagnostics` reads: the world's rows, the records and
     // pages handed to its store as the boundary's calls hand them, and the frames drawn by `execute_frame`
@@ -555,8 +604,246 @@ fn the_diagnostics_record_carries_the_clusters_shadow_counters_in_its_reserved_w
         }
     }
     // word 1: the two cascade layers the clusters drew into, in the frame they did; word 0 is the GPU's count of
-    // instances (no kernel runs here); words 2 and 3 are no one's
-    assert_eq!(most, [0, 2, 0, 0]);
+    // instances (no kernel runs here); words 2 and 3 are not the clusters' (the meshes and textures the core holds,
+    // `tests/diagnostics_held.rs`)
+    assert_eq!(most[..2], [0, 2]);
     // and the last frame, whose layers are kept, says none
-    assert_eq!(Diagnostics::decode(&record).unwrap().reserved_kinds, [0; 4]);
+    assert_eq!(Diagnostics::decode(&record).unwrap().reserved_kinds[..2], [0; 2]);
+}
+
+/// The frame's errors that say what the shadow plan left out of the clusters' shadows: each one's id and count.
+fn left_out_said(world: &mut World) -> Vec<(u32, u32)> {
+    let errors = gbuffer_host::errors(&mut world.scene.host.core.frame.results);
+    let ours = errors.iter().filter(|error| error.text_id >= drops::TEXT + COUNTERS_WORDS as u32);
+    ours.filter(|error| error.text_id >> 16 == drops::TEXT >> 16)
+        .map(|error| {
+            assert_eq!((error.severity, error.code), (1, Status::MemoryRefused as u16));
+            (error.text_id, error.arg)
+        })
+        .collect()
+}
+
+#[test]
+fn surfaces_past_the_shadow_bins_a_view_has_cast_nothing_and_the_frame_says_how_many_once() {
+    use render_abi::{Batch, ClusterModel};
+    // K66. The instance's model has six surfaces more than a shadow view has bins, each of a material whose caster
+    // is its own (a cutout with a texture to test).
+    let surfaces = SHADOW_BINS_A_VIEW as usize + 6;
+    let mut kinds = BuiltIn::default();
+    let mut world = casting(&mut kinds);
+    run(&mut world, &mut kinds, true);
+    let capacities = &mut world.scene.host.capacities;
+    capacities.materials += surfaces as u32 + 8;
+    capacities.drawables = capacities.drawables.max(surfaces as u32 / 8 + 8);
+    capacities.log_rows += 16 * surfaces as u32;
+    assert!(kinds.reserve(&world.scene.host.capacities));
+    world.begin();
+    let context = &mut world.scene.host.core.gpu.context;
+    let map = context.texture_alloc(Some(&mut world.scene.device), [4, 4, 1], texture_format::RGBA8, 1);
+    assert_eq!(context.texture_write(&mut world.scene.device, map, 0, &[200u8; 64]), Status::Ok);
+    let mut first = 0;
+    for surface in 0..surfaces {
+        let material = world.scene.host.material(material_surface::CUTOUT, material_flags::CASTS);
+        world.scene.host.material_texture(material, 0, map);
+        if surface == 0 {
+            first = material;
+        } else {
+            assert_eq!(common::row(material), common::row(first) + surface, "a multi-material's rows follow");
+        }
+    }
+    let (all, log_rows) = (common::all_groups(), world.scene.host.capacities.log_rows);
+    let core = &mut world.scene.host.core;
+    let batch: [u32; 8] = common::read(core, Drawable::DESC.id, Drawable::level_batch.index(), world.drawable);
+    let batch = batch[0] as usize;
+    common::write(core, Batch::DESC.id, Batch::material.index(), batch, first, all, log_rows);
+    common::write(core, Batch::DESC.id, Batch::material_count.index(), batch, surfaces as u16, all, log_rows);
+    let table = ClusterModel::DESC.id;
+    common::write(core, table, ClusterModel::surfaces.index(), world.model, surfaces as u16, all, log_rows);
+    assert_eq!(world.end(&mut kinds), Status::Ok, "{:?}", world.scene.host.core.graph.error());
+    for _ in 0..6 {
+        world.frame(&mut kinds);
+        let shadows = &early(&kinds).plan().shadows;
+        assert_eq!(shadows.bins().len(), SHADOW_BINS_A_VIEW as usize, "a view's bins, all taken");
+        assert_eq!(shadows.surfaces_without_bin, 6);
+        assert_eq!(shadows.views_left_out, 0);
+    }
+    // said once, by an id of its own, with the count: not once a frame
+    assert_eq!(left_out_said(&mut world), [(drops::TEXT_SHADOW_SURFACES, 6)]);
+    // the host's next World is told of its own
+    world.scene.host.core.frame.results.forget_said();
+    world.frame(&mut kinds);
+    world.frame(&mut kinds);
+    assert_eq!(left_out_said(&mut world), [(drops::TEXT_SHADOW_SURFACES, 6); 2]);
+}
+
+// What a kept layer must hear, in the core frame, at the latencies a device answers a readback with (the review's
+// K64 and K67). The null device runs no kernel, so the shadow cuts' counters are the test's own, put in the buffer
+// the cuts count in before the frame's readback copies it (`Watched::kernels_wrote`): every shadow view drew
+// clusters in place of a finer group the pool had not.
+
+/// The buffer the frame's cuts count in, and where the shadow views' counters start in it.
+fn counted(world: &World) -> BufferId {
+    world.scene.host.core.graph.buffer("clusters.counted").expect("the counters' buffer").id
+}
+const SHADOW_COUNTERS_AT: u64 = (plan::VIEWS_MOST * COUNTERS_WORDS * 4) as u64;
+
+/// The shadow cuts' kernel, played: every shadow view counts `wanted` clusters drawn for a finer group that was
+/// wanted and absent, from the next submit on.
+fn kernel_counts(world: &mut World, wanted: u32) {
+    let mut words = vec![0u32; COUNTED_VIEWS * COUNTERS_WORDS];
+    for view in plan::VIEWS_MOST..COUNTED_VIEWS {
+        words[view * COUNTERS_WORDS + COUNTER_VISIBLE_INSTANCES] = 1;
+        words[view * COUNTERS_WORDS + COUNTER_VISIBLE_CLUSTERS] = 2;
+        words[view * COUNTERS_WORDS + COUNTER_WANTED] = wanted;
+    }
+    let bytes = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    world.scene.device.kernels_wrote = Some((counted(world), bytes));
+}
+
+/// A frame of the kept layers' tests: the still and whole rows the clusters drew into (a layer's kept part: 0 for
+/// a frame that kept every layer), and whether the shadow views' counters were asked of the device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Kept {
+    still: usize,
+    asked: bool,
+}
+
+/// One more frame, in which the instance stands `moved` hundredths of a metre along x when it is given.
+fn kept_frame(world: &mut World, kinds: &mut BuiltIn, moved: Option<u32>) -> Kept {
+    world.begin();
+    if let Some(step) = moved {
+        move_instance(world, step);
+    }
+    let (log, _) = run(world, kinds, true);
+    let counted = counted(world);
+    Kept {
+        still: early(kinds).plan().shadows.views().iter().filter(|slot| !slot.moving()).count(),
+        asked: log.readbacks.iter().any(|asked| asked.desc.source == counted && asked.desc.offset == SHADOW_COUNTERS_AT),
+    }
+}
+
+/// A page of the model comes in again: the store is another from the next frame's first run.
+fn page_in(world: &World, kinds: &mut BuiltIn) {
+    store_of(kinds).page(world.model, 1, &page_bytes(1)).expect("the page");
+}
+
+/// A cluster world whose cascade layers are kept and wait for nothing: every shadow view's counters, answered,
+/// wanted nothing the pool had not.
+fn kept_world(kinds: &mut BuiltIn) -> World {
+    let mut world = casting(kinds);
+    run(&mut world, kinds, true);
+    kernel_counts(&mut world, 0);
+    for _ in 0..WARM + 20 {
+        kept_frame(&mut world, kinds, None);
+    }
+    assert_eq!(kept_frame(&mut world, kinds, None), Kept { still: 0, asked: false }, "kept, and nothing on its way");
+    world
+}
+
+/// The instance moves for `frames` frames and comes to rest: the frame the still rows drew it in again.
+fn come_to_rest(world: &mut World, kinds: &mut BuiltIn, frames: u32) -> Kept {
+    for step in 0..frames {
+        kept_frame(world, kinds, Some(1 + step % 2));
+    }
+    (0..16)
+        .map(|_| kept_frame(world, kinds, None))
+        .find(|frame| frame.still != 0)
+        .expect("the still rows draw the instance at rest")
+}
+
+/// The two frames after a page came in: the first hears of the store, the second draws what waited for it.
+fn after_a_page(world: &mut World, kinds: &mut BuiltIn) -> Kept {
+    page_in(world, kinds);
+    kept_frame(world, kinds, None);
+    kept_frame(world, kinds, None)
+}
+
+#[test]
+fn a_layer_that_drew_before_its_pages_is_drawn_again_when_the_store_changes_and_not_before() {
+    // (the review's K67: the frame's own use of `Shadows::store_at`'s answer, which a kernel-less test never saw)
+    let mut kinds = BuiltIn::default();
+    let mut world = kept_world(&mut kinds);
+    // the still rows draw once more, and this time a finer group was wanted and absent
+    kernel_counts(&mut world, 3);
+    let rest = come_to_rest(&mut world, &mut kinds, 4);
+    assert!(rest.asked, "the test's ground: its counters are asked");
+    // answered with the store as it was when it drew: it waits, and a pool that lets nothing in costs no redraw
+    for frame in 0..24 {
+        assert_eq!(kept_frame(&mut world, &mut kinds, None).still, 0, "frame {frame}");
+    }
+    assert_ne!(after_a_page(&mut world, &mut kinds).still, 0, "the page it waited for came in");
+    // that draw wanted a group too: it waits again
+    for frame in 0..24 {
+        assert_eq!(kept_frame(&mut world, &mut kinds, None).still, 0, "frame {frame}");
+    }
+    assert_ne!(after_a_page(&mut world, &mut kinds).still, 0);
+    for frame in 0..8 {
+        assert_eq!(kept_frame(&mut world, &mut kinds, None).still, 0, "frame {frame}");
+    }
+    // a draw that wanted nothing absent ends it
+    kernel_counts(&mut world, 0);
+    assert_ne!(after_a_page(&mut world, &mut kinds).still, 0, "the one before waited");
+    for frame in 0..8 {
+        assert_eq!(kept_frame(&mut world, &mut kinds, None).still, 0, "frame {frame}");
+    }
+    assert_eq!(after_a_page(&mut world, &mut kinds).still, 0, "kept: nothing waits");
+}
+
+#[test]
+fn a_still_row_drawn_in_a_frame_that_asked_no_counters_is_drawn_again_until_a_draw_of_it_is_asked() {
+    // K64: two answers are on their way at most, so a device that answers `latency` frames late is asked in two
+    // frames of `latency`. A still row drawn in one of the others is drawn again: nothing would say what it wanted.
+    for (latency, moves) in [(3, 14), (6, 12)] {
+        let mut kinds = BuiltIn::default();
+        let mut world = kept_world(&mut kinds);
+        world.scene.device.inner.set_readback_latency(Some(latency));
+        kernel_counts(&mut world, 3);
+        let rest = come_to_rest(&mut world, &mut kinds, moves);
+        assert!(!rest.asked, "the test's ground at {latency}: two readbacks on their way when the still rows draw");
+        let mut again = 0;
+        loop {
+            let frame = kept_frame(&mut world, &mut kinds, None);
+            assert_ne!(frame.still, 0, "at {latency}: drawn again, {again} draws after the one nobody asked of");
+            again += 1;
+            if frame.asked {
+                break;
+            }
+            assert!(again < latency, "at {latency}: asked within the device's latency");
+        }
+        // heard: it wanted a group the pool had not, the store as it was. Kept, and it waits for the store
+        for frame in 0..2 * latency + 8 {
+            assert_eq!(kept_frame(&mut world, &mut kinds, None).still, 0, "at {latency}, frame {frame}");
+        }
+        assert_ne!(after_a_page(&mut world, &mut kinds).still, 0, "at {latency}: the page it waited for");
+        // and an answer as late as the device keeps one is heard
+        assert_eq!(early(&kinds).readbacks_dropped, 0, "at {latency}");
+    }
+}
+
+#[test]
+fn a_still_row_whose_counters_never_come_is_drawn_again_a_bounded_number_of_times_then_once_a_change_of_the_store() {
+    // K64, and what ends the chain: a device whose answers are all dropped (later than it keeps a readback), and
+    // one that never answers, whose ring fills and refuses
+    for latency in [Some(READBACK_KEEP_FRAMES + 4), None] {
+        let mut kinds = BuiltIn::default();
+        let mut world = kept_world(&mut kinds);
+        world.scene.device.inner.set_readback_latency(latency);
+        kernel_counts(&mut world, 3);
+        come_to_rest(&mut world, &mut kinds, 12);
+        // (a hundred frames: fewer than a kept cascade's own refresh comes after, `REFRESH_FRAMES` staggered)
+        let frames: Vec<Kept> = (0..100).map(|_| kept_frame(&mut world, &mut kinds, None)).collect();
+        let redraws = frames.iter().filter(|frame| frame.still != 0).count();
+        assert!(
+            (1..=usize::from(shadow::UNHEARD_MOST)).contains(&redraws),
+            "at {latency:?}: {redraws} redraws for the silence"
+        );
+        assert!(frames[80..].iter().all(|frame| frame.still == 0), "at {latency:?}: the chain ended");
+        // from then the layer is as one that waits for its pages: drawn again once for each change of the store
+        for change in 0..3 {
+            page_in(&world, &mut kinds);
+            let after: Vec<Kept> = (0..24).map(|_| kept_frame(&mut world, &mut kinds, None)).collect();
+            assert_ne!(after[1].still, 0, "at {latency:?}, change {change}");
+            assert_eq!(after.iter().filter(|frame| frame.still != 0).count(), 1, "at {latency:?}, change {change}");
+        }
+    }
 }
