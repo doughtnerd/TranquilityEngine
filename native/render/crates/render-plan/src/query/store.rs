@@ -33,16 +33,26 @@ pub const INDEX_BITS: u32 = 22;
 pub const INDEX_MASK: u32 = (1 << INDEX_BITS) - 1;
 
 /// The `mesh_streams` bits a mesh may carry after its interleaved vertices: the streams a draw binds as vertex
-/// buffers (`render-core`'s `passes::kinds::streams::VERTEX_BUFFERS`, ruling R108). The core refuses any other bit,
-/// and so does the page, so that a mesh the page takes is one the worker's core takes.
-const VERTEX_BUFFER_STREAMS: u16 =
-    mesh_streams::TANGENT | mesh_streams::UV2 | mesh_streams::COLOR;
+/// buffers (ruling R108) and those the skin kernel reads (task D14; `render-core`'s `passes::kinds::streams`'
+/// `VERTEX_BUFFERS` and `STORAGE_READS`). The core refuses any other bit, and so does the page, so that a mesh the
+/// page takes is one the worker's core takes.
+const STREAMS: u16 = mesh_streams::TANGENT
+    | mesh_streams::UV2
+    | mesh_streams::COLOR
+    | mesh_streams::JOINTS
+    | mesh_streams::JOINTS_8
+    | mesh_streams::MORPHS;
 
 /// The bytes one vertex of the interleaved layout `layout` takes, and the bytes it takes in all with the streams
 /// `mask` after it (each stream's entry, `render_abi::tables::mesh_stream_bytes`), as the core's geometry counts
-/// them. `None` for a layout that is none or a stream that is not a vertex buffer's.
-fn vertex_strides(layout: u16, mask: u16) -> Option<(u32, u32)> {
-    if mask & !VERTEX_BUFFER_STREAMS != 0 {
+/// them: a morph target's delta once a target of `targets`. `None` for a layout that is none, a stream nothing reads,
+/// eight influences without the stream they widen, and targets without morphs or morphs without targets.
+fn vertex_strides(layout: u16, mask: u16, targets: u8) -> Option<(u32, u32)> {
+    let wide = mask & mesh_streams::JOINTS_8 != 0;
+    if mask & !STREAMS != 0
+        || (wide && mask & mesh_streams::JOINTS == 0)
+        || (mask & mesh_streams::MORPHS != 0) != (targets != 0)
+    {
         return None;
     }
     let stride = u32::from(mesh_vertex_layout::stride(layout)?);
@@ -50,22 +60,25 @@ fn vertex_strides(layout: u16, mask: u16) -> Option<(u32, u32)> {
     let mut bits = mask;
     while bits != 0 {
         let bit = bits & bits.wrapping_neg();
-        total += mesh_stream_bytes(bit, false);
+        let entries = if bit == mesh_streams::MORPHS { u32::from(targets) } else { 1 };
+        total += mesh_stream_bytes(bit, wide) * entries;
         bits &= bits - 1;
     }
     Some((stride, total))
 }
 
 /// The bytes of the interleaved vertices at the start of a mesh's `vertex_bytes`, laid out as `mesh_alloc`'s
-/// `layout` word says (ruling R108): the `mesh_vertex_layout` in the low 16 bits, the `mesh_streams` bits in the high
-/// 16; the interleaved vertices first, then each stream's entries in bit order (TANGENT 16 bytes a vertex, UV2 8,
-/// COLOR 16). All of `vertex_bytes` for a mesh of one stream. What [`GeometryStore::keep`] is to be given: a stream
-/// holds no position.
+/// `layout` word says (ruling R108, task D14): the `mesh_vertex_layout` in the low 16 bits, the `mesh_streams` bits in
+/// the 8 above, the morph targets' count in the top 8; the interleaved vertices first, then each stream's entries in
+/// bit order (TANGENT 16 bytes a vertex, UV2 8, COLOR 16, JOINTS 24 or 48, MORPHS 24 a target). All of `vertex_bytes`
+/// for a mesh of one stream. What [`GeometryStore::keep`] is to be given: a stream holds no position (of the rest
+/// pose: a morph's deltas are not one).
 ///
-/// `None` when the word is not one a mesh's bytes can have (a layout that is none, a stream that is not a vertex
-/// buffer's, as the core's geometry refuses) or `vertex_bytes` is not whole vertices of it.
+/// `None` when the word is not one a mesh's bytes can have (as the core's geometry refuses: a layout that is none,
+/// streams that do not go together) or `vertex_bytes` is not whole vertices of it.
 pub fn interleaved_bytes(layout: u32, vertex_bytes: u32) -> Option<u32> {
-    let (stride, per_vertex) = vertex_strides(layout as u16, (layout >> 16) as u16)?;
+    let (stride, per_vertex) =
+        vertex_strides(layout as u16, (layout >> 16) as u16 & 0xFF, (layout >> 24) as u8)?;
     if !vertex_bytes.is_multiple_of(per_vertex) {
         return None;
     }

@@ -40,11 +40,33 @@ fn a_word_no_mesh_has_or_bytes_that_are_not_whole_vertices_have_none() {
     assert_eq!(interleaved_bytes(word(pnu, mesh_streams::COLOR), 7 * 48), Some(7 * 32));
     assert_eq!(interleaved_bytes(word(pnu, mesh_streams::COLOR), 7 * 48 + 32), None);
     assert_eq!(interleaved_bytes(word(pnu, 0), 7 * 48), None);
-    // storage reads are never a mesh's vertex bytes (the core's geometry refuses them)
-    for bit in [mesh_streams::JOINTS, mesh_streams::JOINTS_8, mesh_streams::MORPHS] {
-        assert_eq!(interleaved_bytes(word(pnu, bit), 48 * 8), None, "{bit:#x}");
+    // eight influences without joints, morphs without targets, targets without morphs, a stream nothing reads: the
+    // core's geometry refuses them
+    for bits in [mesh_streams::JOINTS_8, mesh_streams::MORPHS, 2 << 8, 1 << 6] {
+        assert_eq!(interleaved_bytes(word(pnu, bits), 32 * 48 * 7), None, "{bits:#x}");
     }
     assert_eq!(interleaved_bytes(word(0xFFFF, 0), 64), None, "no layout");
+}
+
+#[test]
+fn the_interleaved_block_of_a_mesh_the_skin_kernel_reads() {
+    // (task D14: 24 bytes of joints a vertex or 48 of eight influences, 24 a morph target, whose count is the top byte)
+    let (j, wide, m) = (mesh_streams::JOINTS, mesh_streams::JOINTS | mesh_streams::JOINTS_8, mesh_streams::MORPHS);
+    let pnu = mesh_vertex_layout::POSITION_NORMAL_UV;
+    let kinds = [
+        (j, 0, 24),
+        (wide, 0, 48),
+        (m, 3, 72),
+        (mesh_streams::TANGENT | j | m, 1, 16 + 24 + 24),
+        (mesh_streams::TANGENT | wide | m, 255, 16 + 48 + 255 * 24),
+    ];
+    for (mask, targets, extra) in kinds {
+        let word = word(pnu, mask) | (targets << 24);
+        for vertices in [1u32, 7, 8] {
+            assert_eq!(interleaved_bytes(word, vertices * (32 + extra)), Some(vertices * 32), "{mask:#x} {targets}");
+        }
+        assert_eq!(interleaved_bytes(word, 7 * (32 + extra) + 32), None);
+    }
 }
 
 #[test]

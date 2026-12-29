@@ -298,13 +298,14 @@ impl Page {
     }
 
     /// `mesh_alloc`: room for mesh `mesh`'s bytes (`vertex_bytes` of vertices, then `index_bytes` of indices from the
-    /// next 4-byte boundary), or `None`: the core's refusals (the null handle, a layout that is none, a stream that is
-    /// not a vertex buffer's, a size of 0, bytes that are not whole vertices or 16-bit indices) and a refused
+    /// next 4-byte boundary), or `None`: the core's refusals (the null handle, a layout that is none, streams that
+    /// do not go together, a size of 0, bytes that are not whole vertices or 16-bit indices) and a refused
     /// allocation.
     ///
     /// **A mesh of several streams** (layout revision 11, ruling R108; the core's `passes/geometry.rs`): `layout`'s
-    /// low 16 bits are the `mesh_vertex_layout`, its high 16 the `mesh_streams` bits of the streams that follow the
-    /// interleaved vertices in the vertex bytes, in bit order, one entry a vertex each. The page takes the bytes as the
+    /// low 16 bits are the `mesh_vertex_layout`, the 8 above the `mesh_streams` bits of the streams that follow the
+    /// interleaved vertices in the vertex bytes, in bit order, one entry a vertex each (a morph target's delta once a
+    /// target), and the top 8 the count of morph targets (task D14). The page takes the bytes as the
     /// core does (the worker's core is handed them whole, `CoreMemory.tap`); its picking copy keeps the interleaved
     /// vertices only, which is where the positions are.
     pub fn mesh_alloc(
