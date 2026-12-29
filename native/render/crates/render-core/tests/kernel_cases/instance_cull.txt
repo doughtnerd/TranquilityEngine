@@ -1,0 +1,401 @@
+# the instance cull: inputs and the CPU twin's answers. Written by render-core's tests (tests/kernel_cases/mod.rs); not edited by hand.
+case perspective: a texel's metres
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0*5 1 40 20 7 2b1 3dcccccd c11fd70a 41200000 0*8
+call metres : 0 : 3dcccccd
+call metres : 3f4d0148 : 3f000000
+call metres : 3f77b6e3 : 4040000c
+call metres : 3f7db195 : 411fffd8
+call metres : 3f7fd443 : 426ffd6c
+call metres : 3f800000 : 42c7fed4
+case perspective: a wall
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0*5 1 40 20 7 2b1 3dcccccd c11fd70a 41200000 0*8
+bind pyramid : 3f000000*7 3f7db195*683
+call tests_pyramid : : 1
+call hidden : bf000000 bf000000 419c0000 3f000000 3f000000 41a40000 : 1
+call hidden : bf000000 bf000000 40900000 3f000000 3f000000 40b00000 : 0
+call hidden : bf000000 bf000000 41180000 3f000000 3f000000 41280000 : 0
+call hidden : bf000000 bf000000 4120a3d7 3f000000 3f000000 41300000 : 0
+case orthographic: a texel's metres
+bind view : 3f800000 0*4 3f800000 0*4 3c240106 0*3 ba833405 3f800000 0*4 3 40 20 7 2b1 3dcccccd 42c7cccd 3dcccccd 0*8
+call metres : 0 : 3dcccccd
+call metres : 3b833405 : 3f000000
+call metres : 3cedce49 : 40400000
+call metres : 3dcaf478 : 41200001
+call metres : 3f197f5c : 42700000
+call metres : 3f800000 : 42c80000
+case orthographic: a wall
+bind view : 3f800000 0*4 3f800000 0*4 3c240106 0*3 ba833405 3f800000 0*4 3 40 20 7 2b1 3dcccccd 42c7cccd 3dcccccd 0*8
+bind pyramid : 3f000000*7 3dcaf478*683
+call tests_pyramid : : 1
+call hidden : bf000000 bf000000 419c0000 3f000000 3f000000 41a40000 : 1
+call hidden : bf000000 bf000000 40900000 3f000000 3f000000 40b00000 : 0
+call hidden : bf000000 bf000000 41180000 3f000000 3f000000 41280000 : 0
+call hidden : bf000000 bf000000 4120a3d7 3f000000 3f000000 41300000 : 0
+case a hole in the wall
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0*5 1 40 20 0 2aa 3dcccccd c11fd70a 41200000 0*8
+bind pyramid : 3f7db195*272 3f800000 3f7db195*311 3f800000 3f7db195*75 3f800000 3f7db195*17 3f800000 3f7db195 3f7db195 3f800000 3f800000
+call tests_pyramid : : 1
+call hidden : bf333333 bfa66666 41980000 3fa66666 3f333333 41a80000 : 0
+call hidden : c1480000 40f00000 419c0000 c1380000 41080000 41a40000 : 1
+case the picture's edges and the camera's plane
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0*5 1 40 20 0 2aa 3dcccccd c11fd70a 41200000 0*8
+bind pyramid : 3f7db195*683
+call tests_pyramid : : 1
+call hidden : 41700000 bf800000 419c0000 41880000 3f800000 41a40000 : 1
+call hidden : 41900000 bf800000 419c0000 41a80000 3f800000 41a40000 : 0
+call hidden : c1a80000 bf800000 419c0000 c1900000 3f800000 41a40000 : 0
+call hidden : bf800000 41900000 419c0000 3f800000 41a80000 41a40000 : 0
+call hidden : bf800000 c1a80000 419c0000 3f800000 c1900000 41a40000 : 0
+call hidden : bf800000*3 3f800000 3f800000 41a80000 : 0
+call hidden : bf800000 bf800000 c1a80000 3f800000 3f800000 c1980000 : 0
+case the eye moved 0 m, a wall 10 m away
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0*5 1 40 20 0 2aa 3dcccccd c11fd70a 41200000 0*8
+bind pyramid : 3f7db195*683
+call tests_pyramid : : 1
+call hidden : 41700000 bf800000 419c0000 41880000 3f800000 41a40000 : 1
+call hidden : bf000000 bf000000 419c0000 3f000000 3f000000 41a40000 : 1
+call hidden : bf000000 bf000000 421e0000 3f000000 3f000000 42220000 : 1
+case the eye moved 3 m, a wall 10 m away
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0*4 40400000 1 40 20 0 2aa 3dcccccd c11fd70a 41200000 0*8
+bind pyramid : 3f7db195*683
+call tests_pyramid : : 1
+call hidden : 41700000 bf800000 419c0000 41880000 3f800000 41a40000 : 0
+call hidden : bf000000 bf000000 419c0000 3f000000 3f000000 41a40000 : 1
+call hidden : bf000000 bf000000 421e0000 3f000000 3f000000 42220000 : 1
+case the eye moved 3 m, a wall 30 m away
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0*4 40400000 1 40 20 0 2aa 3dcccccd c11fd70a 41200000 0*8
+bind pyramid : 3f7f66ee*683
+call tests_pyramid : : 1
+call hidden : 41700000 bf800000 419c0000 41880000 3f800000 41a40000 : 0
+call hidden : bf000000 bf000000 419c0000 3f000000 3f000000 41a40000 : 0
+call hidden : bf000000 bf000000 421e0000 3f000000 3f000000 42220000 : 1
+case the eye moved 9.6 m, a wall 30 m away
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0*4 4119999a 1 40 20 0 2aa 3dcccccd c11fd70a 41200000 0*8
+bind pyramid : 3f7f66ee*683
+call tests_pyramid : : 1
+call hidden : 41700000 bf800000 419c0000 41880000 3f800000 41a40000 : 0
+call hidden : bf000000 bf000000 419c0000 3f000000 3f000000 41a40000 : 0
+call hidden : bf000000 bf000000 421e0000 3f000000 3f000000 42220000 : 0
+case the origin moved 100 m
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0*3 42c80000 0 1 40 20 0 2aa 3dcccccd c11fd70a 41200000 0*8
+bind pyramid : 3f7db195*683
+call tests_pyramid : : 1
+call hidden : bf000000 bf000000 c2a10000 3f000000 3f000000 c29f0000 : 1
+call hidden : bf000000 bf000000 c2bf0000 3f000000 3f000000 c2bd0000 : 0
+case a pyramid never written
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0*5 1 40 20 0 2aa 3dcccccd c11fd70a 41200000 0*8
+bind pyramid : 0*683
+call tests_pyramid : : 0
+case a view that does not ask
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0*6 40 20 0 2aa 3dcccccd c11fd70a 41200000 0*8
+bind pyramid : 3f7db195*683
+call tests_pyramid : : 0
+case a view with no width
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0*5 1 0 20 0 2aa 3dcccccd c11fd70a 41200000 0*8
+bind pyramid : 3f7db195*683
+call tests_pyramid : : 0
+case a view with no height
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0*5 1 40 0 0 2aa 3dcccccd c11fd70a 41200000 0*8
+bind pyramid : 3f7db195*683
+call tests_pyramid : : 0
+case perspective: a pyramid of an odd size
+bind view : 3f800000 0*4 3f800000 0*4 3f8020cd 3f800000 0 0 bdcd0148 0 3d4ccccd bcf5c28f 3f000000 3d800000 1 25 13 0 d0 3dcccccd c11fd70a 41200000 0*8
+bind pyramid : 3f7ff8b6 3f7dfa79 3f7dd0d2 3f7ddf59 3f7dc196 3f7d8f0d 3f7e0727 3f7ddf59 3f7ded39 3f7dd0d2 3f7da0c3 3f7e0727 3f7ded39 3f7dfa79 3f7ddf59 3f7db195 3f7dc196 3f7e0727 3f7ddf59 3f7db195 3f7dc196 3f7dfa79 3f7e0727 3f7ded39 3f7dc196 3f7dd0d2 3f7e0727 3f7d7c64 3f7dfa79 3f7ff8b6 3f7ddf59 3f7dc196 3f7d8f0d 3f7e0727 3f7ddf59 3f7ded39 3f7d8f0d 3f7e0727 3f7ddf59 3f7ded39 3f7ff8b6 3f7da0c3 3f7e0727 3f7ded39 3f7dfa79 3f7ddf59 3f7db195 3f7dc196 3f7dfa79 3f7e0727 3f7ded39 3f7dc196 3f7dd0d2 3f7e0727 3f7ded39 3f7dc196 3f7dd0d2 3f7e0727 3f7d7c64 3f7dfa79 3f7dd0d2 3f7ddf59 3f7dc196 3f7d8f0d 3f7e0727 3f7ddf59 3f7ded39 3f7dd0d2 3f7da0c3 3f7e0727 3f7ff8b6 3f7dfa79 3f7da0c3 3f7e0727 3f7ded39 3f7dfa79 3f7ddf59 3f7db195 3f7dc196 3f7dfa79 3f7e0727 3f7ded39 3f7dc196 3f7dd0d2 3f7e0727 3f7d7c64 3f7dfa79 3f7dd0d2 3f7ddf59 3f7dc196 3f7dfa79 3f7dd0d2 3f7ddf59 3f7dc196 3f7d8f0d 3f7e0727 3f7ddf59 3f7ded39 3f7dd0d2 3f7ff8b6 3f7e0727 3f7ded39 3f7dfa79 3f7ddf59 3f7db195 3f7dc196 3f7dfa79 3f7e0727 3f7db195 3f7dc196 3f7ff8b6 3f7e0727 3f7ded39 3f7dc196 3f7dd0d2 3f7e0727 3f7d7c64 3f7dfa79 3f7dd0d2 3f7ddf59 3f7dc196 3f7d8f0d 3f7e0727 3f7ddf59 3f7ded39 3f7dd0d2 3f7e0727 3f7ddf59 3f7ded39 3f7dd0d2 3f7da0c3 3f7e0727 3f7ded39 3f7dfa79 3f7ddf59 3f7db195 3f7dc196 3f7dfa79 3f7e0727 3f7ff8b6 3f7dc196 3f7dd0d2 3f7e0727 3f7ded39 3f7dc196 3f7dd0d2 3f7e0727 3f7ddf59 3f7dfa79 3f7dd0d2 3f7ff8b6 3f7e0727 3f7ded39 3f7e0727 3f7ddf59 3f7ded39 3f7dd0d2 3f7dfa79 3f7e0727 3f7ded39 3f7dfa79 3f7ddf59 3f7ff8b6 3f7dfa79 3f7e0727*3 3f7ff8b6 3f7dfa79 3f7e0727*4 3f7ff8b6 3f7e0727 3f7dfa79 3f7e0727*3 3f7ff8b6 3f7e0727 3f7dfa79 3f7e0727 3f7dfa79 3f7ff8b6 3f7e0727 3f7e0727 3f7dfa79 3f7e0727 3f7e0727 3f7ff8b6 3f7e0727 3f7ff8b6 3f7e0727 3f7dfa79 3f7ff8b6 3f7e0727 3f7e0727 3f7ff8b6*11
+call tests_pyramid : : 1
+call hidden : c0c7ae14 c0c7ae14 40d00000 c0c3851f c0c3851f 40e00000 : 0
+call hidden : c06713e0 3f115458 41100000 c05b8ec2 3f3f68d2 41180000 : 0
+call hidden : 3ffc3c3c c122c4ec 41480000 400e1e1f c11ec4ec 41500000 : 1
+call hidden : 41207d4b 403b7888 41600000 4124f82c 404d640d 41680000 : 1
+call hidden : c195eded c1a03f04 41f00000 c1912121 c19b7237 41f40000 : 1
+call hidden : c0c84844 42070bd2 42be0000 c08b7b78 420ea56b 42bf0000 : 1
+call hidden : 40409563 c06570a4 40d00000 4061dd11 c04428f6 40e00000 : 0
+call hidden : c0fcee88 4087cd96 41100000 c0e5e44a 409ed7d4 41180000 : 0
+call hidden : c07f8785 c0a22761 41480000 c03f8786 c0822762 41500000 : 1
+call hidden : 40568356 410a5cf3 41600000 408f18b5 411c4879 41680000 : 0
+call hidden : 41bf9394 c0f8dc8d 41f00000 41d2c6c8 c0ac0fc2 41f40000 : 1
+call hidden : c24e5151 4291217a 42be0000 c22feaea 42a054ae 42bf0000 : 1
+call hidden : bed56225 bfa0a3d6 40d00000 3f92558b 3e9c28f9 40e00000 : 0
+call hidden : 408e79ac c11a147a 41100000 40d39865 c0ef0a3d 41180000 : 0
+call hidden : c1294b4b bf16274d 41480000 c0f29696 401a762d 41500000 : 0
+call hidden : c080ddab c14ef108 41600000 bf2ac460 c1192e79 41680000 : 0
+call hidden : 41022a2c 403e85f0 41f00000 41755d5f 4122d4af 41f40000 : 0
+call hidden : c2cb4ccc c293c2f4 42be0000 c29db333 c24c52b5 42bf0000 : 0
+call hidden : c0a49090 be66665f 40d00000 3d6aeb04 409f3334 40e00000 : 0
+call hidden : c005d5d6 c10342f4 41100000 40a37b7c bf807e06 41180000 : 0
+call hidden : 40829698 3fb27625 41480000 41614b4d 41364ec5 41500000 : 0
+call hidden : c1634b4c c12b7236 41600000 c040605f 3ef81f96 41680000 : 0
+call hidden : c15ad2d2 40f7627a 41f00000 41252d2e 41fdd89f 41f40000 : 0
+call hidden : 411c7879 c26b4ec4 42be0000 42ab8f10 41896276 42bf0000 : 1
+call hidden : c0b06ed5 40a51eb9 40d00000 c0ac45df 40a947ae 40e00000 : 0
+call hidden : c026b37f bf3f68c0 41100000 c01b2e61 bf115446 41180000 : 0
+call hidden : 4057878d c1400000 41480000 4067878c c13c0000 41500000 : 1
+call hidden : 41398654 3f62116c 41600000 413e0135 3f94dfc0 41680000 : 1
+call hidden : c1763634 c1c352b4 41f00000 c16c9c9c c1be85e8 41f40000 : 1
+call hidden : 408b7b84 419f03f3 42be0000 40c84850 41ae3727 42bf0000 : 1
+call hidden : 406f13e0 c0911eb9 40d00000 40882dc7 c0807ae1 40e00000 : 0
+call hidden : c0dcbe58 403b6beb 41100000 c0c5b41a 40698065 41180000 : 0
+call hidden : c0261e1e c0dc9d8a 41480000 bfcc3c3e c0bc9d8a 41500000 : 1
+call hidden : 409d53bc 40d33fcd 41600000 40c12ac6 40f716d8 41680000 : 1
+call hidden : c1ed999a c14295a8 41f00000 c1da6666 c11c2f42 41f40000 : 1
+call hidden : c223d8d8 426ab91d 42be0000 c2057272 42848fc2 42bf0000 : 1
+call hidden : 3e9e91c7 c00d1eb8 40d00000 3fef5286 bf251eb9 40e00000 : 0
+call hidden : 40aea9de 40c4f29c 41100000 40f3c897 410508aa 41180000 : 0
+call hidden : c112f0f1 c01a7627 41480000 c0c5e1e1 3f162766 41500000 : 0
+call hidden : c01d9730 c16fae14 41600000 3f65cc36 c139eb85 41680000 : 0
+call hidden : 4137cfd0 bfb42f29 41f00000 41958182 40b95a9c 41f40000 : 0
+call hidden : c2b61090 c2af87e0 42be0000 c28876f6 c281ee46 42bf0000 : 1
+call hidden : c08d5151 bf966663 40d00000 3f48a8ad 4080ccce 40e00000 : 0
+call hidden : bf8aeae5 c1184ec5 41100000 40c3abae c0146e47 41180000 : 0
+call hidden : 40af4b4c bedd89d2 41480000 4177a5a6 411913b2 41500000 : 0
+call hidden : c14a4241 c14c2f43 41600000 bfb87872 bfc7e07c 41680000 : 0
+call hidden : c1252d2c 40562760 41f00000 415ad2d4 41dac4ed 41f40000 : 0
+call hidden : 41a32d2c c2916c4e 42be0000 42c0cb4b 40527638 42bf0000 : 0
+call hidden : c0992f96 4086b853 40d00000 c09506a0 408ae148 40e00000 : 0
+call hidden : bfcca641 c0040974 41100000 bfb59c02 bff108aa 41180000 : 0
+call hidden : 4098787a 411ec4ed 41480000 40a0787a 4122c4ed 41500000 : 1
+call hidden : c1570a3d bf94dfb2 41600000 c1528f5c bf621150 41680000 : 1
+call hidden : c1409090 c1e66666 41f00000 c136f6f7 c1e1999a 41f40000 : 1
+call hidden : 416f9fa0 40bfc110 42be0000 41870304 40fc8ddc 42bf0000 : 1
+call hidden : 408ec930 c0af851f 40d00000 409f6d08 c09ee147 40e00000 : 0
+call hidden : c0bc8e28 3fce7953 41100000 c0a583ea 40155124 41180000 : 0
+call hidden : bf996967 c10b89d9 41480000 be4b4b3d c0f713b1 41500000 : 1
+call hidden : 40cf65cd 4091c5b7 41600000 40f33cd8 40b59cc1 41680000 : 1
+call hidden : c1d2c6c7 c1845e86 41f00000 c1bf9393 c16256a5 41f40000 : 0
+call hidden : c1f2c0bf 42332f43 42be0000 c1b5f3f3 425195aa 42bf0000 : 1
+call hidden : 3f84a173 c049eb84 40d00000 402627c4 bfcc28f4 40e00000 : 0
+call hidden : 40ceda0e 409adafc 41100000 4109fc63 40dff9b4 41180000 : 0
+call hidden : c0f92d2c c087b13b 41480000 c0992d2c bf9ec4ed 41500000 : 0
+call hidden : bf65cc28 41192e7a 41600000 401d9734 414ef109 41680000 : 0
+call hidden : 416d7575 c0b95a95 41f00000 41b05454 3fb42f47 41f40000 : 0
+call hidden : c2a0d454 c2cb4ccc 42be0000 c2667575 c29db333 42bf0000 : 0
+call hidden : c06c2425 c007fffd 40d00000 3fc15151 4044ccd0 40e00000 : 0
+call hidden : bda2a26c c12d5a95 41100000 40e3dbde c0689d88 41180000 : 0
+call hidden : c1870000 c0109d87 41480000 c0dbffff 40f7b13e 41500000 : 0
+call hidden : c1313939 c16cec4e 41600000 3dfcfd18 c066e46e 41680000 : 0
+call hidden : c0df0f0f bf84ec4a 41f00000 41883c3d 41b7b13c 41f40000 : 0
+call hidden : 41f81e21 c2ad313b 42be0000 42d60789 c12989d6 42bf0000 : 0
+call hidden : c081f056 4050a3d7 40d00000 c07b8ec2 4058f5c2 40e00000 : 0
+call hidden : bf17cafb c05838b5 41100000 bed36d02 c04cb397 41180000 : 1
+call hidden : 40c52d2e 410189da 41480000 40cd2d2d 410589d9 41500000 : 1
+call hidden : c13e0134 c04d640a 41600000 c1398653 c03b7884 41680000 : 1
+call hidden : c10aeaea 41be85e9 41f00000 c1015151 41c352b5 41f40000 : 1
+call hidden : 41ccc0c6 c0fc8dc5 42be0000 41dbf3f8 c0bfc0f9 42bf0000 : 1
+call hidden : 40a6086f c0cdeb85 40d00000 40b6ac46 c0bd47ae 40e00000 : 0
+call hidden : c09c5df7 3e986b3f 41100000 c08553b9 3f8243c5 41180000 : 0
+call hidden : 3e4b4b6f c128c4ec 41480000 3f99696e c118c4ec 41500000 : 1
+call hidden : 4100bbee 40209741 41600000 4112a774 40684554 41680000 : 1
+call hidden : c1b7f3f4 c1a77238 41f00000 c1a4c0c0 c1943f04 41f40000 : 1
+call hidden : c19dcfd0 41f74ad6 42be0000 c1420607 421a0bd1 42bf0000 : 1
+call hidden : 3fe19e6e c0835c29 40d00000 4054a641 c022e147 40e00000 : 0
+call hidden : c11a147a 406186b1 41100000 c0ef0a3d 40b5e211 41180000 : 0
+call hidden : c0cc7878 c0c22762 41480000 c058f0f0 c0444ec3 41500000 : 0
+call hidden : 3f2ac460 40f0e2dd 41600000 4080ddab 412e33fe 41680000 : 0
+call hidden : 41918d8e c122d4ae 41f00000 41cb2728 c03e85e9 41f40000 : 0
+call hidden : c28b9818 4281ee47 42be0000 c23bfcfc 42af87e1 42bf0000 : 1
+call hidden : c03da5a5 c044cccc 40d00000 400f2728 40080001 40e00000 : 0
+call hidden : 3f6d2d2e c1426667 41100000 41020606 c09e6666 41180000 : 0
+call hidden : c177a5a5 c082c4ea 41480000 c0af4b4a 40bd3b16 41500000 : 0
+call hidden : c1183030 c186d4ad 41600000 3fd8181c c0b4ec4e 41680000 : 0
+call hidden : c067877d c0ad89d5 41f00000 41a30f11 41949d8b 41f40000 : 0
+call hidden : 42268788 c2c8f627 42be0000 42eb43c5 c1c3d89e 42bf0000 : 0
+case orthographic: a pyramid of an odd size
+bind view : 3f800000 0*4 3f800000 0*4 3c240106 0*3 ba833405 3f800000 3d4ccccd bcf5c28f 3f000000 3d800000 3 25 13 0 d0 3dcccccd 42c7cccd 3dcccccd 0*8
+bind pyramid : 3f665fd6 3de494a0 3dd53488 3dda5490 3dd01480 3dc0b467 3de9b4a9 3dda5490 3ddf7498 3dd53488 3dc5d46f 3de9b4a9 3ddf7498 3de494a0 3dda5490 3dcaf478 3dd01480 3de9b4a9 3dda5490 3dcaf478 3dd01480 3de494a0 3de9b4a9 3ddf7498 3dd01480 3dd53488 3de9b4a9 3dbb945f 3de494a0 3f665fd6 3dda5490 3dd01480 3dc0b467 3de9b4a9 3dda5490 3ddf7498 3dc0b467 3de9b4a9 3dda5490 3ddf7498 3f665fd6 3dc5d46f 3de9b4a9 3ddf7498 3de494a0 3dda5490 3dcaf478 3dd01480 3de494a0 3de9b4a9 3ddf7498 3dd01480 3dd53488 3de9b4a9 3ddf7498 3dd01480 3dd53488 3de9b4a9 3dbb945f 3de494a0 3dd53488 3dda5490 3dd01480 3dc0b467 3de9b4a9 3dda5490 3ddf7498 3dd53488 3dc5d46f 3de9b4a9 3f665fd6 3de494a0 3dc5d46f 3de9b4a9 3ddf7498 3de494a0 3dda5490 3dcaf478 3dd01480 3de494a0 3de9b4a9 3ddf7498 3dd01480 3dd53488 3de9b4a9 3dbb945f 3de494a0 3dd53488 3dda5490 3dd01480 3de494a0 3dd53488 3dda5490 3dd01480 3dc0b467 3de9b4a9 3dda5490 3ddf7498 3dd53488 3f665fd6 3de9b4a9 3ddf7498 3de494a0 3dda5490 3dcaf478 3dd01480 3de494a0 3de9b4a9 3dcaf478 3dd01480 3f665fd6 3de9b4a9 3ddf7498 3dd01480 3dd53488 3de9b4a9 3dbb945f 3de494a0 3dd53488 3dda5490 3dd01480 3dc0b467 3de9b4a9 3dda5490 3ddf7498 3dd53488 3de9b4a9 3dda5490 3ddf7498 3dd53488 3dc5d46f 3de9b4a9 3ddf7498 3de494a0 3dda5490 3dcaf478 3dd01480 3de494a0 3de9b4a9 3f665fd6 3dd01480 3dd53488 3de9b4a9 3ddf7498 3dd01480 3dd53488 3de9b4a9 3dda5490 3de494a0 3dd53488 3f665fd6 3de9b4a9 3ddf7498 3de9b4a9 3dda5490 3ddf7498 3dd53488 3de494a0 3de9b4a9 3ddf7498 3de494a0 3dda5490 3f665fd6 3de494a0 3de9b4a9*3 3f665fd6 3de494a0 3de9b4a9*4 3f665fd6 3de9b4a9 3de494a0 3de9b4a9*3 3f665fd6 3de9b4a9 3de494a0 3de9b4a9 3de494a0 3f665fd6 3de9b4a9 3de9b4a9 3de494a0 3de9b4a9 3de9b4a9 3f665fd6 3de9b4a9 3f665fd6 3de9b4a9 3de494a0 3f665fd6 3de9b4a9 3de9b4a9 3f665fd6*11
+call tests_pyramid : : 1
+call hidden : bf75c28f bf75c28f 40d00000 bf70a3d7 bf70a3d7 40e00000 : 0
+call hidden : becd6700 3d812e87 41100000 bec32990 3daa2449 41180000 : 0
+call hidden : 3e216e3b bf505838 41480000 3e35e91d bf4b3980 41500000 : 1
+call hidden : 3f376a9f 3e56409b 41600000 3f3c8957 3e6abb7d 41680000 : 0
+call hidden : bf1fecb9 bf2aede2 41f00000 bf1ace01 bf25cf2a 41f40000 : 0
+call hidden : bd86ed51 3eb5f4fa 42be0000 bd3bef1e 3ec0326a 42bf0000 : 1
+call hidden : 3eed06a1 bf0d31a0 40d00000 3f0afe32 bef16d7d 40e00000 : 0
+call hidden : bf60d407 3ef16d7d 41100000 bf4c5925 3f0d31a0 41180000 : 0
+call hidden : bea389ef becf8e91 41480000 be75285a bea698cf 41500000 : 0
+call hidden : 3e752862 3f1e2116 41600000 3ea389f3 3f329bf8 41680000 : 0
+call hidden : 3f4c5926 be84b9e5 41f00000 3f60d408 be378846 41f40000 : 1
+call hidden : bf0afe31 3f438b6c 42be0000 beed069f 3f58064e 42bf0000 : 1
+call hidden : bd835017 be45b5f4 40d00000 3e341a84 3d40326e 40e00000 : 0
+call hidden : 3efd4a16 bf88f5c2 41100000 3f3c15af bf547ae1 41180000 : 0
+call hidden : bf58b24c bd40324e 41480000 bf1b41a8 3e45b5fc 41500000 : 0
+call hidden : be93467a bf6c812e 41600000 bd432992 bf2f108a 41680000 : 0
+call hidden : 3e8ad7a6 3dcb3989 41f00000 3f02dc77 3eadafaa 41f40000 : 0
+call hidden : bf88f5c2 bf4716d8 42be0000 bf547ae1 bf09a634 42bf0000 : 0
+call hidden : bf4a8a8a bd0dc8d8 40d00000 3c1090a0 3f43f040 40e00000 : 0
+call hidden : be6dedee bf695a96 41100000 3f115152 bde46e44 41180000 : 0
+call hidden : 3ea72729 3de46e44 41480000 3f903031 3f695a96 41500000 : 0
+call hidden : bf81e1e2 bf43f03e 41600000 be5bdbda 3d0dc8e8 41680000 : 0
+call hidden : bee96969 3e83f041 41f00000 3eb03031 3f876277 41f40000 : 0
+call hidden : 3dd2d2d4 bf1e85e8 42be0000 3f672728 3e391b92 42bf0000 : 0
+call hidden : bf5925f2 3f4b3981 40d00000 bf54073a 3f505839 40e00000 : 0
+call hidden : be942dc6 bdaa2439 41100000 be89f056 bd812e77 41180000 : 0
+call hidden : 3e89f05a bf75c28f 41480000 3e942dca bf70a3d7 41500000 : 0
+call hidden : 3f54073b 3d812e87 41600000 3f5925f3 3daa2449 41680000 : 1
+call hidden : bf03501c bf505838 41f00000 befc62c8 bf4b3980 41f40000 : 1
+call hidden : 3d3bef2e 3e56409b 42be0000 3d86ed59 3e6abb7d 42bf0000 : 1
+call hidden : 3f131fec bf329bf7 40d00000 3f279ace bf1e2115 40e00000 : 0
+call hidden : bf44376b 3ea698d1 41100000 bf2fbc89 3ecf8e93 41180000 : 0
+call hidden : be54a16e bf0d31a0 41480000 be02b5ea bef16d7d 41500000 : 0
+call hidden : 3eb3cd69 3ef16d7d 41600000 3edcc32b 3f0d31a0 41680000 : 1
+call hidden : bf7d70a4 becf8e91 41f00000 bf68f5c2 bea698cf 41f40000 : 0
+call hidden : bedcc329 3f1e2116 42be0000 beb3cd67 3f329bf8 42bf0000 : 1
+call hidden : 3d432992 beadafa8 40d00000 3e93467a bdcb3981 40e00000 : 0
+call hidden : 3f1b41a9 3f2f108b 41100000 3f58b24d 3f6c812f 41180000 : 0
+call hidden : bf3c15af be45b5f4 41480000 befd4a16 3d40326e 41500000 : 0
+call hidden : be341a80 bf88f5c2 41600000 3d83501f bf547ae1 41680000 : 0
+call hidden : 3ec410de bd40324e 41f00000 3f1f7913 3e45b5fc 41f40000 : 0
+call hidden : bf754ee8 bf6c812e 42be0000 bf37de44 bf2f108a 42bf0000 : 0
+call hidden : bf2dedee be391b8e 40d00000 3df6f6fc 3f1e85ea 40e00000 : 0
+call hidden : bdf6f6ec bf876276 41100000 3f2dedf0 be83f03f 41180000 : 0
+call hidden : 3ee06061 bd0dc8d8 41480000 3f9e7e7f 3f43f040 41500000 : 0
+call hidden : bf672726 bf695a96 41600000 bdd2d2cc bde46e44 41680000 : 0
+call hidden : beb0302f 3de46e44 41f00000 3ee9696b 3f695a96 41f40000 : 0
+call hidden : 3e5bdbda bf43f03e 42be0000 3f81e1e2 3d0dc8e8 42bf0000 : 0
+call hidden : bf3c8956 3f25cf2b 40d00000 bf376a9e 3f2aede3 40e00000 : 0
+call hidden : be35e91d be6abb79 41100000 be216e3b be564097 41180000 : 0
+call hidden : 3ec32992 3f4b3981 41480000 3ecd6702 3f505839 41500000 : 1
+call hidden : bf75c28f bdaa2439 41600000 bf70a3d7 bd812e77 41680000 : 1
+call hidden : becd6700 bf75c28f 41f00000 bec32990 bf70a3d7 41f40000 : 0
+call hidden : 3e216e3b 3d812e87 42be0000 3e35e91d 3daa2449 42bf0000 : 1
+call hidden : 3f2fbc8a bf58064d 40d00000 3f44376c bf438b6b 40e00000 : 0
+call hidden : bf279ace 3e37884a 41100000 bf131fec 3e84b9e7 41180000 : 0
+call hidden : bdc45df5 bf329bf7 41480000 bc821bac bf1e2115 41500000 : 1
+call hidden : 3eed06a1 3ea698d1 41600000 3f0afe32 3ecf8e93 41680000 : 1
+call hidden : bf60d407 bf0d31a0 41f00000 bf4c5925 bef16d7d 41f40000 : 0
+call hidden : bea389ef 3ef16d7d 42be0000 be75285a 3f0d31a0 42bf0000 : 1
+call hidden : 3e233cdc bef88454 40d00000 3ecc7fb6 be7b4618 40e00000 : 0
+call hidden : 3f37de45 3f09a635 41100000 3f754ee9 3f4716d9 41180000 : 0
+call hidden : bf1f7912 beadafa8 41480000 bec410dc bdcb3981 41500000 : 0
+call hidden : bd835017 3f2f108b 41600000 3e341a84 3f6c812f 41680000 : 0
+call hidden : 3efd4a16 be45b5f4 41f00000 3f3c15af 3d40326e 41f40000 : 0
+call hidden : bf58b24c bf88f5c2 42be0000 bf1b41a8 bf547ae1 42bf0000 : 0
+call hidden : bf115152 bea76273 40d00000 3e6dedee 3ef23727 40e00000 : 0
+call hidden : bc109060 bf9a17a1 41100000 3f4a8a8c becec4eb 41180000 : 0
+call hidden : bfaccccd be391b8e 41480000 bf0ccccc 3f1e85ea 41500000 : 0
+call hidden : bf4a8a8a bf876276 41600000 3c1090a0 be83f03f 41680000 : 0
+call hidden : be6dedee bd0dc8d8 41f00000 3f115152 3f43f040 41f40000 : 0
+call hidden : 3ea72729 bf695a96 42be0000 3f903031 bde46e44 42bf0000 : 0
+call hidden : bf1fecb9 3f0064d3 40d00000 bf1ace01 3f05838b 40e00000 : 0
+call hidden : bd86ed51 bec03268 41100000 bd3bef1e beb5f4f8 41180000 : 0
+call hidden : 3efc62ca 3f25cf2b 41480000 3f03501d 3f2aede3 41500000 : 1
+call hidden : bf5925f2 be6abb79 41600000 bf54073a be564097 41680000 : 0
+call hidden : be942dc6 3f4b3981 41f00000 be89f056 3f505839 41f40000 : 1
+call hidden : 3e89f05a bdaa2439 42be0000 3e942dca bd812e77 42bf0000 : 1
+call hidden : 3f4c5926 bf7d70a4 40d00000 3f60d408 bf68f5c2 40e00000 : 0
+call hidden : bf0afe31 3d077bc6 41100000 beed069f 3de794ed 41180000 : 0
+call hidden : 3c821bcc bf58064d 41480000 3dc45dfd bf438b6b 41500000 : 1
+call hidden : 3f131fec 3e37884a 41600000 3f279ace 3e84b9e7 41680000 : 0
+call hidden : bf44376b bf329bf7 41f00000 bf2fbc89 bf1e2115 41f40000 : 0
+call hidden : be54a16e 3ea698d1 42be0000 be02b5ea 3ecf8e93 42bf0000 : 1
+call hidden : 3e8ad7a6 bf21ac81 40d00000 3f02dc77 bec877ba 40e00000 : 0
+call hidden : bf88f5c2 3ec877ba 41100000 bf547ae1 3f21ac81 41180000 : 0
+call hidden : bf02dc76 bef88454 41480000 be8ad7a4 be7b4618 41500000 : 0
+call hidden : 3d432992 3f09a635 41600000 3e93467a 3f4716d9 41680000 : 0
+call hidden : 3f1b41a9 beadafa8 41f00000 3f58b24d bdcb3981 41f40000 : 0
+call hidden : bf3c15af 3f2f108b 42be0000 befd4a16 3f6c812f 42bf0000 : 1
+call hidden : bee96969 bef23723 40d00000 3eb03031 3ea76277 40e00000 : 0
+call hidden : 3dd2d2d4 bfaccccd 41100000 3f672728 bf0ccccc 41180000 : 0
+call hidden : bf9e7e7e bea76273 41480000 bee0605f 3ef23727 41500000 : 0
+call hidden : bf2dedee bf9a17a1 41600000 3df6f6fc becec4eb 41680000 : 0
+call hidden : bdf6f6ec be391b8e 41f00000 3f2dedf0 3f1e85ea 41f40000 : 0
+call hidden : 3ee06061 bf876276 42be0000 3f9e7e7f be83f03f 42bf0000 : 0
+case a pyramid's levels
+call pyramid_levels : 1 1 : 1
+call pyramid_extent : 1 0 : 1
+call pyramid_start : 1 1 0 : 0
+call pyramid_extent : 1 1 : 1
+call pyramid_start : 1*3 : 1
+call pyramid_levels : 2 2 : 1
+call pyramid_extent : 2 0 : 1
+call pyramid_start : 2 2 0 : 0
+call pyramid_extent : 2 1 : 1
+call pyramid_start : 2 2 1 : 1
+call pyramid_levels : 3 1 : 1
+call pyramid_extent : 3 0 : 1
+call pyramid_start : 3 1 0 : 0
+call pyramid_extent : 3 1 : 1
+call pyramid_start : 3 1 1 : 1
+call pyramid_levels : 5 3 : 2
+call pyramid_extent : 5 0 : 2
+call pyramid_start : 5 3 0 : 0
+call pyramid_extent : 5 1 : 1
+call pyramid_start : 5 3 1 : 2
+call pyramid_extent : 5 2 : 1
+call pyramid_start : 5 3 2 : 3
+call pyramid_levels : 40 20 : 6
+call pyramid_extent : 40 0 : 20
+call pyramid_start : 40 20 0 : 0
+call pyramid_extent : 40 1 : 10
+call pyramid_start : 40 20 1 : 200
+call pyramid_extent : 40 2 : 8
+call pyramid_start : 40 20 2 : 280
+call pyramid_extent : 40 3 : 4
+call pyramid_start : 40 20 3 : 2a0
+call pyramid_extent : 40 4 : 2
+call pyramid_start : 40 20 4 : 2a8
+call pyramid_extent : 40 5 : 1
+call pyramid_start : 40 20 5 : 2aa
+call pyramid_extent : 40 6 : 1
+call pyramid_start : 40 20 6 : 2ab
+call pyramid_levels : 25 13 : 5
+call pyramid_extent : 25 0 : 12
+call pyramid_start : 25 13 0 : 0
+call pyramid_extent : 25 1 : 9
+call pyramid_start : 25 13 1 : a2
+call pyramid_extent : 25 2 : 4
+call pyramid_start : 25 13 2 : c6
+call pyramid_extent : 25 3 : 2
+call pyramid_start : 25 13 3 : ce
+call pyramid_extent : 25 4 : 1
+call pyramid_start : 25 13 4 : d0
+call pyramid_extent : 25 5 : 1
+call pyramid_start : 25 13 5 : d1
+call pyramid_levels : 780 438 : a
+call pyramid_extent : 780 0 : 3c0
+call pyramid_start : 780 438 0 : 0
+call pyramid_extent : 780 1 : 1e0
+call pyramid_start : 780 438 1 : 7e900
+call pyramid_extent : 780 2 : f0
+call pyramid_start : 780 438 2 : 9e340
+call pyramid_extent : 780 3 : 78
+call pyramid_start : 780 438 3 : a61d0
+call pyramid_extent : 780 4 : 3c
+call pyramid_start : 780 438 4 : a8138
+call pyramid_extent : 780 5 : 1e
+call pyramid_start : 780 438 5 : a88f4
+call pyramid_extent : 780 6 : f
+call pyramid_start : 780 438 6 : a8ad4
+call pyramid_extent : 780 7 : 7
+call pyramid_start : 780 438 7 : a8b4c
+call pyramid_extent : 780 8 : 3
+call pyramid_start : 780 438 8 : a8b68
+call pyramid_extent : 780 9 : 1
+call pyramid_start : 780 438 9 : a8b6e
+call pyramid_extent : 780 a : 1
+call pyramid_start : 780 438 a : a8b6f
+call pyramid_levels : 1fff 3 : c
+call pyramid_extent : 1fff 0 : fff
+call pyramid_start : 1fff 3 0 : 0
+call pyramid_extent : 1fff 1 : 7ff
+call pyramid_start : 1fff 3 1 : fff
+call pyramid_extent : 1fff 2 : 3ff
+call pyramid_start : 1fff 3 2 : 17fe
+call pyramid_extent : 1fff 3 : 1ff
+call pyramid_start : 1fff 3 3 : 1bfd
+call pyramid_extent : 1fff 4 : ff
+call pyramid_start : 1fff 3 4 : 1dfc
+call pyramid_extent : 1fff 5 : 7f
+call pyramid_start : 1fff 3 5 : 1efb
+call pyramid_extent : 1fff 6 : 3f
+call pyramid_start : 1fff 3 6 : 1f7a
+call pyramid_extent : 1fff 7 : 1f
+call pyramid_start : 1fff 3 7 : 1fb9
+call pyramid_extent : 1fff 8 : f
+call pyramid_start : 1fff 3 8 : 1fd8
+call pyramid_extent : 1fff 9 : 7
+call pyramid_start : 1fff 3 9 : 1fe7
+call pyramid_extent : 1fff a : 3
+call pyramid_start : 1fff 3 a : 1fee
+call pyramid_extent : 1fff b : 1
+call pyramid_start : 1fff 3 b : 1ff1
+call pyramid_extent : 1fff c : 1
+call pyramid_start : 1fff 3 c : 1ff2
