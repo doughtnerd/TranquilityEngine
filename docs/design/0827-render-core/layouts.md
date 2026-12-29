@@ -4865,7 +4865,11 @@ details' wind. The host writes `fade_time` by the visibility service's rule (`sr
 it grows by the real seconds since the frame before, and by a 60th of a second for a frame in which real time did
 not move (a World drawn and not stepped). A host that writes 0 every frame has fades that start and stand still.
 The record travels whole in the packet's frame section, so the worker's core reads the page's value with no word
-of its own.
+of its own; `WORKER_PROTOCOL` is 15 since (`worker/protocol.ts`), so that a worker built before, which fades on
+`time`, is refused by a page that writes the fades' clock elsewhere. Both surfaces make the clock the same way
+(`frame/CoreSurface.ts`, `worker/WorkerSurface.ts`). A caller of the host that gives no fade clock (the hybrid
+frame, whose feed writes the visibility service's clock into `time`) has `time` written into `fade_time` as its
+feeds leave it, so its fades run as they did.
 
 **What the core holds (K63).** Wave 3's fix round put the meshes held and the textures live in words 2 and 3 of
 `reserved_kinds`, read by index, and found no word for the host's buffers. The two words are fields where they
@@ -4892,5 +4896,7 @@ no table, record or export was added. The older revisions' tests that named `res
 lanes, the diagnostics' stride or its last field were changed to say so, each with a comment naming revision 14.
 `layouts_doc.rs` learned the `Rev` value 14. In the core: `tests/lod.rs`
 (`a_fade_advances_by_the_fade_clock_and_not_by_the_games_clock`), `tests/diagnostics_held.rs` (the named fields),
-`tests/diagnostics_pipelines.rs` (the counts on a core frame), and `render-wasm/tests/buffer_exports.rs` (the
-buffers' word).
+`tests/diagnostics_pipelines.rs` (the counts on a core frame). The buffers' word is written by the boundary, whose
+native tests cannot read the record (its addresses are the module's 32-bit ones), so its test is the host's, over
+the null-device module: `frame/coreReuseMeshes.test.ts` ("(K63)"). The host's clock: `frame/coreFadeClock.test.ts`
+(a World at time scales 1, 0 and 2), `worker/workerFadeClock.test.ts` and `worker/WorkerSurface.test.ts` ("(K68)").

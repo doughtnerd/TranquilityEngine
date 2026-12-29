@@ -203,8 +203,9 @@ export interface FrameInputs {
   /**
    * Seconds: the clock the core's crossfades advance by (`FrameSettings.fade_time`, layout revision 14; K68), which
    * nothing else reads. Real time, so a fade takes its seconds in a paused game and at any time scale
-   * ({@link FrameClock.fade}). Unset or not a number: {@link time} as it stands once the feeds have prepared (a
-   * caller that gave no fade clock: Babylon's hybrid frame, whose feed writes its own into `time`).
+   * ({@link FrameClock.fade}). It starts at 0 and only grows. Unset, negative or not a number: {@link time} as it
+   * stands once the feeds have prepared (a caller that gave no fade clock: Babylon's hybrid frame, whose feed writes
+   * its own into `time`).
    */
   fadeTime?: number;
   /**
@@ -279,8 +280,9 @@ export interface FrameClock {
   /**
    * The fade clock, in seconds: what an LOD crossfade the core selects advances by (K68). A surface that draws a
    * World with the core gives the visibility service's clock (`visibility/service.ts`: the World's real time, a 60th
-   * of a second for a frame it did not move in), as `frame/CoreSurface.ts` and `worker/WorkerSurface.ts` do. Unset:
-   * the settings' `time` as the feeds leave it (`FrameInputs.fadeTime`).
+   * of a second for a frame it did not move in), as `frame/CoreSurface.ts` and `worker/WorkerSurface.ts` do. It
+   * starts at 0 and only grows. Unset (or negative): the settings' `time` as the feeds leave it
+   * (`FrameInputs.fadeTime`).
    */
   readonly fade?: number;
   /** The frame's render origin in world space: x, y, z. */
@@ -713,7 +715,12 @@ export class CoreHost {
     s.frame = clock.frame;
     s.dt = clock.dt;
     s.time = clock.time;
-    s.fadeTime = clock.fade ?? NaN; // (not a number: `time` as the feeds leave it, read when the settings are written)
+    // The fade clock, or -1 for none given: `time` as the feeds leave it, read when the settings are written. Two
+    // stores and no value chosen between two (`a ? b : c`, `??`): a fraction that meets another at a join is a heap
+    // number a frame in the middle tier's code (`CoreMemory.allocation.test.ts` found it so).
+    s.fadeTime = -1;
+    const fade = clock.fade!;
+    if (fade >= 0) s.fadeTime = fade;
     s.viewCount = s.passCount = s.cascadeCount = s.settleFrames = 0;
     s.fullResync = false;
     s.lodBias = s.lodFirstLevel = s.shadowDistance = s.tierFlags = 0;
@@ -869,8 +876,10 @@ export class CoreHost {
     data.setFloat64(settingsAt + f.time.offset, settings.time, true);
     // the crossfades' clock (layout revision 14): the caller's, or `time` as it is now (Babylon's hybrid feed puts the
     // visibility service's clock there in its `prepare`, `babylon/coreViewRows.ts`, which was the only clock the core had)
-    const fade = settings.fadeTime ?? NaN;
-    data.setFloat64(settingsAt + f.fadeTime.offset, fade === fade ? fade : settings.time, true);
+    // (a write in each arm, not one of a chosen value: see `frame`)
+    const fade = settings.fadeTime!;
+    if (fade >= 0) data.setFloat64(settingsAt + f.fadeTime.offset, fade, true);
+    else data.setFloat64(settingsAt + f.fadeTime.offset, settings.time, true);
     for (let i = 0; i < 3; i++) data.setFloat64(settingsAt + f.renderOrigin.offset + i * 8, settings.renderOrigin[i]!, true);
     data.setUint16(settingsAt + f.settleFrames.offset, settings.settleFrames, true);
     for (let i = 0; i < 3; i++) data.setFloat32(settingsAt + f.clearColor.offset + i * 4, this.clearColor[i]!, true);

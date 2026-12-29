@@ -907,12 +907,13 @@ export class CoreSurface implements RenderSurface {
     clock.time = time.time;
     // The fade clock (K68), by the visibility service's rule (`visibility/service.ts`, which does not run on this
     // path): the World's real time, so a crossfade takes its seconds paused and at any time scale, and a 60th of a
-    // second for a frame real time did not move in (a World drawn and not stepped). Here and not in a method: a
-    // fraction handed across a call that is not inlined is a heap number a frame (`babylon/meshes.ts` found it so).
+    // second for a frame real time did not move in (a World drawn and not stepped). Here and not in a method, and an
+    // add in each arm, not one of a chosen value: a fraction handed across a call that is not inlined, or that meets
+    // another at a join, is a heap number a frame (`babylon/meshes.ts` and `CoreMemory.allocation.test.ts` found so).
     const real = time.realtimeSinceStartup;
-    const moved = this.lastRealtime >= 0 ? real - this.lastRealtime : 0;
+    if (this.lastRealtime >= 0 && real > this.lastRealtime) clock.fade += real - this.lastRealtime;
+    else clock.fade += 1 / 60;
     this.lastRealtime = real;
-    clock.fade += moved > 0 ? moved : 1 / 60;
     clock.origin[0] = origin.x;
     clock.origin[1] = origin.y;
     clock.origin[2] = origin.z;

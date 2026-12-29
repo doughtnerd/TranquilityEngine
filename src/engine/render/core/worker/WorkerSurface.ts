@@ -880,9 +880,9 @@ export class WorkerSurface implements RenderSurface {
     // The fade clock (K68), as `CoreSurface` makes it and for its reasons: the World's real time, a 60th of a second for
     // a frame it did not move in. The packet's settings carry it to the worker's core, which fades by it (protocol 15).
     const real = time.realtimeSinceStartup;
-    const moved = this.lastRealtime >= 0 ? real - this.lastRealtime : 0;
+    if (this.lastRealtime >= 0 && real > this.lastRealtime) clock.fade += real - this.lastRealtime;
+    else clock.fade += 1 / 60;
     this.lastRealtime = real;
-    clock.fade += moved > 0 ? moved : 1 / 60;
     clock.origin[0] = origin.x;
     clock.origin[1] = origin.y;
     clock.origin[2] = origin.z;
