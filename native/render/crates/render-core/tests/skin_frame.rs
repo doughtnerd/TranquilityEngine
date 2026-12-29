@@ -3,10 +3,12 @@
 //! kind's chunks from the range the kernel writes; the frame's uploads are what the twin reads (run over them here,
 //! the twin gives the pose the palette asks); a run is seeded until the kernel wrote its range, and again on a
 //! device made again; a caster reads its first vertex from the kind's table; a level's mesh (the skin's vertices
-//! under other indices) draws from the skin's one range, and a level change seeds nothing (task D14b, K42); outputs
-//! the device has no memory for
-//! are named once and the mesh keeps its rest pose; the outputs grow by a copy made after the frame's kernel; and
-//! a steady frame allocates nothing. (No test runs the kernel: `skin_twin.rs` is what a GPU must answer.)
+//! under other indices) draws from the skin's one range, and a level change seeds nothing (task D14b, K42); a
+//! frame deforms the skins a view or a shadow map draws and no other (1,000 live with 10 drawn dispatch the 10's
+//! workgroups, none drawn one workgroup of no vertex), and one drawn again after frames it was not, or seen for
+//! the first time, is deformed, seeded and drawn from its range in that frame (K39); outputs the device has no
+//! memory for are named once and the mesh keeps its rest pose; the outputs grow by a copy made after the frame's kernel; and a steady frame allocates nothing, of one
+//! skin or of a thousand, drawn or not. (No test runs the kernel: `skin_twin.rs` is what a GPU must answer.)
 
 mod gbuffer_host;
 mod kinds_host;
@@ -76,6 +78,10 @@ const LEVEL: u32 = 12;
 const FOREIGN: u32 = 18;
 /// Where the palette moves joint 1's vertices, along x.
 const MOVED: f32 = 0.25;
+/// A skinned drawable's flags as the host writes them (`frame/skinDrawer.ts`): drawn, casting, and a caster that
+/// moves every frame (its pose does).
+const SHOWN: u16 =
+    drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CAST_SHADOW | drawable_flags::SKINNED;
 /// Frames enough for every pipeline of the scene, the kind's and the kernel's.
 const WARM: usize = 12;
 
@@ -253,6 +259,31 @@ impl World {
 
     /// [`World::skinned`], and the drawable's handle.
     fn skinned_at(&mut self, mesh: u32, x: f32) -> (u32, u32) {
+        let batch = self.batch_of(mesh, INDICES);
+        self.skinned_in(batch, mesh, x)
+    }
+
+    /// Room for `count` more skin instances and their drawables, from the next frame begun.
+    fn room(&mut self, count: u32) {
+        let capacities = &mut self.scene.host.capacities;
+        capacities.skin_instances += count;
+        capacities.drawables += count;
+        capacities.casters += 2 * count;
+        capacities.instances += 8 * count;
+        capacities.ranges += 256;
+        capacities.log_rows += 32 * count;
+        assert!(self.kinds.reserve(&self.scene.host.capacities));
+    }
+
+    /// Shows drawable `drawable` (drawn and casting, as [`World::skinned_in`] makes it), or hides it: no view and
+    /// no shadow map draws it.
+    fn show(&mut self, drawable: u32, shown: bool) {
+        let flags = if shown { SHOWN } else { drawable_flags::LIVE };
+        self.write(1, Drawable::flags.index(), drawable, flags, common::group("FLAGS"));
+    }
+
+    /// [`World::skinned_at`] in batch `batch` of `mesh`.
+    fn skinned_in(&mut self, batch: u32, mesh: u32, x: f32) -> (u32, u32) {
         let core = &mut self.scene.host.core;
         let arena = render_core::skin::arena_ptr(&mut core.skin);
         assert!(!arena.is_null());
@@ -264,10 +295,8 @@ impl World {
         self.write(SKINS, SkinInstance::mesh.index(), skin, mesh, 1);
         self.write(SKINS, SkinInstance::palette.index(), skin, 1u32, 1);
         self.write(SKINS, SkinInstance::joints.index(), skin, 2u16, 1);
-        let batch = self.batch_of(mesh, INDICES);
         let drawable = self.scene.host.drawable(batch, at_x(x));
-        let flags = drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CAST_SHADOW;
-        self.write(1, Drawable::flags.index(), drawable, flags, common::group("FLAGS"));
+        self.write(1, Drawable::flags.index(), drawable, SHOWN, common::group("FLAGS"));
         let row = common::row(skin) as u32;
         self.write(1, Drawable::skin_mesh_instance.index(), drawable, row, common::group("IDENTITY"));
         (row, drawable)
@@ -650,6 +679,197 @@ fn a_levels_mesh_draws_from_the_skins_one_range_and_a_level_change_keeps_the_pre
     assert!(draws.iter().all(|draw| world.module_has(draw, "skin_now")));
     assert_eq!(World::tagged(&frame), [0u32; 0], "no record names an output vertex");
     assert!(world.kind().caster_firsts().iter().all(|&first| first == 0));
+}
+
+/// The workgroups of each dispatch of the frame's kernel.
+fn dispatched(frame: &Frame) -> Vec<[u32; 3]> {
+    frame
+        .log
+        .computes
+        .iter()
+        .filter(|compute| compute.label == LABEL)
+        .flat_map(|compute| compute.dispatches.iter().map(|dispatch| dispatch.groups))
+        .collect()
+}
+
+/// Each run of `runs`: the first output vertex it writes, and its flags.
+fn runs_of(runs: &[u32]) -> Vec<(u32, u32)> {
+    runs.chunks_exact(RUN_WORDS).map(|run| (run[RUN_OUT], run[RUN_FLAGS])).collect()
+}
+
+/// A thousand live skins of 100 vertices in one batch, ten of them by the scene's lights and in the view, the
+/// others a kilometre and more off along x, where the view (which sees what is left of x = 100) and the scene's
+/// shadow maps do not reach; the frames until the outputs hold them all and the kernel runs. Each skin's row and
+/// drawable. The last one is of a mesh of its own (the same shape), which no other skin deforms.
+fn thousand(world: &mut World) -> Vec<(u32, u32)> {
+    world.room(1000);
+    world.scene.host.views[0].planes[..4].copy_from_slice(&[-1.0, 0.0, 0.0, 100.0]);
+    world.scene.begin();
+    let mesh = world.mesh(100);
+    let own = world.mesh(100);
+    let batch = world.batch_of(mesh, INDICES);
+    let skins: Vec<_> = (0..1000)
+        .map(|at| {
+            let x = if at < 10 { 0.1 * at as f32 } else { 1000.0 + 2.0 * at as f32 };
+            if at == 999 {
+                world.skinned_at(own, x)
+            } else {
+                world.skinned_in(batch, mesh, x)
+            }
+        })
+        .collect();
+    world.scene.end(&mut world.kinds);
+    world.note();
+    for _ in 0..2 * WARM {
+        world.frame();
+    }
+    skins
+}
+
+#[test]
+fn a_frame_of_a_thousand_live_skins_deforms_the_ten_a_view_or_a_shadow_map_draws() {
+    let mut world = World::new();
+    let skins = thousand(&mut world);
+    let first_of = |world: &World, at: usize| world.kind().range_of(skins[at].0).expect("a range").0;
+    // every live instance keeps a range of the outputs (100,000 vertices and vertex 0) ...
+    assert_eq!(world.kind().capacity(), 131_072);
+    assert!(skins.iter().all(|(skin, _)| world.kind().range_of(*skin).is_some()));
+    // ... and the frame's kernel deforms the ten drawn: two workgroups for each one's 100 vertices, in one dispatch
+    let frame = world.frame();
+    assert_eq!(dispatched(&frame), [[20, 1, 1]]);
+    assert_eq!(world.kind().skinned(), 10 * 100);
+    assert_eq!(world.kind().work().len(), 20 * WORK_WORDS);
+    let ten: Vec<(u32, u32)> = (0..10).map(|at| (first_of(&world, at), 0)).collect();
+    assert_eq!(runs_of(world.kind().runs()), ten, "the ten's runs, their previous position the frame before's");
+    assert_eq!(world.uploaded(&frame, RUNS).len(), 10 * RUN_WORDS);
+    // the others were never deformed
+    let written = |world: &World| skins.iter().filter(|(skin, _)| world.kind().range_of(*skin).unwrap().1).count();
+    assert_eq!(written(&world), 10);
+    let mut drawn = World::tagged(&frame);
+    drawn.sort_unstable();
+    drawn.dedup();
+    assert_eq!(drawn, ten.iter().map(|(first, _)| *first).collect::<Vec<_>>(), "and the ten are drawn from theirs");
+
+    // no view sees them: the shadow maps still draw the ten, so they are still deformed
+    world.scene.host.views[0].planes[..4].copy_from_slice(&[-1.0, 0.0, 0.0, -100.0]);
+    for _ in 0..3 {
+        let frame = world.frame();
+        assert!(World::tagged(&frame).is_empty(), "no view draws one");
+        assert!(!draws_of(&frame.log, CASCADE).is_empty(), "the cascades draw them");
+        assert_eq!(dispatched(&frame), [[20, 1, 1]]);
+        assert_eq!(runs_of(world.kind().runs()), ten);
+    }
+    world.scene.host.views[0].planes[..4].copy_from_slice(&[-1.0, 0.0, 0.0, 100.0]);
+    world.frame();
+
+    // one of the ten is hidden (no view, no map): nine are deformed
+    world.begin();
+    world.show(skins[3].1, false);
+    let frame = world.end();
+    assert_eq!(dispatched(&frame), [[18, 1, 1]]);
+    assert_eq!(world.kind().skinned(), 9 * 100);
+    world.frame();
+    world.frame();
+    // shown again after frames it was not deformed in: deformed in that frame, drawn from its range in that frame,
+    // and its previous position is its current one (R138), not the pose it was hidden in
+    world.begin();
+    world.show(skins[3].1, true);
+    let frame = world.end();
+    assert_eq!(dispatched(&frame), [[20, 1, 1]]);
+    let back = first_of(&world, 3);
+    let seeded: Vec<(u32, u32)> =
+        ten.iter().map(|&(first, _)| (first, if first == back { RUN_SEED } else { 0 })).collect();
+    assert_eq!(runs_of(world.kind().runs()), seeded);
+    assert!(World::tagged(&frame).contains(&back), "drawn deformed in the frame it is back in");
+    let frame = world.frame();
+    assert_eq!(runs_of(world.kind().runs()), ten, "the frame after, its previous position is true again");
+    assert!(World::tagged(&frame).contains(&back));
+
+    // nothing drawn: one workgroup of a run of no vertex, which writes nothing and keeps the kernel ready
+    world.begin();
+    for at in 0..10 {
+        world.show(skins[at].1, false);
+    }
+    world.end();
+    for _ in 0..3 {
+        let ran = world.kind().kernel_frames();
+        let frame = world.frame();
+        assert_eq!(dispatched(&frame), [[1, 1, 1]]);
+        assert_eq!(world.kind().runs(), [0; RUN_WORDS]);
+        assert_eq!(world.kind().work(), [0; WORK_WORDS]);
+        assert_eq!(world.kind().skinned(), 0);
+        assert_eq!(world.kind().kernel_frames(), ran + 1);
+    }
+    // all ten back at once: each deformed and drawn from its range in that frame, each seeded
+    world.begin();
+    for at in 0..10 {
+        world.show(skins[at].1, true);
+    }
+    let frame = world.end();
+    assert_eq!(dispatched(&frame), [[20, 1, 1]]);
+    let all_seeded: Vec<(u32, u32)> = ten.iter().map(|&(first, _)| (first, RUN_SEED)).collect();
+    assert_eq!(runs_of(world.kind().runs()), all_seeded);
+    let mut drawn = World::tagged(&frame);
+    drawn.sort_unstable();
+    drawn.dedup();
+    assert_eq!(drawn, ten.iter().map(|(first, _)| *first).collect::<Vec<_>>());
+    world.frame();
+    assert_eq!(runs_of(world.kind().runs()), ten);
+
+    // a skin never drawn since it was made, of a mesh no other skin deforms, walks into the view: deformed, seeded
+    // and drawn from its range in the frame it is first seen in (its mesh's words were found where the kernel
+    // reads while it waited)
+    assert!(!world.kind().range_of(skins[999].0).unwrap().1);
+    world.begin();
+    world.write(1, Drawable::world.index(), skins[999].1, at_x(1.5), common::group("TRANSFORM"));
+    let frame = world.end();
+    assert_eq!(dispatched(&frame), [[22, 1, 1]]);
+    let walked = first_of(&world, 999);
+    assert!(runs_of(world.kind().runs()).contains(&(walked, RUN_SEED)));
+    assert!(World::tagged(&frame).contains(&walked));
+    assert_eq!(written(&world), 11);
+    world.frame();
+    assert!(runs_of(world.kind().runs()).contains(&(walked, 0)));
+}
+
+#[test]
+fn a_frame_of_a_thousand_live_skins_allocates_nothing_drawn_or_not() {
+    let mut world = World::new();
+    let skins = thousand(&mut world);
+    // sampled, each counted over the frame's execution (the plan of its views, the kinds' setup with the walk of
+    // the shadow rows' lists, every pass): steady frames of ten drawn; then the frames one is hidden in, stays
+    // hidden in, and is back in; then frames of none drawn
+    let counted = |world: &mut World, groups: u32| {
+        world.scene.host.plan();
+        let before = ALLOCATIONS.with(Cell::get);
+        let status = world.scene.execute(&mut world.kinds);
+        let allocated = ALLOCATIONS.with(Cell::get) - before;
+        assert_eq!(status, Status::Ok);
+        let frame = Frame {
+            log: world.scene.device.inner.take_log(),
+            writes: world.scene.device.take_writes(),
+        };
+        assert_eq!(dispatched(&frame), [[groups, 1, 1]]);
+        assert_eq!(allocated, 0);
+    };
+    for _ in 0..3 {
+        world.begin();
+        counted(&mut world, 20);
+    }
+    for (shown, groups) in [(false, 18), (false, 18), (true, 20), (true, 20)] {
+        world.begin();
+        world.show(skins[3].1, shown);
+        counted(&mut world, groups);
+    }
+    world.begin();
+    for at in 0..10 {
+        world.show(skins[at].1, false);
+    }
+    world.scene.end(&mut world.kinds);
+    for _ in 0..3 {
+        world.begin();
+        counted(&mut world, 1);
+    }
 }
 
 #[test]
