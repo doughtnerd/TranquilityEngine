@@ -75,6 +75,8 @@ const round = (v: number): number => Math.round(v * 1e4) / 1e4;
 /** One started surface, whose World is built, unloaded and built again. */
 export class CoreReuse {
   world!: World;
+  /** The engine: a plugin's service that works in the World's steps (the Terrain plugin's reading its asset) is stepped through it. */
+  engine!: Engine;
   host!: CoreHost;
   /** What the surface hands each of its parts (a built-in drawer's core half is made from it). */
   context!: CoreFrameContext;
@@ -100,7 +102,7 @@ export class CoreReuse {
     Assets.clearSources();
     Assets.addSource(Assets.fromObject({ "s.scene.json": { format: "myco.scene@1", nodes: [] }, ...files }));
     Material._resetShared();
-    await Engine.create({ headless: true });
+    this.engine = await Engine.create({ headless: true });
     const high = defaults.tiers.find((t) => t.name === "High")!;
     // `Direct`: High with no occlusion buffer, so no view is culled on the GPU (`viewRows.ts`) and a batch's draw is
     // logged with its indices and instances, where a culled view's is an indirect draw whose counts the log cannot say.
@@ -360,6 +362,53 @@ export async function inOrder(order: number, makers: readonly (() => void | Prom
 }
 
 /**
+ * **The audit's table** (task K55): every column of a table whose word names a row of another, and what the host
+ * writes there: the `row` alone, or the whole `handle` (the row with its generation above bit 22). The core takes
+ * every one of them through `index_of`, which reads either; some readers also need the handle's generation, and
+ * take a word with another for none: a drawable's `mesh` (`cull/mod.rs`' `local_of` and `frame.rs`' casters' box),
+ * a batch's `mesh` (the draws hand it whole to the geometry store, which holds each mesh's buffers by its handle:
+ * `passes/kinds/mesh.rs`, `passes/cascades.rs`), a skin instance's `mesh` (`passes/kinds/skin.rs`' `skin_source`)
+ * and a terrain's `material` (`terrain/plan.rs`' `material_row`), all written as handles. A column
+ * that turns from one to the other is to be read against its readers again (K50 was a row where a handle was read).
+ * [table, column, the table it names, what is written]. (`CrowdArchetype.meshes` names no row: `crowds/plan.rs`.)
+ */
+const NAMES: readonly (readonly [number, string, number, "row" | "handle"])[] = [
+  [1, "levelBatch", 2, "row"], [1, "casterBatch", 2, "row"], [1, "mesh", 3, "handle"], [1, "matFirst", 5, "row"], [1, "lodGroup", 19, "row"], [1, "skinMeshInstance", 21, "row"], [1, "block", 23, "row"],
+  [2, "mesh", 3, "handle"], [2, "material", 5, "row"], [2, "submeshFirst", 4, "row"], [2, "fadeBatch", 2, "row"], [2, "lightmap", 31, "row"],
+  [3, "submeshFirst", 4, "row"], [3, "clusterModel", 24, "row"],
+  [21, "mesh", 3, "handle"],
+  [25, "model", 24, "handle"],
+  [26, "material", 5, "handle"], [26, "impostorMaterial", 5, "handle"],
+  [28, "material", 5, "handle"], [29, "terrain", 28, "handle"],
+  [30, "terrain", 28, "handle"], [30, "mesh", 3, "handle"], [30, "material", 5, "handle"],
+];
+
+/**
+ * The words of live rows that name a row otherwise than {@link NAMES} says: a handle whose generation is not the
+ * row's now (a handle kept from before the row was freed), a bare row where a handle is written, a handle where a
+ * bare row is. A row at generation 0 tells the two apart for no word, so a first build's words all pass.
+ */
+export function misnamed(host: CoreHost): string[] {
+  const out: string[] = [];
+  const table = (id: number): Record<string, ArrayLike<number> | undefined> => host.table(TABLES.find((t) => t.id === id)!) as unknown as Record<string, ArrayLike<number> | undefined>;
+  for (const [from, name, to, written] of NAMES) {
+    const source = table(from), words = source[name]!, flags = source.flags, generations = table(to).gen!;
+    // (table 29, the frame's patch list, has no flags: every word of it that is not 0 is read)
+    const rows = flags ? flags.length : words.length, lanes = Math.max(1, Math.round(words.length / rows));
+    for (let row = 1; row < rows; row++) {
+      if (flags && !(flags[row]! & 1)) continue;
+      for (let lane = 0; lane < lanes; lane++) {
+        const word = words[row * lanes + lane]!, at = word & 0x3fffff, generation = word >>> 22, now = generations[at] ?? -1;
+        if (word === 0 || (generation === 0 && now === 0)) continue;
+        const is = generation === 0 ? "row" : generation === now ? "handle" : `handle of generation ${generation} to a row at ${now}`;
+        if (is !== written) out.push(`table ${from} row ${row} ${name}[${lane}] -> table ${to} row ${at}: a ${is}, where a ${written} is written`);
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * A record without what depends on which row a thing stands in: a draw's place among its pass's instances and in its
  * buffers (the streams and the shared buffers are filled in row order). What is left of a draw is its pipeline, its
  * count and its instances.
@@ -393,6 +442,7 @@ export async function builtAgain(
     await build(order);
     const drawn = await r.record(ready);
     await extra();
+    expect(misnamed(r.host), "words that name a row otherwise than the audit's table says").toEqual([]);
     return drawn;
   };
   const first = await once(0);
@@ -422,11 +472,14 @@ export async function builtAgain(
  * Expects of {@link builtAgain}'s three records that the second is the first, and the third the first but for a draw's
  * places. `places` false: the second too but for a draw's places, for a World whose rows come back in another order
  * than they were made in (its batches then stand in other rows than the first time, and a pass's instances are in
- * batch row order).
+ * batch row order). `growing`: what a build may say of a table that had to grow (a row not made in the frame that
+ * found the table full is made in the next: a World that takes rows it held is not told so again).
  */
-export function expectSame(built: Builds, places = true): void {
-  expect(built.first.refused).toEqual([]);
-  if (places) expect(built.second).toEqual(built.first);
-  else expect(loosely(built.second)).toEqual(loosely(built.first));
-  expect(loosely(built.between)).toEqual(loosely(built.first));
+export function expectSame(built: Builds, places = true, growing: (line: string) => boolean = () => false): void {
+  const said = (drawn: Drawn): Drawn => ({ ...drawn, refused: drawn.refused.filter((line) => !growing(line)) });
+  const first = said(built.first), second = said(built.second), between = said(built.between);
+  expect(first.refused).toEqual([]);
+  if (places) expect(second).toEqual(first);
+  else expect(loosely(second)).toEqual(loosely(first));
+  expect(loosely(between)).toEqual(loosely(first));
 }
