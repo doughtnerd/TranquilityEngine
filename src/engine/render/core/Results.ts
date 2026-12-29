@@ -123,6 +123,12 @@ export interface CoreDiagnostics {
   clusterShadowInstances: number;
   /** Cascade layers the clusters drew into (task D8b4). */
   clusterShadowLayers: number;
+  // Words 2 and 3 of `reservedKinds`: what the core holds now, whatever was drawn (K63). Its own, so on a page whose core
+  // is in a worker they are the page-side module's.
+  /** Meshes the core holds: given room (`mesh_alloc`) and not freed. */
+  meshesHeld: number;
+  /** Textures the core has made and not freed. */
+  texturesLive: number;
 }
 
 /**
@@ -195,6 +201,8 @@ export class Results {
     hostRefusals: 0,
     clusterShadowInstances: 0,
     clusterShadowLayers: 0,
+    meshesHeld: 0,
+    texturesLive: 0,
   };
   private readonly decoder = new ResultDecoder();
   private readonly stats = new FrameStatsWriter();
@@ -308,6 +316,8 @@ export class Results {
     out.hostRefusals = data.getUint32(at + f.hostRefusals.offset, true);
     out.clusterShadowInstances = data.getUint32(at + DRAWN_COUNTERS.clusterShadowInstances, true);
     out.clusterShadowLayers = data.getUint32(at + DRAWN_COUNTERS.clusterShadowLayers, true);
+    out.meshesHeld = data.getUint32(at + f.reservedKinds.offset + 8, true);
+    out.texturesLive = data.getUint32(at + f.reservedKinds.offset + 12, true);
     // (over the record, which has been read: four words, the last whether nothing is left to make)
     const progress = (memory.call as Partial<CoreCalls>).warm_progress;
     out.pipelinesSettled = progress !== undefined && progress(at) >>> 0 === STATUS_OK && data.getUint32(at + 12, true) === 1;

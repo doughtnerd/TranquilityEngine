@@ -324,6 +324,12 @@ export class CoreReuse {
     return held;
   }
 
+  /** What the core holds for the host now: the meshes given to it and not freed, and its live textures. */
+  holds(): { meshes: number; textures: number } {
+    const now = this.host.diagnostics();
+    return { meshes: now.meshesHeld, textures: now.texturesLive };
+  }
+
   /** The tables with a live row, by id. */
   liveTables(): number[] {
     const now = this.host.diagnostics();
@@ -423,6 +429,7 @@ export function loosely(drawn: Drawn): Drawn {
  * it is drawn (by default: a frame since the build drew in each of the view's passes and of the lights' first maps); `extra`
  * runs after each build's record (a fade, a state to keep). The World is built and recorded three times, unloaded (`drop` first)
  * after each: as it is (`order` 0), as it is again, and with its things made in another order (`order` 1). Expects
+ * that after each unload the core holds no mesh and no texture (a free the host leaves out shows there: K63),
  * that the second and third builds stood in rows at generation 1 or more, the second in every row the first held,
  * and that all three held rows of the same tables; answers the three records for the case to compare (and to say
  * what its kind must have drawn).
@@ -444,13 +451,16 @@ export async function builtAgain(
     expect(misnamed(r.host), "words that name a row otherwise than the audit's table says").toEqual([]);
     return drawn;
   };
+  const nothing = { meshes: 0, textures: 0 };
   const first = await once(0);
   const held = await r.unload(drop);
+  expect(r.holds(), "what the core holds once the first build was freed").toEqual(nothing);
   const drawn: Drawn[] = [];
   for (const order of [0, 1]) {
     const before = r.generations();
     drawn.push(await once(order));
     const again = await r.unload(drop);
+    expect(r.holds(), `what the core holds once a later build (order ${order}) was freed`).toEqual(nothing);
     for (const [table, rows] of held) {
       const taken = again.get(table) ?? [];
       expect(taken.filter((row) => (before.get(table)?.[row] ?? 0) === 0), `table ${table}: rows of a later build (order ${order}) that were never freed before`).toEqual([]);

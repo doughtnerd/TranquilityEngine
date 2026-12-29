@@ -34,6 +34,7 @@ import {
 import { CoreHost } from "./CoreHost";
 import { MANY_LIGHTS_LANE } from "./counterLanes";
 import { nameMaterialRows } from "./errorWords";
+import { listShortText } from "./listShort";
 import { Results } from "./Results";
 import type { AssetReadyRecord, DeviceLostRecord, DeviceRestoredRecord, ReadbackRecord } from "./ResultRecords";
 
@@ -259,6 +260,16 @@ describe("Results.readErrors: what the host says of the error ring", () => {
     expect(said([MEMORY, 0x636c0003, 1], [MEMORY, 0x636c000d, 1]).every((line) => line.includes("severity 1, text "))).toBe(true);
   });
 
+  it("says what a shadow plan left out of the clusters' shadows by name (K66; the ids `render-core`'s `tests/clusters_drops.rs` pins)", () => {
+    const lines = said([MEMORY, 0x636c0010, 2], [MEMORY, 0x636c0011, 40], [MEMORY, 0x636c0012, 1]);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain("the clusters' shadow views were cut short: 2 cascade rows were left out of the frame (a frame has 32 shadow views over 16 cascade layers");
+    expect(lines[1]).toContain("the clusters' shadow bins were cut short: 40 casting surfaces were left out of the frame (a shadow view has 1,024 bins");
+    // the id after them has no words
+    expect(lines[2]).toContain("severity 1, text ");
+    expect([0x636c0010, 0x636c0011, 0x636c0012].map((id) => listShortText(MEMORY, id, 1) === null)).toEqual([false, false, true]);
+  });
+
   it("says what the terrains' details left out by name (the ids `render-core`'s `tests/terrain_details_frame.rs` pins)", () => {
     const lines = said([BAD, 0x74640001, 3], [BAD, 0x74640002, 2], [BAD, 0x74640003, 1]);
     expect(lines).toHaveLength(3);
@@ -432,7 +443,8 @@ describe("Results.diagnostics: the whole record", () => {
     // of the reserved words after them the first two are the clusters' shadow counters (D8b4), read by index
     for (let i = 0; i < f.reservedKinds.lanes; i++) u32(r, ARGS + f.reservedKinds.offset + i * 4, 0xdead + i);
     const a = new Results(r.memory).diagnostics();
-    expect([a.clusterShadowInstances, a.clusterShadowLayers]).toEqual([0xdead, 0xdeae]);
+    // and the last two what the core holds: its meshes and its live textures (K63)
+    expect([a.clusterShadowInstances, a.clusterShadowLayers, a.meshesHeld, a.texturesLive]).toEqual([0xdead, 0xdeae, 0xdeaf, 0xdeb0]);
     counters.forEach((name, i) => expect(a[name], name).toBe(0x8000_0000 + i + 1));
     since.forEach((name, i) => expect(a[name], name).toBe(0x9000_0000 + i + 1));
     // the words follow `shadersMade`, the record's last field before revision 11
