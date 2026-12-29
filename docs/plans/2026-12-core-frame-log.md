@@ -2531,6 +2531,17 @@ their own entries above.
   `babylon/coreViewRows.ts:264` and a fade clock of the mixed mode's own (Babylon's folder);
   `lodfade3d` on a worker would hold past 0.375 if a frame is skipped (the harness does not run it there).
   Next: FX35 (K57's end), then the laptop's run 1.
+- **FX35 merged (2026-12-29): K57 closed on the page.** A cluster bin's pipelines are asked for while
+  its mesh still draws plain, by the keys its first clustered draw uses; the host flags a row once what
+  was asked since its mesh row named the model is made; a refused kernel keeps the cluster meshes plain.
+  FX34's third gap was real (clusters off still reached "made"; a cascades tier asked shadow kernels
+  late) and is fixed. Outside its grant, accepted on review: `frame/worldRows.ts` (the mesh row names the
+  model at once, without which the core cannot ask ahead) and five lines of `passes/shadows.rs` (a warm
+  record is skipped by the cascade pass as a scene pass skips it). Checks on the merged result, no agent
+  running: cargo 1,892 passed, 0 failed, 3 ignored; null device exit 0; Vitest 158 files, 1,667 passed;
+  `tsc` clean three times; node 467 passed, 2 skipped, and the timing tool's 117; names clean; wasm
+  rebuilt. Spot-check: `to_come` not called fails four of `clusters_frame`'s tests (restored). Left
+  (FX36): the worker's refusal word, and a hidden renderer shown later.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

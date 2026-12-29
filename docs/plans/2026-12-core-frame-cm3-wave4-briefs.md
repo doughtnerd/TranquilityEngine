@@ -240,3 +240,23 @@ switch-on after the wait).
 Rust: the cluster kinds, the pipeline manager's asking; not the layout (revision 14 is merged: a need for a
 word is reported, not made). Host: `frame/clusterRows.ts`, `worker/pageClusters.ts` and their tests. Your
 cargo directory `/tmp/myco-target-fx35`. Base: the commit your launch names.
+
+## FX36 — K57's two leftovers: a hidden renderer's bins asked ahead; the worker hears a refused kernel (FX35's agent, continued). Branch `cm3/fx36-bins`
+
+1. **A renderer hidden and shown later.** `clusters/plan.rs` `instances_of` passes over a row that is `LIVE`
+   and not `VISIBLE`, so the bins of a disabled renderer (pooled, spawned hidden) are asked for only once it
+   is shown, and the host, which found nothing asked since the row named its model, has flagged it by then:
+   a hole for those compiles. By Unreal's rule (a component's pipelines are precached when it is registered,
+   seen or not), ask for the bins of every `LIVE` row that names a cluster model, flagged `CLUSTERED` or not,
+   while it is not `VISIBLE`. Test in Rust (a hidden row with a material of its own: shown and flagged, its
+   first clustered frame has nothing pending) and through the host (`clusterWait.test.ts`: a renderer
+   disabled from its first frame and enabled later is never without a draw from its first shown frame).
+   Nothing allocated in a steady frame by a hidden row.
+2. **The worker.** A refused kernel reaches the page's host as a failed `PipelineDone` of the early range;
+   no such record crosses from a worker, so there the mesh is flagged and stays a hole. Granted: one word in
+   the worker's `framed` answer (the next protocol number, 16) that says the cluster kernels were refused on
+   this device, and the page half keeping every cluster mesh plain on it, said once, as the page does. Test
+   through the worker's tests' way; the two protocol-number tests fail first.
+
+Files: as FX35's, with `worker/protocol.ts`, `worker/WorkerCore.ts`, `worker/pageFrame.ts`,
+`worker/pageClusters.ts` and their tests for part 2. Not the layout.
