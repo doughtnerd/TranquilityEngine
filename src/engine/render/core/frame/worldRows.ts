@@ -144,6 +144,7 @@ import { CrowdRows } from "./crowdRows";
 import { slotSource, type SlotSource, type StaticBatch, type StaticPaths, type StaticShared } from "./heldDraws";
 import { StaticBlockRows } from "./staticBlockRows";
 import { skinRows, type SkinRows } from "./skinDrawer";
+import { hlodProxiesOf } from "../../hlod/proxies";
 import { staticBlockRoute } from "../../staticBlocks";
 import { ViewRows } from "./viewRows";
 import { VisibilityAnswer } from "./visibilityAnswer";
@@ -411,7 +412,11 @@ class WorldRows implements RowWriter {
     // feature does); refused ones are offered again.
     const route = staticBlockRoute(world);
     if (route.attached === null) route.attach(this.statics);
-    if (route.attached === this.statics) route.frame();
+    if (route.attached === this.statics) {
+      // (the World's HLOD selection fades its cells: `staticBlockRows.ts`, "Fade")
+      this.statics.follow(hlodProxiesOf(world));
+      route.frame();
+    }
     this.proxies.sync(world);
     this.crowds.sync(world);
     this.lod.sync(world);

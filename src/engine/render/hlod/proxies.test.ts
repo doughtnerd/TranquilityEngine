@@ -103,6 +103,30 @@ describe("HLOD proxies (ADR 0786 §2.3, T22)", () => {
     expect([...out.target]).toEqual([1, 1, 1, 1, 0]);
   });
 
+  it("says, for a cell by its key, the proxy its content crossfades with and its own side of the fade", () => {
+    const world = new World();
+    const view = new HlodProxyView(world, setup);
+    const out = hlodProxiesOf(world);
+    // a cell by the key a static block names it with
+    const key = cellKey(0, 1, 0, 0), c = out.cells.get(key)!;
+    expect([out.cells.size, cells[c]!.key]).toEqual([4, "0,1,0"]);
+    const h = hlodCells.findIndex((p) => p.key === "0,1,0");
+    const bytes: (Uint8Array | null)[] = [null, null, null, null, null];
+    bytes[h] = proxy("0,1,0", [0, 0, 0], "m");
+    const shown = { now: false };
+    const at: PartitionHlodInput = { cellShown: (cell) => shown.now && cell === c, proxyReady: (p) => !!bytes[p], proxyBytes: (p) => bytes[p] ?? null };
+    view.select(at, 0); // the proxy alone, whole: the cell has no side yet
+    expect([out.cellProxy[c], out.opacity[h], out.cellFade[c]]).toEqual([h, 1, 0]);
+    shown.now = true;
+    view.select(at, 4); // the cell shows: the proxy goes out over it
+    expect([out.cellProxy[c], out.target[h], out.opacity[h], out.cellFade[c]]).toEqual([h, 0, 0.75, 0.25]);
+    for (let f = 0; f < 3; f++) view.select(at, 4);
+    expect([out.cellProxy[c], out.opacity[h], out.cellFade[c]]).toEqual([-1, 0, 1]);
+    // another view of the World (another partition): its own cells
+    void new HlodProxyView(world, { ...setup, cells: cells.slice(0, 1) });
+    expect([out.cells.size, out.cellProxy.length]).toEqual([1, 1]);
+  });
+
   it("warns once for an entry it can't read and never tries it again while loaded", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const world = new World();

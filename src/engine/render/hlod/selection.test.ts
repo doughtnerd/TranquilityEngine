@@ -281,6 +281,40 @@ describe("HLOD selection: a switch covers the cell throughout (ADR 0786 §2.1, 0
     expect(s.mayDeactivate(c)).toBe(true);
   });
 
+  it("names the proxy a cell's content crossfades with: the one of the largest opacity over it, none while none draws", () => {
+    const s = new HlodSelection({ settings: { cellSize: 128 }, cells, hlodCells, layers });
+    const input = new Input();
+    const c = cell(3, 3), near = proxy(0, 3, 3), mid = proxy(1, 0, 0);
+    input.shown.add(c);
+    s.select(input, 4);
+    expect(s.cellProxy[c]).toBe(-1); // nothing draws over it
+    // the cell leaves: its own proxy fades in over it
+    input.ready.add(near);
+    input.leaving.add(c);
+    s.select(input, 4);
+    expect([s.cellProxy[c], s.opacity[near], s.target[near], s.cellFade[c]]).toEqual([near, 0.25, 1, 0.75]);
+    expect(s.cellProxy[cell(3, 4)]).toBe(-1); // (a neighbour's is not it)
+    for (let f = 0; f < 3; f++) s.select(input, 4);
+    expect([s.cellProxy[c], s.opacity[near], s.cellFade[c]]).toEqual([near, 1, 0]);
+    // the layers above it take over (every mid proxy ready, so the far one is replaceable): the near one goes out as
+    // the mid one comes in, and the cell's is whichever covers it more
+    input.shown.delete(c);
+    input.leaving.delete(c);
+    input.ready.delete(near);
+    for (let h = 0; h < hlodCells.length; h++) if (hlodCells[h]!.layer === 1) input.ready.add(h);
+    s.select(input, 4);
+    expect([s.opacity[near], s.opacity[mid], s.cellProxy[c]]).toEqual([0.75, 0.25, near]);
+    s.select(input, 4);
+    s.select(input, 4);
+    expect([s.opacity[near], s.opacity[mid], s.cellProxy[c]]).toEqual([0.25, 0.75, mid]);
+    // back in: the mid proxy goes out over the shown cell, then nothing is over it
+    input.shown.add(c);
+    for (let f = 0; f < 2; f++) s.select(input, 4);
+    expect([s.cellProxy[c], s.target[mid], s.opacity[mid], s.cellFade[c]]).toEqual([mid, 0, 0.25, 0.75]);
+    s.select(input, 4);
+    expect([s.cellProxy[c], s.opacity[mid], s.cellFade[c]]).toEqual([-1, 0, 1]);
+  });
+
   it("a leave reversed mid-fade runs back from where it is, still in complement", () => {
     const s = new HlodSelection({ settings: { cellSize: 128 }, cells, hlodCells, layers: [{ cells: 1 }] });
     const input = new Input();

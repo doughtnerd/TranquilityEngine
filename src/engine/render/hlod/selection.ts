@@ -78,6 +78,13 @@ export class HlodSelection {
    * shown, 1 minus the largest opacity of a proxy standing for it; 0 while it isn't shown.
    */
   readonly cellFade: Float32Array;
+  /**
+   * Per partition cell: the proxy its content crossfades with, the one of the largest opacity among those standing for
+   * it (the `cover` `cellFade` is the complement of), or -1 while none of them draws. A renderer gives the cell's
+   * content the complement of that proxy's dither pattern from the proxy's own `opacity` and `target`, so the two
+   * sides round to one threshold (`render/core/frame/staticBlockRows.ts`, "Fade").
+   */
+  readonly cellProxy: Int32Array;
 
   /** Per proxy, its parent proxy (next coarser layer with one there), or -1. */
   private readonly parent: Int32Array;
@@ -101,6 +108,7 @@ export class HlodSelection {
     const n = setup.hlodCells.length;
     const cellCount = setup.cells.length;
     this.cellFade = new Float32Array(cellCount);
+    this.cellProxy = new Int32Array(cellCount).fill(-1);
     this.leaving = new Uint8Array(cellCount);
     this.release = new Uint8Array(cellCount).fill(1);
     this.opacity = new Float32Array(n);
@@ -177,13 +185,17 @@ export class HlodSelection {
     }
     this.drawn = drawn;
     // Each cell's side of the crossfade, and whether its content may go.
-    const fade = this.cellFade, release = this.release, start = this.proxyStart, proxies = this.proxiesOf;
+    const fade = this.cellFade, over = this.cellProxy, release = this.release, start = this.proxyStart, proxies = this.proxiesOf;
     for (let c = 0; c < fade.length; c++) {
       const shown = input.cellShown(c);
       let cover = 0, targeted = false, ready = false, coming = false;
+      over[c] = -1;
       for (let k = start[c]!; k < start[c + 1]!; k++) {
         const h = proxies[k]!;
-        if (opacity[h]! > cover) cover = opacity[h]!;
+        if (opacity[h]! > cover) {
+          cover = opacity[h]!;
+          over[c] = h;
+        }
         if (target[h] === 1) targeted = true;
         else if (!ready && input.proxyReady(h)) ready = true;
         if (shown && !coming && input.proxyComing?.(h)) coming = true;
