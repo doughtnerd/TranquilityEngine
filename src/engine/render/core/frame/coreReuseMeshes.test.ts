@@ -1,13 +1,14 @@
 // Task K55: a World of mesh renderers, built again in the rows its first build held (every table's rows a generation
-// or two on), draws what it drew the first time. How a row is taken again and what is compared:
-// `coreReuse.testSupport.ts`.
+// or more on), draws what it drew the first time; and made in another order, so that each row holds what another row
+// held, it draws the same but for where a draw's instances and bytes are. How a row is taken again and what is
+// compared: `coreReuse.testSupport.ts`.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GameObject } from "../../../index";
 import { loadModel, meshesIfLoaded, type ModelMesh } from "../../../scene/models";
 import { LODGroup } from "../../meshRenderer";
 import { TABLE_BATCH, TABLE_DRAWABLE, TABLE_LIGHT, TABLE_LOD_GROUP, TABLE_MATERIAL, TABLE_MESH, TABLE_SUBMESH } from "../abi";
 import { image, material, quad, renderer, waves } from "./coreReach.testSupport";
-import { builtTwice, CoreReuse } from "./coreReuse.testSupport";
+import { builtAgain, CoreReuse, expectSame, inOrder } from "./coreReuse.testSupport";
 
 /** Models of the test's own, by reference: what the import pipeline would have made. */
 const injected = vi.hoisted(() => new Map<string, readonly unknown[]>());
@@ -39,32 +40,37 @@ async function files(): Promise<Record<string, unknown>> {
 const SHADOWS = ["shadow0", "shadow1", "shadow2"];
 
 describe("a World built again in the rows it held draws as it did (K55): mesh renderers", () => {
-  it("plain meshes, a textured cutout and a shader graph's material, under three lights that cast", async () => {
-    const r = (reuse.now = await new CoreReuse().start("High", await files()));
-    const { first, second, held } = await builtTwice(r, async () => {
-      await Promise.all([loadModel("leaf.gltf"), loadModel("opaque.gltf")]);
-      renderer("builtin:cube", {}, -1.5);
-      renderer("builtin:cube", { material: "red.material.json" }, 1.5);
-      renderer("builtin:sphere", { material: "red.material.json" }, 0);
-      renderer("leaf.gltf", {}, -0.6);
-      renderer("opaque.gltf", { material: "leaf.material.json" }, 0.6);
-      renderer("leaf.gltf", { material: "graph.material.json" }, 2.4);
+  for (const tier of ["High", "Plain", "Direct"]) {
+    it(`plain meshes, a textured cutout and a shader graph's material, under three lights that cast (${tier})`, async () => {
+      const r = (reuse.now = await new CoreReuse().start(tier, await files()));
+      const built = await builtAgain(r, async (order) => {
+        await Promise.all([loadModel("leaf.gltf"), loadModel("opaque.gltf")]);
+        await inOrder(order * 2, [
+          () => void renderer("builtin:cube", {}, -1.5),
+          () => void renderer("builtin:cube", { material: "red.material.json" }, 1.5),
+          () => void renderer("builtin:sphere", { material: "red.material.json" }, 0),
+          () => void renderer("leaf.gltf", {}, -0.6),
+          () => void renderer("opaque.gltf", { material: "leaf.material.json" }, 0.6),
+          () => void renderer("leaf.gltf", { material: "graph.material.json" }, 2.4),
+        ]);
+      });
+      // what the case is for: every table a mesh renderer and a light have rows in was held, and is drawn from
+      for (const table of [TABLE_DRAWABLE, TABLE_BATCH, TABLE_MESH, TABLE_SUBMESH, TABLE_MATERIAL, TABLE_LIGHT]) expect(built.held.get(table)?.length ?? 0, `table ${table}`).toBeGreaterThan(0);
+      expect(built.first.rows[TABLE_DRAWABLE]).toBe(6);
+      for (const pass of ["geometry", "colour", ...SHADOWS]) expect(built.first.draws[pass]?.length ?? 0, pass).toBeGreaterThan(0);
+      // (with no view culled on the GPU a batch's draw says its indices: the sphere's and the quads' are among them)
+      if (tier === "Direct") expect(built.first.draws.geometry!.filter((draw) => / 6@/.test(draw)).length).toBeGreaterThan(0);
+      expectSame(built);
     });
-    // what the case is for: every table a mesh renderer and a light have rows in was held, and is drawn from
-    for (const table of [TABLE_DRAWABLE, TABLE_BATCH, TABLE_MESH, TABLE_SUBMESH, TABLE_MATERIAL, TABLE_LIGHT]) expect(held.get(table)?.length ?? 0, `table ${table}`).toBeGreaterThan(0);
-    expect(first.refused).toEqual([]);
-    expect(first.rows[TABLE_DRAWABLE]).toBe(6);
-    for (const pass of ["geometry", "colour", ...SHADOWS]) expect(first.draws[pass]?.length ?? 0, pass).toBeGreaterThan(0);
-    expect(second).toEqual(first);
-  });
+  }
 
   it("an LOD group's levels, steady and while they crossfade", async () => {
     const r = (reuse.now = await new CoreReuse().start("High", await files()));
     let group: LODGroup | null = null;
     const fades: Record<string, readonly string[]>[] = [];
-    const { first, second, held } = await builtTwice(
+    const built = await builtAgain(
       r,
-      async () => {
+      async (order) => {
         await loadModel("leaf.gltf");
         const whole = meshesIfLoaded("leaf.gltf")![0]!;
         const fine = { ...whole } as ModelMesh & { lods?: unknown };
@@ -79,14 +85,13 @@ describe("a World built again in the rows it held draws as it did (K55): mesh re
         const node = GameObject.create("group");
         group = node.addBehavior(LODGroup, { levels: [0.5, 0.01], size: 1, fade: "crossfade", fadeDuration: 0.5 } as never) as LODGroup;
         group.forceLevel = 0;
-        renderer("levels.glb", {}, 0, node);
-        renderer("levels.glb", { material: "red.material.json" }, 1, node);
+        await inOrder(order, [() => void renderer("levels.glb", {}, 0, node), () => void renderer("levels.glb", { material: "red.material.json" }, 1, node), () => void renderer("builtin:cube", {}, -1.5)]);
       },
       () => {},
       async () => {
         // The change of level: both levels drawn while it fades, each frame's draws kept. Once there and back first,
-        // so the fade's pipelines are made in the first build as they are in the second (a draw whose pipeline is
-        // not ready yet is made with another's: `pipelineFallbackDraws`).
+        // so the fade's pipelines are made in the first build as they are in the later ones (a draw whose pipeline
+        // is not ready yet is made with another's: `pipelineFallbackDraws`).
         for (const level of [1, 0]) {
           group!.forceLevel = level;
           await r.settle();
@@ -97,12 +102,11 @@ describe("a World built again in the rows it held draws as it did (K55): mesh re
         fades.push(r.draws());
       },
     );
-    expect(held.get(TABLE_LOD_GROUP)?.length ?? 0).toBeGreaterThan(0);
-    expect(first.refused).toEqual([]);
-    expect(second).toEqual(first);
+    expect(built.held.get(TABLE_LOD_GROUP)?.length ?? 0).toBeGreaterThan(0);
+    expectSame(built);
     // the fade's own pipelines were drawn with (keys the steady frames did not use), in the views' passes and the lights'
     for (const pass of ["geometry", "colour", ...SHADOWS]) {
-      const steady = new Set(first.draws[pass]!.map((draw) => draw.split(" ")[0]));
+      const steady = new Set(built.first.draws[pass]!.map((draw) => draw.split(" ")[0]));
       expect(fades[0]![pass]!.some((draw) => !steady.has(draw.split(" ")[0]!)), pass).toBe(true);
     }
     expect(fades[1]).toEqual(fades[0]);

@@ -37,7 +37,7 @@ import { POOL_ROWS } from "../Handles";
 import { passNameLabel } from "../passNames";
 import { DRAWN_COUNTER_NAMES } from "../Results";
 import { CoreSurface } from "./CoreSurface";
-import { registerRowWriter, type RowWriter } from "./hooks";
+import { registerRowWriter, type CoreFrameContext, type RowWriter } from "./hooks";
 import { shaderRegistry } from "./shaderRegistry";
 import "./parts";
 
@@ -74,6 +74,8 @@ const round = (v: number): number => Math.round(v * 1e4) / 1e4;
 export class CoreReuse {
   world!: World;
   host!: CoreHost;
+  /** What the surface hands each of its parts (a built-in drawer's core half is made from it). */
+  context!: CoreFrameContext;
   /** The last plan's summary. */
   summary: PlanResult | null = null;
   private surface: CoreSurface | null = null;
@@ -98,11 +100,15 @@ export class CoreReuse {
     Material._resetShared();
     await Engine.create({ headless: true });
     const high = defaults.tiers.find((t) => t.name === "High")!;
-    Graphics._configure({ ...defaults, tiers: [...defaults.tiers, { ...high, name: "Plain", shadowCascades: 1, virtualShadows: false }] });
+    // `Direct`: High with no occlusion buffer, so no view is culled on the GPU (`viewRows.ts`) and a batch's draw is
+    // logged with its indices and instances, where a culled view's is an indirect draw whose counts the log cannot say.
+    const more = [{ ...high, name: "Plain", shadowCascades: 1, virtualShadows: false }, { ...high, name: "Direct", occlusionBuffer: "off" as const }];
+    Graphics._configure({ ...defaults, tiers: [...defaults.tiers, ...more] });
     expect(Graphics._apply(tier)).toBe(true);
     await SceneManager.load("s.scene.json");
     this.offs.push(
       registerRowWriter(() => (context): RowWriter => {
+        this.context = context;
         this.host = context.host;
         return {
           // A row writer that makes rows and gives them back at once (see the file's header).
@@ -187,18 +193,41 @@ export class CoreReuse {
     return draws;
   }
 
+  /** Whether a frame since the last {@link forget} drew in each of `passes` (by name: `geometry`, `colour`, `shadow0`…). */
+  drew(...passes: readonly string[]): boolean {
+    return passes.every((pass) => this.seen.some((d) => passNameLabel(d.passName) === pass));
+  }
+
   /**
-   * The settled World as drawn: settles, has every light's shadow map drawn again (each light moves a little; a map
-   * is kept while nothing changes) and settles again, then keeps the draws of `frames` frames more, each light moved
-   * again before the first of them.
+   * The World as drawn once it is steady. Waits for `ready` (the kind's own sign that it is drawn: what it loads may
+   * arrive after the pipelines of what is there already are made), settles, has every light's shadow map drawn again
+   * (each light moves a little; a map is kept while nothing changes) and settles again; then samples (the draws of
+   * three frames after each light moved, and of three after it moved back) until two samples running are the same,
+   * and answers the last.
    */
-  async record(frames = 3): Promise<Drawn> {
+  async record(ready: () => boolean = () => true): Promise<Drawn> {
+    for (let i = 0; i < 600 && !ready(); i++) await this.frames(1);
+    expect(ready(), "the World's own sign that it is drawn").toBe(true);
     await this.settle();
-    this.nudge();
+    this.nudge(1);
     await this.settle();
+    this.nudge(-1);
+    let last = await this.sample();
+    for (let i = 0; i < 20; i++) {
+      const next = await this.sample();
+      if (JSON.stringify(next) === JSON.stringify(last)) return next;
+      last = next;
+    }
+    expect.fail("the World's draws did not come to rest: two samples running were never the same");
+  }
+
+  /** The draws of three frames after each light moved and three after it moved back, and the rows at the end. */
+  private async sample(): Promise<Drawn> {
     this.forget();
-    this.nudge();
-    await this.frames(frames);
+    this.nudge(1);
+    await this.frames(3);
+    this.nudge(-1);
+    await this.frames(3);
     return this.drawn();
   }
 
@@ -222,12 +251,12 @@ export class CoreReuse {
     return { draws: this.draws(), drawables, rows, counters, refused: this.refused() };
   }
 
-  /** Every light moves a little, so the next frame draws its shadow map again. */
-  private nudge(): void {
+  /** Every light moves a little (`way` 1) or back (-1), so the next frame draws its shadow map again. */
+  private nudge(way: 1 | -1): void {
     for (const light of GameObject.findObjectsOfType(Light)) {
       const transform = light.node.transform!, { x, y, z } = transform.position;
-      if (light.type === "directional") transform.rotateX(0.01);
-      else transform.position.set(x + 0.01, y, z);
+      if (light.type === "directional") transform.rotateX(0.01 * way);
+      else transform.position.set(x + 0.01 * way, y, z);
     }
   }
 
@@ -305,31 +334,80 @@ export class CoreReuse {
   }
 }
 
+/** What three builds of one World drew ({@link builtAgain}). */
+export interface Builds {
+  /** The World in rows at generation 0. */
+  readonly first: Drawn;
+  /** The World made as the first time, in the rows the first build held. */
+  readonly second: Drawn;
+  /** The World made in another order, in rows the builds before held: a row holds what another row held. */
+  readonly between: Drawn;
+  /** The rows the first build held, by table. */
+  readonly held: Rows;
+}
+
+/** `makers` called in turn, starting at the `order`-th: a World's things made in another order hold other rows. */
+export async function inOrder(order: number, makers: readonly (() => void | Promise<void>)[]): Promise<void> {
+  for (let i = 0; i < makers.length; i++) await makers[(i + order) % makers.length]!();
+}
+
 /**
- * The whole of a reuse case: `build` makes the World (after a camera and the lights); it is recorded, unloaded
- * (`drop` first), built and recorded again, and unloaded again. Expects that the second build stood in rows at
- * generation 1 or more, among them every row the first build held, and answers both records for the case to compare
- * (and to say what its kind must have drawn).
+ * A record without what depends on which row a thing stands in: a draw's place among its pass's instances and in its
+ * buffers (the streams and the shared buffers are filled in row order). What is left of a draw is its pipeline, its
+ * count and its instances.
  */
-export async function builtTwice(r: CoreReuse, build: () => void | Promise<void>, drop: () => void = () => {}, extra: () => Promise<void> = async () => {}): Promise<{ first: Drawn; second: Drawn; held: Rows }> {
-  const once = async (): Promise<Drawn> => {
+export function loosely(drawn: Drawn): Drawn {
+  const draws: Record<string, string[]> = {};
+  for (const [pass, lines] of Object.entries(drawn.draws)) draws[pass] = lines.map((l) => l.replace(/@\d+\+-?\d+ /, " ").replace(/@\d+$/, "")).sort();
+  return { ...drawn, draws };
+}
+
+/**
+ * The whole of a reuse case. `build(order)` makes the World (after a camera and the lights); `ready` is its sign that
+ * it is drawn (by default: a frame since the build drew in each of the view's passes and of the lights' first maps); `extra`
+ * runs after each build's record (a fade, a state to keep). The World is built and recorded three times, unloaded (`drop` first)
+ * after each: as it is (`order` 0), as it is again, and with its things made in another order (`order` 1). Expects
+ * that the second and third builds stood in rows at generation 1 or more, the second in every row the first held,
+ * and that all three held rows of the same tables; answers the three records for the case to compare (and to say
+ * what its kind must have drawn).
+ */
+export async function builtAgain(
+  r: CoreReuse,
+  build: (order: number) => void | Promise<void>,
+  drop: () => void = () => {},
+  extra: () => Promise<void> = async () => {},
+  ready: () => boolean = () => r.drew("geometry", "colour", "shadow0", "shadow1", "shadow2"),
+): Promise<Builds> {
+  const once = async (order: number): Promise<Drawn> => {
+    r.forget();
     r.camera();
     r.lights();
-    await build();
-    const drawn = await r.record();
+    await build(order);
+    const drawn = await r.record(ready);
     await extra();
     return drawn;
   };
-  const first = await once();
+  const first = await once(0);
   const held = await r.unload(drop);
-  const before = r.generations();
-  const second = await once();
-  const again = await r.unload(drop);
-  for (const [table, rows] of held) {
-    const taken = again.get(table) ?? [];
-    expect(taken.filter((row) => (before.get(table)?.[row] ?? 0) === 0), `table ${table}: rows of the second build that were never freed before`).toEqual([]);
-    expect(rows.filter((row) => !taken.includes(row)), `table ${table}: rows of the first build the second did not take`).toEqual([]);
+  const drawn: Drawn[] = [];
+  for (const order of [0, 1]) {
+    const before = r.generations();
+    drawn.push(await once(order));
+    const again = await r.unload(drop);
+    for (const [table, rows] of held) {
+      const taken = again.get(table) ?? [];
+      expect(taken.filter((row) => (before.get(table)?.[row] ?? 0) === 0), `table ${table}: rows of a later build (order ${order}) that were never freed before`).toEqual([]);
+      // (made in another order, a run of rows side by side, a mesh's submeshes, is found elsewhere among the freed)
+      if (order === 0) expect(rows.filter((row) => !taken.includes(row)), `table ${table}: rows of the first build the second did not take`).toEqual([]);
+    }
+    expect([...again.keys()].sort(), `the tables a later build (order ${order}) held rows of`).toEqual([...held.keys()].sort());
   }
-  expect([...again.keys()].sort(), "the tables the second build held rows of").toEqual([...held.keys()].sort());
-  return { first, second, held };
+  return { first, second: drawn[0]!, between: drawn[1]!, held };
+}
+
+/** Expects of {@link builtAgain}'s three records that the second is the first, and the third the first but for a draw's places. */
+export function expectSame(built: Builds): void {
+  expect(built.first.refused).toEqual([]);
+  expect(built.second).toEqual(built.first);
+  expect(loosely(built.between)).toEqual(loosely(built.first));
 }
