@@ -292,6 +292,8 @@ pub struct ShadowsState {
     keys: KeyTable,
     /// The last key asked for and its slot: a run of draws with one key asks the manager once.
     asked: (u32, u32),
+    /// The last key the other side of whose crossfade was asked for, as once a run.
+    asked_beside: u32,
     /// The cascade rows' uniform records (`gpu::CascadeUniforms`), a row each.
     uniforms: Vec<u8>,
     uniform_rows: u32,
@@ -341,6 +343,7 @@ impl Default for ShadowsState {
             draws_left_out: 0,
             keys: KeyTable::default(),
             asked: (u32::MAX, NO_SLOT),
+            asked_beside: u32::MAX,
             uniforms: Vec::new(),
             uniform_rows: 0,
             materials: Vec::new(),
@@ -531,9 +534,16 @@ fn parts(table: &KeyTable, key: u32) -> Option<(u32, u32, Of)> {
 /// serviced, `setup` still holds the generation of the device before (the layouts are made in `execute`, after the
 /// service), and such a key is never described with those dead layouts on the new device (the manager's notes).
 ///
-/// **A fading draw's key without the fade is asked for beside it** (the correctness review's C13; `scene::unfaded`
-/// for the scene passes): made while the caster crossfades, so its shadow is drawn in the frame it no longer does.
-fn slot_of(state: &mut ShadowsState, pipelines: &mut Pipelines, bits: u32, of: Of) -> u32 {
+/// **The key of the other side of its crossfade is asked for beside it** (`beside`: `caster_draws::beside`; the
+/// correctness review's C13, the register's K60): made ahead, so the caster's shadow is drawn in the frame a fade
+/// ends or starts.
+fn slot_of(
+    state: &mut ShadowsState,
+    pipelines: &mut Pipelines,
+    bits: u32,
+    beside: Option<u32>,
+    of: Of,
+) -> u32 {
     if state.generation == 0 || !caster::bits_are_valid(bits) {
         return NO_SLOT;
     }
@@ -542,11 +552,11 @@ fn slot_of(state: &mut ShadowsState, pipelines: &mut Pipelines, bits: u32, of: O
     };
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
         state.asked = (key, pipelines.request_on(key, NO_SLOT, state.epoch));
-        if bits & caster_key::FADE != 0 {
-            let whole = bits & !caster_key::FADE;
-            if let Some(whole) = self::key(&mut state.keys, state.generation, whole, of) {
-                pipelines.request_on(whole, NO_SLOT, state.epoch);
-            }
+    }
+    if let Some(beside) = beside.filter(|_| state.asked_beside != key) {
+        state.asked_beside = key;
+        if let Some(beside) = self::key(&mut state.keys, state.generation, beside, of) {
+            pipelines.request_on(beside, NO_SLOT, state.epoch);
         }
     }
     state.asked.1
@@ -631,7 +641,8 @@ fn plan_draws<K: Kinds>(
             write_material(state, c, record.material);
         }
         let bits = of_view | caster_draws::bits_of(&record);
-        let slot = slot_of(state, pipelines, bits, Of::record(&record));
+        let beside = caster_draws::beside(&record, bits);
+        let slot = slot_of(state, pipelines, bits, beside, Of::record(&record));
         state.slots.push(slot);
     }
     planned
@@ -751,6 +762,7 @@ pub fn setup<K: Kinds>(
     state.kind_buffers.clear();
     state.draws_left_out = 0;
     state.asked = (u32::MAX, NO_SLOT);
+    state.asked_beside = u32::MAX;
     state.uniform_rows = 0;
     state.material_low = 0;
     state.material_high = 0;

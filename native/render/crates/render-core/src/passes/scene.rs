@@ -138,15 +138,19 @@ pub(super) fn fallback(record: &DrawRecord) -> Option<u32> {
         .then(|| local_of(record.variant, record.required, handed_of(record)))
 }
 
-/// The local value of `record` when it no longer fades, `None` for a record that does not fade: the planned one
-/// without `GeometryVariant::FADE`. **A pass asks for this key beside the fading one** (the correctness review's
-/// C10), so its pipeline is made while the draw fades: the frame the fade ends (an HLOD proxy at opacity 1, a level
-/// change done) the row lists in the batch that does not fade, and its draw's key is then one already asked for,
-/// not one first asked for with a hole on screen until it is made.
-pub(super) fn unfaded(record: &DrawRecord) -> Option<u32> {
-    (record.variant & GeometryVariant::FADE != 0).then(|| {
+/// The local value of `record` on the other side of a crossfade, `None` for a record that has no other side. **A
+/// pass asks for this key beside the record's own**, so that its pipeline is made before the draw needs it, not
+/// first asked for then with a hole on screen until it is made:
+///
+/// - a fading draw's is the planned one without `GeometryVariant::FADE` (the correctness review's C10): the frame
+///   the fade ends (an HLOD proxy at opacity 1, a level change done) the row lists in the batch that does not fade;
+/// - a whole draw's, where its batch has a crossfade twin ([`record_raster::TWIN`]), is the planned one with it
+///   (K60): the first frame of a fade the row lists in the twin, which is the same draw but for that.
+pub(super) fn beside(record: &DrawRecord) -> Option<u32> {
+    let fades = record.variant & GeometryVariant::FADE != 0;
+    (fades || record.raster & record_raster::TWIN != 0).then(|| {
         local_of(
-            record.variant & !GeometryVariant::FADE,
+            record.variant ^ GeometryVariant::FADE,
             record.maps,
             handed_of(record),
         )
@@ -154,7 +158,7 @@ pub(super) fn unfaded(record: &DrawRecord) -> Option<u32> {
 }
 
 /// Whether `record` is in the plan for its keys alone: a draw of a fading range the view sees no instance of
-/// (`kinds/mesh.rs`). The passes ask for its keys as for any draw ([`planned`], [`unfaded`]) and draw nothing of
+/// (`kinds/mesh.rs`). The passes ask for its keys as for any draw ([`planned`], [`beside`]) and draw nothing of
 /// it, so a row that fades in off screen (a proxy warming, FX7's wait on `pipelines_pending`) has its pipelines made
 /// before the camera turns to it.
 pub(super) fn warms(record: &DrawRecord) -> bool {

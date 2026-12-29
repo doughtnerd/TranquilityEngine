@@ -328,8 +328,8 @@ pub fn setup(
         0
     };
     let half = state.half;
-    // the key without the fade last asked for beside a fading draw (once a run of draws with the same one)
-    let mut unfaded = (u32::MAX, Of::default());
+    // the key last asked for beside a draw that fades or may (once a run of draws with the same one)
+    let mut beside = (u32::MAX, Of::default());
     for draw in scene.draws() {
         if state.slots.len() == state.slots.capacity() {
             break;
@@ -343,12 +343,12 @@ pub fn setup(
             Of::record(draw),
         );
         state.slots.push(slot);
-        // A fading draw's key without the fade, asked for beside it (`scene::unfaded`, the correctness review's
-        // C10): made while the draw fades, so the frame it no longer does draws at once.
-        if let Some(local) = scene::unfaded(draw) {
+        // A fading draw's key without the fade, and a whole one's with it where its batch has a crossfade twin, asked
+        // for beside it (`scene::beside`): made ahead, so the frame a fade ends or starts draws at once.
+        if let Some(local) = scene::beside(draw) {
             let of = Of::record(draw);
-            if unfaded != (local, of) && state.generation != 0 {
-                unfaded = (local, of);
+            if beside != (local, of) && state.generation != 0 {
+                beside = (local, of);
                 key_slot(
                     &mut state.keys,
                     state.generation,
