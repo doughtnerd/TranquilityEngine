@@ -9,6 +9,7 @@ import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Color } from "../../../core/color";
 import { Light } from "../../components";
+import { worldSun } from "../../sunLight";
 import { renderSpace } from "../../renderOrigin";
 import { defaultGraphics } from "../../../core/graphics";
 import { Graphics } from "../../Graphics";
@@ -293,13 +294,15 @@ describe("the core frame's light rows (task F4)", () => {
   it("ranks the directional lights by their colours as linear light, decodes one under the knee and one past white", async () => {
     const world = World.require();
     // Grey 0.1 is 0.01002 by the sRGB curve, over the white light's 0.008; a 2.2 power makes it 0.0063, under it.
-    light("dusk", { type: "directional", intensity: 1, color: new Color(0.1, 0.1, 0.1, 1) });
+    const dusk = light("dusk", { type: "directional", intensity: 1, color: new Color(0.1, 0.1, 0.1, 1) });
     light("faint", { type: "directional", intensity: 0.008 });
     light("lamp", { type: "point", range: 5, color: new Color(-0.5, 0.03, 1.5, 1) });
     const s = await start(world);
     await settle(s, world);
     const suns = ofKind(LIGHT_KIND_DIRECTIONAL), main = suns.filter((r) => r.flags & LIGHT_FLAGS.MAIN);
     expect(main.map((r) => r.intensity)).toEqual([1]);
+    // and the sky's sun, the lighting rig's and the lightmap editor's is that Light (`sunLight.ts`, the same curve: K62)
+    expect(worldSun(world).light).toBe(dusk.light);
     // the order the core ranks the rows by, their linear colours' luminance, is the same
     const looks = (r: Row): number => r.intensity * (0.2126 * r.color[0]! + 0.7152 * r.color[1]! + 0.0722 * r.color[2]!);
     expect(suns.sort((x, y) => looks(y) - looks(x))[0]!.row).toBe(main[0]!.row);

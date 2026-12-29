@@ -2,6 +2,7 @@
  * The World's sun Light, and the sky it places (ADR 0393, 0539). Renderer-neutral: the lighting rig, the sky's drawing and
  * the `Sky` component ask the same questions here.
  */
+import { srgbToLinear } from "../core/colorSpace";
 import type { World } from "../core/World";
 import { anglesFromDirection, turnSky, type Vec3 } from "../sky/skyMath";
 import type { SkySettings } from "../sky/skyFormat";
@@ -10,11 +11,13 @@ import { worldEnvironment } from "./worldSky";
 
 /**
  * How bright a Light looks, to pick the sun (ADR 0393): intensity × the luminance (Rec. 709) of its colour
- * in linear space, converted as the lighting rig converts it (Babylon's `toLinearSpace`, gamma 2.2).
+ * in linear space by the exact sRGB curve, as the render core ranks its main light (ruling R131; `lights/mod.rs`), so
+ * the sky's sun and the core's are one Light. Babylon's rig lights by the 2.2 power (`toLinearSpace`): two Lights
+ * within the few percent the curves differ by can rank the other way round there.
  */
 function brightness(l: Light): number {
   const { r, g, b } = l.color;
-  return Math.max(0, l.intensity) * (0.2126 * r ** 2.2 + 0.7152 * g ** 2.2 + 0.0722 * b ** 2.2);
+  return Math.max(0, l.intensity) * (0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b));
 }
 
 /**

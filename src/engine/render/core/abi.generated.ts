@@ -3865,7 +3865,10 @@ export const LIGHT = {
     { name: "importance", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lights"] },
     /** x, y, z: the way the light points (a node's +Z), a unit vector; an ambient light's up. w unused. */
     { name: "direction", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
-    /** r, g, b: the light's colour as the component gives it (0 to 1; the core does not convert it). w unused. */
+    /**
+     * r, g, b: the light's colour as linear light (the host decodes the component's by the exact sRGB curve: ruling
+     * R131; the core does not convert it). w unused.
+     */
     { name: "color", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
     /** The light's intensity, in `unit`. */
     { name: "intensity", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
