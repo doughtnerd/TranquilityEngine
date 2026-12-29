@@ -1,0 +1,237 @@
+{
+  "format": "myco.scene@5",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0, 2.5, -8],
+            "rotation": [0.1045285, 0, 0, 0.9945219]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0, 6, 0],
+            "rotation": [0.2849746, -0.4703967, 0.163681, 0.818978]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "color": [1, 0.96, 0.9, 1],
+            "intensity": 1.4,
+            "castShadows": true,
+            "shadowQuality": "pcf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambient",
+      "name": "Ambient Light",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "ambient",
+            "intensity": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "Environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "scale": [4, 1, 4]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/floor.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "both-a",
+      "name": "both-a",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [3.4, 0.05, 1]
+          }
+        },
+        {
+          "type": "engine.Skeleton",
+          "data": {
+            "skeleton": "asset:models/both.gltf#Skeleton"
+          }
+        },
+        {
+          "type": "engine.Animator",
+          "data": {
+            "defaultClip": "asset:clips/pose-a.anim.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "both-a-body",
+      "name": "both-a-body",
+      "parent": "both-a",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.SkinnedMeshRenderer",
+          "data": {
+            "mesh": "asset:models/both.gltf",
+            "material": "asset:materials/both-a.material.json",
+            "morphWeights": [0.8],
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "both-b",
+      "name": "both-b",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.6, 0.05, 1]
+          }
+        },
+        {
+          "type": "engine.Skeleton",
+          "data": {
+            "skeleton": "asset:models/both.gltf#Skeleton"
+          }
+        },
+        {
+          "type": "engine.Animator",
+          "data": {
+            "defaultClip": "asset:clips/pose-b.anim.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "both-b-body",
+      "name": "both-b-body",
+      "parent": "both-b",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.SkinnedMeshRenderer",
+          "data": {
+            "mesh": "asset:models/both.gltf",
+            "material": "asset:materials/both-b.material.json",
+            "morphWeights": [0],
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bind",
+      "name": "bind",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-2.4, 0.05, 1]
+          }
+        },
+        {
+          "type": "engine.Skeleton",
+          "data": {
+            "skeleton": "asset:models/both.gltf#Skeleton"
+          }
+        }
+      ]
+    },
+    {
+      "id": "bind-body",
+      "name": "bind-body",
+      "parent": "bind",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.SkinnedMeshRenderer",
+          "data": {
+            "mesh": "asset:models/both.gltf",
+            "material": "asset:materials/bind.material.json",
+            "morphWeights": [0.5],
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}

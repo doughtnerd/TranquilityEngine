@@ -1,0 +1,652 @@
+//! A skinned mesh in a frame (task D14 part 1; `passes/kinds/skin.rs`), on the null device through the engine's own
+//! table of kinds: it draws its rest pose with the mesh kinds until the kind's outputs are made, then with the
+//! kind's chunks from the range the kernel writes; the frame's uploads are what the twin reads (run over them here,
+//! the twin gives the pose the palette asks); a run is seeded until the kernel wrote its range, and again on a
+//! device made again; a caster reads its first vertex from the kind's table; outputs the device has no memory for
+//! are named once and the mesh keeps its rest pose; the outputs grow by a copy made after the frame's kernel; and
+//! a steady frame allocates nothing. (No test runs the kernel: `skin_twin.rs` is what a GPU must answer.)
+
+mod gbuffer_host;
+mod kinds_host;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use gbuffer_host::{at_x, common, cube_in, errors, IN_DEVICE};
+use kinds_host::{Scene, CASCADE, COLOUR, GEOMETRY};
+use render_abi::tables::{
+    drawable_flags, mesh_flags, mesh_index_format, mesh_streams, mesh_vertex_layout, skin_flags,
+};
+use render_abi::{Batch, Drawable, Mesh, SkinInstance, Submesh};
+use render_core::passes::kinds::{BuiltIn, Kinds, Skin};
+use render_core::skin::layout::*;
+use render_core::skin::{twin, LABEL, PALETTE, RUNS, WORK};
+use render_core::{passes, Status};
+use render_device::BufferId;
+use render_null::{DrawLog, DrawRecord, MadeKind};
+
+thread_local! {
+    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+}
+
+struct Counting;
+
+fn count() {
+    if !IN_DEVICE.try_with(Cell::get).unwrap_or(true) {
+        let _ = ALLOCATIONS.try_with(|n| n.set(n.get() + 1));
+    }
+}
+
+// SAFETY: every call goes to the system allocator unchanged.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count();
+        System.alloc(layout)
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        count();
+        System.alloc_zeroed(layout)
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        count();
+        System.realloc(ptr, layout, new_size)
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        System.dealloc(ptr, layout)
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+const MESH: u32 = 3;
+const SUBMESH: u32 = 4;
+const SKINS: u32 = 21;
+const LAYOUT: u16 = mesh_vertex_layout::POSITION_NORMAL_UV;
+/// Words of one interleaved vertex, and of one vertex's joints (two words of 16-bit pairs, four weights).
+const VERTEX_WORDS: usize = 8;
+const JOINT_WORDS: usize = 6;
+/// The indices the skinned meshes' draws have, which no other draw of the scene has.
+const INDICES: u32 = 30;
+/// Where the palette moves joint 1's vertices, along x.
+const MOVED: f32 = 0.25;
+/// Frames enough for every pipeline of the scene, the kind's and the kernel's.
+const WARM: usize = 12;
+
+struct World {
+    scene: Scene,
+    kinds: BuiltIn,
+    /// Every buffer the device made since the scene was: its id and its label.
+    made: Vec<(u32, String)>,
+    /// Every write to the skin sources, in order.
+    sources: Vec<(u64, Vec<u8>)>,
+}
+
+/// What a frame did on the device.
+struct Frame {
+    log: DrawLog,
+    writes: Vec<(BufferId, u64, Vec<u8>)>,
+}
+
+fn words(bytes: &[u8]) -> Vec<u32> {
+    bytes
+        .chunks_exact(4)
+        .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+        .collect()
+}
+
+fn draws_of<'a>(log: &'a DrawLog, label: &'a str) -> Vec<&'a DrawRecord> {
+    log.passes
+        .iter()
+        .filter(|pass| pass.label == label)
+        .flat_map(|pass| pass.draws.iter())
+        .filter(|draw| draw.count == INDICES)
+        .collect()
+}
+
+impl World {
+    /// The scene with room for skin instances, its first frame drawn.
+    fn new() -> World {
+        let mut scene = Scene::new();
+        scene.host.capacities.skin_instances = 8;
+        scene.host.capacities.morph_weights = 8;
+        scene.host.capacities.palette_joints = 8;
+        let mut kinds = BuiltIn::default();
+        assert!(kinds.reserve(&scene.host.capacities));
+        scene.end(&mut kinds);
+        let mut world = World {
+            scene,
+            kinds,
+            made: Vec::new(),
+            sources: Vec::new(),
+        };
+        world.note();
+        world.scene.device.inner.take_log();
+        world.scene.device.take_writes();
+        world
+    }
+
+    fn kind(&self) -> &Skin {
+        // Registry, then the skin kind
+        &self.kinds.1 .0
+    }
+
+    /// Keeps what the device's log says it made, and the writes to the skin sources.
+    fn note(&mut self) {
+        let log = self.scene.device.inner.log();
+        for made in log.made_of(MadeKind::Buffer) {
+            if !self.made.iter().any(|(id, _)| *id == made.id) {
+                self.made.push((made.id, made.label.clone()));
+            }
+        }
+        let sources = self.labelled(render_core::skin::sources::LABEL);
+        for (buffer, offset, bytes) in &self.scene.device.writes {
+            if sources.contains(&buffer.0) {
+                self.sources.push((*offset, bytes.clone()));
+            }
+        }
+    }
+
+    /// The ids of the buffers made with `label`, oldest first.
+    fn labelled(&self, label: &str) -> Vec<u32> {
+        self.made.iter().filter(|(_, made)| made == label).map(|(id, _)| *id).collect()
+    }
+
+    fn write<T>(&mut self, table: u32, column: usize, handle: u32, value: T, group: u8) {
+        let log_rows = self.scene.host.capacities.log_rows;
+        common::write(&mut self.scene.host.core, table, column, common::row(handle), value, group, log_rows);
+    }
+
+    /// A mesh row of `vertices` vertices with four influences a vertex, its first 24 the cube's, every vertex
+    /// weighing joint 1 alone; committed. Call in a frame begun.
+    fn mesh(&mut self, vertices: u32) -> u32 {
+        let mesh = render_core::scene::try_alloc(&mut self.scene.host.core.scene, MESH);
+        assert_ne!(mesh, 0);
+        self.write(MESH, Mesh::streams.index(), mesh, mesh_streams::JOINTS, 1);
+        self.write(MESH, Mesh::flags.index(), mesh, mesh_flags::LIVE | mesh_flags::SKINNED, 1);
+        self.write(MESH, Mesh::local_bounds.index(), mesh, [-0.5f32, -0.5, -0.5, 0.5, 0.5, 0.5], 1);
+        self.write(MESH, Mesh::vertex_layout.index(), mesh, LAYOUT, 1);
+        self.write(MESH, Mesh::index_format.index(), mesh, mesh_index_format::U32, 1);
+        self.write(MESH, Mesh::vertex_count.index(), mesh, vertices, 1);
+        self.write(MESH, Mesh::index_count.index(), mesh, INDICES, 1);
+        self.commit(mesh, vertices);
+        mesh
+    }
+
+    /// Commits `mesh`'s bytes on the scene's device.
+    fn commit(&mut self, mesh: u32, vertices: u32) {
+        let (cube, indices) = cube_in(LAYOUT);
+        let mut bytes: Vec<u32> = cube.iter().map(|value| value.to_bits()).collect();
+        bytes.resize(vertices as usize * VERTEX_WORDS, 0);
+        for _ in 0..vertices {
+            // joints 1, 0, 0, 0 as 16-bit pairs, then the weights
+            bytes.extend_from_slice(&[1, 0, 1.0f32.to_bits(), 0, 0, 0]);
+        }
+        let indices = &indices[..INDICES as usize];
+        let vertex_bytes = bytes.len() * 4;
+        let core = &mut self.scene.host.core;
+        let layout = u32::from(LAYOUT) | u32::from(mesh_streams::JOINTS) << 16;
+        let room = passes::mesh_alloc(&mut core.passes, mesh, vertex_bytes as u32, (indices.len() * 4) as u32, layout);
+        assert!(!room.is_null(), "room for the mesh");
+        // SAFETY: the core made room for the vertex bytes and, from the next 4-byte boundary, the index bytes.
+        unsafe {
+            let at = room.cast::<u32>();
+            for (i, &word) in bytes.iter().enumerate() {
+                at.add(i).write(word);
+            }
+            let at = room.add(vertex_bytes).cast::<u32>();
+            for (i, &index) in indices.iter().enumerate() {
+                at.add(i).write(index);
+            }
+        }
+        passes::mesh_commit(&mut core.passes, &mut core.frame.results, &mut self.scene.device, mesh);
+        self.note();
+    }
+
+    /// A skin instance of `mesh` whose palette is joints 1 and 2 of the arena, and a drawable of it at `x`; the
+    /// skin instance's row. Joint 2 of the arena (the palette's joint 1) moves by [`MOVED`] along x.
+    fn skinned(&mut self, mesh: u32, x: f32) -> u32 {
+        let core = &mut self.scene.host.core;
+        let arena = render_core::skin::arena_ptr(&mut core.skin);
+        assert!(!arena.is_null());
+        // SAFETY: the arena holds eight joints of twelve floats; joint 2's translation along x is its fourth float.
+        unsafe { arena.add(2 * PALETTE_FLOATS + 3).write(MOVED) };
+        let skin = render_core::scene::try_alloc(&mut core.scene, SKINS);
+        assert_ne!(skin, 0);
+        self.write(SKINS, SkinInstance::flags.index(), skin, skin_flags::LIVE, 1);
+        self.write(SKINS, SkinInstance::mesh.index(), skin, mesh, 1);
+        self.write(SKINS, SkinInstance::palette.index(), skin, 1u32, 1);
+        self.write(SKINS, SkinInstance::joints.index(), skin, 2u16, 1);
+        let material = self.scene.made.material_handle;
+        let batch = self.scene.host.batch(mesh, material);
+        let submesh: u32 =
+            common::read(&mut self.scene.host.core, 2, Batch::submesh_first.index(), common::row(batch));
+        // SAFETY: `cell` checks the row; the column is a `u32`'s.
+        unsafe {
+            common::cell::<u32>(&mut self.scene.host.core, SUBMESH, Submesh::index_count.index(), submesh as usize)
+                .write(INDICES);
+        }
+        let drawable = self.scene.host.drawable(batch, at_x(x));
+        let flags = drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CAST_SHADOW;
+        self.write(1, Drawable::flags.index(), drawable, flags, common::group("FLAGS"));
+        let row = common::row(skin) as u32;
+        self.write(1, Drawable::skin_mesh_instance.index(), drawable, row, common::group("IDENTITY"));
+        row
+    }
+
+    /// Makes skin instance row `skin` live, or not.
+    fn live(&mut self, skin: u32, live: bool) {
+        let log_rows = self.scene.host.capacities.log_rows;
+        let flags = if live { skin_flags::LIVE } else { 0 };
+        common::write(&mut self.scene.host.core, SKINS, SkinInstance::flags.index(), skin as usize, flags, 1, log_rows);
+    }
+
+    /// One frame, in which the per-object caster moves (so the shadow maps are drawn again).
+    fn frame(&mut self) -> Frame {
+        self.scene.device.inner.take_log();
+        self.scene.device.take_writes();
+        self.scene.begin_moved();
+        let status = self.scene.execute(&mut self.kinds);
+        assert_eq!(status, Status::Ok, "{:?}", self.scene.host.core.graph.error());
+        self.note();
+        Frame {
+            log: self.scene.device.inner.take_log(),
+            writes: self.scene.device.take_writes(),
+        }
+    }
+
+    /// A skinned mesh of 24 vertices and its instance, added in a frame of their own, and the frames until the
+    /// kernel has run `runs` times: the skin instance's row, and the last frame.
+    fn warm(&mut self, runs: u32) -> (u32, Frame) {
+        self.scene.begin();
+        let mesh = self.mesh(24);
+        let skin = self.skinned(mesh, 0.1);
+        self.scene.end(&mut self.kinds);
+        self.note();
+        (skin, self.until_ran(runs))
+    }
+
+    /// Frames until the kernel ran `runs` times more.
+    fn until_ran(&mut self, runs: u32) -> Frame {
+        let before = self.kind().kernel_frames();
+        for _ in 0..WARM {
+            let frame = self.frame();
+            if self.kind().kernel_frames() >= before + runs {
+                return frame;
+            }
+        }
+        panic!("the kernel did not run {runs} times in {WARM} frames");
+    }
+
+    fn graph_buffer(&self, name: &str) -> BufferId {
+        self.scene.host.core.graph.buffer(name).unwrap_or_else(|| panic!("no buffer {name}")).id
+    }
+
+    /// The words the frame wrote into graph buffer `name` at byte 0.
+    fn uploaded(&self, frame: &Frame, name: &str) -> Vec<u32> {
+        let id = self.graph_buffer(name);
+        let write = frame.writes.iter().find(|(buffer, offset, _)| *buffer == id && *offset == 0);
+        words(&write.unwrap_or_else(|| panic!("{name} was not written")).2)
+    }
+
+    /// The skin sources' words, as the commits wrote them.
+    fn source_words(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        for (offset, bytes) in &self.sources {
+            let at = *offset as usize / 4;
+            let written = words(bytes);
+            if out.len() < at + written.len() {
+                out.resize(at + written.len(), 0);
+            }
+            out[at..at + written.len()].copy_from_slice(&written);
+        }
+        out
+    }
+
+    /// Whether the module of `draw`'s pipeline has `text`.
+    fn module_has(&self, draw: &DrawRecord, text: &str) -> bool {
+        self.scene.device.module_text(draw.pipeline).contains(text)
+    }
+
+    /// The words of every refusal said.
+    fn said(&mut self) -> Vec<String> {
+        let results = &mut self.scene.host.core.frame.results;
+        let errors = errors(results);
+        errors.iter().map(|error| results.refused(error.text_id).unwrap().to_owned()).collect()
+    }
+}
+
+#[test]
+fn a_skinned_mesh_draws_its_rest_pose_until_the_outputs_are_made_then_from_the_kernels_range() {
+    let mut world = World::new();
+    world.scene.begin();
+    let mesh = world.mesh(24);
+    let skin = world.skinned(mesh, 0.1);
+    // a skin instance that is not live deforms nothing: the mesh kinds draw the mesh, and nothing is asked for
+    world.live(skin, false);
+    world.scene.end(&mut world.kinds);
+    world.note();
+    for _ in 0..WARM {
+        let frame = world.frame();
+        assert!(draws_of(&frame.log, GEOMETRY).iter().all(|draw| !world.module_has(draw, "skin_now")));
+    }
+    assert!(world.labelled("skin/kernel/now").is_empty());
+    world.scene.begin();
+    world.live(skin, true);
+    world.scene.end(&mut world.kinds);
+    world.note();
+    // no outputs yet: the mesh kinds draw it, with the plain template (and the kind asked for its outputs)
+    assert_eq!(world.kind().capacity(), 0);
+    assert_eq!(world.kind().range_of(skin), None);
+    assert_eq!(world.labelled("skin/kernel/now").len(), 1, "asked for");
+    let mut rest = 0;
+    for _ in 0..WARM {
+        if world.kind().capacity() != 0 {
+            break;
+        }
+        // (a frame planned before the outputs were there)
+        let frame = world.frame();
+        let draws = draws_of(&frame.log, GEOMETRY);
+        rest += draws.len();
+        assert!(draws.iter().all(|draw| !world.module_has(draw, "skin_now")), "the mesh kinds'");
+        assert!(!frame.log.computes.iter().any(|compute| compute.label == LABEL));
+    }
+    assert_ne!(rest, 0, "drawn in its rest pose while the outputs are made");
+    // the outputs: the least size, and the three buffers once
+    assert_eq!(world.kind().capacity(), 4096);
+    for (label, bytes) in [
+        ("skin/kernel/now", 4096 * 48),
+        ("skin/kernel/previous", 4096 * 16),
+        ("skin/kernel/firsts", u64::from(world.scene.host.capacities.instances) * 4),
+        ("skin/kernel/worlds", u64::from(world.scene.host.capacities.instances) * 64),
+        ("skin/kernel/fades", u64::from(world.scene.host.capacities.instances) * 4),
+    ] {
+        let made = world.labelled(label);
+        assert_eq!(made.len(), 1, "{label}");
+        assert_eq!(world.scene.device.inner.buffer(BufferId(made[0])).expect("alive").size, bytes, "{label}");
+    }
+    // the kernel: one compute pass a frame, a workgroup for the mesh's 24 vertices, before every render pass
+    let frame = world.until_ran(2);
+    let kernel: Vec<_> = frame.log.computes.iter().filter(|compute| compute.label == LABEL).collect();
+    assert_eq!(kernel.len(), 1);
+    assert_eq!(kernel[0].dispatches.len(), 1);
+    assert_eq!(kernel[0].dispatches[0].groups, [1, 1, 1]);
+    assert!(kernel[0].submitted);
+    let shadows = frame.log.passes.iter().position(|pass| pass.label == CASCADE).expect("the shadow maps");
+    assert!(kernel[0].passes <= shadows, "before the shadow maps");
+    assert_eq!(world.kind().skinned(), 24);
+    // its range: from vertex 1 (vertex 0 is no instance's), written
+    assert_eq!(world.kind().range_of(skin), Some((1, true)));
+    // drawn by the kind in both scene passes: the kind's chunk, the three buffers at bindings 8 to 10 of group 2,
+    // the mesh's own vertex buffer still at slot 0, and the instance's record carrying its first vertex
+    let frame = world.until_ran(WARM as u32 / 2);
+    let now = world.labelled("skin/kernel/now")[0];
+    for label in [GEOMETRY, COLOUR] {
+        let draws = draws_of(&frame.log, label);
+        assert!(!draws.is_empty(), "{label}");
+        for draw in draws {
+            assert!(world.module_has(draw, "skin_now"), "{label}: the kind's chunk");
+            assert!(world.module_has(draw, "kind_vertex_index"), "{label}");
+            assert!(!draw.vertex_buffers[0].is_null());
+            let group = world.scene.device.inner.bind_group(draw.bind_groups[2]).expect("group 2");
+            let bound = |binding: u32| {
+                group.iter().find(|entry| entry.binding == binding).map(|entry| match entry.resource {
+                    render_device::BindingResource::Buffer { buffer, .. } => buffer.0,
+                    _ => 0,
+                })
+            };
+            assert_eq!(bound(8), Some(now), "{label}");
+            assert_eq!(bound(9), Some(world.labelled("skin/kernel/previous")[0]), "{label}");
+            assert_eq!(bound(10), Some(world.labelled("skin/kernel/firsts")[0]), "{label}");
+        }
+    }
+    let tagged = frame.writes.iter().any(|(_, _, bytes)| {
+        bytes.len() % 144 == 0 && words(bytes).chunks_exact(36).any(|record| record[32] >> FIRST_SHIFT == 1)
+    });
+    assert!(tagged, "an instance record names vertex 1");
+}
+
+#[test]
+fn the_frames_uploads_are_what_the_twin_reads_and_a_run_is_seeded_until_the_kernel_wrote_it() {
+    let mut world = World::new();
+    let (skin, first) = world.warm(1);
+    // the first run: seeded, so the previous position is the one deformed now (R138)
+    let runs = world.uploaded(&first, RUNS);
+    assert_eq!(runs[RUN_VERTICES], 24);
+    assert_eq!(runs[RUN_FLAGS], RUN_SEED);
+    let second = world.until_ran(1);
+    let runs = world.uploaded(&second, RUNS);
+    let expected = {
+        let mut run = [0u32; RUN_WORDS];
+        run[RUN_VERTICES] = 24;
+        run[RUN_AT] = 0;
+        run[RUN_STRIDE] = VERTEX_WORDS as u32;
+        run[RUN_NORMAL] = 3;
+        run[RUN_TANGENT] = NONE;
+        run[RUN_JOINTS] = (24 * VERTEX_WORDS) as u32;
+        run[RUN_INFLUENCES] = 4;
+        run[RUN_MORPHS] = NONE;
+        run[RUN_PALETTE] = 1;
+        run[RUN_PALETTE_JOINTS] = 2;
+        run[RUN_OUT] = 1;
+        run
+    };
+    assert_eq!(runs[..RUN_WORDS], expected);
+    assert_eq!(world.kind().runs(), &runs[..RUN_WORDS]);
+    let work = world.uploaded(&second, WORK);
+    assert_eq!(work[..WORK_WORDS], [0, 0]);
+    assert_eq!(world.kind().work(), [0, 0]);
+    assert_eq!(world.kind().range_of(skin), Some((1, true)));
+    // the twin over what was uploaded: every vertex of the cube moved as the palette's joint says, its normal
+    // kept, and the previous position the one before (here: none was written, so zeros)
+    let palette: Vec<f32> = world.uploaded(&second, PALETTE).iter().map(|&word| f32::from_bits(word)).collect();
+    let sources = world.source_words();
+    assert_eq!(sources.len(), 24 * (VERTEX_WORDS + JOINT_WORDS));
+    let mut now = vec![0.0f32; 32 * OUT_VECTORS * 4];
+    let mut previous = vec![0.0f32; 32 * 4];
+    twin::run(&work[..WORK_WORDS], &runs[..RUN_WORDS], &sources, &palette, &[], &mut now, &mut previous);
+    let (cube, _) = cube_in(LAYOUT);
+    for vertex in 0..24 {
+        let rest = &cube[vertex * VERTEX_WORDS..];
+        let out = &now[(1 + vertex) * OUT_VECTORS * 4..];
+        assert_eq!(out[..4], [rest[0] + MOVED, rest[1], rest[2], 1.0], "vertex {vertex}");
+        assert_eq!(out[4..8], [rest[3], rest[4], rest[5], 0.0], "vertex {vertex}");
+        assert_eq!(out[8..12], [0.0; 4], "no tangents");
+        assert_eq!(previous[(1 + vertex) * 4..(2 + vertex) * 4], [0.0; 4]);
+    }
+    assert_eq!(now[..OUT_VECTORS * 4], [0.0; 12], "vertex 0 is no instance's");
+    // seeded, the same run writes the position as the previous one too
+    let mut seeded = runs[..RUN_WORDS].to_vec();
+    seeded[RUN_FLAGS] = RUN_SEED;
+    twin::run(&work[..WORK_WORDS], &seeded, &sources, &palette, &[], &mut now, &mut previous);
+    assert_eq!(previous[4..8], now[OUT_VECTORS * 4..OUT_VECTORS * 4 + 4]);
+}
+
+#[test]
+fn a_caster_reads_its_first_vertex_from_the_kinds_table() {
+    let mut world = World::new();
+    let (skin, _) = world.warm(2);
+    assert_eq!(world.kind().range_of(skin), Some((1, true)));
+    let frame = world.until_ran(WARM as u32 / 2);
+    let draws = draws_of(&frame.log, CASCADE);
+    assert!(!draws.is_empty(), "the skinned mesh casts");
+    // the kind's chunk, and its own buffers: the worlds and the fades in place of the pass's (bindings 0 and 1),
+    // the outputs, and the table of first vertices (binding 10)
+    let [firsts, worlds, fades] =
+        ["firsts", "worlds", "fades"].map(|name| world.labelled(&format!("skin/kernel/{name}"))[0]);
+    for draw in &draws {
+        assert!(world.module_has(draw, "skin_firsts"), "the kind's caster chunk");
+        let group = world.scene.device.inner.bind_group(draw.bind_groups[2]).expect("group 2");
+        let bound = |binding: u32| {
+            group.iter().find(|entry| entry.binding == binding).map(|entry| match entry.resource {
+                render_device::BindingResource::Buffer { buffer, .. } => buffer.0,
+                _ => 0,
+            })
+        };
+        assert_eq!(bound(0), Some(worlds));
+        assert_eq!(bound(1), Some(fades));
+        assert_eq!(bound(8), Some(world.labelled("skin/kernel/now")[0]));
+        assert_eq!(bound(10), Some(firsts));
+    }
+    // the three are written from the lowest entry a skinned range drew: the table is what the kind holds, and
+    // each draw's instances, counted from entry 0 (not from the pass's base), name vertex 1 and the instance's
+    // own matrix
+    let of = |id: u32| frame.writes.iter().find(|(buffer, ..)| buffer.0 == id).expect("written");
+    let (_, at, table) = of(firsts);
+    let low = (*at / 4) as usize;
+    let table = words(table);
+    assert_eq!(table, world.kind().caster_firsts());
+    let (_, at, matrices) = of(worlds);
+    assert_eq!(*at, low as u64 * 64);
+    assert_eq!(matrices.len(), table.len() * 64);
+    assert_eq!((of(fades).1, of(fades).2.len()), (low as u64 * 4, table.len() * 4));
+    for draw in &draws {
+        let first = draw.first_instance as usize;
+        assert!(first >= low, "an entry of the casters stage's streams");
+        for entry in first - low..first - low + draw.instance_count as usize {
+            assert_eq!(table[entry], 1);
+            let matrix = &matrices[entry * 64..(entry + 1) * 64];
+            let floats: Vec<f32> = words(matrix).into_iter().map(f32::from_bits).collect();
+            assert_eq!(floats, at_x(0.1));
+        }
+    }
+}
+
+#[test]
+fn a_device_made_again_seeds_every_run_again() {
+    let mut world = World::new();
+    world.scene.begin();
+    let mesh = world.mesh(24);
+    let skin = world.skinned(mesh, 0.1);
+    world.scene.end(&mut world.kinds);
+    world.note();
+    world.until_ran(3);
+    assert_eq!(world.kind().range_of(skin), Some((1, true)));
+    world.scene.restore();
+    world.scene.commit_meshes();
+    world.made.clear();
+    world.sources.clear();
+    world.commit(mesh, 24);
+    // nothing of the device before: no outputs, no range, until they are made on this one
+    world.frame();
+    assert_eq!(world.kind().capacity(), 0);
+    assert_eq!(world.kind().range_of(skin), None);
+    let frame = world.until_ran(1);
+    assert_eq!(world.uploaded(&frame, RUNS)[RUN_FLAGS], RUN_SEED, "its previous is its current");
+    let frame = world.until_ran(1);
+    assert_eq!(world.uploaded(&frame, RUNS)[RUN_FLAGS], 0);
+    assert_eq!(world.kind().range_of(skin), Some((1, true)));
+}
+
+#[test]
+fn outputs_the_device_has_no_memory_for_are_named_once_and_the_mesh_keeps_its_rest_pose() {
+    let mut world = World::new();
+    world.scene.begin();
+    let mesh = world.mesh(24);
+    world.scene.end(&mut world.kinds);
+    world.note();
+    // (the mesh's own buffers are answered for before the device runs out)
+    world.frame();
+    world.frame();
+    world.scene.begin();
+    let skin = world.skinned(mesh, 0.1);
+    world.scene.device.inner.set_memory(Some(0));
+    world.scene.end(&mut world.kinds);
+    world.note();
+    let mut rest = 0;
+    for _ in 0..WARM {
+        let frame = world.frame();
+        let draws = draws_of(&frame.log, GEOMETRY);
+        rest += draws.len();
+        assert!(draws.iter().all(|draw| !world.module_has(draw, "skin_now")));
+        assert!(!frame.log.computes.iter().any(|compute| compute.label == LABEL));
+    }
+    assert_ne!(rest, 0, "drawn in its rest pose");
+    assert_eq!(world.kind().capacity(), 0);
+    assert_eq!(world.kind().range_of(skin), None);
+    let said: Vec<String> = world.said().into_iter().filter(|words| words.contains("skin output")).collect();
+    let bytes = 4096 * (48 + 16);
+    assert_eq!(
+        said,
+        [format!(
+            "skinned meshes draw their rest pose: the device has no memory for {bytes} bytes of skin output (4096 vertices)"
+        )]
+    );
+    assert_eq!(world.labelled("skin/kernel/now").len(), 1, "asked once while the need is the same");
+    // room again, and another skin to deform: asked again, made, and both are deformed
+    world.scene.device.inner.set_memory(None);
+    world.scene.begin();
+    let other = world.skinned(mesh, 0.3);
+    world.scene.end(&mut world.kinds);
+    world.note();
+    world.until_ran(2);
+    assert_eq!(world.kind().capacity(), 4096);
+    assert_eq!(world.kind().range_of(skin), Some((1, true)));
+    assert_eq!(world.kind().range_of(other), Some((25, true)));
+}
+
+#[test]
+fn the_outputs_grow_by_a_copy_after_the_frames_kernel_and_each_range_keeps_its_place() {
+    let mut world = World::new();
+    let (skin, _) = world.warm(2);
+    // a mesh of 5000 vertices does not fit the 4096 the outputs hold
+    world.scene.begin();
+    let large = world.mesh(5000);
+    let other = world.skinned(large, 0.3);
+    world.scene.end(&mut world.kinds);
+    world.note();
+    let old = world.labelled("skin/kernel/now")[0];
+    let old_previous = world.labelled("skin/kernel/previous")[0];
+    let mut copies = Vec::new();
+    for _ in 0..WARM {
+        let frame = world.frame();
+        if world.kind().capacity() == 4096 {
+            // not made yet: the first is deformed as before, the other has no range
+            assert_eq!(world.kind().range_of(skin), Some((1, true)));
+            assert_eq!(world.kind().range_of(other), None);
+        }
+        let kernel = frame.log.computes.iter().position(|compute| compute.label == LABEL);
+        for copy in &frame.log.buffer_copies {
+            copies.push((copy.copy, kernel.is_some_and(|kernel| copy.computes > kernel)));
+        }
+    }
+    assert_eq!(world.kind().capacity(), 8192);
+    let now = *world.labelled("skin/kernel/now").last().unwrap();
+    let previous = *world.labelled("skin/kernel/previous").last().unwrap();
+    assert_ne!(now, old);
+    // what the old outputs held, the 25 vertices up to the first range's end, copied after the frame's kernel
+    let moved: Vec<_> = copies
+        .iter()
+        .map(|(copy, after)| (copy.source.0, copy.destination.0, copy.size, *after))
+        .collect();
+    assert_eq!(moved, [(old, now, 25 * 48, true), (old_previous, previous, 25 * 16, true)]);
+    assert_eq!(world.labelled("skin/kernel/firsts").len(), 1, "the casters' table is kept");
+    // the first keeps its range and stays written (its previous position came across); the other has its own
+    assert_eq!(world.kind().range_of(skin), Some((1, true)));
+    assert_eq!(world.kind().range_of(other), Some((25, true)));
+    let frame = world.until_ran(1);
+    let runs = world.uploaded(&frame, RUNS);
+    assert_eq!((runs[RUN_OUT], runs[RUN_FLAGS]), (1, 0));
+    assert_eq!((runs[RUN_WORDS + RUN_OUT], runs[RUN_WORDS + RUN_VERTICES]), (25, 5000));
+    assert_eq!(world.kind().work().len(), (1 + 5000usize.div_ceil(64)) * WORK_WORDS);
+}
+
+#[test]
+fn a_steady_frame_of_a_skinned_mesh_allocates_nothing() {
+    let mut world = World::new();
+    world.warm(2);
+    for _ in 0..WARM {
+        world.frame();
+    }
+    // sampled: three steady frames, each counted over the frame's execution (the plan of its views, the kinds'
+    // setup, every pass)
+    for _ in 0..3 {
+        world.scene.begin_moved();
+        let before = ALLOCATIONS.with(Cell::get);
+        let status = world.scene.execute(&mut world.kinds);
+        let allocated = ALLOCATIONS.with(Cell::get) - before;
+        assert_eq!(status, Status::Ok);
+        assert_eq!(allocated, 0);
+        assert_eq!(world.kind().skinned(), 24, "the kernel ran");
+    }
+}

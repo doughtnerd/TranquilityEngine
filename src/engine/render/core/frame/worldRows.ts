@@ -25,7 +25,8 @@
  *
  * **Materials.** Each material row's kind, flags and cutoff are what the material writer (`materialRows.ts`, C15)
  * resolves for its surface and path (`MaterialRuns.rowState`: the material asset's surface where a path overrides the
- * model's, the model surface's own otherwise), and a batch is blended (no `GPU_CULLED`) when a row of its run is; no
+ * model's, the model surface's own otherwise), and a batch is blended (no `GPU_CULLED`) when a row of its run is (a
+ * batch of a mesh with a skin or morph targets has no `GPU_CULLED` either, task D14: `culledFlags`); no
  * alpha texture; version 1. Those answers are part of a run's key: when the material writer's `version` moves (a
  * material file loaded or changed), every renderer resolves again, and a material now of another kind is a new run
  * (and new batches) while the old one goes with its last user. The material writer fills the surface columns
@@ -98,6 +99,7 @@ import {
   MESH,
   MESH_FLAGS,
   MESH_INDEX_FORMAT_U32,
+  MESH_STREAMS,
   OCCLUSION_ROLE_AUTO,
   OCCLUSION_ROLE_NONE,
   OCCLUSION_ROLE_OCCLUDEE,
@@ -119,11 +121,12 @@ import { LightmapRows, type LightmapRow } from "./lightmapRows";
 import { listRoom } from "./listRoom";
 import { sameMeshes } from "./meshLists";
 import { LodRows } from "./lodRows";
-import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout } from "./meshBytes";
+import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout, type MeshDeform } from "./meshBytes";
 import { HlodRows } from "./hlodRows";
 import { CrowdRows } from "./crowdRows";
 import { slotSource, type SlotSource, type StaticBatch, type StaticPaths, type StaticShared } from "./heldDraws";
 import { StaticBlockRows } from "./staticBlockRows";
+import { skinRows, type SkinRows } from "./skinDrawer";
 import { staticBlockRoute } from "../../staticBlocks";
 import { ViewRows } from "./viewRows";
 import { VisibilityAnswer } from "./visibilityAnswer";
@@ -246,6 +249,8 @@ class WorldRows implements RowWriter {
   private readonly statics: StaticBlockRows;
   /** The World's decoded HLOD proxies (`hlodRows.ts`), drawn from the same shared rows. */
   private readonly proxies: HlodRows;
+  /** The skinning drawer's rows (`skinDrawer.ts`, task D14): the plugin's skinned drawables, drawn from the same shared rows. */
+  private readonly skins: SkinRows;
   /** The atlases the World's batches draw with, and the bake generation the renderers were last resolved under. */
   private readonly lightmaps: LightmapRows;
   private baked = -1;
@@ -338,6 +343,8 @@ class WorldRows implements RowWriter {
     };
     this.statics = new StaticBlockRows(host, shared);
     this.proxies = new HlodRows(host, shared, this.occluders);
+    this.skins = skinRows(host);
+    this.skins.attach(shared);
     this.crowds = new CrowdRows(host);
   }
 
@@ -400,6 +407,8 @@ class WorldRows implements RowWriter {
     }
     const pending = this.pending;
     for (let i = 0; i < pending.length; i++) this.resolve(pending[i]!);
+    // (D14) the skinned drawables hold what they draw before the rows still to be made are counted
+    this.skins.hold();
     // Runs of rows next to each other, which rows the core reuses one at a time may not be: room for the runs still to
     // be made beside every row held (as `coreMeshRows.ts` counts them).
     let submeshRuns = 0, materialRuns = 0;
@@ -407,6 +416,7 @@ class WorldRows implements RowWriter {
     for (let i = 0; i < this.newRuns.length; i++) materialRuns += this.newRuns[i]!.surfaces.length;
     this.statics.prepare(capacities, this.held, settings.renderOrigin);
     this.proxies.prepare(capacities, this.held + this.statics.drawablesHeld, this.statics.blockRowsHeld, settings.renderOrigin);
+    this.skins.prepare(capacities, settings, this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld);
     capacities.batches = Math.max(capacities.batches, this.batches.size);
     capacities.meshes = Math.max(capacities.meshes, this.meshes.size);
     capacities.submeshes = Math.max(capacities.submeshes, this.submeshesHeld + submeshRuns);
@@ -418,7 +428,7 @@ class WorldRows implements RowWriter {
     // and a proxy's are drawn as a renderer's are) and a second of each row that can crossfade; a draw for each submesh
     // of each batch, and one for each bin of the crowds (which draw in the shadow rows' lists too). The cameras' passes
     // take it once each here, the shadow rows' lists in `lightRows.ts`.
-    room.instances = this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld + this.fading;
+    room.instances = this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld + this.skins.drawablesHeld + this.fading;
     room.draws = this.batchDraws + this.crowds.bins;
     this.views.prepare(world, capacities, settings, room.instances, room.draws);
     // (after the views': a cluster view's bins are draws of its camera's list that are no range, counted a camera)
@@ -454,6 +464,7 @@ class WorldRows implements RowWriter {
     this.writeBatches();
     this.statics.write();
     this.proxies.write();
+    this.skins.write();
     const pending = this.pending;
     let kept = 0;
     for (let i = 0; i < pending.length; i++) {
@@ -506,6 +517,7 @@ class WorldRows implements RowWriter {
     for (let i = 0; i < entries.length; i++) this.drop(entries[i]!);
     this.statics.release();
     this.proxies.release();
+    this.skins.release();
     this.crowds.release();
     this.lightmaps.unfollow();
     const world = this.world;
@@ -520,6 +532,7 @@ class WorldRows implements RowWriter {
     if (world !== null && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);
     this.statics.forget();
     this.proxies.forget();
+    this.skins.forget();
     this.crowds.forget();
     this.lod.forget();
     this.clusters.forget();
@@ -603,7 +616,7 @@ class WorldRows implements RowWriter {
         const atlas = lightmap?.slot(i)?.atlas ?? null;
         for (let k = 0; k < DRAWABLE_LEVELS; k++) {
           const mesh = src.lods ? src.lods.levels[Math.min(k, n - 1)]!.mesh : src;
-          perLevel.push(this.batchFor(mesh, run, run.transparent ? flags : flags | BATCH_FLAGS.GPU_CULLED, fades, atlas));
+          perLevel.push(this.batchFor(mesh, run, this.culledFlags(mesh, run, flags), fades, atlas));
         }
         levels.push(perLevel);
       }
@@ -969,6 +982,18 @@ class WorldRows implements RowWriter {
   }
 
   /**
+   * `flags` with `GPU_CULLED` for a batch of `mesh` drawn with `run` whose instances the core may cull on the GPU
+   * (task F25): an opaque one, unless the mesh has a skin or morph targets (task D14). The cull's kind draws what it
+   * culls from the mesh's own buffers, and knows nothing of the skin kernel's output: a skinned mesh it drew would
+   * stand in its rest pose. Such a batch is hidden by the CPU's occlusion alone and drawn by the skin kind.
+   */
+  private culledFlags(mesh: ModelMesh, run: MaterialRun, flags: number): number {
+    if (run.transparent) return flags;
+    const deformed = meshStreams(mesh.data, null, mesh as MeshDeform) & (MESH_STREAMS.JOINTS | MESH_STREAMS.MORPHS);
+    return deformed !== 0 ? flags : flags | BATCH_FLAGS.GPU_CULLED;
+  }
+
+  /**
    * The batch of `mesh` drawn with `run` under `flags`, lightmapped from `atlas` when one is given (made, and its
    * mesh's rows, when nothing has it).
    */
@@ -1003,7 +1028,7 @@ class WorldRows implements RowWriter {
    */
   private holdBatch(src: ModelMesh, meshes: readonly ModelMesh[], paths: StaticPaths, flags: number, fades: boolean): StaticBatch {
     const run = this.runFor(slotSource(paths), src, materialSlots(meshes));
-    const batch = this.batchFor(src, run, run.transparent ? flags : flags | BATCH_FLAGS.GPU_CULLED, fades);
+    const batch = this.batchFor(src, run, this.culledFlags(src, run, flags), fades);
     run.users++;
     batch.users++;
     return batch;
@@ -1082,7 +1107,7 @@ class WorldRows implements RowWriter {
         for (let k = 0; k < 6; k++) bounds[k] = b[k]!;
         // No CPU copy (`gpuOnly`): the bytes go to the device and their room is given back at the commit.
         // (the streams count the mesh's own tangents, which stand beside its data: the same value in `send`)
-        w.writeMesh(handle, MESH_FLAGS.LIVE, vertexLayout(data), MESH_INDEX_FORMAT_U32, data.positions.length / 3, data.indices.length, bounds, m.submeshes[0]! & HANDLE_INDEX_MASK, count, meshStreams(data, m.src.tangents));
+        w.writeMesh(handle, MESH_FLAGS.LIVE, vertexLayout(data), MESH_INDEX_FORMAT_U32, data.positions.length / 3, data.indices.length, bounds, m.submeshes[0]! & HANDLE_INDEX_MASK, count, meshStreams(data, m.src.tangents, m.src as MeshDeform));
       }
       if (!m.sent && !(m.sent = this.send(m))) list[kept++] = m;
     }
@@ -1133,13 +1158,14 @@ class WorldRows implements RowWriter {
   private send(m: MeshRow): boolean {
     const host = this.host;
     if (!m.staged) {
-      const data = m.src.data, tangents = m.src.tangents;
-      const vertexBytes = meshVertexBytes(data, tangents), indexBytes = data.indices.length * 4;
+      // (D14) a mesh with a skin or morph targets hands them over too: what the core's skin kernel reads
+      const data = m.src.data, tangents = m.src.tangents, deform = m.src as MeshDeform;
+      const vertexBytes = meshVertexBytes(data, tangents, deform), indexBytes = data.indices.length * 4;
       if (vertexBytes === 0 || indexBytes === 0) return true; // nothing to draw: nothing to hand over
-      const at = host.meshAlloc(m.handle, vertexBytes, indexBytes, meshLayoutWord(data, tangents));
+      const at = host.meshAlloc(m.handle, vertexBytes, indexBytes, meshLayoutWord(data, tangents, deform));
       if (at === 0) return false;
       const buffer = host.buffer();
-      fillMesh(data, new Float32Array(buffer, at, vertexBytes / 4), tangents);
+      fillMesh(data, new Float32Array(buffer, at, vertexBytes / 4), tangents, deform);
       new Uint32Array(buffer, at + Math.ceil(vertexBytes / 4) * 4, data.indices.length).set(data.indices);
     }
     const taken = host.meshCommit(m.handle), waits = taken && host.meshWaits;

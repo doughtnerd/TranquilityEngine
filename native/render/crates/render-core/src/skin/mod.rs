@@ -22,12 +22,80 @@
 //! which read a skinned drawable's joints at `skin_palette × FLOATS_PER_JOINT`; it copies nothing and allocates
 //! nothing.
 
+//!
+//! # The kernel (task D14 part 1; `layouts.md` section 21)
+//!
+//! A skinned or morphed mesh instance (a row of table 21) is deformed once a frame by one compute pass, into a
+//! range of the skin kind's output buffers that every pass of its drawables reads in place of the mesh's rest
+//! position, normal and tangent (Unreal's GPU skin cache). What it is made of:
+//!
+//! - [`layout`]: the kernel's records, in words.
+//! - [`twin`]: the kernel as pure functions over those words. The WGSL is written from it line for line, and the
+//!   null device runs no kernel, so what a GPU must answer for a mesh is what the twin answers.
+//! - [`kernels`]: the WGSL (`native/render/shaders/kinds/skin*.wgsl`): the kernel and the kind's vertex chunks.
+//! - [`sources`]: the buffer of what the kernel reads of each mesh, filled by the mesh arena at a mesh's commit.
+//! - [`ranges`]: the ranges of a buffer handed out and taken back.
+//!
+//! The kind (`passes/kinds/skin.rs`) holds the output buffers, declares the pass ([`SPEC`]) and draws.
+
+pub mod kernels;
+pub mod layout;
+pub mod ranges;
+pub mod sources;
+pub mod twin;
+
 use alloc::vec::Vec;
 
+use render_abi::tables::pass_name;
 use render_abi::{Capacities, Status};
 
+use crate::graph::spec::{Bind, Binding, Dispatch, PassSpec, Source, Step};
+use crate::pipeline::keys::Pass;
 use crate::published::Published;
 use crate::FrameContext;
+
+/// The palette arena as the kernel reads it: uploaded whole each frame.
+pub const PALETTE: &str = "skin.palette";
+/// The frame's morph weights (table 22).
+pub const WEIGHTS: &str = "skin.weights";
+/// The frame's runs: [`layout::RUN_WORDS`] words a skin instance.
+pub const RUNS: &str = "skin.runs";
+/// The frame's work: [`layout::WORK_WORDS`] words a workgroup.
+pub const WORK: &str = "skin.work";
+/// The graph pass that makes those buffers and uploads them, and in which the kind looks after its output
+/// buffers: it writes no graph resource in a frame with no kernel, so it always runs.
+pub const FRAME_PASS: &str = "skinFrame";
+
+pub const LABEL: &str = "skin/kernel/vertices";
+
+/// The kernel's given buffers, by index: the sources (`sources`), then the kind's two outputs.
+pub const GIVEN_SOURCES: u8 = 0;
+pub const GIVEN_NOW: u8 = 1;
+pub const GIVEN_PREVIOUS: u8 = 2;
+
+/// The kernel: one dispatch a frame, a workgroup an entry of the work (counter 0).
+pub static SPEC: PassSpec<'static> = PassSpec {
+    first_key: 0,
+    timing: pass_name::SKIN,
+    bindings: &[
+        Binding::new(0, Source::Given(GIVEN_SOURCES), Bind::StorageRead),
+        Binding::new(1, Source::Graph(PALETTE), Bind::StorageRead),
+        Binding::new(2, Source::Graph(WEIGHTS), Bind::StorageRead),
+        Binding::new(3, Source::Graph(RUNS), Bind::StorageRead),
+        Binding::new(4, Source::Graph(WORK), Bind::StorageRead),
+        Binding::new(5, Source::Given(GIVEN_NOW), Bind::StorageReadWrite),
+        Binding::new(6, Source::Given(GIVEN_PREVIOUS), Bind::StorageReadWrite),
+    ],
+    steps: &[Step {
+        entry: kernels::ENTRY,
+        dispatch: Dispatch::Count {
+            counter: 0,
+            per_group: 1,
+        },
+    }],
+    module: kernels::SKIN,
+    ..PassSpec::compute("skin", LABEL, Pass::Skin.id())
+};
 
 /// Floats a joint takes in the palette arena: a 3×4 matrix (the last row of an affine matrix, `0 0 0 1`, is not
 /// stored; section 3.3's "12 floats a joint (3×4)"). Row-major, as the animation module writes its skinning matrices

@@ -1,0 +1,421 @@
+/**
+ * @internal The skinning drawer's core half (ADR 0834; task D14 part 1 of CM3; `hooks.ts`' `registerBuiltinDrawer`,
+ * seam S0i): the `SkinHost` (`render/feature/host.ts`) the Animation plugin's feature drives, served by the render
+ * core. It replaces Babylon's `builtinSkinning.ts` and `skinnedMeshes.ts` on the core's frame: a skinned drawable is
+ * rows, and the core's skin kernel deforms its vertices (`native/render/crates/render-core/src/passes/kinds/skin.rs`).
+ *
+ * **Rows a skinned drawable has.** A batch of its model mesh with its materials, held from the World's shared rows
+ * (`worldRows.ts`, `heldDraws.ts`' `StaticShared`: the mesh row, whose bytes carry the joints and the morph deltas,
+ * `meshBytes.ts`; the material run; the batch); a **skin instance** row (table 21: `LIVE`, the mesh, its palette's
+ * first joint in the arena and its joints, its morph weights' place in the list); a **drawable** row drawing the batch
+ * at every level and, while it casts, as a caster, placed by `setWorldMatrix`, that names the skin instance
+ * (`MeshWriter.setSkin`). The core gives each live skin instance a range of its output buffers and draws the
+ * drawable from it once the kernel wrote it; until then, and when the device has no memory for the outputs, it draws
+ * the mesh's rest pose (said once by the core).
+ *
+ * **Palettes.** A `PaletteId` is a row of this drawer's own table. The arena's run for it (`Palettes.allocate`) is
+ * laid out at its first `writePalette`, by the joints written (a palette written with another number of joints is
+ * laid out again, and the skin instances that name it written again); `writePalette` is the arena's copy
+ * (`Palettes.writePalette`: this is its caller). `Capacities.palette_joints` follows from the layout (`CoreHost`).
+ *
+ * **Morph weights.** The list (table 22) is written whole every frame from row 0: each drawable with morph targets
+ * has a run of it, one weight a target of its mesh, in the drawables' order; `FrameInputs.morphWeightCount` is their
+ * sum. A drawable's run moves when one before it goes: its skin instance row is written again that frame.
+ *
+ * **When the rows are written.** The plugin's feature calls the port in its `sync`; the World's row writer
+ * (`worldRows.ts`) runs this part beside its static blocks: `hold` holds what the drawables draw, `prepare` counts
+ * the rows, `write` makes and writes them. `dispatch` and `endDispatches` do nothing here: the kernel runs once a frame
+ * for every live skin instance, from the arena and the list as they are at `plan`.
+ *
+ * **What is not here yet** (said in the task's report): a drawable's LOD levels (`levelCount` is 1: the model mesh
+ * itself is drawn at every distance), its skinned bounds (`setBounds` is kept and not written: the core culls by the
+ * mesh's rest box), a warm item's draw (the core's warm-up waits on pipelines by key, `warmWait.ts`), and
+ * `drawableOf` (no drawn object names a core row). The worker's copy of the palette is task W12b part b's.
+ *
+ * Imports nothing of Babylon. A steady frame writes the morph weights and allocates nothing.
+ */
+import type { ModelMesh } from "../../../scene/models";
+import type { WarmSkinnedMesh } from "../../../scene/warmUp";
+import type { PaletteId, RenderFeature, SkinHost, SkinMaterials, SkinnedDrawable, WarmItem } from "../../feature/host";
+import type { DrawableId } from "../../feature/ids";
+import type { Box6 } from "../../skinning/skinBounds";
+import type { SkinnedMeshSource } from "../../skinning/skinData";
+import { BATCH_FLAGS, DRAWABLE_FLAGS, MORPH_WEIGHT, OCCLUSION_ROLE_NONE, SKIN_FLAGS, SKIN_INSTANCE } from "../abi";
+import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
+import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
+import { PALETTE_JOINT_FLOATS } from "../Palettes";
+import type { StaticBatch, StaticPaths, StaticShared } from "./heldDraws";
+import type { BuiltinDrawerFactory } from "./hooks";
+import { meshMorphTargets } from "./meshBytes";
+
+/** A palette of this drawer: its run in the arena (-1: none yet), its joints, and a number that moves with either. */
+interface Palette {
+  offset: number;
+  joints: number;
+  version: number;
+}
+
+const NO_PATHS: StaticPaths = { mesh: "", material: "", materials: [] };
+
+/** One skinned drawable's rows (see the file's header). */
+class Skinned implements SkinnedDrawable {
+  readonly levelCount = 1;
+  readonly lost = false;
+  /** The drawable row (0: not made yet). */
+  handle = 0;
+  /** The skin instance row (0: not made yet). */
+  skin = 0;
+  /** What it draws, held from the shared rows; null: not held (nothing asked yet, or the World was let go). */
+  batch: StaticBatch | null = null;
+  /** The batch flags `batch` was held under. */
+  held = 0;
+  paths: StaticPaths = NO_PATHS;
+  palette: PaletteId = 0 as PaletteId;
+  /** The palette's version its skin row was written with. */
+  paletteVersion = -1;
+  readonly weights: Float32Array;
+  /** Its morph weights' first row of the list, as its skin row says. */
+  morphFirst = -1;
+  readonly matrix = new Float64Array(16);
+  enabled = false;
+  casts = true;
+  receives = true;
+  layer = 0;
+  /** What of its rows is to be written: the batch it draws, its flags, its matrix, its skin row. */
+  dirtyBatch = true;
+  dirtyFlags = true;
+  dirtyMatrix = true;
+  dirtySkin = true;
+  readonly sortId: number;
+
+  constructor(
+    private readonly rows: SkinRows,
+    readonly source: SkinnedMeshSource,
+    readonly name: string,
+  ) {
+    this.weights = new Float32Array(meshMorphTargets(source.model.data, source.geometry));
+    this.matrix[0] = this.matrix[5] = this.matrix[10] = this.matrix[15] = 1;
+    this.sortId = rows.sortId();
+  }
+
+  /** The drawable row's handle; 0 until the frame after it was made writes its rows. */
+  get drawable(): DrawableId {
+    return this.handle as DrawableId;
+  }
+
+  level(_level: number): DrawableId {
+    return this.drawable;
+  }
+
+  showLevels(_mask: number | null): void {}
+
+  setPalette(palette: PaletteId): void {
+    if (palette === this.palette) return;
+    this.palette = palette;
+    this.dirtySkin = true;
+  }
+
+  setMorphWeights(weights: ArrayLike<number>): void {
+    const own = this.weights, n = Math.min(own.length, weights.length);
+    for (let i = 0; i < n; i++) own[i] = weights[i]!;
+  }
+
+  dispatch(): void {}
+
+  setWorldMatrix(matrix: ArrayLike<number>, offset: number): void {
+    const own = this.matrix;
+    for (let i = 0; i < 16; i++) own[i] = matrix[offset + i]!;
+    this.dirtyMatrix = true;
+  }
+
+  setBounds(_box: Box6): void {}
+
+  setEnabled(enabled: boolean): void {
+    if (enabled === this.enabled) return;
+    this.enabled = enabled;
+    this.dirtyFlags = true;
+  }
+
+  setShadows(cast: boolean, receive: boolean): void {
+    if (cast === this.casts && receive === this.receives) return;
+    this.casts = cast;
+    this.receives = receive;
+    this.dirtyBatch = this.dirtyFlags = true;
+  }
+
+  setLayer(layer: number): void {
+    if (layer === this.layer) return;
+    this.layer = layer;
+    this.dirtyFlags = true;
+  }
+
+  setMaterials(request: SkinMaterials): void {
+    const was = this.paths, materials = request.materials ?? NO_PATHS.materials;
+    if (was.mesh === request.mesh && was.material === request.material && was.materials.length === materials.length && was.materials.every((path, i) => path === materials[i])) return;
+    this.paths = { mesh: request.mesh, material: request.material, materials: [...materials] };
+    this.dirtyBatch = true;
+  }
+
+  dispose(): void {
+    this.rows.remove(this);
+  }
+}
+
+/**
+ * One core's skinned drawables and palettes: the port the plugin's feature drives ({@link SkinRows.port}) and the part
+ * of the World's row writer that writes their rows ({@link SkinRows.prepare}, {@link SkinRows.write}).
+ */
+export class SkinRows {
+  private shared: StaticShared | null = null;
+  private readonly drawn: Skinned[] = [];
+  private readonly palettes: (Palette | null)[] = [null];
+  private readonly freePalettes: number[] = [];
+  private readonly levelRows = new Uint32Array(DRAWABLE_LEVELS);
+  private readonly casterRows = new Uint32Array(DRAWABLE_LEVELS);
+  private sortIds = 0;
+  /** The morph weights the drawables hold in all: the list's rows a frame. */
+  private morphs = 0;
+  /** The list's layout moved (a drawable with targets came or went): every run is placed again at the next write. */
+  private placed = false;
+
+  constructor(private readonly host: CoreHost) {}
+
+  /** The World's shared rows (`worldRows.ts`), while a World's row writer draws; null: none (nothing is drawn). */
+  attach(shared: StaticShared | null): void {
+    if (shared === this.shared) return;
+    this.release();
+    this.shared = shared;
+  }
+
+  /** The drawable rows this part holds: what one list of a pass needs room for beside the World's (`listRoom.ts`). */
+  get drawablesHeld(): number {
+    return this.drawn.length;
+  }
+
+  sortId(): number {
+    return this.shared?.sortId() ?? ++this.sortIds;
+  }
+
+  /** The port (`SkinHost`). */
+  port(): SkinHost {
+    return {
+      palette: () => this.makePalette(),
+      writePalette: (palette, matrices) => this.writePalette(palette, matrices),
+      freePalette: (palette) => this.freePalette(palette),
+      create: (source, name) => {
+        const made = new Skinned(this, source, name);
+        this.drawn.push(made);
+        this.morphs += made.weights.length;
+        this.placed = false;
+        return made;
+      },
+      endDispatches: () => {},
+      drawableOf: () => null,
+      warmItem: (key: string, _item: WarmSkinnedMesh, _sources: () => readonly SkinnedMeshSource[] | null): WarmItem => ({ key, build: () => null }),
+    };
+  }
+
+  /**
+   * Before `frame_begin`, before the World's row writer counts the rows still to be made: holds what each drawable
+   * draws from the shared rows, so its mesh, its material run and its batch are counted and made with the World's.
+   */
+  hold(): void {
+    const shared = this.shared, drawn = this.drawn;
+    if (shared === null) return;
+    for (let i = 0; i < drawn.length; i++) {
+      const s = drawn[i]!;
+      if (!s.dirtyBatch) continue;
+      const flags = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN | (s.casts ? BATCH_FLAGS.CAST_SHADOW : 0) | (s.receives ? BATCH_FLAGS.RECEIVE_SHADOW : 0);
+      const model: ModelMesh = s.source.model;
+      // what it draws now is held before what it drew is let go, so the rows it keeps are not freed between
+      const batch = shared.hold(model, [model], s.paths, flags, false);
+      if (s.batch !== null) shared.drop(s.batch);
+      s.batch = batch;
+      s.held = flags;
+      s.dirtyBatch = false;
+      // the drawable names the batch and its materials again, and the skin instance its mesh
+      s.dirtyFlags = s.dirtySkin = true;
+    }
+  }
+
+  /** Before `frame_begin`, beside the World's rows (`others` drawables): raises the capacities this part's rows need. */
+  prepare(capacities: FrameCapacities, settings: FrameInputs, others: number): void {
+    const drawn = this.drawn;
+    if (this.shared === null || drawn.length === 0) return;
+    capacities.drawables = Math.max(capacities.drawables, others + drawn.length);
+    capacities.skinInstances = Math.max(capacities.skinInstances ?? 0, drawn.length);
+    capacities.morphWeights = Math.max(capacities.morphWeights ?? 0, this.morphs);
+    settings.morphWeightCount = Math.max(settings.morphWeightCount ?? 0, this.morphs);
+  }
+
+  /** Between `frame_begin` and `plan`, after the shared rows were made: the rows that are missing or changed, and the list. */
+  write(): void {
+    const drawn = this.drawn;
+    if (this.shared === null || drawn.length === 0) return;
+    const host = this.host, d = host.drawables, w = host.meshes;
+    if (!this.placed) {
+      let at = 0;
+      for (let i = 0; i < drawn.length; i++) {
+        const s = drawn[i]!;
+        if (s.morphFirst !== at) s.dirtySkin = true;
+        s.morphFirst = at;
+        at += s.weights.length;
+      }
+      this.placed = true;
+    }
+    for (let i = 0; i < drawn.length; i++) {
+      const s = drawn[i]!, batch = s.batch;
+      if (batch === null || batch.handle === 0 || batch.run.handles.length === 0) continue;
+      if (s.skin === 0 && (s.skin = host.alloc(SKIN_INSTANCE.id)) === 0) continue;
+      if (s.handle === 0) {
+        if ((s.handle = d.create(0)) === 0) continue;
+        d.setOcclusion(s.handle, OCCLUSION_ROLE_NONE, 0);
+        s.dirtyFlags = s.dirtyMatrix = s.dirtySkin = true;
+      }
+      const palette = this.palettes[s.palette] ?? null;
+      if (s.dirtySkin || (palette !== null && palette.version !== s.paletteVersion)) {
+        const row = w.markWritten(SKIN_INSTANCE, s.skin);
+        if (row !== 0) {
+          const t = host.table(SKIN_INSTANCE), laid = palette !== null && palette.offset > 0;
+          t.flags[row] = SKIN_FLAGS.LIVE;
+          t.mesh[row] = batch.mesh.handle;
+          t.palette[row] = laid ? palette.offset : 0;
+          t.joints[row] = laid ? palette.joints : 0;
+          t.morphFirst[row] = s.morphFirst;
+          t.morphCount[row] = s.weights.length;
+          t.owner[row] = 0;
+          w.setSkin(s.handle, laid ? palette.offset : 0, row);
+          s.paletteVersion = palette?.version ?? -1;
+          s.dirtySkin = false;
+        }
+      }
+      if (s.dirtyFlags) {
+        const row = batch.handle & HANDLE_INDEX_MASK;
+        this.levelRows.fill(row);
+        this.casterRows.fill(s.casts ? row : 0);
+        d.setLevels(s.handle, this.levelRows, this.casterRows, batch.mesh.handle & HANDLE_INDEX_MASK);
+        d.setMaterials(s.handle, batch.run.handles[0]! & HANDLE_INDEX_MASK, batch.run.handles.length);
+        let flags: number = DRAWABLE_FLAGS.LIVE;
+        if (s.enabled) flags |= DRAWABLE_FLAGS.VISIBLE;
+        if (s.casts) flags |= DRAWABLE_FLAGS.CAST_SHADOW;
+        if (s.receives) flags |= DRAWABLE_FLAGS.RECEIVE_SHADOW;
+        d.setFlags(s.handle, flags, (1 << s.layer) >>> 0, NO_VIS_SLOT, s.sortId, 0, 0);
+        s.dirtyFlags = false;
+      }
+      if (s.dirtyMatrix) {
+        host.transforms.writeWorld(s.handle, s.matrix, 0);
+        s.dirtyMatrix = false;
+      }
+    }
+    // the list, whole, as it is every frame (the core reads `morphWeightCount` rows of it from row 0)
+    if (this.morphs !== 0) {
+      const weight = host.table(MORPH_WEIGHT).weight;
+      for (let i = 0; i < drawn.length; i++) {
+        const s = drawn[i]!;
+        if (s.weights.length !== 0 && s.morphFirst + s.weights.length <= weight.length) weight.set(s.weights, s.morphFirst);
+      }
+    }
+  }
+
+  /** A drawable goes: its rows are given back and what it held of the shared rows is let go. */
+  remove(s: Skinned): void {
+    const at = this.drawn.indexOf(s);
+    if (at < 0) return;
+    this.drawn.splice(at, 1);
+    this.morphs -= s.weights.length;
+    this.placed = false;
+    this.free(s);
+  }
+
+  /** The World's rows are let go (`RowWriter.releaseWorld`): this part's rows go with them, to be made again for the next. */
+  release(): void {
+    for (const s of this.drawn) this.free(s);
+  }
+
+  /** The surface's core went (`RowWriter.dispose`): its rows went with it, so nothing is freed. */
+  forget(): void {
+    for (const s of this.drawn) {
+      s.handle = s.skin = 0;
+      s.batch = null;
+      s.dirtyBatch = true;
+    }
+    this.shared = null;
+  }
+
+  private free(s: Skinned): void {
+    const host = this.host;
+    if (s.handle !== 0) host.drawables.release(s.handle);
+    if (s.skin !== 0) host.free(SKIN_INSTANCE.id, s.skin);
+    if (s.batch !== null) this.shared?.drop(s.batch);
+    s.handle = s.skin = 0;
+    s.batch = null;
+    s.dirtyBatch = true;
+    s.morphFirst = -1;
+  }
+
+  private makePalette(): PaletteId {
+    const made: Palette = { offset: -1, joints: 0, version: 0 };
+    const id = this.freePalettes.pop() ?? this.palettes.length;
+    this.palettes[id] = made;
+    return id as PaletteId;
+  }
+
+  private writePalette(id: PaletteId, matrices: Float32Array): void {
+    const palette = this.palettes[id], arena = this.host.palettes;
+    const joints = Math.floor(matrices.length / PALETTE_JOINT_FLOATS);
+    if (!palette || joints === 0) return;
+    if (palette.offset < 0 || palette.joints !== joints) {
+      if (palette.offset > 0) arena.free(palette.offset);
+      palette.offset = arena.allocate(joints);
+      palette.joints = joints;
+      palette.version++;
+      // (the arena is full: the skin instances that name the palette name none, and draw their rest pose)
+      if (palette.offset < 0) return;
+    }
+    arena.writePalette(palette.offset, matrices, 0, joints);
+  }
+
+  private freePalette(id: PaletteId): void {
+    const palette = this.palettes[id];
+    if (!palette) return;
+    if (palette.offset > 0) this.host.palettes.free(palette.offset);
+    this.palettes[id] = null;
+    this.freePalettes.push(id);
+    // a drawable that still names it names none from its next write
+    for (const s of this.drawn) if (s.palette === id) s.dirtySkin = true;
+  }
+
+  /** Every palette still laid out (the feature's own `dispose` frees its own first) and every drawable's rows. */
+  dispose(): void {
+    for (const s of [...this.drawn]) this.remove(s);
+    for (let id = 1; id < this.palettes.length; id++) if (this.palettes[id]) this.freePalette(id as PaletteId);
+  }
+}
+
+const byHost = new WeakMap<CoreHost, SkinRows>();
+
+/** The skinned rows of `host`'s core, made at the first ask: the drawer's and the World's row writer's are the same. */
+export function skinRows(host: CoreHost): SkinRows {
+  let rows = byHost.get(host);
+  if (rows === undefined) byHost.set(host, (rows = new SkinRows(host)));
+  return rows;
+}
+
+/** `feature` with `after` run once, after its own `dispose`. */
+function disposingAfter(feature: RenderFeature, after: () => void): RenderFeature {
+  const dispose = feature.dispose;
+  let disposed = false;
+  feature.dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    dispose.call(feature);
+    after();
+  };
+  return feature;
+}
+
+/** The skinning drawer's core half: `registerBuiltinDrawer("skinning", () => import("./skinDrawer").then((m) => m.skinDrawer))`. */
+export const skinDrawer: BuiltinDrawerFactory<"skinning"> = (context, options) => {
+  const rows = skinRows(context.host);
+  return disposingAfter(options.feature(rows.port()), () => rows.dispose());
+};

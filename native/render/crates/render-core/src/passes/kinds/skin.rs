@@ -1,21 +1,716 @@
-//! The skin kernel: the skinned and morphed vertex stream, written by a compute pass before the shadow maps (a skinned mesh's casters read it too) (task D14). **A stub** (CM3's seam S0c): it holds the
-//! module's place in the table (`super::BuiltIn`), its pass name (`pass_name::SKIN`, which `PassRecord.ts` reports
-//! under), its key kind and its range of pipeline keys (`keys::Pass::Skin`), and declares and draws nothing.
-//! Task D14 fills this file and no other in `passes/`: its passes before `keys::Pass::Shadows`'s
-//! ([`Kind::setup`], [`Kind::passes_wanted`], [`Kind::execute`]), and the skinned stream: vertex buffer 1 of its draws (`Kind::stream_layout`) and a `Vertex` chunk.
+//! Skinned and morphed meshes (task D14 part 1; `crate::skin` holds the kernel, its records and its sources;
+//! `layouts.md` section 21 is the contract): each live row of the skin instance table (21) has a range of the
+//! kind's output buffers, a compute pass before the shadow maps deforms its vertices into it once a frame, and the
+//! ranges of its drawables' batches are claimed before the mesh kinds and drawn with the kind's chunks, which read
+//! each vertex's deformed position, normal and tangent there in place of the mesh's own (Unreal's GPU skin cache;
+//! it replaces Babylon's `skinnedMeshes.ts` and `builtinSkinning.ts`).
+//!
+//! # The outputs
+//!
+//! Three buffers of the kind's own, read by the draws as the kind's data (group 2, bindings 8 to 10):
+//! - **now**: `SKIN_OUTPUT_STRIDE` (48) bytes a vertex: position, normal, tangent;
+//! - **previous**: 16 bytes a vertex: the position of the frame before (ruling R138: the motion vectors of a
+//!   skinned mesh are not traded for the memory);
+//! - **firsts**: a word an entry of the casters stage's instance streams: the entry's first output vertex.
+//!
+//! And two more for the casters, by the same entries: **worlds** (64 bytes) and **fades** (4), copies of the
+//! stage's `inst_world` and `inst_fade`. A shadow pass uploads its own from a base of its own (the lowest entry
+//! its rows draw) and counts a record's first instance from it, which no kind is told; a table by entry is only
+//! read right by a record whose instances are the kind's own buffers (`Instances::Buffers`), counted from 0.
+//!
+//! A skin instance's **range** is its level-0 mesh's vertex count, from a first vertex it keeps for as long as it
+//! lives (`skin::ranges`), so the frame before's position is where the kernel finds it. Vertex 0 is no instance's:
+//! a first vertex of 0 means "none", and the chunk then keeps the mesh's own vertex, the rest pose.
+//!
+//! **A view's draw** is the mesh kinds' own, record for record (`mesh::view_range_from`), but each instance's
+//! record carries its first output vertex above the geometry flags (`skin::layout::FIRST_SHIFT`), and the draw
+//! names the three buffers. **A caster's draw** is the mesh kinds' too (`mesh::caster_range_from`); its instances
+//! are the casters stage's entries, so their first vertices are in **firsts**, written in the frame pass. The
+//! mesh's own streams stay bound in both: the rest position is what a hashed cutout hashes (K30).
+//!
+//! # Previous is current (R138)
+//!
+//! A run is **seeded** (`skin::layout::RUN_SEED`) until the kernel has written its range once: the frame a skin
+//! first appears, the frame after a device is made again (every range is given again), and a range given to
+//! another skin. The kernel then writes the position it deforms as the previous one.
+//!
+//! # What is drawn deformed, and when
+//!
+//! An instance is drawn deformed once the kernel has written its range. In its first frame it is drawn deformed
+//! too when the kernel ran the frame before and already deforms another instance of the same mesh (so its sources
+//! are where the kernel reads, and the pass before the shadow maps writes the range before any draw reads it);
+//! otherwise it draws its rest pose for that frame. Once the outputs are there every range of a mesh with joints
+//! or morphs is the kind's, deformed or not (an instance with no first vertex keeps the mesh's own vertex in the
+//! kind's chunk), so a mesh does not change pipelines when its first deformed frame comes; until they are, and
+//! when the device has no memory for them, such a range is the mesh kinds'.
+//!
+//! # The buffers grow with content (task Q34's scope)
+//!
+//! The frame pass asks for larger outputs when the live instances' vertices do not fit: a power of two of
+//! vertices, made in one memory scope, whose answer is taken once a frame. Until the device says it made them
+//! the instances with no range draw their rest pose; then what the old buffers held is copied across, after the
+//! frame's kernel, and the next frame draws from the new ones. Buffers the device had no memory for are named
+//! once (`skin`, by the vertices asked), given up, and not asked for again until the vertices needed are another
+//! number (content came or went): the instances without a range keep their rest pose, the others their ranges.
+//!
+//! # A steady frame allocates nothing
+//!
+//! The lists are sized at `reserve` (by `Capacities.skin_instances` and `Capacities.instances`) and when the
+//! outputs grow (the work list, by the vertices they hold).
 
-use render_abi::tables::pass_name;
+use alloc::vec::Vec;
 
-use super::{key, Kind};
+use render_abi::tables::{mesh_streams, pass_name, skin_flags, SKIN_OUTPUT_STRIDE};
+use render_abi::{Capacities, Drawable, Instance, Mesh, MorphWeight, SkinInstance};
+use render_device::{
+    buffer_usage, BufferCopy, ComputePipelineDesc, Device, DeviceError, ScopeAnswer, ScopeId, ShaderId,
+    DISPATCH_GROUPS_MOST,
+};
+
+use super::mesh::{self, Records};
+use super::{
+    key, Buffer, BufferSlot, CasterPlan, DataLayout, DrawRecord, Hook, Hooks, Instances, Kind, Range, Run, Setup,
+    ViewPlan,
+};
+use crate::gpu::{Label, PooledBuffer, KEEP_FRAMES};
+use crate::graph::spec::{Args, Given, Repeat, SpecRun};
+use crate::graph::{BufferDecl, GraphState, PassId};
+use crate::passes::CoreFrame;
 use crate::pipeline::keys::Pass;
+use crate::scene::handles::index_of;
+use crate::skin::layout::*;
+use crate::skin::ranges::Ranges;
+use crate::skin::sources::Bound;
+use crate::skin::{kernels, FRAME_PASS, LABEL, PALETTE, RUNS, SPEC, WEIGHTS, WORK};
+use crate::{FrameContext, Status};
 
-/// The skin kernel.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Skin;
+/// Vertices the outputs hold at least once they are made.
+pub const VERTICES_LEAST: u32 = 4096;
+/// Vertices the outputs hold at most: 128 MiB of **now** (the largest storage binding a WebGPU device must take),
+/// which is also under what an instance's record can name (`skin::layout::VERTICES_MOST`).
+pub const OUT_VERTICES_MOST: u32 = (128 << 20) / SKIN_OUTPUT_STRIDE;
+
+/// What the outputs' refusals are said under (`crate::refused`).
+const SKIN: &str = "skin";
+
+/// A skin instance's range of the outputs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Slot {
+    /// The first vertex; 0 with `count` 0: the row has no range.
+    first: u32,
+    count: u32,
+    /// The mesh handle the range was given for.
+    mesh: u32,
+    /// The kernel wrote the range, on this device, since it was given.
+    written: bool,
+    /// The frame's run of it has its sources: written when the kernel runs.
+    pending: bool,
+}
+
+/// The output buffers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Out {
+    now: PooledBuffer,
+    previous: PooledBuffer,
+    /// The casters' three: **firsts**, **worlds**, **fades**.
+    casters: [PooledBuffer; 3],
+    /// Vertices **now** and **previous** hold.
+    capacity: u32,
+    /// Entries each of the casters' three holds.
+    entries: u32,
+}
+
+/// The casters' buffers: their place in [`Out::casters`], the last word of their label, and their bytes an entry.
+const FIRSTS: usize = 0;
+const WORLDS: usize = 1;
+const FADES: usize = 2;
+const CASTERS: [(&str, u64); 3] = [("firsts", 4), ("worlds", 64), ("fades", 4)];
+
+/// Larger outputs the device has not answered for.
+#[derive(Clone, Copy, Debug)]
+struct Asked {
+    scope: ScopeId,
+    out: Out,
+}
+
+/// The skin kind.
+#[derive(Debug, Default)]
+pub struct Skin {
+    run: SpecRun,
+    frame_pass: PassId,
+    /// The ranges, by skin instance row.
+    slots: Vec<Slot>,
+    ranges: Ranges,
+    /// The frame's runs and work, as uploaded.
+    runs: Vec<u32>,
+    work: Vec<u32>,
+    /// The casters' first vertices, by entry of the casters stage's streams, and the entries the frame's skinned
+    /// ranges are in: from `firsts_low` up to `firsts_used`.
+    firsts: Vec<u32>,
+    firsts_used: usize,
+    firsts_low: usize,
+    out: Option<Out>,
+    asked: Option<Asked>,
+    /// The vertices needed when the device last had no memory for the outputs, and the frame it said so in: they
+    /// are asked for again when the need is another (and the pool has let the buffers given up go).
+    refused: Option<(u64, u32)>,
+    /// The device the buffers and the ranges are of.
+    epoch: u32,
+    /// The frame the kind last began.
+    frame: Option<u32>,
+    /// The frame whose setup declared the frame pass, and whether it declared the kernel.
+    declared: Option<u32>,
+    kernel: bool,
+    /// The sources' buffer as the last frame pass found it: what the next setup gives the kernel.
+    sources: Option<Bound>,
+    /// ... and as this frame's setup gave it.
+    given: Option<Bound>,
+    /// The frame the kernel last ran in.
+    ran: Option<u32>,
+    /// Vertices of live instances with no range, at the last setup.
+    wanted: u32,
+    /// The workgroups the last setup counted.
+    groups: u32,
+    /// Vertices the kernel deformed in the last frame it ran, and frames it ran, since the kind was made.
+    skinned: u32,
+    kernel_frames: u32,
+}
+
+fn bytes<T: Copy>(values: &[T]) -> &[u8] {
+    // SAFETY: only called with `u32`, `f32` and arrays of `f32`: no padding, and `u8` has no alignment to meet
+    // (the targets are little-endian: wasm, and the hosts the tests run on).
+    unsafe { core::slice::from_raw_parts(values.as_ptr().cast(), core::mem::size_of_val(values)) }
+}
+
+/// The level-0 mesh and its vertex count of skin instance row `row`, when the row is live and its mesh has
+/// vertices.
+fn live(frame: &FrameContext, row: usize) -> Option<(u32, u32)> {
+    let skins = frame.scene.skin_instances();
+    let meshes = frame.scene.meshes();
+    // SAFETY: read between the plan that published the tables and the frame's last pass; nothing writes them.
+    let (flags, of_mesh, counts) = unsafe {
+        (
+            skins.column(SkinInstance::flags),
+            skins.column(SkinInstance::mesh),
+            meshes.column(Mesh::vertex_count),
+        )
+    };
+    if row == 0 || flags.get(row).is_none_or(|flags| flags & skin_flags::LIVE == 0) {
+        return None;
+    }
+    let mesh = *of_mesh.get(row)?;
+    let vertices = *counts.get(index_of(mesh) as usize)?;
+    (mesh != 0 && vertices != 0).then_some((mesh, vertices))
+}
+
+/// The skin instance row drawable row `drawable` names; 0: none.
+fn skin_of(frame: &FrameContext, drawable: u32) -> u32 {
+    let drawables = frame.scene.drawables();
+    // SAFETY: as `live`'s.
+    let rows = unsafe { drawables.column(Drawable::skin_mesh_instance) };
+    rows.get(drawable as usize).copied().unwrap_or(0)
+}
+
+/// The vertices of the mesh of batch row `batch`, when it has joints or morphs.
+fn skinned_mesh(frame: &FrameContext, batch_mesh: &[u32], mesh_streams_of: &[u16], batch: u32) -> Option<u32> {
+    let handle = *batch_mesh.get(batch as usize)?;
+    let row = index_of(handle) as usize;
+    let streams = *mesh_streams_of.get(row)?;
+    if row == 0 || streams & (mesh_streams::JOINTS | mesh_streams::MORPHS) == 0 {
+        return None;
+    }
+    let meshes = frame.scene.meshes();
+    // SAFETY: as `live`'s.
+    let counts = unsafe { meshes.column(Mesh::vertex_count) };
+    counts.get(row).copied()
+}
+
+/// A view's records of a skinned range: the mesh kinds' ([`mesh::Packed`]), each carrying its instance's first
+/// output vertex above the geometry flags, and the draw naming the kind's buffers.
+struct Skinned<'a> {
+    kind: &'a mut Skin,
+    vertices: u32,
+    data: [BufferSlot; 3],
+}
+
+impl Records for Skinned<'_> {
+    fn pack(&mut self, plan: &mut ViewPlan<'_>, range: &Range, flags: u32, batch_bits: u16) -> (u32, u32, u8) {
+        let c = plan.tables;
+        let first = range.first as usize;
+        let end = (first + range.count as usize).min(c.inst_row.len());
+        let (mut start, mut count, mut kinds) = (0u32, 0u32, 0u8);
+        for entry in first.min(end)..end {
+            let skin = skin_of(plan.frame, c.inst_row[entry]);
+            let vertex = self.kind.first_of(plan.frame, skin, self.vertices, true);
+            let word = (flags & FLAGS_MASK) | vertex << FIRST_SHIFT;
+            // (an entry the view does not see packs nothing; the entries seen pack one after another)
+            let (at, packed, handed) = plan.pack_batch(entry as u32, 1, word, batch_bits);
+            if packed == 0 {
+                continue;
+            }
+            if count == 0 {
+                start = at;
+            }
+            count += packed;
+            kinds |= handed;
+        }
+        (start, count, kinds)
+    }
+
+    fn draw(&mut self, record: DrawRecord, first: u32, count: u32) -> DrawRecord {
+        record
+            .with_instances(Instances::Packed { first, count })
+            .with_data(&self.data)
+    }
+}
 
 impl Skin {
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Shadows;
+
+    /// Vertices the kernel deformed in the last frame it ran.
+    pub fn skinned(&self) -> u32 {
+        self.skinned
+    }
+
+    /// Frames the kernel ran in, since the kind was made.
+    pub fn kernel_frames(&self) -> u32 {
+        self.kernel_frames
+    }
+
+    /// Vertices the outputs hold; 0 while there are none.
+    pub fn capacity(&self) -> u32 {
+        self.out.map_or(0, |out| out.capacity)
+    }
+
+    /// The first output vertex of skin instance row `row`, and whether the kernel wrote its range; `None` while
+    /// the row has no range.
+    pub fn range_of(&self, row: u32) -> Option<(u32, bool)> {
+        let slot = self.slots.get(row as usize)?;
+        (slot.count != 0).then_some((slot.first, slot.written))
+    }
+
+    /// The frame's runs and work, as the frame pass uploaded them.
+    pub fn runs(&self) -> &[u32] {
+        &self.runs
+    }
+
+    pub fn work(&self) -> &[u32] {
+        &self.work
+    }
+
+    /// The casters' first vertices the frame wrote, by entry of the casters stage's streams.
+    pub fn caster_firsts(&self) -> &[u32] {
+        let used = self.firsts_used.min(self.firsts.len());
+        &self.firsts[self.firsts_low.min(used)..used]
+    }
+
+    /// Once a frame, before anything of it is planned: another device holds nothing of the one before's.
+    fn begin(&mut self, frame: &FrameContext) {
+        let number = frame.settings.frame;
+        if self.frame == Some(number) && self.epoch == frame.device_epoch {
+            return;
+        }
+        self.frame = Some(number);
+        if self.epoch != frame.device_epoch {
+            // (nothing is released: the pool dropped what it held with the device, and the scope went with it)
+            self.epoch = frame.device_epoch;
+            self.out = None;
+            self.asked = None;
+            self.refused = None;
+            self.sources = None;
+            self.given = None;
+            self.ran = None;
+            self.ranges.clear();
+            self.slots.fill(Slot::default());
+        }
+        let used = self.firsts_used.min(self.firsts.len());
+        self.firsts[..used].fill(0);
+        self.firsts_used = 0;
+        self.firsts_low = usize::MAX;
+    }
+
+    /// Whether the kernel ran in the frame before this one, on this device: its pipeline is made, so the frame's
+    /// pass writes before any draw reads.
+    fn warm(&self, frame: &FrameContext) -> bool {
+        self.ran == Some(frame.settings.frame.wrapping_sub(1))
+    }
+
+    /// Gives row `row`'s range back.
+    fn give(&mut self, row: usize) {
+        let slot = &mut self.slots[row];
+        if slot.count != 0 {
+            self.ranges.give(slot.first);
+        }
+        *slot = Slot::default();
+    }
+
+    /// The range of row `row` for a live instance of `mesh` with `vertices` vertices: the one it has, or, where
+    /// `may_take`, a new one. False when it has none.
+    fn hold(&mut self, row: usize, mesh: u32, vertices: u32, may_take: bool) -> bool {
+        let slot = self.slots[row];
+        if slot.count != 0 && (slot.mesh != mesh || slot.count != vertices) {
+            // (another mesh, or the mesh allocated again with other vertices: its range is not this one)
+            self.give(row);
+        }
+        if self.slots[row].count != 0 {
+            return true;
+        }
+        let Some(out) = self.out else {
+            return false;
+        };
+        if !may_take {
+            return false;
+        }
+        let Some(first) = self.ranges.take(vertices, 1, out.capacity) else {
+            return false;
+        };
+        self.slots[row] = Slot {
+            first,
+            count: vertices,
+            mesh,
+            written: false,
+            pending: false,
+        };
+        true
+    }
+
+    /// The first output vertex an instance of skin instance row `skin` is drawn from, in a draw of a mesh of
+    /// `vertices` vertices; 0: it draws its rest pose (the module's notes say when).
+    fn first_of(&mut self, frame: &FrameContext, skin: u32, vertices: u32, may_take: bool) -> u32 {
+        let row = skin as usize;
+        if row >= self.slots.len() {
+            return 0;
+        }
+        let Some((mesh, of_skin)) = live(frame, row) else {
+            return 0;
+        };
+        // (a level's mesh shares level 0's vertices: one with another count is not this skin's)
+        if of_skin != vertices || !self.hold(row, mesh, of_skin, may_take) {
+            return 0;
+        }
+        let slot = self.slots[row];
+        if slot.written {
+            return slot.first;
+        }
+        // its first frame: the kernel is warm, deforms the mesh already, and (once the frame is set up) is declared
+        let sourced = self.warm(frame)
+            && (may_take || self.kernel)
+            && self.slots.iter().any(|other| other.written && other.mesh == mesh);
+        if sourced {
+            slot.first
+        } else {
+            0
+        }
+    }
+
+    /// Each live row its range, and the vertices of those there is no room for.
+    fn sweep(&mut self, frame: &FrameContext) {
+        self.wanted = 0;
+        self.groups = 0;
+        for row in 1..self.slots.len() {
+            match live(frame, row) {
+                Some((mesh, vertices)) => {
+                    if !self.hold(row, mesh, vertices, true) {
+                        self.wanted = self.wanted.saturating_add(vertices);
+                    }
+                }
+                None => self.give(row),
+            }
+            self.groups += self.slots[row].count.div_ceil(WORKGROUP);
+        }
+    }
+
+    /// The frame's runs and work, and their upload with the palette and the weights.
+    fn upload<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) -> Status {
+        let context = &*frame.frame;
+        let skins = context.scene.skin_instances();
+        let weights = context.scene.morph_weights();
+        // SAFETY: read between the plan that published the tables and the frame's last pass; nothing writes them.
+        let (palettes, joints, morph_firsts, morph_counts, weight, palette) = unsafe {
+            (
+                skins.column(SkinInstance::palette),
+                skins.column(SkinInstance::joints),
+                skins.column(SkinInstance::morph_first),
+                skins.column(SkinInstance::morph_count),
+                weights.column(MorphWeight::weight),
+                context.skin.palettes.get(),
+            )
+        };
+        let weight_count = (context.settings.morph_weight_count as usize).min(weight.len());
+        let palette_joints = context.skin.joints.min((palette.len() / PALETTE_FLOATS) as u32);
+        let given = self.given.unwrap_or_default();
+        self.runs.clear();
+        self.work.clear();
+        let mut skinned = 0u32;
+        for row in 1..self.slots.len() {
+            let slot = self.slots[row];
+            if slot.count == 0 {
+                continue;
+            }
+            // the mesh's words, where the buffer the kernel was given holds them
+            let source = frame
+                .geometry
+                .skin_source(index_of(slot.mesh), slot.mesh)
+                .filter(|source| source.shape.vertices == slot.count && source.born <= given.generation);
+            let index = (self.runs.len() / RUN_WORDS) as u32;
+            let mut run = [0u32; RUN_WORDS];
+            if let Some(source) = source {
+                let first_joint = palettes.get(row).copied().unwrap_or(0);
+                let count = u32::from(joints.get(row).copied().unwrap_or(0));
+                let has_palette = first_joint != 0 && first_joint.saturating_add(count) <= palette_joints;
+                let first_weight = morph_firsts.get(row).copied().unwrap_or(0);
+                let targets = u32::from(morph_counts.get(row).copied().unwrap_or(0))
+                    .min(source.shape.targets)
+                    .min((weight_count as u32).saturating_sub(first_weight));
+                run[RUN_VERTICES] = slot.count;
+                run[RUN_AT] = source.at;
+                run[RUN_STRIDE] = source.shape.stride;
+                run[RUN_NORMAL] = source.shape.normal;
+                run[RUN_TANGENT] = source.tangents;
+                run[RUN_JOINTS] = source.joints;
+                run[RUN_INFLUENCES] = source.shape.influences;
+                run[RUN_MORPHS] = if targets == 0 { NONE } else { source.morphs };
+                run[RUN_TARGETS] = targets;
+                run[RUN_PALETTE] = if has_palette { first_joint } else { 0 };
+                run[RUN_PALETTE_JOINTS] = count;
+                run[RUN_WEIGHTS] = first_weight;
+                run[RUN_OUT] = slot.first;
+                run[RUN_FLAGS] = if slot.written { 0 } else { RUN_SEED };
+                skinned = skinned.saturating_add(slot.count);
+            }
+            self.slots[row].pending = source.is_some();
+            // (the lists were sized for every range the outputs hold: nothing is left out)
+            if self.runs.capacity() - self.runs.len() < RUN_WORDS {
+                break;
+            }
+            self.runs.extend_from_slice(&run);
+            for group in 0..slot.count.div_ceil(WORKGROUP) {
+                if self.work.capacity() - self.work.len() < WORK_WORDS {
+                    break;
+                }
+                self.work.extend_from_slice(&[index, group * WORKGROUP]);
+            }
+        }
+        self.skinned = skinned;
+        let Some(targets) = frame.graph.targets(self.frame_pass) else {
+            return Status::Ok;
+        };
+        let device = &mut *frame.device;
+        let mut ok = true;
+        let mut put = |name: &str, data: &[u8]| {
+            if let Some(buffer) = targets.buffer(name) {
+                ok &= data.is_empty() || device.buffer_write(buffer.id, 0, data).is_ok();
+            }
+        };
+        put(PALETTE, bytes(&palette[..palette_joints as usize * PALETTE_FLOATS]));
+        put(WEIGHTS, bytes(&weight[..weight_count]));
+        put(RUNS, bytes(&self.runs));
+        put(WORK, bytes(&self.work));
+        if ok {
+            Status::Ok
+        } else {
+            Status::Device
+        }
+    }
+
+    /// Once a frame, after the kernel: what the device said of the outputs asked for, and larger ones when the
+    /// live instances' vertices do not fit.
+    fn look_after<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) {
+        if let Some(asked) = self.asked {
+            match frame.device.scope_take(asked.scope) {
+                ScopeAnswer::Waiting => {}
+                ScopeAnswer::Made => {
+                    self.asked = None;
+                    self.adopt(frame, asked.out);
+                }
+                ScopeAnswer::NoMemory => {
+                    self.asked = None;
+                    self.give_up(frame, asked.out);
+                }
+            }
+        }
+        let capacity = self.capacity();
+        let need = u64::from(self.ranges.end().max(1)) + u64::from(self.wanted);
+        if self.wanted == 0 || self.asked.is_some() || need <= u64::from(capacity) {
+            return;
+        }
+        let number = frame.frame.settings.frame;
+        if self
+            .refused
+            .is_some_and(|(refused, at)| refused == need || number.wrapping_sub(at) <= KEEP_FRAMES)
+        {
+            return;
+        }
+        let vertices = (need.next_power_of_two().max(u64::from(VERTICES_LEAST))).min(u64::from(OUT_VERTICES_MOST)) as u32;
+        if u64::from(vertices) < need {
+            self.refused = Some((need, number));
+            frame.frame.results.push_refused(
+                SKIN,
+                OUT_VERTICES_MOST,
+                format_args!(
+                    "skinned meshes draw their rest pose: {need} skin output vertices are past the {OUT_VERTICES_MOST} one buffer holds"
+                ),
+            );
+            return;
+        }
+        // the work list's room for every range the new outputs can hold (the only place the kind allocates after
+        // `reserve`: when content grows)
+        let groups = vertices as usize / WORKGROUP as usize + self.slots.len();
+        if self.work.try_reserve(groups * WORK_WORDS).is_err() {
+            return;
+        }
+        let entries = self.firsts.len().max(1) as u32;
+        let device = &mut *frame.device;
+        // (with too many scopes waiting they are made without one, and taken as made)
+        let scope = device.scope_open().unwrap_or(ScopeId::NULL);
+        let usage = buffer_usage::STORAGE | buffer_usage::COPY_DST | buffer_usage::COPY_SRC;
+        let now = frame
+            .gpu
+            .buffer(device, Label::new("skin", "kernel", "now"), u64::from(vertices) * u64::from(SKIN_OUTPUT_STRIDE), usage);
+        let previous = frame
+            .gpu
+            .buffer(device, Label::new("skin", "kernel", "previous"), u64::from(vertices) * u64::from(PREVIOUS_STRIDE), usage);
+        // the casters' buffers keep their size: the ones there are, when there are
+        let kept = self.out.filter(|out| out.entries == entries).map(|out| out.casters);
+        let casters = match kept {
+            Some(casters) => casters.map(Ok),
+            None => CASTERS.map(|(name, bytes)| {
+                frame.gpu.buffer(
+                    device,
+                    Label::new("skin", "kernel", name),
+                    u64::from(entries) * bytes,
+                    buffer_usage::STORAGE | buffer_usage::COPY_DST,
+                )
+            }),
+        };
+        device.scope_close();
+        match (now, previous, casters) {
+            (Ok(now), Ok(previous), [Ok(firsts), Ok(worlds), Ok(fades)]) => {
+                self.asked = Some(Asked {
+                    scope,
+                    out: Out {
+                        now,
+                        previous,
+                        casters: [firsts, worlds, fades],
+                        capacity: vertices,
+                        entries,
+                    },
+                });
+            }
+            (now, previous, casters) => {
+                // refused at the call: what was made goes back, and the size is not asked for again
+                device.scope_forget(scope);
+                for buffer in [now, previous].into_iter().flatten() {
+                    frame.gpu.buffer_release(buffer);
+                }
+                if kept.is_none() {
+                    for buffer in casters.into_iter().flatten() {
+                        frame.gpu.buffer_release(buffer);
+                    }
+                }
+                self.refuse(frame, vertices);
+            }
+        }
+    }
+
+    /// The casters' buffers of the frame: the first vertices, the matrices and the fades of the entries the skinned
+    /// ranges drew, from the lowest to the highest (the entries between are written and not read).
+    fn write_casters<D: Device>(&self, frame: &mut CoreFrame<'_, D>, out: &Out) -> Result<(), DeviceError> {
+        let (low, high) = (self.firsts_low, self.firsts_used.min(self.firsts.len()));
+        if low >= high {
+            return Ok(());
+        }
+        let Some(instances) = frame.frame.scene.instances(frame.frame.casters.instances) else {
+            return Ok(());
+        };
+        // SAFETY: as `live`'s.
+        let (worlds, fades) = unsafe { (instances.column(Instance::inst_world), instances.column(Instance::inst_fade)) };
+        if worlds.len() < high || fades.len() < high {
+            return Ok(());
+        }
+        let at = low as u64;
+        let device = &mut *frame.device;
+        device.buffer_write(out.casters[FIRSTS].id, at * 4, bytes(&self.firsts[low..high]))?;
+        device.buffer_write(out.casters[WORLDS].id, at * 64, bytes(&worlds[low..high]))?;
+        device.buffer_write(out.casters[FADES].id, at * 4, bytes(&fades[low..high]))
+    }
+
+    /// The outputs the device made: what the old ones held is copied across (after the frame's kernel wrote
+    /// them), and the next frame draws from the new ones.
+    fn adopt<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>, out: Out) {
+        if let Some(old) = self.out {
+            let held = u64::from(self.ranges.end());
+            let device = &mut *frame.device;
+            let mut copied = held == 0;
+            if !copied {
+                if let Ok(encoder) = device.encoder_begin(LABEL) {
+                    let mut ok = true;
+                    for (from, to, stride) in [
+                        (old.now, out.now, u64::from(SKIN_OUTPUT_STRIDE)),
+                        (old.previous, out.previous, u64::from(PREVIOUS_STRIDE)),
+                    ] {
+                        ok &= device
+                            .buffer_copy(
+                                encoder,
+                                &BufferCopy {
+                                    source: from.id,
+                                    source_offset: 0,
+                                    destination: to.id,
+                                    destination_offset: 0,
+                                    size: held * stride,
+                                },
+                            )
+                            .is_ok();
+                    }
+                    copied = device.submit(encoder).is_ok() && ok;
+                }
+            }
+            if !copied {
+                // nothing of the frame before is in the new ones: every range is seeded again
+                for slot in &mut self.slots {
+                    slot.written = false;
+                }
+            }
+            frame.gpu.buffer_release(old.now);
+            frame.gpu.buffer_release(old.previous);
+            if old.casters != out.casters {
+                for buffer in old.casters {
+                    frame.gpu.buffer_release(buffer);
+                }
+            }
+        }
+        self.out = Some(out);
+        self.refused = None;
+        // (what was refused of this size before is over: a later refusal is said again)
+        frame.frame.results.made(SKIN, out.capacity);
+    }
+
+    /// The outputs the device had no memory for: given up, said once, and not asked for again while the need is
+    /// the same.
+    fn give_up<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>, out: Out) {
+        frame.gpu.buffer_release(out.now);
+        frame.gpu.buffer_release(out.previous);
+        if self.out.is_none_or(|held| held.casters != out.casters) {
+            for buffer in out.casters {
+                frame.gpu.buffer_release(buffer);
+            }
+        }
+        self.refuse(frame, out.capacity);
+    }
+
+    fn refuse<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>, vertices: u32) {
+        let need = u64::from(self.ranges.end().max(1)) + u64::from(self.wanted);
+        self.refused = Some((need, frame.frame.settings.frame));
+        let bytes = u64::from(vertices) * u64::from(SKIN_OUTPUT_STRIDE + PREVIOUS_STRIDE);
+        frame.frame.results.push_refused(
+            SKIN,
+            vertices,
+            format_args!(
+                "skinned meshes draw their rest pose: the device has no memory for {bytes} bytes of skin output ({vertices} vertices)"
+            ),
+        );
+    }
 }
 
 impl Kind for Skin {
@@ -23,4 +718,247 @@ impl Kind for Skin {
     const KEY: u8 = key::SKIN;
     const PASS_NAME: u32 = pass_name::SKIN;
     const KEYS: Option<u8> = Some(Pass::Skin.id());
+
+    fn reserve(&mut self, capacities: &Capacities) -> bool {
+        fn grow<T: Clone + Default>(list: &mut Vec<T>, room: usize, fill: bool) -> bool {
+            if list.try_reserve_exact(room.saturating_sub(list.len())).is_err() {
+                return false;
+            }
+            if fill && list.len() < room {
+                list.resize(room, T::default());
+            }
+            true
+        }
+        let rows = capacities.skin_instances as usize;
+        grow(&mut self.slots, rows, true)
+            && self.ranges.reserve(rows)
+            && grow(&mut self.runs, rows * RUN_WORDS, false)
+            && grow(&mut self.firsts, capacities.instances as usize, true)
+            && self.run.reserve(&SPEC, 1, 0)
+    }
+
+    fn passes_wanted(&self, before: Pass, _graph: &GraphState, frame: &FrameContext) -> usize {
+        if before == Self::BEFORE && frame.scene.rows(SkinInstance::DESC.id) != 0 {
+            1 + SPEC.passes()
+        } else {
+            0
+        }
+    }
+
+    fn setup(&mut self, before: Pass, setup: &mut Setup<'_>) {
+        if before != Self::BEFORE {
+            return;
+        }
+        let frame = setup.frame;
+        self.frame_pass = PassId::NONE;
+        self.kernel = false;
+        if frame.scene.rows(SkinInstance::DESC.id) == 0 {
+            self.run.idle();
+            return;
+        }
+        self.begin(frame);
+        self.sweep(frame);
+        self.declared = Some(frame.settings.frame);
+        // the kernel: with outputs, the sources the last frame pass found, and a range to deform
+        let buffers = self.out.zip(self.sources);
+        let kernel = buffers.filter(|_| self.groups != 0 && self.groups <= DISPATCH_GROUPS_MOST);
+        {
+            let mut pass = setup.graph.add_pass(FRAME_PASS);
+            if kernel.is_some() {
+                let words = |count: usize| BufferDecl::array(4, count.max(1).next_power_of_two() as u64);
+                let joints = (frame.skin.joints as usize).max(1);
+                let ranges = self.ranges.len();
+                pass.create_buffer(PALETTE, words(joints * PALETTE_FLOATS))
+                    .create_buffer(WEIGHTS, words(frame.settings.morph_weight_count as usize))
+                    .create_buffer(RUNS, words(ranges * RUN_WORDS))
+                    .create_buffer(WORK, words(self.groups as usize * WORK_WORDS));
+                for name in [PALETTE, WEIGHTS, RUNS, WORK] {
+                    pass.upload(name);
+                }
+            }
+            self.frame_pass = pass.id();
+        }
+        let Some((out, sources)) = kernel else {
+            self.run.idle();
+            self.given = None;
+            return;
+        };
+        self.given = Some(sources);
+        let mut repeat = Repeat::ONCE;
+        repeat.counts[0] = self.groups;
+        let given = |buffer: PooledBuffer, stride: u32| Given {
+            buffer: buffer.id,
+            generation: buffer.generation,
+            size: u64::from(out.capacity) * u64::from(stride),
+        };
+        let status = self.run.setup(
+            &SPEC,
+            setup,
+            &Args {
+                repeats: &[repeat],
+                rows: [0; 4],
+                given: &[
+                    Given {
+                        buffer: sources.buffer,
+                        generation: sources.generation,
+                        size: sources.bytes,
+                    },
+                    given(out.now, SKIN_OUTPUT_STRIDE),
+                    given(out.previous, PREVIOUS_STRIDE),
+                ],
+            },
+        );
+        self.kernel = status == Status::Ok;
+    }
+
+    fn execute<D: Device>(&mut self, run: &Run<'_>, frame: &mut CoreFrame<'_, D>) -> Status {
+        let mut status = Status::Ok;
+        let work = self.run.pass();
+        if run.has(self.frame_pass) {
+            // what the next setup gives the kernel
+            self.sources = frame.geometry.skin_bound();
+            if self.kernel {
+                status = self.upload(frame);
+            }
+            if let Some(out) = self.out {
+                if self.write_casters(frame, &out).is_err() {
+                    status = Status::Device;
+                }
+            }
+        }
+        let works = self.kernel && work != PassId::NONE && run.has(work);
+        if works {
+            // (a buffer of sources the device had no memory for is gone: nothing binds it)
+            let alive = self.given.is_some_and(|given| frame.geometry.skin_holds(given.generation));
+            let was = self.run.stats().ran;
+            let ran = if alive { self.run.execute(&SPEC, run, frame) } else { Status::Ok };
+            if status == Status::Ok {
+                status = ran;
+            }
+            let wrote = self.run.stats().ran != was;
+            if wrote {
+                self.ran = Some(frame.frame.settings.frame);
+                self.kernel_frames = self.kernel_frames.saturating_add(1);
+            } else {
+                self.skinned = 0;
+            }
+            for slot in &mut self.slots {
+                slot.written |= wrote && slot.pending;
+                slot.pending = false;
+            }
+        }
+        let last = if self.kernel && work != PassId::NONE {
+            run.has(work)
+        } else {
+            run.has(self.frame_pass)
+        };
+        if last && self.frame_pass != PassId::NONE {
+            self.look_after(frame);
+        }
+        status
+    }
+
+    fn range_draws(&mut self, range: &Range, plan: &mut ViewPlan<'_>) -> bool {
+        let c = plan.tables;
+        let Some(vertices) = skinned_mesh(plan.frame, c.batch_mesh, c.mesh_streams, range.batch) else {
+            return false;
+        };
+        self.begin(plan.frame);
+        let Some(out) = self.out else {
+            return false;
+        };
+        let data = [
+            plan.buffer(Buffer::Pooled(out.now)),
+            plan.buffer(Buffer::Pooled(out.previous)),
+            plan.buffer(Buffer::Pooled(out.casters[FIRSTS])),
+        ];
+        if data.iter().any(|slot| slot.is_none()) {
+            return false;
+        }
+        let mut records = Skinned {
+            kind: self,
+            vertices,
+            data,
+        };
+        mesh::view_range_from(key::SKIN, range, plan, &mut records);
+        true
+    }
+
+    fn caster_range_draws(&mut self, range: &Range, plan: &mut CasterPlan<'_>) -> bool {
+        let c = plan.tables;
+        let frame = plan.frame;
+        let Some(vertices) = skinned_mesh(frame, c.batch_mesh, c.mesh_streams, range.batch) else {
+            return false;
+        };
+        // the frame pass writes the casters' table: declared this frame, with the outputs there
+        let (Some(out), true) = (self.out, self.declared == Some(frame.settings.frame)) else {
+            return false;
+        };
+        let Some(instances) = frame.scene.instances(frame.casters.instances) else {
+            return false;
+        };
+        // SAFETY: as `live`'s.
+        let rows = unsafe { instances.column(Instance::inst_row) };
+        let first = (range.first as usize).min(rows.len()).min(self.firsts.len());
+        let end = (first + range.count as usize).min(rows.len()).min(self.firsts.len());
+        let data = [
+            plan.buffer(Buffer::Pooled(out.now)),
+            plan.buffer(Buffer::Pooled(out.previous)),
+            plan.buffer(Buffer::Pooled(out.casters[FIRSTS])),
+        ];
+        // the range's instances from the kind's own worlds and fades: a pass counts its own from a base no kind
+        // is told, and the first vertices are by the entry
+        let own = [
+            plan.buffer(Buffer::Pooled(out.casters[WORLDS])),
+            plan.buffer(Buffer::Pooled(out.casters[FADES])),
+        ];
+        if data.iter().chain(&own).any(|slot| slot.is_none()) || first >= end {
+            return false;
+        }
+        for entry in first..end {
+            let skin = skin_of(frame, rows[entry]);
+            self.firsts[entry] = self.first_of(frame, skin, vertices, false);
+        }
+        self.firsts_low = self.firsts_low.min(first);
+        self.firsts_used = self.firsts_used.max(end);
+        mesh::caster_range_from(key::SKIN, range, plan, &data, Some(own));
+        true
+    }
+
+    fn hooks(&self) -> Hooks {
+        Hooks::NONE
+            .with(Hook::VertexInputs, kernels::VERTEX_INPUTS)
+            .with(Hook::Vertex, kernels::SCENE_VERTEX)
+            .with(Hook::CasterVertex, kernels::CASTER_VERTEX)
+    }
+
+    /// The outputs now and before, and the casters' first vertices.
+    fn data_layout(&self) -> DataLayout {
+        DataLayout::buffers(3)
+    }
+
+    fn pipeline_module_key(&self, key: u32) -> u64 {
+        SPEC.module_key(key).unwrap_or(0)
+    }
+
+    fn pipeline_module_text(&self, key: u32, text: &mut alloc::string::String) -> bool {
+        SPEC.module_text(key, text)
+    }
+
+    fn pipeline_label(&self, key: u32) -> Label<'_> {
+        SPEC.label(key).unwrap_or(Label::new(Self::NAME, "none", "none"))
+    }
+
+    fn pipeline_is_compute(&self, key: u32) -> bool {
+        SPEC.is_compute(key)
+    }
+
+    fn pipeline_describe_compute<R>(
+        &self,
+        key: u32,
+        shader: ShaderId,
+        make: impl FnOnce(&ComputePipelineDesc<'_>) -> R,
+    ) -> Option<R> {
+        self.run.describe_compute(&SPEC, key, shader, make)
+    }
 }
