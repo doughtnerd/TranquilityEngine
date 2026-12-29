@@ -75,7 +75,7 @@ fn records_most(capacities: &Capacities) -> u32 {
 /// of the most a frame holds. What bounds the bind groups the scene passes keep for the regions of one buffer of
 /// records (`passes/scene.rs` `region_of`: a group a place, kept while the buffer lives), and so their share of
 /// the context's cache (`gpu::reserve`).
-pub fn starts_most(capacities: &Capacities) -> usize {
+pub(crate) fn starts_most(capacities: &Capacities) -> usize {
     (records_most(capacities) / REGION_ALIGN) as usize
 }
 

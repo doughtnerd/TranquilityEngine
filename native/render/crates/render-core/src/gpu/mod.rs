@@ -729,7 +729,7 @@ pub struct GpuOut {
 /// Makes room in the context's columns, the bind-group cache's for every group a frame of `capacities` can ask for:
 /// [`GROUP_SLOTS`] for the passes' own, one a material row (the geometry pass binds each row it draws with a group
 /// of its own textures, `passes/gbuffer.rs`; a pass that adds groups a row or a view adds its share here), and one
-/// a place a region of the GPU instance cull's records can start at ([`region_groups`]). The only place the stage
+/// a place a region of the GPU instance cull's records can start at (`region_groups`). The only place the stage
 /// allocates.
 pub fn reserve(state: &mut GpuState, capacities: &Capacities) -> Status {
     state.context.reserve();
@@ -752,7 +752,7 @@ pub fn reserve(state: &mut GpuState, capacities: &Capacities) -> Status {
 /// and 2,048, 8.7 MB for 65,536 and 4,096 ranges or more. Held whether the frames cull on the GPU or not, as the
 /// cull's own records are (144 bytes a record, `instance_cull::plan`). A table of its own for these groups (a
 /// buffer, an offset and a group: 24 bytes a place) would cost a fortieth; it is not built.
-pub fn region_groups(capacities: &Capacities) -> usize {
+fn region_groups(capacities: &Capacities) -> usize {
     crate::instance_cull::plan::starts_most(capacities)
 }
 

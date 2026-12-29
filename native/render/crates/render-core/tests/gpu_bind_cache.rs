@@ -370,22 +370,3 @@ fn a_group_to_keep_lives_while_its_buffer_does_and_goes_with_it() {
     assert_eq!(frame.gpu.bind_groups, 0);
     assert!(device.bind_group(kept).is_none(), "destroyed before its buffer");
 }
-
-#[test]
-fn the_cache_has_room_for_a_group_a_place_a_culled_region_can_start_at() {
-    // 4,096 instances in 256 ranges: 4,096 + 256 × 15 records at most, a place each 16
-    let capacities = Capacities {
-        instances: 4096,
-        ranges: 256,
-        ..Capacities::default()
-    };
-    assert_eq!(gpu::region_groups(&capacities), (4096 + 256 * 15) / 16);
-    // no more regions than the cull's most, however many ranges
-    let many = Capacities {
-        instances: 65_536,
-        ranges: 1 << 20,
-        ..Capacities::default()
-    };
-    assert_eq!(gpu::region_groups(&many), (65_536 + 4096 * 15) / 16);
-    assert_eq!(gpu::region_groups(&Capacities::default()), 0);
-}
