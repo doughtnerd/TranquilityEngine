@@ -21,11 +21,11 @@ const REWRITES: Readonly<Record<string, string>> = {
   finalWorld: "mycoOldWorld",
 };
 
-/** The variables the rewritten code reads: each one's type, the stage that fills it and what with. */
-export const OLD_VALUES: readonly { readonly name: string; readonly type: string; readonly stage: "vertex" | "surface"; readonly from: string }[] = [
-  { name: "mycoOldPosW", type: "vec3f", stage: "surface", from: "surface.pos_w" },
-  { name: "mycoOldNormalW", type: "vec3f", stage: "surface", from: "surface.normal_w" },
-  { name: "mycoOldWorld", type: "mat4x4f", stage: "vertex", from: "mycoWorldMatrix(vertex.instance)" },
+/** The variables the rewritten code reads: each one's type, the old name it stands for, the stage that fills it and what with. */
+export const OLD_VALUES: readonly { readonly name: string; readonly old: string; readonly type: string; readonly stage: "vertex" | "surface"; readonly from: string }[] = [
+  { name: "mycoOldPosW", old: "fragmentInputs.vPositionW", type: "vec3f", stage: "surface", from: "surface.pos_w" },
+  { name: "mycoOldNormalW", old: "fragmentInputs.vNormalW", type: "vec3f", stage: "surface", from: "surface.normal_w" },
+  { name: "mycoOldWorld", old: "finalWorld", type: "mat4x4f", stage: "vertex", from: "mycoWorldMatrix(vertex.instance)" },
 ];
 
 /** What a project's own names may not be, where the rewritten code would meet them. */

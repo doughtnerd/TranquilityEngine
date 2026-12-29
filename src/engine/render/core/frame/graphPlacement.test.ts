@@ -351,6 +351,32 @@ describe("shader graphs in the core frame's slots", () => {
     expect(fault).toBe(`its WGSL reads "scene.ambient" at s/frost.wgsl:2, which is a name of the Babylon renderer's shaders`);
   });
 
+  describe("a fragment's value read by vertex code, which Babylon does not compile (T-o)", () => {
+    const REFUSED = (names: string): RegExp => new RegExp(`its vertex code reads ${names}.*only the surface`);
+    const offset = (body: string): string => `fn vertexOffset(v: MycoVertex) -> vec3f {\n${body}\n}\n`;
+
+    it("refuses it by its name and place: in the entry function, and in one that function calls", () => {
+      const own = surfaceOf("(*out).alpha = 1.0;");
+      expect(placeGraph(asset(offset("  return fragmentInputs.vNormalW;") + own), [{ name: "fragmentInputs.vNormalW", at: "s/wave.wgsl:2", rewritten: true }]).fault).toMatch(REFUSED(`"fragmentInputs.vNormalW" at s/wave.wgsl:2`));
+      const reach = "fn deep() -> vec3f { return fragmentInputs.vPositionW; }\nfn push() -> vec3f { return deep(); }\n";
+      expect(placeGraph(asset(reach + offset("  return push();") + own)).fault).toMatch(REFUSED(`"fragmentInputs.vPositionW"`));
+    });
+
+    it("refuses it in a Custom Function that feeds the vertex offset", () => {
+      const fn = { name: "Old", inputs: [], outputs: [{ name: "o", type: "vec3" }], wgsl: "o = fragmentInputs.vNormalW;" };
+      const drawn = (into: string) => placeGraph(compile(graph("lit", {}, [node("fn", "customFunction", { function: fn as never })], [["fn.o", into]]))).fault;
+      expect(drawn("output.vertexOffset")).toMatch(REFUSED(`"fragmentInputs.vNormalW"`));
+      expect(drawn("output.emission")).toBeNull();
+    });
+
+    it("leaves a function only the surface calls, a comment, a name of the project's own, and what a keyword may leave out", () => {
+      const seen = "fn seen() -> vec3f { return fragmentInputs.vPositionW; }\n";
+      const lit = surfaceOf("(*out).baseColor = seen();");
+      expect(placeGraph(asset(seen + offset("  // seen() of fragmentInputs.vPositionW\n  let seen = v.position;\n  return seen;") + lit)).fault).toBeNull();
+      expect(placeGraph(asset(seen + offset("#ifdef MYCO_KEYWORD_WET\n  return seen();\n#endif\n  return vec3f(0.0);") + lit)).fault).toBeNull();
+    });
+  });
+
   it("lays out the parameters of every sample's shader asset and graph as Babylon's compile has them (D22)", () => {
     const files = import.meta.glob<string>("../../../../../samples/*/shaders/*", { query: "?raw", import: "default", eager: true });
     const project: Record<string, string> = {};
