@@ -531,11 +531,12 @@ export class ClusterRows {
   private namedAt = 0;
   private namedMark = 0;
   private madeAt = 0;
-  /** Reads the results ring for an early kernel the device refused ({@link prepare}). Made once. */
+  /** Reads the results ring for an early kernel the device refused, into {@link refused} ({@link prepare}). Made once. */
   private readonly refusedKernel: RingVisitor = (opcode, data, at) => {
     if (opcode !== PIPELINE_DONE.opcode || data.getUint32(at + PIPELINE_DONE.fields.status.offset, true) === STATUS_OK) return;
-    if (keyRangeLabel(data.getUint32(at + PIPELINE_DONE.fields.keyHash.offset, true) >>> 24) === EARLY_KERNELS) this.kernels = KERNELS_REFUSED;
+    if (keyRangeLabel(data.getUint32(at + PIPELINE_DONE.fields.keyHash.offset, true) >>> 24) === EARLY_KERNELS) this.refused = true;
   };
+  private refused = false;
   /** {@link GRACE}, and what the port's marks may be later still. */
   private readonly grace: number;
   private readonly warned = new Set<string>();
@@ -737,7 +738,11 @@ export class ClusterRows {
     // still the ring's until `frame_begin`)
     if (this.kernels === KERNELS_LAID_OUT || this.kernels === KERNELS_ASKED) {
       this.host.readResults(this.refusedKernel);
-      if (this.kernels === KERNELS_REFUSED) this.warn("the device refused the pipeline of a cluster kernel (the render core's error names it): meshes with clusters draw as plain meshes on this device");
+      if (this.refused) {
+        this.refused = false;
+        this.kernels = KERNELS_REFUSED;
+        this.warn("the device refused the pipeline of a cluster kernel (the render core's error names it): meshes with clusters draw as plain meshes on this device");
+      }
     }
     capacities.ranges += Math.min(2 * surfaces, BINS_A_FRAME) * Math.min(cameras, CLUSTER_VIEWS);
     capacities.clusterModels = Math.max(capacities.clusterModels ?? 0, this.models);
