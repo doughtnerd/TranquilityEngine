@@ -84,9 +84,9 @@ export function kindStats(engine) {
 /**
  * Resolves when the kinds are idle, judged by `read(engine).values` (`kindStats`) once an animation frame: idle once
  * every `spec.require` (`{ key, op, value, tier }`, op one of == != > >= < <=; one with a `tier` only while that is
- * `Graphics.quality`) holds and no key of `spec.stable` has changed from the frame before, for `spec.frames` frames running. Gives up after `spec.bound` frames. Resolves `{ idle, frames,
- * last, unmet, moving }`: the frames waited, the last values, the requirements not met and the stable keys still
- * changing at the end (both empty when idle).
+ * `Graphics.quality`) holds and no key of `spec.stable` has changed from the frame before, for `spec.frames` frames
+ * running. Gives up after `spec.bound` frames. Resolves `{ idle, frames, last, unmet, moving }`: the frames waited, the
+ * last values, the requirements not met and the stable keys still changing at the end (both empty when idle).
  */
 export function waitIdle(engine, spec, read) {
   const test = (v, op, want) => {

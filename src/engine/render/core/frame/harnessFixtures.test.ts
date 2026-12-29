@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as myco from "../../../../myco";
 import { Assets, Engine, GameObject, LODGroup, Material, SceneManager, Time, WorldPartition } from "../../../../myco";
 import { buildPartition, partitionFiles } from "../../../../editor/partition/build";
 import { addHlods, inThreadHlodPorts } from "../../../../editor/partition/hlodBuild";
@@ -200,16 +201,27 @@ describe("plugin3d: a surface a project plugin brings, drawn by the core", () =>
 
 describe("the harness's waits on the core's counters are ones a held scene meets", () => {
   for (const name of ["skinned3d", "skinmorph3d", "terrain3d"]) {
-    it(`${name}: the counter its kind waits for is above 0 in every frame once the scene is drawn, though nothing moves`, async () => {
+    it(`${name}: the counter its kind waits for is above 0 in every frame once the scene is drawn, at each station the harness holds, though nothing moves`, async () => {
       const { KIND } = (await harness(`kinds/${name}.mjs`)) as { KIND: { idle: { require: readonly { key: string; op: string; value: number }[] } } };
       const [wait] = KIND.idle.require;
       expect(KIND.idle.require).toHaveLength(1);
-      const f = (fixture = await new Fixture().start(name, { tier: "HarnessShadows" }));
+      // the stations of its plain run (run.mjs) and of the GPU run's list (all.mjs)
+      const { runsOf } = (await harness("all.mjs")) as { runsOf: (fixture: string) => { args: readonly string[] }[] };
+      const { DEFAULT_STATIONS, parseStations } = (await harness("stations.mjs")) as { DEFAULT_STATIONS: readonly string[]; parseStations: (list: string) => { name: string }[] };
+      const { holdStation } = (await harness("page.mjs")) as { holdStation: (engine: unknown, station: object) => unknown };
+      const asked = runsOf(name).flatMap(({ args }) => (args.includes("--stations") ? [args[args.indexOf("--stations") + 1]!] : []));
+      const stations = parseStations([...DEFAULT_STATIONS, ...asked].join(","));
+      // the colour set's tier: with no shadow map, only what the camera sees is counted
+      const f = (fixture = await new Fixture().start(name, { tier: "Harness" }));
       const read = (): number => (f.host.report().counters as Readonly<Record<string, number>>)[wait!.key.replace("counters.", "")]!;
       await f.until(() => read() > 0);
-      for (let i = 0; i < 60; i++) {
-        await f.frames();
-        expect(read(), `${i + 1} frames on`).toBeGreaterThan(0);
+      for (const station of stations) {
+        holdStation(myco, station);
+        await f.frames(2);
+        for (let i = 0; i < 20; i++) {
+          await f.frames();
+          expect(read(), `${station.name}, ${i + 1} frames on`).toBeGreaterThan(0);
+        }
       }
     }, 120_000);
   }
