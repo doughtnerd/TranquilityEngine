@@ -141,11 +141,11 @@ function store(host: CoreHost): { models: number; pages: number } {
 /**
  * Frames until the bins draw in both phases (`most` at most); the last frame. Not a count of frames: the core starts
  * two pipelines a frame, and one a frame for the thirty after a frame that came over 100 ms late by the clock
- * (`performance.now()`; `render-core`'s `pipeline/pacing.rs`). The bins' kernels are made by the fifth frame at two a
- * frame and by the seventh at one, so a case that asked after six frames failed whenever one of its first frames was
- * late, which a machine running every test file at once makes them (task F25c found it).
+ * (`performance.now()`; `render-core`'s `pipeline/pacing.rs`). The mesh is drawn plain until every cluster kernel is made (K57), so a case that asked after a
+ * few frames failed whenever one of its first frames was late, which a machine running every test file at once makes
+ * them (task F25c found it).
  */
-async function untilBins(d: Driven, most = 40): Promise<Framed> {
+async function untilBins(d: Driven, most = 200): Promise<Framed> {
   let last = await d.frames(1);
   for (let i = 1; i < most && drawn(last).bins < 2; i++) last = await d.frames(1);
   return last;
