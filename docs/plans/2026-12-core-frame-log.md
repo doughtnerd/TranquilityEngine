@@ -2245,6 +2245,27 @@ their own entries above.
     occludes. D14 was told while it ran (R150: such a batch is not `GPU_CULLED`).
   - **Checks on the merged result (two agents running beside):** cargo 1702 passed, 0 failed, 3 ignored; Vitest  135 passed (135) files,  1514 passed (1514); the three compilers clean; node's tests (# pass 424 # skipped 2); the file names clean. The wasm rebuilt (2,482,451 bytes).
   - **Estimate against actual:** F25b 2 days estimated, one agent, 69 min.
+- **Wave 3 step 2, D17a part 1 merged (2026-12-29): a terrain lit in the views and cast into the shadow maps.**
+  - **Built:** the terrain's kind (key 9): the plugin's patch list drawn in runs of one terrain and one stitch
+    mask over one shared grid; eight layers from two array textures in the draw's own slots, two splat maps,
+    triplanar on slopes; the height map carries the surface's normal, read a pixel, so a hillside is shaded the
+    same whatever patch level is drawn (Babylon's a-vertex normal moves with the level: not the reference).
+    Shadows choose their own patches a map, by the map's texel, nothing of the camera (R136), and a
+    `CasterSource` tells the planner when a terrain comes, goes, moves or is rewritten (R137).
+  - **Deviations accepted:** all five maps are textures (the brief said storage buffers for three: the layout's
+    columns hold texture ids, and the fragment code wants the hardware's filter); the three that do not fit the
+    draw's two own slots are the terrain's material row's.
+  - **Not built:** the details (part 2: a task of its own now). **Short, in the register:** no matrix (K34), the
+    material found by a scan (K35), a sculpt rewrites the map whole (K36), two counters unfilled (K37).
+  - **The coordinator's wiring at the merge:** the two lines in `parts.ts`, the table's row moved to
+    `terrainDetails`, and four host tests that used the terrain as their example of a thing not drawn now use
+    the water.
+  - **Checks on the merged result (three agents running beside):** cargo 1,726 passed, 0 failed (null device
+    exit 0); Vitest 137 files, 1,526 passed and 1 failed (`worker/workerWorld.test.ts`, "are drawn by their
+    bins": no bin after 6 frames; it passes alone, and it failed the same way once in F25b's own run: a fixed
+    count of frames against a pipeline budget that halves after a slow frame; F25c's item 4); the three
+    compilers clean; node's tests 424 pass, 2 skipped; the file names clean. The wasm rebuilt (2,531,931 bytes).
+  - **Estimate against actual:** D17a 12 days estimated for both parts; part 1, one agent, 1 h 42 min.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

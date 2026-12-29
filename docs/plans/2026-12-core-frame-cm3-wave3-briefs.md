@@ -500,6 +500,38 @@ counts a plain mesh's direct draws gives its camera `occlusionCulling: false`. D
 `CasterSource` table while you work: add yours and expect the coordinator to keep both. The cull's kind, the
 pipeline manager, `batch/lists.rs` and `gpu/mod.rs` are F25c's while you work.
 
+## D17a part 2 — a terrain's details (the strongest model; about 5 days, est.). Branch `cm3/d17a-details`
+
+Base: the commit titled "CM3 wave 3: D17a part 1 merged; part 2's brief". Read `layouts.md` section 20 whole
+(part 1 as built: you build beside it and change it only where you say) and the section on table 30.
+
+**The goal.** The terrain plugin's details (grass cards and scattered meshes: `feature/terrain.ts`'s detail
+kinds, chunks and instances) are drawn by the core: the kind of key 10 (the stub), table 30, with wind (the
+sway, and its previous position for motion vectors: R138's rule, what the frame before drew), thinning by
+distance and density, the distance fade, and casters where a detail kind casts. Babylon's
+`terrain/detailDrawing.ts` and `detailMaterial.ts` are what it replaces; where they are wrong or unstable they
+are not the reference (R107): say what the right answer is.
+
+- **The seam is part 1's:** the vertex contract (`kind_vertex`; `previous` and `rest` are yours to hand: the
+  sway moves a vertex, the hashed fade hashes the rest position, K30), `CasterSource` for the casters (R136's
+  rule: a shadow map's details do not depend on the camera; say how thinning and the fade keep a kept layer
+  true, R137), `Kind::draw_textures` if a detail needs textures of its own.
+- **Instances:** how `TerrainDetail.instances` reach the GPU is yours to design and say first (a chunk's
+  instances are written when the chunk changes, not every frame; nothing allocated in a steady frame).
+- **The GPU instance cull is on** and claims `GPU_CULLED` batches of the mesh kinds: a detail drawn by your
+  kind is not a batch and is untouched. If a scattered mesh would be better as a batch of the mesh kinds, say
+  so before building it that way.
+- **Granted in the coordinator's files:** `results.rs` (fill `Diagnostics.terrain_patches` and
+  `terrain_tiles` from `Plan::drawn`, with a test: K37), `frame/cannotDraw.ts` (the `terrainDetails` row
+  leaves when the details are drawn) and the tests that name it, `parts.ts` only if a second line is needed
+  (say it).
+- **Not yours:** the layout (a matrix and a material column for table 28 are the next revision's: K34, K35;
+  say what else table 30 lacks), the templates, the mesh kinds, the cull, the clusters, the casters' planner,
+  the worker.
+- **The fixture:** `terrain3d` gains details (or a second fixture: one appended line in `fixtures/index.mjs`
+  and the count moved), and its README says what a laptop's report must show: grass present, swaying only in
+  the capture that asks for time, absent past the fade distance, its shadows on the relief.
+
 ## Step 3, noted ahead (W12b part b)
 
 **R143:** part b moves the worker protocol to 13, once, and owes what part a reported: the clusters' page marks,
@@ -511,3 +543,7 @@ gives the lines a hand run of each in a worker must and must not print.
 each frame; 4: listed in `refusedMeshes`, the page hands the bytes over again) and reads `texture_answer(tex)`
 each frame (0 waiting, 1 made, 2: send every level again). Today a late refusal in a worker is named and not
 drawn, but not tried again.
+**From D17a part 1:** tables 28 and 29 and `FrameSettings.terrain_patch_count` cross; `texture_write`'s layer
+for the two arrays; `Terrain.height`, `Terrain.splat` and the material row's `textures` are the same handles on
+the page, so they map to the same handles in the worker, and a row that names a handle is written again when
+the handle maps.
