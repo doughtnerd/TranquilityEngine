@@ -344,7 +344,15 @@ class WorldRows implements RowWriter {
     this.statics = new StaticBlockRows(host, shared);
     this.proxies = new HlodRows(host, shared, this.occluders);
     this.skins = skinRows(host);
-    this.skins.attach(shared);
+    // (D14b) a skinned drawable's `LODGroup` is its member's, as a renderer's is its own (`LodRows` asks the
+    // membership, which knows every kind of member; its parameter names the renderers' type: hence the cast)
+    const lod = this.lod;
+    this.skins.attach(shared, {
+      get version() {
+        return lod.version;
+      },
+      groupRowOf: (member) => lod.groupRowOf(member as MeshRenderer),
+    });
     this.crowds = new CrowdRows(host);
   }
 
@@ -416,7 +424,7 @@ class WorldRows implements RowWriter {
     for (let i = 0; i < this.newRuns.length; i++) materialRuns += this.newRuns[i]!.surfaces.length;
     this.statics.prepare(capacities, this.held, settings.renderOrigin);
     this.proxies.prepare(capacities, this.held + this.statics.drawablesHeld, this.statics.blockRowsHeld, settings.renderOrigin);
-    this.skins.prepare(capacities, settings, this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld);
+    this.skins.prepare(capacities, settings, this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld, this.meshes.size);
     capacities.batches = Math.max(capacities.batches, this.batches.size);
     capacities.meshes = Math.max(capacities.meshes, this.meshes.size);
     capacities.submeshes = Math.max(capacities.submeshes, this.submeshesHeld + submeshRuns);

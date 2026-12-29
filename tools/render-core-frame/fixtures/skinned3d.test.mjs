@@ -9,8 +9,9 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, harnessProject } from "../project.mjs";
-import { viewAt, writeFiles } from "./instances3d.mjs";
-import { FIXTURE_DIR, MORPH, POSE_8, POSE_A, POSE_B, REST, differences, files, layoutProblems, morphedPoints, objects, posedRig } from "./skinned3d.mjs";
+import { parseStation } from "../stations.mjs";
+import { CAMERA, add, dot, sub, turn, viewAt, writeFiles } from "./instances3d.mjs";
+import { FIXTURE_DIR, MORPH, POSE_8, POSE_A, POSE_B, REST, RIGS, differences, files, layoutProblems, morphedPoints, objects, posedRig, rigGeometry, worldPoints } from "./skinned3d.mjs";
 
 const read = (path) => readFileSync(join(FIXTURE_DIR, path), "utf8");
 const json = (path) => JSON.parse(read(path));
@@ -214,6 +215,30 @@ test("skinned3d: the README names every object and gives the harness's command",
   assert.deepEqual(objects().filter((o) => !readme.includes(`\`${o.name}\``)).map((o) => o.name), []);
   assert.match(readme, /node tools\/render-core-frame\/run\.mjs --project skinned3d/);
   assert.match(readme, /D14/);
+});
+
+test("skinned3d: the posed-bounds stations (D14b, K40) see a rig's pose and not its rest box", () => {
+  // What the README's second command asks the laptop for: at each station the rig's rest box (what the core culled
+  // a skinned drawable by before K40) is wholly outside one side of the camera's frame, by 10 cm at least, and a
+  // good part of the posed tube is inside it. A core that still culls by the rest box draws nothing of the rig there.
+  const readme = read("README.md");
+  for (const [name, station, least] of [["rig4-a", "yaw-19pitch-16", 60], ["rig8", "yaw-49pitch-12", 90]]) {
+    assert.ok(readme.includes(station), `the README gives ${station}`);
+    const o = objects().find((x) => x.name === name), v = viewAt(parseStation(station));
+    const rest = rigGeometry(RIGS[o.model]).pos, min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < rest.length; i += 3) [-rest[i], rest[i + 1], rest[i + 2]].forEach((c, k) => ((min[k] = Math.min(min[k], c)), (max[k] = Math.max(max[k], c))));
+    const corners = [];
+    for (const x of [min[0], max[0]]) for (const y of [min[1], max[1]]) for (const z of [min[2], max[2]]) corners.push(add(turn([x, y, z], o.yaw), o.position));
+    // metres outside each side of the frame (right, left, top, bottom), at the point's depth
+    const outside = (p) => {
+      const d = sub(p, CAMERA.position), z = dot(d, v.forward), x = dot(d, v.right), y = dot(d, v.up);
+      return [x - z * v.tanH, -x - z * v.tanH, y - z * v.tanV, -y - z * v.tanV];
+    };
+    const sides = corners.map(outside);
+    assert.ok([0, 1, 2, 3].some((side) => sides.every((s) => s[side] > 0.1)), `${station}: ${name}'s rest box is out of the frame`);
+    const seen = worldPoints(o).filter((p) => v.inFrame(p, 0.03)).length;
+    assert.ok(seen >= least, `${station}: ${seen} of ${name}'s posed vertices are in the frame (${least} at least)`);
+  }
 });
 
 test("skinned3d: left to right on the screen the objects stand morph, rig8, rig4-b, rig4-a (the camera's right is +X: up × forward, left-handed)", () => {

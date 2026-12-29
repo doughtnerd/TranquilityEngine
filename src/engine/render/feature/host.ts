@@ -19,7 +19,7 @@ import type { DynamicMeshHost } from "../dynamicMeshes";
 import type { QuadBatchHost } from "../quadBatches";
 import type { PixelGrid } from "../RenderSurface";
 import type { RenderPolicy } from "../renderPolicy";
-import type { VisibilityResult } from "../visibility/types";
+import type { LodMember, VisibilityResult } from "../visibility/types";
 import type { FrameArena, PlanSummary } from "./arena";
 import type { DrawnDescription, DrawnNode, FeatureState } from "./drawn";
 import type { DrawableId } from "./ids";
@@ -210,8 +210,13 @@ export interface SkinHost {
    */
   writePalette(palette: PaletteId, matrices: Float32Array): void;
   freePalette(palette: PaletteId): void;
-  /** A new skinned drawable of `source` (`name` labels it). */
-  create(source: SkinnedMeshSource, name: string): SkinnedDrawable;
+  /**
+   * A new skinned drawable of `source` (`name` labels it). `member`: the component an `LODGroup` controls it by (the
+   * renderer it is drawn for). A drawer that chooses levels itself (the render core's frame: each view's level is its
+   * `LODGroup`'s row's) finds the drawable's group and its occlusion role through it; without one the drawable is in
+   * no group and never hidden. A drawer driven level by level (`showLevels`) does not read it.
+   */
+  create(source: SkinnedMeshSource, name: string, member?: LodMember): SkinnedDrawable;
   /** After the frame's dispatches. */
   endDispatches(): void;
   /** The drawable a drawn object names (what `RenderFeature.describe` is handed) when it is one of this drawer's, else null. */

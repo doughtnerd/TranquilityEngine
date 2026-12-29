@@ -1,7 +1,7 @@
 //! Skinned and morphed meshes (task D14 part 1; `crate::skin` holds the kernel, its records and its sources;
 //! `layouts.md` section 21 is the contract): each live row of the skin instance table (21) has a range of the
-//! kind's output buffers, a compute pass before the shadow maps deforms its vertices into it once a frame, and the
-//! ranges of its drawables' batches are claimed before the mesh kinds and drawn with the kind's chunks, which read
+//! kind's output buffers, a compute pass before the shadow maps deforms the vertices of those the frame draws into
+//! theirs once a frame, and the ranges of its drawables' batches are claimed before the mesh kinds and drawn with the kind's chunks, which read
 //! each vertex's deformed position, normal and tangent there in place of the mesh's own (Unreal's GPU skin cache;
 //! it replaces Babylon's `skinnedMeshes.ts` and `builtinSkinning.ts`).
 //!
@@ -28,21 +28,43 @@
 //! are the casters stage's entries, so their first vertices are in **firsts**, written in the frame pass. The
 //! mesh's own streams stay bound in both: the rest position is what a hashed cutout hashes (K30).
 //!
+//! # What is deformed: what the frame draws (task D14b, K39)
+//!
+//! Every live row keeps its range, but the frame's kernel deforms only the instances **drawn** this frame: those a
+//! view packed a record of, and those a shadow map's list holds. Both are read from lists the frame already has,
+//! and nothing is allocated for it:
+//! - **a view**: the views are planned before any kind is set up (`scene::plan`), and the kind packs each skinned
+//!   range's records itself ([`Skinned`]); an entry the view sees is marked there. A skinned batch is never culled
+//!   on the GPU (R150), so what the CPU packed is what is drawn.
+//! - **a shadow map**: the kind's setup, before the shadow passes plan their rows, walks the pass rows that are a
+//!   cascade's, a spot map's or a point face's, their ranges of the casters stage's list whose batch's mesh has
+//!   joints or morphs, and marks each entry's instance ([`Skin::mark_cast`]). A row a shadow pass then leaves out
+//!   is marked all the same: more is deformed than drawn, never less.
+//!
+//! The runs and the work are the drawn instances' alone, so a frame of 1,000 live instances with 10 drawn
+//! dispatches the 10's workgroups. A frame with ranges and nothing drawn dispatches one workgroup of a run of no
+//! vertex, which writes nothing: the kernel's pipeline stays asked for and stays proven ready, so the instance
+//! that comes back is deformed in the frame it comes back in, not the one after.
+//!
 //! # Previous is current (R138)
 //!
-//! A run is **seeded** (`skin::layout::RUN_SEED`) until the kernel has written its range once: the frame a skin
-//! first appears, the frame after a device is made again (every range is given again), and a range given to
-//! another skin. The kernel then writes the position it deforms as the previous one.
+//! A run is **seeded** (`skin::layout::RUN_SEED`) unless the kernel wrote its range in the frame before: the frame
+//! a skin first appears, the frame after a device is made again (every range is given again), a range given to
+//! another skin, and **the frame an instance is drawn again after frames it was not** (what its range holds is the
+//! pose it was last drawn in, frames ago). The kernel then writes the position it deforms as the previous one. A
+//! change of level keeps the range and seeds nothing: every level's mesh shares level 0's vertices.
 //!
 //! # What is drawn deformed, and when
 //!
-//! An instance is drawn deformed once the kernel has written its range. In its first frame it is drawn deformed
-//! too when the kernel ran the frame before and already deforms another instance of the same mesh (so its sources
-//! are where the kernel reads, and the pass before the shadow maps writes the range before any draw reads it);
-//! otherwise it draws its rest pose for that frame. Once the outputs are there every range of a mesh with joints
-//! or morphs is the kind's, deformed or not (an instance with no first vertex keeps the mesh's own vertex in the
-//! kind's chunk), so a mesh does not change pipelines when its first deformed frame comes; until they are, and
-//! when the device has no memory for them, such a range is the mesh kinds'.
+//! An instance is drawn from its range when the kernel wrote it in the frame before. Otherwise (its first frame,
+//! or drawn again after frames it was not) it is drawn from it too when this frame's kernel writes it before any
+//! draw reads: the kernel ran the frame before (its pipeline is made, and the pass before the shadow maps writes
+//! the range), and the frame pass before found the mesh's words in the buffer the kernel reads (for this
+//! instance's range, or another's of the same mesh). Otherwise it draws its rest pose for that frame. Once the
+//! outputs are there every range of a mesh with joints or morphs is the kind's, deformed or not (an instance with
+//! no first vertex keeps the mesh's own vertex in the kind's chunk), so a mesh does not change pipelines when its
+//! first deformed frame comes; until they are, and when the device has no memory for them, such a range is the
+//! mesh kinds'.
 //!
 //! # The buffers grow with content (task Q34's scope)
 //!
@@ -60,8 +82,10 @@
 
 use alloc::vec::Vec;
 
-use render_abi::tables::{mesh_streams, pass_name, skin_flags, SKIN_OUTPUT_STRIDE};
-use render_abi::{Capacities, Drawable, Instance, Mesh, MorphWeight, SkinInstance};
+use render_abi::tables::{mesh_streams, pass_kind, pass_name, skin_flags, SKIN_OUTPUT_STRIDE};
+use render_abi::{
+    Batch, Capacities, Drawable, Instance, Mesh, MorphWeight, Pass as PassRow, PassRange, SkinInstance,
+};
 use render_device::{
     buffer_usage, BufferCopy, ComputePipelineDesc, Device, DeviceError, ScopeAnswer, ScopeId, ShaderId,
     DISPATCH_GROUPS_MOST,
@@ -101,10 +125,23 @@ struct Slot {
     count: u32,
     /// The mesh handle the range was given for.
     mesh: u32,
-    /// The kernel wrote the range, on this device, since it was given.
+    /// The kernel wrote the range, on this device, since it was given: last in frame `at`.
     written: bool,
+    at: u32,
     /// The frame's run of it has its sources: written when the kernel runs.
     pending: bool,
+    /// The frame draws it: a view packed a record of an instance of it, or a shadow map's list holds one.
+    drawn: bool,
+    /// The last frame pass found its mesh's words in the buffer the kernel was given.
+    sourced: bool,
+}
+
+impl Slot {
+    /// Whether the kernel wrote the range in the frame before frame `frame` (or in one of the same number): what
+    /// it holds is what that frame drew, so its position is the previous one.
+    fn fresh(&self, frame: u32) -> bool {
+        self.written && frame.wrapping_sub(self.at) <= 1
+    }
 }
 
 /// The output buffers.
@@ -169,9 +206,10 @@ pub struct Skin {
     ran: Option<u32>,
     /// Vertices of live instances with no range, at the last setup.
     wanted: u32,
-    /// The workgroups the last setup counted.
+    /// The workgroups of the ranges the frame draws, as the last setup counted them.
     groups: u32,
-    /// Vertices the kernel deformed in the last frame it ran, and frames it ran, since the kind was made.
+    /// Vertices the kernel deformed in the last frame (0: it did not run), and frames it ran since the kind was
+    /// made.
     skinned: u32,
     kernel_frames: u32,
 }
@@ -248,6 +286,8 @@ impl Records for Skinned<'_> {
             if packed == 0 {
                 continue;
             }
+            // drawn in this view: the frame deforms it
+            self.kind.mark(skin, self.vertices);
             if count == 0 {
                 start = at;
             }
@@ -268,9 +308,18 @@ impl Skin {
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Shadows;
 
-    /// Vertices the kernel deformed in the last frame it ran.
+    /// Vertices the kernel deformed in the last frame: those of the instances the frame drew whose runs had their
+    /// sources. 0 for a frame the kernel did not run in (none drawn, none live, its pipeline not made yet).
     pub fn skinned(&self) -> u32 {
         self.skinned
+    }
+
+    /// [`Self::skinned`] of `core`'s own table of kinds: `Diagnostics.skinned_vertices` (task D14b, K43;
+    /// `results::diagnostics`).
+    pub fn skinned_in(core: &crate::Core) -> u32 {
+        // Registry, then the skin kind: a table in another order does not compile
+        let kind: &Skin = &core.passes.kinds.1 .0;
+        kind.skinned()
     }
 
     /// Frames the kernel ran in, since the kind was made.
@@ -328,6 +377,74 @@ impl Skin {
         self.firsts[..used].fill(0);
         self.firsts_used = 0;
         self.firsts_low = usize::MAX;
+        // nothing of this frame is drawn yet
+        for slot in &mut self.slots {
+            slot.drawn = false;
+        }
+    }
+
+    /// An instance of skin instance row `skin` is drawn this frame, in a draw of a mesh of `vertices` vertices:
+    /// the frame's kernel deforms its range (one of a mesh of another count is not this skin's, and reads none).
+    fn mark(&mut self, skin: u32, vertices: u32) {
+        if let Some(slot) = self.slots.get_mut(skin as usize) {
+            slot.drawn |= slot.count != 0 && slot.count == vertices;
+        }
+    }
+
+    /// Marks the instances the frame's shadow maps draw (the module's notes): each entry of a skinned range of a
+    /// shadow row's list, as the casters stage published them. Allocates nothing.
+    fn mark_cast(&mut self, frame: &FrameContext) {
+        let scene = &frame.scene;
+        let (Some(ranges), Some(instances)) =
+            (scene.pass_ranges(frame.casters.ranges), scene.instances(frame.casters.instances))
+        else {
+            return;
+        };
+        let (passes, batches, meshes) = (scene.passes(), scene.batches(), scene.meshes());
+        // SAFETY: as `live`'s.
+        let (kinds, range_batch, range_first, range_count, batch_mesh, streams, rows) = unsafe {
+            (
+                passes.column(PassRow::kind),
+                ranges.column(PassRange::batch),
+                ranges.column(PassRange::first),
+                ranges.column(PassRange::count),
+                batches.column(Batch::mesh),
+                meshes.column(Mesh::streams),
+                instances.column(Instance::inst_row),
+            )
+        };
+        let spans = frame.casters.spans();
+        // the frame's pass rows, as the shadow passes count them: the host's and the shadow plan's
+        let pass_rows = (u32::from(frame.settings.pass_count).max(frame.summary.pass_count) as usize)
+            .min(kinds.len())
+            .min(spans.len());
+        let listed = frame.casters.ranges;
+        for pass in 0..pass_rows {
+            if !matches!(
+                kinds[pass],
+                pass_kind::CASCADE | pass_kind::LOCAL_SPOT | pass_kind::LOCAL_POINT_FACE
+            ) {
+                continue;
+            }
+            let span = spans[pass];
+            let first = span.first_range.min(listed);
+            let end = first + span.ranges.min(listed - first);
+            for range in first as usize..end as usize {
+                let (Some(&batch), Some(&at), Some(&count)) =
+                    (range_batch.get(range), range_first.get(range), range_count.get(range))
+                else {
+                    continue;
+                };
+                let Some(vertices) = skinned_mesh(frame, batch_mesh, streams, batch) else {
+                    continue;
+                };
+                let at = (at as usize).min(rows.len());
+                let end = (at + count as usize).min(rows.len());
+                for &row in &rows[at..end] {
+                    self.mark(skin_of(frame, row), vertices);
+                }
+            }
+        }
     }
 
     /// Whether the kernel ran in the frame before this one, on this device: its pipeline is made, so the frame's
@@ -369,8 +486,7 @@ impl Skin {
             first,
             count: vertices,
             mesh,
-            written: false,
-            pending: false,
+            ..Slot::default()
         };
         true
     }
@@ -390,13 +506,15 @@ impl Skin {
             return 0;
         }
         let slot = self.slots[row];
-        if slot.written {
+        if slot.fresh(frame.settings.frame) {
             return slot.first;
         }
-        // its first frame: the kernel is warm, deforms the mesh already, and (once the frame is set up) is declared
+        // its first frame, or drawn again after frames it was not: what the range holds is no pose of now. Drawn
+        // from it all the same when this frame's kernel writes it first: the kernel is warm, (once the frame is set
+        // up) declared, and reads the mesh's words where the last frame pass found them
         let sourced = self.warm(frame)
             && (may_take || self.kernel)
-            && self.slots.iter().any(|other| other.written && other.mesh == mesh);
+            && (slot.sourced || self.slots.iter().any(|other| other.sourced && other.mesh == mesh));
         if sourced {
             slot.first
         } else {
@@ -404,10 +522,10 @@ impl Skin {
         }
     }
 
-    /// Each live row its range, and the vertices of those there is no room for.
+    /// Each live row its range, and the vertices of those there is no room for; then the workgroups of the ranges
+    /// the frame draws (the views', marked as they were planned, and the shadow maps').
     fn sweep(&mut self, frame: &FrameContext) {
         self.wanted = 0;
-        self.groups = 0;
         for row in 1..self.slots.len() {
             match live(frame, row) {
                 Some((mesh, vertices)) => {
@@ -417,7 +535,13 @@ impl Skin {
                 }
                 None => self.give(row),
             }
-            self.groups += self.slots[row].count.div_ceil(WORKGROUP);
+        }
+        self.mark_cast(frame);
+        self.groups = 0;
+        for slot in &self.slots {
+            if slot.drawn {
+                self.groups = self.groups.saturating_add(slot.count.div_ceil(WORKGROUP));
+            }
         }
     }
 
@@ -440,6 +564,7 @@ impl Skin {
         let weight_count = (context.settings.morph_weight_count as usize).min(weight.len());
         let palette_joints = context.skin.joints.min((palette.len() / PALETTE_FLOATS) as u32);
         let given = self.given.unwrap_or_default();
+        let number = context.settings.frame;
         self.runs.clear();
         self.work.clear();
         let mut skinned = 0u32;
@@ -453,6 +578,12 @@ impl Skin {
                 .geometry
                 .skin_source(index_of(slot.mesh), slot.mesh)
                 .filter(|source| source.shape.vertices == slot.count && source.born <= given.generation);
+            self.slots[row].sourced = source.is_some();
+            // a range the frame does not draw has no run: it is not deformed (K39)
+            if !slot.drawn {
+                self.slots[row].pending = false;
+                continue;
+            }
             let index = (self.runs.len() / RUN_WORDS) as u32;
             let mut run = [0u32; RUN_WORDS];
             if let Some(source) = source {
@@ -476,7 +607,8 @@ impl Skin {
                 run[RUN_PALETTE_JOINTS] = count;
                 run[RUN_WEIGHTS] = first_weight;
                 run[RUN_OUT] = slot.first;
-                run[RUN_FLAGS] = if slot.written { 0 } else { RUN_SEED };
+                // (R138: the previous position is the one of the frame before, or the one deformed now)
+                run[RUN_FLAGS] = if slot.fresh(number) { 0 } else { RUN_SEED };
                 skinned = skinned.saturating_add(slot.count);
             }
             self.slots[row].pending = source.is_some();
@@ -491,6 +623,15 @@ impl Skin {
                 }
                 self.work.extend_from_slice(&[index, group * WORKGROUP]);
             }
+        }
+        // nothing drawn: the one workgroup the setup declared, of a run of no vertex (the module's notes)
+        if self.work.is_empty()
+            && self.runs.capacity() >= RUN_WORDS
+            && self.work.capacity() >= WORK_WORDS
+        {
+            self.runs.clear();
+            self.runs.extend_from_slice(&[0; RUN_WORDS]);
+            self.work.extend_from_slice(&[0; WORK_WORDS]);
         }
         self.skinned = skinned;
         let Some(targets) = frame.graph.targets(self.frame_pass) else {
@@ -752,6 +893,8 @@ impl Kind for Skin {
         let frame = setup.frame;
         self.frame_pass = PassId::NONE;
         self.kernel = false;
+        // (what the frame deforms is counted when its runs are uploaded: none until then)
+        self.skinned = 0;
         if frame.scene.rows(SkinInstance::DESC.id) == 0 {
             self.run.idle();
             return;
@@ -759,9 +902,15 @@ impl Kind for Skin {
         self.begin(frame);
         self.sweep(frame);
         self.declared = Some(frame.settings.frame);
-        // the kernel: with outputs, the sources the last frame pass found, and a range to deform
+        // the kernel: with outputs, the sources the last frame pass found, and a range held. Its workgroups are the
+        // drawn ranges'; with none drawn, one of a run of no vertex (the module's notes)
         let buffers = self.out.zip(self.sources);
-        let kernel = buffers.filter(|_| self.groups != 0 && self.groups <= DISPATCH_GROUPS_MOST);
+        let groups = if self.groups != 0 {
+            self.groups
+        } else {
+            u32::from(self.ranges.len() != 0)
+        };
+        let kernel = buffers.filter(|_| groups != 0 && groups <= DISPATCH_GROUPS_MOST);
         {
             let mut pass = setup.graph.add_pass(FRAME_PASS);
             if kernel.is_some() {
@@ -771,7 +920,7 @@ impl Kind for Skin {
                 pass.create_buffer(PALETTE, words(joints * PALETTE_FLOATS))
                     .create_buffer(WEIGHTS, words(frame.settings.morph_weight_count as usize))
                     .create_buffer(RUNS, words(ranges * RUN_WORDS))
-                    .create_buffer(WORK, words(self.groups as usize * WORK_WORDS));
+                    .create_buffer(WORK, words(groups as usize * WORK_WORDS));
                 for name in [PALETTE, WEIGHTS, RUNS, WORK] {
                     pass.upload(name);
                 }
@@ -785,7 +934,7 @@ impl Kind for Skin {
         };
         self.given = Some(sources);
         let mut repeat = Repeat::ONCE;
-        repeat.counts[0] = self.groups;
+        repeat.counts[0] = groups;
         let given = |buffer: PooledBuffer, stride: u32| Given {
             buffer: buffer.id,
             generation: buffer.generation,
@@ -842,8 +991,12 @@ impl Kind for Skin {
             } else {
                 self.skinned = 0;
             }
+            let number = frame.frame.settings.frame;
             for slot in &mut self.slots {
-                slot.written |= wrote && slot.pending;
+                if wrote && slot.pending {
+                    slot.written = true;
+                    slot.at = number;
+                }
                 slot.pending = false;
             }
         }

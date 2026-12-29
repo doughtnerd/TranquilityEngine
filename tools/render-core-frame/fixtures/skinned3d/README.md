@@ -43,6 +43,20 @@ node tools/render-core-frame/run.mjs --project skinned3d   # the rest from its e
 The stations are `scene` and `yaw15`. The shadows set runs on the harness's shadow tier (`HarnessShadows`: 4 cascades
 over 40 m, PCF): a skinned caster is drawn into every cascade it reaches.
 
+### The posed bounds (task D14b, K40)
+
+```sh
+node tools/render-core-frame/run.mjs --project skinned3d --stations yaw-19pitch-16,yaw-49pitch-12
+```
+
+Two more stations of the same export, each turned so that one rig's **rest box** (the straight tube: what the core
+culled a skinned drawable by before K40) is wholly out of the frame while a good part of its **posed** tube is in it:
+`yaw-19pitch-16` for `rig4-a`, with 65 of its 194 posed vertices in the frame, and `yaw-49pitch-12` for `rig8`, with
+101 of 194.
+The fixture's test holds both. The core's pictures must show the bent part of that tube as Babylon's do, in both
+sets, with its shadow. A picture with nothing of the rig where Babylon draws it is the drawable culled by its rest
+box: `SkinHost.setBounds` did not reach the core's rows (`frame/skinDrawer.ts`).
+
 ## The scene
 
 The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's **right** (the camera's right vector, up × forward in the engine's left-handed space). The sun comes

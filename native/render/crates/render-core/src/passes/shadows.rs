@@ -48,8 +48,8 @@
 //!   `cascade_count` (settings and summary) count every row, the host's included; on a core frame the cascade count is
 //!   the plan's (0 without a `MAIN` view, whatever the host wrote). A frame with no shadowed light (or
 //!   `FrameSettings.shadow_quality` off) has no row of kinds 2 to 6.
-//! - **A shadow row's `flags`** (CM3 seam S0i; the contract only, task D8b4 builds the plan's half, and until then
-//!   every shadow row's `flags` is 0). `pass_flags::CLUSTERS` is allowed on a cascade's rows (kind 2: all, still and
+//! - **A shadow row's `flags`** (CM3 seam S0i: the contract; task D8b4: the plan's half, `ShadowIn.clusters`).
+//!   `pass_flags::CLUSTERS` is allowed on a cascade's rows (kind 2: all, still and
 //!   moving alike) and on no other shadow row; it means **the clusters draw their instances into this layer**. The
 //!   casters stage already reads it: a row with the flag lists no caster of a drawable flagged
 //!   `drawable_flags::CLUSTERED` (`casters/cascades.rs`), so the plain mesh and the clusters never both cast. The

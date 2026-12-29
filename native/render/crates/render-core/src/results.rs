@@ -478,6 +478,9 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 /// - `reserved_kinds` (ruling R141, read by index; task D8b4): word 0 the cluster instances drawn into cascades,
 ///   every shadow view summed, as last read back, and word 1 the cascade layers the clusters drew into in the last
 ///   frame ([`crate::clusters::shadow_counted`]); both 0 for a frame with no cluster shadow view; words 2 and 3 are 0;
+/// - `skinned_vertices` (layout revision 11's word, filled by task D14b): the vertices the last frame's skin kernel
+///   deformed, those of the instances a view or a shadow map drew (`passes::kinds::Skin::skinned_in`); 0 for a frame
+///   the kernel did not run in;
 /// - `rows_live_high`, by table id less 16: the live rows of the fog volume table (16); 0 for the overlay's two lists
 ///   (17 and 18), whose filled rows the layout gives the core no count of.
 pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
@@ -541,6 +544,8 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         indirect_draws: rings.indirect_draws,
         // R141, task D8b4: the clusters' shadow counters in words 0 and 1 (`clusters::shadow_counted`)
         reserved_kinds: [cluster_shadows[0], cluster_shadows[1], 0, 0],
+        // (task D14b, K43) the vertices the last frame's skin kernel deformed: those of the instances it drew
+        skinned_vertices: passes::kinds::Skin::skinned_in(core),
         ..Diagnostics::default()
     };
     match record.encode_into(out) {
