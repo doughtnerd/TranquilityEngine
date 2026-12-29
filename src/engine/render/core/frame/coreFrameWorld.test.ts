@@ -139,7 +139,7 @@ const EVERYTHING_HELD = [
   "particles",
   "lines",
   "decals",
-  "terrain",
+  // (a terrain is drawn: task D17a part 1; this one has no details, so `terrainDetails` is not said)
   "water",
   "probeVolumes",
   "sky",
@@ -203,9 +203,9 @@ describe("a World on the core frame with every plugin loaded (ADR 0834, task F2)
     await s.started;
     await run(s, world, 5);
     GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
-    GameObject.create("terrain").addBehavior(Terrain, {} as never);
+    GameObject.create("water").addBehavior(WaterSurface, {} as never);
     await run(s, world, 60);
-    expect(warnedKeys(warn).sort()).toEqual(["reflectionProbes", "terrain"]);
+    expect(warnedKeys(warn).sort()).toEqual(["reflectionProbes", "water"]);
   });
 
   it("warns a World claimed after releaseWorld for what it holds, though the World before it was warned for the same", async () => {

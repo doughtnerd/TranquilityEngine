@@ -269,13 +269,14 @@ describe("the core frame's surface (seam T12)", () => {
 
   it("routes a drawer whose half's module throws as one with no half, saying the throw once (seam S0i)", async () => {
     removers.push(
-      registerBuiltinDrawer("terrain", () => {
+      // (water: a drawer whose row is still in the table, so the route's own words are what is said)
+      registerBuiltinDrawer("water", () => {
         throw new Error("no such module");
       }),
       _registerRenderFeature({
         spec: { name: "s0i.broken", phase: "content", types: [], lazy: false },
-        builtins: ["terrain"],
-        load: async () => defineRenderFeature((host) => host.makeBuiltin("terrain", { geometry: {} as never, grass: {} as never, feature: () => ({ sync() {}, dispose() {} }) })),
+        builtins: ["water"],
+        load: async () => defineRenderFeature((host) => host.makeBuiltin("water", {})),
       }),
     );
     const world = new World();
@@ -285,7 +286,7 @@ describe("the core frame's surface (seam T12)", () => {
     s.sync(world);
     expect(error).toHaveBeenCalledTimes(1);
     const lines = warn.mock.calls.map((c) => String(c[0])).filter((line) => line.includes("does not draw"));
-    expect(lines).toEqual(["[myco] the core frame does not draw terrain yet (task D17a); drawn without it."]);
+    expect(lines).toEqual(["[myco] the core frame does not draw water yet (task D17b); drawn without it."]);
   });
 
   it("refuses a second registration of a one-part slot", () => {

@@ -9,7 +9,7 @@
  *
  * Imports only `hooks.ts`.
  */
-import { registerDraws, registerFrameStats, registerPresenter, registerRowWriter, registerWarmWait } from "./hooks";
+import { registerBuiltinDrawer, registerDraws, registerFrameStats, registerPresenter, registerRowWriter, registerWarmWait } from "./hooks";
 
 registerRowWriter(() => import("./worldRows").then((m) => m.worldRows)); // F3
 /**
@@ -33,5 +33,11 @@ registerDraws(() => import("./draws").then((m) => m.draws)); // F10
  * The built-in drawers' core halves (`hooks.ts`, `registerBuiltinDrawer`; seam S0i), one line a drawer, added at its
  * task's merge: `registerBuiltinDrawer("skinning", () => import("./skinDrawer").then((m) => m.skinDrawer)); // D14`,
  * `registerBuiltinDrawer("terrain", () => import("./terrainRows").then((m) => m.terrainDrawer)); // D17a`. A drawer with
- * no line here is routed to the "cannot draw yet" table (`CoreRenderHost.ts`). None yet.
+ * no line here is routed to the "cannot draw yet" table (`CoreRenderHost.ts`).
+ *
+ * The terrain's half is two lines (task D17a part 1): a drawer's feature only runs in the render features' sync, and
+ * the terrain's capacities, patch count and patch list need a row writer's steps around `frame_begin`. Its details
+ * (grass, scattered meshes) are part 2: said once by the "cannot draw yet" table's `terrainDetails` row.
  */
+registerBuiltinDrawer("terrain", () => import("./terrainRows").then((m) => m.terrainDrawer)); // D17a
+registerRowWriter(() => import("./terrainRows").then((m) => m.terrainRows)); // D17a

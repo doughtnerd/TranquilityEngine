@@ -8,13 +8,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
-import { Terrain } from "../../../../plugins/terrain/runtime/Terrain";
 import { Camera } from "../../camera";
 import { Fog, ReflectionProbe } from "../../components";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
 import { NO_INDEX } from "../../../scene/partition/cellFile";
 import { STATIC_ROW, staticBlockRoute } from "../../staticBlocks";
+import { WaterSurface } from "../../water/WaterSurface";
 import { CoreHost, type CoreHostOptions } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
 import { CoreSurface } from "./CoreSurface";
@@ -170,17 +170,17 @@ describe("a lost device on the core frame (task F7)", () => {
     const world = World.require();
     scene();
     // things the core frame does not draw yet, said once each before the loss: the World's (fog, a reflection probe)
-    // and a plugin feature's drawer (terrain)
+    // and a built-in drawer with no core half yet (water)
     GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
     GameObject.create("fog").addBehavior(Fog, { mode: "linear" } as never);
-    GameObject.create("terrain").addBehavior(Terrain, {} as never);
+    GameObject.create("water").addBehavior(WaterSurface, {} as never);
     const s = await start(world);
-    // the terrain's feature loads lazily, on the World's need: frames until it has said what it cannot draw (bounded)
+    // the water's feature loads lazily, on the World's need: frames until it has said what it cannot draw (bounded)
     const cannotDrawSaid = (): string[] => said().filter((text) => text.includes("the core frame does not draw"));
-    for (let i = 0; i < 1000 && !cannotDrawSaid().some((text) => text.includes("terrain")); i++) await frames(s, world);
+    for (let i = 0; i < 1000 && !cannotDrawSaid().some((text) => text.includes("water")); i++) await frames(s, world);
     await frames(s, world, 30);
     const cannotDraw = cannotDrawSaid();
-    expect(cannotDraw.some((text) => text.includes("terrain"))).toBe(true);
+    expect(cannotDraw.some((text) => text.includes("water"))).toBe(true);
     expect(cannotDraw.length).toBeGreaterThanOrEqual(3);
     const before = await drawsOfAFrame(s, world);
     expect(before.some((d) => d.pass === "colour" && d.indexed)).toBe(true); // the meshes are drawn
