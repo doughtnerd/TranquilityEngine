@@ -241,14 +241,14 @@ describe("the core frame's surface (seam T12)", () => {
       // a plugin's feature that builds two drawers: one with a core half, one without
       _registerRenderFeature({
         spec: { name: "s0i.drawers", phase: "content", types: [], lazy: false },
-        builtins: ["terrain", "skinning"],
+        builtins: ["terrain", "water"],
         load: async () =>
           defineRenderFeature((host) => {
             const terrain = host.makeBuiltin("terrain", options);
-            const skinning = host.makeBuiltin("skinning", { feature: () => ({ sync() {}, dispose() {} }) });
+            const water = host.makeBuiltin("water", {});
             return {
-              sync: (w, ctx) => (terrain.sync(w, ctx), skinning.sync(w, ctx)),
-              dispose: () => (terrain.dispose(), skinning.dispose()),
+              sync: (w, ctx) => (terrain.sync(w, ctx), water.sync(w, ctx)),
+              dispose: () => (terrain.dispose(), water.dispose()),
             };
           }),
       }),
@@ -260,7 +260,7 @@ describe("the core frame's surface (seam T12)", () => {
     expect(log).toEqual(["made:true:true:true", "terrain.sync:the world", "terrain.sync:the world"]);
     // the drawer with no half is said once, by its own line; the one with a half is not said at all
     const lines = warn.mock.calls.map((c) => String(c[0])).filter((line) => line.includes("does not draw"));
-    expect(lines).toEqual(["[myco] the core frame does not draw skinned meshes yet (task D14); drawn without it."]);
+    expect(lines).toEqual(["[myco] the core frame does not draw water yet (task D17b); drawn without it."]);
     s.dispose();
     expect(log.at(-1)).toBe("terrain.dispose");
     // one half a key

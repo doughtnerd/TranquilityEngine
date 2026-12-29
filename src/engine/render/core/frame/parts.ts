@@ -40,4 +40,5 @@ registerDraws(() => import("./draws").then((m) => m.draws)); // F10
  * (grass, scattered meshes) are part 2: said once by the "cannot draw yet" table's `terrainDetails` row.
  */
 registerBuiltinDrawer("terrain", () => import("./terrainRows").then((m) => m.terrainDrawer)); // D17a
+registerBuiltinDrawer("skinning", () => import("./skinDrawer").then((m) => m.skinDrawer)); // D14
 registerRowWriter(() => import("./terrainRows").then((m) => m.terrainRows)); // D17a

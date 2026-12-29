@@ -130,8 +130,8 @@ function holdEverything(): Map<string, GameObject> {
 
 /** What `holdEverything` holds on the High tier, by the table's keys. */
 const EVERYTHING_HELD = [
-  // The plugins' features, through the host (mesh renderers are drawn: their row left with task F5).
-  "skinning",
+  // The plugins' features, through the host (mesh renderers are drawn: their row left with task F5; skinned meshes
+  // too: task D14 part 1).
   "sprites",
   "tilemaps",
   "skinnedSprites",
