@@ -3,13 +3,14 @@
 //! batch that crossfades (`batch_flags::FADE`: an LOD level's fade twin, an HLOD proxy's) is listed, the scene passes
 //! ask for the key without the fade beside the fading one, so the frame the row stops fading (a proxy at opacity 1
 //! lists in its plain batch) draws at once; and a fading range the view sees no instance of is asked for all the
-//! same, so a proxy that warms off screen is ready when the camera turns.
+//! same, so a proxy that warms off screen is ready when the camera turns. And the other way round (K60): a batch with
+//! a crossfade twin has the fading key asked for while it is drawn whole, so a fade's first frame draws at once.
 
 mod gbuffer_host;
 
 use gbuffer_host::common;
 use gbuffer_host::{at_x, Host, ViewRow, Watched, BATCH};
-use render_abi::tables::{batch_flags, material_surface};
+use render_abi::tables::{batch_flags, material_flags, material_surface};
 use render_abi::Batch;
 
 const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
@@ -97,6 +98,43 @@ fn a_fading_range_the_view_sees_no_instance_of_has_its_pipelines_made_all_the_sa
     flags(&mut host, batch, batch_flags::LIVE);
     assert_eq!(draws(&mut host, &mut device), [1]);
     assert_eq!(*host.core.pipeline.pipelines.stats(), [0, ready, 0]);
+}
+
+/// The register's K60: a batch with a crossfade twin (`Batch.fade_batch`) has the twin's pipelines made while it is
+/// drawn whole, so the first frame of a fade draws both sides.
+#[test]
+fn the_first_frame_of_a_crossfade_draws_both_sides_with_pipelines_made_while_they_were_whole() {
+    let mut device = Watched::new();
+    let mut host = Host::new();
+    host.views = vec![ViewRow::camera(WHOLE)];
+    host.begin();
+    let mesh = host.cube(&mut device);
+    // two levels of materials that share no pipeline
+    let [near, far] = [0, material_flags::DOUBLE_SIDED].map(|flags| {
+        let material = host.material(material_surface::OPAQUE, flags);
+        let batch = host.batch(mesh, material);
+        (batch, host.twin(batch))
+    });
+    let drawables = [host.drawable(near.0, at_x(0.0)), host.drawable(far.0, at_x(0.0))];
+    settle(&mut host, &mut device);
+    assert_eq!(draws(&mut host, &mut device), [1, 1], "both whole");
+    let ready = host.core.pipeline.pipelines.stats()[1];
+
+    host.begin();
+    host.relist(drawables[0], near.1);
+    host.relist(drawables[1], far.1);
+    host.plan();
+    host.execute(&mut device);
+    let log = device.take();
+    let sides: Vec<u32> = log
+        .iter()
+        .flat_map(|pass| pass.views())
+        .flat_map(|view| view.draws)
+        .map(|(_, _, count)| count)
+        .collect();
+    assert_eq!(sides, [1, 1], "both fading");
+    let stats = *host.core.pipeline.pipelines.stats();
+    assert_eq!(stats, [0, ready, 0], "no pipeline was first asked for then, in either scene pass");
 }
 
 #[test]

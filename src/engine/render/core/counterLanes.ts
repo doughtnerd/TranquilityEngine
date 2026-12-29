@@ -26,12 +26,17 @@ export const MANY_LIGHTS_LANE = {
   referenceFrames: 4,
 } as const;
 
-/** `COUNTERS_KIND_CLUSTERS`: the clusters (ADR 0788), for `FrameStats.clusterInstances`, `clusters` and `clusterTriangles`. */
+/**
+ * `COUNTERS_KIND_CLUSTERS`: the clusters (ADR 0788), for `FrameStats.clusterInstances`, `clusters` and
+ * `clusterTriangles`. The cameras' views alone (`clusters_late.rs`): of the shadow views the core reads back the
+ * instances and the layers, and no clusters or triangles (`Results.ts`' `clusterShadowInstances`, `clusterShadowLayers`),
+ * so they are not added to one of the three (K56).
+ */
 export const CLUSTERS_LANE = {
-  /** Cluster mesh instances with at least one cluster drawn, summed over the frame's views. */
+  /** Cluster mesh instances with at least one cluster drawn, summed over the cameras' views. */
   instances: 0,
-  /** Clusters drawn, over the frame's views. */
+  /** Clusters drawn, over the cameras' views. */
   clusters: 1,
-  /** Triangles drawn through clusters, over the frame's views. */
+  /** Triangles drawn through clusters, over the cameras' views. */
   triangles: 2,
 } as const;

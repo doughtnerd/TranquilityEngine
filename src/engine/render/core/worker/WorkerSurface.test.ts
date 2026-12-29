@@ -23,6 +23,7 @@ import { ERROR, MESH_STREAMS, RING_HEADER, STATUS_DEVICE, STATUS_OK, WIRE_HEADER
 import { RING_DATA } from "../rings";
 import { coreBuffers } from "../coreBuffers";
 import { CoreHost as CoreHostClass, type CoreHost } from "../CoreHost";
+import { reportAs, reported } from "../coreReport.testSupport";
 import type { CoreDraw } from "../DrawLog";
 import { CoreSurface } from "../frame/CoreSurface";
 import { registerRowWriter } from "../frame/hooks";
@@ -277,6 +278,7 @@ class FakeWorker implements WorkerLike {
       const settings = PACKET_HEADER.stride + PACKET_SECTION.stride + CAPACITIES.stride;
       const at = settings + FRAME_SETTINGS.fields.clearColor.offset;
       this.clears.push([0, 1, 2].map((i) => view.getFloat32(at + i * 4, true)));
+      this.clocks.push({ time: view.getFloat64(settings + FRAME_SETTINGS.fields.time.offset, true), fade: view.getFloat64(settings + FRAME_SETTINGS.fields.fadeTime.offset, true) });
       this.maxInFlight.push(view.getUint8(settings + FRAME_SETTINGS.fields.maxFramesInFlight.offset));
       this.sentIds.push(message.id);
       this.mostUnanswered = Math.max(this.mostUnanswered, this.sentIds.length - this.answeredIds.length);
@@ -337,6 +339,12 @@ class FakeWorker implements WorkerLike {
   packetClears(): number[][] {
     return this.clears.map((c) => [...c]);
   }
+
+  /** The two clocks in each packet's `FrameSettings`, as they were when posted: the game's (`time`) and the crossfades' (`fade_time`). */
+  private readonly clocks: { time: number; fade: number }[] = [];
+  packetClocks(): { time: number; fade: number }[] {
+    return this.clocks.map((c) => ({ ...c }));
+  }
 }
 
 /** A fallback that records what it was made on and what it was asked. */
@@ -372,6 +380,8 @@ const settle = async (): Promise<void> => {
 let warn: MockInstance<typeof console.warn>;
 let error: MockInstance<typeof console.error>;
 let tier = "";
+/** The engine of the test's World: stepped where a test moves the World's clocks. */
+let engine: Engine;
 const surfaces: WorkerSurface[] = [];
 
 beforeEach(async () => {
@@ -381,7 +391,7 @@ beforeEach(async () => {
   Graphics._apply("High");
   Assets.clearSources();
   Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
-  await Engine.create({ headless: true });
+  engine = await Engine.create({ headless: true });
   await SceneManager.load("s.json");
 });
 
@@ -490,6 +500,47 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
     expect(near(two!, one!)).toBe(true); // unchanged: the same colour again
     expect([three![0], three![2]]).toEqual([0, 1]);
     expect(near(four!, three!)).toBe(true);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("sends the fade clock in each packet's settings beside the game's: the World's real seconds at any time scale, a 60th of a second for a frame it did not move in (K68)", async () => {
+    const world = World.require();
+    scene();
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    /** One page frame after the engine was stepped by `seconds` (0: the World is drawn again, not stepped): the clocks of the packet it sent. */
+    const packet = async (seconds: number): Promise<{ time: number; fade: number }> => {
+      const before = worker.packetClocks().length;
+      if (seconds > 0) engine.step(seconds);
+      await frames(s, world, 1);
+      const sent = worker.packetClocks();
+      expect(sent.length, "one packet a frame").toBe(before + 1);
+      return sent.at(-1)!;
+    };
+    // a World drawn and not stepped (the editor's, a paused game's redraw): the fade clock moves a 60th a frame
+    const first = await packet(0);
+    expect(first).toEqual({ time: 0, fade: 1 / 60 });
+    const second = await packet(0);
+    expect(second.time).toBe(0);
+    expect(second.fade - first.fade).toBeCloseTo(1 / 60, 12);
+    // stepped at a time scale of 0: the game's clock stands still, and the fade clock moves by the real seconds
+    world.time.timeScale = 0;
+    let last = second;
+    for (let i = 0; i < 4; i++) {
+      const now = await packet(0.125);
+      expect(now.time).toBe(0);
+      expect(now.fade - last.fade).toBeCloseTo(0.125, 12);
+      last = now;
+    }
+    // at a time scale of 2 the game's clock runs twice as far, and the fade clock by the same real seconds
+    world.time.timeScale = 2;
+    for (let i = 0; i < 4; i++) {
+      const now = await packet(0.125);
+      expect(now.time - last.time).toBe(0.25);
+      expect(now.fade - last.fade).toBeCloseTo(0.125, 12);
+      last = now;
+    }
     expect(error).not.toHaveBeenCalled();
   });
 
@@ -640,8 +691,8 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
         },
       ],
       ["speaks protocol 99", () => new FakeWorker({ type: "ready", protocol: 99 })],
-      // A worker built before CM3's task W12b part b (protocol 13: what the worker's core counted, holds and waits for) is refused the same way.
-      ["speaks protocol 12 and this page 13", () => new FakeWorker({ type: "ready", protocol: 12 })],
+      // A worker built before CM3's task FX36 (protocol 16: `framed` says whether its device refused a cluster kernel) is refused the same way.
+      ["speaks protocol 15 and this page 16", () => new FakeWorker({ type: "ready", protocol: 15 })],
     ];
     for (const [reason, spawn] of cases) {
       const fallback = fakeFallback();
@@ -887,6 +938,28 @@ describe("the core frame in a worker: pacing (W4′)", { timeout: 30_000 }, () =
     const stats = Graphics.frameStats;
     expect([stats.clusterInstances, stats.clusters, stats.clusterTriangles]).toEqual([3, 35, 470]);
     expect(cores.page[0]!.diagnostics()).toMatchObject({ gpuCulledInstances: 7, clusterShadowInstances: 9, clusterShadowLayers: 2 });
+  });
+
+  it("reports the worker core's counters and its plan's times by name in its own part, and none before the worker answered a frame (R156)", async () => {
+    const cores = coresMade(), world = World.require();
+    scene();
+    const s = surface(world, new FakeWorker());
+    expect(await s.started).toBe(true);
+    const own = () => s.diagnostics().features.coreWorker!;
+    // absent, not 0: nothing was measured yet
+    expect(own()).toMatchObject({ frames: 0 });
+    for (const field of ["counters", "stagesUs", "passUs"]) expect(own()).not.toHaveProperty(field);
+    reportAs(cores.null[0]!);
+    await frames(s, world, 2);
+    const first = own();
+    expect(first).toMatchObject({ frames: 2, ...reported() });
+    expect([Object.keys(first.counters!).length, Object.keys(first.stagesUs!).length]).toEqual([9, 12]);
+    // the page half's part leaves them out: its module plans and draws nothing
+    for (const field of ["counters", "stagesUs", "passUs"]) expect(s.diagnostics().features.coreFrame).not.toHaveProperty(field);
+    reportAs(cores.null[0]!, 3);
+    await frames(s, world, 1);
+    expect(own()).toMatchObject(reported(3));
+    expect(first).toMatchObject(reported()); // what was read is its reader's
   });
 });
 
@@ -2188,7 +2261,7 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
     vi.spyOn(CoreHostClass.prototype, "diagnostics").mockImplementation(function (this: CoreHost) {
       const d = own.call(this);
       if (this.device === "page") pageReads++;
-      else if (compiling !== null) d.pipelinesPending = compiling;
+      else if (compiling !== null) d.pipelinesSettled = compiling === 0;
       return d;
     });
   });
@@ -2672,6 +2745,11 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
         it("for good so far: a bounded count of frames, said once", async () => {
           const worker = new FakeWorker();
           const { world, s } = await drawn(worker);
+          // (the frames are counted from the last pipeline made on: let the worker make them first)
+          let left = 1;
+          worker.rewrite = (m) => (m.type === "framed" && (left = m.pipelinesPending), m);
+          for (let i = 0; i < 100 && left !== 0; i++) await frames(s, world, 1);
+          expect(left).toBe(0);
           await untilQuiet(worker);
           coreBuffers(host!).alloc(64, BUFFER_USAGE.COPY_DST | BUFFER_USAGE.STORAGE);
           await frames(s, world, 1);
@@ -2719,6 +2797,7 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
       expect(again[0]).toHaveLength(2); // the cubes' and the cell's, with its first packet
       expect(again.slice(1).flat()).toEqual([]);
       expect(new Set(took).size).toBe(2);
+      for (let i = 0; i < 100 && !route.blocks.drawn(7); i++) await frames(s, world, 1); // (the new core makes its pipelines)
       expect(route.blocks.drawn(7)).toBe(true);
       expect(error).not.toHaveBeenCalled();
     });
@@ -2742,6 +2821,7 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
       await frames(s, world, 8);
       expect(meshUploadsOf(worker).slice(sent + 1).flat()).toHaveLength(2); // the cubes' and the cell's
       expect(took).toHaveLength(2);
+      for (let i = 0; i < 100 && !route.blocks.drawn(7); i++) await frames(s, world, 1); // (the new device makes its pipelines)
       expect(route.blocks.drawn(7)).toBe(true);
     });
 

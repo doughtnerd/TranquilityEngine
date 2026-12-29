@@ -777,6 +777,81 @@ again (every table's rows at generation 1 or more) draws what it drew the first 
 meshes, HLOD, static blocks, clusters, crowds, terrain and details, skinned meshes, impostors): K50 was of this
 class and no fixture or test reuses a row.
 
+## Wave 3's review, launched 2026-12-29 (the strongest model; a reader, not a builder). Branch `cm3/w3-review`
+
+Base: the commit titled "CM3 wave 3: K55 merged; its records". R131 is built and held on its own branch until
+a GPU run of this commit is back, so the review reads steps 1 to 3 as merged; R131's diff
+(`git diff 08190503c cm3/r131-srgb`) is read too, as a change not yet merged.
+
+**You fix nothing.** You read where the wave's tasks meet, and for each fault you can show, you commit a test
+that fails because of it (named for the fault), and nothing else. A fault you can only argue from the code is
+reported with the lines and the argument. The list in "Wave 3's review, noted ahead" above is where to start;
+K55's row is done (read its audit in `frame/coreReuse.testSupport.ts`, do not repeat it). Beyond that list,
+in the order of what a game would meet first:
+
+1. **A frame's order and a frame's lateness.** The cull's answer is a frame late (R145, R147); the skin's
+   "previous" (R138); cluster shadows' counters read back (R137); the details' previous wind; the first frame
+   after a World loads, after a camera cut, after a device is replaced, after a tier change: for each kind,
+   what is drawn in that frame, and is anything drawn from a buffer that was never written?
+2. **Kept shadow layers** (R137) against everything that moves without a row being written: skinned casters,
+   wind-bent details, cluster pages arriving, a terrain sculpted, an impostor swapping for its mesh.
+3. **Limits and what is said.** Every "left out and counted" path of steps 1 to 3: is it said once, with words
+   (`listShort.ts`), and does the frame after it draw what fits? Capacities at exactly the limit and one over.
+4. **The worker against the page**, kind by kind: an upload that arrives a frame after the row that names it;
+   a free and an upload of the same handle in one frame; a worker replaced mid-fade.
+5. **Zero allocation in a steady frame** for each new per-frame path (sample one a kind where no test does).
+6. **Tests that cannot fail:** pick ten of the wave's tests at random across tasks and mutate the source each
+   claims to cover; report any that still pass.
+
+- **Report (at most 700 words):** a table, most serious first: the fault, where, how it is shown (the failing
+  test's name, or the lines), what a game would see, and the smallest fix you would propose. Then what you
+  read and found sound, in one line a meeting point, so the next reader need not repeat it.
+
+## The review's fix round (2026-12-29): FX31 in the core, FX32 in the host
+
+Base for both: the commit titled "CM3 wave 3: the review's findings; the fix round's briefs". The review's
+report is the register's rows K64 to K67; the rows named below say where and what. Every fix has its failing
+test first (a commit of its own where it can be), and each report says how the test was seen to fail.
+
+### FX31 — the core (the strongest model; about 4 days, est.). Branch `cm3/fx31-core`
+
+- **K64:** a kept shadow layer is only as true as its last answered draw. First give the null device a
+  readback latency a caller sets (a property of that device, in `render-null`, used through the device's own
+  interface: it is the device tests run on, so this is its feature and not a hook), and show the fault with it:
+  a still layer drawn while pages were wanted, its answer late or dropped, stays kept. Then the fix: a still or
+  whole row whose readback was not asked, or whose answer was dropped or did not fit, forgets its layers. Say
+  what ends the chain on a device that never answers.
+- **K65:** a skin row freed or renewed resets the kind's slot (the frame tells stages which rows were; the kind
+  must hear it). A test of a free and a new skin in one core frame: the new skin's previous is seeded.
+- **K66:** `views_left_out` and `surfaces_without_bin` are said once a World for each count, with ids of their
+  own; say the ids in your report (the host's words are FX32's: one line of `listShort.ts`, granted to you if
+  FX32 has not taken it: say which of you wrote it).
+- **K67's three in the core:** a test each (the skin's local spot and point faces marked; `hold` with another
+  mesh in the row; the shadow answers' `store_at` result).
+- **K63's first half:** a count of the core's live meshes, textures and buffers that a host test can read, if
+  `Diagnostics` has it or a spare word the layout already names; if it needs a layout change, say so and stop
+  there (R95).
+- **Yours:** `render-null`, `graph/spec/run.rs`, `passes/kinds/skin.rs`, `passes/kinds/clusters_early.rs`,
+  `clusters/**`, their tests. **Not yours:** the host (`src/**`) but the one line named above; the layout.
+
+### FX32 — the host and the worker (Opus; about 4 days, est.). Branch `cm3/fx32-host`
+
+- **K60:** a fading twin's pipeline is asked for when its batch is made, not when it first fades, for LOD
+  levels' twins, an impostor card's first use and the casters' keys, as static cells' twins already are (find
+  how those are warmed and use the same way). A test: the first frame of a fade draws both sides.
+- **K67's one in the host:** `pageClusters.ts` `hear` and a page that was lost and never written.
+- **K57:** in a worker, a cluster mesh refused late keeps its plain mesh drawn until the refusal is known (no
+  frame with neither). **K56:** `frameStats`' cluster counts and their doc agree (the shadow views' counts
+  added if the read-back has them, else the doc corrected). **K45:** `diagnostics().pipelinesDone` and
+  `pipelinesPending` filled from what the core reports, or the two keys dropped from the core frame's record
+  (say which and why). **K63's second half:** tables 21 and 30 warn "table is full" at a World's first skin or
+  first details: find why (a capacity that starts at 0, or a warning that fires on growth), fix the cause, and
+  take the allowance out of K55's tests.
+- **T-o's first item and K33**, if time remains (the register's rows say what).
+- **Yours:** `src/engine/render/core/**` but `listShort.ts`' cluster-shadow line if FX31 writes it first.
+  **Not yours:** the Rust crates (a need there is said in your report), the colour decodes (R131 is held on a
+  branch: `frame/materialRows.ts`, `frame/lightRows.ts`, `frame/hairSkinEye.ts`: stay off the decode lines).
+
 ## Step 3, noted ahead (W12b part b)
 
 **R143:** part b moves the worker protocol to 13, once, and owes what part a reported: the clusters' page marks,

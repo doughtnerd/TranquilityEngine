@@ -230,6 +230,7 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     expect(route.blocks.waitingBlocks).toBe(0);
     expect(live(TABLE_DRAWABLE)).toBe(before[0]! + 3);
     expect(liveBlocks()).toBe(before[2]! + 2);
+    for (let i = 0; i < 100 && !route.blocks.ready(8); i++) await frames(s, world, 1); // (its pipelines are being made)
     expect(route.blocks.ready(8)).toBe(true);
 
     route.blocks.release(8);
@@ -244,10 +245,10 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     route.bind(["builtin:cube", "red.material.json"]);
     const s = await start(world);
     await frames(s, world, 1);
-    // a device that takes a while over the pipelines: the core counts them pending until the test lets it finish
+    // a device that takes a while over the pipelines: the core has some left to make until the test lets it finish
     let compiling = true;
     const diagnostics = host!.diagnostics.bind(host!);
-    const read = vi.spyOn(host!, "diagnostics").mockImplementation(() => Object.assign(diagnostics(), compiling ? { pipelinesPending: 3 } : {}));
+    const read = vi.spyOn(host!, "diagnostics").mockImplementation(() => Object.assign(diagnostics(), compiling ? { pipelinesSettled: false } : {}));
     await frames(s, world, 1);
     const steady = read.mock.calls.length; // what a frame with no cell reads
     route.blocks.show(cell(7, [0, 0, 0]), 1);
@@ -362,7 +363,7 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     let compiling = 3;
     vi.spyOn(host!, "diagnostics").mockImplementation(() => {
       const d = own();
-      if (compiling !== 0) d.pipelinesPending = compiling;
+      if (compiling !== 0) d.pipelinesSettled = false;
       return d;
     });
     route.blocks.show(cell(8, [0, 0, 0], true), (1 << 0) | (1 << 3));

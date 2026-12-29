@@ -12,7 +12,12 @@ import { fileURLToPath } from "node:url";
 import { KIND as clusters3d } from "../kinds/clusters3d.mjs";
 import { KIND as crowds3d } from "../kinds/crowds3d.mjs";
 import { KIND as impostor3d } from "../kinds/impostor3d.mjs";
+import { KIND as lodfade3d } from "../kinds/lodfade3d.mjs";
+import { KIND as occluded3d } from "../kinds/occluded3d.mjs";
+import { KIND as skinmorph3d } from "../kinds/skinmorph3d.mjs";
+import { KIND as skinned3d } from "../kinds/skinned3d.mjs";
 import { KIND as static3d } from "../kinds/static3d.mjs";
+import { KIND as terrain3d } from "../kinds/terrain3d.mjs";
 
 /** This folder: a fixture's project is `FIXTURES_DIR/<name>`. */
 export const FIXTURES_DIR = fileURLToPath(new URL("./", import.meta.url));
@@ -36,8 +41,8 @@ export const FIXTURES = Object.freeze({
   shadows3d: Object.freeze({ readme: "the shadow maps and the cache sequence (H1)", sets: ["shadows", "colour"], sequence: ["drawn", "enter", "restore", "restore", "restore", "next", "still", "settled"], kind: null, reference: "scenes/main.scene.json" }),
   shadowplane3d: Object.freeze({ readme: "shadow maps whose depth is written down by hand, zero bias (H7)", sets: ["shadows"], sequence: NO_SEQUENCE, kind: null, reference: "scenes/main.scene.json" }),
   instances3d: Object.freeze({ readme: "instanced draws (D24, F25)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
-  skinned3d: Object.freeze({ readme: "skinned and morphed meshes held still (D14)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
-  terrain3d: Object.freeze({ readme: "terrain patches, splats and details (D17a)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
+  skinned3d: Object.freeze({ readme: "skinned and morphed meshes held still (D14)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: skinned3d }),
+  terrain3d: Object.freeze({ readme: "terrain patches, splats and details (D17a)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: terrain3d }),
   clusters3d: Object.freeze({ readme: "cluster meshes, pages streamed (D8b′)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: clusters3d }),
   crowds3d: Object.freeze({ readme: "a crowd held still: skinned agents and impostor cards (D8c′)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: crowds3d }),
   static3d: Object.freeze({ readme: "static blocks and HLOD proxies, cells streamed (D24)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: static3d }),
@@ -48,9 +53,11 @@ export const FIXTURES = Object.freeze({
   graph3d: Object.freeze({ readme: "a lit shader graph: a texture, properties and a vertex displacement (D6)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
   straightalpha3d: Object.freeze({ readme: "a texture's colour under an alpha of 0, beside its opaque twin (FX8)", sets: ["geometry", "colour"], kind: null }),
   clustertangents3d: Object.freeze({ readme: "a normal-mapped cluster mesh with a tangent frame of its own, plain, stretched and mirrored (the vertex seam, K18)", sets: ["shadows", "geometry", "colour"], sequence: NO_SEQUENCE, kind: null }),
-  occluded3d: Object.freeze({ readme: "a wall and instances behind it: the GPU's instance cull (F25)", sets: ["geometry", "colour"], tier: "Occluded", kind: null }),
-  skinmorph3d: Object.freeze({ readme: "one mesh morphed and then skinned, three times: the skin kernel's order (D14 part 1)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
+  occluded3d: Object.freeze({ readme: "a wall and instances behind it: the GPU's instance cull (F25)", sets: ["geometry", "colour"], tier: "Occluded", kind: occluded3d }),
+  skinmorph3d: Object.freeze({ readme: "one mesh morphed and then skinned, three times: the skin kernel's order (D14 part 1)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: skinmorph3d }),
   clustershadows3d: Object.freeze({ readme: "cluster meshes that cast by their clusters: in view, mirrored, and seen only by its shadow (D8b4)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
+  plugin3d: Object.freeze({ readme: "a surface a project plugin brings, with a vertex displacement (X7)", sets: ["shadows", "geometry", "colour"], sequence: NO_SEQUENCE, kind: null }),
+  lodfade3d: Object.freeze({ readme: "a mesh level fading to another, and a streamed cell with its HLOD proxy, both held (X7)", sets: ["shadows", "geometry", "colour"], sequence: NO_SEQUENCE, tier: "Fading", kind: lodfade3d }),
 });
 
 /**

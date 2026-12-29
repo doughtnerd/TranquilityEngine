@@ -37,6 +37,9 @@
  * level stands in at those levels, as it does for a model with no impostor; the renderers that carry one are
  * resolved again when that changes.
  *
+ * **Before a first fade** (`fadeTwins.ts`): a batch that can fade, or is a card, is handed over as it is first resolved,
+ * so the pipelines of its crossfade twin are made before a level change draws with them.
+ *
  * **Materials.** Each material row's kind, flags and cutoff are what the material writer (`materialRows.ts`, C15)
  * resolves for its surface and path (`MaterialRuns.rowState`: the material asset's surface where a path overrides the
  * model's, the model surface's own otherwise), and a batch is blended (no `GPU_CULLED`) when a row of its run is (a
@@ -69,10 +72,12 @@
  * sent yet is sent once as before.
  *
  * **Clusters** (task D8b″; Babylon's frame: `meshes.ts`' `syncCluster`). A model mesh with a cluster mesh
- * (`ModelLods.clusters`) is held as the core's cluster model and page rows (`clusterRows.ts`). A renderer's row of it is
- * flagged `CLUSTERED`, and the mesh row of its level 0 names the model (`Mesh.cluster_model`), once the model's records
- * and its coarsest pages are in the core (`ClusterRows.drawn`); until then, and whenever the core refuses them, the row
- * draws its plain mesh and levels. The views' passes are flagged `CLUSTERS` while the World holds a cluster mesh
+ * (`ModelLods.clusters`) is held as the core's cluster model and page rows (`clusterRows.ts`). The mesh row of a
+ * renderer's level 0 names the model (`Mesh.cluster_model`) as soon as both rows are made: the core then asks for the
+ * pipelines of the bins the row will draw in while it still draws plain (task FX35, the register's K57). The row is
+ * flagged `CLUSTERED` once the model's records and its coarsest pages are in the core and what the core asked for since
+ * the row named the model is made (`ClusterRows.drawn`, with the row's `ClusterRows.linked`); until then, and whenever
+ * the core refuses them, the row draws its plain mesh and levels. The views' passes are flagged `CLUSTERS` while the World holds a cluster mesh
  * (`viewRows.ts`) and `Graphics.clusters` is on (the public switch, read every frame): a pass without the flag draws
  * every row's plain mesh. A material with vertex code moves nothing where its mesh draws by clusters (ruling R132: the
  * kind writes its own position after the code), which is said once by the material's name (`tellClusters`: asked a
@@ -140,6 +145,7 @@ import { LodRows } from "./lodRows";
 import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout, type MeshDeform } from "./meshBytes";
 import { HlodRows } from "./hlodRows";
 import { ImpostorRows } from "./impostorRows";
+import { FadeTwins } from "./fadeTwins";
 import { CrowdRows } from "./crowdRows";
 import { slotSource, type SlotSource, type StaticBatch, type StaticPaths, type StaticShared } from "./heldDraws";
 import { StaticBlockRows } from "./staticBlockRows";
@@ -168,6 +174,8 @@ interface ClusterUse {
   readonly meshes: readonly (ClusterMesh | null)[];
   /** One a model mesh: 1 while its row is flagged `CLUSTERED`. */
   readonly flagged: Uint8Array;
+  /** One a model mesh: the wait its row began when its mesh row named the model (`ClusterRows.linked`); 0: not yet. */
+  readonly since: Uint32Array;
 }
 
 /** A run of material rows: a model mesh's surfaces as a renderer resolves them. */
@@ -298,6 +306,8 @@ class WorldRows implements RowWriter {
   /** Task D14: the impostors' material rows (`impostorRows.ts`), and its `version` when the renderers that carry one were last resolved. */
   private readonly impostors: ImpostorRows;
   private impostorVersion = 0;
+  /** What has the pipelines of the batches' crossfades made before they fade (`fadeTwins.ts`). */
+  private readonly twins: FadeTwins;
   /** The World's crowds (`crowdRows.ts`). */
   private readonly crowds: CrowdRows;
   private world: World | null = null;
@@ -377,6 +387,7 @@ class WorldRows implements RowWriter {
     this.lightmaps = new LightmapRows(context);
     this.impostors = new ImpostorRows(context);
     this.impostorVersion = this.impostors.version;
+    this.twins = new FadeTwins(host);
     this.views = new ViewRows(host, () => context.pixelGrid());
     this.answer = new VisibilityAnswer(host, {
       handlesOf: (renderer) => this.byRenderer.get(renderer)?.handles ?? null,
@@ -480,9 +491,11 @@ class WorldRows implements RowWriter {
     let submeshRuns = 0, materialRuns = 0;
     for (let i = 0; i < this.newMeshes.length; i++) if (this.newMeshes[i]!.handle === 0) submeshRuns += submeshRows(this.newMeshes[i]!.src);
     for (let i = 0; i < this.newRuns.length; i++) materialRuns += this.newRuns[i]!.surfaces.length;
-    this.statics.prepare(capacities, this.held, settings.renderOrigin);
-    this.proxies.prepare(capacities, this.held + this.statics.drawablesHeld, this.statics.blockRowsHeld, settings.renderOrigin);
-    this.skins.prepare(capacities, settings, this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld, this.meshes.size);
+    const held = this.held + this.twins.rows;
+    this.statics.prepare(capacities, held, settings.renderOrigin);
+    this.proxies.prepare(capacities, held + this.statics.drawablesHeld, this.statics.blockRowsHeld, settings.renderOrigin);
+    this.twins.prepare(capacities);
+    this.skins.prepare(capacities, settings, held + this.statics.drawablesHeld + this.proxies.drawablesHeld, this.meshes.size);
     capacities.batches = Math.max(capacities.batches, this.batches.size);
     capacities.meshes = Math.max(capacities.meshes, this.meshes.size);
     capacities.submeshes = Math.max(capacities.submeshes, this.submeshesHeld + submeshRuns);
@@ -495,11 +508,12 @@ class WorldRows implements RowWriter {
     // and a proxy's are drawn as a renderer's are) and a second of each row that can crossfade; a draw for each submesh
     // of each batch, and one for each bin of the crowds (which draw in the shadow rows' lists too). The cameras' passes
     // take it once each here, the shadow rows' lists in `lightRows.ts`.
-    room.instances = this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld + this.skins.drawablesHeld + this.fading;
+    room.instances = held + this.statics.drawablesHeld + this.proxies.drawablesHeld + this.skins.drawablesHeld + this.fading;
     room.draws = this.batchDraws + this.crowds.bins;
     this.views.prepare(world, capacities, settings, room.instances, room.draws);
     // (after the views': a cluster view's bins are draws of its camera's list that are no range, counted a camera)
-    this.clusters.prepare(capacities, this.binSurfaces, this.views.cameraCount);
+    // (`Graphics.clusters` off: no camera draws clusters, and the core asks for nothing of theirs)
+    this.clusters.prepare(capacities, this.binSurfaces, Graphics.clusters ? this.views.cameraCount : 0);
     // Task O1: the occlusion stage, as Babylon's frame asks for it (`coreViewRows.ts`' `askOcclusion`): while the
     // quality tier occludes (a buffer, a budget, a view) and a camera asks (`OCCLUDE` on its view row, `viewRows.ts`),
     // with the tier's fields in the frame's settings and the arena's room for the declarations waiting.
@@ -531,6 +545,7 @@ class WorldRows implements RowWriter {
     this.impostors.step();
     this.lightmaps.write();
     this.writeBatches();
+    this.twins.write();
     this.statics.write();
     this.proxies.write();
     this.skins.write();
@@ -588,6 +603,7 @@ class WorldRows implements RowWriter {
     this.proxies.release();
     this.skins.release();
     this.crowds.release();
+    this.twins.release();
     this.impostors.release();
     this.lightmaps.unfollow();
     const world = this.world;
@@ -604,6 +620,7 @@ class WorldRows implements RowWriter {
     this.proxies.forget();
     this.skins.forget();
     this.crowds.forget();
+    this.twins.forget();
     this.impostors.forget();
     this.lod.forget();
     this.clusters.forget();
@@ -723,7 +740,9 @@ class WorldRows implements RowWriter {
       runs[i]!.users++;
       for (let k = 0; k < DRAWABLE_LEVELS; k++) {
         const batch = levels[i]![k] ?? null;
-        if (batch !== null) batch.users++;
+        if (batch === null) continue;
+        batch.users++;
+        if (batch.twin !== null || (batch.flags & BATCH_FLAGS.IMPOSTOR) !== 0) this.twins.ask(batch, this.world!.worldMatrix64(e.entity), e.entity * 16, ++this.sortIds);
       }
     }
     this.useClusters(e, sources !== null ? this.clusterMeshes(r, sources, runs, lightmap) : null, runs);
@@ -848,9 +867,10 @@ class WorldRows implements RowWriter {
 
   /**
    * Task D8b″: which of a renderer's rows draw by their clusters now, and the cluster model their level 0's mesh row
-   * names. A row does once its cluster model's records and coarsest pages are in the core, its mesh row is made, and the
-   * renderer is in no `LODGroup` (the cluster plan draws an instance whatever level its group chose). True when a
-   * row's answer changed: its flags are written again.
+   * names. The mesh row names the model once both are made and the renderer is in no `LODGroup` (the cluster plan draws
+   * an instance whatever level its group chose); the row draws by its clusters once its cluster model's records and
+   * coarsest pages are in the core and the pipelines the core asked for since the mesh row named the model are made
+   * (FX35: its bins', asked for while it draws plain). True when a row's answer changed: its flags are written again.
    */
   private flagClusters(e: Entry, use: ClusterUse): boolean {
     const host = this.host, clusters = this.clusters;
@@ -859,15 +879,17 @@ class WorldRows implements RowWriter {
     for (let i = 0; i < use.meshes.length && i < e.handles.length; i++) {
       const mesh = use.meshes[i]!;
       let on = 0;
-      if (mesh !== null && !grouped && e.handles[i] !== 0 && clusters.drawn(mesh)) {
-        const row = e.levels[i]![0]!.mesh.handle, model = clusters.modelOf(mesh) & HANDLE_INDEX_MASK;
+      if (mesh !== null && !grouped && e.handles[i] !== 0) {
+        // (its level 0's batch may be still to make, and with it its mesh row)
+        const row = e.levels[i]?.[0]?.mesh.handle ?? 0, model = clusters.modelOf(mesh) & HANDLE_INDEX_MASK;
         // (written each time it is looked at, which is when something changed: a model's row may be another by then)
         // (`markWritten` marks a mesh row as it marks any row table's, but its type lists the tables other writers
         // fill and not this one, whose only other column writer is `writeMesh`: hence the cast)
         const at = row !== 0 && model !== 0 ? host.meshes.markWritten(MESH as unknown as OtherTable, row) : 0;
         if (at !== 0) {
           host.table(MESH).clusterModel[at] = model;
-          on = 1;
+          if (use.since[i] === 0) use.since[i] = clusters.linked();
+          if (clusters.drawn(mesh, use.since[i])) on = 1;
         }
       }
       if (use.flagged[i] !== on) {
@@ -970,7 +992,7 @@ class WorldRows implements RowWriter {
         this.binRun(e.runs[i], -1);
       }
     }
-    if (meshes !== null) this.clustered.set(e, { meshes, flagged: new Uint8Array(meshes.length) });
+    if (meshes !== null) this.clustered.set(e, { meshes, flagged: new Uint8Array(meshes.length), since: new Uint32Array(meshes.length) });
     else this.clustered.delete(e);
   }
 
@@ -1173,6 +1195,7 @@ class WorldRows implements RowWriter {
   private dropBatch(batch: BatchRow): void {
     if (this.batches.get(batch.key) !== batch) return;
     this.batches.delete(batch.key);
+    this.twins.forgetBatch(batch);
     this.batchDraws -= submeshRows(batch.mesh.src);
     if (batch.handle !== 0) this.host.free(BATCH.id, batch.handle);
     batch.handle = 0;
@@ -1274,6 +1297,7 @@ class WorldRows implements RowWriter {
    * the core before refused, or was still taking: that core let them go, or is another worker's.
    */
   private sendAgain(): void {
+    this.twins.again();
     this.unheard.length = 0;
     for (const m of this.meshes.values()) {
       m.staged = m.short = false;

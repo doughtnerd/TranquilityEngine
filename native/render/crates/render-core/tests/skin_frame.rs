@@ -9,7 +9,10 @@
 //! the first time, is deformed, seeded and drawn from its range in that frame (K39); the host reads the vertices
 //! the last frame deformed (K43); outputs the device has no memory for are named once and the mesh keeps its rest
 //! pose; the outputs grow by a copy made after the frame's kernel; and a steady frame allocates nothing, of one
-//! skin or of a thousand, drawn or not. (No test runs the kernel: `skin_twin.rs` is what a GPU must answer.)
+//! skin or of a thousand, drawn or not; a row freed and given to another skin inside one core frame, or of a page
+//! made again, starts seeded (K65); a skin only a spot map or only a point light's faces draw is deformed, and a
+//! row given another mesh of as many vertices is deformed from that mesh (K67). (No test runs the kernel:
+//! `skin_twin.rs` is what a GPU must answer.)
 
 mod gbuffer_host;
 mod kinds_host;
@@ -20,13 +23,15 @@ use std::cell::Cell;
 use gbuffer_host::{at_x, common, cube_in, errors, IN_DEVICE};
 use kinds_host::{Scene, CASCADE, COLOUR, GEOMETRY, POINT, SPOT};
 use render_abi::tables::{
-    drawable_flags, mesh_flags, mesh_index_format, mesh_streams, mesh_vertex_layout, skin_flags,
+    drawable_flags, light_flags, mesh_flags, mesh_index_format, mesh_streams, mesh_vertex_layout, packet_flags,
+    skin_flags,
 };
-use render_abi::{Batch, Drawable, Mesh, SkinInstance, Submesh};
+use render_abi::{Batch, Capacities, Drawable, Light, Mesh, PacketHeader, SkinInstance, Submesh, WireRecord};
 use render_core::passes::kinds::{BuiltIn, Kinds, Skin};
+use render_core::scene::{self, packet};
 use render_core::skin::layout::*;
 use render_core::skin::{twin, LABEL, PALETTE, RUNS, WORK};
-use render_core::{passes, Status};
+use render_core::{passes, Core, Status};
 use render_device::BufferId;
 use render_null::{DrawLog, DrawRecord, MadeKind};
 
@@ -1058,6 +1063,199 @@ fn the_outputs_grow_by_a_copy_after_the_frames_kernel_and_each_range_keeps_its_p
     assert_eq!((runs[RUN_OUT], runs[RUN_FLAGS]), (1, 0));
     assert_eq!((runs[RUN_WORDS + RUN_OUT], runs[RUN_WORDS + RUN_VERTICES]), (25, 5000));
     assert_eq!(world.kind().work().len(), (1 + 5000usize.div_ceil(64)) * WORK_WORDS);
+}
+
+/// The packet of a page that frees the first skin instance row it handed out in one frame and gives it to a new
+/// instance of `mesh` in the next, frame `number`: the two frames as one merged packet, as a core that took neither
+/// apart is given them. The page has no other row.
+fn skin_row_used_again(capacities: &Capacities, mesh: u32, number: u32) -> Vec<u8> {
+    let mut page = common::core();
+    fn packed(page: &mut Core) -> Vec<u8> {
+        let mut out = vec![0u8; 1 << 16];
+        let length = packet::pack(page, &mut out) as usize;
+        assert_ne!(length, 0, "the packet did not fit");
+        out.truncate(length);
+        out
+    }
+    let log_rows = capacities.log_rows;
+    let instance = |page: &mut Core| {
+        let skin = scene::try_alloc(&mut page.scene, SKINS);
+        assert_ne!(skin, 0);
+        let row = common::row(skin);
+        common::write(page, SKINS, SkinInstance::flags.index(), row, skin_flags::LIVE, 1, log_rows);
+        common::write(page, SKINS, SkinInstance::mesh.index(), row, mesh, 1, log_rows);
+        common::write(page, SKINS, SkinInstance::palette.index(), row, 1u32, 1, log_rows);
+        common::write(page, SKINS, SkinInstance::joints.index(), row, 2u16, 1, log_rows);
+        skin
+    };
+    assert_eq!(common::begin(&mut page, capacities, number - 2), Status::Ok);
+    let first = instance(&mut page);
+    packed(&mut page);
+    assert_eq!(common::begin(&mut page, capacities, number - 1), Status::Ok);
+    scene::free(&mut page.scene, SKINS, first);
+    let older = packed(&mut page);
+    assert_eq!(common::begin(&mut page, capacities, number), Status::Ok);
+    let second = instance(&mut page);
+    assert_eq!(common::row(second), common::row(first), "the page hands the row out again");
+    assert_ne!(second, first, "to another skin");
+    let newer = packed(&mut page);
+    let mut merged = vec![0u8; 1 << 16];
+    let length = packet::merge(&mut page, &older, &newer, &mut merged) as usize;
+    assert_ne!(length, 0, "the merge failed");
+    merged.truncate(length);
+    merged
+}
+
+#[test]
+fn a_skin_row_freed_and_given_to_a_new_skin_in_one_core_frame_starts_seeded() {
+    // (the review's K65: the kind's slot is the row's, and the row was another skin's a frame ago)
+    let mut world = World::new();
+    let (skin, _) = world.warm(2);
+    let steady = world.until_ran(1);
+    assert_eq!(world.uploaded(&steady, RUNS)[RUN_FLAGS], 0, "the kernel wrote its range the frame before");
+    assert_eq!(skin, 1, "the test's ground: the page's first row is this one");
+    // the free and the new skin of the same mesh reach the core in one frame: the row is live before and after
+    world.begin();
+    let number = world.scene.host.core.frame.settings.frame;
+    let mesh: u32 = common::read(&mut world.scene.host.core, SKINS, SkinInstance::mesh.index(), skin as usize);
+    let packet = skin_row_used_again(&world.scene.host.capacities, mesh, number);
+    assert!(packet::apply(&mut world.scene.host.core, &packet));
+    let frame = world.end();
+    let runs = world.uploaded(&frame, RUNS);
+    assert_eq!(runs[RUN_VERTICES], 24);
+    assert_eq!(runs[RUN_FLAGS], RUN_SEED, "the skin before's pose is no previous position of this one");
+    // from the next frame the range holds its own pose
+    let next = world.until_ran(1);
+    assert_eq!(world.uploaded(&next, RUNS)[RUN_FLAGS], 0);
+    assert_eq!(world.kind().range_of(skin).map(|(_, written)| written), Some(true));
+}
+
+/// The scene's light rows, in the order `kinds_host` makes them: the cascaded sun, the spot light, the point light.
+const LIGHTS: u32 = 14;
+const SUN: usize = 1;
+const SPOT_LIGHT: usize = 2;
+const POINT_LIGHT: usize = 3;
+
+#[test]
+fn a_skin_that_only_a_spot_map_or_only_a_point_lights_faces_draw_is_deformed() {
+    // (the review's K67: the kind's walk of the shadow rows, `Skin::mark_cast`, a kind of local row at a time)
+    for (only, label) in [(SPOT_LIGHT, SPOT), (POINT_LIGHT, POINT)] {
+        let mut world = World::new();
+        let (skin, _) = world.warm(2);
+        // no view sees it, and one light alone casts
+        world.scene.host.views[0].planes[..4].copy_from_slice(&[-1.0, 0.0, 0.0, -100.0]);
+        world.begin();
+        let log_rows = world.scene.host.capacities.log_rows;
+        for light in [SUN, SPOT_LIGHT, POINT_LIGHT] {
+            let mut flags = light_flags::LIVE | light_flags::ENABLED;
+            if light == SUN {
+                flags |= light_flags::CASCADED | light_flags::MAIN;
+            }
+            if light == only {
+                flags |= light_flags::CASTS_SHADOWS;
+            }
+            common::write(&mut world.scene.host.core, LIGHTS, Light::flags.index(), light, flags, 1, log_rows);
+        }
+        world.end();
+        world.frame();
+        for _ in 0..3 {
+            let frame = world.frame();
+            assert!(World::tagged(&frame).is_empty(), "{label}: no view draws it");
+            for other in [CASCADE, SPOT, POINT] {
+                assert_eq!(draws_of(&frame.log, other).is_empty(), other != label, "{label}: {other}");
+            }
+            // its 24 vertices, deformed for the map: not the run of no vertex of a frame that draws no skin
+            assert_eq!(world.kind().skinned(), 24, "{label}");
+            let first = world.kind().range_of(skin).expect("a range").0;
+            assert_eq!(runs_of(world.kind().runs()), [(first, 0)], "{label}");
+            assert_eq!(world.uploaded(&frame, RUNS)[RUN_VERTICES], 24, "{label}");
+        }
+    }
+}
+
+#[test]
+fn a_skin_row_given_another_mesh_of_as_many_vertices_is_deformed_from_that_mesh_seeded() {
+    // (the review's K67: `Skin::hold` of a row whose range was another mesh's)
+    let mut world = World::new();
+    world.scene.begin();
+    let mesh = world.mesh(24);
+    let (skin, drawable) = world.skinned_at(mesh, 0.1);
+    world.scene.end(&mut world.kinds);
+    world.note();
+    world.until_ran(2);
+    let steady = world.until_ran(1);
+    let runs = world.uploaded(&steady, RUNS);
+    assert_eq!((runs[RUN_AT], runs[RUN_FLAGS]), (0, 0), "the first mesh's words, a pose of the frame before");
+    // the instance becomes one of another mesh, of as many vertices: the same row, live before and after
+    world.begin();
+    let other = world.mesh(24);
+    let batch = world.batch_of(other, INDICES);
+    world.levels(drawable, batch);
+    let log_rows = world.scene.host.capacities.log_rows;
+    common::write(&mut world.scene.host.core, SKINS, SkinInstance::mesh.index(), skin as usize, other, 1, log_rows);
+    let mut frame = world.end();
+    // the frames until its run reads the other mesh's words, which follow the first's in the sources: that run is
+    // seeded (what the range held was the first mesh's pose), and no run before it read the first mesh's for it
+    let others = (24 * (VERTEX_WORDS + JOINT_WORDS)) as u32;
+    for _ in 0..WARM {
+        let runs = world.kind().runs().to_vec();
+        if runs[RUN_VERTICES] != 0 {
+            assert_eq!(runs.len(), RUN_WORDS, "one skin");
+            assert_eq!(runs[RUN_AT], others, "the other mesh's words");
+            assert_eq!(runs[RUN_FLAGS], RUN_SEED);
+            break;
+        }
+        frame = world.frame();
+    }
+    assert_eq!(world.uploaded(&frame, RUNS)[RUN_AT], others, "a run of the other mesh, in {WARM} frames");
+    let next = world.until_ran(1);
+    let runs = world.uploaded(&next, RUNS);
+    assert_eq!((runs[RUN_AT], runs[RUN_FLAGS]), (others, 0));
+}
+
+/// The first packet of a page made again, frame `number`: its first skin instance row is an instance of `mesh`,
+/// of the generation a page's first row has (the one the row before had on the page before).
+fn skin_row_of_a_new_page(capacities: &Capacities, mesh: u32, number: u32) -> Vec<u8> {
+    let mut page = common::core();
+    assert_eq!(common::begin(&mut page, capacities, number), Status::Ok);
+    let skin = scene::try_alloc(&mut page.scene, SKINS);
+    let (row, log_rows) = (common::row(skin), capacities.log_rows);
+    common::write(&mut page, SKINS, SkinInstance::flags.index(), row, skin_flags::LIVE, 1, log_rows);
+    common::write(&mut page, SKINS, SkinInstance::mesh.index(), row, mesh, 1, log_rows);
+    common::write(&mut page, SKINS, SkinInstance::palette.index(), row, 1u32, 1, log_rows);
+    common::write(&mut page, SKINS, SkinInstance::joints.index(), row, 2u16, 1, log_rows);
+    let mut out = vec![0u8; 1 << 16];
+    let length = packet::pack(&mut page, &mut out) as usize;
+    assert_ne!(length, 0, "the packet did not fit");
+    out.truncate(length);
+    let mut header = PacketHeader::decode(&out).unwrap();
+    header.flags |= packet_flags::NEW_PAGE;
+    header.encode_into(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn a_skin_row_of_a_page_made_again_starts_seeded_though_its_generation_is_the_one_before() {
+    // (K65's other door: `SceneOut::new_page`, whose rows are neither freed nor renewed)
+    let mut world = World::new();
+    let (skin, _) = world.warm(2);
+    let steady = world.until_ran(1);
+    assert_eq!(world.uploaded(&steady, RUNS)[RUN_FLAGS], 0);
+    assert_eq!(skin, 1, "the test's ground: the page's first row is this one");
+    world.begin();
+    let number = world.scene.host.core.frame.settings.frame;
+    let mesh: u32 = common::read(&mut world.scene.host.core, SKINS, SkinInstance::mesh.index(), skin as usize);
+    let generation: u16 = common::read(&mut world.scene.host.core, SKINS, SkinInstance::gen.index(), skin as usize);
+    let packet = skin_row_of_a_new_page(&world.scene.host.capacities, mesh, number);
+    assert!(packet::apply(&mut world.scene.host.core, &packet));
+    let after: u16 = common::read(&mut world.scene.host.core, SKINS, SkinInstance::gen.index(), skin as usize);
+    assert_eq!(after, generation, "the test's ground: the row's generation says nothing");
+    let frame = world.end();
+    let runs = world.uploaded(&frame, RUNS);
+    assert_eq!(runs[RUN_VERTICES], 24);
+    assert_eq!(runs[RUN_FLAGS], RUN_SEED, "the page before's skin is no previous position of this one");
+    let next = world.until_ran(1);
+    assert_eq!(world.uploaded(&next, RUNS)[RUN_FLAGS], 0);
 }
 
 #[test]

@@ -12,7 +12,8 @@ yet): `ABI_VERSION` `0xffbc4a4b`; then to **layout revision 10** by milestone CM
 `ABI_VERSION` `0x2f5aa420`; then to **layout revision 12** by milestone CM3's seam S0g (section 13):
 `ABI_VERSION` `0x3ea29ab8`, amended in place by CM3's fix round 3 (the packet flag `NEW_PAGE`; nothing shipped
 revision 12 yet): `ABI_VERSION` `0x634ed689`; then to **layout revision 13** by milestone CM3's seam S0j
-(section 24): `ABI_VERSION` `0xdf9e2d41`.
+(section 24): `ABI_VERSION` `0xdf9e2d41`; then to **layout revision 14** by milestone CM3's seam S0k (section 25):
+`ABI_VERSION` `0xc2957da5`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -31,12 +32,14 @@ revision 12 yet): `ABI_VERSION` `0x634ed689`; then to **layout revision 13** by 
   layout test a row in `render-abi/tests/revision11_additions.rs`; revision 12 is CM3's seam S0g, section 13
   (`revision12_additions.rs`); revision 13 is CM3's seam S0j
   ([wave 3's briefs](../../plans/2026-12-core-frame-cm3-wave3-briefs.md), "S0j"), section 24
-  (`revision13_additions.rs`).
+  (`revision13_additions.rs`); revision 14 is CM3's seam S0k
+  ([wave 4's briefs](../../plans/2026-12-core-frame-cm3-wave4-briefs.md), "S0k"), section 25
+  (`revision14_additions.rs`).
 - **Additive.** Every revision after the proof only adds: a new column goes after its table's last, a new record
   field after its record's last or into its reserved words, a new bit takes a free bit, a meaning that changes takes
   a new name. So every offset, index and bit of a revision is where the revision before put it. `ABI_VERSION` is a
   hash over every descriptor's names, types and order, so no module built for one revision is read as another.
-- **The `Rev` column** names the revision that added a row: 6 to 13. Empty: one of the proof's revisions, 1
+- **The `Rev` column** names the revision that added a row: 6 to 14. Empty: one of the proof's revisions, 1
   to 5, which `proof-layouts.md` marks one by one.
 
 ## 1. The rules every layout follows
@@ -747,7 +750,8 @@ Opcode `0x2001`, 520 bytes (the 4-byte header included).
 | `detail_pulse` | f32 | 324 | 11 |
 | `texture_anisotropy` | u32 | 328 | 12 |
 | `texture_mip_bias` | f32 | 332 | 12 |
-| `reserved` | u32×45 | 336 |  |
+| `fade_time` | f64 | 336 | 14 |
+| `reserved` | u32×43 | 344 |  |
 
 ### Record 2: `Capacities`
 
@@ -889,7 +893,7 @@ Opcode `0x200a`, 16 bytes (the 4-byte header included).
 
 ### Record 11: `Diagnostics`
 
-Opcode `0x200b`, 264 bytes (the 4-byte header included).
+Opcode `0x200b`, 268 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -924,7 +928,10 @@ Opcode `0x200b`, 264 bytes (the 4-byte header included).
 | `readbacks_dropped` | u32 | 236 | 12 |
 | `dispatches_refused` | u32 | 240 | 12 |
 | `host_refusals` | u32 | 244 | 12 |
-| `reserved_kinds` | u32×4 | 248 | 12 |
+| `reserved_kinds` | u32×2 | 248 | 12 |
+| `meshes_held` | u32 | 256 | 14 |
+| `textures_live` | u32 | 260 | 14 |
+| `buffers_live` | u32 | 264 | 14 |
 
 ### Record 12: `RingHeader`
 
@@ -3678,7 +3685,9 @@ more than it reserved loses the cache for that frame, never a caster.
 - **The clusters' shadow counters** are not named. `Diagnostics.reserved_kinds` (four `u32`, offset 248) is theirs
   to take by index: D8b4 writes word 0 (cluster instances drawn into cascades this frame) and word 1 (cascade
   layers the clusters drew into), and leaves 2 and 3 at 0. Naming them is a layout revision, which this seam did
-  not find reason enough for; the host reads them by index until one is made for another cause.
+  not find reason enough for; the host reads them by index until one is made for another cause. *(Revision 14,
+  section 25, named words 2 and 3, which wave 3's fix round had given to what the core holds; `reserved_kinds` is
+  two words since, and these two are still read by index.)*
 
 ### 6. Worker protocol 12
 
@@ -4406,7 +4415,10 @@ so the kernel's pipeline stays asked for and the kind knows it ready.
 
 **Previous is current (R138), in place of the list above.** A run is seeded unless the kernel wrote its range in
 the frame before (`FrameInputs.frame` less one, or the same number again): a skin's first frame, a range given to
-another skin, a device made again, and **the frame an instance is drawn again after frames it was not**. That
+another skin, a device made again, and **the frame an instance is drawn again after frames it was not**. A range is
+its row's *generation's* (the review's K65): a row freed and handed to another skin inside one core frame (a
+merged packet, a resync), live before and after with the same mesh, is another skin's and its run is seeded; so is
+every run in the first frame of a page made again, whose rows keep their generations. That
 instance, and one seen for the first time, is drawn from its range in that same frame when the kernel ran the
 frame before and the last frame pass found its mesh's words in the sources (kept for every held range: a lookup,
 no dispatch); else it draws its rest pose for the frame.
@@ -4535,17 +4547,53 @@ again (`ShadowPlanner::forget_layers`, read by the next plan) when a still or wh
   changes (a page came in). A draw that wanted nothing absent ends it: the layer is kept from then. A pool that never
   lets the page in changes nothing in the store and costs no redraw. The store has one version, not one a model:
   while a layer waits, a page of any model coming in or leaving draws it again (one more draw of that layer's
-  still row; it then waits again or is kept).
+  still row; it then waits again or is kept);
+- **drew and nothing is heard of it (the review's K64)**. A kept layer is as true as its last heard draw. The
+  views' counters are read back with two answers on their way at most, so a device that answers `n` frames late is
+  asked in two frames of `n`; a request can also find the device's readback ring full, an answer can be dropped
+  (not taken within the 8 frames a device keeps one) or not fit. Every frame's shadow views end heard or not
+  heard: at the frame itself when its counters were not asked, when a misfit answer arrives, and otherwise 8
+  frames later. A still or whole row not heard has its layer drawn again, so that a draw of it is asked and
+  heard. **What ends the chain on a device that never answers:** after 8 draws of a layer in a row with none
+  heard (`shadow::UNHEARD_MOST`) the layer is drawn again for the silence no more. Each further unheard draw is
+  held to have wanted a page: drawn again at once if the store changed since it drew, else it waits for the
+  store as R137's does, so the layer costs one draw for each change of the store (and the cache's own refresh).
+  Its rows keep the rooms they had, since nothing says what they need. An answer starts the count again; it does
+  not end the wait of a draw nobody heard, which only the store's next change ends.
 
 A moving row is drawn every frame it has movers, and nothing kept counts on it.
+
+The null device's readback latency is its caller's to set (`NullDevice::set_readback_latency`: a number of polls,
+or never), and `tests/clusters_shadows.rs` holds these rules at 2, 3, 6, 12 polls and never.
 
 ### Counters (R141)
 
 `Diagnostics.reserved_kinds`, read by index: **word 0** the cluster instances drawn into cascades, every shadow
 view summed (an instance once a view that takes it), as the views' counters last read back; **word 1** the cascade
 layers the clusters drew into in the last frame. Both 0 for a frame with no shadow view and for one whose shadow
-kernels did not run. Words 2 and 3 stay 0. What the shadow views' queues had no room for is said on the error ring
-as the early phase's is (words 4 to 6).
+kernels did not run. What the shadow views' queues had no room for is said on the error ring as the early phase's
+is (words 4 to 6).
+
+Words 2 and 3 are not the clusters': they count **what the core holds for the host** (the review's K63), read by
+index as well and named when the layout is next revised. **Word 2** the meshes the core holds anything for
+(`mesh_alloc`'s that `mesh_free` has not given back, committed or not; a row handed to another mesh without a free
+is one). **Word 3** the textures live (`texture_alloc`'s not freed; the core's own white and flat textures are not
+counted). A host that loads, frees everything and loads again reads the same two numbers
+(`tests/diagnostics_held.rs`). The host's buffers (`buffer_alloc`) are not the core's but the boundary's
+(`render-wasm`'s), and have no word: the record has no spare one left. *(Revision 14, section 25: the two words are
+the fields `meshes_held` and `textures_live`, where they were, and the buffers have a word, `buffers_live`.)*
+
+**What the shadow plan leaves out (the review's K66)** is counted by the plan, not by a kernel, and said on the
+error ring under two ids of its own, past the counters' sixteen words (`clusters::drops::SaidPlan`; severity
+"pass", code `MemoryRefused`, `arg` the count), once a World of the host's each and again only when the count has
+doubled:
+
+| `text_id` | What | Limit |
+|---|---|---|
+| `0x636c0010` | cascade rows that are no shadow view: no cluster casts in them | 32 shadow views a frame, 16 cascade layers |
+| `0x636c0011` | casting surfaces with no shadow bin: they cast nothing through their clusters | 1,024 shadow bins a view |
+
+The host's words for the two are `listShort.ts`' to add (`Results.test.ts` pins the ids on its side).
 
 ### What is not done
 
@@ -4794,3 +4842,61 @@ its offset at 7 and 1,000 rows, in the declarations, the generated TypeScript an
 tables to its size before and after. `revision11_additions.rs`' sizes of the three tables and
 `revision12_additions.rs`' `ABI_VERSION` were changed to say so, each with a comment naming revision 13.
 `layouts_doc.rs` learned the `Rev` value 13.
+
+## 25. Revision 14
+
+Milestone CM3's seam S0k ([wave 4's briefs](../../plans/2026-12-core-frame-cm3-wave4-briefs.md), "S0k — layout
+revision 14: a fade clock of its own (K68), what the core holds (K63), the pipelines' counts (K45)";
+`ABI_VERSION` `0xdf9e2d41` → `0xc2957da5`). Two records change and nothing else: no table, column, flag or export
+is new, and no table's bytes move.
+
+| # | Addition | Where | For |
+|---|---|---|---|
+| 1 | `FrameSettings.fade_time` (f64) | Offset 336, in two of the reserved words; `reserved` is `u32×43` at 344 and the record stays 520 bytes | The review's K68: the crossfades' own clock, in seconds. |
+| 2 | `Diagnostics.meshes_held`, `textures_live` (u32) | Offsets 256 and 260: words 2 and 3 of `reserved_kinds`, which is `u32×2` since | K63: what the core holds, by name. |
+| 3 | `Diagnostics.buffers_live` (u32) | Offset 264, appended; the record grows 264 → 268 bytes | K63's last third: the host's buffers live. |
+
+**The fade clock (K68).** The LOD stage's crossfades ran on `FrameSettings.time`, the game's clock: paused, or at
+time scale 0, a level change never finished, and at time scale 2 it took half its seconds, while the engine's other
+renderer fades on real time. `fade_time` is the clock a crossfade advances by, and the LOD stage is its only
+reader (`render-core/src/lod/mod.rs`: a view's step is this frame's `fade_time` less the one of the frame that last
+planned the view, never negative). `time` stays the game's clock for everything else: the shaders' time and the
+details' wind. The host writes `fade_time` by the visibility service's rule (`src/engine/render/visibility/service.ts`):
+it grows by the real seconds since the frame before, and by a 60th of a second for a frame in which real time did
+not move (a World drawn and not stepped). A host that writes 0 every frame has fades that start and stand still.
+The record travels whole in the packet's frame section, so the worker's core reads the page's value with no word
+of its own; `WORKER_PROTOCOL` is 15 since (`worker/protocol.ts`), so that a worker built before, which fades on
+`time`, is refused by a page that writes the fades' clock elsewhere. Both surfaces make the clock the same way
+(`frame/CoreSurface.ts`, `worker/WorkerSurface.ts`). A caller of the host that gives no fade clock (the hybrid
+frame, whose feed writes the visibility service's clock into `time`) has `time` written into `fade_time` as its
+feeds leave it, so its fades run as they did.
+
+**What the core holds (K63).** Wave 3's fix round put the meshes held and the textures live in words 2 and 3 of
+`reserved_kinds`, read by index, and found no word for the host's buffers. The two words are fields where they
+were, and `buffers_live` counts the buffers `buffer_alloc` made on the attached device that `buffer_free` has not
+given back. The buffers are the boundary's, not the core's: `render-wasm`'s instance holds them and writes the
+word after the core has filled the record (`diagnostics`, `exports/buffers.rs`); a core without that boundary
+(`render_core::results::diagnostics`) leaves it 0, and so does the page-side module (`render-page`), which has no
+device. A buffer of a device since replaced died with it and is not counted.
+
+**The clusters' two words stay unnamed.** `reserved_kinds[0]` and `[1]` are still the clusters' shadow counters
+(section 18, section 22), read by index as before, at the offsets they had: naming them would have changed files
+of the cluster kinds in a wave where another task holds them. The next revision made for another cause can name
+them; nothing else is left in the array.
+
+**The pipelines' counts (K45) take no layout.** `pipelines_pending`, `pipelines_done` and `pipelines_failed` keep
+their places and their meaning (pipelines being made, made, and refused by the device). What changed is whose they
+are: `results.rs` fills them from the core frame's own pipelines, the pipeline manager's, added to the hybrid
+frame's cascade cache (one of the two is empty on any frame), and the manager counts a key pending from the moment
+it is asked for, not from its next service.
+
+**The tests.** `render-abi/tests/revision14_additions.rs` holds each field to its offset, type and lanes in the
+declarations, the generated TypeScript and the C header, the two strides, the bytes a value is encoded at, and that
+no table, record or export was added. The older revisions' tests that named `reserved`'s lanes, `reserved_kinds`'
+lanes, the diagnostics' stride or its last field were changed to say so, each with a comment naming revision 14.
+`layouts_doc.rs` learned the `Rev` value 14. In the core: `tests/lod.rs`
+(`a_fade_advances_by_the_fade_clock_and_not_by_the_games_clock`), `tests/diagnostics_held.rs` (the named fields),
+`tests/diagnostics_pipelines.rs` (the counts on a core frame). The buffers' word is written by the boundary, whose
+native tests cannot read the record (its addresses are the module's 32-bit ones), so its test is the host's, over
+the null-device module: `frame/coreReuseMeshes.test.ts` ("(K63)"). The host's clock: `frame/coreFadeClock.test.ts`
+(a World at time scales 1, 0 and 2), `worker/workerFadeClock.test.ts` and `worker/WorkerSurface.test.ts` ("(K68)").

@@ -2,9 +2,10 @@
 // uses (page.mjs's header lists them), stepping its Worlds as Engine.step does (frame hooks around the Worlds; a frozen
 // World neither stepped nor drawn; each drawn World writing Graphics.frameStats). It checks the page's own logic: the
 // switch per slot at creation, the block schedule, the clock, the camera, the columns. Whether the real engine behaves as
-// this stand-in does is what the first browser run checks (README.md, "Not yet run").
+// this stand-in does is what a browser run shows (README.md, "What the first run confirms", for a profile).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { frameParts } from "./frameParts.mjs";
 import { startTimingStation, stationProgress, playerStarted } from "./page.mjs";
 import { forwardOfQuaternion, orbitOf, poseAt } from "./path.mjs";
 import { planFrame, warmSlot } from "./schedule.mjs";
@@ -20,7 +21,8 @@ class Vector3 {
 }
 
 /** A stand-in player whose slot-0 World was made with `frame` (the switch as installFrameSwitch set it). */
-function player({ frame, cpu = { babylon: 10, core: 11 }, shadersUntil = 4 } = {}) {
+function player({ frame, cpu = { babylon: 10, core: 11 }, shadersUntil = 4, coreFrame = {} } = {}) {
+  let timing = null;
   const renderCore = { frame, worker: false, extraction: false };
   const frameStats = { cpuMs: 0, gpuMs: 0, frameMs: 16, syncMs: 1, prepareMs: 1, passesMs: 1, submitMs: 1, drawListsMs: 0, coreSeamMs: 0, drawCalls: 10, triangles: 5000, scale: 1, outputWidth: 1920, outputHeight: 1080, shadersMade: 0, pipelinesMade: 0, passMs: { geometry: 2 } };
   const systems = [], hooks = [], worlds = [];
@@ -35,7 +37,7 @@ function player({ frame, cpu = { babylon: 10, core: 11 }, shadersUntil = 4 } = {
     w.camera = camera(w);
     const t = w.camera.node.transform;
     Object.defineProperty(t, "worldPosition", { get: () => new Vector3(0, 2, 0), set: (v) => w.placed.push([v.x, v.y, v.z]) });
-    w.render = kind ? { diagnostics: () => ({ started: true, quality: { tier: "High" }, features: kind === "core" ? { coreFrame: { cannotDraw: ["terrain"] } } : {} }) } : null;
+    w.render = kind ? { diagnostics: () => ({ started: true, quality: { tier: "High" }, features: kind === "core" ? { coreFrame: { cannotDraw: ["terrain"], ...coreFrame } } : {} }) } : null;
     return w;
   };
   worlds.push(makeWorld("Default", frame ? "core" : "babylon"));
@@ -58,6 +60,10 @@ function player({ frame, cpu = { babylon: 10, core: 11 }, shadersUntil = 4 } = {
       hooks.push(h);
       return () => hooks.splice(hooks.indexOf(h), 1);
     },
+    _setTiming(t) {
+      timing = t;
+    },
+    timed: () => timing !== null,
     _viewStates: () => worlds.map((w, i) => ({ name: w.name, mainView: i === 0 })),
     _world: (n) => worlds.find((w) => w.name === n) ?? null,
     _worldConfig: (n) => (n === "Default" ? { name: "Default", tags: ["default", "local"], scenes: ["scenes/main.scene.json"] } : null),
@@ -73,7 +79,9 @@ function player({ frame, cpu = { babylon: 10, core: 11 }, shadersUntil = 4 } = {
         current = null;
         const i = worlds.indexOf(w);
         Object.assign(frameStats, { cpuMs: cpu[w.kind] + i * 0.25, shadersMade: frames < shadersUntil ? 1 : 0, gpuMs: 5 });
+        timing?.world(w.name, 0, 0, 2); // the render phase, as World.step reports it: just ended, 2 ms long
       }
+      timing?.frame(dt * 1000, 3);
       for (const h of [...hooks]) h.end?.(dt);
       frames++;
     },
@@ -193,6 +201,99 @@ test("a build whose Engine lacks an entry point the station uses fails with its 
   delete p.engine._attachView;
   assert.throws(() => startTimingStation(p.g, cfg(["babylon", "core"]), lib), /has no _attachView\(\)/);
   assert.match(p.g.__mycoTiming.failed, /_attachView/);
+});
+
+// --- A profile -----------------------------------------------------------------------------------------------------------
+
+/** A stand-in recorder: every frame one encoder that starts 5 ms after the frame's end, so always after the plan's. */
+function recorderFor(p) {
+  const begun = [];
+  let full = null;
+  p.g.__mycoProfile = {
+    supported: true,
+    wrapped: ["GPUQueue.submit"],
+    begin(f) {
+      begun.push((full = f));
+    },
+    end() {
+      if (full === null) return null;
+      const passes = full ? [{ label: "gbuffer/draw/scene", kind: "render", count: 1, draws: 10, indirect: 0, dispatches: 0, list: [[1, 36, 1, 10]] }] : null;
+      full = null;
+      const from = performance.now() + 5;
+      return { encoders: [{ label: "gbuffer/draw/scene", from, to: from + 1 }], submits: [{ from: from + 1, to: from + 2 }], draws: 10, indirect: 0, dispatches: 0, passes };
+    },
+  };
+  return begun;
+}
+const profileCfg = (arm, more = {}) => ({ ...cfg([arm]), profile: { drawFrames: [5, 25], clockStart: 1 }, ...more });
+const profileLib = { ...lib, frameParts };
+
+test("a profile: sampled frames cut and read, the draw frames of the first measured pass listed and not sampled", async () => {
+  const p = player({ frame: true, coreFrame: { stagesUs: { lists: 400, cull: 100 }, passUs: 7, counters: { meshesHeld: 3 } } });
+  const begun = recorderFor(p);
+  await startTimingStation(p.g, profileCfg("core"), profileLib);
+  const r = await runToEnd(p);
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.profile.wrapped, ["GPUQueue.submit"]);
+  assert.deepEqual(r.profile.draws.map((d) => [d.at, d.made, d.draws, d.drawCalls, d.passes.length, d.submits]), [[5, 0, 10, 10, 1, 1], [25, 0, 10, 10, 1, 1]]);
+  assert.equal(begun.length, 120, "the cold pass and the two measured, and no warm-up frame");
+  assert.equal(begun.filter(Boolean).length, 2);
+  assert.equal(r.slots[0].frames, 64 - 2);
+  const c = r.slots[0].columns;
+  assert.ok(c["profile.stage:lists"].every((v) => v === 400) && c["profile.passUs"].every((v) => v === 7) && c["profile.counter:meshesHeld"].every((v) => v === 3));
+  assert.ok(c["profile.encode:gbuffer/draw/scene"].every((v) => Math.abs(v - 1) < 1e-3));
+  assert.ok(c["profile.setup"].every((v) => v > 4 && v < 50), "from the plan's end: the render phase's end, less its 2 ms, plus the sync's and the plan's 1 ms each");
+  assert.equal(p.engine.timed(), false, "the Engine's timing is given back");
+});
+
+test("both arms are at the same content time at a path frame, however long each took to load; a held clock stays at its start", async () => {
+  const clocks = async (arm, load, clock, shadersUntil = 4) => {
+    const p = player({ frame: arm === "core", shadersUntil });
+    recorderFor(p);
+    p.worlds[0].time.time = load;
+    await startTimingStation(p.g, profileCfg(arm, { clock }), profileLib);
+    const r = await runToEnd(p);
+    assert.deepEqual(r.problems, []);
+    return r.profile.draws.map((d) => d.clock);
+  };
+  const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-6, `${a} is not ${b}`));
+  const at = [1 + (40 + 6) / 60, 1 + (40 + 26) / 60]; // past the cold pass, the frame itself included
+  near(await clocks("core", 0.05, "path"), at);
+  near(await clocks("babylon", 0.4, "path", 150), at); // still making shaders long after its clock reached the start: it waits there
+  near(await clocks("core", 0.05, "held"), [1, 1]);
+});
+
+test("a content clock past its start, or that never gets there, is a problem", async () => {
+  const p = player({ frame: true });
+  recorderFor(p);
+  p.worlds[0].time.time = 3;
+  await startTimingStation(p.g, profileCfg("core"), profileLib);
+  assert.match((await runToEnd(p)).problems.join("\n"), /already at 3\.\d s when the World was loaded, past --clock-start 1/);
+  const q = player({ frame: true });
+  recorderFor(q);
+  await startTimingStation(q.g, profileCfg("core", { profile: { drawFrames: [5], clockStart: 60 } }), profileLib);
+  assert.match((await runToEnd(q)).problems.join("\n"), /had not reached 60 s after 200 warm-up frames/);
+});
+
+test("a build without the diagnostics' new fields makes no column for them", async () => {
+  const p = player({ frame: true });
+  recorderFor(p);
+  await startTimingStation(p.g, profileCfg("core"), profileLib);
+  const names = Object.keys((await runToEnd(p)).slots[0].columns);
+  assert.ok(names.includes("profile.setup"));
+  assert.ok(!names.some((n) => /^profile\.(stage|counter|passUs)/.test(n)));
+});
+
+test("a profile with nothing to wrap, no recorder or no Engine timing does not start, and says which", () => {
+  const start = (change) => {
+    const p = player({ frame: true });
+    recorderFor(p);
+    change(p);
+    return () => startTimingStation(p.g, profileCfg("core"), profileLib);
+  };
+  assert.throws(start((p) => (p.g.__mycoProfile = { supported: false, wrapped: [] })), /no WebGPU \(no GPUDevice\): there is nothing to wrap/);
+  assert.throws(start((p) => delete p.g.__mycoProfile), /recorder was not put in/);
+  assert.throws(start((p) => delete p.engine._setTiming), /has no _setTiming\(\)/);
 });
 
 test("the page's functions run as source text", async () => {

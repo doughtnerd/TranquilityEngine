@@ -15,6 +15,10 @@
 //! (`Results::forget_said`), whose last answers arrive in the next one's frames and are not said there. The early kind
 //! says the early phase's words from the early cut's answer and the late kind the late phase's from the late cut's: no
 //! count is said twice.
+//!
+//! **What a shadow plan leaves out** (the review's K66) is counted by the plan, not by a kernel, and said by
+//! [`SaidPlan`] under two ids past the counters' words ([`TEXT_SHADOW_VIEWS`], [`TEXT_SHADOW_SURFACES`]): once a
+//! World each, with the count.
 
 use core::ops::Range;
 
@@ -29,8 +33,48 @@ pub const TEXT: u32 = 0x636c_0000;
 pub const EARLY: Range<usize> = COUNTER_DROPPED_NODES..COUNTER_DROPPED_LATE_CLUSTERS + 1;
 pub const LATE: Range<usize> = COUNTER_LATE_DROPPED_NODES..COUNTER_LATE_DROPPED_VISIBLE + 1;
 
+/// What the frame's *plan* left out of the clusters' shadows, which no kernel counts (the review's K66; ids of
+/// their own, past the counters' words): cascade rows that are no shadow view (past `SHADOW_VIEWS_MOST` rows a
+/// frame, or of a layer past `shadow::LAYERS_MOST`), in which no cluster casts; and casting surfaces whose shadow
+/// bin is one past `SHADOW_BINS_A_VIEW`, which cast nothing. [`SaidPlan`] says them.
+pub const TEXT_SHADOW_VIEWS: u32 = TEXT + COUNTERS_WORDS as u32;
+pub const TEXT_SHADOW_SURFACES: u32 = TEXT + COUNTERS_WORDS as u32 + 1;
+
 /// The severity of an error a pass reports and goes on from.
 const SEVERITY_PASS: u8 = 1;
+
+/// What was last said of the two things a shadow plan leaves out ([`TEXT_SHADOW_VIEWS`],
+/// [`TEXT_SHADOW_SURFACES`]): each one's count; 0: not said in this World of the host's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SaidPlan {
+    counts: [u32; 2],
+    world: SaidIn,
+}
+
+impl SaidPlan {
+    /// Says on `results`' error ring what this frame's shadow plan left out: `views` cascade rows and `surfaces`
+    /// casting surfaces (`shadow::Shadows::views_left_out`, `surfaces_without_bin`). Each is said **once a World**
+    /// of the host's, with its count, and again only when its count has doubled since: a plan leaves the same
+    /// out every frame, and a frame without it does not start it anew. Errors as [`Said::report`]'s (severity
+    /// "pass", [`Status::MemoryRefused`], `arg` the count). Allocates nothing.
+    pub fn report(&mut self, results: &mut Results, views: u32, surfaces: u32) {
+        if self.world.moved(results) {
+            self.counts = [0; 2];
+        }
+        for (which, count) in [views, surfaces].into_iter().enumerate() {
+            let said = &mut self.counts[which];
+            if count != 0 && (*said == 0 || count / 2 >= *said) {
+                *said = count;
+                results.push_error(&render_abi::Error {
+                    severity: SEVERITY_PASS,
+                    code: Status::MemoryRefused as u16,
+                    text_id: TEXT_SHADOW_VIEWS + which as u32,
+                    arg: count,
+                });
+            }
+        }
+    }
+}
 
 /// What was last said of each cause: the count, 0 while it is not happening.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

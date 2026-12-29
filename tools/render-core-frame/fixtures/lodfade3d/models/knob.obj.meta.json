@@ -1,0 +1,18 @@
+{
+  "format": "myco.import@1",
+  "lod": {
+    "levels": [
+      {
+        "ratio": 0.06,
+        "error": 0.3
+      }
+    ],
+    "attributes": false,
+    "permissive": true,
+    "lockBorders": false,
+    "pixelError": 1
+  },
+  "occluder": "none",
+  "lightmapUVs": "off",
+  "distanceField": "off"
+}

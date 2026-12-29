@@ -34,6 +34,7 @@ import {
 import { CoreHost } from "./CoreHost";
 import { MANY_LIGHTS_LANE } from "./counterLanes";
 import { nameMaterialRows } from "./errorWords";
+import { listShortText } from "./listShort";
 import { Results } from "./Results";
 import type { AssetReadyRecord, DeviceLostRecord, DeviceRestoredRecord, ReadbackRecord } from "./ResultRecords";
 
@@ -259,6 +260,16 @@ describe("Results.readErrors: what the host says of the error ring", () => {
     expect(said([MEMORY, 0x636c0003, 1], [MEMORY, 0x636c000d, 1]).every((line) => line.includes("severity 1, text "))).toBe(true);
   });
 
+  it("says what a shadow plan left out of the clusters' shadows by name (K66; the ids `render-core`'s `tests/clusters_drops.rs` pins)", () => {
+    const lines = said([MEMORY, 0x636c0010, 2], [MEMORY, 0x636c0011, 40], [MEMORY, 0x636c0012, 1]);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain("the clusters' shadow views were cut short: 2 cascade rows were left out of the frame (a frame has 32 shadow views over 16 cascade layers");
+    expect(lines[1]).toContain("the clusters' shadow bins were cut short: 40 casting surfaces were left out of the frame (a shadow view has 1,024 bins");
+    // the id after them has no words
+    expect(lines[2]).toContain("severity 1, text ");
+    expect([0x636c0010, 0x636c0011, 0x636c0012].map((id) => listShortText(MEMORY, id, 1) === null)).toEqual([false, false, true]);
+  });
+
   it("says what the terrains' details left out by name (the ids `render-core`'s `tests/terrain_details_frame.rs` pins)", () => {
     const lines = said([BAD, 0x74640001, 3], [BAD, 0x74640002, 2], [BAD, 0x74640003, 1]);
     expect(lines).toHaveLength(3);
@@ -389,9 +400,6 @@ describe("Results.diagnostics: the whole record", () => {
       ["logOverflows", 3],
       ["memoryBytes", 0xfffffff0], // above 2^31: an unsigned count
       ["growCount", 5],
-      ["pipelinesPending", 6],
-      ["pipelinesDone", 7],
-      ["pipelinesFailed", 8],
       ["resultsLost", 9],
       ["errorsLost", 10],
       ["packetsDropped", 11],
@@ -406,7 +414,7 @@ describe("Results.diagnostics: the whole record", () => {
     const results = new Results(r.memory);
     const a = results.diagnostics();
     expect(r.diagnosticsCalls).toBe(1);
-    expect(a).toMatchObject({ staleWrites: 1, createRefused: 2, logOverflows: 3, memoryBytes: 0xfffffff0, growCount: 5, pipelinesPending: 6, pipelinesDone: 7, pipelinesFailed: 8, resultsLost: 9, errorsLost: 10, packetsDropped: 11, packetsMerged: 12, pipelineFallbackDraws: 13, pipelineSkippedDraws: 14, shadersMade: 15 });
+    expect(a).toMatchObject({ staleWrites: 1, createRefused: 2, logOverflows: 3, memoryBytes: 0xfffffff0, growCount: 5, resultsLost: 9, errorsLost: 10, packetsDropped: 11, packetsMerged: 12, pipelineFallbackDraws: 13, pipelineSkippedDraws: 14, shadersMade: 15 });
     expect([...a.rowsLive]).toEqual(Array.from({ length: 16 }, (_, i) => 100 + i));
     expect([...a.rowsLiveHigh]).toEqual(Array.from({ length: 16 }, (_, i) => 200 + i));
     u32(r, ARGS + f.packetsDropped.offset, 99);
@@ -432,21 +440,49 @@ describe("Results.diagnostics: the whole record", () => {
     // layout revision 12's four (seam S0g), in the words revision 11 reserved after them
     const since = ["errorsReported", "readbacksDropped", "dispatchesRefused", "hostRefusals"] as const;
     since.forEach((name, i) => u32(r, ARGS + f[name].offset, 0x9000_0000 + i + 1));
-    // of the reserved words after them the first two are the clusters' shadow counters (D8b4), read by index
+    // the two reserved words after them are the clusters' shadow counters (D8b4), read by index
     for (let i = 0; i < f.reservedKinds.lanes; i++) u32(r, ARGS + f.reservedKinds.offset + i * 4, 0xdead + i);
+    // then what the core holds, each a field of its own since layout revision 14 (K63): its meshes, its live
+    // textures, and the host's buffers live
+    const held = ["meshesHeld", "texturesLive", "buffersLive"] as const;
+    held.forEach((name, i) => u32(r, ARGS + f[name].offset, 0xa000_0000 + i + 1));
     const a = new Results(r.memory).diagnostics();
     expect([a.clusterShadowInstances, a.clusterShadowLayers]).toEqual([0xdead, 0xdeae]);
+    held.forEach((name, i) => expect(a[name], name).toBe(0xa000_0000 + i + 1));
     counters.forEach((name, i) => expect(a[name], name).toBe(0x8000_0000 + i + 1));
     since.forEach((name, i) => expect(a[name], name).toBe(0x9000_0000 + i + 1));
     // the words follow `shadersMade`, the record's last field before revision 11
     expect(f.gpuCulledInstances.offset).toBe(f.shadersMade.offset + 4);
     expect(f.terrainTiles.offset + 4).toBe(f.errorsReported.offset);
     expect(f.hostRefusals.offset + 4).toBe(f.reservedKinds.offset);
-    expect(f.reservedKinds.offset + f.reservedKinds.lanes * 4).toBe(DIAGNOSTICS.stride);
+    expect([f.reservedKinds.lanes, f.reservedKinds.offset + 8]).toEqual([2, f.meshesHeld.offset]);
+    expect([f.texturesLive.offset, f.buffersLive.offset, DIAGNOSTICS.stride]).toEqual([f.meshesHeld.offset + 4, f.meshesHeld.offset + 8, f.meshesHeld.offset + 12]);
     // and a record of revision 10's fields alone reads each as 0: what today's core writes
     const empty = rig();
     const b = new Results(empty.memory).diagnostics();
-    for (const name of [...counters, ...since]) expect(b[name], name).toBe(0);
+    for (const name of [...counters, ...since, ...held]) expect(b[name], name).toBe(0);
+  });
+
+  it("reads the pipelines' three counts from their words, and settled as none pending in a module that makes pipelines (K45)", () => {
+    const r = rig();
+    const f = DIAGNOSTICS.fields;
+    const put = (pending: number, done: number, failed: number): void => {
+      u32(r, ARGS + f.pipelinesPending.offset, pending);
+      u32(r, ARGS + f.pipelinesDone.offset, done);
+      u32(r, ARGS + f.pipelinesFailed.offset, failed);
+    };
+    const results = new Results(r.memory);
+    const read = () => (({ pipelinesPending, pipelinesDone, pipelinesFailed, pipelinesSettled }) => [pipelinesPending, pipelinesDone, pipelinesFailed, pipelinesSettled])(results.diagnostics());
+    // the page's module of a core in a worker makes none, and has no warm-up: never settled, whatever its words say
+    put(0, 0, 0);
+    expect(read()).toEqual([0, 0, 0, false]);
+    // a module that makes them: settled exactly while none is pending, made or failed ones aside
+    (r.memory.call as { warm_progress?: (at: number) => number }).warm_progress = () => 0;
+    expect(read()).toEqual([0, 0, 0, true]);
+    put(0x8000_0002, 7, 3);
+    expect(read()).toEqual([0x8000_0002, 7, 3, false]);
+    put(0, 9, 3);
+    expect(read()).toEqual([0, 9, 3, true]);
   });
 });
 
@@ -467,7 +503,7 @@ describe("Results against the built module", () => {
     const d = host.diagnostics();
     expect(d.rowsLive.length).toBe(16);
     expect(d.rowsLiveHigh.length).toBe(16);
-    expect([d.packetsDropped, d.packetsMerged, d.resultsLost, d.errorsLost, d.pipelinesFailed]).toEqual([0, 0, 0, 0, 0]);
+    expect([d.packetsDropped, d.packetsMerged, d.resultsLost, d.errorsLost]).toEqual([0, 0, 0, 0]);
     expect([d.pipelineFallbackDraws, d.pipelineSkippedDraws]).toEqual([0, 0]);
     expect(d.memoryBytes).toBeGreaterThan(0);
     expect(d.growCount).toBeGreaterThan(0);

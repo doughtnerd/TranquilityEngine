@@ -1,8 +1,11 @@
 # CM3 wave 3: the GPU run before R131
 
+> **Superseded (2026-12-29), never taken:** [the exit's runs](2026-12-core-frame-cm3-exit-gpu-run.md) replace
+> this list, at a later commit with the fix round, layout revision 14 and wave 4's tools.
+
 Wave 3's steps 1 to 3 were built in a cloud container with no GPU: every kernel, every shader path and every
-picture below is unseen. This run is taken at the commit titled **"CM3 wave 3: step 3 merged; the GPU run's
-list"** on `claude/quirky-bell-s3hug7`, before R131 (the exact sRGB curve) changes most pictures, so a
+picture below is unseen. This run is taken at the commit titled **"CM3 wave 3: K55 merged; its records"** on
+`claude/quirky-bell-s3hug7` (step 3's merge with the row-reuse tests and one host fix after it), before R131 (the exact sRGB curve) changes most pictures, so a
 difference found here has one cause. The register is
 [the review findings](2026-12-core-frame-cm3-review-findings.md); each fixture's README says what its report
 must show.

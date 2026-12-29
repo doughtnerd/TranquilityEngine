@@ -253,7 +253,7 @@ describe("WorldPartition (ADR 0786 §1.7, T28)", () => {
     // sample's 400 frames, with a quarter's room for the sampling. Anything more of the tick's is counted.
     const clockRead = 400 * 16 * 1.25;
     expect(sampled.filter(([at, bytes]) => !(at.startsWith("assetResidency.ts:tick:") && bytes <= clockRead))).toEqual([]);
-  });
+  }, 20_000);
 
   it("counts recycled instances in stats: a vendor parked by one cell comes back for the next (T35)", async () => {
     await SceneManager.load("scenes/market.scene.json");

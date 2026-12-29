@@ -72,7 +72,8 @@
 //!     as before;
 //!   - readbacks, through the ring every backend shares ([`render_device::readback::ReadbackRing`]): the bytes are
 //!     read when the request's encoder is submitted, and the answer is readable at the [`READBACK_LATENCY`]th
-//!     [`Device::poll`] after that submit, as a GPU's map arrives frames late. A test steps the device by polling;
+//!     [`Device::poll`] after that submit, as a GPU's map arrives frames late. A test steps the device by polling,
+//!     and gives it another latency, or none at all, with [`NullDevice::set_readback_latency`];
 //!   - a bind-group layout with a read-write storage buffer seen from the vertex stage is refused, as WebGPU
 //!     refuses it ([`render_device::storage_binding_valid`]).
 //!
@@ -161,7 +162,10 @@ pub const DRAW_NANOS: u64 = 1_000;
 /// The [`Device::poll`] after a frame's end, counting from 1, at which its timings are readable.
 pub const TIMESTAMP_LATENCY: u32 = 2;
 /// The [`Device::poll`] after a readback's encoder was submitted, counting from 1, at which its answer is readable.
+/// As the device is made; [`NullDevice::set_readback_latency`] gives it another.
 pub const READBACK_LATENCY: u32 = 2;
+/// A slot's polls left when its answer never arrives.
+const READBACK_NEVER: u32 = u32::MAX;
 /// Where this device's clock starts, so a pass's begin is never 0 (which reads as "never ran").
 const CLOCK_START: u64 = 1_000_000;
 /// What a dynamic offset is a multiple of: the device seam's constant (WebGPU's default
@@ -609,6 +613,9 @@ pub struct NullDevice {
     readbacks: ReadbackRing,
     readback_bytes: [Vec<u8>; READBACK_SLOTS],
     readback_wait: [u32; READBACK_SLOTS],
+    /// The poll after its submit at which a readback submitted from now on is answered; `None`: never
+    /// ([`Self::set_readback_latency`]).
+    readback_latency: Option<u32>,
     /// The bytes of GPU memory there are; `None`: never short ([`Self::set_memory`]).
     memory: Option<u64>,
     /// The live buffers and textures there was no memory for.
@@ -685,6 +692,7 @@ impl NullDevice {
             readbacks: ReadbackRing::new(),
             readback_bytes: [const { Vec::new() }; READBACK_SLOTS],
             readback_wait: [0; READBACK_SLOTS],
+            readback_latency: Some(READBACK_LATENCY),
             memory: None,
             no_memory: Vec::new(),
             scopes: ScopeRing::new(),
@@ -886,6 +894,22 @@ impl NullDevice {
     /// of one, only in [`Self::refusals`].
     pub fn set_memory(&mut self, bytes: Option<u64>) {
         self.memory = bytes;
+    }
+
+    /// This device with a readback latency of `polls`: a readback whose encoder is submitted from now on is answered
+    /// at the `polls`th [`Device::poll`] after that submit (1 at least: never inside the frame that asked), as GPUs
+    /// differ in how many frames a map takes; `None` for a device that **never answers**, whose readbacks stay on
+    /// their way until the ring gives them up (`READBACK_KEEP_FRAMES`) and whose slots are then held for good, as a
+    /// staging buffer whose map never arrives is. As it is made: [`READBACK_LATENCY`]. Those submitted before keep
+    /// the latency they were submitted with. What reads a GPU's count back a frame or more late is held to its rules
+    /// at every latency with it (the review's K64).
+    pub fn set_readback_latency(&mut self, polls: Option<u32>) {
+        self.readback_latency = polls.map(|polls| polls.clamp(1, READBACK_NEVER - 1));
+    }
+
+    /// The readback latency in effect ([`Self::set_readback_latency`]).
+    pub fn readback_latency(&self) -> Option<u32> {
+        self.readback_latency
     }
 
     /// The bytes the live buffers and textures this device made take of its memory.
@@ -1095,6 +1119,10 @@ impl Device for NullDevice {
         // The readbacks whose answer arrives at this poll.
         for slot in 0..READBACK_SLOTS {
             if !self.readbacks.in_flight(slot) {
+                continue;
+            }
+            // (a map that never arrives: the slot stays on its way, or given up and held, for good)
+            if self.readback_wait[slot] == READBACK_NEVER {
                 continue;
             }
             self.readback_wait[slot] = self.readback_wait[slot].saturating_sub(1);
@@ -1697,8 +1725,9 @@ impl Device for NullDevice {
             }
         }
         let wait = &mut self.readback_wait;
+        let latency = self.readback_latency.map_or(READBACK_NEVER, |polls| polls.clamp(1, READBACK_NEVER - 1));
         self.readbacks
-            .submitted(encoder, |slot, _| wait[slot] = READBACK_LATENCY);
+            .submitted(encoder, |slot, _| wait[slot] = latency);
         // The encoder's timed passes run, in the order they were recorded, on this device's clock.
         let (queries, clock) = (&mut self.queries, &mut self.clock);
         self.timed.retain(|pass| {

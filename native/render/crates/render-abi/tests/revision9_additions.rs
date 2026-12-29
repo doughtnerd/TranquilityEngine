@@ -360,8 +360,8 @@ fn the_records_revision_9_did_not_grow_keep_their_strides() {
     // the view request fills the args block with 25 requests and the outcome: revision 9 left it as revision 8 did
     assert_eq!(ViewRequest::STRIDE, 160);
     assert_eq!(FrameSettings::STRIDE, 520);
-    // (revision 11 appended its counters: revision11_additions.rs; revision 12 four words more)
-    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16);
+    // (revision 11 appended its counters: revision11_additions.rs; revision 12 four words more; revision 14 one)
+    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16 + 4);
 }
 
 #[test]

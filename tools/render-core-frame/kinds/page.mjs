@@ -1,7 +1,8 @@
 // The reference harness's page functions for object kinds (task H5a): what the page says about the kinds it draws, the
 // wait until they are idle, a capture taken at one point of a cycle, and a crossfade held part-way. Each function is
 // self-contained (run.mjs sends it as source text, `call`), reads and writes only the public `myco` API (the player's
-// published `__myco`) and the harness's own captures, never an internal by property name.
+// published `__myco`) and the harness's own captures, never an internal by property name, but for one: the core's
+// counters, which have no public key, from the surface's diagnostics (ruling R156: for the tools, never a Playwright spec).
 
 /**
  * The kinds' public counters now, as flat keys (`{ values, notes }`): `frame.*` from `Graphics.frameStats` (the frame's
@@ -9,7 +10,9 @@
  * `WorldPartition.stats` while the World streams a partition; `crowds.*` summed over every `engine.Crowd` (how many,
  * how many run, agents, the target, agents by tier 0 to 4 and past the range, `crowds.tier0` … `crowds.tier5`);
  * `lod.<node>.level` and `lod.<node>.visibility` for every `LODGroup` (`currentLevel`, `visibility`: the main camera's);
- * and `time.frameCount`. A part the page does not publish is left out, with a note.
+ * `counters.<name>` on the core's arm (`Graphics.renderCore.frame`), from the running World's diagnostics (`counters` of
+ * the core's part, the worker surface's where the core is in a worker); and `time.frameCount`. A part the page does not
+ * publish is left out, with a note.
  */
 export function kindStats(engine) {
   const values = {}, notes = [];
@@ -21,6 +24,16 @@ export function kindStats(engine) {
     if (typeof s?.backend === "string") values["frame.backend"] = s.backend;
   } catch (err) {
     notes.push(`Graphics.frameStats could not be read: ${err?.message ?? err}`);
+  }
+  try {
+    if (engine.Graphics.renderCore?.frame) {
+      const parts = globalThis.engine?.world?.render?.diagnostics?.().features;
+      const counters = parts?.coreFrame?.counters ?? parts?.coreWorker?.counters;
+      if (counters) for (const k in counters) values[`counters.${k}`] = counters[k];
+      else notes.push("this build does not report the core's counters (features.coreFrame.counters)");
+    }
+  } catch (err) {
+    notes.push(`the core's counters could not be read: ${err?.message ?? err}`);
   }
   try {
     const P = engine.WorldPartition;
@@ -70,10 +83,10 @@ export function kindStats(engine) {
 
 /**
  * Resolves when the kinds are idle, judged by `read(engine).values` (`kindStats`) once an animation frame: idle once
- * every `spec.require` (`{ key, op, value }`, op one of == != > >= < <=) holds and no key of `spec.stable` has changed
- * from the frame before, for `spec.frames` frames running. Gives up after `spec.bound` frames. Resolves `{ idle, frames,
- * last, unmet, moving }`: the frames waited, the last values, the requirements not met and the stable keys still
- * changing at the end (both empty when idle).
+ * every `spec.require` (`{ key, op, value, tier }`, op one of == != > >= < <=; one with a `tier` only while that is
+ * `Graphics.quality`) holds and no key of `spec.stable` has changed from the frame before, for `spec.frames` frames
+ * running. Gives up after `spec.bound` frames. Resolves `{ idle, frames, last, unmet, moving }`: the frames waited, the
+ * last values, the requirements not met and the stable keys still changing at the end (both empty when idle).
  */
 export function waitIdle(engine, spec, read) {
   const test = (v, op, want) => {
@@ -94,7 +107,7 @@ export function waitIdle(engine, spec, read) {
       try {
         frames++;
         const v = read(engine).values;
-        const unmet = (spec.require ?? []).filter((r) => !test(v[r.key], r.op, r.value)).map((r) => ({ ...r, was: v[r.key] ?? null }));
+        const unmet = (spec.require ?? []).filter((r) => (!r.tier || r.tier === engine.Graphics.quality) && !test(v[r.key], r.op, r.value)).map((r) => ({ ...r, was: v[r.key] ?? null }));
         const moving = before ? (spec.stable ?? []).filter((k) => v[k] !== before[k]) : [...(spec.stable ?? [])];
         before = v;
         run = unmet.length || moving.length ? 0 : run + 1;

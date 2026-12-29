@@ -37,8 +37,12 @@ export interface ClusterWord {
   readonly limit: number;
   /** Whether {@link take} has a refusal to say. */
   readonly refused: boolean;
+  /** Whether the core last said that the device it draws on refused a cluster kernel's pipeline (`clusterKernels.ts`). */
+  readonly kernelsRefused: boolean;
   /** Says each refusal once, by the model row's handle and, of a page, its index. */
   take(each: (what: ClusterRefusal, model: number, page: number) => void): void;
+  /** Whether the core has yet to say if it took model row `model`'s records and its page `page`, as last handed over. */
+  unanswered(model: number, page: number): boolean;
 }
 
 export interface WorkerCalls {

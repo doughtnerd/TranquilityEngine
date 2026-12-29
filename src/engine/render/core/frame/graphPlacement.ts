@@ -13,7 +13,8 @@
  * **What is refused** ({@link PlacedGraph.refused}; each a phrase with who brings it) is left out and the rest drawn:
  * an output whose slot has no point in the templates, a target's lighting. {@link PlacedGraph.fault} is a graph that
  * cannot be drawn at all: a fog graph, more values or textures than a material holds, a project's own WGSL that reads a
- * name of Babylon's the frame has nothing for (those it has are rewritten: `shaderGraph/oldNames.ts`), or one whose
+ * name of Babylon's the frame has nothing for (those it has are rewritten: `shaderGraph/oldNames.ts`) or, in vertex
+ * code, one the fragment stage alone has, or one whose
  * `uniforms` could be its own or its properties. {@link PlacedGraph.faultWith} is
  * what only some of its keywords bring: the materials that turn them on cannot be drawn, the others are.
  */
@@ -67,6 +68,12 @@ const TARGET_REFUSALS: Partial<Record<CompiledShaderGraph["target"], string>> = 
 /** The physical inputs whose slots no template holds, by the layer they belong to. */
 const PHYSICAL_LAYERS: Partial<Record<PhysicalInput, string>> = { clearcoat: "clear coat", sheenColor: "sheen", iridescence: "iridescence", anisotropy: "anisotropy" };
 
+/** Where `name` stands in the project's files, for a fault's text: "" where that is not known. */
+function placesOf(name: string, sites: readonly OldNameSite[]): string {
+  const places = sites.filter((s) => s.name === name).map((s) => s.at);
+  return places.length === 0 ? "" : ` at ${places.join(" and ")}`;
+}
+
 /**
  * What of a project's own WGSL cannot be drawn, by the names it reads and declares, or null. `code` is the compiled
  * text, where the old renderer's names the core has are written as the core's already (`shaderGraph/oldNames.ts`):
@@ -78,11 +85,33 @@ function faultOfNames(code: string, sites: readonly OldNameSite[]): string | nul
     if (n.name === "uniforms" && n.use === "conditional") return `its WGSL declares "uniforms" under a keyword and reads it after the #endif, where it is the function's own with the keyword and the properties without: rename the function's own`;
   }
   const refused = [...new Set(oldNames(code).flatMap((n) => (n.to === null ? [n.name] : [])))].map((name) => {
-    const places = sites.filter((s) => s.name === name).map((s) => s.at);
     const why = name.startsWith("uniforms.uMycoMainLight") ? "the render core's frame draws from CM4" : "is a name of the Babylon renderer's shaders";
-    return `"${name}"${places.length === 0 ? "" : ` at ${places.join(" and ")}`}, which ${why}`;
+    return `"${name}"${placesOf(name, sites)}, which ${why}`;
   });
   return refused.length === 0 ? null : `its WGSL reads ${refused.join("; ")}`;
+}
+
+/**
+ * The old renderer's fragment inputs that vertex code reads, or null: Babylon does not compile that, and the variables
+ * that stand for them are 0 until the surface fills them (`OLD_VALUES`). Vertex code is the vertex slot's and every
+ * function it reaches, by the names each reads. A read in a conditional's branch is not refused: which variants have it
+ * is the defines' to say.
+ */
+function faultOfStages(c: CompiledShaderGraph, sites: readonly OldNameSite[]): string | null {
+  const surface = OLD_VALUES.filter((v) => v.stage === "surface");
+  const { declarations, body, offset, varyings } = c.vertex;
+  if (!surface.some((v) => `${declarations}\n${body}\n${offset}\n${varyings}`.includes(v.name))) return null;
+  // Each module-scope declaration with the names it reads, the vertex slot's code the last of them.
+  const all: { readonly name: string; readonly reads: Set<string> }[] = [];
+  for (const n of wgslNames(`${declarations}\nfn mycoVertexCode() {\n${body}\n${offset ?? ""};\n${varyings}\n}`)) {
+    if (n.use === "module") all.push({ name: n.name, reads: new Set() });
+    else if ((n.use === "global" || n.use === "free") && !n.branch) all.at(-1)?.reads.add(n.name);
+  }
+  const reached = new Set(all.slice(-1));
+  for (const from of reached) for (const to of all) if (from.reads.has(to.name)) reached.add(to);
+  const read = surface.filter((v) => [...reached].some((d) => d.reads.has(v.name)));
+  if (read.length === 0) return null;
+  return `its vertex code reads ${read.map((v) => `"${v.old}"${placesOf(v.old, sites)}`).join("; ")}, which only the surface's code has`;
 }
 
 const NO_FAULT = (): null => null;
@@ -113,12 +142,15 @@ function faultOf(c: CompiledShaderGraph, sites: readonly OldNameSite[]): string 
   if (textures > CORE_TEXTURES_MOST) return `it reads ${textures} textures; a material of the render core's frame has ${CORE_TEXTURES_MOST} of its own`;
   const { bytes } = coreValueLayout(c.uniforms);
   if (bytes > CORE_VALUES_BYTES_MOST) return `its properties take ${bytes} bytes; a material of the render core's frame has ${CORE_VALUES_BYTES_MOST}`;
-  return faultOfNames(textOf(c), sites);
+  return faultOfNames(textOf(c), sites) ?? faultOfStages(c, sites);
 }
 
 /**
  * The world normal of a graph's tangent-space one, in the frame the lit template reads its own normal map in: the mesh's
- * tangents where it has them (`meshNormal.ts`), else the one of the screen's derivatives.
+ * tangents where it has them (`meshNormal.ts`), else the one of the screen's derivatives. A kind that hands its own
+ * tangents (`KIND_OWN_TANGENT`, as the template asks) may draw meshes with and without them at once, and hands 0 for
+ * one without: that one takes the derivatives' frame too. No branch: derivatives need uniform control flow, and a
+ * tangent is not uniform.
  */
 const GRAPH_NORMAL = `${MESH_NORMAL.text("wgsl").trim()}
 fn mycoGraphNormal(pos: vec3f, n: vec3f, uv: vec2f, tangent: vec4f, mapped: vec3f) -> vec3f {
@@ -128,7 +160,12 @@ fn mycoGraphNormal(pos: vec3f, n: vec3f, uv: vec2f, tangent: vec4f, mapped: vec3
 #else
   let across = vec3f(0.0);
 #endif
+#ifdef KIND_OWN_TANGENT
+  let screen = mycoTangentFrame(pos, n, uv);
+  return select(mycoMeshNormal(n, tangent, across, mapped), mycoFaceNormal(screen * mapped), dot(tangent.xyz, tangent.xyz) == 0.0);
+#else
   return mycoMeshNormal(n, tangent, across, mapped);
+#endif
 #else
   return mycoFaceNormal(mycoTangentFrame(pos, n, uv) * mapped);
 #endif

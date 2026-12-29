@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0xdf9e2d41;
+export const ABI_VERSION = 0xc2957da5;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -1720,7 +1720,10 @@ export const FRAME_SETTINGS = {
     passCount: { offset: 18, type: "u16", lanes: 1 },
     /** Rows written this frame. */
     cascadeCount: { offset: 20, type: "u16", lanes: 1 },
-    /** Seconds. */
+    /**
+     * Seconds: the game's clock (scaled by the time scale, standing still while the game is paused). The
+     * shaders' time and the details' wind; a crossfade runs on `fade_time`.
+     */
     time: { offset: 24, type: "f64", lanes: 1 },
     /** The writer has already subtracted it; the core keeps it for queries. */
     renderOrigin: { offset: 32, type: "f64", lanes: 3 },
@@ -1922,10 +1925,18 @@ export const FRAME_SETTINGS = {
      */
     textureMipBias: { offset: 332, type: "f32", lanes: 1 },
     /**
-     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
-     * revision 8 one, revision 10 four, revision 11 eight, revision 12 two).
+     * Revision 14. The fade clock, in seconds: what the LOD stage's crossfades advance by (a view's fades step
+     * by its change since that view was last selected), and nothing else reads. The host writes real time
+     * here, as the visibility service's clock runs (`render/visibility/service.ts`): it moves while the game
+     * is paused and at any time scale, by a 60th of a second for a frame drawn of a World that did not step.
+     * `time` is the game's clock, which the shaders and the details' wind read. A double, as `time` is.
      */
-    reserved: { offset: 336, type: "u32", lanes: 45 },
+    fadeTime: { offset: 336, type: "f64", lanes: 1 },
+    /**
+     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
+     * revision 8 one, revision 10 four, revision 11 eight, revision 12 two, revision 14 two).
+     */
+    reserved: { offset: 344, type: "u32", lanes: 43 },
   },
 } as const;
 
@@ -2189,7 +2200,7 @@ export const ERROR = {
 export const DIAGNOSTICS = {
   opcode: 0x200b,
   version: 1,
-  stride: 264,
+  stride: 268,
   fields: {
     /** Writes to stale handles. */
     staleWrites: { offset: 4, type: "u32", lanes: 1 },
@@ -2295,8 +2306,29 @@ export const DIAGNOSTICS = {
      * host passes fill it (task W12b).
      */
     hostRefusals: { offset: 244, type: "u32", lanes: 1 },
-    /** Revision 12, appended. Reserved for the kinds' counters a task finds it needs; zero. */
-    reservedKinds: { offset: 248, type: "u32", lanes: 4 },
+    /**
+     * Revision 12, appended. Reserved for the kinds' counters a task finds it needs. Both are taken (ruling
+     * R141, task D8b4; read by index): word 0 the cluster instances drawn into cascades, every shadow view
+     * summed, as last read back; word 1 the cascade layers the clusters drew into in the last frame. Four words
+     * until revision 14, which named the last two where they were (`meshes_held`, `textures_live`).
+     */
+    reservedKinds: { offset: 248, type: "u32", lanes: 2 },
+    /**
+     * Revision 14 (word 2 of `reserved_kinds` since wave 3's fix round). Meshes the core holds anything for:
+     * those `mesh_alloc` gave room that `mesh_free` has not given back.
+     */
+    meshesHeld: { offset: 256, type: "u32", lanes: 1 },
+    /**
+     * Revision 14 (word 3 of `reserved_kinds` since wave 3's fix round). Textures live: those `texture_alloc`
+     * made that `texture_free` has not freed.
+     */
+    texturesLive: { offset: 260, type: "u32", lanes: 1 },
+    /**
+     * Revision 14, appended. Host buffers live on the attached device: those `buffer_alloc` made that
+     * `buffer_free` has not freed. A buffer dies with its device, so a device replaced starts at 0. The wasm
+     * instance holds them, not the core, and writes this word itself; a core without it reports 0.
+     */
+    buffersLive: { offset: 264, type: "u32", lanes: 1 },
   },
 } as const;
 

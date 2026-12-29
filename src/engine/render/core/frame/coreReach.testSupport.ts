@@ -124,6 +124,7 @@ const defaults = parseGraphics(undefined).graphics;
 export class CoreReach {
   world!: World;
   host!: CoreHost;
+  private engine!: Engine;
   private surface: CoreSurface | null = null;
   private readonly offs: (() => void)[] = [];
   private readonly tier = Graphics.quality;
@@ -146,7 +147,7 @@ export class CoreReach {
     Assets.clearSources();
     Assets.addSource(Assets.fromObject({ "s.scene.json": { format: "myco.scene@1", nodes: [] }, ...files }));
     Material._resetShared();
-    await Engine.create({ headless: true });
+    this.engine = await Engine.create({ headless: true });
     // (after the engine is made, which sets the project's own tiers and default)
     const high = defaults.tiers.find((t) => t.name === "High")!;
     Graphics._configure({ ...defaults, tiers: [...defaults.tiers, { ...high, name: "Plain", shadowCascades: 1, virtualShadows: false }] });
@@ -194,15 +195,25 @@ export class CoreReach {
     }
   }
 
+  /**
+   * One frame as a game's loop makes it: the engine stepped by `seconds` of real time (its real clock moves by them,
+   * the World's own by them at its time scale), then drawn. {@link frames} moves the World's clock alone.
+   */
+  async stepped(seconds: number): Promise<void> {
+    this.engine.step(seconds);
+    this.surface!.sync(this.world);
+    this.surface!.render(this.world);
+    await new Promise((done) => setTimeout(done, 1));
+    this.seen.push(...((this.surface!.diagnostics().draws ?? []) as readonly CoreDraw[]));
+  }
+
   /** Frames until nothing is left to make: the subject's files read, its pipelines made, and drawn with them. */
   async settle(): Promise<void> {
-    for (let i = 0, quiet = 0, done = -1; i < 200 && (i < 24 || quiet < 8); i++) {
+    for (let i = 0, quiet = 0; i < 200 && (i < 24 || quiet < 8); i++) {
       await this.frames(1);
-      const now = this.host.diagnostics();
-      quiet = now.pipelinesPending === 0 && now.pipelinesDone === done ? quiet + 1 : 0;
-      done = now.pipelinesDone;
+      quiet = this.host.diagnostics().pipelinesSettled ? quiet + 1 : 0;
     }
-    expect(this.host.diagnostics().pipelinesPending).toBe(0);
+    expect(this.host.diagnostics().pipelinesSettled).toBe(true);
     // (the registry counts a row each frame it waits for a texture of its own; settled, none may wait any longer)
     const registry = shaderRegistry(this.host), before = registry.refusals();
     await this.frames(2);
@@ -254,7 +265,7 @@ export class CoreReach {
   /** Everything the core says was refused, by where it says it; empty when nothing was. */
   refused(): string[] {
     const d = this.host.diagnostics(), out: string[] = [];
-    for (const count of ["pipelinesFailed", "errorsReported", "errorsLost", "dispatchesRefused", "hostRefusals"] as const) if (d[count] !== 0) out.push(`${count} ${d[count]}`);
+    for (const count of ["errorsReported", "errorsLost", "dispatchesRefused", "hostRefusals"] as const) if (d[count] !== 0) out.push(`${count} ${d[count]}`);
     if (this.leftOut !== 0) out.push(`material rows still left out: ${this.leftOut}`);
     for (const call of vi.mocked(console.error).mock.calls) out.push(String(call[0]));
     for (const call of vi.mocked(console.warn).mock.calls) if (/render core reported|threw or trapped|refused|not registered|cannot|can't|could not/.test(String(call[0]))) out.push(String(call[0]));

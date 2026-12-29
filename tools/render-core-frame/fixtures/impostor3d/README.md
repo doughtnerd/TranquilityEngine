@@ -39,8 +39,11 @@ The harness now runs this step itself (`kinds/impostor3d.mjs`, task H5a): in the
 the tier `HarnessFade` (`project.mjs`), it forces `fade` to level 0 with a 16 s crossfade, works out the progress from
 `Time.realtimeSinceStartup` (the fade clock), and once it reaches 0.375 (rank 6 of 16, the shadow casters still the
 card's) sets `fadeDuration` to 1e9, which stops the fade; it captures `scene@fade0.375` and puts the tier and the group
-back. Every capture of this fixture is taken at `Time.frameCount` 0 modulo 64: Babylon's impostor material dithers on
-the scene's frame id modulo 64 (`impostorMaterial.ts` 242), which no public control sets.
+back. The core's frame fades on the same real seconds since layout revision 14 (its surface writes them as the fade
+clock, `FrameSettings.fade_time`), so the core's arm is held at the same 0.375; before it, the core faded on the
+World's clock, which the harness pauses, and its `fade` stood at 0 in this capture. Every capture of this fixture is
+taken at `Time.frameCount` 0 modulo 64: Babylon's impostor material dithers on the scene's frame id modulo 64
+(`impostorMaterial.ts` 242), which no public control sets.
 
 ## What is baked, and how
 

@@ -38,7 +38,16 @@
 //!   store has changed since the row was drawn the layer is drawn again at once; else it waits, and is drawn
 //!   again when the store next changes (a page came in; `shadow::Shadows::store_at`). So a layer drawn before its
 //!   pages is redrawn as they arrive, until a draw of it wanted nothing absent, and is kept from then; a pool that
-//!   never lets the page in costs no redraw.
+//!   never lets the page in costs no redraw;
+//! - **nothing is heard of a row's draw** (the review's K64: a kept layer is as true as its last *heard* draw):
+//!   the frame's counters were not asked (two answers are on their way at most, so a device that answers `n`
+//!   frames late is asked in two frames of `n`; or the device's ring had no slot), or the answer did not fit, or
+//!   the device keeps it no longer (`READBACK_KEEP_FRAMES` frames after the frame, by which every frame's views
+//!   are either heard or not: `Asked`). The layer is drawn again, so that a draw of it is asked and heard. A
+//!   device that answers none of `shadow::UNHEARD_MOST` such draws of a layer in a row is taken not to answer, and
+//!   **that ends the chain**: from then the layer is held to have wanted a page, waits for the store as R137's
+//!   does, and is drawn again once for each change of the store and never for the silence
+//!   (`shadow::Shadows::unheard`).
 //!
 //! *The shadow counters* (R141): [`ClustersEarly::shadow_stats`], the two words `Diagnostics.reserved_kinds`
 //! carries.
@@ -73,6 +82,21 @@
 //!   (`raster::LATE`): the geometry pass draws them in a second pass over its targets after the late bins are
 //!   filled, and the colour pass with the rest.
 //!
+//! **The kernels are asked for ahead** (the review's K57). A frame with a model row and a view that draws clusters
+//! ([`Plan::wanted`]) asks for the kernels whether or not it has an instance to cull: the cameras' both phases
+//! (`clusters_late.rs` asks for its own) and, where the frame's settings give the sun cascades, the shadow views'.
+//! So a mesh that starts to be drawn by its clusters does not wait for them. On a device they have no layouts on,
+//! [`KERNELS_PASS`] is declared to make them, and the keys are asked for in the frame after.
+//!
+//! **So are a bin's own pipelines** (its material's, with this kind's chunks; FX35, K57's end): the geometry
+//! pass's, the colour pass's and the cascades'. The passes own those keys and ask for each record's, so the kind
+//! gives every cluster view a record of each bin to come (`plan.rs`: the bins of a drawable that is seen, not
+//! flagged `CLUSTERED` yet, and whose mesh names a live model) that is keyed as the bin's draws will be and draws
+//! nothing ([`bin_record`]; the scene passes' `scene::warms`), and every cascade row the clusters draw into one of
+//! each shadow bin to come ([`caster_record`]; such a row is in the frame only when its layer is drawn, which the
+//! frame a caster comes in and the frame the clusters start to draw in both are). Nothing is given where no view
+//! draws clusters, and a bin the frame draws asks by its draw.
+//!
 //! **Streaming** (task D8b″; `crate::clusters::streaming`). The cuts of both phases mark the groups they drew and
 //! the finer groups they found out of the pool ([`COUNTED`]'s marks). [`MARKS_PASS`], declared before the tonemap's module (so
 //! after the late kind's cut, whichever frame has one) reads the marks back, at most [`MARKS_IN_FLIGHT`] requests on
@@ -90,11 +114,15 @@
 use alloc::vec::Vec;
 
 use render_abi::tables::{
-    caster_key, material_flags, material_surface, mesh_vertex_layout, pass_name, surface_flags,
+    caster_key, material_flags, material_surface, mesh_vertex_layout, pass_flags, pass_kind, pass_name,
+    surface_flags,
 };
+use render_abi::Pass as PassRow;
+use render_device::readback::READBACK_KEEP_FRAMES;
 use render_device::{
     buffer_usage, ComputePipelineDesc, Device, DeviceError, ReadbackId, ReadbackState, ShaderId,
 };
+use render_plan::shadows::cascade_layers;
 use render_shader::geometry::GeometryVariant;
 
 use super::mesh::{brings_code, CASTER_HASHED};
@@ -123,6 +151,9 @@ use crate::{Capacities, FrameContext, Status};
 pub const FRAME_PASS: &str = "clustersFrame";
 /// The graph pass that keeps the store's buffers and writes what changed in them.
 pub const STORE_PASS: &str = "clustersStore";
+/// The graph pass of a frame that asks for the kernels ahead on a device they have no layouts on yet (K57): it uses no
+/// resource and records nothing, and is there for the kind's `execute` to make the layouts in.
+pub const KERNELS_PASS: &str = "clustersKernels";
 /// The graph pass that copies the pool into the larger one, in a frame that grows it.
 pub const GROW_PASS: &str = "clustersPoolGrow";
 /// The graph pass that reads the frame's marks back (the module's notes, "Streaming").
@@ -190,6 +221,120 @@ const fn corner_layout(coloured: bool) -> u16 {
         mesh_vertex_layout::POSITION_NORMAL_UV
     }
 }
+
+/// What a scene pass keys a draw of `bin` by, as a record of this kind over `corners`: its vertices' layout, its
+/// material's variant, shader and maps, and its winding. The bin's draws add where their clusters are; a bin to
+/// come's record is this alone, which draws nothing (no instance) and is asked for all the same.
+fn bin_record(plan: &ViewPlan<'_>, bin: &plan::Bin, corners: BufferSlot) -> DrawRecord {
+    let c = plan.tables;
+    let material = bin.material;
+    let at = material as usize;
+    let mut variant = GeometryVariant::NORMAL | GeometryVariant::UV;
+    // as a mesh's range of a mesh with tangents: the pages' stored tangents, which the pull hands the
+    // template (`clusters_pull.wgsl`), so a tangent-space normal map is read in the mesh's own frame
+    if bin.tangents {
+        variant |= GeometryVariant::TANGENT;
+    }
+    let mut maps = 0u8;
+    let mut needs_base = false;
+    if material != 0 {
+        if c.material_surface[at] == material_surface::CUTOUT {
+            variant |= GeometryVariant::CUTOUT;
+        }
+        if c.material_flags[at] & material_flags::DOUBLE_SIDED != 0 {
+            variant |= GeometryVariant::TWO_SIDED;
+        }
+        if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
+            variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
+        }
+        // as a mesh of the material (`passes/kinds/mesh.rs`): an object-space normal map's frame is the
+        // cluster's instance's (`clusters_scene.wgsl`), a hashed cutout's threshold is made from the
+        // pulled vertex, and its meshes' colours are pulled where it multiplies by them.
+        if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_OBJECT_SPACE != 0 {
+            variant |= GeometryVariant::NORMAL_MAP_OBJECT_SPACE;
+        }
+        if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
+            variant |= GeometryVariant::ALPHA_HASHED;
+        }
+        if bin.coloured {
+            variant |= GeometryVariant::VERTEX_COLOR;
+        }
+        maps = plan.maps(material);
+        for (texture, handles) in c.material_textures.iter().enumerate() {
+            if handles.get(at).is_none_or(|&handle| handle == 0) {
+                maps &= !(1 << texture);
+            }
+        }
+        needs_base = c.material_surface[at] == material_surface::CUTOUT
+            && c.material_textures[0]
+                .get(at)
+                .is_some_and(|&handle| handle != 0);
+        if needs_base {
+            maps |= BASE_MAP;
+        }
+    }
+    let winding = if bin.mirrored { raster::MIRRORED } else { 0 };
+    DrawRecord::own(ClustersEarly::KEY, corners, BufferSlot::NONE)
+        .with_vertices(corner_layout(bin.coloured), 0, false)
+        .with_surface(material, variant, winding)
+        .with_shader(c.material_shader.words(at))
+        .with_maps(maps, if needs_base { BASE_MAP } else { 0 })
+}
+
+/// What a shadow pass keys a caster of `bin` by, as a record of this kind over `corners`: the caster a mesh of the
+/// bin's material is drawn as (`mesh.rs`' `caster_range`). As [`bin_record`]: the bin's draw adds its clusters.
+fn caster_record(plan: &CasterPlan<'_>, bin: &shadow::Bin, corners: BufferSlot) -> DrawRecord {
+    let c = plan.tables;
+    // solid for row 0, which is every material with nothing to test and no code
+    let at = bin.material as usize;
+    let shader = c.material_shader.words(at);
+    let coded = brings_code(&shader);
+    let mut variant = caster_key::NORMAL | caster_key::UV;
+    if bin.two_sided {
+        variant |= caster_key::DOUBLE_SIDED;
+    }
+    let mut tested = 0;
+    // a cutout tests its texture, or runs its own code over the white fallback's alpha
+    if at != 0
+        && at < c.material_surface.len()
+        && c.material_surface[at] == material_surface::CUTOUT
+        && (c.material_texture[at] != 0 || coded)
+    {
+        variant |= caster_key::CUTOUT;
+        let radians = c.material_rotation[at];
+        if radians != 0.0 && radians.is_finite() {
+            variant |= u32::from(CASTER_TURN);
+        }
+        // K29: the hash is taken at the pulled position (`clusters_caster.wgsl`: the contract's `rest`)
+        if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
+            variant |= CASTER_HASHED;
+        }
+        tested = bin.material;
+    }
+    // nothing is culled from both sides, so the winding does not matter there
+    let winding = if bin.mirrored && !bin.two_sided { raster::MIRRORED } else { 0 };
+    let mut record = DrawRecord::own(ClustersEarly::KEY, corners, BufferSlot::NONE)
+        .with_vertices(corner_layout(false), 0, false)
+        .with_shader(shader)
+        .with_surface(tested, variant as u16, winding);
+    // a shader that is not the built-in reads the row's own block and textures (seam S0h)
+    if shader != ShaderWords::default() {
+        record = record.with_own(bin.material);
+    }
+    record
+}
+
+/// Whether pass row `row` is a cascade's that the clusters draw into (`shadow.rs`, "A shadow view"): where a shadow
+/// bin to come is asked for, whether or not the frame has a shadow view yet.
+fn is_shadow_row(frame: &FrameContext, row: usize) -> bool {
+    let passes = frame.scene.passes();
+    if row >= usize::from(frame.settings.pass_count).min(passes.capacity() as usize) {
+        return false;
+    }
+    // SAFETY: read between the plan that published the tables and the frame's last pass; nothing writes them.
+    let (kinds, flags) = unsafe { (passes.column(PassRow::kind), passes.column(PassRow::flags)) };
+    kinds[row] == pass_kind::CASCADE && flags[row] & pass_flags::CLUSTERS != 0
+}
 /// The template's instance record.
 const INSTANCE_BYTES: u64 = 144;
 /// The counters' bytes: what is read back.
@@ -199,9 +344,10 @@ const SHADOW_COUNTERS_AT: u64 = COUNTERS_BYTES;
 const SHADOW_COUNTERS_BYTES: u64 = (SHADOW_VIEWS_MOST * COUNTERS_WORDS * 4) as u64;
 /// A shadow view's dispatch sizes follow the cameras' in each of the two places: how far, in bytes.
 const SHADOW_SIZES: u64 = (plan::VIEWS_MOST * DISPATCH_WORDS * 4) as u64;
-/// The frames whose shadow views are remembered until their counters are answered (a readback takes a frame at
-/// least, and two are on their way at most).
-const ASKED_KEPT: usize = 4;
+/// The frames whose shadow views are remembered until their counters are answered: as many as the device keeps a
+/// readback, after which no answer comes and the views were not heard (K64; a readback takes a frame at least, and
+/// two are on their way at most).
+const ASKED_KEPT: usize = READBACK_KEEP_FRAMES as usize;
 /// Where the scatter's sizes and the marks start in [`COUNTED`], in bytes.
 pub(super) const SIZES_AT: u64 = (COUNTED_SIZES * 4) as u64;
 const MARKS_AT: u64 = (COUNTED_MARKS * 4) as u64;
@@ -430,12 +576,15 @@ const SHADOW_SPECS: [&PassSpec<'static>; 3] = [&SHADOW_WALK, &SHADOW_CUT, &SHADO
 const ALL_SPECS: [&PassSpec<'static>; 6] = [&WALK, &CUT, &BIN, &SHADOW_WALK, &SHADOW_CUT, &SHADOW_BIN];
 
 /// A frame's shadow views, kept until their counters are answered: which row each was (`shadow::Slot::key`), the
-/// rooms it had, and the store's version when it was drawn.
+/// rooms it had, and the store's version when it was drawn. Every one ends heard (`ClustersEarly::shadow_answers`)
+/// or not heard (`ClustersEarly::unheard`), or is of a frame whose layers were let go already.
 #[derive(Clone, Copy, Debug, Default)]
 struct Asked {
     /// The frame, plus 1; 0: none.
     frame: u32,
     count: u8,
+    /// The frame let its still and whole rows' layers go itself (`ClustersEarly::let_go`): silence costs nothing.
+    let_go: bool,
     version: u32,
     keys: [u8; SHADOW_VIEWS_MOST],
     rooms: [shadow::Room; SHADOW_VIEWS_MOST],
@@ -474,20 +623,26 @@ pub struct ClustersEarly {
     /// kernels do not run. And every layer they draw.
     shadow_kept_layers: u32,
     shadow_layers: u32,
-    /// The shadow views of the last frames, until their counters are answered.
+    /// The shadow views of the last frames, until their counters are answered. And the layers of those nothing
+    /// was heard of, until the plan is told ([`Self::unheard`]).
     asked: [Asked; ASKED_KEPT],
+    shadow_unheard: u32,
     /// The shadow views' counters last read back, by shadow view of the frame they are of.
     shadow_counted: [Counted; SHADOW_VIEWS_MOST],
     /// The shadow counters (R141): see [`Self::shadow_stats`].
     shadow_stats: [u32; 2],
-    /// What the shadow views had no room for, as last said on the error ring.
+    /// What the shadow views had no room for, as last said on the error ring; and what the shadow plan left out
+    /// (K66).
     said_shadows: drops::Said,
+    said_plan: drops::SaidPlan,
     /// The models' records and pages.
     store: Store,
     /// This frame's [`FRAME_PASS`], [`STORE_PASS`] and [`GROW_PASS`].
     frame_pass: PassId,
     store_pass: PassId,
     grow_pass: PassId,
+    /// This frame's [`KERNELS_PASS`].
+    kernels_pass: PassId,
     /// The pool's buffers this frame, as declared.
     pool: Option<PoolFrame>,
     /// The pyramid's places this frame ([`pyramid::lay_out`]), and those of the last frame that declared a cull.
@@ -579,6 +734,8 @@ impl ClustersEarly {
         if self.store.pool().is_none() {
             return;
         }
+        // (the views this place held are as old as the device keeps a readback: no answer comes for them)
+        self.unheard(frame as usize % ASKED_KEPT);
         self.asked[frame as usize % ASKED_KEPT] = asked;
         self.shadow_culled = Some(frame);
         let mut repeats = [Repeat::ONCE; SHADOW_VIEWS_MOST];
@@ -593,6 +750,51 @@ impl ClustersEarly {
         self.shadow_walk.setup(&SHADOW_WALK, setup, &args);
         self.shadow_cut.setup(&SHADOW_CUT, setup, &args);
         self.shadow_bin.setup(&SHADOW_BIN, setup, &args);
+    }
+
+    /// Asks for the kernels this frame does not declare, where a model row and a view that draws clusters are there
+    /// (the module's notes, "The kernels are asked for ahead"). After [`Self::setup_frame`].
+    fn ask_ahead(&mut self, setup: &mut Setup<'_>) {
+        self.kernels_pass = PassId::NONE;
+        if !Plan::wanted(setup.frame) {
+            return;
+        }
+        let frame = setup.frame.settings.frame;
+        let mut ready = true;
+        if self.declared != Some(frame) {
+            ready &= self.walk.ask_ahead(&WALK, setup);
+            ready &= self.cut.ask_ahead(&CUT, setup);
+            ready &= self.bin.ask_ahead(&BIN, setup);
+        }
+        if self.shadow_culled != Some(frame) && cascade_layers(&setup.frame.settings) != 0 {
+            ready &= self.shadow_walk.ask_ahead(&SHADOW_WALK, setup);
+            ready &= self.shadow_cut.ask_ahead(&SHADOW_CUT, setup);
+            ready &= self.shadow_bin.ask_ahead(&SHADOW_BIN, setup);
+        }
+        if !ready {
+            let mut pass = setup.graph.add_pass(KERNELS_PASS);
+            pass.work(PassWork::Copy);
+            self.kernels_pass = pass.id();
+        }
+    }
+
+    /// Makes every kernel's layout on the frame's device: [`KERNELS_PASS`]'s work.
+    fn attach_kernels<D: Device>(&mut self, device: &mut D) -> Status {
+        let mut status = Status::Ok;
+        for (spec, run) in [
+            (&WALK, &mut self.walk),
+            (&CUT, &mut self.cut),
+            (&BIN, &mut self.bin),
+            (&SHADOW_WALK, &mut self.shadow_walk),
+            (&SHADOW_CUT, &mut self.shadow_cut),
+            (&SHADOW_BIN, &mut self.shadow_bin),
+        ] {
+            let this = run.attach(spec, device);
+            if status == Status::Ok {
+                status = this;
+            }
+        }
+        status
     }
 
     /// The frame's clusters: its views, instances and bins, and what was left out.
@@ -720,13 +922,61 @@ impl ClustersEarly {
         }
     }
 
+    /// Nothing will say what the shadow views of `asked[index]` counted (K64): their counters were not asked, or
+    /// the answer did not fit, or the device keeps it no longer. What their layers must hear of it is
+    /// `shadow::Shadows::unheard`'s, told to the plan at the frame's next [`Self::tell_unheard`]. Nothing for a
+    /// place that holds no views, or views whose layers were let go as they drew ([`Self::let_go`]).
+    fn unheard(&mut self, index: usize) {
+        let entry = &mut self.asked[index];
+        if entry.frame == 0 {
+            return;
+        }
+        entry.frame = 0;
+        if entry.let_go {
+            return;
+        }
+        let now = self.store.version();
+        for &key in &entry.keys[..usize::from(entry.count)] {
+            self.shadow_unheard |= self.plan.shadows.unheard(usize::from(key), entry.version, now);
+        }
+    }
+
+    /// Tells the plan the layers [`Self::unheard`] found: its next frame draws them again.
+    fn tell_unheard<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) {
+        if self.shadow_unheard != 0 {
+            frame
+                .frame
+                .shadow_plan
+                .forget_layers(core::mem::take(&mut self.shadow_unheard));
+        }
+    }
+
+    /// The place of [`Self::asked`] that holds the shadow views of this frame, `now`, when one does.
+    fn asked_now(&self, now: u32) -> Option<usize> {
+        let index = now as usize % ASKED_KEPT;
+        (self.asked[index].frame == now.wrapping_add(1).max(1)).then_some(index)
+    }
+
+    /// The layers this frame's still and whole rows drew hold no cluster, or not all: the plan draws them again,
+    /// and nothing more is to be heard of this frame's views (what the cut counted, if it ran, is still learnt
+    /// from).
+    fn let_go<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) {
+        frame.frame.shadow_plan.forget_layers(self.shadow_kept_layers);
+        if let Some(index) = self.asked_now(frame.frame.settings.frame) {
+            self.asked[index].let_go = true;
+        }
+    }
+
     /// Takes the shadow views' counters the device has answered (task D8b4): each row's need for its next room
     /// (`shadow::Shadows::learn`), and what a kept layer must hear of them (the module's notes): a row that had no
-    /// room while more is to be had, and a row that drew before its pages were in (R137). Then says what the
-    /// shadow views had no room for. Once a frame, in the kind's first run.
+    /// room while more is to be had, a row that drew before its pages were in (R137), and a row nothing is
+    /// answered of (K64). Then says what the shadow views had no room for. Once a frame, in the kind's first run.
     fn shadow_answers<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) {
         let version = self.store.version();
+        let now = frame.frame.settings.frame;
         let mut forget = 0u32;
+        // the places of [`Self::asked`] whose answer did not fit
+        let mut misfits = 0u32;
         let ClustersEarly {
             shadow_cut,
             shadow_counted,
@@ -736,13 +986,19 @@ impl ClustersEarly {
             ..
         } = self;
         shadow_cut.answers(&SHADOW_CUT, frame.device, |_, of, answer| {
-            let entry = asked
+            let at = asked
                 .iter()
-                .find(|entry| entry.frame == of.wrapping_add(1).max(1));
-            let (Some(entry), true) = (entry, answer.len() == SHADOW_COUNTERS_BYTES as usize) else {
+                .position(|entry| entry.frame == of.wrapping_add(1).max(1));
+            let (Some(at), true) = (at, answer.len() == SHADOW_COUNTERS_BYTES as usize) else {
                 *readbacks_dropped += 1;
+                if let Some(at) = at {
+                    misfits |= 1 << at;
+                }
                 return;
             };
+            // heard: waited for no longer
+            asked[at].frame = 0;
+            let entry = &asked[at];
             for (n, view) in shadow_counted.iter_mut().enumerate() {
                 view.frame = of;
                 view.words = [0; COUNTERS_WORDS];
@@ -764,15 +1020,31 @@ impl ClustersEarly {
                     .answer(key, entry.rooms[n], entry.version, version, &view.words);
             }
         });
+        // K64: the views whose answer did not fit, and those as old as the device keeps a readback, which no
+        // answer comes for (dropped by the device, or by `SpecRun::answers` for its size)
+        for index in 0..ASKED_KEPT {
+            let entry = &self.asked[index];
+            let old = entry.frame != 0 && now.wrapping_sub(entry.frame - 1) >= READBACK_KEEP_FRAMES;
+            if old || misfits & (1 << index) != 0 {
+                self.unheard(index);
+            }
+        }
         // R137: the store changed while a layer waited for a page it wanted
         forget |= self.plan.shadows.store_at(version);
         if forget != 0 {
             frame.frame.shadow_plan.forget_layers(forget);
         }
-        let now = frame.frame.settings.frame;
+        self.tell_unheard(frame);
         let views = self.shadow_counted.iter().map(|view| (view.frame, &view.words));
         self.said_shadows
             .report(&mut frame.frame.results, now, views, drops::EARLY);
+        // K66: what this frame's plan left out of the shadow views, which no counter holds
+        let shadows = &self.plan.shadows;
+        self.said_plan.report(
+            &mut frame.frame.results,
+            shadows.views_left_out,
+            shadows.surfaces_without_bin,
+        );
     }
 
     /// Takes the marks the device has answered, oldest first, into the store; then writes the page rows' `wanted`
@@ -1142,7 +1414,8 @@ impl Kind for ClustersEarly {
             passes += 1 + usize::from(self.store.pool().is_some_and(|pool| pool.from.is_some()));
         }
         if Plan::wanted(frame) {
-            passes += 1 + SHADOW_SPECS.iter().map(|spec| spec.passes()).sum::<usize>();
+            // (and the pass that makes the kernels' layouts, in a frame that asks for them ahead)
+            passes += 2 + SHADOW_SPECS.iter().map(|spec| spec.passes()).sum::<usize>();
         }
         passes
     }
@@ -1164,6 +1437,7 @@ impl Kind for ClustersEarly {
         }
         if before == Self::SHADOWS_BEFORE {
             self.setup_frame(setup);
+            self.ask_ahead(setup);
             return;
         }
         if before != Self::BEFORE {
@@ -1208,6 +1482,7 @@ impl Kind for ClustersEarly {
     }
 
     fn execute<D: Device>(&mut self, run: &Run<'_>, frame: &mut CoreFrame<'_, D>) -> Status {
+        let now = frame.frame.settings.frame;
         if run.first {
             let ClustersEarly {
                 cut,
@@ -1234,7 +1509,6 @@ impl Kind for ClustersEarly {
                 }
             });
             // what the early phase had no room for, by name with its count (`clusters::drops`)
-            let now = frame.frame.settings.frame;
             let views = self.counted.iter().map(|view| (view.frame, &view.words));
             self.said.report(&mut frame.frame.results, now, views, drops::EARLY);
             self.shadow_answers(frame);
@@ -1258,12 +1532,13 @@ impl Kind for ClustersEarly {
             let status = self.upload(frame);
             if status != Status::Ok {
                 if shadows {
-                    frame.frame.shadow_plan.forget_layers(self.shadow_kept_layers);
+                    self.let_go(frame);
                 }
                 return status;
             }
         }
         let mut status = Status::Ok;
+        let asked_before = self.shadow_cut.stats().readbacks_asked;
         for (spec, spec_run) in [
             (&SHADOW_WALK, &mut self.shadow_walk),
             (&SHADOW_CUT, &mut self.shadow_cut),
@@ -1288,9 +1563,23 @@ impl Kind for ClustersEarly {
                     sum.saturating_add(view.words[COUNTER_VISIBLE_INSTANCES])
                 });
                 self.shadow_stats = [instances, self.shadow_layers.count_ones()];
+                // K64: the views' counters were not asked (two answers on their way, or no slot of the device's
+                // ring): nothing will say what the rows drew
+                if self.shadow_cut.stats().readbacks_asked == asked_before {
+                    if let Some(index) = self.asked_now(now) {
+                        self.unheard(index);
+                    }
+                    self.tell_unheard(frame);
+                }
             } else {
                 // no cluster was drawn into the layers a still or whole row draws this frame: not kept as whole
-                frame.frame.shadow_plan.forget_layers(self.shadow_kept_layers);
+                self.let_go(frame);
+            }
+        }
+        if run.has(self.kernels_pass) {
+            let this = self.attach_kernels(frame.device);
+            if status == Status::Ok {
+                status = this;
             }
         }
         if run.has(self.marks_pass) {
@@ -1304,184 +1593,39 @@ impl Kind for ClustersEarly {
 
     fn view_draws(&mut self, plan: &mut ViewPlan<'_>) {
         self.plan.build(plan.frame);
-        if !self.plan.draws() {
-            return;
-        }
         let Some(slot) = self.plan.slot_of(plan.view as u32) else {
             return;
         };
-        // no page is in: no cluster has a vertex to pull
-        let Some(pool) = self.store.pool() else {
-            return;
-        };
-        if self.store.models() == 0 {
-            return;
-        }
-        let first_bin = self.plan.views[slot].first_bin;
-        let late_first_bin = self.plan.late_first_bin(slot);
-        let corners = plan.buffer(Buffer::Graph(CORNERS));
-        let instance = plan.buffer(Buffer::Graph(INSTANCE));
-        let args = plan.buffer(Buffer::Graph(ARGS));
-        let data = [
-            plan.buffer(Buffer::Graph(LIST)),
-            plan.buffer(Buffer::Graph(INSTANCES)),
-            plan.buffer(Buffer::Graph(RECORDS)),
-            plan.buffer(Buffer::Graph(pool.name)),
-        ];
-        let c = plan.tables;
-        for (b, bin) in self.plan.bins().iter().enumerate() {
-            let material = bin.material;
-            let at = material as usize;
-            let mut variant = GeometryVariant::NORMAL | GeometryVariant::UV;
-            // as a mesh's range of a mesh with tangents: the pages' stored tangents, which the pull hands the
-            // template (`clusters_pull.wgsl`), so a tangent-space normal map is read in the mesh's own frame
-            if bin.tangents {
-                variant |= GeometryVariant::TANGENT;
+        self.bin_draws(plan, slot);
+        // the bins to come (the module's notes, "The kernels are asked for ahead"): a record each that draws
+        // nothing and is keyed as the bin's draws will be, which the scene passes ask for (`scene::warms`)
+        for bin in self.plan.ahead() {
+            if plan.is_full() {
+                break;
             }
-            let mut maps = 0u8;
-            let mut needs_base = false;
-            if material != 0 {
-                if c.material_surface[at] == material_surface::CUTOUT {
-                    variant |= GeometryVariant::CUTOUT;
-                }
-                if c.material_flags[at] & material_flags::DOUBLE_SIDED != 0 {
-                    variant |= GeometryVariant::TWO_SIDED;
-                }
-                if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
-                    variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
-                }
-                // as a mesh of the material (`passes/kinds/mesh.rs`): an object-space normal map's frame is the
-                // cluster's instance's (`clusters_scene.wgsl`), a hashed cutout's threshold is made from the
-                // pulled vertex, and its meshes' colours are pulled where it multiplies by them.
-                if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_OBJECT_SPACE != 0 {
-                    variant |= GeometryVariant::NORMAL_MAP_OBJECT_SPACE;
-                }
-                if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
-                    variant |= GeometryVariant::ALPHA_HASHED;
-                }
-                if bin.coloured {
-                    variant |= GeometryVariant::VERTEX_COLOR;
-                }
-                maps = plan.maps(material);
-                for (texture, handles) in c.material_textures.iter().enumerate() {
-                    if handles.get(at).is_none_or(|&handle| handle == 0) {
-                        maps &= !(1 << texture);
-                    }
-                }
-                needs_base = c.material_surface[at] == material_surface::CUTOUT
-                    && c.material_textures[0]
-                        .get(at)
-                        .is_some_and(|&handle| handle != 0);
-                if needs_base {
-                    maps |= BASE_MAP;
-                }
-            }
-            // the bin's clusters are counted on the GPU: the triangles drawn are the counters', read back
-            let call = |global: u32| Call::Indirect {
-                buffer: args,
-                offset: global * (DRAW_ARGS_WORDS * 4) as u32,
-                triangles: 0,
-            };
-            let winding = if bin.mirrored { raster::MIRRORED } else { 0 };
-            let early = DrawRecord::own(Self::KEY, corners, BufferSlot::NONE)
-                .with_vertices(corner_layout(bin.coloured), 0, false)
-                .with_instances(Instances::Buffers {
-                    buffers: [instance, BufferSlot::NONE],
-                    first: 0,
-                    count: 1,
-                })
-                .with_call(call(first_bin + b as u32))
-                .with_surface(material, variant, winding)
-                .with_shader(c.material_shader.words(at))
-                .with_maps(maps, if needs_base { BASE_MAP } else { 0 })
-                .with_data(&data);
-            plan.push(early);
-            // the bin again for what the late phase uncovers: the view's late bin, drawn after it is filled
-            let mut late = early.with_call(call(late_first_bin + b as u32));
-            late.raster |= raster::LATE;
-            plan.push(late);
+            plan.push(bin_record(plan, bin, BufferSlot::NONE));
         }
     }
 
     /// A shadow view's draws (task D8b4): one indirect record a shadow bin, in the cascade row the view is of. A
     /// row that is no shadow view of the frame (a plain map's, a local light's, a cascade's on a frame the
-    /// clusters do not draw in) gets none.
+    /// clusters do not draw in) gets none. Then, in every cascade row the clusters draw into, the shadow bins to
+    /// come: a record each that draws nothing, for its key (as [`Self::view_draws`] gives a view).
     fn caster_draws(&mut self, plan: &mut CasterPlan<'_>) {
-        let frame = plan.frame.settings.frame;
-        // the kernels that fill the bins were declared this frame (`setup_frame`, which every shadow pass's setup
-        // follows): without them the buffers below may not be there
-        if self.shadow_culled != Some(frame) {
+        self.shadow_bin_draws(plan);
+        if !is_shadow_row(plan.frame, plan.row) {
             return;
         }
-        let Some(n) = self.plan.shadows.slot_of(plan.row as u32) else {
-            return;
+        // (the pass counts a record's instances from its base, and drops one before it: `caster_draws::plan_row`)
+        let none = Instances::Packed {
+            first: plan.instance_base,
+            count: 0,
         };
-        let Some(pool) = self.store.pool() else {
-            return;
-        };
-        let first_bin = self.plan.shadows.views()[n].first_bin;
-        let corners = plan.buffer(Buffer::Graph(CORNERS));
-        let worlds = plan.buffer(Buffer::Graph(WORLDS));
-        let args = plan.buffer(Buffer::Graph(ARGS));
-        let data = [
-            plan.buffer(Buffer::Graph(LIST)),
-            plan.buffer(Buffer::Graph(INSTANCES)),
-            plan.buffer(Buffer::Graph(RECORDS)),
-            plan.buffer(Buffer::Graph(pool.name)),
-        ];
-        let c = plan.tables;
-        for (b, bin) in self.plan.shadows.bins().iter().enumerate() {
-            // the caster a mesh of the bin's material is drawn as (`mesh.rs`' `caster_range`): solid for row 0,
-            // which is every material with nothing to test and no code
-            let at = bin.material as usize;
-            let shader = c.material_shader.words(at);
-            let coded = brings_code(&shader);
-            let mut variant = caster_key::NORMAL | caster_key::UV;
-            if bin.two_sided {
-                variant |= caster_key::DOUBLE_SIDED;
+        for bin in self.plan.shadows.ahead() {
+            if plan.is_full() {
+                break;
             }
-            let mut tested = 0;
-            // a cutout tests its texture, or runs its own code over the white fallback's alpha
-            if at != 0
-                && at < c.material_surface.len()
-                && c.material_surface[at] == material_surface::CUTOUT
-                && (c.material_texture[at] != 0 || coded)
-            {
-                variant |= caster_key::CUTOUT;
-                let radians = c.material_rotation[at];
-                if radians != 0.0 && radians.is_finite() {
-                    variant |= u32::from(CASTER_TURN);
-                }
-                // K29: the hash is taken at the pulled position (`clusters_caster.wgsl`: the contract's `rest`)
-                if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
-                    variant |= CASTER_HASHED;
-                }
-                tested = bin.material;
-            }
-            // nothing is culled from both sides, so the winding does not matter there
-            let winding = if bin.mirrored && !bin.two_sided { raster::MIRRORED } else { 0 };
-            let mut record = DrawRecord::own(Self::KEY, corners, BufferSlot::NONE)
-                .with_vertices(corner_layout(false), 0, false)
-                .with_instances(Instances::Buffers {
-                    buffers: [worlds, BufferSlot::NONE],
-                    first: 0,
-                    count: 1,
-                })
-                // the bin's clusters are counted on the GPU
-                .with_call(Call::Indirect {
-                    buffer: args,
-                    offset: (first_bin + b as u32) * (DRAW_ARGS_WORDS * 4) as u32,
-                    triangles: 0,
-                })
-                .with_shader(shader)
-                .with_surface(tested, variant as u16, winding)
-                .with_data(&data);
-            // a shader that is not the built-in reads the row's own block and textures (seam S0h)
-            if shader != ShaderWords::default() {
-                record = record.with_own(bin.material);
-            }
-            // (a caster the list is full for is left out and counted there)
-            plan.push(record);
+            plan.push(caster_record(plan, bin, BufferSlot::NONE).with_instances(none));
         }
     }
 
@@ -1543,6 +1687,99 @@ impl Kind for ClustersEarly {
             self.shadow_bin.describe_compute(&SHADOW_BIN, key, shader, make)
         } else {
             self.bin.describe_compute(&BIN, key, shader, make)
+        }
+    }
+}
+
+impl ClustersEarly {
+    /// The frame's bins' draws in cluster view `slot`: two indirect records a bin, the second for what the late
+    /// phase uncovers. None while no instance is drawn by its clusters or no page is in.
+    fn bin_draws(&mut self, plan: &mut ViewPlan<'_>, slot: usize) {
+        if !self.plan.draws() {
+            return;
+        }
+        // no page is in: no cluster has a vertex to pull
+        let Some(pool) = self.store.pool() else {
+            return;
+        };
+        if self.store.models() == 0 {
+            return;
+        }
+        let first_bin = self.plan.views[slot].first_bin;
+        let late_first_bin = self.plan.late_first_bin(slot);
+        let corners = plan.buffer(Buffer::Graph(CORNERS));
+        let instance = plan.buffer(Buffer::Graph(INSTANCE));
+        let args = plan.buffer(Buffer::Graph(ARGS));
+        let data = [
+            plan.buffer(Buffer::Graph(LIST)),
+            plan.buffer(Buffer::Graph(INSTANCES)),
+            plan.buffer(Buffer::Graph(RECORDS)),
+            plan.buffer(Buffer::Graph(pool.name)),
+        ];
+        for (b, bin) in self.plan.bins().iter().enumerate() {
+            // the bin's clusters are counted on the GPU: the triangles drawn are the counters', read back
+            let call = |global: u32| Call::Indirect {
+                buffer: args,
+                offset: global * (DRAW_ARGS_WORDS * 4) as u32,
+                triangles: 0,
+            };
+            let early = bin_record(plan, bin, corners)
+                .with_instances(Instances::Buffers {
+                    buffers: [instance, BufferSlot::NONE],
+                    first: 0,
+                    count: 1,
+                })
+                .with_call(call(first_bin + b as u32))
+                .with_data(&data);
+            plan.push(early);
+            // the bin again for what the late phase uncovers: the view's late bin, drawn after it is filled
+            let mut late = early.with_call(call(late_first_bin + b as u32));
+            late.raster |= raster::LATE;
+            plan.push(late);
+        }
+    }
+
+    /// The frame's shadow bins' draws in cascade row `plan.row`, where it is a shadow view of the frame: one indirect
+    /// record a shadow bin.
+    fn shadow_bin_draws(&mut self, plan: &mut CasterPlan<'_>) {
+        let frame = plan.frame.settings.frame;
+        // the kernels that fill the bins were declared this frame (`setup_frame`, which every shadow pass's setup
+        // follows): without them the buffers below may not be there
+        if self.shadow_culled != Some(frame) {
+            return;
+        }
+        let Some(n) = self.plan.shadows.slot_of(plan.row as u32) else {
+            return;
+        };
+        let Some(pool) = self.store.pool() else {
+            return;
+        };
+        let first_bin = self.plan.shadows.views()[n].first_bin;
+        let corners = plan.buffer(Buffer::Graph(CORNERS));
+        let worlds = plan.buffer(Buffer::Graph(WORLDS));
+        let args = plan.buffer(Buffer::Graph(ARGS));
+        let data = [
+            plan.buffer(Buffer::Graph(LIST)),
+            plan.buffer(Buffer::Graph(INSTANCES)),
+            plan.buffer(Buffer::Graph(RECORDS)),
+            plan.buffer(Buffer::Graph(pool.name)),
+        ];
+        for (b, bin) in self.plan.shadows.bins().iter().enumerate() {
+            let record = caster_record(plan, bin, corners)
+                .with_instances(Instances::Buffers {
+                    buffers: [worlds, BufferSlot::NONE],
+                    first: 0,
+                    count: 1,
+                })
+                // the bin's clusters are counted on the GPU
+                .with_call(Call::Indirect {
+                    buffer: args,
+                    offset: (first_bin + b as u32) * (DRAW_ARGS_WORDS * 4) as u32,
+                    triangles: 0,
+                })
+                .with_data(&data);
+            // (a caster the list is full for is left out and counted there)
+            plan.push(record);
         }
     }
 }

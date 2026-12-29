@@ -102,6 +102,7 @@ import type { RenderPolicyPort } from "../../renderPolicy";
 import { appliedPixelRatio, noRenderDiagnostics, type ObjectCounts, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderDraw, type RenderSurface } from "../../RenderSurface";
 import { surfaceOf } from "../../webSurface";
 import type { CoreDevice } from "../CoreMemory";
+import { coreReport, type CoreReport } from "../coreReport";
 import { HEALTHY_FRAMES, MAX_RESTARTS } from "../restartBound";
 import { CanvasStandIn } from "./canvasStandIn";
 import { MOST_ASKED, OwedFrames } from "./owedFrames";
@@ -111,8 +112,15 @@ import type { PageFrame } from "./pageFrame";
 import { isFromWorker, WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
 import { WorkerDevice } from "./workerDevice";
 
-/** A worker surface's own part of its diagnostics (`RenderDiagnostics.features.coreWorker`): the worker's last answer and the pacing. */
-export interface CoreWorkerDiagnostics {
+/** The worker's answer to a frame. */
+type Framed = Extract<FromWorker, { type: "framed" }>;
+
+/**
+ * A worker surface's own part of its diagnostics (`RenderDiagnostics.features.coreWorker`): the worker's last answer and
+ * the pacing. `counters`, `stagesUs` and `passUs` (`coreReport.ts`) are the worker core's as of that answer; absent
+ * before the first.
+ */
+export interface CoreWorkerDiagnostics extends Partial<CoreReport> {
   /** Packets the worker took (answered), since the surface started. */
   readonly frames: number;
   /** Of those, packets the worker's core refused whole, and frames it could not run: each made the next packet whole. */
@@ -325,8 +333,10 @@ export class WorkerSurface implements RenderSurface {
   private drawListsMs = 0;
   private pipelinesMade = 0;
   private shadersMade = 0;
-  /** What the worker's core counted of what it drew, as last answered (`protocol.ts`' `WorkerCounters`); null before. */
-  private counters: Extract<FromWorker, { type: "framed" }>["counters"] | null = null;
+  /** What the worker's core counted of what it drew, as last answered (`protocol.ts`' `WorkerCounters`), and where its plan's time went; null before. */
+  private counters: Framed["counters"] | null = null;
+  private stagesUs: Framed["stagesUs"] | null = null;
+  private passUs = 0;
   private readonly answered = { frames: 0, resyncs: 0, views: 0, ranges: 0, instances: 0, status: NOT_RUN, workerMs: 0, queuedMs: 0, gpuDoneMs: 0 };
   private syncBegan = -1;
   private syncMs = 0;
@@ -336,7 +346,9 @@ export class WorkerSurface implements RenderSurface {
   /** The project's background as last parsed into the clock's clear colour (`settings.display.backgroundColor`). */
   private background = "";
   /** The frame's clock; its clear colour rides in the packet's `FrameSettings`, which the worker's core takes whole. */
-  private readonly frameClock = { frame: 0, dt: 0, time: 0, origin: [0, 0, 0], clearColor: new Float32Array(3) };
+  private readonly frameClock = { frame: 0, dt: 0, time: 0, fade: 0, origin: [0, 0, 0], clearColor: new Float32Array(3) };
+  /** The World's real time at the frame built before, for the fade clock; -1 before the first. */
+  private lastRealtime = -1;
 
   /** Where the page half's packets take their buffers, and whether the worker takes another now. */
   private readonly sink: PacketSink = {
@@ -659,6 +671,8 @@ export class WorkerSurface implements RenderSurface {
     this.pipelinesMade += data.pipelinesMade;
     this.shadersMade += data.shadersMade;
     this.counters = data.counters;
+    this.stagesUs = data.stagesUs;
+    this.passUs = data.passUs;
     const lost = data.dropped || status === NOT_RUN; // its rows are in no picture yet
     const waits = this.page?.waiting() === true;
     if (drew && (data.pipelinesPending > 0 || !waits)) this.asked.again();
@@ -863,6 +877,12 @@ export class WorkerSurface implements RenderSurface {
     clock.frame = time.frameCount;
     clock.dt = time.deltaTime;
     clock.time = time.time;
+    // The fade clock (K68), as `CoreSurface` makes it and for its reasons: the World's real time, a 60th of a second for
+    // a frame it did not move in. The packet's settings carry it to the worker's core, which fades by it (protocol 15).
+    const real = time.realtimeSinceStartup;
+    if (this.lastRealtime >= 0 && real > this.lastRealtime) clock.fade += real - this.lastRealtime;
+    else clock.fade += 1 / 60;
+    this.lastRealtime = real;
     clock.origin[0] = origin.x;
     clock.origin[1] = origin.y;
     clock.origin[2] = origin.z;
@@ -965,7 +985,8 @@ export class WorkerSurface implements RenderSurface {
     const out: RenderDiagnostics = { ...noRenderDiagnostics(), started: this.page !== null && this.presenting, quality };
     if (this.transferred) {
       const p = this.pacer;
-      out.features.coreWorker = { ...this.answered, maxInFlight: p.most, inFlight: p.inFlight, waits: p.waits, presented: p.presented, presentedAgeMs: p.presentedAgeMs, restarts: this.restarts };
+      const report = this.counters && this.stagesUs ? coreReport(this.counters, this.stagesUs, this.passUs) : null;
+      out.features.coreWorker = { ...report, ...this.answered, maxInFlight: p.most, inFlight: p.inFlight, waits: p.waits, presented: p.presented, presentedAgeMs: p.presentedAgeMs, restarts: this.restarts };
     }
     this.page?.diagnose(out.features);
     if (this.draws) out.draws = this.draws;

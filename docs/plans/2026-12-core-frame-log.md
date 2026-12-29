@@ -2401,6 +2401,158 @@ their own entries above.
     about 2 h 3 min each.
   - **Next:** the GPU run ([its list](2026-12-core-frame-cm3-wave3-gpu-run.md)) at this commit; R131 is built
     on its own branch meanwhile and not merged until the run is back.
+- **R131 built and held (2026-12-29):** branch `cm3/r131-srgb` (4 commits on "K55's brief"), not merged until
+  the GPU run of step 3 is back. One function a side with a shared table; the material rows, hair, skin and
+  eye, the light rows with the ranking, the fog and the clear colour moved. Its own checks: cargo 1,855 passed,
+  Vitest core 1,294, the compilers clean, node 440. The two curves differ by up to 8.5 levels of 8 bits before
+  tone mapping (darker in Babylon near byte 16) and about 17 after AgX on saturated colours, more under strong
+  light: per-sample no-reference entries are written from the run that follows the merge (K62 has what the
+  merge owes). Estimate 3 days; one agent, about 1 h.
+- **K55 merged (2026-12-29): rows freed and taken again.** No fault of K50's class in any kind, on the page or
+  in a worker; the audit of every word that names a row or an asset is pinned by a test; K58 fixed (a terrain
+  map lost for memory is sent again); K61 passes. **Checks on the merged result (no Rust changed, the wasm
+  identical):** Vitest 152 files, 1,619 passed; the three compilers clean; node 440 pass, 2 skipped; names
+  clean. Spot-check: K58's fix taken out fails its test (restored). Estimate 4 days; one agent, 1 h 47 min.
+  **The GPU run's commit moves to this merge** (tests and one host fix past step 3's).
+- **Wave 3's review (2026-12-29), a reader who built none of it:** no fault it could show on the null device;
+  three argued from the code (K64 a kept shadow layer whose readback was never asked or was dropped; K65 a
+  skin row renewed within a frame; K66 two cluster-shadow limits never said) and four of eighteen source
+  mutations that no test fails (K67). Sound by its reading: the cull against the kinds that are not culled,
+  its lateness, skinned casters, the terrain's sculpt and uploads, the details' casters and wind, the
+  impostor's casters. Not done: an allocation sample of its own; two worker traces. **A lesson:** the null
+  device answers a readback at its second poll, so a late or dropped answer cannot be reached in a test:
+  FX31 gives the device a latency. The fix round: FX31 (core), FX32 (host).
+- **FX31 merged (2026-12-29): the review's fixes in the core.** The null device's readback latency is its
+  caller's to set (default 2 as before; `None` never answers). K64: a still or whole shadow row whose draw
+  is not asked, does not fit, or is older than the device keeps a readback forgets its layer; the ledger of
+  asked frames is as long as the device keeps a readback (8, was 4: an answer 6 frames late was dropped
+  unseen); a device that answers none of 8 draws of a layer in a row is taken not to answer, and the layer
+  is then drawn once per change of the store. K65: a skin's range is its row's generation's, and a page made
+  again un-writes every range. K66: the shadow plan's two limits are said (`0x636c0010`, `0x636c0011`), with
+  words on the host. K67: the core's three tests, each failing under its mutation. K63: the diagnostics
+  count the meshes held and the textures live (`reserved_kinds` words 2 and 3, by index); the host's
+  buffers need a layout word. No WGSL and no CPU twin changed. Checks on the merged result (the host's
+  agent running beside them): cargo 1,866 passed, 0 failed, 3 ignored; null device exit 0; Vitest 152
+  files, 1,618 passed and 1 timed out, `frame/staticBlockFade.test.ts`' allocation case at 163 s against
+  its 120 s; alone the file passes 4 of 4 in 87 s, and in 89 s with the wasm of before the merge, so the
+  time is the test's own and not this merge's. **It is a work item, not a flake:** a case that takes most of
+  its limit alone fails under any load (the second such in this wave, after `WorldPartition.test.ts`).
+  tsc clean three times; node 440 passed, 2 skipped; names clean; wasm 2,672,721 bytes. Spot-check: K65's
+  generation branch removed fails its test (restored). **Nothing of it was seen on a GPU.**
+- **Wave 4 cut (2026-12-29) from a survey of what the exit needs built first**
+  ([survey](2026-12-core-frame-cm3-wave4-survey.md), [briefs](2026-12-core-frame-cm3-wave4-briefs.md), R155 to
+  R157): F12 needs no Rust (the timing tool runs the core's own frame; it lacked a profile mode); neither
+  timed row uses clusters or crowds; terrain, skinning and the GPU cull had no smoke case on the page and
+  seven kinds none in the worker; two kinds had no fixture. **Merged so far, none of it run in a browser:**
+  X5 (`tools/render-core-frame/all.mjs`: export and run every fixture, one table; 11 tests), X4 (18 smoke
+  cases in `tests/e2e/render-core-x4-{kinds,clustershadows}.spec.ts` and W12a; `tsc -p tsconfig.node.json`
+  clean), X2 (`tools/render-core-timing/run.mjs --profile`: each stage's share of the core's CPU time and a
+  draw table against Babylon at four path frames; 117 tests; it uses the Engine's `_setTiming`, `@internal`,
+  as the tool uses its other underscored methods). Node tests of both tools on the merged result: 194
+  passed. Spot-checks: the runner's exit code and the profile's setup figure, each broken, fail 3 tests.
+  **The coordinator's mistake, corrected before any merge:** R156 and X4's brief let a Playwright spec read
+  the surface's diagnostics, which `tests/e2e/README.md` forbids; X4 flagged it and reworked its cases to
+  captures and `Graphics.frameStats`' keys. **A lesson:** a brief that grants a way to read something is
+  checked against the test folder's own README first. What it costs: a spec cannot tell that a kernel ran
+  (the GPU cull from the CPU's, a cluster's shadow from a stand-in's); only the tools print the counters,
+  unless the owner gives them public keys.
+- **FX32, X3 and X7 merged (2026-12-29).** FX32, the review's fixes in the host and the worker: a fading
+  twin's pipelines asked for when its batch is made (K60, `frame/fadeTwins.ts`); the worker's missing test
+  (K67); a cluster page's late refusal heard, which had left a hole for good (K57); the pipelines' counts,
+  always 0 before, replaced by whether the core has one left to make (K45, `pipelinesSettled`); the leak
+  counts read and a lost free shown (K63); a writer that learns its row count inside the write window asks
+  and makes the rows next frame (`Handles.room`, the first-use warning); T-o's first item; K33 in the host.
+  X3: the clusters' counters say zeros once when clusters stop (the host kept the last counts for ever), and
+  the draw log flags an indirect draw (K-c; the record itself was published since W12b). X7: the fixtures
+  `plugin3d` and `lodfade3d` with null-device tests. **Two findings of X7:** K68, the core's LOD crossfade
+  runs on the game's clock where the old path and the LOD stage's own notes say real time (a paused World
+  never finishes a fade: the coordinator read the same in `CoreSurface.ts`, `lod/mod.rs`,
+  `visibility/service.ts`), which needs a field of its own, so revision 14 (S0k); K69, a project cannot
+  reach a plugin's slots on the core (`defineRenderFeature` is not exported: the owner's). **Where two
+  branches met:** X7's new test read `pipelinesPending` and `pipelinesFailed` from the diagnostics, which
+  FX32 removed: three of its four cases never became ready and `tsc` failed, on the merged result only. The
+  coordinator changed the two reads (`pipelinesSettled`; a failed pipeline is an error, already listed).
+  Checks on the merged result, no agent running: cargo 1,870 passed, 0 failed, 3 ignored; null device exit
+  0; Vitest 155 files, 1,639 passed and those 3 failed, the file 4 of 4 after the fix; `tsc` clean three
+  times after it; node 463 passed, 2 skipped, and the timing tool's 117; names clean; wasm rebuilt.
+  FX32's own batch before X3 and X7: Vitest 154 files, 1,638 passed. Spot-check: K67's mutation fails the
+  worker's new test (restored). `staticBlockFade.test.ts` did not time out in either batch on a quiet
+  machine. **Nothing of it was seen on a GPU.**
+- **X6 merged (2026-12-29): the slow fade test.** As the survey read it: the sampler took 14, 1 and 40
+  samples in the case's three calls, the third never under the helper's 8 bytes a frame while the case
+  accepts 64. `steadyAllocations` takes the caller's `rate` (default 8, so no other caller changes); the
+  assertion is unchanged, and a frame made to allocate still fails it. The file alone: 99 s to 18 s; with
+  three agents running, the two files and the helper's own test pass in 25 s. `WorldPartition`'s steady
+  case has a 20 s limit of its own (1.6 s alone). X6 also ran all 73 callers of the sampler by name: ten
+  cases fail in the container on the base too, none in the core's frame (register T-p).
+- **X1 merged (2026-12-29): R156 built.** `features.coreFrame` (page) and `features.coreWorker` (worker)
+  carry `counters` (nine), `stagesUs` (the plan's twelve by name) and `passUs`, made when the diagnostics
+  are asked for (`coreReport.ts`); worker protocol 14 (`framed` carries them). The harness's report prints
+  a counters line a core station, which `all.mjs` reads unchanged; `skinned3d`, `skinmorph3d`, `terrain3d`
+  and `occluded3d` wait on their counter above 0 on the core's arm as well as on pixels (`occluded3d`'s
+  rests on its README's count: if a station culls nothing the wait runs to its bound and is a PROBLEM
+  line). The clusters' three public keys have their host test. Checks on the merged result (two agents
+  running): Vitest 155 files, 1,648 passed; `tsc` clean three times; node 467 passed, 2 skipped, and the
+  timing tool's 117; names clean. Spot-check: the report left out of the diagnostics fails
+  `CoreSurface.test.ts` (restored). K48 is closed for the tools; a spec still has no key.
+- **FX33 merged (2026-12-29): the core's halves of three host fixes.** K57, the cluster kernels asked
+  for ahead of the first draw; K60, the `FADE` key asked beside a batch's own in the geometry, colour,
+  cascade and local shadow passes; K33, `KIND_OWN_TANGENT` in slot code. No kernel's WGSL or twin changed;
+  five golden shaders of the graph's placement changed a line each. **K57 is not closed:** with a mesh's
+  pages in memory the host flags it clustered in the frame it writes the rows, so a hole can still show
+  while the kernels are made (the register says what would close it). Checks on the merged result (one
+  agent running): cargo 1,879 passed, 0 failed, 3 ignored; null device exit 0; Vitest 155 files, 1,648
+  passed; `tsc` clean three times; node 467 passed, 2 skipped; names clean; wasm rebuilt. Spot-check: the
+  twin's mark removed fails `fade_warm`'s first-frame test (restored). **A lesson from its report:** in
+  `vitest run`, `-u` goes after the path; before it, it takes the path as its value and the whole suite
+  runs. The laptop's run list for the exit is drafted
+  ([the exit's runs](2026-12-core-frame-cm3-exit-gpu-run.md)); its run commit is named when S0k merges.
+- **FX34 merged (2026-12-29): a cluster mesh is drawn plain until its kernels are made** (K57's kernel
+  gap, the host's). Left for FX35: a bin's own pipelines are asked for only by its first clustered draw,
+  and a failed kernel leaves a hole. Checks on the merged result (S0k running): Vitest 156 files, 1,655
+  passed and 1 failed, `coreClusterDraws.test.ts`' steady-frame allocation case (146 s; 9.5 KB sampled
+  under `clusterRows.ts` `write` and 6.5 KB under `viewRows.ts` `write`); alone the file passes twice in
+  12 s, and the core folder again under the same load passes whole (129 files, 1,356). Read as load
+  (the optimiser starved, as at CM2's exit), **once: a second time it is a task**. `tsc` clean three
+  times; node 467 passed, 2 skipped; names clean. Spot-check: the wait removed fails `clusterWait.test.ts`
+  (restored).
+- **S0k merged (2026-12-29): layout revision 14** (ABI `0xc2957da5`), **worker protocol 15.** K68:
+  `FrameSettings.fade_time`, the crossfades' own clock, written by both surfaces from the World's real
+  seconds (a 60th where real time did not move), so a fade takes its time paused and at any time scale;
+  a caller that gives none (the mixed mode) gets `time` as before. K63: what the core holds by name, with
+  the host's buffers. K45: the diagnostics' pipeline counts are the pipeline manager's as well as the
+  cascade cache's. No kernel's WGSL or twin changed. `lodfade3d` holds its fades by real time on both
+  arms; `impostor3d`'s `@fade0.375` station holds the core's arm at 0.375 where it stood at 0. Checks on
+  the merged result, **no agent running**: cargo 1,886 passed, 0 failed, 3 ignored; null device exit 0;
+  Vitest 158 files, 1,664 passed (the cluster allocation case that failed under load at FX34's merge
+  passes); `tsc` clean three times; node 467 passed, 2 skipped, and the timing tool's 117; names clean;
+  wasm rebuilt. Spot-check: the host writing the game's time into the fade clock fails
+  `coreFadeClock.test.ts`' two cases (restored). Left with the owner: the stale comment at
+  `babylon/coreViewRows.ts:264` and a fade clock of the mixed mode's own (Babylon's folder);
+  `lodfade3d` on a worker would hold past 0.375 if a frame is skipped (the harness does not run it there).
+  Next: FX35 (K57's end), then the laptop's run 1.
+- **FX35 merged (2026-12-29): K57 closed on the page.** A cluster bin's pipelines are asked for while
+  its mesh still draws plain, by the keys its first clustered draw uses; the host flags a row once what
+  was asked since its mesh row named the model is made; a refused kernel keeps the cluster meshes plain.
+  FX34's third gap was real (clusters off still reached "made"; a cascades tier asked shadow kernels
+  late) and is fixed. Outside its grant, accepted on review: `frame/worldRows.ts` (the mesh row names the
+  model at once, without which the core cannot ask ahead) and five lines of `passes/shadows.rs` (a warm
+  record is skipped by the cascade pass as a scene pass skips it). Checks on the merged result, no agent
+  running: cargo 1,892 passed, 0 failed, 3 ignored; null device exit 0; Vitest 158 files, 1,667 passed;
+  `tsc` clean three times; node 467 passed, 2 skipped, and the timing tool's 117; names clean; wasm
+  rebuilt. Spot-check: `to_come` not called fails four of `clusters_frame`'s tests (restored). Left
+  (FX36): the worker's refusal word, and a hidden renderer shown later.
+- **FX36 merged (2026-12-29): K57's two leftovers; worker protocol 16.** A hidden renderer's cluster bins
+  are asked for while it is hidden (Unreal's rule: pipelines precached at registration, seen or not); the
+  worker's `framed` says a refused cluster kernel and the page half keeps the cluster meshes plain. Left,
+  small and in the register: a hidden caster's cascade bin where every layer is kept. Checks on the merged
+  result, no agent running: cargo 1,893 passed, 0 failed, 3 ignored; null device exit 0; Vitest 158 files,
+  1,672 passed; `tsc` clean three times; node 467 passed, 2 skipped, and the timing tool's 117; names
+  clean; wasm rebuilt. Spot-check: the worker's word withheld fails `workerWorld.test.ts`' two FX36 cases
+  (restored). **Wave 4's building is done in the container; what is left is the laptop's.**
+- **The laptop's run 1 is ready (2026-12-29)** at the commit titled "CM3 wave 4: the laptop's run list
+  (run 1)": [the exit's runs](2026-12-core-frame-cm3-exit-gpu-run.md), sections 1 to 4. R131 stays on
+  its branch until that run is back.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

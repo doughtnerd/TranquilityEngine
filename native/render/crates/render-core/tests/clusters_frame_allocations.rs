@@ -79,6 +79,97 @@ fn a_steady_frame_with_clusters_allocates_nothing() {
     assert_eq!(walks, 1);
 }
 
+/// A frame with a model row and nothing of it drawn asks for the kernels it does not run (K57), every frame, and
+/// allocates nothing for it.
+#[test]
+fn a_steady_frame_that_asks_for_the_kernels_ahead_allocates_nothing() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    world.warm(&mut kinds);
+    for _ in 0..3 {
+        world.begin();
+        let mut status = Status::NotReady;
+        assert_eq!(allocations(|| status = world.end(&mut kinds)), 0);
+        assert_eq!(status, Status::Ok);
+    }
+}
+
+/// FX35: a mesh still drawn plain whose bins' pipelines are asked for ahead (a record a bin to come in the cameras'
+/// lists and in the cascades' that draw) costs no allocation once they are made.
+#[test]
+fn a_steady_frame_that_asks_for_a_bin_s_pipelines_ahead_allocates_nothing() {
+    use render_abi::drawable_flags;
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    let plain = drawable_flags::VISIBLE | drawable_flags::OCCLUDABLE | drawable_flags::CAST_SHADOW;
+    world.flags(plain);
+    world.warm(&mut kinds);
+    assert_eq!(world.scene.host.core.pipeline.pipelines.stats()[0], 0, "none pending");
+    for step in 0..4 {
+        world.begin();
+        // (it moves, so the cascades are drawn again and ask too)
+        if step % 2 == 1 {
+            world.flags(plain);
+        }
+        let mut status = Status::NotReady;
+        assert_eq!(allocations(|| status = world.end(&mut kinds)), 0);
+        assert_eq!(status, Status::Ok);
+    }
+    // FX36: nor for a row that is not shown, flagged or not
+    for hidden in [plain & !drawable_flags::VISIBLE, (plain & !drawable_flags::VISIBLE) | drawable_flags::CLUSTERED] {
+        world.begin();
+        world.flags(hidden);
+        assert_eq!(world.end(&mut kinds), Status::Ok);
+        for _ in 0..3 {
+            world.begin();
+            let mut status = Status::NotReady;
+            assert_eq!(allocations(|| status = world.end(&mut kinds)), 0);
+            assert_eq!(status, Status::Ok);
+        }
+    }
+}
+
+/// The frame that says the clusters stopped drawing (register K-c), the frames after it and those that draw them
+/// again allocate nothing either.
+#[test]
+fn clusters_that_stop_and_draw_again_allocate_nothing() {
+    use render_abi::drawable_flags;
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let drawn = drawable_flags::VISIBLE | drawable_flags::CLUSTERED | drawable_flags::OCCLUDABLE;
+    let mut run = |flags: u16| {
+        // no kernel runs on this device: what one would have counted, so that there are counts to end
+        let log = world.scene.device.inner.take_log();
+        let cut = log.computes.iter().find(|pass| pass.label == "clustersLateCut/kernel/clusters");
+        world.scene.device.kernels_wrote = cut.map(|cut| {
+            let group = cut.dispatches[0].bind_groups[0];
+            let entries = world.scene.device.inner.bind_group(group).expect("a bind group");
+            let counted = entries.iter().find(|entry| entry.binding == 7).expect("the counters");
+            let render_device::BindingResource::Buffer { buffer, .. } = counted.resource else {
+                panic!("a buffer");
+            };
+            (buffer, vec![1; 12])
+        });
+        world.flags(flags);
+        world.begin();
+        let mut status = Status::NotReady;
+        let counted = allocations(|| status = world.end(&mut kinds));
+        assert_eq!(status, Status::Ok);
+        counted
+    };
+    // once round for what is made on the way (the graph's rooms)
+    let mut counted = 0;
+    for turn in 0..2 {
+        counted = 0;
+        for flags in [[drawn; 6], [drawable_flags::CLUSTERED; 6]].concat() {
+            counted += run(flags);
+        }
+        assert!(turn == 0 || counted == 0, "{counted} in the second round");
+    }
+    assert_eq!(counted, 0);
+}
+
 /// The clusters' shadows (task D8b4): a cluster instance that casts and moves every frame has a shadow view a
 /// cascade it is in, every frame: the casters stage's list of who casts by clusters, the shadow views and bins of
 /// the plan, their blocks, queues and sizes, the three shadow kernels, the casters' records and indirect draws,

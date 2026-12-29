@@ -71,6 +71,15 @@ const CLUSTERS: readonly Short[] = [
   ["the clusters' draw queue was", "clusters", "late phase; a view has room for 131,072"],
 ];
 
+/** The error record's `text_id` of the first thing a shadow plan leaves out of the clusters' shadows ("cl", past the counters' sixteen words; `clusters/drops.rs`' `TEXT_SHADOW_VIEWS`, then `TEXT_SHADOW_SURFACES`: the review's K66). */
+const CLUSTER_SHADOWS_TEXT = 0x636c0010;
+
+/** What the frame's shadow plan left out of the clusters' shadows: fixed limits, of code `STATUS_MEMORY_REFUSED` as the culls' are. */
+const CLUSTER_SHADOWS: readonly Short[] = [
+  ["the clusters' shadow views were", "cascade rows", "a frame has 32 shadow views over 16 cascade layers; no cluster casts in the others"],
+  ["the clusters' shadow bins were", "casting surfaces", "a shadow view has 1,024 bins; the others cast nothing through their clusters"],
+];
+
 /** The error record's `text_id` of the terrain details' first reason ("td"); the reasons follow in {@link DETAILS}' order. */
 const DETAILS_TEXT = 0x74640001;
 
@@ -86,7 +95,7 @@ export function listShortText(code: number, textId: number, count: number): stri
     code === STATUS_BAD_ARGUMENT
       ? (LISTS[textId - LIST_SHORT_TEXT] ?? CROWDS[textId - CROWD_TEXT] ?? DETAILS[textId - DETAILS_TEXT])
       : code === STATUS_MEMORY_REFUSED
-        ? CLUSTERS[textId - CLUSTERS_TEXT]
+        ? (CLUSTERS[textId - CLUSTERS_TEXT] ?? CLUSTER_SHADOWS[textId - CLUSTER_SHADOWS_TEXT])
         : undefined;
   return s === undefined ? null : `${s[0]} cut short: ${count} ${s[1]} were left out of the frame (${s[2]})`;
 }

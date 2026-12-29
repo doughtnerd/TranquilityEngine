@@ -39,7 +39,7 @@
  */
 import type { CoreDevice } from "../CoreMemory";
 import type { CoreDraw } from "../DrawLog";
-import type { DrawnCounter } from "../Results";
+import type { CoreCounters } from "../coreReport";
 import type { FrameStats } from "../../frameStats";
 
 /**
@@ -55,13 +55,17 @@ import type { FrameStats } from "../../frameStats";
  * `clusterRecords`, `clusterPage`, `occluder` and their frees, `palette`; a `texture`'s `layers` and `layer`;
  * `framed`'s `hostRefusals`). 13: CM3's task W12b part b (`framed`'s `counters`, `passesRan`, `waitingMeshes`,
  * `lostMeshes`, `waitingTextures`, `lostTextures` and `clusters`, with the cluster pages' columns in `answers`; the
- * `clusterPixelError` upload).
+ * `clusterPixelError` upload). 14: CM3's task X1 (`framed`'s `stagesUs` and `passUs`, and its `counters`' `meshesHeld`
+ * and `texturesLive`). 15: CM3's seam S0k (layout revision 14: a frame's packet carries the fade clock in its
+ * `FrameSettings`, `fade_time`, which the worker's core runs its crossfades on; no message changed its fields, but a
+ * worker of protocol 14 would fade on a word a page of 15 no longer writes the fades' clock into). 16: CM3's task FX36
+ * (`framed`'s `kernelsRefused`: without it a page would flag meshes to draw by clusters whose kernels never run).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 13;
+export const WORKER_PROTOCOL = 16;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
@@ -249,9 +253,10 @@ export type ClusterStats = Pick<FrameStats, "clusterInstances" | "clusters" | "c
 /**
  * What the worker's core last counted of what it drew (protocol 13), which on a page whose core is its own is read from
  * the core: `Results.diagnostics()`'s counters of the object kinds, and the cluster counters its results ring carries.
- * Counts the GPU makes are a few frames late, as on the page.
+ * Counts the GPU makes are a few frames late, as on the page. With what the worker's core holds, `meshesHeld` and
+ * `texturesLive` (protocol 14): the page module's own `Diagnostics` keep saying what that module holds.
  */
-export type WorkerCounters = Readonly<Record<DrawnCounter, number>> & ClusterStats;
+export type WorkerCounters = CoreCounters & ClusterStats;
 
 /** One draw of the worker core's draw log (`DrawLog.ts`' `CoreDraw`): only the null-device build keeps a log. */
 export type WorkerDraw = CoreDraw;
@@ -320,8 +325,8 @@ export type FromWorker =
    * `workerMs` the draw's CPU time in the worker (begin, apply, plan, execute); `gpuDoneMs` from the end of the draw to
    * the GPU's completion of its work. **The frame stats the core answers** (`FrameStatsWriter`, as the page's core frame
    * fills them): `gpuMs` (NaN while no pass is timed) and `passMs` (null likewise), a few frames late as on the page;
-   * `drawListsMs`, `pipelinesMade`, `shadersMade` this frame's. `pipelinesPending` (FX23): the pipelines the worker's
-   * core had asked for and not made yet once this frame's draws were recorded, whoever's they are (0 for a frame that
+   * `drawListsMs`, `pipelinesMade`, `shadersMade` this frame's. `pipelinesPending` (FX23): 1 while the worker's
+   * core has a pipeline left to make once this frame's draws were recorded, whoever's it is, else 0 (0 for a frame that
    * did not run: read it only where `status` is `STATUS_OK`); with `id`, it says when what a frame listed can draw
    * (`pagePipelines.ts`).
    *
@@ -360,7 +365,15 @@ export type FromWorker =
    * included (then as last counted). `passesRan`, the page's host passes that ran in the core's last frame (`pass_ran`;
    * null: none).
    *
+   * **Where the plan's time went** (protocol 14): whole microseconds of the core's last plan, `stagesUs` a stage each in
+   * `PLAN_STAGES`' order (`coreReport.ts`) and `passUs` the cascade planner's. A frame the core refused was planned
+   * empty (0s); one it never planned (`dropped` for want of a device) leaves the plan's before it.
+   *
    * **The clusters** (protocol 13): `clusters` ({@link WorkerClusterStore}); null: the worker's core holds none.
+   * `kernelsRefused` (protocol 16, FX36): whether the device the worker's core draws on refused the pipeline of a
+   * cluster kernel (`clusterKernels.ts`), in a frame up to this one: said in every answer from then on until the core
+   * is on another device. A mesh flagged to draw by its clusters on such a device is drawn by nothing, so the page
+   * keeps every one plain (`frame/clusterRows.ts`).
    *
    * **`status`** is `execute_frame`'s, -1 for a frame the core did not run, and `STATUS_NOT_READY` (`WorkerCore.ts`'
    * `NOT_SHOWN`) for one it drew while it refuses the present surface: nobody saw it, and the page asks for another.
@@ -399,8 +412,11 @@ export type FromWorker =
       readonly impossibleBuffers: readonly number[] | null;
       readonly hostRefusals: number;
       readonly counters: WorkerCounters;
+      readonly stagesUs: readonly number[];
+      readonly passUs: number;
       readonly passesRan: readonly number[] | null;
       readonly clusters: WorkerClusterStore | null;
+      readonly kernelsRefused: boolean;
     }
   /**
    * Step 7 (W5′): the worker's device owner counted a failure (`failure`: an error no error scope caught, or a loss; a

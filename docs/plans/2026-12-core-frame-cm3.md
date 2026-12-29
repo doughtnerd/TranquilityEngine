@@ -370,6 +370,25 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   outgoing side with the complement, so the two coverages are exact complements at every pixel; a hash of the
   rest position (K30) is the hashed cutout's and cannot make two different meshes complementary. An impostor's
   card casts nothing: the last mesh level casts for it (as the old path), so a kept layer stays true.
+  **R155 (wave 4, the exit's text):** glass is not in CM3's exit: R116 moved it to CM5, and the scope line
+  above still names it. The exit entry says so; the scope line is read with this ruling.
+  **R156 (wave 4, K48 and K-c):** the core's counters and stage times that have no key on
+  `Graphics.frameStats` are read by tools and specs from the surface's diagnostics, the core's own part
+  (`World.render.diagnostics().features.coreFrame`, `@internal`, an open bag the core's module already types
+  as `CoreFrameDiagnostics`; the timing tool reads it today): `counters` (the seven of `Results.ts`
+  `DRAWN_COUNTERS` by those names, with `meshesHeld` and `texturesLive`), `stagesUs` (the plan's twelve by
+  name: `log`, `bounds`, `cull`, `lists`, `streams`, `casters`, `occlusion`, `lod`, `lights`, `skin`, `gpu`,
+  `pipeline`) and `passUs`; the same three on a worker surface's part. No key is added to
+  `Graphics.frameStats`: that stays the owner's, with a decision record.
+  **Corrected the same day:** this is for the tools under `tools/` (the timing tool and the comparison
+  harness), **not for Playwright specs**: `tests/e2e/README.md` and CLAUDE.md forbid a spec to read the
+  renderer's diagnostics from a page, and the first wording here let X4 do it. A spec proves a kind by
+  captures and the keys `Graphics.frameStats` has; a kernel's counter is seen by a spec only if the owner
+  gives it a public key.
+  **R157 (wave 4, a fixture a kind):** the two kinds the survey found without a fixture (a plugin's surface;
+  a mesh level fading to another mesh level, and a cell fading with its HLOD proxy) get one each, and every
+  kind the core draws gets a page case and a worker case in the smoke specs. R131 merges before the exit's
+  pictures are taken (it is wave 3's step 4), after the GPU run of the commit before it.
   **S0i merged 2026-12-28** (`layouts.md` section 18 holds its frozen names and the vertex
   contract as corrected against the code); C5 goes to W12b part b.
 

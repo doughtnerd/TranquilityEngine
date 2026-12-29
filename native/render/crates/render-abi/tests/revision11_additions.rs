@@ -294,8 +294,9 @@ const FIELDS: &[Field] = &[
     (13, &FrameSettings::DESC, "terrain_patch_count", U32, 1, 304),
     (6, &FrameSettings::DESC, "detail_wind", F32, 4, 308),
     (6, &FrameSettings::DESC, "detail_pulse", F32, 1, 324),
-    // revision 12 took two more of the reserved words (revision12_additions.rs)
-    (13, &FrameSettings::DESC, "reserved", U32, 45, 336),
+    // revision 12 took two more of the reserved words (revision12_additions.rs), revision 14 two
+    // (revision14_additions.rs)
+    (13, &FrameSettings::DESC, "reserved", U32, 43, 344),
 ];
 
 /// Every constant revision 11 added: number, name, value.
@@ -561,17 +562,17 @@ fn every_new_record_field_is_at_its_offset() {
 fn the_records_grow_at_their_ends_and_frame_settings_keep_their_stride() {
     // #11 and #12 appended: Diagnostics from 200 bytes to 248, Capacities from 96 to 140; #6 and #13 took eight of
     // the settings' reserved words, so the payload is still 512 bytes (revision 12 appended four words to
-    // Diagnostics: revision12_additions.rs)
-    assert_eq!(Diagnostics::STRIDE, 248 + 16);
+    // Diagnostics: revision12_additions.rs; revision 14 one: revision14_additions.rs)
+    assert_eq!(Diagnostics::STRIDE, 248 + 16 + 4);
     assert_eq!(Capacities::STRIDE, 140);
     assert_eq!(FrameSettings::STRIDE, 520);
     let defines = c_defines();
     assert_eq!(
         c_check::value(&defines, "RENDER_DIAGNOSTICS_STRIDE"),
-        248 + 16
+        248 + 16 + 4
     );
     assert_eq!(c_check::value(&defines, "RENDER_CAPACITIES_STRIDE"), 140);
-    assert_eq!(Diagnostics::DESC.fields.last(), Some(&"reserved_kinds"));
+    assert_eq!(Diagnostics::DESC.fields.last(), Some(&"buffers_live"));
     assert_eq!(Capacities::DESC.fields.last(), Some(&"lightmaps"));
     assert_eq!(336 + 45 * 4, 4 + 512);
     // the fields before them stand where revision 10 left them
@@ -594,7 +595,7 @@ fn the_records_grow_at_their_ends_and_frame_settings_keep_their_stride() {
         ..Diagnostics::default()
     };
     let bytes = diagnostics.encode();
-    assert_eq!(bytes.len(), 248 + 16);
+    assert_eq!(bytes.len(), 248 + 16 + 4);
     for (k, at) in (200..232).step_by(4).enumerate() {
         assert_eq!(&bytes[at..at + 4], &(k as u32 + 1).to_le_bytes(), "byte {at}");
     }

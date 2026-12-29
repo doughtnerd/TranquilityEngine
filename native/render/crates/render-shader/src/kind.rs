@@ -75,7 +75,9 @@
 //! - `kind_bound(in)` (the templates') gives the struct of a vertex the bound instance places, for a kind that
 //!   changes a part of it. A kind whose draws bind no tangent stream writes `#define KIND_OWN_TANGENT` in its
 //!   [`Hook::Vertex`] chunk: the scene templates then declare no `tangent` input under `TANGENT`, and a vertex whose
-//!   tangent is 0 is shaded with the derivatives' frame, as a mesh with no tangent stream.
+//!   tangent is 0 is shaded with the derivatives' frame, as a mesh with no tangent stream. In a module with a
+//!   material's code the composer gives the define too ([`Hooks::own_tangent`], read from the chunk): a slot's text
+//!   is resolved apart from the chunks, by the composer's defines.
 //! - A caster reads `position`, `normal`, `world`, `rest` and `tags.y` (the crossfade's bits, under `FADE`); the
 //!   slots are shown `tangent` and `tags.z`, `tags.w` besides. The rest may stay 0 there.
 //! - In a module with vertex code the composer defines `crate::frame::KIND_WORLD` for a kind that fills a vertex
@@ -84,6 +86,9 @@
 
 use crate::compose::{Define, Includes};
 use crate::text::fnv1a64_extend;
+
+/// The define a kind's [`Hook::Vertex`] chunk writes when its draws bind no tangent stream (the module's notes).
+pub const OWN_TANGENT: &str = "KIND_OWN_TANGENT";
 
 /// A place of the templates a kind's chunk fills.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -193,6 +198,17 @@ impl Hooks {
         self.get(Hook::Vertex).is_some() || self.get(Hook::CasterVertex).is_some()
     }
 
+    /// Whether the kind hands its own tangents: its [`Hook::Vertex`] chunk has the line `#define KIND_OWN_TANGENT`
+    /// ([`OWN_TANGENT`]).
+    pub fn own_tangent(&self) -> bool {
+        self.get(Hook::Vertex).is_some_and(|text| {
+            text.lines().any(|line| {
+                let mut words = line.split_ascii_whitespace();
+                words.next() == Some("#define") && words.next() == Some(OWN_TANGENT)
+            })
+        })
+    }
+
     /// FNV-1a 64 over the filled hooks (each: its index byte, then its text); 0 when none is filled.
     pub fn hash(&self) -> u64 {
         if self.is_empty() {
@@ -276,5 +292,10 @@ mod tests {
         assert!(!hooks.places_vertex());
         assert!(hooks.with(Hook::Vertex, "x").places_vertex());
         assert!(hooks.with(Hook::CasterVertex, "x").places_vertex());
+        // its own tangents by the define of its scene vertex chunk, not by a word of it
+        let vertex = |text| hooks.with(Hook::Vertex, text).own_tangent();
+        assert!(vertex("// one\n#define KIND_OWN_TANGENT\nfn f() {}\n"));
+        assert!(!vertex("// no `#define KIND_OWN_TANGENT`\n#ifdef KIND_OWN_TANGENT\n#endif\n"));
+        assert!(!hooks.own_tangent());
     }
 }

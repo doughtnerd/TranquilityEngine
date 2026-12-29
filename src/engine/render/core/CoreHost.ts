@@ -102,6 +102,7 @@ import {
   type TableViews,
 } from "./abi";
 import { CoreMemory, ROW_TABLE_IDS, type CoreBuild, type CoreCalls, type CoreDevice, type CoreTable, type RowTableId } from "./CoreMemory";
+import { coreReport, PLAN_STAGES, type CoreReport } from "./coreReport";
 import type { CoreFeed, CorePart } from "./feeds";
 import type { MutableFrameStats } from "../frameStats";
 import { DrawableWriter } from "./DrawableWriter";
@@ -197,8 +198,16 @@ export interface FrameInputs {
   frame: number;
   /** Seconds since the last frame. */
   dt: number;
-  /** Seconds. */
+  /** Seconds: the game's clock (`Time.time`: scaled by the time scale, still while the game is paused). The shaders' time. */
   time: number;
+  /**
+   * Seconds: the clock the core's crossfades advance by (`FrameSettings.fade_time`, layout revision 14; K68), which
+   * nothing else reads. Real time, so a fade takes its seconds in a paused game and at any time scale
+   * ({@link FrameClock.fade}). It starts at 0 and only grows. Unset, negative or not a number: {@link time} as it
+   * stands once the feeds have prepared (a caller that gave no fade clock: Babylon's hybrid frame, whose feed writes
+   * its own into `time`).
+   */
+  fadeTime?: number;
   /**
    * Rows of the view, pass and cascade-view tables written this frame, from row 0. A feed that writes rows takes the
    * count as its first row and adds its own, so feeds that run later write after it.
@@ -266,7 +275,16 @@ export interface FrameInputs {
 export interface FrameClock {
   readonly frame: number;
   readonly dt: number;
+  /** The game's clock, in seconds (`Time.time`). */
   readonly time: number;
+  /**
+   * The fade clock, in seconds: what an LOD crossfade the core selects advances by (K68). A surface that draws a
+   * World with the core gives the visibility service's clock (`visibility/service.ts`: the World's real time, a 60th
+   * of a second for a frame it did not move in), as `frame/CoreSurface.ts` and `worker/WorkerSurface.ts` do. It
+   * starts at 0 and only grows. Unset (or negative): the settings' `time` as the feeds leave it
+   * (`FrameInputs.fadeTime`).
+   */
+  readonly fade?: number;
   /** The frame's render origin in world space: x, y, z. */
   readonly origin: ArrayLike<number>;
   /**
@@ -296,8 +314,10 @@ export interface PlanResult {
    */
   drawCalls: number;
   triangles: number;
-  /** Microseconds of each stage: log, bounds, cull, lists, streams, casters. */
+  /** Microseconds of each stage of the plan, in `PLAN_STAGES`' order (`coreReport.ts`): log, bounds, cull, lists, streams, casters, then the six after. */
   readonly stageUs: Uint32Array;
+  /** Microseconds of the cascade planner, in none of the stages. */
+  passUs: number;
 }
 
 /**
@@ -534,7 +554,7 @@ export class CoreHost {
   /** The settings `frame` hands the feeds. */
   /** The frame's clear colour as `frame` was told it (`FrameClock.clearColor`); black before the first. */
   private readonly clearColor = new Float32Array(3);
-  readonly settings: FrameInputs = { frame: 0, dt: 0, time: 0, viewCount: 0, passCount: 0, cascadeCount: 0, renderOrigin: new Float64Array(3), settleFrames: 0, fullResync: false };
+  readonly settings: FrameInputs = { frame: 0, dt: 0, time: 0, fadeTime: 0, viewCount: 0, passCount: 0, cascadeCount: 0, renderOrigin: new Float64Array(3), settleFrames: 0, fullResync: false };
   /**
    * What the last `beginFrame` asked the core for, which is what the tables hold from then on (a refused frame
    * aside): the **rows** of each row table (the objects asked, the pool, the rows the core has yet to take back, and
@@ -628,7 +648,7 @@ export class CoreHost {
   private readonly reserving = new Float64Array(BY_ID);
   private readonly reserveWaits = new Uint8Array(BY_ID);
 
-  private readonly summary: PlanResult = { frame: 0, refused: false, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(6) };
+  private readonly summary: PlanResult = { frame: 0, refused: false, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(PLAN_STAGES.length), passUs: 0 };
   private readonly ranges: CoreList<typeof PASS_RANGE>;
   private readonly instances: CoreList<typeof INSTANCE>;
   private readonly casters: CoreList<typeof CASTER>;
@@ -695,6 +715,12 @@ export class CoreHost {
     s.frame = clock.frame;
     s.dt = clock.dt;
     s.time = clock.time;
+    // The fade clock, or -1 for none given: `time` as the feeds leave it, read when the settings are written. Two
+    // stores and no value chosen between two (`a ? b : c`, `??`): a fraction that meets another at a join is a heap
+    // number a frame in the middle tier's code (`CoreMemory.allocation.test.ts` found it so).
+    s.fadeTime = -1;
+    const fade = clock.fade!;
+    if (fade >= 0) s.fadeTime = fade;
     s.viewCount = s.passCount = s.cascadeCount = s.settleFrames = 0;
     s.fullResync = false;
     s.lodBias = s.lodFirstLevel = s.shadowDistance = s.tierFlags = 0;
@@ -848,6 +874,12 @@ export class CoreHost {
     data.setUint16(settingsAt + f.passCount.offset, settings.passCount, true);
     data.setUint16(settingsAt + f.cascadeCount.offset, settings.cascadeCount, true);
     data.setFloat64(settingsAt + f.time.offset, settings.time, true);
+    // the crossfades' clock (layout revision 14): the caller's, or `time` as it is now (Babylon's hybrid feed puts the
+    // visibility service's clock there in its `prepare`, `babylon/coreViewRows.ts`, which was the only clock the core had)
+    // (a write in each arm, not one of a chosen value: see `frame`)
+    const fade = settings.fadeTime!;
+    if (fade >= 0) data.setFloat64(settingsAt + f.fadeTime.offset, fade, true);
+    else data.setFloat64(settingsAt + f.fadeTime.offset, settings.time, true);
     for (let i = 0; i < 3; i++) data.setFloat64(settingsAt + f.renderOrigin.offset + i * 8, settings.renderOrigin[i]!, true);
     data.setUint16(settingsAt + f.settleFrames.offset, settings.settleFrames, true);
     for (let i = 0; i < 3; i++) data.setFloat32(settingsAt + f.clearColor.offset + i * 4, this.clearColor[i]!, true);
@@ -934,7 +966,10 @@ export class CoreHost {
     out.movedCount = data.getUint32(at + f.movedCount.offset, true);
     out.drawCalls = data.getUint32(at + f.drawCalls.offset, true);
     out.triangles = data.getUint32(at + f.triangles.offset, true);
-    for (let i = 0; i < out.stageUs.length; i++) out.stageUs[i] = data.getUint32(at + f.stageUs.offset + i * 4, true);
+    const first = f.stageUs.lanes;
+    for (let i = 0; i < first; i++) out.stageUs[i] = data.getUint32(at + f.stageUs.offset + i * 4, true);
+    for (let i = 0; i < f.stageUsMore.lanes; i++) out.stageUs[first + i] = data.getUint32(at + f.stageUsMore.offset + i * 4, true);
+    out.passUs = data.getUint32(at + f.passUs.offset, true);
     this.readErrors();
     return out;
   }
@@ -974,6 +1009,7 @@ export class CoreHost {
     out.fullResync = false;
     out.viewCount = out.passCount = out.rangeCount = out.instanceCount = out.casterCount = out.movedCount = out.drawCalls = out.triangles = 0;
     out.stageUs.fill(0);
+    out.passUs = 0;
     this.readErrors();
     return out;
   }
@@ -1016,6 +1052,11 @@ export class CoreHost {
   /** Gives a row back. The core frees it at the next `plan` and reuses it from the `frame_begin` after that (R41). */
   free(table: RowTableId, handle: number): void {
     this.handles.free(table, handle);
+  }
+
+  /** How many rows of `table` {@link alloc} can surely give before the next `frame_begin` (`Handles.room`). */
+  room(table: RowTableId): number {
+    return this.handles.room(table);
   }
 
   /**
@@ -1472,6 +1513,11 @@ export class CoreHost {
   /** The core's counters, as of now. The object is the host's and is filled again by the next call. */
   diagnostics(): CoreDiagnostics {
     return this.results.diagnostics();
+  }
+
+  /** The last frame's counters and its plan's times, for a surface's diagnostics: made anew by each call, so not a frame's to make. */
+  report(): CoreReport {
+    return coreReport(this.diagnostics(), this.summary.stageUs, this.summary.passUs);
   }
 
   /**

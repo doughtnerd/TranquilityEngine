@@ -560,6 +560,302 @@ fn a_model_whose_records_are_not_in_the_core_and_a_pass_without_clusters_draw_no
     assert_eq!(indirect(&log, GEOMETRY).len(), 2, "the bin, and its late bin");
 }
 
+// K57: the kernels are asked for once a model row and a view that draws clusters exist, not at the first cluster
+// draw: a mesh that starts to be drawn by its clusters has them.
+
+/// The cameras' kernels of both phases, then the shadow views'.
+const KERNELS: [&str; 9] = [
+    WALK_LABEL,
+    CUT_LABEL,
+    BIN_LABEL,
+    "clustersLateWalk/kernel/hierarchy",
+    "clustersLateCut/kernel/clusters",
+    "lateFill/kernel/draws",
+    "clustersShadowWalk/kernel/hierarchy",
+    "clustersShadowCut/kernel/clusters",
+    "clustersShadowBin/kernel/draws",
+];
+const CASTER: u16 = drawable_flags::VISIBLE
+    | drawable_flags::CLUSTERED
+    | drawable_flags::OCCLUDABLE
+    | drawable_flags::CAST_SHADOW;
+
+/// The model's records and pages handed over, its instance a caster, and the kernels the next frame ran.
+fn first_frame_drawn(world: &mut World, kinds: &mut BuiltIn) -> Vec<&'static str> {
+    world.flags(CASTER);
+    world.hand(kinds);
+    let log = world.next(kinds);
+    KERNELS.into_iter().filter(|label| !computes(&log, label).is_empty()).collect()
+}
+
+#[test]
+fn a_model_s_first_drawn_frame_runs_every_kernel_made_while_only_its_rows_were_there() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    world.warm(&mut kinds);
+    let log = world.next(&mut kinds);
+    for label in KERNELS {
+        assert!(computes(&log, label).is_empty(), "nothing is drawn yet: {label}");
+    }
+    assert_eq!(world.scene.host.core.pipeline.pipelines.stats()[0], 0, "none pending");
+    assert_eq!(first_frame_drawn(&mut world, &mut kinds), KERNELS);
+}
+
+#[test]
+fn a_device_restored_with_only_the_rows_there_has_the_kernels_made_again() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    world.warm(&mut kinds);
+    world.scene.restore();
+    for _ in 0..clusters_frame_host::WARM {
+        world.frame(&mut kinds);
+    }
+    assert_eq!(first_frame_drawn(&mut world, &mut kinds), KERNELS);
+}
+
+#[test]
+fn a_world_whose_views_draw_no_cluster_asks_for_no_kernel_of_theirs() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    // (the frame `bare` left begun has the flag written already)
+    world.clusters = false;
+    world.begin();
+    world.warm(&mut kinds);
+    world.clusters = true;
+    assert_eq!(first_frame_drawn(&mut world, &mut kinds), [] as [&str; 0]);
+}
+
+// FX35 (K57's end): a bin's own pipelines (its material's, over the clusters' vertices: the geometry pass's, the
+// colour pass's and the cascades') are asked for while its mesh is still drawn plain, from the frame the mesh names
+// its model, so the frame that flags the drawable draws its clusters at once.
+
+/// The drawable as the host leaves it until the core has settled: seen and casting, not `CLUSTERED` yet.
+const PLAIN: u16 = drawable_flags::VISIBLE | drawable_flags::OCCLUDABLE | drawable_flags::CAST_SHADOW;
+
+/// Pipelines pending, ready and failed.
+fn pipelines(world: &World) -> [u32; 3] {
+    *world.scene.host.core.pipeline.pipelines.stats()
+}
+
+/// A world whose cluster mesh is still drawn plain (its rows there, its mesh naming its model), run until the core
+/// has no pipeline left to make.
+fn settled_plain(kinds: &mut BuiltIn) -> World {
+    let mut world = World::bare(kinds);
+    world.flags(PLAIN);
+    world.warm(kinds);
+    assert_eq!(pipelines(&world)[0], 0, "none pending");
+    world
+}
+
+/// The frame that flags the drawable (its records and pages handed over), and what it drew through clusters in the
+/// geometry pass, the colour pass and the cascades.
+fn first_clustered(world: &mut World, kinds: &mut BuiltIn) -> [usize; 3] {
+    world.flags(CASTER);
+    world.hand(kinds);
+    let log = world.next(kinds);
+    [GEOMETRY, COLOUR, kinds_host::CASCADE].map(|label| indirect(&log, label).len())
+}
+
+#[test]
+fn a_bin_s_pipelines_are_made_while_its_mesh_is_still_drawn_plain() {
+    let mut kinds = BuiltIn::default();
+    let mut world = settled_plain(&mut kinds);
+    let [_, ready, failed] = pipelines(&world);
+    assert_eq!(failed, 0);
+    let log = world.next(&mut kinds);
+    assert!(indirect(&log, GEOMETRY).is_empty(), "the mesh is drawn plain: no cluster draw");
+    assert!(indirect(&log, COLOUR).is_empty());
+    assert!(indirect(&log, kinds_host::CASCADE).is_empty());
+
+    let [geometry, colour, cascades] = first_clustered(&mut world, &mut kinds);
+    assert_eq!(pipelines(&world), [0, ready, 0], "the first clustered frame asks for no pipeline not made already");
+    assert_eq!(geometry, 2, "the bin and its late bin, in the frame the drawable is flagged");
+    assert_eq!(colour, 2);
+    assert!(cascades > 0, "and its casters in the cascades");
+}
+
+#[test]
+fn a_bin_s_pipelines_are_made_again_on_a_device_made_again_while_its_mesh_is_drawn_plain() {
+    let mut kinds = BuiltIn::default();
+    let mut world = settled_plain(&mut kinds);
+    world.scene.restore();
+    world.scene.commit_meshes();
+    for _ in 0..clusters_frame_host::WARM {
+        world.frame(&mut kinds);
+    }
+    let [pending, ready, _] = pipelines(&world);
+    assert_eq!(pending, 0);
+    let [geometry, colour, cascades] = first_clustered(&mut world, &mut kinds);
+    assert_eq!(pipelines(&world)[..2], [0, ready]);
+    assert_eq!([geometry, colour], [2, 2]);
+    assert!(cascades > 0);
+}
+
+#[test]
+fn a_bin_a_plain_mesh_will_change_the_key_of_has_that_key_made_while_the_bin_is_drawn() {
+    use render_abi::tables::{mesh_streams, mesh_vertex_layout, surface_flags};
+    use render_abi::Mesh;
+    let mut kinds = BuiltIn::default();
+    // an instance drawn by its clusters, of a mesh without colours, in a material that multiplies by them
+    let mut world = World::new(&mut kinds);
+    let material = world.scene.made.material_handle;
+    world.scene.host.material_surface_flags(material, surface_flags::CORE_COMPOSES | surface_flags::VERTEX_COLOR);
+    // and a mesh with colours in the same material, still drawn plain: once flagged, the bin draws colours
+    let mesh = world.scene.host.cube_streams(
+        &mut world.scene.device,
+        mesh_vertex_layout::POSITION_NORMAL_UV,
+        mesh_streams::COLOR,
+    );
+    let log_rows = world.scene.host.capacities.log_rows;
+    let (column, row) = (Mesh::cluster_model.index(), gbuffer_host::common::row(mesh));
+    let groups = gbuffer_host::common::all_groups();
+    let model = world.model as u32;
+    gbuffer_host::common::write(&mut world.scene.host.core, Mesh::DESC.id, column, row, model, groups, log_rows);
+    let batch = world.scene.host.batch(mesh, material);
+    let drawable = world.scene.host.drawable(batch, kinds_host::cube_at([1.0, 0.0, 3.0], 1.0));
+    world.drawable = gbuffer_host::common::row(drawable);
+    world.flags(drawable_flags::VISIBLE);
+    world.warm(&mut kinds);
+    let before = pipelines(&world);
+    assert_eq!(before[0], 0);
+    let log = world.next(&mut kinds);
+    assert_eq!(early(&kinds).plan().instances(), 1);
+    assert_eq!(indirect(&log, GEOMETRY).len(), 2);
+
+    world.begin();
+    world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED);
+    world.scene.device.inner.take_log();
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    let log = world.scene.device.inner.take_log();
+    assert_eq!(early(&kinds).plan().instances(), 2);
+    assert_eq!(pipelines(&world), before, "the bin's new key was made while the mesh was plain");
+    for label in [GEOMETRY, COLOUR] {
+        assert_eq!(indirect(&log, label).len(), 2, "{label}: the bin, early and late, with no frame missed");
+    }
+}
+
+#[test]
+fn a_mesh_no_view_draws_through_clusters_has_no_pipeline_of_a_bin_asked_for() {
+    /// The pipelines the geometry pass, the colour pass and the cascades have made once nothing is pending, in a
+    /// world whose cluster mesh is drawn plain, with a cluster view or without.
+    fn made(clusters: bool, flags: u16) -> [usize; 3] {
+        let mut kinds = BuiltIn::default();
+        let mut world = World::bare(&mut kinds);
+        world.flags(flags);
+        if !clusters {
+            // (the frame `bare` left begun has the flag written already)
+            world.clusters = false;
+            world.begin();
+        }
+        world.warm(&mut kinds);
+        assert_eq!(pipelines(&world)[0], 0);
+        let log = world.scene.device.inner.log();
+        ["gbuffer/all/scene", "colour/all/scene", "shadows/solid/cascades"].map(|label| {
+            log.made_of(render_null::MadeKind::Pipeline)
+                .filter(|made| made.label == label)
+                .count()
+        })
+    }
+    // the cubes' own, which the mesh is drawn with while it is plain; and with a cluster view the bin's beside each
+    assert_eq!(made(false, PLAIN), [1, 1, 1], "no cluster view: no pipeline of a bin");
+    assert_eq!(made(true, PLAIN), [2, 2, 2]);
+    // FX36: nor for a row that is not shown
+    assert_eq!(made(false, PLAIN & !drawable_flags::VISIBLE), [1, 1, 1]);
+    assert_eq!(made(false, CASTER & !drawable_flags::VISIBLE), [1, 1, 1]);
+}
+
+// FX36: a row that is not shown yet (a renderer disabled, pooled, spawned hidden). Its bins are asked for while it is
+// hidden, flagged or not, as a component's pipelines are made when it is registered, seen or not.
+#[test]
+fn a_hidden_row_s_bins_are_asked_for_so_its_first_shown_frame_by_clusters_asks_for_none() {
+    use render_abi::tables::{material_flags, material_surface, surface_flags};
+    for flagged in [0, drawable_flags::CLUSTERED] {
+        let mut kinds = BuiltIn::default();
+        let mut world = World::bare(&mut kinds);
+        world.flags(PLAIN);
+        // hidden from its first frame, in a material no other row has (drawn from both sides: keys of its own in
+        // the geometry pass, the colour pass and the cascades)
+        let material = world
+            .scene
+            .host
+            .material(material_surface::OPAQUE, material_flags::CASTS | material_flags::DOUBLE_SIDED);
+        world.scene.host.material_surface_flags(material, surface_flags::CORE_COMPOSES);
+        let (_, mesh, _) = world.scene.made.first;
+        let batch = world.scene.host.batch(mesh, material);
+        let drawable = world.scene.host.drawable(batch, kinds_host::cube_at([1.0, 0.0, 3.0], 1.0));
+        world.drawable = gbuffer_host::common::row(drawable);
+        let hidden = drawable_flags::OCCLUDABLE | drawable_flags::CAST_SHADOW | flagged;
+        world.flags(hidden);
+        world.warm(&mut kinds);
+        let [pending, _, failed] = pipelines(&world);
+        assert_eq!((pending, failed), (0, 0));
+        let log = world.next(&mut kinds);
+        assert!(indirect(&log, GEOMETRY).is_empty(), "nothing of a hidden row is drawn");
+        assert_eq!(early(&kinds).plan().instances(), 0);
+        // the pipelines of the passes a bin is drawn in
+        let made = |world: &World| {
+            let log = world.scene.device.inner.log();
+            ["gbuffer/all/scene", "colour/all/scene", "shadows/solid/cascades"].map(|label| {
+                log.made_of(render_null::MadeKind::Pipeline)
+                    .filter(|made| made.label == label)
+                    .count()
+            })
+        };
+        let hidden = made(&world);
+
+        // shown, and flagged as the host flags it: a draw whose pipeline is not made is not in the log
+        let [geometry, colour, cascades] = first_clustered(&mut world, &mut kinds);
+        assert_eq!([geometry, colour], [2, 2], "flagged {flagged}: the bin and its late bin, in its first shown frame");
+        assert!(cascades > 0, "and its casters in the cascades");
+        for _ in 0..clusters_frame_host::WARM {
+            world.frame(&mut kinds);
+        }
+        // (what its plain mesh casts into a local light's map with is asked for at its first draw, as any mesh's)
+        assert_eq!(made(&world), hidden, "flagged {flagged}: its bins' pipelines were made while it was hidden");
+    }
+}
+
+// FX35, K57's end: a kernel the device refused. The core has nothing left to make (so a host that waits for that
+// alone would flag its meshes), says which kernel in words, and says that a pipeline of the early kernels' key range
+// failed, which is what the host reads to keep its meshes plain (`frame/clusterRows.ts`).
+#[test]
+fn a_kernel_the_device_refused_is_named_and_said_failed_in_the_early_kernels_key_range_and_never_runs() {
+    use render_abi::PipelineDone;
+    use render_core::pipeline::{keys, DONE_FAILED};
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    world.flags(PLAIN);
+    // the cut's pipeline is asked for without its layouts: it fails at a poll of a later frame
+    world.scene.device.bare_kernels = Some("clustersCut/");
+    world.warm(&mut kinds);
+    let [pending, _, failed] = pipelines(&world);
+    assert_eq!((pending, failed), (0, 1), "nothing is left to make: the kernel is not waited for");
+
+    let done: Vec<PipelineDone> = results_of(&mut world, PipelineDone::OPCODE)
+        .iter()
+        .map(|bytes| PipelineDone::decode(bytes).unwrap())
+        .filter(|done| done.status == DONE_FAILED)
+        .collect();
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert_eq!(keys::range_name(keys::range_of(done[0].key_hash)), Some("clustersEarly"));
+    let results = &mut world.scene.host.core.frame.results;
+    let said: Vec<&str> = gbuffer_host::errors(results)
+        .iter()
+        .map(|error| results.refused(error.text_id).unwrap_or("(no words)"))
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("the pipeline clustersCut/kernel/cut was not made: "), "{said:?}");
+
+    // a drawable flagged all the same has its bins' indirect draws, of records no cut ever writes (the kernel never
+    // runs): the hole the host keeps its meshes plain to avoid
+    first_clustered(&mut world, &mut kinds);
+    for _ in 0..clusters_frame_host::WARM {
+        let log = world.next(&mut kinds);
+        assert!(computes(&log, CUT_LABEL).is_empty());
+    }
+    assert_eq!(pipelines(&world)[2], 1, "and it is not asked for again");
+}
+
 #[test]
 fn a_device_lost_and_restored_culls_and_draws_the_same() {
     let mut kinds = BuiltIn::default();
@@ -1178,6 +1474,18 @@ fn the_marks_are_read_back_after_the_frame_s_last_cut_and_reach_the_store() {
 
 /// The clusters' `Counters` records on the results ring, oldest first.
 fn cluster_counters(world: &mut World) -> Vec<Counters> {
+    let mut out = Vec::new();
+    for bytes in results_of(world, Counters::OPCODE) {
+        let record = Counters::decode(&bytes).unwrap();
+        if record.kind == counters_kind::CLUSTERS {
+            out.push(record);
+        }
+    }
+    out
+}
+
+/// The bytes of each record of `wanted`'s kind on the results ring, oldest first.
+fn results_of(world: &mut World, wanted: u16) -> Vec<Vec<u8>> {
     let at = render_core::results::results_ptr(&mut world.scene.host.core.frame.results);
     assert!(!at.is_null());
     // SAFETY: a ring starts with its header record, and its data is `capacity` bytes, `RING_DATA` after it.
@@ -1195,11 +1503,8 @@ fn cluster_counters(world: &mut World) -> Vec<Counters> {
             continue;
         }
         let kind = render_abi::FAMILY.records.iter().find(|r| r.opcode == opcode).unwrap();
-        if opcode == Counters::OPCODE {
-            let record = Counters::decode(&data[tail..tail + kind.stride as usize]).unwrap();
-            if record.kind == counters_kind::CLUSTERS {
-                out.push(record);
-            }
+        if opcode == wanted {
+            out.push(data[tail..tail + kind.stride as usize].to_vec());
         }
         tail = (tail + kind.stride as usize) % data.len();
     }
@@ -1234,6 +1539,149 @@ fn what_the_views_counters_say_is_drawn_reaches_the_host_as_a_counters_record() 
     assert_eq!(of_them.values, [3, 35, 470, 0, 0, 0, 0, 0]);
     let now = world.scene.host.core.frame.settings.frame;
     assert!(of_them.frame < now && of_them.frame + 6 >= now, "of frame {}, read by {now}", of_them.frame);
+}
+
+/// The buffer the cuts of `world` count in, once it is warm.
+fn counted_in(world: &mut World, kinds: &mut BuiltIn) -> BufferId {
+    let log = world.next(kinds);
+    bound(world, computes(&log, LATE_CUT_LABEL)[0], 7)
+}
+
+/// What [`counting_frame`]'s kernels count in frame `frame`: numbers no other frame's are.
+fn counts_of(frame: u32) -> [u32; 8] {
+    [frame, 1_000 + frame, 100_000 + frame, 0, 0, 0, 0, 0]
+}
+
+/// One frame whose kernels count [`counts_of`] it in `counted`: its number, and the clusters' records it published
+/// (the ring is read whole after each frame, as the host reads it).
+fn counting_frame(world: &mut World, kinds: &mut BuiltIn, counted: BufferId) -> (u32, Vec<Counters>) {
+    world.begin();
+    let frame = world.scene.host.core.frame.settings.frame;
+    let mut words = [0u32; COUNTERS_WORDS];
+    let [instances, clusters, triangles, ..] = counts_of(frame);
+    words[COUNTER_VISIBLE_INSTANCES] = instances;
+    words[COUNTER_VISIBLE_CLUSTERS] = clusters;
+    words[COUNTER_TRIANGLES] = triangles;
+    world.scene.device.kernels_wrote = Some((counted, le(&words)));
+    assert_eq!(world.end(kinds), render_core::Status::Ok);
+    (frame, take_cluster_counters(world))
+}
+
+/// One frame no kernel counts in: as [`counting_frame`].
+fn quiet_frame(world: &mut World, kinds: &mut BuiltIn) -> (u32, Vec<Counters>) {
+    world.frame(kinds);
+    (world.scene.host.core.frame.settings.frame, take_cluster_counters(world))
+}
+
+/// [`cluster_counters`], and every record of the ring read.
+fn take_cluster_counters(world: &mut World) -> Vec<Counters> {
+    let records = cluster_counters(world);
+    render_core::results::results_ack(&mut world.scene.host.core.frame.results, u32::MAX);
+    records
+}
+
+#[test]
+fn a_counters_record_is_of_the_frame_it_names_at_every_readback_latency_and_none_is_said_unheard() {
+    for latency in [Some(1), Some(2), Some(3), Some(6), None] {
+        let mut kinds = BuiltIn::default();
+        let mut world = World::new(&mut kinds);
+        world.warm(&mut kinds);
+        let counted = counted_in(&mut world, &mut kinds);
+        // what was asked at the device's first latency is heard before the frames below
+        world.scene.device.inner.set_readback_latency(latency);
+        for _ in 0..12 {
+            counting_frame(&mut world, &mut kinds, counted);
+        }
+        let mut said = Vec::new();
+        for _ in 0..24 {
+            let (now, records) = counting_frame(&mut world, &mut kinds, counted);
+            assert!(records.len() <= 1, "at {latency:?}: {records:?} in frame {now}");
+            for record in records {
+                assert_eq!(record.values, counts_of(record.frame), "at {latency:?}: another frame's counts");
+                let late = latency.expect("a device that never answers was heard");
+                assert_eq!(now - record.frame, late, "at {latency:?}: the newest answer");
+                assert_eq!(late_words(&kinds), record.values[..3], "at {latency:?}: the last answer heard");
+                said.push(record.frame);
+            }
+        }
+        assert!(said.is_sorted_by(|before, after| before < after), "at {latency:?}: {said:?}");
+        // two answers are on their way at most: a device `n` frames late is asked in two frames of `n`
+        let least = latency.map_or(0, |late| (24 * 2 / late.max(2) as usize) - 2);
+        assert!(said.len() >= least, "at {latency:?}: {said:?}");
+    }
+}
+
+/// The three counts the late kind holds of the first view.
+fn late_words(kinds: &BuiltIn) -> [u32; 3] {
+    let words = late(kinds).counters(0).words;
+    [COUNTER_VISIBLE_INSTANCES, COUNTER_VISIBLE_CLUSTERS, COUNTER_TRIANGLES].map(|word| words[word])
+}
+
+#[test]
+fn clusters_that_stop_drawing_are_said_as_zeros_once_and_no_older_answer_after() {
+    // the host keeps the last record's counts until the next: `FrameStats` says 0 where clusters don't draw
+    type Turn = fn(&mut World);
+    let turns: [(&str, Turn, Turn); 3] = [
+        (
+            "hidden",
+            |world| world.flags(drawable_flags::CLUSTERED),
+            |world| world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED),
+        ),
+        ("no pass draws clusters", |world| world.clusters = false, |world| world.clusters = true),
+        ("the model gone", |world| world.data(0), |world| world.data(world.token)),
+    ];
+    for latency in [1, 2, 4] {
+        // stopped for less time than the answers on their way take, and for longer than a device keeps one
+        for idle in [1, 2, 12] {
+            for (name, stop, start) in turns {
+                let what = format!("{name}, at {latency}, for {idle}");
+                let mut kinds = BuiltIn::default();
+                let mut world = World::new(&mut kinds);
+                world.warm(&mut kinds);
+                let counted = counted_in(&mut world, &mut kinds);
+                world.scene.device.inner.set_readback_latency(Some(latency));
+                for _ in 0..12 {
+                    counting_frame(&mut world, &mut kinds, counted);
+                }
+
+                stop(&mut world);
+                // no kernel runs from here, and the buffer they count in is given back after a while
+                world.scene.device.kernels_wrote = None;
+                let (stopped, records) = quiet_frame(&mut world, &mut kinds);
+                let last = records.last().unwrap_or_else(|| panic!("{what}: nothing said"));
+                assert_eq!((last.frame, last.values), (stopped, [0; 8]), "{what}");
+                assert_eq!(records.len(), 1, "{what}: {records:?}");
+                for _ in 1..idle {
+                    let (_, records) = quiet_frame(&mut world, &mut kinds);
+                    assert_eq!(records, [], "{what}: said once");
+                }
+
+                // drawn again: the counts of the frames after, and never one of before the stop (the first frame's
+                // are zeros here: it shows which buffer the kernels count in now)
+                start(&mut world);
+                let counted = counted_in(&mut world, &mut kinds);
+                let first = world.scene.host.core.frame.settings.frame;
+                let mut said = take_cluster_counters(&mut world);
+                for _ in 0..16 {
+                    said.extend(counting_frame(&mut world, &mut kinds, counted).1);
+                }
+                assert!(said.len() > 2, "{what}: {said:?}");
+                for record in said {
+                    assert!(record.frame > stopped, "{what}: frame {} after {stopped}", record.frame);
+                    let counts = if record.frame == first { [0; 8] } else { counts_of(record.frame) };
+                    assert_eq!(record.values, counts, "{what}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_world_that_never_drew_a_cluster_publishes_no_counters_record() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    world.warm(&mut kinds);
+    assert_eq!(cluster_counters(&mut world), []);
 }
 
 #[test]

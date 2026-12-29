@@ -191,6 +191,7 @@ pub(super) const NO_TABLES: CasterTables<'static> = CasterTables {
     batch_submesh_first: &[],
     batch_submesh_count: &[],
     batch_material_count: &[],
+    batch_fade: &[],
     mesh_layout: &[],
     mesh_streams: &[],
     mesh_index_format: &[],
@@ -284,6 +285,15 @@ pub(super) fn bits_of(record: &DrawRecord) -> u32 {
         bits |= caster_key::SPLIT;
     }
     bits
+}
+
+/// The bits of the draw `record` is on the other side of a crossfade, `None` for one that has no other side: a
+/// fading draw's without `FADE` (the correctness review's C13), and a whole draw's with it where its batch has a
+/// twin ([`raster::TWIN`], K60). **A shadow pass asks for this key beside the draw's own** (`scene::beside` for the
+/// scene passes), so its shadow is drawn in the frame a fade ends and in the frame one starts. `bits` is the draw's.
+pub(super) fn beside(record: &DrawRecord, bits: u32) -> Option<u32> {
+    let fades = bits & caster_key::FADE != 0;
+    (fades || record.raster & raster::TWIN != 0).then_some(bits ^ caster_key::FADE)
 }
 
 /// What a device pass has set, of what a caster's draw sets: a draw sets only what differs.

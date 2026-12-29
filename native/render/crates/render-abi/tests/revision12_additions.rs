@@ -104,13 +104,15 @@ const FIELDS: &[(u32, &RecordDesc, &str, Scalar, u32, u32)] = &[
     // #3 two of the settings' reserved words, from 328
     (3, &FrameSettings::DESC, "texture_anisotropy", U32, 1, 328),
     (3, &FrameSettings::DESC, "texture_mip_bias", F32, 1, 332),
-    (3, &FrameSettings::DESC, "reserved", U32, 45, 336),
+    // (revision 14 took two more, a double at 336: revision14_additions.rs)
+    (3, &FrameSettings::DESC, "reserved", U32, 43, 344),
     // #5 revision 11's four reserved words, named, and four appended
     (5, &Diagnostics::DESC, "errors_reported", U32, 1, 232),
     (5, &Diagnostics::DESC, "readbacks_dropped", U32, 1, 236),
     (5, &Diagnostics::DESC, "dispatches_refused", U32, 1, 240),
     (5, &Diagnostics::DESC, "host_refusals", U32, 1, 244),
-    (5, &Diagnostics::DESC, "reserved_kinds", U32, 4, 248),
+    // (revision 14 named the last two of the four where they were: revision14_additions.rs)
+    (5, &Diagnostics::DESC, "reserved_kinds", U32, 2, 248),
 ];
 
 /// Every constant revision 12 added: number, name, value.
@@ -277,13 +279,14 @@ fn the_settings_keep_their_stride_and_the_diagnostics_grow_at_their_end() {
     // #3 took two of the settings' reserved words: 336 + 45 words is still the 512 payload bytes
     assert_eq!(FrameSettings::STRIDE, 520);
     assert_eq!(336 + 45 * 4, 4 + 512);
-    // #5 named the four words revision 11 reserved (232 to 247) and appended four: 248 bytes to 264
-    assert_eq!(Diagnostics::STRIDE, 264);
+    // #5 named the four words revision 11 reserved (232 to 247) and appended four: 248 bytes to 264 (and revision 14
+    // one more, `buffers_live`, to 268: revision14_additions.rs)
+    assert_eq!(Diagnostics::STRIDE, 264 + 4);
     assert_eq!(
         c_check::value(&c_defines(), "RENDER_DIAGNOSTICS_STRIDE"),
-        264
+        264 + 4
     );
-    assert_eq!(Diagnostics::DESC.fields.last(), Some(&"reserved_kinds"));
+    assert_eq!(Diagnostics::DESC.fields.last(), Some(&"buffers_live"));
     // the counter before them stands where revision 11 put it
     let d = &Diagnostics::DESC;
     let tiles = d.fields.iter().position(|f| *f == "terrain_tiles").unwrap();
@@ -307,13 +310,13 @@ fn the_settings_keep_their_stride_and_the_diagnostics_grow_at_their_end() {
         ..Diagnostics::default()
     };
     let bytes = diagnostics.encode();
-    assert_eq!(bytes.len(), 264);
+    assert_eq!(bytes.len(), 264 + 4);
     for (k, at) in (232..248).step_by(4).enumerate() {
         assert_eq!(&bytes[at..at + 4], &(k as u32 + 1).to_le_bytes(), "byte {at}");
     }
     assert_eq!(Diagnostics::decode(&bytes), Ok(diagnostics));
     // every new field defaults to 0: what a frame of revision 11 does
-    assert_eq!(Diagnostics::default().encode()[232..], [0; 32]);
+    assert_eq!(Diagnostics::default().encode()[232..264], [0; 32]);
     assert_eq!(FrameSettings::default().encode()[328..336], [0; 8]);
 }
 

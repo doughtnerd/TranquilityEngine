@@ -103,6 +103,8 @@ pub struct Tables<'a> {
     pub batch_submesh_first: &'a [u32],
     pub batch_submesh_count: &'a [u16],
     pub batch_material_count: &'a [u16],
+    /// A batch's crossfade twin, by row (0: none): [`fades_with`].
+    pub batch_fade: &'a [u32],
     pub mesh_layout: &'a [u16],
     pub mesh_streams: &'a [u16],
     pub mesh_index_format: &'a [u8],
@@ -184,6 +186,7 @@ pub fn tables(rows: &Rows) -> Tables<'_> {
             batch_submesh_first: batches.column(Batch::submesh_first),
             batch_submesh_count: batches.column(Batch::submesh_count),
             batch_material_count: batches.column(Batch::material_count),
+            batch_fade: batches.column(Batch::fade_batch),
             mesh_layout: meshes.column(Mesh::vertex_layout),
             mesh_streams: meshes.column(Mesh::streams),
             mesh_index_format: meshes.column(Mesh::index_format),
@@ -212,6 +215,15 @@ pub fn tables(rows: &Rows) -> Tables<'_> {
             lightmap_direction: lightmaps.column(Lightmap::direction),
         }
     }
+}
+
+/// Whether batch `batch`, drawn whole, crossfades in another ([`Tables::batch_fade`]: the same draw under
+/// `batch_flags::FADE`): its draws say so ([`super::raster::TWIN`]). Not a batch that fades itself (a twin; an
+/// impostor's card, which is its own).
+pub(super) fn fades_with(batch_flags: &[u16], batch_fade: &[u32], batch: usize) -> bool {
+    let fading = |row: usize| batch_flags.get(row).is_some_and(|flags| flags & batch_flags::FADE != 0);
+    let twin = batch_fade.get(batch).copied().unwrap_or(0) as usize;
+    twin != 0 && !fading(batch) && fading(twin)
 }
 
 /// The scene's accessors a shadow row's columns are taken from ([`caster_tables`]).
@@ -251,6 +263,8 @@ pub struct CasterTables<'a> {
     pub batch_submesh_first: &'a [u32],
     pub batch_submesh_count: &'a [u16],
     pub batch_material_count: &'a [u16],
+    /// A batch's crossfade twin, as [`Tables::batch_fade`].
+    pub batch_fade: &'a [u32],
     pub mesh_layout: &'a [u16],
     pub mesh_streams: &'a [u16],
     pub mesh_index_format: &'a [u8],
@@ -293,6 +307,7 @@ pub fn caster_tables(rows: &CasterRows) -> CasterTables<'_> {
             batch_submesh_first: batches.column(Batch::submesh_first),
             batch_submesh_count: batches.column(Batch::submesh_count),
             batch_material_count: batches.column(Batch::material_count),
+            batch_fade: batches.column(Batch::fade_batch),
             mesh_layout: meshes.column(Mesh::vertex_layout),
             mesh_streams: meshes.column(Mesh::streams),
             mesh_index_format: meshes.column(Mesh::index_format),

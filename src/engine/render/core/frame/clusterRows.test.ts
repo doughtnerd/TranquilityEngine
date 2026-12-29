@@ -11,6 +11,7 @@ import { CLUSTER, GROUP, NODE_CHILDREN, NODE_SLOT } from "../../clusters/layout"
 import { CLUSTER_MODEL, CLUSTER_MODEL_FLAGS, CLUSTER_PAGE, CLUSTER_PAGE_FLAGS, STATUS_OK } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import { CoreHost } from "../CoreHost";
+import { providePipelines } from "../corePipelines";
 import type { CoreFeed } from "../feeds";
 import { HostBuffers } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
@@ -27,18 +28,26 @@ let frameNo = 0;
 let budget: number | undefined;
 /** The views' error threshold, in pixels; none said when undefined (`write`'s second argument left out). */
 let threshold: number | undefined;
+/** The cameras a frame draws. */
+let cameras = 1;
+/** What the core says of its pipelines (`corePipelines.ts`): the mark a row writer takes, and the last whose pipelines are made. */
+let pipelines = { mark: 0, settled: 0 };
+/** The frames until the first mesh of a device is drawn by clusters, its pages in, where the pipelines are made at once. */
+const TO_KERNELS = 3;
 
 async function makeHost(bytes?: ClusterBytes): Promise<void> {
   holder = { rows: null };
   const feed: CoreFeed = {
     part: null,
-    prepare: (_h, c) => holder.rows?.prepare(c),
+    prepare: (_h, c) => holder.rows?.prepare(c, 0, cameras),
     write: () => (threshold !== undefined ? holder.rows?.write(budget, threshold) : budget === undefined ? holder.rows?.write() : holder.rows?.write(budget)),
     apply() {},
     detach() {},
   };
   host = await CoreHost.create([feed], { device: "null", wholeFrame: true });
   host.attachNullDevice();
+  // (no frame here has a view, and most run none of the core's own: whether its pipelines are made is said in its place)
+  providePipelines(host, { mark: () => pipelines.mark, settled: () => pipelines.settled });
   rows = bytes === undefined ? new ClusterRows(host) : new ClusterRows(host, bytes);
   holder.rows = rows;
 }
@@ -51,6 +60,8 @@ beforeEach(() => {
   frameNo = 0;
   budget = undefined;
   threshold = undefined;
+  cameras = 1;
+  pipelines = { mark: 0, settled: 0 };
 });
 
 afterEach(() => {
@@ -274,7 +285,7 @@ describe("cluster rows", () => {
     const m = mesh(true);
     rows.acquire(m);
     expect(rows.modelOf(m)).toBe(0);
-    frame();
+    frame(TO_KERNELS);
 
     const model = rows.modelOf(m);
     expect(model).not.toBe(0);
@@ -303,7 +314,7 @@ describe("cluster rows", () => {
     const m = mesh(true, true);
     port.refused.add(1); // the coarse page
     rows.acquire(m);
-    frame();
+    frame(TO_KERNELS);
     // the coarse page is asked for first and refused: the fine one is not handed before it
     expect(port.pages).toEqual([]);
     expect(rows.drawn(m)).toBe(false);
@@ -423,7 +434,7 @@ describe("cluster rows: streaming", () => {
     budget = 2 * PAGE;
     const m = tall();
     rows.acquire(m);
-    frame(2);
+    frame(TO_KERNELS);
     // the root and the level under it fill the budget: the finest pages stay out
     expect(port.pages).toEqual([0, 1]);
     expect(port.handed).toEqual([[1, PAGE], [2, PAGE]]);
@@ -585,7 +596,7 @@ describe("cluster rows: streaming", () => {
     frame();
     expect(from.reads.length).toBe(2);
     from.reads[1]!.land(new Uint8Array(PAGE));
-    frame();
+    frame(TO_KERNELS);
     expect(rows.drawn(m)).toBe(true);
   });
 
@@ -770,7 +781,7 @@ describe("cluster rows: the core's pool (K3)", () => {
     await makeHost(port);
     const first = tall(), second = tall();
     rows.acquire(first);
-    frame(2);
+    frame(TO_KERNELS);
     expect(rows.drawn(first)).toBe(true);
     rows.acquire(second);
     frame(8);
@@ -1021,7 +1032,7 @@ describe("cluster rows: a page the port took whose write the device refused (K28
     const m = tall(), other = tall();
     rows.acquire(m, "Rock");
     rows.acquire(other);
-    frame();
+    frame(TO_KERNELS);
     expect(resident(rows.modelOf(m))).toEqual([true, true, true, true]);
     const { version } = rows;
     port.gone = [[row(m), 1]];
@@ -1095,7 +1106,7 @@ describe("cluster rows: a refusal that is not the pool's (K25)", () => {
     // nothing was in, so nothing leaves with the device
     port.room = Infinity;
     host!.attachNullDevice();
-    frame();
+    frame(TO_KERNELS);
     expect(rows.drawn(m)).toBe(true);
     expect(port.pages).toEqual([0, 1, 2, 3]);
   });
@@ -1166,7 +1177,7 @@ describe("cluster rows: a root that can never be placed (K17)", () => {
     // a device whose pool holds them: both go in
     port.limitBytes = port.room = 4 * PAGE;
     host!.attachNullDevice();
-    frame(2);
+    frame(TO_KERNELS);
     expect(rows.drawn(m)).toBe(true);
   });
 
@@ -1253,6 +1264,73 @@ describe("cluster rows: a steady frame (K6)", () => {
   });
 });
 
+describe("cluster rows: plain until the kernels are made (K57)", () => {
+  /** One frame more, its mark the frame's number, after which the core says that the pipelines up to mark `settled` are made. */
+  const step = (settled: number): void => {
+    pipelines.mark = frameNo + 1;
+    frame();
+    pipelines.settled = settled;
+  };
+
+  it("draws no mesh by clusters until the pipelines of the frame after the first with its rows are made, then a later one at once", async () => {
+    const port = taking();
+    await makeHost(port);
+    pipelines.settled = -1;
+    const m = tall(), later = tall();
+    rows.acquire(m);
+    step(0);
+    expect(port.pages, "its rows and bytes are in from the first frame").toEqual([0, 1, 2, 3]);
+    step(1); // (all that frame 1 asked for is made: it made the kernels' layouts, and asked for none)
+    step(1); // (heard here; this frame's own are still to be made)
+    step(2);
+    const before = rows.version;
+    step(3);
+    expect(rows.drawn(m)).toBe(false);
+    expect(rows.version).toBe(before);
+    step(3);
+    expect(rows.drawn(m)).toBe(true);
+    expect(rows.version, "its renderers are looked at again").not.toBe(before);
+    pipelines.settled = -1; // (something else compiles)
+    rows.acquire(later);
+    step(-1);
+    expect(rows.drawn(later)).toBe(true);
+    expect(rows.drawn(m)).toBe(true);
+  });
+
+  it("does not take a core that was asked for no kernel for one that made them: no camera, no mesh, another device", async () => {
+    await makeHost(taking());
+    const m = tall();
+    cameras = 0;
+    rows.acquire(m);
+    frame(5);
+    expect(rows.drawn(m)).toBe(false);
+    cameras = 1;
+    frame(TO_KERNELS - 1);
+    expect(rows.drawn(m)).toBe(false);
+    // given back on the way, and held again
+    rows.release(m);
+    frame();
+    rows.acquire(m);
+    frame(TO_KERNELS - 1);
+    expect(rows.drawn(m)).toBe(false);
+    frame();
+    expect(rows.drawn(m)).toBe(true);
+    // made, they stay made without a camera or a mesh
+    rows.release(m);
+    cameras = 0;
+    frame();
+    rows.acquire(m);
+    frame();
+    expect(rows.drawn(m)).toBe(true);
+    cameras = 1;
+    host!.attachNullDevice();
+    frame(TO_KERNELS - 1);
+    expect(rows.drawn(m)).toBe(false);
+    frame();
+    expect(rows.drawn(m)).toBe(true);
+  });
+});
+
 describe("cluster rows: the views' error threshold (K4)", () => {
   it("hands the port the threshold when it changes, and again to a core on another device", async () => {
     const port = taking();
@@ -1322,12 +1400,15 @@ describe("cluster rows of a core in a worker, which answers later (W12b)", () =>
   /** What the worker's core said last, and what it refused that nobody heard of. */
   let core: { -readonly [K in keyof ClusterWord]: ClusterWord[K] };
   let refusals: [what: ClusterRefusal, model: number, page: number][];
+  /** What it has yet to answer for: nothing, but where a test says otherwise. */
+  let open: (model: number, page: number) => boolean;
   let warn: MockInstance<typeof console.warn>;
 
   async function inWorker(): Promise<void> {
     sent = [];
     taking = true;
     refusals = [];
+    open = () => false;
     warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     core = {
       lost: 0,
@@ -1337,9 +1418,11 @@ describe("cluster rows of a core in a worker, which answers later (W12b)", () =>
       get refused() {
         return refusals.length !== 0;
       },
+      kernelsRefused: false,
       take: (each) => {
         for (const refusal of refusals.splice(0)) each(...refusal);
       },
+      unanswered: (model, page) => open(model, page),
     };
     await makeHost({} as ClusterBytes); // (replaced below, by rows that choose their own port)
     provideWorkerCalls(host!, {
@@ -1363,7 +1446,7 @@ describe("cluster rows of a core in a worker, which answers later (W12b)", () =>
     const m = flat();
     rows.acquire(m);
     taking = false;
-    frame();
+    frame(TO_KERNELS);
     expect(taken()).toEqual(["r"]);
     expect(rows.drawn(m)).toBe(false);
     taking = true; // (more than a frame carries: the rest with the frames after)
@@ -1407,12 +1490,38 @@ describe("cluster rows of a core in a worker, which answers later (W12b)", () =>
     expect(taken()).toEqual(["-2", "3"]);
   });
 
+  it("draws a mesh plain until the worker's core said that its coarsest page is in, whatever else is on its way (K57)", async () => {
+    await inWorker();
+    const m = flat(), other = flat();
+    rows.acquire(m);
+    open = () => true;
+    frame(3);
+    expect(taken()).toEqual(["r", "0", "1", "2", "3"]);
+    expect(rows.drawn(m)).toBe(false);
+    const before = rows.version;
+    open = (model, page) => model !== rows.modelOf(m) || page !== 0;
+    rows.acquire(other);
+    frame();
+    expect([rows.drawn(m), rows.drawn(other), rows.version === before]).toEqual([true, false, false]);
+    // a pool the core lost: its word on the page handed again is waited for
+    open = () => true;
+    core.lost++;
+    frame(2);
+    expect(rows.drawn(m)).toBe(false);
+    open = () => false;
+    frame();
+    expect([rows.drawn(m), rows.drawn(other)]).toEqual([true, true]);
+    const steady = rows.version;
+    frame(3);
+    expect(rows.version).toBe(steady);
+  });
+
   it("goes back to the plain mesh when the worker's core refused the records after all, and offers them once another mesh went", async () => {
     await inWorker();
     const m = flat(), other = flat();
     rows.acquire(other);
     rows.acquire(m, "statue.glb");
-    frame();
+    frame(TO_KERNELS);
     const model = rows.modelOf(m), before = rows.version;
     expect(rows.drawn(m)).toBe(true);
     taken();
@@ -1504,7 +1613,7 @@ describe("cluster rows over the core's own port", () => {
     const m = await builtMesh();
     expect(state().slice(0, 3)).toEqual([0, 0, 0]);
     rows.acquire(m);
-    frame();
+    frame(TO_KERNELS);
 
     const model = rows.modelOf(m), t = host!.table(CLUSTER_MODEL);
     expect(t.data[rowOf(model)]).not.toBe(0);
@@ -1542,7 +1651,7 @@ describe("cluster rows over the core's own port", () => {
     frame(2);
     const version = state()[5]!;
     host!.attachNullDevice();
-    frame(2);
+    frame(TO_KERNELS);
     const [lost, pagesIn, models, , used, after] = state();
     expect([lost, pagesIn, models]).toEqual([0, m.pages.count, 1]);
     expect(used).toBe(padded(m));

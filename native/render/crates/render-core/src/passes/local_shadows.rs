@@ -283,6 +283,8 @@ pub struct LocalShadowsState {
     keys: KeyTable,
     /// The last key asked for and its slot.
     asked: (u32, u32),
+    /// The last key the other side of whose crossfade was asked for, as once a run.
+    asked_beside: u32,
     /// The draw rows' uniform records (`gpu::CascadeUniforms`), a row each.
     uniforms: Vec<u8>,
     uniform_rows: u32,
@@ -339,6 +341,7 @@ impl Default for LocalShadowsState {
             draws_left_out: 0,
             keys: KeyTable::default(),
             asked: (u32::MAX, NO_SLOT),
+            asked_beside: u32::MAX,
             uniforms: Vec::new(),
             uniform_rows: 0,
             materials: Vec::new(),
@@ -548,32 +551,36 @@ fn parts(table: &KeyTable, key: u32) -> Option<(u32, u32, Of)> {
 /// frame the mover first moves; Babylon makes its movers' pipelines before any mover with its warm-up draws
 /// (`localShadows.ts`, ADR 0816 §3), so the core makes them with the face's own.
 ///
-/// **A fading draw's key without the fade is asked for beside it**, and that one's movers' (the correctness review's
-/// C13; `scene::unfaded` for the scene passes): made while the caster crossfades, so its shadow is drawn in the frame
-/// it no longer does.
-fn slot_of(state: &mut LocalShadowsState, pipelines: &mut Pipelines, bits: u32, of: Of) -> u32 {
+/// **The key of the other side of its crossfade is asked for beside it**, and that one's movers' (`beside`:
+/// `caster_draws::beside`; the correctness review's C13, the register's K60): made ahead, so the caster's shadow is
+/// drawn in the frame a fade ends or starts.
+fn slot_of(
+    state: &mut LocalShadowsState,
+    pipelines: &mut Pipelines,
+    bits: u32,
+    beside: Option<u32>,
+    of: Of,
+) -> u32 {
     if state.generation == 0 || !key::bits_are_valid(bits) {
         return NO_SLOT;
     }
     let Some(key) = key_of(&mut state.keys, state.generation, bits, of) else {
         return NO_SLOT;
     };
+    let point = bits & (key::POINT | key::OVER) == key::POINT;
+    let over = |bits: u32| point.then_some(bits | key::OVER);
+    let mut others = [None; 3];
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
         state.asked = (key, pipelines.request_on(key, NO_SLOT, state.epoch));
-        let point = bits & (key::POINT | key::OVER) == key::POINT;
-        let fades = bits & caster_key::FADE != 0;
-        let whole = bits & !caster_key::FADE;
-        for (wanted, beside) in [
-            (point, bits | key::OVER),
-            (fades, whole),
-            (fades && point, whole | key::OVER),
-        ] {
-            if !wanted {
-                continue;
-            }
-            if let Some(key) = key_of(&mut state.keys, state.generation, beside, of) {
-                pipelines.request_on(key, NO_SLOT, state.epoch);
-            }
+        others[0] = over(bits);
+    }
+    if let Some(beside) = beside.filter(|_| state.asked_beside != key) {
+        state.asked_beside = key;
+        others[1..].copy_from_slice(&[Some(beside), over(beside)]);
+    }
+    for other in others.into_iter().flatten() {
+        if let Some(key) = key_of(&mut state.keys, state.generation, other, of) {
+            pipelines.request_on(key, NO_SLOT, state.epoch);
         }
     }
     state.asked.1
@@ -650,7 +657,8 @@ fn plan_draws<K: Kinds>(
             write_material(state, c, record.material);
         }
         let bits = of_view | caster_draws::bits_of(&record);
-        let slot = slot_of(state, pipelines, bits, Of::record(&record));
+        let beside = caster_draws::beside(&record, bits);
+        let slot = slot_of(state, pipelines, bits, beside, Of::record(&record));
         state.slots.push(slot);
     }
     planned
@@ -765,6 +773,7 @@ pub fn setup<K: Kinds>(
     state.kind_buffers.clear();
     state.draws_left_out = 0;
     state.asked = (u32::MAX, NO_SLOT);
+    state.asked_beside = u32::MAX;
     state.uniform_rows = 0;
     state.material_low = 0;
     state.material_high = 0;

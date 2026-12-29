@@ -372,6 +372,9 @@ impl Pipelines {
         }
         if !stale {
             self.waiting += 1;
+            // counted pending from now, not from the next service (the review's K45: the diagnostics' counts are
+            // read between frames too, and a key just asked for is not "nothing left to make")
+            self.count();
         }
         slot
     }
@@ -502,8 +505,8 @@ impl Pipelines {
         self.keys.is_empty()
     }
 
-    /// Pipelines pending (requested or compiling), ready and failed, as the last [`Self::service`] left them: what
-    /// `pipeline_stats` and `Diagnostics.pipelines_*` show.
+    /// Pipelines pending (requested or compiling), ready and failed, as they stand: a key is pending from the call
+    /// that first asks for it. What `Diagnostics.pipelines_*` shows of a core frame (`results::diagnostics`).
     pub fn stats(&self) -> &[u32; 3] {
         &self.stats
     }

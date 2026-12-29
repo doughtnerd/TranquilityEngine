@@ -25,7 +25,7 @@ export function meets(value, op, want) {
 export function idleSpec(kind, arm) {
   if (!kind?.idle) return null;
   const { stable = [], require = [], frames = 1, bound } = kind.idle;
-  return { stable: [...stable], require: require.filter((r) => !r.arms || r.arms.includes(arm)).map(({ key, op, value }) => ({ key, op, value })), frames, bound };
+  return { stable: [...stable], require: require.filter((r) => !r.arms || r.arms.includes(arm)).map(({ key, op, value, tier }) => ({ key, op, value, ...(tier ? { tier } : {}) })), frames, bound };
 }
 
 const shown = (v) => (typeof v === "string" ? JSON.stringify(v) : v === null || v === undefined ? "nothing" : String(v));
@@ -59,6 +59,16 @@ export function drawWords(values) {
   const words = [`${n("frame.drawCalls") ?? "?"} draw calls`, `${n("frame.triangles") ?? "?"} triangles`];
   if (n("frame.clusters") || n("frame.clusterTriangles")) words.push(`${n("frame.clusters")} clusters (${n("frame.clusterTriangles")} triangles, ${n("frame.clusterInstances")} instances)`);
   return words.join(", ");
+}
+
+/** The core's counters (ruling R156), in its order. */
+export const CORE_COUNTERS = Object.freeze(["gpuCulledInstances", "indirectDraws", "skinnedVertices", "terrainPatches", "terrainTiles", "clusterShadowInstances", "clusterShadowLayers", "meshesHeld", "texturesLive"]);
+
+/** A core station's counters: `<name> <n>` each (kinds/page.mjs `kindStats`' `counters.<name>`), one it lacks said, never 0; or that the build reports none. */
+export function counterWords(values) {
+  const read = (name) => values[`counters.${name}`];
+  if (CORE_COUNTERS.every((name) => read(name) === undefined)) return "not reported by this build (features.coreFrame.counters)";
+  return CORE_COUNTERS.map((name) => `${name} ${read(name) ?? "not reported"}`).join(", ");
 }
 
 /**
@@ -118,7 +128,7 @@ export function kindProblems(kinds) {
 
 /**
  * The report's lines for the kinds (`run.kinds`, null for a run with none): the waits, the fade steps, and per station
- * each arm's draws and checks, the core's checks marked as recorded only.
+ * each arm's draws and checks, the core's checks marked as recorded only, with a line of the core's counters.
  */
 export function kindLines(kinds) {
   if (!kinds) return [];
@@ -131,6 +141,7 @@ export function kindLines(kinds) {
   for (const s of kinds.stations ?? []) {
     const checks = s.checks.map((c) => `${c.ok ? "ok" : s.arm === "babylon" ? "FAILED" : "differs (recorded)"} ${c.key} ${shown(c.was)} ${c.op} ${shown(c.value)}`);
     lines.push(`  ${s.arm} load ${s.load + 1} ${s.set} ${s.station}: ${drawWords(s.values)}${checks.length ? `; ${checks.join(", ")}` : ""}`);
+    if (s.arm === "core") lines.push(`  core load ${s.load + 1} ${s.set} ${s.station} counters: ${counterWords(s.values)}`);
   }
   const both = drawComparison(kinds);
   if (both.length) {

@@ -65,8 +65,9 @@ The harness draws the scene on Babylon's path and on the core's and compares the
    past that. `frame.drawCalls` is the same on both tiers (a culled range is as many draws as it was).
    Babylon's counts are its own on either tier and are not part of this point.
 3. The frame's results carry the count (`Diagnostics.gpu_culled_instances`, read as
-   `Results.diagnostics().gpuCulledInstances`; no key of `Graphics.frameStats` shows it, so the harness's report does
-   not print it and point 2's 1008 is what stands for it there): **42** culled instances at a held station, and 0 in
+   `Results.diagnostics().gpuCulledInstances`; no key of `Graphics.frameStats` shows it). The harness prints it in the
+   core's `counters:` line of each station, and on this fixture's tier waits for it to be above 0 before it captures
+   (`kinds/occluded3d.mjs`): **42** culled instances at a held station, and 0 in
    the first frame after the page loads and in the frame after a resize (no pyramid of that view at that size: nothing
    is tested). Turning to a station does not stop the test: in the frame of the turn a crate whose box crosses the old
    picture's edge is drawn, the others are tested as before.

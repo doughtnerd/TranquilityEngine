@@ -46,6 +46,15 @@
  * frame until it is; one the device refuses for good (a map past its largest side) is said once and its terrain is
  * not drawn.
  *
+ * **A map the device had no memory for** (task K58; a material's texture since Q34, `materialTextures.ts`) is known
+ * only after its levels were taken: `texture_answer` is asked of a map once a frame from then until the device has
+ * said. When it had none the levels are gone (the core names the texture and draws its fallback): the height and
+ * splat maps are written again from the plugin's arrays, the layers decoded again, as after a replaced device, and
+ * offered each frame until the core takes them. **What ends it:** the core takes a level of such a texture only once
+ * the device has the memory for it, and answers "again" once for each time the levels were lost
+ * (`render_core::gpu::texture_answer`), so a map is sent once a loss and not once a frame; a device that never has
+ * the memory never takes it, nothing is asked while nothing is taken, and the terrain is drawn without that map.
+ *
  * A steady frame copies the patch list and allocates nothing. Imports nothing of Babylon.
  */
 import { Assets } from "../../../scene/Assets";
@@ -86,6 +95,8 @@ const OWN_SLOTS = 8;
 const PATCH_CELLS = 32;
 /** `texture_write`'s answers. */
 const TAKEN = 1, REFUSED_FOR_GOOD = 2;
+/** `texture_answer`'s answers (`render_core::gpu::texture_answer`; 1: the device has the texture). */
+const ANSWER_WAITING = 0, ANSWER_AGAIN = 2;
 const CLAMPED = MATERIAL_SAMPLER.CLAMP_U | MATERIAL_SAMPLER.CLAMP_V;
 /** The three maps' sampler words: each clamped along both axes, filtered. */
 const SAMPLERS = (CLAMPED << ((SLOT_HEIGHT - OWN_SLOT_FIRST) * MATERIAL_SAMPLER_BITS)) | (CLAMPED << ((SLOT_SPLAT - OWN_SLOT_FIRST) * MATERIAL_SAMPLER_BITS)) | (CLAMPED << ((SLOT_SPLAT + 1 - OWN_SLOT_FIRST) * MATERIAL_SAMPLER_BITS));
@@ -99,6 +110,8 @@ interface TextureCalls {
   texture_stage(length: number): number;
   texture_write(texture: number, mip: number, ptr: number, length: number, layer: number): number;
   texture_free(texture: number): number;
+  /** What the device said since of the levels taken (the file's header); a core without it vouches for none. */
+  texture_answer?(texture: number): number;
 }
 
 function textureCalls(host: CoreHost): TextureCalls | null {
@@ -135,6 +148,8 @@ class CoreMap {
   private depth = 0;
   /** A bit a layer whose level 0 the core has not taken. */
   private waiting = 0;
+  /** A level was taken that the device has yet to say it had the memory for. */
+  private unvouched = false;
 
   constructor(
     private readonly host: CoreHost,
@@ -180,6 +195,21 @@ class CoreMap {
     if (answer === REFUSED_FOR_GOOD) this.refused = true;
     if (answer !== TAKEN) return false;
     this.waiting &= ~(1 << layer);
+    this.unvouched = this.calls.texture_answer !== undefined;
+    return true;
+  }
+
+  /**
+   * What the device said since of the levels taken (the file's header): true, once, when it had no memory for them.
+   * Every layer is then to be written again. Asked once a frame while a taking is unanswered; else a comparison.
+   */
+  lost(): boolean {
+    if (!this.unvouched) return false;
+    const answer = this.calls.texture_answer!(this.handle) >>> 0;
+    if (answer === ANSWER_WAITING) return false;
+    this.unvouched = false;
+    if (answer !== ANSWER_AGAIN) return false;
+    this.waiting = this.depth >= 32 ? 0xffffffff : (1 << this.depth) - 1;
     return true;
   }
 
@@ -188,6 +218,7 @@ class CoreMap {
     this.handle = 0;
     this.waiting = 0;
     this.refused = false;
+    this.unvouched = false;
   }
 }
 
@@ -408,6 +439,13 @@ class CoreTerrain implements TerrainDrawingPort {
       this.splatMaps?.[1].stale(0);
       if (this.layerKey !== "") void this.loadLayers(this.layerFiles, this.layerKey);
     }
+    // A map the device had no memory for (K58; the file's header): the height and splat maps' texels are kept here and
+    // are offered below; the layer arrays' are decoded again (both: their texels are dropped once taken).
+    this.heightMap?.lost();
+    this.splatMaps?.[0].lost();
+    this.splatMaps?.[1].lost();
+    const albedoLost = this.albedoMap?.lost() ?? false, normalLost = this.normalMap?.lost() ?? false;
+    if ((albedoLost || normalLost) && this.layerKey !== "") void this.loadLayers(this.layerFiles, this.layerKey);
     const map = this.heightMap, bytes = this.heightBytes;
     if (map !== null && bytes !== null && this.heights !== null && this.sizeX > 0 && this.sizeZ > 0) {
       const n = this.samples;

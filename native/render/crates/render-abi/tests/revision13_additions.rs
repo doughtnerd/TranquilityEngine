@@ -305,6 +305,6 @@ fn revision_13_adds_no_table_no_record_and_no_export_and_is_another_version() {
     }
     // a module of revision 12 is refused by a host of this one: the version is another
     assert_ne!(ABI_VERSION, REVISION_12);
-    // (the `ABI_VERSION` `layouts.md` names, which `layouts_doc.rs` compares, stands with it)
-    assert_eq!(ABI_VERSION, 0xdf9e_2d41);
+    // (0xdf9e_2d41 was revision 13's, until revision 14: revision14_additions.rs)
+    assert_ne!(ABI_VERSION, 0xdf9e_2d41);
 }

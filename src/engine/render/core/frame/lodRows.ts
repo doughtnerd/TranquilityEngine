@@ -93,7 +93,7 @@ export class LodRows {
     capacities.lodGroups = Math.max(capacities.lodGroups ?? 0, groups);
     this.writer.reserve(this.host, groups);
     this.writer.request(this.host);
-    this.writer.frame(settings, Graphics.tier); // (`settings.time` is the frame's clock already)
+    this.writer.frame(settings, Graphics.tier); // (`settings.fadeTime` is the surface's fade clock already)
   }
 
   /** Between `frame_begin` and `plan`: rows made for groups that have none, and each row whose input changed written. */
