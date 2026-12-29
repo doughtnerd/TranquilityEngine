@@ -4565,6 +4565,18 @@ layers the clusters drew into in the last frame. Both 0 for a frame with no shad
 kernels did not run. Words 2 and 3 stay 0. What the shadow views' queues had no room for is said on the error ring
 as the early phase's is (words 4 to 6).
 
+**What the shadow plan leaves out (the review's K66)** is counted by the plan, not by a kernel, and said on the
+error ring under two ids of its own, past the counters' sixteen words (`clusters::drops::SaidPlan`; severity
+"pass", code `MemoryRefused`, `arg` the count), once a World of the host's each and again only when the count has
+doubled:
+
+| `text_id` | What | Limit |
+|---|---|---|
+| `0x636c0010` | cascade rows that are no shadow view: no cluster casts in them | 32 shadow views a frame, 16 cascade layers |
+| `0x636c0011` | casting surfaces with no shadow bin: they cast nothing through their clusters | 1,024 shadow bins a view |
+
+The host's words for the two are `listShort.ts`' to add (`Results.test.ts` pins the ids on its side).
+
 ### What is not done
 
 - The error threshold is one texel whatever the quality tier's LOD bias (Babylon divides by it; the core is told

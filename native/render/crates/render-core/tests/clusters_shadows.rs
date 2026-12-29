@@ -16,15 +16,16 @@ use clusters_frame_host::{page_bytes, World, WARM};
 use clusters_host::{Model, PAGES};
 use gbuffer_host::common;
 use kinds_host::{CASCADE, GEOMETRY, POINT, SPOT};
-use render_abi::tables::{material_flags, material_surface, pass_which};
+use render_abi::tables::{material_flags, material_surface, pass_which, texture_format};
 use render_abi::{drawable_flags, Capacities, Diagnostics, Drawable, WireRecord};
+use render_core::clusters::drops;
 use render_core::clusters::layout::*;
 use render_core::clusters::plan;
 use render_core::clusters::shadow::{self, Materials, Room, Shadows};
 use render_core::clusters::store::{TABLE_CLUSTERS, TABLE_GROUPS, TABLE_NODES};
 use render_core::clusters::store_of;
 use render_core::clusters::twin;
-use render_core::passes::kinds::BuiltIn;
+use render_core::passes::kinds::{BuiltIn, Kinds};
 use render_core::{frame, results, Status};
 use render_device::readback::READBACK_KEEP_FRAMES;
 use render_device::{BindingResource, BufferId};
@@ -607,6 +608,71 @@ fn the_diagnostics_record_carries_the_clusters_shadow_counters_in_its_reserved_w
     assert_eq!(most, [0, 2, 0, 0]);
     // and the last frame, whose layers are kept, says none
     assert_eq!(Diagnostics::decode(&record).unwrap().reserved_kinds, [0; 4]);
+}
+
+/// The frame's errors that say what the shadow plan left out of the clusters' shadows: each one's id and count.
+fn left_out_said(world: &mut World) -> Vec<(u32, u32)> {
+    let errors = gbuffer_host::errors(&mut world.scene.host.core.frame.results);
+    let ours = errors.iter().filter(|error| error.text_id >= drops::TEXT + COUNTERS_WORDS as u32);
+    ours.filter(|error| error.text_id >> 16 == drops::TEXT >> 16)
+        .map(|error| {
+            assert_eq!((error.severity, error.code), (1, Status::MemoryRefused as u16));
+            (error.text_id, error.arg)
+        })
+        .collect()
+}
+
+#[test]
+fn surfaces_past_the_shadow_bins_a_view_has_cast_nothing_and_the_frame_says_how_many_once() {
+    use render_abi::{Batch, ClusterModel};
+    // K66. The instance's model has six surfaces more than a shadow view has bins, each of a material whose caster
+    // is its own (a cutout with a texture to test).
+    let surfaces = SHADOW_BINS_A_VIEW as usize + 6;
+    let mut kinds = BuiltIn::default();
+    let mut world = casting(&mut kinds);
+    run(&mut world, &mut kinds, true);
+    let capacities = &mut world.scene.host.capacities;
+    capacities.materials += surfaces as u32 + 8;
+    capacities.drawables = capacities.drawables.max(surfaces as u32 / 8 + 8);
+    capacities.log_rows += 16 * surfaces as u32;
+    assert!(kinds.reserve(&world.scene.host.capacities));
+    world.begin();
+    let context = &mut world.scene.host.core.gpu.context;
+    let map = context.texture_alloc(Some(&mut world.scene.device), [4, 4, 1], texture_format::RGBA8, 1);
+    assert_eq!(context.texture_write(&mut world.scene.device, map, 0, &[200u8; 64]), Status::Ok);
+    let mut first = 0;
+    for surface in 0..surfaces {
+        let material = world.scene.host.material(material_surface::CUTOUT, material_flags::CASTS);
+        world.scene.host.material_texture(material, 0, map);
+        if surface == 0 {
+            first = material;
+        } else {
+            assert_eq!(common::row(material), common::row(first) + surface, "a multi-material's rows follow");
+        }
+    }
+    let (all, log_rows) = (common::all_groups(), world.scene.host.capacities.log_rows);
+    let core = &mut world.scene.host.core;
+    let batch: [u32; 8] = common::read(core, Drawable::DESC.id, Drawable::level_batch.index(), world.drawable);
+    let batch = batch[0] as usize;
+    common::write(core, Batch::DESC.id, Batch::material.index(), batch, first, all, log_rows);
+    common::write(core, Batch::DESC.id, Batch::material_count.index(), batch, surfaces as u16, all, log_rows);
+    let table = ClusterModel::DESC.id;
+    common::write(core, table, ClusterModel::surfaces.index(), world.model, surfaces as u16, all, log_rows);
+    assert_eq!(world.end(&mut kinds), Status::Ok, "{:?}", world.scene.host.core.graph.error());
+    for _ in 0..6 {
+        world.frame(&mut kinds);
+        let shadows = &early(&kinds).plan().shadows;
+        assert_eq!(shadows.bins().len(), SHADOW_BINS_A_VIEW as usize, "a view's bins, all taken");
+        assert_eq!(shadows.surfaces_without_bin, 6);
+        assert_eq!(shadows.views_left_out, 0);
+    }
+    // said once, by an id of its own, with the count: not once a frame
+    assert_eq!(left_out_said(&mut world), [(drops::TEXT_SHADOW_SURFACES, 6)]);
+    // the host's next World is told of its own
+    world.scene.host.core.frame.results.forget_said();
+    world.frame(&mut kinds);
+    world.frame(&mut kinds);
+    assert_eq!(left_out_said(&mut world), [(drops::TEXT_SHADOW_SURFACES, 6); 2]);
 }
 
 // What a kept layer must hear, in the core frame, at the latencies a device answers a readback with (the review's

@@ -496,8 +496,10 @@ pub struct ClustersEarly {
     shadow_counted: [Counted; SHADOW_VIEWS_MOST],
     /// The shadow counters (R141): see [`Self::shadow_stats`].
     shadow_stats: [u32; 2],
-    /// What the shadow views had no room for, as last said on the error ring.
+    /// What the shadow views had no room for, as last said on the error ring; and what the shadow plan left out
+    /// (K66).
     said_shadows: drops::Said,
+    said_plan: drops::SaidPlan,
     /// The models' records and pages.
     store: Store,
     /// This frame's [`FRAME_PASS`], [`STORE_PASS`] and [`GROW_PASS`].
@@ -854,6 +856,13 @@ impl ClustersEarly {
         let views = self.shadow_counted.iter().map(|view| (view.frame, &view.words));
         self.said_shadows
             .report(&mut frame.frame.results, now, views, drops::EARLY);
+        // K66: what this frame's plan left out of the shadow views, which no counter holds
+        let shadows = &self.plan.shadows;
+        self.said_plan.report(
+            &mut frame.frame.results,
+            shadows.views_left_out,
+            shadows.surfaces_without_bin,
+        );
     }
 
     /// Takes the marks the device has answered, oldest first, into the store; then writes the page rows' `wanted`
