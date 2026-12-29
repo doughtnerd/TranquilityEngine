@@ -10,6 +10,7 @@ import { allKeywordDefines } from "../../../scene/shaderKeywords";
 import { compileShaderGraph, type CompiledShaderGraph } from "../../shaderGraph/compile";
 import { CORE_DIALECT, coreValueLayout } from "../../shaderGraph/coreWgsl";
 import { compileShaderAsset } from "../../shaderGraph/shaderAsset";
+import { mayKeep } from "../../shaderGraph/wgslConditionals";
 import { placeGraph } from "./graphPlacement";
 
 afterEach(() => Assets.clearSources());
@@ -349,6 +350,29 @@ describe("shader graphs in the core frame's slots", () => {
   it("refuses an old name the core has nothing for by name, and says where it stands (D22)", () => {
     const fault = placeGraph(asset(surfaceOf("(*out).alpha = scene.ambient + finalWorld[0].x;")), [{ name: "scene.ambient", at: "s/frost.wgsl:2", rewritten: false }]).fault;
     expect(fault).toBe(`its WGSL reads "scene.ambient" at s/frost.wgsl:2, which is a name of the Babylon renderer's shaders`);
+  });
+
+  it("reads a normal map in the derivatives' frame for a mesh without tangents among ones that have them, where the kind hands its own (K33)", () => {
+    // The lines of the graph's normal that a variant with `defines` keeps, as the composer reads a slot's text: by the
+    // defines it is given alone. (`KIND_OWN_TANGENT`, which the template asks by, is a chunk's and never among them.)
+    const text = placeGraph(CASES.lit()).code.find((s) => s.slot === "vertex.definitions")!.wgsl;
+    const from = text.indexOf("fn mycoGraphNormal("), to = text.indexOf("\n}", from);
+    const kept = (...defines: string[]): string => {
+      let out = "";
+      for (let at = from; at < to; at = text.indexOf("\n", at) + 1) {
+        const line = text.slice(at, text.indexOf("\n", at));
+        if (!line.startsWith("#") && mayKeep(text, at, (name) => (defines.includes(name) ? 1 : null))) out += `${line.trim()}\n`;
+      }
+      return out;
+    };
+    const fallback = "let screen = mycoTangentFrame(pos, n, uv);\nreturn select(mycoMeshNormal(n, tangent, across, mapped), mycoFaceNormal(screen * mapped), dot(tangent.xyz, tangent.xyz) == 0.0);\n";
+    for (const sides of [[], ["TWO_SIDED"]]) {
+      const lines = kept("NORMAL", "TANGENT", "KIND_VERTEX", ...sides);
+      expect(lines).toContain(fallback);
+      expect(lines).not.toMatch(/\bif\b/); // (derivatives need uniform control flow, which naga does not check)
+    }
+    // a mesh that binds its own tangent stream takes no derivative for it
+    expect(kept("NORMAL", "TANGENT")).toMatch(/\{\nlet across = vec3f\(0\.0\);\nreturn mycoMeshNormal\(n, tangent, across, mapped\);\n$/);
   });
 
   describe("a fragment's value read by vertex code, which Babylon does not compile (T-o)", () => {

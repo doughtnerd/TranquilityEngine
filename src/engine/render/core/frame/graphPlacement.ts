@@ -147,7 +147,11 @@ function faultOf(c: CompiledShaderGraph, sites: readonly OldNameSite[]): string 
 
 /**
  * The world normal of a graph's tangent-space one, in the frame the lit template reads its own normal map in: the mesh's
- * tangents where it has them (`meshNormal.ts`), else the one of the screen's derivatives.
+ * tangents where it has them (`meshNormal.ts`), else the one of the screen's derivatives. A kind that says what its
+ * vertices are may draw meshes with and without tangents at once, and hands 0 for one without: that one takes the
+ * derivatives' frame too. (The template asks by `KIND_OWN_TANGENT`, which the kind's chunk defines: a slot's text is
+ * composed apart and sees the composer's defines alone, so `KIND_VERTEX` stands for it.) No branch: derivatives
+ * need uniform control flow, and a tangent is not uniform.
  */
 const GRAPH_NORMAL = `${MESH_NORMAL.text("wgsl").trim()}
 fn mycoGraphNormal(pos: vec3f, n: vec3f, uv: vec2f, tangent: vec4f, mapped: vec3f) -> vec3f {
@@ -157,7 +161,12 @@ fn mycoGraphNormal(pos: vec3f, n: vec3f, uv: vec2f, tangent: vec4f, mapped: vec3
 #else
   let across = vec3f(0.0);
 #endif
+#ifdef KIND_VERTEX
+  let screen = mycoTangentFrame(pos, n, uv);
+  return select(mycoMeshNormal(n, tangent, across, mapped), mycoFaceNormal(screen * mapped), dot(tangent.xyz, tangent.xyz) == 0.0);
+#else
   return mycoMeshNormal(n, tangent, across, mapped);
+#endif
 #else
   return mycoFaceNormal(mycoTangentFrame(pos, n, uv) * mapped);
 #endif
