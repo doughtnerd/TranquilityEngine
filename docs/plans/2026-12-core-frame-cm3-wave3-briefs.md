@@ -734,6 +734,39 @@ material, anything else that decodes a hex colour).
   after tone mapping, so a run can tell R131's difference from a fault.
 - **Yours:** the files above and their tests. **Not yours:** Babylon (it keeps its 2.2: R107), the tone map.
 
+## K55 — rows freed and taken again: every kind draws as it did (the strongest model; about 4 days, est.). Branch `cm3/k55-reuse`
+
+Base: the commit titled "CM3 wave 3: K55's brief". Read the register's rows K50, K55, K58 and K61, and K50's
+test (`frame/worldRows.test.ts`, "bounds a renderer whose mesh took a freed mesh row") as the model of how a
+test makes a row be taken again and sees its generation. **Why:** K50 lay unseen because every row in every
+test and fixture is at generation 0; a word written as a row where a handle is read (or the reverse), a map
+that keeps a freed handle's entry, a cache keyed by a row and not its generation, are all of one class, and a
+second scene load is where a game meets them.
+
+- **A test a kind:** build a World that draws the kind; record what the frame draws (the draws by pass, the
+  drawables' bounds and visibility, the counters); free everything the way a scene unload does; build the same
+  World again and show its rows were taken again (generation 1 or more, read as K50's test reads it); record
+  again; the two records are equal. The kinds: plain meshes under an LOD group with a crossfade; HLOD proxies
+  and static blocks; clusters (records, pages, the store); crowds; terrain with details; skinned and morphed
+  meshes (palettes, the kernel's ranges); impostors; lights with shadows (cascades, a spot, a point: kept
+  layers must not survive as the old World's); lightmaps; materials with textures and a values buffer; occluder
+  declarations; a shader graph's registration.
+- **An audit, in your report as a table:** every column or record word that names another row or an asset
+  (the layout's tables): what the host writes (a row or a handle) and what each reader in the core takes it
+  for. A mismatch is fixed with its failing test first.
+- **The same in a worker World**, for three kinds at least (a textured material, a skinned mesh, a terrain):
+  the worker keeps maps from the page's handles to its own, and a page handle freed and taken again must not
+  find the old entry. **K61:** an impostor level drawn in a worker as on the page.
+- **K58:** a terrain map the device lost for memory (answer 2) is sent again, on the page path and in a
+  worker, as a material's texture is since Q34; what ends the chain is written beside it.
+- **Yours:** tests anywhere under `src/engine/render/core/**` and `native/render/crates/*/tests/**`; a source
+  file only to fix what a test of yours shows wrong, each fix its own commit after its failing test.
+  **Not yours:** the colour decodes (R131 is beside you in `frame/materialRows.ts`, `frame/lightRows.ts`,
+  `frame/hairSkinEye.ts`, `lights/**`, the fog, the clear colour in `passes/colour.rs`: a fix you need in one
+  of those files stays away from its decode lines and is said first in your report); the layout.
+- **Report:** the table; each fault found with its test's name and how you saw it fail; what you could not
+  make be taken again and why.
+
 ## Wave 3's review, noted ahead (an independent reader, after step 4)
 
 Where the tasks meet, first: the cull and the kinds that are not culled (R150); cluster shadows and kept
