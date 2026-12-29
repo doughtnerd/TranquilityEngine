@@ -69,6 +69,8 @@ test("the cascaded lights take the core's slots: the World's sun first (flagged,
   const tier = { shadowCascades: 2, cascadedLights: 3 };
   // The brightest is the sun when none is flagged.
   assert.deepEqual(castingLights({ lights: [sun("A"), sun("B", { intensity: 3 }), sun("C")], tier }).cascadedSuns.map((l) => l.name), ["B", "A", "C"]);
+  // Colours rank as the core's rows do, by the sRGB curve: grey 0.1 is 0.01002 of light, over 0.008 (a 2.2 power: 0.0063).
+  assert.equal(mainLight({ lights: [sun("Faint", { intensity: 0.008 }), sun("Dusk", { color: { r: 0.1, g: 0.1, b: 0.1 } })] }).name, "Dusk");
   // A flagged sun wins over a brighter one.
   const flagged = { lights: [sun("A", { intensity: 5 }), sun("B"), sun("C", { sun: true })], tier };
   assert.equal(mainLight(flagged).name, "C");

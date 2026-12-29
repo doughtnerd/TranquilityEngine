@@ -88,10 +88,13 @@ export function shadowFileName(target) {
   return `${target.replace(/[^A-Za-z0-9_.+-]/g, "_")}.mtgt`;
 }
 
-/** How bright a light looks, as `sunLight.ts` picks the sun: intensity × the luminance of its colour in linear space. */
+/** A channel of a light's colour as linear light, by the sRGB curve, as the core's light rows decode it (ruling R131). */
+const linear = (c) => (c <= 0.04045 ? Math.max(0, c) / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+
+/** How bright a light looks, as the core's light rows pick the sun: intensity × the luminance of its colour in linear space. */
 function brightness(l) {
   const c = l.color ?? { r: 1, g: 1, b: 1 };
-  return Math.max(0, l.intensity ?? 1) * (0.2126 * c.r ** 2.2 + 0.7152 * c.g ** 2.2 + 0.0722 * c.b ** 2.2);
+  return Math.max(0, l.intensity ?? 1) * (0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b));
 }
 
 /**
