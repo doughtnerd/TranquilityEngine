@@ -25,7 +25,8 @@
  *
  * **Materials.** Each material row's kind, flags and cutoff are what the material writer (`materialRows.ts`, C15)
  * resolves for its surface and path (`MaterialRuns.rowState`: the material asset's surface where a path overrides the
- * model's, the model surface's own otherwise), and a batch is blended (no `GPU_CULLED`) when a row of its run is; no
+ * model's, the model surface's own otherwise), and a batch is blended (no `GPU_CULLED`) when a row of its run is (a
+ * batch of a mesh with a skin or morph targets has no `GPU_CULLED` either, task D14: `culledFlags`); no
  * alpha texture; version 1. Those answers are part of a run's key: when the material writer's `version` moves (a
  * material file loaded or changed), every renderer resolves again, and a material now of another kind is a new run
  * (and new batches) while the old one goes with its last user. The material writer fills the surface columns
@@ -98,6 +99,7 @@ import {
   MESH,
   MESH_FLAGS,
   MESH_INDEX_FORMAT_U32,
+  MESH_STREAMS,
   OCCLUSION_ROLE_AUTO,
   OCCLUSION_ROLE_NONE,
   OCCLUSION_ROLE_OCCLUDEE,
@@ -614,7 +616,7 @@ class WorldRows implements RowWriter {
         const atlas = lightmap?.slot(i)?.atlas ?? null;
         for (let k = 0; k < DRAWABLE_LEVELS; k++) {
           const mesh = src.lods ? src.lods.levels[Math.min(k, n - 1)]!.mesh : src;
-          perLevel.push(this.batchFor(mesh, run, run.transparent ? flags : flags | BATCH_FLAGS.GPU_CULLED, fades, atlas));
+          perLevel.push(this.batchFor(mesh, run, this.culledFlags(mesh, run, flags), fades, atlas));
         }
         levels.push(perLevel);
       }
@@ -980,6 +982,18 @@ class WorldRows implements RowWriter {
   }
 
   /**
+   * `flags` with `GPU_CULLED` for a batch of `mesh` drawn with `run` whose instances the core may cull on the GPU
+   * (task F25): an opaque one, unless the mesh has a skin or morph targets (task D14). The cull's kind draws what it
+   * culls from the mesh's own buffers, and knows nothing of the skin kernel's output: a skinned mesh it drew would
+   * stand in its rest pose. Such a batch is hidden by the CPU's occlusion alone and drawn by the skin kind.
+   */
+  private culledFlags(mesh: ModelMesh, run: MaterialRun, flags: number): number {
+    if (run.transparent) return flags;
+    const deformed = meshStreams(mesh.data, null, mesh as MeshDeform) & (MESH_STREAMS.JOINTS | MESH_STREAMS.MORPHS);
+    return deformed !== 0 ? flags : flags | BATCH_FLAGS.GPU_CULLED;
+  }
+
+  /**
    * The batch of `mesh` drawn with `run` under `flags`, lightmapped from `atlas` when one is given (made, and its
    * mesh's rows, when nothing has it).
    */
@@ -1014,7 +1028,7 @@ class WorldRows implements RowWriter {
    */
   private holdBatch(src: ModelMesh, meshes: readonly ModelMesh[], paths: StaticPaths, flags: number, fades: boolean): StaticBatch {
     const run = this.runFor(slotSource(paths), src, materialSlots(meshes));
-    const batch = this.batchFor(src, run, run.transparent ? flags : flags | BATCH_FLAGS.GPU_CULLED, fades);
+    const batch = this.batchFor(src, run, this.culledFlags(src, run, flags), fades);
     run.users++;
     batch.users++;
     return batch;

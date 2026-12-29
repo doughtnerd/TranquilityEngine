@@ -5,7 +5,7 @@ import { DEFAULT_SLOT, type MeshData, type ModelMesh } from "../../../scene/mode
 import type { RenderFeature, SkinHost } from "../../feature/host";
 import { Graphics } from "../../Graphics";
 import { skinnedSourceOf, type SkinnedModelFields, type SkinnedMeshSource } from "../../skinning/skinData";
-import { DRAWABLE, DRAWABLE_FLAGS, MESH, MESH_STREAMS, MORPH_WEIGHT, SKIN_FLAGS, SKIN_INSTANCE } from "../abi";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MESH, MESH_STREAMS, MORPH_WEIGHT, SKIN_FLAGS, SKIN_INSTANCE } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import { CoreSurface } from "./CoreSurface";
@@ -160,6 +160,11 @@ describe("the skinning drawer's core half (task D14 part 1)", () => {
     const mesh = t.mesh[s]! & HANDLE_INDEX_MASK, m = host.table(MESH);
     expect(m.streams[mesh]).toBe(MESH_STREAMS.TANGENT | MESH_STREAMS.JOINTS | MESH_STREAMS.MORPHS);
     expect(m.vertexCount[mesh]).toBe(4);
+    // its batch is opaque and yet not culled on the GPU: the cull's kind draws a mesh's own buffers, the rest pose
+    const b = host.table(BATCH), batches: number[] = [];
+    for (let at = 1; at < b.flags.length; at++) if (b.flags[at]! & BATCH_FLAGS.LIVE && (b.mesh[at]! & HANDLE_INDEX_MASK) === mesh) batches.push(at);
+    expect(batches).toHaveLength(1);
+    expect(b.flags[batches[0]!]! & (BATCH_FLAGS.THIN | BATCH_FLAGS.CAST_SHADOW | BATCH_FLAGS.GPU_CULLED)).toBe(BATCH_FLAGS.THIN | BATCH_FLAGS.CAST_SHADOW);
     // the palette's upload has a caller: three joints of 48 bytes were copied into the arena
     expect(host.palettes.copiedBytes - copied).toBe(3 * 48);
     expect(host.palettes.joints).toBe(1 + 3);
