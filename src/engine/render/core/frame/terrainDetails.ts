@@ -672,19 +672,12 @@ export class TerrainDetailRows {
     return lacking;
   }
 
-  /** Gives back `chunk`'s runs of slots, and its rows past the first `keep` (written not live first: a freed row draws nothing). */
+  /** Gives back `chunk`'s runs of slots, and its rows past the first `keep` (the core frees a row at the frame's plan: it draws no more). */
   private unplace(chunk: Chunk, keep: number): void {
-    const host = this.host;
     for (let p = 0; p < chunk.heads.length; p++) if (chunk.heads[p]! !== 0) this.ranges.free(chunk.heads[p]!, chunk.held);
     chunk.heads.length = 0;
     chunk.held = 0;
-    for (let p = keep; p < chunk.rows.length; p++) {
-      const handle = chunk.rows[p]!;
-      if (handle === 0) continue;
-      const row = host.meshes.markWritten(TERRAIN_DETAIL, handle);
-      if (row !== 0) host.table(TERRAIN_DETAIL).flags[row] = 0;
-      host.free(TERRAIN_DETAIL.id, handle);
-    }
+    for (let p = keep; p < chunk.rows.length; p++) if (chunk.rows[p]) this.host.free(TERRAIN_DETAIL.id, chunk.rows[p]!);
     if (chunk.rows.length > keep) chunk.rows.length = keep;
     chunk.dirty = chunk.stale = true;
   }
