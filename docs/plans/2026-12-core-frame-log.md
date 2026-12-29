@@ -2485,6 +2485,16 @@ their own entries above.
   three agents running, the two files and the helper's own test pass in 25 s. `WorldPartition`'s steady
   case has a 20 s limit of its own (1.6 s alone). X6 also ran all 73 callers of the sampler by name: ten
   cases fail in the container on the base too, none in the core's frame (register T-p).
+- **X1 merged (2026-12-29): R156 built.** `features.coreFrame` (page) and `features.coreWorker` (worker)
+  carry `counters` (nine), `stagesUs` (the plan's twelve by name) and `passUs`, made when the diagnostics
+  are asked for (`coreReport.ts`); worker protocol 14 (`framed` carries them). The harness's report prints
+  a counters line a core station, which `all.mjs` reads unchanged; `skinned3d`, `skinmorph3d`, `terrain3d`
+  and `occluded3d` wait on their counter above 0 on the core's arm as well as on pixels (`occluded3d`'s
+  rests on its README's count: if a station culls nothing the wait runs to its bound and is a PROBLEM
+  line). The clusters' three public keys have their host test. Checks on the merged result (two agents
+  running): Vitest 155 files, 1,648 passed; `tsc` clean three times; node 467 passed, 2 skipped, and the
+  timing tool's 117; names clean. Spot-check: the report left out of the diagnostics fails
+  `CoreSurface.test.ts` (restored). K48 is closed for the tools; a spec still has no key.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
