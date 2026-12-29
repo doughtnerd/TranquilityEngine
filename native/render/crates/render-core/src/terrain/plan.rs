@@ -5,7 +5,7 @@
 //! # What draws
 //!
 //! - **A terrain draws** when its row is `LIVE`, its shape has a quadtree ([`Shape::depth`]), it names a height map
-//!   and a material row binds its maps ([`Plan::material_of`]). What does not is counted by reason ([`LeftOut`]) and
+//!   and a material row binds its maps (below). What does not is counted by reason ([`LeftOut`]) and
 //!   reported once by the kind.
 //! - **The cameras' patches** are the patch list's rows (`FrameSettings.terrain_patch_count`), which the plugin's
 //!   quadtree chose for the main view: every geometry pass draws them, as Babylon's every camera does. They are
@@ -143,15 +143,57 @@ impl<'a> Terrains<'a> {
     }
 }
 
-/// Hands `take` the row and the box of every terrain that casts (live, `CASTS`, a shape with a quadtree), of the
-/// rows a frame draws: what [`super::feed`] follows.
-pub(super) fn casting(scene: &SceneOut, take: &mut dyn FnMut(usize, [f32; 6])) {
+/// **Which material row binds a terrain's maps** (the module's notes), remembered a terrain row: the row found is
+/// looked at again each frame (three handles), and the table is searched only when it no longer names them.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Bound {
+    rows: [u32; ROWS_MOST],
+}
+
+impl Default for Bound {
+    fn default() -> Self {
+        Bound { rows: [0; ROWS_MOST] }
+    }
+}
+
+impl Bound {
+    /// The material row whose own slots name `height` and `splat` for terrain row `row`: the row remembered while
+    /// it still names them, else the first row of the table that does. 0: none, and for a terrain with no height
+    /// map.
+    fn of(&mut self, scene: &SceneOut, row: usize, height: u32, splat: [u32; 2]) -> u32 {
+        if height == 0 {
+            self.rows[row] = 0;
+            return 0;
+        }
+        let table = scene.materials();
+        // SAFETY: as `Terrains::of`'s.
+        let textures: &[[u32; 8]] = unsafe { table.column(Material::textures) };
+        let own = TERRAIN_SLOT_HEIGHT - render_shader::geometry::bind::OWN_TEXTURE_FIRST as usize;
+        let binds = |at: usize| {
+            textures.get(at).is_some_and(|slots| {
+                slots[own] == height && slots[own + 1] == splat[0] && slots[own + 2] == splat[1]
+            })
+        };
+        let held = self.rows[row] as usize;
+        if held != 0 && binds(held) {
+            return held as u32;
+        }
+        let found = (1..textures.len()).find(|&at| binds(at)).unwrap_or(0) as u32;
+        self.rows[row] = found;
+        found
+    }
+}
+
+/// Hands `take` the row and the box of every terrain that casts and can be drawn (live, `CASTS`, a shape with a
+/// quadtree, its maps bound by a material row), of the rows a frame draws: what [`super::feed`] follows. A terrain
+/// the plan leaves out for its maps is no caster yet, and comes as one in the frame they are bound.
+pub(super) fn casting(scene: &SceneOut, bound: &mut Bound, take: &mut dyn FnMut(usize, [f32; 6])) {
     let table = scene.terrains();
     let c = Terrains::of(&table);
     for row in 1..c.flags.len().min(ROWS_MOST) {
         if c.live(row) && c.flags[row] & terrain_flags::CASTS != 0 {
             let shape = c.shape(row);
-            if shape.depth().is_some() {
+            if shape.depth().is_some() && bound.of(scene, row, c.height[row], c.splat[row]) != 0 {
                 take(row, shape.bounds());
             }
         }
@@ -201,8 +243,8 @@ pub struct Plan {
     camera_patches: u32,
     /// The terrains with a camera's patch.
     tiles: u32,
-    /// By terrain row: the material row that bound its maps when last found (0: none yet).
-    material_of: [u32; ROWS_MOST],
+    /// By terrain row: the material row that bound its maps when last found.
+    bound: Bound,
     pub left_out: LeftOut,
 }
 
@@ -218,7 +260,7 @@ impl Default for Plan {
             instances: 0,
             camera_patches: 0,
             tiles: 0,
-            material_of: [0; ROWS_MOST],
+            bound: Bound::default(),
             left_out: LeftOut::default(),
         }
     }
@@ -273,27 +315,6 @@ impl Plan {
         (self.camera_patches, self.tiles)
     }
 
-    /// The material row that binds the maps of terrain row `row` (the module's notes): the row remembered while it
-    /// still names them, else the first row of the table that does. 0: none.
-    fn material_of(&mut self, scene: &SceneOut, row: usize, height: u32, splat: [u32; 2]) -> u32 {
-        let table = scene.materials();
-        // SAFETY: as `Terrains::of`'s.
-        let textures: &[[u32; 8]] = unsafe { table.column(Material::textures) };
-        let own = TERRAIN_SLOT_HEIGHT - render_shader::geometry::bind::OWN_TEXTURE_FIRST as usize;
-        let binds = |at: usize| {
-            textures.get(at).is_some_and(|slots| {
-                slots[own] == height && slots[own + 1] == splat[0] && slots[own + 2] == splat[1]
-            })
-        };
-        let held = self.material_of[row] as usize;
-        if held != 0 && binds(held) {
-            return held as u32;
-        }
-        let found = (1..textures.len()).find(|&at| binds(at)).unwrap_or(0) as u32;
-        self.material_of[row] = found;
-        found
-    }
-
     /// Builds the frame's terrains, runs and words, once a frame.
     pub fn build(&mut self, frame: &FrameContext) {
         let serial = frame.settings.frame.wrapping_add(1).max(1);
@@ -316,9 +337,6 @@ impl Plan {
         let mut any = false;
         for row in 1..c.flags.len() {
             if !c.live(row) {
-                if row < ROWS_MOST {
-                    self.material_of[row] = 0;
-                }
                 continue;
             }
             let shape = c.shape(row);
@@ -327,7 +345,7 @@ impl Plan {
                 continue;
             }
             let (height, splat) = (c.height[row], c.splat[row]);
-            let material = if height == 0 { 0 } else { self.material_of(scene, row, height, splat) };
+            let material = self.bound.of(scene, row, height, splat);
             if material == 0 {
                 self.left_out.maps += 1;
                 continue;
@@ -359,7 +377,7 @@ impl Plan {
             words[TERRAIN_SAMPLES] = shape.samples;
             words[TERRAIN_LAYER_COUNT] = u32::from(c.layer_count[row]).min(TERRAIN_LAYERS_MOST as u32);
             words[TERRAIN_TRIPLANAR] = c.triplanar[row].to_bits();
-            // SAFETY: as `Terrains::of`'s; `material` is a row `material_of` found in the table.
+            // SAFETY: as `Terrains::of`'s; `material` is a row `Bound::of` found in the table.
             words[TERRAIN_GEOMETRY_FLAGS] =
                 u32::from(unsafe { scene.materials().column(Material::geometry_flags) }[material as usize]);
             for (word, value) in words[TERRAIN_LAYERS..].iter_mut().zip(c.layers[row]) {

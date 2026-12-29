@@ -39,8 +39,24 @@
 //! - **A patch's span along z** when a terrain is not square: table 29's `span` is one number, read as the span
 //!   along x; the span along z follows from the terrain's shape (a patch is as many cells along each).
 
+pub mod chunks;
 pub mod feed;
 pub mod grid;
 pub mod layout;
 pub mod plan;
 pub mod select;
+
+/// The names of the terrain's graph pass and buffers.
+pub mod names {
+    /// The graph pass that makes the terrain's buffers and uploads them.
+    pub const FRAME_PASS: &str = "terrainFrame";
+    /// The frame's records (`TERRAIN_*`): the kind's one data buffer, group 2 binding 8.
+    pub const FRAME: &str = "terrain.frame";
+    /// The patch's grid mesh, kept from frame to frame: its vertices, and its index runs.
+    pub const VERTICES: &str = "terrain.vertices";
+    pub const INDICES: &str = "terrain.indices";
+    /// The template's instance record of a scene draw, which the chunks do not read.
+    pub const INSTANCE: &str = "terrain.instance";
+    /// The casters' world matrix, which the chunks do not read.
+    pub const WORLDS: &str = "terrain.worlds";
+}

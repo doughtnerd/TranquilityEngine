@@ -32,40 +32,15 @@ use crate::graph::{BufferDecl, GraphState, PassId};
 use crate::passes::CoreFrame;
 use crate::pipeline::keys::Pass;
 use crate::results::SaidIn;
+use crate::terrain::chunks::{CASTER_VERTEX, SURFACE, VARYINGS, VERTEX};
 use crate::terrain::grid::{self, Indices};
+use crate::terrain::names::{FRAME, FRAME_PASS, INDICES, INSTANCE, VERTICES, WORLDS};
 use crate::terrain::plan::{LeftOut, Plan, MASKS, ROWS_MOST};
 use crate::{Capacities, FrameContext, Status};
-
-/// The graph pass that makes the terrain's buffers and uploads them.
-pub const FRAME_PASS: &str = "terrainFrame";
-/// The frame's records (`TERRAIN_*`).
-pub const FRAME: &str = "terrain.frame";
-/// The patch's grid mesh: its vertices, and its index runs.
-pub const VERTICES: &str = "terrain.vertices";
-pub const INDICES: &str = "terrain.indices";
-/// The template's instance record of a scene draw, which the chunks do not read.
-pub const INSTANCE: &str = "terrain.instance";
-/// The casters' world matrix, which the chunks do not read.
-pub const WORLDS: &str = "terrain.worlds";
 
 const INSTANCE_BYTES: u64 = render_shader::geometry::INSTANCE_STRIDE as u64;
 const WORLD_BYTES: u64 = 64;
 const ERROR_SEVERITY_PASS: u8 = 1;
-
-/// The `kind/vertex` chunk (the scene passes).
-pub const VERTEX: &str = concat!(
-    include_str!("../../../../../shaders/kinds/terrain_records.wgsl"),
-    include_str!("../../../../../shaders/kinds/terrain_scene.wgsl"),
-);
-/// The `kind/caster_vertex` chunk (the shadow maps).
-pub const CASTER_VERTEX: &str = concat!(
-    include_str!("../../../../../shaders/kinds/terrain_records.wgsl"),
-    include_str!("../../../../../shaders/kinds/terrain_caster.wgsl"),
-);
-/// The `kind/varyings` chunk.
-pub const VARYINGS: &str = include_str!("../../../../../shaders/kinds/terrain_varyings.wgsl");
-/// The `kind/surface` chunk.
-pub const SURFACE: &str = include_str!("../../../../../shaders/kinds/terrain_surface.wgsl");
 
 /// The terrain's patches.
 #[derive(Debug, Default)]
@@ -202,7 +177,9 @@ impl Kind for Terrain {
         self.frame_pass = PassId::NONE;
         // built already where a camera's draws were planned
         self.plan.build(setup.frame);
-        if !self.plan.draws() || !self.indices.built() {
+        // (a frame that draws no terrain and left one out still has the pass, which says so)
+        let left_out = self.plan.left_out != LeftOut::default();
+        if !(self.plan.draws() || left_out) || !self.indices.built() {
             return;
         }
         // a size that follows the patches by powers of two, so that one patch more makes no buffer anew

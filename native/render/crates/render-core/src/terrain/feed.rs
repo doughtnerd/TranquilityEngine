@@ -4,26 +4,31 @@
 //!
 //! **A terrain is a still caster.** Its box is its whole shape (its size by its height range). It is told as
 //! *changed* (the cascades' and the local maps' still rule) and *touched* (a map that keeps no still casters apart)
-//! in the frame its row is **written**, and where it was in the frame it went or moved; a frame in which no terrain
-//! row is written tells nothing, so a kept layer over a terrain stays kept.
 //!
-//! **Why a written row is the whole rule** (R137). What a shadow map draws of a terrain is a function of the map and
+//! - in the frame it **comes**: the first frame it is live, casts and can be drawn (its maps bound by a material
+//!   row, as the plan asks: `super::plan`);
+//! - in a frame its row is **written** (the host half writes it when the terrain moves or changes shape, when its
+//!   heights are written again by a sculpt or a tile that arrived, and when a device's maps are given again);
+//! - where it **was**, in the frame it went, stopped casting, moved or changed shape.
+//!
+//! A frame in which none of that happens tells nothing, so a kept layer over a terrain stays kept.
+//!
+//! **Why that is the whole rule** (R136, R137). What a shadow map draws of a terrain is a function of the map and
 //! of the terrain's row and maps ([`super::select`]: never of the camera), so a kept layer is true until one of
-//! those changes. Every such change is a write of the terrain's row, by the host half's contract
-//! (`frame/terrainRows.ts`): it writes the row when the terrain comes, moves, changes shape or its casting, when its
-//! heights are written again (a sculpt, a tile that arrived, a device's maps given again), and it sets `LIVE` only
-//! once the core has taken every map. So a layer drawn while a terrain's maps were on their way is drawn again in
-//! the frame they arrive, and kept from then.
+//! those changes, and each such change is one of the three above. A layer drawn while one of the terrain's maps was
+//! not whole yet is the pass's to draw again (a caster skipped for a texture leaves its layer to be drawn again
+//! until every caster of it was drawn once: `passes/shadows.rs`), and one drawn before a terrain could be drawn at
+//! all is drawn again in the frame the terrain comes.
 //!
 //! **After a gap** (a frame the stage did not follow: the shadows or the core frame off) nothing of the frame
-//! before is told, as `casters/motion.rs` keeps its own rows, and every casting terrain is told as changed. The
-//! boxes kept are moved with the render origin.
+//! before is told, as `casters/motion.rs` keeps its own rows, and every casting terrain comes anew. The boxes kept
+//! are moved with the render origin.
 
 use render_abi::tables::{frame_flags, FrameSettings};
 use render_abi::{Capacities, Terrain};
 use render_plan::shadows::CasterFeed;
 
-use super::plan::{casting, terrain_rows, ROWS_MOST};
+use super::plan::{casting, terrain_rows, Bound, ROWS_MOST};
 use crate::casters::sources::CasterSource;
 use crate::scene::SceneOut;
 
@@ -36,11 +41,12 @@ pub struct TerrainFeed {
     /// The stage's frame count when the boxes were told.
     followed: u32,
     origin: [f64; 3],
+    bound: Bound,
 }
 
 impl Default for TerrainFeed {
     fn default() -> Self {
-        TerrainFeed { boxes: [[0.0; 6]; ROWS_MOST], held: 0, followed: 0, origin: [0.0; 3] }
+        TerrainFeed { boxes: [[0.0; 6]; ROWS_MOST], held: 0, followed: 0, origin: [0.0; 3], bound: Bound::default() }
     }
 }
 
@@ -57,6 +63,7 @@ impl CasterSource for TerrainFeed {
         2 * (capacities.terrains as usize).min(ROWS_MOST)
     }
 
+    /// The casting terrains' boxes as the last [`TerrainFeed::feed`] found them. Allocates nothing.
     fn boxes(&self) -> impl Iterator<Item = &[f32; 6]> {
         self.boxes.iter().enumerate().filter(|(row, _)| self.held >> row & 1 != 0).map(|(_, b)| b)
     }
@@ -73,7 +80,7 @@ impl CasterSource for TerrainFeed {
         let was = if followed { self.held } else { 0 };
         (self.followed, self.origin) = (tick, settings.render_origin);
 
-        // the rows written this frame (a row written whole-table is every row)
+        // the rows written this frame (a table written whole: every row)
         let written = scene.written(Terrain::DESC.id);
         let mut wrote: u128 = if written.whole { u128::MAX } else { 0 };
         // SAFETY: inside the plan that published the scene's written rows.
@@ -87,7 +94,7 @@ impl CasterSource for TerrainFeed {
         let mut held = 0u128;
         if rows > 1 {
             let boxes = &mut self.boxes;
-            casting(&scene, &mut |row, b| {
+            casting(&scene, &mut self.bound, &mut |row, b| {
                 held |= 1 << row;
                 boxes[row] = b;
             });
@@ -101,17 +108,16 @@ impl CasterSource for TerrainFeed {
                 b
             });
             let now = (held >> row & 1 != 0).then(|| self.boxes[row]);
-            let rewritten = wrote >> row & 1 != 0;
             match (before, now) {
-                (Some(b), None) => tell(feed, b),
-                (None, Some(b)) => tell(feed, b),
+                // it went, or it came
+                (Some(b), None) | (None, Some(b)) => tell(feed, b),
                 (Some(a), Some(b)) => {
                     // moved or reshaped: where it was too (a move with the render origin is no move)
                     let moved = a.iter().zip(&b).any(|(a, b)| (a - b).abs() > 1e-3);
                     if moved {
                         tell(feed, a);
                     }
-                    if moved || rewritten {
+                    if moved || wrote >> row & 1 != 0 {
                         tell(feed, b);
                     }
                 }

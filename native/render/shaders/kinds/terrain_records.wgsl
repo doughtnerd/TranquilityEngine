@@ -60,10 +60,10 @@ struct TerrainVertex {
 
 // The vertex of patch `instance` at the grid's `unit` (x and z 0 to 1 across the patch; y -1: a skirt's lower edge).
 fn terrain_vertex(unit: vec3f, instance: u32) -> TerrainVertex {
-    let patch = terrain_frame[TERRAIN_FRAME_PATCHES_AT] + instance * TERRAIN_PATCH_WORDS;
-    let t = terrain_frame[patch + TERRAIN_PATCH_TERRAIN];
-    let origin = vec2f(terrain_f32(patch + TERRAIN_PATCH_ORIGIN), terrain_f32(patch + TERRAIN_PATCH_ORIGIN + 1u));
-    let span = vec2f(terrain_f32(patch + TERRAIN_PATCH_SPAN), terrain_f32(patch + TERRAIN_PATCH_SPAN + 1u));
+    let record = terrain_frame[TERRAIN_FRAME_PATCHES_AT] + instance * TERRAIN_PATCH_WORDS;
+    let t = terrain_frame[record + TERRAIN_PATCH_TERRAIN];
+    let origin = vec2f(terrain_f32(record + TERRAIN_PATCH_ORIGIN), terrain_f32(record + TERRAIN_PATCH_ORIGIN + 1u));
+    let span = vec2f(terrain_f32(record + TERRAIN_PATCH_SPAN), terrain_f32(record + TERRAIN_PATCH_SPAN + 1u));
     let size = vec2f(terrain_f32(t + TERRAIN_SIZE), terrain_f32(t + TERRAIN_SIZE + 1u));
     let samples = i32(terrain_frame[t + TERRAIN_SAMPLES]);
     let cell = size / f32(samples - 1);
@@ -75,7 +75,7 @@ fn terrain_vertex(unit: vec3f, instance: u32) -> TerrainVertex {
     let raw = round(texel.r * 255.0) * 256.0 + round(texel.g * 255.0);
     var height = raw / 65535.0 * terrain_f32(t + TERRAIN_HEIGHT);
     if (unit.y < -0.5) {
-        height -= terrain_f32(patch + TERRAIN_PATCH_SKIRT);
+        height -= terrain_f32(record + TERRAIN_PATCH_SKIRT);
     }
     var out: TerrainVertex;
     out.position = vec3f(local.x, height, local.y);
