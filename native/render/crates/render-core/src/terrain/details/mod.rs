@@ -20,7 +20,8 @@
 //! A draw's record names a buffer of the core's or of the graph, not one of the host's, so the kind keeps a copy
 //! of the host's buffer in a graph buffer of its own ([`names::SLOTS`]) and copies, device to device, the ranges of
 //! the rows written this frame (and of the rows that draw for the first time), or the whole buffer when the copy is
-//! new or the host's buffer is another. Nothing of the instances crosses the core's memory.
+//! new or the host's buffer is another. Nothing of the instances crosses the core's memory. A buffer that is new
+//! (a grown one, a device's replacement) draws in its first frame ([`plan`]'s two steps).
 //!
 //! # What table 30 has no column for
 //!
@@ -38,6 +39,10 @@
 pub mod feed;
 pub mod layout;
 pub mod plan;
+
+/// The error record's `text_id` of the details' first reason ("td" in its high bytes); the reasons follow in
+/// [`plan::LeftOut`]'s order (rows, buffers), with the count as `arg`.
+pub const LEFT_OUT_TEXT: u32 = 0x7464_0001;
 
 /// The names of the details' graph pass and buffers.
 pub mod names {

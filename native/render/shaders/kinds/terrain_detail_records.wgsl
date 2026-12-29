@@ -80,11 +80,24 @@ struct DetailInstance {
     record: u32,
 }
 
+// A slot outside the buffer, a head outside it, or a row past the frame's records, is an instance of density 0,
+// which `detail_place` shrinks to nothing: a row whose range the host did not write (the core counts and says it)
+// draws nothing, whatever the device answers a read past a buffer's end with.
 fn detail_instance(instance: u32) -> DetailInstance {
-    let at = instance * DETAIL_SLOT_WORDS;
-    let head = detail_slots[at + DETAIL_INSTANCE_HEAD] * DETAIL_SLOT_WORDS;
-    let record = DETAIL_FRAME_WORDS + detail_slots[head + DETAIL_HEAD_ROW] * DETAIL_ROW_WORDS;
     var out: DetailInstance;
+    let slots = arrayLength(&detail_slots);
+    let at = instance * DETAIL_SLOT_WORDS;
+    if (at + DETAIL_SLOT_WORDS > slots) {
+        return out;
+    }
+    let head = detail_slots[at + DETAIL_INSTANCE_HEAD] * DETAIL_SLOT_WORDS;
+    if (head + DETAIL_SLOT_WORDS > slots) {
+        return out;
+    }
+    let record = DETAIL_FRAME_WORDS + detail_slots[head + DETAIL_HEAD_ROW] * DETAIL_ROW_WORDS;
+    if (record + DETAIL_ROW_WORDS > arrayLength(&detail_frame)) {
+        return out;
+    }
     out.local = mat4x4f(
         vec4f(detail_slot_vec3(at), 0.0),
         vec4f(detail_slot_vec3(at + 4u), 0.0),
@@ -110,9 +123,9 @@ fn detail_world(instance: DetailInstance) -> mat4x4f {
 }
 
 // A lattice point's value, 0 to 1: an integer hash (PCG's output step over the two coordinates), so the gusts are
-// the same on every device and at any distance from the origin. (The plugin's Babylon shader hashed with
-// `fract(sin(dot(p, k)) * 43758.5453)`, whose value depends on the device's `sin` and loses its bits as `p` grows
-// with the time: not the reference here, ruling R107.)
+// the same on every device and at any distance from the origin. (The plugin's Babylon shader hashed with the
+// fraction of a large multiple of a sine, whose value depends on the device's `sin` and loses its bits as the
+// lattice point grows with the time: not the reference here, ruling R107.)
 fn detail_hash(p: vec2i) -> f32 {
     var h = bitcast<u32>(p.x) * 747796405u + 2891336453u;
     h = (h ^ bitcast<u32>(p.y)) * 277803737u;

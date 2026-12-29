@@ -4,7 +4,9 @@
 //! **One pass of its own**, [`FRAME_PASS`], before the shadow passes: it uploads the frame's records ([`FRAME`]) and
 //! keeps the instances' buffer ([`SLOTS`]) a copy of the host's, device to device: whole when the copy is new or
 //! the host's buffer is another, else the ranges of the rows written this frame and of the rows that draw for the
-//! first time. A steady frame copies nothing and uploads the records alone.
+//! first time. A steady frame copies nothing and uploads the records alone. (The copy is there because a draw's
+//! record names a buffer of the graph's or the pool's, not a host buffer: with that arm the draws would read the
+//! host's buffer itself, and the copy and its memory would go.)
 //!
 //! **The draws.** In a view, one instanced draw a row of table 30 and submesh of its mesh, of the rows the view's
 //! planes and the kind's distance do not rule out: the row's mesh from the mesh table (its streams bound as a mesh
@@ -28,7 +30,6 @@ use render_device::{BufferCopy, BufferId, Device};
 use render_shader::geometry::GeometryVariant;
 
 use super::mesh::{brings_code, CASTER_HASHED};
-use super::registry::HOST_BUFFERS_MOST;
 use super::streams::VERTEX_BUFFERS;
 use super::{
     key, Buffer, BufferSlot, CasterPlan, DataLayout, DrawRecord, Hook, Hooks, HostBuffer, Instances, Kind, Run,
@@ -43,6 +44,7 @@ use crate::terrain::details::chunks::{CASTER_VERTEX, SURFACE, VARYINGS, VERTEX};
 use crate::terrain::details::layout::{DETAIL_FRAME_WORDS, DETAIL_SLOT_BYTES};
 use crate::terrain::details::names::{FRAME, FRAME_PASS, INSTANCE, SLOTS, WORLDS};
 use crate::terrain::details::plan::{LeftOut, Plan, Row};
+use crate::terrain::details::LEFT_OUT_TEXT;
 use crate::{Capacities, FrameContext, Status};
 
 const INSTANCE_BYTES: u64 = render_shader::geometry::INSTANCE_STRIDE as u64;
@@ -51,50 +53,16 @@ const ERROR_SEVERITY_PASS: u8 = 1;
 /// The ranges one frame copies at most; past them the whole buffer is copied once.
 const COPIES_MOST: usize = 64;
 
-/// The error record's `text_id` of the details' first reason ("td"); the reasons follow in [`LeftOut`]'s order
-/// (rows, buffers), with the count as `arg`.
-pub const LEFT_OUT_TEXT: u32 = 0x7464_0001;
-
-/// The host's buffers as the last frame's setup had them: a camera's draws are planned before any setup
-/// (`passes/scene.rs`' `plan`), where the frame's own list is not to be had, so the plan is built from these, and a
-/// buffer that is new draws from the frame after its first.
-#[derive(Debug)]
-struct Seen {
-    list: [HostBuffer; HOST_BUFFERS_MOST],
-    count: usize,
-}
-
-impl Default for Seen {
-    fn default() -> Self {
-        Seen { list: [HostBuffer::default(); HOST_BUFFERS_MOST], count: 0 }
-    }
-}
-
 /// The buffer of `handle` among `host`, when it is there.
 fn given(host: &[HostBuffer], handle: u32) -> Option<Given> {
     host.iter().find(|buffer| buffer.handle == handle && handle != 0).map(|buffer| buffer.given)
-}
-
-impl Seen {
-    fn take(&mut self, host: &[HostBuffer]) {
-        self.count = host.len().min(self.list.len());
-        self.list[..self.count].copy_from_slice(&host[..self.count]);
-    }
-
-    fn given(&self, handle: u32) -> Option<Given> {
-        given(&self.list[..self.count], handle)
-    }
 }
 
 /// A terrain's details.
 #[derive(Debug, Default)]
 pub struct TerrainDetails {
     plan: Plan,
-    seen: Seen,
     frame_pass: PassId,
-    /// The host's buffer of the frame's instances as this frame's setup was given it; `None`: the host took it
-    /// back, and [`SLOTS`]' copy is all there is.
-    source: Option<Given>,
     /// The host's buffer [`SLOTS`] is a copy of.
     copied: Given,
     /// Bit `row`: [`SLOTS`] holds the row's range as the host last wrote it.
@@ -138,9 +106,8 @@ fn view_surface(plan: &ViewPlan<'_>, material: u32, of_mesh: u16, has_colour: bo
     if bits & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
         variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
     }
-    if bits & surface_flags::NORMAL_MAP_OBJECT_SPACE != 0 {
-        variant |= GeometryVariant::NORMAL_MAP_OBJECT_SPACE;
-    }
+    // (`NORMAL_MAP_OBJECT_SPACE` is not asked for: the template carries the object's frame at the varyings 13 and
+    // 14, where the details' tint is. Only an HLOD proxy's baked atlas is such a map, and no detail draws one.)
     // read with a cutout alone (the variant drops it otherwise)
     if bits & surface_flags::HASHED_ALPHA != 0 {
         variant |= GeometryVariant::ALPHA_HASHED;
@@ -178,11 +145,6 @@ impl TerrainDetails {
     /// The whole copies of the host's buffer and the ranges copied since the core started.
     pub fn copies(&self) -> [u32; 2] {
         self.copies
-    }
-
-    fn build(&mut self, frame: &FrameContext) {
-        let seen = &self.seen;
-        self.plan.build(frame, |handle| seen.given(handle));
     }
 
     /// Reports what the frame left out on the error ring, once a World for each set of counts: `text_id`
@@ -230,13 +192,11 @@ impl TerrainDetails {
                 self.hold(row, false);
             }
         }
-        let Some(source) = self.source else {
-            // the host took its buffer back: the copy holds what it held. A new copy holds zeros, which draw
-            // nothing (a head of density 0)
-            if fresh {
-                self.copied = Given::default();
-                self.held.fill(0);
-            }
+        let Some(source) = self.plan.given() else {
+            // the host did not give the buffer: nothing to copy, and every row is marked (the plan's `resolve`).
+            // The copy is the pass's smallest, past whose end every slot is (the chunks leave those out)
+            self.copied = Given::default();
+            self.held.fill(0);
             return true;
         };
         whole |= self.copied != source;
@@ -245,7 +205,7 @@ impl TerrainDetails {
         if !whole {
             for at in 0..self.plan.rows().len() {
                 let row = self.plan.rows()[at];
-                if self.holds(row.row) {
+                if self.holds(row.row) || !row.inside {
                     continue;
                 }
                 if count == COPIES_MOST {
@@ -292,8 +252,8 @@ impl TerrainDetails {
             self.copies[1] += count as u32;
         }
         for at in 0..self.plan.rows().len() {
-            let row = self.plan.rows()[at].row;
-            self.hold(row, true);
+            let row = self.plan.rows()[at];
+            self.hold(row.row, row.inside);
         }
         true
     }
@@ -369,11 +329,9 @@ impl Kind for TerrainDetails {
             return;
         }
         self.frame_pass = PassId::NONE;
-        // built already where a camera's draws were planned
-        self.build(setup.frame);
-        // this frame's buffers: the copy's source now, and what the next frame's plan is built from
-        self.source = self.plan.buffer().and_then(|(handle, _)| given(setup.host, handle));
-        self.seen.take(setup.host);
+        // built already where a camera's draws were planned; now the frame's host buffers are to be had
+        self.plan.build(setup.frame);
+        self.plan.resolve(given(setup.host, self.plan.handle()));
         // (a frame that draws no detail and left one out still has the pass, which says so)
         let left_out = self.plan.left_out != LeftOut::default();
         if !(self.plan.draws() || left_out) {
@@ -381,10 +339,8 @@ impl Kind for TerrainDetails {
         }
         // a size that follows the rows by powers of two, so that one row more makes no buffer anew
         let words = (self.plan.words().len().max(DETAIL_FRAME_WORDS) as u64).next_power_of_two();
-        let slots = self
-            .plan
-            .buffer()
-            .map_or(DETAIL_SLOT_BYTES, |(_, given)| given.size.next_multiple_of(4).max(DETAIL_SLOT_BYTES));
+        // the copy is the host's buffer's size: a slot past the host's end is past the copy's
+        let slots = self.plan.given().map_or(DETAIL_SLOT_BYTES, |given| (given.size & !3).max(DETAIL_SLOT_BYTES));
         let mut pass = setup.graph.add_pass(FRAME_PASS);
         pass.create_buffer(FRAME, BufferDecl::array(4, words))
             .create_buffer(SLOTS, BufferDecl::new(slots).persistent())
@@ -405,7 +361,7 @@ impl Kind for TerrainDetails {
     }
 
     fn view_draws(&mut self, plan: &mut ViewPlan<'_>) {
-        self.build(plan.frame);
+        self.plan.build(plan.frame);
         if !self.plan.draws() {
             return;
         }
@@ -482,7 +438,7 @@ impl Kind for TerrainDetails {
         let planes = &planes[..count];
         let c = plan.tables;
         for row in self.plan.rows() {
-            if !row.casts || !self.plan.seen(row, planes) {
+            if !row.casts || !row.inside || !self.plan.seen(row, planes) {
                 continue;
             }
             let mut of_mesh = 0u32;

@@ -4,11 +4,17 @@
 //! # What draws
 //!
 //! A row draws when it is `LIVE` with an instance, its terrain's row is live, its mesh's row is live with a vertex
-//! layout the passes know and a submesh, and its instances are in the frame's buffer: the host buffer its
-//! `instances` names, given to the core by the frame before (the cameras' draws are planned before a frame's own
-//! buffers are to be had, so a buffer that is new draws from the frame after its first), with the row's range
-//! inside it. **A frame draws from one buffer**, the first a drawn row names; a row that names another is left
-//! out. What is left out is counted by reason ([`LeftOut`]) and reported once by the kind.
+//! layout the passes know and a submesh, and it names a slot for its first instance. **A frame draws from one
+//! buffer**, the first such a row names; a row that names another is left out.
+//!
+//! **In two steps**, because the cameras' draws are planned before a frame's host buffers are to be had
+//! (`passes/scene.rs`' `plan` runs before any kind's `setup`): [`Plan::build`] chooses the rows from the tables
+//! alone, and the cameras' draws are planned of them; [`Plan::resolve`], in the kind's `setup`, is told the
+//! device's buffer of the frame's handle and marks each row whose range is not inside it (every row when the
+//! buffer was not given). A marked row casts nothing, and what the cameras planned of it draws nothing: the
+//! chunks leave out an instance whose slot is past the buffer's end (`terrain_detail_records.wgsl`'s
+//! `detail_instance`). So a buffer that is new (a grown one, a device's replacement) draws in its first frame.
+//! What is left out is counted by reason ([`LeftOut`]) and reported once by the kind.
 //!
 //! # What a view sees
 //!
@@ -49,10 +55,9 @@ pub const VIEW_PLANES: usize = 6;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LeftOut {
     /// Live rows whose terrain or mesh is not there (a row that is not live, a layout the passes do not know, no
-    /// submesh), or whose range is not inside the buffer.
+    /// submesh), that name no slot, or whose range is not inside the buffer.
     pub rows: u32,
-    /// Live rows whose buffer is not the one the frame draws from. (A buffer the core was not given yet is not
-    /// counted: its rows draw from the next frame.)
+    /// Live rows whose buffer is not the one the frame draws from, or was not given to the core.
     pub buffers: u32,
 }
 
@@ -75,6 +80,8 @@ pub struct Row {
     /// Its instances' slots in the buffer.
     pub first: u32,
     pub count: u32,
+    /// Its range is inside the frame's buffer ([`Plan::resolve`]; true until then).
+    pub inside: bool,
     pub casts: bool,
     /// Its box, origin-relative: min x, y, z, max x, y, z.
     pub bounds: [f32; 6],
@@ -128,14 +135,15 @@ pub(super) fn first_slot(lane: f32) -> Option<u32> {
 /// The frame's details.
 #[derive(Debug, Default)]
 pub struct Plan {
-    /// The frame it was built for, plus one.
+    /// The frame it was built for, plus one; and the frame it was resolved for.
     built: u32,
+    resolved: u32,
     rows: Vec<Row>,
     /// The frame's buffer: the header, then a record a row of table 30 up to the last drawn.
     words: Vec<u32>,
-    /// The host buffer the frame draws from: its handle (0: none) and the device's buffer of it.
+    /// The host buffer the frame draws from: its handle (0: none) and, once resolved, the device's buffer of it.
     handle: u32,
-    given: Given,
+    given: Option<Given>,
     eye: [f32; 3],
     last: Shown,
     /// The instances the drawn rows hold.
@@ -182,9 +190,34 @@ impl Plan {
         &self.words
     }
 
-    /// The host buffer the frame draws from: its handle and the device's buffer; `None` when nothing draws.
-    pub fn buffer(&self) -> Option<(u32, Given)> {
-        (self.handle != 0).then_some((self.handle, self.given))
+    /// The handle of the host buffer the frame draws from; 0 when nothing draws.
+    pub fn handle(&self) -> u32 {
+        self.handle
+    }
+
+    /// The device's buffer of [`Plan::handle`], once [`Plan::resolve`] was told it.
+    pub fn given(&self) -> Option<Given> {
+        self.given
+    }
+
+    /// Tells the plan the device's buffer of the frame's handle, as the host gave it this frame (`None`: it did
+    /// not): the rows whose range is not inside it are marked and counted. Once a frame, after [`Plan::build`].
+    pub fn resolve(&mut self, given: Option<Given>) {
+        if self.resolved == self.built {
+            return;
+        }
+        self.resolved = self.built;
+        self.given = given;
+        for row in &mut self.rows {
+            let end = (u64::from(row.first) + u64::from(row.count)) * DETAIL_SLOT_BYTES;
+            row.inside = given.is_some_and(|given| end <= given.size);
+            if !row.inside {
+                match given {
+                    Some(_) => self.left_out.rows += 1,
+                    None => self.left_out.buffers += 1,
+                }
+            }
+        }
     }
 
     /// The main camera's eye the frame's fade and thinning are measured from.
@@ -245,9 +278,8 @@ impl Plan {
         Some((planes, count))
     }
 
-    /// Builds the frame's rows and words, once a frame. `given` answers the device's buffer of a host buffer's
-    /// handle, as the core was last given it.
-    pub fn build(&mut self, frame: &FrameContext, given: impl Fn(u32) -> Option<Given>) {
+    /// Builds the frame's rows and words from the scene's tables, once a frame.
+    pub fn build(&mut self, frame: &FrameContext) {
         let serial = frame.settings.frame.wrapping_add(1).max(1);
         if self.built == serial {
             return;
@@ -255,7 +287,7 @@ impl Plan {
         self.built = serial;
         self.rows.clear();
         self.words.clear();
-        (self.handle, self.given, self.instances) = (0, Given::default(), 0);
+        (self.handle, self.given, self.instances) = (0, None, 0);
         self.left_out = LeftOut::default();
         let room = Self::words_most(&frame.capacities);
         if !Self::wanted(frame) || self.words.capacity() < room {
@@ -307,10 +339,7 @@ impl Plan {
                 continue;
             }
             let handle = instances[row];
-            let Some(buffer) = given(handle).filter(|_| handle != 0) else {
-                continue;
-            };
-            if self.handle != 0 && self.handle != handle {
+            if handle == 0 || (self.handle != 0 && self.handle != handle) {
                 self.left_out.buffers += 1;
                 continue;
             }
@@ -318,9 +347,6 @@ impl Plan {
             let mesh_row = index_of(mesh[row]) as usize;
             let material_row = index_of(material[row]) as usize;
             let first = first_slot(healthy[row][3]);
-            let inside = first.is_some_and(|first| {
-                (u64::from(first) + u64::from(count[row])) * DETAIL_SLOT_BYTES <= buffer.size
-            });
             let stands = terrain_row != 0
                 && terrain_flags.get(terrain_row).is_some_and(|&bits| bits & terrain_flags::LIVE != 0);
             let meshed = mesh_row != 0
@@ -328,7 +354,7 @@ impl Plan {
                 && mesh_vertex_layout::stride(layouts[mesh_row]).is_some()
                 && submesh_count[mesh_row] != 0;
             let record = DETAIL_FRAME_WORDS + row * DETAIL_ROW_WORDS;
-            if !inside
+            if first.is_none()
                 || !stands
                 || !meshed
                 || material_row >= geometry_flags.len()
@@ -338,7 +364,7 @@ impl Plan {
                 self.left_out.rows += 1;
                 continue;
             }
-            (self.handle, self.given) = (handle, buffer);
+            self.handle = handle;
             if self.words.len() < record + DETAIL_ROW_WORDS {
                 self.words.resize(record + DETAIL_ROW_WORDS, 0);
             }
@@ -363,6 +389,7 @@ impl Plan {
                 material: material_row as u32,
                 first: first.unwrap_or(0),
                 count: count[row],
+                inside: true,
                 casts: flags[row] & terrain_detail_flags::CASTS != 0,
                 bounds: bounds[row],
                 distance: distance[row],
