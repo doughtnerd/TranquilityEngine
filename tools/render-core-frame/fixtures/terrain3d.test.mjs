@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, harnessProject } from "../project.mjs";
 import { writeFiles } from "./instances3d.mjs";
-import { CAMERA, FIXTURE_DIR, TILE, decodeSamples, differences, files, grassWeight, groundAt, groundHeight, layoutProblems, lodLevels, lodMap, objects, tileName } from "./terrain3d.mjs";
+import { CAMERA, FIXTURE_DIR, GRASS, STONES, TILE, WIND, WINDY, decodeSamples, differences, files, grassWeight, groundAt, groundHeight, layoutProblems, lodLevels, lodMap, objects, tileName } from "./terrain3d.mjs";
 
 const read = (path) => readFileSync(join(FIXTURE_DIR, path), "utf8");
 const json = (path) => JSON.parse(read(path));
@@ -110,12 +110,20 @@ test("terrain3d: each terrain file is what the loader reads: myco.terrain@1, 2â
       assert.ok(l.tiling > 0 && /^#[0-9a-f]{6}$/i.test(l.tint));
       assert.ok(existsSync(join(FIXTURE_DIR, assetPath(l.albedo))));
     }
+    // The details: grass on the first layer of every tile. On the windy tile it sways and casts, and stones stand on
+    // the second layer; on the others it is still, casts nothing, and the second layer grows nothing.
+    const windy = ix === WINDY[0] && iz === WINDY[1];
     assert.equal(t.layers[0].details.length, 1);
-    assert.equal(t.layers[1].details, undefined);
     const d = t.layers[0].details[0];
+    assert.deepEqual(d, windy ? { ...GRASS, castShadows: true, wind: 1 } : { ...GRASS });
     assert.equal(d.mesh, "builtin:grass");
-    assert.deepEqual(Object.keys(d), ["mesh", "material", "density", "minWeight", "scale", "maxSlope", "alignToGround", "distance", "colors", "castShadows", "wind"]);
-    assert.ok(d.density > 0 && d.density <= 1000 && d.minWeight >= 0 && d.minWeight <= 1 && d.scale[0] > 0 && d.scale[0] <= d.scale[1] && d.maxSlope <= 90 && d.distance > 0 && d.wind === 0);
+    assert.deepEqual([GRASS.wind, GRASS.castShadows], [0, false]);
+    if (windy) assert.deepEqual(t.layers[1].details, [{ ...STONES }]);
+    else assert.equal(t.layers[1].details, undefined);
+    for (const k of t.layers.flatMap((l) => l.details ?? [])) {
+      assert.deepEqual(Object.keys(k), ["mesh", "material", "density", "minWeight", "scale", "maxSlope", "alignToGround", "distance", "colors", "castShadows", "wind"]);
+      assert.ok(k.density > 0 && k.density <= 1000 && k.minWeight >= 0 && k.minWeight <= 1 && k.scale[0] > 0 && k.scale[0] <= k.scale[1] && k.maxSlope <= 90 && k.distance > 0 && k.wind >= 0 && k.wind <= 1);
+    }
     // The splat: grass and rock weigh to 255 at every texel; both layers hold ground; blue and alpha (layers 2 and 3) hold none.
     let grass = 0, rock = 0;
     for (let i = 0; i < s.samples.length; i += 4) {
@@ -137,9 +145,16 @@ test("terrain3d: each terrain file is what the loader reads: myco.terrain@1, 2â
 test("terrain3d: only what the core frame draws: one cascaded sun, terrain tiles with a grass cutout detail, built-in lit opaque blocks, no post effects, no sky, no water", () => {
   const scene = json("scenes/main.scene.json");
   const components = scene.nodes.flatMap((n) => n.components.map((c) => ({ node: n.name, ...c })));
-  const allowed = ["engine.Transform", "engine.Camera", "engine.PostProcessing", "engine.Light", "engine.Environment", "engine.MeshRenderer", "engine.Terrain"];
+  const allowed = ["engine.Transform", "engine.Camera", "engine.PostProcessing", "engine.Light", "engine.Environment", "engine.MeshRenderer", "engine.Terrain", "engine.WindZone"];
   assert.deepEqual(components.filter((c) => !allowed.includes(c.type)).map((c) => `${c.node}: ${c.type}`), []);
   const of = (type) => components.filter((c) => c.type === type);
+  // One wind zone (nothing drawn: what the windy tile's grass sways in), blowing, with gusts: without gusts the grass
+  // leans and nothing of it depends on the time.
+  assert.deepEqual(of("engine.WindZone").map((c) => c.data), [{ strength: WIND.strength, turbulence: WIND.turbulence, pulseFrequency: WIND.pulseFrequency }]);
+  assert.ok(WIND.strength > 0 && WIND.turbulence > 0 && WIND.pulseFrequency > 0);
+  // The windy tile is in the frame within its grass's distance: the near tile at the camera's right.
+  assert.deepEqual([...WINDY], [1, 0]);
+  assert.ok(CAMERA.position[0] >= WINDY[0] * TILE.size && CAMERA.position[2] < GRASS.distance);
   assert.equal(of("engine.Camera").length, 1);
   assert.deepEqual(of("engine.PostProcessing").map((c) => c.data), [{}]);
   const lights = of("engine.Light").map((c) => c.data);
@@ -187,4 +202,7 @@ test("terrain3d: the README names every tile and object and gives the harness's 
   assert.deepEqual(objects().filter((o) => !readme.includes(`\`${o.name}\``)).map((o) => o.name), []);
   assert.match(readme, /node tools\/render-core-frame\/run\.mjs --project terrain3d/);
   assert.match(readme, /D17a/);
+  // and what a report must show of the details (task D17a part 2), with the run whose clock is not 0
+  assert.match(readme, /## What a report must show of the details/);
+  assert.match(readme, /--no-pause/);
 });

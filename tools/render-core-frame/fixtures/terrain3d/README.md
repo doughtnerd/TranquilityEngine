@@ -2,7 +2,8 @@
 
 A project for the reference harness (`tools/render-core-frame/`, task S0d-1) whose picture on Babylon's path uses only
 what the core frame draws at this milestone: one cascaded sun that casts, the built-in terrain as the ground that
-receives (four tiles, two splat layers, a grass detail), and a few built-in lit opaque blocks and boulders standing on it.
+receives (four tiles, two splat layers, a grass detail; on one tile the grass sways in a wind zone's wind and casts, and
+stones stand on the rock), and a few built-in lit opaque blocks and boulders standing on it.
 It serves the core-frame task **D17a** (terrain patches: the quadtree's levels of detail, the stitched edges, the splat
 blend, the details). Every file here but this README is made by `node tools/render-core-frame/fixtures/terrain3d.mjs`;
 change the script and run it again, never the files. `node --test tools/render-core-frame/` checks that the files are the
@@ -43,8 +44,16 @@ detail a coarse patch loses, so the patch errors are not zero). The camera stand
 (the engine is left-handed: instances3d.mjs `viewAt`, pinned by its test). The sun comes from the camera's upper right
 (it travels to −X), intensity 1.4, cascaded PCF shadows (it casts onto the relief; the terrain
 casts too); an ambient light of 0.3; no image-based light. A tile's splat map weighs the first layer (grass, with the grass
-detail: 6 clumps a square metre where it weighs at least 0.35, to 30 m, no wind) against the second (rock) by a smooth
+detail: 6 clumps a square metre where it weighs at least 0.35, to 30 m) against the second (rock) by a smooth
 function of the world position, so the blend crosses the tiles' edges.
+
+**The details** (core-frame task D17a part 2). The picture's two halves hold the two cases. On `tile-0-0` (the left
+half) the grass is still (`wind` 0) and casts nothing, and so it is on the far tiles, whose grass is out of range. On
+`tile-1-0` (the right half) the grass sways (`wind` 1) and casts, and the rock layer grows stones: `builtin:cube` with
+the boulders' material, 0.25 to 0.5 m, one in five square metres where the rock weighs at least 0.6, to 40 m, casting,
+still. A `WindZone` node (`Wind`) blows along +X, the screen's right: 4 m/s, turbulence 0.5, a swell every 5 s. The
+camera is 6 m inside the tiles' south edge, so the grass's last metres (it shrinks away over 24 to 30 m from the
+camera) and the ground past them are both in the frame.
 
 **Levels of detail.** The nearest tiles' near patches are the finest the tree has, the farthest tiles are one patch each,
 and the ones between differ: the layout check estimates them with a port of `quadtree.ts`'s split rule (`lodLevels`; the
@@ -56,7 +65,7 @@ them, and level 0 (the whole tile one patch) for the far tiles.
 | Object | Kind | What it tests |
 |---|---|---|
 | `tile-0-0` | `Terrain`, key [0, 0], at (0, 0, 0) | the near tile at x 0 to 128 (the screen's left half): the finest patches near the camera, grass and rock |
-| `tile-1-0` | `Terrain`, key [1, 0], at (128, 0, 0) | the near tile at x 128 to 256 (the right half); it shares an edge with `tile-0-0` that runs away from the camera |
+| `tile-1-0` | `Terrain`, key [1, 0], at (128, 0, 0) | the near tile at x 128 to 256 (the right half); it shares an edge with `tile-0-0` that runs away from the camera; its grass sways and casts, its rock grows stones |
 | `tile-0-1` | `Terrain`, key [0, 1], at (0, 0, 128) | the far tile, patches coarse and one level: the stitched edges against the near tiles |
 | `tile-1-1` | `Terrain`, key [1, 1], at (128, 0, 128) | the farthest tile |
 | `near-block` | cube, tipped 30° | a 1.4 m block 9 m out |
@@ -74,5 +83,58 @@ falls in the frame at both stations.
 
 Nothing the core frame does not draw at this milestone: no transparency (the grass is a cutout), no post effects, no
 particles, no sky, no water, no UI, no local lights, no `TerrainCollider` (no physics), no baked lighting (`contributeGI`
-off), no normal or height-mask map on the layers, no model details (grass is the built-in clump). The project has no
+off), no normal or height-mask map on the layers, no model details (the details' meshes are the built-in clump and cube). The project has no
 `bootstrap` and no `graphics`: the harness starts the default World paused and adds its tiers.
+
+## What a report must show of the details
+
+Nothing in the repository's tests runs the details' shaders (naga checks that they are valid, the host tests that the
+rows, the instances and the draws are the ones meant): what they look like is this section's to show, on a machine
+with a GPU. Two runs, the second with a clock that is not 0:
+
+```sh
+node tools/render-core-frame/run.mjs --project terrain3d                       # the clock held at 0
+node tools/render-core-frame/run.mjs --project terrain3d --no-pause --warm 90 --out test-results/render-core-frame-terrain3d-time
+```
+
+The first run starts the World paused: `Time.time` is 0 in every frame. The second lets the clock run for 90 frames
+(about a second and a half) and stops it there, so every capture of a load is taken at one time that is not 0; the
+loads stop a frame or two apart, and the report says where a capture's `Time.time` is not the first capture's. In both, `report.txt` and the `canvas.png` of the core's first capture at
+`scene` (and the difference images under `diff/`) must show:
+
+1. **Grass present.** In the core's `scene/colour` picture the ground within 30 m of the camera has blades on its
+   grass (not on its rock), in both halves, tinted from green (`#7fae4a`) to dry (`#b9b565`) blade by blade. The
+   core against Babylon on `scene_colour` and `finish` is far under what the same row read before this task (when the
+   core drew bare ground there). In the left half the blades stand where Babylon's stand: the instances are the
+   plugin's own, the same on both paths.
+2. **Stones present**, in the right half only, on the rock: small grey cubes to 40 m, lit as the boulders are.
+3. **Absent past the distance.** No blade stands past 30 m from the camera and no stone past 40 m, on either path;
+   over the last 6 m (24 to 30 m) the blades shrink towards their roots instead of ending in a line, and from 7.5 m
+   out fewer of them are kept (the kept share falls to 0.35 of the tier's at 30 m), each shrinking away in its turn.
+   A straight edge of full-height grass at 30 m, or blades that end at a tile's or a 64 m chunk's edge, is a fault.
+4. **Swaying only where it is asked, and only with the clock.** The left half's grass stands upright in both runs.
+   The right half's leans towards the screen's right (the wind's way) in both. In the first run (clock 0) every
+   capture of the core is the same picture: the core against itself reads 0 on every target, as it did before. Between
+   the two runs the right half's blades differ (the gusts and each blade's flutter have moved on) and the left
+   half's, the stones and the ground do not: compare the two runs' `canvas.png`. In the second run the loads' clocks
+   differ by a frame or two, so there the right half's grass may differ between loads, on both paths; within a load
+   the core against itself still reads 0.
+5. **Not Babylon's gusts.** In the right half each blade's tip leans about a quarter of its height, and by a little
+   more or less than Babylon's (a tenth of its height where the two gusts differ most by one's whole swing, mostly
+   far less): the core reads its gusts from an integer hash where Babylon's shader takes
+   the fraction of a large sine, which differs between devices (ruling R107; `layouts.md` §23). The difference
+   images show it as thin outlines along the right half's blades and nowhere in the left half. Blades that lean the
+   other way, lie flat, or stretch are a fault.
+6. **Shadows on the relief.** In the `scene/shadows` set the cascades that cover the near ground hold the right
+   half's blades and stones (the core's `shadow.cascades` layers against Babylon's maps: the blades are there on both,
+   and absent from both in the left half), and the lit picture has the stones' shadows on the ground beside them and
+   the grass's ground darker between its blades in the right half only. No shadow of a blade stays behind in a later
+   capture or in the second run: a detail is a mover, drawn into a cascade's moving layer every frame, never into the
+   layer the cache keeps (`layouts.md` §23), so a shadow that lags its blade is a fault. The grass's shadows end
+   where the grass does (30 m from the camera, in every cascade: a shadow map's grass is thinned and faded by the
+   main camera's distance, as the picture's is).
+7. **Nothing said.** Neither run's notes hold a warning that names the terrain or its details (before this task the
+   core frame said once that it does not draw a terrain's details), nor an error of the core's.
+
+What these runs do not show: motion vectors (the fixture's sets are `shadows` and `colour`, and the clock is stopped
+before a capture, so the grass's velocity is 0 in every one), and the grass in motion from frame to frame.

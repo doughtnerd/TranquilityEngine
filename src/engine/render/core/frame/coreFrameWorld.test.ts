@@ -139,7 +139,7 @@ const EVERYTHING_HELD = [
   "particles",
   "lines",
   "decals",
-  // (a terrain is drawn: task D17a part 1; this one has no details, so `terrainDetails` is not said)
+  // (a terrain and its details are drawn: task D17a, parts 1 and 2)
   "water",
   "probeVolumes",
   "sky",

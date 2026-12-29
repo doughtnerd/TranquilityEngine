@@ -252,6 +252,14 @@ export interface FrameInputs {
   morphWeightCount?: number;
   crowdAgentCount?: number;
   terrainPatchCount?: number;
+  /**
+   * The terrain details' wind this frame (task D17a part 2; `FrameSettings.detail_wind` and `detail_pulse`): its
+   * direction x and z (a unit vector in the ground plane), its strength and its turbulence, and the gusts a second.
+   * Set by the details' writer in its `prepare` (`frame/terrainDetails.ts`). Unset, 0: still air. The host clears them
+   * before each frame's `prepare`.
+   */
+  detailWind?: ArrayLike<number> | undefined;
+  detailPulse?: number;
 }
 
 /** What `frame` is told of the frame: the rest of `FrameInputs` is the feeds'. */
@@ -674,6 +682,8 @@ export class CoreHost {
     c.lights = c.lodGroups = c.paletteJoints = 0;
     c.morphWeights = c.crowdAgents = c.terrainPatches = 0;
     s.morphWeightCount = s.crowdAgentCount = s.terrainPatchCount = 0;
+    s.detailWind = undefined;
+    s.detailPulse = 0;
     c.skinInstances = c.staticBlocks = c.clusterModels = c.clusterPages = c.crowdArchetypes = c.terrains = c.terrainDetails = c.lightmaps = 0;
     s.frame = clock.frame;
     s.dt = clock.dt;
@@ -848,6 +858,9 @@ export class CoreHost {
     data.setFloat32(settingsAt + f.cascadeLambda.offset, settings.cascadeLambda ?? 0, true);
     data.setFloat32(settingsAt + f.cascadeBlend.offset, settings.cascadeBlend ?? 0, true);
     data.setFloat32(settingsAt + f.shadowCasterThreshold.offset, settings.shadowCasterThreshold ?? 0, true);
+    const wind = settings.detailWind;
+    for (let i = 0; i < 4; i++) data.setFloat32(settingsAt + f.detailWind.offset + i * 4, wind?.[i] ?? 0, true);
+    data.setFloat32(settingsAt + f.detailPulse.offset, settings.detailPulse ?? 0, true);
 
     // Every status but Ok is a frame the core skipped, not only a refusal of memory.
     this.refused = memory.call.frame_begin(at, settingsAt) !== STATUS_OK;

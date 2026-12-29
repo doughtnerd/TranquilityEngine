@@ -4485,3 +4485,151 @@ as the early phase's is (words 4 to 6).
 
 `tools/render-core-frame/fixtures/clustershadows3d/`: a cluster ball in view, one mirrored, and one above the frame
 at every station whose shadow is in it. Its README says what the laptop report must show.
+
+## 23. A terrain's details (task D17a part 2; no revision)
+
+The grass and the scattered meshes of the Terrain plugin's detail kinds: the kind of key 10
+(`passes/kinds/terrain_details.rs`, `terrain/details/`), table 30 (a row a 64-metre chunk of one kind and one mesh
+of it), `shaders/kinds/terrain_detail_*.wgsl`. `ABI_VERSION` does not move. Babylon's `terrain/detailDrawing.ts`
+and `detailMaterial.ts` are what it replaces.
+
+### Who does what
+
+The plugin places the instances on the CPU, a chunk at a time, near the main camera, and hands a chunk over when
+it changed (`TerrainDetailsPort.setChunk`). The host half (`frame/terrainDetails.ts`) keeps them in one host buffer
+and writes table 30. The core culls the rows against a view's planes and the kind's distance, and draws each kept
+row with one instanced draw a submesh; the vertex stage reads an instance by its index, bends it by the wind,
+thins it and fades it.
+
+### The instances: one host buffer of 16-word slots
+
+| Slot | Words |
+|---|---|
+| 0 | zeros (no row's) |
+| a row's head | 0 the row's index in table 30 (u32); 1 the kind's sway, 0 to 1; 2 the tier's density, the share kept near the camera; 3 the mesh's height in mesh units (f32); the rest 0 |
+| an instance | the plugin's matrix, column-major, in the terrain's own space; its four `w` lanes hold: word 3 the thinning random (f32), 7 the colour noise (f32), 11 the slot of its row's head (u32), 15 zero |
+
+A row's range is its head, then its instances. The row (table 30) says where: `instances` the host buffer's
+handle, `instance_count`, and **`healthy`'s fourth lane the slot of its first instance** (a whole number, 2 or
+more). `material` is the first row of a run, one a surface of the mesh (a submesh draws with `material + slot`, as
+a batch's does). A slot is 64 bytes: the ABI's comment on the column says 80 (a matrix and a vec4); the four `w`
+lanes of an affine matrix hold the vec4 and the head's slot instead, so an instance is read with one index and
+nothing is padded.
+
+**When it is written.** The host half writes a chunk's range when the plugin hands the chunk, and when the buffer
+is another (grown, or the device replaced): never in a steady frame (`terrainDetails.test.ts` spies the port's
+`write`). It writes the chunk's rows in the same frame, because that is what the core goes by: a draw's record
+cannot name a host buffer, so the kind keeps a **copy on the device** (`terrainDetails.slots`, a graph buffer kept
+from frame to frame) and copies, device to device, the range of each row written this frame, or the whole buffer
+when the copy is new or the host's buffer is another (more than 64 ranges in a frame: the whole). Nothing of the
+instances crosses the core's memory. The buffer starts at 4,096 slots and doubles until what lacks fits its new
+tail, to the device's `maxStorageBufferBindingSize` and 2²⁴ slots; past that the chunks without room are not drawn
+and it is said once. Ranges are first-fit with joining (`terrainDetailSlots.ts`' `SlotRanges`).
+
+The copy doubles the instances' memory on the device. It is there because `ViewPlan`'s draws name graph and core
+buffers only (the seam's gap, below).
+
+### The frame's records
+
+`terrainDetails.frame`, the kind's first data buffer: 20 words of header (the main camera's eye and the time; the
+same of the frame before, that eye in this frame's render space; the wind's direction, strength and turbulence,
+and the frame before's; the pulse and the one before; the render origin's x and z), then 16 words a row of table
+30 by row index: the terrain's corner (table 28's origin), the mesh's geometry flags, the kind's distance, and the
+two tints. The wind comes in `FrameSettings.detail_wind` and `detail_pulse`, which the host half sets in its
+`prepare` (and `CoreHost.beginFrame` writes: it wrote neither before this task).
+
+### The wind, and the position before (R138, K30)
+
+`detail_place` (`terrain_detail_records.wgsl`) bends a vertex by the square of its height along the mesh: the
+wind's strength, a gust (value noise that travels with the wind, and a pulse) and a flutter of the instance's own,
+by the kind's sway; the tip is lowered by what the arc takes. The gust is read at the instance's place in the
+world (the render origin added), so a rebase moves no gust.
+
+- **The previous position is what the frame before drew**: the same function with the header's `PREV` words (that
+  frame's eye, time, wind and pulse). The header's history follows when the frame's number is the last one's
+  successor and the time went on by 0 to 0.25 s; after a gap (a pause, a jump of the clock, the first frame) the
+  previous words are this frame's, so the velocity is the camera's alone and nothing streaks.
+- **The rest position** handed to the surface stage is the unbent vertex: a hashed fade hashes it (K30).
+- **The gust's hash is an integer hash** (PCG's output step). Babylon's shader takes the fraction of a large
+  multiple of a sine, whose value depends on the device's `sin` and loses its bits as the lattice point grows with
+  the time: wrong as a reference (R107). The shape of the sway is otherwise Babylon's; a blade's lean differs from
+  Babylon's by the gust's noise alone.
+
+### Thinning and the distance fade
+
+Both are measured from the **main camera's eye** (the first geometry pass's view), in every view and every shadow
+map. The fade shrinks an instance towards its origin over the last fifth of the kind's distance. The thinning
+keeps the instances whose random is under a share that falls from the tier's density at a quarter of the distance
+to 0.35 of it at the end, each over a band of 0.04 of the random, so an instance shrinks away and never pops. The
+plugin has already dropped the instances over the tier's density on the CPU. A row past its kind's distance from
+the eye is not drawn at all.
+
+### Casters (R136, R137)
+
+A row of a kind that casts is drawn into a shadow map **only in the passes that draw movers**
+(`which != STILL`), every frame. `terrain::details::feed::DetailFeed` is a `CasterSource`: each frame it tells the
+shadow plan the details as movers (a box a terrain that has casting rows) and the boxes of the frame before as
+touched. So:
+
+- a kept (still) layer never holds a detail: what thins and fades with the camera, and sways with the time, is
+  not in anything the cache keeps, and a kept layer stays true whatever the camera does (R137);
+- a shadow map's grass is the picture's grass: the same instances kept by the same distances from the main
+  camera. That depends on the main camera on purpose. R136's rule (a shadow map's patches do not depend on the
+  camera) is for what the cache keeps; a detail is in none of it. A shadow of grass that the picture does not draw
+  would be a shadow of nothing.
+
+The cost is that grass which casts is drawn into its cascades' moving layers every frame, wind or none.
+
+### What is left out, and counted
+
+`Plan::left_out`: live rows with no live terrain, no live mesh with a known layout and submeshes, or instances
+outside their buffer (`rows`); a buffer the device does not have (`buffers`). Each is said once while it lasts
+(`LEFT_OUT_TEXT`, `0x7464_0001` and the reason; `listShort.ts` has no words for them yet, nor is it this task's).
+The host half writes a row live only when its terrain's row is, its mesh's bytes are with the core and its
+material run is made, so the engine's own frame says none (`terrainDetails.test.ts` counts the core's errors).
+
+### K37
+
+`Results::terrain_drew` fills `Diagnostics.terrain_patches` and `terrain_tiles` from the terrain kind's
+`Plan::drawn` (`tests/terrain_drawn.rs`).
+
+### The host half
+
+`frame/terrainDetails.ts` (`TerrainDetailRows`, made by `terrainRows.ts`' drawer and driven by its row writer) is
+the plugin's `TerrainDetailsPort`:
+
+- **Meshes and materials.** A detail kind's mesh is given rows of its own in tables 3 and 4 (the built-in clump
+  from `TerrainBuiltinOptions.grass`, or a model's meshes), shared by the kinds that name it, and a material run
+  from `materialRuns` (the kind's material, or a model's own). The clump with no material is a white, rough,
+  two-sided surface with vertex colours; with a material asset it takes the asset's surface and stays two-sided. A
+  model already drawn by a `MeshRenderer` has its bytes on the device twice: a detail is not a drawable, and the
+  mesh rows of drawables are their feed's to free.
+- **Its terrain.** `createDetails(name)` gives no word of which terrain the details are of; the plugin makes a
+  terrain's drawing and then its details, and the drawer pairs them in that order. The details' rows are live only
+  while the terrain's row is (`terrainDetails.terrain.test.ts`).
+- **A turned or scaled terrain** is drawn upright at its corner (table 28 holds an origin), as the terrain itself.
+
+### What table 30 lacks (the next revision's to decide)
+
+A column for a row's first instance (it lives in `healthy.w`); the kind's sway and the tier's density (the head
+slot); the count of a row's material run. With them a row would need no head slot, and an instance no word 11. The
+seam lacks: a draw record that names a host buffer (the copy on the device would go), and
+`createDetails` saying its terrain.
+
+### What a worker must carry (W12b)
+
+Table 30, with its `instances` column mapped through the worker's buffer handles (`worker/workerAssets.ts`'
+`TableHandles`, as table 26's `clips`), and a row written again when its handle maps. The settings block's wind
+already crosses with the block. The instances' bytes cross through `coreBuffers`' port as any host buffer's.
+
+### The fixture
+
+`tools/render-core-frame/fixtures/terrain3d/`: its near right tile's grass sways in a wind zone and casts, and
+its rock grows stones; the left tile's grass is still and casts nothing. Its README's "What a report must show of
+the details" lists the two runs (the clock at 0, and `--no-pause`) and what each must show.
+
+### What the kind adds to every frame
+
+Three bind group layouts a device (`*/layout/kind` of the three families: the kind states two data buffers), which
+the pinned null-device log counts, and no draw without a detail row. A detail's draws are the kind's own, never a
+batch: the instance cull does not claim them, and they are tested against no depth pyramid.

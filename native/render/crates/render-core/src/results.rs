@@ -320,6 +320,9 @@ pub struct Results {
     world: u32,
     /// The indirect draws the last frame recorded, every pass (`Diagnostics.indirect_draws`; [`Results::drew`]).
     indirect_draws: u32,
+    /// The frame the terrain kind last drew in, the cameras' patches it drew and the terrains with one
+    /// (`Diagnostics.terrain_patches`, `terrain_tiles`; [`Results::terrain_drew`]).
+    terrain: (u32, u32, u32),
 }
 
 /// Which World of the host's a memo of what was said is of: whoever keeps one beside [`Results`] (a full key table, a
@@ -355,7 +358,15 @@ impl Results {
             names: Default::default(),
             world: 0,
             indirect_draws: 0,
+            terrain: (0, 0, 0),
         }
+    }
+
+    /// Keeps what frame `frame` drew of the terrains (the review's K37; `terrain::plan::Plan::drawn`): the patches
+    /// of the cameras' list it drew and the terrains with one. Told by the terrain's kind in each frame its pass
+    /// runs; a frame it does not run in reads 0 (the diagnostics compare the frame).
+    pub(crate) fn terrain_drew(&mut self, frame: u32, patches: u32, tiles: u32) {
+        self.terrain = (frame, patches, tiles);
     }
 
     /// Keeps what the frame's passes recorded of indirect draws (task F25b; `passes::Drawn::indirect_calls`): told
@@ -481,6 +492,9 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 /// - `skinned_vertices` (layout revision 11's word, filled by task D14b): the vertices the last frame's skin kernel
 ///   deformed, those of the instances a view or a shadow map drew (`passes::kinds::Skin::skinned_in`); 0 for a frame
 ///   the kernel did not run in;
+/// - `terrain_patches`, `terrain_tiles` (layout revision 11's words, filled by task D17a): the patches of the
+///   cameras' list the last frame drew and the terrains with one (`terrain::plan::Plan::drawn`); 0 for a frame the
+///   terrain's pass did not run in (no terrain, or the core did not draw the passes);
 /// - `rows_live_high`, by table id less 16: the live rows of the fog volume table (16); 0 for the overlay's two lists
 ///   (17 and 18), whose filled rows the layout gives the core no count of.
 pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
@@ -546,6 +560,10 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         reserved_kinds: [cluster_shadows[0], cluster_shadows[1], 0, 0],
         // (task D14b, K43) the vertices the last frame's skin kernel deformed: those of the instances it drew
         skinned_vertices: passes::kinds::Skin::skinned_in(core),
+        // layout revision 11's words, filled by task D17a (the review's K37): what the last frame drew of the
+        // terrains; 0 for a frame the terrain's pass did not run in
+        terrain_patches: if rings.terrain.0 == settings.frame { rings.terrain.1 } else { 0 },
+        terrain_tiles: if rings.terrain.0 == settings.frame { rings.terrain.2 } else { 0 },
         ..Diagnostics::default()
     };
     match record.encode_into(out) {

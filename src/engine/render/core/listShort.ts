@@ -11,6 +11,9 @@
  * - **What the frame's crowds left out** (`passes/kinds/crowd_shadow_cull.rs`' `say`, `crowds/plan.rs`' `LeftOut`):
  *   {@link CROWD_TEXT} plus the reason. These are fixed limits, or rows that name what is not there; no capacity.
  *
+ * - **What the frame's terrain details left out** (`passes/kinds/terrain_details.rs`' `say`, `terrain/details/plan.rs`'
+ *   `LeftOut`): {@link DETAILS_TEXT} plus the reason. Rows that name what is not there; no capacity.
+ *
  * - **What a view's cluster culls had no room for** (`clusters/drops.rs`), of code `STATUS_MEMORY_REFUSED`:
  *   {@link CLUSTERS_TEXT} plus the cause. Fixed rooms as well.
  *
@@ -68,11 +71,20 @@ const CLUSTERS: readonly Short[] = [
   ["the clusters' draw queue was", "clusters", "late phase; a view has room for 131,072"],
 ];
 
+/** The error record's `text_id` of the terrain details' first reason ("td"); the reasons follow in {@link DETAILS}' order. */
+const DETAILS_TEXT = 0x74640001;
+
+/** What a frame's terrain details leave out, by reason (`LeftOut`'s order). */
+const DETAILS: readonly Short[] = [
+  ["the terrains' details were", "rows of details", "their terrain or mesh is not there, they name no slot, or their range is not inside the instances' buffer"],
+  ["the terrains' details were", "rows of details", "their buffer of instances is not the one the frame draws from, or was not given to the core"],
+];
+
 /** What an error record of `code` and `textId` says was left out, with its count `count`; null for any other record. */
 export function listShortText(code: number, textId: number, count: number): string | null {
   const s =
     code === STATUS_BAD_ARGUMENT
-      ? (LISTS[textId - LIST_SHORT_TEXT] ?? CROWDS[textId - CROWD_TEXT])
+      ? (LISTS[textId - LIST_SHORT_TEXT] ?? CROWDS[textId - CROWD_TEXT] ?? DETAILS[textId - DETAILS_TEXT])
       : code === STATUS_MEMORY_REFUSED
         ? CLUSTERS[textId - CLUSTERS_TEXT]
         : undefined;

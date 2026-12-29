@@ -259,6 +259,15 @@ describe("Results.readErrors: what the host says of the error ring", () => {
     expect(said([MEMORY, 0x636c0003, 1], [MEMORY, 0x636c000d, 1]).every((line) => line.includes("severity 1, text "))).toBe(true);
   });
 
+  it("says what the terrains' details left out by name (the ids `render-core`'s `tests/terrain_details_frame.rs` pins)", () => {
+    const lines = said([BAD, 0x74640001, 3], [BAD, 0x74640002, 2], [BAD, 0x74640003, 1]);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain("the terrains' details were cut short: 3 rows of details were left out of the frame (their terrain or mesh is not there");
+    expect(lines[1]).toContain("2 rows of details were left out of the frame (their buffer of instances is not the one the frame draws from");
+    // the id after the last reason has no words
+    expect(lines[2]).toContain("severity 1, text ");
+  });
+
   it("says an error the core has words for in them: a refusal by its material's name (P11, P12)", () => {
     const words = new Map([
       [0x72650000, "the pipeline colour/scene/main was not made: a rule"],

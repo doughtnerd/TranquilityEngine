@@ -82,7 +82,13 @@ use render_shader::geometry::GeometryVariant;
 /// `gbuffer/layout/material-arrays`, `shadows/layout/material-arrays`, `localShadows/layout/material-arrays`). The
 /// text was compared before and after: those six `MadeRecord`s more (30 lines), every count below the same. Shown
 /// too by stating neither for the kind: the digest was then the one before (`0x225a_4237_7add_fb78`).
-const GOLDEN: u64 = 0x3f9b_0bb2_d022_ab79;
+///
+/// Task D17a part 2 pinned it again for three layouts, not for a draw: the details' kind states two data buffers
+/// the vertex stage reads (the frame's records and the instances), which no kind did, so each of the three
+/// `*/layout/kind` families has one layout more. The text was compared before and after: those three `MadeRecord`s
+/// more (15 lines), and the ids of the objects made after them higher; every count below is the same (the digest
+/// before was `0x3f9b_0bb2_d022_ab79`).
+const GOLDEN: u64 = 0x7fdb_abc1_aad3_ed23;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).

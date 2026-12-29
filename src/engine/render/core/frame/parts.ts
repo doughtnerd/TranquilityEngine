@@ -37,7 +37,7 @@ registerDraws(() => import("./draws").then((m) => m.draws)); // F10
  *
  * The terrain's half is two lines (task D17a part 1): a drawer's feature only runs in the render features' sync, and
  * the terrain's capacities, patch count and patch list need a row writer's steps around `frame_begin`. Its details
- * (grass, scattered meshes) are part 2: said once by the "cannot draw yet" table's `terrainDetails` row.
+ * (grass, scattered meshes) are the same drawer's (`terrainDetails.ts`, part 2), with no line of their own.
  */
 registerBuiltinDrawer("terrain", () => import("./terrainRows").then((m) => m.terrainDrawer)); // D17a
 registerBuiltinDrawer("skinning", () => import("./skinDrawer").then((m) => m.skinDrawer)); // D14
