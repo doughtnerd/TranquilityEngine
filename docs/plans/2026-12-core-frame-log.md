@@ -2439,6 +2439,23 @@ their own entries above.
   its limit alone fails under any load (the second such in this wave, after `WorldPartition.test.ts`).
   tsc clean three times; node 440 passed, 2 skipped; names clean; wasm 2,672,721 bytes. Spot-check: K65's
   generation branch removed fails its test (restored). **Nothing of it was seen on a GPU.**
+- **Wave 4 cut (2026-12-29) from a survey of what the exit needs built first**
+  ([survey](2026-12-core-frame-cm3-wave4-survey.md), [briefs](2026-12-core-frame-cm3-wave4-briefs.md), R155 to
+  R157): F12 needs no Rust (the timing tool runs the core's own frame; it lacked a profile mode); neither
+  timed row uses clusters or crowds; terrain, skinning and the GPU cull had no smoke case on the page and
+  seven kinds none in the worker; two kinds had no fixture. **Merged so far, none of it run in a browser:**
+  X5 (`tools/render-core-frame/all.mjs`: export and run every fixture, one table; 11 tests), X4 (18 smoke
+  cases in `tests/e2e/render-core-x4-{kinds,clustershadows}.spec.ts` and W12a; `tsc -p tsconfig.node.json`
+  clean), X2 (`tools/render-core-timing/run.mjs --profile`: each stage's share of the core's CPU time and a
+  draw table against Babylon at four path frames; 117 tests; it uses the Engine's `_setTiming`, `@internal`,
+  as the tool uses its other underscored methods). Node tests of both tools on the merged result: 194
+  passed. Spot-checks: the runner's exit code and the profile's setup figure, each broken, fail 3 tests.
+  **The coordinator's mistake, corrected before any merge:** R156 and X4's brief let a Playwright spec read
+  the surface's diagnostics, which `tests/e2e/README.md` forbids; X4 flagged it and reworked its cases to
+  captures and `Graphics.frameStats`' keys. **A lesson:** a brief that grants a way to read something is
+  checked against the test folder's own README first. What it costs: a spec cannot tell that a kernel ran
+  (the GPU cull from the CPU's, a cluster's shadow from a stand-in's); only the tools print the counters,
+  unless the owner gives them public keys.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
