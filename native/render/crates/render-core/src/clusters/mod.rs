@@ -88,7 +88,8 @@ fn early_of(kinds: &mut BuiltIn) -> &mut ClustersEarly {
 
 /// The clusters' shadow counters of `core`'s kinds (R141; task D8b4): the cluster instances drawn into cascades,
 /// as last read back, and the cascade layers the clusters drew into in the last frame
-/// ([`ClustersEarly::shadow_stats`]). `Diagnostics.reserved_kinds`' words 0 and 1 (`results::diagnostics`).
+/// ([`ClustersEarly::shadow_stats`]). `Diagnostics.cluster_shadow_instances` and `cluster_shadow_layers`
+/// (`results::diagnostics`).
 pub fn shadow_counted(core: &mut crate::Core) -> [u32; 2] {
     early_of(core.passes.kinds_mut()).shadow_stats()
 }

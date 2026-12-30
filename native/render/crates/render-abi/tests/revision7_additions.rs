@@ -566,7 +566,7 @@ const FIELDS: &[Field] = &[
     field(44, &FrameSettings::DESC, "occlusion_buffer", U8, 1, 254),
     field(44, &FrameSettings::DESC, "occlusion_views", U8, 1, 255),
     field(50, &FrameSettings::DESC, "particle_quality", U8, 1, 256),
-    field(50, &FrameSettings::DESC, "reserved_byte", U8, 1, 257),
+    field(50, &FrameSettings::DESC, "reserved_bytes", U8, 1, 257),
     field(51, &FrameSettings::DESC, "fog_light", F32, 4, 260),
     // revision 7 left 60 reserved words at 276; revision 8 took the first (revision8_additions.rs)
     // #45: the two records the occlusion exports read

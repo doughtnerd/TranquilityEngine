@@ -167,8 +167,8 @@ const FIELDS: &[Field] = &[
         292,
     ),
     // revision 11 took eight more (revision11_additions.rs), revision 12 two (revision12_additions.rs), revision 14
-    // two (revision14_additions.rs)
-    (5, &FrameSettings::DESC, "reserved", U32, 43, 344),
+    // two (revision14_additions.rs), revision 15 four (revision15_additions.rs)
+    (5, &FrameSettings::DESC, "reserved", U32, 39, 360),
     (8, &FrameSettings::DESC, "max_frames_in_flight", U8, 1, 63),
 ];
 

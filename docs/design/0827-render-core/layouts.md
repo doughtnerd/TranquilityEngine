@@ -14,7 +14,8 @@ yet): `ABI_VERSION` `0xffbc4a4b`; then to **layout revision 10** by milestone CM
 revision 12 yet): `ABI_VERSION` `0x634ed689`; then to **layout revision 13** by milestone CM3's seam S0j
 (section 24): `ABI_VERSION` `0xdf9e2d41`; then to **layout revision 14** by milestone CM3's seam S0k (section 25):
 `ABI_VERSION` `0xc2957da5`, amended in place after run 1 on a GPU (the detail flag `KEEPS_NORMALS`; nothing shipped
-revision 14 yet): `ABI_VERSION` `0x69e90505`.
+revision 14 yet): `ABI_VERSION` `0x69e90505`; then to **layout revision 15** by milestone CM4's task S2
+(section 26): `ABI_VERSION` `0x893ab733`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -35,12 +36,14 @@ revision 14 yet): `ABI_VERSION` `0x69e90505`.
   ([wave 3's briefs](../../plans/2026-12-core-frame-cm3-wave3-briefs.md), "S0j"), section 24
   (`revision13_additions.rs`); revision 14 is CM3's seam S0k
   ([wave 4's briefs](../../plans/2026-12-core-frame-cm3-wave4-briefs.md), "S0k"), section 25
-  (`revision14_additions.rs`).
+  (`revision14_additions.rs`); revision 15 is [milestone CM4](../../plans/2026-12-core-frame-cm4.md)'s task S2,
+  section 26 (`revision15_additions.rs`).
 - **Additive.** Every revision after the proof only adds: a new column goes after its table's last, a new record
   field after its record's last or into its reserved words, a new bit takes a free bit, a meaning that changes takes
   a new name. So every offset, index and bit of a revision is where the revision before put it. `ABI_VERSION` is a
-  hash over every descriptor's names, types and order, so no module built for one revision is read as another.
-- **The `Rev` column** names the revision that added a row: 6 to 14. Empty: one of the proof's revisions, 1
+  hash over every descriptor's names, types and order, so no module built for one revision is read as another. (One
+  field has moved: revision 15 widened `FrameSettings.tier_flags`, which could not stand at its odd offset; section 26.)
+- **The `Rev` column** names the revision that added a row: 6 to 15. Empty: one of the proof's revisions, 1
   to 5, which `proof-layouts.md` marks one by one.
 
 ## 1. The rules every layout follows
@@ -68,11 +71,11 @@ revision 14 yet): `ABI_VERSION` `0x69e90505`.
 
 ## 2. Tables
 
-Thirty-one tables. 1 to 9, 14 to 16, 19 and revision 11's 21, 23 to 26, 28, 30 and 31 are written by TypeScript
-(25's last two columns by the core); 10 to 13 by the core; 17, 18, 20, 22, 27 and 29 are lists TypeScript rewrites
-each frame. Row tables are 1 to 5, 7 to 9, 14 to 16, 19, 21, 23 to 26, 28, 30 and 31 (7 to 9 have handles but no
-dirty group); lists are 6, 10 to 13, 17, 18, 20, 22, 27 and 29. 31 is the last id `Diagnostics.rows_live_high`
-counts: a 32nd table needs that record to grow.
+Thirty-two tables. 1 to 9, 14 to 16, 19, revision 11's 21, 23 to 26, 28, 30 and 31 and revision 15's 32 are written
+by TypeScript (25's last two columns by the core); 10 to 13 by the core; 17, 18, 20, 22, 27 and 29 are lists
+TypeScript rewrites each frame. Row tables are 1 to 5, 7 to 9, 14 to 16, 19, 21, 23 to 26, 28 and 30 to 32 (7 to 9
+have handles but no dirty group); lists are 6, 10 to 13, 17, 18, 20, 22, 27 and 29. `Diagnostics` counts the live rows
+of ids 0 to 15 in `rows_live`, 16 to 31 in `rows_live_high` and 32 to 47 in `rows_live_top`.
 
 ### Table 1: `Drawable`
 
@@ -394,7 +397,7 @@ A row table, 28 columns, dirty groups ALL; 164 bytes a row, 164064 bytes at 1,00
 
 ### Table 15: `Probe`
 
-A row table, 14 columns, dirty groups ALL; 82 bytes a row, 82016 bytes at 1,000 rows.
+A row table, 17 columns, dirty groups ALL; 90 bytes a row, 90016 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -412,6 +415,9 @@ A row table, 14 columns, dirty groups ALL; 82 bytes a row, 82016 bytes at 1,000 
 | 11 | `texture` | u32 | Ts | dirty | ALL | 70016 | 6 |
 | 12 | `version` | u32 | Ts | dirty | ALL | 74016 | 6 |
 | 13 | `owner` | u32 | Ts | cold | ALL | 78016 | 6 |
+| 14 | `capture_slot` | u16 | Ts | dirty | ALL | 82016 | 15 |
+| 15 | `resolution` | u16 | Ts | dirty | ALL | 84016 | 15 |
+| 16 | `prefilter_version` | u32 | Ts | dirty | ALL | 86016 | 15 |
 
 ### Table 16: `FogVolume`
 
@@ -676,16 +682,40 @@ A row table, 6 columns, dirty groups ALL; 17 bytes a row, 17008 bytes at 1,000 r
 | 4 | `direction` | u32 | Ts | cold | ALL | 9008 | 11 |
 | 5 | `scale` | f32 | Ts | cold | ALL | 13008 | 11 |
 
+### Table 32: `Decal`
+
+A row table, 15 columns, dirty groups ALL; 146 bytes a row, 146016 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 15 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 15 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 15 |
+| 3 | `blend` | u8 | Ts | hot | ALL | 5008 | 15 |
+| 4 | `world` | f32×16 | Ts | hot | ALL | 6016 | 15 |
+| 5 | `draw_distance` | f32 | Ts | hot | ALL | 70016 | 15 |
+| 6 | `fade_range` | f32 | Ts | hot | ALL | 74016 | 15 |
+| 7 | `order` | f32 | Ts | hot | ALL | 78016 | 15 |
+| 8 | `material` | u32 | Ts | hot | ALL | 82016 | 15 |
+| 9 | `color` | f32×4 | Ts | dirty | ALL | 86016 | 15 |
+| 10 | `uv` | f32×4 | Ts | dirty | ALL | 102016 | 15 |
+| 11 | `angle_fade` | f32×2 | Ts | dirty | ALL | 118016 | 15 |
+| 12 | `edge_fade` | f32×3 | Ts | dirty | ALL | 126016 | 15 |
+| 13 | `normal_blend` | f32 | Ts | dirty | ALL | 138016 | 15 |
+| 14 | `owner` | u32 | Ts | cold | ALL | 142016 | 15 |
+
 ## 3. Records
 
-Twenty records, kinds 1 to 20 of the render family (32). `FrameSettings` and `Capacities` are written by the host
+Thirty-two records, kinds 1 to 32 of the render family (32). `FrameSettings` and `Capacities` are written by the host
 into the args block before `frame_begin`; `PlanSummary` and `Diagnostics` are the core's answers; kinds 4 and 5 are
 the worker packet's; 6 to 10 and 14 to 17 are ring entries, and each ring starts with a `RingHeader` (12);
 `CoreConfig` is read once by `core_init`; `ViewRequest` is what `plan_views` reads, back to back, and
 `OccluderGeometry` and `Occluder` are what `occlusion_geometry` and `occlusion_occluder` read (a geometry of no
 triangles, and an occluder of no geometries, free what the id held; the host may then use the id again, a geometry's
-once no occluder names it). `FrameSettings` keeps
-its 520 bytes for good: revisions 6 and 7 took its reserved words, and what is left of them is `reserved`.
+once no occluder names it). 21 to 24 are the queries' and 25 the draw log's (section 9). 26 to 30 are the **frame
+records**, which follow `FrameSettings` in a frame that has them, and 31 and 32 the light atlases' (section 26).
+`FrameSettings` keeps its 520 bytes for good: revisions 6 and 7 took its reserved words, and what is left of them is
+`reserved`.
 
 ### Record 1: `FrameSettings`
 
@@ -730,11 +760,12 @@ Opcode `0x2001`, 520 bytes (the 4-byte header included).
 | `overlay_range_count` | u32 | 244 | 7 |
 | `occluder_budget` | u32 | 248 | 7 |
 | `lod_first_level` | u8 | 252 | 7 |
-| `tier_flags` | u8 | 253 | 7 |
+| `many_lights` | u8 | 253 | 15 |
 | `occlusion_buffer` | u8 | 254 | 7 |
 | `occlusion_views` | u8 | 255 | 7 |
 | `particle_quality` | u8 | 256 | 7 |
-| `reserved_bytes` | u8×3 | 257 | 7 |
+| `reserved_bytes` | u8 | 257 | 7 |
+| `tier_flags` | u16 | 258 | 15 |
 | `fog_light` | f32×4 | 260 | 7 |
 | `palette_bytes` | u32 | 276 | 8 |
 | `shadow_map_log2` | u8 | 280 | 10 |
@@ -752,11 +783,15 @@ Opcode `0x2001`, 520 bytes (the 4-byte header included).
 | `texture_anisotropy` | u32 | 328 | 12 |
 | `texture_mip_bias` | f32 | 332 | 12 |
 | `fade_time` | f64 | 336 | 14 |
-| `reserved` | u32×43 | 344 |  |
+| `environment_image` | u32 | 344 | 15 |
+| `environment_prefilter_version` | u32 | 348 | 15 |
+| `cookie_atlas_size` | u32 | 352 | 15 |
+| `frame_record_bytes` | u32 | 356 | 15 |
+| `reserved` | u32×39 | 360 |  |
 
 ### Record 2: `Capacities`
 
-Opcode `0x2002`, 140 bytes (the 4-byte header included).
+Opcode `0x2002`, 144 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -794,6 +829,7 @@ Opcode `0x2002`, 140 bytes (the 4-byte header included).
 | `terrain_patches` | u32 | 128 | 11 |
 | `terrain_details` | u32 | 132 | 11 |
 | `lightmaps` | u32 | 136 | 11 |
+| `decals` | u32 | 140 | 15 |
 
 ### Record 3: `PlanSummary`
 
@@ -894,7 +930,7 @@ Opcode `0x200a`, 16 bytes (the 4-byte header included).
 
 ### Record 11: `Diagnostics`
 
-Opcode `0x200b`, 268 bytes (the 4-byte header included).
+Opcode `0x200b`, 332 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -929,10 +965,12 @@ Opcode `0x200b`, 268 bytes (the 4-byte header included).
 | `readbacks_dropped` | u32 | 236 | 12 |
 | `dispatches_refused` | u32 | 240 | 12 |
 | `host_refusals` | u32 | 244 | 12 |
-| `reserved_kinds` | u32×2 | 248 | 12 |
+| `cluster_shadow_instances` | u32 | 248 | 15 |
+| `cluster_shadow_layers` | u32 | 252 | 15 |
 | `meshes_held` | u32 | 256 | 14 |
 | `textures_live` | u32 | 260 | 14 |
 | `buffers_live` | u32 | 264 | 14 |
+| `rows_live_top` | u32×16 | 268 | 15 |
 
 ### Record 12: `RingHeader`
 
@@ -1118,10 +1156,174 @@ Opcode `0x2019`, 80 bytes (the 4-byte header included).
 | `viewport` | f32×6 | 40 | 9 |
 | `scissor` | u32×4 | 64 | 9 |
 
+### Record 26: `SkyValues`
+
+Opcode `0x201a`, 280 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `flags` | u16 | 4 | 15 |
+| `view_steps` | u8 | 6 | 15 |
+| `light_steps` | u8 | 7 | 15 |
+| `seconds` | f64 | 8 | 15 |
+| `cloud_octaves` | u8 | 16 | 15 |
+| `reserved` | u8 | 17 | 15 |
+| `bake_size` | u16 | 18 | 15 |
+| `bake_version` | u32 | 20 | 15 |
+| `moon_texture` | u32 | 24 | 15 |
+| `milky_way_texture` | u32 | 28 | 15 |
+| `exposure` | f32 | 32 | 15 |
+| `unit_scale` | f32 | 36 | 15 |
+| `sun_direction` | f32×3 | 40 | 15 |
+| `sun_radiance` | f32 | 52 | 15 |
+| `moon_direction` | f32×3 | 56 | 15 |
+| `moon_light` | f32 | 68 | 15 |
+| `sun_tint` | f32×3 | 72 | 15 |
+| `sun_disc_size` | f32 | 84 | 15 |
+| `sun_disc_color` | f32×3 | 88 | 15 |
+| `sun_disc_intensity` | f32 | 100 | 15 |
+| `sun_disc_glow` | f32 | 104 | 15 |
+| `moon_disc_size` | f32 | 108 | 15 |
+| `moon_disc_intensity` | f32 | 112 | 15 |
+| `moon_disc_glow` | f32 | 116 | 15 |
+| `moon_color` | f32×3 | 120 | 15 |
+| `rayleigh` | f32 | 132 | 15 |
+| `mie` | f32 | 136 | 15 |
+| `mie_anisotropy` | f32 | 140 | 15 |
+| `ground_albedo` | f32×3 | 144 | 15 |
+| `ground_light` | f32×3 | 156 | 15 |
+| `gradient_zenith` | f32×3 | 168 | 15 |
+| `gradient_horizon` | f32×3 | 180 | 15 |
+| `gradient_ground` | f32×3 | 192 | 15 |
+| `gradient_sharpness` | f32 | 204 | 15 |
+| `star_density` | f32 | 208 | 15 |
+| `star_brightness` | f32 | 212 | 15 |
+| `star_twinkle` | f32 | 216 | 15 |
+| `milky_way_intensity` | f32 | 220 | 15 |
+| `star_rotation` | f32×9 | 224 | 15 |
+| `horizon_color` | f32×3 | 260 | 15 |
+| `horizon_blend` | f32 | 272 | 15 |
+| `horizon_height` | f32 | 276 | 15 |
+
+### Record 27: `CloudValues`
+
+Opcode `0x201b`, 128 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `layer_flags` | u8×2 | 4 | 15 |
+| `view_steps` | u8 | 6 | 15 |
+| `reserved` | u8 | 7 | 15 |
+| `light` | f32×3 | 8 | 15 |
+| `ambient` | f32×3 | 20 | 15 |
+| `coverage` | f32×2 | 32 | 15 |
+| `density` | f32×2 | 40 | 15 |
+| `scale` | f32×2 | 48 | 15 |
+| `speed` | f32×2 | 56 | 15 |
+| `direction` | f32×2 | 64 | 15 |
+| `altitude` | f32×2 | 72 | 15 |
+| `bottom` | f32×2 | 80 | 15 |
+| `top` | f32×2 | 88 | 15 |
+| `cloud_type` | f32×2 | 96 | 15 |
+| `color` | f32×6 | 104 | 15 |
+
+### Record 28: `AmbientOcclusion`
+
+Opcode `0x201c`, 24 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `view` | u32 | 4 | 15 |
+| `intensity` | f32 | 8 | 15 |
+| `radius` | f32 | 12 | 15 |
+| `ratio` | f32 | 16 | 15 |
+| `samples` | u16 | 20 | 15 |
+| `reserved` | u16 | 22 | 15 |
+
+### Record 29: `VirtualShadows`
+
+Opcode `0x201d`, 44 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `static_pages` | u16 | 4 | 15 |
+| `static_pool_width` | u16 | 6 | 15 |
+| `static_pool_height` | u16 | 8 | 15 |
+| `composite_pages` | u16 | 10 | 15 |
+| `composite_pool_width` | u16 | 12 | 15 |
+| `composite_pool_height` | u16 | 14 | 15 |
+| `pages_per_frame` | u16 | 16 | 15 |
+| `sun_rays` | u8 | 18 | 15 |
+| `sun_steps` | u8 | 19 | 15 |
+| `local_rays` | u8 | 20 | 15 |
+| `local_steps` | u8 | 21 | 15 |
+| `mark_stride` | u8 | 22 | 15 |
+| `slots` | u8 | 23 | 15 |
+| `first_level` | u8 | 24 | 15 |
+| `last_level` | u8 | 25 | 15 |
+| `raster_clip` | u8 | 26 | 15 |
+| `reserved` | u8 | 27 | 15 |
+| `lod_bias` | f32 | 28 | 15 |
+| `local_lod_bias` | f32 | 32 | 15 |
+| `pairs` | u32 | 36 | 15 |
+| `shadow_moves_distance` | f32 | 40 | 15 |
+
+### Record 30: `GlobalIllumination`
+
+Opcode `0x201e`, 52 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `field_size` | u16 | 4 | 15 |
+| `field_steps` | u16 | 6 | 15 |
+| `field_atlas_bytes` | u32 | 8 | 15 |
+| `field_instances` | u32 | 12 | 15 |
+| `field_meshes` | u16 | 16 | 15 |
+| `voxel_size` | u16 | 18 | 15 |
+| `voxels_per_brick` | u8 | 20 | 15 |
+| `voxel_lights` | u8 | 21 | 15 |
+| `probe_grid` | u8×3 | 22 | 15 |
+| `gather` | u8 | 25 | 15 |
+| `probes_per_frame` | u16 | 26 | 15 |
+| `probe_rays` | u16 | 28 | 15 |
+| `gather_screen_steps` | u16 | 30 | 15 |
+| `reflection_rays` | u8 | 32 | 15 |
+| `reserved` | u8 | 33 | 15 |
+| `gather_direction_share` | f32 | 36 | 15 |
+| `gather_trace_distance` | f32 | 40 | 15 |
+| `reflection_roughness_most` | f32 | 44 | 15 |
+| `reflection_trace_distance` | f32 | 48 | 15 |
+
+### Record 31: `CookieRect`
+
+Opcode `0x201f`, 28 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `row` | u32 | 4 | 15 |
+| `image` | u32 | 8 | 15 |
+| `version` | u32 | 12 | 15 |
+| `x` | u16 | 16 | 15 |
+| `y` | u16 | 18 | 15 |
+| `width` | u16 | 20 | 15 |
+| `height` | u16 | 22 | 15 |
+| `mips` | u8 | 24 | 15 |
+| `projection` | u8 | 25 | 15 |
+| `reserved` | u16 | 26 | 15 |
+
+### Record 32: `IesProfile`
+
+Opcode `0x2020`, 188 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `row` | u32 | 4 | 15 |
+| `samples` | u8×180 | 8 | 15 |
+
 ## 4. Flag sets
 
 Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width is its field's or column's type
-(`tier_flags` a `u8`, `lod_group_flags` a `u16`, `caster_key` a `u32`).
+(`cloud_layer_flags` a `u8`, `tier_flags` a `u16` since revision 15, `caster_key` a `u32`).
 
 ### `drawable_flags`
 
@@ -1183,6 +1385,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 8 | `IMPOSTOR` | `0x100` |  |
 | 9 | `HOST_CASTS` | `0x200` |  |
 | 10 | `INDIRECT` | `0x400` | 11 |
+| 11 | `REFUSES_DECALS` | `0x800` | 15 |
 
 ### `mesh_flags`
 
@@ -1305,6 +1508,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 |---|---|---|---|
 | 0 | `SKYBOX` | `0x1` | 6 |
 | 1 | `BAKED_INDIRECT` | `0x2` | 6 |
+| 2 | `STUDIO` | `0x4` | 15 |
 
 ### `light_flags`
 
@@ -1372,6 +1576,9 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 2 | `COOKIES` | `0x4` | 7 |
 | 3 | `MANY_LIGHTS` | `0x8` | 7 |
 | 4 | `SOFT_SHADOWS` | `0x10` | 10 |
+| 5 | `AMBIENT_OCCLUSION` | `0x20` | 15 |
+| 6 | `VIRTUAL_SHADOWS` | `0x40` | 15 |
+| 7 | `GLOBAL_ILLUMINATION` | `0x80` | 15 |
 
 ### `lod_group_flags`
 
@@ -1519,6 +1726,32 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 0 | `LIVE` | `0x1` | 11 |
 | 1 | `DIRECTIONAL` | `0x2` | 11 |
 | 2 | `POINT` | `0x4` | 11 |
+
+### `decal_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 15 |
+| 1 | `ENABLED` | `0x2` | 15 |
+| 2 | `AFFECTS_ALBEDO` | `0x4` | 15 |
+| 3 | `AFFECTS_NORMAL` | `0x8` | 15 |
+| 4 | `AFFECTS_MASK` | `0x10` | 15 |
+
+### `sky_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 15 |
+| 1 | `GRADIENT` | `0x2` | 15 |
+| 2 | `PHYSICAL` | `0x4` | 15 |
+| 3 | `BAKE` | `0x8` | 15 |
+
+### `cloud_layer_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `ENABLED` | `0x1` | 15 |
+| 1 | `VOLUMETRIC` | `0x2` | 15 |
 
 ## 5. Constants
 
@@ -1790,6 +2023,54 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `TERRAIN_DETAIL_SLOT_RANDOM` | 3 | 13 |
 | `TERRAIN_DETAIL_SLOT_NOISE` | 7 | 13 |
 | `TERRAIN_DETAIL_SLOT_ROW` | 11 | 13 |
+| `TABLE_DECAL` | 32 | 15 |
+| `DECAL_BLEND_ALPHA` | 0 | 15 |
+| `DECAL_BLEND_MULTIPLY` | 1 | 15 |
+| `DECAL_BLEND_ADDITIVE` | 2 | 15 |
+| `TEXTURE_FORMAT_RGBA16_FLOAT` | 3 | 15 |
+| `TEXTURE_FORMAT_RGBA32_FLOAT` | 4 | 15 |
+| `TEXTURE_FORMAT_RGB9E5_FLOAT` | 5 | 15 |
+| `TEXTURE_FORMAT_RG11B10_FLOAT` | 6 | 15 |
+| `TEXTURE_FORMAT_BC1` | 16 | 15 |
+| `TEXTURE_FORMAT_BC1_SRGB` | 17 | 15 |
+| `TEXTURE_FORMAT_BC3` | 18 | 15 |
+| `TEXTURE_FORMAT_BC3_SRGB` | 19 | 15 |
+| `TEXTURE_FORMAT_BC4` | 20 | 15 |
+| `TEXTURE_FORMAT_BC5` | 21 | 15 |
+| `TEXTURE_FORMAT_BC6H` | 22 | 15 |
+| `TEXTURE_FORMAT_BC7` | 23 | 15 |
+| `TEXTURE_FORMAT_BC7_SRGB` | 24 | 15 |
+| `TEXTURE_FORMAT_ETC2_RGB` | 32 | 15 |
+| `TEXTURE_FORMAT_ETC2_RGB_SRGB` | 33 | 15 |
+| `TEXTURE_FORMAT_ETC2_RGBA` | 34 | 15 |
+| `TEXTURE_FORMAT_ETC2_RGBA_SRGB` | 35 | 15 |
+| `TEXTURE_FORMAT_EAC_R11` | 36 | 15 |
+| `TEXTURE_FORMAT_EAC_RG11` | 37 | 15 |
+| `TEXTURE_FORMAT_ASTC_4X4` | 48 | 15 |
+| `TEXTURE_FORMAT_ASTC_4X4_SRGB` | 49 | 15 |
+| `TEXTURE_KIND_2D` | 0 | 15 |
+| `TEXTURE_KIND_CUBE` | 65536 | 15 |
+| `TEXTURE_KIND_3D` | 131072 | 15 |
+| `TEXTURE_KIND_MASK` | 4294901760 | 15 |
+| `MANY_LIGHTS_OFF` | 0 | 15 |
+| `MANY_LIGHTS_LOW` | 1 | 15 |
+| `MANY_LIGHTS_MEDIUM` | 2 | 15 |
+| `MANY_LIGHTS_HIGH` | 3 | 15 |
+| `CLOUD_LAYERS_MOST` | 2 | 15 |
+| `COOKIE_PROJECTION_NONE` | 0 | 15 |
+| `COOKIE_PROJECTION_SPOT` | 1 | 15 |
+| `COOKIE_PROJECTION_POINT` | 2 | 15 |
+| `COOKIE_PROJECTION_DIRECTIONAL` | 3 | 15 |
+| `COOKIE_PROJECTION_AREA` | 4 | 15 |
+| `IES_SAMPLES` | 180 | 15 |
+| `VSM_RASTER_CLIP_DISCARD` | 0 | 15 |
+| `VSM_RASTER_CLIP_CLIP_DISTANCES` | 1 | 15 |
+| `GI_GATHER_WORLD_PROBES` | 0 | 15 |
+| `GI_GATHER_SCREEN_PROBES` | 1 | 15 |
+| `GI_GATHER_ADAPTIVE_PROBES` | 2 | 15 |
+| `GI_REFLECTION_RAYS_OFF` | 0 | 15 |
+| `GI_REFLECTION_RAYS_QUARTER` | 1 | 15 |
+| `GI_REFLECTION_RAYS_FULL` | 2 | 15 |
 
 ## 6. Exports
 
@@ -3329,8 +3610,9 @@ Task FX10 (ruling R105).
   its `textures` and the first word of its `values`; `CrowdArchetype.clips`; `Lightmap.light` and `direction`. **A task
   that writes another such column adds it to the list in `worker/workerAssets.ts`**: `Terrain.height`, `splat`,
   `albedo` and `normal` and `TerrainDetail.instances` have no writer yet, and `ClusterModel.data` is a handle of the
-  cluster store, whose bytes no packet carries. Import slots (`Light.cookie`, `Probe.texture`,
-  `FrameSettings.environment_map`) are the hybrid frame's, which has no worker.
+  cluster store, whose bytes no packet carries. Import slots (`Probe.texture`, `FrameSettings.environment_map`) are
+  the hybrid frame's, which has no worker. *(Revision 15: `Light.cookie` is no import slot but a row of the cookie
+  atlas, and the textures named in records are listed in section 26, "In a worker".)*
 
 ### A core instance that threw or trapped
 
@@ -3688,8 +3970,8 @@ more than it reserved loses the cache for that frame, never a caster.
   to take by index: D8b4 writes word 0 (cluster instances drawn into cascades this frame) and word 1 (cascade
   layers the clusters drew into), and leaves 2 and 3 at 0. Naming them is a layout revision, which this seam did
   not find reason enough for; the host reads them by index until one is made for another cause. *(Revision 14,
-  section 25, named words 2 and 3, which wave 3's fix round had given to what the core holds; `reserved_kinds` is
-  two words since, and these two are still read by index.)*
+  section 25, named words 2 and 3, which wave 3's fix round had given to what the core holds; revision 15, section
+  26, named these two: `cluster_shadow_instances` and `cluster_shadow_layers`.)*
 
 ### 6. Worker protocol 12
 
@@ -4583,7 +4865,8 @@ is one). **Word 3** the textures live (`texture_alloc`'s not freed; the core's o
 counted). A host that loads, frees everything and loads again reads the same two numbers
 (`tests/diagnostics_held.rs`). The host's buffers (`buffer_alloc`) are not the core's but the boundary's
 (`render-wasm`'s), and have no word: the record has no spare one left. *(Revision 14, section 25: the two words are
-the fields `meshes_held` and `textures_live`, where they were, and the buffers have a word, `buffers_live`.)*
+the fields `meshes_held` and `textures_live`, where they were, and the buffers have a word, `buffers_live`. Revision
+15, section 26: words 0 and 1 are the fields `cluster_shadow_instances` and `cluster_shadow_layers`.)*
 
 **What the plan leaves out (the review's K66)** is counted by the plan, not by a kernel, and said on the
 error ring under three ids of its own, past the counters' sixteen words (`clusters::drops::SaidPlan`; severity
@@ -4892,7 +5175,7 @@ details' surface chunk turns the normal back.
 **The clusters' two words stay unnamed.** `reserved_kinds[0]` and `[1]` are still the clusters' shadow counters
 (section 18, section 22), read by index as before, at the offsets they had: naming them would have changed files
 of the cluster kinds in a wave where another task holds them. The next revision made for another cause can name
-them; nothing else is left in the array.
+them; nothing else is left in the array. *(Revision 15 named them, section 26.)*
 
 **The pipelines' counts (K45) take no layout.** `pipelines_pending`, `pipelines_done` and `pipelines_failed` keep
 their places and their meaning (pipelines being made, made, and refused by the device). What changed is whose they
@@ -4910,3 +5193,252 @@ lanes, the diagnostics' stride or its last field were changed to say so, each wi
 native tests cannot read the record (its addresses are the module's 32-bit ones), so its test is the host's, over
 the null-device module: `frame/coreReuseMeshes.test.ts` ("(K63)"). The host's clock: `frame/coreFadeClock.test.ts`
 (a World at time scales 1, 0 and 2), `worker/workerFadeClock.test.ts` and `worker/WorkerSurface.test.ts` ("(K68)").
+
+## 26. Revision 15
+
+Milestone CM4's task S2 ([the plan](../../plans/2026-12-core-frame-cm4.md), "S2"; its need is section 5 of
+[the survey of the core](../../plans/2026-12-core-frame-cm4-survey-core.md); `ABI_VERSION` `0x69e90505` →
+`0x893ab733`). What the lighting's tasks (D8b, D8c, D9b, D11c, D12, D13, D15a) write across the boundary, frozen
+before any of them starts. **Nothing reads any of it yet**, and a host that writes none of it writes zeros: every
+zero below is "off" or "the host said nothing", so a frame of revision 14 draws as it did.
+
+Every table keeps its columns where they were. Of the records, one field moves: `FrameSettings.tier_flags` (#3).
+
+| # | Addition | Where | For |
+|---|---|---|---|
+| 1 | Table 32 [`Decal`](#table-32-decal), `TABLE_DECAL`, `DECAL_BLEND_*`, `decal_flags`; `Capacities.decals` (140 → 144 bytes); `Diagnostics.rows_live_top` (u32×16, 268 → 332 bytes) | New; appended | D15a |
+| 2 | `Probe.capture_slot`, `resolution` (u16), `prefilter_version` (u32) | Columns 14 to 16; 82 → 90 bytes a row | D13b, D13c |
+| 3 | `FrameSettings.tier_flags` as a u16, with `AMBIENT_OCCLUSION`, `VIRTUAL_SHADOWS`, `GLOBAL_ILLUMINATION` (bits 5 to 7); `many_lights` (u8), `MANY_LIGHTS_*`; `environment_image`, `environment_prefilter_version`, `cookie_atlas_size`, `frame_record_bytes` (u32); `environment_flags::STUDIO` (bit 2) | Offsets 258; 253; 344 to 359, `reserved` is u32×39 at 360. The record stays 520 bytes | D8b, D8c, D9b, D11c, D13a |
+| 4 | The frame records [`SkyValues`](#record-26-skyvalues) (26), [`CloudValues`](#record-27-cloudvalues) (27), [`AmbientOcclusion`](#record-28-ambientocclusion) (28), [`VirtualShadows`](#record-29-virtualshadows) (29), [`GlobalIllumination`](#record-30-globalillumination) (30); `sky_flags`, `cloud_layer_flags`; `CLOUD_LAYERS_MOST`, `VSM_RASTER_CLIP_*`, `GI_GATHER_*`, `GI_REFLECTION_RAYS_*` | New | D12b, D11c, D8b2, D8b3, D8c |
+| 5 | The light atlases' records [`CookieRect`](#record-31-cookierect) (31) and [`IesProfile`](#record-32-iesprofile) (32); `COOKIE_PROJECTION_*`, `IES_SAMPLES` | New | D9b |
+| 6 | `TEXTURE_FORMAT_*` 3 to 6, 16 to 24, 32 to 37, 48 and 49; `TEXTURE_KIND_*` | `texture_alloc`'s `fmt` | D13a, and compressed textures |
+| 7 | `batch_flags::REFUSES_DECALS` (bit 11) | A free bit | K76, D15a |
+| 8 | `Diagnostics.cluster_shadow_instances`, `cluster_shadow_layers` | Offsets 248 and 252, where `reserved_kinds` was | R141 |
+
+**The conventions.** Colours are linear by the exact sRGB curve (R131). Lengths are metres, angles radians, but for
+the sky's disc sizes and horizon height, which are degrees as the asset holds them. A direction is a unit vector in
+the world's axes. A `TextureId` is the handle `texture_alloc` gives. A file named below is under
+`src/engine/render/` unless it says otherwise.
+
+**`tier_flags` moved.** The bits past 7 need a `u16`, which cannot stand at the odd offset 253. It is at 258, in two
+of the three reserved bytes, and 253 holds `many_lights`. Two fields (a second set for the high bits) would have kept
+the place and split one meaning; the version refuses a host of the old layout either way.
+
+### Decals (table 32)
+
+A row is a `DecalProjector`'s (`src/plugins/decals/runtime/components.ts`) or a spawned 3D decal's, as
+`runtime/decalRenderer.ts` hands them to `decals.ts`' `DecalBatch` today. A 2D decal is a layered quad and no row.
+
+| Column | Source | Units, range | 0 |
+|---|---|---|---|
+| `flags` `ENABLED` | The component and its node on, `drawDistance` above 0, the material loaded | | Not drawn, the handle kept |
+| `flags` `AFFECTS_*` | `DecalLook.affects` (`affectsAlbedo`, `affectsNormal`, `affectsMask`) | Read for `alpha` | That part of the surface is kept |
+| `blend` | `DecalLook.blend` | `DECAL_BLEND_*` | `alpha` |
+| `world` | `DecalBatch.matrices`: the node's matrix × `pivot` × `size` | Unit cube → origin-relative metres | No inverse: not drawn |
+| `draw_distance` | `drawDistance`, by `decalFade` | Metres from the eye to the box's centre | No limit |
+| `fade_range` | `fadeRange` | Metres before that | A hard end |
+| `order` | `DecalLook.order` | −1e9 to 1e9, higher on top; ties in row order | |
+| `material` | `material`, or the built-in decal material's `texture`, `normalMap`, `maskMap`, `roughness`, `metallic` as a material row | A handle | The default material |
+| `color` | `color` × `opacity`, a spawned one's alpha × its fade in time | Linear; a 0 to 1 | Nothing shows |
+| `uv` | `uvScale`, `uvOffset` | UV units | |
+| `angle_fade` | `cos` of `angleFade` x and y | −1 to 1, falling | |
+| `edge_fade` | `edgeFade` | Fractions of the box: 0 to 0.5, 0 to 1, 0 to 1 | A hard edge |
+| `normal_blend` | `normalBlend` | 0 to 1 | The surface's own normal |
+| `owner` | The node's entity | | A spawned decal |
+
+**The core derives** the box's inverse and bounds, and the fade with distance, which Babylon's decals work out on the
+CPU once for the camera drawn (`decalFade`) and which a frame of several views needs for each. **No layer mask**:
+the survey names one, and the source has none. Every camera draws every decal, and `DecalProjector` has no such field.
+
+**A renderer that refuses decals (K76)** is a batch's bit: the drawable's sixteen flags are taken and its 32 columns
+full. A material row's bit would have cost a row a renderer. `MeshRenderer.receiveDecals` is not in the key the world
+rows batch by (`core/frame/worldRows.ts`), so D15a must split an instanced batch by it; until a host sets the bit,
+every surface receives decals as its material says.
+
+### Probes
+
+| Column | Source | Units, range | 0 |
+|---|---|---|---|
+| `capture_slot` | New: which of the core's own live captures. Babylon made each probe a target of its own (`babylon/probes.ts`) | Slot + 1; a cube of the array, a planar probe's layer | The core captures nothing for it |
+| `resolution` | `probeBoxes.ts`' `PROBE_RESOLUTION` of the tier's `reflectionProbes` | Texels a face side: 128, 256, 512 | Probes are off |
+| `prefilter_version` | New: the host counts what it writes into `texture` | | `texture` comes filtered (a baked `.env`), or there is none |
+
+`version`, `REALTIME` and the box are revision 6's. A capture asked for (`ReflectionProbe.capture()`, a move, a load)
+is a new `version` on a row with a slot. A probe volume (`gi/`' `.lpv`) is a row of kind `VOLUME`, which revision 6
+has, with its atlas in `texture`: global illumination needs no handle of its own for it. On a core frame
+`Probe.texture` is a `TextureId`; it stays the import slot of the hybrid frame.
+
+### The environment
+
+| Field | Source | 0 |
+|---|---|---|
+| `environment_image` | `Environment.map` (`components.ts`), decoded and not filtered: a panorama or a cube | No image |
+| `environment_prefilter_version` | New: the host counts what it writes into the image | |
+| `environment_flags` `STUDIO` | No `Environment`, or an empty `map`: `studioRoom.ts`' room | With no image: no environment light |
+
+The nine spherical harmonics are the core's, projected from the cube it filters, and cross in no field (R164, R167).
+`environment_map` stays the hybrid frame's import slot, of a cube Babylon filtered.
+
+### The frame records
+
+There is one of each at most (one a view for `AmbientOcclusion`), and most frames of most games have few of them. In
+`FrameSettings` they would not fit; as tables they would be tables of one row. They **follow the settings**:
+`frame_record_bytes` is their length, they start where the settings end (byte 520, on 8), each starts on a multiple
+of 8 bytes from there and is known by its header's kind, in any order. A kind that is not there is off. A reader
+steps over one it does not know by the stride the layout gives, and one of a kind no layout has is `BadArgument`.
+All five, with 32 views' occlusion, are 520 + 1,272 bytes of the args block's 4,096. **No code writes or reads them
+yet**: the host writes `frame_record_bytes` 0, `frame_begin` and the packet's frame section take the settings alone,
+and the first task that sends one (S3, or D11c) builds the walk in the core, in `CoreHost` and in the packet.
+
+#### The sky (`SkyValues`)
+
+From `sky/skyUniforms.ts`' `packSkyUniforms`, which packs `src/engine/sky/skyFormat.ts`' `SkySettings`.
+
+| Field | Source | Units, range | 0 |
+|---|---|---|---|
+| `flags` | `sky_flags`: `mode`, `physicalUnits`, `lighting.bake` | | `LIVE` clear: no sky |
+| `view_steps`, `light_steps`, `cloud_octaves` | `SKY_QUALITY` of the tier's `shaderLevel` | 6 to 12, 3 to 6, 3 to 5 | |
+| `seconds` | `Time.realtimeSinceStartup` | Seconds | |
+| `bake_size` | `lighting.bakeSize`, at most `SKY_QUALITY.maxBakeSize` | Texels a face side | |
+| `bake_version` | `skyMath.ts`' `SkyBakeScheduler`, counted | | No bake asked for |
+| `moon_texture`, `milky_way_texture` | `moon.texture`, `stars.milkyWay` | `TextureId` | A plain disc; none |
+| `exposure` | `exposure` | Stops | Unchanged |
+| `unit_scale` | `skyUnitScale` | 1, or 100,000 ÷ 3 | Black |
+| `sun_direction`, `moon_direction` | `bodyDirections`, turned by `Environment.rotation` | To the body | |
+| `sun_radiance`, `sun_tint` | `sunRadiance`, `sunTint` | The sky's units; relative to noon | No daylight |
+| `moon_light` | The phase's share, by `moon.enabled` | 0 to 1 | A night without a moon |
+| `sun_disc_size`, `_color`, `_intensity`, `_glow` | `sunDisc` | Degrees across; linear; ×; 0 to 1 | `_intensity`: no disc |
+| `moon_disc_size`, `_intensity`, `_glow`, `moon_color` | `moon` | As the sun's | `_intensity`: no moon |
+| `rayleigh`, `mie`, `mie_anisotropy` | `atmosphere` | × Earth's; ×; 0 to 0.99 | None of that scattering |
+| `ground_albedo`, `ground_light` | `atmosphere.groundColor`; `skyLight` on level ground ÷ π | Linear; the sky's units | Black |
+| `gradient_zenith`, `_horizon`, `_ground`, `_sharpness` | `gradient` | Linear; 1 a smooth fade | Read with `GRADIENT` |
+| `star_density`, `_brightness`, `_twinkle` | `stars`, by `stars.enabled` | 0 to 1; ×; 0 to 1 | `_brightness`: no stars |
+| `milky_way_intensity` | `stars.milkyWayIntensity` | × | None |
+| `star_rotation` | `skyMath.ts`' `starRotation` | 3 × 3, column-major, world → star sphere (z mirrored) | |
+| `horizon_color`, `_blend`, `_height` | `horizon` (`color`, `fogBlend`, `height`) | Linear; 0 to 1; degrees | `_blend`: no fade |
+
+**Not sent, because the core has it:** the discs' cosines, the day's and night's share (from `sun_direction`), the
+inverse view-projection, the fog on the sky (`sky/skyFog.ts`, from the settings' fog fields), the skybox's intensity
+(`environment[1]`), the scattering table (ADR 0727) and the sky's own ambient light (from the cube it bakes).
+
+#### The clouds (`CloudValues`)
+
+From `packSkyUniforms`' cloud lanes and `clouds/cloudFrame.ts`' `packCloudUniforms`. Two layers
+(`skyFormat.ts`' `MAX_CLOUD_LAYERS`).
+
+| Field | Source | Units, range | 0 |
+|---|---|---|---|
+| `layer_flags` | `clouds[i].enabled`, `type` | `cloud_layer_flags`, a byte a layer | The layer does not draw |
+| `view_steps` | `VOLUMETRIC_CLOUD_STEPS` of the tier's `volumetricClouds` | 48, 64, 96 | `off`: no march; a volumetric layer draws flat and shadows the sun |
+| `light`, `ambient` | `skyMath.ts`' `cloudLight` | The sky's units | Unlit |
+| `coverage`, `density` | `coverage`, `density` | 0 to 1 | A clear sky |
+| `scale` | `scale` | 1: 12 km to a repeat; at least 0.05 | Read as 0.05 |
+| `speed` | `speed` | Cloud widths a minute (flat), tens of m/s (volumetric) | Still |
+| `direction` | `direction` + the sky's north + `Environment.rotation` | Clockwise from +Z | |
+| `altitude` | `altitude` | Kilometres; flat | |
+| `bottom`, `top` | `bottom`, `top` | Metres above the ground, a world height | |
+| `cloud_type` | `cloudType` | 0 stratus to 1 cumulus | Stratus |
+| `color` | `color` | Linear, two rgb | Black |
+
+#### Ambient occlusion (`AmbientOcclusion`)
+
+From `postEffects.ts`: the camera's `PostProcessing` and `AO_SETTINGS` of the tier's `ambientOcclusion`. One record a
+view that has it. R163 made the kernel GTAO before the opaque pass; the inputs stay today's.
+
+| Field | Source | Units, range | 0 |
+|---|---|---|---|
+| `view` | The view's row | A handle | No view |
+| `intensity` | `aoIntensity` | 2 by default | None |
+| `radius` | `aoRadius` | Metres, 1 by default | None |
+| `ratio` | `AO_SETTINGS.ratio` | Of the drawn size, each way: 0.5 | None |
+| `samples` | `AO_SETTINGS.samples` | 8, 16, 32, 48 | None |
+
+Contact shadows need nothing new: `tier_flags::CONTACT_SHADOWS` and each light's own flag are revision 7's.
+
+#### Virtual shadow maps (`VirtualShadows`)
+
+From `lights/virtualShadowRules.ts`' `virtualShadowTier` (`VirtualShadowTier`).
+
+| Field | Source | Units, range | 0 |
+|---|---|---|---|
+| `static_pages`, `static_pool_width`, `_height` | `staticPages`, `staticPool` | Pages; texels (a page is 128) | No virtual maps |
+| `composite_pages`, `composite_pool_width`, `_height` | `compositePages`, `compositePool` | As above | No page with a mover |
+| `pages_per_frame` | `pagesPerFrame` | Pages | None drawn |
+| `sun_rays`, `sun_steps`, `local_rays`, `local_steps` | The same names | | No ray |
+| `mark_stride` | `markStride` | 1, 2 | |
+| `slots` | `slots` | Local lights: 16 | The sun alone |
+| `first_level`, `last_level` | `firstLevel`, `lastLevel` | Clipmap levels | |
+| `raster_clip` | `rasterClip` | `VSM_RASTER_CLIP_*` | `discard` |
+| `lod_bias`, `local_lod_bias` | `lodBias`, `localLodBias` | Levels | None |
+| `pairs` | `pairs` | Caster and page pairs a frame | No room |
+| `shadow_moves_distance` | `shadowMovesDistance` | Metres | At every distance |
+
+`babylonPageDraws` is left out: it counts pages Babylon draws. The sun's reach is `shadow_distance`, a light's own
+values are its row's, and which light has which slot is the core's.
+
+#### Global illumination (`GlobalIllumination`)
+
+From `gi/giRules.ts`' `GiRules`: its `field`, `world`, `gather` and `reflections`.
+
+| Field | Source | Units, range | 0 |
+|---|---|---|---|
+| `field_size`, `field_steps` | `field.fieldSize`, `steps` | Voxels an axis: 128, 192, 256; steps a ray | No field, and nothing else |
+| `field_atlas_bytes`, `field_instances`, `field_meshes` | `field.atlasBytes`, `instances`, `meshFields` | Bytes; rows; fields | No room |
+| `voxel_size`, `voxels_per_brick`, `voxel_lights` | `world`, the same names | Voxels an axis; a brick; lights a face | `voxel_size`: the field alone, for the many lights |
+| `probe_grid`, `probes_per_frame`, `probe_rays` | `world`, the same names | Probes an axis; a frame; rays a probe | None |
+| `gather`, `gather_screen_steps`, `gather_direction_share`, `gather_trace_distance` | `gather.mode`, `screenSteps`, `directionShare`, `probeTraceDistance` | `GI_GATHER_*`; steps; 0 to 1; metres | World probes alone |
+| `reflection_rays`, `reflection_roughness_most`, `reflection_trace_distance` | `reflections.rays`, `maxRoughnessToTrace`, `traceDistance` | `GI_REFLECTION_RAYS_*`; 0 to 1; metres | No traced reflections |
+
+`bricksPerFrame` and `stashBricks` follow from the field's size and are the core's.
+
+**Many lights** send their quality alone (`FrameSettings.many_lights`, the tier's `manyLights`): what each quality
+runs is `lights/manyLightRules.ts`' `MANY_LIGHTS_TIERS`, a table without an input of the World's, which the core holds.
+
+### Cookies, profiles and area lights
+
+`CookieRect` is one cookie's rectangle (`lights/cookieAtlas.ts`' allocator, `cookies.ts`' `CookieRect`): `row` from
+0, `image` (`TextureId`; 0 frees the row), `version`, `x`, `y`, `width`, `height` in atlas texels (a power of two, 4
+to 512; `width` 0: no room, so no cookie), `mips`, `projection` (`cookieRows.ts`' `COOKIE_KINDS`). `IesProfile` is a
+row of `iesAtlas.ts`: 180 samples, one a degree from the axis, 0 to 255 of the profile's peak (`ies.ts`'
+`iesSpotRow`), which spares the core the parsing. The atlas's side is `FrameSettings.cookie_atlas_size` (the tier's
+`cookieAtlas`; 0: no cookies).
+
+**`Light.cookie` says something else**, and keeps its name: it is `CookieRect.row` + 1 and was an import slot, which
+no writer ever wrote and no reader read. `Light.ies` was a row plus one already. The two records cross by a call that
+D9b adds with its reader, as `OccluderGeometry` crosses by `occlusion_geometry`; revision 15 adds no export.
+
+**Area lights need no column.** `Light.kind` `AREA` with `area_shape`, `area_size`, `tangent`, `direction`,
+`position`, `color`, `range` and `cookie` is all `lights/` reads for one today; the two lookup tables are constants.
+
+### Texture formats and kinds
+
+`texture_alloc` keeps its five arguments. `fmt`'s low 16 bits are the format, as before; its high 16 the kind: 0 a 2D
+texture or an array (every texture before this), `TEXTURE_KIND_CUBE` with `depth` 6 a cube, `TEXTURE_KIND_3D` with
+`depth` texels. The numbers leave gaps: 3 to 6 are the float formats of an environment, 16 and up BC, 32 and up ETC2
+and EAC, 48 and up ASTC. The core's texture table answers 0 for all of them, as for any `fmt` it does not know, until
+D13a and the compressed textures' task teach it.
+
+### In a worker
+
+Table 32 is a row table, so the packet carries it (`ROW_TABLE_IDS`), and it names no texture: `Decal.material` is a
+row, the same in both cores. The textures the new **records** name are the page's handles and need the mapping
+section 16 describes for columns, when their writers come: `environment_image`, `SkyValues.moon_texture` and
+`milky_way_texture`, `CookieRect.image`, and `Probe.texture` on a core frame. `WORKER_PROTOCOL` is 17
+(`core/worker/protocol.ts`): a packet may hold a section of table 32, and the settings in it hold `tier_flags` in
+another place.
+
+### Left out
+
+- **The passes' names** (91 on), which the survey lists. `render-core/tests/kinds_table.rs` holds the layout's pass
+  names from 80 to those the kinds have, so a name without its kind fails; each kind's task adds its own.
+- **How a frame record is read**, above.
+
+**The tests.** `render-abi/tests/revision15_additions.rs` holds each addition to its index, type, heat, group and
+offsets, or its offset, lanes and stride, in the declarations, the generated TypeScript and the C header; that a
+format and a kind share no bit; the bytes values are encoded at; and that every record defaults to zeros. The older
+revisions' tests that counted tables or records or named `reserved`'s lanes, `reserved_kinds`, `tier_flags`' place, a
+capacity's or the diagnostics' stride were changed to say so, each with a comment naming revision 15.
+`layouts_doc.rs` learned the `Rev` value 15. In the core: `tests/packet_revision11.rs` holds table 32 with the tables
+before it (sized by its count, carried to the worker, emptied by a resync, counted in `rows_live_top`), and
+`tests/gpu_textures.rs` that the formats and kinds no task has taught the table are refused. In the host:
+`abi.test.ts` compares the constants with the TypeScript they are taken from.

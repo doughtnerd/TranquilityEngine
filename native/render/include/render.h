@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x98604ac5u
+#define RENDER_ABI_VERSION 0x893ab733u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -945,6 +945,18 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 
 /** Revision 15. The bits of `fmt` the kind is in; the format's are the 16 below. */
 #define RENDER_TEXTURE_KIND_MASK 4294901760u
+
+/** Revision 15. `FrameSettings.many_lights`: no light is sampled. */
+#define RENDER_MANY_LIGHTS_OFF 0u
+
+/** Revision 15. `FrameSettings.many_lights`: the tier's `low`. */
+#define RENDER_MANY_LIGHTS_LOW 1u
+
+/** Revision 15. `FrameSettings.many_lights`: the tier's `medium`. */
+#define RENDER_MANY_LIGHTS_MEDIUM 2u
+
+/** Revision 15. `FrameSettings.many_lights`: the tier's `high`. */
+#define RENDER_MANY_LIGHTS_HIGH 3u
 
 /** Revision 15. The cloud layers a sky draws at most. */
 #define RENDER_CLOUD_LAYERS_MOST 2u
@@ -1928,10 +1940,10 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_LOD_FIRST_LEVEL_SIZE 1u
 #define RENDER_FRAME_SETTINGS_LOD_FIRST_LEVEL_LANES 1u
 #define RENDER_FRAME_SETTINGS_LOD_FIRST_LEVEL_TYPE RENDER_SCALAR_U8
-#define RENDER_FRAME_SETTINGS_RESERVED_TIER_OFFSET 253u
-#define RENDER_FRAME_SETTINGS_RESERVED_TIER_SIZE 1u
-#define RENDER_FRAME_SETTINGS_RESERVED_TIER_LANES 1u
-#define RENDER_FRAME_SETTINGS_RESERVED_TIER_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_MANY_LIGHTS_OFFSET 253u
+#define RENDER_FRAME_SETTINGS_MANY_LIGHTS_SIZE 1u
+#define RENDER_FRAME_SETTINGS_MANY_LIGHTS_LANES 1u
+#define RENDER_FRAME_SETTINGS_MANY_LIGHTS_TYPE RENDER_SCALAR_U8
 #define RENDER_FRAME_SETTINGS_OCCLUSION_BUFFER_OFFSET 254u
 #define RENDER_FRAME_SETTINGS_OCCLUSION_BUFFER_SIZE 1u
 #define RENDER_FRAME_SETTINGS_OCCLUSION_BUFFER_LANES 1u
@@ -1944,10 +1956,10 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_PARTICLE_QUALITY_SIZE 1u
 #define RENDER_FRAME_SETTINGS_PARTICLE_QUALITY_LANES 1u
 #define RENDER_FRAME_SETTINGS_PARTICLE_QUALITY_TYPE RENDER_SCALAR_U8
-#define RENDER_FRAME_SETTINGS_RESERVED_BYTE_OFFSET 257u
-#define RENDER_FRAME_SETTINGS_RESERVED_BYTE_SIZE 1u
-#define RENDER_FRAME_SETTINGS_RESERVED_BYTE_LANES 1u
-#define RENDER_FRAME_SETTINGS_RESERVED_BYTE_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_RESERVED_BYTES_OFFSET 257u
+#define RENDER_FRAME_SETTINGS_RESERVED_BYTES_SIZE 1u
+#define RENDER_FRAME_SETTINGS_RESERVED_BYTES_LANES 1u
+#define RENDER_FRAME_SETTINGS_RESERVED_BYTES_TYPE RENDER_SCALAR_U8
 #define RENDER_FRAME_SETTINGS_TIER_FLAGS_OFFSET 258u
 #define RENDER_FRAME_SETTINGS_TIER_FLAGS_SIZE 2u
 #define RENDER_FRAME_SETTINGS_TIER_FLAGS_LANES 1u
@@ -2163,10 +2175,11 @@ typedef struct RenderFrameSettings {
     /** Revision 7. The tier's `lodFirstLevel`. Read with `LOD_SELECT`. */
     uint8_t lod_first_level;
     /**
-     * Revision 15. Reserved, written 0: the byte `tier_flags` was in while it was one (an odd offset, where no
-     * `u16` can stand).
+     * Revision 15. The tier's `manyLights`, one of the `MANY_LIGHTS_*` constants: what the sampled lights pass runs
+     * at (`render/lights/manyLightRules.ts`' `MANY_LIGHTS_TIERS`, which the core holds as its own table). Read with
+     * `tier_flags::MANY_LIGHTS`; 0: off. (The byte `tier_flags` was in until this revision widened it.)
      */
-    uint8_t reserved_tier;
+    uint8_t many_lights;
     /**
      * Revision 7. The tier's `occlusionBuffer`, one of the `OCCLUSION_BUFFER_*` constants: 0 off, 1 low (256 x
      * 128), 2 high (320 x 180). Read with `OCCLUSION`.
@@ -2183,7 +2196,7 @@ typedef struct RenderFrameSettings {
      */
     uint8_t particle_quality;
     /** Revision 7. Reserved, to the next field (three bytes until revision 15 took two for `tier_flags`). */
-    uint8_t reserved_byte;
+    uint8_t reserved_bytes;
     /** Revision 15 (revision 7's field, a `u8` at 253 until then). Bits of `tier_flags`: the tier's switches. */
     uint16_t tier_flags;
     /**
@@ -2912,7 +2925,7 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 #define RENDER_DIAGNOSTICS_OPCODE 0x200bu
 #define RENDER_DIAGNOSTICS_VERSION 1u
 #define RENDER_DIAGNOSTICS_STRIDE 332u
-#define RENDER_DIAGNOSTICS_FIELD_COUNT 36u
+#define RENDER_DIAGNOSTICS_FIELD_COUNT 37u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_OFFSET 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_SIZE 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_LANES 1u
@@ -3037,10 +3050,14 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 #define RENDER_DIAGNOSTICS_HOST_REFUSALS_SIZE 4u
 #define RENDER_DIAGNOSTICS_HOST_REFUSALS_LANES 1u
 #define RENDER_DIAGNOSTICS_HOST_REFUSALS_TYPE RENDER_SCALAR_U32
-#define RENDER_DIAGNOSTICS_RESERVED_KINDS_OFFSET 248u
-#define RENDER_DIAGNOSTICS_RESERVED_KINDS_SIZE 8u
-#define RENDER_DIAGNOSTICS_RESERVED_KINDS_LANES 2u
-#define RENDER_DIAGNOSTICS_RESERVED_KINDS_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_INSTANCES_OFFSET 248u
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_INSTANCES_SIZE 4u
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_INSTANCES_LANES 1u
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_INSTANCES_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_LAYERS_OFFSET 252u
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_LAYERS_SIZE 4u
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_LAYERS_LANES 1u
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_LAYERS_TYPE RENDER_SCALAR_U32
 #define RENDER_DIAGNOSTICS_MESHES_HELD_OFFSET 256u
 #define RENDER_DIAGNOSTICS_MESHES_HELD_SIZE 4u
 #define RENDER_DIAGNOSTICS_MESHES_HELD_LANES 1u
@@ -3167,12 +3184,12 @@ typedef struct RenderDiagnostics {
      */
     uint32_t host_refusals;
     /**
-     * Revision 12, appended. Reserved for the kinds' counters a task finds it needs. Both are taken (ruling
-     * R141, task D8b4; read by index): word 0 the cluster instances drawn into cascades, every shadow view
-     * summed, as last read back; word 1 the cascade layers the clusters drew into in the last frame. Four words
-     * until revision 14, which named the last two where they were (`meshes_held`, `textures_live`).
+     * Revision 15 (word 0 of revision 12's `reserved_kinds`, ruling R141, task D8b4). Cluster instances drawn into
+     * cascades, every shadow view summed (an instance once a view that takes it), as last read back.
      */
-    uint32_t reserved_kinds[2];
+    uint32_t cluster_shadow_instances;
+    /** Revision 15 (word 1 of `reserved_kinds`). The cascade layers the clusters drew into in the last frame. */
+    uint32_t cluster_shadow_layers;
     /**
      * Revision 14 (word 2 of `reserved_kinds` since wave 3's fix round). Meshes the core holds anything for:
      * those `mesh_alloc` gave room that `mesh_free` has not given back.
@@ -7962,7 +7979,9 @@ typedef float RenderProbeBlendDistance;
 typedef float RenderProbeIntensity;
 /**
  * The import slot of the probe's capture (a cube, a planar reflection, a volume's atlas; the host's
- * `ImportSlots` table, task B20); 0: not captured yet.
+ * `ImportSlots` table, task B20); 0: not captured yet. On a frame the core draws (revision 15, task D13b) it
+ * is a `TextureId`, as a lightmap's are: a baked probe's cube or a volume's atlas; 0 for a probe the core
+ * captures (`capture_slot`).
  */
 /*   dirty, written by ts, read by: upload; dirty group: ALL. */
 #define RENDER_PROBE_COL_TEXTURE 11u

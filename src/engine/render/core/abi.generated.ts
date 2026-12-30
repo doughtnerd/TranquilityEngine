@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x98604ac5;
+export const ABI_VERSION = 0x893ab733;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -1011,6 +1011,18 @@ export const TEXTURE_KIND_3D = 131072;
 
 /** Revision 15. The bits of `fmt` the kind is in; the format's are the 16 below. */
 export const TEXTURE_KIND_MASK = 4294901760;
+
+/** Revision 15. `FrameSettings.many_lights`: no light is sampled. */
+export const MANY_LIGHTS_OFF = 0;
+
+/** Revision 15. `FrameSettings.many_lights`: the tier's `low`. */
+export const MANY_LIGHTS_LOW = 1;
+
+/** Revision 15. `FrameSettings.many_lights`: the tier's `medium`. */
+export const MANY_LIGHTS_MEDIUM = 2;
+
+/** Revision 15. `FrameSettings.many_lights`: the tier's `high`. */
+export const MANY_LIGHTS_HIGH = 3;
 
 /** Revision 15. The cloud layers a sky draws at most. */
 export const CLOUD_LAYERS_MOST = 2;
@@ -2044,10 +2056,11 @@ export const FRAME_SETTINGS = {
     /** Revision 7. The tier's `lodFirstLevel`. Read with `LOD_SELECT`. */
     lodFirstLevel: { offset: 252, type: "u8", lanes: 1 },
     /**
-     * Revision 15. Reserved, written 0: the byte `tier_flags` was in while it was one (an odd offset, where no
-     * `u16` can stand).
+     * Revision 15. The tier's `manyLights`, one of the `MANY_LIGHTS_*` constants: what the sampled lights pass runs
+     * at (`render/lights/manyLightRules.ts`' `MANY_LIGHTS_TIERS`, which the core holds as its own table). Read with
+     * `tier_flags::MANY_LIGHTS`; 0: off. (The byte `tier_flags` was in until this revision widened it.)
      */
-    reservedTier: { offset: 253, type: "u8", lanes: 1 },
+    manyLights: { offset: 253, type: "u8", lanes: 1 },
     /**
      * Revision 7. The tier's `occlusionBuffer`, one of the `OCCLUSION_BUFFER_*` constants: 0 off, 1 low (256 ×
      * 128), 2 high (320 × 180). Read with `OCCLUSION`.
@@ -2064,7 +2077,7 @@ export const FRAME_SETTINGS = {
      */
     particleQuality: { offset: 256, type: "u8", lanes: 1 },
     /** Revision 7. Reserved, to the next field (three bytes until revision 15 took two for `tier_flags`). */
-    reservedByte: { offset: 257, type: "u8", lanes: 1 },
+    reservedBytes: { offset: 257, type: "u8", lanes: 1 },
     /** Revision 15 (revision 7's field, a `u8` at 253 until then). Bits of `tier_flags`: the tier's switches. */
     tierFlags: { offset: 258, type: "u16", lanes: 1 },
     /**
@@ -2558,12 +2571,12 @@ export const DIAGNOSTICS = {
      */
     hostRefusals: { offset: 244, type: "u32", lanes: 1 },
     /**
-     * Revision 12, appended. Reserved for the kinds' counters a task finds it needs. Both are taken (ruling
-     * R141, task D8b4; read by index): word 0 the cluster instances drawn into cascades, every shadow view
-     * summed, as last read back; word 1 the cascade layers the clusters drew into in the last frame. Four words
-     * until revision 14, which named the last two where they were (`meshes_held`, `textures_live`).
+     * Revision 15 (word 0 of revision 12's `reserved_kinds`, ruling R141, task D8b4). Cluster instances drawn into
+     * cascades, every shadow view summed (an instance once a view that takes it), as last read back.
      */
-    reservedKinds: { offset: 248, type: "u32", lanes: 2 },
+    clusterShadowInstances: { offset: 248, type: "u32", lanes: 1 },
+    /** Revision 15 (word 1 of `reserved_kinds`). The cascade layers the clusters drew into in the last frame. */
+    clusterShadowLayers: { offset: 252, type: "u32", lanes: 1 },
     /**
      * Revision 14 (word 2 of `reserved_kinds` since wave 3's fix round). Meshes the core holds anything for:
      * those `mesh_alloc` gave room that `mesh_free` has not given back.
@@ -4655,7 +4668,9 @@ export const PROBE = {
     { name: "intensity", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
     /**
      * The import slot of the probe's capture (a cube, a planar reflection, a volume's atlas; the host's
-     * `ImportSlots` table, task B20); 0: not captured yet.
+     * `ImportSlots` table, task B20); 0: not captured yet. On a frame the core draws (revision 15, task D13b) it
+     * is a `TextureId`, as a lightmap's are: a baked probe's cube or a volume's atlas; 0 for a probe the core
+     * captures (`capture_slot`).
      */
     { name: "texture", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
     /** Bumped by TypeScript when the capture changes. */

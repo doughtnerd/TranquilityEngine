@@ -104,15 +104,16 @@ const FIELDS: &[(u32, &RecordDesc, &str, Scalar, u32, u32)] = &[
     // #3 two of the settings' reserved words, from 328
     (3, &FrameSettings::DESC, "texture_anisotropy", U32, 1, 328),
     (3, &FrameSettings::DESC, "texture_mip_bias", F32, 1, 332),
-    // (revision 14 took two more, a double at 336: revision14_additions.rs)
-    (3, &FrameSettings::DESC, "reserved", U32, 43, 344),
+    // (revision 14 took two more, a double at 336: revision14_additions.rs; revision 15 four: revision15_additions.rs)
+    (3, &FrameSettings::DESC, "reserved", U32, 39, 360),
     // #5 revision 11's four reserved words, named, and four appended
     (5, &Diagnostics::DESC, "errors_reported", U32, 1, 232),
     (5, &Diagnostics::DESC, "readbacks_dropped", U32, 1, 236),
     (5, &Diagnostics::DESC, "dispatches_refused", U32, 1, 240),
     (5, &Diagnostics::DESC, "host_refusals", U32, 1, 244),
     // (revision 14 named the last two of the four where they were: revision14_additions.rs)
-    (5, &Diagnostics::DESC, "reserved_kinds", U32, 2, 248),
+    // (the first of `reserved_kinds`' four words, which revisions 14 and 15 named)
+    (5, &Diagnostics::DESC, "cluster_shadow_instances", U32, 1, 248),
 ];
 
 /// Every constant revision 12 added: number, name, value.
@@ -311,7 +312,7 @@ fn the_settings_keep_their_stride_and_the_diagnostics_grow_at_their_end() {
         ..Diagnostics::default()
     };
     let bytes = diagnostics.encode();
-    assert_eq!(bytes.len(), 264 + 4);
+    assert_eq!(bytes.len(), 264 + 4 + 64);
     for (k, at) in (232..248).step_by(4).enumerate() {
         assert_eq!(&bytes[at..at + 4], &(k as u32 + 1).to_le_bytes(), "byte {at}");
     }

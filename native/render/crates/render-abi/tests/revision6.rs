@@ -192,6 +192,10 @@ fn the_probe_and_fog_volume_tables_are_row_tables_with_one_group() {
             "texture",
             "version",
             "owner",
+            // (revision 15, revision15_additions.rs)
+            "capture_slot",
+            "resolution",
+            "prefilter_version",
         ]
     );
     assert_eq!(p.columns[Probe::priority.index()].scalar, Scalar::I32);
@@ -486,7 +490,8 @@ fn frame_settings_keep_their_size_and_the_fields_before() {
         ("texture_anisotropy", 328),
         // and revision 14 two more (revision14_additions.rs)
         ("fade_time", 336),
-        ("reserved", 344),
+        // and revision 15 four more (revision15_additions.rs)
+        ("reserved", 360),
     ] {
         assert_eq!(at(d, name), offset, "{name}");
     }

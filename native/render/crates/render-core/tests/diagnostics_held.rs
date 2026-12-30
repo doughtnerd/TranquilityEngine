@@ -13,10 +13,11 @@ use render_abi::tables::{mesh_vertex_layout, texture_format};
 use render_core::{passes, Status};
 
 /// The record's two fields: the meshes held and the textures live. The words beside them are not theirs: the
-/// clusters' two (`reserved_kinds`) and the boundary's buffers stay 0 in a core that drew no cluster.
+/// clusters' two shadow counters and the boundary's buffers stay 0 in a core that drew no cluster.
 fn held(host: &mut Host) -> [u32; 2] {
     let record = common::diagnostics(&mut host.core);
-    assert_eq!((record.reserved_kinds, record.buffers_live), ([0, 0], 0));
+    let clusters = [record.cluster_shadow_instances, record.cluster_shadow_layers];
+    assert_eq!((clusters, record.buffers_live), ([0, 0], 0));
     [record.meshes_held, record.textures_live]
 }
 

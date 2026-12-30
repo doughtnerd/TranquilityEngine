@@ -585,7 +585,12 @@ fn the_diagnostics_record_carries_the_clusters_shadow_counters_in_its_reserved_w
     world.flags(CASTER);
     let surface = world.scene.surface();
     let mut record = vec![0u8; Diagnostics::STRIDE as usize];
-    let mut most = [0u32; 4];
+    // the clusters' two counters (layout revision 15's names)
+    let counters = |record: &[u8]| {
+        let d = Diagnostics::decode(record).unwrap();
+        [d.cluster_shadow_instances, d.cluster_shadow_layers]
+    };
+    let mut most = [0u32; 2];
     for frame in 0..WARM + 4 {
         if frame != 0 {
             world.begin();
@@ -594,17 +599,15 @@ fn the_diagnostics_record_carries_the_clusters_shadow_counters_in_its_reserved_w
         let status = frame::execute_frame(&mut world.scene.host.core, &mut world.scene.device, surface);
         assert_eq!(status, Status::Ok, "{:?}", world.scene.host.core.graph.error());
         assert_eq!(results::diagnostics(&mut world.scene.host.core, &mut record), Diagnostics::STRIDE);
-        let words = Diagnostics::decode(&record).unwrap().reserved_kinds;
-        for (most, word) in most.iter_mut().zip(words) {
+        for (most, word) in most.iter_mut().zip(counters(&record)) {
             *most = (*most).max(word);
         }
     }
-    // word 1: the two cascade layers the clusters drew into, in the frame they did; word 0 is the GPU's count of
-    // instances (no kernel runs here); words 2 and 3 are not the clusters' (the meshes and textures the core holds,
-    // `tests/diagnostics_held.rs`)
-    assert_eq!(most[..2], [0, 2]);
+    // the two cascade layers the clusters drew into, in the frame they did; the instances are the GPU's count (no
+    // kernel runs here)
+    assert_eq!(most, [0, 2]);
     // and the last frame, whose layers are kept, says none
-    assert_eq!(Diagnostics::decode(&record).unwrap().reserved_kinds[..2], [0; 2]);
+    assert_eq!(counters(&record), [0; 2]);
 }
 
 /// The frame's errors that say what the shadow plan left out of the clusters' shadows: each one's id and count.

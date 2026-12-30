@@ -215,10 +215,13 @@
 //! - **Texture formats and kinds** for `texture_alloc`'s `fmt` ([`texture_format`], [`texture_kind`]), refused until
 //!   the core's texture table takes them.
 //! - `batch_flags::REFUSES_DECALS` (the review's K76): the drawable's flags and columns are full.
+//! - `FrameSettings.many_lights`: the quality the sampled lights run at.
+//! - Names for the clusters' two shadow counters, `Diagnostics.cluster_shadow_instances` and
+//!   `cluster_shadow_layers`, where they were the last two words of `reserved_kinds`.
 //!
 //! Every table's columns, and every field but one, keep the name, type and place revision 14 gave them. The one is
 //! `FrameSettings.tier_flags`: a `u16` cannot stand at its odd offset 253, so it moved to 258, in what were reserved
-//! bytes, and 253 is reserved.
+//! bytes, and 253 holds `many_lights`, the quality the lights are sampled at.
 //!
 //! **Every table is held by the scene** (seam T3 gave it tables 14 to 18, revision 7 adds 19 and 20): its memory is
 //! the scene module's, sized by `frame_begin` from the capacities (R38).
@@ -1266,6 +1269,19 @@ pub mod gi_reflection_rays {
     pub const QUARTER: u8 = 1;
     /// `full`: one ray a pixel.
     pub const FULL: u8 = 2;
+}
+
+/// Revision 15. Values of `FrameSettings.many_lights` (`core/graphics.ts`' `ScreenEffectQuality`, the tier's
+/// `manyLights`). `MANY_LIGHTS_*` in `CONSTS`.
+pub mod many_lights {
+    /// `off`: every light in reach is worked out, none sampled.
+    pub const OFF: u8 = 0;
+    /// `low`.
+    pub const LOW: u8 = 1;
+    /// `medium`.
+    pub const MEDIUM: u8 = 2;
+    /// `high`.
+    pub const HIGH: u8 = 3;
 }
 
 /// Revision 15. Values of `VirtualShadows.raster_clip` (`render/lights/virtualShadowRules.ts`' `VsmRasterClip`).
@@ -2667,7 +2683,9 @@ wire_columns! {
         /// Strength of the reflections (1 unchanged).
         dirty intensity:      f32      @ Ts, loop(upload), group(ALL);
         /// The import slot of the probe's capture (a cube, a planar reflection, a volume's atlas; the host's
-        /// `ImportSlots` table, task B20); 0: not captured yet.
+        /// `ImportSlots` table, task B20); 0: not captured yet. On a frame the core draws (revision 15, task D13b) it
+        /// is a `TextureId`, as a lightmap's are: a baked probe's cube or a volume's atlas; 0 for a probe the core
+        /// captures (`capture_slot`).
         dirty texture:        u32      @ Ts, loop(upload), group(ALL);
         /// Bumped by TypeScript when the capture changes.
         dirty version:        u32      @ Ts, loop(upload), group(ALL);
@@ -3307,9 +3325,10 @@ wire_record! {
         occluder_budget: u32,
         /// Revision 7. The tier's `lodFirstLevel`. Read with `LOD_SELECT`.
         lod_first_level: u8,
-        /// Revision 15. Reserved, written 0: the byte `tier_flags` was in while it was one (an odd offset, where no
-        /// `u16` can stand).
-        reserved_tier: u8,
+        /// Revision 15. The tier's `manyLights`, one of the `MANY_LIGHTS_*` constants: what the sampled lights pass runs
+        /// at (`render/lights/manyLightRules.ts`' `MANY_LIGHTS_TIERS`, which the core holds as its own table). Read with
+        /// `tier_flags::MANY_LIGHTS`; 0: off. (The byte `tier_flags` was in until this revision widened it.)
+        many_lights: u8,
         /// Revision 7. The tier's `occlusionBuffer`, one of the `OCCLUSION_BUFFER_*` constants: 0 off, 1 low (256 ×
         /// 128), 2 high (320 × 180). Read with `OCCLUSION`.
         occlusion_buffer: u8,
@@ -3320,7 +3339,7 @@ wire_record! {
         /// low (low applies at most four fog volumes a view).
         particle_quality: u8,
         /// Revision 7. Reserved, to the next field (three bytes until revision 15 took two for `tier_flags`).
-        reserved_byte: u8,
+        reserved_bytes: u8,
         /// Revision 15 (revision 7's field, a `u8` at 253 until then). Bits of `tier_flags`: the tier's switches.
         tier_flags: u16,
         /// Revision 7. The fog's light: rgb the light reaching the fog in the `lit` colour mode (0 to 1, as
@@ -3725,11 +3744,11 @@ wire_record! {
         /// host buffer, a readback, a host pass): in a worker the page never saw the status. 0 until the worker's
         /// host passes fill it (task W12b).
         host_refusals: u32,
-        /// Revision 12, appended. Reserved for the kinds' counters a task finds it needs. Both are taken (ruling
-        /// R141, task D8b4; read by index): word 0 the cluster instances drawn into cascades, every shadow view
-        /// summed, as last read back; word 1 the cascade layers the clusters drew into in the last frame. Four words
-        /// until revision 14, which named the last two where they were (`meshes_held`, `textures_live`).
-        reserved_kinds: [u32; 2],
+        /// Revision 15 (word 0 of revision 12's `reserved_kinds`, ruling R141, task D8b4). Cluster instances drawn into
+        /// cascades, every shadow view summed (an instance once a view that takes it), as last read back.
+        cluster_shadow_instances: u32,
+        /// Revision 15 (word 1 of `reserved_kinds`). The cascade layers the clusters drew into in the last frame.
+        cluster_shadow_layers: u32,
         // Revision 14 (seam S0k; the review's K63): what is held for the host now, whatever was drawn. A host that
         // frees what it loaded reads what it read before it loaded.
         /// Revision 14 (word 2 of `reserved_kinds` since wave 3's fix round). Meshes the core holds anything for:
@@ -5427,6 +5446,10 @@ pub const CONSTS: &[Const] = &[
     Const { name: "TEXTURE_KIND_CUBE", value: texture_kind::CUBE, doc: "Revision 15. OR-ed into `fmt`: a cube, `depth` 6 (6 a cube of an array)." },
     Const { name: "TEXTURE_KIND_3D", value: texture_kind::D3, doc: "Revision 15. OR-ed into `fmt`: a 3D texture, `depth` texels deep." },
     Const { name: "TEXTURE_KIND_MASK", value: texture_kind::MASK, doc: "Revision 15. The bits of `fmt` the kind is in; the format's are the 16 below." },
+    Const { name: "MANY_LIGHTS_OFF", value: many_lights::OFF as u32, doc: "Revision 15. `FrameSettings.many_lights`: no light is sampled." },
+    Const { name: "MANY_LIGHTS_LOW", value: many_lights::LOW as u32, doc: "Revision 15. `FrameSettings.many_lights`: the tier's `low`." },
+    Const { name: "MANY_LIGHTS_MEDIUM", value: many_lights::MEDIUM as u32, doc: "Revision 15. `FrameSettings.many_lights`: the tier's `medium`." },
+    Const { name: "MANY_LIGHTS_HIGH", value: many_lights::HIGH as u32, doc: "Revision 15. `FrameSettings.many_lights`: the tier's `high`." },
     Const { name: "CLOUD_LAYERS_MOST", value: CLOUD_LAYERS_MOST, doc: "Revision 15. The cloud layers a sky draws at most." },
     Const { name: "COOKIE_PROJECTION_NONE", value: cookie_projection::NONE as u32, doc: "Revision 15. `CookieRect.projection`: no cookie." },
     Const { name: "COOKIE_PROJECTION_SPOT", value: cookie_projection::SPOT as u32, doc: "Revision 15. `CookieRect.projection`: a spot light's, through its cone." },

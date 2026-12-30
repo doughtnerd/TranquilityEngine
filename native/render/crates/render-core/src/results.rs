@@ -488,9 +488,10 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 /// - `indirect_draws` (layout revision 11's word, filled by task F25b): the indirect draws the last frame's passes
 ///   recorded, whichever kind made them (`passes::Drawn::indirect_calls`: the cull's, the clusters', the crowds');
 ///   0 for a frame the core did not draw the passes of;
-/// - `reserved_kinds` (ruling R141, read by index; task D8b4): word 0 the cluster instances drawn into cascades,
-///   every shadow view summed, as last read back, and word 1 the cascade layers the clusters drew into in the last
-///   frame ([`crate::clusters::shadow_counted`]); both 0 for a frame with no cluster shadow view;
+/// - `cluster_shadow_instances`, `cluster_shadow_layers` (layout revision 15's names for `reserved_kinds`' words 0 and
+///   1; ruling R141, task D8b4): the cluster instances drawn into cascades, every shadow view summed, as last read
+///   back, and the cascade layers the clusters drew into in the last frame ([`crate::clusters::shadow_counted`]);
+///   both 0 for a frame with no cluster shadow view;
 /// - `meshes_held`, `textures_live` (layout revision 14's names for what were words 2 and 3 of `reserved_kinds`;
 ///   the review's K63): the meshes the core holds anything for (`mesh_alloc`'s that `mesh_free` has not given back:
 ///   `passes::PassesState::meshes_held`) and the textures live (`texture_alloc`'s not freed:
@@ -571,8 +572,9 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         // draws of the last frame
         gpu_culled_instances,
         indirect_draws: rings.indirect_draws,
-        // R141, task D8b4: the clusters' shadow counters in words 0 and 1 (`clusters::shadow_counted`)
-        reserved_kinds: [cluster_shadows[0], cluster_shadows[1]],
+        // R141, task D8b4: the clusters' shadow counters, named by layout revision 15 (`clusters::shadow_counted`)
+        cluster_shadow_instances: cluster_shadows[0],
+        cluster_shadow_layers: cluster_shadows[1],
         // the review's K63, named by layout revision 14: what the core holds for the host, the meshes allocated and
         // not freed and the textures live. (`buffers_live` is the boundary's to write: `render-wasm`'s `diagnostics`.)
         meshes_held: core.passes.meshes_held(),

@@ -186,11 +186,11 @@ fn frame_settings_keep_their_stride_and_take_reserved_words() {
         ("occluder_budget", 248),
         ("lod_first_level", 252),
         // (`tier_flags` was here, a u8, until revision 15 widened it at 258)
-        ("reserved_tier", 253),
+        ("many_lights", 253),
         ("occlusion_buffer", 254),
         ("occlusion_views", 255),
         ("particle_quality", 256),
-        ("reserved_byte", 257),
+        ("reserved_bytes", 257),
         ("tier_flags", 258),
         ("fog_light", 260),
         // revision 8 took the next word (revision8_additions.rs)

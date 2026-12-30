@@ -59,8 +59,8 @@ const FIELDS: &[(u32, &RecordDesc, &str, Scalar, u32, u32)] = &[
     // revision 15 took four (revision15_additions.rs)
     (1, &FrameSettings::DESC, "fade_time", F64, 1, 336),
     (1, &FrameSettings::DESC, "reserved", U32, 39, 360),
-    // #2 words 2 and 3 of `reserved_kinds`, named where they were; words 0 and 1 stay the clusters' (R141)
-    (2, &Diagnostics::DESC, "reserved_kinds", U32, 2, 248),
+    // #2 words 2 and 3 of `reserved_kinds`, named where they were; words 0 and 1 were the clusters' (R141) until
+    // revision 15 named them (revision15_additions.rs)
     (2, &Diagnostics::DESC, "meshes_held", U32, 1, 256),
     (2, &Diagnostics::DESC, "textures_live", U32, 1, 260),
     // #3 appended
@@ -139,7 +139,8 @@ fn the_new_fields_are_encoded_at_their_bytes_and_default_to_zero() {
     assert_eq!(FrameSettings::decode(&bytes), Ok(settings));
 
     let diagnostics = Diagnostics {
-        reserved_kinds: [1, 2],
+        cluster_shadow_instances: 1,
+        cluster_shadow_layers: 2,
         meshes_held: 3,
         textures_live: 4,
         buffers_live: 5,
