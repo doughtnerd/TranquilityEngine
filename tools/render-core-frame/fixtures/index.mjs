@@ -62,6 +62,7 @@ export const FIXTURES = Object.freeze({
   localshadows3d: Object.freeze({ readme: "a point light and two spots whose shadows are on screen (H8)", sets: ["shadows"], sequence: ["drawn", "enter", "restore", "restore", "restore", "next", "still", "settled"], tier: "LocalShadows", kind: null, reference: "scenes/main.scene.json" }),
   environment3d: Object.freeze({ readme: "balls by metal and roughness under a turned .hdr map (H8)", sets: ["colour"], kind: null }),
   environmentexr3d: Object.freeze({ readme: "environment3d with the same map in an .exr (H8)", sets: ["colour"], kind: null }),
+  nolights3d: Object.freeze({ readme: "no Light and no Environment: the default rig and the studio room (H8)", sets: ["colour"], kind: null }),
 });
 
 /**
