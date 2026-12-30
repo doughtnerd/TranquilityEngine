@@ -1,6 +1,6 @@
 // The cubes an Environment's map may be, read (task D13a): known texels, what counts as filtered already, and hostile
 // files refused. That a real `.env` file reads as Babylon shows it is `src/engine/tests/environmentMaps.test.ts`'s.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { encodePng } from "../../../core/png";
 import { fromHalf, toHalf } from "../../probeVolume/halfFloat";
 import { readDds, readEnv } from "./cubeFiles";
@@ -33,6 +33,8 @@ async function env({ width = 4, manifest = {}, specular = {}, image = (level, fa
   return Uint8Array.from([0x86, 0x16, 0x87, 0x96, 0xf6, 0xd6, 0x96, 0x36, ...new TextEncoder().encode(text), 0, ...parts.flatMap((p) => [...p])]);
 }
 
+afterEach(() => vi.unstubAllGlobals());
+
 describe("readEnv", () => {
   it("reads each face of each level, as light over its divisor", async () => {
     const image = await readEnv(await env());
@@ -58,9 +60,67 @@ describe("readEnv", () => {
     expect((await readEnv(await env({ specular: { lodGenerationScale: undefined }, manifest: { version: 1 } }))).levels).toHaveLength(3);
   });
 
-  it("refuses WebP images by name, and a file that isn't one", async () => {
-    const webp = Uint8Array.from([..."RIFF____WEBPVP8L____________________"].map((c) => c.charCodeAt(0)));
-    await expect(readEnv(await env({ image: async () => webp }))).rejects.toThrow("only PNG");
+  /**
+   * The platform's decoder and its WebGL, for images whose bytes past the head are their one texel. A 2D canvas is not
+   * given: it would round the colour under an alpha. What they do is the browser's (the laptop's check is theirs).
+   */
+  function platform(decoded: (side: number) => number = (side) => side): { opened: number; closed: number; textures: number } {
+    const seen = { opened: 0, closed: 0, textures: 0 };
+    vi.stubGlobal("createImageBitmap", async (blob: Blob, options: ImageBitmapOptions) => {
+      expect([blob.type, options]).toEqual(["image/webp", { premultiplyAlpha: "none", colorSpaceConversion: "none" }]);
+      const bytes = new Uint8Array(await blob.arrayBuffer()), side = decoded((bytes[21]! & 63) + 1);
+      return { width: side, height: side, texel: bytes.subarray(25, 29), close: () => {} };
+    });
+    vi.stubGlobal("OffscreenCanvas", class {
+      getContext(kind: string): unknown {
+        if (kind !== "webgl2") return null;
+        seen.opened++;
+        let bound: { texel: Uint8Array } | null = null;
+        return {
+          NO_ERROR: 0, getError: () => 0, createFramebuffer: () => ({}), bindFramebuffer: () => {}, bindTexture: () => {}, framebufferTexture2D: () => {},
+          createTexture: () => ++seen.textures,
+          deleteTexture: () => seen.textures--,
+          texImage2D: (...given: unknown[]) => (bound = given[5] as typeof bound),
+          readPixels: (_x: number, _y: number, _w: number, _h: number, _f: number, _t: number, out: Uint8Array) => out.forEach((_, i) => (out[i] = bound!.texel[i % 4]!)),
+          getExtension: () => ({ loseContext: () => seen.closed++ }),
+        };
+      }
+    });
+    return seen;
+  }
+  /** A WebP of `side` texels by its head: lossless (29 bytes), or as an extended or a lossy file says it. */
+  const webp = (side: number, texel: readonly number[], kind: "VP8L" | "VP8X" | "VP8 " = "VP8L"): Uint8Array => {
+    const bytes = new Uint8Array(30), view = new DataView(bytes.buffer), size = side - 1;
+    bytes.set([..."RIFF____WEBP"].map((c) => c.charCodeAt(0)));
+    bytes.set([...kind].map((c) => c.charCodeAt(0)), 12);
+    if (kind === "VP8L") view.setUint32(21, size | (size << 14), true);
+    else if (kind === "VP8X") bytes.set([size & 255, size >> 8, 0, size & 255, size >> 8, 0], 24);
+    else view.setUint32(26, side | (side << 16), true);
+    if (kind === "VP8L") bytes.set(texel, 25);
+    return bytes.subarray(0, kind === "VP8L" ? 29 : 30);
+  };
+
+  it("reads WebP images as the same ones in PNG, by the platform's decoder, and lets its context go", async () => {
+    const seen = platform();
+    expect(await readEnv(await env({ image: async (level, face, side) => webp(side, rgbd(level, face)) }))).toEqual(await readEnv(await env()));
+    expect(seen).toEqual({ opened: 1, closed: 1, textures: 0 });
+  });
+
+  it("refuses a WebP by the size its head says before it is decoded, one decoded to another, and one where there is no WebGL", async () => {
+    const seen = platform();
+    for (const kind of ["VP8L", "VP8X", "VP8 "] as const) await expect(readEnv(await env({ image: async () => webp(5000, [0, 0, 0, 0], kind) })), kind).rejects.toThrow("another size than its level");
+    expect(seen.opened).toBe(0);
+    const other = platform(() => 3);
+    await expect(readEnv(await env({ image: async (level, face, side) => webp(side, rgbd(level, face)) }))).rejects.toThrow("another size than its level");
+    expect(other.closed).toBe(1);
+    vi.stubGlobal("OffscreenCanvas", class { getContext(): null { return null; } });
+    await expect(readEnv(await env({ image: async (level, face, side) => webp(side, rgbd(level, face)) }))).rejects.toThrow("export it with image/png");
+  });
+
+  it("refuses images of another kind by name, and a file that isn't one", async () => {
+    const riff = (kind: string): Uint8Array => Uint8Array.from([...`RIFF____${kind}____________________`].map((c) => c.charCodeAt(0)));
+    for (const other of ["WAVEfmt ", "WEBPJUNK"]) await expect(readEnv(await env({ image: async () => riff(other) }))).rejects.toThrow("neither PNG nor WebP");
+    await expect(readEnv(await env({ image: async () => webp(1, [0, 0, 0, 0], "VP8X").subarray(0, 28) }))).rejects.toThrow("neither PNG nor WebP");
     await expect(readEnv(new Uint8Array(64))).rejects.toThrow("isn't a Babylon environment file");
     await expect(readEnv(await env({ manifest: { version: 3 } }))).rejects.toThrow("version 3");
   });
@@ -136,6 +196,36 @@ describe("readDds", () => {
     expect(x.levels[0]![0]).toEqual(bgr.levels[0]![0]);
   });
 
+  it("reads DXT1, DXT3 and DXT5 blocks, whose colours are two of 5, 6 and 5 bits and those between, as linear light", () => {
+    // each block's rows say index 0, 1, 2, 3; a face of 8, then of 4, 2 and 1, whose blocks are whole ones
+    const block = (a: number, b: number): Uint8Array => Uint8Array.of(a & 255, a >> 8, b & 255, b >> 8, 0x00, 0x55, 0xaa, 0xff);
+    const red = 31 << 11, green = 63 << 5, blue = 31, alpha = new Uint8Array(8).fill(0x77);
+    const at = (bytes: Uint8Array, level: number, face: number, texel: number): number[] => [...readDds(bytes).levels[level]![face]!.subarray(texel * 4, texel * 4 + 3)].map(fromHalf);
+    const near = (got: number[], want: number[]): void => want.forEach((v, c) => expect(got[c], `${got}`).toBeCloseTo(v, 3));
+    const blocksOf = [4, 1, 1, 1], count = (level: number, i: number): boolean => i < blocksOf[level]!;
+    const name = (s: string): number => [...s].reduce((n, c, i) => n + c.charCodeAt(0) * 2 ** (i * 8), 0);
+    for (const [kind, four] of [["DXT1", true], ["DXT1", false], ["DXT3", false], ["DXT5", false]] as const) {
+      // the second block across is blue and green; `four`: the first colour is the higher number
+      const texel = (face: number, level: number, i: number): Uint8Array => {
+        if (!count(level, i)) return new Uint8Array(0);
+        const pair = i === 1 ? ([green, blue] as const) : ([red, face === 5 ? green : 0] as const), colour = four ? block(...pair) : block(pair[1], pair[0]);
+        return kind === "DXT1" ? colour : Uint8Array.from([...alpha, ...colour]);
+      };
+      const file = dds({ side: 8, levels: 4, code: name(kind), texel }), [first, second] = four ? [1, 0] : [0, 1];
+      near(at(file, 0, 0, 0), [first, 0, 0]);
+      near(at(file, 0, 0, 8), [second, 0, 0]);
+      near(at(file, 0, 0, 4 + 8), four ? [0, 0, 1] : [0, 1, 0]);
+      near(at(file, 0, 5, 0), four ? [1, 0, 0] : [0, 1, 0]);
+      // between: thirds, and in a DXT1 whose first colour is not the higher the middle and black
+      const middle = kind === "DXT1" && !four;
+      near(at(file, 0, 0, 16), [middle ? 0.5 : four ? 2 / 3 : 1 / 3, 0, 0]);
+      near(at(file, 0, 0, 24), [middle ? 0 : four ? 1 / 3 : 2 / 3, 0, 0]);
+      near(at(file, 2, 0, 2), [second, 0, 0]);
+      near(at(file, 3, 5, 0), four ? [1, 0, 0] : [0, 1, 0]);
+      expect(() => readDds(file.subarray(0, file.length - 1))).toThrow("cut short");
+    }
+  });
+
   it("averages a cube without levels to 1,024 a side, for the core to filter", () => {
     const row = new Uint8Array(new Uint16Array([1, 2, 3, 1].map(toHalf)).buffer);
     const side = 1100, head = dds({ side: 4, levels: 1, code: 113, texel: () => row }).subarray(0, 128);
@@ -152,7 +242,7 @@ describe("readDds", () => {
 
   it("refuses what it doesn't read, by name, and a hostile file", () => {
     const code = (s: string): number => s.charCodeAt(0) | (s.charCodeAt(1) << 8) | (s.charCodeAt(2) << 16) | (s.charCodeAt(3) << 24);
-    expect(() => readDds(dds({ code: code("DXT5") >>> 0, texel: halves }))).toThrow("DXT5");
+    for (const name of ["DXT2", "DXT4", "ATI2"]) expect(() => readDds(dds({ code: code(name) >>> 0, texel: halves }))).toThrow(name);
     expect(() => readDds(dds({ code: DX10, dxgi: 95, texel: halves }))).toThrow("DXGI format 95");
     expect(() => readDds(dds({ bits: 16, masks: [0xf800, 0x7e0, 0x1f], texel: halves }))).toThrow("neither floats nor 8-bit");
     expect(() => readDds(dds({ code: 113, cube: false, texel: halves }))).toThrow("isn't a cube");

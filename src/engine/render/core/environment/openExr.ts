@@ -141,7 +141,8 @@ async function inflate(packed: Uint8Array, size: number): Promise<Uint8Array> {
   const reader = new Blob([packed as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
   let at = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    // (what the platform says of a broken block differs, and is nothing in some)
+    const { done, value } = await reader.read().catch(() => Promise.reject(new Error("a block isn't zlib's, or is broken")));
     if (done) break;
     if (at + value.length > size) {
       void reader.cancel().catch(() => {});

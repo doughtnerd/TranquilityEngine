@@ -19,11 +19,13 @@ interface Exr {
   sampling?: number;
   /** The blocks are written last first. */
   backwards?: boolean;
+  /** Every block's packed bytes, in place of its texels'. */
+  packed?: Buffer;
   /** Texel (x, y)'s value of a channel. */
   value?: (channel: string, x: number, y: number) => number;
 }
 
-const RLE = 1, ZIPS = 2, ZIP = 3;
+const RLE = 1, ZIPS = 2, ZIP = 3, PIZ = 4;
 const value = (channel: string, x: number, y: number): number => (channel === "A" ? 1 : ((channel.charCodeAt(0) * 7 + x * 3 + (y >> 2) * 11) % 64) / 4);
 
 /** A block as OpenEXR folds it before it packs it: the even bytes, then the odd, each the difference from the last. */
@@ -55,7 +57,7 @@ function pack(bytes: Buffer, compression: number): Buffer {
   return packed.length < bytes.length ? packed : bytes;
 }
 
-function exr({ width = 23, height = 37, corner = [0, 0], channels = { A: "half", B: "half", G: "half", R: "half" }, compression = 0, version = 2, sampling = 1, backwards = false, value: of = value }: Exr = {}): Buffer {
+function exr({ width = 23, height = 37, corner = [0, 0], channels = { A: "half", B: "half", G: "half", R: "half" }, compression = 0, version = 2, sampling = 1, backwards = false, packed: given, value: of = value }: Exr = {}): Buffer {
   const name = (s: string): Buffer => Buffer.from(`${s}\0`, "latin1");
   const ints = (...n: number[]): Buffer => Buffer.from(new Int32Array(n).buffer);
   const attribute = (n: string, type: string, data: Buffer): Buffer => Buffer.concat([name(n), name(type), ints(data.length), data]);
@@ -73,7 +75,7 @@ function exr({ width = 23, height = 37, corner = [0, 0], channels = { A: "half",
     attribute("screenWindowWidth", "float", Buffer.from(new Float32Array([1]).buffer)),
     Buffer.from([0]),
   ]);
-  const high = compression === ZIP ? 16 : 1, blocks: Buffer[] = [];
+  const high = compression === PIZ ? 32 : compression === ZIP ? 16 : 1, blocks: Buffer[] = [];
   for (let top = 0; top < height; top += high) {
     const rows: Buffer[] = [];
     for (let y = top; y < Math.min(height, top + high); y++) {
@@ -82,7 +84,7 @@ function exr({ width = 23, height = 37, corner = [0, 0], channels = { A: "half",
         rows.push(channels[n] === "half" ? Buffer.from(new Uint16Array(v.map(toHalf)).buffer) : Buffer.from((channels[n] === "float" ? new Float32Array(v) : new Uint32Array(v)).buffer));
       }
     }
-    const packed = pack(Buffer.concat(rows), compression);
+    const packed = given ?? pack(Buffer.concat(rows), compression);
     blocks.push(Buffer.concat([ints(corner[1] + top, packed.length), packed]));
   }
   const table = Buffer.alloc(blocks.length * 8), order = blocks.map((_, i) => (backwards ? blocks.length - 1 - i : i));
@@ -93,6 +95,32 @@ function exr({ width = 23, height = 37, corner = [0, 0], channels = { A: "half",
   }
   return Buffer.concat([head, table, ...order.map((i) => blocks[i]!)]);
 }
+
+interface Piz {
+  /** The first byte used of the map of words, the last, and the bytes. */
+  used?: readonly [number, number, readonly number[]];
+  /** The first symbol and the last, which is the run. */
+  symbols?: readonly [number, number];
+  /** Each symbol's length of code, 6 bits each, and each code, as digits. */
+  lengths?: string;
+  codes?: string;
+  /** What is added to the length said of the Huffman data, in bytes, and of its codes, in bits. */
+  longer?: number;
+  bits?: number;
+}
+const six = (...lengths: number[]): string => lengths.map((n) => n.toString(2).padStart(6, "0")).join("");
+/** The run symbol's code, "1", as often as it takes to say `count` more. */
+const more = (count: number): string => ("1" + "1".repeat(8)).repeat(Math.floor(count / 255)) + "1" + (count % 255).toString(2).padStart(8, "0");
+const PIXELS = 64 * 32 * 3;
+
+/** One PIZ block by hand, for 64 × 32 texels of three half channels: as it stands, all of them word 0, twice in codes of one bit. */
+function piz({ used = [0, 0, [0]], symbols = [0, 1], lengths = six(1, 1), codes = `0${more(PIXELS - 1)}`, longer = 0, bits = 0 }: Piz = {}): Buffer {
+  const bytes = (digits: string): Buffer => Buffer.from((digits.match(/.{1,8}/g) ?? []).map((d) => parseInt(d.padEnd(8, "0"), 2)));
+  const ints = (...n: number[]): Buffer => Buffer.from(new Int32Array(n).buffer);
+  const table = bytes(lengths), data = Buffer.concat([ints(...symbols, table.length, codes.length + bits, 0), table, bytes(codes)]);
+  return Buffer.concat([Buffer.from(new Uint16Array([used[0], used[1]]).buffer), Buffer.from(used[2]), ints(data.length + longer), data]);
+}
+const pizFile = (block: Piz): Buffer => exr({ width: 64, height: 32, channels: { B: "half", G: "half", R: "half" }, compression: PIZ, packed: piz(block) });
 
 /** The red, green and blue three.js reads, rows top first. */
 function threes(bytes: Buffer, width: number, height: number): number[] {
@@ -153,6 +181,34 @@ describe("readOpenExr", () => {
     ];
     for (const [file, why] of cases) await expect(readOpenExr(exr(file)), why).rejects.toThrow(why);
     await expect(readOpenExr(new Uint8Array(4))).rejects.toThrow("isn't an OpenEXR file");
+  });
+
+  it("refuses a PIZ block whose map, code or lengths aren't what they say (OpenEXR's own files are read in environmentMaps.test.ts)", async () => {
+    // the mean of the first channel's wavelet is word 1, and every difference is 0: its texels are all 2^-24
+    const one = pizFile({ used: [0, 0, [3]], symbols: [0, 2], lengths: six(2, 2, 1), codes: `0100${more(PIXELS - 2)}` });
+    expect(await read(one)).toEqual(threes(one, 64, 32));
+    expect((await read(one)).slice(0, 3)).toEqual([0, 0, 2 ** -24]);
+    expect(await read(pizFile({}))).toEqual(new Array<number>(PIXELS).fill(0));
+    const zeros = "0".repeat(PIXELS);
+    const cases: [Piz, string, string][] = [
+      [{ codes: more(PIXELS) }, "code is broken", "a run of nothing"],
+      [{ lengths: six(1, 62), codes: zeros }, "code is broken", "more symbols without a code than there are"],
+      [{ lengths: six(1, 2), codes: zeros }, "code is broken", "half of a pair of codes"],
+      [{ symbols: [0, 2], lengths: six(1, 1, 1), codes: zeros }, "code is broken", "three codes of one bit"],
+      [{ symbols: [0, 65537], lengths: six(1) + (six(63) + "1".repeat(8)).repeat(251) + six(63) + (65536 - 251 * 261 - 6).toString(2).padStart(8, "0") + six(1), codes: zeros }, "code is broken", "a symbol past the last"],
+      [{ lengths: six(1, 0), codes: "1".repeat(PIXELS) }, "code is broken", "a code there is none of"],
+      [{ bits: 80 }, "cut short", "codes past the end"],
+      [{ bits: -3 }, "cut short", "a run's length past the codes' end"],
+      [{ longer: 1 }, "cut short", "data past the block's end"],
+      [{ longer: -(1 << 20) }, "cut short", "a length below 0"],
+      [{ longer: 4 - piz().length }, "cut short", "no room for the code's head"],
+      [{ codes: `0${more(PIXELS - 1)}0` }, "more than its rows", "a word too many"],
+      [{ codes: `0${more(PIXELS)}` }, "more than its rows", "a run too long"],
+      [{ codes: `0${more(PIXELS - 2)}` }, "less than its rows", "a word too few"],
+      [{ used: [8192, 8192, [0]] }, "code is broken", "a word past the last"],
+      [{ used: [0, 8191, []] }, "cut short", "a map past the block's end"],
+    ];
+    for (const [block, why, what] of cases) await expect(readOpenExr(pizFile(block)), what).rejects.toThrow(why);
   });
 
   it("refuses a hostile file: huge sizes, one that ends early anywhere, blocks elsewhere, and blocks that hold more", async () => {

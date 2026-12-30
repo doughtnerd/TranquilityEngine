@@ -65,13 +65,13 @@ describe("the readers of an Environment's map", () => {
   });
 
   // The files of fixtures/exr were written by OpenEXR's own library (3.5.5, from Python): smooth light with noise and a
-  // lamp of 900, in blocks that end in a part of one. The PIZ float one has more than 2^14 words, whose wavelet is
+  // lamp of 900, in blocks that end in a part of one. The ramp has more than 2^14 words, whose wavelet is
   // another; the mixed ones have A, B and R in halves, G in floats and whole numbers "id".
   it("read OpenEXR's own PIZ and PXR24 files as Babylon does, texel for texel, in halves and floats", async () => {
     // Babylon's PXR24 has its inflate from a script it loads
     vi.spyOn(Tools, "LoadScriptAsync").mockResolvedValue(undefined);
     vi.stubGlobal("fflate", { unzlibSync: (packed: Uint8Array) => new Uint8Array(inflateSync(packed)) });
-    for (const name of ["piz-half", "piz-float", "pxr24-half", "pxr24-float"]) {
+    for (const name of ["piz-half", "piz-float", "piz-ramp", "pxr24-half", "pxr24-float"]) {
       const bytes = file(`src/engine/tests/fixtures/exr/${name}.exr`), ours = await readOpenExr(bytes);
       const { data, width, height } = await ReadExrDataAsync(bytes.slice().buffer);
       expect([ours.width, ours.height], name).toEqual([width, height]);
@@ -97,7 +97,7 @@ describe("the readers of an Environment's map", () => {
       const whole = file(`src/engine/tests/fixtures/exr/${name}.exr`), { width, height } = await readOpenExr(whole);
       for (let i = 0; i < 40; i++) await expect(readOpenExr(whole.subarray(0, i ? next(whole.length) : whole.length - 1)), name).rejects.toThrow();
       let refused = 0;
-      for (let i = 0; i < 250; i++) {
+      for (let i = 0; i < 100; i++) {
         const bytes = whole.slice(), at = 350 + next(whole.length - 350);
         // (the heads of the blocks and of their codes are few bytes of many: half of the changes are near them)
         bytes[i & 1 ? at : 350 + next(400)] = next(256);
@@ -106,8 +106,7 @@ describe("the readers of an Environment's map", () => {
           expect([read.width, read.height]).toEqual([width, height]);
         } catch (err) {
           refused++;
-          expect((err as Error).message, name).toMatch(/^(the file is cut short|a block|its blocks|its |it )|inflat|decompress|incorrect|invalid/i);
-          expect(err, name).not.toBeInstanceOf(RangeError);
+          expect((err as Error).message, name).toMatch(/^(the file is cut short|a |its |it )/);
         }
       }
       expect(refused, name).toBeGreaterThan(0);

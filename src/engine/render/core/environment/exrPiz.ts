@@ -167,7 +167,7 @@ export function unpackPiz(packed: Uint8Array, width: number, rows: number, words
   const low = view.getUint16(0, true), high = view.getUint16(2, true);
   if (high >= WORDS / 8) throw broken();
   const used = packed.subarray(4, low <= high ? 5 + high - low : 4), at = 4 + used.length;
-  if (at + 4 > packed.length || used.length !== Math.max(0, 1 + high - low)) throw cut();
+  if (at + 4 > packed.length) throw cut();
   // the words in use by their new number: 0 always is
   const word = new Uint16Array(WORDS);
   let most = 0;
