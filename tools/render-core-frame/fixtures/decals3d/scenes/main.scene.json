@@ -1,0 +1,502 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.5,
+              -8
+            ],
+            "rotation": [
+              0.1045285,
+              0,
+              0,
+              0.9945219
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "rotation": [
+              0.2317322,
+              -0.4186261,
+              0.1113763,
+              0.8710038
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 1.6
+          }
+        }
+      ]
+    },
+    {
+      "id": "lamp",
+      "name": "lamp",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.4,
+              2,
+              3
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 4,
+            "range": 14
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "scale": [
+              3,
+              1,
+              3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/stone.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall",
+      "name": "wall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.2,
+              1.75,
+              4.1
+            ],
+            "scale": [
+              11,
+              3.5,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/stone.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "receiver",
+      "name": "receiver",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.4,
+              0.4,
+              0
+            ],
+            "scale": [
+              0.8,
+              0.8,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/stone.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "refuser",
+      "name": "refuser",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3,
+              0.4,
+              0
+            ],
+            "scale": [
+              0.8,
+              0.8,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/stone.material.json",
+            "castShadows": false,
+            "receiveShadows": true,
+            "receiveDecals": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "gloss-decal",
+      "name": "gloss-decal",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.35,
+              0,
+              -1.9
+            ],
+            "rotation": [
+              0.7071068,
+              0,
+              0,
+              0.7071068
+            ]
+          }
+        },
+        {
+          "type": "engine.DecalProjector",
+          "data": {
+            "size": [
+              2,
+              2,
+              0.5
+            ],
+            "pivot": [
+              0,
+              0,
+              0
+            ],
+            "texture": "asset:textures/mark.png",
+            "blend": "alpha",
+            "roughness": 0.2,
+            "metallic": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "alpha-decal",
+      "name": "alpha-decal",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.4,
+              2,
+              4
+            ]
+          }
+        },
+        {
+          "type": "engine.DecalProjector",
+          "data": {
+            "size": [
+              1.7,
+              1.7,
+              0.5
+            ],
+            "pivot": [
+              0,
+              0,
+              0
+            ],
+            "texture": "asset:textures/mark.png",
+            "blend": "alpha",
+            "affectsNormal": false,
+            "affectsMask": false,
+            "opacity": 0.8
+          }
+        }
+      ]
+    },
+    {
+      "id": "multiply-decal",
+      "name": "multiply-decal",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.2,
+              2,
+              4
+            ]
+          }
+        },
+        {
+          "type": "engine.DecalProjector",
+          "data": {
+            "size": [
+              1.7,
+              1.7,
+              0.5
+            ],
+            "pivot": [
+              0,
+              0,
+              0
+            ],
+            "texture": "asset:textures/mark.png",
+            "blend": "multiply"
+          }
+        }
+      ]
+    },
+    {
+      "id": "normal-decal",
+      "name": "normal-decal",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1,
+              2,
+              4
+            ]
+          }
+        },
+        {
+          "type": "engine.DecalProjector",
+          "data": {
+            "size": [
+              1.7,
+              1.7,
+              0.5
+            ],
+            "pivot": [
+              0,
+              0,
+              0
+            ],
+            "normalMap": "asset:textures/ridges.png",
+            "blend": "alpha",
+            "affectsAlbedo": false,
+            "affectsMask": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "under-decal",
+      "name": "under-decal",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.9,
+              1.8,
+              4
+            ]
+          }
+        },
+        {
+          "type": "engine.DecalProjector",
+          "data": {
+            "size": [
+              1.3,
+              1.3,
+              0.5
+            ],
+            "pivot": [
+              0,
+              0,
+              0
+            ],
+            "color": [
+              0.9,
+              0.15,
+              0.1,
+              1
+            ],
+            "blend": "alpha",
+            "order": 0,
+            "opacity": 0.8
+          }
+        }
+      ]
+    },
+    {
+      "id": "over-decal",
+      "name": "over-decal",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.5,
+              2.3,
+              4
+            ]
+          }
+        },
+        {
+          "type": "engine.DecalProjector",
+          "data": {
+            "size": [
+              1.3,
+              1.3,
+              0.5
+            ],
+            "pivot": [
+              0,
+              0,
+              0
+            ],
+            "color": [
+              0.1,
+              0.8,
+              0.25,
+              1
+            ],
+            "blend": "alpha",
+            "order": 1,
+            "opacity": 0.6
+          }
+        }
+      ]
+    },
+    {
+      "id": "stripe-decal",
+      "name": "stripe-decal",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.2,
+              0.45,
+              0
+            ],
+            "rotation": [
+              0.7071068,
+              0,
+              0,
+              0.7071068
+            ]
+          }
+        },
+        {
+          "type": "engine.DecalProjector",
+          "data": {
+            "size": [
+              4,
+              0.5,
+              1.1
+            ],
+            "pivot": [
+              0,
+              0,
+              0
+            ],
+            "color": [
+              0.95,
+              0.75,
+              0.05,
+              1
+            ],
+            "blend": "alpha",
+            "affectsNormal": false
+          }
+        }
+      ]
+    }
+  ]
+}

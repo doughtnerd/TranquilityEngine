@@ -63,6 +63,7 @@ export const FIXTURES = Object.freeze({
   environment3d: Object.freeze({ readme: "balls by metal and roughness under a turned .hdr map (H8)", sets: ["colour"], kind: null }),
   environmentexr3d: Object.freeze({ readme: "environment3d with the same map in an .exr (H8)", sets: ["colour"], kind: null }),
   nolights3d: Object.freeze({ readme: "no Light and no Environment: the default rig and the studio room (H8)", sets: ["colour"], kind: null }),
+  decals3d: Object.freeze({ readme: "decals over the colour, the gloss, the normal, multiplied and stacked, and a mesh that takes none (H8)", sets: ["geometry", "colour"], kind: null }),
 });
 
 /**
