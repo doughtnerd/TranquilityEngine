@@ -1,4 +1,4 @@
-// What the lighting fixtures share (task H8, milestone CM4: lights3d, localshadows3d, lightrig3d, nolights3d,
+// What the lighting fixtures share (task H8, milestone CM4: lights3d, localshadows3d, lightrig3d, nolights3d, lightmapdir3d,
 // environment3d, probes3d, planar3d, occlusion3d, fog3d, volumetric3d, sky3d, decals3d, gi3d): a scene's nodes written
 // in the scene format, that scene read back from the files, rays through a station's pixels against its built-in shapes,
 // a point's light by the engine's own formulas, and the fixture's folder loaded into a World by the engine itself.

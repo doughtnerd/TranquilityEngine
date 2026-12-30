@@ -3,7 +3,7 @@
 // engine's own shading rule (render/lightmaps/directional.ts) makes each ball bright on its light's side.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ATLAS, BAKE, CHARTS, FIXTURE_DIR, differences, files, layoutProblems, texels } from "./lightmapdir3d.mjs";
+import { ATLAS, CHARTS, FIXTURE_DIR, differences, files, layoutProblems, texels } from "./lightmapdir3d.mjs";
 import { FIXTURES } from "./index.mjs";
 import { STATIONS, engine, engineProblems, irradiance, luminance, pixels, readScene } from "./lighting.mjs";
 
