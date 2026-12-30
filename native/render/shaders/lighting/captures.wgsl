@@ -7,7 +7,7 @@
 @group(3) @binding(14) var capture_cubes: texture_cube_array<f32>;
 @group(3) @binding(19) var irradiance_volume: texture_3d<f32>;
 
-// The light the probes about `p` hold from the direction `reflected`, for a surface of the perceptual roughness
+// The light the probes about `p` hold from the direction `reflected` (`mirrored_direction`'s), for a surface of the perceptual roughness
 // `roughness`; `otherwise` (the environment's) where none reaches, and what their weights leave of it.
 fn probe_radiance(p: LitPoint, reflected: vec3f, roughness: f32, otherwise: vec3f) -> vec3f {
     return otherwise;

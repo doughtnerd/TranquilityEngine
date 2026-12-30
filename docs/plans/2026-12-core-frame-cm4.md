@@ -66,6 +66,9 @@ owner; those that change a picture against today's are marked **(look)**. All of
 - **R171. A GPU that lacks what a module needs** (storage buffers a stage: 11 for many lights, 9 for GI; tier-1 formats for
   the distance field) draws without that module and says so by name. No kernel is split to fit the floor of 8: Unreal
   asks for more too, and today's engine does not fit it either.
+- **R172. A rough surface asks its cube nearer its normal** (Unreal's `GetOffSpecularPeakReflectionDir`; Lagarde and de Rousiers
+  2014): `mirrored_direction` in `shaders/environment/light.wgsl`, for the environment and every probe. The laptop's run
+  showed the need: along the plain reflection a matt ball is up to 44 % off the exact integral, along the bent one 8 %.
 
 ## Order
 
@@ -87,6 +90,9 @@ on: each agent its own cargo build directory", "From D14b on: logs in a folder o
 - **No GPU, no browser, no timing here.** The report lists what the laptop must run and what it must print.
 - **The end checks run once,** under the lock, and only those your files can affect; the coordinator runs the full
   batch at the merge. The committed wasm is the coordinator's: build it to test, do not commit it.
+- **A cargo directory copied from another checkout is stale for the shaders:** cargo keeps the WGSL's paths whole, so it
+  watches the other checkout's files and your edits to `shaders/` are not seen. After the copy, once:
+  `cargo clean --locked -p render-shader -p render-core -p render-wasm -p render-plan`.
 - **A line you are not granted in another task's file is a line in your report.**
 - **Delete your cargo directory's contents only when told;** say its path in the report.
 - **After your `npm run build:render`, run `node --test native/render/tests/*.mjs`** on the build (S1's merge failed there:
@@ -462,8 +468,8 @@ Base: the commit titled **"CM4: the captures' seam and wave 2's other briefs"** 
 the rules it names stand. Its wasm is committed: build your own to test, do not commit it. D9b, D13b, D12a and K49 run side by
 side; what each may touch of a shared file is said below, and anything else there is a line in your report. The four colour
 digests (`kind_hooks.rs`, `plain_mesh_pinned.rs`) move with every chunk: pin yours again with a word on why; the coordinator
-pins the merge's. **The buffer `captures`** has one maker, `passes/lighting/captures.rs`: a task fills its own kind's words and
-touches no other's (the module's head says how).
+pins the merge's. **The buffer `captures`** has one maker, `passes/lighting/captures.rs`: a task keeps its own kind's records and
+gives them as its lane of `lighting::Given::captures` (the module's head says how).
 
 ### D9b — cookies, profiles, area lights (Opus; about 5 days, est.). Branch `cm4/d9b-light-shapes`
 
@@ -481,7 +487,8 @@ light, D9b's row of `room.rs`. Today's behaviour is `survey-behaviour` section 2
    mips, colour times alpha, on both lobes and never on the shadow. The atlas is a 2D array the graph makes and draws
    only what changed into; a light whose cookie does not fit says so by name and is drawn without it.
 3. **Profiles (IES):** a spot light's, in the place of its cone. Spot alone, as today: a point light's is a public change.
-4. A sun's cookie is `Sun.which.w`; suns and local lights alike read `captures` by it.
+4. A sun's cookie is the high half of `Sun.which.w` (its low half is the contact shadows' channel, `LightRecord::pair`);
+   suns and local lights alike read `captures` by it.
 5. Out of the scan: cookies, IES, area lights. Zero allocation in a steady frame. The fixture is `lightrig3d`.
 
 ### D13b — reflection probes and probe volumes (Opus; about 7 days, est.). Branch `cm4/d13b-probes`

@@ -52,8 +52,8 @@ pub struct Sun {
     /// rgb: the light's linear colour times its intensity. w: 0.
     pub radiance: [f32; 4],
     /// x: its row in the light table, 0 for the default rig's. y: its slot in the `Shadows` block plus one, 0 for a
-    /// light without a map ([`super::sun_shadow_of`]). z: the layers it lights. w: its channel of the contact shadows
-    /// plus one, 0 for a light without any.
+    /// light without a map ([`super::sun_shadow_of`]). z: the layers it lights. w: [`super::LightRecord::pair`]:
+    /// its channel of the contact shadows plus one, its cookie's record plus one; 0 for none.
     pub which: [u32; 4],
 }
 

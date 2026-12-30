@@ -223,8 +223,8 @@ fn colour(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
     irradiance = screen_irradiance(p, irradiance) + ambient_irradiance(p);
 
     // 8. The radiance the surface mirrors.
-    let reflected = reflect(-p.view_dir, p.normal);
     let mirrored = indirect_roughness(p.roughness, p.aa.y);
+    let reflected = mirrored_direction(p.normal, reflect(-p.view_dir, p.normal), mirrored);
     var radiance = probe_radiance(p, reflected, mirrored, sky_radiance(reflected, mirrored));
 #ifdef SLOTS_LIGHTING
     var coat_light = vec3f(0.0);

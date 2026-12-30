@@ -20,7 +20,7 @@ struct Sun {
     radiance: vec4f,
     // x: its row in the light table (0: the default rig's). y: its slot in `shadows` plus one, 0 with no map
     // (`render_shader::lighting::sun_shadow_of`): whose shadow `sun_shadow` reads. z: the layers it lights. w: its
-    // channel of the contact shadows plus one, 0 with none.
+    // channel of the contact shadows plus one in the low half, its cookie's record plus one in the high; 0 with none.
     which: vec4u,
 }
 

@@ -2693,3 +2693,42 @@ their own entries above.
     others'. It needs a column, a variant bit and two texture slots where it has none left at 16; after D8c.
   - **Differs from Babylon on purpose:** a World lit by `baked` lights alone gets no default rig here; Babylon's turns on
     over the lightmaps.
+- **The laptop's run, part 1 (2026-12-30, at `1901c8446`, Edge on an AMD RDNA 3).** The user's own machine; it signed off before
+  the end.
+  - **Limits:** 48 sampled textures, 16 samplers, 16 storage buffers and 8 storage textures a stage, 4 bind groups, tier-1
+    formats, timestamps, filterable 32-bit floats. All of R171 can run there.
+  - **Older scenes: no regression** in basic3d, shadows3d, instances3d, cameras3d, skinned3d, clusters3d, crowds3d, static3d,
+    impostor3d, hairskineye3d, vertexcolour3d, graph3d and terrain3d. All that moved is R131's exact sRGB curve (at most 2
+    levels). skinned3d's cascades agree now, which were 100 % off; terrain3d's picture went from 6.3 levels off to 3.3, and
+    K72 and K77 are confirmed. straightalpha3d, clustertangents3d, occluded3d, skinmorph3d, shadowplane3d, clustershadows3d and
+    plugin3d ran without a problem; their rows are still to be compared. **lodfade3d failed (K85).** To look at once:
+    cameras3d's largest single difference rose, by the numbers one pixel at an edge.
+  - **CM4 on the core:** localshadows3d's maps are the same in 80 rows of 80. lightmap3d, lightmapdir3d, nolights3d and decals3d
+    are right, by the exact values where Babylon's are not (K86, K88). environment3d and its EXR twin stand the right way
+    round; the radiance needed the bent reflection (R172).
+  - **CM4's scenes on Babylon,** for later tasks: lights3d, lightrig3d, planar3d, occlusion3d, volumetric3d, fog3d and sky3d show
+    what their READMEs say. probes3d is Babylon's own fault (K87) and gi3d shows no GI (K90), so neither is a reference yet.
+  - **Differs by design (R107):** the outcrop's ground in terrain3d is tiled in the terrain's own metres, as Unreal's landscape
+    is; Babylon tiles it in the World's, with a seam where the mound is steep. The right half's gusts differ too.
+  - **Owed:** the row comparisons above, `sky3d --tier harness`, `gi3d --tier GIGather`, K78's test, the worker specs, section
+    3's unit tests, the by-eye views (the owner watches), timing, the exit suites.
+- **CM4 D9a, D11c and S4 merged, the wasm rebuilt (2026-12-30).** The batch on all three with the two entries below: cargo
+  2,141 passed, 0 failed, 3 ignored; node 561, 0 failed, 2 skipped; Vitest 178 files, 1,831 passed; the null device, compilers,
+  timing, names, the partition case and the wasm hash clean.
+  - **D9a (lights):** every point and spot light through clusters; four suns, each with its map; light layers; ambient light
+    as irradiance (R159). **Joined with D9s here:** each light's record names its map, held by a test.
+  - **D11c (occlusion, contact shadows):** GTAO before the colour pass, darkening indirect light alone. **Joined here:** a sun had no
+    place for its channel; it is `Sun.which.w`, held by a test. What bounces between surfaces that shut light out
+    (`bounced_occlusion`) was a hair over 1 where nothing is: bounded.
+  - **S4 (the kernels' seam):** chains of kernels in one pass, the four modules' texts generated and compared in `npm test`.
+    `ABI_VERSION` `0x2bd0406d`, worker protocol 20. **The rooms were short of what a view can ask for** (D11c's and the decals'
+    targets were not counted): 21 textures a target set, 264 slots in the pool, 448 resources in the graph, summed when the
+    crate compiles. `froxelSunEntry` in `render/vsm/marking.ts` is a `for` now, which Babylon runs too: look at virtual
+    shadows there once.
+  - Nothing of the three is seen on a GPU.
+- **CM4: the captures' seam and R172 (2026-12-30).** One maker of the buffer `captures`; a sun's cookie shares its word with the
+  contact channel. The bent reflection halves the error on `environment3d`'s own map for views 60° and 75° off the normal
+  (42.0 % to 17.5 % at roughness 0.7), held against the brute-force integral.
+- **A closure a feature a frame, in both renderers (2026-12-30):** `specNeeded` (`render/renderFeatures.ts`) made one each call,
+  520 bytes a frame on the core's path. `pageFrame.test.ts` caught it in about every second run, on the pushed commit too:
+  a test of allocation that fails now and then is to be read, not run again. Six runs of six pass since.

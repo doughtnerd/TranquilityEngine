@@ -575,6 +575,11 @@ fn the_environment_lights_along_the_turned_normal_and_mirrors_along_the_turned_r
     // the varyings' normal, the way from their position to the view's eye, and that mirrored
     let (normal, to_eye) = (unit([0.375, 0.75, -0.5]), unit([0.5, 0.75, -9.5]));
     let mirrored: [f32; 3] = [0, 1, 2].map(|at| 2.0 * dot(normal, to_eye) * normal[at] - to_eye[at]);
+    // (what the pixel's normals span widens the slope: three quarters of its longest derivative)
+    let spans = SLOPE.map(|of| {
+        let along = [0, 1, 2].map(|axis| normal[axis] * of[axis]);
+        dot(along, along).sqrt()
+    });
 
     let mut row = LightingRow::NONE;
     row.counts[0] = flag::ENVIRONMENT;
@@ -612,16 +617,14 @@ fn the_environment_lights_along_the_turned_normal_and_mirrors_along_the_turned_r
             let at = |axis: usize| (0.5 + 0.5 * f32::from_bits(read.at[axis])).to_bits();
             [at(0), at(1), at(2), 0]
         });
-        close("direction", direction.map(|v| 2.0 * v - 1.0).map(|v| v / 10.0), unit(turned(mirrored)).map(|v| v / 10.0));
+        let alpha = (roughness * roughness + 0.75 * spans[0].max(spans[1])).min(1.0);
+        // a rough surface mirrors most from nearer its normal, the roughest along it
+        let share = (1.0 - alpha) * ((1.0 - alpha).sqrt() + alpha);
+        let bent = unit([0, 1, 2].map(|at| normal[at] + (mirrored[at] - normal[at]) * share));
+        close("direction", direction.map(|v| 2.0 * v - 1.0).map(|v| v / 10.0), turned(bent).map(|v| v / 10.0));
         // ... and one that answers with its level: that of its slope, and never past the last
         let level = |read: &Read| [read.level.expect("a stated level"); 4];
         let [got, ..] = mirrors(&row, level);
-        // (what the pixel's normals span widens the slope: three quarters of its longest derivative)
-        let spans = SLOPE.map(|of| {
-            let along = [0, 1, 2].map(|axis| normal[axis] * of[axis]);
-            dot(along, along).sqrt()
-        });
-        let alpha = (roughness * roughness + 0.75 * spans[0].max(spans[1])).min(1.0);
         let wanted = 0.8 * (256.0 * alpha).log2();
         assert!((got - wanted).abs() < 1e-3, "{got}, not {wanted}");
         let mut short = row;

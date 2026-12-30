@@ -5646,10 +5646,10 @@ A blended surface reads neither term.
 
 | Members | Packer (`passes/lighting/`) | Absent |
 |---|---|---|
-| `suns[4]` (direction and radius, radiance, `which`: light row, shadow slot + 1, layers, contact shadows' channel + 1; the main light first, then the brightest others), `ambient_masked` (x the first ambient light of some layers alone in `lights`, y how many), `ambient_radiance` (the ambient lights of every layer, summed), `counts.xy` | `lights.rs` (D9a) | A count of 0; black |
+| `suns[4]` (direction and radius, radiance, `which`: light row, shadow slot + 1, layers, contact shadows' channel + 1 and cookie + 1 (16 bits each); the main light first, then the brightest others), `ambient_masked` (x the first ambient light of some layers alone in `lights`, y how many), `ambient_radiance` (the ambient lights of every layer, summed), `counts.xy` | `lights.rs` (D9a) | A count of 0; black |
 | `clusters` (64, 64, 16, the word of `clusters` where the view's begin), `cluster_refs` (the place of the first reference in `clusters`, the first slice held, how many are, the lights without end), `cluster_scale` (a depth's slice is `floor(ln(depth) · x + y)`, held to 0 to 15), `counts.z` (the lights in the view) | `clusters.rs` (D9a) | `CLUSTERED` clear |
 | `environment` (176 bytes: nine harmonics; cosine, sine, intensity, side; the last level) | `environment.rs` (D13a, built), from `EnvironmentState::sky` | `ENVIRONMENT` clear, an intensity of 0 |
-| `captures`, `capture_first` | `captures.rs` (D13b; D13c, D9b) | Counts of 0, flags clear |
+| `captures`, `capture_first` (counted in `vec4u`s) | `captures.rs`, which also makes the buffer from what D13b, D13c and D9b give | Counts of 0, flags clear |
 | `fog_colour`, `fog`, `height_fog`, `height_fog_colour`, `fog_light` | `fog.rs` (D12b) | Flags clear |
 | `froxels` | `volumes.rs` (D12a) | `FROXELS` clear |
 | `screen_shadow`, `screen_indirect`, `screen_other` | `screen.rs` | −1 |

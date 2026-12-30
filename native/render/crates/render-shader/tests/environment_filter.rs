@@ -118,6 +118,12 @@ fn environment_level(side: f32, last: f32, alpha: f32) -> f32 {
     (0.8 * (alpha * side).max(1e-6).log2()).clamp(0.0, last)
 }
 
+fn mirrored_direction(n: V, r: V, roughness: f32) -> V {
+    let alpha = roughness * roughness;
+    let share = (1.0 - alpha) * ((1.0 - alpha).sqrt() + alpha);
+    unit([0, 1, 2].map(|c| n[c] + (r[c] - n[c]) * share))
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The shaders' functions are the twin's.
 
@@ -194,6 +200,13 @@ fn the_shaders_functions_answer_what_the_twins_do() {
     }
     for alpha in [0.0, 0.0005, 0.04, 0.5, 1.0] {
         same(&mut light, "environment_level", &[], &with(&[alpha]), &[environment_level(256.0, 8.0, alpha)]);
+    }
+    let normal = unit([0.2, 0.9, -0.3]);
+    for reflection in directions().into_iter().filter(|&r| dot(normal, r) > 0.0) {
+        for roughness in [0.0, 0.3, 0.7, 1.0] {
+            let words: Vec<f32> = normal.into_iter().chain(reflection).chain([roughness]).collect();
+            same(&mut light, "mirrored_direction", &[], &words, &mirrored_direction(normal, reflection, roughness));
+        }
     }
 }
 
@@ -448,6 +461,78 @@ fn the_prefiltered_levels_are_the_integral_of_the_fixtures_map() {
         report += &format!("level {level}, alpha {alpha:.4}: worst {:.2}%, mean {:.2}%\n", worst * 100.0, mean * 100.0);
         // (no surface reads level 7 alone: an alpha of 1 is at level 6.4)
         assert!(worst < if level < 7 { 0.03 } else { 0.06 }, "{report}");
+    }
+    println!("{report}");
+}
+
+/// What a surface of `normal` seen from `view` mirrors of the map, its shadowing with it: ∫ L·D·G2 ÷ ∫ D·G2 over the
+/// half vectors (`D·G2 ÷ 4 n·v` times the 4 v·h between the measures). The cube's own filter is this looked at along the
+/// normal, without G2.
+fn mirrored(map: &Image, normal: V, view: V, alpha: f32) -> V {
+    let up = if normal[1].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let tangent = unit(cross(up, normal));
+    let bitangent = cross(normal, tangent);
+    // Heitz 2014, equation 99: Smith's masking and shadowing by height
+    let lambda = |cos: f32| ((1.0 + alpha * alpha * (1.0 / (cos * cos) - 1.0)).sqrt() - 1.0) / 2.0;
+    let n_dot_v = dot(normal, view);
+    let (rings, spokes) = (300, 180);
+    let (mut sum, mut weights) = ([0.0f64; 3], 0.0f64);
+    for ring in 0..rings {
+        let part = (ring as f32 + 0.5) / rings as f32;
+        let angle = PI / 2.0 * part * part;
+        let (sin, cos) = angle.sin_cos();
+        let area = PI * part / rings as f32 * sin;
+        for spoke in 0..spokes {
+            let (s, c) = ((spoke as f32 + 0.5) / spokes as f32 * 2.0 * PI).sin_cos();
+            let half = [0, 1, 2].map(|at| (tangent[at] * c + bitangent[at] * s) * sin + normal[at] * cos);
+            let v_dot_h = dot(view, half);
+            let light = [0, 1, 2].map(|at| 2.0 * v_dot_h * half[at] - view[at]);
+            let n_dot_l = dot(normal, light);
+            if v_dot_h <= 0.0 || n_dot_l <= 0.0 {
+                continue;
+            }
+            let shadowed = 1.0 / (1.0 + lambda(n_dot_v) + lambda(n_dot_l));
+            let weight = f64::from(ggx(cos, alpha) * shadowed * v_dot_h * area);
+            let texel = map.sample(panorama_uv(light), 0.0);
+            for (sum, texel) in sum.iter_mut().zip(texel) {
+                *sum += f64::from(texel) * weight;
+            }
+            weights += weight;
+        }
+    }
+    sum.map(|sum| (sum / weights) as f32)
+}
+
+/// A rough surface seen aslant is lit by the cube nearer to what it mirrors where the cube is asked along
+/// `mirrored_direction` than along the reflection: on the fixture's map, at every roughness, over normals round the
+/// room and views 60° and 75° off them.
+#[test]
+fn the_direction_the_cube_is_asked_in_brings_a_rough_surface_nearer_to_what_it_mirrors() {
+    let cube = Cube::of(&map(), 64);
+    let map = map();
+    let mut report = String::new();
+    for (roughness, most) in [(0.4f32, 20.0f32), (0.55, 25.0), (0.7, 20.0), (0.85, 21.0), (1.0, 21.0)] {
+        let alpha = roughness * roughness;
+        let (mut plain, mut bent, mut count) = (0.0, 0.0, 0.0f32);
+        for normal in looks() {
+            let aside = unit(cross(if normal[1].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] }, normal));
+            for (off, way) in [(60f32, 1.0f32), (60.0, -1.0), (75.0, 1.0), (75.0, -1.0)] {
+                let (sin, cos) = off.to_radians().sin_cos();
+                let view = unit([0, 1, 2].map(|c| normal[c] * cos + aside[c] * sin * way));
+                let reflection = [0, 1, 2].map(|c| 2.0 * dot(normal, view) * normal[c] - view[c]);
+                let want = mirrored(&map, normal, view, alpha);
+                let off = |direction: V| {
+                    let got = prefilter(&cube, direction, alpha, 512);
+                    (0..3).map(|c| (got[c] - want[c]).abs() / want[c]).sum::<f32>() / 3.0
+                };
+                plain += off(reflection);
+                bent += off(mirrored_direction(normal, reflection, roughness));
+                count += 1.0;
+            }
+        }
+        let [plain, bent] = [plain, bent].map(|sum| sum / count * 100.0);
+        report += &format!("roughness {roughness}: {plain:.1}% along the reflection, {bent:.1}% along the bent one\n");
+        assert!(bent < plain && bent < most, "{report}");
     }
     println!("{report}");
 }

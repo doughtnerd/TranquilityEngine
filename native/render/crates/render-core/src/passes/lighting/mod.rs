@@ -36,7 +36,7 @@ mod volumes;
 
 pub(super) use room::{wanted as passes_to_come, POOL_TEXTURES as KERNEL_TEXTURES};
 
-pub use captures::Captures;
+pub use captures::Records;
 pub use environment::Sky;
 pub(in crate::passes) use screen::light_pass;
 pub use screen::{BitsLayer, LightLayer, ScreenLayers};
@@ -182,11 +182,13 @@ const RECORDS: [(u32, &str); 4] = [
 /// What the modules of the lighting hand the dispatcher for the group and its rows each frame, beside what the graph
 /// makes. [`Default`]: none of it.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Given {
+pub struct Given<'a> {
     /// The environment, filtered outside the graph.
     pub sky: Option<Sky>,
-    /// The records in the buffer `names::CAPTURES`.
-    pub captures: Captures,
+    /// The records of the reflection probes, the planar probes, the probe volumes and the cookies ([`captures`]), each
+    /// kind given by the module that keeps it (tasks D13b, D13c, D13b and D9b): that module's own member of the frame's
+    /// state, filled before the colour pass's place in `CORE_FRAME`.
+    pub captures: [Records<'a>; captures::KINDS],
     /// Which channel of the contact shadows' layer is which light's, for the lights' records (`Light.contact`).
     pub contact: Channels,
 }
@@ -225,9 +227,10 @@ pub(super) struct LightingState {
     uniform_bytes: u64,
     /// Whether this frame's rows are in the buffer.
     uploaded: bool,
-    given: Given,
-    /// The local lights' pass, [`PassId::NONE`] in a frame with none.
+    sky: Option<Sky>,
+    /// The pass that writes the local lights and the captures, [`PassId::NONE`] in a frame with neither.
     lists: PassId,
+    captures: captures::Captures,
     lights: lights::Lights,
     clusters: clusters::Clusters,
     /// The bytes of the `Shadows` block, and whether they changed since its buffer was written.
@@ -244,8 +247,9 @@ impl Default for LightingState {
             uniform: None,
             uniform_bytes: 0,
             uploaded: false,
-            given: Given::default(),
+            sky: None,
             lists: PassId::NONE,
+            captures: captures::Captures::default(),
             lights: lights::Lights::default(),
             clusters: clusters::Clusters::default(),
             shadows: [0; SHADOWS_BYTES],
@@ -296,11 +300,11 @@ pub(super) fn setup(
     views: &[ViewDraws],
     targets: &OwnTargets,
     shadows: Maps<'_>,
-    given: Given,
+    given: Given<'_>,
     graph: &mut GraphState,
     frame: &FrameContext,
 ) {
-    state.given = given;
+    state.sky = given.sky;
     state.uploaded = false;
     let mut block = [0u8; SHADOWS_BYTES];
     pack_shadows(shadows.suns, &mut block);
@@ -314,13 +318,16 @@ pub(super) fn setup(
     let world_fog = fog_values(settings);
     state.lights.pack(&mut row, shadows, &given.contact, frame);
     state.lists = PassId::NONE;
+    state.captures.pack(&mut row, given.captures);
     let (records, clusters) = (state.lights.count(), clusters::bytes(&frame.lights));
+    let captures = state.captures.bytes();
     // (no surface: no pass lights anything)
-    if records != 0 && !graph.surface_size().contains(&0) {
+    if (records != 0 || captures != 0) && !graph.surface_size().contains(&0) {
         let mut pass = graph.add_pass(LISTS_PASS);
         for (name, bytes) in [
             (names::LIGHT_RECORDS, records as usize * LIGHT_BYTES),
-            (names::CLUSTERS, clusters),
+            (names::CLUSTERS, if records != 0 { clusters } else { 0 }),
+            (names::CAPTURES, captures),
         ] {
             if bytes != 0 {
                 // of a power of two, so that a light more makes no new buffer
@@ -331,7 +338,6 @@ pub(super) fn setup(
         state.lists = pass.id();
     }
     environment::pack(&mut row, given.sky.as_ref());
-    captures::pack(&mut row, &given.captures);
     fog::pack(&mut row, &world_fog, settings);
     volumes::pack(&mut row, &world_fog);
     let terms = screen::terms(frame);
@@ -361,7 +367,8 @@ pub(super) fn setup(
     }
 }
 
-/// The local lights' pass, where `run` has it: writes what changed of their records and of the clusters. Says what the
+/// The pass of the local lights and the captures, where `run` has it: writes what changed of the lights' records, of the
+/// clusters and of the captures' records. Says what the
 /// frame leaves out of its lights, once a World.
 pub(super) fn execute<D: Device>(
     state: &mut LightingState,
@@ -387,9 +394,9 @@ pub(super) fn execute<D: Device>(
     let Some(targets) = frame.graph.targets(state.lists) else {
         return Status::Ok;
     };
-    let buffers = [names::LIGHT_RECORDS, names::CLUSTERS]
+    let buffers = [names::LIGHT_RECORDS, names::CLUSTERS, names::CAPTURES]
         .map(|name| (targets.buffer(name), frame.graph.history_valid(name)));
-    let [(records, records_kept), (clusters, clusters_kept)] = buffers;
+    let [(records, records_kept), (clusters, clusters_kept), (captures, captures_kept)] = buffers;
     let device = &mut *frame.device;
     let mut written = Ok(());
     if let Some(buffer) = records {
@@ -397,6 +404,9 @@ pub(super) fn execute<D: Device>(
     }
     if let (Some(buffer), Ok(())) = (clusters, written) {
         written = state.clusters.write(device, buffer, clusters_kept, &frame.frame.lights);
+    }
+    if let (Some(buffer), Ok(())) = (captures, written) {
+        written = state.captures.write(device, buffer, captures_kept);
     }
     match written {
         Ok(()) => Status::Ok,
@@ -785,7 +795,7 @@ pub(super) fn group<D: Device>(
             .graph
             .and_then(|(name, _)| frame.graph.targets(pass)?.read(name));
         let given = match source.binding {
-            bind::SKY_CUBE => state.given.sky.map(|sky| sky.cube),
+            bind::SKY_CUBE => state.sky.map(|sky| sky.cube),
             _ => None,
         };
         if let Some(texture) = graph.map(seen).or(given) {

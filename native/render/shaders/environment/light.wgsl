@@ -2,7 +2,7 @@
 // binding: whoever includes it hands in the row and samples the prefiltered cube (group 3's binding 13, by the trilinear
 // sampler) with what these answer. Its conventions are in `render-core/src/passes/environment/mod.rs`.
 //
-// For a surface of normal `n`, reflection `r` and alpha (roughness squared) `alpha`:
+// For a surface of normal `n`, `r` what `mirrored_direction` makes of its reflection, and alpha (roughness squared) `alpha`:
 //
 //   irradiance ÷ π:  environment_irradiance(row, environment_direction(row, n)) * row.turn.z
 //   radiance:        textureSampleLevel(cube, trilinear, environment_direction(row, r),
@@ -36,6 +36,15 @@ fn environment_irradiance(row: EnvironmentLight, n: vec3f) -> vec3f {
         + row.harmonics[6].rgb * (3.0 * n.z * n.z - 1.0) + row.harmonics[7].rgb * (n.x * n.z)
         + row.harmonics[8].rgb * (n.x * n.x - n.y * n.y);
     return max(sum, vec3f(0.0));
+}
+
+// Where a surface of the normal `n` and the perceptual roughness `roughness` gathers most of the light it mirrors, for the
+// mirrored direction `r`: a rough one nearer its normal, for its lobe is cut off at its horizon and what it reflects
+// shadowed there (Lagarde and de Rousiers 2014, "Moving Frostbite to PBR", section 4.9.3; Unreal's
+// `GetOffSpecularPeakReflectionDir`). A cube filtered about one direction knows nothing of that. Of length 1.
+fn mirrored_direction(n: vec3f, r: vec3f, roughness: f32) -> vec3f {
+    let alpha = roughness * roughness;
+    return normalize(mix(n, r, (1.0 - alpha) * (sqrt(1.0 - alpha) + alpha)));
 }
 
 // The level of the prefiltered cube made for `alpha` (`filter.wgsl`'s `filter_alpha`, solved for its level).

@@ -15,7 +15,7 @@ fn sky_irradiance(normal: vec3f) -> vec3f {
     return environment_irradiance(row, environment_direction(row, normal)) * row.turn.z;
 }
 
-// The environment's light from the world direction `reflection`, as a surface of the perceptual roughness `roughness`
+// The environment's light from the world direction `reflection` (`mirrored_direction`'s), as a surface of the perceptual roughness `roughness`
 // gathers it.
 fn sky_radiance(reflection: vec3f, roughness: f32) -> vec3f {
     if ((lighting.counts.x & LIGHTING_ENVIRONMENT) == 0u) {

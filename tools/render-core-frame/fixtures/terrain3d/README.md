@@ -164,8 +164,9 @@ machine with a GPU. The same two runs as above (`run.mjs --project terrain3d`, t
    lying across the view at an angle (its long side runs from the lower left to the upper right of its place), its far
    edge raised and its near edge in the ground. Before this seam the core drew it upright and unscaled at its node's
    place (an 8 × 8 m square with a 2.4 m mound, said once as "turned or scaled by its node"): a square slab square to
-   the tiles is that fault. The core against Babylon on `scene_colour` reads over the outcrop what it reads over the
-   tiles around it, and the difference image shows no outline of the slab.
+   the tiles is that fault. Its ground's pattern differs from Babylon's by design (R107): the
+   core tiles the layers in the terrain's own metres, as Unreal's landscape does, so they turn and stretch with the
+   node; Babylon tiles them in the World's, with a seam where the mound is steep.
 2. **Its patches meet.** No crack between its four leaf patches or along a stitched edge, and its skirts hang under
    its edges (down its own up axis, which is tipped: a skirt that hangs straight down the world's is a fault, seen as
    a wall under its raised edge that leans away from the slab).

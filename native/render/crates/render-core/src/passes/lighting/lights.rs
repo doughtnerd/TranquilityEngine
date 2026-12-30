@@ -286,7 +286,7 @@ impl Lights {
                     light as u32,
                     sun_shadow_of(shadows.suns, Some(light as u32)),
                     table.masks[light],
-                    contact.channel_of(light as u32),
+                    LightRecord::pair(contact.channel_of(light as u32), 0),
                 ],
             };
             row.counts[1] += 1;
