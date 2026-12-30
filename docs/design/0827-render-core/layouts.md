@@ -5286,7 +5286,7 @@ There is one of each at most (one a view for `AmbientOcclusion`), and most frame
 `frame_record_bytes` is their length, they start where the settings end (byte 520, on 8), each starts on a multiple
 of 8 bytes from there and is known by its header's kind, in any order. A kind that is not there is off. A reader
 steps over one it does not know by the stride the layout gives, and one of a kind no layout has is `BadArgument`.
-All five, with 32 views' occlusion, are 520 + 1,272 bytes of the args block's 4,096. **No code writes or reads them
+All five, with 32 views' occlusion, are 520 + 1,280 bytes of the args block's 4,096. **No code writes or reads them
 yet**: the host writes `frame_record_bytes` 0, `frame_begin` and the packet's frame section take the settings alone,
 and the first task that sends one (S3, or D11c) builds the walk in the core, in `CoreHost` and in the packet.
 
