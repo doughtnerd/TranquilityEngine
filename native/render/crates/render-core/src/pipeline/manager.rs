@@ -229,6 +229,10 @@ pub struct Pipelines {
     counts: Counts,
     /// Keys refused for want of room since the last [`Self::reserve`].
     refused: u32,
+    /// A key was refused for want of room since the last [`Self::begin_frame`]: something is asked for and has no
+    /// slot, which counts as a key pending. Not [`Self::refused`], which the room made ends while the key waits to be
+    /// asked for again.
+    short: bool,
     /// Pipelines pending, done and failed: `pipeline_stats`' shape.
     stats: [u32; 3],
     /// Shader modules made since start, on every device (wrapping): `Diagnostics.shaders_made`.
@@ -344,6 +348,8 @@ impl Pipelines {
         }
         if self.keys.len() == self.keys.capacity() || !self.index.has_room() {
             self.refused = self.refused.saturating_add(1);
+            self.short = true;
+            self.count(); // asked for and not made: pending, though it has no slot
             return NO_SLOT;
         }
         let slot = self.keys.len() as u32;
@@ -481,7 +487,7 @@ impl Pipelines {
     pub fn warm_progress(&self) -> WarmProgress {
         // a key that will not be made on this device (`request_on`) holds the drain no more than a failed one
         let done = self.warm_ready + self.warm_failed + self.warm_gone == self.warm_asked;
-        let idle = self.waiting == 0 && self.compiling == 0;
+        let idle = self.waiting == 0 && self.compiling == 0 && !self.short;
         WarmProgress {
             asked: self.warm_asked,
             ready: self.warm_ready,
@@ -507,6 +513,19 @@ impl Pipelines {
 
     /// Pipelines pending (requested or compiling), ready and failed, as they stand: a key is pending from the call
     /// that first asks for it. What `Diagnostics.pipelines_*` shows of a core frame (`results::diagnostics`).
+    ///
+    /// **None pending is everything asked for.** A host that lists rows, has them drawn and reads this after the frame
+    /// (`corePipelines.ts`) may take 0 for "nothing left to make" of what that frame asked for:
+    /// - a key asked for in the frame's `setup` or its `execute` is counted by the ask, not by the next service, so
+    ///   none waits uncounted for a service that has already run;
+    /// - a key refused for want of room is counted too, one for all of them, until the frame that makes the room has
+    ///   asked again (its last count stands until a key is asked for or serviced);
+    /// - what counts for nothing is never to be made on this device: a key failed, or [`KeyState::Forgotten`].
+    ///
+    /// It says nothing of a key no pass asked for yet: a pass that makes its layouts in the `execute` of the first
+    /// frame it draws in asks for its keys in the next one, so a reader whose rows may be such a pass's first waits a
+    /// frame more (as `clusterRows.ts` does). [`WarmProgress::drained`] says no more of it: that frame's service may
+    /// have found nothing to do.
     pub fn stats(&self) -> &[u32; 3] {
         &self.stats
     }
@@ -536,11 +555,13 @@ impl Pipelines {
     pub fn begin_frame(&mut self, budget: u32) -> Counts {
         // a frame that was serviced and found nothing to do is the warm-up's quiet frame (a frame with no service,
         // the hybrid frame's, says nothing either way)
-        if self.serviced {
-            self.quiet = !self.busy;
+        // (one that left a key without a slot was not quiet)
+        if self.serviced || self.short {
+            self.quiet = !self.busy && !self.short;
         }
         self.serviced = false;
         self.busy = false;
+        self.short = false; // the frame's passes ask again; what was counted stands until they do
         self.frame = self.frame.wrapping_add(1).max(1);
         self.budget = budget;
         core::mem::take(&mut self.counts)
@@ -694,7 +715,8 @@ impl Pipelines {
     }
 
     fn count(&mut self) {
-        self.stats = [self.waiting + self.compiling, self.ready, self.failed];
+        let pending = self.waiting + self.compiling + u32::from(self.short);
+        self.stats = [pending, self.ready, self.failed];
     }
 
     /// Moves the keys along on `device` (from `execute`, after `Device::poll`): reads what became of the compiling

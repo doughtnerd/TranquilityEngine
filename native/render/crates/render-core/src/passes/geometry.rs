@@ -714,18 +714,32 @@ impl Geometry {
     /// allocates and commits again.
     pub fn free<D: Device>(&mut self, device: &mut D, mesh: u32) -> bool {
         self.attach(device.epoch());
-        let Some(entry) = self.entries.get_mut(index_of(mesh) as usize) else {
+        let Some(entry) = self.take(mesh) else {
             return false;
         };
+        self.arena.give_all(device, entry.now);
+        self.arena.give_all(device, entry.old);
+        true
+    }
+
+    /// `mesh_free` with no device: as [`Self::free`], but the row's buffers died with the device they were made on,
+    /// so nothing is given to the arena or destroyed (the next device's attach empties it). Its staged room goes back
+    /// to the module.
+    pub fn forget(&mut self, mesh: u32) -> bool {
+        self.take(mesh).is_some()
+    }
+
+    /// Takes mesh `mesh`'s entry out of its row: held no more, its skin sources' room given back. `None` when the row
+    /// holds nothing for that handle.
+    fn take(&mut self, mesh: u32) -> Option<Entry> {
+        let entry = self.entries.get_mut(index_of(mesh) as usize)?;
         if entry.handle != mesh || mesh == 0 {
-            return false;
+            return None;
         }
         let entry = core::mem::take(entry);
         self.held -= 1;
         self.skin.take_back(index_of(mesh));
-        self.arena.give_all(device, entry.now);
-        self.arena.give_all(device, entry.old);
-        true
+        Some(entry)
     }
 
     /// `mesh_commit` with no device: gives back the room `mesh_alloc` made for `mesh`. False when nothing was
@@ -838,6 +852,12 @@ impl super::PassesState {
     /// `mesh_commit` is.
     pub fn mesh_free<D: Device>(&mut self, device: &mut D, mesh: u32) -> bool {
         self.geometry.free(device, mesh)
+    }
+
+    /// `mesh_free` while there is no device (one lost, the next not attached yet): mesh `mesh` is held no more
+    /// ([`Geometry::forget`]). Returns whether the row held anything for that handle.
+    pub fn mesh_forget(&mut self, mesh: u32) -> bool {
+        self.geometry.forget(mesh)
     }
 
     /// How many meshes the core holds anything for: those `mesh_alloc` took and `mesh_free` has not given back,
