@@ -52,14 +52,19 @@
 //!   the largest value the specification lets a device state for either, so a stride that is a multiple of it is
 //!   valid on every device. The number is the device seam's (`render_device::DYNAMIC_OFFSET_ALIGNMENT`, beside
 //!   `DISPATCH_GROUPS_MOST`: `render_device::Caps` holds neither limit), and the null device checks offsets by it.
-//! - **more storage buffers than every device has is refused when declared** ([`Refusal::Storage`], naming the pass
-//!   and both counts): WebGPU guarantees [`STAGE_STORAGE_MOST`] a shader stage, a device made with its adapter's
-//!   limits may have more, and a layout past a device's limit is refused whole, so the kernels would run on one
-//!   machine and never on another.
+//! - **more storage buffers than the spec says it needs is refused when declared** ([`Refusal::Storage`], naming the
+//!   pass and both counts): [`PassSpec::storage_most`], [`STAGE_STORAGE_MOST`] unless the spec states more. WebGPU
+//!   guarantees that many a shader stage; the host makes the device with its adapter's limits, which are higher on
+//!   every desktop GPU.
 //! - **more storage textures than every device has** ([`STAGE_STORAGE_TEXTURES_MOST`]) **is refused when declared**
 //!   ([`Refusal::StorageTextures`]) for the same reason, and a storage texture no layout holds (a format shaders cannot
-//!   write, a cube) by its binding ([`Refusal::StorageTexture`]). Sampled textures need no such rule: WebGPU
-//!   guarantees 16 a stage, more than a spec has bindings.
+//!   write, a cube) by its binding ([`Refusal::StorageTexture`]).
+//! - **a spec that needs more than the device has is refused on that device** (ruling R171; [`PassSpec::check_on`],
+//!   [`Refusal::Lacks`], naming the pass and what is missing): storage buffers past
+//!   `Caps::max_storage_buffers`, sampled textures past `Caps::max_sampled_textures`, an `r8unorm` storage texture
+//!   without `Caps::texture_formats_tier1`. The run finds out when it makes its layout, makes none, says it once on the
+//!   error ring under the spec's label, and declares nothing until another device comes. Nothing is split or drawn
+//!   some other way: the frame is drawn without the module.
 //! - **a buffer too small for what the frame binds of it is refused for that frame** ([`Refusal::Short`],
 //!   [`Stats::buffers_short`]): repetition `n` reads `n × stride + size` bytes. The work does not run (all or
 //!   nothing, as with its pipelines). A buffer the kind gives ([`Source::Given`]) is checked like a graph buffer, by
@@ -68,9 +73,10 @@
 //!   buffer (size 0) reads what there is and is not checked.
 
 use alloc::string::String;
+use core::fmt;
 
 use render_device::{
-    Blend, ColorLoad, CompareFunction, FilterMode, TextureFormat, TextureSampleType,
+    Blend, Caps, ColorLoad, CompareFunction, FilterMode, TextureFormat, TextureSampleType,
     TextureViewDimension,
 };
 
@@ -79,12 +85,14 @@ use crate::gpu::Label;
 use crate::pipeline::keys;
 
 pub mod host;
+mod objects;
 mod run;
 
-pub use run::{Args, Given, GivenTexture, Repeat, SpecRun, Stats};
+pub use objects::{Given, GivenTexture};
+pub use run::{Args, Repeat, SpecRun, Stats};
 
-/// The bindings a spec has at most (the bind-group cache's entries are 16).
-pub const BINDINGS_MOST: usize = 12;
+/// The bindings a spec has at most (the generated kernels' most is 23; the bind-group cache's entries are 32).
+pub const BINDINGS_MOST: usize = 24;
 /// The steps a spec has at most.
 pub const STEPS_MOST: usize = 16;
 /// The colour targets a full-screen spec has at most.
@@ -101,8 +109,9 @@ pub const ROWS: usize = 4;
 /// `minUniformBufferOffsetAlignment` and `minStorageBufferOffsetAlignment`, the largest a device may state; [the
 /// module's notes](self)). The recording device refuses an offset by the same number.
 pub use render_device::DYNAMIC_OFFSET_ALIGNMENT;
-/// The storage buffers a spec binds at most: WebGPU's default `maxStorageBuffersPerShaderStage`, which is also the
-/// least a device may have, so a spec inside it runs on every adapter. A spec's bindings are all one stage's (the
+/// The storage buffers a spec binds at most unless it states more ([`PassSpec::storage_most`]): WebGPU's default
+/// `maxStorageBuffersPerShaderStage`, which is also the least a device may have, so a spec inside it runs on every
+/// adapter. A spec's bindings are all one stage's (the
 /// compute stage, or the fragment stage of a full-screen spec), and a buffer bound at two bindings counts twice, as
 /// a GPU counts it. `passes::kinds::data::STAGE_STORAGE` is this number for the draws' stages.
 pub const STAGE_STORAGE_MOST: usize = 8;
@@ -122,8 +131,8 @@ pub enum Refusal {
         binding: u32,
         alignment: u64,
     },
-    /// Pass `pass` binds `bindings` storage buffers in its stage, more than `most` ([`STAGE_STORAGE_MOST`]): a
-    /// device at WebGPU's floor would refuse its layout, and its kernels would never run.
+    /// Pass `pass` binds `bindings` storage buffers in its stage, more than the `most` it states
+    /// ([`PassSpec::storage_most`]; [`STAGE_STORAGE_MOST`] unless it states more).
     Storage {
         pass: &'static str,
         bindings: usize,
@@ -137,8 +146,10 @@ pub enum Refusal {
         most: usize,
     },
     /// Binding `binding` of pass `pass` is a storage texture no layout holds: of a format shaders cannot write
-    /// (`TextureFormat::stores`), or seen as a cube.
+    /// (`TextureFormat::stores`, `TextureFormat::stores_with_tier1`), or seen as a cube.
     StorageTexture { pass: &'static str, binding: u32 },
+    /// The attached device has not what pass `pass` needs (R171): it runs on no frame of this device.
+    Lacks { pass: &'static str, needs: Need },
     /// This frame, the buffer bound at binding `binding` of pass `pass` holds `size` bytes and its last repetition
     /// reads to byte `needed`.
     Short {
@@ -147,6 +158,34 @@ pub enum Refusal {
         needed: u64,
         size: u64,
     },
+}
+
+/// What a spec needs of a device that this one has not ([`Refusal::Lacks`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// More storage buffers a stage than `Caps::max_storage_buffers`.
+    StorageBuffers { needed: u32, has: u32 },
+    /// More sampled textures a stage than `Caps::max_sampled_textures`.
+    SampledTextures { needed: u32, has: u32 },
+    /// Binding `binding` stores into a texture of `format`, which takes `Caps::texture_formats_tier1`.
+    StorageFormat { binding: u32, format: TextureFormat },
+}
+
+impl fmt::Display for Need {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Need::StorageBuffers { needed, has } => {
+                write!(f, "{needed} storage buffers a stage, and the device allows {has}")
+            }
+            Need::SampledTextures { needed, has } => {
+                write!(f, "{needed} sampled textures a stage, and the device allows {has}")
+            }
+            Need::StorageFormat { format, .. } => write!(
+                f,
+                "a storage texture of {format:?}, and the device has no texture-formats-tier1"
+            ),
+        }
+    }
 }
 
 /// The vertex stage of a full-screen spec, which the runner puts before the spec's text: one triangle over the whole
@@ -384,6 +423,9 @@ pub struct PassSpec<'a> {
     pub targets: &'a [Target],
     pub steps: &'a [Step<'a>],
     pub readbacks: &'a [Readback],
+    /// The storage buffers its stage may bind: [`STAGE_STORAGE_MOST`], which every device has, unless the spec states
+    /// that it needs a device with more.
+    pub storage_most: usize,
     /// The WGSL of its steps' entry points and their bindings (group 0).
     pub module: &'a str,
 }
@@ -406,6 +448,7 @@ impl<'a> PassSpec<'a> {
             targets: &[],
             steps: &[],
             readbacks: &[],
+            storage_most: STAGE_STORAGE_MOST,
             module: "",
         }
     }
@@ -423,7 +466,7 @@ impl<'a> PassSpec<'a> {
     }
 
     /// Whether the spec is one the runner can run: its counts inside the limits, its bindings in binding order, its
-    /// steps of its work, its targets a full-screen spec's, its storage buffers [`STAGE_STORAGE_MOST`] at most and
+    /// steps of its work, its targets a full-screen spec's, its storage buffers [`Self::storage_most`] at most and
     /// its storage textures [`STAGE_STORAGE_TEXTURES_MOST`], each one a layout can hold, its strides multiples of
     /// [`DYNAMIC_OFFSET_ALIGNMENT`]. A spec that is not declares nothing and its `setup` answers `BadArgument` ([`Self::check`] says why).
     pub fn is_valid(&self) -> bool {
@@ -443,8 +486,8 @@ impl<'a> PassSpec<'a> {
             .count()
     }
 
-    /// [`Self::is_valid`], with the reason when it is not: [`Refusal::Storage`] for more storage buffers than every
-    /// device has ([`STAGE_STORAGE_MOST`]), [`Refusal::StorageTexture`] for the first storage texture no layout holds,
+    /// [`Self::is_valid`], with the reason when it is not: [`Refusal::Storage`] for more storage buffers than it says
+    /// it needs ([`Self::storage_most`]), [`Refusal::StorageTexture`] for the first storage texture no layout holds,
     /// [`Refusal::StorageTextures`] for more than every device has, [`Refusal::Unaligned`] for the first binding whose stride a GPU would
     /// refuse ([the module's notes](self)), [`Refusal::Invalid`] for any other rule.
     pub fn check(&self) -> Result<(), Refusal> {
@@ -452,11 +495,11 @@ impl<'a> PassSpec<'a> {
             return Err(Refusal::Invalid { pass: self.name });
         }
         let storage = self.storage_bindings();
-        if storage > STAGE_STORAGE_MOST {
+        if storage > self.storage_most {
             return Err(Refusal::Storage {
                 pass: self.name,
                 bindings: storage,
-                most: STAGE_STORAGE_MOST,
+                most: self.storage_most,
             });
         }
         let mut stored = 0;
@@ -468,7 +511,7 @@ impl<'a> PassSpec<'a> {
                 dimension,
                 TextureViewDimension::Cube | TextureViewDimension::CubeArray
             );
-            if cube || !format.stores() {
+            if cube || !(format.stores() || format.stores_with_tier1()) {
                 return Err(Refusal::StorageTexture {
                     pass: self.name,
                     binding: binding.binding,
@@ -495,6 +538,32 @@ impl<'a> PassSpec<'a> {
             }),
             None => Ok(()),
         }
+    }
+
+    /// Whether a device of `caps` has what the spec needs, or the first thing it has not ([`Refusal::Lacks`]; the
+    /// module's notes).
+    pub fn check_on(&self, caps: &Caps) -> Result<(), Refusal> {
+        let lacks = |needs| Err(Refusal::Lacks { pass: self.name, needs });
+        let needed = self.storage_bindings() as u32;
+        if needed > caps.max_storage_buffers {
+            let has = caps.max_storage_buffers;
+            return lacks(Need::StorageBuffers { needed, has });
+        }
+        let sampled = self.bindings.iter();
+        let needed = sampled.filter(|b| matches!(b.bind, Bind::Texture { .. })).count() as u32;
+        if needed > caps.max_sampled_textures {
+            let has = caps.max_sampled_textures;
+            return lacks(Need::SampledTextures { needed, has });
+        }
+        for binding in self.bindings {
+            if let Bind::StorageTexture { format, .. } = binding.bind {
+                if !format.stores_on(caps) {
+                    let binding = binding.binding;
+                    return lacks(Need::StorageFormat { binding, format });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Every rule of [`Self::is_valid`] but the storage bindings' and the strides' alignment.

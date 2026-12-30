@@ -14,10 +14,10 @@
 //!
 //! [`attach`] then checks that the device wgpu holds is the very object the host gave, and refuses otherwise.
 
-use js_sys::{Object, Promise, Reflect};
+use js_sys::{Function, Object, Promise, Reflect};
 use render_device::DeviceError;
 use wasm_bindgen::closure::Closure;
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue};
 
 use crate::WgpuDevice;
 
@@ -27,6 +27,16 @@ fn get(object: &JsValue, key: &str) -> Option<JsValue> {
     Reflect::get(object, &JsValue::from_str(key))
         .ok()
         .filter(|value| !value.is_undefined() && !value.is_null())
+}
+
+/// Whether `device` (a `GPUDevice`) has the feature `name`: for one the pinned wgpu has no flag for.
+fn has_feature(device: &JsValue, name: &str) -> bool {
+    let has = || {
+        let features = get(device, "features")?;
+        let has: Function = get(&features, "has")?.dyn_into().ok()?;
+        has.call1(&features, &JsValue::from_str(name)).ok()?.as_bool()
+    };
+    has().unwrap_or(false)
 }
 
 /// The page's (or the worker's) `navigator.gpu`: the object wgpu's web backend calls.
@@ -149,7 +159,8 @@ pub async fn attach(
         Some(held) if Object::is(held.as_ref(), &device) => {}
         _ => return Err(DeviceError::Unsupported),
     }
-    let mut attached = WgpuDevice::new(instance, adapter, wgpu_device, wgpu_queue);
+    let tier1 = has_feature(&device, "texture-formats-tier1");
+    let mut attached = WgpuDevice::new(instance, adapter, wgpu_device, wgpu_queue, tier1);
     if let Some(canvas) = canvas {
         attached.attach_surface(&canvas)?;
     }

@@ -8,6 +8,7 @@ use render_device::{AstcBlock, Caps, TextureFormat};
 fn everything() -> Caps {
     Caps {
         rg11b10_renderable: true,
+        texture_formats_tier1: true,
         texture_compression_bc: true,
         texture_compression_etc2: true,
         texture_compression_astc: true,
@@ -42,7 +43,10 @@ fn the_formats_a_shader_writes_on_every_device_are_those_webgpu_guarantees() {
         Bc7RgbaUnorm,
     ] {
         assert!(!format.stores(), "{format:?}");
-        assert_eq!(format.usages(&everything()) & STORAGE_BINDING, 0);
+        let tier1 = format == R8Unorm;
+        assert_eq!(format.stores_with_tier1(), tier1, "{format:?}");
+        assert_eq!(format.usages(&everything()) & STORAGE_BINDING != 0, tier1);
+        assert_eq!(format.usages(&Caps::default()) & STORAGE_BINDING, 0);
     }
 }
 

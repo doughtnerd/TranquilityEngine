@@ -343,11 +343,13 @@ impl core::fmt::Debug for WgpuDevice {
 
 impl WgpuDevice {
     /// The backend on a device and queue wgpu has wrapped, with the instance and the adapter they came through.
+    /// `texture_formats_tier1`: whether the device has the feature of that name, which this wgpu has no flag for.
     pub(crate) fn new(
         instance: wgpu::Instance,
         adapter: wgpu::Adapter,
         device: wgpu::Device,
         queue: wgpu::Queue,
+        texture_formats_tier1: bool,
     ) -> Self {
         let limits = device.limits();
         // The host asks for every feature the adapter has (`DeviceOwner.ts`, as Babylon's `enableAllFeatures`), so
@@ -376,6 +378,8 @@ impl WgpuDevice {
                 max_texture_size_3d: limits.max_texture_dimension_3d,
                 max_sampled_textures: limits.max_sampled_textures_per_shader_stage,
                 max_storage_textures: limits.max_storage_textures_per_shader_stage,
+                max_storage_buffers: limits.max_storage_buffers_per_shader_stage,
+                texture_formats_tier1,
                 rg11b10_renderable: features.contains(wgpu::Features::RG11B10UFLOAT_RENDERABLE),
                 texture_compression_bc: features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
                 texture_compression_etc2: features

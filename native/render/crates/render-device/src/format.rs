@@ -2,9 +2,10 @@
 //! `guaranteed_format_features` of the pinned wgpu's `wgpu-types`): one table, which every backend and every check of
 //! this crate asks, so no two of them can say different things of a format.
 //!
-//! Three things depend on the device and are in [`Caps`]: the compressed families ([`FormatFeature`]), drawing into
-//! `Rg11b10Ufloat` ([`Caps::rg11b10_renderable`]) and filtering `R32Float` ([`Caps::float32_filterable`]). What a device
-//! may have beyond them (`float32-blendable`, `bgra8unorm-storage`, the "tier" features) no cap says, so it is refused.
+//! Four things depend on the device and are in [`Caps`]: the compressed families ([`FormatFeature`]), drawing into
+//! `Rg11b10Ufloat` ([`Caps::rg11b10_renderable`]), filtering `R32Float` ([`Caps::float32_filterable`]) and writing
+//! `R8Unorm` from a shader ([`Caps::texture_formats_tier1`]). What a device may have beyond them (`float32-blendable`,
+//! `bgra8unorm-storage`, the rest of the "tier" features) no cap says, so it is refused.
 
 use crate::{texture_usage, Caps, TextureFormat};
 
@@ -278,7 +279,7 @@ impl TextureFormat {
         let uses = self.uses();
         let mut usages =
             texture_usage::COPY_SRC | texture_usage::COPY_DST | texture_usage::TEXTURE_BINDING;
-        if uses.stores {
+        if self.stores_on(caps) {
             usages |= texture_usage::STORAGE_BINDING;
         }
         if uses.renders && (caps.rg11b10_renderable || !matches!(self, TextureFormat::Rg11b10Ufloat))
@@ -293,6 +294,17 @@ impl TextureFormat {
     /// encodes.
     pub const fn stores(self) -> bool {
         self.uses().stores
+    }
+
+    /// Whether a shader writes it as a storage texture only on a device with [`Caps::texture_formats_tier1`].
+    pub const fn stores_with_tier1(self) -> bool {
+        matches!(self, TextureFormat::R8Unorm)
+    }
+
+    /// Whether a shader of a device of `caps` can write it as a storage texture: [`Self::stores`], or
+    /// [`Self::stores_with_tier1`] where the device has it.
+    pub const fn stores_on(self, caps: &Caps) -> bool {
+        self.stores() || (self.stores_with_tier1() && caps.texture_formats_tier1)
     }
 
     /// Whether a texture of this format can be multisampled.

@@ -17,6 +17,8 @@ const LEAST: Caps = Caps {
     max_texture_size_3d: 2048,
     max_sampled_textures: 16,
     max_storage_textures: 4,
+    max_storage_buffers: 8,
+    texture_formats_tier1: false,
     rg11b10_renderable: false,
     texture_compression_bc: false,
     texture_compression_etc2: false,

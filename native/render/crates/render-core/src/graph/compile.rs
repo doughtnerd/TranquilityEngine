@@ -4,8 +4,8 @@
 //! `execute`. Allocates nothing on the core's heap: every column was reserved.
 
 use render_device::{
-    buffer_usage, sample_count_valid, texture_usage, textures, ColorAttachment, DepthAttachment,
-    Device, TextureDesc, TextureDimension, TextureViewDimension, TextureViewId,
+    buffer_usage, sample_count_valid, texture_usage, textures, Caps, ColorAttachment,
+    DepthAttachment, Device, TextureDesc, TextureDimension, TextureViewDimension, TextureViewId,
 };
 
 use super::declare::{Access, Lifetime, Size, Subresource, MAX_VIEWS, PASS_VIEW};
@@ -205,9 +205,9 @@ impl GraphState {
     /// read and every load is of what an earlier pass wrote (or, for a history or persistent resource, of what an
     /// earlier frame wrote); a pass uses a name once (but a history resource's previous-frame read beside its first
     /// write); an attachment's format suits it; a pass's attachments share their size and sample count; each
-    /// description is whole. Fills each resource's spec (`specs`), its first writer (`written`) and each access's
+    /// description is whole and one a device of `caps` takes. Fills each resource's spec (`specs`), its first writer (`written`) and each access's
     /// resource index (`resolved`).
-    fn check(&mut self) -> Result<(), GraphError> {
+    fn check(&mut self, caps: &Caps) -> Result<(), GraphError> {
         self.specs.clear();
         self.buffer_specs.clear();
         self.written.clear();
@@ -401,7 +401,7 @@ impl GraphState {
                         spec.usage |= texture_usage::RENDER_ATTACHMENT;
                     }
                     Access::StorageRead | Access::StorageWrite | Access::StorageReadWrite
-                        if !spec.format.stores() =>
+                        if !spec.format.stores_on(caps) =>
                     {
                         return Err(fail(GraphErrorKind::WrongFormatForStorage))
                     }
@@ -1126,7 +1126,7 @@ impl GraphState {
             return Err(error);
         }
         self.arrange()?;
-        self.check()?;
+        self.check(&device.caps())?;
         self.cull();
         self.allocate(gpu, device)?;
         self.lay_out(gpu, device)

@@ -723,8 +723,8 @@ macro_rules! held {
     }};
 }
 
-/// What [`NullDevice::new`] can do: timings, WebGPU's default limits for textures, layers and the textures a stage
-/// sees, and what the desktop browsers the engine targets have: filtering of `R32Float`, drawing into `Rg11b10Ufloat`
+/// What [`NullDevice::new`] can do: timings, WebGPU's default limits for textures, layers and the textures and
+/// storage buffers a stage sees, and what the desktop browsers the engine targets have: filtering of `R32Float`, drawing into `Rg11b10Ufloat`
 /// and the BC formats, without the ETC2 and ASTC ones a phone has (a device made [`NullDevice::with_caps`] otherwise
 /// answers otherwise).
 pub const DEFAULT_CAPS: Caps = Caps {
@@ -735,6 +735,8 @@ pub const DEFAULT_CAPS: Caps = Caps {
     max_texture_size_3d: limits::MAX_TEXTURE_DIMENSION_3D,
     max_sampled_textures: limits::MAX_SAMPLED_TEXTURES_PER_SHADER_STAGE,
     max_storage_textures: limits::MAX_STORAGE_TEXTURES_PER_SHADER_STAGE,
+    max_storage_buffers: limits::MAX_STORAGE_BUFFERS_PER_SHADER_STAGE,
+    texture_formats_tier1: false,
     rg11b10_renderable: true,
     texture_compression_bc: true,
     texture_compression_etc2: false,

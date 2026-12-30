@@ -230,6 +230,12 @@ pub struct Caps {
     pub max_sampled_textures: u32,
     /// The most storage textures one shader stage sees (`maxStorageTexturesPerShaderStage`: 4 at least).
     pub max_storage_textures: u32,
+    /// The most storage buffers one shader stage sees (`maxStorageBuffersPerShaderStage`: 8 at least). A device made
+    /// with its adapter's limits, as the host makes it, has more on every desktop GPU.
+    pub max_storage_buffers: u32,
+    /// A shader can write `R8Unorm` as a storage texture (WebGPU's optional `texture-formats-tier1`). What else the
+    /// feature brings no cap says ([`format`]).
+    pub texture_formats_tier1: bool,
     /// `Rg11b10Ufloat` can be drawn into, blended and multisampled (WebGPU's optional `rg11b10ufloat-renderable`).
     /// Without it the format is sampled and copied only.
     pub rg11b10_renderable: bool,

@@ -26,47 +26,23 @@ use alloc::vec::Vec;
 
 use render_abi::Status;
 use render_device::{
-    shader_stage, AddressMode, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry,
-    BindGroupLayoutId, BindingResource, BindingType, BufferId, ColorTarget, ComputeCommand,
-    ComputePassDesc, ComputePipelineDesc, ComputePipelineId, CullMode, Device, DeviceError,
-    EncoderId, FilterMode, FrontFace, PassCommand, PipelineId, ReadbackId, ReadbackState,
-    RenderPassDesc, RenderPipelineDesc, SamplerBinding, SamplerDesc, SamplerId, ShaderId,
-    TextureFormat, TextureViewId, Topology, DISPATCH_GROUPS_MOST,
+    ComputeCommand, ComputePassDesc, ComputePipelineDesc, Device, DeviceError, EncoderId,
+    PassCommand, ReadbackId, ReadbackState, RenderPassDesc, RenderPipelineDesc, ShaderId,
+    DISPATCH_GROUPS_MOST,
 };
 
+use super::objects::{
+    access_of, buffer_of, create, declare, dynamic_count, part_of, push_offsets, short, Bound,
+    Given, GivenTexture, Objects,
+};
 use super::{
-    Bind, Binding, Dispatch, Made, PassSpec, Refusal, Source, Target, Work, BINDINGS_MOST,
-    COUNTERS, GIVEN_MOST, IN_FLIGHT_MOST, READBACKS_MOST, ROWS, STEPS_MOST, TARGETS_MOST,
+    Dispatch, PassSpec, Refusal, Target, Work, COUNTERS, GIVEN_MOST, IN_FLIGHT_MOST, READBACKS_MOST,
+    ROWS,
 };
-use crate::gpu::{BindEntry, GpuContext, Label};
-use crate::graph::{
-    self, Access, BufferDecl, GraphState, PassBuilder, PassId, PassTargets, PassWork, Subresource,
-    MAX_VIEWS,
-};
+use crate::graph::{self, Access, PassId, PassWork, Subresource, MAX_VIEWS};
 use crate::passes::kinds::{Run, Setup};
 use crate::passes::{self, CoreFrame};
-use crate::pipeline::{keys, NO_SLOT};
-
-/// A buffer a kind gives a spec ([`Source::Given`]): its id, and a number that steps whenever the id names another
-/// buffer (the bind-group cache's generation; a pooled buffer's is `PooledBuffer::generation`), and the bytes it
-/// holds, by which the run checks what the spec binds of it as it checks a graph buffer ([`Refusal::Short`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Given {
-    pub buffer: BufferId,
-    pub generation: u32,
-    /// The buffer's bytes.
-    pub size: u64,
-}
-
-/// A texture a kind gives a spec to sample ([`Source::Given`] of a [`Bind::Texture`]; [`SpecRun::setup_given`]): a
-/// view of the binding's dimension, and a number that steps whenever the id names another view. The kind keeps the
-/// texture alive, and written before the pass if it writes it; the null view is one not there yet, for which the work
-/// waits.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct GivenTexture {
-    pub view: TextureViewId,
-    pub generation: u32,
-}
+use crate::pipeline::keys;
 
 /// One repetition of a spec's steps in a frame: a view, usually (R112). Repetition `n` binds its bindings' bytes from
 /// `n * stride` and reads its indirect counts at `n * stride`.
@@ -138,12 +114,7 @@ pub struct Stats {
 /// A spec's run: see the module's notes. A kind holds one for each spec it has.
 #[derive(Debug)]
 pub struct SpecRun {
-    /// The epoch of the device the layout and the samplers are of; 0: none made yet.
-    epoch: u32,
-    layout: BindGroupLayoutId,
-    samplers: [SamplerId; BINDINGS_MOST],
-    /// The manager's slot of each step's key this frame.
-    slots: [u32; STEPS_MOST],
+    objects: Objects,
     upload: PassId,
     work: PassId,
     read: PassId,
@@ -164,10 +135,7 @@ pub struct SpecRun {
 impl Default for SpecRun {
     fn default() -> Self {
         SpecRun {
-            epoch: 0,
-            layout: BindGroupLayoutId::NULL,
-            samplers: [SamplerId::NULL; BINDINGS_MOST],
-            slots: [NO_SLOT; STEPS_MOST],
+            objects: Objects::default(),
             upload: PassId::NONE,
             work: PassId::NONE,
             read: PassId::NONE,
@@ -187,301 +155,12 @@ impl Default for SpecRun {
     }
 }
 
-/// The graph access of a binding; none for a sampler.
-fn access_of(bind: Bind) -> Option<Access> {
-    Some(match bind {
-        Bind::Uniform => Access::Uniform,
-        Bind::StorageRead => Access::StorageRead,
-        Bind::StorageWrite | Bind::StorageTexture { .. } => Access::StorageWrite,
-        Bind::StorageReadWrite => Access::StorageReadWrite,
-        Bind::Texture { .. } => Access::Sampled,
-        Bind::Sampler { .. } => return None,
-    })
-}
-
-/// The part of its resource a binding uses: a texture's ([`Binding::part`]) seen as the binding's dimension, so that a
-/// texture of another shape is refused by the graph, by name; the whole of a buffer.
-fn part_of(binding: &Binding) -> Subresource {
-    match binding.bind {
-        Bind::Texture { dimension, .. } | Bind::StorageTexture { dimension, .. } => Subresource {
-            dimension: Some(dimension),
-            ..binding.part
-        },
-        _ => Subresource::WHOLE,
+/// Says a device's lack once, under the label of what it leaves out (R171).
+pub(super) fn say_lacks<D: Device>(refusal: Option<Refusal>, label: &str, frame: &mut CoreFrame<'_, D>) {
+    if let Some(Refusal::Lacks { pass, needs }) = refusal {
+        let words = format_args!("{pass} is left out: it needs {needs}");
+        frame.frame.results.push_refused(label, 0, words);
     }
-}
-
-/// The view whose instance of `name` a repetition of view `view` uses: its own where it has one, else the frame's.
-fn view_of(graph: &GraphState, name: &str, view: u16) -> u16 {
-    if view != 0 && graph.created_in(name, view) {
-        view
-    } else {
-        0
-    }
-}
-
-/// Declares `access` of `part` of `source` in `pass`: the frame's instance, or each repetition's view's once.
-fn declare(
-    pass: &mut PassBuilder<'_>,
-    repeats: &[Repeat],
-    source: Source,
-    access: Access,
-    part: Subresource,
-) {
-    match source {
-        Source::Graph(name) => {
-            pass.access_at(name, access, part);
-        }
-        Source::GraphOfView(name) => {
-            for (at, repeat) in repeats.iter().enumerate() {
-                let view = view_of(pass.graph, name, repeat.view);
-                let before = repeats[..at]
-                    .iter()
-                    .any(|other| view_of(pass.graph, name, other.view) == view);
-                if !before {
-                    pass.access_view(name, view, access, part);
-                }
-            }
-        }
-        Source::Given(_) => {}
-    }
-}
-
-/// Declares what `spec` makes, in `pass`.
-fn create(spec: &PassSpec<'_>, pass: &mut PassBuilder<'_>, args: &Args<'_>) {
-    for made in spec.creates {
-        match made.made {
-            Made::Buffer(decl) => pass.create_buffer(made.name, decl),
-            Made::Rows { each, rows } => {
-                let count = args.rows[usize::from(rows).min(ROWS - 1)].max(1);
-                pass.create_buffer(
-                    made.name,
-                    BufferDecl {
-                        size: each.size.saturating_mul(count),
-                        ..each
-                    },
-                )
-            }
-            Made::Texture(decl) => pass.create(made.name, decl),
-        };
-    }
-}
-
-/// The buffer a repetition's use of `source` as `access` names, and its generation: the repetition's view's instance
-/// where the pass uses one, else the frame's (what `declare` declared, whichever pass made the instances).
-fn buffer_of(
-    targets: &PassTargets<'_>,
-    repeat: &Repeat,
-    given: &[Given; GIVEN_MOST],
-    source: Source,
-    access: Access,
-) -> Option<(BufferId, u32)> {
-    let (name, view) = match source {
-        Source::Given(at) => {
-            let given = given.get(usize::from(at))?;
-            return (!given.buffer.is_null()).then_some((given.buffer, given.generation));
-        }
-        Source::Graph(name) => (name, 0),
-        Source::GraphOfView(name) => (name, repeat.view),
-    };
-    let of = |view: u16| {
-        targets
-            .buffers
-            .iter()
-            .find(|used| used.name == name && used.access == access && used.view == view)
-    };
-    of(view)
-        .or_else(|| of(0))
-        .map(|used| (used.buffer.id, used.buffer.generation))
-}
-
-/// The dynamic offsets a spec's bind group takes.
-fn dynamic_count(spec: &PassSpec<'_>) -> usize {
-    spec.bindings.iter().filter(|b| b.stride != 0).count()
-}
-
-/// What a frame's commands are built from: the parts of a run a repetition's bind group needs.
-struct Bound<'a> {
-    layout: BindGroupLayoutId,
-    samplers: &'a [SamplerId; BINDINGS_MOST],
-    given: &'a [Given; GIVEN_MOST],
-    textures: &'a [GivenTexture; GIVEN_MOST],
-}
-
-impl Bound<'_> {
-    /// The bind group of one repetition (the cache's, when an earlier repetition or frame made the same), or the
-    /// null group for a spec with no binding. `None` when a binding's resource is not there; `Err` for the device's
-    /// refusal.
-    fn group<D: Device>(
-        &self,
-        spec: &PassSpec<'_>,
-        targets: &PassTargets<'_>,
-        repeat: &Repeat,
-        gpu: &mut GpuContext,
-        device: &mut D,
-    ) -> Result<Option<BindGroupId>, DeviceError> {
-        if spec.bindings.is_empty() {
-            return Ok(Some(BindGroupId::NULL));
-        }
-        let mut entries = [BindEntry::default(); BINDINGS_MOST];
-        for (at, binding) in spec.bindings.iter().enumerate() {
-            let Some(entry) = self.entry(at, binding, targets, repeat) else {
-                return Ok(None);
-            };
-            entries[at] = entry;
-        }
-        gpu.bind_group(
-            device,
-            Label::new(spec.name, "group", "bindings"),
-            self.layout,
-            &entries[..spec.bindings.len()],
-        )
-        .map(Some)
-    }
-
-    fn entry(
-        &self,
-        at: usize,
-        binding: &Binding,
-        targets: &PassTargets<'_>,
-        repeat: &Repeat,
-    ) -> Option<BindEntry> {
-        let (resource, generation) = match binding.bind {
-            Bind::Sampler { .. } => (BindingResource::Sampler(self.samplers[at]), 0),
-            Bind::Texture { .. } | Bind::StorageTexture { .. } => {
-                let (name, view) = match binding.source {
-                    Source::Graph(name) => (name, 0),
-                    Source::GraphOfView(name) => (name, repeat.view),
-                    Source::Given(given) => {
-                        let given = self.textures.get(usize::from(given))?;
-                        return (!given.view.is_null()).then_some(BindEntry {
-                            binding: binding.binding,
-                            resource: BindingResource::TextureView(given.view),
-                            generation: given.generation,
-                        });
-                    }
-                };
-                let part = part_of(binding);
-                let stored = matches!(binding.bind, Bind::StorageTexture { .. });
-                let of = |view: u16| {
-                    if stored {
-                        // a pass writes no texel through two parts, so its first layer and level name one
-                        let mut bound = targets.bound.iter();
-                        let bound = bound.find(|bound| {
-                            bound.name == name
-                                && bound.view == view
-                                && bound.sub.base_layer == part.base_layer
-                                && bound.sub.base_mip == part.base_mip
-                        });
-                        bound.map(|bound| bound.texture)
-                    } else {
-                        let mut reads = targets.reads.iter();
-                        let read = reads.find(|read| {
-                            read.name == name && read.view == view && read.sub == part
-                        });
-                        read.map(|read| read.texture)
-                    }
-                };
-                let texture = of(view).or_else(|| of(0))?;
-                (
-                    BindingResource::TextureView(texture.view),
-                    texture.generation,
-                )
-            }
-            bind => {
-                let access = access_of(bind)?;
-                let (buffer, generation) =
-                    buffer_of(targets, repeat, self.given, binding.source, access)?;
-                (
-                    BindingResource::Buffer {
-                        buffer,
-                        offset: 0,
-                        size: binding.size,
-                    },
-                    generation,
-                )
-            }
-        };
-        Some(BindEntry {
-            binding: binding.binding,
-            resource,
-            generation,
-        })
-    }
-}
-
-/// Pushes repetition `index`'s dynamic offsets and answers where they start; `None` when one does not fit a `u32`
-/// or `offsets` has no room.
-fn push_offsets(spec: &PassSpec<'_>, index: usize, offsets: &mut Vec<u32>) -> Option<u32> {
-    let first = offsets.len();
-    if offsets.capacity() - first < dynamic_count(spec) {
-        return None;
-    }
-    for binding in spec.bindings.iter().filter(|b| b.stride != 0) {
-        let offset = binding.stride.checked_mul(index as u64)?;
-        offsets.push(u32::try_from(offset).ok()?);
-    }
-    Some(first as u32)
-}
-
-/// The first binding whose buffer holds fewer bytes than repetition `index` reads from it, as [`Refusal::Short`];
-/// `None` when every one holds them. A binding with a stride reads `index × stride + size` bytes of a graph buffer
-/// or of a buffer the kind gives; a binding of a stated size and no stride is checked against a given buffer's bytes
-/// too (the graph sizes its own buffers by their declarations). The module's notes of [`super`].
-fn short(
-    spec: &PassSpec<'_>,
-    targets: &PassTargets<'_>,
-    repeat: &Repeat,
-    given: &[Given; GIVEN_MOST],
-    index: usize,
-) -> Option<Refusal> {
-    for binding in spec.bindings.iter().filter(|b| b.bind.is_buffer()) {
-        let held = match binding.source {
-            Source::Given(at) => {
-                let Some(given) = given.get(usize::from(at)).filter(|g| !g.buffer.is_null())
-                else {
-                    continue; // not there: the bind group waits for it
-                };
-                if binding.size == 0 {
-                    continue; // the whole buffer
-                }
-                given.size
-            }
-            Source::Graph(_) | Source::GraphOfView(_) if binding.stride == 0 => continue,
-            Source::Graph(name) | Source::GraphOfView(name) => {
-                let view = match binding.source {
-                    Source::GraphOfView(_) => repeat.view,
-                    _ => 0,
-                };
-                let Some(access) = access_of(binding.bind) else {
-                    continue;
-                };
-                let of = |view: u16| {
-                    targets.buffers.iter().find(|used| {
-                        used.name == name && used.access == access && used.view == view
-                    })
-                };
-                let Some(used) = of(view).or_else(|| of(0)) else {
-                    continue; // not there: the bind group waits for it
-                };
-                used.size
-            }
-        };
-        let needed = binding
-            .stride
-            .checked_mul(index as u64)
-            .and_then(|start| start.checked_add(binding.size))
-            .unwrap_or(u64::MAX);
-        if needed > held {
-            return Some(Refusal::Short {
-                pass: spec.name,
-                binding: binding.binding,
-                needed,
-                size: held,
-            });
-        }
-    }
-    None
 }
 
 impl SpecRun {
@@ -506,8 +185,10 @@ impl SpecRun {
     /// and asks the manager for its steps' keys, once its layout is this device's. Called from the kind's `setup`,
     /// at the place the work runs before. Allocates nothing.
     ///
-    /// [`Status::BadArgument`] for a spec that is not valid ([`PassSpec::is_valid`]): it declares nothing, so the
-    /// frame is drawn without it and `execute` is never reached. [`Self::refusal`] then says why, by name.
+    /// [`Status::BadArgument`] for a spec that is not valid ([`PassSpec::is_valid`]) and [`Status::Device`] for one the
+    /// device lacks something for ([`Refusal::Lacks`], from the frame after the run met the device): it declares
+    /// nothing, so the frame is drawn without it and `execute` is never reached. [`Self::refusal`] then says why, by
+    /// name.
     pub fn setup(&mut self, spec: &PassSpec<'_>, setup: &mut Setup<'_>, args: &Args<'_>) -> Status {
         self.setup_given(spec, setup, args, &[])
     }
@@ -525,11 +206,16 @@ impl SpecRun {
         self.work = PassId::NONE;
         self.read = PassId::NONE;
         self.ran = false;
-        self.slots = [NO_SLOT; STEPS_MOST];
+        self.objects.forget_slots();
         self.refusal = spec.check().err();
         self.valid = self.refusal.is_none();
         if !self.valid {
             return Status::BadArgument;
+        }
+        self.refusal = self.objects.lacks(setup.frame.device_epoch);
+        self.valid = self.refusal.is_none();
+        if !self.valid {
+            return Status::Device;
         }
         self.repeats.clear();
         for repeat in args.repeats {
@@ -622,13 +308,7 @@ impl SpecRun {
         }
 
         // the keys, described with the layout this run made on this device (`execute` makes it; the frame after asks)
-        if self.epoch != 0 && self.epoch == setup.frame.device_epoch {
-            for step in 0..spec.steps.len() {
-                if let Some(key) = spec.key(step) {
-                    self.slots[step] = setup.pipelines.request_on(key, NO_SLOT, self.epoch);
-                }
-            }
-        }
+        self.objects.request(spec, setup);
         Status::Ok
     }
 
@@ -648,18 +328,10 @@ impl SpecRun {
     /// `setup`. A key asked for so is one no dispatch waits for: it is started after those that something of the
     /// frame does, within the frame's budget. Allocates nothing.
     pub fn ask_ahead(&mut self, spec: &PassSpec<'_>, setup: &mut Setup<'_>) -> bool {
-        if spec.check().is_err() {
+        if spec.check().is_err() || self.objects.lacks(setup.frame.device_epoch).is_some() {
             return true; // no key of it is ever asked for
         }
-        if self.epoch == 0 || self.epoch != setup.frame.device_epoch {
-            return false;
-        }
-        for step in 0..spec.steps.len() {
-            if let Some(key) = spec.key(step) {
-                setup.pipelines.request_on(key, NO_SLOT, self.epoch);
-            }
-        }
-        true
+        self.objects.request(spec, setup)
     }
 
     /// Why the spec does not run this frame, by name: refused when declared ([`PassSpec::check`], from `setup` on),
@@ -775,10 +447,13 @@ impl SpecRun {
         if !self.valid || (!works && !(reads && self.ran)) {
             return Status::Ok;
         }
-        if self.epoch != frame.device.epoch() {
+        if !self.objects.on(frame.device.epoch()) {
             // the layout of this device, made now; the keys are asked for from the next `setup`
             self.stats.waited += 1;
-            return self.attach(spec, frame.device);
+            let status = self.attach(spec, frame.device);
+            self.refusal = self.objects.lacks(frame.device.epoch());
+            say_lacks(self.refusal, spec.label, frame);
+            return status;
         }
         let mut built = false;
         if works {
@@ -816,106 +491,10 @@ impl SpecRun {
     /// Makes the layout and the samplers on `device`, unless they are its already. [`Self::execute`] does so for a
     /// spec whose work runs; a kind calls it for one it asks for ahead ([`Self::ask_ahead`]).
     pub fn attach<D: Device>(&mut self, spec: &PassSpec<'_>, device: &mut D) -> Status {
-        if self.epoch == device.epoch() {
-            return Status::Ok;
+        if !self.objects.on(device.epoch()) {
+            self.in_flight = [[ReadbackId::NULL; IN_FLIGHT_MOST]; READBACKS_MOST];
         }
-        // what the run held was the device before's: dead with it, never given to this one
-        self.layout = BindGroupLayoutId::NULL;
-        self.samplers = [SamplerId::NULL; BINDINGS_MOST];
-        self.in_flight = [[ReadbackId::NULL; IN_FLIGHT_MOST]; READBACKS_MOST];
-        let visibility = match spec.work {
-            Work::Compute => shader_stage::COMPUTE,
-            Work::Fullscreen => shader_stage::FRAGMENT,
-        };
-        let mut entries = [BindGroupLayoutEntry {
-            binding: 0,
-            visibility,
-            ty: BindingType::Sampler(SamplerBinding::NonFiltering),
-        }; BINDINGS_MOST];
-        let mut status = Status::Ok;
-        for (at, binding) in spec.bindings.iter().enumerate() {
-            let dynamic_offset = binding.stride != 0;
-            let min_size = binding.size;
-            let ty = match binding.bind {
-                Bind::Uniform => BindingType::UniformBuffer {
-                    dynamic_offset,
-                    min_size,
-                },
-                Bind::StorageRead => BindingType::StorageBuffer {
-                    read_only: true,
-                    dynamic_offset,
-                    min_size,
-                },
-                Bind::StorageWrite | Bind::StorageReadWrite => BindingType::StorageBuffer {
-                    read_only: false,
-                    dynamic_offset,
-                    min_size,
-                },
-                Bind::Texture { sample, dimension } => BindingType::Texture {
-                    sample,
-                    dimension,
-                    multisampled: false,
-                },
-                Bind::StorageTexture { format, dimension } => {
-                    BindingType::StorageTexture { format, dimension }
-                }
-                Bind::Sampler { filter, compare } => {
-                    let label = Label::new(spec.name, "sampler", "bindings").text();
-                    let made = label.and_then(|label| {
-                        device.sampler_create(&SamplerDesc {
-                            label: label.as_str(),
-                            address: [AddressMode::ClampToEdge; 3],
-                            mag: filter,
-                            min: filter,
-                            mip: FilterMode::Nearest,
-                            compare,
-                            lod_min: 0.0,
-                            lod_max: 32.0,
-                            anisotropy: 1,
-                        })
-                    });
-                    match made {
-                        Ok(sampler) => self.samplers[at] = sampler,
-                        Err(_) => status = Status::Device,
-                    }
-                    BindingType::Sampler(match (compare, filter) {
-                        (Some(_), _) => SamplerBinding::Comparison,
-                        (None, FilterMode::Linear) => SamplerBinding::Filtering,
-                        (None, FilterMode::Nearest) => SamplerBinding::NonFiltering,
-                    })
-                }
-            };
-            entries[at] = BindGroupLayoutEntry {
-                binding: binding.binding,
-                visibility,
-                ty,
-            };
-        }
-        if status == Status::Ok && !spec.bindings.is_empty() {
-            let label = Label::new(spec.name, "layout", "bindings").text();
-            let made = label.and_then(|label| {
-                device.bind_group_layout_create(&BindGroupLayoutDesc {
-                    label: label.as_str(),
-                    entries: &entries[..spec.bindings.len()],
-                })
-            });
-            match made {
-                Ok(layout) => self.layout = layout,
-                Err(_) => status = Status::Device,
-            }
-        }
-        if status != Status::Ok {
-            // nothing half made is kept: the next frame tries again
-            for sampler in &mut self.samplers {
-                if !sampler.is_null() {
-                    device.sampler_destroy(*sampler);
-                    *sampler = SamplerId::NULL;
-                }
-            }
-            return status;
-        }
-        self.epoch = device.epoch();
-        Status::Ok
+        self.objects.attach(spec, device)
     }
 
     /// Builds the compute pass's commands; false when the work cannot run this frame or has nothing to do.
@@ -925,21 +504,14 @@ impl SpecRun {
         frame: &mut CoreFrame<'_, D>,
     ) -> bool {
         let steps = spec.steps.len();
-        let mut pipelines = [ComputePipelineId::NULL; STEPS_MOST];
-        let mut ready = true;
-        for (step, pipeline) in pipelines[..steps].iter_mut().enumerate() {
-            *pipeline = frame.pipelines.resolve_compute(self.slots[step]);
-            ready &= !pipeline.is_null();
-        }
-        if !ready {
+        let Some(pipelines) = self.objects.compute(spec, frame.pipelines) else {
             return false;
-        }
+        };
         let Some(targets) = frame.graph.targets(self.work) else {
             return false;
         };
         let bound = Bound {
-            layout: self.layout,
-            samplers: &self.samplers,
+            targets: &targets,
             given: &self.given,
             textures: &self.textures,
         };
@@ -957,7 +529,7 @@ impl SpecRun {
                 return false;
             }
             let Ok(Some(group)) =
-                bound.group(spec, &targets, repeat, frame.gpu, frame.device)
+                bound.group(spec, &self.objects, repeat, frame.gpu, frame.device)
             else {
                 return false;
             };
@@ -1027,15 +599,9 @@ impl SpecRun {
     /// Builds the render pass's commands; false when the work cannot run this frame or has nothing to do.
     fn build_draws<D: Device>(&mut self, spec: &PassSpec<'_>, frame: &mut CoreFrame<'_, D>) -> bool {
         let steps = spec.steps.len();
-        let mut pipelines = [PipelineId::NULL; STEPS_MOST];
-        let mut ready = true;
-        for (step, pipeline) in pipelines[..steps].iter_mut().enumerate() {
-            *pipeline = frame.pipelines.resolve(self.slots[step]);
-            ready &= !pipeline.is_null();
-        }
-        if !ready {
+        let Some(pipelines) = self.objects.draws(spec, frame.pipelines) else {
             return false;
-        }
+        };
         let Some(targets) = frame.graph.targets(self.work) else {
             return false;
         };
@@ -1043,8 +609,7 @@ impl SpecRun {
             return false;
         }
         let bound = Bound {
-            layout: self.layout,
-            samplers: &self.samplers,
+            targets: &targets,
             given: &self.given,
             textures: &self.textures,
         };
@@ -1063,7 +628,7 @@ impl SpecRun {
                 return false;
             }
             let Ok(Some(group)) =
-                bound.group(spec, &targets, repeat, frame.gpu, frame.device)
+                bound.group(spec, &self.objects, repeat, frame.gpu, frame.device)
             else {
                 return false;
             };
@@ -1230,25 +795,6 @@ impl SpecRun {
         self.describe_compute_step(spec.steps[step].entry, shader, make)
     }
 
-    /// [`Self::describe_compute`] for the kernel `entry` of a compute spec the caller has matched the key to.
-    pub(super) fn describe_compute_step<R>(
-        &self,
-        entry: &str,
-        shader: ShaderId,
-        make: impl FnOnce(&ComputePipelineDesc<'_>) -> R,
-    ) -> Option<R> {
-        if self.epoch == 0 {
-            return None;
-        }
-        let layouts = [self.layout];
-        Some(make(&ComputePipelineDesc {
-            label: "",
-            shader,
-            entry,
-            layouts: if self.layout.is_null() { &[] } else { &layouts },
-        }))
-    }
-
     /// `Kind::pipeline_describe` for the spec's keys: calls `make` with the step's full-screen pipeline (the
     /// runner's vertex stage, the step's fragment entry, the spec's targets), of this run's layout; with a pipeline
     /// no device makes (`keys::unmade`) for a key that is not a full-screen step of the spec.
@@ -1267,6 +813,16 @@ impl SpecRun {
         }
     }
 
+    /// [`Self::describe_compute`] for the kernel `entry` of a compute spec the caller has matched the key to.
+    pub(super) fn describe_compute_step<R>(
+        &self,
+        entry: &str,
+        shader: ShaderId,
+        make: impl FnOnce(&ComputePipelineDesc<'_>) -> R,
+    ) -> Option<R> {
+        self.objects.describe_compute(entry, shader, make)
+    }
+
     /// [`Self::describe`] for the fragment entry `entry` of a full-screen spec with the targets `into`, which the
     /// caller has matched the key to.
     pub(super) fn describe_step<R>(
@@ -1276,32 +832,6 @@ impl SpecRun {
         shader: ShaderId,
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R {
-        if self.epoch == 0 {
-            return make(&keys::unmade(shader));
-        }
-        let mut targets = [ColorTarget {
-            format: TextureFormat::Rgba8Unorm,
-            blend: None,
-            write_mask: 0xf,
-        }; TARGETS_MOST];
-        for (out, target) in targets.iter_mut().zip(into) {
-            out.format = target.format;
-            out.blend = target.blend;
-        }
-        let layouts = [self.layout];
-        make(&RenderPipelineDesc {
-            label: "",
-            shader,
-            vertex_entry: "vs_fullscreen",
-            fragment_entry: Some(entry),
-            layouts: if self.layout.is_null() { &[] } else { &layouts },
-            vertex_buffers: &[],
-            topology: Topology::TriangleList,
-            cull: CullMode::None,
-            front_face: FrontFace::Ccw,
-            depth: None,
-            color_targets: &targets[..into.len().min(TARGETS_MOST)],
-            samples: 1,
-        })
+        self.objects.describe(entry, into, shader, make)
     }
 }
