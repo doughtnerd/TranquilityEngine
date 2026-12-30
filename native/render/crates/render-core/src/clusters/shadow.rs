@@ -224,7 +224,8 @@ impl Shadows {
                 .is_err()
             || self
                 .ahead
-                .try_reserve_exact(super::plan::BINS_AHEAD.saturating_sub(self.ahead.len()))
+                // (every one there can be: `ahead_of`'s and `ahead_solid`'s, each noted once a frame)
+                .try_reserve_exact((materials + 4).saturating_sub(self.ahead.len()))
                 .is_err()
             || self
                 .ahead_of
@@ -318,7 +319,7 @@ impl Shadows {
 
     /// Notes the shadow bin to come of a surface of material row `material` on an instance that mirrors or not,
     /// whose drawable casts and is not drawn by its clusters yet (FX35; `plan.rs`' notes, "A bin to come"): the
-    /// bin [`Self::bin_for`] will give it. Nothing for a surface that casts nothing, and past the room.
+    /// bin [`Self::bin_for`] will give it. Nothing for a surface that casts nothing.
     pub fn ahead_for(&mut self, c: &Materials<'_>, material: u32, mirrored: bool, serial: u32) {
         let Some((own, two_sided, mirrored)) = casts_as(c, material, mirrored) else {
             return;
@@ -332,7 +333,7 @@ impl Shadows {
         } else {
             &mut self.ahead_solid[usize::from(two_sided) * 2 + usize::from(mirrored)]
         };
-        if *stamp == serial || self.ahead.len() == self.ahead.capacity() {
+        if *stamp == serial {
             return;
         }
         *stamp = serial;

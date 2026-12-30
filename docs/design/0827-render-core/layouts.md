@@ -4583,8 +4583,8 @@ counted). A host that loads, frees everything and loads again reads the same two
 (`render-wasm`'s), and have no word: the record has no spare one left. *(Revision 14, section 25: the two words are
 the fields `meshes_held` and `textures_live`, where they were, and the buffers have a word, `buffers_live`.)*
 
-**What the shadow plan leaves out (the review's K66)** is counted by the plan, not by a kernel, and said on the
-error ring under two ids of its own, past the counters' sixteen words (`clusters::drops::SaidPlan`; severity
+**What the plan leaves out (the review's K66)** is counted by the plan, not by a kernel, and said on the
+error ring under three ids of its own, past the counters' sixteen words (`clusters::drops::SaidPlan`; severity
 "pass", code `MemoryRefused`, `arg` the count), once a World of the host's each and again only when the count has
 doubled:
 
@@ -4592,8 +4592,9 @@ doubled:
 |---|---|---|
 | `0x636c0010` | cascade rows that are no shadow view: no cluster casts in them | 32 shadow views a frame, 16 cascade layers |
 | `0x636c0011` | casting surfaces with no shadow bin: they cast nothing through their clusters | 1,024 shadow bins a view |
+| `0x636c0012` | (FX37) surfaces with no bin of a view: no view draws them through their clusters | 4,096 bins a frame, a material and a winding each |
 
-The host's words for the two are `listShort.ts`' to add (`Results.test.ts` pins the ids on its side).
+The host's words for the three are in `listShort.ts` (`Results.test.ts` pins the ids on its side).
 
 ### What is not done
 
