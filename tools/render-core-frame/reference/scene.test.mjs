@@ -87,14 +87,13 @@ test("each layer kind holds the casters the README puts in it", () => {
   const faces = [0, 1, 2, 3, 4, 5].map((face) => at({ map: "shadow.point", light: "Bulb", face, width: 256, height: 256 }));
   assert.ok(count(faces[0], "point-caster-px") > 0 && count(faces[0], "mover-local") > 0, "+X: its caster and the mover");
   assert.ok(count(faces[1], "point-caster-nx") > 0);
-  assert.equal(faces[2].reference.id.filter((i) => i >= 0).length, 0, "-Y: the floor casts nothing, a cleared face");
-  assert.ok(count(faces[3], "point-caster-py") > 0 && count(faces[4], "point-caster-pz") > 0 && count(faces[5], "point-caster-nz") > 0);
-  // a point face's value: the distance from the bulb over near + far, plus the bias, as a half float
+  assert.equal(faces[3].reference.id.filter((i) => i >= 0).length, 0, "-Y: the floor casts nothing, a cleared face");
+  assert.ok(count(faces[2], "point-caster-py") > 0 && count(faces[4], "point-caster-pz") > 0 && count(faces[5], "point-caster-nz") > 0);
+  // a point face's value: z / w of the +X cube's near face, 1 m from the bulb (it is 0.4 m wide), with no bias though
+  // the light asks for the defaults
   const t = faces[0].reference.depth[128 * 256 + 128];
-  // the +X cube's near face, 1 m from the bulb (it is 0.4 m wide), each corner leaned back by the normal bias times the
-  // sine of its angle to the bulb (local_caster.wgsl: towards the light's position from the vertex): 0.02 × 0.2722
-  const d = 1.2 - 0.2 + 0.02 * Math.sin(Math.acos(1 / Math.sqrt(1.08)));
-  assert.ok(Math.abs(t - ((d + 0.05) / (0.05 + BULB.range) + 0.0005)) < 2 ** -10, `${t}`);
+  const d = 1.2 - 0.2, near = 0.05, far = BULB.range;
+  assert.ok(Math.abs(t - (far * (d - near)) / (d * (far - near))) < 1e-6, `${t}`);
   const plain = at({ map: "shadow.plain", light: "Sun", width: 1024, height: 1024 });
   assert.ok(plain.reference.id.some((i) => i >= 0));
 });

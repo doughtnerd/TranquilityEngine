@@ -154,7 +154,7 @@ const LOCAL_SETS: [&[&str]; 5] = [
     &["NORMAL"],
     &["NORMAL", "CUTOUT", "FRAGMENT"],
     &["NORMAL", "ATTRIBUTES", "UV", "TANGENT"],
-    &["NORMAL", "CUTOUT", "TURN", "FADE", "POINT", "OVER", "FRAGMENT"],
+    &["NORMAL", "CUTOUT", "TURN", "FADE", "FRAGMENT"],
 ];
 
 fn names(sets: &[&[&'static str]]) -> Vec<Vec<Define<'static>>> {

@@ -80,10 +80,10 @@ const HASHED_PLACE: u32 = 11;
 /// The bits of what [`module_of`] gives: the low [`TEXT_BITS`], then [`HASHED`], then [`ATTRIBUTES`] and, with it, the
 /// UV set and the two streams.
 pub(super) const MODULE_BITS: u32 = TEXT_BITS + 1 + 4;
-// with the local maps' two above them, in the room a pass's module key keeps (`shader_key`'s `CASTER_MODULE_BITS`)
-const _: () = assert!(MODULE_BITS + 2 <= 16);
-/// The most names [`defines`] and the local maps' own (`local_shadows/key.rs`) write.
-pub(super) const NAMES_MOST: usize = 13;
+// in the room a pass's module key keeps (`shader_key`'s `CASTER_MODULE_BITS`)
+const _: () = assert!(MODULE_BITS <= 16);
+/// The most names [`defines`] writes.
+pub(super) const NAMES_MOST: usize = 11;
 
 /// A draw's bits as a key's local value below the generation.
 pub(super) fn encode(bits: u32) -> u32 {

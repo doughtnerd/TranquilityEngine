@@ -1,15 +1,13 @@
 // The scene reference's judgement (task H6, ruling R107): a captured shadow layer against the depth the scene says
 // each texel must hold (reference/rays.mjs `castMap`). The rule:
 //
-// - a depth map's texel (a cascade, a plain map, a spot map) is equal when within `DEPTH_TOLERANCE` (2^-16) of the
+// - a map's texel (a cascade, a plain map, a spot map, a point light's face: all hold depth) is equal when within `DEPTH_TOLERANCE` (2^-16) of the
 //   reference: a few hundred depth32float steps near 1, which single-precision vertex arithmetic stays inside, and a
 //   fiftieth of a cascade's depth bias (1.5 × 0.0005), so a wrong bias, projection or caster is a texel off;
 // - **the rasteriser's snap** (rays.mjs `SNAP_TEXELS`, derived there): or when between the least and the most a
 //   rasteriser may write at the texel once it has snapped the triangles' corners to its sub-pixel grid (`castMap`'s
 //   `low` and `high`: a triangle whose edge passes within the snap of the texel's centre may or may not cover it, and a
 //   covered centre's depth moves by the triangle's slope times the snap), give or take `DEPTH_TOLERANCE`;
-// - a point face's texel (red, a half float) is equal when within one half-float step at the reference's value (the
-//   reference is rounded to half float first: rays.mjs `toHalf`);
 // - **silhouettes, one texel**: a texel whose 3 × 3 neighbourhood in the reference holds more than one surface (two
 //   casters, a caster and the clear, or two faces of a box, which the normal bias moves apart: rays.mjs
 //   `meshSurfaces`) is equal when its value matches the reference at any texel of that neighbourhood, so an edge that
@@ -22,20 +20,15 @@ import { SNAP_TEXELS } from "./rays.mjs";
 export const DEPTH_TOLERANCE = 2 ** -16;
 
 /**
- * The tolerance at a reference value for a map's encoding, `slope` the reference triangle's depth slope there
- * (`|dz/dx| + |dz/dy|` a texel, rays.mjs `castMap`'s `slope`; 0 when unknown): a depth map's `DEPTH_TOLERANCE` plus the
- * snap's move of the depth (`SNAP_TEXELS × slope`), the bound a neighbour's value is held to at a silhouette. A point
- * face: one half-float step at the value (its red is a distance the fragment computes from the interpolated position,
- * rounded to half float; the step is far above the rest).
+ * The tolerance at a texel, `slope` the reference triangle's depth slope there (`|dz/dx| + |dz/dy|` a texel, rays.mjs
+ * `castMap`'s `slope`; 0 when unknown): `DEPTH_TOLERANCE` plus the snap's move of the depth (`SNAP_TEXELS × slope`), the
+ * bound a neighbour's value is held to at a silhouette.
  */
-export function toleranceAt(encoding, value, slope = 0) {
-  if (encoding !== "point") return DEPTH_TOLERANCE + SNAP_TEXELS * slope;
-  return 2 ** (Math.max(Math.floor(Math.log2(Math.max(Math.abs(value), 2 ** -14))), -14) - 10);
-}
+export const toleranceAt = (slope = 0) => DEPTH_TOLERANCE + SNAP_TEXELS * slope;
 
 /**
  * `captured` (Float32Array or any array of `width × height` values, rows as stored) against `reference` (`{ depth, id }`
- * from `castMap`) under `encoding`'s tolerance: `{ texels, off, silhouette, acceptedAtSilhouette, largest, offBy,
+ * from `castMap`): `{ texels, off, silhouette, acceptedAtSilhouette, largest, offBy,
  * missing, extra, verdict, mirroredOff, snapped }`. `snapped`: texels equal only by the rasteriser's snap (`low` to
  * `high`); `off`: texels off beyond the silhouette tolerance; `silhouette`: texels not
  * equal to their own reference that sit at a silhouette; `acceptedAtSilhouette`: of those, the ones equal to a
@@ -45,13 +38,13 @@ export function toleranceAt(encoding, value, slope = 0) {
  * `verdict`: "equal to the scene" or "<n> texel(s) off"; `mirroredOff`: the texels off with the reference's rows
  * reversed (a check of the row order, said in the report when it is lower).
  */
-export function judgeLayer(captured, reference, width, height, encoding, names = []) {
+export function judgeLayer(captured, reference, width, height, names = []) {
   const { depth, id } = reference;
   const slope = reference.slope ?? null;
   // the silhouette rule's edges: where the surface changes (a caster's edge, or a crease of a caster whose faces the
   // normal bias moved apart: rays.mjs `meshSurfaces`); the caster where no surfaces were given
   const edgeOf = reference.surface ?? id;
-  const tol = (k) => toleranceAt(encoding, depth[k], slope ? slope[k] : 0);
+  const tol = (k) => toleranceAt(slope ? slope[k] : 0);
   const low = reference.low ?? null, high = reference.high ?? null;
   if (captured.length !== width * height || depth.length !== width * height) throw new Error(`a ${width}x${height} layer needs ${width * height} values: the capture has ${captured.length}, the reference ${depth.length}`);
   const count = (flip) => {

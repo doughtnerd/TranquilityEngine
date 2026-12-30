@@ -145,6 +145,11 @@ impl Evaluator {
         Self::of(Rc::new(module))
     }
 
+    /// The same module afresh, with no buffer bound: every value a call made is kept until its evaluator goes.
+    pub fn again(&self) -> Self {
+        Self::of(Rc::clone(&self.source))
+    }
+
     /// The module `source`, with no buffer bound.
     fn of(source: Rc<Module>) -> Self {
         let mut layouter = Layouter::default();

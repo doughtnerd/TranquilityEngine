@@ -1,80 +1,69 @@
-//! The core frame's local shadow maps (task C7a; design row C7a of `docs/design/0827-render-core/core-frame.md` §5,
-//! milestone CM2): each shadowed spot light's map into the frame graph's `shadow.spot.<size>` and each shadowed point
-//! light's six faces into `shadow.point.<size>`, each at its own size (task C20, "Sizes" below), from the plan's shadow
-//! rows, with the point faces' cache. Nothing receives them in
-//! CM2 (ruling R78: the colour pass lights with one sun until the light lists, CM4); CM2's exit judges them against
-//! Babylon's maps (task H1).
+//! The core frame's local shadow maps (tasks C7a and D9s; design row C7a of `docs/design/0827-render-core/core-frame.md`
+//! §5; rulings R162 and R107): each shadowed spot light's map into the frame graph's `shadow.spot` and each shadowed
+//! point light's six faces into `shadow.point`, **one array a kind, true projected depth in both** (`Depth32Float`),
+//! from the plan's shadow rows, with the point faces' cache; and the records the lit passes read them by
+//! (`names::LIGHT_SHADOWS`, [`record`]).
 //!
 //! # The rows (the contract at the head of `passes/shadows.rs`; `layouts.md` section 11)
 //!
 //! Task F8 (`render_plan::shadows`) writes, after the cascades, a cascade view row for each local light's view: one
-//! a spot light (`cascade_flags::LOCAL_SPOT`), six a point light (`LOCAL_POINT`, a face each in `PointLight.
-//! getShadowDirection`'s order, +X, -X, -Y, +Y, +Z, -Z), each with Babylon's `ShadowGenerator.getTransformMatrix`
-//! (near 0.05 m, far the light's range), the light's map size, its biases, `min_z` and `max_z` the depth range, and
-//! `light_pos` the light's place; and pass rows `graph_target` `SHADOW_TARGET_SPOT` (kind 3, `LOCAL_SPOT`, always
-//! `which` all: a spot map keeps no cache layer) or `SHADOW_TARGET_POINT` (kind 4, `LOCAL_POINT_FACE`, still or
-//! moving, and kinds 5 `CACHE_RESTORE` and 6 `CACHE_SAVE` between them), `target_layer` the layer of the light's map
-//! (its place among the frame's spot or point lights, times six for a point light, plus the face), `source_layer` the
-//! cache layer (the same layer of `shadow.point.saved`), `load_mask` bit 0 on a moving pass. The casters stage builds
-//! each kind 3 and kind 4 row's ranges as it builds a cascade's (`casters::cascades::build`, over the view's frustum
-//! planes, no size rule).
+//! a spot light (`cascade_flags::LOCAL_SPOT`), six a point light (`LOCAL_POINT`, a face each in WebGPU's order of a
+//! cube's layers, +X, -X, +Y, -Y, +Z, -Z), each with its matrix (near 0.05 m, far the light's range), the map size of
+//! its kind, the Light's two biases, `min_z` and `max_z` the depth range, and `light_pos` the light's place; and pass
+//! rows `graph_target` `SHADOW_TARGET_SPOT` (kind 3, `LOCAL_SPOT`, always `which` all: a spot map keeps no cache layer)
+//! or `SHADOW_TARGET_POINT` (kind 4, `LOCAL_POINT_FACE`, still or moving, and kinds 5 `CACHE_RESTORE` and 6
+//! `CACHE_SAVE` between them), `target_layer` the layer of the light's map (its place among the frame's spot or point
+//! lights, times six for a point light, plus the face), `source_layer` the cache layer (the same layer of
+//! `shadow.point.saved`), `load_mask` bit 0 on a moving pass. The casters stage builds each kind 3 and kind 4 row's
+//! ranges as it builds a cascade's (`casters::cascades::build`, over the view's frustum planes, no size rule).
 //!
 //! # What this pass does
 //!
-//! **The graph** ([`setup`]): one graph pass a row, in row order, in `Phase::Shadows` (after the cascade pass's).
-//! - a **spot row** draws its light's layer (below, "Sizes") of its class's `shadow.spot.<size>` (`Depth32Float`),
-//!   cleared to the far depth (1);
-//! - a **point row** draws its face's layer of its class's `shadow.point.<size>` (`Rgba16Float`, cleared to 1, 1, 1, 1:
-//!   Babylon's `clearOne`, `shadowGenerator.js` 792 to 803) with the class's `shadow.point.<size>.depth` cleared to 1; a
-//!   moving row (`load_mask` bit 0) loads the layer (what the restore or the still pass left) and samples its cache
-//!   layer (`shadow.point.<size>.saved`, the same layer) to keep the nearer distance (below);
-//! - a **restore** copies the face's layer of `shadow.point.<size>.saved` into the same layer of `shadow.point.<size>`;
-//!   a **save** copies the other way ([`graph::copy`], `Device::texture_copy`, ruling R80).
+//! **The graph** ([`setup`]), in `Phase::Shadows` (after the cascade pass's): a first graph pass makes the frame's
+//! arrays and its records' buffer (persistent, so what they hold survives a frame that draws none of it); then one
+//! graph pass a row, in row order.
+//! - a **spot row** draws its light's layer (below, "Where a light is") of `shadow.spot`, cleared to the far depth (1);
+//! - a **point row** draws its face's layer of `shadow.point`, cleared the same way; a moving row (`load_mask` bit 0)
+//!   loads the layer (what the restore or the still pass left) and draws the movers over it **by the depth test
+//!   alone**: the restored depth is the still casters' own, so the nearer of the two stays;
+//! - a **restore** copies the face's layer of `shadow.point.saved` into the same layer of `shadow.point`; a **save**
+//!   copies the other way ([`graph::copy`], `Device::texture_copy`, ruling R80: WebGPU copies a depth texture only by
+//!   whole subresource, which a layer is).
 //!
-//! The first pass that uses each array makes it, persistent: a size class's `shadow.spot.<size>` a layer a spot light
-//! of the class, its `shadow.point.<size>` and `shadow.point.<size>.saved` six a point light; its `shadow.point.<size>.
-//! depth` (the frame's) one layer. A tier change, another number of lights in a class or a new device remakes that
-//! class's arrays (the graph's rule) and loses what they held; the plan's cache starts again on the same frame (its
-//! signature holds the tier, each shadowed light's row, kind and own size, and the device). A frame whose local maps are
-//! all kept (no row of the pass, every local view `CACHED`) declares one pass that makes the arrays, so what they hold
-//! survives. A frame with no local view declares nothing, and the arrays go.
+//! A tier change, another number of lights of a kind or a new device remakes that kind's array (the graph's rule) and
+//! loses what it held; the plan's cache starts again on the same frame (its signature holds the tier, each shadowed
+//! light's row and kind, and the device). A frame with no local view declares nothing, and the arrays go.
 //!
-//! **Sizes** (task C20, ruling R101 read with R107). Each light's map is drawn at the size the plan wrote in its view
-//! rows (`CascadeView.map_size`: the light's own `shadow_size_log2`, else the tier's map size; a spot map half of it, a
-//! point face a quarter, at least 256), in the arrays of its **size class** (`graph::names`' notes: every power of two
-//! from 256 to 2048 for a spot map, to 1024 for a point face). **Where a light is** ([`place_views`], the one rule the
-//! colour pass reads its maps by in CM4): the frame's local view rows in row order (the plan writes them in light row
-//! order, a point light's six faces together, `PointLight.getShadowDirection`'s order); a light takes the next free
-//! layers of its class's array: layer `k` of `shadow.spot.<size>` is the `k`-th spot light of that class, layers `6k`
-//! to `6k + 5` of `shadow.point.<size>` (one cube) the `k`-th point light's faces. The plan's `target_layer` (its place
-//! among all lights of its kind) names the face (`% 6`) and groups a face's rows; the pass draws, saves and restores the
-//! layer of its own placement. Placement is a function of what the plan's signature holds, so a light keeps its layer
-//! while the plan keeps its faces. The engine's `Light` asks for no size of its own today (`lightRows.ts` writes 0, the
-//! tier's): every light of a kind then shares one class, as before C20.
+//! **Sizes.** Every map of a kind is the tier's size: half the tier's shadow map size for a spot map, a quarter for a
+//! point face, at least 256 (`CascadeView.map_size`, the same in every row of a kind). **A light that asks for a size
+//! of its own (`Light.shadow_size_log2`) is drawn at the tier's size, and said** ("Limits"): one array a kind is one
+//! binding a kind, and no `Light` of the engine asks (`lightRows.ts` writes 0).
 //!
-//! Why arrays a class and not an atlas: WebGPU copies a depth texture only by whole subresource and a render pass loads
-//! or clears a whole attachment, so a map kept in a rectangle of a shared texture could not be cleared, saved or
-//! restored alone, and the cache (below) needs all three per face. **What the engines do, as far as checked:** from
-//! memory, not confirmed against their sources in this task: Godot 4's positional shadow atlas is four quadrants, each
-//! cut into cells of one size (`positional_shadow_atlas_quadrant_<n>_subdiv`); a light takes the quadrant whose cell
-//! size is nearest what its screen size asks for, and a smaller quadrant's cell when that one is full, else no shadow;
-//! an omni light's cube is drawn and copied into its cell. Unreal (its non-virtual path) gives spot lights tiles of a
-//! shadow depth atlas and point lights a cube of their own resolution, clamped by `r.Shadow.MaxResolution` (2048), and
-//! keeps a cached light's static depth in a copy of the light's own size (`r.Shadow.CacheWholeSceneShadows`). Size
-//! classes of equal cells are Godot's scheme; each class an array is what WebGPU's copy and load rules leave of it.
+//! **Memory**, in bytes, of `n` lights of maps `s` wide: `4 n s²` for spots; `2 · 6 · 4 n s²` for points (the faces and
+//! their cache). By tier (map size 512, 1024, 2048, 4096), MiB:
 //!
-//! **Limits, named and counted, never silent.** A light whose size is past its kind's largest class is drawn at the
-//! largest; a light whose class's array is full ([`names::LOCAL_LAYERS`], 256 layers: every device's
-//! `maxTextureArrayLayers`) takes the next smaller class with room (Godot's rule) and is drawn smaller; a light no
-//! class has room for gets no map (its faces are told to the plan to forget every frame, so none is ever kept as
-//! drawn). Each such light is posted to the error ring the first frame it is limited (again after a frame it was not):
-//! code `Status::MemoryRefused`, `text_id` [`LIMIT_SMALLER`] or [`LIMIT_LEFT_OUT`], `arg` the light's row: one record a
-//! light, so the records count them.
+//! | lights | spots 256 | 512 | 1024 | 2048 | points 256 | 256 | 512 | 1024 |
+//! |---|---|---|---|---|---|---|---|---|
+//! | 4 | 1 | 4 | 16 | 64 | 12 | 12 | 48 | 192 |
+//! | 16 | 4 | 16 | 64 | 256 | 48 | 48 | 192 | 768 |
+//! | 64 | 16 | 64 | 256 | 1024 | 126 (42 lights) | 126 (42) | 504 (42) | 2016 (42) |
 //!
-//! **Room.** A row is a graph pass and the graph holds 64 a frame (`passes/shadows.rs`' notes, "Room"): the pass
-//! declares whole faces (a face's rows, its save and restore with them, or none) in row order (the plan's light
-//! order) while they fit in what the cascade pass left beside the passes after this one and one pass for the arrays;
-//! the cascade pass leaves it at least its rows or half the room. A face left out is told to the plan
+//! **Where a light is** ([`place_views`]): the frame's local view rows in row order (the plan writes them in light row
+//! order, a point light's six faces together); the `k`-th spot light has layer `k` of `shadow.spot`, the `k`-th point
+//! light cube `k` (layers `6k` to `6k + 5`) of `shadow.point`. Placement is a function of what the plan's signature
+//! holds, so a light keeps its layer while the plan keeps its faces.
+//!
+//! **Limits, named and counted, never silent.** A kind's array holds [`names::LOCAL_LAYERS`] layers (256: every device's
+//! `maxTextureArrayLayers`), so 256 spot lights or 42 point lights; a light past it has no map (its faces are told to
+//! the plan to forget every frame, so none is ever kept as drawn; its record is none, so it is lit without shadows).
+//! Such a light, and one that asks for a size of its own, is posted to the error ring the first frame it is limited
+//! (again after a frame it was not): code `Status::MemoryRefused`, `text_id` [`LIMIT_LEFT_OUT`] or [`LIMIT_SIZE`],
+//! `arg` the light's row: one record a light, so the records count them.
+//!
+//! **Room.** A row is a graph pass and the graph holds [`graph::MAX_PASSES`] a frame (`passes/shadows.rs`' notes,
+//! "Room"): the pass declares whole faces (a face's rows, its save and restore with them, or none) in row order (the
+//! plan's light order) while they fit in what the cascade pass left beside the passes after this one and the pass that
+//! makes the arrays; the cascade pass leaves it at least its rows or half the room. A face left out is told to the plan
 //! (`ShadowPlanner::forget_local`, in [`execute`]) as one drawn without its casters is, so it is never kept as drawn
 //! and is drawn on a later frame, once the faces drawn before it are kept.
 //!
@@ -83,24 +72,13 @@
 //! alpha-tested with their base colour texture, two-sided materials uncull, a range of both handednesses drawn twice,
 //! `FLIP_Y`'s winding), with the local caster shader (`native/render/shaders/local_caster.wgsl`, [`key`]).
 //!
-//! **What each map holds, as Babylon's** (Babylon.js 9.32; the shader's header has the define each line follows):
-//! - a spot map: the clip depth of `view_projection` (the plan's), plus the depth bias times w times 0.5 (PCF and PCSS
-//!   make `SM_DEPTHTEXTURE` 1; WebGPU's half-Z `BIASFACTOR`), after the normal bias that leans a vertex along its
-//!   normal by `normal_bias` times the sine of its angle to the light's **position**; depth only (PCF turns colour
-//!   writes off), tested less-or-equal, no clamp;
-//! - a point face: red holds `(|p - light| + near) / (near + far) + depth bias` (`depthValuesSM` is `(minZ, minZ +
-//!   maxZ)`, `shadowGenerator.js` 956), `p` the normal-biased world position, unclamped, in half float; the depth
-//!   buffer holds the face's clip depth with no bias (Poisson makes `SM_DEPTHTEXTURE` 0);
-//! - both: back faces culled unless the material is two-sided (Babylon's generator keeps `forceBackFacesOnly` false and
-//!   draws with the material's culling), drawn upside down (`FLIP_Y`, as every render target on WebGPU: the winding
-//!   turns), the face order and each face's up vector and handedness the plan's matrices (`LookAtLH` with `Vector3.Up`,
-//!   the direction nudged off the up axis for the ±Y faces, `PerspectiveFovLH` at a quarter turn: the same
-//!   arithmetic), into layer `6 * light + face`.
-//!
-//! **A face's movers** (`localShadows.ts` head): Babylon draws them over the face's restored still casters blended by
-//! the minimum, so the nearer distance stays and no depth buffer is restored. The device has no minimum blend: the
-//! moving pass reads the face's cache layer (what the still casters drew, which the restore copied back) and discards
-//! a mover's fragment that is no nearer, the depth test keeping the nearest mover: the same texel.
+//! **What each map holds**: the clip depth of `view_projection` (the plan's), **with no bias**: what keeps a surface
+//! from shadowing itself is done where the map is read, in world units (`shaders/lighting/local_shadows.wgsl`'s head
+//! has the rule). Depth only, tested less-or-equal, no clamp; back faces culled unless the material is two-sided. A
+//! spot map is drawn upside down as every render target of the engine's (`FLIP_Y`: the winding turns); a point light's
+//! face is drawn upright on the world's axes, which is how a cube lookup reads it: the texel WebGPU's cube lookup reads
+//! for a direction is the texel the face's matrix draws that direction to (`render_plan::shadows`, `POINT_FACES`;
+//! `render-shader/tests/local_shadows.rs` proves it).
 //!
 //! **Timing.** A draw row's first render pass is timed under `PASS_NAME_SHADOW_FIRST + i`, `i` the light's place among
 //! the frame's shadowed lights (every light a cascade view row names, cascaded or local) in light row order, as the
@@ -112,9 +90,10 @@
 //! from a cache array that does not hold what was saved (made again); every face the frame drew or restored when the
 //! device refused it.
 //!
-//! **Left out:** skinned and morphed casters are drawn in their bind pose (as the geometry and cascade passes draw
-//! them); a blended surface's depth prepass casters (Babylon's soft transparent shadow) and `SHADOW_MOVES` materials are
-//! not drawn (their shaders are the host's), the latter unless the row names the code that moves it
+//! **What it tells the lights** ([`record_of`]): the record of a light's map, plus one; 0 for a light with none.
+//!
+//! **Left out:** a blended surface's depth prepass casters (Babylon's soft transparent shadow) and `SHADOW_MOVES`
+//! materials are not drawn (their shaders are the host's), the latter unless the row names the code that moves it
 //! (`kinds/mesh.rs`, "What casts").
 //!
 //! **Memory.** [`reserve`] sizes every list; `setup` and `execute` allocate nothing on the core's heap.
@@ -126,13 +105,12 @@ use render_abi::tables::{
     cascade_flags, caster_key, gpu, pass_kind, pass_name, shadow_target,
 };
 use render_abi::{
-    Capacities, CascadeView, Instance, Material, Pass, Status,
+    Capacities, CascadeView, Instance, Light, Material, Pass, Status,
 };
 use render_device::{
     buffer_usage, shader_stage, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry,
-    BindGroupLayoutId, BindingResource, BindingType, ColorAttachment, ColorLoad, ColorTarget,
-    CompareFunction, DepthLoad, DepthState, Device, PassCommand,
-    RenderPassDesc, RenderPipelineDesc, SamplerBinding, ShaderId, TextureFormat, TextureSampleType,
+    BindGroupLayoutId, BindingResource, BindingType, CompareFunction, DepthLoad, DepthState, Device,
+    PassCommand, RenderPassDesc, RenderPipelineDesc, SamplerBinding, ShaderId, TextureFormat, TextureSampleType,
     TextureViewDimension, Topology, VertexBufferLayout, VertexStep,
 };
 
@@ -142,21 +120,22 @@ use super::shader_key::{self, Of};
 use super::kinds::tables::{self, CasterTables};
 use super::kinds::{self, DrawRecord, End, Kinds};
 use super::scene::{bytes_of, draws_of, fill, room};
-use super::shadows::{clear_layers, Cleared};
+use super::shadows::clear_layers;
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer};
-use crate::graph::{self, names, GraphState, PassId, PassWork, Phase, Subresource};
+use crate::graph::{self, names, BufferDecl, GraphState, PassId, PassWork, Phase, Subresource};
 use crate::pipeline::keys::{self, KeyTable};
 use crate::pipeline::{PipelineSource, Pipelines, NO_SLOT};
 use crate::results::{short, SaidIn};
 use crate::FrameContext;
 
 // The cascade pass's caster key and raster rules, the same file compiled into this pass (the cascade pass keeps its
-// own copy private): a local map's draws are the cascades' with a perspective view and the bits of [`key`].
+// own copy private): a local map's draws are the cascades' with a perspective view, less a bit ([`key`]).
 #[allow(dead_code)]
 #[path = "shadows/caster.rs"]
 mod caster;
 mod key;
+mod record;
 
 /// The local caster shader, built in.
 const LOCAL_CASTER: &str = include_str!("../../../../shaders/local_caster.wgsl");
@@ -172,8 +151,6 @@ const CLEAR_SPOT_LABEL: &str = "localShadows/clear/spot";
 const CLEAR_POINT_LABEL: &str = "localShadows/clear/point";
 /// What a drawn layer's depth is cleared to: the far depth (depth 0 to 1, tested less-or-equal).
 const CLEAR_DEPTH: f32 = 1.0;
-/// What a drawn point face is cleared to: Babylon's `clearOne` (the farthest distance in red).
-const CLEAR_DISTANCE: [f64; 4] = [1.0; 4];
 /// The bytes between two rows of a uniform buffer read at an offset (WebGPU's `minUniformBufferOffsetAlignment`).
 const UNIFORM_STRIDE: u32 = 256;
 /// The commands one device pass takes; a row with more is drawn in several, the later ones loading.
@@ -184,15 +161,13 @@ const KEYS_ROOM: usize = 256;
 const LOAD: u8 = 1;
 /// A point light's faces.
 const FACES: u32 = 6;
-/// The kinds' size classes at most (spot maps have the most).
-const CLASSES: usize = names::SPOT_CLASSES;
 /// A view row no light's map is placed for ([`place_views`]).
 const NO_PLACE: u32 = u32::MAX;
 /// The error ring's severity for a pass's report (as the cascade pass's).
 const ERROR_SEVERITY_PASS: u8 = 1;
-/// `Error.text_id` of a light drawn smaller than its size (past its kind's largest class, or its class full).
-const LIMIT_SMALLER: u32 = 1;
-/// `Error.text_id` of a light left without a map (no class had room).
+/// `Error.text_id` of a light that asks for a map size of its own and is drawn at the tier's.
+const LIMIT_SIZE: u32 = 1;
+/// `Error.text_id` of a light left without a map (its kind's array is full).
 const LIMIT_LEFT_OUT: u32 = 2;
 
 /// What a row does.
@@ -230,14 +205,19 @@ struct Step {
     /// The light's row and the face (0 for a spot light): what the plan forgets.
     light: u32,
     face: u8,
-    /// The size class of its arrays, and the layer of them it draws or copies into ([`place_views`]).
-    class: u8,
+    /// The layer of its kind's array it draws or copies into ([`place_views`]).
     layer: u32,
     kept: Kept,
     /// Some of its draws had no room in the frame's list.
     full: bool,
-    /// A point face's movers over its restored still casters (they read its cache layer).
-    over: bool,
+}
+
+/// The frame's arrays, a spot light's and a point light's ([`Work::place`]): the layers each holds (0: not declared)
+/// and how wide its maps are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Arrays {
+    layers: [u32; 2],
+    size: [u32; 2],
 }
 
 /// What the pass keeps on the device: its buffers and the bytes each holds.
@@ -259,8 +239,8 @@ pub struct LocalShadowsState {
     epoch: u32,
     /// The layouts made so far (wrapping inside [`key::GENERATIONS`], never 0 after the first): the keys' generation.
     generation: u32,
-    /// The view's, the material's, the instances' and a point face's cache layer's.
-    layouts: [BindGroupLayoutId; 4],
+    /// The view's, the material's and the instances'.
+    layouts: [BindGroupLayoutId; 3],
     /// Group 2 of the kinds with data of their own (`kinds::data`): the worlds and the fades, then the kind's
     /// buffers. Made with the layouts above, so of the same generation.
     kind_groups: kinds::data::Groups,
@@ -308,12 +288,16 @@ pub struct LocalShadowsState {
     /// The faces (light row, face) whose rows `setup` left out of the graph this frame for want of room (the module's
     /// notes, "Room"): what `execute` tells the plan to forget.
     deferred: Vec<(u32, u8)>,
-    /// The layers of each size class's spot array (`[0]`) and point array (`[1]`) this frame declares, 0 for an array it
-    /// does not: on an array's first frame `execute` clears each layer its draws do not (`shadows::clear`: a layer never
-    /// drawn reads as lit).
-    layers: [[u32; CLASSES]; 2],
-    /// Each cascade view row's placement ([`place_views`]): `class << 16 | layer`, or [`NO_PLACE`].
+    /// The arrays this frame declares: on an array's first frame `execute` clears each layer its draws do not
+    /// (`shadows::clear`: a layer never drawn reads as lit).
+    arrays: Arrays,
+    /// Each cascade view row's layer of its kind's array ([`place_views`]), or [`NO_PLACE`].
     places: Vec<u32>,
+    /// The frame's records ([`record`]), a light with a map each, and the ones the graph's buffer holds.
+    records: Vec<u32>,
+    sent: Vec<u32>,
+    /// A light row's record plus one, 0 for a light with no map this frame ([`record_of`]).
+    record_at: Vec<u32>,
     /// The lights the frame's placement limited (the module's notes, "Limits"): (light row, `LIMIT_*`).
     limited: Vec<(u32, u32)>,
     /// A light row's `LIMIT_*` bits already posted, and the setup it was last limited in.
@@ -329,7 +313,7 @@ impl Default for LocalShadowsState {
             want: [1; 3],
             epoch: 0,
             generation: 0,
-            layouts: [BindGroupLayoutId::NULL; 4],
+            layouts: [BindGroupLayoutId::NULL; 3],
             kind_groups: kinds::data::Groups::default(),
             array_groups: kinds::arrays::Groups::default(),
             own: caster_draws::Own::default(),
@@ -355,8 +339,11 @@ impl Default for LocalShadowsState {
             instance_count: 0,
             commands: Vec::new(),
             deferred: Vec::new(),
-            layers: [[0; CLASSES]; 2],
+            arrays: Arrays::default(),
             places: Vec::new(),
+            records: Vec::new(),
+            sent: Vec::new(),
+            record_at: Vec::new(),
             limited: Vec::new(),
             said: Vec::new(),
             seen: Vec::new(),
@@ -370,6 +357,7 @@ impl Default for LocalShadowsState {
 pub fn reserve(state: &mut LocalShadowsState, capacities: &Capacities) -> Status {
     let passes = capacities.passes.max(1);
     let materials = capacities.materials.max(1);
+    let lights = capacities.lights.max(1) as usize;
     state.want = [passes, materials, capacities.instances.max(1)];
     let fits = room(&mut state.steps, passes as usize)
         && room(&mut state.deferred, passes as usize)
@@ -390,9 +378,12 @@ pub fn reserve(state: &mut LocalShadowsState, capacities: &Capacities) -> Status
             capacities.cascades.max(1) as usize,
             NO_PLACE,
         )
-        && room(&mut state.limited, capacities.lights.max(1) as usize)
-        && fill(&mut state.said, capacities.lights.max(1) as usize, 0)
-        && fill(&mut state.seen, capacities.lights.max(1) as usize, 0);
+        && room(&mut state.records, lights * record::WORDS)
+        && room(&mut state.sent, lights * record::WORDS)
+        && fill(&mut state.record_at, lights, 0)
+        && room(&mut state.limited, 2 * lights)
+        && fill(&mut state.said, lights, 0)
+        && fill(&mut state.seen, lights, 0);
     if fits {
         Status::Ok
     } else {
@@ -413,12 +404,15 @@ struct Columns<'a> {
     view_projection: &'a [[f32; 16]],
     view_depth_bias: &'a [f32],
     view_normal_bias: &'a [f32],
-    view_min_z: &'a [f32],
     view_max_z: &'a [f32],
     view_light_pos: &'a [[f32; 4]],
     material_cutoff: &'a [f32],
     material_uv: &'a [[f32; 4]],
     material_rotation: &'a [f32],
+    light_filter: &'a [u8],
+    light_params: &'a [[f32; 4]],
+    light_source: &'a [f32],
+    light_size: &'a [u8],
 }
 
 /// The scene's accessors the columns are taken from, and the frame's pass and cascade view rows (the larger of the
@@ -427,6 +421,7 @@ struct Rows {
     passes: Pass,
     views: CascadeView,
     materials: Material,
+    lights: Light,
     pass_rows: usize,
     view_rows: usize,
 }
@@ -443,6 +438,7 @@ impl Rows {
             passes,
             views,
             materials: scene.materials(),
+            lights: scene.lights(),
         }
     }
 }
@@ -454,6 +450,7 @@ fn columns(rows: &Rows) -> Columns<'_> {
         passes,
         views,
         materials,
+        lights,
         ..
     } = rows;
     // SAFETY: the passes only read these columns, inside `execute_frame` after the `plan` that published them; nothing
@@ -471,12 +468,15 @@ fn columns(rows: &Rows) -> Columns<'_> {
             view_projection: &views.column(CascadeView::view_projection)[..view_rows],
             view_depth_bias: &views.column(CascadeView::depth_bias)[..view_rows],
             view_normal_bias: &views.column(CascadeView::normal_bias)[..view_rows],
-            view_min_z: &views.column(CascadeView::min_z)[..view_rows],
             view_max_z: &views.column(CascadeView::max_z)[..view_rows],
             view_light_pos: &views.column(CascadeView::light_pos)[..view_rows],
             material_cutoff: materials.column(Material::alpha_cutoff),
             material_uv: materials.column(Material::uv_transform),
             material_rotation: materials.column(Material::uv_rotation),
+            light_filter: lights.column(Light::shadow_filter),
+            light_params: lights.column(Light::shadow_params),
+            light_source: lights.column(Light::source_size),
+            light_size: lights.column(Light::shadow_size_log2),
         }
     }
 }
@@ -531,29 +531,23 @@ fn light_place(c: &Columns<'_>, light: u32) -> u32 {
 fn key_of(table: &mut KeyTable, generation: u32, bits: u32, of: Of) -> Option<u32> {
     table.key(
         keys::Pass::LocalShadows.id(),
-        &shader_key::caster(generation, key::encode(bits), of),
+        &shader_key::caster(generation, caster::encode(bits), of),
     )
 }
 
 /// A key's generation, the draw's bits, and its kind and streams; `None` for a number the table did not give.
 fn parts(table: &KeyTable, key: u32) -> Option<(u32, u32, Of)> {
     let (generation, local, of) = shader_key::caster_parts(table.full(key)?);
-    Some((generation, key::decode(local), of))
+    Some((generation, caster::decode(local), of))
 }
 
 /// The slot of `bits`' key, asked for once a run of draws with the same key. [`NO_SLOT`] before the layouts. Asked
 /// on the epoch of the device the layouts are of ([`Pipelines::request_on`], the cascade pass's rule): a key of the
 /// generation made on a lost device is never described with its dead layouts on the new one.
 ///
-/// A point face's key asks for its [`key::OVER`] twin too: the pipeline its movers are drawn with over the restored
-/// still casters, a module of its own that is compiled some frames after it is first asked for. Asked only in the
-/// frame a mover first moves, its draws would be skipped then, and the face would hold its still casters alone in the
-/// frame the mover first moves; Babylon makes its movers' pipelines before any mover with its warm-up draws
-/// (`localShadows.ts`, ADR 0816 §3), so the core makes them with the face's own.
-///
-/// **The key of the other side of its crossfade is asked for beside it**, and that one's movers' (`beside`:
-/// `caster_draws::beside`; the correctness review's C13, the register's K60): made ahead, so the caster's shadow is
-/// drawn in the frame a fade ends or starts.
+/// **The key of the other side of its crossfade is asked for beside it** (`beside`: `caster_draws::beside`; the
+/// correctness review's C13, the register's K60): made ahead, so the caster's shadow is drawn in the frame a fade ends
+/// or starts. A point face's movers are drawn with the pipeline its still casters are.
 fn slot_of(
     state: &mut LocalShadowsState,
     pipelines: &mut Pipelines,
@@ -567,19 +561,12 @@ fn slot_of(
     let Some(key) = key_of(&mut state.keys, state.generation, bits, of) else {
         return NO_SLOT;
     };
-    let point = bits & (key::POINT | key::OVER) == key::POINT;
-    let over = |bits: u32| point.then_some(bits | key::OVER);
-    let mut others = [None; 3];
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
         state.asked = (key, pipelines.request_on(key, NO_SLOT, state.epoch));
-        others[0] = over(bits);
     }
     if let Some(beside) = beside.filter(|_| state.asked_beside != key) {
         state.asked_beside = key;
-        others[1..].copy_from_slice(&[Some(beside), over(beside)]);
-    }
-    for other in others.into_iter().flatten() {
-        if let Some(key) = key_of(&mut state.keys, state.generation, other, of) {
+        if let Some(key) = key_of(&mut state.keys, state.generation, beside, of) {
             pipelines.request_on(key, NO_SLOT, state.epoch);
         }
     }
@@ -665,7 +652,8 @@ fn plan_draws<K: Kinds>(
 }
 
 /// Writes local view row `view`'s uniform record (`gpu::CascadeUniforms` as the local caster shader reads it: the
-/// light's position, the flip, the biases and the depth range) as the next uniform row. Returns its row.
+/// matrix, the light's position and the flip; its biases are 0, a local map holds none) as the next uniform row.
+/// Returns its row.
 fn write_uniform(state: &mut LocalShadowsState, c: &Columns<'_>, view: usize) -> u32 {
     let row = state.uniform_rows;
     let position = c.view_light_pos[view];
@@ -677,12 +665,7 @@ fn write_uniform(state: &mut LocalShadowsState, c: &Columns<'_>, view: usize) ->
     let record = gpu::CascadeUniforms {
         view_projection: c.view_projection[view],
         light: [position[0], position[1], position[2], flip],
-        bias: [
-            c.view_depth_bias[view],
-            c.view_normal_bias[view],
-            c.view_min_z[view],
-            c.view_min_z[view] + c.view_max_z[view],
-        ],
+        bias: [0.0; 4],
     };
     let from = row as usize * UNIFORM_STRIDE as usize;
     let bytes = bytes_of(core::slice::from_ref(&record));
@@ -691,24 +674,35 @@ fn write_uniform(state: &mut LocalShadowsState, c: &Columns<'_>, view: usize) ->
     row
 }
 
-/// A placement's class and layer (`places`' entries).
-fn place_of(place: u32) -> Option<(usize, u32)> {
-    (place != NO_PLACE).then_some(((place >> 16) as usize, place & 0xFFFF))
+impl Work {
+    /// The kind's place in [`Arrays`]: a spot light's 0, a point light's (a copy is a point face's) 1.
+    fn place(self) -> usize {
+        usize::from(self != Work::Spot)
+    }
 }
 
-/// Places every local view row of the frame in its light's size class (the module's notes, "Sizes" and "Limits"):
-/// `places[view]` its class and layer ([`place_of`]), [`NO_PLACE`] for a row that is not a local view or a light left
-/// out; `limited` the lights drawn smaller or left out. Returns the layers each class's spot (`[0]`) and point (`[1]`)
-/// arrays hold. Allocates nothing (`places` and `limited` have their room from [`reserve`]).
-fn place_views(
-    c: &Columns<'_>,
-    places: &mut [u32],
-    limited: &mut Vec<(u32, u32)>,
-) -> [[u32; CLASSES]; 2] {
-    let mut layers = [[0u32; CLASSES]; 2];
-    limited.clear();
-    places.fill(NO_PLACE);
-    let views = c.view_flags.len().min(places.len());
+/// Where [`place_views`] writes what it finds, each with its room from [`reserve`].
+struct Placed<'a> {
+    /// `places[view]`: the layer of its kind's array, [`NO_PLACE`] for a row that is not a local view or of a light
+    /// left out.
+    places: &'a mut [u32],
+    /// A record a light with a map.
+    records: &'a mut Vec<u32>,
+    /// A light row's record plus one, 0 for none.
+    record_at: &'a mut [u32],
+    /// The lights that ask for a size of their own, or are left out: (light row, `LIMIT_*`).
+    limited: &'a mut Vec<(u32, u32)>,
+}
+
+/// Places every local light of the frame in its kind's array (the module's notes, "Where a light is" and "Limits") and
+/// writes its record, for a tier of `tier_flags`. Returns the arrays. Allocates nothing.
+fn place_views(c: &Columns<'_>, tier_flags: u16, out: &mut Placed<'_>) -> Arrays {
+    let mut arrays = Arrays::default();
+    out.places.fill(NO_PLACE);
+    out.records.clear();
+    out.record_at.fill(0);
+    out.limited.clear();
+    let views = c.view_flags.len().min(out.places.len());
     let mut at = 0;
     while at < views {
         let Some(work) = view_kind(c, at) else {
@@ -721,39 +715,63 @@ fn place_views(
         while end < views && c.view_light[end] == light && view_kind(c, end) == Some(work) {
             end += 1;
         }
-        let point = work == Work::Point;
-        let (kind, faces, most) = if point {
-            (1, FACES, names::POINT_CLASSES)
-        } else {
-            (0, 1, names::SPOT_CLASSES)
-        };
-        let asked = names::local_class(u32::from(c.view_map_size[at]));
-        let wanted = asked.min(most - 1);
-        // the class it asks for, else the next smaller with room (Godot's rule)
-        let class = (0..=wanted)
-            .rev()
-            .find(|&class| layers[kind][class] + faces <= names::LOCAL_LAYERS);
+        let kind = work.place();
+        let cube = work == Work::Point;
+        let faces = if cube { FACES } else { 1 };
         let mut say = |reason| {
-            if limited.len() < limited.capacity() {
-                limited.push((light, reason));
+            if out.limited.len() < out.limited.capacity() {
+                out.limited.push((light, reason));
             }
         };
-        match class {
-            Some(class) => {
-                let first = layers[kind][class];
-                layers[kind][class] += faces;
-                for (face, view) in (at..end).enumerate().take(faces as usize) {
-                    places[view] = (class as u32) << 16 | (first + face as u32);
-                }
-                if class < asked {
-                    say(LIMIT_SMALLER);
-                }
+        let row = light as usize;
+        if c.light_size.get(row).is_some_and(|&log2| log2 != 0) {
+            say(LIMIT_SIZE);
+        }
+        let first = arrays.layers[kind];
+        if first + faces > names::LOCAL_LAYERS {
+            say(LIMIT_LEFT_OUT);
+            at = end;
+            continue;
+        }
+        if first == 0 {
+            // every row of a kind has the tier's size
+            arrays.size[kind] = u32::from(c.view_map_size[at]).max(names::LOCAL_MIN_SIZE);
+        }
+        arrays.layers[kind] += faces;
+        for (face, place) in out.places[at..end].iter_mut().enumerate().take(faces as usize) {
+            *place = first + face as u32;
+        }
+        let words = record::words(&record::Inputs {
+            view_projection: &c.view_projection[at],
+            flipped: c.view_flags[at] & cascade_flags::FLIP_Y != 0,
+            cube,
+            layer: first / faces,
+            size: arrays.size[kind],
+            reach: c.view_max_z[at],
+            filter: c.light_filter.get(row).copied().unwrap_or(0),
+            tier_flags,
+            bias: c.view_depth_bias[at],
+            normal_bias: c.view_normal_bias[at],
+            softness: c.light_params.get(row).map_or(0.0, |params| params[2]),
+            source_radius: c.light_source.get(row).copied().unwrap_or(0.0),
+        });
+        let records = out.records.len() / record::WORDS;
+        if let Some(held) = out.record_at.get_mut(row) {
+            if out.records.len() + words.len() <= out.records.capacity() {
+                out.records.extend_from_slice(&words);
+                *held = records as u32 + 1;
             }
-            None => say(LIMIT_LEFT_OUT),
         }
         at = end;
     }
-    layers
+    arrays
+}
+
+/// The record of light row `light`'s map in `names::LIGHT_SHADOWS`, **plus one**; 0 for a light with no map this frame.
+/// This frame's from [`setup`] on, which the dispatcher runs before the lights are written.
+#[allow(dead_code)] // the lights' records read it (task D9a: `Light.shadow`)
+pub(super) fn record_of(state: &LocalShadowsState, light: u32) -> u32 {
+    state.record_at.get(light as usize).copied().unwrap_or(0)
 }
 
 /// Declares the frame's local shadow rows into the graph (one pass a row, the module's notes), plans their draws and
@@ -792,11 +810,40 @@ pub fn setup<K: Kinds>(
     let caster_tables = caster_rows
         .as_ref()
         .map_or(caster_draws::NO_TABLES, tables::caster_tables);
-    state.layers = place_views(&c, &mut state.places, &mut state.limited);
-    if state.layers.iter().flatten().all(|&layers| layers == 0) {
+    state.arrays = place_views(
+        &c,
+        frame.settings.tier_flags,
+        &mut Placed {
+            places: &mut state.places,
+            records: &mut state.records,
+            record_at: &mut state.record_at,
+            limited: &mut state.limited,
+        },
+    );
+    let arrays = state.arrays;
+    if arrays.layers == [0; 2] {
         return;
     }
-    let layers = state.layers;
+    // the arrays and the records' buffer, made before a row draws, so what they hold survives a frame that draws none
+    let mut builder = graph.add_pass(NAME);
+    if arrays.layers[0] != 0 {
+        builder.create(names::SHADOW_SPOT, names::shadow_spot(arrays.size[0], arrays.layers[0]));
+    }
+    if arrays.layers[1] != 0 {
+        let cubes = names::shadow_point(arrays.size[1], arrays.layers[1]);
+        builder
+            .create(names::SHADOW_POINT, cubes)
+            .create(names::SHADOW_POINT_SAVED, cubes);
+    }
+    // in powers of two, so a light that comes or goes seldom makes the buffer again
+    let lights = (state.records.len() / record::WORDS).max(1).next_power_of_two();
+    builder
+        .create_buffer(
+            names::LIGHT_SHADOWS,
+            BufferDecl::array(4 * record::WORDS as u64, lights as u64).persistent(),
+        )
+        .upload(names::LIGHT_SHADOWS)
+        .phase(Phase::Shadows);
 
     // the instances the draw rows draw, uploaded once
     let spans = frame.casters.spans();
@@ -817,22 +864,19 @@ pub fn setup<K: Kinds>(
         state.instance_count = high - low;
     }
 
-    // The room (the module's notes): the graph's passes left after the cascade pass's, less the passes after this one
-    // and one for the arrays no row makes; whole faces in row order, as many as fit.
+    // The room (the module's notes): the graph's passes left after the cascade pass's and the one above, less the passes
+    // after this one; whole faces in row order, as many as fit.
     let room = graph::MAX_PASSES.saturating_sub(
         usize::from(graph.mark())
-            + super::passes_after(keys::Pass::LocalShadows, &*kinds, graph, frame)
-            + 1,
+            + super::passes_after(keys::Pass::LocalShadows, &*kinds, graph, frame),
     );
     let (mut used, mut run_end, mut run_taken) = (0usize, 0usize, false);
-    // the arrays made so far this frame, a bit a class: spot maps, point faces (with their cache), point depths
-    let (mut spot_made, mut point_made, mut depth_made) = (0u32, 0u32, 0u32);
     for row in 0..c.pass_kind.len() {
         let Some(work) = row_work(&c, row) else {
             continue;
         };
         let view = c.pass_view[row] as usize;
-        let place = state.places.get(view).copied().and_then(place_of);
+        let place = state.places.get(view).copied().filter(|&place| place != NO_PLACE);
         if row >= run_end {
             // a face's rows, one after another (the plan writes a layer's together): all declared, or none; none for a
             // light with no map (the module's notes, "Limits")
@@ -865,7 +909,7 @@ pub fn setup<K: Kinds>(
         if !run_taken {
             continue;
         }
-        let Some((class, target)) = place else {
+        let Some(target) = place else {
             continue;
         };
         let point = c.pass_target[row] == shadow_target::POINT;
@@ -881,34 +925,7 @@ pub fn setup<K: Kinds>(
         {
             continue;
         }
-        let bit = 1u32 << class;
         let mut builder = graph.add_pass(NAME);
-        if !point && spot_made & bit == 0 {
-            builder.create(
-                names::SHADOW_SPOT[class],
-                names::shadow_spot(class, layers[0][class]),
-            );
-            spot_made |= bit;
-        }
-        if point && point_made & bit == 0 {
-            builder
-                .create(
-                    names::SHADOW_POINT[class],
-                    names::shadow_point(class, layers[1][class]),
-                )
-                .create(
-                    names::SHADOW_POINT_SAVED[class],
-                    names::shadow_point_saved(class, layers[1][class]),
-                );
-            point_made |= bit;
-        }
-        if work == Work::Point && depth_made & bit == 0 {
-            builder.create(
-                names::SHADOW_POINT_DEPTH[class],
-                names::shadow_point_depth(class),
-            );
-            depth_made |= bit;
-        }
         builder.phase(Phase::Shadows);
         let loads = c.pass_load[row] & LOAD != 0;
         let mut step = Step {
@@ -920,56 +937,27 @@ pub fn setup<K: Kinds>(
             name: 0,
             light,
             face: if point { (target % FACES) as u8 } else { 0 },
-            class: class as u8,
             layer: target,
             kept: Kept::Nothing,
             full: false,
-            over: false,
         };
         match work {
-            Work::Spot => {
+            Work::Spot | Work::Point => {
+                // a face's movers load what the restore or the still pass left, and the depth test does the rest
                 let load = if loads {
                     DepthLoad::Load
                 } else {
                     step.kept = Kept::Drawn;
                     DepthLoad::Clear(CLEAR_DEPTH)
                 };
-                builder.depth_at(
-                    names::SHADOW_SPOT[class],
-                    Subresource::layer(target),
-                    load,
-                    true,
-                );
-            }
-            Work::Point => {
-                let load = if loads {
-                    step.over = true;
-                    ColorLoad::Load
-                } else {
-                    step.kept = Kept::Drawn;
-                    ColorLoad::Clear(CLEAR_DISTANCE)
-                };
-                builder
-                    .colour_at(
-                        names::SHADOW_POINT[class],
-                        Subresource::layer(target),
-                        load,
-                        true,
-                    )
-                    .depth(
-                        names::SHADOW_POINT_DEPTH[class],
-                        DepthLoad::Clear(CLEAR_DEPTH),
-                        true,
-                    );
-                if step.over {
-                    builder.sample_at(names::SHADOW_POINT_SAVED[class], Subresource::layer(target));
-                }
+                let array = if point { names::SHADOW_POINT } else { names::SHADOW_SPOT };
+                builder.depth_at(array, Subresource::layer(target), load, true);
             }
             Work::Copy => {
-                // the face's cache layer is the same layer of the class's saved array (the plan's `source_layer`, the
-                // same as its `target_layer`, places it among all point lights)
+                // the face's cache layer is the same layer of the saved array (the plan's `source_layer`, the same as its
+                // `target_layer`, places it among all point lights)
                 builder.work(PassWork::Copy);
-                let (map, saved) = (names::SHADOW_POINT[class], names::SHADOW_POINT_SAVED[class]);
+                let (map, saved) = (names::SHADOW_POINT, names::SHADOW_POINT_SAVED);
                 let layer = Subresource::layer(target);
                 if c.pass_kind[row] == pass_kind::CACHE_RESTORE {
                     step.kept = Kept::Restored;
@@ -983,12 +971,6 @@ pub fn setup<K: Kinds>(
             let mut of_view = 0;
             if c.view_flags[view] & cascade_flags::FLIP_Y != 0 {
                 of_view |= caster_key::FLIP_Y;
-            }
-            if work == Work::Point {
-                of_view |= key::POINT;
-                if step.over {
-                    of_view |= key::OVER;
-                }
             }
             step.first = state.draws.len() as u32;
             step.uniform = write_uniform(state, &c, view);
@@ -1015,34 +997,6 @@ pub fn setup<K: Kinds>(
         }
         step.pass = builder.id();
         state.steps.push(step);
-    }
-    // the arrays no row made this frame (every face of that class kept whole): made, so what they hold survives
-    let missing = |made: u32, kind: usize| {
-        (0..CLASSES).any(|class| layers[kind][class] != 0 && made & (1 << class) == 0)
-    };
-    if missing(spot_made, 0) || missing(point_made, 1) {
-        let mut builder = graph.add_pass(NAME);
-        for class in 0..CLASSES {
-            let bit = 1u32 << class;
-            if layers[0][class] != 0 && spot_made & bit == 0 {
-                builder.create(
-                    names::SHADOW_SPOT[class],
-                    names::shadow_spot(class, layers[0][class]),
-                );
-            }
-            if layers[1][class] != 0 && point_made & bit == 0 {
-                builder
-                    .create(
-                        names::SHADOW_POINT[class],
-                        names::shadow_point(class, layers[1][class]),
-                    )
-                    .create(
-                        names::SHADOW_POINT_SAVED[class],
-                        names::shadow_point_saved(class, layers[1][class]),
-                    );
-            }
-        }
-        builder.phase(Phase::Shadows);
     }
 }
 
@@ -1089,21 +1043,11 @@ fn attach<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D>
     // then a material's own block and textures, at the scene passes' binding numbers (seam S0h)
     let material = caster_draws::material_layout(material);
     let instances = caster_draws::instance_entries();
-    let kept = [BindGroupLayoutEntry {
-        binding: 0,
-        visibility: shader_stage::FRAGMENT,
-        ty: BindingType::Texture {
-            sample: TextureSampleType::Float { filterable: false },
-            dimension: TextureViewDimension::D2,
-            multisampled: false,
-        },
-    }];
-    let mut layouts = [BindGroupLayoutId::NULL; 4];
+    let mut layouts = [BindGroupLayoutId::NULL; 3];
     for (at, (label, entries)) in [
         ("localShadows/layout/view", &view[..]),
         ("localShadows/layout/material", &material[..]),
         ("localShadows/layout/instances", &instances[..]),
-        ("localShadows/layout/kept", &kept[..]),
     ]
     .into_iter()
     .enumerate()
@@ -1383,8 +1327,9 @@ pub fn execute<D: Device>(
         frame.frame.shadow_plan.forget_local(light, face);
     }
     state.deferred.clear();
-    // the new maps' clears once a frame, in the module's first run
+    // the records and the new maps' clears once a frame, in the module's first run
     let cleared = if run.first {
+        send_records(state, frame);
         clear_new(state, frame)
     } else {
         Status::Ok
@@ -1441,51 +1386,50 @@ fn say_limited<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'
     }
 }
 
-/// A layer never drawn reads as lit (`shadows::clear`): on the first frame of a class's spot or point array, each layer
-/// this frame's draws do not clear is cleared (a spot map to the far depth, a point face to the farthest distance) and
-/// its face forgotten by the plan's cache, so a face left for a later frame or one the cache thinks it kept is drawn
-/// rather than read as shadow.
+/// Writes the frame's records into the graph's buffer where it does not hold them already. A write the device refused is
+/// tried again the next frame. Allocates nothing.
+fn send_records<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D>) {
+    let Some(buffer) = frame.graph.buffer(names::LIGHT_SHADOWS) else {
+        // not made: the next one made holds nothing
+        state.sent.clear();
+        return;
+    };
+    if state.records.is_empty() || (frame.graph.history_valid(names::LIGHT_SHADOWS) && state.sent == state.records) {
+        return;
+    }
+    state.sent.clear();
+    if frame.device.buffer_write(buffer.id, 0, bytes_of(&state.records)).is_ok() {
+        state.sent.extend_from_slice(&state.records);
+    }
+}
+
+/// A layer never drawn reads as lit (`shadows::clear`): on the first frame of a kind's array, each layer this frame's
+/// draws do not clear is cleared to the far depth and its face forgotten by the plan's cache, so a face left for a later
+/// frame or one the cache thinks it kept is drawn rather than read as shadow.
 fn clear_new<D: Device>(state: &LocalShadowsState, frame: &mut CoreFrame<'_, D>) -> Status {
     let mut status = Status::Ok;
-    for (point, class) in (0..CLASSES).flat_map(|class| [(false, class), (true, class)]) {
-        let layers = state.layers[usize::from(point)][class];
-        if layers == 0 {
-            continue;
-        }
-        let name = if point {
-            names::SHADOW_POINT[class]
-        } else {
-            names::SHADOW_SPOT[class]
-        };
-        if frame.graph.history_valid(name) {
+    for (work, name, label, target) in [
+        (Work::Spot, names::SHADOW_SPOT, CLEAR_SPOT_LABEL, "spot"),
+        (Work::Point, names::SHADOW_POINT, CLEAR_POINT_LABEL, "point"),
+    ] {
+        let layers = state.arrays.layers[work.place()];
+        if layers == 0 || frame.graph.history_valid(name) {
             continue;
         }
         let undrawn = |layer: u32| {
-            !state.steps.iter().any(|step| {
-                step.kept == Kept::Drawn
-                    && step.work != Work::Copy
-                    && (step.work == Work::Point) == point
-                    && usize::from(step.class) == class
-                    && step.layer == layer
-            })
-        };
-        let (target, value) = if point {
-            ("point", Cleared::Colour(CLEAR_DISTANCE))
-        } else {
-            ("spot", Cleared::Depth(CLEAR_DEPTH))
+            !state
+                .steps
+                .iter()
+                .any(|step| step.kept == Kept::Drawn && step.work == work && step.layer == layer)
         };
         let done = clear_layers(
             frame,
             name,
             layers,
             undrawn,
-            if point {
-                CLEAR_POINT_LABEL
-            } else {
-                CLEAR_SPOT_LABEL
-            },
+            label,
             Label::new(NAME, "clear", target),
-            value,
+            CLEAR_DEPTH,
         );
         if done != Status::Ok {
             status = done;
@@ -1494,15 +1438,12 @@ fn clear_new<D: Device>(state: &LocalShadowsState, frame: &mut CoreFrame<'_, D>)
         let rows = Rows::of(frame.frame);
         let c = columns(&rows);
         for view in 0..c.view_flags.len() {
-            let kind = view_kind(&c, view);
-            if kind != Some(if point { Work::Point } else { Work::Spot }) {
+            if view_kind(&c, view) != Some(work) {
                 continue;
             }
-            let Some((placed, layer)) = state.places.get(view).copied().and_then(place_of) else {
-                continue;
-            };
-            if placed == class && layer < layers && undrawn(layer) {
-                let face = if point { (layer % FACES) as u8 } else { 0 };
+            let layer = state.places.get(view).copied().unwrap_or(NO_PLACE);
+            if layer < layers && undrawn(layer) {
+                let face = if work == Work::Point { (layer % FACES) as u8 } else { 0 };
                 frame
                     .frame
                     .shadow_plan
@@ -1514,7 +1455,7 @@ fn clear_new<D: Device>(state: &LocalShadowsState, frame: &mut CoreFrame<'_, D>)
 }
 
 /// [`execute`]'s work. Tells the plan the faces its cache must not keep: a cleared face some of whose draws were
-/// skipped, a face restored (or drawn over) from a cache array that no longer holds what was saved.
+/// skipped, a face restored from a cache array that no longer holds what was saved.
 fn perform<D: Device>(
     state: &mut LocalShadowsState,
     run: &Run<'_>,
@@ -1559,9 +1500,8 @@ fn perform<D: Device>(
         )
     };
     let mut result = Ok(());
-    // whether each class's point cache holds what earlier frames saved
-    let saved_held: [bool; names::POINT_CLASSES] =
-        core::array::from_fn(|class| frame.graph.history_valid(names::SHADOW_POINT_SAVED[class]));
+    // whether the point faces' cache holds what earlier frames saved
+    let saved_held = frame.graph.history_valid(names::SHADOW_POINT_SAVED);
     // group 2's layout for each key kind (`kinds::data`): the pass's own, then a kind's data
     let kind_groups = state.kind_groups;
     for at in 0..state.steps.len() {
@@ -1573,24 +1513,10 @@ fn perform<D: Device>(
         let forget = |frame: &mut CoreFrame<'_, D>| {
             frame.frame.shadow_plan.forget_local(step.light, step.face);
         };
-        // a restore, or movers drawn over a face, read the face's cache layer: what an earlier frame saved, unless this
-        // frame saved it first
-        let saved_now = step.over
-            && state.steps[..at].iter().any(|before| {
-                before.work == Work::Copy
-                    && before.kept == Kept::Nothing
-                    && (before.light, before.face) == (step.light, step.face)
-            });
-        let held = saved_held
-            .get(usize::from(step.class))
-            .copied()
-            .unwrap_or(false);
-        if (step.kept == Kept::Restored || step.over) && !saved_now && !held {
+        if step.kept == Kept::Restored && !saved_held {
+            // the cache array was made since the save (zeroed): copied, the face would read as shadow everywhere
             forget(frame);
-            if step.kept == Kept::Restored {
-                // the cache array was made since the save (zeroed): copied, the face would read as shadow everywhere
-                continue;
-            }
+            continue;
         }
         if step.work == Work::Copy {
             if let Err(error) = graph::copy(frame.graph, step.pass, frame.device, encoder) {
@@ -1613,58 +1539,6 @@ fn perform<D: Device>(
             continue;
         };
         let point = step.work == Work::Point;
-        let mut colour = [ColorAttachment {
-            view: render_device::TextureViewId::NULL,
-            load: ColorLoad::Load,
-            store: true,
-        }];
-        let colours = if point {
-            match targets.colour.first() {
-                Some(&attachment) => {
-                    colour[0] = attachment;
-                    1
-                }
-                None => {
-                    if step.kept == Kept::Drawn {
-                        forget(frame);
-                    }
-                    continue;
-                }
-            }
-        } else {
-            0
-        };
-        let kept_view = targets
-            .reads
-            .first()
-            .map(|read| (read.texture.view, read.texture.generation));
-        // a face's movers read its cache layer: their group (made once a texture and kept by the cache)
-        let kept_group = if step.over {
-            let group = kept_view.and_then(|(view, generation)| {
-                frame
-                    .gpu
-                    .bind_group(
-                        frame.device,
-                        Label::new(NAME, "kept", "maps"),
-                        state.layouts[3],
-                        &[BindEntry {
-                            binding: 0,
-                            resource: BindingResource::TextureView(view),
-                            generation,
-                        }],
-                    )
-                    .ok()
-            });
-            match group {
-                Some(group) => Some(group),
-                None => {
-                    result = Err(render_device::DeviceError::BadDescriptor);
-                    break;
-                }
-            }
-        } else {
-            None
-        };
         let label = if point { POINT_LABEL } else { SPOT_LABEL };
         let offsets = [step.uniform * UNIFORM_STRIDE];
         let timing = super::timing_tag(number, step.name);
@@ -1683,14 +1557,6 @@ fn perform<D: Device>(
                 offset_first: 0,
                 offset_count: 0,
             });
-            if let Some(group) = kept_group {
-                commands.push(PassCommand::SetBindGroup {
-                    index: 3,
-                    group,
-                    offset_first: 0,
-                    offset_count: 0,
-                });
-            }
         };
         let mut commands = core::mem::take(&mut state.commands);
         begin(&mut commands);
@@ -1769,7 +1635,7 @@ fn perform<D: Device>(
                     encoder,
                     &RenderPassDesc {
                         label,
-                        color: &colour[..colours],
+                        color: &[],
                         depth: Some(depth),
                         timestamp: first_pass.then_some(timing),
                     },
@@ -1784,7 +1650,6 @@ fn perform<D: Device>(
                 stated = 0;
                 first_pass = false;
                 depth.load = DepthLoad::Load;
-                colour[0].load = ColorLoad::Load;
                 begin(&mut commands);
                 set = caster_draws::Bound::new(groups[1]);
             }
@@ -1805,7 +1670,7 @@ fn perform<D: Device>(
                 encoder,
                 &RenderPassDesc {
                     label,
-                    color: &colour[..colours],
+                    color: &[],
                     depth: Some(depth),
                     timestamp: first_pass.then_some(timing),
                 },
@@ -1844,7 +1709,7 @@ impl LocalShadowsState {
             // no text share a module
             Some(full) => {
                 let (_, local, of) = shader_key::caster_parts(full);
-                shader_key::caster_module(key::module_of(local, of.streams), full, kinds)
+                shader_key::caster_module(caster::module_of(local, of.streams), full, kinds)
             }
             None => u64::from(keys::local(key)),
         }
@@ -1863,7 +1728,7 @@ impl LocalShadowsState {
             return false;
         }
         let mut names = [""; caster::NAMES_MOST];
-        let count = key::defines(bits, of.streams, &mut names);
+        let count = caster::defines(bits, of.streams, &mut names);
         // the local caster template composed for the names of the bits and the whole key (`shader_key`, the
         // composer's link)
         self.keys.full(key).is_some_and(|full| {
@@ -1874,7 +1739,7 @@ impl LocalShadowsState {
 
     pub(super) fn label_of(&self, key: u32) -> Label<'_> {
         let bits = parts(&self.keys, key).map_or(0, |parts| parts.1);
-        Label::new(NAME, caster::feature(bits), key::map(bits))
+        Label::new(NAME, caster::feature(bits), "maps")
     }
 
     pub(super) fn describe_with<K: Kinds, R>(
@@ -1901,12 +1766,6 @@ impl LocalShadowsState {
         let (buffers, slots) = kinds::streams::layouts(of.streams, first, &stream);
         let buffers = &buffers[..slots];
         let (vertex_entry, cull, front_face) = caster::raster(bits);
-        let point = bits & key::POINT != 0;
-        let distance = [ColorTarget {
-            format: TextureFormat::Rgba16Float,
-            blend: None,
-            write_mask: 0xF,
-        }];
         // group 2 as the key's kind has it: the worlds and the fades, then the kind's own data (`kinds::data`)
         let Some((instances, _)) = self.kind_groups.of(of.kind) else {
             return make(&keys::unmade(shader));
@@ -1916,18 +1775,13 @@ impl LocalShadowsState {
         let Some(material) = self.array_groups.of(of.kind) else {
             return make(&keys::unmade(shader));
         };
-        let layouts = [self.layouts[0], material, instances, self.layouts[3]];
-        let layouts = if bits & key::OVER != 0 {
-            &layouts[..]
-        } else {
-            &layouts[..3]
-        };
+        let layouts = [self.layouts[0], material, instances];
         make(&RenderPipelineDesc {
             label: "",
             shader,
             vertex_entry,
-            fragment_entry: key::has_fragment(bits).then_some("fragment"),
-            layouts,
+            fragment_entry: caster::has_fragment(bits).then_some("fragment"),
+            layouts: &layouts,
             vertex_buffers: buffers,
             topology: Topology::TriangleList,
             cull,
@@ -1940,7 +1794,7 @@ impl LocalShadowsState {
                 bias_slope_scale: 0.0,
                 bias_clamp: 0.0,
             }),
-            color_targets: if point { &distance } else { &[] },
+            color_targets: &[],
             samples: 1,
         })
     }
@@ -1971,7 +1825,12 @@ impl PipelineSource for LocalShadowsState {
 
 #[cfg(test)]
 mod tests {
-    use super::{key, key_of, parts, LOCAL_CASTER};
+    use super::{key, key_of, parts, place_views, record, record_of};
+    use super::{Columns, LocalShadowsState, Placed, FACES, LIMIT_LEFT_OUT, LIMIT_SIZE, LOCAL_CASTER, NO_PLACE};
+    use crate::graph::names;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use render_abi::tables::cascade_flags;
     use crate::passes::shader;
     use crate::pipeline::keys;
 
@@ -1995,10 +1854,93 @@ mod tests {
         assert_eq!(parts(&table, other), Some((most, bits, kind)));
     }
 
+    /// The frame's local views placed: `views` in row order (the light's row, the flags of a view), the lights that ask
+    /// for a size of their own in `sized`. Returns the state the lights' records are read from, and what is said.
+    fn placed(views: &[(u32, u16)], lights: usize, sized: &[usize]) -> (LocalShadowsState, Vec<u32>) {
+        let n = views.len();
+        let mut matrix = [0f32; 16];
+        for (at, one) in [0, 5, 10, 11].into_iter().zip([1.0; 4]) {
+            matrix[at] = one;
+        }
+        let mut size = vec![0u8; lights];
+        for &light in sized {
+            size[light] = 12;
+        }
+        let light: Vec<u32> = views.iter().map(|view| view.0).collect();
+        let flags: Vec<u16> = views.iter().map(|view| view.1).collect();
+        let columns = Columns {
+            pass_kind: &[],
+            pass_view: &[],
+            pass_target: &[],
+            pass_target_layer: &[],
+            pass_load: &[],
+            view_light: &light,
+            view_flags: &flags,
+            view_map_size: &vec![512; n],
+            view_projection: &vec![matrix; n],
+            view_depth_bias: &vec![0.0005; n],
+            view_normal_bias: &vec![0.02; n],
+            view_max_z: &vec![5.0; n],
+            view_light_pos: &vec![[0.0; 4]; n],
+            material_cutoff: &[],
+            material_uv: &[],
+            material_rotation: &[],
+            light_filter: &vec![0; lights],
+            light_params: &vec![[0.0; 4]; lights],
+            light_source: &vec![0.0; lights],
+            light_size: &size,
+        };
+        let mut state = LocalShadowsState {
+            records: Vec::with_capacity(lights * record::WORDS),
+            record_at: vec![7; lights],
+            limited: Vec::with_capacity(2 * lights),
+            ..LocalShadowsState::default()
+        };
+        let mut places = vec![0; n];
+        state.arrays = place_views(
+            &columns,
+            0,
+            &mut Placed {
+                places: &mut places,
+                records: &mut state.records,
+                record_at: &mut state.record_at,
+                limited: &mut state.limited,
+            },
+        );
+        (state, places)
+    }
+
+    #[test]
+    fn a_lights_record_is_its_place_among_the_lights_with_a_map_plus_one_and_0_for_a_light_with_none() {
+        let (sun, spot, face) = (0, cascade_flags::LOCAL_SPOT, cascade_flags::LOCAL_POINT);
+        // a sun's four cascades, a point light, a light with no map (row 3), two spot lights
+        let mut views = vec![(0, sun); 4];
+        views.extend([(1, face); FACES as usize]);
+        views.extend([(2, spot), (4, spot)]);
+        let (state, places) = placed(&views, 6, &[4]);
+        assert_eq!([0, 1, 2, 3, 4, 5, 6, 900].map(|row| record_of(&state, row)), [0, 1, 2, 0, 3, 0, 0, 0]);
+        // each record names its light's cube or layer
+        let place = |row| state.records[(record_of(&state, row) as usize - 1) * record::WORDS + 3];
+        assert_eq!([1, 2, 4].map(place), [0, 0, 1]);
+        assert_eq!(places[..4], [NO_PLACE; 4]);
+        assert_eq!(places[4..], [0, 1, 2, 3, 4, 5, 0, 1]);
+        assert_eq!(state.limited, [(4, LIMIT_SIZE)]);
+    }
+
+    #[test]
+    fn a_light_past_the_last_layer_has_no_record_and_is_said() {
+        let most = names::LOCAL_LAYERS;
+        let views: Vec<(u32, u16)> = (0..=most).map(|light| (light, cascade_flags::LOCAL_SPOT)).collect();
+        let (state, places) = placed(&views, most as usize + 1, &[]);
+        assert_eq!([0, most - 1, most].map(|row| record_of(&state, row)), [1, most, 0]);
+        assert_eq!((state.arrays.layers, places[most as usize]), ([most, 0], NO_PLACE));
+        assert_eq!(state.limited, [(most, LIMIT_LEFT_OUT)]);
+    }
+
     #[test]
     fn every_variant_of_the_local_caster_resolves() {
         let names = [
-            "NORMAL", "CUTOUT", "FADE", "TURN", "HASHED", "POINT", "OVER", "FRAGMENT",
+            "NORMAL", "CUTOUT", "FADE", "TURN", "HASHED", "FRAGMENT",
         ];
         for mask in 0..(1u32 << names.len()) {
             let defined: alloc::vec::Vec<&str> = names

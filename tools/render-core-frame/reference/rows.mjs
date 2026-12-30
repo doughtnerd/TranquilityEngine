@@ -2,7 +2,8 @@
 // the scene (reference/scene.mjs, reference/judge.mjs), on both sides, and the rows of targets where Babylon is not the
 // reference (reference/notReference.mjs) turned from "core vs Babylon" rows into the core's verdict against the scene.
 //
-// - Every shadow row the reference can work out gets `scene: { babylon, core }`: one entry a capture of each side
+// - Every shadow row the reference can work out gets `scene: { babylon, core }` (`babylon` empty for a local light's map,
+//   whose texels are not the core's kind of value: R162): one entry a capture of each side
 //   (`{ load, capture, verdict, off, silhouette, acceptedAtSilhouette, largest, offBy, missing, extra, mirroredOff,
 //   notes }`), so a row says how each renderer's layer stands against the scene beside how they stand to each other.
 // - A row whose target is "not the reference" drops its core-against-Babylon figures (`change` null, kept as
@@ -11,7 +12,6 @@
 // - The proof (`referenceProof`): where both renderers agree (the sun's cascades and plain map, less any target of
 //   the "not the reference" table), both must be equal to the scene; a Babylon layer off there says the reference is
 //   wrong, not the core.
-import { channelOf } from "../shadows/lib.mjs";
 import { judgeLayer } from "./judge.mjs";
 import { notReferenceEntry } from "./notReference.mjs";
 import { cascadeHistory, cascadePasses, layerReference } from "./scene.mjs";
@@ -37,6 +37,8 @@ export function judgeShadowRows(rows, captures, scene, { read, sample = null } =
         const layer = c.shadowLayers.find((l) => l.target === row.target);
         if (!layer?.file) continue;
         const local = layer.map === "shadow.spot" || layer.map === "shadow.point";
+        // a local light's map is the core's own (R162): Babylon's holds a biased depth or, a point light's, a distance
+        if (local && c.arm !== "core") continue;
         const drawn = cascades.get(c)?.[layer.cascade ?? 0];
         // everything the reference is made from: a cascade's also from the passes its capture says drew it
         // (`cascadePasses`), in which the two sides' captures of one scene differ
@@ -58,8 +60,7 @@ export function judgeShadowRows(rows, captures, scene, { read, sample = null } =
           continue;
         }
         const got = read(layer.file);
-        const image = layer.map === "shadow.point" ? channelOf(got.image, 0) : got.image;
-        const j = judgeLayer(image.data, made.reference, image.width, image.height, made.encoding, made.names);
+        const j = judgeLayer(got.image.data, made.reference, got.image.width, got.image.height, made.names);
         const notes = [...made.notes];
         const verdict = j.verdict;
         if (j.mirroredOff < j.off) notes.push(`${j.mirroredOff} texel(s) off with the reference's rows reversed: the stored row order is not the one the reference assumes (FLIP_Y)`);

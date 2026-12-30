@@ -7,7 +7,7 @@ import { join, relative, resolve } from "node:path";
 import { decodeTargetFile } from "./babylon/lib.mjs";
 import { comparePair, flipRows, planComparisons, rowVerdict } from "./compare.mjs";
 import { diffImage, encodePng } from "./png.mjs";
-import { compareShadowPair, comparedFormat, idleShadowLayers, planShadowComparisons, refImage, shadowVerdict } from "./shadows/lib.mjs";
+import { compareShadowPair, idleShadowLayers, planShadowComparisons, refImage, shadowVerdict } from "./shadows/lib.mjs";
 import { cropImage } from "./stations.mjs";
 import { judgeShadowRows } from "./reference/rows.mjs";
 
@@ -65,7 +65,7 @@ const safe = (s) => String(s).replace(/[\\/:*?"<>|]/g, "_");
 
 /**
  * The `shadows` set's layer rows (shadows/lib.mjs plans and judges them): each pair's two layers read as stored (both
- * sides store a map's rows alike), a point face cut to its red channel, compared by the depth-step rule; a difference
+ * sides store a map's rows alike), Babylon's point faces cut to their red channel, compared by the depth-step rule; a difference
  * image for the first core-against-Babylon pair of each layer.
  */
 function compareShadowRows(captures, out, priorOf) {
@@ -81,7 +81,7 @@ function compareShadowRows(captures, out, priorOf) {
     for (const job of row.jobs) {
       try {
         const a = refImage(job.a, read), b = refImage(job.b, read);
-        if (job.kind === "change" && comparedFormat(row.map, a.header.gpuFormat) !== comparedFormat(row.map, b.header.gpuFormat)) errors.push(`Babylon's is ${a.header.gpuFormat}, the core's ${b.header.gpuFormat}`);
+        if (job.kind === "change" && a.header.gpuFormat !== b.header.gpuFormat) errors.push(`Babylon's is ${a.header.gpuFormat}, the core's ${b.header.gpuFormat}`);
         if (a.image.width !== b.image.width || a.image.height !== b.image.height) throw new Error(`a ${a.image.width}x${a.image.height} layer and a ${b.image.width}x${b.image.height} one`);
         const comparison = compareShadowPair(job, row, a.image, b.image);
         results.push({ job, comparison });

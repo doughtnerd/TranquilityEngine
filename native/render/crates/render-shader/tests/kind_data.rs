@@ -116,8 +116,8 @@ fn caster_texts(hooks: &Hooks) -> Vec<(String, String)> {
     let local: [&[&str]; 4] = [
         &[],
         &["NORMAL"],
-        &["NORMAL", "POINT", "OVER", "FRAGMENT"],
-        &["CUTOUT", "FADE", "POINT", "FRAGMENT"],
+        &["NORMAL"],
+        &["CUTOUT", "FADE", "FRAGMENT"],
     ];
     let mut texts = Vec::new();
     for (module, text, sets) in [

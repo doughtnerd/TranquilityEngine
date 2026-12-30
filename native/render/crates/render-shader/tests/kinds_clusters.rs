@@ -347,7 +347,9 @@ fn a_clusters_normal_is_turned_by_the_templates_world_normal_and_by_no_chunk() {
         let caster = compose(name, text, &defines, &caster_hooks()).unwrap().into_text();
         let project = function(&caster, "project");
         assert!(project.contains("let world = kind.world;"), "{name}");
-        assert!(project.contains("let normal = world_normal(world, in.normal);"), "{name}");
+        // the cascades' normal bias; a local map has none, and hands the normal to a material's vertex code alone
+        assert_eq!(project.contains("let normal = world_normal(world, in.normal);"), name == "caster", "{name}");
+        assert_eq!(caster.contains("world_normal("), name == "caster", "{name}");
     }
 }
 
@@ -457,8 +459,8 @@ fn the_clusters_chunks_compose_into_the_caster_templates() {
     ];
     let local: [&[&str]; 3] = [
         &["NORMAL"],
-        &["NORMAL", "POINT", "OVER", "FRAGMENT"],
-        &["NORMAL", "CUTOUT", "POINT", "FRAGMENT"],
+        &["NORMAL"],
+        &["NORMAL", "CUTOUT", "FRAGMENT"],
     ];
     for (name, text, sets) in [
         ("caster", include_str!("../../../shaders/caster.wgsl"), cascades),
@@ -501,8 +503,8 @@ fn a_hashed_cutouts_caster_hashes_at_the_pulled_position() {
     ];
     let local: [&[&str]; 3] = [
         &["NORMAL", "CUTOUT", "HASHED", "FRAGMENT"],
-        &["NORMAL", "CUTOUT", "TURN", "HASHED", "POINT", "FRAGMENT"],
-        &["NORMAL", "CUTOUT", "HASHED", "POINT", "OVER", "FRAGMENT"],
+        &["NORMAL", "CUTOUT", "TURN", "HASHED", "FRAGMENT"],
+        &["NORMAL", "CUTOUT", "HASHED", "FRAGMENT"],
     ];
     for (name, text, sets) in [
         ("caster", include_str!("../../../shaders/caster.wgsl"), cascades),

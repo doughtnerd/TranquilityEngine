@@ -16,10 +16,11 @@ test("the design's formulas, as its text states them", () => {
   // ADR 0688 line 58: below 0.15 low, up to 0.6 medium, above high; PCSS as medium (line 78)
   assert.deepEqual([0, 0.149, 0.15, 0.3, 0.6, 0.6001, 1].map((s) => designKernelTexels(s)), [1, 1, 1.5, 1.5, 1.5, 2, 2]);
   assert.equal(designKernelTexels(0.9, true), 1.5);
-  // ADR 0688 lines 75 to 80, ADR 0719 line 42: the Light's plus the kernel's texels; a spot map the Light's alone
+  // ADR 0688 lines 75 to 80, ADR 0719 line 42: the Light's plus the kernel's texels; R162: a local light's map none
   assert.equal(designNormalBias({ kind: "cascade", normalBias: 0.02, softness: 0.3, texel: 0.01 }), 0.02 + 1.5 * 0.01);
   assert.equal(designNormalBias({ kind: "plain", normalBias: 0.02, softness: 0.1, texel: 0.04 }), 0.06);
-  assert.equal(designNormalBias({ kind: "spot", normalBias: 0.02, softness: 0.9, texel: 1 }), 0.02);
+  assert.equal(designNormalBias({ kind: "spot", normalBias: 0.02, softness: 0.9, texel: 1 }), 0);
+  assert.deepEqual(["spot", "point"].map((e) => designDepthOffset(0.0005, e)), [0, 0]);
   // proof-layouts.md line 302, read literally; line 303 as task C22 corrected it: against the normal, times the sine
   assert.equal(designDepthOffset(0.0005), 0.0005);
   assert.deepEqual(designNormalOffset([0, -1, 0], [0, 1, 0], 0.02).map((v) => v + 0), [0, 0, 0], "a face looking at the sun does not move");
@@ -45,11 +46,11 @@ test("the design's formulas, as its text states them", () => {
   assert.equal(DESIGN.localNear.source, null);
 });
 
-test("the copied encodings, run (rays.mjs castMap): a cascade moves the stored depth by 1.5 depth biases, a plain and a spot map by 0.5, a point face by 1", () => {
+test("the copied encodings, run (rays.mjs castMap): a cascade moves the stored depth by 1.5 depth biases, a plain map by 0.5, a local light's map by none", () => {
   assert.equal(copiedDepthOffset("cascade", 0.0005).factor, 1.5);
   assert.equal(copiedDepthOffset("plain", 0.0005).factor, 0.5);
-  assert.equal(copiedDepthOffset("spot", 0.0005).factor, 0.5);
-  assert.equal(copiedDepthOffset("point", 0.0005).factor, 1);
+  assert.equal(copiedDepthOffset("spot", 0.0005).factor, 0);
+  assert.equal(copiedDepthOffset("point", 0.0005).factor, 0);
   // the copied normal bias (rays.mjs biasedVertices): against the normal, times the sine
   const m = copiedNormalOffset(Math.PI / 4, 0.02);
   assert.ok(Math.abs(m[0] + 0.01) < 1e-9 && Math.abs(m[1] + 0.01) < 1e-9 && m[2] === 0, `${m}`);
@@ -64,15 +65,15 @@ test("the comparison over the fixtures' lights (shadows3d, shadowplane3d at the 
   for (const f of ["shadows3d", "shadowplane3d"]) rows.push(...compareScene(await loadScene(`${FIXTURES}${f}`, "scenes/main.scene.json"), capture, { prefix: `${f} ` }));
   for (const r of rows) t.diagnostic(rowText(r));
   const pick = (re) => rows.filter((r) => re.test(`${r.light}: ${r.formula}`));
-  // equal: the kernel at the fixtures' softness, every cascade's normal bias, the spot maps' normal bias, the plain map's reach
-  for (const r of pick(/kernel|normal bias \(cascade\)|normal bias \(spot\)|reach/)) assert.ok(r.equal, rowText(r));
-  // the depth bias with the shadows3d lights' 0.0005: the copy's 1.5 and 0.5 against a factor the design does not state
+  // equal: the kernel at the fixtures' softness, every cascade's normal bias, the local maps' biases, the plain map's reach
+  for (const r of pick(/kernel|normal bias \(cascade\)|(?:normal|depth) bias \((?:spot|point)\)|reach/)) assert.ok(r.equal, rowText(r));
+  // the depth bias with the shadows3d lights' 0.0005: the copy's 1.5 and 0.5 against a factor the design does not state; a local light's map none
   const bias = pick(/^shadows3d .*depth bias/);
   assert.deepEqual(bias.map((r) => [r.formula, r.equal, r.stated, r.steps]), [
     ["depth bias (cascade)", false, false, -4194],
     ["depth bias (plain)", false, false, 4194],
-    ["depth bias (spot)", false, false, 4194],
-    ["depth bias (point)", true, false, 0],
+    ["depth bias (spot)", true, true, 0],
+    ["depth bias (point)", true, true, 0],
   ]);
   // the plain map's normal bias and snap on the drawn map's texel (ADR 0719 lines 37 and 42; task C22: they were a
   // quarter of a drawn texel short and 0.833 of a texel a step)
@@ -97,9 +98,9 @@ test("the light-independent rows and the report's header line", () => {
   assert.equal(rows.filter((r) => r.formula === "plain map snap step").length, 2);
   assert.deepEqual(differ, ["a kept cascade's stay (the slice 1/16 m smaller)"]);
   const unstated = rows.filter((r) => !r.stated && !r.equal).map((r) => r.formula);
-  assert.deepEqual(unstated, ["depth bias (cascade)", "depth bias (plain)", "depth bias (spot)", "cascade half-width (cascade 0)", "local near plane", "point face's near term"]);
+  assert.deepEqual(unstated, ["depth bias (cascade)", "depth bias (plain)", "cascade half-width (cascade 0)", "local near plane"]);
   const line = designCheckLine(rows);
-  assert.match(line, /^the reference's bias and fit checked against the design: NO: differs from the design's text in a kept cascade's stay; not stated by the design: depth bias, cascade half-width, local near plane, point face's near term/);
+  assert.match(line, /^the reference's bias and fit checked against the design: NO: differs from the design's text in a kept cascade's stay; not stated by the design: depth bias, cascade half-width, local near plane/);
   assert.equal(designCheckLine(rows.map((r) => ({ ...r, equal: true }))), "the reference's bias and fit checked against the design: yes");
   // the report prints it in its header when the run has a scene reference
   const run = { when: "2026-12-26T00:00:00.000Z", sample: "shadowplane3d", build: "b", browser: "msedge", size: "1280x720", projectNotes: [], arms: [], stations: ["scene"], sets: ["shadows"], perStation: 1, hold: 1, between: 1, heldDifferences: [], rows: [], problems: [], reference: { scene: "scenes/main.scene.json", notes: [] } };

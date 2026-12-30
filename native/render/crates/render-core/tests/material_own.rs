@@ -38,9 +38,8 @@ const PASSES: [&str; 5] = [GEOMETRY, COLOUR, CASCADE, SPOT, POINT];
 
 /// The textures and samplers each pass's fragment stage reads, over its pipeline's layouts, at most: in the scene
 /// passes the three of [`OWN`], in the colour pass beside the frame's lighting group (eleven, and three samplers); a
-/// caster's alpha texture and the material's own eight (a local map's mover drawn over a kept face reads that face
-/// too, one texture more: the point light's faces here).
-const FRAGMENT: [(usize, usize); 5] = [(3, 3), (14, 6), (9, 9), (9, 9), (10, 9)];
+/// caster's alpha texture and the material's own eight.
+const FRAGMENT: [(usize, usize); 5] = [(3, 3), (14, 6), (9, 9), (9, 9), (9, 9)];
 /// The same of the vertex stage: a material's own are read there too.
 const VERTEX: [(usize, usize); 5] = [(3, 3), (3, 3), (8, 8), (8, 8), (8, 8)];
 

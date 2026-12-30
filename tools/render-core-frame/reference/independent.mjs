@@ -16,7 +16,9 @@
 // - layouts.md, revision 10 (lines 2017 to 2028): the split as Babylon's `CascadedShadowGenerator` gives it, lambda 0.8;
 //   "the kernel … derived from the light table's columns … as `babylon/lighting.ts` derives them";
 // - core-frame.md line 421 (F8): "cascade splits and stabilised matrices … equal to Babylon's generator";
-// - api-and-models.md line 638: a shadow view's `light_pos` "w the range: the point map's distance depth";
+// - docs/plans/2026-12-core-frame-cm4.md, ruling R162: a local light's maps, a point light's faces with them, hold
+//   projected depth, and their bias is the receiver's, in world units (which supersedes, for local lights, api-and-models.md
+//   line 638's distance depth and ADR 0688 line 80's "single maps (spot …) keep the Light's bias");
 // - ADR 0688 line 37 (`shadowBias` 0.0005, `shadowNormalBias` 0.02), line 58 (the PCF kernel by `shadowSoftness`:
 //   "below 0.15 low, up to 0.6 medium, above high"), lines 75 to 80 (a cascade's normal bias: the Light's plus 1, 1.5 or
 //   2 of its own texels, PCSS as medium; "single maps (spot, a non-cascaded sun) keep the Light's bias");
@@ -31,7 +33,7 @@
 // were read for the report only (@babylonjs/core 9.32.0, ShadersWGSL/ShadersInclude/shadowMapVertexMetric.js,
 // shadowMapFragment.js, shadowMapVertexNormalBias.js; Lights/Shadows/cascadedShadowGenerator.pure.js 403, 413 to 415,
 // 480), to say which side the source the design names supports.
-import { castMap, biasedVertices, halfStep } from "./rays.mjs";
+import { castMap, biasedVertices } from "./rays.mjs";
 import { captureCamera, cascadeHistory, layerReference, lightRow } from "./scene.mjs";
 import { CASCADE_GUARD, CASCADE_LAMBDA, CascadePlacement, cascade, cascadeNormalBias, fitDirectionalShadow, followedCamera, kernelTexels, plainReach, plainView, shadowMaxZ, splits } from "./views.mjs";
 import { UP, lookAtLH, multiply, orthoOffCenterLH, perspectiveFovLH, transformCoordinates } from "./matrix.mjs";
@@ -44,17 +46,17 @@ export const DESIGN = Object.freeze({
   depthBias: Object.freeze({
     source: "proof-layouts.md §2.7 line 302, §6 lines 546 to 548; ADR 0688 line 37",
     stated: "the light's shadowBias (0.0005), a value in stored depth read as Babylon's generator reads biasAndScaleSM.x; a clamped map's fragment stage writes the depth, the pass dividing by min_z + max_z",
-    unstated: "how many times the bias is added and where (vertex, fragment or both): no factor is written; read literally, a depth bias of b moves the stored depth by b",
+    unstated: "a sun's map: how many times the bias is added and where (vertex, fragment or both): no factor is written; read literally, a depth bias of b moves the stored depth by b",
   }),
   kernel: Object.freeze({ source: "ADR 0688 lines 58 and 78", stated: "1 texel below softness 0.15, 1.5 up to 0.6, 2 above; PCSS as 1.5", unstated: null }),
   normalBiasSize: Object.freeze({
     source: "ADR 0688 lines 75 to 80, ADR 0719 line 42",
-    stated: "a cascade's and a plain sun map's: the Light's shadowNormalBias plus the kernel's texels of the map's own texel; a spot map's: the Light's",
-    unstated: "a point face's (0688 names spot maps and a non-cascaded sun; nothing names a point light)",
+    stated: "a cascade's and a plain sun map's: the Light's shadowNormalBias plus the kernel's texels of the map's own texel",
+    unstated: null,
   }),
   normalBiasDirection: Object.freeze({
     source: "proof-layouts.md §2.7 line 303 (its sentence corrected by task C22)",
-    stated: "the normal bias moves each vertex against its normal by normal_bias times the sine of the angle between the normal and light_dir (a local light: the direction to its position)",
+    stated: "the normal bias moves each vertex against its normal by normal_bias times the sine of the angle between the normal and light_dir",
     unstated: null,
   }),
   cascadeFit: Object.freeze({
@@ -69,7 +71,7 @@ export const DESIGN = Object.freeze({
     unstated: null,
   }),
   localNear: Object.freeze({ source: null, stated: null, unstated: "a local light's near plane (the reference's 0.05 m)" }),
-  pointEncoding: Object.freeze({ source: "api-and-models.md line 638", stated: "a point face holds the distance depth, light_pos.w the range", unstated: "the near term: (d + near) / (near + far)" }),
+  localMap: Object.freeze({ source: "2026-12-core-frame-cm4.md, ruling R162", stated: "a spot map and a point light's face hold their casters' projected depth, with no bias: the receiver takes one off, in metres", unstated: null }),
 });
 
 // --- the design's formulas ------------------------------------------------------------------------------------------
@@ -82,16 +84,15 @@ export function designKernelTexels(softness, pcss = false) {
 
 /**
  * A map's normal bias in metres (ADR 0688 lines 75 to 80, ADR 0719 line 42): a cascade's and a plain sun map's the
- * Light's plus the kernel's texels of `texel` (the map's own texel, metres); a spot map's the Light's. A point face's:
- * not stated (the Light's is returned, flagged by `DESIGN.normalBiasSize.unstated`).
+ * Light's plus the kernel's texels of `texel` (the map's own texel, metres); a local light's map has none (R162).
  */
 export function designNormalBias({ kind, normalBias, softness, pcss = false, texel = 0 }) {
   if (kind === "cascade" || kind === "plain") return normalBias + designKernelTexels(softness, pcss) * texel;
-  return normalBias;
+  return 0;
 }
 
-/** The stored depth's move by a depth bias `b` (proof-layouts.md line 302, read literally: once, in stored depth). */
-export const designDepthOffset = (b) => b;
+/** The stored depth's move by a depth bias `b`: a sun's (proof-layouts.md line 302, read literally: once, in stored depth); a local light's map has none (R162). */
+export const designDepthOffset = (b, encoding = "cascade") => (encoding === "spot" || encoding === "point" ? 0 : b);
 
 /**
  * A vertex's move by the normal bias `nb` for a sun travelling along unit `travel`, its unit normal `normal`
@@ -158,18 +159,17 @@ const f32 = Math.fround;
 
 /**
  * The copied encoding's move of the stored depth by a depth bias `b`, measured by running rays.mjs `castMap` on one
- * triangle facing the view, with the bias and without: `{ offset, factor }`. A point face is measured near the half
- * floats' finest steps (a stored value about 0.04), and its factor rounded to a quarter.
+ * triangle facing the view, with the bias and without: `{ offset, factor }`.
  */
 export function copiedDepthOffset(encoding, b) {
   const near = 0.05, far = 7;
-  const at = encoding === "point" ? 0.232 : encoding === "spot" ? 2 : 1;
+  const at = encoding === "spot" || encoding === "point" ? 2 : 1;
   const tri = { id: 0, positions: [-50, -50, at, 50, -50, at, 0, 80, at], normals: [0, 0, -1, 0, 0, -1, 0, 0, -1], uvs: [0, 0, 1, 0, 0, 1], indices: [0, 1, 2], world: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], twoSided: false, cutout: null };
   const view = lookAtLH([0, 0, 0], [0, 0, 1], UP);
   const transform = encoding === "spot" || encoding === "point" ? multiply(view, perspectiveFovLH(Math.PI / 2, 1, near, far)) : multiply(view, orthoOffCenterLH(-1, 1, -1, 1, 0, 2));
-  const run = (bias) => castMap({ transform, encoding, depthBias: bias, normalBias: 0, light: { position: [0, 0, 0], direction: [0, 0, 1] }, near, far }, [tri], 1, 1).depth[0];
+  const run = (bias) => castMap({ transform, encoding, depthBias: bias, normalBias: 0, light: { direction: [0, 0, 1] } }, [tri], 1, 1).depth[0];
   const offset = run(b) - run(0);
-  const factor = encoding === "point" ? Math.round((offset / b) * 4) / 4 : Math.round((offset / b) * 1e4) / 1e4;
+  const factor = Math.round((offset / b) * 1e4) / 1e4;
   return { offset, factor };
 }
 
@@ -191,7 +191,7 @@ export const depthStep = (v) => 2 ** (Math.floor(Math.log2(Math.max(Math.abs(v),
 
 /**
  * A comparison row: `{ light, formula, copied, design, equal, difference, steps, texels, stated, supports }`.
- * `difference` design − copied; `steps` that in depth steps (depth32float, or half floats for a point face) where it
+ * `difference` design − copied; `steps` that in depth32float's steps where it
  * is a depth; `texels` in the map's texels where it is a length; `stated` whether the design's text gives the formula
  * (false: the design's number is its literal reading, or there is none); `supports` which side the design's sources
  * support where they differ ("copied", "design", or a sentence).
@@ -202,23 +202,22 @@ function row(light, formula, copied, design, extra = {}) {
 }
 
 /** The stored value a map's depth differences are counted at (the fixtures' regions: shadowplane3d's README). */
-const DEPTH_AT = Object.freeze({ cascade: 0.5, plain: 0.5, spot: 0.9946, point: 0.58 });
+const DEPTH_AT = Object.freeze({ cascade: 0.5, plain: 0.5, spot: 0.9946, point: 0.9946 });
 
 /**
  * The depth bias: the copied encoding's move against the design's, for a light of `depthBias` drawn in `encoding`.
  * Babylon's shaders (the design's named source, read for this task) add half the bias in the vertex stage on a half-Z
- * depth target and the whole bias in the fragment stage of a clamped or distance map: 1.5 for a cascade, 0.5 for a
- * plain or spot depth map, 1 for a point face, as copied (the core's plain map is clamped too, and keeps the 0.5).
+ * depth target and the whole bias in the fragment stage of a clamped map: 1.5 for a cascade, 0.5 for a plain map, as
+ * copied (the core's plain map is clamped too, and keeps the 0.5). A local light's map has none on either side (R162).
  */
 export function compareDepthBias(light, encoding, depthBias) {
   const copied = copiedDepthOffset(encoding, depthBias);
-  const design = designDepthOffset(depthBias);
-  const r = row(light, `depth bias (${encoding})`, copied.offset, design, { stated: false });
-  if (encoding === "point") r.equal = Math.abs(design - copied.offset) <= halfStep(0.04 + depthBias);
-  const step = encoding === "point" ? halfStep(DEPTH_AT.point) : depthStep(DEPTH_AT[encoding]);
-  r.steps = Math.round((design - copied.offset) / step);
+  const design = designDepthOffset(depthBias, encoding);
+  const local = encoding === "spot" || encoding === "point";
+  const r = row(light, `depth bias (${encoding})`, copied.offset, design, { stated: local });
+  r.steps = Math.round((design - copied.offset) / depthStep(DEPTH_AT[encoding]));
   r.factor = copied.factor;
-  r.supports = r.equal ? null : `not stated: the copy adds ${copied.factor} × the bias, which is what Babylon's ${encoding === "cascade" ? "clamped depth" : encoding === "point" ? "distance" : "depth-texture"} map does (the generator the design names); the design's literal reading, once`;
+  r.supports = r.equal ? null : `not stated: the copy adds ${copied.factor} × the bias, which is what Babylon's ${encoding === "cascade" ? "clamped depth" : "depth-texture"} map does (the generator the design names); the design's literal reading, once`;
   return r;
 }
 
@@ -357,8 +356,7 @@ export function compareScene(scene, capture, { sizes = { cascade: 1024, spot: 51
       const layer = encoding === "spot" ? { map: "shadow.spot", light: light.name, width: 1, height: 1 } : { map: "shadow.point", light: light.name, face: 0, width: 1, height: 1 };
       const made = layerReference(scene, capture, layer, drawn);
       rows.push(compareDepthBias(label, encoding, b));
-      const r = row(label, `normal bias (${encoding})`, made.view.normalBias, f32(designNormalBias({ kind: encoding, normalBias: light.normalBias })), { stated: encoding === "spot" });
-      if (!r.stated) r.supports = "not stated: ADR 0688 line 80 names spot maps and a non-cascaded sun as keeping the Light's bias, not point faces";
+      const r = row(label, `normal bias (${encoding})`, made.view.normalBias ?? 0, designNormalBias({ kind: encoding, normalBias: light.normalBias }));
       rows.push(r);
     }
   }
@@ -387,7 +385,6 @@ export function structuralRows() {
   const view = lookAtLH([0, 10, 0], [0, 0, 0.0001], UP);
   rows.push(compareCascadeStays("any", view, [0, 0, 10], 2, [0, 20]));
   rows.push(row("any", "local near plane", 0.05, null, { equal: false, stated: false, supports: "not stated: the design gives no near plane for a local light's view" }));
-  rows.push(row("any", "point face's near term", "(d + near) / (near + far)", "a distance depth over the range", { equal: false, stated: false, supports: "not stated: api-and-models.md line 638 says the range only" }));
   return rows;
 }
 

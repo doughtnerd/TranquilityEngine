@@ -16,27 +16,27 @@
 //   light that is not cascaded, `fitShadowArea`), drawn every frame as well (`localShadows.ts` `localShadowFrame`).
 // - `shadow.spot`, depth32float, no colour target: a layer a shadowed spot light (an array of one layer is drawn
 //   through a view of the whole texture). Babylon: one 2D depth map a light.
-// - `shadow.point`, rgba16float, six layers a shadowed point light, cleared to 1, with its own depth buffer
-//   (`shadow.point.depth`, not compared): red = (distance + near) / (near + far) + bias. Babylon: one cube colour target
-//   a light, the same value in red (`shadowMapFragment`: `depthSM = (length(vPositionWSM - lightDataSM) + depthValuesSM.x)
-//   / depthValuesSM.y + biasAndScaleSM.x`, cleared to 1). Layer k pairs with Babylon's layer k: the face Babylon draws
-//   looking along `PointLight.getShadowDirection(k)` (+X, -X, -Y, +Y, +Z, -Z: its ±Y swapped against WebGPU's cube
-//   order, and sampled with y negated), which the core keeps as Babylon does. A face is named `face<k>(<direction>)`.
+// - `shadow.point`, depth32float, a cube a shadowed point light: six layers in the order of a cube's faces in WebGPU
+//   (+X, -X, +Y, -Y, +Z, -Z), holding projected depth as a spot map does (ruling R162). Babylon: one cube colour target
+//   a light, red = (distance + near) / (near + far) + bias, its layer k the face `PointLight.getShadowDirection(k)`
+//   looks along (+X, -X, -Y, +Y, +Z, -Z). A row is the face, `face<k>(<direction>)` in the core's numbers, and holds
+//   both sides' layers of it; the two hold other quantities, so no pair is made of them: the core's layer is judged
+//   against the scene (reference/notReference.mjs).
 //
 // WHICH LIGHT A CORE LAYER IS (`render-plan/src/shadows/mod.rs`): the cascaded lights take slots in the core's order:
 // the frame's main light first when it is cascaded (`light_flags::MAIN`: the World's sun, `sunLight.ts` `worldSun`:
 // the enabled directional light flagged `sun`, the brightest of them, else the brightest enabled directional light),
 // then the other cascaded lights in light row order; the cascaded lights are the first `cascadedLights` directional
-// lights that cast and are on, in the World's order (`lightRows.ts`). Local maps (C20: an array a size class,
-// `shadow.spot.<size>`, `shadow.point.<size>`, the layer's `sizeClass`): layer k of a spot array (layers 6k to 6k + 5
-// of a point array) is the k-th shadowed spot (point) light of that class in light row order; no light asks for a
-// size of its own today, so a kind's lights are all in the tier's class. The harness cannot see light rows: it takes the World's order (`GameObject.findObjectsOfType(
+// lights that cast and are on, in the World's order (`lightRows.ts`). Local maps (an array a kind): layer k of
+// `shadow.spot` (layers 6k to 6k + 5 of `shadow.point`) is the k-th shadowed spot (point) light in light row order.
+// The harness cannot see light rows: it takes the World's order (`GameObject.findObjectsOfType(
 // Light)`) for it, which holds while no light was removed and another added (a freed row is reused); a light the core
 // leaves out of the local maps (its budget, `SHADOW_LEFT`) shifts the rest, and the harness cannot see that either.
 // A slot with no light the harness can name is `slot<s>`.
 //
 // THE RULE: a depth map's layers compare by `depthCompare.mjs` within one depth step of depth32float (2^-24), the exit
-// check's rule; a point face compares its red channel alone within one step of half float between 0.5 and 1 (2^-11).
+// check's rule; Babylon's point faces, against each other, by their red channel alone within one step of half float
+// between 0.5 and 1 (2^-11).
 // Both renderers store a map's rows the same way (the core's rows carry `cascade_flags::FLIP_Y` as Babylon's draw is
 // flipped on WebGPU): neither side is turned. A pair that reads better with one side mirrored top to bottom, or with one
 // side's depth inverted (1 - d: a reversed depth), is noted.
@@ -55,11 +55,13 @@ export const isShadowSet = (set) => !!SETS[set]?.shadows;
 export const SHADOW_MAPS = Object.freeze(["shadow.cascades", "shadow.plain", "shadow.spot", "shadow.point"]);
 /** The most plain maps the core makes (`passes/shadows.rs`). */
 export const PLAIN_LIMIT = 4;
-/** The direction Babylon draws a point light's layer k looking along (`PointLight.getShadowDirection`). */
-export const FACE_DIRECTIONS = Object.freeze(["+x", "-x", "-y", "+y", "+z", "-z"]);
+/** The direction a point light's face k looks along: the order of a cube's layers in WebGPU, as the core draws them. */
+export const FACE_DIRECTIONS = Object.freeze(["+x", "-x", "+y", "-y", "+z", "-z"]);
+/** The face Babylon draws in layer k of its cube (`PointLight.getShadowDirection`: -Y before +Y). */
+const BABYLON_FACES = Object.freeze([0, 1, 3, 2, 4, 5]);
 /** One step of depth32float, the depth maps' rule. */
 export const DEPTH_STEP = depthStep("depth32float");
-/** One step of half float between 0.5 and 1 (the widest spacing of a distance in 0 to 1), the point faces' rule. */
+/** One step of half float between 0.5 and 1 (the widest spacing of a distance in 0 to 1), the rule of Babylon's point faces. */
 export const POINT_STEP = 2 ** -11;
 
 /**
@@ -68,7 +70,7 @@ export const POINT_STEP = 2 ** -11;
  */
 export const SHADOW_ASSUMPTIONS = Object.freeze([
   "a core layer's light: the cascaded lights take slots main light first (the World's sun, flagged or brightest), then light row order; the local maps go in light row order; the harness takes the World's order (GameObject.findObjectsOfType(Light)) for light row order, which a removed and re-added light, or a local light the core's budget leaves out, would break",
-  "a point light's layer k pairs with Babylon's layer k (Babylon draws it looking along +X, -X, -Y, +Y, +Z, -Z), the core keeping its faces as Babylon does",
+  "a point light's faces are named in WebGPU's order (+X, -X, +Y, -Y, +Z, -Z), the core's layers; Babylon's layer 2 looks along -Y and its layer 3 along +Y; the core's hold projected depth and Babylon's a distance, so the two are not compared",
   "Babylon's point map is the 6-layer colour target its render passes draw with the depth texture DepthStencilForShadowGenerator-light:<name> (the cube's own label carries no name); its cache cube is the 6-layer colour target a pass draws while sampling the map",
   "the core restores a kept layer only by a copy into it from a *.saved array and clears a layer it draws again; a pass that loads a layer and draws casters is the movers drawn over it, on both sides (Babylon's point map restores inside that pass: it shows as `load, draw ... (reads the cache)`)",
   "a casting directional light that is not cascaded has a plain map: on the core's side the layer of shadow.cascades after the cascade layers (cascadedLights × shadowCascades while shadowCascades > 1, else none), k-th in main-light-first order; on Babylon's the depth of its own ShadowGenerator, labelled DepthStencilForShadowGenerator-light:<name> like a spot light's and told by the light's type",
@@ -174,14 +176,6 @@ export function resolveLayers(arm, layers, scene) {
     return Math.max(1, Math.round(cascades));
   };
   let cascades = null;
-  // The local maps' size classes (C20: `shadow.spot.<size>`, `shadow.point.<size>`): a light takes the next free
-  // layers of its class's array in light row order. The Light component asks for no size of its own, so every light
-  // of a kind is in the tier's one class; with one array of a kind, its k-th light is the World's k-th of the kind.
-  // Arrays of several classes of one kind can't be told apart here: their slots are named `<size>:slot<k>`.
-  const classes = { "shadow.spot": new Set(), "shadow.point": new Set() };
-  if (arm === "core") for (const l of layers) if (l.sizeClass != null && classes[l.map]) classes[l.map].add(l.sizeClass);
-  for (const [map, set] of Object.entries(classes)) if (set.size > 1) notes.push(`core: ${map} has arrays of ${[...set].sort((a, b) => a - b).join(", ")} texels: which lights each holds the harness can't tell (no light asks for a size of its own today)`);
-  const ofClass = (layer, list) => (classes[layer.map]?.size > 1 ? [] : list);
   for (const layer of layers) {
     const at = { ...layer, lightIndex: null, slot: null, cascade: null, face: null, unlit: false };
     if (arm === "babylon") {
@@ -193,7 +187,7 @@ export function resolveLayers(arm, layers, scene) {
       if (at.map === "shadow.plain" && index < 0 && light) notes.push(`babylon: "${layer.light}" has a plain map, but the harness takes it as cascaded (the tier's ${tier.cascadedLights ?? "?"} cascaded light(s) × ${tier.shadowCascades ?? "?"} cascade(s)): the core's order of plain maps can't place it`);
       Object.assign(at, { lightIndex: index >= 0 ? index : null, slot: index >= 0 ? index : null });
       if (at.map === "shadow.cascades") at.cascade = layer.layer;
-      if (at.map === "shadow.point") at.face = layer.layer;
+      if (at.map === "shadow.point") at.face = BABYLON_FACES[layer.layer];
     } else {
       const name = (list, slot) => list[slot]?.name ?? null;
       if (layer.map === "shadow.cascades" && layer.layer >= cascadeLayers) {
@@ -214,16 +208,16 @@ export function resolveLayers(arm, layers, scene) {
           notes.push("core: shadow.spot holds no light's map (an array of no lights is one layer)");
           continue;
         }
-        Object.assign(at, { slot: layer.layer, lightIndex: layer.layer, light: name(ofClass(layer, lights.spots), layer.layer) });
+        Object.assign(at, { slot: layer.layer, lightIndex: layer.layer, light: name(lights.spots, layer.layer) });
       } else {
         if (!lights.points.length && layer.layers <= 6) {
           notes.push("core: shadow.point holds no light's faces (an array of no lights is one light's room)");
           continue;
         }
         const slot = Math.floor(layer.layer / 6);
-        Object.assign(at, { slot, lightIndex: slot, face: layer.layer % 6, light: name(ofClass(layer, lights.points), slot) });
+        Object.assign(at, { slot, lightIndex: slot, face: layer.layer % 6, light: name(lights.points, slot) });
       }
-      if (at.light === null) Object.assign(at, { unlit: true, light: classes[layer.map]?.size > 1 ? `${layer.sizeClass}:slot${at.slot}` : `slot${at.slot}` });
+      if (at.light === null) Object.assign(at, { unlit: true, light: `slot${at.slot}` });
     }
     at.target = shadowTarget(at.map, at.light, { cascade: at.cascade ?? 0, face: at.face ?? 0 });
     out.push(at);
@@ -472,8 +466,8 @@ function idleTargetsOf(captures, set) {
  * The `shadows` set's comparisons for a run's captures (run.mjs's records; a capture of the set carries `shadowLayers`:
  * `{ key, target, map, light, cascade, face, file, gpuFormat, state, events }`), as compare.mjs `planComparisons` makes
  * them for the other sets: one row a station (a sequence step's station is `<station>@<step>`) and layer, its `jobs`
- * (`change`: core load k's capture against Babylon load k's; `floor`, `coreFloor`: each arm's first capture against its
- * others) with each ref `{ capture, key, file, crop: null, flip: false, channel }` (`channel`: 0 for a point face, null
+ * (`change`: core load k's capture against Babylon load k's, none for a point face; `floor`, `coreFloor`: each arm's first capture against its
+ * others) with each ref `{ capture, key, file, crop: null, flip: false, channel }` (`channel`: 0 for Babylon's point faces, null
  * for a depth layer), `missing` (`babylon`, `core`: a layer one side has and the other lacks is a row that says so), and
  * `states` (each side's capture's layer state and its passes in order). A layer `idleShadowLayers` names is no row.
  * Rows are ordered by station, map, light and layer.
@@ -496,7 +490,7 @@ export function planShadowComparisons(captures) {
       const ref = (c) => {
         const t = c.shadowLayers.find((x) => x.target === l.target && x.file);
         if (!t) return null;
-        return { capture: c.i, key: t.key, file: t.file, crop: null, flip: false, channel: l.map === "shadow.point" ? 0 : null };
+        return { capture: c.i, key: t.key, file: t.file, crop: null, flip: false, channel: l.map === "shadow.point" && c.arm === "babylon" ? 0 : null };
       };
       const b = babylon.map((c) => ({ c, ref: ref(c) })), k = core.map((c) => ({ c, ref: ref(c) }));
       for (const [arm, list] of [["babylon", babylon], ["core", core]]) {
@@ -513,7 +507,8 @@ export function planShadowComparisons(captures) {
         return [...byLoad.values()].sort((p, q) => order(p.c, q.c));
       };
       const bFirst = firsts(b), kFirst = firsts(k);
-      kFirst.forEach((x, n) => {
+      // a point light's faces hold projected depth on the core's side, a distance on Babylon's: no pair of the two
+      if (l.map !== "shadow.point") kFirst.forEach((x, n) => {
         const y = bFirst[n] ?? bFirst[0];
         if (y) row.jobs.push({ kind: "change", sameLoad: false, a: y.ref, b: x.ref });
       });
@@ -543,16 +538,6 @@ export function refImage(ref, read) {
   return { header: got.header, image };
 }
 
-/**
- * The kind of value a pair compares, for the format check: a depth layer's format as it is; a point face's red channel
- * as its sample type (`rgba16float` and `r16float` both hold a half float in red, which is all that is compared).
- */
-export function comparedFormat(map, gpuFormat) {
-  if (map !== "shadow.point") return gpuFormat;
-  const m = /(8unorm|16float|32float)$/.exec(String(gpuFormat));
-  return m ? `red ${m[1]}` : gpuFormat;
-}
-
 const meanAbs = (a, b, f = (v) => v) => {
   let sum = 0, n = 0;
   for (let i = 0; i < a.data.length; i++) {
@@ -568,12 +553,12 @@ const meanAbs = (a, b, f = (v) => v) => {
 /**
  * One pair of a shadow row compared (`a` Babylon's or the reference, `b` the other, both one-channel f32 images as
  * `refImage` makes them): `{ target, gpuFormat, samples, depth, picture: null }` as babylon/lib.mjs `compareCapture`
- * answers, so compare.mjs folds and judges it as any row: the samples within FLOAT_TOLERANCE for a depth layer and
- * POINT_STEP for a point face, the depth rule within DEPTH_STEP or POINT_STEP. A change pair adds `mirroredMeanAbs`
+ * answers, so compare.mjs folds and judges it as any row: the samples within FLOAT_TOLERANCE and the depth rule within
+ * DEPTH_STEP for a depth layer, both within POINT_STEP for Babylon's point faces (its floor: distances). A change pair adds `mirroredMeanAbs`
  * (Babylon's mirrored top to bottom) and `invertedMeanAbs` (the core's depth as 1 - d).
  */
 export function compareShadowPair(job, row, a, b) {
-  const point = row.map === "shadow.point";
+  const point = row.map === "shadow.point" && job.kind === "floor";
   const step = point ? POINT_STEP : DEPTH_STEP;
   const samples = compareTargets(a, b, point ? POINT_STEP : FLOAT_TOLERANCE);
   const v = depthCompare({ format: "depth32float", width: a.width, height: a.height, step, a: a.data, b: b.data, places: 4 });

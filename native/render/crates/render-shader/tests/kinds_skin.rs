@@ -123,8 +123,8 @@ fn the_caster_chunk_composes_into_both_casters_and_reads_the_first_vertex_by_the
         &[],
         &["NORMAL"],
         &["NORMAL", "CUTOUT", "TURN", "FRAGMENT"],
-        &["NORMAL", "POINT", "OVER", "FRAGMENT"],
-        &["CUTOUT", "FADE", "POINT", "FRAGMENT"],
+        &["NORMAL"],
+        &["CUTOUT", "FADE", "FRAGMENT"],
     ];
     for (name, text, sets) in [("caster", CASTER, cascades), ("local_caster", LOCAL_CASTER, local)] {
         for names in sets {

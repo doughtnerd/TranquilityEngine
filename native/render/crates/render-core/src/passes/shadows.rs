@@ -22,7 +22,7 @@
 //!   light (`light_flags::MAIN`) first when it is one, the rest in light row order; a light's cascades one after
 //!   another, nearest first, `FrameSettings.shadow_cascades` of them (its own `Light.cascade_count` where that is not
 //!   0, at most the tier's: its layers are the tier's). Then the local lights' shadow views
-//!   (`cascade_flags::LOCAL_SPOT`, one a spot light; `LOCAL_POINT`, six a point light, a face each). A row's `light` is
+//!   (`cascade_flags::LOCAL_SPOT`, one a spot light; `LOCAL_POINT`, six a point light, a face each, in the order of a cube's layers in WebGPU). A row's `light` is
 //!   the light's row in the light table (14); `layer` its layer in the frame graph's target (`shadow.cascades`: the
 //!   light's slot times the tier's cascades plus the cascade, so a light keeps its layers while the set of cascaded
 //!   lights holds; `shadow.spot`, `shadow.point`: the local light's place among the frame's spot or point maps, times
@@ -30,7 +30,7 @@
 //!   cascade (`CascadedShadowGenerator`'s splits by `FrameSettings.cascade_lambda` over the followed view's near to
 //!   `FrameSettings.shadow_distance`, stabilised, the view followed being the first view row with `view_flags::MAIN`);
 //!   `split` the cascade's near and far in that view's space; `map_size` the light's map (`FrameSettings.shadow_map_log2`, at least 1,024 for a directional light, a
-//!   light's own `shadow_size_log2` first; a spot map half, a point face a quarter, each at least 256); `caster_size`
+//!   light's own `shadow_size_log2` first; a spot map half the tier's, a point face a quarter, each at least 256, whatever the light asks for: they are layers of one array a kind); `caster_size`
 //!   w `FrameSettings.shadow_caster_threshold` for a cascade; `depth_bias`, `normal_bias` from `Light.shadow_params`;
 //!   `min_z`, `max_z` the light space depth range; `light_dir` the light's direction; `light_pos` for a local view.
 //!   `cascade_flags::CACHED` on a cascade the cache keeps whole this frame.
@@ -140,7 +140,7 @@
 //! does not clear by drawing it (a layer left for want of room, one the plan restores or keeps) to the far depth
 //! ([`clear::clear_layers`], render passes labelled `shadows/clear/cascades`) and tells the plan to forget it. A
 //! restore from a saved array made since the save is skipped (it would copy zeros) and forgotten. The local pass
-//! does the same for `shadow.spot` (far depth) and `shadow.point` (the farthest distance).
+//! does the same for `shadow.spot` and `shadow.point` (far depth).
 //!
 //! **Left to the host or to later work:** skinned and morphed casters are drawn in their bind pose (as the geometry
 //! pass draws them); a blended surface's depth prepass casters and a `SHADOW_MOVES` material are not drawn (the
@@ -189,8 +189,10 @@ mod receiver;
 use render_plan::shadows as shadows_plan;
 
 use caster::GENERATION_SHIFT;
-pub(in crate::passes) use clear::{clear_layers, Cleared};
+pub(in crate::passes) use clear::clear_layers;
 use receiver::{CascadeRow, LightInputs};
+// the local maps take the same kernel and the same filter of a light's softness, filter and tier
+pub(in crate::passes) use receiver::{kernel, pcss, PHYSICAL_SOFTNESS};
 
 /// The pass's name: its graph passes', its labels' first part.
 const NAME: &str = keys::Pass::Shadows.name();
@@ -1317,7 +1319,7 @@ pub fn execute<D: Device>(
             |layer| undrawn & layer_bit(layer as u16) != 0,
             CLEAR_LABEL,
             Label::new(NAME, "clear", "cascades"),
-            Cleared::Depth(CLEAR_DEPTH),
+            CLEAR_DEPTH,
         )
     } else {
         Status::Ok

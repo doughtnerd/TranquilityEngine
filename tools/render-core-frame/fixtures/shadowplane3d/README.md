@@ -34,7 +34,7 @@ casting and receiving, lit opaque.
 |---|---|---|---|
 | `sun-bay-plane`, `sun-bay-box` | `Sun`, directional, pointing straight down | (0, 6, 0) | the cascades' orthographic depth under the depth clamp |
 | `spot-bay-plane`, `spot-bay-box` | `Spot`, 90°, range 7, pointing straight down | (−8, 4, −30) | the spot map's perspective z / w |
-| `point-bay-plane`, `point-bay-box` | `Bulb`, point, range 3.5 | (8, 2, −30) | the point face's distance, as a half float |
+| `point-bay-plane`, `point-bay-box` | `Bulb`, point, range 3.5 | (8, 2, −30) | the point face's perspective z / w |
 
 The local lights' bays are 30 m behind the scene's centre and 16 m apart: neither light's range reaches the other bay,
 and neither reaches the camera's view.
@@ -82,25 +82,22 @@ whose centre has |x| and |y| under 0.5/3.5 = 1/7, columns and rows 219 to 292 (7
 wide, the view 8 m wide at v 4) covers every other texel. The reference gives 0.994604347 and 0.992805785: 3 × 10⁻⁸ off,
 the f32 view.
 
-### The point light's −Y face (face 2, 256 × 256)
+### The point light's −Y face (face 3, 256 × 256)
 
-A face stores red = half((d + n)/(n + f)), d the distance from the light to the point the texel's centre sees, n = 0.05,
-f = 3.5 (the range), rounded to the nearest half float. Face 2 looks straight down with a quarter-turn view, so at NDC
-(x, y) a face h metres below the light is at d = h √(1 + x² + y²):
+A face holds the same z/w as a spot map (ruling R162), n = 0.05, f = 3.5 (the range). Face 3 looks straight down with a
+quarter-turn view, so every texel of a horizontal face v metres below the light holds:
 
-- the box's top, h = 2 − 0.5 = 1.5, where |x| and |y| are under 0.5/1.5 = 1/3: columns and rows 85 to 170 (86 × 86 =
-  7,396 texels). At the centre texel (128, 128), x = y = 1/256: d = 1.5 √(1 + 2/65536) = 1.5000229, red = 1.5500229 /
-  3.55 = 0.4366262 (1788.42 steps of 2⁻¹²), as a half float (a step of 2⁻¹² there) 1788 × 2⁻¹² = **0.4365234375**;
-- the plane, h = 2, every other texel. At the corner texel (0, 0), x = y = −255/256: d = 2 √(1 + 2 (255/256)²) =
-  3.4550864, red = 3.5050864 / 3.55 = 0.9873483, as a half float (a step of 2⁻¹¹) 2022 × 2⁻¹¹ = **0.9873046875**.
+- the box's top, v = 2 − 0.5 = 1.5: 3.5 × 1.45 / (1.5 × 3.45) = 5.075 / 5.175 = **0.9806763285**, where |x| and |y|
+  are under 0.5/1.5 = 1/3: columns and rows 85 to 170 (86 × 86 = 7,396 texels);
+- the plane, v = 2, every other texel: 3.5 × 1.95 / (2 × 3.45) = 6.825 / 6.9 = **0.9891304348**.
 
-The other faces see the planes edge-on or obliquely and are judged against the scene, not by hand; face 3 (+Y) holds
+The other faces see the planes edge-on or obliquely and are judged against the scene, not by hand; face 2 (+Y) holds
 nothing: the clear.
 
 ## What the coordinator's GPU run must read
 
 With zero bias the core's layers must be **equal to the scene** at every texel of the regions above (judge.mjs: within
-2⁻¹⁶ for a depth map, one half-float step for a point face), with `0 texel(s) off` on every row:
+2⁻¹⁶), with `0 texel(s) off` on every row:
 `shadow.cascades/Sun/cascade0` to `cascade3`, `shadow.spot/Spot` and `shadow.point/Bulb/face0` to `face5`. Babylon's
 cascades are not equal to the scene any more (its depth range and ball are its own: above). A row off here is the
 core's projection, encoding or rasteriser, not its biases.

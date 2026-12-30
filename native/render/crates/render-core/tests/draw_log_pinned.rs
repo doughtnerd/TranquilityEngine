@@ -102,7 +102,17 @@ use render_shader::geometry::GeometryVariant;
 /// - a view's row holds every lighting input (640 bytes, three times 256 apart, where it was 64): those 26 writes are
 ///   2,304 bytes, three views' rows (to `0xe048_6f24_0fb2_de67`);
 /// - an instance's record is 160 bytes where it was 144: the 26 writes of 30 records are 4,800 bytes, not 4,320.
-const GOLDEN: u64 = 0x0b58_78ed_bc9b_cceb;
+///
+/// Task D9s of milestone CM4 pinned it again (from `0x0b58_78ed_bc9b_cceb`) for the local lights' maps, one depth array
+/// a kind with the true projected depth in both. The text was compared before and after: the same 317 passes in the
+/// same order with as many draws and copies, and
+///
+/// - `shadow.spot`, `shadow.point` and `shadow.point.saved` where four textures of a size class were (a point face
+///   had a colour target and a depth of its own: 31 textures to 30), and the views the lit pass reads them by;
+/// - the spot's, the face's and the kept face's casters are one shader and one pipeline a state (18 pipelines to 12,
+///   6 shaders to 2), and the kept layer a mover compared itself with is no longer bound (a layout and a group fewer);
+/// - the records the lit pass reads the maps by: a buffer, written once in the 26 frames.
+const GOLDEN: u64 = 0x2004_3f2f_a99c_a645;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).
@@ -110,15 +120,15 @@ const DRAWS: usize = 1266;
 /// Instances over every draw (`DrawLog::instance_count`).
 const INSTANCES: u64 = 2030;
 /// Objects made, by kind.
-const PIPELINES_MADE: usize = 39;
-const BUFFERS_MADE: usize = 24;
-const BIND_GROUPS_MADE: usize = 23;
-const TEXTURES_MADE: usize = 31;
-const SHADERS_MADE: usize = 16;
+const PIPELINES_MADE: usize = 33;
+const BUFFERS_MADE: usize = 25;
+const BIND_GROUPS_MADE: usize = 22;
+const TEXTURES_MADE: usize = 30;
+const SHADERS_MADE: usize = 12;
 /// Encoders submitted.
 const SUBMITS: u32 = 138;
 /// Buffer writes.
-const BUFFER_WRITES: usize = 313;
+const BUFFER_WRITES: usize = 314;
 
 // --- The scene ---------------------------------------------------------------------------------------------------
 

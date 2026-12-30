@@ -67,7 +67,7 @@ const BLEND_DEFAULT: f32 = 0.1;
 /// Babylon's blend factor with no blend (`cascadeBlendPercentage === 0 ? 10000`).
 const NO_BLEND: f32 = 10_000.0;
 /// The softness at which a PCSS penumbra matches the light's physical size (`lightRules.ts`' `PHYSICAL_SOFTNESS`).
-const PHYSICAL_SOFTNESS: f32 = 0.3;
+pub(in crate::passes) const PHYSICAL_SOFTNESS: f32 = 0.3;
 /// The largest angular diameter `pcssLightSizeUV` takes, radians (45 degrees).
 const LARGEST_SOURCE: f32 = core::f32::consts::FRAC_PI_4;
 
@@ -87,7 +87,7 @@ pub(super) fn blend_factor(blend: f32) -> f32 {
 
 /// PCF's kernel of a light's softness (`lightRules.ts`' `shadowKernel`): 0 low (one tap), 1 medium (three by three),
 /// 2 high (five by five).
-pub(super) fn kernel(softness: f32) -> u32 {
+pub(in crate::passes) fn kernel(softness: f32) -> u32 {
     if softness < 0.15 {
         0
     } else if softness <= 0.6 {
@@ -97,8 +97,9 @@ pub(super) fn kernel(softness: f32) -> u32 {
     }
 }
 
-/// Whether the light filters with PCSS (`lightRules.ts`' `shadowFilterFor`, for a directional light).
-pub(super) fn pcss(filter: u8, tier: u16) -> bool {
+/// Whether the light filters with PCSS (`lightRules.ts`' `shadowFilterFor`; a local light of
+/// either kind too, ruling R162: that rule leaves a point light's out for Babylon's cube maps alone).
+pub(in crate::passes) fn pcss(filter: u8, tier: u16) -> bool {
     filter == shadow_filter::PCSS && tier & tier_flags::SOFT_SHADOWS != 0
 }
 

@@ -40,7 +40,11 @@ const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
 /// is not the text but the picture (`tests/colour_fragment.rs`: the fragment run over a hundred cases before and after).
 /// Then by its task D13a (from `0x102c_f436_0c6b_6dad` and `0xefdf_aba2_808e_cb35`): the environment's chunk has its
 /// bodies, and those cases, which have no environment, gave the colours they gave.
-const COLOUR_DIGEST: u64 = 0xd5e0_309e_3a3f_385d;
+///
+/// Task D9s of milestone CM4 pinned the same two again (both moved in one merge with D13a) for
+/// one chunk, `lighting/local_shadows.wgsl`: the local lights' receiver where a stand-in was. The geometry texts' did
+/// not move.
+const COLOUR_DIGEST: u64 = 0xa4d4_df42_67e1_c77d;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on
 /// the templates as they were before the slots** (seam S0h's base). The slots moved eleven markers under the
@@ -48,7 +52,7 @@ const COLOUR_DIGEST: u64 = 0xd5e0_309e_3a3f_385d;
 /// and never are for a change that adds slots: they show that no line of code moved.
 const GEOMETRY_CODE_DIGEST: u64 = 0xc3f2_dbb8_98a7_e505;
 /// The same for the colour texts.
-const COLOUR_CODE_DIGEST: u64 = 0x6c8b_9fbc_3d99_e875;
+const COLOUR_CODE_DIGEST: u64 = 0x11c8_1674_7eeb_9945;
 
 fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
     let mut bytes = Vec::new();
@@ -390,8 +394,8 @@ fn the_casters_with_a_kinds_caster_hooks_compose_and_validate() {
         &[],
         &["NORMAL"],
         &["NORMAL", "CUTOUT", "TURN", "FRAGMENT"],
-        &["NORMAL", "POINT", "OVER", "FRAGMENT"],
-        &["CUTOUT", "FADE", "POINT", "FRAGMENT"],
+        &["NORMAL"],
+        &["CUTOUT", "FADE", "FRAGMENT"],
     ];
     for (module, text, sets) in [
         ("caster", CASTER, cascades),

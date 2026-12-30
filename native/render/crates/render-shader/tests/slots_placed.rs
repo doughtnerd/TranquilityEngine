@@ -90,9 +90,9 @@ const LOCAL_SETS: [&[&str]; 6] = [
     &[],
     &["NORMAL"],
     &["NORMAL", "CUTOUT", "FRAGMENT"],
-    &["NORMAL", "CUTOUT", "TURN", "FADE", "POINT", "OVER", "FRAGMENT"],
-    &["CUTOUT", "POINT", "FRAGMENT"],
-    &["POINT", "FRAGMENT"],
+    &["NORMAL", "CUTOUT", "TURN", "FADE", "FRAGMENT"],
+    &["CUTOUT", "FRAGMENT"],
+    &[],
 ];
 
 /// Code that compiles in `slot` whatever the template: it reads and writes a field every template's context has.

@@ -78,7 +78,9 @@ test("each cascade is Babylon's cascaded generator's within the stated differenc
   assert.ok(cases >= 20, `${cases} cases`);
 });
 
-test("each spot map and point face is Babylon's shadow generator's, to the bit (perspective, cube faces)", () => {
+test("each spot map and point face is Babylon's shadow generator's, to the bit (perspective, cube faces); the cube's layers in WebGPU's order", () => {
+  // Babylon numbers its faces +X, -X, -Y, +Y, +Z, -Z and leans its two poles off the world's axis by a hair
+  const ofBabylon = [0, 1, 3, 2, 4, 5];
   let spots = 0, points = 0;
   for (let i = 0; i < lines.length; i++) {
     const spot = lines[i].startsWith("spot_case");
@@ -88,8 +90,9 @@ test("each spot map and point face is Babylon's shadow generator's, to the bit (
     const faces = spot ? 1 : 6;
     for (let f = 0; f < faces; f++) {
       const want = lines[++i].split(" ").slice(2).map(bits);
-      const got = spot ? spotView(pos, w.slice(4, 7).map(bits), bits(w[7]), LOCAL_SHADOW_NEAR, range) : pointFace(pos, f, LOCAL_SHADOW_NEAR, range);
-      same(got.transform, want, `${spot ? "spot" : "point"} case, face ${f}`);
+      const got = spot ? spotView(pos, w.slice(4, 7).map(bits), bits(w[7]), LOCAL_SHADOW_NEAR, range) : pointFace(pos, ofBabylon[f], LOCAL_SHADOW_NEAR, range);
+      if (spot || (f !== 2 && f !== 3)) same(got.transform, want, `${spot ? "spot" : "point"} case, face ${f}`);
+      else got.transform.forEach((v, k) => assert.ok(Math.abs(v - want[k]) <= 2e-6 * Math.max(1, Math.abs(want[k])), `point case, face ${f}, ${k}: ${v} against ${want[k]}`));
     }
     if (spot) spots++;
     else points++;
@@ -97,11 +100,23 @@ test("each spot map and point face is Babylon's shadow generator's, to the bit (
   assert.ok(spots >= 5 && points >= 5, `${spots} spot and ${points} point cases`);
 });
 
-test("a cube face looks along +X, -X, -Y, +Y, +Z, -Z: a point straight ahead lands in its centre", () => {
+test("a cube face looks along +X, -X, +Y, -Y, +Z, -Z, and is laid out as a cube lookup reads it", () => {
   const light = [1, 2, 3];
-  [[1, 0, 0], [-1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]].forEach((d, f) => {
-    const p = transformCoordinates([light[0] + d[0], light[1] + d[1], light[2] + d[2]], pointFace(light, f, 0.05, 5).transform);
-    assert.ok(Math.abs(p[0]) < 1e-6 && Math.abs(p[1]) < 1e-6 && p[2] > 0 && p[2] < 1, `face ${f}: ${p}`);
+  // each face's axis, and the axes WebGPU's cube lookup calls s (to the right) and t (down)
+  const faces = [
+    [[1, 0, 0], [0, 0, -1], [0, -1, 0]],
+    [[-1, 0, 0], [0, 0, 1], [0, -1, 0]],
+    [[0, 1, 0], [1, 0, 0], [0, 0, 1]],
+    [[0, -1, 0], [1, 0, 0], [0, 0, -1]],
+    [[0, 0, 1], [1, 0, 0], [0, -1, 0]],
+    [[0, 0, -1], [-1, 0, 0], [0, -1, 0]],
+  ];
+  faces.forEach(([axis, s, t], f) => {
+    for (const [u, v] of [[0, 0], [0.5, 0], [0, 0.5], [-0.9, 0.3]]) {
+      const at = [0, 1, 2].map((a) => light[a] + axis[a] + u * s[a] + v * t[a]);
+      const p = transformCoordinates(at, pointFace(light, f, 0.05, 5).transform);
+      assert.ok(Math.abs(p[0] - u) < 1e-6 && Math.abs(p[1] + v) < 1e-6 && p[2] > 0 && p[2] < 1, `face ${f}: ${p}`);
+    }
   });
 });
 

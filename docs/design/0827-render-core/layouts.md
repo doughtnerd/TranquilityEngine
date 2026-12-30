@@ -2395,7 +2395,8 @@ name, type, place and index; one record grew at its end (`PlanSummary`), one too
   flags `FLIP_Y` and `DEPTH_CLAMP` (`FLIP_Y` alone with PCSS, whose depth range begins before the casters instead: S5
   of CM3's reviews), six planes; a cascade's row may hold up to four more planes after its six, the camera's
   shadowed sides, `plane_count` up to 10), 2 `shadow.spot` (a layer a spot light), 3 `shadow.point` (a
-  layer a point light's face); 0 `IMPORT` for every hybrid row (whose `target_slot` and `source_slot` stay import
+  layer a point light's face, its six in the order of a cube's layers, +X, −X, +Y, −Y, +Z, −Z: section 27, "The local
+  lights' maps"); 0 `IMPORT` for every hybrid row (whose `target_slot` and `source_slot` stay import
   slots) and rows of kinds 0, 1 and 7. On a core frame `target_slot` and `source_slot` are 0 and `target_layer` and
   `source_layer` are the named target's layer and its cache's (kind 5, `CACHE_RESTORE`, copies the cache's `source_layer` back into `target_layer`; kind 6,
   `CACHE_SAVE`, copies `target_layer` into the cache's `source_layer`). The cascade view row's `light` is the light table row on a core frame, its `layer` the graph target's
@@ -2411,8 +2412,8 @@ name, type, place and index; one record grew at its end (`PlanSummary`), one too
   reserved byte, `cascade_lambda` (f32, the split blend, 0.8 when not in (0, 1]), `cascade_blend` (f32, the cascade
   blend share, 0.1 when not in (0, 1]) and `shadow_caster_threshold` (f32, the small-caster rule's threshold for a
   directional light, `SMALL_CASTER` of the tier). `shadow_distance` (revision 7) is also the cascades' reach
-  (`shadowMaxZ`). The kernel, the PCSS light size, a local light's map size and the filter are derived from the light
-  table's columns and these, as `babylon/lighting.ts` derives them, so the layout has no column for them.
+  (`shadowMaxZ`). The kernel, the PCSS light size and the filter are derived from the light
+  table's columns and these (a local light's map size from these alone: section 27), as `babylon/lighting.ts` derives them, so the layout has no column for them.
 - **The bits.** [`tier_flags`](#tier_flags) bit 4 `SOFT_SHADOWS` (the tier's `softShadows`: PCSS where a light asks
   for it); [`light_flags`](#light_flags) bit 9 `CASCADED` (the lighting writer's choice, as `babylon/lighting.ts`'
   `syncLights` makes it: the first `cascaded_lights` directional lights that cast and are on, in the World's order, on
@@ -2967,7 +2968,7 @@ held**: no key's number, no module and no recorded key of a scene pass moved.
 Each has its place in a key's local value after the eleven a draw has (which keep theirs). The local maps'
 `POINT` and `OVER` moved above them, from bits 11 and 12 to 14 and 15: a local map's full key holds another first
 word, so **recorded key sets are version 2** (`shader_key::EXPORT_VERSION`; a set of version 1 is not read and
-the warm-up records again). A key's number repeats only its first word's low ten bits, which did not move.
+the warm-up records again). (Task D9s took `POINT` and `OVER` out and the exported set is version 3: section 27.) A key's number repeats only its first word's low ten bits, which did not move.
 
 **Nothing pinned moved**: no golden text (a variant's defines and every template are what they were), and the
 pinned draw log is the one part 2 pinned (the same passes, draws, pipelines and digest).
@@ -3547,7 +3548,7 @@ neither keeps the key, the module and the one vertex buffer it had.
 - **What it declares:** `ATTRIBUTES`, and of the mesh `UV` (location 2 without a cutout), `TANGENT` (4), `UV2` (5).
   Colours are not bound: a caster's contexts have none.
 - **The module key** holds the five bits every caster's text depends on, then, only with `ATTRIBUTES`, that bit,
-  `UV` and the two streams (`caster::module_of`, 9 bits; the local maps' `POINT` and `OVER` follow, 11 in all of
+  `UV` and the two streams (`caster::module_of`, 9 bits of
   the 16 a pass's module key keeps). No recorded key moved: the full key had all of it.
 - **A cutout with code and no base colour texture** is a cutout caster over the white fallback, its row's cutoff
   and transform bound, so a surface slot can cut it.
@@ -3863,7 +3864,7 @@ the page says once that the device can never make it, and no frame is owed for i
 **`errors_forget()`** (A0; `Results::forget_said`) and drops its own memory of the codes warned of, so the next World
 on the surface is told of the lists it cuts and of what is refused it. The same call reaches every memo of the core's
 that says a thing once (`results::SaidIn`): a crowd's limits, the clusters' drops (an answer of the World before that
-arrives later is not said), a full key table, a local light drawn smaller or without a map. A pipeline that failed is
+arrives later is not said), a full key table, a local light drawn at another size than it asks for or without a map. A pipeline that failed is
 the core's and stays failed: it is not said again. A core in a worker is told of the release among the uploads of the first frame sent after it
 (`worldGone`, `worker/protocol.ts`), device or not, and does the same (V7).
 
@@ -5503,9 +5504,9 @@ not is a stand-in of one texel, or a buffer of zeros.
 | 3 | `shadows` | The cascaded suns' values | `shadows::receiver` | |
 | 4 | `shadow_cascades` | 2D array, depth | Graph, `names::SHADOW_CASCADES` | The far plane |
 | 5, 6 | `shadow_compare`, `shadow_depth_sampler` | Every shadow map's | Kept | |
-| 7, 8, 9 | `lights`, `clusters`, `light_shadows` | Storage | Graph, `names::{LIGHT_RECORDS, CLUSTERS, LIGHT_SHADOWS}` | Zeros |
+| 7, 8, 9 | `lights`, `clusters`, `light_shadows` (80 bytes a local light with a map: below) | Storage | Graph, `names::{LIGHT_RECORDS, CLUSTERS, LIGHT_SHADOWS}` | Zeros |
 | 10 | `captures` | Storage: probes, planar probes, volumes, cookies, in this order | Graph, `names::CAPTURES` | Zeros |
-| 11, 12 | `spot_shadows`, `point_shadows` | 2D and cube array, depth (R162) | D9a names them in `TEXTURES` | The far plane |
+| 11, 12 | `spot_shadows`, `point_shadows` | 2D and cube array, depth (R162) | Graph, `names::{SHADOW_SPOT, SHADOW_POINT}` | The far plane |
 | 13 | `sky_cube` | The filtered environment (D13a, built) | `Given::sky` | Black |
 | 14 | `capture_cubes` | Cube array | Graph, `names::CAPTURE_CUBES` | Black |
 | 15 | `light_atlas` | 2D array: cookies, profiles | Graph, `names::LIGHT_ATLAS` | White |
@@ -5550,7 +5551,7 @@ answers with it where its input is absent, and with its own, or a share of both,
 | `group`, `brdf` | Shared | `pixel_of(p) -> vec2i`; the reflectance's terms |
 | `cascades` | D7′, built | `sun_shadow(sun: u32, world: vec3f) -> f32` |
 | `lights` | D9a | `sun_light(at) -> Light`, `cluster_lights(p) -> vec2u`, `local_light(at) -> Light`, `toward_light(p, light) -> Toward`, `light_shadow(p, light, toward) -> f32`, `add_light(p, source, sum)`, `direct_light(p) -> Lobes`, `ambient_light(p) -> Lobes`, `ambient_irradiance(p) -> vec3f` (R159: the ambient light moves from the one to the other) |
-| `local_shadows` | D9a | `local_shadow(p, light, toward) -> f32` |
+| `local_shadows` | D9s, built | `local_shadow(p, light, toward) -> f32` |
 | `area` | D9b | `area_form(p, light) -> AreaForm`, `area_lobes(p, form, colour) -> Lobes` |
 | `cookies` | D9b | `light_cookie(p, light, toward) -> vec3f`, `light_profile(light, toward) -> f32` |
 | `ibl` | D13a, built | `sky_irradiance(normal) -> vec3f`, `sky_radiance(reflection, roughness) -> vec3f` |
@@ -5582,6 +5583,45 @@ the graph leaves the patch pass out of every frame.
 `fragment.beforeFinalColor` in `colour`. The two of an area light are placed and do not run until D9b's lights do.
 `GBufferCtx.params` is 0. The core's surface has no coat: a slot's `coat_radiance` is the light the coat reflects,
 added as it is.
+
+### The local lights' maps (task D9s; ruling R162)
+
+**One array a kind,** `depth32float`: `shadow.spot`, a layer a spot light, and `shadow.point`, a cube a point light
+(`shadow.point.saved` beside it holds the still casters of the faces a mover is in). A light has the next layer or cube of its kind
+in light row order. Every map of a kind is the tier's size: half its map size for a spot light, a quarter for a face,
+at least 256. A light that asks for another (`Light.shadow_size_log2`) is drawn at the tier's, and a light past the
+256th layer (257 spot lights, or 43 point lights) is lit without a shadow; each is said once, `MemoryRefused`, text 1 and 2, by its row.
+
+**Both hold projected depth with no bias.** A spot map's rows run up its clip y (`FLIP_Y`), as every target of the
+engine's; a cube's faces are upright on the world's axes, so the texel a cube lookup reads for a direction is the texel
+the face's matrix draws that direction to. A mover is drawn over the restored depth by the depth test alone.
+
+**The bias is the receiver's** (`shaders/lighting/local_shadows.wgsl`, whose head has the reasons). A tap is compared
+with the depth the pixel's own plane has along that tap. With `t` a texel's width at the receiver, in metres, and `n`
+the normal: `shadowNormalBias / 0.02 × t × (|n·right| + |n·down|)` along the normal, and `shadowBias / 0.0005 × t / 2`
+towards the light. The two of a `Light` are scales on that rule, and its defaults are the rule itself. A changed bias
+draws no map again.
+
+**The filter** is one for both kinds: PCF of 1, 3 or 5 texels by the light's softness, PCSS (16 and 32 taps) where the
+light asks for it and the tier has `SOFT_SHADOWS`. A cube's taps lie in the plane across the direction.
+
+**A light's record** (`passes/local_shadows/record.rs`, five `vec4u`; written when one changes). `Light.shadow` is its
+place plus one, from `local_shadows::record_of`, 0 for none:
+
+| Row | `xyz` | `w` |
+|---|---|---|
+| 0 | The map's axis to the right | The layer, or the cube |
+| 1 | Its axis down | The kernel, 0 to 2, or 3 for PCSS; bit 8: a cube |
+| 2 | Its axis forward | A texel's width a metre from the light |
+| 3 | `x + y / m` is the depth at `m` metres along the axis; `z` the tangent of half the angle | The reach, metres |
+| 4 | The two biases' scales; the emitter's radius, metres | 0 |
+
+**The keys.** A local caster has no define of its own any more (`POINT` and `OVER` went), so a recorded key set is
+version 3 and one of version 2 is recorded again.
+
+**The tests.** `render-shader/tests/local_shadows.rs` runs the receiver on the machine against a ray cast through the
+same matrices (lit, shadowed, or within the filter's band), and a cube lookup against the faces' matrices, on the records
+`render-core/tests/local_shadows_pass.rs` holds in `kernel_cases/local_shadows.txt`.
 
 ### The instance record
 
@@ -5624,7 +5664,7 @@ declare, and what in a frame asks for them. `passes_after` leaves those to it, s
 module finds no room. A frame that does not ask keeps the room for its shadow maps. The core's own passes, every line's
 (43) and a pass for each of Ultra's 64 shadow layers are summed when the crate compiles. A module that lands counts its
 own (`Kind::passes_wanted`) and takes its line out. The environment (D13a) has no line: its cubes are the GPU context's
-(`passes::environment::POOL_TEXTURES`, four of the pool's 96 textures), drawn in encoders of its own that are submitted
+(`passes::environment::POOL_TEXTURES`, four of the pool's 86 textures), drawn in encoders of its own that are submitted
 before the frame's, so it declares no pass.
 
 **The tests.** `render-shader/tests/colour_fragment.rs` runs the whole fragment over a hundred cases against the

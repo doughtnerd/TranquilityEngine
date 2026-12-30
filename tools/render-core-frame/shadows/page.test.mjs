@@ -163,15 +163,15 @@ test("Babylon's maps are found by label: each cascaded sun's depth array, each s
   assert.deepEqual(found.labelled.length, 3);
 });
 
-test("the core's maps are found by the frame graph's labels; the caches and the point faces' depth are not read", async () => {
+test("the core's maps are found by the frame graph's labels; the caches are not read", async () => {
   const { device, capture } = setUp("core");
   const tex = (label, format, layers, fill) => device.createTexture({ label, format, size: { width: 4, height: 4, depthOrArrayLayers: layers }, usage, fill });
   tex("shadows/target/shadow.cascades", "depth32float", 8, 0);
   tex("shadows/target/shadow.cascades.saved", "depth32float", 2, 0);
   tex("local_shadows/target/shadow.spot", "depth32float", 1, 0);
-  tex("local_shadows/target/shadow.point", "rgba16float", 6, 0);
-  tex("local_shadows/target/shadow.point.depth", "depth32float", 1, 0);
-  tex("local_shadows/target/shadow.point.saved", "rgba16float", 6, 0);
+  tex("local_shadows/target/shadow.spot.saved", "depth32float", 1, 0);
+  tex("local_shadows/target/shadow.point", "depth32float", 6, 0);
+  tex("local_shadows/target/shadow.point.saved", "depth32float", 6, 0);
   tex("gbuffer/target/depth", "depth32float", 1, 0);
   capture.arm();
   const found = await capture.collect();
@@ -179,25 +179,6 @@ test("the core's maps are found by the frame graph's labels; the caches and the 
   assert.deepEqual([count("shadow.cascades"), count("shadow.spot"), count("shadow.point"), found.layers.length], [8, 1, 6, 15]);
   assert.ok(found.layers.every((l) => l.light === null));
   assert.ok(found.layers.some((l) => l.key === "shadow.cascades.layer7"));
-});
-
-test("C20: the core's local maps an array a size class; the class's depth buffer and cache are not read", async () => {
-  const { device, capture } = setUp("core");
-  const tex = (label, format, layers) => device.createTexture({ label, format, size: { width: 4, height: 4, depthOrArrayLayers: layers }, usage, fill: 0 });
-  tex("shadows/target/shadow.cascades", "depth32float", 4);
-  tex("local_shadows/target/shadow.spot.512", "depth32float", 2);
-  tex("local_shadows/target/shadow.spot.1024", "depth32float", 1);
-  tex("local_shadows/target/shadow.point.256", "rgba16float", 6);
-  tex("local_shadows/target/shadow.point.256.depth", "depth32float", 1);
-  tex("local_shadows/target/shadow.point.256.saved", "rgba16float", 6);
-  capture.arm();
-  const found = await capture.collect();
-  const keys = found.layers.map((l) => l.key).sort();
-  assert.deepEqual(keys.filter((k) => !k.startsWith("shadow.cascades")), ["shadow.point.256.layer0", "shadow.point.256.layer1", "shadow.point.256.layer2", "shadow.point.256.layer3", "shadow.point.256.layer4", "shadow.point.256.layer5", "shadow.spot.1024.layer0", "shadow.spot.512.layer0", "shadow.spot.512.layer1"]);
-  assert.equal(new Set(keys).size, keys.length, "a key a layer, the classes apart");
-  const spot = found.layers.find((l) => l.key === "shadow.spot.512.layer1");
-  assert.deepEqual([spot.map, spot.sizeClass, spot.layers], ["shadow.spot", 512, 2]);
-  assert.equal(found.layers.find((l) => l.key === "shadow.cascades.layer0").sizeClass, null);
 });
 
 test("a layer's draws, restores and saves are recorded with the engine frame, and say redrawn, restored or left", async () => {
@@ -387,18 +368,16 @@ test("the core's one-light spot array, drawn through a view of the whole texture
   const { device, capture } = setUp("core");
   const tex = (label, format, layers) => device.createTexture({ label, format, size: { width: 4, height: 4, depthOrArrayLayers: layers }, usage });
   const spot = tex("local_shadows/target/shadow.spot", "depth32float", 1);
-  const point = tex("local_shadows/target/shadow.point", "rgba16float", 6);
-  const pointDepth = tex("local_shadows/target/shadow.point.depth", "depth32float", 1);
+  const point = tex("local_shadows/target/shadow.point", "depth32float", 6);
   const e = device.createCommandEncoder();
   capture.arm();
   e.beginRenderPass({ label: "local_shadows/spot0", colorAttachments: [], depthStencilAttachment: { view: spot.createView(), depthLoadOp: "clear" } }).end();
-  e.beginRenderPass({ label: "local_shadows/point0.face3", colorAttachments: [{ view: point.createView({ dimension: "2d", baseArrayLayer: 3, arrayLayerCount: 1 }), loadOp: "clear" }], depthStencilAttachment: { view: pointDepth.createView(), depthLoadOp: "clear" } }).end();
+  e.beginRenderPass({ label: "local_shadows/point0.face3", colorAttachments: [], depthStencilAttachment: { view: point.createView({ dimension: "2d", baseArrayLayer: 3, arrayLayerCount: 1 }), depthLoadOp: "clear" } }).end();
   const found = await capture.collect();
   const state = (key) => layerState(found.layers.find((l) => l.key === key).events).state;
   assert.equal(state("shadow.spot.layer0"), "redrawn", "a whole-texture view of one layer is layer 0");
   assert.equal(state("shadow.point.layer3"), "redrawn");
   assert.equal(state("shadow.point.layer2"), "left");
-  assert.ok(!found.layers.some((l) => /depth/.test(l.textureLabel)), "the point faces' depth buffer is no map");
 });
 
 test("the frame log reads the public figures once an engine frame and the page's [myco] warnings with their frame; drain empties it", () => {

@@ -277,29 +277,26 @@ static SCREENS: PassSpec<'static> = PassSpec {
     ..PassSpec::compute("specScreens", "specScreens/kernel/main", SINGLE_RANGE)
 };
 
-/// A pass that makes the four records' buffers.
+/// A pass that makes the records' buffers that no pass of the core's makes for this scene (its shadowed local lights have
+/// theirs: `local_shadows_pass.rs`).
 static LISTS: PassSpec<'static> = PassSpec {
     creates: &[
         records(names::LIGHT_RECORDS),
         records(names::CLUSTERS),
-        records(names::LIGHT_SHADOWS),
         records(names::CAPTURES),
     ],
     bindings: &[
         Binding::new(0, Source::Graph(names::LIGHT_RECORDS), Bind::StorageWrite),
         Binding::new(1, Source::Graph(names::CLUSTERS), Bind::StorageWrite),
-        Binding::new(2, Source::Graph(names::LIGHT_SHADOWS), Bind::StorageWrite),
-        Binding::new(3, Source::Graph(names::CAPTURES), Bind::StorageWrite),
+        Binding::new(2, Source::Graph(names::CAPTURES), Bind::StorageWrite),
     ],
     steps: &[Step { entry: "main", dispatch: Dispatch::Fixed([1, 1, 1]) }],
     module: "@group(0) @binding(0) var<storage, read_write> lights: array<u32>;
 @group(0) @binding(1) var<storage, read_write> clusters: array<u32>;
-@group(0) @binding(2) var<storage, read_write> maps: array<u32>;
-@group(0) @binding(3) var<storage, read_write> captures: array<u32>;
+@group(0) @binding(2) var<storage, read_write> captures: array<u32>;
 @compute @workgroup_size(1) fn main() {
     lights[0] = 1u;
     clusters[0] = 1u;
-    maps[0] = 1u;
     captures[0] = 1u;
 }
 ",
@@ -344,7 +341,6 @@ fn what_a_pass_makes_under_a_shared_name_is_bound_in_its_stand_ins_place_and_mak
             &[
                 (bind::LIGHTS, names::LIGHT_RECORDS),
                 (bind::CLUSTERS, names::CLUSTERS),
-                (bind::LIGHT_SHADOWS, names::LIGHT_SHADOWS),
                 (bind::CAPTURES, names::CAPTURES),
             ],
         ),

@@ -216,7 +216,7 @@ mod tests {
     /// `0xc3e3_6e8e_fbf6_559d` and `0x46c0_a3e4_67f5_8605`.)
     const CASTER_DIGEST: u64 = 0x2fc6_a561_4087_cb39;
     /// The same for the local lights' caster.
-    const LOCAL_CASTER_DIGEST: u64 = 0x32eb_f56b_241f_fadd;
+    const LOCAL_CASTER_DIGEST: u64 = 0x00ec_af54_ae31_a26d;
 
     /// The names of `text`'s `#ifdef` lines that are not a kind's hooks nor the composer's slots' (neither holds by
     /// being defined here), sorted, once each. A name whose `#ifdef` lines are all inside the first branch of a
@@ -329,8 +329,8 @@ mod tests {
         let local: [&[&str]; 4] = [
             &[],
             &["NORMAL"],
-            &["NORMAL", "POINT", "OVER", "FRAGMENT"],
-            &["CUTOUT", "FADE", "POINT", "FRAGMENT"],
+            &["NORMAL", "CUTOUT", "TURN", "FRAGMENT"],
+            &["CUTOUT", "FADE", "FRAGMENT"],
         ];
         for (module, text, sets) in [
             ("caster", CASTER, cascades),

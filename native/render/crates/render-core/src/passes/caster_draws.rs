@@ -47,13 +47,13 @@ pub(super) const RECORD_COMMANDS: usize = 5;
 /// The entries of a caster pass's material group: its record, its alpha texture and sampler, then a material's own
 /// (`own::ENTRIES`; seam S0h), the same binding numbers as in the scene passes' group 1. **A stage's counts**
 /// (`own::STAGE_MOST`, 16 of each): the fragment stage reads 9 textures and 9 samplers of this group (the alpha's
-/// and the material's own eight), the vertex stage 8 and 8; the local maps' kept face (group 3) is one texture more.
+/// and the material's own eight), the vertex stage 8 and 8.
 pub(super) const MATERIAL_ENTRIES: usize = 3 + own::ENTRIES;
 /// A material's own entries among them ([`Own::entries`]).
 pub(super) const OWN_ENTRIES: usize = own::ENTRIES;
 const _: () = assert!(MATERIAL_ENTRIES <= crate::gpu::MAX_ENTRIES);
-// the fragment stage: the alpha texture, the material's own eight, and the local maps' kept face
-const _: () = assert!(1 + own::ENTRIES / 2 + 1 <= own::STAGE_MOST);
+// the fragment stage: the alpha texture and the material's own eight
+const _: () = assert!(1 + own::ENTRIES / 2 <= own::STAGE_MOST);
 const _: () = assert!(own::VERTEX_TEXTURES_LEFT == own::STAGE_MOST - own::ENTRIES / 2);
 
 /// A caster pass's layout entries of group 1: `first` (bindings 0 to 2), then a material's own.

@@ -92,7 +92,7 @@ fn every_module_of_the_four_passes_is_the_composers() {
     );
     let local = caster_modules(
         &LOCAL_CASTER,
-        &["NORMAL", "CUTOUT", "FADE", "TURN", "POINT", "OVER", "FRAGMENT"],
+        &["NORMAL", "CUTOUT", "FADE", "TURN", "FRAGMENT"],
         &hooks,
     );
     for (label, modules) in [(CASCADE, &cascade), (SPOT, &local), (POINT, &local)] {
