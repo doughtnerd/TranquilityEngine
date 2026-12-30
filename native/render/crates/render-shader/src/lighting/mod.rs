@@ -8,6 +8,7 @@
 //!   input is in a pipeline's key.
 //! - [`FRAME_TEXTURES`]: the sampled textures the group takes of a stage's, before a material's.
 //! - The `Lighting` row, one a view: [`LightingRow`], [`Sun`], [`flag`], [`LIGHTING_BYTES`].
+//! - A record of `lights`: [`LightRecord`].
 //! - The `Shadows` block: [`SHADOWS_BYTES`], [`shadows_offset`], [`ShadowsInputs`], [`pack_shadows`],
 //!   [`sun_shadow_of`].
 //! - [`brdf`]: Babylon's environment BRDF table, the data of `lighting_luts`.
@@ -16,9 +17,11 @@
 //! the shader disagree, the shader is right.
 
 pub mod brdf;
+mod light;
 mod row;
 mod shadows;
 
+pub use light::{LightRecord, LIGHT_BYTES, LIGHT_WORDS};
 pub use row::{flag, EnvironmentLight, LightingRow, Sun, ABSENT_LAYER, LIGHTING_BYTES, SUNS};
 pub use shadows::{
     pack_shadows, shadows_offset, sun_shadow_of, ShadowLightInputs, ShadowsInputs, SHADOWS_BYTES,
@@ -47,10 +50,12 @@ pub mod bind {
     /// `shadow_depth_sampler`: a non-filtering sampler (nearest, clamped), PCSS's blocker search: the only plain
     /// sampler a depth texture may be read with.
     pub const SHADOW_DEPTH_SAMPLER: u32 = 6;
-    /// `lights`: read-only storage, a record a light, in light-row order. Absent: zeros.
+    /// `lights`: read-only storage, a [`super::LightRecord`] a light: the local lights in light-row order, then the
+    /// ambient lights that do not light every layer. Absent: zeros.
     pub const LIGHTS: u32 = 7;
-    /// `clusters`: read-only storage, words: the clusters' ranges, then the packed references, all views' (a view's
-    /// base is in its row). Absent: zeros.
+    /// `clusters`: read-only storage, words: where each cluster's references begin, view after view (a view's first word
+    /// is in its row, and one word more than it has clusters says where its last one ends), then the references of all
+    /// views, two a word, the first in the low half: a reference is a record's place in `lights`. Absent: zeros.
     pub const CLUSTERS: u32 = 8;
     /// `light_shadows`: read-only storage, a record a local shadow map. Absent: zeros.
     pub const LIGHT_SHADOWS: u32 = 9;

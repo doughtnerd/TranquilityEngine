@@ -8,6 +8,9 @@
 //! own graph pass, and in its `execute` asks for the layout ([`attach`]) and the group ([`group`]), whose row for the
 //! view at place `k` of the plan is dynamic offset [`offset_index`]`(k)`.
 //!
+//! **The local lights** are this module's own graph pass ([`LISTS_PASS`]): [`setup`] declares it, in a frame that has any,
+//! before the first pass that lights, and [`execute`] writes what changed of their records and clusters.
+//!
 //! **An absent input costs no read.** Every binding is always bound. A texture no pass made this frame is a fallback
 //! of one texel, made once a device ([`Absent`]: black, white, the far plane, clear air, as the binding's note says),
 //! and a records' buffer nobody wrote is one buffer of zeros; the row's flags, counts and layers (0, or −1) keep the
@@ -28,6 +31,7 @@ mod fog;
 mod lights;
 mod room;
 mod screen;
+mod sent;
 mod volumes;
 
 pub(super) use room::wanted as passes_to_come;
@@ -37,6 +41,7 @@ pub use environment::Sky;
 pub use screen::{BitsLayer, LightLayer, ScreenLayers};
 
 use alloc::vec::Vec;
+use core::fmt;
 
 use render_abi::{Capacities, Status};
 use render_device::{
@@ -47,14 +52,14 @@ use render_device::{
 };
 use render_shader::lighting::{
     bind, brdf, pack_shadows, BindingKind, Dimension, LightingRow, ShadowsInputs, Texel,
-    GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, SHADOWS_BYTES,
+    GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, LIGHT_BYTES, SHADOWS_BYTES, SUNS,
 };
 
-use super::kinds::decals;
+use super::kinds::{decals, Run};
 use super::scene::{fill, OwnTargets, ViewDraws, UNIFORM_STRIDE};
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec, ViewSpec};
-use crate::graph::{names, GraphState, PassBuilder, PassId, Subresource};
+use crate::graph::{names, BufferDecl, GraphState, PassBuilder, PassId, Subresource};
 use crate::lights::fog_values;
 use crate::pipeline::keys::Pass;
 use crate::FrameContext;
@@ -65,6 +70,11 @@ pub(super) const ROW_OFFSETS: u32 = (LIGHTING_BYTES as u32).div_ceil(UNIFORM_STR
 const ROW_STRIDE: usize = ROW_OFFSETS as usize * UNIFORM_STRIDE as usize;
 /// The labels' first part (`<pass>/<feature>/<view>`): the group is the lit passes', which today is the colour pass.
 const PASS: &str = Pass::Colour.name();
+
+/// The graph pass that writes the lights' records and the clusters.
+const LISTS_PASS: &str = "lightLists";
+/// The graph passes [`setup`] declares at most.
+pub(super) const PASSES: usize = 1;
 
 /// What a texture binding holds in a frame that has no texture for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +217,10 @@ pub(super) struct LightingState {
     /// Whether this frame's rows are in the buffer.
     uploaded: bool,
     given: Given,
+    /// The local lights' pass, [`PassId::NONE`] in a frame with none.
+    lists: PassId,
+    lights: lights::Lights,
+    clusters: clusters::Clusters,
     /// The bytes of the `Shadows` block, and whether they changed since its buffer was written.
     shadows: [u8; SHADOWS_BYTES],
     shadows_dirty: bool,
@@ -222,6 +236,9 @@ impl Default for LightingState {
             uniform_bytes: 0,
             uploaded: false,
             given: Given::default(),
+            lists: PassId::NONE,
+            lights: lights::Lights::default(),
+            clusters: clusters::Clusters::default(),
             shadows: [0; SHADOWS_BYTES],
             shadows_dirty: true,
         }
@@ -243,7 +260,11 @@ pub(super) const fn offset_index(at: usize) -> u32 {
 /// Grows the rows to `capacities`. The only place the module allocates.
 pub(super) fn reserve(state: &mut LightingState, capacities: &Capacities) -> Status {
     let views = capacities.views.max(1) as usize;
-    if fill(&mut state.rows, views * ROW_STRIDE, 0) {
+    let lights = capacities.lights as usize;
+    if fill(&mut state.rows, views * ROW_STRIDE, 0)
+        && state.lights.reserve(lights)
+        && (lights == 0 || state.clusters.reserve())
+    {
         Status::Ok
     } else {
         Status::MemoryRefused
@@ -252,14 +273,14 @@ pub(super) fn reserve(state: &mut LightingState, capacities: &Capacities) -> Sta
 
 /// Writes the frame's rows, one a view of the plan (`views`, in its order, each drawing where `targets` says), and the
 /// `Shadows` block from what the cascade pass gives (`shadows`: its receiver, filled in its own `setup`, so this
-/// frame's). Allocates nothing.
+/// frame's), and declares the pass that writes the local lights ([`execute`]). Allocates nothing.
 pub(super) fn setup(
     state: &mut LightingState,
     views: &[ViewDraws],
     targets: &OwnTargets,
     shadows: &ShadowsInputs,
     given: Given,
-    graph: &GraphState,
+    graph: &mut GraphState,
     frame: &FrameContext,
 ) {
     state.given = given;
@@ -274,7 +295,24 @@ pub(super) fn setup(
     let mut row = LightingRow::NONE;
     let settings = &frame.settings;
     let world_fog = fog_values(settings);
-    lights::pack(&mut row, shadows, frame);
+    state.lights.pack(&mut row, shadows, frame);
+    state.lists = PassId::NONE;
+    let (records, clusters) = (state.lights.count(), clusters::bytes(&frame.lights));
+    // (no surface: no pass lights anything)
+    if records != 0 && !graph.surface_size().contains(&0) {
+        let mut pass = graph.add_pass(LISTS_PASS);
+        for (name, bytes) in [
+            (names::LIGHT_RECORDS, records as usize * LIGHT_BYTES),
+            (names::CLUSTERS, clusters),
+        ] {
+            if bytes != 0 {
+                // of a power of two, so that a light more makes no new buffer
+                let size = bytes.next_power_of_two() as u64;
+                pass.create_buffer(name, BufferDecl::new(size).persistent()).upload(name);
+            }
+        }
+        state.lists = pass.id();
+    }
     environment::pack(&mut row, given.sky.as_ref());
     captures::pack(&mut row, &given.captures);
     fog::pack(&mut row, &world_fog, settings);
@@ -301,6 +339,49 @@ pub(super) fn setup(
         clusters::pack(&mut row, view.view, &frame.lights);
         out[..LIGHTING_BYTES].copy_from_slice(row.bytes());
         state.used += ROW_STRIDE;
+    }
+}
+
+/// The local lights' pass, where `run` has it: writes what changed of their records and of the clusters. Says what the
+/// frame leaves out of its lights, once a World.
+pub(super) fn execute<D: Device>(
+    state: &mut LightingState,
+    run: &Run<'_>,
+    frame: &mut CoreFrame<'_, D>,
+) -> Status {
+    let mut say = |left_out: bool, words: fmt::Arguments<'_>| {
+        if left_out {
+            frame.frame.results.push_refused_as(Status::BadArgument, "lighting/lights", 0, words);
+        }
+    };
+    say(
+        state.lights.left_out,
+        format_args!("more than {SUNS} directional lights are on: the main one and the {} brightest others light the World", SUNS - 1),
+    );
+    say(
+        frame.frame.lights.cluster_dropped != 0,
+        format_args!("too many point and spot lights overlap on screen: some places are lit by fewer of them"),
+    );
+    if !run.has(state.lists) {
+        return Status::Ok;
+    }
+    let Some(targets) = frame.graph.targets(state.lists) else {
+        return Status::Ok;
+    };
+    let buffers = [names::LIGHT_RECORDS, names::CLUSTERS]
+        .map(|name| (targets.buffer(name), frame.graph.history_valid(name)));
+    let [(records, records_kept), (clusters, clusters_kept)] = buffers;
+    let device = &mut *frame.device;
+    let mut written = Ok(());
+    if let Some(buffer) = records {
+        written = state.lights.write(device, buffer, records_kept);
+    }
+    if let (Some(buffer), Ok(())) = (clusters, written) {
+        written = state.clusters.write(device, buffer, clusters_kept, &frame.frame.lights);
+    }
+    match written {
+        Ok(()) => Status::Ok,
+        Err(_) => Status::Device,
     }
 }
 

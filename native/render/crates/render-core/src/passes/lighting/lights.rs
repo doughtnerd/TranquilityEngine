@@ -1,30 +1,44 @@
-//! The suns and the ambient light of a frame's row, from the light table (14) as `frame/lightRows.ts` writes it.
+//! The suns and the ambient light of a frame's row, and the records of its local lights, from the light table (14) as
+//! `frame/lightRows.ts` writes it.
 //!
-//! **The sun** is the live, enabled directional row flagged `MAIN` (the brightest of those), else the brightest
-//! (`worldSun`'s rule; `lights/mod.rs` keeps the same); its direction the row's (where the light travels), its radiance
-//! the row's linear colour times its intensity. **The ambient light** is every live, enabled ambient row, their
-//! radiances summed (each is a hemispheric light of equal sky and ground colours along +Y, whose diffuse and specular
-//! terms are linear in its colour, so the sum is exactly Babylon's lights drawn one by one).
+//! **The suns** are the live, enabled directional rows, [`SUNS`] at most. The first is the frame's main light: the one
+//! flagged `MAIN` (the brightest of those), else the brightest (`worldSun`'s rule; `lights/mod.rs` keeps the same). The
+//! others follow by falling brightness, ties by row, each with its own map ([`sun_shadow_of`]); one that is black is
+//! passed over, and those past the fourth are left out, which the frame says once ([`Lights::left_out`]). A sun's
+//! direction is its row's (where the light travels), its radiance the row's linear colour times its intensity.
+//!
+//! **The ambient light** is every live, enabled ambient row: irradiance over π, the same from every direction (Babylon's
+//! hemispheric light with equal sky and ground colours, less its false highlight: ruling R159). Those that light every
+//! layer are summed into the row; one that does not is a record of its own after the local lights', which the shader
+//! adds for an instance on its layers.
+//!
+//! **The local lights' records** ([`LightRecord`], `graph::names::LIGHT_RECORDS`): one a light the lights stage clusters,
+//! in the order it names them (`LightsOut::records`), whatever the views. They are written when one of them changed.
 //!
 //! **A World with no light on gets Babylon's default rig** (`render/babylon/defaultRig.ts`,
-//! `lighting.ts` 645-651: the default lights are on exactly while no Light component is on): a hemispheric ambient of
-//! 0.35 along +Y with a white ground colour and a white sun of intensity 1 along `(-4, -10, 6)` normalised, its specular
+//! `lighting.ts` 645-651: the default lights are on exactly while no Light component is on): an ambient light of
+//! 0.35, white, and a white sun of intensity 1 along `(-4, -10, 6)` normalised, its specular
 //! white. The rule is here, not in the host's rows: the default lights are not components, and rows for them would be
 //! seen by every reader of the table (the lights stage's lists, the editor's owner column, the shadow work) as lights
 //! the World has. Babylon's SPECULARTERM ([`flag::SPECULAR`]) is on while any live light but an ambient one has a colour that is not black
 //! (a point, spot or directional light's specular is its colour, `lighting.ts` 1138; an ambient's is black, 1136), or
 //! while the default rig lights the World. **A row whose `layer_mask` is 0 lights nothing**: it is passed over when the
-//! sun is chosen, the ambients summed and the specular term judged (Babylon's light then excludes every mesh,
+//! suns are chosen, the ambients summed and the specular term judged (Babylon's light then excludes every mesh,
 //! `layerMasks.ts` 44-50, `Lights/light.js` 429-430), but it still counts as a Light that is on, so the default rig
 //! stays off (Babylon's `on`, `lighting.ts` 527, 566 and 645-651, reads no mask: a World whose every light is masked
-//! off draws unlit). Any other mask lights every draw until the shader applies a sun's layers (`Sun::which` z).
-//!
-//! The row has room for four suns and holds one: the others, their maps and the layers are task D9a's.
+//! off draws unlit). Any other mask is the shader's: a light passes over an instance on none of its layers.
+
+use alloc::vec::Vec;
 
 use render_abi::tables::{light_flags, light_kind};
 use render_abi::Light;
-use render_shader::lighting::{flag, sun_shadow_of, LightingRow, ShadowsInputs, Sun};
+use render_device::{Device, DeviceResult};
+use render_shader::lighting::{
+    flag, sun_shadow_of, LightRecord, LightingRow, ShadowsInputs, Sun, LIGHT_WORDS, SUNS,
+};
 
+use super::sent::Sent;
+use crate::gpu::PooledBuffer;
 use crate::FrameContext;
 
 /// Babylon's default rig (`render/babylon/defaultRig.ts`, `DEFAULT_RIG`): the ambient light's intensity (white sky and
@@ -40,129 +54,258 @@ fn default_sun_direction() -> [f32; 3] {
     [(x * scale) as f32, (y * scale) as f32, (z * scale) as f32]
 }
 
-/// Writes the suns and the ambient light into `row` from the frame's light table (14): see the module's notes. The
-/// suns' maps are those of `shadows`, what the cascade pass gives this frame. No allocation.
-pub(super) fn pack(row: &mut LightingRow, shadows: &ShadowsInputs, frame: &FrameContext) {
-    let scene = &frame.scene;
-    let rows = scene.rows(Light::DESC.id) as usize;
-    let lights = scene.lights();
-    // SAFETY: inside `execute_frame`, after the `plan` that published the scene's tables; the light rows are the host's
-    // and nothing writes them before the next `frame_begin`.
-    let (flags, kinds, masks, directions, colours, intensities) = unsafe {
-        (
-            lights.column(Light::flags),
-            lights.column(Light::kind),
-            lights.column(Light::layer_mask),
-            lights.column(Light::direction),
-            lights.column(Light::color),
-            lights.column(Light::intensity),
-        )
-    };
-    let rows = rows
-        .min(flags.len())
-        .min(kinds.len())
-        .min(masks.len())
-        .min(directions.len())
-        .min(colours.len())
-        .min(intensities.len());
-    let (mut any, mut specular) = (false, false);
-    // the sun: (row, brightness) of the brightest flagged `MAIN`, and of the brightest
-    let (mut flagged, mut brightest): (Option<(usize, f32)>, Option<(usize, f32)>) = (None, None);
-    let mut ambient = [0.0f32; 3];
-    let mut ambient_direction: Option<[f32; 3]> = None;
-    for light in 1..rows {
-        let bits = flags[light];
-        if bits & light_flags::LIVE == 0 {
-            continue;
-        }
-        // a light whose layer mask is 0 lights no mesh (Babylon excludes every layer, `layerMasks.ts` 46-47, so
-        // `canAffectMesh` is false, `Lights/light.js` 429-430, and no material counts it, its specular included); it
-        // is still a Light that is on, so the default rig stays off (`lighting.ts` 527 and 566: `on` reads no mask)
-        if masks[light] == 0 {
-            any |= bits & light_flags::ENABLED != 0;
-            continue;
-        }
-        let kind = kinds[light];
-        let colour = colours[light];
-        // Babylon keeps a Light that is off at zero intensity: its specular colour still turns the term on
-        if kind != light_kind::AMBIENT && (colour[0] != 0.0 || colour[1] != 0.0 || colour[2] != 0.0)
-        {
-            specular = true;
-        }
-        if bits & light_flags::ENABLED == 0 {
-            continue;
-        }
-        any = true;
-        let intensity = intensities[light].max(0.0);
-        match kind {
-            light_kind::DIRECTIONAL => {
-                // the row's colour is linear: its luminance times the intensity (`frame/lightRows.ts`' importance)
-                let bright =
-                    intensity * (0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2]);
-                if brightest.is_none_or(|(_, b)| bright > b) {
-                    brightest = Some((light, bright));
-                }
-                if bits & light_flags::MAIN != 0 && flagged.is_none_or(|(_, b)| bright > b) {
-                    flagged = Some((light, bright));
-                }
+/// The records of the frame's local lights, and what the device has of them.
+#[derive(Debug, Default)]
+pub(super) struct Lights {
+    /// [`LIGHT_WORDS`] a record.
+    records: Vec<u32>,
+    sent: Sent,
+    /// The World has more directional lights than a view is lit by.
+    pub(super) left_out: bool,
+}
+
+/// The light table's columns this module reads.
+struct Columns<'a> {
+    flags: &'a [u16],
+    kinds: &'a [u8],
+    masks: &'a [u32],
+    places: &'a [[f32; 4]],
+    directions: &'a [[f32; 4]],
+    colours: &'a [[f32; 4]],
+    intensities: &'a [f32],
+    angles: &'a [[f32; 2]],
+}
+
+impl<'a> Columns<'a> {
+    /// The columns of `lights`, the frame's light table, and how many rows of them it holds.
+    fn of(lights: &'a Light, frame: &FrameContext) -> (Columns<'a>, usize) {
+        // SAFETY: inside `execute_frame`, after the `plan` that published the scene's tables; the light rows are the
+        // host's and nothing writes them before the next `frame_begin`.
+        let columns = unsafe {
+            Columns {
+                flags: lights.column(Light::flags),
+                kinds: lights.column(Light::kind),
+                masks: lights.column(Light::layer_mask),
+                places: lights.column(Light::position_range),
+                directions: lights.column(Light::direction),
+                colours: lights.column(Light::color),
+                intensities: lights.column(Light::intensity),
+                angles: lights.column(Light::spot_angles),
             }
-            light_kind::AMBIENT => {
-                for (sum, c) in ambient.iter_mut().zip(colour) {
-                    *sum += c * intensity;
-                }
-                if ambient_direction.is_none() {
-                    ambient_direction =
-                        Some([directions[light][0], directions[light][1], directions[light][2]]);
-                }
-            }
-            _ => {}
+        };
+        let rows = (frame.scene.rows(Light::DESC.id) as usize)
+            .min(columns.flags.len())
+            .min(columns.kinds.len())
+            .min(columns.masks.len())
+            .min(columns.places.len())
+            .min(columns.directions.len())
+            .min(columns.colours.len())
+            .min(columns.intensities.len())
+            .min(columns.angles.len());
+        (columns, rows)
+    }
+
+    /// The light's linear colour times its intensity.
+    fn radiance(&self, light: usize) -> [f32; 3] {
+        let [r, g, b, _] = self.colours[light];
+        let intensity = self.intensities[light].max(0.0);
+        [r * intensity, g * intensity, b * intensity]
+    }
+
+    /// The record of the point or spot light at row `light`.
+    fn record(&self, light: usize) -> LightRecord {
+        let [x, y, z, range] = self.places[light];
+        let kind = self.kinds[light];
+        let [dx, dy, dz, _] = self.directions[light];
+        let [outer, inner] = self.angles[light];
+        LightRecord {
+            position: [x, y, z],
+            range: range.max(0.0),
+            colour: self.radiance(light),
+            layers: self.masks[light],
+            direction: unit([dx, dy, dz]).unwrap_or([0.0, 0.0, 1.0]),
+            radius: Sun::RADIUS,
+            tangent: [0.0; 3],
+            kind: LightRecord::kind(kind, 0, light as u32),
+            size: if kind == light_kind::SPOT { cone(outer, inner) } else { [0.0; 2] },
+            // (the contact shadows' channel is task D11c's, the cookie and the profile D9b's)
+            shadow_contact: LightRecord::pair(local_map_of(light as u32), 0),
+            cookie_profile: 0,
         }
     }
-    if !any {
-        let [x, y, z] = default_sun_direction();
-        row.suns[0] = Sun {
-            direction: [x, y, z, Sun::RADIUS],
-            radiance: [DEFAULT_SUN, DEFAULT_SUN, DEFAULT_SUN, 0.0],
-            which: [0, 0, u32::MAX, 0],
-        };
-        row.counts[0] |= flag::SPECULAR;
-        row.counts[1] = 1;
-        row.ambient_direction = [0.0, 1.0, 0.0, 0.0];
-        row.ambient_radiance = [DEFAULT_AMBIENT, DEFAULT_AMBIENT, DEFAULT_AMBIENT, 0.0];
-        return;
+}
+
+/// The record in `light_shadows` of the map of the local light at row `light`, plus one; 0: it has none. (Task D9s's
+/// `local_shadows::record_of`, when the two are joined.)
+const fn local_map_of(_light: u32) -> u32 {
+    0
+}
+
+/// `d` at length 1; `None` for one of length 0 or that is no number.
+fn unit(d: [f32; 3]) -> Option<[f32; 3]> {
+    let length = libm::sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    (length > 0.0 && length.is_finite()).then(|| d.map(|v| v / length))
+}
+
+/// The scale and the bias that take the cosine between a spot's direction and the way to a point to the root of its
+/// falloff (glTF's, as Babylon's `SpotLight._computeAngleValues`, spotLight.pure.js 331-332): 0 at half the `outer`
+/// angle, 1 at half the `inner` one, both whole cones' in radians.
+fn cone(outer: f32, inner: f32) -> [f32; 2] {
+    let edge = libm::cos(f64::from(outer) * 0.5);
+    let scale = 1.0 / (libm::cos(f64::from(inner) * 0.5) - edge).max(0.001);
+    [scale as f32, (-edge * scale) as f32]
+}
+
+impl Lights {
+    /// Room for the records of `lights` lights. False when memory was refused.
+    pub(super) fn reserve(&mut self, lights: usize) -> bool {
+        let words = lights * LIGHT_WORDS;
+        self.records.try_reserve_exact(words.saturating_sub(self.records.len())).is_ok()
+            && self.sent.reserve(words)
     }
-    let sun = flagged.or(brightest);
-    if let Some((light, _)) = sun {
-        let d = directions[light];
-        let c = colours[light];
-        let i = intensities[light].max(0.0);
-        let length = libm::sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-        let [x, y, z] = if length > 0.0 && length.is_finite() {
-            [d[0], d[1], d[2]]
-        } else {
-            [0.0, -1.0, 0.0]
+
+    /// Writes the suns and the ambient light into `row`, and makes the frame's records, from its light table: see the
+    /// module's notes. The suns' maps are those of `shadows`, what the cascade pass gives this frame. No allocation.
+    pub(super) fn pack(
+        &mut self,
+        row: &mut LightingRow,
+        shadows: &ShadowsInputs,
+        frame: &FrameContext,
+    ) {
+        let lights = frame.scene.lights();
+        let (table, rows) = Columns::of(&lights, frame);
+        self.records.clear();
+        self.left_out = false;
+        // SAFETY: as the columns'.
+        for &light in unsafe { frame.lights.records.get() } {
+            self.push(&table.record(light as usize));
+        }
+        let locals = self.count();
+        let (mut any, mut specular) = (false, false);
+        // the main light: (row, brightness) of the brightest flagged `MAIN`, and of the brightest
+        let (mut flagged, mut brightest): (Option<(usize, f32)>, Option<(usize, f32)>) = (None, None);
+        // the brightest that are not black, falling, and how many there are
+        let mut suns = [(0usize, 0.0f32); SUNS];
+        let mut shining = 0;
+        let mut ambient = [0.0f32; 3];
+        for light in 1..rows {
+            let bits = table.flags[light];
+            if bits & light_flags::LIVE == 0 {
+                continue;
+            }
+            // a light whose layer mask is 0 lights no mesh (Babylon excludes every layer, `layerMasks.ts` 46-47, so
+            // `canAffectMesh` is false, `Lights/light.js` 429-430, and no material counts it, its specular included);
+            // it is still a Light that is on, so the default rig stays off (`lighting.ts` 527 and 566: `on` reads no
+            // mask)
+            if table.masks[light] == 0 {
+                any |= bits & light_flags::ENABLED != 0;
+                continue;
+            }
+            let kind = table.kinds[light];
+            let colour = table.colours[light];
+            // Babylon keeps a Light that is off at zero intensity: its specular colour still turns the term on
+            if kind != light_kind::AMBIENT
+                && (colour[0] != 0.0 || colour[1] != 0.0 || colour[2] != 0.0)
+            {
+                specular = true;
+            }
+            if bits & light_flags::ENABLED == 0 {
+                continue;
+            }
+            any = true;
+            let radiance = table.radiance(light);
+            match kind {
+                light_kind::DIRECTIONAL => {
+                    // the row's colour is linear: its luminance times the intensity (`frame/lightRows.ts`' importance)
+                    let bright = table.intensities[light].max(0.0)
+                        * (0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2]);
+                    if brightest.is_none_or(|(_, b)| bright > b) {
+                        brightest = Some((light, bright));
+                    }
+                    if bits & light_flags::MAIN != 0 && flagged.is_none_or(|(_, b)| bright > b) {
+                        flagged = Some((light, bright));
+                    }
+                    if bright > 0.0 {
+                        let held = shining.min(SUNS);
+                        shining += 1;
+                        let at = suns[..held].iter().position(|&(_, b)| bright > b).unwrap_or(held);
+                        if at < SUNS {
+                            suns[at..].rotate_right(1);
+                            suns[at] = (light, bright);
+                        }
+                    }
+                }
+                light_kind::AMBIENT if table.masks[light] == u32::MAX => {
+                    for (sum, c) in ambient.iter_mut().zip(radiance) {
+                        *sum += c;
+                    }
+                }
+                light_kind::AMBIENT if radiance != [0.0; 3] => {
+                    self.push(&LightRecord {
+                        colour: radiance,
+                        layers: table.masks[light],
+                        kind: LightRecord::kind(kind, 0, light as u32),
+                        ..LightRecord::default()
+                    });
+                    row.ambient_masked = [locals, self.count() - locals, 0, 0];
+                }
+                _ => {}
+            }
+        }
+        if !any {
+            let [x, y, z] = default_sun_direction();
+            row.suns[0] = Sun {
+                direction: [x, y, z, Sun::RADIUS],
+                radiance: [DEFAULT_SUN, DEFAULT_SUN, DEFAULT_SUN, 0.0],
+                which: [0, 0, u32::MAX, 0],
+            };
+            row.counts[0] |= flag::SPECULAR;
+            row.counts[1] = 1;
+            row.ambient_radiance = [DEFAULT_AMBIENT, DEFAULT_AMBIENT, DEFAULT_AMBIENT, 0.0];
+            return;
+        }
+        if specular {
+            row.counts[0] |= flag::SPECULAR;
+        }
+        row.ambient_radiance = [ambient[0], ambient[1], ambient[2], 0.0];
+        let Some((main, bright)) = flagged.or(brightest) else {
+            return;
         };
-        let slot = sun_shadow_of(shadows, Some(light as u32));
-        row.suns[0] = Sun {
-            direction: [x, y, z, Sun::RADIUS],
-            radiance: [c[0] * i, c[1] * i, c[2] * i, 0.0],
-            which: [light as u32, slot, masks[light], 0],
-        };
-        row.counts[1] = 1;
+        let others = suns[..shining.min(SUNS)].iter().map(|&(light, _)| light).filter(|&light| light != main);
+        for (out, light) in row.suns.iter_mut().zip(core::iter::once(main).chain(others)) {
+            let [dx, dy, dz, _] = table.directions[light];
+            let [r, g, b] = table.radiance(light);
+            // as the row has it: the shader reads its length as Babylon does
+            let [x, y, z] = if unit([dx, dy, dz]).is_some() { [dx, dy, dz] } else { [0.0, -1.0, 0.0] };
+            *out = Sun {
+                direction: [x, y, z, Sun::RADIUS],
+                radiance: [r, g, b, 0.0],
+                which: [light as u32, sun_shadow_of(shadows, Some(light as u32)), table.masks[light], 0],
+            };
+            row.counts[1] += 1;
+        }
+        // (a main light that is flagged may be a black one, which is not among those that shine)
+        self.left_out = shining + usize::from(bright <= 0.0) > SUNS;
     }
-    if specular {
-        row.counts[0] |= flag::SPECULAR;
+
+    fn push(&mut self, record: &LightRecord) {
+        self.records.extend_from_slice(record.words());
     }
-    // the shader reads the ambient direction as it is: of length 1 (+Y where the row has none)
-    let [x, y, z] = ambient_direction
-        .and_then(|d| {
-            let length = libm::sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-            (length > 0.0 && length.is_finite())
-                .then(|| [d[0] / length, d[1] / length, d[2] / length])
-        })
-        .unwrap_or([0.0, 1.0, 0.0]);
-    row.ambient_direction = [x, y, z, 0.0];
-    row.ambient_radiance = [ambient[0], ambient[1], ambient[2], 0.0];
+
+    /// The records this frame.
+    pub(super) fn count(&self) -> u32 {
+        (self.records.len() / LIGHT_WORDS) as u32
+    }
+
+    /// Writes the records into `buffer`: those that changed, or all where it does not hold the last ones (`kept`).
+    pub(super) fn write<D: Device>(
+        &mut self,
+        device: &mut D,
+        buffer: PooledBuffer,
+        kept: bool,
+    ) -> DeviceResult<()> {
+        self.sent.write(device, buffer, kept, &self.records)
+    }
 }
 
 #[cfg(test)]

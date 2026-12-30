@@ -27,12 +27,11 @@ struct Sun {
 // struct and says what each member is; an input a frame has not is told by a clear flag, a count of 0 or a layer of -1.
 struct Lighting {
     suns: array<Sun, 4>,
-    // xyz: the ambient light's direction, of length 1 (Babylon's `HemisphericLight.direction` normalised,
-    // hemisphericLight.pure.js 87-88; the engine's is +Y, lighting.ts 1103).
-    ambient_direction: vec4f,
-    // rgb: the ambient light's radiance, its linear colour times its intensity: the hemispheric light's sky colour
-    // (`vLightDiffuse.rgb`) and its ground colour (`vLightGround`, hemisphericLight.pure.js 89), which the engine sets
-    // equal (lighting.ts 1134-1136: "the same from every direction"); black when there is none.
+    // The ambient lights of some layers alone: x the first one's record in `lights`, y how many.
+    ambient_masked: vec4u,
+    // rgb: the ambient lights of every layer, their linear colours times their intensities summed: what a hemispheric
+    // light's sky and ground colours are, which the engine sets equal (lighting.ts 1134-1136: "the same from every
+    // direction"), so it is an irradiance over pi. Black when there is none.
     ambient_radiance: vec4f,
     // x `LIGHTING_*` bits, y the suns, z the view's local lights, w the view's row.
     counts: vec4u,
@@ -55,8 +54,7 @@ struct Lighting {
 }
 
 // Bits of `Lighting.counts.x` (`render_shader::lighting::flag`).
-// Babylon's SPECULARTERM: a light's specular colour is not black. With it clear no light has a specular term, the
-// ambient light's included.
+// Babylon's SPECULARTERM: a light's specular colour is not black. With it clear no light has a specular term.
 const LIGHTING_SPECULAR: u32 = 1u;
 const LIGHTING_ENVIRONMENT: u32 = 2u;
 const LIGHTING_CLUSTERED: u32 = 4u;

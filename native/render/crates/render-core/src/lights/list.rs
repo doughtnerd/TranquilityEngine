@@ -30,6 +30,20 @@
 //! **A cluster** `(x, y, z)` holds the lights the shader walks there: the places `j` in slice `z`'s range whose tiles
 //! hold `(x, y)`, ascending. No cap per cluster (Babylon has none). Its entries are `u16`: a view's clustered lights
 //! past 65,535 (in depth order) are left out of its list.
+//!
+//! **A core frame's own rule** ([`Cut`], [`Tiles`], [`bound`], [`fill_placed`]). The above is Babylon's, kept while
+//! Babylon draws from these lists. It leaves lights out of clusters they reach (a light behind and beside the camera
+//! whose sphere comes round into the picture: a tangent behind the eye is taken for the other side's), it cuts no
+//! orthographic view that begins at its camera, and it lists in a slice every light between the first and the last that
+//! reach it. A core frame holds a light in every cluster its reach meets, whatever the projection, and in a slice only
+//! if it reaches that slice:
+//! - a spot is bounded by the sphere around its cone, not by the one around its reach ([`bound`]);
+//! - a light without end is in every cluster, and no range is clipped to `MAX_RANGE`;
+//! - a tile is met when the sphere reaches past the two planes through its edges, taken from the projection itself
+//!   ([`Tiles`]), so nothing is assumed of it but that a point's `x / w` and `y / w` are where it is drawn;
+//! - the first slice holds what is nearer than its beginning and the last what is farther than its end ([`Cut`]).
+
+use core::ops::Range;
 
 use super::f2::F2;
 use super::math;
@@ -242,6 +256,145 @@ pub fn tiles(view: &[f32; 16], projection: &[f32; 16], s: [f64; 4]) -> [u8; 4] {
     out
 }
 
+/// A light of a core frame in one view: the name its clusters list it by, and where its reach is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Placed {
+    /// Its place among the frame's records.
+    pub name: u16,
+    /// `[x0, x1, y0, y1]`, inclusive.
+    pub tiles: [u8; 4],
+    /// The first and the last slice.
+    pub slices: [u8; 2],
+}
+
+/// The sphere `(x, y, z, r)` a core frame bounds a point or spot light by: `at` with its reach in `w` (0 or less:
+/// without end), and for a spot the way it shines (`direction`, any length but 0) and its cone's whole angle in radians.
+///
+/// A cone of half-angle `a` and reach `r` with its round end fits in the sphere through its apex and its rim, whose
+/// radius is `r / (2 cos a)`, while `a` is at most 45 degrees, and past that in the one around its rim, `r sin a`.
+pub fn bound(at: [f32; 4], cone: Option<([f32; 4], f32)>) -> [f64; 4] {
+    let [x, y, z, r] = at.map(f64::from);
+    if !(r > 0.0) {
+        return [x, y, z, f64::INFINITY];
+    }
+    let whole = [x, y, z, r];
+    let Some((direction, angle)) = cone else {
+        return whole;
+    };
+    let [dx, dy, dz, _] = direction.map(f64::from);
+    let length = libm::sqrt(dx * dx + dy * dy + dz * dz);
+    let (sin, cos) = libm::sincos(f64::from(angle) * 0.5);
+    if !(length > 0.0 && cos > 0.0 && sin > 0.0) {
+        return whole;
+    }
+    let (along, radius) = if cos >= core::f64::consts::FRAC_1_SQRT_2 {
+        (r / (2.0 * cos), r / (2.0 * cos))
+    } else {
+        (r * cos, r * sin)
+    };
+    let step = along / length;
+    [x + dx * step, y + dy * step, z + dz * step, radius]
+}
+
+/// How a core frame cuts a view in depth: a depth is in slice `floor(ln(depth) · scale + bias)`, the nearest and the
+/// farthest slice holding what is before and past them. The numbers are the shader's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cut {
+    pub scale: f32,
+    pub bias: f32,
+}
+
+/// The share of its far plane from which a view with no near plane in front of it (an orthographic one) is cut.
+const FIRST_SHARE: f64 = 1.0 / 1024.0;
+
+impl Cut {
+    /// [`slice_data`]'s logarithmic slices from `near` to `far`; one slice for a view of no depth.
+    pub fn of(near: f64, far: f64) -> Cut {
+        let near = if near > 0.0 { near } else { far * FIRST_SHARE };
+        if !(near > 0.0 && far > near && far.is_finite()) {
+            return Cut { scale: 0.0, bias: 0.0 };
+        }
+        let (scale, bias) = slice_data(near, far);
+        Cut { scale: scale as f32, bias: bias as f32 }
+    }
+
+    /// The slice of `depth`.
+    pub fn slice(&self, depth: f64) -> u8 {
+        if !(depth > 0.0) {
+            return 0;
+        }
+        let slice = libm::floor(math::log(depth) * f64::from(self.scale) + f64::from(self.bias));
+        // (not a number: the logarithm of an endless depth in a view of one slice)
+        if !(slice > 0.0) {
+            0
+        } else if slice < SLICES as f64 {
+            slice as u8
+        } else {
+            (SLICES - 1) as u8
+        }
+    }
+}
+
+/// The planes through a view's tiles' edges, in view space: across, then up.
+///
+/// A point drawn at or right of `x / w = t` has `(X − t·W) · p >= 0`, `X` and `W` the projection's rows, and one drawn
+/// at or left of it has the opposite; so a tile holds something of a sphere only if the sphere reaches the inner side of
+/// both its planes. That says too much for a sphere around a corner and never too little, behind the eye or before it.
+pub struct Tiles {
+    /// By axis and tile: the plane every point in the tile or past it is inside of, and the one of the points in the
+    /// tile or before it. Of length 1.
+    edges: [[[[f64; 4]; 2]; TILES]; 2],
+}
+
+impl Tiles {
+    /// The tiles of `projection`.
+    pub fn of(projection: &[f32; 16]) -> Tiles {
+        let p = projection.map(f64::from);
+        let row = |k: usize| [p[k], p[4 + k], p[8 + k], p[12 + k]];
+        let w = row(3);
+        let mut edges = [[[[0.0; 4]; 2]; TILES]; 2];
+        for (axis, edges) in edges.iter_mut().enumerate() {
+            let along = row(axis);
+            let plane = |t: f64, sign: f64| {
+                let n: [f64; 4] = core::array::from_fn(|k| sign * (along[k] - t * w[k]));
+                let length = libm::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                n.map(|v| v / length)
+            };
+            for (tile, edges) in edges.iter_mut().enumerate() {
+                let at = |edge: usize| edge as f64 * (2.0 / TILES as f64) - 1.0;
+                *edges = [plane(at(tile), 1.0), plane(at(tile + 1), -1.0)];
+            }
+        }
+        Tiles { edges }
+    }
+
+    /// The tiles the sphere `(x, y, z, r)` (world space) meets in the view `view`: `[x0, x1, y0, y1]`, inclusive,
+    /// [`NO_TILES`] for none.
+    pub fn met(&self, view: &[f32; 16], s: [f64; 4]) -> [u8; 4] {
+        let m = view.map(f64::from);
+        let at = |k: usize| s[0] * m[k] + s[1] * m[4 + k] + s[2] * m[8 + k] + m[12 + k];
+        let c = [at(0), at(1), at(2)];
+        let meets = |planes: &[[f64; 4]; 2]| {
+            // (a comparison with what is not a number: met)
+            planes.iter().all(|n| {
+                let from = n[0] * c[0] + n[1] * c[1] + n[2] * c[2] + n[3];
+                !(from < -s[3])
+            })
+        };
+        let mut out = NO_TILES;
+        for (axis, edges) in self.edges.iter().enumerate() {
+            let (Some(first), Some(last)) =
+                (edges.iter().position(meets), edges.iter().rposition(meets))
+            else {
+                return NO_TILES;
+            };
+            out[axis * 2] = first as u8;
+            out[axis * 2 + 1] = last as u8;
+        }
+        out
+    }
+}
+
 /// Whether `rect` holds no tile.
 #[inline]
 pub fn empty(rect: [u8; 4]) -> bool {
@@ -251,7 +404,6 @@ pub fn empty(rect: [u8; 4]) -> bool {
 /// One view's clusters: counts the entries of each cluster (view-major from `ranges[0]`), then gives each its
 /// `[first, count]` in `refs` from `base`, at most `budget` entries in all, and fills them. `cursor` is scratch of
 /// [`CLUSTERS`] entries. Returns the entries written and the entries the budget left out.
-#[allow(clippy::needless_range_loop)]
 pub fn fill_clusters(
     count: usize,
     slices: &[[u32; 2]; SLICES],
@@ -261,31 +413,70 @@ pub fn fill_clusters(
     refs: &mut [u16],
     base: u32,
 ) -> (u32, u32) {
-    for r in ranges.iter_mut() {
-        *r = [0, 0];
-    }
     if count == 0 {
+        ranges.fill([0, 0]);
         return (0, 0);
     }
-    let walk = |z: usize, f: &mut dyn FnMut(usize, u32)| {
-        let [r0, r1] = slices[z];
-        let last = (r1 as usize).min(count - 1);
-        for j in r0 as usize..=last {
-            let rect = rects[j];
-            if empty(rect) {
-                continue;
-            }
-            for y in rect[2] as usize..=rect[3] as usize {
-                let row = (z * TILES + y) * TILES;
-                for x in rect[0] as usize..=rect[1] as usize {
-                    f(row + x, j as u32);
-                }
+    let walk = |f: &mut dyn FnMut(Range<usize>, u16)| {
+        for (z, &[first, last]) in slices.iter().enumerate() {
+            let last = (last as usize).min(count - 1);
+            for (j, rect) in rects.iter().enumerate().take(last + 1).skip(first as usize) {
+                in_tiles(z, *rect, |run| f(run, j as u16));
             }
         }
     };
-    for z in 0..SLICES {
-        walk(z, &mut |c, _| ranges[c][1] += 1);
+    assign(&walk, ranges, cursor, refs, base)
+}
+
+/// [`fill_clusters`] of a core frame: each light in the slices and the tiles it was placed in, under its own name, in
+/// the order of `placed`.
+pub fn fill_placed(
+    placed: &[Placed],
+    ranges: &mut [[u32; 2]],
+    cursor: &mut [u32],
+    refs: &mut [u16],
+    base: u32,
+) -> (u32, u32) {
+    if placed.is_empty() {
+        ranges.fill([0, 0]);
+        return (0, 0);
     }
+    let walk = |f: &mut dyn FnMut(Range<usize>, u16)| {
+        for light in placed {
+            for z in light.slices[0]..=light.slices[1] {
+                in_tiles(usize::from(z), light.tiles, |run| f(run, light.name));
+            }
+        }
+    };
+    assign(&walk, ranges, cursor, refs, base)
+}
+
+/// The clusters of slice `z` whose tiles are in `rect`, a run of them a row of tiles.
+fn in_tiles(z: usize, rect: [u8; 4], mut f: impl FnMut(Range<usize>)) {
+    if empty(rect) {
+        return;
+    }
+    for y in rect[2] as usize..=rect[3] as usize {
+        let row = (z * TILES + y) * TILES;
+        f(row + rect[0] as usize..row + rect[1] as usize + 1);
+    }
+}
+
+/// The body of [`fill_clusters`] and [`fill_placed`]: `walk` calls its argument with each entry's name and the run of
+/// clusters it is in, the same each time and a cluster's in the order they are to be listed.
+fn assign(
+    walk: &dyn Fn(&mut dyn FnMut(Range<usize>, u16)),
+    ranges: &mut [[u32; 2]],
+    cursor: &mut [u32],
+    refs: &mut [u16],
+    base: u32,
+) -> (u32, u32) {
+    ranges.fill([0, 0]);
+    walk(&mut |run, _| {
+        for range in &mut ranges[run] {
+            range[1] += 1;
+        }
+    });
     let budget = refs.len() as u32;
     let (mut at, mut dropped) = (base, 0u32);
     for r in ranges.iter_mut() {
@@ -296,14 +487,13 @@ pub fn fill_clusters(
         dropped += wanted - fits;
     }
     cursor[..CLUSTERS].fill(0);
-    for z in 0..SLICES {
-        walk(z, &mut |c, j| {
-            let [first, n] = ranges[c];
-            if cursor[c] < n {
-                refs[(first + cursor[c]) as usize] = j as u16;
-                cursor[c] += 1;
+    walk(&mut |run, name| {
+        for (&[first, count], written) in ranges[run.clone()].iter().zip(&mut cursor[run]) {
+            if *written < count {
+                refs[(first + *written) as usize] = name;
+                *written += 1;
             }
-        });
-    }
+        }
+    });
     (at - base, dropped)
 }

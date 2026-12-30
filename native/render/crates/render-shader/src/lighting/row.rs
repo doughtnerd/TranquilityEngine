@@ -88,18 +88,21 @@ impl EnvironmentLight {
 pub struct LightingRow {
     /// *(lights)* The directional lights, `counts[0]` of them, the frame's main one first.
     pub suns: [Sun; SUNS],
-    /// *(lights)* xyz: the ambient light's direction, of length 1. w: 0.
-    pub ambient_direction: [f32; 4],
-    /// *(lights)* rgb: the ambient light's linear colour times its intensity, sky and ground alike. w: 0.
+    /// *(lights)* The ambient lights that do not light every layer: x the first one's record in `lights`, y how many.
+    /// zw: 0.
+    pub ambient_masked: [u32; 4],
+    /// *(lights)* rgb: the linear colours times the intensities of the ambient lights that light every layer, summed:
+    /// irradiance over π, the same from every direction. w: 0.
     pub ambient_radiance: [f32; 4],
     /// x: bits of [`flag`], each packer's own. y: *(lights)* the directional lights in `suns`. z: *(clusters)* the
     /// view's local lights. w: the view's row in the view table.
     pub counts: [u32; 4],
-    /// *(clusters)* xyz: the clusters across, up and in depth. w: the view's first cluster in `clusters`.
+    /// *(clusters)* xyz: the clusters across, up and in depth. w: the word of `clusters` where the view's begin.
     pub clusters: [u32; 4],
-    /// *(clusters)* x: the first reference in `clusters`. y: the view's first light in the frame's list. zw: 0.
+    /// *(clusters)* x: the place of the first reference in `clusters` (two a word). y: the first slice of the view
+    /// that is in `clusters`, z: how many are; the others hold no light. w: 0.
     pub cluster_refs: [u32; 4],
-    /// *(clusters)* A view depth's slice is `floor(ln(depth) · x + y)`. zw: 0.
+    /// *(clusters)* A view depth's slice is `floor(ln(depth) · x + y)`, held to the grid. zw: 0.
     pub cluster_scale: [f32; 4],
     /// *(environment)* The environment's light.
     pub environment: EnvironmentLight,
@@ -146,7 +149,7 @@ impl LightingRow {
     /// No light, no fog, no term worked out before.
     pub const NONE: LightingRow = LightingRow {
         suns: [Sun::NONE; SUNS],
-        ambient_direction: [0.0, 1.0, 0.0, 0.0],
+        ambient_masked: [0; 4],
         ambient_radiance: [0.0; 4],
         counts: [0; 4],
         clusters: [0; 4],

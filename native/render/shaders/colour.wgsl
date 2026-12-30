@@ -45,7 +45,7 @@
 //       its diffuse and specular lobes [directDiffuse, directSpecular]
 //    3  its cookie, over both lobes
 //    4  its shadow: a virtual map's mask or its own map, times the contact shadows [lightShadow: a cloud's]
-//    5  summed: `direct.diffuse`, `direct.specular`; the ambient light's lobes with them
+//    5  summed: `direct.diffuse`, `direct.specular`
 //    6  the lights sampled by a pass before [lightTotals]
 //    7  `irradiance`, over pi: the environment, else the probe volumes, else the lightmap, else global illumination: each
 //       is handed what stands so far and answers with its own in the place of it, or a share of both; then the ambient
@@ -60,7 +60,7 @@
 //   12  a blended surface's fog: distance, height, volumes (BLENDED); an opaque one's is a pass after the reflections
 //       [fragment.beforeFog, fragment.beforeOutput, fragment.end]
 // Babylon's order is this one but for three things ruled on: it adds the ambient light to the direct light with a lobe
-// (step 5 is Babylon's until task D9a does ruling R159), darkens everything by the occlusion where it darkens at all
+// (R159: it is irradiance, step 7), darkens everything by the occlusion where it darkens at all
 // (R163: the indirect light alone), and fogs opaque surfaces here (R165). Unreal's is this one with a deferred frame's
 // passes for steps: the decals before the base pass; the lightmap or probe volume times the albedo and the emitted light
 // in the base pass; per light the profile, the area form, the shadow mask of map, contact and light function, and the
@@ -200,11 +200,9 @@ fn colour(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
     var pixel = slots_pixel(p);
 #endif
 
-    // 2 to 5. The lights (the sums: lightFragment 370 and 376), and the ambient light with them.
+    // 2 to 5. The lights (the sums: lightFragment 370 and 376).
     var direct = direct_light(p);
-    let ambient = ambient_light(p);
-    direct.diffuse += ambient.diffuse;
-    direct.specular = (direct.specular + ambient.specular) * select(0.0, 1.0, (lighting.counts.x & LIGHTING_SPECULAR) != 0u);
+    direct.specular *= select(0.0, 1.0, (lighting.counts.x & LIGHTING_SPECULAR) != 0u);
 
     // 6. The lights a pass sampled.
     let many = many_lights(p);

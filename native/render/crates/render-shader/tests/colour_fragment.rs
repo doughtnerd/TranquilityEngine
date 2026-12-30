@@ -8,6 +8,10 @@
 //!
 //! The cases are every setup of the lights in [`setups`] over every surface in [`SURFACES`]. `colour_fragment.txt`
 //! was written from the shader text at commit c8e003f67, before any line of it was moved.
+//!
+//! **The colours moved once, for ruling R159** (task D9a): the ambient light lost its highlight. The cases with no
+//! specular light show that nothing else did: they gave the same colour to the last bit or the one before it, the
+//! ambient light being added to the irradiance now and not to the lights' sum.
 
 mod kernel_eval;
 
@@ -123,7 +127,6 @@ impl Lights {
             radiance: three(self.radiance, 0.0),
             which: [3, self.shadow, u32::MAX, 0],
         };
-        row.ambient_direction = [0.0, 1.0, 0.0, 0.0];
         row.ambient_radiance = three(self.ambient, 0.0);
         row.counts = [if self.specular { flag::SPECULAR } else { 0 }, 1, 0, 0];
         row
@@ -210,7 +213,7 @@ fn varying(name: &str, scalars: usize, front: bool, flags: u32) -> Vec<u32> {
         "tangent" => &[0.8, 0.0, 0.6, 1.0],
         "front" => return vec![u32::from(front)],
         "flags" => return vec![flags],
-        "lit" => return vec![1, 0],
+        "lit" => return vec![1, 1],
         other => panic!("{other}: a varying of {scalars} scalars this file has no value for"),
     };
     assert_eq!(floats.len(), scalars, "{name}");
@@ -425,7 +428,7 @@ fn code_in_a_lighting_slot_changes_the_term_the_slot_is_for() {
 fn a_light_slot_reads_the_light_the_surface_and_the_pixel() {
     let (_, _, front, above) = SURFACES[1];
     let mut row = Lights { radiance: [2.5, 2.25, 1.75], specular: true, ambient: [0.0; 3], shadow: 0 }.row(above);
-    row.suns[1] = Sun { direction: [0.0, -2.0, 0.0, 0.0], radiance: [0.5, 0.25, 0.125, 0.0], which: [7, 0, 0, 0] };
+    row.suns[1] = Sun { direction: [0.0, -2.0, 0.0, 0.0], radiance: [0.5, 0.25, 0.125, 0.0], which: [7, 0, u32::MAX, 0] };
     row.counts[1] = 2;
     let shown = |wgsl, reads| {
         // written over both lobes of the second sun, the first skipped: what the slot saw is what the pixel gets,
