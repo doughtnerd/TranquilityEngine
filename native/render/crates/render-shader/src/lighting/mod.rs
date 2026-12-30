@@ -72,11 +72,11 @@ pub mod bind {
     /// each is in. Absent: white, and every layer's number −1.
     pub const SCREEN_LIGHT: u32 = 16;
     /// `screen_bits`: `texture_2d_array<u32>`, packed texels a pixel (the resolved decals, ADR 0785; a virtual map's
-    /// local mask). Absent: zeros, ADR 0785's neutral texel.
+    /// local mask). Absent: ADR 0785's neutral texel.
     pub const SCREEN_BITS: u32 = 17;
     /// `froxels`: `texture_3d<f32>`, the fog scattered (rgb) and let through (a) up to a depth. Absent: (0, 0, 0, 1).
     pub const FROXELS: u32 = 18;
-    /// `irradiance_volume`: `texture_3d<f32>`, the probe volumes' atlas. Absent: black.
+    /// `irradiance_volume`: `texture_3d<f32>`, the probe volumes' atlas. Absent: (0, 0, 0, 1).
     pub const IRRADIANCE_VOLUME: u32 = 19;
 }
 

@@ -77,9 +77,15 @@ impl Records for Packed {
     }
 }
 
-/// Material row `material` of a submesh (0: none): whether a view draws it, and with which geometry flags.
-/// `None`: left out (a blended or transmissive surface, or one the core frame cannot compose).
-fn surface_flags_of(c: &super::Tables<'_>, material: u32) -> Option<u32> {
+/// The geometry flag a surface that takes decals has (`src/engine/render/geometryFlags.ts`, bit 0): what the decals'
+/// boxes read in `gbuffer.normal`'s alpha.
+const RECEIVES_DECALS: u32 = 1;
+
+/// Material row `material` of a submesh of batch `batch` (0: none): whether a view draws it, and with which geometry
+/// flags: the material's, less [`RECEIVES_DECALS`] in a batch whose renderers refuse decals
+/// (`batch_flags::REFUSES_DECALS`, K76). `None`: left out (a blended or transmissive surface, or one the core frame
+/// cannot compose).
+fn surface_flags_of(c: &super::Tables<'_>, batch: usize, material: u32) -> Option<u32> {
     if material == 0 {
         return Some(0);
     }
@@ -90,7 +96,12 @@ fn surface_flags_of(c: &super::Tables<'_>, material: u32) -> Option<u32> {
     {
         return None;
     }
-    Some(u32::from(c.material_geometry_flags[at]))
+    let flags = u32::from(c.material_geometry_flags[at]);
+    let refuses = c
+        .batch_flags
+        .get(batch)
+        .is_some_and(|&bits| bits & batch_flags::REFUSES_DECALS != 0);
+    Some(if refuses { flags & !RECEIVES_DECALS } else { flags })
 }
 
 /// The material row of the submesh with slot `slot` of batch `batch`; 0 for a submesh with none.
@@ -139,7 +150,7 @@ pub(super) fn view_range_needs(range: &Range, plan: &ViewPlan<'_>) -> Option<Nee
         if index_count == 0 {
             continue;
         }
-        let Some(flags) = surface_flags_of(c, material_of(c, batch, slot)) else {
+        let Some(flags) = surface_flags_of(c, batch, material_of(c, batch, slot)) else {
             continue;
         };
         needs.submeshes += 1;
@@ -234,7 +245,7 @@ pub(super) fn view_range_from(kind: u8, range: &Range, plan: &mut ViewPlan<'_>, 
         }
         let material = material_of(c, batch, slot);
         let mut variant = of_mesh;
-        let Some(flags) = surface_flags_of(c, material) else {
+        let Some(flags) = surface_flags_of(c, batch, material) else {
             continue;
         };
         let mut maps = 0u8;

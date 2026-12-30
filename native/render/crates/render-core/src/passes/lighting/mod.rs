@@ -50,6 +50,7 @@ use render_shader::lighting::{
     GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, SHADOWS_BYTES,
 };
 
+use super::kinds::decals;
 use super::scene::{fill, OwnTargets, ViewDraws, UNIFORM_STRIDE};
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec, ViewSpec};
@@ -74,8 +75,8 @@ enum Absent {
     Far,
     Black,
     White,
-    /// Zero bits.
-    Zero,
+    /// The packed texel of a pixel no decal is on.
+    NoDecals,
     /// A volume of (0, 0, 0, 1): no light, everything let through.
     Clear,
 }
@@ -132,10 +133,11 @@ const TEXTURES: [Source; 11] = [
         Some((names::SCREEN_LIGHT, LAYERS)),
         Absent::White,
     ),
+    // the decals' resolve makes it (a virtual map's local mask is another layer of it: `screen::BitsLayer`)
     source(
         bind::SCREEN_BITS,
-        Some((names::SCREEN_BITS, LAYERS)),
-        Absent::Zero,
+        Some((decals::PACKED, LAYERS)),
+        Absent::NoDecals,
     ),
     source(
         bind::FROXELS,
@@ -165,7 +167,8 @@ pub struct Given {
     pub sky: Option<Sky>,
     /// The records in the buffer `names::CAPTURES`.
     pub captures: Captures,
-    /// The terms worked out a pixel, in the textures `names::SCREEN_LIGHT` and `SCREEN_BITS`.
+    /// The terms worked out a pixel, in the textures `names::SCREEN_LIGHT` and `decals::PACKED`, but for the decals, which
+    /// [`setup`] sees for itself.
     pub screen: ScreenLayers,
 }
 
@@ -256,6 +259,7 @@ pub(super) fn setup(
     targets: &OwnTargets,
     shadows: &ShadowsInputs,
     given: Given,
+    graph: &GraphState,
     frame: &FrameContext,
 ) {
     state.given = given;
@@ -275,12 +279,18 @@ pub(super) fn setup(
     captures::pack(&mut row, &given.captures);
     fog::pack(&mut row, &world_fog, settings);
     volumes::pack(&mut row, &world_fog);
-    screen::pack(&mut row, given.screen);
     state.used = 0;
     for (view, out) in views.iter().zip(state.rows.chunks_exact_mut(ROW_STRIDE)) {
         let mut row = row;
         row.counts[3] = view.view;
-        row.rect = match targets.of(view.view) {
+        let set = targets.of(view.view);
+        let mut layers = given.screen;
+        // the decals were set up before this: their texture is there in the target sets that show one
+        if graph.created_in(decals::PACKED, if set == 0 { 0 } else { OwnTargets::view(set) }) {
+            layers = layers.bits(BitsLayer::Decals);
+        }
+        screen::pack(&mut row, layers);
+        row.rect = match set {
             0 => view.rect,
             own => {
                 let [width, height] = targets.size(own);
@@ -301,7 +311,12 @@ pub(super) fn made(graph: &GraphState, view: u16) -> u32 {
     let records = RECORDS.iter().map(|&(_, name)| Some(name));
     let mut bits = 0;
     for (at, name) in textures.chain(records).enumerate() {
-        if name.is_some_and(|name| graph.created_in(name, view) || graph.created_in(name, 0)) {
+        let found = |name| {
+            // a term of a pixel is its target set's own; everything else is the frame's
+            let shared = !matches!(name, names::SCREEN_LIGHT | decals::PACKED);
+            graph.created_in(name, view) || (shared && graph.created_in(name, 0))
+        };
+        if name.is_some_and(found) {
             bits |= 1 << at;
         }
     }
@@ -465,7 +480,7 @@ const TABLE: usize = 0;
 const FAR: usize = 1;
 const BLACK: usize = 2;
 const WHITE: usize = 3;
-const ZERO: usize = 4;
+const NO_DECALS: usize = 4;
 const CLEAR: usize = 5;
 
 impl Made {
@@ -545,8 +560,12 @@ impl Made {
         self.texture(frame, BLACK, "black", black, &[0; 48])?;
         let white = texel(TextureFormat::Rgba8Unorm, 2);
         self.texture(frame, WHITE, "white", white, &[0xFF; 8])?;
-        let zero = texel(TextureFormat::Rgba32Uint, 2);
-        self.texture(frame, ZERO, "bits", zero, &[0; 32])?;
+        let mut neutral = [0; 32];
+        for (out, word) in neutral.chunks_exact_mut(4).zip(decals::NEUTRAL.iter().cycle()) {
+            out.copy_from_slice(&word.to_le_bytes());
+        }
+        let bits = texel(TextureFormat::Rgba32Uint, 2);
+        self.texture(frame, NO_DECALS, "bits", bits, &neutral)?;
         // 1 as a half float: 0x3C00
         self.texture(frame, CLEAR, "air", volume, &[0, 0, 0, 0, 0, 0, 0, 0x3C])?;
 
@@ -560,7 +579,7 @@ impl Made {
                 Absent::Far => FAR,
                 Absent::Black => BLACK,
                 Absent::White => WHITE,
-                Absent::Zero => ZERO,
+                Absent::NoDecals => NO_DECALS,
                 Absent::Clear => CLEAR,
             };
             let texture = self.textures[at].unwrap_or(table);

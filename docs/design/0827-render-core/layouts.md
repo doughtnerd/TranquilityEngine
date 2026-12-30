@@ -15,7 +15,9 @@ revision 12 yet): `ABI_VERSION` `0x634ed689`; then to **layout revision 13** by 
 (section 24): `ABI_VERSION` `0xdf9e2d41`; then to **layout revision 14** by milestone CM3's seam S0k (section 25):
 `ABI_VERSION` `0xc2957da5`, amended in place after run 1 on a GPU (the detail flag `KEEPS_NORMALS`; nothing shipped
 revision 14 yet): `ABI_VERSION` `0x69e90505`; then to **layout revision 15** by milestone CM4's task S2
-(section 26): `ABI_VERSION` `0x893ab733`.
+(section 26): `ABI_VERSION` `0x893ab733`, amended in place by its task D15a (the pass name
+`DECALS`, the decal flag `MASK_OCCLUSION`):
+`ABI_VERSION` `0x8653244d`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -1736,6 +1738,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 2 | `AFFECTS_ALBEDO` | `0x4` | 15 |
 | 3 | `AFFECTS_NORMAL` | `0x8` | 15 |
 | 4 | `AFFECTS_MASK` | `0x10` | 15 |
+| 5 | `MASK_OCCLUSION` | `0x20` | 15 |
 
 ### `sky_flags`
 
@@ -1966,6 +1969,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `PASS_NAME_TERRAIN` | 88 | 11 |
 | `PASS_NAME_TERRAIN_DETAILS` | 89 | 11 |
 | `PASS_NAME_HAIR_PREPASS` | 90 | 11 |
+| `PASS_NAME_DECALS` | 91 | 15 |
 | `SHADING_MODEL_DEFAULT` | 0 | 11 |
 | `SHADING_MODEL_UNLIT` | 1 | 11 |
 | `SHADING_MODEL_HAIR` | 2 | 11 |
@@ -5267,10 +5271,20 @@ A row is a `DecalProjector`'s (`src/plugins/decals/runtime/components.ts`) or a 
 CPU once for the camera drawn (`decalFade`) and which a frame of several views needs for each. **No layer mask**:
 the survey names one, and the source has none. Every camera draws every decal, and `DecalProjector` has no such field.
 
+**The core's reader (task D15a)** is `passes/kinds/decals/`: a pass that uploads the records of the decals some view
+shows, then for each target set with one the boxes (`decals.db0` to `db3`), the packed texel (`decals.packed`) and the
+patched `decals.normal`, `decals.reflectivity` and `decals.albedo`. It draws a row that is `LIVE` and `ENABLED`, whose
+`color` has an alpha above 0 and whose `material` is 0 or a row the core can draw (`CORE_COMPOSES`, no registered
+shader). Its material's texture gives coverage by its alpha, but for a row whose
+`surface` is `MATERIAL_SURFACE_OPAQUE`, which covers the box; the red of its metal and roughness texture is ambient
+occlusion where the row has `MASK_OCCLUSION`. It does not draw `DECAL_BLEND_ADDITIVE`, which adds light after the surface is lit: F23's. A view shows no decal when the pass row's layers hold
+none of the 28 a World uses (`decals.ts`' `DECAL_LAYERS`). The shader's own records (192 bytes a decal, 208 a view)
+are `decals/record.rs`' and `shaders/kinds/decals_draw.wgsl`'s, no part of the layout.
+
 **A renderer that refuses decals (K76)** is a batch's bit: the drawable's sixteen flags are taken and its 32 columns
 full. A material row's bit would have cost a row a renderer. `MeshRenderer.receiveDecals` is not in the key the world
-rows batch by (`core/frame/worldRows.ts`), so D15a must split an instanced batch by it; until a host sets the bit,
-every surface receives decals as its material says.
+rows batch by (`core/frame/worldRows.ts`), so D15a splits an instanced batch by it. The core takes
+`geometryFlags.ts`' bit 0 off the records of such a batch, which the boxes read in `gbuffer.normal`'s alpha.
 
 ### Probes
 
@@ -5303,9 +5317,8 @@ There is one of each at most (one a view for `AmbientOcclusion`), and most frame
 `frame_record_bytes` is their length, they start where the settings end (byte 520, on 8), each starts on a multiple
 of 8 bytes from there and is known by its header's kind, in any order. A kind that is not there is off. A reader
 steps over one it does not know by the stride the layout gives, and one of a kind no layout has is `BadArgument`.
-All five, with 32 views' occlusion, are 520 + 1,280 bytes of the args block's 4,096. **No code writes or reads them
-yet**: the host writes `frame_record_bytes` 0, `frame_begin` and the packet's frame section take the settings alone,
-and the first task that sends one (S3, or D11c) builds the walk in the core, in `CoreHost` and in the packet.
+All five, with 32 views' occlusion, are 520 + 1,280 bytes of the args block's 4,096. Seam S3 of milestone CM4 built
+their way from the host to a pass (section 27).
 
 #### The sky (`SkyValues`)
 
@@ -5438,17 +5451,17 @@ D13a and the compressed textures' task teach it.
 ### In a worker
 
 Table 32 is a row table, so the packet carries it (`ROW_TABLE_IDS`), and it names no texture: `Decal.material` is a
-row, the same in both cores. The textures the new **records** name are the page's handles and need the mapping
-section 16 describes for columns, when their writers come: `environment_image`, `SkyValues.moon_texture` and
-`milky_way_texture`, `CookieRect.image`, and `Probe.texture` on a core frame. `WORKER_PROTOCOL` is 17
+row, the same in both cores. The textures the new **records** name are the page's handles and are mapped as section 16
+describes for columns (seam S3): `environment_image`, `SkyValues.moon_texture` and `milky_way_texture`,
+`CookieRect.image`. `Probe.texture` on a core frame still needs it, with its writer. `WORKER_PROTOCOL` became 17
 (`core/worker/protocol.ts`): a packet may hold a section of table 32, and the settings in it hold `tier_flags` in
-another place.
+another place. It is 18 since section 27.
 
 ### Left out
 
-- **The passes' names** (91 on), which the survey lists. `render-core/tests/kinds_table.rs` holds the layout's pass
+- **The passes' names** (91 on), which the survey lists, but D15a's `DECALS` (91). `render-core/tests/kinds_table.rs` holds the layout's pass
   names from 80 to those the kinds have, so a name without its kind fails; each kind's task adds its own.
-- **How a frame record is read**, above.
+- **How a frame record is read**: section 27.
 
 **The tests.** `render-abi/tests/revision15_additions.rs` holds each addition to its index, type, heat, group and
 offsets, or its offset, lanes and stride, in the declarations, the generated TypeScript and the C header; that a
@@ -5459,3 +5472,147 @@ capacity's or the diagnostics' stride were changed to say so, each with a commen
 before it (sized by its count, carried to the worker, emptied by a resync, counted in `rows_live_top`), and
 `tests/gpu_textures.rs` that the formats and kinds no task has taught the table are refused. In the host:
 `abi.test.ts` compares the constants with the TypeScript they are taken from.
+
+## 27. The frame's lighting group (CM4, seam S3)
+
+No layout revision: what follows is between the core and its shaders, and the way revision 15's frame records travel.
+A lighting task owns **one shader chunk, one packer and one pass module**, and edits none of the shared files:
+`colour.wgsl`, `lighting/group.wgsl`, `render-shader/src/lighting/`, `render-core/src/passes/lighting/mod.rs`. A frame
+that has none of a feature costs the test of a flag: no texture read, no pass, no pipeline.
+
+### Group 3
+
+One layout for every lit pipeline (`render_shader::lighting::GROUP_LIGHTING_ENTRIES`), one bind group a frame and
+target set, made again only when a texture or buffer in it is another. Every binding is always bound: what a frame has
+not is a stand-in of one texel, or a buffer of zeros.
+
+| Binding | Name | What | Comes from | Stand-in |
+|---|---|---|---|---|
+| 0 | `lighting` | The view's row, 656 bytes, a dynamic offset of 768 a view | The packers | |
+| 1 | `lighting_luts` | The BRDF table (D9b adds the two LTC tables) | Kept | |
+| 2 | `linear_clamp` | Trilinear, clamped: every float texture of the group | Kept | |
+| 3 | `shadows` | The cascaded suns' values | `shadows::receiver` | |
+| 4 | `shadow_cascades` | 2D array, depth | Graph, `names::SHADOW_CASCADES` | The far plane |
+| 5, 6 | `shadow_compare`, `shadow_depth_sampler` | Every shadow map's | Kept | |
+| 7, 8, 9 | `lights`, `clusters`, `light_shadows` | Storage | Graph, `names::{LIGHT_RECORDS, CLUSTERS, LIGHT_SHADOWS}` | Zeros |
+| 10 | `captures` | Storage: probes, planar probes, volumes, cookies, in this order | Graph, `names::CAPTURES` | Zeros |
+| 11, 12 | `spot_shadows`, `point_shadows` | 2D and cube array, depth (R162) | D9a names them in `TEXTURES` | The far plane |
+| 13 | `sky_cube` | The filtered environment | `Given::sky` | Black |
+| 14 | `capture_cubes` | Cube array | Graph, `names::CAPTURE_CUBES` | Black |
+| 15 | `light_atlas` | 2D array: cookies, profiles | Graph, `names::LIGHT_ATLAS` | White |
+| 16 | `screen_light` | 2D array, `rgba16float`, a texel a pixel | Graph, `names::SCREEN_LIGHT` | White |
+| 17 | `screen_bits` | 2D array, `rgba32uint`, a texel a pixel | Graph, `decals::PACKED` | `decals::NEUTRAL` |
+| 18 | `froxels` | 3D | Graph, `names::FROXELS` | (0, 0, 0, 1) |
+| 19 | `irradiance_volume` | 3D | Graph, `names::IRRADIANCE_VOLUME` | (0, 0, 0, 1) |
+
+A module gives an input by making the graph texture or buffer of that name in a pass set up before the colour pass.
+The lit pass of target set `k` takes the texture of its own graph view, else view 0's, but for the two of a texel a pixel,
+which are the set's own or the stand-in. What is filtered outside the graph (`sky`), how many captures there are and
+which layer holds a term of a pixel go through `lighting::Given`, which `passes/mod.rs` hands to `lighting::setup`.
+The group samples **11 textures**, and a device may sample as few as 16 a stage: a material has five.
+
+**The layers of a texel a pixel** (`lighting::ScreenLayers`) are packed in the order of `LightLayer` (`Occlusion`,
+`Contact`, `SunMask`, `ManyDiffuse`, `ManySpecular`, `IndirectDiffuse`, `IndirectSpecular`, `Planar`) and `BitsLayer`
+(`Decals`, `LocalMask`), and −1 where the frame has none. The decals are seen by `setup` itself, a target set. Their
+texture has one layer today: the task that adds `LocalMask` makes it with `ScreenLayers::counts()[1]` of them.
+
+### The row (`LightingRow`, `struct Lighting`)
+
+| Members | Packer (`passes/lighting/`) | Absent |
+|---|---|---|
+| `suns[4]` (direction and radius, radiance, `which`: light row, shadow slot + 1, layers), `ambient_direction`, `ambient_radiance`, `counts.xy` | `lights.rs` (D9a) | A count of 0; black |
+| `clusters`, `cluster_refs`, `cluster_scale`, `counts.z` | `clusters.rs` (D9a) | `CLUSTERED` clear |
+| `environment` (176 bytes: nine harmonics; cosine, sine, intensity, side; the last level) | `environment.rs` (D13a) | `ENVIRONMENT` clear, an intensity of 0 |
+| `captures`, `capture_first` | `captures.rs` (D13b; D13c, D9b) | Counts of 0, flags clear |
+| `fog_colour`, `fog`, `height_fog`, `height_fog_colour`, `fog_light` | `fog.rs` (D12b) | Flags clear |
+| `froxels` | `volumes.rs` (D12a) | `FROXELS` clear |
+| `screen_shadow`, `screen_indirect`, `screen_other` | `screen.rs` | −1 |
+| `rect`, `counts.w` | `setup`: the view's rectangle in its target, its row | |
+
+There is no exposure in it (the tone map's is applied after), and no lighting input is in a pipeline's key but LIGHTMAP.
+
+### The chunks (`shaders/lighting/`), their owners and functions
+
+`colour.wgsl` calls them in the order its head gives. `p` is the pixel, a `LitPoint`. A function that takes `otherwise`
+answers with it where its input is absent, and with its own, or a share of both, where it is there.
+
+| Chunk | Owner | Functions |
+|---|---|---|
+| `group`, `brdf` | Shared | `pixel_of(p) -> vec2i`; the reflectance's terms |
+| `cascades` | D7′, built | `sun_shadow(sun: u32, world: vec3f) -> f32` |
+| `lights` | D9a | `sun_light(at) -> Light`, `cluster_lights(p) -> vec2u`, `local_light(at) -> Light`, `toward_light(p, light) -> Toward`, `light_shadow(p, light, toward) -> f32`, `add_light(p, source, sum)`, `direct_light(p) -> Lobes`, `ambient_light(p) -> Lobes`, `ambient_irradiance(p) -> vec3f` (R159: the ambient light moves from the one to the other) |
+| `local_shadows` | D9a | `local_shadow(p, light, toward) -> f32` |
+| `area` | D9b | `area_form(p, light) -> AreaForm`, `area_lobes(p, form, colour) -> Lobes` |
+| `cookies` | D9b | `light_cookie(p, light, toward) -> vec3f`, `light_profile(light, toward) -> f32` |
+| `ibl` | D13a | `sky_irradiance(normal) -> vec3f`, `sky_radiance(reflection, roughness) -> vec3f` |
+| `captures` | D13b | `probe_radiance(p, reflected, roughness, otherwise) -> vec3f`, `volume_irradiance(p, otherwise) -> vec3f` |
+| `lightmap` | LM | `lightmap_irradiance(p, otherwise) -> vec3f` |
+| `screen` | D11c | `screen_occlusion(p) -> f32`, `specular_occlusion(p, occlusion) -> f32`, `contact_shadow(p, light) -> f32` |
+| | D8b2, D8b3 | `virtual_shadow(p, light) -> f32`, −1 for a light it does not hold |
+| | D8c | `many_lights(p) -> Lobes`, `screen_irradiance(p, otherwise) -> vec3f`, `screen_radiance(p, otherwise) -> vec3f` |
+| | D13c | `planar_reflection(p, otherwise) -> vec3f` |
+| `decals` | D15a, built | `decals_over(texel, surface: DecalSurface) -> DecalSurface`, called by `colour.wgsl`'s `decal_surface(surface, flags, pixel) -> f32` |
+| `fog` | D12b | `distance_fog(colour, p) -> vec3f`, `height_fog(colour, p) -> vec3f`: a blended surface's (R165) |
+| `volumes` | D12a | `froxel_fog(colour, p) -> vec3f`: a blended surface's |
+
+**The decals** are mixed in between `evaluate_surface` and everything else, on a surface that is not blended and whose
+geometry flags have bit 0. They change the base colour, the normal, metal, roughness and the material's occlusion;
+the diffuse albedo and F0 are made again from those, so on a pixel under a decal what a slot after the reflectance
+(`reflectanceFactors`, `fragment.beforeLights`) wrote into the albedo or F0 is lost. A pass that reads the geometry
+pass's normal, reflectivity or albedo asks `decals::patched(graph, name, view)` for the name to read; until one does,
+the graph leaves the patch pass out of every frame.
+
+**The lighting slots** all have a point now. `lightSkip`, `areaLighting`, `areaSpecularFresnel`, `directDiffuse`,
+`directSpecular` and `lightShadow` stand in `add_light` and `light_shadow`, a light each; `lightTotals`, `irradiance`,
+`probeReflection`, `clearcoatRadiance`, `translucencyFront`, `translucencyIrradiance`, `finalDiffuse` and
+`fragment.beforeFinalColor` in `colour`. The two of an area light are placed and do not run until D9b's lights do.
+`GBufferCtx.params` is 0. The core's surface has no coat: a slot's `coat_radiance` is the light the coat reflects,
+added as it is.
+
+### The instance record
+
+160 bytes (R166), `render_shader::geometry::{InstanceValues, write_instance}`:
+
+| Offset | Member | |
+|---|---|---|
+| 0 | `world` | |
+| 64 | `prev_world` | |
+| 128 | `tags.x` | Geometry flags; a skin's first vertex from bit 8 |
+| 132 | `tags.y` | The crossfade, a float's bits |
+| 136 | `tags.z` | The layers, which a light's and a probe's mask are met with |
+| 140 | `tags.w` | `LIT_RECEIVES_SHADOWS` 1, `LIT_LIGHTMAP_ALONE` 2, `LIT_LIGHTMAP` 4, `LIT_LIGHTMAP_DIRECTIONS` 8; from bit 8, five bits: the power of two the lightmap's light is multiplied by |
+| 144 | `lightmap` | The second UV set's scale and offset in the lightmap |
+
+The colour pass has `tags.zw` as the flat varying 2 and the lightmap's place as varying 3. Crowds, terrain and details
+are on every layer and receive shadows.
+
+**LIGHTMAP** (`GeometryVariant`, bit 15, needs the second UV set) adds bindings 22 to 25 to the material's group: the
+light and its sampler, the directions and theirs. Without it a group holds neither. They are the numbers of a
+material's own texture slots 10 and 11, so a surface with a lightmap has six of its own, not eight. On a device with 16 sampled
+textures a draw with the variant and all four maps does not fit beside the group's 11: the plan drops LIGHTMAP from it,
+and it is drawn without its lightmap.
+
+### The frame records' way
+
+Kinds 26 to 32 follow `FrameSettings` (section 26). **The host**: `FrameInputs.records` is a `FrameRecords`
+(`core/frameRecords.ts`), emptied each frame; a row writer's `prepare` asks it for a record's place
+(`settings.records!.add(SKY_VALUES)`) and writes the fields there. **The core**: `FrameContext.records`
+(`scene/records.rs`) answers `one::<SkyValues>()`, `each::<AmbientOcclusion>()`, `has::<R>()`. **In a worker** they
+go in the packet's frame section behind the settings (`WORKER_PROTOCOL` 18; of two merged packets the newer one's), and the
+textures they name are mapped (`RECORD_TEXTURES`). `AmbientOcclusion`, `CookieRect` and `IesProfile` may come several times.
+There is room for 3,432 bytes. A frame is refused whole, `BadArgument`, and says which: an unknown kind, another
+revision, a record cut short, a second one of a kind that comes once, or a length that is not the settings'.
+
+### Room in the graph
+
+The graph has 256 passes. `passes/lighting/room.rs` has a line for each module that is not built yet: the passes it may
+declare, and what in a frame asks for them. `passes_after` leaves those to it, so the shadow passes defer maps before a
+module finds no room. A frame that does not ask keeps the room for its shadow maps. The core's own passes, every line's
+(43) and a pass for each of Ultra's 64 shadow layers are summed when the crate compiles. A module that lands counts its
+own (`Kind::passes_wanted`) and takes its line out.
+
+**The tests.** `render-shader/tests/colour_fragment.rs` runs the whole fragment over a hundred cases against the
+colours it gave before the split, and shows each slot's term and the decals'. `colour_variants.rs` holds the calls'
+order. In `render-core/tests`: `lighting_group.rs` (the group, its stand-ins, a pass's texture in their place, the row),
+`kinds_decals.rs` (the colour pass reads the packed texel, a target set with no decal its stand-in), `frame_records.rs`,
+`kinds_pilot.rs` (the room). `core/frameRecords.test.ts` and `CoreHost.test.ts` hold the host's half.

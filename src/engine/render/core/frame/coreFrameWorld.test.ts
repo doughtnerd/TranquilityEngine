@@ -138,7 +138,7 @@ const EVERYTHING_HELD = [
   "lights2dVolumes",
   "particles",
   "lines",
-  "decals",
+  // (decals are drawn: task D15a)
   // (a terrain and its details are drawn: task D17a, parts 1 and 2)
   "water",
   "probeVolumes",

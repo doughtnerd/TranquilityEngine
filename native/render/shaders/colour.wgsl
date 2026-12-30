@@ -125,13 +125,52 @@ fn slots_pixel(p: LitPoint) -> PixelCtx {
 }
 #endif
 
+#ifndef BLENDED
+// The geometry flags' bit of a surface that takes decals (render/geometryFlags.ts; a renderer that refuses them has it
+// off in its records).
+const RECEIVES_DECALS: u32 = 1u;
+
+// The packed texel of a pixel no decal is on (`decals::NEUTRAL`).
+const DECALS_NEUTRAL: vec4u = vec4u(0xff000000u, 0xffffffffu, 0u, 0xff000000u);
+
+// Mixes the decals at `pixel` into `surface`, before anything is made of it, and into its occlusion, which is the
+// answer (1: a material has none of its own yet). `flags`: the geometry flags. What is made of the base colour and the
+// metal is made again, so under a decal what a slot wrote into the diffuse albedo or F0 themselves is not kept.
+fn decal_surface(surface: ptr<function, Surface>, flags: u32, pixel: vec2i) -> f32 {
+    if ((flags & RECEIVES_DECALS) == 0u || lighting.screen_other.y < 0) {
+        return 1.0;
+    }
+    let texel = textureLoad(screen_bits, pixel, lighting.screen_other.y, 0);
+    if (all(texel == DECALS_NEUTRAL)) {
+        return 1.0;
+    }
+    let made = decals_over(texel, DecalSurface((*surface).base_colour, (*surface).normal, (*surface).metal, 1.0, (*surface).roughness));
+    (*surface).base_colour = made.base_colour;
+    (*surface).normal = made.normal;
+    (*surface).metal = made.metal;
+    (*surface).micro_surface = surface_micro_surface(made.roughness);
+    (*surface).roughness = 1.0 - (*surface).micro_surface;
+    (*surface).albedo = surface_albedo(made.base_colour, made.metal, material.extra.y);
+    (*surface).f0 = surface_f0(made.base_colour, made.metal, material.extra.y);
+    return made.occlusion;
+}
+#endif
+
 // The lit colour of the pixel, linear HDR, alpha the surface's (1 for an opaque surface and a kept cutout pixel). A
 // cutout's pixel that fails its test is discarded by `evaluate_surface`.
 @fragment
 fn colour(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     // 1. The surface.
     var surface = evaluate_surface(in, front);
-    decal_surface(&surface, vec2i(in.position.xy));
+    var own_occlusion = 1.0;
+#ifndef BLENDED
+#ifdef NORMAL_MAP_OBJECT_SPACE
+    let flags = u32(in.object_x.w);
+#else
+    let flags = in.flags;
+#endif
+    own_occlusion = decal_surface(&surface, flags, vec2i(in.position.xy));
+#endif
     var p: LitPoint;
     p.position = in.world_position;
     p.normal = surface.normal;
@@ -146,7 +185,7 @@ fn colour(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
     p.f0 = surface.f0;
     p.f90 = surface.f90;
     p.emissive = surface.emissive;
-    p.occlusion = 1.0;
+    p.occlusion = own_occlusion;
     p.layers = in.lit.x;
     p.lit = in.lit.y;
 #ifdef LIGHTMAP

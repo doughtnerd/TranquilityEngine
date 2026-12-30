@@ -705,7 +705,7 @@ impl Watched {
         std::mem::take(&mut self.writes)
     }
 
-    /// The geometry passes recorded since the last call.
+    /// The geometry passes, and the decals', recorded since the last call.
     pub fn take(&mut self) -> Vec<SeenPass> {
         std::mem::take(&mut self.passes)
     }
@@ -899,8 +899,9 @@ impl Device for Watched {
     ) -> DeviceResult<()> {
         quiet(|| {
             let kept = match desc.label {
-                PASS_LABEL => Some(&mut self.passes),
                 LIT_LABEL => Some(&mut self.lit),
+                PASS_LABEL => Some(&mut self.passes),
+                label if label.starts_with("decals/") => Some(&mut self.passes),
                 _ => None,
             };
             if let Some(kept) = kept {

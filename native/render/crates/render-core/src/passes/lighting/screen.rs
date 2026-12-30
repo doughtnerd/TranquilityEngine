@@ -23,10 +23,11 @@ pub enum LightLayer {
     Planar,
 }
 
-/// A term in a layer of `screen_bits` (`Rgba32Uint`; `graph::names::SCREEN_BITS`).
+/// A term in a layer of `screen_bits` (`Rgba32Uint`; `kinds::decals::PACKED`, which the decals' resolve makes with
+/// one layer. The task that brings the local mask makes it with [`ScreenLayers::counts`]' second number of layers).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BitsLayer {
-    /// The resolved decals (D15a; ADR 0785).
+    /// The resolved decals (D15a; ADR 0785), by target set: `super::setup` puts them in.
     Decals,
     /// The local lights' mask of the virtual shadow map (D8b).
     LocalMask,

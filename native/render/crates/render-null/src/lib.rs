@@ -151,7 +151,7 @@ use render_device::textures::{texture_check, view_check};
 use render_device::timing::{TimingRing, QUERIES_PER_FRAME, QUERY_BYTES, TIMING_FRAMES};
 use render_device::{
     buffer_usage, texture_usage, BindGroupDesc, BindGroupEntry, BindGroupId, BindGroupLayoutDesc,
-    BindGroupLayoutId, BufferCopy, BufferDesc, BufferId, BufferShape, Caps, ColorLoad,
+    BindGroupLayoutId, Blend, BufferCopy, BufferDesc, BufferId, BufferShape, Caps, ColorLoad,
     ComputeCommand, ComputePassDesc, ComputePipelineDesc, ComputePipelineId, CopyTarget, CullMode,
     DepthLoad, DepthState, Device, DeviceError, DeviceResult, EncoderId, FrontFace, IndexFormat,
     PassCommand, PipelineId, PipelineState, Readback, ReadbackDesc, ReadbackId, ReadbackState,
@@ -395,6 +395,8 @@ pub struct PipelineRecord {
     pub color_targets: u32,
     /// Each colour target's format, in order.
     pub color_formats: Vec<TextureFormat>,
+    /// How each colour target is blended, in order; `None` for one the fragment replaces.
+    pub color_blends: Vec<Option<Blend>>,
     pub samples: u32,
     pub state: PipelineState,
 }
@@ -1486,6 +1488,7 @@ impl Device for NullDevice {
                 depth: desc.depth,
                 color_targets: desc.color_targets.len() as u32,
                 color_formats: desc.color_targets.iter().map(|t| t.format).collect(),
+                color_blends: desc.color_targets.iter().map(|t| t.blend).collect(),
                 samples: desc.samples,
                 state: PipelineState::Pending,
             },

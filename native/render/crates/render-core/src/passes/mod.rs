@@ -503,6 +503,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                     &scene::own_targets(frame, graph.surface_size()),
                     shadows::receiver(&state.shadows),
                     lighting::Given::default(),
+                    graph,
                     frame,
                 );
                 colour::setup(&mut state.colour, &state.scene, graph, frame, pipelines)

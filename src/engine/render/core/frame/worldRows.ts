@@ -718,6 +718,8 @@ class WorldRows implements RowWriter {
       let flags: number = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN;
       if (r.castShadows) flags |= BATCH_FLAGS.CAST_SHADOW;
       if (r.receiveShadows) flags |= BATCH_FLAGS.RECEIVE_SHADOW;
+      // (K76) the "takes decals" bit is a draw's, so a renderer that refuses them draws from batches of its own
+      if (!r.receiveDecals) flags |= BATCH_FLAGS.REFUSES_DECALS;
       for (let i = 0; i < sources.length; i++) {
         const src = sources[i]!;
         const run = this.runFor(r, src, slots);
@@ -1172,7 +1174,7 @@ class WorldRows implements RowWriter {
       run = { key, surfaces: IMPOSTOR_SURFACES, paths: IMPOSTOR_PATHS, states: IMPOSTOR_STATES, transparent: false, hides: IMPOSTOR_HIDES, opaque: false, code: new Uint32Array(4), clustered: 0, clusteredAt: -1, clusteredMesh: "", binned: 0, handles: [material], users: 0, impostor };
       this.runs.set(key, run);
     }
-    const own = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN | BATCH_FLAGS.IMPOSTOR | BATCH_FLAGS.FADE | (flags & BATCH_FLAGS.RECEIVE_SHADOW);
+    const own = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN | BATCH_FLAGS.IMPOSTOR | BATCH_FLAGS.FADE | (flags & (BATCH_FLAGS.RECEIVE_SHADOW | BATCH_FLAGS.REFUSES_DECALS));
     return this.batchFor(impostor.card, run, own);
   }
 

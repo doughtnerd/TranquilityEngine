@@ -15,7 +15,7 @@ use render_abi::tables::{fog_flags, fog_mode, frame_flags, material_surface};
 use render_abi::FrameSettings;
 use render_core::graph::spec::{Bind, Binding, Create, Dispatch, Made, PassSpec, Source, Step};
 use render_core::graph::{names, BufferDecl, TextureDecl};
-use render_core::passes::kinds::{And, BuiltIn, Kinds};
+use render_core::passes::kinds::{decals, And, BuiltIn, Kinds};
 use render_core::pipeline::keys::Pass;
 use render_device::{
     BindGroupEntry, BindGroupId, BindingResource, Device, PassCommand, TextureFormat, TextureViewDimension,
@@ -250,13 +250,13 @@ const fn stored(at: u32, name: &'static str, format: TextureFormat, dimension: T
 static SCREENS: PassSpec<'static> = PassSpec {
     creates: &[
         made(names::SCREEN_LIGHT, TextureDecl::fixed(RGBA16, 16, 8).layers(3)),
-        made(names::SCREEN_BITS, TextureDecl::fixed(BITS, 16, 8).layers(2)),
+        made(decals::PACKED, TextureDecl::fixed(BITS, 16, 8).layers(2)),
         made(names::FROXELS, TextureDecl::fixed(RGBA16, 16, 8).volume(32)),
         made(names::IRRADIANCE_VOLUME, TextureDecl::fixed(RGBA16, 8, 8).volume(8)),
     ],
     bindings: &[
         stored(0, names::SCREEN_LIGHT, RGBA16, TextureViewDimension::D2Array),
-        stored(1, names::SCREEN_BITS, BITS, TextureViewDimension::D2Array),
+        stored(1, decals::PACKED, BITS, TextureViewDimension::D2Array),
         stored(2, names::FROXELS, RGBA16, TextureViewDimension::D3),
         stored(3, names::IRRADIANCE_VOLUME, RGBA16, TextureViewDimension::D3),
     ],
@@ -332,7 +332,7 @@ fn what_a_pass_makes_under_a_shared_name_is_bound_in_its_stand_ins_place_and_mak
             &SCREENS,
             &[
                 (bind::SCREEN_LIGHT, names::SCREEN_LIGHT),
-                (bind::SCREEN_BITS, names::SCREEN_BITS),
+                (bind::SCREEN_BITS, decals::PACKED),
                 (bind::FROXELS, names::FROXELS),
                 (bind::IRRADIANCE_VOLUME, names::IRRADIANCE_VOLUME),
             ][..],

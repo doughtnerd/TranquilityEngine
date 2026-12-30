@@ -84,6 +84,8 @@ mod crowd_animated;
 mod crowd_cards;
 mod crowd_shadow_cull;
 mod crowds;
+/// The decals' DBuffer: the graph names the passes after it read (its packed texel, the patched targets).
+pub mod decals;
 mod hair_prepass;
 mod impostors;
 mod instance_cull;
@@ -119,6 +121,7 @@ pub use crowd_animated::CrowdAnimated;
 pub use crowd_cards::CrowdCards;
 pub use crowd_shadow_cull::CrowdShadowCull;
 pub use crowds::Crowds;
+pub use decals::Decals;
 pub use hair_prepass::HairPrepass;
 pub use impostors::Impostors;
 pub use instance_cull::InstanceCull;
@@ -182,11 +185,14 @@ pub mod key {
     pub const STATIC_BLOCKS: u8 = 15;
     /// Reserved for D24, wave 1, unused by the ruling, as [`STATIC_BLOCKS`].
     pub const HLOD_PROXIES: u8 = 16;
+    /// D15a (CM4): the decals' DBuffer. It draws in passes of its own and hands no record to the scene's (no draw is
+    /// keyed by it: the number holds its place, as [`PYRAMID`]'s).
+    pub const DECALS: u8 = 17;
     /// The first number a kind outside the engine's table takes.
     pub const OUTSIDE_FIRST: u8 = 32;
 
     /// Every name above with its number: what a table of kinds is checked against.
-    pub const RESERVED: [(&str, u8); 17] = [
+    pub const RESERVED: [(&str, u8); 18] = [
         ("mesh", MESH),
         ("skin", SKIN),
         ("clusterShadowCull", CLUSTER_SHADOW_CULL),
@@ -204,6 +210,7 @@ pub mod key {
         ("crowdCards", CROWD_CARDS),
         ("staticBlocks", STATIC_BLOCKS),
         ("hlodProxies", HLOD_PROXIES),
+        ("decals", DECALS),
     ];
 
     // each number once, in order, below the outside kinds'
@@ -1419,6 +1426,7 @@ pub type BuiltIn = kinds![
     CrowdCards,        // D8c′: the impostor cards' draws; no pass, no keys of its own
     Terrain,           // D17a
     TerrainDetails,    // D17a
+    Decals,            // D15a (CM4): after the geometry pass and its late pass, before the colour pass; no draw record
     HairPrepass,       // D18′: before the colour pass
     Impostors,         // D14: the impostor batches' ranges, claimed before the mesh kinds; a stub (S0i)
     Objects,           // the per-object meshes; a static block's and an HLOD proxy's rows (D24)

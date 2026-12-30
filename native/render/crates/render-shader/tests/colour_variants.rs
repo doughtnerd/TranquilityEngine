@@ -221,19 +221,23 @@ fn the_chunks_are_called_in_the_order_of_the_terms() {
     let blended = [&variant.defines()[..], &[Define::on("BLENDED")]].concat();
     let text = compose(COLOUR, COLOUR_SOURCE, &blended, &LIBRARY[..]).unwrap().into_text();
     validated("a blended surface", &text);
-    let in_order = |function: &str, calls: &[&str]| {
-        let body = body(&text, function);
+    // an opaque surface takes the decals first and is fogged by a pass of its own (ruling R165); a blended one takes none
+    let opaque = colour::compose(variant).unwrap().into_text();
+    let in_order_of = |text: &str, function: &str, calls: &[&str]| {
+        let body = body(text, function);
         let mut from = 0;
         for call in calls {
             let at = body[from..].find(call).unwrap_or_else(|| panic!("{function}: {call} is not after what comes before it"));
             from += at + call.len();
         }
     };
+    let in_order = |function: &str, calls: &[&str]| in_order_of(&text, function, calls);
+    in_order_of(&opaque, "colour", &["evaluate_surface(in, front)", "decal_surface(&surface,", "p.normal = surface.normal", "direct_light(p)"]);
+    assert!(!text.contains("decal_surface("));
     in_order(
         "colour",
         &[
             "evaluate_surface(in, front)",
-            "decal_surface(&surface,",
             "direct_light(p)",
             "ambient_light(p)",
             "many_lights(p)",
@@ -270,7 +274,5 @@ fn the_chunks_are_called_in_the_order_of_the_terms() {
         ],
     );
     in_order("light_shadow", &["virtual_shadow(p, light)", "sun_shadow(", "local_shadow(", "contact_shadow(p, light)"]);
-    // an opaque surface is fogged by a pass of its own (ruling R165)
-    let opaque = colour::compose(variant).unwrap().into_text();
     assert!(!body(&opaque, "colour").contains("_fog("));
 }

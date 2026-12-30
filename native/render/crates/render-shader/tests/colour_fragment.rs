@@ -176,8 +176,8 @@ fn view_words() -> Vec<u32> {
     out.map(f32::to_bits).to_vec()
 }
 
-fn material_words() -> Vec<u32> {
-    let values = MaterialValues {
+fn material() -> MaterialValues {
+    MaterialValues {
         base_colour: [0.75, 0.5, 0.25, 1.0],
         emissive: [0.0625, 0.03125, 0.125],
         metal: 0.375,
@@ -188,14 +188,17 @@ fn material_words() -> Vec<u32> {
         dielectric_f0: MaterialValues::DIELECTRIC_F0,
         uv_transform: [1.0, 1.0, 0.0, 0.0],
         uv_turn: [0.0, 0.0],
-    };
+    }
+}
+
+fn material_words(values: &MaterialValues) -> Vec<u32> {
     let mut out = [0.0; MATERIAL_BYTES / 4];
     values.write(&mut out);
     out.map(f32::to_bits).to_vec()
 }
 
 /// The words of the fragment's parameter `name`.
-fn varying(name: &str, scalars: usize, front: bool) -> Vec<u32> {
+fn varying(name: &str, scalars: usize, front: bool, flags: u32) -> Vec<u32> {
     let floats: &[f32] = match name {
         "position" => &[320.5, 180.5, 0.25, 1.0],
         "world_position" => &[0.5, 1.25, 0.5],
@@ -206,8 +209,7 @@ fn varying(name: &str, scalars: usize, front: bool) -> Vec<u32> {
         "colour" => &[0.875, 0.75, 0.625, 1.0],
         "tangent" => &[0.8, 0.0, 0.6, 1.0],
         "front" => return vec![u32::from(front)],
-        // what no term reads
-        "flags" => return vec![0],
+        "flags" => return vec![flags],
         "lit" => return vec![1, 0],
         other => panic!("{other}: a varying of {scalars} scalars this file has no value for"),
     };
@@ -217,17 +219,40 @@ fn varying(name: &str, scalars: usize, front: bool) -> Vec<u32> {
 
 /// The words of the colour the fragment of `text` gives with the row `row`, and the bindings of group 3 it sampled.
 fn shaded(text: &str, front: bool, row: &LightingRow, shadows: &ShadowsInputs) -> (Vec<u32>, Vec<u32>) {
+    shaded_under(text, front, row, shadows, &Under { flags: 0, decals: [0; 4], material: material() })
+}
+
+/// The surface's own half of a case.
+struct Under {
+    /// The instance's geometry flags.
+    flags: u32,
+    /// The decals' packed texel at the pixel.
+    decals: [u32; 4],
+    material: MaterialValues,
+}
+
+fn shaded_under(
+    text: &str,
+    front: bool,
+    row: &LightingRow,
+    shadows: &ShadowsInputs,
+    under: &Under,
+) -> (Vec<u32>, Vec<u32>) {
     // a module of its own a case: the evaluator keeps every value it made
     let mut module = Evaluator::new(text);
     let read = Rc::new(RefCell::new(Vec::new()));
     let seen = read.clone();
+    let decals = under.decals;
     module.textures(move |read| {
         if read.group == 3 {
             seen.borrow_mut().push(read.binding);
         }
+        if (read.group, read.binding) == (3, bind::SCREEN_BITS) {
+            return decals;
+        }
         texel(read)
     });
-    for (name, mut value) in [("view", view_words()), ("material", material_words())] {
+    for (name, mut value) in [("view", view_words()), ("material", material_words(&under.material))] {
         value.truncate(module.words_of(name).expect("a block of the template"));
         module.bind(name, value);
     }
@@ -238,7 +263,7 @@ fn shaded(text: &str, front: bool, row: &LightingRow, shadows: &ShadowsInputs) -
     let arguments: Vec<u32> = module
         .parameters("colour")
         .iter()
-        .flat_map(|(name, scalars)| varying(name, *scalars, front))
+        .flat_map(|(name, scalars)| varying(name, *scalars, front, under.flags))
         .collect();
     let colour = module.call("colour", &arguments).into_iter().map(word).collect();
     let mut read = read.take();
@@ -293,6 +318,51 @@ fn text_with(code: &[(&'static str, &'static str, &'static [&'static str])]) -> 
     let request =
         Request { template: &COLOUR, defines: &defines, hooks: &Hooks::NONE, key: &ShaderKey::default() };
     shaders.compose(&request).unwrap_or_else(|error| panic!("{error}")).into_text()
+}
+
+/// A surface under a decal is lit as the material with the decal's values is; one that takes none, a frame with none
+/// and a pixel with none are lit as they were, the first two without a read.
+#[test]
+fn the_decals_are_mixed_into_the_surface_before_it_is_lit() {
+    const TAKES_DECALS: u32 = 1;
+    const NEUTRAL: [u32; 4] = [0xff00_0000, 0xffff_ffff, 0, 0xff00_0000];
+    // a base colour of (1, 0, 1), no metal, an occlusion of 128 / 255, all rough, all of it the decal's
+    const COVERING: [u32; 4] = [0x00ff_00ff, 0xffff_ffff, 0, 0x00ff_8000];
+    let (_, bits, front, above) = SURFACES[1];
+    let sunny = Lights { radiance: [2.5, 2.25, 1.75], specular: true, ambient: [0.0; 3], shadow: 0 };
+    let nothing = ShadowsInputs::default();
+    let absent = sunny.row(above);
+    let mut held = absent;
+    held.screen_other[1] = 0;
+    let of = |text: &str, row: &LightingRow, flags, decals, material| {
+        shaded_under(text, front, row, &nothing, &Under { flags, decals, material })
+    };
+    let text = text_of(bits);
+    let bare = shaded(&text, front, &absent, &nothing);
+    assert_eq!(of(&text, &absent, TAKES_DECALS, COVERING, material()), bare, "a frame with none");
+    assert_eq!(of(&text, &held, 0, COVERING, material()), bare, "a surface that takes none");
+    let (colour, read) = of(&text, &held, TAKES_DECALS, NEUTRAL, material());
+    assert_eq!((colour, read), (bare.0.clone(), vec![bind::LUTS, bind::SCREEN_BITS]), "a pixel with none");
+
+    let painted = MaterialValues { base_colour: [1.0, 0.0, 1.0, 1.0], metal: 0.0, roughness: 1.0, ..material() };
+    let floats = |words: Vec<u32>| [0, 1, 2].map(|at| f32::from_bits(words[at]));
+    let close = |got: [f32; 3], wanted: [f32; 3]| {
+        let near = got.iter().zip(wanted).all(|(got, wanted)| (got - wanted).abs() < 2e-6);
+        assert!(near, "{got:?}, not {wanted:?}");
+    };
+    let covered = floats(of(&text, &held, TAKES_DECALS, COVERING, material()).0);
+    let wanted = floats(of(&text, &absent, 0, NEUTRAL, painted).0);
+    close(covered, wanted);
+    assert!((0..3).any(|at| (covered[at] - f32::from_bits(bare.0[at])).abs() > 0.05), "it shows");
+
+    // its occlusion darkens the indirect light alone: a unit of irradiance, which the albedo makes of it
+    let lit_all_round = text_with(&[("irradiance", "env.env_irradiance += vec3f(1.0);", &["env_irradiance"])]);
+    let indirect = |decals, material| {
+        let with = floats(of(&lit_all_round, &held, TAKES_DECALS, decals, material).0);
+        let without = floats(of(&text, &held, TAKES_DECALS, decals, material).0);
+        [0, 1, 2].map(|at| with[at] - without[at])
+    };
+    close(indirect(COVERING, material()), indirect(NEUTRAL, painted).map(|light| light * 128.0 / 255.0));
 }
 
 /// Code in each of the lighting's slots moves the term the slot is for, and no other: what each leaves is known from the

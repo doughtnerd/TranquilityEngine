@@ -51,7 +51,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "skinnedSprites", what: "skinned 2D sprites", task: "D16" },
   { key: "lights2dVolumes", what: "2D lights", task: "D16" },
   { key: "lines", what: "lines and trails", task: "D15b" },
-  { key: "decals", what: "decals", task: "D15a" },
   // The render host's services, where a feature reaches them directly (only the backend's own drawers do today).
   { key: "featureDrawables", what: "drawables a render feature makes", task: "F3" },
   { key: "featureMeshes", what: "meshes a render feature builds", task: "F3" },

@@ -27,6 +27,10 @@
 // `collect` returns): a camera is its own set k when present drew `own<k>.finish` at that camera's rectangle. The page
 // pairs nothing; compare.mjs `coreViews` does, from these draws and the held cameras' rectangles.
 //
+// THE DECALS (`passes/kinds/decals/`) write the geometry pass's normal, reflectivity and albedo again with themselves in
+// them, as `decalsPatch/target/decals.<name>`: filed as `surface.decals.<name>` beside the geometry pass's own, and
+// compare.mjs takes them in their place (`DECAL_TARGETS`).
+//
 // A target the frame does not make yet is simply not in the capture; the comparison reports it as a row.
 
 /**
@@ -45,7 +49,7 @@ export function installCoreCapture(g) {
     return;
   }
   const COPY_SRC = 0x01, RENDER_ATTACHMENT = 0x10, MAP_READ = 0x0001, COPY_DST = 0x0008;
-  const TEXEL_BYTES = { r32float: 4, rg32float: 8, rgba32float: 16, depth32float: 4, r16float: 2, rg16float: 4, rgba16float: 8, r8unorm: 1, rg8unorm: 2, rgba8unorm: 4, "rgba8unorm-srgb": 4, bgra8unorm: 4, "bgra8unorm-srgb": 4 };
+  const TEXEL_BYTES = { r32float: 4, rg32float: 8, rgba32float: 16, rgba32uint: 16, depth32float: 4, r16float: 2, rg16float: 4, rgba16float: 8, r8unorm: 1, rg8unorm: 2, rgba8unorm: 4, "rgba8unorm-srgb": 4, bgra8unorm: 4, "bgra8unorm-srgb": 4 };
   // `<pass>/target/<name>` (the shared set) or `<pass>/target.<k>/<name>` (own set k)
   const TARGET_LABEL = /^([^/]+)\/target(?:\.([1-9]\d*))?\/(.+)$/;
   const MAX_PASSES = 2000;

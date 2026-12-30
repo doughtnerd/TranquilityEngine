@@ -44,8 +44,6 @@ pub const LIGHT_ATLAS: &str = "lighting.light_atlas";
 /// What a pass worked out a pixel, `Rgba16Float` (a 2D array): occlusion, contact shadows, a virtual map's mask, many
 /// lights, global illumination, planar reflections.
 pub const SCREEN_LIGHT: &str = "lighting.screen_light";
-/// Packed texels a pixel, `Rgba32Uint` (a 2D array): the resolved decals, a virtual map's local mask.
-pub const SCREEN_BITS: &str = "lighting.screen_bits";
 /// The fog's froxels, integrated from the eye, `Rgba16Float` (3D).
 pub const FROXELS: &str = "lighting.froxels";
 /// The probe volumes' atlas, `Rgba16Float` (3D).

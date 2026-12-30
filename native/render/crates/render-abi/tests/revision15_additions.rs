@@ -319,6 +319,7 @@ const BITS: &[(u32, &str, &str, u32)] = &[
     (1, "decal_flags", "AFFECTS_ALBEDO", 0x4),
     (1, "decal_flags", "AFFECTS_NORMAL", 0x8),
     (1, "decal_flags", "AFFECTS_MASK", 0x10),
+    (1, "decal_flags", "MASK_OCCLUSION", 0x20),
     (3, "tier_flags", "AMBIENT_OCCLUSION", 0x20),
     (3, "tier_flags", "VIRTUAL_SHADOWS", 0x40),
     (3, "tier_flags", "GLOBAL_ILLUMINATION", 0x80),
@@ -643,5 +644,5 @@ fn a_host_that_says_nothing_writes_zeros() {
 fn a_module_of_revision_14_is_another_version() {
     assert_ne!(ABI_VERSION, REVISION_14);
     // the `ABI_VERSION` `layouts.md` names, which `layouts_doc.rs` compares
-    assert_eq!(ABI_VERSION, 0x893a_b733);
+    assert_eq!(ABI_VERSION, 0x8653_244d);
 }

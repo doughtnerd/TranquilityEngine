@@ -535,6 +535,8 @@ export class StaticBlockRows implements StaticBlockSink {
     let batchFlags: number = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN;
     if (casts) batchFlags |= BATCH_FLAGS.CAST_SHADOW;
     if (receives) batchFlags |= BATCH_FLAGS.RECEIVE_SHADOW;
+    // (K76) as a renderer that refuses decals: batches of its own, and never a cluster's
+    if (flags & DRAW_FLAGS.NO_DECALS) batchFlags |= BATCH_FLAGS.REFUSES_DECALS;
     let drawFlags: number = DRAWABLE_FLAGS.LIVE | DRAWABLE_FLAGS.VISIBLE;
     if (role !== OCCLUSION_ROLE_NONE) drawFlags |= DRAWABLE_FLAGS.OCCLUDABLE;
     if (casts) drawFlags |= DRAWABLE_FLAGS.CAST_SHADOW;

@@ -135,7 +135,7 @@ function cell(key: number, origin: readonly [number, number, number], loaded = f
     floats.set([1, 0, 0, r * 2, 0, 1, 0, 0.5, 0, 0, 1, 3], o + STATIC_ROW.MATRIX);
   }
   words[STATIC_ROW.FLAGS] = DRAW_FLAGS.CASTS | DRAW_FLAGS.RECEIVES | (2 << DRAW_FLAGS.LAYER_SHIFT) | (1 << DRAW_FLAGS.OCCLUSION_SHIFT);
-  words[STATIC_ROW.WORDS + STATIC_ROW.FLAGS] = DRAW_FLAGS.MATERIAL_SET;
+  words[STATIC_ROW.WORDS + STATIC_ROW.FLAGS] = DRAW_FLAGS.MATERIAL_SET | DRAW_FLAGS.NO_DECALS;
   words[STATIC_ROW.WORDS + STATIC_ROW.MATERIAL] = 0; // material set 0
   return {
     key,
@@ -180,6 +180,8 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     const batch = (row: number): number => d.levelBatch[row * 8]!;
     expect(b.flags[batch(r0)]! & (BATCH_FLAGS.CAST_SHADOW | BATCH_FLAGS.RECEIVE_SHADOW | BATCH_FLAGS.GPU_CULLED)).toBe(BATCH_FLAGS.CAST_SHADOW | BATCH_FLAGS.RECEIVE_SHADOW | BATCH_FLAGS.GPU_CULLED);
     expect(b.flags[batch(r2)]! & (BATCH_FLAGS.CAST_SHADOW | BATCH_FLAGS.RECEIVE_SHADOW)).toBe(0);
+    // (K76) row 1's renderer refuses decals; the others take them
+    expect([r0, r1, r2].map((r) => b.flags[batch(r)]! & BATCH_FLAGS.REFUSES_DECALS)).toEqual([0, BATCH_FLAGS.REFUSES_DECALS, 0]);
     expect(batch(r1)).not.toBe(batch(r2));
     expect(d.matFirst[r1]).not.toBe(d.matFirst[r2]);
     expect(d.casterBatch[r0 * 8]).toBe(batch(r0));
