@@ -1,8 +1,14 @@
 /**
  * @internal The core's visibility answer on the core frame's path (ADR 0834; task F3, `core-frame.md` §5.4: "the
  * readers of Babylon's `hidden` answer ... reading the core's"): what the scripts' questions about visibility
- * (`LODGroup.visibility`, and the readers that ask whether a renderer was drawn) read for a World on the core frame,
- * where no visibility service runs.
+ * (`LODGroup.visibility`, and the readers that ask whether a renderer was drawn) read for a World on the core frame.
+ *
+ * **Beside the visibility service** (`visibility/service.ts`, which a World with an `LODGroup` has on this path too):
+ * while this answer is there the service selects nothing of itself. It selects each frame before the first planned
+ * frame, and again from when the World is let go or the core started again until the next one. Through a lost device
+ * alone the answer stays, the last planned frame's, until the replacement's first frame. The service still selects when
+ * something reads it: a group with no member in a group row (null here), the Inspector's occlusion role, and an
+ * Animator whose `lodMetric` is "lodGroup", which wants this frame's level before the core has planned it.
  *
  * **What the answer is.** After `plan`, the cull has set bit `v` of a drawable row's `vis_mask` (a core-written column
  * of the drawable table) for each view row `v` whose frustum holds its box (`render-core/src/cull/mod.rs`, which
@@ -14,7 +20,7 @@
  *
  * **A group** (layout revision 9): the LOD stage answers each group row in the frame's main view into the LOD group
  * table's core columns `level` (255: LOD-culled) and `hidden` (1 off screen, 2 occluded, written by the occlusion
- * stage), as the visibility service's `levelOf` and `visibilityOf` answer (`visibility/service.ts:282-299`). A group's
+ * stage), as the visibility service's `levelOf` and `visibilityOf` answer (`visibility/service.ts`). A group's
  * row is its members' drawables' `lod_group`. {@link CoreVisibility.groupLevel} reads `level`;
  * {@link CoreVisibility.groupVisibility} reads `hidden` and `level` first ("occluded", "offScreen", "lodCulled"), then
  * the cull's answer for its members ("drawn" or "offScreen"). On a frame with no main view the stage writes level 0

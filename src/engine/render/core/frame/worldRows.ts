@@ -9,8 +9,9 @@
  * made with its node as owner and placed with its node's world matrix (`Transforms.writeWorld`, doubles, the core
  * rebases them). Its flags: `LIVE`; `VISIBLE` while active and enabled; `OCCLUDABLE` unless its occlusion is "none";
  * `CAST_SHADOW` and `RECEIVE_SHADOW` as it says. Its layers: its node's layer's bit. No visibility slot
- * (`NO_VIS_SLOT`): the core frame has no visibility service, so a row with no LOD group draws its level 0, which is
- * how a World with no LOD group is listed (gap G7). Its LOD group: `lodRows.ts`'s row for the group it belongs to.
+ * (`NO_VIS_SLOT`): the core frame draws nothing by the visibility service (`visibilityAnswer.ts` says when that still
+ * selects), so a row with no LOD group draws its level 0, which is how a World with no LOD group is listed (gap G7).
+ * Its LOD group: `lodRows.ts`'s row for the group it belongs to.
  * These are the `Synced` logic of `render/babylon/meshes.ts` and the row logic of `render/babylon/coreMeshRows.ts`,
  * ported as calls into the core's `DrawableWriter`.
  *
