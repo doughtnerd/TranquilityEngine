@@ -999,6 +999,8 @@ pub struct DepthState {
 pub enum BlendFactor {
     Zero,
     One,
+    /// What the target holds, channel by channel (`dst`): with [`BlendFactor::Zero`] for the other, a multiply.
+    Dst,
     SrcAlpha,
     OneMinusSrcAlpha,
     DstAlpha,

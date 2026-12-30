@@ -347,6 +347,27 @@ describe("the World's rows on the core frame (task F3)", () => {
     expect(reused).toBeGreaterThan(0);
   });
 
+  it("gives a renderer that refuses decals a batch of its own over the same material row, at once when it is switched (K76)", async () => {
+    const world = World.require();
+    const { a, b } = scene();
+    b.receiveDecals = false;
+    const s = await start(world);
+    await frames(s, world, 2);
+    const batch = (r: MeshRenderer): number => host!.table(DRAWABLE).levelBatch[rowOf(r) * 8]!;
+    const refuses = (r: MeshRenderer): boolean => (host!.table(BATCH).flags[batch(r)]! & BATCH_FLAGS.REFUSES_DECALS) !== 0;
+    expect([refuses(a), refuses(b)]).toEqual([false, true]);
+    expect(batch(a)).not.toBe(batch(b));
+    const d = host!.table(DRAWABLE);
+    expect(d.matFirst[rowOf(b)]).toBe(d.matFirst[rowOf(a)]);
+    b.receiveDecals = true;
+    a.receiveDecals = false;
+    await frames(s, world, 2);
+    expect([refuses(a), refuses(b)]).toEqual([true, false]);
+    a.receiveDecals = true;
+    await frames(s, world, 3);
+    expect(batch(a)).toBe(batch(b));
+  });
+
   it("gives a renderer's overridden slot a material row of its own, keyed by the material port's slot key", async () => {
     const world = World.require();
     const { a, b } = scene();

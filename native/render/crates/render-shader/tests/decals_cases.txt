@@ -1,0 +1,217 @@
+# Written by src/engine/render/core/frame/decalPackingCases.test.ts from decalPacking.ts: words in hexadecimal.
+case the packed texel
+call pack_planes: 0 0 0 3f800000 0 0 0 3f800000 0 0 0 3f800000 3f800000 3f800000 3f800000 3f800000: ff000000 ffffffff 0 ff000000
+call decal_albedo: ff000000: 0 0 0 3f800000
+call decal_tint: ffffffff: 3f800000 3f800000 3f800000
+call decal_normal: ffffffff 0: 80000000 80000000 80000000 3f800000
+call decal_mask: ff000000: 0 0 0 3f800000
+call pack_planes: 3f800000 3f800000 3f800000 0 3f000000 3f000000 3f800000 0 3f800000 3f800000 3f800000 0 0 0 0 3f800000: ffffff 0 80008000 ffffff
+call decal_albedo: ffffff: 3f800000 3f800000 3f800000 0
+call decal_tint: 0: 0 0 0
+call decal_normal: 0 80008000: 37800180 37800180 3f800000 0
+call decal_mask: ffffff: 3f800000 3f800000 3f800000 0
+call pack_planes: 40000000 bf800000 3b03126f 3f000000 3e800000 3e800000 0 3f000000 0 3f000000 0 3f000000 3f800000 3f000000 0 3f800000: 800700ff 800080ff ffffffff 80008000
+call decal_albedo: 800700ff: 3f800000 0 3b0b3e5d 3f008081
+call decal_tint: 800080ff: 3f800000 3f008081 0
+call decal_normal: 800080ff ffffffff: 0 0 befefeff 3f008081
+call decal_mask: 80008000: 0 3f008081 0 3f008081
+call pack_planes: 3d0a9f9e 3cb722ff 3d817ae5 3f6a3b50 3f0d19c7 3e09cbb7 3e9e0cff 3ecc1b83 3da38419 3effd21f 3f04e537 3dddfae8 3f4f3fc3 3f1787fd 3f02ff98 3f800000: e9472934 668297ce 4dedcb82 1c847f14
+call decal_albedo: e9472934: 3d0ca7e6 3cb5a602 3d810b65 3f69e9ea
+call decal_tint: 668297ce: 3f4ececf 3f179798 3f028283
+call decal_normal: 668297ce 4dedcb82: 3effeece bea9b708 3c830582 3ecccccd
+call decal_mask: 1c847f14: 3da0a0a1 3efefeff 3f048485 3de0e0e1
+call pack_planes: 3f49dd1d 3f128b7b 3f4a521e 3dfca75d 3f72f656 3e9a3743 3eda1a7e 3ba111cd 3f32c242 3df4f97a 3f1f8234 3e8c2dfa 3f6826f7 3e968a98 3f6fada9 3f800000: 1fe6c7e6 1ef4be7 5056dd10 469f1fb2
+call decal_albedo: 1fe6c7e6: 3f4a9280 3f12353d 3f4a9280 3df8f8f9
+call decal_tint: 1ef4be7: 3f67e7e8 3e969697 3f6feff0
+call decal_normal: 1ef4be7 5056dd10: 3f6769fd bec9420a be12a978 3b808081
+call decal_mask: 469f1fb2: 3f32b2b3 3df8f8f9 3f1f9fa0 3e8c8c8d
+call pack_planes: 3e671899 3e7b88a8 3d1f0502 3f15d9da 3de07e14 3e8e4396 3e708f5f 3f3108fb 3ea0aced 3e63e8b3 3e9e0e69 3ef85ff5 3f584d2a 3efc197f 3f45d944 3f800000: 95378883 b0c57ed7 bf91690f 7c4f3950
+call decal_albedo: 95378883: 3e6869be 3e7c1c33 3d1c7c30 3f159596
+call decal_tint: b0c57ed7: 3f57d7d8 3efcfcfd 3f45c5c6
+call decal_normal: b0c57ed7 bf91690f: bdb7896b 3e7e4d82 3e25fae6 3f30b0b1
+call decal_mask: 7c4f3950: 3ea0a0a1 3e64e4e5 3e9e9e9f 3ef8f8f9
+call pack_planes: 3d35046f 3d29fe67 3d590210 3f6da791 3e109231 3cebc191 3d36416f 3f4ee255 3d8fdb31 3dc8f7cd 3dbcab01 3f46c1a1 3f68acf7 3f7e07bb 3f13ba12 3f800000: ed41393b ce93fde8 235bcb89 c6171912
+call decal_albedo: ed41393b: 3d332381 3d2796b2 3d588468 3f6dedee
+call decal_tint: ce93fde8: 3f68e8e9 3f7dfdfe 3f139394
+call decal_normal: ce93fde8 235bcb89: 3db9a70e be09bca7 bdd2feb3 3f4ececf
+call decal_mask: c6171912: 3d909091 3dc8c8c9 3db8b8b9 3f46c6c7
+call pack_planes: 3cea5c1b 3d944f7a 3bc85a66 3f56092e 3ea4d448 3db2e03b 3df56dcf 3e9a5b61 3e2cdeab 3e2044f0 3e46891b 3f2a4764 3f2c92a6 3dbf4e88 3d889bb7 3f800000: d5124c2f 4d1118ac 6bf40a3 aa31282b
+call decal_albedo: d5124c2f: 3ce8ddba 3d940344 3bc6354a 3f55d5d6
+call decal_tint: 4d1118ac: 3f2cacad 3dc0c0c1 3d888889
+call decal_normal: 4d1118ac 6bf40a3: bd5fc997 bf0602fe beeac2eb 3e9a9a9b
+call decal_mask: aa31282b: 3e2cacad 3e20a0a1 3e44c4c5 3f2aaaab
+call pack_planes: 3dc1ab86 3f399885 3f04a57a 3e2b4fff 3ddd2a34 3ea0c242 3ea50c5c 3f1c3737 3e03774a 3df005ea 3de5ba2f 3f4f2394 3e1a8668 3e82913f 3f4c8747 3f800000: 2bbfdd57 9ccc4126 adb65ea4 ce1d1e21
+call decal_albedo: 2bbfdd57: 3dc33090 3f391a24 3f055ff7 3e2cacad
+call decal_tint: 9ccc4126: 3e189899 3e828283 3f4ccccd
+call decal_normal: 9ccc4126 adb65ea4: be314543 3e72ee51 3e8201fc 3f1c9c9d
+call decal_mask: ce1d1e21: 3e048485 3df0f0f1 3de8e8e9 3f4ececf
+call pack_planes: 3d690686 3ec4c897 3ec011a5 3ed05c59 3dd4f3f5 3e3f25de 3ea90db9 3dd3a84d 3d0b3821 3d285c82 3cc5c6f5 3f3a708e 3f72e8a7 3f0a6720 3d2e81cd 3f800000: 68a5a743 1a0b8af2 3cde2e40 ba060a09
+call decal_albedo: 68a5a743: 3d65e6fd 3ec5da14 3ec0a56e 3ed0d0d1
+call decal_tint: 1a0b8af2: 3f72f2f3 3f0a8a8b 3d30b0b1
+call decal_normal: 1a0b8af2 3cde2e40: bf309497 bf062cc2 be724ed7 3dd0d0d1
+call decal_mask: ba060a09: 3d109091 3d20a0a1 3cc0c0c1 3f3ababb
+call pack_planes: 3de83b21 3ea0ec07 3d818a33 3ee669f8 3eb0b8ea 3d441ade 3e400b23 3e87a268 3e95fc5d 3da8d5dd 3ead2a47 3f03f4de 3e79e381 3f2a28d7 3d296243 3f800000: 7347985f 440ba93e 57d4e60 8356154b
+call decal_albedo: 7347985f: 3dea5d18 3ea0c321 3d810b65 3ee6e6e7
+call decal_tint: 440ba93e: 3e78f8f9 3f29a9aa 3d30b0b1
+call decal_normal: 440ba93e 57d4e60: bd36effd bf2346cc beb7e3bb 3e888889
+call decal_mask: 8356154b: 3e969697 3da8a8a9 3eacacad 3f038384
+call pack_planes: 3e05ea58 3df65096 3d62eee7 3f538b87 3e01e456 3eb52655 3e5d8039 3f2257eb 3f1f6087 3ecce83d 3f162320 3e7e7837 3e17186e 3f15d8a2 3f4ae9ad 3f800000: d3436165 a2ca9526 d403646e 3f96669f
+call decal_albedo: d3436165: 3e05427f 3df4d090 3d65e6fd 3f53d3d4
+call decal_tint: a2ca9526: 3e189899 3f159596 3f4acacb
+call decal_normal: a2ca9526 d403646e: bde4f6f6 3eae70cb 3d885735 3f22a2a3
+call decal_mask: 3f96669f: 3f1f9fa0 3ecccccd 3f169697 3e7cfcfd
+call pack_planes: 3e1523c8 3ef8b9a6 3f399ecc 3d42d533 3f306e93 3f036681 3d8b7681 3db322f3 3e6d324f 3ef15058 3ee0a6a8 3e5d8f10 3f58dd18 3f011173 3f695464 3f800000: cddb96b 16e881d8 d408f53c 3770783b
+call decal_albedo: cddb96b: 3e168e51 3ef86593 3f391a24 3d40c0c1
+call decal_tint: 16e881d8: 3f58d8d9 3f018182 3f68e8e9
+call decal_normal: 16e881d8 d408f53c: 3eeed10a 3de9d485 bf470145 3db0b0b1
+call decal_mask: 3770783b: 3e6ceced 3ef0f0f1 3ee0e0e1 3e5cdcdd
+call pack_planes: 3e0e6645 3e42da1d 3dc0b479 3f30a2c7 3e174230 3f296b9e 3e73ed23 3e537a78 3f66c64f 3d623801 3e6d78b9 3c8eb6cd 3f4d4a92 3edf6916 3f7bdb23 3f800000: b0567968 35fb6fcc d09b3271 43b0ee6
+call decal_albedo: b0567968: 3e0dc104 3e43ca60 3dbe95b3 3f30b0b1
+call decal_tint: 35fb6fcc: 3f4ccccd 3edededf 3f7bfbfc
+call decal_normal: 35fb6fcc d09b3271: befe9525 3f077c57 bea20d4c 3e54d4d5
+call decal_mask: 43b0ee6: 3f66e6e7 3d60e0e1 3e6ceced 3c808081
+call pack_planes: 3f152280 3ea811ed 3de0bafb 3ec5bb29 3c3db4e3 3ce81bd5 3b8e0502 3f72ed90 3ee0ad06 3f33f266 3e8e306e 3e22319f 3ee15578 3ea2a175 3f35101e 3f800000: 625d9bc9 f2b45170 d0f00973 2847b370
+call decal_albedo: 625d9bc9: 3f15862a 3ea7d288 3de02d76 3ec4c4c5
+call decal_tint: f2b45170: 3ee0e0e1 3ea2a2a3 3f34b4b5
+call decal_normal: f2b45170 d0f00973: bce43cc1 3bb7513f bd2d5dbf 3f72f2f3
+call decal_mask: 2847b370: 3ee0e0e1 3f33b3b4 3e8e8e8f 3e20a0a1
+call pack_planes: 3d4622a9 3f5c344a 3f0f530f 3cb5624a 3da4d4c5 3e2efd77 3cf8f2f6 3f4bff11 3f38c172 3d373348 3d4ea32b 3e87a2bd 3f4fc6e3 3df3ff5f 3f7aabf6 3f800000: 6c5ef3e cbfa1ecf ef4b36e9 440d0bb8
+call decal_albedo: 6c5ef3e: 3d454fd2 3f5cf7df 3f0eef65 3cc0c0c1
+call decal_tint: cbfa1ecf: 3f4fcfd0 3df0f0f1 3f7afafb
+call decal_normal: cbfa1ecf ef4b36e9: bd2d6719 3e0e8306 be1256c6 3f4bcbcc
+call decal_mask: 440d0bb8: 3f38b8b9 3d30b0b1 3d50d0d1 3e888889
+call pack_planes: 3e9ab54d 3e6d6ed4 3d6c71f7 3f315567 3db010e8 3e5e48fa 3e16b387 3f46304f 3f3f7951 3f0b5403 3cf419f3 3e3bdbd5 3f045b18 3f54a0a1 3f3c3215 3f800000: b1448495 c5bbd484 d0a06b25 2f088bbf
+call decal_albedo: b1448495: 3e99e0e0 3e6c471f 3d6cc563 3f31b1b2
+call decal_tint: c5bbd484: 3f048485 3f54d4d5 3f3bbbbc
+call decal_normal: c5bbd484 d0a06b25: bd5e49b0 3e56dc4d 3d8d54f9 3f45c5c6
+call decal_mask: 2f088bbf: 3f3fbfc0 3f0b8b8c 3d008081 3e3cbcbd
+call pack_planes: 3e97d69a 3f19e8ae 3eb68dad 3dc556e9 3e4702a2 3edfb7c6 3d532eae 3e83bc00 3d3554f0 3da7707e 3d8c441b 3f52f22d 3e3baab3 3f0be390 3e83d700 3f800000: 19a1cc94 42428b2f d7b60eee d211150b
+call decal_albedo: 19a1cc94: 3e979f6f 3f1a946e 3eb67a14 3dc8c8c9
+call decal_tint: 42428b2f: 3e3cbcbd 3f0b8b8c 3e848485
+call decal_normal: 42428b2f d7b60eee: beb4e14c 3e061182 bf2365e6 3e848485
+call decal_mask: d211150b: 3d30b0b1 3da8a8a9 3d888889 3f52d2d3
+call pack_planes: 3e83d08c 3f039f15 3f32a6ec 3e6d6e34 3de13bf5 3e86c01e 3d98791e 3ec76619 3f28200b 3e7d8987 3e02c01b 3e394bdc 3e7e0001 3ef15f03 3e99f884 3f800000: 3bdabe8b 634d783f 35640b82 2e213fa7
+call decal_albedo: 3bdabe8b: 3e84308b 3f03d1a5 3f337b6a 3e6ceced
+call decal_tint: 634d783f: 3e7cfcfd 3ef0f0f1 3e9a9a9b
+call decal_normal: 634d783f 35640b82: bec86377 bdacc456 beecd42d 3ec6c6c7
+call decal_mask: 2e213fa7: 3f27a7a8 3e7cfcfd 3e048485 3e38b8b9
+call pack_planes: 3e5de466 3dfac038 3c915943 3f3e8898 3d9e0473 3e391f6d 3e71788a 3f3dcd98 3dd519ef 3e4334cd 3f33c9c8 3bc55681 3c05796f 3e7bc59c 3ee11a34 3f800000: be246280 bd703f02 9f5d603e 2b3311b
+call decal_albedo: be246280: 3e5d0a89 3dfa23e5 3c9085dc 3f3ebebf
+call decal_tint: bd703f02: 3c008081 3e7cfcfd 3ee0e0e1
+call decal_normal: bd703f02 9f5d603e: bdd5c193 3dd32073 3e5a59db 3f3dbdbe
+call decal_mask: 2b3311b: 3dd8d8d9 3e44c4c5 3f33b3b4 3c008081
+call pack_planes: 3ea0ad6f 3e68650c 3ed46dae 3f02145b 3d4718d6 3dea7c1a 3dc0e21b 3f1c4250 3c42e21f 3c83691e 3b66e40d 3f7ba3d0 3e3754dd 3e3aa2d4 3f75192b 3f800000: 82ac8398 9cf42e2e 39341f6c fb010403
+call decal_albedo: 82ac8398: 3ea0c321 3e6869be 3ed338c9 3f028283
+call decal_tint: 9cf42e2e: 3e38b8b9 3e38b8b9 3f74f4f5
+call decal_normal: 9cf42e2e 39341f6c: be952d9d be23e360 be4d5c01 3f1c9c9d
+call decal_mask: fb010403: 3c40c0c1 3c808081 3b808081 3f7bfbfc
+call pack_planes: 3e3f12be 3ec0d3f0 3e121565 3f1b0913 3f19fcf2 3f093619 3e113dda 3e889a6e 3daa67f2 38393c27 3e0ca350 3f5b8797 3f78dc1e 3f28bbe6 3e786b61 3f800000: 9a69a578 443ea8f8 d032dd88 db230015
+call decal_albedo: 9a69a578: 3e405417 3ec0a56e 3e10a753 3f1a9a9b
+call decal_tint: 443ea8f8: 3f78f8f9 3f28a8a9 3e78f8f9
+call decal_normal: 443ea8f8 d032dd88: 3ef09af6 3ead7a96 bee631b9 3e888889
+call decal_mask: db230015: 3da8a8a9 0 3e0c8c8d 3f5bdbdc
+call pack_planes: 3ebf3a46 3ebbce74 3d4193aa 3f181bc0 3f243fca 3e899aea 3ecab393 3eb10240 3e79bbb0 3e86d27a 3e6506ee 3e875d49 3ef2f49d 3f2ce6df 3e030bb5 3f800000: 983da3a4 5821ac79 6f14db25 4339433e
+call decal_albedo: 983da3a4: 3ebe12de 3ebb8576 3d3f23e4 3f189899
+call decal_tint: 5821ac79: 3ef2f2f3 3f2cacad 3e048485
+call decal_normal: 5821ac79 6f14db25: 3f2127f0 bdef542a 3e0cf6e6 3eb0b0b1
+call decal_mask: 4339433e: 3e78f8f9 3e868687 3e64e4e5 3e868687
+call pack_planes: 3eab73b2 3c2aafaa 3cae72b6 3f0cdaeb 3e456643 3ebf525f 3d025a9a 3ee6526b 3e1e489e 3e8d9423 3ec8f27b 3f1749a8 3c9513d4 3edd5660 3f08e073 3f800000: 8c281a9d 73886e05 e7291dc1 97644727
+call decal_albedo: 8c281a9d: 3eaca0b6 3c293e6b 3cadd37d 3f0c8c8d
+call decal_tint: 73886e05: 3ca0a0a1 3edcdcdd 3f088889
+call decal_normal: 73886e05 e7291dc1: be2833b1 3e49824b bef8944d 3ee6e6e7
+call decal_mask: 97644727: 3e1c9c9d 3e8e8e8f 3ec8c8c9 3f179798
+call pack_planes: 3dbe88ec 3e479d7b 3d46db2c 3f36268e 3dab8786 3f3c4927 3ee3bbac 3d7d3d77 3eebf5c5 3ea4e9ac 3f067402 3ed31a50 3f68456c 3f3a2473 3f3ee2fd 3f800000: b53e7a56 10beb9e7 b70a3271 69865276
+call decal_albedo: b53e7a56: 3dbe95b3 3e4749e6 3d454fd2 3f35b5b6
+call decal_tint: 10beb9e7: 3f67e7e8 3f39b9ba 3f3ebebf
+call decal_normal: 10beb9e7 b70a3271: bf45184a 3f0844ba bd46d0a3 3d808081
+call decal_mask: 69865276: 3eececed 3ea4a4a5 3f068687 3ed2d2d3
+call pack_planes: 3d8b8b0c 3e72828e 3d8de68f 3f2db13c 3f1481ae 3e631ca4 3db3d078 3e3742cb 3da6899a 3dabf9dc 3cc71353 3f5ad1bf 3f40b88c 3e36e0b1 3f4a4cd5 3f800000: ad4a864a 2eca2ec0 1fe0dc86 da061515
+call decal_albedo: ad4a864a: 3d8c3e48 3e741e7e 3d8c3e48 3f2dadae
+call decal_tint: 2eca2ec0: 3f40c0c1 3e38b8b9 3f4acacb
+call decal_normal: 2eca2ec0 1fe0dc86: 3ead5de3 bec0ef2b bf24effb 3e38b8b9
+call decal_mask: da061515: 3da8a8a9 3da8a8a9 3cc0c0c1 3f5adadb
+call pack_planes: 3e85354a 3e04ce39 3e80a35f 3f12f8e0 3d4c4144 3e03daf9 3d484488 3f5dd6fe 3e0204eb 3c964f7a 3e25e320 3f4d96d9 3ef39ff8 3f4864c4 3f7095f8 3f800000: 9289658b ddf0c879 e9b2521c cd290520
+call decal_albedo: 9289658b: 3e84308b 3e05427f 3e8014bf 3f129293
+call decal_tint: ddf0c879: 3ef2f2f3 3f48c8c9 3f70f0f1
+call decal_normal: ddf0c879 e9b2521c: bd09f0ce 3dfdf135 bd11e6ea 3f5dddde
+call decal_mask: cd290520: 3e008081 3ca0a0a1 3e24a4a5 3f4dcdce
+call pack_planes: 3eabb689 3e96edc8 3ec664ff 3ef38457 3e0bfb84 3e834e4d 3c9d65c7 3f1b8968 3e0fe1f5 3e11b7e1 3da5e0a6 3f4a747c 3ecc7ef3 3f3a8aa1 3be82e4e 3f800000: 79a7949d 9b02ba66 e65319fc ca152424
+call decal_albedo: 79a7949d: 3eaca0b6 3e979f6f 3ec5da14 3ef2f2f3
+call decal_tint: 9b02ba66: 3ecccccd 3f3ababb 3c008081
+call decal_normal: 9b02ba66 e65319fc: bdf39fe1 3df69713 beb51ea8 3f1b9b9c
+call decal_mask: ca152424: 3e109091 3e109091 3da8a8a9 3f4acacb
+call pack_planes: 3bd5a1d1 3c93d867 3c303f37 3f7899b2 3e7c6414 3db28a35 3e3543ae 3f3cb5be 3d9b5300 3d19eced 3d9246b6 3f60fc8b 3f77323a 3f776ce5 3e395b21 3f800000: f81b2413 bc2ef6f6 645bc7df e0120a13
+call decal_albedo: f81b2413: 3bd56360 3c9085dc 3c3391f7 3f78f8f9
+call decal_tint: bc2ef6f6: 3f76f6f7 3f76f6f7 3e38b8b9
+call decal_normal: bc2ef6f6 645bc7df: 3e6b862d bdb52aa0 3dbaabb6 3f3cbcbd
+call decal_mask: e0120a13: 3d989899 3d20a0a1 3d909091 3f60e0e1
+call pack_planes: 3dc827b2 3dbbe1d0 3db39c93 3ec4e1f7 3c559247 3cce61fd 3b0242c6 3f75d200 3e478a6a 3ecf64f4 3edc51b9 3f081ecd 3dc6352b 3f385d3c 3ee88eeb 3f800000: 62545558 f574b819 e2d6169f 886e6732
+call decal_albedo: 62545558: 3dc7dbe0 3dba0b38 3db5910f 3ec4c4c5
+call decal_tint: f574b819: 3dc8c8c9 3f38b8b9 3ee8e8e9
+call decal_normal: f574b819 e2d6169f: bc5d3f6d 3c2ba23c bd10920d 3f75f5f6
+call decal_mask: 886e6732: 3e48c8c9 3ecececf 3edcdcdd 3f088889
+call pack_planes: 3e3c4f68 3cf59dc5 3eabed5d 3f11f3f1 3e2ce814 3e60d534 3c28c603 3f2c9bcb 3ba52f7d 3dcc58fd 3e2be9f6 3f544d79 3f5dc2d7 3f756d4c 3eb86b8f 3f800000: 919d3077 ac5cf4dd fc71de49 d32b1901
+call decal_albedo: 919d3077: 3e3ce703 3cf2212d 3eaca0b6 3f119192
+call decal_tint: ac5cf4dd: 3f5dddde 3f74f4f5 3eb8b8b9
+call decal_normal: ac5cf4dd fc71de49: 3c43b71a 3de80232 be9c1c9f 3f2cacad
+call decal_mask: d32b1901: 3b808081 3dc8c8c9 3e2cacad 3f53d3d4
+call pack_planes: 39d46f9a 38aeddef 3a3c3f1e 3f7f7bde 3ea1cde9 3e03c259 3e05d90f 3f2d7e3e 3ea11e05 3e8eb90b 3dd7372b 3f1edd05 3f200e37 3f582c65 3eb6acf0 3f800000: fe020001 ad5bd79f 5b06ece9 9e1b4750
+call decal_albedo: fe020001: 399f22b4 0 3a1f22b4 3f7efeff
+call decal_tint: ad5bd79f: 3f1f9fa0 3f57d7d8 3eb6b6b7
+call decal_normal: ad5bd79f 5b06ece9: 3e9e3d03 bd84b7f9 bd78c94e 3f2dadae
+call decal_mask: 9e1b4750: 3ea0a0a1 3e8e8e8f 3dd8d8d9 3f1e9e9f
+call pack_planes: 3e0e21c1 3db8ab71 3cf8f34e 3ef565b4 3d9c9d55 3c9c71a3 3dc8934f 3f6204e6 3cdc4941 3e054049 3dc211cc 3f59b774 3ee9a404 3ef5e213 3f2f85f9 3f800000: 7a315568 e1af7a74 4bcc97b3 d9182107
+call decal_albedo: 7a315568: 3e0dc104 3dba0b38 3cfb9ac3 3ef4f4f5
+call decal_tint: e1af7a74: 3ee8e8e9 3ef4f4f5 3f2fafb0
+call decal_normal: e1af7a74 4bcc97b3: 3d137043 bda25d58 3da2095d 3f61e1e2
+call decal_mask: d9182107: 3ce0e0e1 3e048485 3dc0c0c1 3f59d9da
+call pack_planes: 3d10f0b4 3e32537c 3e8643e1 3f11968e 3cffb4e9 3c1f0764 3d9a4567 3f6398aa 3f088e4c 3efb68c3 3f3fdf10 3e7be7e1 3f5aa4f5 3e8b93dd 3e8daa54 3f800000: 918c7435 e34746da 3ed25d73 3fbf7d88
+call decal_albedo: 918c7435: 3d11d2af 3e32d6c5 3e8645b8 3f119192
+call decal_tint: e34746da: 3f5adadb 3e8c8c8d 3e8e8e8f
+call decal_normal: e34746da 3ed25d73: bd44b0b3 bdb9882f 3d20f3e0 3f63e3e4
+call decal_mask: 3fbf7d88: 3f088889 3efafafb 3f3fbfc0 3e7cfcfd
+call pack_planes: 3cdc90a8 3c60abfa 3c62d8c0 3f641c7f 3ddd6057 3e28dab0 3e138e25 3eb2b8e5 3e3a42f3 3e11045f 3e38728f 3f4ec350 3e057ec8 3f6b20d6 3ee95447 3f800000: e31f1f2e 5974ea21 31bf24bf ce2e242e
+call decal_albedo: e31f1f2e: 3cdfd010 3c607eb4 3c607eb4 3f63e3e4
+call decal_tint: 5974ea21: 3e048485 3f6aeaeb 3ee8e8e9
+call decal_normal: 5974ea21 31bf24bf: bede9bab bea46f40 beb9bbe6 3eb2b2b3
+call decal_mask: ce2e242e: 3e38b8b9 3e109091 3e38b8b9 3f4ececf
+call pack_planes: 3d68f07e 3cd4dcdd 3da0e974 3f62c782 3efe4fab 3f2c26bf 3f30db65 3e44de19 3e3dc55e 3f08e458 3e76c84a 3e891624 3f6849c4 3f6d0e40 3f623091 3f800000: e24f2d43 31e1ece7 b5059253 443d882f
+call decal_albedo: e24f2d43: 3d65e6fd 3cd6f7d5 3da020ba 3f62e2e3
+call decal_tint: 31e1ece7: 3f67e7e8 3f6ceced 3f61e1e2
+call decal_normal: 31e1ece7 b5059253: 3e3e2612 3f0988fc 3f12f2c3 3e44c4c5
+call decal_mask: 443d882f: 3e3cbcbd 3f088889 3e74f4f5 3e888889
+call pack_planes: 3c49edb1 3bd4529b 3c4f2204 3f7c8c6c 3f4b90bc 3ec15361 3ea276ad 3e47948b 3f294064 3f3a9826 3e3e589a 3e125581 3f662976 3c7c4b21 3ea0d1a7 3f800000: fc1e131d 325004e5 63f2f9a4 242fbaa9
+call decal_albedo: fc1e131d: 3c494d44 3bd56360 3c54b6c9 3f7cfcfd
+call decal_tint: 325004e5: 3f65e5e6 3c808081 3ea0a0a1
+call decal_normal: 325004e5 63f2f9a4: 3f48bb67 bd4c3b28 be2e4f0c 3e48c8c9
+call decal_mask: 242fbaa9: 3f29a9aa 3f3ababb 3e3cbcbd 3e109091
+call pack_planes: 3e185c9a 3ecfc6ac 3e853cdd 3dd0c03c 3ef41bc6 3d34d84a 3f0bbff6 3e639be5 3e250d31 3f15f191 3ed080f6 3ed0476a 3f6cd766 3ef68569 3f56cd1e 3f800000: 1a8cab6c 39d67bec 352c9315 68689529
+call decal_albedo: 1a8cab6c: 3e198f0f 3ed081ca 3e8645b8 3dd0d0d1
+call decal_tint: 39d67bec: 3f6ceced 3ef6f6f7 3f56d6d7
+call decal_normal: 39d67bec 352c9315: 3e33c304 bf3034db 3ea08bad 3e64e4e5
+call decal_mask: 68689529: 3e24a4a5 3f159596 3ed0d0d1 3ed0d0d1
+call pack_planes: 3e4444d2 3e0cca3e 3ee26b79 3ec33014 3dcfdec1 3f238263 3f126f20 3e2c797e 3e72b00f 3ee756c9 3eda6c77 3ec8597d 3e8a7e4b 3d5fe032 3eb6648b 3f800000: 61b16879 2b5b0e45 a92645fc 646d733c
+call decal_albedo: 61b16879: 3e43ca60 3e0dc104 3ee11abf 3ec2c2c3
+call decal_tint: 2b5b0e45: 3e8a8a8b 3d60e0e1 3eb6b6b7
+call decal_normal: 2b5b0e45 a92645fc: bf20e0b1 3ee43a70 3e9feb45 3e2cacad
+call decal_mask: 646d733c: 3e70f0f1 3ee6e6e7 3edadadb 3ec8c8c9
+call pack_planes: 3c156770 3ef18b94 3d21f8bc 3e0edda0 3e16e092 3e75a7dc 3c5b3504 3f23bbbb 3e59a72c 3ee58610 3e96565a 3ea600a0 3f70d977 3e720836 3e9cff5f 3f800000: 2438b718 a34e3cf0 efc71d74 534b7236
+call decal_albedo: 2438b718: 3c15a705 3ef272b8 3d21fb3c 3e109091
+call decal_tint: a34e3cf0: 3f70f0f1 3e70f0f1 3e9c9c9d
+call decal_normal: a34e3cf0 efc71d74: bd86c252 3df4b8af beab0243 3f23a3a4
+call decal_mask: 534b7236: 3e58d8d9 3ee4e4e5 3e969697 3ea6a6a7
+call pack_planes: 3e73b6c5 3e6cccdc 3ec7ebe8 3ec3cff4 3e6a7f83 3e32daf9 3f3fd716 3d453834 3def352a 3f1a77f6 3e439542 3e5c3739 3f2cba6e 3ec971c3 3d0c3149 3f800000: 62a88486 c0964ac 51115988 37319a1e
+call decal_albedo: 62a88486: 3e741e7e 3e6c471f 3ec87c30 3ec4c4c5
+call decal_tint: c0964ac: 3f2cacad 3ec8c8c9 3d109091
+call decal_normal: c0964ac 51115988: befd239b bf1a6c02 3f0c2b01 3d40c0c1
+call decal_mask: 37319a1e: 3df0f0f1 3f1a9a9b 3e44c4c5 3e5cdcdd
+call pack_planes: 3e04539a 3e06478f 3d4c7b4e 3f57f39b 3ddde15f 3ed54179 3ea3dd28 3f06feec 3ccc998c 3d917936 3e058976 3f1d9f09 3ef1b967 3f1748a1 3f57ef36 3f800000: d73f6565 86d79778 bad95631 9d211206
+call decal_albedo: d73f6565: 3e05427f 3e05427f 3d4b991d 3f57d7d8
+call decal_tint: 86d79778: 3ef0f0f1 3f179798 3f57d7d8
+call decal_normal: 86d79778 bad95631: be83943b 3eb93800 3e2c1b61 3f068687
+call decal_mask: 9d211206: 3cc0c0c1 3d909091 3e048485 3f1d9d9e
+call pack_planes: 3d907f03 3deabb3f 3e8fbe19 3f356692 3e9b67ec 3d973ead 3df5ce93 3f27da0a 3db61794 3d2db1bd 3dbd8860 3f62277f 3f1f4d8e 3f70ec42 3da43704 3f800000: b5905f4b a714f09f 3baad358 e1180b17
+call decal_albedo: b5905f4b: 3d9018f4 3dea5d18 3e8ecb3b 3f35b5b6
+call decal_tint: a714f09f: 3f1f9fa0 3f70f0f1 3da0a0a1
+call decal_normal: a714f09f 3baad358: 3e86d14c be49cb3a bdd60b91 3f27a7a8
+call decal_mask: e1180b17: 3db8b8b9 3d30b0b1 3dc0c0c1 3f61e1e2
