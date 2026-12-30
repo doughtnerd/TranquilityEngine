@@ -1,6 +1,6 @@
 # the vertex pull: inputs and the CPU twin's answers. Written by render-core's tests (tests/kernel_cases/mod.rs); not edited by hand.
 case plain: normals and UVs
-bind cluster_list : 0 0 1 0*163839 3 0*163839 4 1 6 0
+bind cluster_list : 0 0 1 0*262143 3 0*262143 4 1 6 0
 bind cluster_records : 0*11 80000602 3 61 0*13 80000602 3 61 0 0
 bind cluster_pool : 4d*3 5 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0*4 800002 1800 7fff 40008000 bfffff 48d15bff 9234c321 ffffffff 2010000 102
 call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 4 1
@@ -25,7 +25,7 @@ call cluster_pull : 306 0 : 0*5 3f800000 0*6 4 0
 call cluster_pull : 306 1 : 0*5 3f800000 0*6 6 0
 call cluster_bin_flags : 306 : 3
 case plain: tangents
-bind cluster_list : 0 0 1 0*163839 3 0*163839 4 1 6 0
+bind cluster_list : 0 0 1 0*262143 3 0*262143 4 1 6 0
 bind cluster_records : 0*11 80000602 3 6d 0*13 80000602 3 6d 0 0
 bind cluster_pool : 4d*3 7 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0*3 7fff 0 800002 1800 7fff 7fff0000 40008000 bfffff 48d15bff 9234c321 43218000 ffffffff 2010000 102
 call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 4 1
@@ -50,7 +50,7 @@ call cluster_pull : 306 0 : 0*5 3f800000 0*6 4 0
 call cluster_pull : 306 1 : 0*5 3f800000 0*6 6 0
 call cluster_bin_flags : 306 : 3
 case plain: every stream
-bind cluster_list : 0 0 1 0*163839 3 0*163839 4 1 6 0
+bind cluster_list : 0 0 1 0*262143 3 0*262143 4 1 6 0
 bind cluster_records : 0*11 80000602 3 85 0*13 80000602 3 85 0 0
 bind cluster_pool : 4d*3 1f 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0*3 7fff 0 1 ff0000ff 800002 1800 7fff 7fff0000 40008000 2 33ff6600 bfffff 48d15bff 9234c321 43218000 ffffffff 3 1807ffe 2010000 102
 call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 4 1
@@ -75,7 +75,7 @@ call cluster_pull : 306 0 : 0*5 3f800000 0*6 4 0
 call cluster_pull : 306 1 : 0*5 3f800000 0*6 6 0
 call cluster_bin_flags : 306 : 3
 case plain: positions alone
-bind cluster_list : 0 0 1 0*163839 3 0*163839 4 1 6 0
+bind cluster_list : 0 0 1 0*262143 3 0*262143 4 1 6 0
 bind cluster_records : 0*11 80000602 3 49 0*13 80000602 3 49 0 0
 bind cluster_pool : 4d*3 0 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0 0 800002 1800 bfffff 48d15bff 2010000 102
 call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 4 1
@@ -100,7 +100,7 @@ call cluster_pull : 306 0 : 0*5 3f800000 0*6 4 0
 call cluster_pull : 306 1 : 0*5 3f800000 0*6 6 0
 call cluster_bin_flags : 306 : 3
 case plain: colours alone
-bind cluster_list : 0 0 1 0*163839 3 0*163839 4 1 6 0
+bind cluster_list : 0 0 1 0*262143 3 0*262143 4 1 6 0
 bind cluster_records : 0*11 80000602 3 55 0*13 80000602 3 55 0 0
 bind cluster_pool : 4d*3 10 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0 0 ff0000ff 800002 1800 33ff6600 bfffff 48d15bff 1807ffe 2010000 102
 call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 4 1
@@ -125,7 +125,7 @@ call cluster_pull : 306 0 : 0*5 3f800000 0*6 4 0
 call cluster_pull : 306 1 : 0*5 3f800000 0*6 6 0
 call cluster_bin_flags : 306 : 3
 case coloured: normals and UVs
-bind cluster_list : 0 0 1 0*163839 3 0*163839 4 1 6 0
+bind cluster_list : 0 0 1 0*262143 3 0*262143 4 1 6 0
 bind cluster_records : 0*11 80000602 3 61 0*13 80000602 3 61 0 0
 bind cluster_pool : 4d*3 5 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0*4 800002 1800 7fff 40008000 bfffff 48d15bff 9234c321 ffffffff 2010000 102
 call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 4 1
@@ -150,7 +150,7 @@ call cluster_pull : 306 0 : 0*5 3f800000 0*10 4 0
 call cluster_pull : 306 1 : 0*5 3f800000 0*10 6 0
 call cluster_bin_flags : 306 : 3
 case coloured: tangents
-bind cluster_list : 0 0 1 0*163839 3 0*163839 4 1 6 0
+bind cluster_list : 0 0 1 0*262143 3 0*262143 4 1 6 0
 bind cluster_records : 0*11 80000602 3 6d 0*13 80000602 3 6d 0 0
 bind cluster_pool : 4d*3 7 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0*3 7fff 0 800002 1800 7fff 7fff0000 40008000 bfffff 48d15bff 9234c321 43218000 ffffffff 2010000 102
 call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 3f800000*4 4 1
@@ -175,7 +175,7 @@ call cluster_pull : 306 0 : 0*5 3f800000 0*10 4 0
 call cluster_pull : 306 1 : 0*5 3f800000 0*10 6 0
 call cluster_bin_flags : 306 : 3
 case coloured: every stream
-bind cluster_list : 0 0 1 0*163839 3 0*163839 4 1 6 0
+bind cluster_list : 0 0 1 0*262143 3 0*262143 4 1 6 0
 bind cluster_records : 0*11 80000602 3 85 0*13 80000602 3 85 0 0
 bind cluster_pool : 4d*3 1f 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0*3 7fff 0 1 ff0000ff 800002 1800 7fff 7fff0000 40008000 2 33ff6600 bfffff 48d15bff 9234c321 43218000 ffffffff 3 1807ffe 2010000 102
 call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 3f800000 0 0 3f800000 3e800000 3f000000 3f800000 0 0 3f800000 4 1
@@ -200,7 +200,7 @@ call cluster_pull : 306 0 : 0*5 3f800000 0*10 4 0
 call cluster_pull : 306 1 : 0*5 3f800000 0*10 6 0
 call cluster_bin_flags : 306 : 3
 case coloured: positions alone
-bind cluster_list : 0 0 1 0*163839 3 0*163839 4 1 6 0
+bind cluster_list : 0 0 1 0*262143 3 0*262143 4 1 6 0
 bind cluster_records : 0*11 80000602 3 49 0*13 80000602 3 49 0 0
 bind cluster_pool : 4d*3 0 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0 0 800002 1800 bfffff 48d15bff 2010000 102
 call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000*4 4 1
@@ -225,7 +225,7 @@ call cluster_pull : 306 0 : 0*5 3f800000 0*10 4 0
 call cluster_pull : 306 1 : 0*5 3f800000 0*10 6 0
 call cluster_bin_flags : 306 : 3
 case coloured: colours alone
-bind cluster_list : 0 0 1 0*163839 3 0*163839 4 1 6 0
+bind cluster_list : 0 0 1 0*262143 3 0*262143 4 1 6 0
 bind cluster_records : 0*11 80000602 3 55 0*13 80000602 3 55 0 0
 bind cluster_pool : 4d*3 10 3f800000 40000000 40400000 3f000000 3e800000 3f000000 37800000 38000000 0 0 ff0000ff 800002 1800 33ff6600 bfffff 48d15bff 1807ffe 2010000 102
 call cluster_pull : 300 0 : 3f800000 40000000 40400000 0 0 3f800000 0*4 3e800000 3f000000 3f800000 0 0 3f800000 4 1

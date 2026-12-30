@@ -432,6 +432,28 @@ fn walk_from(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, node: u32, py
     }
 }
 
+/// Whether the view takes an instance with these flags and this caster texel (`takes`): every one in a camera's view,
+/// and in a shadow view one that casts there.
+pub fn takes(view: &[u32], flags: u32, caster_texel: f32) -> bool {
+    if view[VIEW_BIN_SET] != BIN_SET_SHADOW {
+        return true;
+    }
+    if flags & INSTANCE_CASTS == 0 {
+        return false;
+    }
+    // a map's still view and its moving view split the casters as its passes split the plain ones: a local light's by
+    // the local maps' mover rule, a cascade's by its own
+    let local = view[VIEW_FLAGS] & VIEW_LOCAL != 0;
+    let moving = flags & if local { INSTANCE_LOCAL_MOVING } else { INSTANCE_MOVING } != 0;
+    let casters = view[VIEW_CASTERS];
+    if (casters == CASTERS_STILL && moving) || (casters == CASTERS_MOVING && !moving) {
+        return false;
+    }
+    // an HLOD proxy casts into the cascades whose texel is at least its own (`casters/cascades.rs`' rule)
+    let texel = f(view, VIEW_TEXEL);
+    !(texel > 0.0 && texel < caster_texel)
+}
+
 /// The walk's thread for instance `i` (`walk`): the instance's tests, then its hierarchy.
 fn walk(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, pyramid: &[f32], out: &mut Culled) {
     let late = view[VIEW_PHASE] == PHASE_LATE;
@@ -440,20 +462,7 @@ fn walk(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, pyramid: &[f32], o
     if flags & INSTANCE_HIDDEN != 0 || instance[INSTANCE_LAYERS] & view[VIEW_LAYERS] == 0 {
         return;
     }
-    if view[VIEW_BIN_SET] == BIN_SET_SHADOW && flags & INSTANCE_CASTS == 0 {
-        return;
-    }
-    // a map's still view and its moving view split the casters as its passes split the plain ones: a local light's by
-    // the local maps' mover rule, a cascade's by its own
-    let local = view[VIEW_FLAGS] & VIEW_LOCAL != 0;
-    let moving = flags & if local { INSTANCE_LOCAL_MOVING } else { INSTANCE_MOVING } != 0;
-    let casters = view[VIEW_CASTERS];
-    if (casters == CASTERS_STILL && moving) || (casters == CASTERS_MOVING && !moving) {
-        return;
-    }
-    // an HLOD proxy casts into the cascades whose texel is at least its own (`casters/cascades.rs`' rule)
-    let texel = f(view, VIEW_TEXEL);
-    if texel > 0.0 && texel < f(instance, INSTANCE_CASTER_TEXEL) {
+    if !takes(view, flags, f(instance, INSTANCE_CASTER_TEXEL)) {
         return;
     }
     // its model's root, which the frame's upload wrote from the store: none for a model the store has not

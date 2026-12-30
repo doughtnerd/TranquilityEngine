@@ -186,6 +186,64 @@ fn multiply(a: &[f32; 16], c: &[f32; 16]) -> [f32; 16] {
     out
 }
 
+/// A local light's map as `clusters::shadow` writes its block (task K49): from `eye` along `forward` (`right` and `up`
+/// across it, unit and square to it), the tangent of its half angle `tangent` (1: a cube's face), `map` texels wide,
+/// from 0.1 m to `range`; errors under a texel are not seen; one shadow bin; a draw list of 64 slots.
+pub fn local_map(eye: [f32; 3], [right, up, forward]: [[f32; 3]; 3], tangent: f32, map: f32, range: f32) -> [u32; VIEW_WORDS] {
+    let dot = |a: [f32; 3], c: [f32; 3]| a[0] * c[0] + a[1] * c[1] + a[2] * c[2];
+    let near = 0.1f32;
+    // a row of the matrix: an axis over the tangent, and the eye's place along it
+    let row = |axis: [f32; 3], scale: f32| [axis[0] * scale, axis[1] * scale, axis[2] * scale, -dot(axis, eye) * scale];
+    let (x, y, w) = (row(right, 1.0 / tangent), row(up, 1.0 / tangent), row(forward, 1.0));
+    let deep = range / (range - near);
+    let z = [w[0] * deep, w[1] * deep, w[2] * deep, (w[3] - near) * deep];
+    let mut v = [0u32; VIEW_WORDS];
+    let planes: [[f32; 4]; 6] = [
+        core::array::from_fn(|i| w[i] + x[i]),
+        core::array::from_fn(|i| w[i] - x[i]),
+        core::array::from_fn(|i| w[i] + y[i]),
+        core::array::from_fn(|i| w[i] - y[i]),
+        z,
+        core::array::from_fn(|i| w[i] - z[i]),
+    ];
+    for (p, plane) in planes.iter().enumerate() {
+        for i in 0..4 {
+            v[VIEW_PLANES + p * 4 + i] = b(plane[i]);
+        }
+    }
+    v[VIEW_PLANE_COUNT] = 6;
+    for (r, row) in [x, y, z, w].iter().enumerate() {
+        for i in 0..4 {
+            v[VIEW_CLIP + i * 4 + r] = b(row[i]);
+        }
+    }
+    for i in 0..3 {
+        v[VIEW_EYE + i] = b(eye[i]);
+    }
+    v[VIEW_PIXEL_SCALE] = b(map * 0.5 / tangent);
+    v[VIEW_PIXEL_ERROR] = b(1.0);
+    v[VIEW_NEAR] = b(near);
+    v[VIEW_CORNER] = b(1.0 / (1.0 + 2.0 * tangent * tangent).sqrt());
+    v[VIEW_FLAGS] = VIEW_LOCAL;
+    v[VIEW_BIN_SET] = BIN_SET_SHADOW;
+    v[VIEW_LAYERS] = u32::MAX;
+    v[VIEW_VISIBLE_CAPACITY] = 64;
+    v[VIEW_INSTANCES] = u32::MAX;
+    v[VIEW_BINS] = 1;
+    v[VIEW_CASTERS] = CASTERS_ALL;
+    v
+}
+
+/// The axes of a cube's face, as [`local_map`] takes them: right, up, forward.
+pub const FACES: [[[f32; 3]; 3]; 6] = [
+    [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+    [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]],
+    [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
+    [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]],
+    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]],
+];
+
 pub const NEAR: f32 = 0.1;
 pub const FAR: f32 = 1000.0;
 /// The view's height in pixels and its vertical field of view (90 degrees: a pixel scale of half the height).

@@ -59,6 +59,7 @@ fn the_tests_of_planes_size_and_error_answer_what_the_twins_do() {
             "error_pixels",
             "imperceptible",
             "in_planes",
+            "local_distance",
             "metres",
             "to_world",
             "wants_finer"
@@ -86,6 +87,14 @@ fn the_test_against_the_pyramid_answers_what_the_twins_does() {
         ]
     );
     assert!(asked["occluded"] >= 300, "{asked:?}");
+}
+
+#[test]
+fn a_view_takes_the_instances_the_twin_says_it_does() {
+    let vectors = vectors!("clusters_takes.txt");
+    let asked = agree(&[RECORDS, TESTS, WALK].concat(), &vectors, exact);
+    assert_eq!(functions(&asked), ["takes"]);
+    assert_eq!(asked["takes"], 384);
 }
 
 #[test]
