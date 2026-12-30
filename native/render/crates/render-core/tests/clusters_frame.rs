@@ -931,7 +931,8 @@ fn surfaces_past_the_bins_a_frame_has_are_said_once_with_their_count() {
 }
 
 /// FX37: a row whose mesh names a model another renderer draws by, and that is drawn plain for good itself (a member of
-/// an `LODGroup`, a lightmapped batch's, a static block's or an HLOD proxy's), has no bin to come.
+/// an `LODGroup`, a lightmapped batch's, a renderer's that refuses decals, a static block's or an HLOD proxy's), has no
+/// bin to come.
 #[test]
 fn a_row_that_is_never_drawn_by_its_clusters_has_no_pipeline_of_a_bin_asked_for() {
     use gbuffer_host::common;
@@ -942,6 +943,7 @@ fn a_row_that_is_never_drawn_by_its_clusters_has_no_pipeline_of_a_bin_asked_for(
         Nothing,
         Group,
         Lightmap,
+        RefusesDecals,
         Block,
     }
     /// The pipelines the geometry pass, the colour pass and the cascades have made once nothing is pending, of a world
@@ -961,8 +963,9 @@ fn a_row_that_is_never_drawn_by_its_clusters_has_no_pipeline_of_a_bin_asked_for(
             Of::Nothing => {}
             Of::Group => common::write(core, table, Drawable::lod_group.index(), row, 1u32, common::group("MESH"), log_rows),
             Of::Block => common::write(core, table, Drawable::block.index(), row, 1u32, common::group("IDENTITY"), log_rows),
-            Of::Lightmap => {
-                let flags = batch_flags::LIVE | batch_flags::LIGHTMAP;
+            Of::Lightmap | Of::RefusesDecals => {
+                let bit = if of == Of::Lightmap { batch_flags::LIGHTMAP } else { batch_flags::REFUSES_DECALS };
+                let flags = batch_flags::LIVE | bit;
                 let batch = common::row(batch);
                 common::write(core, Batch::DESC.id, Batch::flags.index(), batch, flags, common::all_groups(), log_rows);
             }
@@ -979,7 +982,7 @@ fn a_row_that_is_never_drawn_by_its_clusters_has_no_pipeline_of_a_bin_asked_for(
     }
     // the cubes' own, plain and by clusters; and the hidden row's bin in each pass
     assert_eq!(made(Of::Nothing), [3, 3, 3]);
-    for of in [Of::Group, Of::Lightmap, Of::Block] {
+    for of in [Of::Group, Of::Lightmap, Of::RefusesDecals, Of::Block] {
         assert_eq!(made(of), [2, 2, 2], "{of:?}");
     }
 }
