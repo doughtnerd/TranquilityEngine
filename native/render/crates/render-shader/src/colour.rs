@@ -167,6 +167,23 @@ pub const GROUP_LIGHTING_ENTRIES: [GroupEntry; 7] = [
     },
 ];
 
+/// The sampled textures group 3 states: what the frame takes of a stage's (`max_sampled_textures`) before a
+/// material's.
+pub const FRAME_TEXTURES: u32 = {
+    let mut count = 0;
+    let mut at = 0;
+    while at < GROUP_LIGHTING_ENTRIES.len() {
+        if matches!(
+            GROUP_LIGHTING_ENTRIES[at].kind,
+            BindingKind::Texture2dFloat { .. } | BindingKind::DepthTexture2dArray
+        ) {
+            count += 1;
+        }
+        at += 1;
+    }
+    count
+};
+
 /// Bytes of the `Lighting` uniform (`struct Lighting`: four `vec4f`).
 pub const LIGHTING_BYTES: usize = 64;
 

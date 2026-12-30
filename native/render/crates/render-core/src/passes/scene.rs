@@ -60,10 +60,12 @@ use render_shader::geometry::{
 use super::kinds::registry::{own, HOST_BUFFERS_MOST};
 use super::kinds::tables::{self, Tables};
 use super::kinds::{
-    self, arrays, data, handed, raster as record_raster, streams, Buffer, BufferSlot, Buffers, DrawRecord,
+    self, data, handed, raster as record_raster, streams, Buffer, BufferSlot, Buffers, DrawRecord,
     HostBuffer, Kinds, Range, ViewPlan,
 };
+use super::material_shape::{Shape, Shapes};
 use super::rect::view_pixels;
+use super::shader_key;
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{GraphState, PassBuilder, PassId};
@@ -192,14 +194,13 @@ pub struct SceneState {
     epoch: u32,
     /// The layouts made so far (wrapping inside [`GENERATIONS`], never 0 after the first): the keys' generation.
     generation: u32,
-    /// Groups 0 (the view), 1 (the material) and 2 (the instances).
-    layouts: [BindGroupLayoutId; 3],
+    /// Groups 0 (the view) and 2 (the instances).
+    layouts: [BindGroupLayoutId; 2],
     /// Group 2 of the kinds with data of their own (`kinds::data`): the instances, then the kind's buffers. Made
     /// with the layouts above, so of the same generation.
     kind_groups: data::Groups,
-    /// Group 1 of the kinds whose draws bind a texture of their own as a 2D array (`kinds::arrays`): the material's
-    /// entries with those slots as arrays. Made with the layouts above, so of the same generation.
-    array_groups: arrays::Groups,
+    /// Group 1's layouts by what a draw's key declares ([`Shapes`]), of the same generation.
+    shapes: Shapes,
     /// By material row: the maps its last binding bound (bit `t`: `MATERIAL_TEXTURES[t]`), what `plan` plans with;
     /// and [`OWN_REFUSED`] when the row names a block or a texture of its own that is not there (seam S0h).
     material_maps: Vec<u8>,
@@ -212,13 +213,16 @@ pub struct SceneState {
     /// kinds at the next plan (`Kinds::refuse`).
     own_refusals: u32,
     own_refused: Option<(u32, own::Short)>,
-    /// By draw (as `draws`): the group of a draw that binds one of its own ([`Self::own_group`]: it names textures
-    /// of its own, `DrawRecord::with_textures`, or its kind states one of them an array), its row's entries with
-    /// those textures in their slots; null for any other draw (it binds its row's group) and when a texture it
-    /// names is not bound (it is left out).
-    draw_groups: Vec<BindGroupId>,
-    /// By material row: this frame's group, and the plan it was made in (`serial`).
-    material_groups: Vec<BindGroupId>,
+    /// By draw (as `draws`): what its code states of group 1 (`Shapes::own_of`), or [`NO_ROOM`] when its key's
+    /// textures do not fit on the device; found when the frame is planned.
+    draw_own: Vec<u32>,
+    /// By draw: its group 1 this frame, of the shape beside it (the key's of the maps its row binds now): its row's
+    /// entries, with its own textures in their slots where it names some (`DrawRecord::with_textures`). Null when
+    /// it is left out: something of the row's or its own is not bound, or the device refused the group.
+    draw_groups: Vec<(BindGroupId, Shape)>,
+    /// By material row: this frame's last group with no texture of a draw's own, with its shape, and the plan the
+    /// row was found bound in (`serial`).
+    material_groups: Vec<(BindGroupId, Shape)>,
     material_bound: Vec<u32>,
     /// The device buffers.
     view_buffer: Option<PooledBuffer>,
@@ -265,15 +269,16 @@ impl Default for SceneState {
         SceneState {
             epoch: 0,
             generation: 0,
-            layouts: [BindGroupLayoutId::NULL; 3],
+            layouts: [BindGroupLayoutId::NULL; 2],
             kind_groups: data::Groups::default(),
-            array_groups: arrays::Groups::default(),
+            shapes: Shapes::default(),
             material_maps: Vec::new(),
             zeroes: None,
             given: [HostBuffer::default(); HOST_BUFFERS_MOST],
             given_count: 0,
             own_refusals: 0,
             own_refused: None,
+            draw_own: Vec::new(),
             draw_groups: Vec::new(),
             material_groups: Vec::new(),
             material_bound: Vec::new(),
@@ -311,8 +316,8 @@ impl SceneState {
         self.generation
     }
 
-    /// Groups 0 to 2's layouts, of the current generation.
-    pub(super) fn layouts(&self) -> [BindGroupLayoutId; 3] {
+    /// The view's and the instances' layouts (groups 0 and 2), of the current generation.
+    pub(super) fn layouts(&self) -> [BindGroupLayoutId; 2] {
         self.layouts
     }
 
@@ -322,16 +327,15 @@ impl SceneState {
         self.kind_groups
     }
 
-    /// Group 1's layout for each key kind (`kinds::arrays`), of the current generation: what a pass describes a
-    /// pipeline's second layout from, in place of [`Self::layouts`]' for a kind whose draws bind an array.
-    pub(super) fn array_groups(&self) -> arrays::Groups {
-        self.array_groups
+    /// Group 1's layouts by what a key declares, of the current generation: what a pass describes a pipeline's
+    /// second layout from ([`Shapes::of_key`]).
+    pub(super) fn shapes(&self) -> &Shapes {
+        &self.shapes
     }
 
-    /// Whether `record` binds a material group of its own, not its row's: it names textures of its own, or its
-    /// kind states one of them an array (its group 1 is then another layout than a row's).
-    fn own_group(&self, record: &DrawRecord) -> bool {
-        record.textures != [0; bind::DRAW_TEXTURES] || self.array_groups.arrays(record.kind) != 0
+    /// Whether draw `at`'s material does not fit on the device: no key is asked for it, and it is skipped, counted.
+    pub(super) fn refused(&self, at: usize) -> bool {
+        self.draw_own.get(at) == Some(&NO_ROOM)
     }
 
     /// The epoch of the device the layouts are of (0 before the first): what both passes ask their keys on.
@@ -354,29 +358,6 @@ impl SceneState {
         &self.view_draws
     }
 
-    /// Material row `row`'s group this frame ([`BindGroupId::NULL`] when the device refused it or the row is not
-    /// drawn).
-    pub(super) fn material_group(&self, row: u32) -> BindGroupId {
-        self.material_groups
-            .get(row as usize)
-            .copied()
-            .unwrap_or(BindGroupId::NULL)
-    }
-
-    /// The material group draw `at` of [`Self::draws`] binds this frame: its own when it binds one
-    /// ([`Self::own_group`]; null when a texture it names is not bound: the draw is left out), else its row's
-    /// ([`Self::material_group`]).
-    fn group_of(&self, at: usize, record: &DrawRecord) -> BindGroupId {
-        if !self.own_group(record) {
-            self.material_group(record.material)
-        } else {
-            self.draw_groups
-                .get(at)
-                .copied()
-                .unwrap_or(BindGroupId::NULL)
-        }
-    }
-
     /// The dynamic offsets: `i × UNIFORM_STRIDE` at index `i`, for every view row and material row (and a view row
     /// more, for a pass that keeps a row of its own before the views').
     pub(super) fn offsets(&self) -> &[u32] {
@@ -392,6 +373,9 @@ impl SceneState {
         }
     }
 }
+
+/// In [`SceneState::draw_own`]: the draw's key has more textures than the device has room for.
+const NO_ROOM: u32 = u32::MAX;
 
 /// The camera's position of a world-to-view matrix (column-major, rigid): `-Rᵀ t`.
 fn eye_of(view: &[f32; 16]) -> [f32; 3] {
@@ -457,7 +441,7 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
         && fill(
             &mut state.material_groups,
             materials as usize,
-            BindGroupId::NULL,
+            (BindGroupId::NULL, Shape::default()),
         )
         && fill(&mut state.material_bound, materials as usize, 0)
         && fill(
@@ -466,11 +450,13 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
             0,
         )
         && room(&mut state.draws, draws_of(capacities))
+        && fill(&mut state.draw_own, draws_of(capacities), 0)
         && fill(
             &mut state.draw_groups,
             draws_of(capacities),
-            BindGroupId::NULL,
+            (BindGroupId::NULL, Shape::default()),
         )
+        && state.shapes.reserve()
         && state.buffers.reserve()
         && room(&mut state.view_draws, views as usize)
         && fill(&mut state.offsets, (views + 1).max(materials) as usize, 0);
@@ -729,7 +715,12 @@ fn map_bits(maps: u8) -> u16 {
 /// A key's local value but the generation and a pass's own bits: the canonical variant of `variant` with the maps
 /// `maps`, and `handed`.
 fn local_of(variant: u16, maps: u8, handed: u32) -> u32 {
-    u32::from(GeometryVariant::new(variant | map_bits(maps)).bits()) | handed
+    u32::from(variant_of(variant, maps).bits()) | handed
+}
+
+/// The canonical variant of `variant` with the maps `maps`.
+fn variant_of(variant: u16, maps: u8) -> GeometryVariant {
+    GeometryVariant::new(variant | map_bits(maps))
 }
 
 /// What a kind plans a view's draws with (`kinds::ViewPlan`): the shared plan's lists.
@@ -861,9 +852,56 @@ pub fn plan<K: Kinds>(
     frame: &mut FrameContext,
 ) {
     plan_draws(state, kinds, graph, frame);
+    plan_shapes(state, kinds);
     let results = &mut frame.results;
     results.push_short(short::VIEW_DRAWS, state.draws_left_out);
     results.push_short(short::VIEW_INSTANCES, state.instances_left_out);
+}
+
+/// What each planned draw's key states of group 1, and the shapes the frame's keys have ([`Shapes::want`]): of the
+/// draw as planned and of its fallback (the key beside a fading draw differs in nothing group 1 states). A draw
+/// whose textures the device has no room for is marked, counted and named to the kinds. Allocates nothing on a
+/// frame of keys met before.
+fn plan_shapes<K: Kinds>(state: &mut SceneState, kinds: &mut K) {
+    let mut last: Option<(shader_key::Of, u32)> = None;
+    let mut asked = [Shape::default(); 2];
+    let (mut refusals, mut refused) = (0, None);
+    for at in 0..state.draws.len().min(state.draw_own.len()) {
+        let record = &state.draws[at];
+        let of = shader_key::Of::record(record);
+        let own = match last {
+            Some((held, own)) if held == of => own,
+            _ => state.shapes.own_of(kinds, of),
+        };
+        last = Some((of, own));
+        state.draw_own[at] = own;
+        for (maps, asked) in [record.maps, record.required].into_iter().zip(&mut asked) {
+            let shape = Shape::of(variant_of(record.variant, maps), own);
+            if *asked == shape {
+                continue;
+            }
+            if state.shapes.fits(shape) {
+                *asked = shape;
+                state.shapes.want(shape);
+            } else {
+                state.draw_own[at] = NO_ROOM;
+                refusals += 1;
+                refused = Some((record.material, shape));
+                break;
+            }
+        }
+    }
+    if let Some((row, shape)) = refused {
+        let short = own::Short::Room { has: shape.textures(), most: state.shapes.room() };
+        kinds.refuse(refusals, format_args!("material row {row} is not drawn: {short}"));
+    }
+}
+
+/// Makes the layouts of group 1 the frame's plan named and the device has not, before the pipelines asked for with
+/// them are described. False when the device refused one (their pipelines then fail, and are counted). Before the
+/// first frame on a device ([`attach`]) no key is asked for, and nothing is made.
+pub(super) fn make_layouts<D: Device>(state: &mut SceneState, device: &mut D) -> bool {
+    state.epoch != device.epoch() || state.shapes.make(device)
 }
 
 /// [`plan`]'s lists.
@@ -885,7 +923,7 @@ fn plan_draws<K: Kinds>(
     state.serial = state.serial.wrapping_add(1).max(1);
     // the data each kind states: before any pass asks for a key or draws (`kinds::data`)
     state.kind_groups.note(kinds);
-    state.array_groups.note(kinds);
+    state.shapes.note(kinds);
     // the host's buffers this frame's material rows may name, and what the frame before refused of a row's own
     let given = kinds.host_buffers();
     state.given_count = given.len().min(HOST_BUFFERS_MOST);
@@ -970,15 +1008,13 @@ const _: () = assert!(instance_entries().len() <= data::OWN_STORAGE_MOST);
 
 /// The entries of the material group that are the surface's (its record, its four textures each with a sampler),
 /// and all of them: the surface's, then the material's own (`own::ENTRIES`: its block, eight textures each with a
-/// sampler). **A stage's counts** (`own::STAGE_MOST`, 16 of each): the fragment stage reads 12 textures and 12
-/// samplers of this group, the vertex stage 8 and 8.
+/// sampler): what a layout takes the entries its key declares from ([`Shapes`]).
 const SURFACE_ENTRIES: usize = 1 + 2 * MATERIAL_TEXTURES.len();
 const MATERIAL_ENTRIES: usize = SURFACE_ENTRIES + own::ENTRIES;
 const _: () = assert!(MATERIAL_ENTRIES <= crate::gpu::MAX_ENTRIES);
-const _: () = assert!(MATERIAL_TEXTURES.len() + bind::OWN_TEXTURES + own::FRAGMENT_TEXTURES_LEFT == own::STAGE_MOST);
 
-/// The material group's layout entries: the surface's, then the material's own (plain: `kinds::arrays` makes the
-/// layouts of the kinds whose draws bind an array from these).
+/// The entries a material group may have: the surface's, then the material's own (plain: a shape makes the slots its
+/// kind states arrays so).
 fn material_entries() -> [BindGroupLayoutEntry; MATERIAL_ENTRIES] {
     let texture = BindingType::Texture {
         sample: TextureSampleType::Float { filterable: true },
@@ -1025,12 +1061,10 @@ fn attach<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D>) -> St
             min_size: VIEW_RECORD_BYTES as u64,
         },
     }];
-    let material_entries = material_entries();
     let instance_entries = instance_entries();
-    let mut layouts = [BindGroupLayoutId::NULL; 3];
+    let mut layouts = [BindGroupLayoutId::NULL; 2];
     for (at, (label, entries)) in [
         ("gbuffer/layout/view", &view_entries[..]),
-        ("gbuffer/layout/material", &material_entries[..]),
         ("gbuffer/layout/instances", &instance_entries[..]),
     ]
     .into_iter()
@@ -1051,8 +1085,9 @@ fn attach<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D>) -> St
     }
     state.epoch = epoch;
     state.layouts = layouts;
-    state.kind_groups.attach(layouts[2]);
-    state.array_groups.attach(layouts[1], &material_entries);
+    state.kind_groups.attach(layouts[1]);
+    let most = frame.device.caps().max_sampled_textures;
+    state.shapes.attach(&material_entries(), most, render_shader::colour::FRAME_TEXTURES);
     // the textures are made again on this device: none is bound until the table says so
     state.material_maps.fill(0);
     state.zeroes = None;
@@ -1192,7 +1227,7 @@ fn upload<D: Device>(
         .bind_group(
             frame.device,
             label("instances"),
-            state.layouts[2],
+            state.layouts[1],
             &[BindEntry {
                 binding: bind::INSTANCES,
                 resource: BindingResource::Buffer {
@@ -1207,22 +1242,30 @@ fn upload<D: Device>(
     Some([view_group, instance_group])
 }
 
-/// Material row `row`'s group: its uniform record (read at the row's dynamic offset) in `materials`, and for each of its
-/// four textures what the texture table binds for its handle and its `sampler` bits; with the maps bound (bit `t`:
-/// texture `t` is the row's own, whole). Row 0, the default material, binds the fallbacks. Then the row's own block
+/// What a draw may bind of group 1, found ([`resolve_row`]): every entry its row has, in `material_entries`' order,
+/// and the maps bound (bit `t`: texture `t` is the row's own, whole).
+struct RowEntries {
+    entries: [BindEntry; MATERIAL_ENTRIES],
+    maps: u8,
+}
+
+/// Material row `row`'s entries: its uniform record (read at the row's dynamic offset) in `materials`, and for each of
+/// its four textures what the texture table binds for its handle and its `sampler` bits. Row 0, the default material,
+/// binds the fallbacks. Then the row's own block
 /// and textures (`own::entries`: layout revision 12's `values`, `textures`, `texture_samplers`; zeroes and the white
 /// fallback for a row that names none), with the draw's own textures `draw` in the place of the row's at their slots,
-/// in the layout of shape `arrays` (`kinds::arrays`: bit `n`, the draw's own texture `n` is a 2D array; 0: the
-/// row's own group). Refused with what is short: a block or a texture the row or the draw names that is not there,
-/// or the device's refusal of a fallback, a sampler or the group.
-fn bind_material<D: Device>(
+/// those of `arrays` as arrays (`kinds::arrays`: bit `n`, the draw's own texture `n` is a 2D array; 0: the
+/// row's own). Refused with what is short: a block or a texture the row or the draw names that is not there (whether
+/// or not the draw's key declares it: a row that names what is dead is said, not half drawn),
+/// or the device's refusal of a fallback or a sampler.
+fn resolve_row<D: Device>(
     state: &SceneState,
     frame: &mut CoreFrame<'_, D>,
     materials: PooledBuffer,
     row: usize,
     draw: [u32; bind::DRAW_TEXTURES],
     arrays: u8,
-) -> Result<(BindGroupId, u8), own::Short> {
+) -> Result<RowEntries, own::Short> {
     let surface = if row == 0 {
         Some(([0u32; 4], 0u32))
     } else {
@@ -1246,7 +1289,6 @@ fn bind_material<D: Device>(
     let (handles, sampler) = surface.ok_or(own::Short::Device)?;
     let of_row = own::Row::of(frame.frame, row);
     let zeroes = state.zeroes.ok_or(own::Short::Device)?;
-    let layout = state.array_groups.layout(arrays).ok_or(own::Short::Device)?;
     let own = own::entries(
         frame,
         &state.given[..state.given_count],
@@ -1287,84 +1329,170 @@ fn bind_material<D: Device>(
             generation: state.generation,
         };
     }
-    let label = Label::new(keys::Pass::Gbuffer.name(), "material", "scene");
-    let group = frame
-        .gpu
-        .bind_group(frame.device, label, layout, &entries)
-        .map_err(|_| own::Short::Device)?;
-    Ok((group, maps))
+    Ok(RowEntries { entries, maps })
 }
 
-/// Binds each material row the frame draws, once ([`bind_material`]: from the context's cache, so a group is made only
-/// when a texture's view changed), and keeps the maps it bound for the next [`plan`]. A row the device refused keeps a
-/// null group (its draws are skipped). Allocates nothing.
+/// The group of `row`'s entries that `shape` states, in its `layout` ([`Shapes`]): from the context's cache, so a
+/// group is made only when something in it changed. `None` when the device refused it.
+fn bind_shape<D: Device>(
+    frame: &mut CoreFrame<'_, D>,
+    row: &RowEntries,
+    shape: Shape,
+    layout: BindGroupLayoutId,
+) -> Option<BindGroupId> {
+    let mut entries = [BindEntry::default(); MATERIAL_ENTRIES];
+    let mut count = 0;
+    for entry in row.entries.iter().filter(|entry| shape.has(entry.binding)) {
+        entries[count] = *entry;
+        count += 1;
+    }
+    let label = Label::new(keys::Pass::Gbuffer.name(), "material", "scene");
+    frame.gpu.bind_group(frame.device, label, layout, &entries[..count]).ok()
+}
+
+/// Binds what each draw of the frame draws with of its material, once for both scene passes: each material row drawn
+/// is found once ([`resolve_row`]), the maps it binds kept for the next [`plan`], and each draw has the group of the
+/// shape its key has with those maps ([`Shape`]): draws of one row, one shape and no texture of their own share one.
+/// A row or a draw that is short of something, or that the device refused, has a null group (its draws are
+/// skipped). Allocates nothing on a frame of shapes met before.
 fn bind_materials<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D>) {
     let Some(materials) = state.material_buffer else {
         return;
     };
-    for at in 0..state.draws.len() {
-        let row = state.draws[at].material as usize;
-        if row >= state.material_bound.len() || state.material_bound[row] == state.serial {
-            continue;
-        }
-        state.material_bound[row] = state.serial;
-        match bind_material(state, frame, materials, row, [0; bind::DRAW_TEXTURES], 0) {
-            Ok((group, maps)) => {
-                state.material_groups[row] = group;
-                state.material_maps[row] = maps;
-                frame.frame.results.made(keys::Pass::Gbuffer.name(), row as u32);
-            }
-            Err(own::Short::Device) => {
-                // no group: its draws skipped and counted, and the row said on the error ring now
-                state.material_groups[row] = BindGroupId::NULL;
-                state.material_maps[row] |= OWN_REFUSED;
-                super::say_material(frame, keys::Pass::Gbuffer.name(), (row as u32).into(), NOT_DRAWN);
-            }
-            Err(short) => {
-                // what the row names of its own is not there: no group, its draws skipped and counted, and the
-                // row named to the kinds at the next plan
-                state.material_groups[row] = BindGroupId::NULL;
-                state.material_maps[row] = OWN_REFUSED;
-                state.own_refusals += 1;
-                state.own_refused = Some((row as u32, short));
-            }
-        }
-    }
-    // a draw's own textures: its row's entries with them in their slots, from the context's cache as a row's is (a
-    // run of draws of one row, one set of textures and one shape asks once: the shape is the layout, so two draws
-    // that differ only in it are two groups)
-    let mut last = (u32::MAX, [0u32; bind::DRAW_TEXTURES], 0u8, BindGroupId::NULL);
+    const NONE: (BindGroupId, Shape) = (BindGroupId::NULL, Shape::NONE);
+    // the entries last found, by what they were found of: a run of draws of one row and one set of textures of
+    // their own finds them once
+    let mut found: Option<((usize, [u32; bind::DRAW_TEXTURES], u8), RowEntries)> = None;
+    // the group last made of a draw with textures of its own (a row's own are in `material_groups`)
+    let mut last = (u32::MAX, [0u32; bind::DRAW_TEXTURES], NONE);
     for at in 0..state.draws.len().min(state.draw_groups.len()) {
-        let (row, textures) = (state.draws[at].material, state.draws[at].textures);
-        if !state.own_group(&state.draws[at]) {
+        state.draw_groups[at] = NONE;
+        let draw = state.draws[at];
+        let row = draw.material as usize;
+        if row >= state.material_bound.len() {
             continue;
         }
-        let arrays = state.array_groups.arrays(state.draws[at].kind);
-        if (row, textures, arrays) != (last.0, last.1, last.2) {
-            let group = match bind_material(state, frame, materials, row as usize, textures, arrays) {
-                Ok((group, _)) => {
-                    let of = Of::draw(row, textures);
-                    frame.frame.results.made(keys::Pass::Gbuffer.name(), of);
-                    group
-                }
-                Err(short @ (own::Short::DrawTexture(_) | own::Short::DrawShape(_))) => {
-                    // a texture of the draw's own is not bound: left out, counted, named at the next plan
-                    state.own_refusals += 1;
-                    state.own_refused = Some((row, short));
-                    BindGroupId::NULL
+        if state.material_bound[row] != state.serial {
+            state.material_bound[row] = state.serial;
+            state.material_groups[row] = NONE;
+            let of = (row, [0; bind::DRAW_TEXTURES], 0);
+            match resolve_row(state, frame, materials, row, of.1, of.2) {
+                Ok(entries) => {
+                    state.material_maps[row] = entries.maps;
+                    found = Some((of, entries));
                 }
                 Err(own::Short::Device) => {
-                    let of = Of::draw(row, textures);
-                    super::say_material(frame, keys::Pass::Gbuffer.name(), of, NOT_DRAWN);
-                    BindGroupId::NULL
+                    // no group: its draws skipped and counted, and the row said on the error ring now
+                    state.material_maps[row] |= OWN_REFUSED;
+                    super::say_material(frame, keys::Pass::Gbuffer.name(), draw.material.into(), NOT_DRAWN);
                 }
-                // the row's own is short (said above, with the row)
-                Err(_) => BindGroupId::NULL,
-            };
-            last = (row, textures, arrays, group);
+                Err(short) => {
+                    // what the row names of its own is not there: no group, its draws skipped and counted, and the
+                    // row named to the kinds at the next plan
+                    state.material_maps[row] = OWN_REFUSED;
+                    state.own_refusals += 1;
+                    state.own_refused = Some((draw.material, short));
+                }
+            }
         }
-        state.draw_groups[at] = last.3;
+        let maps = state.material_maps[row];
+        if maps & OWN_REFUSED != 0 || state.draw_own[at] == NO_ROOM {
+            continue;
+        }
+        let shape = Shape::of(variant_of(draw.variant, maps), state.draw_own[at]);
+        let plain = draw.textures == [0; bind::DRAW_TEXTURES] && shape.arrays() == 0;
+        let held = if plain {
+            state.material_groups[row]
+        } else if (last.0, last.1) == (draw.material, draw.textures) {
+            last.2
+        } else {
+            NONE
+        };
+        if held.1 == shape {
+            state.draw_groups[at] = held;
+            continue;
+        }
+        let of = if plain { draw.material.into() } else { Of::draw(draw.material, draw.textures) };
+        let group = if state.shapes.fits(shape) {
+            bind_draw(state, frame, materials, &draw, shape, &mut found)
+        } else {
+            // the maps that came whole since the plan are more than the device has room for
+            Err(own::Short::Room { has: shape.textures(), most: state.shapes.room() })
+        };
+        let group = match group {
+            Ok(group) => {
+                frame.frame.results.made(keys::Pass::Gbuffer.name(), of);
+                (group, shape)
+            }
+            Err(own::Short::Device) => {
+                super::say_material(frame, keys::Pass::Gbuffer.name(), of, NOT_DRAWN);
+                (BindGroupId::NULL, shape)
+            }
+            Err(short) => {
+                // a texture of the draw's own is not bound, or there is no room: left out, counted, named at the
+                // next plan
+                state.own_refusals += 1;
+                state.own_refused = Some((draw.material, short));
+                (BindGroupId::NULL, shape)
+            }
+        };
+        if plain {
+            state.material_groups[row] = group;
+        } else {
+            last = (draw.material, draw.textures, group);
+        }
+        state.draw_groups[at] = group;
     }
+}
+
+/// The group of `shape` for `draw`, its row's entries taken from `found` when they are its, else found now and left
+/// there; the shape's layout made when the device has it not yet.
+fn bind_draw<D: Device>(
+    state: &mut SceneState,
+    frame: &mut CoreFrame<'_, D>,
+    materials: PooledBuffer,
+    draw: &DrawRecord,
+    shape: Shape,
+    found: &mut Option<((usize, [u32; bind::DRAW_TEXTURES], u8), RowEntries)>,
+) -> Result<BindGroupId, own::Short> {
+    let of = (draw.material as usize, draw.textures, shape.arrays());
+    if !matches!(found, Some((held, _)) if *held == of) {
+        let entries = resolve_row(state, frame, materials, of.0, of.1, of.2)?;
+        *found = Some((of, entries));
+    }
+    let Some((_, entries)) = found else {
+        return Err(own::Short::Device);
+    };
+    state.shapes.want(shape);
+    state.shapes.make(frame.device);
+    let layout = state.shapes.layout(shape).ok_or(own::Short::Device)?;
+    bind_shape(frame, entries, shape, layout).ok_or(own::Short::Device)
+}
+
+/// Draw `at`'s group 1 for a pipeline of `variant`: the one [`bind_materials`] made, or, for the fallback a draw is
+/// drawn with until its own pipeline is ready (fewer maps: another shape), one of that shape from the context's
+/// cache. Null when the draw is left out.
+fn group_of<D: Device>(
+    state: &SceneState,
+    frame: &mut CoreFrame<'_, D>,
+    at: usize,
+    draw: &DrawRecord,
+    variant: GeometryVariant,
+) -> BindGroupId {
+    let (Some(&(group, shape)), Some(&own)) = (state.draw_groups.get(at), state.draw_own.get(at)) else {
+        return BindGroupId::NULL;
+    };
+    let wanted = Shape::of(variant, own);
+    if group.is_null() || wanted == shape {
+        return group;
+    }
+    let (Some(materials), Some(layout)) = (state.material_buffer, state.shapes.layout(wanted)) else {
+        return BindGroupId::NULL;
+    };
+    resolve_row(state, frame, materials, draw.material as usize, draw.textures, wanted.arrays())
+        .ok()
+        .and_then(|row| bind_shape(frame, &row, wanted, layout))
+        .unwrap_or(BindGroupId::NULL)
 }
 
 /// What both scene passes draw with, once a frame (the first of them to execute calls it; the second finds it done):
@@ -1389,13 +1517,6 @@ pub(super) fn prepare<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'
         "gbuffer/layout/kind",
         &instance_entries(),
     ) {
-        return Status::Device;
-    }
-    // group 1 of the kinds whose draws bind an array, likewise (`kinds::arrays`)
-    if !state
-        .array_groups
-        .make(frame.device, "gbuffer/layout/material-arrays")
-    {
         return Status::Device;
     }
     let Some(groups) = upload(state, frame) else {
@@ -1429,13 +1550,8 @@ pub(super) fn follow_bindings(
             .get(draw.material as usize)
             .copied()
             .unwrap_or(0);
-        if state.own_group(draw) && state.group_of(at, draw) == BindGroupId::NULL {
-            // a texture of the draw's own is not bound: skipped, counted
-            *slot = NO_SLOT;
-            continue;
-        }
-        if maps & OWN_REFUSED != 0 {
-            // its row names a block or a texture of its own that is not there: skipped, counted
+        if state.draw_groups.get(at).is_none_or(|(group, _)| group.is_null()) {
+            // its material's, or its own, is not bound: skipped, counted
             *slot = NO_SLOT;
             continue;
         }
@@ -1548,7 +1664,7 @@ fn region_of(record: &DrawRecord) -> Option<(u64, u64)> {
 
 /// Finds what `record` (draw `at` of the frame's) draws with in a scene pass whose graph pass is `pass` and whose
 /// view starts set `packed` as the instances' group: its mesh's buffers (or its kind's own), its material row's
-/// group (its own, when it names textures of its own: `DrawRecord::with_textures`), its stream, the group of
+/// group of what `variant`, the pipeline's it is drawn with, declares ([`group_of`]), its stream, the group of
 /// its instances (the packed records', or one over the buffer its kind names and its kind's data, with the layout
 /// of its kind, from the context's cache: `kinds::data`; an indirect draw's is over its region of that buffer,
 /// [`region_of`]) and its indirect arguments. `None` leaves the draw out: a
@@ -1562,6 +1678,7 @@ pub(super) fn ready<D: Device>(
     packed: BindGroupId,
     at: usize,
     record: &DrawRecord,
+    variant: GeometryVariant,
 ) -> Option<Ready> {
     let (vertex, index, mesh_streams) = match record.geometry() {
         kinds::Geometry::Mesh { row, handle } => {
@@ -1588,7 +1705,7 @@ pub(super) fn ready<D: Device>(
             )
         }
     };
-    let material = scene.group_of(at, record);
+    let material = group_of(scene, frame, at, record, variant);
     if material == BindGroupId::NULL {
         return None;
     }

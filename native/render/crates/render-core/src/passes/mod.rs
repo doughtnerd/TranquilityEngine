@@ -97,6 +97,7 @@ mod gbuffer;
 mod geometry;
 pub mod kinds;
 mod local_shadows;
+mod material_shape;
 mod present;
 mod rect;
 mod scene;
@@ -356,6 +357,7 @@ pub(crate) fn core_pipelines_with<'a, K: Kinds>(
     CorePipelines {
         shadows: &state.shadows,
         local_shadows: &state.local_shadows,
+        shapes: state.scene.shapes(),
         gbuffer: &state.gbuffer,
         colour: &state.colour,
         tonemap: &state.tonemap,
@@ -501,6 +503,8 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         *span = graph.since(mark);
     }
     let status = graph::compile(graph, frame, gpu, device);
+    // the layouts the scene passes' new keys are described with; a refused one's pipelines fail and are counted
+    scene::make_layouts(&mut state.scene, device);
     if !status.is_ok() {
         frame.shadow_plan.forget_all(); // no shadow pass runs: nothing the plan kept as drawn was
         return status;

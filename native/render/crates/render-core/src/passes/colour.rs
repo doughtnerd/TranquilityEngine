@@ -115,7 +115,8 @@ use render_shader::colour::{
 use render_shader::geometry::{bind, GeometryVariant};
 
 use super::kinds::Run;
-use super::kinds::{arrays, data, End, Kinds};
+use super::kinds::{data, Kinds};
+use super::material_shape::Shapes;
 use super::scene::{
     self, draws_of, feature, fill, own_targets, raster, room, vertex_layout, OwnTargets,
     SceneState, ViewDraws, KEY_COLOUR_BYTES, MAX_OWN, UNIFORM_STRIDE, VARIANT_BITS,
@@ -126,7 +127,7 @@ use crate::colour_space::srgb_to_linear;
 use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec};
 use crate::graph::{names, GraphState, PassId, Size, Subresource, TextureDecl};
 use crate::pipeline::keys::{self, KeyTable};
-use crate::pipeline::{PipelineSource, Pipelines, NO_SLOT};
+use crate::pipeline::{Pipelines, NO_SLOT};
 use crate::FrameContext;
 
 /// What `scene_colour` is cleared to in a frame with no view, or whose first view does not cover the surface or does
@@ -197,16 +198,13 @@ fn default_sun_direction() -> [f32; 3] {
 pub struct ColourState {
     /// This frame's pass, [`PassId::NONE`] in a frame the pass declared nothing.
     pass: PassId,
-    /// The shared layouts' generation as of this frame's `setup`, and the four layouts a draw's pipeline is described
-    /// with: the shared three and group 3.
+    /// The shared layouts' generation as of this frame's `setup`, and the layouts a draw's pipeline is described with
+    /// beside its material's: the shared two (groups 0 and 2) and group 3.
     generation: u32,
-    layouts: [BindGroupLayoutId; 4],
+    layouts: [BindGroupLayoutId; 3],
     /// Group 2's layout for each key kind, of the same generation (`kinds::data`): a kind with data of its own has
-    /// its layout in place of the third above.
+    /// its layout in place of the second above.
     kind_groups: data::Groups,
-    /// Group 1's layout for each key kind, likewise (`kinds::arrays`): a kind whose draws bind an array has its
-    /// layout in place of the second above.
-    array_groups: arrays::Groups,
     /// The fill's layout (one uniform at a dynamic offset).
     fill_layout: BindGroupLayoutId,
     /// The epoch of the device group 3's layout, the fill's, the table and the sampler are of; 0 before the first.
@@ -261,9 +259,8 @@ impl Default for ColourState {
         ColourState {
             pass: PassId::NONE,
             generation: 0,
-            layouts: [BindGroupLayoutId::NULL; 4],
+            layouts: [BindGroupLayoutId::NULL; 3],
             kind_groups: data::Groups::default(),
-            array_groups: arrays::Groups::default(),
             fill_layout: BindGroupLayoutId::NULL,
             epoch: 0,
             made_for: 0,
@@ -554,9 +551,8 @@ pub fn setup(
     state.clear = CLEAR;
     state.generation = scene.generation();
     let shared = scene.layouts();
-    state.layouts[..3].copy_from_slice(&shared);
+    state.layouts[..2].copy_from_slice(&shared);
     state.kind_groups = scene.kind_groups();
-    state.array_groups = scene.array_groups();
     let size = graph.surface_size();
     if size.contains(&0) {
         state.targets = OwnTargets::default();
@@ -655,6 +651,11 @@ pub fn setup(
     for draw in scene.draws() {
         if state.slots.len() == state.slots.capacity() {
             break;
+        }
+        if scene.refused(state.slots.len()) {
+            // more textures than the device has room for: no key, skipped and counted when it is resolved
+            state.slots.push(NO_SLOT);
+            continue;
         }
         let slot = if ready && any_depth {
             slot_of(
@@ -861,7 +862,7 @@ fn attach<D: Device>(state: &mut ColourState, frame: &mut CoreFrame<'_, D>) -> S
         return Status::Device;
     };
     state.epoch = epoch;
-    state.layouts[3] = lighting;
+    state.layouts[2] = lighting;
     state.fill_layout = fill_layout;
     state.sampler = sampler;
     state.brdf = Some(table);
@@ -1015,7 +1016,7 @@ fn upload<D: Device>(
         .bind_group(
             frame.device,
             Label::new(keys::Pass::Colour.name(), "lighting", "scene"),
-            state.layouts[3],
+            state.layouts[2],
             &[
                 BindEntry {
                     binding: lighting_bind::LIGHTING,
@@ -1217,6 +1218,7 @@ fn draw_set<D: Device>(
         slots,
         fills,
         fill_slot,
+        keys,
         ..
     } = state;
     let fill_slot = *fill_slot;
@@ -1350,13 +1352,15 @@ fn draw_set<D: Device>(
                 continue;
             }
             // resolved once a draw, so each draw skipped is counted
-            let pipeline = frame
-                .pipelines
-                .resolve(slots.get(at).copied().unwrap_or(NO_SLOT));
-            if pipeline.is_null() {
+            let slot = slots.get(at).copied().unwrap_or(NO_SLOT);
+            let Some((pipeline, key)) = frame.pipelines.resolve_key(slot) else {
                 continue;
-            }
-            let Some(ready) = scene::ready(scene, frame, pass, groups[1], at, draw) else {
+            };
+            // the group its material binds follows the pipeline it is drawn with, its own or its fallback's
+            let Some((_, _, variant, _)) = parts(keys, key) else {
+                continue;
+            };
+            let Some(ready) = scene::ready(scene, frame, pass, groups[1], at, draw, variant) else {
                 continue;
             };
             if commands.len() + ready.commands(&bound) > commands.capacity() {
@@ -1446,6 +1450,7 @@ impl ColourState {
         key: u32,
         shader: ShaderId,
         kinds: &K,
+        shapes: &Shapes,
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R {
         let Some((_, extra, variant, of)) = parts(&self.keys, key) else {
@@ -1492,12 +1497,11 @@ impl ColourState {
         let Some((instances, _)) = self.kind_groups.of(of.kind) else {
             return make(&keys::unmade(shader));
         };
-        // group 1 likewise: the material's, with the kind's own textures as arrays where it states them
-        // (`kinds::arrays`)
-        let Some(material) = self.array_groups.of(of.kind) else {
+        // group 1 as the key declares it: its maps, its code's values and textures (`material_shape`)
+        let Some(material) = shapes.of_key(kinds, variant, of) else {
             return make(&keys::unmade(shader));
         };
-        let layouts = [self.layouts[0], material, instances, self.layouts[3]];
+        let layouts = [self.layouts[0], material, instances, self.layouts[2]];
         let mut attributes = [VertexAttribute {
             location: 0,
             offset: 0,
@@ -1538,29 +1542,6 @@ impl ColourState {
             color_targets: &target,
             samples: 1,
         })
-    }
-}
-
-impl PipelineSource for ColourState {
-    fn module_key(&self, key: u32) -> u64 {
-        self.module_key_with(key, &End)
-    }
-
-    fn module_text(&self, key: u32, text: &mut String) -> bool {
-        self.module_text_with(key, text, &End)
-    }
-
-    fn label(&self, key: u32) -> Label<'_> {
-        self.label_of(key)
-    }
-
-    fn describe<R>(
-        &self,
-        key: u32,
-        shader: ShaderId,
-        make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
-    ) -> R {
-        self.describe_with(key, shader, &End, make)
     }
 }
 

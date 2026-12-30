@@ -399,13 +399,21 @@ impl Pipelines {
     /// [`Counts::skipped_draws`]). A key not ready is started ahead of the warm-up; a key [`KeyState::Forgotten`] is
     /// asked for again (a draw needs it on this device). Allocates nothing.
     pub fn resolve(&mut self, slot: u32) -> PipelineId {
+        self.resolve_key(slot)
+            .map_or(PipelineId::NULL, |(pipeline, _)| pipeline)
+    }
+
+    /// [`Self::resolve`], and the key of the pipeline it gave (`slot`'s, or its fallback's): what a draw whose bind
+    /// groups follow the pipeline's layouts reads them from. `None` where that gives no pipeline.
+    pub fn resolve_key(&mut self, slot: u32) -> Option<(PipelineId, u32)> {
         let at = slot as usize;
         let Some(&state) = self.states.get(at) else {
             self.counts.skipped_draws = self.counts.skipped_draws.saturating_add(1);
-            return PipelineId::NULL;
+            return None;
         };
         if state == KeyState::Ready {
-            return self.pipelines[at];
+            // (null for a kernel's key, which draws nothing)
+            return (!self.pipelines[at].is_null()).then_some((self.pipelines[at], self.keys[at]));
         }
         if state == KeyState::Forgotten {
             self.revive(at);
@@ -417,10 +425,10 @@ impl Pipelines {
         let fallback = self.fallbacks[at] as usize;
         if self.states.get(fallback) == Some(&KeyState::Ready) {
             self.counts.fallback_draws = self.counts.fallback_draws.saturating_add(1);
-            self.pipelines[fallback]
+            Some((self.pipelines[fallback], self.keys[fallback]))
         } else {
             self.counts.skipped_draws = self.counts.skipped_draws.saturating_add(1);
-            PipelineId::NULL
+            None
         }
     }
 
