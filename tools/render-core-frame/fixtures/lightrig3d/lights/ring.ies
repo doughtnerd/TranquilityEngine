@@ -1,0 +1,9 @@
+IESNA:LM-63-2002
+[TEST] a bright ring 35 degrees off the axis, the same all round
+[MANUFAC] tools/render-core-frame/fixtures/lightrig3d.mjs
+TILT=NONE
+1 1000 1 19 1 1 2 0.1 0.1 0
+1 1 10
+0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 80 85 90
+0
+300 290 280 300 360 520 800 1000 800 420 200 90 40 15 5 0 0 0 0

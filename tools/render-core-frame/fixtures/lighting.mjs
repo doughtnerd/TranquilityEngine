@@ -298,7 +298,7 @@ export function radiance(scene, hit, { lights = scene.lights.filter((l) => l.typ
  * The fixture's folder as the engine reads it: the project as the harness serves it, its scripts compiled and loaded, a
  * headless Engine made on it and the scene loaded into its World. Returns what is wrong with it: a warning or an error
  * the engine said, an asset the project does not have, a component's field its class does not declare or a value that is
- * not one of the field's choices, a material's field or value its reader does not know, a tier value `parseGraphics` refuses. `use(world, src)` runs while the World is there.
+ * not one of the field's choices, a material's field or value its reader does not know, a project setting or a tier value its reader refuses. `use(world, src)` runs while the World is there.
  */
 export async function engineProblems(dir, use = null) {
   const src = await engine();
@@ -306,6 +306,7 @@ export async function engineProblems(dir, use = null) {
   const { readServerProject, loadProjectCode } = await src("server/project.ts");
   const { getComponentClass, getFields } = await src("engine/core/registry.ts");
   const { parseGraphics } = await src("engine/core/graphics.ts");
+  const { settingsIssues } = await src("engine/core/settings.ts");
   const { defaultMaterialSettings, parseMaterial } = await src("engine/scene/material.ts");
   const problems = [], said = { warn: console.warn, error: console.error };
   let running = null;
@@ -314,6 +315,8 @@ export async function engineProblems(dir, use = null) {
     const folder = await readServerProject(dir);
     const { project } = harnessProject(folder.settings, folder.settings.graphics ? { tier: null } : {});
     problems.push(...parseGraphics(project.graphics).problems);
+    const { graphics: _, ...settings } = project, issues = settingsIssues(settings);
+    problems.push(...[...issues.problems, ...issues.warnings].map((i) => `project.json ${i.field}: ${i.message}`));
     await loadProjectCode(folder);
     myco.Assets.clearSources();
     myco.Assets.addSource(folder.assets);

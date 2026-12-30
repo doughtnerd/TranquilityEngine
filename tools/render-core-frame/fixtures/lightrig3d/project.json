@@ -1,0 +1,63 @@
+{
+  "name": "Render core fixture: special lights",
+  "display": {
+    "width": 1280,
+    "height": 720,
+    "backgroundColor": "#6d7f94"
+  },
+  "time": {
+    "fixedDeltaTime": 0.016666666666666666
+  },
+  "render": {
+    "layers": [
+      "Default",
+      "Painted"
+    ]
+  },
+  "autoload": [],
+  "graphics": {
+    "tiers": [
+      {
+        "name": "LightRig",
+        "renderScale": 1,
+        "antialias": "off",
+        "shadows": "off",
+        "postProcessing": true,
+        "bloom": false,
+        "depthOfField": false,
+        "motionBlur": false,
+        "ambientOcclusion": "high",
+        "ssr": "high",
+        "ssgi": "medium",
+        "softShadows": false,
+        "contactShadows": false,
+        "volumetricFog": "off",
+        "volumetricClouds": "off",
+        "reflectionProbes": "off",
+        "planarReflections": 0,
+        "screenSpaceLensFlare": false,
+        "occlusionBuffer": "off",
+        "lodBias": 1,
+        "lodFirstLevel": 0,
+        "lodCrossfade": false,
+        "halfResParticles": false,
+        "subsurface": "off",
+        "areaLights": 8,
+        "upscaling": "nativeAA",
+        "dynamicResolution": false,
+        "manyLights": "off",
+        "virtualShadows": false,
+        "globalIllumination": "off",
+        "tracedReflections": "off",
+        "hlodFadeFrames": 0,
+        "shadowCascades": 4,
+        "cascadedLights": 4,
+        "shadowDistance": 40,
+        "cookieAtlas": 2048,
+        "cookieLights": 16
+      }
+    ],
+    "defaultTier": "LightRig",
+    "autoDetect": false
+  }
+}
