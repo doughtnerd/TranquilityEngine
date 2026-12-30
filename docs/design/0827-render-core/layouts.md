@@ -5521,7 +5521,7 @@ texture has one layer today: the task that adds `LocalMask` makes it with `Scree
 | Members | Packer (`passes/lighting/`) | Absent |
 |---|---|---|
 | `suns[4]` (direction and radius, radiance, `which`: light row, shadow slot + 1, layers; the main light first, then the brightest others), `ambient_masked` (x the first ambient light of some layers alone in `lights`, y how many), `ambient_radiance` (the ambient lights of every layer, summed), `counts.xy` | `lights.rs` (D9a) | A count of 0; black |
-| `clusters` (64, 64, 16, the word of `clusters` where the view's begin), `cluster_refs` (the place of the first reference in `clusters`, the first slice held, how many are, 0), `cluster_scale` (a depth's slice is `floor(ln(depth) · x + y)`, held to 0 to 15), `counts.z` (the lights in the view) | `clusters.rs` (D9a) | `CLUSTERED` clear |
+| `clusters` (64, 64, 16, the word of `clusters` where the view's begin), `cluster_refs` (the place of the first reference in `clusters`, the first slice held, how many are, the lights without end), `cluster_scale` (a depth's slice is `floor(ln(depth) · x + y)`, held to 0 to 15), `counts.z` (the lights in the view) | `clusters.rs` (D9a) | `CLUSTERED` clear |
 | `environment` (176 bytes: nine harmonics; cosine, sine, intensity, side; the last level) | `environment.rs` (D13a) | `ENVIRONMENT` clear, an intensity of 0 |
 | `captures`, `capture_first` | `captures.rs` (D13b; D13c, D9b) | Counts of 0, flags clear |
 | `fog_colour`, `fog`, `height_fog`, `height_fog_colour`, `fog_light` | `fog.rs` (D12b) | Flags clear |
@@ -5548,12 +5548,16 @@ order, then the ambient lights whose layer mask is not every layer (their colour
 
 `clusters` is words. View after view, for the slices from the first to the last that hold a light, across, then up, the
 place of each cluster's first reference, and one word more, where the view's last cluster ends; a view with no light has
-none. Then the references of all views, 16 bits each, two a word, the low half first: places in `lights`. Both buffers
+none. Then the references of all views, 16 bits each, two a word, the low half first: places in `lights`. The first
+references of the buffer name the lights without end (a range of 0), which every pixel of every view takes and no
+cluster names (`endless_lights()`). Both buffers
 are written by the graph pass `lightLists`, which a frame with no local light and no ambient light of some layers does
 not have; only what changed is written, the clusters when a light's reach or a view moved.
 
-A light is in every cluster its reach meets, with any projection, and in none of a slice it does not reach
-(`lights/list.rs`: `bound`, `Cut`, `Tiles`). `cluster_lights(p)` gives the references' places, `local_light(at)` reads
+A light is in every cluster its reach meets, with any projection; in each slice it has the tiles of what of it is in that
+slice (`lights/list.rs`: `bound`, `Cut`, `Slab`, `Tiles`). A view has room for 16 references a cluster on average; a
+frame that needed more gets twice the room the next time, up to 64, and past that the frame says that lights are left
+out. `cluster_lights(p)` gives the references' places, `local_light(at)` reads
 the light one names.
 
 ### The chunks (`shaders/lighting/`), their owners and functions

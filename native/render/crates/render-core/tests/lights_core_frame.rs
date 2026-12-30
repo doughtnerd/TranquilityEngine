@@ -322,6 +322,16 @@ fn cluster(core: &Core, view: usize, tile: [usize; 2], slice: usize) -> Vec<u32>
     }
 }
 
+/// The records of the lights without end, which no cluster names.
+fn endless(core: &Core) -> Vec<u32> {
+    let out = &core.frame.lights;
+    // SAFETY: as `cluster`.
+    unsafe {
+        let named = &out.cluster_lights.get()[..out.endless as usize];
+        named.iter().map(|&record| out.records.get()[usize::from(record)]).collect()
+    }
+}
+
 /// The slice of a depth, by the view's published numbers, as the shader takes it.
 fn slice_of(core: &Core, view: usize, depth: f64) -> usize {
     // SAFETY: as `cluster`.
@@ -381,8 +391,10 @@ fn a_cluster_names_every_light_that_reaches_a_point_in_it() {
                 let p = camera.point(ndc, depth);
                 let tile = ndc.map(|v| ((v + 1.0) * 32.0) as usize);
                 let slice = slice_of(&core, view, depth);
-                let got = cluster(&core, view, tile, slice);
-                named += got.len();
+                let clustered = cluster(&core, view, tile, slice);
+                named += clustered.len();
+                assert!(!clustered.contains(&48), "the light without end is in no cluster");
+                let got = [endless(&core), clustered].concat();
                 for (row, lamp) in (1..).zip(&lamps) {
                     if reaches(lamp, p) {
                         lit += 1;
@@ -400,7 +412,34 @@ fn a_cluster_names_every_light_that_reaches_a_point_in_it() {
     }
     // the points are lit, most lights do not reach most of them, and a cluster names few that do not
     assert!(lit > 60_000 && alone > 10 * lit, "{lit} {alone}");
-    assert!(named < 2 * lit, "{named} named for {lit} that reach");
+    assert!(5 * named < 7 * lit, "{named} named for {lit} that reach");
+}
+
+#[test]
+fn a_view_with_more_lights_than_its_clusters_have_room_for_gets_the_room_in_the_next_frames() {
+    // about the eye, each reaching everything the view shows: every cluster names them all
+    let about = |lights: usize| -> Vec<Lamp> {
+        (0..lights).map(|k| Lamp { at: [k as f32, 0.0, 0.0, 2e4], ..LAMP }).collect()
+    };
+    let named = |core: &Core| {
+        // SAFETY: as `cluster`.
+        unsafe { core.frame.lights.cluster_ranges.get() }.iter().map(|&[_, count]| count).min()
+    };
+    let mut core = planned(&[camera()], &about(40), frame_flags::CORE_FRAME);
+    assert_eq!((named(&core), core.frame.lights.cluster_dropped), (Some(0), 0), "too small, and about to grow");
+    next(&mut core, 2, frame_flags::CORE_FRAME, |_| {});
+    next(&mut core, 3, frame_flags::CORE_FRAME, |_| {});
+    assert_eq!((named(&core), core.frame.lights.cluster_dropped), (Some(40), 0));
+    let made = core.frame.lights.clusters_made;
+    next(&mut core, 4, frame_flags::CORE_FRAME, |_| {});
+    assert_eq!((named(&core), core.frame.lights.clusters_made), (Some(40), made));
+
+    // to a point: what is left out then is counted, each frame
+    let mut core = planned(&[camera()], &about(70), frame_flags::CORE_FRAME);
+    for number in 2..6 {
+        next(&mut core, number, frame_flags::CORE_FRAME, |_| {});
+    }
+    assert_eq!((named(&core), core.frame.lights.cluster_dropped), (Some(0), 6 * list::CLUSTERS as u32));
 }
 
 #[test]

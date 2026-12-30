@@ -29,9 +29,9 @@ const GEOMETRY_ALL: u64 = 0x4995_f789_bcaa_961d;
 /// every colour module (`tests/colour_fragment.rs` shows that the fragment answers what it did).
 /// Task D9a pinned both again (from `0xab09_5fb2_f971_ccb5` and `0xa893_78b7_94b4_f9ef`): the lights' chunk of every
 /// colour module (`lighting/lights.wgsl`, `lighting/brdf.wgsl`, the row's `ambient_masked`).
-const COLOUR_ALL: u64 = 0xe688_c578_b578_16ad;
+const COLOUR_ALL: u64 = 0x21df_4bad_723d_c865;
 /// The geometry and colour texts of [`code_variants`] with [`SCENE_CODE`] placed, in that order.
-const SCENE_WITH_CODE: u64 = 0xcbc0_55b4_21b6_da5d;
+const SCENE_WITH_CODE: u64 = 0xa292_ebd6_222f_014d;
 /// Both casters' texts, the cascades' first, for every set of their names, each after its set (2 bytes, LE).
 const CASTERS_ALL: u64 = 0xe1b4_68c4_2910_dc7d;
 /// Both casters' texts of [`CASTER_CODE_SETS`] and [`LOCAL_CODE_SETS`] with [`CASTER_CODE`] placed.

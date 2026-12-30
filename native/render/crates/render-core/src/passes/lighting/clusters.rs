@@ -6,7 +6,8 @@
 //! first to its last that hold a light (`LightsOut::slices_held`), each across, then up, and one word more, where the
 //! last cluster's references end. So a cluster's references are from its word to the next one: 32 bits a cluster,
 //! whatever their number. Then the references of all views, 16 bits each, two a word: places in the records
-//! (`super::lights`). A view with no light in it has no word there.
+//! (`super::lights`). A view with no light in it has no word there. The first references are no cluster's: the lights
+//! without end (`LightsOut::endless`), which every pixel of every view takes.
 //!
 //! **What it costs:** 16 KiB a slice held and a view, and 2 bytes a reference. It is written when the lights stage made
 //! the clusters again (`LightsOut::clusters_made`), and a frame with no local light in sight has no buffer at all.
@@ -56,7 +57,7 @@ fn ranges(lights: &LightsOut) -> usize {
 /// The bytes of the buffer this frame, 0 for none.
 pub(super) fn bytes(lights: &LightsOut) -> usize {
     match ranges(lights) {
-        0 => 0,
+        0 if lights.endless == 0 => 0,
         words => words * 4 + lights.cluster_lights.len() as usize * 2,
     }
 }
@@ -72,12 +73,12 @@ pub(super) fn pack(row: &mut LightingRow, view: u32, lights: &LightsOut) {
     else {
         return;
     };
-    if count == 0 {
+    if count == 0 && lights.endless == 0 {
         return;
     }
     let before: usize = held[..at].iter().map(|&[_, slices]| words_of(slices)).sum();
     row.clusters = [lights.grid[0], lights.grid[1], lights.grid[2], before as u32];
-    row.cluster_refs = [ranges(lights) as u32 * 2, first, count, 0];
+    row.cluster_refs = [ranges(lights) as u32 * 2, first, count, lights.endless];
     row.cluster_scale = [scale, bias, 0.0, 0.0];
     row.counts[0] |= flag::CLUSTERED;
     row.counts[2] = clustered;

@@ -256,16 +256,16 @@ fn by_hand(pixel: &Pixel, lamps: &[Lamp]) -> V3 {
     sum
 }
 
-/// The view's row with its clusters, and the words of `clusters`: the pixel's own cluster names `named`, and the ones
-/// about it `other`. Three slices are held, the pixel's in the middle where it can be.
-fn clustered(pixel: &Pixel, named: &[u16], other: u16) -> (LightingRow, Vec<u32>) {
+/// The view's row with its clusters, and the words of `clusters`: the first references name `endless`, the pixel's own
+/// cluster `named`, and the ones about it `other`. Three slices are held, the pixel's in the middle where it can be.
+fn clustered(pixel: &Pixel, endless: &[u16], named: &[u16], other: u16) -> (LightingRow, Vec<u32>) {
     let [x, y, slice] = pixel.cluster();
     let first = slice.saturating_sub(1);
     let held = (slice + 2).min(GRID[2]) - first;
-    // some words of another view before this one's, whose references begin at the third
+    // some words of another view before this one's, and two references of its clusters
     let base = 5;
     let mut words = vec![0xdead_beef; base];
-    let mut references: Vec<u16> = vec![other, other];
+    let mut references: Vec<u16> = [endless, &[other, other]].concat();
     for z in first..first + held {
         for at in 0..GRID[0] * GRID[1] {
             words.push(references.len() as u32);
@@ -281,7 +281,7 @@ fn clustered(pixel: &Pixel, named: &[u16], other: u16) -> (LightingRow, Vec<u32>
     row.rect = pixel.rect.map(|v| v as f32);
     row.counts = [flag::SPECULAR | flag::CLUSTERED, 0, named.len() as u32, 0];
     row.clusters = [64, 64, 16, base as u32];
-    row.cluster_refs = [words.len() as u32 * 2, first as u32, held as u32, 0];
+    row.cluster_refs = [words.len() as u32 * 2, first as u32, held as u32, endless.len() as u32];
     let [scale, bias] = pixel.cut();
     row.cluster_scale = [scale as f32, bias as f32, 0.0, 0.0];
     if references.len() % 2 == 1 {
@@ -414,10 +414,11 @@ fn a_pixels_colour_is_the_sum_over_every_light_that_reaches_it_wherever_it_is() 
         brightest = brightest.max(wanted[0]);
 
         let mut records: Vec<LightRecord> = lamps.iter().map(Lamp::record).collect();
-        let blinding = Lamp { kind: POINT, at: add(pixel.position, pixel.normal, 0.5), range: 0.0, colour: [1e4; 3], layers: u32::MAX, ..lamps[0] };
+        let blinding = Lamp { kind: POINT, at: add(pixel.position, pixel.normal, 0.5), range: 1e3, colour: [1e4; 3], layers: u32::MAX, ..lamps[0] };
         records.push(blinding.record());
-        let named: Vec<u16> = (0..lamps.len() as u16).collect();
-        let (row, clusters) = clustered(&pixel, &named, lamps.len() as u16);
+        let (endless, named): (Vec<u16>, Vec<u16>) =
+            (0..lamps.len() as u16).partition(|&at| lamps[usize::from(at)].range == 0.0);
+        let (row, clusters) = clustered(&pixel, &endless, &named, lamps.len() as u16);
         let got = shaded(&text, &pixel, &row, &records, clusters);
         assert!(close(got, wanted), "turn {turn}: {got:?}, not {wanted:?}: {pixel:?}");
     }
@@ -429,7 +430,7 @@ fn a_depth_out_of_the_slices_in_the_buffer_is_lit_by_no_local_light() {
     let text = text();
     let pixel = Pixel::random(&mut Rng(77), 0, false);
     let near = Lamp { kind: POINT, at: add(pixel.position, pixel.normal, 0.5), range: 3.0, colour: [1.0; 3], layers: u32::MAX, direction: [0.0, 0.0, 1.0], angles: [1.0, 0.5] };
-    let (row, clusters) = clustered(&pixel, &[0], 0);
+    let (row, clusters) = clustered(&pixel, &[], &[0], 0);
     let lit = |row: &LightingRow| shaded(&text, &pixel, row, &[near.record()], clusters.clone());
     assert!(lit(&row)[0] > 0.1);
     let slice = pixel.cluster()[2] as u32;

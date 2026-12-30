@@ -253,6 +253,29 @@ fn the_clusters_on_the_device_are_the_stages_and_a_view_out_of_reach_has_none() 
 }
 
 #[test]
+fn a_light_without_end_is_named_once_for_every_view_and_lights_one_that_has_no_cluster() {
+    let endless = Lamp { at: [0.0, 5.0, 0.0, 0.0], ..POINT };
+    let mut world = World::new(&[POINT, endless]);
+    world.host.views[0].planes[3] = -10.0;
+    world.frame(|_| {});
+    let words = world.words(bind::CLUSTERS);
+    let rows = [0, 1].map(|view| world.row(view));
+    for (row, slices) in rows.iter().zip([false, true]) {
+        assert_eq!((row.counts[0] & flag::CLUSTERED != 0, row.cluster_refs[2] != 0), (true, slices));
+        let [first, _, _, count] = row.cluster_refs;
+        assert_eq!((count, words[first as usize / 2] >> (first % 2 * 16) & 0xffff), (1, 1), "the second record");
+    }
+    let clusters = rows[1].cluster_refs[1]..rows[1].cluster_refs[1] + rows[1].cluster_refs[2];
+    let near: Vec<u32> = clusters.flat_map(|slice| named(&words, &rows[1], [32, 32], slice)).collect();
+    assert!(!near.is_empty() && near.iter().all(|&record| record == 0), "{near:?}");
+
+    // alone, it is the whole buffer: a word
+    let mut world = World::new(&[endless]);
+    assert_eq!(world.words(bind::CLUSTERS), [0]);
+    assert_eq!(world.frame(|_| {}), []);
+}
+
+#[test]
 fn a_frame_in_which_nothing_moved_writes_no_light() {
     let mut world = World::new(&[POINT, Lamp { at: [0.0, 0.0, 20.0, 3.0], ..POINT }, POINT, SUN]);
     assert_eq!(world.frame(|_| {}), []);

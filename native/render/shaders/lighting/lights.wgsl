@@ -74,7 +74,13 @@ fn sun_light(at: u32) -> Light {
     return light;
 }
 
-// The local lights that may reach `p`: x the first place in the clusters' references, y how many. Called under
+// The local lights without end, which reach every pixel and are in no cluster: x the first place in the clusters'
+// references, y how many. Called under `LIGHTING_CLUSTERED`.
+fn endless_lights() -> vec2u {
+    return lighting.cluster_refs.xw;
+}
+
+// The other local lights that may reach `p`: x the first place in the clusters' references, y how many. Called under
 // `LIGHTING_CLUSTERED`. A light of another cluster does not reach `p`; one of this may not either. The pixel's cluster
 // is that of its place in the view's rectangle and of its view depth, which is a distance along the view's axis in an
 // orthographic view too; a depth before the first slice or past the last is in it.
@@ -100,12 +106,12 @@ fn light_record(at: u32) -> u32 {
     return (clusters[at >> 1u] >> ((at & 1u) * 16u) & 0xffffu) * LIGHT_RECORD;
 }
 
-// Whether `p` is within the reach of the local light the reference at place `at` names: one read, where the whole light
+// Whether `p` is within the reach of the light of a cluster the reference at place `at` names: one read, where the whole light
 // is five.
 fn light_in_reach(p: LitPoint, at: u32) -> bool {
     let place = bitcast<vec4f>(lights[light_record(at)]);
     let offset = place.xyz - p.position;
-    return place.w == 0.0 || dot(offset, offset) < place.w * place.w;
+    return dot(offset, offset) < place.w * place.w;
 }
 
 // The local light the reference at place `at` names.
@@ -260,6 +266,10 @@ fn direct_light(p: LitPoint) -> Lobes {
         add_light(p, sun_light(at), &sum);
     }
     if ((lighting.counts.x & LIGHTING_CLUSTERED) != 0u) {
+        let endless = endless_lights();
+        for (var at = 0u; at < endless.y; at++) {
+            add_light(p, local_light(endless.x + at), &sum);
+        }
         let found = cluster_lights(p);
         for (var at = 0u; at < found.y; at++) {
             if (light_in_reach(p, found.x + at)) {

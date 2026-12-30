@@ -100,7 +100,8 @@ pub struct LightingRow {
     /// *(clusters)* xyz: the clusters across, up and in depth. w: the word of `clusters` where the view's begin.
     pub clusters: [u32; 4],
     /// *(clusters)* x: the place of the first reference in `clusters` (two a word). y: the first slice of the view
-    /// that is in `clusters`, z: how many are; the others hold no light. w: 0.
+    /// that is in `clusters`, z: how many are; the others hold no light. w: the lights without end, which the first
+    /// references name and no cluster does.
     pub cluster_refs: [u32; 4],
     /// *(clusters)* A view depth's slice is `floor(ln(depth) · x + y)`, held to the grid. zw: 0.
     pub cluster_scale: [f32; 4],
