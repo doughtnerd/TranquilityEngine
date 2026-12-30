@@ -16,6 +16,7 @@ pub mod bits {
     pub const MASK: u32 = 4;
     pub const MULTIPLY: u32 = 8;
     pub const MIRRORED: u32 = 16;
+    pub const OCCLUSION: u32 = 32;
 }
 
 /// A decal's row, as its record is made from.
@@ -93,6 +94,7 @@ pub fn decal(row: &Row<'_>) -> Option<[u32; DECAL_WORDS]> {
             (decal_flags::AFFECTS_ALBEDO, bits::ALBEDO),
             (decal_flags::AFFECTS_NORMAL, bits::NORMAL),
             (decal_flags::AFFECTS_MASK, bits::MASK),
+            (decal_flags::MASK_OCCLUSION, bits::OCCLUSION),
         ] {
             if row.flags & affects != 0 {
                 flags |= bit;
@@ -239,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_record_holds_what_the_blend_and_the_affects_say() {
-        let affects = decal_flags::AFFECTS_ALBEDO | decal_flags::AFFECTS_MASK;
+        let affects = decal_flags::AFFECTS_ALBEDO | decal_flags::AFFECTS_MASK | decal_flags::MASK_OCCLUSION;
         let mut row = Row {
             flags: decal_flags::LIVE | decal_flags::ENABLED | affects,
             blend: decal_blend::ALPHA,
@@ -252,7 +254,7 @@ mod tests {
         };
         let words = decal(&row).unwrap();
         let float = |at: usize| f32::from_bits(words[at]);
-        assert_eq!(words[44], bits::ALBEDO | bits::MASK | bits::MIRRORED);
+        assert_eq!(words[44], bits::ALBEDO | bits::MASK | bits::OCCLUSION | bits::MIRRORED);
         assert_eq!([float(28), float(31), float(32), float(35)], [0.1, 0.4, 1.0, 4.0]);
         assert!(float(37) < float(36), "the angle fade keeps a span");
         assert_eq!(float(38), 0.333);

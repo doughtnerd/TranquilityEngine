@@ -13,6 +13,7 @@ const DECAL_NORMAL: u32 = 2u;
 const DECAL_MASK: u32 = 4u;
 const DECAL_MULTIPLY: u32 = 8u;
 const DECAL_MIRRORED: u32 = 16u;
+const DECAL_OCCLUSION: u32 = 32u;
 
 // A camera's values.
 struct DecalView {
@@ -63,7 +64,8 @@ struct DecalMaterial {
     // zw: the cosine and sine of the UV rotation.
     extra: vec4f,
     uv_transform: vec4f,
-    // x: 1 when the normal map is bound; y: 1 when its green points down; zw: 0.
+    // x: 1 when the normal map is bound; y: 1 when its green points down; z: 1 when the base texture's alpha is not the
+    // decal's (an opaque material); w: 0.
     maps: vec4f,
 }
 
@@ -259,12 +261,14 @@ fn fragment_decal(in: DecalVertex) -> DecalOut {
     if (fade <= 0.0) {
         discard;
     }
-    let strength = clamp(material.base_colour.a * base_texel.a * decal.colour.a * fade, 0.0, 1.0);
+    let alpha = max(base_texel.a, material.maps.z);
+    let strength = clamp(material.base_colour.a * alpha * decal.colour.a * fade, 0.0, 1.0);
     let albedo = material.base_colour.rgb * base_texel.rgb * decal.colour.rgb;
     if (material.maps.y > 0.5) {
         normal_texel.y = 1.0 - normal_texel.y;
     }
     let mapped = perturb_normal(normal, normal_texel, material.surface.z, dp1, dp2, duv1, duv2, vec2f(-1.0, -1.0));
-    let mask = vec3f(material.surface.x * mask_texel.b, mask_texel.r, material.surface.y * mask_texel.g);
+    let occlusion = select(1.0, mask_texel.r, (decal.flags & DECAL_OCCLUSION) != 0u);
+    let mask = vec3f(material.surface.x * mask_texel.b, occlusion, material.surface.y * mask_texel.g);
     return decal_out(decal.flags, strength, albedo, mapped, decal.angle.z * material.maps.x, mask);
 }

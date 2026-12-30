@@ -496,6 +496,9 @@ wire_flags! {
         AFFECTS_NORMAL = 3;
         /// An alpha decal changes the surface's metalness, roughness and ambient occlusion (`affects.mask`).
         AFFECTS_MASK = 4;
+        /// The red of its material's metal and roughness texture is ambient occlusion (the built-in decal material's
+        /// `DecalLook.maskMap`). Clear: red says nothing, as a material asset's does.
+        MASK_OCCLUSION = 5;
     }
 }
 

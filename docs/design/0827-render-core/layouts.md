@@ -15,8 +15,9 @@ revision 12 yet): `ABI_VERSION` `0x634ed689`; then to **layout revision 13** by 
 (section 24): `ABI_VERSION` `0xdf9e2d41`; then to **layout revision 14** by milestone CM3's seam S0k (section 25):
 `ABI_VERSION` `0xc2957da5`, amended in place after run 1 on a GPU (the detail flag `KEEPS_NORMALS`; nothing shipped
 revision 14 yet): `ABI_VERSION` `0x69e90505`; then to **layout revision 15** by milestone CM4's task S2
-(section 26): `ABI_VERSION` `0x893ab733`, amended in place by its task D15a (the pass name `DECALS`):
-`ABI_VERSION` `0x61bf53a1`.
+(section 26): `ABI_VERSION` `0x893ab733`, amended in place by its task D15a (the pass name
+`DECALS`, the decal flag `MASK_OCCLUSION`):
+`ABI_VERSION` `0x8653244d`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -1737,6 +1738,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 2 | `AFFECTS_ALBEDO` | `0x4` | 15 |
 | 3 | `AFFECTS_NORMAL` | `0x8` | 15 |
 | 4 | `AFFECTS_MASK` | `0x10` | 15 |
+| 5 | `MASK_OCCLUSION` | `0x20` | 15 |
 
 ### `sky_flags`
 

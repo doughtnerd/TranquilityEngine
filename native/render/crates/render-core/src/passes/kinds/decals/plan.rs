@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use render_abi::tables::{decal_blend, decal_flags, pass_kind, surface_flags};
+use render_abi::tables::{decal_blend, decal_flags, material_surface, pass_kind, surface_flags};
 use render_abi::{Decal, Material, Pass as PassRow, View};
 use render_shader::geometry::{MaterialValues, MATERIAL_BYTES};
 
@@ -20,9 +20,11 @@ const LAYERS: u32 = 0x0fff_ffff;
 
 /// The words of a material's uniform (`DecalMaterial`): the geometry template's twenty, then which maps are bound.
 pub const MATERIAL_WORDS: usize = MATERIAL_BYTES / 4 + 4;
-/// The words that say whether the normal map is bound, and whether its green points down.
+/// The word that says whether the normal map is bound; the next, whether its green points down.
 pub const MATERIAL_NORMAL_BOUND: usize = MATERIAL_BYTES / 4;
 const MATERIAL_GREEN_DOWN: usize = MATERIAL_BYTES / 4 + 1;
+/// Whether the base texture's alpha is left unread: an opaque material's covers its whole box.
+const MATERIAL_ALPHA_UNREAD: usize = MATERIAL_BYTES / 4 + 2;
 
 /// A decal a view shows: its record's place, and its fade there (the shader's `Shown`).
 pub type Shown = [u32; 2];
@@ -360,6 +362,9 @@ impl Plan {
                     table.column(Material::metal_rough_texture)[row],
                 ];
                 samplers = u32::from(table.column(Material::sampler)[row]);
+                if table.column(Material::surface)[row] == material_surface::OPAQUE {
+                    words[MATERIAL_ALPHA_UNREAD] = 1.0f32.to_bits();
+                }
                 if table.column(Material::surface_flags)[row] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
                     words[MATERIAL_GREEN_DOWN] = 1.0f32.to_bits();
                 }

@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x61bf53a1u
+#define RENDER_ABI_VERSION 0x8653244du
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -1756,6 +1756,11 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_DECAL_FLAGS_AFFECTS_NORMAL 0x8u
 /** An alpha decal changes the surface's metalness, roughness and ambient occlusion (`affects.mask`). */
 #define RENDER_DECAL_FLAGS_AFFECTS_MASK 0x10u
+/**
+ * The red of its material's metal and roughness texture is ambient occlusion (the built-in decal material's
+ * `DecalLook.maskMap`). Clear: red says nothing, as a material asset's does.
+ */
+#define RENDER_DECAL_FLAGS_MASK_OCCLUSION 0x20u
 
 /** Revision 15. Bits of `SkyValues.flags` (`sky/skyFormat.ts`' `SkySettings`). */
 /** The World has a procedural sky (its Environment's map is a `*.sky.json`). Clear: the record says nothing. */

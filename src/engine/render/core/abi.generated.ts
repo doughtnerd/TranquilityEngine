@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x61bf53a1;
+export const ABI_VERSION = 0x8653244d;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -1901,6 +1901,11 @@ export const DECAL_FLAGS = {
   AFFECTS_NORMAL: 0x8,
   /** An alpha decal changes the surface's metalness, roughness and ambient occlusion (`affects.mask`). */
   AFFECTS_MASK: 0x10,
+  /**
+   * The red of its material's metal and roughness texture is ambient occlusion (the built-in decal material's
+   * `DecalLook.maskMap`). Clear: red says nothing, as a material asset's does.
+   */
+  MASK_OCCLUSION: 0x20,
 } as const;
 
 /** Revision 15. Bits of `SkyValues.flags` (`sky/skyFormat.ts`' `SkySettings`). */

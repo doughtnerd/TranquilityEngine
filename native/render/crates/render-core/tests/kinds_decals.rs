@@ -634,10 +634,16 @@ fn a_decal_waits_for_its_base_texture_and_draws_with_it() {
     };
     let shows = world.scene.device.inner.view(view).unwrap().texture;
     assert_eq!(world.scene.device.inner.texture(shows).unwrap().width, 4, "the material's own");
-    // the record: the factors, then no normal map bound, and its green down
+    // the record: the factors, then no normal map bound, its green down, and an opaque material's alpha unread
     let words = world.upload(&frame, "decals.materials");
     assert_eq!(words[..4], [1.0f32.to_bits(); 4]);
-    assert_eq!(words[20..22], [0.0f32.to_bits(), 1.0f32.to_bits()]);
+    let one = 1.0f32.to_bits();
+    assert_eq!(words[20..23], [0, one, one]);
+    let (column, log_rows) = (Material::surface.index(), world.scene.host.capacities.log_rows);
+    let frame = world.frame_with(|scene| {
+        common::write(&mut scene.host.core, 5, column, common::row(material), material_surface::TRANSPARENT, 1, log_rows);
+    });
+    assert_eq!(world.upload(&frame, "decals.materials")[20..23], [0, one, 0], "read from a blended one's texture");
 }
 
 // --- A renderer that refuses decals --------------------------------------------------------------------------------
