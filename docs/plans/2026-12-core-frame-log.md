@@ -2553,6 +2553,13 @@ their own entries above.
 - **The laptop's run 1 is ready (2026-12-29)** at the commit titled "CM3 wave 4: the laptop's run list
   (run 1)": [the exit's runs](2026-12-core-frame-cm3-exit-gpu-run.md), sections 1 to 4. R131 stays on
   its branch until that run is back.
+- **Run 1, sections 1 to 3, on the laptop at `a91494b60` (2026-12-30).** All 22 fixtures ran on both arms. Specs:
+  all pass but `terrain3d` on Babylon's path (K72, two specs) and one flake (K73). Allocation tests: 66 of 67;
+  `coreCascades.test.ts`' steady frame, T-g's, still fails there. Two real faults of the core, both only when
+  shadows are switched on during play, which no spec did and the harness does: K70 (FX39: skinned Worlds not drawn)
+  and K71 (FX40: clusters and terrain missing from the kept cascades). Fixed; `render-core` 1,096 passed. The other
+  differences of section 1 are judged after the rerun, since K71 was in every capture of the shadow sets. Section 4
+  (by eye) is the owner's, to do.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

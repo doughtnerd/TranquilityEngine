@@ -321,3 +321,9 @@ Run 1's worst: on `skinned3d` and `skinmorph3d` the whole core frame fails (`exe
 shadows are switched on during play. `Skin::reserve` lengthens the casters' tables with the instances' capacity,
 `look_after` makes the buffers again only when the *vertices* need more, and `write_casters` then writes past the end
 of the old ones. The kind's null-device tests never grew the instances after the outputs were made.
+
+## FX40 — the core's frame number stands still in a World not stepped (the coordinator's own). Branch: the integration branch
+
+Run 1: the kept cascades of `clusters3d` and `terrain3d` lack the clusters and the terrain after shadows are switched
+on in play. The surfaces give the core `Time.frameCount`; the engine draws unstepped frames while a surface gets ready.
+The register's K71.
