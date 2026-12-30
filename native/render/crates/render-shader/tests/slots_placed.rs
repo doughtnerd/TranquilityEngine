@@ -13,12 +13,12 @@ use render_shader::fill::{rule, Contribution, SlotKind};
 use render_shader::frame::{
     Code, FrameError, Plugin, Request, Shaders, Template, CASTER, COLOUR, GEOMETRY, LOCAL_CASTER,
 };
-use render_shader::geometry::GeometryVariant;
+use render_shader::colour::LIBRARY;
+use render_shader::geometry::{GeometryVariant, MODULE};
 use render_shader::key::ShaderKey;
 use render_shader::kind::{Hook, Hooks};
 use render_shader::placed::{
     has_marker, placed, IN_CASTER, IN_COLOUR, IN_GEOMETRY, IN_LOCAL_CASTER, PLACED, UNTIL_LAYERS,
-    UNTIL_LIGHTING,
 };
 use render_shader::slots::SLOTS;
 use render_shader::Define;
@@ -231,10 +231,11 @@ fn every_slot_is_placed_where_the_table_says_or_refused_by_name_and_naga_takes_e
             }
         }
     }
-    // 22 slots have a point today: the geometry template holds 21 of them, the colour template 20, each caster 11
-    assert_eq!(held, 21 + 20 + 11 + 11);
-    // 14 lighting slots and 11 of the layers have none, in each of the four templates
-    assert_eq!(later, (14 + 11) * 4);
+    // 36 slots have a point today: the geometry template holds 21 of them, the colour template 34 (the 14 lighting
+    // slots are its alone), each caster 11
+    assert_eq!(held, 21 + 34 + 11 + 11);
+    // the layers' 11 have none, in each of the four templates
+    assert_eq!(later, 11 * 4);
     println!("{texts} texts validated");
 }
 
@@ -257,7 +258,9 @@ fn the_table_is_the_templates_markers_and_the_contracts_slots() {
             (
                 IN_COLOUR,
                 "colour",
-                has_marker(COLOUR.source, row.slot) || has_marker(library, row.slot),
+                has_marker(COLOUR.source, row.slot)
+                    || has_marker(library, row.slot)
+                    || LIBRARY.iter().any(|(name, chunk)| *name != MODULE && has_marker(chunk, row.slot)),
             ),
             (IN_CASTER, "caster", has_marker(CASTER.source, row.slot)),
             (
@@ -270,18 +273,12 @@ fn the_table_is_the_templates_markers_and_the_contracts_slots() {
         }
         assert_eq!(row.templates == 0, !row.until.is_empty(), "{}", row.slot);
     }
-    let lighting = PLACED.iter().filter(|p| p.until == UNTIL_LIGHTING).count();
-    let layers = PLACED.iter().filter(|p| p.until == UNTIL_LAYERS).count();
-    assert_eq!((lighting, layers), (14, 11));
-    // every lighting slot of the contract waits for CM4, and nothing else does
-    for slot in &SLOTS {
-        let lighting = slot.half == render_shader::slots::SlotHalf::Lighting;
-        assert_eq!(
-            placed(slot.name).unwrap().until == UNTIL_LIGHTING,
-            lighting,
-            "{}",
-            slot.name
-        );
+    assert_eq!(PLACED.iter().filter(|p| p.until == UNTIL_LAYERS).count(), 11);
+    // every lighting slot of the contract is the colour template's alone
+    let lighting = SLOTS.iter().filter(|slot| slot.half == render_shader::slots::SlotHalf::Lighting);
+    assert_eq!(lighting.clone().count(), 14);
+    for slot in lighting {
+        assert_eq!(placed(slot.name).unwrap().templates, IN_COLOUR, "{}", slot.name);
     }
 }
 

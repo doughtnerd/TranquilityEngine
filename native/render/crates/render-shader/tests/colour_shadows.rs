@@ -12,19 +12,14 @@
 //! `colour_constants.rs`, the module validated in `colour_variants.rs`; the lookup is first run on a GPU by the frame
 //! harness (`tools/render-core-frame`).
 
-use render_shader::geometry::{GeometryVariant, MODULE, SOURCE};
-use render_shader::{compose, COLOUR_SOURCE};
+use render_shader::colour::compose;
+use render_shader::geometry::GeometryVariant;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The evaluator (as `colour_lighting.rs`'s).
 
 fn module_text() -> String {
-    compose(
-        "colour",
-        COLOUR_SOURCE,
-        &GeometryVariant::new(GeometryVariant::ALL_BITS).defines(),
-        &[(MODULE, SOURCE)][..],
-    )
+    compose(GeometryVariant::new(GeometryVariant::ALL_BITS))
     .unwrap()
     .into_text()
 }
@@ -283,12 +278,10 @@ fn the_frustum_edge_fall_off_is_babylons_line() {
 #[test]
 fn the_sun_alone_is_shadowed_by_the_light_the_lighting_block_names() {
     let text = module_text();
-    let colour = body_of(&text, "colour");
-    assert!(colour.contains("let shadow = sun_shadow(in.world_position);"));
-    assert!(colour.contains("sun_diffuse * shadow + ambient_diffuse"));
-    assert!(colour.contains("(sun_specular * shadow + ambient_specular)"));
+    // (that the shadow multiplies a light's own lobes and not the ambient light's: `colour_fragment.rs`)
+    assert!(body_of(&text, "light_shadow").contains("shadow = sun_shadow(light.shadow, p.position);"));
+    assert!(body_of(&text, "sun_light").contains("light.shadow = sun.which.y;"));
     let sun = body_of(&text, "sun_shadow");
-    assert!(sun.contains("let sun = lighting.suns[0].which.y;"));
     assert!(sun.contains("if (sun == 0u || sun > min(shadows.counts.x, 4u))"));
     // `vPositionFromCamera.z`: the view matrix times the world position (shadowsVertex 6-10)
     assert!(sun.contains("let view_z = (view.view * position).z;"));

@@ -268,7 +268,7 @@ pub(super) fn setup(
     let settings = &frame.settings;
     let world_fog = fog_values(settings);
     lights::pack(&mut row, shadows, frame);
-    environment::pack(&mut row, given.sky.as_ref(), settings);
+    environment::pack(&mut row, given.sky.as_ref());
     captures::pack(&mut row, &given.captures);
     fog::pack(&mut row, &world_fog, settings);
     volumes::pack(&mut row, &world_fog);
@@ -655,7 +655,9 @@ pub(super) fn group<D: Device>(
 ) -> Option<BindGroupId> {
     let kept = state.kept?;
     let uniform = upload(state, &kept, frame)?;
-    let mut textures = kept.textures;
+    // a texture as an entry holds it: its view, and the generation that steps when the view is another's
+    let seen = |texture: PooledTexture| (texture.view, texture.generation);
+    let mut textures = kept.textures.map(seen);
     for (out, source) in textures.iter_mut().zip(&TEXTURES) {
         let graph = source
             .graph
@@ -664,7 +666,7 @@ pub(super) fn group<D: Device>(
             bind::SKY_CUBE => state.given.sky.map(|sky| sky.cube),
             _ => None,
         };
-        if let Some(texture) = graph.or(given) {
+        if let Some(texture) = graph.map(seen).or(given) {
             *out = texture;
         }
     }
@@ -701,9 +703,8 @@ pub(super) fn group<D: Device>(
             bind::SHADOW_DEPTH_SAMPLER => sampler(depth),
             bind::LIGHTS | bind::CLUSTERS | bind::LIGHT_SHADOWS | bind::CAPTURES => records.next()?,
             _ => {
-                let texture = texture.next()?;
-                let view = BindingResource::TextureView(texture.view);
-                (view, texture.generation)
+                let &(view, generation) = texture.next()?;
+                (BindingResource::TextureView(view), generation)
             }
         };
         *entry = BindEntry {

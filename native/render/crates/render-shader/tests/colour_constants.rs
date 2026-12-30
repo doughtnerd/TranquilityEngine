@@ -9,10 +9,10 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{
     AddressSpace, Binding, ImageClass, ImageDimension, Module, ScalarKind, ShaderStage, TypeInner,
 };
-use render_shader::colour::{compose, entry, MODULE, SOURCE};
-use render_shader::geometry::{self, GeometryVariant, TargetFormat};
+use render_shader::colour::{compose, entry, LIBRARY, MODULE, SOURCE};
+use render_shader::geometry::{GeometryVariant, TargetFormat};
 use render_shader::lighting::{
-    bind, brdf, pack_shadows, shadows_offset, stage, sun_shadow_of, BindingKind, Dimension, LightingRow,
+    bind, brdf, flag, pack_shadows, shadows_offset, stage, sun_shadow_of, BindingKind, Dimension, EnvironmentLight, LightingRow,
     ShadowLightInputs, ShadowsInputs, Sun, Texel, ABSENT_LAYER, FRAME_TEXTURES,
     GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, SHADOWS_BYTES, SHADOW_CASCADES,
     SHADOW_LIGHTS, SHADOW_LIGHT_BYTES,
@@ -50,7 +50,7 @@ fn the_module_is_the_colour_source_composed_with_the_template() {
             "colour",
             COLOUR_SOURCE,
             &variant.defines(),
-            &[(geometry::MODULE, geometry::SOURCE)][..],
+            &LIBRARY[..],
         )
         .unwrap();
         assert_eq!(
@@ -178,10 +178,11 @@ macro_rules! members {
 fn the_lighting_row_reflects_as_its_struct_is_laid_out() {
     let row = members!(LightingRow:
         suns, ambient_direction, ambient_radiance, counts, clusters, cluster_refs, cluster_scale, environment,
-        irradiance, captures, capture_first, fog_colour, fog, height_fog, height_fog_colour, fog_light, froxels,
+        captures, capture_first, fog_colour, fog, height_fog, height_fog_colour, fog_light, froxels,
         screen_shadow, screen_indirect, screen_other, rect,
     );
     let sun = members!(Sun: direction, radiance, which);
+    let environment = members!(EnvironmentLight: harmonics, turn, levels);
     for bits in VARIANTS {
         let (module, _) = validated(GeometryVariant::new(bits));
         let mut layouter = Layouter::default();
@@ -197,18 +198,41 @@ fn the_lighting_row_reflects_as_its_struct_is_laid_out() {
         };
         held("Lighting", LIGHTING_BYTES, &row);
         held("Sun", core::mem::size_of::<Sun>(), &sun);
+        held("EnvironmentLight", 176, &environment);
     }
+}
+
+#[test]
+fn the_flags_are_the_shaders_constants() {
+    let flags = [
+        ("SPECULAR", flag::SPECULAR),
+        ("ENVIRONMENT", flag::ENVIRONMENT),
+        ("CLUSTERED", flag::CLUSTERED),
+        ("AREA", flag::AREA),
+        ("COOKIES", flag::COOKIES),
+        ("PROFILES", flag::PROFILES),
+        ("LOCAL_SHADOWS", flag::LOCAL_SHADOWS),
+        ("CAPTURES", flag::CAPTURES),
+        ("PROBE_VOLUMES", flag::PROBE_VOLUMES),
+        ("FOG_DISTANCE", flag::FOG_DISTANCE),
+        ("FOG_HEIGHT", flag::FOG_HEIGHT),
+        ("FROXELS", flag::FROXELS),
+    ];
+    let (_, text) = LIBRARY.into_iter().find(|(name, _)| *name == "lighting/group").unwrap();
+    let said: Vec<_> = text.lines().filter_map(|line| line.strip_prefix("const LIGHTING_")).collect();
+    let held: Vec<_> = flags.iter().map(|(name, bit)| format!("{name}: u32 = {bit}u;")).collect();
+    assert_eq!(said, held);
 }
 
 #[test]
 fn a_rows_bytes_are_its_members_little_endian() {
     let mut row = LightingRow::NONE;
     row.suns[1].which = [0x0403_0201, 0, 0, 0];
-    row.environment[2] = -1.0;
+    row.environment.turn[2] = -1.0;
     row.rect = [0.0, 0.0, 0.0, 0.5];
     let bytes = row.bytes();
     assert_eq!(bytes[48 + 32..][..4], [1, 2, 3, 4]);
-    assert_eq!(bytes[core::mem::offset_of!(LightingRow, environment) + 8..][..4], [0, 0, 0x80, 0xBF]);
+    assert_eq!(bytes[core::mem::offset_of!(LightingRow, environment) + 9 * 16 + 8..][..4], [0, 0, 0x80, 0xBF]);
     assert_eq!(bytes[LIGHTING_BYTES - 4..], [0, 0, 0, 0x3F]);
     // a frame with nothing: no light, no flag, no layer
     let none = LightingRow::NONE;

@@ -118,8 +118,8 @@
 //   (`slots_surface`, `slots_keep`): `albedo` is the base colour until the reflectance is made and the diffuse albedo
 //   from `reflectanceFactors` on; `roughness` is the material's times its texture's until then and the roughness
 //   lighting reads after. The value slots change a `var` of this file: `cutoff`, `normal_alpha`, `velocity_blue`.
-// A slot whose point this file does not have (the lighting slots until CM4, the layers') has no marker: the composer
-// refuses code for it by name.
+// A slot whose point no template has (the layers') has no marker: the composer refuses code for it by name. The lighting
+// slots are the colour template's (`colour.wgsl`, "THE ORDER OF THE TERMS").
 //
 // THE CONTEXTS' SECOND HALF (task D3′, part A; rulings R119 to R121; `layouts.md`, "The contexts' second half"):
 //   VertexCtx.uv2       the mesh's second UV set (variant UV2: vertex location 5, varying 9); `uv` without it.

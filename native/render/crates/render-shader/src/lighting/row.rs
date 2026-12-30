@@ -18,7 +18,7 @@ pub const ABSENT_LAYER: i32 = -1;
 pub mod flag {
     /// Babylon's SPECULARTERM: a light's specular colour is not black. Clear, no light has a specular term.
     pub const SPECULAR: u32 = 1 << 0;
-    /// `sky_cube` and [`super::LightingRow::irradiance`] hold the environment.
+    /// `sky_cube` and [`super::LightingRow::environment`] hold the environment.
     pub const ENVIRONMENT: u32 = 1 << 1;
     /// `lights` and `clusters` hold this frame's local lights.
     pub const CLUSTERED: u32 = 1 << 2;
@@ -63,6 +63,25 @@ impl Sun {
     pub const NONE: Sun = Sun { direction: [0.0, -1.0, 0.0, 0.0], radiance: [0.0; 4], which: [0; 4] };
 }
 
+/// The environment's light (`struct EnvironmentLight`, 176 bytes; its module's own layout, `passes/environment/`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnvironmentLight {
+    /// rgb of each: irradiance over π, against 1, y, z, x, xy, yz, 3z² − 1, xz, x² − y² of the turned normal. w: 0.
+    pub harmonics: [[f32; 4]; 9],
+    /// x, y: the rotation's cosine and sine: a world direction `d` is looked up at `(d.x·x − d.z·y, d.y, d.x·y +
+    /// d.z·x)`. z: what the light is multiplied by, 0 for no environment. w: the side of `sky_cube`, texels.
+    pub turn: [f32; 4],
+    /// x: the last level of `sky_cube`; a roughness whose square is `a` is at level `0.8 · log2(side · a)`. yzw: 0.
+    pub levels: [f32; 4],
+}
+
+impl EnvironmentLight {
+    /// No environment.
+    pub const NONE: EnvironmentLight =
+        EnvironmentLight { harmonics: [[0.0; 4]; 9], turn: [1.0, 0.0, 0.0, 0.0], levels: [0.0; 4] };
+}
+
 /// The row (`struct Lighting`). Every member is of `vec4`s, so it is laid out in WGSL as here.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -82,11 +101,8 @@ pub struct LightingRow {
     pub cluster_refs: [u32; 4],
     /// *(clusters)* A view depth's slice is `floor(ln(depth) · x + y)`. zw: 0.
     pub cluster_scale: [f32; 4],
-    /// *(environment)* The turn about +Y a world direction takes into the environment (x: cosine, y: sine), z: the
-    /// environment's intensity, w: the last level of `sky_cube`.
-    pub environment: [f32; 4],
-    /// *(environment)* The environment's irradiance as nine spherical harmonics, rgb each; w: 0.
-    pub irradiance: [[f32; 4]; 9],
+    /// *(environment)* The environment's light.
+    pub environment: EnvironmentLight,
     /// *(captures)* Records in `captures`: x reflection probes, y planar probes, z probe volumes, w cookies.
     pub captures: [u32; 4],
     /// *(captures)* The first record of each, as in `captures`.
@@ -122,8 +138,8 @@ pub struct LightingRow {
 pub const LIGHTING_BYTES: usize = core::mem::size_of::<LightingRow>();
 
 const _: () = {
-    // forty vectors and nothing between them: no byte is padding ([`LightingRow::bytes`])
-    assert!(LIGHTING_BYTES == 48 * SUNS + 16 * 28);
+    // vectors alone and nothing between them: no byte is padding ([`LightingRow::bytes`])
+    assert!(LIGHTING_BYTES == 48 * SUNS + 16 * 29);
 };
 
 impl LightingRow {
@@ -136,8 +152,7 @@ impl LightingRow {
         clusters: [0; 4],
         cluster_refs: [0; 4],
         cluster_scale: [0.0; 4],
-        environment: [1.0, 0.0, 0.0, 0.0],
-        irradiance: [[0.0; 4]; 9],
+        environment: EnvironmentLight::NONE,
         captures: [0; 4],
         capture_first: [0; 4],
         fog_colour: [0.0; 4],

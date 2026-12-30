@@ -5,6 +5,8 @@
 //! - [`MODULE`], [`SOURCE`], [`compose`]: the module composed with the template included as a library, for a
 //!   [`GeometryVariant`] (every variant the geometry pass draws has its colour twin); [`compose_with`] for a kind's
 //!   hooks ([`crate::kind`]).
+//! - [`LIBRARY`]: what it includes: the template, and the chunks of the lighting (`shaders/lighting/`, one an input;
+//!   `layouts.md` section 27).
 //! - [`entry`]: the fragment entry (the vertex stages are the template's, [`crate::geometry::entry`]).
 //! - Group 3, the lights, is [`crate::lighting`]'s.
 
@@ -18,30 +20,54 @@ pub const MODULE: &str = "colour";
 /// The colour module's text as built in.
 pub const SOURCE: &str = crate::COLOUR_SOURCE;
 
-/// The colour module of `variant`: [`SOURCE`] with the variant's defines and the geometry template as its include.
+/// A chunk of the lighting: its name in an `#include`, and its text.
+macro_rules! chunk {
+    ($name:literal) => {
+        (
+            concat!("lighting/", $name),
+            include_str!(concat!("../../../shaders/lighting/", $name, ".wgsl")),
+        )
+    };
+}
+
+/// The modules [`SOURCE`] includes: the geometry template, and the lighting's chunks in the order it includes them.
+pub const LIBRARY: [(&str, &str); 15] = [
+    (geometry::MODULE, geometry::SOURCE),
+    chunk!("group"),
+    chunk!("brdf"),
+    chunk!("cascades"),
+    chunk!("local_shadows"),
+    chunk!("area"),
+    chunk!("cookies"),
+    chunk!("lights"),
+    chunk!("ibl"),
+    chunk!("captures"),
+    chunk!("lightmap"),
+    chunk!("screen"),
+    chunk!("decals"),
+    chunk!("fog"),
+    chunk!("volumes"),
+];
+
+/// The colour module of `variant`: [`SOURCE`] with the variant's defines and [`LIBRARY`] to include from.
 /// (`colour.wgsl` defines [`geometry::LIBRARY_DEFINE`] itself.)
 pub fn compose(variant: GeometryVariant) -> Result<Composed, ComposeError> {
-    let includes: [(&str, &str); 1] = [(geometry::MODULE, geometry::SOURCE)];
-    compose_text(MODULE, SOURCE, &variant.defines(), &includes[..])
+    compose_text(MODULE, SOURCE, &variant.defines(), &LIBRARY[..])
 }
 
 /// The colour module of `variant` for a kind ([`crate::kind`]): as [`compose`], with the defines of the hooks `hooks`
-/// fills and their chunks as modules beside the geometry template. [`Hooks::NONE`] gives [`compose`]'s bytes.
+/// fills and their chunks as modules beside [`LIBRARY`]. [`Hooks::NONE`] gives [`compose`]'s bytes.
 pub fn compose_with(variant: GeometryVariant, hooks: &Hooks) -> Result<Composed, ComposeError> {
     let defines = geometry::with_hooks(&variant.defines(), hooks);
-    compose_text(MODULE, SOURCE, &defines, &WithGeometry(hooks))
+    compose_text(MODULE, SOURCE, &defines, &WithKind(hooks))
 }
 
-/// The geometry template and a kind's chunks.
-struct WithGeometry<'h>(&'h Hooks);
+/// The library and a kind's chunks.
+struct WithKind<'h>(&'h Hooks);
 
-impl Includes for WithGeometry<'_> {
+impl Includes for WithKind<'_> {
     fn source(&self, name: &str) -> Option<&str> {
-        if name == geometry::MODULE {
-            Some(geometry::SOURCE)
-        } else {
-            self.0.source(name)
-        }
+        LIBRARY[..].source(name).or_else(|| self.0.source(name))
     }
 }
 

@@ -2760,7 +2760,7 @@ templates' text together.
 
 **How a slot is held.** A marker line `//@slot <name>` where a `var` of the slot's context is in scope; the
 composer writes the call there (`api-and-models.md` §6.2). The composer defines `SLOTS` for a variant whose key
-selects code, and `SLOTS_VERTEX`, `SLOTS_SURFACE` (and `SLOTS_LIGHTING`, which no template reads yet) when some of
+selects code, and `SLOTS_VERTEX`, `SLOTS_SURFACE`, `SLOTS_LIGHTING` when some of
 that code is for a slot of that context; every marker but the two module-scope ones the geometry template had
 before, and all that copies a context in and out, is under those conditionals. **A variant with no code composes
 to the text it had before the slots**, less the eleven marker comments the geometry template held outside them.
@@ -2785,7 +2785,7 @@ overwrites after the slot. "Kept" is what the template goes on with after the sl
 | `fragment.metallicRoughness` | geometry, colour | After metal and roughness are read (the material's times the texture's). Kept: `metallic`, `roughness`, and `albedo` (the base colour), `alpha`, `normal_w`. |
 | `fragment.beforeLights` | geometry, colour | The surface complete, after the kind's surface hook. `albedo` is the diffuse albedo, `roughness` the roughness lighting reads, `reflectivity` F0. Kept: all of those, `alpha`, `normal_w`, `metallic`, `emissive`. |
 | `fragment.alpha` | all four | After the cutout's test (`alpha` is 1 for a kept cutout pixel in the scene passes; the texture's in the casters). Kept: `alpha` (the scene passes' output alpha); `albedo`, `normal_w` in the scene passes. In a caster, a `discard` here moves the shadow. |
-| `fragment.beforeFinalColor` | CM4 (D5b) | |
+| `fragment.beforeFinalColor` | colour | After `finalDiffuse`: the last before the sum, every term final. Reads the surface, `totals` and `env` as there. Kept: `totals`, `env`. |
 | `fragment.beforeFog` | colour | After the colour is lit, before it is written. The surface as `fragment.beforeLights` left it. Kept: `alpha`. |
 | `fragment.beforeOutput` | geometry, colour | Geometry: before the targets are written; kept: `normal_w`, `albedo`, `reflectivity`, `roughness`. Colour: after `fragment.beforeFog`; kept: `alpha`. |
 | `fragment.end` | geometry, colour | After the outputs are made. Reads the surface; nothing kept. |
@@ -2796,21 +2796,21 @@ overwrites after the slot. "Kept" is what the template goes on with after the sl
 | `reflectivity` | geometry, colour | With `fragment.metallicRoughness`, after it: before the reflectance (F0, the diffuse albedo) is made from the base colour, metal and roughness. Kept: as there. |
 | `clearcoatNormal` | the layer's task | |
 | `reflectanceFactors` | geometry, colour | After F0 and the diffuse albedo are made. Kept: `reflectivity` (F0), `albedo`, `roughness`, `metallic`, `emissive`. F90 is not in the context. |
-| `probeReflection` | CM4 (D5b) | |
-| `clearcoatRadiance` | CM4 (D5b) | |
-| `lightShadow` | CM4 (D5b) | |
-| `lightSkip` | CM4 (D5b) | |
-| `lightTotals` | CM4 (D5b) | |
-| `areaLighting` | CM4 (D5b) | |
-| `areaSpecularFresnel` | CM4 (D5b) | |
+| `probeReflection` | colour | After the reflection probes, before global illumination's radiance and the planar reflections, which are laid over what it leaves. Kept: `env.env_radiance`, the light arriving along the reflection, before the reflectance; `env.env_irradiance`. |
+| `clearcoatRadiance` | colour | After `probeReflection`. There is no coat yet: `coat_normal` is the geometric normal, `coat_roughness` 0, `coat_radiance` 0. Kept: `coat.coat_radiance`, the light the coat reflects as the sum takes it. |
+| `lightShadow` | colour | A light, once its shadow is known. Kept: `light.shadow`, over both lobes. |
+| `lightSkip` | colour | A light, before anything of it is worked out: `light` with its `shadow` 1. Kept: `light.atten`; 0 leaves the light out, its shadow with it. |
+| `lightTotals` | colour | After every light, the ambient light and the sampled lights. Kept: `totals`: the diffuse before the albedo, the specular before the energy conservation. |
+| `areaLighting` | colour | An area light, after its form factors. Kept: `area`. |
+| `areaSpecularFresnel` | colour | After `areaLighting`. Kept: `area`; `area_fresnel` is the two weights the Fresnel is made by. |
 | `geometryNormalAlpha` | geometry | A value: the normal target's alpha (the draw's geometry flags), as `var normal_alpha`. Reads the surface. |
 | `linearVelocityBlue` | geometry | A value: the velocity target's blue (the reactive value), as `var velocity_blue`. Reads the surface. |
-| `irradiance` | CM4 (D5b) | |
-| `translucencyFront` | CM4 (D5b) | |
-| `translucencyIrradiance` | CM4 (D5b) | |
-| `directDiffuse` | CM4 (D5b) | |
-| `directSpecular` | CM4 (D5b) | |
-| `finalDiffuse` | CM4 (D5b) | |
+| `irradiance` | colour | After the irradiance of every source (environment, probe volumes, lightmap, global illumination, ambient light). Kept: `env.env_irradiance`, over π and before the albedo; `env.env_radiance`. |
+| `translucencyFront` | colour | After the irradiance took the albedo, before the occlusion; `env` reads what it is. Kept: `translucency.translucency`, the share of it the front keeps (1). |
+| `translucencyIrradiance` | colour | After `translucencyFront`. Kept: `translucency.transmitted`, what comes through the surface (0), added to it. |
+| `directDiffuse` | colour | A light, after its two lobes, before its cookie, its shadow and the albedo. `totals` is this light's lobes alone. Kept: `totals`. |
+| `directSpecular` | colour | After `directDiffuse`, the same. |
+| `finalDiffuse` | colour | Once every term is final. `totals.diffuse`: the direct diffuse times the albedo; `totals.specular`: the direct specular times the energy conservation; `env.env_irradiance`: times the albedo and the occlusion; `env.env_radiance`: times the reflectance, the energy conservation and the occlusion, the coat's light added. Kept: all four. |
 | `alphaTestCutoff` | all four | In a `CUTOUT` variant, before the test. A value: the cutoff, as `var cutoff`. Reads the surface (the casters: `alpha`, `uv`, `pos_w`). |
 | `parallaxMaxSamples` | the layer's task | |
 | `parallaxIterations` | the layer's task | |
@@ -2823,15 +2823,19 @@ overwrites after the slot. "Kept" is what the template goes on with after the sl
 | `iridescenceParams` | the layer's task | |
 | `anisotropy` | the layer's task | |
 
-22 slots have a point today: the geometry template holds 21, the colour template 20, each caster 11 (the vertex
+**The lighting slots' contexts** (since seam S3 of milestone CM4, section 27): `gbuffer: GBufferCtx` and `pixel:
+PixelCtx` in every one of them, read alone: what code writes into either is not read. `gbuffer.shading_model` is the
+variant's (the colour pass draws one model a variant); `gbuffer.params` is 0: a model's numbers are its shader's own
+values, `plugin.<owner>`. `gbuffer.occlusion` is 1, no map reads it. `light.index` is the light's row in the light
+table.
+
+36 slots have a point today: the geometry template holds 21, the colour template 34, each caster 11 (the vertex
 slots and the alpha's, which is what a material needs to move its shadow as it moves its surface, ruling R100).
 
-**Refused by name, never dropped.** The 14 lighting slots are **"CM4 (D5b)"**: the colour template lights with the
-sun and the ambient light alone, and has neither the light loop, the environment's terms, nor the G-buffer's
-shading model and parameters the lighting contexts hold, until CM4's lighting. 11 slots are **"the layer's task"**:
-the surface has no clear coat, sheen, subsurface, iridescence, anisotropy or parallax, so there is no layer input to
-read; the task that adds a layer adds its slots. Code for either is refused with the owner's and the slot's name
-(`FrameError::NotPlaced`; the registry refuses it when it is registered), in every template.
+**Refused by name, never dropped.** 11 slots are **"the layer's task"**: the surface has no clear coat, sheen,
+subsurface, iridescence, anisotropy or parallax, so there is no layer input to read; the task that adds a layer adds
+its slots. Code for one is refused with the owner's and the slot's name (`FrameError::NotPlaced`; the registry
+refuses it when it is registered), in every template.
 
 **Where the placement is the contract's and not Babylon's** (ruling R107: Babylon's order is a property of its PBR
 template, read this session in `ShadersWGSL/pbr.fragment.js` and `pbr.vertex.js`):
@@ -2848,6 +2852,18 @@ template, read this session in `ShadersWGSL/pbr.fragment.js` and `pbr.vertex.js`
   map's conditional, before the map was applied.
 - `vertex.end` cannot write a varying (the context has none), so it is the last of the vertex slots and what it
   writes is kept, where Babylon's `CUSTOM_VERTEX_MAIN_END` follows the outputs.
+- `lightSkip` is code that sets a light's attenuation, for one pixel or all; Babylon's is a preprocessor condition
+  that leaves the light's body out of the shader.
+- `directDiffuse` and `directSpecular` both see both lobes. Babylon's see one each, and also the half vector and the
+  light's data.
+- `areaSpecularFresnel` changes the Fresnel's two weights; in Babylon the code is the Fresnel itself.
+- `clearcoatRadiance`: Babylon's sets the light arriving at the coat, which its coat then reflects. Without a coat
+  the core adds what the code leaves as it is.
+- `irradiance`, `probeReflection` and `clearcoatRadiance` run in a frame without an environment too; Babylon's are
+  under its `REFLECTION`. `directSpecular` runs with the specular term off, and what it leaves is then dropped.
+- `finalDiffuse` is after the occlusion and before the sum, as Babylon's; the four terms it may set are
+  `finalDiffuse`, `finalSpecularScaled`, `finalIrradiance` and `finalRadianceScaled` there.
+- `translucencyFront` and `translucencyIrradiance` are two factors the template applies, as Babylon's expressions are.
 - The previous position follows Babylon: its previous clip position is made from the updated local position
   (`pbr.vertex` 183, `positionUpdated`), so a displacement in `vertex.position` gives no motion by itself.
 

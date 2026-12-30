@@ -22,7 +22,7 @@ use render_device::{
 };
 use render_null::MadeKind;
 use render_shader::lighting::{
-    bind, flag, BindingKind, Dimension, ABSENT_LAYER, GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES,
+    bind, flag, BindingKind, EnvironmentLight, Dimension, ABSENT_LAYER, GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES,
 };
 
 const LEFT: [f32; 4] = [0.0, 0.0, 0.5, 1.0];
@@ -224,7 +224,7 @@ fn a_views_row_holds_the_fog_the_environments_turn_its_rectangle_and_its_place_i
         assert_eq!((row.fog_colour, row.fog), ([1.0, 0.0, 1.0, 3.0], [5.0, 60.0, 0.0, 0.0]));
         assert_eq!((row.height_fog, row.height_fog_colour), ([0.25, -2.0, 0.5, 0.0], [1.0, 0.0, 1.0, 0.0]));
         assert_eq!((row.fog_light, row.froxels), ([0.5, 0.25, 0.125, 1.0], [48.0, 0.0, 0.0, 0.0]));
-        assert_eq!(row.environment, [1.0, 0.0, 0.75, 0.0]);
+        assert_eq!(row.environment, EnvironmentLight::NONE, "nothing filtered it: no light of it");
         for layers in [row.screen_shadow, row.screen_indirect, row.screen_other] {
             assert_eq!(layers, [ABSENT_LAYER; 4], "nothing is worked out a pixel yet");
         }

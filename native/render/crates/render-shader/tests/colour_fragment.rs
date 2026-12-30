@@ -11,13 +11,19 @@
 
 mod kernel_eval;
 
+use std::cell::RefCell;
 use std::fmt::Write;
+use std::rc::Rc;
 
 use kernel_eval::{word, Evaluator, Read};
+use render_shader::fill::Contribution;
 use render_shader::fnv1a64;
+use render_shader::frame::{Code, Plugin, Request, Shaders, COLOUR};
 use render_shader::geometry::{GeometryVariant, MaterialValues, ViewValues, MATERIAL_BYTES, VIEW_RECORD_BYTES};
+use render_shader::key::ShaderKey;
+use render_shader::kind::Hooks;
 use render_shader::lighting::{
-    flag, pack_shadows, LightingRow, ShadowLightInputs, ShadowsInputs, Sun, SHADOWS_BYTES,
+    bind, flag, pack_shadows, LightingRow, ShadowLightInputs, ShadowsInputs, Sun, SHADOWS_BYTES, SUNS,
 };
 
 const GOLDEN: &str = include_str!("colour_fragment.txt");
@@ -209,34 +215,220 @@ fn varying(name: &str, scalars: usize, front: bool) -> Vec<u32> {
     floats.iter().map(|v| v.to_bits()).collect()
 }
 
+/// The words of the colour the fragment of `text` gives with the row `row`, and the bindings of group 3 it sampled.
+fn shaded(text: &str, front: bool, row: &LightingRow, shadows: &ShadowsInputs) -> (Vec<u32>, Vec<u32>) {
+    // a module of its own a case: the evaluator keeps every value it made
+    let mut module = Evaluator::new(text);
+    let read = Rc::new(RefCell::new(Vec::new()));
+    let seen = read.clone();
+    module.textures(move |read| {
+        if read.group == 3 {
+            seen.borrow_mut().push(read.binding);
+        }
+        texel(read)
+    });
+    for (name, mut value) in [("view", view_words()), ("material", material_words())] {
+        value.truncate(module.words_of(name).expect("a block of the template"));
+        module.bind(name, value);
+    }
+    module.bind("lighting", words(row.bytes()));
+    let mut block = [0; SHADOWS_BYTES];
+    pack_shadows(shadows, &mut block);
+    module.bind("shadows", words(&block));
+    let arguments: Vec<u32> = module
+        .parameters("colour")
+        .iter()
+        .flat_map(|(name, scalars)| varying(name, *scalars, front))
+        .collect();
+    let colour = module.call("colour", &arguments).into_iter().map(word).collect();
+    let mut read = read.take();
+    read.sort_unstable();
+    read.dedup();
+    (colour, read)
+}
+
+fn text_of(bits: u16) -> String {
+    render_shader::colour::compose(GeometryVariant::new(bits)).unwrap().into_text()
+}
+
 /// Every case's name and the four words of its colour.
 fn run() -> String {
     let mut out = String::new();
     for (surface, bits, front, above) in SURFACES {
-        let text = render_shader::colour::compose(GeometryVariant::new(bits)).unwrap().into_text();
+        let text = text_of(bits);
         for (setup, lights, shadows) in setups() {
-            // a module of its own a case: the evaluator keeps every value it made
-            let mut module = Evaluator::new(&text);
-            module.textures(texel);
-            for (name, mut value) in [("view", view_words()), ("material", material_words())] {
-                value.truncate(module.words_of(name).expect("a block of the template"));
-                module.bind(name, value);
-            }
-            module.bind("lighting", words(lights.row(above).bytes()));
-            let mut block = [0; SHADOWS_BYTES];
-            pack_shadows(&shadows, &mut block);
-            module.bind("shadows", words(&block));
-            let arguments: Vec<u32> = module
-                .parameters("colour")
-                .iter()
-                .flat_map(|(name, scalars)| varying(name, *scalars, front))
-                .collect();
-            let colour: Vec<String> =
-                module.call("colour", &arguments).into_iter().map(|v| format!("{:08x}", word(v))).collect();
+            let (colour, _) = shaded(&text, front, &lights.row(above), &shadows);
+            let colour: Vec<String> = colour.into_iter().map(|word| format!("{word:08x}")).collect();
             writeln!(out, "{surface}, {setup}: {}", colour.join(" ")).unwrap();
         }
     }
     out
+}
+
+#[test]
+fn a_frame_with_no_input_is_the_emitted_light_and_reads_the_brdf_table_alone() {
+    let (surface, bits, front, _) = SURFACES[1];
+    let text = text_of(bits);
+    let nothing = ShadowsInputs::default();
+    let (colour, read) = shaded(&text, front, &LightingRow::NONE, &nothing);
+    assert_eq!(colour, [0.0625f32, 0.03125, 0.125, 1.0].map(f32::to_bits), "{surface}");
+    assert_eq!(read, [bind::LUTS]);
+
+    // no sun is what a sun that gives no light is
+    let dim = Lights { radiance: [0.0; 3], specular: true, ambient: [0.3, 0.35, 0.45], shadow: 0 };
+    let black = dim.row(1.0);
+    let mut none = black;
+    none.counts[1] = 0;
+    assert_eq!(shaded(&text, front, &none, &nothing), shaded(&text, front, &black, &nothing));
+}
+
+/// The normals' surface with code in the slots of `code` (a slot, its text, what it reads).
+fn text_with(code: &[(&'static str, &'static str, &'static [&'static str])]) -> String {
+    let code: Vec<Code<'_>> = code
+        .iter()
+        .map(|&(slot, wgsl, reads)| Code::new(Contribution::new("probe", slot, wgsl, reads)))
+        .collect();
+    let shaders = Shaders { shaders: &[], features: &[], plugins: &[Plugin { feature: None, code: &code }] };
+    let defines = GeometryVariant::new(SURFACES[1].1).defines();
+    let request =
+        Request { template: &COLOUR, defines: &defines, hooks: &Hooks::NONE, key: &ShaderKey::default() };
+    shaders.compose(&request).unwrap_or_else(|error| panic!("{error}")).into_text()
+}
+
+/// Code in each of the lighting's slots moves the term the slot is for, and no other: what each leaves is known from the
+/// fragment with no code. (The two slots of an area light have no light to run in yet: the test after this one.)
+#[test]
+fn code_in_a_lighting_slot_changes_the_term_the_slot_is_for() {
+    const EMITTED: [f32; 3] = [0.0625, 0.03125, 0.125];
+    let (_, bits, front, above) = SURFACES[1];
+    let nothing = ShadowsInputs::default();
+    let sunny = Lights { radiance: [2.5, 2.25, 1.75], specular: true, ambient: [0.0; 3], shadow: 0 };
+    let row = sunny.row(above);
+    let of = |text: &str, row: &LightingRow| -> [f32; 3] {
+        let (colour, _) = shaded(text, front, row, &nothing);
+        [0, 1, 2].map(|channel| f32::from_bits(colour[channel]))
+    };
+    let lit = of(&text_of(bits), &row);
+    let diffuse = of(&text_of(bits), &Lights { specular: false, ..sunny }.row(above));
+    let minus = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|at| a[at] - b[at]);
+    let plus = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|at| a[at] + b[at]);
+    let (highlight, reflected) = (minus(lit, diffuse), minus(diffuse, EMITTED));
+    assert!(highlight.iter().chain(&reflected).all(|&term| term > 0.01), "{highlight:?} {reflected:?}");
+
+    let close = |slot: &str, got: [f32; 3], wanted: [f32; 3]| {
+        let near = got.iter().zip(wanted).all(|(got, wanted)| (got - wanted).abs() < 2e-6);
+        assert!(near, "{slot}: {got:?}, not {wanted:?}");
+    };
+    // one unit of irradiance is the albedo, one of radiance the reflectance: each told by its own slot, and held by
+    // another's below
+    let one = |slot, wgsl, reads| minus(of(&text_with(&[(slot, wgsl, reads)]), &row), lit);
+    let albedo = one("irradiance", "env.env_irradiance += vec3f(1.0);", &["env_irradiance"]);
+    let reflectance = one("probeReflection", "env.env_radiance += vec3f(1.0);", &["env_radiance"]);
+    // 0.75, 0.5, 0.25 with a metalness of 0.375 and an F0 of 0.04
+    close("irradiance", albedo, [0.75, 0.5, 0.25].map(|base| base * (1.0 - 0.375) * (1.0 - 0.04)));
+    assert!(reflectance[0] > reflectance[1] && reflectance[1] > reflectance[2] && reflectance[2] > 0.04, "{reflectance:?}");
+
+    const NO_DIFFUSE: &str = "totals.diffuse = vec3f(0.0);";
+    const DIFFUSE: &[&str] = &["diffuse"];
+    let added = ("irradiance", "env.env_irradiance += vec3f(1.0);", &["env_irradiance"] as &[&str]);
+    let cases: [(&[(&str, &str, &[&str])], [f32; 3]); 10] = [
+        (&[("lightSkip", "light.atten = 0.0;", &["atten"])], EMITTED),
+        (&[("lightShadow", "light.shadow = 0.0;", &["shadow"])], EMITTED),
+        (&[("directDiffuse", NO_DIFFUSE, DIFFUSE)], plus(highlight, EMITTED)),
+        (&[("directSpecular", "totals.specular = vec3f(0.0);", &["specular"])], diffuse),
+        (&[("lightTotals", "totals.diffuse += vec3f(1.0);", DIFFUSE)], plus(lit, albedo)),
+        (&[("clearcoatRadiance", "coat.coat_radiance = vec3f(1.0);", &["coat_radiance"])], plus(lit, [1.0; 3])),
+        (&[added, ("translucencyFront", "translucency.translucency = 0.5;", &["translucency"])],
+            plus(lit, albedo.map(|a| a * 0.5))),
+        (&[("translucencyIrradiance", "translucency.transmitted = vec3f(1.0);", &["transmitted"])],
+            plus(lit, [1.0; 3])),
+        (&[("finalDiffuse", NO_DIFFUSE, DIFFUSE)], plus(highlight, EMITTED)),
+        (&[added, ("fragment.beforeFinalColor", "env.env_irradiance = vec3f(0.0);", &["env_irradiance"])], lit),
+    ];
+    for (code, wanted) in cases {
+        close(code.last().unwrap().0, of(&text_with(code), &row), wanted);
+    }
+}
+
+/// The light a slot is shown is the light: its row, the way to it, its colour; and the pixel is the pixel.
+#[test]
+fn a_light_slot_reads_the_light_the_surface_and_the_pixel() {
+    let (_, _, front, above) = SURFACES[1];
+    let mut row = Lights { radiance: [2.5, 2.25, 1.75], specular: true, ambient: [0.0; 3], shadow: 0 }.row(above);
+    row.suns[1] = Sun { direction: [0.0, -2.0, 0.0, 0.0], radiance: [0.5, 0.25, 0.125, 0.0], which: [7, 0, 0, 0] };
+    row.counts[1] = 2;
+    let shown = |wgsl, reads| {
+        // written over both lobes of the second sun, the first skipped: what the slot saw is what the pixel gets,
+        // times the albedo
+        let text = text_with(&[
+            ("lightSkip", "light.atten = f32(light.index == 7u);", &["index", "atten"]),
+            ("directDiffuse", wgsl, reads),
+            ("directSpecular", "totals.specular = vec3f(0.0);", &["specular"]),
+            ("finalDiffuse", "totals.diffuse /= gbuffer.albedo;", &["diffuse", "albedo"]),
+            ("fragment.beforeFinalColor", "totals.diffuse -= gbuffer.emissive;", &["diffuse", "emissive"]),
+        ]);
+        let (colour, _) = shaded(&text, front, &row, &ShadowsInputs::default());
+        [0, 1, 2].map(|channel| f32::from_bits(colour[channel]))
+    };
+    let near = |got: [f32; 3], wanted: [f32; 3]| {
+        assert!(got.iter().zip(wanted).all(|(got, wanted)| (got - wanted).abs() < 2e-6), "{got:?}, not {wanted:?}");
+    };
+    near(shown("totals.diffuse = light.color + light.dir;", &["diffuse", "color", "dir"]), [0.5, 1.25, 0.125]);
+    // the normal is (0.375, 0.75, -0.5) made unit, the light straight above
+    let up = 0.75 / (0.375f32 * 0.375 + 0.75 * 0.75 + 0.5 * 0.5).sqrt();
+    near(
+        shown("totals.diffuse = vec3f(light.ndl, gbuffer.normal_w.y, light.atten);", &["diffuse", "ndl", "normal_w", "atten"]),
+        [up, up, 1.0],
+    );
+    near(
+        shown(
+            "totals.diffuse = vec3f(gbuffer.metallic, pixel.frag_coord.x / 1024.0, f32(gbuffer.shading_model == SHADING_MODEL_DEFAULT));",
+            &["diffuse", "metallic", "frag_coord", "shading_model"],
+        ),
+        [0.375, 320.5 / 1024.0, 1.0],
+    );
+}
+
+/// An area light's two slots stand between its form and its lobes, in the light's own branch.
+#[test]
+fn an_area_lights_slots_stand_between_its_form_and_its_lobes() {
+    let text = text_with(&[
+        ("areaLighting", "area.area_diffuse *= 0.5;", &["area_diffuse"]),
+        ("areaSpecularFresnel", "area.area_fresnel = vec2f(1.0, 0.0);", &["area_fresnel"]),
+    ]);
+    naga::front::wgsl::parse_str(&text).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&text)));
+    let mut rest = &text[text.find("fn add_light(").unwrap()..];
+    for next in [
+        "if (source.kind == LIGHT_AREA) {",
+        "area_form(p, source)",
+        "probe__areaLighting(&gbuffer, &pixel, &light, &area);",
+        "probe__areaSpecularFresnel(&gbuffer, &pixel, &light, &area);",
+        "form = AreaForm(area.area_diffuse, area.area_specular, area.area_fresnel);",
+        "area_lobes(p, form, colour)",
+        "} else {",
+    ] {
+        let at = rest.find(next).unwrap_or_else(|| panic!("{next} is not after what comes before it"));
+        rest = &rest[at + next.len()..];
+    }
+}
+
+/// Each sun of the row lights the surface: with four of them it has their diffuse light four times.
+#[test]
+fn every_sun_of_the_row_adds_its_light() {
+    let (_, bits, front, above) = SURFACES[1];
+    let text = text_of(bits);
+    let one = Lights { radiance: [0.25; 3], specular: false, ambient: [0.0; 3], shadow: 0 }.row(above);
+    let lit = |suns: usize| {
+        let mut row = one;
+        row.suns = [one.suns[0]; SUNS];
+        row.counts[1] = suns as u32;
+        f32::from_bits(shaded(&text, front, &row, &ShadowsInputs::default()).0[0]) - 0.0625
+    };
+    let each = lit(1);
+    assert!(each > 0.01, "{each}");
+    for suns in 2..=SUNS {
+        assert!((lit(suns) - each * suns as f32).abs() < 1e-6, "{suns} suns");
+    }
 }
 
 /// The surface and the colour of a line of [`run`].

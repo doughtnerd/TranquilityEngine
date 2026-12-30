@@ -19,7 +19,7 @@ pub mod brdf;
 mod row;
 mod shadows;
 
-pub use row::{flag, LightingRow, Sun, ABSENT_LAYER, LIGHTING_BYTES, SUNS};
+pub use row::{flag, EnvironmentLight, LightingRow, Sun, ABSENT_LAYER, LIGHTING_BYTES, SUNS};
 pub use shadows::{
     pack_shadows, shadows_offset, sun_shadow_of, ShadowLightInputs, ShadowsInputs, SHADOWS_BYTES,
     SHADOW_CASCADES, SHADOW_LIGHTS, SHADOW_LIGHT_BYTES,

@@ -48,7 +48,7 @@
 //! A template that has no context of the slots (it does not include `composer/contexts`) takes module-scope code
 //! (`*.definitions`) only: code for another slot is refused by name ([`FrameError::NoContexts`]), never composed into
 //! text that cannot compile. Code for a slot whose point the frame's templates do not have yet ([`crate::placed`]:
-//! the lighting slots until CM4, the layers' slots) is refused by name too ([`FrameError::NotPlaced`]) wherever the
+//! the layers' slots) is refused by name too ([`FrameError::NotPlaced`]) wherever the
 //! template's text holds no marker for it, never composed into nothing.
 //!
 //! **The shading models follow Unreal**: a material's base pass is compiled for the one model it has
@@ -172,11 +172,11 @@ pub const GEOMETRY: Template<'static> = Template {
     source: geometry::SOURCE,
     library: Library::Modules(&[]),
 };
-/// The colour pass's: the geometry template as its library.
+/// The colour pass's: the geometry template and the lighting's chunks as its library.
 pub const COLOUR: Template<'static> = Template {
     name: colour::MODULE,
     source: colour::SOURCE,
-    library: Library::Modules(&[(geometry::MODULE, geometry::SOURCE)]),
+    library: Library::Modules(&colour::LIBRARY),
 };
 /// The cascade pass's caster template.
 pub const CASTER: Template<'static> = Template {

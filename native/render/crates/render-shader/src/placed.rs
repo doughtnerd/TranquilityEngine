@@ -29,10 +29,6 @@ const CASTERS: u8 = IN_CASTER | IN_LOCAL_CASTER;
 /// All four.
 const ALL: u8 = SCENE | CASTERS;
 
-/// Who brings a lighting slot's point: the colour template lights with the sun and the ambient light alone until
-/// milestone CM4's lighting (task D5b), which brings the light loop, the environment's terms and the G-buffer's
-/// shading model and parameters the lighting contexts hold.
-pub const UNTIL_LIGHTING: &str = "CM4 (D5b)";
 /// Who brings a layer's point: the surface template has no clear coat, sheen, subsurface, iridescence, anisotropy or
 /// parallax yet, so there is no layer input to read or loop bound to set. The task that adds a layer adds its slots.
 pub const UNTIL_LAYERS: &str = "the layer's task";
@@ -75,7 +71,7 @@ pub const PLACED: [Placed; 47] = [
     at("fragment.metallicRoughness", SCENE),
     at("fragment.beforeLights", SCENE),
     at("fragment.alpha", ALL),
-    later("fragment.beforeFinalColor", UNTIL_LIGHTING),
+    at("fragment.beforeFinalColor", IN_COLOUR),
     at("fragment.beforeFog", IN_COLOUR),
     at("fragment.beforeOutput", SCENE),
     at("fragment.end", SCENE),
@@ -86,21 +82,21 @@ pub const PLACED: [Placed; 47] = [
     at("reflectivity", SCENE),
     later("clearcoatNormal", UNTIL_LAYERS),
     at("reflectanceFactors", SCENE),
-    later("probeReflection", UNTIL_LIGHTING),
-    later("clearcoatRadiance", UNTIL_LIGHTING),
-    later("lightShadow", UNTIL_LIGHTING),
-    later("lightSkip", UNTIL_LIGHTING),
-    later("lightTotals", UNTIL_LIGHTING),
-    later("areaLighting", UNTIL_LIGHTING),
-    later("areaSpecularFresnel", UNTIL_LIGHTING),
+    at("probeReflection", IN_COLOUR),
+    at("clearcoatRadiance", IN_COLOUR),
+    at("lightShadow", IN_COLOUR),
+    at("lightSkip", IN_COLOUR),
+    at("lightTotals", IN_COLOUR),
+    at("areaLighting", IN_COLOUR),
+    at("areaSpecularFresnel", IN_COLOUR),
     at("geometryNormalAlpha", IN_GEOMETRY),
     at("linearVelocityBlue", IN_GEOMETRY),
-    later("irradiance", UNTIL_LIGHTING),
-    later("translucencyFront", UNTIL_LIGHTING),
-    later("translucencyIrradiance", UNTIL_LIGHTING),
-    later("directDiffuse", UNTIL_LIGHTING),
-    later("directSpecular", UNTIL_LIGHTING),
-    later("finalDiffuse", UNTIL_LIGHTING),
+    at("irradiance", IN_COLOUR),
+    at("translucencyFront", IN_COLOUR),
+    at("translucencyIrradiance", IN_COLOUR),
+    at("directDiffuse", IN_COLOUR),
+    at("directSpecular", IN_COLOUR),
+    at("finalDiffuse", IN_COLOUR),
     at("alphaTestCutoff", ALL),
     later("parallaxMaxSamples", UNTIL_LAYERS),
     later("parallaxIterations", UNTIL_LAYERS),

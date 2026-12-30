@@ -14,20 +14,15 @@
 //! derivatives (given as the normal's `dpdx` and `dpdy`) and `colour`'s own wiring (checked by text in
 //! `colour_variants.rs`) are not evaluated; the WGSL is first run on a GPU by F5's pass (wave 4) and F6's harness.
 
-use render_shader::geometry::{GeometryVariant, MODULE, SOURCE};
-use render_shader::{compose, COLOUR_SOURCE};
+use render_shader::colour::compose;
+use render_shader::geometry::GeometryVariant;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The evaluator (as `geometry_outputs.rs`'s).
 
 /// The colour module with every variant bit on, the template included: the text the functions are taken from.
 fn module_text() -> String {
-    compose(
-        "colour",
-        COLOUR_SOURCE,
-        &GeometryVariant::new(GeometryVariant::ALL_BITS).defines(),
-        &[(MODULE, SOURCE)][..],
-    )
+    compose(GeometryVariant::new(GeometryVariant::ALL_BITS))
     .unwrap()
     .into_text()
 }
@@ -680,23 +675,21 @@ fn shader_lit(text: &str, c: &Case) -> ShaderLit {
         "energy_conservation",
         &[v3(f0), f(c.brdf_bias)],
     ));
-    let colour = first3(&eval(
-        text,
-        "compose_colour",
-        &[
-            v3(diffuse_base),
-            v3(specular_base),
-            v3(albedo),
-            v3(energy),
-            v3(emissive),
-        ],
-    ));
+    let colour = composed(text, diffuse_base, specular_base, albedo, energy, emissive);
     ShaderLit {
         sun_diffuse,
         sun_specular,
         ambient_specular,
         colour,
     }
+}
+
+/// The final colour with no indirect light, as `colour` makes it of the lights' sums.
+fn composed(text: &str, diffuse_base: V3, specular_base: V3, albedo: V3, energy: V3, emissive: V3) -> V3 {
+    let diffuse = first3(&eval(text, "final_diffuse", &[v3(diffuse_base), v3(albedo)]));
+    let specular = first3(&eval(text, "final_specular", &[v3(specular_base), v3(energy)]));
+    let none = v3([0.0; 3]);
+    first3(&eval(text, "compose_colour", &[none.clone(), v3(specular), none, v3(diffuse), v3(emissive)]))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -754,11 +747,7 @@ fn the_twin_agrees_with_the_hand_oracle() {
 fn the_final_colour_is_bounded_by_what_the_scene_colour_holds() {
     let text = module_text();
     let compose = |diffuse: V3, specular: V3, emissive: V3| {
-        first3(&eval(
-            &text,
-            "compose_colour",
-            &[v3(diffuse), v3(specular), v3([1.0; 3]), v3([1.5; 3]), v3(emissive)],
-        ))
+        composed(&text, diffuse, specular, [1.0; 3], [1.5; 3], emissive)
     };
     assert_eq!(compose([1e6, 1.0, 0.0], [0.0; 3], [0.0; 3]), [65504.0, 1.0, 0.0], "a lit surface");
     assert_eq!(compose([0.0; 3], [2.0, 3e5, 1e30], [0.0; 3]), [3.0, 65504.0, 65504.0], "a highlight");
