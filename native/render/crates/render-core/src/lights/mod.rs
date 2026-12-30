@@ -32,7 +32,8 @@
 //!
 //! **The main light** is the light the World calls its sun (`worldSun`): of the live, enabled directional lights,
 //! the brightest flagged `MAIN` (the `Light.sun` flag as the host writes it), else the brightest; brightness is
-//! `max(0, intensity) × (0.2126 r^2.2 + 0.7152 g^2.2 + 0.0722 b^2.2)`, ties to the lower row.
+//! `max(0, intensity) × (0.2126 r + 0.7152 g + 0.0722 b)` of the row's colour, ties to the lower row. A row's colour is
+//! linear: the host decodes the component's as it writes the row (`frame/lightRows.ts`), and ranks by the same number.
 //!
 //! **Shape.** Every list is one block of rows with a block of offsets, `views + 1` of them, beside it: view `v`'s
 //! entries are `first[v] .. first[v + 1]`. No list holds a heap object or a hash for a light or a drawable.
@@ -317,11 +318,10 @@ fn sphere(p: [f32; 4]) -> [f64; 4] {
     [f64::from(p[0]), f64::from(p[1]), f64::from(p[2]), range]
 }
 
-/// `sunLight.ts`' brightness.
+/// How bright a light row looks, to pick the sun: its intensity times the luminance of its colour, which is linear.
 fn brightness(intensity: f32, color: [f32; 4]) -> f64 {
-    let c = |v: f32| libm::pow(f64::from(v), 2.2);
-    math::max(0.0, f64::from(intensity))
-        * (0.2126 * c(color[0]) + 0.7152 * c(color[1]) + 0.0722 * c(color[2]))
+    let [r, g, b, _] = color.map(f64::from);
+    math::max(0.0, f64::from(intensity)) * (0.2126 * r + 0.7152 * g + 0.0722 * b)
 }
 
 /// One frame's lists: unless the host turned the stage on (and a `frame_begin` has reserved since),

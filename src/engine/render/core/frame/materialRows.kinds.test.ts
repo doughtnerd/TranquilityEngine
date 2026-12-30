@@ -240,8 +240,8 @@ function near(actual: readonly number[], expected: readonly number[]): void {
   for (let i = 0; i < expected.length; i++) expect(actual[i]).toBeCloseTo(expected[i]!, 5);
 }
 
-/** An sRGB byte as Babylon's material colour (`babylon/linearColor.ts` 27: a 2.2 power). */
-const lin = (byte: number): number => Math.pow(byte / 255, 2.2);
+/** An sRGB byte as linear light, by the curve's definition (ruling R131: not Babylon's 2.2 power); every byte here is over its knee. */
+const lin = (byte: number): number => ((byte / 255 + 0.055) / 1.055) ** 2.4;
 const material = (fields: Record<string, unknown>): Record<string, unknown> => ({ format: "myco.material@1", ...fields });
 const said = (): string[] => warn.mock.calls.map((c) => String(c[0]));
 

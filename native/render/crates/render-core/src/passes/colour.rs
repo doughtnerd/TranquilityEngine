@@ -24,10 +24,9 @@
 //! **A view's background.** The targets are shared by the canvas's views and a target is cleared once a frame, so each
 //! view fills its own rectangle with its background as Babylon's path clears each camera's (`frameGraph.ts`: the clear
 //! task's colour is the view's `clear`, transparent under the editor's backdrop): `View.clear` (rgb as sRGB numbers,
-//! put into the HDR target as each one's 2.2 power, as Babylon's clear task converts them: `geometryPasses.ts` 81 sets
-//! `convertColorToLinearSpace`, `clearTextureTask.js` 83-85 calls `Color4.toLinearSpaceToRef`, whose non-exact path
-//! is `Math.pow(c, ToLinearSpace)` with `ToLinearSpace` 2.2, `math.color.pure.js` 6-7 and `math.constants.js` 10;
-//! not the exact sRGB curve. w 1 to clear, 0 to draw over the views before),
+//! put into the HDR target as linear light by the sRGB curve, `crate::colour_space`, so that a background and a texel of
+//! one hex are one colour; Babylon's clear task raises them to 2.2 instead and is not the reference there, ruling
+//! R131. w 1 to clear, 0 to draw over the views before),
 //! `View.backdrop` (w 1: transparent black, the backdrop is drawn after the tone map). The first view, when it covers the
 //! whole surface, is the render pass's clear (no draw); every other view that clears is a full-viewport triangle of its
 //! colour in its viewport and scissor (the fill pipeline, depth test always, no depth write), drawn before its draws. A
@@ -123,6 +122,7 @@ use super::scene::{
 };
 use super::shader_key::{self, Of};
 use super::CoreFrame;
+use crate::colour_space::srgb_to_linear;
 use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec};
 use crate::graph::{names, GraphState, PassId, Size, Subresource, TextureDecl};
 use crate::pipeline::keys::{self, KeyTable};
@@ -459,23 +459,17 @@ pub(super) fn lighting_of(frame: &FrameContext) -> (LightingInputs, Option<u32>)
     (lighting, sun.map(|(row, _)| row as u32))
 }
 
-/// Babylon's `ToLinearSpace` (`Maths/math.constants.js` 10): the power `Color4.toLinearSpaceToRef` raises each
-/// channel to when not `exact` (`Maths/math.color.pure.js` 1475-1485, `ColorChannelToLinearSpace` 6-7).
-const TO_LINEAR_SPACE: f64 = 2.2;
-
-/// An sRGB channel as Babylon's clear task puts it into a camera's HDR colour (`geometryPasses.ts` 81:
-/// `convertColorToLinearSpace`, so `clearTextureTask.js` 83-85 calls `toLinearSpaceToRef` with no `exact`): its 2.2
-/// power, in doubles as the TypeScript computes it, not the exact sRGB curve. Always finite, since the browser throws
-/// on a clear that is not: a channel below 0 (its power is no number) or not a number is 0.
+/// An sRGB channel of a background as linear light. Always finite, since the browser throws on a clear that is not: a
+/// channel below 0 or not a number is 0.
 fn to_linear(channel: f32) -> f64 {
     let channel = if channel > 0.0 { channel } else { 0.0 };
-    libm::pow(f64::from(channel.min(f32::MAX)), TO_LINEAR_SPACE)
+    srgb_to_linear(f64::from(channel.min(f32::MAX)))
 }
 
 /// A view's fill from its `clear` and `backdrop` columns: transparent black under a backdrop, its colour (alpha 1)
 /// when it clears, `None` when it draws over the views before. The colour is linear: `clear` holds sRGB numbers (the
-/// camera's background or the frame's clear colour, `render_plan::views`), each raised to [`TO_LINEAR_SPACE`] as
-/// Babylon's clear task does; alpha is not converted (`toLinearSpaceToRef` copies it).
+/// camera's background or the frame's clear colour, `render_plan::views`), each decoded by
+/// [`to_linear`]; alpha is not converted.
 fn background_of(clear: [f32; 4], backdrop: [f32; 4]) -> Option<[f64; 4]> {
     if backdrop[3] >= 0.5 {
         Some([0.0; 4])
@@ -1618,11 +1612,11 @@ mod tests {
 
     #[test]
     fn a_view_fills_with_its_clear_or_transparent_under_a_backdrop_or_not_at_all() {
-        // each channel's 2.2 power: 0.5^2.2 = 0.217637640824031, 0.25^2.2 = 0.04736614270344993, 0^2.2 = 0; alpha 1
+        // each channel by the sRGB curve: (0.555 / 1.055)^2.4, (0.305 / 1.055)^2.4 and 0; alpha 1
         let linear = background_of([0.5, 0.25, 0.0, 1.0], [0.0; 4]).expect("a fill");
         for (got, want) in linear
             .iter()
-            .zip([0.217637640824031, 0.04736614270344993, 0.0, 1.0])
+            .zip([0.21404114048223244, 0.05087608817155679, 0.0, 1.0])
         {
             assert!((got - want).abs() < 1e-12, "{linear:?}");
         }
@@ -1633,7 +1627,7 @@ mod tests {
             Some([0.0; 4])
         );
         assert_eq!(background_of([0.2, 0.3, 0.4, 0.0], [0.0; 4]), None);
-        // what has no power to raise to is black, and the largest channel's is a number
+        // what is no light is black, and the largest channel's is a number
         let odd = background_of([-0.5, f32::NAN, f32::INFINITY, 1.0], [0.0; 4]).expect("a fill");
         assert_eq!(odd[..2], [0.0; 2]);
         assert!(odd[2].is_finite(), "{odd:?}");

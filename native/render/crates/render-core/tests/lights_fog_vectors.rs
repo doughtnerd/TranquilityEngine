@@ -3,6 +3,10 @@
 //! `fog_values` must give the file's values. A "-" is a value the case does not read (the scene's own state cannot be
 //! read; or the layout cannot tell a Fog that draws nothing from no Fog, and both give all zero). The file's header
 //! says its format.
+//!
+//! The linear colours are the exception (ruling R131): the TypeScript raises an authored colour to 2.2, the core decodes
+//! it by the sRGB curve, so those are held to the curve's definition, worked here from the case's authored colour,
+//! wherever the file has a value.
 
 use render_abi::FrameSettings;
 use render_core::lights::{fog_values, FogValues};
@@ -34,8 +38,28 @@ fn same(name: &str, field: &str, got: &[f32], want: &[&str]) {
     }
 }
 
+/// `got` is `authored` decoded by the sRGB curve (its definition; to a last place of an f32), where the file's value
+/// `want` (the TypeScript's 2.2 power) is not "-".
+fn decoded(name: &str, field: &str, got: &[f32], authored: &[f32], want: &[&str]) {
+    for (i, (g, c)) in got.iter().zip(authored).enumerate() {
+        if want[i] == "-" {
+            continue;
+        }
+        let c = f64::from(*c);
+        let linear = if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        };
+        assert!(
+            (f64::from(*g) - linear).abs() <= 1.2e-7 * linear,
+            "{name}: {field}[{i}] is {g}, the curve gives {linear}"
+        );
+    }
+}
+
 #[test]
-fn fog_values_equal_the_typescripts() {
+fn fog_values_equal_the_typescripts_and_its_colours_the_srgb_curve() {
     let mut cases = 0;
     for line in VECTORS
         .lines()
@@ -75,15 +99,28 @@ fn fog_values_equal_the_typescripts() {
             &e[1..4],
         );
         same(name, "color", &got.color, &e[4..7]);
-        same(name, "linear", &got.linear, &e[7..10]);
+        decoded(name, "linear", &got.linear, &[r, g, b], &e[7..10]);
         same(name, "sky", &[got.sky], &e[10..11]);
         assert_eq!(got.height_on, e[11] == "1", "{name}: height_on");
         same(name, "height", &got.height, &e[12..15]);
-        same(name, "height_color", &got.height_color, &e[15..18]);
+        decoded(
+            name,
+            "height_color",
+            &got.height_color,
+            &[r, g, b],
+            &e[15..18],
+        );
         assert_eq!(got.volumetric_on, e[18] == "1", "{name}: volumetric_on");
         same(name, "volumetric", &got.volumetric, &e[19..22]);
-        same(name, "albedo", &got.albedo, &e[22..25]);
-        same(name, "graph", &got.graph, &e[25..41]);
+        if got.volumetric_on {
+            let albedo = &s.fog_albedo[..3];
+            decoded(name, "albedo", &got.albedo, albedo, &e[22..25]);
+            decoded(name, "graph's albedo", &got.graph[..3], albedo, &e[25..28]);
+        } else {
+            same(name, "albedo", &got.albedo, &e[22..25]);
+            same(name, "graph's albedo", &got.graph[..3], &e[25..28]);
+        }
+        same(name, "graph", &got.graph[3..], &e[28..41]);
         // The layout cannot tell a Fog that draws nothing from no Fog: both are all zero.
         if mode == 0 && flags == 0 {
             assert_eq!(got, FogValues::default(), "{name}: inert");

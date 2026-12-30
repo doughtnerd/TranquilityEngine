@@ -2610,3 +2610,7 @@ their own entries above.
     (`terrain_surface.wgsl`'s notes, R107).
   - *`clusters3d` on the High tier* (what `render-core-d8b` compares): 17.7 % over 8 is Babylon's virtual shadow
     maps' (K78). On the harness's tiers it is 0 %.
+- **R131 merged (2026-12-30, the owner's word: everything merged and pushed),** before `terrain3d` was taken again
+  with K72's and K77's fixes: the laptop was away. The wasm is rebuilt from the merge; `ABI_VERSION` stays
+  `0x69e90505`. **Still owed on the laptop:** `terrain3d`; the rest of `render-core-w12a`; section 4's views by eye;
+  then run 2.

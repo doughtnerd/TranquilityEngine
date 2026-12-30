@@ -6421,7 +6421,10 @@ typedef float RenderLightImportance;
 #define RENDER_LIGHT_COL_DIRECTION_HEAT RENDER_HEAT_DIRTY
 #define RENDER_LIGHT_COL_DIRECTION_CHECK_OFFSET 30016u
 typedef float RenderLightDirection[4];
-/** r, g, b: the light's colour as the component gives it (0 to 1; the core does not convert it). w unused. */
+/**
+ * r, g, b: the light's colour as linear light (the host decodes the component's by the exact sRGB curve: ruling
+ * R131; the core does not convert it). w unused.
+ */
 /*   dirty, written by ts, read by: upload; dirty group: ALL. */
 #define RENDER_LIGHT_COL_COLOR 8u
 #define RENDER_LIGHT_COL_COLOR_TYPE RENDER_SCALAR_F32

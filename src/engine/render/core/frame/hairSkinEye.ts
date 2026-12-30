@@ -38,6 +38,7 @@
  *
  * Imports nothing of Babylon and nothing under `render/babylon/`.
  */
+import { srgbToLinear } from "../../../core/colorSpace";
 import type { Color } from "../../../core/math";
 import { Assets } from "../../../scene/Assets";
 import { normalizeAssetPath } from "../../../scene/assetPath";
@@ -82,9 +83,6 @@ const EYE_VALUES_BYTES = uniformLayout(EYE_VALUES).bytes;
 /** Babylon's index of refraction (`PBRBaseMaterial.indexOfRefraction`), which the template's 0.04 stands for. */
 const BASE_IOR = 1.5;
 
-/** The power that makes an sRGB colour's channel linear, as the material rows do (`materialRows.ts`' `GAMMA`, Babylon's). */
-const GAMMA = 2.2;
-
 const said = new Set<string>();
 function warnOnce(message: string): void {
   if (said.has(message)) return;
@@ -119,11 +117,11 @@ function filesChanged(): boolean {
 
 // --- The columns ------------------------------------------------------------------------------------------------------
 
-/** A colour's r, g and b, linear, at `at`. (The power here and not in a function: one that is not inlined boxes the number it is handed.) */
+/** A colour's r, g and b, linear, at `at`. */
 function putColor(out: Float32Array, at: number, c: Color): void {
-  out[at] = Math.pow(c.r, GAMMA);
-  out[at + 1] = Math.pow(c.g, GAMMA);
-  out[at + 2] = Math.pow(c.b, GAMMA);
+  out[at] = srgbToLinear(c.r);
+  out[at + 1] = srgbToLinear(c.g);
+  out[at + 2] = srgbToLinear(c.b);
 }
 
 /** Number `name` as the slot's override or the renderer's sets it, or `value`. */
@@ -216,9 +214,9 @@ function writeSkin(source: MaterialSource, s: MaterialSettings, out: MaterialCol
   putF0(source, s, taken, out);
   if (taken.profile === null) {
     const c = s.scatteringColor;
-    inlineColor[0] = Math.pow(c.r, GAMMA);
-    inlineColor[1] = Math.pow(c.g, GAMMA);
-    inlineColor[2] = Math.pow(c.b, GAMMA);
+    inlineColor[0] = srgbToLinear(c.r);
+    inlineColor[1] = srgbToLinear(c.g);
+    inlineColor[2] = srgbToLinear(c.b);
     inlineProfile.multiplier = s.scatteringRadius;
   }
   const profile = taken.profile ?? inlineProfile;

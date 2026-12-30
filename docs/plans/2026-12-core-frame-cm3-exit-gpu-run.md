@@ -7,7 +7,9 @@ picture, spec and tool below is unseen and unrun. This list replaces
 - **Run 1, correctness,** at the commit titled **"CM3 wave 4: the laptop's run list (run 1)"** on
   `claude/quirky-bell-s3hug7`: sections 1 to 4. Before R131 (the exact sRGB curve) changes most pictures, so a
   difference found here has one cause. What it finds goes to a fix round.
-- **Run 2, the exit,** at a commit named when run 1's fixes and R131 have merged: section 1 again (R131's
+- **Run 2, the exit,** at the merge titled **"Merge cm3/r131-srgb (R131): the core decodes colours by the sRGB
+  curve"** or later (run 1's fixes K72 and K77 are in it, unseen on a GPU yet: read `terrain3d` first. To see them
+  without R131's change of colours, take `terrain3d` at `19276f247`): section 1 again (R131's
   no-reference entries are read from it), then sections 5 and 6.
 
 The register is [the review findings](2026-12-core-frame-cm3-review-findings.md); each fixture's README says

@@ -11,6 +11,7 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { srgbToLinear } from "../../core/colorSpace";
 import { Color } from "../../core/math";
 import { World } from "../../core/World";
 import { Assets, Engine, GameObject, Material, SceneManager } from "../../index";
@@ -113,13 +114,22 @@ async function coreRows(renderers: MeshRenderer[]): Promise<{ context: CoreFrame
   return { context, handles };
 }
 
-/** The core row's values and the library's material's, side by side. */
-function compare(context: CoreFrameContext, handle: number, m: PBRMaterial): void {
+/**
+ * A colour channel the library made linear by its 2.2 power (scaled by `k`, an emission's intensity), as the exact sRGB
+ * curve makes it: the core's rows hold the exact curve's value (ruling R131), the library's material the power's.
+ */
+const exact = (channel: number, k = 1): number => srgbToLinear(Math.pow(channel / k, 1 / 2.2)) * k;
+
+/** The core row's values and the library's material's, side by side; `emission` is the material's emission intensity. */
+function compare(context: CoreFrameContext, handle: number, m: PBRMaterial, emission: number): void {
   const t = context.host.table(MATERIAL), row = handle & 0x3fffff;
   const base = Array.from(t.baseColor.subarray(row * 4, row * 4 + 4)), emissive = Array.from(t.emissive.subarray(row * 4, row * 4 + 3));
   const blended = m.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHABLEND || m.transparencyMode === PBRMaterial.PBRMATERIAL_ALPHATESTANDBLEND;
   expect(t.surface[row] === MATERIAL_SURFACE_TRANSPARENT).toBe(blended);
-  const expected = [m.albedoColor.r, m.albedoColor.g, m.albedoColor.b, m.alpha, m.metallic ?? 0, m.roughness ?? 0, m.emissiveColor.r, m.emissiveColor.g, m.emissiveColor.b, m.metallicF0Factor];
+  const expected = [
+    exact(m.albedoColor.r), exact(m.albedoColor.g), exact(m.albedoColor.b), m.alpha, m.metallic ?? 0, m.roughness ?? 0,
+    exact(m.emissiveColor.r, emission), exact(m.emissiveColor.g, emission), exact(m.emissiveColor.b, emission), m.metallicF0Factor,
+  ];
   const actual = [...base, t.metallic[row]!, t.roughness[row]!, ...emissive, t.f0Factor[row]!];
   for (let i = 0; i < expected.length; i++) expect(actual[i], `column ${i}`).toBeCloseTo(expected[i]!, 5);
   const albedo = m.albedoTexture as Texture | null;
@@ -150,11 +160,13 @@ describe("the core's material rows hold what Babylon's material library builds (
     overridden.setMaterialProperty("metalness", 1);
     overridden.setMaterialProperty("color", Color.from("#ff00ff40"));
     const all = [plain, shared, instanced, overridden, physical];
+    // (each one's emission intensity: `a`'s is 2, the others' the default)
+    const intensities = [2, 1, 2, 2, 1];
     const { context, handles } = await coreRows(all);
     all.forEach((r, i) => {
       const m = lib.meshMaterials(r, materialSlots([])).material;
       expect(m).toBeInstanceOf(PBRMaterial);
-      compare(context, handles[i]!, m as PBRMaterial);
+      compare(context, handles[i]!, m as PBRMaterial, intensities[i]!);
     });
   });
 });

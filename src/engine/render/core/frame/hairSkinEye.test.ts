@@ -213,8 +213,8 @@ function near(actual: readonly number[], expected: readonly number[]): void {
   for (let i = 0; i < expected.length; i++) expect(actual[i], `[${i}]`).toBeCloseTo(expected[i]!, 5);
 }
 
-/** An sRGB byte as Babylon's material colour (`babylon/linearColor.ts`: a 2.2 power). */
-const lin = (byte: number): number => Math.pow(byte / 255, 2.2);
+/** An sRGB byte as linear light, by the curve's definition (ruling R131: not Babylon's 2.2 power); every byte here is over its knee. */
+const lin = (byte: number): number => ((byte / 255 + 0.055) / 1.055) ** 2.4;
 /** What was warned of, but for the stand-in's own: its model that never loads, and a World with no environment map. */
 /** Said once of every hair, skin or eye material drawn, until CM4 (`cannotDraw.ts`). */
 const LIGHTS = "[myco] the core frame does not draw the lights of hair, skin and eye materials (they are lit as the built-in surface) yet (task CM4); drawn without it.";

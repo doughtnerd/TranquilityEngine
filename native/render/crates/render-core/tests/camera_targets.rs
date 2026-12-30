@@ -27,8 +27,8 @@ const BLUE: [f32; 4] = [0.1, 0.2, 0.4, 1.0];
 const RED: [f32; 4] = [0.5, 0.0, 0.0, 1.0];
 /// No background of its own (alpha 0): the camera does not clear.
 const NONE: [f32; 4] = [0.3, 0.3, 0.3, 0.0];
-/// 0.5 as f32, raised to 2.2 (the colour pass's background, as `colour_pass.rs` has it).
-const RED_LINEAR: f64 = 0.217637640824031;
+/// 0.5 by the sRGB curve, (0.555 / 1.055)^2.4 (the colour pass's background, as `colour_pass.rs` has it).
+const RED_LINEAR: f64 = 0.21404114048223244;
 
 const GBUFFER: &str = "gbuffer/draw/scene";
 const COLOUR: &str = "colour/draw/scene";

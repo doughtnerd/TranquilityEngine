@@ -1,0 +1,31 @@
+# The sRGB curve's decode (IEC 61966-2-1), encoded to linear, one pair a line: `ENCODED LINEAR`.
+#
+# The table both sides are held to (ruling R131): `src/engine/core/colorSpace.ts`' `srgbToLinear`
+# (`colorSpace.test.ts`) and `render_core`'s `colour_space::srgb_to_linear` (its own tests).
+#
+# Every value is worked from the curve's definition in 50-digit decimals, not by either function:
+#   c / 12.92 up to and at the knee, 0.04045; ((c + 0.055) / 1.055) ^ 2.4 above it.
+# The two pieces do not meet to the last digit: the curve steps up by 2.3e-9 past the knee.
+#
+# Outside 0 to 1 the two pieces go on, on both sides: below 0 the straight piece, so a negative stays negative; above
+# 1 the power, so a light's colour past white stays past white. A caller that must have none of that clamps first.
+
+# below 0
+-1 -0.077399380804953566
+-0.5 -0.038699690402476783
+# the straight piece, to the knee
+0 0
+0.02 0.0015479876160990713
+0.04 0.0030959752321981426
+0.04045 0.0031308049535603713
+# the power, from the knee
+0.0405 0.0031347447859034067
+0.1 0.010022825574869033
+0.2 0.033104766570885048
+0.25 0.050876088171556789
+0.5 0.21404114048223244
+0.75 0.52252155396839184
+1 1
+# above 1
+1.5 2.5371552393915171
+4 25.314663416847019

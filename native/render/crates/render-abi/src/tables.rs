@@ -2380,7 +2380,8 @@ wire_columns! {
         hot   importance:     f32      @ Ts, loop(lights), group(ALL);
         /// x, y, z: the way the light points (a node's +Z), a unit vector; an ambient light's up. w unused.
         dirty direction:      [f32; 4] @ Ts, loop(upload), group(ALL);
-        /// r, g, b: the light's colour as the component gives it (0 to 1; the core does not convert it). w unused.
+        /// r, g, b: the light's colour as linear light (the host decodes the component's by the exact sRGB curve: ruling
+        /// R131; the core does not convert it). w unused.
         dirty color:          [f32; 4] @ Ts, loop(upload), group(ALL);
         /// The light's intensity, in `unit`.
         dirty intensity:      f32      @ Ts, loop(upload), group(ALL);

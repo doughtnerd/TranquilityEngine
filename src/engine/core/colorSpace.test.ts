@@ -1,4 +1,5 @@
 // ADR 0461: the one colour codec — hex text and the sRGB transfer function.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { formatCssPercent, formatHex, linearToSrgb, opaqueHex, parseHex, srgbToLinear } from "./colorSpace";
 
@@ -36,6 +37,14 @@ describe("the colour codec (ADR 0461)", () => {
     expect(linearToSrgb(-0.5)).toBe(0); // the model importer's copy gave NaN
     expect(linearToSrgb(4)).toBeCloseTo(1, 12); // the glTF light copy gave 1.85
     expect(linearToSrgb(Number.NaN)).toBe(0);
+  });
+
+  it("decodes sRGB by the table the render core's own decode is held to (ruling R131)", () => {
+    const table = readFileSync(new URL("../../../native/render/testdata/colour_space/srgb_to_linear.txt", import.meta.url), "utf8");
+    const pairs = table.split(/\r?\n/).filter((line) => line !== "" && !line.startsWith("#")).map((line) => line.split(" ").map(Number) as [number, number]);
+    expect(pairs).toHaveLength(15);
+    for (const [encoded, linear] of pairs) expect(Math.abs(srgbToLinear(encoded) - linear), `${encoded}`).toBeLessThanOrEqual(1e-14 * Math.abs(linear));
+    expect(srgbToLinear(Number.NaN)).toBeNaN();
   });
 
   it("writes CSS rgba() with percentage channels, exact rather than rounded to bytes (ADR 0534)", () => {

@@ -341,14 +341,14 @@ fn each_view_fills_its_rectangle_with_its_background_the_first_whole_view_by_the
     // the log since the first frame: the frame's pass is the last of its label
     let log = device.inner.log();
     let colour_pass = pass(&log.passes, COLOUR_LABEL);
-    // the first view covers the surface: the pass's clear, each channel's 2.2 power (0.1, 0.2 and 0.4 as f32,
-    // raised: 0.006309573651645868, 0.028991187497512977, 0.13320851755121507), its alpha 1
+    // the first view covers the surface: the pass's clear, each channel by the sRGB curve, ((c + 0.055) / 1.055)^2.4 of
+    // 0.1, 0.2 and 0.4 as f32, its alpha 1
     assert_clear(
         colour_pass,
         [
-            0.006309573651645868,
-            0.028991187497512977,
-            0.13320851755121507,
+            0.010022825806123341,
+            0.033104767499448746,
+            0.13286832573117308,
             1.0,
         ],
     );
@@ -405,8 +405,8 @@ fn each_view_fills_its_rectangle_with_its_background_the_first_whole_view_by_the
         .position(|draw| draw.index_format.is_none())
         .unwrap();
     assert!(filled < second);
-    // its colour: the fill's row of the pass's uniform (row 1 + the view's place); 0.5^2.2 = 0.217637640824031, as f32
-    assert_eq!(fill_colour(&mut device, 0), [0.21763764, 0.0, 0.0, 1.0]);
+    // its colour: the fill's row of the pass's uniform (row 1 + the view's place); (0.555 / 1.055)^2.4, as f32
+    assert_eq!(fill_colour(&mut device, 0), [0.21404114, 0.0, 0.0, 1.0]);
 }
 
 /// The pass's clear, each channel within 1e-12 of `want`.
@@ -456,20 +456,18 @@ fn fills(pass: &PassRecord) -> Vec<DrawRecord> {
 
 /// The playground's background, `#9ec5e8` as the host parses it (bytes over 255, as f32).
 const PLAYGROUND: [f32; 4] = [158.0 / 255.0, 197.0 / 255.0, 232.0 / 255.0, 1.0];
-/// Its 2.2 power, by hand (158/255 = 0.6196078658103943 as f32, ^2.2 = 0.3488648621678924; 197/255 = 0.772549033164978,
-/// ^2.2 = 0.566809756779386; 232/255 = 0.9098039269447327, ^2.2 = 0.8122415004576116).
+/// The same by the sRGB curve's definition, ((c + 0.055) / 1.055)^2.4 of each channel's f32 (0.6196078658103943,
+/// 0.772549033164978, 0.9098039269447327): what the GPU decodes a texel of the same hex to. (Babylon's path held 0.3486,
+/// 0.5664 and 0.8120 there, measured on a GPU 2026-12-26: a 2.2 power, not the reference, ruling R131.)
 const PLAYGROUND_LINEAR: [f64; 4] = [
-    0.3488648621678924,
-    0.566809756779386,
-    0.8122415004576116,
+    0.34191445248832325,
+    0.5583404115867927,
+    0.8069522684608997,
     1.0,
 ];
-/// What Babylon's path held in the HDR scene colour for a background texel of the playground, measured on a GPU
-/// (2026-12-26): a half float each.
-const BABYLON_MEASURED: [f64; 3] = [0.3486, 0.5664, 0.8120];
 
 #[test]
-fn the_clear_and_an_own_sets_clear_are_the_backgrounds_srgb_numbers_raised_to_2_2() {
+fn the_clear_and_an_own_sets_clear_are_the_backgrounds_srgb_numbers_by_the_srgb_curve() {
     let mut device = Watched::new();
     let (mut host, mesh) = host_with(
         &mut device,
@@ -489,14 +487,6 @@ fn the_clear_and_an_own_sets_clear_are_the_backgrounds_srgb_numbers_raised_to_2_
     frame(&mut host, &mut device, &backgrounds);
 
     let log = device.inner.log();
-    let colour_pass = pass(&log.passes, COLOUR_LABEL);
-    let [ColorLoad::Clear(clear)] = colour_pass.color_load[..] else {
-        unreachable!()
-    };
-    // within a half float's step there of what Babylon's path holds (the exact sRGB curve would give 0.342 for red)
-    for (got, babylon) in clear.iter().zip(BABYLON_MEASURED) {
-        assert!((got - babylon).abs() < 5e-4, "{clear:?}");
-    }
     // the second view is over the first: its targets are its own (task V1), its background their clear, the same
     // numbers (the clear's f64 of the same f32s)
     let frame_passes: Vec<_> = log
