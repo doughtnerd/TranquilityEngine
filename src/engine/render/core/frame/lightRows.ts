@@ -21,7 +21,11 @@
  * - the flags: `ENABLED` while the component is active and enabled (a light that is off keeps its row, as Babylon keeps
  *   its light at zero intensity), `CASTS_SHADOWS`, `CONTACT_SHADOWS`, `BAKED` and `MAIN`; and `CASCADED` on the first directional lights that cast and are on, in
  *   the World's order, up to the tier's `cascadedLights` (`lights/cascadedLights.ts`, the rule `syncLights` applies), on a
- *   tier with shadows and more than one cascade.
+ *   tier with shadows and more than one cascade;
+ * - **a `baked` light** (`BAKED`) while the World draws with its lightmaps and no dynamic GI lights it (`mirror`, 963):
+ *   its light is in the atlases, so the row lights nothing, of no brightness and on no layer, and casts nothing. It stays
+ *   `ENABLED`: a World whose lights are all baked has lights, and gets no default rig. Were it the sun, no other light is
+ *   (the sky's sun is its, `applySun`'s caller, 527), and it takes no light's place among those with cascades.
  * - the shadow columns of a light that is not ambient (layout revision 10; `shadowColumns`): bias, normal bias, softness,
  *   a directional light's `shadowArea`, the filter it asks for, the emitter's size, the method; the map size and the
  *   cascade count stay 0 (the tier's: the component has none of its own). The tier's own shadow values go to the frame's
@@ -72,6 +76,7 @@ import {
 } from "../abi";
 import type { FrameCapacities, FrameInputs } from "../CoreHost";
 import { LightWriter, lightRow, type LightRow } from "../LightWriter";
+import { lightmapsDrawn } from "./lightmapRows";
 import { listRoom } from "./listRoom";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 
@@ -95,6 +100,8 @@ interface Mirrored {
   transform: number;
   origin: number;
   active: boolean;
+  /** Its light is the lightmaps' (see the file's header). */
+  out: boolean;
   main: boolean;
   /** The row carried `CASCADED` (the first lights of the World's order that cast, on a tier with cascades). */
   cascaded: boolean;
@@ -145,6 +152,8 @@ const PLAIN_MAPS_MOST = 4;
 interface Picked {
   readonly items: Light[];
   count: number;
+  /** The `baked` lights light nothing: none of them is taken. */
+  bakedOut: boolean;
   push(l: Light): void;
 }
 
@@ -154,6 +163,8 @@ class LightRows implements RowWriter {
   private readonly row: LightRow = lightRow();
   private readonly mirrored = new Map<Light, Mirrored>();
   private world: World | null = null;
+  /** The frame's settings, as the writers after this one leave them too. */
+  private inputs: FrameInputs | null = null;
   /** Lights the World holds that have rows (area lights have none). */
   private wanted = 0;
   /** The directional lights that cast, and the shadow views of the spot and point lights that cast (one, six). */
@@ -182,7 +193,7 @@ class LightRows implements RowWriter {
   private distance = 0;
   private cascading = false;
   /** The lights chosen for cascades this frame. */
-  private readonly picked: Picked = { items: [], count: 0, push(l) { this.items[this.count++] = l; } };
+  private readonly picked: Picked = { items: [], count: 0, bakedOut: false, push(l) { if (!this.bakedOut || l.bakeMode !== "baked") this.items[this.count++] = l; } };
 
   constructor(private readonly context: CoreFrameContext) {}
 
@@ -206,6 +217,7 @@ class LightRows implements RowWriter {
 
   prepare(capacities: FrameCapacities, settings: FrameInputs): void {
     const host = this.context.host;
+    this.inputs = settings;
     this.tierShadows(settings);
     capacities.lights = Math.max(capacities.lights ?? 0, this.wanted);
     this.shadowRoom(capacities, settings);
@@ -280,7 +292,9 @@ class LightRows implements RowWriter {
       if (l.sun && (!flagged || brightness(l) > brightness(flagged))) flagged = l;
     }
     sun = flagged ?? brightest;
-    const picked = this.pickCascaded(lights);
+    // Read as the rows are written: the lightmaps' rows are, and every writer's `prepare` has said whether GI runs.
+    const bakedOut = lightmapsDrawn(host) && ((this.inputs?.tierFlags ?? 0) & TIER_FLAGS.GLOBAL_ILLUMINATION) === 0;
+    const picked = this.pickCascaded(lights, bakedOut);
     /** The lights given (or keeping) an entry this frame: those with rows, area lights left out. */
     let seen = 0;
     for (let i = 0; i < lights.length; i++) {
@@ -293,17 +307,17 @@ class LightRows implements RowWriter {
         continue;
       }
       if (m === undefined) {
-        m = { handle: 0, row: 0, version: -1, transform: -1, origin: -1, active: false, main: false, cascaded: false, sun: -1, r: NaN, g: NaN, b: NaN, seen: -1 };
+        m = { handle: 0, row: 0, version: -1, transform: -1, origin: -1, active: false, out: false, main: false, cascaded: false, sun: -1, r: NaN, g: NaN, b: NaN, seen: -1 };
         map.set(l, m);
       }
       if (m.seen !== stamp) seen++; // a light listed twice counts once
       m.seen = stamp;
       const e = l.node.entity;
-      const active = l.isActiveAndEnabled, main = l === sun;
+      const active = l.isActiveAndEnabled, out = bakedOut && l.bakeMode === "baked", main = l === sun && !out;
       const c = l.color;
       const sunEpoch = main && contributed !== null ? this.sunEpoch : -1;
       const cascaded = kind === LIGHT_KIND_DIRECTIONAL && this.isPicked(l, picked);
-      if (m.handle !== 0 && m.row !== 0 && m.version === l._version && m.transform === world.tVersion[e] && m.origin === origin && m.active === active && m.main === main && m.cascaded === cascaded && m.sun === sunEpoch && m.r === c.r && m.g === c.g && m.b === c.b) continue;
+      if (m.handle !== 0 && m.row !== 0 && m.version === l._version && m.transform === world.tVersion[e] && m.origin === origin && m.active === active && m.out === out && m.main === main && m.cascaded === cascaded && m.sun === sunEpoch && m.r === c.r && m.g === c.g && m.b === c.b) continue;
       if (m.handle === 0) {
         m.handle = writer.alloc(host);
         if (m.handle === 0) continue; // the table is full: reserved for the next frame (`prepare`)
@@ -314,14 +328,14 @@ class LightRows implements RowWriter {
       if (unit !== "legacy") intensity *= lightIntensityScale(l.type, unit, l.width, l.height, l.areaShape);
       let r = linear(c.r), g = linear(c.g), b = linear(c.b);
       row.kind = kind;
-      row.flags = (active ? LIGHT_FLAGS.ENABLED : 0) | (main ? LIGHT_FLAGS.MAIN : 0) | (kind !== LIGHT_KIND_AMBIENT && l.castShadows ? LIGHT_FLAGS.CASTS_SHADOWS : 0) | (kind !== LIGHT_KIND_AMBIENT && l.contactShadows ? LIGHT_FLAGS.CONTACT_SHADOWS : 0) | (l.bakeMode === "baked" ? LIGHT_FLAGS.BAKED : 0) | (cascaded ? LIGHT_FLAGS.CASCADED : 0);
+      row.flags = (active ? LIGHT_FLAGS.ENABLED : 0) | (main ? LIGHT_FLAGS.MAIN : 0) | (kind !== LIGHT_KIND_AMBIENT && !out && l.castShadows ? LIGHT_FLAGS.CASTS_SHADOWS : 0) | (kind !== LIGHT_KIND_AMBIENT && !out && l.contactShadows ? LIGHT_FLAGS.CONTACT_SHADOWS : 0) | (l.bakeMode === "baked" ? LIGHT_FLAGS.BAKED : 0) | (cascaded ? LIGHT_FLAGS.CASCADED : 0);
       row.x = matrix[o + 12]!;
       row.y = matrix[o + 13]!;
       row.z = matrix[o + 14]!;
       // The reach only point and spot lights have; 0 (no limit) is written after the row, below.
       const reach = kind === LIGHT_KIND_POINT || kind === LIGHT_KIND_SPOT ? l.range : 0;
       row.range = reach > 0 ? reach : 1;
-      row.layerMask = l.cullingMask >>> 0;
+      row.layerMask = out ? 0 : l.cullingMask >>> 0;
       row.spotOuter = 0;
       row.spotInner = 0;
       if (kind === LIGHT_KIND_AMBIENT) {
@@ -355,6 +369,7 @@ class LightRows implements RowWriter {
         b = contributed.color[2]!;
         intensity = Math.max(0, contributed.intensity);
       }
+      if (out) intensity = 0;
       row.r = r;
       row.g = g;
       row.b = b;
@@ -376,6 +391,7 @@ class LightRows implements RowWriter {
       m.transform = world.tVersion[e]!;
       m.origin = origin;
       m.active = active;
+      m.out = out;
       m.main = main;
       m.cascaded = cascaded;
       m.sun = sunEpoch;
@@ -449,9 +465,10 @@ class LightRows implements RowWriter {
   }
 
   /** The lights `CASCADED` goes to this frame: `lighting.ts`' rule (`pickCascadedLights`), on a tier with shadows and more than one cascade. */
-  private pickCascaded(lights: readonly Light[]): Picked {
+  private pickCascaded(lights: readonly Light[], bakedOut: boolean): Picked {
     const picked = this.picked;
     picked.count = 0;
+    picked.bakedOut = bakedOut;
     if (this.cascading) pickCascadedLights(lights, this.lightLimit, picked);
     return picked;
   }

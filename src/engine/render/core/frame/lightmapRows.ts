@@ -3,9 +3,12 @@
  * lightmap atlas a batch of the World's draws with (`LightmapAtlas`, by identity), which the batch names in
  * `Batch.lightmap` under `BATCH_FLAGS.LIGHTMAP`. Owned by `worldRows.ts`. No Babylon.
  *
- * **Bound, not received.** The mesh kinds bind the row's two textures as their draws' own (slots 10 and 11,
- * `render-core`'s `Tables::lightmap_textures`), and each instance carries its rectangle (`VertexCtx.inst_st`). Nothing
- * reads them until the decode, a lighting slot of CM4, so the World scan still says lightmaps are not drawn.
+ * **Drawn** by the mesh kinds: they bind the row's two textures as their draws' own (slots 10 and 11, `render-core`'s
+ * `Tables::lightmap_textures`), each instance carries its rectangle, and the colour pass takes the baked light in the
+ * place of the environment's (`native/render/shaders/lighting/lightmap.wgsl`; task LM).
+ *
+ * **When the `baked` lights go out** is said here ({@link lightmapsDrawn}, ADR 0690 §1), for the rows of the lights
+ * (`lightRows.ts`).
  *
  * **The textures** are the core's, sent and re-fetched as a material's are (`materialTextures.ts`, a source of this
  * file's own), but as `lightmapPlugin.ts` 183 uploads them for Babylon: the PNG's top row first (v = 0, as the bake
@@ -13,7 +16,8 @@
  * engine's own PNG codec: a canvas holds colours multiplied by their alpha, and the RGBD divisor is in the alpha.
  *
  * **Until an atlas is whole** on the core's device (loading, lost with a device) its row names no texture: a draw that
- * names one that is not whole is left out, and a renderer must not vanish while its lightmap loads.
+ * names one that is not whole is left out, and a renderer must not vanish while its lightmap loads. It is lit as without
+ * one meanwhile.
  *
  * **A new bake** (H7, Q11) of a scene drawn is taken up whole ({@link LightmapRows.follow}): the scene draws with the old
  * one, its file and its images, until every atlas of the new one is on the core's device, and goes on with it where one
@@ -35,7 +39,7 @@ import { fetchAssetBytes } from "../../../scene/Assets";
 import type { TextureInfo } from "../../../scene/models";
 import type { ComingBake, LightmapAtlas, WorldLightmaps } from "../../lightmaps/worldLightmaps";
 import { LIGHTMAP, LIGHTMAP_FLAGS } from "../abi";
-import type { FrameCapacities } from "../CoreHost";
+import type { CoreHost, FrameCapacities } from "../CoreHost";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import type { CoreFrameContext } from "./hooks";
 import { MaterialTextures, type ImageDecoder } from "./materialTextures";
@@ -55,6 +59,8 @@ interface Row extends LightmapRow {
   users: number;
   /** The row names every texture it has, whole on the core's device. */
   settled: boolean;
+  /** The row names its light: what draws with it has its baked light. */
+  lit: boolean;
 }
 
 /** An atlas's image, and its file's bytes from when they are first asked for (null: not yet, or they could not be read). */
@@ -63,6 +69,18 @@ interface AtlasImage extends TextureInfo {
   readonly src: string;
   png: Promise<Uint8Array> | null;
 }
+
+/** The cores whose lightmaps are drawn ({@link lightmapsDrawn}). */
+const drawnOn = new WeakSet<CoreHost>();
+
+/**
+ * Whether the World on `host` draws with its lightmaps, so that a `baked` light lights nothing more (Babylon's
+ * `lightsBakedOut`, `babylon/lighting.ts` 487): a batch draws with an atlas whose light is on the core's device, and none
+ * with one still on its way there (or back, after a device loss). Until then what waits for its atlas is lit as without
+ * one, by the `baked` lights too; an atlas that will not come is not waited for. The World's rows say it as they are
+ * written, before the lights' rows read it.
+ */
+export const lightmapsDrawn = (host: CoreHost): boolean => drawnOn.has(host);
 
 /** The images of each atlas drawn, kept while the bake it is of is held by its World (see the file's header). */
 const images = new WeakMap<LightmapAtlas, { readonly light: AtlasImage | null; readonly direction: AtlasImage | null }>();
@@ -94,6 +112,8 @@ const decodeAtlas: ImageDecoder = async (texture) => {
 /** See the file's header. */
 export class LightmapRows {
   private readonly rows = new Map<LightmapAtlas, Row>();
+  /** The same rows, to be gone through without an iterator a frame. */
+  private readonly list: Row[] = [];
   private readonly textures: MaterialTextures;
   /** Rows whose columns are not final: not made yet, or a texture of theirs is not whole. */
   private unsettled = 0;
@@ -175,8 +195,9 @@ export class LightmapRows {
     let row = this.rows.get(atlas);
     if (row === undefined) {
       const { light, direction } = imagesOf(atlas);
-      row = { atlas, handle: 0, light, direction, users: 0, settled: false };
+      row = { atlas, handle: 0, light, direction, users: 0, settled: false, lit: false };
       this.rows.set(atlas, row);
+      this.list.push(row);
       this.unsettled++;
       this.stale = true;
       if (row.light !== null) this.textures.textureId(row.light, "data");
@@ -191,6 +212,7 @@ export class LightmapRows {
     const row = held as Row;
     if (--row.users > 0 || this.rows.get(row.atlas) !== row) return;
     this.rows.delete(row.atlas);
+    this.list.splice(this.list.indexOf(row), 1);
     if (!row.settled) this.unsettled--;
     if (row.light !== null) this.textures.release(row.light, "data");
     if (row.direction !== null) this.textures.release(row.direction, "data");
@@ -208,7 +230,27 @@ export class LightmapRows {
 
   /** Between `frame_begin` and `plan`, before the batches that name them are written: the rows made and written. */
   write(): void {
-    if (this.rows.size === 0) return;
+    if (this.rows.size > 0) this.fill();
+    // (asked each frame: an image's failure changes no row)
+    if (this.drawing()) drawnOn.add(this.context.host);
+    else drawnOn.delete(this.context.host);
+  }
+
+  /** {@link lightmapsDrawn}'s answer, of the rows as they are. */
+  private drawing(): boolean {
+    let drawn = false;
+    for (let i = 0; i < this.list.length; i++) {
+      const row = this.list[i]!;
+      // (one of a bake that is coming is drawn by nothing yet)
+      if (row.users === 1 && this.coming.includes(row)) continue;
+      if (row.lit) drawn = true;
+      else if (row.light !== null && this.failure(row.light) === null) return false;
+    }
+    return drawn;
+  }
+
+  /** The rows made, and written with the textures that are there. */
+  private fill(): void {
     this.textures.step();
     const host = this.context.host, attaches = host.deviceAttaches;
     if (attaches !== this.attaches || this.textures.gone !== this.gone) {
@@ -237,7 +279,9 @@ export class LightmapRows {
       if (row.direction !== null) this.textures.release(row.direction, "data");
     }
     this.rows.clear();
+    this.list.length = 0;
     this.unsettled = 0;
+    drawnOn.delete(this.context.host);
   }
 
   /** Writes `row` with the textures it has now, when they are not what it holds. True once it has them all. */
@@ -261,6 +305,7 @@ export class LightmapRows {
       t.direction[written] = direction;
       t.scale[written] = row.atlas.scale;
     }
+    row.lit = light !== 0;
     return (row.settled = (row.light === null || light !== 0) && (row.direction === null || direction !== 0));
   }
 }
