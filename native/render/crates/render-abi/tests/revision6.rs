@@ -217,7 +217,7 @@ fn the_probe_and_fog_volume_tables_are_row_tables_with_one_group() {
     );
     assert_eq!(
         row_bytes(p),
-        3 + 2 + 1 + 16 + 16 + 4 + 4 + 16 + 4 + 4 + 4 + 4 + 4
+        3 + 2 + 1 + 16 + 16 + 4 + 4 + 16 + 4 + 4 + 4 + 4 + 4 + 2 + 2 + 4 // (revision 15: 2 + 2 + 4 more)
     );
     assert_layout_rule(p);
 
