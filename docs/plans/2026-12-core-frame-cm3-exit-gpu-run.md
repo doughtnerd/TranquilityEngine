@@ -144,3 +144,6 @@ owner's to open). Wanted back: every other failure by name.
   `maxSamplersPerShaderStage`, `maxStorageBuffersPerShaderStage`, `maxStorageTexturesPerShaderStage`, and `features`.
 - **K78:** `clusters3d` on a copy of its export whose High tier has `clusterPixelError` 0.25, Babylon's arm alone. If the
   ridge's dark area shrinks, the virtual maps' casters are cut too coarsely for the page they are drawn into.
+- **CM4's fixtures on Babylon alone, first:** each of the 15 that H8 wrote, `--arms babylon`, to see that a picture shows
+  what its README says before the core is judged by it. Export each as its README says; extra runs `sky3d --tier harness`
+  and `gi3d --tier GIGather`.

@@ -2623,3 +2623,10 @@ their own entries above.
   reason: the colour pass's fragment stage has 2 textures and 1 sampler left at WebGPU's floor, and lighting needs 11.
 - **CM4 S0 merged (2026-12-30):** the fog shaders' neutral text is in `src/engine/render/fog/`. Reviewed line by line:
   no shader line differs, and the composed texts' hashes are the same before and after.
+- **CM4 H8 merged (2026-12-30):** 15 lighting fixtures (`lights3d`, `localshadows3d`, `lightrig3d`, `nolights3d`,
+  `environment3d`, `environmentexr3d`, `probes3d`, `planar3d`, `occlusion3d`, `fog3d`, `volumetric3d`, `sky3d`,
+  `decals3d`, `gi3d`, `lightmapdir3d`), each with a test that works out from the committed scene that its effect shows.
+  Not one is drawn yet. For later briefs: `reference/scene.mjs` writes a point light's distances the old way, so **D9a
+  changes it with R162**; a World's pause does not stop a sky's clouds (`sky3d` holds them at speed 0); Babylon
+  multiplies probes and mirrors by the Environment's intensity (D13b, D13c: say which is right). Not covered by any
+  scene: a night sky, a sky under a Fog (D12b adds them).
