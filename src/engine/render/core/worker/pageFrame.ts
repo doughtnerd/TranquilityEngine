@@ -504,6 +504,9 @@ export class PageFrame {
       this.buffers?.follow(); // before the next buffer is asked for: what waits for the core before is of dead numbers
     }
     this.pipelines.forget();
+    // What the core before counted, until this one's first answer: of its draws there are none yet.
+    this.counters = null;
+    this.refusals = 0;
     this.palettes?.again();
     this.packets.resyncNext();
   }

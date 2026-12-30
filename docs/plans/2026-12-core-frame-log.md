@@ -2558,8 +2558,17 @@ their own entries above.
   `coreCascades.test.ts`' steady frame, T-g's, still fails there. Two real faults of the core, both only when
   shadows are switched on during play, which no spec did and the harness does: K70 (FX39: skinned Worlds not drawn)
   and K71 (FX40: clusters and terrain missing from the kept cascades). Fixed; `render-core` 1,096 passed. The other
-  differences of section 1 are judged after the rerun, since K71 was in every capture of the shadow sets. Section 4
-  (by eye) is the owner's, to do.
+  differences of section 1 are judged after the rerun, since K71 may be in any capture of a shadow set. Section 4
+  (by eye): the owner asked for it to be driven and captured for them, and watches (2026-12-30).
+- **The fix round: FX37 and FX38 merged beside FX39 and FX40 (2026-12-30).** FX37 (K57's review): the core asks for
+  every key a bin's meshes may come to, at any number of materials; a row resolved again with the clusters, the run
+  and the batch it had keeps its flag or its wait; a worker's wait is not put off by later ones; surfaces past the
+  bins are said (`0x636c0012`). FX38 (revision 14's review): `meshes_held` with no device; a restarted worker's
+  report is not the dead one's (and the page half's counts, the coordinator's); a key refused for want of room is
+  pending, so `pipelinesSettled` waits for it. Left: K74 to K76.
+  Checks on the merged result, no agent running: cargo 1,902 passed, 0 failed, 3 ignored; null device 57; Vitest 159
+  files, 1,686 passed; `tsc` clean three times; node 467 passed, 2 skipped, and the timing tool's; names clean; wasm
+  rebuilt. Next on the laptop: the scenes and specs these touch, then section 4.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

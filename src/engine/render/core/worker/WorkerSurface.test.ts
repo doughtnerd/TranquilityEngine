@@ -1878,7 +1878,12 @@ describe("the core frame in a worker: what the worker's core refuses of the page
     const world = World.require();
     scene();
     GameObject.create("textured").addBehavior(MeshRenderer, { mesh: "builtin:sphere", material: "m/brick.material.json" } as never);
-    const s = surface(world, new FakeWorker());
+    const workers: FakeWorker[] = [];
+    const s = surface(world, () => {
+      const w = new FakeWorker();
+      workers.push(w);
+      return w;
+    });
     expect(await s.started).toBe(true);
     const calls = cores.null[0]!.memory.call as unknown as { texture_write(...args: number[]): number };
     const writes = vi.spyOn(calls, "texture_write").mockReturnValue(2);
@@ -1887,6 +1892,11 @@ describe("the core frame in a worker: what the worker's core refuses of the page
     expect(cores.page[0]!.diagnostics().hostRefusals).toBe(1);
     const said = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("never takes"));
     expect(said).toEqual([`[myco] the core frame's worker reported an error: material "m/brick.material.json" names a texture of 4 × 2 that this GPU device never takes: it draws as the fallback. Said once a texture.`]);
+    // a worker in its place, which has answered no frame yet, has refused nothing
+    workers[0]!.onerror!({ message: "RangeError: out of memory" });
+    await settle();
+    expect(workers).toHaveLength(2);
+    expect(cores.page[0]!.diagnostics().hostRefusals).toBe(0);
   });
 });
 
