@@ -147,3 +147,10 @@ owner's to open). Wanted back: every other failure by name.
 - **CM4's fixtures on Babylon alone, first:** each of the 15 that H8 wrote, `--arms babylon`, to see that a picture shows
   what its README says before the core is judged by it. Export each as its README says; extra runs `sky3d --tier harness`
   and `gi3d --tier GIGather`.
+- **Decals on the core** (D15a with S3, after an update and `npm run build`):
+  `npm run export -- tools/render-core-frame/fixtures/decals3d --out test-results/decals3d-export`, then
+  `node tools/render-core-frame/run.mjs --project decals3d`. Wanted: `scene_colour`, `finish` and `canvas` within
+  tolerance, no device error. The normal, reflectivity and albedo compared are the unpatched ones until a pass reads
+  the patched (D11c), so differences under the decals there are expected.
+- **S3's own risk is the bind group on a real device** (20 bindings, 11 textures): any earlier fixture run again (`basic3d`,
+  `shadows3d`) must give the picture it gave at `8bfeda5fb`, with no device error in the report.

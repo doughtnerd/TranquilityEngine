@@ -67,7 +67,7 @@ owner; those that change a picture against today's are marked **(look)**. All of
 |---|---|---|
 | **0, now** | **S0** the fog shaders out of `babylon/`; **S1** the device; **S2** layout revision 15; **H8** the lighting fixtures | on disjoint files, side by side |
 | **0b** | **S3** the frame group, and the colour shader split in chunks with the 14 lighting slots placed; beside it **D13a** and **D15a**, which touch the colour pass at one point each, wired at their merge (F24: R169) | when S1 and S2 have merged |
-| **1** | **D9a** local lights, their shadows, extra suns, light layers, R159; **LM** the lightmap decode | after S3; then a laptop run |
+| **1** | **D9a** local lights, extra suns, light layers, R159; **D9s** the local lights' shadows (cut out of D9a: another set of files); **LM** the lightmap decode and `baked` lights | after S3; then a laptop run |
 | **2** | **D9b** cookies, IES, area lights; **D13b** probes; **D11c** occlusion and contact shadows; **D12a** froxels; **D8b2** VSM page selection; **K49 with K12** | |
 | **3** | **D12b** fog, sky, clouds; **D13c** planar; **D8b3** VSM raster and masks; **D8c** distance field, many lights, GI, traced reflections, as three tasks; R120's names | the plan's 5 days for D8c look low |
 
@@ -241,3 +241,107 @@ and Babylon's side of the hybrid read (`babylon/sceneDepthRegistry.ts` says whic
 perspective and an orthographic camera, reversed or not as each target is today. If the survey is wrong about who reads
 it once the core draws the whole frame, say so and build only what has a reader.
 
+## Wave 1's briefs
+
+Base for all three: the commit titled **"CM4: S3 merged, the wasm rebuilt, wave 1's briefs"** or a descendant. Read
+`layouts.md` section 27 first, then your chunk, its packer and the head of `colour.wgsl`. Two more rules from S3's and D15a's
+merges: a new pass or key range runs `src/engine/render/core/*.test.ts` whole; a test that waits for pipelines waits for
+the result with a bound, never for a fixed number of frames.
+
+**Shared files, by line:** `cannotDraw.ts` and `worldScan.ts`: each task takes out its own rows only (named below).
+`passes/lighting/room.rs`: none of the three has a line. A pin of the draw log or of a text's digest that moves is listed
+in the report with why. `DrawLog.test.ts` and the pinned colours of `colour_fragment.rs` change only for R159 (D9a).
+
+**The contract between D9a and D9s:** `local_shadows::record_of(light_row) -> u32` (Rust, in `passes/local_shadows.rs`):
+the light's record in `light_shadows` **plus one**, 0 with no map this frame. D9s writes it; the dispatcher has it before
+`lighting::setup`. D9a puts it in `Light.shadow`. Until both are merged D9a writes 0 behind one named function and D9s
+tests by a light record of its own; the coordinator joins them.
+
+### D9a — the lights (Opus; about 5 days, est.). Branch `cm4/d9a-lights`
+
+Yours: `shaders/lighting/lights.wgsl`, `passes/lighting/{lights,clusters}.rs`, `lights/{mod,list}.rs`.
+1. **Every local light lights through the clusters** (R161). The stage's filter (`lights/mod.rs`, "What a view lists")
+   leaves out shadowed, masked, cookie, IES and contact lights because Babylon's container cannot hold them.
+   **With `frame_flags::CORE_FRAME` it takes every live, enabled point and spot light; without it the filter stays as it
+   is,** since `babylon/clusteredLightCulling.ts` reads these lists in the hybrid frame. B9's vectors stay as they are for
+   the hybrid; add cases for the core. Area lights stay out until D9b, which adds them here: leave the place.
+   The host turns the stage on (`frame_flags::LIGHTS`) in the core frame when the World has a local light.
+2. **The records:** a compact light record in `names::LIGHT_RECORDS` (position, range, colour, direction, cone, radius,
+   layers, shadow, cookie, profile, contact: the last three 0 until their tasks), and the clusters: ranges, then
+   references, all views', in `names::CLUSTERS`. Upload only what is used (the whole grid is 512 KB of ranges a view:
+   pack a range in 32 bits, and leave out empty slices if it helps; say the bytes for `lights3d` and for an empty World,
+   which must upload nothing). An entry the budget drops reaches the host's warnings by name, once. A steady frame
+   with nothing moved writes nothing.
+3. **The shader:** `cluster_lights`, `local_light`, `toward_light` for points and spots: glTF's falloff and cone as
+   Babylon's (`survey-behaviour` section 2 (b); `manyLights/lightEval.ts` is the CPU twin), a range of 0 without end,
+   `n_dot_l` clamped, nothing at a range's end. A view in a rectangle of a shared target finds its cluster by
+   `lighting.rect`; orthographic views too.
+4. **Suns:** up to four directional lights, the main one first (`worldSun`'s rule unchanged), the rest by brightness, each
+   with its own map (`sun_shadow_of`). A fifth is said by name, once.
+5. **Layers and shadow receiving:** a light passes over an instance whose layers its mask has not, whatever its kind;
+   the ambient lights too. `LIT_RECEIVES_SHADOWS` clear: no light's shadow falls on the instance (it is written today and
+   read by nothing: a fault of the present picture). Both before any texture read.
+6. **R159 (look):** the ambient light moves from `ambient_light` (two lobes) to `ambient_irradiance`. Its default rig's
+   too. The fixtures' READMEs that name the ambient light say the difference to expect against Babylon.
+7. **`uniforms.uMycoMainLight*`** in a project's WGSL (`graphPlacement.ts`, `faultOfNames`): the core has the main light now,
+   in `lighting.suns[0]`: write the names over as `shaderGraph/oldNames.ts` does others, in the colour pass; say what a depth
+   or caster variant answers.
+Take out of the scan: `localLights`, `extraDirectionalLights`, `lightLayers`.
+**Oracles:** each light's term against `lightEval.ts`' formulas written again in the test; the whole fragment
+(`colour_fragment.rs`) for a pixel with several lights equal to the sum over **all** lights that reach it, found by brute
+force without clusters, over a few hundred pixels and views, near slice and tile borders, and with the camera inside a
+light. Zero allocation in a steady frame, and in one where every light moves.
+
+### D9s — the local lights' shadows (Opus; about 5 days, est.). Branch `cm4/d9s-local-shadows`
+
+Yours: `shaders/lighting/local_shadows.wgsl`, `shaders/local_caster.wgsl`, `passes/local_shadows.rs` and its folder,
+`light_shadows`' records, the two lines of `lighting::TEXTURES` for bindings 11 and 12, `casters/local.rs`, and
+`render-plan/src/shadows/` where it plans local views. R162 is the ruling; R107 stands (Babylon's four taps on a cube of
+distances are not the reference).
+1. **One array a kind,** `depth32float`: spots a 2D array, points a cube array, a light's own layer or cube. C20's size
+   classes and their fifteen names go: no `Light` asks for a size of its own, and group 3 has one binding a kind. All of
+   a kind are at the tier's size; say what a row that asks for another gets, and that it is said. Watch the memory: say
+   the bytes at each tier for 4, 16 and 64 lights, and what limits their number today (`shadowBudget.ts` drops the
+   farthest; the plan's own rule).
+2. **Point faces hold projected depth** like a spot's: C22's distances, its two constants, the half-float target, the
+   depth beside it and the movers' `discard` go. A mover draws over the restored still depth by the depth test alone.
+   Faces are laid out as WebGPU samples a cube (order, handedness, up vectors), proved by a CPU twin: for thousands of
+   directions, the texel a cube lookup reads is the texel the face's matrix draws that direction to, borders included.
+3. **Receiving:** the same PCF and PCSS for both kinds, filter and kernel by the light's softness and tier
+   (`lights/lightRules.ts`), with `cascades.wgsl`'s kernels where they fit. Points: taps in the plane across the
+   direction, so they cross face borders without a seam. No comparison outside a spot's cone or past the range.
+4. **Bias in world units,** scaled by the texel's size at the receiver's distance and by the slope, `shadowBias` and
+   `shadowNormalBias` as the user's scale on it, their defaults giving neither acne nor visible detachment. Unreal's rule
+   is the model; write the formula and the defaults' meaning in the file's head. The cascades' bias (S9) is the owner's:
+   not touched.
+5. **The cache** (still casters kept a face, movers over a copy, settle frames) keeps working and is tested by the draw
+   log as today; the plan's signature follows the new size rule.
+6. **The harness:** `tools/render-core-frame/reference/scene.mjs` and what reads it (point encoding `"point"`) judge
+   projected depth from now on; its tests with it.
+Take out of the scan: `localShadows`. K49 (local maps by clusters) stays wave 2's.
+**Oracles:** a CPU ray against `localshadows3d`'s boxes: a grid of receiver points is lit, shadowed or in the filter's
+band as the ray says, for the spot and all six faces, at 1 m and near the range's end, at 256 and 2048 texels.
+
+### LM — baked light (Opus; about 2.5 days, est.). Branch `cm4/lm-lightmaps`
+
+Yours: `shaders/lighting/lightmap.wgsl`, `frame/{lightmapRows,lightRows}.ts`, and the lightmap parts of `kinds/tables.rs`.
+1. **The decode:** `lightmap_irradiance`, from the two textures S3 bound (bindings 22 to 25, `p.lightmap`, the `LIT_*`
+   bits): RGBD with its scale and the 2.2 power (the file's encoding, kept despite R131), the direction term
+   (`lightmaps/{rgbd,directional}.ts`). It answers **in the place of** the irradiance before it; the ambient light's
+   part is added after it in `colour.wgsl` today: read what Babylon's picture has for a lightmapped surface under an
+   ambient light, and Unreal's rule for a stationary sky light, and say in the report whether the ambient light should be
+   left out there (do not change `colour.wgsl`: propose the line). Level 0 alone; clamp to the rectangle so that a
+   filtered read at its border takes nothing of a neighbour's chart, if the bake's padding does not already see to it.
+2. **`LIT_LIGHTMAP_ALONE`,** the debug view that shows the lightmap alone: what Babylon's shows (`lightmapPlugin.ts`).
+3. **`baked` lights** light nothing at run time while the World draws with lightmaps, and light before a bake and while
+   dynamic GI runs (`babylon/lighting.ts:487` and `:963`): the row's flags on the host's side, so that the sun's choice,
+   the clusters, the maps and the default rig all follow; the default rig stays off while such a Light is on in the
+   World, as Babylon's `on` does.
+4. **What is lightmapped but not a plain mesh:** clusters (K12: wave 2's, refused to draw by clusters today: check it
+   falls back to its mesh and is lit), terrain (its heightmap UV and one rectangle: build it if the terrain kind takes the
+   variant with little, else say what it needs), static blocks. An atlas still loading leaves the surface lit as without.
+5. **R121's comparison** falls away (R166): its harness note with it.
+Take out of the scan: `lightmaps`, and say by name what is still not lightmapped.
+**Oracles:** the WGSL against `decodeRGBD` and `shadeDirectional` over the byte range; the whole fragment with a lightmap
+equal to direct light plus baked irradiance times albedo; fixtures `lightmap3d` and `lightmapdir3d` traced through the null
+device: which draws bind which atlas and rectangle.

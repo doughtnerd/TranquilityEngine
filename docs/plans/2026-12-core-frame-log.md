@@ -2647,3 +2647,15 @@ their own entries above.
   gave a cell five frames for the core's pipelines, which take eight on a loaded machine. It now waits for them, with
   a bound; under load it passed four times of four. **For later briefs: a new pass or key range runs
   `src/engine/render/core/*.test.ts` whole.** Nothing of it is seen on a GPU.
+- **CM4 S3 merged, with the decals joined, the wasm rebuilt (2026-12-30).** Group 3 is one layout of 20 bindings (11
+  textures) for every lit pipeline; a view's `Lighting` row is 656 bytes; the lit shader is in chunks, one an input, and
+  every lighting slot has its point; the instance record is 160 bytes; `LIGHTMAP` is variant bit 15; the frame records
+  travel behind the settings, in a packet too (worker protocol 18). The colour pass now reads the DBuffer: decals are
+  drawn, by the null device's word. The picture is meant to be unchanged: the whole fragment over 100 cases gives the
+  colours it gave before, bit for bit. Pins that moved are in S3's commits, each with why. The batch: cargo 2,020
+  passed, 0 failed, 3 ignored; null device 57; node 563, 0 failed, 2 skipped; Vitest 169 files, 1,760 passed; compilers,
+  timing, names and the wasm hash clean. **Known:** the decals' patched normal, reflectivity and albedo have no reader
+  until D11c, so the graph culls that pass; at the floor of 16 sampled textures a surface with four maps is drawn
+  without its lightmap (R160's open question of phones). Nothing of it is seen on a GPU.
+- **D9a cut in two (2026-12-30):** the lights (D9a) and their shadows (D9s) touch different files, joined by one function
+  (`local_shadows::record_of`). Wave 1 is D9a, D9s and LM side by side.
