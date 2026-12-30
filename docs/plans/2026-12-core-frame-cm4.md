@@ -76,6 +76,8 @@ on: each agent its own cargo build directory", "From D14b on: logs in a folder o
   batch at the merge. The committed wasm is the coordinator's: build it to test, do not commit it.
 - **A line you are not granted in another task's file is a line in your report.**
 - **Delete your cargo directory's contents only when told;** say its path in the report.
+- **After your `npm run build:render`, run `node --test native/render/tests/*.mjs`** on the build (S1's merge failed there:
+  its agent had not).
 
 ## Step 0's briefs
 

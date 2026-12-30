@@ -69,10 +69,13 @@ function standInDevice() {
     queue: { label: "queue" },
     features: new Set(),
     // WebGPU's defaults; every GPUDevice says all of these: a bind group is held to the four of bindings (FX22, Q4), a
-    // buffer to its largest size (FX25, Q15)
+    // buffer to its largest size (FX25, Q15), a layout to the textures a stage sees (CM4, S1)
     limits: {
       maxBufferSize: 268435456,
       maxTextureDimension2D: 8192,
+      maxTextureDimension3D: 2048,
+      maxSampledTexturesPerShaderStage: 16,
+      maxStorageTexturesPerShaderStage: 4,
       maxTextureArrayLayers: 256,
       maxUniformBufferBindingSize: 65536,
       maxStorageBufferBindingSize: 134217728,
@@ -154,6 +157,7 @@ test("a texture is imported for what it says it is, with no record", () => {
   assert.equal(glue.seam_texture_import(1, new GPUTexture({ format: "depth32float", width: 2048, height: 2048, depthOrArrayLayers: 4 }), 0), Status.Ok);
   assert.equal(glue.seam_texture_import(1, new GPUTexture({ dimension: "3d", depthOrArrayLayers: 16 }), 0), Status.Ok);
   assert.equal(glue.seam_texture_import(1, new GPUTexture({ mipLevelCount: 6, sampleCount: 1 }), 0), Status.Ok);
+  assert.equal(glue.seam_texture_import(1, new GPUTexture({ format: "bc7-rgba-unorm" }), 0), Status.Ok); // a compressed one (CM4, S1)
   // the last slot: the alpha textures' slots start at 64 and there is one a texture id (layout revision 3)
   assert.equal(glue.seam_texture_import(4095, new GPUTexture(), 0), Status.Ok);
 });
@@ -162,7 +166,7 @@ test("an import refuses what is not a texture the core can name, a slot past the
   assert.equal(glue.seam_texture_import(2, {}, 0), Status.BadArgument);
   assert.equal(glue.seam_texture_import(2, undefined, 0), Status.BadArgument);
   assert.equal(glue.seam_texture_import(2, { format: "rgba8unorm", dimension: "2d", width: 4, height: 4 }, 0), Status.BadArgument); // looks like one, is not one
-  assert.equal(glue.seam_texture_import(2, new GPUTexture({ format: "bc7-rgba-unorm" }), 0), Status.BadArgument);
+  assert.equal(glue.seam_texture_import(2, new GPUTexture({ format: "r8snorm" }), 0), Status.BadArgument); // WebGPU's, and none the core draws with
   assert.equal(glue.seam_texture_import(2, new GPUTexture({ format: undefined }), 0), Status.BadArgument);
   assert.equal(glue.seam_texture_import(2, new GPUTexture({ dimension: "1d" }), 0), Status.BadArgument);
   assert.equal(glue.seam_texture_import(4096, new GPUTexture(), 0), Status.BadArgument);
@@ -460,6 +464,22 @@ test("a bind group the browser would find invalid is refused before the browser 
     wasm.pipeline_request(wasm.args_ptr(), 1);
     assert.equal(wasm.execute(), status, `at most ${most} bytes`);
     assert.equal(device.made.filter((object) => object.kind === "BindGroup").length, groups);
+  }
+});
+
+test("a layout of more textures than the device lets a stage see is refused before the browser is asked (CM4, S1)", async () => {
+  for (const [most, status, some] of [
+    [1, Status.Ok, true],
+    [0, Status.Device, false],
+  ]) {
+    page(new StandInGpu());
+    const device = recordingDevice();
+    device.limits.maxSampledTexturesPerShaderStage = most;
+    assert.equal(await attach(device), Status.Ok);
+    memory().setUint32(wasm.args_ptr(), 0, true);
+    wasm.pipeline_request(wasm.args_ptr(), 1);
+    assert.equal(wasm.execute(), status, `at most ${most} textures`);
+    assert.equal(device.pipelines.length > 0, some);
   }
 });
 

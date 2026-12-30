@@ -2630,3 +2630,11 @@ their own entries above.
   changes it with R162**; a World's pause does not stop a sky's clouds (`sky3d` holds them at speed 0); Babylon
   multiplies probes and mirrors by the Environment's intensity (D13b, D13c: say which is right). Not covered by any
   scene: a night sky, a sky under a Fog (D12b adds them).
+- **CM4 S1 and S2 merged, the wasm rebuilt (2026-12-30).** S1: storage textures, volumes, cube arrays, integer and
+  compressed formats, region copies, each limit refused by name. S2: layout revision 15 (`ABI_VERSION` `0x893ab733`,
+  worker protocol 17): table 32 (decals), seven frame records, `tier_flags` as 16 bits. The batch on both: cargo 1,961
+  passed, 0 failed, 3 ignored; null device 57; Vitest 166 files, 1,734 passed; the three compilers, timing, names and the
+  wasm hash clean; node 3 failed at first, none in the renderer: `device.test.mjs`' stand-in GPU said none of the texture
+  limits every device says, and its unknown format was one S1 added. Corrected with a test of the limit in the built wasm
+  (51 passed). **For every later brief: a task that changes the device or an export runs `node --test
+  native/render/tests/*.mjs` on its own build.** Nothing of either is seen on a GPU.
