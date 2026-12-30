@@ -5,7 +5,8 @@
 import { describe, expect, it } from "vitest";
 import { Mat4 } from "../core/math";
 import { FOG_VOLUME_MAX, FOG_VOLUME_MAX_LOW, fogVolumeLimit, fogVolumeShape, selectFogVolumes } from "../render/fogVolumes";
-import { FOG_VOLUME_VEC4S, heightFogShader } from "../render/babylon/heightFog";
+import { FOG_VOLUME_VEC4S } from "../render/fog/analyticFog";
+import { heightFogShader } from "../render/babylon/heightFog";
 
 interface Vol {
   /** World matrix (column-major) of the node. */

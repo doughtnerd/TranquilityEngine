@@ -36,7 +36,7 @@ import { FOG_SPHERE_SAMPLERS, glslFogSpheres } from "../particles/gpu/kernelShad
 import { FOG_RADIUS, outputBox } from "../particles/particleBounds";
 import type { SphereList } from "../volumetricGrid";
 import { nearest } from "../../core/nearest";
-import { VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS } from "./froxelPasses";
+import { VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS } from "../volumetricGrid";
 import { hasSceneFrame } from "./sceneDepthRegistry";
 import type { BabylonRun } from "./gpuParticles";
 import { addVolumetricMediaSource, volumetricFogSettings, type VolumetricGpuSystem, type VolumetricMediaSource } from "./volumetricFog";

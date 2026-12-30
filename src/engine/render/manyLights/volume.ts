@@ -11,7 +11,7 @@
  * distribution, `mlVolumeDepth`, and the view's rays, `mlViewRay`); `samples` lights (the tier's `volumeSamples`) picked
  * by weighted reservoir sampling over every `mlVolumeStride`-th light of its volume grid cell's list from a random start
  * (at most `VOLUME_CANDIDATES` a froxel), each weighed by its in-scatter's luminance there: colour × the glTF falloff × the cone
- * × Henyey–Greenstein's phase toward the eye (the fog's own loop, `froxelPasses.ts`, with Babylon's falloff, as the
+ * × Henyey–Greenstein's phase toward the eye (the fog's own loop, `fog/froxelMedia.ts`, with Babylon's falloff, as the
  * surfaces have). Points and spots without an IES profile; area lights don't light the fog (nor did its loop). A light
  * with a cookie (ADR 0785 §2.4, T22) multiplies it in, read at the sampling froxel's footprint (its width at its depth,
  * so the beam takes the cookie's shape at the detail the volume holds) and at its last level while weighing (64

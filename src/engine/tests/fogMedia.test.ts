@@ -3,7 +3,7 @@
 // distinct volume graphs deduplicated up to FOG_GRAPH_MAX, and the set rebuilt only when its graphs change.
 import { describe, expect, it } from "vitest";
 import { FogMediaBuilder } from "../render/babylon/fogMedia";
-import { FOG_GRAPH_MAX } from "../render/babylon/froxelPasses";
+import { FOG_GRAPH_MAX } from "../render/fog/froxelMedia";
 
 const graph = (value: number, target = "fog") => ({
   format: "myco.shadergraph@1",

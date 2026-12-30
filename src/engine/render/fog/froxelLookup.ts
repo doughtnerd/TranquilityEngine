@@ -23,6 +23,14 @@ export const FROXEL_LOOKUP_UNIFORMS = ["mycoVolInfo", "mycoVolGrid", "mycoVolVie
 /** The integrated atlas's sampler name. */
 export const FROXEL_ATLAS = "mycoVolumetricFog";
 
+/** Floats in a camera's packed lookup uniforms: info, grid, three view rows, the two projection vec4s, the textures' sizes. */
+export const VOLUMETRIC_VIEW_FLOATS = 32;
+
+/** No grid: the lookup falls back to analytic fog. */
+export const VOLUMETRIC_OFF = new Float32Array(VOLUMETRIC_VIEW_FLOATS);
+VOLUMETRIC_OFF.set([0, 1, 0.1, 1, 1, 1, 1, 1]);
+VOLUMETRIC_OFF.set([1, 1, 1, 1], 28);
+
 /**
  * The slice maths and the camera transforms, over any slice range and projection (the passes reuse them for the previous
  * frame). Slices follow Unreal's distribution (ADR 0771; `sliceDepth`, `sliceOf` and `DEPTH_DISTRIBUTION_SCALE` in
