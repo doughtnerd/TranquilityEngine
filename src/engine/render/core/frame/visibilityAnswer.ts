@@ -7,8 +7,9 @@
  * while this answer is there the service selects nothing of itself. It selects each frame before the first planned
  * frame, and again from when the World is let go or the core started again until the next one. Through a lost device
  * alone the answer stays, the last planned frame's, until the replacement's first frame. The service still selects when
- * something reads it: a group with no member in a group row (null here), the Inspector's occlusion role, and an
- * Animator whose `lodMetric` is "lodGroup", which wants this frame's level before the core has planned it.
+ * something reads it: a group with no `MeshRenderer` in a group row (null here: one still loading, or of skinned
+ * meshes alone, whose rows are `skinDrawer.ts`'s), the Inspector's occlusion role, and an Animator whose `lodMetric`
+ * is "lodGroup", which wants this frame's level before the core has planned it.
  *
  * **What the answer is.** After `plan`, the cull has set bit `v` of a drawable row's `vis_mask` (a core-written column
  * of the drawable table) for each view row `v` whose frustum holds its box (`render-core/src/cull/mod.rs`, which

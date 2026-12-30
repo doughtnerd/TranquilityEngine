@@ -2,7 +2,7 @@
  * @internal The port through which scripts' visibility questions reach the render core's answer (ADR 0834; task F3,
  * `core-frame.md` §5.4): `LODGroup.currentLevel` and `LODGroup.visibility` ask {@link coreVisibilityOf} first and fall
  * back to the World's visibility service (`service.ts`): for a World the core has no answer for, and for a group it
- * holds no row for (`groupLevel` and `groupVisibility` null). The service asks {@link coreVisibilityOf} too: while the
+ * does not answer for (`groupLevel` or `groupVisibility` null). The service asks {@link coreVisibilityOf} too: while the
  * core answers for a World, its selection is not run each frame there, only when something reads it.
  *
  * The core frame registers its answer (`core/frame/visibilityAnswer.ts`) the first time it binds a World, so this

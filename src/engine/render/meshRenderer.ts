@@ -376,7 +376,7 @@ export class LODGroup extends Component implements FieldWriteObserver {
    * headless World.
    */
   get currentLevel(): number {
-    // A World on the core frame answers from the core's tables; any other, and a group the core holds no row for, from
+    // A World on the core frame answers from the core's tables; any other, and a group the core does not answer for, from
     // the World's visibility service.
     return coreVisibilityOf(this._world)?.groupLevel(this) ?? visibilityService(this._world)?.levelOf(this) ?? 0;
   }

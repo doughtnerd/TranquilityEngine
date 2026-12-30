@@ -13,28 +13,28 @@
 // module reads in `plan` throws once.
 import type { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Component } from "../../../core/Component";
-import { component } from "../../../core/registry";
-import { World } from "../../../core/World";
-import { _startWorldService } from "../../../core/worldServices";
-import { Assets, Engine, GameObject, SceneManager } from "../../../index";
-import type { ModelMesh } from "../../../scene/models";
-import { BabylonRenderer } from "../../babylon/BabylonRenderer";
-import { Camera } from "../../camera";
-import type { SurfaceHandle } from "../../feature/surfaceHandle";
-import { Graphics } from "../../Graphics";
-import { LODGroup, MeshRenderer } from "../../meshRenderer";
-import { registerLodMemberType } from "../../visibility/lodMember";
-import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../../visibility/service";
-import type { LodMember, OcclusionRole } from "../../visibility/types";
-import { CoreHost, type CoreHostOptions } from "../CoreHost";
-import { CoreSurface } from "./CoreSurface";
-import { registerRowWriter } from "./hooks";
-import { coreVisibility } from "./visibilityAnswer";
-import "./parts";
+import { Component } from "../core/Component";
+import { component } from "../core/registry";
+import { World } from "../core/World";
+import { _startWorldService } from "../core/worldServices";
+import { Assets, Engine, GameObject, SceneManager } from "../index";
+import type { ModelMesh } from "../scene/models";
+import { BabylonRenderer } from "../render/babylon/BabylonRenderer";
+import { Camera } from "../render/camera";
+import type { SurfaceHandle } from "../render/feature/surfaceHandle";
+import { Graphics } from "../render/Graphics";
+import { LODGroup, MeshRenderer } from "../render/meshRenderer";
+import { registerLodMemberType } from "../render/visibility/lodMember";
+import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../render/visibility/service";
+import type { LodMember, OcclusionRole } from "../render/visibility/types";
+import { CoreHost, type CoreHostOptions } from "../render/core/CoreHost";
+import { CoreSurface } from "../render/core/frame/CoreSurface";
+import { registerRowWriter } from "../render/core/frame/hooks";
+import { coreVisibility } from "../render/core/frame/visibilityAnswer";
+import "../render/core/frame/parts";
 
 const babylonEngines = vi.hoisted(() => [] as NullEngine[]);
-vi.mock("../../babylon/createEngine", async () => {
+vi.mock("../render/babylon/createEngine", async () => {
   const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
   return { createEngine: async () => babylonEngines[babylonEngines.push(new NullEngine()) - 1] };
 });
@@ -44,7 +44,7 @@ const MESHES = [{ name: "counted", materials: [], surfaces: [], data } as ModelM
 /** How often a member of the test's own type was asked for its meshes. */
 let asked = 0;
 
-/** A member type a plugin would register: no drawer has rows for it. */
+/** A member type a plugin would register: no drawer has rows for it (nor does a group's answer look for a skinned mesh's). */
 @component("test.CoreSelectionProbe")
 class CountedMember extends Component implements LodMember {
   readonly occlusion: OcclusionRole = "auto";
@@ -150,7 +150,9 @@ function groupAt(name: string, z: number, type: "mesh" | "counted"): LODGroup {
   return group;
 }
 
-const move = (group: LODGroup, z: number): void => group.node.transform!.position.set(0, 0, z);
+const move = (group: LODGroup, z: number): void => {
+  group.node.transform!.position.set(0, 0, z);
+};
 
 /** A camera at the origin looking along +Z (a group of size 1 at z covers 1 / 2z of its view), a drawn group and a counted one. */
 async function scene(world: World): Promise<{ drawn: LODGroup; counted: LODGroup; service: VisibilityService }> {

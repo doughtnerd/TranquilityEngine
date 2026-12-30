@@ -9,9 +9,9 @@
  * **A World the core frame draws** (ADR 0834; K74): the render core selects for it, and `LODGroup`'s reads ask the core
  * first (`coreAnswer.ts`). So the run after propagation is not made while the core has an answer for the World; it is
  * before the core's first answer, and again once the answer is gone (the surface disposed, the core started again).
- * What still asks the service meanwhile (a group the core holds no row for, such as one of a plugin's member type; the
- * Inspector's occlusion role) has it select then, at most once a propagation (`catchUp`); the animation gather brings
- * it up to date itself (`update`). With no such reader a frame costs one lookup.
+ * What still asks the service meanwhile (a group with no `MeshRenderer` the core has rows for, such as one of skinned
+ * meshes alone; the Inspector's occlusion role) has it select then, at most once a propagation (`catchUp`); the
+ * animation gather brings it up to date itself (`update`). With no such reader a frame costs one lookup.
  *
  * **Slots.** Every enabled member (a `MeshRenderer`, or a plugin's registered member type) has a renderer slot, stable
  * while it stays enabled; `slotOf` gives it, and each `VisibilityResult`'s arrays are indexed by it. A member outside
