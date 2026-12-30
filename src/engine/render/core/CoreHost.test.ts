@@ -853,6 +853,29 @@ describe("layout revision 15's fields (CM4's task S2)", () => {
     host.plan();
   });
 
+  it("hands the core the environment a feed says, and none in a frame no feed says one (task D13a)", async () => {
+    let says = true;
+    const host = await makeHost([
+      { part: null, prepare: (_host, _capacities, s) => { if (says) Object.assign(s, { environmentFlags: 1, environment: [2, 3, 0.25, 0.5], environmentImage: 7, environmentPrefilterVersion: 9 }); }, write() {}, apply() {}, detach() {} },
+    ]);
+    const f = FRAME_SETTINGS.fields;
+    const sent: number[][] = [];
+    const frameBegin = host.memory.call.frame_begin;
+    vi.spyOn(host.memory.call, "frame_begin").mockImplementation((at: number, settingsAt: number) => {
+      const data = host.memory.data;
+      sent.push([
+        data.getUint8(settingsAt + f.environmentFlags.offset),
+        ...[0, 1, 2, 3].map((i) => data.getFloat32(settingsAt + f.environment.offset + i * 4, true)),
+        ...[f.environmentImage, f.environmentPrefilterVersion].map((field) => data.getUint32(settingsAt + field.offset, true)),
+      ]);
+      return frameBegin(at, settingsAt);
+    });
+    host.frame({ frame: 1, dt: 1 / 60, time: 0, origin: [0, 0, 0] });
+    says = false;
+    host.frame({ frame: 2, dt: 1 / 60, time: 0, origin: [0, 0, 0] });
+    expect(sent).toEqual([[1, 2, 3, 0.25, 0.5, 7, 9], [0, 0, 0, 0, 0, 0, 0]]);
+  });
+
   it("puts the frame's records behind the settings, each where the core looks for it, and none of the last frame's in the next (CM4's S3)", async () => {
     const begun: { bytes: number; records: { opcode: number; version: number; at: number }[]; exposure: number; image: number }[] = [];
     let writes = true;

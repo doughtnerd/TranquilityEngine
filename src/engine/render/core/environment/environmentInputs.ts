@@ -26,7 +26,8 @@ export function clearEnvironment(inputs: EnvironmentInputs): void {
 export function writeEnvironment(data: DataView, at: number, inputs: EnvironmentInputs): void {
   const f = FRAME_SETTINGS.fields, values = inputs.environment;
   data.setUint8(at + f.environmentFlags.offset, inputs.environmentFlags ?? 0);
-  for (let i = 0; i < 4; i++) data.setFloat32(at + f.environment.offset + i * 4, values?.[i] ?? 0, true);
+  // (one kind of number a branch: through `?.` and `??` the engine boxes each value, every frame)
+  for (let i = 0; i < 4; i++) data.setFloat32(at + f.environment.offset + i * 4, values === undefined ? 0 : values[i]!, true);
   data.setUint32(at + f.environmentImage.offset, inputs.environmentImage ?? 0, true);
   data.setUint32(at + f.environmentPrefilterVersion.offset, inputs.environmentPrefilterVersion ?? 0, true);
 }

@@ -18,6 +18,10 @@ import { registerRowWriter, type CoreFrameContext, type RowWriter } from "./hook
 
 const { SKYBOX, STUDIO, BAKED_INDIRECT } = ENVIRONMENT_FLAGS;
 
+// The engine's own registrations left out (`parts.ts`): each test's surface holds this writer, made by the test, and no
+// other. The engine's own, in a whole frame, is `environmentFrame.test.ts`'s.
+vi.mock("./parts", () => ({}));
+
 /** Just enough DOM for a surface to be made in Node (as `lightRows.test.ts`). */
 function fakeDom(): HTMLElement {
   const canvas = { style: {}, tabIndex: 0, width: 300, height: 150, clientWidth: 800, clientHeight: 450, remove() {} };

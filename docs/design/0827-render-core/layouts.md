@@ -5453,8 +5453,8 @@ D9b adds with its reader, as `OccluderGeometry` crosses by `occlusion_geometry`;
 `texture_alloc` keeps its five arguments. `fmt`'s low 16 bits are the format, as before; its high 16 the kind: 0 a 2D
 texture or an array (every texture before this), `TEXTURE_KIND_CUBE` with `depth` 6 a cube, `TEXTURE_KIND_3D` with
 `depth` texels. The numbers leave gaps: 3 to 6 are the float formats of an environment, 16 and up BC, 32 and up ETC2
-and EAC, 48 and up ASTC. The core's texture table answers 0 for all of them, as for any `fmt` it does not know, until
-D13a and the compressed textures' task teach it.
+and EAC, 48 and up ASTC. The core's texture table takes `RGBA16_FLOAT` as a 2D texture and as a cube
+(D13a), and answers 0 for the rest, as for any `fmt` it does not know, until the compressed textures' task teaches it.
 
 ### In a worker
 
