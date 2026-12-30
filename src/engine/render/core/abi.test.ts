@@ -167,9 +167,9 @@ describe("the generated layout", () => {
     expect(Math.max(...TABLES.map((table) => table.id))).toBeLessThan(DIAGNOSTICS.fields.rowsLive.lanes + DIAGNOSTICS.fields.rowsLiveHigh.lanes + DIAGNOSTICS.fields.rowsLiveTop.lanes);
     // Layout revision 7 appended `shadersMade` (196) to revision 6's 196 bytes; revision 11 its kinds' counters after
     // it; revision 12 named four of revision 11's reserved words and appended four more; revision 14 one more;
-    // revision 15 `rowsLiveTop`.
+    // revision 15 `rowsLiveTop` and `environmentSettled`.
     expect(DIAGNOSTICS.fields.shadersMade.offset).toBe(196);
-    expect(DIAGNOSTICS.stride).toBe(332);
+    expect(DIAGNOSTICS.stride).toBe(336);
     expect([PASS_WHICH_MOVING, MATERIAL_SURFACE_TRANSPARENT, MESH_INDEX_FORMAT_U32]).toEqual([2, 3, 1]);
   });
 

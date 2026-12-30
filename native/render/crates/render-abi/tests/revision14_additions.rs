@@ -147,7 +147,7 @@ fn the_new_fields_are_encoded_at_their_bytes_and_default_to_zero() {
         ..Diagnostics::default()
     };
     let bytes = diagnostics.encode();
-    assert_eq!(bytes.len(), 268 + 64);
+    assert_eq!(bytes.len(), 268 + 68);
     // the four words revision 12 called `reserved_kinds` hold what they held, and the new one follows them
     for (k, at) in (248..268).step_by(4).enumerate() {
         assert_eq!(&bytes[at..at + 4], &(k as u32 + 1).to_le_bytes(), "byte {at}");

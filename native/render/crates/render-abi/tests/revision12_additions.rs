@@ -312,7 +312,7 @@ fn the_settings_keep_their_stride_and_the_diagnostics_grow_at_their_end() {
         ..Diagnostics::default()
     };
     let bytes = diagnostics.encode();
-    assert_eq!(bytes.len(), 264 + 4 + 64);
+    assert_eq!(bytes.len(), 264 + 4 + 68);
     for (k, at) in (232..248).step_by(4).enumerate() {
         assert_eq!(&bytes[at..at + 4], &(k as u32 + 1).to_le_bytes(), "byte {at}");
     }

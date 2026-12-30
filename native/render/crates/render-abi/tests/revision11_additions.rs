@@ -566,9 +566,9 @@ fn every_new_record_field_is_at_its_offset() {
 fn the_records_grow_at_their_ends_and_frame_settings_keep_their_stride() {
     // #11 and #12 appended: Diagnostics from 200 bytes to 248, Capacities from 96 to 140; #6 and #13 took eight of
     // the settings' reserved words, so the payload is still 512 bytes (revision 12 appended four words to
-    // Diagnostics: revision12_additions.rs; revision 14 one: revision14_additions.rs; revision 15 sixteen, and one to
+    // Diagnostics: revision12_additions.rs; revision 14 one: revision14_additions.rs; revision 15 seventeen, and one to
     // Capacities: revision15_additions.rs)
-    assert_eq!(Diagnostics::STRIDE, 248 + 16 + 4 + 64);
+    assert_eq!(Diagnostics::STRIDE, 248 + 16 + 4 + 68);
     assert_eq!(Capacities::STRIDE, 140 + 4);
     assert_eq!(FrameSettings::STRIDE, 520);
     let defines = c_defines();

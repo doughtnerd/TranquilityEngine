@@ -88,7 +88,7 @@ async function rgbdFace(file: Uint8Array, side: number, most: number, webp: () =
   const size = sizeOf(file);
   if (!size) throw new Error("its images are neither PNG nor WebP; only those are read (export it with image/png)");
   if (size[0] !== side || size[1] !== side) throw new Error(DIFFERS);
-  let image: ExactImage & { channels?: number; depth?: number };
+  let image: Omit<ExactImage, "data"> & { data: Uint8Array | Uint16Array; channels?: number; depth?: number };
   if (file[0] === PNG >>> 24) image = await decodePng(file);
   else image = await webp().read(file, "image/webp");
   const { width, height, data, channels = 4, depth = 8 } = image;

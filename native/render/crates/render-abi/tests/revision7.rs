@@ -244,8 +244,8 @@ fn the_records_grow_after_their_last_field() {
     // revision 11 appended its counters after it (revision11_additions.rs)
     assert_eq!(at(d, "gpu_culled_instances"), 200);
     // and revision 12 four words after those (revision12_additions.rs), revision 14 one (revision14_additions.rs) and
-    // revision 15 sixteen (revision15_additions.rs)
-    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16 + 4 + 64);
+    // revision 15 seventeen (revision15_additions.rs)
+    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16 + 4 + 68);
 
     let p = &PlanSummary::DESC;
     assert_eq!(at(p, "pass_us"), 68);
