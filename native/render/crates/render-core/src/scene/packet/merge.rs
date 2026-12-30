@@ -42,7 +42,7 @@ use render_abi::{
 use super::super::storage::Store;
 use super::{
     columns_of, get_u16, get_u32, pad4, row_slot, structure, Packet, SceneState, COLUMNS, DIRTY,
-    FRAME_SECTION, GEN, HEADER, MAGIC, ROW_TABLE_IDS, SECTION, SETTINGS_AT, TABLES,
+    rows_at, GEN, HEADER, MAGIC, ROW_TABLE_IDS, SECTION, SETTINGS_AT, TABLES,
 };
 use crate::Core;
 
@@ -173,7 +173,7 @@ fn run_columns(table: usize, mask: u8) -> u32 {
 fn part(packet: &[u8], count: u16, table: usize, runs: &mut Runs) -> Option<Part> {
     runs.count = 0;
     let mut whole = None;
-    let mut at = HEADER + FRAME_SECTION;
+    let mut at = rows_at(packet);
     for _ in 1..count {
         let section = PacketSection::decode(&packet[at..]).ok()?;
         if section.table as usize == table + 1 {
@@ -574,22 +574,23 @@ fn merge_into(state: &mut SceneState, older: &[u8], newer: &[u8], out: &mut [u8]
     let older = &older[..older_header.byte_length as usize];
     let newer = &newer[..newer_header.byte_length as usize];
 
-    // the frame section: the newer packet's, with the older frame's full resync kept
+    // the frame section: the newer packet's, its frame records with it, with the older frame's full resync kept
+    let rows_from = rows_at(newer);
     let mut packet = Packet {
         bytes: out,
         at: HEADER,
         sections: 0,
     };
     packet
-        .span(HEADER, FRAME_SECTION)?
-        .copy_from_slice(&newer[HEADER..HEADER + FRAME_SECTION]);
+        .span(HEADER, rows_from - HEADER)?
+        .copy_from_slice(&newer[HEADER..rows_from]);
     let older_settings = FrameSettings::decode(&older[SETTINGS_AT..]).ok()?;
     let mut settings = FrameSettings::decode(&newer[SETTINGS_AT..]).ok()?;
     settings.flags |= older_settings.flags & frame_flags::FULL_RESYNC;
     settings
         .encode_into(packet.span(SETTINGS_AT, FrameSettings::STRIDE as usize)?)
         .ok()?;
-    packet.at += FRAME_SECTION;
+    packet.at = rows_from;
     packet.sections += 1;
 
     let mut older_runs = Runs::new();
@@ -606,7 +607,7 @@ fn merge_into(state: &mut SceneState, older: &[u8], newer: &[u8], out: &mut [u8]
     }
 
     // the tables rewritten each frame: the newer packet's
-    let mut at = HEADER + FRAME_SECTION;
+    let mut at = rows_from;
     for _ in 1..newer_header.section_count {
         let section = PacketSection::decode(&newer[at..]).ok()?;
         if row_slot(section.table).is_none() {

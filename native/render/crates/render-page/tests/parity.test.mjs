@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const repo = new URL("../../../../../", import.meta.url);
 const wasmDir = new URL("src/engine/render/core/wasm/", repo);
-const { ABI_VERSION, CAPACITIES, DRAWABLE, DRAWABLE_FLAGS, FRAME_FLAGS, FRAME_SETTINGS, LIGHT, MATERIAL, MESH, MESH_FLAGS, MESH_INDEX_FORMAT_U32, MESH_VERTEX_LAYOUT_POSITION, SUBMESH, VIEW, VIEW_REQUEST, VIEW_KIND_CAMERA, WIRE_HEADER, makeViews } = await import(new URL("../abi.generated.ts", wasmDir).href);
+const { ABI_VERSION, CAPACITIES, DRAWABLE, DRAWABLE_FLAGS, FRAME_FLAGS, FRAME_SETTINGS, LIGHT, MATERIAL, MESH, MESH_FLAGS, MESH_INDEX_FORMAT_U32, MESH_VERTEX_LAYOUT_POSITION, PACKET_HEADER, PACKET_SECTION, SKY_VALUES, SUBMESH, VIEW, VIEW_REQUEST, VIEW_KIND_CAMERA, WIRE_HEADER, makeViews } = await import(new URL("../abi.generated.ts", wasmDir).href);
 
 const glue = await import(new URL("myco_render.js", wasmDir).href);
 const core = glue.initSync({ module: readFileSync(fileURLToPath(new URL("myco_render.wasm", wasmDir))) });
@@ -294,7 +294,7 @@ function writer(h) {
 let logRows = 0;
 
 /** `frame_begin` with these capacities and settings; the status. */
-function begin(h, frame, rows, { flags = 0, viewCount = 0 } = {}) {
+function begin(h, frame, rows, { flags = 0, viewCount = 0, records = new Uint8Array(0) } = {}) {
   const capacities = h.args();
   const settings = capacities + Math.ceil(CAPACITIES.stride / 8) * 8;
   writeHeader(h, CAPACITIES, capacities);
@@ -303,6 +303,8 @@ function begin(h, frame, rows, { flags = 0, viewCount = 0 } = {}) {
   h.view().setUint32(settings + FRAME_SETTINGS.fields.frame.offset, frame, true);
   h.view().setUint32(settings + FRAME_SETTINGS.fields.flags.offset, flags, true);
   h.view().setUint16(settings + FRAME_SETTINGS.fields.viewCount.offset, viewCount, true);
+  h.view().setUint32(settings + FRAME_SETTINGS.fields.frameRecordBytes.offset, records.length, true);
+  new Uint8Array(h.x.memory.buffer, settings + FRAME_SETTINGS.stride, records.length).set(records);
   return h.x.frame_begin(capacities, settings);
 }
 
@@ -333,6 +335,7 @@ test("the page packs the core's packet, frame after frame", () => {
   logRows = 16;
   let rows = { drawables: 33, meshes: 9, submeshes: 9, materials: 9, lights: 5, views: 2, passes: 2, visSlots: 1, arenaBytes: room, logRows };
   const packets = [];
+  let last = null;
   const frame = (n, write, options) => {
     for (const h of [C, P]) h.x.frame_open();
     const status = both((h) => begin(h, n, rows, options));
@@ -340,6 +343,7 @@ test("the page packs the core's packet, frame after frame", () => {
     for (const h of [C, P]) write(h, writer(h));
     const c = pack(C, room), p = pack(P, room);
     assert.ok(c.length > 0, `frame ${n}: a packet`);
+    last = c;
     assert.deepEqual(p, c, `frame ${n}: the page's packet is the core's`);
     packets.push(c.length);
   };
@@ -391,6 +395,24 @@ test("the page packs the core's packet, frame after frame", () => {
   // frame 6: a full resync
   frame(6, () => {}, { flags: FRAME_FLAGS.FULL_RESYNC });
 
+  // frame 7: the frame's records behind the settings (layout revision 15), which the packet carries behind its own
+  const sky = new Uint8Array(SKY_VALUES.stride);
+  const fields = new DataView(sky.buffer);
+  fields.setUint16(WIRE_HEADER.opcode, SKY_VALUES.opcode, true);
+  fields.setUint16(WIRE_HEADER.version, SKY_VALUES.version, true);
+  fields.setFloat32(SKY_VALUES.fields.exposure.offset, 1.5, true);
+  frame(7, () => {}, { records: sky });
+  const behind = PACKET_HEADER.stride + PACKET_SECTION.stride + CAPACITIES.stride + FRAME_SETTINGS.stride;
+  assert.deepEqual(last.slice(behind, behind + sky.length), sky);
+  assert.equal(new DataView(last.buffer).getUint32(PACKET_HEADER.stride + PACKET_SECTION.fields.byteLength.offset, true), behind - PACKET_HEADER.stride + sky.length);
+
+  // a record of a kind no layout has is refused by both, and the frame after it is not
+  const unknown = sky.slice();
+  new DataView(unknown.buffer).setUint16(WIRE_HEADER.opcode, 0x20ee, true);
+  assert.equal(both((h) => begin(h, 8, rows, { records: unknown })), 4, "BadArgument");
+  both((h) => pack(h, room).length);
+  frame(9, () => {});
+
   // the two modules counted the same
   const diag = (h) => {
     const at = h.args();
@@ -400,5 +422,5 @@ test("the page packs the core's packet, frame after frame", () => {
   assert.deepEqual(diag(P).slice(0, 12), diag(C).slice(0, 12), "stale writes, refused creates, log overflows");
   core.core_dispose();
   page.core_dispose();
-  console.log(`[parity] six frames' packets equal: ${packets.join(", ")} bytes`);
+  console.log(`[parity] eight frames' packets equal: ${packets.join(", ")} bytes`);
 });

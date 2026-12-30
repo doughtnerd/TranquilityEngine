@@ -7,7 +7,7 @@
 //! On the page: `frame_begin`, the host's writes, then [`pack`] **in place of `plan`**. `pack` runs the scene's own
 //! stage ([`super::run`]: the frees, the logs, the dirty bytes) and no other, so the page pays for no cull and no
 //! batching, then writes what that stage read. In the worker: the host reads the packet's frame records
-//! ([`frame_records`]), calls `frame_begin` with them (which is where the worker's `prev_world` copy of ruling R36
+//! ([`frame_records`], [`settings_records`]), calls `frame_begin` with them (which is where the worker's `prev_world` copy of ruling R36
 //! happens, before this frame's values arrive), copies the packet into its frame arena, calls [`apply`], then `plan`.
 //! One packet is one frame: a worker plans once for each packet it applies.
 //!
@@ -17,7 +17,8 @@
 //!
 //! - `PacketHeader`, a wire record.
 //! - The frame section: a `PacketSection` with `table = 0`, flagged `WHOLE`, then the page's `Capacities` and
-//!   `FrameSettings` records ([`CAPACITIES_AT`], [`SETTINGS_AT`]).
+//!   `FrameSettings` records ([`CAPACITIES_AT`], [`SETTINGS_AT`]), then the frame records the settings say follow them
+//!   (`FrameSettings.frame_record_bytes`; [`records`]), padded to 4.
 //! - For each row table (1 to 5, then 14 to 16, the LOD groups' 19 and layout revision 11's object kinds' 21, 23 to 26,
 //!   28, 30 and 31, and revision 15's decals' 32: the scene's `ROW_TABLE_IDS`, in that order),
 //!   sections of written rows: the `PacketSection`, `row_index: u32[rows]`,
@@ -106,7 +107,7 @@ use render_abi::{
 
 use super::handles::{handle, index_of, Slot, LAST_GENERATION};
 use super::storage::Store;
-use super::{row_slot, RowTable, SceneState, Written, DIRTY, GEN, ROW_TABLE_IDS, TABLES};
+use super::{records, row_slot, RowTable, SceneState, Written, DIRTY, GEN, ROW_TABLE_IDS, TABLES};
 use crate::Core;
 
 mod merge;
@@ -158,7 +159,16 @@ const MAGIC: u32 = 0x4D52_504B;
 
 const HEADER: usize = PacketHeader::STRIDE as usize;
 const SECTION: usize = PacketSection::STRIDE as usize;
-/// The frame section's length: its header and the two records.
+/// Where a section's header says its length.
+const PACKET_SECTION_LENGTH_AT: usize = {
+    let fields = PacketSection::DESC.fields;
+    let mut i = 0;
+    while !same(fields[i], "byte_length") {
+        i += 1;
+    }
+    PacketSection::DESC.offset(i) as usize
+};
+/// The frame section's length without the frame records: its header and the two records every packet has.
 const FRAME_SECTION: usize = SECTION + Capacities::STRIDE as usize + FrameSettings::STRIDE as usize;
 
 /// Where the page's `Capacities` record is in a packet, in bytes from its start.
@@ -623,11 +633,16 @@ fn pack_into(core: &mut Core, out: &mut [u8]) -> Option<usize> {
         sections: 0,
     };
 
-    let records = packet.span(HEADER + SECTION, FRAME_SECTION - SECTION)?;
-    let (capacities_out, settings_out) = records.split_at_mut(Capacities::STRIDE as usize);
+    let records = core.frame.records.bytes();
+    let frame_section = FRAME_SECTION + pad4(records.len());
+    let body = packet.span(HEADER + SECTION, frame_section - SECTION)?;
+    let (capacities_out, rest) = body.split_at_mut(Capacities::STRIDE as usize);
+    let (settings_out, records_out) = rest.split_at_mut(FrameSettings::STRIDE as usize);
     capacities.encode_into(capacities_out).ok()?;
     settings.encode_into(settings_out).ok()?;
-    packet.close(0, 0, 0, FRAME_SECTION, section_flags::WHOLE)?;
+    records_out.fill(0);
+    records_out[..records.len()].copy_from_slice(records);
+    packet.close(0, 0, 0, frame_section, section_flags::WHOLE)?;
 
     for (slot, &id) in ROW_TABLE_IDS.iter().enumerate() {
         let written = core.frame.scene.written(id);
@@ -671,7 +686,7 @@ fn pack_into(core: &mut Core, out: &mut [u8]) -> Option<usize> {
 /// masks written this frame (at most 2 to the number of groups):
 ///
 /// ```text
-/// 668
+/// 668 + FrameSettings.frame_record_bytes
 /// + for each row table: (rows written + rows freed) × (7 + ts_bytes) + (masks + 1) × (24 + 3 × (columns + 1))
 /// + for a row table read whole instead: 24 + high-water rows × (3 + ts_bytes) + 3 × columns
 /// + for tables 6 to 9, 17, 18, 20, 22, 27 and 29 (each with rows this frame): 24 + the frame's rows × ts_bytes + 3 × columns
@@ -745,6 +760,14 @@ fn check(state: &SceneState, frame: u32, packet: &[u8]) -> Option<PacketHeader> 
     structure(state, packet).filter(|header| header.frame == frame)
 }
 
+/// Whether the frame section, of `length` bytes, holds the two records and the frame records its settings say, sound.
+fn frame_section_fits(packet: &[u8], length: usize) -> bool {
+    let Some(records) = settings_records(packet) else {
+        return false;
+    };
+    length == FRAME_SECTION + pad4(records.len()) && records::check(records.len() as u32, records).is_ok()
+}
+
 /// The packet's header, when the packet's structure is one this core's tables can take: the magic, the layout
 /// version, the lengths, and every section.
 fn structure(state: &SceneState, packet: &[u8]) -> Option<PacketHeader> {
@@ -766,7 +789,7 @@ fn structure(state: &SceneState, packet: &[u8]) -> Option<PacketHeader> {
         let fits = if index == 0 {
             section.table == 0
                 && section.flags == section_flags::WHOLE
-                && section.byte_length as usize == FRAME_SECTION
+                && frame_section_fits(packet, section.byte_length as usize)
         } else {
             section_fits(state, &section)
         };
@@ -788,6 +811,20 @@ pub fn frame_records(packet: &[u8]) -> Option<(Capacities, FrameSettings)> {
     let capacities = Capacities::decode(packet.get(CAPACITIES_AT..)?).ok()?;
     let settings = FrameSettings::decode(packet.get(SETTINGS_AT..)?).ok()?;
     Some((capacities, settings))
+}
+
+/// The frame records behind a packet's `FrameSettings` (`records.rs`; as many bytes as the settings say): what the
+/// worker's host gives its own `frame_begin` with them. Nothing where [`frame_records`] gives nothing, or where the
+/// packet is shorter than they are said to be.
+pub fn settings_records(packet: &[u8]) -> Option<&[u8]> {
+    let (_, settings) = frame_records(packet)?;
+    let at = SETTINGS_AT + FrameSettings::STRIDE as usize;
+    packet.get(at..at.checked_add(settings.frame_record_bytes as usize)?)
+}
+
+/// Where a sound packet's first section of rows starts.
+fn rows_at(packet: &[u8]) -> usize {
+    HEADER + get_u32(packet, HEADER + PACKET_SECTION_LENGTH_AT) as usize
 }
 
 /// Appends `row` to a log as a writer does (R40): the count is raised even when the log is full.
@@ -1113,7 +1150,7 @@ pub fn apply(core: &mut Core, packet: &[u8]) -> bool {
     // until a plan has read it: the stages forget what they keep by row and by view
     *told |= new_page;
 
-    let mut at = HEADER + FRAME_SECTION;
+    let mut at = rows_at(packet);
     for _ in 1..header.section_count {
         // `check` read every section: the headers decode and the lengths are inside the packet
         let Ok(section) = PacketSection::decode(&packet[at..]) else {

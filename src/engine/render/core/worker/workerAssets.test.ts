@@ -5,8 +5,9 @@
 // marked written so the core reads them that frame; a free gives the fallback back. What the page sends and when is
 // `WorkerSurface.test.ts`' (W11 cases).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CROWD_ARCHETYPE, MATERIAL, MATERIAL_SURFACE_OPAQUE, MESH, MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV, STATUS_OK } from "../abi";
+import { COOKIE_RECT, CROWD_ARCHETYPE, FRAME_SETTINGS, MATERIAL, MATERIAL_SURFACE_OPAQUE, MESH, MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV, STATUS_OK } from "../abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "../CoreHost";
+import { FrameRecords } from "../frameRecords";
 import { BUFFER_USAGE } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import type { Upload } from "./protocol";
@@ -119,6 +120,30 @@ describe("the worker's uploads and texture handles (W11)", () => {
     expect(columns(host, material)).toEqual([0, both[1], 0, 0]);
     expect(logged(host, material)).toBe(true);
     expect(host.plan().refused).toBe(false);
+  });
+
+  it("gives the core its own handles of the textures a frame's settings and records name (CM4's S3)", async () => {
+    const host = await workerHost();
+    const assets = new WorkerAssets(new HandleMap());
+    const records = new FrameRecords(), image = COOKIE_RECT.fields.image.offset;
+    const at = 1024, length = 32; // (a place in the module's memory the test owns: the arguments block)
+    const settingsAt = (host.memory.call.args_ptr() >>> 0) + at;
+    const mapped = (): number[] => {
+      host.memory.sync();
+      const data = host.memory.data;
+      records.clear();
+      records.data.setUint32(records.add(COOKIE_RECT) + image, PAGE_NORMAL, true);
+      data.setUint32(settingsAt + FRAME_SETTINGS.fields.environmentImage.offset, PAGE_ALBEDO, true);
+      records.copyTo(data, settingsAt + FRAME_SETTINGS.stride);
+      assets.mapSettings(host, settingsAt, length);
+      return [data.getUint32(settingsAt + FRAME_SETTINGS.fields.environmentImage.offset, true), data.getUint32(settingsAt + FRAME_SETTINGS.stride + image, true)];
+    };
+    expect(mapped()).toEqual([0, 0]); // no level of either yet
+    assets.apply(host, [level(PAGE_ALBEDO), level(PAGE_NORMAL, 2)]);
+    const [environment, cookie] = mapped();
+    expect(environment).not.toBe(0);
+    expect(cookie).not.toBe(0);
+    expect(new Set([environment, cookie, PAGE_ALBEDO, PAGE_NORMAL]).size).toBe(4); // the core's own handles
   });
 
   it("makes a page's array texture with its layers, writes each level into the layer it names, and maps its handle (S0i)", async () => {

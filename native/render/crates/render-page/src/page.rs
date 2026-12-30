@@ -137,6 +137,17 @@ impl Page {
     /// `frame_begin`: latches the records, then grows the frame arena, the scene and the view planner; opens the write
     /// window when every reserve succeeded (R42). A refusal leaves every row as it was.
     pub fn frame_begin(&mut self, capacities: &Capacities, settings: &FrameSettings) -> Status {
+        self.frame_begin_records(capacities, settings, &[])
+    }
+
+    /// [`Page::frame_begin`] with the frame records behind the settings (`records`, their bytes; `scene/records.rs`),
+    /// which the frame's packet carries; refused where the core refuses them.
+    pub fn frame_begin_records(
+        &mut self,
+        capacities: &Capacities,
+        settings: &FrameSettings,
+        records: &[u8],
+    ) -> Status {
         let frame = &mut self.core.frame;
         // what the last pack published names memory a reserve below may move
         frame.scene = SceneOut::default();
@@ -145,6 +156,7 @@ impl Page {
         if u32::from(settings.view_count) > capacities.views
             || u32::from(settings.pass_count) > capacities.passes
             || u32::from(settings.cascade_count) > capacities.cascades
+            || frame.records.take(settings, records).is_err()
         {
             return Status::BadArgument;
         }
