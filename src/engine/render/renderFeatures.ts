@@ -57,10 +57,12 @@ function specOwns(spec: RenderFeatureSpec, c: Component): boolean {
   return spec.owns ? spec.owns(c) : spec.types.some((t) => c instanceof t);
 }
 
-/** Whether a lazy `spec` is needed by `world` now. */
+/** Whether a lazy `spec` is needed by `world` now. Asked every frame: allocates nothing. */
 export function specNeeded(spec: RenderFeatureSpec, world: World): boolean {
   if (spec.needed) return spec.needed(world);
-  return spec.types.some((t) => world._componentsOfType(t).length > 0);
+  const types = spec.types;
+  for (let i = 0; i < types.length; i++) if (world._componentsOfType(types[i]!).length > 0) return true;
+  return false;
 }
 
 /** The index of the first spec that owns `c` (so overlaps are decided by registration order), or -1. */
