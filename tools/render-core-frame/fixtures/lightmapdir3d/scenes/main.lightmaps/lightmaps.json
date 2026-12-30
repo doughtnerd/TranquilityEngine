@@ -1,0 +1,55 @@
+{
+  "format": "myco.lightmaps@1",
+  "settings": {
+    "directional": true,
+    "filtering": "bilinear"
+  },
+  "inputHash": "0000000000000000",
+  "atlases": [
+    {
+      "width": 64,
+      "height": 64,
+      "light": "light-0.png",
+      "direction": "dir-0.png",
+      "scale": 2
+    }
+  ],
+  "renderers": {
+    "floor": {
+      "atlas": 0,
+      "scaleOffset": [
+        0.5,
+        0.5,
+        0,
+        0
+      ]
+    },
+    "left-ball": {
+      "atlas": 0,
+      "scaleOffset": [
+        0.5,
+        0.5,
+        0.5,
+        0
+      ]
+    },
+    "front-ball": {
+      "atlas": 0,
+      "scaleOffset": [
+        0.5,
+        0.5,
+        0,
+        0.5
+      ]
+    },
+    "ridged-ball": {
+      "atlas": 0,
+      "scaleOffset": [
+        0.5,
+        0.5,
+        0.5,
+        0.5
+      ]
+    }
+  }
+}

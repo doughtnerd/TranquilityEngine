@@ -58,6 +58,21 @@ export const FIXTURES = Object.freeze({
   clustershadows3d: Object.freeze({ readme: "cluster meshes that cast by their clusters: in view, mirrored, and seen only by its shadow (D8b4)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
   plugin3d: Object.freeze({ readme: "a surface a project plugin brings, with a vertex displacement (X7)", sets: ["shadows", "geometry", "colour"], sequence: NO_SEQUENCE, kind: null }),
   lodfade3d: Object.freeze({ readme: "a mesh level fading to another, and a streamed cell with its HLOD proxy, both held (X7)", sets: ["shadows", "geometry", "colour"], sequence: NO_SEQUENCE, tier: "Fading", kind: lodfade3d }),
+  lights3d: Object.freeze({ readme: "200 point and spot lights with no shadow: the light clusters (H8)", sets: ["colour"], kind: null }),
+  localshadows3d: Object.freeze({ readme: "a point light and two spots whose shadows are on screen (H8)", sets: ["shadows"], sequence: ["drawn", "enter", "restore", "restore", "restore", "next", "still", "settled"], tier: "LocalShadows", kind: null, reference: "scenes/main.scene.json" }),
+  environment3d: Object.freeze({ readme: "balls by metal and roughness under a turned .hdr map (H8)", sets: ["colour"], kind: null }),
+  environmentexr3d: Object.freeze({ readme: "environment3d with the same map in an .exr (H8)", sets: ["colour"], kind: null }),
+  nolights3d: Object.freeze({ readme: "no Light and no Environment: the default rig and the studio room (H8)", sets: ["colour"], kind: null }),
+  decals3d: Object.freeze({ readme: "decals over the colour, the gloss, the normal, multiplied and stacked, and a mesh that takes none (H8)", sets: ["geometry", "colour"], kind: null }),
+  lightrig3d: Object.freeze({ readme: "area shapes, cookies, an IES profile, a layer mask and two suns (H8)", sets: ["colour"], tier: "LightRig", kind: null }),
+  probes3d: Object.freeze({ readme: "two reflection probes whose boxes overlap (H8)", sets: ["colour"], tier: "Probes", kind: null }),
+  planar3d: Object.freeze({ readme: "a mirror floor and a mirror on the wall (H8)", sets: ["colour"], tier: "Planar", kind: null }),
+  occlusion3d: Object.freeze({ readme: "ambient occlusion and contact shadows, kept on by a script (H8)", sets: ["colour"], tier: "Occlusion", kind: null }),
+  fog3d: Object.freeze({ readme: "each kind of analytic fog, a direction each, set by a script (H8)", sets: ["colour"], stations: ["scene", "yaw90", "yaw180", "yaw-90"], kind: null }),
+  volumetric3d: Object.freeze({ readme: "volumetric fog: sun shafts, a spot's cone and a fog volume (H8)", sets: ["colour"], tier: "Volumetric", kind: null }),
+  sky3d: Object.freeze({ readme: "a day sky, its sun, flat and volumetric clouds, all still (H8)", sets: ["colour"], stations: ["scene", "yaw60pitch-12", "pitch-65"], tier: "Sky", kind: null }),
+  gi3d: Object.freeze({ readme: "a closed coloured room of 30 lights and a glowing panel, global illumination kept on by a script (H8)", sets: ["colour"], tier: "GI", kind: null }),
+  lightmapdir3d: Object.freeze({ readme: "a baked scene whose light has a direction, a baked light and a mixed one (H8)", sets: ["colour"], kind: null }),
 });
 
 /**

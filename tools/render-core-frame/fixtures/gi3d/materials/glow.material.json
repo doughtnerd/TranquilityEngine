@@ -1,0 +1,8 @@
+{
+  "format": "myco.material@1",
+  "color": "#000000",
+  "roughness": 1,
+  "metalness": 0,
+  "emission": "#ffe8c0",
+  "emissionIntensity": 12
+}

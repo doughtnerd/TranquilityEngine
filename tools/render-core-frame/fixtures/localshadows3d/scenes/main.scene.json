@@ -1,0 +1,608 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.5,
+              -8
+            ],
+            "rotation": [
+              0.1045285,
+              0,
+              0,
+              0.9945219
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "Bulb",
+      "name": "Bulb",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1,
+              1.6,
+              2
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 14,
+            "range": 5.5,
+            "castShadows": true,
+            "shadowQuality": "pcf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "Hard",
+      "name": "Hard",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.1,
+              3.8,
+              0.6
+            ],
+            "rotation": [
+              0.6488327,
+              0.1712477,
+              -0.1531686,
+              0.725417
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.85,
+              0.7,
+              1
+            ],
+            "intensity": 22,
+            "range": 6,
+            "spotAngle": 62,
+            "spotSoftness": 0.3,
+            "castShadows": true,
+            "shadowQuality": "pcf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "Soft",
+      "name": "Soft",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.6,
+              3.6,
+              4.4
+            ],
+            "rotation": [
+              0.4091606,
+              -0.5767041,
+              0.4091606,
+              0.5767041
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.7,
+              0.85,
+              1,
+              1
+            ],
+            "intensity": 26,
+            "range": 6,
+            "spotAngle": 70,
+            "spotSoftness": 0.3,
+            "castShadows": true,
+            "shadowQuality": "pcss",
+            "sourceRadius": 0.12
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "scale": [
+              3,
+              1,
+              3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/plaster.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "left-wall",
+      "name": "left-wall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4.25,
+              1.5,
+              3
+            ],
+            "scale": [
+              0.1,
+              3,
+              6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/plaster.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "back-wall",
+      "name": "back-wall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.2,
+              1.5,
+              6.05
+            ],
+            "scale": [
+              11,
+              3,
+              0.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/plaster.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "partition",
+      "name": "partition",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.65,
+              1.5,
+              3
+            ],
+            "scale": [
+              0.1,
+              3,
+              6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/plaster.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "caster-px",
+      "name": "caster-px",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.3,
+              1.8,
+              2.3
+            ],
+            "rotation": [
+              0,
+              0.1736482,
+              0,
+              0.9848078
+            ],
+            "scale": [
+              0.35,
+              0.35,
+              0.35
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/paint.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "caster-nx",
+      "name": "caster-nx",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.4,
+              1.5,
+              2.3
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/paint.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "caster-pz",
+      "name": "caster-pz",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.5,
+              1.7,
+              3.6
+            ],
+            "rotation": [
+              0.1260786,
+              0.2566048,
+              -0.0337827,
+              0.9576622
+            ],
+            "scale": [
+              0.45,
+              0.45,
+              0.45
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/paint.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "caster-ny",
+      "name": "caster-ny",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.7,
+              0.85,
+              1.8
+            ],
+            "rotation": [
+              0,
+              0.1305262,
+              0,
+              0.9914449
+            ],
+            "scale": [
+              0.42,
+              0.3,
+              0.42
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/paint.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "caster-nz",
+      "name": "caster-nz",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.3,
+              1.05,
+              0.95
+            ],
+            "scale": [
+              0.35,
+              0.35,
+              0.35
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/paint.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mover-point",
+      "name": "mover-point",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.4,
+              1,
+              1.2
+            ],
+            "scale": [
+              0.3,
+              0.3,
+              0.3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/paint.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "hard-caster",
+      "name": "hard-caster",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.7,
+              1,
+              0.9
+            ],
+            "rotation": [
+              0,
+              0.3007058,
+              0,
+              0.953717
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/paint.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mover-hard",
+      "name": "mover-hard",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.7,
+              0.9,
+              0.4
+            ],
+            "scale": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/paint.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "soft-post",
+      "name": "soft-post",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4.3,
+              0.9,
+              3.9
+            ],
+            "scale": [
+              0.25,
+              1.8,
+              0.25
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/paint.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "soft-caster",
+      "name": "soft-caster",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.3,
+              1.5,
+              3.4
+            ],
+            "scale": [
+              0.7,
+              0.7,
+              0.7
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/paint.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}

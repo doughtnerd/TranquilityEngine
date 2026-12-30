@@ -1,0 +1,6701 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.5,
+              -8
+            ],
+            "rotation": [
+              0.1045285,
+              0,
+              0,
+              0.9945219
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-0",
+      "name": "near-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5.246,
+              0.6,
+              -5.778
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.541,
+            "range": 1.834
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-1",
+      "name": "near-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4.654,
+              1.08,
+              -5.378
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.845,
+            "range": 2.368
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-2",
+      "name": "near-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.161,
+              1.007,
+              -5.471
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.872,
+            "range": 2.022
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-3",
+      "name": "near-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.058,
+              1.048,
+              -5.02
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.736,
+            "range": 1.948
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-4",
+      "name": "near-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.238,
+              0.914,
+              -5.472
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.671,
+            "range": 2.056
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-5",
+      "name": "near-5",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.009,
+              0.755,
+              -5.236
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.548,
+            "range": 2.407
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-6",
+      "name": "near-6",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.998,
+              0.76,
+              -5.939
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.812,
+            "range": 1.878
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-7",
+      "name": "near-7",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.988,
+              1.065,
+              -5.147
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.961,
+            "range": 1.95
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-8",
+      "name": "near-8",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.395,
+              0.724,
+              -5.932
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.884,
+            "range": 2.557
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-9",
+      "name": "near-9",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4.389,
+              1.029,
+              -5.312
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.778,
+            "range": 2.583
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-10",
+      "name": "near-10",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.66,
+              0.621,
+              -5.535
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.851,
+            "range": 1.605
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-11",
+      "name": "near-11",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.597,
+              0.941,
+              -3.046
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.536,
+            "range": 2.061
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-12",
+      "name": "near-12",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4.993,
+              0.81,
+              -3.619
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.854,
+            "range": 2.37
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-13",
+      "name": "near-13",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.687,
+              0.93,
+              -3.719
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.992,
+            "range": 1.984
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-14",
+      "name": "near-14",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.38,
+              0.693,
+              -3.779
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.541,
+            "range": 1.609
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-15",
+      "name": "near-15",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.218,
+              0.438,
+              -2.999
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.968,
+            "range": 2.282
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-16",
+      "name": "near-16",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.07,
+              0.853,
+              -2.99
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.624,
+            "range": 2.231
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-17",
+      "name": "near-17",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.384,
+              0.998,
+              -2.963
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.856,
+            "range": 1.71
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-18",
+      "name": "near-18",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.848,
+              0.463,
+              -3.618
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.868,
+            "range": 1.976
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-19",
+      "name": "near-19",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4.21,
+              0.373,
+              -3.137
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.703,
+            "range": 2.501
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-20",
+      "name": "near-20",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.01,
+              0.868,
+              -3.853
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.95,
+            "range": 2.212
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-21",
+      "name": "near-21",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              6.564,
+              0.935,
+              -3.515
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.641,
+            "range": 2.546
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-22",
+      "name": "near-22",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -7.799,
+              0.412,
+              -1.044
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.537,
+            "range": 2.427
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-23",
+      "name": "near-23",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.188,
+              0.815,
+              -1.659
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.933,
+            "range": 2.03
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-24",
+      "name": "near-24",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4.455,
+              0.948,
+              -0.898
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.673,
+            "range": 2.07
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-25",
+      "name": "near-25",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.025,
+              0.671,
+              -1.446
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.737,
+            "range": 2.182
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-26",
+      "name": "near-26",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.391,
+              0.453,
+              -1.049
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.965,
+            "range": 2.19
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-27",
+      "name": "near-27",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.082,
+              0.866,
+              -1.411
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.668,
+            "range": 2.142
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-28",
+      "name": "near-28",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.524,
+              0.832,
+              -1.399
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.913,
+            "range": 1.791
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-29",
+      "name": "near-29",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.307,
+              0.396,
+              -1.717
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.568,
+            "range": 1.762
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-30",
+      "name": "near-30",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4.706,
+              0.647,
+              -1.083
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.581,
+            "range": 2.352
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-31",
+      "name": "near-31",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.872,
+              0.435,
+              -1.212
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.97,
+            "range": 2.187
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-32",
+      "name": "near-32",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              7.495,
+              1.048,
+              -1.126
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.944,
+            "range": 2.477
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-33",
+      "name": "near-33",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -8.726,
+              1.093,
+              1.038
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.89,
+            "range": 2.574
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-34",
+      "name": "near-34",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.806,
+              1.091,
+              0.816
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.886,
+            "range": 2.216
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-35",
+      "name": "near-35",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5.479,
+              0.888,
+              1.079
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.839,
+            "range": 2.408
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-36",
+      "name": "near-36",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.71,
+              0.776,
+              0.527
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.674,
+            "range": 2.443
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-37",
+      "name": "near-37",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.491,
+              0.661,
+              0.704
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.569,
+            "range": 2.536
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-38",
+      "name": "near-38",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.006,
+              1.004,
+              1.112
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.847,
+            "range": 2.139
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-39",
+      "name": "near-39",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.907,
+              0.37,
+              1.112
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.856,
+            "range": 1.914
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-40",
+      "name": "near-40",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.42,
+              0.572,
+              0.575
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.749,
+            "range": 1.996
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-41",
+      "name": "near-41",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.541,
+              0.534,
+              1.023
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.736,
+            "range": 2.584
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-42",
+      "name": "near-42",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              6.78,
+              1.053,
+              1.275
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.553,
+            "range": 2.361
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-43",
+      "name": "near-43",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              8.952,
+              0.554,
+              0.652
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.626,
+            "range": 1.944
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-44",
+      "name": "near-44",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -9.69,
+              0.438,
+              2.877
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.963,
+            "range": 2.552
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-45",
+      "name": "near-45",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -7.63,
+              0.798,
+              2.917
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.825,
+            "range": 2.476
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-46",
+      "name": "near-46",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5.655,
+              0.862,
+              2.884
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.506,
+            "range": 2.559
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-47",
+      "name": "near-47",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.77,
+              0.652,
+              2.721
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.657,
+            "range": 2.022
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-48",
+      "name": "near-48",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.249,
+              0.949,
+              2.767
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.967,
+            "range": 1.78
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-49",
+      "name": "near-49",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.032,
+              0.779,
+              3.093
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 1,
+            "range": 2.333
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-50",
+      "name": "near-50",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.276,
+              0.736,
+              3.256
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.663,
+            "range": 2.517
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-51",
+      "name": "near-51",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4.011,
+              1.073,
+              3.148
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.773,
+            "range": 1.949
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-52",
+      "name": "near-52",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              6.034,
+              0.547,
+              3.026
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.997,
+            "range": 1.626
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-53",
+      "name": "near-53",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              7.701,
+              0.697,
+              3.297
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.951,
+            "range": 1.841
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-54",
+      "name": "near-54",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              9.864,
+              0.988,
+              2.419
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.794,
+            "range": 2.459
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-55",
+      "name": "near-55",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -11.265,
+              0.753,
+              4.615
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.993,
+            "range": 1.897
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-56",
+      "name": "near-56",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -8.932,
+              0.558,
+              4.632
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.695,
+            "range": 1.607
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-57",
+      "name": "near-57",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.566,
+              0.722,
+              4.538
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.816,
+            "range": 2.44
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-58",
+      "name": "near-58",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4.202,
+              0.968,
+              4.564
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.944,
+            "range": 2.333
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-59",
+      "name": "near-59",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.039,
+              0.476,
+              5.01
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.965,
+            "range": 2.392
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-60",
+      "name": "near-60",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.111,
+              0.618,
+              5.025
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.877,
+            "range": 1.958
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-61",
+      "name": "near-61",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.956,
+              0.363,
+              4.884
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.856,
+            "range": 1.704
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-62",
+      "name": "near-62",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4.685,
+              0.949,
+              4.579
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.865,
+            "range": 2.271
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-63",
+      "name": "near-63",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              6.841,
+              1.018,
+              4.885
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.538,
+            "range": 2.546
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-64",
+      "name": "near-64",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              9.084,
+              0.533,
+              5.153
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.677,
+            "range": 2.274
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-65",
+      "name": "near-65",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              11.125,
+              1.062,
+              5.107
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.904,
+            "range": 1.792
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-66",
+      "name": "near-66",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -11.903,
+              0.961,
+              6.941
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.901,
+            "range": 2.49
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-67",
+      "name": "near-67",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -9.402,
+              0.714,
+              7.16
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.629,
+            "range": 1.695
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-68",
+      "name": "near-68",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.97,
+              0.928,
+              6.995
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.786,
+            "range": 2.082
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-69",
+      "name": "near-69",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4.695,
+              0.452,
+              7.253
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.629,
+            "range": 2.38
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-70",
+      "name": "near-70",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.208,
+              0.762,
+              7.352
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.536,
+            "range": 2.356
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-71",
+      "name": "near-71",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.191,
+              0.898,
+              7.271
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.616,
+            "range": 2.065
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-72",
+      "name": "near-72",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.165,
+              0.901,
+              6.647
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.793,
+            "range": 2.256
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-73",
+      "name": "near-73",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4.988,
+              1.061,
+              6.638
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.591,
+            "range": 1.801
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-74",
+      "name": "near-74",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              7.123,
+              0.821,
+              6.817
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.865,
+            "range": 2.545
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-75",
+      "name": "near-75",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              9.579,
+              0.811,
+              7.065
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.636,
+            "range": 2.197
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-76",
+      "name": "near-76",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              11.862,
+              0.641,
+              6.865
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.875,
+            "range": 1.827
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-77",
+      "name": "near-77",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -13.491,
+              0.937,
+              8.78
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.879,
+            "range": 1.723
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-78",
+      "name": "near-78",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -10.338,
+              0.526,
+              9.16
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.673,
+            "range": 2.128
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-79",
+      "name": "near-79",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -7.712,
+              0.517,
+              9
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.654,
+            "range": 2.357
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-80",
+      "name": "near-80",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5.21,
+              0.551,
+              9.095
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.654,
+            "range": 2.497
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-81",
+      "name": "near-81",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.52,
+              0.568,
+              9.259
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.818,
+            "range": 1.783
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-82",
+      "name": "near-82",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.197,
+              0.78,
+              9.057
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.514,
+            "range": 2.515
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-83",
+      "name": "near-83",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.391,
+              0.649,
+              9.554
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.655,
+            "range": 1.818
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-84",
+      "name": "near-84",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.378,
+              0.684,
+              9.639
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.914,
+            "range": 2.349
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-85",
+      "name": "near-85",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              8.157,
+              0.482,
+              9.332
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.875,
+            "range": 2.192
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-86",
+      "name": "near-86",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              10.46,
+              1.068,
+              8.846
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.873,
+            "range": 2.264
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-87",
+      "name": "near-87",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              13.334,
+              0.471,
+              9.363
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.84,
+            "range": 1.654
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-88",
+      "name": "near-88",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -14.31,
+              0.823,
+              10.98
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.521,
+            "range": 2.53
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-89",
+      "name": "near-89",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -11.471,
+              0.641,
+              11.704
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.789,
+            "range": 2.1
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-90",
+      "name": "near-90",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -8.565,
+              0.41,
+              11.504
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.547,
+            "range": 2.596
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-91",
+      "name": "near-91",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5.646,
+              0.807,
+              10.877
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.534,
+            "range": 1.764
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-92",
+      "name": "near-92",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.113,
+              1.066,
+              11.301
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.697,
+            "range": 1.712
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-93",
+      "name": "near-93",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.027,
+              0.996,
+              11.746
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.939,
+            "range": 1.749
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-94",
+      "name": "near-94",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.686,
+              0.545,
+              10.94
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.716,
+            "range": 2.515
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-95",
+      "name": "near-95",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.449,
+              0.765,
+              11.605
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.568,
+            "range": 1.642
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-96",
+      "name": "near-96",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              8.517,
+              0.909,
+              11.492
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.61,
+            "range": 2.334
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-97",
+      "name": "near-97",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              11.406,
+              0.612,
+              10.957
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.556,
+            "range": 2.356
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-98",
+      "name": "near-98",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              14.522,
+              0.419,
+              11.579
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.773,
+            "range": 2.367
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-99",
+      "name": "near-99",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -15.519,
+              1.074,
+              13.131
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.863,
+            "range": 2.448
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-100",
+      "name": "near-100",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -12.582,
+              0.481,
+              13.318
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.646,
+            "range": 2.392
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-101",
+      "name": "near-101",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -9.498,
+              0.643,
+              13.452
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.83,
+            "range": 2.185
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-102",
+      "name": "near-102",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.389,
+              0.872,
+              13.619
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.862,
+            "range": 2.56
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-103",
+      "name": "near-103",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.885,
+              1.067,
+              13.213
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.733,
+            "range": 1.882
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-104",
+      "name": "near-104",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.135,
+              0.746,
+              13.664
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.854,
+            "range": 1.839
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-105",
+      "name": "near-105",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.887,
+              0.682,
+              13.82
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.935,
+            "range": 2.432
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-106",
+      "name": "near-106",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              6.159,
+              0.937,
+              13.658
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.935,
+            "range": 2.455
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-107",
+      "name": "near-107",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              9.084,
+              0.729,
+              13.211
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.82,
+            "range": 1.87
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-108",
+      "name": "near-108",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              12.458,
+              0.732,
+              13.433
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.671,
+            "range": 1.908
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-109",
+      "name": "near-109",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              15.579,
+              0.48,
+              13.033
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.956,
+            "range": 1.732
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-0",
+      "name": "crowd-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.6,
+              1,
+              2
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-1",
+      "name": "crowd-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.978,
+              1.3,
+              1.087
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-2",
+      "name": "crowd-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.982,
+              1.6,
+              1.554
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-3",
+      "name": "crowd-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.14,
+              1.9,
+              1.914
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-4",
+      "name": "crowd-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.471,
+              1,
+              0.771
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-5",
+      "name": "crowd-5",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.171,
+              1.3,
+              2.175
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-6",
+      "name": "crowd-6",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.43,
+              1.6,
+              1.277
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-7",
+      "name": "crowd-7",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.783,
+              1.9,
+              1.076
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-8",
+      "name": "crowd-8",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.936,
+              1,
+              2.42
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-9",
+      "name": "crowd-9",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.997,
+              1.3,
+              0.539
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-10",
+      "name": "crowd-10",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.604,
+              1.6,
+              1.967
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-11",
+      "name": "crowd-11",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.707,
+              1.9,
+              1.847
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-12",
+      "name": "crowd-12",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.988,
+              1,
+              0.445
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-13",
+      "name": "crowd-13",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.326,
+              1.3,
+              2.75
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-14",
+      "name": "crowd-14",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.696,
+              1.6,
+              0.729
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-15",
+      "name": "crowd-15",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.212,
+              1.9,
+              1.321
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-16",
+      "name": "crowd-16",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.542,
+              1,
+              2.616
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-17",
+      "name": "crowd-17",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.662,
+              1.3,
+              -0.019
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-18",
+      "name": "crowd-18",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.486,
+              1.6,
+              2.621
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "crowd-19",
+      "name": "crowd-19",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4.238,
+              1.9,
+              1.423
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 0.35,
+            "range": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-0",
+      "name": "cone-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -8.049,
+              4,
+              -2.748
+            ],
+            "rotation": [
+              0.422809,
+              -0.5766556,
+              0.4776881,
+              0.5104067
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 22.944,
+            "range": 6,
+            "spotAngle": 27.2,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-1",
+      "name": "cone-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5.927,
+              4,
+              -2.946
+            ],
+            "rotation": [
+              0.2594917,
+              0.6967898,
+              -0.5958822,
+              0.3034344
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 20.199,
+            "range": 6,
+            "spotAngle": 27.462,
+            "spotSoftness": 0.426
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-2",
+      "name": "cone-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.442,
+              4,
+              -2.931
+            ],
+            "rotation": [
+              0.6292275,
+              0.042531,
+              -0.0345184,
+              0.7752886
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 22.627,
+            "range": 6,
+            "spotAngle": 36.148,
+            "spotSoftness": 0.224
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-3",
+      "name": "cone-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.889,
+              4,
+              -3.323
+            ],
+            "rotation": [
+              0.3325894,
+              -0.6577067,
+              0.5423233,
+              0.4033504
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 21.28,
+            "range": 6,
+            "spotAngle": 17.626,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-4",
+      "name": "cone-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.252,
+              4,
+              -2.639
+            ],
+            "rotation": [
+              0.5011086,
+              -0.4782509,
+              0.3988061,
+              0.6009326
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 23.246,
+            "range": 6,
+            "spotAngle": 34.475,
+            "spotSoftness": 0.283
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-5",
+      "name": "cone-5",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.214,
+              4,
+              -3.082
+            ],
+            "rotation": [
+              0.4306362,
+              -0.5664863,
+              0.4574611,
+              0.5332683
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 22.213,
+            "range": 6,
+            "spotAngle": 38.668,
+            "spotSoftness": 0.402
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-6",
+      "name": "cone-6",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.64,
+              4,
+              -2.918
+            ],
+            "rotation": [
+              0.5434665,
+              0.390313,
+              -0.3151767,
+              0.6730257
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 22.371,
+            "range": 6,
+            "spotAngle": 17.878,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-7",
+      "name": "cone-7",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              7.909,
+              4,
+              -2.822
+            ],
+            "rotation": [
+              0.6097401,
+              0.3136046,
+              -0.285587,
+              0.6695589
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 22.602,
+            "range": 6,
+            "spotAngle": 17.874,
+            "spotSoftness": 0.206
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-8",
+      "name": "cone-8",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -7.838,
+              4,
+              0.128
+            ],
+            "rotation": [
+              0.2169691,
+              0.7454553,
+              -0.5602459,
+              0.288696
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 23.003,
+            "range": 6,
+            "spotAngle": 34.492,
+            "spotSoftness": 0.486
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-9",
+      "name": "cone-9",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5.682,
+              4,
+              0.768
+            ],
+            "rotation": [
+              0.150838,
+              -0.7623802,
+              0.5993414,
+              0.1918704
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 23.427,
+            "range": 6,
+            "spotAngle": 37.567,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-10",
+      "name": "cone-10",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.514,
+              4,
+              0.766
+            ],
+            "rotation": [
+              0.5848663,
+              -0.3661108,
+              0.3332592,
+              0.6425205
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 24.595,
+            "range": 6,
+            "spotAngle": 20.333,
+            "spotSoftness": 0.808
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-11",
+      "name": "cone-11",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.203,
+              4,
+              0.004
+            ],
+            "rotation": [
+              0.6344298,
+              -0.0685163,
+              0.0566108,
+              0.7678539
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 25.928,
+            "range": 6,
+            "spotAngle": 23.596,
+            "spotSoftness": 0.539
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-12",
+      "name": "cone-12",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.037,
+              4,
+              0.783
+            ],
+            "rotation": [
+              0.1505649,
+              -0.768071,
+              0.5908356,
+              0.1957305
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 24.066,
+            "range": 6,
+            "spotAngle": 17.287,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-13",
+      "name": "cone-13",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.661,
+              4,
+              0.303
+            ],
+            "rotation": [
+              0.0407586,
+              -0.7844923,
+              0.6166212,
+              0.0518549
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 23.502,
+            "range": 6,
+            "spotAngle": 33.972,
+            "spotSoftness": 0.619
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-14",
+      "name": "cone-14",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.497,
+              4,
+              0.681
+            ],
+            "rotation": [
+              0.5802287,
+              0.272734,
+              -0.2147889,
+              0.7367608
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 25.494,
+            "range": 6,
+            "spotAngle": 23.984,
+            "spotSoftness": 0.651
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-15",
+      "name": "cone-15",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              8.147,
+              4,
+              0.454
+            ],
+            "rotation": [
+              0.177515,
+              -0.752767,
+              0.5924108,
+              0.2255656
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 18.267,
+            "range": 6,
+            "spotAngle": 34.478,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-16",
+      "name": "cone-16",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -8.292,
+              4,
+              3.785
+            ],
+            "rotation": [
+              0.6434558,
+              -0.0516477,
+              0.0435846,
+              0.7624943
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 23.463,
+            "range": 6,
+            "spotAngle": 17.157,
+            "spotSoftness": 0.821
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-17",
+      "name": "cone-17",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5.566,
+              4,
+              3.427
+            ],
+            "rotation": [
+              0.547384,
+              0.4006252,
+              -0.3354647,
+              0.6537076
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 21.24,
+            "range": 6,
+            "spotAngle": 18.647,
+            "spotSoftness": 0.6
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-18",
+      "name": "cone-18",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.583,
+              4,
+              3.439
+            ],
+            "rotation": [
+              0.0100062,
+              -0.770521,
+              0.6372213,
+              0.0120994
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 23.161,
+            "range": 6,
+            "spotAngle": 18.62,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-19",
+      "name": "cone-19",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.31,
+              4,
+              3.761
+            ],
+            "rotation": [
+              0.2343531,
+              -0.7356598,
+              0.5541616,
+              0.311108
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 24.893,
+            "range": 6,
+            "spotAngle": 23.909,
+            "spotSoftness": 0.744
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-20",
+      "name": "cone-20",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.289,
+              4,
+              4.049
+            ],
+            "rotation": [
+              0.2738334,
+              0.6718883,
+              -0.6211696,
+              0.296192
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 25.39,
+            "range": 6,
+            "spotAngle": 22.398,
+            "spotSoftness": 0.531
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-21",
+      "name": "cone-21",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.355,
+              4,
+              3.626
+            ],
+            "rotation": [
+              0.5723545,
+              0.2401815,
+              -0.1801537,
+              0.7630647
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 22.969,
+            "range": 6,
+            "spotAngle": 42.525,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-22",
+      "name": "cone-22",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.505,
+              4,
+              3.626
+            ],
+            "rotation": [
+              0.3892666,
+              0.6106664,
+              -0.4933771,
+              0.481806
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 22.22,
+            "range": 6,
+            "spotAngle": 21.629,
+            "spotSoftness": 0.577
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-23",
+      "name": "cone-23",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              8.053,
+              4,
+              3.521
+            ],
+            "rotation": [
+              0.387533,
+              -0.6043623,
+              0.5516336,
+              0.424576
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 23.497,
+            "range": 6,
+            "spotAngle": 30.243,
+            "spotSoftness": 0.811
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-24",
+      "name": "cone-24",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -8.076,
+              4,
+              7.304
+            ],
+            "rotation": [
+              0.5988263,
+              0.3080047,
+              -0.2676415,
+              0.6891358
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 19.423,
+            "range": 6,
+            "spotAngle": 23.044,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-25",
+      "name": "cone-25",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5.928,
+              4,
+              7.016
+            ],
+            "rotation": [
+              0.5891205,
+              0.1828804,
+              -0.1390725,
+              0.7746939
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 21.809,
+            "range": 6,
+            "spotAngle": 26.769,
+            "spotSoftness": 0.216
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-26",
+      "name": "cone-26",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.358,
+              4,
+              7.417
+            ],
+            "rotation": [
+              0.5068823,
+              0.4889592,
+              -0.4543682,
+              0.5454712
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 20.023,
+            "range": 6,
+            "spotAngle": 30.097,
+            "spotSoftness": 0.822
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-27",
+      "name": "cone-27",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.115,
+              4,
+              7.128
+            ],
+            "rotation": [
+              0.0239487,
+              -0.7611691,
+              0.6474994,
+              0.0281529
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 23,
+            "range": 6,
+            "spotAngle": 42.916,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-28",
+      "name": "cone-28",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.249,
+              4,
+              7.587
+            ],
+            "rotation": [
+              0.5012174,
+              0.455108,
+              -0.3533161,
+              0.6456203
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 24.173,
+            "range": 6,
+            "spotAngle": 24.078,
+            "spotSoftness": 0.277
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-29",
+      "name": "cone-29",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.186,
+              4,
+              6.833
+            ],
+            "rotation": [
+              0.4998166,
+              0.4602744,
+              -0.3597651,
+              0.6394528
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 21.819,
+            "range": 6,
+            "spotAngle": 32.905,
+            "spotSoftness": 0.634
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-30",
+      "name": "cone-30",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.565,
+              4,
+              7.572
+            ],
+            "rotation": [
+              0.4551799,
+              -0.5356777,
+              0.4309213,
+              0.5658334
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 22.188,
+            "range": 6,
+            "spotAngle": 35.665,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-31",
+      "name": "cone-31",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              7.879,
+              4,
+              7.312
+            ],
+            "rotation": [
+              0.6098121,
+              0.1385436,
+              -0.109346,
+              0.7726438
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 20.322,
+            "range": 6,
+            "spotAngle": 20.398,
+            "spotSoftness": 0.546
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-32",
+      "name": "cone-32",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -7.944,
+              4,
+              10.536
+            ],
+            "rotation": [
+              0.4056726,
+              0.5931024,
+              -0.5158796,
+              0.4663984
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 22.952,
+            "range": 6,
+            "spotAngle": 20.531,
+            "spotSoftness": 0.542
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-33",
+      "name": "cone-33",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6.047,
+              4,
+              10.637
+            ],
+            "rotation": [
+              0.4044055,
+              -0.5951629,
+              0.5055069,
+              0.4761303
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 21.119,
+            "range": 6,
+            "spotAngle": 22.299,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-34",
+      "name": "cone-34",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.54,
+              4,
+              10.543
+            ],
+            "rotation": [
+              0.1193505,
+              -0.7737723,
+              0.6029712,
+              0.1531584
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 20.133,
+            "range": 6,
+            "spotAngle": 22.259,
+            "spotSoftness": 0.349
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-35",
+      "name": "cone-35",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.074,
+              4,
+              10.371
+            ],
+            "rotation": [
+              0.2196863,
+              0.7225064,
+              -0.5997313,
+              0.2646598
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 22.144,
+            "range": 6,
+            "spotAngle": 40.23,
+            "spotSoftness": 0.744
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-36",
+      "name": "cone-36",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.257,
+              4,
+              10.951
+            ],
+            "rotation": [
+              0.5905049,
+              -0.279777,
+              0.2289725,
+              0.7215264
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 21.105,
+            "range": 6,
+            "spotAngle": 18.558,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-37",
+      "name": "cone-37",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.399,
+              4,
+              10.55
+            ],
+            "rotation": [
+              0.6419793,
+              -0.0347185,
+              0.0291208,
+              0.7653817
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 19.596,
+            "range": 6,
+            "spotAngle": 36.487,
+            "spotSoftness": 0.785
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-38",
+      "name": "cone-38",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.73,
+              4,
+              10.367
+            ],
+            "rotation": [
+              0.2471274,
+              0.7293749,
+              -0.5457711,
+              0.330264
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 19.936,
+            "range": 6,
+            "spotAngle": 19.546,
+            "spotSoftness": 0.875
+          }
+        }
+      ]
+    },
+    {
+      "id": "cone-39",
+      "name": "cone-39",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              8.252,
+              4,
+              10.806
+            ],
+            "rotation": [
+              0.5570343,
+              0.4227732,
+              -0.3955015,
+              0.5954445
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 25.018,
+            "range": 6,
+            "spotAngle": 29.69,
+            "spotSoftness": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "id": "behind-0",
+      "name": "behind-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5.6,
+              2.2,
+              -10
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 6,
+            "range": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "behind-1",
+      "name": "behind-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4,
+              2.2,
+              -11
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 6,
+            "range": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "behind-2",
+      "name": "behind-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.4,
+              2.2,
+              -12
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 6,
+            "range": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "behind-3",
+      "name": "behind-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.8,
+              2.2,
+              -10
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 6,
+            "range": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "behind-4",
+      "name": "behind-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.8,
+              2.2,
+              -11
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 6,
+            "range": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "behind-5",
+      "name": "behind-5",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.4,
+              2.2,
+              -12
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 6,
+            "range": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "behind-6",
+      "name": "behind-6",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4,
+              2.2,
+              -10
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 6,
+            "range": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "behind-7",
+      "name": "behind-7",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.6,
+              2.2,
+              -11
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 6,
+            "range": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "behind-8",
+      "name": "behind-8",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.75,
+              3,
+              -11
+            ],
+            "rotation": [
+              0.1424897,
+              -0.0880142,
+              0.0127218,
+              0.9857933
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 30,
+            "range": 16,
+            "spotAngle": 26,
+            "spotSoftness": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "behind-9",
+      "name": "behind-9",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.25,
+              3,
+              -11
+            ],
+            "rotation": [
+              0.1449036,
+              -0.0296431,
+              0.0043432,
+              0.9889921
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 30,
+            "range": 16,
+            "spotAngle": 26,
+            "spotSoftness": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "behind-10",
+      "name": "behind-10",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.25,
+              3,
+              -11
+            ],
+            "rotation": [
+              0.1449036,
+              0.0296431,
+              -0.0043432,
+              0.9889921
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 30,
+            "range": 16,
+            "spotAngle": 26,
+            "spotSoftness": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "behind-11",
+      "name": "behind-11",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.75,
+              3,
+              -11
+            ],
+            "rotation": [
+              0.1424897,
+              0.0880142,
+              -0.0127218,
+              0.9857933
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 30,
+            "range": 16,
+            "spotAngle": 26,
+            "spotSoftness": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "out-0",
+      "name": "out-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -11,
+              1.5,
+              -15
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 4,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "out-1",
+      "name": "out-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -9,
+              1.5,
+              -18
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 4,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "out-2",
+      "name": "out-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -7,
+              1.5,
+              -21
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 4,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "out-3",
+      "name": "out-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5,
+              1.5,
+              -24
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 4,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "out-4",
+      "name": "out-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3,
+              1.5,
+              -15
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 4,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "out-5",
+      "name": "out-5",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1,
+              1.5,
+              -18
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 4,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "out-6",
+      "name": "out-6",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1,
+              1.5,
+              -21
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "intensity": 4,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "out-7",
+      "name": "out-7",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3,
+              1.5,
+              -24
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.9,
+              0.4,
+              1,
+              1
+            ],
+            "intensity": 4,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "out-8",
+      "name": "out-8",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5,
+              1.5,
+              -15
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 4,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "out-9",
+      "name": "out-9",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              7,
+              1.5,
+              -18
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 4,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "out-10",
+      "name": "out-10",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              9,
+              1.5,
+              -21
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 4,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "out-11",
+      "name": "out-11",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              11,
+              1.5,
+              -24
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 4,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "endless-0",
+      "name": "endless-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -12.5,
+              3,
+              15.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.8,
+              0.3,
+              1
+            ],
+            "intensity": 3,
+            "range": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "endless-1",
+      "name": "endless-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -7.5,
+              3,
+              15.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 3,
+            "range": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "endless-2",
+      "name": "endless-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.5,
+              3,
+              15.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 3,
+            "range": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "endless-3",
+      "name": "endless-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.5,
+              3,
+              15.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.4,
+              0.95,
+              1,
+              1
+            ],
+            "intensity": 3,
+            "range": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "endless-4",
+      "name": "endless-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              7.5,
+              3,
+              15.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.35,
+              0.5,
+              1,
+              1
+            ],
+            "intensity": 3,
+            "range": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "endless-5",
+      "name": "endless-5",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              12.5,
+              3,
+              15.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 3,
+            "range": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "scale": [
+              5,
+              1,
+              5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/stone.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall",
+      "name": "wall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3,
+              17.5
+            ],
+            "scale": [
+              36,
+              6,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/stone.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ball-0",
+      "name": "ball-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.9,
+              0.5,
+              -1.5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/stone.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ball-1",
+      "name": "ball-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.6,
+              0.5,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/gloss.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ball-2",
+      "name": "ball-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.4,
+              0.5,
+              3.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/stone.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ball-3",
+      "name": "ball-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4,
+              0.5,
+              2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/gloss.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-0",
+      "name": "post-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4.5,
+              1,
+              6
+            ],
+            "scale": [
+              0.6,
+              2,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/stone.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-1",
+      "name": "post-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.8,
+              1,
+              7.7
+            ],
+            "rotation": [
+              0,
+              0.2164396,
+              0,
+              0.976296
+            ],
+            "scale": [
+              0.6,
+              2,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gloss.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-2",
+      "name": "post-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.6,
+              1,
+              9.4
+            ],
+            "rotation": [
+              0,
+              0.4226183,
+              0,
+              0.9063078
+            ],
+            "scale": [
+              0.6,
+              2,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/stone.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-3",
+      "name": "post-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4.8,
+              1,
+              11.1
+            ],
+            "rotation": [
+              0,
+              0.6087614,
+              0,
+              0.7933533
+            ],
+            "scale": [
+              0.6,
+              2,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gloss.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}
