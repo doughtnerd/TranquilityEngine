@@ -182,7 +182,7 @@ fn a_first_map_has_the_studio_in_its_place_until_it_is_whole() {
     let mut scene = Scene::new();
     scene.settings.environment_image = scene.panorama([0x4000, 0x3c00, 0x3800]); // 2, 1 and a half
     let (studio, _) = scene.until(128);
-    assert_eq!(studio.intensity, 0.4);
+    assert_eq!((studio.intensity, studio.of_map), (0.4, false));
     let mut frames = 0;
     let light = loop {
         frames += 1;
@@ -193,7 +193,7 @@ fn a_first_map_has_the_studio_in_its_place_until_it_is_whole() {
         assert_eq!(light, studio, "frame {frames}");
         assert!(frames < 100);
     };
-    assert_eq!((light.intensity, light.last_level), (1.0, 8));
+    assert_eq!((light.intensity, light.last_level, light.of_map), (1.0, 8, true));
     assert_eq!(scene.side_of(light.cube.unwrap().0), 256);
     for (got, want) in light.harmonics.evaluate([0.6, 0.0, 0.8]).into_iter().zip([2.0, 1.0, 0.5]) {
         assert!((got - want).abs() < 1e-3 * want, "{got} for {want}");

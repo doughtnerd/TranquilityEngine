@@ -184,6 +184,14 @@ describe("readOpenExr", () => {
     await expect(readOpenExr(long)).rejects.toThrow("cut short");
     long.writeInt32LE(-8, window(long) - 4);
     await expect(readOpenExr(long)).rejects.toThrow("cut short");
+    // blocks laid over each other, each of which holds the next ones' heads: 16 KB of rows said to be in 1 KB
+    const rows = 64, over = exr({ width: rows, height: rows, channels: { B: "half", G: "half", R: "half" } }), first = tableAt(over) + rows * 8;
+    for (let y = 0; y < rows; y++) {
+      over.writeBigUInt64LE(BigInt(first + y * 8), tableAt(over) + y * 8);
+      over.writeInt32LE(y, first + y * 8);
+      over.writeInt32LE(rows * 6, first + y * 8 + 4);
+    }
+    await expect(readOpenExr(over.subarray(0, first + rows * 8 + rows * 6))).rejects.toThrow("cut short");
     // a bomb: a small block that unpacks to megabytes is stopped at its rows
     const bomb = exr({ compression: ZIPS, width: 8192, height: 1, value: () => 1 }), start = Number(bomb.readBigUInt64LE(tableAt(bomb))) + 8;
     const packed = deflateSync(Buffer.alloc(1 << 24));

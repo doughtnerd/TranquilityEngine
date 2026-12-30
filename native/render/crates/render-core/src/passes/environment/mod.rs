@@ -90,6 +90,9 @@ pub struct EnvironmentLight {
     /// Texels a face, and the cube's last level.
     pub side: u32,
     pub last_level: u32,
+    /// The cube is the map's, not the studio's: the skybox is drawn of it alone (`environment_flags::SKYBOX`), and so
+    /// not while a first map is filtered.
+    pub of_map: bool,
 }
 
 impl EnvironmentLight {
@@ -156,6 +159,7 @@ impl EnvironmentState {
             turn,
             side: shown.side,
             last_level: shown.last_level,
+            of_map: shown.of != Of::Studio,
         }
     }
 
