@@ -112,10 +112,17 @@ const TEXTURES: [Source; 11] = [
         Some((names::SHADOW_CASCADES, LAYERS)),
         Absent::Far,
     ),
-    // The local maps are drawn a size class each (`names::SHADOW_SPOT`, `SHADOW_POINT`) and read by nothing: the task
-    // that lights with them (D9a) makes them one array a kind and names it here.
-    source(bind::SPOT_SHADOWS, None, Absent::Far),
-    source(bind::POINT_SHADOWS, None, Absent::Far),
+    // the local maps: an array a kind, a point light's a cube
+    source(
+        bind::SPOT_SHADOWS,
+        Some((names::SHADOW_SPOT, LAYERS)),
+        Absent::Far,
+    ),
+    source(
+        bind::POINT_SHADOWS,
+        Some((names::SHADOW_POINT, Subresource::cubes(0, 0))),
+        Absent::Far,
+    ),
     // the environment is filtered outside the graph: `Given::sky_cube`
     source(bind::SKY_CUBE, None, Absent::Black),
     source(

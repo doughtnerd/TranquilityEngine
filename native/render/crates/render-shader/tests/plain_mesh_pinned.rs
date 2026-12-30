@@ -27,13 +27,21 @@ const GEOMETRY_ALL: u64 = 0x4995_f789_bcaa_961d;
 /// The same for the colour pass's text. Seam S3 of milestone CM4 pinned it again (from `0x1961_e2f8_e687_7fcd`), and
 /// [`SCENE_WITH_CODE`] with it (from `0xde23_09c0_32d6_9f1f`): the frame's lighting group and its chunks are text of
 /// every colour module (`tests/colour_fragment.rs` shows that the fragment answers what it did).
-const COLOUR_ALL: u64 = 0xab09_5fb2_f971_ccb5;
+///
+/// Task D9s of milestone CM4 pinned both again (from `0xab09_5fb2_f971_ccb5` and `0xa893_78b7_94b4_f9ef`) for one
+/// chunk of the colour texts, `lighting/local_shadows.wgsl`: the local lights' receiver where a stand-in was.
+const COLOUR_ALL: u64 = 0x28ff_9142_0528_bd45;
 /// The geometry and colour texts of [`code_variants`] with [`SCENE_CODE`] placed, in that order.
-const SCENE_WITH_CODE: u64 = 0xa893_78b7_94b4_f9ef;
+const SCENE_WITH_CODE: u64 = 0x11d3_d2f0_e7c2_f415;
 /// Both casters' texts, the cascades' first, for every set of their names, each after its set (2 bytes, LE).
-const CASTERS_ALL: u64 = 0xe1b4_68c4_2910_dc7d;
+///
+/// Task D9s of milestone CM4 pinned this and [`CASTERS_WITH_CODE`] again (from `0xe1b4_68c4_2910_dc7d` and
+/// `0xebcb_5527_ed4c_4e48`) for the local caster's own text, not for a kind: a local map holds the projected depth of
+/// both kinds of light with no bias of its own (ruling R162), so the caster's distance, its normal bias, its colour
+/// target and its discard over a kept layer are gone.
+const CASTERS_ALL: u64 = 0x1740_2e04_519b_e6d9;
 /// Both casters' texts of [`CASTER_CODE_SETS`] and [`LOCAL_CODE_SETS`] with [`CASTER_CODE`] placed.
-const CASTERS_WITH_CODE: u64 = 0xebcb_5527_ed4c_4e48;
+const CASTERS_WITH_CODE: u64 = 0x3742_49a6_3bd2_83bd;
 
 /// A material's code in every vertex slot of the scene templates, with a varying of its own read in the fragment
 /// stage (so `SLOTS_VERTEX`, `SLOTS_SURFACE` and `SLOTS_OWN` all hold).
@@ -99,7 +107,7 @@ fn code_variants() -> Vec<GeometryVariant> {
 }
 
 const CASTER_NAMES: [&str; 7] = ["NORMAL", "CUTOUT", "CLAMP", "FADE", "TURN", "HASHED", "FRAGMENT"];
-const LOCAL_NAMES: [&str; 8] = ["NORMAL", "CUTOUT", "FADE", "TURN", "HASHED", "POINT", "OVER", "FRAGMENT"];
+const LOCAL_NAMES: [&str; 6] = ["NORMAL", "CUTOUT", "FADE", "TURN", "HASHED", "FRAGMENT"];
 
 /// The cascades' caster's sets the code is composed into (a material with code has `ATTRIBUTES` where it reads the
 /// mesh's streams).
@@ -116,9 +124,9 @@ const LOCAL_CODE_SETS: [&[&str]; 7] = [
     &[],
     &["NORMAL"],
     &["NORMAL", "CUTOUT", "FRAGMENT"],
-    &["NORMAL", "CUTOUT", "TURN", "FADE", "HASHED", "POINT", "OVER", "FRAGMENT"],
+    &["NORMAL", "CUTOUT", "TURN", "FADE", "HASHED", "FRAGMENT"],
     &["NORMAL", "ATTRIBUTES", "UV", "TANGENT", "UV2"],
-    &["NORMAL", "CUTOUT", "ATTRIBUTES", "TANGENT", "UV2", "POINT", "FRAGMENT"],
+    &["NORMAL", "CUTOUT", "ATTRIBUTES", "TANGENT", "UV2", "FRAGMENT"],
     &["CUTOUT", "FADE", "ATTRIBUTES", "UV2", "FRAGMENT"],
 ];
 
