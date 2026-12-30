@@ -124,7 +124,7 @@ fn kinds_of(scene: &mut Scene, late: bool) -> render_core::kinds![Late; BuiltIn]
         Late {
             vertices: take(scene, "vertices", 16 * 12, VERTEX),
             indices: take(scene, "indices", 16 * 2, INDEX),
-            instances: take(scene, "instances", 144, STORAGE),
+            instances: take(scene, "instances", 160, STORAGE),
             late,
         },
         BuiltIn::default(),

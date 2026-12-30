@@ -1,6 +1,6 @@
 //! F5's constants (`render_shader::colour`): what the colour pass draws `colour.wgsl` by, checked against naga's
 //! reflection of the composed module (validated as `tests/naga.rs` does: every check, every capability); the
-//! `Lighting` block's bytes for one hand-computed input; the shadow receiver's `Shadows` block (seam S0a of milestone
+//! `Lighting` row's layout and bytes; the shadow receiver's `Shadows` block (seam S0a of milestone
 //! CM2) by its offsets and a packed input; Babylon's BRDF table's length and a few texels decoded by hand from the PNG's
 //! bytes.
 
@@ -9,13 +9,14 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{
     AddressSpace, Binding, ImageClass, ImageDimension, Module, ScalarKind, ShaderStage, TypeInner,
 };
-use render_shader::colour::{
-    bind, brdf, compose, entry, lighting_offset, pack_lighting, pack_shadows, shadows_offset,
-    stage, sun_shadow_of, BindingKind, LightingInputs, ShadowLightInputs, ShadowsInputs,
-    GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, MODULE, SHADOWS_BYTES, SHADOW_CASCADES, SHADOW_LIGHTS,
-    SHADOW_LIGHT_BYTES, SOURCE,
+use render_shader::colour::{compose, entry, LIBRARY, MODULE, SOURCE};
+use render_shader::geometry::{GeometryVariant, TargetFormat};
+use render_shader::lighting::{
+    bind, brdf, flag, pack_shadows, shadows_offset, stage, sun_shadow_of, BindingKind, Dimension, EnvironmentLight, LightingRow,
+    ShadowLightInputs, ShadowsInputs, Sun, Texel, ABSENT_LAYER, FRAME_TEXTURES,
+    GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, SHADOWS_BYTES, SHADOW_CASCADES,
+    SHADOW_LIGHTS, SHADOW_LIGHT_BYTES,
 };
-use render_shader::geometry::{self, GeometryVariant, TargetFormat};
 use render_shader::COLOUR_SOURCE;
 
 /// A few variants: none, opaque with every map, a cutout, two-sided with vertex colours, every bit.
@@ -49,7 +50,7 @@ fn the_module_is_the_colour_source_composed_with_the_template() {
             "colour",
             COLOUR_SOURCE,
             &variant.defines(),
-            &[(geometry::MODULE, geometry::SOURCE)][..],
+            &LIBRARY[..],
         )
         .unwrap();
         assert_eq!(
@@ -105,44 +106,42 @@ fn group_three_reflects_as_the_constants_say() {
                 .unwrap_or_else(|| panic!("{variant:?}: no binding {}", constant.binding));
             let ty = &module.types[var.ty].inner;
             match constant.kind {
-                BindingKind::Uniform { min_size } => {
+                BindingKind::Uniform { min_size, .. } => {
                     assert_eq!(var.space, AddressSpace::Uniform, "{variant:?}");
                     assert_eq!(
                         layouter[var.ty].size as u64, min_size,
                         "{variant:?}: the uniform's size"
                     );
                 }
-                BindingKind::Texture2dFloat { .. } => assert!(
-                    matches!(
-                        ty,
-                        TypeInner::Image {
-                            dim: ImageDimension::D2,
-                            arrayed: false,
-                            class: ImageClass::Sampled {
-                                kind: ScalarKind::Float,
-                                multi: false
-                            },
-                        }
-                    ),
-                    "{variant:?}: {ty:?}"
-                ),
+                BindingKind::Records => {
+                    let read = AddressSpace::Storage {
+                        access: naga::StorageAccess::LOAD,
+                    };
+                    assert_eq!(var.space, read, "{variant:?}: {}", constant.binding);
+                }
+                BindingKind::Texture { texel, dimension } => {
+                    let sampled = |kind| ImageClass::Sampled { kind, multi: false };
+                    let class = match texel {
+                        Texel::Float => sampled(ScalarKind::Float),
+                        Texel::Depth => ImageClass::Depth { multi: false },
+                        Texel::Uint => sampled(ScalarKind::Uint),
+                    };
+                    let (dim, arrayed) = match dimension {
+                        Dimension::D2 => (ImageDimension::D2, false),
+                        Dimension::D2Array => (ImageDimension::D2, true),
+                        Dimension::Cube => (ImageDimension::Cube, false),
+                        Dimension::CubeArray => (ImageDimension::Cube, true),
+                        Dimension::D3 => (ImageDimension::D3, false),
+                    };
+                    let image = TypeInner::Image { dim, arrayed, class };
+                    assert_eq!(*ty, image, "{variant:?}: {}", constant.binding);
+                }
                 BindingKind::FilteringSampler | BindingKind::NonFilteringSampler => assert!(
                     matches!(ty, TypeInner::Sampler { comparison: false }),
                     "{variant:?}: {ty:?}"
                 ),
                 BindingKind::ComparisonSampler => assert!(
                     matches!(ty, TypeInner::Sampler { comparison: true }),
-                    "{variant:?}: {ty:?}"
-                ),
-                BindingKind::DepthTexture2dArray => assert!(
-                    matches!(
-                        ty,
-                        TypeInner::Image {
-                            dim: ImageDimension::D2,
-                            arrayed: true,
-                            class: ImageClass::Depth { multi: false },
-                        }
-                    ),
                     "{variant:?}: {ty:?}"
                 ),
             }
@@ -163,133 +162,85 @@ fn group_three_reflects_as_the_constants_say() {
                         constant.binding
                     );
                 }
-                // Every binding of group 3 is read by the fragment: the lighting's, and from task D7′ on the shadow
-                // receiver's (3 to 6: the block, the cascades, PCF's comparison sampler, PCSS's blocker search's).
-                if ep.name == entry::FRAGMENT {
-                    assert!(
-                        reads,
-                        "{variant:?}: colour does not read binding {}",
-                        constant.binding
-                    );
-                }
             }
         }
     }
 }
 
+/// The byte of each member of `$struct`, with its name: what naga's members are held to.
+macro_rules! members {
+    ($struct:ty: $($member:ident),+ $(,)?) => {
+        [$((stringify!($member), core::mem::offset_of!($struct, $member))),+]
+    };
+}
+
 #[test]
-fn the_lighting_block_reflects_as_the_offsets_say() {
+fn the_lighting_row_reflects_as_its_struct_is_laid_out() {
+    let row = members!(LightingRow:
+        suns, ambient_direction, ambient_radiance, counts, clusters, cluster_refs, cluster_scale, environment,
+        captures, capture_first, fog_colour, fog, height_fog, height_fog_colour, fog_light, froxels,
+        screen_shadow, screen_indirect, screen_other, rect,
+    );
+    let sun = members!(Sun: direction, radiance, which);
+    let environment = members!(EnvironmentLight: harmonics, turn, levels);
     for bits in VARIANTS {
         let (module, _) = validated(GeometryVariant::new(bits));
         let mut layouter = Layouter::default();
         layouter.update(module.to_ctx()).unwrap();
-        let (handle, ty) = module
-            .types
-            .iter()
-            .find(|(_, t)| t.name.as_deref() == Some("Lighting"))
-            .unwrap();
-        let TypeInner::Struct { members, span } = &ty.inner else {
-            panic!("Lighting is a struct")
+        let held = |name: &str, bytes: usize, wanted: &[(&str, usize)]| {
+            let (_, ty) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some(name)).unwrap();
+            let TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("{name} is a struct")
+            };
+            assert_eq!(*span as usize, bytes, "{name}");
+            let seen: Vec<_> = members.iter().map(|m| (m.name.as_deref().unwrap(), m.offset as usize)).collect();
+            assert_eq!(seen, wanted, "{name}");
         };
-        assert_eq!(*span as usize, LIGHTING_BYTES);
-        assert_eq!(layouter[handle].size as usize, LIGHTING_BYTES);
-        let offset = |name: &str| {
-            members
-                .iter()
-                .find(|m| m.name.as_deref() == Some(name))
-                .unwrap_or_else(|| panic!("no member {name}"))
-                .offset as usize
-        };
-        // Each vec4f member, and the scalars in its w (12 bytes in).
-        assert_eq!(offset("sun_direction"), lighting_offset::SUN_DIRECTION);
-        assert_eq!(offset("sun_direction") + 12, lighting_offset::SUN_RADIUS);
-        assert_eq!(offset("sun_radiance"), lighting_offset::SUN_RADIANCE);
-        assert_eq!(offset("sun_radiance") + 12, lighting_offset::SUN_SPECULAR);
-        assert_eq!(
-            offset("ambient_direction"),
-            lighting_offset::AMBIENT_DIRECTION
-        );
-        assert_eq!(
-            offset("ambient_radiance"),
-            lighting_offset::AMBIENT_RADIANCE
-        );
-        assert_eq!(members.len(), 4);
-        for m in members {
-            assert!(matches!(
-                module.types[m.ty].inner,
-                TypeInner::Vector {
-                    size: naga::VectorSize::Quad,
-                    scalar: naga::Scalar::F32
-                }
-            ));
-        }
+        held("Lighting", LIGHTING_BYTES, &row);
+        held("Sun", core::mem::size_of::<Sun>(), &sun);
+        held("EnvironmentLight", 176, &environment);
     }
 }
 
 #[test]
-fn pack_lighting_writes_the_hand_computed_bytes() {
-    let inputs = LightingInputs {
-        sun_direction: [0.5, -1.0, 0.25],
-        sun_radius: LightingInputs::BABYLON_SUN_RADIUS,
-        sun_radiance: [3.0, 2.5, 2.0],
-        sun_specular: true,
-        ambient_direction: [0.0, 1.0, 0.0],
-        ambient_radiance: [0.2, 0.3, 0.4],
-        sun_shadow: 0,
-    };
-    // Every byte is written: start from a pattern no float below has.
-    let mut out = [0xAA_u8; LIGHTING_BYTES];
-    pack_lighting(&inputs, &mut out);
-    // IEEE single bits, little-endian: 0.5 = 0x3F000000, -1 = 0xBF800000, 0.25 = 0x3E800000, 0.00001 = 0x3727C5AC
-    // (1.31072 × 2^-17: exponent 110 = 0x6E, so 0 01101110 0100111110001011010110 0), 3 = 0x40400000, 2.5 = 0x40200000,
-    // 2 = 0x40000000, 1 = 0x3F800000, 0 = 0, 0.2 = 0x3E4CCCCD, 0.3 = 0x3E99999A, 0.4 = 0x3ECCCCCD.
-    #[rustfmt::skip]
-    let expected: [u8; 64] = [
-        0x00, 0x00, 0x00, 0x3F,  0x00, 0x00, 0x80, 0xBF,  0x00, 0x00, 0x80, 0x3E,  0xAC, 0xC5, 0x27, 0x37,
-        0x00, 0x00, 0x40, 0x40,  0x00, 0x00, 0x20, 0x40,  0x00, 0x00, 0x00, 0x40,  0x00, 0x00, 0x80, 0x3F,
-        0x00, 0x00, 0x00, 0x00,  0x00, 0x00, 0x80, 0x3F,  0x00, 0x00, 0x00, 0x00,  0x00, 0x00, 0x00, 0x00,
-        0xCD, 0xCC, 0x4C, 0x3E,  0x9A, 0x99, 0x99, 0x3E,  0xCD, 0xCC, 0xCC, 0x3E,  0x00, 0x00, 0x00, 0x00,
+fn the_flags_are_the_shaders_constants() {
+    let flags = [
+        ("SPECULAR", flag::SPECULAR),
+        ("ENVIRONMENT", flag::ENVIRONMENT),
+        ("CLUSTERED", flag::CLUSTERED),
+        ("AREA", flag::AREA),
+        ("COOKIES", flag::COOKIES),
+        ("PROFILES", flag::PROFILES),
+        ("LOCAL_SHADOWS", flag::LOCAL_SHADOWS),
+        ("CAPTURES", flag::CAPTURES),
+        ("PROBE_VOLUMES", flag::PROBE_VOLUMES),
+        ("FOG_DISTANCE", flag::FOG_DISTANCE),
+        ("FOG_HEIGHT", flag::FOG_HEIGHT),
+        ("FROXELS", flag::FROXELS),
     ];
-    assert_eq!(out, expected);
+    let (_, text) = LIBRARY.into_iter().find(|(name, _)| *name == "lighting/group").unwrap();
+    let said: Vec<_> = text.lines().filter_map(|line| line.strip_prefix("const LIGHTING_")).collect();
+    let held: Vec<_> = flags.iter().map(|(name, bit)| format!("{name}: u32 = {bit}u;")).collect();
+    assert_eq!(said, held);
+}
 
-    // Without the specular term, w of sun_radiance is 0 and nothing else changes.
-    let mut off = [0xAA_u8; LIGHTING_BYTES];
-    pack_lighting(
-        &LightingInputs {
-            sun_specular: false,
-            ..inputs
-        },
-        &mut off,
-    );
-    assert_eq!(&off[28..32], &[0, 0, 0, 0]);
-    assert_eq!(&off[..28], &expected[..28]);
-    assert_eq!(&off[32..], &expected[32..]);
-
-    // The sun's shadow slot plus one in w of ambient_direction, as an f32 (2 = 0x40000000), at most the block's four
-    // lights; nothing else changes.
-    let mut shadowed = [0xAA_u8; LIGHTING_BYTES];
-    pack_lighting(
-        &LightingInputs {
-            sun_shadow: 2,
-            ..inputs
-        },
-        &mut shadowed,
-    );
-    assert_eq!(lighting_offset::SUN_SHADOW, 44);
-    assert_eq!(&shadowed[44..48], &[0x00, 0x00, 0x00, 0x40]);
-    assert_eq!(&shadowed[..44], &expected[..44]);
-    assert_eq!(&shadowed[48..], &expected[48..]);
-    pack_lighting(
-        &LightingInputs {
-            sun_shadow: 9,
-            ..inputs
-        },
-        &mut shadowed,
-    );
-    assert_eq!(
-        f32::from_le_bytes(shadowed[44..48].try_into().unwrap()),
-        4.0
-    );
+#[test]
+fn a_rows_bytes_are_its_members_little_endian() {
+    let mut row = LightingRow::NONE;
+    row.suns[1].which = [0x0403_0201, 0, 0, 0];
+    row.environment.turn[2] = -1.0;
+    row.rect = [0.0, 0.0, 0.0, 0.5];
+    let bytes = row.bytes();
+    assert_eq!(bytes[48 + 32..][..4], [1, 2, 3, 4]);
+    assert_eq!(bytes[core::mem::offset_of!(LightingRow, environment) + 9 * 16 + 8..][..4], [0, 0, 0x80, 0xBF]);
+    assert_eq!(bytes[LIGHTING_BYTES - 4..], [0, 0, 0, 0x3F]);
+    // a frame with nothing: no light, no flag, no layer
+    let none = LightingRow::NONE;
+    assert_eq!(none.counts, [0; 4]);
+    assert!(none.suns.iter().all(|sun| sun.radiance == [0.0; 4]));
+    for layers in [none.screen_shadow, none.screen_indirect, none.screen_other] {
+        assert_eq!(layers, [ABSENT_LAYER; 4]);
+    }
 }
 
 #[test]
@@ -315,33 +266,28 @@ fn the_suns_shadow_is_the_slot_of_its_row_among_the_lights_in_use() {
 }
 
 #[test]
-fn the_shadow_bindings_follow_the_lighting_ones() {
-    // Seam S0a: the receiver's four bindings after the three of CM1, in this order, all the fragment's.
-    assert_eq!(
-        [
-            bind::SHADOWS,
-            bind::SHADOW_CASCADES,
-            bind::SHADOW_COMPARE,
-            bind::SHADOW_DEPTH_SAMPLER
-        ],
-        [3, 4, 5, 6]
-    );
-    assert_eq!(GROUP_LIGHTING_ENTRIES.len(), 7);
-    let kinds: Vec<_> = GROUP_LIGHTING_ENTRIES[3..].iter().map(|e| e.kind).collect();
-    assert_eq!(
-        kinds,
-        [
-            BindingKind::Uniform {
-                min_size: SHADOWS_BYTES as u64
-            },
-            BindingKind::DepthTexture2dArray,
-            BindingKind::ComparisonSampler,
-            BindingKind::NonFilteringSampler
-        ]
-    );
-    assert!(GROUP_LIGHTING_ENTRIES
-        .iter()
-        .all(|e| e.visibility == stage::FRAGMENT));
+fn the_group_is_twenty_bindings_in_order_all_the_fragments_within_a_stages_floor() {
+    assert_eq!(GROUP_LIGHTING_ENTRIES.len(), GROUP_LIGHTING_BINDINGS);
+    let mut samplers = 0;
+    let mut records = 0;
+    for (at, entry) in GROUP_LIGHTING_ENTRIES.iter().enumerate() {
+        assert_eq!(entry.binding as usize, at, "an entry's place is its binding");
+        assert_eq!(entry.visibility, stage::FRAGMENT);
+        match entry.kind {
+            BindingKind::Uniform { per_view, .. } => {
+                assert_eq!(per_view, entry.binding == bind::LIGHTING, "a row a view");
+            }
+            BindingKind::Records => records += 1,
+            BindingKind::Texture { .. } => {}
+            _ => samplers += 1,
+        }
+    }
+    // The device floor a stage (WebGPU's default limits): 16 sampled textures, 16 samplers, 8 storage buffers. The
+    // surface's four maps and one texture more, a sampler each of the twelve a material may have, and a kind's four
+    // buffers with the instances fit beside the frame's.
+    assert_eq!(FRAME_TEXTURES + 5, 16);
+    assert_eq!(samplers + 12, 15);
+    assert_eq!(records + 4, 8);
     // Four lights of four cascades: the layout's `CASCADED_LIGHTS_MOST` and `CASCADES_MOST` (`render-core`'s
     // `passes/shadows.rs` holds the two to each other: this crate has no layout dependency).
     assert_eq!((SHADOW_LIGHTS, SHADOW_CASCADES), (4, 4));

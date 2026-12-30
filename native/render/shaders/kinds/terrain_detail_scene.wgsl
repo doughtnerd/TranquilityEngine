@@ -32,8 +32,9 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
     kind.rest = (*in).position;
     kind.world = detail_world(instance);
     kind.prev_world = kind.world;
-    // x: the geometry flags of the row's material. y: no crossfade. z, w: no lightmap rectangle.
-    kind.tags = vec4u(detail_frame[instance.record + DETAIL_ROW_GEOMETRY_FLAGS], 0u, 0u, 0u);
+    // x: the geometry flags of the row's material. y: no crossfade. z, w: on every layer, taking shadows.
+    kind.tags = vec4u(detail_frame[instance.record + DETAIL_ROW_GEOMETRY_FLAGS], 0u, LIT_LAYERS_ALL,
+        LIT_RECEIVES_SHADOWS);
     return kind;
 }
 

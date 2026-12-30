@@ -221,7 +221,7 @@ fn slots_vertex(in: VertexIn, world: mat4x4f) -> VertexCtx {
 #endif
 #ifdef KIND_CASTER_VERTEX
     vertex.tangent = kind.tangent;
-    vertex.inst_st = vec4f(unpack2x16unorm(kind.tags.z), unpack2x16unorm(kind.tags.w));
+    vertex.inst_st = kind.lightmap;
 #endif
     //@slot vertex.position
     vertex.pos_world = (world * vec4f(vertex.pos_local, 1.0)).xyz;
@@ -252,8 +252,10 @@ struct KindVertex {
     world: mat4x4f,
     // The frame before's `world`.
     prev_world: mat4x4f,
-    // As `Instance.tags`: x the geometry flags, y the crossfade's bits, z and w the lightmap rectangle.
+    // As `Instance.tags`: x the geometry flags, y the crossfade's bits, z the layers, w the `LIT_*` bits.
     tags: vec4u,
+    // As `Instance.lightmap`: the lightmap rectangle.
+    lightmap: vec4f,
     // Nothing is drawn of this vertex's instance: the template returns its empty triangle.
     left_out: bool,
 }

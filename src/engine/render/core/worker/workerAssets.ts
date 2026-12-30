@@ -51,6 +51,9 @@
  * | Terrain (28) | `height`, `splat` (2), `albedo`, `normal` | |
  * | TerrainDetail (30) | | `instances` |
  *
+ * and of a frame's own: `FrameSettings.environment_image` and the frame records' (`frameRecords.ts`: the sky's moon and
+ * Milky Way, a cookie's image), mapped where `frame_begin` reads them ({@link WorkerAssets.mapSettings});
+ *
  * and the cluster models' `data`, in which the page puts the model row's own handle and the core reads the token it gave
  * for the model's records (`workerClusters.ts`' map).
  *
@@ -67,8 +70,9 @@
  * level is written again, `render-core`'s `gpu/textures.rs`), and the page sends every level again
  * (`CoreHost.deviceReplacedElsewhere`). A new worker starts with a new map.
  */
-import { CLUSTER_MODEL, CROWD_ARCHETYPE, LIGHTMAP, MATERIAL, TERRAIN, TERRAIN_DETAIL } from "../abi";
+import { CLUSTER_MODEL, CROWD_ARCHETYPE, FRAME_SETTINGS, LIGHTMAP, MATERIAL, TERRAIN, TERRAIN_DETAIL } from "../abi";
 import type { CoreHost } from "../CoreHost";
+import { mapRecordTextures } from "../frameRecords";
 import type { Upload } from "./protocol";
 import type { ReusedList } from "./reuse";
 import { HandleMap, TableHandles } from "./workerHandles";
@@ -377,6 +381,19 @@ export class WorkerAssets {
     }
     this.unsaid.length = 0;
   }
+
+  /**
+   * The textures the page's settings and frame records name (layout revision 15), at `at` in the core's arguments with
+   * `length` bytes of records behind them, as the core's: before `frame_begin`, which reads them. They come whole with
+   * every packet, so one whose level arrives later is mapped by the next.
+   */
+  mapSettings(host: CoreHost, at: number, length: number): void {
+    const data = host.memory.data, image = at + FRAME_SETTINGS.fields.environmentImage.offset;
+    data.setUint32(image, this.textures.get(data.getUint32(image, true)), true);
+    if (length !== 0) mapRecordTextures(data, at + FRAME_SETTINGS.stride, length, this.coreTexture);
+  }
+
+  private readonly coreTexture = (page: number): number => this.textures.get(page);
 
   /**
    * After the packet is applied, inside the frame's write window: the rows it wrote (`whole`: every row, a full resync)

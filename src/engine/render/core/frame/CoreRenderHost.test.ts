@@ -121,7 +121,8 @@ describe("the core frame's render host (task F2)", () => {
     expect(warnings()).toEqual([
       "[myco] the core frame does not draw tilemaps yet (task D16); drawn without it.",
       "[myco] the core frame does not draw lines and trails yet (task D15b); drawn without it.",
-      "[myco] the core frame does not draw decals yet (task D15a); drawn without it.",
+      // no row of the table: the decal rows' writer serves them, which this host has none of
+      '[myco] the core frame does not draw "decals" yet; drawn without it.',
     ]);
   });
 

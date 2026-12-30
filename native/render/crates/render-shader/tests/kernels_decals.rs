@@ -12,7 +12,7 @@ use kernel_eval::{agree, cases, word, Evaluator};
 
 const DRAW: &str = include_str!("../../../shaders/kinds/decals_draw.wgsl");
 const RESOLVE: &str = include_str!("../../../shaders/kinds/decals_resolve.wgsl");
-const UNPACK: &str = include_str!("../../../shaders/kinds/decals_unpack.wgsl");
+const UNPACK: &str = include_str!("../../../shaders/lighting/decals.wgsl");
 
 /// [`DRAW`] with `smoothstep` and `mix` written out, which naga's evaluator does not have: the specification's
 /// formulas, declared in the module under the built-ins' names (`mix` of vectors under one of its own).

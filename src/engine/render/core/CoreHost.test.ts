@@ -2,11 +2,12 @@
 // memory's views, the handles and their pools, the writer's rows and the log, the rings, and the frame the feeds run
 // in. Everything goes through what a renderer calls: `CoreHost`, `CoreMemory`, `MeshWriter` and a list of feeds.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BATCH, CAPACITIES, DRAWABLE, DRAWABLE_FLAGS, FRAME_SETTINGS, GROUP_DEPTH, MATERIAL, MESH, MESH_VERTEX_LAYOUT_POSITION, STATUS_NO_DEVICE, STATUS_OK, SUBMESH, TIER_FLAGS, VIEW_INPUTS } from "./abi";
-import { CoreBusyError, CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
+import { AMBIENT_OCCLUSION, BATCH, CAPACITIES, CLOUD_VALUES, COOKIE_RECT, DRAWABLE, DRAWABLE_FLAGS, FRAME_SETTINGS, GLOBAL_ILLUMINATION, GROUP_DEPTH, IES_PROFILE, MATERIAL, MESH, MESH_VERTEX_LAYOUT_POSITION, SKY_VALUES, STATUS_NO_DEVICE, STATUS_OK, SUBMESH, TIER_FLAGS, VIEW_INPUTS, VIRTUAL_SHADOWS } from "./abi";
+import { CoreBusyError, CoreHost, type FrameCapacities, type FrameClock, type FrameInputs } from "./CoreHost";
 import { CoreMemory } from "./CoreMemory";
 import type { CoreFeed } from "./feeds";
 import { renderCoreSwitches } from "./flags";
+import { FRAME_RECORDS } from "./frameRecords";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, MeshWriter, NO_VIS_SLOT } from "./MeshWriter";
 
 const T = DRAWABLE.groups.TRANSFORM, F = DRAWABLE.groups.FLAGS, P = DRAWABLE.groups.PARAMS;
@@ -850,6 +851,52 @@ describe("layout revision 15's fields (CM4's task S2)", () => {
     expect(host.beginFrame(capacities({ drawables: 4 }), settings(1, { tierFlags }))).toBe(true);
     expect(sent).toEqual([{ tierFlags, unwritten: [0, 0, 0, 0, 0, 0] }]);
     host.plan();
+  });
+
+  it("puts the frame's records behind the settings, each where the core looks for it, and none of the last frame's in the next (CM4's S3)", async () => {
+    const begun: { bytes: number; records: { opcode: number; version: number; at: number }[]; exposure: number; image: number }[] = [];
+    let writes = true;
+    const host = await makeHost([
+      {
+        part: null,
+        prepare: (_host, _capacities, s) => {
+          if (!writes) return;
+          const records = s.records!;
+          // (a cookie's 28 bytes leave a gap before the next record)
+          records.data.setUint32(records.add(COOKIE_RECT) + COOKIE_RECT.fields.image.offset, 77, true);
+          records.data.setFloat32(records.add(SKY_VALUES) + SKY_VALUES.fields.exposure.offset, 1.5, true);
+          for (const layout of [CLOUD_VALUES, AMBIENT_OCCLUSION, VIRTUAL_SHADOWS, GLOBAL_ILLUMINATION, IES_PROFILE, AMBIENT_OCCLUSION]) records.add(layout);
+        },
+        write() {},
+        apply() {},
+        detach() {},
+      },
+    ]);
+    const frameBegin = host.memory.call.frame_begin;
+    vi.spyOn(host.memory.call, "frame_begin").mockImplementation((at: number, settingsAt: number) => {
+      const data = host.memory.data, bytes = data.getUint32(settingsAt + FRAME_SETTINGS.fields.frameRecordBytes.offset, true);
+      const from = settingsAt + FRAME_SETTINGS.stride, records = [];
+      // as `render_core::scene::records` walks them: by the headers, each on 8 bytes from the settings' end
+      for (let place = 0; place < bytes; ) {
+        const opcode = data.getUint16(from + place, true);
+        const layout = Object.values(FRAME_RECORDS).find((known) => known.opcode === opcode);
+        if (!layout) throw new Error(`no record of kind ${opcode} at ${place}`);
+        records.push({ opcode, version: data.getUint16(from + place + 2, true), at: place });
+        place = Math.ceil((place + layout.stride) / 8) * 8;
+      }
+      const sky = records.find((record) => record.opcode === SKY_VALUES.opcode)?.at;
+      begun.push({ bytes, records, exposure: sky === undefined ? NaN : data.getFloat32(from + sky + SKY_VALUES.fields.exposure.offset, true), image: data.getUint32(from + COOKIE_RECT.fields.image.offset, true) });
+      return frameBegin(at, settingsAt);
+    });
+    const clock = (frame: number): FrameClock => ({ frame, dt: 1 / 60, time: 0, origin: [0, 0, 0] });
+    expect(host.frame(clock(1)).refused).toBe(false);
+    const written = [COOKIE_RECT, SKY_VALUES, CLOUD_VALUES, AMBIENT_OCCLUSION, VIRTUAL_SHADOWS, GLOBAL_ILLUMINATION, IES_PROFILE, AMBIENT_OCCLUSION];
+    expect(begun[0]!.records.map(({ opcode, version }) => [opcode, version])).toEqual(written.map((layout) => [layout.opcode, layout.version]));
+    expect(begun[0]!.records[1]!.at).toBe(32);
+    expect([begun[0]!.exposure, begun[0]!.image]).toEqual([1.5, 77]);
+    writes = false;
+    expect(host.frame(clock(2)).refused).toBe(false);
+    expect([begun[1]!.bytes, begun[1]!.records]).toEqual([0, []]);
   });
 });
 

@@ -55,6 +55,7 @@ use render_abi::tables::{
     fog_flags, fog_volume_flags, light_flags, light_kind, probe_flags, probe_kind, shadow_quality,
 };
 use render_abi::{drawable_flags, Capacities, Drawable, FogVolume, Light, Probe, Status, View};
+use render_shader::geometry::lit;
 
 use crate::cull::MAX_VIEWS;
 use crate::published::Published;
@@ -68,6 +69,19 @@ pub mod probe;
 pub mod volumes;
 
 pub use fog::{fog_values, FogValues};
+
+/// How a drawable of `flags` (`drawable_flags`) takes the light, as its instance record says it
+/// (`render_shader::geometry::lit`).
+pub fn lit_of(flags: u16) -> u32 {
+    let mut lit = 0;
+    if flags & drawable_flags::RECEIVE_SHADOW != 0 {
+        lit |= lit::RECEIVES_SHADOWS;
+    }
+    if flags & drawable_flags::LIGHTMAP_DEBUG != 0 {
+        lit |= lit::LIGHTMAP_ALONE;
+    }
+    lit
+}
 
 /// The view table's id.
 const VIEWS: u32 = 7;

@@ -2,17 +2,18 @@
 //! opaque and cutout, with and without each texture, normals, UV, vertex colour, two-sided, the normal map's green)
 //! composes from `colour.wgsl` with the template included as a library, and validates (naga, every check and every
 //! capability, as `tests/naga.rs`); each declares the template's bindings in groups 0 to 2 exactly as the geometry
-//! variant does, and group 3's lighting bindings; the `Lighting` block has the layout the pass will write; the entry
+//! variant does, and group 3's lighting bindings (their layouts: `colour_constants.rs`); the entry
 //! points are the template's vertex stages and `colour`, which writes one `vec4f` at location 0 (`scene_colour`).
 //!
 //! The WGSL is first run on a GPU by F5's pass (wave 4) and F6's harness: here it is parsed, validated and its pure
 //! functions evaluated (`colour_lighting.rs`).
 
-use naga::proc::Layouter;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{AddressSpace, Binding, BuiltIn, ImageClass, Module, ShaderStage, TypeInner};
-use render_shader::geometry::{bind, entry, GeometryVariant, MODULE, SOURCE};
-use render_shader::{compose, COLOUR_SOURCE};
+use render_shader::geometry::{bind, entry, GeometryVariant};
+use render_shader::lighting::GROUP_LIGHTING_ENTRIES;
+use render_shader::colour::{self, LIBRARY};
+use render_shader::{compose, Define, COLOUR_SOURCE};
 
 /// The colour module's name (the composer's root).
 const COLOUR: &str = "colour";
@@ -23,9 +24,6 @@ const GROUP_LIGHTING: u32 = 3;
 const LIGHTING: u32 = 0;
 const ENVIRONMENT_BRDF: u32 = 1;
 const ENVIRONMENT_BRDF_SAMPLER: u32 = 2;
-/// The shadow receiver's bindings (seam S0a of milestone CM2): the `Shadows` uniform, the cascades' depth array and its
-/// comparison and non-filtering samplers.
-const SHADOW_BINDINGS: [u32; 4] = [3, 4, 5, 6];
 
 fn validated(name: &str, text: &str) -> Module {
     let module = naga::front::wgsl::parse_str(text)
@@ -37,8 +35,7 @@ fn validated(name: &str, text: &str) -> Module {
 }
 
 fn colour_module(variant: GeometryVariant) -> Module {
-    let includes: [(&str, &str); 1] = [(MODULE, SOURCE)];
-    let composed = compose(COLOUR, COLOUR_SOURCE, &variant.defines(), &includes[..])
+    let composed = colour::compose(variant)
         .unwrap_or_else(|e| panic!("{variant:?}: {e}"));
     validated(&format!("colour {variant:?}"), composed.text())
 }
@@ -98,7 +95,7 @@ fn every_variant_composes_and_validates_with_the_template_as_a_library() {
     // Every variant of the template (geometry_variants.rs counts them): opaque and cutout, each map or none, normals,
     // UV, vertex colour, two-sided, the normal map's green and space, the hashed alpha, the crossfade, the second UV
     // set and the tangents.
-    assert_eq!(count, 6336);
+    assert_eq!(count, 9504);
 }
 
 #[test]
@@ -124,11 +121,8 @@ fn groups_zero_to_two_are_the_geometry_passes_and_group_three_the_lighting() {
         );
         assert_eq!(
             bindings_in(&colour, GROUP_LIGHTING),
-            (1 << LIGHTING)
-                | (1 << ENVIRONMENT_BRDF)
-                | (1 << ENVIRONMENT_BRDF_SAMPLER)
-                | SHADOW_BINDINGS.iter().fold(0, |m, b| m | (1 << b)),
-            "{variant:?}"
+            GROUP_LIGHTING_ENTRIES.iter().fold(0, |held, entry| held | (1 << entry.binding)),
+            "{variant:?}: the whole frame group, whatever the variant"
         );
         assert_eq!(
             bindings_in(&colour, GROUP_LIGHTING + 1),
@@ -158,49 +152,6 @@ fn groups_zero_to_two_are_the_geometry_passes_and_group_three_the_lighting() {
         lighting.binding.as_ref().map(|b| (b.group, b.binding)),
         Some((GROUP_LIGHTING, LIGHTING))
     );
-}
-
-#[test]
-fn the_lighting_block_has_the_layout_the_pass_writes() {
-    let module = colour_module(GeometryVariant::new(GeometryVariant::ALL_BITS));
-    let mut layouter = Layouter::default();
-    layouter.update(module.to_ctx()).unwrap();
-    let (handle, ty) = module
-        .types
-        .iter()
-        .find(|(_, ty)| ty.name.as_deref() == Some("Lighting"))
-        .unwrap();
-    let TypeInner::Struct { members, span } = &ty.inner else {
-        panic!("Lighting is a struct")
-    };
-    let layout: Vec<(&str, u32)> = members
-        .iter()
-        .map(|m| (m.name.as_deref().unwrap(), m.offset))
-        .collect();
-    assert_eq!(
-        layout,
-        [
-            ("sun_direction", 0),
-            ("sun_radiance", 16),
-            ("ambient_direction", 32),
-            ("ambient_radiance", 48)
-        ]
-    );
-    for m in members {
-        assert!(
-            matches!(
-                module.types[m.ty].inner,
-                TypeInner::Vector {
-                    size: naga::VectorSize::Quad,
-                    ..
-                }
-            ),
-            "{:?} is a vec4f",
-            m.name
-        );
-    }
-    assert_eq!(*span, 64);
-    assert_eq!(layouter[handle].size, 64);
 }
 
 #[test]
@@ -257,66 +208,71 @@ fn colour_writes_one_vec4f_at_location_zero_from_the_templates_vertex_output() {
     }
 }
 
+/// The body of the function `name` of `text`.
+fn body<'t>(text: &'t str, name: &str) -> &'t str {
+    let from = &text[text.find(&format!("\nfn {name}(")).unwrap_or_else(|| panic!("no {name}"))..];
+    &from[..from.find("\n}\n").unwrap()]
+}
+
+/// The contract at the head of `colour.wgsl`: what each step calls, in its order.
 #[test]
-fn the_fragment_reads_the_lighting_and_the_brdf_table_and_calls_each_term() {
-    // Each term is called by `colour` (a pure function defined and never called would pass the oracle tests while
-    // drawing nothing of it).
-    let text = compose(
-        COLOUR,
-        COLOUR_SOURCE,
-        &GeometryVariant::new(0).defines(),
-        &[(MODULE, SOURCE)][..],
-    )
-    .unwrap()
-    .into_text();
-    let body_start = text.find("fn colour(").unwrap();
-    let body = &text[body_start..];
-    for call in [
-        "evaluate_surface(in, front)",
-        "view_direction(",
-        "normal_dot_view(",
-        "specular_aa(dpdx(n), dpdy(n))",
-        "textureSampleLevel(environment_brdf, environment_brdf_sampler",
-        "directional_light(",
-        "directional_n_dot_l(",
-        "light_roughness(",
-        "diffuse_lighting(",
-        "hemispheric_n_dot_l(",
-        "hemispheric_diffuse(",
-        "energy_conservation(",
-        "compose_colour(",
-    ] {
-        assert!(body.contains(call), "colour calls {call}");
-    }
-    // The specular term twice: the sun's and the ambient light's.
-    assert_eq!(body.matches("specular_lighting(").count(), 2);
-    // The specular term is gated by SPECULARTERM, the sun's shadow by its slot.
-    assert!(body.contains("* specular_on"));
-    assert!(body.contains("sun_diffuse * shadow"));
-    let module = validated("colour", &text);
-    let info = Validator::new(ValidationFlags::all(), Capabilities::all())
-        .validate(&module)
-        .unwrap();
-    let index = module
-        .entry_points
-        .iter()
-        .position(|ep| ep.name == FRAGMENT)
-        .unwrap();
-    for name in [
-        "lighting",
-        "environment_brdf",
-        "environment_brdf_sampler",
-        "view",
-        "material",
-    ] {
-        let (handle, _) = module
-            .global_variables
-            .iter()
-            .find(|(_, v)| v.name.as_deref() == Some(name))
-            .unwrap();
-        assert!(
-            !info.get_entry_point(index)[handle].is_empty(),
-            "colour reads {name}"
-        );
-    }
+fn the_chunks_are_called_in_the_order_of_the_terms() {
+    let variant = GeometryVariant::new(0);
+    let blended = [&variant.defines()[..], &[Define::on("BLENDED")]].concat();
+    let text = compose(COLOUR, COLOUR_SOURCE, &blended, &LIBRARY[..]).unwrap().into_text();
+    validated("a blended surface", &text);
+    // an opaque surface takes the decals first and is fogged by a pass of its own (ruling R165); a blended one takes none
+    let opaque = colour::compose(variant).unwrap().into_text();
+    let in_order_of = |text: &str, function: &str, calls: &[&str]| {
+        let body = body(text, function);
+        let mut from = 0;
+        for call in calls {
+            let at = body[from..].find(call).unwrap_or_else(|| panic!("{function}: {call} is not after what comes before it"));
+            from += at + call.len();
+        }
+    };
+    let in_order = |function: &str, calls: &[&str]| in_order_of(&text, function, calls);
+    in_order_of(&opaque, "colour", &["evaluate_surface(in, front)", "decal_surface(&surface,", "p.normal = surface.normal", "direct_light(p)"]);
+    assert!(!text.contains("decal_surface("));
+    in_order(
+        "colour",
+        &[
+            "evaluate_surface(in, front)",
+            "direct_light(p)",
+            "ambient_light(p)",
+            "many_lights(p)",
+            "sky_irradiance(p.normal)",
+            "volume_irradiance(p,",
+            "lightmap_irradiance(p,",
+            "screen_irradiance(p,",
+            "ambient_irradiance(p)",
+            "probe_radiance(p, reflected, mirrored, sky_radiance(reflected, mirrored))",
+            "planar_reflection(p, screen_radiance(p, radiance))",
+            "final_diffuse(",
+            "final_specular(",
+            "irradiance *= p.albedo",
+            "radiance *= environment_reflectance(",
+            "screen_occlusion(p)",
+            "irradiance *= occlusion",
+            "radiance *= specular_occlusion(p, occlusion)",
+            "compose_colour(irradiance, specular, radiance, diffuse, p.emissive)",
+            "froxel_fog(height_fog(distance_fog(lit, p), p), p)",
+        ],
+    );
+    in_order(
+        "add_light",
+        &[
+            "toward_light(p, source)",
+            "light_profile(source, toward)",
+            "area_form(p, source)",
+            "area_lobes(p, form, colour)",
+            "diffuse_lighting(",
+            "specular_lighting(",
+            "light_cookie(p, source, toward)",
+            "light_shadow(p, source, toward)",
+            "(*sum).diffuse += lobes.diffuse * cookie * shadow",
+        ],
+    );
+    in_order("light_shadow", &["virtual_shadow(p, light)", "sun_shadow(", "local_shadow(", "contact_shadow(p, light)"]);
+    assert!(!body(&opaque, "colour").contains("_fog("));
 }

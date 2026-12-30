@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { encodeTargetFile } from "./babylon/lib.mjs";
-import { SETS, cameraRects, comparePair, coreSetWords, coreViews, flipRows, floorNearZero, heldDifferences, ownSetOf, planComparisons, rowVerdict, storedUpsideDown, targetKey } from "./compare.mjs";
+import { SETS, cameraRects, comparePair, coreSetWords, coreViews, flipRows, floorNearZero, heldDifferences, keepsTarget, ownSetOf, planComparisons, rowVerdict, storedUpsideDown, targetKey } from "./compare.mjs";
 import { compareCaptures, pruneTargets, recompareRun } from "./results.mjs";
 
 const SAMPLE = { r32float: ["f32", 1], rgba16float: ["f32", 4], depth32float: ["f32", 1], rgba8unorm: ["u8", 4], bgra8unorm: ["u8", 4] };
@@ -65,6 +65,27 @@ test("the plan: the core against Babylon load by load, Babylon against its first
     assert.deepEqual(row.missing, []);
     // The other colour targets are rows too, missing on both sides here.
     assert.deepEqual(planComparisons(caps).map((r) => [r.target, r.missing.join("+")]), [["scene_colour", ""], ["finish", "babylon+core"], ["canvas", "babylon+core"]]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the core's geometry targets with its decals in them are compared where the frame made them", () => {
+  const dir = scratch();
+  try {
+    const half = () => ["rgba16float", image("rgba16float", 4, 2)];
+    const names = ["gbuffer.normal", "gbuffer.reflectivity", "gbuffer.albedo"];
+    const babylon = () => Object.fromEntries(names.map((n) => [`cam0.${n}`, half()]));
+    const core = Object.fromEntries(names.map((n) => [`surface.${n}`, half()]));
+    const read = (targets) => {
+      const caps = run(dir, "geometry", babylon, () => targets);
+      return planComparisons(caps).filter((r) => names.includes(r.target)).map((r) => [r.jobs.find((j) => j.kind === "change").b.key, r.coreNotes.length]);
+    };
+    assert.deepEqual(read(core), names.map((n) => [`surface.${n}`, 0]));
+    assert.deepEqual(read({ ...core, "surface.decals.normal": half(), "surface.decals.reflectivity": half(), "surface.decals.albedo": half() }), [["surface.decals.normal", 1], ["surface.decals.reflectivity", 1], ["surface.decals.albedo", 1]]);
+    // a run keeps them for that set alone
+    assert.deepEqual(["gbuffer.normal", "decals.normal", "decals.packed"].map((n) => keepsTarget("geometry", n)), [true, true, false]);
+    assert.equal(keepsTarget("colour", "decals.normal"), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

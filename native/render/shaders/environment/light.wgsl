@@ -10,7 +10,7 @@
 //
 // The first times the diffuse colour is the reflected light: it has no other factor of π.
 
-// `EnvironmentLight::row`'s 176 bytes.
+// 176 bytes, `render_shader::lighting::EnvironmentLight`.
 struct EnvironmentLight {
     // rgb of each: irradiance ÷ π, against 1, y, z, x, xy, yz, 3z² − 1, xz, x² − y² of the turned direction.
     harmonics: array<vec4f, 9>,

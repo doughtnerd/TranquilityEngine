@@ -88,7 +88,21 @@ use render_shader::geometry::GeometryVariant;
 /// `*/layout/kind` families has one layout more. The text was compared before and after: those three `MadeRecord`s
 /// more (15 lines), and the ids of the objects made after them higher; every count below is the same (the digest
 /// before was `0x3f9b_0bb2_d022_ab79`).
-const GOLDEN: u64 = 0x7fdb_abc1_aad3_ed23;
+///
+/// Seam S3 of milestone CM4 pinned it again, not for a draw. In order, each text compared with the one before it:
+///
+/// - a material's group holds what its key declares: the scene passes' two group 1 layouts were made at the first
+///   attach (`gbuffer/layout/material`, `gbuffer/layout/material-arrays`) and are made for a shape a frame has (here
+///   two), so two records moved and the ids after them (from `0x7fdb_abc1_aad3_ed23` to `0x1f66_7c4f_b44e_0c12`);
+/// - the frame's lighting group holds twenty bindings: four stand-in textures more (27 to 31) with five views, their
+///   writes (the far one's 12 bytes, for its six layers, where it was 4), the buffer of zeros its absent records bind
+///   (23 to 24), a sampler of its own name; and the rows of the frame are a buffer apart from the background's
+///   (`colour/lighting/scene` and `colour/fill/scene`: here none fills), so its 26 writes are 768 bytes where they
+///   were 1,024 (to `0x9734_528f_f602_b2ab`);
+/// - a view's row holds every lighting input (640 bytes, three times 256 apart, where it was 64): those 26 writes are
+///   2,304 bytes, three views' rows (to `0xe048_6f24_0fb2_de67`);
+/// - an instance's record is 160 bytes where it was 144: the 26 writes of 30 records are 4,800 bytes, not 4,320.
+const GOLDEN: u64 = 0x0b58_78ed_bc9b_cceb;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).
@@ -97,9 +111,9 @@ const DRAWS: usize = 1266;
 const INSTANCES: u64 = 2030;
 /// Objects made, by kind.
 const PIPELINES_MADE: usize = 39;
-const BUFFERS_MADE: usize = 23;
+const BUFFERS_MADE: usize = 24;
 const BIND_GROUPS_MADE: usize = 23;
-const TEXTURES_MADE: usize = 27;
+const TEXTURES_MADE: usize = 31;
 const SHADERS_MADE: usize = 16;
 /// Encoders submitted.
 const SUBMITS: u32 = 138;

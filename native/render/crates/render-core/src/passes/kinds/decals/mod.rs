@@ -3,7 +3,7 @@
 //! resolved into what later passes read:
 //!
 //! - [`PACKED`], one `rgba32uint` texel a pixel, which an opaque material mixes into its surface before it is lit
-//!   (group 3's binding 17; `shaders/kinds/decals_unpack.wgsl` is the reader);
+//!   (group 3's binding 17; `shaders/lighting/decals.wgsl` reads it, and `colour.wgsl` calls that);
 //! - [`NORMAL`], [`REFLECTIVITY`] and [`ALBEDO`], the geometry pass's targets with the decals in them, for a pass that
 //!   reads those: [`patched`] says which name to read.
 //!
@@ -765,7 +765,7 @@ impl Kind for Decals {
         if self.plan.shown.is_empty() {
             return;
         }
-        // Persistent, so the pass is a root of the graph: it runs, and makes the layouts, while nothing reads yet.
+        // Persistent, so the pass is a root of the graph: it runs, and makes the layouts, before there is a reader.
         let stride = UNIFORM_STRIDE as usize;
         let mut upload = setup.graph.add_pass(UPLOAD_PASS);
         upload.kind(PassKind::Dbuffer);

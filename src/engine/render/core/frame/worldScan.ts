@@ -46,7 +46,7 @@ const KEYS = [
   "areaLights",
   "virtualShadows",
   "manyLights",
-  "environmentMap",
+  "skybox",
   "fog",
   "volumetricFog",
   "reflectionProbes",
@@ -56,7 +56,6 @@ const KEYS = [
   "depthOfField",
   "motionBlur",
   "renderTextures",
-  "studioLight",
   "extraDirectionalLights",
   "lightmaps",
   "lightLayers",
@@ -114,8 +113,6 @@ export class WorldScan {
   private passTierFrom: Readonly<QualityTier> | null = null;
   /** This scan's: the layers every light the core lights with lights (the AND of their culling masks, as bits). */
   private lightMask = ALL_LAYERS;
-  /** This scan's: whether Babylon would light the World's lit materials with the studio room (`environment`). */
-  private studio = false;
 
   constructor(private readonly said: WorldWarnings) {}
 
@@ -177,13 +174,12 @@ export class WorldScan {
     for (let i = 0; i < envs.length; i++) {
       const env = envs[i]!;
       if (!env.isActiveAndEnabled) continue;
-      first ??= env;
-      if (env.map !== "" && !SKY_ASSET.test(env.map)) this.say("environmentMap");
+      first = env;
+      break;
     }
-    // `render/babylon/environmentRig.ts` (`BabylonEnvironment.sync`, 95 to 110): the first active Environment's map lights
-    // the scene (a sky's bake for a `*.sky.json`); without one, or with one whose map is empty, the studio room lights lit
-    // materials at `DEFAULT_RIG.studio` times the Environment's intensity (never below 0), at the rig's alone without one.
-    this.studio = first === null || (normalizeAssetPath(first.map) === "" && first.intensity > 0);
+    // As `render/babylon/environmentRig.ts` (`BabylonEnvironment.sync`): the World's one Environment is its first active,
+    // whose map is drawn behind the World where it asks for it (a `*.sky.json` is the sky row's).
+    if (first !== null && first.skybox && normalizeAssetPath(first.map) !== "" && !SKY_ASSET.test(first.map)) this.say("skybox");
     const fogs = world._componentsOfType(Fog);
     for (let i = 0; i < fogs.length; i++) {
       const fog = fogs[i]!;
@@ -206,8 +202,6 @@ export class WorldScan {
    * - `lightmaps`: a renderer drawn with a lightmap (`WorldLightmaps.slotsOf`, as `render/babylon/meshes.ts` asks it):
    *   Babylon's path then draws the lightmaps and turns its `baked` lights off (`lighting.ts` 501, 977). The World's
    *   `active` is counted by Babylon's mesh feature, which a World on the core frame does not run, so it is asked here.
-   * - `studioLight`: a lit renderer (a surface of its own that is not unlit, or a material asset) while Babylon would
-   *   light lit materials with the studio room (`environment`).
    * - `lightLayers`: a renderer on a layer a light the core lights with leaves out (`lights`' mask): the core lights
    *   every layer alike.
    *
@@ -218,13 +212,11 @@ export class WorldScan {
    */
   private renderers(world: World): void {
     const said = this.said;
-    const studio = this.studio && !said.hasSaid("studioLight");
     const mask = said.hasSaid("lightLayers") ? ALL_LAYERS : this.lightMask;
-    if (!studio && mask === ALL_LAYERS && said.hasSaid("materialVariants") && said.hasSaid("lightmaps")) return;
+    if (mask === ALL_LAYERS && said.hasSaid("materialVariants") && said.hasSaid("lightmaps")) return;
     const renderers = world._componentsOfType(MeshRenderer);
     const layers = world.layers;
     let lightmaps: WorldLightmaps | null = null;
-    let lit = false;
     beginMeshLookups();
     try {
       for (let i = 0; i < renderers.length; i++) {
@@ -238,16 +230,6 @@ export class WorldScan {
           lightmaps ??= worldLightmaps(world);
           if (lightmaps.slotsOf(renderer) !== null) this.say("lightmaps");
         }
-        let plain = renderer.material === "";
-        const paths = renderer.materials;
-        for (let p = 0; plain && p < paths.length; p++) if (paths[p]) plain = false;
-        if (!plain) lit = true;
-        for (let m = 0; m < meshes.length; m++) {
-          const surfaces = meshes[m]!.surfaces;
-          if (surfaces.length === 0) lit = true; // the default slot: the default lit material
-          for (let s = 0; s < surfaces.length; s++) if (!surfaces[s]!.unlit) lit = true;
-        }
-        if (lit && studio) this.say("studioLight");
       }
     } finally {
       endMeshLookups();

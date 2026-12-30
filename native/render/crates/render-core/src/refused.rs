@@ -242,13 +242,24 @@ impl Results {
     /// the key or the row. **Said once** (the module's notes say what one refusal is); a repeat allocates nothing and
     /// builds no string.
     pub fn push_refused(&mut self, label: &str, of: impl Into<Of>, words: fmt::Arguments<'_>) {
+        self.push_refused_as(Status::Device, label, of, words);
+    }
+
+    /// [`Results::push_refused`] of what the core refused itself, under the status `code`.
+    pub(crate) fn push_refused_as(
+        &mut self,
+        code: Status,
+        label: &str,
+        of: impl Into<Of>,
+        words: fmt::Arguments<'_>,
+    ) {
         let of = of.into();
         let Some(id) = self.names.say(what(label, of), words) else {
             return;
         };
         self.push_error(&Error {
             severity: SEVERITY_PASS,
-            code: Status::Device as u16,
+            code: code as u16,
             text_id: TEXT + u32::from(id),
             arg: of.arg,
         });

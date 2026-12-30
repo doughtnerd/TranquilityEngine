@@ -263,7 +263,11 @@ describe("a lost device on the core frame (task F7)", () => {
     }
     expect(states).toEqual(states.map(() => false));
     refusing = false;
-    await frames(s, world, 5);
+    // taken at the next frame; drawn once the core has made the pipelines it still has to, however many frames that is
+    const taken = commits.mock.calls.length;
+    await frames(s, world);
+    expect(commits.mock.calls.slice(taken).filter(([mesh]) => mesh === cells[0])).toHaveLength(1);
+    for (let i = 0; i < 200 && !route.blocks.drawn(7); i++) await frames(s, world);
     expect(route.blocks.drawn(7)).toBe(true);
   });
 

@@ -50,9 +50,11 @@ pub mod studio;
 use render_abi::tables::environment_flags;
 use render_abi::FrameSettings;
 use render_device::{Device, DeviceResult, TextureViewId};
+use render_shader::lighting::EnvironmentLight;
 
 use crate::gpu::harmonics::Harmonics;
 use crate::gpu::{GpuContext, PooledTexture};
+use crate::passes::lighting::Sky;
 use filter::{Filter, Job, Light};
 
 /// Exponents of a map's cube: 256 texels a face, 4,096 samples a texel (`babylon/environmentRig.ts`' `ENV_SIZE`,
@@ -60,6 +62,10 @@ use filter::{Filter, Job, Light};
 const MAP: (u32, u32) = (8, 12);
 /// The studio's: 128 and 256 (`babylon/studioCube.ts`).
 const STUDIO: (u32, u32) = (7, 8);
+
+/// The textures of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at most: the cube that is shown, the source and the
+/// cube of the next, and the source of the one before, which the pool keeps a few frames.
+pub(super) const POOL_TEXTURES: usize = 4;
 
 /// What a frame's settings say of the environment.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -81,40 +87,6 @@ impl EnvironmentInputs {
             intensity: settings.environment[0],
             rotation: settings.environment[3],
         }
-    }
-}
-
-/// What a frame is lit by from everywhere.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct EnvironmentLight {
-    /// The prefiltered cube's view and its generation, for group 3's binding 13; none: there is no environment light
-    /// (or none yet), the intensity is 0, and the binding wants a black cube.
-    pub cube: Option<(TextureViewId, u32)>,
-    /// Irradiance ÷ π by the turned direction, at an intensity of 1.
-    pub harmonics: Harmonics,
-    /// What the harmonics and the cube's light are multiplied by: the component's intensity, the studio's share taken.
-    pub intensity: f32,
-    /// The rotation's cosine and sine.
-    pub turn: [f32; 2],
-    /// Texels a face, and the cube's last level.
-    pub side: u32,
-    pub last_level: u32,
-    /// The cube is the map's, not the studio's: the skybox is drawn of it alone (`environment_flags::SKYBOX`), and so
-    /// not while a first map is filtered.
-    pub of_map: bool,
-}
-
-impl EnvironmentLight {
-    /// The view's row of it, `EnvironmentLight` of `shaders/environment/light.wgsl`: the nine harmonics (w 0); the
-    /// rotation's cosine and sine, the intensity, and `side`; the last level. 176 bytes.
-    pub fn row(&self) -> [[f32; 4]; 11] {
-        let mut row = [[0.0; 4]; 11];
-        for (row, [r, g, b]) in row.iter_mut().zip(self.harmonics.0) {
-            *row = [r, g, b, 0.0];
-        }
-        row[9] = [self.turn[0], self.turn[1], self.intensity, self.side as f32];
-        row[10] = [self.last_level as f32, 0.0, 0.0, 0.0];
-        row
     }
 }
 
@@ -152,25 +124,27 @@ pub struct EnvironmentState {
 }
 
 impl EnvironmentState {
-    /// What this frame is lit by, after its [`prepare`].
-    pub fn light(&self, inputs: &EnvironmentInputs) -> EnvironmentLight {
-        let turn = [libm::cosf(inputs.rotation), libm::sinf(inputs.rotation)];
-        let Some(shown) = &self.shown else {
-            return EnvironmentLight {
-                turn,
-                ..EnvironmentLight::default()
-            };
-        };
+    /// What this frame is lit by from everywhere, after its [`prepare`], for the lighting group ([`crate::passes::lighting::Given`]);
+    /// none: there is no environment light, or none yet. The harmonics are those of an intensity of 1; the intensity
+    /// is the component's, never below 0, the studio's share taken.
+    pub fn sky(&self, inputs: &EnvironmentInputs) -> Option<Sky> {
+        let shown = self.shown.as_ref()?;
         let share = if shown.of == Of::Studio { studio::INTENSITY } else { 1.0 };
-        EnvironmentLight {
-            cube: Some((shown.view, shown.generation)),
-            harmonics: shown.harmonics,
-            intensity: inputs.intensity.max(0.0) * share,
-            turn,
-            side: shown.side,
-            last_level: shown.last_level,
-            of_map: shown.of != Of::Studio,
-        }
+        let (sine, cosine) = libm::sincosf(inputs.rotation);
+        Some(Sky {
+            cube: (shown.view, shown.generation),
+            light: EnvironmentLight {
+                harmonics: shown.harmonics.0.map(|[r, g, b]| [r, g, b, 0.0]),
+                turn: [cosine, sine, inputs.intensity.max(0.0) * share, shown.side as f32],
+                levels: [shown.last_level as f32, 0.0, 0.0, 0.0],
+            },
+        })
+    }
+
+    /// The light is the map's, not the studio's: a skybox is drawn of it alone (`environment_flags::SKYBOX`), and so
+    /// not while a first map is filtered.
+    pub fn of_map(&self) -> bool {
+        self.shown.as_ref().is_some_and(|shown| shown.of != Of::Studio)
     }
 
     /// The version of the last image that was shown, or refused for good, on this device; 0: none.
@@ -193,7 +167,7 @@ impl EnvironmentState {
 }
 
 /// Moves the environment `inputs` ask for along: once a frame, after the texture table's answers
-/// ([`GpuContext::texture_answers`]) and before any pass binds what [`EnvironmentState::light`] says. What the device
+/// ([`GpuContext::texture_answers`]) and before any pass binds what [`EnvironmentState::sky`] says. What the device
 /// refuses is said under its label, once; the light that was shown stays.
 pub fn prepare<D: Device>(
     state: &mut EnvironmentState,

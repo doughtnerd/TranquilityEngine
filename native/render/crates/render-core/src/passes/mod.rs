@@ -48,9 +48,9 @@
 //! the keys of its range ([`crate::pipeline::keys`]), which [`core_pipelines`] routes to it. The cascades path
 //! ([`run`], [`execute`], [`execute_seam`], [`execute_group`]) is the hybrid frame's and does not change.
 //!
-//! **The shadow receiver's hand-off** (seam S0a): after every pass's `setup` and before any `execute`, the dispatcher
-//! gives the colour pass the cascade pass's receiver values (`shadows::receiver` to `colour::receive_shadows`), so the
-//! colour pass's group 3 holds the frame's `Shadows` block.
+//! **The frame's lights** (`lighting`, seam S3 of milestone CM4): group 3 of every lit pipeline. The dispatcher has
+//! it written before the colour pass's `setup`, from the frame's tables, the cascade pass's receiver values
+//! (`shadows::receiver`) and what modules outside the graph give (`lighting::Given`).
 //!
 //! # The kinds, and the dispatcher's rule (CM3, seam S0c)
 //!
@@ -93,10 +93,13 @@
 mod caster_draws;
 mod cascades;
 mod colour;
+pub mod environment;
 mod gbuffer;
 mod geometry;
 pub mod kinds;
+pub mod lighting;
 mod local_shadows;
+mod material_shape;
 mod present;
 mod rect;
 mod scene;
@@ -141,6 +144,8 @@ pub struct PassesState {
     shadows: shadows::ShadowsState,
     local_shadows: local_shadows::LocalShadowsState,
     gbuffer: gbuffer::GbufferState,
+    environment: environment::EnvironmentState,
+    lighting: lighting::LightingState,
     colour: colour::ColourState,
     tonemap: tonemap::TonemapState,
     present: present::PresentState,
@@ -164,6 +169,11 @@ impl PassesState {
     /// the GPU instance cull last counted, `instance_cull::counted`, without moving the table out and back).
     pub(crate) fn kinds_mut(&mut self) -> &mut kinds::BuiltIn {
         &mut self.kinds
+    }
+
+    /// `Diagnostics.environment_settled` ([`environment::EnvironmentState::settled`]).
+    pub fn environment_settled(&self) -> u32 {
+        self.environment.settled()
     }
 
     /// The engine's registry (seam S0h; [`kinds::Registry`], the first of [`kinds::BuiltIn`]): what the boundary
@@ -356,6 +366,8 @@ pub(crate) fn core_pipelines_with<'a, K: Kinds>(
     CorePipelines {
         shadows: &state.shadows,
         local_shadows: &state.local_shadows,
+        shapes: state.scene.shapes(),
+        lighting: state.lighting.layout(),
         gbuffer: &state.gbuffer,
         colour: &state.colour,
         tonemap: &state.tonemap,
@@ -368,7 +380,8 @@ pub(crate) fn core_pipelines_with<'a, K: Kinds>(
 /// most this frame: what the shadow passes leave of the graph's room ([`graph::MAX_PASSES`]). The geometry, colour
 /// and tone map passes one each and one more each for every own target set the frame has (`scene::own_targets`),
 /// the present pass one, and what each kind says it will declare before each of those modules
-/// (`Kind::passes_wanted`). The local shadow maps' own rows are not counted here: the cascade pass gives them a
+/// (`Kind::passes_wanted`); and the lighting modules that are not built yet, as many as each is declared to need, in a
+/// frame that asks for them (`lighting::passes_to_come`). The local shadow maps' own rows are not counted here: the cascade pass gives them a
 /// share of the room (`shadows::setup`).
 pub(super) fn passes_after<K: Kinds>(
     after: Pass,
@@ -377,7 +390,7 @@ pub(super) fn passes_after<K: Kinds>(
     frame: &FrameContext,
 ) -> usize {
     let sets = scene::own_targets(frame, graph.surface_size()).count();
-    let mut total = 0;
+    let mut total = lighting::passes_to_come(frame);
     let mut later = false;
     for pass in CORE_FRAME {
         if later {
@@ -449,6 +462,13 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     // Q34: what the device has said since of the memory it was asked for, before a pass draws with any of it.
     state.geometry.answers(device, &mut frame.results);
     gpu.texture_answers(device, &mut frame.results);
+    // the environment's cube, filtered in encoders of its own before the frame's: no pass of the graph
+    let environment = environment::EnvironmentInputs::of(&frame.settings);
+    environment::prepare(&mut state.environment, &environment, gpu, device);
+    let lights = lighting::Given {
+        sky: state.environment.sky(&environment),
+        ..lighting::Given::default()
+    };
     // D23: the frame's present surface and the present pass's layout on this device, and the graph's surface size
     // from that surface, before any pass declares.
     present::begin(&mut state.present, graph, device, surface);
@@ -489,9 +509,17 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 gbuffer::setup(&mut state.gbuffer, &state.scene, graph, frame, pipelines)
             }
             Pass::Colour => {
-                // before the colour pass packs its `Shadows` block: the cascade pass filled its receiver in its
-                // own setup (it is earlier in `CORE_FRAME`), so the block is this frame's, not the last one's
-                colour::receive_shadows(&mut state.colour, shadows::receiver(&state.shadows));
+                // the lights, before the first pass that draws with them: the cascade pass filled its receiver in its
+                // own setup (it is earlier in `CORE_FRAME`), so the `Shadows` block is this frame's
+                lighting::setup(
+                    &mut state.lighting,
+                    state.scene.view_draws(),
+                    &scene::own_targets(frame, graph.surface_size()),
+                    shadows::receiver(&state.shadows),
+                    lights,
+                    graph,
+                    frame,
+                );
                 colour::setup(&mut state.colour, &state.scene, graph, frame, pipelines)
             }
             Pass::Tonemap => tonemap::setup(&mut state.tonemap, graph, frame, pipelines),
@@ -501,6 +529,8 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         *span = graph.since(mark);
     }
     let status = graph::compile(graph, frame, gpu, device);
+    // the layouts the scene passes' new keys are described with; a refused one's pipelines fail and are counted
+    scene::make_layouts(&mut state.scene, device);
     if !status.is_ok() {
         frame.shadow_plan.forget_all(); // no shadow pass runs: nothing the plan kept as drawn was
         return status;
@@ -528,6 +558,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         shadows,
         local_shadows,
         gbuffer,
+        lighting,
         colour,
         tonemap,
         present,
@@ -554,7 +585,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 Pass::Shadows => shadows::execute(shadows, &run, &mut context),
                 Pass::LocalShadows => local_shadows::execute(local_shadows, &run, &mut context),
                 Pass::Gbuffer => gbuffer::execute(gbuffer, scene, &run, &mut context),
-                Pass::Colour => colour::execute(colour, scene, &run, &mut context),
+                Pass::Colour => colour::execute(colour, lighting, scene, &run, &mut context),
                 Pass::Tonemap => tonemap::execute(tonemap, &run, &mut context),
                 Pass::Present => present::execute(present, &mut context),
                 _ => Status::Ok,
@@ -724,7 +755,10 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
             Pass::Shadows => shadows::reserve(&mut state.shadows, capacities),
             Pass::LocalShadows => local_shadows::reserve(&mut state.local_shadows, capacities),
             Pass::Gbuffer => gbuffer::reserve(&mut state.gbuffer, capacities),
-            Pass::Colour => colour::reserve(&mut state.colour, capacities),
+            Pass::Colour => match lighting::reserve(&mut state.lighting, capacities) {
+                Status::Ok => colour::reserve(&mut state.colour, capacities),
+                refused => refused,
+            },
             Pass::Tonemap => tonemap::reserve(&mut state.tonemap, capacities),
             Pass::Present => present::reserve(&mut state.present, capacities),
             _ => Status::Ok,

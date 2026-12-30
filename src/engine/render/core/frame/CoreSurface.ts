@@ -94,7 +94,7 @@ import { MAX_RESTARTS, RestartBound } from "../restartBound";
 import type { CannotDraw } from "./cannotDraw";
 import type { CoreFeatureSet } from "./coreFeatures";
 import type { CoreRenderHost } from "./CoreRenderHost";
-import type { BuiltinDrawerFactory, CoreFrameContext, CoreFramePart, DrawsPart, FrameStatsPart, HookSource, Presenter, RowWriter, WarmWait } from "./hooks";
+import type { BuiltinDrawerFactory, CoreFrameContext, CoreFramePart, DrawsPart, FrameStatsPart, HookSource, Presenter, RowWriter, WarmWait, WarmWaitFactory } from "./hooks";
 import type { WorldScan } from "./worldScan";
 
 /**
@@ -148,7 +148,7 @@ interface CoreKit {
       (((context: CoreFrameContext) => RowWriter) | null)[],
       ((context: CoreFrameContext) => Presenter) | null,
       ((context: CoreFrameContext) => FrameStatsPart) | null,
-      ((context: CoreFrameContext) => WarmWait) | null,
+      WarmWaitFactory | null,
       ((context: CoreFrameContext) => DrawsPart) | null,
     ]
   >;
@@ -533,7 +533,8 @@ export class CoreSurface implements RenderSurface {
     this.rowWriters = rowWriters.flatMap((f) => this.make(f, context) ?? []);
     this.presenter = this.make(presenter, context);
     this.frameStats = this.make(frameStats, context);
-    this.warmWait = this.make(warmWait, context);
+    // (a load waits for the light the writers bring, too: `RowWriter.settled`)
+    this.warmWait = this.make(warmWait && ((c) => warmWait(c, () => this.rowWriters.every((w) => w.settled?.() ?? true))), context);
     this.draws = this.make(draws, context);
     // A device lost while the parts' code loaded: its replacement's attach (`followDevice`) attaches the canvas.
     if (this.attached) this.attachPresent();

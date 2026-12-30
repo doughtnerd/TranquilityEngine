@@ -67,6 +67,7 @@ use crate::{Capacities, FrameContext, Stage};
 
 pub mod handles;
 pub mod packet;
+pub mod records;
 mod storage;
 
 use handles::{Handles, Slot};

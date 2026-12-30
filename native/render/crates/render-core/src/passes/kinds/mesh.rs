@@ -54,10 +54,10 @@ const PACKINGS: usize = 4;
 /// and a direct draw ([`Packed`], the two mesh kinds'), or records a GPU pass writes and an indirect draw (the
 /// instance cull's, `super::instance_cull`). Everything else of a draw is [`view_range_from`]'s, the same for both.
 pub(super) trait Records {
-    /// The range's records the view sees, with the geometry flags `flags` (and each one's crossfade and lightmap
-    /// rectangle, as `batch_bits` says): called once for each value of the flags. Returns where they start, how
+    /// The range's records the view sees, with the geometry flags `flags` (and what its batch has of its
+    /// own, `Tables::packing`): called once for each value of the flags. Returns where they start, how
     /// many there are, and their handedness ([`handed`] bits); the start is handed back to [`Self::draw`] as given.
-    fn pack(&mut self, plan: &mut ViewPlan<'_>, range: &Range, flags: u32, batch_bits: u16) -> (u32, u32, u8);
+    fn pack(&mut self, plan: &mut ViewPlan<'_>, range: &Range, flags: u32) -> (u32, u32, u8);
 
     /// `record` (a draw's mesh, index range, material and maps) with its instances, the `count` records from
     /// `first` of a [`Self::pack`], and its call.
@@ -68,8 +68,8 @@ pub(super) trait Records {
 pub(super) struct Packed;
 
 impl Records for Packed {
-    fn pack(&mut self, plan: &mut ViewPlan<'_>, range: &Range, flags: u32, batch_bits: u16) -> (u32, u32, u8) {
-        plan.pack_batch(range.first, range.count, flags, batch_bits)
+    fn pack(&mut self, plan: &mut ViewPlan<'_>, range: &Range, flags: u32) -> (u32, u32, u8) {
+        plan.pack_batch(range.first, range.count, flags, range.batch)
     }
 
     fn draw(&mut self, record: DrawRecord, first: u32, count: u32) -> DrawRecord {
@@ -218,6 +218,10 @@ pub(super) fn view_range_from(kind: u8, range: &Range, plan: &mut ViewPlan<'_>, 
     if stream_mask & mesh_streams::UV2 != 0 {
         of_mesh |= GeometryVariant::UV2;
     }
+    // a lightmapped batch, whether or not its atlas is there: the record says that, and the key stays what it is
+    if c.batch_flags.get(batch).is_some_and(|&flags| flags & batch_flags::LIGHTMAP != 0) {
+        of_mesh |= GeometryVariant::LIGHTMAP;
+    }
     // the colours are the variant's from either place: the template reads one location
     let has_colour = has_colour || stream_mask & mesh_streams::COLOR != 0;
     let index_u32 = c.mesh_index_format[mesh_row] == mesh_index_format::U32;
@@ -302,8 +306,7 @@ pub(super) fn view_range_from(kind: u8, range: &Range, plan: &mut ViewPlan<'_>, 
             None => {
                 // each record with its fade where the batch fades and its lightmap rectangle where it is
                 // lightmapped (`VertexCtx.inst_st`, R121)
-                let batch_bits = c.batch_flags.get(batch).copied().unwrap_or(0);
-                let (start, packed_count, kinds) = records.pack(plan, range, flags, batch_bits);
+                let (start, packed_count, kinds) = records.pack(plan, range, flags);
                 // (past `PACKINGS` values the last is forgotten: packed again if asked for again)
                 packings = (packings + 1).min(PACKINGS);
                 packed[packings - 1] = (start, packed_count, kinds, flags);

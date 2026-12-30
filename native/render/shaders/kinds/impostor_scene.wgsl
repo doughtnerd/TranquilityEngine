@@ -44,6 +44,7 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
     let bound = instances[(*in).instance];
     var kind: KindVertex;
     kind.tags = bound.tags;
+    kind.lightmap = bound.lightmap;
     let axes = mat3x3f(bound.world[0].xyz, bound.world[1].xyz, bound.world[2].xyz);
     if (determinant(axes) == 0.0) {
         kind.left_out = true;

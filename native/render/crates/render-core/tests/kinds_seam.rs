@@ -434,7 +434,7 @@ fn records_that_share_a_vertex_buffer_draw_each_with_its_own_index_buffer_and_fo
             vertices: take(&mut scene, "vertices", 16 * 12, VERTEX),
             short: take(&mut scene, "short", 16 * 2, INDEX),
             long: take(&mut scene, "long", 16 * 4, INDEX),
-            instances: take(&mut scene, "instances", 144, STORAGE),
+            instances: take(&mut scene, "instances", 160, STORAGE),
             worlds: take(&mut scene, "worlds", 64, STORAGE),
         },
         BuiltIn::default(),
@@ -543,9 +543,9 @@ fn a_batch_that_crossfades_draws_with_the_templates_fade_from_its_instances_and_
             for draw in &draws {
                 assert_eq!(bound_buffer(&scene, draw, 2, 0), Some(instances), "{label}");
                 for instance in draw.first_instance..draw.first_instance + draw.instance_count {
-                    let tags = written(&scene, instances, instance as usize * 144 + 128, 4);
+                    let tags = written(&scene, instances, instance as usize * 160 + 128, 4);
                     let fade = if std::ptr::eq(*draw, fading) { FADE } else { 0.0 };
-                    assert_eq!(tags, [0, fade.to_bits(), 0, 0], "{label}: instance {instance}");
+                    assert_eq!(tags, [0, fade.to_bits(), u32::MAX, 0], "{label}: instance {instance}");
                 }
                 if !std::ptr::eq(*draw, fading) {
                     assert_ne!(draw.pipeline, fading.pipeline, "{label}: the fade is in the key");

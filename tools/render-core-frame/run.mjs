@@ -28,7 +28,7 @@ import { launchBrowser, serve } from "../nightcity-bench/run.mjs";
 import { decodeTexels, encodeTargetFile, targetFileName } from "./babylon/lib.mjs";
 import { configureEngine, installTargetCapture } from "./babylon/page.mjs";
 import { installCoreCapture } from "./core/page.mjs";
-import { DEFAULT_SETS, SETS, coreSetWords, coreViews, heldDifferences } from "./compare.mjs";
+import { DEFAULT_SETS, SETS, coreSetWords, coreViews, heldDifferences, keepsTarget } from "./compare.mjs";
 import { holdStation, installFrameSwitch } from "./page.mjs";
 import { HARNESS_FADE_TIER, HARNESS_FADE_TIER_VALUES, HARNESS_PLAIN_TIER, HARNESS_PLAIN_TIER_VALUES, HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
 import { kindProblems } from "./kinds/lib.mjs";
@@ -347,7 +347,7 @@ async function capture(page, o, at, station, setName, step = null) {
   const targets = [], skipped = [];
   for (const t of found.targets) {
     // Only what the set compares is read and written (a 1280x720 half-float target is 15 MB as f32): the rest is listed.
-    if (!SETS[setName].targets.includes(t.target)) {
+    if (!keepsTarget(setName, t.target)) {
       skipped.push(t.key);
       continue;
     }

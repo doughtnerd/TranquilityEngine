@@ -104,6 +104,8 @@ struct World {
 struct Frame {
     log: DrawLog,
     writes: Vec<(BufferId, u64, Vec<u8>)>,
+    /// The buffers of the views' instance records.
+    instances: Vec<u32>,
 }
 
 fn words(bytes: &[u8]) -> Vec<u32> {
@@ -322,18 +324,17 @@ impl World {
         Frame {
             log: self.scene.device.inner.take_log(),
             writes: self.scene.device.take_writes(),
+            instances: self.labelled("gbuffer/instances/scene"),
         }
     }
 
-    /// The first output vertices the instance records the frame uploaded name (a record is 144 bytes, its last
-    /// vector's first word the geometry flags with the first vertex above them), those that name one.
+    /// The first output vertices the instance records the frame uploaded name (a record is 160 bytes, its
+    /// ninth vector's first word the geometry flags with the first vertex above them), those that name one.
     fn tagged(frame: &Frame) -> Vec<u32> {
         let mut out = Vec::new();
-        for (_, _, bytes) in &frame.writes {
-            if bytes.is_empty() || bytes.len() % 144 != 0 {
-                continue;
-            }
-            for record in words(bytes).chunks_exact(36) {
+        for (_, _, bytes) in frame.writes.iter().filter(|(to, ..)| frame.instances.contains(&to.0)) {
+            assert_eq!(bytes.len() % 160, 0);
+            for record in words(bytes).chunks_exact(40) {
                 if record[32] >> FIRST_SHIFT != 0 {
                     out.push(record[32] >> FIRST_SHIFT);
                 }
@@ -360,6 +361,7 @@ impl World {
         Frame {
             log: self.scene.device.inner.take_log(),
             writes: self.scene.device.take_writes(),
+            instances: self.labelled("gbuffer/instances/scene"),
         }
     }
 
@@ -511,10 +513,7 @@ fn a_skinned_mesh_draws_its_rest_pose_until_the_outputs_are_made_then_from_the_k
             assert_eq!(bound(10), Some(world.labelled("skin/kernel/firsts")[0]), "{label}");
         }
     }
-    let tagged = frame.writes.iter().any(|(_, _, bytes)| {
-        bytes.len() % 144 == 0 && words(bytes).chunks_exact(36).any(|record| record[32] >> FIRST_SHIFT == 1)
-    });
-    assert!(tagged, "an instance record names vertex 1");
+    assert!(World::tagged(&frame).contains(&1), "an instance record names vertex 1");
 }
 
 #[test]
@@ -875,6 +874,7 @@ fn a_frame_of_a_thousand_live_skins_allocates_nothing_drawn_or_not() {
         let frame = Frame {
             log: world.scene.device.inner.take_log(),
             writes: world.scene.device.take_writes(),
+            instances: Vec::new(),
         };
         assert_eq!(dispatched(&frame), [[groups, 1, 1]]);
         assert_eq!(allocated, 0);

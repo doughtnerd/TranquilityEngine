@@ -190,9 +190,9 @@ fn each_refusal_is_named_and_counted_and_keeps_nothing() {
     };
     let shader = |slot: &str, text: &str| Record::shader(ID, "graphs/ember", "ember").entry(Entry::new(slot, text));
 
-    // a slot the contract does not have; a lighting slot, whose point comes with CM4; a layer's
+    // a slot the contract does not have; a lighting slot's code that does not say what it reads; a layer's slot
     refuse(&mut registry, record::KIND_SHADER, shader("fragment.nowhere", "x").bytes(), &["shader", "graphs/ember", "`fragment.nowhere`", "no such slot"]);
-    refuse(&mut registry, record::KIND_SHADER, shader("irradiance", "return value;").bytes(), &["`irradiance`", "CM4 (D5b)"]);
+    refuse(&mut registry, record::KIND_SHADER, shader("irradiance", "env.env_irradiance *= 0.5;").bytes(), &["`irradiance`", "reads `env_irradiance` without listing it"]);
     refuse(
         &mut registry,
         record::KIND_PLUGIN,

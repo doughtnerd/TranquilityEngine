@@ -48,7 +48,7 @@
 //! A template that has no context of the slots (it does not include `composer/contexts`) takes module-scope code
 //! (`*.definitions`) only: code for another slot is refused by name ([`FrameError::NoContexts`]), never composed into
 //! text that cannot compile. Code for a slot whose point the frame's templates do not have yet ([`crate::placed`]:
-//! the lighting slots until CM4, the layers' slots) is refused by name too ([`FrameError::NotPlaced`]) wherever the
+//! the layers' slots) is refused by name too ([`FrameError::NotPlaced`]) wherever the
 //! template's text holds no marker for it, never composed into nothing.
 //!
 //! **The shading models follow Unreal**: a material's base pass is compiled for the one model it has
@@ -78,8 +78,9 @@ use crate::context::{
 };
 use crate::fill::{check_contributions, fill_guarded, in_vertex, rule, Contribution, FillError, SlotKind};
 use crate::key::ShaderKey;
-use crate::kind::{Hooks, OWN_TANGENT};
-use crate::own::{self, Own, OwnError};
+use crate::geometry::bind;
+use crate::kind::{Hook, Hooks, OWN_TANGENT};
+use crate::own::{self, group_1_bindings, Own, OwnError};
 use crate::placed::{has_marker, placed};
 use crate::text::{fnv1a64, fnv1a64_extend};
 use crate::{colour, geometry};
@@ -171,11 +172,11 @@ pub const GEOMETRY: Template<'static> = Template {
     source: geometry::SOURCE,
     library: Library::Modules(&[]),
 };
-/// The colour pass's: the geometry template as its library.
+/// The colour pass's: the geometry template and the lighting's chunks as its library.
 pub const COLOUR: Template<'static> = Template {
     name: colour::MODULE,
     source: colour::SOURCE,
-    library: Library::Modules(&[(geometry::MODULE, geometry::SOURCE)]),
+    library: Library::Modules(&colour::LIBRARY),
 };
 /// The cascade pass's caster template.
 pub const CASTER: Template<'static> = Template {
@@ -545,6 +546,40 @@ impl<'a> Shaders<'a> {
         } else {
             hash.max(1)
         }
+    }
+
+    /// The bindings of group 1 that a key's code brings beside the template's own, as
+    /// [`GeometryVariant::material_bindings`](crate::geometry::GeometryVariant::material_bindings) gives those: bit
+    /// `b` for binding `b`. The code is what `key` selects (its owners' values and textures, and what a contribution
+    /// declares itself) and the chunks of `hooks` the scene templates place. A declaration inside a conditional
+    /// counts: a layout may state a binding its module does not have. 0 for a key [`Self::compose`] refuses.
+    /// Allocates nothing.
+    pub fn own_bindings(&self, key: &ShaderKey, hooks: &Hooks) -> u32 {
+        let of_text = |text: &str| {
+            group_1_bindings(text)
+                .filter(|&binding| binding < u32::BITS)
+                .fold(0u32, |set, binding| set | 1 << binding)
+        };
+        let mut set = 0;
+        let selected = self.selected(key, |code, _| {
+            if !code.own.fields.is_empty() {
+                set |= 1 << bind::MATERIAL_VALUES;
+            }
+            for texture in code.own.textures {
+                set |= 1 << bind::own_texture(texture.slot) | 1 << bind::own_sampler(texture.slot);
+            }
+            set |= of_text(code.contribution.wgsl);
+            Ok(())
+        });
+        if selected.is_err() {
+            return 0;
+        }
+        for hook in Hook::ALL {
+            if hook != Hook::CasterVertex {
+                set |= hooks.get(hook).map_or(0, of_text);
+            }
+        }
+        set
     }
 
     /// The defines of `key`'s words past the first: its keywords, its features, its shading models.

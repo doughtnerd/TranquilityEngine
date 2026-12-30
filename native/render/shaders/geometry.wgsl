@@ -118,8 +118,8 @@
 //   (`slots_surface`, `slots_keep`): `albedo` is the base colour until the reflectance is made and the diffuse albedo
 //   from `reflectanceFactors` on; `roughness` is the material's times its texture's until then and the roughness
 //   lighting reads after. The value slots change a `var` of this file: `cutoff`, `normal_alpha`, `velocity_blue`.
-// A slot whose point this file does not have (the lighting slots until CM4, the layers') has no marker: the composer
-// refuses code for it by name.
+// A slot whose point no template has (the layers') has no marker: the composer refuses code for it by name. The lighting
+// slots are the colour template's (`colour.wgsl`, "THE ORDER OF THE TERMS").
 //
 // THE CONTEXTS' SECOND HALF (task D3′, part A; rulings R119 to R121; `layouts.md`, "The contexts' second half"):
 //   VertexCtx.uv2       the mesh's second UV set (variant UV2: vertex location 5, varying 9); `uv` without it.
@@ -128,7 +128,7 @@
 //   VertexCtx.own0/1    a shader's or plugin's own varyings, written at `vertex.end` or before, read as
 //                       SurfaceCtx.own0/1 from `fragment.begin` on (varyings 11 and 12, declared under SLOTS_OWN, which
 //                       the composer defines for code that names them: `render_shader::context::uses_own_varyings`).
-//   VertexCtx.inst_st   the instance's lightmap rectangle, the record's tags zw as 16-bit fixed point (R121); 0 for none.
+//   VertexCtx.inst_st   the instance's lightmap rectangle, the record's `lightmap`; 0 for none.
 //   view.time, view.size  the frame's seconds and the view's target in pixels (R120), declared for a variant with code;
 //                       view.dither (the dither index) for one with code, FADE or ALPHA_HASHED.
 // A kind's varyings are from location 13 on.
@@ -215,17 +215,24 @@ struct Instance {
     // `Drawable.prev_world`: the previous frame's `world` (velocity).
     prev_world: mat4x4f,
     // x: the draw's geometry flags (`src/engine/render/geometryFlags.ts`: bit 0 receives decals, bit 1 planar receiver),
-    // the mesh's through the material's mask; yzw: 0.
-#ifdef FADE
-    // (With FADE, y is the instance's crossfade as a float's bits: the instance table's `inst_fade`, its size the
-    // progress in sixteenths, negative for the level coming in, 0 for none. Every record holds it; FADE reads it.)
-#endif
-#ifdef SLOTS
-    // (z and w are the instance's lightmap rectangle, R121: `inst_st` as `pack2x16unorm` of its xy (the scale) and
-    // its zw (the offset), 0 for none. Every record holds it; the slots read it as `VertexCtx.inst_st`.)
-#endif
+    // the mesh's through the material's mask. y: the instance's crossfade as a float's bits (`inst_fade`: its size the
+    // progress in sixteenths, negative for the level coming in, 0 for none), read under FADE. z: the layers it is on,
+    // which a light's and a probe's mask is met with. w: `LIT_*` bits.
     tags: vec4u,
+    // The instance's rectangle of its lightmap: xy the scale, zw the offset; 0 for none.
+    lightmap: vec4f,
 }
+
+// The layers of what no light passes over: a kind's whose rows name none.
+const LIT_LAYERS_ALL: u32 = 0xffffffffu;
+// Bits of `Instance.tags.w` (`render_shader::geometry::lit`): how the instance takes the light. The renderer takes
+// shadows; it shows its lightmap alone (a debug view); its draw binds a lightmap that is there; that lightmap has
+// directions. From `LIT_LIGHTMAP_SCALE_SHIFT` on, five bits: the power of two its lightmap's light is multiplied by.
+const LIT_RECEIVES_SHADOWS: u32 = 1u;
+const LIT_LIGHTMAP_ALONE: u32 = 2u;
+const LIT_LIGHTMAP: u32 = 4u;
+const LIT_LIGHTMAP_DIRECTIONS: u32 = 8u;
+const LIT_LIGHTMAP_SCALE_SHIFT: u32 = 8u;
 
 @group(0) @binding(0) var<uniform> view: View;
 
@@ -246,6 +253,13 @@ struct Instance {
 #ifdef EMISSIVE_MAP
 @group(1) @binding(7) var emissive_texture: texture_2d<f32>;
 @group(1) @binding(8) var emissive_sampler: sampler;
+#endif
+#ifdef LIGHTMAP
+// A baked light's two textures (`lighting/lightmap.wgsl` says what they hold), in a draw's own slots 10 and 11.
+@group(1) @binding(22) var lightmap_light: texture_2d<f32>;
+@group(1) @binding(23) var lightmap_light_sampler: sampler;
+@group(1) @binding(24) var lightmap_direction: texture_2d<f32>;
+@group(1) @binding(25) var lightmap_direction_sampler: sampler;
 #endif
 
 @group(2) @binding(0) var<storage, read> instances: array<Instance>;
@@ -271,8 +285,10 @@ struct KindVertex {
     world: mat4x4f,
     // The frame before's `world`.
     prev_world: mat4x4f,
-    // As `Instance.tags`: x the geometry flags, y the crossfade's bits, z and w the lightmap rectangle.
+    // As `Instance.tags`: x the geometry flags, y the crossfade's bits, z the layers, w the `LIT_*` bits.
     tags: vec4u,
+    // As `Instance.lightmap`: the lightmap rectangle.
+    lightmap: vec4f,
     // Nothing is drawn of this vertex's instance: the template returns its empty triangle.
     left_out: bool,
 }
@@ -297,6 +313,7 @@ fn kind_bound(in: VertexIn) -> KindVertex {
     kind.world = instance.world;
     kind.prev_world = instance.prev_world;
     kind.tags = instance.tags;
+    kind.lightmap = instance.lightmap;
     return kind;
 }
 #endif
@@ -343,9 +360,19 @@ struct VertexOut {
     @builtin(position) @invariant position: vec4f,
     @location(0) world_position: vec3f,
     @location(1) view_z: f32,
+#ifdef GEOMETRY_LIBRARY
+    // The colour pass has no motion to write: what the lighting reads of the instance is in the clip positions' place.
+    // x: its layers; y: its `LIT_*` bits.
+    @location(2) @interpolate(flat) lit: vec2u,
+#ifdef LIGHTMAP
+    // Where the vertex is in the lightmap: the second UV set in the instance's rectangle.
+    @location(3) lightmap: vec2f,
+#endif
+#else
     // This frame's and the previous frame's clip positions, each with its frame's jitter (pbr.vertex 144).
     @location(2) current: vec4f,
     @location(3) previous: vec4f,
+#endif
 #ifdef NORMAL_MAP_OBJECT_SPACE
     // The third column of the instance's normal matrix, in the flags' place (the flags ride `object_x.w`).
     @location(4) @interpolate(flat) object_z: vec3f,
@@ -497,7 +524,7 @@ fn slots_vertex(in: VertexIn, previous: vec3f, instance: Instance) -> VertexCtx 
     vertex.tangent = in.tangent;
 #endif
 #endif
-    vertex.inst_st = vec4f(unpack2x16unorm(instance.tags.z), unpack2x16unorm(instance.tags.w));
+    vertex.inst_st = instance.lightmap;
     //@slot vertex.position
     vertex.pos_world = (instance.world * vec4f(vertex.pos_local, 1.0)).xyz;
 #ifdef NORMAL
@@ -534,7 +561,7 @@ fn project(vertex: VertexIn, side: u32) -> VertexOut {
 #ifdef NORMAL
     in.normal = kind.normal;
 #endif
-    let instance = Instance(kind.world, kind.prev_world, kind.tags);
+    let instance = Instance(kind.world, kind.prev_world, kind.tags, kind.lightmap);
 #else
 fn project(in: VertexIn, instance: Instance) -> VertexOut {
 #endif
@@ -563,6 +590,16 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
     out.position = view.view_projection * world_position;
     out.world_position = world_position.xyz;
     out.view_z = view_depth(view.view, world_position.xyz);
+#ifdef GEOMETRY_LIBRARY
+    out.lit = instance.tags.zw;
+#ifdef LIGHTMAP
+#ifdef SLOTS_VERTEX
+    out.lightmap = slots.uv2 * instance.lightmap.xy + instance.lightmap.zw;
+#else
+    out.lightmap = in.uv2 * instance.lightmap.xy + instance.lightmap.zw;
+#endif
+#endif
+#else
 #ifdef SLOTS_VERTEX
     out.current = out.position;
     out.previous = view.prev_view_projection * vec4f(slots.prev_world, 1.0);
@@ -572,6 +609,7 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
     out.previous = clip_position(view.prev_view_projection, instance.prev_world, kind.previous);
 #else
     out.previous = clip_position(view.prev_view_projection, instance.prev_world, in.position);
+#endif
 #endif
 #endif
 #ifndef NORMAL_MAP_OBJECT_SPACE

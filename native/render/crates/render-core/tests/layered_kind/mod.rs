@@ -102,12 +102,24 @@ impl Kind for Layered {
     }
 }
 
-/// A kind that states nothing of its draws' textures and fills no hook: a record under its key (the layered kind
-/// pushes them) is a plain mesh's, with plain textures of its own.
+/// The twin's fragment side: the plain texture in the draw's slot 10.
+const PLAIN_SURFACE: &str = "@group(1) @binding(22) var plain_card: texture_2d<f32>;
+@group(1) @binding(23) var plain_card_sampler: sampler;
+fn kind_surface(in: VertexOut, front: bool, surface: ptr<function, Surface>) {
+    (*surface).base_colour *= textureSampleLevel(plain_card, plain_card_sampler, vec2f(0.5), 0.0).rgb;
+}
+";
+
+/// A kind that states nothing of its draws' textures: a record under its key (the layered kind pushes them) is a plain
+/// mesh's, with plain textures of its own, the first of which its chunk reads.
 #[derive(Default)]
 pub struct Twin;
 
 impl Kind for Twin {
     const NAME: &'static str = "twin";
     const KEY: u8 = 54;
+
+    fn hooks(&self) -> Hooks {
+        Hooks::NONE.with(Hook::Surface, PLAIN_SURFACE)
+    }
 }

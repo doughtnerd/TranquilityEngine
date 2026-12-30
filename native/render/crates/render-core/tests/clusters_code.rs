@@ -47,10 +47,10 @@ const WINS: [&str; 3] = [
     "slots.normal = world_normal(kind.world, kind.normal);",
     "slots.prev_world = (kind.prev_world * vec4f(kind.previous, 1.0)).xyz;",
 ];
-const WRITES: [&str; 4] = [
+const MOTION: &str = "out.previous = view.prev_view_projection * vec4f(slots.prev_world, 1.0);";
+const WRITES: [&str; 3] = [
     "let world_position = vec4f(slots.pos_world, 1.0);",
     "out.position = view.view_projection * world_position;",
-    "out.previous = view.prev_view_projection * vec4f(slots.prev_world, 1.0);",
     "out.normal = slots.normal;",
 ];
 
@@ -152,6 +152,8 @@ fn a_bins_module_runs_the_materials_vertex_code_and_the_kind_writes_its_position
             assert!(text.contains("kind.world = cluster_instances[pulled.instance].world;"), "{label}");
             for wins in WINS {
                 assert!(at(SLOTS) < at(wins), "{label}: `{wins}` before the slots");
+                // (the colour pass writes no motion)
+                assert_eq!(text.find(MOTION).is_some_and(|motion| at(wins) < motion), label == SCENE[0], "{label}");
                 for write in WRITES {
                     assert!(at(wins) < at(write), "{label}: `{write}` before `{wins}`");
                 }

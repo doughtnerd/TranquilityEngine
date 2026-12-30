@@ -6,7 +6,7 @@
 // its region and its record is copied there whole (the crossfade, the lightmap rectangle and the geometry flags are
 // words of the record). `spread`, a thread a draw of the view: the draw's instance count is its region's.
 
-const INSTANCE_WORDS: u32 = 36u;
+const INSTANCE_WORDS: u32 = 40u;
 const WORKGROUP: u32 = 64u;
 const VIEW_TESTS: u32 = 1u;
 const VIEW_ORTHOGRAPHIC: u32 = 2u;
@@ -69,7 +69,7 @@ struct Counters {
 }
 
 struct Record {
-    words: array<u32, 36>,
+    words: array<u32, 40>,
 }
 
 @group(0) @binding(0) var<uniform> view: CullView;

@@ -15,7 +15,7 @@ use render_abi::{Light, View};
 use render_core::graph::names;
 use render_device::{ColorLoad, CompareFunction, DepthLoad, TextureFormat};
 use render_null::{DrawRecord, MadeKind, PassRecord};
-use render_shader::colour::lighting_offset;
+use render_shader::lighting::{flag, LightingRow};
 
 const LEFT: [f32; 4] = [0.0, 0.0, 0.5, 1.0];
 const RIGHT: [f32; 4] = [0.5, 0.0, 0.5, 1.0];
@@ -136,8 +136,8 @@ fn light_on_layers(
     handle
 }
 
-/// The `Lighting` block as the frame's writes left it: the first 64 bytes written to `colour/lighting/scene`.
-fn lighting(device: &mut Watched) -> [f32; 16] {
+/// The first view's `Lighting` row as the frame's writes left it.
+fn lighting(device: &mut Watched) -> LightingRow {
     let id = device
         .inner
         .log()
@@ -151,17 +151,13 @@ fn lighting(device: &mut Watched) -> [f32; 16] {
         .into_iter()
         .filter(|(buffer, offset, _)| buffer.0 == id && *offset == 0)
         .last()
-        .expect("a write of the lighting block");
-    let mut out = [0.0f32; 16];
-    for (i, value) in out.iter_mut().enumerate() {
-        *value = f32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap());
-    }
-    out
+        .expect("a write of the lighting rows");
+    gbuffer_host::lighting_row(&bytes)
 }
 
-fn vec3(block: &[f32; 16], offset: usize) -> [f32; 3] {
-    let at = offset / 4;
-    [block[at], block[at + 1], block[at + 2]]
+/// Whether a light has a specular term, and the suns in the row.
+fn told(row: &LightingRow) -> (bool, u32) {
+    (row.counts[0] & flag::SPECULAR != 0, row.counts[1])
 }
 
 #[test]
@@ -426,7 +422,7 @@ fn fill_colour(device: &mut Watched, place: usize) -> [f32; 4] {
         .inner
         .log()
         .made_of(MadeKind::Buffer)
-        .filter(|made| made.label == "colour/lighting/scene")
+        .filter(|made| made.label == "colour/fill/scene")
         .last()
         .expect("the pass's uniform")
         .id;
@@ -437,7 +433,7 @@ fn fill_colour(device: &mut Watched, place: usize) -> [f32; 4] {
         .last()
         .expect("a write of the uniform")
         .2;
-    let from = 256 * (1 + place);
+    let from = 256 * place;
     let mut out = [0.0f32; 4];
     for (i, value) in out.iter_mut().enumerate() {
         *value = f32::from_le_bytes(bytes[from + 4 * i..from + 4 * i + 4].try_into().unwrap());
@@ -654,27 +650,26 @@ fn the_lighting_block_is_the_light_rows_sun_and_summed_ambient() {
 
     let block = lighting(&mut device);
     assert_eq!(
-        vec3(&block, lighting_offset::SUN_DIRECTION),
+        block.suns[0].direction[..3],
         [0.0, -0.6, 0.8]
     );
-    assert_eq!(block[lighting_offset::SUN_RADIUS / 4], 0.00001);
-    assert_eq!(vec3(&block, lighting_offset::SUN_RADIANCE), [2.0, 1.0, 0.5]);
-    assert_eq!(block[lighting_offset::SUN_SPECULAR / 4], 1.0);
+    assert_eq!(block.suns[0].direction[3], 0.00001);
+    assert_eq!(block.suns[0].radiance[..3], [2.0, 1.0, 0.5]);
+    assert_eq!(told(&block), (true, 1));
     assert_eq!(
-        vec3(&block, lighting_offset::AMBIENT_DIRECTION),
+        block.ambient_direction[..3],
         [0.0, 1.0, 0.0]
     );
     // 0.2·0.5 + 0.25, 0.4·0.5 + 0.25, 0.6·0.5 + 0.25
     assert_eq!(
-        vec3(&block, lighting_offset::AMBIENT_RADIANCE),
+        block.ambient_radiance[..3],
         [
             0.2f32 * 0.5 + 0.25,
             0.4f32 * 0.5 + 0.25,
             0.6f32 * 0.5 + 0.25
         ]
     );
-    assert_eq!(block[lighting_offset::AMBIENT_DIRECTION / 4 + 3], 0.0);
-    assert_eq!(block[lighting_offset::AMBIENT_RADIANCE / 4 + 3], 0.0);
+    assert_eq!((block.ambient_direction[3], block.ambient_radiance[3]), (0.0, 0.0));
 }
 
 #[test]
@@ -699,14 +694,14 @@ fn ambient_light_alone_has_no_sun_and_no_specular_term() {
     frame(&mut host, &mut device, &backgrounds);
 
     let block = lighting(&mut device);
-    assert_eq!(vec3(&block, lighting_offset::SUN_RADIANCE), [0.0; 3]);
+    assert_eq!(block.suns[0].radiance[..3], [0.0; 3]);
     assert_eq!(
-        vec3(&block, lighting_offset::SUN_DIRECTION),
+        block.suns[0].direction[..3],
         [0.0, -1.0, 0.0],
         "a direction all the same"
     );
-    assert_eq!(block[lighting_offset::SUN_SPECULAR / 4], 0.0);
-    assert_eq!(vec3(&block, lighting_offset::AMBIENT_RADIANCE), [0.5; 3]);
+    assert_eq!(told(&block), (false, 0));
+    assert_eq!(block.ambient_radiance[..3], [0.5; 3]);
 }
 
 #[test]
@@ -753,11 +748,11 @@ fn a_light_whose_layer_mask_is_0_lights_nothing_and_a_dimmer_one_with_a_mask_is_
 
     let block = lighting(&mut device);
     assert_eq!(
-        vec3(&block, lighting_offset::SUN_DIRECTION),
+        block.suns[0].direction[..3],
         [0.0, -0.6, 0.8]
     );
-    assert_eq!(vec3(&block, lighting_offset::SUN_RADIANCE), [2.0, 1.0, 0.5]);
-    assert_eq!(vec3(&block, lighting_offset::AMBIENT_RADIANCE), [0.0; 3]);
+    assert_eq!(block.suns[0].radiance[..3], [2.0, 1.0, 0.5]);
+    assert_eq!(block.ambient_radiance[..3], [0.0; 3]);
 }
 
 #[test]
@@ -783,9 +778,9 @@ fn a_world_whose_every_light_is_on_no_layer_is_unlit_not_lit_by_the_default_rig(
 
     // Babylon's default lights are off while a Light is on, whatever its mask: nothing lights the mesh
     let block = lighting(&mut device);
-    assert_eq!(vec3(&block, lighting_offset::SUN_RADIANCE), [0.0; 3]);
-    assert_eq!(vec3(&block, lighting_offset::AMBIENT_RADIANCE), [0.0; 3]);
-    assert_eq!(block[lighting_offset::SUN_SPECULAR / 4], 0.0);
+    assert_eq!(block.suns[0].radiance[..3], [0.0; 3]);
+    assert_eq!(block.ambient_radiance[..3], [0.0; 3]);
+    assert_eq!(told(&block), (false, 0));
 }
 
 #[test]
@@ -816,7 +811,7 @@ fn a_world_with_no_light_on_is_lit_by_babylons_default_rig() {
         // DEFAULT_SUN = (-4, -10, 6).normalize(): √152 = 12.328828005937952
         let length = 12.328828005937952f64;
         assert_eq!(
-            vec3(&block, lighting_offset::SUN_DIRECTION),
+            block.suns[0].direction[..3],
             [
                 (-4.0 / length) as f32,
                 (-10.0 / length) as f32,
@@ -824,14 +819,14 @@ fn a_world_with_no_light_on_is_lit_by_babylons_default_rig() {
             ],
             "with {lights} light rows"
         );
-        assert_eq!(vec3(&block, lighting_offset::SUN_RADIANCE), [1.0; 3]);
-        assert_eq!(block[lighting_offset::SUN_RADIUS / 4], 0.00001);
-        assert_eq!(block[lighting_offset::SUN_SPECULAR / 4], 1.0);
+        assert_eq!(block.suns[0].radiance[..3], [1.0; 3]);
+        assert_eq!(block.suns[0].direction[3], 0.00001);
+        assert_eq!(told(&block), (true, 1));
         assert_eq!(
-            vec3(&block, lighting_offset::AMBIENT_DIRECTION),
+            block.ambient_direction[..3],
             [0.0, 1.0, 0.0]
         );
-        assert_eq!(vec3(&block, lighting_offset::AMBIENT_RADIANCE), [0.35; 3]);
+        assert_eq!(block.ambient_radiance[..3], [0.35; 3]);
     }
 }
 
@@ -888,7 +883,7 @@ fn the_plan_is_made_once_a_frame_for_both_passes() {
 #[test]
 fn group_three_binds_the_shadow_receiver_of_no_light_and_the_fallback_depth_array() {
     use render_device::{texture_usage, BindingResource};
-    use render_shader::colour::{bind, SHADOWS_BYTES};
+    use render_shader::lighting::{bind, GROUP_LIGHTING_BINDINGS, SHADOWS_BYTES};
 
     let mut device = Watched::new();
     let (mut host, mesh) = host_with(&mut device, &[ViewRow::camera(WHOLE)], 0);
@@ -951,7 +946,7 @@ fn group_three_binds_the_shadow_receiver_of_no_light_and_the_fallback_depth_arra
         .bind_group(draw.bind_groups[3])
         .expect("group 3")
         .to_vec();
-    assert_eq!(entries.len(), 7);
+    assert_eq!(entries.len(), GROUP_LIGHTING_BINDINGS);
     let resource = |binding: u32| {
         entries
             .iter()
@@ -978,7 +973,7 @@ fn group_three_binds_the_shadow_receiver_of_no_light_and_the_fallback_depth_arra
     assert_eq!(texture.format, TextureFormat::Depth16Unorm);
     assert_eq!(
         (texture.width, texture.height, texture.depth_or_layers),
-        (1, 1, 2)
+        (1, 1, 6)
     );
     assert_eq!(
         texture.usage,
@@ -1012,9 +1007,9 @@ fn the_fallback_depth_array_is_written_once_a_device_at_the_far_plane() {
         .filter(|write| write.texture.0 == fallback)
         .collect();
     assert_eq!(writes.len(), 1, "once a device");
-    // two layers of one 16-bit texel, each the far plane (bytes checked by the pass's constant)
+    // a cube's six layers of one 16-bit texel, each the far plane
     assert_eq!(
         (writes[0].mip, writes[0].size, writes[0].bytes),
-        (0, [1, 1, 2], 4)
+        (0, [1, 1, 6], 12)
     );
 }

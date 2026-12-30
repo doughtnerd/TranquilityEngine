@@ -104,6 +104,8 @@ pub struct Host {
     pub core: Core,
     pub capacities: Capacities,
     pub views: Vec<ViewRow>,
+    /// What each frame's settings hold beside the frame, its views and the core frame's flag.
+    pub settings: FrameSettings,
     /// Each drawable made and whether batching's columns were written for it.
     made: Vec<(u32, u32)>,
     listed: usize,
@@ -132,6 +134,7 @@ impl Host {
             core,
             capacities,
             views: Vec::new(),
+            settings: FrameSettings::default(),
             made: Vec::new(),
             listed: 0,
             number: 0,
@@ -168,10 +171,10 @@ impl Host {
         self.number += 1;
         let settings = FrameSettings {
             frame: self.number,
-            flags: frame_flags::CORE_FRAME,
+            flags: self.settings.flags | frame_flags::CORE_FRAME,
             view_count: self.views.len() as u16,
             pass_count: self.views.len() as u16,
-            ..FrameSettings::default()
+            ..self.settings
         };
         assert_eq!(
             frame::frame_begin(&mut self.core, &self.capacities, &settings),
@@ -614,6 +617,16 @@ impl SeenPass {
     }
 }
 
+/// The first of the `Lighting` rows in the last write of them (`bytes` from the row's first on).
+pub fn lighting_row(bytes: &[u8]) -> render_shader::lighting::LightingRow {
+    assert!(bytes.len() >= render_shader::lighting::LIGHTING_BYTES);
+    // SAFETY: a `repr(C)` struct of numbers, every bit pattern of which is a value, inside `bytes` (above).
+    unsafe { bytes.as_ptr().cast::<render_shader::lighting::LightingRow>().read_unaligned() }
+}
+
+/// The colour pass's render passes, as the device labels them.
+pub const LIT_LABEL: &str = "colour/draw/scene";
+
 thread_local! {
     /// Whether a call into [`Watched`] is running on this thread (an allocation counter leaves those out).
     pub static IN_DEVICE: Cell<bool> = const { Cell::new(false) };
@@ -624,6 +637,8 @@ thread_local! {
 pub struct Watched {
     pub inner: NullDevice,
     pub passes: Vec<SeenPass>,
+    /// Every colour render pass's ([`LIT_LABEL`]), likewise.
+    pub lit: Vec<SeenPass>,
     /// Every buffer write's buffer, offset and bytes, since the last [`Watched::take_writes`].
     pub writes: Vec<(BufferId, u64, Vec<u8>)>,
     /// Every shader module made, with the text the device was given for it.
@@ -650,6 +665,7 @@ impl Watched {
         Watched {
             inner: NullDevice::new(),
             passes: Vec::new(),
+            lit: Vec::new(),
             writes: Vec::new(),
             shaders: Vec::new(),
             layouts: Vec::new(),
@@ -882,8 +898,14 @@ impl Device for Watched {
         dynamic_offsets: &[u32],
     ) -> DeviceResult<()> {
         quiet(|| {
-            if desc.label == PASS_LABEL || desc.label.starts_with("decals/") {
-                self.passes.push(SeenPass {
+            let kept = match desc.label {
+                LIT_LABEL => Some(&mut self.lit),
+                PASS_LABEL => Some(&mut self.passes),
+                label if label.starts_with("decals/") => Some(&mut self.passes),
+                _ => None,
+            };
+            if let Some(kept) = kept {
+                kept.push(SeenPass {
                     label: String::from(desc.label),
                     commands: commands.to_vec(),
                     offsets: dynamic_offsets.to_vec(),

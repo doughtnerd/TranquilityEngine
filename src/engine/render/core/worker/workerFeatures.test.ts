@@ -15,7 +15,7 @@ import { modelImpostor } from "../../../models/impostor";
 import { DEFAULT_SLOT, loadModel, meshesIfLoaded, type MeshData, type ModelMesh } from "../../../scene/models";
 import { Light } from "../../components";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
-import { BATCH, BATCH_FLAGS, DRAWABLE, FRAME_SETTINGS, MATERIAL, MESH, MESH_STREAMS, MORPH_WEIGHT, PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_SHADOW_FIRST, SHADING_MODEL_IMPOSTOR, SKIN_FLAGS, SKIN_INSTANCE, TERRAIN, TERRAIN_DETAIL, TERRAIN_DETAIL_FLAGS, TERRAIN_FLAGS, TERRAIN_PATCH } from "../abi";
+import { BATCH, BATCH_FLAGS, DRAWABLE, FRAME_SETTINGS, MATERIAL, MESH, MESH_STREAMS, MORPH_WEIGHT, PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_SHADOW_FIRST, SHADING_MODEL_IMPOSTOR, SKIN_FLAGS, SKIN_INSTANCE, SKY_VALUES, STATUS_OK, TERRAIN, TERRAIN_DETAIL, TERRAIN_DETAIL_FLAGS, TERRAIN_FLAGS, TERRAIN_PATCH } from "../abi";
 import { image, quad as quadModel } from "../frame/coreReach.testSupport";
 import { coreBuffers } from "../coreBuffers";
 import type { CoreHost } from "../CoreHost";
@@ -246,6 +246,40 @@ describe("a terrain's details, its core in a worker (W12b, for D17a part 2)", { 
     spy.mockRestore();
     expect(Math.hypot(wind[0]!, wind[1]!)).toBeCloseTo(1, 5);
     expect([wind[2], wind[3]]).toEqual([4, 0.25]);
+  });
+});
+
+describe("a frame's records, its core in a worker (CM4's S3)", { timeout: 60_000 }, () => {
+  it("reach the worker's core behind the settings, each frame that has them", async () => {
+    camera();
+    let exposure = 0;
+    const writer: RowWriter = {
+      prepare: (_capacities, settings) => {
+        if (exposure === 0) return;
+        const records = settings.records!;
+        records.data.setFloat32(records.add(SKY_VALUES) + SKY_VALUES.fields.exposure.offset, exposure, true);
+      },
+      sync() {},
+    };
+    ends.push(registerRowWriter(() => () => writer));
+    const d = await drive(World.require(), ends);
+    const { host } = d.worker, call = host.memory.call, begin = call.frame_begin.bind(call), read: [number, number, number, number][] = [];
+    vi.spyOn(call, "frame_begin").mockImplementation((capacities, settings) => {
+      host.memory.sync();
+      const { data } = host.memory, from = settings + FRAME_SETTINGS.stride;
+      const bytes = data.getUint32(settings + FRAME_SETTINGS.fields.frameRecordBytes.offset, true);
+      const status = begin(capacities, settings);
+      read.push(bytes === 0 ? [0, 0, 0, status] : [bytes, data.getUint16(from, true), data.getFloat32(from + SKY_VALUES.fields.exposure.offset, true), status]);
+      return status;
+    });
+    await d.frames(3);
+    expect(read.at(-1)).toEqual([0, 0, 0, STATUS_OK]);
+    exposure = 1.5;
+    await d.frames(3);
+    expect(read.at(-1)).toEqual([SKY_VALUES.stride, SKY_VALUES.opcode, 1.5, STATUS_OK]);
+    exposure = 0;
+    await d.frames(3);
+    expect(read.at(-1)).toEqual([0, 0, 0, STATUS_OK]);
   });
 });
 

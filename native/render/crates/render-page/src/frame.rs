@@ -6,6 +6,7 @@
 
 use render_abi::{Capacities, FrameSettings};
 
+use crate::scene::records::FrameRecords;
 use crate::scene::{SceneOut, SceneState};
 
 /// The stages a core times. The page runs one: the scene's own (`scene::run`, inside `packet_pack`).
@@ -22,6 +23,8 @@ pub struct FrameContext {
     pub capacities: Capacities,
     /// The last `frame_begin`'s settings.
     pub settings: FrameSettings,
+    /// The frame records behind them, which its packet carries.
+    pub records: FrameRecords,
     /// What the scene's stage published at the last `packet_pack`; empty from the next `frame_begin`.
     pub scene: SceneOut,
 }

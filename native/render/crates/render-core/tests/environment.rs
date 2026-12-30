@@ -1,4 +1,4 @@
-//! The environment's light across frames (CM4, task D13a; `render_core::environment`) over the recording device: what
+//! The environment's light across frames (CM4, task D13a; `render_core::passes::environment`) over the recording device: what
 //! a frame is lit by for what its settings ask, what is drawn to make it and over how many frames, and that a steady
 //! frame makes, draws and allocates nothing. The device refuses a pass, a group or a view WebGPU would, so a frame
 //! that says it drew drew what WebGPU takes.
@@ -8,8 +8,10 @@ use std::cell::Cell;
 
 use render_abi::tables::{environment_flags, texture_format as fmt, texture_kind};
 use render_abi::{FrameSettings, Status};
-use render_core::environment::{prepare, EnvironmentInputs, EnvironmentLight, EnvironmentState};
+use render_core::gpu::harmonics::Harmonics;
 use render_core::gpu::{self, GpuContext, GpuState, GENERATE_MIPS};
+use render_core::passes::environment::{prepare, EnvironmentInputs, EnvironmentState};
+use render_core::passes::lighting::Sky;
 use render_core::results::Results;
 use render_core::{Capacities, FrameContext};
 use render_device::{ColorLoad, Device, TextureFormat, TextureViewDimension, TextureViewId};
@@ -34,6 +36,34 @@ unsafe impl GlobalAlloc for Counting {
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
+
+/// What a frame is lit by, by name: the row's lanes ([`Sky`]), and whose the cube is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Lit {
+    cube: Option<(TextureViewId, u32)>,
+    harmonics: Harmonics,
+    turn: [f32; 2],
+    intensity: f32,
+    side: u32,
+    last_level: u32,
+    of_map: bool,
+}
+
+fn lit(sky: Option<Sky>, of_map: bool) -> Lit {
+    let Some(Sky { cube, light }) = sky else {
+        return Lit { of_map, ..Lit::default() };
+    };
+    let [cosine, sine, intensity, side] = light.turn;
+    Lit {
+        cube: Some(cube),
+        harmonics: Harmonics(light.harmonics.map(|[r, g, b, _]| [r, g, b])),
+        turn: [cosine, sine],
+        intensity,
+        side: side as u32,
+        last_level: light.levels[0] as u32,
+        of_map,
+    }
+}
 
 struct Scene {
     gpu: GpuState,
@@ -70,7 +100,7 @@ impl Scene {
     }
 
     /// A frame, as the core's: the device's answers, the environment, then what the context collects.
-    fn frame(&mut self) -> EnvironmentLight {
+    fn frame(&mut self) -> Lit {
         self.frames += 1;
         assert!(self.frames < 1000, "what a test waits for never comes");
         gpu::run(&mut self.gpu, &mut FrameContext::new(|| 0));
@@ -78,13 +108,13 @@ impl Scene {
         self.gpu.context.texture_answers(&mut self.device, &mut Results::default());
         let inputs = EnvironmentInputs::of(&self.settings);
         prepare(&mut self.environment, &inputs, &mut self.gpu.context, &mut self.device);
-        let light = self.environment.light(&inputs);
+        let light = lit(self.environment.sky(&inputs), self.environment.of_map());
         self.gpu.context.collect(&mut self.device, gpu::KEEP_FRAMES);
         light
     }
 
     /// Frames until one is lit by a cube of `side` texels, and how many it took.
-    fn until(&mut self, side: u32) -> (EnvironmentLight, usize) {
+    fn until(&mut self, side: u32) -> (Lit, usize) {
         for frames in 1..200 {
             let light = self.frame();
             if light.side == side {
@@ -283,10 +313,6 @@ fn a_change_of_the_intensity_or_the_rotation_changes_the_row_alone() {
     assert!(after.turn[0].abs() < 1e-6 && (after.turn[1] - 1.0).abs() < 1e-6);
     let log = scene.log();
     assert!(log.passes.is_empty() && log.made.is_empty());
-    let row = after.row();
-    assert_eq!(row[0][..3], after.harmonics.0[0]);
-    assert_eq!(row[9][2..], [3.0, 256.0]);
-    assert_eq!(row[10], [8.0, 0.0, 0.0, 0.0]);
     // less than nothing is nothing
     scene.settings.environment[0] = -1.0;
     assert_eq!(scene.frame().intensity, 0.0);
@@ -309,7 +335,7 @@ fn a_steady_frame_draws_makes_and_allocates_nothing() {
         let before = ALLOCATIONS.with(Cell::get);
         for _ in 0..4 {
             prepare(&mut scene.environment, &inputs, &mut scene.gpu.context, &mut scene.device);
-            assert!(scene.environment.light(&inputs).cube.is_some());
+            assert!(scene.environment.sky(&inputs).is_some());
         }
         assert_eq!(ALLOCATIONS.with(Cell::get) - before, 0, "map: {map}");
         let log = scene.log();

@@ -2638,3 +2638,12 @@ their own entries above.
   limits every device says, and its unknown format was one S1 added. Corrected with a test of the limit in the built wasm
   (51 passed). **For every later brief: a task that changes the device or an export runs `node --test
   native/render/tests/*.mjs` on its own build.** Nothing of either is seen on a GPU.
+- **CM4 D15a merged, not wired, the wasm rebuilt (2026-12-30).** Decals drawn into a DBuffer after the geometry pass,
+  packed for the colour pass, and patched into the normal, reflectivity and albedo later passes read (`ABI_VERSION`
+  `0x8653244d`; kind 17, key range 18, pass name 91). S3 joins it; until then the graph culls it. K76 is fixed, at the
+  merge for static blocks too (`NO_DECALS` was read by nothing on this path). Refused by name: additive decals (F23)
+  and those of a shader graph (K83). The batch: cargo 1,996 passed, 0 failed, 3 ignored; node 562, 0 failed, 2 skipped;
+  Vitest 1,751 passed, 2 failed, both the tests': `DrawLog.test.ts` pinned 18 key ranges, and `deviceLoss.test.ts`
+  gave a cell five frames for the core's pipelines, which take eight on a loaded machine. It now waits for them, with
+  a bound; under load it passed four times of four. **For later briefs: a new pass or key range runs
+  `src/engine/render/core/*.test.ts` whole.** Nothing of it is seen on a GPU.

@@ -53,7 +53,7 @@ pub const INSTANCE: &str = "crowds.instance";
 /// The casters' world matrices: the identity, one an instance of the largest bin.
 pub const WORLDS: &str = "crowds.worlds";
 
-const INSTANCE_BYTES: u64 = 144;
+const INSTANCE_BYTES: u64 = render_shader::geometry::INSTANCE_STRIDE as u64;
 const WORLD_WORDS: usize = 16;
 
 /// A pass's error on the ring, as the passes' own.

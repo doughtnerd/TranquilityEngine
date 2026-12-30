@@ -72,5 +72,5 @@ fn a_record_is_copied_whole_and_the_structs_have_the_sizes_the_buffers_are_made_
     assert_eq!(size("Region"), 16);
     assert_eq!(size("DrawArgs"), 32);
     assert_eq!(size("Counters"), 16);
-    assert_eq!(size("Record"), 144);
+    assert_eq!(size("Record"), 160);
 }

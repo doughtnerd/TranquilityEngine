@@ -44,6 +44,7 @@ use render_device::Device;
 use crate::casters::sources::{Boxes, Sources};
 use crate::plan_flags;
 use crate::scene::handles;
+use crate::scene::records::FrameRecords;
 use crate::{
     batch, casters, cull, gpu, graph, lights, lod, occlusion, passes, pipeline, results, scene,
 };
@@ -227,6 +228,8 @@ pub struct FrameContext {
     pub capacities: Capacities,
     /// Latched by [`frame_begin`].
     pub settings: FrameSettings,
+    /// Latched by [`frame_begin_records`]: the frame records behind the settings.
+    pub records: FrameRecords,
     /// What [`plan`] returns to the host. `plan` clears it; each stage fills its own fields.
     pub summary: PlanSummary,
     /// [`FrameContext::summary`] as its wire record, encoded when [`plan`] returns.
@@ -298,6 +301,7 @@ impl FrameContext {
         FrameContext {
             capacities: Capacities::default(),
             settings: FrameSettings::default(),
+            records: FrameRecords::default(),
             summary: PlanSummary::default(),
             summary_bytes: SummaryBytes([0; PlanSummary::STRIDE as usize]),
             arena: FrameArena::default(),
@@ -377,6 +381,18 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
     frame_begin_with(core, capacities, settings, &())
 }
 
+/// [`frame_begin`] for a frame whose settings are followed by frame records (`FrameSettings.frame_record_bytes`):
+/// `records` are their bytes (`scene::records`). Records it does not take refuse the frame ([`Status::BadArgument`]),
+/// and the error ring says which and why.
+pub fn frame_begin_records(
+    core: &mut Core,
+    capacities: &Capacities,
+    settings: &FrameSettings,
+    records: &[u8],
+) -> Status {
+    begin(core, capacities, settings, records, &())
+}
+
 /// [`frame_begin`] for a frame planned with a table of caster sources of the caller's (`sources`, the table
 /// [`plan_with`] is then given; `casters::sources`, seam S0i): the shadow plan's feed has room for what they tell
 /// too. The engine's own frame is this function with no source of the caller's.
@@ -384,6 +400,16 @@ pub fn frame_begin_with<X: Sources>(
     core: &mut Core,
     capacities: &Capacities,
     settings: &FrameSettings,
+    sources: &X,
+) -> Status {
+    begin(core, capacities, settings, &[], sources)
+}
+
+fn begin<X: Sources>(
+    core: &mut Core,
+    capacities: &Capacities,
+    settings: &FrameSettings,
+    records: &[u8],
     sources: &X,
 ) -> Status {
     let Core {
@@ -448,6 +474,16 @@ pub fn frame_begin_with<X: Sources>(
                 text_id: 0,
                 arg: settings.frame,
             });
+        }
+        Status::BadArgument
+    } else if let Err(refused) = frame.records.take(settings, records) {
+        if results::reserve(&mut frame.results, capacities).is_ok() {
+            frame.results.push_refused_as(
+                Status::BadArgument,
+                "frame/records",
+                0,
+                format_args!("frames are skipped for their records: {refused}"),
+            );
         }
         Status::BadArgument
     } else {

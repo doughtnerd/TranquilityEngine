@@ -1,7 +1,6 @@
-// What an opaque material does with the DBuffer's packed texel before it is lit (task D15a; ADR 0785 section 6.5): the
-// body for `shaders/lighting/decals.wgsl`. Pure functions, no binding: the caller loads the texel with `textureLoad` from
-// layer 0 of group 3's `screen_bits` (or its 1 by 1 neutral, 0xff000000, 0xffffffff, 0, 0xff000000, which leaves every
-// value as it was) and hands it over with the surface. A surface that takes no decals, or is blended, does not call it.
+// What an opaque material does with the DBuffer's packed texel before it is lit (task D15a; ADR 0785 section 6.5). Pure
+// functions, no binding: `colour.wgsl`'s `decal_surface` loads the texel from group 3's `screen_bits` and hands it over
+// with the surface. The neutral texel (0xff000000, 0xffffffff, 0, 0xff000000) leaves every value as it was.
 //
 // `src/engine/render/decalPacking.ts`' `DBUFFER_SOURCE`, function for function, and `babylon/decalSurface.ts`' mixes.
 // Tests: `render-shader/tests/kernels_decals.rs`.

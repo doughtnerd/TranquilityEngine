@@ -294,10 +294,10 @@ fn a_bin_carries_its_materials_geometry_flags() {
             let text = world.scene.device.module_text(draw.pipeline);
             // (the tier hands them as its instance's tags: `KindVertex.tags.x`, which the template carries)
             assert!(
-                text.contains("kind.tags = vec4u(crowd_bin_flags((*in).kind_vertex_index), 0u, 0u, 0u);"),
+                text.contains("kind.tags = vec4u(crowd_bin_flags((*in).kind_vertex_index), 0u, LIT_LAYERS_ALL"),
                 "{label}"
             );
-            assert!(text.contains("let instance = Instance(kind.world, kind.prev_world, kind.tags);"), "{label}");
+            assert!(text.contains("let instance = Instance(kind.world, kind.prev_world, kind.tags, kind.lightmap);"), "{label}");
         }
     }
 }

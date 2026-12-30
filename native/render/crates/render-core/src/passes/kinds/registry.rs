@@ -729,10 +729,10 @@ pub(in crate::passes) mod own {
 
     /// **The counts a stage** (WebGPU's default limits: 16 sampled textures and 16 samplers a shader stage, counted
     /// over a pipeline's layouts): a material's own eight textures and samplers are visible to both stages (a vertex
-    /// slot may read a displacement), the surface's four to the fragment stage. What a pass's own groups may add to
-    /// the fragment stage beside a material's twelve, and to the vertex stage beside its eight.
+    /// slot may read a displacement), the surface's four to the fragment stage. What a caster pass's own groups may add
+    /// to the vertex stage beside a material's eight. (The scene passes state only what a key declares:
+    /// [`crate::passes::material_shape`].)
     pub const STAGE_MOST: usize = 16;
-    pub const FRAGMENT_TEXTURES_LEFT: usize = STAGE_MOST - 4 - bind::OWN_TEXTURES;
     pub const VERTEX_TEXTURES_LEFT: usize = STAGE_MOST - bind::OWN_TEXTURES;
 
     /// The layout entries, in binding order (9 to 25).
@@ -820,6 +820,9 @@ pub(in crate::passes) mod own {
         Shape(u8),
         /// The draw names a 2D array as its own texture `n`, and its kind does not state that one as an array.
         DrawShape(u8),
+        /// The row's textures and those its shader brings, `has` of them, do not fit in the `most` the device
+        /// leaves a material beside the frame's own ([`crate::passes::material_shape`]).
+        Room { has: u32, most: u32 },
         /// The device refused a fallback, a sampler or the group.
         Device,
     }
@@ -843,6 +846,10 @@ pub(in crate::passes) mod own {
                 Short::DrawShape(at) => write!(
                     f,
                     "a draw's own texture {at} is a 2D array and its kind states a plain texture there"
+                ),
+                Short::Room { has, most } => write!(
+                    f,
+                    "its maps and its shader's textures are {has}, and this device has room for {most} of a material's beside the frame's lighting"
                 ),
                 Short::Device => f.write_str("the device refused its group"),
             }

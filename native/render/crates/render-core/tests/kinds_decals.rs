@@ -3,14 +3,15 @@
 //! view declares nothing; where the passes stand; the names later passes read; a target set of its own; a device made
 //! again; and that a steady frame makes and allocates nothing. The shaders are `render-shader/tests/kernels_decals.rs`'.
 //!
-//! The packed texel and the patched targets are made for a pass that reads them, so the frames here end with
-//! [`Reader`], as a later pass would.
+//! The patched targets are made for a pass that reads them, so most frames here end with [`Reader`], as a later pass
+//! would; the packed texel's reader is the colour pass.
 
 mod gbuffer_host;
 mod kinds_host;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::mem::offset_of;
 
 use gbuffer_host::{common, ViewRow, IN_DEVICE, PASSES, VIEWS as VIEW_ROWS};
 use kinds_host::{Scene, COLOUR, GEOMETRY};
@@ -23,8 +24,10 @@ use render_core::pipeline::keys::Pass;
 use render_core::{scene, Status};
 use render_device::{
     BindingResource, Blend, BlendFactor, BufferId, ColorLoad, CullMode, Device, FrontFace, PassCommand, TextureFormat,
+    TextureId,
 };
 use render_null::{DrawLog, MadeKind, PassRecord};
+use render_shader::lighting::{bind, LightingRow};
 
 const DECALS: u32 = 32;
 const DBUFFER: &str = "decals/draw/dbuffer";
@@ -303,6 +306,9 @@ const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 const LEFT: [f32; 4] = [0.0, 0.0, 0.5, 1.0];
 const RIGHT: [f32; 4] = [0.5, 0.0, 0.5, 1.0];
 
+/// The plane of a view that shows the scene, and no decal 50 metres to the left.
+const NOT_FAR_LEFT: [f32; 4] = [1.0, 0.0, 0.0, 20.0];
+
 fn whole() -> Vec<ViewRow> {
     vec![ViewRow::camera(WHOLE)]
 }
@@ -522,23 +528,86 @@ fn a_later_pass_reads_the_patched_targets_where_decals_were_drawn_and_the_geomet
     assert_ne!(graph.texture(decals::NORMAL).unwrap().texture, graph.texture(names::GBUFFER_NORMAL).unwrap().texture);
 }
 
-#[test]
-fn a_frame_nothing_reads_the_decals_of_draws_none() {
-    // the engine's own table: no pass of it samples them until the colour pass does (S3's wiring)
-    let mut scene = Scene::new();
-    scene.host.capacities.decals = 8;
-    scene.begin();
-    let mut world = World { scene, kinds: Table::default() };
-    world.decal(&at(0.0));
+/// The colour pass's group 3 in `pass`: the texture its packed texels' binding holds, and the layer of it each view of
+/// the frame reads its decals from (the `Lighting` rows', by the views' order).
+fn colour_reads(scene: &Scene, frame: &Frame, pass: &PassRecord, views: usize) -> (TextureId, Vec<i32>) {
+    let bound = scene.device.inner.bind_group(pass.draws[0].bind_groups[3]).unwrap();
+    let resource = |binding| bound.iter().find(|entry| entry.binding == binding).unwrap().resource;
+    let (BindingResource::TextureView(view), BindingResource::Buffer { buffer, size, .. }) =
+        (resource(bind::SCREEN_BITS), resource(bind::LIGHTING))
+    else {
+        panic!("a texture and a uniform");
+    };
+    let (_, _, rows) = frame.writes.iter().find(|(id, ..)| *id == buffer).expect("the rows are written a frame");
+    let stride = size.next_multiple_of(256) as usize;
+    let at = offset_of!(LightingRow, screen_other) + 4;
+    let layer = |row: &[u8]| i32::from_le_bytes(row[at..at + 4].try_into().unwrap());
+    let layers = rows.chunks_exact(stride).take(views).map(layer).collect();
+    (scene.device.inner.view(view).unwrap().texture, layers)
+}
+
+/// The scene drawn by the engine's own table, with the decals `rows`; the frame after it has settled.
+fn drawn_by_the_engine(views: Vec<ViewRow>, rows: &[Row]) -> (World, BuiltIn, Frame) {
+    let mut world = World::bare(views);
+    for row in rows {
+        world.decal(row);
+    }
     let mut kinds = BuiltIn::default();
     assert!(kinds.reserve(&world.scene.host.capacities));
     world.scene.end(&mut kinds);
     for _ in 0..WARM {
         world.scene.frame(&mut kinds);
     }
-    let log = world.scene.device.inner.take_log();
-    assert!(log.passes.iter().any(|pass| pass.label == COLOUR));
-    assert!(log.passes.iter().all(|pass| !pass.label.starts_with("decals/")));
+    let frame = engine_frame(&mut world, &mut kinds);
+    (world, kinds, frame)
+}
+
+fn engine_frame(world: &mut World, kinds: &mut BuiltIn) -> Frame {
+    world.scene.device.inner.take_log();
+    world.scene.device.take_writes();
+    world.scene.frame(kinds);
+    assert_eq!(world.scene.device.inner.refusals(), [], "the device refused nothing");
+    Frame {
+        log: world.scene.device.inner.take_log(),
+        writes: world.scene.device.take_writes(),
+    }
+}
+
+#[test]
+fn the_colour_pass_reads_the_packed_texel_so_the_engines_frame_draws_the_decals_a_view_shows() {
+    let (mut world, mut kinds, frame) = drawn_by_the_engine(whole(), &[at(-50.0)]);
+    let texture = frame.pass(PACK).color_views[0].unwrap().texture;
+    assert_eq!(frame.boxes(), [(0, 1)]);
+    assert_eq!(colour_reads(&world.scene, &frame, frame.pass(COLOUR), 1), (texture, vec![0]));
+    // nothing reads the patched targets yet
+    assert!(frame.passes(PATCH).is_empty());
+
+    // no decal shows: no pass of theirs, the stand-in bound, and the row says so
+    world.scene.host.views[0].planes[..4].copy_from_slice(&NOT_FAR_LEFT);
+    engine_frame(&mut world, &mut kinds);
+    let frame = engine_frame(&mut world, &mut kinds);
+    assert!(frame.log.passes.iter().all(|pass| !pass.label.starts_with("decals/")));
+    let (stand_in, layers) = colour_reads(&world.scene, &frame, frame.pass(COLOUR), 1);
+    let size = world.scene.device.inner.texture(stand_in).unwrap();
+    assert_eq!((size.width, size.height, layers), (1, 1, vec![-1]));
+
+    // a frame that never had one
+    let (_, _, frame) = drawn_by_the_engine(whole(), &[]);
+    assert!(frame.log.passes.iter().all(|pass| !pass.label.starts_with("decals/")));
+}
+
+#[test]
+fn a_target_set_with_no_decal_does_not_read_the_one_beside_it() {
+    let mut inset = ViewRow::camera([0.75, 0.75, 0.25, 0.25]);
+    inset.planes[..4].copy_from_slice(&NOT_FAR_LEFT);
+    let (world, _, frame) = drawn_by_the_engine(vec![ViewRow::camera(WHOLE), inset], &[at(-50.0)]);
+    let texture = frame.pass(PACK).color_views[0].unwrap().texture;
+    let colour = frame.passes(COLOUR);
+    assert_eq!(colour.len(), 2);
+    let read = |at: usize| colour_reads(&world.scene, &frame, colour[at], 2);
+    assert_eq!(read(0), (texture, vec![0, -1]));
+    let (other, _) = read(1);
+    assert_eq!(world.scene.device.inner.texture(other).unwrap().width, 1, "the stand-in");
 }
 
 // --- Views and target sets -----------------------------------------------------------------------------------------

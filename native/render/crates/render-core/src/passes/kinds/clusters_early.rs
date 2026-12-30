@@ -336,7 +336,7 @@ fn is_shadow_row(frame: &FrameContext, row: usize) -> bool {
     kinds[row] == pass_kind::CASCADE && flags[row] & pass_flags::CLUSTERS != 0
 }
 /// The template's instance record.
-const INSTANCE_BYTES: u64 = 144;
+const INSTANCE_BYTES: u64 = render_shader::geometry::INSTANCE_STRIDE as u64;
 /// The counters' bytes: what is read back.
 const COUNTERS_BYTES: u64 = (plan::VIEWS_MOST * COUNTERS_WORDS * 4) as u64;
 /// The shadow views' counters, which follow the cameras' in [`COUNTED`]: where, and their bytes.

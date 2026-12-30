@@ -68,14 +68,11 @@ fn frames_of(scene: &mut Scene, kinds: &mut Table, frames: usize) -> Vec<Vec<Dra
                     .bind_group(draw.bind_groups[1])
                     .expect("the draw's group 1");
                 let view = |slot: u32| {
-                    let entry = entries
-                        .iter()
-                        .find(|entry| entry.binding == bind::own_texture(slot))
-                        .unwrap_or_else(|| panic!("slot {slot} of group 1"));
-                    let BindingResource::TextureView(view) = entry.resource else {
-                        panic!("slot {slot}'s texture");
-                    };
-                    view
+                    match entries.iter().find(|entry| entry.binding == bind::own_texture(slot)).map(|e| e.resource) {
+                        Some(BindingResource::TextureView(view)) => view,
+                        Some(other) => panic!("slot {slot}: {other:?}"),
+                        None => TextureViewId::NULL,
+                    }
                 };
                 drawn.push(Drawn {
                     layered: scene.device.module_text(draw.pipeline).contains(CARDS),
@@ -148,7 +145,8 @@ fn a_kind_that_states_an_array_draws_with_one_in_slot_10_in_all_four_passes() {
         let own: Vec<&Drawn> = drawn.iter().filter(|draw| draw.layered).collect();
         assert!(!own.is_empty(), "{label}: no draw of the kind that states the array");
         for draw in &own {
-            // slot 10: the array's whole view; slot 11, which the kind states plain and the draw leaves: the white
+            // slot 10: the array's whole view; slot 11, which the kind states plain and the draw leaves: the white, or
+            // nothing in a scene pass (the kind's chunk reads no texture there)
             assert_eq!(
                 shape_of(&scene, draw.slots[0]),
                 (TextureViewDimension::D2Array, 3),
@@ -157,11 +155,16 @@ fn a_kind_that_states_an_array_draws_with_one_in_slot_10_in_all_four_passes() {
             assert_eq!(draw.slots[0], own[0].slots[0], "{label}: one view of the array");
             assert_eq!(draw.slots[1], draw.white, "{label}: slot 11");
         }
-        // and every other kind's draws bind the plain white fallback there, as before the seam
+        // and every other kind's draws bind the plain white fallback there, as before the seam, or nothing where no
+        // code of theirs reads one
         let others: Vec<&Drawn> = drawn.iter().filter(|draw| !draw.layered).collect();
         assert!(!others.is_empty(), "{label}");
         for draw in others {
             assert_eq!(draw.slots, [draw.white; 2], "{label}");
+            assert_eq!(draw.white.is_null(), *label == GEOMETRY || *label == COLOUR, "{label}");
+            if draw.white.is_null() {
+                continue;
+            }
             assert_eq!(
                 shape_of(&scene, draw.white),
                 (TextureViewDimension::D2, 1),
@@ -172,9 +175,26 @@ fn a_kind_that_states_an_array_draws_with_one_in_slot_10_in_all_four_passes() {
     assert_eq!(registry(&mut kinds).refusals().count(), 0);
     assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
 
-    // each family made one more layout of group 1: its own entries, with slot 10's texture as an array and no
+    // the scene passes made one layout for the kind's shape: the material's block and slot 10's array with its sampler
+    let made: Vec<_> = scene
+        .device
+        .layouts
+        .iter()
+        .filter(|(_, label, entries)| {
+            *label == "gbuffer/layout/material" && entries.iter().any(|entry| entry.binding == bind::own_texture(10))
+        })
+        .collect();
+    assert_eq!(made.len(), 1);
+    let bindings: Vec<u32> = made[0].2.iter().map(|entry| entry.binding).collect();
+    assert_eq!(bindings, [0, bind::own_texture(10), bind::own_sampler(10)]);
+    assert!(matches!(
+        made[0].2[1].ty,
+        BindingType::Texture { dimension: TextureViewDimension::D2Array, .. }
+    ));
+
+    // each shadow family made one more layout of group 1: its own entries, with slot 10's texture as an array and no
     // other entry changed
-    for family in ["gbuffer", "shadows", "localShadows"] {
+    for family in ["shadows", "localShadows"] {
         let name = format!("{family}/layout/material-arrays");
         // (a layout a statement: the terrain's kind states slots 10 and 11 both, a layout of its own under the same
         // label, task D17a; this kind's is the one whose slot 11 is a plain texture)

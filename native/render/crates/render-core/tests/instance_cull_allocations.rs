@@ -168,7 +168,7 @@ fn a_steady_frame_whose_draws_bind_a_region_each_allocates_nothing() {
                     .expect("the instance records")
             })
             .collect();
-        assert_eq!(regions, [(0, 0), (16 * 144, 0)], "{label}");
+        assert_eq!(regions, [(0, 0), (16 * 160, 0)], "{label}");
     }
     // the groups were in the cache: the frame made none
     assert_eq!(log.made_of(MadeKind::BindGroup).count(), 0);
