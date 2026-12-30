@@ -41,6 +41,7 @@ export function coreReport(from: CoreCounters, stageUs: ArrayLike<number>, passU
       terrainTiles: from.terrainTiles,
       clusterShadowInstances: from.clusterShadowInstances,
       clusterShadowLayers: from.clusterShadowLayers,
+      environmentSettled: from.environmentSettled,
       meshesHeld: from.meshesHeld,
       texturesLive: from.texturesLive,
     },

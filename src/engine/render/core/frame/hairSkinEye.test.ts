@@ -215,10 +215,10 @@ function near(actual: readonly number[], expected: readonly number[]): void {
 
 /** An sRGB byte as linear light, by the curve's definition (ruling R131: not Babylon's 2.2 power); every byte here is over its knee. */
 const lin = (byte: number): number => ((byte / 255 + 0.055) / 1.055) ** 2.4;
-/** What was warned of, but for the stand-in's own: its model that never loads, and a World with no environment map. */
 /** Said once of every hair, skin or eye material drawn, until CM4 (`cannotDraw.ts`). */
 const LIGHTS = "[myco] the core frame does not draw the lights of hair, skin and eye materials (they are lit as the built-in surface) yet (task CM4); drawn without it.";
-const said = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((t) => !t.includes("models/unloaded.glb") && !t.includes("the studio room's light"));
+/** What was warned of, but for the stand-in's own: its model that never loads. */
+const said = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((t) => !t.includes("models/unloaded.glb"));
 
 /** The writes to the core's host buffers of an eye's 32 bytes, as `[buffer, offset, values]`. */
 function eyeWrites(): () => [number, number, number[]][] {

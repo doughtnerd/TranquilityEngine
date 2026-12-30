@@ -106,13 +106,14 @@ describe("the version check (api-and-models.md section 4.3)", () => {
 
   it("refuses a module of layout revision 14 against this host of revision 15 (CM4 task S2)", () => {
     // what a module built before revision 15 answers from `abi_version()` (`layouts.md` section 25; 0xdf9e2d41 was
-    // revision 13's); revision 15's number moved when D15a added the pass name `DECALS`
+    // revision 13's); revision 15's number moved when D15a added the pass name `DECALS`, and when
+    // D13a added `environmentSettled`
     const revision14 = 0x69e90505;
-    expect(ABI_VERSION).toBe(0x8653244d);
-    expect(() => checkAbiVersion(revision14)).toThrow("the module reports ABI 0x69e90505, this engine was generated for ABI 0x8653244d");
+    expect(ABI_VERSION).toBe(0xedce452b);
+    expect(() => checkAbiVersion(revision14)).toThrow("the module reports ABI 0x69e90505, this engine was generated for ABI 0xedce452b");
     expect(() => checkAbiVersion(revision14 | 0)).toThrow("npm run build:render");
     // and a revision 15 module against a host generated for revision 14
-    expect(() => checkAbiVersion(ABI_VERSION, revision14)).toThrow("the module reports ABI 0x8653244d");
+    expect(() => checkAbiVersion(ABI_VERSION, revision14)).toThrow("the module reports ABI 0xedce452b");
   });
 });
 
@@ -166,9 +167,9 @@ describe("the generated layout", () => {
     expect(Math.max(...TABLES.map((table) => table.id))).toBeLessThan(DIAGNOSTICS.fields.rowsLive.lanes + DIAGNOSTICS.fields.rowsLiveHigh.lanes + DIAGNOSTICS.fields.rowsLiveTop.lanes);
     // Layout revision 7 appended `shadersMade` (196) to revision 6's 196 bytes; revision 11 its kinds' counters after
     // it; revision 12 named four of revision 11's reserved words and appended four more; revision 14 one more;
-    // revision 15 `rowsLiveTop`.
+    // revision 15 `rowsLiveTop` and `environmentSettled`.
     expect(DIAGNOSTICS.fields.shadersMade.offset).toBe(196);
-    expect(DIAGNOSTICS.stride).toBe(332);
+    expect(DIAGNOSTICS.stride).toBe(336);
     expect([PASS_WHICH_MOVING, MATERIAL_SURFACE_TRANSPARENT, MESH_INDEX_FORMAT_U32]).toEqual([2, 3, 1]);
   });
 
@@ -253,7 +254,8 @@ describe("the generated layout", () => {
     expect(CAPACITIES.fields.decals.offset).toBe(140);
     expect(DIAGNOSTICS.fields.rowsLiveTop).toMatchObject({ offset: 268, type: "u32", lanes: 16 });
     // the clusters' two words, named where they were
-    expect(Object.keys(DIAGNOSTICS.fields).slice(-6)).toEqual(["clusterShadowInstances", "clusterShadowLayers", "meshesHeld", "texturesLive", "buffersLive", "rowsLiveTop"]);
+    expect(Object.keys(DIAGNOSTICS.fields).slice(-7)).toEqual(["clusterShadowInstances", "clusterShadowLayers", "meshesHeld", "texturesLive", "buffersLive", "rowsLiveTop", "environmentSettled"]);
+    expect([DIAGNOSTICS.fields.environmentSettled.offset, DIAGNOSTICS.stride]).toEqual([332, 336]);
     expect([DIAGNOSTICS.fields.clusterShadowInstances.offset, DIAGNOSTICS.fields.clusterShadowLayers.offset]).toEqual([248, 252]);
     // the probe's columns after its last
     expect([PROBE.column.owner, PROBE.column.captureSlot, PROBE.column.resolution, PROBE.column.prefilterVersion]).toEqual([13, 14, 15, 16]);

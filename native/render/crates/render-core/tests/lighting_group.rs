@@ -11,18 +11,20 @@ mod pass_spec_host;
 use gbuffer_host::{at_x, Host, ViewRow, Watched, LIT_LABEL};
 use kinds_host::Scene;
 use pass_spec_host::{Single, SINGLE_RANGE};
-use render_abi::tables::{fog_flags, fog_mode, frame_flags, material_surface};
-use render_abi::FrameSettings;
+use render_abi::tables::{fog_flags, fog_mode, frame_flags, material_surface, texture_format};
+use render_abi::{Diagnostics, FrameSettings, Status, WireRecord};
+use render_core::gpu;
 use render_core::graph::spec::{Bind, Binding, Create, Dispatch, Made, PassSpec, Source, Step};
 use render_core::graph::{names, BufferDecl, TextureDecl};
 use render_core::passes::kinds::{decals, And, BuiltIn, Kinds};
 use render_core::pipeline::keys::Pass;
+use render_core::results::diagnostics;
 use render_device::{
     BindGroupEntry, BindGroupId, BindingResource, Device, PassCommand, TextureFormat, TextureViewDimension,
 };
 use render_null::MadeKind;
 use render_shader::lighting::{
-    bind, flag, BindingKind, EnvironmentLight, Dimension, ABSENT_LAYER, GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES,
+    bind, flag, BindingKind, Dimension, EnvironmentLight, LightingRow, ABSENT_LAYER, GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES,
 };
 
 const LEFT: [f32; 4] = [0.0, 0.0, 0.5, 1.0];
@@ -425,4 +427,99 @@ fn a_new_device_makes_the_group_and_its_stand_ins_again() {
     let layouts = scene.device.layouts.iter().filter(|(_, label, _)| label == "colour/layout/lighting").count();
     assert_eq!(layouts, 1, "one layout for every material and kind");
     assert!(scene.device.inner.refusals().is_empty());
+}
+
+/// The last frame's `sky_cube` (its texture's width, its view's dimension) and the first view's row.
+fn sky(device: &mut Watched) -> (u32, TextureViewDimension, LightingRow) {
+    let (group, at) = set(device)[0];
+    let entries = device.inner.bind_group(group).unwrap().to_vec();
+    let (seen, texture, _) = view_of(device, &entries[bind::SKY_CUBE as usize]);
+    let width = device.inner.texture(render_device::TextureId(texture)).unwrap().width;
+    let BindingResource::Buffer { buffer, .. } = entries[0].resource else {
+        panic!("binding 0 is the rows");
+    };
+    let writes = device.take_writes();
+    let (_, _, bytes) = writes.iter().rev().find(|(to, _, _)| *to == buffer).expect("the rows are written");
+    (width, seen, gbuffer_host::lighting_row(&bytes[at as usize..]))
+}
+
+fn settled(host: &mut Host) -> u32 {
+    let mut bytes = vec![0; Diagnostics::STRIDE as usize];
+    assert_eq!(diagnostics(&mut host.core, &mut bytes), Diagnostics::STRIDE);
+    Diagnostics::decode(&bytes).unwrap().environment_settled
+}
+
+fn passes(device: &Watched, label: &str) -> usize {
+    device.inner.log().passes.iter().filter(|pass| pass.label == label).count()
+}
+
+/// Task D13a's place in the frame: the environment the settings name is what every lit pixel reads, filtered in the
+/// frame's own time and never again for a number.
+#[test]
+fn a_world_with_a_map_is_lit_by_its_filtered_cube_and_one_without_by_the_stand_in() {
+    const FILTER: &str = "environment/filter/level";
+    let (mut host, mut device) = two_views();
+    device.inner.take_log();
+    frame(&mut host, &mut device);
+    let (width, seen, row) = sky(&mut device);
+    assert_eq!((width, seen), (1, TextureViewDimension::Cube), "no map, no studio: the stand-in");
+    assert_eq!((row.counts[0] & flag::ENVIRONMENT, row.environment), (0, EnvironmentLight::NONE));
+    assert_eq!(passes(&device, FILTER), 0);
+
+    // a map of one light, 2, 1 and a half
+    let context = &mut host.core.gpu.context;
+    let map = context.texture_alloc(Some(&mut device), [64, 32, 1], texture_format::RGBA16_FLOAT, gpu::GENERATE_MIPS);
+    let texels: Vec<u8> = (0..64 * 32).flat_map(|_| [0x4000u16, 0x3c00, 0x3800, 0x3c00]).flat_map(u16::to_le_bytes).collect();
+    assert_eq!(context.texture_write(&mut device, map, 0, &texels), Status::Ok);
+    host.settings.environment = [0.5, 1.0, 0.0, 0.0];
+    host.settings.environment_image = map;
+    host.settings.environment_prefilter_version = 7;
+    let mut frames = 0;
+    let row = loop {
+        frames += 1;
+        assert!(frames < 20, "a first map takes a few frames");
+        assert_eq!(settled(&mut host), 0);
+        device.take_writes();
+        frame(&mut host, &mut device);
+        let (width, seen, row) = sky(&mut device);
+        assert_eq!(seen, TextureViewDimension::Cube);
+        assert_eq!(row.counts[0] & flag::ENVIRONMENT != 0, width > 1, "the flag with the cube, {width}");
+        if width == 256 {
+            break row;
+        }
+    };
+    let light = row.environment;
+    assert_eq!((light.turn, light.levels), ([1.0, 0.0, 0.5, 256.0], [8.0, 0.0, 0.0, 0.0]));
+    for (got, want) in light.harmonics[0].into_iter().zip([2.0, 1.0, 0.5, 0.0]) {
+        assert!((got - want).abs() < 1e-3, "{got} for {want}");
+    }
+    for _ in 0..WARM {
+        frame(&mut host, &mut device);
+    }
+    assert_eq!(settled(&mut host), 7);
+    assert!(passes(&device, FILTER) > 0);
+    let pipelines = device.inner.log().made_of(MadeKind::Pipeline).filter(|made| made.label.starts_with("colour/"));
+    assert_eq!(pipelines.count(), 0, "an environment makes no pipeline of the lit pass");
+    assert!(device.inner.refusals().is_empty(), "{:?}", device.inner.refusals());
+
+    // a turn and an intensity are the row's alone
+    let group = set(&device)[0].0;
+    device.inner.take_log();
+    device.take_writes();
+    host.settings.environment = [2.0, 1.0, 0.0, std::f32::consts::FRAC_PI_2];
+    frame(&mut host, &mut device);
+    assert_eq!(set(&device)[0].0, group);
+    let log = device.inner.log();
+    assert!(log.made.is_empty(), "{:?}", log.made);
+    assert_eq!(passes(&device, FILTER), 0);
+    let (_, _, row) = sky(&mut device);
+    assert_eq!(row.environment.harmonics, light.harmonics);
+    assert!((row.environment.turn[1] - 1.0).abs() < 1e-6);
+    assert_eq!(row.environment.turn[2..], [2.0, 256.0]);
+
+    // the World's map gone, the stand-in is back
+    host.settings.environment_image = 0;
+    frame(&mut host, &mut device);
+    let (width, _, row) = sky(&mut device);
+    assert_eq!((width, row.environment), (1, EnvironmentLight::NONE));
 }

@@ -93,6 +93,7 @@
 mod caster_draws;
 mod cascades;
 mod colour;
+pub mod environment;
 mod gbuffer;
 mod geometry;
 pub mod kinds;
@@ -143,6 +144,7 @@ pub struct PassesState {
     shadows: shadows::ShadowsState,
     local_shadows: local_shadows::LocalShadowsState,
     gbuffer: gbuffer::GbufferState,
+    environment: environment::EnvironmentState,
     lighting: lighting::LightingState,
     colour: colour::ColourState,
     tonemap: tonemap::TonemapState,
@@ -167,6 +169,11 @@ impl PassesState {
     /// the GPU instance cull last counted, `instance_cull::counted`, without moving the table out and back).
     pub(crate) fn kinds_mut(&mut self) -> &mut kinds::BuiltIn {
         &mut self.kinds
+    }
+
+    /// `Diagnostics.environment_settled` ([`environment::EnvironmentState::settled`]).
+    pub fn environment_settled(&self) -> u32 {
+        self.environment.settled()
     }
 
     /// The engine's registry (seam S0h; [`kinds::Registry`], the first of [`kinds::BuiltIn`]): what the boundary
@@ -455,6 +462,13 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     // Q34: what the device has said since of the memory it was asked for, before a pass draws with any of it.
     state.geometry.answers(device, &mut frame.results);
     gpu.texture_answers(device, &mut frame.results);
+    // the environment's cube, filtered in encoders of its own before the frame's: no pass of the graph
+    let environment = environment::EnvironmentInputs::of(&frame.settings);
+    environment::prepare(&mut state.environment, &environment, gpu, device);
+    let lights = lighting::Given {
+        sky: state.environment.sky(&environment),
+        ..lighting::Given::default()
+    };
     // D23: the frame's present surface and the present pass's layout on this device, and the graph's surface size
     // from that surface, before any pass declares.
     present::begin(&mut state.present, graph, device, surface);
@@ -502,7 +516,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                     state.scene.view_draws(),
                     &scene::own_targets(frame, graph.surface_size()),
                     shadows::receiver(&state.shadows),
-                    lighting::Given::default(),
+                    lights,
                     graph,
                     frame,
                 );

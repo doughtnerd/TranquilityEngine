@@ -64,12 +64,13 @@ import type { FrameStats } from "../../frameStats";
  * `FrameSettings` hold `tier_flags` as 16 bits in another place; no message changed its fields).
  * 18: CM4's seam S3 (a packet's frame section carries the frame's records behind its `FrameSettings`, where a frame has
  * any, `frameRecords.ts`: a worker of 17 would drop such a packet; no message changed its fields).
+ * 19: CM4's task D13a (`framed`'s `counters`' `environmentSettled`: a page of 19 would wait for it with each load).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 18;
+export const WORKER_PROTOCOL = 19;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core

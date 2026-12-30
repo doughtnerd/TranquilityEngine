@@ -17,7 +17,7 @@ revision 12 yet): `ABI_VERSION` `0x634ed689`; then to **layout revision 13** by 
 revision 14 yet): `ABI_VERSION` `0x69e90505`; then to **layout revision 15** by milestone CM4's task S2
 (section 26): `ABI_VERSION` `0x893ab733`, amended in place by its task D15a (the pass name
 `DECALS`, the decal flag `MASK_OCCLUSION`):
-`ABI_VERSION` `0x8653244d`.
+`ABI_VERSION` `0x8653244d`, and by its task D13a (`Diagnostics.environment_settled`): `ABI_VERSION` `0xedce452b`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -932,7 +932,7 @@ Opcode `0x200a`, 16 bytes (the 4-byte header included).
 
 ### Record 11: `Diagnostics`
 
-Opcode `0x200b`, 332 bytes (the 4-byte header included).
+Opcode `0x200b`, 336 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -973,6 +973,7 @@ Opcode `0x200b`, 332 bytes (the 4-byte header included).
 | `textures_live` | u32 | 260 | 14 |
 | `buffers_live` | u32 | 264 | 14 |
 | `rows_live_top` | u32×16 | 268 | 15 |
+| `environment_settled` | u32 | 332 | 15 |
 
 ### Record 12: `RingHeader`
 
@@ -5235,6 +5236,7 @@ Every table keeps its columns where they were. Of the records, one field moves: 
 | 6 | `TEXTURE_FORMAT_*` 3 to 6, 16 to 24, 32 to 37, 48 and 49; `TEXTURE_KIND_*` | `texture_alloc`'s `fmt` | D13a, and compressed textures |
 | 7 | `batch_flags::REFUSES_DECALS` (bit 11) | A free bit | K76, D15a |
 | 8 | `Diagnostics.cluster_shadow_instances`, `cluster_shadow_layers` | Offsets 248 and 252, where `reserved_kinds` was | R141 |
+| 9 | `Diagnostics.environment_settled` (u32, 332 → 336 bytes), added in place by task D13a | Appended | D13a |
 
 **The conventions.** Colours are linear by the exact sRGB curve (R131). Lengths are metres, angles radians, but for
 the sky's disc sizes and horizon height, which are degrees as the asset holds them. A direction is a unit vector in
@@ -5305,10 +5307,16 @@ has, with its atlas in `texture`: global illumination needs no handle of its own
 |---|---|---|
 | `environment_image` | `Environment.map` (`components.ts`), decoded and not filtered: a panorama or a cube | No image |
 | `environment_prefilter_version` | New: the host counts what it writes into the image | |
+| `Diagnostics.environment_settled` | Back from the core: the version last seen shown, or refused for good on this device | None since the device came |
 | `environment_flags` `STUDIO` | No `Environment`, or an empty `map`: `studioRoom.ts`' room | With no image: no environment light |
 
 The nine spherical harmonics are the core's, projected from the cube it filters, and cross in no field (R164, R167).
 `environment_map` stays the hybrid frame's import slot, of a cube Babylon filtered.
+
+**What a load waits for** (ADR 0189). `environment_settled` echoes a version and not a yes: an answer of a few frames
+ago (a core in a worker) then never says yes to what was asked for since. So the host counts one number up across all
+the images it sends, from 1. An image that comes unfiltered is let go once its cube is shown: its handle stays the
+host's, and a `texture_write` makes its texture again (a replaced device, a changed file).
 
 ### The frame records
 
@@ -5445,17 +5453,18 @@ D9b adds with its reader, as `OccluderGeometry` crosses by `occlusion_geometry`;
 `texture_alloc` keeps its five arguments. `fmt`'s low 16 bits are the format, as before; its high 16 the kind: 0 a 2D
 texture or an array (every texture before this), `TEXTURE_KIND_CUBE` with `depth` 6 a cube, `TEXTURE_KIND_3D` with
 `depth` texels. The numbers leave gaps: 3 to 6 are the float formats of an environment, 16 and up BC, 32 and up ETC2
-and EAC, 48 and up ASTC. The core's texture table answers 0 for all of them, as for any `fmt` it does not know, until
-D13a and the compressed textures' task teach it.
+and EAC, 48 and up ASTC. The core's texture table takes `RGBA16_FLOAT` as a 2D texture and as a cube
+(D13a), and answers 0 for the rest, as for any `fmt` it does not know, until the compressed textures' task teaches it.
 
 ### In a worker
 
 Table 32 is a row table, so the packet carries it (`ROW_TABLE_IDS`), and it names no texture: `Decal.material` is a
 row, the same in both cores. The textures the new **records** name are the page's handles and are mapped as section 16
 describes for columns (seam S3): `environment_image`, `SkyValues.moon_texture` and `milky_way_texture`,
-`CookieRect.image`. `Probe.texture` on a core frame still needs it, with its writer. `WORKER_PROTOCOL` became 17
+`CookieRect.image`. `Probe.texture` on a core frame still needs it, with its writer. `environment_settled` comes
+back in `framed`'s `counters`. `WORKER_PROTOCOL` became 17
 (`core/worker/protocol.ts`): a packet may hold a section of table 32, and the settings in it hold `tier_flags` in
-another place. It is 18 since section 27.
+another place. It is 18 since section 27, and 19 with `environment_settled`.
 
 ### Left out
 
@@ -5497,7 +5506,7 @@ not is a stand-in of one texel, or a buffer of zeros.
 | 7, 8, 9 | `lights`, `clusters`, `light_shadows` | Storage | Graph, `names::{LIGHT_RECORDS, CLUSTERS, LIGHT_SHADOWS}` | Zeros |
 | 10 | `captures` | Storage: probes, planar probes, volumes, cookies, in this order | Graph, `names::CAPTURES` | Zeros |
 | 11, 12 | `spot_shadows`, `point_shadows` | 2D and cube array, depth (R162) | D9a names them in `TEXTURES` | The far plane |
-| 13 | `sky_cube` | The filtered environment | `Given::sky` | Black |
+| 13 | `sky_cube` | The filtered environment (D13a, built) | `Given::sky` | Black |
 | 14 | `capture_cubes` | Cube array | Graph, `names::CAPTURE_CUBES` | Black |
 | 15 | `light_atlas` | 2D array: cookies, profiles | Graph, `names::LIGHT_ATLAS` | White |
 | 16 | `screen_light` | 2D array, `rgba16float`, a texel a pixel | Graph, `names::SCREEN_LIGHT` | White |
@@ -5522,7 +5531,7 @@ texture has one layer today: the task that adds `LocalMask` makes it with `Scree
 |---|---|---|
 | `suns[4]` (direction and radius, radiance, `which`: light row, shadow slot + 1, layers), `ambient_direction`, `ambient_radiance`, `counts.xy` | `lights.rs` (D9a) | A count of 0; black |
 | `clusters`, `cluster_refs`, `cluster_scale`, `counts.z` | `clusters.rs` (D9a) | `CLUSTERED` clear |
-| `environment` (176 bytes: nine harmonics; cosine, sine, intensity, side; the last level) | `environment.rs` (D13a) | `ENVIRONMENT` clear, an intensity of 0 |
+| `environment` (176 bytes: nine harmonics; cosine, sine, intensity, side; the last level) | `environment.rs` (D13a, built), from `EnvironmentState::sky` | `ENVIRONMENT` clear, an intensity of 0 |
 | `captures`, `capture_first` | `captures.rs` (D13b; D13c, D9b) | Counts of 0, flags clear |
 | `fog_colour`, `fog`, `height_fog`, `height_fog_colour`, `fog_light` | `fog.rs` (D12b) | Flags clear |
 | `froxels` | `volumes.rs` (D12a) | `FROXELS` clear |
@@ -5544,7 +5553,7 @@ answers with it where its input is absent, and with its own, or a share of both,
 | `local_shadows` | D9a | `local_shadow(p, light, toward) -> f32` |
 | `area` | D9b | `area_form(p, light) -> AreaForm`, `area_lobes(p, form, colour) -> Lobes` |
 | `cookies` | D9b | `light_cookie(p, light, toward) -> vec3f`, `light_profile(light, toward) -> f32` |
-| `ibl` | D13a | `sky_irradiance(normal) -> vec3f`, `sky_radiance(reflection, roughness) -> vec3f` |
+| `ibl` | D13a, built | `sky_irradiance(normal) -> vec3f`, `sky_radiance(reflection, roughness) -> vec3f` |
 | `captures` | D13b | `probe_radiance(p, reflected, roughness, otherwise) -> vec3f`, `volume_irradiance(p, otherwise) -> vec3f` |
 | `lightmap` | LM | `lightmap_irradiance(p, otherwise) -> vec3f` |
 | `screen` | D11c | `screen_occlusion(p) -> f32`, `specular_occlusion(p, occlusion) -> f32`, `contact_shadow(p, light) -> f32` |
@@ -5554,6 +5563,11 @@ answers with it where its input is absent, and with its own, or a share of both,
 | `decals` | D15a, built | `decals_over(texel, surface: DecalSurface) -> DecalSurface`, called by `colour.wgsl`'s `decal_surface(surface, flags, pixel) -> f32` |
 | `fog` | D12b | `distance_fog(colour, p) -> vec3f`, `height_fog(colour, p) -> vec3f`: a blended surface's (R165) |
 | `volumes` | D12a | `froxel_fog(colour, p) -> vec3f`: a blended surface's |
+
+**The environment** (`passes/environment/`, D13a) is prepared once a frame, after the texture table's answers and before the
+graph is set up: `sky` gives the group its cube and the row its light, and the chunk includes `environment/light.wgsl`, the
+half that the filter's own tests read it with. A turn and an intensity are the row's alone. While a first map is filtered
+the studio room's cube is bound in its place. The core does not draw the skybox yet (D12b).
 
 **The decals** are mixed in between `evaluate_surface` and everything else, on a surface that is not blended and whose
 geometry flags have bit 0. They change the base colour, the normal, metal, roughness and the material's occlusion;
@@ -5609,10 +5623,13 @@ The graph has 256 passes. `passes/lighting/room.rs` has a line for each module t
 declare, and what in a frame asks for them. `passes_after` leaves those to it, so the shadow passes defer maps before a
 module finds no room. A frame that does not ask keeps the room for its shadow maps. The core's own passes, every line's
 (43) and a pass for each of Ultra's 64 shadow layers are summed when the crate compiles. A module that lands counts its
-own (`Kind::passes_wanted`) and takes its line out.
+own (`Kind::passes_wanted`) and takes its line out. The environment (D13a) has no line: its cubes are the GPU context's
+(`passes::environment::POOL_TEXTURES`, four of the pool's 96 textures), drawn in encoders of its own that are submitted
+before the frame's, so it declares no pass.
 
 **The tests.** `render-shader/tests/colour_fragment.rs` runs the whole fragment over a hundred cases against the
 colours it gave before the split, and shows each slot's term and the decals'. `colour_variants.rs` holds the calls'
-order. In `render-core/tests`: `lighting_group.rs` (the group, its stand-ins, a pass's texture in their place, the row),
+order. In `render-core/tests`: `lighting_group.rs` (the group, its stand-ins, a pass's texture in their place, the row, the
+environment in a frame),
 `kinds_decals.rs` (the colour pass reads the packed texel, a target set with no decal its stand-in), `frame_records.rs`,
 `kinds_pilot.rs` (the room). `core/frameRecords.test.ts` and `CoreHost.test.ts` hold the host's half.

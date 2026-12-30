@@ -30,8 +30,9 @@ macro_rules! chunk {
     };
 }
 
-/// The modules [`SOURCE`] includes: the geometry template, and the lighting's chunks in the order it includes them.
-pub const LIBRARY: [(&str, &str); 15] = [
+/// The modules [`SOURCE`] includes: the geometry template, the lighting's chunks in the order it includes them, and what
+/// the chunk `ibl` includes (the environment's own, which its filter's tests run too).
+pub const LIBRARY: [(&str, &str); 16] = [
     (geometry::MODULE, geometry::SOURCE),
     chunk!("group"),
     chunk!("brdf"),
@@ -47,6 +48,7 @@ pub const LIBRARY: [(&str, &str); 15] = [
     chunk!("decals"),
     chunk!("fog"),
     chunk!("volumes"),
+    ("environment/light", include_str!("../../../shaders/environment/light.wgsl")),
 ];
 
 /// The colour module of `variant`: [`SOURCE`] with the variant's defines and [`LIBRARY`] to include from.

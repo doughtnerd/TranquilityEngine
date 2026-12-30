@@ -409,10 +409,10 @@ fn the_proof_records_have_the_strides_the_layouts_give() {
     assert_eq!(Error::STRIDE, 16, "4 + 1, padded to 2, 2, 4, 4: 12");
     assert_eq!(
         Diagnostics::STRIDE,
-        200 + 48 + 16 + 4 + 64,
+        200 + 48 + 16 + 4 + 64 + 4,
         "4 + 128 payload, revision 6's rows_live_high (64) and revision 7's shaders_made (4); revision 11's eight \
          kind counters (32) and four reserved words (16), which revision 12 named, appending four more (16); \
-         revision 14's buffers_live (4) and revision 15's rows_live_top (64)"
+         revision 14's buffers_live (4) and revision 15's rows_live_top (64) and environment_settled (4)"
     );
     // R45: a slot of `rows_live` for each table id, in the reserved space, so the payload is still 128 B; revision 6
     // appended `rows_live_high` for the ids from 16 and revision 15 `rows_live_top` for those from 32.

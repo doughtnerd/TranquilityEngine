@@ -139,10 +139,12 @@ export interface CoreDiagnostics {
   texturesLive: number;
   /** The host's buffers on the attached device: made (`buffer_alloc`) and not freed. 0 with no device, and after another is attached. */
   buffersLive: number;
+  /** The version of the last environment image that a frame was lit by, or that was refused for good, on this device (`environmentPrefilterVersion`); 0: none. */
+  environmentSettled: number;
 }
 
 /**
- * The counters above that are of what a frame drew: 0 on a page whose core is in a worker, unless its page half puts
+ * The counters above that are of what a frame drew, or was lit by: 0 on a page whose core is in a worker, unless its page half puts
  * the worker's there (`worker/pageFrame.ts`, from each `framed`). Name → its byte offset in the record.
  */
 export const DRAWN_COUNTERS = {
@@ -153,6 +155,7 @@ export const DRAWN_COUNTERS = {
   terrainTiles: DIAGNOSTICS.fields.terrainTiles.offset,
   clusterShadowInstances: DIAGNOSTICS.fields.clusterShadowInstances.offset,
   clusterShadowLayers: DIAGNOSTICS.fields.clusterShadowLayers.offset,
+  environmentSettled: DIAGNOSTICS.fields.environmentSettled.offset,
 } as const satisfies Partial<Record<keyof CoreDiagnostics, number>>;
 
 export type DrawnCounter = keyof typeof DRAWN_COUNTERS;
@@ -217,6 +220,7 @@ export class Results {
     meshesHeld: 0,
     texturesLive: 0,
     buffersLive: 0,
+    environmentSettled: 0,
   };
   private readonly decoder = new ResultDecoder();
   private readonly stats = new FrameStatsWriter();
@@ -335,6 +339,7 @@ export class Results {
     out.meshesHeld = data.getUint32(at + f.meshesHeld.offset, true);
     out.texturesLive = data.getUint32(at + f.texturesLive.offset, true);
     out.buffersLive = data.getUint32(at + f.buffersLive.offset, true);
+    out.environmentSettled = data.getUint32(at + f.environmentSettled.offset, true);
     out.pipelinesPending = data.getUint32(at + f.pipelinesPending.offset, true);
     out.pipelinesDone = data.getUint32(at + f.pipelinesDone.offset, true);
     out.pipelinesFailed = data.getUint32(at + f.pipelinesFailed.offset, true);

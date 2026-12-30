@@ -82,13 +82,22 @@
 //! array view of its one layer (made the first time one is asked for), or a one-layer white array where nothing is
 //! named or the texture is not whole.
 //!
+//! **Radiance** (CM4, task D13a; `layouts.md` section 26, "Texture formats and kinds"). An environment's or a probe's
+//! light is `rgba16float` ([`texture_format::RGBA16_FLOAT`]), linear: a panorama (a plain 2D texture) or a **cube**
+//! (`TEXTURE_KIND_CUBE` in `fmt`'s high half, six square layers in the order +X, -X, +Y, -Y, +Z, -Z, each face as
+//! WebGPU lays it out), whose whole view is a cube's. Its chain is made as any other's, a face at a time. As level 0 is
+//! written the table projects it to nine **spherical harmonics** ([`harmonics`]), because the bytes are kept nowhere
+//! after; [`GpuContext::radiance`] answers them with the view. An environment's image is let go once its cube is made
+//! ([`GpuContext::radiance_release`]). A cube is no 2D array: a slot stated as one does not
+//! bind it. The other float formats, the compressed ones and 3D textures are refused still.
+//!
 //! **Memory.** The slots grow when a texture is allocated (class A2, between frames), an array's written bits with
 //! it; the staging block grows to the largest level the host sends and is given back after each write. A frame
 //! allocates nothing here: the mip draws use a fixed array, and a frame with nothing to draw touches nothing.
 
 use alloc::vec::Vec;
 
-use render_abi::tables::{material_sampler, MATERIAL_SAMPLER_BITS};
+use render_abi::tables::{material_sampler, texture_kind, MATERIAL_SAMPLER_BITS};
 use render_abi::Status;
 use render_device::{
     shader_stage, AddressMode, BindGroupDesc, BindGroupEntry, BindGroupId, BindGroupLayoutDesc,
@@ -101,16 +110,22 @@ use render_device::{
 };
 
 use super::bind::Resource;
+use super::harmonics::{self, Harmonics};
 use super::{GpuContext, Label, LabelText};
 use crate::results::Results;
 
-/// The formats `texture_alloc` takes (its `fmt`). Not yet in `render-abi` (a constant for layout revision 9).
+/// The formats `texture_alloc` takes (the low half of its `fmt`; `render_abi::tables::texture_format`'s numbers).
 pub mod texture_format {
     /// `rgba8unorm-srgb`: a colour texture (base colour, emissive), decoded to linear when sampled.
     pub const RGBA8_SRGB: u32 = 1;
     /// `rgba8unorm`: a data texture (normals, metal and roughness), read as it is.
     pub const RGBA8: u32 = 2;
+    /// `rgba16float`: light, linear (the module's notes, "Radiance").
+    pub const RGBA16_FLOAT: u32 = render_abi::tables::texture_format::RGBA16_FLOAT;
 }
+
+/// The half of `fmt` that holds the format; the other holds the kind (`render_abi::tables::texture_kind`).
+const FORMAT_MASK: u32 = 0xffff;
 
 /// What [`GpuContext::texture_answer`] says of a texture's levels.
 pub mod texture_answer {
@@ -138,8 +153,57 @@ const MAX_LEVELS: usize = 16;
 /// The most layers `texture_alloc` takes (WebGPU's `maxTextureArrayLayers` is 256 by default and 2,048 where a device
 /// has more); a device's own `max_array_layers` is held to where the texture is made on it.
 pub const MAX_LAYERS: u32 = 2048;
-/// Bytes of a texel of both formats.
+/// Bytes of a texel of the fallbacks (`rgba8unorm`).
 const TEXEL: u32 = 4;
+
+/// What a texture's texels are: its format by its use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Texels {
+    /// `rgba8unorm-srgb`.
+    Colour,
+    /// `rgba8unorm`.
+    #[default]
+    Data,
+    /// `rgba16float`.
+    Radiance,
+}
+
+impl Texels {
+    /// Of `texture_alloc`'s `fmt`, its kind left out.
+    const fn of(format: u32) -> Option<Texels> {
+        match format {
+            texture_format::RGBA8_SRGB => Some(Texels::Colour),
+            texture_format::RGBA8 => Some(Texels::Data),
+            texture_format::RGBA16_FLOAT => Some(Texels::Radiance),
+            _ => None,
+        }
+    }
+
+    const fn format(self) -> TextureFormat {
+        match self {
+            Texels::Colour => TextureFormat::Rgba8UnormSrgb,
+            Texels::Data => TextureFormat::Rgba8Unorm,
+            Texels::Radiance => TextureFormat::Rgba16Float,
+        }
+    }
+
+    /// Bytes of a texel.
+    const fn bytes(self) -> u32 {
+        match self {
+            Texels::Colour | Texels::Data => TEXEL,
+            Texels::Radiance => 8,
+        }
+    }
+
+    /// The last part of its texture's label.
+    const fn name(self) -> &'static str {
+        match self {
+            Texels::Colour => "colour",
+            Texels::Data => "data",
+            Texels::Radiance => "radiance",
+        }
+    }
+}
 
 /// The mip pass's WGSL: a fullscreen triangle that samples the level above at the new level's texel centres.
 const MIPS_WGSL: &str = r"
@@ -180,6 +244,26 @@ pub struct MaterialBinding {
     pub textured: bool,
 }
 
+/// A texture of light, whole on this device ([`GpuContext::radiance`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Radiance {
+    /// Its whole view: a cube's, or a panorama's 2D one.
+    pub view: TextureViewId,
+    /// The view's generation, as [`MaterialBinding::generation`].
+    pub generation: u32,
+    pub cube: bool,
+    /// Texels across; a cube face's side.
+    pub width: u32,
+    pub height: u32,
+    /// The levels its view shows.
+    pub levels: u32,
+    /// The host wrote every level of its chain: a cube whose levels are its roughnesses already (a baked probe, an
+    /// environment file that was filtered). One level alone, or a chain the core made, is unfiltered light.
+    pub filtered: bool,
+    /// Its light on a surface, by the direction the texture is looked up in ([`harmonics`]).
+    pub harmonics: Harmonics,
+}
+
 /// One texture of the table.
 #[derive(Clone, Copy, Debug, Default)]
 struct Slot {
@@ -191,7 +275,9 @@ struct Slot {
     /// 1: a plain 2D texture; more: a 2D array (0 only in a slot that is not live).
     layers: u32,
     levels: u32,
-    srgb: bool,
+    texels: Texels,
+    /// Its six layers are a cube's faces.
+    cube: bool,
     /// The core makes levels 1 and up.
     generate: bool,
     /// On the context's device; null until made there.
@@ -226,15 +312,7 @@ impl Slot {
             let (width, height) = self.level_size(level);
             u64::from(width) * u64::from(height)
         };
-        (0..self.levels).map(level).sum::<u64>() * u64::from(self.layers) * u64::from(TEXEL)
-    }
-
-    fn format(&self) -> TextureFormat {
-        if self.srgb {
-            TextureFormat::Rgba8UnormSrgb
-        } else {
-            TextureFormat::Rgba8Unorm
-        }
+        (0..self.levels).map(level).sum::<u64>() * u64::from(self.layers) * u64::from(self.texels.bytes())
     }
 
     /// Width and height of level `level`.
@@ -251,11 +329,15 @@ impl Slot {
         }
     }
 
-    /// Its whole view's description from level `base`: 2D for one layer, a 2D array of every layer for more.
+    /// Its whole view's description from level `base`: 2D for one layer, a cube's, or a 2D array of every layer.
     fn whole_view<'a>(&self, label: &'a str, base: u32) -> TextureViewDesc<'a> {
         if self.layers > 1 {
             TextureViewDesc {
-                dimension: TextureViewDimension::D2Array,
+                dimension: if self.cube {
+                    TextureViewDimension::Cube
+                } else {
+                    TextureViewDimension::D2Array
+                },
                 layer_count: self.layers,
                 ..whole_view(label, base)
             }
@@ -279,8 +361,8 @@ struct MipPass {
     shader: ShaderId,
     layout: BindGroupLayoutId,
     sampler: SamplerId,
-    /// `rgba8unorm-srgb`, then `rgba8unorm`.
-    pipelines: [PipelineId; 2],
+    /// By [`Texels`]. The radiance one is asked for when a radiance chain first waits.
+    pipelines: [PipelineId; 3],
 }
 
 /// The table: its slots and the device objects it shares.
@@ -289,6 +371,8 @@ pub(crate) struct TextureTable {
     slots: Vec<Slot>,
     /// By slot: an array's written bits ([`Slot::bit_words`] of them; empty for one layer).
     layer_bits: Vec<Vec<u32>>,
+    /// By slot: what each layer's level 0 projects to, for a radiance texture (empty for any other).
+    projections: Vec<Vec<Harmonics>>,
     free: Vec<u32>,
     /// Slots whose chain waits to be made.
     pending: Vec<u32>,
@@ -396,9 +480,12 @@ impl GpuContext {
         mips: u32,
     ) -> u32 {
         let [width, height, depth] = size;
-        let srgb = match format {
-            texture_format::RGBA8_SRGB => true,
-            texture_format::RGBA8 => false,
+        let Some(texels) = Texels::of(format & FORMAT_MASK) else {
+            return 0;
+        };
+        let cube = match format & !FORMAT_MASK {
+            0 => false,
+            texture_kind::CUBE if width == height && depth == 6 => true,
             _ => return 0,
         };
         let chain = full_chain(width, height);
@@ -418,11 +505,13 @@ impl GpuContext {
                 if table.slots.len() >= MAX_TEXTURES
                     || table.slots.try_reserve(1).is_err()
                     || table.layer_bits.try_reserve(1).is_err()
+                    || table.projections.try_reserve(1).is_err()
                 {
                     return 0;
                 }
                 table.slots.push(Slot::default());
                 table.layer_bits.push(Vec::new());
+                table.projections.push(Vec::new());
                 table.slots.len() - 1
             }
         };
@@ -452,7 +541,8 @@ impl GpuContext {
             height,
             layers: depth,
             levels: if mips == GENERATE_MIPS { chain } else { mips },
-            srgb,
+            texels,
+            cube,
             generate: mips == GENERATE_MIPS && chain > 1,
             ..Slot::default()
         };
@@ -464,6 +554,19 @@ impl GpuContext {
             return 0;
         }
         bits.resize(made.bit_words(), 0);
+        // (a panorama's or a cube's: an array of radiance is a probe atlas, which no direction looks up)
+        let projected = if texels == Texels::Radiance && (cube || depth == 1) {
+            depth as usize
+        } else {
+            0
+        };
+        let projections = &mut table.projections[index];
+        projections.clear();
+        if projections.try_reserve_exact(projected).is_err() {
+            table.free.push(index as u32);
+            return 0;
+        }
+        projections.resize(projected, Harmonics::default());
         table.slots[index] = made;
         let handle = (generation << INDEX_BITS) | (index as u32 + 1);
         if let Some(device) = device {
@@ -501,7 +604,8 @@ impl GpuContext {
     }
 
     /// `texture_write`'s body: `data` into level `mip` of layer `layer` of texture `handle`: the level's texels, rows
-    /// top to bottom as the texture is sampled, tightly packed (`width × 4` bytes a row). Returns `Ok`; `BadArgument`
+    /// top to bottom as the texture is sampled, tightly packed (`width × 4` bytes a row, × 8 for
+    /// radiance). Returns `Ok`; `BadArgument`
     /// for a handle that is not live, a level the texture has not (or one the core makes), **a layer past its count**,
     /// a length that is not the level's, or a texture this device can never make (a size or a layer count past its
     /// limit, which nothing said of one allocated without a device or on another): the same write is refused however
@@ -550,7 +654,7 @@ impl GpuContext {
             return Status::BadArgument;
         }
         let (width, height) = slot.level_size(mip);
-        if data.len() as u64 != u64::from(width) * u64::from(height) * u64::from(TEXEL) {
+        if data.len() as u64 != u64::from(width) * u64::from(height) * u64::from(slot.texels.bytes()) {
             return Status::BadArgument;
         }
         if slot.texture.is_null() {
@@ -567,13 +671,22 @@ impl GpuContext {
             mip,
             origin: [0, 0, layer],
             size: [width, height, 1],
-            bytes_per_row: width * TEXEL,
+            bytes_per_row: width * slot.texels.bytes(),
             rows_per_image: height,
         };
         if let Err(error) = device.texture_write(texture, &write, data) {
             return refusal(error);
         }
         let table = &mut self.table;
+        if mip == 0 {
+            if let Some(projection) = table.projections[index].get_mut(layer as usize) {
+                *projection = if slot.cube {
+                    harmonics::face(layer, width, data)
+                } else {
+                    harmonics::panorama(width, height, data)
+                };
+            }
+        }
         // every level the host writes is written: of the one layer, or of each of an array's
         let whole = if slot.layers > 1 {
             table.mark_layer(index, layer, mip)
@@ -630,6 +743,7 @@ impl GpuContext {
         };
         // (its room is kept for the slot's next texture: a free allocates and gives back nothing)
         table.layer_bits[index].clear();
+        table.projections[index].clear();
         table.free.push(index as u32);
         Status::Ok
     }
@@ -730,7 +844,7 @@ impl GpuContext {
             .map_err(|error| self.refuse_shared("sampler", "sampler", error, device))?;
         if let Some(index) = self.table.resolve(handle) {
             let slot = self.table.slots[index];
-            if slot.ready && !slot.view.is_null() {
+            if slot.ready && !slot.view.is_null() && !slot.cube {
                 let (view, generation) = if slot.layers > 1 {
                     (slot.view, slot.view_generation)
                 } else if !slot.array_view.is_null() {
@@ -809,6 +923,57 @@ impl GpuContext {
             sampler,
             textured: false,
         })
+    }
+
+    /// The texture of light `handle` names, when it is whole on `device` and a panorama or a cube
+    /// ([`texture_format::RGBA16_FLOAT`]).
+    pub fn radiance<D: Device>(&mut self, device: &D, handle: u32) -> Option<Radiance> {
+        self.sync(device);
+        let index = self.table.resolve(handle)?;
+        let slot = self.table.slots[index];
+        let projections = self.table.projections.get(index)?;
+        if !slot.ready || slot.view.is_null() || projections.is_empty() {
+            return None;
+        }
+        Some(Radiance {
+            view: slot.view,
+            generation: slot.view_generation,
+            cube: slot.cube,
+            width: slot.width,
+            height: slot.height,
+            levels: if slot.level_zero { 1 } else { slot.levels },
+            filtered: slot.cube && !slot.generate && slot.levels > 1,
+            harmonics: Harmonics::sum(projections),
+        })
+    }
+
+    /// Lets go of the texture of light `handle` names, which its asker has made its own cube of: its memory is the
+    /// device's again, and the handle stays live and describes what it did. A write makes its texture anew, as on
+    /// another device, of which every level is to be written. One that is not whole, or whose memory the device has yet
+    /// to answer for, is kept.
+    pub fn radiance_release<D: Device>(&mut self, device: &mut D, handle: u32) {
+        self.sync(device);
+        let Some(index) = self.table.resolve(handle) else {
+            return;
+        };
+        let slot = self.table.slots[index];
+        if !slot.ready || !slot.scope.is_null() || self.table.projections[index].is_empty() {
+            return;
+        }
+        for view in [slot.view, slot.array_view] {
+            if !view.is_null() {
+                self.forget(device, Resource::View(view.0));
+                device.texture_view_destroy(view);
+            }
+        }
+        device.texture_destroy(slot.texture);
+        self.table.slots[index] = Slot {
+            texture: TextureId::NULL,
+            view: TextureViewId::NULL,
+            array_view: TextureViewId::NULL,
+            ready: false,
+            ..slot
+        };
     }
 
     /// Keeps that `what`, one every material shares (labelled `frame/material/<name>`), was refused.
@@ -1002,12 +1167,7 @@ impl GpuContext {
         {
             return Err(DeviceError::BadDescriptor);
         }
-        let text = Label::new(
-            "frame",
-            "material",
-            if slot.srgb { "colour" } else { "data" },
-        )
-        .text()?;
+        let text = Label::new("frame", "material", slot.texels.name()).text()?;
         let mut usage =
             render_device::texture_usage::TEXTURE_BINDING | render_device::texture_usage::COPY_DST;
         if slot.generate {
@@ -1023,7 +1183,7 @@ impl GpuContext {
             mip_levels: slot.levels,
             samples: 1,
             dimension: TextureDimension::D2,
-            format: slot.format(),
+            format: slot.texels.format(),
             usage,
         });
         // the rule stays the last call's refused: closing a scope refuses nothing
@@ -1063,9 +1223,11 @@ impl GpuContext {
     }
 
     /// The mip pass's objects on `device`, made on first use. Each is the table's as soon as it is made: a request the
-    /// device refuses is made again by the next call, the objects before it are not.
-    fn mip_pass<D: Device>(&mut self, device: &mut D) -> DeviceResult<MipPass> {
-        if !self.table.mips.pipelines[1].is_null() {
+    /// device refuses is made again by the next call, the objects before it are not. `radiance`: a radiance chain
+    /// waits, whose pipeline is made with it.
+    fn mip_pass<D: Device>(&mut self, device: &mut D, radiance: bool) -> DeviceResult<MipPass> {
+        let wanted = if radiance { 3 } else { 2 };
+        if self.table.mips.pipelines[..wanted].iter().all(|made| !made.is_null()) {
             return Ok(self.table.mips);
         }
         if self.table.mips.layout.is_null() {
@@ -1111,8 +1273,10 @@ impl GpuContext {
         for (at, (format, name)) in [
             (TextureFormat::Rgba8UnormSrgb, "rgba8unorm-srgb"),
             (TextureFormat::Rgba8Unorm, "rgba8unorm"),
+            (TextureFormat::Rgba16Float, "rgba16float"),
         ]
         .into_iter()
+        .take(wanted)
         .enumerate()
         {
             if !self.table.mips.pipelines[at].is_null() {
@@ -1153,7 +1317,10 @@ impl GpuContext {
         if self.table.pending.is_empty() {
             return;
         }
-        let Ok(pass) = self.mip_pass(device) else {
+        let table = &self.table;
+        let waits = |&index: &u32| table.slots[index as usize].texels == Texels::Radiance;
+        let radiance = table.pending.iter().any(waits);
+        let Ok(pass) = self.mip_pass(device, radiance) else {
             return;
         };
         let mut at = 0;
@@ -1164,7 +1331,7 @@ impl GpuContext {
                 at += 1; // (nothing is drawn into a texture there may be no memory for)
                 continue;
             }
-            let pipeline = pass.pipelines[usize::from(!slot.srgb)];
+            let pipeline = pass.pipelines[slot.texels as usize];
             let made = match device.render_pipeline_state(pipeline) {
                 PipelineState::Pending => {
                     at += 1;

@@ -38,7 +38,9 @@ const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
 /// The colour texts' two digests were pinned again by seam S3 of milestone CM4 (from `0xe137_5088_ad65_3b1d` and
 /// `0x7bcb_c1c9_3dce_e445`), which declares the whole frame group and splits the lighting into chunks: what holds there
 /// is not the text but the picture (`tests/colour_fragment.rs`: the fragment run over a hundred cases before and after).
-const COLOUR_DIGEST: u64 = 0x102c_f436_0c6b_6dad;
+/// Then by its task D13a (from `0x102c_f436_0c6b_6dad` and `0xefdf_aba2_808e_cb35`): the environment's chunk has its
+/// bodies, and those cases, which have no environment, gave the colours they gave.
+const COLOUR_DIGEST: u64 = 0xd5e0_309e_3a3f_385d;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on
 /// the templates as they were before the slots** (seam S0h's base). The slots moved eleven markers under the
@@ -46,7 +48,7 @@ const COLOUR_DIGEST: u64 = 0x102c_f436_0c6b_6dad;
 /// and never are for a change that adds slots: they show that no line of code moved.
 const GEOMETRY_CODE_DIGEST: u64 = 0xc3f2_dbb8_98a7_e505;
 /// The same for the colour texts.
-const COLOUR_CODE_DIGEST: u64 = 0xefdf_aba2_808e_cb35;
+const COLOUR_CODE_DIGEST: u64 = 0x6c8b_9fbc_3d99_e875;
 
 fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
     let mut bytes = Vec::new();

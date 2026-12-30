@@ -7,7 +7,7 @@ use render_device::TextureViewId;
 use render_shader::lighting::{flag, EnvironmentLight, LightingRow};
 
 /// The environment as its module filtered it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sky {
     /// The view of the prefiltered cube, for `sky_cube`, and its generation.
     pub cube: (TextureViewId, u32),

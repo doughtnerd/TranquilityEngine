@@ -24,7 +24,7 @@ interface CoreWarm {
   throws?: boolean;
 }
 
-function stand(initial: Partial<CoreWarm> = {}) {
+function stand(initial: Partial<CoreWarm> = {}, lit?: () => boolean) {
   const core: CoreWarm = { asked: 0, ready: 0, failed: 0, drained: false, status: STATUS_OK, ...initial };
   const words = new Uint32Array(1024);
   const requests: number[][] = [];
@@ -43,7 +43,7 @@ function stand(initial: Partial<CoreWarm> = {}) {
       return STATUS_OK;
     },
   };
-  const wait = warmWait({ host } as unknown as CoreFrameContext);
+  const wait = warmWait({ host } as unknown as CoreFrameContext, lit);
   return { core, wait, requests, reads: () => reads };
 }
 
@@ -69,8 +69,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function made(initial?: Partial<CoreWarm>) {
-  const s = stand(initial);
+function made(initial?: Partial<CoreWarm>, lit?: () => boolean) {
+  const s = stand(initial, lit);
   waits.push(s.wait);
   return s;
 }
@@ -96,6 +96,33 @@ describe("the core frame's warm-up wait (C4b)", () => {
       ["shaders", 3, 3],
       ["frame", 1, 1],
     ]);
+  });
+
+  it("a load waits for the World's light after its pipelines, an activation doesn't, and a core that is gone is no wait", async () => {
+    let lit = false;
+    const { core, wait } = made({ asked: 1 }, () => lit);
+    const reports: [string, number, number][] = [];
+    const load = settled(wait.loadReadiness(world, (phase, done, total) => reports.push([phase, done, total]), Date.now() + 15_000));
+    const activation = settled(wait.activationReadiness(world, Date.now() + 15_000));
+    Object.assign(core, { ready: 1, drained: true });
+    await vi.advanceTimersByTimeAsync(POLL * 4);
+    expect([activation.done, load.done]).toEqual([true, false]);
+    lit = true;
+    await vi.advanceTimersByTimeAsync(POLL);
+    expect(load.done).toBe(true);
+    expect(reports).toEqual([
+      ["shaders", 0, 1],
+      ["shaders", 1, 1],
+      ["lighting", 0, 1],
+      ["lighting", 1, 1],
+      ["frame", 1, 1],
+    ]);
+    const gone = made({ drained: true }, () => {
+      throw new Error("the core is gone");
+    });
+    const over = settled(gone.wait.loadReadiness(world, () => {}, Date.now() + 15_000));
+    await vi.advanceTimersByTimeAsync(POLL);
+    expect(over.done).toBe(true);
   });
 
   it("counts from what the core had made when the wait began", async () => {

@@ -116,11 +116,11 @@ fn the_settings_keep_their_stride_and_the_diagnostics_grow_by_a_word() {
     assert_eq!(at(&FrameSettings::DESC, "time"), 24);
     assert_eq!(at(&FrameSettings::DESC, "texture_mip_bias"), 332);
     // #2 named two words in place and #3 appended one: 264 bytes to 268
-    // (and revision 15 appended sixteen more, `rows_live_top`: revision15_additions.rs)
-    assert_eq!(Diagnostics::DESC.stride, 268 + 64);
+    // (and revision 15 appended sixteen more, `rows_live_top`, and `environment_settled`: revision15_additions.rs)
+    assert_eq!(Diagnostics::DESC.stride, 268 + 64 + 4);
     assert_eq!(
         c_check::value(&c_defines(), "RENDER_DIAGNOSTICS_STRIDE"),
-        268 + 64
+        268 + 64 + 4
     );
     assert_eq!(at(&Diagnostics::DESC, "host_refusals"), 244);
 }
@@ -147,7 +147,7 @@ fn the_new_fields_are_encoded_at_their_bytes_and_default_to_zero() {
         ..Diagnostics::default()
     };
     let bytes = diagnostics.encode();
-    assert_eq!(bytes.len(), 268 + 64);
+    assert_eq!(bytes.len(), 268 + 68);
     // the four words revision 12 called `reserved_kinds` hold what they held, and the new one follows them
     for (k, at) in (248..268).step_by(4).enumerate() {
         assert_eq!(&bytes[at..at + 4], &(k as u32 + 1).to_le_bytes(), "byte {at}");

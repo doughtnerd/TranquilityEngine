@@ -149,7 +149,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     const warnings = new WorldWarnings();
     const scan = new WorldScan(warnings);
     for (let i = 0; i < SCAN_EVERY * 20; i++) scan.sync(world);
-    expect(warnings.saidKeys()).toEqual(expect.arrayContaining(["localLights", "environmentMap", "fog", "reflectionProbes", "post", "ambientOcclusion"]));
+    expect(warnings.saidKeys()).toEqual(expect.arrayContaining(["localLights", "skybox", "fog", "reflectionProbes", "post", "ambientOcclusion"]));
     // The scan goes on (not every key it can say is said), so every 30th sync below is a whole scan.
     expect(warnings.saidKeys().length).toBeLessThan(26);
     const sampled = await steadyAllocations(/render\/(core\/frame\/(worldScan|cannotDraw)|postEffects)\.ts/, () => scan.sync(world), { frames: SCAN_EVERY * 200, tries: 40 });
@@ -213,7 +213,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       GameObject.create("drawn").addBehavior(MeshRenderer, { mesh: "coloured.gltf" } as never);
       const warnings = new WorldWarnings();
       new WorldScan(warnings).sync(World.require());
-      expect(warnings.saidKeys()).toEqual(["studioLight"]); // the lit mesh's, and nothing else
+      expect(warnings.saidKeys()).toEqual([]); // nor of the studio room, which lights it (task D13a)
     });
 
     it("does not count a disabled renderer, and says one enabled later within the scan's period", () => {
@@ -247,41 +247,37 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
 
     afterEach(() => Material._resetShared());
 
-    describe("the studio room's light (environmentRig.ts: lit materials without an environment map)", () => {
-      it("is said once, in the table's words, for a World that draws a lit mesh with no Environment", () => {
+    describe("the environment, whose light the core draws (task D13a)", () => {
+      it("says nothing of the studio room or a map's light, and the skybox once, of the first active Environment's map alone", () => {
         Graphics._apply("Low");
         cube();
-        const warnings = scanOnce(SCAN_EVERY * 3);
-        expect(warnings.hasSaid("studioLight")).toBe(true);
-        expect(lines("studio room")).toEqual(["[myco] the core frame does not draw the studio room's light on lit materials when no environment map lights the World yet (task CM4); drawn without it."]);
-      });
-
-      it("is said for an Environment without a map, and not for one with a map, a sky, no intensity or a World with no mesh", () => {
-        Graphics._apply("Low");
+        expect(scanOnce().saidKeys()).toEqual([]);
         const env = GameObject.create("environment").addBehavior(Environment, { map: "" } as never) as Environment;
-        expect(scanOnce().hasSaid("studioLight")).toBe(false); // nothing drawn
-        cube();
-        expect(scanOnce().hasSaid("studioLight")).toBe(true);
-        env.intensity = 0;
-        expect(scanOnce().hasSaid("studioLight")).toBe(false); // the studio room at 0: no light
-        env.intensity = 1;
-        env.map = "room.hdr";
-        const mapped = scanOnce();
-        expect([mapped.hasSaid("studioLight"), mapped.hasSaid("environmentMap")]).toEqual([false, true]);
-        env.map = "a.sky.json";
-        expect(scanOnce().hasSaid("studioLight")).toBe(false); // the sky's bake lights it (the sky row's)
+        const second = GameObject.create("second").addBehavior(Environment, { map: "other.hdr" } as never) as Environment;
+        for (const [map, skybox] of [["", true], ["room.hdr", false], ["a.sky.json", true]] as const) {
+          Object.assign(env, { map, skybox });
+          expect(scanOnce().saidKeys(), map).toEqual([]);
+        }
+        Object.assign(env, { map: "asset:room.hdr", skybox: true });
+        expect(scanOnce(SCAN_EVERY * 3).saidKeys()).toEqual(["skybox"]);
+        expect(lines("skybox")).toEqual(["[myco] the core frame does not draw the environment map behind the World (its skybox; its light is drawn) yet (task D12b); drawn without it."]);
+        env.enabled = false;
+        expect(scanOnce().hasSaid("skybox")).toBe(true); // the second's now
+        second.skybox = false;
+        expect(scanOnce().hasSaid("skybox")).toBe(false);
       });
 
-      it("says a mesh added after the first scan within the scan's period", () => {
+      it("says a skybox turned on after the first scan within the scan's period", () => {
         Graphics._apply("Low");
+        const env = GameObject.create("environment").addBehavior(Environment, { map: "room.hdr", skybox: false } as never) as Environment;
         const warnings = new WorldWarnings();
         const scan = new WorldScan(warnings);
         scan.sync(World.require());
-        cube();
+        env.skybox = true;
         for (let i = 1; i < SCAN_EVERY; i++) scan.sync(World.require());
-        expect(warnings.hasSaid("studioLight")).toBe(false); // between scans
+        expect(warnings.hasSaid("skybox")).toBe(false); // between scans
         scan.sync(World.require());
-        expect(warnings.hasSaid("studioLight")).toBe(true);
+        expect(warnings.hasSaid("skybox")).toBe(true);
       });
     });
 

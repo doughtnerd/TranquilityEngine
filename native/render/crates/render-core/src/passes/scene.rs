@@ -63,6 +63,7 @@ use super::kinds::{
     self, data, handed, raster as record_raster, streams, Buffer, BufferSlot, Buffers, DrawRecord,
     HostBuffer, Kinds, Range, ViewPlan,
 };
+use super::environment;
 use super::lighting::{POOL_TEXTURES, ROW_OFFSETS};
 use super::material_shape::{Shape, Shapes};
 use super::rect::view_pixels;
@@ -1973,17 +1974,17 @@ const SET_RESOURCES: usize = 8;
 
 /// The own-target sets a frame has at most (task V1b): own set `k` is the graph's view `k` (its passes are declared
 /// in it, [`OwnTargets::view`]), so as many as the graph has views beside the frame's own (`graph::MAX_VIEWS`, 16),
-/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 88: raised from 64 when task C20
-/// gave the local shadow maps a name a size class, fifteen names where there were six, and from 72 when seam S3 gave
-/// the frame's lighting group its textures) beside the shared set, the shadow maps' names
-/// (`graph::names::SHADOW_FORMATS`) and the lighting group's (`lighting::POOL_TEXTURES`): six. (The graph's own room for a frame's
+/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 96: raised from 64 when task C20
+/// gave the local shadow maps a name a size class, fifteen names where there were six, from 72 when seam S3 gave
+/// the frame's lighting group its textures, and from 88 for the environment's cubes) beside the shared set, the shadow maps' names
+/// (`graph::names::SHADOW_FORMATS`), the lighting group's (`lighting::POOL_TEXTURES`) and the environment's: six. (The graph's own room for a frame's
 /// resources, `graph::MAX_RESOURCES`, was that same 64 until CM3's seam S0b widened it to 256 for the buffers the
 /// GPU-driven passes add; it no longer bounds the sets, and every set's targets are textures.) A view the rule gives
 /// its own targets past these draws into the shared ones, in its rectangle, as every view did before V1: over the
 /// views before it, its background filled there.
 pub(super) const MAX_OWN: usize = {
     let by_views = crate::graph::MAX_VIEWS as usize - 1;
-    let shared = SET_RESOURCES + crate::graph::names::SHADOW_FORMATS.len() + POOL_TEXTURES;
+    let shared = SET_RESOURCES + crate::graph::names::SHADOW_FORMATS.len() + POOL_TEXTURES + environment::POOL_TEXTURES;
     let by_room = (crate::gpu::TEXTURE_SLOTS - shared) / SET_RESOURCES;
     if by_views < by_room {
         by_views

@@ -713,8 +713,8 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
         },
       ],
       ["speaks protocol 99", () => new FakeWorker({ type: "ready", protocol: 99 })],
-      // A worker built before CM4's seam S3 (protocol 18: a packet with the frame's records) is refused the same way.
-      ["speaks protocol 17 and this page 18", () => new FakeWorker({ type: "ready", protocol: 17 })],
+      // A worker built before CM4's task D13a (protocol 19: `framed`'s `environmentSettled`) is refused the same way.
+      ["speaks protocol 18 and this page 19", () => new FakeWorker({ type: "ready", protocol: 18 })],
     ];
     for (const [reason, spawn] of cases) {
       const fallback = fakeFallback();
@@ -975,7 +975,7 @@ describe("the core frame in a worker: pacing (W4′)", { timeout: 30_000 }, () =
     await frames(s, world, 2);
     const first = own();
     expect(first).toMatchObject({ frames: 2, ...reported() });
-    expect([Object.keys(first.counters!).length, Object.keys(first.stagesUs!).length]).toEqual([9, 12]);
+    expect([Object.keys(first.counters!).length, Object.keys(first.stagesUs!).length]).toEqual([10, 12]);
     // the page half's part leaves them out: its module plans and draws nothing
     for (const field of ["counters", "stagesUs", "passUs"]) expect(s.diagnostics().features.coreFrame).not.toHaveProperty(field);
     reportAs(cores.null[0]!, 3);

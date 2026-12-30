@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::fmt::Write;
 use std::rc::Rc;
 
-use kernel_eval::{word, Evaluator, Read};
+use kernel_eval::{word, Evaluator, Read, SLOPE};
 use render_shader::fill::Contribution;
 use render_shader::fnv1a64;
 use render_shader::frame::{Code, Plugin, Request, Shaders, COLOUR};
@@ -219,7 +219,7 @@ fn varying(name: &str, scalars: usize, front: bool, flags: u32) -> Vec<u32> {
 
 /// The words of the colour the fragment of `text` gives with the row `row`, and the bindings of group 3 it sampled.
 fn shaded(text: &str, front: bool, row: &LightingRow, shadows: &ShadowsInputs) -> (Vec<u32>, Vec<u32>) {
-    shaded_under(text, front, row, shadows, &Under { flags: 0, decals: [0; 4], material: material() })
+    shaded_under(text, front, row, shadows, &Under { flags: 0, decals: [0; 4], sky: texel, material: material() })
 }
 
 /// The surface's own half of a case.
@@ -228,6 +228,8 @@ struct Under {
     flags: u32,
     /// The decals' packed texel at the pixel.
     decals: [u32; 4],
+    /// What the environment's cube answers.
+    sky: fn(&Read) -> [u32; 4],
     material: MaterialValues,
 }
 
@@ -242,13 +244,16 @@ fn shaded_under(
     let mut module = Evaluator::new(text);
     let read = Rc::new(RefCell::new(Vec::new()));
     let seen = read.clone();
-    let decals = under.decals;
+    let (decals, sky) = (under.decals, under.sky);
     module.textures(move |read| {
         if read.group == 3 {
             seen.borrow_mut().push(read.binding);
         }
         if (read.group, read.binding) == (3, bind::SCREEN_BITS) {
             return decals;
+        }
+        if (read.group, read.binding) == (3, bind::SKY_CUBE) {
+            return sky(read);
         }
         texel(read)
     });
@@ -335,7 +340,7 @@ fn the_decals_are_mixed_into_the_surface_before_it_is_lit() {
     let mut held = absent;
     held.screen_other[1] = 0;
     let of = |text: &str, row: &LightingRow, flags, decals, material| {
-        shaded_under(text, front, row, &nothing, &Under { flags, decals, material })
+        shaded_under(text, front, row, &nothing, &Under { flags, decals, sky: texel, material })
     };
     let text = text_of(bits);
     let bare = shaded(&text, front, &absent, &nothing);
@@ -479,6 +484,86 @@ fn an_area_lights_slots_stand_between_its_form_and_its_lobes() {
     ] {
         let at = rest.find(next).unwrap_or_else(|| panic!("{next} is not after what comes before it"));
         rest = &rest[at + next.len()..];
+    }
+}
+
+/// The environment lights by its harmonics along the normal and mirrors its cube along the reflection, both turned, the
+/// cube at the level its roughness was filtered for, and both by its intensity; with the flag clear neither is read.
+/// Every direction here is by hand: +X is read at (cos, 0, sin).
+#[test]
+fn the_environment_lights_along_the_turned_normal_and_mirrors_along_the_turned_reflection() {
+    const INTENSITY: f32 = 0.5;
+    const TURN: [f32; 2] = [0.6, 0.8];
+    let (_, bits, front, _) = SURFACES[1];
+    let text = text_of(bits);
+    let of = |text: &str, row: &LightingRow, sky, roughness| -> ([f32; 3], Vec<u32>) {
+        let material = MaterialValues { roughness, ..material() };
+        let under = Under { flags: 0, decals: [0; 4], sky, material };
+        let (colour, read) = shaded_under(text, front, row, &ShadowsInputs::default(), &under);
+        ([0, 1, 2].map(|at| f32::from_bits(colour[at])), read)
+    };
+    let close = |what: &str, got: [f32; 3], wanted: [f32; 3]| {
+        let near = got.iter().zip(wanted).all(|(got, wanted)| (got - wanted).abs() < 2e-5);
+        assert!(near, "{what}: {got:?}, not {wanted:?}");
+    };
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |v: [f32; 3]| v.map(|axis| axis / dot(v, v).sqrt());
+    let turned = |[x, y, z]: [f32; 3]| [x * TURN[0] - z * TURN[1], y, x * TURN[1] + z * TURN[0]];
+    // the varyings' normal, the way from their position to the view's eye, and that mirrored
+    let (normal, to_eye) = (unit([0.375, 0.75, -0.5]), unit([0.5, 0.75, -9.5]));
+    let mirrored: [f32; 3] = [0, 1, 2].map(|at| 2.0 * dot(normal, to_eye) * normal[at] - to_eye[at]);
+
+    let mut row = LightingRow::NONE;
+    row.counts[0] = flag::ENVIRONMENT;
+    row.environment.harmonics[0] = [0.5, 0.4, 0.3, 0.0];
+    row.environment.harmonics[1] = [0.1, 0.0, 0.0, 0.0]; // y
+    row.environment.harmonics[2] = [0.0, 0.2, 0.0, 0.0]; // z
+    row.environment.harmonics[3] = [0.0, 0.0, 0.1, 0.0]; // x
+    row.environment.turn = [TURN[0], TURN[1], INTENSITY, 256.0];
+    row.environment.levels[0] = 8.0;
+    let mut clear = row;
+    clear.counts[0] = 0;
+
+    for roughness in [0.4375, 1.0] {
+        let (bare, read) = of(&text, &clear, texel, roughness);
+        assert!(!read.contains(&bind::SKY_CUBE), "with the flag clear the cube is not read");
+        let unit_of = |slot, wgsl, reads| {
+            let (more, _) = of(&text_with(&[(slot, wgsl, reads)]), &clear, texel, roughness);
+            [0, 1, 2].map(|at| more[at] - bare[at])
+        };
+        let albedo = unit_of("irradiance", "env.env_irradiance += vec3f(1.0);", &["env_irradiance"]);
+        let reflectance = unit_of("probeReflection", "env.env_radiance += vec3f(1.0);", &["env_radiance"]);
+
+        let (black, read) = of(&text, &row, |_| [0; 4], roughness);
+        assert!(read.contains(&bind::SKY_CUBE));
+        let [x, y, z] = turned(normal);
+        let light = [0.5 + 0.1 * y, 0.4 + 0.2 * z, 0.3 + 0.1 * x];
+        close("irradiance", black, [0, 1, 2].map(|at| bare[at] + albedo[at] * light[at] * INTENSITY));
+
+        let mirrors = |row: &LightingRow, sky| {
+            let (lit, _) = of(&text, row, sky, roughness);
+            [0, 1, 2].map(|at| (lit[at] - black[at]) / (reflectance[at] * INTENSITY))
+        };
+        // a cube that answers where it is asked, half way up from black
+        let direction = mirrors(&row, |read| {
+            let at = |axis: usize| (0.5 + 0.5 * f32::from_bits(read.at[axis])).to_bits();
+            [at(0), at(1), at(2), 0]
+        });
+        close("direction", direction.map(|v| 2.0 * v - 1.0).map(|v| v / 10.0), unit(turned(mirrored)).map(|v| v / 10.0));
+        // ... and one that answers with its level: that of its slope, and never past the last
+        let level = |read: &Read| [read.level.expect("a stated level"); 4];
+        let [got, ..] = mirrors(&row, level);
+        // (what the pixel's normals span widens the slope: three quarters of its longest derivative)
+        let spans = SLOPE.map(|of| {
+            let along = [0, 1, 2].map(|axis| normal[axis] * of[axis]);
+            dot(along, along).sqrt()
+        });
+        let alpha = (roughness * roughness + 0.75 * spans[0].max(spans[1])).min(1.0);
+        let wanted = 0.8 * (256.0 * alpha).log2();
+        assert!((got - wanted).abs() < 1e-3, "{got}, not {wanted}");
+        let mut short = row;
+        short.environment.levels[0] = 3.0;
+        assert!((mirrors(&short, level)[0] - 3.0).abs() < 1e-3);
     }
 }
 

@@ -506,7 +506,9 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 ///   terrain's pass did not run in (no terrain, or the core did not draw the passes);
 /// - `rows_live_high`, by table id less 16: the live rows of the fog volume table (16); 0 for the overlay's two lists
 ///   (17 and 18), whose filled rows the layout gives the core no count of;
-/// - `rows_live_top` (layout revision 15), by table id less 32: the live rows of the decal table (32).
+/// - `rows_live_top` (layout revision 15), by table id less 32: the live rows of the decal table (32);
+/// - `environment_settled` (layout revision 15): the version of the last environment image that a frame was lit by, or
+///   that the device refused for good (`passes::environment`).
 pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
     let gpu_culled_instances = crate::instance_cull::counted(core).culled;
     let cluster_shadows = crate::clusters::shadow_counted(core);
@@ -579,6 +581,7 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         // not freed and the textures live. (`buffers_live` is the boundary's to write: `render-wasm`'s `diagnostics`.)
         meshes_held: core.passes.meshes_held(),
         textures_live: core.gpu.context.textures_live(),
+        environment_settled: core.passes.environment_settled(),
         // (task D14b, K43) the vertices the last frame's skin kernel deformed: those of the instances it drew
         skinned_vertices: passes::kinds::Skin::skinned_in(core),
         // layout revision 11's words, filled by task D17a (the review's K37): what the last frame drew of the

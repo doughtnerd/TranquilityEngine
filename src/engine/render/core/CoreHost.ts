@@ -104,6 +104,7 @@ import {
 } from "./abi";
 import { CoreMemory, ROW_TABLE_IDS, type CoreBuild, type CoreCalls, type CoreDevice, type CoreTable, type RowTableId } from "./CoreMemory";
 import { coreReport, PLAN_STAGES, type CoreReport } from "./coreReport";
+import { clearEnvironment, writeEnvironment, type EnvironmentInputs } from "./environment/environmentInputs";
 import type { CoreFeed, CorePart } from "./feeds";
 import { FrameRecords } from "./frameRecords";
 import type { MutableFrameStats } from "../frameStats";
@@ -197,7 +198,7 @@ export interface GroupResult {
 }
 
 /** What a frame is (`FrameSettings`, `proof-layouts.md` 2.8), but its flags: the host sets those from the switches. */
-export interface FrameInputs {
+export interface FrameInputs extends EnvironmentInputs {
   /**
    * The frame's number: one more than the frame's before, in frames the core is given one after another. The kinds plan
    * once a number, and what is kept from a frame is of the frame before only if its number is the one before.
@@ -730,6 +731,7 @@ export class CoreHost {
     s.detailWind = undefined;
     s.detailPulse = 0;
     s.records!.clear();
+    clearEnvironment(s);
     c.skinInstances = c.staticBlocks = c.clusterModels = c.clusterPages = c.crowdArchetypes = c.terrains = c.terrainDetails = c.lightmaps = c.decals = 0;
     s.frame = clock.frame;
     s.dt = clock.dt;
@@ -919,6 +921,8 @@ export class CoreHost {
     const wind = settings.detailWind;
     for (let i = 0; i < 4; i++) data.setFloat32(settingsAt + f.detailWind.offset + i * 4, wind?.[i] ?? 0, true);
     data.setFloat32(settingsAt + f.detailPulse.offset, settings.detailPulse ?? 0, true);
+
+    writeEnvironment(data, settingsAt, settings);
 
     // Revision 15: the records behind the settings, which the core reads where these end.
     const records = settings.records;

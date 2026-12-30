@@ -87,6 +87,11 @@ export interface RowWriter extends CoreFramePart {
   write?(): void;
   /** After `plan`, for a frame the core did not refuse: read what the plan answered (the visibility answer, counts). */
   apply?(summary: PlanResult): void;
+  /**
+   * Whether what the writer lights the World with, as of its last {@link sync}, is what a frame was lit by, or can't be
+   * had (ADR 0189): a load waits until every writer that has this says so. Asked at the wait's pace, never in a frame.
+   */
+  settled?(): boolean;
   /** A component the writer may hold rows for was destroyed (`RenderSurface.release`). */
   release?(component: Component): void;
   /** The surface forgets its World (`RenderSurface.releaseWorld`): drop every row of it. */
@@ -150,8 +155,11 @@ export interface WarmWait extends CoreFramePart {
   settingsReadiness(world: World, deadlineAt: number): Promise<void> | null;
 }
 
-/** The warm-up wait's factory. */
-export type WarmWaitFactory = (context: CoreFrameContext) => WarmWait;
+/**
+ * The warm-up wait's factory. `lit`: whether every row writer's light has settled ({@link RowWriter.settled}), which a
+ * load and a change of the quality wait for after their pipelines; absent: they wait for none.
+ */
+export type WarmWaitFactory = (context: CoreFrameContext, lit?: () => boolean) => WarmWait;
 
 // --- Draws: task F10 ------------------------------------------------------------------------------------------------
 

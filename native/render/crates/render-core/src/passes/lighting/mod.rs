@@ -116,7 +116,7 @@ const TEXTURES: [Source; 11] = [
     // that lights with them (D9a) makes them one array a kind and names it here.
     source(bind::SPOT_SHADOWS, None, Absent::Far),
     source(bind::POINT_SHADOWS, None, Absent::Far),
-    // the environment is filtered outside the graph: `Given::sky_cube`
+    // the environment is filtered outside the graph: `Given::sky`
     source(bind::SKY_CUBE, None, Absent::Black),
     source(
         bind::CAPTURE_CUBES,

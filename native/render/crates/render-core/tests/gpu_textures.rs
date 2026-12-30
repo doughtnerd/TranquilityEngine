@@ -99,13 +99,13 @@ fn what_the_table_refuses_is_handle_zero() {
         ([4, 4, layers + 1], texture_format::RGBA8, 1),  // more layers than the device has (seam S0i)
         ([4, 4, gpu::MAX_LAYERS + 1], texture_format::RGBA8, 1), // more than any device has
         ([4, 4, 1], 0, 1),                               // no format
-        ([4, 4, 1], 3, 1),                               // a format the table has no name for
+        ([4, 4, 1], 7, 1),                               // a format the table has no name for
         ([4, 4, 1], texture_format::RGBA8, 4),           // a 4 × 4 has three levels
         ([largest + 1, 4, 1], texture_format::RGBA8, 1), // past the device's largest
-        // layout revision 15's numbers, which no task has taught the table yet: a cube is not taken for a 2D texture
-        ([4, 4, 1], render_abi::tables::texture_format::RGBA16_FLOAT, 1),
+        // layout revision 15's numbers, which no task has taught the table yet (light: `gpu_radiance.rs`), and a cube
+        // of five faces
         ([4, 4, 1], render_abi::tables::texture_format::BC1, 1),
-        ([4, 4, 6], texture_format::RGBA8 | render_abi::tables::texture_kind::CUBE, 1),
+        ([4, 4, 5], texture_format::RGBA8 | render_abi::tables::texture_kind::CUBE, 1),
         ([4, 4, 4], texture_format::RGBA8 | render_abi::tables::texture_kind::D3, 1),
     ] {
         assert_eq!(
