@@ -2676,3 +2676,20 @@ their own entries above.
 - **SP1 read and ruled (2026-12-30):** [the findings](2026-12-core-frame-cm4-kernels.md), rulings R170 and R171. The proof stays
   on the local branch `cm4/sp1-kernels` for S4. **For the owner:** virtual shadows, the distance field, many lights and GI are
   about 27 days (est.) where the plan had 12.5; GI goes last so it can leave the milestone.
+- **CM4 D9s and LM merged, the wasm rebuilt (2026-12-30).** The batch on both: cargo 2,062 passed, 0 failed, 3 ignored; null
+  device 57; node 561, 0 failed, 2 skipped; Vitest 176 files, 1,816 passed; compilers, timing, names, hash clean.
+  Nothing of either is seen on a GPU.
+  - **D9s (local shadows), read by nothing until D9a joins it** (`local_shadows::record_of`). One `depth32float` array for
+    spot lights and one of cubes for point lights, true projected depth, no bias in the map. The receiver compares each
+    tap with its own plane's depth along the tap; the bias is in texels at the receiver, as in Unreal.
+    `Light.shadowBias` and `shadowNormalBias` are scales over their defaults (0.0005, 0.02) on this path, not lengths.
+    PCF and PCSS for both kinds. Texture slots of the pool 86. At Ultra 42 point lights' maps are 2,016 MiB.
+    **For the owner:** a soft point light is softer here (PCSS) than in Babylon, which has only PCF for it.
+  - **LM (baked light).** RGBD, the direction term, `filtering: "point"` (nothing read it before), and the lightmap shown
+    alone (`lightmap_alone`, called; no host asks for it yet). `baked` lights light nothing once every atlas drawn is on
+    the device, and light until then. Ambient Lights still light a lightmapped surface: the bake does not trace them.
+    **D8c3 must set `TIER_FLAGS.GLOBAL_ILLUMINATION` in its writer's `prepare`,** or `baked` lights stay out under GI.
+  - **K84 (open):** a terrain has no lightmap on this path (said once by name), yet its `baked` lights go out with the
+    others'. It needs a column, a variant bit and two texture slots where it has none left at 16; after D8c.
+  - **Differs from Babylon on purpose:** a World lit by `baked` lights alone gets no default rig here; Babylon's turns on
+    over the lightmaps.

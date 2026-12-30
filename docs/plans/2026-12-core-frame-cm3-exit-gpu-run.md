@@ -158,3 +158,8 @@ owner's to open). Wanted back: every other failure by name.
   materials again, whose ambient light and reflections are there now. Wanted: the map turned by 0° and 90° alike on both arms;
   the studio room's light alike in a World with no map; a load's first picture already lit by its map; no device error.
   By eye in the editor: a lossless-WebP `.env` beside the same map as PNG.
+- **Local shadow maps' own depth** (D9s, before the lights are joined too): the harness on `localshadows3d`, then `shadows3d`
+  with `--sets shadows` and plain, and `shadowplane3d`. Wanted: every `shadow.spot/*` and `shadow.point/Bulb/face0..5` row
+  "equal to the scene".
+- **Lightmaps** (LM): `lightmap3d` now, `lightmapdir3d` once D9a is in (its green lamp is a local light). Wanted: within
+  tolerance, no console line about lightmaps, no seam at a chart's edge by eye.
