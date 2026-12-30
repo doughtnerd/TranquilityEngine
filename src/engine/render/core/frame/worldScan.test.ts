@@ -149,7 +149,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     const warnings = new WorldWarnings();
     const scan = new WorldScan(warnings);
     for (let i = 0; i < SCAN_EVERY * 20; i++) scan.sync(world);
-    expect(warnings.saidKeys()).toEqual(expect.arrayContaining(["localLights", "environmentMap", "fog", "reflectionProbes", "post", "ambientOcclusion"]));
+    expect(warnings.saidKeys()).toEqual(expect.arrayContaining(["environmentMap", "fog", "reflectionProbes", "post", "ambientOcclusion"]));
     // The scan goes on (not every key it can say is said), so every 30th sync below is a whole scan.
     expect(warnings.saidKeys().length).toBeLessThan(26);
     const sampled = await steadyAllocations(/render\/(core\/frame\/(worldScan|cannotDraw)|postEffects)\.ts/, () => scan.sync(world), { frames: SCAN_EVERY * 200, tries: 40 });
@@ -301,40 +301,16 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
         expect(scanOnce().hasSaid("localShadows")).toBe(true);
       });
 
-      it("says a second enabled directional light once, in the table's words, and not one light, a point light or a disabled one", () => {
+      it("says nothing of the lights the core lights with: several suns, point and spot lights, lights of some layers", () => {
         Graphics._apply("Low");
-        light("sun", { type: "directional" });
+        light("sun", { type: "directional", cullingMask: ~(1 << 3) });
+        light("moon", { type: "directional" });
         light("lamp", { type: "point" });
-        const moon = light("moon", { type: "directional" });
-        moon.enabled = false;
-        const warnings = new WorldWarnings();
-        const scan = new WorldScan(warnings);
-        scan.sync(World.require());
-        expect(warnings.hasSaid("extraDirectionalLights")).toBe(false);
-        expect(warnings.hasSaid("localLights")).toBe(true); // the point light: its own row
-        moon.enabled = true;
-        for (let i = 1; i < SCAN_EVERY; i++) scan.sync(World.require());
-        expect(warnings.hasSaid("extraDirectionalLights")).toBe(false); // between scans
-        for (let i = 0; i < SCAN_EVERY * 2; i++) scan.sync(World.require());
-        expect(lines("more than one directional light")).toEqual(["[myco] the core frame does not draw more than one directional light (it lights with the sun alone) yet (task CM4); drawn without it."]);
-      });
-
-      it("says light layers when a light the core lights with leaves out a drawn renderer's layer, once, in the table's words", () => {
-        Graphics._apply("Low");
-        const sun = light("sun", { type: "directional", cullingMask: ~(1 << 3) });
-        const drawn = cube();
-        expect(scanOnce().hasSaid("lightLayers")).toBe(false); // the renderer is on layer 0, which the sun lights
-        drawn.node.layer = 3;
-        expect(scanOnce(SCAN_EVERY * 2).hasSaid("lightLayers")).toBe(true);
-        expect(lines("light layers")).toEqual(["[myco] the core frame does not draw light layers (a light's culling mask) yet (task CM4); drawn without it."]);
-        sun.cullingMask = -1;
-        light("ambient", { type: "ambient", cullingMask: 1 << 3 }); // lights layer 3 only: the renderer is on it
-        expect(scanOnce().hasSaid("lightLayers")).toBe(false);
-        light("lamp", { type: "point", cullingMask: 0 }); // a point light is not lit with (its own row)
-        expect(scanOnce().hasSaid("lightLayers")).toBe(false);
-        drawn.enabled = false;
-        sun.cullingMask = 1;
-        expect(scanOnce().hasSaid("lightLayers")).toBe(false); // a disabled renderer is not drawn
+        light("torch", { type: "spot", cullingMask: 1 });
+        light("ambient", { type: "ambient", cullingMask: 1 << 3 });
+        cube().node.layer = 3;
+        const said = scanOnce().saidKeys();
+        expect(said).toEqual(["studioLight"]); // (no Environment: the room's light, which is no light of these)
       });
 
       it("says lightmaps when a renderer draws with its scene's bake, and not without a bake entry", async () => {

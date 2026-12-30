@@ -2,7 +2,7 @@
  * @internal The World's scan for what the core frame cannot draw yet (ADR 0834 decision 2; `core-frame.md` §2; task F2):
  * the things a World holds that no render feature owns (the engine's own components: lights and their shadows, the
  * environment, fog, probes, lens flares, post-processing, cameras drawing into textures), how Babylon's path
- * lights what the core lights with one sun (the studio room, more directional lights, light layers, lightmaps), what a
+ * lights what the core does not (the studio room, lightmaps), what a
  * drawn renderer asks for that the World's rows do not read (vertex colours, material overrides and variants), and the
  * passes the quality tier and the main view's post-processing ask for. Each one found is said once through the surface's
  * {@link CannotDraw} (`cannotDraw.ts`'s rows). What render features draw is said by the render host
@@ -42,7 +42,6 @@ export const SCAN_EVERY = 30;
 const KEYS = [
   "localShadows",
   "contactShadows",
-  "localLights",
   "areaLights",
   "virtualShadows",
   "manyLights",
@@ -57,9 +56,7 @@ const KEYS = [
   "motionBlur",
   "renderTextures",
   "studioLight",
-  "extraDirectionalLights",
   "lightmaps",
-  "lightLayers",
   "materialVariants",
   "msaa",
   "taa",
@@ -70,9 +67,6 @@ const KEYS = [
   "ssgi",
   "halfResParticles",
 ] as const;
-
-/** Every layer, as a culling mask's bits (`EVERYTHING`, -1, read unsigned). */
-const ALL_LAYERS = 0xffffffff;
 
 /** A sky asset as the environment map: the Sky plugin's drawer draws it (the `sky` row), not the environment's decode. */
 const SKY_ASSET = /\.sky\.json$/i;
@@ -112,8 +106,6 @@ export class WorldScan {
   /** The tier those rules read, as the tier but without MSAA (whose tier keeps the lighting passes per camera). */
   private passTier: QualityTier | null = null;
   private passTierFrom: Readonly<QualityTier> | null = null;
-  /** This scan's: the layers every light the core lights with lights (the AND of their culling masks, as bits). */
-  private lightMask = ALL_LAYERS;
   /** This scan's: whether Babylon would light the World's lit materials with the studio room (`environment`). */
   private studio = false;
 
@@ -149,26 +141,19 @@ export class WorldScan {
     const tier = Graphics.tier;
     const shadows = tier.shadows !== "off";
     const lights = world._componentsOfType(Light);
-    let directional = 0, mask = ALL_LAYERS;
     for (let i = 0; i < lights.length; i++) {
       const light = lights[i]!;
       if (!light.isActiveAndEnabled) continue;
       const type = light.type;
-      // The core lights with the sun and the ambient lights (`passes/colour.rs`' `lighting_of`), every layer alike.
-      if (type === "directional" || type === "ambient") mask &= light.cullingMask >>> 0;
-      if (type === "directional" && ++directional > 1) this.say("extraDirectionalLights");
       const casts = shadows && light.castShadows && (type === "directional" || type === "point" || type === "spot");
-      // The sun's cascades are drawn (the colour pass shadows the sun from them, task D7'); virtual maps are not.
+      // A directional light's cascades are drawn (the colour pass shadows it from them, task D7'); virtual maps are not.
       if (casts && type === "directional" && tier.virtualShadows) this.say("virtualShadows");
       if (casts && type !== "directional") this.say("localShadows");
       if (light.contactShadows && tier.contactShadows && type !== "ambient") this.say("contactShadows");
-      if (type === "point" || type === "spot") {
-        this.say("localLights");
-        if (tier.manyLights !== "off") this.say("manyLights");
-      }
+      // The core lights with every one of them (`passes/lighting/lights.rs`), without the pass that samples them.
+      if ((type === "point" || type === "spot") && tier.manyLights !== "off") this.say("manyLights");
       if (type === "area" || light.cookie !== "" || light.iesProfile !== "") this.say("areaLights");
     }
-    this.lightMask = mask >>> 0;
   }
 
   private environment(world: World): void {
@@ -208,8 +193,6 @@ export class WorldScan {
    *   `active` is counted by Babylon's mesh feature, which a World on the core frame does not run, so it is asked here.
    * - `studioLight`: a lit renderer (a surface of its own that is not unlit, or a material asset) while Babylon would
    *   light lit materials with the studio room (`environment`).
-   * - `lightLayers`: a renderer on a layer a light the core lights with leaves out (`lights`' mask): the core lights
-   *   every layer alike.
    *
    * Nothing is said of a mesh with a cluster mesh (drawn by clusters, task D8b″), of a model with a baked impostor
    * (its card is drawn at its level, task D14 part 2: `impostorRows.ts`), or of a mesh with morph targets: a
@@ -219,10 +202,8 @@ export class WorldScan {
   private renderers(world: World): void {
     const said = this.said;
     const studio = this.studio && !said.hasSaid("studioLight");
-    const mask = said.hasSaid("lightLayers") ? ALL_LAYERS : this.lightMask;
-    if (!studio && mask === ALL_LAYERS && said.hasSaid("materialVariants") && said.hasSaid("lightmaps")) return;
+    if (!studio && said.hasSaid("materialVariants") && said.hasSaid("lightmaps")) return;
     const renderers = world._componentsOfType(MeshRenderer);
-    const layers = world.layers;
     let lightmaps: WorldLightmaps | null = null;
     let lit = false;
     beginMeshLookups();
@@ -232,7 +213,6 @@ export class WorldScan {
         if (!renderer.isActiveAndEnabled) continue;
         const meshes = meshesIfLoaded(renderer.mesh);
         if (meshes === null) continue;
-        if (mask !== ALL_LAYERS && ((1 << layers[renderer.node.entity]!) & ~mask) !== 0) this.say("lightLayers");
         if (renderer.variant !== "") this.say("materialVariants");
         if (renderer.contributeGI && !said.hasSaid("lightmaps") && meshes.length > 0) {
           lightmaps ??= worldLightmaps(world);

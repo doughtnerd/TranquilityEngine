@@ -68,7 +68,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   // The World's engine components (`worldScan.ts`).
   { key: "localShadows", what: "shadows from spot and point lights", task: "C7a" },
   { key: "contactShadows", what: "contact shadows", task: "D11c" },
-  { key: "localLights", what: "point and spot lights", task: "D9′" },
   { key: "areaLights", what: "area lights, light cookies and IES profiles", task: "D9″" },
   { key: "virtualShadows", what: "virtual shadow maps", task: "D8b‴" },
   { key: "manyLights", what: "the many-lights pass", task: "D8c″" },
@@ -83,9 +82,7 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "motionBlur", what: "motion blur", task: "D11b′" },
   { key: "renderTextures", what: "cameras drawing into render textures", task: "F27" },
   { key: "studioLight", what: "the studio room's light on lit materials when no environment map lights the World", task: "CM4" },
-  { key: "extraDirectionalLights", what: "more than one directional light (it lights with the sun alone)", task: "CM4" },
   { key: "lightmaps", what: "lightmaps (baked lights still light at runtime)", task: "CM4" },
-  { key: "lightLayers", what: "light layers (a light's culling mask)", task: "CM4" },
   { key: "materialVariants", what: "model material variants", task: "CM5" },
   // The passes the quality tier asks for (`worldScan.ts`).
   { key: "msaa", what: "MSAA", task: "F21" },

@@ -147,7 +147,6 @@ const EVERYTHING_HELD = [
   "virtualShadows",
   "contactShadows",
   "localShadows",
-  "localLights",
   "manyLights",
   "areaLights",
   "fog",
