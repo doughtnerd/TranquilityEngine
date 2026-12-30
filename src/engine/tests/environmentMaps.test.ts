@@ -97,7 +97,7 @@ describe("the conventions of an Environment's map", () => {
       const cube = PanoramaToCubeMapTools.ConvertPanoramaToCubemap(light, width, height, side);
       const to: Vec = [0, 0, 0];
       for (let f = 0; f < 6; f++) for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) {
-        const d = unit(face(f, ((i + 0.5) / side) * 2 - 1, ((j + 0.5) / side) * 2 - 1)), v = cube[BABYLON[f]!][(j * side + i) * 3]!;
+        const d = unit(face(f, ((i + 0.5) / side) * 2 - 1, ((j + 0.5) / side) * 2 - 1)), v = (cube[BABYLON[f]!] as Float32Array)[(j * side + i) * 3]!;
         for (let c = 0; c < 3; c++) to[c]! += d[c]! * v;
       }
       const seen = unit(to), at = place(seen);
@@ -115,7 +115,7 @@ describe("the conventions of an Environment's map", () => {
       // Babylon looks from a texel's corner, not its middle, and takes one texel, up and to the right of the nearest
       const [u, v] = place(unit(face(f, (i / side) * 2 - 1, (j / side) * 2 - 1)));
       const x = Math.min(info.width - 1, Math.round(u * info.width)), y = Math.max(0, Math.round(v * info.height) - 1);
-      const theirs = cube[BABYLON[f]!][(j * side + i) * 3]!;
+      const theirs = (cube[BABYLON[f]!] as Float32Array)[(j * side + i) * 3]!;
       off += Math.abs(light[(y * info.width + x) * 3]! - theirs);
       sum += theirs;
     }

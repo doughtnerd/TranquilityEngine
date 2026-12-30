@@ -10,6 +10,7 @@ import type { AssetSource } from "../../../scene/Assets";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Environment } from "../../components";
 import { ENVIRONMENT_FLAGS, FRAME_SETTINGS, TEXTURE_FORMAT_RGBA16_FLOAT, TEXTURE_KIND_CUBE } from "../abi";
+import type { FrameInputs } from "../CoreHost";
 import { clearEnvironment, writeEnvironment, type EnvironmentInputs } from "../environment/environmentInputs";
 import { CoreSurface } from "./CoreSurface";
 import { environmentRowsWith } from "./environmentRows";
@@ -119,7 +120,7 @@ beforeEach(async () => {
     registerRowWriter(() => environmentRowsWith(async () => Promise.reject(new Error("no image here")))),
     registerRowWriter(() => () => ({
       sync() {},
-      prepare(_, s: EnvironmentInputs) {
+      prepare(_, s: FrameInputs & EnvironmentInputs) {
         said = { flags: s.environmentFlags!, values: Array.from(s.environment!), image: s.environmentImage!, version: s.environmentPrefilterVersion! };
       },
     })),

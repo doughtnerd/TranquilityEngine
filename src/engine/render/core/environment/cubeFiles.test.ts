@@ -103,7 +103,7 @@ function dds({ side = 4, height = side, levels = 3, code = 0, dxgi = 0, masks = 
   head[22] = bits;
   head.set(masks, 23);
   head[28] = cube ? 0xfe00 : 0;
-  const parts = [new Uint8Array(head.buffer)];
+  const parts: Uint8Array[] = [new Uint8Array(head.buffer)];
   if (dxgi) parts.push(new Uint8Array(new Uint32Array([dxgi, 3, 4, 1, 0]).buffer));
   for (let face = 0; face < 6; face++) for (let level = 0; level < levels; level++) for (let i = 0; i < Math.max(1, side >> level) ** 2; i++) parts.push(texel(face, level, i));
   return new Uint8Array(Buffer.concat(parts));
