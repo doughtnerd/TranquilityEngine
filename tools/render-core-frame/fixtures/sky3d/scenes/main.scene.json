@@ -1,0 +1,202 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.6,
+              -7
+            ],
+            "rotation": [
+              -0.052336,
+              0,
+              0,
+              0.9986295
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "asset:skies/day.sky.json",
+            "intensity": 1,
+            "skybox": true,
+            "skyboxIntensity": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "rotation": [
+              0.6339889,
+              0,
+              0,
+              0.7733421
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "scale": [
+              1.4,
+              1,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/ground.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "chalk",
+      "name": "chalk",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.2,
+              0.7,
+              0
+            ],
+            "scale": [
+              1.4,
+              1.4,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/chalk.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "satin",
+      "name": "satin",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.7,
+              0
+            ],
+            "scale": [
+              1.4,
+              1.4,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/satin.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mirror",
+      "name": "mirror",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.2,
+              0.7,
+              0
+            ],
+            "scale": [
+              1.4,
+              1.4,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/mirror.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}

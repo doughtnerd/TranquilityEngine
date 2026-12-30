@@ -70,6 +70,7 @@ export const FIXTURES = Object.freeze({
   occlusion3d: Object.freeze({ readme: "ambient occlusion and contact shadows, kept on by a script (H8)", sets: ["colour"], tier: "Occlusion", kind: null }),
   fog3d: Object.freeze({ readme: "each kind of analytic fog, a direction each, set by a script (H8)", sets: ["colour"], stations: ["scene", "yaw90", "yaw180", "yaw-90"], kind: null }),
   volumetric3d: Object.freeze({ readme: "volumetric fog: sun shafts, a spot's cone and a fog volume (H8)", sets: ["colour"], tier: "Volumetric", kind: null }),
+  sky3d: Object.freeze({ readme: "a day sky, its sun, flat and volumetric clouds, all still (H8)", sets: ["colour"], stations: ["scene", "yaw60pitch-12", "pitch-65"], tier: "Sky", kind: null }),
 });
 
 /**
