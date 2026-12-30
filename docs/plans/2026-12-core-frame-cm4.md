@@ -345,3 +345,74 @@ Take out of the scan: `lightmaps`, and say by name what is still not lightmapped
 **Oracles:** the WGSL against `decodeRGBD` and `shadeDirectional` over the byte range; the whole fragment with a lightmap
 equal to direct light plus baked irradiance times albedo; fixtures `lightmap3d` and `lightmapdir3d` traced through the null
 device: which draws bind which atlas and rectangle.
+
+## Wave 2's briefs, the two that need nothing of wave 1
+
+Base: the merge titled **"Merge cm4/d13a-environment ..."** or a descendant. The wasm committed there is of the layout before
+it (D13a moved `ABI_VERSION`): build it before any host test (`npm run build:render`), do not commit it.
+
+### D11c — ambient occlusion and contact shadows (Opus; about 5 days, est.). Branch `cm4/d11c-occlusion`
+
+Yours: a pass module each (`passes/` in render-core), `shaders/occlusion/`, `shaders/lighting/screen.wgsl`'s
+`screen_occlusion`, `specular_occlusion` and `contact_shadow` (the other functions of that file have other owners), the
+writer of the `AmbientOcclusion` records (host, a new file under `core/frame/`), and D11c's two lines of `room.rs`. R163 is the
+ruling; the survey is `survey-behaviour` section 5 and `survey-core` section 4.
+1. **Where:** after the decals' resolve, before the colour pass, a view at a time, into the layers `passes/lighting/screen.rs`
+   numbers (`LightLayer::Occlusion`, `LightLayer::Contact`). `screen_light` is a texel a pixel and as deep as the frame's
+   terms: you are the first to make it, so make it in a way the virtual map's masks, many lights, GI and planar can each
+   add a layer later without knowing you; write the rule in `layouts.md` section 27. Move `PassKind::Ao` out of Post.
+   They read the decals' **patched** normal, which then has its first reader (the graph stops culling that pass: say what
+   the draw log shows).
+2. **Occlusion: GTAO** (Jimenez and others 2016; Unreal's and XeGTAO's are the models): horizons in slices about the view
+   direction, the cosine-weighted closed form, a thickness heuristic, a prefiltered depth chain, noise that turns by frame
+   and pixel, a depth-aware spatial filter and a temporal one with rejection by reprojected depth. The tier's samples and
+   the settings' radius and intensity mean what they mean today (`AO_SETTINGS`, `postEffects.ts:444`; the record's fields);
+   say what intensity maps to, with 0 giving exactly 1. Resolution: at least half; a full-resolution upsample keeps thin
+   things' edges. Radius in world units; far away it fades, never pops. A camera cut starts the history again, and the first
+   frame after it is whole, only noisier.
+3. **It darkens indirect light alone:** irradiance, ambient (R159) and, through `specular_occlusion`, radiance, the clear
+   coat's too. Read `colour.wgsl` for where each is called; a line you need there is a line in your report. Several bounces:
+   Jimenez's albedo-coloured lift if Unreal has it, with a word on why or why not.
+4. **Contact shadows:** the march of `lights/contactShadowMarch.ts` as it is (`CONTACT_SHADOW_SHADER`,
+   `packContactShadowView`), its text moved to a neutral place both read, or its copy proved equal by a test: never two
+   sources that can drift. Four channels: the main sun first, then the nearest to the camera of the lights that ask,
+   steady while the camera moves. **The contract with D9a** (it runs beside you and owns `lights.wgsl` and
+   `passes/lighting/lights.rs`): `contact_shadows::channel_of(light_row) -> u32`, the channel **plus one**, 0 for none; D9a
+   puts it in `Light.contact`. Until both are merged you test by a light record of your own. `Light.contact_shadow_length`
+   is written 0 by the host today: your one granted line in `frame/lightRows.ts` (LM owns the rest of it).
+5. **Views:** one in a rectangle of a shared target never reads across its edge; orthographic ones too; a view with no
+   opaque surface, a target set of its own, a resize, and a tier change with both off (nothing made, nothing drawn, the
+   layers −1). A blended surface takes neither, as today: say so in the shader's comment.
+6. Take out of the scan: `ambientOcclusion`, `contactShadows`. Zero allocation in a steady frame.
+**Oracles:** the WGSL run on the CPU (the way `render-shader/tests/environment_filter.rs` runs its functions) against a
+ray-marched reference on analytic scenes: an open plane gives 1 everywhere (at grazing angles and far away too), a
+right-angled crease the analytic value along its distance, a thin post no dark halo behind it; `contactShadowMarch.test.ts`'
+cases through your copy. The passes, their targets, their history and their culling by the draw log on the null device. The
+fixture is `occlusion3d`.
+
+### SP1 — how the engine's own GPU modules run in the core (Opus; a spike, 1 day, est.). Branch `cm4/sp1-kernels`
+
+The question the plan left open: virtual shadow maps, the distance field, many lights and global illumination are some 25,000
+lines of neutral TypeScript (`src/engine/render/{vsm,distanceField,manyLights,gi}/`) that build WGSL and schedule it, tested
+by CPU twins and used by the hybrid frame until the cut-over. The core has to run them in its own graph. **Measure, then
+recommend; change nothing the engine uses.** The deliverable is `docs/plans/2026-12-core-frame-cm4-kernels.md`, at most 300
+lines, and the proof of 4.
+1. **What they are:** for every compute and draw of the four: buffers, sampled and storage textures (formats, dimensions),
+   uniforms, workgroup counts and whether they are indirect, entry points, what is baked into the text by tier or size, what
+   lives across frames, and which rows and views feed it. Against the core's limits: `PassSpec` (12 bindings, 8 storage
+   buffers, 4 storage textures a stage, 16 steps), the graph (256 passes, 256 resources; volumes; indirect), the device's
+   formats. Name each that does not fit.
+2. **The ways,** each with its cost in days, what stays the single source of the text, what the worker needs (R153: no
+   feature code in the worker beyond the core), what happens at the cut-over, and its risk: (a) Rust `PassSpec`s with the
+   text moved to `native/render/shaders/` and the TypeScript reading those files; (b) the same with the text **generated** from
+   the TypeScript at build time and held by a hash, as `abi.generated.ts` is the other way about; (c) host passes widened to
+   textures, volumes and uniforms; (d) what you find better. The schedules (`mergeSchedule.ts`, `worldSchedule.ts`,
+   `vsm/manage.ts`) are the harder half: say for each way who runs them, and what of them is per-frame work on the CPU.
+3. **A recommendation** and the cut into tasks it gives: D8b2, D8b3, then D8c as distance field, many lights, and GI with
+   its reflections: files, seams, order, days, which can run side by side, and which graph or device limits a seam has to raise
+   first. The shadow-caster feed for the virtual maps (every kind the core draws, clusters by their cut, K78's lead: error
+   measured against the page's texel) has its own paragraph.
+4. **The proof:** the recommended way carried through for one real kernel of `vsm/` that has a texture or a uniform and an
+   indirect dispatch or a persistent buffer, on the null device, its result or its text checked against the TypeScript's.
+   Kept on your branch; not for merging unless it is clean.
+
