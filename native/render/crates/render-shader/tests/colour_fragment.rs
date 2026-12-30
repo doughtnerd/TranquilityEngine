@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::fmt::Write;
 use std::rc::Rc;
 
-use kernel_eval::{word, Evaluator, Read};
+use kernel_eval::{word, Evaluator, Read, SLOPE};
 use render_shader::fill::Contribution;
 use render_shader::fnv1a64;
 use render_shader::frame::{Code, Plugin, Request, Shaders, COLOUR};
@@ -550,15 +550,17 @@ fn the_environment_lights_along_the_turned_normal_and_mirrors_along_the_turned_r
             [at(0), at(1), at(2), 0]
         });
         close("direction", direction.map(|v| 2.0 * v - 1.0).map(|v| v / 10.0), unit(turned(mirrored)).map(|v| v / 10.0));
-        // ... and one that answers with its level: 0.8 log2(256) for the roughest surface, and never past the last
+        // ... and one that answers with its level: that of its slope, and never past the last
         let level = |read: &Read| [read.level.expect("a stated level"); 4];
         let [got, ..] = mirrors(&row, level);
-        if roughness == 1.0 {
-            assert!((got - 6.4).abs() < 1e-3, "{got}");
-        } else {
-            let sharp = 0.8 * (256.0 * roughness * roughness).log2(); // (the anti-aliasing widens it)
-            assert!(got >= sharp - 1e-3 && got < 6.4, "{got} from {sharp}");
-        }
+        // (what the pixel's normals span widens the slope: three quarters of its longest derivative)
+        let spans = SLOPE.map(|of| {
+            let along = [0, 1, 2].map(|axis| normal[axis] * of[axis]);
+            dot(along, along).sqrt()
+        });
+        let alpha = (roughness * roughness + 0.75 * spans[0].max(spans[1])).min(1.0);
+        let wanted = 0.8 * (256.0 * alpha).log2();
+        assert!((got - wanted).abs() < 1e-3, "{got}, not {wanted}");
         let mut short = row;
         short.environment.levels[0] = 3.0;
         assert!((mirrors(&short, level)[0] - 3.0).abs() < 1e-3);
