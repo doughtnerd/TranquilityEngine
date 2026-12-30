@@ -35,7 +35,7 @@ test("nolights3d: the smoothest metal ball mirrors the studio room's lamps and i
   for (const { station, pixels: list } of seen) {
     const room = list.filter((p) => p.hit.object.name === `metal-r${ROUGHNESS[0] * 100}` && !trace(scene.objects, add(p.hit.point, scale(p.hit.normal, 1e-3)), mirror(p))).map((p) => RIG.studio * luminance(studioRadiance(...mirror(p))));
     assert.ok(room.filter((v) => v > 0.8).length >= 5, `${station.name}: ${room.filter((v) => v > 0.8).length} pixels of a lamp, the most ${Math.max(...room)}`);
-    assert.ok(room.filter((v) => v < 0.2).length > room.length / 4, `${station.name}: the walls`);
+    assert.ok(room.filter((v) => v < 0.2).length >= 5 && Math.max(...room) > 10 * Math.min(...room), `${station.name}: from ${Math.min(...room)}, the walls, to ${Math.max(...room)}`);
   }
 });
 

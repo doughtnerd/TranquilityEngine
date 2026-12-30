@@ -19,7 +19,7 @@ const things = () => [
   meshNode({ name: "floor", mesh: "plane", material: "floor", scale: [3, 1, 3] }),
   ...ROUGHNESS.flatMap((r, i) => ["metal", "paint"].map((kind, row) => meshNode({ name: `${kind}-r${r * 100}`, mesh: "sphere", material: `${kind}-r${r * 100}`, position: [r3(-2.25 + i * 1.5), row ? 1.9 : 0.65, row ? 1.6 : 0], scale: [1.2, 1.2, 1.2] }))),
   // A block turned so the camera sees a side the sun reaches and one it does not.
-  meshNode({ name: "block", mesh: "cube", material: "paint-r60", position: [4.1, 0.8, 2.6], rotation: [35, 0], scale: [1.4, 1.6, 1.4] }),
+  meshNode({ name: "block", mesh: "cube", material: "paint-r60", position: [4.1, 0.8, 2.6], rotation: [-20, 0], scale: [1.4, 1.6, 1.4] }),
 ];
 
 export const materials = Object.freeze({

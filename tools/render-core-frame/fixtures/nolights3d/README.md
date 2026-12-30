@@ -26,7 +26,7 @@ grey floor, and a painted block turned so one side meets the sun and one does no
 ## What the tests prove
 
 The World holds no Light and no Environment. The smoothest metal ball mirrors a lamp of the room at over 0.8 and its
-walls at under 0.2; over a hundred sampled pixels of paint are in the sun and over fifty turned from it, on the block both.
+walls at under 0.2, ten times apart at the ends; over a hundred sampled pixels of paint are in the sun and over fifty turned from it, on the block both.
 
 ## Differences from Babylon by ruling
 
