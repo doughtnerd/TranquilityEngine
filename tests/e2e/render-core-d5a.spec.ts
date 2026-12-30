@@ -2,8 +2,8 @@
 // names a texture which is not whole on the device is left out, so what this shows on a real device is that such draws
 // are there: the harness's `lightmap3d` fixture is played, the lightmapped renderers are given a red emission (which
 // neither the light nor a lightmap can hide), and the view turns red where they are, as it does on Babylon's frame. The
-// renderer with no lightmap takes a green one, so the two are told apart. The lightmaps' light itself is not drawn by
-// the core yet (task CM4), and nothing here looks at it.
+// renderer with no lightmap takes a green one, so the two are told apart. Nothing here looks at the
+// lightmaps' own light: it is the harness's colour rows' to compare (task LM).
 //
 // Not here: a plugin with values and a texture, and the shadow of a material with code of its own. No public path of the
 // engine turns either on yet (D5a's report), so their cases come with the first feature that does.
