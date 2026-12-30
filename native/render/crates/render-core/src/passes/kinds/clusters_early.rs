@@ -1038,12 +1038,11 @@ impl ClustersEarly {
         let views = self.shadow_counted.iter().map(|view| (view.frame, &view.words));
         self.said_shadows
             .report(&mut frame.frame.results, now, views, drops::EARLY);
-        // K66: what this frame's plan left out of the shadow views, which no counter holds
+        // what this frame's plan left out of the shadow views (K66) and of the views (FX37), which no counter holds
         let shadows = &self.plan.shadows;
         self.said_plan.report(
             &mut frame.frame.results,
-            shadows.views_left_out,
-            shadows.surfaces_without_bin,
+            [shadows.views_left_out, shadows.surfaces_without_bin, self.plan.surfaces_without_bin],
         );
     }
 
@@ -1600,10 +1599,10 @@ impl Kind for ClustersEarly {
         // the bins to come (the module's notes, "The kernels are asked for ahead"): a record each that draws
         // nothing and is keyed as the bin's draws will be, which the scene passes ask for (`scene::warms`)
         for bin in self.plan.ahead() {
-            if plan.is_full() {
+            // (one the list has no room for is said with the frame's draws left out: its pipeline is not asked for)
+            if !plan.push(bin_record(plan, &bin, BufferSlot::NONE)) {
                 break;
             }
-            plan.push(bin_record(plan, bin, BufferSlot::NONE));
         }
     }
 
@@ -1622,6 +1621,8 @@ impl Kind for ClustersEarly {
             count: 0,
         };
         for bin in self.plan.shadows.ahead() {
+            // (not pushed and counted as left out: the pass would draw the layer again every frame for a record that
+            // draws nothing. The host counts a list's room so that there is some, `frame/listRoom.ts`: two records a draw)
             if plan.is_full() {
                 break;
             }

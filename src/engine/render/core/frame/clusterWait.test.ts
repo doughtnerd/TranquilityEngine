@@ -8,13 +8,13 @@
 // kernel keeps every mesh plain; and what the core asks for only after a switch (`Graphics.clusters`, a tier with
 // cascades) is waited for again.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GameObject } from "../../../index";
+import { Assets, Color, GameObject, Material } from "../../../index";
 import { buildClusterMesh } from "../../../models/clusters/index";
 import type { LodSource } from "../../../models/lod/generate";
-import type { ModelMesh } from "../../../scene/models";
+import { DEFAULT_SLOT, type ModelMesh } from "../../../scene/models";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
-import type { MeshRenderer } from "../../meshRenderer";
+import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import { PIPELINE_DONE, STATUS_OK } from "../abi";
 import { keyRangeLabel } from "../passNames";
 import { CoreReach, material, renderer } from "./coreReach.testSupport";
@@ -93,7 +93,7 @@ async function grids(tier = "High"): Promise<Grids> {
   const grid = { ...sphere, name: "grid", data: { ...sphere.data, positions, normals, uvs, indices: source.indices, groups: [] } } as ModelMesh & { lods?: unknown };
   injected.set("grid.glb", [grid]);
   const reach = (r = new CoreReach());
-  await reach.start(tier, { "two.material.json": material({ doubleSided: true }) }, () => {
+  await reach.start(tier, { "two.material.json": material({ doubleSided: true }), "own.material.json": material({}) }, () => {
     // (no view is culled on the GPU: a plain draw is a direct one, logged with its instances)
     GameObject.findObjectsOfType(Camera)[0]!.occlusionCulling = false;
     renderer("grid.glb");
@@ -340,5 +340,113 @@ describe("a mesh with clusters whose kernels are still to be made (K57)", { time
     expect(frames.filter((f) => (f.plain === 1 && f.bins === 0) || (f.plainColour === 1 && f.binsColour === 0) || f.sunHoles + f.sunBoth !== 0)).toEqual([]);
     expect(frames.some((f) => f.sunPlain > 0), "cast by its plain mesh meanwhile").toBe(true);
     expect(frames.at(-1)).toMatchObject({ plain: 1, plainColour: 1, bins: 2, binsColour: 2 });
+  });
+
+  // FX37: what a renderer looked at again keeps of its wait, and what starts one anew.
+  it("is drawn by its clusters while a property of its material is set each frame", async () => {
+    const g = await grids();
+    const grid = g.add();
+    await g.until(byClusters);
+    grid.setMaterialProperty("roughness", 0.5);
+    for (let i = 0; i < 40; i++) await g.frame(); // (whatever its own material's rows ask for is made)
+    const frames: Drawn[] = [];
+    for (let i = 0; i < 40; i++) {
+      grid.setMaterialProperty("roughness", 0.5 + i / 100);
+      frames.push(await g.frame());
+    }
+    expect(frames.filter((f) => f.bins === 0).length, "frames of 40 it was drawn plain in").toBe(0);
+  });
+
+  it("stays drawn by its clusters when the material of something else changes how it is drawn", async () => {
+    const g = await grids();
+    g.add();
+    renderer("builtin:cube", { material: "two.material.json" }, 3);
+    await g.until(byClusters);
+    for (let i = 0; i < 40; i++) await g.frame();
+    // (the cube's material turns to blend: `materialRows.ts` moves its version, and every renderer resolves again)
+    const shared = Material.shared("two.material.json");
+    shared.setFloat("opacity", 0.5);
+    shared.setColor("color", new Color(1, 1, 1, 0.5));
+    const frames: Drawn[] = [];
+    for (let i = 0; i < 40; i++) frames.push(await g.frame());
+    expect(frames.filter((f) => f.bins === 0).length, "frames it went back to its plain mesh for").toBe(0);
+  });
+
+  it("waits again when its own material changes how it is drawn: its bin has a key no bin had", async () => {
+    const g = await grids();
+    // (every renderer looks its model up again when a material changes how it is drawn: the first grid is to stay plain)
+    GameObject.findObjectsOfType(MeshRenderer)[0]!.receiveDecals = false;
+    g.add({ material: "own.material.json" });
+    await g.until(byClusters);
+    for (let i = 0; i < 10; i++) await g.frame();
+    // its file is saved drawn from both sides: another pipeline for its plain mesh and for its bin, in every pass
+    Assets.addSource(Assets.fromObject({ "own.material.json": material({ doubleSided: true }) }));
+    Assets.notifyChanged("own.material.json");
+    const frames: Drawn[] = [];
+    for (let i = 0; i < 60; i++) frames.push(await g.frame());
+    // (the renderers hear of the file a frame later: drawn as it was until then)
+    const changed = frames.findIndex((f) => !oneByClusters(f)), whole = frames.findIndex(allPlain);
+    expect(changed).toBeGreaterThanOrEqual(0);
+    expect(changed).toBeLessThanOrEqual(1);
+    // its plain mesh's pipelines are made first, as any mesh's of a material not drawn yet, and it has no bin meanwhile;
+    // its bins' while it draws plain: by one of the two in every frame from then on
+    expect(whole, "the first frame by its plain mesh").toBeGreaterThanOrEqual(changed);
+    expect(frames.slice(changed, whole).filter((f) => f.bins + f.binsColour + f.sunBins + f.sunBoth !== 0)).toEqual([]);
+    expect(broken(frames.slice(whole))).toEqual([]);
+    expect(oneByClusters(frames.at(-1)!)).toBe(true);
+  });
+
+  it("casts by its plain mesh when it starts to cast, until its bin's shadow pipelines are made", async () => {
+    const g = await grids();
+    const grid = g.add({ material: "two.material.json", castShadows: false });
+    await g.until(byClusters);
+    for (let i = 0; i < 10; i++) await g.frame();
+    grid.castShadows = true;
+    const frames: Drawn[] = [];
+    for (let i = 0; i < 60; i++) frames.push(await g.frame());
+    const cast = frames.findIndex((f) => f.sunPlain + f.sunBins > 0);
+    expect(frames[cast]!.sunPlain, "the first cascades it is in").toBeGreaterThan(0);
+    expect(broken(frames.slice(cast))).toEqual([]);
+    expect(frames.some((f) => f.sunBins > 0)).toBe(true);
+  });
+
+  it("is drawn by its plain mesh when it leaves an LODGroup, until the pipelines of its bin are made", async () => {
+    const g = await grids();
+    const group = GameObject.create("group");
+    const levels = group.addBehavior(LODGroup, { levels: [0.0001], size: 2, fade: "none" } as never) as LODGroup;
+    const grid = g.add({ material: "two.material.json" });
+    await g.until(byClusters);
+    // it joins the group, whose members draw plain, and the device is another: that one is asked for no bin of its
+    grid.node.setParent(group);
+    await g.until(allPlain);
+    g.replaceDevice();
+    for (let i = 0; i < 60; i++) await g.frame();
+    expect(await g.frame()).toMatchObject({ plain: 2, plainColour: 2, bins: 0, binsColour: 0 });
+    grid.node.setParent(levels.node.world.root);
+    const frames = await g.until(byClusters);
+    for (let i = 0; i < 3; i++) frames.push(await g.frame());
+    expect(broken(frames)).toEqual([]);
+  });
+
+  it("is drawn by its plain mesh, which is said once, where the bins of the frame are all taken, and by its clusters once there is room", async () => {
+    const g = await grids();
+    // a frame has 4,096 bins, a material and a winding each: 2,048 surfaces, however their instances are turned
+    const [grid] = injected.get("grid.glb") as readonly ModelMesh[];
+    const surfaces = (name: string): ModelMesh["surfaces"] => Array.from({ length: 1100 }, (_, i) => ({ ...DEFAULT_SLOT, name: `${name} ${i}` }));
+    for (const name of ["first.glb", "second.glb"]) injected.set(name, [{ ...grid!, name, surfaces: surfaces(name) }]);
+    const said = (): string[] => vi.mocked(console.warn).mock.calls.map((call) => String(call[0])).filter((text) => text.includes("draw as plain meshes"));
+    const first = renderer("first.glb", {}, 1);
+    await g.until(byClusters);
+    expect(said()).toEqual([]);
+    renderer("second.glb", {}, 2);
+    const both: Drawn[] = [];
+    for (let i = 0; i < 40; i++) both.push(await g.frame());
+    expect(both.at(-1)).toMatchObject({ plain: 2, plainColour: 2 });
+    expect(said()).toHaveLength(1);
+    expect(said()[0]).toContain("2,048");
+    GameObject.destroy(first.node);
+    r!.world.applyDestroys();
+    await g.until((f) => f.plain === 1 && byClusters(f));
+    expect(said()).toHaveLength(1);
   });
 });

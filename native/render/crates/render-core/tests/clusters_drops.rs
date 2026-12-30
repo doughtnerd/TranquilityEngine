@@ -147,9 +147,9 @@ fn each_phase_says_its_own_causes_by_the_ids_and_rooms_the_host_names() {
     assert_eq!(plan::ROOM_LATE_CLUSTERS, 65_536);
 }
 
-/// What the shadow plan's memo says of a frame that left out `views` cascade rows and `surfaces` surfaces.
-fn plan_says(said: &mut SaidPlan, results: &mut Results, read: &mut usize, views: u32, surfaces: u32) -> Vec<(u32, u32)> {
-    said.report(results, views, surfaces);
+/// What the plan's memo says of a frame that left out so many cascade rows, casting surfaces and views' surfaces.
+fn plan_says(said: &mut SaidPlan, results: &mut Results, read: &mut usize, left_out: [u32; 3]) -> Vec<(u32, u32)> {
+    said.report(results, left_out);
     let errors = gbuffer_host::errors(results);
     let new = errors[*read..].iter().map(|error| {
         assert_eq!((error.severity, error.code), (1, Status::MemoryRefused as u16));
@@ -166,7 +166,7 @@ fn what_a_shadow_plan_leaves_out_is_said_once_a_world_by_ids_of_its_own_with_the
     let mut results = Results::default();
     assert!(results::reserve(&mut results, &Capacities::default()).is_ok());
     let (mut said, mut read) = (SaidPlan::default(), 0);
-    let mut says = |results: &mut Results, views, surfaces| plan_says(&mut said, results, &mut read, views, surfaces);
+    let mut says = |results: &mut Results, views, surfaces| plan_says(&mut said, results, &mut read, [views, surfaces, 0]);
     assert_eq!(says(&mut results, 0, 0), [], "nothing left out: nothing said");
     // the ids, past the counters' sixteen words; the host's words are held to them (`listShort.ts`)
     assert_eq!(says(&mut results, 0, 6), [(0x636c_0011, 6)]);
@@ -186,7 +186,12 @@ fn what_a_shadow_plan_leaves_out_is_said_once_a_world_by_ids_of_its_own_with_the
     results.forget_said();
     assert_eq!(says(&mut results, 6, 1), [(0x636c_0010, 6), (0x636c_0011, 1)]);
     assert_eq!(says(&mut results, 6, 1), []);
+    // the views' surfaces past a frame's bins (FX37), in the same way
+    assert_eq!(plan_says(&mut said, &mut results, &mut read, [6, 1, 9]), [(0x636c_0012, 9)]);
+    assert_eq!(drops::TEXT_SURFACES, 0x636c_0012);
+    assert_eq!(plan_says(&mut said, &mut results, &mut read, [6, 1, 17]), []);
     // the limits the words state
     use render_core::clusters::shadow;
     assert_eq!((SHADOW_VIEWS_MOST, shadow::LAYERS_MOST, SHADOW_BINS_A_VIEW), (32, 16, 1_024));
+    assert_eq!(render_core::clusters::plan::BINS_A_FRAME, 4_096);
 }

@@ -261,13 +261,15 @@ describe("Results.readErrors: what the host says of the error ring", () => {
   });
 
   it("says what a shadow plan left out of the clusters' shadows by name (K66; the ids `render-core`'s `tests/clusters_drops.rs` pins)", () => {
-    const lines = said([MEMORY, 0x636c0010, 2], [MEMORY, 0x636c0011, 40], [MEMORY, 0x636c0012, 1]);
-    expect(lines).toHaveLength(3);
+    const lines = said([MEMORY, 0x636c0010, 2], [MEMORY, 0x636c0011, 40], [MEMORY, 0x636c0013, 1], [MEMORY, 0x636c0012, 7]);
+    expect(lines).toHaveLength(4);
     expect(lines[0]).toContain("the clusters' shadow views were cut short: 2 cascade rows were left out of the frame (a frame has 32 shadow views over 16 cascade layers");
     expect(lines[1]).toContain("the clusters' shadow bins were cut short: 40 casting surfaces were left out of the frame (a shadow view has 1,024 bins");
     // the id after them has no words
     expect(lines[2]).toContain("severity 1, text ");
-    expect([0x636c0010, 0x636c0011, 0x636c0012].map((id) => listShortText(MEMORY, id, 1) === null)).toEqual([false, false, true]);
+    expect([0x636c0010, 0x636c0011, 0x636c0012, 0x636c0013].map((id) => listShortText(MEMORY, id, 1) === null)).toEqual([false, false, false, true]);
+    // what it left out of the views (FX37)
+    expect(lines[3]).toContain("the clusters' bins were cut short: 7 surfaces were left out of the frame (a frame has 4,096 bins");
   });
 
   it("says what the terrains' details left out by name (the ids `render-core`'s `tests/terrain_details_frame.rs` pins)", () => {

@@ -734,6 +734,256 @@ fn a_bin_a_plain_mesh_will_change_the_key_of_has_that_key_made_while_the_bin_is_
     }
 }
 
+/// The world's drawable gone, in the frame begun.
+fn gone(world: &mut World) {
+    use render_abi::Drawable;
+    let log_rows = world.scene.host.capacities.log_rows;
+    let (column, group) = (Drawable::flags.index(), gbuffer_host::common::group("FLAGS"));
+    gbuffer_host::common::write(&mut world.scene.host.core, Drawable::DESC.id, column, world.drawable, 0u16, group, log_rows);
+}
+
+/// A world where no drawable names a cluster model yet, in the frame it began, and whose material has a normal map
+/// (without one a mesh's tangents are no part of a bin's key).
+fn world_of_no_instance(kinds: &mut BuiltIn) -> World {
+    use render_abi::Mesh;
+    let mut world = World::new(kinds);
+    gone(&mut world); // (the scene's cubes share its mesh)
+    let context = &mut world.scene.host.core.gpu.context;
+    let map = context.texture_alloc(Some(&mut world.scene.device), [4, 4, 1], render_abi::tables::texture_format::RGBA8, 1);
+    assert_eq!(context.texture_write(&mut world.scene.device, map, 0, &[200u8; 64]), render_core::Status::Ok);
+    world.scene.host.material_texture(world.scene.made.material_handle, 1, map);
+    let (log_rows, groups) = (world.scene.host.capacities.log_rows, gbuffer_host::common::all_groups());
+    let cubes = gbuffer_host::common::row(world.scene.made.first.1);
+    let column = Mesh::cluster_model.index();
+    gbuffer_host::common::write(&mut world.scene.host.core, Mesh::DESC.id, column, cubes, 0u32, groups, log_rows);
+    world
+}
+
+/// A drawable of a mesh of its own with `streams`, naming the world's model and drawn with its material, at `x`: its row.
+fn comes(world: &mut World, streams: u16, x: f32) -> usize {
+    use render_abi::{tables::mesh_vertex_layout, Mesh};
+    let mesh = world.scene.host.cube_streams(&mut world.scene.device, mesh_vertex_layout::POSITION_NORMAL_UV, streams);
+    let (log_rows, groups) = (world.scene.host.capacities.log_rows, gbuffer_host::common::all_groups());
+    let (column, row) = (Mesh::cluster_model.index(), gbuffer_host::common::row(mesh));
+    let model = world.model as u32;
+    gbuffer_host::common::write(&mut world.scene.host.core, Mesh::DESC.id, column, row, model, groups, log_rows);
+    let batch = world.scene.host.batch(mesh, world.scene.made.material_handle);
+    gbuffer_host::common::row(world.scene.host.drawable(batch, kinds_host::cube_at([x, 0.0, 3.0], 1.0)))
+}
+
+/// FX37: three meshes of one material that differ in what they carry, all known while they are drawn plain: whichever
+/// of them the host flags or takes away in one frame, the bin's key was asked for and it draws in that frame.
+#[test]
+fn whichever_of_the_meshes_of_a_bin_come_or_go_the_bin_is_drawn_in_that_frame() {
+    use render_abi::tables::{mesh_streams, surface_flags};
+    let mut kinds = BuiltIn::default();
+    let mut world = world_of_no_instance(&mut kinds);
+    let material = world.scene.made.material_handle;
+    world.scene.host.material_surface_flags(material, surface_flags::CORE_COMPOSES | surface_flags::VERTEX_COLOR);
+    let rows = [(0, -1.0), (mesh_streams::COLOR, 0.0), (mesh_streams::TANGENT, 1.0)].map(|(streams, x)| {
+        world.drawable = comes(&mut world, streams, x);
+        world.flags(drawable_flags::VISIBLE);
+        world.drawable
+    });
+    world.warm(&mut kinds);
+    let made = pipelines(&world);
+    assert_eq!((made[0], made[2]), (0, 0));
+    // every set of the three after every other
+    for from in 0..8u32 {
+        for to in 1..8u32 {
+            for set in [from, to] {
+                world.begin();
+                for (i, &row) in rows.iter().enumerate() {
+                    let clusters = if set & 1 << i != 0 { drawable_flags::CLUSTERED } else { 0 };
+                    world.drawable = row;
+                    world.flags(drawable_flags::VISIBLE | clusters);
+                }
+                world.scene.device.inner.take_log();
+                assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+            }
+            let log = world.scene.device.inner.take_log();
+            assert_eq!(early(&kinds).plan().instances(), to.count_ones());
+            assert_eq!((indirect(&log, GEOMETRY).len(), pipelines(&world)), (2, made), "{from:03b} to {to:03b}");
+        }
+    }
+}
+
+/// FX37: a mesh without tangents that joins the bin of one with tangents draws with that bin's key. When the mesh with
+/// tangents goes, the bin is keyed as the one left makes it, which the core asked for while both were drawn: a mesh on
+/// screen all along has a draw in that frame too.
+#[test]
+fn a_mesh_left_alone_in_its_bin_is_drawn_in_the_frame_the_other_goes() {
+    use render_abi::tables::mesh_streams;
+    let mut kinds = BuiltIn::default();
+    let mut world = world_of_no_instance(&mut kinds);
+    // the first mesh there: with tangents, plain until the core has settled, then flagged
+    let first = comes(&mut world, mesh_streams::TANGENT, 1.0);
+    let shown = |world: &mut World, kinds: &mut BuiltIn, row: usize| {
+        for flags in [drawable_flags::VISIBLE, drawable_flags::VISIBLE | drawable_flags::CLUSTERED] {
+            world.drawable = row;
+            world.flags(flags);
+            world.warm(kinds);
+            assert_eq!(pipelines(world)[0], 0, "the host flags it once nothing is pending");
+            world.begin();
+        }
+    };
+    shown(&mut world, &mut kinds, first);
+    // the second, without: likewise
+    let left = comes(&mut world, 0, 0.0);
+    shown(&mut world, &mut kinds, left);
+    world.scene.device.inner.take_log();
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    let log = world.scene.device.inner.take_log();
+    assert_eq!(early(&kinds).plan().instances(), 2);
+    assert_eq!(indirect(&log, GEOMETRY).len(), 2, "both, in one bin");
+    let before = pipelines(&world);
+
+    world.begin();
+    world.drawable = first;
+    gone(&mut world);
+    world.scene.device.inner.take_log();
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    let log = world.scene.device.inner.take_log();
+    assert_eq!(early(&kinds).plan().instances(), 1);
+    let drawn = [GEOMETRY, COLOUR].map(|label| indirect(&log, label).len());
+    assert_eq!((drawn, pipelines(&world)), ([2, 2], before), "the mesh left, in the frame the other goes");
+}
+
+/// The world's model given `surfaces` surfaces, each of a material of its own that casts nothing, opaque but for the
+/// last, which is drawn from both sides (a key no other has). In the frame begun.
+fn many_surfaces(world: &mut World, kinds: &mut BuiltIn, surfaces: usize) {
+    use gbuffer_host::common;
+    use render_abi::tables::{material_flags, material_surface, surface_flags};
+    use render_abi::{Batch, ClusterModel, Drawable};
+    use render_core::passes::kinds::Kinds;
+    let capacities = &mut world.scene.host.capacities;
+    capacities.materials += surfaces as u32 + 8;
+    capacities.drawables = capacities.drawables.max(surfaces as u32 / 8 + 8);
+    capacities.log_rows += 16 * surfaces as u32;
+    capacities.ranges += 2 * surfaces as u32;
+    assert!(kinds.reserve(&world.scene.host.capacities));
+    world.begin();
+    let mut first = 0;
+    for surface in 0..surfaces {
+        let sides = if surface + 1 == surfaces { material_flags::DOUBLE_SIDED } else { 0 };
+        let material = world.scene.host.material(material_surface::OPAQUE, sides);
+        world.scene.host.material_surface_flags(material, surface_flags::CORE_COMPOSES);
+        if surface == 0 {
+            first = material;
+        } else {
+            assert_eq!(common::row(material), common::row(first) + surface, "a multi-material's rows follow");
+        }
+    }
+    let (all, log_rows) = (common::all_groups(), world.scene.host.capacities.log_rows);
+    let core = &mut world.scene.host.core;
+    let batch: [u32; 8] = common::read(core, Drawable::DESC.id, Drawable::level_batch.index(), world.drawable);
+    let batch = batch[0] as usize;
+    common::write(core, Batch::DESC.id, Batch::material.index(), batch, first, all, log_rows);
+    common::write(core, Batch::DESC.id, Batch::material_count.index(), batch, surfaces as u16, all, log_rows);
+    let table = ClusterModel::DESC.id;
+    common::write(core, table, ClusterModel::surfaces.index(), world.model, surfaces as u16, all, log_rows);
+}
+
+/// FX37: a frame knew a bin to come of 1,024 materials and windings at most and dropped the rest unsaid, so a mesh of
+/// one past them was flagged for a pipeline nobody had asked for. Every one is asked for.
+#[test]
+fn a_bin_to_come_is_asked_for_however_many_others_there_are() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::bare(&mut kinds);
+    world.flags(drawable_flags::VISIBLE);
+    world.warm(&mut kinds);
+    let surfaces = 1100;
+    many_surfaces(&mut world, &mut kinds, surfaces);
+    world.warm(&mut kinds);
+    let before = pipelines(&world);
+    assert_eq!((before[0], before[2]), (0, 0), "nothing pending: the host flags the drawable");
+
+    world.begin();
+    world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED);
+    world.hand(&mut kinds);
+    world.scene.device.inner.take_log();
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    let log = world.scene.device.inner.take_log();
+    assert_eq!(early(&kinds).plan().bins().len(), surfaces);
+    assert_eq!(pipelines(&world), before, "the last surface's key, too, was made while the mesh was plain");
+    assert_eq!(indirect(&log, GEOMETRY).len(), 2 * surfaces, "every bin, early and late");
+    assert_eq!(gbuffer_host::errors(&mut world.scene.host.core.frame.results).len(), 0);
+}
+
+/// FX37: the surfaces past the bins a frame has are drawn by nothing, and nobody said so.
+#[test]
+fn surfaces_past_the_bins_a_frame_has_are_said_once_with_their_count() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    many_surfaces(&mut world, &mut kinds, plan::BINS_A_FRAME as usize + 6);
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok, "{:?}", world.scene.host.core.graph.error());
+    for _ in 0..4 {
+        world.frame(&mut kinds);
+        let plan = early(&kinds).plan();
+        assert_eq!((plan.bins().len(), plan.surfaces_without_bin), (plan::BINS_A_FRAME as usize, 6));
+    }
+    let said: Vec<(u8, u16, u32, u32)> = gbuffer_host::errors(&mut world.scene.host.core.frame.results)
+        .iter()
+        .map(|error| (error.severity, error.code, error.text_id, error.arg))
+        .collect();
+    assert_eq!(said, [(1, render_core::Status::MemoryRefused as u16, 0x636c_0012, 6)]);
+}
+
+/// FX37: a row whose mesh names a model another renderer draws by, and that is drawn plain for good itself (a member of
+/// an `LODGroup`, a lightmapped batch's, a static block's or an HLOD proxy's), has no bin to come.
+#[test]
+fn a_row_that_is_never_drawn_by_its_clusters_has_no_pipeline_of_a_bin_asked_for() {
+    use gbuffer_host::common;
+    use render_abi::tables::{batch_flags, material_flags, material_surface, surface_flags};
+    use render_abi::{Batch, Drawable};
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Of {
+        Nothing,
+        Group,
+        Lightmap,
+        Block,
+    }
+    /// The pipelines the geometry pass, the colour pass and the cascades have made once nothing is pending, of a world
+    /// with a hidden row `of` in a material no other row has (drawn from both sides: keys of its own).
+    fn made(of: Of) -> [usize; 3] {
+        let mut kinds = BuiltIn::default();
+        let mut world = World::bare(&mut kinds);
+        world.flags(PLAIN);
+        let host = &mut world.scene.host;
+        let material = host.material(material_surface::OPAQUE, material_flags::CASTS | material_flags::DOUBLE_SIDED);
+        host.material_surface_flags(material, surface_flags::CORE_COMPOSES);
+        let batch = host.batch(world.scene.made.first.1, material);
+        world.drawable = common::row(host.drawable(batch, kinds_host::cube_at([1.0, 0.0, 3.0], 1.0)));
+        let (row, log_rows, table) = (world.drawable, host.capacities.log_rows, Drawable::DESC.id);
+        let core = &mut host.core;
+        match of {
+            Of::Nothing => {}
+            Of::Group => common::write(core, table, Drawable::lod_group.index(), row, 1u32, common::group("MESH"), log_rows),
+            Of::Block => common::write(core, table, Drawable::block.index(), row, 1u32, common::group("IDENTITY"), log_rows),
+            Of::Lightmap => {
+                let flags = batch_flags::LIVE | batch_flags::LIGHTMAP;
+                let batch = common::row(batch);
+                common::write(core, Batch::DESC.id, Batch::flags.index(), batch, flags, common::all_groups(), log_rows);
+            }
+        }
+        world.flags(PLAIN & !drawable_flags::VISIBLE);
+        world.warm(&mut kinds);
+        assert_eq!(pipelines(&world)[0], 0);
+        let log = world.scene.device.inner.log();
+        ["gbuffer/all/scene", "colour/all/scene", "shadows/solid/cascades"].map(|label| {
+            log.made_of(render_null::MadeKind::Pipeline)
+                .filter(|made| made.label == label)
+                .count()
+        })
+    }
+    // the cubes' own, plain and by clusters; and the hidden row's bin in each pass
+    assert_eq!(made(Of::Nothing), [3, 3, 3]);
+    for of in [Of::Group, Of::Lightmap, Of::Block] {
+        assert_eq!(made(of), [2, 2, 2], "{of:?}");
+    }
+}
+
 #[test]
 fn a_mesh_no_view_draws_through_clusters_has_no_pipeline_of_a_bin_asked_for() {
     /// The pipelines the geometry pass, the colour pass and the cascades have made once nothing is pending, in a

@@ -31,8 +31,11 @@
 //!   cascade row's view, and cached layers have none): a row hidden where nothing makes the cascades draw has its
 //!   caster bin's pipeline asked for in the frame that shows it, which draws them. A bin is keyed by its material, its winding
 //!   and what its meshes carry ([`Bin::coloured`], [`Bin::tangents`]: of every instance in it), so what is to come
-//!   is what each such mesh would make of the frame's bin alone, and what they all would together; a frame that
-//!   flags some of three or more meshes of one material that differ in those asks for the rest then.
+//!   is every key that some of the meshes of the material and winding make of it, **the frame's own instances among
+//!   them** (FX37): each mesh's own, which a bin is keyed as once the others of it went, and what they carry
+//!   together. Whichever of them comes or goes, the bin's next key was asked for. There is no limit to them but the
+//!   materials there are ([`Plan::ahead`] makes them as they are read). A row drawn plain for good though its mesh
+//!   names a model (another renderer's of the same mesh) has none ([`never_clustered`]).
 //!
 //! Allocates in [`Plan::reserve`] alone. The drawable scan is a plain loop over the flags column (one test a row,
 //! and for a row that is live its batch's mesh, to know a bin to come); it is not yet on the SIMD path.
@@ -56,11 +59,8 @@ pub use super::layout::VIEWS_MOST;
 pub const INSTANCES_MOST: u32 = 65_536;
 /// The bins a frame has at most: every cluster view has them all, once for each phase, and the draw list's header
 /// has a word for each of those. A surface whose material would make one more has no bin, and is counted
-/// ([`Plan::surfaces_without_bin`]).
+/// ([`Plan::surfaces_without_bin`]) and said (`drops::TEXT_SURFACES`).
 pub const BINS_A_FRAME: u32 = CAMERA_BINS_MOST / (2 * VIEWS_MOST as u32);
-/// The materials and windings a frame knows a bin to come of, at most ([`Plan::ahead`]): one past it is asked for
-/// in a frame that has fewer, or by its first draw.
-pub const BINS_AHEAD: usize = 1024;
 /// A view's queues' rooms, in items: the clusters the walk pushes, the clusters to draw, and what the early phase
 /// keeps for the late one.
 pub const ROOM_CLUSTERS: u32 = 262_144;
@@ -148,12 +148,11 @@ pub struct Plan {
     bin_map: Vec<u32>,
     /// By material row and winding: the frame it was last given a bin in (plus 1), and the bin.
     bin_of: Vec<[u32; 2]>,
-    /// The bins to come ([`Plan::ahead`]).
-    ahead: Vec<Bin>,
-    /// By material row and winding: the frame a mesh not drawn by its clusters yet was last seen with it (plus 1), and
-    /// what those meshes carry: bit `coloured | tangents << 1` of each.
+    /// By material row and winding: the frame a mesh with it was last seen (plus 1), drawn by its clusters or to be;
+    /// and a bit `coloured | tangents << 1` for what each such mesh carries, then for each key to come
+    /// ([`Self::bins_to_come`]).
     ahead_of: Vec<[u32; 2]>,
-    /// The frame's entries of `ahead_of`, in the order they were found.
+    /// The frame's entries of `ahead_of`, in the order they were found: room for every one there is.
     ahead_seen: Vec<u32>,
     /// The views' error threshold, in pixels, as the host set it ([`Plan::set_pixel_error`]); 0: none set,
     /// [`PIXEL_ERROR`].
@@ -167,6 +166,8 @@ struct Columns<'a> {
     flags: &'a [u16],
     world: &'a [[f32; 16]],
     level_batch: &'a [[u32; 8]],
+    lod_group: &'a [u32],
+    block: &'a [u32],
     batch_flags: &'a [u16],
     batch_mesh: &'a [u32],
     batch_material: &'a [u32],
@@ -206,9 +207,8 @@ impl Plan {
             // eight surfaces an instance on average; an instance whose entries do not fit is left out and counted
             && grow(&mut self.bin_map, instances * 8 * BIN_MAP_WORDS, false)
             && grow(&mut self.bin_of, materials * 2, true)
-            && grow(&mut self.ahead, BINS_AHEAD * 2, false)
             && grow(&mut self.ahead_of, materials * 2, true)
-            && grow(&mut self.ahead_seen, BINS_AHEAD, false)
+            && grow(&mut self.ahead_seen, materials * 2, false)
             && self.shadows.reserve(capacities)
     }
 
@@ -241,10 +241,21 @@ impl Plan {
         &self.bins
     }
 
-    /// The bins to come (the module's notes): what a mesh that is not drawn by its clusters yet would draw in and
-    /// no bin of the frame is keyed as. `flags` is 0: nothing is drawn of them.
-    pub fn ahead(&self) -> &[Bin] {
-        &self.ahead
+    /// The bins to come (the module's notes): what the frame's meshes, drawn by their clusters or to be, may come to
+    /// draw in and no bin of the frame is keyed as. `flags` is 0: nothing is drawn of them.
+    pub fn ahead(&self) -> impl Iterator<Item = Bin> + '_ {
+        self.ahead_seen.iter().flat_map(move |&key| {
+            let keyed = self.ahead_of[key as usize][1];
+            (0..4u32)
+                .filter(move |carried| keyed & 1 << carried != 0)
+                .map(move |carried| Bin {
+                    material: key / 2,
+                    mirrored: key & 1 != 0,
+                    coloured: carried & 1 != 0,
+                    tangents: carried & 2 != 0,
+                    flags: 0,
+                })
+        })
     }
 
     /// The bin map's words.
@@ -298,7 +309,6 @@ impl Plan {
         self.first_bin.clear();
         self.bins.clear();
         self.bin_map.clear();
-        self.ahead.clear();
         self.ahead_seen.clear();
         self.shadows.begin();
         let scene = &frame.scene;
@@ -329,6 +339,8 @@ impl Plan {
                     flags: &drawables.column(Drawable::flags)[..drawable_rows],
                     world: drawables.column(Drawable::world),
                     level_batch: drawables.column(Drawable::level_batch),
+                    lod_group: drawables.column(Drawable::lod_group),
+                    block: drawables.column(Drawable::block),
                     batch_flags: batches.column(Batch::flags),
                     batch_mesh: batches.column(Batch::mesh),
                     batch_material: batches.column(Batch::material),
@@ -445,18 +457,11 @@ impl Plan {
             for surface in 0..surfaces {
                 let material = material_of(c, base, count, surface);
                 let bin = self.bin_for(c, material, mirrored, serial);
-                if tangents {
-                    if let Some(bin) = self.bins.get_mut(bin as usize) {
-                        bin.tangents = true;
-                    }
-                }
-                if coloured
-                    && material != 0
-                    && c.material_surface_flags[material as usize] & surface_flags::VERTEX_COLOR != 0
-                {
-                    if let Some(bin) = self.bins.get_mut(bin as usize) {
-                        bin.coloured = true;
-                    }
+                if let Some(bin) = self.bins.get_mut(bin as usize) {
+                    let coloured = coloured && reads_colours(c, material);
+                    bin.tangents |= tangents;
+                    bin.coloured |= coloured;
+                    self.carries(material, mirrored, coloured, tangents, serial);
                 }
                 // the surface's bin in a shadow view: one for what casts as a mesh of the material would
                 let casts = if caster {
@@ -470,8 +475,9 @@ impl Plan {
         self.bins_to_come(serial);
     }
 
-    /// Drawable `row` is drawn as a mesh, or not shown yet, and will be drawn by its clusters (its mesh names `model`): the bins its
-    /// surfaces will draw in are noted, as [`Self::instances_of`] finds an instance's.
+    /// Drawable `row` is drawn as a mesh, or not shown yet, and will be drawn by its clusters (its mesh names
+    /// `model`): the bins its surfaces will draw in are noted, as [`Self::instances_of`] finds an instance's. Nothing
+    /// for a row that is [`never_clustered`].
     #[allow(clippy::too_many_arguments)]
     fn to_come(
         &mut self,
@@ -483,6 +489,9 @@ impl Plan {
         model: usize,
         serial: u32,
     ) {
+        if never_clustered(c, row, batch) {
+            return;
+        }
         let mirrored = c.world.get(row).is_some_and(mirrors);
         let coloured = mesh_vertex_layout::has_color(c.mesh_layout[mesh])
             || c.mesh_streams[mesh] & mesh_streams::COLOR != 0;
@@ -494,67 +503,50 @@ impl Plan {
             && c.batch_flags.get(batch).is_some_and(|&bits| bits & batch_flags::HOST_CASTS == 0);
         for surface in 0..usize::from(c.model_surfaces[model]) {
             let material = material_of(c, base, count, surface);
-            let at = material as usize;
             if casts {
                 self.shadows.ahead_for(&c.casting, material, mirrored, serial);
             }
-            if !composed(c, material) {
-                continue;
+            if composed(c, material) {
+                let coloured = coloured && reads_colours(c, material);
+                self.carries(material, mirrored, coloured, tangents, serial);
             }
-            let reads_colours = coloured
-                && material != 0
-                && c.material_surface_flags[at] & surface_flags::VERTEX_COLOR != 0;
-            let own = u32::from(reads_colours) | u32::from(tangents) << 1;
-            let key = at * 2 + usize::from(mirrored);
-            let Some(known) = self.ahead_of.get_mut(key) else {
-                continue;
-            };
-            if known[0] != serial {
-                if self.ahead_seen.len() == self.ahead_seen.capacity() {
-                    continue;
-                }
-                *known = [serial, 0];
-                self.ahead_seen.push(key as u32);
-            }
-            known[1] |= 1 << own;
         }
     }
 
-    /// The bins to come, from what [`Self::to_come`] noted: for each material and winding, the frame's bin of it (if
-    /// it has one) with each such mesh alone, and with them all; but the bin the frame draws, which is asked for.
+    /// Notes what a mesh with a surface of `material` and this winding carries that its bin is keyed by, drawn by its
+    /// clusters or to be ([`Self::bins_to_come`]).
+    fn carries(&mut self, material: u32, mirrored: bool, coloured: bool, tangents: bool, serial: u32) {
+        let key = material as usize * 2 + usize::from(mirrored);
+        let Some(known) = self.ahead_of.get_mut(key) else {
+            return;
+        };
+        if known[0] != serial {
+            // (never past its capacity, a place for each entry of `ahead_of`)
+            *known = [serial, 0];
+            self.ahead_seen.push(key as u32);
+        }
+        known[1] |= 1 << (u32::from(coloured) | u32::from(tangents) << 1);
+    }
+
+    /// The bins to come, from what [`Self::carries`] noted: for each material and winding, what any of its meshes
+    /// carry together; but the bin the frame draws, which is asked for.
     fn bins_to_come(&mut self, serial: u32) {
-        for i in 0..self.ahead_seen.len() {
-            let key = self.ahead_seen[i] as usize;
-            let owns = self.ahead_of[key][1];
+        /// One mesh with colours alone and one with tangents alone, and what the two carry together.
+        const APART: u32 = 1 << 1 | 1 << 2;
+        const TOGETHER: u32 = 1 << 3;
+        for &key in &self.ahead_seen {
+            let keyed = &mut self.ahead_of[key as usize][1];
+            // (of the four sets there are, those two alone make another together than one of them is)
+            if *keyed & APART == APART {
+                *keyed |= TOGETHER;
+            }
             let drawn = self
                 .bin_of
-                .get(key)
+                .get(key as usize)
                 .filter(|known| known[0] == serial)
-                .and_then(|known| self.bins.get(known[1] as usize))
-                .map(|bin| u32::from(bin.coloured) | u32::from(bin.tangents) << 1);
-            let now = drawn.unwrap_or(0);
-            let (mut keyed, mut all) = (0u32, now);
-            for own in 0..4 {
-                if owns & 1 << own != 0 {
-                    keyed |= 1 << (own | now);
-                    all |= own;
-                }
-            }
-            keyed |= 1 << all;
-            if drawn.is_some() {
-                keyed &= !(1 << now);
-            }
-            for carried in 0..4u32 {
-                if keyed & 1 << carried == 0 || self.ahead.len() == self.ahead.capacity() {
-                    continue;
-                }
-                self.ahead.push(Bin {
-                    material: (key / 2) as u32,
-                    mirrored: key & 1 != 0,
-                    coloured: carried & 1 != 0,
-                    tangents: carried & 2 != 0,
-                    flags: 0,
-                });
+                .and_then(|known| self.bins.get(known[1] as usize));
+            if let Some(bin) = drawn {
+                *keyed &= !(1 << (u32::from(bin.coloured) | u32::from(bin.tangents) << 1));
             }
         }
     }
@@ -795,8 +787,21 @@ pub fn cluster_views(frame: &FrameContext, out: &mut [u32; VIEWS_MOST]) -> usize
     count
 }
 
-/// Whether a matrix mirrors: the determinant of its three axes is negative (as `passes/cascades.rs` asks of a
-/// mesh's instances; a drawable's `MIRRORED` flag is not the host's to write, so it is not read).
+/// Whether drawable `row`, whose level 0 batch is `batch`, is drawn plain for good, whatever model its mesh names: the
+/// host flags none of these `CLUSTERED` (`frame/worldRows.ts`, "What draws plain on purpose"), and their mesh names a
+/// model for another renderer's sake. A member of an `LODGroup`, a static block's row or an HLOD proxy's, and a
+/// lightmapped batch's. (A renderer that refuses decals is one as well, and no column says so: its bins are asked for.)
+fn never_clustered(c: &Columns<'_>, row: usize, batch: usize) -> bool {
+    c.lod_group.get(row).is_some_and(|&group| group != 0)
+        || c.block.get(row).is_some_and(|&block| block != 0)
+        || c.batch_flags.get(batch).is_some_and(|&bits| bits & batch_flags::LIGHTMAP != 0)
+}
+
+/// Whether material row `material` multiplies by its meshes' vertex colours.
+fn reads_colours(c: &Columns<'_>, material: u32) -> bool {
+    material != 0 && c.material_surface_flags[material as usize] & surface_flags::VERTEX_COLOR != 0
+}
+
 /// The material row of surface `surface` of a batch whose materials are `count` rows from `base`: 0 (the default
 /// material) for a batch with none, and for a surface past them.
 fn material_of(c: &Columns<'_>, base: u32, count: usize, surface: usize) -> u32 {
@@ -817,6 +822,8 @@ fn composed(c: &Columns<'_>, material: u32) -> bool {
             && c.material_surface_flags[at] & surface_flags::CORE_COMPOSES != 0)
 }
 
+/// Whether a matrix mirrors: the determinant of its three axes is negative (as `passes/cascades.rs` asks of a
+/// mesh's instances; a drawable's `MIRRORED` flag is not the host's to write, so it is not read).
 fn mirrors(m: &[f32; 16]) -> bool {
     let det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9])
         + m[8] * (m[1] * m[6] - m[2] * m[5]);

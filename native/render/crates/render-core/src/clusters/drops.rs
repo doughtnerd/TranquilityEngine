@@ -16,9 +16,9 @@
 //! says the early phase's words from the early cut's answer and the late kind the late phase's from the late cut's: no
 //! count is said twice.
 //!
-//! **What a shadow plan leaves out** (the review's K66) is counted by the plan, not by a kernel, and said by
-//! [`SaidPlan`] under two ids past the counters' words ([`TEXT_SHADOW_VIEWS`], [`TEXT_SHADOW_SURFACES`]): once a
-//! World each, with the count.
+//! **What a plan leaves out** (the review's K66) is counted by the plan, not by a kernel, and said by [`SaidPlan`]
+//! under three ids past the counters' words ([`TEXT_SHADOW_VIEWS`], [`TEXT_SHADOW_SURFACES`], [`TEXT_SURFACES`]):
+//! once a World each, with the count.
 
 use core::ops::Range;
 
@@ -39,29 +39,33 @@ pub const LATE: Range<usize> = COUNTER_LATE_DROPPED_NODES..COUNTER_LATE_DROPPED_
 /// bin is one past `SHADOW_BINS_A_VIEW`, which cast nothing. [`SaidPlan`] says them.
 pub const TEXT_SHADOW_VIEWS: u32 = TEXT + COUNTERS_WORDS as u32;
 pub const TEXT_SHADOW_SURFACES: u32 = TEXT + COUNTERS_WORDS as u32 + 1;
+/// Surfaces of the frame's instances whose bin is one past `plan::BINS_A_FRAME`, which no view draws (FX37): the
+/// frame's plan's as well, said by [`SaidPlan`].
+pub const TEXT_SURFACES: u32 = TEXT + COUNTERS_WORDS as u32 + 2;
 
 /// The severity of an error a pass reports and goes on from.
 const SEVERITY_PASS: u8 = 1;
 
-/// What was last said of the two things a shadow plan leaves out ([`TEXT_SHADOW_VIEWS`],
-/// [`TEXT_SHADOW_SURFACES`]): each one's count; 0: not said in this World of the host's.
+/// What was last said of the three things a plan leaves out ([`TEXT_SHADOW_VIEWS`], [`TEXT_SHADOW_SURFACES`],
+/// [`TEXT_SURFACES`]): each one's count; 0: not said in this World of the host's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SaidPlan {
-    counts: [u32; 2],
+    counts: [u32; 3],
     world: SaidIn,
 }
 
 impl SaidPlan {
-    /// Says on `results`' error ring what this frame's shadow plan left out: `views` cascade rows and `surfaces`
-    /// casting surfaces (`shadow::Shadows::views_left_out`, `surfaces_without_bin`). Each is said **once a World**
-    /// of the host's, with its count, and again only when its count has doubled since: a plan leaves the same
-    /// out every frame, and a frame without it does not start it anew. Errors as [`Said::report`]'s (severity
-    /// "pass", [`Status::MemoryRefused`], `arg` the count). Allocates nothing.
-    pub fn report(&mut self, results: &mut Results, views: u32, surfaces: u32) {
+    /// Says on `results`' error ring what this frame's plan left out, in the ids' order: cascade rows, casting
+    /// surfaces (`shadow::Shadows::views_left_out`, `surfaces_without_bin`) and the views' surfaces
+    /// (`plan::Plan::surfaces_without_bin`). Each is said **once a World** of the host's, with its count, and again
+    /// only when its count has doubled since: a plan leaves the same out every frame, and a frame without it does
+    /// not start it anew. Errors as [`Said::report`]'s (severity "pass", [`Status::MemoryRefused`], `arg` the
+    /// count). Allocates nothing.
+    pub fn report(&mut self, results: &mut Results, left_out: [u32; 3]) {
         if self.world.moved(results) {
-            self.counts = [0; 2];
+            self.counts = [0; 3];
         }
-        for (which, count) in [views, surfaces].into_iter().enumerate() {
+        for (which, count) in left_out.into_iter().enumerate() {
             let said = &mut self.counts[which];
             if count != 0 && (*said == 0 || count / 2 >= *said) {
                 *said = count;
