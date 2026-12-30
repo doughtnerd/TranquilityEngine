@@ -10,11 +10,14 @@ import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { describe, expect, it, vi } from "vitest";
 import { COOKIE_LOOKUP, COOKIE_ROW_FLOATS, COOKIE_ROW_VEC4S, writeCookieRow } from "../render/lights/cookieRows";
-import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_COOKIE_ATLAS, VOLUMETRIC_COOKIES, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, gpuCellsSize, mediaPass, type FogMediaCode } from "../render/babylon/froxelPasses";
-import { FROXEL_LOOKUP } from "../render/babylon/froxelLookup";
+import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_COOKIE_ATLAS, VOLUMETRIC_COOKIES, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, type FogMediaCode } from "../render/fog/froxelMedia";
+import { VOLUMETRIC_GPU_SYSTEMS, gpuCellsSize } from "../render/volumetricGrid";
+import { VOLUMETRIC_PASSES, mediaPass } from "../render/babylon/froxelPasses";
+import { FROXEL_LOOKUP } from "../render/fog/froxelLookup";
 import { FogMediaBuilder, type FogMedia } from "../render/babylon/fogMedia";
 import { FOG_VOLUME_MAX, } from "../render/fogVolumes";
-import { FOG_VOLUME_VEC4S, heightFogShader } from "../render/babylon/heightFog";
+import { FOG_VOLUME_VEC4S } from "../render/fog/analyticFog";
+import { heightFogShader } from "../render/babylon/heightFog";
 import { planCameraPasses, type VolumetricLayout } from "../render/passPlan";
 import {
   SPHERE_TEXTURE,

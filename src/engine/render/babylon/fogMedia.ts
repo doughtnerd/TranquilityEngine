@@ -1,7 +1,7 @@
 /**
  * @internal The fog graphs volumetric fog runs (ADR 0676): the Fog's `material` and each FogVolume's, read as shader
  * graphs with the Fog target and compiled to KSL (`render/shaderGraph/fogGraph.ts`), joined into one `FogMediaCode` for
- * the froxel media pass (`froxelPasses.ts`), with the values of their properties.
+ * the froxel media pass (`fog/froxelMedia.ts`), with the values of their properties.
  *
  * A material names its graph (`"shader"` in a `.material.json`) and its property values (`properties`); a field may
  * also name a `.shadergraph.json` itself. Empty, missing, unreadable or not a fog graph: the built-in graph, and a
@@ -14,7 +14,7 @@ import { isShaderGraphPath, parseShaderGraph, propertyOverride, type GraphValue,
 import { srgbToLinear } from "../../core/colorSpace";
 import { linearColor, hash, type CompiledUniform } from "../shaderGraph/compile";
 import { FOG_GRAPH_BUILTIN, FOG_VOLUME_GRAPH_BUILTIN, builtinFogGraph, compileFogGraph, fogHelpersKsl, type CompiledFogGraph } from "../shaderGraph/fogGraph";
-import { FOG_GRAPH_MAX, type FogMediaCode } from "./froxelPasses";
+import { FOG_GRAPH_MAX, type FogMediaCode } from "../fog/froxelMedia";
 
 /** A uniform the media pass binds for a graph's property: its name, its size in floats, its value now. */
 export interface FogGraphUniform {

@@ -4,7 +4,7 @@
  * of a 2D atlas, where the depth slices lie, the per-frame jitter within a froxel, a camera's matrices packed the way the froxel shaders read them, and the binning of fog particle spheres into
  * the grid's screen tiles. Pure maths; the Babylon module (`babylon/volumetricFog.ts`) calls it and runs the passes.
  *
- * Conventions (the shaders, `babylon/froxelLookup.ts` and `babylon/froxelPasses.ts`, use the same):
+ * Conventions (the shaders, `fog/froxelLookup.ts`, `fog/froxelShaders.ts` and `fog/froxelMedia.ts`, use the same):
  * - A camera is a world-to-view matrix (left-handed, +Z forward: view depth is `z`) and a projection whose clip
  *   position is `x_c = P0·x + P8·z + P12`, `y_c = P5·y + P9·z + P13`, `w_c = P11·z + P15` (Babylon's matrices, perspective
  *   or orthographic, centred or not); `uv = (x_c, y_c) / w_c · 0.5 + 0.5`.

@@ -937,7 +937,7 @@ export const NODES: readonly NodeDef[] = [
     emit: () => ({ color: "s0.xyz", density: "s0.w", noise: "s2.x", noiseScale: "s2.y", wind: "s3.xyz" }),
   },
   {
-    // ADR 0110's density at a point (`heightFog.ts`'s mycoHeightFogDensity): zero while the Fog's height fog is off.
+    // ADR 0110's density at a point (`fog/analyticFog.ts`'s mycoHeightFogDensity): zero while the Fog's height fog is off.
     type: "heightFog",
     title: "Height Fog",
     category: "Fog",
@@ -948,7 +948,7 @@ export const NODES: readonly NodeDef[] = [
     emit: (c) => ({ density: `(max(0.0, s1.x) * exp(-max(1e-4, s1.z) * max(0.0, ${c.in.position}.y - s1.y)))` }),
   },
   {
-    // ADR 0672's profile in a volume's unit sphere (`heightFog.ts`'s mycoFogVolumeDensityAt): 1 − falloff·r² inside, 0 outside.
+    // ADR 0672's profile in a volume's unit sphere (`fog/analyticFog.ts`'s mycoFogVolumeDensityAt): 1 − falloff·r² inside, 0 outside.
     type: "fogVolumeShape",
     title: "Fog Volume Shape",
     category: "Fog",

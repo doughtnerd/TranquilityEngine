@@ -12,10 +12,10 @@ export const MANY_LIGHTS_FROXELS = "mycoManyFroxels";
 const FROXELS = MANY_LIGHTS_FROXELS;
 
 /**
- * The froxel ratio at a world point (T29, KSL): the point in volumetric fog's grid (`froxelLookup.ts`'s `mycoFroxelUv`
+ * The froxel ratio at a world point (T29, KSL): the point in volumetric fog's grid (`fog/froxelLookup.ts`'s `mycoFroxelUv`
  * and `mycoFroxelSliceOf`, from the fog's view rows `r0`…`r2`, projection terms and `info` = (slices, start, end)), then
  * the volume's alpha between its two nearest slices (`shape` = its columns, rows, slices and tiles across; `atlas` its
- * texture's width and height), as the media pass reads it (`froxelPasses.ts`'s `mycoVolManyLightsAt`).
+ * texture's width and height), as the media pass reads it (`fog/froxelMedia.ts`'s `mycoVolManyLightsAt`).
  */
 export const MANY_LIGHTS_FROXEL = shaderSource(/* KSL */ `
 TEXTURE2D(${FROXELS});

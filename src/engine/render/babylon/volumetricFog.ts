@@ -25,8 +25,8 @@
  * opaque ones skip their own fog meanwhile (pass 4 applies it once).
  *
  * The grid's maths (slices, atlas layout, binning) is `render/volumetricGrid.ts`; the shader maths is KSL
- * (ADR 0250), with the lookup shared with the hook in `froxelLookup.ts` and the fog densities with the analytic fog in
- * `heightFog.ts`. The frame graph only adds a camera's tasks (`BabylonVolumetricView`) and calls `prepare` each frame;
+ * (ADR 0250), with the lookup shared with the hook in `fog/froxelLookup.ts` and the fog densities with the analytic fog in
+ * `fog/analyticFog.ts`. The frame graph only adds a camera's tasks (`BabylonVolumetricView`) and calls `prepare` each frame;
  * the fog feature (`fog.ts`) sets the World's settings (`setVolumetricFog`); the renderer hands the lighting rig's sun to
  * the frame graph.
  *
@@ -101,13 +101,18 @@ import { COOKIE_ROW_FLOATS } from "./cookieLights";
 import { ambientRadiance } from "./fogLight";
 import { sceneProbeVolumes } from "./probeVolumePlugin";
 import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
-import { FROXEL_ATLAS } from "./froxelLookup";
+import { FROXEL_ATLAS } from "../fog/froxelLookup";
 import { ViewportScale } from "./viewportScale";
-import { FOG_GRAPH_VOLUME_VEC4S, MEDIA_DEFINES, VOLUMETRIC_COOKIE_ATLAS, VOLUMETRIC_COOKIES, VOLUMETRIC_GPU_SAMPLERS, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, VOLUMETRIC_INTEGRATE_WGSL, VOLUMETRIC_PROBE_SAMPLERS, gpuCellsSize, mediaPass, type PassShader } from "./froxelPasses";
+import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_COOKIE_ATLAS, VOLUMETRIC_COOKIES, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PROBE_SAMPLERS } from "../fog/froxelMedia";
+import { MEDIA_DEFINES } from "../fog/analyticFog";
+import { VOLUMETRIC_GPU_SAMPLERS, VOLUMETRIC_INTEGRATE_WGSL } from "../fog/froxelShaders";
+import { VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, gpuCellsSize } from "../volumetricGrid";
+import { VOLUMETRIC_PASSES, mediaPass, type PassShader } from "./froxelPasses";
 import type { FogMedia } from "./fogMedia";
 import type { VolumetricSampling } from "../components";
 import { FOG_VOLUME_MAX } from "../fogVolumes";
-import { VOLUMETRIC_VIEW_FLOATS, bindFogMedia, setVolumetricFogOn, setVolumetricView } from "./heightFog";
+import { VOLUMETRIC_VIEW_FLOATS } from "../fog/froxelLookup";
+import { bindFogMedia, setVolumetricFogOn, setVolumetricView } from "./heightFog";
 import { VSM_RECEIVER_BINDINGS } from "../vsm/receiver";
 import { virtualShadowMaterialState } from "./virtualShadowMaterial";
 import type { ManyLightsVolume, ManyLightsVolumeGrid } from "../manyLights/index";
@@ -149,7 +154,7 @@ export interface VolumetricFogSettings {
   time: number;
   /** The Fog's graph values `s0`…`s3` (16 floats; ADR 0676's layout). */
   fog: Float32Array;
-  /** Fog volumes for the graphs, `FOG_GRAPH_VOLUME_VEC4S` vec4s each (`froxelPasses.ts`), and how many. */
+  /** Fog volumes for the graphs, `FOG_GRAPH_VOLUME_VEC4S` vec4s each (`fog/froxelMedia.ts`), and how many. */
   volumes: Float32Array;
   volumeCount: number;
 }
@@ -691,7 +696,7 @@ export class BabylonVolumetricView {
 
 /**
  * ADR 0785 §2.4: the fog lights' cookies, where the media pass's shader declares the table and the atlas (the froxel read
- * itself is `froxelPasses.ts`'s, T22: it reads light i's row at `VOLUMETRIC_COOKIES[i × COOKIE_ROW_VEC4S + k]` with
+ * itself is `fog/froxelMedia.ts`'s, T22: it reads light i's row at `VOLUMETRIC_COOKIES[i × COOKIE_ROW_VEC4S + k]` with
  * `COOKIE_LOOKUP`, kind 0 none). A shader without them is left alone.
  */
 function bindCookies(effect: Effect, fs: VolumetricFogSettings | undefined, none: BaseTexture): void {
@@ -966,7 +971,7 @@ class VolumetricFogTask extends FrameGraphTask {
   }
 
   /**
-   * ADR 0783 T28: the many-lights froxel volume and its layout (`froxelPasses.ts`'s `mycoVolManyLights`), on while there
+   * ADR 0783 T28: the many-lights froxel volume and its layout (`fog/froxelMedia.ts`'s `mycoVolManyLights`), on while there
    * is one this frame; else off (the nearest lights' loop) with a placeholder bound in its place.
    */
   private bindManyLights(effect: Effect): void {

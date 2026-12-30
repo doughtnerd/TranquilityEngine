@@ -27,7 +27,7 @@ import { setFogVolumes, setHeightFog, type FogVolumeState } from "./heightFog";
 import type { LightingContributions } from "./lighting";
 import { hasSceneFrame } from "./sceneDepthRegistry";
 import { COOKIE_ROW_FLOATS, cookieOf, cookieTable } from "./cookieLights";
-import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S } from "./froxelPasses";
+import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S } from "../fog/froxelMedia";
 import { FogMediaBuilder } from "./fogMedia";
 import { emptyFogGraphValues, setVolumetricFog, type VolumetricFogSettings } from "./volumetricFog";
 import { renderSpace } from "../renderOrigin";
