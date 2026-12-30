@@ -6,6 +6,13 @@
  * renderer reads it for its main view and asks `select(view)` for its other views; occlusion runs per view after
  * selection (`occlusion/pass.ts`). Not public API. ADR 0553 splits the stage into these three parts.
  *
+ * **A World the core frame draws** (ADR 0834; K74): the render core selects for it, and `LODGroup`'s reads ask the core
+ * first (`coreAnswer.ts`). So the run after propagation is not made while the core has an answer for the World; it is
+ * before the core's first answer, and again once the answer is gone (the surface disposed, the core started again).
+ * What still asks the service meanwhile (a group with no `MeshRenderer` the core has rows for, such as one of skinned
+ * meshes alone; the Inspector's occlusion role) has it select then, at most once a propagation (`catchUp`); the
+ * animation gather brings it up to date itself (`update`). With no such reader a frame costs one lookup.
+ *
  * **Slots.** Every enabled member (a `MeshRenderer`, or a plugin's registered member type) has a renderer slot, stable
  * while it stays enabled; `slotOf` gives it, and each `VisibilityResult`'s arrays are indexed by it. A member outside
  * any group draws LOD0 and is hidden only when off-screen. A member's level byte is its group's level: each of its
@@ -24,6 +31,7 @@ import type { World } from "../../core/World";
 import { _registerWorldService, _startWorldService, _worldServiceOf, _worldServiceStarting } from "../../core/worldServices";
 import { Graphics } from "../Graphics";
 import { Camera, LODGroup, MeshRenderer } from "../components";
+import { coreVisibilityOf } from "./coreAnswer";
 import { VisibilityMembership } from "./membership";
 import { followLevels, SelectionState, screenHeightOf, selectLevels, type SelectionGroups, type SelectionOut } from "./select";
 import { LOD_CULLED, type LodMember, type LodVisibility, type ViewKey, type VisibilityResult, type VisibilityStats, type VisibilityView } from "./types";
@@ -109,6 +117,8 @@ export class VisibilityService {
   /** The level preview as the selection reads it, refilled (`previewOf`). */
   private readonly preview = { group: 0, level: 0 };
   private generation = 0;
+  /** A propagation's run was left out (`propagated`) and nothing has selected for the main camera since. */
+  private behind = false;
   private mainEntry: ViewEntry | null = null;
   private readonly removeHook: () => void;
   /** The editor's level preview (ADR 0542 §7): applied to scene views only. */
@@ -145,14 +155,31 @@ export class VisibilityService {
       entryAt: (index) => scene.entryAt(index),
       memberOf: (member) => scene.memberOf(member),
     };
-    this.removeHook = world._afterPropagation(() => this.update());
+    this.removeHook = world._afterPropagation(() => this.propagated());
   }
 
   /**
-   * Bring members, groups and bounds up to date and select for the main camera. Runs after each transform propagation;
-   * callers that need this frame's result before it (the animation gather) may call it themselves.
+   * After each transform propagation: `update`, or, in a World the core frame answers for, nothing until a reader asks.
+   * The frame is counted all the same: views expire and a worker's occlusion answer ages by frames, read or not.
+   */
+  private propagated(): void {
+    if (coreVisibilityOf(this.world) === null) return this.update();
+    this.generation++;
+    this.behind = true;
+  }
+
+  /** The run the last propagation left out, for a reader of its result. */
+  private catchUp(): void {
+    if (this.behind) this.update();
+  }
+
+  /**
+   * Bring members, groups and bounds up to date and select for the main camera. Runs after each transform propagation
+   * (but see the file's header for a World the core frame draws); callers that need this frame's result before it (the
+   * animation gather) may call it themselves.
    */
   update(): void {
+    this.behind = false;
     this.gather();
     const camera = mainCamera(this.world);
     if (!camera) {
@@ -166,6 +193,7 @@ export class VisibilityService {
 
   /** The main camera's result this frame, or null without an enabled camera. */
   get main(): VisibilityResult | null {
+    this.catchUp();
     return this.mainEntry?.result ?? null;
   }
 
@@ -175,6 +203,7 @@ export class VisibilityService {
    * view it is drawn for, which a view with `levelsFrom: "parent"` takes its levels from (ADR 0801).
    */
   select(view: VisibilityView, parent: VisibilityResult | null = null): VisibilityResult {
+    this.catchUp();
     const main = this.mainEntry;
     if (main && main.generation === this.generation && sameView(main, view)) {
       this.rendered = true;
@@ -280,6 +309,7 @@ export class VisibilityService {
 
   /** A group's level for the main camera: 0 without a camera or before its first frame, -1 when LOD-culled. */
   levelOf(group: LODGroup): number {
+    this.catchUp();
     const e = this.scene.groupOf(group);
     const main = this.mainEntry;
     if (!e || !main || e.index >= main.groupOut.levels.length) return 0;
@@ -289,6 +319,7 @@ export class VisibilityService {
 
   /** Why a group is or isn't drawn for the main camera: `"drawn"` without a camera or before its first frame. */
   visibilityOf(group: LODGroup): LodVisibility {
+    this.catchUp();
     const e = this.scene.groupOf(group);
     const main = this.mainEntry;
     if (!e || !main || e.index >= main.groupOut.levels.length) return "drawn";
@@ -357,6 +388,7 @@ export class VisibilityService {
    * only and why. The width test uses the last view occlusion ran for; before any, it passes.
    */
   occlusionRoleOf(member: LodMember): EffectiveOcclusionRole {
+    this.catchUp();
     return this.occlusion.roleOf(member, this.scene.memberOf(member) ?? null);
   }
 
