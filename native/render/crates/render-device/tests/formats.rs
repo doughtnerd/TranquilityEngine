@@ -103,7 +103,11 @@ fn a_compressed_format_is_the_device_s_only_with_its_family_s_feature() {
 fn a_block_has_its_format_s_sides_and_bytes() {
     use TextureFormat::*;
     let table = [
+        (R8Unorm, [1, 1], Some(1)),
+        (Depth16Unorm, [1, 1], Some(2)),
         (Rgba8Unorm, [1, 1], Some(4)),
+        (Rgba16Float, [1, 1], Some(8)),
+        (Depth24PlusStencil8, [1, 1], None),
         (Rg11b10Ufloat, [1, 1], Some(4)),
         (Rgb9e5Ufloat, [1, 1], Some(4)),
         (Rg32Uint, [1, 1], Some(8)),

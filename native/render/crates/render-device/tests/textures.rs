@@ -162,6 +162,27 @@ fn cubes_are_viewed_as_an_array_one_at_a_time_and_a_face_at_a_time() {
 }
 
 #[test]
+fn a_layer_a_range_and_a_level_are_viewed_inside_their_texture() {
+    let array = target(TextureDimension::D2, 4);
+    let seen = |desc: &TextureViewDesc<'_>| view_check(desc, &array);
+    for layer in 0..4 {
+        assert_eq!(seen(&TextureViewDesc::layer("shadow", layer)), Ok(()));
+    }
+    assert_eq!(seen(&TextureViewDesc::layers("shadow", 1, 3)), Ok(()));
+    assert_eq!(seen(&TextureViewDesc::layers("shadow", 0, 0)), Ok(()));
+    assert_eq!(seen(&TextureViewDesc::layer_mip("chain", 0, 2)), Ok(()));
+    let past = Err(ViewRule::Range);
+    assert_eq!(seen(&TextureViewDesc::layer("shadow", 4)), past);
+    assert_eq!(seen(&TextureViewDesc::layers("shadow", 2, 3)), past);
+    assert_eq!(seen(&TextureViewDesc::layer_mip("chain", 0, 3)), past);
+    let wide = TextureViewDesc {
+        layer_count: 2,
+        ..TextureViewDesc::layer("shadow", 0)
+    };
+    assert_eq!(seen(&wide), Err(ViewRule::Shape));
+}
+
+#[test]
 fn a_volume_is_viewed_whole_and_as_nothing_else() {
     let volume = target(TextureDimension::D3, 24);
     let seen = |desc: &TextureViewDesc<'_>| view_check(desc, &volume);

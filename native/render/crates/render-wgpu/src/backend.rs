@@ -41,8 +41,14 @@
 //! `maxBufferSize` (task FX25); one there is no memory for is the browser's to say, later:
 //! to the scope it was made in ([`Device::scope_open`], task Q34), or, out of one, as an uncaptured error.
 //!
+//! So are a texture, a view, a bind-group layout and a copy of a region ([`Device::texture_copy_region`]) to the rules
+//! `render_device::{textures, layouts}` name (CM4, task S1): a format this GPU has not, a use its format has not, a
+//! storage texture's format, dimension and stages, the textures a stage sees. A pipeline whose layouts together show a
+//! stage more textures than [`Caps::max_sampled_textures`] or [`Caps::max_storage_textures`] is `Failed`, with the rule
+//! as its error.
+//!
 //! What the browser still validates, at the pass's end or the submit, and reports only as an uncaptured error (the
-//! device owner on the host counts those): a bind-group layout's own limits, a draw or dispatch with no pipeline set, a
+//! device owner on the host counts those): a bind-group layout's other limits (buffers, samplers, dynamic ones), a draw or dispatch with no pipeline set, a
 //! bind group that does not match the pipeline's layout, a binding smaller than its shader's variable where the layout
 //! states no minimum, dynamic offsets (how many, their alignment and range), what a pass both writes and reads, and an
 //! indirect draw's arguments (their first instance must be 0 without `indirect-first-instance`; WebGPU checks the
@@ -57,8 +63,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
 use render_device::groups::{group_check, Bound, BoundTexture, GroupLimits, SamplerKind};
+use render_device::layouts::{layout_check, stages_check};
+use render_device::textures::{texture_check, view_check, view_levels};
 use render_device::{
-    buffer_usage, indirect_check, shader_stage, storage_binding_valid, texture_usage, AddressMode,
+    buffer_usage, indirect_check, shader_stage, texture_usage, AddressMode, AstcBlock,
     BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry, BindGroupLayoutId,
     BindingResource, BindingType, Blend, BlendFactor, BufferCopy, BufferDesc, BufferId, BufferShape, Caps,
     ColorLoad, CompareFunction, ComputeCommand, ComputePassDesc, ComputePipelineDesc,
@@ -68,8 +76,8 @@ use render_device::{
     SamplerBinding, SamplerDesc, SamplerId, ScopeAnswer, ScopeId, ShaderDesc, ShaderId, SurfaceDesc,
     SurfaceId,
     TextureAspect, TextureCopy, TextureDesc, TextureDimension, TextureFormat, TextureId,
-    TextureSampleType, TextureViewDesc, TextureViewDimension, TextureViewId, TextureWrite,
-    Timestamp, Topology, VertexFormat, VertexStep, DISPATCH_INDIRECT_BYTES,
+    TextureRegion, TextureRegionCopy, TextureSampleType, TextureViewDesc, TextureViewDimension,
+    TextureViewId, TextureWrite, Timestamp, Topology, VertexFormat, VertexStep, DISPATCH_INDIRECT_BYTES,
     DRAW_INDEXED_INDIRECT_BYTES, DRAW_INDIRECT_BYTES,
 };
 use wasm_bindgen::{JsCast, JsValue};
@@ -106,6 +114,8 @@ struct View {
     /// What a bind group's binding is held to ([`group_check`]).
     dimension: TextureViewDimension,
     aspect: TextureAspect,
+    /// The mip levels it shows.
+    levels: u32,
 }
 
 /// A bind-group layout, with the entries its groups are held to ([`group_check`]).
@@ -347,9 +357,8 @@ impl WgpuDevice {
             .contains(wgpu::Features::TIMESTAMP_QUERY)
             .then(|| Timing::new(&device));
         // Asked for with every other feature the adapter has: `R32Float` filters where this is set.
-        let float32_filterable = device
-            .features()
-            .contains(wgpu::Features::FLOAT32_FILTERABLE);
+        let features = device.features();
+        let float32_filterable = features.contains(wgpu::Features::FLOAT32_FILTERABLE);
         let lost = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&lost);
         device
@@ -364,6 +373,15 @@ impl WgpuDevice {
                 max_texture_size: limits.max_texture_dimension_2d,
                 max_array_layers: limits.max_texture_array_layers,
                 float32_filterable,
+                max_texture_size_3d: limits.max_texture_dimension_3d,
+                max_sampled_textures: limits.max_sampled_textures_per_shader_stage,
+                max_storage_textures: limits.max_storage_textures_per_shader_stage,
+                rg11b10_renderable: features.contains(wgpu::Features::RG11B10UFLOAT_RENDERABLE),
+                texture_compression_bc: features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC),
+                texture_compression_etc2: features
+                    .contains(wgpu::Features::TEXTURE_COMPRESSION_ETC2),
+                texture_compression_astc: features
+                    .contains(wgpu::Features::TEXTURE_COMPRESSION_ASTC),
             },
             // Never 0, and never a number an earlier device had: the count only goes up.
             epoch: EPOCHS
@@ -442,6 +460,12 @@ impl WgpuDevice {
         self.lost.load(Ordering::Relaxed)
     }
 
+    /// The error of a call that breaks the rule `says` words ([`Device::refusal`] answers it).
+    fn refuse(&self, says: &'static str) -> DeviceError {
+        self.refused.set(Some(says));
+        DeviceError::BadDescriptor
+    }
+
     /// Begins a call that uses the device: what the last one was refused for is over, and on a lost device it is
     /// refused.
     fn alive(&self) -> DeviceResult<()> {
@@ -476,24 +500,53 @@ fn label(text: &str) -> Option<&str> {
     (!text.is_empty()).then_some(text)
 }
 
+/// `$value` of `$from` as the variant of `$into` with the same name, or `$other`.
+macro_rules! same_name {
+    ($value:expr, $from:ident => $into:path { $($name:ident),* $(,)? }, $($rest:tt)*) => {{
+        use $into as Into;
+        match $value {
+            $($from::$name => Into::$name,)*
+            $($rest)*
+        }
+    }};
+}
+
+fn astc_block(block: AstcBlock) -> wgpu::AstcBlock {
+    same_name!(block, AstcBlock => wgpu::AstcBlock {
+        B4x4, B5x4, B5x5, B6x5, B6x6, B8x5, B8x6,
+        B8x8, B10x5, B10x6, B10x8, B10x10, B12x10, B12x12,
+    },)
+}
+
 fn format(format: TextureFormat) -> DeviceResult<wgpu::TextureFormat> {
-    Ok(match format {
-        TextureFormat::R8Unorm => wgpu::TextureFormat::R8Unorm,
-        TextureFormat::Rgba8Unorm => wgpu::TextureFormat::Rgba8Unorm,
-        TextureFormat::Rgba8UnormSrgb => wgpu::TextureFormat::Rgba8UnormSrgb,
-        TextureFormat::Bgra8Unorm => wgpu::TextureFormat::Bgra8Unorm,
-        TextureFormat::Bgra8UnormSrgb => wgpu::TextureFormat::Bgra8UnormSrgb,
-        TextureFormat::R16Float => wgpu::TextureFormat::R16Float,
-        TextureFormat::Rg16Float => wgpu::TextureFormat::Rg16Float,
-        TextureFormat::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
-        TextureFormat::R32Float => wgpu::TextureFormat::R32Float,
-        TextureFormat::Depth16Unorm => wgpu::TextureFormat::Depth16Unorm,
-        TextureFormat::Depth24Plus => wgpu::TextureFormat::Depth24Plus,
-        TextureFormat::Depth24PlusStencil8 => wgpu::TextureFormat::Depth24PlusStencil8,
-        TextureFormat::Depth32Float => wgpu::TextureFormat::Depth32Float,
+    Ok(same_name!(format, TextureFormat => wgpu::TextureFormat {
+        R8Unorm, Rgba8Unorm, Rgba8UnormSrgb,
+        Bgra8Unorm, Bgra8UnormSrgb, R16Float,
+        Rg16Float, Rgba16Float, R32Float,
+        Depth16Unorm, Depth24Plus, Depth24PlusStencil8,
+        Depth32Float, Rg11b10Ufloat, Rgb9e5Ufloat,
+        R32Uint, Rg32Uint, Rgba16Uint,
+        Rgba32Uint, Bc1RgbaUnorm, Bc1RgbaUnormSrgb,
+        Bc2RgbaUnorm, Bc2RgbaUnormSrgb, Bc3RgbaUnorm,
+        Bc3RgbaUnormSrgb, Bc4RUnorm, Bc4RSnorm,
+        Bc5RgUnorm, Bc5RgSnorm, Bc6hRgbUfloat,
+        Bc6hRgbFloat, Bc7RgbaUnorm, Bc7RgbaUnormSrgb,
+        Etc2Rgb8Unorm, Etc2Rgb8UnormSrgb, Etc2Rgb8A1Unorm,
+        Etc2Rgb8A1UnormSrgb, Etc2Rgba8Unorm, Etc2Rgba8UnormSrgb,
+        EacR11Unorm, EacR11Snorm, EacRg11Unorm,
+        EacRg11Snorm,
+    },
+        TextureFormat::Astc { block, srgb } => wgpu::TextureFormat::Astc {
+            block: astc_block(block),
+            channel: if srgb {
+                wgpu::AstcChannel::UnormSrgb
+            } else {
+                wgpu::AstcChannel::Unorm
+            },
+        },
         // `TextureFormat` is non-exhaustive: a format added to the interface is refused until it is mapped here.
         _ => return Err(DeviceError::BadDescriptor),
-    })
+    ))
 }
 
 /// The interface's texture uses are WebGPU's bits, and so are wgpu's for these five.
@@ -614,8 +667,8 @@ fn compare(function: CompareFunction) -> wgpu::CompareFunction {
     }
 }
 
-fn binding_type(ty: BindingType) -> wgpu::BindingType {
-    match ty {
+fn binding_type(ty: BindingType) -> DeviceResult<wgpu::BindingType> {
+    Ok(match ty {
         BindingType::UniformBuffer {
             dynamic_offset,
             min_size,
@@ -654,7 +707,15 @@ fn binding_type(ty: BindingType) -> wgpu::BindingType {
             view_dimension: view_dimension(dimension),
             multisampled,
         },
-    }
+        BindingType::StorageTexture {
+            format: stored,
+            dimension,
+        } => wgpu::BindingType::StorageTexture {
+            access: wgpu::StorageTextureAccess::WriteOnly,
+            format: format(stored)?,
+            view_dimension: view_dimension(dimension),
+        },
+    })
 }
 
 fn vertex_format(format: VertexFormat) -> wgpu::VertexFormat {
@@ -745,17 +806,16 @@ fn copy_target(texture: &Texture) -> CopyTarget {
     }
 }
 
-/// One end of a copy: layer `layer` of level `mip` of `texture`, from its corner, every aspect (what WebGPU asks of
-/// a depth format's copy).
-fn copy_end(texture: &Texture, mip: u32, layer: u32) -> wgpu::TexelCopyTextureInfo<'_> {
+/// One end of a copy: level `mip` of `texture` from `origin`, every aspect (what WebGPU asks of a depth format's copy).
+fn copy_end(
+    texture: &Texture,
+    mip: u32,
+    [x, y, z]: [u32; 3],
+) -> wgpu::TexelCopyTextureInfo<'_> {
     wgpu::TexelCopyTextureInfo {
         texture: &texture.texture,
         mip_level: mip,
-        origin: wgpu::Origin3d {
-            x: 0,
-            y: 0,
-            z: layer,
-        },
+        origin: wgpu::Origin3d { x, y, z },
         aspect: wgpu::TextureAspect::All,
     }
 }
@@ -878,7 +938,8 @@ impl Device for WgpuDevice {
         self.epoch
     }
 
-    /// The rule a bind group broke: the one call this device says more of than its error.
+    /// The rule a buffer, a texture, a view, a bind-group layout, a bind group or a copy of a region broke: the calls
+    /// this device says more of than their error.
     fn refusal(&self) -> Option<&'static str> {
         self.refused.get()
     }
@@ -955,8 +1016,7 @@ impl Device for WgpuDevice {
         self.alive()?;
         // the browser would answer a buffer all the same, and drop each submit that uses it
         if let Some(rule) = checks::buffer_refusal(desc.size, desc.usage, self.buffer_most) {
-            self.refused.set(Some(rule));
-            return Err(DeviceError::BadDescriptor);
+            return Err(self.refuse(rule));
         }
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: label(desc.label),
@@ -989,10 +1049,8 @@ impl Device for WgpuDevice {
 
     fn texture_create(&mut self, desc: &TextureDesc<'_>) -> DeviceResult<TextureId> {
         self.alive()?;
-        if desc.width == 0 || desc.height == 0 || desc.depth_or_layers == 0 || desc.mip_levels == 0
-        {
-            return Err(DeviceError::BadDescriptor);
-        }
+        // the browser would answer an invalid texture all the same, and throw at a format whose feature it has not
+        texture_check(desc, &self.caps).map_err(|rule| self.refuse(rule.says()))?;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: label(desc.label),
             size: wgpu::Extent3d {
@@ -1031,9 +1089,8 @@ impl Device for WgpuDevice {
     ) -> DeviceResult<()> {
         self.alive()?;
         let texture = self.textures.get(texture.0).ok_or(DeviceError::BadHandle)?;
-        let texel = checks::texel_bytes(texture.format).ok_or(DeviceError::BadDescriptor)?;
         if !checks::texture_region_fits(&copy_target(texture), write)
-            || !checks::texture_write_fits(texel, write, data.len())
+            || !checks::texture_write_fits(texture.format, write, data.len())
         {
             return Err(DeviceError::BadDescriptor);
         }
@@ -1068,13 +1125,9 @@ impl Device for WgpuDevice {
     ) -> DeviceResult<TextureViewId> {
         self.alive()?;
         let entry = self.textures.get(texture.0).ok_or(DeviceError::BadHandle)?;
-        let layers = match entry.texture.dimension() {
-            wgpu::TextureDimension::D3 => 1,
-            _ => entry.texture.depth_or_array_layers(),
-        };
-        if !checks::view_fits(entry.texture.mip_level_count(), layers, desc) {
-            return Err(DeviceError::BadDescriptor);
-        }
+        let of = copy_target(entry);
+        // the browser would answer a view all the same, and refuse the pass that draws with it
+        view_check(desc, &of).map_err(|rule| self.refuse(rule.says()))?;
         let view = entry.texture.create_view(&wgpu::TextureViewDescriptor {
             label: label(desc.label),
             dimension: Some(view_dimension(desc.dimension)),
@@ -1090,6 +1143,7 @@ impl Device for WgpuDevice {
             texture: texture.0,
             dimension: desc.dimension,
             aspect: desc.aspect,
+            levels: view_levels(desc, &of),
         };
         match self.views.insert(entry) {
             Some(id) => Ok(TextureViewId(id)),
@@ -1242,24 +1296,17 @@ impl Device for WgpuDevice {
         desc: &BindGroupLayoutDesc<'_>,
     ) -> DeviceResult<BindGroupLayoutId> {
         self.alive()?;
-        // WebGPU refuses a read-write storage buffer seen from the vertex stage; refused here, by name.
-        if !desc
-            .entries
-            .iter()
-            .all(|entry| storage_binding_valid(&entry.ty, entry.visibility))
-        {
-            return Err(DeviceError::BadDescriptor);
-        }
-        let entries: Vec<wgpu::BindGroupLayoutEntry> = desc
-            .entries
-            .iter()
-            .map(|entry| wgpu::BindGroupLayoutEntry {
+        // what the shaders write, and the textures a stage sees: the browser would answer a layout all the same
+        layout_check(desc.entries, &self.caps).map_err(|rule| self.refuse(rule.says()))?;
+        let mut entries = Vec::with_capacity(desc.entries.len());
+        for entry in desc.entries {
+            entries.push(wgpu::BindGroupLayoutEntry {
                 binding: entry.binding,
                 visibility: shader_stages(entry.visibility),
-                ty: binding_type(entry.ty),
+                ty: binding_type(entry.ty)?,
                 count: None,
-            })
-            .collect();
+            });
+        }
         let layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1326,6 +1373,7 @@ impl Device for WgpuDevice {
                             format: of.format,
                             usage: of.usage,
                             samples: of.samples,
+                            levels: view.levels,
                         }),
                     };
                     (wgpu::BindingResource::TextureView(resource), held)
@@ -1344,10 +1392,8 @@ impl Device for WgpuDevice {
             });
         }
         // the browser would answer a group all the same, and drop each submit that uses it
-        group_check(&layout.entries, &bound, &self.group_limits).map_err(|rule| {
-            self.refused.set(Some(rule.says()));
-            DeviceError::BadDescriptor
-        })?;
+        group_check(&layout.entries, &bound, &self.group_limits)
+            .map_err(|rule| self.refuse(rule.says()))?;
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: label(desc.label),
             layout: &layout.layout,
@@ -1381,6 +1427,14 @@ impl Device for WgpuDevice {
         for layout in desc.layouts {
             let held = self.layouts.get(layout.0).ok_or(DeviceError::BadHandle)?;
             group_layouts.push(Some(&held.layout));
+        }
+        // more textures than a stage may see, over all the layouts: failed by the rule's name, as the null device's is,
+        // and never asked for (the browser answers an invalid pipeline layout as if it were one)
+        let entries = desc.layouts.iter().filter_map(|layout| self.layouts.get(layout.0));
+        let entries = entries.flat_map(|layout| &layout.entries);
+        if let Err(rule) = stages_check(entries, &self.caps) {
+            let id = self.pipelines.insert(Pipeline::Failed(rule.says().to_string()));
+            return id.map(PipelineId).ok_or(DeviceError::OutOfMemory);
         }
         let layout = self
             .device
@@ -1540,6 +1594,13 @@ impl Device for WgpuDevice {
         for layout in desc.layouts {
             let held = self.layouts.get(layout.0).ok_or(DeviceError::BadHandle)?;
             group_layouts.push(Some(&held.layout));
+        }
+        // as a render pipeline's
+        let entries = desc.layouts.iter().filter_map(|layout| self.layouts.get(layout.0));
+        let entries = entries.flat_map(|layout| &layout.entries);
+        if let Err(rule) = stages_check(entries, &self.caps) {
+            let id = self.kernels.insert(Kernel::Failed(rule.says().to_string()));
+            return id.map(ComputePipelineId).ok_or(DeviceError::OutOfMemory);
         }
         let layout = self
             .device
@@ -1982,12 +2043,45 @@ impl Device for WgpuDevice {
             .get_mut(encoder.0)
             .ok_or(DeviceError::BadHandle)?;
         encoder.copy_texture_to_texture(
-            copy_end(source, copy.source_mip, copy.source_layer),
-            copy_end(destination, copy.destination_mip, copy.destination_layer),
+            copy_end(source, copy.source_mip, [0, 0, copy.source_layer]),
+            copy_end(
+                destination,
+                copy.destination_mip,
+                [0, 0, copy.destination_layer],
+            ),
             wgpu::Extent3d {
                 width,
                 height,
                 depth_or_array_layers: copy.layers,
+            },
+        );
+        Ok(())
+    }
+
+    fn texture_copy_region(
+        &mut self,
+        encoder: EncoderId,
+        copy: &TextureRegionCopy,
+    ) -> DeviceResult<()> {
+        self.alive()?;
+        let end = |region: &TextureRegion| self.textures.get(region.texture.0);
+        let source = end(&copy.source).ok_or(DeviceError::BadHandle)?;
+        let destination = end(&copy.destination).ok_or(DeviceError::BadHandle)?;
+        // the browser would drop the whole encoder at its finish
+        copy.check(&copy_target(source), &copy_target(destination))
+            .map_err(|rule| self.refuse(rule.says()))?;
+        let encoder = self
+            .encoders
+            .get_mut(encoder.0)
+            .ok_or(DeviceError::BadHandle)?;
+        let [width, height, depth_or_array_layers] = copy.size;
+        encoder.copy_texture_to_texture(
+            copy_end(source, copy.source.mip, copy.source.origin),
+            copy_end(destination, copy.destination.mip, copy.destination.origin),
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers,
             },
         );
         Ok(())
@@ -2134,6 +2228,7 @@ impl Device for WgpuDevice {
             texture: texture_id,
             dimension: TextureViewDimension::D2,
             aspect: TextureAspect::All,
+            levels: 1,
         };
         let Some(view_id) = self.views.insert(entry) else {
             self.textures.remove(texture_id);

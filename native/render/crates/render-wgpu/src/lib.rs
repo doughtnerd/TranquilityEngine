@@ -13,7 +13,9 @@
 //! one on a canvas (an `OffscreenCanvas` in a worker, or a page's canvas), configured, a frame's texture acquired,
 //! and presented by `frame_end`. Task F28 added pass timings (`Caps::timestamps` where the device has `timestamp-query`). CM3's seam S0b added compute
 //! pipelines (asynchronous, as render pipelines are) and compute passes, indirect draws, buffer copies and buffer
-//! readbacks (`backend.rs` says what is checked before wgpu sees it and what the browser still validates). Not built: the record that tells the
+//! readbacks (`backend.rs` says what is checked before wgpu sees it and what the browser still validates). CM4's task S1 added
+//! what lighting needs: storage textures, volumes and cube arrays held to their rules, the compressed formats this GPU
+//! has, and copies of a region between textures. Not built: the record that tells the
 //! core a frame's GPU work has finished (the host waits on its own `GPUQueue.onSubmittedWorkDone` meanwhile).
 //!
 //! The files:
