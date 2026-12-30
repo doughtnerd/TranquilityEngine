@@ -147,7 +147,7 @@ fn a_kinds_key_range_and_pass_name_are_its_modules_in_the_keys_table_and_in_the_
         }
         assert!(ranges.contains(&pass.id()), "{}: a range no kind answers for", pass.name());
     }
-    for name in pass_name::SKIN..=pass_name::DECALS {
+    for name in pass_name::SKIN..=pass_name::CONTACT_SHADOWS {
         assert!(names.contains(&name), "pass name {name}: no kind is timed under it");
     }
     assert_eq!(

@@ -851,10 +851,12 @@ impl Scene {
             cascaded_lights: 1,
             cascade_lambda: 0.8,
             shadow_distance: 50.0,
+            frame_record_bytes: self.host.records.len() as u32,
             ..self.host.settings
         };
+        let Host { core, capacities, records, .. } = &mut self.host;
         assert_eq!(
-            frame::frame_begin(&mut self.host.core, &self.host.capacities, &settings),
+            frame::frame_begin_records(core, capacities, &settings, records),
             Status::Ok
         );
         let identity = gbuffer_host::at_x(0.0);

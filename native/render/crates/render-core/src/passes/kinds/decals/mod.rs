@@ -58,6 +58,7 @@ use crate::pipeline::{KeyState, NO_SLOT};
 use crate::{Capacities, FrameContext, Status};
 
 use plan::{Plan, MATERIAL_NORMAL_BOUND, MATERIAL_WORDS};
+pub(in crate::passes::kinds) use record::camera_world;
 use record::{DECAL_WORDS, VIEW_WORDS};
 
 /// The four planes: each one's name, format, clear and blend (`render/decals.ts`' `DBUFFER_LAYOUT`): the albedo, the

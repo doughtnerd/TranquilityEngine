@@ -71,15 +71,18 @@ pub mod data;
 mod instanced;
 mod mesh;
 mod objects;
+mod occlusion;
 /// The depth pyramid's contract: the names a reader in any kind binds and the layout it finds its texels by.
 pub mod pyramid;
 pub mod registry;
+mod screen_pass;
 pub mod streams;
 pub mod tables;
 
 mod cluster_shadow_cull;
 mod clusters_early;
 mod clusters_late;
+pub mod contact_shadows;
 mod crowd_animated;
 mod crowd_cards;
 mod crowd_shadow_cull;
@@ -117,6 +120,7 @@ pub use tables::{CasterTables, Packing, Tables};
 pub use cluster_shadow_cull::ClusterShadowCull;
 pub use clusters_early::ClustersEarly;
 pub use clusters_late::ClustersLate;
+pub use contact_shadows::ContactShadows;
 pub use crowd_animated::CrowdAnimated;
 pub use crowd_cards::CrowdCards;
 pub use crowd_shadow_cull::CrowdShadowCull;
@@ -127,6 +131,7 @@ pub use impostors::Impostors;
 pub use instance_cull::InstanceCull;
 pub use instanced::Instanced;
 pub use objects::Objects;
+pub use occlusion::{asked as ambient_occlusion_asked, AmbientOcclusion};
 pub use pyramid::Pyramid;
 pub use registry::{HostBuffer, Registry};
 pub use skin::Skin;
@@ -188,11 +193,15 @@ pub mod key {
     /// D15a (CM4): the decals' DBuffer. It draws in passes of its own and hands no record to the scene's (no draw is
     /// keyed by it: the number holds its place, as [`PYRAMID`]'s).
     pub const DECALS: u8 = 17;
+    /// D11c (CM4): the ambient occlusion before the opaque pass. No draw is keyed by it, as [`DECALS`].
+    pub const AMBIENT_OCCLUSION: u8 = 18;
+    /// D11c (CM4): the contact shadows' march. No draw is keyed by it.
+    pub const CONTACT_SHADOWS: u8 = 19;
     /// The first number a kind outside the engine's table takes.
     pub const OUTSIDE_FIRST: u8 = 32;
 
     /// Every name above with its number: what a table of kinds is checked against.
-    pub const RESERVED: [(&str, u8); 18] = [
+    pub const RESERVED: [(&str, u8); 20] = [
         ("mesh", MESH),
         ("skin", SKIN),
         ("clusterShadowCull", CLUSTER_SHADOW_CULL),
@@ -211,6 +220,8 @@ pub mod key {
         ("staticBlocks", STATIC_BLOCKS),
         ("hlodProxies", HLOD_PROXIES),
         ("decals", DECALS),
+        ("ambientOcclusion", AMBIENT_OCCLUSION),
+        ("contactShadows", CONTACT_SHADOWS),
     ];
 
     // each number once, in order, below the outside kinds'
@@ -836,6 +847,8 @@ pub struct Setup<'a> {
     /// them is; empty when none holds any. A kind resolves the handles it holds here, at setup, and keeps what it
     /// resolved for the frame.
     pub host: &'a [HostBuffer],
+    /// The lights that have a channel of the contact shadows this frame.
+    pub contact: contact_shadows::Channels,
 }
 
 /// A run: consecutive passes of the graph's order that one module (or one kind) declared, which its `execute`
@@ -1427,6 +1440,8 @@ pub type BuiltIn = kinds![
     Terrain,           // D17a
     TerrainDetails,    // D17a
     Decals,            // D15a (CM4): after the geometry pass and its late pass, before the colour pass; no draw record
+    AmbientOcclusion,  // D11c (CM4): after the decals, whose normals it reads; no draw record
+    ContactShadows,    // D11c (CM4): with it
     HairPrepass,       // D18′: before the colour pass
     Impostors,         // D14: the impostor batches' ranges, claimed before the mesh kinds; a stub (S0i)
     Objects,           // the per-object meshes; a static block's and an HLOD proxy's rows (D24)

@@ -4,8 +4,8 @@
  *
  * **Two numberings.** A *pass name id* (`PassTime.pass_name`, `DrawLogEntry.pass_name`) is the layout's `PASS_NAME_*`:
  * 1 to 6 for the fixed passes, `PASS_NAME_SHADOW_FIRST` and the `PASS_NAME_SHADOW_MOST` after it for the shadow maps,
- * 80 to 91 for the kinds' passes. A *key range* is the high byte of a pipeline key (`render_core::pipeline::keys::Pass`,
- * ids 0 to 18); the layout does not generate it, so {@link KEY_RANGE_NAMES} mirrors `keys.rs` by hand and
+ * 80 to 93 for the kinds' passes. A *key range* is the high byte of a pipeline key (`render_core::pipeline::keys::Pass`,
+ * ids 0 to 20); the layout does not generate it, so {@link KEY_RANGE_NAMES} mirrors `keys.rs` by hand and
  * `passNames.test.ts` reads that file to check it. A kind's range name and its pass name are the same word. The one
  * range the layout does name is the host passes' (`KEY_RANGE_HOST`, 255: the keys of a pass a host declared).
  *
@@ -29,6 +29,8 @@ import {
   PASS_NAME_CROWD_SHADOW_CULL,
   PASS_NAME_CROWDS,
   PASS_NAME_DECALS,
+  PASS_NAME_AMBIENT_OCCLUSION,
+  PASS_NAME_CONTACT_SHADOWS,
   PASS_NAME_GEOMETRY,
   PASS_NAME_HAIR_PREPASS,
   PASS_NAME_INSTANCE_CULL,
@@ -62,6 +64,8 @@ export const PASS_NAMES: ReadonlyMap<number, string> = new Map<number, string>([
   [PASS_NAME_TERRAIN_DETAILS, "terrainDetails"],
   [PASS_NAME_HAIR_PREPASS, "hairPrepass"],
   [PASS_NAME_DECALS, "decals"],
+  [PASS_NAME_AMBIENT_OCCLUSION, "ambientOcclusion"],
+  [PASS_NAME_CONTACT_SHADOWS, "contactShadows"],
 ]);
 
 /** The name of pass name id `id`: a fixed or kind pass's, a shadow map's `shadow<i>`, else `pass <id>`. */
@@ -73,7 +77,7 @@ export function passNameLabel(id: number): string {
 }
 
 /**
- * The pipeline key ranges' names, by the key's high byte: `render_core::pipeline::keys::Pass::name`, ids 0 to 18 in
+ * The pipeline key ranges' names, by the key's high byte: `render_core::pipeline::keys::Pass::name`, ids 0 to 20 in
  * `keys.rs`' `PASSES` order. Mirrored by hand (the layout does not generate them); `passNames.test.ts` checks this
  * against the Rust file.
  */
@@ -97,6 +101,8 @@ export const KEY_RANGE_NAMES: readonly string[] = [
   "terrainDetails",
   "hairPrepass",
   "decals",
+  "ambientOcclusion",
+  "contactShadows",
 ];
 
 /** The name of the host passes' key range (`KEY_RANGE_HOST`, layout revision 12): `keys.rs`' `HOST_RANGE_NAME`. */

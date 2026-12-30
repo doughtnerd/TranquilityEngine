@@ -145,6 +145,8 @@ pub struct PassesState {
     local_shadows: local_shadows::LocalShadowsState,
     gbuffer: gbuffer::GbufferState,
     environment: environment::EnvironmentState,
+    /// The contact shadows' channels, the last frame's until the next chooses.
+    contact: kinds::contact_shadows::Channels,
     lighting: lighting::LightingState,
     colour: colour::ColourState,
     tonemap: tonemap::TonemapState,
@@ -465,8 +467,11 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     // the environment's cube, filtered in encoders of its own before the frame's: no pass of the graph
     let environment = environment::EnvironmentInputs::of(&frame.settings);
     environment::prepare(&mut state.environment, &environment, gpu, device);
+    // before anything is declared: the kind that marches and the lights' records both read it
+    state.contact = state.contact.next(frame);
     let lights = lighting::Given {
         sky: state.environment.sky(&environment),
+        contact: state.contact,
         ..lighting::Given::default()
     };
     // D23: the frame's present surface and the present pass's layout on this device, and the graph's surface size
@@ -496,6 +501,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 frame: &*frame,
                 pipelines: &mut *pipelines,
                 host: &given[..given_count],
+                contact: state.contact,
             },
             &mut owners,
         );

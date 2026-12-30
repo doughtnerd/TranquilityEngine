@@ -17,7 +17,8 @@ revision 12 yet): `ABI_VERSION` `0x634ed689`; then to **layout revision 13** by 
 revision 14 yet): `ABI_VERSION` `0x69e90505`; then to **layout revision 15** by milestone CM4's task S2
 (section 26): `ABI_VERSION` `0x893ab733`, amended in place by its task D15a (the pass name
 `DECALS`, the decal flag `MASK_OCCLUSION`):
-`ABI_VERSION` `0x8653244d`, and by its task D13a (`Diagnostics.environment_settled`): `ABI_VERSION` `0xedce452b`.
+`ABI_VERSION` `0x8653244d`, by its task D13a (`Diagnostics.environment_settled`): `ABI_VERSION` `0xedce452b`,
+and by its task D11c (the pass names `AMBIENT_OCCLUSION` and `CONTACT_SHADOWS`): `ABI_VERSION` `0xf2c332de`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -1971,6 +1972,8 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `PASS_NAME_TERRAIN_DETAILS` | 89 | 11 |
 | `PASS_NAME_HAIR_PREPASS` | 90 | 11 |
 | `PASS_NAME_DECALS` | 91 | 15 |
+| `PASS_NAME_AMBIENT_OCCLUSION` | 92 | 15 |
+| `PASS_NAME_CONTACT_SHADOWS` | 93 | 15 |
 | `SHADING_MODEL_DEFAULT` | 0 | 11 |
 | `SHADING_MODEL_UNLIT` | 1 | 11 |
 | `SHADING_MODEL_HAIR` | 2 | 11 |
@@ -5517,13 +5520,43 @@ not is a stand-in of one texel, or a buffer of zeros.
 A module gives an input by making the graph texture or buffer of that name in a pass set up before the colour pass.
 The lit pass of target set `k` takes the texture of its own graph view, else view 0's, but for the two of a texel a pixel,
 which are the set's own or the stand-in. What is filtered outside the graph (`sky`), how many captures there are and
-which layer holds a term of a pixel go through `lighting::Given`, which `passes/mod.rs` hands to `lighting::setup`.
+which light has which channel of the contact shadows (`contact`) go through `lighting::Given`, which `passes/mod.rs`
+hands to `lighting::setup`.
 The group samples **11 textures**, and a device may sample as few as 16 a stage: a material has five.
 
 **The layers of a texel a pixel** (`lighting::ScreenLayers`) are packed in the order of `LightLayer` (`Occlusion`,
 `Contact`, `SunMask`, `ManyDiffuse`, `ManySpecular`, `IndirectDiffuse`, `IndirectSpecular`, `Planar`) and `BitsLayer`
 (`Decals`, `LocalMask`), and −1 where the frame has none. The decals are seen by `setup` itself, a target set. Their
 texture has one layer today: the task that adds `LocalMask` makes it with `ScreenLayers::counts()[1]` of them.
+
+**To add a term of `screen_light`** (`passes/lighting/screen.rs`; D11c's two are the first):
+
+1. **Its line in `TERMS`**: the `LightLayer`, and whether a frame asks for it, answered from the `FrameContext` alone,
+   so that whoever makes the texture first knows how deep it is. The function is the pass's own (`asked`).
+2. **Its pass, begun with `light_pass`**, between the decals' resolve and the colour pass, in *every target set the
+   geometry pass draws* on *every frame that asks*. `light_pass` makes the texture (`rgba16float`, as large as the set's
+   targets, a layer a term) where no pass before it did, and gives the pass the term's layer as its first colour target,
+   cleared to `absent(term)`: 1 for what takes light away, 0 for what adds some. Such a pass writes by fragments,
+   each view in its rectangle; one that computes first writes into textures of its own, and copies in that pass.
+3. **Nothing else.** The row's layers are the frame's `TERMS` in the sets where the texture was made, −1 in the others.
+   A view that does not ask, one with nothing opaque in it, and a pipeline that is not ready are the clear: no reader
+   tests for them. A maker names no other maker.
+
+A pass that skips a set leaves its layer there with last frame's texels, so rule 2 has no exception.
+
+**Ambient occlusion** (`passes/kinds/occlusion/`, `shaders/occlusion/occlusion.wgsl`; R163) runs for the views an
+`AmbientOcclusion` record of the frame names with an intensity, a radius and samples above 0. It reads the geometry
+pass's depth and velocity and `decals::patched`'s normal, which gives the patch pass its reader. Four passes a target set:
+the depth's four levels, the trace and the filter in compute at half the size (a layer a view, so none reads another's),
+and the resolve at full size, which writes the layer and its history. A record's `intensity` over 2 is the power the
+light let through is raised to: 1 at the component's default of 2, and at 0 the layer is exactly 1.
+
+**Contact shadows** (`passes/kinds/contact_shadows/`, `shaders/occlusion/contact.wgsl`) run while the tier has them and a
+light asks with a length above 0. Which light has which channel is chosen before the graph is set up
+(`contact_shadows::Channels`, in `lighting::Given`): the main sun has the first, the nearest three lamps to the first
+view's camera the others (four with no sun that asks), and a lamp keeps its own until another is clearly nearer.
+`Channels::channel_of(light_row)` is the channel **plus one**, 0 for none, which goes into `Light.contact`.
+A blended surface reads neither term.
 
 ### The row (`LightingRow`, `struct Lighting`)
 
@@ -5556,7 +5589,7 @@ answers with it where its input is absent, and with its own, or a share of both,
 | `ibl` | D13a, built | `sky_irradiance(normal) -> vec3f`, `sky_radiance(reflection, roughness) -> vec3f` |
 | `captures` | D13b | `probe_radiance(p, reflected, roughness, otherwise) -> vec3f`, `volume_irradiance(p, otherwise) -> vec3f` |
 | `lightmap` | LM | `lightmap_irradiance(p, otherwise) -> vec3f` |
-| `screen` | D11c | `screen_occlusion(p) -> f32`, `specular_occlusion(p, occlusion) -> f32`, `contact_shadow(p, light) -> f32` |
+| `screen` | D11c, built | `screen_occlusion(p) -> f32`, `specular_occlusion(p, occlusion) -> f32`, `mirrored_occlusion(n_dot_v, roughness, occlusion) -> f32`, `bounced_occlusion(p, occlusion) -> vec3f`, `contact_shadow(p, light) -> f32` |
 | | D8b2, D8b3 | `virtual_shadow(p, light) -> f32`, −1 for a light it does not hold |
 | | D8c | `many_lights(p) -> Lobes`, `screen_irradiance(p, otherwise) -> vec3f`, `screen_radiance(p, otherwise) -> vec3f` |
 | | D13c | `planar_reflection(p, otherwise) -> vec3f` |
@@ -5573,8 +5606,8 @@ the studio room's cube is bound in its place. The core does not draw the skybox 
 geometry flags have bit 0. They change the base colour, the normal, metal, roughness and the material's occlusion;
 the diffuse albedo and F0 are made again from those, so on a pixel under a decal what a slot after the reflectance
 (`reflectanceFactors`, `fragment.beforeLights`) wrote into the albedo or F0 is lost. A pass that reads the geometry
-pass's normal, reflectivity or albedo asks `decals::patched(graph, name, view)` for the name to read; until one does,
-the graph leaves the patch pass out of every frame.
+pass's normal, reflectivity or albedo asks `decals::patched(graph, name, view)` for the name to read. In a frame where
+nothing does (no ambient occlusion, D11c, its first reader), the graph leaves the patch pass out.
 
 **The lighting slots** all have a point now. `lightSkip`, `areaLighting`, `areaSpecularFresnel`, `directDiffuse`,
 `directSpecular` and `lightShadow` stand in `add_light` and `light_shadow`, a light each; `lightTotals`, `irradiance`,
@@ -5622,7 +5655,7 @@ revision, a record cut short, a second one of a kind that comes once, or a lengt
 The graph has 256 passes. `passes/lighting/room.rs` has a line for each module that is not built yet: the passes it may
 declare, and what in a frame asks for them. `passes_after` leaves those to it, so the shadow passes defer maps before a
 module finds no room. A frame that does not ask keeps the room for its shadow maps. The core's own passes, every line's
-(43) and a pass for each of Ultra's 64 shadow layers are summed when the crate compiles. A module that lands counts its
+(38) and a pass for each of Ultra's 64 shadow layers are summed when the crate compiles. A module that lands counts its
 own (`Kind::passes_wanted`) and takes its line out. The environment (D13a) has no line: its cubes are the GPU context's
 (`passes::environment::POOL_TEXTURES`, four of the pool's 96 textures), drawn in encoders of its own that are submitted
 before the frame's, so it declares no pass.
@@ -5631,5 +5664,6 @@ before the frame's, so it declares no pass.
 colours it gave before the split, and shows each slot's term and the decals'. `colour_variants.rs` holds the calls'
 order. In `render-core/tests`: `lighting_group.rs` (the group, its stand-ins, a pass's texture in their place, the row, the
 environment in a frame),
-`kinds_decals.rs` (the colour pass reads the packed texel, a target set with no decal its stand-in), `frame_records.rs`,
+`kinds_decals.rs` (the colour pass reads the packed texel, a target set with no decal its stand-in), `kinds_occlusion.rs`
+(the occlusion and the contact shadows: their passes, layers, history and lights), `frame_records.rs`,
 `kinds_pilot.rs` (the room). `core/frameRecords.test.ts` and `CoreHost.test.ts` hold the host's half.

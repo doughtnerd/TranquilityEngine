@@ -6,10 +6,8 @@
 //! row out of [`TO_COME`]. One that finds it needs more than its row says raises the row first: the sum is checked when
 //! this compiles.
 
-use render_abi::tables::{fog_flags, tier_flags};
-use render_abi::{
-    AmbientOcclusion, CloudValues, GlobalIllumination, Probe, SkyValues, VirtualShadows,
-};
+use render_abi::tables::fog_flags;
+use render_abi::{CloudValues, GlobalIllumination, Probe, SkyValues, VirtualShadows};
 
 use crate::passes::scene::MAX_OWN;
 use crate::{graph, FrameContext};
@@ -26,11 +24,7 @@ const fn module(passes: usize, asked: fn(&FrameContext) -> bool) -> Module {
     Module { passes, asked }
 }
 
-const TO_COME: [Module; 10] = [
-    // D11c, ambient occlusion: the trace, two blurs, the upsample
-    module(4, |frame| frame.records.has::<AmbientOcclusion>()),
-    // D11c, contact shadows: one trace
-    module(1, |frame| frame.settings.tier_flags & tier_flags::CONTACT_SHADOWS != 0),
+const TO_COME: [Module; 8] = [
     // D9b, the light atlas: the cookies and profiles that changed
     module(1, |frame| frame.settings.cookie_atlas_size != 0),
     // D12a, the froxels: what scatters, the light in it, the walk

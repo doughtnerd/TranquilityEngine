@@ -34,6 +34,7 @@ pub(super) use room::wanted as passes_to_come;
 
 pub use captures::Captures;
 pub use environment::Sky;
+pub(in crate::passes) use screen::light_pass;
 pub use screen::{BitsLayer, LightLayer, ScreenLayers};
 
 use alloc::vec::Vec;
@@ -50,6 +51,7 @@ use render_shader::lighting::{
     GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, SHADOWS_BYTES,
 };
 
+use super::kinds::contact_shadows::Channels;
 use super::kinds::decals;
 use super::scene::{fill, OwnTargets, ViewDraws, UNIFORM_STRIDE};
 use super::CoreFrame;
@@ -167,9 +169,8 @@ pub struct Given {
     pub sky: Option<Sky>,
     /// The records in the buffer `names::CAPTURES`.
     pub captures: Captures,
-    /// The terms worked out a pixel, in the textures `names::SCREEN_LIGHT` and `decals::PACKED`, but for the decals, which
-    /// [`setup`] sees for itself.
-    pub screen: ScreenLayers,
+    /// Which channel of the contact shadows' layer is which light's, for the lights' records (`Light.contact`).
+    pub contact: Channels,
 }
 
 /// The textures the group takes of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at most: what it keeps, and one a
@@ -279,14 +280,16 @@ pub(super) fn setup(
     captures::pack(&mut row, &given.captures);
     fog::pack(&mut row, &world_fog, settings);
     volumes::pack(&mut row, &world_fog);
+    let terms = screen::terms(frame);
     state.used = 0;
     for (view, out) in views.iter().zip(state.rows.chunks_exact_mut(ROW_STRIDE)) {
         let mut row = row;
         row.counts[3] = view.view;
         let set = targets.of(view.view);
-        let mut layers = given.screen;
-        // the decals were set up before this: their texture is there in the target sets that show one
-        if graph.created_in(decals::PACKED, if set == 0 { 0 } else { OwnTargets::view(set) }) {
+        let of_set = if set == 0 { 0 } else { OwnTargets::view(set) };
+        // the makers were set up before this: a texture is there in the target sets it was made for
+        let mut layers = if graph.created_in(names::SCREEN_LIGHT, of_set) { terms } else { ScreenLayers::default() };
+        if graph.created_in(decals::PACKED, of_set) {
             layers = layers.bits(BitsLayer::Decals);
         }
         screen::pack(&mut row, layers);
