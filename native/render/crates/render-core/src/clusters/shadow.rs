@@ -895,8 +895,8 @@ impl Shadows {
 /// The texels a metre spans in a cascade whose orthographic view-projection is `m` (column-major) on a `map_size`
 /// map: the inverse of the casters stage's `cascade_texel` (the map's width in metres is 2 over the length of the
 /// matrix's x row). For a local light's perspective, whose x row is as long as one over the tangent of its half angle:
-/// the texels a metre across the axis spans one metre from the light. 0 for a map of no size or a degenerate matrix: every error is then under the threshold, and the
-/// coarsest clusters are drawn.
+/// the texels a metre across the axis spans one metre from the light. 0 for a map of no size or a degenerate matrix: every error is then under
+/// the threshold, and the coarsest clusters are drawn.
 pub fn texels_a_metre(m: &[f32; 16], map_size: u16) -> f32 {
     let scale = libm::sqrtf(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
     if map_size == 0 || !(scale > 0.0) {
