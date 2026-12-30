@@ -39,7 +39,6 @@ export const SCAN_EVERY = 30;
 
 /** Every key the scan can say: when all are said, it stops. */
 const KEYS = [
-  "contactShadows",
   "areaLights",
   "virtualShadows",
   "manyLights",
@@ -58,7 +57,6 @@ const KEYS = [
   "taa",
   "fxaa",
   "upscaling",
-  "ambientOcclusion",
   "ssr",
   "ssgi",
   "halfResParticles",
@@ -141,7 +139,6 @@ export class WorldScan {
       const type = light.type;
       // The suns' cascades and the local lights' maps are drawn (tasks D7' and D9s); virtual maps are not.
       if (shadows && light.castShadows && type === "directional" && tier.virtualShadows) this.say("virtualShadows");
-      if (light.contactShadows && tier.contactShadows && type !== "ambient") this.say("contactShadows");
       // The core lights with every one of them (`passes/lighting/lights.rs`), without the pass that samples them.
       if ((type === "point" || type === "spot") && tier.manyLights !== "off") this.say("manyLights");
       if (type === "area" || light.cookie !== "" || light.iesProfile !== "") this.say("areaLights");
@@ -230,7 +227,6 @@ export class WorldScan {
     if (passes.bloom || passes.sslf || passes.chromaticAberration || passes.autoExposure || passes.panini || (settings !== null && imageEffects(settings, tier))) this.say("post");
     if (passes.depthOfField) this.say("depthOfField");
     if (passes.motionBlur) this.say("motionBlur");
-    if (passes.ambientOcclusion) this.say("ambientOcclusion");
     if (passes.ssr) this.say("ssr");
     if (passes.ssgi) this.say("ssgi");
     const antialias = main.projection === "orthographic" && tier.antialias === "taa" ? "smaa" : tier.antialias;

@@ -40,7 +40,8 @@ use render_shader::lighting::{
 use super::sent::Sent;
 use super::Maps;
 use crate::gpu::PooledBuffer;
-use crate::passes::local_shadows::{record_of, LocalShadowsState};
+use crate::passes::kinds::contact_shadows::Channels;
+use crate::passes::local_shadows::record_of;
 use crate::FrameContext;
 
 /// Babylon's default rig (`render/babylon/defaultRig.ts`, `DEFAULT_RIG`): the ambient light's intensity (white sky and
@@ -115,7 +116,7 @@ impl<'a> Columns<'a> {
     }
 
     /// The record of the point or spot light at row `light`.
-    fn record(&self, light: usize, maps: &LocalShadowsState) -> LightRecord {
+    fn record(&self, light: usize, maps: Maps<'_>, contact: &Channels) -> LightRecord {
         let [x, y, z, range] = self.places[light];
         let kind = self.kinds[light];
         let [dx, dy, dz, _] = self.directions[light];
@@ -130,8 +131,11 @@ impl<'a> Columns<'a> {
             tangent: [0.0; 3],
             kind: LightRecord::kind(kind, 0, light as u32),
             size: if kind == light_kind::SPOT { cone(outer, inner) } else { [0.0; 2] },
-            // (the contact shadows' channel is task D11c's, the cookie and the profile D9b's)
-            shadow_contact: LightRecord::pair(record_of(maps, light as u32), 0),
+            // (the cookie and the profile are task D9b's)
+            shadow_contact: LightRecord::pair(
+                record_of(maps.locals, light as u32),
+                contact.channel_of(light as u32),
+            ),
             cookie_profile: 0,
         }
     }
@@ -161,11 +165,13 @@ impl Lights {
     }
 
     /// Writes the suns and the ambient light into `row`, and makes the frame's records, from its light table: see the
-    /// module's notes. The lights' maps are those of `shadows`, what the shadow passes give this frame. No allocation.
+    /// module's notes. The lights' maps are those of `shadows`, what the shadow passes give this frame, their contact shadows' channels
+    /// those of `contact`. No allocation.
     pub(super) fn pack(
         &mut self,
         row: &mut LightingRow,
         shadows: Maps<'_>,
+        contact: &Channels,
         frame: &FrameContext,
     ) {
         let lights = frame.scene.lights();
@@ -174,7 +180,7 @@ impl Lights {
         self.left_out = false;
         // SAFETY: as the columns'.
         for &light in unsafe { frame.lights.records.get() } {
-            self.push(&table.record(light as usize, shadows.locals));
+            self.push(&table.record(light as usize, shadows, contact));
         }
         let locals = self.count();
         let (mut any, mut specular) = (false, false);
@@ -276,7 +282,12 @@ impl Lights {
             *out = Sun {
                 direction: [x, y, z, Sun::RADIUS],
                 radiance: [r, g, b, 0.0],
-                which: [light as u32, sun_shadow_of(shadows.suns, Some(light as u32)), table.masks[light], 0],
+                which: [
+                    light as u32,
+                    sun_shadow_of(shadows.suns, Some(light as u32)),
+                    table.masks[light],
+                    contact.channel_of(light as u32),
+                ],
             };
             row.counts[1] += 1;
         }

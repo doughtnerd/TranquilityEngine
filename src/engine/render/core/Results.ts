@@ -27,7 +27,7 @@
  * | `coreSeamMs` | the page's: its clock around each seam |
  * | `backend` | the page's: the device it holds |
  * | `gpuMs` | `FrameDone.gpuMicros` of the newest `FrameDone` in the ring, ms (late) |
- * | `passMs` | `PassTime.passName`, `.micros` of the ring's records, summed by name, ms; set with `gpuMs`, as `passMs` is null where `gpuMs` is NaN. The names are the layout's, from `passNames.ts` through `PassRecord.ts`: `core / ` and `cascadesBefore`, `cascadesAfter`, `geometry`, `colour`, `tonemap`, `present`, `shadow<i>` (`PASS_NAME_SHADOW_FIRST + i`), the kinds' passes (`skin`, `instanceCull`, `pyramid`, `clustersEarly`, `clustersLate`, `clusterShadowCull`, `crowdShadowCull`, `crowds`, `terrain`, `terrainDetails`, `hairPrepass`, `decals`: names 80 to 91), and `core / pass <id>` for any other id |
+ * | `passMs` | `PassTime.passName`, `.micros` of the ring's records, summed by name, ms; set with `gpuMs`, as `passMs` is null where `gpuMs` is NaN. The names are the layout's, from `passNames.ts` through `PassRecord.ts`: `core / ` and `cascadesBefore`, `cascadesAfter`, `geometry`, `colour`, `tonemap`, `present`, `shadow<i>` (`PASS_NAME_SHADOW_FIRST + i`), the kinds' passes (`skin`, `instanceCull`, `pyramid`, `clustersEarly`, `clustersLate`, `clusterShadowCull`, `crowdShadowCull`, `crowds`, `terrain`, `terrainDetails`, `hairPrepass`, `decals`, `ambientOcclusion`, `contactShadows`: names 80 to 93), and `core / pass <id>` for any other id |
  *
  * That is the hybrid frame's reading. The core frame (task C9, `frame/frameStats.ts`) reads the same records with a
  * writer of its own (`FrameStatsWriter`'s `"passes"` source): its `gpuMs` is the sum of the newest frame's `PassTime`

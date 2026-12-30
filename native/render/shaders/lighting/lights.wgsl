@@ -71,6 +71,7 @@ fn sun_light(at: u32) -> Light {
     light.direction = sun.direction.xyz;
     light.radius = sun.direction.w;
     light.shadow = sun.which.y;
+    light.contact = sun.which.w;
     return light;
 }
 

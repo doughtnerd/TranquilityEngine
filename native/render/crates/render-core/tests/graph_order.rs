@@ -12,7 +12,8 @@ use render_device::{ColorLoad, TextureFormat};
 use render_null::NullDevice;
 
 /// The oracle: `PassKind` in `src/engine/render/passPlan.ts` (lines 34 to 71), in the order `planCamera` pushes them
-/// (lines 433 to 472): what the core's kinds and their order must be.
+/// (lines 433 to 472): what the core's kinds and their order must be, but for `ao`, which that plan has after
+/// `exposure`: the core works it out before the opaque pass (ruling R163; CM4, task D11c).
 const PASS_PLAN_ORDER: [&str; 36] = [
     "clear",
     "geometry",
@@ -22,6 +23,7 @@ const PASS_PLAN_ORDER: [&str; 36] = [
     "gi",
     "giReflections",
     "planar",
+    "ao",
     "contactShadows",
     "lights2d",
     "volumetric",
@@ -40,7 +42,6 @@ const PASS_PLAN_ORDER: [&str; 36] = [
     "upscale",
     "taa",
     "exposure",
-    "ao",
     "dof",
     "motionBlur",
     "panini",

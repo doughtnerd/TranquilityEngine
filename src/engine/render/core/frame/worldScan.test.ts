@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 /** The keys the scan says for the main view's post-processing and anti-aliasing. */
-const VIEW_KEYS = new Set(["post", "depthOfField", "motionBlur", "ambientOcclusion", "ssr", "ssgi", "taa", "upscaling", "fxaa"]);
+const VIEW_KEYS = new Set(["post", "depthOfField", "motionBlur", "ssr", "ssgi", "taa", "upscaling", "fxaa"]);
 
 /** Settings that turn each effect on, off again by a value, or leave it off. */
 const VARIANTS: Record<string, unknown>[] = [
@@ -88,7 +88,6 @@ function expected(settings: PostProcessing | null, orthographic: boolean): strin
   if (effects.bloom || effects.colorGrading || effects.lut || effects.vignette || effects.chromaticAberration || effects.autoExposure || effects.panini || effects.filmGrain || effects.sslf) out.push("post");
   if (effects.depthOfField) out.push("depthOfField");
   if (effects.motionBlur) out.push("motionBlur");
-  if (effects.ambientOcclusion) out.push("ambientOcclusion");
   if (effects.ssr) out.push("ssr");
   if (effects.ssgi) out.push("ssgi");
   if (effects.antialias === "taa") {
@@ -150,7 +149,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     const warnings = new WorldWarnings();
     const scan = new WorldScan(warnings);
     for (let i = 0; i < SCAN_EVERY * 20; i++) scan.sync(world);
-    expect(warnings.saidKeys()).toEqual(expect.arrayContaining(["skybox", "fog", "reflectionProbes", "post", "ambientOcclusion"]));
+    expect(warnings.saidKeys()).toEqual(expect.arrayContaining(["skybox", "fog", "reflectionProbes", "post"]));
     // The scan goes on (not every key it can say is said), so every 30th sync below is a whole scan.
     expect(warnings.saidKeys().length).toBeLessThan(26);
     const sampled = await steadyAllocations(/render\/(core\/frame\/(worldScan|cannotDraw)|postEffects)\.ts/, () => scan.sync(world), { frames: SCAN_EVERY * 200, tries: 40 });

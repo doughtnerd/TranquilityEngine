@@ -13,8 +13,8 @@ pub enum Phase {
     Shadows,
     /// The camera's clear, the geometry pass (depth, normals, reflectivity, albedo, velocity) and the DBuffer.
     Geometry,
-    /// What the opaque materials read and is made from the geometry pass: many lights, GI, planar views, contact
-    /// shadows, 2D lights, the volumetric inputs.
+    /// What the opaque materials read and is made from the geometry pass: many lights, GI, planar views, ambient
+    /// occlusion, contact shadows, 2D lights, the volumetric inputs.
     ScreenEffects,
     /// The opaque colour pass (and hair's prepass before it).
     Opaque,
@@ -58,8 +58,9 @@ impl Phase {
 }
 
 /// One kind of pass in a camera's part of the frame: the 36 of `src/engine/render/passPlan.ts` (`PassKind`), in the
-/// order that file's `planCamera` pushes them, which is the order they run in. The discriminant is the pipeline
-/// key's pass byte.
+/// order that file's `planCamera` pushes them, which is the order they run in, but for one: [`PassKind::Ao`] runs before
+/// the opaque pass, whose indirect light it darkens, where Babylon's darkens the finished picture (ruling R163). The
+/// discriminant is the pipeline key's pass byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum PassKind {
@@ -71,6 +72,7 @@ pub enum PassKind {
     Gi,
     GiReflections,
     Planar,
+    Ao,
     ContactShadows,
     Lights2d,
     Volumetric,
@@ -89,7 +91,6 @@ pub enum PassKind {
     Upscale,
     Taa,
     Exposure,
-    Ao,
     Dof,
     MotionBlur,
     Panini,
@@ -112,6 +113,7 @@ impl PassKind {
         PassKind::Gi,
         PassKind::GiReflections,
         PassKind::Planar,
+        PassKind::Ao,
         PassKind::ContactShadows,
         PassKind::Lights2d,
         PassKind::Volumetric,
@@ -130,7 +132,6 @@ impl PassKind {
         PassKind::Upscale,
         PassKind::Taa,
         PassKind::Exposure,
-        PassKind::Ao,
         PassKind::Dof,
         PassKind::MotionBlur,
         PassKind::Panini,
@@ -203,7 +204,7 @@ impl PassKind {
         PassKind::ALL.iter().copied().find(|kind| kind.name() == name)
     }
 
-    /// The phase it runs in. Monotonic over [`Self::ALL`]: the phases keep `passPlan.ts`'s order.
+    /// The phase it runs in. Monotonic over [`Self::ALL`].
     pub const fn phase(self) -> Phase {
         match self {
             PassKind::Clear | PassKind::Geometry | PassKind::Dbuffer | PassKind::DecalResolve => {
@@ -213,6 +214,7 @@ impl PassKind {
             | PassKind::Gi
             | PassKind::GiReflections
             | PassKind::Planar
+            | PassKind::Ao
             | PassKind::ContactShadows
             | PassKind::Lights2d
             | PassKind::Volumetric => Phase::ScreenEffects,
@@ -228,7 +230,6 @@ impl PassKind {
             | PassKind::Upscale
             | PassKind::Taa => Phase::Upscale,
             PassKind::Exposure
-            | PassKind::Ao
             | PassKind::Dof
             | PassKind::MotionBlur
             | PassKind::Panini

@@ -3,9 +3,8 @@
  * `docs/design/0827-render-core/core-frame.md` §5.4 and §3's f1), without Babylon: from the `Camera` components and the
  * surface's pixel grid only.
  *
- * **Which cameras.** Every canvas camera that may draw: active and enabled, no render texture (a render-texture camera
- * is task F27's), its node not in the editor's edit mode, at most `MAX_VIEW_REQUESTS` a frame (the ones past that
- * are left out and said once). The surface's `CoreRenderHost.viewCamera` takes its main camera by the same test.
+ * **Which cameras.** Every canvas camera that may draw (`frameCameras.ts`), at most `MAX_VIEW_REQUESTS` a frame (the ones
+ * past that are left out and said once). The surface's `CoreRenderHost.viewCamera` takes its main camera by the same test.
  *
  * **A frame.** Before `frame_begin` ({@link ViewRows.prepare}) it counts a view and a pass a camera into the frame's
  * inputs and capacities, and what the passes may list: for each camera's pass, the instances and the draws one list
@@ -47,7 +46,7 @@
  */
 import { fnv1aUtf16 } from "../../../core/hash";
 import type { World } from "../../../core/World";
-import { Camera } from "../../camera";
+import type { Camera } from "../../camera";
 import { PostProcessing } from "../../components";
 import { Graphics } from "../../Graphics";
 import { finishExposure, type ToneMappingName } from "../../postEffects";
@@ -74,6 +73,7 @@ import {
 } from "../abi";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { MAX_VIEW_REQUESTS, type ViewRequest } from "../ViewRequests";
+import { frameCameras } from "./frameCameras";
 import { viewPixelSize, type PixelSize } from "./viewPixels";
 
 /** The targets every view's geometry pass writes (see the file's header). */
@@ -180,25 +180,11 @@ export class ViewRows {
    */
   prepare(world: World, capacities: FrameCapacities, settings: FrameInputs, instances: number, draws: number): void {
     const cameras = this.cameras;
-    const all = world._componentsOfType(Camera);
-    // filled in place and cut to length once (task O1): emptied and pushed again, the list's room was given back and
-    // taken again every frame
-    let n = 0;
-    for (let i = 0; i < all.length; i++) {
-      const c = all[i]!;
-      if (!c.isActiveAndEnabled || c.targetTexture !== "" || world.inEditMode(c.gameObject.entity)) continue;
-      if (n === MAX_VIEW_REQUESTS) {
-        if (!this.warnedMany) {
-          this.warnedMany = true;
-          console.warn(`[myco] the core frame draws ${MAX_VIEW_REQUESTS} cameras a frame: the cameras past that are not drawn. Said once.`);
-        }
-        break;
-      }
-      if (n < cameras.length) cameras[n] = c;
-      else cameras.push(c);
-      n++;
+    if (frameCameras(world, cameras) && !this.warnedMany) {
+      this.warnedMany = true;
+      console.warn(`[myco] the core frame draws ${MAX_VIEW_REQUESTS} cameras a frame: the cameras past that are not drawn. Said once.`);
     }
-    if (cameras.length !== n) cameras.length = n;
+    const n = cameras.length;
     this.firstView = settings.viewCount;
     this.firstPass = settings.passCount;
     // Task F25: the core's GPU instance cull, asked for while the tier keeps an occlusion buffer and a camera asks for

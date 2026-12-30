@@ -1597,6 +1597,10 @@ pub mod pass_name {
     pub const HAIR_PREPASS: u32 = 90;
     /// Revision 15. The decals' DBuffer, its resolve and the patched targets (task D15a, ADR 0785 section 6): `decals`.
     pub const DECALS: u32 = 91;
+    /// Revision 15. The ambient occlusion before the opaque pass (task D11c, ruling R163): `ambientOcclusion`.
+    pub const AMBIENT_OCCLUSION: u32 = 92;
+    /// Revision 15. The contact shadows' march (task D11c): `contactShadows`.
+    pub const CONTACT_SHADOWS: u32 = 93;
 }
 
 /// Revision 11. Values of `Material.shading_model` (task D18′): the engine's shading models in
@@ -5368,6 +5372,8 @@ pub const CONSTS: &[Const] = &[
     Const { name: "PASS_NAME_TERRAIN_DETAILS", value: pass_name::TERRAIN_DETAILS, doc: "Revision 11. The terrain's details (`core / terrainDetails`)." },
     Const { name: "PASS_NAME_HAIR_PREPASS", value: pass_name::HAIR_PREPASS, doc: "Revision 11. The hair depth prepass (`core / hairPrepass`)." },
     Const { name: "PASS_NAME_DECALS", value: pass_name::DECALS, doc: "Revision 15. The decals' DBuffer, its resolve and the patched targets (`core / decals`)." },
+    Const { name: "PASS_NAME_AMBIENT_OCCLUSION", value: pass_name::AMBIENT_OCCLUSION, doc: "Revision 15. The ambient occlusion before the opaque pass (`core / ambientOcclusion`)." },
+    Const { name: "PASS_NAME_CONTACT_SHADOWS", value: pass_name::CONTACT_SHADOWS, doc: "Revision 15. The contact shadows' march (`core / contactShadows`)." },
     Const { name: "SHADING_MODEL_DEFAULT", value: shading_model::DEFAULT as u32, doc: "Revision 11. `Material.shading_model`: the built-in surface." },
     Const { name: "SHADING_MODEL_UNLIT", value: shading_model::UNLIT as u32, doc: "Revision 11. `Material.shading_model`: unlit." },
     Const { name: "SHADING_MODEL_HAIR", value: shading_model::HAIR as u32, doc: "Revision 11. `Material.shading_model`: hair." },

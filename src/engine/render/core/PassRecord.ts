@@ -8,9 +8,9 @@
  * The names are `core / ` and a label: the layout's names for the core's passes (`PASS_NAME_*`) are `cascadesBefore`,
  * `cascadesAfter`, `geometry`, `colour`, `tonemap` and `present`; `PASS_NAME_SHADOW_FIRST + i` (the core frame's shadow map of
  * its shadowed light `i`, `PASS_NAME_SHADOW_MOST` of them) is `shadow<i>`, Babylon's task name for the same map; the
- * passes of the kinds' modules (layout revisions 11 and 15, names 80 to 91) are `skin`, `instanceCull`, `pyramid`,
+ * passes of the kinds' modules (layout revisions 11 and 15, names 80 to 93) are `skin`, `instanceCull`, `pyramid`,
  * `clustersEarly`, `clustersLate`, `clusterShadowCull`, `crowdShadowCull`, `crowds`, `terrain`, `terrainDetails`,
- * `hairPrepass` and `decals`, the names the core's own key ranges have (`pipeline/keys.rs`); any other text id is `pass <id>`. At
+ * `hairPrepass`, `decals`, `ambientOcclusion` and `contactShadows`, the names the core's own key ranges have (`pipeline/keys.rs`); any other text id is `pass <id>`. At
  * most {@link MAX_PASSES} names; the passes of later ones are summed into `core / other`.
  *
  * Internal to the render core: never part of the public API. The names are `passNames.ts`'s, shared with the draw log. Imports only the renderer-neutral naming of pass times and that table.

@@ -66,7 +66,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "shaderSlots", what: "plugin shader contributions", task: "D5a" },
   { key: "screenLayers", what: "the screen's UI layer", task: "E1" },
   // The World's engine components (`worldScan.ts`).
-  { key: "contactShadows", what: "contact shadows", task: "D11c" },
   { key: "areaLights", what: "area lights, light cookies and IES profiles", task: "D9″" },
   { key: "virtualShadows", what: "virtual shadow maps", task: "D8b‴" },
   { key: "manyLights", what: "the many-lights pass", task: "D8c″" },
@@ -87,7 +86,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "taa", what: "TAA", task: "D10′" },
   { key: "fxaa", what: "FXAA and SMAA", task: "D11a″" },
   { key: "upscaling", what: "upscaling", task: "D10′" },
-  { key: "ambientOcclusion", what: "ambient occlusion", task: "D11c" },
   { key: "ssr", what: "screen-space reflections", task: "D11d" },
   { key: "ssgi", what: "screen-space global illumination", task: "F19" },
   { key: "halfResParticles", what: "half-resolution particles", task: "F20" },

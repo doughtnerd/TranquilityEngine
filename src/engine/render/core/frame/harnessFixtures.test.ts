@@ -1,4 +1,4 @@
-// The reference harness's fixtures `plugin3d` and `lodfade3d` (task X7, ruling R157) on the null device: each project's own
+// The reference harness's fixtures `plugin3d`, `lodfade3d` (task X7, ruling R157) and `occlusion3d` on the null device: each project's own
 // folder, read as `npm run export` reads it, its project.json as the harness serves it (`tools/render-core-frame/
 // project.mjs`), its plugin and scripts running, its scene drawn by a `CoreSurface` as the player's frames draw it. What
 // is read back is what each fixture's report rests on: that the World makes the rows of the kind it is for, and that the
@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as myco from "../../../../myco";
-import { Assets, Engine, GameObject, LODGroup, Material, SceneManager, Time, WorldPartition } from "../../../../myco";
+import { Assets, Engine, GameObject, Light, LODGroup, Material, SceneManager, Time, WorldPartition } from "../../../../myco";
 import { buildPartition, partitionFiles } from "../../../../editor/partition/build";
 import { addHlods, inThreadHlodPorts } from "../../../../editor/partition/hlodBuild";
 import { bakeModelFile } from "../../../models";
@@ -22,7 +22,7 @@ import type { ProjectSettingsInput } from "../../../core/settings";
 import type { World } from "../../../core/World";
 import { parseGraphics } from "../../../core/graphics";
 import { Graphics } from "../../Graphics";
-import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, LIGHT, LIGHT_FLAGS, LIGHTMAP, LIGHTMAP_FLAGS, MATERIAL, PASS, PASS_KIND_GEOMETRY, PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_SHADOW_FIRST, STATIC_BLOCK, STATIC_BLOCK_FLAGS } from "../abi";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, LIGHT, LIGHT_FLAGS, LIGHTMAP, LIGHTMAP_FLAGS, MATERIAL, PASS, PASS_KIND_GEOMETRY, PASS_NAME_AMBIENT_OCCLUSION, PASS_NAME_COLOUR, PASS_NAME_CONTACT_SHADOWS, PASS_NAME_GEOMETRY, PASS_NAME_SHADOW_FIRST, STATIC_BLOCK, STATIC_BLOCK_FLAGS } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
@@ -121,6 +121,11 @@ class Fixture {
   /** The last frame's draws of the pass named `name`, the colour pass's background fill aside. */
   drawn(name: number): CoreDraw[] {
     return this.draws.filter((d) => d.passName === name && (d.indexed || d.count !== 3));
+  }
+
+  /** How many triangles over the whole of a view the last frame's pass named `name` drew. */
+  screens(name: number): number {
+    return this.draws.filter((d) => d.passName === name && !d.indexed && d.count === 3).length;
   }
 
   /** The visible drawables, by their node's name: the material row each draws level 0 with. */
@@ -310,6 +315,22 @@ async function lodfadeBuild(): Promise<ReadonlyMap<string, unknown>> {
   for (const f of partitionFiles(build)) files.set(`scenes/main.partition/${f.path}`, f.path.endsWith(".json") ? JSON.parse(new TextDecoder().decode(f.bytes)) : data(f.bytes));
   return files;
 }
+
+describe("occlusion3d: the occlusion and the contact shadows a World asks for (task D11c)", () => {
+  it("draws both of them every frame of the fixture's tier, says neither is missing, and marches for no light that does not ask", async () => {
+    const f = (fixture = await new Fixture().start("occlusion3d", { tier: "Occlusion" }));
+    const both = (): number[] => [PASS_NAME_AMBIENT_OCCLUSION, PASS_NAME_CONTACT_SHADOWS].map((name) => f.screens(name));
+    await f.until(() => both().every((drawn) => drawn === 1));
+    await f.frames(3);
+    expect(both()).toEqual([1, 1]);
+    expect(f.refused().filter((said) => !said.includes("does not draw"))).toEqual([]);
+    expect(f.warnings().filter((said) => /occlusion|contact/.test(said))).toEqual([]);
+    // no light that asks: no march, and the occlusion as before
+    for (const name of ["sun", "lamp"]) f.node(name).getComponent(Light)!.contactShadows = false;
+    await f.frames(2);
+    expect(both()).toEqual([1, 0]);
+  }, 60_000);
+});
 
 describe("lodfade3d: two crossfades held part-way", () => {
   /**

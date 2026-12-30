@@ -252,7 +252,7 @@ fn the_chunks_are_called_in_the_order_of_the_terms() {
             "irradiance *= p.albedo",
             "radiance *= environment_reflectance(",
             "screen_occlusion(p)",
-            "irradiance *= occlusion",
+            "irradiance *= bounced_occlusion",
             "radiance *= specular_occlusion(p, occlusion)",
             "compose_colour(irradiance, specular, radiance, diffuse, p.emissive)",
             "froxel_fog(height_fog(distance_fog(lit, p), p), p)",

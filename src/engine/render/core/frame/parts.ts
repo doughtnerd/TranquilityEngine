@@ -27,6 +27,7 @@ registerRowWriter(() => import("./graphShaders").then((m) => m.graphShaders)); /
 registerRowWriter(() => import("./lightRows").then((m) => m.lightRows)); // F4
 registerRowWriter(() => import("./decalRows").then((m) => m.decalRows)); // D15a
 registerRowWriter(() => import("./environmentRows").then((m) => m.environmentRows)); // D13a
+registerRowWriter(() => import("./occlusionRows").then((m) => m.occlusionRows)); // D11c
 registerPresenter(() => import("./present").then((m) => m.presenter)); // D23
 registerFrameStats(() => import("./frameStats").then((m) => m.frameStats)); // C9
 registerWarmWait(() => import("./warmWait").then((m) => m.warmWait)); // C4b

@@ -1,8 +1,21 @@
 //! The layer numbers: which layer of `screen_light` and of `screen_bits` holds each term a pass worked out a pixel
 //! before the lit passes, −1 for a term nothing made. The layers a frame has are packed, in the order of the enums
 //! below, so the textures are as deep as the terms are many: [`ScreenLayers`] is what the makers and the row agree by.
+//!
+//! **Adding a term of `screen_light`** (`layouts.md` section 27, "The layers of a texel a pixel"). Its line in
+//! [`TERMS`]: the layer and whether a frame asks for it, told from the frame alone. Its pass, before the colour pass,
+//! begun with [`light_pass`] in **every target set the geometry pass draws**, on every frame that asks: the layer is
+//! cleared to what the term is where nothing made it, so a set or a view without it, and a pipeline that is not ready,
+//! need no word anywhere else. Nothing else: the first maker of a frame makes the texture for them all, and the row's
+//! layers follow.
 
+use render_device::{ColorLoad, TextureFormat};
 use render_shader::lighting::{LightingRow, ABSENT_LAYER};
+
+use super::super::kinds::{ambient_occlusion_asked, contact_shadows};
+use super::super::scene::OwnTargets;
+use crate::graph::{names, GraphState, PassBuilder, PassKind, Size, Subresource, TextureDecl};
+use crate::FrameContext;
 
 /// A term in a layer of `screen_light` (`Rgba16Float`; `graph::names::SCREEN_LIGHT`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +44,60 @@ pub enum BitsLayer {
     Decals,
     /// The local lights' mask of the virtual shadow map (D8b).
     LocalMask,
+}
+
+/// The terms of `screen_light` that are built, and whether a frame asks for each.
+const TERMS: [(LightLayer, fn(&FrameContext) -> bool); 2] = [
+    (LightLayer::Occlusion, ambient_occlusion_asked),
+    (LightLayer::Contact, contact_shadows::asked),
+];
+
+/// The terms of `screen_light` `frame` has.
+pub(super) fn terms(frame: &FrameContext) -> ScreenLayers {
+    TERMS
+        .iter()
+        .filter(|(_, asked)| asked(frame))
+        .fold(ScreenLayers::default(), |layers, &(term, _)| layers.light(term))
+}
+
+/// What a layer holds where nothing made the term: all the light let through by what takes some away, none of what
+/// adds some.
+const fn absent(term: LightLayer) -> [f64; 4] {
+    match term {
+        LightLayer::Occlusion | LightLayer::Contact | LightLayer::SunMask => [1.0; 4],
+        LightLayer::ManyDiffuse
+        | LightLayer::ManySpecular
+        | LightLayer::IndirectDiffuse
+        | LightLayer::IndirectSpecular
+        | LightLayer::Planar => [0.0; 4],
+    }
+}
+
+/// Adds the pass that writes `term`, which `frame` asks for ([`TERMS`]), for target set `set` (0: the shared targets),
+/// whose textures are `size`: in the set's graph view, with the term's layer of `screen_light` as its first colour
+/// target, cleared to what it is where nothing is drawn. The first of a frame's makers makes the texture.
+pub(in crate::passes) fn light_pass<'a>(
+    graph: &'a mut GraphState,
+    frame: &FrameContext,
+    name: &'static str,
+    kind: PassKind,
+    term: LightLayer,
+    set: usize,
+    size: Size,
+) -> PassBuilder<'a> {
+    let view = if set == 0 { 0 } else { OwnTargets::view(set) };
+    let layers = terms(frame);
+    let made = graph.created_in(names::SCREEN_LIGHT, view);
+    let mut pass = graph.add_pass(name);
+    pass.view(view).kind(kind);
+    if !made {
+        let decl = TextureDecl::new(TextureFormat::Rgba16Float, size).layers(layers.counts()[0]);
+        pass.create(names::SCREEN_LIGHT, decl);
+    }
+    // a term a frame does not ask for has no layer: the write is then out of range, and the graph names the pass
+    let layer = Subresource::layer(layers.light_layer(term) as u32);
+    pass.colour_at(names::SCREEN_LIGHT, layer, ColorLoad::Clear(absent(term)), true);
+    pass
 }
 
 /// The terms a frame has. [`Default`]: none.

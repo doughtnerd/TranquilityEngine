@@ -328,6 +328,13 @@ fn text_with(code: &[(&'static str, &'static str, &'static [&'static str])]) -> 
     shaders.compose(&request).unwrap_or_else(|error| panic!("{error}")).into_text()
 }
 
+/// What `occlusion` leaves of the diffuse light on a surface of `albedo`, with what bounces between the surfaces that shut
+/// it out (Jimenez and others 2016, "Practical Real-Time Strategies for Accurate Indirect Occlusion", equation 14's fit).
+fn bounced(albedo: f32, occlusion: f32) -> f32 {
+    let (a, b, c) = (2.0404 * albedo - 0.3324, -4.7951 * albedo + 0.6417, 2.7552 * albedo + 0.6903);
+    (((occlusion * a + b) * occlusion + c) * occlusion).clamp(occlusion, 1.0)
+}
+
 /// A surface under a decal is lit as the material with the decal's values is; one that takes none, a frame with none
 /// and a pixel with none are lit as they were, the first two without a read.
 #[test]
@@ -370,7 +377,60 @@ fn the_decals_are_mixed_into_the_surface_before_it_is_lit() {
         let without = floats(of(&text, &held, TAKES_DECALS, decals, material).0);
         [0, 1, 2].map(|at| with[at] - without[at])
     };
-    close(indirect(COVERING, material()), indirect(NEUTRAL, painted).map(|light| light * 128.0 / 255.0));
+    // (what a unit of irradiance leaves is the albedo)
+    let left = indirect(NEUTRAL, painted).map(|albedo| albedo * bounced(albedo, 128.0 / 255.0));
+    close(indirect(COVERING, material()), left);
+}
+
+/// What a pass before this one found shut out darkens the indirect light and not the direct (ruling R163): the diffuse by
+/// itself and what bounces back at the surface's albedo, the mirrored by what a surface as rough as this one mirrors of it. The layer is the row's; with none the
+/// texture is not read.
+#[test]
+fn the_screens_occlusion_darkens_the_indirect_light_alone() {
+    let (_, bits, front, above) = SURFACES[1];
+    let nothing = ShadowsInputs::default();
+    let mut dark = Lights { radiance: [0.0; 3], specular: true, ambient: [0.0; 3], shadow: 0 }.row(above);
+    let mut sunny = Lights { radiance: [2.5, 2.25, 1.75], specular: true, ambient: [0.0; 3], shadow: 0 }.row(above);
+    let colour = |text: &str, row: &LightingRow, layer: i32| {
+        let mut row = *row;
+        row.screen_shadow[0] = layer;
+        let (colour, read) = shaded(text, front, &row, &nothing);
+        assert_eq!(read.contains(&bind::SCREEN_LIGHT), layer >= 0, "layer {layer}");
+        [0, 1, 2].map(|at| f32::from_bits(colour[at]))
+    };
+    let bare = text_of(bits);
+    assert_eq!(colour(&bare, &sunny, 0), colour(&bare, &sunny, -1), "the sun's light");
+
+    // a unit of each indirect light, which the surface makes something of; both rows, for the direct light beside it
+    let around = text_with(&[("irradiance", "env.env_irradiance += vec3f(1.0);", &["env_irradiance"])]);
+    let mirrored = text_with(&[("probeReflection", "env.env_radiance += vec3f(1.0);", &["env_radiance"])]);
+    let n_dot_v = {
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let (normal, to_eye) = ([0.375f32, 0.75, -0.5], [0.5f32, 0.75, -9.5]);
+        dot(normal, to_eye) / (dot(normal, normal) * dot(to_eye, to_eye)).sqrt()
+    };
+    for row in [&mut dark, &mut sunny] {
+        let mut seen = Vec::new();
+        for layer in [0, 3] {
+            let asked = Read { group: 3, binding: bind::SCREEN_LIGHT, at: vec![320, 180], layer: Some(layer), level: Some(0), compared: None };
+            let occlusion = f32::from_bits(texel(&asked)[0]);
+            // Lagarde and de Rousiers 2014, listing 26, for the material's roughness of 0.4375
+            let rough = (-16.0 * 0.4375f32 * 0.4375 - 1.0).exp2();
+            let left = (n_dot_v + occlusion).powf(rough) - 1.0 + occlusion;
+            for (text, diffuse) in [(&around, true), (&mirrored, false)] {
+                let without = colour(&bare, row, -1);
+                let (whole, darkened) = (colour(text, row, -1), colour(text, row, layer as i32));
+                for at in 0..3 {
+                    let (unit, kept) = (whole[at] - without[at], darkened[at] - without[at]);
+                    // (what a unit of irradiance leaves is the albedo)
+                    let share = if diffuse { bounced(unit, occlusion) } else { left };
+                    assert!(unit > 0.02 && (kept - unit * share).abs() < 2e-5, "{at}: {kept} of {unit}, not {share}");
+                }
+            }
+            seen.push(occlusion);
+        }
+        assert!((seen[0] - seen[1]).abs() > 0.01, "the layers tell themselves apart: {seen:?}");
+    }
 }
 
 /// Code in each of the lighting's slots moves the term the slot is for, and no other: what each leaves is known from the

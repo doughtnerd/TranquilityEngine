@@ -108,6 +108,8 @@ pub struct Host {
     pub settings: FrameSettings,
     /// The surface the frames present to; 0, none ([`Host::present_on`]).
     pub surface: u32,
+    /// The frame records every frame has behind its settings.
+    pub records: Vec<u8>,
     /// Each drawable made and whether batching's columns were written for it.
     made: Vec<(u32, u32)>,
     listed: usize,
@@ -138,6 +140,7 @@ impl Host {
             views: Vec::new(),
             settings: FrameSettings::default(),
             surface: 0,
+            records: Vec::new(),
             made: Vec::new(),
             listed: 0,
             number: 0,
@@ -189,10 +192,11 @@ impl Host {
             flags: self.settings.flags | frame_flags::CORE_FRAME,
             view_count: self.views.len() as u16,
             pass_count: self.views.len() as u16,
+            frame_record_bytes: self.records.len() as u32,
             ..self.settings
         };
         assert_eq!(
-            frame::frame_begin(&mut self.core, &self.capacities, &settings),
+            frame::frame_begin_records(&mut self.core, &self.capacities, &settings, &self.records),
             Status::Ok
         );
         let identity = at_x(0.0);

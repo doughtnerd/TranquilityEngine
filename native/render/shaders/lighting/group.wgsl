@@ -19,7 +19,8 @@ struct Sun {
     // photometric scale of a directional light is 1, light.js 717-721). w: 0.
     radiance: vec4f,
     // x: its row in the light table (0: the default rig's). y: its slot in `shadows` plus one, 0 with no map
-    // (`render_shader::lighting::sun_shadow_of`): whose shadow `sun_shadow` reads. z: the layers it lights. w: 0.
+    // (`render_shader::lighting::sun_shadow_of`): whose shadow `sun_shadow` reads. z: the layers it lights. w: its
+    // channel of the contact shadows plus one, 0 with none.
     which: vec4u,
 }
 

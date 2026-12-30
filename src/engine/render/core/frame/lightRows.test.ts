@@ -115,6 +115,7 @@ interface Row {
   intensity: number;
   outer: number;
   inner: number;
+  contactShadowLength: number;
 }
 
 /** The live rows of the core's light table. */
@@ -138,6 +139,7 @@ function liveRows(): Row[] {
       intensity: t.intensity[row]!,
       outer: t.spotAngles[row * 2]!,
       inner: t.spotAngles[row * 2 + 1]!,
+      contactShadowLength: t.contactShadowLength[row]!,
     });
   }
   return out;
@@ -187,6 +189,13 @@ describe("the core frame's light rows (task F4)", () => {
 
     const rows = liveRows();
     expect(rows.map((r) => r.kind).sort()).toEqual([LIGHT_KIND_DIRECTIONAL, LIGHT_KIND_POINT, LIGHT_KIND_SPOT, LIGHT_KIND_AMBIENT].sort());
+
+    // How far the contact shadows reach is the component's, and follows it.
+    expect(rows.map((r) => r.contactShadowLength)).toEqual(rows.map((r) => (r.kind === LIGHT_KIND_AMBIENT ? 0 : Math.fround(0.3))));
+    sun.light.contactShadowLength = 0.75;
+    lamp.light.contactShadowLength = -1;
+    frames(s, world, 1);
+    expect([ofKind(LIGHT_KIND_DIRECTIONAL)[0]!.contactShadowLength, ofKind(LIGHT_KIND_POINT)[0]!.contactShadowLength]).toEqual([0.75, 0]);
 
     // Directional: the node's +Z, linear colour, MAIN (the flagged sun), the shadow flags as columns, no limit (range 0 = unlimited in the table).
     const d = ofKind(LIGHT_KIND_DIRECTIONAL)[0]!;

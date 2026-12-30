@@ -34,9 +34,10 @@ const GEOMETRY_ALL: u64 = 0x4995_f789_bcaa_961d;
 /// Task LM pinned the two again: `lighting/lightmap.wgsl` holds its decode; no geometry text moved.
 /// Task D9a pinned both again: the lights' chunk of every colour module (`lighting/lights.wgsl`, `lighting/brdf.wgsl`,
 /// the row's `ambient_masked`).
-const COLOUR_ALL: u64 = 0xbfae_4ea4_a2f1_7e25;
+/// Task D11c pinned both again: `lighting/screen.wgsl`, and the two lines of `colour.wgsl` that use it.
+const COLOUR_ALL: u64 = 0x4adc_0ce6_5234_c61d;
 /// The geometry and colour texts of [`code_variants`] with [`SCENE_CODE`] placed, in that order.
-const SCENE_WITH_CODE: u64 = 0x2311_d0c6_f00a_2541;
+const SCENE_WITH_CODE: u64 = 0x8051_86be_79f2_9de3;
 /// Both casters' texts, the cascades' first, for every set of their names, each after its set (2 bytes, LE).
 ///
 /// Task D9s of milestone CM4 pinned this and [`CASTERS_WITH_CODE`] again (from `0xe1b4_68c4_2910_dc7d` and

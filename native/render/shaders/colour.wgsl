@@ -262,10 +262,10 @@ fn colour(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
 
     // 10. What of the indirect light reaches the pixel.
     let occlusion = p.occlusion * screen_occlusion(p);
-    irradiance *= occlusion;
+    irradiance *= bounced_occlusion(p, occlusion);
     radiance *= specular_occlusion(p, occlusion);
 #ifdef SLOTS_LIGHTING
-    radiance += coat_light;
+    radiance += coat_light * mirrored_occlusion(normal_dot_view(p.geometric_normal, p.view_dir), 0.0, occlusion);
     {
         var totals = TotalsCtx(diffuse, specular);
         var env = EnvCtx(irradiance, radiance);
