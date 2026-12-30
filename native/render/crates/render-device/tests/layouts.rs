@@ -12,6 +12,7 @@ fn caps() -> Caps {
     Caps {
         max_sampled_textures: 16,
         max_storage_textures: 4,
+        max_storage_buffers: 8,
         ..Caps::default()
     }
 }
@@ -57,6 +58,47 @@ fn a_storage_texture_is_written_by_kernels_and_fragments_as_an_array_or_a_volume
         let unwritten = one(COMPUTE, written(format, D2));
         assert_eq!(unwritten, Err(LayoutRule::StorageTextureFormat), "{format:?}");
     }
+}
+
+#[test]
+fn a_kernel_writes_r8unorm_only_where_the_device_has_the_first_tier_of_formats() {
+    let mask = entries(1, COMPUTE, written(TextureFormat::R8Unorm, TextureViewDimension::D3));
+    let refused = Err(LayoutRule::StorageTextureFormat);
+    assert_eq!(layout_check(&mask, &caps()), refused);
+    let able = Caps {
+        texture_formats_tier1: true,
+        ..caps()
+    };
+    assert_eq!(layout_check(&mask, &able), Ok(()));
+    let srgb = written(TextureFormat::Rgba8UnormSrgb, TextureViewDimension::D3);
+    assert_eq!(layout_check(&entries(1, COMPUTE, srgb), &able), refused);
+}
+
+#[test]
+fn a_stage_sees_as_many_storage_buffers_as_the_device_lets_it_read_or_written() {
+    let bound = |count: u32, visibility| {
+        let kind = |read_only| BindingType::StorageBuffer {
+            read_only,
+            dynamic_offset: false,
+            min_size: 0,
+        };
+        let mut list = entries(count / 2, visibility, kind(true));
+        list.extend(entries(count - count / 2, visibility, kind(false)));
+        list
+    };
+    let over = Err(LayoutRule::StageStorageBuffers);
+    assert_eq!(layout_check(&bound(8, COMPUTE), &caps()), Ok(()));
+    assert_eq!(layout_check(&bound(9, COMPUTE), &caps()), over);
+    let more = Caps {
+        max_storage_buffers: 11,
+        ..caps()
+    };
+    assert_eq!(layout_check(&bound(11, COMPUTE), &more), Ok(()));
+    assert_eq!(layout_check(&bound(12, COMPUTE), &more), over);
+    // over a pipeline's layouts together, and each stage's its own
+    let (kernel, draw) = (bound(8, COMPUTE), bound(8, FRAGMENT));
+    assert_eq!(stages_check(kernel.iter().chain(&draw), &caps()), Ok(()));
+    assert_eq!(stages_check(kernel.iter().chain(&kernel[..1]), &caps()), over);
 }
 
 #[test]

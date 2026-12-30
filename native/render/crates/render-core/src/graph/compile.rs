@@ -4,8 +4,8 @@
 //! `execute`. Allocates nothing on the core's heap: every column was reserved.
 
 use render_device::{
-    buffer_usage, sample_count_valid, texture_usage, textures, ColorAttachment, DepthAttachment,
-    Device, TextureDesc, TextureDimension, TextureViewDimension, TextureViewId,
+    buffer_usage, sample_count_valid, texture_usage, textures, Caps, ColorAttachment,
+    DepthAttachment, Device, TextureDesc, TextureDimension, TextureViewDimension, TextureViewId,
 };
 
 use super::declare::{Access, Lifetime, Size, Subresource, MAX_VIEWS, PASS_VIEW};
@@ -205,9 +205,9 @@ impl GraphState {
     /// read and every load is of what an earlier pass wrote (or, for a history or persistent resource, of what an
     /// earlier frame wrote); a pass uses a name once (but a history resource's previous-frame read beside its first
     /// write); an attachment's format suits it; a pass's attachments share their size and sample count; each
-    /// description is whole. Fills each resource's spec (`specs`), its first writer (`written`) and each access's
+    /// description is whole and one a device of `caps` takes. Fills each resource's spec (`specs`), its first writer (`written`) and each access's
     /// resource index (`resolved`).
-    fn check(&mut self) -> Result<(), GraphError> {
+    fn check(&mut self, caps: &Caps) -> Result<(), GraphError> {
         self.specs.clear();
         self.buffer_specs.clear();
         self.written.clear();
@@ -340,6 +340,7 @@ impl GraphState {
                     .iter()
                     .zip(&self.resolved[start..start + offset])
                     .any(|(other, &resource)| {
+                        let apart = pass.chained || other.before != access.before;
                         let two_reads = other.access.reads_only()
                             && access.access.reads_only()
                             && other.access != access.access;
@@ -347,15 +348,22 @@ impl GraphState {
                             && other.sub.overlaps(part)
                             && other.range.overlaps(&access.range)
                             && !two_reads
+                            && !apart
                     });
                 if twice && (lifetime != Lifetime::History || (written != NONE && written != index))
                 {
                     return Err(fail(GraphErrorKind::UsedTwice));
                 }
-                if access.access.needs_earlier_write() && (written == NONE || written >= index) {
+                if access.before && lifetime != Lifetime::History {
+                    return Err(fail(GraphErrorKind::ReadBeforeWrite));
+                }
+                // in a chain an access sees what one declared before it in the same pass wrote
+                let unwritten =
+                    written == NONE || written > index || (written == index && !pass.chained);
+                if access.access.needs_earlier_write() && unwritten && !access.before {
                     let from_an_earlier_frame = match lifetime {
                         Lifetime::Frame => false,
-                        Lifetime::History => access.access.reads_only(),
+                        Lifetime::History => access.access.reads_only() && !pass.chained,
                         Lifetime::Persistent => true,
                     };
                     if !from_an_earlier_frame {
@@ -401,7 +409,7 @@ impl GraphState {
                         spec.usage |= texture_usage::RENDER_ATTACHMENT;
                     }
                     Access::StorageRead | Access::StorageWrite | Access::StorageReadWrite
-                        if !spec.format.stores() =>
+                        if !spec.format.stores_on(caps) =>
                     {
                         return Err(fail(GraphErrorKind::WrongFormatForStorage))
                     }
@@ -861,9 +869,14 @@ impl GraphState {
             let history = lifetime == Lifetime::History;
             let object = match buffer {
                 Some(buffer) => {
-                    let now = gpu
-                        .buffer(device, label, buffer.size, buffer.usage)
-                        .map_err(refused)?;
+                    // a persistent resource starts with zeros: never an object another held (`spec::First`)
+                    let now = match lifetime {
+                        Lifetime::Persistent => {
+                            gpu.buffer_new(device, label, buffer.size, buffer.usage)
+                        }
+                        _ => gpu.buffer(device, label, buffer.size, buffer.usage),
+                    }
+                    .map_err(refused)?;
                     let previous = if history {
                         match gpu.buffer(device, label, buffer.size, buffer.usage) {
                             Ok(previous) => previous,
@@ -890,7 +903,11 @@ impl GraphState {
                             resource: resource.name,
                         }
                     })?;
-                    let now = gpu.texture(device, label, &spec).map_err(refused)?;
+                    let now = match lifetime {
+                        Lifetime::Persistent => gpu.texture_new(device, label, &spec),
+                        _ => gpu.texture(device, label, &spec),
+                    }
+                    .map_err(refused)?;
                     let previous = if history {
                         match gpu.texture(device, label, &spec) {
                             Ok(previous) => previous,
@@ -976,7 +993,8 @@ impl GraphState {
                 let first_write = self.written[resource];
                 let before_first_write =
                     first_write == NONE || usize::from(first_write) >= position;
-                let sees_previous = access.access.reads_only() && before_first_write;
+                let sees_previous = access.before
+                    || (access.access.reads_only() && before_first_write && !pass.chained);
                 if access.access.writes() && held.lifetime != Lifetime::Frame {
                     held.written = frames;
                 }
@@ -1003,6 +1021,7 @@ impl GraphState {
                             offset,
                             bytes,
                             view,
+                            before: access.before,
                         });
                         out.buffers_count += 1;
                         continue;
@@ -1061,6 +1080,7 @@ impl GraphState {
                             texture,
                             sub: access.sub,
                             view,
+                            before: access.before,
                         });
                         out.reads_count += 1;
                     }
@@ -1126,7 +1146,7 @@ impl GraphState {
             return Err(error);
         }
         self.arrange()?;
-        self.check()?;
+        self.check(&device.caps())?;
         self.cull();
         self.allocate(gpu, device)?;
         self.lay_out(gpu, device)

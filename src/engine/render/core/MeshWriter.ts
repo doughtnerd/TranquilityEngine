@@ -43,6 +43,7 @@ import {
   CLUSTER_PAGE,
   CROWD_ARCHETYPE,
   DECAL,
+  FIELD_INSTANCE,
   DRAWABLE,
   LIGHT,
   LIGHTMAP,
@@ -95,7 +96,8 @@ export type OtherTable =
   | typeof TERRAIN
   | typeof TERRAIN_DETAIL
   | typeof LIGHTMAP
-  | typeof DECAL;
+  | typeof DECAL
+  | typeof FIELD_INSTANCE;
 interface Hidden {
   readonly dirty: Uint8Array;
   readonly gen: Uint16Array;

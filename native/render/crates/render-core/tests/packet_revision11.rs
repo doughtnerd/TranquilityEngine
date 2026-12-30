@@ -12,8 +12,8 @@ use render_core::scene::packet;
 use render_core::{frame, scene, Capacities, Core, Status};
 
 const LOG_ROWS: u32 = 32;
-/// Revision 11's row tables and lists, by id, and revision 15's row table (32, the decals).
-const ROW_TABLES: [u32; 9] = [21, 23, 24, 25, 26, 28, 30, 31, 32];
+/// Revision 11's row tables and lists, by id, and revision 15's row tables (32, the decals; 33, the field instances).
+const ROW_TABLES: [u32; 10] = [21, 23, 24, 25, 26, 28, 30, 31, 32, 33];
 const LISTS: [u32; 3] = [22, 27, 29];
 
 fn capacities() -> Capacities {
@@ -32,6 +32,7 @@ fn capacities() -> Capacities {
         terrain_details: 12,
         lightmaps: 4,
         decals: 8,
+        field_instances: 8,
         ..Capacities::default()
     }
 }
@@ -158,6 +159,7 @@ fn the_scene_holds_every_table_of_revision_11_sized_by_its_capacity() {
         (30, c.terrain_details),
         (31, c.lightmaps),
         (32, c.decals),
+        (33, c.field_instances),
     ] {
         assert_eq!(scene::capacity(&core.scene, table), rows, "table {table}");
         let desc = &FAMILY.tables[table as usize - 1];
@@ -179,7 +181,7 @@ fn the_scene_holds_every_table_of_revision_11_sized_by_its_capacity() {
     // with no capacity, a table of revision 11 or 15 holds nothing: today's frame
     let mut idle = render_core::Core::new(&[], clock).unwrap();
     assert_eq!(begin(&mut idle, &Capacities { drawables: 8, ..Capacities::default() }, 1), Status::Ok);
-    for table in 21..=32 {
+    for table in 21..=33 {
         assert_eq!(scene::capacity(&idle.scene, table), 0, "table {table}");
     }
 }

@@ -10,6 +10,7 @@ import {
   CROWD_ARCHETYPE,
   LIGHT,
   DECAL,
+  FIELD_INSTANCE,
   LIGHTMAP,
   LOD_GROUP,
   MORPH_WEIGHT,
@@ -50,7 +51,7 @@ async function makeHost(): Promise<CoreHost> {
 }
 
 /** The `FrameCapacities` fields of the tables asked for on demand. */
-type OnDemandField = "lights" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps" | "decals";
+type OnDemandField = "lights" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps" | "decals" | "fieldInstances";
 
 /**
  * What each table's capacity field is, and one column of its own to write. For the tables since revision 11 the column is one
@@ -68,6 +69,7 @@ const TABLES: readonly { table: OtherTable; field: OnDemandField; write: (host: 
   { table: TERRAIN_DETAIL, field: "terrainDetails", write: (host, row, value) => void (host.memory.views(TERRAIN_DETAIL).instanceCount[row] = value), read: (host, row) => host.memory.views(TERRAIN_DETAIL).instanceCount[row]! },
   { table: LIGHTMAP, field: "lightmaps", write: (host, row, value) => void (host.memory.views(LIGHTMAP).scale[row] = value), read: (host, row) => host.memory.views(LIGHTMAP).scale[row]! },
   { table: DECAL, field: "decals", write: (host, row, value) => void (host.memory.views(DECAL).owner[row] = value), read: (host, row) => host.memory.views(DECAL).owner[row]! },
+  { table: FIELD_INSTANCE, field: "fieldInstances", write: (host, row, value) => void (host.memory.views(FIELD_INSTANCE).drawable[row] = value), read: (host, row) => host.memory.views(FIELD_INSTANCE).drawable[row]! },
 ];
 
 /** A table's live rows as the core counts them (`CoreDiagnostics.rowsLive`, ids from 16 in `rowsLiveHigh`). */
@@ -233,8 +235,8 @@ describe("the capacities of tables asked for on demand", () => {
   });
 });
 
-/** Revision 11's row tables and revision 15's (the decals), by id. */
-const LATER_ROWS = [SKIN_INSTANCE.id, STATIC_BLOCK.id, CLUSTER_MODEL.id, CLUSTER_PAGE.id, CROWD_ARCHETYPE.id, TERRAIN.id, TERRAIN_DETAIL.id, LIGHTMAP.id, DECAL.id] as const;
+/** Revision 11's row tables and revision 15's (the decals, the field's instances), by id. */
+const LATER_ROWS = [SKIN_INSTANCE.id, STATIC_BLOCK.id, CLUSTER_MODEL.id, CLUSTER_PAGE.id, CROWD_ARCHETYPE.id, TERRAIN.id, TERRAIN_DETAIL.id, LIGHTMAP.id, DECAL.id, FIELD_INSTANCE.id] as const;
 /** Revision 11's lists, rewritten whole each frame: no handles. */
 const REVISION_11_LISTS = [MORPH_WEIGHT.id, CROWD_AGENT.id, TERRAIN_PATCH.id] as const;
 
@@ -246,7 +248,7 @@ const listsAreNot: [Extract<(typeof REVISION_11_LISTS)[number], RowTableId>] ext
 describe("layout revision 11's tables and revision 15's", () => {
   it("the row tables with handles are the host's row tables; the lists are not", () => {
     expect(rowsAreRowTables && listsAreNot).toBe(true);
-    expect([...ROW_TABLE_IDS]).toEqual([1, 2, 3, 4, 5, 14, 19, 21, 23, 24, 25, 26, 28, 30, 31, 32]);
+    expect([...ROW_TABLE_IDS]).toEqual([1, 2, 3, 4, 5, 14, 19, 21, 23, 24, 25, 26, 28, 30, 31, 32, 33]);
     // a table since revision 11 has handles (a `gen` column) exactly when it is a row table here
     for (const table of ALL_TABLES) {
       if (table.id < SKIN_INSTANCE.id) continue;
@@ -272,7 +274,7 @@ describe("layout revision 11's tables and revision 15's", () => {
     }
     for (const id of LATER_ROWS) expect(host.memory.log(id).length).toBe(0);
     const sent = host.sent;
-    expect([sent.skinInstances, sent.staticBlocks, sent.clusterModels, sent.clusterPages, sent.crowdArchetypes, sent.terrains, sent.terrainDetails, sent.lightmaps, sent.decals]).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect([sent.skinInstances, sent.staticBlocks, sent.clusterModels, sent.clusterPages, sent.crowdArchetypes, sent.terrains, sent.terrainDetails, sent.lightmaps, sent.decals, sent.fieldInstances]).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
   it("the page-side module of the worker build hands out and reads their rows as the core does", async () => {

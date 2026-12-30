@@ -502,6 +502,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 pipelines: &mut *pipelines,
                 host: &given[..given_count],
                 contact: state.contact,
+                caps: device.caps(),
             },
             &mut owners,
         );

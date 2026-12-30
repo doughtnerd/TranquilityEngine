@@ -229,9 +229,9 @@ fn the_records_grow_after_their_last_field() {
     let c = &Capacities::DESC;
     assert_eq!(at(c, "overlay_ranges"), 84);
     assert_eq!((at(c, "lod_groups"), at(c, "palette_joints")), (88, 92));
-    // revision 11 appended eleven capacities after them (revision11_additions.rs), revision 15 one
+    // revision 11 appended eleven capacities after them (revision11_additions.rs), revision 15 two
     assert_eq!(at(c, "skin_instances"), 96);
-    assert_eq!(Capacities::STRIDE, 96 + 44 + 4);
+    assert_eq!(Capacities::STRIDE, 96 + 44 + 8);
 
     let d = &Diagnostics::DESC;
     assert_eq!(at(d, "packets_merged"), 112);

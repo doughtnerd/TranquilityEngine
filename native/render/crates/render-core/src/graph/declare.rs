@@ -629,6 +629,8 @@ pub(crate) struct PassDecl {
     pub after: &'static str,
     /// The view its creates and accesses are of ([`PassBuilder::view`]); 0, the frame's, unless it said.
     pub view: u16,
+    /// Whether it is a chain of dispatches ([`PassBuilder::chained`]).
+    pub chained: bool,
 }
 
 /// A resource as declared: its name and view, description and the pass that made it.
@@ -665,6 +667,17 @@ pub(crate) struct AccessDecl {
     pub range: BufferRange,
     /// The view of the instance it uses, or [`PASS_VIEW`].
     pub view: u16,
+    /// Whether it reads the frame before's object of a history resource, wherever it stands
+    /// ([`PassBuilder::access_before`]).
+    pub before: bool,
+}
+
+/// The texture description a buffer's resource carries in its place: of its lifetime alone.
+fn buffer_placeholder(decl: BufferDecl) -> TextureDecl {
+    TextureDecl {
+        lifetime: decl.lifetime,
+        ..TextureDecl::fixed(TextureFormat::R8Unorm, 1, 1)
+    }
 }
 
 /// Declares one pass into the graph: what it makes, writes and reads, in calls that chain. Dropping it ends the pass's
@@ -705,11 +718,18 @@ impl PassBuilder<'_> {
     /// [`Self::indirect`]), reads or writes it as storage ([`Self::storage_read`], [`Self::storage_write`]), or writes
     /// it from the core's memory ([`Self::upload`]); its `execute` finds it in [`super::PassTargets::buffers`].
     pub fn create_buffer(&mut self, name: &'static str, decl: BufferDecl) -> &mut Self {
-        let placeholder = TextureDecl {
-            lifetime: decl.lifetime,
-            ..TextureDecl::fixed(TextureFormat::R8Unorm, 1, 1)
-        };
-        self.make(name, placeholder, Some(decl))
+        self.make(name, buffer_placeholder(decl), Some(decl))
+    }
+
+    /// [`Self::create`] of view `view`'s instance, whatever the pass's own view (CM4, seam S4): what a pass that works
+    /// for several views at once ([`Self::chained`], ruling R112) makes for each of them.
+    pub fn create_in(&mut self, view: u16, name: &'static str, decl: TextureDecl) -> &mut Self {
+        self.make_in(view, name, decl, None)
+    }
+
+    /// [`Self::create_buffer`] of view `view`'s instance ([`Self::create_in`]).
+    pub fn create_buffer_in(&mut self, view: u16, name: &'static str, decl: BufferDecl) -> &mut Self {
+        self.make_in(view, name, buffer_placeholder(decl), Some(decl))
     }
 
     /// Records a resource the pass makes, in the pass's view.
@@ -719,14 +739,26 @@ impl PassBuilder<'_> {
         decl: TextureDecl,
         buffer: Option<BufferDecl>,
     ) -> &mut Self {
+        let view = self.graph.passes.get(usize::from(self.pass.0));
+        let view = view.map_or(0, |pass| pass.view);
+        self.make_in(view, name, decl, buffer)
+    }
+
+    /// Records a resource the pass makes for view `view`.
+    fn make_in(
+        &mut self,
+        view: u16,
+        name: &'static str,
+        decl: TextureDecl,
+        buffer: Option<BufferDecl>,
+    ) -> &mut Self {
         if self.pass == PassId::NONE {
             return self;
         }
-        if name.is_empty() {
+        if name.is_empty() || view >= MAX_VIEWS {
             self.fail(GraphErrorKind::BadDescription, name);
             return self;
         }
-        let view = self.graph.passes[usize::from(self.pass.0)].view;
         if self
             .graph
             .resources
@@ -762,7 +794,38 @@ impl PassBuilder<'_> {
     /// keep what they held, a range of it sampled, a layer copied. Two accesses of one name in a pass are allowed when
     /// their parts do not overlap.
     pub fn access_at(&mut self, name: &'static str, access: Access, sub: Subresource) -> &mut Self {
-        self.record(name, PASS_VIEW, access, sub, BufferRange::WHOLE)
+        self.record(name, PASS_VIEW, access, sub, BufferRange::WHOLE, false)
+    }
+
+    /// Reads part `sub` of what the frame before wrote into view `view`'s instance of the **history** resource `name`,
+    /// wherever the read stands beside this frame's writes (CM4, seam S4): a chain that writes this frame's object and
+    /// then reads both. `access` is a read. Whether an earlier frame wrote it is [`GraphState::history_valid_in`]'s.
+    pub fn access_before(
+        &mut self,
+        name: &'static str,
+        view: u16,
+        access: Access,
+        sub: Subresource,
+    ) -> &mut Self {
+        if view >= MAX_VIEWS || !access.reads_only() {
+            self.fail(GraphErrorKind::BadDescription, name);
+            return self;
+        }
+        self.record(name, view, access, sub, BufferRange::WHOLE, true)
+    }
+
+    /// Makes the pass a **chain** (CM4, seam S4): a compute pass of many dispatches, each its own usage scope as
+    /// WebGPU's are, declared in the order they run. So the pass may use one name in several ways: a buffer one
+    /// dispatch writes is what a later one reads, is sized by or writes again, and a texture stored into is sampled
+    /// after. What stays the caller's to keep is that no one dispatch uses a part it writes in a second way. An access
+    /// the chain has declared already is not declared again. A read in a chain sees this frame's object, also of a
+    /// history resource; the frame before's is [`Self::access_before`]'s. Call it first.
+    pub fn chained(&mut self) -> &mut Self {
+        if let Some(pass) = self.decl() {
+            pass.work = PassWork::Compute;
+            pass.chained = true;
+        }
+        self
     }
 
     /// Uses part `sub` of view `view`'s instance of `name` as `access`, whatever the pass's own view (D1b): a pass of
@@ -778,7 +841,7 @@ impl PassBuilder<'_> {
             self.fail(GraphErrorKind::BadDescription, name);
             return self;
         }
-        self.record(name, view, access, sub, BufferRange::WHOLE)
+        self.record(name, view, access, sub, BufferRange::WHOLE, false)
     }
 
     /// Records one access.
@@ -789,18 +852,32 @@ impl PassBuilder<'_> {
         access: Access,
         sub: Subresource,
         range: BufferRange,
+        before: bool,
     ) -> &mut Self {
         if self.pass == PassId::NONE {
             return self;
         }
         let at = usize::from(self.pass.0);
         let first = self.graph.passes[at].first as usize;
+        let chained = self.graph.passes[at].chained;
+        if chained
+            && self.graph.accesses[first..].iter().any(|other| {
+                other.access == access
+                    && other.view == view
+                    && other.sub == sub
+                    && other.before == before
+                    && other.name == name
+            })
+        {
+            return self;
+        }
         // a read and a write of one name in a pass is a history resource's previous frame read beside its write;
         // `compile` refuses it for any other resource whose parts overlap. Two reads of different kinds (a buffer's
         // indirect arguments and vertices) are two read-only usages, as WebGPU allows.
-        if self.graph.accesses[first..].iter().any(|other| {
+        if !chained && self.graph.accesses[first..].iter().any(|other| {
             other.name == name
                 && other.view == view
+                && other.before == before
                 && other.access.reads_only() == access.reads_only()
                 && !(access.reads_only() && other.access != access)
                 && other.sub.overlaps(&sub)
@@ -821,6 +898,7 @@ impl PassBuilder<'_> {
             sub,
             range,
             view,
+            before,
         });
         self.graph.passes[at].count += 1;
         self
@@ -944,13 +1022,14 @@ impl PassBuilder<'_> {
         to_offset: u64,
     ) -> &mut Self {
         let whole = Subresource::WHOLE;
-        self.record(from, PASS_VIEW, Access::CopySource, whole, from_range)
+        self.record(from, PASS_VIEW, Access::CopySource, whole, from_range, false)
             .record(
                 to,
                 PASS_VIEW,
                 Access::CopyDestination,
                 whole,
                 BufferRange::from(to_offset),
+                false,
             )
     }
 
@@ -970,6 +1049,7 @@ impl PassBuilder<'_> {
             Access::Readback,
             Subresource::WHOLE,
             range,
+            false,
         )
     }
 
@@ -1094,6 +1174,7 @@ impl GraphState {
             work: PassWork::Raster,
             after: "",
             view: 0,
+            chained: false,
         });
         PassBuilder { graph: self, pass }
     }

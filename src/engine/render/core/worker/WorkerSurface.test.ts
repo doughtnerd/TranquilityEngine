@@ -713,8 +713,8 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
         },
       ],
       ["speaks protocol 99", () => new FakeWorker({ type: "ready", protocol: 99 })],
-      // A worker built before CM4's task D13a (protocol 19: `framed`'s `environmentSettled`) is refused the same way.
-      ["speaks protocol 18 and this page 19", () => new FakeWorker({ type: "ready", protocol: 18 })],
+      // A worker built before CM4's seam S4 (protocol 20: table 33, a longer `Capacities`) is refused the same way.
+      ["speaks protocol 19 and this page 20", () => new FakeWorker({ type: "ready", protocol: 19 })],
     ];
     for (const [reason, spawn] of cases) {
       const fallback = fakeFallback();

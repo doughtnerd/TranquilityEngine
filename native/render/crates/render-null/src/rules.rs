@@ -107,7 +107,7 @@ rules! {
     LayoutBinding => BadDescriptor, "a bind-group layout's binding numbers are unique and below maxBindingsPerBindGroup";
     StorageVisibility => BadDescriptor, "a read-write storage buffer or a storage texture is not seen from the vertex stage";
     StorageTextureDimension => BadDescriptor, "a storage texture is bound as 2D, 2D array or 3D, not as a cube";
-    StorageTextureFormat => BadDescriptor, "a storage texture has a format every device's shaders can write";
+    StorageTextureFormat => BadDescriptor, "a storage texture has a format its device's shaders can write (r8unorm: with texture-formats-tier1)";
     MultisampledBinding => BadDescriptor, "a multisampled texture binding is 2D and not of a filterable float";
     GroupEntries => BadDescriptor, "a bind group has exactly the bindings of its layout";
     GroupResourceKind => BadDescriptor, "a bind group's resource is of the kind its layout's binding holds";
@@ -184,6 +184,7 @@ rules! {
     StageUniformBuffers => BadDescriptor, "a stage sees at most maxUniformBuffersPerShaderStage uniform buffers";
     StageTextures => BadDescriptor, "a stage sees at most maxSampledTexturesPerShaderStage sampled textures";
     StageStorageTextures => BadDescriptor, "a stage sees at most maxStorageTexturesPerShaderStage storage textures";
+    StageStorageBuffers => BadDescriptor, "a stage sees at most maxStorageBuffersPerShaderStage storage buffers";
     StageSamplers => BadDescriptor, "a stage sees at most maxSamplersPerShaderStage samplers";
     DynamicBuffers => BadDescriptor, "a pipeline's layouts hold at most 8 uniform and 4 read-write storage buffers of dynamic offsets";
     BindGroups => BadDescriptor, "a pipeline has at most maxBindGroups layouts";
@@ -258,6 +259,7 @@ impl From<LayoutRule> for Rule {
             LayoutRule::StorageTextureFormat => Rule::StorageTextureFormat,
             LayoutRule::StageTextures => Rule::StageTextures,
             LayoutRule::StageStorageTextures => Rule::StageStorageTextures,
+            LayoutRule::StageStorageBuffers => Rule::StageStorageBuffers,
         }
     }
 }
@@ -502,7 +504,7 @@ pub(crate) fn slots_check<'a>(
             match entry.ty {
                 BindingType::UniformBuffer { .. } => uniform += 1,
                 BindingType::Sampler(_) => samplers += 1,
-                // the textures are every backend's to count (`render_device::layouts`)
+                // the textures and the storage buffers are every backend's to count (`render_device::layouts`)
                 _ => {}
             }
         }

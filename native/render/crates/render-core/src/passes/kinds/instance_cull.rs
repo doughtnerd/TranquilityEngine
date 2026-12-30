@@ -497,6 +497,7 @@ impl Kind for InstanceCull {
                 repeats: &repeats[..views.len()],
                 rows: [0; 4],
                 given: &[],
+                first: 0,
             },
         );
         // the picture is whole without the kernels (a frame they do not run in draws every instance: `keep_all`), so

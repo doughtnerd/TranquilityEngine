@@ -52,13 +52,17 @@ pub use textures::{
 use bind::{Groups, Resource};
 use pool::Slots;
 
-/// Buffers the pool holds without allocating ([`reserve`]).
-pub const BUFFER_SLOTS: usize = 64;
-/// Textures the pool holds without allocating.
-pub const TEXTURE_SLOTS: usize = 86;
+/// Buffers the pool holds without allocating ([`reserve`]): the frame's own 64, and what the kernel modules make for
+/// four views (`kernels::room`; `passes/lighting/room.rs` holds the sum when this compiles).
+pub const BUFFER_SLOTS: usize = 212;
+/// Textures the pool holds without allocating: seven target sets' (`passes/scene.rs` holds the sum when this compiles),
+/// the shadow maps, the lighting group's, the environment's cubes, and the kernel modules' for four views with the
+/// distance field's atlas.
+pub const TEXTURE_SLOTS: usize = 264;
 /// Bind groups the cache holds without allocating for the passes' own groups (views, instances, targets, the finish),
-/// beside the material rows' ([`GpuContext::reserve`]).
-pub const GROUP_SLOTS: usize = 128;
+/// beside the material rows' ([`GpuContext::reserve`]): 128, and the kernel modules', one a kernel and view, and two
+/// where a history swaps.
+pub const GROUP_SLOTS: usize = 480;
 /// Views of part of a pooled texture ([`GpuContext::texture_view`]) the context keeps without allocating: a layer
 /// of each of 4 cascades of 4 suns, their saved copies, and the faces of a few point lights, with room.
 pub const VIEW_SLOTS: usize = 256;
@@ -359,6 +363,29 @@ impl GpuContext {
         size: u64,
         usage: u32,
     ) -> DeviceResult<PooledBuffer> {
+        self.buffer_from(device, label, size, usage, true)
+    }
+
+    /// [`Self::buffer`], but always a new object, never one given back: its bytes are zero, as WebGPU makes them. For
+    /// a buffer whose holder relies on what it starts with (the graph's persistent resources).
+    pub fn buffer_new<D: Device>(
+        &mut self,
+        device: &mut D,
+        label: Label<'_>,
+        size: u64,
+        usage: u32,
+    ) -> DeviceResult<PooledBuffer> {
+        self.buffer_from(device, label, size, usage, false)
+    }
+
+    fn buffer_from<D: Device>(
+        &mut self,
+        device: &mut D,
+        label: Label<'_>,
+        size: u64,
+        usage: u32,
+        reuse: bool,
+    ) -> DeviceResult<PooledBuffer> {
         self.sync(device);
         let text = label.text()?;
         let key = BufferKey {
@@ -366,7 +393,8 @@ impl GpuContext {
             usage,
             label: label.key(),
         };
-        let slot = match self.buffers.find_free(&key, self.frame) {
+        let free = reuse.then(|| self.buffers.find_free(&key, self.frame));
+        let slot = match free.flatten() {
             Some(slot) => {
                 self.buffers.hand_out(slot);
                 slot
@@ -416,13 +444,34 @@ impl GpuContext {
         label: Label<'_>,
         spec: &TextureSpec,
     ) -> DeviceResult<PooledTexture> {
+        self.texture_from(device, label, spec, true)
+    }
+
+    /// [`Self::texture`], but always a new object, as [`Self::buffer_new`]: its texels are zero.
+    pub fn texture_new<D: Device>(
+        &mut self,
+        device: &mut D,
+        label: Label<'_>,
+        spec: &TextureSpec,
+    ) -> DeviceResult<PooledTexture> {
+        self.texture_from(device, label, spec, false)
+    }
+
+    fn texture_from<D: Device>(
+        &mut self,
+        device: &mut D,
+        label: Label<'_>,
+        spec: &TextureSpec,
+        reuse: bool,
+    ) -> DeviceResult<PooledTexture> {
         self.sync(device);
         let text = label.text()?;
         let key = TextureKey {
             spec: *spec,
             label: label.key(),
         };
-        let slot = match self.textures.find_free(&key, self.frame) {
+        let free = reuse.then(|| self.textures.find_free(&key, self.frame));
+        let slot = match free.flatten() {
             Some(slot) => {
                 self.textures.hand_out(slot);
                 slot

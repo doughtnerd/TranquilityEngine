@@ -325,6 +325,7 @@ impl Kind for Kernels {
             repeats: &repeats[..views],
             rows: [views as u64, u64::from(self.items) + views as u64, 0, 0],
             given: &[],
+            first: 0,
         };
         match before {
             Pass::Gbuffer => {
@@ -537,6 +538,7 @@ impl Kind for Others {
                 repeats: &repeats,
                 rows: [0; 4],
                 given: &[],
+                first: 0,
             },
         );
         let given = [
@@ -629,6 +631,8 @@ pub struct Single {
     pub before: Pass,
     /// The buffer of the spec's `Source::Given(0)`; the default (null) for a spec that is given none.
     pub given: Given,
+    /// The number its first repetition has (`Args::first`).
+    pub first: u32,
     /// The texture of its `Source::Given(0)` texture binding; the default (null) for a spec that is given none.
     pub texture: GivenTexture,
     /// What the run's last `setup` and `execute` answered.
@@ -646,6 +650,7 @@ impl Single {
             rows: [1; 4],
             before,
             given: Given::default(),
+            first: 0,
             texture: GivenTexture::default(),
             declared: Status::Ok,
             status: Status::Ok,
@@ -675,6 +680,7 @@ impl Kind for Single {
                 repeats: &self.repeats[..self.count.min(VIEWS_MOST)],
                 rows: self.rows,
                 given: &[self.given],
+                first: self.first,
             };
             self.declared = self.run.setup_given(self.spec, setup, &args, &[self.texture]);
         }

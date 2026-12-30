@@ -198,11 +198,11 @@ export type CoreTable = (typeof TABLES)[number];
  * on the TypeScript side, in id order: the drawable table and tables 2 to 5 (the proof), the light table (14), the
  * LOD group table (19, layout revision 7), and layout revision 11's row tables: skin instances (21), static blocks
  * (23), cluster models (24), cluster pages (25), crowd archetypes (26), terrains (28), terrain details (30) and
- * lightmaps (31), and revision 15's decals (32). Revision 11's lists (22 morph weights, 27 crowd agents, 29 terrain
+ * lightmaps (31), and revision 15's decals (32) and field instances (33). Revision 11's lists (22 morph weights, 27 crowd agents, 29 terrain
  * patches) are rewritten whole each frame, with no handles, and are not here. The core hands out handles for two more
  * (`ROW_TABLE_IDS` in `render-core/src/scene/mod.rs`: 15 and 16 too); a table joins here when the page writes it.
  */
-export const ROW_TABLE_IDS = [1, 2, 3, 4, 5, 14, 19, 21, 23, 24, 25, 26, 28, 30, 31, 32] as const;
+export const ROW_TABLE_IDS = [1, 2, 3, 4, 5, 14, 19, 21, 23, 24, 25, 26, 28, 30, 31, 32, 33] as const;
 /** A row table's id: an entry of {@link ROW_TABLE_IDS}. */
 export type RowTableId = (typeof ROW_TABLE_IDS)[number];
 const ROW_TABLES = ROW_TABLE_IDS.length;

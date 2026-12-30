@@ -368,6 +368,7 @@ impl Kind for Pyramid {
                 repeats: &repeats[..self.count],
                 rows: [self.count as u64, texels, 0, 0],
                 given: &[],
+                first: 0,
             },
         );
         // Who waits for the kernels (ruling R149). The clusters draw nothing of a view until its pyramid was built

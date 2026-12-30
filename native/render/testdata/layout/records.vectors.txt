@@ -78,7 +78,7 @@ w 16 0 95ec2dc7
 w 46 0 35
 w 17 0 26f65ac7
 end
-record CAPACITIES 8194 1 144 35
+record CAPACITIES 8194 1 148 36
 field 0 drawables 4 u32 1
 field 1 batches 8 u32 1
 field 2 meshes 12 u32 1
@@ -114,19 +114,20 @@ field 31 terrainPatches 128 u32 1
 field 32 terrainDetails 132 u32 1
 field 33 lightmaps 136 u32 1
 field 34 decals 140 u32 1
-hash 5be697c1
+field 35 fieldInstances 144 u32 1
+hash 9fe68b5d
 w 2 0 c223156e
 w 6 0 2479cd26
-w 16 0 88a89d27
-w 30 0 94520619
-w 32 0 38168c10
-w 12 0 c2443514
-w 24 0 75934ce1
+w 17 0 88a89d27
+w 31 0 94520619
+w 33 0 38168c10
+w 13 0 c2443514
+w 25 0 75934ce1
 w 14 0 a3a723ff
 w 17 0 8fcb708f
 w 7 0 ff60448e
-w 5 0 ed4d328a
-w 32 0 07a61e8d
+w 6 0 ed4d328a
+w 33 0 07a61e8d
 end
 record PLAN_SUMMARY 8195 1 100 14
 field 0 frame 4 u32 1
@@ -857,4 +858,24 @@ w 1 83 51
 w 1 32 97
 w 0 0 dce2d569
 w 0 0 5665f565
+end
+record MESH_FIELD 8225 1 32 5
+field 0 mesh 4 u32 1
+field 1 min 8 f32 3
+field 2 voxel 20 f32 1
+field 3 dims 24 u16 3
+field 4 flags 30 u16 1
+hash 402c0004
+w 0 0 7f0091da
+w 1 0 c19aab47
+w 3 0 5cd9
+w 1 0 38fa1742
+w 3 2 2434
+w 1 1 9360ad45
+w 3 0 15d7
+w 3 2 4669
+w 2 0 78e325c2
+w 0 0 32b24765
+w 1 2 a9e418c1
+w 1 2 02ef9d42
 end

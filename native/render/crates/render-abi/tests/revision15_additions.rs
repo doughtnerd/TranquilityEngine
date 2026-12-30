@@ -8,7 +8,9 @@
 //! The numbers: `#1` the decal table (32), its capacity and its diagnostics; `#2` the probe's capture; `#3` the frame's
 //! environment, cookie atlas, many-lights quality and frame records, and its `tier_flags` as a `u16`; `#4` the frame
 //! records, kinds 26 to 30; `#5` the light atlases' records, 31 and 32; `#6` the texture formats and kinds; `#7` a
-//! batch's `REFUSES_DECALS` (K76); `#8` the clusters' two shadow counters, named. Revision 15 adds no export.
+//! batch's `REFUSES_DECALS` (K76); `#8` the clusters' two shadow counters, named; `#9` which environment is shown; `#10`
+//! the distance field's content (seam S4): the field instance table (33) and its capacity, a mesh's shape in the field
+//! and the record of its voxels, 33. Revision 15 adds no export.
 
 #[path = "../../../../common/wire/tests/support/c_check.rs"]
 mod c_check;
@@ -19,11 +21,13 @@ use myco_wire::gen::c::header;
 use myco_wire::gen::{camel, outputs, screaming};
 use myco_wire::{Heat, RecordDesc, Scalar, TableDesc, TableKind, WireRecord, Writer};
 use render_abi::exports::write_typescript;
-use render_abi::tables::{batch_flags, cloud_layer_flags, texture_format, texture_kind, tier_flags};
+use render_abi::tables::{
+    batch_flags, cloud_layer_flags, mesh_field_flags, texture_format, texture_kind, tier_flags,
+};
 use render_abi::{
-    AmbientOcclusion, Capacities, CloudValues, CookieRect, Decal, Diagnostics, FrameSettings,
-    GlobalIllumination, IesProfile, Light, Probe, SkyValues, VirtualShadows, ABI_VERSION, CONSTS,
-    FAMILY,
+    AmbientOcclusion, Capacities, CloudValues, CookieRect, Decal, Diagnostics, FieldInstance,
+    FrameSettings, GlobalIllumination, IesProfile, Light, Mesh, MeshField, Probe,
+    SkyValues, VirtualShadows, ABI_VERSION, CONSTS, FAMILY,
 };
 
 use Heat::{Cold, Dirty, Hot};
@@ -108,6 +112,14 @@ const COLUMNS: &[(u32, &TableDesc, &str, usize, Scalar, u32, Heat, u64, u64)] = 
     (2, &Probe::DESC, "capture_slot", 14, U16, 1, Dirty, 624, 82016),
     (2, &Probe::DESC, "resolution", 15, U16, 1, Dirty, 640, 84016),
     (2, &Probe::DESC, "prefilter_version", 16, U32, 1, Dirty, 656, 86016),
+    // #10 what a mesh is in the distance field, after its last column, and the field instance table
+    (10, &Mesh::DESC, "field_shape", 20, U8, 1, Cold, 832, 107024),
+    (10, &FieldInstance::DESC, "flags", 2, U16, 1, Hot, 32, 3008),
+    (10, &FieldInstance::DESC, "drawable", 3, U32, 1, Hot, 48, 5008),
+    (10, &FieldInstance::DESC, "terrain", 4, U32, 1, Hot, 80, 9008),
+    (10, &FieldInstance::DESC, "heights", 5, F32, 2, Dirty, 112, 13008),
+    (10, &FieldInstance::DESC, "albedo", 6, F32, 4, Dirty, 176, 21008),
+    (10, &FieldInstance::DESC, "emission", 7, F32, 3, Dirty, 288, 37008),
 ];
 
 /// A record revision 15 added: number, record, kind, stride (the 4-byte header included).
@@ -120,6 +132,7 @@ const RECORDS: &[(u32, &RecordDesc, u16, u32)] = &[
     (4, &GlobalIllumination::DESC, 30, 52),
     (5, &CookieRect::DESC, 31, 28),
     (5, &IesProfile::DESC, 32, 188),
+    (10, &MeshField::DESC, 33, 32),
 ];
 
 /// A record field revision 15 added, moved or shortened: number, record, name, scalar, lanes, offset.
@@ -127,6 +140,7 @@ const RECORDS: &[(u32, &RecordDesc, u16, u32)] = &[
 const FIELDS: &[(u32, &RecordDesc, &str, Scalar, u32, u32)] = &[
     // #1 a count and the live rows, each after its record's last field
     (1, &Capacities::DESC, "decals", U32, 1, 140),
+    (10, &Capacities::DESC, "field_instances", U32, 1, 144),
     (1, &Diagnostics::DESC, "rows_live_top", U32, 16, 268),
     // #9 which environment is shown, after them
     (9, &Diagnostics::DESC, "environment_settled", U32, 1, 332),
@@ -258,6 +272,12 @@ const FIELDS: &[(u32, &RecordDesc, &str, Scalar, u32, u32)] = &[
     (5, &CookieRect::DESC, "projection", U8, 1, 25),
     (5, &IesProfile::DESC, "row", U32, 1, 4),
     (5, &IesProfile::DESC, "samples", U8, 180, 8),
+    // #10 a mesh's voxels
+    (10, &MeshField::DESC, "mesh", U32, 1, 4),
+    (10, &MeshField::DESC, "min", F32, 3, 8),
+    (10, &MeshField::DESC, "voxel", F32, 1, 20),
+    (10, &MeshField::DESC, "dims", U16, 3, 24),
+    (10, &MeshField::DESC, "flags", U16, 1, 30),
 ];
 
 /// Every constant revision 15 added: number, name, value.
@@ -311,6 +331,15 @@ const CONSTANTS: &[(u32, &str, u32)] = &[
     (4, "GI_REFLECTION_RAYS_OFF", 0),
     (4, "GI_REFLECTION_RAYS_QUARTER", 1),
     (4, "GI_REFLECTION_RAYS_FULL", 2),
+    (10, "TABLE_FIELD_INSTANCE", 33),
+    (10, "FIELD_SHAPE_NONE", 0),
+    (10, "FIELD_SHAPE_MESH", 1),
+    (10, "FIELD_SHAPE_BOX", 2),
+    (10, "FIELD_SHAPE_SPHERE", 3),
+    (10, "FIELD_SHAPE_CAPSULE", 4),
+    (10, "FIELD_SHAPE_CYLINDER", 5),
+    (10, "FIELD_SHAPE_PLANE", 6),
+    (10, "FIELD_SHAPE_QUAD", 7),
 ];
 
 /// A bit revision 15 added: number, set, name, mask.
@@ -333,6 +362,11 @@ const BITS: &[(u32, &str, &str, u32)] = &[
     (4, "cloud_layer_flags", "ENABLED", 0x1),
     (4, "cloud_layer_flags", "VOLUMETRIC", 0x2),
     (7, "batch_flags", "REFUSES_DECALS", 0x800),
+    (10, "field_instance_flags", "LIVE", 0x1),
+    (10, "field_instance_flags", "ENABLED", 0x2),
+    (10, "field_instance_flags", "CUTOUT", 0x4),
+    (10, "mesh_field_flags", "OPEN", 0x1),
+    (10, "mesh_field_flags", "TWO_SIDED", 0x2),
 ];
 
 #[test]
@@ -383,8 +417,19 @@ fn every_new_column_is_at_its_index_and_offsets() {
 }
 
 #[test]
-fn the_decal_table_is_a_row_table_after_the_last_and_the_probes_columns_are_its_last() {
-    assert_eq!(FAMILY.tables.len(), 32);
+fn the_two_tables_are_row_tables_after_the_last_and_the_other_tables_columns_are_their_last() {
+    assert_eq!(FAMILY.tables.len(), 33);
+    // #10 a field instance: 49 bytes, naming a drawable or a terrain and repeating nothing of it
+    let d = &FAMILY.tables[32];
+    assert_eq!((d.name, d.id, d.kind), ("FieldInstance", 33, TableKind::Row));
+    assert_eq!((d.columns[0].name, d.columns[1].name), ("dirty", "gen"));
+    assert_eq!(d.groups, ["ALL"]);
+    assert_eq!(d.columns.len(), 8);
+    assert_eq!(d.columns.iter().map(|c| c.stride()).sum::<u32>(), 49);
+    // the mesh's old last column is where revision 11 put it
+    assert_eq!(Mesh::DESC.columns.len(), 21);
+    assert_eq!(Mesh::DESC.columns[19].name, "gpu_streams");
+    assert_eq!(Mesh::DESC.column_offset(19, 1000), 103_024);
     let d = &FAMILY.tables[31];
     assert_eq!((d.name, d.id, d.kind), ("Decal", 32, TableKind::Row));
     assert_eq!((d.columns[0].name, d.columns[1].name), ("dirty", "gen"));
@@ -409,7 +454,7 @@ fn the_decal_table_is_a_row_table_after_the_last_and_the_probes_columns_are_its_
 fn every_new_record_has_its_kind_and_stride() {
     let ts = typescript();
     let defines = c_defines();
-    assert_eq!(FAMILY.records.len(), 32);
+    assert_eq!(FAMILY.records.len(), 33);
     for &(n, d, kind, stride) in RECORDS {
         let label = format!("#{n} {}", d.name);
         assert_eq!(FAMILY.records[usize::from(kind) - 1].name, d.name, "{label}");
@@ -558,7 +603,7 @@ fn the_records_that_grew_keep_every_other_field_where_it_was() {
     ] {
         assert_eq!(at(s, name), offset, "{name}");
     }
-    assert_eq!(Capacities::DESC.stride, 144);
+    assert_eq!(Capacities::DESC.stride, 148);
     assert_eq!(at(&Capacities::DESC, "lightmaps"), 136);
     assert_eq!(Diagnostics::DESC.stride, 336);
     assert_eq!(at(&Diagnostics::DESC, "buffers_live"), 264);
@@ -611,6 +656,18 @@ fn the_new_fields_are_encoded_at_their_bytes() {
     assert_eq!((bytes[8], bytes[187]), (255, 9));
     assert_eq!(IesProfile::decode(&bytes), Ok(profile));
 
+    let field = MeshField {
+        mesh: 5,
+        min: [-1.0, 0.0, 2.0],
+        voxel: 0.125,
+        dims: [16, 9, 300],
+        flags: mesh_field_flags::TWO_SIDED,
+    };
+    let bytes = field.encode();
+    assert_eq!(bytes[16..20], 2.0f32.to_le_bytes());
+    assert_eq!(bytes[24..32], [16, 0, 9, 0, 0x2c, 1, 2, 0]);
+    assert_eq!(MeshField::decode(&bytes), Ok(field));
+
     let diagnostics = Diagnostics {
         buffers_live: 5,
         rows_live_top: core::array::from_fn(|i| 100 + i as u32),
@@ -638,6 +695,7 @@ fn a_host_that_says_nothing_writes_zeros() {
     assert!(zeros(&AmbientOcclusion::default().encode()));
     assert!(zeros(&VirtualShadows::default().encode()));
     assert!(zeros(&GlobalIllumination::default().encode()));
+    assert!(zeros(&MeshField::default().encode()));
     assert!(zeros(&CookieRect::default().encode()));
     assert!(zeros(&IesProfile::default().encode()));
     // and each enumeration's zero is the off, or what was drawn before it
@@ -648,5 +706,5 @@ fn a_host_that_says_nothing_writes_zeros() {
 fn a_module_of_revision_14_is_another_version() {
     assert_ne!(ABI_VERSION, REVISION_14);
     // the `ABI_VERSION` `layouts.md` names, which `layouts_doc.rs` compares
-    assert_eq!(ABI_VERSION, 0xf2c3_32de);
+    assert_eq!(ABI_VERSION, 0x2bd0_406d);
 }

@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0xf2c332deu
+#define RENDER_ABI_VERSION 0x2bd0406du
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -879,6 +879,33 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 
 /** Revision 15. `Decal.blend`: adds light, unlit. */
 #define RENDER_DECAL_BLEND_ADDITIVE 2u
+
+/** Revision 15. The field instance table's id. */
+#define RENDER_TABLE_FIELD_INSTANCE 33u
+
+/** Revision 15. `Mesh.field_shape`: nothing in the distance field. */
+#define RENDER_FIELD_SHAPE_NONE 0u
+
+/** Revision 15. `Mesh.field_shape`: its own voxels, a `MeshField`. */
+#define RENDER_FIELD_SHAPE_MESH 1u
+
+/** Revision 15. `Mesh.field_shape`: the unit cube. */
+#define RENDER_FIELD_SHAPE_BOX 2u
+
+/** Revision 15. `Mesh.field_shape`: the sphere of radius 0.5. */
+#define RENDER_FIELD_SHAPE_SPHERE 3u
+
+/** Revision 15. `Mesh.field_shape`: the capsule of radius 0.5, 2 tall. */
+#define RENDER_FIELD_SHAPE_CAPSULE 4u
+
+/** Revision 15. `Mesh.field_shape`: the cylinder of radius 0.5, 2 tall. */
+#define RENDER_FIELD_SHAPE_CYLINDER 5u
+
+/** Revision 15. `Mesh.field_shape`: the 10 m plane, a sheet in local xz. */
+#define RENDER_FIELD_SHAPE_PLANE 6u
+
+/** Revision 15. `Mesh.field_shape`: the 1 m quad, a sheet in local xy. */
+#define RENDER_FIELD_SHAPE_QUAD 7u
 
 /** Revision 15. `texture_alloc`'s `fmt`: rgba16float, light. */
 #define RENDER_TEXTURE_FORMAT_RGBA16_FLOAT 3u
@@ -1794,6 +1821,26 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
  */
 #define RENDER_CLOUD_LAYER_FLAGS_VOLUMETRIC 0x2u
 
+/** Revision 15 (seam S4). Bits of `FieldInstance.flags`. */
+/** The row holds an instance of the distance field. */
+#define RENDER_FIELD_INSTANCE_FLAGS_LIVE 0x1u
+/**
+ * It is in the field: its renderer (or terrain) shows and its `distanceField` is on, and an HLOD proxy's opacity
+ * is above 0. A row that is not keeps its handle.
+ */
+#define RENDER_FIELD_INSTANCE_FLAGS_ENABLED 0x2u
+/**
+ * A cutout surface: `albedo`'s fourth is its mean coverage, which the field's rays pass through by
+ * (`distanceField/layout.ts`' `INSTANCE_FLAGS.CUTOUT`). Clear: it covers whole, whatever the fourth says.
+ */
+#define RENDER_FIELD_INSTANCE_FLAGS_CUTOUT 0x4u
+
+/** Revision 15 (seam S4). Bits of `MeshField.flags` (`models/distanceField/format.ts`' `FIELD_FLAG_*`). */
+/** Some voxels sit behind open or one-sided faces (`FIELD_FLAG_OPEN`). */
+#define RENDER_MESH_FIELD_FLAGS_OPEN 0x1u
+/** Built two-sided: every face a thin sheet (`FIELD_FLAG_TWO_SIDED`). */
+#define RENDER_MESH_FIELD_FLAGS_TWO_SIDED 0x2u
+
 /* ------------------------------------------------------------------------------------------------------------------
  * Records
  */
@@ -2342,8 +2389,8 @@ typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_
  */
 #define RENDER_CAPACITIES_OPCODE 0x2002u
 #define RENDER_CAPACITIES_VERSION 1u
-#define RENDER_CAPACITIES_STRIDE 144u
-#define RENDER_CAPACITIES_FIELD_COUNT 35u
+#define RENDER_CAPACITIES_STRIDE 148u
+#define RENDER_CAPACITIES_FIELD_COUNT 36u
 #define RENDER_CAPACITIES_DRAWABLES_OFFSET 4u
 #define RENDER_CAPACITIES_DRAWABLES_SIZE 4u
 #define RENDER_CAPACITIES_DRAWABLES_LANES 1u
@@ -2484,6 +2531,10 @@ typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_
 #define RENDER_CAPACITIES_DECALS_SIZE 4u
 #define RENDER_CAPACITIES_DECALS_LANES 1u
 #define RENDER_CAPACITIES_DECALS_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_FIELD_INSTANCES_OFFSET 144u
+#define RENDER_CAPACITIES_FIELD_INSTANCES_SIZE 4u
+#define RENDER_CAPACITIES_FIELD_INSTANCES_LANES 1u
+#define RENDER_CAPACITIES_FIELD_INSTANCES_TYPE RENDER_SCALAR_U32
 typedef struct RenderCapacities {
     /** RENDER_CAPACITIES_OPCODE. */
     uint16_t wire_opcode;
@@ -2563,6 +2614,8 @@ typedef struct RenderCapacities {
     uint32_t lightmaps;
     /** Revision 15, appended. Decal table rows (table 32). */
     uint32_t decals;
+    /** Revision 15, appended (seam S4). Field instance table rows (table 33). */
+    uint32_t field_instances;
 } RenderCapacities;
 typedef char render_check_capacities[(sizeof(RenderCapacities) == RENDER_CAPACITIES_STRIDE) ? 1 : -1];
 
@@ -4900,6 +4953,55 @@ typedef struct RenderIesProfile {
 } RenderIesProfile;
 typedef char render_check_ies_profile[(sizeof(RenderIesProfile) == RENDER_IES_PROFILE_STRIDE) ? 1 : -1];
 
+/**
+ * Revision 15 (seam S4; ADR 0784 section 2). `MeshField` (kind 33): a mesh's own distance field
+ * (`models/distanceField/format.ts`' `MeshField`), read for a mesh whose `Mesh.field_shape` is `field_shape::MESH`.
+ * Its bytes follow the record: level 0's `dims[0] * dims[1] * dims[2]`, then its half-resolution mip's, each axis
+ * `ceil(dims / 2)`; x fastest, then y; one byte a voxel, a signed distance over four voxels of its own level each
+ * way (0 inside, 255 outside). It crosses by a call the reading task adds.
+ */
+#define RENDER_MESH_FIELD_OPCODE 0x2021u
+#define RENDER_MESH_FIELD_VERSION 1u
+#define RENDER_MESH_FIELD_STRIDE 32u
+#define RENDER_MESH_FIELD_FIELD_COUNT 5u
+#define RENDER_MESH_FIELD_MESH_OFFSET 4u
+#define RENDER_MESH_FIELD_MESH_SIZE 4u
+#define RENDER_MESH_FIELD_MESH_LANES 1u
+#define RENDER_MESH_FIELD_MESH_TYPE RENDER_SCALAR_U32
+#define RENDER_MESH_FIELD_MIN_OFFSET 8u
+#define RENDER_MESH_FIELD_MIN_SIZE 12u
+#define RENDER_MESH_FIELD_MIN_LANES 3u
+#define RENDER_MESH_FIELD_MIN_TYPE RENDER_SCALAR_F32
+#define RENDER_MESH_FIELD_VOXEL_OFFSET 20u
+#define RENDER_MESH_FIELD_VOXEL_SIZE 4u
+#define RENDER_MESH_FIELD_VOXEL_LANES 1u
+#define RENDER_MESH_FIELD_VOXEL_TYPE RENDER_SCALAR_F32
+#define RENDER_MESH_FIELD_DIMS_OFFSET 24u
+#define RENDER_MESH_FIELD_DIMS_SIZE 6u
+#define RENDER_MESH_FIELD_DIMS_LANES 3u
+#define RENDER_MESH_FIELD_DIMS_TYPE RENDER_SCALAR_U16
+#define RENDER_MESH_FIELD_FLAGS_OFFSET 30u
+#define RENDER_MESH_FIELD_FLAGS_SIZE 2u
+#define RENDER_MESH_FIELD_FLAGS_LANES 1u
+#define RENDER_MESH_FIELD_FLAGS_TYPE RENDER_SCALAR_U16
+typedef struct RenderMeshField {
+    /** RENDER_MESH_FIELD_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_MESH_FIELD_VERSION. */
+    uint16_t wire_version;
+    /** The mesh (a handle). One sent again replaces its field; a mesh freed frees it. */
+    uint32_t mesh;
+    /** The field box's least corner, in the mesh's own space. */
+    float min[3];
+    /** Level 0's voxel edge, in the mesh's units: the box is `min` to `min` + `dims` x `voxel`. */
+    float voxel;
+    /** Level 0's voxels an axis; one of them 0: the mesh has no field, and no bytes follow. */
+    uint16_t dims[3];
+    /** Bits of `mesh_field_flags`. */
+    uint16_t flags;
+} RenderMeshField;
+typedef char render_check_mesh_field[(sizeof(RenderMeshField) == RENDER_MESH_FIELD_STRIDE) ? 1 : -1];
+
 /* ------------------------------------------------------------------------------------------------------------------
  * Tables
  */
@@ -5469,7 +5571,7 @@ static inline uint64_t render_batch_column_offset(uint32_t column, uint32_t capa
 #define RENDER_MESH_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_MESH_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_MESH_ALIGNMENT 16u
-#define RENDER_MESH_COLUMN_COUNT 20u
+#define RENDER_MESH_COLUMN_COUNT 21u
 #define RENDER_MESH_GROUP_ALL 0x1u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
@@ -5704,12 +5806,23 @@ typedef uint32_t RenderMeshClusterModel;
 #define RENDER_MESH_COL_GPU_STREAMS_HEAT RENDER_HEAT_COLD
 #define RENDER_MESH_COL_GPU_STREAMS_CHECK_OFFSET 103024u
 typedef uint32_t RenderMeshGpuStreams;
-#define RENDER_MESH_CHECK_BYTES 107024u
+/** Revision 15. One of `field_shape`: what the mesh is in the distance field. 0: nothing. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MESH_COL_FIELD_SHAPE 20u
+#define RENDER_MESH_COL_FIELD_SHAPE_TYPE RENDER_SCALAR_U8
+#define RENDER_MESH_COL_FIELD_SHAPE_LANES 1u
+#define RENDER_MESH_COL_FIELD_SHAPE_SIZE 1u
+#define RENDER_MESH_COL_FIELD_SHAPE_ALIGN 16u
+#define RENDER_MESH_COL_FIELD_SHAPE_WRITER RENDER_WRITER_TS
+#define RENDER_MESH_COL_FIELD_SHAPE_HEAT RENDER_HEAT_COLD
+#define RENDER_MESH_COL_FIELD_SHAPE_CHECK_OFFSET 107024u
+typedef uint8_t RenderMeshFieldShape;
+#define RENDER_MESH_CHECK_BYTES 108024u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_MESH_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_mesh_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[20] = {1u, 2u, 2u, 2u, 1u, 1u, 4u, 4u, 24u, 4u, 2u, 32u, 4u, 4u, 4u, 4u, 2u, 2u, 4u, 4u};
-    static const uint32_t align[20] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 20u, column, capacity);
+    static const uint32_t stride[21] = {1u, 2u, 2u, 2u, 1u, 1u, 4u, 4u, 24u, 4u, 2u, 32u, 4u, 4u, 4u, 4u, 2u, 2u, 4u, 4u, 1u};
+    static const uint32_t align[21] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 21u, column, capacity);
 }
 
 /** The submesh table (id 4), written with its mesh (`proof-layouts.md` 2.3). */
@@ -10389,9 +10502,132 @@ static inline uint64_t render_decal_column_offset(uint32_t column, uint32_t capa
     return render_column_offset(stride, align, 15u, column, capacity);
 }
 
+/**
+ * Revision 15 (seam S4; ADR 0784 section 2). The field instance table (id 33): one row a thing that may be in the
+ * scene's distance field, a drawable's or a terrain's, with the one colour and light that global illumination gives
+ * it (`babylon/distanceFieldFeed.ts`, `giMaterialFeed.ts`). `Capacities.field_instances` rows. A row names its
+ * drawable or its terrain and repeats nothing of it: the matrix, the mesh and its shape or voxels, the static block
+ * and so an HLOD proxy's place are that row's, and the core's own dirty rows say which moved. The world box, the
+ * inverse matrix and the scales are the core's to derive, as whether an instance is still.
+ */
+#define RENDER_FIELD_INSTANCE_TABLE_ID 33u
+#define RENDER_FIELD_INSTANCE_KIND RENDER_TABLE_KIND_ROW
+#define RENDER_FIELD_INSTANCE_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_FIELD_INSTANCE_ALIGNMENT 16u
+#define RENDER_FIELD_INSTANCE_COLUMN_COUNT 8u
+#define RENDER_FIELD_INSTANCE_GROUP_ALL 0x1u
+/** Mask of the dirty groups written since the log was last read; the core clears it. */
+/*   hot, written by both, read by: log; dirty group: none. */
+#define RENDER_FIELD_INSTANCE_COL_DIRTY 0u
+#define RENDER_FIELD_INSTANCE_COL_DIRTY_TYPE RENDER_SCALAR_U8
+#define RENDER_FIELD_INSTANCE_COL_DIRTY_LANES 1u
+#define RENDER_FIELD_INSTANCE_COL_DIRTY_SIZE 1u
+#define RENDER_FIELD_INSTANCE_COL_DIRTY_ALIGN 16u
+#define RENDER_FIELD_INSTANCE_COL_DIRTY_WRITER RENDER_WRITER_BOTH
+#define RENDER_FIELD_INSTANCE_COL_DIRTY_HEAT RENDER_HEAT_HOT
+#define RENDER_FIELD_INSTANCE_COL_DIRTY_CHECK_OFFSET 0u
+typedef uint8_t RenderFieldInstanceDirty;
+/** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+/*   cold, written by core, read by: write_check; dirty group: none. */
+#define RENDER_FIELD_INSTANCE_COL_GEN 1u
+#define RENDER_FIELD_INSTANCE_COL_GEN_TYPE RENDER_SCALAR_U16
+#define RENDER_FIELD_INSTANCE_COL_GEN_LANES 1u
+#define RENDER_FIELD_INSTANCE_COL_GEN_SIZE 2u
+#define RENDER_FIELD_INSTANCE_COL_GEN_ALIGN 16u
+#define RENDER_FIELD_INSTANCE_COL_GEN_WRITER RENDER_WRITER_CORE
+#define RENDER_FIELD_INSTANCE_COL_GEN_HEAT RENDER_HEAT_COLD
+#define RENDER_FIELD_INSTANCE_COL_GEN_CHECK_OFFSET 1008u
+typedef uint16_t RenderFieldInstanceGen;
+/** Bit set of `field_instance_flags`: live, enabled, cutout. */
+/*   hot, written by ts, read by: field; dirty group: ALL. */
+#define RENDER_FIELD_INSTANCE_COL_FLAGS 2u
+#define RENDER_FIELD_INSTANCE_COL_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_FIELD_INSTANCE_COL_FLAGS_LANES 1u
+#define RENDER_FIELD_INSTANCE_COL_FLAGS_SIZE 2u
+#define RENDER_FIELD_INSTANCE_COL_FLAGS_ALIGN 16u
+#define RENDER_FIELD_INSTANCE_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_FIELD_INSTANCE_COL_FLAGS_HEAT RENDER_HEAT_HOT
+#define RENDER_FIELD_INSTANCE_COL_FLAGS_CHECK_OFFSET 3008u
+typedef uint16_t RenderFieldInstanceFlags;
+/**
+ * Its drawable (a handle): a renderer's, a static block's, an HLOD proxy's mesh's. The field holds the mesh of
+ * level 0, whatever level draws. 0: none, `terrain` says.
+ */
+/*   hot, written by ts, read by: field; dirty group: ALL. */
+#define RENDER_FIELD_INSTANCE_COL_DRAWABLE 3u
+#define RENDER_FIELD_INSTANCE_COL_DRAWABLE_TYPE RENDER_SCALAR_U32
+#define RENDER_FIELD_INSTANCE_COL_DRAWABLE_LANES 1u
+#define RENDER_FIELD_INSTANCE_COL_DRAWABLE_SIZE 4u
+#define RENDER_FIELD_INSTANCE_COL_DRAWABLE_ALIGN 16u
+#define RENDER_FIELD_INSTANCE_COL_DRAWABLE_WRITER RENDER_WRITER_TS
+#define RENDER_FIELD_INSTANCE_COL_DRAWABLE_HEAT RENDER_HEAT_HOT
+#define RENDER_FIELD_INSTANCE_COL_DRAWABLE_CHECK_OFFSET 5008u
+typedef uint32_t RenderFieldInstanceDrawable;
+/**
+ * Its terrain (a handle), read when `drawable` is 0: a heightmap over `Terrain.size` from the samples of
+ * `Terrain.height`, under `Terrain.world`. 0: none, and with no drawable the row holds nothing.
+ */
+/*   hot, written by ts, read by: field; dirty group: ALL. */
+#define RENDER_FIELD_INSTANCE_COL_TERRAIN 4u
+#define RENDER_FIELD_INSTANCE_COL_TERRAIN_TYPE RENDER_SCALAR_U32
+#define RENDER_FIELD_INSTANCE_COL_TERRAIN_LANES 1u
+#define RENDER_FIELD_INSTANCE_COL_TERRAIN_SIZE 4u
+#define RENDER_FIELD_INSTANCE_COL_TERRAIN_ALIGN 16u
+#define RENDER_FIELD_INSTANCE_COL_TERRAIN_WRITER RENDER_WRITER_TS
+#define RENDER_FIELD_INSTANCE_COL_TERRAIN_HEAT RENDER_HEAT_HOT
+#define RENDER_FIELD_INSTANCE_COL_TERRAIN_CHECK_OFFSET 9008u
+typedef uint32_t RenderFieldInstanceTerrain;
+/**
+ * A terrain's lowest and highest height in metres, in its own space: its box in the field. Both 0: the whole of
+ * its height range (`Terrain.size[2]`). Unread for a drawable.
+ */
+/*   dirty, written by ts, read by: upload; dirty group: ALL. */
+#define RENDER_FIELD_INSTANCE_COL_HEIGHTS 5u
+#define RENDER_FIELD_INSTANCE_COL_HEIGHTS_TYPE RENDER_SCALAR_F32
+#define RENDER_FIELD_INSTANCE_COL_HEIGHTS_LANES 2u
+#define RENDER_FIELD_INSTANCE_COL_HEIGHTS_SIZE 8u
+#define RENDER_FIELD_INSTANCE_COL_HEIGHTS_ALIGN 16u
+#define RENDER_FIELD_INSTANCE_COL_HEIGHTS_WRITER RENDER_WRITER_TS
+#define RENDER_FIELD_INSTANCE_COL_HEIGHTS_HEAT RENDER_HEAT_DIRTY
+#define RENDER_FIELD_INSTANCE_COL_HEIGHTS_CHECK_OFFSET 13008u
+typedef float RenderFieldInstanceHeights[2];
+/**
+ * r, g, b: the colour the field's hits are lit with, linear: the mean by triangle area of its materials' colour
+ * times their albedo texture's mean (a terrain's: its layers' by their share); a: its opacity by the same mean,
+ * 0 to 1, read with `CUTOUT`.
+ */
+/*   dirty, written by ts, read by: upload; dirty group: ALL. */
+#define RENDER_FIELD_INSTANCE_COL_ALBEDO 6u
+#define RENDER_FIELD_INSTANCE_COL_ALBEDO_TYPE RENDER_SCALAR_F32
+#define RENDER_FIELD_INSTANCE_COL_ALBEDO_LANES 4u
+#define RENDER_FIELD_INSTANCE_COL_ALBEDO_SIZE 16u
+#define RENDER_FIELD_INSTANCE_COL_ALBEDO_ALIGN 16u
+#define RENDER_FIELD_INSTANCE_COL_ALBEDO_WRITER RENDER_WRITER_TS
+#define RENDER_FIELD_INSTANCE_COL_ALBEDO_HEAT RENDER_HEAT_DIRTY
+#define RENDER_FIELD_INSTANCE_COL_ALBEDO_CHECK_OFFSET 21008u
+typedef float RenderFieldInstanceAlbedo[4];
+/** The light it emits, r, g, b, linear, before exposure in the frame's light units, by the same mean; 0: none. */
+/*   dirty, written by ts, read by: upload; dirty group: ALL. */
+#define RENDER_FIELD_INSTANCE_COL_EMISSION 7u
+#define RENDER_FIELD_INSTANCE_COL_EMISSION_TYPE RENDER_SCALAR_F32
+#define RENDER_FIELD_INSTANCE_COL_EMISSION_LANES 3u
+#define RENDER_FIELD_INSTANCE_COL_EMISSION_SIZE 12u
+#define RENDER_FIELD_INSTANCE_COL_EMISSION_ALIGN 16u
+#define RENDER_FIELD_INSTANCE_COL_EMISSION_WRITER RENDER_WRITER_TS
+#define RENDER_FIELD_INSTANCE_COL_EMISSION_HEAT RENDER_HEAT_DIRTY
+#define RENDER_FIELD_INSTANCE_COL_EMISSION_CHECK_OFFSET 37008u
+typedef float RenderFieldInstanceEmission[3];
+#define RENDER_FIELD_INSTANCE_CHECK_BYTES 49008u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_FIELD_INSTANCE_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_field_instance_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[8] = {1u, 2u, 2u, 4u, 4u, 8u, 16u, 12u};
+    static const uint32_t align[8] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 8u, column, capacity);
+}
+
 /** Every table's id, in declaration order. */
-#define RENDER_TABLE_COUNT 32u
-#define RENDER_TABLE_IDS RENDER_DRAWABLE_TABLE_ID, RENDER_BATCH_TABLE_ID, RENDER_MESH_TABLE_ID, RENDER_SUBMESH_TABLE_ID, RENDER_MATERIAL_TABLE_ID, RENDER_VIEW_INPUTS_TABLE_ID, RENDER_VIEW_TABLE_ID, RENDER_PASS_TABLE_ID, RENDER_CASCADE_VIEW_TABLE_ID, RENDER_PASS_RANGE_TABLE_ID, RENDER_CASTER_TABLE_ID, RENDER_MOVED_TABLE_ID, RENDER_INSTANCE_TABLE_ID, RENDER_LIGHT_TABLE_ID, RENDER_PROBE_TABLE_ID, RENDER_FOG_VOLUME_TABLE_ID, RENDER_OVERLAY_VERTEX_TABLE_ID, RENDER_OVERLAY_RANGE_TABLE_ID, RENDER_LOD_GROUP_TABLE_ID, RENDER_VIEW_PARAMS_TABLE_ID, RENDER_SKIN_INSTANCE_TABLE_ID, RENDER_MORPH_WEIGHT_TABLE_ID, RENDER_STATIC_BLOCK_TABLE_ID, RENDER_CLUSTER_MODEL_TABLE_ID, RENDER_CLUSTER_PAGE_TABLE_ID, RENDER_CROWD_ARCHETYPE_TABLE_ID, RENDER_CROWD_AGENT_TABLE_ID, RENDER_TERRAIN_TABLE_ID, RENDER_TERRAIN_PATCH_TABLE_ID, RENDER_TERRAIN_DETAIL_TABLE_ID, RENDER_LIGHTMAP_TABLE_ID, RENDER_DECAL_TABLE_ID
+#define RENDER_TABLE_COUNT 33u
+#define RENDER_TABLE_IDS RENDER_DRAWABLE_TABLE_ID, RENDER_BATCH_TABLE_ID, RENDER_MESH_TABLE_ID, RENDER_SUBMESH_TABLE_ID, RENDER_MATERIAL_TABLE_ID, RENDER_VIEW_INPUTS_TABLE_ID, RENDER_VIEW_TABLE_ID, RENDER_PASS_TABLE_ID, RENDER_CASCADE_VIEW_TABLE_ID, RENDER_PASS_RANGE_TABLE_ID, RENDER_CASTER_TABLE_ID, RENDER_MOVED_TABLE_ID, RENDER_INSTANCE_TABLE_ID, RENDER_LIGHT_TABLE_ID, RENDER_PROBE_TABLE_ID, RENDER_FOG_VOLUME_TABLE_ID, RENDER_OVERLAY_VERTEX_TABLE_ID, RENDER_OVERLAY_RANGE_TABLE_ID, RENDER_LOD_GROUP_TABLE_ID, RENDER_VIEW_PARAMS_TABLE_ID, RENDER_SKIN_INSTANCE_TABLE_ID, RENDER_MORPH_WEIGHT_TABLE_ID, RENDER_STATIC_BLOCK_TABLE_ID, RENDER_CLUSTER_MODEL_TABLE_ID, RENDER_CLUSTER_PAGE_TABLE_ID, RENDER_CROWD_ARCHETYPE_TABLE_ID, RENDER_CROWD_AGENT_TABLE_ID, RENDER_TERRAIN_TABLE_ID, RENDER_TERRAIN_PATCH_TABLE_ID, RENDER_TERRAIN_DETAIL_TABLE_ID, RENDER_LIGHTMAP_TABLE_ID, RENDER_DECAL_TABLE_ID, RENDER_FIELD_INSTANCE_TABLE_ID
 
 #ifdef __cplusplus
 }

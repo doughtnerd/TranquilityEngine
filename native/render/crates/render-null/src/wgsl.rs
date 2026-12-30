@@ -353,6 +353,7 @@ fn texture(dim: ImageDimension, arrayed: bool, class: ImageClass) -> Asks {
 fn stored(format: StorageFormat) -> Option<TextureFormat> {
     Some(match format {
         StorageFormat::Rgba8Unorm => TextureFormat::Rgba8Unorm,
+        StorageFormat::R8Unorm => TextureFormat::R8Unorm,
         StorageFormat::Rgba16Float => TextureFormat::Rgba16Float,
         StorageFormat::R32Float => TextureFormat::R32Float,
         StorageFormat::R32Uint => TextureFormat::R32Uint,

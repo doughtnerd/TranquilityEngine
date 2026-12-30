@@ -1,6 +1,7 @@
 //! What the bindings of a layout, and of all the layouts of a pipeline together, are held to by name ([`LayoutRule`]):
-//! who may write what, which texture a shader can write, and how many textures one stage sees of what the device allows
-//! ([`Caps::max_sampled_textures`], [`Caps::max_storage_textures`]). Every backend asks it before the platform is asked:
+//! who may write what, which texture a shader can write, and how many textures and storage buffers one stage sees of
+//! what the device allows ([`Caps::max_sampled_textures`], [`Caps::max_storage_textures`],
+//! [`Caps::max_storage_buffers`]). Every backend asks it before the platform is asked:
 //! a browser answers a layout past its limits as if it were one, and fails each pipeline made with it.
 
 use crate::textures::rules;
@@ -11,9 +12,10 @@ rules! {
     LayoutRule {
         StorageVisibility => "a read-write storage buffer or a storage texture is not seen from the vertex stage",
         StorageTextureDimension => "a storage texture is bound as 2D, 2D array or 3D, not as a cube",
-        StorageTextureFormat => "a storage texture has a format every device's shaders can write",
+        StorageTextureFormat => "a storage texture has a format its device's shaders can write (r8unorm: with texture-formats-tier1)",
         StageTextures => "a stage sees at most maxSampledTexturesPerShaderStage sampled textures",
         StageStorageTextures => "a stage sees at most maxStorageTexturesPerShaderStage storage textures",
+        StageStorageBuffers => "a stage sees at most maxStorageBuffersPerShaderStage storage buffers",
     }
 }
 
@@ -44,7 +46,7 @@ pub fn layout_check(entries: &[BindGroupLayoutEntry], caps: &Caps) -> Result<(),
             ) {
                 return Err(LayoutRule::StorageTextureDimension);
             }
-            if !format.stores() {
+            if !format.stores_on(caps) {
                 return Err(LayoutRule::StorageTextureFormat);
             }
         }
@@ -52,7 +54,7 @@ pub fn layout_check(entries: &[BindGroupLayoutEntry], caps: &Caps) -> Result<(),
     stages_check(entries.iter(), caps)
 }
 
-/// Whether each stage sees no more sampled and storage textures among `entries` (a layout's, or those of all of a
+/// Whether each stage sees no more sampled and storage textures and storage buffers among `entries` (a layout's, or those of all of a
 /// pipeline's layouts) than a device of `caps` allows.
 pub fn stages_check<'a>(
     entries: impl Iterator<Item = &'a BindGroupLayoutEntry> + Clone,
@@ -63,11 +65,12 @@ pub fn stages_check<'a>(
         shader_stage::FRAGMENT,
         shader_stage::COMPUTE,
     ] {
-        let (mut sampled, mut stored) = (0, 0);
+        let (mut sampled, mut stored, mut buffers) = (0, 0, 0);
         for entry in entries.clone().filter(|entry| entry.visibility & stage != 0) {
             match entry.ty {
                 BindingType::Texture { .. } => sampled += 1,
                 BindingType::StorageTexture { .. } => stored += 1,
+                BindingType::StorageBuffer { .. } => buffers += 1,
                 _ => {}
             }
         }
@@ -76,6 +79,9 @@ pub fn stages_check<'a>(
         }
         if stored > caps.max_storage_textures {
             return Err(LayoutRule::StageStorageTextures);
+        }
+        if buffers > caps.max_storage_buffers {
+            return Err(LayoutRule::StageStorageBuffers);
         }
     }
     Ok(())

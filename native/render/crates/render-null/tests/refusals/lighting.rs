@@ -146,6 +146,66 @@ fn a_stage_of_more_storage_textures_than_the_device_has_is_refused() {
     stage.layout(FRAGMENT, &[sampled(FLOAT); 32]);
 }
 
+#[test]
+fn a_stage_of_more_storage_buffers_than_the_device_has_is_refused() {
+    let read = BindingType::StorageBuffer {
+        read_only: true,
+        dynamic_offset: false,
+        min_size: 0,
+    };
+    crate::pipelines::at_most(read, 8, Rule::StageStorageBuffers);
+    let mut stage = Stage::new();
+    stage.device = NullDevice::with_caps(Caps {
+        max_storage_buffers: 11,
+        ..DEFAULT_CAPS
+    });
+    stage.layout(COMPUTE, &[read; 11]);
+    refused!(
+        stage.device,
+        Rule::StageStorageBuffers,
+        stage.layout_try(COMPUTE, &[read; 12])
+    );
+}
+
+#[test]
+fn an_r8unorm_volume_is_written_by_a_kernel_on_a_device_with_the_first_tier_of_formats() {
+    let stored = written(TextureFormat::R8Unorm, TextureViewDimension::D3);
+    let field = TextureDesc {
+        dimension: TextureDimension::D3,
+        format: TextureFormat::R8Unorm,
+        usage: STORED,
+        ..texture_desc()
+    };
+    let mut stage = Stage::new();
+    refused!(stage.device, Rule::TextureUsage, stage.device.texture_create(&field));
+    refused!(
+        stage.device,
+        Rule::StorageTextureFormat,
+        stage.layout_try(COMPUTE, &[stored])
+    );
+
+    stage.device = NullDevice::with_caps(Caps {
+        texture_formats_tier1: true,
+        ..DEFAULT_CAPS
+    });
+    stage.device.texture_create(&field).unwrap();
+    let layout = stage.layout(COMPUTE, &[stored]);
+    let wgsl = "@group(0) @binding(0) var field: texture_storage_3d<r8unorm, write>;
+@compute @workgroup_size(1) fn main() { textureStore(field, vec3u(0u), vec4f(1.0)); }";
+    let shader = ShaderDesc { label: "field", wgsl };
+    let shader = stage.device.shader_create(&shader).unwrap();
+    let pipeline = stage
+        .device
+        .compute_pipeline_request(&ComputePipelineDesc {
+            label: "field",
+            shader,
+            entry: "main",
+            layouts: &[layout],
+        })
+        .unwrap();
+    assert_eq!(stage.device.compute_pipeline_error(pipeline), None);
+}
+
 // ---- groups
 
 #[test]

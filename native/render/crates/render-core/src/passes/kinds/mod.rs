@@ -100,7 +100,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use render_abi::{Capacities, Status};
-use render_device::{ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId, VertexAttribute};
+use render_device::{
+    Caps, ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId, VertexAttribute,
+};
 
 use super::CoreFrame;
 use crate::gpu::{Label, PooledBuffer};
@@ -849,6 +851,8 @@ pub struct Setup<'a> {
     pub host: &'a [HostBuffer],
     /// The lights that have a channel of the contact shadows this frame.
     pub contact: contact_shadows::Channels,
+    /// What the frame's device has: a spec that needs more is refused before it declares anything.
+    pub caps: Caps,
 }
 
 /// A run: consecutive passes of the graph's order that one module (or one kind) declared, which its `execute`

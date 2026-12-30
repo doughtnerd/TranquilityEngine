@@ -380,13 +380,13 @@ impl Kind for CrowdShadowCull {
         if self.plan.bins().iter().any(|bin| bin.slot <= CROWD_SLOT_FAR) {
             let mut once = [Repeat::ONCE];
             once[0].counts[0] = self.plan.skinned * 2 * self.plan.stride;
-            let args = Args { repeats: &once, rows: [0; 4], given: &[] };
+            let args = Args { repeats: &once, rows: [0; 4], given: &[], first: 0 };
             self.palettes.setup(&PALETTES, setup, &args);
         }
         let shadows = self.plan.shadows().len();
         if shadows != 0 {
             let repeats = cull_repeats(shadows, self.plan.agents);
-            let args = Args { repeats: &repeats[..shadows], rows: [0; 4], given: &[] };
+            let args = Args { repeats: &repeats[..shadows], rows: [0; 4], given: &[], first: 0 };
             self.cull.setup(&SHADOW_CULL, setup, &args);
         }
     }

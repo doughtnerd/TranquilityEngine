@@ -12,7 +12,7 @@
 //! by their own counts, and the lists by R44 (view inputs `views × vis_slots`, pass ranges `ranges`, casters and
 //! moved `casters`, instances `instances`) and by revision 6 (overlay vertices `overlay_vertices`, overlay ranges
 //! `overlay_ranges`) and revision 7 (the views' parameters, `views`), and layout revision 11's object kinds' tables
-//! 21 to 31 and revision 15's decal table 32, each by its own count (`Capacities.skin_instances` to `decals`). A table
+//! 21 to 31 and revision 15's 32 and 33, each by its own count (`Capacities.skin_instances` to `field_instances`). A table
 //! never shrinks. Row 0 of a row table is the null handle's and is never handed out, so a table of `n` rows holds
 //! `n − 1` objects.
 //!
@@ -58,7 +58,7 @@ use core::ptr;
 
 use render_abi::{
     frame_flags, Batch, CascadeView, Caster, ClusterModel, ClusterPage, CrowdAgent, CrowdArchetype,
-    Decal, Drawable, FogVolume, Instance, Light, Lightmap, LodGroup, Material, Mesh, MorphWeight,
+    Decal, Drawable, FieldInstance, FogVolume, Instance, Light, Lightmap, LodGroup, Material, Mesh, MorphWeight,
     Moved, OverlayRange, OverlayVertex, Pass, PassRange, Probe, SkinInstance, StaticBlock, Status,
     Submesh, Terrain, TerrainDetail, TerrainPatch, View, ViewInputs, ViewParams, FAMILY,
 };
@@ -74,18 +74,18 @@ use handles::{Handles, Slot};
 use storage::{Log, Store};
 
 /// How many tables the scene owns: ids 1 to [`TABLES`], every table the layout declares.
-pub const TABLES: usize = 32;
+pub const TABLES: usize = 33;
 /// How many of them are row tables with handles, dirty groups and a log: the ids in [`ROW_TABLE_IDS`].
-pub const ROW_TABLES: usize = 18;
+pub const ROW_TABLES: usize = 19;
 
 /// The row tables' ids, by slot: the drawable, batch, mesh, submesh and material tables of the proof, then layout
 /// revision 6's light, probe and fog volume tables, then revision 7's LOD group table, then layout revision 11's object
 /// kinds' row tables (skin instances 21, static blocks 23, cluster models 24 and pages 25, crowd archetypes 26, terrain
-/// tiles 28, terrain details 30, lightmaps 31), then revision 15's decals (32). A table is here when it is written a row
+/// tiles 28, terrain details 30, lightmaps 31), then revision 15's decals (32) and field instances (33). A table is here when it is written a row
 /// at a time through handles and declares dirty groups; the record tables 7 to 9 have hidden columns but no group, and
 /// are rewritten whole each frame as the lists are.
 pub const ROW_TABLE_IDS: [u32; ROW_TABLES] =
-    [1, 2, 3, 4, 5, 14, 15, 16, 19, 21, 23, 24, 25, 26, 28, 30, 31, 32];
+    [1, 2, 3, 4, 5, 14, 15, 16, 19, 21, 23, 24, 25, 26, 28, 30, 31, 32, 33];
 
 /// The hidden `dirty` column's index in a row table.
 const DIRTY: usize = 0;
@@ -521,6 +521,8 @@ tables! {
     lightmaps: Lightmap = 31;
     /// The decal table (id 32; layout revision 15), a row table: `Capacities.decals` rows.
     decals: Decal = 32;
+    /// The field instance table (id 33; layout revision 15), a row table: `Capacities.field_instances` rows.
+    field_instances: FieldInstance = 33;
 }
 
 macro_rules! lists {
@@ -700,8 +702,9 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
         c.terrain_patches,
         c.terrain_details,
         c.lightmaps,
-        // layout revision 15's decals, 32
+        // layout revision 15's decals and field instances, 32 and 33
         c.decals,
+        c.field_instances,
     ];
     for (table, rows) in wanted.into_iter().enumerate() {
         match state.stores[table].grow(rows) {

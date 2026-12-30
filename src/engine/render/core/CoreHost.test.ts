@@ -836,6 +836,7 @@ describe("layout revision 15's fields (CM4's task S2)", () => {
         tierFlags: data.getUint16(settingsAt + f.tierFlags.offset, true),
         unwritten: [
           data.getUint32(at + CAPACITIES.fields.decals.offset, true),
+          data.getUint32(at + CAPACITIES.fields.fieldInstances.offset, true),
           data.getUint8(settingsAt + f.manyLights.offset),
           ...[f.environmentImage, f.environmentPrefilterVersion, f.cookieAtlasSize, f.frameRecordBytes].map((field) => data.getUint32(settingsAt + field.offset, true)),
         ],
@@ -849,7 +850,7 @@ describe("layout revision 15's fields (CM4's task S2)", () => {
     // bits on both sides of the eighth, the last one a byte would have held
     const tierFlags = TIER_FLAGS.LOD_CROSSFADE | TIER_FLAGS.GLOBAL_ILLUMINATION | 0x100;
     expect(host.beginFrame(capacities({ drawables: 4 }), settings(1, { tierFlags }))).toBe(true);
-    expect(sent).toEqual([{ tierFlags, unwritten: [0, 0, 0, 0, 0, 0] }]);
+    expect(sent).toEqual([{ tierFlags, unwritten: [0, 0, 0, 0, 0, 0, 0] }]);
     host.plan();
   });
 
