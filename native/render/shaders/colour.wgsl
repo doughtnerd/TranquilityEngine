@@ -82,8 +82,9 @@ struct Lighting {
 // brdfTextureTools.js 45), one level, row 0 at roughness 0 (made with no Y flip, 32), sampled bilinear with clamped
 // edges (32, 41-42). Only y is read in CM1 (the energy conservation of multiple scattering); x joins with CM4's
 // image-based light.
-@group(3) @binding(1) var environment_brdf: texture_2d<f32>;
-@group(3) @binding(2) var environment_brdf_sampler: sampler;
+@group(3) @binding(1) var lighting_luts: texture_2d<f32>;
+// Trilinear, clamped: what every float texture of the group is read with.
+@group(3) @binding(2) var linear_clamp: sampler;
 
 // THE SHADOW RECEIVER (milestone CM2; seam S0a's contract, `render_shader::colour::pack_shadows`, `shadows_offset`;
 // task D7' reads it: `sun_shadow` below). The values are the ones Babylon's `CascadedShadowGenerator.bindShadowLight`
@@ -128,6 +129,21 @@ struct Shadows {
 @group(3) @binding(5) var shadow_compare: sampler_comparison;
 // PCSS's blocker search reads the same depth through a non-filtering sampler.
 @group(3) @binding(6) var shadow_depth_sampler: sampler;
+// The rest of the frame's group (`layouts.md` section 27; `render_shader::lighting::bind` says what each holds, and
+// what is bound where a frame has none).
+@group(3) @binding(7) var<storage, read> lights: array<vec4u>;
+@group(3) @binding(8) var<storage, read> clusters: array<u32>;
+@group(3) @binding(9) var<storage, read> light_shadows: array<vec4u>;
+@group(3) @binding(10) var<storage, read> captures: array<vec4u>;
+@group(3) @binding(11) var spot_shadows: texture_depth_2d_array;
+@group(3) @binding(12) var point_shadows: texture_depth_cube_array;
+@group(3) @binding(13) var sky_cube: texture_cube<f32>;
+@group(3) @binding(14) var capture_cubes: texture_cube_array<f32>;
+@group(3) @binding(15) var light_atlas: texture_2d_array<f32>;
+@group(3) @binding(16) var screen_light: texture_2d_array<f32>;
+@group(3) @binding(17) var screen_bits: texture_2d_array<u32>;
+@group(3) @binding(18) var froxels: texture_3d<f32>;
+@group(3) @binding(19) var irradiance_volume: texture_3d<f32>;
 
 // `ShadowLight.params.z` of a light filtered with PCSS (`shadow_filter`: 0 PCF, 1 PCSS).
 const SHADOW_FILTER_PCSS: u32 = 1u;
@@ -700,7 +716,7 @@ fn colour(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
     let aa = specular_aa(dpdx(n), dpdy(n));
     // `getBRDFLookup(NdotV, roughness)` (pbrBlockGeometryInfo 6), the perceptual roughness (pbrBlockReflectivity 156).
     // One level, so the explicit level is the implicit one's value.
-    let brdf = textureSampleLevel(environment_brdf, environment_brdf_sampler, vec2f(n_dot_v, surface.roughness), 0.0);
+    let brdf = textureSampleLevel(lighting_luts, linear_clamp, vec2f(n_dot_v, surface.roughness), 0.0);
     let specular_on = lighting.sun_radiance.w;
 
     // The sun (lightFragment 43-137, DIRLIGHT).

@@ -188,6 +188,11 @@ impl Shapes {
         self.room
     }
 
+    /// The device is gone: what the next one has room for is not known until [`Self::attach`].
+    pub fn lose(&mut self) {
+        self.room = u32::MAX;
+    }
+
     /// Names a shape a key of this frame has. One that does not fit is not kept.
     pub fn want(&mut self, shape: Shape) {
         if self.fits(shape) && !self.layouts.iter().any(|(held, _)| *held == shape) {

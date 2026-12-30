@@ -1,0 +1,247 @@
+//! The lit fragment run whole (`colour.wgsl`'s `colour`, its chunks and the geometry template it includes), on inputs
+//! chosen here, against the words the fragment gave before the lighting was split into chunks (seam S3 of milestone
+//! CM4): **the same inputs give the same colour, bit for bit.**
+//!
+//! `kernel_eval` runs it: naga's own evaluator does the arithmetic, a texture answers a number made from exactly what
+//! was asked of it (so a coordinate that moved by one bit gives another colour), and a derivative is a fraction of its
+//! value. What this cannot see is what a GPU adds: its rounding, a real texture, a real neighbour.
+//!
+//! The cases are every setup of the lights in [`setups`] over every surface in [`SURFACES`]. `colour_fragment.txt`
+//! was written from the shader text at commit c8e003f67, before any line of it was moved.
+
+mod kernel_eval;
+
+use std::fmt::Write;
+
+use kernel_eval::{word, Evaluator, Read};
+use render_shader::fnv1a64;
+use render_shader::geometry::{GeometryVariant, MaterialValues, ViewValues, MATERIAL_BYTES, VIEW_RECORD_BYTES};
+use render_shader::lighting::{
+    pack_lighting, pack_shadows, LightingInputs, ShadowLightInputs, ShadowsInputs, LIGHTING_BYTES, SHADOWS_BYTES,
+};
+
+const GOLDEN: &str = include_str!("colour_fragment.txt");
+
+/// A number in [0, 1) made of `words`.
+fn hashed(words: &[u32]) -> f32 {
+    let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    (fnv1a64(&bytes) >> 41) as f32 / (1u32 << 23) as f32
+}
+
+/// What a texture answers: from everything asked of it. Within [0.25, 0.75): a normal map's normal is never zero, and
+/// a blocker search finds texels on both sides of a depth in the middle.
+fn texel(read: &Read) -> [u32; 4] {
+    let mut asked = vec![read.group, read.binding, read.layer.unwrap_or(99), read.level.unwrap_or(99)];
+    asked.push(read.compared.unwrap_or(99));
+    asked.extend(&read.at);
+    core::array::from_fn(|channel| {
+        asked.push(channel as u32);
+        (0.25 + 0.5 * hashed(&asked)).to_bits()
+    })
+}
+
+/// One surface: its variant, whether its front is seen, and which side the sun is on (1: above), so that it is lit.
+const SURFACES: [(&str, u16, bool, f32); 5] = {
+    use GeometryVariant as V;
+    [
+        ("bare", 0, true, -1.0),
+        ("normals", V::NORMAL, true, 1.0),
+        (
+            "maps",
+            V::NORMAL | V::UV | V::BASE_COLOUR_MAP | V::METAL_ROUGHNESS_MAP | V::EMISSIVE_MAP | V::NORMAL_MAP,
+            true,
+            1.0,
+        ),
+        ("back", V::NORMAL | V::VERTEX_COLOR | V::TWO_SIDED, false, -1.0),
+        ("tangents", V::NORMAL | V::UV | V::UV2 | V::TANGENT | V::NORMAL_MAP, true, 1.0),
+    ]
+};
+
+/// A sun with a map of `count` cascades (0: a plain map), filtered by `filter` (1: PCSS) with `kernel`. The splits are
+/// in the way that the surfaces' depth is in cascade `at`, `blend` of the way to its end.
+fn mapped(filter: u32, kernel: u32, plain: bool, at: usize) -> ShadowsInputs {
+    let mut light = ShadowLightInputs {
+        filter,
+        kernel,
+        cascade_count: if plain { 1 } else { 4 },
+        plain: u32::from(plain),
+        first_layer: 2,
+        light: 3,
+        info: if filter == 1 { [0.125, 1.0 / 1024.0, 48.0, 0.0] } else { [0.125, 1024.0, 1.0 / 1024.0, 0.0] },
+        depth_values: [0.0, 1.0],
+        cascade_blend_factor: 10.0,
+        penumbra_darkness: 0.75,
+        ..ShadowLightInputs::default()
+    };
+    for (cascade, matrix) in light.matrices.iter_mut().enumerate() {
+        let scale = 0.0625 / (1.0 + cascade as f32 * 0.5);
+        *matrix = [
+            scale, 0.0, 0.0, 0.0, //
+            0.0, scale * 0.75, scale * 0.25, 0.0, //
+            0.0, scale * 0.5, scale * 0.25, 0.0, //
+            0.0625, -0.125, 0.5, 1.0,
+        ];
+        // the surfaces are 9.5 metres off: the last split below is short of it, or the chosen one just beyond
+        light.view_frustum_z[cascade] = match cascade {
+            _ if at == 4 => cascade as f32 + 1.0,
+            _ if cascade < at => 2.0 + cascade as f32,
+            _ => 9.625 + 8.0 * (cascade - at) as f32,
+        };
+        light.frustum_lengths[cascade] = 4.0 + 4.0 * cascade as f32;
+        light.light_size_uv_correction[cascade] = [1.0 / (1.0 + cascade as f32), 0.875 / (1.0 + cascade as f32)];
+        light.depth_correction[cascade] = 1.0 + 0.25 * cascade as f32;
+    }
+    let mut out = ShadowsInputs::default();
+    out.count = 2;
+    out.lights[1] = light;
+    out
+}
+
+fn setups() -> Vec<(String, LightingInputs, ShadowsInputs)> {
+    let sunny = LightingInputs {
+        sun_direction: [-0.4, -1.0, 0.6],
+        sun_radius: LightingInputs::BABYLON_SUN_RADIUS,
+        sun_radiance: [2.5, 2.25, 1.75],
+        sun_specular: true,
+        ambient_direction: [0.0, 1.0, 0.0],
+        ambient_radiance: [0.3, 0.35, 0.45],
+        sun_shadow: 0,
+    };
+    let none = ShadowsInputs::default();
+    let dark = LightingInputs { sun_radiance: [0.0; 3], ambient_radiance: [0.0; 3], ..sunny };
+    let mut out = vec![
+        ("no map".to_string(), sunny, none),
+        ("no specular".into(), LightingInputs { sun_specular: false, ..sunny }, none),
+        ("ambient alone".into(), LightingInputs { sun_radiance: [0.0; 3], sun_specular: false, ..sunny }, none),
+        ("dark".into(), dark, none),
+        // brighter than the target holds: the bound of the sum
+        ("blinding".into(), LightingInputs { sun_radiance: [4.0e6; 3], ..sunny }, none),
+    ];
+    let shadowed = LightingInputs { sun_shadow: 2, ..sunny };
+    for (filter, name) in [(0, "PCF"), (1, "PCSS")] {
+        for kernel in 0..3 {
+            for plain in [false, true] {
+                let kind = if plain { "plain" } else { "cascades" };
+                out.push((format!("{kind} {name} {kernel}"), shadowed, mapped(filter, kernel, plain, 1)));
+            }
+        }
+    }
+    // the last cascade (no blend), past them all, and a slot the block does not have
+    out.push(("the last cascade".into(), shadowed, mapped(0, 1, false, 3)));
+    out.push(("past the cascades".into(), shadowed, mapped(0, 1, false, 4)));
+    out.push(("no such slot".into(), LightingInputs { sun_shadow: 3, ..sunny }, mapped(0, 1, false, 1)));
+    out
+}
+
+fn words(bytes: &[u8]) -> Vec<u32> {
+    bytes.chunks(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect()
+}
+
+fn view_words() -> Vec<u32> {
+    let mut values = ViewValues {
+        eye: [1.0, 2.0, -9.0],
+        eye_w: -1.0,
+        ..ViewValues::default()
+    };
+    values.view = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, -2.0, 9.0, 1.0,
+    ];
+    let mut out = [0.0; VIEW_RECORD_BYTES / 4];
+    values.write(&mut out);
+    out.map(f32::to_bits).to_vec()
+}
+
+fn material_words() -> Vec<u32> {
+    let values = MaterialValues {
+        base_colour: [0.75, 0.5, 0.25, 1.0],
+        emissive: [0.0625, 0.03125, 0.125],
+        metal: 0.375,
+        roughness: 0.4375,
+        normal_scale: 0.75,
+        alpha_cutoff: 0.5,
+        reactive: 0.0,
+        dielectric_f0: MaterialValues::DIELECTRIC_F0,
+        uv_transform: [1.0, 1.0, 0.0, 0.0],
+        uv_turn: [0.0, 0.0],
+    };
+    let mut out = [0.0; MATERIAL_BYTES / 4];
+    values.write(&mut out);
+    out.map(f32::to_bits).to_vec()
+}
+
+/// The words of the fragment's parameter `name`.
+fn varying(name: &str, scalars: usize, front: bool) -> Vec<u32> {
+    let floats: &[f32] = match name {
+        "position" => &[320.5, 180.5, 0.25, 1.0],
+        "world_position" => &[0.5, 1.25, 0.5],
+        "view_z" => &[9.5],
+        "normal" => &[0.375, 0.75, -0.5],
+        "uv" => &[0.3125, 0.6875],
+        "uv2" => &[0.125, 0.875],
+        "colour" => &[0.875, 0.75, 0.625, 1.0],
+        "tangent" => &[0.8, 0.0, 0.6, 1.0],
+        "front" => return vec![u32::from(front)],
+        // what no term reads
+        "flags" => return vec![0],
+        "current" | "previous" => &[0.0; 4],
+        other => panic!("{other}: a varying of {scalars} scalars this file has no value for"),
+    };
+    assert_eq!(floats.len(), scalars, "{name}");
+    floats.iter().map(|v| v.to_bits()).collect()
+}
+
+/// Every case's name and the four words of its colour.
+fn run() -> String {
+    let mut out = String::new();
+    for (surface, bits, front, above) in SURFACES {
+        let text = render_shader::colour::compose(GeometryVariant::new(bits)).unwrap().into_text();
+        for (setup, mut lighting, shadows) in setups() {
+            lighting.sun_direction = lighting.sun_direction.map(|v| v * above);
+            // a module of its own a case: the evaluator keeps every value it made
+            let mut module = Evaluator::new(&text);
+            module.textures(texel);
+            for (name, mut value) in [("view", view_words()), ("material", material_words())] {
+                value.truncate(module.words_of(name).expect("a block of the template"));
+                module.bind(name, value);
+            }
+            let mut block = [0; LIGHTING_BYTES];
+            pack_lighting(&lighting, &mut block);
+            module.bind("lighting", words(&block));
+            let mut block = [0; SHADOWS_BYTES];
+            pack_shadows(&shadows, &mut block);
+            module.bind("shadows", words(&block));
+            let arguments: Vec<u32> = module
+                .parameters("colour")
+                .iter()
+                .flat_map(|(name, scalars)| varying(name, *scalars, front))
+                .collect();
+            let colour: Vec<String> =
+                module.call("colour", &arguments).into_iter().map(|v| format!("{:08x}", word(v))).collect();
+            writeln!(out, "{surface}, {setup}: {}", colour.join(" ")).unwrap();
+        }
+    }
+    out
+}
+
+/// The surface and the colour of a line of [`run`].
+fn colour_of(line: &str) -> (&str, &str) {
+    let (case, colour) = line.split_once(": ").expect("a case and its colour");
+    (case.split_once(", ").expect("a surface and a setup").0, colour)
+}
+
+#[test]
+fn the_fragment_gives_the_colours_it_gave_before_its_lighting_was_split_into_chunks() {
+    let now = run();
+    // the cases tell the setups apart: a map, its filter and its kernel each change every surface's colour. Two do not:
+    // past the cascades and with a slot the block has not, the sun has no shadow.
+    let mut told: Vec<(&str, &str)> = now.lines().map(colour_of).collect();
+    told.sort_unstable();
+    told.dedup();
+    assert_eq!((now.lines().count(), told.len()), (SURFACES.len() * 20, SURFACES.len() * 18), "{now}");
+    if now != GOLDEN {
+        let path = std::env::temp_dir().join(format!("colour_fragment-{}.txt", std::process::id()));
+        std::fs::write(&path, &now).unwrap();
+        let moved: Vec<_> = now.lines().zip(GOLDEN.lines()).filter(|(now, was)| now != was).take(8).collect();
+        panic!("the fragment's colours moved (all of them now in {}): {moved:#?}", path.display());
+    }
+}

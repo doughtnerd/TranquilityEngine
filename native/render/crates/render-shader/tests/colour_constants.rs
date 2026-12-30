@@ -9,13 +9,14 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{
     AddressSpace, Binding, ImageClass, ImageDimension, Module, ScalarKind, ShaderStage, TypeInner,
 };
-use render_shader::colour::{
-    bind, brdf, compose, entry, lighting_offset, pack_lighting, pack_shadows, shadows_offset,
-    stage, sun_shadow_of, BindingKind, LightingInputs, ShadowLightInputs, ShadowsInputs,
-    GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, MODULE, SHADOWS_BYTES, SHADOW_CASCADES, SHADOW_LIGHTS,
-    SHADOW_LIGHT_BYTES, SOURCE,
-};
+use render_shader::colour::{compose, entry, MODULE, SOURCE};
 use render_shader::geometry::{self, GeometryVariant, TargetFormat};
+use render_shader::lighting::{
+    bind, brdf, lighting_offset, pack_lighting, pack_shadows, shadows_offset, stage, sun_shadow_of,
+    BindingKind, Dimension, LightingInputs, ShadowLightInputs, ShadowsInputs, Texel, FRAME_TEXTURES,
+    GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, SHADOWS_BYTES, SHADOW_CASCADES,
+    SHADOW_LIGHTS, SHADOW_LIGHT_BYTES,
+};
 use render_shader::COLOUR_SOURCE;
 
 /// A few variants: none, opaque with every map, a cutout, two-sided with vertex colours, every bit.
@@ -105,44 +106,42 @@ fn group_three_reflects_as_the_constants_say() {
                 .unwrap_or_else(|| panic!("{variant:?}: no binding {}", constant.binding));
             let ty = &module.types[var.ty].inner;
             match constant.kind {
-                BindingKind::Uniform { min_size } => {
+                BindingKind::Uniform { min_size, .. } => {
                     assert_eq!(var.space, AddressSpace::Uniform, "{variant:?}");
                     assert_eq!(
                         layouter[var.ty].size as u64, min_size,
                         "{variant:?}: the uniform's size"
                     );
                 }
-                BindingKind::Texture2dFloat { .. } => assert!(
-                    matches!(
-                        ty,
-                        TypeInner::Image {
-                            dim: ImageDimension::D2,
-                            arrayed: false,
-                            class: ImageClass::Sampled {
-                                kind: ScalarKind::Float,
-                                multi: false
-                            },
-                        }
-                    ),
-                    "{variant:?}: {ty:?}"
-                ),
+                BindingKind::Records => {
+                    let read = AddressSpace::Storage {
+                        access: naga::StorageAccess::LOAD,
+                    };
+                    assert_eq!(var.space, read, "{variant:?}: {}", constant.binding);
+                }
+                BindingKind::Texture { texel, dimension } => {
+                    let sampled = |kind| ImageClass::Sampled { kind, multi: false };
+                    let class = match texel {
+                        Texel::Float => sampled(ScalarKind::Float),
+                        Texel::Depth => ImageClass::Depth { multi: false },
+                        Texel::Uint => sampled(ScalarKind::Uint),
+                    };
+                    let (dim, arrayed) = match dimension {
+                        Dimension::D2 => (ImageDimension::D2, false),
+                        Dimension::D2Array => (ImageDimension::D2, true),
+                        Dimension::Cube => (ImageDimension::Cube, false),
+                        Dimension::CubeArray => (ImageDimension::Cube, true),
+                        Dimension::D3 => (ImageDimension::D3, false),
+                    };
+                    let image = TypeInner::Image { dim, arrayed, class };
+                    assert_eq!(*ty, image, "{variant:?}: {}", constant.binding);
+                }
                 BindingKind::FilteringSampler | BindingKind::NonFilteringSampler => assert!(
                     matches!(ty, TypeInner::Sampler { comparison: false }),
                     "{variant:?}: {ty:?}"
                 ),
                 BindingKind::ComparisonSampler => assert!(
                     matches!(ty, TypeInner::Sampler { comparison: true }),
-                    "{variant:?}: {ty:?}"
-                ),
-                BindingKind::DepthTexture2dArray => assert!(
-                    matches!(
-                        ty,
-                        TypeInner::Image {
-                            dim: ImageDimension::D2,
-                            arrayed: true,
-                            class: ImageClass::Depth { multi: false },
-                        }
-                    ),
                     "{variant:?}: {ty:?}"
                 ),
             }
@@ -160,15 +159,6 @@ fn group_three_reflects_as_the_constants_say() {
                         0,
                         "{variant:?}: {} reads binding {}",
                         ep.name,
-                        constant.binding
-                    );
-                }
-                // Every binding of group 3 is read by the fragment: the lighting's, and from task D7′ on the shadow
-                // receiver's (3 to 6: the block, the cascades, PCF's comparison sampler, PCSS's blocker search's).
-                if ep.name == entry::FRAGMENT {
-                    assert!(
-                        reads,
-                        "{variant:?}: colour does not read binding {}",
                         constant.binding
                     );
                 }
@@ -315,33 +305,28 @@ fn the_suns_shadow_is_the_slot_of_its_row_among_the_lights_in_use() {
 }
 
 #[test]
-fn the_shadow_bindings_follow_the_lighting_ones() {
-    // Seam S0a: the receiver's four bindings after the three of CM1, in this order, all the fragment's.
-    assert_eq!(
-        [
-            bind::SHADOWS,
-            bind::SHADOW_CASCADES,
-            bind::SHADOW_COMPARE,
-            bind::SHADOW_DEPTH_SAMPLER
-        ],
-        [3, 4, 5, 6]
-    );
-    assert_eq!(GROUP_LIGHTING_ENTRIES.len(), 7);
-    let kinds: Vec<_> = GROUP_LIGHTING_ENTRIES[3..].iter().map(|e| e.kind).collect();
-    assert_eq!(
-        kinds,
-        [
-            BindingKind::Uniform {
-                min_size: SHADOWS_BYTES as u64
-            },
-            BindingKind::DepthTexture2dArray,
-            BindingKind::ComparisonSampler,
-            BindingKind::NonFilteringSampler
-        ]
-    );
-    assert!(GROUP_LIGHTING_ENTRIES
-        .iter()
-        .all(|e| e.visibility == stage::FRAGMENT));
+fn the_group_is_twenty_bindings_in_order_all_the_fragments_within_a_stages_floor() {
+    assert_eq!(GROUP_LIGHTING_ENTRIES.len(), GROUP_LIGHTING_BINDINGS);
+    let mut samplers = 0;
+    let mut records = 0;
+    for (at, entry) in GROUP_LIGHTING_ENTRIES.iter().enumerate() {
+        assert_eq!(entry.binding as usize, at, "an entry's place is its binding");
+        assert_eq!(entry.visibility, stage::FRAGMENT);
+        match entry.kind {
+            BindingKind::Uniform { per_view, .. } => {
+                assert_eq!(per_view, entry.binding == bind::LIGHTING, "a row a view");
+            }
+            BindingKind::Records => records += 1,
+            BindingKind::Texture { .. } => {}
+            _ => samplers += 1,
+        }
+    }
+    // The device floor a stage (WebGPU's default limits): 16 sampled textures, 16 samplers, 8 storage buffers. The
+    // surface's four maps and one texture more, a sampler each of the twelve a material may have, and a kind's four
+    // buffers with the instances fit beside the frame's.
+    assert_eq!(FRAME_TEXTURES + 5, 16);
+    assert_eq!(samplers + 12, 15);
+    assert_eq!(records + 4, 8);
     // Four lights of four cascades: the layout's `CASCADED_LIGHTS_MOST` and `CASCADES_MOST` (`render-core`'s
     // `passes/shadows.rs` holds the two to each other: this crate has no layout dependency).
     assert_eq!((SHADOW_LIGHTS, SHADOW_CASCADES), (4, 4));

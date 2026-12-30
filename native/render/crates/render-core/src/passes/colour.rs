@@ -6,8 +6,8 @@
 //!
 //! **One plan, two passes** (`passes/scene.rs`). The draws are the shared plan's: the same lists, visible instances,
 //! view, material and instance records and bind groups 0 to 2 as the geometry pass's, planned, packed and uploaded
-//! once. This pass keeps its own pipeline slots (one a draw), group 3 (the `Lighting` uniform, Babylon's BRDF table and
-//! its sampler) and its render pass. A frame whose geometry pass is culled or absent still has the records and groups
+//! once. This pass keeps its own pipeline slots (one a draw), the views' fills and its render pass; group 3, the lights,
+//! is the frame's ([`super::lighting`]). A frame whose geometry pass is culled or absent still has the records and groups
 //! (whichever scene pass executes first prepares them).
 //!
 //! **Depth: equal, no write.** The geometry pass has written `depth` with every draw this pass draws, from the same
@@ -55,67 +55,35 @@
 //! ready is skipped and counted (`Diagnostics.pipeline_skipped_draws`), never waited for. A cutout whose base colour
 //! texture is not bound is skipped and counted, as in the geometry pass (`scene::follow_bindings`).
 //!
-//! **Group 3.** The `Lighting` block ([`render_shader::colour::pack_lighting`]) is written once a frame from the light
-//! table (14) as `frame/lightRows.ts` writes it ([`lighting_of`]): the sun is the live, enabled directional row flagged
-//! `MAIN` (the brightest of those), else the brightest (`worldSun`'s rule; `lights/mod.rs` keeps the same); its
-//! direction the row's (where the light travels), its radiance the row's linear colour times its intensity; the ambient
-//! light is every live, enabled ambient row, their radiances summed (each is a hemispheric light of equal sky and ground
-//! colours along +Y, whose diffuse and specular terms are linear in its colour, so the sum is exactly Babylon's lights
-//! drawn one by one). **A World with no light on gets Babylon's default rig** (`render/babylon/defaultRig.ts`,
-//! `lighting.ts` 645-651: the default lights are on exactly while no Light component is on): a hemispheric ambient of
-//! 0.35 along +Y with a white ground colour and a white sun of intensity 1 along `(-4, -10, 6)` normalised, its specular
-//! white. The rule is here, not in the host's rows: the default lights are not components, and rows for them would be
-//! seen by every reader of the table (the lights stage's lists, the editor's owner column, the shadow work) as lights
-//! the World has. Babylon's SPECULARTERM is on while any live light but an ambient one has a colour that is not black
-//! (a point, spot or directional light's specular is its colour, `lighting.ts` 1138; an ambient's is black, 1136), or
-//! while the default rig lights the World. **A row whose `layer_mask` is 0 lights nothing**: it is passed over when the
-//! sun is chosen, the ambients summed and the specular term judged (Babylon's light then excludes every mesh,
-//! `layerMasks.ts` 44-50, `Lights/light.js` 429-430), but it still counts as a Light that is on, so the default rig
-//! stays off (Babylon's `on`, `lighting.ts` 527, 566 and 645-651, reads no mask: a World whose every light is masked
-//! off draws unlit). Any other mask lights every draw until the core applies masks a draw (a later milestone). The BRDF
-//! table is Babylon's ([`render_shader::colour::brdf`]), uploaded once a device.
-//!
 //! The dispatcher (`super::execute_core_frame`) calls, every frame of the core frame and second of its passes:
 //! [`setup`] (declare into the graph, ask for the keys), then, after the graph compiled, [`execute`]. [`reserve`] is
 //! called from `frame_begin` (`super::reserve`): the only place the pass allocates. Timed as `pass_name::COLOUR`.
 //!
-//! **The shadow receiver's bindings** (seam S0a of milestone CM2; `render_shader::colour`'s bindings 3 to 6). Group 3
-//! also holds the `Shadows` uniform, written from what the cascade pass hands this pass each frame ([`receive_shadows`],
-//! called by the dispatcher between the passes' `setup` and their `execute`; no light, count 0, until task C17 fills
-//! it), in a buffer of its own written only when its bytes change (the `Lighting` block names the sun's slot in it:
-//! `sun_shadow`, from [`lighting_of`]'s row through `render_shader::colour::sun_shadow_of`, 0 when that sun has no
-//! cascades); the cascades' depth array; PCF's comparison sampler and PCSS's non-filtering one. **The cascades (task D7′).** In a
-//! frame where the cascade pass made `shadow.cascades`, every pass of this one samples it, every layer through one
-//! `D2Array` view (`CASCADES_VIEW`): the read orders the cascade passes before this one, and the one array serves every
-//! view, own targets included. Group 3 binds that view; a frame without the array binds the fallback, a 1×1 depth
-//! array holding the far plane (made and written once a device), which the fragment then never reads (no sun slot).
-//! The fragment's `sun_shadow` is Babylon's cascaded receiver (`colour.wgsl`): PCF or PCSS and the kernel are chosen in
-//! the shader from the light's `params`, uniform, so the pipeline key says nothing of them and a PCF frame pays a
-//! uniform branch.
+//! **The cascades (task D7′).** In a frame where the cascade pass made `shadow.cascades`, every pass of this one samples
+//! it, every layer through one `D2Array` view: the read orders the cascade passes before this one, and the one array
+//! serves every view, own targets included. The fragment's `sun_shadow` is Babylon's cascaded receiver
+//! (`lighting/cascades.wgsl`): PCF or PCSS and the kernel are chosen in the shader from the light's `params`, uniform,
+//! so the pipeline key says nothing of them and a PCF frame pays a uniform branch.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use render_abi::tables::{light_flags, light_kind, pass_name};
-use render_abi::{Capacities, Light, Status, View};
+use render_abi::tables::pass_name;
+use render_abi::{Capacities, Status, View};
 use render_device::{
-    buffer_usage, texture_usage, AddressMode, BindGroupId, BindGroupLayoutDesc,
-    BindGroupLayoutEntry, BindGroupLayoutId, BindingResource, BindingType, ColorAttachment,
-    ColorLoad, ColorTarget, CompareFunction, CullMode, DepthLoad, DepthState, Device, FilterMode,
-    FrontFace, PassCommand, RenderPassDesc, RenderPipelineDesc,
-    SamplerBinding, SamplerDesc, SamplerId, ShaderId, TextureFormat, TextureSampleType,
-    TextureViewDimension, TextureWrite, Topology, VertexAttribute, VertexBufferLayout,
+    buffer_usage, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry, BindGroupLayoutId,
+    BindingResource, BindingType, ColorAttachment, ColorLoad, ColorTarget, CompareFunction,
+    CullMode, DepthLoad, DepthState, Device, DeviceError, FrontFace, PassCommand, RenderPassDesc,
+    RenderPipelineDesc, ShaderId, TextureFormat, Topology, VertexAttribute, VertexBufferLayout,
     VertexFormat, VertexStep,
 };
-use render_shader::colour::{
-    bind as lighting_bind, brdf, entry as colour_entry, pack_lighting, pack_shadows, sun_shadow_of,
-    BindingKind, LightingInputs, ShadowsInputs, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES,
-    SHADOWS_BYTES,
-};
+use render_shader::colour::entry as colour_entry;
 use render_shader::geometry::{bind, GeometryVariant};
+use render_shader::lighting::bind as lighting_bind;
 
 use super::kinds::Run;
 use super::kinds::{data, Kinds};
+use super::lighting::{self, LightingState};
 use super::material_shape::Shapes;
 use super::scene::{
     self, draws_of, feature, fill, own_targets, raster, room, vertex_layout, OwnTargets,
@@ -124,8 +92,8 @@ use super::scene::{
 use super::shader_key::{self, Of};
 use super::CoreFrame;
 use crate::colour_space::srgb_to_linear;
-use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec};
-use crate::graph::{names, GraphState, PassId, Size, Subresource, TextureDecl};
+use crate::gpu::{BindEntry, Label, PooledBuffer};
+use crate::graph::{names, GraphState, PassId, Size, TextureDecl};
 use crate::pipeline::keys::{self, KeyTable};
 use crate::pipeline::{Pipelines, NO_SLOT};
 use crate::FrameContext;
@@ -145,7 +113,7 @@ const KEYS_ROOM: usize = 256;
 /// The fill module's key in the manager's module index: no variant's (a variant's is below `1 << VARIANT_BITS`).
 const FILL_MODULE: u64 = 1 << 32;
 
-/// The background fill: a triangle over the viewport in the view's colour (row `1 + k` of the pass's uniform).
+/// The background fill: a triangle over the viewport in the view's colour (row `k` of the pass's uniform).
 const FILL_SOURCE: &str = "\
 struct Fill { colour: vec4f }
 @group(0) @binding(0) var<uniform> fill: Fill;
@@ -162,16 +130,6 @@ fn fill_fragment() -> @location(0) vec4f {
 /// Bytes of the fill's uniform.
 const FILL_BYTES: u64 = 16;
 
-/// The cascades' depth array while no light has cascades: a 1×1 `Depth16Unorm` array of two layers (two, so the pool
-/// makes its whole view a 2D array, `TextureSpec::whole_view`), each texel the far plane. `Depth16Unorm` because a
-/// depth texture is written by the queue only in that format (WebGPU: `depth32float` is not a copy destination).
-const SHADOW_FALLBACK_LAYERS: u32 = 2;
-/// Its bytes: the far plane (65,535) in each layer's texel.
-const SHADOW_FALLBACK_TEXELS: [u8; 4] = [0xFF; 4];
-/// How the pass samples `shadow.cascades`: every layer as one `D2Array` view (`shadow_cascades`'s binding), whatever
-/// its layer count (the pool's whole view of a one-layer texture would be `D2`).
-const CASCADES_VIEW: Subresource = Subresource::layers(0, 0);
-
 /// The commands one device pass takes; a frame with more is drawn in several, the later ones loading.
 const COMMANDS: usize = 4096;
 /// The most commands one draw adds (pipeline, material group, vertex and index buffers, the draw).
@@ -180,42 +138,26 @@ const DRAW_COMMANDS: usize = scene::RECORD_COMMANDS;
 /// view's and lighting's groups.
 const VIEW_COMMANDS: usize = 8;
 
-/// Babylon's default rig (`render/babylon/defaultRig.ts`, `DEFAULT_RIG`): the ambient light's intensity (white sky and
-/// ground colours, along +Y) and the sun's (white, along [`default_sun_direction`]).
-const DEFAULT_AMBIENT: f32 = 0.35;
-const DEFAULT_SUN: f32 = 1.0;
-
-/// `DEFAULT_SUN`'s direction: `new Vector3(-4, -10, 6).normalize()` as Babylon computes it (doubles, each component
-/// times the reciprocal of the length, `Vector3.normalizeFromLength`), sent as 32-bit floats.
-fn default_sun_direction() -> [f32; 3] {
-    let (x, y, z) = (-4.0f64, -10.0f64, 6.0f64);
-    let scale = 1.0 / libm::sqrt(x * x + y * y + z * z);
-    [(x * scale) as f32, (y * scale) as f32, (z * scale) as f32]
-}
-
 /// The pass's state across frames.
 #[derive(Debug)]
 pub struct ColourState {
     /// This frame's pass, [`PassId::NONE`] in a frame the pass declared nothing.
     pass: PassId,
     /// The shared layouts' generation as of this frame's `setup`, and the layouts a draw's pipeline is described with
-    /// beside its material's: the shared two (groups 0 and 2) and group 3.
+    /// beside its material's and group 3's: the shared two (groups 0 and 2).
     generation: u32,
-    layouts: [BindGroupLayoutId; 3],
+    layouts: [BindGroupLayoutId; 2],
     /// Group 2's layout for each key kind, of the same generation (`kinds::data`): a kind with data of its own has
     /// its layout in place of the second above.
     kind_groups: data::Groups,
     /// The fill's layout (one uniform at a dynamic offset).
     fill_layout: BindGroupLayoutId,
-    /// The epoch of the device group 3's layout, the fill's, the table and the sampler are of; 0 before the first.
+    /// The epoch of the device the fill's layout is of, attached with group 3; 0 before the first.
     epoch: u32,
     /// The shared generation this pass's own layouts were last found beside on their device: its keys are asked only
     /// when it is the shared one (both on the device the keys will be made on).
     made_for: u32,
-    /// The BRDF table (written once a device) and its sampler.
-    brdf: Option<PooledTexture>,
-    sampler: SamplerId,
-    /// The uniform: the `Lighting` block in row 0, view `k`'s fill colour in row `1 + k` ([`UNIFORM_STRIDE`] a row).
+    /// The uniform: the fill colour of the view at place `k` in row `k` ([`UNIFORM_STRIDE`] a row).
     uniform: Option<PooledBuffer>,
     uniform_bytes: u64,
     /// Its bytes this frame, and how many are used.
@@ -235,16 +177,6 @@ pub struct ColourState {
     fills: Vec<Option<[f32; 4]>>,
     /// The device pass's commands.
     commands: Vec<PassCommand>,
-    /// The shadow receiver's (the module's notes): what the cascade pass handed this frame, the `Shadows` uniform's
-    /// bytes, whether they changed since its buffer was written, the buffer, the fallback depth array and the two
-    /// samplers (made once a device).
-    shadows: ShadowsInputs,
-    shadows_bytes: [u8; SHADOWS_BYTES],
-    shadows_dirty: bool,
-    shadows_uniform: Option<PooledBuffer>,
-    shadow_fallback: Option<PooledTexture>,
-    shadow_compare: SamplerId,
-    shadow_depth_sampler: SamplerId,
     /// This frame's rule (`scene::own_targets`); by own set − 1, its pass ([`PassId::NONE`] for a set this pass does
     /// not draw), its clear (the view's background, or transparent black for a view that draws over the ones before)
     /// and whether the geometry pass made its depth.
@@ -259,13 +191,11 @@ impl Default for ColourState {
         ColourState {
             pass: PassId::NONE,
             generation: 0,
-            layouts: [BindGroupLayoutId::NULL; 3],
+            layouts: [BindGroupLayoutId::NULL; 2],
             kind_groups: data::Groups::default(),
             fill_layout: BindGroupLayoutId::NULL,
             epoch: 0,
             made_for: 0,
-            brdf: None,
-            sampler: SamplerId::NULL,
             uniform: None,
             uniform_bytes: 0,
             scratch: Vec::new(),
@@ -278,25 +208,12 @@ impl Default for ColourState {
             clear: CLEAR,
             fills: Vec::new(),
             commands: Vec::new(),
-            shadows: ShadowsInputs::default(),
-            shadows_bytes: [0; SHADOWS_BYTES],
-            shadows_dirty: true,
-            shadows_uniform: None,
-            shadow_fallback: None,
-            shadow_compare: SamplerId::NULL,
-            shadow_depth_sampler: SamplerId::NULL,
             targets: OwnTargets::default(),
             own: [PassId::NONE; MAX_OWN],
             own_clear: [CLEAR; MAX_OWN],
             own_depth: [false; MAX_OWN],
         }
     }
-}
-
-/// What the cascade pass hands the colour pass for the frame's `Shadows` uniform (the module's notes): the dispatcher
-/// calls it every core frame after the passes' `setup` and before their `execute`. Allocates nothing.
-pub fn receive_shadows(state: &mut ColourState, shadows: &ShadowsInputs) {
-    state.shadows = *shadows;
 }
 
 /// The pass's key of `generation` and `local` for a draw of `of` (`shader_key`; the fill's is the default): its
@@ -321,139 +238,12 @@ pub fn reserve(state: &mut ColourState, capacities: &Capacities) -> Status {
         && state.keys.reserve(KEYS_ROOM)
         && room(&mut state.commands, COMMANDS)
         && room(&mut state.fills, views)
-        && fill(&mut state.scratch, (1 + views) * UNIFORM_STRIDE as usize, 0);
+        && fill(&mut state.scratch, views * UNIFORM_STRIDE as usize, 0);
     if grown {
         Status::Ok
     } else {
         Status::MemoryRefused
     }
-}
-
-/// The `Lighting` block's inputs from the frame's light table (14), and the sun's row in it (`None` for the default
-/// rig's sun or no sun): see the module's notes. No allocation.
-pub(super) fn lighting_of(frame: &FrameContext) -> (LightingInputs, Option<u32>) {
-    let scene = &frame.scene;
-    let rows = scene.rows(Light::DESC.id) as usize;
-    let lights = scene.lights();
-    // SAFETY: inside `execute_frame`, after the `plan` that published the scene's tables; the light rows are the host's
-    // and nothing writes them before the next `frame_begin`.
-    let (flags, kinds, masks, directions, colours, intensities) = unsafe {
-        (
-            lights.column(Light::flags),
-            lights.column(Light::kind),
-            lights.column(Light::layer_mask),
-            lights.column(Light::direction),
-            lights.column(Light::color),
-            lights.column(Light::intensity),
-        )
-    };
-    let rows = rows
-        .min(flags.len())
-        .min(kinds.len())
-        .min(masks.len())
-        .min(directions.len())
-        .min(colours.len())
-        .min(intensities.len());
-    let (mut any, mut specular) = (false, false);
-    // the sun: (row, brightness) of the brightest flagged `MAIN`, and of the brightest
-    let (mut flagged, mut brightest): (Option<(usize, f32)>, Option<(usize, f32)>) = (None, None);
-    let mut ambient = [0.0f32; 3];
-    let mut ambient_direction: Option<[f32; 3]> = None;
-    for row in 1..rows {
-        let bits = flags[row];
-        if bits & light_flags::LIVE == 0 {
-            continue;
-        }
-        // a light whose layer mask is 0 lights no mesh (Babylon excludes every layer, `layerMasks.ts` 46-47, so
-        // `canAffectMesh` is false, `Lights/light.js` 429-430, and no material counts it, its specular included); it
-        // is still a Light that is on, so the default rig stays off (`lighting.ts` 527 and 566: `on` reads no mask)
-        if masks[row] == 0 {
-            any |= bits & light_flags::ENABLED != 0;
-            continue;
-        }
-        let kind = kinds[row];
-        let colour = colours[row];
-        // Babylon keeps a Light that is off at zero intensity: its specular colour still turns the term on
-        if kind != light_kind::AMBIENT && (colour[0] != 0.0 || colour[1] != 0.0 || colour[2] != 0.0)
-        {
-            specular = true;
-        }
-        if bits & light_flags::ENABLED == 0 {
-            continue;
-        }
-        any = true;
-        let intensity = intensities[row].max(0.0);
-        match kind {
-            light_kind::DIRECTIONAL => {
-                // the row's colour is linear: its luminance times the intensity (`frame/lightRows.ts`' importance)
-                let bright =
-                    intensity * (0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2]);
-                if brightest.is_none_or(|(_, b)| bright > b) {
-                    brightest = Some((row, bright));
-                }
-                if bits & light_flags::MAIN != 0 && flagged.is_none_or(|(_, b)| bright > b) {
-                    flagged = Some((row, bright));
-                }
-            }
-            light_kind::AMBIENT => {
-                for (sum, c) in ambient.iter_mut().zip(colour) {
-                    *sum += c * intensity;
-                }
-                if ambient_direction.is_none() {
-                    ambient_direction =
-                        Some([directions[row][0], directions[row][1], directions[row][2]]);
-                }
-            }
-            _ => {}
-        }
-    }
-    if !any {
-        let rig = LightingInputs {
-            sun_direction: default_sun_direction(),
-            sun_radius: LightingInputs::BABYLON_SUN_RADIUS,
-            sun_radiance: [DEFAULT_SUN; 3],
-            sun_specular: true,
-            ambient_direction: [0.0, 1.0, 0.0],
-            ambient_radiance: [DEFAULT_AMBIENT; 3],
-            sun_shadow: 0,
-        };
-        return (rig, None);
-    }
-    let sun = flagged.or(brightest);
-    // with no sun, a direction of length 1 all the same (the shader normalises it) and no radiance
-    let (sun_direction, sun_radiance) = match sun {
-        Some((row, _)) => {
-            let d = directions[row];
-            let c = colours[row];
-            let i = intensities[row].max(0.0);
-            let length = libm::sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-            let d = if length > 0.0 && length.is_finite() {
-                [d[0], d[1], d[2]]
-            } else {
-                [0.0, -1.0, 0.0]
-            };
-            (d, [c[0] * i, c[1] * i, c[2] * i])
-        }
-        None => ([0.0, -1.0, 0.0], [0.0; 3]),
-    };
-    // the shader reads the ambient direction as it is: of length 1 (+Y where the row has none)
-    let ambient_direction = ambient_direction
-        .and_then(|d| {
-            let length = libm::sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-            (length > 0.0 && length.is_finite())
-                .then(|| [d[0] / length, d[1] / length, d[2] / length])
-        })
-        .unwrap_or([0.0, 1.0, 0.0]);
-    let lighting = LightingInputs {
-        sun_direction,
-        sun_radius: LightingInputs::BABYLON_SUN_RADIUS,
-        sun_radiance,
-        sun_specular: specular,
-        ambient_direction,
-        ambient_radiance: ambient,
-        sun_shadow: 0,
-    };
-    (lighting, sun.map(|(row, _)| row as u32))
 }
 
 /// An sRGB channel of a background as linear light. Always finite, since the browser throws on a clear that is not: a
@@ -528,8 +318,7 @@ fn key_slot(
 }
 
 /// Declares what the pass reads (`depth`, where the geometry pass made it) and writes (`scene_colour`, made at the
-/// surface's size and cleared once) this frame, writes the `Lighting` block and the views' fills into the uniform's
-/// scratch, and asks `pipelines` for the keys of the shared plan's draws and of the fill before the manager is
+/// surface's size and cleared once) this frame, writes the views' fills into the uniform's scratch, and asks `pipelines` for the keys of the shared plan's draws and of the fill before the manager is
 /// serviced. Allocates nothing. A frame with no surface size (nothing presents: no surface was configured) declares
 /// nothing.
 pub fn setup(
@@ -551,7 +340,7 @@ pub fn setup(
     state.clear = CLEAR;
     state.generation = scene.generation();
     let shared = scene.layouts();
-    state.layouts[..2].copy_from_slice(&shared);
+    state.layouts = shared;
     state.kind_groups = scene.kind_groups();
     let size = graph.surface_size();
     if size.contains(&0) {
@@ -562,31 +351,17 @@ pub fn setup(
     let targets = own_targets(frame, size);
     state.targets = targets;
 
-    // the shadow receiver's uniform, written to its buffer only when it changed
-    let mut shadows = [0u8; SHADOWS_BYTES];
-    pack_shadows(&state.shadows, &mut shadows);
-    if shadows != state.shadows_bytes {
-        state.shadows_bytes = shadows;
-        state.shadows_dirty = true;
-    }
-
-    // the uniform: the lights in row 0 (with the sun's slot among the cascaded lights), each view's fill in its row
-    // after
-    let (mut lights, sun_row) = lighting_of(frame);
-    lights.sun_shadow = sun_shadow_of(&state.shadows, sun_row);
-    let mut lighting = [0u8; LIGHTING_BYTES];
-    pack_lighting(&lights, &mut lighting);
-    state.scratch[..LIGHTING_BYTES].copy_from_slice(&lighting);
-    state.used = UNIFORM_STRIDE as usize;
+    // each view's fill in its row
     let views = scene.view_draws();
     let table = frame.scene.views();
     let rows =
         (frame.scene.rows(View::DESC.id) as usize).min(usize::from(frame.settings.view_count));
-    // SAFETY: as `lighting_of`'s; the view rows are the host's.
+    // SAFETY: inside `execute_frame`, after the `plan` that published the scene's tables; the view rows are the host's
+    // and nothing writes them before the next `frame_begin`.
     let (clears, backdrops) = unsafe { (table.column(View::clear), table.column(View::backdrop)) };
     for (at, view) in views.iter().enumerate() {
         if state.fills.len() == state.fills.capacity()
-            || (at + 2) * UNIFORM_STRIDE as usize > state.scratch.len()
+            || (at + 1) * UNIFORM_STRIDE as usize > state.scratch.len()
         {
             break;
         }
@@ -602,7 +377,6 @@ pub fn setup(
             // present shows the views before it where it draws nothing (`postChain.ts` 233)
             state.own_clear[set - 1] = background.unwrap_or(CLEAR);
             state.fills.push(None);
-            state.used = (2 + at) * UNIFORM_STRIDE as usize;
             continue;
         }
         let whole = view.rect == [0, 0, size[0], size[1]];
@@ -615,14 +389,14 @@ pub fn setup(
             other => other.map(|colour| colour.map(|c| c as f32)),
         };
         if let Some(colour) = fill {
-            let from = (1 + at) * UNIFORM_STRIDE as usize;
+            let from = at * UNIFORM_STRIDE as usize;
             for (lane, value) in colour.iter().enumerate() {
                 state.scratch[from + 4 * lane..from + 4 * lane + 4]
                     .copy_from_slice(&value.to_le_bytes());
             }
+            state.used = from + FILL_BYTES as usize;
         }
         state.fills.push(fill);
-        state.used = (2 + at) * UNIFORM_STRIDE as usize;
     }
 
     // the keys, once group 3 is on the device beside the shared layouts; the depths the geometry pass made, the shared
@@ -632,7 +406,6 @@ pub fn setup(
         state.own_depth[k - 1] = graph.created_in(names::DEPTH, OwnTargets::view(k));
     }
     let any_depth = state.depth || state.own_depth.contains(&true);
-    let cascades = graph.created_in(names::SHADOW_CASCADES, 0);
     let ready = state.generation != 0 && state.made_for == state.generation;
     if ready && state.fills.iter().any(Option::is_some) {
         let local = KEY_FILL | if state.depth { 0 } else { KEY_NO_DEPTH };
@@ -689,6 +462,7 @@ pub fn setup(
     }
 
     let format = names::format(names::SCENE_COLOUR).unwrap_or(TextureFormat::Rgba16Float);
+    let lit = lighting::made(graph, 0);
     let mut pass = graph.add_pass(keys::Pass::Colour.name());
     pass.create(names::SCENE_COLOUR, TextureDecl::surface(format))
         .colour(names::SCENE_COLOUR, ColorLoad::Clear(state.clear), true);
@@ -697,11 +471,8 @@ pub fn setup(
     if state.depth {
         pass.depth(names::DEPTH, DepthLoad::Load, true);
     }
-    // the cascades, every layer through one array view, where the cascade pass made them this frame: reading them
-    // orders the cascade passes before this one
-    if cascades {
-        pass.sample_at(names::SHADOW_CASCADES, CASCADES_VIEW);
-    }
+    // the lighting textures the passes before made: reading them orders those passes before this one
+    lighting::declare(&mut pass, lit);
     // the graph buffers the frame's records name (a kind's own)
     scene.declare_buffers(&mut pass);
     state.pass = pass.id();
@@ -713,6 +484,7 @@ pub fn setup(
             continue;
         }
         let [width, height] = targets.size(k);
+        let lit = lighting::made(graph, OwnTargets::view(k));
         let mut pass = graph.add_pass(keys::Pass::Colour.name());
         pass.view(OwnTargets::view(k))
             .create(
@@ -727,56 +499,21 @@ pub fn setup(
         if state.own_depth[k - 1] {
             pass.depth(names::DEPTH, DepthLoad::Load, true);
         }
-        // the frame's one array serves every view
-        if cascades {
-            pass.sample_at(names::SHADOW_CASCADES, CASCADES_VIEW);
-        }
+        // each its view's own, where there is one, else the frame's (the cascades' one array serves every view)
+        lighting::declare(&mut pass, lit);
         scene.declare_buffers(&mut pass);
         state.own[k - 1] = pass.id();
     }
 }
 
-/// Makes what the pass keeps on `frame`'s device the first time it draws on it: group 3's layout, the fill's layout,
-/// the BRDF table (written once) and its sampler. The ids of the device before are dead with it: nothing is destroyed
-/// here.
+/// Makes what the pass keeps on `frame`'s device the first time it draws on it: the fill's layout. The ids of the
+/// device before are dead with it: nothing is destroyed here.
 fn attach<D: Device>(state: &mut ColourState, frame: &mut CoreFrame<'_, D>) -> Status {
     let epoch = frame.device.epoch();
     if state.epoch == epoch {
         return Status::Ok;
     }
-    let mut entries = [BindGroupLayoutEntry {
-        binding: 0,
-        visibility: 0,
-        ty: BindingType::Sampler(SamplerBinding::Filtering),
-    }; GROUP_LIGHTING_ENTRIES.len()];
-    for (out, held) in entries.iter_mut().zip(GROUP_LIGHTING_ENTRIES) {
-        *out = BindGroupLayoutEntry {
-            binding: held.binding,
-            visibility: held.visibility,
-            ty: match held.kind {
-                BindingKind::Uniform { min_size } => BindingType::UniformBuffer {
-                    dynamic_offset: false,
-                    min_size,
-                },
-                BindingKind::Texture2dFloat { filterable } => BindingType::Texture {
-                    sample: TextureSampleType::Float { filterable },
-                    dimension: TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                BindingKind::FilteringSampler => BindingType::Sampler(SamplerBinding::Filtering),
-                BindingKind::DepthTexture2dArray => BindingType::Texture {
-                    sample: TextureSampleType::Depth,
-                    dimension: TextureViewDimension::D2Array,
-                    multisampled: false,
-                },
-                BindingKind::ComparisonSampler => BindingType::Sampler(SamplerBinding::Comparison),
-                BindingKind::NonFilteringSampler => {
-                    BindingType::Sampler(SamplerBinding::NonFiltering)
-                }
-            },
-        };
-    }
-    let fill_entries = [BindGroupLayoutEntry {
+    let entries = [BindGroupLayoutEntry {
         binding: 0,
         visibility: render_device::shader_stage::FRAGMENT,
         ty: BindingType::UniformBuffer {
@@ -784,171 +521,28 @@ fn attach<D: Device>(state: &mut ColourState, frame: &mut CoreFrame<'_, D>) -> S
             min_size: FILL_BYTES,
         },
     }];
-    let device = &mut *frame.device;
-    let Ok(lighting) = device.bind_group_layout_create(&BindGroupLayoutDesc {
-        label: "colour/layout/lighting",
+    let Ok(fill_layout) = frame.device.bind_group_layout_create(&BindGroupLayoutDesc {
+        label: "colour/layout/fill",
         entries: &entries,
     }) else {
         return Status::Device;
     };
-    let Ok(fill_layout) = device.bind_group_layout_create(&BindGroupLayoutDesc {
-        label: "colour/layout/fill",
-        entries: &fill_entries,
-    }) else {
-        device.bind_group_layout_destroy(lighting);
-        return Status::Device;
-    };
-    let address = |a: brdf::Address| match a {
-        brdf::Address::ClampToEdge => AddressMode::ClampToEdge,
-        brdf::Address::Repeat => AddressMode::Repeat,
-    };
-    let filter = |f: brdf::Filter| match f {
-        brdf::Filter::Nearest => FilterMode::Nearest,
-        brdf::Filter::Linear => FilterMode::Linear,
-    };
-    let Ok(sampler) = device.sampler_create(&SamplerDesc {
-        label: "colour/brdf/scene",
-        address: brdf::SAMPLER.address.map(address),
-        mag: filter(brdf::SAMPLER.mag),
-        min: filter(brdf::SAMPLER.min),
-        mip: filter(brdf::SAMPLER.mip),
-        compare: None,
-        lod_min: 0.0,
-        lod_max: 0.0,
-        anisotropy: 1,
-    }) else {
-        device.bind_group_layout_destroy(lighting);
-        device.bind_group_layout_destroy(fill_layout);
-        return Status::Device;
-    };
-    let spec = TextureSpec {
-        width: brdf::WIDTH,
-        height: brdf::HEIGHT,
-        mip_levels: brdf::MIP_LEVELS,
-        format: TextureFormat::Rgba16Float,
-        usage: texture_usage::TEXTURE_BINDING | texture_usage::COPY_DST,
-        ..TextureSpec::default()
-    };
-    let label = Label::new(keys::Pass::Colour.name(), "brdf", "scene");
-    let Ok(table) = frame.gpu.texture(frame.device, label, &spec) else {
-        frame.device.bind_group_layout_destroy(lighting);
-        frame.device.bind_group_layout_destroy(fill_layout);
-        frame.device.sampler_destroy(sampler);
-        return Status::Device;
-    };
-    let written = frame.device.texture_write(
-        table.texture,
-        &TextureWrite {
-            mip: 0,
-            origin: [0; 3],
-            size: [brdf::WIDTH, brdf::HEIGHT, 1],
-            bytes_per_row: brdf::BYTES_PER_ROW,
-            rows_per_image: brdf::HEIGHT,
-        },
-        brdf::DATA,
-    );
-    if written.is_err() {
-        frame.gpu.texture_release(table);
-        frame.device.bind_group_layout_destroy(lighting);
-        frame.device.bind_group_layout_destroy(fill_layout);
-        frame.device.sampler_destroy(sampler);
-        return Status::Device;
-    }
-    let Some((fallback, compare, depth_sampler)) = attach_shadows(frame) else {
-        frame.gpu.texture_release(table);
-        frame.device.bind_group_layout_destroy(lighting);
-        frame.device.bind_group_layout_destroy(fill_layout);
-        frame.device.sampler_destroy(sampler);
-        return Status::Device;
-    };
     state.epoch = epoch;
-    state.layouts[2] = lighting;
     state.fill_layout = fill_layout;
-    state.sampler = sampler;
-    state.brdf = Some(table);
     state.uniform = None;
     state.uniform_bytes = 0;
-    state.shadow_fallback = Some(fallback);
-    state.shadow_compare = compare;
-    state.shadow_depth_sampler = depth_sampler;
-    state.shadows_uniform = None;
-    state.shadows_dirty = true;
     Status::Ok
 }
 
-/// The shadow receiver's device objects (the module's notes): the fallback depth array, written once, PCF's
-/// comparison sampler (less, linear, clamped: Babylon's shadow map sampler with its comparison on) and PCSS's
-/// non-filtering one (nearest, clamped). `None` when the device refused one; nothing it made is kept.
-fn attach_shadows<D: Device>(
-    frame: &mut CoreFrame<'_, D>,
-) -> Option<(PooledTexture, SamplerId, SamplerId)> {
-    let spec = TextureSpec {
-        width: 1,
-        height: 1,
-        depth_or_layers: SHADOW_FALLBACK_LAYERS,
-        format: TextureFormat::Depth16Unorm,
-        usage: texture_usage::TEXTURE_BINDING | texture_usage::COPY_DST,
-        ..TextureSpec::default()
-    };
-    let label = Label::new(keys::Pass::Colour.name(), "shadows", "none");
-    let fallback = frame.gpu.texture(frame.device, label, &spec).ok()?;
-    let written = frame.device.texture_write(
-        fallback.texture,
-        &TextureWrite {
-            mip: 0,
-            origin: [0; 3],
-            size: [1, 1, SHADOW_FALLBACK_LAYERS],
-            bytes_per_row: 2,
-            rows_per_image: 1,
-        },
-        &SHADOW_FALLBACK_TEXELS,
-    );
-    let sampler = |device: &mut D, label, filter, compare| {
-        device
-            .sampler_create(&SamplerDesc {
-                label,
-                address: [AddressMode::ClampToEdge; 3],
-                mag: filter,
-                min: filter,
-                mip: FilterMode::Nearest,
-                compare,
-                lod_min: 0.0,
-                lod_max: 0.0,
-                anisotropy: 1,
-            })
-            .ok()
-    };
-    let compare = written.ok().and_then(|()| {
-        sampler(
-            frame.device,
-            "colour/shadows/compare",
-            FilterMode::Linear,
-            Some(CompareFunction::Less),
-        )
-    });
-    let Some(compare) = compare else {
-        frame.gpu.texture_release(fallback);
-        return None;
-    };
-    let Some(depth_sampler) = sampler(
-        frame.device,
-        "colour/shadows/depth",
-        FilterMode::Nearest,
-        None,
-    ) else {
-        frame.gpu.texture_release(fallback);
-        frame.device.sampler_destroy(compare);
-        return None;
-    };
-    Some((fallback, compare, depth_sampler))
-}
-
-/// The uniform at the size [`reserve`] asked for, this frame's bytes in it, group 3 and the fill's group. `None` when
-/// the device refused one.
-fn upload<D: Device>(
+/// The fills' uniform at the size [`reserve`] asked for with this frame's colours in it, and its group: null in a frame
+/// with no fill, which makes and writes nothing. `None` when the device refused one.
+fn upload_fills<D: Device>(
     state: &mut ColourState,
     frame: &mut CoreFrame<'_, D>,
-) -> Option<(BindGroupId, BindGroupId)> {
+) -> Option<BindGroupId> {
+    if state.fills.iter().all(Option::is_none) {
+        return Some(BindGroupId::NULL);
+    }
     let bytes = state.scratch.len() as u64;
     let uniform = match state.uniform {
         Some(held) if state.uniform_bytes >= bytes => held,
@@ -956,137 +550,34 @@ fn upload<D: Device>(
             if let Some(held) = held {
                 frame.gpu.buffer_release(held);
             }
-            let label = Label::new(keys::Pass::Colour.name(), "lighting", "scene");
-            let made = frame
-                .gpu
-                .buffer(
-                    frame.device,
-                    label,
-                    bytes,
-                    buffer_usage::UNIFORM | buffer_usage::COPY_DST,
-                )
-                .ok()?;
+            state.uniform = None;
+            let usage = buffer_usage::UNIFORM | buffer_usage::COPY_DST;
+            let label = Label::new(keys::Pass::Colour.name(), "fill", "scene");
+            let made = frame.gpu.buffer(frame.device, label, bytes, usage).ok()?;
             state.uniform = Some(made);
             state.uniform_bytes = bytes;
             made
         }
     };
+    let fills = &state.scratch[..state.used];
+    frame.device.buffer_write(uniform.id, 0, fills).ok()?;
     frame
-        .device
-        .buffer_write(
-            uniform.id,
-            0,
-            &state.scratch[..state.used.max(LIGHTING_BYTES)],
-        )
-        .ok()?;
-    let shadows = match state.shadows_uniform {
-        Some(held) => held,
-        None => {
-            let label = Label::new(keys::Pass::Colour.name(), "shadows", "scene");
-            let made = frame
-                .gpu
-                .buffer(
-                    frame.device,
-                    label,
-                    SHADOWS_BYTES as u64,
-                    buffer_usage::UNIFORM | buffer_usage::COPY_DST,
-                )
-                .ok()?;
-            state.shadows_uniform = Some(made);
-            state.shadows_dirty = true;
-            made
-        }
-    };
-    if state.shadows_dirty {
-        frame
-            .device
-            .buffer_write(shadows.id, 0, &state.shadows_bytes)
-            .ok()?;
-        state.shadows_dirty = false;
-    }
-    // the frame graph's cascades where a pass of this one reads them (each reads the same array), else the fallback
-    let cascades = [state.pass]
-        .iter()
-        .chain(&state.own)
-        .find_map(|&pass| frame.graph.targets(pass)?.read(names::SHADOW_CASCADES))
-        .or(state.shadow_fallback)?;
-    let table = state.brdf?;
-    let lighting = frame
         .gpu
         .bind_group(
             frame.device,
-            Label::new(keys::Pass::Colour.name(), "lighting", "scene"),
-            state.layouts[2],
-            &[
-                BindEntry {
-                    binding: lighting_bind::LIGHTING,
-                    resource: BindingResource::Buffer {
-                        buffer: uniform.id,
-                        offset: 0,
-                        size: LIGHTING_BYTES as u64,
-                    },
-                    generation: uniform.generation,
+            Label::new(keys::Pass::Colour.name(), "fill", "scene"),
+            state.fill_layout,
+            &[BindEntry {
+                binding: 0,
+                resource: BindingResource::Buffer {
+                    buffer: uniform.id,
+                    offset: 0,
+                    size: FILL_BYTES,
                 },
-                BindEntry {
-                    binding: lighting_bind::ENVIRONMENT_BRDF,
-                    resource: BindingResource::TextureView(table.view),
-                    generation: table.generation,
-                },
-                // made once a device: the epoch steps with the device
-                BindEntry {
-                    binding: lighting_bind::ENVIRONMENT_BRDF_SAMPLER,
-                    resource: BindingResource::Sampler(state.sampler),
-                    generation: state.epoch,
-                },
-                BindEntry {
-                    binding: lighting_bind::SHADOWS,
-                    resource: BindingResource::Buffer {
-                        buffer: shadows.id,
-                        offset: 0,
-                        size: SHADOWS_BYTES as u64,
-                    },
-                    generation: shadows.generation,
-                },
-                BindEntry {
-                    binding: lighting_bind::SHADOW_CASCADES,
-                    resource: BindingResource::TextureView(cascades.view),
-                    generation: cascades.generation,
-                },
-                BindEntry {
-                    binding: lighting_bind::SHADOW_COMPARE,
-                    resource: BindingResource::Sampler(state.shadow_compare),
-                    generation: state.epoch,
-                },
-                BindEntry {
-                    binding: lighting_bind::SHADOW_DEPTH_SAMPLER,
-                    resource: BindingResource::Sampler(state.shadow_depth_sampler),
-                    generation: state.epoch,
-                },
-            ],
+                generation: uniform.generation,
+            }],
         )
-        .ok()?;
-    let fill_group = if state.fills.iter().any(Option::is_some) {
-        frame
-            .gpu
-            .bind_group(
-                frame.device,
-                Label::new(keys::Pass::Colour.name(), "fill", "scene"),
-                state.fill_layout,
-                &[BindEntry {
-                    binding: 0,
-                    resource: BindingResource::Buffer {
-                        buffer: uniform.id,
-                        offset: 0,
-                        size: FILL_BYTES,
-                    },
-                    generation: uniform.generation,
-                }],
-            )
-            .ok()?
-    } else {
-        BindGroupId::NULL
-    };
-    Some((lighting, fill_group))
+        .ok()
 }
 
 /// The graph passes [`setup`] declares at most on a frame with `sets` own target sets: the shared targets' and one
@@ -1101,6 +592,7 @@ pub(super) fn passes_wanted(sets: usize) -> usize {
 /// Allocates nothing on the core's heap. A pass the graph culled draws and counts nothing.
 pub fn execute<D: Device>(
     state: &mut ColourState,
+    lights: &mut LightingState,
     scene: &mut SceneState,
     run: &Run<'_>,
     frame: &mut CoreFrame<'_, D>,
@@ -1126,19 +618,22 @@ pub fn execute<D: Device>(
         return Status::Ok;
     }
     // a frame with no view is the clear alone: nothing is made or written for it
-    let (lighting, fill_group) = if scene.view_draws().is_empty() {
-        (BindGroupId::NULL, BindGroupId::NULL)
-    } else {
+    let views = !scene.view_draws().is_empty();
+    let mut fill_group = BindGroupId::NULL;
+    if views {
         // the shared records and groups, whichever scene pass draws first
-        if scene::prepare(scene, frame) != Status::Ok || attach(state, frame) != Status::Ok {
+        if scene::prepare(scene, frame) != Status::Ok
+            || lighting::attach(lights, frame) != Status::Ok
+            || attach(state, frame) != Status::Ok
+        {
             return Status::Device;
         }
         state.made_for = scene.generation();
-        let Some(groups) = upload(state, frame) else {
+        let Some(group) = upload_fills(state, frame) else {
             return Status::Device;
         };
-        groups
-    };
+        fill_group = group;
+    }
     let scene_groups = scene.groups();
     let generation = state.generation;
     {
@@ -1162,6 +657,18 @@ pub fn execute<D: Device>(
     };
     let mut result = Ok(());
     for (set, pass) in passes.into_iter().enumerate() {
+        if frame.graph.targets(pass).is_none() {
+            continue;
+        }
+        let lighting = if views {
+            let Some(group) = lighting::group(lights, frame, pass) else {
+                result = Err(DeviceError::BadDescriptor);
+                break;
+            };
+            group
+        } else {
+            BindGroupId::NULL
+        };
         // each set's first device pass is timed under the pass's one name, which the host sums (V1b)
         let mut timed = Some(timing);
         let groups = (lighting, fill_group, scene_groups);
@@ -1261,7 +768,7 @@ fn draw_set<D: Device>(
     commands.clear();
     // the scene's groups for a view's draws: the instances', the view's and the lights'
     let scene_groups_of =
-        |commands: &mut Vec<PassCommand>, view: &ViewDraws, groups: [BindGroupId; 2]| {
+        |commands: &mut Vec<PassCommand>, at: usize, view: &ViewDraws, groups: [BindGroupId; 2]| {
             commands.push(PassCommand::SetBindGroup {
                 index: bind::GROUP_INSTANCES,
                 group: groups[1],
@@ -1277,8 +784,8 @@ fn draw_set<D: Device>(
             commands.push(PassCommand::SetBindGroup {
                 index: lighting_bind::GROUP_LIGHTING,
                 group: lighting,
-                offset_first: 0,
-                offset_count: 0,
+                offset_first: lighting::offset_index(at),
+                offset_count: 1,
             });
         };
     let rect_of = |commands: &mut Vec<PassCommand>, rect: [u32; 4]| {
@@ -1298,7 +805,7 @@ fn draw_set<D: Device>(
             height,
         });
     };
-    'views: for (at, view) in scene.view_draws().iter().enumerate() {
+    'views: for (nth, view) in scene.view_draws().iter().enumerate() {
         let Some(rect) = place(view) else {
             continue;
         };
@@ -1316,7 +823,7 @@ fn draw_set<D: Device>(
             }
         }
         rect_of(commands, rect);
-        if fills.get(at).copied().flatten().is_some() {
+        if fills.get(nth).copied().flatten().is_some() {
             // resolved once a fill, so a fill skipped is counted
             let pipeline = frame.pipelines.resolve(fill_slot);
             if !pipeline.is_null() && fill_group != BindGroupId::NULL {
@@ -1324,7 +831,7 @@ fn draw_set<D: Device>(
                 commands.push(PassCommand::SetBindGroup {
                     index: 0,
                     group: fill_group,
-                    offset_first: 1 + at as u32,
+                    offset_first: nth as u32,
                     offset_count: 1,
                 });
                 commands.push(PassCommand::Draw {
@@ -1342,7 +849,7 @@ fn draw_set<D: Device>(
         if view.count == 0 {
             continue;
         }
-        scene_groups_of(commands, view, groups);
+        scene_groups_of(commands, nth, view, groups);
         // what the device pass has set: a draw sets only what differs
         let mut bound = scene::Bound::new(groups[1]);
         for at in view.first as usize..(view.first + view.count) as usize {
@@ -1376,7 +883,7 @@ fn draw_set<D: Device>(
                     break 'views;
                 }
                 rect_of(commands, rect);
-                scene_groups_of(commands, view, groups);
+                scene_groups_of(commands, nth, view, groups);
                 bound = scene::Bound::new(groups[1]);
             }
             stated = stated.saturating_add(scene::draw(commands, &mut bound, pipeline, draw, &ready));
@@ -1445,12 +952,14 @@ impl ColourState {
         Label::new(keys::Pass::Colour.name(), feature, "scene")
     }
 
+    /// What the pipeline of `key` is made from; `lighting` is group 3's layout ([`lighting::LightingState::layout`]).
     pub(super) fn describe_with<K: Kinds, R>(
         &self,
         key: u32,
         shader: ShaderId,
         kinds: &K,
         shapes: &Shapes,
+        lighting: BindGroupLayoutId,
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R {
         let Some((_, extra, variant, of)) = parts(&self.keys, key) else {
@@ -1490,7 +999,7 @@ impl ColourState {
                 samples: 1,
             });
         }
-        if self.layouts.iter().any(|layout| layout.is_null()) {
+        if lighting.is_null() || self.layouts.iter().any(|layout| layout.is_null()) {
             return make(&keys::unmade(shader));
         }
         // group 2 as the key's kind has it: the instances, then the kind's own data (`kinds::data`)
@@ -1501,7 +1010,7 @@ impl ColourState {
         let Some(material) = shapes.of_key(kinds, variant, of) else {
             return make(&keys::unmade(shader));
         };
-        let layouts = [self.layouts[0], material, instances, self.layouts[2]];
+        let layouts = [self.layouts[0], material, instances, lighting];
         let mut attributes = [VertexAttribute {
             location: 0,
             offset: 0,
@@ -1548,7 +1057,7 @@ impl ColourState {
 #[cfg(test)]
 mod tests {
     use super::super::scene::{KEY_MIRRORED, KEY_SPLIT};
-    use super::{background_of, default_sun_direction, key, parts, Of, KEY_FILL, KEY_NO_DEPTH};
+    use super::{background_of, key, parts, Of, KEY_FILL, KEY_NO_DEPTH};
     use crate::pipeline::keys::KeyTable;
     use render_shader::geometry::GeometryVariant;
 
@@ -1575,20 +1084,6 @@ mod tests {
         let other = key(&mut table, 5, local, kind).unwrap();
         assert!(other != draw);
         assert_eq!(parts(&table, other).unwrap().3, kind);
-    }
-
-    #[test]
-    fn the_default_sun_is_babylons_normalised_vector() {
-        // (-4, -10, 6) / √152: √152 = 12.328828005937952
-        let d = default_sun_direction();
-        assert_eq!(
-            d,
-            [
-                (-4.0 / 12.328828005937952f64) as f32,
-                (-10.0 / 12.328828005937952f64) as f32,
-                (6.0 / 12.328828005937952f64) as f32
-            ]
-        );
     }
 
     #[test]

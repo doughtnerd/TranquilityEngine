@@ -12,6 +12,7 @@ use naga::proc::Layouter;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{AddressSpace, Binding, BuiltIn, ImageClass, Module, ShaderStage, TypeInner};
 use render_shader::geometry::{bind, entry, GeometryVariant, MODULE, SOURCE};
+use render_shader::lighting::GROUP_LIGHTING_ENTRIES;
 use render_shader::{compose, COLOUR_SOURCE};
 
 /// The colour module's name (the composer's root).
@@ -23,9 +24,6 @@ const GROUP_LIGHTING: u32 = 3;
 const LIGHTING: u32 = 0;
 const ENVIRONMENT_BRDF: u32 = 1;
 const ENVIRONMENT_BRDF_SAMPLER: u32 = 2;
-/// The shadow receiver's bindings (seam S0a of milestone CM2): the `Shadows` uniform, the cascades' depth array and its
-/// comparison and non-filtering samplers.
-const SHADOW_BINDINGS: [u32; 4] = [3, 4, 5, 6];
 
 fn validated(name: &str, text: &str) -> Module {
     let module = naga::front::wgsl::parse_str(text)
@@ -124,11 +122,8 @@ fn groups_zero_to_two_are_the_geometry_passes_and_group_three_the_lighting() {
         );
         assert_eq!(
             bindings_in(&colour, GROUP_LIGHTING),
-            (1 << LIGHTING)
-                | (1 << ENVIRONMENT_BRDF)
-                | (1 << ENVIRONMENT_BRDF_SAMPLER)
-                | SHADOW_BINDINGS.iter().fold(0, |m, b| m | (1 << b)),
-            "{variant:?}"
+            GROUP_LIGHTING_ENTRIES.iter().fold(0, |held, entry| held | (1 << entry.binding)),
+            "{variant:?}: the whole frame group, whatever the variant"
         );
         assert_eq!(
             bindings_in(&colour, GROUP_LIGHTING + 1),
@@ -276,7 +271,7 @@ fn the_fragment_reads_the_lighting_and_the_brdf_table_and_calls_each_term() {
         "view_direction(",
         "normal_dot_view(",
         "specular_aa(dpdx(n), dpdy(n))",
-        "textureSampleLevel(environment_brdf, environment_brdf_sampler",
+        "textureSampleLevel(lighting_luts, linear_clamp",
         "directional_light(",
         "directional_n_dot_l(",
         "light_roughness(",
@@ -304,8 +299,8 @@ fn the_fragment_reads_the_lighting_and_the_brdf_table_and_calls_each_term() {
         .unwrap();
     for name in [
         "lighting",
-        "environment_brdf",
-        "environment_brdf_sampler",
+        "lighting_luts",
+        "linear_clamp",
         "view",
         "material",
     ] {

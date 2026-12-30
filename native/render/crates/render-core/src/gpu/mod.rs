@@ -54,7 +54,7 @@ use pool::Slots;
 /// Buffers the pool holds without allocating ([`reserve`]).
 pub const BUFFER_SLOTS: usize = 64;
 /// Textures the pool holds without allocating.
-pub const TEXTURE_SLOTS: usize = 72;
+pub const TEXTURE_SLOTS: usize = 88;
 /// Bind groups the cache holds without allocating for the passes' own groups (views, instances, targets, the finish),
 /// beside the material rows' ([`GpuContext::reserve`]).
 pub const GROUP_SLOTS: usize = 128;

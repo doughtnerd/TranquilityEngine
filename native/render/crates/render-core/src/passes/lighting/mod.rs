@@ -1,0 +1,690 @@
+//! The frame's lighting group (task S3 of milestone CM4; ruling R160; `layouts.md` section 27): group 3 of every lit
+//! pipeline, one layout for every material and kind ([`render_shader::lighting::GROUP_LIGHTING_ENTRIES`]), and the
+//! blocks its uniforms hold. A pass that draws lit surfaces reads what this module makes and knows no input of it.
+//!
+//! In a frame, by the dispatcher (`super::execute_core_frame`): [`setup`] writes a `Lighting` row a planned view from
+//! the frame's tables, before the first pass that lights. A lit pass then [`declare`]s the frame's textures into its
+//! own graph pass, and in its `execute` asks for the layout ([`attach`]) and the group ([`group`]), whose row for the
+//! view at place `k` of the plan is dynamic offset [`offset_index`]`(k)`.
+//!
+//! **An absent input costs no read.** Every binding is always bound. A texture no pass made this frame is a fallback
+//! of one texel, made once a device ([`Absent`]: black, white, the far plane, clear air, as the binding's note says),
+//! and a records' buffer nobody wrote is one buffer of zeros; the row's flags, counts and layers (0, or −1) keep the
+//! shader from them. So a lighting input appearing or going makes one bind group and no pipeline.
+//!
+//! **Where an input comes from** ([`TEXTURES`]): a texture the graph made under the binding's name
+//! ([`crate::graph::names`]), read through the view the shader declares, in the lit pass's own graph view when it has
+//! an instance there; else what a module outside the graph handed the dispatcher ([`Given`]); else the fallback. A
+//! task that makes one creates it under its name, before the lit passes, and touches nothing here.
+//!
+//! **A steady frame makes no bind group** (the GPU context's cache answers while no generation in the group changed)
+//! **and allocates nothing**: [`reserve`], in `frame_begin`, is the only place this module allocates.
+
+mod lights;
+
+use alloc::vec::Vec;
+
+use render_abi::{Capacities, Status};
+use render_device::{
+    buffer_usage, texture_usage, AddressMode, BindGroupId, BindGroupLayoutDesc,
+    BindGroupLayoutEntry, BindGroupLayoutId, BindingResource, BindingType, CompareFunction, Device,
+    DeviceError, DeviceResult, FilterMode, SamplerBinding, SamplerDesc, SamplerId, TextureDimension,
+    TextureFormat, TextureSampleType, TextureViewDimension, TextureWrite,
+};
+use render_shader::lighting::{
+    bind, brdf, pack_lighting, pack_shadows, sun_shadow_of, BindingKind, Dimension, ShadowsInputs,
+    Texel, GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, SHADOWS_BYTES,
+};
+
+use super::scene::{fill, UNIFORM_STRIDE};
+use super::CoreFrame;
+use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec, ViewSpec};
+use crate::graph::{names, GraphState, PassBuilder, PassId, Subresource};
+use crate::pipeline::keys::Pass;
+use crate::FrameContext;
+
+/// The rows of the shared dynamic offsets (`scene::offsets`: every 256 bytes) a view's `Lighting` row takes.
+pub(super) const ROW_OFFSETS: u32 = (LIGHTING_BYTES as u32).div_ceil(UNIFORM_STRIDE as u32);
+/// Bytes from a view's row to the next.
+const ROW_STRIDE: usize = ROW_OFFSETS as usize * UNIFORM_STRIDE as usize;
+/// The labels' first part (`<pass>/<feature>/<view>`): the group is the lit passes', which today is the colour pass.
+const PASS: &str = Pass::Colour.name();
+
+/// What a texture binding holds in a frame that has no texture for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Absent {
+    /// The BRDF table: always there.
+    Table,
+    /// The far plane: nothing in front of anything, no shadow.
+    Far,
+    Black,
+    White,
+    /// Zero bits.
+    Zero,
+    /// A volume of (0, 0, 0, 1): no light, everything let through.
+    Clear,
+}
+
+/// Where a texture binding of the group comes from.
+struct Source {
+    binding: u32,
+    /// The graph's name of it and how its layers are read; `None`: no graph texture holds it (yet).
+    graph: Option<(&'static str, Subresource)>,
+    absent: Absent,
+}
+
+const fn source(
+    binding: u32,
+    graph: Option<(&'static str, Subresource)>,
+    absent: Absent,
+) -> Source {
+    Source {
+        binding,
+        graph,
+        absent,
+    }
+}
+
+/// Every layer as a 2D array, whatever their count (the pool's whole view of a one-layer texture would be 2D).
+const LAYERS: Subresource = Subresource::layers(0, 0);
+
+/// The group's textures, by binding.
+const TEXTURES: [Source; 11] = [
+    source(bind::LUTS, None, Absent::Table),
+    source(
+        bind::SHADOW_CASCADES,
+        Some((names::SHADOW_CASCADES, LAYERS)),
+        Absent::Far,
+    ),
+    // The local maps are drawn a size class each (`names::SHADOW_SPOT`, `SHADOW_POINT`) and read by nothing: the task
+    // that lights with them (D9a) makes them one array a kind and names it here.
+    source(bind::SPOT_SHADOWS, None, Absent::Far),
+    source(bind::POINT_SHADOWS, None, Absent::Far),
+    // the environment is filtered outside the graph: `Given::sky_cube`
+    source(bind::SKY_CUBE, None, Absent::Black),
+    source(
+        bind::CAPTURE_CUBES,
+        Some((names::CAPTURE_CUBES, Subresource::cubes(0, 0))),
+        Absent::Black,
+    ),
+    source(
+        bind::LIGHT_ATLAS,
+        Some((names::LIGHT_ATLAS, LAYERS)),
+        Absent::White,
+    ),
+    source(
+        bind::SCREEN_LIGHT,
+        Some((names::SCREEN_LIGHT, LAYERS)),
+        Absent::White,
+    ),
+    source(
+        bind::SCREEN_BITS,
+        Some((names::SCREEN_BITS, LAYERS)),
+        Absent::Zero,
+    ),
+    source(
+        bind::FROXELS,
+        Some((names::FROXELS, Subresource::WHOLE)),
+        Absent::Clear,
+    ),
+    source(
+        bind::IRRADIANCE_VOLUME,
+        Some((names::IRRADIANCE_VOLUME, Subresource::WHOLE)),
+        Absent::Clear,
+    ),
+];
+
+/// What modules outside the graph hand the group each frame. [`Default`]: none of it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Given {
+    /// The environment's filtered cube, seen through a `Cube` view.
+    pub sky_cube: Option<PooledTexture>,
+}
+
+/// The textures the group takes of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at most: what it keeps, and one a
+/// binding that a pass or a module may fill.
+pub(super) const POOL_TEXTURES: usize = 6 + TEXTURES.len();
+
+/// Bytes of the buffer of zeros bound where no records are: at least one record of any of the four.
+const ZEROS_BYTES: u64 = 1024;
+
+/// What the group keeps on a device.
+#[derive(Clone, Copy, Debug)]
+struct Kept {
+    epoch: u32,
+    layout: BindGroupLayoutId,
+    /// `linear_clamp`, `shadow_compare`, `shadow_depth_sampler`.
+    samplers: [SamplerId; 3],
+    /// By [`TEXTURES`]' place: the table, and each other binding's fallback through the view it declares.
+    textures: [PooledTexture; TEXTURES.len()],
+    /// Zeros, for the records' bindings.
+    zeros: PooledBuffer,
+    /// The `Shadows` uniform.
+    shadows: PooledBuffer,
+}
+
+/// The group's state across frames.
+#[derive(Debug)]
+pub struct LightingState {
+    kept: Option<Kept>,
+    /// The rows this frame, [`ROW_STRIDE`] a planned view, and how many bytes of them are used.
+    rows: Vec<u8>,
+    used: usize,
+    /// Their buffer, and its bytes.
+    uniform: Option<PooledBuffer>,
+    uniform_bytes: u64,
+    /// Whether this frame's rows are in the buffer.
+    uploaded: bool,
+    given: Given,
+    /// The bytes of the `Shadows` block, and whether they changed since its buffer was written.
+    shadows: [u8; SHADOWS_BYTES],
+    shadows_dirty: bool,
+}
+
+impl Default for LightingState {
+    fn default() -> Self {
+        LightingState {
+            kept: None,
+            rows: Vec::new(),
+            used: 0,
+            uniform: None,
+            uniform_bytes: 0,
+            uploaded: false,
+            given: Given::default(),
+            shadows: [0; SHADOWS_BYTES],
+            shadows_dirty: true,
+        }
+    }
+}
+
+impl LightingState {
+    /// Group 3's layout on the device last attached; null before the first.
+    pub(super) fn layout(&self) -> BindGroupLayoutId {
+        self.kept.map_or(BindGroupLayoutId::NULL, |kept| kept.layout)
+    }
+}
+
+/// The place in the shared dynamic offsets (`scene::offsets`) of the row of the view at place `at` of the plan.
+pub(super) const fn offset_index(at: usize) -> u32 {
+    at as u32 * ROW_OFFSETS
+}
+
+/// Grows the rows to `capacities`. The only place the module allocates.
+pub fn reserve(state: &mut LightingState, capacities: &Capacities) -> Status {
+    let views = capacities.views.max(1) as usize;
+    if fill(&mut state.rows, views * ROW_STRIDE, 0) {
+        Status::Ok
+    } else {
+        Status::MemoryRefused
+    }
+}
+
+/// Writes the frame's rows, one a view of the plan (`views` of them, in its order), and the `Shadows` block from what
+/// the cascade pass gives (`shadows`: its receiver, filled in its own `setup`, so this frame's). `given` is what comes
+/// from outside the graph. Allocates nothing.
+pub fn setup(
+    state: &mut LightingState,
+    views: usize,
+    shadows: &ShadowsInputs,
+    given: Given,
+    frame: &FrameContext,
+) {
+    state.given = given;
+    state.uploaded = false;
+    let mut block = [0u8; SHADOWS_BYTES];
+    pack_shadows(shadows, &mut block);
+    if block != state.shadows {
+        state.shadows = block;
+        state.shadows_dirty = true;
+    }
+    let (mut inputs, sun_row) = lights::lighting_of(frame);
+    inputs.sun_shadow = sun_shadow_of(shadows, sun_row);
+    let mut row = [0u8; LIGHTING_BYTES];
+    pack_lighting(&inputs, &mut row);
+    let views = views.min(state.rows.len() / ROW_STRIDE);
+    for at in 0..views {
+        state.rows[at * ROW_STRIDE..][..LIGHTING_BYTES].copy_from_slice(&row);
+    }
+    state.used = views * ROW_STRIDE;
+}
+
+/// Which of the group's textures the graph makes this frame, a bit a place of [`TEXTURES`]: asked before a pass is
+/// added ([`declare`]).
+pub(super) fn made(graph: &GraphState, view: u16) -> u32 {
+    let mut bits = 0;
+    for (at, texture) in TEXTURES.iter().enumerate() {
+        if let Some((name, _)) = texture.graph {
+            if graph.created_in(name, view) || graph.created_in(name, 0) {
+                bits |= 1 << at;
+            }
+        }
+    }
+    bits
+}
+
+/// Declares into a lit pass that it samples the frame's textures `made` ([`made`]): the read orders their makers
+/// before it.
+pub(super) fn declare(pass: &mut PassBuilder<'_>, made: u32) {
+    for (at, texture) in TEXTURES.iter().enumerate() {
+        if let (Some((name, part)), true) = (texture.graph, made & 1 << at != 0) {
+            pass.sample_at(name, part);
+        }
+    }
+}
+
+/// Makes what the group keeps on `frame`'s device, the first time on it: the layout, the samplers, the table and the
+/// fallbacks, each written once. The ids of the device before died with it: nothing is destroyed here.
+pub(super) fn attach<D: Device>(state: &mut LightingState, frame: &mut CoreFrame<'_, D>) -> Status {
+    let epoch = frame.device.epoch();
+    if state.kept.is_some_and(|kept| kept.epoch == epoch) {
+        return Status::Ok;
+    }
+    match make(frame, epoch) {
+        Ok(kept) => {
+            state.kept = Some(kept);
+            state.uniform = None;
+            state.uniform_bytes = 0;
+            state.uploaded = false;
+            state.shadows_dirty = true;
+            Status::Ok
+        }
+        Err(_) => Status::Device,
+    }
+}
+
+fn layout_type(kind: BindingKind) -> BindingType {
+    match kind {
+        BindingKind::Uniform { min_size, per_view } => BindingType::UniformBuffer {
+            dynamic_offset: per_view,
+            min_size,
+        },
+        BindingKind::Records => BindingType::StorageBuffer {
+            read_only: true,
+            dynamic_offset: false,
+            min_size: 0,
+        },
+        BindingKind::Texture { texel, dimension } => BindingType::Texture {
+            sample: match texel {
+                Texel::Float => TextureSampleType::Float { filterable: true },
+                Texel::Depth => TextureSampleType::Depth,
+                Texel::Uint => TextureSampleType::Uint,
+            },
+            dimension: view_dimension(dimension),
+            multisampled: false,
+        },
+        BindingKind::FilteringSampler => BindingType::Sampler(SamplerBinding::Filtering),
+        BindingKind::ComparisonSampler => BindingType::Sampler(SamplerBinding::Comparison),
+        BindingKind::NonFilteringSampler => BindingType::Sampler(SamplerBinding::NonFiltering),
+    }
+}
+
+const fn view_dimension(dimension: Dimension) -> TextureViewDimension {
+    match dimension {
+        Dimension::D2 => TextureViewDimension::D2,
+        Dimension::D2Array => TextureViewDimension::D2Array,
+        Dimension::Cube => TextureViewDimension::Cube,
+        Dimension::CubeArray => TextureViewDimension::CubeArray,
+        Dimension::D3 => TextureViewDimension::D3,
+    }
+}
+
+/// The device's objects, all or none: what was made before a refusal is given back.
+fn make<D: Device>(frame: &mut CoreFrame<'_, D>, epoch: u32) -> DeviceResult<Kept> {
+    let mut entries = [BindGroupLayoutEntry {
+        binding: 0,
+        visibility: 0,
+        ty: BindingType::Sampler(SamplerBinding::Filtering),
+    }; GROUP_LIGHTING_BINDINGS];
+    for (out, held) in entries.iter_mut().zip(GROUP_LIGHTING_ENTRIES) {
+        *out = BindGroupLayoutEntry {
+            binding: held.binding,
+            visibility: held.visibility,
+            ty: layout_type(held.kind),
+        };
+    }
+    let layout = frame
+        .device
+        .bind_group_layout_create(&BindGroupLayoutDesc {
+            label: "colour/layout/lighting",
+            entries: &entries,
+        })?;
+    let mut samplers = [SamplerId::NULL; 3];
+    let mut made = Made::default();
+    let result = make_samplers(frame.device, &mut samplers).and_then(|()| made.fill(frame));
+    match result {
+        Ok((textures, zeros, shadows)) => Ok(Kept {
+            epoch,
+            layout,
+            samplers,
+            textures,
+            zeros,
+            shadows,
+        }),
+        Err(error) => {
+            frame.device.bind_group_layout_destroy(layout);
+            for sampler in samplers {
+                if !sampler.is_null() {
+                    frame.device.sampler_destroy(sampler);
+                }
+            }
+            made.release(frame);
+            Err(error)
+        }
+    }
+}
+
+fn make_samplers<D: Device>(device: &mut D, out: &mut [SamplerId; 3]) -> DeviceResult<()> {
+    let desc = |label, filter, compare| SamplerDesc {
+        label,
+        address: [AddressMode::ClampToEdge; 3],
+        mag: filter,
+        min: filter,
+        mip: FilterMode::Nearest,
+        compare,
+        lod_min: 0.0,
+        lod_max: 0.0,
+        anisotropy: 1,
+    };
+    // the one filtering sampler of the group: a cube's roughness and a cookie's distance choose between levels, so it
+    // is trilinear over every level; a texture of one level (the BRDF table, Babylon's bilinear) reads the same
+    out[0] = device.sampler_create(&SamplerDesc {
+        mip: FilterMode::Linear,
+        lod_max: 32.0,
+        ..desc("colour/lighting/linear", FilterMode::Linear, None)
+    })?;
+    // Babylon's shadow map sampler with its comparison on
+    out[1] = device.sampler_create(&desc(
+        "colour/shadows/compare",
+        FilterMode::Linear,
+        Some(CompareFunction::Less),
+    ))?;
+    out[2] = device.sampler_create(&desc("colour/shadows/depth", FilterMode::Nearest, None))?;
+    Ok(())
+}
+
+/// The textures and buffers made so far on a device, to be given back when a later one is refused.
+#[derive(Default)]
+struct Made {
+    textures: [Option<PooledTexture>; 6],
+    buffers: [Option<PooledBuffer>; 2],
+}
+
+/// The places of [`Made::textures`].
+const TABLE: usize = 0;
+const FAR: usize = 1;
+const BLACK: usize = 2;
+const WHITE: usize = 3;
+const ZERO: usize = 4;
+const CLEAR: usize = 5;
+
+impl Made {
+    fn release<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) {
+        for texture in self.textures.iter_mut().filter_map(Option::take) {
+            frame.gpu.texture_release(texture);
+        }
+        for buffer in self.buffers.iter_mut().filter_map(Option::take) {
+            frame.gpu.buffer_release(buffer);
+        }
+    }
+
+    /// One fallback, a texel a layer, written once.
+    fn texture<D: Device>(
+        &mut self,
+        frame: &mut CoreFrame<'_, D>,
+        at: usize,
+        feature: &str,
+        spec: TextureSpec,
+        texels: &[u8],
+    ) -> DeviceResult<()> {
+        let spec = TextureSpec {
+            usage: texture_usage::TEXTURE_BINDING | texture_usage::COPY_DST,
+            ..spec
+        };
+        let label = Label::new(PASS, feature, if at == TABLE { "scene" } else { "none" });
+        let texture = frame.gpu.texture(frame.device, label, &spec)?;
+        self.textures[at] = Some(texture);
+        let layers = spec.depth_or_layers.max(1);
+        frame.device.texture_write(
+            texture.texture,
+            &TextureWrite {
+                mip: 0,
+                origin: [0; 3],
+                size: [spec.width, spec.height, layers],
+                bytes_per_row: texels.len() as u32 / (spec.height * layers),
+                rows_per_image: spec.height,
+            },
+            texels,
+        )
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn fill<D: Device>(
+        &mut self,
+        frame: &mut CoreFrame<'_, D>,
+    ) -> DeviceResult<([PooledTexture; TEXTURES.len()], PooledBuffer, PooledBuffer)> {
+        self.texture(
+            frame,
+            TABLE,
+            "brdf",
+            TextureSpec {
+                width: brdf::WIDTH,
+                height: brdf::HEIGHT,
+                mip_levels: brdf::MIP_LEVELS,
+                format: TextureFormat::Rgba16Float,
+                ..TextureSpec::default()
+            },
+            brdf::DATA,
+        )?;
+        let texel = |format, layers| TextureSpec {
+            width: 1,
+            height: 1,
+            depth_or_layers: layers,
+            format,
+            ..TextureSpec::default()
+        };
+        let volume = TextureSpec {
+            dimension: TextureDimension::D3,
+            ..texel(TextureFormat::Rgba16Float, 1)
+        };
+        // `Depth16Unorm`: the one depth format the queue writes (WebGPU: `depth32float` is no copy destination). Six
+        // layers, a cube's faces, which the 2D arrays read as layers.
+        let far = texel(TextureFormat::Depth16Unorm, 6);
+        self.texture(frame, FAR, "shadows", far, &[0xFF; 12])?;
+        let black = texel(TextureFormat::Rgba16Float, 6);
+        self.texture(frame, BLACK, "black", black, &[0; 48])?;
+        let white = texel(TextureFormat::Rgba8Unorm, 2);
+        self.texture(frame, WHITE, "white", white, &[0xFF; 8])?;
+        let zero = texel(TextureFormat::Rgba32Uint, 2);
+        self.texture(frame, ZERO, "bits", zero, &[0; 32])?;
+        // 1 as a half float: 0x3C00
+        self.texture(frame, CLEAR, "air", volume, &[0, 0, 0, 0, 0, 0, 0, 0x3C])?;
+
+        let Some(table) = self.textures[TABLE] else {
+            return Err(DeviceError::BadHandle);
+        };
+        let mut textures = [table; TEXTURES.len()];
+        for (out, source) in textures.iter_mut().zip(&TEXTURES) {
+            let at = match source.absent {
+                Absent::Table => TABLE,
+                Absent::Far => FAR,
+                Absent::Black => BLACK,
+                Absent::White => WHITE,
+                Absent::Zero => ZERO,
+                Absent::Clear => CLEAR,
+            };
+            let texture = self.textures[at].unwrap_or(table);
+            *out = seen_as(frame, &texture, source.binding)?;
+        }
+        let mut buffer = |place: usize, feature, view, bytes, usage| {
+            let label = Label::new(PASS, feature, view);
+            let made = frame.gpu.buffer(frame.device, label, bytes, usage)?;
+            self.buffers[place] = Some(made);
+            Ok(made)
+        };
+        // a buffer is made of zeros (WebGPU's rule): nothing writes this one
+        let zeros = buffer(0, "records", "none", ZEROS_BYTES, buffer_usage::STORAGE)?;
+        let shadows = buffer(
+            1,
+            "shadows",
+            "scene",
+            SHADOWS_BYTES as u64,
+            buffer_usage::UNIFORM | buffer_usage::COPY_DST,
+        )?;
+        Ok((textures, zeros, shadows))
+    }
+}
+
+/// A fallback through the view its binding declares: a cube of its six layers, or its whole view.
+fn seen_as<D: Device>(
+    frame: &mut CoreFrame<'_, D>,
+    texture: &PooledTexture,
+    binding: u32,
+) -> DeviceResult<PooledTexture> {
+    let BindingKind::Texture { dimension, .. } = GROUP_LIGHTING_ENTRIES[binding as usize].kind
+    else {
+        return Ok(*texture);
+    };
+    let (Dimension::Cube | Dimension::CubeArray) = dimension else {
+        return Ok(*texture);
+    };
+    frame.gpu.texture_view(
+        frame.device,
+        texture,
+        Label::new(PASS, "lighting", "none"),
+        &ViewSpec {
+            dimension: view_dimension(dimension),
+            base_layer: 0,
+            layer_count: 6,
+            base_mip: 0,
+            mip_count: 1,
+        },
+    )
+}
+
+/// The frame's rows and `Shadows` block on the device, once a frame.
+fn upload<D: Device>(
+    state: &mut LightingState,
+    kept: &Kept,
+    frame: &mut CoreFrame<'_, D>,
+) -> Option<PooledBuffer> {
+    let bytes = state.rows.len() as u64;
+    let uniform = match state.uniform {
+        Some(held) if state.uniform_bytes >= bytes => held,
+        held => {
+            if let Some(held) = held {
+                frame.gpu.buffer_release(held);
+            }
+            state.uniform = None;
+            let usage = buffer_usage::UNIFORM | buffer_usage::COPY_DST;
+            let label = Label::new(PASS, "lighting", "scene");
+            let made = frame.gpu.buffer(frame.device, label, bytes, usage).ok()?;
+            state.uniform = Some(made);
+            state.uniform_bytes = bytes;
+            state.uploaded = false;
+            made
+        }
+    };
+    if !state.uploaded {
+        let rows = &state.rows[..state.used];
+        frame.device.buffer_write(uniform.id, 0, rows).ok()?;
+        state.uploaded = true;
+    }
+    if state.shadows_dirty {
+        let block = &state.shadows;
+        frame.device.buffer_write(kept.shadows.id, 0, block).ok()?;
+        state.shadows_dirty = false;
+    }
+    Some(uniform)
+}
+
+/// Group 3 for the lit pass `pass`: this frame's rows, and every texture the pass sampled ([`declare`]) or its
+/// stand-in. `None` when the device refused something, or before [`attach`]. The same frame's passes share one group
+/// where they sample the same textures.
+pub(super) fn group<D: Device>(
+    state: &mut LightingState,
+    frame: &mut CoreFrame<'_, D>,
+    pass: PassId,
+) -> Option<BindGroupId> {
+    let kept = state.kept?;
+    let uniform = upload(state, &kept, frame)?;
+    let mut textures = kept.textures;
+    for (out, source) in textures.iter_mut().zip(&TEXTURES) {
+        let graph = source
+            .graph
+            .and_then(|(name, _)| frame.graph.targets(pass)?.read(name));
+        let given = match source.binding {
+            bind::SKY_CUBE => state.given.sky_cube,
+            _ => None,
+        };
+        if let Some(texture) = graph.or(given) {
+            *out = texture;
+        }
+    }
+    let [linear, compare, depth] = kept.samplers;
+    let buffer = |held: PooledBuffer, size: u64| {
+        let resource = BindingResource::Buffer {
+            buffer: held.id,
+            offset: 0,
+            size,
+        };
+        (resource, held.generation)
+    };
+    // (the samplers are made once a device: the epoch steps with the device)
+    let sampler = |sampler| (BindingResource::Sampler(sampler), kept.epoch);
+    let zeros = buffer(kept.zeros, ZEROS_BYTES);
+    let mut entries = [BindEntry {
+        binding: 0,
+        resource: zeros.0,
+        generation: zeros.1,
+    }; GROUP_LIGHTING_BINDINGS];
+    let mut texture = textures.iter();
+    for (entry, held) in entries.iter_mut().zip(GROUP_LIGHTING_ENTRIES) {
+        let (resource, generation) = match held.binding {
+            bind::LIGHTING => buffer(uniform, LIGHTING_BYTES as u64),
+            bind::SHADOWS => buffer(kept.shadows, SHADOWS_BYTES as u64),
+            bind::LINEAR_CLAMP => sampler(linear),
+            bind::SHADOW_COMPARE => sampler(compare),
+            bind::SHADOW_DEPTH_SAMPLER => sampler(depth),
+            bind::LIGHTS | bind::CLUSTERS | bind::LIGHT_SHADOWS | bind::CAPTURES => zeros,
+            _ => {
+                let texture = texture.next()?;
+                let view = BindingResource::TextureView(texture.view);
+                (view, texture.generation)
+            }
+        };
+        *entry = BindEntry {
+            binding: held.binding,
+            resource,
+            generation,
+        };
+    }
+    let label = Label::new(PASS, "lighting", "scene");
+    frame
+        .gpu
+        .bind_group(frame.device, label, kept.layout, &entries)
+        .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_textures_are_the_layouts_in_its_order_each_seen_as_its_binding_declares() {
+        let mut textures = TEXTURES.iter();
+        for entry in GROUP_LIGHTING_ENTRIES {
+            let BindingKind::Texture { dimension, .. } = entry.kind else {
+                continue;
+            };
+            let source = textures.next().expect("a source a texture");
+            assert_eq!(source.binding, entry.binding);
+            let Some((name, part)) = source.graph else {
+                continue;
+            };
+            // a whole view is a volume's: a layered texture says how its layers are read, whatever their count
+            let read = part.dimension.unwrap_or(TextureViewDimension::D3);
+            assert_eq!(read, view_dimension(dimension), "{name}");
+        }
+        assert!(textures.next().is_none());
+    }
+}

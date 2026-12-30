@@ -927,7 +927,15 @@ impl Scene {
     /// surface attached and configured again. The meshes are not committed to it again (the host's part of a
     /// restore), so the frames after make their layouts and their pipelines and draw no mesh. Call between frames.
     pub fn restore(&mut self) {
-        self.device = Watched::new();
+        self.restore_on(render_null::DEFAULT_CAPS);
+    }
+
+    /// [`Scene::restore`] on a device that can do what `caps` says.
+    pub fn restore_on(&mut self, caps: render_device::Caps) {
+        self.device = Watched {
+            inner: render_null::NullDevice::with_caps(caps),
+            ..Watched::new()
+        };
         self.surface = passes::present_surface_attach(
             &mut self.host.core.passes,
             &mut self.device,

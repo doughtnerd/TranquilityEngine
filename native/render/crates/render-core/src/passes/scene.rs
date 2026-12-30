@@ -63,6 +63,7 @@ use super::kinds::{
     self, data, handed, raster as record_raster, streams, Buffer, BufferSlot, Buffers, DrawRecord,
     HostBuffer, Kinds, Range, ViewPlan,
 };
+use super::lighting::{POOL_TEXTURES, ROW_OFFSETS};
 use super::material_shape::{Shape, Shapes};
 use super::rect::view_pixels;
 use super::shader_key;
@@ -358,8 +359,8 @@ impl SceneState {
         &self.view_draws
     }
 
-    /// The dynamic offsets: `i × UNIFORM_STRIDE` at index `i`, for every view row and material row (and a view row
-    /// more, for a pass that keeps a row of its own before the views').
+    /// The dynamic offsets: `i × UNIFORM_STRIDE` at index `i`, for every view row and material row, and every view's
+    /// `Lighting` row, [`ROW_OFFSETS`] of these apart.
     pub(super) fn offsets(&self) -> &[u32] {
         &self.offsets
     }
@@ -459,7 +460,7 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
         && state.shapes.reserve()
         && state.buffers.reserve()
         && room(&mut state.view_draws, views as usize)
-        && fill(&mut state.offsets, (views + 1).max(materials) as usize, 0);
+        && fill(&mut state.offsets, (views * ROW_OFFSETS).max(materials) as usize, 0);
     if !grown {
         return Status::MemoryRefused;
     }
@@ -852,6 +853,10 @@ pub fn plan<K: Kinds>(
     frame: &mut FrameContext,
 ) {
     plan_draws(state, kinds, graph, frame);
+    if state.epoch != frame.device_epoch {
+        // another device: what it has room for is known when the shared layouts are made on it
+        state.shapes.lose();
+    }
     plan_shapes(state, kinds);
     let results = &mut frame.results;
     results.push_short(short::VIEW_DRAWS, state.draws_left_out);
@@ -1087,7 +1092,7 @@ fn attach<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D>) -> St
     state.layouts = layouts;
     state.kind_groups.attach(layouts[1]);
     let most = frame.device.caps().max_sampled_textures;
-    state.shapes.attach(&material_entries(), most, render_shader::colour::FRAME_TEXTURES);
+    state.shapes.attach(&material_entries(), most, render_shader::lighting::FRAME_TEXTURES);
     // the textures are made again on this device: none is bound until the table says so
     state.material_maps.fill(0);
     state.zeroes = None;
@@ -1969,18 +1974,18 @@ const SET_RESOURCES: usize = 8;
 
 /// The own-target sets a frame has at most (task V1b): own set `k` is the graph's view `k` (its passes are declared
 /// in it, [`OwnTargets::view`]), so as many as the graph has views beside the frame's own (`graph::MAX_VIEWS`, 16),
-/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 72: raised from 64 when task C20
-/// gave the local shadow maps a name a size class, fifteen names where there were six) beside the shared
-/// set and the shadow maps' names (`graph::names::SHADOW_FORMATS`): six. (The graph's own room for a frame's
+/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 88: raised from 64 when task C20
+/// gave the local shadow maps a name a size class, fifteen names where there were six, and from 72 when seam S3 gave
+/// the frame's lighting group its textures) beside the shared set, the shadow maps' names
+/// (`graph::names::SHADOW_FORMATS`) and the lighting group's (`lighting::POOL_TEXTURES`): six. (The graph's own room for a frame's
 /// resources, `graph::MAX_RESOURCES`, was that same 64 until CM3's seam S0b widened it to 256 for the buffers the
 /// GPU-driven passes add; it no longer bounds the sets, and every set's targets are textures.) A view the rule gives
 /// its own targets past these draws into the shared ones, in its rectangle, as every view did before V1: over the
 /// views before it, its background filled there.
 pub(super) const MAX_OWN: usize = {
     let by_views = crate::graph::MAX_VIEWS as usize - 1;
-    let by_room =
-        (crate::gpu::TEXTURE_SLOTS - crate::graph::names::SHADOW_FORMATS.len() - SET_RESOURCES)
-            / SET_RESOURCES;
+    let shared = SET_RESOURCES + crate::graph::names::SHADOW_FORMATS.len() + POOL_TEXTURES;
+    let by_room = (crate::gpu::TEXTURE_SLOTS - shared) / SET_RESOURCES;
     if by_views < by_room {
         by_views
     } else {

@@ -32,6 +32,25 @@ pub const SCENE_COLOUR: &str = "scene_colour";
 /// The tone-mapped, encoded picture of a camera: what present draws over the canvas.
 pub const FINISH: &str = "finish";
 
+// The lighting inputs a pass works out before the lit passes (CM4, seam S3; `passes/lighting`): a pass that makes a
+// texture under one of these names has it bound in the frame's lighting group (group 3), a view's own instance for
+// that view's targets where there is one. Their layers are what `layouts.md` section 27 says; which layer holds what
+// is in the view's `Lighting` row.
+
+/// The reflection probes' cubes, six layers a cube, prefiltered down their levels (a cube array).
+pub const CAPTURE_CUBES: &str = "lighting.capture_cubes";
+/// The cookies and the lights' profiles (a 2D array).
+pub const LIGHT_ATLAS: &str = "lighting.light_atlas";
+/// What a pass worked out a pixel, `Rgba16Float` (a 2D array): occlusion, contact shadows, a virtual map's mask, many
+/// lights, global illumination, planar reflections.
+pub const SCREEN_LIGHT: &str = "lighting.screen_light";
+/// Packed texels a pixel, `Rgba32Uint` (a 2D array): the resolved decals, a virtual map's local mask.
+pub const SCREEN_BITS: &str = "lighting.screen_bits";
+/// The fog's froxels, integrated from the eye, `Rgba16Float` (3D).
+pub const FROXELS: &str = "lighting.froxels";
+/// The probe volumes' atlas, `Rgba16Float` (3D).
+pub const IRRADIANCE_VOLUME: &str = "lighting.irradiance_volume";
+
 /// Every shared name with its format, in the order the frame makes them.
 ///
 /// - `gbuffer.view_depth` is `R32Float`; a device that cannot filter 32-bit float makes it `R16Float` (the pass that

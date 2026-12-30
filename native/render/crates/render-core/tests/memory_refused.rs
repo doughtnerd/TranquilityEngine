@@ -283,8 +283,9 @@ fn a_texture_there_is_no_memory_for_is_named_once_and_its_fallback_drawn_until_t
         drawn(&mut host, &mut device);
         let context = &mut host.core.gpu.context;
         assert_eq!(context.texture_write(&mut device, texture, 0, &level), Status::Ok);
-        for _ in 0..4 {
-            assert_eq!(drawn(&mut host, &mut device), 2); // (the chain's pipeline, then the chain)
+        for _ in 0..8 {
+            // (the chain's pipeline, then the chain, then the pipeline that reads the map: only it binds one)
+            assert_eq!(drawn(&mut host, &mut device), 2);
         }
         assert!(textured(&device, 32));
         assert_eq!(said(&mut host).len(), 1);

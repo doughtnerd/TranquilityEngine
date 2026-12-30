@@ -28,7 +28,7 @@ use render_abi::{Batch, Drawable, Lightmap};
 use render_core::graph::spec::Given;
 use render_core::passes::kinds::registry::record;
 use render_core::passes::kinds::{
-    And, BuiltIn, CasterPlan, DrawRecord, HostBuffer, Instances, Kind, Kinds, Range, Registry, ViewPlan,
+    And, BuiltIn, CasterPlan, DrawRecord, Hook, Hooks, HostBuffer, Instances, Kind, Kinds, Range, Registry, ViewPlan,
 };
 use render_core::Status;
 use render_device::{
@@ -71,9 +71,24 @@ struct Carded {
     also: [u32; 2],
 }
 
+/// The kind's fragment side: it reads both textures of its draws' own.
+const CARDED_SURFACE: &str = "@group(1) @binding(22) var carded_first: texture_2d<f32>;
+@group(1) @binding(23) var carded_first_sampler: sampler;
+@group(1) @binding(24) var carded_second: texture_2d<f32>;
+@group(1) @binding(25) var carded_second_sampler: sampler;
+fn kind_surface(in: VertexOut, front: bool, surface: ptr<function, Surface>) {
+    (*surface).base_colour *= textureSampleLevel(carded_first, carded_first_sampler, vec2f(0.5), 0.0).rgb;
+    (*surface).base_colour *= textureSampleLevel(carded_second, carded_second_sampler, vec2f(0.5), 0.0).rgb;
+}
+";
+
 impl Kind for Carded {
     const NAME: &'static str = "carded";
     const KEY: u8 = 52;
+
+    fn hooks(&self) -> Hooks {
+        Hooks::NONE.with(Hook::Surface, CARDED_SURFACE)
+    }
 
     fn range_draws(&mut self, range: &Range, plan: &mut ViewPlan<'_>) -> bool {
         if range.batch != self.made.batch {
@@ -126,36 +141,37 @@ fn registry(kinds: &mut Table) -> &mut Registry {
 struct Drawn {
     pipeline: PipelineId,
     text: String,
-    /// The block: its buffer, offset and bytes.
+    /// The block: its buffer, offset and bytes; nulls in a scene pass whose key declares none.
     values: (BufferId, u64, u64),
-    /// The views of slots 4 to 11.
+    /// The views of slots 4 to 11; null for one that is not bound, and for one that holds the one white texel.
     textures: [TextureViewId; 8],
     /// The vertex buffers it binds.
     buffers: usize,
 }
 
 fn drawn_of(scene: &Scene, pipeline: PipelineId, entries: &[BindGroupEntry], buffers: usize) -> Drawn {
-    let at = |binding: u32| {
-        entries
-            .iter()
-            .find(|entry| entry.binding == binding)
-            .unwrap_or_else(|| panic!("binding {binding} of group 1"))
-            .resource
-    };
-    let BindingResource::Buffer { buffer, offset, size } = at(bind::MATERIAL_VALUES) else {
-        panic!("binding 9 is the block");
+    let at = |binding: u32| entries.iter().find(|entry| entry.binding == binding).map(|entry| entry.resource);
+    let values = match at(bind::MATERIAL_VALUES) {
+        Some(BindingResource::Buffer { buffer, offset, size }) => (buffer, offset, size),
+        Some(other) => panic!("binding 9 is the block: {other:?}"),
+        None => (BufferId::NULL, 0, 0),
     };
     let mut textures = [TextureViewId::NULL; 8];
     for (n, view) in textures.iter_mut().enumerate() {
-        let BindingResource::TextureView(texture) = at(bind::own_texture(bind::OWN_TEXTURE_FIRST + n as u32)) else {
-            panic!("slot {}'s texture", 4 + n);
+        *view = match at(bind::own_texture(bind::OWN_TEXTURE_FIRST + n as u32)) {
+            Some(BindingResource::TextureView(texture)) => {
+                let shown = scene.device.inner.view(texture).expect("a live view").texture;
+                let white = scene.device.inner.texture(shown).expect("its texture").width == 1;
+                if white { TextureViewId::NULL } else { texture }
+            }
+            Some(other) => panic!("slot {}: {other:?}", 4 + n),
+            None => TextureViewId::NULL,
         };
-        *view = texture;
     }
     Drawn {
         pipeline,
         text: scene.device.module_text(pipeline).to_owned(),
-        values: (buffer, offset, size),
+        values,
         textures,
         buffers,
     }
@@ -247,6 +263,8 @@ fn ember() -> Vec<u8> {
         .model(shading_model::DEFAULT as u32)
         .entry(Entry::new("fragment.definitions", "const EMBER_FADE: f32 = 0.5;"))
         .entry(Entry::new("fragment.alpha", EMBER_ALPHA))
+        .values(0, &[("glow", ValueType::F32)])
+        .texture("mask", 5)
         .bytes()
 }
 
@@ -611,6 +629,7 @@ fn a_lightmapped_batch_binds_its_atlases_and_its_instances_carry_their_rectangle
         .entry(Entry::new("vertex.end", CARRY_CODE))
         .entry(Entry::new("fragment.alpha", READ_CODE))
         .texture("atlas", 10)
+        .texture("direction", 11)
         .bytes();
     assert!(registry(&mut kinds).register(record::KIND_PLUGIN, &carry), "{:?}", registry(&mut kinds).refusals().last());
     assert_eq!(registry(&mut kinds).feature("CARRY"), Some(0));

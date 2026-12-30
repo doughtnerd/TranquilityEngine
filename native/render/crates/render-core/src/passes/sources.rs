@@ -17,7 +17,7 @@
 
 use alloc::string::String;
 
-use render_device::{ComputePipelineDesc, RenderPipelineDesc, ShaderId};
+use render_device::{BindGroupLayoutId, ComputePipelineDesc, RenderPipelineDesc, ShaderId};
 
 use super::kinds::Kinds;
 use super::material_shape::Shapes;
@@ -37,6 +37,8 @@ pub struct CorePipelines<'a, K: Kinds = super::kinds::BuiltIn> {
     pub(super) local_shadows: &'a local_shadows::LocalShadowsState,
     /// Group 1's layouts by what a scene pass's key declares.
     pub(super) shapes: &'a Shapes,
+    /// Group 3's layout, null until a lit pass has drawn on the device.
+    pub(super) lighting: BindGroupLayoutId,
     pub(super) gbuffer: &'a gbuffer::GbufferState,
     pub(super) colour: &'a colour::ColourState,
     pub(super) tonemap: &'a tonemap::TonemapState,
@@ -109,7 +111,8 @@ impl<K: Kinds> PipelineSource for CorePipelines<'_, K> {
                 self.gbuffer.describe_with(key, shader, kinds, self.shapes, make)
             },
             Some(Pass::Colour) => {
-                self.colour.describe_with(key, shader, kinds, self.shapes, make)
+                let (shapes, lighting) = (self.shapes, self.lighting);
+                self.colour.describe_with(key, shader, kinds, shapes, lighting, make)
             },
             Some(Pass::Tonemap) => self.tonemap.describe(key, shader, make),
             Some(Pass::Present) => self.present.describe(key, shader, make),

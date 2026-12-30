@@ -614,6 +614,9 @@ impl SeenPass {
     }
 }
 
+/// The colour pass's render passes, as the device labels them.
+pub const LIT_LABEL: &str = "colour/draw/scene";
+
 thread_local! {
     /// Whether a call into [`Watched`] is running on this thread (an allocation counter leaves those out).
     pub static IN_DEVICE: Cell<bool> = const { Cell::new(false) };
@@ -624,6 +627,8 @@ thread_local! {
 pub struct Watched {
     pub inner: NullDevice,
     pub passes: Vec<SeenPass>,
+    /// Every colour render pass's ([`LIT_LABEL`]), likewise.
+    pub lit: Vec<SeenPass>,
     /// Every buffer write's buffer, offset and bytes, since the last [`Watched::take_writes`].
     pub writes: Vec<(BufferId, u64, Vec<u8>)>,
     /// Every shader module made, with the text the device was given for it.
@@ -650,6 +655,7 @@ impl Watched {
         Watched {
             inner: NullDevice::new(),
             passes: Vec::new(),
+            lit: Vec::new(),
             writes: Vec::new(),
             shaders: Vec::new(),
             layouts: Vec::new(),
@@ -882,8 +888,13 @@ impl Device for Watched {
         dynamic_offsets: &[u32],
     ) -> DeviceResult<()> {
         quiet(|| {
-            if desc.label == PASS_LABEL {
-                self.passes.push(SeenPass {
+            let kept = match desc.label {
+                PASS_LABEL => Some(&mut self.passes),
+                LIT_LABEL => Some(&mut self.lit),
+                _ => None,
+            };
+            if let Some(kept) = kept {
+                kept.push(SeenPass {
                     label: String::from(desc.label),
                     commands: commands.to_vec(),
                     offsets: dynamic_offsets.to_vec(),

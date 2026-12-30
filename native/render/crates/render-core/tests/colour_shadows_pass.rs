@@ -27,7 +27,7 @@ use render_device::{
     TextureViewId,
 };
 use render_null::MadeKind;
-use render_shader::colour::{bind, lighting_offset, LIGHTING_BYTES};
+use render_shader::lighting::{bind, lighting_offset, LIGHTING_BYTES};
 
 const VIEWS: u32 = 7;
 const PASSES: u32 = 8;

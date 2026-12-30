@@ -21,10 +21,12 @@ use render_shader::Define;
 
 /// Every canonical geometry variant's text with no kind and the default key, each after its bits (2 bytes, LE).
 const GEOMETRY_ALL: u64 = 0x28bf_d6a4_70de_5dbd;
-/// The same for the colour pass's text.
-const COLOUR_ALL: u64 = 0x1961_e2f8_e687_7fcd;
+/// The same for the colour pass's text. Seam S3 of milestone CM4 pinned it again (from `0x1961_e2f8_e687_7fcd`), and
+/// [`SCENE_WITH_CODE`] with it (from `0xde23_09c0_32d6_9f1f`): the frame's lighting group and its chunks are text of
+/// every colour module (`tests/colour_fragment.rs` shows that the fragment answers what it did).
+const COLOUR_ALL: u64 = 0x527d_686e_f451_42cd;
 /// The geometry and colour texts of [`code_variants`] with [`SCENE_CODE`] placed, in that order.
-const SCENE_WITH_CODE: u64 = 0xde23_09c0_32d6_9f1f;
+const SCENE_WITH_CODE: u64 = 0x651d_8c23_4e86_8947;
 /// Both casters' texts, the cascades' first, for every set of their names, each after its set (2 bytes, LE).
 const CASTERS_ALL: u64 = 0xe1b4_68c4_2910_dc7d;
 /// Both casters' texts of [`CASTER_CODE_SETS`] and [`LOCAL_CODE_SETS`] with [`CASTER_CODE`] placed.

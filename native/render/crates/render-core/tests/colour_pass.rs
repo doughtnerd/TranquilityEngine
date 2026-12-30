@@ -15,7 +15,7 @@ use render_abi::{Light, View};
 use render_core::graph::names;
 use render_device::{ColorLoad, CompareFunction, DepthLoad, TextureFormat};
 use render_null::{DrawRecord, MadeKind, PassRecord};
-use render_shader::colour::lighting_offset;
+use render_shader::lighting::lighting_offset;
 
 const LEFT: [f32; 4] = [0.0, 0.0, 0.5, 1.0];
 const RIGHT: [f32; 4] = [0.5, 0.0, 0.5, 1.0];
@@ -426,7 +426,7 @@ fn fill_colour(device: &mut Watched, place: usize) -> [f32; 4] {
         .inner
         .log()
         .made_of(MadeKind::Buffer)
-        .filter(|made| made.label == "colour/lighting/scene")
+        .filter(|made| made.label == "colour/fill/scene")
         .last()
         .expect("the pass's uniform")
         .id;
@@ -437,7 +437,7 @@ fn fill_colour(device: &mut Watched, place: usize) -> [f32; 4] {
         .last()
         .expect("a write of the uniform")
         .2;
-    let from = 256 * (1 + place);
+    let from = 256 * place;
     let mut out = [0.0f32; 4];
     for (i, value) in out.iter_mut().enumerate() {
         *value = f32::from_le_bytes(bytes[from + 4 * i..from + 4 * i + 4].try_into().unwrap());
@@ -888,7 +888,7 @@ fn the_plan_is_made_once_a_frame_for_both_passes() {
 #[test]
 fn group_three_binds_the_shadow_receiver_of_no_light_and_the_fallback_depth_array() {
     use render_device::{texture_usage, BindingResource};
-    use render_shader::colour::{bind, SHADOWS_BYTES};
+    use render_shader::lighting::{bind, GROUP_LIGHTING_BINDINGS, SHADOWS_BYTES};
 
     let mut device = Watched::new();
     let (mut host, mesh) = host_with(&mut device, &[ViewRow::camera(WHOLE)], 0);
@@ -951,7 +951,7 @@ fn group_three_binds_the_shadow_receiver_of_no_light_and_the_fallback_depth_arra
         .bind_group(draw.bind_groups[3])
         .expect("group 3")
         .to_vec();
-    assert_eq!(entries.len(), 7);
+    assert_eq!(entries.len(), GROUP_LIGHTING_BINDINGS);
     let resource = |binding: u32| {
         entries
             .iter()
@@ -978,7 +978,7 @@ fn group_three_binds_the_shadow_receiver_of_no_light_and_the_fallback_depth_arra
     assert_eq!(texture.format, TextureFormat::Depth16Unorm);
     assert_eq!(
         (texture.width, texture.height, texture.depth_or_layers),
-        (1, 1, 2)
+        (1, 1, 6)
     );
     assert_eq!(
         texture.usage,
@@ -1012,9 +1012,9 @@ fn the_fallback_depth_array_is_written_once_a_device_at_the_far_plane() {
         .filter(|write| write.texture.0 == fallback)
         .collect();
     assert_eq!(writes.len(), 1, "once a device");
-    // two layers of one 16-bit texel, each the far plane (bytes checked by the pass's constant)
+    // a cube's six layers of one 16-bit texel, each the far plane
     assert_eq!(
         (writes[0].mip, writes[0].size, writes[0].bytes),
-        (0, [1, 1, 2], 4)
+        (0, [1, 1, 6], 12)
     );
 }

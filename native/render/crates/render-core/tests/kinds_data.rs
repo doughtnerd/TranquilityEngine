@@ -376,7 +376,7 @@ fn a_kind_reads_a_buffer_its_kernel_wrote_at_binding_8_of_the_instances_group_in
         let text = scene.device.module_text(swayed.pipeline);
         assert!(text.contains(OFFSETS_DECLARED), "{label}");
         assert!(text.contains("let kind = kind_vertex(&in);"), "{label}");
-        assert!(!scene.device.module_text(plain.pipeline).contains("@binding(8)"), "{label}");
+        assert!(!scene.device.module_text(plain.pipeline).contains("@group(2) @binding(8)"), "{label}");
         assert_ne!(
             key_of(&scene, swayed.pipeline),
             key_of(&scene, plain.pipeline),
@@ -706,7 +706,7 @@ fn kinds_with_different_data_draw_with_distinct_layouts_and_keys_and_kinds_with_
         assert!(text.contains(OFFSETS_DECLARED), "{label}");
         assert_eq!(text.contains(TINTS_DECLARED), scene_pass, "{label}: the tints are the surface's");
         assert_eq!(text.contains("kind_surface(in, front, &surface)"), scene_pass, "{label}");
-        assert!(!scene.device.module_text(none_drawn.pipeline).contains("@binding(8)"), "{label}");
+        assert!(!scene.device.module_text(none_drawn.pipeline).contains("@group(2) @binding(8)"), "{label}");
     }
     // a point face drawn over its kept layer has a fourth group (the layer): group 2 is still the kind's
     let over: Vec<&Drawn> = draws_of(&logs, POINT)
