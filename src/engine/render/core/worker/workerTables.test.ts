@@ -10,6 +10,7 @@ import {
   CLUSTER_PAGE,
   CROWD_AGENT,
   CROWD_ARCHETYPE,
+  DECAL,
   LIGHTMAP,
   MATERIAL,
   MATERIAL_SURFACE_OPAQUE,
@@ -61,6 +62,7 @@ const ROW_TABLES: readonly { table: OtherTable & { id: RowTableId }; field: keyo
   { table: TERRAIN, field: "terrains", column: "owner" },
   { table: TERRAIN_DETAIL, field: "terrainDetails", column: "instanceCount" },
   { table: LIGHTMAP, field: "lightmaps", column: "scale" },
+  { table: DECAL, field: "decals", column: "owner" }, // (layout revision 15)
 ] as never;
 
 /** A list, its capacity and count fields, and a column of it. */

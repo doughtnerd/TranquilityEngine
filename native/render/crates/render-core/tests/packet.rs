@@ -1063,8 +1063,8 @@ fn a_packet_that_does_not_fit_is_not_written() {
     let mut out = vec![0xAAu8; 4096];
     // the frame section, then one section of 8 rows: indices, dirty bytes, generations, matrices
     // (the frame section's 660 bytes became 668 when layout revision 7 grew `Capacities` by two words, and 712 when
-    // layout revision 11 grew it by eleven)
-    let needed = 712 + 24 + 8 * 4 + 8 + 16 + 8 * 64;
+    // layout revision 11 grew it by eleven, 716 when layout revision 15 did by one)
+    let needed = 716 + 24 + 8 * 4 + 8 + 16 + 8 * 64;
     assert_eq!(packet::pack(&mut page.core, &mut out[..needed - 1]), 0);
 
     // the frame's rows were read all the same: the page resyncs on its next frame, and that packet fits
@@ -1170,7 +1170,10 @@ fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
 /// - 99, from round 1: whole tables' generations past the last a handle can hold, taken as they came; one row so
 ///   taken (146) retired at its next free, and the resync could not bring it back;
 /// - 1145, round 561: flags of exactly `MERGED`, the first cause without the unknown bits.
-const DAMAGE_SEEDS: [u64; 8] = [99, 1145, 1, 2, 3, 5, 8, 13];
+///
+/// The draws follow the packets' lengths, so a layout revision moves them. 21 stands for the 8 before layout revision 15:
+/// of the seeds 1 to 150 over its packets, 8 is the one whose damage names no row past the mark (the others, 1 to 20).
+const DAMAGE_SEEDS: [u64; 8] = [99, 1145, 1, 2, 3, 5, 13, 21];
 
 /// 4000 damaged copies of `packets`, drawn from `seed`, applied to a new worker, then `resync`.
 fn damaged_rounds(packets: &[Vec<u8>], resync: &[u8], page: &mut Host, mark: u32, seed: u64) {

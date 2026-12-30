@@ -49,8 +49,8 @@
 //!   does, and is drawn again once for each change of the store and never for the silence
 //!   (`shadow::Shadows::unheard`).
 //!
-//! *The shadow counters* (R141): [`ClustersEarly::shadow_stats`], the two words `Diagnostics.reserved_kinds`
-//! carries.
+//! *The shadow counters* (R141): [`ClustersEarly::shadow_stats`], `Diagnostics.cluster_shadow_instances` and
+//! `cluster_shadow_layers`.
 //!
 //! **The models' records and their pages** (task D8b″) are the kind's [`Store`] (`crate::clusters::store`), which
 //! the boundary's `cluster_records` and `cluster_page` fill (`crate::clusters::with_store`). While the store holds
@@ -813,7 +813,7 @@ impl ClustersEarly {
         self.shadow_counted.get(slot).copied().unwrap_or_default()
     }
 
-    /// The clusters' shadow counters (R141; `Diagnostics.reserved_kinds`' words 0 and 1), of the last frame
+    /// The clusters' shadow counters (R141; `Diagnostics.cluster_shadow_*`), of the last frame
     /// drawn. Word 0: **the cluster instances drawn into cascades**, over the frame's shadow views (an instance
     /// once a view that takes it), as the views' counters last read back count them (the kernels count on the
     /// GPU: a frame or more late, as every such count). Word 1: **the cascade layers the clusters drew into**

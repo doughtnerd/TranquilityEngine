@@ -488,9 +488,10 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 /// - `indirect_draws` (layout revision 11's word, filled by task F25b): the indirect draws the last frame's passes
 ///   recorded, whichever kind made them (`passes::Drawn::indirect_calls`: the cull's, the clusters', the crowds');
 ///   0 for a frame the core did not draw the passes of;
-/// - `reserved_kinds` (ruling R141, read by index; task D8b4): word 0 the cluster instances drawn into cascades,
-///   every shadow view summed, as last read back, and word 1 the cascade layers the clusters drew into in the last
-///   frame ([`crate::clusters::shadow_counted`]); both 0 for a frame with no cluster shadow view;
+/// - `cluster_shadow_instances`, `cluster_shadow_layers` (layout revision 15's names for `reserved_kinds`' words 0 and
+///   1; ruling R141, task D8b4): the cluster instances drawn into cascades, every shadow view summed, as last read
+///   back, and the cascade layers the clusters drew into in the last frame ([`crate::clusters::shadow_counted`]);
+///   both 0 for a frame with no cluster shadow view;
 /// - `meshes_held`, `textures_live` (layout revision 14's names for what were words 2 and 3 of `reserved_kinds`;
 ///   the review's K63): the meshes the core holds anything for (`mesh_alloc`'s that `mesh_free` has not given back:
 ///   `passes::PassesState::meshes_held`) and the textures live (`texture_alloc`'s not freed:
@@ -504,7 +505,8 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 ///   cameras' list the last frame drew and the terrains with one (`terrain::plan::Plan::drawn`); 0 for a frame the
 ///   terrain's pass did not run in (no terrain, or the core did not draw the passes);
 /// - `rows_live_high`, by table id less 16: the live rows of the fog volume table (16); 0 for the overlay's two lists
-///   (17 and 18), whose filled rows the layout gives the core no count of.
+///   (17 and 18), whose filled rows the layout gives the core no count of;
+/// - `rows_live_top` (layout revision 15), by table id less 32: the live rows of the decal table (32).
 pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
     let gpu_culled_instances = crate::instance_cull::counted(core).culled;
     let cluster_shadows = crate::clusters::shadow_counted(core);
@@ -512,13 +514,13 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
     let packets = scene::packet::counts(&core.scene);
     let frame = &core.frame;
     let (settings, summary) = (&frame.settings, &frame.summary);
-    // the row tables' live handles, by id: ids 0 to 15 in `rows_live`, 16 and up in `rows_live_high`
-    let mut rows_live = [0u32; 16];
-    let mut rows_live_high = [0u32; 16];
+    // the row tables' live handles, by id: 0 to 15 in `rows_live`, 16 to 31 in `rows_live_high`, then `rows_live_top`
+    let [mut rows_live, mut rows_live_high, mut rows_live_top] = [[0u32; 16]; 3];
     for (id, &live) in counts.live.iter().enumerate() {
-        match rows_live.get_mut(id) {
-            Some(slot) => *slot = live,
-            None => rows_live_high[id - 16] = live,
+        match id {
+            0..=15 => rows_live[id] = live,
+            16..=31 => rows_live_high[id - 16] = live,
+            _ => rows_live_top[id - 32] = live,
         }
     }
     rows_live[6] = u32::from(settings.view_count).saturating_mul(frame.capacities.vis_slots);
@@ -551,6 +553,7 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         grow_count: counts.grow_count + made,
         rows_live,
         rows_live_high,
+        rows_live_top,
         pipelines_pending,
         pipelines_done,
         pipelines_failed,
@@ -569,8 +572,9 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         // draws of the last frame
         gpu_culled_instances,
         indirect_draws: rings.indirect_draws,
-        // R141, task D8b4: the clusters' shadow counters in words 0 and 1 (`clusters::shadow_counted`)
-        reserved_kinds: [cluster_shadows[0], cluster_shadows[1]],
+        // R141, task D8b4: the clusters' shadow counters, named by layout revision 15 (`clusters::shadow_counted`)
+        cluster_shadow_instances: cluster_shadows[0],
+        cluster_shadow_layers: cluster_shadows[1],
         // the review's K63, named by layout revision 14: what the core holds for the host, the meshes allocated and
         // not freed and the textures live. (`buffers_live` is the boundary's to write: `render-wasm`'s `diagnostics`.)
         meshes_held: core.passes.meshes_held(),

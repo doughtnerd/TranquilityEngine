@@ -338,8 +338,8 @@ const FIELDS: &[Field] = &[
     (25, &FrameSettings::DESC, "palette_bytes", U32, 1, 276),
     // revision 10 took four of the reserved words (revision10_additions.rs)
     // and revision 11 eight more (revision11_additions.rs), revision 12 two (revision12_additions.rs)
-    // (revision 14 took two more: revision14_additions.rs)
-    (25, &FrameSettings::DESC, "reserved", U32, 43, 344),
+    // (revision 14 took two more: revision14_additions.rs; revision 15 four: revision15_additions.rs)
+    (25, &FrameSettings::DESC, "reserved", U32, 39, 360),
     (26, &QueryRay::DESC, "origin", F32, 3, 4),
     (26, &QueryRay::DESC, "length", F32, 1, 16),
     (26, &QueryRay::DESC, "direction", F32, 3, 20),
@@ -582,8 +582,8 @@ fn the_records_keep_or_take_their_strides_as_revision_8_says() {
     // revision 8 took reserved words of these two, so their strides are exact
     assert_eq!(FrameSettings::STRIDE, 520);
     // (revision 11 appended its counters after `shaders_made`: revision11_additions.rs; revision 12 four words more;
-    // revision 14 one)
-    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16 + 4);
+    // revision 14 one; revision 15 the sixteen of `rows_live_top`)
+    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16 + 4 + 64);
     assert!(Diagnostics::DESC.fields.iter().all(|f| *f != "reserved"));
     // the view request grew after `world` by two fields and a half word, to the next word
     assert!(ViewRequest::STRIDE >= 160);

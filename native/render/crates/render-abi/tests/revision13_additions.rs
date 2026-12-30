@@ -297,8 +297,9 @@ fn every_new_constant_has_its_value() {
 
 #[test]
 fn revision_13_adds_no_table_no_record_and_no_export_and_is_another_version() {
-    assert_eq!(FAMILY.tables.len(), 31);
-    assert_eq!(FAMILY.records.len(), 25);
+    // (31 tables and 25 records until revision 15's: revision15_additions.rs)
+    assert_eq!(FAMILY.tables[30].name, "Lightmap");
+    assert_eq!(FAMILY.records[24].name, "DrawLogEntry");
     // the exports the terrain's host half calls are older than this revision
     for name in ["texture_alloc", "texture_write", "table_column_ptr"] {
         assert!(EXPORTS.iter().any(|e| e.name == name), "{name}");

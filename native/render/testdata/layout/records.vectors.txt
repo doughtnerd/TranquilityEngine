@@ -1,4 +1,4 @@
-record FRAME_SETTINGS 8193 1 520 60
+record FRAME_SETTINGS 8193 1 520 65
 field 0 frame 4 u32 1
 field 1 flags 8 u32 1
 field 2 dt 12 f32 1
@@ -36,44 +36,49 @@ field 33 overlayVertexCount 240 u32 1
 field 34 overlayRangeCount 244 u32 1
 field 35 occluderBudget 248 u32 1
 field 36 lodFirstLevel 252 u8 1
-field 37 tierFlags 253 u8 1
+field 37 manyLights 253 u8 1
 field 38 occlusionBuffer 254 u8 1
 field 39 occlusionViews 255 u8 1
 field 40 particleQuality 256 u8 1
-field 41 reservedBytes 257 u8 3
-field 42 fogLight 260 f32 4
-field 43 paletteBytes 276 u32 1
-field 44 shadowMapLog2 280 u8 1
-field 45 shadowCascades 281 u8 1
-field 46 cascadedLights 282 u8 1
-field 47 reservedShadow 283 u8 1
-field 48 cascadeLambda 284 f32 1
-field 49 cascadeBlend 288 f32 1
-field 50 shadowCasterThreshold 292 f32 1
-field 51 morphWeightCount 296 u32 1
-field 52 crowdAgentCount 300 u32 1
-field 53 terrainPatchCount 304 u32 1
-field 54 detailWind 308 f32 4
-field 55 detailPulse 324 f32 1
-field 56 textureAnisotropy 328 u32 1
-field 57 textureMipBias 332 f32 1
-field 58 fadeTime 336 f64 1
-field 59 reserved 344 u32 43
-hash 34844782
-w 3 0 a5ac
-w 43 0 93c3bfee
-w 26 3 2b6b99c5
-w 1 0 485a5d19
-w 14 0 d5
-w 43 0 ba9f0d53
-w 38 0 ba
-w 29 0 6bd2943e
-w 28 2 ddbd29c7
-w 15 0 95ec2dc7
-w 43 0 64823135
-w 16 0 26f65ac7
+field 41 reservedBytes 257 u8 1
+field 42 tierFlags 258 u16 1
+field 43 fogLight 260 f32 4
+field 44 paletteBytes 276 u32 1
+field 45 shadowMapLog2 280 u8 1
+field 46 shadowCascades 281 u8 1
+field 47 cascadedLights 282 u8 1
+field 48 reservedShadow 283 u8 1
+field 49 cascadeLambda 284 f32 1
+field 50 cascadeBlend 288 f32 1
+field 51 shadowCasterThreshold 292 f32 1
+field 52 morphWeightCount 296 u32 1
+field 53 crowdAgentCount 300 u32 1
+field 54 terrainPatchCount 304 u32 1
+field 55 detailWind 308 f32 4
+field 56 detailPulse 324 f32 1
+field 57 textureAnisotropy 328 u32 1
+field 58 textureMipBias 332 f32 1
+field 59 fadeTime 336 f64 1
+field 60 environmentImage 344 u32 1
+field 61 environmentPrefilterVersion 348 u32 1
+field 62 cookieAtlasSize 352 u32 1
+field 63 frameRecordBytes 356 u32 1
+field 64 reserved 360 u32 39
+hash b8b21f85
+w 4 0 a5ac
+w 46 0 ee
+w 28 3 2b6b99c5
+w 2 0 4f4b00c1
+w 0 0 235d16ba
+w 4 0 71a3
+w 30 2 7d5bebbc
+w 41 0 77
+w 36 0 da
+w 16 0 95ec2dc7
+w 46 0 35
+w 17 0 26f65ac7
 end
-record CAPACITIES 8194 1 140 34
+record CAPACITIES 8194 1 144 35
 field 0 drawables 4 u32 1
 field 1 batches 8 u32 1
 field 2 meshes 12 u32 1
@@ -108,19 +113,20 @@ field 30 terrains 124 u32 1
 field 31 terrainPatches 128 u32 1
 field 32 terrainDetails 132 u32 1
 field 33 lightmaps 136 u32 1
-hash 2ea8ddb5
+field 34 decals 140 u32 1
+hash 5be697c1
 w 2 0 c223156e
 w 6 0 2479cd26
 w 16 0 88a89d27
-w 29 0 94520619
-w 31 0 38168c10
+w 30 0 94520619
+w 32 0 38168c10
 w 12 0 c2443514
 w 24 0 75934ce1
 w 14 0 a3a723ff
-w 16 0 8fcb708f
+w 17 0 8fcb708f
 w 7 0 ff60448e
 w 5 0 ed4d328a
-w 31 0 07a61e8d
+w 32 0 07a61e8d
 end
 record PLAN_SUMMARY 8195 1 100 14
 field 0 frame 4 u32 1
@@ -283,7 +289,7 @@ w 1 0 4e2a
 w 1 0 b3a3
 w 1 0 572d
 end
-record DIAGNOSTICS 8203 1 268 35
+record DIAGNOSTICS 8203 1 332 37
 field 0 staleWrites 4 u32 1
 field 1 createRefused 8 u32 1
 field 2 logOverflows 12 u32 1
@@ -315,23 +321,25 @@ field 27 errorsReported 232 u32 1
 field 28 readbacksDropped 236 u32 1
 field 29 dispatchesRefused 240 u32 1
 field 30 hostRefusals 244 u32 1
-field 31 reservedKinds 248 u32 2
-field 32 meshesHeld 256 u32 1
-field 33 texturesLive 260 u32 1
-field 34 buffersLive 264 u32 1
-hash a723c621
+field 31 clusterShadowInstances 248 u32 1
+field 32 clusterShadowLayers 252 u32 1
+field 33 meshesHeld 256 u32 1
+field 34 texturesLive 260 u32 1
+field 35 buffersLive 264 u32 1
+field 36 rowsLiveTop 268 u32 16
+hash 22429c8d
 w 2 0 124bff3a
-w 10 0 38db481f
-w 31 1 4afbb644
+w 11 0 38db481f
+w 33 0 4afbb644
 w 10 0 9790c2c5
-w 14 0 cf0ab98b
+w 15 0 cf0ab98b
 w 4 0 f4d7f125
 w 5 4 cbd22fa3
-w 20 0 0e6edd5e
+w 22 0 0e6edd5e
 w 3 0 16e55363
 w 3 0 896bcfdd
-w 12 0 0161e3e6
-w 12 0 9f125f81
+w 13 0 0161e3e6
+w 13 0 9f125f81
 end
 record RING_HEADER 8204 1 20 4
 field 0 head 4 u32 1
@@ -628,4 +636,224 @@ w 11 3 cd0ceeac
 w 3 0 6198e0ae
 w 1 0 e90c8593
 w 0 0 c449c319
+end
+record SKY_VALUES 8218 1 280 42
+field 0 flags 4 u16 1
+field 1 viewSteps 6 u8 1
+field 2 lightSteps 7 u8 1
+field 3 seconds 8 f64 1
+field 4 cloudOctaves 16 u8 1
+field 5 reserved 17 u8 1
+field 6 bakeSize 18 u16 1
+field 7 bakeVersion 20 u32 1
+field 8 moonTexture 24 u32 1
+field 9 milkyWayTexture 28 u32 1
+field 10 exposure 32 f32 1
+field 11 unitScale 36 f32 1
+field 12 sunDirection 40 f32 3
+field 13 sunRadiance 52 f32 1
+field 14 moonDirection 56 f32 3
+field 15 moonLight 68 f32 1
+field 16 sunTint 72 f32 3
+field 17 sunDiscSize 84 f32 1
+field 18 sunDiscColor 88 f32 3
+field 19 sunDiscIntensity 100 f32 1
+field 20 sunDiscGlow 104 f32 1
+field 21 moonDiscSize 108 f32 1
+field 22 moonDiscIntensity 112 f32 1
+field 23 moonDiscGlow 116 f32 1
+field 24 moonColor 120 f32 3
+field 25 rayleigh 132 f32 1
+field 26 mie 136 f32 1
+field 27 mieAnisotropy 140 f32 1
+field 28 groundAlbedo 144 f32 3
+field 29 groundLight 156 f32 3
+field 30 gradientZenith 168 f32 3
+field 31 gradientHorizon 180 f32 3
+field 32 gradientGround 192 f32 3
+field 33 gradientSharpness 204 f32 1
+field 34 starDensity 208 f32 1
+field 35 starBrightness 212 f32 1
+field 36 starTwinkle 216 f32 1
+field 37 milkyWayIntensity 220 f32 1
+field 38 starRotation 224 f32 9
+field 39 horizonColor 260 f32 3
+field 40 horizonBlend 272 f32 1
+field 41 horizonHeight 276 f32 1
+hash 5091ead6
+w 2 0 90
+w 7 0 ae7e1668
+w 25 0 98bd57bf
+w 26 0 f4153f3f
+w 14 0 5af2e63d
+w 38 2 cf259c47
+w 8 0 3370accc
+w 12 2 26c5fd45
+w 16 0 073a3e47
+w 2 0 6d
+w 0 0 6158
+w 14 0 59a1f544
+end
+record CLOUD_VALUES 8219 1 128 15
+field 0 layerFlags 4 u8 2
+field 1 viewSteps 6 u8 1
+field 2 reserved 7 u8 1
+field 3 light 8 f32 3
+field 4 ambient 20 f32 3
+field 5 coverage 32 f32 2
+field 6 density 40 f32 2
+field 7 scale 48 f32 2
+field 8 speed 56 f32 2
+field 9 direction 64 f32 2
+field 10 altitude 72 f32 2
+field 11 bottom 80 f32 2
+field 12 top 88 f32 2
+field 13 cloudType 96 f32 2
+field 14 color 104 f32 6
+hash 92dfa1bc
+w 0 0 51
+w 9 1 d81a7b43
+w 8 0 37a704bf
+w 1 0 25
+w 6 1 19dbcec0
+w 4 1 a3c6b6c3
+w 11 0 64173645
+w 12 1 5d754dbf
+w 13 1 6c354cbf
+w 12 1 c95bf446
+w 5 1 6bcc2ec3
+w 8 1 63778442
+end
+record AMBIENT_OCCLUSION 8220 1 24 6
+field 0 view 4 u32 1
+field 1 intensity 8 f32 1
+field 2 radius 12 f32 1
+field 3 ratio 16 f32 1
+field 4 samples 20 u16 1
+field 5 reserved 22 u16 1
+hash 2291a96f
+w 0 0 fe3f6413
+w 0 0 cfe931d8
+w 4 0 03d1
+w 1 0 24284d43
+w 1 0 14598ec7
+w 1 0 dd048ec4
+w 1 0 559c79c2
+w 2 0 a1100fc4
+w 4 0 9444
+w 2 0 a6a63e3e
+w 1 0 e3d5b0be
+w 3 0 7181e7c3
+end
+record VIRTUAL_SHADOWS 8221 1 44 21
+field 0 staticPages 4 u16 1
+field 1 staticPoolWidth 6 u16 1
+field 2 staticPoolHeight 8 u16 1
+field 3 compositePages 10 u16 1
+field 4 compositePoolWidth 12 u16 1
+field 5 compositePoolHeight 14 u16 1
+field 6 pagesPerFrame 16 u16 1
+field 7 sunRays 18 u8 1
+field 8 sunSteps 19 u8 1
+field 9 localRays 20 u8 1
+field 10 localSteps 21 u8 1
+field 11 markStride 22 u8 1
+field 12 slots 23 u8 1
+field 13 firstLevel 24 u8 1
+field 14 lastLevel 25 u8 1
+field 15 rasterClip 26 u8 1
+field 16 reserved 27 u8 1
+field 17 lodBias 28 f32 1
+field 18 localLodBias 32 f32 1
+field 19 pairs 36 u32 1
+field 20 shadowMovesDistance 40 f32 1
+hash de202e76
+w 1 0 d3d4
+w 11 0 10
+w 15 0 7e
+w 2 0 3b1f
+w 7 0 82
+w 13 0 49
+w 1 0 f626
+w 20 0 78a198c2
+w 18 0 e8aa8f47
+w 10 0 07
+w 13 0 54
+w 8 0 73
+end
+record GLOBAL_ILLUMINATION 8222 1 52 19
+field 0 fieldSize 4 u16 1
+field 1 fieldSteps 6 u16 1
+field 2 fieldAtlasBytes 8 u32 1
+field 3 fieldInstances 12 u32 1
+field 4 fieldMeshes 16 u16 1
+field 5 voxelSize 18 u16 1
+field 6 voxelsPerBrick 20 u8 1
+field 7 voxelLights 21 u8 1
+field 8 probeGrid 22 u8 3
+field 9 gather 25 u8 1
+field 10 probesPerFrame 26 u16 1
+field 11 probeRays 28 u16 1
+field 12 gatherScreenSteps 30 u16 1
+field 13 reflectionRays 32 u8 1
+field 14 reserved 33 u8 1
+field 15 gatherDirectionShare 36 f32 1
+field 16 gatherTraceDistance 40 f32 1
+field 17 reflectionRoughnessMost 44 f32 1
+field 18 reflectionTraceDistance 48 f32 1
+hash 592121b
+w 1 0 4296
+w 0 0 4d48
+w 15 0 016026bf
+w 2 0 308e7332
+w 4 0 ea31
+w 3 0 40f08771
+w 10 0 2ea5
+w 10 0 262f
+w 7 0 85
+w 6 0 a8
+w 15 0 d4b0fcbe
+w 14 0 34
+end
+record COOKIE_RECT 8223 1 28 10
+field 0 row 4 u32 1
+field 1 image 8 u32 1
+field 2 version 12 u32 1
+field 3 x 16 u16 1
+field 4 y 18 u16 1
+field 5 width 20 u16 1
+field 6 height 22 u16 1
+field 7 mips 24 u8 1
+field 8 projection 25 u8 1
+field 9 reserved 26 u16 1
+hash af9517c3
+w 0 0 184db257
+w 4 0 5b80
+w 8 0 da
+w 9 0 2b29
+w 0 0 c946729d
+w 7 0 4d
+w 8 0 fc
+w 3 0 b3fa
+w 0 0 d21d303a
+w 1 0 bdf4e7e3
+w 5 0 a526
+w 3 0 ee11
+end
+record IES_PROFILE 8224 1 188 2
+field 0 row 4 u32 1
+field 1 samples 8 u8 180
+hash 432e1098
+w 0 0 cca62119
+w 1 85 b8
+w 1 177 88
+w 1 165 ae
+w 1 57 ab
+w 0 0 be84544f
+w 0 0 92669767
+w 0 0 073de4e8
+w 1 83 51
+w 1 32 97
+w 0 0 dce2d569
+w 0 0 5665f565
 end

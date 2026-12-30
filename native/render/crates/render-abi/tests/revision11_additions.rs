@@ -295,8 +295,8 @@ const FIELDS: &[Field] = &[
     (6, &FrameSettings::DESC, "detail_wind", F32, 4, 308),
     (6, &FrameSettings::DESC, "detail_pulse", F32, 1, 324),
     // revision 12 took two more of the reserved words (revision12_additions.rs), revision 14 two
-    // (revision14_additions.rs)
-    (13, &FrameSettings::DESC, "reserved", U32, 43, 344),
+    // (revision14_additions.rs), revision 15 four (revision15_additions.rs)
+    (13, &FrameSettings::DESC, "reserved", U32, 39, 360),
 ];
 
 /// Every constant revision 11 added: number, name, value.
@@ -455,8 +455,10 @@ fn every_new_table_has_its_id_kind_and_columns() {
         // in the declarations' order, at its id
         assert_eq!(FAMILY.tables[id as usize - 1].name, d.name, "{label}");
     }
-    // #14: 31 tables, the last id `Diagnostics.rows_live` and `rows_live_high` count
-    assert_eq!(FAMILY.tables.len(), 31);
+    // #14: 31 tables, the last id `Diagnostics.rows_live` and `rows_live_high` count (and revision 15's, which
+    // `rows_live_top` counts: revision15_additions.rs)
+    assert_eq!(FAMILY.tables[30].id, 31);
+    assert_eq!(FAMILY.tables.len(), 31 + 1);
     // the agent row is `render/crowds/layout.ts`' 32 bytes
     assert_eq!(CrowdAgent::DESC.columns.iter().map(|c| c.stride()).sum::<u32>(), 32);
 }
@@ -564,18 +566,17 @@ fn every_new_record_field_is_at_its_offset() {
 fn the_records_grow_at_their_ends_and_frame_settings_keep_their_stride() {
     // #11 and #12 appended: Diagnostics from 200 bytes to 248, Capacities from 96 to 140; #6 and #13 took eight of
     // the settings' reserved words, so the payload is still 512 bytes (revision 12 appended four words to
-    // Diagnostics: revision12_additions.rs; revision 14 one: revision14_additions.rs)
-    assert_eq!(Diagnostics::STRIDE, 248 + 16 + 4);
-    assert_eq!(Capacities::STRIDE, 140);
+    // Diagnostics: revision12_additions.rs; revision 14 one: revision14_additions.rs; revision 15 sixteen, and one to
+    // Capacities: revision15_additions.rs)
+    assert_eq!(Diagnostics::STRIDE, 248 + 16 + 4 + 64);
+    assert_eq!(Capacities::STRIDE, 140 + 4);
     assert_eq!(FrameSettings::STRIDE, 520);
     let defines = c_defines();
     assert_eq!(
         c_check::value(&defines, "RENDER_DIAGNOSTICS_STRIDE"),
-        248 + 16 + 4
+        248 + 16 + 4 + 64
     );
-    assert_eq!(c_check::value(&defines, "RENDER_CAPACITIES_STRIDE"), 140);
-    assert_eq!(Diagnostics::DESC.fields.last(), Some(&"buffers_live"));
-    assert_eq!(Capacities::DESC.fields.last(), Some(&"lightmaps"));
+    assert_eq!(c_check::value(&defines, "RENDER_CAPACITIES_STRIDE"), 140 + 4);
     assert_eq!(336 + 45 * 4, 4 + 512);
     // the fields before them stand where revision 10 left them
     let at = |d: &myco_wire::RecordDesc, name: &str| {
@@ -597,7 +598,7 @@ fn the_records_grow_at_their_ends_and_frame_settings_keep_their_stride() {
         ..Diagnostics::default()
     };
     let bytes = diagnostics.encode();
-    assert_eq!(bytes.len(), 248 + 16 + 4);
+    assert_eq!(bytes.len(), 248 + 16 + 4 + 64);
     for (k, at) in (200..232).step_by(4).enumerate() {
         assert_eq!(&bytes[at..at + 4], &(k as u32 + 1).to_le_bytes(), "byte {at}");
     }
@@ -627,7 +628,7 @@ fn the_records_grow_at_their_ends_and_frame_settings_keep_their_stride() {
     assert_eq!(&bytes[324..328], &0.5f32.to_le_bytes());
     assert_eq!(FrameSettings::decode(&bytes), Ok(settings));
     // every new field defaults to 0: what today's frame does
-    assert_eq!(Capacities::default().encode()[96..], [0; 44]);
+    assert_eq!(Capacities::default().encode()[96..140], [0; 44]);
     assert_eq!(Diagnostics::default().encode()[200..248], [0; 48]);
 }
 

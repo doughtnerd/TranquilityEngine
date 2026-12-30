@@ -185,11 +185,13 @@ fn frame_settings_keep_their_stride_and_take_reserved_words() {
         ("overlay_range_count", 244),
         ("occluder_budget", 248),
         ("lod_first_level", 252),
-        ("tier_flags", 253),
+        // (`tier_flags` was here, a u8, until revision 15 widened it at 258)
+        ("many_lights", 253),
         ("occlusion_buffer", 254),
         ("occlusion_views", 255),
         ("particle_quality", 256),
         ("reserved_bytes", 257),
+        ("tier_flags", 258),
         ("fog_light", 260),
         // revision 8 took the next word (revision8_additions.rs)
         ("palette_bytes", 276),
@@ -201,12 +203,14 @@ fn frame_settings_keep_their_stride_and_take_reserved_words() {
         ("texture_anisotropy", 328),
         // and revision 14 two more (revision14_additions.rs)
         ("fade_time", 336),
-        ("reserved", 344),
+        // and revision 15 four more (revision15_additions.rs)
+        ("environment_image", 344),
+        ("reserved", 360),
     ] {
         assert_eq!(at(d, name), offset, "{name}");
     }
     let reserved = d.fields.iter().position(|f| *f == "reserved").unwrap();
-    assert_eq!(344 + d.lanes(reserved) * 4, 4 + 512);
+    assert_eq!(360 + d.lanes(reserved) * 4, 4 + 512);
     let settings = FrameSettings {
         lod_bias: 1.25,
         shadow_distance: 1.0e5,
@@ -225,9 +229,9 @@ fn the_records_grow_after_their_last_field() {
     let c = &Capacities::DESC;
     assert_eq!(at(c, "overlay_ranges"), 84);
     assert_eq!((at(c, "lod_groups"), at(c, "palette_joints")), (88, 92));
-    // revision 11 appended eleven capacities after them (revision11_additions.rs)
+    // revision 11 appended eleven capacities after them (revision11_additions.rs), revision 15 one
     assert_eq!(at(c, "skin_instances"), 96);
-    assert_eq!(Capacities::STRIDE, 96 + 44);
+    assert_eq!(Capacities::STRIDE, 96 + 44 + 4);
 
     let d = &Diagnostics::DESC;
     assert_eq!(at(d, "packets_merged"), 112);
@@ -239,8 +243,9 @@ fn the_records_grow_after_their_last_field() {
     assert_eq!(at(d, "shaders_made"), 196);
     // revision 11 appended its counters after it (revision11_additions.rs)
     assert_eq!(at(d, "gpu_culled_instances"), 200);
-    // and revision 12 four words after those (revision12_additions.rs), revision 14 one (revision14_additions.rs)
-    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16 + 4);
+    // and revision 12 four words after those (revision12_additions.rs), revision 14 one (revision14_additions.rs) and
+    // revision 15 sixteen (revision15_additions.rs)
+    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16 + 4 + 64);
 
     let p = &PlanSummary::DESC;
     assert_eq!(at(p, "pass_us"), 68);

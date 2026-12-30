@@ -19,7 +19,7 @@
 //! - The frame section: a `PacketSection` with `table = 0`, flagged `WHOLE`, then the page's `Capacities` and
 //!   `FrameSettings` records ([`CAPACITIES_AT`], [`SETTINGS_AT`]).
 //! - For each row table (1 to 5, then 14 to 16, the LOD groups' 19 and layout revision 11's object kinds' 21, 23 to 26,
-//!   28, 30 and 31: the scene's `ROW_TABLE_IDS`, in that order),
+//!   28, 30 and 31, and revision 15's decals' 32: the scene's `ROW_TABLE_IDS`, in that order),
 //!   sections of written rows: the `PacketSection`, `row_index: u32[rows]`,
 //!   `dirty: u8[rows]` padded to 4, then for each column of `column_mask`, in declaration order, `rows` values padded
 //!   to 4. The rows of one section share one dirty mask, so a table has a section for each mask written, and a

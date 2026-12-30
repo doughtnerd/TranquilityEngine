@@ -46,6 +46,14 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
             "QueryRect",
             "DownGrid",
             "DrawLogEntry",
+            // revision 15
+            "SkyValues",
+            "CloudValues",
+            "AmbientOcclusion",
+            "VirtualShadows",
+            "GlobalIllumination",
+            "CookieRect",
+            "IesProfile",
         ]
     );
     for (i, r) in FAMILY.records.iter().enumerate() {
@@ -95,6 +103,8 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
             ("TerrainPatch", 29),
             ("TerrainDetail", 30),
             ("Lightmap", 31),
+            // revision 15
+            ("Decal", 32),
         ]
     );
     for t in FAMILY.tables {
@@ -291,8 +301,9 @@ fn the_generated_strides_are_the_truth() {
     // R34: a record is its 4-byte header and its payload, rounded up to its widest field (8 with an f64).
     assert_eq!(
         Capacities::STRIDE,
-        96 + 44,
-        "4 + 64, revision 6's five table capacities (20) and revision 7's two (8); revision 11's eleven (44)"
+        96 + 44 + 4,
+        "4 + 64, revision 6's five table capacities (20) and revision 7's two (8); revision 11's eleven (44); \
+         revision 15's one (4)"
     );
     assert_eq!(
         PlanSummary::STRIDE,
@@ -304,7 +315,7 @@ fn the_generated_strides_are_the_truth() {
         520,
         "4, padding to 8, and 512 payload bytes"
     );
-    assert_eq!(Capacities::DESC.stride, 140);
+    assert_eq!(Capacities::DESC.stride, 144);
     // PacketHeader: a 4-byte header, then 24 bytes of payload.
     assert_eq!(render_abi::PacketHeader::STRIDE, 28);
 }
@@ -398,13 +409,13 @@ fn the_proof_records_have_the_strides_the_layouts_give() {
     assert_eq!(Error::STRIDE, 16, "4 + 1, padded to 2, 2, 4, 4: 12");
     assert_eq!(
         Diagnostics::STRIDE,
-        200 + 48 + 16 + 4,
+        200 + 48 + 16 + 4 + 64,
         "4 + 128 payload, revision 6's rows_live_high (64) and revision 7's shaders_made (4); revision 11's eight \
          kind counters (32) and four reserved words (16), which revision 12 named, appending four more (16); \
-         revision 14's buffers_live (4)"
+         revision 14's buffers_live (4) and revision 15's rows_live_top (64)"
     );
     // R45: a slot of `rows_live` for each table id, in the reserved space, so the payload is still 128 B; revision 6
-    // appended `rows_live_high` for the ids from 16.
+    // appended `rows_live_high` for the ids from 16 and revision 15 `rows_live_top` for those from 32.
     let d = &Diagnostics::DESC;
     let rows_live = d.fields.iter().position(|f| *f == "rows_live").unwrap();
     assert_eq!(d.lanes(rows_live), 16);
@@ -414,10 +425,12 @@ fn the_proof_records_have_the_strides_the_layouts_give() {
         .position(|f| *f == "rows_live_high")
         .unwrap();
     assert_eq!(d.lanes(high), 16);
+    let top = d.fields.iter().position(|f| *f == "rows_live_top").unwrap();
+    assert_eq!(d.lanes(top), 16);
     assert!(FAMILY
         .tables
         .iter()
-        .all(|t| t.id < d.lanes(rows_live) + d.lanes(high)));
+        .all(|t| t.id < d.lanes(rows_live) + d.lanes(high) + d.lanes(top)));
     assert_eq!(RingHeader::STRIDE, 20, "4 + 16");
     assert_eq!(
         RingHeader::DESC.fields,
@@ -476,13 +489,16 @@ fn frame_settings_offsets() {
     assert_eq!(at("texture_mip_bias"), 332);
     // revision 14 took two more, from 336: a double
     assert_eq!(at("fade_time"), 336);
-    assert_eq!(at("reserved"), 344);
+    // revision 15 took four more, from 344
+    assert_eq!(at("environment_image"), 344);
+    assert_eq!(at("frame_record_bytes"), 356);
+    assert_eq!(at("reserved"), 360);
     assert_eq!(
         d.lanes(d.fields.iter().position(|f| *f == "reserved").unwrap()),
-        43
+        39
     );
-    // 344 + 43 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
-    assert_eq!(344 + 43 * 4, 4 + 512);
+    // 360 + 39 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
+    assert_eq!(360 + 39 * 4, 4 + 512);
     assert_eq!(FrameSettings::STRIDE, 520);
 }
 
@@ -544,6 +560,8 @@ fn the_records_round_trip_and_default_to_zero() {
         terrain_patches: 32,
         terrain_details: 33,
         lightmaps: 34,
+        // revision 15's, 32
+        decals: 35,
     };
     assert_eq!(Capacities::decode(&capacities.encode()), Ok(capacities));
     assert_eq!(Capacities::default().drawables, 0);
@@ -561,8 +579,8 @@ fn the_records_round_trip_and_default_to_zero() {
         ..FrameSettings::default()
     };
     // the last reserved word (revision 7 took 13 of revision 6's 73, revision 8 one more, revision 10 four, revision
-    // 11 eight, revision 12 two, revision 14 two)
-    settings.reserved[42] = 0xFFFF_FFFF;
+    // 11 eight, revision 12 two, revision 14 two, revision 15 four)
+    settings.reserved[38] = 0xFFFF_FFFF;
     settings.fog_color = [0.7, 0.75, 0.8, 0.0];
     settings.height_fog = [0.05, -12.5, 0.2, 0.0];
     let bytes = settings.encode();
@@ -618,9 +636,10 @@ fn flag_bits_are_the_ones_the_plan_names() {
     assert_eq!(render_abi::tables::batch_flags::GPU_CULLED, 1 << 7);
     assert_eq!(render_abi::tables::batch_flags::IMPOSTOR, 1 << 8);
     assert_eq!(render_abi::tables::batch_flags::HOST_CASTS, 1 << 9);
-    // revision 11 adds INDIRECT (10)
+    // revision 11 adds INDIRECT (10), revision 15 REFUSES_DECALS (11)
     assert_eq!(render_abi::tables::batch_flags::INDIRECT, 1 << 10);
-    assert_eq!(render_abi::tables::batch_flags::DESC.bits.len(), 11);
+    assert_eq!(render_abi::tables::batch_flags::REFUSES_DECALS, 1 << 11);
+    assert_eq!(render_abi::tables::batch_flags::DESC.bits.len(), 12);
     assert_eq!(render_abi::tables::caster_flags::CUTOUT, 1 << 4);
     assert_eq!(render_abi::tables::caster_flags::CLUSTERED, 1 << 5);
     assert_eq!(render_abi::tables::caster_flags::DESC.bits.len(), 6);

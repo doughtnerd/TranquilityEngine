@@ -197,6 +197,32 @@
 //! `Diagnostics.reserved_kinds` is its first two words (the clusters' shadow counters, ruling R141, read by index as
 //! before). `FrameSettings` keeps its 520 bytes; `Diagnostics` grows by a word after its last field.
 //!
+//! **Revision 15** (milestone CM4's task S2, `docs/plans/2026-12-core-frame-cm4.md`; `layouts.md` section 26 lists it
+//! whole, with the TypeScript source of every field) adds what milestone CM4's lighting writes across the boundary.
+//! Nothing reads it yet: a consumer comes with its own task, and a host that writes none of it writes zeros, each of
+//! which says "off".
+//!
+//! - **The decal table** ([`Decal`], id 32) and its count, `Capacities.decals`; `Diagnostics.rows_live_top` counts the
+//!   live rows of the tables from id 32.
+//! - **The probe's capture:** `Probe.capture_slot`, `resolution` and `prefilter_version`.
+//! - **The frame's:** `tier_flags` is a `u16` with bits for ambient occlusion, virtual shadows and global illumination;
+//!   `environment_image` and `environment_prefilter_version`, with `environment_flags::STUDIO`; `cookie_atlas_size`;
+//!   and `frame_record_bytes`, the bytes of the frame records that follow the settings.
+//! - **The frame records** ([`SkyValues`], [`CloudValues`], [`AmbientOcclusion`], [`VirtualShadows`],
+//!   [`GlobalIllumination`]): values there is one of, that a frame with no sky or no such effect does not send. How they
+//!   follow the settings is `FrameSettings.frame_record_bytes`'s text.
+//! - **The light atlases' records:** [`CookieRect`] and [`IesProfile`], which `Light.cookie` and `Light.ies` name.
+//! - **Texture formats and kinds** for `texture_alloc`'s `fmt` ([`texture_format`], [`texture_kind`]), refused until
+//!   the core's texture table takes them.
+//! - `batch_flags::REFUSES_DECALS` (the review's K76): the drawable's flags and columns are full.
+//! - `FrameSettings.many_lights`: the quality the sampled lights run at.
+//! - Names for the clusters' two shadow counters, `Diagnostics.cluster_shadow_instances` and
+//!   `cluster_shadow_layers`, where they were the last two words of `reserved_kinds`.
+//!
+//! Every table's columns, and every field but one, keep the name, type and place revision 14 gave them. The one is
+//! `FrameSettings.tier_flags`: a `u16` cannot stand at its odd offset 253, so it moved to 258, in what were reserved
+//! bytes, and 253 holds `many_lights`, the quality the lights are sampled at.
+//!
 //! **Every table is held by the scene** (seam T3 gave it tables 14 to 18, revision 7 adds 19 and 20): its memory is
 //! the scene module's, sized by `frame_begin` from the capacities (R38).
 //!
@@ -426,8 +452,9 @@ wire_flags! {
 }
 
 wire_flags! {
-    /// Revision 7. Bits of `FrameSettings.tier_flags`: the quality tier's switches the stages read.
-    pub mod tier_flags: u8 {
+    /// Revision 7. Bits of `FrameSettings.tier_flags`: the quality tier's switches the stages read (a `u8` until
+    /// revision 15, which gave them a `u16` for the bits past 7).
+    pub mod tier_flags: u16 {
         /// `lodCrossfade`: level changes may crossfade (read with `frame_flags::LOD_SELECT`).
         LOD_CROSSFADE = 0;
         /// The tier draws contact shadows (`Light.contactShadows` takes effect).
@@ -440,6 +467,63 @@ wire_flags! {
         /// filters with PCSS (`render/lights/lightRules.ts`' `shadowFilterFor`); clear, every light with PCF. Read by
         /// task F8 and the colour pass's receiver on a core frame.
         SOFT_SHADOWS = 4;
+        /// Revision 15. The tier runs ambient occlusion (`core/graphics.ts`' `postProcessing` with
+        /// `ambientOcclusion` not `off`): a view darkens its indirect light where an [`AmbientOcclusion`] record says
+        /// how (ruling R163). Not `frame_flags::OCCLUSION`, which is occlusion culling.
+        AMBIENT_OCCLUSION = 5;
+        /// Revision 15. The tier's shadows are virtual shadow maps (`core/graphics.ts`' `virtualShadows` with
+        /// `shadows` `medium` or above, `render/lights/virtualShadowRules.ts`' `virtualShadowTier`), as the frame's
+        /// [`VirtualShadows`] record sizes them.
+        VIRTUAL_SHADOWS = 6;
+        /// Revision 15. Dynamic global illumination runs (`core/graphics.ts`' `globalIllumination` not `off`, in a
+        /// scene that does not ask for its bake: `render/gi/giRules.ts`' `giRules`), as the frame's
+        /// [`GlobalIllumination`] record sizes it.
+        GLOBAL_ILLUMINATION = 7;
+    }
+}
+
+wire_flags! {
+    /// Revision 15. Bits of `Decal.flags` (`render/decals.ts`' `DecalLook` and `DecalBatch`).
+    pub mod decal_flags: u16 {
+        /// The row holds a decal.
+        LIVE = 0;
+        /// The decal shows: its component is enabled, its node active and its material loaded. A row that is not
+        /// keeps its handle.
+        ENABLED = 1;
+        /// An alpha decal changes the surface's colour (`DecalLook.affects.albedo`). Unread for the other blends.
+        AFFECTS_ALBEDO = 2;
+        /// An alpha decal changes the surface's normal (`affects.normal`).
+        AFFECTS_NORMAL = 3;
+        /// An alpha decal changes the surface's metalness, roughness and ambient occlusion (`affects.mask`).
+        AFFECTS_MASK = 4;
+    }
+}
+
+wire_flags! {
+    /// Revision 15. Bits of `SkyValues.flags` (`sky/skyFormat.ts`' `SkySettings`).
+    pub mod sky_flags: u16 {
+        /// The World has a procedural sky (its Environment's map is a `*.sky.json`). Clear: the record says nothing.
+        LIVE = 0;
+        /// `mode` is `gradient`: the three gradient colours, not the atmosphere's integral.
+        GRADIENT = 1;
+        /// `physicalUnits`: the sky's radiance is in nits (`unit_scale` times the unitless values), its air scatters
+        /// more than once and has an ozone layer (ADR 0686, 0727), and its clouds' ambient light is the sky's own
+        /// (ADR 0725).
+        PHYSICAL = 2;
+        /// `lighting.bake`: the sky lights the scene as its environment, baked to a cube of `bake_size` when
+        /// `bake_version` changes. Clear: the environment stays the studio room's or the image's.
+        BAKE = 3;
+    }
+}
+
+wire_flags! {
+    /// Revision 15. Bits of a layer's `CloudValues.layer_flags` (`sky/skyFormat.ts`' `SkyCloudLayer`).
+    pub mod cloud_layer_flags: u8 {
+        /// The layer draws (`enabled`).
+        ENABLED = 0;
+        /// `type` is `volumetric`: a shell between `bottom` and `top`, marched where `CloudValues.view_steps` is not
+        /// 0, else drawn flat with its shadow on the sun kept (ADR 0689, 0713). Clear: flat noise on the dome.
+        VOLUMETRIC = 1;
     }
 }
 
@@ -496,6 +580,10 @@ wire_flags! {
         SKYBOX = 0;
         /// Bounced light comes from the bake on every tier (`Environment.indirectLighting` is `baked`).
         BAKED_INDIRECT = 1;
+        /// Revision 15. The built-in studio room lights the scene (`render/studioRoom.ts`; a World with no
+        /// Environment, or one whose `map` is empty): the core makes, prefilters and projects it itself. Read with
+        /// `environment_image` 0; clear with 0, the core has no environment light.
+        STUDIO = 2;
     }
 }
 
@@ -644,6 +732,11 @@ wire_flags! {
         /// indirect, from the arguments the GPU cull writes (one indexed draw's arguments a submesh, its instance count
         /// the cull's), not from a CPU range. Clear: drawn from its range, as before.
         INDIRECT = 10;
+        /// Revision 15 (the review's K76). Its renderer takes no decals (`MeshRenderer.receiveDecals` is false), so
+        /// its surfaces keep the geometry pass's decal bit clear and it never draws as clusters. A batch's bit
+        /// because the drawable's sixteen are taken; a batch that instances several renderers holds those of one
+        /// answer alone. Clear: decals are received, as its material says.
+        REFUSES_DECALS = 11;
     }
 }
 
@@ -1071,7 +1164,139 @@ pub mod texture_format {
     /// `texture_alloc`'s `mips` for the full chain, made by the core on the GPU from level 0; `n` above it: `n` levels
     /// the host writes.
     pub const GENERATE_MIPS: u32 = 0;
+    // Revision 15 (milestone CM4): what an environment's image, a probe's baked cube and a compressed texture are held
+    // in. `texture_alloc` answers 0 for each until the core's texture table takes it, as for any number it does not
+    // know. The compressed ones are 4 × 4 blocks and need the device's feature (BC, ETC2, ASTC).
+    /// Revision 15. `rgba16float`: light, four halves a texel (an environment's cube).
+    pub const RGBA16_FLOAT: u32 = 3;
+    /// Revision 15. `rgba32float`: an image decoded to floats and not yet filtered (no filtering on every device).
+    pub const RGBA32_FLOAT: u32 = 4;
+    /// Revision 15. `rgb9e5ufloat`: light with a shared exponent, one word a texel, never rendered to.
+    pub const RGB9E5_FLOAT: u32 = 5;
+    /// Revision 15. `rg11b10ufloat`: light without alpha, one word a texel.
+    pub const RG11B10_FLOAT: u32 = 6;
+    /// Revision 15. `bc1-rgba-unorm`.
+    pub const BC1: u32 = 16;
+    /// Revision 15. `bc1-rgba-unorm-srgb`.
+    pub const BC1_SRGB: u32 = 17;
+    /// Revision 15. `bc3-rgba-unorm`.
+    pub const BC3: u32 = 18;
+    /// Revision 15. `bc3-rgba-unorm-srgb`.
+    pub const BC3_SRGB: u32 = 19;
+    /// Revision 15. `bc4-r-unorm`.
+    pub const BC4: u32 = 20;
+    /// Revision 15. `bc5-rg-unorm`: a normal map's two channels.
+    pub const BC5: u32 = 21;
+    /// Revision 15. `bc6h-rgb-ufloat`: light.
+    pub const BC6H: u32 = 22;
+    /// Revision 15. `bc7-rgba-unorm`.
+    pub const BC7: u32 = 23;
+    /// Revision 15. `bc7-rgba-unorm-srgb`.
+    pub const BC7_SRGB: u32 = 24;
+    /// Revision 15. `etc2-rgb8unorm`.
+    pub const ETC2_RGB: u32 = 32;
+    /// Revision 15. `etc2-rgb8unorm-srgb`.
+    pub const ETC2_RGB_SRGB: u32 = 33;
+    /// Revision 15. `etc2-rgba8unorm`.
+    pub const ETC2_RGBA: u32 = 34;
+    /// Revision 15. `etc2-rgba8unorm-srgb`.
+    pub const ETC2_RGBA_SRGB: u32 = 35;
+    /// Revision 15. `eac-r11unorm`.
+    pub const EAC_R11: u32 = 36;
+    /// Revision 15. `eac-rg11unorm`.
+    pub const EAC_RG11: u32 = 37;
+    /// Revision 15. `astc-4x4-unorm`.
+    pub const ASTC_4X4: u32 = 48;
+    /// Revision 15. `astc-4x4-unorm-srgb`.
+    pub const ASTC_4X4_SRGB: u32 = 49;
 }
+
+/// Revision 15. What a texture of `texture_alloc` is, OR-ed into its `fmt` above the format's 16 bits
+/// (`TEXTURE_KIND_*` in `CONSTS`). 0 is what every texture was before: 2D, or a 2D array where `depth` is above 1. The
+/// call keeps its five arguments, and a module that does not know a kind refuses it as a format it does not know.
+pub mod texture_kind {
+    /// A 2D texture; with `depth` above 1, an array of `depth` layers.
+    pub const D2: u32 = 0;
+    /// A cube: square, `depth` 6 (or 6 a cube of an array of cubes), the faces +X, -X, +Y, -Y, +Z, -Z.
+    pub const CUBE: u32 = 1 << 16;
+    /// A 3D texture, `depth` texels deep.
+    pub const D3: u32 = 2 << 16;
+    /// The bits the kind is in.
+    pub const MASK: u32 = 0xffff << 16;
+}
+
+/// Revision 15. Values of `Decal.blend` (`render/decals.ts`' `DecalBlend`). `DECAL_BLEND_*` in `CONSTS`.
+pub mod decal_blend {
+    /// Changes the surface before it is lit (ADR 0785 section 6).
+    pub const ALPHA: u8 = 0;
+    /// Darkens the surface; unlit.
+    pub const MULTIPLY: u8 = 1;
+    /// Adds light; unlit.
+    pub const ADDITIVE: u8 = 2;
+}
+
+/// Revision 15. Values of `CookieRect.projection` (`render/lights/cookieRows.ts`' `COOKIE_KINDS`): how a light projects
+/// the cookie, which is how the rectangle's texels and border are made. `COOKIE_PROJECTION_*` in `CONSTS`.
+pub mod cookie_projection {
+    /// None: the row holds no cookie.
+    pub const NONE: u8 = 0;
+    /// A spot light's, through its cone; clamped at its border.
+    pub const SPOT: u8 = 1;
+    /// A point light's: a cube image drawn as one octahedral square.
+    pub const POINT: u8 = 2;
+    /// A directional light's, tiled over its plane; its border wraps.
+    pub const DIRECTIONAL: u8 = 3;
+    /// A rectangle area light's: its mips are filtered for the light's textured lookup.
+    pub const AREA: u8 = 4;
+}
+
+/// Revision 15. Values of `GlobalIllumination.gather` (`render/gi/giRules.ts`' `GatherMode`). `GI_GATHER_*` in `CONSTS`.
+pub mod gi_gather {
+    /// `worldProbes`: no gather a camera; surfaces read the world probes.
+    pub const WORLD_PROBES: u8 = 0;
+    /// `screenProbes`: probes on the screen's grid.
+    pub const SCREEN_PROBES: u8 = 1;
+    /// `adaptiveProbes`: the grid's and adaptive ones.
+    pub const ADAPTIVE_PROBES: u8 = 2;
+}
+
+/// Revision 15. Values of `GlobalIllumination.reflection_rays` (`render/gi/giRules.ts`' `ReflectionRays`).
+/// `GI_REFLECTION_RAYS_*` in `CONSTS`.
+pub mod gi_reflection_rays {
+    /// `off`: no traced reflections.
+    pub const OFF: u8 = 0;
+    /// `quarter`: one ray per 2 × 2 pixels.
+    pub const QUARTER: u8 = 1;
+    /// `full`: one ray a pixel.
+    pub const FULL: u8 = 2;
+}
+
+/// Revision 15. Values of `FrameSettings.many_lights` (`core/graphics.ts`' `ScreenEffectQuality`, the tier's
+/// `manyLights`). `MANY_LIGHTS_*` in `CONSTS`.
+pub mod many_lights {
+    /// `off`: every light in reach is worked out, none sampled.
+    pub const OFF: u8 = 0;
+    /// `low`.
+    pub const LOW: u8 = 1;
+    /// `medium`.
+    pub const MEDIUM: u8 = 2;
+    /// `high`.
+    pub const HIGH: u8 = 3;
+}
+
+/// Revision 15. Values of `VirtualShadows.raster_clip` (`render/lights/virtualShadowRules.ts`' `VsmRasterClip`).
+/// `VSM_RASTER_CLIP_*` in `CONSTS`.
+pub mod vsm_raster_clip {
+    /// `discard`: the page's edges are cut in the fragment shader.
+    pub const DISCARD: u8 = 0;
+    /// `clipDistances`: by the device's clip distances.
+    pub const CLIP_DISTANCES: u8 = 1;
+}
+
+/// Revision 15. The relative intensities of an [`IesProfile`] (`render/lights/ies.ts`' `IES_SPOT_SAMPLES`).
+pub const IES_SAMPLES: u32 = 180;
+/// Revision 15. The cloud layers a sky draws (`sky/skyFormat.ts`' `MAX_CLOUD_LAYERS`).
+pub const CLOUD_LAYERS_MOST: u32 = 2;
 
 /// Revision 9. Values of `View.tone_curve`: the curve the view's tone map draws with (`TONE_CURVE_*` in `CONSTS`).
 /// Babylon's `TONE_MAPPING_CODE` (`src/engine/render/babylon/finishShader.ts:48`), the tone map shader's
@@ -2411,12 +2636,14 @@ wire_columns! {
         /// Depth bias, normal bias, softness (0 hard to 1), and a directional light's shadowed distance in metres
         /// (`Light.shadowArea`).
         dirty shadow_params:  [f32; 4] @ Ts, loop(shadows), group(ALL);
-        /// The import slot of the light's cookie texture (`seam_texture_import`, the host's `ImportSlots` table, task
-        /// B20); 0: none.
+        /// The light's cookie: its rectangle's row in the cookie atlas (`CookieRect.row`) plus one; 0: none, and so
+        /// does a row whose rectangle is not placed. (The text said an import slot until revision 15; no writer had
+        /// written one and no reader read one. An area light's cookie is here as well: it needs no other column.)
         dirty cookie:         u32      @ Ts, loop(upload), group(ALL);
         /// A directional light's cookie tiling: metres one repeat covers (x, y), then its offset in metres (z, w).
         dirty cookie_tiling:  [f32; 4] @ Ts, loop(upload), group(ALL);
-        /// The host's photometric profile for a spot light: its row in the host's IES atlas plus one; 0: none.
+        /// The host's photometric profile for a spot light: its row in the host's IES atlas (since revision 15 an
+        /// `IesProfile.row`) plus one; 0: none.
         dirty ies:            u32      @ Ts, loop(upload), group(ALL);
         /// How strongly the light lights volumetric fog, times its intensity; 0 keeps it out of the fog.
         dirty volumetric:     f32      @ Ts, loop(upload), group(ALL);
@@ -2456,12 +2683,27 @@ wire_columns! {
         /// Strength of the reflections (1 unchanged).
         dirty intensity:      f32      @ Ts, loop(upload), group(ALL);
         /// The import slot of the probe's capture (a cube, a planar reflection, a volume's atlas; the host's
-        /// `ImportSlots` table, task B20); 0: not captured yet.
+        /// `ImportSlots` table, task B20); 0: not captured yet. On a frame the core draws (revision 15, task D13b) it
+        /// is a `TextureId`, as a lightmap's are: a baked probe's cube or a volume's atlas; 0 for a probe the core
+        /// captures (`capture_slot`).
         dirty texture:        u32      @ Ts, loop(upload), group(ALL);
         /// Bumped by TypeScript when the capture changes.
         dirty version:        u32      @ Ts, loop(upload), group(ALL);
         /// The ECS entity id of the probe's node (the TypeScript side owns it).
         cold  owner:          u32      @ Ts, group(ALL);
+        // Revision 15 (milestone CM4, task D13b): the captures the core makes and filters itself (ruling R164).
+        /// Revision 15, appended. The slot of the core's live captures the probe draws into, plus one: a cube for a
+        /// reflection probe, a layer for a planar one. 0: the core captures nothing for it (a baked probe, whose
+        /// cube is `texture`; a probe volume; a hybrid frame). With a slot, a change of `version` asks for a capture
+        /// (`ReflectionProbe.capture()`, a move, a load), and `REALTIME` for one every frame.
+        dirty capture_slot:  u16      @ Ts, loop(upload), group(ALL);
+        /// Revision 15. Texels a side of the capture's faces: the tier's `reflectionProbes` through
+        /// `render/probeBoxes.ts`' `PROBE_RESOLUTION` (128, 256 or 512); 0: probes are off, no capture.
+        dirty resolution:     u16      @ Ts, loop(upload), group(ALL);
+        /// Revision 15. The version of `texture`'s texels to prefilter by GGX: the host adds one when it has written
+        /// others, and the core filters once a version. 0: `texture` is filtered as it comes (a baked `.env`) or
+        /// there is none. A live capture (`capture_slot`) is filtered whenever it is drawn, whatever this holds.
+        dirty prefilter_version: u32   @ Ts, loop(upload), group(ALL);
     }
     dirty_groups { ALL }
 }
@@ -2934,6 +3176,52 @@ wire_columns! {
     dirty_groups { ALL }
 }
 
+wire_columns! {
+    /// Revision 15 (task D15a; ADR 0395, 0785 section 6). The decal table (id 32): one row a decal, a
+    /// `DecalProjector`'s or a spawned 3D decal's (`plugins/decals/runtime/decalRenderer.ts`), a box that projects its
+    /// material along its +Z. `Capacities.decals` rows. The core derives the box's inverse and its bounds from
+    /// `world`, and how far a decal has faded with distance from each view's eye. A 2D decal is a layered quad and no
+    /// row here. No decal is on a layer: every camera draws them all (`babylon/decals.ts`), so there is no mask.
+    pub table Decal: family(RENDER, RENDER_VERSION), id(32), rows(u32), align(16) {
+        /// Bit set of `decal_flags`: live, enabled, what an alpha decal affects.
+        hot   flags:          u16       @ Ts, loop(decals), group(ALL);
+        /// One of `decal_blend`: 0 alpha, 1 multiply, 2 additive (`DecalLook.blend`).
+        hot   blend:          u8        @ Ts, loop(decals), group(ALL);
+        /// The unit cube (-0.5 to 0.5) to origin-relative metres: the node's matrix times the projector's `pivot` and
+        /// `size`. Column-major, left-handed, as `Drawable.world`. One with no inverse draws nothing.
+        hot   world:          [f32; 16] @ Ts, loop(decals), group(ALL), align(64);
+        /// Metres from a view's eye to the box's centre past which the view does not draw it
+        /// (`DecalProjector.drawDistance`); 0: no limit (a spawned decal; the host clears `ENABLED` for a projector
+        /// whose own distance is 0).
+        hot   draw_distance:  f32       @ Ts, loop(decals), group(ALL);
+        /// Metres before `draw_distance` over which it fades out (`fadeRange`); 0: none, it stops at the distance.
+        hot   fade_range:     f32       @ Ts, loop(decals), group(ALL);
+        /// Among overlapping decals the higher draws on top (`order`; any number from -1e9 to 1e9, not only a whole
+        /// one); equal ones in row order.
+        hot   order:          f32       @ Ts, loop(decals), group(ALL);
+        /// The material row it projects (a handle): the built-in decal material's texture, normal map, mask map,
+        /// roughness and metalness are that row's, as a material asset's are. 0: the default material.
+        hot   material:       u32       @ Ts, loop(decals), group(ALL);
+        /// r, g, b: what the material's colour is multiplied by, linear by the exact sRGB curve (ruling R131); a: its
+        /// opacity, 0 to 1 (`color.a` times `opacity`, times a spawned decal's own fade in time). 0 shows nothing.
+        dirty color:          [f32; 4]  @ Ts, loop(upload), group(ALL);
+        /// The texture across the box: its scale (x, y), then its offset (z, w), in UV units.
+        dirty uv:             [f32; 4]  @ Ts, loop(upload), group(ALL);
+        /// The cosines of the angles between a surface's normal and the projection where it starts to fade and where
+        /// it is gone (`angleFade`, radians, through `cos`): the second is less than the first.
+        dirty angle_fade:     [f32; 2]  @ Ts, loop(upload), group(ALL);
+        /// The soft edges, as fractions of the box: each side's width (0 to 0.5), the height from the bottom and from
+        /// the top (0 to 1); 0: a hard edge (`edgeFade`, ADR 0775).
+        dirty edge_fade:      [f32; 3]  @ Ts, loop(upload), group(ALL);
+        /// How much of an alpha decal's normal replaces the surface's, 0 to 1 (`normalBlend`). Read with
+        /// `AFFECTS_NORMAL`.
+        dirty normal_blend:   f32       @ Ts, loop(upload), group(ALL);
+        /// The ECS entity id of the projector's node (the TypeScript side owns it); 0: a spawned decal.
+        cold  owner:          u32       @ Ts, group(ALL);
+    }
+    dirty_groups { ALL }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Records (R34: a thing there is one of, and a ring's record). Opcode kinds follow declaration order from 1.
 
@@ -3037,8 +3325,10 @@ wire_record! {
         occluder_budget: u32,
         /// Revision 7. The tier's `lodFirstLevel`. Read with `LOD_SELECT`.
         lod_first_level: u8,
-        /// Revision 7. Bits of `tier_flags`: the tier's switches.
-        tier_flags: u8,
+        /// Revision 15. The tier's `manyLights`, one of the `MANY_LIGHTS_*` constants: what the sampled lights pass runs
+        /// at (`render/lights/manyLightRules.ts`' `MANY_LIGHTS_TIERS`, which the core holds as its own table). Read with
+        /// `tier_flags::MANY_LIGHTS`; 0: off. (The byte `tier_flags` was in until this revision widened it.)
+        many_lights: u8,
         /// Revision 7. The tier's `occlusionBuffer`, one of the `OCCLUSION_BUFFER_*` constants: 0 off, 1 low (256 ×
         /// 128), 2 high (320 × 180). Read with `OCCLUSION`.
         occlusion_buffer: u8,
@@ -3048,8 +3338,10 @@ wire_record! {
         /// Revision 7. The tier's particle quality, one of the `PARTICLE_QUALITY_*` constants: 0 high, 1 medium, 2
         /// low (low applies at most four fog volumes a view).
         particle_quality: u8,
-        /// Revision 7. Reserved, to the next word.
-        reserved_bytes: [u8; 3],
+        /// Revision 7. Reserved, to the next field (three bytes until revision 15 took two for `tier_flags`).
+        reserved_bytes: u8,
+        /// Revision 15 (revision 7's field, a `u8` at 253 until then). Bits of `tier_flags`: the tier's switches.
+        tier_flags: u16,
         /// Revision 7. The fog's light: rgb the light reaching the fog in the `lit` colour mode (0 to 1, as
         /// `fog_flags::LIT` reads it; all zero: none given, the fog's colour stays constant); w one minus the camera's
         /// `IndoorFog` share (0: outside every zone, the fog whole).
@@ -3122,9 +3414,28 @@ wire_record! {
         /// is paused and at any time scale, by a 60th of a second for a frame drawn of a World that did not step.
         /// `time` is the game's clock, which the shaders and the details' wind read. A double, as `time` is.
         fade_time: f64,
+        // Revision 15 (milestone CM4, task S2): the environment the core prefilters itself, the light cookies' atlas
+        // and the bytes of the frame records, in four of the reserved words.
+        /// Revision 15. The environment's image (`TextureId`: an equirectangular 2D texture or a cube, not
+        /// prefiltered), linear light, from which the core makes the prefiltered cube and its spherical harmonics
+        /// (the harmonics are the core's own: no field holds them). 0: no image (`environment_flags::STUDIO`, a
+        /// baked sky, or none). `environment_map` stays the hybrid frame's: a cube Babylon prefiltered.
+        environment_image: u32,
+        /// Revision 15. The version of the image's texels: the host adds one when it has written others, and the
+        /// core filters again when the image or this changes.
+        environment_prefilter_version: u32,
+        /// Revision 15. Texels a side of the cookie atlas: the tier's `cookieAtlas` (1,024, 2,048 or 4,096); 0: no
+        /// atlas, every light draws without its cookie. `CookieRect`'s texels count in it.
+        cookie_atlas_size: u32,
+        /// Revision 15. Bytes of the **frame records** that follow this record, from its end: any of `SkyValues`,
+        /// `CloudValues`, `AmbientOcclusion`, `VirtualShadows` and `GlobalIllumination`, back to back, each starting on
+        /// 8 bytes and known by its header; an `AmbientOcclusion` for each view that has one, the others once at most.
+        /// A kind that is not there is off, and a reader steps over one it does not know. They end in the args block
+        /// (`ARGS_BYTES`), and in a packet they follow the settings in its frame section. 0: none.
+        frame_record_bytes: u32,
         /// Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
-        /// revision 8 one, revision 10 four, revision 11 eight, revision 12 two, revision 14 two).
-        reserved: [u32; 43],
+        /// revision 8 one, revision 10 four, revision 11 eight, revision 12 two, revision 14 two, revision 15 four).
+        reserved: [u32; 39],
     }
 }
 
@@ -3202,6 +3513,8 @@ wire_record! {
         terrain_details: u32,
         /// Revision 11. Lightmap table rows (table 31).
         lightmaps: u32,
+        /// Revision 15, appended. Decal table rows (table 32).
+        decals: u32,
     }
 }
 
@@ -3431,11 +3744,11 @@ wire_record! {
         /// host buffer, a readback, a host pass): in a worker the page never saw the status. 0 until the worker's
         /// host passes fill it (task W12b).
         host_refusals: u32,
-        /// Revision 12, appended. Reserved for the kinds' counters a task finds it needs. Both are taken (ruling
-        /// R141, task D8b4; read by index): word 0 the cluster instances drawn into cascades, every shadow view
-        /// summed, as last read back; word 1 the cascade layers the clusters drew into in the last frame. Four words
-        /// until revision 14, which named the last two where they were (`meshes_held`, `textures_live`).
-        reserved_kinds: [u32; 2],
+        /// Revision 15 (word 0 of revision 12's `reserved_kinds`, ruling R141, task D8b4). Cluster instances drawn into
+        /// cascades, every shadow view summed (an instance once a view that takes it), as last read back.
+        cluster_shadow_instances: u32,
+        /// Revision 15 (word 1 of `reserved_kinds`). The cascade layers the clusters drew into in the last frame.
+        cluster_shadow_layers: u32,
         // Revision 14 (seam S0k; the review's K63): what is held for the host now, whatever was drawn. A host that
         // frees what it loaded reads what it read before it loaded.
         /// Revision 14 (word 2 of `reserved_kinds` since wave 3's fix round). Meshes the core holds anything for:
@@ -3448,6 +3761,9 @@ wire_record! {
         /// `buffer_free` has not freed. A buffer dies with its device, so a device replaced starts at 0. The wasm
         /// instance holds them, not the core, and writes this word itself; a core without it reports 0.
         buffers_live: u32,
+        /// Revision 15, appended. Live rows of each table from id 32, indexed by the table's id less 32: `rows_live`
+        /// holds ids 0 to 15 and `rows_live_high` 16 to 31, neither of which can grow where it stands.
+        rows_live_top: [u32; 16],
     }
 }
 
@@ -3747,6 +4063,328 @@ wire_record! {
         /// Revision 9, appended. The scissor rectangle in force at the draw, as the pass's `Command::SetScissor`
         /// gave it: x, y, width, height in pixels, from the top left. Read with `draw_log_flags::SCISSOR_SET`.
         scissor: [u32; 4],
+    }
+}
+
+// Revision 15 (milestone CM4, task S2). Five **frame records**, which follow the settings of a frame that has them
+// (`FrameSettings.frame_record_bytes`), then the two atlases' records, which a call of their consumer's task hands over
+// as `OccluderGeometry` is. Colours are linear, by the exact sRGB curve (ruling R131); directions are unit vectors in the
+// world's axes (left-handed, +Y up, +Z forward). What the core can work out is not here: matrices and their inverses, a
+// disc's cosine, day and night from the sun's height, the fog on the sky (the settings' fog fields), the sky's own
+// ambient light and the environment's harmonics (from the cubes the core bakes).
+
+wire_record! {
+    /// Revision 15 (tasks D12b, D13a). `SkyValues` (kind 26): the World's procedural sky this frame, as
+    /// `render/sky/skyUniforms.ts`' `packSkyUniforms` takes it from the sky asset (`sky/skyFormat.ts`' `SkySettings`),
+    /// the time of day (`sky/skyMath.ts`) and the quality tier. A frame record. Drawn where
+    /// `environment_flags::SKYBOX` is set, times `environment[1]`; its directions already hold the Environment's
+    /// rotation.
+    pub struct SkyValues: family(RENDER, RENDER_VERSION), kind(26) {
+        /// Bits of `sky_flags`: live, gradient, physical, bake.
+        flags: u16,
+        /// The atmosphere's steps along a view ray (`SKY_QUALITY`, by the tier's `shaderLevel`: 6, 8 or 12).
+        view_steps: u8,
+        /// Its steps along each light ray (3, 4 or 6).
+        light_steps: u8,
+        /// Real seconds (`Time.realtimeSinceStartup`): the stars' twinkle and the clouds' drift. A double, so a layer
+        /// that has blown for days still moves smoothly.
+        seconds: f64,
+        /// The octaves of a flat cloud layer's noise (3, 4 or 5).
+        cloud_octaves: u8,
+        /// Reserved.
+        reserved: u8,
+        /// Texels a side of the environment's cube baked from the sky: `lighting.bakeSize`, at most the tier's
+        /// (`SKY_QUALITY.maxBakeSize`). Read with `sky_flags::BAKE`.
+        bake_size: u16,
+        /// The bakes the host has asked for (`SkyBakeScheduler`: the settings changed, the time of day moved on, the
+        /// fog changed): the core bakes when it differs from the last one it baked. 0: none asked for yet.
+        bake_version: u32,
+        /// The moon's image, wrapped on its disc (`TextureId`; `moon.texture`); 0: a plain disc.
+        moon_texture: u32,
+        /// The Milky Way's image, equirectangular (`TextureId`; `stars.milkyWay`); 0: none drawn.
+        milky_way_texture: u32,
+        /// `exposure`, in stops: the sky is drawn 2 to this times as bright; 0: unchanged.
+        exposure: f32,
+        /// What the sky's radiance is multiplied by for the frame's units (`skyUnitScale`: 1, or 100,000 / 3 with
+        /// `PHYSICAL`); 0 draws a black sky.
+        unit_scale: f32,
+        /// The way to the sun (`bodyDirections`).
+        sun_direction: [f32; 3],
+        /// The sunlight the atmosphere scatters, in the sky's units (`sunRadiance`: 30, or with `PHYSICAL` the sun
+        /// above the air).
+        sun_radiance: f32,
+        /// The way to the moon.
+        moon_direction: [f32; 3],
+        /// The moonlight of its phase, 0 (new, or `moon.enabled` false) to 1 (full): the night sky is up to three
+        /// times as bright with it.
+        moon_light: f32,
+        /// What the air leaves of the sun's light at its height, each channel relative to noon (`sunTint`).
+        sun_tint: [f32; 3],
+        /// The sun disc's angular diameter in degrees (`sunDisc.size`).
+        sun_disc_size: f32,
+        /// The sun disc's colour (`sunDisc.color`), before `sun_tint`.
+        sun_disc_color: [f32; 3],
+        /// The disc's brightness relative to the sky (`sunDisc.intensity`); 0: no disc (`sunDisc.enabled` false).
+        sun_disc_intensity: f32,
+        /// The halo round the disc, 0 to 1 (`sunDisc.glow`).
+        sun_disc_glow: f32,
+        /// The moon's angular diameter in degrees (`moon.size`).
+        moon_disc_size: f32,
+        /// Its brightness (`moon.intensity`); 0: no moon (`moon.enabled` false).
+        moon_disc_intensity: f32,
+        /// The halo round it, 0 to 1 (`moon.glow`).
+        moon_disc_glow: f32,
+        /// Its colour (`moon.color`).
+        moon_color: [f32; 3],
+        /// Air (Rayleigh) scattering relative to Earth's (`atmosphere.rayleigh`; 1 is Earth's, 0 none).
+        rayleigh: f32,
+        /// Haze (Mie) scattering relative to a clear day's (`atmosphere.mie`; 0 none).
+        mie: f32,
+        /// How forward the haze scatters, 0 to 0.99 (`atmosphere.mieAnisotropy`).
+        mie_anisotropy: f32,
+        /// The ground's albedo below the horizon (`atmosphere.groundColor`).
+        ground_albedo: [f32; 3],
+        /// The sky's driven light on level ground over pi, in the sky's units before `exposure` and `unit_scale`
+        /// (`skyLight`'s colour times its intensity times the light's height): the ground shows it times its albedo.
+        ground_light: [f32; 3],
+        /// The gradient's zenith (`gradient.zenith`). Read, as the three after it, with
+        /// `sky_flags::GRADIENT`.
+        gradient_zenith: [f32; 3],
+        /// Its horizon.
+        gradient_horizon: [f32; 3],
+        /// Its ground.
+        gradient_ground: [f32; 3],
+        /// How tight its horizon band is (`gradient.sharpness`; 1 a smooth fade).
+        gradient_sharpness: f32,
+        /// How many stars, 0 to 1 (`stars.density`).
+        star_density: f32,
+        /// Their brightness (`stars.brightness`); 0: no stars and no Milky Way (`stars.enabled` false).
+        star_brightness: f32,
+        /// How much they flicker, 0 to 1 (`stars.twinkle`).
+        star_twinkle: f32,
+        /// The Milky Way image's brightness (`stars.milkyWayIntensity`).
+        milky_way_intensity: f32,
+        /// The star field's turn: a column-major 3 × 3 matrix from a world direction to the star sphere's axes, which
+        /// mirror z (`starRotation`).
+        star_rotation: [f32; 9],
+        /// The colour the horizon fades to in a World with no `Fog` (`horizon.color`), before the day's light dims it;
+        /// with one, the settings' fog colour stands for it.
+        horizon_color: [f32; 3],
+        /// How far the horizon fades to it, 0 to 1 (`horizon.fogBlend`).
+        horizon_blend: f32,
+        /// Degrees above the horizon the fade reaches (`horizon.height`, at least 0.5 when read).
+        horizon_height: f32,
+    }
+}
+
+wire_record! {
+    /// Revision 15 (task D12b). `CloudValues` (kind 27): the sky's cloud layers, flat and volumetric, as
+    /// `packSkyUniforms` and `render/clouds/cloudFrame.ts`' `packCloudUniforms` take them from the sky asset
+    /// (`clouds`, two at most) and the tier. A frame record, read with a `SkyValues`. Lane or byte `i` of a layer's
+    /// field is layer `i`, in the asset's order; a colour's lanes are layer 0's rgb, then layer 1's. The march's and
+    /// its noise's constants are the kernels' own (`cloudFrame.ts`).
+    pub struct CloudValues: family(RENDER, RENDER_VERSION), kind(27) {
+        /// Bits of `cloud_layer_flags`, a byte a layer: enabled, volumetric. 0: the layer does not draw.
+        layer_flags: [u8; 2],
+        /// The march's steps along a view ray (`VOLUMETRIC_CLOUD_STEPS` of the tier's `volumetricClouds`: 48, 64 or
+        /// 96); 0 (`off`): nothing is marched, and a volumetric layer draws flat and still shadows the sun.
+        view_steps: u8,
+        /// Reserved.
+        reserved: u8,
+        /// The direct light on the clouds, in the sky's units before `exposure` and `unit_scale` (`cloudLight`'s
+        /// `lit`).
+        light: [f32; 3],
+        /// The light on them from all around (`cloudLight`'s `ambient`); with `sky_flags::PHYSICAL`, only until the
+        /// sky's first bake, whose upper hemisphere's light takes its place (ADR 0725).
+        ambient: [f32; 3],
+        /// How much of the sky a layer covers, 0 to 1.
+        coverage: [f32; 2],
+        /// How thick and opaque it is, 0 to 1.
+        density: [f32; 2],
+        /// The size of its shapes (1: 12 km to a repeat of a volumetric layer's noise); at least 0.05 when read.
+        scale: [f32; 2],
+        /// Its drift: about cloud widths a minute (flat), tens of metres a second (volumetric).
+        speed: [f32; 2],
+        /// The way the wind blows, radians clockwise from +Z seen from above: the layer's `direction` with the sky's
+        /// north and the Environment's rotation added.
+        direction: [f32; 2],
+        /// A flat layer's height in kilometres.
+        altitude: [f32; 2],
+        /// A volumetric layer's base, metres above the ground (a world height, not origin-relative).
+        bottom: [f32; 2],
+        /// Its top, metres above the ground.
+        top: [f32; 2],
+        /// Its shape over its height, 0 (stratus) to 1 (cumulus).
+        cloud_type: [f32; 2],
+        /// The layers' colours.
+        color: [f32; 6],
+    }
+}
+
+wire_record! {
+    /// Revision 15 (task D11c; ruling R163). `AmbientOcclusion` (kind 28): one view's ambient occlusion
+    /// (`render/postEffects.ts`: the camera's `PostProcessing` and `AO_SETTINGS` of the tier's quality). A frame record,
+    /// one a view that has it; read with `tier_flags::AMBIENT_OCCLUSION`. A view none names has none.
+    pub struct AmbientOcclusion: family(RENDER, RENDER_VERSION), kind(28) {
+        /// The view (a handle of the view table).
+        view: u32,
+        /// How strongly the occlusion darkens indirect light (`aoIntensity`; 2 is the component's default); 0: none.
+        intensity: f32,
+        /// How far it looks for occluders, metres (`aoRadius`); 0: none.
+        radius: f32,
+        /// The share of the view's drawn size it is worked out at, each way (`AO_SETTINGS.ratio`: 0.5).
+        ratio: f32,
+        /// Samples a pixel (`AO_SETTINGS.samples`: 8 low, 16 medium, 32 high, 48 ultra); 0: none.
+        samples: u16,
+        /// Reserved.
+        reserved: u16,
+    }
+}
+
+wire_record! {
+    /// Revision 15 (tasks D8b2, D8b3). `VirtualShadows` (kind 29): the tier's virtual shadow maps
+    /// (`render/lights/virtualShadowRules.ts`' `VirtualShadowTier`; ADR 0782 section 9). A frame record, read with
+    /// `tier_flags::VIRTUAL_SHADOWS`. What a light brings is in its row (`shadow_method`, `shadow_params`,
+    /// `source_size`), and how far the sun's shadows reach is `FrameSettings.shadow_distance`; which light has which
+    /// slot, and the level the pool's pressure adds, are the core's.
+    pub struct VirtualShadows: family(RENDER, RENDER_VERSION), kind(29) {
+        /// Pages of the static pool (`staticPages`: 256, 1,024 or 2,048); 0: no virtual maps.
+        static_pages: u16,
+        /// The static pool's texture, texels wide (`staticPool`; a page is 128 a side).
+        static_pool_width: u16,
+        /// And high.
+        static_pool_height: u16,
+        /// Pages of the composite pool (`compositePages`: pages a mover is in).
+        composite_pages: u16,
+        /// Its texture's width in texels (`compositePool`).
+        composite_pool_width: u16,
+        /// And its height.
+        composite_pool_height: u16,
+        /// Pages drawn from scratch a frame at most, the coarsest first (`pagesPerFrame`).
+        pages_per_frame: u16,
+        /// The sun's shadow rays (`sunRays`).
+        sun_rays: u8,
+        /// Steps a ray of the sun's (`sunSteps`).
+        sun_steps: u8,
+        /// A local light's shadow rays (`localRays`).
+        local_rays: u8,
+        /// Steps a ray of a local light's (`localSteps`).
+        local_steps: u8,
+        /// One pixel of each square this many wide marks its page a frame, in turn (`markStride`: 1 or 2).
+        mark_stride: u8,
+        /// Local lights a view shadows by virtual maps (`slots`: 16).
+        slots: u8,
+        /// The sun's finest clipmap level (`firstLevel`).
+        first_level: u8,
+        /// Its coarsest (`lastLevel`).
+        last_level: u8,
+        /// One of `vsm_raster_clip`: how the raster cuts at a page's edge (`rasterClip`).
+        raster_clip: u8,
+        /// Reserved.
+        reserved: u8,
+        /// Added to the sun's level, each one half the resolution (`lodBias`); 0: none.
+        lod_bias: f32,
+        /// Added to a local light's mip (`localLodBias`).
+        local_lod_bias: f32,
+        /// Caster and page pairs a frame at most; the rest are dropped and counted (`pairs`).
+        pairs: u32,
+        /// Metres from the camera past which a caster whose material moves casts its rest pose and counts as still
+        /// (`shadowMovesDistance`); 0: at every distance.
+        shadow_moves_distance: f32,
+    }
+}
+
+wire_record! {
+    /// Revision 15 (task D8c). `GlobalIllumination` (kind 30): the sizes and budgets of the distance field, the world's
+    /// lighting, the gather and the traced reflections (`render/gi/giRules.ts`' `GiRules`; ADR 0784 section 9). A frame
+    /// record. A part whose first number is 0 is off: the field alone (`field_size`, with `tier_flags::MANY_LIGHTS` and
+    /// no global illumination) lights nothing. What `giRules` works out from these is not here: the bricks merged a
+    /// frame (half of the field's) and the bricks its stash holds. Its other inputs are elsewhere: the sun and the
+    /// lights in their rows, the sky in the environment's cube, each camera in its view.
+    pub struct GlobalIllumination: family(RENDER, RENDER_VERSION), kind(30) {
+        /// Voxels an axis of each of the field's clipmaps (`field.fieldSize`: 128, 192 or 256); 0: no field, and
+        /// nothing else of the record is read.
+        field_size: u16,
+        /// The most steps a ray takes through it (`field.steps`).
+        field_steps: u16,
+        /// The mesh fields' atlas in bytes (`field.atlasBytes`, whole pages of 16 MB).
+        field_atlas_bytes: u32,
+        /// Instances it holds (`field.instances`).
+        field_instances: u32,
+        /// Mesh fields at once (`field.meshFields`).
+        field_meshes: u16,
+        /// Voxels an axis of each clipmap of the world's lighting (`world.voxelSize`: 48 or 64); 0: no world lighting,
+        /// so no gather and no reflections.
+        voxel_size: u16,
+        /// Lighting voxels a brick of the field an axis (`world.voxelsPerBrick`).
+        voxels_per_brick: u8,
+        /// Local lights a voxel's face samples a frame (`world.voxelLights`).
+        voxel_lights: u8,
+        /// World probes a clipmap along x, y and z (`world.probeGrid`).
+        probe_grid: [u8; 3],
+        /// One of `gi_gather`: how a camera gathers (`gather.mode`).
+        gather: u8,
+        /// World probes traced a frame (`world.probesPerFrame`).
+        probes_per_frame: u16,
+        /// Rays a probe (`world.probeRays`).
+        probe_rays: u16,
+        /// Steps a gather ray takes on the screen before the field (`gather.screenSteps`).
+        gather_screen_steps: u16,
+        /// One of `gi_reflection_rays`: traced reflections (`reflections.rays`); 0: none.
+        reflection_rays: u8,
+        /// Reserved.
+        reserved: u8,
+        /// The share of a screen probe's directions traced a frame, 0 to 1 (`gather.directionShare`).
+        gather_direction_share: f32,
+        /// Metres a gather ray goes through the field before the world probes answer (`gather.probeTraceDistance`).
+        gather_trace_distance: f32,
+        /// The roughness past which a pixel takes the gather and no reflection ray (`reflections.maxRoughnessToTrace`).
+        reflection_roughness_most: f32,
+        /// Metres a reflection ray goes through the field before the world probes answer (`reflections.traceDistance`).
+        reflection_trace_distance: f32,
+    }
+}
+
+wire_record! {
+    /// Revision 15 (task D9b). `CookieRect` (kind 31): one cookie's place in the light cookies' atlas
+    /// (`render/lights/cookieAtlas.ts`' allocator, `cookies.ts`' `CookieRect`; ADR 0785 section 2.2), one a cookie image
+    /// and projection. The rectangle is the cookie's own texels, with `COOKIE_BORDER` of border round it, which the core
+    /// draws from `image` and which its mips keep to.
+    pub struct CookieRect: family(RENDER, RENDER_VERSION), kind(31) {
+        /// The row, from 0: a light names it as `Light.cookie` = `row` + 1.
+        row: u32,
+        /// The cookie's image (`TextureId`; for a point light's a cube image as it is stored, `cookieTexels.ts`'
+        /// `cubeLayout`); 0: the row is free.
+        image: u32,
+        /// The version of the image's texels: the core draws the rectangle again when it, the image or the place
+        /// changes (each frame for a render texture's).
+        version: u32,
+        /// The rectangle's left edge in atlas texels.
+        x: u16,
+        /// Its top edge.
+        y: u16,
+        /// Its width, a power of two (4 to 512); 0: not placed (the atlas is full), so its lights draw without it.
+        width: u16,
+        /// Its height, a power of two.
+        height: u16,
+        /// Levels of its mip chain (down to 4 texels on the shorter side).
+        mips: u8,
+        /// One of `cookie_projection`.
+        projection: u8,
+        /// Reserved.
+        reserved: u16,
+    }
+}
+
+wire_record! {
+    /// Revision 15 (task D9b). `IesProfile` (kind 32): one photometric profile, a row of the IES atlas
+    /// (`render/lights/iesAtlas.ts`; ADR 0688, 0783). The profile's peak in candela is in the light's own `intensity`.
+    pub struct IesProfile: family(RENDER, RENDER_VERSION), kind(32) {
+        /// The row, from 0: a light names it as `Light.ies` = `row` + 1.
+        row: u32,
+        /// The intensity at `i` + 0.5 degrees from the axis for sample `i`, averaged round it, over the profile's
+        /// largest (`iesSpotRow`): 0 to 255, as `IesAtlas.acquire` rounds them. All 0: a profile that lights nothing.
+        samples: [u8; 180],
     }
 }
 
@@ -4777,6 +5415,56 @@ pub const CONSTS: &[Const] = &[
     Const { name: "TERRAIN_DETAIL_SLOT_RANDOM", value: terrain_detail_slot::RANDOM, doc: "Revision 13. The word of a slot that holds the instance's thinning random (f32)." },
     Const { name: "TERRAIN_DETAIL_SLOT_NOISE", value: terrain_detail_slot::NOISE, doc: "Revision 13. The word of a slot that holds the instance's colour noise (f32)." },
     Const { name: "TERRAIN_DETAIL_SLOT_ROW", value: terrain_detail_slot::ROW, doc: "Revision 13. The word of a slot that holds its row's index in the terrain detail table (u32)." },
+    // Revision 15 (`layouts.md` section 26): the decal table, the textures' formats and kinds, and the values of the
+    // new columns and records.
+    Const { name: "TABLE_DECAL", value: 32, doc: "Revision 15. The decal table's id." },
+    Const { name: "DECAL_BLEND_ALPHA", value: decal_blend::ALPHA as u32, doc: "Revision 15. `Decal.blend`: changes the surface before it is lit." },
+    Const { name: "DECAL_BLEND_MULTIPLY", value: decal_blend::MULTIPLY as u32, doc: "Revision 15. `Decal.blend`: darkens the surface, unlit." },
+    Const { name: "DECAL_BLEND_ADDITIVE", value: decal_blend::ADDITIVE as u32, doc: "Revision 15. `Decal.blend`: adds light, unlit." },
+    Const { name: "TEXTURE_FORMAT_RGBA16_FLOAT", value: texture_format::RGBA16_FLOAT, doc: "Revision 15. `texture_alloc`'s `fmt`: rgba16float, light." },
+    Const { name: "TEXTURE_FORMAT_RGBA32_FLOAT", value: texture_format::RGBA32_FLOAT, doc: "Revision 15. `texture_alloc`'s `fmt`: rgba32float, an image decoded to floats." },
+    Const { name: "TEXTURE_FORMAT_RGB9E5_FLOAT", value: texture_format::RGB9E5_FLOAT, doc: "Revision 15. `texture_alloc`'s `fmt`: rgb9e5ufloat, light with a shared exponent." },
+    Const { name: "TEXTURE_FORMAT_RG11B10_FLOAT", value: texture_format::RG11B10_FLOAT, doc: "Revision 15. `texture_alloc`'s `fmt`: rg11b10ufloat, light without alpha." },
+    Const { name: "TEXTURE_FORMAT_BC1", value: texture_format::BC1, doc: "Revision 15. `texture_alloc`'s `fmt`: bc1-rgba-unorm." },
+    Const { name: "TEXTURE_FORMAT_BC1_SRGB", value: texture_format::BC1_SRGB, doc: "Revision 15. `texture_alloc`'s `fmt`: bc1-rgba-unorm-srgb." },
+    Const { name: "TEXTURE_FORMAT_BC3", value: texture_format::BC3, doc: "Revision 15. `texture_alloc`'s `fmt`: bc3-rgba-unorm." },
+    Const { name: "TEXTURE_FORMAT_BC3_SRGB", value: texture_format::BC3_SRGB, doc: "Revision 15. `texture_alloc`'s `fmt`: bc3-rgba-unorm-srgb." },
+    Const { name: "TEXTURE_FORMAT_BC4", value: texture_format::BC4, doc: "Revision 15. `texture_alloc`'s `fmt`: bc4-r-unorm." },
+    Const { name: "TEXTURE_FORMAT_BC5", value: texture_format::BC5, doc: "Revision 15. `texture_alloc`'s `fmt`: bc5-rg-unorm." },
+    Const { name: "TEXTURE_FORMAT_BC6H", value: texture_format::BC6H, doc: "Revision 15. `texture_alloc`'s `fmt`: bc6h-rgb-ufloat." },
+    Const { name: "TEXTURE_FORMAT_BC7", value: texture_format::BC7, doc: "Revision 15. `texture_alloc`'s `fmt`: bc7-rgba-unorm." },
+    Const { name: "TEXTURE_FORMAT_BC7_SRGB", value: texture_format::BC7_SRGB, doc: "Revision 15. `texture_alloc`'s `fmt`: bc7-rgba-unorm-srgb." },
+    Const { name: "TEXTURE_FORMAT_ETC2_RGB", value: texture_format::ETC2_RGB, doc: "Revision 15. `texture_alloc`'s `fmt`: etc2-rgb8unorm." },
+    Const { name: "TEXTURE_FORMAT_ETC2_RGB_SRGB", value: texture_format::ETC2_RGB_SRGB, doc: "Revision 15. `texture_alloc`'s `fmt`: etc2-rgb8unorm-srgb." },
+    Const { name: "TEXTURE_FORMAT_ETC2_RGBA", value: texture_format::ETC2_RGBA, doc: "Revision 15. `texture_alloc`'s `fmt`: etc2-rgba8unorm." },
+    Const { name: "TEXTURE_FORMAT_ETC2_RGBA_SRGB", value: texture_format::ETC2_RGBA_SRGB, doc: "Revision 15. `texture_alloc`'s `fmt`: etc2-rgba8unorm-srgb." },
+    Const { name: "TEXTURE_FORMAT_EAC_R11", value: texture_format::EAC_R11, doc: "Revision 15. `texture_alloc`'s `fmt`: eac-r11unorm." },
+    Const { name: "TEXTURE_FORMAT_EAC_RG11", value: texture_format::EAC_RG11, doc: "Revision 15. `texture_alloc`'s `fmt`: eac-rg11unorm." },
+    Const { name: "TEXTURE_FORMAT_ASTC_4X4", value: texture_format::ASTC_4X4, doc: "Revision 15. `texture_alloc`'s `fmt`: astc-4x4-unorm." },
+    Const { name: "TEXTURE_FORMAT_ASTC_4X4_SRGB", value: texture_format::ASTC_4X4_SRGB, doc: "Revision 15. `texture_alloc`'s `fmt`: astc-4x4-unorm-srgb." },
+    Const { name: "TEXTURE_KIND_2D", value: texture_kind::D2, doc: "Revision 15. OR-ed into `texture_alloc`'s `fmt`: a 2D texture, or an array of `depth` layers above 1 (every texture before revision 15)." },
+    Const { name: "TEXTURE_KIND_CUBE", value: texture_kind::CUBE, doc: "Revision 15. OR-ed into `fmt`: a cube, `depth` 6 (6 a cube of an array)." },
+    Const { name: "TEXTURE_KIND_3D", value: texture_kind::D3, doc: "Revision 15. OR-ed into `fmt`: a 3D texture, `depth` texels deep." },
+    Const { name: "TEXTURE_KIND_MASK", value: texture_kind::MASK, doc: "Revision 15. The bits of `fmt` the kind is in; the format's are the 16 below." },
+    Const { name: "MANY_LIGHTS_OFF", value: many_lights::OFF as u32, doc: "Revision 15. `FrameSettings.many_lights`: no light is sampled." },
+    Const { name: "MANY_LIGHTS_LOW", value: many_lights::LOW as u32, doc: "Revision 15. `FrameSettings.many_lights`: the tier's `low`." },
+    Const { name: "MANY_LIGHTS_MEDIUM", value: many_lights::MEDIUM as u32, doc: "Revision 15. `FrameSettings.many_lights`: the tier's `medium`." },
+    Const { name: "MANY_LIGHTS_HIGH", value: many_lights::HIGH as u32, doc: "Revision 15. `FrameSettings.many_lights`: the tier's `high`." },
+    Const { name: "CLOUD_LAYERS_MOST", value: CLOUD_LAYERS_MOST, doc: "Revision 15. The cloud layers a sky draws at most." },
+    Const { name: "COOKIE_PROJECTION_NONE", value: cookie_projection::NONE as u32, doc: "Revision 15. `CookieRect.projection`: no cookie." },
+    Const { name: "COOKIE_PROJECTION_SPOT", value: cookie_projection::SPOT as u32, doc: "Revision 15. `CookieRect.projection`: a spot light's, through its cone." },
+    Const { name: "COOKIE_PROJECTION_POINT", value: cookie_projection::POINT as u32, doc: "Revision 15. `CookieRect.projection`: a point light's, an octahedral square." },
+    Const { name: "COOKIE_PROJECTION_DIRECTIONAL", value: cookie_projection::DIRECTIONAL as u32, doc: "Revision 15. `CookieRect.projection`: a directional light's, tiled." },
+    Const { name: "COOKIE_PROJECTION_AREA", value: cookie_projection::AREA as u32, doc: "Revision 15. `CookieRect.projection`: a rectangle area light's." },
+    Const { name: "IES_SAMPLES", value: IES_SAMPLES, doc: "Revision 15. The samples of an `IesProfile`, one a degree from the axis." },
+    Const { name: "VSM_RASTER_CLIP_DISCARD", value: vsm_raster_clip::DISCARD as u32, doc: "Revision 15. `VirtualShadows.raster_clip`: the fragment shader cuts at the page's edge." },
+    Const { name: "VSM_RASTER_CLIP_CLIP_DISTANCES", value: vsm_raster_clip::CLIP_DISTANCES as u32, doc: "Revision 15. `VirtualShadows.raster_clip`: the device's clip distances do." },
+    Const { name: "GI_GATHER_WORLD_PROBES", value: gi_gather::WORLD_PROBES as u32, doc: "Revision 15. `GlobalIllumination.gather`: no gather a camera, the world probes alone." },
+    Const { name: "GI_GATHER_SCREEN_PROBES", value: gi_gather::SCREEN_PROBES as u32, doc: "Revision 15. `GlobalIllumination.gather`: screen probes on the grid." },
+    Const { name: "GI_GATHER_ADAPTIVE_PROBES", value: gi_gather::ADAPTIVE_PROBES as u32, doc: "Revision 15. `GlobalIllumination.gather`: the grid's and adaptive ones." },
+    Const { name: "GI_REFLECTION_RAYS_OFF", value: gi_reflection_rays::OFF as u32, doc: "Revision 15. `GlobalIllumination.reflection_rays`: no traced reflections." },
+    Const { name: "GI_REFLECTION_RAYS_QUARTER", value: gi_reflection_rays::QUARTER as u32, doc: "Revision 15. `GlobalIllumination.reflection_rays`: one ray per 2 × 2 pixels." },
+    Const { name: "GI_REFLECTION_RAYS_FULL", value: gi_reflection_rays::FULL as u32, doc: "Revision 15. `GlobalIllumination.reflection_rays`: one ray a pixel." },
 ];
 
 /// The whole boundary, in declaration order: what the generator writes and `ABI_VERSION` hashes. Adding a record, a
@@ -4812,6 +5500,13 @@ pub const FAMILY: AbiDesc = AbiDesc {
         QueryRect::DESC,
         DownGrid::DESC,
         DrawLogEntry::DESC,
+        SkyValues::DESC,
+        CloudValues::DESC,
+        AmbientOcclusion::DESC,
+        VirtualShadows::DESC,
+        GlobalIllumination::DESC,
+        CookieRect::DESC,
+        IesProfile::DESC,
     ],
     tables: &[
         Drawable::DESC,
@@ -4845,6 +5540,7 @@ pub const FAMILY: AbiDesc = AbiDesc {
         TerrainPatch::DESC,
         TerrainDetail::DESC,
         Lightmap::DESC,
+        Decal::DESC,
     ],
     consts: CONSTS,
     flags: &[
@@ -4889,5 +5585,8 @@ pub const FAMILY: AbiDesc = AbiDesc {
         patch_stitch::DESC,
         terrain_detail_flags::DESC,
         lightmap_flags::DESC,
+        decal_flags::DESC,
+        sky_flags::DESC,
+        cloud_layer_flags::DESC,
     ],
 };

@@ -183,6 +183,7 @@ fn what_later_tasks_fill_is_zero() {
     // tables 14 to 18 are declared and not held
     assert_eq!(record.rows_live[14..], [0, 0]);
     assert_eq!(record.rows_live_high, [0; 16]);
+    assert_eq!(record.rows_live_top, [0; 16]);
     // layout revision 7's two words, filled by task C2, and revision 8's two in the words it left reserved (filled
     // when the core frame's pipelines count them)
     assert_eq!(

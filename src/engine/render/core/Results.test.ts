@@ -413,12 +413,13 @@ describe("Results.diagnostics: the whole record", () => {
     for (const [name, value] of fields) u32(r, ARGS + f[name].offset, value);
     for (let i = 0; i < 16; i++) u32(r, ARGS + f.rowsLive.offset + i * 4, 100 + i);
     for (let i = 0; i < 16; i++) u32(r, ARGS + f.rowsLiveHigh.offset + i * 4, 200 + i);
+    for (let i = 0; i < 16; i++) u32(r, ARGS + f.rowsLiveTop.offset + i * 4, 216 + i); // layout revision 15: ids 32 to 47
     const results = new Results(r.memory);
     const a = results.diagnostics();
     expect(r.diagnosticsCalls).toBe(1);
     expect(a).toMatchObject({ staleWrites: 1, createRefused: 2, logOverflows: 3, memoryBytes: 0xfffffff0, growCount: 5, resultsLost: 9, errorsLost: 10, packetsDropped: 11, packetsMerged: 12, pipelineFallbackDraws: 13, pipelineSkippedDraws: 14, shadersMade: 15 });
     expect([...a.rowsLive]).toEqual(Array.from({ length: 16 }, (_, i) => 100 + i));
-    expect([...a.rowsLiveHigh]).toEqual(Array.from({ length: 16 }, (_, i) => 200 + i));
+    expect([...a.rowsLiveHigh]).toEqual(Array.from({ length: 32 }, (_, i) => 200 + i));
     u32(r, ARGS + f.packetsDropped.offset, 99);
     expect(results.diagnostics()).toBe(a);
     expect(a.packetsDropped).toBe(99);
@@ -442,8 +443,9 @@ describe("Results.diagnostics: the whole record", () => {
     // layout revision 12's four (seam S0g), in the words revision 11 reserved after them
     const since = ["errorsReported", "readbacksDropped", "dispatchesRefused", "hostRefusals"] as const;
     since.forEach((name, i) => u32(r, ARGS + f[name].offset, 0x9000_0000 + i + 1));
-    // the two reserved words after them are the clusters' shadow counters (D8b4), read by index
-    for (let i = 0; i < f.reservedKinds.lanes; i++) u32(r, ARGS + f.reservedKinds.offset + i * 4, 0xdead + i);
+    // the two after them are the clusters' shadow counters (D8b4), named by layout revision 15
+    const clusters = ["clusterShadowInstances", "clusterShadowLayers"] as const;
+    clusters.forEach((name, i) => u32(r, ARGS + f[name].offset, 0xdead + i));
     // then what the core holds, each a field of its own since layout revision 14 (K63): its meshes, its live
     // textures, and the host's buffers live
     const held = ["meshesHeld", "texturesLive", "buffersLive"] as const;
@@ -456,13 +458,12 @@ describe("Results.diagnostics: the whole record", () => {
     // the words follow `shadersMade`, the record's last field before revision 11
     expect(f.gpuCulledInstances.offset).toBe(f.shadersMade.offset + 4);
     expect(f.terrainTiles.offset + 4).toBe(f.errorsReported.offset);
-    expect(f.hostRefusals.offset + 4).toBe(f.reservedKinds.offset);
-    expect([f.reservedKinds.lanes, f.reservedKinds.offset + 8]).toEqual([2, f.meshesHeld.offset]);
-    expect([f.texturesLive.offset, f.buffersLive.offset, DIAGNOSTICS.stride]).toEqual([f.meshesHeld.offset + 4, f.meshesHeld.offset + 8, f.meshesHeld.offset + 12]);
+    expect([f.clusterShadowInstances.offset, f.clusterShadowLayers.offset, f.meshesHeld.offset]).toEqual([f.hostRefusals.offset + 4, f.hostRefusals.offset + 8, f.hostRefusals.offset + 12]);
+    expect([f.texturesLive.offset, f.buffersLive.offset, f.rowsLiveTop.offset]).toEqual([f.meshesHeld.offset + 4, f.meshesHeld.offset + 8, f.meshesHeld.offset + 12]);
     // and a record of revision 10's fields alone reads each as 0: what today's core writes
     const empty = rig();
     const b = new Results(empty.memory).diagnostics();
-    for (const name of [...counters, ...since, ...held]) expect(b[name], name).toBe(0);
+    for (const name of [...counters, ...since, ...clusters, ...held]) expect(b[name], name).toBe(0);
   });
 
   it("reads the pipelines' three counts from their words, and settled as none pending in a module that makes pipelines (K45)", () => {
@@ -504,7 +505,7 @@ describe("Results against the built module", () => {
     host.frame({ frame: 1, dt: 1 / 60, time: 0, origin: [0, 0, 0] });
     const d = host.diagnostics();
     expect(d.rowsLive.length).toBe(16);
-    expect(d.rowsLiveHigh.length).toBe(16);
+    expect(d.rowsLiveHigh.length).toBe(32);
     expect([d.packetsDropped, d.packetsMerged, d.resultsLost, d.errorsLost]).toEqual([0, 0, 0, 0]);
     expect([d.pipelineFallbackDraws, d.pipelineSkippedDraws]).toEqual([0, 0]);
     expect(d.memoryBytes).toBeGreaterThan(0);

@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x69e90505u
+#define RENDER_ABI_VERSION 0x893ab733u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -859,6 +859,150 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 /** Revision 13. The word of a slot that holds its row's index in the terrain detail table (u32). */
 #define RENDER_TERRAIN_DETAIL_SLOT_ROW 11u
 
+/** Revision 15. The decal table's id. */
+#define RENDER_TABLE_DECAL 32u
+
+/** Revision 15. `Decal.blend`: changes the surface before it is lit. */
+#define RENDER_DECAL_BLEND_ALPHA 0u
+
+/** Revision 15. `Decal.blend`: darkens the surface, unlit. */
+#define RENDER_DECAL_BLEND_MULTIPLY 1u
+
+/** Revision 15. `Decal.blend`: adds light, unlit. */
+#define RENDER_DECAL_BLEND_ADDITIVE 2u
+
+/** Revision 15. `texture_alloc`'s `fmt`: rgba16float, light. */
+#define RENDER_TEXTURE_FORMAT_RGBA16_FLOAT 3u
+
+/** Revision 15. `texture_alloc`'s `fmt`: rgba32float, an image decoded to floats. */
+#define RENDER_TEXTURE_FORMAT_RGBA32_FLOAT 4u
+
+/** Revision 15. `texture_alloc`'s `fmt`: rgb9e5ufloat, light with a shared exponent. */
+#define RENDER_TEXTURE_FORMAT_RGB9E5_FLOAT 5u
+
+/** Revision 15. `texture_alloc`'s `fmt`: rg11b10ufloat, light without alpha. */
+#define RENDER_TEXTURE_FORMAT_RG11B10_FLOAT 6u
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc1-rgba-unorm. */
+#define RENDER_TEXTURE_FORMAT_BC1 16u
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc1-rgba-unorm-srgb. */
+#define RENDER_TEXTURE_FORMAT_BC1_SRGB 17u
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc3-rgba-unorm. */
+#define RENDER_TEXTURE_FORMAT_BC3 18u
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc3-rgba-unorm-srgb. */
+#define RENDER_TEXTURE_FORMAT_BC3_SRGB 19u
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc4-r-unorm. */
+#define RENDER_TEXTURE_FORMAT_BC4 20u
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc5-rg-unorm. */
+#define RENDER_TEXTURE_FORMAT_BC5 21u
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc6h-rgb-ufloat. */
+#define RENDER_TEXTURE_FORMAT_BC6H 22u
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc7-rgba-unorm. */
+#define RENDER_TEXTURE_FORMAT_BC7 23u
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc7-rgba-unorm-srgb. */
+#define RENDER_TEXTURE_FORMAT_BC7_SRGB 24u
+
+/** Revision 15. `texture_alloc`'s `fmt`: etc2-rgb8unorm. */
+#define RENDER_TEXTURE_FORMAT_ETC2_RGB 32u
+
+/** Revision 15. `texture_alloc`'s `fmt`: etc2-rgb8unorm-srgb. */
+#define RENDER_TEXTURE_FORMAT_ETC2_RGB_SRGB 33u
+
+/** Revision 15. `texture_alloc`'s `fmt`: etc2-rgba8unorm. */
+#define RENDER_TEXTURE_FORMAT_ETC2_RGBA 34u
+
+/** Revision 15. `texture_alloc`'s `fmt`: etc2-rgba8unorm-srgb. */
+#define RENDER_TEXTURE_FORMAT_ETC2_RGBA_SRGB 35u
+
+/** Revision 15. `texture_alloc`'s `fmt`: eac-r11unorm. */
+#define RENDER_TEXTURE_FORMAT_EAC_R11 36u
+
+/** Revision 15. `texture_alloc`'s `fmt`: eac-rg11unorm. */
+#define RENDER_TEXTURE_FORMAT_EAC_RG11 37u
+
+/** Revision 15. `texture_alloc`'s `fmt`: astc-4x4-unorm. */
+#define RENDER_TEXTURE_FORMAT_ASTC_4X4 48u
+
+/** Revision 15. `texture_alloc`'s `fmt`: astc-4x4-unorm-srgb. */
+#define RENDER_TEXTURE_FORMAT_ASTC_4X4_SRGB 49u
+
+/** Revision 15. OR-ed into `texture_alloc`'s `fmt`: a 2D texture, or an array of `depth` layers above 1 (every texture before revision 15). */
+#define RENDER_TEXTURE_KIND_2D 0u
+
+/** Revision 15. OR-ed into `fmt`: a cube, `depth` 6 (6 a cube of an array). */
+#define RENDER_TEXTURE_KIND_CUBE 65536u
+
+/** Revision 15. OR-ed into `fmt`: a 3D texture, `depth` texels deep. */
+#define RENDER_TEXTURE_KIND_3D 131072u
+
+/** Revision 15. The bits of `fmt` the kind is in; the format's are the 16 below. */
+#define RENDER_TEXTURE_KIND_MASK 4294901760u
+
+/** Revision 15. `FrameSettings.many_lights`: no light is sampled. */
+#define RENDER_MANY_LIGHTS_OFF 0u
+
+/** Revision 15. `FrameSettings.many_lights`: the tier's `low`. */
+#define RENDER_MANY_LIGHTS_LOW 1u
+
+/** Revision 15. `FrameSettings.many_lights`: the tier's `medium`. */
+#define RENDER_MANY_LIGHTS_MEDIUM 2u
+
+/** Revision 15. `FrameSettings.many_lights`: the tier's `high`. */
+#define RENDER_MANY_LIGHTS_HIGH 3u
+
+/** Revision 15. The cloud layers a sky draws at most. */
+#define RENDER_CLOUD_LAYERS_MOST 2u
+
+/** Revision 15. `CookieRect.projection`: no cookie. */
+#define RENDER_COOKIE_PROJECTION_NONE 0u
+
+/** Revision 15. `CookieRect.projection`: a spot light's, through its cone. */
+#define RENDER_COOKIE_PROJECTION_SPOT 1u
+
+/** Revision 15. `CookieRect.projection`: a point light's, an octahedral square. */
+#define RENDER_COOKIE_PROJECTION_POINT 2u
+
+/** Revision 15. `CookieRect.projection`: a directional light's, tiled. */
+#define RENDER_COOKIE_PROJECTION_DIRECTIONAL 3u
+
+/** Revision 15. `CookieRect.projection`: a rectangle area light's. */
+#define RENDER_COOKIE_PROJECTION_AREA 4u
+
+/** Revision 15. The samples of an `IesProfile`, one a degree from the axis. */
+#define RENDER_IES_SAMPLES 180u
+
+/** Revision 15. `VirtualShadows.raster_clip`: the fragment shader cuts at the page's edge. */
+#define RENDER_VSM_RASTER_CLIP_DISCARD 0u
+
+/** Revision 15. `VirtualShadows.raster_clip`: the device's clip distances do. */
+#define RENDER_VSM_RASTER_CLIP_CLIP_DISTANCES 1u
+
+/** Revision 15. `GlobalIllumination.gather`: no gather a camera, the world probes alone. */
+#define RENDER_GI_GATHER_WORLD_PROBES 0u
+
+/** Revision 15. `GlobalIllumination.gather`: screen probes on the grid. */
+#define RENDER_GI_GATHER_SCREEN_PROBES 1u
+
+/** Revision 15. `GlobalIllumination.gather`: the grid's and adaptive ones. */
+#define RENDER_GI_GATHER_ADAPTIVE_PROBES 2u
+
+/** Revision 15. `GlobalIllumination.reflection_rays`: no traced reflections. */
+#define RENDER_GI_REFLECTION_RAYS_OFF 0u
+
+/** Revision 15. `GlobalIllumination.reflection_rays`: one ray per 2 x 2 pixels. */
+#define RENDER_GI_REFLECTION_RAYS_QUARTER 1u
+
+/** Revision 15. `GlobalIllumination.reflection_rays`: one ray a pixel. */
+#define RENDER_GI_REFLECTION_RAYS_FULL 2u
+
 /* ------------------------------------------------------------------------------------------------------------------
  * Flag bits
  */
@@ -1010,6 +1154,13 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
  * the cull's), not from a CPU range. Clear: drawn from its range, as before.
  */
 #define RENDER_BATCH_FLAGS_INDIRECT 0x400u
+/**
+ * Revision 15 (the review's K76). Its renderer takes no decals (`MeshRenderer.receiveDecals` is false), so
+ * its surfaces keep the geometry pass's decal bit clear and it never draws as clusters. A batch's bit
+ * because the drawable's sixteen are taken; a batch that instances several renderers holds those of one
+ * answer alone. Clear: decals are received, as its material says.
+ */
+#define RENDER_BATCH_FLAGS_REFUSES_DECALS 0x800u
 
 /** Bits of `Mesh.flags` (`proof-layouts.md` section 2.3). */
 /** The row holds a mesh. */
@@ -1213,6 +1364,12 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_ENVIRONMENT_FLAGS_SKYBOX 0x1u
 /** Bounced light comes from the bake on every tier (`Environment.indirectLighting` is `baked`). */
 #define RENDER_ENVIRONMENT_FLAGS_BAKED_INDIRECT 0x2u
+/**
+ * Revision 15. The built-in studio room lights the scene (`render/studioRoom.ts`; a World with no
+ * Environment, or one whose `map` is empty): the core makes, prefilters and projects it itself. Read with
+ * `environment_image` 0; clear with 0, the core has no environment light.
+ */
+#define RENDER_ENVIRONMENT_FLAGS_STUDIO 0x4u
 
 /** Revision 6. Bits of `Light.flags` (`api-and-models.md` section 3.3, light table). */
 /** The row holds a light. */
@@ -1307,7 +1464,10 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 /** The view's drawn size follows the dynamic-resolution controller. */
 #define RENDER_VIEW_REQUEST_FLAGS_DYNAMIC_RESOLUTION 0x20u
 
-/** Revision 7. Bits of `FrameSettings.tier_flags`: the quality tier's switches the stages read. */
+/**
+ * Revision 7. Bits of `FrameSettings.tier_flags`: the quality tier's switches the stages read (a `u8` until
+ * revision 15, which gave them a `u16` for the bits past 7).
+ */
 /** `lodCrossfade`: level changes may crossfade (read with `frame_flags::LOD_SELECT`). */
 #define RENDER_TIER_FLAGS_LOD_CROSSFADE 0x1u
 /** The tier draws contact shadows (`Light.contactShadows` takes effect). */
@@ -1322,6 +1482,24 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
  * task F8 and the colour pass's receiver on a core frame.
  */
 #define RENDER_TIER_FLAGS_SOFT_SHADOWS 0x10u
+/**
+ * Revision 15. The tier runs ambient occlusion (`core/graphics.ts`' `postProcessing` with
+ * `ambientOcclusion` not `off`): a view darkens its indirect light where an [`AmbientOcclusion`] record says
+ * how (ruling R163). Not `frame_flags::OCCLUSION`, which is occlusion culling.
+ */
+#define RENDER_TIER_FLAGS_AMBIENT_OCCLUSION 0x20u
+/**
+ * Revision 15. The tier's shadows are virtual shadow maps (`core/graphics.ts`' `virtualShadows` with
+ * `shadows` `medium` or above, `render/lights/virtualShadowRules.ts`' `virtualShadowTier`), as the frame's
+ * [`VirtualShadows`] record sizes them.
+ */
+#define RENDER_TIER_FLAGS_VIRTUAL_SHADOWS 0x40u
+/**
+ * Revision 15. Dynamic global illumination runs (`core/graphics.ts`' `globalIllumination` not `off`, in a
+ * scene that does not ask for its bake: `render/gi/giRules.ts`' `giRules`), as the frame's
+ * [`GlobalIllumination`] record sizes it.
+ */
+#define RENDER_TIER_FLAGS_GLOBAL_ILLUMINATION 0x80u
 
 /** Revision 7. Bits of `LodGroup.flags`. */
 /** The row holds a LOD group. */
@@ -1561,6 +1739,47 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 /** Read at the nearest texel (the bake's `"point"` filtering); clear, bilinear. Both at level 0. */
 #define RENDER_LIGHTMAP_FLAGS_POINT 0x4u
 
+/** Revision 15. Bits of `Decal.flags` (`render/decals.ts`' `DecalLook` and `DecalBatch`). */
+/** The row holds a decal. */
+#define RENDER_DECAL_FLAGS_LIVE 0x1u
+/**
+ * The decal shows: its component is enabled, its node active and its material loaded. A row that is not
+ * keeps its handle.
+ */
+#define RENDER_DECAL_FLAGS_ENABLED 0x2u
+/** An alpha decal changes the surface's colour (`DecalLook.affects.albedo`). Unread for the other blends. */
+#define RENDER_DECAL_FLAGS_AFFECTS_ALBEDO 0x4u
+/** An alpha decal changes the surface's normal (`affects.normal`). */
+#define RENDER_DECAL_FLAGS_AFFECTS_NORMAL 0x8u
+/** An alpha decal changes the surface's metalness, roughness and ambient occlusion (`affects.mask`). */
+#define RENDER_DECAL_FLAGS_AFFECTS_MASK 0x10u
+
+/** Revision 15. Bits of `SkyValues.flags` (`sky/skyFormat.ts`' `SkySettings`). */
+/** The World has a procedural sky (its Environment's map is a `*.sky.json`). Clear: the record says nothing. */
+#define RENDER_SKY_FLAGS_LIVE 0x1u
+/** `mode` is `gradient`: the three gradient colours, not the atmosphere's integral. */
+#define RENDER_SKY_FLAGS_GRADIENT 0x2u
+/**
+ * `physicalUnits`: the sky's radiance is in nits (`unit_scale` times the unitless values), its air scatters
+ * more than once and has an ozone layer (ADR 0686, 0727), and its clouds' ambient light is the sky's own
+ * (ADR 0725).
+ */
+#define RENDER_SKY_FLAGS_PHYSICAL 0x4u
+/**
+ * `lighting.bake`: the sky lights the scene as its environment, baked to a cube of `bake_size` when
+ * `bake_version` changes. Clear: the environment stays the studio room's or the image's.
+ */
+#define RENDER_SKY_FLAGS_BAKE 0x8u
+
+/** Revision 15. Bits of a layer's `CloudValues.layer_flags` (`sky/skyFormat.ts`' `SkyCloudLayer`). */
+/** The layer draws (`enabled`). */
+#define RENDER_CLOUD_LAYER_FLAGS_ENABLED 0x1u
+/**
+ * `type` is `volumetric`: a shell between `bottom` and `top`, marched where `CloudValues.view_steps` is not
+ * 0, else drawn flat with its shadow on the sun kept (ADR 0689, 0713). Clear: flat noise on the dome.
+ */
+#define RENDER_CLOUD_LAYER_FLAGS_VOLUMETRIC 0x2u
+
 /* ------------------------------------------------------------------------------------------------------------------
  * Records
  */
@@ -1572,7 +1791,7 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_OPCODE 0x2001u
 #define RENDER_FRAME_SETTINGS_VERSION 1u
 #define RENDER_FRAME_SETTINGS_STRIDE 520u
-#define RENDER_FRAME_SETTINGS_FIELD_COUNT 60u
+#define RENDER_FRAME_SETTINGS_FIELD_COUNT 65u
 #define RENDER_FRAME_SETTINGS_FRAME_OFFSET 4u
 #define RENDER_FRAME_SETTINGS_FRAME_SIZE 4u
 #define RENDER_FRAME_SETTINGS_FRAME_LANES 1u
@@ -1721,10 +1940,10 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_LOD_FIRST_LEVEL_SIZE 1u
 #define RENDER_FRAME_SETTINGS_LOD_FIRST_LEVEL_LANES 1u
 #define RENDER_FRAME_SETTINGS_LOD_FIRST_LEVEL_TYPE RENDER_SCALAR_U8
-#define RENDER_FRAME_SETTINGS_TIER_FLAGS_OFFSET 253u
-#define RENDER_FRAME_SETTINGS_TIER_FLAGS_SIZE 1u
-#define RENDER_FRAME_SETTINGS_TIER_FLAGS_LANES 1u
-#define RENDER_FRAME_SETTINGS_TIER_FLAGS_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_MANY_LIGHTS_OFFSET 253u
+#define RENDER_FRAME_SETTINGS_MANY_LIGHTS_SIZE 1u
+#define RENDER_FRAME_SETTINGS_MANY_LIGHTS_LANES 1u
+#define RENDER_FRAME_SETTINGS_MANY_LIGHTS_TYPE RENDER_SCALAR_U8
 #define RENDER_FRAME_SETTINGS_OCCLUSION_BUFFER_OFFSET 254u
 #define RENDER_FRAME_SETTINGS_OCCLUSION_BUFFER_SIZE 1u
 #define RENDER_FRAME_SETTINGS_OCCLUSION_BUFFER_LANES 1u
@@ -1738,9 +1957,13 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_PARTICLE_QUALITY_LANES 1u
 #define RENDER_FRAME_SETTINGS_PARTICLE_QUALITY_TYPE RENDER_SCALAR_U8
 #define RENDER_FRAME_SETTINGS_RESERVED_BYTES_OFFSET 257u
-#define RENDER_FRAME_SETTINGS_RESERVED_BYTES_SIZE 3u
-#define RENDER_FRAME_SETTINGS_RESERVED_BYTES_LANES 3u
+#define RENDER_FRAME_SETTINGS_RESERVED_BYTES_SIZE 1u
+#define RENDER_FRAME_SETTINGS_RESERVED_BYTES_LANES 1u
 #define RENDER_FRAME_SETTINGS_RESERVED_BYTES_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_TIER_FLAGS_OFFSET 258u
+#define RENDER_FRAME_SETTINGS_TIER_FLAGS_SIZE 2u
+#define RENDER_FRAME_SETTINGS_TIER_FLAGS_LANES 1u
+#define RENDER_FRAME_SETTINGS_TIER_FLAGS_TYPE RENDER_SCALAR_U16
 #define RENDER_FRAME_SETTINGS_FOG_LIGHT_OFFSET 260u
 #define RENDER_FRAME_SETTINGS_FOG_LIGHT_SIZE 16u
 #define RENDER_FRAME_SETTINGS_FOG_LIGHT_LANES 4u
@@ -1809,9 +2032,25 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_FADE_TIME_SIZE 8u
 #define RENDER_FRAME_SETTINGS_FADE_TIME_LANES 1u
 #define RENDER_FRAME_SETTINGS_FADE_TIME_TYPE RENDER_SCALAR_F64
-#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 344u
-#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 172u
-#define RENDER_FRAME_SETTINGS_RESERVED_LANES 43u
+#define RENDER_FRAME_SETTINGS_ENVIRONMENT_IMAGE_OFFSET 344u
+#define RENDER_FRAME_SETTINGS_ENVIRONMENT_IMAGE_SIZE 4u
+#define RENDER_FRAME_SETTINGS_ENVIRONMENT_IMAGE_LANES 1u
+#define RENDER_FRAME_SETTINGS_ENVIRONMENT_IMAGE_TYPE RENDER_SCALAR_U32
+#define RENDER_FRAME_SETTINGS_ENVIRONMENT_PREFILTER_VERSION_OFFSET 348u
+#define RENDER_FRAME_SETTINGS_ENVIRONMENT_PREFILTER_VERSION_SIZE 4u
+#define RENDER_FRAME_SETTINGS_ENVIRONMENT_PREFILTER_VERSION_LANES 1u
+#define RENDER_FRAME_SETTINGS_ENVIRONMENT_PREFILTER_VERSION_TYPE RENDER_SCALAR_U32
+#define RENDER_FRAME_SETTINGS_COOKIE_ATLAS_SIZE_OFFSET 352u
+#define RENDER_FRAME_SETTINGS_COOKIE_ATLAS_SIZE_SIZE 4u
+#define RENDER_FRAME_SETTINGS_COOKIE_ATLAS_SIZE_LANES 1u
+#define RENDER_FRAME_SETTINGS_COOKIE_ATLAS_SIZE_TYPE RENDER_SCALAR_U32
+#define RENDER_FRAME_SETTINGS_FRAME_RECORD_BYTES_OFFSET 356u
+#define RENDER_FRAME_SETTINGS_FRAME_RECORD_BYTES_SIZE 4u
+#define RENDER_FRAME_SETTINGS_FRAME_RECORD_BYTES_LANES 1u
+#define RENDER_FRAME_SETTINGS_FRAME_RECORD_BYTES_TYPE RENDER_SCALAR_U32
+#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 360u
+#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 156u
+#define RENDER_FRAME_SETTINGS_RESERVED_LANES 39u
 #define RENDER_FRAME_SETTINGS_RESERVED_TYPE RENDER_SCALAR_U32
 typedef struct RenderFrameSettings {
     /** RENDER_FRAME_SETTINGS_OPCODE. */
@@ -1935,8 +2174,12 @@ typedef struct RenderFrameSettings {
     uint32_t occluder_budget;
     /** Revision 7. The tier's `lodFirstLevel`. Read with `LOD_SELECT`. */
     uint8_t lod_first_level;
-    /** Revision 7. Bits of `tier_flags`: the tier's switches. */
-    uint8_t tier_flags;
+    /**
+     * Revision 15. The tier's `manyLights`, one of the `MANY_LIGHTS_*` constants: what the sampled lights pass runs
+     * at (`render/lights/manyLightRules.ts`' `MANY_LIGHTS_TIERS`, which the core holds as its own table). Read with
+     * `tier_flags::MANY_LIGHTS`; 0: off. (The byte `tier_flags` was in until this revision widened it.)
+     */
+    uint8_t many_lights;
     /**
      * Revision 7. The tier's `occlusionBuffer`, one of the `OCCLUSION_BUFFER_*` constants: 0 off, 1 low (256 x
      * 128), 2 high (320 x 180). Read with `OCCLUSION`.
@@ -1952,8 +2195,10 @@ typedef struct RenderFrameSettings {
      * low (low applies at most four fog volumes a view).
      */
     uint8_t particle_quality;
-    /** Revision 7. Reserved, to the next word. */
-    uint8_t reserved_bytes[3];
+    /** Revision 7. Reserved, to the next field (three bytes until revision 15 took two for `tier_flags`). */
+    uint8_t reserved_bytes;
+    /** Revision 15 (revision 7's field, a `u8` at 253 until then). Bits of `tier_flags`: the tier's switches. */
+    uint16_t tier_flags;
     /**
      * Revision 7. The fog's light: rgb the light reaching the fog in the `lit` colour mode (0 to 1, as
      * `fog_flags::LIT` reads it; all zero: none given, the fog's colour stays constant); w one minus the camera's
@@ -2044,10 +2289,35 @@ typedef struct RenderFrameSettings {
      */
     double fade_time;
     /**
-     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
-     * revision 8 one, revision 10 four, revision 11 eight, revision 12 two, revision 14 two).
+     * Revision 15. The environment's image (`TextureId`: an equirectangular 2D texture or a cube, not
+     * prefiltered), linear light, from which the core makes the prefiltered cube and its spherical harmonics
+     * (the harmonics are the core's own: no field holds them). 0: no image (`environment_flags::STUDIO`, a
+     * baked sky, or none). `environment_map` stays the hybrid frame's: a cube Babylon prefiltered.
      */
-    uint32_t reserved[43];
+    uint32_t environment_image;
+    /**
+     * Revision 15. The version of the image's texels: the host adds one when it has written others, and the
+     * core filters again when the image or this changes.
+     */
+    uint32_t environment_prefilter_version;
+    /**
+     * Revision 15. Texels a side of the cookie atlas: the tier's `cookieAtlas` (1,024, 2,048 or 4,096); 0: no
+     * atlas, every light draws without its cookie. `CookieRect`'s texels count in it.
+     */
+    uint32_t cookie_atlas_size;
+    /**
+     * Revision 15. Bytes of the **frame records** that follow this record, from its end: any of `SkyValues`,
+     * `CloudValues`, `AmbientOcclusion`, `VirtualShadows` and `GlobalIllumination`, back to back, each starting on
+     * 8 bytes and known by its header; an `AmbientOcclusion` for each view that has one, the others once at most.
+     * A kind that is not there is off, and a reader steps over one it does not know. They end in the args block
+     * (`ARGS_BYTES`), and in a packet they follow the settings in its frame section. 0: none.
+     */
+    uint32_t frame_record_bytes;
+    /**
+     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
+     * revision 8 one, revision 10 four, revision 11 eight, revision 12 two, revision 14 two, revision 15 four).
+     */
+    uint32_t reserved[39];
     uint8_t pad_1_[4];
 } RenderFrameSettings;
 typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_FRAME_SETTINGS_STRIDE) ? 1 : -1];
@@ -2058,8 +2328,8 @@ typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_
  */
 #define RENDER_CAPACITIES_OPCODE 0x2002u
 #define RENDER_CAPACITIES_VERSION 1u
-#define RENDER_CAPACITIES_STRIDE 140u
-#define RENDER_CAPACITIES_FIELD_COUNT 34u
+#define RENDER_CAPACITIES_STRIDE 144u
+#define RENDER_CAPACITIES_FIELD_COUNT 35u
 #define RENDER_CAPACITIES_DRAWABLES_OFFSET 4u
 #define RENDER_CAPACITIES_DRAWABLES_SIZE 4u
 #define RENDER_CAPACITIES_DRAWABLES_LANES 1u
@@ -2196,6 +2466,10 @@ typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_
 #define RENDER_CAPACITIES_LIGHTMAPS_SIZE 4u
 #define RENDER_CAPACITIES_LIGHTMAPS_LANES 1u
 #define RENDER_CAPACITIES_LIGHTMAPS_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_DECALS_OFFSET 140u
+#define RENDER_CAPACITIES_DECALS_SIZE 4u
+#define RENDER_CAPACITIES_DECALS_LANES 1u
+#define RENDER_CAPACITIES_DECALS_TYPE RENDER_SCALAR_U32
 typedef struct RenderCapacities {
     /** RENDER_CAPACITIES_OPCODE. */
     uint16_t wire_opcode;
@@ -2273,6 +2547,8 @@ typedef struct RenderCapacities {
     uint32_t terrain_details;
     /** Revision 11. Lightmap table rows (table 31). */
     uint32_t lightmaps;
+    /** Revision 15, appended. Decal table rows (table 32). */
+    uint32_t decals;
 } RenderCapacities;
 typedef char render_check_capacities[(sizeof(RenderCapacities) == RENDER_CAPACITIES_STRIDE) ? 1 : -1];
 
@@ -2648,8 +2924,8 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 /** `Diagnostics` (kind 11): the counters the host reads (`proof-layouts.md` section 4). Payload 128 B. */
 #define RENDER_DIAGNOSTICS_OPCODE 0x200bu
 #define RENDER_DIAGNOSTICS_VERSION 1u
-#define RENDER_DIAGNOSTICS_STRIDE 268u
-#define RENDER_DIAGNOSTICS_FIELD_COUNT 35u
+#define RENDER_DIAGNOSTICS_STRIDE 332u
+#define RENDER_DIAGNOSTICS_FIELD_COUNT 37u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_OFFSET 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_SIZE 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_LANES 1u
@@ -2774,10 +3050,14 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 #define RENDER_DIAGNOSTICS_HOST_REFUSALS_SIZE 4u
 #define RENDER_DIAGNOSTICS_HOST_REFUSALS_LANES 1u
 #define RENDER_DIAGNOSTICS_HOST_REFUSALS_TYPE RENDER_SCALAR_U32
-#define RENDER_DIAGNOSTICS_RESERVED_KINDS_OFFSET 248u
-#define RENDER_DIAGNOSTICS_RESERVED_KINDS_SIZE 8u
-#define RENDER_DIAGNOSTICS_RESERVED_KINDS_LANES 2u
-#define RENDER_DIAGNOSTICS_RESERVED_KINDS_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_INSTANCES_OFFSET 248u
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_INSTANCES_SIZE 4u
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_INSTANCES_LANES 1u
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_INSTANCES_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_LAYERS_OFFSET 252u
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_LAYERS_SIZE 4u
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_LAYERS_LANES 1u
+#define RENDER_DIAGNOSTICS_CLUSTER_SHADOW_LAYERS_TYPE RENDER_SCALAR_U32
 #define RENDER_DIAGNOSTICS_MESHES_HELD_OFFSET 256u
 #define RENDER_DIAGNOSTICS_MESHES_HELD_SIZE 4u
 #define RENDER_DIAGNOSTICS_MESHES_HELD_LANES 1u
@@ -2790,6 +3070,10 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 #define RENDER_DIAGNOSTICS_BUFFERS_LIVE_SIZE 4u
 #define RENDER_DIAGNOSTICS_BUFFERS_LIVE_LANES 1u
 #define RENDER_DIAGNOSTICS_BUFFERS_LIVE_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_ROWS_LIVE_TOP_OFFSET 268u
+#define RENDER_DIAGNOSTICS_ROWS_LIVE_TOP_SIZE 64u
+#define RENDER_DIAGNOSTICS_ROWS_LIVE_TOP_LANES 16u
+#define RENDER_DIAGNOSTICS_ROWS_LIVE_TOP_TYPE RENDER_SCALAR_U32
 typedef struct RenderDiagnostics {
     /** RENDER_DIAGNOSTICS_OPCODE. */
     uint16_t wire_opcode;
@@ -2900,12 +3184,12 @@ typedef struct RenderDiagnostics {
      */
     uint32_t host_refusals;
     /**
-     * Revision 12, appended. Reserved for the kinds' counters a task finds it needs. Both are taken (ruling
-     * R141, task D8b4; read by index): word 0 the cluster instances drawn into cascades, every shadow view
-     * summed, as last read back; word 1 the cascade layers the clusters drew into in the last frame. Four words
-     * until revision 14, which named the last two where they were (`meshes_held`, `textures_live`).
+     * Revision 15 (word 0 of revision 12's `reserved_kinds`, ruling R141, task D8b4). Cluster instances drawn into
+     * cascades, every shadow view summed (an instance once a view that takes it), as last read back.
      */
-    uint32_t reserved_kinds[2];
+    uint32_t cluster_shadow_instances;
+    /** Revision 15 (word 1 of `reserved_kinds`). The cascade layers the clusters drew into in the last frame. */
+    uint32_t cluster_shadow_layers;
     /**
      * Revision 14 (word 2 of `reserved_kinds` since wave 3's fix round). Meshes the core holds anything for:
      * those `mesh_alloc` gave room that `mesh_free` has not given back.
@@ -2922,6 +3206,11 @@ typedef struct RenderDiagnostics {
      * instance holds them, not the core, and writes this word itself; a core without it reports 0.
      */
     uint32_t buffers_live;
+    /**
+     * Revision 15, appended. Live rows of each table from id 32, indexed by the table's id less 32: `rows_live`
+     * holds ids 0 to 15 and `rows_live_high` 16 to 31, neither of which can grow where it stands.
+     */
+    uint32_t rows_live_top[16];
 } RenderDiagnostics;
 typedef char render_check_diagnostics[(sizeof(RenderDiagnostics) == RENDER_DIAGNOSTICS_STRIDE) ? 1 : -1];
 
@@ -3706,6 +3995,885 @@ typedef struct RenderDrawLogEntry {
     uint32_t scissor[4];
 } RenderDrawLogEntry;
 typedef char render_check_draw_log_entry[(sizeof(RenderDrawLogEntry) == RENDER_DRAW_LOG_ENTRY_STRIDE) ? 1 : -1];
+
+/**
+ * Revision 15 (tasks D12b, D13a). `SkyValues` (kind 26): the World's procedural sky this frame, as
+ * `render/sky/skyUniforms.ts`' `packSkyUniforms` takes it from the sky asset (`sky/skyFormat.ts`' `SkySettings`),
+ * the time of day (`sky/skyMath.ts`) and the quality tier. A frame record. Drawn where
+ * `environment_flags::SKYBOX` is set, times `environment[1]`; its directions already hold the Environment's
+ * rotation.
+ */
+#define RENDER_SKY_VALUES_OPCODE 0x201au
+#define RENDER_SKY_VALUES_VERSION 1u
+#define RENDER_SKY_VALUES_STRIDE 280u
+#define RENDER_SKY_VALUES_FIELD_COUNT 42u
+#define RENDER_SKY_VALUES_FLAGS_OFFSET 4u
+#define RENDER_SKY_VALUES_FLAGS_SIZE 2u
+#define RENDER_SKY_VALUES_FLAGS_LANES 1u
+#define RENDER_SKY_VALUES_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_SKY_VALUES_VIEW_STEPS_OFFSET 6u
+#define RENDER_SKY_VALUES_VIEW_STEPS_SIZE 1u
+#define RENDER_SKY_VALUES_VIEW_STEPS_LANES 1u
+#define RENDER_SKY_VALUES_VIEW_STEPS_TYPE RENDER_SCALAR_U8
+#define RENDER_SKY_VALUES_LIGHT_STEPS_OFFSET 7u
+#define RENDER_SKY_VALUES_LIGHT_STEPS_SIZE 1u
+#define RENDER_SKY_VALUES_LIGHT_STEPS_LANES 1u
+#define RENDER_SKY_VALUES_LIGHT_STEPS_TYPE RENDER_SCALAR_U8
+#define RENDER_SKY_VALUES_SECONDS_OFFSET 8u
+#define RENDER_SKY_VALUES_SECONDS_SIZE 8u
+#define RENDER_SKY_VALUES_SECONDS_LANES 1u
+#define RENDER_SKY_VALUES_SECONDS_TYPE RENDER_SCALAR_F64
+#define RENDER_SKY_VALUES_CLOUD_OCTAVES_OFFSET 16u
+#define RENDER_SKY_VALUES_CLOUD_OCTAVES_SIZE 1u
+#define RENDER_SKY_VALUES_CLOUD_OCTAVES_LANES 1u
+#define RENDER_SKY_VALUES_CLOUD_OCTAVES_TYPE RENDER_SCALAR_U8
+#define RENDER_SKY_VALUES_RESERVED_OFFSET 17u
+#define RENDER_SKY_VALUES_RESERVED_SIZE 1u
+#define RENDER_SKY_VALUES_RESERVED_LANES 1u
+#define RENDER_SKY_VALUES_RESERVED_TYPE RENDER_SCALAR_U8
+#define RENDER_SKY_VALUES_BAKE_SIZE_OFFSET 18u
+#define RENDER_SKY_VALUES_BAKE_SIZE_SIZE 2u
+#define RENDER_SKY_VALUES_BAKE_SIZE_LANES 1u
+#define RENDER_SKY_VALUES_BAKE_SIZE_TYPE RENDER_SCALAR_U16
+#define RENDER_SKY_VALUES_BAKE_VERSION_OFFSET 20u
+#define RENDER_SKY_VALUES_BAKE_VERSION_SIZE 4u
+#define RENDER_SKY_VALUES_BAKE_VERSION_LANES 1u
+#define RENDER_SKY_VALUES_BAKE_VERSION_TYPE RENDER_SCALAR_U32
+#define RENDER_SKY_VALUES_MOON_TEXTURE_OFFSET 24u
+#define RENDER_SKY_VALUES_MOON_TEXTURE_SIZE 4u
+#define RENDER_SKY_VALUES_MOON_TEXTURE_LANES 1u
+#define RENDER_SKY_VALUES_MOON_TEXTURE_TYPE RENDER_SCALAR_U32
+#define RENDER_SKY_VALUES_MILKY_WAY_TEXTURE_OFFSET 28u
+#define RENDER_SKY_VALUES_MILKY_WAY_TEXTURE_SIZE 4u
+#define RENDER_SKY_VALUES_MILKY_WAY_TEXTURE_LANES 1u
+#define RENDER_SKY_VALUES_MILKY_WAY_TEXTURE_TYPE RENDER_SCALAR_U32
+#define RENDER_SKY_VALUES_EXPOSURE_OFFSET 32u
+#define RENDER_SKY_VALUES_EXPOSURE_SIZE 4u
+#define RENDER_SKY_VALUES_EXPOSURE_LANES 1u
+#define RENDER_SKY_VALUES_EXPOSURE_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_UNIT_SCALE_OFFSET 36u
+#define RENDER_SKY_VALUES_UNIT_SCALE_SIZE 4u
+#define RENDER_SKY_VALUES_UNIT_SCALE_LANES 1u
+#define RENDER_SKY_VALUES_UNIT_SCALE_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_SUN_DIRECTION_OFFSET 40u
+#define RENDER_SKY_VALUES_SUN_DIRECTION_SIZE 12u
+#define RENDER_SKY_VALUES_SUN_DIRECTION_LANES 3u
+#define RENDER_SKY_VALUES_SUN_DIRECTION_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_SUN_RADIANCE_OFFSET 52u
+#define RENDER_SKY_VALUES_SUN_RADIANCE_SIZE 4u
+#define RENDER_SKY_VALUES_SUN_RADIANCE_LANES 1u
+#define RENDER_SKY_VALUES_SUN_RADIANCE_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_MOON_DIRECTION_OFFSET 56u
+#define RENDER_SKY_VALUES_MOON_DIRECTION_SIZE 12u
+#define RENDER_SKY_VALUES_MOON_DIRECTION_LANES 3u
+#define RENDER_SKY_VALUES_MOON_DIRECTION_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_MOON_LIGHT_OFFSET 68u
+#define RENDER_SKY_VALUES_MOON_LIGHT_SIZE 4u
+#define RENDER_SKY_VALUES_MOON_LIGHT_LANES 1u
+#define RENDER_SKY_VALUES_MOON_LIGHT_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_SUN_TINT_OFFSET 72u
+#define RENDER_SKY_VALUES_SUN_TINT_SIZE 12u
+#define RENDER_SKY_VALUES_SUN_TINT_LANES 3u
+#define RENDER_SKY_VALUES_SUN_TINT_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_SUN_DISC_SIZE_OFFSET 84u
+#define RENDER_SKY_VALUES_SUN_DISC_SIZE_SIZE 4u
+#define RENDER_SKY_VALUES_SUN_DISC_SIZE_LANES 1u
+#define RENDER_SKY_VALUES_SUN_DISC_SIZE_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_SUN_DISC_COLOR_OFFSET 88u
+#define RENDER_SKY_VALUES_SUN_DISC_COLOR_SIZE 12u
+#define RENDER_SKY_VALUES_SUN_DISC_COLOR_LANES 3u
+#define RENDER_SKY_VALUES_SUN_DISC_COLOR_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_SUN_DISC_INTENSITY_OFFSET 100u
+#define RENDER_SKY_VALUES_SUN_DISC_INTENSITY_SIZE 4u
+#define RENDER_SKY_VALUES_SUN_DISC_INTENSITY_LANES 1u
+#define RENDER_SKY_VALUES_SUN_DISC_INTENSITY_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_SUN_DISC_GLOW_OFFSET 104u
+#define RENDER_SKY_VALUES_SUN_DISC_GLOW_SIZE 4u
+#define RENDER_SKY_VALUES_SUN_DISC_GLOW_LANES 1u
+#define RENDER_SKY_VALUES_SUN_DISC_GLOW_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_MOON_DISC_SIZE_OFFSET 108u
+#define RENDER_SKY_VALUES_MOON_DISC_SIZE_SIZE 4u
+#define RENDER_SKY_VALUES_MOON_DISC_SIZE_LANES 1u
+#define RENDER_SKY_VALUES_MOON_DISC_SIZE_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_MOON_DISC_INTENSITY_OFFSET 112u
+#define RENDER_SKY_VALUES_MOON_DISC_INTENSITY_SIZE 4u
+#define RENDER_SKY_VALUES_MOON_DISC_INTENSITY_LANES 1u
+#define RENDER_SKY_VALUES_MOON_DISC_INTENSITY_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_MOON_DISC_GLOW_OFFSET 116u
+#define RENDER_SKY_VALUES_MOON_DISC_GLOW_SIZE 4u
+#define RENDER_SKY_VALUES_MOON_DISC_GLOW_LANES 1u
+#define RENDER_SKY_VALUES_MOON_DISC_GLOW_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_MOON_COLOR_OFFSET 120u
+#define RENDER_SKY_VALUES_MOON_COLOR_SIZE 12u
+#define RENDER_SKY_VALUES_MOON_COLOR_LANES 3u
+#define RENDER_SKY_VALUES_MOON_COLOR_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_RAYLEIGH_OFFSET 132u
+#define RENDER_SKY_VALUES_RAYLEIGH_SIZE 4u
+#define RENDER_SKY_VALUES_RAYLEIGH_LANES 1u
+#define RENDER_SKY_VALUES_RAYLEIGH_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_MIE_OFFSET 136u
+#define RENDER_SKY_VALUES_MIE_SIZE 4u
+#define RENDER_SKY_VALUES_MIE_LANES 1u
+#define RENDER_SKY_VALUES_MIE_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_MIE_ANISOTROPY_OFFSET 140u
+#define RENDER_SKY_VALUES_MIE_ANISOTROPY_SIZE 4u
+#define RENDER_SKY_VALUES_MIE_ANISOTROPY_LANES 1u
+#define RENDER_SKY_VALUES_MIE_ANISOTROPY_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_GROUND_ALBEDO_OFFSET 144u
+#define RENDER_SKY_VALUES_GROUND_ALBEDO_SIZE 12u
+#define RENDER_SKY_VALUES_GROUND_ALBEDO_LANES 3u
+#define RENDER_SKY_VALUES_GROUND_ALBEDO_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_GROUND_LIGHT_OFFSET 156u
+#define RENDER_SKY_VALUES_GROUND_LIGHT_SIZE 12u
+#define RENDER_SKY_VALUES_GROUND_LIGHT_LANES 3u
+#define RENDER_SKY_VALUES_GROUND_LIGHT_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_GRADIENT_ZENITH_OFFSET 168u
+#define RENDER_SKY_VALUES_GRADIENT_ZENITH_SIZE 12u
+#define RENDER_SKY_VALUES_GRADIENT_ZENITH_LANES 3u
+#define RENDER_SKY_VALUES_GRADIENT_ZENITH_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_GRADIENT_HORIZON_OFFSET 180u
+#define RENDER_SKY_VALUES_GRADIENT_HORIZON_SIZE 12u
+#define RENDER_SKY_VALUES_GRADIENT_HORIZON_LANES 3u
+#define RENDER_SKY_VALUES_GRADIENT_HORIZON_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_GRADIENT_GROUND_OFFSET 192u
+#define RENDER_SKY_VALUES_GRADIENT_GROUND_SIZE 12u
+#define RENDER_SKY_VALUES_GRADIENT_GROUND_LANES 3u
+#define RENDER_SKY_VALUES_GRADIENT_GROUND_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_GRADIENT_SHARPNESS_OFFSET 204u
+#define RENDER_SKY_VALUES_GRADIENT_SHARPNESS_SIZE 4u
+#define RENDER_SKY_VALUES_GRADIENT_SHARPNESS_LANES 1u
+#define RENDER_SKY_VALUES_GRADIENT_SHARPNESS_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_STAR_DENSITY_OFFSET 208u
+#define RENDER_SKY_VALUES_STAR_DENSITY_SIZE 4u
+#define RENDER_SKY_VALUES_STAR_DENSITY_LANES 1u
+#define RENDER_SKY_VALUES_STAR_DENSITY_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_STAR_BRIGHTNESS_OFFSET 212u
+#define RENDER_SKY_VALUES_STAR_BRIGHTNESS_SIZE 4u
+#define RENDER_SKY_VALUES_STAR_BRIGHTNESS_LANES 1u
+#define RENDER_SKY_VALUES_STAR_BRIGHTNESS_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_STAR_TWINKLE_OFFSET 216u
+#define RENDER_SKY_VALUES_STAR_TWINKLE_SIZE 4u
+#define RENDER_SKY_VALUES_STAR_TWINKLE_LANES 1u
+#define RENDER_SKY_VALUES_STAR_TWINKLE_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_MILKY_WAY_INTENSITY_OFFSET 220u
+#define RENDER_SKY_VALUES_MILKY_WAY_INTENSITY_SIZE 4u
+#define RENDER_SKY_VALUES_MILKY_WAY_INTENSITY_LANES 1u
+#define RENDER_SKY_VALUES_MILKY_WAY_INTENSITY_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_STAR_ROTATION_OFFSET 224u
+#define RENDER_SKY_VALUES_STAR_ROTATION_SIZE 36u
+#define RENDER_SKY_VALUES_STAR_ROTATION_LANES 9u
+#define RENDER_SKY_VALUES_STAR_ROTATION_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_HORIZON_COLOR_OFFSET 260u
+#define RENDER_SKY_VALUES_HORIZON_COLOR_SIZE 12u
+#define RENDER_SKY_VALUES_HORIZON_COLOR_LANES 3u
+#define RENDER_SKY_VALUES_HORIZON_COLOR_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_HORIZON_BLEND_OFFSET 272u
+#define RENDER_SKY_VALUES_HORIZON_BLEND_SIZE 4u
+#define RENDER_SKY_VALUES_HORIZON_BLEND_LANES 1u
+#define RENDER_SKY_VALUES_HORIZON_BLEND_TYPE RENDER_SCALAR_F32
+#define RENDER_SKY_VALUES_HORIZON_HEIGHT_OFFSET 276u
+#define RENDER_SKY_VALUES_HORIZON_HEIGHT_SIZE 4u
+#define RENDER_SKY_VALUES_HORIZON_HEIGHT_LANES 1u
+#define RENDER_SKY_VALUES_HORIZON_HEIGHT_TYPE RENDER_SCALAR_F32
+typedef struct RenderSkyValues {
+    /** RENDER_SKY_VALUES_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_SKY_VALUES_VERSION. */
+    uint16_t wire_version;
+    /** Bits of `sky_flags`: live, gradient, physical, bake. */
+    uint16_t flags;
+    /** The atmosphere's steps along a view ray (`SKY_QUALITY`, by the tier's `shaderLevel`: 6, 8 or 12). */
+    uint8_t view_steps;
+    /** Its steps along each light ray (3, 4 or 6). */
+    uint8_t light_steps;
+    /**
+     * Real seconds (`Time.realtimeSinceStartup`): the stars' twinkle and the clouds' drift. A double, so a layer
+     * that has blown for days still moves smoothly.
+     */
+    double seconds;
+    /** The octaves of a flat cloud layer's noise (3, 4 or 5). */
+    uint8_t cloud_octaves;
+    /** Reserved. */
+    uint8_t reserved;
+    /**
+     * Texels a side of the environment's cube baked from the sky: `lighting.bakeSize`, at most the tier's
+     * (`SKY_QUALITY.maxBakeSize`). Read with `sky_flags::BAKE`.
+     */
+    uint16_t bake_size;
+    /**
+     * The bakes the host has asked for (`SkyBakeScheduler`: the settings changed, the time of day moved on, the
+     * fog changed): the core bakes when it differs from the last one it baked. 0: none asked for yet.
+     */
+    uint32_t bake_version;
+    /** The moon's image, wrapped on its disc (`TextureId`; `moon.texture`); 0: a plain disc. */
+    uint32_t moon_texture;
+    /** The Milky Way's image, equirectangular (`TextureId`; `stars.milkyWay`); 0: none drawn. */
+    uint32_t milky_way_texture;
+    /** `exposure`, in stops: the sky is drawn 2 to this times as bright; 0: unchanged. */
+    float exposure;
+    /**
+     * What the sky's radiance is multiplied by for the frame's units (`skyUnitScale`: 1, or 100,000 / 3 with
+     * `PHYSICAL`); 0 draws a black sky.
+     */
+    float unit_scale;
+    /** The way to the sun (`bodyDirections`). */
+    float sun_direction[3];
+    /**
+     * The sunlight the atmosphere scatters, in the sky's units (`sunRadiance`: 30, or with `PHYSICAL` the sun
+     * above the air).
+     */
+    float sun_radiance;
+    /** The way to the moon. */
+    float moon_direction[3];
+    /**
+     * The moonlight of its phase, 0 (new, or `moon.enabled` false) to 1 (full): the night sky is up to three
+     * times as bright with it.
+     */
+    float moon_light;
+    /** What the air leaves of the sun's light at its height, each channel relative to noon (`sunTint`). */
+    float sun_tint[3];
+    /** The sun disc's angular diameter in degrees (`sunDisc.size`). */
+    float sun_disc_size;
+    /** The sun disc's colour (`sunDisc.color`), before `sun_tint`. */
+    float sun_disc_color[3];
+    /** The disc's brightness relative to the sky (`sunDisc.intensity`); 0: no disc (`sunDisc.enabled` false). */
+    float sun_disc_intensity;
+    /** The halo round the disc, 0 to 1 (`sunDisc.glow`). */
+    float sun_disc_glow;
+    /** The moon's angular diameter in degrees (`moon.size`). */
+    float moon_disc_size;
+    /** Its brightness (`moon.intensity`); 0: no moon (`moon.enabled` false). */
+    float moon_disc_intensity;
+    /** The halo round it, 0 to 1 (`moon.glow`). */
+    float moon_disc_glow;
+    /** Its colour (`moon.color`). */
+    float moon_color[3];
+    /** Air (Rayleigh) scattering relative to Earth's (`atmosphere.rayleigh`; 1 is Earth's, 0 none). */
+    float rayleigh;
+    /** Haze (Mie) scattering relative to a clear day's (`atmosphere.mie`; 0 none). */
+    float mie;
+    /** How forward the haze scatters, 0 to 0.99 (`atmosphere.mieAnisotropy`). */
+    float mie_anisotropy;
+    /** The ground's albedo below the horizon (`atmosphere.groundColor`). */
+    float ground_albedo[3];
+    /**
+     * The sky's driven light on level ground over pi, in the sky's units before `exposure` and `unit_scale`
+     * (`skyLight`'s colour times its intensity times the light's height): the ground shows it times its albedo.
+     */
+    float ground_light[3];
+    /**
+     * The gradient's zenith (`gradient.zenith`). Read, as the three after it, with
+     * `sky_flags::GRADIENT`.
+     */
+    float gradient_zenith[3];
+    /** Its horizon. */
+    float gradient_horizon[3];
+    /** Its ground. */
+    float gradient_ground[3];
+    /** How tight its horizon band is (`gradient.sharpness`; 1 a smooth fade). */
+    float gradient_sharpness;
+    /** How many stars, 0 to 1 (`stars.density`). */
+    float star_density;
+    /** Their brightness (`stars.brightness`); 0: no stars and no Milky Way (`stars.enabled` false). */
+    float star_brightness;
+    /** How much they flicker, 0 to 1 (`stars.twinkle`). */
+    float star_twinkle;
+    /** The Milky Way image's brightness (`stars.milkyWayIntensity`). */
+    float milky_way_intensity;
+    /**
+     * The star field's turn: a column-major 3 x 3 matrix from a world direction to the star sphere's axes, which
+     * mirror z (`starRotation`).
+     */
+    float star_rotation[9];
+    /**
+     * The colour the horizon fades to in a World with no `Fog` (`horizon.color`), before the day's light dims it;
+     * with one, the settings' fog colour stands for it.
+     */
+    float horizon_color[3];
+    /** How far the horizon fades to it, 0 to 1 (`horizon.fogBlend`). */
+    float horizon_blend;
+    /** Degrees above the horizon the fade reaches (`horizon.height`, at least 0.5 when read). */
+    float horizon_height;
+} RenderSkyValues;
+typedef char render_check_sky_values[(sizeof(RenderSkyValues) == RENDER_SKY_VALUES_STRIDE) ? 1 : -1];
+
+/**
+ * Revision 15 (task D12b). `CloudValues` (kind 27): the sky's cloud layers, flat and volumetric, as
+ * `packSkyUniforms` and `render/clouds/cloudFrame.ts`' `packCloudUniforms` take them from the sky asset
+ * (`clouds`, two at most) and the tier. A frame record, read with a `SkyValues`. Lane or byte `i` of a layer's
+ * field is layer `i`, in the asset's order; a colour's lanes are layer 0's rgb, then layer 1's. The march's and
+ * its noise's constants are the kernels' own (`cloudFrame.ts`).
+ */
+#define RENDER_CLOUD_VALUES_OPCODE 0x201bu
+#define RENDER_CLOUD_VALUES_VERSION 1u
+#define RENDER_CLOUD_VALUES_STRIDE 128u
+#define RENDER_CLOUD_VALUES_FIELD_COUNT 15u
+#define RENDER_CLOUD_VALUES_LAYER_FLAGS_OFFSET 4u
+#define RENDER_CLOUD_VALUES_LAYER_FLAGS_SIZE 2u
+#define RENDER_CLOUD_VALUES_LAYER_FLAGS_LANES 2u
+#define RENDER_CLOUD_VALUES_LAYER_FLAGS_TYPE RENDER_SCALAR_U8
+#define RENDER_CLOUD_VALUES_VIEW_STEPS_OFFSET 6u
+#define RENDER_CLOUD_VALUES_VIEW_STEPS_SIZE 1u
+#define RENDER_CLOUD_VALUES_VIEW_STEPS_LANES 1u
+#define RENDER_CLOUD_VALUES_VIEW_STEPS_TYPE RENDER_SCALAR_U8
+#define RENDER_CLOUD_VALUES_RESERVED_OFFSET 7u
+#define RENDER_CLOUD_VALUES_RESERVED_SIZE 1u
+#define RENDER_CLOUD_VALUES_RESERVED_LANES 1u
+#define RENDER_CLOUD_VALUES_RESERVED_TYPE RENDER_SCALAR_U8
+#define RENDER_CLOUD_VALUES_LIGHT_OFFSET 8u
+#define RENDER_CLOUD_VALUES_LIGHT_SIZE 12u
+#define RENDER_CLOUD_VALUES_LIGHT_LANES 3u
+#define RENDER_CLOUD_VALUES_LIGHT_TYPE RENDER_SCALAR_F32
+#define RENDER_CLOUD_VALUES_AMBIENT_OFFSET 20u
+#define RENDER_CLOUD_VALUES_AMBIENT_SIZE 12u
+#define RENDER_CLOUD_VALUES_AMBIENT_LANES 3u
+#define RENDER_CLOUD_VALUES_AMBIENT_TYPE RENDER_SCALAR_F32
+#define RENDER_CLOUD_VALUES_COVERAGE_OFFSET 32u
+#define RENDER_CLOUD_VALUES_COVERAGE_SIZE 8u
+#define RENDER_CLOUD_VALUES_COVERAGE_LANES 2u
+#define RENDER_CLOUD_VALUES_COVERAGE_TYPE RENDER_SCALAR_F32
+#define RENDER_CLOUD_VALUES_DENSITY_OFFSET 40u
+#define RENDER_CLOUD_VALUES_DENSITY_SIZE 8u
+#define RENDER_CLOUD_VALUES_DENSITY_LANES 2u
+#define RENDER_CLOUD_VALUES_DENSITY_TYPE RENDER_SCALAR_F32
+#define RENDER_CLOUD_VALUES_SCALE_OFFSET 48u
+#define RENDER_CLOUD_VALUES_SCALE_SIZE 8u
+#define RENDER_CLOUD_VALUES_SCALE_LANES 2u
+#define RENDER_CLOUD_VALUES_SCALE_TYPE RENDER_SCALAR_F32
+#define RENDER_CLOUD_VALUES_SPEED_OFFSET 56u
+#define RENDER_CLOUD_VALUES_SPEED_SIZE 8u
+#define RENDER_CLOUD_VALUES_SPEED_LANES 2u
+#define RENDER_CLOUD_VALUES_SPEED_TYPE RENDER_SCALAR_F32
+#define RENDER_CLOUD_VALUES_DIRECTION_OFFSET 64u
+#define RENDER_CLOUD_VALUES_DIRECTION_SIZE 8u
+#define RENDER_CLOUD_VALUES_DIRECTION_LANES 2u
+#define RENDER_CLOUD_VALUES_DIRECTION_TYPE RENDER_SCALAR_F32
+#define RENDER_CLOUD_VALUES_ALTITUDE_OFFSET 72u
+#define RENDER_CLOUD_VALUES_ALTITUDE_SIZE 8u
+#define RENDER_CLOUD_VALUES_ALTITUDE_LANES 2u
+#define RENDER_CLOUD_VALUES_ALTITUDE_TYPE RENDER_SCALAR_F32
+#define RENDER_CLOUD_VALUES_BOTTOM_OFFSET 80u
+#define RENDER_CLOUD_VALUES_BOTTOM_SIZE 8u
+#define RENDER_CLOUD_VALUES_BOTTOM_LANES 2u
+#define RENDER_CLOUD_VALUES_BOTTOM_TYPE RENDER_SCALAR_F32
+#define RENDER_CLOUD_VALUES_TOP_OFFSET 88u
+#define RENDER_CLOUD_VALUES_TOP_SIZE 8u
+#define RENDER_CLOUD_VALUES_TOP_LANES 2u
+#define RENDER_CLOUD_VALUES_TOP_TYPE RENDER_SCALAR_F32
+#define RENDER_CLOUD_VALUES_CLOUD_TYPE_OFFSET 96u
+#define RENDER_CLOUD_VALUES_CLOUD_TYPE_SIZE 8u
+#define RENDER_CLOUD_VALUES_CLOUD_TYPE_LANES 2u
+#define RENDER_CLOUD_VALUES_CLOUD_TYPE_TYPE RENDER_SCALAR_F32
+#define RENDER_CLOUD_VALUES_COLOR_OFFSET 104u
+#define RENDER_CLOUD_VALUES_COLOR_SIZE 24u
+#define RENDER_CLOUD_VALUES_COLOR_LANES 6u
+#define RENDER_CLOUD_VALUES_COLOR_TYPE RENDER_SCALAR_F32
+typedef struct RenderCloudValues {
+    /** RENDER_CLOUD_VALUES_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_CLOUD_VALUES_VERSION. */
+    uint16_t wire_version;
+    /** Bits of `cloud_layer_flags`, a byte a layer: enabled, volumetric. 0: the layer does not draw. */
+    uint8_t layer_flags[2];
+    /**
+     * The march's steps along a view ray (`VOLUMETRIC_CLOUD_STEPS` of the tier's `volumetricClouds`: 48, 64 or
+     * 96); 0 (`off`): nothing is marched, and a volumetric layer draws flat and still shadows the sun.
+     */
+    uint8_t view_steps;
+    /** Reserved. */
+    uint8_t reserved;
+    /**
+     * The direct light on the clouds, in the sky's units before `exposure` and `unit_scale` (`cloudLight`'s
+     * `lit`).
+     */
+    float light[3];
+    /**
+     * The light on them from all around (`cloudLight`'s `ambient`); with `sky_flags::PHYSICAL`, only until the
+     * sky's first bake, whose upper hemisphere's light takes its place (ADR 0725).
+     */
+    float ambient[3];
+    /** How much of the sky a layer covers, 0 to 1. */
+    float coverage[2];
+    /** How thick and opaque it is, 0 to 1. */
+    float density[2];
+    /** The size of its shapes (1: 12 km to a repeat of a volumetric layer's noise); at least 0.05 when read. */
+    float scale[2];
+    /** Its drift: about cloud widths a minute (flat), tens of metres a second (volumetric). */
+    float speed[2];
+    /**
+     * The way the wind blows, radians clockwise from +Z seen from above: the layer's `direction` with the sky's
+     * north and the Environment's rotation added.
+     */
+    float direction[2];
+    /** A flat layer's height in kilometres. */
+    float altitude[2];
+    /** A volumetric layer's base, metres above the ground (a world height, not origin-relative). */
+    float bottom[2];
+    /** Its top, metres above the ground. */
+    float top[2];
+    /** Its shape over its height, 0 (stratus) to 1 (cumulus). */
+    float cloud_type[2];
+    /** The layers' colours. */
+    float color[6];
+} RenderCloudValues;
+typedef char render_check_cloud_values[(sizeof(RenderCloudValues) == RENDER_CLOUD_VALUES_STRIDE) ? 1 : -1];
+
+/**
+ * Revision 15 (task D11c; ruling R163). `AmbientOcclusion` (kind 28): one view's ambient occlusion
+ * (`render/postEffects.ts`: the camera's `PostProcessing` and `AO_SETTINGS` of the tier's quality). A frame record,
+ * one a view that has it; read with `tier_flags::AMBIENT_OCCLUSION`. A view none names has none.
+ */
+#define RENDER_AMBIENT_OCCLUSION_OPCODE 0x201cu
+#define RENDER_AMBIENT_OCCLUSION_VERSION 1u
+#define RENDER_AMBIENT_OCCLUSION_STRIDE 24u
+#define RENDER_AMBIENT_OCCLUSION_FIELD_COUNT 6u
+#define RENDER_AMBIENT_OCCLUSION_VIEW_OFFSET 4u
+#define RENDER_AMBIENT_OCCLUSION_VIEW_SIZE 4u
+#define RENDER_AMBIENT_OCCLUSION_VIEW_LANES 1u
+#define RENDER_AMBIENT_OCCLUSION_VIEW_TYPE RENDER_SCALAR_U32
+#define RENDER_AMBIENT_OCCLUSION_INTENSITY_OFFSET 8u
+#define RENDER_AMBIENT_OCCLUSION_INTENSITY_SIZE 4u
+#define RENDER_AMBIENT_OCCLUSION_INTENSITY_LANES 1u
+#define RENDER_AMBIENT_OCCLUSION_INTENSITY_TYPE RENDER_SCALAR_F32
+#define RENDER_AMBIENT_OCCLUSION_RADIUS_OFFSET 12u
+#define RENDER_AMBIENT_OCCLUSION_RADIUS_SIZE 4u
+#define RENDER_AMBIENT_OCCLUSION_RADIUS_LANES 1u
+#define RENDER_AMBIENT_OCCLUSION_RADIUS_TYPE RENDER_SCALAR_F32
+#define RENDER_AMBIENT_OCCLUSION_RATIO_OFFSET 16u
+#define RENDER_AMBIENT_OCCLUSION_RATIO_SIZE 4u
+#define RENDER_AMBIENT_OCCLUSION_RATIO_LANES 1u
+#define RENDER_AMBIENT_OCCLUSION_RATIO_TYPE RENDER_SCALAR_F32
+#define RENDER_AMBIENT_OCCLUSION_SAMPLES_OFFSET 20u
+#define RENDER_AMBIENT_OCCLUSION_SAMPLES_SIZE 2u
+#define RENDER_AMBIENT_OCCLUSION_SAMPLES_LANES 1u
+#define RENDER_AMBIENT_OCCLUSION_SAMPLES_TYPE RENDER_SCALAR_U16
+#define RENDER_AMBIENT_OCCLUSION_RESERVED_OFFSET 22u
+#define RENDER_AMBIENT_OCCLUSION_RESERVED_SIZE 2u
+#define RENDER_AMBIENT_OCCLUSION_RESERVED_LANES 1u
+#define RENDER_AMBIENT_OCCLUSION_RESERVED_TYPE RENDER_SCALAR_U16
+typedef struct RenderAmbientOcclusion {
+    /** RENDER_AMBIENT_OCCLUSION_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_AMBIENT_OCCLUSION_VERSION. */
+    uint16_t wire_version;
+    /** The view (a handle of the view table). */
+    uint32_t view;
+    /** How strongly the occlusion darkens indirect light (`aoIntensity`; 2 is the component's default); 0: none. */
+    float intensity;
+    /** How far it looks for occluders, metres (`aoRadius`); 0: none. */
+    float radius;
+    /** The share of the view's drawn size it is worked out at, each way (`AO_SETTINGS.ratio`: 0.5). */
+    float ratio;
+    /** Samples a pixel (`AO_SETTINGS.samples`: 8 low, 16 medium, 32 high, 48 ultra); 0: none. */
+    uint16_t samples;
+    /** Reserved. */
+    uint16_t reserved;
+} RenderAmbientOcclusion;
+typedef char render_check_ambient_occlusion[(sizeof(RenderAmbientOcclusion) == RENDER_AMBIENT_OCCLUSION_STRIDE) ? 1 : -1];
+
+/**
+ * Revision 15 (tasks D8b2, D8b3). `VirtualShadows` (kind 29): the tier's virtual shadow maps
+ * (`render/lights/virtualShadowRules.ts`' `VirtualShadowTier`; ADR 0782 section 9). A frame record, read with
+ * `tier_flags::VIRTUAL_SHADOWS`. What a light brings is in its row (`shadow_method`, `shadow_params`,
+ * `source_size`), and how far the sun's shadows reach is `FrameSettings.shadow_distance`; which light has which
+ * slot, and the level the pool's pressure adds, are the core's.
+ */
+#define RENDER_VIRTUAL_SHADOWS_OPCODE 0x201du
+#define RENDER_VIRTUAL_SHADOWS_VERSION 1u
+#define RENDER_VIRTUAL_SHADOWS_STRIDE 44u
+#define RENDER_VIRTUAL_SHADOWS_FIELD_COUNT 21u
+#define RENDER_VIRTUAL_SHADOWS_STATIC_PAGES_OFFSET 4u
+#define RENDER_VIRTUAL_SHADOWS_STATIC_PAGES_SIZE 2u
+#define RENDER_VIRTUAL_SHADOWS_STATIC_PAGES_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_STATIC_PAGES_TYPE RENDER_SCALAR_U16
+#define RENDER_VIRTUAL_SHADOWS_STATIC_POOL_WIDTH_OFFSET 6u
+#define RENDER_VIRTUAL_SHADOWS_STATIC_POOL_WIDTH_SIZE 2u
+#define RENDER_VIRTUAL_SHADOWS_STATIC_POOL_WIDTH_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_STATIC_POOL_WIDTH_TYPE RENDER_SCALAR_U16
+#define RENDER_VIRTUAL_SHADOWS_STATIC_POOL_HEIGHT_OFFSET 8u
+#define RENDER_VIRTUAL_SHADOWS_STATIC_POOL_HEIGHT_SIZE 2u
+#define RENDER_VIRTUAL_SHADOWS_STATIC_POOL_HEIGHT_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_STATIC_POOL_HEIGHT_TYPE RENDER_SCALAR_U16
+#define RENDER_VIRTUAL_SHADOWS_COMPOSITE_PAGES_OFFSET 10u
+#define RENDER_VIRTUAL_SHADOWS_COMPOSITE_PAGES_SIZE 2u
+#define RENDER_VIRTUAL_SHADOWS_COMPOSITE_PAGES_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_COMPOSITE_PAGES_TYPE RENDER_SCALAR_U16
+#define RENDER_VIRTUAL_SHADOWS_COMPOSITE_POOL_WIDTH_OFFSET 12u
+#define RENDER_VIRTUAL_SHADOWS_COMPOSITE_POOL_WIDTH_SIZE 2u
+#define RENDER_VIRTUAL_SHADOWS_COMPOSITE_POOL_WIDTH_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_COMPOSITE_POOL_WIDTH_TYPE RENDER_SCALAR_U16
+#define RENDER_VIRTUAL_SHADOWS_COMPOSITE_POOL_HEIGHT_OFFSET 14u
+#define RENDER_VIRTUAL_SHADOWS_COMPOSITE_POOL_HEIGHT_SIZE 2u
+#define RENDER_VIRTUAL_SHADOWS_COMPOSITE_POOL_HEIGHT_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_COMPOSITE_POOL_HEIGHT_TYPE RENDER_SCALAR_U16
+#define RENDER_VIRTUAL_SHADOWS_PAGES_PER_FRAME_OFFSET 16u
+#define RENDER_VIRTUAL_SHADOWS_PAGES_PER_FRAME_SIZE 2u
+#define RENDER_VIRTUAL_SHADOWS_PAGES_PER_FRAME_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_PAGES_PER_FRAME_TYPE RENDER_SCALAR_U16
+#define RENDER_VIRTUAL_SHADOWS_SUN_RAYS_OFFSET 18u
+#define RENDER_VIRTUAL_SHADOWS_SUN_RAYS_SIZE 1u
+#define RENDER_VIRTUAL_SHADOWS_SUN_RAYS_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_SUN_RAYS_TYPE RENDER_SCALAR_U8
+#define RENDER_VIRTUAL_SHADOWS_SUN_STEPS_OFFSET 19u
+#define RENDER_VIRTUAL_SHADOWS_SUN_STEPS_SIZE 1u
+#define RENDER_VIRTUAL_SHADOWS_SUN_STEPS_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_SUN_STEPS_TYPE RENDER_SCALAR_U8
+#define RENDER_VIRTUAL_SHADOWS_LOCAL_RAYS_OFFSET 20u
+#define RENDER_VIRTUAL_SHADOWS_LOCAL_RAYS_SIZE 1u
+#define RENDER_VIRTUAL_SHADOWS_LOCAL_RAYS_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_LOCAL_RAYS_TYPE RENDER_SCALAR_U8
+#define RENDER_VIRTUAL_SHADOWS_LOCAL_STEPS_OFFSET 21u
+#define RENDER_VIRTUAL_SHADOWS_LOCAL_STEPS_SIZE 1u
+#define RENDER_VIRTUAL_SHADOWS_LOCAL_STEPS_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_LOCAL_STEPS_TYPE RENDER_SCALAR_U8
+#define RENDER_VIRTUAL_SHADOWS_MARK_STRIDE_OFFSET 22u
+#define RENDER_VIRTUAL_SHADOWS_MARK_STRIDE_SIZE 1u
+#define RENDER_VIRTUAL_SHADOWS_MARK_STRIDE_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_MARK_STRIDE_TYPE RENDER_SCALAR_U8
+#define RENDER_VIRTUAL_SHADOWS_SLOTS_OFFSET 23u
+#define RENDER_VIRTUAL_SHADOWS_SLOTS_SIZE 1u
+#define RENDER_VIRTUAL_SHADOWS_SLOTS_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_SLOTS_TYPE RENDER_SCALAR_U8
+#define RENDER_VIRTUAL_SHADOWS_FIRST_LEVEL_OFFSET 24u
+#define RENDER_VIRTUAL_SHADOWS_FIRST_LEVEL_SIZE 1u
+#define RENDER_VIRTUAL_SHADOWS_FIRST_LEVEL_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_FIRST_LEVEL_TYPE RENDER_SCALAR_U8
+#define RENDER_VIRTUAL_SHADOWS_LAST_LEVEL_OFFSET 25u
+#define RENDER_VIRTUAL_SHADOWS_LAST_LEVEL_SIZE 1u
+#define RENDER_VIRTUAL_SHADOWS_LAST_LEVEL_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_LAST_LEVEL_TYPE RENDER_SCALAR_U8
+#define RENDER_VIRTUAL_SHADOWS_RASTER_CLIP_OFFSET 26u
+#define RENDER_VIRTUAL_SHADOWS_RASTER_CLIP_SIZE 1u
+#define RENDER_VIRTUAL_SHADOWS_RASTER_CLIP_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_RASTER_CLIP_TYPE RENDER_SCALAR_U8
+#define RENDER_VIRTUAL_SHADOWS_RESERVED_OFFSET 27u
+#define RENDER_VIRTUAL_SHADOWS_RESERVED_SIZE 1u
+#define RENDER_VIRTUAL_SHADOWS_RESERVED_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_RESERVED_TYPE RENDER_SCALAR_U8
+#define RENDER_VIRTUAL_SHADOWS_LOD_BIAS_OFFSET 28u
+#define RENDER_VIRTUAL_SHADOWS_LOD_BIAS_SIZE 4u
+#define RENDER_VIRTUAL_SHADOWS_LOD_BIAS_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_LOD_BIAS_TYPE RENDER_SCALAR_F32
+#define RENDER_VIRTUAL_SHADOWS_LOCAL_LOD_BIAS_OFFSET 32u
+#define RENDER_VIRTUAL_SHADOWS_LOCAL_LOD_BIAS_SIZE 4u
+#define RENDER_VIRTUAL_SHADOWS_LOCAL_LOD_BIAS_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_LOCAL_LOD_BIAS_TYPE RENDER_SCALAR_F32
+#define RENDER_VIRTUAL_SHADOWS_PAIRS_OFFSET 36u
+#define RENDER_VIRTUAL_SHADOWS_PAIRS_SIZE 4u
+#define RENDER_VIRTUAL_SHADOWS_PAIRS_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_PAIRS_TYPE RENDER_SCALAR_U32
+#define RENDER_VIRTUAL_SHADOWS_SHADOW_MOVES_DISTANCE_OFFSET 40u
+#define RENDER_VIRTUAL_SHADOWS_SHADOW_MOVES_DISTANCE_SIZE 4u
+#define RENDER_VIRTUAL_SHADOWS_SHADOW_MOVES_DISTANCE_LANES 1u
+#define RENDER_VIRTUAL_SHADOWS_SHADOW_MOVES_DISTANCE_TYPE RENDER_SCALAR_F32
+typedef struct RenderVirtualShadows {
+    /** RENDER_VIRTUAL_SHADOWS_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_VIRTUAL_SHADOWS_VERSION. */
+    uint16_t wire_version;
+    /** Pages of the static pool (`staticPages`: 256, 1,024 or 2,048); 0: no virtual maps. */
+    uint16_t static_pages;
+    /** The static pool's texture, texels wide (`staticPool`; a page is 128 a side). */
+    uint16_t static_pool_width;
+    /** And high. */
+    uint16_t static_pool_height;
+    /** Pages of the composite pool (`compositePages`: pages a mover is in). */
+    uint16_t composite_pages;
+    /** Its texture's width in texels (`compositePool`). */
+    uint16_t composite_pool_width;
+    /** And its height. */
+    uint16_t composite_pool_height;
+    /** Pages drawn from scratch a frame at most, the coarsest first (`pagesPerFrame`). */
+    uint16_t pages_per_frame;
+    /** The sun's shadow rays (`sunRays`). */
+    uint8_t sun_rays;
+    /** Steps a ray of the sun's (`sunSteps`). */
+    uint8_t sun_steps;
+    /** A local light's shadow rays (`localRays`). */
+    uint8_t local_rays;
+    /** Steps a ray of a local light's (`localSteps`). */
+    uint8_t local_steps;
+    /** One pixel of each square this many wide marks its page a frame, in turn (`markStride`: 1 or 2). */
+    uint8_t mark_stride;
+    /** Local lights a view shadows by virtual maps (`slots`: 16). */
+    uint8_t slots;
+    /** The sun's finest clipmap level (`firstLevel`). */
+    uint8_t first_level;
+    /** Its coarsest (`lastLevel`). */
+    uint8_t last_level;
+    /** One of `vsm_raster_clip`: how the raster cuts at a page's edge (`rasterClip`). */
+    uint8_t raster_clip;
+    /** Reserved. */
+    uint8_t reserved;
+    /** Added to the sun's level, each one half the resolution (`lodBias`); 0: none. */
+    float lod_bias;
+    /** Added to a local light's mip (`localLodBias`). */
+    float local_lod_bias;
+    /** Caster and page pairs a frame at most; the rest are dropped and counted (`pairs`). */
+    uint32_t pairs;
+    /**
+     * Metres from the camera past which a caster whose material moves casts its rest pose and counts as still
+     * (`shadowMovesDistance`); 0: at every distance.
+     */
+    float shadow_moves_distance;
+} RenderVirtualShadows;
+typedef char render_check_virtual_shadows[(sizeof(RenderVirtualShadows) == RENDER_VIRTUAL_SHADOWS_STRIDE) ? 1 : -1];
+
+/**
+ * Revision 15 (task D8c). `GlobalIllumination` (kind 30): the sizes and budgets of the distance field, the world's
+ * lighting, the gather and the traced reflections (`render/gi/giRules.ts`' `GiRules`; ADR 0784 section 9). A frame
+ * record. A part whose first number is 0 is off: the field alone (`field_size`, with `tier_flags::MANY_LIGHTS` and
+ * no global illumination) lights nothing. What `giRules` works out from these is not here: the bricks merged a
+ * frame (half of the field's) and the bricks its stash holds. Its other inputs are elsewhere: the sun and the
+ * lights in their rows, the sky in the environment's cube, each camera in its view.
+ */
+#define RENDER_GLOBAL_ILLUMINATION_OPCODE 0x201eu
+#define RENDER_GLOBAL_ILLUMINATION_VERSION 1u
+#define RENDER_GLOBAL_ILLUMINATION_STRIDE 52u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_COUNT 19u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_SIZE_OFFSET 4u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_SIZE_SIZE 2u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_SIZE_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_SIZE_TYPE RENDER_SCALAR_U16
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_STEPS_OFFSET 6u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_STEPS_SIZE 2u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_STEPS_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_STEPS_TYPE RENDER_SCALAR_U16
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_ATLAS_BYTES_OFFSET 8u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_ATLAS_BYTES_SIZE 4u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_ATLAS_BYTES_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_ATLAS_BYTES_TYPE RENDER_SCALAR_U32
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_INSTANCES_OFFSET 12u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_INSTANCES_SIZE 4u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_INSTANCES_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_INSTANCES_TYPE RENDER_SCALAR_U32
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_MESHES_OFFSET 16u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_MESHES_SIZE 2u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_MESHES_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_FIELD_MESHES_TYPE RENDER_SCALAR_U16
+#define RENDER_GLOBAL_ILLUMINATION_VOXEL_SIZE_OFFSET 18u
+#define RENDER_GLOBAL_ILLUMINATION_VOXEL_SIZE_SIZE 2u
+#define RENDER_GLOBAL_ILLUMINATION_VOXEL_SIZE_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_VOXEL_SIZE_TYPE RENDER_SCALAR_U16
+#define RENDER_GLOBAL_ILLUMINATION_VOXELS_PER_BRICK_OFFSET 20u
+#define RENDER_GLOBAL_ILLUMINATION_VOXELS_PER_BRICK_SIZE 1u
+#define RENDER_GLOBAL_ILLUMINATION_VOXELS_PER_BRICK_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_VOXELS_PER_BRICK_TYPE RENDER_SCALAR_U8
+#define RENDER_GLOBAL_ILLUMINATION_VOXEL_LIGHTS_OFFSET 21u
+#define RENDER_GLOBAL_ILLUMINATION_VOXEL_LIGHTS_SIZE 1u
+#define RENDER_GLOBAL_ILLUMINATION_VOXEL_LIGHTS_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_VOXEL_LIGHTS_TYPE RENDER_SCALAR_U8
+#define RENDER_GLOBAL_ILLUMINATION_PROBE_GRID_OFFSET 22u
+#define RENDER_GLOBAL_ILLUMINATION_PROBE_GRID_SIZE 3u
+#define RENDER_GLOBAL_ILLUMINATION_PROBE_GRID_LANES 3u
+#define RENDER_GLOBAL_ILLUMINATION_PROBE_GRID_TYPE RENDER_SCALAR_U8
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_OFFSET 25u
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_SIZE 1u
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_TYPE RENDER_SCALAR_U8
+#define RENDER_GLOBAL_ILLUMINATION_PROBES_PER_FRAME_OFFSET 26u
+#define RENDER_GLOBAL_ILLUMINATION_PROBES_PER_FRAME_SIZE 2u
+#define RENDER_GLOBAL_ILLUMINATION_PROBES_PER_FRAME_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_PROBES_PER_FRAME_TYPE RENDER_SCALAR_U16
+#define RENDER_GLOBAL_ILLUMINATION_PROBE_RAYS_OFFSET 28u
+#define RENDER_GLOBAL_ILLUMINATION_PROBE_RAYS_SIZE 2u
+#define RENDER_GLOBAL_ILLUMINATION_PROBE_RAYS_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_PROBE_RAYS_TYPE RENDER_SCALAR_U16
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_SCREEN_STEPS_OFFSET 30u
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_SCREEN_STEPS_SIZE 2u
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_SCREEN_STEPS_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_SCREEN_STEPS_TYPE RENDER_SCALAR_U16
+#define RENDER_GLOBAL_ILLUMINATION_REFLECTION_RAYS_OFFSET 32u
+#define RENDER_GLOBAL_ILLUMINATION_REFLECTION_RAYS_SIZE 1u
+#define RENDER_GLOBAL_ILLUMINATION_REFLECTION_RAYS_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_REFLECTION_RAYS_TYPE RENDER_SCALAR_U8
+#define RENDER_GLOBAL_ILLUMINATION_RESERVED_OFFSET 33u
+#define RENDER_GLOBAL_ILLUMINATION_RESERVED_SIZE 1u
+#define RENDER_GLOBAL_ILLUMINATION_RESERVED_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_RESERVED_TYPE RENDER_SCALAR_U8
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_DIRECTION_SHARE_OFFSET 36u
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_DIRECTION_SHARE_SIZE 4u
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_DIRECTION_SHARE_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_DIRECTION_SHARE_TYPE RENDER_SCALAR_F32
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_TRACE_DISTANCE_OFFSET 40u
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_TRACE_DISTANCE_SIZE 4u
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_TRACE_DISTANCE_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_GATHER_TRACE_DISTANCE_TYPE RENDER_SCALAR_F32
+#define RENDER_GLOBAL_ILLUMINATION_REFLECTION_ROUGHNESS_MOST_OFFSET 44u
+#define RENDER_GLOBAL_ILLUMINATION_REFLECTION_ROUGHNESS_MOST_SIZE 4u
+#define RENDER_GLOBAL_ILLUMINATION_REFLECTION_ROUGHNESS_MOST_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_REFLECTION_ROUGHNESS_MOST_TYPE RENDER_SCALAR_F32
+#define RENDER_GLOBAL_ILLUMINATION_REFLECTION_TRACE_DISTANCE_OFFSET 48u
+#define RENDER_GLOBAL_ILLUMINATION_REFLECTION_TRACE_DISTANCE_SIZE 4u
+#define RENDER_GLOBAL_ILLUMINATION_REFLECTION_TRACE_DISTANCE_LANES 1u
+#define RENDER_GLOBAL_ILLUMINATION_REFLECTION_TRACE_DISTANCE_TYPE RENDER_SCALAR_F32
+typedef struct RenderGlobalIllumination {
+    /** RENDER_GLOBAL_ILLUMINATION_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_GLOBAL_ILLUMINATION_VERSION. */
+    uint16_t wire_version;
+    /**
+     * Voxels an axis of each of the field's clipmaps (`field.fieldSize`: 128, 192 or 256); 0: no field, and
+     * nothing else of the record is read.
+     */
+    uint16_t field_size;
+    /** The most steps a ray takes through it (`field.steps`). */
+    uint16_t field_steps;
+    /** The mesh fields' atlas in bytes (`field.atlasBytes`, whole pages of 16 MB). */
+    uint32_t field_atlas_bytes;
+    /** Instances it holds (`field.instances`). */
+    uint32_t field_instances;
+    /** Mesh fields at once (`field.meshFields`). */
+    uint16_t field_meshes;
+    /**
+     * Voxels an axis of each clipmap of the world's lighting (`world.voxelSize`: 48 or 64); 0: no world lighting,
+     * so no gather and no reflections.
+     */
+    uint16_t voxel_size;
+    /** Lighting voxels a brick of the field an axis (`world.voxelsPerBrick`). */
+    uint8_t voxels_per_brick;
+    /** Local lights a voxel's face samples a frame (`world.voxelLights`). */
+    uint8_t voxel_lights;
+    /** World probes a clipmap along x, y and z (`world.probeGrid`). */
+    uint8_t probe_grid[3];
+    /** One of `gi_gather`: how a camera gathers (`gather.mode`). */
+    uint8_t gather;
+    /** World probes traced a frame (`world.probesPerFrame`). */
+    uint16_t probes_per_frame;
+    /** Rays a probe (`world.probeRays`). */
+    uint16_t probe_rays;
+    /** Steps a gather ray takes on the screen before the field (`gather.screenSteps`). */
+    uint16_t gather_screen_steps;
+    /** One of `gi_reflection_rays`: traced reflections (`reflections.rays`); 0: none. */
+    uint8_t reflection_rays;
+    /** Reserved. */
+    uint8_t reserved;
+    uint8_t pad_0_[2];
+    /** The share of a screen probe's directions traced a frame, 0 to 1 (`gather.directionShare`). */
+    float gather_direction_share;
+    /** Metres a gather ray goes through the field before the world probes answer (`gather.probeTraceDistance`). */
+    float gather_trace_distance;
+    /** The roughness past which a pixel takes the gather and no reflection ray (`reflections.maxRoughnessToTrace`). */
+    float reflection_roughness_most;
+    /** Metres a reflection ray goes through the field before the world probes answer (`reflections.traceDistance`). */
+    float reflection_trace_distance;
+} RenderGlobalIllumination;
+typedef char render_check_global_illumination[(sizeof(RenderGlobalIllumination) == RENDER_GLOBAL_ILLUMINATION_STRIDE) ? 1 : -1];
+
+/**
+ * Revision 15 (task D9b). `CookieRect` (kind 31): one cookie's place in the light cookies' atlas
+ * (`render/lights/cookieAtlas.ts`' allocator, `cookies.ts`' `CookieRect`; ADR 0785 section 2.2), one a cookie image
+ * and projection. The rectangle is the cookie's own texels, with `COOKIE_BORDER` of border round it, which the core
+ * draws from `image` and which its mips keep to.
+ */
+#define RENDER_COOKIE_RECT_OPCODE 0x201fu
+#define RENDER_COOKIE_RECT_VERSION 1u
+#define RENDER_COOKIE_RECT_STRIDE 28u
+#define RENDER_COOKIE_RECT_FIELD_COUNT 10u
+#define RENDER_COOKIE_RECT_ROW_OFFSET 4u
+#define RENDER_COOKIE_RECT_ROW_SIZE 4u
+#define RENDER_COOKIE_RECT_ROW_LANES 1u
+#define RENDER_COOKIE_RECT_ROW_TYPE RENDER_SCALAR_U32
+#define RENDER_COOKIE_RECT_IMAGE_OFFSET 8u
+#define RENDER_COOKIE_RECT_IMAGE_SIZE 4u
+#define RENDER_COOKIE_RECT_IMAGE_LANES 1u
+#define RENDER_COOKIE_RECT_IMAGE_TYPE RENDER_SCALAR_U32
+#define RENDER_COOKIE_RECT_VERSION_OFFSET 12u
+#define RENDER_COOKIE_RECT_VERSION_SIZE 4u
+#define RENDER_COOKIE_RECT_VERSION_LANES 1u
+#define RENDER_COOKIE_RECT_VERSION_TYPE RENDER_SCALAR_U32
+#define RENDER_COOKIE_RECT_X_OFFSET 16u
+#define RENDER_COOKIE_RECT_X_SIZE 2u
+#define RENDER_COOKIE_RECT_X_LANES 1u
+#define RENDER_COOKIE_RECT_X_TYPE RENDER_SCALAR_U16
+#define RENDER_COOKIE_RECT_Y_OFFSET 18u
+#define RENDER_COOKIE_RECT_Y_SIZE 2u
+#define RENDER_COOKIE_RECT_Y_LANES 1u
+#define RENDER_COOKIE_RECT_Y_TYPE RENDER_SCALAR_U16
+#define RENDER_COOKIE_RECT_WIDTH_OFFSET 20u
+#define RENDER_COOKIE_RECT_WIDTH_SIZE 2u
+#define RENDER_COOKIE_RECT_WIDTH_LANES 1u
+#define RENDER_COOKIE_RECT_WIDTH_TYPE RENDER_SCALAR_U16
+#define RENDER_COOKIE_RECT_HEIGHT_OFFSET 22u
+#define RENDER_COOKIE_RECT_HEIGHT_SIZE 2u
+#define RENDER_COOKIE_RECT_HEIGHT_LANES 1u
+#define RENDER_COOKIE_RECT_HEIGHT_TYPE RENDER_SCALAR_U16
+#define RENDER_COOKIE_RECT_MIPS_OFFSET 24u
+#define RENDER_COOKIE_RECT_MIPS_SIZE 1u
+#define RENDER_COOKIE_RECT_MIPS_LANES 1u
+#define RENDER_COOKIE_RECT_MIPS_TYPE RENDER_SCALAR_U8
+#define RENDER_COOKIE_RECT_PROJECTION_OFFSET 25u
+#define RENDER_COOKIE_RECT_PROJECTION_SIZE 1u
+#define RENDER_COOKIE_RECT_PROJECTION_LANES 1u
+#define RENDER_COOKIE_RECT_PROJECTION_TYPE RENDER_SCALAR_U8
+#define RENDER_COOKIE_RECT_RESERVED_OFFSET 26u
+#define RENDER_COOKIE_RECT_RESERVED_SIZE 2u
+#define RENDER_COOKIE_RECT_RESERVED_LANES 1u
+#define RENDER_COOKIE_RECT_RESERVED_TYPE RENDER_SCALAR_U16
+typedef struct RenderCookieRect {
+    /** RENDER_COOKIE_RECT_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_COOKIE_RECT_VERSION. */
+    uint16_t wire_version;
+    /** The row, from 0: a light names it as `Light.cookie` = `row` + 1. */
+    uint32_t row;
+    /**
+     * The cookie's image (`TextureId`; for a point light's a cube image as it is stored, `cookieTexels.ts`'
+     * `cubeLayout`); 0: the row is free.
+     */
+    uint32_t image;
+    /**
+     * The version of the image's texels: the core draws the rectangle again when it, the image or the place
+     * changes (each frame for a render texture's).
+     */
+    uint32_t version;
+    /** The rectangle's left edge in atlas texels. */
+    uint16_t x;
+    /** Its top edge. */
+    uint16_t y;
+    /** Its width, a power of two (4 to 512); 0: not placed (the atlas is full), so its lights draw without it. */
+    uint16_t width;
+    /** Its height, a power of two. */
+    uint16_t height;
+    /** Levels of its mip chain (down to 4 texels on the shorter side). */
+    uint8_t mips;
+    /** One of `cookie_projection`. */
+    uint8_t projection;
+    /** Reserved. */
+    uint16_t reserved;
+} RenderCookieRect;
+typedef char render_check_cookie_rect[(sizeof(RenderCookieRect) == RENDER_COOKIE_RECT_STRIDE) ? 1 : -1];
+
+/**
+ * Revision 15 (task D9b). `IesProfile` (kind 32): one photometric profile, a row of the IES atlas
+ * (`render/lights/iesAtlas.ts`; ADR 0688, 0783). The profile's peak in candela is in the light's own `intensity`.
+ */
+#define RENDER_IES_PROFILE_OPCODE 0x2020u
+#define RENDER_IES_PROFILE_VERSION 1u
+#define RENDER_IES_PROFILE_STRIDE 188u
+#define RENDER_IES_PROFILE_FIELD_COUNT 2u
+#define RENDER_IES_PROFILE_ROW_OFFSET 4u
+#define RENDER_IES_PROFILE_ROW_SIZE 4u
+#define RENDER_IES_PROFILE_ROW_LANES 1u
+#define RENDER_IES_PROFILE_ROW_TYPE RENDER_SCALAR_U32
+#define RENDER_IES_PROFILE_SAMPLES_OFFSET 8u
+#define RENDER_IES_PROFILE_SAMPLES_SIZE 180u
+#define RENDER_IES_PROFILE_SAMPLES_LANES 180u
+#define RENDER_IES_PROFILE_SAMPLES_TYPE RENDER_SCALAR_U8
+typedef struct RenderIesProfile {
+    /** RENDER_IES_PROFILE_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_IES_PROFILE_VERSION. */
+    uint16_t wire_version;
+    /** The row, from 0: a light names it as `Light.ies` = `row` + 1. */
+    uint32_t row;
+    /**
+     * The intensity at `i` + 0.5 degrees from the axis for sample `i`, averaged round it, over the profile's
+     * largest (`iesSpotRow`): 0 to 255, as `IesAtlas.acquire` rounds them. All 0: a profile that lights nothing.
+     */
+    uint8_t samples[180];
+} RenderIesProfile;
+typedef char render_check_ies_profile[(sizeof(RenderIesProfile) == RENDER_IES_PROFILE_STRIDE) ? 1 : -1];
 
 /* ------------------------------------------------------------------------------------------------------------------
  * Tables
@@ -6580,8 +7748,9 @@ typedef uint8_t RenderLightCascadeCount;
 #define RENDER_LIGHT_COL_SHADOW_PARAMS_CHECK_OFFSET 108064u
 typedef float RenderLightShadowParams[4];
 /**
- * The import slot of the light's cookie texture (`seam_texture_import`, the host's `ImportSlots` table, task
- * B20); 0: none.
+ * The light's cookie: its rectangle's row in the cookie atlas (`CookieRect.row`) plus one; 0: none, and so
+ * does a row whose rectangle is not placed. (The text said an import slot until revision 15; no writer had
+ * written one and no reader read one. An area light's cookie is here as well: it needs no other column.)
  */
 /*   dirty, written by ts, read by: upload; dirty group: ALL. */
 #define RENDER_LIGHT_COL_COOKIE 21u
@@ -6604,7 +7773,10 @@ typedef uint32_t RenderLightCookie;
 #define RENDER_LIGHT_COL_COOKIE_TILING_HEAT RENDER_HEAT_DIRTY
 #define RENDER_LIGHT_COL_COOKIE_TILING_CHECK_OFFSET 128064u
 typedef float RenderLightCookieTiling[4];
-/** The host's photometric profile for a spot light: its row in the host's IES atlas plus one; 0: none. */
+/**
+ * The host's photometric profile for a spot light: its row in the host's IES atlas (since revision 15 an
+ * `IesProfile.row`) plus one; 0: none.
+ */
 /*   dirty, written by ts, read by: upload; dirty group: ALL. */
 #define RENDER_LIGHT_COL_IES 23u
 #define RENDER_LIGHT_COL_IES_TYPE RENDER_SCALAR_U32
@@ -6679,7 +7851,7 @@ static inline uint64_t render_light_column_offset(uint32_t column, uint32_t capa
 #define RENDER_PROBE_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_PROBE_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_PROBE_ALIGNMENT 16u
-#define RENDER_PROBE_COLUMN_COUNT 14u
+#define RENDER_PROBE_COLUMN_COUNT 17u
 #define RENDER_PROBE_GROUP_ALL 0x1u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
@@ -6807,7 +7979,9 @@ typedef float RenderProbeBlendDistance;
 typedef float RenderProbeIntensity;
 /**
  * The import slot of the probe's capture (a cube, a planar reflection, a volume's atlas; the host's
- * `ImportSlots` table, task B20); 0: not captured yet.
+ * `ImportSlots` table, task B20); 0: not captured yet. On a frame the core draws (revision 15, task D13b) it
+ * is a `TextureId`, as a lightmap's are: a baked probe's cube or a volume's atlas; 0 for a probe the core
+ * captures (`capture_slot`).
  */
 /*   dirty, written by ts, read by: upload; dirty group: ALL. */
 #define RENDER_PROBE_COL_TEXTURE 11u
@@ -6841,12 +8015,57 @@ typedef uint32_t RenderProbeVersion;
 #define RENDER_PROBE_COL_OWNER_HEAT RENDER_HEAT_COLD
 #define RENDER_PROBE_COL_OWNER_CHECK_OFFSET 78016u
 typedef uint32_t RenderProbeOwner;
-#define RENDER_PROBE_CHECK_BYTES 82016u
+/**
+ * Revision 15, appended. The slot of the core's live captures the probe draws into, plus one: a cube for a
+ * reflection probe, a layer for a planar one. 0: the core captures nothing for it (a baked probe, whose
+ * cube is `texture`; a probe volume; a hybrid frame). With a slot, a change of `version` asks for a capture
+ * (`ReflectionProbe.capture()`, a move, a load), and `REALTIME` for one every frame.
+ */
+/*   dirty, written by ts, read by: upload; dirty group: ALL. */
+#define RENDER_PROBE_COL_CAPTURE_SLOT 14u
+#define RENDER_PROBE_COL_CAPTURE_SLOT_TYPE RENDER_SCALAR_U16
+#define RENDER_PROBE_COL_CAPTURE_SLOT_LANES 1u
+#define RENDER_PROBE_COL_CAPTURE_SLOT_SIZE 2u
+#define RENDER_PROBE_COL_CAPTURE_SLOT_ALIGN 16u
+#define RENDER_PROBE_COL_CAPTURE_SLOT_WRITER RENDER_WRITER_TS
+#define RENDER_PROBE_COL_CAPTURE_SLOT_HEAT RENDER_HEAT_DIRTY
+#define RENDER_PROBE_COL_CAPTURE_SLOT_CHECK_OFFSET 82016u
+typedef uint16_t RenderProbeCaptureSlot;
+/**
+ * Revision 15. Texels a side of the capture's faces: the tier's `reflectionProbes` through
+ * `render/probeBoxes.ts`' `PROBE_RESOLUTION` (128, 256 or 512); 0: probes are off, no capture.
+ */
+/*   dirty, written by ts, read by: upload; dirty group: ALL. */
+#define RENDER_PROBE_COL_RESOLUTION 15u
+#define RENDER_PROBE_COL_RESOLUTION_TYPE RENDER_SCALAR_U16
+#define RENDER_PROBE_COL_RESOLUTION_LANES 1u
+#define RENDER_PROBE_COL_RESOLUTION_SIZE 2u
+#define RENDER_PROBE_COL_RESOLUTION_ALIGN 16u
+#define RENDER_PROBE_COL_RESOLUTION_WRITER RENDER_WRITER_TS
+#define RENDER_PROBE_COL_RESOLUTION_HEAT RENDER_HEAT_DIRTY
+#define RENDER_PROBE_COL_RESOLUTION_CHECK_OFFSET 84016u
+typedef uint16_t RenderProbeResolution;
+/**
+ * Revision 15. The version of `texture`'s texels to prefilter by GGX: the host adds one when it has written
+ * others, and the core filters once a version. 0: `texture` is filtered as it comes (a baked `.env`) or
+ * there is none. A live capture (`capture_slot`) is filtered whenever it is drawn, whatever this holds.
+ */
+/*   dirty, written by ts, read by: upload; dirty group: ALL. */
+#define RENDER_PROBE_COL_PREFILTER_VERSION 16u
+#define RENDER_PROBE_COL_PREFILTER_VERSION_TYPE RENDER_SCALAR_U32
+#define RENDER_PROBE_COL_PREFILTER_VERSION_LANES 1u
+#define RENDER_PROBE_COL_PREFILTER_VERSION_SIZE 4u
+#define RENDER_PROBE_COL_PREFILTER_VERSION_ALIGN 16u
+#define RENDER_PROBE_COL_PREFILTER_VERSION_WRITER RENDER_WRITER_TS
+#define RENDER_PROBE_COL_PREFILTER_VERSION_HEAT RENDER_HEAT_DIRTY
+#define RENDER_PROBE_COL_PREFILTER_VERSION_CHECK_OFFSET 86016u
+typedef uint32_t RenderProbePrefilterVersion;
+#define RENDER_PROBE_CHECK_BYTES 90016u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_PROBE_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_probe_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[14] = {1u, 2u, 2u, 1u, 16u, 16u, 4u, 4u, 16u, 4u, 4u, 4u, 4u, 4u};
-    static const uint32_t align[14] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 14u, column, capacity);
+    static const uint32_t stride[17] = {1u, 2u, 2u, 1u, 16u, 16u, 4u, 4u, 16u, 4u, 4u, 4u, 4u, 4u, 2u, 2u, 4u};
+    static const uint32_t align[17] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 17u, column, capacity);
 }
 
 /**
@@ -8934,9 +10153,220 @@ static inline uint64_t render_lightmap_column_offset(uint32_t column, uint32_t c
     return render_column_offset(stride, align, 6u, column, capacity);
 }
 
+/**
+ * Revision 15 (task D15a; ADR 0395, 0785 section 6). The decal table (id 32): one row a decal, a
+ * `DecalProjector`'s or a spawned 3D decal's (`plugins/decals/runtime/decalRenderer.ts`), a box that projects its
+ * material along its +Z. `Capacities.decals` rows. The core derives the box's inverse and its bounds from
+ * `world`, and how far a decal has faded with distance from each view's eye. A 2D decal is a layered quad and no
+ * row here. No decal is on a layer: every camera draws them all (`babylon/decals.ts`), so there is no mask.
+ */
+#define RENDER_DECAL_TABLE_ID 32u
+#define RENDER_DECAL_KIND RENDER_TABLE_KIND_ROW
+#define RENDER_DECAL_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_DECAL_ALIGNMENT 64u
+#define RENDER_DECAL_COLUMN_COUNT 15u
+#define RENDER_DECAL_GROUP_ALL 0x1u
+/** Mask of the dirty groups written since the log was last read; the core clears it. */
+/*   hot, written by both, read by: log; dirty group: none. */
+#define RENDER_DECAL_COL_DIRTY 0u
+#define RENDER_DECAL_COL_DIRTY_TYPE RENDER_SCALAR_U8
+#define RENDER_DECAL_COL_DIRTY_LANES 1u
+#define RENDER_DECAL_COL_DIRTY_SIZE 1u
+#define RENDER_DECAL_COL_DIRTY_ALIGN 16u
+#define RENDER_DECAL_COL_DIRTY_WRITER RENDER_WRITER_BOTH
+#define RENDER_DECAL_COL_DIRTY_HEAT RENDER_HEAT_HOT
+#define RENDER_DECAL_COL_DIRTY_CHECK_OFFSET 0u
+typedef uint8_t RenderDecalDirty;
+/** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+/*   cold, written by core, read by: write_check; dirty group: none. */
+#define RENDER_DECAL_COL_GEN 1u
+#define RENDER_DECAL_COL_GEN_TYPE RENDER_SCALAR_U16
+#define RENDER_DECAL_COL_GEN_LANES 1u
+#define RENDER_DECAL_COL_GEN_SIZE 2u
+#define RENDER_DECAL_COL_GEN_ALIGN 16u
+#define RENDER_DECAL_COL_GEN_WRITER RENDER_WRITER_CORE
+#define RENDER_DECAL_COL_GEN_HEAT RENDER_HEAT_COLD
+#define RENDER_DECAL_COL_GEN_CHECK_OFFSET 1008u
+typedef uint16_t RenderDecalGen;
+/** Bit set of `decal_flags`: live, enabled, what an alpha decal affects. */
+/*   hot, written by ts, read by: decals; dirty group: ALL. */
+#define RENDER_DECAL_COL_FLAGS 2u
+#define RENDER_DECAL_COL_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_DECAL_COL_FLAGS_LANES 1u
+#define RENDER_DECAL_COL_FLAGS_SIZE 2u
+#define RENDER_DECAL_COL_FLAGS_ALIGN 16u
+#define RENDER_DECAL_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_DECAL_COL_FLAGS_HEAT RENDER_HEAT_HOT
+#define RENDER_DECAL_COL_FLAGS_CHECK_OFFSET 3008u
+typedef uint16_t RenderDecalFlags;
+/** One of `decal_blend`: 0 alpha, 1 multiply, 2 additive (`DecalLook.blend`). */
+/*   hot, written by ts, read by: decals; dirty group: ALL. */
+#define RENDER_DECAL_COL_BLEND 3u
+#define RENDER_DECAL_COL_BLEND_TYPE RENDER_SCALAR_U8
+#define RENDER_DECAL_COL_BLEND_LANES 1u
+#define RENDER_DECAL_COL_BLEND_SIZE 1u
+#define RENDER_DECAL_COL_BLEND_ALIGN 16u
+#define RENDER_DECAL_COL_BLEND_WRITER RENDER_WRITER_TS
+#define RENDER_DECAL_COL_BLEND_HEAT RENDER_HEAT_HOT
+#define RENDER_DECAL_COL_BLEND_CHECK_OFFSET 5008u
+typedef uint8_t RenderDecalBlend;
+/**
+ * The unit cube (-0.5 to 0.5) to origin-relative metres: the node's matrix times the projector's `pivot` and
+ * `size`. Column-major, left-handed, as `Drawable.world`. One with no inverse draws nothing.
+ */
+/*   hot, written by ts, read by: decals; dirty group: ALL. */
+#define RENDER_DECAL_COL_WORLD 4u
+#define RENDER_DECAL_COL_WORLD_TYPE RENDER_SCALAR_F32
+#define RENDER_DECAL_COL_WORLD_LANES 16u
+#define RENDER_DECAL_COL_WORLD_SIZE 64u
+#define RENDER_DECAL_COL_WORLD_ALIGN 64u
+#define RENDER_DECAL_COL_WORLD_WRITER RENDER_WRITER_TS
+#define RENDER_DECAL_COL_WORLD_HEAT RENDER_HEAT_HOT
+#define RENDER_DECAL_COL_WORLD_CHECK_OFFSET 6016u
+typedef float RenderDecalWorld[16];
+/**
+ * Metres from a view's eye to the box's centre past which the view does not draw it
+ * (`DecalProjector.drawDistance`); 0: no limit (a spawned decal; the host clears `ENABLED` for a projector
+ * whose own distance is 0).
+ */
+/*   hot, written by ts, read by: decals; dirty group: ALL. */
+#define RENDER_DECAL_COL_DRAW_DISTANCE 5u
+#define RENDER_DECAL_COL_DRAW_DISTANCE_TYPE RENDER_SCALAR_F32
+#define RENDER_DECAL_COL_DRAW_DISTANCE_LANES 1u
+#define RENDER_DECAL_COL_DRAW_DISTANCE_SIZE 4u
+#define RENDER_DECAL_COL_DRAW_DISTANCE_ALIGN 16u
+#define RENDER_DECAL_COL_DRAW_DISTANCE_WRITER RENDER_WRITER_TS
+#define RENDER_DECAL_COL_DRAW_DISTANCE_HEAT RENDER_HEAT_HOT
+#define RENDER_DECAL_COL_DRAW_DISTANCE_CHECK_OFFSET 70016u
+typedef float RenderDecalDrawDistance;
+/** Metres before `draw_distance` over which it fades out (`fadeRange`); 0: none, it stops at the distance. */
+/*   hot, written by ts, read by: decals; dirty group: ALL. */
+#define RENDER_DECAL_COL_FADE_RANGE 6u
+#define RENDER_DECAL_COL_FADE_RANGE_TYPE RENDER_SCALAR_F32
+#define RENDER_DECAL_COL_FADE_RANGE_LANES 1u
+#define RENDER_DECAL_COL_FADE_RANGE_SIZE 4u
+#define RENDER_DECAL_COL_FADE_RANGE_ALIGN 16u
+#define RENDER_DECAL_COL_FADE_RANGE_WRITER RENDER_WRITER_TS
+#define RENDER_DECAL_COL_FADE_RANGE_HEAT RENDER_HEAT_HOT
+#define RENDER_DECAL_COL_FADE_RANGE_CHECK_OFFSET 74016u
+typedef float RenderDecalFadeRange;
+/**
+ * Among overlapping decals the higher draws on top (`order`; any number from -1e9 to 1e9, not only a whole
+ * one); equal ones in row order.
+ */
+/*   hot, written by ts, read by: decals; dirty group: ALL. */
+#define RENDER_DECAL_COL_ORDER 7u
+#define RENDER_DECAL_COL_ORDER_TYPE RENDER_SCALAR_F32
+#define RENDER_DECAL_COL_ORDER_LANES 1u
+#define RENDER_DECAL_COL_ORDER_SIZE 4u
+#define RENDER_DECAL_COL_ORDER_ALIGN 16u
+#define RENDER_DECAL_COL_ORDER_WRITER RENDER_WRITER_TS
+#define RENDER_DECAL_COL_ORDER_HEAT RENDER_HEAT_HOT
+#define RENDER_DECAL_COL_ORDER_CHECK_OFFSET 78016u
+typedef float RenderDecalOrder;
+/**
+ * The material row it projects (a handle): the built-in decal material's texture, normal map, mask map,
+ * roughness and metalness are that row's, as a material asset's are. 0: the default material.
+ */
+/*   hot, written by ts, read by: decals; dirty group: ALL. */
+#define RENDER_DECAL_COL_MATERIAL 8u
+#define RENDER_DECAL_COL_MATERIAL_TYPE RENDER_SCALAR_U32
+#define RENDER_DECAL_COL_MATERIAL_LANES 1u
+#define RENDER_DECAL_COL_MATERIAL_SIZE 4u
+#define RENDER_DECAL_COL_MATERIAL_ALIGN 16u
+#define RENDER_DECAL_COL_MATERIAL_WRITER RENDER_WRITER_TS
+#define RENDER_DECAL_COL_MATERIAL_HEAT RENDER_HEAT_HOT
+#define RENDER_DECAL_COL_MATERIAL_CHECK_OFFSET 82016u
+typedef uint32_t RenderDecalMaterial;
+/**
+ * r, g, b: what the material's colour is multiplied by, linear by the exact sRGB curve (ruling R131); a: its
+ * opacity, 0 to 1 (`color.a` times `opacity`, times a spawned decal's own fade in time). 0 shows nothing.
+ */
+/*   dirty, written by ts, read by: upload; dirty group: ALL. */
+#define RENDER_DECAL_COL_COLOR 9u
+#define RENDER_DECAL_COL_COLOR_TYPE RENDER_SCALAR_F32
+#define RENDER_DECAL_COL_COLOR_LANES 4u
+#define RENDER_DECAL_COL_COLOR_SIZE 16u
+#define RENDER_DECAL_COL_COLOR_ALIGN 16u
+#define RENDER_DECAL_COL_COLOR_WRITER RENDER_WRITER_TS
+#define RENDER_DECAL_COL_COLOR_HEAT RENDER_HEAT_DIRTY
+#define RENDER_DECAL_COL_COLOR_CHECK_OFFSET 86016u
+typedef float RenderDecalColor[4];
+/** The texture across the box: its scale (x, y), then its offset (z, w), in UV units. */
+/*   dirty, written by ts, read by: upload; dirty group: ALL. */
+#define RENDER_DECAL_COL_UV 10u
+#define RENDER_DECAL_COL_UV_TYPE RENDER_SCALAR_F32
+#define RENDER_DECAL_COL_UV_LANES 4u
+#define RENDER_DECAL_COL_UV_SIZE 16u
+#define RENDER_DECAL_COL_UV_ALIGN 16u
+#define RENDER_DECAL_COL_UV_WRITER RENDER_WRITER_TS
+#define RENDER_DECAL_COL_UV_HEAT RENDER_HEAT_DIRTY
+#define RENDER_DECAL_COL_UV_CHECK_OFFSET 102016u
+typedef float RenderDecalUv[4];
+/**
+ * The cosines of the angles between a surface's normal and the projection where it starts to fade and where
+ * it is gone (`angleFade`, radians, through `cos`): the second is less than the first.
+ */
+/*   dirty, written by ts, read by: upload; dirty group: ALL. */
+#define RENDER_DECAL_COL_ANGLE_FADE 11u
+#define RENDER_DECAL_COL_ANGLE_FADE_TYPE RENDER_SCALAR_F32
+#define RENDER_DECAL_COL_ANGLE_FADE_LANES 2u
+#define RENDER_DECAL_COL_ANGLE_FADE_SIZE 8u
+#define RENDER_DECAL_COL_ANGLE_FADE_ALIGN 16u
+#define RENDER_DECAL_COL_ANGLE_FADE_WRITER RENDER_WRITER_TS
+#define RENDER_DECAL_COL_ANGLE_FADE_HEAT RENDER_HEAT_DIRTY
+#define RENDER_DECAL_COL_ANGLE_FADE_CHECK_OFFSET 118016u
+typedef float RenderDecalAngleFade[2];
+/**
+ * The soft edges, as fractions of the box: each side's width (0 to 0.5), the height from the bottom and from
+ * the top (0 to 1); 0: a hard edge (`edgeFade`, ADR 0775).
+ */
+/*   dirty, written by ts, read by: upload; dirty group: ALL. */
+#define RENDER_DECAL_COL_EDGE_FADE 12u
+#define RENDER_DECAL_COL_EDGE_FADE_TYPE RENDER_SCALAR_F32
+#define RENDER_DECAL_COL_EDGE_FADE_LANES 3u
+#define RENDER_DECAL_COL_EDGE_FADE_SIZE 12u
+#define RENDER_DECAL_COL_EDGE_FADE_ALIGN 16u
+#define RENDER_DECAL_COL_EDGE_FADE_WRITER RENDER_WRITER_TS
+#define RENDER_DECAL_COL_EDGE_FADE_HEAT RENDER_HEAT_DIRTY
+#define RENDER_DECAL_COL_EDGE_FADE_CHECK_OFFSET 126016u
+typedef float RenderDecalEdgeFade[3];
+/**
+ * How much of an alpha decal's normal replaces the surface's, 0 to 1 (`normalBlend`). Read with
+ * `AFFECTS_NORMAL`.
+ */
+/*   dirty, written by ts, read by: upload; dirty group: ALL. */
+#define RENDER_DECAL_COL_NORMAL_BLEND 13u
+#define RENDER_DECAL_COL_NORMAL_BLEND_TYPE RENDER_SCALAR_F32
+#define RENDER_DECAL_COL_NORMAL_BLEND_LANES 1u
+#define RENDER_DECAL_COL_NORMAL_BLEND_SIZE 4u
+#define RENDER_DECAL_COL_NORMAL_BLEND_ALIGN 16u
+#define RENDER_DECAL_COL_NORMAL_BLEND_WRITER RENDER_WRITER_TS
+#define RENDER_DECAL_COL_NORMAL_BLEND_HEAT RENDER_HEAT_DIRTY
+#define RENDER_DECAL_COL_NORMAL_BLEND_CHECK_OFFSET 138016u
+typedef float RenderDecalNormalBlend;
+/** The ECS entity id of the projector's node (the TypeScript side owns it); 0: a spawned decal. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_DECAL_COL_OWNER 14u
+#define RENDER_DECAL_COL_OWNER_TYPE RENDER_SCALAR_U32
+#define RENDER_DECAL_COL_OWNER_LANES 1u
+#define RENDER_DECAL_COL_OWNER_SIZE 4u
+#define RENDER_DECAL_COL_OWNER_ALIGN 16u
+#define RENDER_DECAL_COL_OWNER_WRITER RENDER_WRITER_TS
+#define RENDER_DECAL_COL_OWNER_HEAT RENDER_HEAT_COLD
+#define RENDER_DECAL_COL_OWNER_CHECK_OFFSET 142016u
+typedef uint32_t RenderDecalOwner;
+#define RENDER_DECAL_CHECK_BYTES 146016u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_DECAL_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_decal_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[15] = {1u, 2u, 2u, 1u, 64u, 4u, 4u, 4u, 4u, 16u, 16u, 8u, 12u, 4u, 4u};
+    static const uint32_t align[15] = {16u, 16u, 16u, 16u, 64u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 15u, column, capacity);
+}
+
 /** Every table's id, in declaration order. */
-#define RENDER_TABLE_COUNT 31u
-#define RENDER_TABLE_IDS RENDER_DRAWABLE_TABLE_ID, RENDER_BATCH_TABLE_ID, RENDER_MESH_TABLE_ID, RENDER_SUBMESH_TABLE_ID, RENDER_MATERIAL_TABLE_ID, RENDER_VIEW_INPUTS_TABLE_ID, RENDER_VIEW_TABLE_ID, RENDER_PASS_TABLE_ID, RENDER_CASCADE_VIEW_TABLE_ID, RENDER_PASS_RANGE_TABLE_ID, RENDER_CASTER_TABLE_ID, RENDER_MOVED_TABLE_ID, RENDER_INSTANCE_TABLE_ID, RENDER_LIGHT_TABLE_ID, RENDER_PROBE_TABLE_ID, RENDER_FOG_VOLUME_TABLE_ID, RENDER_OVERLAY_VERTEX_TABLE_ID, RENDER_OVERLAY_RANGE_TABLE_ID, RENDER_LOD_GROUP_TABLE_ID, RENDER_VIEW_PARAMS_TABLE_ID, RENDER_SKIN_INSTANCE_TABLE_ID, RENDER_MORPH_WEIGHT_TABLE_ID, RENDER_STATIC_BLOCK_TABLE_ID, RENDER_CLUSTER_MODEL_TABLE_ID, RENDER_CLUSTER_PAGE_TABLE_ID, RENDER_CROWD_ARCHETYPE_TABLE_ID, RENDER_CROWD_AGENT_TABLE_ID, RENDER_TERRAIN_TABLE_ID, RENDER_TERRAIN_PATCH_TABLE_ID, RENDER_TERRAIN_DETAIL_TABLE_ID, RENDER_LIGHTMAP_TABLE_ID
+#define RENDER_TABLE_COUNT 32u
+#define RENDER_TABLE_IDS RENDER_DRAWABLE_TABLE_ID, RENDER_BATCH_TABLE_ID, RENDER_MESH_TABLE_ID, RENDER_SUBMESH_TABLE_ID, RENDER_MATERIAL_TABLE_ID, RENDER_VIEW_INPUTS_TABLE_ID, RENDER_VIEW_TABLE_ID, RENDER_PASS_TABLE_ID, RENDER_CASCADE_VIEW_TABLE_ID, RENDER_PASS_RANGE_TABLE_ID, RENDER_CASTER_TABLE_ID, RENDER_MOVED_TABLE_ID, RENDER_INSTANCE_TABLE_ID, RENDER_LIGHT_TABLE_ID, RENDER_PROBE_TABLE_ID, RENDER_FOG_VOLUME_TABLE_ID, RENDER_OVERLAY_VERTEX_TABLE_ID, RENDER_OVERLAY_RANGE_TABLE_ID, RENDER_LOD_GROUP_TABLE_ID, RENDER_VIEW_PARAMS_TABLE_ID, RENDER_SKIN_INSTANCE_TABLE_ID, RENDER_MORPH_WEIGHT_TABLE_ID, RENDER_STATIC_BLOCK_TABLE_ID, RENDER_CLUSTER_MODEL_TABLE_ID, RENDER_CLUSTER_PAGE_TABLE_ID, RENDER_CROWD_ARCHETYPE_TABLE_ID, RENDER_CROWD_AGENT_TABLE_ID, RENDER_TERRAIN_TABLE_ID, RENDER_TERRAIN_PATCH_TABLE_ID, RENDER_TERRAIN_DETAIL_TABLE_ID, RENDER_LIGHTMAP_TABLE_ID, RENDER_DECAL_TABLE_ID
 
 #ifdef __cplusplus
 }

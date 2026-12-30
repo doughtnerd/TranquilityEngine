@@ -12,8 +12,8 @@ use render_core::scene::packet;
 use render_core::{frame, scene, Capacities, Core, Status};
 
 const LOG_ROWS: u32 = 32;
-/// Revision 11's row tables and lists, by id.
-const ROW_TABLES: [u32; 8] = [21, 23, 24, 25, 26, 28, 30, 31];
+/// Revision 11's row tables and lists, by id, and revision 15's row table (32, the decals).
+const ROW_TABLES: [u32; 9] = [21, 23, 24, 25, 26, 28, 30, 31, 32];
 const LISTS: [u32; 3] = [22, 27, 29];
 
 fn capacities() -> Capacities {
@@ -31,6 +31,7 @@ fn capacities() -> Capacities {
         terrain_patches: 48,
         terrain_details: 12,
         lightmaps: 4,
+        decals: 8,
         ..Capacities::default()
     }
 }
@@ -156,6 +157,7 @@ fn the_scene_holds_every_table_of_revision_11_sized_by_its_capacity() {
         (29, c.terrain_patches),
         (30, c.terrain_details),
         (31, c.lightmaps),
+        (32, c.decals),
     ] {
         assert_eq!(scene::capacity(&core.scene, table), rows, "table {table}");
         let desc = &FAMILY.tables[table as usize - 1];
@@ -174,10 +176,10 @@ fn the_scene_holds_every_table_of_revision_11_sized_by_its_capacity() {
         assert_eq!(scene::ROW_TABLE_IDS.contains(&table), row_table, "table {table}");
         assert_eq!(!scene::log_ptr(&mut core.scene, table).is_null(), row_table, "table {table}");
     }
-    // with no capacity, a table of revision 11 holds nothing: today's frame
+    // with no capacity, a table of revision 11 or 15 holds nothing: today's frame
     let mut idle = render_core::Core::new(&[], clock).unwrap();
     assert_eq!(begin(&mut idle, &Capacities { drawables: 8, ..Capacities::default() }, 1), Status::Ok);
-    for table in 21..=31 {
+    for table in 21..=32 {
         assert_eq!(scene::capacity(&idle.scene, table), 0, "table {table}");
     }
 }
@@ -272,8 +274,7 @@ fn a_packet_carries_each_new_table_to_the_worker() {
 /// The worker's live rows of `table`, as its diagnostics count them.
 fn live(core: &mut Core, table: u32) -> u32 {
     let rows = diagnostics(core);
-    let low = rows.rows_live.get(table as usize).copied();
-    low.unwrap_or_else(|| rows.rows_live_high[table as usize - 16])
+    [rows.rows_live, rows.rows_live_high, rows.rows_live_top].as_flattened()[table as usize]
 }
 
 #[test]
