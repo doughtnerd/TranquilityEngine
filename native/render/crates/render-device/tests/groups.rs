@@ -67,6 +67,7 @@ fn shown(format: TextureFormat, usage: u32, samples: u32) -> Bound {
             format,
             usage,
             samples,
+            levels: 1,
         }),
     }
 }
@@ -167,6 +168,7 @@ fn a_bound_view_is_of_the_shape_the_use_and_the_numbers_its_binding_asks_for() {
             format: Depth24PlusStencil8,
             usage: texture_usage::TEXTURE_BINDING,
             samples: 1,
+            levels: 1,
         }),
     };
     assert_eq!(one(texture(TextureSampleType::Uint), stencil), Ok(()));
@@ -179,6 +181,7 @@ fn a_bound_view_is_of_the_shape_the_use_and_the_numbers_its_binding_asks_for() {
             format: Depth24PlusStencil8,
             usage: texture_usage::TEXTURE_BINDING,
             samples: 1,
+            levels: 1,
         }),
     };
     for ty in [DEPTH, plain, texture(TextureSampleType::Uint)] {
@@ -196,6 +199,70 @@ fn a_bound_view_is_of_the_shape_the_use_and_the_numbers_its_binding_asks_for() {
         group_check(&layout(&[FLOAT]), &[(0, view(R32Float))], &able),
         Ok(())
     );
+}
+
+#[test]
+fn a_texture_of_integers_is_read_as_integers_alone() {
+    let uint = texture(TextureSampleType::Uint);
+    let plain = texture(TextureSampleType::Float { filterable: false });
+    for format in [
+        TextureFormat::R32Uint,
+        TextureFormat::Rg32Uint,
+        TextureFormat::Rgba16Uint,
+        TextureFormat::Rgba32Uint,
+    ] {
+        assert_eq!(one(uint, view(format)), Ok(()), "{format:?}");
+        for other in [plain, FLOAT, DEPTH, texture(TextureSampleType::Sint)] {
+            assert_eq!(one(other, view(format)), Err(GroupRule::SampleType), "{format:?}");
+        }
+    }
+    assert_eq!(one(uint, view(TextureFormat::Rgba16Float)), Err(GroupRule::SampleType));
+    // the packed and the compressed colours are filtered floats
+    for format in [
+        TextureFormat::Rg11b10Ufloat,
+        TextureFormat::Rgb9e5Ufloat,
+        TextureFormat::Bc6hRgbUfloat,
+    ] {
+        assert_eq!(one(FLOAT, view(format)), Ok(()), "{format:?}");
+    }
+}
+
+#[test]
+fn a_storage_texture_is_one_level_of_its_binding_s_format_shape_and_use() {
+    const WRITTEN: u32 = texture_usage::STORAGE_BINDING;
+    let written = |dimension| BindingType::StorageTexture {
+        format: TextureFormat::Rgba16Float,
+        dimension,
+    };
+    let held = |dimension, format, usage, levels| Bound::View {
+        dimension,
+        aspect: TextureAspect::All,
+        texture: Some(BoundTexture {
+            format,
+            usage,
+            samples: 1,
+            levels,
+        }),
+    };
+    use TextureFormat::{Rgba16Float, Rgba16Uint};
+    use TextureViewDimension::{D2, D2Array, D3};
+    for dimension in [D2, D2Array, D3] {
+        let light = held(dimension, Rgba16Float, WRITTEN, 1);
+        assert_eq!(one(written(dimension), light), Ok(()), "{dimension:?}");
+    }
+    let of = |bound| one(written(D3), bound);
+    let flat = held(D2, Rgba16Float, WRITTEN, 1);
+    assert_eq!(of(flat), Err(GroupRule::ViewDimension));
+    let sampled = held(D3, Rgba16Float, texture_usage::TEXTURE_BINDING, 1);
+    assert_eq!(of(sampled), Err(GroupRule::StorageTextureUsage));
+    let bits = held(D3, Rgba16Uint, WRITTEN, 1);
+    assert_eq!(of(bits), Err(GroupRule::StorageTextureFormat));
+    let chain = held(D3, Rgba16Float, WRITTEN, 2);
+    assert_eq!(of(chain), Err(GroupRule::StorageTextureLevels));
+    // a storage texture is no sampled one, nor a buffer
+    assert_eq!(one(FLOAT, flat), Err(GroupRule::TextureUsage));
+    let list = buffer(buffer_usage::STORAGE, 256, 0, 0);
+    assert_eq!(of(list), Err(GroupRule::ResourceKind));
 }
 
 #[test]
