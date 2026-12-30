@@ -66,7 +66,7 @@ test("planar3d: the block under the floor is out of the camera's view, and betwe
   }
 });
 
-test("planar3d: the wall mirror shows the room behind the camera's side of it, the satin patch the post", () => {
+test("planar3d: the wall mirror shows the ball before it, the satin patch more than one thing", () => {
   for (const s of STATIONS) {
     const wall = reflected(s, "wall-mirror", probes["wall-probe"]);
     assert.ok(wall.length >= 200 && count(wall, "floating-ball") >= 40, `${s.name}: ${wall.length} pixels, ${count(wall, "floating-ball")} of the ball`);

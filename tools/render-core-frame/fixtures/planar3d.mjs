@@ -1,4 +1,4 @@
-// The reference harness's planar reflection fixture (task H8, milestone CM4; task L5's oracle): a mirror floor and a
+// The reference harness's planar reflection fixture (task H8, milestone CM4; task D13c's oracle): a mirror floor and a
 // mirror on the wall, with things that show what a mirrored view must get right: one standing on the floor, one leaning
 // over it, one under it that the view must clip, one on a layer the view leaves out, and a patch of rougher metal.
 //
@@ -32,7 +32,7 @@ const things = () => [
   meshNode({ name: "wall", mesh: "cube", material: "wall", position: [0, 1.75, 5], scale: [9, 3.5, 0.2] }),
   meshNode({ name: "wall-mirror", mesh: "quad", material: "mirror", position: [2.5, 1.7, 4.2], scale: [2.4, 2.2, 1] }),
   meshNode({ name: "standing-box", mesh: "cube", material: "red", position: [-0.6, 0.6, 2.2], rotation: [25, 0], scale: [0.8, 1.2, 0.8] }),
-  meshNode({ name: "floating-ball", mesh: "sphere", material: "yellow", position: [1.4, 1.1, 1.2], scale: [0.9, 0.9, 0.9] }),
+  meshNode({ name: "floating-ball", mesh: "sphere", material: "yellow", position: [2.1, 1.1, 1.2], scale: [0.9, 0.9, 0.9] }),
   meshNode({ name: "tall-post", mesh: "cube", material: "green", position: [-2.6, 1.4, 2.6], scale: [0.25, 2.8, 0.25] }),
   meshNode({ name: "unmirrored-ball", mesh: "sphere", material: "blue", position: [0.4, 0.7, 0], scale: [0.7, 0.7, 0.7], layer: UNMIRRORED }),
   // Under the floor and out of the camera's view, between the mirrored eye and the mirror: a view with no clip shows it.
