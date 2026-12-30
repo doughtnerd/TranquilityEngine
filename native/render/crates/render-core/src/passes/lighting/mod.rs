@@ -30,7 +30,7 @@ mod room;
 mod screen;
 mod volumes;
 
-pub(super) use room::wanted as passes_to_come;
+pub(super) use room::{wanted as passes_to_come, POOL_TEXTURES as KERNEL_TEXTURES};
 
 pub use captures::Captures;
 pub use environment::Sky;
