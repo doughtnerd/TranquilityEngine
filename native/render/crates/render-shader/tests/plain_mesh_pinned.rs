@@ -27,10 +27,12 @@ const GEOMETRY_ALL: u64 = 0x4995_f789_bcaa_961d;
 /// The same for the colour pass's text. Seam S3 of milestone CM4 pinned it again (from `0x1961_e2f8_e687_7fcd`), and
 /// [`SCENE_WITH_CODE`] with it (from `0xde23_09c0_32d6_9f1f`): the frame's lighting group and its chunks are text of
 /// every colour module (`tests/colour_fragment.rs` shows that the fragment answers what it did). Its task D13a pinned
-/// both again (from `0xab09_5fb2_f971_ccb5` and `0xa893_78b7_94b4_f9ef`): the environment's chunk has its bodies.
-const COLOUR_ALL: u64 = 0x2a64_0499_c01d_ca75;
+/// both again (from `0xab09_5fb2_f971_ccb5` and `0xa893_78b7_94b4_f9ef`): the environment's chunk has its bodies. Its
+/// task D11c did too (from `0x2a64_0499_c01d_ca75` and `0xf5aa_7dd0_ce15_6eb5`), for `lighting/screen.wgsl` alone:
+/// the occlusion and the contact shadows are read there.
+const COLOUR_ALL: u64 = 0x1d04_4bf5_91ec_d3f5;
 /// The geometry and colour texts of [`code_variants`] with [`SCENE_CODE`] placed, in that order.
-const SCENE_WITH_CODE: u64 = 0xf5aa_7dd0_ce15_6eb5;
+const SCENE_WITH_CODE: u64 = 0x5893_daad_8ac2_c057;
 /// Both casters' texts, the cascades' first, for every set of their names, each after its set (2 bytes, LE).
 const CASTERS_ALL: u64 = 0xe1b4_68c4_2910_dc7d;
 /// Both casters' texts of [`CASTER_CODE_SETS`] and [`LOCAL_CODE_SETS`] with [`CASTER_CODE`] placed.

@@ -15,7 +15,7 @@
  * **Labels from ids.** A draw's `pass` is its pass's name (`PASS_NAME_*`: the fixed passes, `shadow<i>` and the kinds'
  * passes; another id is `pass <id>`), from `passNames.ts`, the table `PassRecord.ts` names them with too. Its `pipeline`
  * is the key's range (its high byte) by the name the core labels that pass's pipelines with
- * (`render_core::pipeline::keys::Pass::name`, all 18 ranges, in `passNames.ts`), then `/` and the key's low 24 bits in
+ * (`render_core::pipeline::keys::Pass::name`, all 21 ranges, in `passNames.ts`), then `/` and the key's low 24 bits in
  * hexadecimal; a key whose low bits are all set (`UNKNOWN_LOCAL` in `drawlog.rs`: the core cannot say which of the
  * pass's pipelines it was) is the range's name alone, and a draw with no pipeline key is `""`.
  *
