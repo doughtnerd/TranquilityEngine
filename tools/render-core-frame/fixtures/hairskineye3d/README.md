@@ -43,3 +43,10 @@ are about 40 times an eye's size, so `irisDepth` is 30 mm: depths are world mill
   no geometry target holds F90, so it shows in the colour set alone.
 
 The textures have no mips: a cutout's mips keep their coverage on Babylon's path (ADR 0760) and not yet on the core's.
+
+## Differences from Babylon by ruling
+
+- **R159:** Babylon gives the ambient light a highlight about straight up; the core adds it to the irradiance, with
+  none. So the core is a little darker where a surface mirrors the sky above it: by about a hundredth on a rough
+  dielectric, by up to the ambient light's own colour times the metal's on a smooth metal's upper side. Everywhere else
+  the ambient light is the same. Occlusion, which the colour set turns off, darkens it in the core.

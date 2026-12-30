@@ -30,7 +30,9 @@ walls at under 0.2, ten times apart at the ends; over a hundred sampled pixels o
 
 ## Differences from Babylon by ruling
 
-- **R159:** the core adds the ambient light to the irradiance, where occlusion darkens it. The colour set turns
-  occlusion off, so nothing of it shows here; occlusion3d is the scene for that.
+- **R159:** Babylon gives the rig's ambient light a highlight about straight up; the core adds it to the irradiance,
+  with none. So the core is darker on the upper side of the metal balls, and by about a hundredth on rough paint seen
+  from above. Everywhere else the ambient light is the same. Occlusion, which the colour set turns off, darkens it in
+  the core: occlusion3d is the scene for that.
 
 **Not verified without a GPU:** the pictures, and the studio room's prefiltered cube.

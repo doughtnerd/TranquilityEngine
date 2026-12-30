@@ -80,3 +80,10 @@ outside it, the two rigs are posed alike or a rig is in its bind pose, or two ob
 Nothing the core frame does not draw at this milestone: no transparency, no cutout, no textures (the models have a plain
 material the scene's material assets replace), no post effects, no particles, no sky, no water, no UI, no local lights.
 The project has no `bootstrap` and no `graphics`: the harness starts the default World paused and adds its tiers.
+
+## Differences from Babylon by ruling
+
+- **R159:** Babylon gives the ambient light a highlight about straight up; the core adds it to the irradiance, with
+  none. So the core is a little darker where a surface mirrors the sky above it: by about a hundredth on a rough
+  dielectric, by up to the ambient light's own colour times the metal's on a smooth metal's upper side. Everywhere else
+  the ambient light is the same. Occlusion, which the colour set turns off, darkens it in the core.

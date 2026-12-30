@@ -48,3 +48,10 @@ a ball 1 m across of 3,968 triangles, plain and opaque. Its import settings turn
   `clusterShadowLayers`, the cascade layers the clusters drew into, is the number of cascades drawn in that frame; both
   are 0 in a frame whose cascades are all kept, and in the colour set (no shadows). So a 0 there is not by itself a
   fault, and the harness waits for neither: the pictures above are what a run shows.
+
+## Differences from Babylon by ruling
+
+- **R159:** Babylon gives the ambient light a highlight about straight up; the core adds it to the irradiance, with
+  none. So the core is a little darker where a surface mirrors the sky above it: by about a hundredth on a rough
+  dielectric, by up to the ambient light's own colour times the metal's on a smooth metal's upper side. Everywhere else
+  the ambient light is the same. Occlusion, which the colour set turns off, darkens it in the core.
