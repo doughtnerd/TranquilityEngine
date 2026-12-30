@@ -2,5 +2,5 @@
   "format": "myco.material@1",
   "color": "#c8c8c8",
   "roughness": 0.95,
-  "metallic": 0
+  "metalness": 0
 }

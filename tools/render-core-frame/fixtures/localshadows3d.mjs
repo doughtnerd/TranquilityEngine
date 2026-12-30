@@ -43,7 +43,7 @@ const casters = () => [
   meshNode({ name: "soft-caster", mesh: "sphere", material: "paint", position: [5.3, 1.5, 3.4], scale: [0.7, 0.7, 0.7], casts: true }),
 ];
 
-export const materials = Object.freeze({ plaster: { color: "#c8c8c8", roughness: 0.95, metallic: 0 }, paint: { color: "#c08050", roughness: 0.8, metallic: 0 } });
+export const materials = Object.freeze({ plaster: { color: "#c8c8c8", roughness: 0.95, metalness: 0 }, paint: { color: "#c08050", roughness: 0.8, metalness: 0 } });
 
 export const files = () => filesOf({ project: projectFile("local shadows", TIER), nodes: [cameraNode(), noEnvironment(), ...lights(), ...room(), ...casters()], materials });
 

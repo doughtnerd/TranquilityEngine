@@ -24,7 +24,7 @@ Babylon's; the smooth balls and the sky the same picture, off by the rulings bel
   white) fading into each other, and a lamp 35° up whose middle is 40. It has no symmetry, so a face swapped, mirrored
   or upside down shows on the smooth metal balls. It is smooth, so nearest and filtered reads stay close.
 - **The Environment** turns it 70° about Y, at intensity 1, and draws it as the sky.
-- **The balls**: `ball-m<metallic>-r<roughness>`, metallic 0, 0.5 and 1 from the bottom row up, roughness 0, 0.2, 0.4, 0.7 and
+- **The balls**: `ball-m<metalness>-r<roughness>`, metalness 0, 0.5 and 1 from the bottom row up, roughness 0, 0.2, 0.4, 0.7 and
   1 from the left. `floor` is rough and grey.
 - `no-default-lights` is a point light of 1 m range 50 m under the floor: a World with no Light gets the default rig's
   sun and ambient light (nolights3d has those).

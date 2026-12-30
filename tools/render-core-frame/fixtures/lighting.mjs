@@ -298,7 +298,7 @@ export function radiance(scene, hit, { lights = scene.lights.filter((l) => l.typ
  * The fixture's folder as the engine reads it: the project as the harness serves it, its scripts compiled and loaded, a
  * headless Engine made on it and the scene loaded into its World. Returns what is wrong with it: a warning or an error
  * the engine said, an asset the project does not have, a component's field its class does not declare or a value that is
- * not one of the field's choices, a tier value `parseGraphics` refuses. `use(world, src)` runs while the World is there.
+ * not one of the field's choices, a material's field or value its reader does not know, a tier value `parseGraphics` refuses. `use(world, src)` runs while the World is there.
  */
 export async function engineProblems(dir, use = null) {
   const src = await engine();
@@ -306,6 +306,7 @@ export async function engineProblems(dir, use = null) {
   const { readServerProject, loadProjectCode } = await src("server/project.ts");
   const { getComponentClass, getFields } = await src("engine/core/registry.ts");
   const { parseGraphics } = await src("engine/core/graphics.ts");
+  const { defaultMaterialSettings, parseMaterial } = await src("engine/scene/material.ts");
   const problems = [], said = { warn: console.warn, error: console.error };
   let running = null;
   for (const k of Object.keys(said)) console[k] = (...args) => void problems.push(args.map(String).join(" "));
@@ -331,6 +332,13 @@ export async function engineProblems(dir, use = null) {
           else if (Array.isArray(choices) && !choices.some((x) => (x?.value ?? x) === value)) problems.push(`${n.name}: ${c.type}.${name} is not one of its choices: ${JSON.stringify(value)}`);
         }
       }
+    }
+    // The material reader ignores a field it doesn't know without a word: `metallic` for `metalness` would be no metal.
+    for (const [path, text] of folder.json) {
+      if (!path.endsWith(".material.json")) continue;
+      const raw = JSON.parse(text), known = defaultMaterialSettings(raw.shader);
+      for (const key of Object.keys(raw)) if (key !== "format" && !(key in known)) problems.push(`${path}: a material has no "${key}"`);
+      problems.push(...parseMaterial(raw).problems.map((p) => `${path}: ${p?.message ?? p}`));
     }
     const refs = new Set(JSON.stringify([...folder.json]).match(/asset:[^"\\]+/g) ?? []);
     for (const r of refs) if (!existsSync(join(dir, r.slice(6)))) problems.push(`${r} is not in the project`);

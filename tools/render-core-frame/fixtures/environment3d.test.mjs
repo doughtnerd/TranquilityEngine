@@ -89,6 +89,11 @@ const scene = readScene(files("environment3d"));
 const ball = (m, r) => pixels(scene, STATIONS[0], 8).filter((p) => p.hit?.object.name === `ball-m${METALLIC[m] * 100}-r${ROUGHNESS[r] * 100}`).map((p) => ({ ...p, mirror: add(p.ray, scale(p.hit.normal, -2 * dot(p.ray, p.hit.normal))) }));
 const metalShown = (map, r) => ball(2, r).map((p) => mirrored(map, p.mirror, ROUGHNESS[r]).map((c, i) => c * albedo(p.hit)[i]));
 
+test("environment3d: the balls' files hold the metal and the roughness their names say", () => {
+  const balls = scene.objects.filter((o) => o.shape === "sphere").map((o) => [o.name, o.material.metalness, o.material.roughness]);
+  assert.deepEqual(balls, METALLIC.flatMap((m) => ROUGHNESS.map((r) => [`ball-m${m * 100}-r${r * 100}`, m, r])));
+});
+
 test("environment3d: each step of roughness blurs a metal ball's picture of the map, and the smooth one shows the lamp over 1", () => {
   const map = texels(ROTATION), peaks = ROUGHNESS.map((_, r) => Math.max(...metalShown(map, r).map(luminance)));
   for (let r = 1; r < peaks.length; r++) assert.ok(peaks[r] < 0.85 * peaks[r - 1], `peaks ${peaks}`);

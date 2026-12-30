@@ -91,16 +91,17 @@ test("lighting: the engine reads a good scene without a word, and says what is w
   const dir = mkdtempSync(join(tmpdir(), "myco-lighting-"));
   try {
     const nodes = (data) => [cameraNode(), lightNode("lamp", data, { position: [0, 1, 0] }), meshNode({ name: "block", mesh: "cube", material: "grey" })];
-    const write = (data, own = null) => writeFiles(filesOf({ project: projectFile("test", own), nodes: nodes(data), materials: { grey: { color: "#808080" } } }), dir);
+    const write = (data, own, more = {}) => writeFiles(filesOf({ project: projectFile("test", own), nodes: nodes(data), materials: { grey: { color: "#808080", ...more } } }), dir);
     write({ type: "point", range: 3 }, tier("Own", { shadows: "medium" }));
     let seen = 0;
     assert.deepEqual(await engineProblems(dir, (world) => void (seen = world.activeScene.children.length)), []);
     assert.equal(seen, 3);
-    write({ type: "bulb", radius: 3 }, tier("Own", { shadows: "huge" }));
+    write({ type: "bulb", radius: 3 }, tier("Own", { shadows: "huge" }), { metallic: 1 });
     const problems = (await engineProblems(dir)).join("\n");
     assert.match(problems, /no field "radius"/);
     assert.match(problems, /not one of its choices: "bulb"/);
     assert.match(problems, /huge|shadows/);
+    assert.match(problems, /a material has no "metallic"/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

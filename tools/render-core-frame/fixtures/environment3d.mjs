@@ -138,7 +138,7 @@ export const files = (variant) => {
       ...balls.map(meshNode),
       meshNode({ name: "floor", mesh: "plane", material: "floor", position: [0, 0, 1.5], scale: [0.9, 1, 0.45] }),
     ],
-    materials: Object.fromEntries([["floor", { color: "#a0a0a0", roughness: 1, metallic: 0 }], ...METALLIC.flatMap((metallic, m) => ROUGHNESS.map((roughness, r) => [ballMaterial(m, r), { color: "#d8b070", roughness, metallic }]))]),
+    materials: Object.fromEntries([["floor", { color: "#a0a0a0", roughness: 1, metalness: 0 }], ...METALLIC.flatMap((metalness, m) => ROUGHNESS.map((roughness, r) => [ballMaterial(m, r), { color: "#d8b070", roughness, metalness }]))]),
     more: { [map]: map.endsWith(".hdr") ? hdrFile(texels) : exrFile(texels) },
   });
 };

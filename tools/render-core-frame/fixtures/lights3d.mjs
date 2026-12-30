@@ -48,7 +48,7 @@ const things = () => [
   ...[-4.5, -1.8, 1.6, 4.8].map((x, i) => meshNode({ name: `post-${i}`, mesh: "cube", material: i % 2 ? "gloss" : "stone", position: [x, 1, 6 + i * 1.7], rotation: [i * 25, 0], scale: [0.6, 2, 0.6] })),
 ];
 
-export const materials = Object.freeze({ stone: { color: "#b4b4b4", roughness: 0.9, metallic: 0 }, gloss: { color: "#b4b4b4", roughness: 0.35, metallic: 0 } });
+export const materials = Object.freeze({ stone: { color: "#b4b4b4", roughness: 0.9, metalness: 0 }, gloss: { color: "#b4b4b4", roughness: 0.35, metalness: 0 } });
 
 export const files = () => filesOf({ project: projectFile("many lights"), nodes: [cameraNode(), noEnvironment(), ...lights(), ...things()], materials });
 
