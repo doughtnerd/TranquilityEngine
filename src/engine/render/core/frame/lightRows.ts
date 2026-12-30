@@ -478,6 +478,7 @@ class LightRows implements RowWriter {
     t.shadowMethod[row] = l.shadowMethod === "shadowMap" ? SHADOW_METHOD_MAP : l.shadowMethod === "traced" ? SHADOW_METHOD_TRACED : SHADOW_METHOD_AUTO;
     t.shadowSizeLog2[row] = 0;
     t.cascadeCount[row] = 0;
+    t.contactShadowLength[row] = Math.max(0, l.contactShadowLength);
     t.sourceSize[row] = kind === LIGHT_KIND_DIRECTIONAL ? l.lightSize * DEG : Math.max(0, l.sourceRadius);
   }
 
