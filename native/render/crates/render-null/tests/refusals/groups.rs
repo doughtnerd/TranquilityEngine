@@ -115,6 +115,9 @@ fn the_rules_every_device_holds_a_group_to_are_said_in_the_same_words_here() {
         GroupRule::Aspect,
         GroupRule::SampleType,
         GroupRule::Samples,
+        GroupRule::StorageTextureUsage,
+        GroupRule::StorageTextureFormat,
+        GroupRule::StorageTextureLevels,
         GroupRule::Sampler,
     ] {
         assert_eq!(Rule::from(rule).says(), rule.says(), "{rule:?}");

@@ -3,6 +3,7 @@
 
 mod buffers;
 mod groups;
+mod lighting;
 mod passes;
 mod pipelines;
 mod shaders;

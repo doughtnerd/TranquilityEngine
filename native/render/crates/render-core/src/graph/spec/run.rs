@@ -4,6 +4,7 @@
 //! ```text
 //! reserve   SpecRun::reserve(&SPEC, views, answer_bytes)      the only place it allocates
 //! setup     SpecRun::setup(&SPEC, setup, &Args { .. })        declares the graph passes, asks for the keys
+//!           SpecRun::setup_given(.., &[GivenTexture { .. }])  the same, with textures the graph does not own
 //! execute   SpecRun::answers(&SPEC, device, |index, frame, bytes| ..)   the readbacks answered since
 //!           SpecRun::write(frame, name, offset, bytes)        the uploads
 //!           SpecRun::execute(&SPEC, run, frame)               the work, then the readbacks
@@ -30,7 +31,7 @@ use render_device::{
     ComputePassDesc, ComputePipelineDesc, ComputePipelineId, CullMode, Device, DeviceError,
     EncoderId, FilterMode, FrontFace, PassCommand, PipelineId, ReadbackId, ReadbackState,
     RenderPassDesc, RenderPipelineDesc, SamplerBinding, SamplerDesc, SamplerId, ShaderId,
-    TextureFormat, Topology, DISPATCH_GROUPS_MOST,
+    TextureFormat, TextureViewId, Topology, DISPATCH_GROUPS_MOST,
 };
 
 use super::{
@@ -55,6 +56,16 @@ pub struct Given {
     pub generation: u32,
     /// The buffer's bytes.
     pub size: u64,
+}
+
+/// A texture a kind gives a spec to sample ([`Source::Given`] of a [`Bind::Texture`]; [`SpecRun::setup_given`]): a
+/// view of the binding's dimension, and a number that steps whenever the id names another view. The kind keeps the
+/// texture alive, and written before the pass if it writes it; the null view is one not there yet, for which the work
+/// waits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GivenTexture {
+    pub view: TextureViewId,
+    pub generation: u32,
 }
 
 /// One repetition of a spec's steps in a frame: a view, usually (R112). Repetition `n` binds its bindings' bytes from
@@ -140,6 +151,7 @@ pub struct SpecRun {
     ran: bool,
     repeats: Vec<Repeat>,
     given: [Given; GIVEN_MOST],
+    textures: [GivenTexture; GIVEN_MOST],
     commands: Vec<ComputeCommand>,
     draws: Vec<PassCommand>,
     offsets: Vec<u32>,
@@ -163,6 +175,7 @@ impl Default for SpecRun {
             ran: false,
             repeats: Vec::new(),
             given: [Given::default(); GIVEN_MOST],
+            textures: [GivenTexture::default(); GIVEN_MOST],
             commands: Vec::new(),
             draws: Vec::new(),
             offsets: Vec::new(),
@@ -179,11 +192,23 @@ fn access_of(bind: Bind) -> Option<Access> {
     Some(match bind {
         Bind::Uniform => Access::Uniform,
         Bind::StorageRead => Access::StorageRead,
-        Bind::StorageWrite => Access::StorageWrite,
+        Bind::StorageWrite | Bind::StorageTexture { .. } => Access::StorageWrite,
         Bind::StorageReadWrite => Access::StorageReadWrite,
         Bind::Texture { .. } => Access::Sampled,
         Bind::Sampler { .. } => return None,
     })
+}
+
+/// The part of its resource a binding uses: a texture's ([`Binding::part`]) seen as the binding's dimension, so that a
+/// texture of another shape is refused by the graph, by name; the whole of a buffer.
+fn part_of(binding: &Binding) -> Subresource {
+    match binding.bind {
+        Bind::Texture { dimension, .. } | Bind::StorageTexture { dimension, .. } => Subresource {
+            dimension: Some(dimension),
+            ..binding.part
+        },
+        _ => Subresource::WHOLE,
+    }
 }
 
 /// The view whose instance of `name` a repetition of view `view` uses: its own where it has one, else the frame's.
@@ -195,11 +220,17 @@ fn view_of(graph: &GraphState, name: &str, view: u16) -> u16 {
     }
 }
 
-/// Declares `access` of `source` in `pass`: the frame's instance, or each repetition's view's once.
-fn declare(pass: &mut PassBuilder<'_>, repeats: &[Repeat], source: Source, access: Access) {
+/// Declares `access` of `part` of `source` in `pass`: the frame's instance, or each repetition's view's once.
+fn declare(
+    pass: &mut PassBuilder<'_>,
+    repeats: &[Repeat],
+    source: Source,
+    access: Access,
+    part: Subresource,
+) {
     match source {
         Source::Graph(name) => {
-            pass.access(name, access);
+            pass.access_at(name, access, part);
         }
         Source::GraphOfView(name) => {
             for (at, repeat) in repeats.iter().enumerate() {
@@ -208,7 +239,7 @@ fn declare(pass: &mut PassBuilder<'_>, repeats: &[Repeat], source: Source, acces
                     .iter()
                     .any(|other| view_of(pass.graph, name, other.view) == view);
                 if !before {
-                    pass.access_view(name, view, access, Subresource::WHOLE);
+                    pass.access_view(name, view, access, part);
                 }
             }
         }
@@ -274,6 +305,7 @@ struct Bound<'a> {
     layout: BindGroupLayoutId,
     samplers: &'a [SamplerId; BINDINGS_MOST],
     given: &'a [Given; GIVEN_MOST],
+    textures: &'a [GivenTexture; GIVEN_MOST],
 }
 
 impl Bound<'_> {
@@ -316,22 +348,44 @@ impl Bound<'_> {
     ) -> Option<BindEntry> {
         let (resource, generation) = match binding.bind {
             Bind::Sampler { .. } => (BindingResource::Sampler(self.samplers[at]), 0),
-            Bind::Texture { .. } => {
+            Bind::Texture { .. } | Bind::StorageTexture { .. } => {
                 let (name, view) = match binding.source {
                     Source::Graph(name) => (name, 0),
                     Source::GraphOfView(name) => (name, repeat.view),
-                    Source::Given(_) => return None,
+                    Source::Given(given) => {
+                        let given = self.textures.get(usize::from(given))?;
+                        return (!given.view.is_null()).then_some(BindEntry {
+                            binding: binding.binding,
+                            resource: BindingResource::TextureView(given.view),
+                            generation: given.generation,
+                        });
+                    }
                 };
+                let part = part_of(binding);
+                let stored = matches!(binding.bind, Bind::StorageTexture { .. });
                 let of = |view: u16| {
-                    targets
-                        .reads
-                        .iter()
-                        .find(|read| read.name == name && read.view == view)
+                    if stored {
+                        // a pass writes no texel through two parts, so its first layer and level name one
+                        let mut bound = targets.bound.iter();
+                        let bound = bound.find(|bound| {
+                            bound.name == name
+                                && bound.view == view
+                                && bound.sub.base_layer == part.base_layer
+                                && bound.sub.base_mip == part.base_mip
+                        });
+                        bound.map(|bound| bound.texture)
+                    } else {
+                        let mut reads = targets.reads.iter();
+                        let read = reads.find(|read| {
+                            read.name == name && read.view == view && read.sub == part
+                        });
+                        read.map(|read| read.texture)
+                    }
                 };
-                let read = of(view).or_else(|| of(0))?;
+                let texture = of(view).or_else(|| of(0))?;
                 (
-                    BindingResource::TextureView(read.texture.view),
-                    read.texture.generation,
+                    BindingResource::TextureView(texture.view),
+                    texture.generation,
                 )
             }
             bind => {
@@ -455,6 +509,18 @@ impl SpecRun {
     /// [`Status::BadArgument`] for a spec that is not valid ([`PassSpec::is_valid`]): it declares nothing, so the
     /// frame is drawn without it and `execute` is never reached. [`Self::refusal`] then says why, by name.
     pub fn setup(&mut self, spec: &PassSpec<'_>, setup: &mut Setup<'_>, args: &Args<'_>) -> Status {
+        self.setup_given(spec, setup, args, &[])
+    }
+
+    /// [`Self::setup`] of a spec that samples textures the graph does not own: `textures` are those of its
+    /// [`Source::Given`] texture bindings this frame, by index (a list of its own, beside [`Args::given`]'s buffers).
+    pub fn setup_given(
+        &mut self,
+        spec: &PassSpec<'_>,
+        setup: &mut Setup<'_>,
+        args: &Args<'_>,
+        textures: &[GivenTexture],
+    ) -> Status {
         self.upload = PassId::NONE;
         self.work = PassId::NONE;
         self.read = PassId::NONE;
@@ -475,6 +541,10 @@ impl SpecRun {
         }
         self.given = [Given::default(); GIVEN_MOST];
         for (slot, given) in self.given.iter_mut().zip(args.given) {
+            *slot = *given;
+        }
+        self.textures = [GivenTexture::default(); GIVEN_MOST];
+        for (slot, given) in self.textures.iter_mut().zip(textures) {
             *slot = *given;
         }
 
@@ -514,12 +584,15 @@ impl SpecRun {
                 let Some(access) = access_of(binding.bind) else {
                     continue;
                 };
-                // two bindings of one resource used one way are one use of it
+                // two bindings of one part of a resource used one way are one use of it
+                let part = part_of(binding);
                 let before = spec.bindings[..at].iter().any(|other| {
-                    other.source == binding.source && access_of(other.bind) == Some(access)
+                    other.source == binding.source
+                        && access_of(other.bind) == Some(access)
+                        && part_of(other) == part
                 });
                 if !before {
-                    declare(&mut pass, &self.repeats, binding.source, access);
+                    declare(&mut pass, &self.repeats, binding.source, access, part);
                 }
             }
             for (at, step) in spec.steps.iter().enumerate() {
@@ -530,7 +603,8 @@ impl SpecRun {
                     matches!(other.dispatch, Dispatch::Indirect { source: earlier, .. } if earlier == source)
                 });
                 if !before {
-                    declare(&mut pass, &self.repeats, source, Access::Indirect);
+                    let whole = Subresource::WHOLE;
+                    declare(&mut pass, &self.repeats, source, Access::Indirect, whole);
                 }
             }
             for target in spec.targets {
@@ -782,6 +856,9 @@ impl SpecRun {
                     dimension,
                     multisampled: false,
                 },
+                Bind::StorageTexture { format, dimension } => {
+                    BindingType::StorageTexture { format, dimension }
+                }
                 Bind::Sampler { filter, compare } => {
                     let label = Label::new(spec.name, "sampler", "bindings").text();
                     let made = label.and_then(|label| {
@@ -864,6 +941,7 @@ impl SpecRun {
             layout: self.layout,
             samplers: &self.samplers,
             given: &self.given,
+            textures: &self.textures,
         };
         let dynamic = dynamic_count(spec) as u32;
         self.commands.clear();
@@ -968,6 +1046,7 @@ impl SpecRun {
             layout: self.layout,
             samplers: &self.samplers,
             given: &self.given,
+            textures: &self.textures,
         };
         let dynamic = dynamic_count(spec) as u32;
         let size = targets.size;

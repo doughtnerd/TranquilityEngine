@@ -76,15 +76,35 @@
 //! [`ScopeAnswer::Made`] or [`ScopeAnswer::NoMemory`]; [`Device::scope_forget`] where the thing went first. The
 //! bookkeeping every backend shares is [`scopes`]. The provided bodies are a device that says at the call all it has to
 //! say: a scope of its is the null id, and made.
+//!
+//! **Lighting's resources (CM4, task S1)** added what the frame is lit with:
+//! - **Storage textures** ([`BindingType::StorageTexture`]): a kernel, or a fragment, writes a texture. Write-only, one
+//!   level at a time ([`TextureViewDesc::level`]), as 2D, 2D array or 3D; a cube is written as the array of its faces.
+//! - **Volumes and cube arrays**: views of a 3D texture ([`TextureViewDesc::volume`]) and of many cubes
+//!   ([`TextureViewDesc::cubes`]), which a pass draws a face at a time ([`TextureViewDesc::face`]). A slice of a volume
+//!   is no attachment: a volume is written by a kernel, or filled by copies.
+//! - **Formats**: small floats, integers and the compressed families, and one table of what each may do
+//!   ([`mod@format`]).
+//! - **A copy of a region** between colour textures ([`Device::texture_copy_region`]).
+//! - **The rules by name** a texture, a view and a region ([`textures`]) and a layout ([`layouts`]) are held to by every
+//!   backend, as a bind group is ([`groups`]): a stage that sees more textures than the device allows is refused
+//!   ([`layouts::LayoutRule::StageTextures`]), never drawn with one missing.
 
 #![no_std]
 
 use core::any::Any;
 
+pub mod format;
 pub mod groups;
+pub mod layouts;
 pub mod readback;
 pub mod scopes;
+pub mod textures;
 pub mod timing;
+
+pub use format::AstcBlock;
+pub use layouts::storage_binding_valid;
+pub use textures::{TextureRegion, TextureRegionCopy};
 
 macro_rules! handle {
     ($(#[doc = $doc:literal])* $name:ident) => {
@@ -203,6 +223,22 @@ pub struct Caps {
     /// `FLOAT32_FILTERABLE`). Without it a 32-bit float texture is read only with a non-filtering sampler or
     /// `textureLoad`, and a target that must be filtered falls back to `R16Float` (ADR 0759, `viewDepthType`).
     pub float32_filterable: bool,
+    /// The largest side of a 3D texture, its depth among them.
+    pub max_texture_size_3d: u32,
+    /// The most sampled textures one shader stage sees over all its bind groups (`maxSampledTexturesPerShaderStage`:
+    /// 16 at least).
+    pub max_sampled_textures: u32,
+    /// The most storage textures one shader stage sees (`maxStorageTexturesPerShaderStage`: 4 at least).
+    pub max_storage_textures: u32,
+    /// `Rg11b10Ufloat` can be drawn into, blended and multisampled (WebGPU's optional `rg11b10ufloat-renderable`).
+    /// Without it the format is sampled and copied only.
+    pub rg11b10_renderable: bool,
+    /// The BC formats can be used (WebGPU's `texture-compression-bc`): desktop GPUs.
+    pub texture_compression_bc: bool,
+    /// The ETC2 and EAC formats can be used (`texture-compression-etc2`): mobile GPUs and Apple's.
+    pub texture_compression_etc2: bool,
+    /// The ASTC formats can be used (`texture-compression-astc`): mobile GPUs and Apple's.
+    pub texture_compression_astc: bool,
 }
 
 /// Buffer uses, as bits of [`BufferDesc::usage`]. The values are WebGPU's `GPUBufferUsage`.
@@ -411,7 +447,8 @@ pub struct BufferDesc<'a> {
     pub usage: u32,
 }
 
-/// The formats the core names. A backend refuses one it lacks with [`DeviceError::BadDescriptor`].
+/// The formats the core names; [`mod@format`] says what each can be used for. A backend refuses one it lacks with
+/// [`DeviceError::BadDescriptor`].
 ///
 /// The core frame's targets are Babylon's (task F28), so the two can be compared texel for texel: the scene colour
 /// `Rgba16Float` and its depth `Depth32Float` (`src/engine/render/babylon/geometryPasses.ts`, `addViewTargets`); the
@@ -437,6 +474,45 @@ pub enum TextureFormat {
     Depth24Plus,
     Depth24PlusStencil8,
     Depth32Float,
+    /// Three small unsigned floats in 32 bits: light with no alpha. Sampled everywhere; drawn into only with
+    /// [`Caps::rg11b10_renderable`]; never written by a shader as a storage texture.
+    Rg11b10Ufloat,
+    /// Three floats of one shared exponent in 32 bits: light that is loaded and sampled, never drawn or written by a
+    /// shader.
+    Rgb9e5Ufloat,
+    R32Uint,
+    Rg32Uint,
+    Rgba16Uint,
+    Rgba32Uint,
+    // The compressed families: sampled and copied, each family on the devices that have it ([`Caps`]).
+    Bc1RgbaUnorm,
+    Bc1RgbaUnormSrgb,
+    Bc2RgbaUnorm,
+    Bc2RgbaUnormSrgb,
+    Bc3RgbaUnorm,
+    Bc3RgbaUnormSrgb,
+    Bc4RUnorm,
+    Bc4RSnorm,
+    Bc5RgUnorm,
+    Bc5RgSnorm,
+    Bc6hRgbUfloat,
+    Bc6hRgbFloat,
+    Bc7RgbaUnorm,
+    Bc7RgbaUnormSrgb,
+    Etc2Rgb8Unorm,
+    Etc2Rgb8UnormSrgb,
+    Etc2Rgb8A1Unorm,
+    Etc2Rgb8A1UnormSrgb,
+    Etc2Rgba8Unorm,
+    Etc2Rgba8UnormSrgb,
+    EacR11Unorm,
+    EacR11Snorm,
+    EacRg11Unorm,
+    EacRg11Snorm,
+    Astc {
+        block: AstcBlock,
+        srgb: bool,
+    },
 }
 
 /// A texture's own shape. Arrays and cubes are `D2` with layers; the view says how they are read.
@@ -541,19 +617,47 @@ impl<'a> TextureViewDesc<'a> {
         }
     }
 
+    /// A cube-array view of `count` cubes from cube `first`, every level: what a shader samples many point lights'
+    /// shadows or many probes through (`texture_depth_cube_array`, `texture_cube_array`).
+    pub const fn cubes(label: &'a str, first: u32, count: u32) -> Self {
+        TextureViewDesc {
+            dimension: TextureViewDimension::CubeArray,
+            ..TextureViewDesc::layers(label, first * 6, count * 6)
+        }
+    }
+
     /// A 2D view of face `face` (0 to 5) of cube `cube`, mip 0: what a pass draws one face of a point light into.
     pub const fn face(label: &'a str, cube: u32, face: u32) -> Self {
         TextureViewDesc::layer(label, cube * 6 + face)
     }
+
+    /// A view of the whole of a 3D texture, every level: what a shader samples a volume through (`texture_3d`).
+    pub const fn volume(label: &'a str) -> Self {
+        TextureViewDesc {
+            dimension: TextureViewDimension::D3,
+            ..TextureViewDesc::layers(label, 0, 1)
+        }
+    }
+
+    /// This view of level `mip` alone: what a shader writes as a storage texture ([`BindingType::StorageTexture`]),
+    /// whose view shows one level.
+    pub const fn level(self, mip: u32) -> Self {
+        TextureViewDesc {
+            base_mip: mip,
+            mip_count: 1,
+            ..self
+        }
+    }
 }
 
-/// What a texture is, as far as a copy cares ([`TextureCopy::extent`]): what each backend knows of its textures.
+/// What a texture is, as far as a copy or a view of it cares ([`TextureCopy::extent`], [`TextureRegionCopy::check`],
+/// [`textures::view_check`]): what each backend knows of its textures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CopyTarget {
     pub format: TextureFormat,
     pub width: u32,
     pub height: u32,
-    /// Layers of a `D2` texture (a `D3` texture's depth is not copied by layer, and is refused).
+    /// Layers of a `D2` texture, depth of a `D3` one ([`TextureCopy`] copies no slices and refuses it).
     pub layers: u32,
     pub mips: u32,
     pub samples: u32,
@@ -642,27 +746,6 @@ impl TextureCopy {
 /// refused, by the device and by the core's frame graph before it.
 pub const fn sample_count_valid(samples: u32) -> bool {
     matches!(samples, 1 | 4)
-}
-
-impl TextureFormat {
-    /// Whether a texture of this format can be multisampled (WebGPU's core format table: every colour format the
-    /// interface names and every depth format).
-    pub const fn multisamples(self) -> bool {
-        true
-    }
-
-    /// Whether a multisampled attachment of this format can be resolved into a texture of it (WebGPU's core table:
-    /// not `R32Float`, not a depth format).
-    pub const fn resolves(self) -> bool {
-        !matches!(
-            self,
-            TextureFormat::R32Float
-                | TextureFormat::Depth16Unorm
-                | TextureFormat::Depth24Plus
-                | TextureFormat::Depth24PlusStencil8
-                | TextureFormat::Depth32Float
-        )
-    }
 }
 
 /// What a resolve checks of a multisampled colour attachment or of its resolve target ([`resolve_check`]): the view's
@@ -785,6 +868,14 @@ pub enum BindingType {
         dimension: TextureViewDimension,
         multisampled: bool,
     },
+    /// A texture a shader writes and never reads (`texture_storage_2d<format, write>` and its 2D array and 3D
+    /// forms): one level of it, by texel, from the fragment and compute stages. Write-only because that is the access
+    /// every storage format has ([`TextureFormat::stores`]); what a kernel wrote, a later pass samples.
+    StorageTexture {
+        format: TextureFormat,
+        /// `D2`, `D2Array` or `D3`: a cube is written as the array of its faces.
+        dimension: TextureViewDimension,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -793,19 +884,6 @@ pub struct BindGroupLayoutEntry {
     /// Bits of [`shader_stage`].
     pub visibility: u32,
     pub ty: BindingType,
-}
-
-/// Whether WebGPU lets a binding of type `ty` be seen from the stages `visibility` (bits of [`shader_stage`]): a
-/// read-only storage buffer from any stage; **a read-write one from the fragment and compute stages only**, never
-/// the vertex stage (`createBindGroupLayout`'s validation). Every other type is seen from any stage. A backend
-/// refuses a layout that fails it ([`DeviceError::BadDescriptor`]) before the platform is asked.
-pub const fn storage_binding_valid(ty: &BindingType, visibility: u32) -> bool {
-    match ty {
-        BindingType::StorageBuffer {
-            read_only: false, ..
-        } => visibility & shader_stage::VERTEX == 0,
-        _ => true,
-    }
 }
 
 /// A bind group layout to make.
@@ -1348,6 +1426,17 @@ pub trait Device {
     /// 0, the level's full size, every aspect), which is all this call ever copies. A part of a layer is not a copy
     /// (draw it from a sampled copy instead).
     fn texture_copy(&mut self, encoder: EncoderId, copy: &TextureCopy) -> DeviceResult<()>;
+    /// Records into `encoder`, in call order with its passes, a copy of a region of one colour texture into another
+    /// (CM4: a corner and a size in one level, over layers of an array or slices of a volume). Refused, recording
+    /// nothing, for an encoder that is not open, a dead texture ([`DeviceError::BadHandle`]), and anything
+    /// [`TextureRegionCopy::check`] refuses ([`DeviceError::BadDescriptor`], its rule in [`Device::refusal`]).
+    fn texture_copy_region(
+        &mut self,
+        _encoder: EncoderId,
+        _copy: &TextureRegionCopy,
+    ) -> DeviceResult<()> {
+        Err(DeviceError::NotImplemented)
+    }
     /// Records one whole compute pass into `encoder`: begin with `desc`, run `commands` in order, end.
     /// `dynamic_offsets` is what [`ComputeCommand::SetBindGroup`] indexes. As [`Device::render_pass`], a command that
     /// names a pipeline which is not `Ready`, or a dead id, refuses the pass and records nothing

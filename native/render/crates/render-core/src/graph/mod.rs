@@ -160,7 +160,19 @@
 //! keeps its texture in a frame no running pass uses it, so a cache survives frames that do not draw it; a size,
 //! format or layer change (a tier change) or a new device makes it again, with nothing to read.
 //!
+//! **Volumes, cube arrays and storage textures.** [`TextureDecl::volume`]`(depth)` makes a 3D texture (froxels, a
+//! colour table), which a pass samples and writes whole through a `D3` view; it has one layer whatever its depth, so
+//! its parts are levels, and WebGPU attaches and layer-copies none of it. [`TextureDecl::cubes`]`(count)` makes `6 *
+//! count` layers: a pass draws a face at a time ([`Subresource::face`]) and another samples the cube array
+//! ([`Subresource::cubes`]). A storage write ([`Access::StorageWrite`]) is of one level, a 2D texture's, an array's or
+//! a volume's ([`Subresource::at_mip`] of a chain, through [`PassBuilder::access_at`]), of a format that stores
+//! ([`GraphErrorKind::WrongFormatForStorage`]); the pass finds its view in [`PassTargets::bound`]. What the device
+//! would refuse of a texture (a limit, a format's feature) is named before it is asked
+//! ([`GraphErrorKind::Texture`]).
+//!
 //! **Still to come.**
+//! - A copy of a region ([`Device::texture_copy_region`]): the graph's copies are of whole layers. What is copied into
+//!   an atlas today comes from textures the graph does not own, outside it.
 //! - A copy between a texture and a buffer (a target's texels read back): the device has none, and nothing the
 //!   core reads back needs one (the depth pyramid and the clusters' lists are buffers).
 //! - A resolve into a part at a level above 0: refused today (one layer of one level, and the wgpu backend compares
@@ -236,6 +248,7 @@ use render_device::{
     BufferCopy, ColorAttachment, DepthAttachment, Device, DeviceError, EncoderId, ReadbackDesc,
     ReadbackId, TextureCopy, TextureViewId,
 };
+use render_device::textures::TextureRule;
 
 use crate::gpu::{GpuContext, PooledBuffer, PooledTexture, TextureSpec};
 use crate::FrameContext;
@@ -294,6 +307,8 @@ pub enum GraphErrorKind {
     UsedTwice,
     /// A depth attachment of a colour format, or a colour attachment of a depth format.
     WrongFormatForAttachment,
+    /// A storage access of a texture whose format no storage texture has (`TextureFormat::stores`).
+    WrongFormatForStorage,
     /// A pass whose attachments differ in size or sample count.
     AttachmentsDiffer,
     /// A pass with more than [`MAX_COLOUR_ATTACHMENTS`] colour attachments.
@@ -303,6 +318,10 @@ pub enum GraphErrorKind {
     /// A description that is not whole: a fixed size, sample count, mip count or layer count of 0, a scale that is
     /// not positive, an empty name, a pass name with a `/`.
     BadDescription,
+    /// A texture WebGPU has none of, or that this device has not (its limits, its formats), by the rule it breaks
+    /// (`render_device::textures::TextureRule`): a volume of a depth format or past the device's 3D limit, more layers
+    /// than it has, a compressed format whose feature it has not.
+    Texture(TextureRule),
     /// The device refused a texture.
     Device(DeviceError),
     /// An access the pass's work cannot make ([`PassWork`]): an attachment or a copy in a compute pass, anything but
@@ -314,8 +333,9 @@ pub enum GraphErrorKind {
     /// multisampled texture, or between textures of different formats or sizes.
     BadResolve,
     /// A part of a resource ([`Subresource`]) it has not (layers or levels past its own, none), an attachment of more
-    /// than one layer or level, a cube view of other than six layers (a cube array's not a multiple of six), a `D2`
-    /// view of more than one layer (CM2, seam S0b). The bytes of a buffer ([`BufferRange`]) a copy or a readback
+    /// than one layer or level, a cube view of other than six layers (a cube array's not a multiple of six) or of
+    /// faces that are not square, a `D2` view of more than one layer (CM2, seam S0b); a volume seen as layers, layers
+    /// seen as a volume or a volume's slice attached; a storage write of more than one level or of a cube. The bytes of a buffer ([`BufferRange`]) a copy or a readback
     /// names that are not inside it, are none, or are not on 4-byte boundaries (CM3, seam S0b).
     BadSubresource,
     /// A copy pass whose sources and destinations do not pair (as many of each, in declaration order), or a pair of
@@ -340,11 +360,11 @@ pub struct GraphError {
 }
 
 impl GraphError {
-    /// The status [`compile`] answers for it: [`Status::Device`] for a device's refusal, else
-    /// [`Status::BadArgument`].
+    /// The status [`compile`] answers for it: [`Status::Device`] for a device's refusal (a texture it would refuse
+    /// too), else [`Status::BadArgument`].
     pub const fn status(&self) -> Status {
         match self.kind {
-            GraphErrorKind::Device(_) => Status::Device,
+            GraphErrorKind::Texture(_) | GraphErrorKind::Device(_) => Status::Device,
             _ => Status::BadArgument,
         }
     }

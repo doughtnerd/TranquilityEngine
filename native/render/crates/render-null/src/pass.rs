@@ -5,7 +5,7 @@
 //! What a check costs: a command, what it binds (a bind group's entries, looked up by id); a draw or a dispatch,
 //! its pipeline's bind groups and vertex buffers, and the groups only once for each time a pipeline or a group is set.
 //! Nothing here scans the device's objects, and nothing allocates but the list of draws the log keeps and, in a
-//! render pass that binds a read-write storage buffer, the list of those.
+//! render pass that binds a read-write storage buffer or a storage texture, the list of those.
 
 use alloc::vec::Vec;
 
@@ -18,7 +18,7 @@ use render_device::{
 };
 
 use crate::bind::{Group, HeldCompute, HeldPipeline, SharedLayout};
-use crate::rules::{color_bytes_check, inside, is_depth, limits, must, Checked, Rule};
+use crate::rules::{color_bytes_check, inside, limits, must, Checked, Rule};
 use crate::wgsl::Least;
 use crate::{DispatchRecord, DrawRecord, NullDevice, ViewRecord, SLOTS, VERTEX_SLOTS};
 
@@ -54,6 +54,18 @@ impl Region {
             && within(self.mip, view.base_mip, view.mip_count)
             && within(self.layer, view.base_layer, view.layer_count)
     }
+}
+
+/// Whether two views show a layer of a level in common (the slices of a 3D texture's level are one, as a view of it
+/// shows them all).
+fn overlap(a: &ViewRecord, b: &ViewRecord) -> bool {
+    let meet = |a: u32, a_count: u32, b: u32, b_count: u32| {
+        (a_count == 0 || b < a.saturating_add(a_count))
+            && (b_count == 0 || a < b.saturating_add(b_count))
+    };
+    a.texture == b.texture
+        && meet(a.base_mip, a.mip_count, b.base_mip, b.mip_count)
+        && meet(a.base_layer, a.layer_count, b.base_layer, b.layer_count)
 }
 
 /// A pass's attachments, checked: what its commands are checked against.
@@ -114,7 +126,7 @@ pub(crate) fn attachments(
         };
         must(target.attaches, Rule::AttachmentUsage)?;
         must(target.renderable, Rule::AttachmentView)?;
-        must(!is_depth(target.format), Rule::AttachmentFormat)?;
+        must(!target.format.is_depth(), Rule::AttachmentFormat)?;
         must(
             *samples.get_or_insert(target.samples) == target.samples,
             Rule::AttachmentSamples,
@@ -154,7 +166,7 @@ pub(crate) fn attachments(
         if let Some(target) = device.target(depth.view) {
             must(target.attaches, Rule::AttachmentUsage)?;
             must(target.renderable, Rule::AttachmentView)?;
-            must(is_depth(target.format), Rule::AttachmentFormat)?;
+            must(target.format.is_depth(), Rule::AttachmentFormat)?;
             must(
                 samples.is_none_or(|samples| samples == target.samples),
                 Rule::AttachmentSamples,
@@ -219,14 +231,28 @@ impl BoundBuffer<'_> {
     }
 }
 
-/// Whether a binding of type `ty` is read-write storage.
+/// One texture binding in force at a draw or a dispatch: its layout's entry and what its view shows.
+#[derive(Clone, Copy)]
+struct BoundView<'a> {
+    at: (usize, usize),
+    entry: &'a BindGroupLayoutEntry,
+    view: ViewRecord,
+}
+
+impl BoundView<'_> {
+    fn writes(&self) -> bool {
+        writes(&self.entry.ty)
+    }
+}
+
+/// Whether a binding of type `ty` is one a shader writes: a read-write storage buffer or a storage texture.
 pub(crate) fn writes(ty: &BindingType) -> bool {
     matches!(
         ty,
         BindingType::StorageBuffer {
             read_only: false,
             ..
-        }
+        } | BindingType::StorageTexture { .. }
     )
 }
 
@@ -353,8 +379,33 @@ impl<'a> Bound<'a> {
             })
     }
 
+    /// The texture views bound at the indices `layouts` use.
+    fn views<'b>(
+        &'b self,
+        device: &'b NullDevice,
+        layouts: &'b [SharedLayout],
+    ) -> impl Iterator<Item = BoundView<'b>> + Clone {
+        self.groups
+            .iter()
+            .zip(layouts)
+            .enumerate()
+            .filter_map(|(at, (group, _))| group.map(|(group, _)| (at, group)))
+            .flat_map(move |(at, group)| {
+                let entries = group.layout.entries.iter().zip(&group.bound).enumerate();
+                entries.filter_map(move |(binding, (entry, bound))| match bound.resource {
+                    BindingResource::TextureView(view) => Some(BoundView {
+                        at: (at, binding),
+                        entry,
+                        view: device.view(view)?,
+                    }),
+                    _ => None,
+                })
+            })
+    }
+
     /// Whether no buffer a stage writes through one of these groups is seen by the same stage through another
-    /// binding of the same bytes ("encoder bind groups alias a writable resource").
+    /// binding of the same bytes, and no layer and level of a texture written through two ("encoder bind groups alias
+    /// a writable resource"; a texture written and sampled is the usage scope's to refuse, whatever the stages).
     fn unaliased(&self, device: &NullDevice, layouts: &[SharedLayout]) -> Checked {
         if !layouts.iter().any(|layout| layout.writes) {
             return Ok(());
@@ -369,6 +420,15 @@ impl<'a> Bound<'a> {
                     && written.range.0 < other.range.1
             });
             must(!aliased, Rule::StorageAliased)?;
+        }
+        let written = self.views(device, layouts).filter(BoundView::writes);
+        for one in written.clone() {
+            let aliased = written.clone().any(|other| {
+                other.at != one.at
+                    && other.entry.visibility & one.entry.visibility != 0
+                    && overlap(&other.view, &one.view)
+            });
+            must(!aliased, Rule::StorageTextureAliased)?;
         }
         Ok(())
     }
@@ -687,10 +747,11 @@ pub(crate) fn render(
     Ok(draws)
 }
 
-/// Whether no buffer a render pass binds as read-write storage is read by it another way: the whole pass is one
-/// usage scope, whatever was drawn with. Runs only for a pass that binds read-write storage.
+/// Whether no buffer a render pass binds as read-write storage is read by it another way, and no layer and level of a
+/// texture it writes is sampled: the whole pass is one usage scope, whatever was drawn with. Runs only for a pass that
+/// binds something it writes.
 fn written_and_read(device: &NullDevice, commands: &[PassCommand]) -> Checked {
-    let bound = |write: bool| {
+    let resources = |write: bool| {
         commands
             .iter()
             .filter_map(|command| match *command {
@@ -704,11 +765,20 @@ fn written_and_read(device: &NullDevice, commands: &[PassCommand]) -> Checked {
                     .iter()
                     .zip(&group.bound)
                     .filter(move |(entry, _)| writes(&entry.ty) == write)
-                    .filter_map(|(_, bound)| match bound.resource {
-                        BindingResource::Buffer { buffer, .. } => Some(buffer),
-                        _ => None,
-                    })
+                    .map(|(_, bound)| bound.resource)
             })
+    };
+    let bound = |write: bool| {
+        resources(write).filter_map(|resource| match resource {
+            BindingResource::Buffer { buffer, .. } => Some(buffer),
+            _ => None,
+        })
+    };
+    let views = |write: bool| {
+        resources(write).filter_map(|resource| match resource {
+            BindingResource::TextureView(view) => device.view(view),
+            _ => None,
+        })
     };
     let mut written: Vec<BufferId> = bound(true).collect();
     written.sort_unstable_by_key(|buffer| buffer.0);
@@ -725,7 +795,11 @@ fn written_and_read(device: &NullDevice, commands: &[PassCommand]) -> Checked {
             .binary_search_by_key(&buffer.0, |written| written.0)
             .is_ok()
     });
-    must(!clash, Rule::StorageAndRead)
+    must(!clash, Rule::StorageAndRead)?;
+    let stored: Vec<ViewRecord> = views(true).collect();
+    let sampled = !stored.is_empty()
+        && views(false).any(|read| stored.iter().any(|written| overlap(written, &read)));
+    must(!sampled, Rule::StorageTextureAndRead)
 }
 
 /// Runs `commands` as a compute pass would, and returns its dispatches or the rule it breaks.
@@ -804,8 +878,8 @@ pub(crate) fn compute(
     Ok(dispatches)
 }
 
-/// Whether a dispatch can run with the groups set: each one its pipeline's, and no buffer written through one and read
-/// through another (one dispatch is one usage scope). Checked once for each time a pipeline or a group is set.
+/// Whether a dispatch can run with the groups set: each one its pipeline's, and no buffer or texture written through
+/// one and read through another (one dispatch is one usage scope). Checked once for each time a pipeline or a group is set.
 fn dispatches_with(
     device: &NullDevice,
     bound: &Bound<'_>,
@@ -825,6 +899,13 @@ fn dispatches_with(
                 .clone()
                 .any(|other| !other.writes() && other.buffer == written.buffer);
             must(!read, Rule::StorageAndRead)?;
+        }
+        let views = bound.views(device, layouts);
+        for written in views.clone().filter(BoundView::writes) {
+            let read = views
+                .clone()
+                .any(|other| !other.writes() && overlap(&other.view, &written.view));
+            must(!read, Rule::StorageTextureAndRead)?;
         }
         bound.unaliased(device, layouts)?;
     }

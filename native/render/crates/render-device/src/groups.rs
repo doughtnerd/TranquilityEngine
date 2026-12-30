@@ -5,6 +5,7 @@
 //! It needs no shader. What only a pipeline or a pass can say of a group (that its layout is the pipeline's, that a
 //! binding whose layout states no minimum size holds the shader's variable) is not here.
 
+use crate::format::FormatKind;
 use crate::{
     buffer_usage, texture_usage, BindGroupLayoutEntry, BindingType, FilterMode, SamplerBinding,
     SamplerDesc, TextureAspect, TextureFormat, TextureSampleType, TextureViewDimension,
@@ -27,6 +28,9 @@ pub enum GroupRule {
     Aspect,
     SampleType,
     Samples,
+    StorageTextureUsage,
+    StorageTextureFormat,
+    StorageTextureLevels,
     Sampler,
 }
 
@@ -61,6 +65,15 @@ impl GroupRule {
             }
             GroupRule::SampleType => "a bound view's format gives its binding's sample type",
             GroupRule::Samples => "a bound texture is multisampled exactly when its binding is",
+            GroupRule::StorageTextureUsage => {
+                "a texture bound as a storage texture has the STORAGE_BINDING usage"
+            }
+            GroupRule::StorageTextureFormat => {
+                "a texture bound as a storage texture has its binding's format"
+            }
+            GroupRule::StorageTextureLevels => {
+                "a view bound as a storage texture shows one mip level"
+            }
             GroupRule::Sampler => {
                 "a bound sampler is of its binding's kind: comparison, filtering or not"
             }
@@ -114,6 +127,8 @@ pub struct BoundTexture {
     /// Bits of [`texture_usage`].
     pub usage: u32,
     pub samples: u32,
+    /// The levels the view shows ([`crate::textures::view_levels`]).
+    pub levels: u32,
 }
 
 /// What a group binds, as its backend knows the live object.
@@ -233,6 +248,25 @@ fn binding_check(ty: &BindingType, held: &Bound, limits: &GroupLimits) -> Result
                 GroupRule::SampleType,
             )
         }
+        (
+            Bound::View {
+                dimension: shown,
+                texture,
+                ..
+            },
+            BindingType::StorageTexture { format, dimension },
+        ) => {
+            must(shown == dimension, GroupRule::ViewDimension)?;
+            let Some(of) = texture else {
+                return Ok(());
+            };
+            must(
+                of.usage & texture_usage::STORAGE_BINDING != 0,
+                GroupRule::StorageTextureUsage,
+            )?;
+            must(of.format == format, GroupRule::StorageTextureFormat)?;
+            must(of.levels == 1, GroupRule::StorageTextureLevels)
+        }
         (Bound::Sampler(sampler), BindingType::Sampler(kind)) => {
             must(sampler.fits(kind), GroupRule::Sampler)
         }
@@ -248,26 +282,20 @@ fn sample_type_fits(
     sample: TextureSampleType,
     float32_filterable: bool,
 ) -> bool {
-    let depth = matches!(
-        format,
-        TextureFormat::Depth16Unorm
-            | TextureFormat::Depth24Plus
-            | TextureFormat::Depth24PlusStencil8
-            | TextureFormat::Depth32Float
-    );
-    if depth {
-        return match aspect {
-            TextureAspect::StencilOnly => sample == TextureSampleType::Uint,
-            _ => matches!(
-                sample,
-                TextureSampleType::Depth | TextureSampleType::Float { filterable: false }
-            ),
-        };
-    }
-    match sample {
-        TextureSampleType::Float { filterable } => {
-            !filterable || format != TextureFormat::R32Float || float32_filterable
+    match format.kind() {
+        FormatKind::Depth if aspect == TextureAspect::StencilOnly => {
+            sample == TextureSampleType::Uint
         }
-        _ => false,
+        FormatKind::Depth => matches!(
+            sample,
+            TextureSampleType::Depth | TextureSampleType::Float { filterable: false }
+        ),
+        FormatKind::Uint => sample == TextureSampleType::Uint,
+        FormatKind::Float => match sample {
+            TextureSampleType::Float { filterable } => {
+                !filterable || format != TextureFormat::R32Float || float32_filterable
+            }
+            _ => false,
+        },
     }
 }

@@ -14,8 +14,10 @@ use alloc::vec::Vec;
 use naga::valid::{Capabilities, FunctionInfo, ValidationFlags, Validator};
 use naga::{
     AddressSpace, Binding, BuiltIn, GlobalVariable, Handle, ImageClass, ImageDimension,
-    Interpolation, Sampling, ScalarKind, ShaderStage, StorageAccess, Type, TypeInner,
+    Interpolation, Sampling, ScalarKind, ShaderStage, StorageAccess, StorageFormat, Type,
+    TypeInner,
 };
+use render_device::format::FormatKind;
 use render_device::{
     shader_stage, BindGroupLayoutEntry, BindingType, BlendFactor, ComputePipelineDesc,
     RenderPipelineDesc, SamplerBinding, TextureFormat, TextureSampleType, TextureViewDimension,
@@ -170,7 +172,14 @@ enum Asks {
         multisampled: bool,
         class: Class,
     },
-    /// What no layout of the device interface can hold (a storage texture, a 1D or an external one).
+    StorageTexture {
+        /// `None` for a format the device interface has no name for.
+        format: Option<TextureFormat>,
+        dimension: TextureViewDimension,
+        /// Whether it is written and never read, which every storage texture of the interface is.
+        written: bool,
+    },
+    /// What no layout of the device interface can hold (a 1D texture or an external one).
     Else,
 }
 
@@ -285,6 +294,21 @@ impl Used {
                 };
                 must(holds, Rule::BindingSampleType)
             }
+            (
+                Asks::StorageTexture {
+                    format,
+                    dimension,
+                    written,
+                },
+                BindingType::StorageTexture {
+                    format: held,
+                    dimension: shown,
+                },
+            ) => {
+                must(written, Rule::BindingAccess)?;
+                must(format == Some(held), Rule::BindingStorageFormat)?;
+                must(dimension == shown, Rule::BindingDimension)
+            }
             _ => Err(Rule::BindingKind),
         }
     }
@@ -309,13 +333,34 @@ fn texture(dim: ImageDimension, arrayed: bool, class: ImageClass) -> Asks {
             };
             (class, multi)
         }
-        _ => return Asks::Else,
+        ImageClass::Storage { format, access } => {
+            return Asks::StorageTexture {
+                format: stored(format),
+                dimension,
+                written: access == StorageAccess::STORE,
+            }
+        }
+        ImageClass::External => return Asks::Else,
     };
     Asks::Texture {
         dimension,
         multisampled,
         class,
     }
+}
+
+/// The interface's name for a storage texture's format.
+fn stored(format: StorageFormat) -> Option<TextureFormat> {
+    Some(match format {
+        StorageFormat::Rgba8Unorm => TextureFormat::Rgba8Unorm,
+        StorageFormat::Rgba16Float => TextureFormat::Rgba16Float,
+        StorageFormat::R32Float => TextureFormat::R32Float,
+        StorageFormat::R32Uint => TextureFormat::R32Uint,
+        StorageFormat::Rg32Uint => TextureFormat::Rg32Uint,
+        StorageFormat::Rgba16Uint => TextureFormat::Rgba16Uint,
+        StorageFormat::Rgba32Uint => TextureFormat::Rgba32Uint,
+        _ => return None,
+    })
 }
 
 /// The least bytes a buffer binding is drawn or dispatched with, where its layout states none (a minimum of 0).
@@ -578,9 +623,12 @@ fn fragment_outputs(output: &Crossing, desc: &RenderPipelineDesc<'_>) -> Held {
             must_at(target.write_mask == 0, Rule::FragmentOutputs, says)?;
             continue;
         };
-        // every colour format of the interface holds floats
+        let holds = match target.format.kind() {
+            FormatKind::Uint => ScalarKind::Uint,
+            FormatKind::Float | FormatKind::Depth => ScalarKind::Float,
+        };
         must_at(
-            given.scalar == ScalarKind::Float && given.components >= components(target.format),
+            given.scalar == holds && u32::from(given.components) >= target.format.components(),
             Rule::FragmentOutputType,
             says,
         )?;
@@ -595,15 +643,6 @@ fn fragment_outputs(output: &Crossing, desc: &RenderPipelineDesc<'_>) -> Held {
         must_at(!alpha || given.components == 4, Rule::BlendAlpha, says)?;
     }
     Ok(())
-}
-
-/// The components of a colour format.
-const fn components(format: TextureFormat) -> u8 {
-    match format {
-        TextureFormat::R8Unorm | TextureFormat::R16Float | TextureFormat::R32Float => 1,
-        TextureFormat::Rg16Float => 2,
-        _ => 4,
-    }
 }
 
 /// What a shader may use beyond the least naga validates: what WebGPU has on every device with

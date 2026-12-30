@@ -1,7 +1,7 @@
 //! The declaration half of the graph: what a pass's `setup` says ([`PassBuilder`]), and the records it is kept in.
 //! Everything here writes into columns [`super::reserve`] made room for; nothing allocates.
 
-use render_device::{ColorLoad, DepthLoad, TextureFormat, TextureViewDimension};
+use render_device::{ColorLoad, DepthLoad, TextureDimension, TextureFormat, TextureViewDimension};
 
 use super::kinds::{PassKind, PassWork, Phase};
 use super::{GraphError, GraphErrorKind, GraphState, MAX_ACCESSES, MAX_PASSES, MAX_RESOURCES};
@@ -54,10 +54,10 @@ pub enum Lifetime {
     Persistent,
 }
 
-/// A texture a pass makes ([`PassBuilder::create`]): format, size, samples, mips and layers. The graph adds the
-/// usages its accesses need (render attachment for an attachment, texture binding for a sampled read); `usage` is
-/// for bits beyond those (`render_device::texture_usage`). Built with `const fn`s, so a pass can keep its
-/// declarations as constants:
+/// A texture a pass makes ([`PassBuilder::create`]): format, size, samples, mips and layers, or a volume's slices.
+/// The graph adds the usages its accesses need (render attachment for an attachment, texture binding for a sampled
+/// read, storage binding for a storage write); `usage` is for bits beyond those (`render_device::texture_usage`).
+/// Built with `const fn`s, so a pass can keep its declarations as constants:
 ///
 /// ```
 /// use render_core::graph::{Size, TextureDecl};
@@ -65,8 +65,12 @@ pub enum Lifetime {
 ///
 /// const ALBEDO: TextureDecl = TextureDecl::surface(TextureFormat::Rgba8Unorm);
 /// const HALF: TextureDecl = TextureDecl::new(TextureFormat::Rgba16Float, Size::Scaled(0.5)).mips(4);
+/// // the froxels of a view, 64 slices deep; the depth of four point lights, six faces each
+/// const FROXELS: TextureDecl = TextureDecl::fixed(TextureFormat::Rgba16Float, 160, 90).volume(64);
+/// const POINTS: TextureDecl = TextureDecl::fixed(TextureFormat::Depth32Float, 512, 512).cubes(4);
 /// assert_eq!(HALF.mips, 4);
 /// assert_eq!(ALBEDO.samples, 1);
+/// assert_eq!([FROXELS.layers, POINTS.layers], [64, 24]);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextureDecl {
@@ -75,8 +79,10 @@ pub struct TextureDecl {
     /// 1, or the sample count of a multisampled target.
     pub samples: u32,
     pub mips: u32,
-    /// Array layers (a 2D texture of more than one is an array).
+    /// Array layers (a 2D texture of more than one is an array); a volume's slices at level 0 ([`Self::volume`]).
     pub layers: u32,
+    /// `D2`, or `D3` for a volume.
+    pub dimension: TextureDimension,
     /// Usage bits beyond those the accesses imply.
     pub usage: u32,
     /// How long its contents live: [`Lifetime::Frame`] unless [`Self::history`] or [`Self::persistent`] says.
@@ -92,6 +98,7 @@ impl TextureDecl {
             samples: 1,
             mips: 1,
             layers: 1,
+            dimension: TextureDimension::D2,
             usage: 0,
             lifetime: Lifetime::Frame,
         }
@@ -117,6 +124,25 @@ impl TextureDecl {
 
     pub const fn layers(self, layers: u32) -> Self {
         TextureDecl { layers, ..self }
+    }
+
+    /// A volume of `depth` slices (a 3D texture), seen whole through a `D3` view. Its slices are no layers: a part of
+    /// it ([`Subresource`]) is of levels alone, and no slice is an attachment.
+    pub const fn volume(self, depth: u32) -> Self {
+        TextureDecl {
+            layers: depth,
+            dimension: TextureDimension::D3,
+            ..self
+        }
+    }
+
+    /// `count` cubes: `6 * count` layers, whose sides must be equal to be seen as cubes ([`Subresource::cube`],
+    /// [`Subresource::cubes`]) and which a pass draws a face at a time ([`Subresource::face`]).
+    pub const fn cubes(self, count: u32) -> Self {
+        TextureDecl {
+            layers: count.saturating_mul(6),
+            ..self
+        }
     }
 
     /// Adds usage bits (`render_device::texture_usage`).
@@ -280,8 +306,10 @@ pub(crate) const PASS_VIEW: u16 = u16::MAX;
 ///
 /// A render pass attaches one layer of one level ([`Subresource::layer`], [`Subresource::layer_mip`],
 /// [`Subresource::face`]); a shader samples a range ([`Subresource::layers`]: a `D2Array`) or a cube
-/// ([`Subresource::cube`], [`Subresource::cubes`]); a copy copies whole layers of one level. Two accesses of one name
-/// in a pass are allowed when their parts do not overlap (a copy from layer 0 into layer 4).
+/// ([`Subresource::cube`], [`Subresource::cubes`]); a storage write writes one level of any of these but a cube
+/// ([`Subresource::at_mip`]); a copy copies whole layers of one level. Two accesses of one name in a pass are allowed
+/// when their parts do not overlap (a copy from layer 0 into layer 4, a level sampled into the next). A volume has
+/// one layer, whatever its depth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Subresource {
     pub base_layer: u32,
@@ -364,6 +392,16 @@ impl Subresource {
         }
     }
 
+    /// Level `mip` alone of this part, the same layers seen the same way: `Subresource::WHOLE.at_mip(2)` is every
+    /// layer of level 2 (or the whole of a volume's level 2), what a storage write writes of a chain.
+    pub const fn at_mip(self, mip: u32) -> Self {
+        Subresource {
+            base_mip: mip,
+            mip_count: 1,
+            ..self
+        }
+    }
+
     /// Whether this is [`Self::WHOLE`].
     pub(crate) fn is_whole(&self) -> bool {
         *self == Subresource::WHOLE
@@ -417,10 +455,11 @@ pub enum Access {
     Colour { load: ColorLoad, store: bool },
     /// The depth attachment, as [`Access::Colour`]. `DepthLoad::Load` with `store` false is a read-only depth test.
     Depth { load: DepthLoad, store: bool },
-    /// Read as a storage texture (D1).
+    /// Read as a storage texture (D1). The device binds a storage texture for writes alone, as WebGPU's core does: a
+    /// pass samples what it reads ([`Access::Sampled`]).
     StorageRead,
-    /// Written as a storage texture: the texels it does not write keep what they held (undefined for a frame
-    /// resource's first write).
+    /// Written as a storage texture, one level of it: the texels it does not write keep what they held (undefined for
+    /// a frame resource's first write).
     StorageWrite,
     /// Read and written as a storage texture: needs an earlier write.
     StorageReadWrite,
@@ -462,6 +501,14 @@ impl Access {
                 | Access::CopyDestination
                 | Access::Resolve { .. }
                 | Access::Upload
+        )
+    }
+
+    /// Whether the access is a storage binding's (a buffer's or a texture's).
+    pub(crate) const fn stores(&self) -> bool {
+        matches!(
+            self,
+            Access::StorageRead | Access::StorageWrite | Access::StorageReadWrite
         )
     }
 

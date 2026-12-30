@@ -39,7 +39,7 @@ pub(crate) fn asked(stage: &mut Stage, desc: &RenderPipelineDesc<'_>, rule: Opti
 
 /// `most` bindings of `ty` a stage are taken, one more refused by `rule`; and so when they are of two layouts of one
 /// pipeline.
-fn at_most(ty: BindingType, most: usize, rule: Rule) {
+pub(crate) fn at_most(ty: BindingType, most: usize, rule: Rule) {
     let mut stage = Stage::new();
     let full = stage.layout(FRAGMENT, &vec![ty; most]);
     refused!(

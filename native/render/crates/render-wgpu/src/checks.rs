@@ -7,9 +7,9 @@
 //! No wgpu in this file, so it builds and is tested on the host.
 
 use render_device::{
-    texture_usage, ColorLoad, CopyTarget, DepthLoad, DeviceError, PassCommand, PipelineId,
+    texture_usage, AstcBlock, ColorLoad, CopyTarget, DepthLoad, DeviceError, PassCommand, PipelineId,
     PresentMode, RenderPassDesc, SamplerDesc, SurfaceDesc, TextureDimension, TextureFormat,
-    TextureViewDesc, TextureViewDimension, TextureWrite,
+    TextureWrite,
 };
 
 /// Whether a canvas can be configured as `desc` asks, on a device whose largest texture side is `max_side`: the
@@ -46,30 +46,53 @@ pub(crate) fn format_named(name: &str) -> Option<TextureFormat> {
         "depth24plus" => TextureFormat::Depth24Plus,
         "depth24plus-stencil8" => TextureFormat::Depth24PlusStencil8,
         "depth32float" => TextureFormat::Depth32Float,
-        _ => return None,
+        "rg11b10ufloat" => TextureFormat::Rg11b10Ufloat,
+        "rgb9e5ufloat" => TextureFormat::Rgb9e5Ufloat,
+        "r32uint" => TextureFormat::R32Uint,
+        "rg32uint" => TextureFormat::Rg32Uint,
+        "rgba16uint" => TextureFormat::Rgba16Uint,
+        "rgba32uint" => TextureFormat::Rgba32Uint,
+        "bc1-rgba-unorm" => TextureFormat::Bc1RgbaUnorm,
+        "bc1-rgba-unorm-srgb" => TextureFormat::Bc1RgbaUnormSrgb,
+        "bc2-rgba-unorm" => TextureFormat::Bc2RgbaUnorm,
+        "bc2-rgba-unorm-srgb" => TextureFormat::Bc2RgbaUnormSrgb,
+        "bc3-rgba-unorm" => TextureFormat::Bc3RgbaUnorm,
+        "bc3-rgba-unorm-srgb" => TextureFormat::Bc3RgbaUnormSrgb,
+        "bc4-r-unorm" => TextureFormat::Bc4RUnorm,
+        "bc4-r-snorm" => TextureFormat::Bc4RSnorm,
+        "bc5-rg-unorm" => TextureFormat::Bc5RgUnorm,
+        "bc5-rg-snorm" => TextureFormat::Bc5RgSnorm,
+        "bc6h-rgb-ufloat" => TextureFormat::Bc6hRgbUfloat,
+        "bc6h-rgb-float" => TextureFormat::Bc6hRgbFloat,
+        "bc7-rgba-unorm" => TextureFormat::Bc7RgbaUnorm,
+        "bc7-rgba-unorm-srgb" => TextureFormat::Bc7RgbaUnormSrgb,
+        "etc2-rgb8unorm" => TextureFormat::Etc2Rgb8Unorm,
+        "etc2-rgb8unorm-srgb" => TextureFormat::Etc2Rgb8UnormSrgb,
+        "etc2-rgb8a1unorm" => TextureFormat::Etc2Rgb8A1Unorm,
+        "etc2-rgb8a1unorm-srgb" => TextureFormat::Etc2Rgb8A1UnormSrgb,
+        "etc2-rgba8unorm" => TextureFormat::Etc2Rgba8Unorm,
+        "etc2-rgba8unorm-srgb" => TextureFormat::Etc2Rgba8UnormSrgb,
+        "eac-r11unorm" => TextureFormat::EacR11Unorm,
+        "eac-r11snorm" => TextureFormat::EacR11Snorm,
+        "eac-rg11unorm" => TextureFormat::EacRg11Unorm,
+        "eac-rg11snorm" => TextureFormat::EacRg11Snorm,
+        _ => return astc_named(name),
     })
 }
 
-/// The bytes of one texel as `writeTexture` takes them, or `None` for a format that can't be written from bytes
-/// (WebGPU leaves the layout of `depth24plus` to the implementation, and lets `depth32float` be copied out of and
-/// never into, since the bytes could hold a depth outside 0 to 1).
-pub(crate) fn texel_bytes(format: TextureFormat) -> Option<u32> {
-    match format {
-        TextureFormat::R8Unorm => Some(1),
-        TextureFormat::Depth16Unorm | TextureFormat::R16Float => Some(2),
-        TextureFormat::Rgba8Unorm
-        | TextureFormat::Rgba8UnormSrgb
-        | TextureFormat::Bgra8Unorm
-        | TextureFormat::Bgra8UnormSrgb
-        | TextureFormat::R32Float
-        | TextureFormat::Rg16Float => Some(4),
-        TextureFormat::Rgba16Float => Some(8),
-        TextureFormat::Depth24Plus
-        | TextureFormat::Depth24PlusStencil8
-        | TextureFormat::Depth32Float => None,
-        // `TextureFormat` is non-exhaustive: a format added to the interface is not writable until it is named here.
-        _ => None,
-    }
+/// The ASTC format WebGPU calls `name`: `astc-<width>x<height>-unorm`, or that with `-srgb`.
+fn astc_named(name: &str) -> Option<TextureFormat> {
+    let (sides, channel) = name.strip_prefix("astc-")?.split_once('-')?;
+    let srgb = match channel {
+        "unorm" => false,
+        "unorm-srgb" => true,
+        _ => return None,
+    };
+    let block = AstcBlock::ALL.into_iter().find(|block| {
+        let [width, height] = block.size();
+        sides == format!("{width}x{height}")
+    })?;
+    Some(TextureFormat::Astc { block, srgb })
 }
 
 /// Whether the format has a stencil part, which a pass that attaches it must say what to do with.
@@ -119,15 +142,25 @@ pub(crate) fn buffer_write_fits(whole: u64, offset: u64, len: usize) -> bool {
         && offset.checked_add(len).is_some_and(|end| end <= whole)
 }
 
-/// Whether `len` bytes hold what `write` says they do, for texels of `texel` bytes: WebGPU's "validating linear
-/// texture data". An empty write needs no bytes. A stride that is given (not 0) is checked even where one row or one
-/// image needs none.
-pub(crate) fn texture_write_fits(texel: u32, write: &TextureWrite, len: usize) -> bool {
-    let [width, height, depth] = write.size.map(u64::from);
+/// Whether `len` bytes hold what `write` says they do of a texture of `format`: WebGPU's "validating linear texture
+/// data". An empty write needs no bytes. A stride that is given (not 0) is checked even where one row or one image
+/// needs none. A compressed format's rows are of blocks; one that is written from no bytes at all (`depth24plus`,
+/// `depth32float`) has none that hold it.
+pub(crate) fn texture_write_fits(format: TextureFormat, write: &TextureWrite, len: usize) -> bool {
+    let Some(bytes) = format.block_bytes() else {
+        return false;
+    };
+    let [block_width, block_height] = format.block();
+    let [width, height, depth] = write.size;
+    let (width, height, depth) = (
+        u64::from(width.div_ceil(block_width)),
+        u64::from(height.div_ceil(block_height)),
+        u64::from(depth),
+    );
     if width == 0 || height == 0 || depth == 0 {
         return true;
     }
-    let row = width * u64::from(texel);
+    let row = width * u64::from(bytes);
     let bytes_per_row = u64::from(write.bytes_per_row);
     let rows_per_image = u64::from(write.rows_per_image);
     if (bytes_per_row != 0 && bytes_per_row < row)
@@ -149,16 +182,21 @@ pub(crate) fn texture_write_fits(texel: u32, write: &TextureWrite, len: usize) -
 }
 
 /// Whether `write` names a part of `of` that can be written: a texture of one sample made with `COPY_DST`, a level it
-/// has, a box inside that level (an array's layers, a volume's slices), and the whole of the level's sides for a depth
-/// format.
+/// has, a box inside that level (an array's layers, a volume's slices), of whole blocks for a compressed format, and the
+/// whole of the level's sides for a depth format.
 pub(crate) fn texture_region_fits(of: &CopyTarget, write: &TextureWrite) -> bool {
     if of.usage & texture_usage::COPY_DST == 0 || of.samples > 1 || write.mip >= of.mips.max(1) {
         return false;
     }
     let level = |side: u32| side.checked_shr(write.mip).unwrap_or(0).max(1);
+    // a level of a compressed texture is kept in whole blocks, and written in them
+    let [block_width, block_height] = of.format.block();
+    let blocks = |at: [u32; 3]| {
+        at[0].is_multiple_of(block_width) && at[1].is_multiple_of(block_height)
+    };
     let sides = [
-        level(of.width),
-        level(of.height),
+        level(of.width).next_multiple_of(block_width),
+        level(of.height).next_multiple_of(block_height),
         match of.dimension {
             TextureDimension::D2 => of.layers.max(1),
             TextureDimension::D3 => level(of.layers),
@@ -166,6 +204,8 @@ pub(crate) fn texture_region_fits(of: &CopyTarget, write: &TextureWrite) -> bool
     ];
     let whole = of.format != TextureFormat::Depth16Unorm || write.size[..2] == sides[..2];
     whole
+        && blocks(write.origin)
+        && blocks(write.size)
         && (0..3).all(|at| {
             let end = write.origin[at].checked_add(write.size[at]);
             end.is_some_and(|end| end <= sides[at])
@@ -248,34 +288,6 @@ pub(crate) fn draws_an_indexed_strip(
     })
 }
 
-/// Whether a view `desc` asks for fits a texture of `levels` mip levels and `layers` layers (CM2, seam S0b): its
-/// levels and layers inside the texture's, a `D2` or a `D3` view of one layer, a cube of six and a cube array of a
-/// multiple of six. The browser would refuse the others with an error the module never hears of, and the pass that drew with the
-/// view later with another.
-pub(crate) fn view_fits(levels: u32, layers: u32, desc: &TextureViewDesc<'_>) -> bool {
-    let rest = |base: u32, count: u32, whole: u32| {
-        if count == 0 {
-            whole.saturating_sub(base)
-        } else {
-            count
-        }
-    };
-    let inside = |base: u32, count: u32, whole: u32| {
-        count > 0 && base.checked_add(count).is_some_and(|end| end <= whole)
-    };
-    let mips = rest(desc.base_mip, desc.mip_count, levels.max(1));
-    let shown = rest(desc.base_layer, desc.layer_count, layers.max(1));
-    let shape = match desc.dimension {
-        TextureViewDimension::D2 | TextureViewDimension::D3 => shown == 1,
-        TextureViewDimension::Cube => shown == 6,
-        TextureViewDimension::CubeArray => shown.is_multiple_of(6),
-        TextureViewDimension::D2Array => true,
-    };
-    shape
-        && inside(desc.base_mip, mips, levels.max(1))
-        && inside(desc.base_layer, shown, layers.max(1))
-}
-
 #[cfg(test)]
 mod tests {
     use render_device::{
@@ -283,52 +295,6 @@ mod tests {
     };
 
     use super::*;
-
-    #[test]
-    fn a_view_of_a_layer_a_range_a_cube_or_a_face_fits_inside_its_texture() {
-        // a 4-layer depth array of 1 level: each layer, the range, and the whole
-        for layer in 0..4 {
-            assert!(view_fits(1, 4, &TextureViewDesc::layer("shadow", layer)));
-        }
-        assert!(view_fits(1, 4, &TextureViewDesc::layers("shadow", 1, 3)));
-        assert!(view_fits(1, 4, &TextureViewDesc::layers("shadow", 0, 0)));
-        // two cubes: each face, each cube, and the cube array
-        assert!(view_fits(1, 12, &TextureViewDesc::face("point", 1, 5)));
-        assert!(view_fits(1, 12, &TextureViewDesc::cube("point", 1)));
-        let array = TextureViewDesc {
-            dimension: TextureViewDimension::CubeArray,
-            ..TextureViewDesc::layers("point", 0, 12)
-        };
-        assert!(view_fits(1, 12, &array));
-        // one level of a chain
-        assert!(view_fits(5, 1, &TextureViewDesc::layer_mip("chain", 0, 4)));
-    }
-
-    #[test]
-    fn a_view_past_its_texture_or_of_the_wrong_shape_does_not_fit() {
-        assert!(!view_fits(1, 4, &TextureViewDesc::layer("shadow", 4)));
-        assert!(!view_fits(1, 4, &TextureViewDesc::layers("shadow", 2, 3)));
-        assert!(!view_fits(1, 12, &TextureViewDesc::cube("point", 2)));
-        assert!(!view_fits(5, 1, &TextureViewDesc::layer_mip("chain", 0, 5)));
-        // a D2 view of more than one layer, a cube of four
-        let wide = TextureViewDesc {
-            layer_count: 2,
-            ..TextureViewDesc::layer("shadow", 0)
-        };
-        assert!(!view_fits(1, 4, &wide));
-        let short = TextureViewDesc {
-            dimension: TextureViewDimension::Cube,
-            ..TextureViewDesc::layers("point", 0, 4)
-        };
-        assert!(!view_fits(1, 12, &short));
-        // a D3 view of a texture with layers, which is no 3D texture
-        let volume = TextureViewDesc {
-            dimension: TextureViewDimension::D3,
-            ..TextureViewDesc::layers("volume", 0, 0)
-        };
-        assert!(view_fits(1, 1, &volume));
-        assert!(!view_fits(1, 4, &volume));
-    }
 
     #[test]
     fn every_format_the_interface_names_has_its_webgpu_name() {
@@ -346,8 +312,47 @@ mod tests {
             ("depth24plus", TextureFormat::Depth24Plus),
             ("depth24plus-stencil8", TextureFormat::Depth24PlusStencil8),
             ("depth32float", TextureFormat::Depth32Float),
+            ("rg11b10ufloat", TextureFormat::Rg11b10Ufloat),
+            ("rgb9e5ufloat", TextureFormat::Rgb9e5Ufloat),
+            ("r32uint", TextureFormat::R32Uint),
+            ("rg32uint", TextureFormat::Rg32Uint),
+            ("rgba16uint", TextureFormat::Rgba16Uint),
+            ("rgba32uint", TextureFormat::Rgba32Uint),
+            ("bc1-rgba-unorm", TextureFormat::Bc1RgbaUnorm),
+            ("bc1-rgba-unorm-srgb", TextureFormat::Bc1RgbaUnormSrgb),
+            ("bc2-rgba-unorm", TextureFormat::Bc2RgbaUnorm),
+            ("bc2-rgba-unorm-srgb", TextureFormat::Bc2RgbaUnormSrgb),
+            ("bc3-rgba-unorm", TextureFormat::Bc3RgbaUnorm),
+            ("bc3-rgba-unorm-srgb", TextureFormat::Bc3RgbaUnormSrgb),
+            ("bc4-r-unorm", TextureFormat::Bc4RUnorm),
+            ("bc4-r-snorm", TextureFormat::Bc4RSnorm),
+            ("bc5-rg-unorm", TextureFormat::Bc5RgUnorm),
+            ("bc5-rg-snorm", TextureFormat::Bc5RgSnorm),
+            ("bc6h-rgb-ufloat", TextureFormat::Bc6hRgbUfloat),
+            ("bc6h-rgb-float", TextureFormat::Bc6hRgbFloat),
+            ("bc7-rgba-unorm", TextureFormat::Bc7RgbaUnorm),
+            ("bc7-rgba-unorm-srgb", TextureFormat::Bc7RgbaUnormSrgb),
+            ("etc2-rgb8unorm", TextureFormat::Etc2Rgb8Unorm),
+            ("etc2-rgb8unorm-srgb", TextureFormat::Etc2Rgb8UnormSrgb),
+            ("etc2-rgb8a1unorm", TextureFormat::Etc2Rgb8A1Unorm),
+            ("etc2-rgb8a1unorm-srgb", TextureFormat::Etc2Rgb8A1UnormSrgb),
+            ("etc2-rgba8unorm", TextureFormat::Etc2Rgba8Unorm),
+            ("etc2-rgba8unorm-srgb", TextureFormat::Etc2Rgba8UnormSrgb),
+            ("eac-r11unorm", TextureFormat::EacR11Unorm),
+            ("eac-r11snorm", TextureFormat::EacR11Snorm),
+            ("eac-rg11unorm", TextureFormat::EacRg11Unorm),
+            ("eac-rg11snorm", TextureFormat::EacRg11Snorm),
         ];
         for (name, format) in named {
+            assert_eq!(format_named(name), Some(format), "{name}");
+        }
+        for (name, block, srgb) in [
+            ("astc-4x4-unorm", AstcBlock::B4x4, false),
+            ("astc-6x5-unorm-srgb", AstcBlock::B6x5, true),
+            ("astc-12x10-unorm", AstcBlock::B12x10, false),
+            ("astc-12x12-unorm-srgb", AstcBlock::B12x12, true),
+        ] {
+            let format = TextureFormat::Astc { block, srgb };
             assert_eq!(format_named(name), Some(format), "{name}");
         }
     }
@@ -359,7 +364,9 @@ mod tests {
             "rgba32float",
             "RGBA8UNORM",
             "rgba8unorm ",
-            "bc7-rgba-unorm",
+            "bc7-rgba",
+            "astc-4x6-unorm",
+            "astc-4x4-float",
             "stencil8",
         ] {
             assert_eq!(format_named(name), None, "{name:?}");
@@ -436,21 +443,16 @@ mod tests {
     }
 
     #[test]
-    fn texel_sizes() {
-        assert_eq!(texel_bytes(TextureFormat::R8Unorm), Some(1));
-        assert_eq!(texel_bytes(TextureFormat::Depth16Unorm), Some(2));
-        assert_eq!(texel_bytes(TextureFormat::Bgra8UnormSrgb), Some(4));
-        assert_eq!(texel_bytes(TextureFormat::Rgba16Float), Some(8));
-    }
-
-    #[test]
     fn a_depth_format_whose_texels_webgpu_takes_no_bytes_for_can_not_be_written() {
         for format in [
             TextureFormat::Depth24Plus,
             TextureFormat::Depth24PlusStencil8,
             TextureFormat::Depth32Float,
         ] {
-            assert_eq!(texel_bytes(format), None, "{format:?}");
+            assert!(
+                !texture_write_fits(format, &write([1, 1, 1], 16, 1), 16),
+                "{format:?}"
+            );
         }
     }
 
@@ -482,6 +484,9 @@ mod tests {
         assert!(!buffer_write_fits(64, u64::MAX - 3, 4));
     }
 
+    /// Of 4 bytes a texel.
+    const RGBA: TextureFormat = TextureFormat::Rgba8Unorm;
+
     fn write(size: [u32; 3], bytes_per_row: u32, rows_per_image: u32) -> TextureWrite {
         TextureWrite {
             mip: 0,
@@ -495,36 +500,36 @@ mod tests {
     #[test]
     fn a_texture_write_needs_every_row_but_only_the_texels_of_the_last() {
         // 3 x 2 texels of 4 bytes, rows 16 bytes apart: one whole row, then 12 bytes
-        assert!(texture_write_fits(4, &write([3, 2, 1], 16, 2), 28));
-        assert!(!texture_write_fits(4, &write([3, 2, 1], 16, 2), 27));
+        assert!(texture_write_fits(RGBA, &write([3, 2, 1], 16, 2), 28));
+        assert!(!texture_write_fits(RGBA, &write([3, 2, 1], 16, 2), 27));
         // two layers: one whole image of 2 rows, one whole row, then 12 bytes
-        assert!(texture_write_fits(4, &write([3, 2, 2], 16, 2), 60));
-        assert!(!texture_write_fits(4, &write([3, 2, 2], 16, 2), 59));
+        assert!(texture_write_fits(RGBA, &write([3, 2, 2], 16, 2), 60));
+        assert!(!texture_write_fits(RGBA, &write([3, 2, 2], 16, 2), 59));
         // one row needs no stride
-        assert!(texture_write_fits(4, &write([3, 1, 1], 0, 0), 12));
-        assert!(!texture_write_fits(4, &write([3, 1, 1], 0, 0), 11));
+        assert!(texture_write_fits(RGBA, &write([3, 1, 1], 0, 0), 12));
+        assert!(!texture_write_fits(RGBA, &write([3, 1, 1], 0, 0), 11));
     }
 
     #[test]
     fn a_stride_shorter_than_a_row_or_an_image_shorter_than_its_rows_is_refused() {
-        assert!(!texture_write_fits(4, &write([3, 2, 1], 8, 2), 1024));
-        assert!(!texture_write_fits(4, &write([3, 2, 2], 16, 1), 1024));
-        assert!(!texture_write_fits(4, &write([3, 1, 2], 8, 1), 1024));
+        assert!(!texture_write_fits(RGBA, &write([3, 2, 1], 8, 2), 1024));
+        assert!(!texture_write_fits(RGBA, &write([3, 2, 2], 16, 1), 1024));
+        assert!(!texture_write_fits(RGBA, &write([3, 1, 2], 8, 1), 1024));
     }
 
     #[test]
     fn a_stride_that_is_given_is_checked_even_for_one_row_or_one_image() {
-        assert!(!texture_write_fits(4, &write([3, 1, 1], 8, 0), 1024));
-        assert!(!texture_write_fits(4, &write([3, 2, 1], 16, 1), 1024));
-        assert!(texture_write_fits(4, &write([3, 1, 1], 12, 1), 12));
-        assert!(texture_write_fits(4, &write([3, 2, 1], 16, 0), 28));
+        assert!(!texture_write_fits(RGBA, &write([3, 1, 1], 8, 0), 1024));
+        assert!(!texture_write_fits(RGBA, &write([3, 2, 1], 16, 1), 1024));
+        assert!(texture_write_fits(RGBA, &write([3, 1, 1], 12, 1), 12));
+        assert!(texture_write_fits(RGBA, &write([3, 2, 1], 16, 0), 28));
     }
 
     #[test]
     fn an_empty_write_needs_no_bytes() {
-        assert!(texture_write_fits(4, &write([0, 2, 1], 0, 0), 0));
-        assert!(texture_write_fits(4, &write([3, 0, 1], 0, 0), 0));
-        assert!(texture_write_fits(4, &write([3, 2, 0], 0, 0), 0));
+        assert!(texture_write_fits(RGBA, &write([0, 2, 1], 0, 0), 0));
+        assert!(texture_write_fits(RGBA, &write([3, 0, 1], 0, 0), 0));
+        assert!(texture_write_fits(RGBA, &write([3, 2, 0], 0, 0), 0));
     }
 
     /// A texture of 16 × 8 with 3 levels, and 4 layers or slices.
@@ -580,6 +585,26 @@ mod tests {
             &array,
             &part(0, [u32::MAX, 0, 0], [2, 1, 1])
         ));
+    }
+
+    #[test]
+    fn a_compressed_level_is_written_in_whole_blocks_and_rows_of_them() {
+        let bc7 = TextureFormat::Bc7RgbaUnorm;
+        let texture = CopyTarget {
+            format: bc7,
+            ..target(TextureDimension::D2)
+        };
+        let of = |mip, origin, size| texture_region_fits(&texture, &part(mip, origin, size));
+        assert!(of(0, [4, 4, 0], [12, 4, 1]));
+        // the level of 4 x 2 texels is one block
+        assert!(of(2, [0; 3], [4, 4, 1]));
+        assert!(!of(2, [0; 3], [4, 2, 1]));
+        assert!(!of(2, [0; 3], [8, 4, 1]));
+        assert!(!of(0, [2, 0, 0], [4, 4, 1]));
+        // 4 x 2 blocks of 16 bytes
+        assert!(texture_write_fits(bc7, &write([16, 8, 1], 64, 2), 128));
+        assert!(!texture_write_fits(bc7, &write([16, 8, 1], 64, 2), 127));
+        assert!(!texture_write_fits(bc7, &write([16, 8, 1], 32, 2), 128));
     }
 
     #[test]
@@ -726,7 +751,7 @@ mod tests {
     fn the_largest_write_does_not_overflow() {
         let all = u32::MAX;
         assert!(!texture_write_fits(
-            1,
+            TextureFormat::R8Unorm,
             &write([all, all, all], all, all),
             usize::MAX
         ));

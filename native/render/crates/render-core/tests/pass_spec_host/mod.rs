@@ -16,7 +16,7 @@
 
 use render_core::gpu::Label;
 use render_core::graph::spec::{
-    Args, Bind, Binding, Create, Dispatch, Given, Made, PassSpec, Readback, Repeat, Source,
+    Args, Bind, Binding, Create, Dispatch, Given, GivenTexture, Made, PassSpec, Readback, Repeat, Source,
     SpecRun, Step, Target,
 };
 use render_core::graph::{names, BufferDecl, BufferRange, GraphState, Size, TextureDecl};
@@ -629,6 +629,8 @@ pub struct Single {
     pub before: Pass,
     /// The buffer of the spec's `Source::Given(0)`; the default (null) for a spec that is given none.
     pub given: Given,
+    /// The texture of its `Source::Given(0)` texture binding; the default (null) for a spec that is given none.
+    pub texture: GivenTexture,
     /// What the run's last `setup` and `execute` answered.
     pub declared: Status,
     pub status: Status,
@@ -644,6 +646,7 @@ impl Single {
             rows: [1; 4],
             before,
             given: Given::default(),
+            texture: GivenTexture::default(),
             declared: Status::Ok,
             status: Status::Ok,
         }
@@ -673,7 +676,7 @@ impl Kind for Single {
                 rows: self.rows,
                 given: &[self.given],
             };
-            self.declared = self.run.setup(self.spec, setup, &args);
+            self.declared = self.run.setup_given(self.spec, setup, &args, &[self.texture]);
         }
     }
 
