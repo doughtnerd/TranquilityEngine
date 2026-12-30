@@ -2614,3 +2614,8 @@ their own entries above.
   with K72's and K77's fixes: the laptop was away. The wasm is rebuilt from the merge; `ABI_VERSION` stays
   `0x69e90505`. **Still owed on the laptop:** `terrain3d`; the rest of `render-core-w12a`; section 4's views by eye;
   then run 2.
+- **`master` fast-forwarded to R131's merge (`8bfeda5fb`, 2026-12-30), the owner's explicit yes,** before CM3's exit:
+  the exit run (timed rows, both browser projects) is still owed, and what it finds in the default path is fixed on
+  `master`.
+- **CM4 begins in the cloud (2026-12-30, the owner's word: "other work overnight"):** two read-only surveys at
+  `8bfeda5fb` (the core's side; what Babylon does today) before the waves are cut. `master` is not moved.
