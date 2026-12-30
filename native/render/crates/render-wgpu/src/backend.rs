@@ -736,6 +736,7 @@ fn blend_factor(factor: BlendFactor) -> wgpu::BlendFactor {
     match factor {
         BlendFactor::Zero => wgpu::BlendFactor::Zero,
         BlendFactor::One => wgpu::BlendFactor::One,
+        BlendFactor::Dst => wgpu::BlendFactor::Dst,
         BlendFactor::SrcAlpha => wgpu::BlendFactor::SrcAlpha,
         BlendFactor::OneMinusSrcAlpha => wgpu::BlendFactor::OneMinusSrcAlpha,
         BlendFactor::DstAlpha => wgpu::BlendFactor::DstAlpha,

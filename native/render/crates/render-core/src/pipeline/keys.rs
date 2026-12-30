@@ -26,7 +26,8 @@
 //! | 15 | [`Pass::Terrain`] | `0x0f00_0000..` | D17a, in `passes/kinds/terrain.rs` |
 //! | 16 | [`Pass::TerrainDetails`] | `0x1000_0000..` | D17a, in `passes/kinds/terrain_details.rs` |
 //! | 17 | [`Pass::HairPrepass`] | `0x1100_0000..` | D18′, in `passes/kinds/hair_prepass.rs` |
-//! | 18 to 254 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a kind's file each; a kind registered from outside the table (a test's) takes a range by its number ([`key_in`], [`range_of`]) |
+//! | 18 | [`Pass::Decals`] | `0x1200_0000..` | D15a (CM4), in `passes/kinds/decals/` |
+//! | 19 to 254 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a kind's file each; a kind registered from outside the table (a test's) takes a range by its number ([`key_in`], [`range_of`]) |
 //! | 255 | [`HOST_RANGE`], the host's passes | `0xff00_0000..` | the passes the host declares (`graph::spec::host`, `pass_declare`): sixteen keys a declaration, never used again. The layout names it too (`render_abi::tables::KEY_RANGE_HOST`), for the host's draw log |
 //!
 //! # The key of a draw, frozen for CM3 (seam S0c)
@@ -76,7 +77,7 @@ pub const LOCAL_BITS: u32 = 24;
 /// The mask of a key's own bits.
 pub const LOCAL_MASK: u32 = (1 << LOCAL_BITS) - 1;
 /// The first pass id no pass has: room for the passes after f1 (D1's pass kinds).
-pub const FIRST_FREE_ID: u8 = 18;
+pub const FIRST_FREE_ID: u8 = 19;
 /// The range of the passes the host declares (`graph::spec::host::HostPasses`): the last one, which no pass of the
 /// engine's and no kind takes (the free ids are [`FIRST_FREE_ID`] to 254). It is no variant of [`Pass`]: no module of
 /// the frame owns it, the host's table of passes answers for its keys. The layout's `KEY_RANGE_HOST`.
@@ -136,10 +137,12 @@ pub enum Pass {
     TerrainDetails = 16,
     /// Hair's depth prepass (D18′; `PassKind::HairPrepass`).
     HairPrepass = 17,
+    /// The decals' DBuffer, its resolve and the patched targets (D15a; `PassKind::Dbuffer`, `DecalResolve`).
+    Decals = 18,
 }
 
 /// Every pass with a range, by id.
-pub const PASSES: [Pass; 18] = [
+pub const PASSES: [Pass; 19] = [
     Pass::Cascades,
     Pass::Gbuffer,
     Pass::Colour,
@@ -158,6 +161,7 @@ pub const PASSES: [Pass; 18] = [
     Pass::Terrain,
     Pass::TerrainDetails,
     Pass::HairPrepass,
+    Pass::Decals,
 ];
 
 impl Pass {
@@ -188,6 +192,7 @@ impl Pass {
             Pass::Terrain => "terrain",
             Pass::TerrainDetails => "terrainDetails",
             Pass::HairPrepass => "hairPrepass",
+            Pass::Decals => "decals",
         }
     }
 
@@ -529,8 +534,9 @@ mod tests {
             (Pass::Shadows.name(), Pass::LocalShadows.name()),
             ("shadows", "localShadows")
         );
-        // seam S0c (CM3): the kinds' modules took 7 to 17
-        assert_eq!(FIRST_FREE_ID, 18);
+        // seam S0c (CM3): the kinds' modules took 7 to 17; the decals (D15a, CM4) 18
+        assert_eq!(FIRST_FREE_ID, 19);
+        assert_eq!((Pass::Decals.id(), Pass::Decals.name()), (18, "decals"));
         assert_eq!((Pass::Skin.id(), Pass::HairPrepass.id()), (7, 17));
         assert_eq!(pass_of(0x1100_0000), Some(Pass::HairPrepass));
     }

@@ -15,7 +15,8 @@
  *   row has left is drawn by its core half, which its task wires (the World's rows are the row writers of `hooks.ts`:
  *   the `meshes` drawer's half is F3's), and its feature here is silent. A key the feature's registration does not
  *   declare in its `builtins` is refused, as on Babylon's backend (`babylon/featureHost.ts`, ADR 0827 §2.3).
- * - **The quad, decal and dynamic-mesh services** (2D batches, decal volumes, ribbons): what a feature makes with them
+ * - **The quad, decal and dynamic-mesh services** (2D batches, decal volumes, ribbons): the decals are the decal rows'
+ *   writer's (`decalRows.ts`, by `decalService.ts`) while the surface has it. For the others, what a feature makes with them
  *   draws nothing yet; the first one made warns with the feature's own name (its registration's spec: `tilemaps`,
  *   `lines`, `decals`, `lights2dVolumes`, `skinnedSprites`), which the table names with its task.
  * - **Drawables, meshes, materials, textures, the screen layer**: no plugin reaches these directly
@@ -65,6 +66,7 @@ import { GAME_POLICY, type RenderPolicy } from "../../renderPolicy";
 import { Assets, type AssetMemory } from "../assets";
 import type { CoreHost } from "../CoreHost";
 import type { CannotDraw } from "./cannotDraw";
+import { decalsOf } from "./decalService";
 import { HostPasses } from "./hostPasses";
 import { shaderRegistry } from "./shaderRegistry";
 
@@ -378,10 +380,10 @@ export class CoreRenderHost implements RenderHost {
     };
   }
 
-  /** A decal service whose first batch warns with `key`. */
+  /** The core's decal service (`decalRows.ts`); while there is none, one whose first batch warns with `key`. */
   private decalsSaying(key: string): DecalHost {
     const said = this.parts.cannotDraw;
-    return { createBatch: (_name: string, _look: DecalLook) => (said.warnOnce(key), inertDecalBatch()) };
+    return { createBatch: (name: string, look: DecalLook) => decalsOf(this.parts.core)?.createBatch(name, look) ?? (said.warnOnce(key), inertDecalBatch()) };
   }
 
   /** A dynamic-mesh service whose first mesh warns with `key`. */

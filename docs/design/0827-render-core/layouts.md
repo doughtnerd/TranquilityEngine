@@ -15,7 +15,9 @@ revision 12 yet): `ABI_VERSION` `0x634ed689`; then to **layout revision 13** by 
 (section 24): `ABI_VERSION` `0xdf9e2d41`; then to **layout revision 14** by milestone CM3's seam S0k (section 25):
 `ABI_VERSION` `0xc2957da5`, amended in place after run 1 on a GPU (the detail flag `KEEPS_NORMALS`; nothing shipped
 revision 14 yet): `ABI_VERSION` `0x69e90505`; then to **layout revision 15** by milestone CM4's task S2
-(section 26): `ABI_VERSION` `0x893ab733`.
+(section 26): `ABI_VERSION` `0x893ab733`, amended in place by its task D15a (the pass name
+`DECALS`, the decal flag `MASK_OCCLUSION`):
+`ABI_VERSION` `0x8653244d`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -1736,6 +1738,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 2 | `AFFECTS_ALBEDO` | `0x4` | 15 |
 | 3 | `AFFECTS_NORMAL` | `0x8` | 15 |
 | 4 | `AFFECTS_MASK` | `0x10` | 15 |
+| 5 | `MASK_OCCLUSION` | `0x20` | 15 |
 
 ### `sky_flags`
 
@@ -1966,6 +1969,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `PASS_NAME_TERRAIN` | 88 | 11 |
 | `PASS_NAME_TERRAIN_DETAILS` | 89 | 11 |
 | `PASS_NAME_HAIR_PREPASS` | 90 | 11 |
+| `PASS_NAME_DECALS` | 91 | 15 |
 | `SHADING_MODEL_DEFAULT` | 0 | 11 |
 | `SHADING_MODEL_UNLIT` | 1 | 11 |
 | `SHADING_MODEL_HAIR` | 2 | 11 |
@@ -5250,10 +5254,20 @@ A row is a `DecalProjector`'s (`src/plugins/decals/runtime/components.ts`) or a 
 CPU once for the camera drawn (`decalFade`) and which a frame of several views needs for each. **No layer mask**:
 the survey names one, and the source has none. Every camera draws every decal, and `DecalProjector` has no such field.
 
+**The core's reader (task D15a)** is `passes/kinds/decals/`: a pass that uploads the records of the decals some view
+shows, then for each target set with one the boxes (`decals.db0` to `db3`), the packed texel (`decals.packed`) and the
+patched `decals.normal`, `decals.reflectivity` and `decals.albedo`. It draws a row that is `LIVE` and `ENABLED`, whose
+`color` has an alpha above 0 and whose `material` is 0 or a row the core can draw (`CORE_COMPOSES`, no registered
+shader). Its material's texture gives coverage by its alpha, but for a row whose
+`surface` is `MATERIAL_SURFACE_OPAQUE`, which covers the box; the red of its metal and roughness texture is ambient
+occlusion where the row has `MASK_OCCLUSION`. It does not draw `DECAL_BLEND_ADDITIVE`, which adds light after the surface is lit: F23's. A view shows no decal when the pass row's layers hold
+none of the 28 a World uses (`decals.ts`' `DECAL_LAYERS`). The shader's own records (192 bytes a decal, 208 a view)
+are `decals/record.rs`' and `shaders/kinds/decals_draw.wgsl`'s, no part of the layout.
+
 **A renderer that refuses decals (K76)** is a batch's bit: the drawable's sixteen flags are taken and its 32 columns
 full. A material row's bit would have cost a row a renderer. `MeshRenderer.receiveDecals` is not in the key the world
-rows batch by (`core/frame/worldRows.ts`), so D15a must split an instanced batch by it; until a host sets the bit,
-every surface receives decals as its material says.
+rows batch by (`core/frame/worldRows.ts`), so D15a splits an instanced batch by it. The core takes
+`geometryFlags.ts`' bit 0 off the records of such a batch, which the boxes read in `gbuffer.normal`'s alpha.
 
 ### Probes
 
@@ -5429,7 +5443,7 @@ another place.
 
 ### Left out
 
-- **The passes' names** (91 on), which the survey lists. `render-core/tests/kinds_table.rs` holds the layout's pass
+- **The passes' names** (91 on), which the survey lists, but D15a's `DECALS` (91). `render-core/tests/kinds_table.rs` holds the layout's pass
   names from 80 to those the kinds have, so a name without its kind fails; each kind's task adds its own.
 - **How a frame record is read**, above.
 
