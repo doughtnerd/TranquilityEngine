@@ -279,6 +279,7 @@ class FakeWorker implements WorkerLike {
       const at = settings + FRAME_SETTINGS.fields.clearColor.offset;
       this.clears.push([0, 1, 2].map((i) => view.getFloat32(at + i * 4, true)));
       this.clocks.push({ time: view.getFloat64(settings + FRAME_SETTINGS.fields.time.offset, true), fade: view.getFloat64(settings + FRAME_SETTINGS.fields.fadeTime.offset, true) });
+      this.numbers.push(view.getUint32(settings + FRAME_SETTINGS.fields.frame.offset, true));
       this.maxInFlight.push(view.getUint8(settings + FRAME_SETTINGS.fields.maxFramesInFlight.offset));
       this.sentIds.push(message.id);
       this.mostUnanswered = Math.max(this.mostUnanswered, this.sentIds.length - this.answeredIds.length);
@@ -344,6 +345,12 @@ class FakeWorker implements WorkerLike {
   private readonly clocks: { time: number; fade: number }[] = [];
   packetClocks(): { time: number; fade: number }[] {
     return this.clocks.map((c) => ({ ...c }));
+  }
+
+  /** The frame number in each packet's `FrameSettings`, as it was when posted. */
+  private readonly numbers: number[] = [];
+  packetNumbers(): readonly number[] {
+    return [...this.numbers];
   }
 }
 
@@ -442,10 +449,11 @@ const pacing = (s: WorkerSurface) => s.diagnostics().features.coreWorker!;
 
 /** Two canvas cameras and three cubes (the shape of `frame/worldRows.test.ts`' scene). */
 function scene(): void {
+  // (no view is culled on the GPU: a draw is a direct one, logged with its instances)
   for (const [name, z] of [["wide", -10], ["map", -12]] as const) {
     const node = GameObject.create(name);
     node.transform!.position.set(0, 0, z);
-    node.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100, depth: z } as never);
+    node.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100, depth: z, occlusionCulling: false } as never);
   }
   for (const [name, x] of [["a", -2], ["b", 2], ["c", 0]] as const) {
     const node = GameObject.create(name);
@@ -501,6 +509,20 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
     expect([three![0], three![2]]).toEqual([0, 1]);
     expect(near(four!, three!)).toBe(true);
     expect(error).not.toHaveBeenCalled();
+  });
+
+  it("numbers its frames itself, one after another, in a World drawn and not stepped as in a stepped one: the core plans a kind once a number", async () => {
+    const world = World.require();
+    scene();
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    for (const seconds of [0, 0, 1 / 60, 1 / 60, 0]) {
+      if (seconds > 0) engine.step(seconds);
+      await frames(s, world, 1);
+    }
+    const numbers = worker.packetNumbers();
+    expect(numbers.map((n) => n - numbers[0]!)).toEqual([0, 1, 2, 3, 4]);
   });
 
   it("sends the fade clock in each packet's settings beside the game's: the World's real seconds at any time scale, a 60th of a second for a frame it did not move in (K68)", async () => {
@@ -1515,7 +1537,7 @@ describe("the core frame in a worker: mesh bytes, texture levels and answers (W1
     for (const [name, z] of [["wide", -14], ["map", -16]] as const) {
       const node = GameObject.create(name);
       node.transform!.position.set(0, 1, z);
-      node.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100, depth: z } as never);
+      node.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100, depth: z, occlusionCulling: false } as never);
     }
     const renderer = (name: string, mesh: string, x: number, y: number) => {
       const node = GameObject.create(name);
@@ -1564,13 +1586,7 @@ describe("the core frame in a worker: mesh bytes, texture levels and answers (W1
       expect(await s.started).toBe(true);
       await untilDrawn(s, world);
       await frames(s, world, 2);
-      // Each draw's pass by its place after the frame's first pass that drew, not by `passIndex` itself: the World
-      // never steps here, so every frame carries frame number 0 and the draw log counts a pass's place among all the
-      // passes drawn under that number (`DrawLog.ts`), which is how many frames the worker drew first. That number is
-      // the pipeline manager's: it starts two pipelines a frame, one after a frame gap over 100 ms of the core's clock
-      // (`performance.now()`, `pipeline/pacing.rs`), so a loaded machine draws the World a frame later or sooner.
-      const first = Math.min(...drawsOf(s).map((d) => d.passIndex));
-      const draws = geometryDraws(s).map((d) => [d.passIndex - first, d.indexed, d.instances, d.count]);
+      const draws = geometryDraws(s).map((d) => [d.passIndex, d.indexed, d.instances, d.count]);
       const meshes = uploadsOf(worker, "mesh").flat();
       s.dispose();
       surfaces.splice(surfaces.indexOf(s), 1);

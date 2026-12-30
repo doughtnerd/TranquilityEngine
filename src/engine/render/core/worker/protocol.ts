@@ -274,8 +274,8 @@ export type ToWorker =
   | { readonly type: "resize"; readonly width: number; readonly height: number }
   /**
    * Step 5: one frame's packet, its first `length` bytes of `buffer` (transferred). `id` is the page's own count of
-   * the frames it sent, from 1, never repeated and never going back (the packet's frame number is the World's, which a
-   * redraw repeats); `width` and `height` the drawing buffer's size in pixels the page built the frame for, which the
+   * the frames it sent, from 1, never repeated and never going back (the packet's frame number is the
+   * surface's count of the frames it planned, sent or not); `width` and `height` the drawing buffer's size in pixels the page built the frame for, which the
    * worker gives the canvas and its present surface just before it draws this frame (W9′: in step with the frame).
    * `uploads` (W11, {@link Upload}; null: none) are applied before the packet, so no row arrives before the bytes it
    * names; their buffers are transferred with the packet's. `answers` is a buffer of the page's the worker may fill

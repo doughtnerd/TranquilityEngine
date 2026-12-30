@@ -3,7 +3,7 @@
  * `corePipelines.ts`): from the worker's answers alone. Each `framed` says how many pipelines its core was still to
  * make after that frame's draws (`protocol.ts`' `pipelinesPending`), so an answer of none says that everything asked
  * for up to that frame is made. A mark is therefore the id of the first `frame` message that can carry the rows being
- * written: the ids go up by the message, where the packet's frame number is the World's and a redraw repeats it.
+ * written: the ids go up by the message, where the packet's frame number counts the frames planned, sent or not.
  *
  * Until such an answer comes nothing is settled: before the first, and after a device replaced in the worker or a
  * worker started again ({@link PagePipelines.forget}). A frame the worker missed ({@link PagePipelines.missed}) takes

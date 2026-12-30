@@ -902,7 +902,11 @@ export class CoreSurface implements RenderSurface {
       into[2] = rgb?.[2] ?? 0;
     }
     const clock = this.clock, time = world.time, origin = renderSpace(world).frame;
-    clock.frame = time.frameCount;
+    // The core's own count of its frames, not the World's `time.frameCount`: a World is drawn and not stepped while its
+    // surface gets ready for changed settings, while it is held or activating (`World._idleFrame`) and when an edit
+    // redraws it paused, and its count stands still. The core plans each kind once a number and takes the number before
+    // for the frame before (a kept pyramid, a skin's last palette), so no two frames may have the same one.
+    clock.frame = (clock.frame + 1) >>> 0;
     clock.dt = time.deltaTime;
     clock.time = time.time;
     // The fade clock (K68), by the visibility service's rule (`visibility/service.ts`, which does not run on this

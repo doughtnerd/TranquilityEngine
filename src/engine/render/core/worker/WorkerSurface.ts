@@ -874,7 +874,9 @@ export class WorkerSurface implements RenderSurface {
       into[2] = rgb?.[2] ?? 0;
     }
     const clock = this.frameClock, time = world.time, origin = renderSpace(world).frame;
-    clock.frame = time.frameCount;
+    // The core's own count of its frames, as `CoreSurface` gives it and for its reasons: not the World's
+    // `time.frameCount`, which stands still while the World is drawn and not stepped.
+    clock.frame = (clock.frame + 1) >>> 0;
     clock.dt = time.deltaTime;
     clock.time = time.time;
     // The fade clock (K68), as `CoreSurface` makes it and for its reasons: the World's real time, a 60th of a second for

@@ -8,8 +8,8 @@
  * **What it reads.** `draw_log(out_ptr, cap)` (`render-wasm/src/exports/drawlog.rs`) copies `DrawLogEntry` records
  * (layout revision 8: the core's ids, not labels) into the argument block, oldest first, and drains the device's log
  * as it goes. {@link DrawLog.last} reads until the log is empty and keeps the draws of the newest frame: the core's
- * frame number (`FrameInputs.frame`, the World's `time.frameCount`), so draws of two frames given the same number (a
- * World redrawn without a step) are one frame's here. Layout revision 9 appends the viewport and scissor in force at
+ * frame number (`FrameInputs.frame`, which the surface counts itself: a World redrawn without a step has a frame of its
+ * own, as any other). Layout revision 9 appends the viewport and scissor in force at
  * the draw, each read only where its flag (`VIEWPORT_SET`, `SCISSOR_SET`) says the device recorded it.
  *
  * **Labels from ids.** A draw's `pass` is its pass's name (`PASS_NAME_*`: the fixed passes, `shadow<i>` and the kinds'

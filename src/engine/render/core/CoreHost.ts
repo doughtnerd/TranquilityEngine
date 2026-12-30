@@ -194,7 +194,10 @@ export interface GroupResult {
 
 /** What a frame is (`FrameSettings`, `proof-layouts.md` 2.8), but its flags: the host sets those from the switches. */
 export interface FrameInputs {
-  /** The frame's number. */
+  /**
+   * The frame's number: one more than the frame's before, in frames the core is given one after another. The kinds plan
+   * once a number, and what is kept from a frame is of the frame before only if its number is the one before.
+   */
   frame: number;
   /** Seconds since the last frame. */
   dt: number;
@@ -273,6 +276,10 @@ export interface FrameInputs {
 
 /** What `frame` is told of the frame: the rest of `FrameInputs` is the feeds'. */
 export interface FrameClock {
+  /**
+   * The frame's number (`FrameInputs.frame`). A surface that draws a World with the core counts its own frames, and does
+   * not give `Time.frameCount`: that stands still in a World drawn and not stepped.
+   */
   readonly frame: number;
   readonly dt: number;
   /** The game's clock, in seconds (`Time.time`). */

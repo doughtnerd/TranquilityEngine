@@ -207,6 +207,18 @@ export class CoreReach {
     this.seen.push(...((this.surface!.diagnostics().draws ?? []) as readonly CoreDraw[]));
   }
 
+  /**
+   * `n` frames of the World drawn and not stepped, as the engine draws one whose surface is getting ready for changed
+   * graphics settings (`World._idleFrame`), and one that is held or activating: `Time.frameCount` stands still.
+   */
+  async idle(n: number): Promise<void> {
+    for (let i = 0; i < n; i++) {
+      this.world._idleFrame(1 / 60, this.surface!, true);
+      await new Promise((done) => setTimeout(done, 1));
+      this.seen.push(...((this.surface!.diagnostics().draws ?? []) as readonly CoreDraw[]));
+    }
+  }
+
   /** Frames until nothing is left to make: the subject's files read, its pipelines made, and drawn with them. */
   async settle(): Promise<void> {
     for (let i = 0, quiet = 0; i < 200 && (i < 24 || quiet < 8); i++) {
