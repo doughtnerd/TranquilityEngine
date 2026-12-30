@@ -455,3 +455,85 @@ lights' and GI's lines of `room.rs`, the generator and its output, and the layou
 **Oracles:** on the null device, VSM's longest chain (marking to finish) as real generated specs in one pass, with two views, a
 steady frame that allocates nothing and uploads only its parameters; each refusal seen; the generator's test seen failing for
 a changed text, binding and size. No kernel's result can be seen here: say so.
+
+## Wave 2's other briefs
+
+Base: the commit titled **"CM4: the captures' seam and wave 2's other briefs"** or a descendant; "What holds for every task" and
+the rules it names stand. Its wasm is committed: build your own to test, do not commit it. D9b, D13b, D12a and K49 run side by
+side; what each may touch of a shared file is said below, and anything else there is a line in your report. The four colour
+digests (`kind_hooks.rs`, `plain_mesh_pinned.rs`) move with every chunk: pin yours again with a word on why; the coordinator
+pins the merge's. **The buffer `captures`** has one maker, `passes/lighting/captures.rs`: a task fills its own kind's words and
+touches no other's (the module's head says how).
+
+### D9b — cookies, profiles, area lights (Opus; about 5 days, est.). Branch `cm4/d9b-light-shapes`
+
+Yours: `shaders/lighting/{cookies,area}.wgsl`, a pass module for the light atlas, the host's new `frame/lightAtlasRows.ts` (the
+`CookieRect` and `IesProfile` records), `frame/lightRows.ts` (area rows, `cookie`, `cookie_tiling`, `ies`), of
+`passes/lighting/lights.rs` the lines of `record` for areas, cookies and profiles, of `lights/mod.rs` what clusters an area
+light, D9b's row of `room.rs`. Today's behaviour is `survey-behaviour` section 2; the neutral code is
+`render/lights/{cookies,cookieRows,cookieAtlas,cookieTexels,cookieCopy,ies,iesAtlas,areaShapes}.ts`.
+1. **Area lights:** rectangle, disc and tube by linearly transformed cosines, diffuse and specular with LTC2's Fresnel terms;
+   the tables are `babylon/ltc/areaLightsLTC.bin`'s, brought to a neutral place both read, in `lighting_luts` beside the BRDF
+   table. A light behind the horizon, a surface it stands in, one-sided and two-sided as today's component says. No limit of
+   16: they are in the clusters by their reach (R161); **what bounds an area light's reach** when its range is 0 is said in
+   the shader's head. The oracle is `areaShapes.test.ts`' numeric integration, run against the WGSL on the CPU.
+2. **Cookies:** directional, spot, point (octahedral) and rectangle area, tiled where today's are, with their border and
+   mips, colour times alpha, on both lobes and never on the shadow. The atlas is a 2D array the graph makes and draws
+   only what changed into; a light whose cookie does not fit says so by name and is drawn without it.
+3. **Profiles (IES):** a spot light's, in the place of its cone. Spot alone, as today: a point light's is a public change.
+4. A sun's cookie is `Sun.which.w`; suns and local lights alike read `captures` by it.
+5. Out of the scan: cookies, IES, area lights. Zero allocation in a steady frame. The fixture is `lightrig3d`.
+
+### D13b — reflection probes and probe volumes (Opus; about 7 days, est.). Branch `cm4/d13b-probes`
+
+Yours: `shaders/lighting/captures.wgsl`, a pass module for the captures, `lights/probe.rs` (R164: the hybrid's pick stays the
+hybrid's), the host's `frame/probeRows.ts`, D13b's part of the captures' row of `room.rs`. Survey: `survey-behaviour` section 4.
+Reuse D13a's filter (`passes/environment`): one GGX prefilter for every cube.
+1. **Reflection probes:** baked ones (`.env` files, D13a's decoder) and live ones (`everyFrame` in turns, one a frame; on
+   load; asked for), in one cube array. A live capture draws the World through the core's own passes, six views, lit by the
+   environment and without the probes themselves, then filtered by GGX over frames, the old picture kept until the new is
+   whole. Say what a face costs in passes and what a frame may spend.
+2. **Chosen a pixel** (R164), from the clusters or by a loop over the few that reach: say which, from the counts a World
+   has, and what it costs. Box projection with the probe's rotation, `blendDistance` as a continuous weight, overlapping
+   boxes sorted smallest first as Unreal's are, what is left goes to the environment, never a seam. Diffuse blends too.
+3. **Probe volumes:** L1 harmonics as today's `probeVolume/` packs them, in one 3D texture, up to 4, smallest first, and the
+   darkening of the specular where GI's gather is absent.
+4. **The Environment's intensity:** Babylon multiplies probes by it. A capture already holds the light at the intensity it
+   was taken with: say which is right, and follow Unreal.
+5. **Q41:** a capture never happens before the World's lightmaps, textures and environment are there; prove it by order.
+6. A probe moved, resized, switched off, deleted; a resolution change by tier; a device loss (captured again); floating
+   origin; two cameras. Out of the scan: `reflectionProbes`, probe volumes. The fixture is `probes3d`.
+
+### D12a — volumetric fog (Opus; about 7 days, est.). Branch `cm4/d12a-froxels`
+
+Yours: a pass module, `shaders/fog/`, `shaders/lighting/volumes.wgsl`, `passes/lighting/volumes.rs`, `lights/{fog,volumes}.rs`,
+the host's `frame/fogRows.ts` (**every** fog field of `FrameSettings`, height and distance fog included, and the `FogVolume`
+table: D12b reads what you write), D12a's row of `room.rs`. Survey: `survey-behaviour` section 6; the neutral text is
+`src/engine/render/fog/` (S0) and `render/{volumetricGrid,fogVolumes,indoorFog}.ts`.
+1. **True volumes** (3D storage textures), the grid and slices of today's tiers; a grid a view; media (height fog, volumes, the
+   spheres), light, history with its clamp and rejection at a cut, the walk by compute. The World's fog graphs: named as not
+   drawn unless they compose as they are.
+2. **Light in it:** the sun with the cascades, **every** local light of the cluster with its shadow (Babylon's cast none: a
+   fault, R107), through the same functions the colour pass calls (`lights.wgsl`, `local_shadows.wgsl`), so a light has one
+   definition. If group 3 has to be seen by compute, that is yours to open, and to say what it does to a stage's counts at
+   WebGPU's floor. The ambient part from the environment's harmonics.
+3. **`froxel_fog`** for blended surfaces, and a function D12b's one fog pass will call over opaque ones (R165). Until D12b
+   there is no opaque fog: say so in the scan's words.
+4. Oracles: a uniform medium with one sun against the closed form at several depths; `testdata/lights/fog.vectors.ts`;
+   `volumetricGrid.test.ts`' cases. A steady frame allocates nothing. The fixture is `volumetric3d`.
+
+### K49 with K12 — clusters under local lights and lightmaps (Opus; about 3 days, est.). Branch `cm4/k49-clusters`
+
+Yours: `clusters/**`, `casters/**`, `kinds/{clusters*,cluster_shadow_cull.rs}`, the cluster shaders. The rows are K49 and K12 of
+[the review findings](2026-12-core-frame-cm3-review-findings.md).
+1. **Clusters cast into spot and point maps,** cut by the map's own texel at the caster's distance (each face its own view),
+   culled by the face; the plain mesh stays where a map has no room. The caches of `passes/local_shadows.rs` keep their
+   meaning: a change of a cluster's cut or pages that alters a map's picture makes it drawn again, and a camera's movement
+   alone does not. That file is D9s's and finished: lines you need there are granted if they are calls of yours.
+2. **The error is read against the texel** for cascades too, times the tier's LOD bias; K78's lead (casters off by up to 2
+   texels) in mind: say what each tier gives in texels.
+3. **HLOD proxies' texel rule** applies to clusters wherever it applies to plain casters.
+4. **K12:** a lightmapped drawable with a cluster mesh is drawn by clusters with its lightmap: atlas, rectangle, second UVs,
+   `LIT_LIGHTMAP_POINT`; the resolve's derivatives are those of the second UVs, not the first's.
+5. Oracles: the cut against a brute-force cut a face; the null device's draw log for `clustershadows3d` and `localshadows3d`;
+   zero allocation.
