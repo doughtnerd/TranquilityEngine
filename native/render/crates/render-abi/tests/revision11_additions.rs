@@ -598,7 +598,7 @@ fn the_records_grow_at_their_ends_and_frame_settings_keep_their_stride() {
         ..Diagnostics::default()
     };
     let bytes = diagnostics.encode();
-    assert_eq!(bytes.len(), 248 + 16 + 4 + 64);
+    assert_eq!(bytes.len(), 248 + 16 + 4 + 68);
     for (k, at) in (200..232).step_by(4).enumerate() {
         assert_eq!(&bytes[at..at + 4], &(k as u32 + 1).to_le_bytes(), "byte {at}");
     }
