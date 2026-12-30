@@ -218,6 +218,7 @@
 //! - `FrameSettings.many_lights`: the quality the sampled lights run at.
 //! - Names for the clusters' two shadow counters, `Diagnostics.cluster_shadow_instances` and
 //!   `cluster_shadow_layers`, where they were the last two words of `reserved_kinds`.
+//! - `Diagnostics.environment_settled` (task D13a, amended in place): which environment image is shown.
 //!
 //! Every table's columns, and every field but one, keep the name, type and place revision 14 gave them. The one is
 //! `FrameSettings.tier_flags`: a `u16` cannot stand at its odd offset 253, so it moved to 258, in what were reserved
@@ -3769,6 +3770,11 @@ wire_record! {
         /// Revision 15, appended. Live rows of each table from id 32, indexed by the table's id less 32: `rows_live`
         /// holds ids 0 to 15 and `rows_live_high` 16 to 31, neither of which can grow where it stands.
         rows_live_top: [u32; 16],
+        /// Revision 15, appended by task D13a. The `FrameSettings.environment_prefilter_version` of the last frame
+        /// whose `environment_image` is what the frame was lit by, or was refused for good on this device; 0: none
+        /// since the device came. A host that gives every image and every rewrite of one a number of its own, from 1,
+        /// reads from it that what it asked for is settled (a load waits for that, ADR 0189).
+        environment_settled: u32,
     }
 }
 

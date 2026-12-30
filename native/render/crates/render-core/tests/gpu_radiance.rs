@@ -7,10 +7,13 @@
 use render_abi::tables::{texture_format as fmt, texture_kind};
 use render_abi::Status;
 use render_core::gpu::harmonics::{face_direction, panorama_direction, Harmonics, LIGHT_MOST};
-use render_core::gpu::{self, GpuContext, GpuState, Radiance, GENERATE_MIPS};
+use render_core::gpu::{self, BindEntry, GpuContext, GpuState, Label, Radiance, GENERATE_MIPS};
 use render_core::results::Results;
 use render_core::{Capacities, FrameContext};
-use render_device::{Device, TextureFormat, TextureViewDimension};
+use render_device::{
+    shader_stage, BindGroupLayoutDesc, BindGroupLayoutEntry, BindingResource, BindingType, Device, TextureFormat,
+    TextureSampleType, TextureViewDimension,
+};
 use render_null::{MadeKind, NullDevice};
 
 const CUBE: u32 = fmt::RGBA16_FLOAT | texture_kind::CUBE;
@@ -332,4 +335,68 @@ fn a_cube_that_is_none_and_the_formats_the_table_has_not_learnt_are_refused() {
         assert_eq!(cx.texture_alloc(Some(&mut device), size, format, 1), 0, "{size:?} {format:#x}");
     }
     assert_eq!(device.log().made_of(MadeKind::Texture).count(), 0);
+}
+
+/// What its asker has made its own cube of is let go once, whole, and comes back by its handle, whole again only with
+/// every face written again.
+#[test]
+fn an_image_of_light_is_let_go_and_written_again_into_its_handle() {
+    let mut state = context();
+    let cx = &mut state.context;
+    let mut device = NullDevice::new();
+    let map = cx.texture_alloc(Some(&mut device), [8, 8, 6], CUBE, 1);
+    let write = |cx: &mut GpuContext, device: &mut NullDevice, layer: u32| {
+        assert_eq!(cx.texture_write_layer(device, map, 0, layer, &texels(64, |_| [1.0; 3])), Status::Ok);
+    };
+    let textures = |device: &NullDevice, cx: &mut GpuContext| {
+        cx.radiance(device, map).map(|image| device.view(image.view).unwrap().texture)
+    };
+    write(cx, &mut device, 0);
+    frame(cx, &mut device);
+    cx.radiance_release(&mut device, map); // (not whole: kept, with the face it has)
+    for layer in 1..6 {
+        write(cx, &mut device, layer);
+    }
+    frame(cx, &mut device);
+    let texture = textures(&device, cx).expect("whole");
+    let layout = &BindGroupLayoutDesc {
+        label: "environment/filter/source",
+        entries: &[BindGroupLayoutEntry {
+            binding: 0,
+            visibility: shader_stage::FRAGMENT,
+            ty: BindingType::Texture {
+                sample: TextureSampleType::Float { filterable: true },
+                dimension: TextureViewDimension::Cube,
+                multisampled: false,
+            },
+        }],
+    };
+    let layout = device.bind_group_layout_create(layout).unwrap();
+    let view = cx.radiance(&device, map).unwrap();
+    let bound = [BindEntry {
+        binding: 0,
+        resource: BindingResource::TextureView(view.view),
+        generation: view.generation,
+    }];
+    let group = cx.bind_group(&mut device, Label::new("environment", "filter", "source"), layout, &bound).unwrap();
+    assert!(device.bind_group(group).is_some());
+    for _ in 0..3 {
+        cx.radiance_release(&mut device, map);
+        assert!(device.texture(texture).is_none());
+        assert!(device.bind_group(group).is_none(), "what binds it goes with it");
+        assert!(cx.radiance(&device, map).is_none());
+        frame(cx, &mut device);
+    }
+    for layer in 0..6 {
+        assert!(cx.radiance(&device, map).is_none(), "not whole before face {layer}");
+        write(cx, &mut device, layer);
+    }
+    assert!(device.texture(textures(&device, cx).expect("whole again")).is_some());
+    cx.radiance_release(&mut device, map); // (the device has yet to say whether it had the memory: kept)
+    assert!(textures(&device, cx).is_some());
+    frame(cx, &mut device);
+    cx.radiance_release(&mut device, map);
+    assert!(textures(&device, cx).is_none());
+    cx.radiance_release(&mut device, 0xffff_ffff); // none
+    assert!(device.refusals().is_empty(), "{:?}", device.refusals());
 }

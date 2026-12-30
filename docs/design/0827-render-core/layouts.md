@@ -17,7 +17,7 @@ revision 12 yet): `ABI_VERSION` `0x634ed689`; then to **layout revision 13** by 
 revision 14 yet): `ABI_VERSION` `0x69e90505`; then to **layout revision 15** by milestone CM4's task S2
 (section 26): `ABI_VERSION` `0x893ab733`, amended in place by its task D15a (the pass name
 `DECALS`, the decal flag `MASK_OCCLUSION`):
-`ABI_VERSION` `0x8653244d`.
+`ABI_VERSION` `0x8653244d`, and by its task D13a (`Diagnostics.environment_settled`): `ABI_VERSION` `0xedce452b`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -932,7 +932,7 @@ Opcode `0x200a`, 16 bytes (the 4-byte header included).
 
 ### Record 11: `Diagnostics`
 
-Opcode `0x200b`, 332 bytes (the 4-byte header included).
+Opcode `0x200b`, 336 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -973,6 +973,7 @@ Opcode `0x200b`, 332 bytes (the 4-byte header included).
 | `textures_live` | u32 | 260 | 14 |
 | `buffers_live` | u32 | 264 | 14 |
 | `rows_live_top` | u32×16 | 268 | 15 |
+| `environment_settled` | u32 | 332 | 15 |
 
 ### Record 12: `RingHeader`
 
@@ -5218,6 +5219,7 @@ Every table keeps its columns where they were. Of the records, one field moves: 
 | 6 | `TEXTURE_FORMAT_*` 3 to 6, 16 to 24, 32 to 37, 48 and 49; `TEXTURE_KIND_*` | `texture_alloc`'s `fmt` | D13a, and compressed textures |
 | 7 | `batch_flags::REFUSES_DECALS` (bit 11) | A free bit | K76, D15a |
 | 8 | `Diagnostics.cluster_shadow_instances`, `cluster_shadow_layers` | Offsets 248 and 252, where `reserved_kinds` was | R141 |
+| 9 | `Diagnostics.environment_settled` (u32, 332 → 336 bytes), added in place by task D13a | Appended | D13a |
 
 **The conventions.** Colours are linear by the exact sRGB curve (R131). Lengths are metres, angles radians, but for
 the sky's disc sizes and horizon height, which are degrees as the asset holds them. A direction is a unit vector in
@@ -5288,10 +5290,16 @@ has, with its atlas in `texture`: global illumination needs no handle of its own
 |---|---|---|
 | `environment_image` | `Environment.map` (`components.ts`), decoded and not filtered: a panorama or a cube | No image |
 | `environment_prefilter_version` | New: the host counts what it writes into the image | |
+| `Diagnostics.environment_settled` | Back from the core: the version last seen shown, or refused for good on this device | None since the device came |
 | `environment_flags` `STUDIO` | No `Environment`, or an empty `map`: `studioRoom.ts`' room | With no image: no environment light |
 
 The nine spherical harmonics are the core's, projected from the cube it filters, and cross in no field (R164, R167).
 `environment_map` stays the hybrid frame's import slot, of a cube Babylon filtered.
+
+**What a load waits for** (ADR 0189). `environment_settled` echoes a version and not a yes: an answer of a few frames
+ago (a core in a worker) then never says yes to what was asked for since. So the host counts one number up across all
+the images it sends, from 1. An image that comes unfiltered is let go once its cube is shown: its handle stays the
+host's, and a `texture_write` makes its texture again (a replaced device, a changed file).
 
 ### The frame records
 
@@ -5437,7 +5445,8 @@ D13a and the compressed textures' task teach it.
 Table 32 is a row table, so the packet carries it (`ROW_TABLE_IDS`), and it names no texture: `Decal.material` is a
 row, the same in both cores. The textures the new **records** name are the page's handles and need the mapping
 section 16 describes for columns, when their writers come: `environment_image`, `SkyValues.moon_texture` and
-`milky_way_texture`, `CookieRect.image`, and `Probe.texture` on a core frame. `WORKER_PROTOCOL` is 17
+`milky_way_texture`, `CookieRect.image`, and `Probe.texture` on a core frame. `environment_settled` comes back in
+`framed`'s `counters`. `WORKER_PROTOCOL` is 18
 (`core/worker/protocol.ts`): a packet may hold a section of table 32, and the settings in it hold `tier_flags` in
 another place.
 

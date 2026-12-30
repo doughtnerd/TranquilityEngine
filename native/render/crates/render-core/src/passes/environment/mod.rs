@@ -15,11 +15,20 @@
 //!
 //! # Its frames
 //!
-//! A map is filtered over some thirty frames ([`filter`]), and what was shown before it stays until it is whole. A
-//! first map (nothing shown before) has the studio room in its place meanwhile, as Babylon has it while a map loads
-//! (`babylon/environmentRig.ts`). A change of the intensity, the rotation or the blur changes the numbers alone. A
-//! frame like the one before draws nothing, makes nothing and allocates nothing. On another device all of it is made
-//! again: the studio at once, the map when the host has sent its texels again.
+//! A map in the place of another is filtered over some thirty frames ([`filter`]), and the one before stays until it is
+//! whole. A first map (none shown before) is filtered in four, since a load waits for it, with the studio room in its
+//! place meanwhile, as Babylon has it while a map loads (`babylon/environmentRig.ts`). A change of the intensity, the
+//! rotation or the blur changes the numbers alone. A frame like the one before draws nothing, makes nothing and
+//! allocates nothing. On another device all of it is made again: the studio at once, the map when the host has sent
+//! its texels again.
+//!
+//! **Settled** ([`EnvironmentState::settled`], `Diagnostics.environment_settled`): the version of the last image that a
+//! frame was lit by, or that the device refused for good. A host waits for it (ADR 0189).
+//!
+//! **The image is let go** once it is settled, unless it is a filtered cube, which is what is bound: its texture is
+//! destroyed ([`GpuContext::radiance_release`]) and its handle stays the host's. The cube of it is shown until the
+//! host asks for another image or none, or writes its texels again, under another version. A replaced device has
+//! neither, so there the host sends the texels again.
 //!
 //! # The conventions, each today's
 //!
@@ -139,6 +148,7 @@ pub struct EnvironmentState {
     job: Option<(Of, Harmonics, Job)>,
     /// What the device refused to make, the studio room and a map: not asked for again on this device.
     refused: [Option<Of>; 2],
+    settled: u32,
 }
 
 impl EnvironmentState {
@@ -161,6 +171,11 @@ impl EnvironmentState {
             last_level: shown.last_level,
             of_map: shown.of != Of::Studio,
         }
+    }
+
+    /// The version of the last image that was shown, or refused for good, on this device; 0: none.
+    pub fn settled(&self) -> u32 {
+        self.settled
     }
 
     fn show(&mut self, gpu: &mut GpuContext, shown: Option<Shown>) {
@@ -192,6 +207,7 @@ pub fn prepare<D: Device>(
         state.shown = None;
         state.job = None;
         state.refused = [None; 2];
+        state.settled = 0;
     }
     if inputs.image == 0 && !inputs.studio {
         state.show(gpu, None);
@@ -224,6 +240,7 @@ pub fn prepare<D: Device>(
                 }),
             );
         }
+        state.settled = inputs.version;
         return;
     }
     // what to make: the map; and the studio, where it is asked for or nothing is shown in the map's place
@@ -237,7 +254,7 @@ pub fn prepare<D: Device>(
             };
             (of, light, MAP)
         }
-        // the image's texels are on their way: what is shown stays
+        // the image's texels are on their way, or were let go: what is shown stays
         (true, None) if inputs.image != 0 => {
             state.drop_job(gpu);
             return;
@@ -246,6 +263,10 @@ pub fn prepare<D: Device>(
     };
     if state.shown.is_some_and(|shown| shown.of == of) || state.refused.contains(&Some(of)) {
         state.drop_job(gpu);
+        if of != Of::Studio {
+            state.settled = inputs.version;
+            gpu.radiance_release(device, inputs.image);
+        }
         return;
     }
     if state.job.as_ref().is_some_and(|(making, ..)| *making != of) {
@@ -266,7 +287,11 @@ pub fn prepare<D: Device>(
                 (of, harmonics, Job::new(gpu, device, light, side, samples)?)
             }
         };
-        match job.advance(&state.filter, gpu, device) {
+        let most = match &state.shown {
+            Some(shown) if shown.of != Of::Studio => filter::SAMPLES_A_DRAW,
+            _ => filter::SAMPLES_A_FIRST_FRAME,
+        };
+        match job.advance(most, &state.filter, gpu, device) {
             Ok(false) => state.job = Some((of, harmonics, job)),
             Ok(true) => {
                 let made = job.finish(gpu, device)?;

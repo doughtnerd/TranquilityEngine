@@ -65,8 +65,8 @@ describe("the readers of an Environment's map", () => {
   });
 
   // The files of fixtures/exr were written by OpenEXR's own library (3.5.5, from Python): smooth light with noise and a
-  // lamp of 900, in blocks that end in a part of one. The ramp has more than 2^14 words, whose wavelet is
-  // another; the mixed ones have A, B and R in halves, G in floats and whole numbers "id".
+  // lamp of 900, in blocks that end in a part of one. The ramp's first block has more than 2^14 words, whose
+  // wavelet is another; the mixed ones have A, B and R in halves, G in floats and whole numbers "id".
   it("read OpenEXR's own PIZ and PXR24 files as Babylon does, texel for texel, in halves and floats", async () => {
     // Babylon's PXR24 has its inflate from a script it loads
     vi.spyOn(Tools, "LoadScriptAsync").mockResolvedValue(undefined);

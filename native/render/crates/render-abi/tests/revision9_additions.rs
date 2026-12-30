@@ -361,8 +361,8 @@ fn the_records_revision_9_did_not_grow_keep_their_strides() {
     assert_eq!(ViewRequest::STRIDE, 160);
     assert_eq!(FrameSettings::STRIDE, 520);
     // (revision 11 appended its counters: revision11_additions.rs; revision 12 four words more; revision 14
-    // one; revision 15 the sixteen of `rows_live_top`)
-    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16 + 4 + 64);
+    // one; revision 15 the sixteen of `rows_live_top` and `environment_settled`)
+    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16 + 4 + 64 + 4);
 }
 
 #[test]

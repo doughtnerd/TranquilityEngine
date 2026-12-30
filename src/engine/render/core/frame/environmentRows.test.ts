@@ -9,12 +9,12 @@ import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import type { AssetSource } from "../../../scene/Assets";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Environment } from "../../components";
-import { ENVIRONMENT_FLAGS, FRAME_SETTINGS, TEXTURE_FORMAT_RGBA16_FLOAT, TEXTURE_KIND_CUBE } from "../abi";
+import { DIAGNOSTICS, ENVIRONMENT_FLAGS, FRAME_SETTINGS, TEXTURE_FORMAT_RGBA16_FLOAT, TEXTURE_KIND_CUBE } from "../abi";
 import type { FrameInputs } from "../CoreHost";
 import { clearEnvironment, writeEnvironment, type EnvironmentInputs } from "../environment/environmentInputs";
 import { CoreSurface } from "./CoreSurface";
 import { environmentRowsWith } from "./environmentRows";
-import { registerRowWriter, type CoreFrameContext } from "./hooks";
+import { registerRowWriter, type CoreFrameContext, type RowWriter } from "./hooks";
 
 const { SKYBOX, STUDIO, BAKED_INDIRECT } = ENVIRONMENT_FLAGS;
 
@@ -77,6 +77,8 @@ class Table {
   answer = 1;
   /** What is said of a texture taken: 0 not yet, 1 it has the memory, 2 it had not. */
   vouch = 1;
+  /** The version the core says is shown (`Diagnostics.environment_settled`). */
+  shown = 0;
   attach(context: CoreFrameContext): void {
     const { memory } = context.host, call = memory.call as unknown as Record<string, (...n: number[]) => number>;
     const stage = call.texture_stage!;
@@ -91,6 +93,12 @@ class Table {
       this.textures.get(texture!)!.writes.push(`${mip}:${layer}=${red.toString(16)}`);
       return this.answer;
     });
+    const diagnostics = call.diagnostics!;
+    vi.spyOn(call, "diagnostics").mockImplementation((at, length) => {
+      const written = diagnostics(at!, length!);
+      new DataView(memory.memory.buffer).setUint32(at! + DIAGNOSTICS.fields.environmentSettled.offset, this.shown, true);
+      return written;
+    });
     vi.spyOn(call, "texture_answer").mockImplementation(() => this.vouch);
     vi.spyOn(call, "texture_free").mockImplementation((texture) => {
       this.textures.get(texture!)!.freed = true;
@@ -101,6 +109,8 @@ class Table {
 
 let warn: MockInstance<typeof console.warn>, error: MockInstance<typeof console.error>;
 let files: Files, table: Table, context: CoreFrameContext, surface: CoreSurface, world: World;
+/** The writer under test, as the surface has it. */
+let writer: RowWriter;
 /** What the last frame's settings had of the environment. */
 let said: { flags: number; values: number[]; image: number; version: number };
 const removers: (() => void)[] = [];
@@ -117,7 +127,7 @@ beforeEach(async () => {
   await SceneManager.load("s.json");
   removers.push(
     registerRowWriter(() => (c) => (table.attach((context = c)), { sync() {} })),
-    registerRowWriter(() => environmentRowsWith(async () => Promise.reject(new Error("no image here")))),
+    registerRowWriter(() => (c) => (writer = environmentRowsWith(async () => Promise.reject(new Error("no image here")))(c))),
     registerRowWriter(() => () => ({
       sync() {},
       prepare(_, s: FrameInputs & EnvironmentInputs) {
@@ -309,6 +319,54 @@ describe("the core frame's environment rows (task D13a)", () => {
     table.vouch = 1;
     expect(await settle()).toMatchObject({ image: 1, version: 4 });
     expect([table.textures.size, table.textures.get(1)!.writes.length]).toEqual([1, 4]);
+  });
+
+  it("is settled when the core has shown the map it was sent, as Babylon's is, and when there is none to wait for", async () => {
+    const settled = (): boolean => writer.settled!();
+    files.held.set("room.hdr", hdr(8, 4, 128));
+    files.held.set("other.hdr", hdr(8, 4, 64));
+    files.held.set("broken.hdr", new Uint8Array(3));
+    files.held.set("noon.sky.json", {});
+    frame();
+    expect(settled()).toBe(true); // no Environment
+    const env = environment({ map: "" });
+    for (const map of ["", "noon.sky.json", "gone.hdr"]) {
+      env.map = map;
+      frame();
+      expect(settled(), map).toBe(true);
+    }
+    env.map = "room.hdr";
+    frame();
+    expect(settled()).toBe(false); // read
+    table.answer = 0;
+    await settle();
+    expect(settled()).toBe(false); // offered
+    table.answer = 1;
+    expect(frame().version).toBe(1);
+    expect(settled()).toBe(false); // taken, and filtered
+    table.shown = 1;
+    expect(settled()).toBe(true);
+    // another map: what the core says of the one before is no answer
+    env.map = "other.hdr";
+    expect((await settle()).version).toBe(2);
+    expect(settled()).toBe(false);
+    table.shown = 2;
+    expect(settled()).toBe(true);
+    // another device: the texels go again, and are shown again, before it is
+    context.host.attachNullDevice();
+    expect(settled()).toBe(false);
+    expect(await settle()).toMatchObject({ image: 2, version: 3 });
+    expect(settled()).toBe(false);
+    table.shown = 3;
+    expect(settled()).toBe(true);
+    // a file changed to one that can't be read: the map stays as it was
+    files.change("other.hdr", new Uint8Array(3));
+    expect(settled()).toBe(false);
+    await settle();
+    expect(settled()).toBe(true);
+    env.map = "broken.hdr";
+    await settle();
+    expect(settled()).toBe(true);
   });
 
   it("allocates nothing in a steady frame", async () => {

@@ -193,7 +193,7 @@ describe("readOpenExr", () => {
     const cases: [Piz, string, string][] = [
       [{ codes: more(PIXELS) }, "code is broken", "a run of nothing"],
       [{ lengths: six(1, 62), codes: zeros }, "code is broken", "more symbols without a code than there are"],
-      [{ lengths: six(1, 2), codes: zeros }, "code is broken", "half of a pair of codes"],
+      [{ lengths: six(2, 1), codes: "0".repeat(PIXELS * 2) }, "code is broken", "half of a pair of codes"],
       [{ symbols: [0, 2], lengths: six(1, 1, 1), codes: zeros }, "code is broken", "three codes of one bit"],
       [{ symbols: [0, 65537], lengths: six(1) + (six(63) + "1".repeat(8)).repeat(251) + six(63) + (65536 - 251 * 261 - 6).toString(2).padStart(8, "0") + six(1), codes: zeros }, "code is broken", "a symbol past the last"],
       [{ lengths: six(1, 0), codes: "1".repeat(PIXELS) }, "code is broken", "a code there is none of"],
@@ -201,7 +201,7 @@ describe("readOpenExr", () => {
       [{ bits: -3 }, "cut short", "a run's length past the codes' end"],
       [{ longer: 1 }, "cut short", "data past the block's end"],
       [{ longer: -(1 << 20) }, "cut short", "a length below 0"],
-      [{ longer: 4 - piz().length }, "cut short", "no room for the code's head"],
+      [{ longer: 13 - piz().length }, "cut short", "no room for the code's head"],
       [{ codes: `0${more(PIXELS - 1)}0` }, "more than its rows", "a word too many"],
       [{ codes: `0${more(PIXELS)}` }, "more than its rows", "a run too long"],
       [{ codes: `0${more(PIXELS - 2)}` }, "less than its rows", "a word too few"],

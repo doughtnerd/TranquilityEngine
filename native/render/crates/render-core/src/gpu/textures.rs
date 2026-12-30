@@ -87,7 +87,8 @@
 //! (`TEXTURE_KIND_CUBE` in `fmt`'s high half, six square layers in the order +X, -X, +Y, -Y, +Z, -Z, each face as
 //! WebGPU lays it out), whose whole view is a cube's. Its chain is made as any other's, a face at a time. As level 0 is
 //! written the table projects it to nine **spherical harmonics** ([`harmonics`]), because the bytes are kept nowhere
-//! after; [`GpuContext::radiance`] answers them with the view. A cube is no 2D array: a slot stated as one does not
+//! after; [`GpuContext::radiance`] answers them with the view. An environment's image is let go once its cube is made
+//! ([`GpuContext::radiance_release`]). A cube is no 2D array: a slot stated as one does not
 //! bind it. The other float formats, the compressed ones and 3D textures are refused still.
 //!
 //! **Memory.** The slots grow when a texture is allocated (class A2, between frames), an array's written bits with
@@ -944,6 +945,35 @@ impl GpuContext {
             filtered: slot.cube && !slot.generate && slot.levels > 1,
             harmonics: Harmonics::sum(projections),
         })
+    }
+
+    /// Lets go of the texture of light `handle` names, which its asker has made its own cube of: its memory is the
+    /// device's again, and the handle stays live and describes what it did. A write makes its texture anew, as on
+    /// another device, of which every level is to be written. One that is not whole, or whose memory the device has yet
+    /// to answer for, is kept.
+    pub fn radiance_release<D: Device>(&mut self, device: &mut D, handle: u32) {
+        self.sync(device);
+        let Some(index) = self.table.resolve(handle) else {
+            return;
+        };
+        let slot = self.table.slots[index];
+        if !slot.ready || !slot.scope.is_null() || self.table.projections[index].is_empty() {
+            return;
+        }
+        for view in [slot.view, slot.array_view] {
+            if !view.is_null() {
+                self.forget(device, Resource::View(view.0));
+                device.texture_view_destroy(view);
+            }
+        }
+        device.texture_destroy(slot.texture);
+        self.table.slots[index] = Slot {
+            texture: TextureId::NULL,
+            view: TextureViewId::NULL,
+            array_view: TextureViewId::NULL,
+            ready: false,
+            ..slot
+        };
     }
 
     /// Keeps that `what`, one every material shares (labelled `frame/material/<name>`), was refused.

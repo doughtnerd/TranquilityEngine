@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x8653244du
+#define RENDER_ABI_VERSION 0xedce452bu
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -2932,8 +2932,8 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 /** `Diagnostics` (kind 11): the counters the host reads (`proof-layouts.md` section 4). Payload 128 B. */
 #define RENDER_DIAGNOSTICS_OPCODE 0x200bu
 #define RENDER_DIAGNOSTICS_VERSION 1u
-#define RENDER_DIAGNOSTICS_STRIDE 332u
-#define RENDER_DIAGNOSTICS_FIELD_COUNT 37u
+#define RENDER_DIAGNOSTICS_STRIDE 336u
+#define RENDER_DIAGNOSTICS_FIELD_COUNT 38u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_OFFSET 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_SIZE 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_LANES 1u
@@ -3082,6 +3082,10 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 #define RENDER_DIAGNOSTICS_ROWS_LIVE_TOP_SIZE 64u
 #define RENDER_DIAGNOSTICS_ROWS_LIVE_TOP_LANES 16u
 #define RENDER_DIAGNOSTICS_ROWS_LIVE_TOP_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_ENVIRONMENT_SETTLED_OFFSET 332u
+#define RENDER_DIAGNOSTICS_ENVIRONMENT_SETTLED_SIZE 4u
+#define RENDER_DIAGNOSTICS_ENVIRONMENT_SETTLED_LANES 1u
+#define RENDER_DIAGNOSTICS_ENVIRONMENT_SETTLED_TYPE RENDER_SCALAR_U32
 typedef struct RenderDiagnostics {
     /** RENDER_DIAGNOSTICS_OPCODE. */
     uint16_t wire_opcode;
@@ -3219,6 +3223,13 @@ typedef struct RenderDiagnostics {
      * holds ids 0 to 15 and `rows_live_high` 16 to 31, neither of which can grow where it stands.
      */
     uint32_t rows_live_top[16];
+    /**
+     * Revision 15, appended by task D13a. The `FrameSettings.environment_prefilter_version` of the last frame
+     * whose `environment_image` is what the frame was lit by, or was refused for good on this device; 0: none
+     * since the device came. A host that gives every image and every rewrite of one a number of its own, from 1,
+     * reads from it that what it asked for is settled (a load waits for that, ADR 0189).
+     */
+    uint32_t environment_settled;
 } RenderDiagnostics;
 typedef char render_check_diagnostics[(sizeof(RenderDiagnostics) == RENDER_DIAGNOSTICS_STRIDE) ? 1 : -1];
 

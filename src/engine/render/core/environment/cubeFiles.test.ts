@@ -64,12 +64,13 @@ describe("readEnv", () => {
    * The platform's decoder and its WebGL, for images whose bytes past the head are their one texel. A 2D canvas is not
    * given: it would round the colour under an alpha. What they do is the browser's (the laptop's check is theirs).
    */
-  function platform(decoded: (side: number) => number = (side) => side): { opened: number; closed: number; textures: number } {
-    const seen = { opened: 0, closed: 0, textures: 0 };
+  function platform(decoded: (side: number) => number = (side) => side, lost = false): { opened: number; closed: number; textures: number; bitmaps: number } {
+    const seen = { opened: 0, closed: 0, textures: 0, bitmaps: 0 };
     vi.stubGlobal("createImageBitmap", async (blob: Blob, options: ImageBitmapOptions) => {
       expect([blob.type, options]).toEqual(["image/webp", { premultiplyAlpha: "none", colorSpaceConversion: "none" }]);
       const bytes = new Uint8Array(await blob.arrayBuffer()), side = decoded((bytes[21]! & 63) + 1);
-      return { width: side, height: side, texel: bytes.subarray(25, 29), close: () => {} };
+      seen.bitmaps++;
+      return { width: side, height: side, texel: bytes.subarray(25, 29), close: () => seen.bitmaps-- };
     });
     vi.stubGlobal("OffscreenCanvas", class {
       getContext(kind: string): unknown {
@@ -77,7 +78,7 @@ describe("readEnv", () => {
         seen.opened++;
         let bound: { texel: Uint8Array } | null = null;
         return {
-          NO_ERROR: 0, getError: () => 0, createFramebuffer: () => ({}), bindFramebuffer: () => {}, bindTexture: () => {}, framebufferTexture2D: () => {},
+          NO_ERROR: 0, getError: () => (lost ? 0x9242 : 0), createFramebuffer: () => ({}), bindFramebuffer: () => {}, bindTexture: () => {}, framebufferTexture2D: () => {},
           createTexture: () => ++seen.textures,
           deleteTexture: () => seen.textures--,
           texImage2D: (...given: unknown[]) => (bound = given[5] as typeof bound),
@@ -103,16 +104,18 @@ describe("readEnv", () => {
   it("reads WebP images as the same ones in PNG, by the platform's decoder, and lets its context go", async () => {
     const seen = platform();
     expect(await readEnv(await env({ image: async (level, face, side) => webp(side, rgbd(level, face)) }))).toEqual(await readEnv(await env()));
-    expect(seen).toEqual({ opened: 1, closed: 1, textures: 0 });
+    expect(seen).toEqual({ opened: 1, closed: 1, textures: 0, bitmaps: 0 });
   });
 
-  it("refuses a WebP by the size its head says before it is decoded, one decoded to another, and one where there is no WebGL", async () => {
+  it("refuses a WebP by the size its head says before it is decoded, one decoded to another, one its context was lost under, and one where there is no WebGL", async () => {
     const seen = platform();
     for (const kind of ["VP8L", "VP8X", "VP8 "] as const) await expect(readEnv(await env({ image: async () => webp(5000, [0, 0, 0, 0], kind) })), kind).rejects.toThrow("another size than its level");
     expect(seen.opened).toBe(0);
     const other = platform(() => 3);
     await expect(readEnv(await env({ image: async (level, face, side) => webp(side, rgbd(level, face)) }))).rejects.toThrow("another size than its level");
     expect(other.closed).toBe(1);
+    platform(undefined, true);
+    await expect(readEnv(await env({ image: async (level, face, side) => webp(side, rgbd(level, face)) }))).rejects.toThrow("could not be read back");
     vi.stubGlobal("OffscreenCanvas", class { getContext(): null { return null; } });
     await expect(readEnv(await env({ image: async (level, face, side) => webp(side, rgbd(level, face)) }))).rejects.toThrow("export it with image/png");
   });

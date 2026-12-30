@@ -40,6 +40,7 @@ struct Scene {
     environment: EnvironmentState,
     device: NullDevice,
     settings: FrameSettings,
+    frames: u32,
 }
 
 impl Scene {
@@ -55,6 +56,7 @@ impl Scene {
             environment: EnvironmentState::default(),
             device: NullDevice::new(),
             settings,
+            frames: 0,
         }
     }
 
@@ -69,6 +71,8 @@ impl Scene {
 
     /// A frame, as the core's: the device's answers, the environment, then what the context collects.
     fn frame(&mut self) -> EnvironmentLight {
+        self.frames += 1;
+        assert!(self.frames < 1000, "what a test waits for never comes");
         gpu::run(&mut self.gpu, &mut FrameContext::new(|| 0));
         self.device.poll();
         self.gpu.context.texture_answers(&mut self.device, &mut Results::default());
@@ -198,17 +202,30 @@ fn a_first_map_has_the_studio_in_its_place_until_it_is_whole() {
     for (got, want) in light.harmonics.evaluate([0.6, 0.0, 0.8]).into_iter().zip([2.0, 1.0, 0.5]) {
         assert!((got - want).abs() < 1e-3 * want, "{got} for {want}");
     }
-    assert!(frames > 20, "a map's 540 million reads are spread: {frames} frames");
+    assert!((2..=4).contains(&frames), "a load waits for it: {frames} frames");
 }
 
 /// What makes a map's cube: every face of every level once, whole, the source before the prefiltered cube; and no
-/// frame reads more than the most a frame reads.
+/// draw, nor a frame that shows a map meanwhile, reads more than the most a draw does.
 #[test]
 fn every_face_of_every_level_is_drawn_once_and_no_frame_draws_more_than_its_share() {
-    let mut scene = Scene::new();
-    scene.studio();
-    scene.until(128);
+    for first in [true, false] {
+        let mut scene = Scene::new();
+        scene.studio();
+        scene.until(128);
+        if !first {
+            scene.settings.environment_image = scene.panorama([0x3800; 3]);
+            scene.settings.environment_prefilter_version = 1;
+            scene.until(256);
+        }
+        drawn_once(scene, if first { 9 << 24 } else { 1 << 24 });
+    }
+}
+
+fn drawn_once(mut scene: Scene, share: u64) {
+    let before = scene.frame().cube;
     scene.settings.environment_image = scene.panorama([0x3c00; 3]);
+    scene.settings.environment_prefilter_version = 2;
     let mut covered = std::collections::BTreeMap::new();
     let mut words = Vec::new();
     let mut source = None;
@@ -224,14 +241,17 @@ fn every_face_of_every_level_is_drawn_once_and_no_frame_draws_more_than_its_shar
             // the draw's cost by hand: 4,096 reads a texel of a filtered level (the source cube's draws come first)
             let (level, samples) = (word >> 3 & 15, word >> 7 & 15);
             if level > 0 && words.len() >= 54 {
-                reads += u64::from(rows * (256 >> level)) << samples;
+                let draw = u64::from(rows * (256 >> level)) << samples;
+                assert!(draw <= 1 << 24, "{draw}");
+                reads += draw;
             }
             assert_eq!((samples, word >> 11 & 15), (12, 8));
             *covered.entry(word & 0x7f).or_insert(0) += rows;
             words.push(word & 0x7f);
         }
-        assert!(reads <= 1 << 24, "{reads}");
-        if light.side == 256 {
+        assert!(reads <= share, "{reads}");
+        if light.cube != before {
+            assert_eq!(light.side, 256);
             break;
         }
     }
@@ -321,12 +341,105 @@ fn new_texels_are_filtered_again_and_the_old_light_stays_until_they_are() {
     assert_ne!(new.cube, old.cube);
 }
 
+/// The word a load waits for (`Diagnostics.environment_settled`): the version that is shown, not the one asked for;
+/// and the image's texture, which nothing reads once its cube is made, goes then.
+#[test]
+fn an_image_is_settled_once_it_is_shown_and_its_texture_is_let_go() {
+    for cube in [false, true] {
+        let mut scene = Scene::new();
+        scene.studio();
+        assert_eq!(scene.environment.settled(), 0);
+        scene.settings.environment_prefilter_version = 4;
+        scene.until(128);
+        scene.frame();
+        assert_eq!(scene.environment.settled(), 0, "the studio is no image");
+        let map = if cube { scene.cube(32, GENERATE_MIPS) } else { scene.panorama([0x3c00; 3]) };
+        scene.settings.environment_image = map;
+        scene.settings.environment_prefilter_version = 4;
+        let texture = loop {
+            // (its levels are made in the first frames)
+            assert_eq!(scene.frame().side, 128);
+            if let Some(image) = scene.gpu.context.radiance(&scene.device, map) {
+                break scene.device.view(image.view).unwrap().texture;
+            }
+        };
+        let light = loop {
+            let light = scene.frame();
+            if light.side == 256 {
+                break light;
+            }
+            assert_eq!(scene.environment.settled(), 0);
+        };
+        assert_eq!(scene.frame(), light);
+        assert_eq!(scene.environment.settled(), 4);
+        assert!(scene.device.texture(texture).is_none(), "cube: {cube}");
+        assert!(scene.gpu.context.radiance(&scene.device, map).is_none());
+        // the handle is the host's still, and what is shown stays, whatever its numbers do
+        assert_eq!(scene.gpu.context.textures_live(), 1);
+        scene.settings.environment[3] = 1.0;
+        for _ in 0..8 {
+            assert_eq!(scene.frame().cube, light.cube);
+        }
+        assert_eq!(scene.environment.settled(), 4);
+        // other texels into the same handle: a texture again, and the old light until it is their turn
+        let Scene { gpu, device, .. } = &mut scene;
+        if cube {
+            for face in 0..6 {
+                gpu.context.texture_write_layer(device, map, 0, face, &flat(32 * 32, [0x4400; 3]));
+            }
+        } else {
+            gpu.context.texture_write(device, map, 0, &flat(64 * 32, [0x4400; 3])); // 4
+        }
+        scene.settings.environment_prefilter_version = 5;
+        let mut frames = 0;
+        let new = loop {
+            frames += 1;
+            let new = scene.frame();
+            if new.cube != light.cube {
+                break new;
+            }
+            assert_eq!(scene.environment.settled(), 4);
+        };
+        assert!(frames > 20, "{frames}");
+        assert!((new.harmonics.evaluate([0.0, 1.0, 0.0])[0] - 4.0).abs() < 0.01);
+        scene.frame();
+        assert_eq!(scene.environment.settled(), 5);
+        assert!(scene.gpu.context.radiance(&scene.device, map).is_none());
+    }
+}
+
+#[test]
+fn an_image_the_device_has_no_memory_to_filter_is_settled_too_and_not_asked_for_again() {
+    let mut scene = Scene::new();
+    scene.studio();
+    let (studio, _) = scene.until(128);
+    scene.settings.environment_image = scene.panorama([0x3c00; 3]);
+    scene.settings.environment_prefilter_version = 3;
+    scene.frame();
+    // (its own texture is made and its chain; its cubes are not)
+    scene.device.set_memory(Some(1));
+    let mut frames = 0;
+    while scene.environment.settled() != 3 {
+        frames += 1;
+        assert!(frames < 10);
+        assert_eq!(scene.frame(), studio);
+    }
+    scene.log();
+    assert_eq!(scene.frame(), studio);
+    assert!(scene.log().made.is_empty());
+}
+
 #[test]
 fn a_filtered_cube_is_bound_as_it_is() {
     let mut scene = Scene::new();
     let map = scene.cube(32, 6);
     scene.settings.environment_image = map;
+    scene.settings.environment_prefilter_version = 2;
     let light = scene.frame();
+    assert_eq!(scene.environment.settled(), 2);
+    for _ in 0..8 {
+        assert_eq!(scene.frame(), light, "it is what is bound, and stays");
+    }
     assert_eq!((light.side, light.last_level, light.intensity), (32, 5, 1.0));
     let of_table = scene.gpu.context.radiance(&scene.device, map).unwrap();
     assert_eq!(light.cube, Some((of_table.view, of_table.generation)));
@@ -362,7 +475,8 @@ fn a_map_taken_away_while_it_is_filtered_leaves_what_was_shown_and_gives_its_cub
     let (studio, _) = scene.until(128);
     let map = scene.panorama([0x3c00; 3]);
     scene.settings.environment_image = map;
-    for _ in 0..6 {
+    scene.log();
+    while draws(&scene.log()).is_empty() {
         assert_eq!(scene.frame(), studio);
     }
     scene.studio();
@@ -385,17 +499,25 @@ fn on_a_replaced_device_the_studio_comes_back_at_once_and_the_map_with_its_texel
     scene.studio();
     let map = scene.panorama([0x3c00; 3]);
     scene.settings.environment_image = map;
+    scene.settings.environment_prefilter_version = 1;
     let (before, _) = scene.until(256);
+    // (its texture is let go: what the host sends again makes one)
+    scene.frame();
+    assert!(scene.gpu.context.radiance(&scene.device, map).is_none());
     scene.device = render_null::NullDevice::new();
     let (studio, frames) = scene.until(128);
     assert!(frames <= 3 && studio.cube.is_some());
     for _ in 0..4 {
         assert_eq!(scene.frame(), studio);
     }
+    assert_eq!(scene.environment.settled(), 0, "what the device before showed is no answer");
     let data = flat(64 * 32, [0x3c00; 3]);
     let Scene { gpu, device, .. } = &mut scene;
     assert_eq!(gpu.context.texture_write(device, map, 0, &data), Status::Ok);
+    scene.settings.environment_prefilter_version = 2;
     let (again, _) = scene.until(256);
     assert_eq!(again.harmonics, before.harmonics);
+    scene.frame();
+    assert_eq!(scene.environment.settled(), 2);
     assert!(scene.cx().take_refused().is_none());
 }

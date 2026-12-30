@@ -124,7 +124,7 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
     // 17: the packet carries layout revision 15 (CM4's S2: `tier_flags` in another place, table 32). A page built
     // before speaks 16 (FX36: `framed` says whether the worker's device refused a cluster kernel) or 15
     // (S0k: the packet's settings carry the fade clock the worker's core fades by).
-    expect(WORKER_PROTOCOL).toBe(17);
+    expect(WORKER_PROTOCOL).toBe(18);
     const w = worker();
     await w.send({ type: "start", protocol: WORKER_PROTOCOL + 1, device: "null" });
     expect(w.said).toEqual([{ type: "failed", stage: "start", reason: `the page speaks protocol ${WORKER_PROTOCOL + 1} and this worker ${WORKER_PROTOCOL}` }]);

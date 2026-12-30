@@ -5,8 +5,8 @@
 //! **Its steps.** Of a panorama or the studio room, the **source cube** first: level 0 a face a draw, then each level
 //! from the one above; a cube of light the texture table made (with its levels) is its own source. Then the
 //! **prefiltered cube**, level by level, face by face, and within a face in bands of rows where a face is more than
-//! [`SAMPLES_A_FRAME`]: one draw of it could hold the GPU for longer than a system lets one. A frame records draws
-//! until their texture reads reach that count, in an encoder of its own, submitted before the frame's.
+//! [`SAMPLES_A_DRAW`]: one draw of it could hold the GPU for longer than a system lets one. A frame records draws
+//! until their texture reads reach the count its asker gives it, in an encoder of its own, submitted before the frame's.
 //!
 //! The source cube goes back to the pool when the job ends; the prefiltered one is the asker's to release.
 
@@ -22,9 +22,11 @@ use crate::gpu::{full_chain, BindEntry, GpuContext, Label, PooledTexture, Textur
 /// The shader (`native/render/shaders/environment/filter.wgsl`), as the file has it.
 const SOURCE: &str = include_str!("../../../../../shaders/environment/filter.wgsl");
 
-/// Texture reads a frame's draws make, about: a full environment (256 texels a face, 4,096 samples) is 540 million,
-/// some thirty frames; the studio room one frame.
-pub const SAMPLES_A_FRAME: u64 = 1 << 24;
+/// Texture reads a draw makes at most, about, and a frame's draws where something is shown meanwhile: a full
+/// environment (256 texels a face, 4,096 samples) is 545 million, some thirty frames; the studio room one frame.
+pub const SAMPLES_A_DRAW: u64 = 1 << 24;
+/// A frame's where nothing of the kind is shown yet, which is a load: a full environment in four frames.
+pub const SAMPLES_A_FIRST_FRAME: u64 = 9 * SAMPLES_A_DRAW;
 
 /// Rays a texel of the source cube averages of a panorama (`RAYS` squared in the shader).
 const PANORAMA_RAYS: u64 = 16;
@@ -289,10 +291,17 @@ impl Job {
         }
     }
 
-    /// Records and submits this frame's draws. `true`: the cube is whole.
-    pub fn advance<D: Device>(&mut self, filter: &Filter, gpu: &mut GpuContext, device: &mut D) -> DeviceResult<bool> {
+    /// Records and submits this frame's draws, `most` texture reads of them (at least [`SAMPLES_A_DRAW`]). `true`: the
+    /// cube is whole.
+    pub fn advance<D: Device>(
+        &mut self,
+        most: u64,
+        filter: &Filter,
+        gpu: &mut GpuContext,
+        device: &mut D,
+    ) -> DeviceResult<bool> {
         let encoder = device.encoder_begin("environment/filter/cube")?;
-        let mut left = SAMPLES_A_FRAME;
+        let mut left = most;
         let mut drawn = Ok(());
         while let Some(step) = self.step {
             let (rows, cost) = self.share(step);
@@ -337,7 +346,7 @@ impl Job {
                 (false, 0, Light::Panorama(..)) => PANORAMA_RAYS,
                 _ => 1,
             };
-        let most = u32::try_from((SAMPLES_A_FRAME / a_row).max(1)).unwrap_or(u32::MAX);
+        let most = u32::try_from((SAMPLES_A_DRAW / a_row).max(1)).unwrap_or(u32::MAX);
         let rows = most.min(side - step.row);
         (rows, u64::from(rows) * a_row)
     }

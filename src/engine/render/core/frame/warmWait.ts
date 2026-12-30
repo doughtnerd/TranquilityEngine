@@ -14,8 +14,10 @@
  * frames stop.
  *
  * **Phases.** `shaders`: the warm-up's keys made since the wait began (ready and failed, of those asked), complete when
- * drained; then `frame`, reported done at once: a frame drew that compiled nothing is part of the drain. The core has no lighting phase
- * yet (its probes and sky come with later tasks), so a load's readiness reports none.
+ * drained; then, for a load and a change of the quality, `lighting`: the World's lights are what a frame was lit by, or
+ * can't be had (`RowWriter.settled`: its environment map; ADR 0189), as Babylon's `lightingReadiness` waits for them; then
+ * `frame`, reported done at once: a frame drew that compiled nothing is part of the drain, and light is settled only
+ * once a frame has it.
  *
  * **Keys.** A warm set's pipeline keys are the core frame's passes' (`render_core::pipeline::keys`). No pass has a
  * pipeline yet (the geometry pass's, C7b, are the first), so {@link warmKeys} gives none and `warmUp` resolves at once;
@@ -65,7 +67,10 @@ class CoreWarmWait implements WarmWait {
   private tier = pipelineTierKey(Graphics.tier);
   private disposed = false;
 
-  constructor(private readonly host: CoreHost) {}
+  constructor(
+    private readonly host: CoreHost,
+    private readonly lit?: () => boolean,
+  ) {}
 
   warmUp(set: WarmContent, onProgress?: (done: number, total: number) => void): Promise<void> {
     const keys = warmKeys(set);
@@ -80,11 +85,11 @@ class CoreWarmWait implements WarmWait {
   }
 
   loadReadiness(world: World, report: CoreReadinessReport, deadlineAt: number): Promise<void> {
-    return this.ready(`World "${world.name}"'s scene load`, deadlineAt, report);
+    return this.ready(`World "${world.name}"'s scene load`, deadlineAt, true, report);
   }
 
   activationReadiness(world: World, deadlineAt: number): Promise<void> {
-    return this.ready(`World "${world.name}"'s activation`, deadlineAt);
+    return this.ready(`World "${world.name}"'s activation`, deadlineAt, false); // (it draws in the light its load waited for)
   }
 
   settingsReadiness(world: World, deadlineAt: number): Promise<void> | null {
@@ -92,7 +97,7 @@ class CoreWarmWait implements WarmWait {
     const tier = pipelineTierKey(Graphics.tier);
     if (tier === this.tier) return null; // no change, or this one was asked for already
     this.tier = tier;
-    return this.ready(`World "${world.name}"'s graphics quality change`, deadlineAt);
+    return this.ready(`World "${world.name}"'s graphics quality change`, deadlineAt, true);
   }
 
   dispose(): void {
@@ -103,12 +108,12 @@ class CoreWarmWait implements WarmWait {
     this.timer = null;
   }
 
-  /** A readiness: asks with no keys (a new wait: a frame drawn from now on), then waits for the drain and its frame. */
-  private ready(what: string, deadlineAt: number, report?: CoreReadinessReport): Promise<void> {
+  /** A readiness: asks with no keys (a new wait: a frame drawn from now on), then waits for the drain, the light (`lighting`) and its frame. */
+  private ready(what: string, deadlineAt: number, lighting: boolean, report?: CoreReadinessReport): Promise<void> {
     if (this.disposed) return Promise.resolve();
     const base = this.made();
     if (!this.request([])) return Promise.resolve();
-    return this.wait({ what, deadlineAt, base, frame: true, ...(report ? { report } : {}) });
+    return this.wait({ what, deadlineAt, base, frame: true, lighting, ...(report ? { report } : {}) });
   }
 
   /** The keys made so far (ready and failed): where a wait counts its units from. */
@@ -117,9 +122,22 @@ class CoreWarmWait implements WarmWait {
     return p.ready + p.failed;
   }
 
-  private wait(options: { what: string; deadlineAt: number; base: number; frame: boolean; report?: CoreReadinessReport }): Promise<void> {
+  private wait(options: { what: string; deadlineAt: number; base: number; frame: boolean; lighting?: boolean; report?: CoreReadinessReport }): Promise<void> {
     const { base } = options;
     const steps: PhaseStep[] = [{ phase: "shaders", check: () => this.shaders(base) }];
+    const { lit } = this;
+    if (options.lighting && lit) {
+      steps.push({
+        phase: "lighting",
+        check: () => {
+          let complete = true; // (a core that is gone has nothing to wait for)
+          try {
+            complete = lit();
+          } catch {}
+          return { done: complete ? 1 : 0, total: 1, complete, waitingOn: "the environment map to light a frame" };
+        },
+      });
+    }
     if (options.frame) {
       // The drain the shaders phase waited for includes a frame drawn since the ask that compiled nothing; one that
       // stalled waits no longer here, since the drain is the only word of a clean frame the core gives (one 5 s
@@ -208,4 +226,4 @@ class CoreWarmWait implements WarmWait {
 }
 
 /** The warm-up wait's factory: one a core surface, for its life (`hooks.ts`' `registerWarmWait`). */
-export const warmWait: WarmWaitFactory = (context: CoreFrameContext) => new CoreWarmWait(context.host);
+export const warmWait: WarmWaitFactory = (context: CoreFrameContext, lit?: () => boolean) => new CoreWarmWait(context.host, lit);

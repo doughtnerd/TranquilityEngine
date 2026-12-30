@@ -19,7 +19,11 @@
  * **Its texels** are kept only until the core takes them (`texture_write`: 0, no device or no memory yet, offered again
  * each frame; 2, never on this device). A replaced device, and one that had no memory for what it took
  * (`texture_answer`), have the file read again into the same texture; `environmentPrefilterVersion` steps each time a
- * whole map was taken. It is freed when another map is asked for, or none.
+ * whole map was taken, one count for every map, so it names one map's texels. The core lets the texels of a map it
+ * filtered go once its cube is shown, and keeps the handle, which is freed when another map is asked for, or none.
+ *
+ * **A load waits for the map** (ADR 0189; {@link EnvironmentRows.settled}): until the core says that version was shown, or
+ * refused (`Diagnostics.environment_settled`).
  *
  * **Cost.** A steady frame reads the component's fields, writes four numbers, and allocates nothing.
  *
@@ -130,6 +134,17 @@ class EnvironmentRows implements RowWriter {
     settings.environment = this.values;
     settings.environmentImage = this.texture;
     settings.environmentPrefilterVersion = this.version;
+  }
+
+  /**
+   * As `BabylonEnvironment.settled`: whether the Environment's map lights the scene, as of the last frame. True when
+   * there is nothing to wait for: no map, a procedural sky's, or one that isn't in the project or can't be read.
+   */
+  settled(): boolean {
+    if (this.reading || this.waiting !== null) return false;
+    if (this.texture === 0) return true;
+    const { host } = this.context;
+    return this.device === host.deviceAttaches && host.diagnostics().environmentSettled === this.version;
   }
 
   releaseWorld(): void {
