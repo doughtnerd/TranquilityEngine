@@ -189,6 +189,9 @@ pub struct Given<'a> {
     /// kind given by the module that keeps it (tasks D13b, D13c, D13b and D9b): that module's own member of the frame's
     /// state, filled before the colour pass's place in `CORE_FRAME`.
     pub captures: [Records<'a>; captures::KINDS],
+    /// Where each lit view's volumetric fog is, by the view's place in the plan ([`volumes`]); shorter: the others
+    /// have none.
+    pub froxels: &'a [[f32; 4]],
     /// Which channel of the contact shadows' layer is which light's, for the lights' records (`Light.contact`).
     pub contact: Channels,
 }
@@ -339,10 +342,9 @@ pub(super) fn setup(
     }
     environment::pack(&mut row, given.sky.as_ref());
     fog::pack(&mut row, &world_fog, settings);
-    volumes::pack(&mut row, &world_fog);
     let terms = screen::terms(frame);
     state.used = 0;
-    for (view, out) in views.iter().zip(state.rows.chunks_exact_mut(ROW_STRIDE)) {
+    for (at, (view, out)) in views.iter().zip(state.rows.chunks_exact_mut(ROW_STRIDE)).enumerate() {
         let mut row = row;
         row.counts[3] = view.view;
         let set = targets.of(view.view);
@@ -362,6 +364,7 @@ pub(super) fn setup(
         }
         .map(|pixels| pixels as f32);
         clusters::pack(&mut row, view.view, &frame.lights);
+        volumes::pack(&mut row, given.froxels.get(at));
         out[..LIGHTING_BYTES].copy_from_slice(row.bytes());
         state.used += ROW_STRIDE;
     }

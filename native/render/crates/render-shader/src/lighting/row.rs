@@ -124,7 +124,9 @@ pub struct LightingRow {
     /// *(fog)* rgb: the light reaching the fog (`FrameSettings.fog_light`), all 0 with none given; w: one less the
     /// camera's share of indoor fog.
     pub fog_light: [f32; 4],
-    /// *(volumes)* The froxels' depth: x how far they reach (metres), y and z the slicing's scale and bias. w: 0.
+    /// *(volumes)* The view's froxels: x the depth they begin at, y the scale of their slices' logarithm, z the depth
+    /// they end at (metres along the view's axis; `shaders/fog/grid.wgsl`); w their first column in the volume times
+    /// 256, and the pixels a froxel covers.
     pub froxels: [f32; 4],
     /// *(screen)* Layers of `screen_light`: x ambient occlusion, y contact shadows (a light a channel), z the suns'
     /// mask of a virtual shadow map; w: [`ABSENT_LAYER`]. Each is [`ABSENT_LAYER`] where nothing made it.

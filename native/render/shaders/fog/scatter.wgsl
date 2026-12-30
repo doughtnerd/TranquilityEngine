@@ -1,0 +1,135 @@
+// The light the fog scatters (CM4, task D12a): the first of its three kernels (Wronski 2014, "Volumetric fog: Unified,
+// compute shader based solution to atmospheric scattering"; Unreal's `VolumetricFog.usf`). A froxel's medium is the mean
+// of the points it is read at in its slice; it is lit once, by the lights a surface there would be lit by, through the
+// same functions (`lighting/`): the suns with their cascades, every local light of the cluster with its falloff, its
+// cone, its profile, its cookie and its own shadow, and the ambient light. So a light has one definition.
+//
+//   scatter    rgb: the light scattered to the camera a metre; a: the light taken a metre
+//
+// Unreal makes the medium in a pass of its own (`VoxelizeFogVolumePS`, for materials) and has its lights that cast a
+// shadow drawn into the grid one by one, before the kernel; here both are read where they are needed.
+#include <fog/view>
+#include <lighting/group>
+#include <lighting/brdf>
+#include <lighting/cascades>
+#include <lighting/local_shadows>
+#include <lighting/area>
+#include <lighting/cookies>
+#include <lighting/lights>
+#include <lighting/ibl>
+#include <lighting/screen>
+#include <fog/media>
+
+@group(2) @binding(0) var scattered: texture_storage_3d<rgba16float, write>;
+
+const PI: f32 = 3.14159265;
+
+// The share of the light going one way that is turned to another, whose cosine is `cosine`, by a medium of g `forward`
+// (Henyey and Greenstein 1941): 1 in sum over all directions.
+fn phase(forward: f32, cosine: f32) -> f32 {
+    let spread = max(1.0 + forward * forward - 2.0 * forward * cosine, 1e-4);
+    return (1.0 - forward * forward) / (4.0 * PI * spread * sqrt(spread));
+}
+
+// What of `source` the fog at `p` turns to the camera. `ray`: from the camera to `p`; `bias`: metres squared.
+fn turned(p: LitPoint, source: Light, ray: vec3f, bias: f32) -> vec3f {
+    let share = light_share(source.row);
+    if (share <= 0.0) {
+        return vec3f(0.0);
+    }
+    let toward = toward_light(p, source);
+    var attenuation = toward.attenuation * light_profile(source, toward);
+    if (attenuation == 0.0) {
+        return vec3f(0.0);
+    }
+    // the fog has no surface: it faces each light
+    var at = p;
+    at.normal = toward.direction;
+    at.geometric_normal = toward.direction;
+    var shadow = 1.0;
+    if (source.kind == LIGHT_SUN) {
+        shadow = sun_shadow(source.shadow, p.position);
+    } else {
+        shadow = local_shadow(at, source, toward);
+    }
+    if (shadow == 0.0) {
+        return vec3f(0.0);
+    }
+    var colour = source.colour * light_cookie(at, source, toward);
+    if (source.kind == LIGHT_AREA) {
+        // what a surface facing it would be given: a lobe is that over pi
+        colour = area_lobes(at, area_form(at, source), colour).diffuse * PI;
+    } else if (source.kind != LIGHT_SUN) {
+        // A froxel is not a point. Near a light the inverse square would be that of the one place it is lit at, and
+        // flicker as that moves: the distance is the froxel's size at least (Unreal's `DistanceBiasSqr`).
+        let squared = toward.distance * toward.distance;
+        attenuation *= squared / (squared + bias);
+    }
+    return colour * (attenuation * shadow * share * phase(view.albedo.w, dot(ray, toward.direction)));
+}
+
+// The light the fog at `position` turns to the camera, of what reaches it. `pixel`: where that is in the view's target;
+// `reach`: the size of its froxel.
+fn light_at(position: vec3f, pixel: vec2f, reach: f32) -> vec3f {
+    var p: LitPoint;
+    p.position = position;
+    p.layers = LIT_LAYERS_ALL;
+    p.lit = LIT_RECEIVES_SHADOWS;
+    p.frag = vec4f(pixel, 0.0, 1.0);
+    let ray = select(normalize(position - view.eye.xyz), view.world[2].xyz, view.eye.w == 1.0);
+    // Light from everywhere is turned to the camera from everywhere: its mean, whatever the phase.
+    var sum = ambient_irradiance(p);
+    if ((lighting.counts.x & LIGHTING_ENVIRONMENT) != 0u) {
+        sum += max(lighting.environment.harmonics[0].rgb, vec3f(0.0)) * lighting.environment.turn.z;
+    }
+    sum *= view.ambient.x;
+    let suns = min(lighting.counts.y, 4u);
+    for (var at = 0u; at < suns; at++) {
+        sum += turned(p, sun_light(at), ray, 0.0);
+    }
+    if ((lighting.counts.x & LIGHTING_CLUSTERED) != 0u) {
+        let bias = reach * reach;
+        let endless = endless_lights();
+        for (var at = 0u; at < endless.y; at++) {
+            sum += turned(p, local_light(endless.x + at), ray, bias);
+        }
+        let found = cluster_lights(p);
+        for (var at = 0u; at < found.y; at++) {
+            if (light_in_reach(p, found.x + at)) {
+                sum += turned(p, local_light(found.x + at), ray, bias);
+            }
+        }
+    }
+    return sum;
+}
+
+// What froxel `at` of the view's grid scatters to the camera, and what it takes, a metre.
+fn scattering(at: vec3u) -> vec4f {
+    let froxel = vec3f(at);
+    let place = froxel.xy + view.turn.xy;
+    var first = view.points.y;
+    if (view.points.z != 0.0) {
+        first = fract(first + hash13(vec3f(froxel.xy, froxel.x + 7.0 * froxel.z)));
+    }
+    let count = max(view.points.x, 1.0);
+    var medium = vec4f(0.0);
+    for (var i = 0.0; i < count; i += 1.0) {
+        medium += medium_at(froxel_world(vec3f(place, froxel.z + (i + first) / count)), at.xy);
+    }
+    medium /= count;
+    if (medium.w <= 1e-7) {
+        return vec4f(0.0);
+    }
+    let lit = vec3f(place, froxel.z + mix(0.5, first, view.points.w));
+    let position = froxel_world(lit);
+    let pixel = view.rect.xy + place * view.slicing.w;
+    let reach = max(distance(froxel_world(lit + 1.0), position), 0.01);
+    return vec4f(medium.rgb * light_at(position, pixel, reach), medium.w);
+}
+
+@compute @workgroup_size(4, 4, 4)
+fn scatter(@builtin(global_invocation_id) at: vec3u) {
+    if (all(at < view.grid.xyz)) {
+        textureStore(scattered, froxel_texel(at), scattering(at));
+    }
+}

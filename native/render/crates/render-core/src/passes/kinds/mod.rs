@@ -75,7 +75,7 @@ mod occlusion;
 /// The depth pyramid's contract: the names a reader in any kind binds and the layout it finds its texels by.
 pub mod pyramid;
 pub mod registry;
-mod screen_pass;
+pub(in crate::passes) mod screen_pass;
 pub mod streams;
 pub mod tables;
 
