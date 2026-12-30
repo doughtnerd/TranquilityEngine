@@ -2673,3 +2673,6 @@ their own entries above.
   not hold its load for the light (W2); the studio's key light stands on Babylon's side (K82, the owner's). Every lit
   fixture's picture changes, towards Babylon's. Nothing of it is seen on a GPU.
 - **D11c and the kernels' spike SP1 started beside wave 1 (2026-12-30):** neither needs anything of it.
+- **SP1 read and ruled (2026-12-30):** [the findings](2026-12-core-frame-cm4-kernels.md), rulings R170 and R171. The proof stays
+  on the local branch `cm4/sp1-kernels` for S4. **For the owner:** virtual shadows, the distance field, many lights and GI are
+  about 27 days (est.) where the plan had 12.5; GI goes last so it can leave the milestone.

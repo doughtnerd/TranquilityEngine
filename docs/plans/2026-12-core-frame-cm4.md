@@ -57,9 +57,15 @@ owner; those that change a picture against today's are marked **(look)**. All of
   G-buffer (exact, with its normals and velocity, and only a copy of the depth before it: the likely one) and that
   branch's full-screen pass (far precision below a redraw's: metres at 1 km with a near plane of 0.1). Either stands
   **before** occlusion, contact shadows and virtual shadow maps, not after the colour pass as the brief said.
-- **Open, ruled with wave 2's briefs:** whether VSM, GI, many-lights and the distance field run as Rust `PassSpec`s with
-  their shader text moved, or as host passes widened to hold textures and uniforms. A spike decides; copying the text
-  into two places does not happen either way.
+- **R170. The engine's own GPU modules run as Rust pass specs whose text is generated from the TypeScript** (the spike
+  SP1, [its findings](2026-12-core-frame-cm4-kernels.md), way (d)): WGSL, bindings, buffer sizes and first contents are
+  written out by a generator, committed, and compared line by line in `npm test`; the schedules are ported to Rust and
+  held by vectors. A seam **S4** comes first. The TypeScript texts stay the source while both paths live; whether they do
+  after the cut-over is decided then. The estimate is 27 days where the plan had 12.5: **global illumination and its
+  reflections (D8c3, 5 days) go last**, so the owner can move them after CM4 without undoing anything.
+- **R171. A GPU that lacks what a module needs** (storage buffers a stage: 11 for many lights, 9 for GI; tier-1 formats for
+  the distance field) draws without that module and says so by name. No kernel is split to fit the floor of 8: Unreal
+  asks for more too, and today's engine does not fit it either.
 
 ## Order
 
@@ -68,8 +74,8 @@ owner; those that change a picture against today's are marked **(look)**. All of
 | **0, now** | **S0** the fog shaders out of `babylon/`; **S1** the device; **S2** layout revision 15; **H8** the lighting fixtures | on disjoint files, side by side |
 | **0b** | **S3** the frame group, and the colour shader split in chunks with the 14 lighting slots placed; beside it **D13a** and **D15a**, which touch the colour pass at one point each, wired at their merge (F24: R169) | when S1 and S2 have merged |
 | **1** | **D9a** local lights, extra suns, light layers, R159; **D9s** the local lights' shadows (cut out of D9a: another set of files); **LM** the lightmap decode and `baked` lights | after S3; then a laptop run |
-| **2** | **D9b** cookies, IES, area lights; **D13b** probes; **D11c** occlusion and contact shadows; **D12a** froxels; **D8b2** VSM page selection; **K49 with K12** | |
-| **3** | **D12b** fog, sky, clouds; **D13c** planar; **D8b3** VSM raster and masks; **D8c** distance field, many lights, GI, traced reflections, as three tasks; R120's names | the plan's 5 days for D8c look low |
+| **2** | **D11c** occlusion and contact shadows, **S4** the runner's seam (both beside wave 1); **D9b** cookies, IES, area lights; **D13b** probes; **D12a** froxels; **D8b2** VSM pages; **D8c1** distance field; **K49 with K12** | D8b2 and D8c1 after S4 (R170) |
+| **3** | **D12b** fog, sky, clouds; **D13c** planar; **D8b3** VSM raster and masks (after D9s, D8b2); **D8c2** many lights; R120's names; last **D8c3** GI and reflections | R170: 27 days for D8b and D8c, where the plan had 12.5 |
 
 ## What holds for every task
 
@@ -416,3 +422,36 @@ lines, and the proof of 4.
    indirect dispatch or a persistent buffer, on the null device, its result or its text checked against the TypeScript's.
    Kept on your branch; not for merging unless it is clean.
 
+
+### S4 — the runner's seam for the generated kernels (Opus; 3 days, est.). Branch `cm4/s4-kernels`
+
+Base: the commit titled **"CM4: the kernels' ruling (R170) and S4's brief"** or a descendant. The findings are
+[the spike's document](2026-12-core-frame-cm4-kernels.md): "Against the core's limits", "What S4 raises first" (all seven are
+yours) and "The proof", whose code is on the local branch `cm4/sp1-kernels` (`git show cm4/sp1-kernels:<path>`): start from it,
+keep what is clean. Yours: `graph/spec/`, `graph/declare.rs`, `gpu/bind.rs`, `render-device*`'s limits and formats, VSM's, many
+lights' and GI's lines of `room.rs`, the generator and its output, and the layout's new rows.
+1. **Limits:** `BINDINGS_MOST` 24; the storage buffers a stage read from the device (`Caps`), stated by a spec that needs more
+   than 8, refused by name on a device with fewer (R171), in the wgpu, browser and null devices alike; `r8unorm` storage behind
+   its capability.
+2. **The chain:** an ordered list of specs in one graph pass and one encoder, each buffer declared once by its strongest use,
+   each dispatch valid by WebGPU's rules for one usage scope (a dispatch is a scope: a buffer written by one and read as the
+   next's dispatch size is legal across dispatches and illegal within one). All or nothing while any pipeline compiles. The
+   null device judges it as a browser would: a wrong chain fails there.
+3. **A run's first repetition, "new this frame"** for persistent resources (also after a device loss, a resize and an
+   eviction), first contents written before the first use, linear between mips.
+4. **The generator** over all four modules, for every text a tier or option makes: parts stored once, tables, sizes a tier,
+   first contents, strides, everything renumbered into group 0. A Vitest test in `npm test` compares line by line and says which
+   file and line differ and the command that writes them. `src/engine/` never imports the output. naga accepts every module
+   composed: `froxelSunEntry` in `vsm/marking.ts` is legal WGSL that naga refuses; write it as a `for` (the only change to the
+   engine's own text; its twin tests must pass, and Babylon's path compiles the same text: say so in the report).
+   The modules must not swell the page's download for a game that uses none of them: say what the parts add to the wasm,
+   compressed, and whether they belong beside it as a file loaded when a module is first asked for; do that if it is over 50 KB
+   compressed and little work, else say what it takes.
+5. **The layout:** the rows the spike found missing (a mesh's distance field, a built-in shape, an instance's mean colour and
+   emission; terrain and HLOD's too), as revision 15 amended in place, nothing written yet: `layouts.md` with it, and the
+   worker's protocol if it needs it. Hold them against what the feeds send today (`babylon/{distanceFieldFeed,giMaterialFeed,
+   virtualShadowCasters}.ts`). D9s may change the shadow records at the same time: touch only what is new.
+6. **Room:** the lines of `room.rs`, the pools' slots, `MAX_OWN` unchanged at six or more; the compile-time sums hold.
+**Oracles:** on the null device, VSM's longest chain (marking to finish) as real generated specs in one pass, with two views, a
+steady frame that allocates nothing and uploads only its parameters; each refusal seen; the generator's test seen failing for
+a changed text, binding and size. No kernel's result can be seen here: say so.
