@@ -1065,6 +1065,72 @@ fn the_outputs_grow_by_a_copy_after_the_frames_kernel_and_each_range_keeps_its_p
     assert_eq!(world.kind().work().len(), (1 + 5000usize.div_ceil(64)) * WORK_WORDS);
 }
 
+/// The instances' capacity grows while skins are drawn (shadows are switched on in play: every caster is an instance a
+/// cascade more), and the vertices with it need no more: the casters' tables take their new length by themselves. Run
+/// 1 on a GPU: the tables were written past the end of the buffers made for the old length, and every frame failed.
+#[test]
+fn the_casters_tables_grow_with_the_instances_and_the_outputs_are_kept() {
+    let mut world = World::new();
+    let (skin, _) = world.warm(2);
+    let now = world.labelled("skin/kernel/now");
+    let before = world.scene.host.capacities.instances;
+    world.room(before);
+    // enough drawables before the skinned one for its instances to be past the old tables' end
+    world.scene.begin();
+    let batch = world.batch_of(world.scene.made.first.1, 36);
+    for _ in 0..before {
+        let drawable = world.scene.host.drawable(batch, at_x(0.0));
+        let flags = drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CAST_SHADOW;
+        world.write(1, Drawable::flags.index(), drawable, flags, common::group("FLAGS"));
+    }
+    world.scene.end(&mut world.kinds);
+    world.note();
+    // (every frame's status is Ok: `World::frame` asserts it)
+    for _ in 0..WARM {
+        world.frame();
+    }
+    for table in ["firsts", "firstsSecond"] {
+        assert_eq!(world.labelled(&format!("skin/kernel/{table}")).len(), 2, "{table}: made again, once");
+    }
+    assert_eq!(world.labelled("skin/kernel/now"), now, "the outputs are the ones they were");
+    assert_eq!(world.kind().range_of(skin), Some((1, true)));
+    let frame = world.until_ran(1);
+    let cast = draws_of(&frame.log, CASCADE);
+    assert!(!cast.is_empty(), "the skinned mesh casts");
+    assert!(cast.iter().all(|draw| world.module_has(draw, "skin_firsts")), "posed, not in its rest pose");
+}
+
+/// The device has no memory for the longer tables: said once, the ones there are stay (with the outputs), and the frame
+/// is drawn: what is within them is cast posed.
+#[test]
+fn longer_casters_tables_the_device_has_no_memory_for_are_named_once_and_the_ones_there_are_stay() {
+    let mut world = World::new();
+    let (skin, _) = world.warm(2);
+    let tables = ["skin/kernel/firsts", "skin/kernel/firstsSecond"];
+    let before = tables.map(|table| world.labelled(table)[0]);
+    // (the kind's room alone grows: no other pass has a buffer to make once the device has no memory left)
+    let mut wider = world.scene.host.capacities;
+    wider.instances *= 2;
+    assert!(world.kinds.reserve(&wider));
+    world.scene.device.inner.set_memory(Some(0));
+    let mut last = world.frame();
+    for _ in 0..WARM {
+        last = world.frame();
+    }
+    let said: Vec<String> = world.said().into_iter().filter(|words| words.contains("caster tables")).collect();
+    let bytes = 2 * 4 * wider.instances;
+    assert_eq!(
+        said,
+        [format!("some skinned meshes cast their rest pose: the device has no memory for {bytes} bytes of caster tables")]
+    );
+    assert_eq!(world.kind().range_of(skin), Some((1, true)));
+    let cast = draws_of(&last.log, CASCADE);
+    assert!(!cast.is_empty() && cast.iter().all(|draw| world.module_has(draw, "skin_firsts")));
+    for table in before {
+        assert!(last.writes.iter().any(|(buffer, ..)| buffer.0 == table), "the tables there are, written");
+    }
+}
+
 /// The packet of a page that frees the first skin instance row it handed out in one frame and gives it to a new
 /// instance of `mesh` in the next, frame `number`: the two frames as one merged packet, as a core that took neither
 /// apart is given them. The page has no other row.

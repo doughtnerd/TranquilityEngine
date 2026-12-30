@@ -199,6 +199,13 @@ impl Firsts {
     }
 }
 
+/// What the outputs must hold: the vertices of the live skins, and the instances of the casters' tables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Need {
+    vertices: u64,
+    entries: u32,
+}
+
 /// Larger outputs the device has not answered for.
 #[derive(Clone, Copy, Debug)]
 struct Asked {
@@ -221,9 +228,9 @@ pub struct Skin {
     firsts: [Firsts; TABLES],
     out: Option<Out>,
     asked: Option<Asked>,
-    /// The vertices needed when the device last had no memory for the outputs, and the frame it said so in: they
-    /// are asked for again when the need is another (and the pool has let the buffers given up go).
-    refused: Option<(u64, u32)>,
+    /// The need when the device last had no memory for the outputs, and the frame it said so in: they are asked for
+    /// again when the need is another (and the pool has let the buffers given up go).
+    refused: Option<(Need, u32)>,
     /// The device the buffers and the ranges are of.
     epoch: u32,
     /// The frame the kind last began.
@@ -727,8 +734,18 @@ impl Skin {
         }
     }
 
+    /// What the outputs must hold now.
+    fn need(&self) -> Need {
+        Need {
+            vertices: u64::from(self.ranges.end().max(1)) + u64::from(self.wanted),
+            entries: self.firsts[0].words.len().max(1) as u32,
+        }
+    }
+
     /// Once a frame, after the kernel: what the device said of the outputs asked for, and larger ones when the
-    /// live instances' vertices do not fit.
+    /// live instances' vertices do not fit, or the casters' tables are shorter than the instances' capacity (it
+    /// grows with no vertex more: shadows switched on in play). The tables are asked for alone, with the outputs
+    /// there are: more vertices wait for the ask after.
     fn look_after<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) {
         if let Some(asked) = self.asked {
             match frame.device.scope_take(asked.scope) {
@@ -743,9 +760,10 @@ impl Skin {
                 }
             }
         }
-        let capacity = self.capacity();
-        let need = u64::from(self.ranges.end().max(1)) + u64::from(self.wanted);
-        if self.wanted == 0 || self.asked.is_some() || need <= u64::from(capacity) {
+        let need = self.need();
+        let short = self.out.filter(|out| out.entries < need.entries);
+        let more = self.wanted != 0 && need.vertices > u64::from(self.capacity());
+        if self.asked.is_some() || !(more || short.is_some()) {
             return;
         }
         let number = frame.frame.settings.frame;
@@ -755,14 +773,19 @@ impl Skin {
         {
             return;
         }
-        let vertices = (need.next_power_of_two().max(u64::from(VERTICES_LEAST))).min(u64::from(OUT_VERTICES_MOST)) as u32;
-        if u64::from(vertices) < need {
+        let wide = need.vertices.next_power_of_two().max(u64::from(VERTICES_LEAST));
+        let vertices = match short {
+            Some(out) => out.capacity,
+            None => wide.min(u64::from(OUT_VERTICES_MOST)) as u32,
+        };
+        if short.is_none() && u64::from(vertices) < need.vertices {
             self.refused = Some((need, number));
+            let past = need.vertices;
             frame.frame.results.push_refused(
                 SKIN,
                 OUT_VERTICES_MOST,
                 format_args!(
-                    "skinned meshes draw their rest pose: {need} skin output vertices are past the {OUT_VERTICES_MOST} one buffer holds"
+                    "skinned meshes draw their rest pose: {past} skin output vertices are past the {OUT_VERTICES_MOST} one buffer holds"
                 ),
             );
             return;
@@ -773,17 +796,20 @@ impl Skin {
         if self.work.try_reserve(groups * WORK_WORDS).is_err() {
             return;
         }
-        let entries = self.firsts[0].words.len().max(1) as u32;
+        let entries = need.entries;
         let device = &mut *frame.device;
         // (with too many scopes waiting they are made without one, and taken as made)
         let scope = device.scope_open().unwrap_or(ScopeId::NULL);
         let usage = buffer_usage::STORAGE | buffer_usage::COPY_DST | buffer_usage::COPY_SRC;
-        let now = frame
-            .gpu
-            .buffer(device, Label::new("skin", "kernel", "now"), u64::from(vertices) * u64::from(SKIN_OUTPUT_STRIDE), usage);
-        let previous = frame
-            .gpu
-            .buffer(device, Label::new("skin", "kernel", "previous"), u64::from(vertices) * u64::from(PREVIOUS_STRIDE), usage);
+        let mut output = |name: &'static str, stride: u32| {
+            frame
+                .gpu
+                .buffer(device, Label::new("skin", "kernel", name), u64::from(vertices) * u64::from(stride), usage)
+        };
+        let (now, previous) = match short {
+            Some(out) => (Ok(out.now), Ok(out.previous)),
+            None => (output("now", SKIN_OUTPUT_STRIDE), output("previous", PREVIOUS_STRIDE)),
+        };
         // the casters' buffers keep their size: the ones there are, when there are
         let kept = self.out.filter(|out| out.entries == entries).map(|out| out.casters);
         let casters = match kept {
@@ -814,15 +840,17 @@ impl Skin {
             (now, previous, casters) => {
                 // refused at the call: what was made goes back, and the size is not asked for again
                 device.scope_forget(scope);
-                for buffer in [now, previous].into_iter().flatten() {
-                    frame.gpu.buffer_release(buffer);
+                if short.is_none() {
+                    for buffer in [now, previous].into_iter().flatten() {
+                        frame.gpu.buffer_release(buffer);
+                    }
                 }
                 if kept.is_none() {
                     for buffer in casters.into_iter().flatten() {
                         frame.gpu.buffer_release(buffer);
                     }
                 }
-                self.refuse(frame, vertices);
+                self.refuse(frame, vertices, short.is_some().then_some(entries));
             }
         }
     }
@@ -843,9 +871,11 @@ impl Skin {
     /// them), and the next frame draws from the new ones.
     fn adopt<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>, out: Out) {
         if let Some(old) = self.out {
+            // (the casters' tables alone are new: the outputs are the ones they were)
+            let same = old.now == out.now;
             let held = u64::from(self.ranges.end());
             let device = &mut *frame.device;
-            let mut copied = held == 0;
+            let mut copied = held == 0 || same;
             if !copied {
                 if let Ok(encoder) = device.encoder_begin(LABEL) {
                     let mut ok = true;
@@ -875,8 +905,10 @@ impl Skin {
                     slot.written = false;
                 }
             }
-            frame.gpu.buffer_release(old.now);
-            frame.gpu.buffer_release(old.previous);
+            if !same {
+                frame.gpu.buffer_release(old.now);
+                frame.gpu.buffer_release(old.previous);
+            }
             if old.casters != out.casters {
                 for buffer in old.casters {
                     frame.gpu.buffer_release(buffer);
@@ -892,19 +924,31 @@ impl Skin {
     /// The outputs the device had no memory for: given up, said once, and not asked for again while the need is
     /// the same.
     fn give_up<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>, out: Out) {
-        frame.gpu.buffer_release(out.now);
-        frame.gpu.buffer_release(out.previous);
+        let tables = self.out.is_some_and(|held| held.now == out.now);
+        if !tables {
+            frame.gpu.buffer_release(out.now);
+            frame.gpu.buffer_release(out.previous);
+        }
         if self.out.is_none_or(|held| held.casters != out.casters) {
             for buffer in out.casters {
                 frame.gpu.buffer_release(buffer);
             }
         }
-        self.refuse(frame, out.capacity);
+        self.refuse(frame, out.capacity, tables.then_some(out.entries));
     }
 
-    fn refuse<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>, vertices: u32) {
-        let need = u64::from(self.ranges.end().max(1)) + u64::from(self.wanted);
-        self.refused = Some((need, frame.frame.settings.frame));
+    /// `tables`: the casters' tables alone were asked for, of so many instances.
+    fn refuse<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>, vertices: u32, tables: Option<u32>) {
+        self.refused = Some((self.need(), frame.frame.settings.frame));
+        if let Some(entries) = tables {
+            let bytes = TABLES as u64 * u64::from(entries) * 4;
+            frame.frame.results.push_refused(
+                SKIN,
+                vertices,
+                format_args!("some skinned meshes cast their rest pose: the device has no memory for {bytes} bytes of caster tables"),
+            );
+            return;
+        }
         let bytes = u64::from(vertices) * u64::from(SKIN_OUTPUT_STRIDE + PREVIOUS_STRIDE);
         frame.frame.results.push_refused(
             SKIN,
@@ -1124,7 +1168,8 @@ impl Kind for Skin {
         else {
             return false;
         };
-        let room = self.firsts[which].words.len();
+        // (the buffer may still be the one of a smaller capacity, until the device answers for the new one)
+        let room = self.firsts[which].words.len().min(out.entries as usize);
         // (an entry under the base is none of the pass's: it keeps no record of it)
         let first = (range.first as usize).min(rows.len());
         let end = (first + range.count as usize).min(rows.len());
