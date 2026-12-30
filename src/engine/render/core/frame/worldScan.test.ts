@@ -14,6 +14,7 @@ import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Environment, Fog, Light, PostProcessing, ReflectionProbe } from "../../components";
 import { Graphics } from "../../Graphics";
+import { worldLightmaps } from "../../lightmaps/worldLightmaps";
 import { resolvePostEffects } from "../../postEffects";
 import { SCAN_EVERY, WorldScan, WorldWarnings } from "./worldScan";
 
@@ -337,14 +338,14 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
         expect(scanOnce().hasSaid("lightLayers")).toBe(false); // a disabled renderer is not drawn
       });
 
-      it("says lightmaps when a renderer draws with its scene's bake, and not without a bake entry", async () => {
+      it("says nothing of a renderer that draws with its scene's bake (task LM)", async () => {
         Graphics._apply("Low");
         const node = (id: string, components: object[]) => ({ id, name: id, components: [{ type: "engine.Transform", data: {} }, ...components] });
         const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
         const bake = { format: "myco.lightmaps@1", settings: {}, inputHash: "0123456789abcdef", atlases: [{ width: 64, height: 64, light: "light-0.png" }], renderers: { wall: { atlas: 0, scaleOffset: [0.5, 0.25, 0.5, 0] } } };
         Assets.addSource(
           Assets.fromObject({
-            "scenes/room.scene.json": { format: "myco.scene@5", nodes: [node("wall", [{ type: "engine.MeshRenderer", data: { mesh: "builtin:cube", contributeGI: false } }]), node("prop", [{ type: "engine.MeshRenderer", data: { mesh: "builtin:cube", contributeGI: true } }])] },
+            "scenes/room.scene.json": { format: "myco.scene@5", nodes: [node("wall", [{ type: "engine.MeshRenderer", data: { mesh: "builtin:cube", contributeGI: true } }]), node("prop", [{ type: "engine.MeshRenderer", data: { mesh: "builtin:cube", contributeGI: true } }])] },
             "scenes/room.lightmaps/lightmaps.json": bake,
             "scenes/room.lightmaps/light-0.png": png,
           }),
@@ -353,12 +354,10 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
         const warnings = new WorldWarnings();
         const scan = new WorldScan(warnings);
         scan.sync(World.require());
-        expect(warnings.hasSaid("lightmaps")).toBe(false); // the wall has an entry but no Contribute GI; the prop no entry
-        World.require()._componentsOfType(MeshRenderer).find((r) => r.node.name === "wall")!.contributeGI = true;
-        for (let i = 1; i < SCAN_EVERY; i++) scan.sync(World.require());
-        expect(warnings.hasSaid("lightmaps")).toBe(false); // between scans
-        scan.sync(World.require());
-        expect(lines("lightmaps")).toEqual(["[myco] the core frame does not draw lightmaps (baked lights still light at runtime) yet (task CM4); drawn without it."]);
+        const wall = World.require()._componentsOfType(MeshRenderer).find((r) => r.node.name === "wall")!;
+        expect(worldLightmaps(World.require()).slotsOf(wall)).not.toBeNull(); // it draws with its lightmap
+        for (let i = 1; i <= SCAN_EVERY; i++) scan.sync(World.require());
+        expect([warnings.saidKeys().filter((key) => /lightmap/i.test(key)), lines("lightmap")]).toEqual([[], []]);
       });
     });
 
