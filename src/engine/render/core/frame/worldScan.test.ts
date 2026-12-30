@@ -286,7 +286,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     });
 
     describe("lights the core lights differently", () => {
-      it("says nothing of a sun that casts shadows on a tier with shadows (its cascades are drawn, task D7'), and a lamp's still", () => {
+      it("says nothing of a sun that casts shadows on a tier with shadows (its cascades are drawn, task D7'), nor of a lamp's shadows (task D9s)", () => {
         Graphics._apply("High");
         Graphics.virtualShadows = false; // the cascades, not the virtual maps (their own row)
         try {
@@ -294,11 +294,13 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
           light("sun", { type: "directional", castShadows: true });
           const warnings = scanOnce();
           expect(warnings.saidKeys()).toEqual([]);
+          light("lamp", { type: "spot", castShadows: true });
+          light("bulb", { type: "point", castShadows: true });
+          // the lights themselves have their own rows
+          expect(scanOnce().saidKeys().filter((key) => key !== "localLights" && key !== "manyLights")).toEqual([]);
         } finally {
           Graphics.virtualShadows = true;
         }
-        light("lamp", { type: "spot", castShadows: true });
-        expect(scanOnce().hasSaid("localShadows")).toBe(true);
       });
 
       it("says a second enabled directional light once, in the table's words, and not one light, a point light or a disabled one", () => {
