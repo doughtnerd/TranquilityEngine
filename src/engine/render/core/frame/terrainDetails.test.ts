@@ -316,7 +316,7 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
     expect(materials.flags[g.material]! & MATERIAL_FLAGS.DOUBLE_SIDED).not.toBe(0);
     expect(materials.roughness[g.material]).toBeCloseTo(0.8, 6);
     expect(materials.metallic[g.material]).toBe(0);
-    expect(g.flags).toBe(TERRAIN_DETAIL_FLAGS.LIVE | TERRAIN_DETAIL_FLAGS.CASTS);
+    expect(g.flags).toBe(TERRAIN_DETAIL_FLAGS.LIVE | TERRAIN_DETAIL_FLAGS.CASTS | TERRAIN_DETAIL_FLAGS.KEEPS_NORMALS);
     expect(g.kind).toBe(0);
     expect(g.healthy).toEqual([1, 1, 1, 0]);
     expect(g.dry[0]).toBeCloseTo(0.2158, 3); // #808080, linear
@@ -344,6 +344,7 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
     expect(b.material).not.toBe(g.material);
     expect(materials.roughness[b.material]).toBeCloseTo(0.25, 6);
     expect(materials.flags[b.material]! & MATERIAL_FLAGS.DOUBLE_SIDED).not.toBe(0);
+    expect(b.flags).toBe(TERRAIN_DETAIL_FLAGS.LIVE | TERRAIN_DETAIL_FLAGS.KEEPS_NORMALS); // (the clump's normals, whatever draws it)
     expect(meshes.indexCount[b.mesh]).toBe(clump.indices.length);
     expect(said()).toEqual([]);
   });

@@ -90,7 +90,7 @@ fn the_chunks_compose_into_the_scene_templates_and_naga_takes_every_variant() {
             assert!(text.contains("    let kind = kind_vertex(&in);"), "{name} {variant:?}");
             assert!(text.contains("    kind_varyings(in, instance, &out);"), "{name} {variant:?}");
             assert!(text.contains("    kind_surface(in, front, &surface);"), "{name} {variant:?}");
-            assert!(text.contains("@location(13) @interpolate(flat) detail_tint: vec3f,"), "{name} {variant:?}");
+            assert!(text.contains("@location(13) @interpolate(flat) detail_tint: vec4f,"), "{name} {variant:?}");
             // the frame's records and the instances, in the vertex stage
             assert!(storage(&made, 2, 8) && storage(&made, 2, 9), "{name} {variant:?}: the two buffers");
             // a detail draws a mesh of the mesh table: its tangents are the mesh's stream
@@ -131,6 +131,31 @@ fn the_chunks_compose_into_both_caster_templates_and_naga_takes_every_variant() 
             assert!(!text.contains("fn kind_surface") && !text.contains("detail_tint"), "{}", template.name);
         }
     }
+}
+
+/// The plugin's clump has normals bent towards up, so that a blade is lit alike from both its sides (K77): the
+/// template turns a two-sided material's normal round on a back face, and the details turn it back for a row that
+/// keeps its mesh's normals, after the template made it and before anything is lit by it.
+#[test]
+fn a_row_that_keeps_its_normals_has_a_back_faces_turned_back() {
+    let hooks = hooks();
+    let turned_back = "    if (!front && in.detail_tint.w > 0.5) {
+        (*surface).normal = -(*surface).normal;
+        (*surface).geometric_normal = -(*surface).geometric_normal;
+    }
+";
+    for bits in SCENE_VARIANTS {
+        let text = render_shader::colour::compose_with(GeometryVariant::new(bits), &hooks).unwrap().into_text();
+        let two_sided = bits & GeometryVariant::TWO_SIDED != 0;
+        assert_eq!(text.matches(turned_back).count(), usize::from(two_sided), "{bits:#x}");
+        if two_sided {
+            let made = text.rfind("two_sided_normal(normal, front)").expect("the template's turn");
+            let called = text.rfind("kind_surface(in, front, &surface)").expect("the details' call");
+            assert!(made < called, "{bits:#x}: turned back after it was turned");
+        }
+    }
+    // the flag is the row's, handed whole with the tint
+    assert!(function(SCENE, "kind_varyings").contains("f32(detail_frame[detail.record + DETAIL_ROW_KEEPS_NORMALS])"));
 }
 
 /// A shadow is cast by the grass that is seen, and the frame before's position is this frame's function with the

@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0xc2957da5u
+#define RENDER_ABI_VERSION 0x69e90505u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -1546,6 +1546,12 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_TERRAIN_DETAIL_FLAGS_LIVE 0x1u
 /** Its instances cast shadows (the detail kind's `castShadows`). */
 #define RENDER_TERRAIN_DETAIL_FLAGS_CASTS 0x2u
+/**
+ * Revision 14, amended (the register's K77). A back face is lit by the mesh's own normal, not by the normal
+ * turned round: the plugin's grass clump, whose normals are bent towards up so that a blade is lit alike
+ * from both its sides.
+ */
+#define RENDER_TERRAIN_DETAIL_FLAGS_KEEPS_NORMALS 0x4u
 
 /** Revision 11 (tasks D5a, D21?; ruling R99). Bits of `Lightmap.flags`. */
 /** The row holds a lightmap atlas. */
@@ -8635,7 +8641,7 @@ typedef uint8_t RenderTerrainDetailDirty;
 #define RENDER_TERRAIN_DETAIL_COL_GEN_HEAT RENDER_HEAT_COLD
 #define RENDER_TERRAIN_DETAIL_COL_GEN_CHECK_OFFSET 1008u
 typedef uint16_t RenderTerrainDetailGen;
-/** Bit set of `terrain_detail_flags`: live, casts. */
+/** Bit set of `terrain_detail_flags`: live, casts, keeps its normals. */
 /*   hot, written by ts, read by: terrain; dirty group: ALL. */
 #define RENDER_TERRAIN_DETAIL_COL_FLAGS 2u
 #define RENDER_TERRAIN_DETAIL_COL_FLAGS_TYPE RENDER_SCALAR_U16

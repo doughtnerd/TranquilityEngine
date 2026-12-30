@@ -123,6 +123,8 @@ fn a_view_draws_a_row_in_one_instanced_draw_a_submesh_over_its_slots() {
         // its own columns of revision 13: the kind's sway, the tier's density, the mesh's height
         let kind = [DETAIL_ROW_SWAY, DETAIL_ROW_DENSITY, DETAIL_ROW_HEIGHT].map(|w| f32::from_bits(word(w)[0]));
         assert_eq!(kind, chunk.kind, "row {at}");
+        // the near row alone keeps its mesh's normals on a back face (K77)
+        assert_eq!(word(DETAIL_ROW_KEEPS_NORMALS)[0], u32::from(at == NEAR), "row {at}");
     }
     assert_eq!(words.len(), DETAIL_FRAME_WORDS + 4 * DETAIL_ROW_WORDS, "the header and the rows up to the third");
     assert_eq!(details(&kinds).plan().drawn(), (3, 9), "three rows, nine instances before the fade");

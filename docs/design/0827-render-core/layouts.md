@@ -13,7 +13,8 @@ yet): `ABI_VERSION` `0xffbc4a4b`; then to **layout revision 10** by milestone CM
 `ABI_VERSION` `0x3ea29ab8`, amended in place by CM3's fix round 3 (the packet flag `NEW_PAGE`; nothing shipped
 revision 12 yet): `ABI_VERSION` `0x634ed689`; then to **layout revision 13** by milestone CM3's seam S0j
 (section 24): `ABI_VERSION` `0xdf9e2d41`; then to **layout revision 14** by milestone CM3's seam S0k (section 25):
-`ABI_VERSION` `0xc2957da5`.
+`ABI_VERSION` `0xc2957da5`, amended in place after run 1 on a GPU (the detail flag `KEEPS_NORMALS`; nothing shipped
+revision 14 yet): `ABI_VERSION` `0x69e90505`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -1509,6 +1510,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 |---|---|---|---|
 | 0 | `LIVE` | `0x1` | 11 |
 | 1 | `CASTS` | `0x2` | 11 |
+| 2 | `KEEPS_NORMALS` | `0x4` | 14 |
 
 ### `lightmap_flags`
 
@@ -4879,6 +4881,13 @@ given back. The buffers are the boundary's, not the core's: `render-wasm`'s inst
 word after the core has filled the record (`diagnostics`, `exports/buffers.rs`); a core without that boundary
 (`render_core::results::diagnostics`) leaves it 0, and so does the page-side module (`render-page`), which has no
 device. A buffer of a device since replaced died with it and is not counted.
+
+**Amended in place: a detail that keeps its normals (K77).** One bit, `terrain_detail_flags::KEEPS_NORMALS`, takes
+the revision to `ABI_VERSION` `0x69e90505`. A two-sided material's normal is turned round on a back face. The
+plugin's grass clump has normals bent towards up so that a blade is lit alike from both its sides, and turned round
+they point into the ground: the core drew every blade seen from behind near black. The host sets the bit for the
+clump's rows, whatever material they name; the record's last word carries it (`DETAIL_ROW_KEEPS_NORMALS`), and the
+details' surface chunk turns the normal back.
 
 **The clusters' two words stay unnamed.** `reserved_kinds[0]` and `[1]` are still the clusters' shadow counters
 (section 18, section 22), read by index as before, at the offsets they had: naming them would have changed files

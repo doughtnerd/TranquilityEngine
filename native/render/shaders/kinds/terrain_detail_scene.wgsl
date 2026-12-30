@@ -38,8 +38,9 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
 }
 
 // The details' own varying (`terrain_detail_varyings.wgsl`): the instance's tint, between its kind's healthy and
-// dry colours by the instance's noise.
+// dry colours by the instance's noise, and whether its mesh's normals are kept on a back face.
 fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>) {
     let detail = detail_instance(in.instance);
-    (*out).detail_tint = mix(detail_vec3(detail.record + DETAIL_ROW_HEALTHY), detail_vec3(detail.record + DETAIL_ROW_DRY), detail.noise);
+    let tint = mix(detail_vec3(detail.record + DETAIL_ROW_HEALTHY), detail_vec3(detail.record + DETAIL_ROW_DRY), detail.noise);
+    (*out).detail_tint = vec4f(tint, f32(detail_frame[detail.record + DETAIL_ROW_KEEPS_NORMALS]));
 }

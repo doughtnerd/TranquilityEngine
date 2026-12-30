@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0xc2957da5;
+export const ABI_VERSION = 0x69e90505;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -1687,6 +1687,12 @@ export const TERRAIN_DETAIL_FLAGS = {
   LIVE: 0x1,
   /** Its instances cast shadows (the detail kind's `castShadows`). */
   CASTS: 0x2,
+  /**
+   * Revision 14, amended (the register's K77). A back face is lit by the mesh's own normal, not by the normal
+   * turned round: the plugin's grass clump, whose normals are bent towards up so that a blade is lit alike
+   * from both its sides.
+   */
+  KEEPS_NORMALS: 0x4,
 } as const;
 
 /** Revision 11 (tasks D5a, D21′; ruling R99). Bits of `Lightmap.flags`. */
@@ -4867,7 +4873,7 @@ export const TERRAIN_DETAIL = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
-    /** Bit set of `terrain_detail_flags`: live, casts. */
+    /** Bit set of `terrain_detail_flags`: live, casts, keeps its normals. */
     { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["terrain"] },
     /** Its terrain, a row of the terrain table. */
     { name: "terrain", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["terrain"] },

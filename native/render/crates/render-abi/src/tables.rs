@@ -191,6 +191,7 @@
 //! - **What the core holds, named:** `Diagnostics.meshes_held` and `textures_live`, the words 2 and 3 of
 //!   `reserved_kinds` that wave 3's fix round gave those counts (K63), where they were; and `buffers_live`,
 //!   appended: the host's buffers, which the wasm instance holds and no spare word was left for.
+//! - Amended in place before anything shipped it: the bit `terrain_detail_flags::KEEPS_NORMALS` (K77).
 //!
 //! Every field of revision 13 keeps its name, place and meaning; `FrameSettings.reserved` is two words shorter and
 //! `Diagnostics.reserved_kinds` is its first two words (the clusters' shadow counters, ruling R141, read by index as
@@ -941,6 +942,10 @@ wire_flags! {
         LIVE = 0;
         /// Its instances cast shadows (the detail kind's `castShadows`).
         CASTS = 1;
+        /// Revision 14, amended (the register's K77). A back face is lit by the mesh's own normal, not by the normal
+        /// turned round: the plugin's grass clump, whose normals are bent towards up so that a blade is lit alike
+        /// from both its sides.
+        KEEPS_NORMALS = 2;
     }
 }
 
@@ -2865,7 +2870,7 @@ wire_columns! {
     /// chunk's instances of a kind, which Babylon draws as one instance buffer, `detailField.ts`), placed on the CPU.
     /// `Capacities.terrain_details` rows.
     pub table TerrainDetail: family(RENDER, RENDER_VERSION), id(30), rows(u32), align(16) {
-        /// Bit set of `terrain_detail_flags`: live, casts.
+        /// Bit set of `terrain_detail_flags`: live, casts, keeps its normals.
         hot   flags:          u16       @ Ts, loop(terrain), group(ALL);
         /// Its terrain, a row of the terrain table.
         hot   terrain:        u32       @ Ts, loop(terrain), group(ALL);

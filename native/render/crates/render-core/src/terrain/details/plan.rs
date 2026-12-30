@@ -413,6 +413,7 @@ impl Plan {
             words[DETAIL_ROW_SWAY] = sway[row].to_bits();
             words[DETAIL_ROW_DENSITY] = density[row].to_bits();
             words[DETAIL_ROW_HEIGHT] = mesh_height[row].to_bits();
+            words[DETAIL_ROW_KEEPS_NORMALS] = u32::from(flags[row] & terrain_detail_flags::KEEPS_NORMALS != 0);
             self.instances = self.instances.saturating_add(count[row]);
             self.rows.push(Row {
                 row: row as u32,

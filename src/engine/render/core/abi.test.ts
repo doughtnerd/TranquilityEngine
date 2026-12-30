@@ -81,11 +81,11 @@ describe("the version check (api-and-models.md section 4.3)", () => {
     // what a module built before revision 14 answers from `abi_version()` (`layouts.md` section 24; 0x634ed689 was
     // revision 12's)
     const revision13 = 0xdf9e2d41;
-    expect(ABI_VERSION).toBe(0xc2957da5);
-    expect(() => checkAbiVersion(revision13)).toThrow("the module reports ABI 0xdf9e2d41, this engine was generated for ABI 0xc2957da5");
+    expect(ABI_VERSION).toBe(0x69e90505);
+    expect(() => checkAbiVersion(revision13)).toThrow("the module reports ABI 0xdf9e2d41, this engine was generated for ABI 0x69e90505");
     expect(() => checkAbiVersion(revision13 | 0)).toThrow("npm run build:render");
     // and a revision 14 module against a host generated for revision 13
-    expect(() => checkAbiVersion(ABI_VERSION, revision13)).toThrow("the module reports ABI 0xc2957da5");
+    expect(() => checkAbiVersion(ABI_VERSION, revision13)).toThrow("the module reports ABI 0x69e90505");
   });
 });
 

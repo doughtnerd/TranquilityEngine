@@ -137,7 +137,8 @@ impl Details {
             materials: 2,
         };
         let chunks = [
-            chunk(casts, [-4.0, 0.0, -4.0, 4.0, 1.0, 4.0], 40.0, 2, 3),
+            // (the near row's mesh is the plugin's clump, as the host flags it)
+            chunk(casts | terrain_detail_flags::KEEPS_NORMALS, [-4.0, 0.0, -4.0, 4.0, 1.0, 4.0], 40.0, 2, 3),
             chunk(casts, [30.0, 0.0, 40.0, 38.0, 1.0, 48.0], 40.0, 6, 2),
             chunk(terrain_detail_flags::LIVE, [18.0, 0.0, -2.0, 22.0, 1.0, 2.0], 100.0, 9, 4),
         ];

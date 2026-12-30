@@ -25,7 +25,8 @@
  * buffer. `bounds` is the world's: the chunk's box, in the terrain's own space, through the terrain's matrix.
  *
  * **Meshes and materials.** `builtin:grass` is the plugin's clump, one mesh row a core, drawn two-sided with its
- * vertex colours over a rough white surface unless the kind names a material (as `babylon/terrain/detailDrawing.ts`).
+ * vertex colours over a rough white surface unless the kind names a material (as `babylon/terrain/detailDrawing.ts`),
+ * and lit by its own normals from both sides, whatever the material (`TERRAIN_DETAIL_FLAGS.KEEPS_NORMALS`).
  * Any other mesh reference is resolved as a MeshRenderer's (`meshesIfLoaded`; its hidden meshes left out), with the
  * materials a MeshRenderer of it would draw (the slot rule, `materialRows.ts`). Kinds that name the same mesh and
  * material share the rows. These mesh rows are the details' own: a model a MeshRenderer draws too has its bytes with
@@ -788,7 +789,9 @@ export class TerrainDetailRows {
     if (row === 0) return;
     const t = host.table(TERRAIN_DETAIL);
     const owner = chunk.owner, kind = chunk.kind.kind, source = chunk.kind.source;
-    t.flags[row] = live && owner.shows ? TERRAIN_DETAIL_FLAGS.LIVE | (kind.castShadows ? TERRAIN_DETAIL_FLAGS.CASTS : 0) : 0;
+    // The clump's normals are bent towards up, to light a blade alike from both its sides: never turned round (K77).
+    const kept = source.grass ? TERRAIN_DETAIL_FLAGS.KEEPS_NORMALS : 0;
+    t.flags[row] = live && owner.shows ? TERRAIN_DETAIL_FLAGS.LIVE | (kind.castShadows ? TERRAIN_DETAIL_FLAGS.CASTS : 0) | kept : 0;
     t.terrain[row] = owner.terrain?.row ?? 0;
     // The chunk's box grown by what an instance reaches when tilted or swaying (`detailDrawing.ts`' `upload`), in the
     // terrain's own space; then the world's box of its eight corners through the terrain's matrix.

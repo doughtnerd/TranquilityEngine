@@ -60,6 +60,8 @@ pub const DETAIL_ROW_DISTANCE: usize = 19;
 pub const DETAIL_ROW_SWAY: usize = 20;
 pub const DETAIL_ROW_DENSITY: usize = 21;
 pub const DETAIL_ROW_HEIGHT: usize = 22;
+/// 1 where a back face is lit by the mesh's own normal (`terrain_detail_flags::KEEPS_NORMALS`), else 0.
+pub const DETAIL_ROW_KEEPS_NORMALS: usize = 23;
 pub const DETAIL_ROW_WORDS: usize = 24;
 
 /// A slot's bytes: the layout's (`TERRAIN_DETAIL_SLOT_BYTES`), and its words.

@@ -374,6 +374,8 @@ const BITS: &[(u32, &str, &str, u32)] = &[
     (6, "patch_stitch", "POS_Z", 0x8),
     (6, "terrain_detail_flags", "LIVE", 0x1),
     (6, "terrain_detail_flags", "CASTS", 0x2),
+    // (revision 14, amended in place: the register's K77)
+    (6, "terrain_detail_flags", "KEEPS_NORMALS", 0x4),
     (9, "lightmap_flags", "LIVE", 0x1),
     (9, "lightmap_flags", "DIRECTIONAL", 0x2),
     (9, "lightmap_flags", "POINT", 0x4),
