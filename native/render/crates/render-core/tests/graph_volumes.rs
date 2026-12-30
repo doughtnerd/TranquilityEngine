@@ -271,8 +271,8 @@ fn no_pass_draws_into_a_volume_copies_its_layers_or_multisamples_it() {
         graph
             .add_pass("kernel")
             .work(PassWork::Compute)
-            .create(CHAIN, volume.samples(4))
-            .storage_write(CHAIN);
+            .create(CHAIN, volume.samples(4).persistent())
+            .sample(CHAIN);
     });
     assert_eq!(sampled, GraphErrorKind::BadSamples);
 }
