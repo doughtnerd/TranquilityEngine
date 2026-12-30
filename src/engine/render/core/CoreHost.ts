@@ -279,8 +279,8 @@ export interface FrameClock {
   readonly time: number;
   /**
    * The fade clock, in seconds: what an LOD crossfade the core selects advances by (K68). A surface that draws a
-   * World with the core gives the visibility service's clock (`visibility/service.ts`: the World's real time, a 60th
-   * of a second for a frame it did not move in), as `frame/CoreSurface.ts` and `worker/WorkerSurface.ts` do. It
+   * World with the core counts it itself, once a frame drawn (the World's real time, a 60th of a second for a frame it
+   * did not move in), as `frame/CoreSurface.ts` (which says why not the visibility service's) and `worker/WorkerSurface.ts` do. It
    * starts at 0 and only grows. Unset (or negative): the settings' `time` as the feeds leave it
    * (`FrameInputs.fadeTime`).
    */

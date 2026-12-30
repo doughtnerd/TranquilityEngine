@@ -118,7 +118,9 @@ type Framed = Extract<FromWorker, { type: "framed" }>;
 /**
  * A worker surface's own part of its diagnostics (`RenderDiagnostics.features.coreWorker`): the worker's last answer and
  * the pacing. `counters`, `stagesUs` and `passUs` (`coreReport.ts`) are the worker core's as of that answer; absent
- * before the first.
+ * before the first. A worker started in place of another has answered nothing yet: until it does they are absent again,
+ * and what is of the last frame (`views` to `status`, the worker's times) reads as before the first. What is counted
+ * since the surface started goes on, with `presented` and its age.
  */
 export interface CoreWorkerDiagnostics extends Partial<CoreReport> {
   /** Packets the worker took (answered), since the surface started. */
@@ -236,6 +238,8 @@ const DISPOSE_WAIT_MS = 1_000;
  * refuses its canvas or its size (`WorkerCore.NOT_SHOWN`).
  */
 const OK = 0, NOT_RUN = -1, NOT_SHOWN = 8;
+/** What is of a worker's last frame in {@link CoreWorkerDiagnostics}, of a worker that has answered none. */
+const NO_ANSWER = { views: 0, ranges: 0, instances: 0, status: NOT_RUN, workerMs: 0, queuedMs: 0, gpuDoneMs: 0 };
 /** Packet buffers kept for reuse. */
 const POOLED = MAX_FRAMES_IN_FLIGHT + 1;
 /** A game World in the worker has no renderer policy to steer. */
@@ -337,7 +341,7 @@ export class WorkerSurface implements RenderSurface {
   private counters: Framed["counters"] | null = null;
   private stagesUs: Framed["stagesUs"] | null = null;
   private passUs = 0;
-  private readonly answered = { frames: 0, resyncs: 0, views: 0, ranges: 0, instances: 0, status: NOT_RUN, workerMs: 0, queuedMs: 0, gpuDoneMs: 0 };
+  private readonly answered = { frames: 0, resyncs: 0, ...NO_ANSWER };
   private syncBegan = -1;
   private syncMs = 0;
   private frameMs = 0;
@@ -516,17 +520,39 @@ export class WorkerSurface implements RenderSurface {
     void this.relaunch(reason).finally(() => (this.restarting = false));
   }
 
-  /** Terminates the worker at once, without asking it to let go (it is dead or hung), and drops what it had in flight. */
+  /**
+   * Terminates the worker at once, without asking it to let go (it is dead or hung), drops what it had in flight and
+   * forgets what it answered: the next one has answered nothing.
+   */
   private killWorker(): void {
     const worker = this.worker;
     this.worker = null;
     this.presenting = false;
     this.pacer.dropInFlight();
+    this.forgetAnswers();
     if (!worker) return;
     worker.onmessage = null;
     worker.onerror = null;
     worker.onmessageerror = null;
     worker.terminate();
+  }
+
+  /**
+   * What the surface keeps of a worker's last answer, as before the first. Not what is counted over the surface's
+   * workers (`frames`, `resyncs`; the pipelines and shaders made since the last frame built, which were made), nor the
+   * statuses already said on the console.
+   */
+  private forgetAnswers(): void {
+    Object.assign(this.answered, NO_ANSWER);
+    this.counters = null;
+    this.stagesUs = null;
+    this.passUs = 0;
+    this.draws = null;
+    this.drawCalls = 0;
+    this.triangles = 0;
+    this.gpuMs = NaN;
+    this.passMs = null;
+    this.drawListsMs = 0;
   }
 
   /**
@@ -937,12 +963,10 @@ export class WorkerSurface implements RenderSurface {
     s.drawListsMs = this.drawListsMs;
     s.pipelinesMade = this.pipelinesMade;
     s.shadersMade = this.shadersMade;
-    const drawn = this.counters;
-    if (drawn) {
-      s.clusterInstances = drawn.clusterInstances;
-      s.clusters = drawn.clusters;
-      s.clusterTriangles = drawn.clusterTriangles;
-    }
+    const drawn = this.counters; // (none before a worker's first answer: 0, not the last worker's)
+    s.clusterInstances = drawn ? drawn.clusterInstances : 0;
+    s.clusters = drawn ? drawn.clusters : 0;
+    s.clusterTriangles = drawn ? drawn.clusterTriangles : 0;
     this.pipelinesMade = this.shadersMade = 0;
     s.coreSeamMs = 0;
     s.backend = "webgpu";

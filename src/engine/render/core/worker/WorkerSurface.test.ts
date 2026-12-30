@@ -1177,6 +1177,37 @@ describe("the core frame in a worker: a worker that dies or hangs (W5′)", { ti
     expect(error).not.toHaveBeenCalled();
   });
 
+  it("a new worker that has answered no frame yet: the core's report is not the dead worker's (R156)", async () => {
+    const world = World.require();
+    scene();
+    const { s, workers } = spawning(world, () => new FakeWorker());
+    expect(await s.started).toBe(true);
+    await frames(s, world, 2);
+    expect(pacing(s)).toHaveProperty("counters");
+    expect(pacing(s)).toMatchObject({ frames: 2, status: STATUS_OK, views: 2, instances: 6, presented: 2 });
+    expect(s.diagnostics().draws, "the draws the first worker's core logged").not.toBeUndefined();
+    await frames(s, world, 1);
+    const stats = Graphics.frameStats;
+    expect(stats.drawCalls).toBeGreaterThan(0);
+
+    workers[0]!.onerror!({ message: "RangeError: out of memory" });
+    await settle();
+    expect(workers).toHaveLength(2);
+    expect(workers[1]!.sentIds).toEqual([]); // no frame was sent to it, so none was answered
+    for (const field of ["counters", "stagesUs", "passUs"]) expect(pacing(s)).not.toHaveProperty(field);
+    // nor what its last frame drew and took: as before the first answer; what counts since the surface started stays
+    const none = { status: -1, views: 0, ranges: 0, instances: 0, workerMs: 0, queuedMs: 0, gpuDoneMs: 0 };
+    expect(pacing(s)).toMatchObject({ ...none, frames: 3, restarts: 1, presented: 3 });
+    expect(s.diagnostics().draws).toBeUndefined();
+
+    // the first frame built for it: `Graphics.frameStats` has nothing the dead worker counted
+    await frames(s, world, 1);
+    expect(workers[1]!.sentIds).toEqual([4]);
+    expect([stats.drawCalls, stats.triangles]).toEqual([0, 0]);
+    expect(pacing(s)).toHaveProperty("counters"); // and its answer is the report
+    expect(pacing(s)).toMatchObject({ status: STATUS_OK, views: 2, instances: 6, presented: 4 });
+  });
+
   /** A surface whose first worker's GPU never says it is done, with its two frames in flight and unanswered. */
   async function stuckSurface(world: World): Promise<{ s: WorkerSurface; workers: FakeWorker[] }> {
     scene();
