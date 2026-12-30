@@ -61,6 +61,12 @@ export const cameraNode = (camera = CAMERA, post = {}) => node("camera", [{ type
 /** No image-based light: an Environment with no map at intensity 0 turns the studio room off (basic3d's README). */
 export const noEnvironment = () => node("environment", [{ type: "engine.Environment", data: { map: "", intensity: 0, skybox: false } }]);
 
+/**
+ * A Light that lights nothing (1 m of range, 50 m under the floor), for a scene lit by something else alone: a World
+ * with no Light gets the default rig's sun and ambient light (ADR 0277), which one Light of any kind turns off.
+ */
+export const noDefaultLights = () => lightNode("no-default-lights", { type: "point", intensity: 1, range: 1 }, { position: [0, -50, 0] });
+
 /** A Light's node: `data` its fields, `at` its position, and either `rotation` or `towards`, the way it shines. */
 export const lightNode = (name, data, { position, rotation, towards, layer } = {}) => node(name, [{ type: "engine.Light", data }], { position, rotation: towards ? aimAt(towards) : rotation, layer });
 

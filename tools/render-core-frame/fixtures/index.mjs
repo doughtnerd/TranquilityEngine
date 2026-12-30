@@ -60,6 +60,8 @@ export const FIXTURES = Object.freeze({
   lodfade3d: Object.freeze({ readme: "a mesh level fading to another, and a streamed cell with its HLOD proxy, both held (X7)", sets: ["shadows", "geometry", "colour"], sequence: NO_SEQUENCE, tier: "Fading", kind: lodfade3d }),
   lights3d: Object.freeze({ readme: "200 point and spot lights with no shadow: the light clusters (H8)", sets: ["colour"], kind: null }),
   localshadows3d: Object.freeze({ readme: "a point light and two spots whose shadows are on screen (H8)", sets: ["shadows"], sequence: ["drawn", "enter", "restore", "restore", "restore", "next", "still", "settled"], tier: "LocalShadows", kind: null, reference: "scenes/main.scene.json" }),
+  environment3d: Object.freeze({ readme: "balls by metal and roughness under a turned .hdr map (H8)", sets: ["colour"], kind: null }),
+  environmentexr3d: Object.freeze({ readme: "environment3d with the same map in an .exr (H8)", sets: ["colour"], kind: null }),
 });
 
 /**
