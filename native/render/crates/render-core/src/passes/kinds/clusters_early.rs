@@ -746,6 +746,7 @@ impl ClustersEarly {
             repeats: &repeats[..count],
             rows: [0; 4],
             given: &[],
+            first: 0,
         };
         self.shadow_walk.setup(&SHADOW_WALK, setup, &args);
         self.shadow_cut.setup(&SHADOW_CUT, setup, &args);
@@ -1474,6 +1475,7 @@ impl Kind for ClustersEarly {
             repeats: &repeats[..self.plan.view_count],
             rows: [0; 4],
             given: &[],
+            first: 0,
         };
         self.walk.setup(&WALK, setup, &args);
         self.cut.setup(&CUT, setup, &args);

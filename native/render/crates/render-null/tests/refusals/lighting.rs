@@ -190,7 +190,7 @@ fn an_r8unorm_volume_is_written_by_a_kernel_on_a_device_with_the_first_tier_of_f
     let shader = stage.device.shader_create(&shader).unwrap();
     let pipeline = stage
         .device
-        .compute_pipeline_create(&ComputePipelineDesc {
+        .compute_pipeline_request(&ComputePipelineDesc {
             label: "field",
             shader,
             entry: "main",

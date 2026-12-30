@@ -335,6 +335,7 @@ impl Kind for ClustersLate {
             repeats: &repeats[..views],
             rows: [0; 4],
             given: &[],
+            first: 0,
         };
         self.walk.setup(&WALK, setup, &args);
         self.cut.setup(&CUT, setup, &args);

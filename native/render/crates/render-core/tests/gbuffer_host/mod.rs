@@ -643,6 +643,8 @@ pub struct Watched {
     pub writes: Vec<(BufferId, u64, Vec<u8>)>,
     /// Every shader module made, with the text the device was given for it.
     pub shaders: Vec<(ShaderId, String)>,
+    /// Every sampler made, with how it filters across texels and between levels, and the last level it reads.
+    pub samplers: Vec<(SamplerId, [render_device::FilterMode; 2], f32)>,
     /// Every bind group layout made, with the label and the entries the device was given for it.
     pub layouts: Vec<(BindGroupLayoutId, String, Vec<render_device::BindGroupLayoutEntry>)>,
     /// While set, every buffer write is refused (nothing written).
@@ -668,6 +670,7 @@ impl Watched {
             lit: Vec::new(),
             writes: Vec::new(),
             shaders: Vec::new(),
+            samplers: Vec::new(),
             layouts: Vec::new(),
             refuse_writes: false,
             lose_pipelines: false,
@@ -795,7 +798,11 @@ impl Device for Watched {
         quiet(|| self.inner.texture_destroy(texture))
     }
     fn sampler_create(&mut self, desc: &SamplerDesc<'_>) -> DeviceResult<SamplerId> {
-        quiet(|| self.inner.sampler_create(desc))
+        quiet(|| {
+            let sampler = self.inner.sampler_create(desc)?;
+            self.samplers.push((sampler, [desc.mag, desc.mip], desc.lod_max));
+            Ok(sampler)
+        })
     }
     fn sampler_destroy(&mut self, sampler: SamplerId) {
         quiet(|| self.inner.sampler_destroy(sampler))

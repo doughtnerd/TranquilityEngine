@@ -131,10 +131,10 @@
 //! buffer the frame holds: when a later frame no longer declares it and the pool destroys it before the answer is
 //! taken, the device drops the readback.
 //!
-//! **Room** (CM3, seam S0b). A frame declares up to [`MAX_RESOURCES`] resources, 256, textures and buffers together
+//! **Room** (CM3, seam S0b; CM4, seam S4). A frame declares up to [`MAX_RESOURCES`] resources, 384, textures and buffers together
 //! (it was 64, the bits of the one `u64` the cull kept its set of resources in, and the shared targets, the shadow
 //! maps and six cameras' own targets used 62 of them). The set is as wide as the room now (`pass_set.rs`). The GPU
-//! context's pools hold 96 textures and 64 buffers without growing ([`crate::gpu::TEXTURE_SLOTS`],
+//! context's pools hold 182 textures and 212 buffers without growing ([`crate::gpu::TEXTURE_SLOTS`],
 //! [`crate::gpu::BUFFER_SLOTS`]); a frame that holds more grows them once, in the frame that first does, and a
 //! steady frame still makes and allocates nothing.
 //!
@@ -278,14 +278,16 @@ use pass_set::PassSet;
 pub const MAX_PASSES: usize = 256;
 // A pass is a `u16` index ([`PassId`], whose `u16::MAX` is no pass), and so is a resource in the compiler's columns.
 const _: () = assert!(MAX_PASSES < u16::MAX as usize && MAX_RESOURCES < u16::MAX as usize);
-/// The resources a frame declares at most, textures and buffers together (CM3, seam S0b: 64 before, the width of
-/// the set the cull kept them in). The compiler keeps sets of resources as the bits of four words (`pass_set.rs`);
-/// the GPU context's pools hold fewer without growing (the module's notes, "Room").
-pub const MAX_RESOURCES: usize = 256;
+/// The resources a frame declares at most, textures and buffers together: 256 since CM3's seam S0b, and raised by
+/// CM4's S4 for the kernel modules, which make some 210 for four views (`kernels::room`). The compiler keeps sets of
+/// resources as the bits of six words (`pass_set.rs`); the GPU context's pools hold fewer without growing (the
+/// module's notes, "Room").
+pub const MAX_RESOURCES: usize = 384;
 /// The accesses (attachments and reads) a frame declares at most, over every pass. Sized for a frame of
 /// [`MAX_PASSES`] shadow rows: a layer's restore, draw and save declare about seven between them, so a tier's first
-/// frame on Ultra (64 layers) and the scene's passes with their own target sets come to several hundred.
-pub const MAX_ACCESSES: usize = 1024;
+/// frame on Ultra (64 layers) and the scene's passes with their own target sets come to several hundred; the kernel
+/// modules' chains declare some 260 a view (CM4, seam S4; 1024 before).
+pub const MAX_ACCESSES: usize = 2048;
 /// The colour attachments of one pass at most (WebGPU's `maxColorAttachments`).
 pub const MAX_COLOUR_ATTACHMENTS: usize = 8;
 
@@ -482,6 +484,9 @@ pub struct ReadView {
     pub sub: Subresource,
     /// The view of the instance it samples ([`PassBuilder::view`]; 0, the frame's, unless a view has its own).
     pub view: u16,
+    /// Whether it is the frame before's object of a history resource, asked for by name
+    /// ([`PassBuilder::access_before`]).
+    pub before: bool,
 }
 
 /// What a pass uses as a storage texture or in a copy: the resource's name, how, its texture (with the view of the
@@ -512,6 +517,8 @@ pub struct BufferUse {
     pub offset: u64,
     pub bytes: u64,
     pub view: u16,
+    /// As [`ReadView::before`].
+    pub before: bool,
 }
 
 /// The passes one part of the frame declared ([`GraphState::mark`], [`GraphState::since`]): a pass module's
@@ -883,6 +890,16 @@ impl GraphState {
         self.held_of(name, 0)
             .and_then(Held::buffers)
             .map(|(_, previous)| previous)
+    }
+
+    /// Which object of the GPU context view `view`'s instance of `name` is this frame, after [`compile`]: a number that
+    /// is another whenever the object is (a new device, a new size, one given back and made again). `None` for a
+    /// resource no pass that runs uses.
+    pub(crate) fn object_in(&self, name: &str, view: u16) -> Option<(u32, u32)> {
+        self.held_of(name, view).map(|held| match held.object {
+            Object::Texture { now, .. } => (now.slot, now.generation),
+            Object::Buffer { now, .. } => (now.slot, now.generation),
+        })
     }
 
     /// Where the passes declared so far this frame end: what a part of the frame (the dispatcher, around a pass

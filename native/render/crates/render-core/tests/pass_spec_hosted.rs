@@ -14,7 +14,7 @@ use render_core::graph::spec::host::{
     self, HostBinding, HostDispatch, HostPassDesc, HostPasses, HostStep, HostTarget, HOST_KEYS,
     HOST_PASSES,
 };
-use render_core::graph::spec::{Bind, Given, Work};
+use render_core::graph::spec::{Bind, Binding, Given, Work};
 use render_core::passes::kinds::{And, BuiltIn, Kinds};
 use render_core::pipeline::keys::Pass;
 use render_core::Status;
@@ -249,10 +249,7 @@ fn a_pass_that_is_not_valid_is_refused_when_it_is_declared() {
     ];
     assert_eq!(passes.declare(&HostPassDesc { bindings: &unordered, ..good }), bad);
     let sampler = [HostBinding {
-        bind: Bind::Sampler {
-            filter: render_device::FilterMode::Nearest,
-            compare: None,
-        },
+        bind: Binding::sampler(0, render_device::FilterMode::Nearest, None).bind,
         ..bindings[0]
     }];
     assert_eq!(passes.declare(&HostPassDesc { bindings: &sampler, ..good }), bad);

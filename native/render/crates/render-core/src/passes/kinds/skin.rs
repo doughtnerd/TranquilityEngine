@@ -1061,6 +1061,7 @@ impl Kind for Skin {
                     given(out.now, SKIN_OUTPUT_STRIDE),
                     given(out.previous, PREVIOUS_STRIDE),
                 ],
+                first: 0,
             },
         );
         self.kernel = status == Status::Ok;

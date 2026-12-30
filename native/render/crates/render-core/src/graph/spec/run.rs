@@ -26,20 +26,17 @@ use alloc::vec::Vec;
 
 use render_abi::Status;
 use render_device::{
-    ComputeCommand, ComputePassDesc, ComputePipelineDesc, Device, DeviceError, EncoderId,
-    PassCommand, ReadbackId, ReadbackState, RenderPassDesc, RenderPipelineDesc, ShaderId,
-    DISPATCH_GROUPS_MOST,
+    ComputeCommand, ComputePassDesc, ComputePipelineDesc, Device, EncoderId, PassCommand,
+    RenderPassDesc, RenderPipelineDesc, ShaderId,
 };
 
 use super::objects::{
-    access_of, buffer_of, create, declare, dynamic_count, part_of, push_offsets, short, Bound,
-    Given, GivenTexture, Objects,
+    access_of, buffer_of, create, declare, dynamic_count, grow, part_of, push_offsets, short,
+    sized, Bound, Given, GivenTexture, Objects, Readbacks, Sized,
 };
-use super::{
-    Dispatch, PassSpec, Refusal, Target, Work, COUNTERS, GIVEN_MOST, IN_FLIGHT_MOST, READBACKS_MOST,
-    ROWS,
-};
-use crate::graph::{self, Access, PassId, PassWork, Subresource, MAX_VIEWS};
+use super::starts::Starts;
+use super::{Dispatch, PassSpec, Refusal, Target, Work, COUNTERS, GIVEN_MOST, ROWS};
+use crate::graph::{Access, GraphState, PassId, PassWork, Subresource, MAX_VIEWS};
 use crate::passes::kinds::{Run, Setup};
 use crate::passes::{self, CoreFrame};
 use crate::pipeline::keys;
@@ -78,6 +75,10 @@ pub struct Args<'a> {
     pub rows: [u64; ROWS],
     /// The buffers of its [`Source::Given`] bindings, by index.
     pub given: &'a [Given],
+    /// The number of the first of `repeats`: repetition `n` of them binds from byte `(first + n) * stride`, and reads
+    /// its indirect counts there. 0, but for a run that works on the later parts of a block it shares (a frame's
+    /// parameters first, then a view's each).
+    pub first: u32,
 }
 
 impl Args<'static> {
@@ -86,6 +87,7 @@ impl Args<'static> {
         repeats: &[Repeat::ONCE],
         rows: [0; ROWS],
         given: &[],
+        first: 0,
     };
 }
 
@@ -120,16 +122,19 @@ pub struct SpecRun {
     read: PassId,
     valid: bool,
     ran: bool,
+    ran_before: bool,
     repeats: Vec<Repeat>,
     given: [Given; GIVEN_MOST],
     textures: [GivenTexture; GIVEN_MOST],
     commands: Vec<ComputeCommand>,
     draws: Vec<PassCommand>,
     offsets: Vec<u32>,
-    answer: Vec<u8>,
-    in_flight: [[ReadbackId; IN_FLIGHT_MOST]; READBACKS_MOST],
+    first: usize,
+    readbacks: Readbacks,
+    starts: Starts,
     stats: Stats,
     refusal: Option<Refusal>,
+    told: Told,
 }
 
 impl Default for SpecRun {
@@ -141,25 +146,54 @@ impl Default for SpecRun {
             read: PassId::NONE,
             valid: false,
             ran: false,
+            ran_before: false,
             repeats: Vec::new(),
             given: [Given::default(); GIVEN_MOST],
             textures: [GivenTexture::default(); GIVEN_MOST],
             commands: Vec::new(),
             draws: Vec::new(),
             offsets: Vec::new(),
-            answer: Vec::new(),
-            in_flight: [[ReadbackId::NULL; IN_FLIGHT_MOST]; READBACKS_MOST],
+            first: 0,
+            readbacks: Readbacks::default(),
+            starts: Starts::default(),
             stats: Stats::default(),
             refusal: None,
+            told: Told::default(),
         }
     }
 }
 
-/// Says a device's lack once, under the label of what it leaves out (R171).
-pub(super) fn say_lacks<D: Device>(refusal: Option<Refusal>, label: &str, frame: &mut CoreFrame<'_, D>) {
-    if let Some(Refusal::Lacks { pass, needs }) = refusal {
-        let words = format_args!("{pass} is left out: it needs {needs}");
-        frame.frame.results.push_refused(label, 0, words);
+/// A device's lack said once, under the label of what it leaves out (R171). A `setup` cannot say it, so the frame it is
+/// found in has one empty pass, whose `execute` does.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Told {
+    /// The epoch of the device it was said of; 0: none.
+    epoch: u32,
+}
+
+impl Told {
+    /// The empty pass of the frame a lack is to be said in; none once it was said of this device.
+    pub(super) fn declare(&self, name: &'static str, setup: &mut Setup<'_>) -> PassId {
+        if self.epoch == setup.frame.device_epoch {
+            return PassId::NONE;
+        }
+        let mut pass = setup.graph.add_pass(name);
+        pass.work(PassWork::Copy);
+        pass.id()
+    }
+
+    /// Says `refusal`, in the run of the pass [`Self::declare`] made.
+    pub(super) fn say<D: Device>(
+        &mut self,
+        refusal: Option<Refusal>,
+        label: &str,
+        frame: &mut CoreFrame<'_, D>,
+    ) {
+        if let Some(Refusal::Lacks { pass, needs }) = refusal {
+            let words = format_args!("{pass} is left out: it needs {needs}");
+            frame.frame.results.push_refused(label, 0, words);
+            self.epoch = frame.device.epoch();
+        }
     }
 }
 
@@ -168,17 +202,16 @@ impl SpecRun {
     /// least) and answers of `answer_bytes` bytes at most (0 for a spec that reads nothing back). The only place the
     /// run allocates; false when there is no memory.
     pub fn reserve(&mut self, spec: &PassSpec<'_>, repeats: usize, answer_bytes: usize) -> bool {
-        fn grow<T>(list: &mut Vec<T>, room: usize) -> bool {
-            list.try_reserve_exact(room.saturating_sub(list.len()))
-                .is_ok()
-        }
         let repeats = repeats.max(1);
         let steps = spec.steps.len();
         grow(&mut self.repeats, repeats)
             && grow(&mut self.commands, repeats * (2 * steps + 1))
             && grow(&mut self.draws, repeats * (2 * steps + 3))
             && grow(&mut self.offsets, repeats * dynamic_count(spec))
-            && grow(&mut self.answer, answer_bytes)
+            && self.readbacks.reserve(answer_bytes)
+            && self
+                .starts
+                .reserve(spec.creates.len(), !spec.starts.is_empty())
     }
 
     /// Declares `spec`'s graph passes for this frame (its uploads', its work's, its readbacks': the module's notes)
@@ -186,9 +219,8 @@ impl SpecRun {
     /// at the place the work runs before. Allocates nothing.
     ///
     /// [`Status::BadArgument`] for a spec that is not valid ([`PassSpec::is_valid`]) and [`Status::Device`] for one the
-    /// device lacks something for ([`Refusal::Lacks`], from the frame after the run met the device): it declares
-    /// nothing, so the frame is drawn without it and `execute` is never reached. [`Self::refusal`] then says why, by
-    /// name.
+    /// device lacks something for ([`Refusal::Lacks`]): it declares no use of anything, so the frame is drawn without
+    /// it. [`Self::refusal`] then says why, by name.
     pub fn setup(&mut self, spec: &PassSpec<'_>, setup: &mut Setup<'_>, args: &Args<'_>) -> Status {
         self.setup_given(spec, setup, args, &[])
     }
@@ -205,16 +237,18 @@ impl SpecRun {
         self.upload = PassId::NONE;
         self.work = PassId::NONE;
         self.read = PassId::NONE;
-        self.ran = false;
+        self.ran_before = core::mem::take(&mut self.ran);
+        self.first = args.first as usize;
         self.objects.forget_slots();
         self.refusal = spec.check().err();
         self.valid = self.refusal.is_none();
         if !self.valid {
             return Status::BadArgument;
         }
-        self.refusal = self.objects.lacks(setup.frame.device_epoch);
+        self.refusal = self.objects.lacks(spec, setup);
         self.valid = self.refusal.is_none();
         if !self.valid {
+            self.work = self.told.declare(spec.name, setup);
             return Status::Device;
         }
         self.repeats.clear();
@@ -238,7 +272,7 @@ impl SpecRun {
         let mut created = false;
         if !spec.uploads.is_empty() {
             let mut pass = graph.add_pass(spec.name);
-            create(spec, &mut pass, args);
+            create(spec.creates, spec.starts, &mut pass, 0, &args.rows);
             created = true;
             for name in spec.uploads {
                 pass.upload(name);
@@ -264,7 +298,7 @@ impl SpecRun {
                 }
             }
             if !created {
-                create(spec, &mut pass, args);
+                create(spec.creates, spec.starts, &mut pass, 0, &args.rows);
             }
             for (at, binding) in spec.bindings.iter().enumerate() {
                 let Some(access) = access_of(binding.bind) else {
@@ -319,6 +353,7 @@ impl SpecRun {
         self.work = PassId::NONE;
         self.read = PassId::NONE;
         self.ran = false;
+        self.ran_before = false;
         self.refusal = None;
     }
 
@@ -328,7 +363,7 @@ impl SpecRun {
     /// `setup`. A key asked for so is one no dispatch waits for: it is started after those that something of the
     /// frame does, within the frame's budget. Allocates nothing.
     pub fn ask_ahead(&mut self, spec: &PassSpec<'_>, setup: &mut Setup<'_>) -> bool {
-        if spec.check().is_err() || self.objects.lacks(setup.frame.device_epoch).is_some() {
+        if spec.check().is_err() || self.objects.lacks(spec, setup).is_some() {
             return true; // no key of it is ever asked for
         }
         self.objects.request(spec, setup)
@@ -355,6 +390,20 @@ impl SpecRun {
     /// until `execute`, and when a pipeline or a resource was not ready (the module's notes).
     pub fn ran(&self) -> bool {
         self.ran
+    }
+
+    /// Whether the persistent resource `name` the spec makes holds only what it starts with ([`PassSpec::starts`],
+    /// zeros else) as this frame's work begins: it was made anew (the first frame, a new device, another size, a
+    /// frame that did not declare it) and no work of the run was recorded since. In the kind's `execute`, for a
+    /// kernel told so by its parameters.
+    pub fn is_new(&self, graph: &GraphState, name: &str) -> bool {
+        self.starts.is_new(graph, name, 0)
+    }
+
+    /// Whether [`super::Source::Before`]`(name)` in view `view` holds what the run wrote the frame before: the graph
+    /// has it ([`GraphState::history_valid_in`]) and the work ran, which a graph that only declared it cannot tell.
+    pub fn has_before(&self, graph: &GraphState, name: &str, view: u16) -> bool {
+        self.ran_before && graph.history_valid_in(name, view)
     }
 
     /// What the run counted.
@@ -394,38 +443,11 @@ impl SpecRun {
         &mut self,
         spec: &PassSpec<'_>,
         device: &mut D,
-        mut each: impl FnMut(usize, u32, &[u8]),
+        each: impl FnMut(usize, u32, &[u8]),
     ) {
-        if spec.readbacks.is_empty() {
-            return;
-        }
-        let first = spec.channel(0);
-        let last = spec.channel(spec.readbacks.len() - 1);
-        for _ in 0..READBACKS_MOST * IN_FLIGHT_MOST {
-            let Some(answer) = device.readback_next_in(first, last) else {
-                break;
-            };
-            let size = answer.size as usize;
-            if size > self.answer.capacity() {
-                device.readback_cancel(answer.id);
-                self.stats.answers_dropped += 1;
-                continue;
-            }
-            self.answer.clear();
-            self.answer.resize(size, 0);
-            match device.readback_take(answer.id, &mut self.answer) {
-                Ok(taken) => {
-                    self.stats.answers += 1;
-                    let taken = taken.min(size);
-                    each(
-                        (answer.channel - first) as usize,
-                        answer.frame,
-                        &self.answer[..taken],
-                    );
-                }
-                Err(_) => device.readback_cancel(answer.id),
-            }
-        }
+        let (first, count) = (spec.channel(0), spec.readbacks.len());
+        self.readbacks
+            .answers(first, count, &mut self.stats, device, each);
     }
 
     /// Performs the spec's passes of `run`: the work (one compute pass, or one render pass, with every repetition's
@@ -444,16 +466,25 @@ impl SpecRun {
     ) -> Status {
         let works = run.has(self.work) && frame.graph.targets(self.work).is_some();
         let reads = run.has(self.read) && frame.graph.targets(self.read).is_some();
+        if !self.valid && run.has(self.work) {
+            self.told.say(self.refusal, spec.label, frame);
+        }
         if !self.valid || (!works && !(reads && self.ran)) {
             return Status::Ok;
+        }
+        if works {
+            let (graph, device) = (&*frame.graph, &mut *frame.device);
+            let begun = self
+                .starts
+                .begin(spec.creates, spec.starts, 0, graph, device);
+            if begun != Status::Ok {
+                return begun;
+            }
         }
         if !self.objects.on(frame.device.epoch()) {
             // the layout of this device, made now; the keys are asked for from the next `setup`
             self.stats.waited += 1;
-            let status = self.attach(spec, frame.device);
-            self.refusal = self.objects.lacks(frame.device.epoch());
-            say_lacks(self.refusal, spec.label, frame);
-            return status;
+            return self.attach(spec, frame.device);
         }
         let mut built = false;
         if works {
@@ -480,19 +511,25 @@ impl SpecRun {
             }
         }
         if status == Status::Ok && reads && self.ran {
-            status = self.read_back(spec, frame, encoder);
+            let (asked, first) = (spec.readbacks, spec.channel(0));
+            status = self
+                .readbacks
+                .ask(asked, first, self.read, &mut self.stats, frame, encoder);
         }
-        match frame.device.submit(encoder) {
-            Ok(()) => status,
-            Err(_) => Status::Device,
+        if frame.device.submit(encoder).is_err() {
+            return Status::Device;
         }
+        if self.ran {
+            self.starts.worked();
+        }
+        status
     }
 
     /// Makes the layout and the samplers on `device`, unless they are its already. [`Self::execute`] does so for a
     /// spec whose work runs; a kind calls it for one it asks for ahead ([`Self::ask_ahead`]).
     pub fn attach<D: Device>(&mut self, spec: &PassSpec<'_>, device: &mut D) -> Status {
         if !self.objects.on(device.epoch()) {
-            self.in_flight = [[ReadbackId::NULL; IN_FLIGHT_MOST]; READBACKS_MOST];
+            self.readbacks.forget();
         }
         self.objects.attach(spec, device)
     }
@@ -518,7 +555,7 @@ impl SpecRun {
         let dynamic = dynamic_count(spec) as u32;
         self.commands.clear();
         self.offsets.clear();
-        for (index, repeat) in self.repeats.iter().enumerate() {
+        for (index, repeat) in (self.first..).zip(&self.repeats) {
             if self.commands.capacity() - self.commands.len() < 2 * steps + 1 {
                 self.stats.repeats_dropped += 1;
                 break;
@@ -528,8 +565,7 @@ impl SpecRun {
                 self.stats.buffers_short += 1;
                 return false;
             }
-            let Ok(Some(group)) =
-                bound.group(spec, &self.objects, repeat, frame.gpu, frame.device)
+            let Ok(Some(group)) = bound.group(spec, &self.objects, repeat, frame.gpu, frame.device)
             else {
                 return false;
             };
@@ -538,48 +574,19 @@ impl SpecRun {
             };
             let mut is_bound = group.is_null();
             for (step, pipeline) in spec.steps.iter().zip(pipelines) {
-                let command = match step.dispatch {
-                    Dispatch::Fixed([x, y, z]) => ComputeCommand::Dispatch { x, y, z },
-                    Dispatch::Count { counter, per_group } => ComputeCommand::Dispatch {
-                        x: repeat.counts[usize::from(counter)].div_ceil(per_group),
-                        y: 1,
-                        z: 1,
-                    },
-                    Dispatch::Size { divisor } => ComputeCommand::Dispatch {
-                        x: repeat.size[0].div_ceil(divisor[0]),
-                        y: repeat.size[1].div_ceil(divisor[1]),
-                        z: 1,
-                    },
-                    Dispatch::Indirect {
-                        source,
-                        offset,
-                        stride,
-                    } => {
-                        let Some((buffer, _)) = buffer_of(
-                            &targets,
-                            repeat,
-                            &self.given,
-                            source,
-                            Access::Indirect,
-                        ) else {
-                            return false;
-                        };
-                        ComputeCommand::DispatchIndirect {
-                            buffer,
-                            offset: offset + stride * index as u64,
-                        }
-                    }
-                    Dispatch::Draw => continue,
+                let buffer = |source| {
+                    buffer_of(&targets, repeat, &self.given, source, Access::Indirect)
+                        .map(|(buffer, _)| buffer)
                 };
-                if let ComputeCommand::Dispatch { x, y, z } = command {
-                    if x == 0 || y == 0 || z == 0 {
-                        continue; // nothing to do
-                    }
-                    if x.max(y).max(z) > DISPATCH_GROUPS_MOST {
+                let command = match sized(step.dispatch, repeat, index, buffer) {
+                    Sized::Run(command) => command,
+                    Sized::Nothing => continue,
+                    Sized::TooLarge => {
                         self.stats.steps_refused += 1;
                         continue;
                     }
-                }
+                    Sized::Missing => return false,
+                };
                 self.commands.push(ComputeCommand::SetPipeline(pipeline));
                 if !is_bound {
                     self.commands.push(ComputeCommand::SetBindGroup {
@@ -597,7 +604,11 @@ impl SpecRun {
     }
 
     /// Builds the render pass's commands; false when the work cannot run this frame or has nothing to do.
-    fn build_draws<D: Device>(&mut self, spec: &PassSpec<'_>, frame: &mut CoreFrame<'_, D>) -> bool {
+    fn build_draws<D: Device>(
+        &mut self,
+        spec: &PassSpec<'_>,
+        frame: &mut CoreFrame<'_, D>,
+    ) -> bool {
         let steps = spec.steps.len();
         let Some(pipelines) = self.objects.draws(spec, frame.pipelines) else {
             return false;
@@ -617,7 +628,7 @@ impl SpecRun {
         let size = targets.size;
         self.draws.clear();
         self.offsets.clear();
-        for (index, repeat) in self.repeats.iter().enumerate() {
+        for (index, repeat) in (self.first..).zip(&self.repeats) {
             if self.draws.capacity() - self.draws.len() < 2 * steps + 3 {
                 self.stats.repeats_dropped += 1;
                 break;
@@ -627,8 +638,7 @@ impl SpecRun {
                 self.stats.buffers_short += 1;
                 return false;
             }
-            let Ok(Some(group)) =
-                bound.group(spec, &self.objects, repeat, frame.gpu, frame.device)
+            let Ok(Some(group)) = bound.group(spec, &self.objects, repeat, frame.gpu, frame.device)
             else {
                 return false;
             };
@@ -693,8 +703,8 @@ impl SpecRun {
         frame: &mut CoreFrame<'_, D>,
         encoder: EncoderId,
     ) -> Status {
-        let timestamp = (spec.timing != 0)
-            .then(|| passes::timing_tag(frame.frame.settings.frame, spec.timing));
+        let timestamp =
+            (spec.timing != 0).then(|| passes::timing_tag(frame.frame.settings.frame, spec.timing));
         let recorded = match spec.work {
             Work::Compute => passes::compute_pass(
                 frame.device,
@@ -730,52 +740,6 @@ impl SpecRun {
             Ok(()) => Status::Ok,
             Err(_) => Status::Device,
         }
-    }
-
-    /// Asks for the spec's readbacks into `encoder`, after the work: each one unless as many of it as the spec
-    /// allows are still on their way.
-    fn read_back<D: Device>(
-        &mut self,
-        spec: &PassSpec<'_>,
-        frame: &mut CoreFrame<'_, D>,
-        encoder: EncoderId,
-    ) -> Status {
-        let now = frame.frame.settings.frame;
-        for (index, readback) in spec.readbacks.iter().enumerate() {
-            // a request taken, dropped or cancelled gives its place back
-            let mut free = None;
-            let places = usize::from(readback.in_flight).min(IN_FLIGHT_MOST);
-            for (place, id) in self.in_flight[index][..places].iter_mut().enumerate() {
-                if !id.is_null() && frame.device.readback_state(*id) == ReadbackState::Gone {
-                    *id = ReadbackId::NULL;
-                }
-                if id.is_null() && free.is_none() {
-                    free = Some(place);
-                }
-            }
-            let Some(place) = free else {
-                continue;
-            };
-            let asked = graph::readback(
-                frame.graph,
-                self.read,
-                readback.name,
-                frame.device,
-                encoder,
-                spec.channel(index),
-                now,
-            );
-            match asked {
-                Ok(Some(id)) => {
-                    self.in_flight[index][place] = id;
-                    self.stats.readbacks_asked += 1;
-                }
-                Ok(None) => {}
-                Err(DeviceError::OutOfMemory) => self.stats.readbacks_refused += 1,
-                Err(_) => return Status::Device,
-            }
-        }
-        Status::Ok
     }
 
     /// `Kind::pipeline_describe_compute` for the spec's keys: calls `make` with the step's kernel, of this run's

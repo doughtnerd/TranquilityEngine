@@ -97,7 +97,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use render_abi::{Capacities, Status};
-use render_device::{ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId, VertexAttribute};
+use render_device::{
+    Caps, ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId, VertexAttribute,
+};
 
 use super::CoreFrame;
 use crate::gpu::{Label, PooledBuffer};
@@ -836,6 +838,8 @@ pub struct Setup<'a> {
     /// them is; empty when none holds any. A kind resolves the handles it holds here, at setup, and keeps what it
     /// resolved for the frame.
     pub host: &'a [HostBuffer],
+    /// What the frame's device has: a spec that needs more is refused before it declares anything.
+    pub caps: Caps,
 }
 
 /// A run: consecutive passes of the graph's order that one module (or one kind) declared, which its `execute`

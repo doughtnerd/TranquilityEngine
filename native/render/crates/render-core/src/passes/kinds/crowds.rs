@@ -141,7 +141,7 @@ impl Kind for Crowds {
         let cameras = self.plan.cameras().len();
         if self.plan.draws() && cameras != 0 {
             let repeats = cull_repeats(cameras, self.plan.agents);
-            let args = Args { repeats: &repeats[..cameras], rows: [0; 4], given: &[] };
+            let args = Args { repeats: &repeats[..cameras], rows: [0; 4], given: &[], first: 0 };
             self.cull.setup(&CAMERA_CULL, setup, &args);
         }
     }

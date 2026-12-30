@@ -18,7 +18,8 @@
 //! | A step a repetition, a dynamic offset a repetition ([`Binding::stride`]), the repetition's own graph view ([`Source::GraphOfView`]) | ruling R112: one pass whatever the view count, a dispatch a view inside it |
 //! | [`Source::Given`] | skinning: a mesh's joint and weight streams and the palette are not graph resources; lighting's kernels: an environment's cube, an atlas ([`SpecRun::setup_given`]) |
 //! | [`Bind::StorageTexture`], a part of a texture ([`Binding::part`]) | froxels (a volume written a frame), screen-space light (a 2D array), a colour table, a chain's next level |
-//! | History and persistent buffers ([`Create`]) | the cull reads the pyramid of the frame before |
+//! | History and persistent buffers ([`Create`], [`Source::Before`]) | the cull reads the pyramid of the frame before |
+//! | Many specs in one pass ([`ChainSpec`]) | the virtual shadow maps' kernels, the field's merge, many lights, global illumination |
 //! | [`Readback`], at most a few on their way | cluster and cull counters, a frame or more late |
 //! | [`Work::Fullscreen`] with [`Target`]s | post effects and resolves; a draw that reads what a kernel wrote |
 //!
@@ -62,8 +63,8 @@
 //! - **a spec that needs more than the device has is refused on that device** (ruling R171; [`PassSpec::check_on`],
 //!   [`Refusal::Lacks`], naming the pass and what is missing): storage buffers past
 //!   `Caps::max_storage_buffers`, sampled textures past `Caps::max_sampled_textures`, an `r8unorm` storage texture
-//!   without `Caps::texture_formats_tier1`. The run finds out when it makes its layout, makes none, says it once on the
-//!   error ring under the spec's label, and declares nothing until another device comes. Nothing is split or drawn
+//!   without `Caps::texture_formats_tier1`. The run finds out before it declares anything, says it once on the error
+//!   ring under the spec's label, and declares nothing until another device comes. Nothing is split or drawn
 //!   some other way: the frame is drawn without the module.
 //! - **a buffer too small for what the frame binds of it is refused for that frame** ([`Refusal::Short`],
 //!   [`Stats::buffers_short`]): repetition `n` reads `n × stride + size` bytes. The work does not run (all or
@@ -71,23 +72,42 @@
 //!   the bytes the kind says it holds ([`Given::size`]): a binding with a stride as above, and a binding of a stated
 //!   size (no stride) against that size, which a GPU refuses when the bind group is made. A binding of the whole
 //!   buffer (size 0) reads what there is and is not checked.
+//!
+//! # What a new resource holds
+//!
+//! A persistent buffer or texture is an object of its own, never one another resource left, so it starts with zeros,
+//! as WebGPU makes it. A buffer that must start with something else says it in the spec ([`PassSpec::starts`],
+//! [`ChainSpec::starts`]): arithmetic runs of words ([`Words`]: a free list's `0, 1, 2, ..`, a column of `0xFFFFFFFF`),
+//! which the run writes in the first `execute` that finds the buffer new, before anything uses it. The run knows a
+//! new one by its object, so it writes them again after a lost device, another size, and a frame that did not declare
+//! it. A kernel that has work of its own to do on a new resource is told so by its parameters:
+//! [`SpecRun::is_new`] and [`ChainRun::is_new`] stay true until work was recorded with the object, however many
+//! frames the pipelines took. A history resource's previous object is asked about with [`SpecRun::has_before`].
+//!
+//! # A chain
+//!
+//! [`ChainSpec`] and [`ChainRun`] (`chain.rs`): the kernels of one module in one graph pass, one compute pass and one
+//! encoder, all or none of them.
 
 use alloc::string::String;
 use core::fmt;
 
 use render_device::{
-    Blend, Caps, ColorLoad, CompareFunction, FilterMode, TextureFormat, TextureSampleType,
+    AddressMode, Blend, Caps, ColorLoad, CompareFunction, FilterMode, TextureFormat, TextureSampleType,
     TextureViewDimension,
 };
 
-use super::{BufferDecl, BufferRange, PassKind, Phase, Subresource, TextureDecl};
+use super::{BufferDecl, BufferRange, Lifetime, PassKind, Phase, Subresource, TextureDecl};
 use crate::gpu::Label;
 use crate::pipeline::keys;
 
 pub mod host;
+mod chain;
 mod objects;
 mod run;
+mod starts;
 
+pub use chain::{ChainArgs, ChainRoom, ChainRun, ChainSpec, Link};
 pub use objects::{Given, GivenTexture};
 pub use run::{Args, Repeat, SpecRun, Stats};
 
@@ -148,6 +168,12 @@ pub enum Refusal {
     /// Binding `binding` of pass `pass` is a storage texture no layout holds: of a format shaders cannot write
     /// (`TextureFormat::stores`, `TextureFormat::stores_with_tier1`), or seen as a cube.
     StorageTexture { pass: &'static str, binding: u32 },
+    /// Kernel `pass` of a chain binds a buffer, or a part of a texture, that it writes at binding `binding` a second
+    /// time, or is sized by it: no one dispatch may (WebGPU's usage scope).
+    Scope { pass: &'static str, binding: u32 },
+    /// A frame of chain `pass` asks for more kernel runs, repetitions or views than [`ChainRun::reserve`] made room
+    /// for: none of it runs.
+    Room { pass: &'static str },
     /// The attached device has not what pass `pass` needs (R171): it runs on no frame of this device.
     Lacks { pass: &'static str, needs: Need },
     /// This frame, the buffer bound at binding `binding` of pass `pass` holds `size` bytes and its last repetition
@@ -186,6 +212,23 @@ impl fmt::Display for Need {
             ),
         }
     }
+}
+
+/// Whether each of `starts` is of one persistent buffer of `creates` that is no upload, and fits it.
+fn starts_sound(creates: &[Create], uploads: &[&'static str], starts: &[Start<'_>]) -> bool {
+    starts.iter().all(|start| {
+        let bytes = start.words.iter().map(|words| words.len() * 4).sum::<u64>();
+        let fits = |create: &Create| {
+            let (decl, room) = match create.made {
+                Made::Buffer(decl) => (decl, decl.size),
+                Made::Rows { each, .. } => (each, each.size),
+                Made::Texture(_) => return false,
+            };
+            decl.lifetime == Lifetime::Persistent && bytes <= room
+        };
+        creates.iter().any(|create| create.name == start.name && fits(create))
+            && !uploads.contains(&start.name)
+    })
 }
 
 /// The vertex stage of a full-screen spec, which the runner puts before the spec's text: one triangle over the whole
@@ -237,6 +280,11 @@ pub enum Source {
     /// The instance of a graph resource in the repetition's graph view ([`Repeat::view`]), the frame's where that
     /// view has none: a camera with its own targets has its own depth.
     GraphOfView(&'static str),
+    /// What **the frame before** wrote into a history resource of this name, in the repetition's graph view where that
+    /// view has one, wherever the read stands beside this frame's writes. A read ([`Bind::StorageRead`],
+    /// [`Bind::Uniform`], [`Bind::Texture`]). In a chain ([`ChainSpec`]) this is the only way to it: there
+    /// [`Source::Graph`] is always this frame's.
+    Before(&'static str),
     /// A buffer the kind gives each frame ([`Args::given`], by index): one the graph does not hold (a mesh's stream,
     /// a buffer of the host's); for a [`Bind::Texture`], a texture it gives ([`SpecRun::setup_given`], by index in a
     /// list of its own): an environment's cube, an atlas. The kind keeps it alive and ordered; the graph knows nothing
@@ -266,14 +314,23 @@ pub enum Bind {
         format: TextureFormat,
         dimension: TextureViewDimension,
     },
-    /// A sampler the runner makes, clamped to the edge. It has no source ([`Binding::source`] is ignored).
+    /// A sampler the runner makes ([`Binding::sampler`], [`Binding::trilinear`]). It has no source
+    /// ([`Binding::source`] is ignored).
     Sampler {
         filter: FilterMode,
+        /// How it goes from one mip level to the next.
+        mips: FilterMode,
+        address: AddressMode,
         compare: Option<CompareFunction>,
     },
 }
 
 impl Bind {
+    /// Whether it binds a storage buffer, which a device has only so many of a stage.
+    pub const fn is_storage(&self) -> bool {
+        matches!(self, Bind::StorageRead | Bind::StorageWrite | Bind::StorageReadWrite)
+    }
+
     /// Whether it binds a buffer.
     pub const fn is_buffer(&self) -> bool {
         matches!(
@@ -326,9 +383,26 @@ impl Binding {
         self
     }
 
-    /// A sampler at `binding`.
+    /// A sampler at `binding`, clamped to the edge, which reads one mip level.
     pub const fn sampler(binding: u32, filter: FilterMode, compare: Option<CompareFunction>) -> Self {
-        Binding::new(binding, Source::Given(0), Bind::Sampler { filter, compare })
+        let bind = Bind::Sampler {
+            filter,
+            mips: FilterMode::Nearest,
+            address: AddressMode::ClampToEdge,
+            compare,
+        };
+        Binding::new(binding, Source::Given(0), bind)
+    }
+
+    /// A sampler at `binding` that filters inside a level and between two.
+    pub const fn trilinear(binding: u32, address: AddressMode) -> Self {
+        let bind = Bind::Sampler {
+            filter: FilterMode::Linear,
+            mips: FilterMode::Linear,
+            address,
+            compare: None,
+        };
+        Binding::new(binding, Source::Given(0), bind)
     }
 }
 
@@ -379,6 +453,42 @@ pub struct Create {
     pub made: Made,
 }
 
+/// `count` words of a [`Start`]: `first`, then each `step` more than the one before (wrapping). A step of 0 repeats
+/// the word; a step of `u32::MAX` counts down. Each is followed by `every - 1` zeros, so a run may be of one column of
+/// a table of records (`every` 1: words side by side).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Words {
+    pub count: u32,
+    pub first: u32,
+    pub step: u32,
+    pub every: u32,
+}
+
+impl Words {
+    /// `count` words side by side.
+    pub const fn run(count: u32, first: u32, step: u32) -> Self {
+        Words { count, first, step, every: 1 }
+    }
+
+    /// The words it writes, its zeros with them.
+    pub const fn len(&self) -> u64 {
+        self.count as u64 * if self.every > 1 { self.every as u64 } else { 1 }
+    }
+
+    /// Whether it writes nothing.
+    pub const fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+}
+
+/// What a persistent buffer the spec creates holds before anything used it: `words` from its first byte, zeros after
+/// them. The run writes them whenever the buffer is a new one (the module's notes, "What a new resource holds").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Start<'a> {
+    pub name: &'static str,
+    pub words: &'a [Words],
+}
+
 /// A colour target of a full-screen spec: a graph texture, its format (the pipeline's), and how the pass begins and
 /// ends it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -426,8 +536,16 @@ pub struct PassSpec<'a> {
     /// The storage buffers its stage may bind: [`STAGE_STORAGE_MOST`], which every device has, unless the spec states
     /// that it needs a device with more.
     pub storage_most: usize,
+    /// What the persistent buffers it creates hold when they are new; one with no start holds zeros.
+    pub starts: &'a [Start<'a>],
     /// The WGSL of its steps' entry points and their bindings (group 0).
     pub module: &'a str,
+    /// The parts of [`Self::module`] that are its text, one after the other, each from a byte to a byte: of a text
+    /// several specs share pieces of (the generated kernels, `crate::kernels`). None: the whole of it.
+    pub parts: &'a [[u32; 2]],
+    /// The number of its text among the texts its kind shares between specs, from 1: specs of one number are of one
+    /// device module, compiled once. 0: a module of its own.
+    pub shared: u32,
 }
 
 impl<'a> PassSpec<'a> {
@@ -449,7 +567,10 @@ impl<'a> PassSpec<'a> {
             steps: &[],
             readbacks: &[],
             storage_most: STAGE_STORAGE_MOST,
+            starts: &[],
             module: "",
+            parts: &[],
+            shared: 0,
         }
     }
 
@@ -475,15 +596,7 @@ impl<'a> PassSpec<'a> {
 
     /// The storage buffers the spec's stage binds: what a GPU counts against `maxStorageBuffersPerShaderStage`.
     pub fn storage_bindings(&self) -> usize {
-        self.bindings
-            .iter()
-            .filter(|binding| {
-                matches!(
-                    binding.bind,
-                    Bind::StorageRead | Bind::StorageWrite | Bind::StorageReadWrite
-                )
-            })
-            .count()
+        self.bindings.iter().filter(|binding| binding.bind.is_storage()).count()
     }
 
     /// [`Self::is_valid`], with the reason when it is not: [`Refusal::Storage`] for more storage buffers than it says
@@ -589,6 +702,11 @@ impl<'a> PassSpec<'a> {
             };
             let ranged = binding.stride == 0 || (binding.size != 0 && binding.bind.is_buffer());
             let from_graph = !matches!(binding.source, Source::Given(_));
+            let writes = matches!(
+                binding.bind,
+                Bind::StorageWrite | Bind::StorageReadWrite | Bind::StorageTexture { .. }
+            );
+            let kept = !(writes && matches!(binding.source, Source::Before(_)));
             let sourced = from_graph || !matches!(binding.bind, Bind::StorageTexture { .. });
             // a part is of a graph texture, seen as the shader sees it
             let parted = match binding.bind {
@@ -598,7 +716,7 @@ impl<'a> PassSpec<'a> {
                 }
                 _ => binding.part.is_whole(),
             };
-            given && ranged && sourced && parted
+            given && ranged && sourced && parted && kept
         });
         let steps = self.steps.iter().all(|step| {
             let fits = match (self.work, step.dispatch) {
@@ -629,7 +747,8 @@ impl<'a> PassSpec<'a> {
             Made::Rows { rows, .. } => usize::from(rows) < ROWS,
             _ => true,
         });
-        counts && ordered && bindings && steps && targets && readbacks && rows
+        let starts = starts_sound(self.creates, self.uploads, self.starts);
+        counts && ordered && bindings && steps && targets && readbacks && rows && starts
     }
 
     /// The key of step `step`; `None` for a step the spec has not.
@@ -650,9 +769,13 @@ impl<'a> PassSpec<'a> {
         (step < self.steps.len()).then_some(step)
     }
 
-    /// `Kind::pipeline_module_key` for the spec's keys: every step is of the one module.
+    /// `Kind::pipeline_module_key` for the spec's keys: every step is of the one module, the spec's own or the one it
+    /// shares ([`Self::shared`]).
     pub fn module_key(&self, key: u32) -> Option<u64> {
-        self.step_of(key).map(|_| u64::from(self.first_key))
+        self.step_of(key).map(|_| match self.shared {
+            0 => u64::from(self.first_key),
+            shared => 1 << 32 | u64::from(shared),
+        })
     }
 
     /// `Kind::pipeline_module_text`: the spec's text into `text` when `key` is one of its steps' (a full-screen
@@ -664,8 +787,54 @@ impl<'a> PassSpec<'a> {
         if self.work == Work::Fullscreen {
             text.push_str(FULLSCREEN_VERTEX);
         }
-        text.push_str(self.module);
+        if self.parts.is_empty() {
+            text.push_str(self.module);
+            return true;
+        }
+        for &[from, to] in self.parts {
+            let Some(part) = self.module.get(from as usize..to as usize) else {
+                return false;
+            };
+            text.push_str(part);
+        }
         true
+    }
+
+    /// The first binding of the spec, by its number, that no one dispatch may have beside its others: a buffer (or a
+    /// part of a texture) it writes and binds again, or whose sizes its own indirect dispatch reads. WebGPU's rule of
+    /// a usage scope, which a dispatch is. A spec run alone is told so by the graph; [`ChainSpec::check`] asks here.
+    fn scope_broken(&self) -> Option<u32> {
+        let same = |a: Source, b: Source| match (a, b) {
+            (Source::Given(a), Source::Given(b)) => a == b,
+            (Source::Before(a), Source::Before(b)) => a == b,
+            (
+                Source::Graph(a) | Source::GraphOfView(a),
+                Source::Graph(b) | Source::GraphOfView(b),
+            ) => a == b,
+            _ => false,
+        };
+        for (at, binding) in self.bindings.iter().enumerate() {
+            let storage = matches!(binding.bind, Bind::StorageWrite | Bind::StorageReadWrite);
+            if !storage && !matches!(binding.bind, Bind::StorageTexture { .. }) {
+                continue;
+            }
+            let mut others = self.bindings.iter().enumerate();
+            let again = others.any(|(other_at, other)| {
+                other_at != at
+                    && !matches!(other.bind, Bind::Sampler { .. })
+                    && same(binding.source, other.source)
+                    && binding.bind.is_buffer() == other.bind.is_buffer()
+                    && binding.part.overlaps(&other.part)
+            });
+            let sizes = storage
+                && self.steps.iter().any(|step| {
+                    matches!(step.dispatch, Dispatch::Indirect { source, .. } if same(source, binding.source))
+                });
+            if again || sizes {
+                return Some(binding.binding);
+            }
+        }
+        None
     }
 
     /// `Kind::pipeline_label`: `<name>/kernel/<entry>` (`<name>/draw/<entry>` for a full-screen spec); `None` for a

@@ -387,6 +387,7 @@ impl Kind for HostPasses {
                     repeats: &[Repeat::ONCE],
                     rows: [0; super::ROWS],
                     given,
+                    first: 0,
                 };
                 run.setup(spec, setup, &args);
             });

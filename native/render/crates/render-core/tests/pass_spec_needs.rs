@@ -16,7 +16,7 @@ use render_core::graph::{BufferDecl, Size, TextureDecl};
 use render_core::passes::kinds::{And, BuiltIn, Kinds};
 use render_core::pipeline::keys::Pass;
 use render_core::Status;
-use render_device::{Caps, Device, TextureFormat, TextureViewDimension};
+use render_device::{Caps, TextureFormat, TextureViewDimension};
 use render_null::DEFAULT_CAPS;
 
 const WARM: usize = 8;
