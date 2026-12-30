@@ -344,9 +344,8 @@ fn assert_scenes_equal(a: &mut Core, b: &mut Core, settings: &FrameSettings, wha
     }
     let (da, db) = (diagnostics(a), diagnostics(b));
     for &table in &ROW_TABLES {
-        let live = |d: &render_abi::Diagnostics| match table {
-            0..=15 => d.rows_live[table as usize],
-            _ => d.rows_live_high[table as usize - 16],
+        let live = |d: &render_abi::Diagnostics| {
+            [d.rows_live, d.rows_live_high, d.rows_live_top].as_flattened()[table as usize]
         };
         assert_eq!(live(&da), live(&db), "{what}: table {table}'s live rows");
     }

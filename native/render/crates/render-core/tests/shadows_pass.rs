@@ -121,7 +121,7 @@ struct Tier {
     lights: u8,
     cascades: u8,
     map_log2: u8,
-    flags: u8,
+    flags: u16,
     blend: f32,
 }
 

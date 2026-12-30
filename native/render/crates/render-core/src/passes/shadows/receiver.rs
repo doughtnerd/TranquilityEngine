@@ -50,7 +50,7 @@ pub(super) struct LightInputs {
     /// `Light.source_size`: a directional light's angular diameter, radians.
     pub source_size: f32,
     /// `FrameSettings.tier_flags`.
-    pub tier_flags: u8,
+    pub tier_flags: u16,
     /// `FrameSettings.cascade_blend`.
     pub cascade_blend: f32,
     /// The width of the map the light's cascades are drawn into, texels.
@@ -98,7 +98,7 @@ pub(super) fn kernel(softness: f32) -> u32 {
 }
 
 /// Whether the light filters with PCSS (`lightRules.ts`' `shadowFilterFor`, for a directional light).
-pub(super) fn pcss(filter: u8, tier: u8) -> bool {
+pub(super) fn pcss(filter: u8, tier: u16) -> bool {
     filter == shadow_filter::PCSS && tier & tier_flags::SOFT_SHADOWS != 0
 }
 

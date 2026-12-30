@@ -272,8 +272,7 @@ fn a_packet_carries_each_new_table_to_the_worker() {
 /// The worker's live rows of `table`, as its diagnostics count them.
 fn live(core: &mut Core, table: u32) -> u32 {
     let rows = diagnostics(core);
-    let low = rows.rows_live.get(table as usize).copied();
-    low.unwrap_or_else(|| rows.rows_live_high[table as usize - 16])
+    [rows.rows_live, rows.rows_live_high, rows.rows_live_top].as_flattened()[table as usize]
 }
 
 #[test]

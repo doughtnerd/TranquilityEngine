@@ -398,13 +398,13 @@ fn the_proof_records_have_the_strides_the_layouts_give() {
     assert_eq!(Error::STRIDE, 16, "4 + 1, padded to 2, 2, 4, 4: 12");
     assert_eq!(
         Diagnostics::STRIDE,
-        200 + 48 + 16 + 4,
+        200 + 48 + 16 + 4 + 64,
         "4 + 128 payload, revision 6's rows_live_high (64) and revision 7's shaders_made (4); revision 11's eight \
          kind counters (32) and four reserved words (16), which revision 12 named, appending four more (16); \
-         revision 14's buffers_live (4)"
+         revision 14's buffers_live (4) and revision 15's rows_live_top (64)"
     );
     // R45: a slot of `rows_live` for each table id, in the reserved space, so the payload is still 128 B; revision 6
-    // appended `rows_live_high` for the ids from 16.
+    // appended `rows_live_high` for the ids from 16 and revision 15 `rows_live_top` for those from 32.
     let d = &Diagnostics::DESC;
     let rows_live = d.fields.iter().position(|f| *f == "rows_live").unwrap();
     assert_eq!(d.lanes(rows_live), 16);
@@ -414,10 +414,12 @@ fn the_proof_records_have_the_strides_the_layouts_give() {
         .position(|f| *f == "rows_live_high")
         .unwrap();
     assert_eq!(d.lanes(high), 16);
+    let top = d.fields.iter().position(|f| *f == "rows_live_top").unwrap();
+    assert_eq!(d.lanes(top), 16);
     assert!(FAMILY
         .tables
         .iter()
-        .all(|t| t.id < d.lanes(rows_live) + d.lanes(high)));
+        .all(|t| t.id < d.lanes(rows_live) + d.lanes(high) + d.lanes(top)));
     assert_eq!(RingHeader::STRIDE, 20, "4 + 16");
     assert_eq!(
         RingHeader::DESC.fields,

@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x69e90505;
+export const ABI_VERSION = 0x98604ac5;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -925,6 +925,138 @@ export const TERRAIN_DETAIL_SLOT_NOISE = 7;
 /** Revision 13. The word of a slot that holds its row's index in the terrain detail table (u32). */
 export const TERRAIN_DETAIL_SLOT_ROW = 11;
 
+/** Revision 15. The decal table's id. */
+export const TABLE_DECAL = 32;
+
+/** Revision 15. `Decal.blend`: changes the surface before it is lit. */
+export const DECAL_BLEND_ALPHA = 0;
+
+/** Revision 15. `Decal.blend`: darkens the surface, unlit. */
+export const DECAL_BLEND_MULTIPLY = 1;
+
+/** Revision 15. `Decal.blend`: adds light, unlit. */
+export const DECAL_BLEND_ADDITIVE = 2;
+
+/** Revision 15. `texture_alloc`'s `fmt`: rgba16float, light. */
+export const TEXTURE_FORMAT_RGBA16_FLOAT = 3;
+
+/** Revision 15. `texture_alloc`'s `fmt`: rgba32float, an image decoded to floats. */
+export const TEXTURE_FORMAT_RGBA32_FLOAT = 4;
+
+/** Revision 15. `texture_alloc`'s `fmt`: rgb9e5ufloat, light with a shared exponent. */
+export const TEXTURE_FORMAT_RGB9E5_FLOAT = 5;
+
+/** Revision 15. `texture_alloc`'s `fmt`: rg11b10ufloat, light without alpha. */
+export const TEXTURE_FORMAT_RG11B10_FLOAT = 6;
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc1-rgba-unorm. */
+export const TEXTURE_FORMAT_BC1 = 16;
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc1-rgba-unorm-srgb. */
+export const TEXTURE_FORMAT_BC1_SRGB = 17;
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc3-rgba-unorm. */
+export const TEXTURE_FORMAT_BC3 = 18;
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc3-rgba-unorm-srgb. */
+export const TEXTURE_FORMAT_BC3_SRGB = 19;
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc4-r-unorm. */
+export const TEXTURE_FORMAT_BC4 = 20;
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc5-rg-unorm. */
+export const TEXTURE_FORMAT_BC5 = 21;
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc6h-rgb-ufloat. */
+export const TEXTURE_FORMAT_BC6H = 22;
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc7-rgba-unorm. */
+export const TEXTURE_FORMAT_BC7 = 23;
+
+/** Revision 15. `texture_alloc`'s `fmt`: bc7-rgba-unorm-srgb. */
+export const TEXTURE_FORMAT_BC7_SRGB = 24;
+
+/** Revision 15. `texture_alloc`'s `fmt`: etc2-rgb8unorm. */
+export const TEXTURE_FORMAT_ETC2_RGB = 32;
+
+/** Revision 15. `texture_alloc`'s `fmt`: etc2-rgb8unorm-srgb. */
+export const TEXTURE_FORMAT_ETC2_RGB_SRGB = 33;
+
+/** Revision 15. `texture_alloc`'s `fmt`: etc2-rgba8unorm. */
+export const TEXTURE_FORMAT_ETC2_RGBA = 34;
+
+/** Revision 15. `texture_alloc`'s `fmt`: etc2-rgba8unorm-srgb. */
+export const TEXTURE_FORMAT_ETC2_RGBA_SRGB = 35;
+
+/** Revision 15. `texture_alloc`'s `fmt`: eac-r11unorm. */
+export const TEXTURE_FORMAT_EAC_R11 = 36;
+
+/** Revision 15. `texture_alloc`'s `fmt`: eac-rg11unorm. */
+export const TEXTURE_FORMAT_EAC_RG11 = 37;
+
+/** Revision 15. `texture_alloc`'s `fmt`: astc-4x4-unorm. */
+export const TEXTURE_FORMAT_ASTC_4X4 = 48;
+
+/** Revision 15. `texture_alloc`'s `fmt`: astc-4x4-unorm-srgb. */
+export const TEXTURE_FORMAT_ASTC_4X4_SRGB = 49;
+
+/** Revision 15. OR-ed into `texture_alloc`'s `fmt`: a 2D texture, or an array of `depth` layers above 1 (every texture before revision 15). */
+export const TEXTURE_KIND_2D = 0;
+
+/** Revision 15. OR-ed into `fmt`: a cube, `depth` 6 (6 a cube of an array). */
+export const TEXTURE_KIND_CUBE = 65536;
+
+/** Revision 15. OR-ed into `fmt`: a 3D texture, `depth` texels deep. */
+export const TEXTURE_KIND_3D = 131072;
+
+/** Revision 15. The bits of `fmt` the kind is in; the format's are the 16 below. */
+export const TEXTURE_KIND_MASK = 4294901760;
+
+/** Revision 15. The cloud layers a sky draws at most. */
+export const CLOUD_LAYERS_MOST = 2;
+
+/** Revision 15. `CookieRect.projection`: no cookie. */
+export const COOKIE_PROJECTION_NONE = 0;
+
+/** Revision 15. `CookieRect.projection`: a spot light's, through its cone. */
+export const COOKIE_PROJECTION_SPOT = 1;
+
+/** Revision 15. `CookieRect.projection`: a point light's, an octahedral square. */
+export const COOKIE_PROJECTION_POINT = 2;
+
+/** Revision 15. `CookieRect.projection`: a directional light's, tiled. */
+export const COOKIE_PROJECTION_DIRECTIONAL = 3;
+
+/** Revision 15. `CookieRect.projection`: a rectangle area light's. */
+export const COOKIE_PROJECTION_AREA = 4;
+
+/** Revision 15. The samples of an `IesProfile`, one a degree from the axis. */
+export const IES_SAMPLES = 180;
+
+/** Revision 15. `VirtualShadows.raster_clip`: the fragment shader cuts at the page's edge. */
+export const VSM_RASTER_CLIP_DISCARD = 0;
+
+/** Revision 15. `VirtualShadows.raster_clip`: the device's clip distances do. */
+export const VSM_RASTER_CLIP_CLIP_DISTANCES = 1;
+
+/** Revision 15. `GlobalIllumination.gather`: no gather a camera, the world probes alone. */
+export const GI_GATHER_WORLD_PROBES = 0;
+
+/** Revision 15. `GlobalIllumination.gather`: screen probes on the grid. */
+export const GI_GATHER_SCREEN_PROBES = 1;
+
+/** Revision 15. `GlobalIllumination.gather`: the grid's and adaptive ones. */
+export const GI_GATHER_ADAPTIVE_PROBES = 2;
+
+/** Revision 15. `GlobalIllumination.reflection_rays`: no traced reflections. */
+export const GI_REFLECTION_RAYS_OFF = 0;
+
+/** Revision 15. `GlobalIllumination.reflection_rays`: one ray per 2 × 2 pixels. */
+export const GI_REFLECTION_RAYS_QUARTER = 1;
+
+/** Revision 15. `GlobalIllumination.reflection_rays`: one ray a pixel. */
+export const GI_REFLECTION_RAYS_FULL = 2;
+
 /** Bits of `Drawable.flags` (`api-and-models.md` section 3.3, `proof-layouts.md` section 2.1). */
 export const DRAWABLE_FLAGS = {
   /** The row holds a drawable. */
@@ -1079,6 +1211,13 @@ export const BATCH_FLAGS = {
    * the cull's), not from a CPU range. Clear: drawn from its range, as before.
    */
   INDIRECT: 0x400,
+  /**
+   * Revision 15 (the review's K76). Its renderer takes no decals (`MeshRenderer.receiveDecals` is false), so
+   * its surfaces keep the geometry pass's decal bit clear and it never draws as clusters. A batch's bit
+   * because the drawable's sixteen are taken; a batch that instances several renderers holds those of one
+   * answer alone. Clear: decals are received, as its material says.
+   */
+  REFUSES_DECALS: 0x800,
 } as const;
 
 /** Bits of `Mesh.flags` (`proof-layouts.md` section 2.3). */
@@ -1308,6 +1447,12 @@ export const ENVIRONMENT_FLAGS = {
   SKYBOX: 0x1,
   /** Bounced light comes from the bake on every tier (`Environment.indirectLighting` is `baked`). */
   BAKED_INDIRECT: 0x2,
+  /**
+   * Revision 15. The built-in studio room lights the scene (`render/studioRoom.ts`; a World with no
+   * Environment, or one whose `map` is empty): the core makes, prefilters and projects it itself. Read with
+   * `environment_image` 0; clear with 0, the core has no environment light.
+   */
+  STUDIO: 0x4,
 } as const;
 
 /** Revision 6. Bits of `Light.flags` (`api-and-models.md` section 3.3, light table). */
@@ -1415,7 +1560,10 @@ export const VIEW_REQUEST_FLAGS = {
   DYNAMIC_RESOLUTION: 0x20,
 } as const;
 
-/** Revision 7. Bits of `FrameSettings.tier_flags`: the quality tier's switches the stages read. */
+/**
+ * Revision 7. Bits of `FrameSettings.tier_flags`: the quality tier's switches the stages read (a `u8` until
+ * revision 15, which gave them a `u16` for the bits past 7).
+ */
 export const TIER_FLAGS = {
   /** `lodCrossfade`: level changes may crossfade (read with `frame_flags::LOD_SELECT`). */
   LOD_CROSSFADE: 0x1,
@@ -1431,6 +1579,24 @@ export const TIER_FLAGS = {
    * task F8 and the colour pass's receiver on a core frame.
    */
   SOFT_SHADOWS: 0x10,
+  /**
+   * Revision 15. The tier runs ambient occlusion (`core/graphics.ts`' `postProcessing` with
+   * `ambientOcclusion` not `off`): a view darkens its indirect light where an [`AmbientOcclusion`] record says
+   * how (ruling R163). Not `frame_flags::OCCLUSION`, which is occlusion culling.
+   */
+  AMBIENT_OCCLUSION: 0x20,
+  /**
+   * Revision 15. The tier's shadows are virtual shadow maps (`core/graphics.ts`' `virtualShadows` with
+   * `shadows` `medium` or above, `render/lights/virtualShadowRules.ts`' `virtualShadowTier`), as the frame's
+   * [`VirtualShadows`] record sizes them.
+   */
+  VIRTUAL_SHADOWS: 0x40,
+  /**
+   * Revision 15. Dynamic global illumination runs (`core/graphics.ts`' `globalIllumination` not `off`, in a
+   * scene that does not ask for its bake: `render/gi/giRules.ts`' `giRules`), as the frame's
+   * [`GlobalIllumination`] record sizes it.
+   */
+  GLOBAL_ILLUMINATION: 0x80,
 } as const;
 
 /** Revision 7. Bits of `LodGroup.flags`. */
@@ -1705,6 +1871,53 @@ export const LIGHTMAP_FLAGS = {
   POINT: 0x4,
 } as const;
 
+/** Revision 15. Bits of `Decal.flags` (`render/decals.ts`' `DecalLook` and `DecalBatch`). */
+export const DECAL_FLAGS = {
+  /** The row holds a decal. */
+  LIVE: 0x1,
+  /**
+   * The decal shows: its component is enabled, its node active and its material loaded. A row that is not
+   * keeps its handle.
+   */
+  ENABLED: 0x2,
+  /** An alpha decal changes the surface's colour (`DecalLook.affects.albedo`). Unread for the other blends. */
+  AFFECTS_ALBEDO: 0x4,
+  /** An alpha decal changes the surface's normal (`affects.normal`). */
+  AFFECTS_NORMAL: 0x8,
+  /** An alpha decal changes the surface's metalness, roughness and ambient occlusion (`affects.mask`). */
+  AFFECTS_MASK: 0x10,
+} as const;
+
+/** Revision 15. Bits of `SkyValues.flags` (`sky/skyFormat.ts`' `SkySettings`). */
+export const SKY_FLAGS = {
+  /** The World has a procedural sky (its Environment's map is a `*.sky.json`). Clear: the record says nothing. */
+  LIVE: 0x1,
+  /** `mode` is `gradient`: the three gradient colours, not the atmosphere's integral. */
+  GRADIENT: 0x2,
+  /**
+   * `physicalUnits`: the sky's radiance is in nits (`unit_scale` times the unitless values), its air scatters
+   * more than once and has an ozone layer (ADR 0686, 0727), and its clouds' ambient light is the sky's own
+   * (ADR 0725).
+   */
+  PHYSICAL: 0x4,
+  /**
+   * `lighting.bake`: the sky lights the scene as its environment, baked to a cube of `bake_size` when
+   * `bake_version` changes. Clear: the environment stays the studio room's or the image's.
+   */
+  BAKE: 0x8,
+} as const;
+
+/** Revision 15. Bits of a layer's `CloudValues.layer_flags` (`sky/skyFormat.ts`' `SkyCloudLayer`). */
+export const CLOUD_LAYER_FLAGS = {
+  /** The layer draws (`enabled`). */
+  ENABLED: 0x1,
+  /**
+   * `type` is `volumetric`: a shell between `bottom` and `top`, marched where `CloudValues.view_steps` is not
+   * 0, else drawn flat with its shadow on the sun kept (ADR 0689, 0713). Clear: flat noise on the dome.
+   */
+  VOLUMETRIC: 0x2,
+} as const;
+
 /**
  * `FrameSettings` (kind 1; proof-layouts.md 2.8): written once a frame, in the args block, latched by
  * `frame_begin`. Its stride is 520: the header, a padded `f64`, 512 payload bytes.
@@ -1830,8 +2043,11 @@ export const FRAME_SETTINGS = {
     occluderBudget: { offset: 248, type: "u32", lanes: 1 },
     /** Revision 7. The tier's `lodFirstLevel`. Read with `LOD_SELECT`. */
     lodFirstLevel: { offset: 252, type: "u8", lanes: 1 },
-    /** Revision 7. Bits of `tier_flags`: the tier's switches. */
-    tierFlags: { offset: 253, type: "u8", lanes: 1 },
+    /**
+     * Revision 15. Reserved, written 0: the byte `tier_flags` was in while it was one (an odd offset, where no
+     * `u16` can stand).
+     */
+    reservedTier: { offset: 253, type: "u8", lanes: 1 },
     /**
      * Revision 7. The tier's `occlusionBuffer`, one of the `OCCLUSION_BUFFER_*` constants: 0 off, 1 low (256 ×
      * 128), 2 high (320 × 180). Read with `OCCLUSION`.
@@ -1847,8 +2063,10 @@ export const FRAME_SETTINGS = {
      * low (low applies at most four fog volumes a view).
      */
     particleQuality: { offset: 256, type: "u8", lanes: 1 },
-    /** Revision 7. Reserved, to the next word. */
-    reservedBytes: { offset: 257, type: "u8", lanes: 3 },
+    /** Revision 7. Reserved, to the next field (three bytes until revision 15 took two for `tier_flags`). */
+    reservedByte: { offset: 257, type: "u8", lanes: 1 },
+    /** Revision 15 (revision 7's field, a `u8` at 253 until then). Bits of `tier_flags`: the tier's switches. */
+    tierFlags: { offset: 258, type: "u16", lanes: 1 },
     /**
      * Revision 7. The fog's light: rgb the light reaching the fog in the `lit` colour mode (0 to 1, as
      * `fog_flags::LIT` reads it; all zero: none given, the fog's colour stays constant); w one minus the camera's
@@ -1939,10 +2157,35 @@ export const FRAME_SETTINGS = {
      */
     fadeTime: { offset: 336, type: "f64", lanes: 1 },
     /**
-     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
-     * revision 8 one, revision 10 four, revision 11 eight, revision 12 two, revision 14 two).
+     * Revision 15. The environment's image (`TextureId`: an equirectangular 2D texture or a cube, not
+     * prefiltered), linear light, from which the core makes the prefiltered cube and its spherical harmonics
+     * (the harmonics are the core's own: no field holds them). 0: no image (`environment_flags::STUDIO`, a
+     * baked sky, or none). `environment_map` stays the hybrid frame's: a cube Babylon prefiltered.
      */
-    reserved: { offset: 344, type: "u32", lanes: 43 },
+    environmentImage: { offset: 344, type: "u32", lanes: 1 },
+    /**
+     * Revision 15. The version of the image's texels: the host adds one when it has written others, and the
+     * core filters again when the image or this changes.
+     */
+    environmentPrefilterVersion: { offset: 348, type: "u32", lanes: 1 },
+    /**
+     * Revision 15. Texels a side of the cookie atlas: the tier's `cookieAtlas` (1,024, 2,048 or 4,096); 0: no
+     * atlas, every light draws without its cookie. `CookieRect`'s texels count in it.
+     */
+    cookieAtlasSize: { offset: 352, type: "u32", lanes: 1 },
+    /**
+     * Revision 15. Bytes of the **frame records** that follow this record, from its end: any of `SkyValues`,
+     * `CloudValues`, `AmbientOcclusion`, `VirtualShadows` and `GlobalIllumination`, back to back, each starting on
+     * 8 bytes and known by its header; an `AmbientOcclusion` for each view that has one, the others once at most.
+     * A kind that is not there is off, and a reader steps over one it does not know. They end in the args block
+     * (`ARGS_BYTES`), and in a packet they follow the settings in its frame section. 0: none.
+     */
+    frameRecordBytes: { offset: 356, type: "u32", lanes: 1 },
+    /**
+     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
+     * revision 8 one, revision 10 four, revision 11 eight, revision 12 two, revision 14 two, revision 15 four).
+     */
+    reserved: { offset: 360, type: "u32", lanes: 39 },
   },
 } as const;
 
@@ -1953,7 +2196,7 @@ export const FRAME_SETTINGS = {
 export const CAPACITIES = {
   opcode: 0x2002,
   version: 1,
-  stride: 140,
+  stride: 144,
   fields: {
     /** Drawable table rows. */
     drawables: { offset: 4, type: "u32", lanes: 1 },
@@ -2027,6 +2270,8 @@ export const CAPACITIES = {
     terrainDetails: { offset: 132, type: "u32", lanes: 1 },
     /** Revision 11. Lightmap table rows (table 31). */
     lightmaps: { offset: 136, type: "u32", lanes: 1 },
+    /** Revision 15, appended. Decal table rows (table 32). */
+    decals: { offset: 140, type: "u32", lanes: 1 },
   },
 } as const;
 
@@ -2206,7 +2451,7 @@ export const ERROR = {
 export const DIAGNOSTICS = {
   opcode: 0x200b,
   version: 1,
-  stride: 268,
+  stride: 332,
   fields: {
     /** Writes to stale handles. */
     staleWrites: { offset: 4, type: "u32", lanes: 1 },
@@ -2335,6 +2580,11 @@ export const DIAGNOSTICS = {
      * instance holds them, not the core, and writes this word itself; a core without it reports 0.
      */
     buffersLive: { offset: 264, type: "u32", lanes: 1 },
+    /**
+     * Revision 15, appended. Live rows of each table from id 32, indexed by the table's id less 32: `rows_live`
+     * holds ids 0 to 15 and `rows_live_high` 16 to 31, neither of which can grow where it stands.
+     */
+    rowsLiveTop: { offset: 268, type: "u32", lanes: 16 },
   },
 } as const;
 
@@ -2716,6 +2966,396 @@ export const DRAW_LOG_ENTRY = {
      * gave it: x, y, width, height in pixels, from the top left. Read with `draw_log_flags::SCISSOR_SET`.
      */
     scissor: { offset: 64, type: "u32", lanes: 4 },
+  },
+} as const;
+
+/**
+ * Revision 15 (tasks D12b, D13a). `SkyValues` (kind 26): the World's procedural sky this frame, as
+ * `render/sky/skyUniforms.ts`' `packSkyUniforms` takes it from the sky asset (`sky/skyFormat.ts`' `SkySettings`),
+ * the time of day (`sky/skyMath.ts`) and the quality tier. A frame record. Drawn where
+ * `environment_flags::SKYBOX` is set, times `environment[1]`; its directions already hold the Environment's
+ * rotation.
+ */
+export const SKY_VALUES = {
+  opcode: 0x201a,
+  version: 1,
+  stride: 280,
+  fields: {
+    /** Bits of `sky_flags`: live, gradient, physical, bake. */
+    flags: { offset: 4, type: "u16", lanes: 1 },
+    /** The atmosphere's steps along a view ray (`SKY_QUALITY`, by the tier's `shaderLevel`: 6, 8 or 12). */
+    viewSteps: { offset: 6, type: "u8", lanes: 1 },
+    /** Its steps along each light ray (3, 4 or 6). */
+    lightSteps: { offset: 7, type: "u8", lanes: 1 },
+    /**
+     * Real seconds (`Time.realtimeSinceStartup`): the stars' twinkle and the clouds' drift. A double, so a layer
+     * that has blown for days still moves smoothly.
+     */
+    seconds: { offset: 8, type: "f64", lanes: 1 },
+    /** The octaves of a flat cloud layer's noise (3, 4 or 5). */
+    cloudOctaves: { offset: 16, type: "u8", lanes: 1 },
+    /** Reserved. */
+    reserved: { offset: 17, type: "u8", lanes: 1 },
+    /**
+     * Texels a side of the environment's cube baked from the sky: `lighting.bakeSize`, at most the tier's
+     * (`SKY_QUALITY.maxBakeSize`). Read with `sky_flags::BAKE`.
+     */
+    bakeSize: { offset: 18, type: "u16", lanes: 1 },
+    /**
+     * The bakes the host has asked for (`SkyBakeScheduler`: the settings changed, the time of day moved on, the
+     * fog changed): the core bakes when it differs from the last one it baked. 0: none asked for yet.
+     */
+    bakeVersion: { offset: 20, type: "u32", lanes: 1 },
+    /** The moon's image, wrapped on its disc (`TextureId`; `moon.texture`); 0: a plain disc. */
+    moonTexture: { offset: 24, type: "u32", lanes: 1 },
+    /** The Milky Way's image, equirectangular (`TextureId`; `stars.milkyWay`); 0: none drawn. */
+    milkyWayTexture: { offset: 28, type: "u32", lanes: 1 },
+    /** `exposure`, in stops: the sky is drawn 2 to this times as bright; 0: unchanged. */
+    exposure: { offset: 32, type: "f32", lanes: 1 },
+    /**
+     * What the sky's radiance is multiplied by for the frame's units (`skyUnitScale`: 1, or 100,000 / 3 with
+     * `PHYSICAL`); 0 draws a black sky.
+     */
+    unitScale: { offset: 36, type: "f32", lanes: 1 },
+    /** The way to the sun (`bodyDirections`). */
+    sunDirection: { offset: 40, type: "f32", lanes: 3 },
+    /**
+     * The sunlight the atmosphere scatters, in the sky's units (`sunRadiance`: 30, or with `PHYSICAL` the sun
+     * above the air).
+     */
+    sunRadiance: { offset: 52, type: "f32", lanes: 1 },
+    /** The way to the moon. */
+    moonDirection: { offset: 56, type: "f32", lanes: 3 },
+    /**
+     * The moonlight of its phase, 0 (new, or `moon.enabled` false) to 1 (full): the night sky is up to three
+     * times as bright with it.
+     */
+    moonLight: { offset: 68, type: "f32", lanes: 1 },
+    /** What the air leaves of the sun's light at its height, each channel relative to noon (`sunTint`). */
+    sunTint: { offset: 72, type: "f32", lanes: 3 },
+    /** The sun disc's angular diameter in degrees (`sunDisc.size`). */
+    sunDiscSize: { offset: 84, type: "f32", lanes: 1 },
+    /** The sun disc's colour (`sunDisc.color`), before `sun_tint`. */
+    sunDiscColor: { offset: 88, type: "f32", lanes: 3 },
+    /** The disc's brightness relative to the sky (`sunDisc.intensity`); 0: no disc (`sunDisc.enabled` false). */
+    sunDiscIntensity: { offset: 100, type: "f32", lanes: 1 },
+    /** The halo round the disc, 0 to 1 (`sunDisc.glow`). */
+    sunDiscGlow: { offset: 104, type: "f32", lanes: 1 },
+    /** The moon's angular diameter in degrees (`moon.size`). */
+    moonDiscSize: { offset: 108, type: "f32", lanes: 1 },
+    /** Its brightness (`moon.intensity`); 0: no moon (`moon.enabled` false). */
+    moonDiscIntensity: { offset: 112, type: "f32", lanes: 1 },
+    /** The halo round it, 0 to 1 (`moon.glow`). */
+    moonDiscGlow: { offset: 116, type: "f32", lanes: 1 },
+    /** Its colour (`moon.color`). */
+    moonColor: { offset: 120, type: "f32", lanes: 3 },
+    /** Air (Rayleigh) scattering relative to Earth's (`atmosphere.rayleigh`; 1 is Earth's, 0 none). */
+    rayleigh: { offset: 132, type: "f32", lanes: 1 },
+    /** Haze (Mie) scattering relative to a clear day's (`atmosphere.mie`; 0 none). */
+    mie: { offset: 136, type: "f32", lanes: 1 },
+    /** How forward the haze scatters, 0 to 0.99 (`atmosphere.mieAnisotropy`). */
+    mieAnisotropy: { offset: 140, type: "f32", lanes: 1 },
+    /** The ground's albedo below the horizon (`atmosphere.groundColor`). */
+    groundAlbedo: { offset: 144, type: "f32", lanes: 3 },
+    /**
+     * The sky's driven light on level ground over pi, in the sky's units before `exposure` and `unit_scale`
+     * (`skyLight`'s colour times its intensity times the light's height): the ground shows it times its albedo.
+     */
+    groundLight: { offset: 156, type: "f32", lanes: 3 },
+    /**
+     * The gradient's zenith (`gradient.zenith`). Read, as the three after it, with
+     * `sky_flags::GRADIENT`.
+     */
+    gradientZenith: { offset: 168, type: "f32", lanes: 3 },
+    /** Its horizon. */
+    gradientHorizon: { offset: 180, type: "f32", lanes: 3 },
+    /** Its ground. */
+    gradientGround: { offset: 192, type: "f32", lanes: 3 },
+    /** How tight its horizon band is (`gradient.sharpness`; 1 a smooth fade). */
+    gradientSharpness: { offset: 204, type: "f32", lanes: 1 },
+    /** How many stars, 0 to 1 (`stars.density`). */
+    starDensity: { offset: 208, type: "f32", lanes: 1 },
+    /** Their brightness (`stars.brightness`); 0: no stars and no Milky Way (`stars.enabled` false). */
+    starBrightness: { offset: 212, type: "f32", lanes: 1 },
+    /** How much they flicker, 0 to 1 (`stars.twinkle`). */
+    starTwinkle: { offset: 216, type: "f32", lanes: 1 },
+    /** The Milky Way image's brightness (`stars.milkyWayIntensity`). */
+    milkyWayIntensity: { offset: 220, type: "f32", lanes: 1 },
+    /**
+     * The star field's turn: a column-major 3 × 3 matrix from a world direction to the star sphere's axes, which
+     * mirror z (`starRotation`).
+     */
+    starRotation: { offset: 224, type: "f32", lanes: 9 },
+    /**
+     * The colour the horizon fades to in a World with no `Fog` (`horizon.color`), before the day's light dims it;
+     * with one, the settings' fog colour stands for it.
+     */
+    horizonColor: { offset: 260, type: "f32", lanes: 3 },
+    /** How far the horizon fades to it, 0 to 1 (`horizon.fogBlend`). */
+    horizonBlend: { offset: 272, type: "f32", lanes: 1 },
+    /** Degrees above the horizon the fade reaches (`horizon.height`, at least 0.5 when read). */
+    horizonHeight: { offset: 276, type: "f32", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 15 (task D12b). `CloudValues` (kind 27): the sky's cloud layers, flat and volumetric, as
+ * `packSkyUniforms` and `render/clouds/cloudFrame.ts`' `packCloudUniforms` take them from the sky asset
+ * (`clouds`, two at most) and the tier. A frame record, read with a `SkyValues`. Lane or byte `i` of a layer's
+ * field is layer `i`, in the asset's order; a colour's lanes are layer 0's rgb, then layer 1's. The march's and
+ * its noise's constants are the kernels' own (`cloudFrame.ts`).
+ */
+export const CLOUD_VALUES = {
+  opcode: 0x201b,
+  version: 1,
+  stride: 128,
+  fields: {
+    /** Bits of `cloud_layer_flags`, a byte a layer: enabled, volumetric. 0: the layer does not draw. */
+    layerFlags: { offset: 4, type: "u8", lanes: 2 },
+    /**
+     * The march's steps along a view ray (`VOLUMETRIC_CLOUD_STEPS` of the tier's `volumetricClouds`: 48, 64 or
+     * 96); 0 (`off`): nothing is marched, and a volumetric layer draws flat and still shadows the sun.
+     */
+    viewSteps: { offset: 6, type: "u8", lanes: 1 },
+    /** Reserved. */
+    reserved: { offset: 7, type: "u8", lanes: 1 },
+    /**
+     * The direct light on the clouds, in the sky's units before `exposure` and `unit_scale` (`cloudLight`'s
+     * `lit`).
+     */
+    light: { offset: 8, type: "f32", lanes: 3 },
+    /**
+     * The light on them from all around (`cloudLight`'s `ambient`); with `sky_flags::PHYSICAL`, only until the
+     * sky's first bake, whose upper hemisphere's light takes its place (ADR 0725).
+     */
+    ambient: { offset: 20, type: "f32", lanes: 3 },
+    /** How much of the sky a layer covers, 0 to 1. */
+    coverage: { offset: 32, type: "f32", lanes: 2 },
+    /** How thick and opaque it is, 0 to 1. */
+    density: { offset: 40, type: "f32", lanes: 2 },
+    /** The size of its shapes (1: 12 km to a repeat of a volumetric layer's noise); at least 0.05 when read. */
+    scale: { offset: 48, type: "f32", lanes: 2 },
+    /** Its drift: about cloud widths a minute (flat), tens of metres a second (volumetric). */
+    speed: { offset: 56, type: "f32", lanes: 2 },
+    /**
+     * The way the wind blows, radians clockwise from +Z seen from above: the layer's `direction` with the sky's
+     * north and the Environment's rotation added.
+     */
+    direction: { offset: 64, type: "f32", lanes: 2 },
+    /** A flat layer's height in kilometres. */
+    altitude: { offset: 72, type: "f32", lanes: 2 },
+    /** A volumetric layer's base, metres above the ground (a world height, not origin-relative). */
+    bottom: { offset: 80, type: "f32", lanes: 2 },
+    /** Its top, metres above the ground. */
+    top: { offset: 88, type: "f32", lanes: 2 },
+    /** Its shape over its height, 0 (stratus) to 1 (cumulus). */
+    cloudType: { offset: 96, type: "f32", lanes: 2 },
+    /** The layers' colours. */
+    color: { offset: 104, type: "f32", lanes: 6 },
+  },
+} as const;
+
+/**
+ * Revision 15 (task D11c; ruling R163). `AmbientOcclusion` (kind 28): one view's ambient occlusion
+ * (`render/postEffects.ts`: the camera's `PostProcessing` and `AO_SETTINGS` of the tier's quality). A frame record,
+ * one a view that has it; read with `tier_flags::AMBIENT_OCCLUSION`. A view none names has none.
+ */
+export const AMBIENT_OCCLUSION = {
+  opcode: 0x201c,
+  version: 1,
+  stride: 24,
+  fields: {
+    /** The view (a handle of the view table). */
+    view: { offset: 4, type: "u32", lanes: 1 },
+    /** How strongly the occlusion darkens indirect light (`aoIntensity`; 2 is the component's default); 0: none. */
+    intensity: { offset: 8, type: "f32", lanes: 1 },
+    /** How far it looks for occluders, metres (`aoRadius`); 0: none. */
+    radius: { offset: 12, type: "f32", lanes: 1 },
+    /** The share of the view's drawn size it is worked out at, each way (`AO_SETTINGS.ratio`: 0.5). */
+    ratio: { offset: 16, type: "f32", lanes: 1 },
+    /** Samples a pixel (`AO_SETTINGS.samples`: 8 low, 16 medium, 32 high, 48 ultra); 0: none. */
+    samples: { offset: 20, type: "u16", lanes: 1 },
+    /** Reserved. */
+    reserved: { offset: 22, type: "u16", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 15 (tasks D8b2, D8b3). `VirtualShadows` (kind 29): the tier's virtual shadow maps
+ * (`render/lights/virtualShadowRules.ts`' `VirtualShadowTier`; ADR 0782 section 9). A frame record, read with
+ * `tier_flags::VIRTUAL_SHADOWS`. What a light brings is in its row (`shadow_method`, `shadow_params`,
+ * `source_size`), and how far the sun's shadows reach is `FrameSettings.shadow_distance`; which light has which
+ * slot, and the level the pool's pressure adds, are the core's.
+ */
+export const VIRTUAL_SHADOWS = {
+  opcode: 0x201d,
+  version: 1,
+  stride: 44,
+  fields: {
+    /** Pages of the static pool (`staticPages`: 256, 1,024 or 2,048); 0: no virtual maps. */
+    staticPages: { offset: 4, type: "u16", lanes: 1 },
+    /** The static pool's texture, texels wide (`staticPool`; a page is 128 a side). */
+    staticPoolWidth: { offset: 6, type: "u16", lanes: 1 },
+    /** And high. */
+    staticPoolHeight: { offset: 8, type: "u16", lanes: 1 },
+    /** Pages of the composite pool (`compositePages`: pages a mover is in). */
+    compositePages: { offset: 10, type: "u16", lanes: 1 },
+    /** Its texture's width in texels (`compositePool`). */
+    compositePoolWidth: { offset: 12, type: "u16", lanes: 1 },
+    /** And its height. */
+    compositePoolHeight: { offset: 14, type: "u16", lanes: 1 },
+    /** Pages drawn from scratch a frame at most, the coarsest first (`pagesPerFrame`). */
+    pagesPerFrame: { offset: 16, type: "u16", lanes: 1 },
+    /** The sun's shadow rays (`sunRays`). */
+    sunRays: { offset: 18, type: "u8", lanes: 1 },
+    /** Steps a ray of the sun's (`sunSteps`). */
+    sunSteps: { offset: 19, type: "u8", lanes: 1 },
+    /** A local light's shadow rays (`localRays`). */
+    localRays: { offset: 20, type: "u8", lanes: 1 },
+    /** Steps a ray of a local light's (`localSteps`). */
+    localSteps: { offset: 21, type: "u8", lanes: 1 },
+    /** One pixel of each square this many wide marks its page a frame, in turn (`markStride`: 1 or 2). */
+    markStride: { offset: 22, type: "u8", lanes: 1 },
+    /** Local lights a view shadows by virtual maps (`slots`: 16). */
+    slots: { offset: 23, type: "u8", lanes: 1 },
+    /** The sun's finest clipmap level (`firstLevel`). */
+    firstLevel: { offset: 24, type: "u8", lanes: 1 },
+    /** Its coarsest (`lastLevel`). */
+    lastLevel: { offset: 25, type: "u8", lanes: 1 },
+    /** One of `vsm_raster_clip`: how the raster cuts at a page's edge (`rasterClip`). */
+    rasterClip: { offset: 26, type: "u8", lanes: 1 },
+    /** Reserved. */
+    reserved: { offset: 27, type: "u8", lanes: 1 },
+    /** Added to the sun's level, each one half the resolution (`lodBias`); 0: none. */
+    lodBias: { offset: 28, type: "f32", lanes: 1 },
+    /** Added to a local light's mip (`localLodBias`). */
+    localLodBias: { offset: 32, type: "f32", lanes: 1 },
+    /** Caster and page pairs a frame at most; the rest are dropped and counted (`pairs`). */
+    pairs: { offset: 36, type: "u32", lanes: 1 },
+    /**
+     * Metres from the camera past which a caster whose material moves casts its rest pose and counts as still
+     * (`shadowMovesDistance`); 0: at every distance.
+     */
+    shadowMovesDistance: { offset: 40, type: "f32", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 15 (task D8c). `GlobalIllumination` (kind 30): the sizes and budgets of the distance field, the world's
+ * lighting, the gather and the traced reflections (`render/gi/giRules.ts`' `GiRules`; ADR 0784 section 9). A frame
+ * record. A part whose first number is 0 is off: the field alone (`field_size`, with `tier_flags::MANY_LIGHTS` and
+ * no global illumination) lights nothing. What `giRules` works out from these is not here: the bricks merged a
+ * frame (half of the field's) and the bricks its stash holds. Its other inputs are elsewhere: the sun and the
+ * lights in their rows, the sky in the environment's cube, each camera in its view.
+ */
+export const GLOBAL_ILLUMINATION = {
+  opcode: 0x201e,
+  version: 1,
+  stride: 52,
+  fields: {
+    /**
+     * Voxels an axis of each of the field's clipmaps (`field.fieldSize`: 128, 192 or 256); 0: no field, and
+     * nothing else of the record is read.
+     */
+    fieldSize: { offset: 4, type: "u16", lanes: 1 },
+    /** The most steps a ray takes through it (`field.steps`). */
+    fieldSteps: { offset: 6, type: "u16", lanes: 1 },
+    /** The mesh fields' atlas in bytes (`field.atlasBytes`, whole pages of 16 MB). */
+    fieldAtlasBytes: { offset: 8, type: "u32", lanes: 1 },
+    /** Instances it holds (`field.instances`). */
+    fieldInstances: { offset: 12, type: "u32", lanes: 1 },
+    /** Mesh fields at once (`field.meshFields`). */
+    fieldMeshes: { offset: 16, type: "u16", lanes: 1 },
+    /**
+     * Voxels an axis of each clipmap of the world's lighting (`world.voxelSize`: 48 or 64); 0: no world lighting,
+     * so no gather and no reflections.
+     */
+    voxelSize: { offset: 18, type: "u16", lanes: 1 },
+    /** Lighting voxels a brick of the field an axis (`world.voxelsPerBrick`). */
+    voxelsPerBrick: { offset: 20, type: "u8", lanes: 1 },
+    /** Local lights a voxel's face samples a frame (`world.voxelLights`). */
+    voxelLights: { offset: 21, type: "u8", lanes: 1 },
+    /** World probes a clipmap along x, y and z (`world.probeGrid`). */
+    probeGrid: { offset: 22, type: "u8", lanes: 3 },
+    /** One of `gi_gather`: how a camera gathers (`gather.mode`). */
+    gather: { offset: 25, type: "u8", lanes: 1 },
+    /** World probes traced a frame (`world.probesPerFrame`). */
+    probesPerFrame: { offset: 26, type: "u16", lanes: 1 },
+    /** Rays a probe (`world.probeRays`). */
+    probeRays: { offset: 28, type: "u16", lanes: 1 },
+    /** Steps a gather ray takes on the screen before the field (`gather.screenSteps`). */
+    gatherScreenSteps: { offset: 30, type: "u16", lanes: 1 },
+    /** One of `gi_reflection_rays`: traced reflections (`reflections.rays`); 0: none. */
+    reflectionRays: { offset: 32, type: "u8", lanes: 1 },
+    /** Reserved. */
+    reserved: { offset: 33, type: "u8", lanes: 1 },
+    /** The share of a screen probe's directions traced a frame, 0 to 1 (`gather.directionShare`). */
+    gatherDirectionShare: { offset: 36, type: "f32", lanes: 1 },
+    /** Metres a gather ray goes through the field before the world probes answer (`gather.probeTraceDistance`). */
+    gatherTraceDistance: { offset: 40, type: "f32", lanes: 1 },
+    /** The roughness past which a pixel takes the gather and no reflection ray (`reflections.maxRoughnessToTrace`). */
+    reflectionRoughnessMost: { offset: 44, type: "f32", lanes: 1 },
+    /** Metres a reflection ray goes through the field before the world probes answer (`reflections.traceDistance`). */
+    reflectionTraceDistance: { offset: 48, type: "f32", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 15 (task D9b). `CookieRect` (kind 31): one cookie's place in the light cookies' atlas
+ * (`render/lights/cookieAtlas.ts`' allocator, `cookies.ts`' `CookieRect`; ADR 0785 section 2.2), one a cookie image
+ * and projection. The rectangle is the cookie's own texels, with `COOKIE_BORDER` of border round it, which the core
+ * draws from `image` and which its mips keep to.
+ */
+export const COOKIE_RECT = {
+  opcode: 0x201f,
+  version: 1,
+  stride: 28,
+  fields: {
+    /** The row, from 0: a light names it as `Light.cookie` = `row` + 1. */
+    row: { offset: 4, type: "u32", lanes: 1 },
+    /**
+     * The cookie's image (`TextureId`; for a point light's a cube image as it is stored, `cookieTexels.ts`'
+     * `cubeLayout`); 0: the row is free.
+     */
+    image: { offset: 8, type: "u32", lanes: 1 },
+    /**
+     * The version of the image's texels: the core draws the rectangle again when it, the image or the place
+     * changes (each frame for a render texture's).
+     */
+    version: { offset: 12, type: "u32", lanes: 1 },
+    /** The rectangle's left edge in atlas texels. */
+    x: { offset: 16, type: "u16", lanes: 1 },
+    /** Its top edge. */
+    y: { offset: 18, type: "u16", lanes: 1 },
+    /** Its width, a power of two (4 to 512); 0: not placed (the atlas is full), so its lights draw without it. */
+    width: { offset: 20, type: "u16", lanes: 1 },
+    /** Its height, a power of two. */
+    height: { offset: 22, type: "u16", lanes: 1 },
+    /** Levels of its mip chain (down to 4 texels on the shorter side). */
+    mips: { offset: 24, type: "u8", lanes: 1 },
+    /** One of `cookie_projection`. */
+    projection: { offset: 25, type: "u8", lanes: 1 },
+    /** Reserved. */
+    reserved: { offset: 26, type: "u16", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 15 (task D9b). `IesProfile` (kind 32): one photometric profile, a row of the IES atlas
+ * (`render/lights/iesAtlas.ts`; ADR 0688, 0783). The profile's peak in candela is in the light's own `intensity`.
+ */
+export const IES_PROFILE = {
+  opcode: 0x2020,
+  version: 1,
+  stride: 188,
+  fields: {
+    /** The row, from 0: a light names it as `Light.ies` = `row` + 1. */
+    row: { offset: 4, type: "u32", lanes: 1 },
+    /**
+     * The intensity at `i` + 0.5 degrees from the axis for sample `i`, averaged round it, over the profile's
+     * largest (`iesSpotRow`): 0 to 255, as `IesAtlas.acquire` rounds them. All 0: a profile that lights nothing.
+     */
+    samples: { offset: 8, type: "u8", lanes: 180 },
   },
 } as const;
 
@@ -3913,13 +4553,17 @@ export const LIGHT = {
      */
     { name: "shadowParams", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["shadows"] },
     /**
-     * The import slot of the light's cookie texture (`seam_texture_import`, the host's `ImportSlots` table, task
-     * B20); 0: none.
+     * The light's cookie: its rectangle's row in the cookie atlas (`CookieRect.row`) plus one; 0: none, and so
+     * does a row whose rectangle is not placed. (The text said an import slot until revision 15; no writer had
+     * written one and no reader read one. An area light's cookie is here as well: it needs no other column.)
      */
     { name: "cookie", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
     /** A directional light's cookie tiling: metres one repeat covers (x, y), then its offset in metres (z, w). */
     { name: "cookieTiling", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
-    /** The host's photometric profile for a spot light: its row in the host's IES atlas plus one; 0: none. */
+    /**
+     * The host's photometric profile for a spot light: its row in the host's IES atlas (since revision 15 an
+     * `IesProfile.row`) plus one; 0: none.
+     */
     { name: "ies", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
     /** How strongly the light lights volumetric fog, times its intensity; 0 keeps it out of the fog. */
     { name: "volumetric", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
@@ -4018,6 +4662,24 @@ export const PROBE = {
     { name: "version", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
     /** The ECS entity id of the probe's node (the TypeScript side owns it). */
     { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 15, appended. The slot of the core's live captures the probe draws into, plus one: a cube for a
+     * reflection probe, a layer for a planar one. 0: the core captures nothing for it (a baked probe, whose
+     * cube is `texture`; a probe volume; a hybrid frame). With a slot, a change of `version` asks for a capture
+     * (`ReflectionProbe.capture()`, a move, a load), and `REALTIME` for one every frame.
+     */
+    { name: "captureSlot", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /**
+     * Revision 15. Texels a side of the capture's faces: the tier's `reflectionProbes` through
+     * `render/probeBoxes.ts`' `PROBE_RESOLUTION` (128, 256 or 512); 0: probes are off, no capture.
+     */
+    { name: "resolution", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /**
+     * Revision 15. The version of `texture`'s texels to prefilter by GGX: the host adds one when it has written
+     * others, and the core filters once a version. 0: `texture` is filtered as it comes (a baked `.env`) or
+     * there is none. A live capture (`capture_slot`) is filtered whenever it is drawn, whatever this holds.
+     */
+    { name: "prefilterVersion", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -4035,9 +4697,12 @@ export const PROBE = {
     texture: 11,
     version: 12,
     owner: 13,
+    captureSlot: 14,
+    resolution: 15,
+    prefilterVersion: 16,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 6016, 22016, 38016, 42016, 46016, 62016, 66016, 70016, 74016, 78016], bytes: 82016 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 6016, 22016, 38016, 42016, 46016, 62016, 66016, 70016, 74016, 78016, 82016, 84016, 86016], bytes: 90016 },
 } as const;
 
 /**
@@ -4997,6 +5662,102 @@ export const LIGHTMAP = {
   check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 13008], bytes: 17008 },
 } as const;
 
+/**
+ * Revision 15 (task D15a; ADR 0395, 0785 section 6). The decal table (id 32): one row a decal, a
+ * `DecalProjector`'s or a spawned 3D decal's (`plugins/decals/runtime/decalRenderer.ts`), a box that projects its
+ * material along its +Z. `Capacities.decals` rows. The core derives the box's inverse and its bounds from
+ * `world`, and how far a decal has faded with distance from each view's eye. A 2D decal is a layered quad and no
+ * row here. No decal is on a layer: every camera draws them all (`babylon/decals.ts`), so there is no mask.
+ */
+export const DECAL = {
+  name: "Decal",
+  id: 32,
+  kind: "row",
+  rows: "u32",
+  alignment: 64,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `decal_flags`: live, enabled, what an alpha decal affects. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["decals"] },
+    /** One of `decal_blend`: 0 alpha, 1 multiply, 2 additive (`DecalLook.blend`). */
+    { name: "blend", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["decals"] },
+    /**
+     * The unit cube (-0.5 to 0.5) to origin-relative metres: the node's matrix times the projector's `pivot` and
+     * `size`. Column-major, left-handed, as `Drawable.world`. One with no inverse draws nothing.
+     */
+    { name: "world", scalar: "f32", lanes: 16, stride: 64, alignment: 64, writer: "ts", heat: "hot", group: "ALL", loops: ["decals"] },
+    /**
+     * Metres from a view's eye to the box's centre past which the view does not draw it
+     * (`DecalProjector.drawDistance`); 0: no limit (a spawned decal; the host clears `ENABLED` for a projector
+     * whose own distance is 0).
+     */
+    { name: "drawDistance", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["decals"] },
+    /** Metres before `draw_distance` over which it fades out (`fadeRange`); 0: none, it stops at the distance. */
+    { name: "fadeRange", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["decals"] },
+    /**
+     * Among overlapping decals the higher draws on top (`order`; any number from -1e9 to 1e9, not only a whole
+     * one); equal ones in row order.
+     */
+    { name: "order", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["decals"] },
+    /**
+     * The material row it projects (a handle): the built-in decal material's texture, normal map, mask map,
+     * roughness and metalness are that row's, as a material asset's are. 0: the default material.
+     */
+    { name: "material", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["decals"] },
+    /**
+     * r, g, b: what the material's colour is multiplied by, linear by the exact sRGB curve (ruling R131); a: its
+     * opacity, 0 to 1 (`color.a` times `opacity`, times a spawned decal's own fade in time). 0 shows nothing.
+     */
+    { name: "color", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** The texture across the box: its scale (x, y), then its offset (z, w), in UV units. */
+    { name: "uv", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /**
+     * The cosines of the angles between a surface's normal and the projection where it starts to fade and where
+     * it is gone (`angleFade`, radians, through `cos`): the second is less than the first.
+     */
+    { name: "angleFade", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /**
+     * The soft edges, as fractions of the box: each side's width (0 to 0.5), the height from the bottom and from
+     * the top (0 to 1); 0: a hard edge (`edgeFade`, ADR 0775).
+     */
+    { name: "edgeFade", scalar: "f32", lanes: 3, stride: 12, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /**
+     * How much of an alpha decal's normal replaces the surface's, 0 to 1 (`normalBlend`). Read with
+     * `AFFECTS_NORMAL`.
+     */
+    { name: "normalBlend", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** The ECS entity id of the projector's node (the TypeScript side owns it); 0: a spawned decal. */
+    { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    blend: 3,
+    world: 4,
+    drawDistance: 5,
+    fadeRange: 6,
+    order: 7,
+    material: 8,
+    color: 9,
+    uv: 10,
+    angleFade: 11,
+    edgeFade: 12,
+    normalBlend: 13,
+    owner: 14,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 6016, 70016, 74016, 78016, 82016, 86016, 102016, 118016, 126016, 138016, 142016], bytes: 146016 },
+} as const;
+
 /** Every table, in declaration order; a table's id is its `id`, which `table_column_ptr` takes. */
 export const TABLES = [
   DRAWABLE,
@@ -5030,6 +5791,7 @@ export const TABLES = [
   TERRAIN_PATCH,
   TERRAIN_DETAIL,
   LIGHTMAP,
+  DECAL,
 ] as const;
 
 // ---------------------------------------------------------------------------------------------------------------------

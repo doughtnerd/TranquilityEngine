@@ -504,7 +504,8 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 ///   cameras' list the last frame drew and the terrains with one (`terrain::plan::Plan::drawn`); 0 for a frame the
 ///   terrain's pass did not run in (no terrain, or the core did not draw the passes);
 /// - `rows_live_high`, by table id less 16: the live rows of the fog volume table (16); 0 for the overlay's two lists
-///   (17 and 18), whose filled rows the layout gives the core no count of.
+///   (17 and 18), whose filled rows the layout gives the core no count of;
+/// - `rows_live_top` (layout revision 15), by table id less 32: the live rows of the decal table (32).
 pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
     let gpu_culled_instances = crate::instance_cull::counted(core).culled;
     let cluster_shadows = crate::clusters::shadow_counted(core);
@@ -512,13 +513,13 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
     let packets = scene::packet::counts(&core.scene);
     let frame = &core.frame;
     let (settings, summary) = (&frame.settings, &frame.summary);
-    // the row tables' live handles, by id: ids 0 to 15 in `rows_live`, 16 and up in `rows_live_high`
-    let mut rows_live = [0u32; 16];
-    let mut rows_live_high = [0u32; 16];
+    // the row tables' live handles, by id: 0 to 15 in `rows_live`, 16 to 31 in `rows_live_high`, then `rows_live_top`
+    let [mut rows_live, mut rows_live_high, mut rows_live_top] = [[0u32; 16]; 3];
     for (id, &live) in counts.live.iter().enumerate() {
-        match rows_live.get_mut(id) {
-            Some(slot) => *slot = live,
-            None => rows_live_high[id - 16] = live,
+        match id {
+            0..=15 => rows_live[id] = live,
+            16..=31 => rows_live_high[id - 16] = live,
+            _ => rows_live_top[id - 32] = live,
         }
     }
     rows_live[6] = u32::from(settings.view_count).saturating_mul(frame.capacities.vis_slots);
@@ -551,6 +552,7 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         grow_count: counts.grow_count + made,
         rows_live,
         rows_live_high,
+        rows_live_top,
         pipelines_pending,
         pipelines_done,
         pipelines_failed,

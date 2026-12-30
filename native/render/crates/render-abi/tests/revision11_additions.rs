@@ -455,8 +455,10 @@ fn every_new_table_has_its_id_kind_and_columns() {
         // in the declarations' order, at its id
         assert_eq!(FAMILY.tables[id as usize - 1].name, d.name, "{label}");
     }
-    // #14: 31 tables, the last id `Diagnostics.rows_live` and `rows_live_high` count
-    assert_eq!(FAMILY.tables.len(), 31);
+    // #14: 31 tables, the last id `Diagnostics.rows_live` and `rows_live_high` count (and revision 15's, which
+    // `rows_live_top` counts: revision15_additions.rs)
+    assert_eq!(FAMILY.tables[30].id, 31);
+    assert_eq!(FAMILY.tables.len(), 31 + 1);
     // the agent row is `render/crowds/layout.ts`' 32 bytes
     assert_eq!(CrowdAgent::DESC.columns.iter().map(|c| c.stride()).sum::<u32>(), 32);
 }

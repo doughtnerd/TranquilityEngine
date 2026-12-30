@@ -55,9 +55,10 @@ fn scalar_bytes(s: Scalar) -> u32 {
 /// A record field revision 14 added, named or shortened: number, record, name, scalar, lanes, offset.
 #[rustfmt::skip]
 const FIELDS: &[(u32, &RecordDesc, &str, Scalar, u32, u32)] = &[
-    // #1 two of the settings' reserved words, from 336 (a double: on an 8-byte boundary), and the 43 left
+    // #1 two of the settings' reserved words, from 336 (a double: on an 8-byte boundary); of the 43 left from 344
+    // revision 15 took four (revision15_additions.rs)
     (1, &FrameSettings::DESC, "fade_time", F64, 1, 336),
-    (1, &FrameSettings::DESC, "reserved", U32, 43, 344),
+    (1, &FrameSettings::DESC, "reserved", U32, 39, 360),
     // #2 words 2 and 3 of `reserved_kinds`, named where they were; words 0 and 1 stay the clusters' (R141)
     (2, &Diagnostics::DESC, "reserved_kinds", U32, 2, 248),
     (2, &Diagnostics::DESC, "meshes_held", U32, 1, 256),
@@ -115,12 +116,12 @@ fn the_settings_keep_their_stride_and_the_diagnostics_grow_by_a_word() {
     assert_eq!(at(&FrameSettings::DESC, "time"), 24);
     assert_eq!(at(&FrameSettings::DESC, "texture_mip_bias"), 332);
     // #2 named two words in place and #3 appended one: 264 bytes to 268
-    assert_eq!(Diagnostics::DESC.stride, 268);
+    // (and revision 15 appended sixteen more, `rows_live_top`: revision15_additions.rs)
+    assert_eq!(Diagnostics::DESC.stride, 268 + 64);
     assert_eq!(
         c_check::value(&c_defines(), "RENDER_DIAGNOSTICS_STRIDE"),
-        268
+        268 + 64
     );
-    assert_eq!(Diagnostics::DESC.fields.last(), Some(&"buffers_live"));
     assert_eq!(at(&Diagnostics::DESC, "host_refusals"), 244);
 }
 
@@ -145,7 +146,7 @@ fn the_new_fields_are_encoded_at_their_bytes_and_default_to_zero() {
         ..Diagnostics::default()
     };
     let bytes = diagnostics.encode();
-    assert_eq!(bytes.len(), 268);
+    assert_eq!(bytes.len(), 268 + 64);
     // the four words revision 12 called `reserved_kinds` hold what they held, and the new one follows them
     for (k, at) in (248..268).step_by(4).enumerate() {
         assert_eq!(&bytes[at..at + 4], &(k as u32 + 1).to_le_bytes(), "byte {at}");
@@ -153,18 +154,19 @@ fn the_new_fields_are_encoded_at_their_bytes_and_default_to_zero() {
     assert_eq!(Diagnostics::decode(&bytes), Ok(diagnostics));
     // a host that says nothing leaves the fade clock 0, and a core that holds nothing reports 0
     assert_eq!(FrameSettings::default().encode()[336..344], [0; 8]);
-    assert_eq!(Diagnostics::default().encode()[248..], [0; 20]);
+    assert_eq!(Diagnostics::default().encode()[248..268], [0; 20]);
 }
 
 #[test]
 fn revision_14_adds_no_table_no_record_and_no_export_and_is_another_version() {
-    assert_eq!(FAMILY.tables.len(), 31);
-    assert_eq!(FAMILY.records.len(), 25);
+    // (31 tables and 25 records until revision 15's: revision15_additions.rs)
+    assert_eq!(FAMILY.tables[30].name, "Lightmap");
+    assert_eq!(FAMILY.records[24].name, "DrawLogEntry");
     // the export the diagnostics cross by is older than this revision
     assert!(EXPORTS.iter().any(|e| e.name == "diagnostics"));
     // a module of revision 13 is refused by a host of this one: the version is another
     assert_ne!(ABI_VERSION, REVISION_13);
-    // (the `ABI_VERSION` `layouts.md` names, which `layouts_doc.rs` compares, stands with it)
-    // K77 amended the revision in place, with a detail row's `KEEPS_NORMALS`
-    assert_eq!(ABI_VERSION, 0x69e9_0505);
+    // (0x69e9_0505, which K77's `KEEPS_NORMALS` amended in place, was revision 14's, until revision 15:
+    // revision15_additions.rs)
+    assert_ne!(ABI_VERSION, 0x69e9_0505);
 }

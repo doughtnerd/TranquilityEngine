@@ -561,11 +561,12 @@ const FIELDS: &[Field] = &[
     field(60, &FrameSettings::DESC, "overlay_range_count", U32, 1, 244),
     field(44, &FrameSettings::DESC, "occluder_budget", U32, 1, 248),
     field(39, &FrameSettings::DESC, "lod_first_level", U8, 1, 252),
-    field(40, &FrameSettings::DESC, "tier_flags", U8, 1, 253),
+    // a u8 at 253 until revision 15 widened it, in the first two of the three reserved bytes of the word at 256
+    field(40, &FrameSettings::DESC, "tier_flags", U16, 1, 258),
     field(44, &FrameSettings::DESC, "occlusion_buffer", U8, 1, 254),
     field(44, &FrameSettings::DESC, "occlusion_views", U8, 1, 255),
     field(50, &FrameSettings::DESC, "particle_quality", U8, 1, 256),
-    field(50, &FrameSettings::DESC, "reserved_bytes", U8, 3, 257),
+    field(50, &FrameSettings::DESC, "reserved_byte", U8, 1, 257),
     field(51, &FrameSettings::DESC, "fog_light", F32, 4, 260),
     // revision 7 left 60 reserved words at 276; revision 8 took the first (revision8_additions.rs)
     // #45: the two records the occlusion exports read
@@ -929,7 +930,7 @@ fn every_new_bit_has_its_value() {
     }
 
     // the Rust constants the stages read, at the same bits and of the sets' widths (a set's width is its type)
-    let tier: u8 = tier_flags::LOD_CROSSFADE
+    let tier: u16 = tier_flags::LOD_CROSSFADE
         | tier_flags::CONTACT_SHADOWS
         | tier_flags::COOKIES
         | tier_flags::MANY_LIGHTS;
@@ -975,7 +976,7 @@ fn every_new_bit_has_its_value() {
         .iter()
         .position(|f| *f == "tier_flags")
         .unwrap();
-    assert_eq!(frame.types[at], U8);
+    assert_eq!(frame.types[at], U16);
     assert_eq!(LodGroup::DESC.columns[LodGroup::flags.index()].scalar, U16);
 }
 

@@ -280,13 +280,14 @@ fn the_settings_keep_their_stride_and_the_diagnostics_grow_at_their_end() {
     assert_eq!(FrameSettings::STRIDE, 520);
     assert_eq!(336 + 45 * 4, 4 + 512);
     // #5 named the four words revision 11 reserved (232 to 247) and appended four: 248 bytes to 264 (and revision 14
-    // one more, `buffers_live`, to 268: revision14_additions.rs)
-    assert_eq!(Diagnostics::STRIDE, 264 + 4);
+    // one more, `buffers_live`, to 268: revision14_additions.rs; and revision 15 sixteen, `rows_live_top`, to 332:
+    // revision15_additions.rs)
+    assert_eq!(Diagnostics::STRIDE, 264 + 4 + 64);
     assert_eq!(
         c_check::value(&c_defines(), "RENDER_DIAGNOSTICS_STRIDE"),
-        264 + 4
+        264 + 4 + 64
     );
-    assert_eq!(Diagnostics::DESC.fields.last(), Some(&"buffers_live"));
+    assert_eq!(Diagnostics::DESC.fields.last(), Some(&"rows_live_top"));
     // the counter before them stands where revision 11 put it
     let d = &Diagnostics::DESC;
     let tiles = d.fields.iter().position(|f| *f == "terrain_tiles").unwrap();
@@ -427,8 +428,9 @@ fn the_new_bits_take_free_bits() {
 
 #[test]
 fn revision_12_adds_no_table_no_record_and_no_export_and_is_another_version() {
-    assert_eq!(FAMILY.tables.len(), 31);
-    assert_eq!(FAMILY.records.len(), 25);
+    // (31 tables and 25 records until revision 15's: revision15_additions.rs)
+    assert_eq!(FAMILY.tables[30].name, "Lightmap");
+    assert_eq!(FAMILY.records[24].name, "DrawLogEntry");
     // the pass exports are D8a's and the others the proof's, declared before this revision
     for name in ["pass_declare", "pass_free", "pass_ran", "mesh_free", "shader_register"] {
         assert!(EXPORTS.iter().any(|e| e.name == name), "{name}");

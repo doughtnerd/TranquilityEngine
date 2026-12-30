@@ -246,12 +246,12 @@ impl Page {
         let counts = scene::counts(&self.core.scene);
         let packets = packet::counts(&self.core.scene);
         let settings = &self.core.frame.settings;
-        let mut rows_live = [0u32; 16];
-        let mut rows_live_high = [0u32; 16];
+        let [mut rows_live, mut rows_live_high, mut rows_live_top] = [[0u32; 16]; 3];
         for (id, &live) in counts.live.iter().enumerate() {
-            match rows_live.get_mut(id) {
-                Some(slot) => *slot = live,
-                None => rows_live_high[id - 16] = live,
+            match id {
+                0..=15 => rows_live[id] = live,
+                16..=31 => rows_live_high[id - 16] = live,
+                _ => rows_live_top[id - 32] = live,
             }
         }
         rows_live[6] =
@@ -267,6 +267,7 @@ impl Page {
             grow_count: counts.grow_count,
             rows_live,
             rows_live_high,
+            rows_live_top,
             packets_dropped: packets.dropped,
             packets_merged: packets.merged,
             ..Diagnostics::default()
