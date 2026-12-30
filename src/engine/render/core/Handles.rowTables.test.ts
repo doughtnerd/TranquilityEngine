@@ -9,6 +9,7 @@ import {
   CROWD_AGENT,
   CROWD_ARCHETYPE,
   LIGHT,
+  DECAL,
   LIGHTMAP,
   LOD_GROUP,
   MORPH_WEIGHT,
@@ -49,10 +50,10 @@ async function makeHost(): Promise<CoreHost> {
 }
 
 /** The `FrameCapacities` fields of the tables asked for on demand. */
-type OnDemandField = "lights" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps";
+type OnDemandField = "lights" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps" | "decals";
 
 /**
- * What each table's capacity field is, and one column of its own to write. For revision 11's tables the column is one
+ * What each table's capacity field is, and one column of its own to write. For the tables since revision 11 the column is one
  * no stage of the core reads (`loops: []` in the layout), so a value written stays as written whatever the row holds.
  */
 const TABLES: readonly { table: OtherTable; field: OnDemandField; write: (host: CoreHost, row: number, value: number) => void; read: (host: CoreHost, row: number) => number }[] = [
@@ -66,9 +67,10 @@ const TABLES: readonly { table: OtherTable; field: OnDemandField; write: (host: 
   { table: TERRAIN, field: "terrains", write: (host, row, value) => void (host.memory.views(TERRAIN).owner[row] = value), read: (host, row) => host.memory.views(TERRAIN).owner[row]! },
   { table: TERRAIN_DETAIL, field: "terrainDetails", write: (host, row, value) => void (host.memory.views(TERRAIN_DETAIL).instanceCount[row] = value), read: (host, row) => host.memory.views(TERRAIN_DETAIL).instanceCount[row]! },
   { table: LIGHTMAP, field: "lightmaps", write: (host, row, value) => void (host.memory.views(LIGHTMAP).scale[row] = value), read: (host, row) => host.memory.views(LIGHTMAP).scale[row]! },
+  { table: DECAL, field: "decals", write: (host, row, value) => void (host.memory.views(DECAL).owner[row] = value), read: (host, row) => host.memory.views(DECAL).owner[row]! },
 ];
 
-/** A table's live rows as the core counts them (`Diagnostics.rows_live`, ids from 16 in `rows_live_high`). */
+/** A table's live rows as the core counts them (`CoreDiagnostics.rowsLive`, ids from 16 in `rowsLiveHigh`). */
 function rowsLive(host: CoreHost, id: number): number {
   const d = host.diagnostics();
   return id < 16 ? d.rowsLive[id]! : d.rowsLiveHigh[id - 16]!;
@@ -231,21 +233,21 @@ describe("the capacities of tables asked for on demand", () => {
   });
 });
 
-/** Revision 11's row tables, by id. */
-const REVISION_11_ROWS = [SKIN_INSTANCE.id, STATIC_BLOCK.id, CLUSTER_MODEL.id, CLUSTER_PAGE.id, CROWD_ARCHETYPE.id, TERRAIN.id, TERRAIN_DETAIL.id, LIGHTMAP.id] as const;
+/** Revision 11's row tables and revision 15's (the decals), by id. */
+const LATER_ROWS = [SKIN_INSTANCE.id, STATIC_BLOCK.id, CLUSTER_MODEL.id, CLUSTER_PAGE.id, CROWD_ARCHETYPE.id, TERRAIN.id, TERRAIN_DETAIL.id, LIGHTMAP.id, DECAL.id] as const;
 /** Revision 11's lists, rewritten whole each frame: no handles. */
 const REVISION_11_LISTS = [MORPH_WEIGHT.id, CROWD_AGENT.id, TERRAIN_PATCH.id] as const;
 
-// Compile-time: every revision 11 row table is a `RowTableId`, and no list is (a list's id passed to `alloc`, `free`
+// Compile-time: every one of these row tables is a `RowTableId`, and no list is (a list's id passed to `alloc`, `free`
 // or `reserve` does not compile).
-const rowsAreRowTables: [Exclude<(typeof REVISION_11_ROWS)[number], RowTableId>] extends [never] ? true : false = true;
+const rowsAreRowTables: [Exclude<(typeof LATER_ROWS)[number], RowTableId>] extends [never] ? true : false = true;
 const listsAreNot: [Extract<(typeof REVISION_11_LISTS)[number], RowTableId>] extends [never] ? true : false = true;
 
-describe("layout revision 11's tables", () => {
+describe("layout revision 11's tables and revision 15's", () => {
   it("the row tables with handles are the host's row tables; the lists are not", () => {
     expect(rowsAreRowTables && listsAreNot).toBe(true);
-    expect([...ROW_TABLE_IDS]).toEqual([1, 2, 3, 4, 5, 14, 19, 21, 23, 24, 25, 26, 28, 30, 31]);
-    // a revision 11 table has handles (a `gen` column) exactly when it is a row table here
+    expect([...ROW_TABLE_IDS]).toEqual([1, 2, 3, 4, 5, 14, 19, 21, 23, 24, 25, 26, 28, 30, 31, 32]);
+    // a table since revision 11 has handles (a `gen` column) exactly when it is a row table here
     for (const table of ALL_TABLES) {
       if (table.id < SKIN_INSTANCE.id) continue;
       const handles = table.columns.some((column) => column.name === "gen");
@@ -263,14 +265,14 @@ describe("layout revision 11's tables", () => {
       expect(drawable).not.toBe(0);
       expect(host.plan().refused).toBe(false);
     }
-    for (const spy of spies) for (const [id] of spy.mock.calls as unknown as number[][]) expect([...REVISION_11_ROWS, ...REVISION_11_LISTS]).not.toContain(id);
-    for (const id of [...REVISION_11_ROWS, ...REVISION_11_LISTS]) {
+    for (const spy of spies) for (const [id] of spy.mock.calls as unknown as number[][]) expect([...LATER_ROWS, ...REVISION_11_LISTS]).not.toContain(id);
+    for (const id of [...LATER_ROWS, ...REVISION_11_LISTS]) {
       expect(host.memory.capacity(id)).toBe(0);
       expect(rowsLive(host, id)).toBe(0);
     }
-    for (const id of REVISION_11_ROWS) expect(host.memory.log(id).length).toBe(0);
+    for (const id of LATER_ROWS) expect(host.memory.log(id).length).toBe(0);
     const sent = host.sent;
-    expect([sent.skinInstances, sent.staticBlocks, sent.clusterModels, sent.clusterPages, sent.crowdArchetypes, sent.terrains, sent.terrainDetails, sent.lightmaps]).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect([sent.skinInstances, sent.staticBlocks, sent.clusterModels, sent.clusterPages, sent.crowdArchetypes, sent.terrains, sent.terrainDetails, sent.lightmaps, sent.decals]).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
   it("the page-side module of the worker build hands out and reads their rows as the core does", async () => {

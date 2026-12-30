@@ -495,7 +495,7 @@ function watchSettings(): () => { quality: number; log2: number; cascades: numbe
       blend: d.getFloat32(settingsAt + f.cascadeBlend.offset, true),
       threshold: d.getFloat32(settingsAt + f.shadowCasterThreshold.offset, true),
       distance: d.getFloat64(settingsAt + f.shadowDistance.offset, true),
-      tierFlags: d.getUint8(settingsAt + f.tierFlags.offset),
+      tierFlags: d.getUint16(settingsAt + f.tierFlags.offset, true),
     };
     return begin(at, settingsAt);
   });

@@ -90,6 +90,7 @@ import {
   TABLE_CLUSTER_MODEL,
   TABLE_CLUSTER_PAGE,
   TABLE_CROWD_ARCHETYPE,
+  TABLE_DECAL,
   TABLE_DRAWABLE,
   TABLE_LIGHT,
   TABLE_LIGHTMAP,
@@ -163,6 +164,8 @@ export interface FrameCapacities {
   terrains?: number;
   terrainDetails?: number;
   lightmaps?: number;
+  /** Layout revision 15's row table, the decals (32), on demand with the same meaning. */
+  decals?: number;
   /**
    * Layout revision 11's lists, written whole each frame from row 0 (no handles): the rows the morph weight list (22),
    * the crowd agent list (27) and the terrain patch list (29) may hold, kept at the largest asked as the other lists
@@ -365,9 +368,10 @@ const ROW_FIELDS: Readonly<Record<RowTableId, RowField>> = {
   [TABLE_TERRAIN]: "terrains",
   [TABLE_TERRAIN_DETAIL]: "terrainDetails",
   [TABLE_LIGHTMAP]: "lightmaps",
+  [TABLE_DECAL]: "decals",
 };
 /** The row tables' `FrameCapacities` fields. */
-type RowField = "drawables" | "batches" | "meshes" | "submeshes" | "materials" | "lights" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps";
+type RowField = "drawables" | "batches" | "meshes" | "submeshes" | "materials" | "lights" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps" | "decals";
 /** The length of an array by row table id. */
 const BY_ID = ROW_TABLE_IDS[ROW_TABLE_IDS.length - 1] + 1;
 /**
@@ -718,7 +722,7 @@ export class CoreHost {
     s.morphWeightCount = s.crowdAgentCount = s.terrainPatchCount = 0;
     s.detailWind = undefined;
     s.detailPulse = 0;
-    c.skinInstances = c.staticBlocks = c.clusterModels = c.clusterPages = c.crowdArchetypes = c.terrains = c.terrainDetails = c.lightmaps = 0;
+    c.skinInstances = c.staticBlocks = c.clusterModels = c.clusterPages = c.crowdArchetypes = c.terrains = c.terrainDetails = c.lightmaps = c.decals = 0;
     s.frame = clock.frame;
     s.dt = clock.dt;
     s.time = clock.time;
@@ -893,7 +897,7 @@ export class CoreHost {
     data.setFloat64(settingsAt + f.lodBias.offset, settings.lodBias ?? 0, true);
     data.setFloat64(settingsAt + f.shadowDistance.offset, settings.shadowDistance ?? 0, true);
     data.setUint8(settingsAt + f.lodFirstLevel.offset, settings.lodFirstLevel ?? 0);
-    data.setUint8(settingsAt + f.tierFlags.offset, settings.tierFlags ?? 0);
+    data.setUint16(settingsAt + f.tierFlags.offset, settings.tierFlags ?? 0, true);
     data.setUint8(settingsAt + f.occlusionBuffer.offset, settings.occlusionBuffer ?? 0);
     data.setUint32(settingsAt + f.occluderBudget.offset, settings.occluderBudget ?? 0, true);
     data.setUint8(settingsAt + f.occlusionViews.offset, settings.occlusionViews ?? 0);
@@ -1635,7 +1639,7 @@ function startCore(memory: CoreMemory): number {
 function noCapacities(): FrameCapacities {
   return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0, lights: 0, lodGroups: 0, paletteJoints: 0,
     morphWeights: 0, crowdAgents: 0, terrainPatches: 0,
-    skinInstances: 0, staticBlocks: 0, clusterModels: 0, clusterPages: 0, crowdArchetypes: 0, terrains: 0, terrainDetails: 0, lightmaps: 0 };
+    skinInstances: 0, staticBlocks: 0, clusterModels: 0, clusterPages: 0, crowdArchetypes: 0, terrains: 0, terrainDetails: 0, lightmaps: 0, decals: 0 };
 }
 
 function writeHeader(data: DataView, at: number, record: { readonly opcode: number; readonly version: number }): void {

@@ -65,7 +65,7 @@ export interface LightRow {
   /** A spot's whole cone in radians, and the inner cone at full strength. */
   spotOuter: number;
   spotInner: number;
-  /** Its cookie's import slot and its IES profile's row plus one; 0: none. */
+  /** Its cookie's row in the cookie atlas plus one (layout revision 15's `CookieRect`) and its IES profile's row plus one; 0: none. */
   cookie: number;
   ies: number;
 }

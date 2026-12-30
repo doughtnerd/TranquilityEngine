@@ -2,7 +2,7 @@
 // memory's views, the handles and their pools, the writer's rows and the log, the rings, and the frame the feeds run
 // in. Everything goes through what a renderer calls: `CoreHost`, `CoreMemory`, `MeshWriter` and a list of feeds.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BATCH, CAPACITIES, DRAWABLE, DRAWABLE_FLAGS, FRAME_SETTINGS, GROUP_DEPTH, MATERIAL, MESH, MESH_VERTEX_LAYOUT_POSITION, STATUS_NO_DEVICE, STATUS_OK, SUBMESH, VIEW_INPUTS } from "./abi";
+import { BATCH, CAPACITIES, DRAWABLE, DRAWABLE_FLAGS, FRAME_SETTINGS, GROUP_DEPTH, MATERIAL, MESH, MESH_VERTEX_LAYOUT_POSITION, STATUS_NO_DEVICE, STATUS_OK, SUBMESH, TIER_FLAGS, VIEW_INPUTS } from "./abi";
 import { CoreBusyError, CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
 import { CoreMemory } from "./CoreMemory";
 import type { CoreFeed } from "./feeds";
@@ -820,6 +820,36 @@ describe("layout revision 11's lists (tables 22, 27, 29)", () => {
     expect([host.sent.terrainPatches, host.settings.terrainPatchCount]).toEqual([64, 5]);
     host.frame({ frame: 2, dt: 1 / 60, time: 0, origin: [0, 0, 0] });
     expect([host.sent.terrainPatches, host.capacities.terrainPatches, host.settings.terrainPatchCount]).toEqual([64, 0, 0]);
+  });
+});
+
+describe("layout revision 15's fields (CM4's task S2)", () => {
+  it("hands the core the tier's bits as 16, and every word no task writes yet as 0, whatever the args block held", async () => {
+    const host = await makeHost();
+    const f = FRAME_SETTINGS.fields;
+    const sent: { tierFlags: number; unwritten: number[] }[] = [];
+    const frameBegin = host.memory.call.frame_begin;
+    vi.spyOn(host.memory.call, "frame_begin").mockImplementation((at: number, settingsAt: number) => {
+      const data = host.memory.data;
+      sent.push({
+        tierFlags: data.getUint16(settingsAt + f.tierFlags.offset, true),
+        unwritten: [
+          data.getUint32(at + CAPACITIES.fields.decals.offset, true),
+          data.getUint8(settingsAt + f.manyLights.offset),
+          ...[f.environmentImage, f.environmentPrefilterVersion, f.cookieAtlasSize, f.frameRecordBytes].map((field) => data.getUint32(settingsAt + field.offset, true)),
+        ],
+      });
+      return frameBegin(at, settingsAt);
+    });
+    // (another call left its bytes in the block)
+    const args = host.memory.call.args_ptr() >>> 0;
+    host.memory.sync();
+    new Uint8Array(host.memory.data.buffer, args, CAPACITIES.stride + FRAME_SETTINGS.stride).fill(0xff);
+    // bits on both sides of the eighth, the last one a byte would have held
+    const tierFlags = TIER_FLAGS.LOD_CROSSFADE | TIER_FLAGS.GLOBAL_ILLUMINATION | 0x100;
+    expect(host.beginFrame(capacities({ drawables: 4 }), settings(1, { tierFlags }))).toBe(true);
+    expect(sent).toEqual([{ tierFlags, unwritten: [0, 0, 0, 0, 0, 0] }]);
+    host.plan();
   });
 });
 

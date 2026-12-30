@@ -60,12 +60,14 @@ import type { FrameStats } from "../../frameStats";
  * `FrameSettings`, `fade_time`, which the worker's core runs its crossfades on; no message changed its fields, but a
  * worker of protocol 14 would fade on a word a page of 15 no longer writes the fades' clock into). 16: CM3's task FX36
  * (`framed`'s `kernelsRefused`: without it a page would flag meshes to draw by clusters whose kernels never run).
+ * 17: CM4's task S2 (layout revision 15: a frame's packet may carry the decals' rows, table 32, and its
+ * `FrameSettings` hold `tier_flags` as 16 bits in another place; no message changed its fields).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 16;
+export const WORKER_PROTOCOL = 17;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core

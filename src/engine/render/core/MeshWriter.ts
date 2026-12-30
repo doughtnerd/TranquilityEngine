@@ -42,6 +42,7 @@ import {
   CLUSTER_MODEL,
   CLUSTER_PAGE,
   CROWD_ARCHETYPE,
+  DECAL,
   DRAWABLE,
   LIGHT,
   LIGHTMAP,
@@ -77,11 +78,11 @@ const ALL = 0x1;
 
 const NO_ROWS: Uint32Array = new Uint32Array(0);
 
-/** The row tables of one group, `ALL` (2 to 5, 14, 19 and revision 11's), and a row table's hidden columns. */
+/** The row tables of one group, `ALL` (2 to 5, 14, 19 and revision 11's and 15's), and a row table's hidden columns. */
 type SmallTable = typeof BATCH | typeof MESH | typeof SUBMESH | typeof MATERIAL | OtherTable;
 /**
  * The row tables whose columns another writer fills, through {@link MeshWriter.markWritten}: the lights', the LOD
- * groups', and layout revision 11's row tables (21, 23 to 26, 28, 30, 31).
+ * groups', and layout revision 11's row tables (21, 23 to 26, 28, 30, 31) and revision 15's (32).
  */
 export type OtherTable =
   | typeof LIGHT
@@ -93,7 +94,8 @@ export type OtherTable =
   | typeof CROWD_ARCHETYPE
   | typeof TERRAIN
   | typeof TERRAIN_DETAIL
-  | typeof LIGHTMAP;
+  | typeof LIGHTMAP
+  | typeof DECAL;
 interface Hidden {
   readonly dirty: Uint8Array;
   readonly gen: Uint16Array;

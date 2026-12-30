@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { initSync } from "./wasm/myco_render.js";
 import {
   ABI_VERSION,
+  AMBIENT_OCCLUSION,
   BATCH,
   BATCH_FLAGS,
   CAPACITIES,
@@ -12,13 +13,25 @@ import {
   CASTER_KEY,
   columnOffsets,
   checkAbiVersion,
+  CLOUD_LAYERS_MOST,
+  CLOUD_VALUES,
+  COOKIE_PROJECTION_AREA,
+  COOKIE_PROJECTION_DIRECTIONAL,
+  COOKIE_PROJECTION_POINT,
+  COOKIE_PROJECTION_SPOT,
+  COOKIE_RECT,
   CORE_CONFIG,
   CROWD_AGENT,
+  DECAL,
   DIAGNOSTICS,
   DRAW_LOG_FLAGS,
   DRAWABLE,
+  ENVIRONMENT_FLAGS,
   FRAME_FLAGS,
   FRAME_SETTINGS,
+  GLOBAL_ILLUMINATION,
+  IES_PROFILE,
+  IES_SAMPLES,
   INSTANCE,
   KEY_RANGE_HOST,
   LIGHTMAP,
@@ -48,19 +61,32 @@ import {
   PASS_RECORD_VERSION,
   PASS_WHICH_MOVING,
   PLAN_SUMMARY,
+  PROBE,
   RING_HEADER,
   SEAM_CASCADES_AFTER,
   SEAM_CASCADES_BEFORE,
   SECTION_FLAGS,
   SHADING_MODEL_IMPOSTOR,
   SKIN_INSTANCE,
+  SKY_VALUES,
   STATUS_DEVICE,
   STATUS_NOT_READY,
   SURFACE_FLAGS,
+  TABLE_DECAL,
   TABLES,
   TERRAIN,
+  TEXTURE_KIND_3D,
+  TEXTURE_KIND_CUBE,
+  TEXTURE_KIND_MASK,
+  TIER_FLAGS,
   VIEW_INPUTS,
+  VIRTUAL_SHADOWS,
 } from "./abi";
+import { MAX_CLOUD_LAYERS } from "../../sky/skyFormat";
+import { COOKIE_KINDS } from "../lights/cookieRows";
+import { IES_SPOT_SAMPLES } from "../lights/ies";
+import { AO_SETTINGS } from "../postEffects";
+import { SKY_QUALITY } from "../sky/skyUniforms";
 
 describe("the version check (api-and-models.md section 4.3)", () => {
   it("accepts the module that was generated for", () => {
@@ -77,15 +103,15 @@ describe("the version check (api-and-models.md section 4.3)", () => {
     expect(() => checkAbiVersion(other)).toThrow("npm run build:render");
   });
 
-  it("refuses a module of layout revision 13 against this host of revision 14 (CM3 seam S0k)", () => {
-    // what a module built before revision 14 answers from `abi_version()` (`layouts.md` section 24; 0x634ed689 was
-    // revision 12's)
-    const revision13 = 0xdf9e2d41;
-    expect(ABI_VERSION).toBe(0x69e90505);
-    expect(() => checkAbiVersion(revision13)).toThrow("the module reports ABI 0xdf9e2d41, this engine was generated for ABI 0x69e90505");
-    expect(() => checkAbiVersion(revision13 | 0)).toThrow("npm run build:render");
-    // and a revision 14 module against a host generated for revision 13
-    expect(() => checkAbiVersion(ABI_VERSION, revision13)).toThrow("the module reports ABI 0x69e90505");
+  it("refuses a module of layout revision 14 against this host of revision 15 (CM4 task S2)", () => {
+    // what a module built before revision 15 answers from `abi_version()` (`layouts.md` section 25; 0xdf9e2d41 was
+    // revision 13's)
+    const revision14 = 0x69e90505;
+    expect(ABI_VERSION).toBe(0x893ab733);
+    expect(() => checkAbiVersion(revision14)).toThrow("the module reports ABI 0x69e90505, this engine was generated for ABI 0x893ab733");
+    expect(() => checkAbiVersion(revision14 | 0)).toThrow("npm run build:render");
+    // and a revision 15 module against a host generated for revision 14
+    expect(() => checkAbiVersion(ABI_VERSION, revision14)).toThrow("the module reports ABI 0x893ab733");
   });
 });
 
@@ -133,20 +159,22 @@ describe("the generated layout", () => {
     expect(Object.keys(CORE_CONFIG.fields)).toEqual(["resultRingBytes", "errorRingBytes", "initialArenaBytes", "tier"]);
     expect(PACKET_SECTION.fields.flags.type).toBe("u32");
     expect(SECTION_FLAGS.WHOLE).toBe(0x1);
-    // One slot of `rowsLive` a table id; layout revision 6 appended `rowsLiveHigh` for the ids from 16.
+    // One slot of `rowsLive` a table id; layout revision 6 appended `rowsLiveHigh` for the ids from 16, revision 15
+    // `rowsLiveTop` for those from 32.
     expect(DIAGNOSTICS.fields.rowsLive.lanes).toBe(16);
-    expect(Math.max(...TABLES.map((table) => table.id))).toBeLessThan(DIAGNOSTICS.fields.rowsLive.lanes + DIAGNOSTICS.fields.rowsLiveHigh.lanes);
+    expect(Math.max(...TABLES.map((table) => table.id))).toBeLessThan(DIAGNOSTICS.fields.rowsLive.lanes + DIAGNOSTICS.fields.rowsLiveHigh.lanes + DIAGNOSTICS.fields.rowsLiveTop.lanes);
     // Layout revision 7 appended `shadersMade` (196) to revision 6's 196 bytes; revision 11 its kinds' counters after
-    // it; revision 12 named four of revision 11's reserved words and appended four more; revision 14 one more.
+    // it; revision 12 named four of revision 11's reserved words and appended four more; revision 14 one more;
+    // revision 15 `rowsLiveTop`.
     expect(DIAGNOSTICS.fields.shadersMade.offset).toBe(196);
-    expect(DIAGNOSTICS.stride).toBe(268);
+    expect(DIAGNOSTICS.stride).toBe(332);
     expect([PASS_WHICH_MOVING, MATERIAL_SURFACE_TRANSPARENT, MESH_INDEX_FORMAT_U32]).toEqual([2, 3, 1]);
   });
 
   it("carries layout revision 11's object kinds after what revision 10 had (milestone CM3, seam S0a)", () => {
-    // tables 21 to 31, in id order after table 20, the last id `rowsLive` and `rowsLiveHigh` count
-    expect(TABLES.map((table) => table.id)).toEqual(Array.from({ length: 31 }, (_, i) => i + 1));
-    expect(TABLES.slice(20).map((table) => table.name)).toEqual([
+    // tables 21 to 31, in id order after table 20 (revision 15 added 32: its case below)
+    expect(TABLES.map((table) => table.id)).toEqual(Array.from({ length: 32 }, (_, i) => i + 1));
+    expect(TABLES.slice(20, 31).map((table) => table.name)).toEqual([
       "SkinInstance", "MorphWeight", "StaticBlock", "ClusterModel", "ClusterPage", "CrowdArchetype",
       "CrowdAgent", "Terrain", "TerrainPatch", "TerrainDetail", "Lightmap",
     ]);
@@ -164,7 +192,7 @@ describe("the generated layout", () => {
     // the records: appended, or in the settings' reserved words
     expect(CAPACITIES.fields.skinInstances.offset).toBe(96);
     expect(CAPACITIES.fields.lightmaps.offset).toBe(136);
-    expect(CAPACITIES.stride).toBe(140);
+    expect(CAPACITIES.stride).toBe(144); // (revision 15 appended the decals)
     expect(DIAGNOSTICS.fields.gpuCulledInstances.offset).toBe(200);
     expect(DIAGNOSTICS.fields.terrainTiles.offset).toBe(228);
     expect(FRAME_SETTINGS.fields.morphWeightCount.offset).toBe(296);
@@ -192,20 +220,17 @@ describe("the generated layout", () => {
     // the frame's texture filtering, in two of the settings' reserved words
     expect(FRAME_SETTINGS.fields.textureAnisotropy).toMatchObject({ offset: 328, type: "u32" });
     expect(FRAME_SETTINGS.fields.textureMipBias).toMatchObject({ offset: 332, type: "f32" });
-    // (revision 14 took two more for the fade clock: below)
-    expect(FRAME_SETTINGS.fields.reserved).toMatchObject({ offset: 344, lanes: 43 });
+    // (revision 14 took two more for the fade clock, revision 15 four: below)
+    expect(FRAME_SETTINGS.fields.reserved).toMatchObject({ offset: 360, lanes: 39 });
     expect(FRAME_SETTINGS.stride).toBe(520);
     // the counters, named in what revision 11 reserved
     const counters = DIAGNOSTICS.fields;
     expect([counters.errorsReported.offset, counters.readbacksDropped.offset, counters.dispatchesRefused.offset, counters.hostRefusals.offset]).toEqual([232, 236, 240, 244]);
-    // (four words until revision 14 named the last two: below)
-    expect(counters.reservedKinds).toMatchObject({ offset: 248, lanes: 2 });
+    // (then four reserved words, until revision 14 named the last two and revision 15 the first two: below)
     // the host's pass record and its key range
     expect([PASS_RECORD_VERSION, PASS_RECORD_HEADER_WORDS, PASS_RECORD_BINDING_WORDS, PASS_RECORD_STEP_WORDS]).toEqual([1, 8, 4, 6]);
     expect([PASS_RECORD_BINDINGS_MOST, PASS_RECORD_STEPS_MOST, PASS_RECORD_PASSES_MOST, PASS_RECORD_MODULE_BYTES_MOST]).toEqual([8, 16, 8, 65536]);
     expect(KEY_RANGE_HOST).toBe(255);
-    // nothing new to carry: the tables and the exports are revision 11's
-    expect(TABLES).toHaveLength(31);
   });
 
   it("carries layout revision 14's fields where revision 13 had reserved words (milestone CM3, seam S0k)", () => {
@@ -216,9 +241,49 @@ describe("the generated layout", () => {
     // what the core holds, named where words 2 and 3 of the kinds' reserved words were, and the buffers' word after
     const counters = DIAGNOSTICS.fields;
     expect([counters.meshesHeld.offset, counters.texturesLive.offset, counters.buffersLive.offset]).toEqual([256, 260, 264]);
-    expect(Object.keys(counters).slice(-4)).toEqual(["reservedKinds", "meshesHeld", "texturesLive", "buffersLive"]);
-    expect(DIAGNOSTICS.stride).toBe(268);
-    expect(TABLES).toHaveLength(31);
+  });
+
+  it("carries layout revision 15's table, columns, fields and records (milestone CM4, task S2)", () => {
+    // table 32, the first id past `rowsLiveHigh`, with its capacity and its live count
+    expect(TABLES[31]).toBe(DECAL);
+    expect([DECAL.id, TABLE_DECAL, DECAL.columns.length]).toEqual([32, 32, 15]);
+    expect(DECAL.columns[DECAL.column.world]).toMatchObject({ scalar: "f32", lanes: 16, writer: "ts" });
+    expect(CAPACITIES.fields.decals.offset).toBe(140);
+    expect(DIAGNOSTICS.fields.rowsLiveTop).toMatchObject({ offset: 268, type: "u32", lanes: 16 });
+    // the clusters' two words, named where they were
+    expect(Object.keys(DIAGNOSTICS.fields).slice(-6)).toEqual(["clusterShadowInstances", "clusterShadowLayers", "meshesHeld", "texturesLive", "buffersLive", "rowsLiveTop"]);
+    expect([DIAGNOSTICS.fields.clusterShadowInstances.offset, DIAGNOSTICS.fields.clusterShadowLayers.offset]).toEqual([248, 252]);
+    // the probe's columns after its last
+    expect([PROBE.column.owner, PROBE.column.captureSlot, PROBE.column.resolution, PROBE.column.prefilterVersion]).toEqual([13, 14, 15, 16]);
+    // the tier's bits on a u16, at another place than the byte before; the rest in reserved words
+    const settings = FRAME_SETTINGS.fields;
+    expect(settings.tierFlags).toMatchObject({ offset: 258, type: "u16" });
+    expect(settings.manyLights).toMatchObject({ offset: 253, type: "u8" });
+    expect([TIER_FLAGS.AMBIENT_OCCLUSION, TIER_FLAGS.VIRTUAL_SHADOWS, TIER_FLAGS.GLOBAL_ILLUMINATION]).toEqual([0x20, 0x40, 0x80]);
+    expect([settings.environmentImage.offset, settings.environmentPrefilterVersion.offset, settings.cookieAtlasSize.offset, settings.frameRecordBytes.offset]).toEqual([344, 348, 352, 356]);
+    expect(FRAME_SETTINGS.stride).toBe(520);
+    // the records after revision 8's last, by kind
+    expect([SKY_VALUES, CLOUD_VALUES, AMBIENT_OCCLUSION, VIRTUAL_SHADOWS, GLOBAL_ILLUMINATION, COOKIE_RECT, IES_PROFILE].map((record) => record.opcode & 0xff)).toEqual([26, 27, 28, 29, 30, 31, 32]);
+    expect([BATCH_FLAGS.REFUSES_DECALS, ENVIRONMENT_FLAGS.STUDIO]).toEqual([0x800, 0x4]);
+  });
+
+  it("counts and numbers revision 15's values as the TypeScript they come from does", () => {
+    // each record field's lanes hold what its source has: the clouds' layers, a profile's samples
+    expect(CLOUD_LAYERS_MOST).toBe(MAX_CLOUD_LAYERS);
+    expect(CLOUD_VALUES.fields.layerFlags.lanes).toBe(MAX_CLOUD_LAYERS);
+    expect([IES_SAMPLES, IES_PROFILE.fields.samples.lanes]).toEqual([IES_SPOT_SAMPLES, IES_SPOT_SAMPLES]);
+    // a cookie's projection has the numbers the cookie rows give the shaders
+    expect([COOKIE_PROJECTION_SPOT, COOKIE_PROJECTION_POINT, COOKIE_PROJECTION_DIRECTIONAL, COOKIE_PROJECTION_AREA]).toEqual([COOKIE_KINDS.spot, COOKIE_KINDS.point, COOKIE_KINDS.directional, COOKIE_KINDS.area]);
+    // every number of samples, steps and sizes a tier asks for fits its field
+    const bits = { u8: 0xff, u16: 0xffff, u32: 0xffffffff } as Record<string, number>;
+    for (const quality of Object.values(SKY_QUALITY)) {
+      expect(quality.viewSteps).toBeLessThanOrEqual(bits[SKY_VALUES.fields.viewSteps.type]!);
+      expect(quality.lightSteps).toBeLessThanOrEqual(bits[SKY_VALUES.fields.lightSteps.type]!);
+      expect(quality.maxBakeSize).toBeLessThanOrEqual(bits[SKY_VALUES.fields.bakeSize.type]!);
+    }
+    for (const ao of Object.values(AO_SETTINGS)) expect(ao.samples).toBeLessThanOrEqual(bits[AMBIENT_OCCLUSION.fields.samples.type]!);
+    // a format and a kind share the word of `texture_alloc`'s `fmt`, and today's formats are the 2D kind's
+    expect([TEXTURE_KIND_CUBE & 0xffff, TEXTURE_KIND_3D & 0xffff, TEXTURE_KIND_MASK >>> 0]).toEqual([0, 0, 0xffff0000]);
   });
 
   it("carries what ABI revision 3 added for the cascade pass, after what revision 2 had (rulings R48 to R51)", () => {

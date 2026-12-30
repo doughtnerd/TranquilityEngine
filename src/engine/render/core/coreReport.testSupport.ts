@@ -39,9 +39,7 @@ export function reportAs(host: CoreHost, n = 1): void {
   call.diagnostics = (out, length) => {
     const written = diagnostics(out, length), f = DIAGNOSTICS.fields;
     memory.sync();
-    const words: number[] = [f.gpuCulledInstances, f.indirectDraws, f.skinnedVertices, f.terrainPatches, f.terrainTiles].map((field) => field.offset);
-    for (let word = 0; word < f.reservedKinds.lanes; word++) words.push(f.reservedKinds.offset + word * 4); // (the clusters' two)
-    words.push(f.meshesHeld.offset, f.texturesLive.offset);
+    const words: number[] = [f.gpuCulledInstances, f.indirectDraws, f.skinnedVertices, f.terrainPatches, f.terrainTiles, f.clusterShadowInstances, f.clusterShadowLayers, f.meshesHeld, f.texturesLive].map((field) => field.offset);
     words.forEach((offset, i) => put((out >>> 0) + offset, (101 + i) * n));
     return written;
   };

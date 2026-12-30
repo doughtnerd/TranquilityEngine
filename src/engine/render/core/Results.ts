@@ -62,7 +62,7 @@ export interface CoreDiagnostics {
   growCount: number;
   /** Live rows of each table, by the table's id (ids 0 to 15). */
   readonly rowsLive: Uint32Array;
-  /** Live rows of the tables whose id is 16 to 31, by id less 16. */
+  /** Live rows of the tables whose id is 16 to 47, by id less 16 (the record's `rowsLiveHigh`, then its `rowsLiveTop`). */
   readonly rowsLiveHigh: Uint32Array;
   /**
    * The core's pipelines as they stand (K45): asked for and not yet made, made, and refused by the device. The core
@@ -125,8 +125,8 @@ export interface CoreDiagnostics {
   dispatchesRefused: number;
   /** Calls of the host's the core refused for want of memory or of a free slot, which a page whose core is in a worker never saw the status of. 0 until task W12b fills it. */
   hostRefusals: number;
-  // The two words of `reservedKinds`, which the layout has no names for yet (`layouts.md`, "Counters (R141)"). Counts of
-  // the last frame the core read them for, like the kinds' above.
+  // The clusters' two (`layouts.md`, "Counters (R141)"; named by layout revision 15). Counts of the last frame the core
+  // read them for, like the kinds' above.
   /** Cluster instances drawn into the sun's cascades, every shadow view summed (task D8b4). */
   clusterShadowInstances: number;
   /** Cascade layers the clusters drew into (task D8b4). */
@@ -151,8 +151,8 @@ export const DRAWN_COUNTERS = {
   skinnedVertices: DIAGNOSTICS.fields.skinnedVertices.offset,
   terrainPatches: DIAGNOSTICS.fields.terrainPatches.offset,
   terrainTiles: DIAGNOSTICS.fields.terrainTiles.offset,
-  clusterShadowInstances: DIAGNOSTICS.fields.reservedKinds.offset,
-  clusterShadowLayers: DIAGNOSTICS.fields.reservedKinds.offset + 4,
+  clusterShadowInstances: DIAGNOSTICS.fields.clusterShadowInstances.offset,
+  clusterShadowLayers: DIAGNOSTICS.fields.clusterShadowLayers.offset,
 } as const satisfies Partial<Record<keyof CoreDiagnostics, number>>;
 
 export type DrawnCounter = keyof typeof DRAWN_COUNTERS;
@@ -188,7 +188,7 @@ export class Results {
     memoryBytes: 0,
     growCount: 0,
     rowsLive: new Uint32Array(DIAGNOSTICS.fields.rowsLive.lanes),
-    rowsLiveHigh: new Uint32Array(DIAGNOSTICS.fields.rowsLiveHigh.lanes),
+    rowsLiveHigh: new Uint32Array(DIAGNOSTICS.fields.rowsLiveHigh.lanes + DIAGNOSTICS.fields.rowsLiveTop.lanes),
     pipelinesPending: 0,
     pipelinesDone: 0,
     pipelinesFailed: 0,
@@ -315,7 +315,9 @@ export class Results {
     out.pipelineFallbackDraws = data.getUint32(at + f.pipelineFallbackDraws.offset, true);
     out.pipelineSkippedDraws = data.getUint32(at + f.pipelineSkippedDraws.offset, true);
     out.shadersMade = data.getUint32(at + f.shadersMade.offset, true);
-    for (let i = 0; i < out.rowsLiveHigh.length; i++) out.rowsLiveHigh[i] = data.getUint32(at + f.rowsLiveHigh.offset + i * 4, true);
+    const high = f.rowsLiveHigh.lanes;
+    for (let i = 0; i < high; i++) out.rowsLiveHigh[i] = data.getUint32(at + f.rowsLiveHigh.offset + i * 4, true);
+    for (let i = 0; i < f.rowsLiveTop.lanes; i++) out.rowsLiveHigh[high + i] = data.getUint32(at + f.rowsLiveTop.offset + i * 4, true);
     out.gpuCulledInstances = data.getUint32(at + f.gpuCulledInstances.offset, true);
     out.indirectDraws = data.getUint32(at + f.indirectDraws.offset, true);
     out.skinnedVertices = data.getUint32(at + f.skinnedVertices.offset, true);
@@ -328,8 +330,8 @@ export class Results {
     out.readbacksDropped = data.getUint32(at + f.readbacksDropped.offset, true);
     out.dispatchesRefused = data.getUint32(at + f.dispatchesRefused.offset, true);
     out.hostRefusals = data.getUint32(at + f.hostRefusals.offset, true);
-    out.clusterShadowInstances = data.getUint32(at + DRAWN_COUNTERS.clusterShadowInstances, true);
-    out.clusterShadowLayers = data.getUint32(at + DRAWN_COUNTERS.clusterShadowLayers, true);
+    out.clusterShadowInstances = data.getUint32(at + f.clusterShadowInstances.offset, true);
+    out.clusterShadowLayers = data.getUint32(at + f.clusterShadowLayers.offset, true);
     out.meshesHeld = data.getUint32(at + f.meshesHeld.offset, true);
     out.texturesLive = data.getUint32(at + f.texturesLive.offset, true);
     out.buffersLive = data.getUint32(at + f.buffersLive.offset, true);
