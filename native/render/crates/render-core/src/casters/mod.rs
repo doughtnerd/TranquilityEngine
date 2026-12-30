@@ -108,6 +108,8 @@ pub mod sources;
 
 use sources::{Boxes, Sources};
 
+pub(crate) use cascades::cascade_texel;
+pub use clustered::Moves;
 pub use local::{set_local_casters, set_local_light, LocalFace, LocalOut, LocalRange};
 
 use cascades::{Source, Stream};
@@ -382,11 +384,10 @@ impl CastersOut {
 
     /// *(Task D8b4.)* Whether drawable row `drawable` casts through its clusters this frame: the stage found it
     /// among the casters pass's instances, flagged `CLUSTERED` (and not as its impostor), with a material that
-    /// casts. `Some(moving)` then: whether it is a mover by the cascades' rule (moved within the settle frames, or
-    /// one that always moves), which is what a cascade's still and moving rows split their casters by. `None` for
-    /// every other drawable, before the first [`run`] and on a skipped frame. What the clusters' instance records
-    /// carry into the shadow views (`crate::clusters::plan`).
-    pub fn cluster_caster(&self, drawable: u32) -> Option<bool> {
+    /// casts. Then how it moves ([`Moves`]): by the rule a cascade's still and moving rows split their casters by, and
+    /// by the one a local light's do. `None` for every other drawable, before the first [`run`] and on a skipped
+    /// frame. What the clusters' instance records carry into the shadow views (`crate::clusters::plan`).
+    pub fn cluster_caster(&self, drawable: u32) -> Option<Moves> {
         if self.clustered.is_null() {
             return None;
         }
@@ -880,7 +881,8 @@ pub fn run_with<X: Sources>(
                 // kept layer holds it another way than this frame draws it
                 let by_its_clusters = clustered != 0 && casts && !host_casts;
                 if by_its_clusters {
-                    by_clusters.list(drawable, moving);
+                    let moves = Moves { cascades: moving, local: local_moving };
+                    by_clusters.list(drawable, moves);
                 }
                 let recast = by_its_clusters != by_clusters.was(drawable);
                 let bounds = d_bounds.get(at).copied().unwrap_or([0.0; 8]);
@@ -1028,6 +1030,20 @@ pub fn run_with<X: Sources>(
     let settings = frame.settings;
     let pass_count = u32::from(settings.pass_count).min(scene.rows(PASSES)) as usize;
     let cascade_count = u32::from(settings.cascade_count).min(scene.rows(CASCADE_VIEWS)) as usize;
+    // K49: the local rows the clusters draw into, flagged before the rows' lists are built from the flags (the plan
+    // flags its cascades' itself), and the slices the rows are read by from here on taken after
+    if crate::clusters::can_draw(frame) {
+        // SAFETY: as above; the flags' column is no slice's but this one's.
+        let (kinds, views, layers, flags) = unsafe {
+            (
+                &passes.column(Pass::kind)[..pass_count],
+                &passes.column(Pass::view)[..pass_count],
+                &passes.column(Pass::target_layer)[..pass_count],
+                &mut passes.column_mut(Pass::flags)[..pass_count],
+            )
+        };
+        crate::clusters::shadow::flag_local_rows(kinds, views, layers, cascade_count as u32, flags);
+    }
     // SAFETY: as above.
     let (p_kind, p_which, p_flags, p_view) = unsafe {
         (

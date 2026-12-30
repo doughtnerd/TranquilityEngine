@@ -115,14 +115,13 @@ use alloc::vec::Vec;
 
 use render_abi::tables::{
     caster_key, material_flags, material_surface, mesh_vertex_layout, pass_flags, pass_kind, pass_name,
-    surface_flags,
+    shadow_quality, surface_flags,
 };
 use render_abi::Pass as PassRow;
 use render_device::readback::READBACK_KEEP_FRAMES;
 use render_device::{
     buffer_usage, ComputePipelineDesc, Device, DeviceError, ReadbackId, ReadbackState, ShaderId,
 };
-use render_plan::shadows::cascade_layers;
 use render_shader::geometry::GeometryVariant;
 
 use super::mesh::{brings_code, CASTER_HASHED};
@@ -324,8 +323,8 @@ fn caster_record(plan: &CasterPlan<'_>, bin: &shadow::Bin, corners: BufferSlot) 
     record
 }
 
-/// Whether pass row `row` is a cascade's that the clusters draw into (`shadow.rs`, "A shadow view"): where a shadow
-/// bin to come is asked for, whether or not the frame has a shadow view yet.
+/// Whether pass row `row` is a shadow row the clusters draw into, a cascade's or a local light's (`shadow.rs`, "A
+/// shadow view"): where a shadow bin to come is asked for, whether or not the frame has a shadow view yet.
 fn is_shadow_row(frame: &FrameContext, row: usize) -> bool {
     let passes = frame.scene.passes();
     if row >= usize::from(frame.settings.pass_count).min(passes.capacity() as usize) {
@@ -333,7 +332,8 @@ fn is_shadow_row(frame: &FrameContext, row: usize) -> bool {
     }
     // SAFETY: read between the plan that published the tables and the frame's last pass; nothing writes them.
     let (kinds, flags) = unsafe { (passes.column(PassRow::kind), passes.column(PassRow::flags)) };
-    kinds[row] == pass_kind::CASCADE && flags[row] & pass_flags::CLUSTERS != 0
+    matches!(kinds[row], pass_kind::CASCADE | pass_kind::LOCAL_SPOT | pass_kind::LOCAL_POINT_FACE)
+        && flags[row] & pass_flags::CLUSTERS != 0
 }
 /// The template's instance record.
 const INSTANCE_BYTES: u64 = render_shader::geometry::INSTANCE_STRIDE as u64;
@@ -575,19 +575,37 @@ const SHADOW_SPECS: [&PassSpec<'static>; 3] = [&SHADOW_WALK, &SHADOW_CUT, &SHADO
 /// Every spec of the kind: what its pipeline keys are found among.
 const ALL_SPECS: [&PassSpec<'static>; 6] = [&WALK, &CUT, &BIN, &SHADOW_WALK, &SHADOW_CUT, &SHADOW_BIN];
 
-/// A frame's shadow views, kept until their counters are answered: which row each was (`shadow::Slot::key`), the
+/// A frame's shadow views, kept until their counters are answered: which row each was, the
 /// rooms it had, and the store's version when it was drawn. Every one ends heard (`ClustersEarly::shadow_answers`)
-/// or not heard (`ClustersEarly::unheard`), or is of a frame whose layers were let go already.
-#[derive(Clone, Copy, Debug, Default)]
+/// or not heard (`ClustersEarly::unheard`), or is of a frame whose maps were let go already.
+#[derive(Clone, Copy, Debug)]
 struct Asked {
     /// The frame, plus 1; 0: none.
     frame: u32,
     count: u8,
-    /// The frame let its still and whole rows' layers go itself (`ClustersEarly::let_go`): silence costs nothing.
+    /// The frame let its still and whole rows' maps go itself (`ClustersEarly::let_go`): silence costs nothing.
     let_go: bool,
     version: u32,
-    keys: [u8; SHADOW_VIEWS_MOST],
-    rooms: [shadow::Room; SHADOW_VIEWS_MOST],
+    views: [AskedView; SHADOW_VIEWS_MOST],
+}
+
+/// One view of [`Asked`].
+#[derive(Clone, Copy, Debug, Default)]
+struct AskedView {
+    row: shadow::Row,
+    room: shadow::Room,
+}
+
+impl Default for Asked {
+    fn default() -> Self {
+        Asked {
+            frame: 0,
+            count: 0,
+            let_go: false,
+            version: 0,
+            views: [AskedView::default(); SHADOW_VIEWS_MOST],
+        }
+    }
 }
 
 /// The channel the marks are read back under: one of the cut's own (a spec's channels are sixteen), past the
@@ -619,16 +637,15 @@ pub struct ClustersEarly {
     /// kernels.
     declared: Option<u32>,
     shadow_culled: Option<u32>,
-    /// The cascade layers this frame's shadow views draw whose rows are not moving rows: what is let go when the
-    /// kernels do not run. And every layer they draw.
-    shadow_kept_layers: u32,
+    /// The cascade layers this frame's shadow views draw. And whether it has a shadow view, of any light.
     shadow_layers: u32,
-    /// The shadow views of the last frames, until their counters are answered. And the layers of those nothing
-    /// was heard of, until the plan is told ([`Self::unheard`]).
-    asked: [Asked; ASKED_KEPT],
-    shadow_unheard: u32,
-    /// The shadow views' counters last read back, by shadow view of the frame they are of.
-    shadow_counted: [Counted; SHADOW_VIEWS_MOST],
+    shadowed: bool,
+    /// The shadow views of the last frames, until their counters are answered.
+    asked: Vec<Asked>,
+    /// The shadow views' counters last read back, by shadow view of the frame they are of. And the instances the
+    /// cascades' alone count.
+    shadow_counted: Vec<Counted>,
+    shadow_instances: u32,
     /// The shadow counters (R141): see [`Self::shadow_stats`].
     shadow_stats: [u32; 2],
     /// What the shadow views had no room for, as last said on the error ring; and what the shadow plan left out
@@ -693,8 +710,8 @@ impl ClustersEarly {
         self.store_pass = PassId::NONE;
         self.grow_pass = PassId::NONE;
         self.pool = None;
-        self.shadow_kept_layers = 0;
         self.shadow_layers = 0;
+        self.shadowed = false;
         self.shadow_stats = [0; 2];
         self.shadow_walk.idle();
         self.shadow_cut.idle();
@@ -721,16 +738,13 @@ impl ClustersEarly {
             version: self.store.version(),
             ..Asked::default()
         };
-        for (n, slot) in shadows.views().iter().enumerate() {
-            asked.keys[n] = slot.key() as u8;
-            asked.rooms[n] = slot.room;
-            self.shadow_layers |= 1 << slot.layer;
-            if !slot.moving() {
-                self.shadow_kept_layers |= 1 << slot.layer;
-            }
+        for (view, slot) in asked.views.iter_mut().zip(shadows.views()) {
+            *view = AskedView { row: slot.row(), room: slot.room };
+            self.shadow_layers |= slot.layer().map_or(0, |layer| 1 << layer);
         }
+        self.shadowed = true;
         // no page is in: no cluster has a vertex to pull, and `caster_draws` gives no record. The kernels are
-        // not declared, so the layers are let go as for kernels that did not run (`execute`).
+        // not declared, so the maps are let go as for kernels that did not run (`execute`).
         if self.store.pool().is_none() {
             return;
         }
@@ -767,7 +781,8 @@ impl ClustersEarly {
             ready &= self.cut.ask_ahead(&CUT, setup);
             ready &= self.bin.ask_ahead(&BIN, setup);
         }
-        if self.shadow_culled != Some(frame) && cascade_layers(&setup.frame.settings) != 0 {
+        // (a tier with shadows draws cascades or local maps, or will when a light of either comes)
+        if self.shadow_culled != Some(frame) && setup.frame.settings.shadow_quality != shadow_quality::OFF {
             ready &= self.shadow_walk.ask_ahead(&SHADOW_WALK, setup);
             ready &= self.shadow_cut.ask_ahead(&SHADOW_CUT, setup);
             ready &= self.shadow_bin.ask_ahead(&SHADOW_BIN, setup);
@@ -817,7 +832,7 @@ impl ClustersEarly {
     /// The clusters' shadow counters (R141; `Diagnostics.cluster_shadow_*`), of the last frame
     /// drawn. Word 0: **the cluster instances drawn into cascades**, over the frame's shadow views (an instance
     /// once a view that takes it), as the views' counters last read back count them (the kernels count on the
-    /// GPU: a frame or more late, as every such count). Word 1: **the cascade layers the clusters drew into**
+    /// GPU: a frame or more late, as every such count; a local light's views are not counted in). Word 1: **the cascade layers the clusters drew into**
     /// this frame. Both 0 for a frame with no shadow view, and for one whose shadow kernels did not run.
     pub fn shadow_stats(&self) -> [u32; 2] {
         self.shadow_stats
@@ -924,45 +939,46 @@ impl ClustersEarly {
     }
 
     /// Nothing will say what the shadow views of `asked[index]` counted (K64): their counters were not asked, or
-    /// the answer did not fit, or the device keeps it no longer. What their layers must hear of it is
-    /// `shadow::Shadows::unheard`'s, told to the plan at the frame's next [`Self::tell_unheard`]. Nothing for a
-    /// place that holds no views, or views whose layers were let go as they drew ([`Self::let_go`]).
+    /// the answer did not fit, or the device keeps it no longer. What their maps must hear of it is
+    /// `shadow::Shadows::unheard`'s, told to the plan at the frame's next [`Self::tell`]. Nothing for a
+    /// place that holds no views, or views whose maps were let go as they drew ([`Self::let_go`]).
     fn unheard(&mut self, index: usize) {
-        let entry = &mut self.asked[index];
-        if entry.frame == 0 {
+        let Some(entry) = self.asked.get_mut(index).filter(|entry| entry.frame != 0) else {
             return;
-        }
+        };
         entry.frame = 0;
         if entry.let_go {
             return;
         }
         let now = self.store.version();
-        for &key in &entry.keys[..usize::from(entry.count)] {
-            self.shadow_unheard |= self.plan.shadows.unheard(usize::from(key), entry.version, now);
+        for view in &entry.views[..usize::from(entry.count)] {
+            self.plan.shadows.unheard(view.row, entry.version, now);
         }
     }
 
-    /// Tells the plan the layers [`Self::unheard`] found: its next frame draws them again.
-    fn tell_unheard<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) {
-        if self.shadow_unheard != 0 {
-            frame
-                .frame
-                .shadow_plan
-                .forget_layers(core::mem::take(&mut self.shadow_unheard));
-        }
+    /// Tells the plan the maps to draw again (`shadow::Shadows::take_again`): its next frame does, a cascade's layer or
+    /// a face of a local light's map.
+    fn tell<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) {
+        let planner = &mut frame.frame.shadow_plan;
+        self.plan.shadows.take_again(|kept| match kept {
+            shadow::Again::Layer(layer) => planner.forget_layers(1 << layer),
+            shadow::Again::Face { light, face } => planner.forget_local(light, face),
+        });
     }
 
     /// The place of [`Self::asked`] that holds the shadow views of this frame, `now`, when one does.
     fn asked_now(&self, now: u32) -> Option<usize> {
         let index = now as usize % ASKED_KEPT;
-        (self.asked[index].frame == now.wrapping_add(1).max(1)).then_some(index)
+        let entry = self.asked.get(index)?;
+        (entry.frame == now.wrapping_add(1).max(1)).then_some(index)
     }
 
-    /// The layers this frame's still and whole rows drew hold no cluster, or not all: the plan draws them again,
+    /// The maps this frame's still and whole rows drew hold no cluster, or not all: the plan draws them again,
     /// and nothing more is to be heard of this frame's views (what the cut counted, if it ran, is still learnt
     /// from).
     fn let_go<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) {
-        frame.frame.shadow_plan.forget_layers(self.shadow_kept_layers);
+        self.plan.shadows.let_go();
+        self.tell(frame);
         if let Some(index) = self.asked_now(frame.frame.settings.frame) {
             self.asked[index].let_go = true;
         }
@@ -975,12 +991,12 @@ impl ClustersEarly {
     fn shadow_answers<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) {
         let version = self.store.version();
         let now = frame.frame.settings.frame;
-        let mut forget = 0u32;
         // the places of [`Self::asked`] whose answer did not fit
         let mut misfits = 0u32;
         let ClustersEarly {
             shadow_cut,
             shadow_counted,
+            shadow_instances,
             asked,
             plan,
             readbacks_dropped,
@@ -1000,6 +1016,7 @@ impl ClustersEarly {
             // heard: waited for no longer
             asked[at].frame = 0;
             let entry = &asked[at];
+            *shadow_instances = 0;
             for (n, view) in shadow_counted.iter_mut().enumerate() {
                 view.frame = of;
                 view.words = [0; COUNTERS_WORDS];
@@ -1015,27 +1032,25 @@ impl ClustersEarly {
                         answer[at + 3],
                     ]);
                 }
-                let key = usize::from(entry.keys[n]);
-                forget |= plan
-                    .shadows
-                    .answer(key, entry.rooms[n], entry.version, version, &view.words);
+                let AskedView { row, room } = entry.views[n];
+                if matches!(row.map, shadow::Map::Cascade(_)) {
+                    *shadow_instances = shadow_instances.saturating_add(view.words[COUNTER_VISIBLE_INSTANCES]);
+                }
+                plan.shadows.answer(row, room, entry.version, version, &view.words);
             }
         });
         // K64: the views whose answer did not fit, and those as old as the device keeps a readback, which no
         // answer comes for (dropped by the device, or by `SpecRun::answers` for its size)
-        for index in 0..ASKED_KEPT {
+        for index in 0..self.asked.len() {
             let entry = &self.asked[index];
             let old = entry.frame != 0 && now.wrapping_sub(entry.frame - 1) >= READBACK_KEEP_FRAMES;
             if old || misfits & (1 << index) != 0 {
                 self.unheard(index);
             }
         }
-        // R137: the store changed while a layer waited for a page it wanted
-        forget |= self.plan.shadows.store_at(version);
-        if forget != 0 {
-            frame.frame.shadow_plan.forget_layers(forget);
-        }
-        self.tell_unheard(frame);
+        // R137: the store changed while a map waited for a page it wanted
+        self.plan.shadows.store_at(version);
+        self.tell(frame);
         let views = self.shadow_counted.iter().map(|view| (view.frame, &view.words));
         self.said_shadows
             .report(&mut frame.frame.results, now, views, drops::EARLY);
@@ -1290,8 +1305,7 @@ impl ClustersEarly {
             let count = (instances - first).min(CHUNK);
             self.scratch.clear();
             for i in first..first + count {
-                self.plan.instance(context, i, &mut record);
-                let model = record[INSTANCE_MODEL] as usize;
+                let model = self.plan.instance(context, i, &mut record);
                 // where its model's hierarchy starts, from the store: the kernels bind no table of models
                 match self.store.model(model, token(model)) {
                     Some(held) => record[INSTANCE_ROOT] = held[MODEL_FIRST_NODE],
@@ -1372,6 +1386,14 @@ impl Kind for ClustersEarly {
             return true;
         }
         let room = CHUNK * INSTANCE_WORDS;
+        let (asked, counted) = (&mut self.asked, &mut self.shadow_counted);
+        if asked.try_reserve_exact(ASKED_KEPT - asked.len()).is_err()
+            || counted.try_reserve_exact(SHADOW_VIEWS_MOST - counted.len()).is_err()
+        {
+            return false;
+        }
+        asked.resize(ASKED_KEPT, Asked::default());
+        counted.resize(SHADOW_VIEWS_MOST, Counted::default());
         self.store.reserve(capacities.cluster_models)
             && self.plan.reserve(capacities)
             && self
@@ -1528,7 +1550,7 @@ impl Kind for ClustersEarly {
             }
         }
         // the run of the frame's pass is the shadow kernels' too: they are declared right after it
-        let shadows = run.has(self.frame_pass) && self.shadow_layers != 0;
+        let shadows = run.has(self.frame_pass) && self.shadowed;
         if run.has(self.frame_pass) {
             let status = self.upload(frame);
             if status != Status::Ok {
@@ -1559,21 +1581,20 @@ impl Kind for ClustersEarly {
                 && self.shadow_cut.ran()
                 && self.shadow_bin.ran();
             if ran {
-                // R141: the instances the views' counters last read back count, and the layers drawn into
-                let instances = self.shadow_counted.iter().fold(0u32, |sum, view| {
-                    sum.saturating_add(view.words[COUNTER_VISIBLE_INSTANCES])
-                });
-                self.shadow_stats = [instances, self.shadow_layers.count_ones()];
+                // R141: the instances the cascades' counters last read back count, and the layers drawn into
+                if self.shadow_layers != 0 {
+                    self.shadow_stats = [self.shadow_instances, self.shadow_layers.count_ones()];
+                }
                 // K64: the views' counters were not asked (two answers on their way, or no slot of the device's
                 // ring): nothing will say what the rows drew
                 if self.shadow_cut.stats().readbacks_asked == asked_before {
                     if let Some(index) = self.asked_now(now) {
                         self.unheard(index);
                     }
-                    self.tell_unheard(frame);
+                    self.tell(frame);
                 }
             } else {
-                // no cluster was drawn into the layers a still or whole row draws this frame: not kept as whole
+                // no cluster was drawn into the maps a still or whole row draws this frame: not kept as whole
                 self.let_go(frame);
             }
         }

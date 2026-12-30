@@ -14,10 +14,12 @@
 //!   late phase after every view's ([`Plan::late_first_bin`]).
 //! - **A view's two phases** (task D8b″) are two blocks ([`Plan::view`]): the early one tests the pyramid the
 //!   frame before drew, the late one this frame's, each where the caller says the view's pyramid is.
-//! - **The shadow views and their bins** (task D8b4) are [`Plan::shadows`] ([`super::shadow`]): a view a cascade
-//!   pass row flagged `CLUSTERS`, and a shadow bin for every surface that casts, in the bin map's second column.
-//!   An instance casts, and is a mover or not, as the casters stage says of its drawable
-//!   (`casters::CastersOut::cluster_caster`): its record's `INSTANCE_CASTS` and `INSTANCE_MOVING`.
+//! - **The shadow views and their bins** (tasks D8b4 and K49) are [`Plan::shadows`] ([`super::shadow`]): a view a
+//!   cascade's or a local light's pass row flagged `CLUSTERS`, and a shadow bin for every surface that casts, in the bin map's second column.
+//!   An instance casts, and is a mover or not by the cascades' rule and by the local maps', as the casters stage says
+//!   of its drawable (`casters::CastersOut::cluster_caster`): its record's `INSTANCE_CASTS`, `INSTANCE_MOVING` and
+//!   `INSTANCE_LOCAL_MOVING`. An HLOD proxy's record has its block's caster texel (`INSTANCE_CASTER_TEXEL`), under
+//!   which it is in no cascade, as the plain proxies are not.
 //!
 //! - **A bin to come** (FX35, the end of the register's K57; [`Plan::ahead`], [`Shadows::ahead`]) is the bin a
 //!   drawable that is live but not `CLUSTERED` yet, or not visible yet (FX36: a renderer disabled, pooled, spawned
@@ -46,7 +48,7 @@ use render_abi::tables::{
     batch_flags, cluster_model_flags, drawable_flags, material_surface, mesh_streams, mesh_vertex_layout, pass_flags, pass_kind,
     surface_flags,
 };
-use render_abi::{Batch, Capacities, ClusterModel, Drawable, Material, Mesh, Pass, View};
+use render_abi::{Batch, Capacities, ClusterModel, Drawable, Material, Mesh, Pass, StaticBlock, View};
 
 use super::layout::*;
 use super::shadow::{self, Shadows};
@@ -585,19 +587,20 @@ impl Plan {
         known[1]
     }
 
-    /// Instance `i`'s record.
-    pub fn instance(&self, frame: &FrameContext, i: usize, out: &mut [u32; INSTANCE_WORDS]) {
+    /// Instance `i`'s record; returns its model's row.
+    pub fn instance(&self, frame: &FrameContext, i: usize, out: &mut [u32; INSTANCE_WORDS]) -> usize {
         let row = self.rows[i] as usize;
         let scene = &frame.scene;
         let (drawables, batches, meshes) = (scene.drawables(), scene.batches(), scene.meshes());
         // SAFETY: as `wanted`'s; `row` is a row `build` read this frame.
-        let (world, previous, bounds, flags, layers, batch) = unsafe {
+        let (world, previous, bounds, flags, layers, block, batch) = unsafe {
             (
                 &drawables.column(Drawable::world)[row],
                 &drawables.column(Drawable::prev_world)[row],
                 &drawables.column(Drawable::world_bounds)[row],
                 drawables.column(Drawable::flags)[row],
                 drawables.column(Drawable::layer_mask)[row],
+                drawables.column(Drawable::block)[row],
                 index_of(drawables.column(Drawable::level_batch)[row][0]) as usize,
             )
         };
@@ -627,15 +630,27 @@ impl Plan {
             })
             .fold(0.0f32, f32::max);
         out[INSTANCE_ERROR_SCALE] = scale.to_bits();
-        out[INSTANCE_MODEL] = model;
+        // an HLOD proxy's: the least texel of a cascade it casts into, as its plain mesh's rule reads it
+        // (`casters/cascades.rs`, `casts_at`); a table of no rows has no proxy
+        if block != 0 && scene.rows(StaticBlock::DESC.id) != 0 {
+            let blocks = scene.static_blocks();
+            // SAFETY: as above.
+            let texels = unsafe { blocks.column(StaticBlock::caster_texel) };
+            let least = texels.get(block as usize).copied().unwrap_or(0.0);
+            out[INSTANCE_CASTER_TEXEL] = if least > 0.0 { least.to_bits() } else { 0 };
+        }
         out[INSTANCE_FIRST_BIN] = self.first_bin[i];
         let mut bits = 0;
         // who casts through its clusters, and as a mover or not, is the casters stage's to say: it found the
         // drawable among the casters pass's instances with a material that casts, and knows how it moved
-        match frame.casters.cluster_caster(row as u32) {
-            Some(true) => bits |= INSTANCE_CASTS | INSTANCE_MOVING,
-            Some(false) => bits |= INSTANCE_CASTS,
-            None => {}
+        if let Some(moves) = frame.casters.cluster_caster(row as u32) {
+            bits |= INSTANCE_CASTS;
+            if moves.cascades {
+                bits |= INSTANCE_MOVING;
+            }
+            if moves.local {
+                bits |= INSTANCE_LOCAL_MOVING;
+            }
         }
         if flags & drawable_flags::OCCLUDABLE != 0 {
             bits |= INSTANCE_OCCLUDABLE;
@@ -648,6 +663,7 @@ impl Plan {
         // where its model's hierarchy starts: the store's to say (the frame's upload writes it over this, and hides
         // an instance whose model the store has not)
         out[INSTANCE_ROOT] = NONE;
+        model as usize
     }
 
     /// Model row `row`'s `data`: the token of the model's records in the core (`crate::clusters::store`), 0 for a

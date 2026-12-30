@@ -66,7 +66,8 @@ pub const LEVEL_MASK: u32 = 0x7f;
 pub const FINER_RESIDENT: u32 = 0x8000_0000;
 
 /// An instance: world matrix, last frame's, lightmap scale and offset, world box, the scale its model's errors are
-/// multiplied by, its model, its first entry of the bin map, flags, layers, and the root of its model's hierarchy.
+/// multiplied by, its caster texel, its first entry of the bin map, flags, layers, and the root of its model's
+/// hierarchy.
 pub const INSTANCE_WORDS: usize = 48;
 pub const INSTANCE_WORLD: usize = 0;
 pub const INSTANCE_PREVIOUS: usize = 16;
@@ -74,7 +75,11 @@ pub const INSTANCE_SCALE_OFFSET: usize = 32;
 pub const INSTANCE_BOX_MIN: usize = 36;
 pub const INSTANCE_ERROR_SCALE: usize = 39;
 pub const INSTANCE_BOX_MAX: usize = 40;
-pub const INSTANCE_MODEL: usize = 43;
+/// The least texel, in metres, of a cascade the instance casts into (task K49; f32): an HLOD proxy's block's
+/// `StaticBlock.caster_texel`, 0 for every other instance (it casts into every map). Held against the view's
+/// [`VIEW_TEXEL`], as `casters/cascades.rs` holds a plain proxy's (ADR 0786 section 2.4, "Shadows"). `layout.ts` has
+/// the instance's model here, which no kernel reads ([`INSTANCE_ROOT`] is what the walk needs of it).
+pub const INSTANCE_CASTER_TEXEL: usize = 43;
 pub const INSTANCE_FIRST_BIN: usize = 44;
 pub const INSTANCE_FLAGS: usize = 45;
 pub const INSTANCE_LAYERS: usize = 46;
@@ -91,6 +96,9 @@ pub const INSTANCE_MIRRORED: u32 = 8;
 /// frames, or one that always moves), so a cascade's still view and its moving view split the clusters' casters
 /// exactly as its still and moving passes split the plain ones ([`VIEW_CASTERS`]).
 pub const INSTANCE_MOVING: u32 = 16;
+/// The instance is a moving caster by the **local** maps' rule (task K49; it moved within the settle frames, not
+/// doubled for one seen moving again): what a local light's still and moving views split by ([`VIEW_LOCAL`]).
+pub const INSTANCE_LOCAL_MOVING: u32 = 32;
 /// From this bit on, how the instance takes the light (`render_shader::geometry::lit`), for its draws alone.
 pub const INSTANCE_LIT_SHIFT: u32 = 8;
 
@@ -103,7 +111,7 @@ pub const BIN_SET_SHADOW: u32 = 1;
 pub const MAX_PLANES: u32 = 12;
 
 /// A view's block: `layout.ts`' `VIEW` (96 words), then the kernel's parameters for the view.
-pub const VIEW_WORDS: usize = 108;
+pub const VIEW_WORDS: usize = 112;
 /// Bytes of the block a repetition binds, and bytes between two views' blocks (a multiple of the device's dynamic
 /// offset alignment).
 pub const VIEW_BYTES: u64 = (VIEW_WORDS * 4) as u64;
@@ -154,6 +162,13 @@ pub const VIEW_PYRAMID_TOP: usize = 105;
 /// [`CASTERS_ALL`], or only those that stand still ([`CASTERS_STILL`]: no [`INSTANCE_MOVING`]) or only those that
 /// move ([`CASTERS_MOVING`]), as a cascade's pass row's `which` says of the plain casters.
 pub const VIEW_CASTERS: usize = 106;
+/// A cascade's texel in metres (task K49; f32), which an instance's [`INSTANCE_CASTER_TEXEL`] is held against; 0 for
+/// a view that holds no instance back by it (a camera's; a local light's, which takes every proxy, as its plain list
+/// does).
+pub const VIEW_TEXEL: usize = 107;
+/// The cosine of the widest angle a point of a local light's map is seen at (task K49; f32): from its axis to its
+/// corner. What an error's obliquity is bounded by ([`VIEW_LOCAL`]).
+pub const VIEW_CORNER: usize = 108;
 pub const CASTERS_ALL: u32 = 0;
 pub const CASTERS_STILL: u32 = 1;
 pub const CASTERS_MOVING: u32 = 2;
@@ -163,6 +178,11 @@ pub const VIEW_OCCLUSION: u32 = 2;
 /// half diagonal of its box is at least that. A cascade's rule (R113a: `render_plan::shadows::layer_big_enough`,
 /// the threshold at the cascade's near split, in the same 32-bit arithmetic), which no eye plays a part in.
 pub const VIEW_SIZE_FIXED: u32 = 4;
+/// The view is a local light's map or face (task K49): a perspective from the light. Its casters split by the local
+/// maps' mover rule ([`INSTANCE_LOCAL_MOVING`]), and an error is measured **in the map's own texels at the caster's
+/// depth**, from the map's plane and not the distance (`twin::error_pixels`): a face is a quarter turn wide, and at its
+/// corner an error spans three times the texels the distance alone would say.
+pub const VIEW_LOCAL: u32 = 8;
 
 pub const PHASE_EARLY: u32 = 0;
 pub const PHASE_LATE: u32 = 1;
@@ -236,11 +256,19 @@ pub const DISPATCH_WORDS: usize = 4;
 
 /// The cluster views a frame has at most (`plan::VIEWS_MOST`): what sizes the per-view records below.
 pub const VIEWS_MOST: usize = 16;
-/// The shadow views a frame has at most (task D8b4): a view a cascade pass row the clusters draw into, two a
-/// cascade layer (its still row and its moving row; a layer drawn whole has one), for the 16 layers 4 cascaded
-/// lights of 4 cascades have. A shadow view's place among the frame's views ([`VIEW_INDEX`]) is [`VIEWS_MOST`]
-/// plus its place among the shadow views, whatever the frame's cameras.
-pub const SHADOW_VIEWS_MOST: usize = 32;
+/// The cascades' shadow views a frame has at most (task D8b4): a view a cascade pass row the clusters draw into, two
+/// a cascade layer (its still row and its moving row; a layer drawn whole has one), for the 16 layers 4 cascaded
+/// lights of 4 cascades have.
+pub const CASCADE_VIEWS_MOST: usize = 32;
+/// The local lights' shadow views a frame has at most (task K49): a view a spot light's map or a point light's face
+/// (each face its own view; a face with movers over a kept picture has the moving row's alone) that is **drawn** this
+/// frame: a kept one has none. Sixteen point lights' faces, all drawn anew in one frame. A row past them is not
+/// flagged for the clusters and draws the plain meshes (`shadow::flag_local_rows`).
+pub const LOCAL_VIEWS_MOST: usize = 96;
+/// The shadow views a frame has at most: each kind its own, so that no number of local lights takes a cascade's. A
+/// shadow view's place among the frame's views ([`VIEW_INDEX`]) is [`VIEWS_MOST`] plus its place among the shadow
+/// views, whatever the frame's cameras.
+pub const SHADOW_VIEWS_MOST: usize = CASCADE_VIEWS_MOST + LOCAL_VIEWS_MOST;
 /// The views the per-view records below have room for: the cameras', then the shadow views'.
 pub const COUNTED_VIEWS: usize = VIEWS_MOST + SHADOW_VIEWS_MOST;
 /// **What the cuts count, in one buffer** (`clusters.counted`): the views' counters, then the scatter's sizes, then

@@ -192,6 +192,6 @@ fn what_a_shadow_plan_leaves_out_is_said_once_a_world_by_ids_of_its_own_with_the
     assert_eq!(plan_says(&mut said, &mut results, &mut read, [6, 1, 17]), []);
     // the limits the words state
     use render_core::clusters::shadow;
-    assert_eq!((SHADOW_VIEWS_MOST, shadow::LAYERS_MOST, SHADOW_BINS_A_VIEW), (32, 16, 1_024));
+    assert_eq!((CASCADE_VIEWS_MOST, shadow::LAYERS_MOST, SHADOW_BINS_A_VIEW), (32, 16, 1_024));
     assert_eq!(render_core::clusters::plan::BINS_A_FRAME, 4_096);
 }

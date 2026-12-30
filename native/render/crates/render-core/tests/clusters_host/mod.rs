@@ -170,7 +170,6 @@ pub fn instance(world: [f32; 16], first_bin: u32) -> [u32; INSTANCE_WORDS] {
         i[INSTANCE_BOX_MAX + k] = b(hi[k] + world[12 + k]);
     }
     i[INSTANCE_ERROR_SCALE] = b(1.0);
-    i[INSTANCE_MODEL] = 0;
     i[INSTANCE_FIRST_BIN] = first_bin;
     i[INSTANCE_FLAGS] = INSTANCE_CASTS | INSTANCE_OCCLUDABLE;
     i[INSTANCE_LAYERS] = 1;

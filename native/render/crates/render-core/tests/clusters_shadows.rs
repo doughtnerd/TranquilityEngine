@@ -15,13 +15,13 @@ mod kinds_host;
 use clusters_frame_host::{page_bytes, World, WARM};
 use clusters_host::{Model, PAGES};
 use gbuffer_host::common;
-use kinds_host::{CASCADE, GEOMETRY, POINT, SPOT};
+use kinds_host::{CASCADE, GEOMETRY};
 use render_abi::tables::{material_flags, material_surface, pass_which, texture_format};
 use render_abi::{drawable_flags, Capacities, Diagnostics, Drawable, WireRecord};
 use render_core::clusters::drops;
 use render_core::clusters::layout::*;
 use render_core::clusters::plan;
-use render_core::clusters::shadow::{self, Materials, Room, Shadows};
+use render_core::clusters::shadow::{self, Again, Map, Materials, Room, Row, Shadows};
 use render_core::clusters::store::{TABLE_CLUSTERS, TABLE_GROUPS, TABLE_NODES};
 use render_core::clusters::store_of;
 use render_core::clusters::twin;
@@ -141,8 +141,11 @@ fn a_cascades_rows_are_shadow_views_culled_before_the_shadow_passes_and_drawn_a_
         .map(|frame| run(&mut world, &mut kinds, frame == 0))
         .find(|(log, _)| !computes(log, SHADOW_BIN).is_empty())
         .expect("the shadow kernels never ran");
-    let views = early(&kinds).plan().shadows.views().to_vec();
+    // the cascades' rows come first; the local lights' views after them are `clusters_local_shadows.rs`'
+    let all = early(&kinds).plan().shadows.views().to_vec();
+    let views: Vec<_> = all.iter().filter(|slot| !slot.local()).copied().collect();
     assert_eq!(views.len(), 2, "two cascades, each drawn whole: a view a row");
+    assert_eq!(all[..2], views[..]);
     assert_eq!(early(&kinds).plan().shadows.bins(), [shadow::Bin::default()], "the solid casters' bin");
 
     // R133's second need: the frame's records and the three kernels come before the cascades' passes (the cameras'
@@ -152,7 +155,8 @@ fn a_cascades_rows_are_shadow_views_culled_before_the_shadow_passes_and_drawn_a_
     assert!(places.is_sorted(), "{order:?}");
     let (walk, cut, bin) = (computes(&log, SHADOW_WALK)[0], computes(&log, SHADOW_CUT)[0], computes(&log, SHADOW_BIN)[0]);
     // one dispatch a view inside one pass (R112); the bins' kernel has two steps a view
-    assert_eq!((walk.dispatches.len(), cut.dispatches.len(), bin.dispatches.len()), (2, 2, 4));
+    let count = all.len();
+    assert_eq!((walk.dispatches.len(), cut.dispatches.len(), bin.dispatches.len()), (count, count, 2 * count));
     // sized as the cameras' are, from the shadow views' own records after the cameras'
     for (n, dispatch) in cut.dispatches.iter().enumerate() {
         let (_, at) = dispatch.indirect.expect("the cut is sized by the walk");
@@ -202,7 +206,7 @@ fn a_cascades_rows_are_shadow_views_culled_before_the_shadow_passes_and_drawn_a_
         assert_eq!(slot.room, Room { clusters: shadow::ROOM_FIRST_CLUSTERS, visible: shadow::ROOM_FIRST_VISIBLE });
         assert_eq!(block[VIEW_VISIBLE_CAPACITY], shadow::ROOM_FIRST_VISIBLE);
         assert_eq!(block[VIEW_VISIBLE_FIRST], plan::ROOM_VISIBLE + n as u32 * shadow::ROOM_FIRST_VISIBLE);
-        layers |= 1 << slot.layer;
+        layers |= 1 << slot.layer().expect("a cascade's");
 
         // what the kernels must answer for the block is the twin's: the instance is in the cascade and its
         // clusters are drawn in the shadow bin
@@ -226,8 +230,6 @@ fn a_cascades_rows_are_shadow_views_culled_before_the_shadow_passes_and_drawn_a_
     assert_eq!(layers.count_ones(), 2, "a view a layer");
     // R141: the layers the clusters drew into; the instances are the GPU's count, which no kernel made here
     assert_eq!(early(&kinds).shadow_stats(), [0, 2]);
-    // cascades only: no bin in a local light's pass
-    assert!(draws(&log, SPOT, true).is_empty() && draws(&log, POINT, true).is_empty());
 }
 
 #[test]
@@ -242,7 +244,9 @@ fn a_layer_is_drawn_again_until_its_clusters_were_culled_into_it_and_is_kept_fro
             let passes = log.passes.iter().filter(|pass| pass.label == CASCADE).count();
             let of = |label: &str| computes(&log, label).iter().map(|pass| pass.dispatches.len()).sum::<usize>();
             let dispatched = of(SHADOW_WALK).min(of(SHADOW_CUT)).min(of(SHADOW_BIN) / 2);
-            [passes, dispatched, draws(&log, CASCADE, true).len()]
+            // (the local lights' views beside the cascades': `clusters_local_shadows.rs`)
+            let local = early(&kinds).plan().shadows.views().iter().filter(|slot| slot.local()).count();
+            [passes, dispatched.saturating_sub(local), draws(&log, CASCADE, true).len()]
         })
         .collect();
     // the kernels' pipelines are not made in the first frames: the cascades were drawn without a cluster in them
@@ -460,31 +464,60 @@ fn counters(tested: u32, visible: u32, dropped: [u32; 2], wanted: u32) -> [u32; 
     words
 }
 
+/// The row of cascade layer `key / 2`: its moving row for an odd key, else its still or whole one.
+fn cascade(key: u16) -> Row {
+    Row { map: Map::Cascade(key / 2), light: 0, moving: key % 2 == 1 }
+}
+
+/// The cascade layers the plan is told to draw again, a bit each.
+fn layers_again(s: &mut Shadows) -> u32 {
+    let mut layers = 0;
+    s.take_again(|kept| match kept {
+        Again::Layer(layer) => layers |= 1 << layer,
+        Again::Face { .. } => panic!("no local map drew"),
+    });
+    layers
+}
+
+/// [`Shadows::answer`], [`Shadows::unheard`] and [`Shadows::store_at`] with the layers each lets go.
+fn answer(s: &mut Shadows, key: u16, had: Room, drawn_at: u32, now: u32, counters: &[u32; COUNTERS_WORDS]) -> u32 {
+    s.answer(cascade(key), had, drawn_at, now, counters);
+    layers_again(s)
+}
+fn unheard(s: &mut Shadows, key: u16, drawn_at: u32, now: u32) -> u32 {
+    s.unheard(cascade(key), drawn_at, now);
+    layers_again(s)
+}
+fn store_at(s: &mut Shadows, version: u32) -> u32 {
+    s.store_at(version);
+    layers_again(s)
+}
+
 #[test]
 fn a_shadow_views_room_is_what_its_row_needed_when_last_counted_not_a_fixed_share() {
     let mut s = shadows();
     let first = Room { clusters: shadow::ROOM_FIRST_CLUSTERS, visible: shadow::ROOM_FIRST_VISIBLE };
     // layer 3's still row (key 6) and its moving row (key 7) are counted apart
-    assert_eq!([s.room_of(6), s.room_of(7)], [first; 2]);
+    assert_eq!([s.room_of(cascade(6)), s.room_of(cascade(7))], [first; 2]);
     // a row that needed little has the least; half as much again, in powers of two
-    assert_eq!(s.answer(6, first, 0, 0, &counters(10, 4, [0, 0], 0)), 0);
-    assert_eq!(s.room_of(6), Room { clusters: shadow::ROOM_LEAST, visible: shadow::ROOM_LEAST });
-    assert_eq!(s.answer(6, first, 0, 0, &counters(3000, 1400, [0, 0], 0)), 0);
-    assert_eq!(s.room_of(6), Room { clusters: 8192, visible: 4096 });
-    assert_eq!(s.room_of(7), first, "the moving row has its own");
+    assert_eq!(answer(&mut s, 6, first, 0, 0, &counters(10, 4, [0, 0], 0)), 0);
+    assert_eq!(s.room_of(cascade(6)), Room { clusters: shadow::ROOM_LEAST, visible: shadow::ROOM_LEAST });
+    assert_eq!(answer(&mut s, 6, first, 0, 0, &counters(3000, 1400, [0, 0], 0)), 0);
+    assert_eq!(s.room_of(cascade(6)), Room { clusters: 8192, visible: 4096 });
+    assert_eq!(s.room_of(cascade(7)), first, "the moving row has its own");
     // a row that had no room needs what it dropped too, and its layer is drawn again with it
-    let had = s.room_of(6);
-    assert_eq!(s.answer(6, had, 0, 0, &counters(8192, 4096, [20_000, 0], 0)), 1 << 3);
-    assert_eq!(s.room_of(6).clusters, 65_536);
+    let had = s.room_of(cascade(6));
+    assert_eq!(answer(&mut s, 6, had, 0, 0, &counters(8192, 4096, [20_000, 0], 0)), 1 << 3);
+    assert_eq!(s.room_of(cascade(6)).clusters, 65_536);
     // never more than a camera view's room; a row that dropped with the most is not drawn again for it
     let most = Room { clusters: plan::ROOM_CLUSTERS, visible: plan::ROOM_VISIBLE };
-    assert_eq!(s.answer(6, most, 0, 0, &counters(plan::ROOM_CLUSTERS, plan::ROOM_VISIBLE, [u32::MAX, 9], 0)), 0);
-    assert_eq!(s.room_of(6), most);
+    assert_eq!(answer(&mut s, 6, most, 0, 0, &counters(plan::ROOM_CLUSTERS, plan::ROOM_VISIBLE, [u32::MAX, 9], 0)), 0);
+    assert_eq!(s.room_of(cascade(6)), most);
     // a moving row learns its need and lets no layer go: it is drawn again every frame it has movers
-    assert_eq!(s.answer(7, first, 0, 0, &counters(40_000, 100, [5, 0], 3)), 0);
-    assert_eq!(s.room_of(7).clusters, 65_536);
+    assert_eq!(answer(&mut s, 7, first, 0, 0, &counters(40_000, 100, [5, 0], 3)), 0);
+    assert_eq!(s.room_of(cascade(7)).clusters, 65_536);
     // a key that is no row's changes nothing
-    assert_eq!(s.answer(999, first, 0, 1, &counters(1, 1, [1, 1], 1)), 0);
+    assert_eq!(answer(&mut s, 999, first, 0, 1, &counters(1, 1, [1, 1], 1)), 0);
 }
 
 #[test]
@@ -493,30 +526,30 @@ fn a_kept_layer_whose_pages_were_arriving_is_drawn_again_until_a_draw_wanted_not
     let room = Room { clusters: 16_384, visible: 8_192 };
     let (waits, whole) = (counters(100, 50, [0, 0], 3), counters(100, 50, [0, 0], 0));
     let mut s = shadows();
-    assert_eq!(s.store_at(7), 0);
+    assert_eq!(store_at(&mut s, 7), 0);
     // drawn at the store's version 7, answered while it is still 7: nothing new to draw, the layer waits
-    assert_eq!(s.answer(4, room, 7, 7, &waits), 0);
-    assert_eq!(s.store_at(7), 0, "a pool that lets nothing in costs no redraw");
-    assert_eq!(s.store_at(7), 0);
+    assert_eq!(answer(&mut s, 4, room, 7, 7, &waits), 0);
+    assert_eq!(store_at(&mut s, 7), 0, "a pool that lets nothing in costs no redraw");
+    assert_eq!(store_at(&mut s, 7), 0);
     // a page comes in: the layer is drawn again, once
-    assert_eq!(s.store_at(8), 1 << 2);
-    assert_eq!(s.store_at(8), 0);
+    assert_eq!(store_at(&mut s, 8), 1 << 2);
+    assert_eq!(store_at(&mut s, 8), 0);
     // the redraw, at version 8, still wanted a group: it waits again, and goes when the store next changes
-    assert_eq!(s.answer(4, room, 8, 8, &waits), 0);
-    assert_eq!(s.store_at(9), 1 << 2);
+    assert_eq!(answer(&mut s, 4, room, 8, 8, &waits), 0);
+    assert_eq!(store_at(&mut s, 9), 1 << 2);
     // a row answered after the store changed under it is drawn again at once (the page it wanted may be in)
-    assert_eq!(s.answer(4, room, 9, 10, &waits), 1 << 2);
-    assert_eq!(s.store_at(10), 0, "told once");
+    assert_eq!(answer(&mut s, 4, room, 9, 10, &waits), 1 << 2);
+    assert_eq!(store_at(&mut s, 10), 0, "told once");
     // the pages it wanted were all present once: kept, whatever the store does from then
-    assert_eq!(s.answer(4, room, 10, 10, &waits), 0);
-    assert_eq!(s.answer(4, room, 10, 10, &whole), 0);
-    assert_eq!(s.store_at(11), 0, "kept");
-    assert_eq!(s.answer(4, room, 11, 12, &whole), 0, "a whole draw is kept though the store has changed since");
+    assert_eq!(answer(&mut s, 4, room, 10, 10, &waits), 0);
+    assert_eq!(answer(&mut s, 4, room, 10, 10, &whole), 0);
+    assert_eq!(store_at(&mut s, 11), 0, "kept");
+    assert_eq!(answer(&mut s, 4, room, 11, 12, &whole), 0, "a whole draw is kept though the store has changed since");
     // two layers wait apart
-    assert_eq!(s.answer(4, room, 12, 12, &waits), 0);
-    assert_eq!(s.answer(10, room, 12, 12, &waits), 0);
-    assert_eq!(s.answer(4, room, 12, 12, &whole), 0);
-    assert_eq!(s.store_at(13), 1 << 5);
+    assert_eq!(answer(&mut s, 4, room, 12, 12, &waits), 0);
+    assert_eq!(answer(&mut s, 10, room, 12, 12, &waits), 0);
+    assert_eq!(answer(&mut s, 4, room, 12, 12, &whole), 0);
+    assert_eq!(store_at(&mut s, 13), 1 << 5);
 }
 
 #[test]
@@ -525,45 +558,45 @@ fn a_draw_nothing_is_heard_of_is_drawn_again_and_a_device_that_never_answers_end
     let room = Room { clusters: 16_384, visible: 8_192 };
     let (waits, whole) = (counters(100, 50, [0, 0], 3), counters(100, 50, [0, 0], 0));
     let mut s = shadows();
-    assert_eq!(s.store_at(7), 0);
+    assert_eq!(store_at(&mut s, 7), 0);
     // drawn again each time, so that a draw of it may be heard: as many times as a device keeps a readback
     for draw in 0..shadow::UNHEARD_MOST {
-        assert_eq!(s.unheard(4, 7, 7), 1 << 2, "draw {draw}");
+        assert_eq!(unheard(&mut s, 4, 7, 7), 1 << 2, "draw {draw}");
     }
     // the device does not answer: no more for its silence. The draw is held to have wanted a page: it waits for
     // the store, as R137's does, however many more are not heard
-    assert_eq!(s.unheard(4, 7, 7), 0);
-    assert_eq!(s.unheard(4, 7, 7), 0);
-    assert_eq!(s.store_at(7), 0);
-    assert_eq!(s.store_at(8), 1 << 2, "once for the store's change");
-    assert_eq!(s.store_at(8), 0);
+    assert_eq!(unheard(&mut s, 4, 7, 7), 0);
+    assert_eq!(unheard(&mut s, 4, 7, 7), 0);
+    assert_eq!(store_at(&mut s, 7), 0);
+    assert_eq!(store_at(&mut s, 8), 1 << 2, "once for the store's change");
+    assert_eq!(store_at(&mut s, 8), 0);
     // not heard after the store changed under it: at once, the page may be in
-    assert_eq!(s.unheard(4, 8, 9), 1 << 2);
-    assert_eq!(s.store_at(9), 0);
+    assert_eq!(unheard(&mut s, 4, 8, 9), 1 << 2);
+    assert_eq!(store_at(&mut s, 9), 0);
     // an answer of the layer: the device answers after all, and the count starts again
-    assert_eq!(s.answer(4, room, 9, 9, &whole), 0);
-    assert_eq!(s.unheard(4, 9, 9), 1 << 2);
-    assert_eq!(s.store_at(10), 0, "drawn again for the silence, not waiting");
+    assert_eq!(answer(&mut s, 4, room, 9, 9, &whole), 0);
+    assert_eq!(unheard(&mut s, 4, 9, 9), 1 << 2);
+    assert_eq!(store_at(&mut s, 10), 0, "drawn again for the silence, not waiting");
     // a heard draw that waits, then draws nobody heard: each counted from the last answer
-    assert_eq!(s.answer(4, room, 10, 10, &waits), 0);
+    assert_eq!(answer(&mut s, 4, room, 10, 10, &waits), 0);
     for _ in 0..shadow::UNHEARD_MOST {
-        assert_eq!(s.unheard(4, 10, 10), 1 << 2);
+        assert_eq!(unheard(&mut s, 4, 10, 10), 1 << 2);
     }
-    assert_eq!(s.store_at(11), 1 << 2, "the heard draw's wait");
+    assert_eq!(store_at(&mut s, 11), 1 << 2, "the heard draw's wait");
     // the wait of a draw nobody heard is not ended by the answer of an older draw that wanted nothing
-    assert_eq!(s.unheard(4, 11, 11), 0);
-    assert_eq!(s.answer(4, room, 11, 11, &whole), 0);
-    assert_eq!(s.store_at(12), 1 << 2);
+    assert_eq!(unheard(&mut s, 4, 11, 11), 0);
+    assert_eq!(answer(&mut s, 4, room, 11, 11, &whole), 0);
+    assert_eq!(store_at(&mut s, 12), 1 << 2);
     // and from the store's change the layer's waits are a heard draw's to end again
-    assert_eq!(s.answer(4, room, 12, 12, &waits), 0);
-    assert_eq!(s.answer(4, room, 12, 12, &whole), 0);
-    assert_eq!(s.store_at(13), 0, "kept");
+    assert_eq!(answer(&mut s, 4, room, 12, 12, &waits), 0);
+    assert_eq!(answer(&mut s, 4, room, 12, 12, &whole), 0);
+    assert_eq!(store_at(&mut s, 13), 0, "kept");
     // a moving row lets no layer go, and a key that is no row's changes nothing
-    assert_eq!(s.unheard(5, 13, 14), 0);
-    assert_eq!(s.unheard(999, 13, 14), 0);
+    assert_eq!(unheard(&mut s, 5, 13, 14), 0);
+    assert_eq!(unheard(&mut s, 999, 13, 14), 0);
     // two layers are counted apart
-    assert_eq!(s.unheard(10, 13, 13), 1 << 5);
-    assert_eq!(s.store_at(14), 0);
+    assert_eq!(unheard(&mut s, 10, 13, 13), 1 << 5);
+    assert_eq!(store_at(&mut s, 14), 0);
 }
 
 #[test]
@@ -699,7 +732,7 @@ fn kernel_counts(world: &mut World, wanted: u32) {
     world.scene.device.kernels_wrote = Some((counted(world), bytes));
 }
 
-/// A frame of the kept layers' tests: the still and whole rows the clusters drew into (a layer's kept part: 0 for
+/// A frame of the kept layers' tests: the cascades' still and whole rows the clusters drew into (a layer's kept part: 0 for
 /// a frame that kept every layer), and whether the shadow views' counters were asked of the device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Kept {
@@ -716,7 +749,7 @@ fn kept_frame(world: &mut World, kinds: &mut BuiltIn, moved: Option<u32>) -> Kep
     let (log, _) = run(world, kinds, true);
     let counted = counted(world);
     Kept {
-        still: early(kinds).plan().shadows.views().iter().filter(|slot| !slot.moving()).count(),
+        still: early(kinds).plan().shadows.views().iter().filter(|slot| !slot.moving() && !slot.local()).count(),
         asked: log.readbacks.iter().any(|asked| asked.desc.source == counted && asked.desc.offset == SHADOW_COUNTERS_AT),
     }
 }

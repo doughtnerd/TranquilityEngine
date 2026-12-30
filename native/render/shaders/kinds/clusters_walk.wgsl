@@ -148,9 +148,14 @@ fn walk(@builtin(global_invocation_id) id: vec3u) {
     if (view.bin_set == BIN_SET_SHADOW && (flags & INSTANCE_CASTS) == 0u) {
         return;
     }
-    // a cascade's still view and its moving view split the casters as its passes split the plain ones
-    let moving = (flags & INSTANCE_MOVING) != 0u;
+    // a map's still view and its moving view split the casters as its passes split the plain ones: a local light's by
+    // the local maps' mover rule, a cascade's by its own
+    let moving = (flags & select(INSTANCE_MOVING, INSTANCE_LOCAL_MOVING, (view.flags & VIEW_LOCAL) != 0u)) != 0u;
     if ((view.casters == CASTERS_STILL && moving) || (view.casters == CASTERS_MOVING && !moving)) {
+        return;
+    }
+    // an HLOD proxy casts into the cascades whose texel is at least its own
+    if (view.texel > 0.0 && view.texel < instances[i].caster_texel) {
         return;
     }
     let root = instances[i].root;

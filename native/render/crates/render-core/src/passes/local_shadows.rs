@@ -1576,6 +1576,10 @@ fn perform<D: Device>(
         let mut refused = false;
         for draw_at in step.first as usize..(step.first + step.count) as usize {
             let draw = state.draws[draw_at];
+            // in the plan for its key alone (a kind's caster to come: `clusters_early.rs`), as in the cascade pass
+            if super::scene::warms(&draw) {
+                continue;
+            }
             let slot = state.slots.get(draw_at).copied().unwrap_or(NO_SLOT);
             let pipeline = frame.pipelines.resolve(slot);
             if pipeline.is_null() {

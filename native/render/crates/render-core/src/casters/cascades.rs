@@ -149,7 +149,7 @@ pub(super) struct Built {
 /// width in metres (2 over the length of the matrix's x row, the view's right axis scaled by 2 / width) over its
 /// texels. Infinite for a map of no size or a degenerate matrix (every proxy casts).
 #[inline]
-pub(super) fn cascade_texel(m: &[f32; 16], map_size: u16) -> f32 {
+pub(crate) fn cascade_texel(m: &[f32; 16], map_size: u16) -> f32 {
     let scale = libm::sqrtf(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
     if map_size == 0 || !(scale > 0.0) {
         return f32::INFINITY;

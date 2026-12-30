@@ -10,8 +10,8 @@
 // the cluster has not is given no area by the stage that calls this (`drawn`).
 
 const DRAW_VERTICES: u32 = 384u;
-const LIST_HEADER_WORDS: u32 = 327680u;
-const LIST_FLAGS: u32 = 163840u;
+const LIST_HEADER_WORDS: u32 = 524288u;
+const LIST_FLAGS: u32 = 262144u;
 const TRIANGLES_MASK: u32 = 255u;
 const BLOCK_HEADER_WORDS: u32 = 9u;
 const BLOCK_STREAMS: u32 = 0u;
@@ -45,7 +45,7 @@ struct ClusterInstance {
     box_min: vec3f,
     error_scale: f32,
     box_max: vec3f,
-    model: u32,
+    caster_texel: f32,
     first_bin: u32,
     flags: u32,
     layers: u32,
