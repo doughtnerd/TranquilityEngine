@@ -50,6 +50,13 @@ owner; those that change a picture against today's are marked **(look)**. All of
 - **R168. Moved out of CM4:** the lights of hair, skin and eyes (D18 double-prime) and subsurface (F18) are CM5's by the
   task table: their cannot-draw rows are relabelled. A displacement on crowds and clusters (R132) gets its own row in
   CM5. Q41 (a probe captured before its lightmap is taken) is open again and belongs to D13b.
+- **R169. F24 leaves CM4 and is part of D17b (water, CM5).** Built and reviewed on 2026-12-30, not merged (local branch
+  `cm4/f24-depth-writeback`, `ecf4a48dc`): the two depths exist because water alone is kept out of the depth
+  (`babylon/water.ts:602`) and alone reads the depth behind it (`water.ts:391`), and the core draws no water yet. Every
+  other reader wants the scene's depth, which the core has. D17b chooses between redrawing opaque water into the
+  G-buffer (exact, with its normals and velocity, and only a copy of the depth before it: the likely one) and that
+  branch's full-screen pass (far precision below a redraw's: metres at 1 km with a near plane of 0.1). Either stands
+  **before** occlusion, contact shadows and virtual shadow maps, not after the colour pass as the brief said.
 - **Open, ruled with wave 2's briefs:** whether VSM, GI, many-lights and the distance field run as Rust `PassSpec`s with
   their shader text moved, or as host passes widened to hold textures and uniforms. A spike decides; copying the text
   into two places does not happen either way.
@@ -59,7 +66,7 @@ owner; those that change a picture against today's are marked **(look)**. All of
 | Step | Tasks | Notes |
 |---|---|---|
 | **0, now** | **S0** the fog shaders out of `babylon/`; **S1** the device; **S2** layout revision 15; **H8** the lighting fixtures | on disjoint files, side by side |
-| **0b** | **S3** the frame group, and the colour shader split in chunks with the 14 lighting slots placed; beside it **D13a**, **D15a** and **F24**, which touch the colour pass at one point each, wired at their merge | when S1 and S2 have merged |
+| **0b** | **S3** the frame group, and the colour shader split in chunks with the 14 lighting slots placed; beside it **D13a** and **D15a**, which touch the colour pass at one point each, wired at their merge (F24: R169) | when S1 and S2 have merged |
 | **1** | **D9a** local lights, their shadows, extra suns, light layers, R159; **LM** the lightmap decode | after S3; then a laptop run |
 | **2** | **D9b** cookies, IES, area lights; **D13b** probes; **D11c** occlusion and contact shadows; **D12a** froxels; **D8b2** VSM page selection; **K49 with K12** | |
 | **3** | **D12b** fog, sky, clouds; **D13c** planar; **D8b3** VSM raster and masks; **D8c** distance field, many lights, GI, traced reflections, as three tasks; R120's names | the plan's 5 days for D8c look low |
