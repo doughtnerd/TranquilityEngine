@@ -10,7 +10,7 @@ import type { LodSource } from "../../../models/lod/generate";
 import { CLUSTER, GROUP, NODE_CHILDREN, NODE_SLOT } from "../../clusters/layout";
 import { CLUSTER_MODEL, CLUSTER_MODEL_FLAGS, CLUSTER_PAGE, CLUSTER_PAGE_FLAGS, STATUS_OK } from "../abi";
 import { coreBuffers } from "../coreBuffers";
-import { CoreHost } from "../CoreHost";
+import { CoreHost, type FrameCapacities } from "../CoreHost";
 import { providePipelines } from "../corePipelines";
 import type { CoreFeed } from "../feeds";
 import { HostBuffers } from "../HostBuffers";
@@ -1295,6 +1295,65 @@ describe("cluster rows: plain until the kernels are made (K57)", () => {
     step(-1);
     expect(rows.drawn(later)).toBe(true);
     expect(rows.drawn(m)).toBe(true);
+  });
+
+  it("counts room in each camera's list for a surface's bins drawn in both phases and every bin they may come to (FX37)", async () => {
+    await makeHost(taking());
+    rows.acquire(tall());
+    const ranges = (surfaces: number, of: number): number => {
+      const capacities = { ranges: 100 } as FrameCapacities;
+      rows.prepare(capacities, surfaces, of);
+      return capacities.ranges - 100;
+    };
+    // a surface is a bin a winding; a bin that is drawn has a record a phase and one for each of three keys more, and
+    // a row of `ranges` gives a list two records
+    const records = 2 * (2 + 3);
+    expect(ranges(7, 1) * 2).toBe(7 * records);
+    expect(ranges(7, 3) * 2).toBe(3 * 7 * records);
+    // within the cluster views a frame has, and the surfaces it draws
+    expect(ranges(7, 40) * 2).toBe(16 * 7 * records);
+    expect(ranges(5000, 1) * 2).toBe(2048 * records);
+  });
+
+  it("ends a row's wait while other rows go on naming their models, the answers a frame late (a worker, FX37)", async () => {
+    await makeHost(taking());
+    const m = tall();
+    rows.acquire(m);
+    /** A frame that is still with the worker while the next is built (`MAX_FRAMES_IN_FLIGHT` is 2): the one before it is answered. Nothing is ever pending. */
+    const late = (): void => step(frameNo);
+    for (let i = 0; i < 12; i++) late();
+    expect(rows.drawn(m), "the kernels are made").toBe(true);
+    const since = rows.linked();
+    for (let i = 0; i < 60; i++) {
+      late();
+      rows.linked(); // (another renderer comes, or one's colour is animated: `worldRows.ts` names its row anew)
+    }
+    expect(rows.drawn(m, since), "60 frames after its row named the model, all it asked for made").toBe(true);
+  });
+
+  it("ends no wait before its own frame is answered, whichever waits are out before it (FX37)", async () => {
+    await makeHost(taking());
+    const m = tall();
+    rows.acquire(m);
+    for (let i = 0; i < 12; i++) step(frameNo + 1);
+    // three rows name their models in three frames, none of them answered yet
+    const before = frameNo;
+    const waits = [1, 2, 3].map(() => {
+      step(before);
+      return rows.linked();
+    });
+    const drawn = (): boolean[] => waits.map((since) => rows.drawn(m, since));
+    step(before);
+    expect(drawn()).toEqual([false, false, false]);
+    step(before + 1);
+    step(before + 1); // (heard here: the first one's frame is made)
+    expect(drawn()).toEqual([true, false, false]);
+    step(before + 2);
+    step(before + 2); // (the second's too, which waits with the third)
+    expect(drawn()[2]).toBe(false);
+    step(before + 3);
+    step(before + 3);
+    expect(drawn()).toEqual([true, true, true]);
   });
 
   it("does not take a core that was asked for no kernel for one that made them: no camera, no mesh, another device", async () => {

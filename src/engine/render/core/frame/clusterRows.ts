@@ -46,7 +46,9 @@
  *   frame with it and has no pipeline left to make. So a row is plain for one frame at least, also where the device
  *   has the kernels and the very pipelines already (the answer is of a frame, and a frame later). A row that is not
  *   shown (its renderer disabled) names its model and is flagged the same way: the core asks for the bins of a
- *   hidden row too (FX36), so the frame it is first shown in draws it by its clusters.
+ *   hidden row too (FX36), so the frame it is first shown in draws it by its clusters. The wait is a row's own: one
+ *   begun later never puts it off (FX37), and a row resolved again keeps what it had while it is drawn with the same
+ *   batch and material rows (`worldRows.ts`' `useClusters`).
  * - *The wait starts again when the core asks for more* (FX34's third gap): the first frame a camera draws clusters
  *   after one in which none did (`Graphics.clusters` switched on, a first camera), and the first frame of a tier with
  *   cascades after one without (the shadow views' kernels are asked for only then). Every mesh draws plain meanwhile.
@@ -230,6 +232,18 @@ export const GRACE = 8;
  */
 const CLUSTER_VIEWS = 16;
 const BINS_A_FRAME = 4096;
+/**
+ * The material rows a frame may draw by clusters (FX37): a row is a bin a winding, and what turns an instance over is a
+ * scale a script may change in any frame, so each counts as two of the frame's bins. A mesh whose rows would be more
+ * draws plain (`worldRows.ts`): with a surface that has no bin it would have a hole, and none of its pipelines asked for.
+ */
+export const CLUSTER_SURFACES = BINS_A_FRAME / 2;
+/**
+ * The records a bin takes in a cluster view's draw list at most: one a phase, or, for each of the four keys its meshes may
+ * make of it (with colours or not, with tangents or not), one that asks for the pipeline ahead (`clusters/plan.rs`, "A
+ * bin to come"); a bin that is drawn has three more keys.
+ */
+const RECORDS_A_BIN = 2 + 3;
 
 const REFUSAL_BYTES = 256;
 /** `cluster_state`'s words (`render-wasm/src/exports/clusters.rs`): the ones read here, and how many are asked for. */
@@ -531,11 +545,15 @@ export class ClusterRows {
   /** The cameras that draw clusters in the frame ({@link prepare}). */
   private cameras = 0;
   /**
-   * The last {@link write} after which a mesh row began to name its model ({@link linked}), the mark of that frame's
-   * rows, and the last such write whose pipelines are all made.
+   * The waits of the mesh rows that began to name their models ({@link linked}), each the {@link write} it began after
+   * and the mark of that frame's rows: the one whose answer is out (`waitAt`, 0: none), kept until it is answered
+   * however many begin meanwhile (a core in a worker answers a frame or two later, FX37); and the last begun since
+   * (`nextAt`, 0: none), which ends with it those begun between. `madeAt`: the last whose pipelines are all made.
    */
-  private namedAt = 0;
-  private namedMark = 0;
+  private waitAt = 0;
+  private waitMark = 0;
+  private nextAt = 0;
+  private nextMark = 0;
   private madeAt = 0;
   /** Reads the results ring for an early kernel the device refused, into {@link refused} ({@link prepare}). Made once. */
   private readonly refusedKernel: RingVisitor = (opcode, data, at) => {
@@ -713,9 +731,15 @@ export class ClusterRows {
    * that begins, for {@link drawn}: over once the core has had a frame with the row and has no pipeline left to make.
    */
   linked(): number {
-    this.namedAt = this.frames;
-    this.namedMark = corePipelines(this.host).mark();
-    return this.frames;
+    const at = this.frames, mark = corePipelines(this.host).mark();
+    if (this.waitAt === 0 || this.waitAt === at) {
+      this.waitAt = at;
+      this.waitMark = mark;
+    } else {
+      this.nextAt = at;
+      this.nextMark = mark;
+    }
+    return at;
   }
 
   /**
@@ -733,8 +757,8 @@ export class ClusterRows {
    * cameras' draw list (`listRoom.ts`: a kind's draws that are no range are its feed's to count into
    * `Capacities.ranges`, which gives a list two records a row). `surfaces`: the material rows that may be drawn by
    * clusters this frame, flagged yet or not; `cameras`: the cameras the frame draws. A material row is a bin, and a
-   * second where an instance mirrors; a cluster view draws each bin once a phase, so two records: a row of `ranges`
-   * a bin a view, within what the core's cluster plan has at most of each.
+   * second where an instance mirrors; a cluster view has {@link RECORDS_A_BIN} records of each at most, within what
+   * the core's cluster plan has of each.
    */
   prepare(capacities: FrameCapacities, surfaces = 0, cameras = 0): void {
     this.cameras = cameras;
@@ -755,7 +779,8 @@ export class ClusterRows {
         this.refuse();
       }
     }
-    capacities.ranges += Math.min(2 * surfaces, BINS_A_FRAME) * Math.min(cameras, CLUSTER_VIEWS);
+    // (a row gives a list two records, and a surface may be two bins)
+    capacities.ranges += Math.min(surfaces, CLUSTER_SURFACES) * RECORDS_A_BIN * Math.min(cameras, CLUSTER_VIEWS);
     capacities.clusterModels = Math.max(capacities.clusterModels ?? 0, this.models);
     capacities.clusterPages = Math.max(capacities.clusterPages ?? 0, this.pages);
     if (this.models > this.reservedModels && this.host.reserve(TABLE_CLUSTER_MODEL, this.models - this.reservedModels)) this.reservedModels = this.models;
@@ -838,9 +863,15 @@ export class ClusterRows {
     if (this.unheard) this.hear();
     if (this.kernels !== KERNELS_REFUSED) this.awaitKernels();
     // the rows that named their model in an earlier frame: what the core asked for with them is made
-    if (this.madeAt !== this.namedAt && corePipelines(this.host).settled() >= this.namedMark) {
-      this.madeAt = this.namedAt;
-      this.versionNow++;
+    if (this.waitAt !== 0) {
+      const settled = corePipelines(this.host).settled();
+      while (this.waitAt !== 0 && settled >= this.waitMark) {
+        this.madeAt = this.waitAt;
+        this.waitAt = this.nextAt;
+        this.waitMark = this.nextMark;
+        this.nextAt = 0;
+        this.versionNow++;
+      }
     }
   }
 
@@ -918,6 +949,7 @@ export class ClusterRows {
     this.pixelError = 0;
     this.kernels = KERNELS_UNASKED;
     this.asked = 0;
+    this.waitAt = this.nextAt = 0;
     this.moves++;
     this.versionNow++;
     this.changes++;
@@ -1494,6 +1526,11 @@ export class ClusterRows {
    */
   tellVertexCode(material: string): void {
     this.warn(`the material ${material} has vertex code, which moves nothing where its mesh draws by clusters (the code runs for what it hands the fragment code; the mesh's shadow, cast by its plain mesh, still moves by it)`);
+  }
+
+  /** Says once that a mesh with clusters draws plain because the frame's materials have taken every bin ({@link CLUSTER_SURFACES}). */
+  tellNoBins(): void {
+    this.warn(`a frame draws the surfaces of ${CLUSTER_SURFACES.toLocaleString("en-US")} materials by clusters: meshes with clusters past them draw as plain meshes until there is room (fewer, shared materials give each more)`);
   }
 
   private warn(message: string): void {

@@ -1621,6 +1621,8 @@ impl Kind for ClustersEarly {
             count: 0,
         };
         for bin in self.plan.shadows.ahead() {
+            // (not pushed and counted as left out: the pass would draw the layer again every frame for a record that
+            // draws nothing. The host counts a list's room so that there is some, `frame/listRoom.ts`: two records a draw)
             if plan.is_full() {
                 break;
             }

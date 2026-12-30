@@ -136,7 +136,7 @@ import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT, type OtherTable } from
 import { materialRunsOf, type MaterialRowState } from "./materialRows";
 import { shaderRegistry } from "./shaderRegistry";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
-import { ClusterRows } from "./clusterRows";
+import { CLUSTER_SURFACES, ClusterRows } from "./clusterRows";
 import { worldLightmaps, type LightmapAtlas, type RendererLightmap } from "../../lightmaps/worldLightmaps";
 import { LightmapRows, type LightmapRow } from "./lightmapRows";
 import { listRoom } from "./listRoom";
@@ -275,8 +275,9 @@ interface Entry {
 }
 
 const NO_RUN: readonly number[] = [];
-/** The runs of a renderer that draws nothing by clusters from now on (`useClusters`). */
+/** The runs and the batches of a renderer that draws nothing by clusters from now on (`useClusters`). */
 const NO_RUNS: readonly MaterialRun[] = [];
+const NO_LEVELS: readonly (readonly (BatchRow | null)[])[] = [];
 /** The impostors of a renderer whose model has none. */
 const NO_IMPOSTORS: readonly ModelImpostor[] = [];
 /** An impostor's material run: its one row, as `impostorRows.ts` writes it (opaque, drawn from both sides). */
@@ -373,6 +374,12 @@ class WorldRows implements RowWriter {
   private readonly clusterRuns: MaterialRun[] = [];
   /** The surfaces of the material runs some row may draw by clusters with (`binRun`): a bin each a cluster view may draw, mirrored and not. */
   private binSurfaces = 0;
+  /**
+   * FX37: the renderers with a cluster mesh that draws plain because `binSurfaces` had no room for its run
+   * (`CLUSTER_SURFACES`), and whether some came since: they are resolved again then.
+   */
+  private readonly crowded = new Set<Entry>();
+  private binsFreed = false;
   /** A renderer whose occluder the core holds from this frame on: its first row names it. */
   private readonly occluderDeclared = (owner: object, id: number): void => {
     const e = owner as Entry;
@@ -483,6 +490,10 @@ class WorldRows implements RowWriter {
       return;
     }
     const pending = this.pending;
+    if (this.binsFreed) {
+      this.binsFreed = false;
+      if (this.crowded.size !== 0) for (const e of this.crowded) this.queue(e);
+    }
     for (let i = 0; i < pending.length; i++) this.resolve(pending[i]!);
     // (D14) the skinned drawables hold what they draw before the rows still to be made are counted
     this.skins.hold();
@@ -627,6 +638,7 @@ class WorldRows implements RowWriter {
     this.clustered.clear();
     this.clusterRuns.length = 0;
     this.binSurfaces = 0;
+    this.crowded.clear();
     this.forget();
     this.occluders.reset(); // the core's declarations went with its host
   }
@@ -745,7 +757,7 @@ class WorldRows implements RowWriter {
         if (batch.twin !== null || (batch.flags & BATCH_FLAGS.IMPOSTOR) !== 0) this.twins.ask(batch, this.world!.worldMatrix64(e.entity), e.entity * 16, ++this.sortIds);
       }
     }
-    this.useClusters(e, sources !== null ? this.clusterMeshes(r, sources, runs, lightmap) : null, runs);
+    this.useClusters(e, sources !== null ? this.clusterMeshes(e, sources, runs, lightmap) : null, runs, levels);
     this.unuse(e);
     e.impostors = impostors;
     e.tops = tops;
@@ -879,6 +891,9 @@ class WorldRows implements RowWriter {
     for (let i = 0; i < use.meshes.length && i < e.handles.length; i++) {
       const mesh = use.meshes[i]!;
       let on = 0;
+      // (the core asks for no bin of a row in a group: `clusters/plan.rs`' `never_clustered`. One that leaves its group
+      // waits for its bins anew: the device may be another by then)
+      if (grouped) use.since[i] = 0;
       if (mesh !== null && !grouped && e.handles[i] !== 0) {
         // (its level 0's batch may be still to make, and with it its mesh row)
         const row = e.levels[i]?.[0]?.mesh.handle ?? 0, model = clusters.modelOf(mesh) & HANDLE_INDEX_MASK;
@@ -955,14 +970,27 @@ class WorldRows implements RowWriter {
    * renderer), and so does a mesh with a surface no bin draws (a bin is an opaque or cutout material row). Unlike
    * Babylon's, a mesh with a place in the bake (`lightmap`) draws plain too: a bin's draw binds no lightmap atlas and
    * carries no rectangle, and the clusters' pull reads no second UV set, so only its lightmapped batch has its light.
+   * And so does a mesh whose material run no row is drawn by clusters with yet, where the runs that are leave no room
+   * for its surfaces (`CLUSTER_SURFACES`, FX37): said once, and looked at again when a run goes (`crowded`).
    */
-  private clusterMeshes(r: MeshRenderer, sources: readonly ModelMesh[], runs: readonly MaterialRun[], lightmap: RendererLightmap | null): (ClusterMesh | null)[] | null {
-    if (this.clusters.refusal !== null || !r.receiveDecals) return null;
+  private clusterMeshes(e: Entry, sources: readonly ModelMesh[], runs: readonly MaterialRun[], lightmap: RendererLightmap | null): (ClusterMesh | null)[] | null {
+    this.crowded.delete(e);
+    if (this.clusters.refusal !== null || !e.renderer.receiveDecals) return null;
     let meshes: (ClusterMesh | null)[] | null = null;
+    let surfaces = this.binSurfaces;
     for (let i = 0; i < sources.length; i++) {
-      const mesh = sources[i]!.lods?.clusters?.mesh;
-      if (mesh === undefined || !binned(runs[i]!, mesh.surfaces)) continue;
+      const mesh = sources[i]!.lods?.clusters?.mesh, run = runs[i]!;
+      if (mesh === undefined || !binned(run, mesh.surfaces)) continue;
       if (lightmap !== null && lightmap.slot(i) !== null) continue;
+      // (a run is counted once, by its first row: `binRun`, once this is known of every mesh of the renderer)
+      if (run.binned === 0 && !runs.some((other, k) => k < i && other === run && meshes !== null && meshes[k] !== null)) {
+        if (surfaces + run.surfaces.length > CLUSTER_SURFACES) {
+          this.crowded.add(e);
+          this.clusters.tellNoBins();
+          continue;
+        }
+        surfaces += run.surfaces.length;
+      }
       meshes ??= new Array<ClusterMesh | null>(sources.length).fill(null);
       meshes[i] = mesh;
     }
@@ -971,11 +999,19 @@ class WorldRows implements RowWriter {
 
   /**
    * Task D8b″: a renderer's cluster meshes are held (the new ones before the old ones are let go) and remembered.
-   * `runs`: the material runs of the rows `meshes` are of (the renderer's from now on; `e.runs` are still those it had).
+   * `runs` and `levels`: the material runs and the batches a level of the rows `meshes` are of (the renderer's from now
+   * on; `e.runs` and `e.levels` are still those it had).
+   *
+   * **What a row keeps** (FX37). A renderer is resolved again whenever something of it, or of any material's draw
+   * state, changed. A row drawn by the clusters it was, with the material run and the level 0 batch it had, makes the
+   * core ask for nothing it did not: it stays flagged, or goes on with the wait it began. A material that changes how
+   * *this* mesh is drawn (its surface kind, its flags, its cutoff) gives it another run, as another material does, and
+   * a renderer that starts to cast another batch: its bins may have keys no bin had, so its row starts plain, and waits.
    */
-  private useClusters(e: Entry, meshes: readonly (ClusterMesh | null)[] | null, runs: readonly MaterialRun[]): void {
+  private useClusters(e: Entry, meshes: readonly (ClusterMesh | null)[] | null, runs: readonly MaterialRun[], levels: readonly (readonly (BatchRow | null)[])[]): void {
     const had = this.clustered.get(e);
     if (meshes === null && had === undefined) return;
+    const flagged = new Uint8Array(meshes?.length ?? 0), since = new Uint32Array(flagged.length);
     if (meshes !== null) {
       for (let i = 0; i < meshes.length; i++) {
         if (meshes[i] === null) continue;
@@ -985,14 +1021,17 @@ class WorldRows implements RowWriter {
     }
     if (had !== undefined) {
       for (let i = 0; i < had.meshes.length; i++) {
-        // (its rows stop drawing by clusters with the runs they were flagged with: `e.runs` are still those)
-        if (had.flagged[i] === 1) this.runClustered(e, i, -1);
-        if (had.meshes[i] === null) continue;
-        this.clusters.release(had.meshes[i]!);
+        const mesh = had.meshes[i]!, batch = e.levels[i]?.[0] ?? null;
+        if (mesh !== null && mesh === meshes?.[i] && e.runs[i] === runs[i] && batch !== null && batch === levels[i]?.[0] && e.handles[i]) {
+          flagged[i] = had.flagged[i]!;
+          since[i] = had.since[i]!;
+        } else if (had.flagged[i] === 1) this.runClustered(e, i, -1); // (with the run it was flagged with: `e.runs` still has it)
+        if (mesh === null) continue;
+        this.clusters.release(mesh);
         this.binRun(e.runs[i], -1);
       }
     }
-    if (meshes !== null) this.clustered.set(e, { meshes, flagged: new Uint8Array(meshes.length), since: new Uint32Array(meshes.length) });
+    if (meshes !== null) this.clustered.set(e, { meshes, flagged, since });
     else this.clustered.delete(e);
   }
 
@@ -1006,7 +1045,10 @@ class WorldRows implements RowWriter {
     const before = run.binned;
     run.binned += by;
     if (before === 0) this.binSurfaces += run.surfaces.length;
-    else if (run.binned === 0) this.binSurfaces -= run.surfaces.length;
+    else if (run.binned === 0) {
+      this.binSurfaces -= run.surfaces.length;
+      this.binsFreed = true;
+    }
   }
 
   /**
@@ -1043,7 +1085,8 @@ class WorldRows implements RowWriter {
     if (e.fades) this.fading -= e.handles.length;
     e.fades = false;
     e.handles.length = e.sortIds.length = 0;
-    this.useClusters(e, null, NO_RUNS);
+    this.useClusters(e, null, NO_RUNS, NO_LEVELS);
+    this.crowded.delete(e);
     this.unuse(e);
     e.lightmap = null;
     e.sources = null;
