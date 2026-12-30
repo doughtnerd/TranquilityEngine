@@ -165,10 +165,15 @@ impl<'a> Tables<'a> {
         let mut lit = 0;
         let [light, direction] = self.lightmap_textures(batch);
         if light != 0 {
-            let scale = self.lightmap_scale.get(self.batch_lightmap[batch] as usize).copied().unwrap_or(1.0);
+            let row = self.batch_lightmap[batch] as usize;
+            let scale = self.lightmap_scale.get(row).copied().unwrap_or(1.0);
             lit = lit::LIGHTMAP | lit::lightmap_scale(scale);
             if direction != 0 {
                 lit |= lit::LIGHTMAP_DIRECTIONS;
+            }
+            let flags = self.lightmap_flags.get(row).copied().unwrap_or(0);
+            if flags & lightmap_flags::POINT != 0 {
+                lit |= lit::LIGHTMAP_POINT;
             }
         }
         Packing {

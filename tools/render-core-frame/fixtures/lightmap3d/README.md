@@ -8,13 +8,11 @@ script's, that the atlases' bytes are what the engine's encoders give, and that 
 
 ## What it proves, and what not
 
-**The core frame does not light by lightmaps yet** (the decode is a lighting slot, task CM4). What a run shows is that a
-lightmapped draw, which binds two atlases of its own and is left out when either is not whole, **is drawn**. That the
-right atlas is bound, and each instance's rectangle and second UV set reach the fragment, is not visible in the
-picture: `render-core/tests/slots_drawn.rs` and `frame/lightmapRows.test.ts` check it on the null device.
-
-So the core's picture is the scene **without** its lightmaps, and Babylon's is with them: the colour rows differ on the
-four lightmapped objects until CM4, and that is expected. The shadow rows do not depend on it.
+The core lights by lightmaps since CM4's task LM, with Babylon as its reference (R158). A run shows that each object
+takes **its own atlas and its own rectangle** of it, that the scale is applied, and that a lightmapped surface keeps its
+sun and its shadows. The directions all point up at a weight of 1, so what they do is `lightmapdir3d`'s to show. The
+shadow rows do not depend on any of it. `frame/harnessFixtures.test.ts` reads the same from the core's tables on the
+null device.
 
 ## Running the harness on it
 
@@ -24,15 +22,16 @@ npm run export -- tools/render-core-frame/fixtures/lightmap3d --out test-results
 node tools/render-core-frame/run.mjs --project lightmap3d   # the rest from its entry in fixtures/index.mjs
 ```
 
-What to read: every load ran and the scene held; the console says once that the core frame does not draw lightmaps
-(task CM4) and names no texture that couldn't load; in the core's picture `floor`, `red-cube`, `green-cube` and
-`blue-sphere` are there, grey as `plain-cube` is.
+What to read: every load ran and the scene held; the console names no texture that couldn't load and says nothing of
+lightmaps; `scene_colour`, `finish` and `canvas` are within the set's tolerance of Babylon's, and in the core's picture
+`red-cube`, `green-cube` and `blue-sphere` have their colours, each with its check of darker squares, the floor its grey
+check, and `plain-cube` is grey.
 
 ## The bake
 
 Nothing was baked: the script paints the atlases, as the RGBD bytes and directions the engine's encoders give
 (`render/lightmaps/rgbd.ts`, `directional.ts`). Each chart is a square of its object's colour with every other 4 × 4
-texel square at half of it, so once CM4 decodes them a wrong rectangle shows as another object's colour, a flipped
+texel square at half of it, so a wrong rectangle shows as another object's colour, a flipped
 atlas as the red and green cubes' colours trading with the sphere's row.
 
 | Atlas | Texels | Direction | Scale | Charts |

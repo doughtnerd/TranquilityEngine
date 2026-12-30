@@ -158,6 +158,27 @@ const PIPELINES = 12;
 const said = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((t) => t.includes("terrain") && !t.includes("does not draw terrain yet"));
 
 describe("a World's terrains on the core frame (task D17a)", () => {
+  it("says once that a terrain's baked lightmap is not drawn, and draws the terrain without it", async () => {
+    const terrain = (id: string, x: number): object => ({ id, name: id, components: [{ type: "engine.Transform", data: { position: [x, 0, 0] } }, { type: "engine.Terrain", data: { terrain: "asset:terrain/ground.terrain.json" } }] });
+    Assets.addSource(
+      Assets.fromObject({
+        "baked.scene.json": { format: "myco.scene@5", nodes: [{ id: "eye", name: "eye", components: [{ type: "engine.Transform", data: { position: [40, 30, -10] } }, { type: "engine.Camera", data: {} }] }, terrain("near", 0), terrain("far", 200)] },
+        "baked.lightmaps/lightmaps.json": { format: "myco.lightmaps@1", settings: {}, inputHash: "0", atlases: [{ width: N, height: N, light: "light-0.png" }], renderers: { near: { atlas: 0, scaleOffset: [0.5, 0.5, 0, 0] }, far: { atlas: 0, scaleOffset: [0.5, 0.5, 0.5, 0] } } },
+        "baked.lightmaps/light-0.png": await png(4, 8, new Uint8Array(N * N * 4).fill(200)),
+      }),
+    );
+    await SceneManager.load("baked.scene.json");
+    const world = World.require(), s = await start(world);
+    const loaded = (): boolean => world._componentsOfType(Terrain).every((t) => t.loaded);
+    for (let i = 0; i < 200 && !loaded(); i++) {
+      await new Promise((done) => setTimeout(done, 5));
+      engine!.step(1 / 60);
+    }
+    await until(s, world, () => terrains().length === 2);
+    for (let i = 0; i < 5; i++) await frame(s, world);
+    expect(said()).toEqual(["[myco] the core frame does not draw a terrain's baked lightmap yet (task CM4); drawn without it."]);
+  });
+
   it("writes the terrain's row, its material row with the maps the kind reads, and the frame's patches", async () => {
     const world = World.require();
     const terrain = await scene();

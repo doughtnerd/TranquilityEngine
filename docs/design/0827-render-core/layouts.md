@@ -3567,8 +3567,7 @@ the RGBD light, slot **11** the direction, with `lightmap_flags::DIRECTIONAL` al
 loading: the white fallback is bound, since a draw that names a texture not whole is left out. The instance's
 rectangle is `VertexCtx.inst_st` and the second UV set `VertexCtx.uv2` (`uv` until a view draw brings the `UV2`
 stream). The host sends an atlas with the PNG's top row first (v 0), linear, one level, its bytes unpremultiplied
-(`frame/lightmapRows.ts`). Nothing reads them until the decode (CM4), which has to fetch at level 0 inside the
-chart itself: the slots' sampler is the material row's, not the atlas's (`POINT`, clamp).
+(`frame/lightmapRows.ts`). The colour pass reads them (section 27, "The baked light").
 
 **A scene that draws a bake keeps drawing it through a device loss**, whatever happened to its files since (Q36, Q31).
 The host keeps each atlas image's PNG, as it was read, for as long as the bake is the World's, and gives the row's
@@ -5556,7 +5555,7 @@ answers with it where its input is absent, and with its own, or a share of both,
 | `cookies` | D9b | `light_cookie(p, light, toward) -> vec3f`, `light_profile(light, toward) -> f32` |
 | `ibl` | D13a, built | `sky_irradiance(normal) -> vec3f`, `sky_radiance(reflection, roughness) -> vec3f` |
 | `captures` | D13b | `probe_radiance(p, reflected, roughness, otherwise) -> vec3f`, `volume_irradiance(p, otherwise) -> vec3f` |
-| `lightmap` | LM | `lightmap_irradiance(p, otherwise) -> vec3f` |
+| `lightmap` | LM, built | `lightmap_irradiance(p, otherwise) -> vec3f`; `lightmap_alone(p, lit) -> vec3f`, the debug view's, which `colour.wgsl` does not call yet |
 | `screen` | D11c | `screen_occlusion(p) -> f32`, `specular_occlusion(p, occlusion) -> f32`, `contact_shadow(p, light) -> f32` |
 | | D8b2, D8b3 | `virtual_shadow(p, light) -> f32`, −1 for a light it does not hold |
 | | D8c | `many_lights(p) -> Lobes`, `screen_irradiance(p, otherwise) -> vec3f`, `screen_radiance(p, otherwise) -> vec3f` |
@@ -5634,7 +5633,7 @@ same matrices (lit, shadowed, or within the filter's band), and a cube lookup ag
 | 128 | `tags.x` | Geometry flags; a skin's first vertex from bit 8 |
 | 132 | `tags.y` | The crossfade, a float's bits |
 | 136 | `tags.z` | The layers, which a light's and a probe's mask are met with |
-| 140 | `tags.w` | `LIT_RECEIVES_SHADOWS` 1, `LIT_LIGHTMAP_ALONE` 2, `LIT_LIGHTMAP` 4, `LIT_LIGHTMAP_DIRECTIONS` 8; from bit 8, five bits: the power of two the lightmap's light is multiplied by |
+| 140 | `tags.w` | `LIT_RECEIVES_SHADOWS` 1, `LIT_LIGHTMAP_ALONE` 2, `LIT_LIGHTMAP` 4, `LIT_LIGHTMAP_DIRECTIONS` 8, `LIT_LIGHTMAP_POINT` 16 (`lighting/lightmap.wgsl`'s constant); from bit 8, five bits: the power of two the lightmap's light is multiplied by |
 | 144 | `lightmap` | The second UV set's scale and offset in the lightmap |
 
 The colour pass has `tags.zw` as the flat varying 2 and the lightmap's place as varying 3. Crowds, terrain and details
@@ -5645,6 +5644,28 @@ light and its sampler, the directions and theirs. Without it a group holds neith
 material's own texture slots 10 and 11, so a surface with a lightmap has six of its own, not eight. On a device with 16 sampled
 textures a draw with the variant and all four maps does not fit beside the group's 11: the plan drops LIGHTMAP from it,
 and it is drawn without its lightmap.
+
+### The baked light
+
+Task LM. A surface whose instance has `LIT_LIGHTMAP` takes the lightmap's irradiance in the place of the environment's
+and the probe volumes'; its direct lights, its highlights and the ambient light are as without one.
+
+- **The decode** is Babylon's (R158): RGBD by a power of 2.2, the file's encoding, times the atlas's scale; with
+  directions, times `(dot(N, d) / 2 + 1 / 2) / max(w, 1e-4)`, `N` the shading normal. Its twins are
+  `lightmaps/rgbd.ts` and `directional.ts`, whose answers `lightmap_cases.txt` holds.
+- **The read** is of level 0, through the group's `linear_clamp`: a draw's textures come with the material row's
+  samplers, which repeat, so bindings 23 and 25 are declared and not used. With `lightmap_flags::POINT` it is at the
+  centre of the texel the pixel is in. It is not clamped to the instance's rectangle, which the fragment does not have:
+  the bake leaves two texels round each chart and fills them from the chart, and a bilinear read at its border takes half
+  of one.
+- **The `baked` lights** (`Light.bakeMode`) go out once a batch draws with an atlas whose light is on the device and none
+  waits for its own (`frame/lightmapRows.ts`, `lightmapsDrawn`), and shine while `tier_flags::GLOBAL_ILLUMINATION` says
+  that dynamic GI runs. A light that is out keeps its row `LIVE`, `ENABLED` and `BAKED`, so that a World of baked lights
+  alone gets no default rig, with `layer_mask`, `intensity` and `importance` 0 and none of `MAIN`, `CASTS_SHADOWS`,
+  `CONTACT_SHADOWS` and `CASCADED`: the sun's choice, the clusters and the shadow maps pass it over.
+- **Not lightmapped:** a mesh drawn by clusters has no place for a rectangle in a bin's draw, so a lightmapped one is drawn
+  by its plain mesh; a terrain's own lightmap (`cannotDraw.ts`, `terrainLightmaps`); static blocks, HLOD proxies and
+  impostors, which have none on Babylon's path either.
 
 ### The frame records' way
 

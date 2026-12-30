@@ -31,6 +31,7 @@ const GEOMETRY_ALL: u64 = 0x4995_f789_bcaa_961d;
 ///
 /// Task D9s of milestone CM4 pinned both again (from `0xab09_5fb2_f971_ccb5` and `0xa893_78b7_94b4_f9ef`) for one
 /// chunk of the colour texts, `lighting/local_shadows.wgsl`: the local lights' receiver where a stand-in was.
+/// Task LM pinned the two again: `lighting/lightmap.wgsl` holds its decode; no geometry text moved.
 const COLOUR_ALL: u64 = 0x28ff_9142_0528_bd45;
 /// The geometry and colour texts of [`code_variants`] with [`SCENE_CODE`] placed, in that order.
 const SCENE_WITH_CODE: u64 = 0x11d3_d2f0_e7c2_f415;

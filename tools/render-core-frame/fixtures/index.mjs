@@ -49,7 +49,7 @@ export const FIXTURES = Object.freeze({
   impostor3d: Object.freeze({ readme: "LOD groups ending in an impostor, and a crossfade held (D24, D14)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: impostor3d }),
   hairskineye3d: Object.freeze({ readme: "hair cards, skin and an eye: the shading models' geometry halves (D18′)", sets: ["geometry", "colour"], kind: null }),
   vertexcolour3d: Object.freeze({ readme: "vertex colours, tangents, a second UV set and a cutout, from models (D3′)", sets: ["shadows", "geometry", "colour"], sequence: NO_SEQUENCE, kind: null }),
-  lightmap3d: Object.freeze({ readme: "a baked scene: draws that bind their atlases, not yet lit by them (D5a)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
+  lightmap3d: Object.freeze({ readme: "a baked scene: draws lit by their atlases (D5a, LM)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
   graph3d: Object.freeze({ readme: "a lit shader graph: a texture, properties and a vertex displacement (D6)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
   straightalpha3d: Object.freeze({ readme: "a texture's colour under an alpha of 0, beside its opaque twin (FX8)", sets: ["geometry", "colour"], kind: null }),
   clustertangents3d: Object.freeze({ readme: "a normal-mapped cluster mesh with a tangent frame of its own, plain, stretched and mirrored (the vertex seam, K18)", sets: ["shadows", "geometry", "colour"], sequence: NO_SEQUENCE, kind: null }),

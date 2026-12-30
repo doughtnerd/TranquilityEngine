@@ -286,6 +286,8 @@ fn colour(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
     // 12. The fog in front of a surface that is blended over what is behind it.
     lit = froxel_fog(height_fog(distance_fog(lit, p), p), p);
 #endif
+    // An instance that shows its lightmap alone (a debug view) shows nothing of the above.
+    lit = lightmap_alone(p, lit);
 #ifdef SLOTS_SURFACE
     // The output's slots (seam S0h; `geometry.wgsl`'s head): the surface is lit, so of what a slot writes here the
     // alpha alone reaches the target.

@@ -9,8 +9,9 @@ import { loadModel, meshesIfLoaded, setModelImporter, type ModelMesh } from "../
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Graphics } from "../../Graphics";
 import { _beginBakeWrite } from "../../bakeWrites";
+import { Light } from "../../components";
 import { MeshRenderer } from "../../meshRenderer";
-import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, LIGHTMAP, LIGHTMAP_FLAGS, TABLE_LIGHTMAP } from "../abi";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, LIGHT as LIGHT_TABLE, LIGHT_FLAGS, LIGHTMAP, LIGHTMAP_FLAGS, TABLE_LIGHTMAP, TIER_FLAGS } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type RowWriter } from "./hooks";
@@ -539,5 +540,143 @@ describe("a baked scene's lightmaps on the core frame", () => {
     expect(await steadyAllocations(/render\/core\/frame\/(lightmapRows|worldRows|materialTextures)\.ts|worldLightmaps\.ts|bakeWrites\.ts/, frame, { tries: 5 })).toEqual([]);
     expect(pair(light("a"))).toBe("old light, old place");
     ended();
+  }, 120_000);
+});
+
+// ADR 0690 §1: a `baked` light lights nothing once the World draws with its lightmaps, and lights until then (task LM;
+// `babylon/lighting.ts` 487 and 963). Told from the core's light table.
+describe("the `baked` lights beside the lightmaps on the core frame", () => {
+  const lightNode = (id: string, data: object): object => ({ id, name: id, components: [{ type: "engine.Transform", data: { position: [0, 3, 0] } }, { type: "engine.Light", data }] });
+  const withLights = (...lights: object[]): void => {
+    files["s.scene.json"] = { format: "myco.scene@5", nodes: [camera, node("a", -3), node("c", 1), node("d", 3), ...lights] };
+  };
+  /** The live rows of the lights by their nodes' names, told apart by their red. */
+  const row = (red: number): { on: boolean; lights: boolean; main: boolean; casts: boolean; cascaded: boolean; baked: boolean } => {
+    const t = host!.table(LIGHT_TABLE);
+    for (let i = 1; i < t.flags.length; i++) {
+      if (!(t.flags[i]! & LIGHT_FLAGS.LIVE) || Math.abs(t.color[i * 4]! - red) > 1e-6) continue;
+      const has = (flag: number): boolean => (t.flags[i]! & flag) !== 0;
+      expect(t.layerMask[i] === 0, "on no layer and of no brightness together").toBe(t.intensity[i] === 0);
+      expect(t.importance[i] === 0).toBe(t.intensity[i] === 0);
+      return { on: has(LIGHT_FLAGS.ENABLED), lights: t.layerMask[i] !== 0, main: has(LIGHT_FLAGS.MAIN), casts: has(LIGHT_FLAGS.CASTS_SHADOWS) || has(LIGHT_FLAGS.CONTACT_SHADOWS), cascaded: has(LIGHT_FLAGS.CASCADED), baked: has(LIGHT_FLAGS.BAKED) };
+    }
+    throw new Error(`no live row of a light whose red is ${red}`);
+  };
+  const color = (red: number): number[] => [red, 1, 1, 1]; // 0 and 1 are the same in linear light
+  const SUN = lightNode("sun", { type: "directional", sun: true, color: color(1), intensity: 3, bakeMode: "baked", castShadows: true, contactShadows: true });
+  const LAMP = lightNode("lamp", { type: "point", color: color(0), intensity: 2, range: 10, bakeMode: "mixed" });
+  const LIVE = { on: true, lights: true, main: true, casts: true, cascaded: true, baked: true };
+  const OUT = { on: true, lights: false, main: false, casts: false, cascaded: false, baked: true };
+  const ready = (): boolean => ["a", "c"].every((name) => rowsOf(name).length > 0 && of(name).light !== 0);
+
+  it("light until every atlas drawn is there, then light nothing, cast nothing and are no sun, and still count as lights", async () => {
+    withLights(SUN, LAMP);
+    const world = await start();
+    const mixed = (): unknown => ({ ...row(0), main: undefined });
+    const states: unknown[] = [];
+    const end = Date.now() + 20_000;
+    let waited = 0;
+    // each frame: out exactly when the World draws with both atlases
+    do {
+      await frames(world, 1);
+      if (rowsOf("a").length === 0 || rowsOf("c").length === 0 || host!.table(LIGHT_TABLE).flags.every((f) => !(f & LIGHT_FLAGS.LIVE))) continue;
+      const there = ready();
+      if (!there) waited++;
+      expect(row(1)).toEqual(there ? OUT : LIVE);
+      states.push(mixed());
+    } while (!ready() && Date.now() < end);
+    expect([ready(), waited > 0]).toEqual([true, true]);
+    // the other light is what it was, frame after frame
+    for (const state of states) expect(state).toEqual(states[0]);
+    expect(row(0)).toMatchObject({ on: true, lights: true, baked: false });
+  }, 60_000);
+
+  it("light while dynamic GI runs, and again nothing when it stops", async () => {
+    let gi = false;
+    // (its own part of the frame is a later task's: what it tells the core of the tier, said here in its place)
+    const remove = registerRowWriter(() => (): RowWriter => ({
+      sync() {},
+      prepare(_capacities, settings) {
+        if (gi) settings.tierFlags = (settings.tierFlags ?? 0) | TIER_FLAGS.GLOBAL_ILLUMINATION;
+      },
+    }));
+    try {
+      withLights(SUN);
+      const world = await start();
+      await framesUntil(world, ready);
+      await frames(world, 1);
+      expect(row(1)).toEqual(OUT);
+      gi = true;
+      await frames(world, 1);
+      expect(row(1)).toEqual(LIVE);
+      gi = false;
+      await frames(world, 1);
+      expect(row(1)).toEqual(OUT);
+    } finally {
+      remove();
+    }
+  }, 60_000);
+
+  it("light again when nothing draws with a lightmap any more, or on a new device until it has the atlases", async () => {
+    withLights(SUN);
+    const world = await start();
+    await framesUntil(world, ready);
+    await frames(world, 1);
+    expect(row(1)).toEqual(OUT);
+    host!.attachNullDevice();
+    surface!.sync(world);
+    surface!.render(world);
+    expect([ready(), row(1)]).toEqual([false, LIVE]);
+    await framesUntil(world, ready);
+    await frames(world, 1);
+    expect(row(1)).toEqual(OUT);
+    for (const name of ["a", "c"]) find(name).getBehavior(MeshRenderer)!.contributeGI = false;
+    await frames(world, 2);
+    expect([of("a").lightmapped, row(1)]).toEqual([false, LIVE]);
+  }, 60_000);
+
+  it("light when no atlas can be read, and nothing when one of two can: what will not come is not waited for", async () => {
+    files["s.lightmaps/light-1.png"] = "data:image/png;base64,AAAA";
+    withLights(SUN);
+    const world = await start();
+    await framesUntil(world, () => rowsOf("a").length > 0 && of("a").light !== 0 && !row(1).lights);
+    expect([of("c").light, row(1)]).toEqual([0, OUT]);
+    find("a").getBehavior(MeshRenderer)!.contributeGI = false;
+    await frames(world, 2);
+    expect([of("c").lightmapped, row(1)]).toEqual([true, LIVE]);
+  }, 60_000);
+
+  it("leave their cascades and the sun's place to a light that shines", async () => {
+    Graphics._apply("Low");
+    withLights(SUN, lightNode("moon", { type: "directional", color: color(0), intensity: 1, castShadows: true }));
+    const world = await start();
+    const cascades = Graphics.tier.shadowCascades > 1;
+    await framesUntil(world, ready);
+    await frames(world, 1);
+    expect(row(1)).toEqual(OUT);
+    expect(row(0)).toEqual({ on: true, lights: true, main: false, casts: true, cascaded: cascades, baked: false });
+    // baked no more, the first of the two is the sun and has the cascades again
+    find("a").world._componentsOfType(Light).find((l) => l.bakeMode === "baked")!.bakeMode = "mixed";
+    await frames(world, 1);
+    expect(row(1)).toEqual({ ...LIVE, cascaded: cascades, baked: false });
+  }, 60_000);
+
+  it("allocate nothing in a steady frame, out or not", async () => {
+    withLights(SUN, LAMP);
+    const world = await start();
+    await framesUntil(world, ready);
+    await frames(world, 6);
+    expect(row(1)).toEqual(OUT);
+    const frame = (): void => {
+      surface!.sync(world);
+      surface!.render(world);
+    };
+    const marked = vi.spyOn(host!.meshes, "markWritten");
+    for (let i = 0; i < 3; i++) frame();
+    expect(marked.mock.calls.filter((c) => c[0] === LIGHT_TABLE)).toEqual([]);
+    vi.restoreAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await tick();
+    expect(await steadyAllocations(/render\/core\/frame\/(lightmapRows|lightRows)\.ts/, frame, { tries: 40 })).toEqual([]);
   }, 120_000);
 });

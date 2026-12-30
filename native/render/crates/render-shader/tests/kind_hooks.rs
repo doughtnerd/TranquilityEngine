@@ -44,6 +44,9 @@ const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
 /// Task D9s of milestone CM4 pinned the same two again (both moved in one merge with D13a) for
 /// one chunk, `lighting/local_shadows.wgsl`: the local lights' receiver where a stand-in was. The geometry texts' did
 /// not move.
+///
+/// Task LM pinned the two again: `lighting/lightmap.wgsl`
+/// holds its decode, of which these variants, that have no lightmap, get the notes and `lightmap_alone`.
 const COLOUR_DIGEST: u64 = 0xa4d4_df42_67e1_c77d;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on

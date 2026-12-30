@@ -2,7 +2,7 @@
  * @internal The World's scan for what the core frame cannot draw yet (ADR 0834 decision 2; `core-frame.md` §2; task F2):
  * the things a World holds that no render feature owns (the engine's own components: lights and their shadows, the
  * environment, fog, probes, lens flares, post-processing, cameras drawing into textures), how Babylon's path
- * lights what the core lights with one sun (the studio room, more directional lights, light layers, lightmaps), what a
+ * lights what the core lights with one sun (more directional lights, light layers), what a
  * drawn renderer asks for that the World's rows do not read (vertex colours, material overrides and variants), and the
  * passes the quality tier and the main view's post-processing ask for. Each one found is said once through the surface's
  * {@link CannotDraw} (`cannotDraw.ts`'s rows). What render features draw is said by the render host
@@ -31,7 +31,6 @@ import { addPlannedPasses, clearPlannedPasses, noPlannedPasses, type PostSetting
 import type { ComponentClass } from "../../renderFeatures";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import { beginMeshLookups, endMeshLookups, meshesIfLoaded } from "../../../scene/models";
-import { worldLightmaps, type WorldLightmaps } from "../../lightmaps/worldLightmaps";
 import { MeshRenderer } from "../../meshRenderer";
 import { CannotDraw } from "./cannotDraw";
 
@@ -56,7 +55,6 @@ const KEYS = [
   "motionBlur",
   "renderTextures",
   "extraDirectionalLights",
-  "lightmaps",
   "lightLayers",
   "materialVariants",
   "msaa",
@@ -196,9 +194,6 @@ export class WorldScan {
    * does not draw, in one walk that ends once each of its keys is said or cannot be:
    * - `materialVariants`: a `variant`, which changes the model's own materials on Babylon's path (`modelMaterials.ts`)
    *   and is not read by `worldRows.ts`.
-   * - `lightmaps`: a renderer drawn with a lightmap (`WorldLightmaps.slotsOf`, as `render/babylon/meshes.ts` asks it):
-   *   Babylon's path then draws the lightmaps and turns its `baked` lights off (`lighting.ts` 501, 977). The World's
-   *   `active` is counted by Babylon's mesh feature, which a World on the core frame does not run, so it is asked here.
    * - `lightLayers`: a renderer on a layer a light the core lights with leaves out (`lights`' mask): the core lights
    *   every layer alike.
    *
@@ -206,14 +201,14 @@ export class WorldScan {
    * (its card is drawn at its level, task D14 part 2: `impostorRows.ts`), or of a mesh with morph targets: a
    * `MeshRenderer` gives no weights on either path (Babylon's mesh feature reads none), so its mesh is at rest on
    * both, and the drawables that morph are the skinning drawer's, which the core morphs (task D14 part 1).
+   * Nor of a renderer with a lightmap (task LM): the World's rows draw it; a terrain's own is said by its rows.
    */
   private renderers(world: World): void {
     const said = this.said;
     const mask = said.hasSaid("lightLayers") ? ALL_LAYERS : this.lightMask;
-    if (mask === ALL_LAYERS && said.hasSaid("materialVariants") && said.hasSaid("lightmaps")) return;
+    if (mask === ALL_LAYERS && said.hasSaid("materialVariants")) return;
     const renderers = world._componentsOfType(MeshRenderer);
     const layers = world.layers;
-    let lightmaps: WorldLightmaps | null = null;
     beginMeshLookups();
     try {
       for (let i = 0; i < renderers.length; i++) {
@@ -223,10 +218,6 @@ export class WorldScan {
         if (meshes === null) continue;
         if (mask !== ALL_LAYERS && ((1 << layers[renderer.node.entity]!) & ~mask) !== 0) this.say("lightLayers");
         if (renderer.variant !== "") this.say("materialVariants");
-        if (renderer.contributeGI && !said.hasSaid("lightmaps") && meshes.length > 0) {
-          lightmaps ??= worldLightmaps(world);
-          if (lightmaps.slotsOf(renderer) !== null) this.say("lightmaps");
-        }
       }
     } finally {
       endMeshLookups();

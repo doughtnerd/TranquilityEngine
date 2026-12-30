@@ -37,9 +37,14 @@
  * in the terrain's own space: a scale alike along the axes scales that error with it, and one that differs by axis
  * leaves a patch's error on screen off by as much as the axes' scales differ (`layouts.md` §20, "A terrain's
  * matrix", says what that is).
- * **Its baked lightmap is not drawn** (the core frame lights with none yet: the "cannot draw yet" table's
- * `lightmaps`). **Its details** (grass, plants) are `terrainDetails.ts`' (part 2 of the task): the rows of table 30,
- * their meshes, materials and instances, prepared and written in this writer's two steps, after the terrains' rows.
+ * **Its baked lightmap is not drawn** (said once: the "cannot draw yet" table's `terrainLightmaps`). It is one
+ * rectangle of an atlas at the height map's UV, but the core has nowhere to put it: `Terrain` has no column for the
+ * atlas's row and the rectangle, the slots a lightmap takes (10 and 11) hold the layers' arrays, and the terrain's
+ * textures and the lighting's are the 16 a stage is sure of already. It is lit as without one: by the environment, and
+ * by a `baked` light only until the World's meshes draw with their lightmaps (`lightmapRows.ts`).
+ *
+ * **Its details** (grass, plants) are `terrainDetails.ts`' (part 2 of the task): the rows of table 30, their meshes,
+ * materials and instances, prepared and written in this writer's two steps, after the terrains' rows.
  *
  * **A device replaced** forgets the maps' texels and keeps their handles: the height and splat maps are written again
  * from the plugin's arrays, the layers decoded again. A level the core does not take yet (no device) is offered each
@@ -62,6 +67,7 @@ import { normalizeAssetPath } from "../../../scene/assetPath";
 import type { RenderFeature } from "../../feature/host";
 import type { TerrainCameraInfo, TerrainDrawingHost, TerrainDrawingPort, TerrainDrawLayer, TerrainDrawPatches, TerrainGrassGeometry } from "../../feature/terrain";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
+import type { LightmapSlot } from "../../lightmaps/worldLightmaps";
 import { renderSpace } from "../../renderOrigin";
 import {
   MATERIAL,
@@ -80,6 +86,7 @@ import {
 } from "../abi";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { HANDLE_INDEX_MASK, type MaterialSurface } from "../MeshWriter";
+import type { CannotDraw } from "./cannotDraw";
 import type { BuiltinDrawerFactory, CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import { TerrainDetailRows } from "./terrainDetails";
 import { albedoLayer, encodeHeightMap, normalLayer } from "./terrainMaps";
@@ -286,6 +293,7 @@ class CoreTerrain implements TerrainDrawingPort {
   constructor(
     private readonly store: Terrains,
     private readonly name: string,
+    private readonly cannotDraw: CannotDraw,
   ) {
     const host = store.host, calls = store.calls;
     this.attaches = host.deviceAttaches;
@@ -375,8 +383,10 @@ class CoreTerrain implements TerrainDrawingPort {
     }
   }
 
-  /** The core frame lights with no lightmap yet (the "cannot draw yet" table's `lightmaps`). */
-  setLightmap(): void {}
+  /** Not drawn yet (see the file's header). */
+  setLightmap(slot: LightmapSlot | null): void {
+    if (slot !== null) this.cannotDraw.warnOnce("terrainLightmaps");
+  }
 
   setPatches(patches: TerrainDrawPatches, cells: number, skirt: (level: number) => number): void {
     this.patches = patches;
@@ -653,7 +663,7 @@ class Terrains {
     const details = (this.details ??= new TerrainDetailRows(this.host, grass));
     return {
       create: (name) => {
-        const terrain = new CoreTerrain(this, name);
+        const terrain = new CoreTerrain(this, name, context.cannotDraw);
         this.list.push(terrain);
         // the terrain table has no row until it is asked for one
         this.host.reserve(TERRAIN.id, 1);

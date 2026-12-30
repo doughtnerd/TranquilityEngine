@@ -25,8 +25,9 @@ use std::rc::Rc;
 use naga::proc::{ConstantEvaluator, ExpressionKindTracker, Layouter, TypeResolution};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{
-    ArraySize, BinaryOperator, Block, DerivativeAxis, Expression, Function, GlobalVariable, Handle, ImageClass, Literal,
-    LocalVariable, MathFunction, Module, SampleLevel, Scalar, ScalarKind, Span, Statement, Type, TypeInner, VectorSize,
+    ArraySize, BinaryOperator, Block, DerivativeAxis, Expression, Function, GlobalVariable, Handle, ImageClass,
+    ImageQuery, Literal, LocalVariable, MathFunction, Module, SampleLevel, Scalar, ScalarKind, Span, Statement, Type, TypeInner,
+    VectorSize,
 };
 
 /// A screen derivative, as a fraction of the value it is of, a component each: across, and down. (Not one fraction a
@@ -52,6 +53,9 @@ pub struct Read {
 
 /// What a texture answers: the words of its four channels, a depth's or a comparison's in the first.
 type Texels = Rc<dyn Fn(&Read) -> [u32; 4]>;
+
+/// The size of level 0 of a texture, by its group and binding.
+type Sizes = Rc<dyn Fn(u32, u32) -> [u32; 2]>;
 
 /// What a variable holds.
 #[derive(Clone, Debug)]
@@ -107,6 +111,7 @@ pub struct Evaluator {
     layouter: Layouter,
     buffers: HashMap<Handle<GlobalVariable>, Vec<u32>>,
     texels: Option<Texels>,
+    sizes: Option<Sizes>,
     locals: Vec<HashMap<Handle<LocalVariable>, Value>>,
 }
 
@@ -161,6 +166,7 @@ impl Evaluator {
             source,
             buffers: HashMap::new(),
             texels: None,
+            sizes: None,
             locals: Vec::new(),
         }
     }
@@ -188,6 +194,11 @@ impl Evaluator {
     /// Answers every texture read from now on with `texels`.
     pub fn textures(&mut self, texels: impl Fn(&Read) -> [u32; 4] + 'static) {
         self.texels = Some(Rc::new(texels));
+    }
+
+    /// Answers every `textureDimensions` of a 2D texture's level 0 from now on with `sizes`, asked by group and binding.
+    pub fn texture_sizes(&mut self, sizes: impl Fn(u32, u32) -> [u32; 2] + 'static) {
+        self.sizes = Some(Rc::new(sizes));
     }
 
     /// The words the module's variable `name` takes ([`Self::bind`]); none when it declares no such variable.
@@ -726,6 +737,16 @@ impl Evaluator {
                 let slope = self.expression_of(&slope);
                 let by_slope = Expression::Binary { op: BinaryOperator::Multiply, left: value, right: slope };
                 return Slot::Value(self.evaluate(by_slope));
+            }
+            Expression::ImageQuery { image, query: ImageQuery::Size { level: None } } => {
+                let Root::Buffer(variable) = self.place(call, image).root else {
+                    panic!("a local texture");
+                };
+                let bound = self.source.global_variables[variable].binding.expect("a bound texture");
+                let sizes = Rc::clone(self.sizes.as_ref().unwrap_or_else(|| panic!("the test gives no sizes: {bound:?}")));
+                let ty = self.vector_type(VectorSize::Bi, Scalar::U32);
+                let value = self.of_words(ty, &mut sizes(bound.group, bound.binding).into_iter());
+                return Slot::Value(self.expression_of(&value));
             }
             Expression::ImageSample { image, gather, coordinate, array_index, offset, level, depth_ref, .. } => {
                 assert!(gather.is_none() && offset.is_none(), "a gather or an offset is not run here");

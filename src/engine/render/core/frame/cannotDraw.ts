@@ -82,7 +82,7 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "motionBlur", what: "motion blur", task: "D11b′" },
   { key: "renderTextures", what: "cameras drawing into render textures", task: "F27" },
   { key: "extraDirectionalLights", what: "more than one directional light (it lights with the sun alone)", task: "CM4" },
-  { key: "lightmaps", what: "lightmaps (baked lights still light at runtime)", task: "CM4" },
+  { key: "terrainLightmaps", what: "a terrain's baked lightmap", task: "CM4" },
   { key: "lightLayers", what: "light layers (a light's culling mask)", task: "CM4" },
   { key: "materialVariants", what: "model material variants", task: "CM5" },
   // The passes the quality tier asks for (`worldScan.ts`).

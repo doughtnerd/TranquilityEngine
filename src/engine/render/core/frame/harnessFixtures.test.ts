@@ -22,7 +22,7 @@ import type { ProjectSettingsInput } from "../../../core/settings";
 import type { World } from "../../../core/World";
 import { parseGraphics } from "../../../core/graphics";
 import { Graphics } from "../../Graphics";
-import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MATERIAL, PASS, PASS_KIND_GEOMETRY, PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_SHADOW_FIRST, STATIC_BLOCK, STATIC_BLOCK_FLAGS } from "../abi";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, LIGHT, LIGHT_FLAGS, LIGHTMAP, LIGHTMAP_FLAGS, MATERIAL, PASS, PASS_KIND_GEOMETRY, PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_SHADOW_FIRST, STATIC_BLOCK, STATIC_BLOCK_FLAGS } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
@@ -135,6 +135,20 @@ class Fixture {
     return out;
   }
 
+  /** The visible drawables, by their node's name: the atlas each draws level 0 with and where in it (null: no lightmap). */
+  lightmaps(): Map<string, { light: number; direction: number; flags: number; scale: number; rectangle: number[] } | null> {
+    const names = new Map(this.world.activeScene!.children.map((n: GameObject) => [n.entity, n.name]));
+    const d = this.host.table(DRAWABLE), b = this.host.table(BATCH), l = this.host.table(LIGHTMAP);
+    const out: ReturnType<Fixture["lightmaps"]> = new Map(), drawn = DRAWABLE_FLAGS.LIVE | DRAWABLE_FLAGS.VISIBLE;
+    for (let row = 1; row < d.flags.length; row++) {
+      const name = names.get(d.owner[row]!);
+      if ((d.flags[row]! & drawn) !== drawn || name === undefined) continue;
+      const batch = d.levelBatch[row * 8]! & HANDLE_INDEX_MASK, at = b.lightmap[batch]!;
+      out.set(name, (b.flags[batch]! & BATCH_FLAGS.LIGHTMAP) === 0 ? null : { light: l.light[at]!, direction: l.direction[at]!, flags: l.flags[at]!, scale: l.scale[at]!, rectangle: [...d.params.subarray(row * 16, row * 16 + 4)] });
+    }
+    return out;
+  }
+
   /** The scene's node named `name`. */
   node(name: string): GameObject {
     return this.world.activeScene!.children.find((n: GameObject) => n.name === name)!;
@@ -168,6 +182,60 @@ let fixture: Fixture | null = null;
 afterEach(() => {
   fixture?.end();
   fixture = null;
+});
+
+describe("lightmap3d and lightmapdir3d: baked scenes, drawn by the core with their lightmaps", () => {
+  /** Frames until every object of `names` draws, those of `baked` with an atlas whose light is there. */
+  const drawn = (f: Fixture, names: readonly string[], baked: number): Promise<void> => f.until(() => {
+    const now = f.lightmaps();
+    return now.size === names.length && [...now.values()].filter((l) => l !== null && l.light !== 0 && (l.direction !== 0 || l.scale === 1)).length === baked;
+  });
+
+  it("lightmap3d: each object by its own atlas and rectangle, two atlases for four of them, and the fifth by none", async () => {
+    const made = await harness("fixtures/lightmap3d.mjs");
+    const { objects, rectangle, ATLASES } = made as { objects(): { name: string; chart: { atlas: number } | null }[]; rectangle(chart: object): number[]; ATLASES: { scale: number; directional: boolean }[] };
+    const f = (fixture = await new Fixture().start("lightmap3d", { tier: "HarnessShadows" }));
+    await drawn(f, objects().map((o) => o.name), 4);
+    await f.frames(4);
+    const lightmaps = f.lightmaps(), atlasOf = new Map<number, number>();
+    for (const { name, chart } of objects()) {
+      const held = lightmaps.get(name)!;
+      if (chart === null) {
+        expect(held, name).toBeNull();
+        continue;
+      }
+      const { scale, directional } = ATLASES[chart.atlas]!;
+      expect([held.scale, held.rectangle, held.direction !== 0, held.flags], name).toEqual([scale, rectangle(chart), directional, LIGHTMAP_FLAGS.LIVE | (directional ? LIGHTMAP_FLAGS.DIRECTIONAL : 0)]);
+      expect(atlasOf.get(chart.atlas) ?? held.light, name).toBe(held.light);
+      atlasOf.set(chart.atlas, held.light);
+    }
+    expect(new Set(atlasOf.values()).size).toBe(2);
+    // the floor, the ball, the cubes of the first atlas together and the cube without one apart, a cube being a draw a side
+    const sides = (instances: number): number[] => new Array<number>(6).fill(instances);
+    for (const pass of [PASS_NAME_GEOMETRY, PASS_NAME_COLOUR]) expect(f.drawn(pass).map((d) => d.instances).sort(), `pass ${pass}`).toEqual([1, 1, ...sides(1), ...sides(2)]);
+    expect(f.refused()).toEqual([]);
+  }, 60_000);
+
+  it("lightmapdir3d: one atlas with directions for four objects, its baked lamp lighting nothing and its mixed one still", async () => {
+    const { CHARTS, ATLAS } = (await harness("fixtures/lightmapdir3d.mjs")) as { CHARTS: Record<string, { cell: number[] }>; ATLAS: { cells: number; scale: number } };
+    const f = (fixture = await new Fixture().start("lightmapdir3d", { tier: "HarnessShadows" }));
+    await drawn(f, [...Object.keys(CHARTS), "plain-ball"], 4);
+    await f.frames(4);
+    const lightmaps = f.lightmaps();
+    expect(lightmaps.get("plain-ball")).toBeNull();
+    const side = 1 / ATLAS.cells;
+    for (const [name, { cell }] of Object.entries(CHARTS)) {
+      expect(lightmaps.get(name), name).toMatchObject({ scale: ATLAS.scale, flags: LIGHTMAP_FLAGS.LIVE | LIGHTMAP_FLAGS.DIRECTIONAL, rectangle: [side, side, cell[0]! * side, cell[1]! * side] });
+    }
+    expect(new Set(Object.keys(CHARTS).map((name) => lightmaps.get(name)!.light)).size).toBe(1);
+    // the lamps, told by which is baked
+    const t = f.host.table(LIGHT), lamps: [boolean, boolean, boolean][] = [];
+    for (let row = 1; row < t.flags.length; row++) if (t.flags[row]! & LIGHT_FLAGS.LIVE) lamps.push([(t.flags[row]! & LIGHT_FLAGS.BAKED) !== 0, (t.flags[row]! & LIGHT_FLAGS.ENABLED) !== 0, t.layerMask[row] !== 0 && t.intensity[row]! > 0]);
+    expect(lamps.sort()).toEqual([[false, true, true], [true, true, false]]);
+    expect(f.drawn(PASS_NAME_COLOUR).reduce((n, d) => n + d.instances, 0)).toBe(5);
+    // (not lightmaps': the lamps' own light, a task of its own, and the normal map, which nothing decodes here)
+    expect(f.refused().filter((line) => !/point and spot lights|ridges\.png/.test(line))).toEqual([]);
+  }, 60_000);
 });
 
 describe("plugin3d: a surface a project plugin brings, drawn by the core", () => {

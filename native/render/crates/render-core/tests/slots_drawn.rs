@@ -729,6 +729,16 @@ fn a_lightmapped_mesh_with_a_second_uv_set_is_a_variant_that_binds_its_lightmap(
     column(&mut scene, Lightmap::DESC.id, Lightmap::light.index(), baked.atlas, baked.light, 1);
     scene.end(&mut kinds);
 
+    // the scene's `lightmapping.filtering`: at the nearest texel, and by the filter again
+    let live = lightmap_flags::LIVE | lightmap_flags::DIRECTIONAL;
+    for (flags, point) in [(live | lightmap_flags::POINT, lit::LIGHTMAP_POINT), (live, 0)] {
+        scene.begin();
+        column(&mut scene, Lightmap::DESC.id, Lightmap::flags.index(), baked.atlas, flags, 1);
+        scene.end(&mut kinds);
+        let bound = scene_draws(&mut scene, &mut kinds, DECLARED);
+        assert_eq!((bound.len(), bound[0].1[3]), (2, lit | point));
+    }
+
     // a material that names all four maps: a device of 16 sampled textures has room for five beside the frame's 11,
     // so the surface is drawn without its lightmap
     let named = |scene: &mut Scene, kinds: &mut Table| {
