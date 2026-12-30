@@ -10,6 +10,11 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
+import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
+import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
+import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { grassClump } from "../../../../plugins/terrain/runtime/grassClump";
@@ -176,6 +181,25 @@ describe("BabylonTerrainDetails (ADR 0761)", () => {
     expect(meshes()).toEqual([]);
     expect(scene.materials.includes(drawn)).toBe(false);
     expect(scene.materials.includes(base)).toBe(true);
+  });
+
+  it("is ready to be drawn into a shadow map before anything has drawn it: the first frame waits for its shadow maps (K72)", async () => {
+    new FreeCamera("camera", new Vector3(0, 1, -5), scene);
+    const d = new BabylonTerrainDetails(scene, "t", sources());
+    d.setKinds([kind({ castShadows: true })]);
+    const a = instances(4);
+    d.setChunk(0, 0, 4, a.matrices, a.params, box);
+    const [mesh] = meshes();
+    const shadows = new ShadowGenerator(64, new DirectionalLight("sun", new Vector3(0, -1, 0), scene));
+    shadows.addShadowCaster(mesh!);
+    // as the frame graph's build asks, again and again, with no draw between (`buildWithoutMeshes`)
+    let ready = false;
+    for (let i = 0; i < 200 && !ready; i++) {
+      ready = shadows.isReady(mesh!.subMeshes[0]!, true, false);
+      if (!ready) await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(ready).toBe(true);
+    d.dispose();
   });
 
   it("starts again with new kinds and draws nothing for a mesh that can't load", () => {

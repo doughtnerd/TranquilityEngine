@@ -268,7 +268,9 @@ class KindDrawing {
       return;
     }
     const scene = this.owner.scene;
-    const wrapper = new ShadowDepthWrapper(m, scene, { remappedVariables: shadowRemappedVariables(scene) });
+    // Standalone, though the material is its own surface's: the shadow maps then ask it for the shader theirs is made
+    // from. Otherwise only a draw of the surface does, and a frame that starts with shadow maps waits for them first (K72).
+    const wrapper = new ShadowDepthWrapper(m, scene, { standalone: true, remappedVariables: shadowRemappedVariables(scene) });
     shareShadowEffects(wrapper);
     m.shadowDepthWrapper = wrapper;
     this.wrappers.push(wrapper);
