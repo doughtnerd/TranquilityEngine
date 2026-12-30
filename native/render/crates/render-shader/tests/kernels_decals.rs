@@ -328,6 +328,21 @@ fn a_pixel_gives_each_plane_what_the_decal_affects() {
     near(&planes(&mut module, 8, a, 0.6), &multiplied.concat(), 1e-6, "multiply");
 }
 
+#[test]
+fn an_opaque_material_covers_its_box_and_red_is_occlusion_only_where_the_decal_says_so() {
+    let mut module = draw_module();
+    near(&call(&mut module, "decal_coverage", &[0.5, 0.25, 0.0, 0.5]), &[0.0625], 1e-7, "read from the texture");
+    near(&call(&mut module, "decal_coverage", &[1.0, 0.25, 1.0, 0.5]), &[0.5], 1e-7, "an opaque material");
+    let mut factors = |flags: u32| {
+        let mut words = vec![flags];
+        words.extend([0.5f32, 0.8, 0.3, 0.5, 0.6].map(f32::to_bits));
+        floats(&mut module, "decal_factors", &words)
+    };
+    // glTF's channels: roughness in green, metal in blue; `useAmbientOcclusionFromMetallicTextureRed`
+    near(&factors(7), &[0.3, 1.0, 0.4], 1e-6, "a material asset's map");
+    near(&factors(7 | 32), &[0.3, 0.3, 0.4], 1e-6, "the built-in material's mask map");
+}
+
 /// A decal's planes over the cleared ones: `out` of a pixel, blended (`PLANES` of the kind).
 fn blended(out: &[f32]) -> [f32; 16] {
     let clear = [0.0f32, 0.0, 0.0, 1.0];

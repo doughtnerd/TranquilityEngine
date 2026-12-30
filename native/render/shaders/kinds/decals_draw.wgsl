@@ -206,6 +206,19 @@ struct DecalOut {
     @location(3) tint: vec4f,
 }
 
+// How much of a decal is there before its fade, 0 to 1: its material's alpha, its texture's (`unread` 1 leaves that one
+// out: an opaque material covers its box) and its own.
+fn decal_coverage(material: f32, texel: f32, unread: f32, decal: f32) -> f32 {
+    return material * max(texel, unread) * decal;
+}
+
+// Metal, occlusion and roughness: the material's factors (metal, roughness) and its map's texel, whose red is occlusion
+// only where the decal says so.
+fn decal_factors(flags: u32, factors: vec2f, texel: vec3f) -> vec3f {
+    let occlusion = select(1.0, texel.r, (flags & DECAL_OCCLUSION) != 0u);
+    return vec3f(factors.x * texel.b, occlusion, factors.y * texel.g);
+}
+
 // `strength`: the fade times the opacity, 0 to 1; `mask`: metal, occlusion, roughness; `normal_share`: how much of its
 // normal it blends in, 0 without a normal map (`dbufferOutputs`).
 fn decal_out(flags: u32, strength: f32, albedo: vec3f, normal: vec3f, normal_share: f32, mask: vec3f) -> DecalOut {
@@ -261,14 +274,13 @@ fn fragment_decal(in: DecalVertex) -> DecalOut {
     if (fade <= 0.0) {
         discard;
     }
-    let alpha = max(base_texel.a, material.maps.z);
-    let strength = clamp(material.base_colour.a * alpha * decal.colour.a * fade, 0.0, 1.0);
+    let coverage = decal_coverage(material.base_colour.a, base_texel.a, material.maps.z, decal.colour.a);
+    let strength = clamp(coverage * fade, 0.0, 1.0);
     let albedo = material.base_colour.rgb * base_texel.rgb * decal.colour.rgb;
     if (material.maps.y > 0.5) {
         normal_texel.y = 1.0 - normal_texel.y;
     }
     let mapped = perturb_normal(normal, normal_texel, material.surface.z, dp1, dp2, duv1, duv2, vec2f(-1.0, -1.0));
-    let occlusion = select(1.0, mask_texel.r, (decal.flags & DECAL_OCCLUSION) != 0u);
-    let mask = vec3f(material.surface.x * mask_texel.b, occlusion, material.surface.y * mask_texel.g);
+    let mask = decal_factors(decal.flags, material.surface.xy, mask_texel.rgb);
     return decal_out(decal.flags, strength, albedo, mapped, decal.angle.z * material.maps.x, mask);
 }
