@@ -180,6 +180,10 @@ fn a_layer_a_range_and_a_level_are_viewed_inside_their_texture() {
         ..TextureViewDesc::layer("shadow", 0)
     };
     assert_eq!(seen(&wide), Err(ViewRule::Shape));
+    // a multisampled texture is seen as 2D alone
+    let many = CopyTarget { samples: 4, ..target(TextureDimension::D2, 1) };
+    assert_eq!(view_check(&TextureViewDesc::layer("msaa", 0), &many), Ok(()));
+    assert_eq!(view_check(&TextureViewDesc::layers("msaa", 0, 1), &many), Err(ViewRule::Shape));
 }
 
 #[test]
@@ -193,6 +197,7 @@ fn a_volume_is_viewed_whole_and_as_nothing_else() {
     // its slices are no layers
     assert_eq!(seen(&TextureViewDesc::layers("froxels", 0, 24)), Err(ViewRule::Range));
     assert_eq!(seen(&TextureViewDesc::layer("froxels", 0)), Err(ViewRule::Shape));
+    assert_eq!(seen(&TextureViewDesc::layers("froxels", 0, 1)), Err(ViewRule::Shape));
     let flat = target(TextureDimension::D2, 1);
     assert_eq!(view_check(&whole, &flat), Err(ViewRule::Shape));
     assert_eq!((view_levels(&whole, &volume), view_levels(&whole.level(1), &volume)), (3, 1));

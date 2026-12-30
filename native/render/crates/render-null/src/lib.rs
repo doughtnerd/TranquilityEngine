@@ -141,6 +141,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
 use core::cell::Cell;
+use core::fmt;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use render_device::groups::SamplerKind;
@@ -485,7 +486,7 @@ pub struct DrawEntry<'a> {
 }
 
 /// Everything the device was asked to make and draw, in call order.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct DrawLog {
     /// Every object made, with its label, in call order. Encoders are not objects kept (a pass carries its label);
     /// imports and surfaces are not made by the device and have no label.
@@ -514,6 +515,45 @@ pub struct DrawLog {
     /// The frames presented, in the order [`Device::frame_end`] presented them (surfaces in the order they were
     /// made).
     pub presents: Vec<PresentRecord>,
+}
+
+/// Prints every field, as a derived one would, but for [`DrawLog::region_copies`], which a log of none leaves out: the text
+/// of a frame that copies no region is the text it was before there were any, and so is a digest pinned of it.
+impl fmt::Debug for DrawLog {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let DrawLog {
+            made,
+            passes,
+            writes,
+            texture_writes,
+            copies,
+            region_copies,
+            computes,
+            buffer_copies,
+            readbacks,
+            polls,
+            submits,
+            frames,
+            presents,
+        } = self;
+        let mut out = f.debug_struct("DrawLog");
+        out.field("made", made)
+            .field("passes", passes)
+            .field("writes", writes)
+            .field("texture_writes", texture_writes)
+            .field("copies", copies);
+        if !region_copies.is_empty() {
+            out.field("region_copies", region_copies);
+        }
+        out.field("computes", computes)
+            .field("buffer_copies", buffer_copies)
+            .field("readbacks", readbacks)
+            .field("polls", polls)
+            .field("submits", submits)
+            .field("frames", frames)
+            .field("presents", presents)
+            .finish()
+    }
 }
 
 /// One refused call: the rule it broke and what it was about.

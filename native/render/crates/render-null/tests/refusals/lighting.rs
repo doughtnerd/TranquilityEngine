@@ -757,6 +757,9 @@ fn a_region_that_is_copied_is_logged_with_its_place_among_the_passes() {
     };
     assert_eq!(stage.device.log().region_copies, [logged]);
     assert!(stage.device.log().copies.is_empty(), "no whole level's copy");
+    // a log names the kind only where there is one, so a frame of none reads as it did before
+    assert!(format!("{:?}", stage.device.log()).contains("region_copies"));
+    assert!(!format!("{:?}", Stage::new().device.log()).contains("region_copies"));
     stage.device.submit(encoder).unwrap();
     refused!(
         stage.device,
