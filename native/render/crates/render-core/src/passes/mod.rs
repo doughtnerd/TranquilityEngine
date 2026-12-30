@@ -373,7 +373,8 @@ pub(crate) fn core_pipelines_with<'a, K: Kinds>(
 /// most this frame: what the shadow passes leave of the graph's room ([`graph::MAX_PASSES`]). The geometry, colour
 /// and tone map passes one each and one more each for every own target set the frame has (`scene::own_targets`),
 /// the present pass one, and what each kind says it will declare before each of those modules
-/// (`Kind::passes_wanted`). The local shadow maps' own rows are not counted here: the cascade pass gives them a
+/// (`Kind::passes_wanted`); and the lighting modules that are not built yet, as many as each is declared to need, in a
+/// frame that asks for them (`lighting::passes_to_come`). The local shadow maps' own rows are not counted here: the cascade pass gives them a
 /// share of the room (`shadows::setup`).
 pub(super) fn passes_after<K: Kinds>(
     after: Pass,
@@ -382,7 +383,7 @@ pub(super) fn passes_after<K: Kinds>(
     frame: &FrameContext,
 ) -> usize {
     let sets = scene::own_targets(frame, graph.surface_size()).count();
-    let mut total = 0;
+    let mut total = lighting::passes_to_come(frame);
     let mut later = false;
     for pass in CORE_FRAME {
         if later {

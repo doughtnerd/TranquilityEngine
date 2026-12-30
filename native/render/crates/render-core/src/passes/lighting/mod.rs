@@ -26,8 +26,11 @@ mod clusters;
 mod environment;
 mod fog;
 mod lights;
+mod room;
 mod screen;
 mod volumes;
+
+pub(super) use room::wanted as passes_to_come;
 
 pub use captures::Captures;
 pub use environment::Sky;

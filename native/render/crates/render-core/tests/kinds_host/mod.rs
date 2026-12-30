@@ -851,7 +851,7 @@ impl Scene {
             cascaded_lights: 1,
             cascade_lambda: 0.8,
             shadow_distance: 50.0,
-            ..FrameSettings::default()
+            ..self.host.settings
         };
         assert_eq!(
             frame::frame_begin(&mut self.host.core, &self.host.capacities, &settings),
