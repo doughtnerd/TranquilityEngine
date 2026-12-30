@@ -260,3 +260,64 @@ cargo directory `/tmp/myco-target-fx35`. Base: the commit your launch names.
 
 Files: as FX35's, with `worker/protocol.ts`, `worker/WorkerCore.ts`, `worker/pageFrame.ts`,
 `worker/pageClusters.ts` and their tests for part 2. Not the layout.
+
+# After run 1: the fixes
+
+Run 1 (the laptop, 2026-12-29, at `a91494b60`) and two independent reviews (of K57's work, FX33 to FX36, and of
+layout revision 14) found what follows. The reviews' proving tests are commits of their own, on local branches that
+are never merged: **take their tests** (`git show <commit> -- <file>`), make them pass, and name them as the file's
+other tests are named (no "REVIEW" in a name).
+
+## FX37 — the review of K57. Branch `cm3/fx37-bins`
+
+Proving tests: commit `378f732ab431043ab9ce5f83237512e479c122a8`. All four fail at your base.
+
+1. **A mesh on screen goes when a mesh it shares a bin with goes.** `clusters/plan.rs` `bins_to_come` asks for the
+   keys of `own | now`, so a mesh whose bin is keyed by others as well never has its own key asked for; when they go
+   the bin is keyed anew and nothing draws it until that is made. Ask for each instance's own key (`1 << own`) too,
+   flagged instances included. Nothing pending in the frame the other goes.
+2. **A renderer whose material property is set every frame never draws by its clusters**: `worldRows.ts` (about 995)
+   resets `flagged` and `since` whenever the row is resolved. Carry them over while the mesh, its run of rows and its
+   handle are the ones they were.
+3. **One material that changes how it draws sends every cluster mesh back to its plain mesh** (`worldRows.ts`, about
+   467): the same carry-over. But a material change that gives a mesh a key of its own that is not made must still
+   wait: say how you tell the two apart, with a test for each.
+4. **In a worker a wait can go on for good.** `clusterRows.ts` (about 717 and 841) keeps one `namedMark`, which each
+   `linked()` overwrites, so rows that keep naming models move the mark the first is waiting for. Hold the mark a wait
+   is on until it is answered, and queue the next behind it.
+5. **Bins past the room are dropped and nobody says so**: `plan.rs` (about 513) keeps at most 1,024 pairs of material
+   and winding. Say it once through the results, as the kinds say what they refuse, and keep the meshes of the pairs
+   dropped from being flagged for a pipeline nobody asked for (plain, not a hole). If the second half needs a new word
+   between core and host, report it instead of adding it.
+6. **Bins asked for that nothing will draw** (by the review, unproved): rows of a LODGroup's levels, of decals with
+   decals off, and lightmapped rows. Read each; fix what is real if it takes a line or two, else say why it stays.
+
+Files: `clusters/plan.rs` and the cluster kinds, `frame/clusterRows.ts`, `frame/worldRows.ts`,
+`worker/pageClusters.ts`, their tests. Not the layout, not `passes/kinds/skin.rs` (FX39), not
+`render-wasm/src/lib.rs` or `worker/WorkerSurface.ts` (FX38). No allocation in a steady frame.
+Cargo directory `/tmp/myco-target-fx37`.
+
+## FX38 — the review of layout revision 14. Branch `cm3/fx38-counts`
+
+Proving tests: commit `bb3134e9229e3f5d4225cf1c6125c8d0a5664d62`. Both fail at your base.
+
+1. **`meshes_held` keeps a mesh freed while there is no device** (`render-wasm/src/lib.rs`, about 747): the free returns
+   before the count's owner hears of it. Check `textures_live` and `buffers_live` for the same, with a test each.
+2. **After a worker is started again, `features.coreWorker` gives the dead worker's report** until the new one answers
+   (`worker/WorkerSurface.ts`, about 520, `killWorker`): forget it there. Check what else of the dead worker's answers
+   the surface keeps, and list it in your report.
+3. (By reading, unproved.) **`pipelinesSettled` is weaker than the `drained` it replaced**: decide whether it can say
+   "settled" while a pipeline asked for this frame is not yet counted. If so, a failing test and the fix; if not, the
+   argument, in the code's own comment.
+4. The comment at `CoreSurface.ts` (about 908) and `service.ts` `tick()` disagree about who polls: read, correct the
+   one that is wrong.
+
+Files: `render-wasm/src`, `CoreHost.ts`, `worker/WorkerSurface.ts`, `frame/CoreSurface.ts` (the comment, and 3 if it
+is there), their tests. Not the layout, not FX37's files. Cargo directory `/tmp/myco-target-fx38`.
+
+## FX39 — the skins' caster tables do not grow (the coordinator's own). Branch: the integration branch
+
+Run 1's worst: on `skinned3d` and `skinmorph3d` the whole core frame fails (`execute_frame returned Device`) once
+shadows are switched on during play. `Skin::reserve` lengthens the casters' tables with the instances' capacity,
+`look_after` makes the buffers again only when the *vertices* need more, and `write_casters` then writes past the end
+of the old ones. The kind's null-device tests never grew the instances after the outputs were made.
