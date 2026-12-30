@@ -41,7 +41,6 @@ export const SCAN_EVERY = 30;
 /** Every key the scan can say: when all are said, it stops. */
 const KEYS = [
   "localShadows",
-  "contactShadows",
   "localLights",
   "areaLights",
   "virtualShadows",
@@ -64,7 +63,6 @@ const KEYS = [
   "taa",
   "fxaa",
   "upscaling",
-  "ambientOcclusion",
   "ssr",
   "ssgi",
   "halfResParticles",
@@ -158,7 +156,6 @@ export class WorldScan {
       // The sun's cascades are drawn (the colour pass shadows the sun from them, task D7'); virtual maps are not.
       if (casts && type === "directional" && tier.virtualShadows) this.say("virtualShadows");
       if (casts && type !== "directional") this.say("localShadows");
-      if (light.contactShadows && tier.contactShadows && type !== "ambient") this.say("contactShadows");
       if (type === "point" || type === "spot") {
         this.say("localLights");
         if (tier.manyLights !== "off") this.say("manyLights");
@@ -262,7 +259,6 @@ export class WorldScan {
     if (passes.bloom || passes.sslf || passes.chromaticAberration || passes.autoExposure || passes.panini || (settings !== null && imageEffects(settings, tier))) this.say("post");
     if (passes.depthOfField) this.say("depthOfField");
     if (passes.motionBlur) this.say("motionBlur");
-    if (passes.ambientOcclusion) this.say("ambientOcclusion");
     if (passes.ssr) this.say("ssr");
     if (passes.ssgi) this.say("ssgi");
     const antialias = main.projection === "orthographic" && tier.antialias === "taa" ? "smaa" : tier.antialias;

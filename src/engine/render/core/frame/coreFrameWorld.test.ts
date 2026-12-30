@@ -145,7 +145,6 @@ const EVERYTHING_HELD = [
   "sky",
   // The World's scan (a sun's shadows are drawn: task D7').
   "virtualShadows",
-  "contactShadows",
   "localShadows",
   "localLights",
   "manyLights",
@@ -159,7 +158,6 @@ const EVERYTHING_HELD = [
   "post",
   "depthOfField",
   "motionBlur",
-  "ambientOcclusion",
   "ssr",
   "ssgi",
   "taa",

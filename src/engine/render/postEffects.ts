@@ -275,7 +275,7 @@ const runsBloom = (s: PostSettings, tier: QualityTier): boolean => tier.postProc
 const runsDepthOfField = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.depthOfField && s.depthOfField;
 const runsChromaticAberration = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && s.chromaticAberration;
 const runsMotionBlur = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.motionBlur && s.motionBlur && s.motionBlurIntensity > 0;
-const runsAmbientOcclusion = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.ambientOcclusion !== "off" && s.ambientOcclusion;
+export const runsAmbientOcclusion = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.ambientOcclusion !== "off" && s.ambientOcclusion;
 const runsSsr = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.ssr !== "off" && s.screenSpaceReflections && s.ssrIntensity > 0;
 const runsSsgi = (s: PostSettings, tier: QualityTier): boolean => tier.postProcessing && tier.ssgi !== "off" && s.screenSpaceGI && s.ssgiIntensity > 0;
 /** ADR 0785 §4.4: Panini when asked with a distance above 0 (where the tier allows post-processing). */
