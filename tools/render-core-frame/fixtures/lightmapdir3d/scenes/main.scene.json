@@ -1,0 +1,268 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.5,
+              -8
+            ],
+            "rotation": [
+              0.1045285,
+              0,
+              0,
+              0.9945219
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "baked-lamp",
+      "name": "baked-lamp",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3,
+              -3
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.2,
+              0.2,
+              1
+            ],
+            "intensity": 40,
+            "range": 12,
+            "bakeMode": "baked"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mixed-lamp",
+      "name": "mixed-lamp",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.6,
+              2.6,
+              -1.8
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.3,
+              1,
+              0.4,
+              1
+            ],
+            "intensity": 6,
+            "range": 8,
+            "bakeMode": "mixed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "scale": [
+              1.2,
+              1,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/grey.material.json",
+            "castShadows": false,
+            "receiveShadows": true,
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "left-ball",
+      "name": "left-ball",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.8,
+              0.8,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/grey.material.json",
+            "castShadows": false,
+            "receiveShadows": true,
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "front-ball",
+      "name": "front-ball",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.8,
+              0.8,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/grey.material.json",
+            "castShadows": false,
+            "receiveShadows": true,
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ridged-ball",
+      "name": "ridged-ball",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.2,
+              0.8,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/ridged.material.json",
+            "castShadows": false,
+            "receiveShadows": true,
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "plain-ball",
+      "name": "plain-ball",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.2,
+              0.8,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/grey.material.json",
+            "castShadows": false,
+            "receiveShadows": true,
+            "contributeGI": true
+          }
+        }
+      ]
+    }
+  ]
+}

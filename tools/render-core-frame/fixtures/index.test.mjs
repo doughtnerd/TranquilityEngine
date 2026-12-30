@@ -14,7 +14,7 @@ const folders = () => readdirSync(FIXTURES_DIR, { withFileTypes: true }).filter(
 
 test("every fixture folder is registered, and every entry is a folder", () => {
   assert.deepEqual(Object.keys(FIXTURES).sort(), folders());
-  assert.equal(Object.keys(FIXTURES).length, 36);
+  assert.equal(Object.keys(FIXTURES).length, 37);
 });
 
 test("each entry's sets, sequence and stations are the harness's", () => {
