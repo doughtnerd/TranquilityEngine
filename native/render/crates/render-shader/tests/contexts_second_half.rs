@@ -168,7 +168,7 @@ fn every_template_takes_the_second_half_and_the_varyings_ride_their_locations() 
                 // the lightmap rectangle is the record's in the scene templates' vertex slots (a caster's record has
                 // none); only the first code has a vertex slot
                 assert_eq!(
-                    text.contains("unpack2x16unorm(instance.tags.z)"),
+                    text.contains("vertex.inst_st = instance.lightmap;"),
                     scene_template && names_own,
                     "{label}"
                 );

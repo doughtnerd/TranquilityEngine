@@ -177,7 +177,7 @@ const DEFINE_NAMES: [&str; GeometryVariant::BITS as usize] = [
     "UV2",
     "TANGENT",
     "ALPHA_HASHED",
-    "RESERVED_15",
+    "LIGHTMAP",
 ];
 
 impl GeometryVariant {
@@ -232,14 +232,17 @@ impl GeometryVariant {
     /// `surface_flags::HASHED_ALPHA`: foliage and hair cards), the same in the geometry and the colour pass: a hash of
     /// the object-space position (varying 15) salted by the view's dither index. Needs [`Self::CUTOUT`].
     pub const ALPHA_HASHED: u16 = 1 << 14;
+    /// The draw binds a lightmap (its batch's, at [`bind::DRAW_TEXTURE_SLOTS`]: bindings 22 to 25), read by the
+    /// colour pass alone. Needs [`Self::UV2`]. The one lighting input that is a variant (ruling R160).
+    pub const LIGHTMAP: u16 = 1 << 15;
 
     /// The bits a pipeline key keeps for a variant: the ones a variant has and the reserved ones. The scene passes'
     /// own bits start above them (`passes/scene.rs`' `VARIANT_BITS`), so filling a reserved bit moves no key.
     pub const BITS: u32 = 16;
     /// Every bit a variant has: the ones the template reads. A reserved bit is filled by adding it here and writing
     /// its `#ifdef` (its define's name is in the names already), in this file and the templates alone.
-    pub const ALL_BITS: u16 = (1 << 15) - 1;
-    /// The bits reserved and not yet a variant's: bit 15, left free.
+    pub const ALL_BITS: u16 = u16::MAX;
+    /// The bits reserved and not yet a variant's: none is left.
     pub const RESERVED: u16 = !Self::ALL_BITS;
     /// The maps, every one of which needs [`Self::UV`].
     pub const MAPS: u16 =
@@ -247,8 +250,8 @@ impl GeometryVariant {
 
     /// The variant of `bits`, canonical: a bit that is no variant's is dropped, so is a map without [`Self::UV`]
     /// (nothing to read it at), so are [`Self::NORMAL_MAP_GREEN_DOWN`] and [`Self::NORMAL_MAP_OBJECT_SPACE`] without
-    /// [`Self::NORMAL_MAP`], the green's convention with an object-space map (it is a tangent space's), and
-    /// [`Self::ALPHA_HASHED`] without [`Self::CUTOUT`]. Two inputs that give the same variant draw the same.
+    /// [`Self::NORMAL_MAP`], the green's convention with an object-space map (it is a tangent space's), 
+    /// [`Self::ALPHA_HASHED`] without [`Self::CUTOUT`], and [`Self::LIGHTMAP`] without [`Self::UV2`]. Two inputs that give the same variant draw the same.
     pub const fn new(bits: u16) -> Self {
         let mut bits = bits & Self::ALL_BITS;
         if bits & Self::UV == 0 {
@@ -262,6 +265,9 @@ impl GeometryVariant {
         }
         if bits & Self::CUTOUT == 0 {
             bits &= !Self::ALPHA_HASHED;
+        }
+        if bits & Self::UV2 == 0 {
+            bits &= !Self::LIGHTMAP;
         }
         GeometryVariant(bits)
     }
@@ -326,6 +332,11 @@ impl GeometryVariant {
         }
         if self.0 & Self::EMISSIVE_MAP != 0 {
             set |= (1 << bind::EMISSIVE_TEXTURE) | (1 << bind::EMISSIVE_SAMPLER);
+        }
+        if self.0 & Self::LIGHTMAP != 0 {
+            let [light, direction] = bind::DRAW_TEXTURE_SLOTS;
+            set |= (1 << bind::own_texture(light)) | (1 << bind::own_sampler(light));
+            set |= (1 << bind::own_texture(direction)) | (1 << bind::own_sampler(direction));
         }
         set
     }
@@ -443,7 +454,26 @@ pub const fn dither_index(frame: u32, temporal: bool) -> u32 {
 /// Bytes of the material's uniform (`struct Material`).
 pub const MATERIAL_BYTES: usize = 80;
 /// Bytes of one instance record (`struct Instance`), the storage array's stride.
-pub const INSTANCE_STRIDE: usize = 144;
+pub const INSTANCE_STRIDE: usize = 160;
+
+/// Bits of an instance record's fourth tag word: how the instance takes the light (`geometry.wgsl`'s `LIT_*`, which
+/// says what each is). Five bits from [`lit::LIGHTMAP_SCALE_SHIFT`] on hold the power of two of
+/// the lightmap's scale.
+pub mod lit {
+    /// The layers of what no light passes over.
+    pub const LAYERS_ALL: u32 = u32::MAX;
+    pub const RECEIVES_SHADOWS: u32 = 1;
+    pub const LIGHTMAP_ALONE: u32 = 2;
+    pub const LIGHTMAP: u32 = 4;
+    pub const LIGHTMAP_DIRECTIONS: u32 = 8;
+    pub const LIGHTMAP_SCALE_SHIFT: u32 = 8;
+
+    /// The bits of a lightmap's scale, a power of two from 1 to 2^31 (what is not one is the one below it).
+    pub fn lightmap_scale(scale: f32) -> u32 {
+        let power = ((scale.to_bits() >> 23) & 0xff).saturating_sub(127);
+        (if scale > 1.0 { power.min(31) } else { 0 }) << LIGHTMAP_SCALE_SHIFT
+    }
+}
 
 /// The view's values (C7b writes them from the view row, layout revision 8). Matrices are column-major, as the view
 /// row holds them; world positions are origin-relative.
@@ -583,41 +613,35 @@ impl Default for MaterialValues {
     }
 }
 
-/// One instance record, as 36 words: `world`, `prev_world` (column-major, origin-relative), then the geometry flags
-/// (`render/geometryFlags.ts`: bit 0 receives decals, bit 1 planar receiver), the instance's crossfade `fade` as a
-/// float's bits (the instance table's `inst_fade`: |f| the progress in sixteenths, negative for the level coming in,
-/// 0 for none; read by a [`GeometryVariant::FADE`] variant alone), and **the instance's lightmap rectangle** `st`
-/// (ruling R121: the instance table's `inst_st`, xy the scale and zw the offset in the atlas; zeroes for an instance
-/// with none) in the record's last two words, as 16-bit fixed point: word 34 holds x in its low half and y in its
-/// high half, word 35 z and w, each `round(clamp(v, 0, 1) × 65,535)` (WGSL's `pack2x16unorm`, which the template's
-/// `unpack2x16unorm` undoes into `VertexCtx.inst_st`). An atlas rectangle lies in [0, 1]: a value outside is clamped,
-/// one that is not a number is 0. The worst error of a lightmap coordinate `uv2 × scale + offset` (uv2 in [0, 1]) is
-/// half a step of each, 1 / 65,535: 0.0625 of a texel of a 4,096 atlas (`layouts.md`, "The contexts' second half").
-pub fn write_instance(
-    world: &[f32; 16],
-    prev_world: &[f32; 16],
-    flags: u32,
-    fade: f32,
-    st: &[f32; 4],
-    out: &mut [u32; INSTANCE_STRIDE / 4],
-) {
-    for i in 0..16 {
-        out[i] = world[i].to_bits();
-        out[16 + i] = prev_world[i].to_bits();
-    }
-    out[32] = flags;
-    out[33] = fade.to_bits();
-    out[34] = unorm16(st[0]) | (unorm16(st[1]) << 16);
-    out[35] = unorm16(st[2]) | (unorm16(st[3]) << 16);
+/// One instance record's values (`struct Instance`, [`INSTANCE_STRIDE`] bytes). Matrices are column-major and
+/// origin-relative.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InstanceValues<'a> {
+    pub world: &'a [f32; 16],
+    /// The frame before's `world`.
+    pub prev_world: &'a [f32; 16],
+    /// The geometry flags (`render/geometryFlags.ts`: bit 0 receives decals, bit 1 planar receiver).
+    pub flags: u32,
+    /// The crossfade (the instance table's `inst_fade`: |f| the progress in sixteenths, negative for the level coming
+    /// in, 0 for none), read by a [`GeometryVariant::FADE`] variant alone.
+    pub fade: f32,
+    /// The layers the instance is on (`Drawable.layer_mask`): what a light's and a probe's mask is met with.
+    pub layers: u32,
+    /// [`lit`] bits.
+    pub lit: u32,
+    /// The lightmap rectangle (the instance table's `inst_st`: xy the scale, zw the offset in the atlas; zeroes for an
+    /// instance with none), as it is: `VertexCtx.inst_st`.
+    pub lightmap: [f32; 4],
 }
 
-/// `value` as WGSL's `pack2x16unorm` writes one half: `floor(0.5 + 65,535 × clamp(value, 0, 1))`; 0 for a value that
-/// is not a number.
-fn unorm16(value: f32) -> u32 {
-    if value.is_nan() {
-        return 0;
+/// Writes one instance record, as 40 words: the two matrices, the four tags, the rectangle.
+pub fn write_instance(values: &InstanceValues<'_>, out: &mut [u32; INSTANCE_STRIDE / 4]) {
+    for i in 0..16 {
+        out[i] = values.world[i].to_bits();
+        out[16 + i] = values.prev_world[i].to_bits();
     }
-    (0.5 + 65_535.0 * value.clamp(0.0, 1.0)) as u32
+    out[32..36].copy_from_slice(&[values.flags, values.fade.to_bits(), values.layers, values.lit]);
+    out[36..40].copy_from_slice(&values.lightmap.map(f32::to_bits));
 }
 
 /// A target's texel format (WebGPU's names).

@@ -519,7 +519,7 @@ impl<const K: u8> Reader<K> {
             indices,
             vertices: take(scene, name, "vertices", 8 * 12, VERTEX),
             index: take(scene, name, "indices", 16 * 2, INDEX),
-            instances: take(scene, name, "instances", 144, STORAGE),
+            instances: take(scene, name, "instances", 160, STORAGE),
             worlds: take(scene, name, "worlds", 64, STORAGE),
         }
     }

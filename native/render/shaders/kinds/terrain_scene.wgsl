@@ -17,8 +17,9 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
     kind.rest = vertex.position;
     kind.world = vertex.world;
     kind.prev_world = vertex.world;
-    // x: the geometry flags of the terrain's material. y: no crossfade. z, w: no lightmap rectangle.
-    kind.tags = vec4u(terrain_frame[terrain_of((*in).instance) + TERRAIN_GEOMETRY_FLAGS], 0u, 0u, 0u);
+    // x: the geometry flags of the terrain's material. y: no crossfade. z, w: on every layer, taking shadows.
+    kind.tags = vec4u(terrain_frame[terrain_of((*in).instance) + TERRAIN_GEOMETRY_FLAGS], 0u, LIT_LAYERS_ALL,
+        LIT_RECEIVES_SHADOWS);
     return kind;
 }
 

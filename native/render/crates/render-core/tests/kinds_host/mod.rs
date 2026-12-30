@@ -318,7 +318,7 @@ pub const CULLED_CULL_PASS: &str = "culledCull";
 pub const CULLED_PYRAMID_PASS: &str = "culledPyramid";
 pub const CULLED_CULL: &str = "culledCull/kernel/instances";
 pub const CULLED_PYRAMID: &str = "culledPyramid/kernel/depth";
-/// The instance records the cull's buffer has room for (144 bytes each, the scene's instance record).
+/// The instance records the cull's buffer has room for (160 bytes each, the scene's instance record).
 pub const CULLED_ROOM: u64 = 8;
 
 #[derive(Debug, Default)]
@@ -356,7 +356,7 @@ impl Kind for Culled {
                     .graph
                     .add_pass(CULLED_CULL_PASS)
                     .work(PassWork::Compute)
-                    .create_buffer(CULLED_INSTANCES, BufferDecl::array(144, CULLED_ROOM))
+                    .create_buffer(CULLED_INSTANCES, BufferDecl::array(160, CULLED_ROOM))
                     .create_buffer(CULLED_ARGS, BufferDecl::new(20))
                     .storage_write(CULLED_INSTANCES)
                     .storage_write(CULLED_ARGS);
@@ -598,7 +598,7 @@ impl Own {
                 vertices: take("vertices", 8 * 12, VERTEX),
                 indices: take("indices", 6 * 2, INDEX),
                 stream: take("stream", 8 * u64::from(OWN_STREAM_STRIDE), VERTEX),
-                instances: take("instances", 144, STORAGE),
+                instances: take("instances", 160, STORAGE),
                 worlds: take("worlds", 64, STORAGE),
                 fades: take("fades", 16, STORAGE),
                 args: take("args", 64, INDIRECT),

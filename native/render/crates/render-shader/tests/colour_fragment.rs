@@ -208,7 +208,7 @@ fn varying(name: &str, scalars: usize, front: bool) -> Vec<u32> {
         "front" => return vec![u32::from(front)],
         // what no term reads
         "flags" => return vec![0],
-        "current" | "previous" => &[0.0; 4],
+        "lit" => return vec![1, 0],
         other => panic!("{other}: a varying of {scalars} scalars this file has no value for"),
     };
     assert_eq!(floats.len(), scalars, "{name}");

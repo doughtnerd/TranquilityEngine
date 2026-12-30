@@ -30,8 +30,8 @@
 //
 // THE VERTEX CONTRACT HERE. `project` calls `kind_vertex` once, first; with `left_out` true it returns `left_out()`.
 // It reads the struct's `position`, `normal` (NORMAL), `world`, `rest` (HASHED) and `tags.y` (FADE: the crossfade's
-// bits, for `fades[in.instance]`); the slots are shown its `tangent` and its `tags.z`, `tags.w` (`inst_st`) besides.
-// A caster's kind may leave `previous`, `prev_world`, `tangent` and `tags.x`, `tags.z`, `tags.w` at 0. `(*in).uv`
+// bits, for `fades[in.instance]`); the slots are shown its `tangent` and its `lightmap` (`inst_st`) besides.
+// A caster's kind may leave `previous`, `prev_world`, `tangent`, `lightmap` and `tags.x`, `tags.z`, `tags.w` at 0. `(*in).uv`
 // (CUTOUT) is written through the pointer. `kind_bound(in)` gives the struct of a vertex the bound matrix places.
 // WHICH RESULT WINS is one place in `project`, straight after `slots_vertex` (R132): the kind's position and normal.
 // THE HANDEDNESS of a split range is tested on the kind's matrix, after `kind_vertex`. `kind_world()` (KIND_WORLD, the
@@ -231,7 +231,7 @@ fn slots_vertex(in: VertexIn, world: mat4x4f) -> VertexCtx {
 #endif
 #ifdef KIND_CASTER_VERTEX
     vertex.tangent = kind.tangent;
-    vertex.inst_st = vec4f(unpack2x16unorm(kind.tags.z), unpack2x16unorm(kind.tags.w));
+    vertex.inst_st = kind.lightmap;
 #endif
     //@slot vertex.position
     vertex.pos_world = (world * vec4f(vertex.pos_local, 1.0)).xyz;
@@ -262,8 +262,10 @@ struct KindVertex {
     world: mat4x4f,
     // The frame before's `world`.
     prev_world: mat4x4f,
-    // As `Instance.tags`: x the geometry flags, y the crossfade's bits, z and w the lightmap rectangle.
+    // As `Instance.tags`: x the geometry flags, y the crossfade's bits, z the layers, w the `LIT_*` bits.
     tags: vec4u,
+    // As `Instance.lightmap`: the lightmap rectangle.
+    lightmap: vec4f,
     // Nothing is drawn of this vertex's instance: the template returns its empty triangle.
     left_out: bool,
 }

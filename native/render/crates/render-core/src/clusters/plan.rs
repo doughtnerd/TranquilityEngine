@@ -643,7 +643,7 @@ impl Plan {
         if mirrors(world) {
             bits |= INSTANCE_MIRRORED;
         }
-        out[INSTANCE_FLAGS] = bits;
+        out[INSTANCE_FLAGS] = bits | crate::lights::lit_of(flags) << INSTANCE_LIT_SHIFT;
         out[INSTANCE_LAYERS] = layers;
         // where its model's hierarchy starts: the store's to say (the frame's upload writes it over this, and hides
         // an instance whose model the store has not)

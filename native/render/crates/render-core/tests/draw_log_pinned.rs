@@ -100,8 +100,9 @@ use render_shader::geometry::GeometryVariant;
 ///   (`colour/lighting/scene` and `colour/fill/scene`: here none fills), so its 26 writes are 768 bytes where they
 ///   were 1,024 (to `0x9734_528f_f602_b2ab`);
 /// - a view's row holds every lighting input (640 bytes, three times 256 apart, where it was 64): those 26 writes are
-///   2,304 bytes, three views' rows (to `0xe048_6f24_0fb2_de67`).
-const GOLDEN: u64 = 0xe048_6f24_0fb2_de67;
+///   2,304 bytes, three views' rows (to `0xe048_6f24_0fb2_de67`);
+/// - an instance's record is 160 bytes where it was 144: the 26 writes of 30 records are 4,800 bytes, not 4,320.
+const GOLDEN: u64 = 0x0b58_78ed_bc9b_cceb;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).

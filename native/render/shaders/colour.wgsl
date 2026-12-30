@@ -147,6 +147,11 @@ fn colour(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
     p.f90 = surface.f90;
     p.emissive = surface.emissive;
     p.occlusion = 1.0;
+    p.layers = in.lit.x;
+    p.lit = in.lit.y;
+#ifdef LIGHTMAP
+    p.lightmap = in.lightmap;
+#endif
     p.frag = in.position;
     // `getBRDFLookup(NdotV, roughness)` (pbrBlockGeometryInfo 6), the perceptual roughness (pbrBlockReflectivity 156).
     // One level, so the explicit level is the implicit one's value.

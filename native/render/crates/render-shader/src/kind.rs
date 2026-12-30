@@ -56,8 +56,9 @@
 //!     rest: vec3f,         // before the pose: what a hashed cutout hashes
 //!     world: mat4x4f,      // local to world, origin-relative
 //!     prev_world: mat4x4f, // the frame before's `world`
-//!     tags: vec4u,         // as `Instance.tags`: x the geometry flags, y the crossfade's bits, z and w the
-//!                          // lightmap rectangle
+//!     tags: vec4u,         // as `Instance.tags`: x the geometry flags, y the crossfade's bits, z the layers,
+//!                          // w the `LIT_*` bits
+//!     lightmap: vec4f,     // as `Instance.lightmap`: the lightmap rectangle
 //!     left_out: bool,      // nothing is drawn of this vertex's instance: the template returns its empty triangle
 //! }
 //! ```
@@ -79,7 +80,7 @@
 //!   material's code the composer gives the define too ([`Hooks::own_tangent`], read from the chunk): a slot's text
 //!   is resolved apart from the chunks, by the composer's defines.
 //! - A caster reads `position`, `normal`, `world`, `rest` and `tags.y` (the crossfade's bits, under `FADE`); the
-//!   slots are shown `tangent` and `tags.z`, `tags.w` besides. The rest may stay 0 there.
+//!   slots are shown `tangent` and `lightmap` besides. The rest may stay 0 there.
 //! - In a module with vertex code the composer defines `crate::frame::KIND_WORLD` for a kind that fills a vertex
 //!   hook, and the templates declare `fn kind_world() -> mat4x4f`, the matrix of the vertex the slots are shown, for
 //!   code that reads the matrix itself. A kind declares nothing for it.

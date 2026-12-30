@@ -16,6 +16,9 @@
 // pull.
 #define KIND_OWN_TANGENT
 
+// Where an instance's flags hold its `LIT_*` bits (`clusters/layout.rs`, `INSTANCE_LIT_SHIFT`).
+const CLUSTER_LIT_SHIFT: u32 = 8u;
+
 fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
     var kind: KindVertex;
     let pulled = cluster_pull((*in).kind_vertex_index, (*in).instance);
@@ -33,10 +36,10 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
     kind.prev_world = cluster_instances[pulled.instance].previous;
     // x: the bin's geometry flags (its material's), which a mesh's draw reads from its instance's tags. y: no
     // crossfade: a renderer that fades (one of a `LODGroup`) draws plain, so no cluster's instance has one. z, w: the
-    // instance's lightmap rectangle, as a mesh's record packs it (xy the scale, zw the offset; 0: none).
-    let rectangle = cluster_instances[pulled.instance].scale_offset;
-    kind.tags = vec4u(cluster_bin_flags((*in).kind_vertex_index), 0u, pack2x16unorm(rectangle.xy),
-        pack2x16unorm(rectangle.zw));
+    // instance's own layers and `LIT_*` bits.
+    kind.tags = vec4u(cluster_bin_flags((*in).kind_vertex_index), 0u, cluster_instances[pulled.instance].layers,
+        cluster_instances[pulled.instance].flags >> CLUSTER_LIT_SHIFT);
+    kind.lightmap = cluster_instances[pulled.instance].scale_offset;
 #ifdef UV
     (*in).uv = pulled.uv;
 #endif

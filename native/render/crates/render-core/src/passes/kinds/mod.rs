@@ -63,7 +63,7 @@
 //! - **The LOD crossfade.** One pipeline takes one kind's chunks, so a fade that were a kind could not fade a
 //!   skinned mesh or a GPU-culled batch. It is a feature of the templates: a record's variant carries
 //!   `GeometryVariant::FADE` (views) or `caster_key::FADE` (casters), whatever its kind, and the instance's record
-//!   carries the fade ([`ViewPlan::pack_fading`], or the kind's own instance buffer).
+//!   carries the fade ([`ViewPlan::pack_batch`], or the kind's own instance buffer).
 //! - **A mesh's streams** ([`streams`]): one table of slots and locations, bound by the passes from the key's mask.
 
 pub mod arrays;
@@ -110,7 +110,7 @@ pub use data::DataLayout;
 pub use render_shader::geometry::bind::DRAW_TEXTURES;
 pub use render_shader::frame::Shaders;
 pub use render_shader::kind::{Hook, Hooks};
-pub use tables::{CasterTables, Tables};
+pub use tables::{CasterTables, Packing, Tables};
 
 pub use cluster_shadow_cull::ClusterShadowCull;
 pub use clusters_early::ClustersEarly;

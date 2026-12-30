@@ -8,7 +8,7 @@
 //
 // A material's vertex code (ruling R132) is shown the pulled vertex, the cluster's instance's matrix and its lightmap
 // rectangle, as in the scene passes; a displacement moves the shadow no more than the surface. A caster reads no
-// motion, no geometry flags and no crossfade (`tags.y` 0: no cluster's instance fades), so those stay 0.
+// motion, no geometry flags, no light and no crossfade (no cluster's instance fades), so `tags` stays 0.
 //
 // Drawn in the cascades (ruling R133, task D8b4): one indirect draw a shadow bin a shadow view, the early kind's
 // `caster_draws`. A plain directional map and a local light's map or face are no cluster views: there a clustered
@@ -26,8 +26,7 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
     kind.tangent = pulled.tangent;
     kind.rest = pulled.position;
     kind.world = cluster_instances[pulled.instance].world;
-    let rectangle = cluster_instances[pulled.instance].scale_offset;
-    kind.tags = vec4u(0u, 0u, pack2x16unorm(rectangle.xy), pack2x16unorm(rectangle.zw));
+    kind.lightmap = cluster_instances[pulled.instance].scale_offset;
 #ifdef CUTOUT
     (*in).uv = pulled.uv;
 #endif

@@ -8,7 +8,7 @@ use naga::proc::Layouter;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{AddressSpace, Binding, BuiltIn, Module, ShaderStage, TypeInner};
 use render_shader::geometry::{
-    bind, entry, location, varying, write_instance, GeometryVariant, MaterialValues, ViewValues,
+    bind, entry, lit, location, varying, write_instance, GeometryVariant, InstanceValues, MaterialValues, ViewValues,
     INSTANCE_STRIDE, LIBRARY_DEFINE, MATERIAL_BYTES, MATERIAL_TEXTURES, MODULE, SOURCE, TARGETS,
     VIEW_BYTES, VIEW_RECORD_BYTES,
 };
@@ -73,15 +73,15 @@ fn every_variant_composes_and_validates() {
     // Without UV: NORMAL, TWO_SIDED and VERTEX_COLOR, 2^3, times the cutout's three states (none, tested, hashed): 24
     // (no maps). With UV: those and three maps free (24 * 2^3 = 192), times the normal map's four states (none, green
     // up, green down, object space): 768. 24 + 768 = 792. Each with the crossfade and without, with and without the
-    // second UV set and the tangents (task D3′).
-    assert_eq!(count, 2 * 4 * (24 + 768));
+    // tangents (task D3′), and with no second UV set, one, or one and a lightmap.
+    assert_eq!(count, 2 * 2 * 3 * (24 + 768));
 }
 
 #[test]
 fn a_variant_is_canonical() {
-    // A map without UV is dropped; a bit that is no variant's is dropped.
+    // A map without UV is dropped, a lightmap without the second UV set.
     let v =
-        GeometryVariant::new(GeometryVariant::BASE_COLOUR_MAP | GeometryVariant::NORMAL | 0x8000);
+        GeometryVariant::new(GeometryVariant::BASE_COLOUR_MAP | GeometryVariant::NORMAL | GeometryVariant::LIGHTMAP);
     assert_eq!(v.bits(), GeometryVariant::NORMAL);
     let v = GeometryVariant::new(GeometryVariant::UV | GeometryVariant::NORMAL_MAP);
     assert_eq!(v.bits(), GeometryVariant::UV | GeometryVariant::NORMAL_MAP);
@@ -108,7 +108,7 @@ fn a_variant_is_canonical() {
     assert_eq!(V::new(V::UV | V::NORMAL_MAP_OBJECT_SPACE).bits(), V::UV);
     assert_eq!(V::new(V::NORMAL_MAP | V::NORMAL_MAP_OBJECT_SPACE).bits(), 0, "no UV set, no map");
     assert!(V::new(V::CUTOUT | V::ALPHA_HASHED).has(V::ALPHA_HASHED));
-    assert_eq!(GeometryVariant::ALL_BITS, 0x7fff);
+    assert_eq!(GeometryVariant::ALL_BITS, 0xffff);
     // the crossfade stands alone: it needs no other bit and no other bit needs it
     assert!(GeometryVariant::new(GeometryVariant::FADE).has(GeometryVariant::FADE));
     assert_eq!(
@@ -122,17 +122,20 @@ fn a_variant_is_canonical() {
 #[test]
 fn the_bits_once_reserved_have_the_places_kept_for_them() {
     use GeometryVariant as V;
-    // a key keeps sixteen bits for a variant: the fifteen it has (four of them reserved by seam S0h, filled by task
-    // D3′) and one free
+    // a key keeps sixteen bits for a variant, and it has all sixteen (four of them reserved by seam S0h, filled by
+    // task D3′; the last by CM4's S3)
     assert_eq!(V::BITS, 16);
     assert_eq!(
-        [V::NORMAL_MAP_OBJECT_SPACE, V::UV2, V::TANGENT, V::ALPHA_HASHED],
-        [1 << 11, 1 << 12, 1 << 13, 1 << 14]
+        [V::NORMAL_MAP_OBJECT_SPACE, V::UV2, V::TANGENT, V::ALPHA_HASHED, V::LIGHTMAP],
+        [1 << 11, 1 << 12, 1 << 13, 1 << 14, 1 << 15]
     );
-    // reserved, not filled: the variant of the free bit is the variant without it, so no text and no key moves
-    assert_eq!(V::RESERVED, 0x8000);
+    assert_eq!(V::RESERVED, 0);
     let plain = V::new(V::NORMAL | V::UV | V::NORMAL_MAP);
-    assert_eq!(V::new(plain.bits() | 1 << 15), plain);
+    // a lightmap is read at the second UV set, and brings four bindings
+    assert_eq!(V::new(plain.bits() | V::LIGHTMAP), plain);
+    let lightmapped = V::new(plain.bits() | V::UV2 | V::LIGHTMAP);
+    assert!(lightmapped.has(V::LIGHTMAP));
+    assert_eq!(lightmapped.material_bindings() ^ plain.material_bindings(), 0b1111 << 22);
     // UV2 and TANGENT stand alone, needing no other bit
     for bit in [V::UV2, V::TANGENT] {
         assert!(V::new(bit).has(bit) && V::new(plain.bits() | bit).has(bit));
@@ -189,7 +192,8 @@ fn the_object_frame_and_the_hashed_position_ride_their_varyings_within_a_devices
 fn the_geometry_and_the_colour_pass_run_one_text_for_a_hashed_cutout() {
     // A pixel the colour pass kept or cut otherwise than the geometry pass would be a hole (the colour pass tests the
     // depth Equal): from the struct the vertex stage gives to the surface's last line, both passes' modules hold the
-    // same bytes, the hash of the same varying in them.
+    // same bytes, the hash of the same varying in them. (All but the varyings at locations 2 and 3: the geometry pass
+    // writes the motion of the two clip positions, the colour pass what its light reads of the instance.)
     use GeometryVariant as V;
     let colour = "#define GEOMETRY_LIBRARY\n#include <geometry>\n";
     let includes: [(&str, &str); 1] = [(MODULE, SOURCE)];
@@ -197,7 +201,9 @@ fn the_geometry_and_the_colour_pass_run_one_text_for_a_hashed_cutout() {
         let start = text.find("struct VertexOut {").unwrap();
         let surface = start + text[start..].find("fn evaluate_surface(").unwrap();
         let end = surface + text[surface..].find("\n}\n").unwrap();
-        text[start..end].to_owned()
+        let own = ["current", "previous", "out.lit =", " lit: vec2u"];
+        let line = |line: &&str| !line.trim_start().starts_with("//") && !own.iter().any(|own| line.contains(own));
+        text[start..end].lines().filter(line).collect::<Vec<_>>().join("\n")
     };
     for bits in [0, V::UV | V::BASE_COLOUR_MAP, V::UV | V::BASE_COLOUR_MAP | V::FADE | V::NORMAL | V::TWO_SIDED] {
         let variant = V::new(bits | V::CUTOUT | V::ALPHA_HASHED);
@@ -556,24 +562,28 @@ fn the_records_lay_out_as_written() {
     let mut prev = [0f32; 16];
     prev[0] = 2.5;
     let mut written = [0u32; INSTANCE_STRIDE / 4];
-    write_instance(&world, &prev, 3, -0.25, &[0.0; 4], &mut written);
+    let values = InstanceValues {
+        world: &world,
+        prev_world: &prev,
+        flags: 3,
+        fade: -0.25,
+        layers: 0x8000_0001,
+        lit: lit::RECEIVES_SHADOWS | lit::lightmap_scale(8.0),
+        lightmap: [0.25, 1.0, 0.5, 2.0],
+    };
+    write_instance(&values, &mut written);
     let at = |name: &str| floats(instance.iter().find(|(n, _)| n == name).unwrap().1) as usize;
     assert_eq!(f32::from_bits(written[at("world")]), 1.5);
     assert_eq!(f32::from_bits(written[at("prev_world")]), 2.5);
-    // tags: x the geometry flags, y the crossfade as a float's bits, zw the lightmap rectangle (none: 0)
+    // tags: x the geometry flags, y the crossfade as a float's bits, z the layers, w how it takes the light
     assert_eq!(
         written[at("tags")..at("tags") + 4],
-        [3, (-0.25f32).to_bits(), 0, 0]
+        [3, (-0.25f32).to_bits(), 0x8000_0001, 1 | 3 << 8]
     );
-    // the rectangle (R121): pack2x16unorm of xy, then of zw, each half rounded to the nearest 65,535th, clamped
-    write_instance(&world, &prev, 3, 0.0, &[0.25, 1.0, 0.5, 2.0], &mut written);
-    let half = |v: f32| (0.5 + 65_535.0 * v) as u32;
-    assert_eq!(
-        written[at("tags") + 2..at("tags") + 4],
-        [half(0.25) | (65_535 << 16), half(0.5) | (65_535 << 16)]
-    );
-    write_instance(&world, &prev, 3, 0.0, &[-1.0, f32::NAN, 0.0, 1.0], &mut written);
-    assert_eq!(written[at("tags") + 2..at("tags") + 4], [0, 65_535 << 16]);
+    assert_eq!(written[at("lightmap")..at("lightmap") + 4], [0.25f32, 1.0, 0.5, 2.0].map(f32::to_bits));
+    // a scale is a power of two, at least 1 and at most 2^31
+    let powers = [0.0, 1.0, 2.0, 3.0, 1024.0, f32::INFINITY, f32::NAN].map(|scale| lit::lightmap_scale(scale) >> 8);
+    assert_eq!(powers, [0, 0, 1, 1, 10, 31, 0]);
 
     // The storage array's stride is the record's.
     let instances = module

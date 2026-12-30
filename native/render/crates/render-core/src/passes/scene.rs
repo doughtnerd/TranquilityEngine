@@ -24,7 +24,7 @@
 //! when the passes draw.
 //!
 //! **The lists follow the cull.** A drawable the core's cull hides from a view (its `vis_mask` bit clear) is left out,
-//! per instance: only the visible instances of a range are packed into the instance records (the template's 144-byte
+//! per instance: only the visible instances of a range are packed into the instance records (the template's 160-byte
 //! record), so a range is still one instanced draw. A view at or past `CullOut::views` has no bit: every instance of
 //! its lists is drawn.
 //!
@@ -635,21 +635,17 @@ fn write_view(
 }
 
 /// Packs the instances `first..first + count` of the streams that view bit `bit` sees (every one with `bit` 0) into
-/// instance records from `state.instance_count` on, with the geometry flags `flags` and, when `fades`, each
-/// instance's crossfade (`inst_fade`) and, when `lightmapped`, its lightmap rectangle (`inst_st`, ruling R121). Returns
+/// instance records from `state.instance_count` on, as `packing` says. Returns
 /// the first record, how many were packed, and which kinds of handedness they have. An instance the records have no
 /// room for is left out and counted (`SceneState::instances_left_out`, said by [`plan`]): the room is
 /// `Capacities.instances`, which holds every instance the batch stage listed, packed once.
-#[allow(clippy::too_many_arguments)]
 fn pack(
     state: &mut SceneState,
     c: &Tables<'_>,
     first: u32,
     count: u32,
     bit: u32,
-    flags: u32,
-    fades: bool,
-    lightmapped: bool,
+    packing: &kinds::Packing,
 ) -> (u32, u32, u8) {
     const WORDS: usize = INSTANCE_STRIDE / 4;
     let start = state.instance_count;
@@ -676,19 +672,8 @@ fn pack(
         };
         let at = state.instance_count as usize * WORDS;
         let out: &mut [u32; WORDS] = (&mut state.instances[at..at + WORDS]).try_into().unwrap();
-        // the fade is written by the batch stage for a fading batch's ranges alone: 0 (none) for every other
-        let fade = if fades {
-            c.inst_fade.get(entry).copied().unwrap_or(0.0)
-        } else {
-            0.0
-        };
-        // the rectangle likewise, for a lightmapped batch's ranges alone: 0 (none) for every other
-        let st = if lightmapped {
-            c.inst_st.get(entry).copied().unwrap_or([0.0; 4])
-        } else {
-            [0.0; 4]
-        };
-        render_shader::geometry::write_instance(world, &c.inst_prev[entry], flags, fade, &st, out);
+        let row = c.inst_row.get(entry).copied().unwrap_or(0) as usize;
+        render_shader::geometry::write_instance(&c.instance(entry, row, packing), out);
         state.instance_count += 1;
     }
     (start, state.instance_count - start, kinds)
@@ -738,28 +723,20 @@ impl ViewPlan<'_> {
     }
 
     /// Packs the instances `first..first + count` of the batch stage's streams that the view sees into the frame's
-    /// instance records (the template's 144-byte record), with the geometry flags `flags`. Returns the first record,
+    /// instance records (`geometry::InstanceValues`), with the geometry flags `flags` and no crossfade or lightmap. Returns the first record,
     /// how many were packed, and their handedness ([`handed`] bits).
     pub fn pack_range(&mut self, first: u32, count: u32, flags: u32) -> (u32, u32, u8) {
-        pack(self.scene, self.tables, first, count, self.bit, flags, false, false)
+        let packing = kinds::Packing { flags, ..Default::default() };
+        pack(self.scene, self.tables, first, count, self.bit, &packing)
     }
 
-    /// [`Self::pack_range`] for a range of a batch with `batch_flags`: each record carries its instance's crossfade
-    /// where the batch has `batch_flags::FADE` (as [`Self::pack_fading`]) and its lightmap rectangle where it has
-    /// `batch_flags::LIGHTMAP` (the only ranges the batch stage writes `inst_st` for; the record's words 34 and 35,
-    /// read as `VertexCtx.inst_st`, ruling R121).
-    pub fn pack_batch(&mut self, first: u32, count: u32, flags: u32, batch_flags: u16) -> (u32, u32, u8) {
-        let fades = batch_flags & render_abi::tables::batch_flags::FADE != 0;
-        let lightmapped = batch_flags & render_abi::tables::batch_flags::LIGHTMAP != 0;
-        pack(self.scene, self.tables, first, count, self.bit, flags, fades, lightmapped)
-    }
-
-    /// [`Self::pack_range`] for a range of a batch that crossfades (`batch_flags::FADE`, the only ranges the batch
-    /// stage writes `inst_fade` for): each record also carries its instance's fade, which a draw with
-    /// `GeometryVariant::FADE` in its variant dithers by. A kind whose instances are in a buffer of its own writes
-    /// the fade itself (the record's second tag word, `render_shader::geometry::write_instance`).
-    pub fn pack_fading(&mut self, first: u32, count: u32, flags: u32) -> (u32, u32, u8) {
-        pack(self.scene, self.tables, first, count, self.bit, flags, true, false)
+    /// [`Self::pack_range`] for a range of batch `batch`: each record also carries what the batch has
+    /// ([`kinds::Tables::packing`]): its instance's crossfade, which a draw with `GeometryVariant::FADE` in its variant
+    /// dithers by, and its lightmap rectangle. A kind whose instances are in a buffer of its own writes them itself
+    /// ([`kinds::Tables::instance`]).
+    pub fn pack_batch(&mut self, first: u32, count: u32, flags: u32, batch: u32) -> (u32, u32, u8) {
+        let packing = self.tables.packing(batch as usize, flags);
+        pack(self.scene, self.tables, first, count, self.bit, &packing)
     }
 
     /// Adds a draw of the view, after those added so far; its material row's record is written for the frame. False
@@ -857,7 +834,7 @@ pub fn plan<K: Kinds>(
         // another device: what it has room for is known when the shared layouts are made on it
         state.shapes.lose();
     }
-    plan_shapes(state, kinds);
+    plan_shapes(state, kinds, frame);
     let results = &mut frame.results;
     results.push_short(short::VIEW_DRAWS, state.draws_left_out);
     results.push_short(short::VIEW_INSTANCES, state.instances_left_out);
@@ -867,7 +844,21 @@ pub fn plan<K: Kinds>(
 /// draw as planned and of its fallback (the key beside a fading draw differs in nothing group 1 states). A draw
 /// whose textures the device has no room for is marked, counted and named to the kinds. Allocates nothing on a
 /// frame of keys met before.
-fn plan_shapes<K: Kinds>(state: &mut SceneState, kinds: &mut K) {
+///
+/// **A lightmap no device's room is left for** beside the maps its material names is not bound: the draw is one
+/// without [`GeometryVariant::LIGHTMAP`], from its first frame on (the maps named, not those loaded, so its key does not
+/// change as they load). A device at the floor of 16 sampled textures a stage binds the frame's 11 and 5 more.
+fn plan_shapes<K: Kinds>(state: &mut SceneState, kinds: &mut K, frame: &FrameContext) {
+    let materials = frame.scene.materials();
+    // SAFETY: as [`plan`]'s tables: read between the frame's `plan` and its last pass, which write none.
+    let named = unsafe {
+        [
+            materials.column(Material::base_color_texture),
+            materials.column(Material::normal_texture),
+            materials.column(Material::metal_rough_texture),
+            materials.column(Material::emissive_texture),
+        ]
+    };
     let mut last: Option<(shader_key::Of, u32)> = None;
     let mut asked = [Shape::default(); 2];
     let (mut refusals, mut refused) = (0, None);
@@ -880,6 +871,14 @@ fn plan_shapes<K: Kinds>(state: &mut SceneState, kinds: &mut K) {
         };
         last = Some((of, own));
         state.draw_own[at] = own;
+        if record.variant & GeometryVariant::LIGHTMAP != 0 {
+            let names = |texture: usize| named[texture].get(record.material as usize).is_some_and(|&handle| handle != 0);
+            let maps = (0..named.len()).fold(0, |maps, texture| maps | u8::from(names(texture)) << texture);
+            if !state.shapes.fits(Shape::of(variant_of(record.variant, maps), own)) {
+                state.draws[at].variant &= !GeometryVariant::LIGHTMAP;
+            }
+        }
+        let record = &state.draws[at];
         for (maps, asked) in [record.maps, record.required].into_iter().zip(&mut asked) {
             let shape = Shape::of(variant_of(record.variant, maps), own);
             if *asked == shape {

@@ -104,6 +104,13 @@ struct LitPoint {
     emissive: vec3f,
     // What the material itself keeps of the indirect light (an occlusion map's; 1: the core reads none yet).
     occlusion: f32,
+    // The layers the instance is on, and its `LIT_*` bits (`geometry.wgsl`).
+    layers: u32,
+    lit: u32,
+#ifdef LIGHTMAP
+    // Where the pixel is in its lightmap (read while `lit` has LIT_LIGHTMAP).
+    lightmap: vec2f,
+#endif
     // The fragment's position: xy the pixel in the view's target, z its depth.
     frag: vec4f,
 }

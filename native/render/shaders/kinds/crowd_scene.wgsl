@@ -26,10 +26,10 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
     kind.world = crowd_turn(crowd_yaw(corner, false), crowd_vec3(corner.agent + CROWD_AGENT_POSITION));
     kind.prev_world = crowd_turn(crowd_yaw(corner, true), crowd_vec3(corner.agent + CROWD_AGENT_BEFORE));
     // x: the bin's geometry flags (its material's), which a mesh's draw reads from its instance's tags. y: no
-    // crossfade, a crowd's tiers switch. z, w: no lightmap rectangle, no agent is lightmapped. (With an object-space
+    // crossfade, a crowd's tiers switch. z, w: an agent is on every layer, and takes shadows. (With an object-space
     // normal map the frame the template makes of `world` is the agent's turn; the map is of the bind pose, so what a
     // joint turns is not in it, as on a skinned mesh.)
-    kind.tags = vec4u(crowd_bin_flags((*in).kind_vertex_index), 0u, 0u, 0u);
+    kind.tags = vec4u(crowd_bin_flags((*in).kind_vertex_index), 0u, LIT_LAYERS_ALL, LIT_RECEIVES_SHADOWS);
 #ifdef UV
     (*in).uv = crowd_uv(corner);
 #endif

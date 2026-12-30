@@ -82,7 +82,7 @@ fn under_a_kind_of_its_own_records_no_varying_is_made_from_the_bound_instance() 
                 // the template's instance is the kind's, and the entry points hand `project` a side, not an instance
                 let project = function(&text, "project");
                 assert!(project.contains("let kind = kind_vertex(&in);"), "{what}");
-                assert!(project.contains("let instance = Instance(kind.world, kind.prev_world, kind.tags);"), "{what}");
+                assert!(project.contains("let instance = Instance(kind.world, kind.prev_world, kind.tags, kind.lightmap);"), "{what}");
                 for entry in ["vertex_all", "vertex_plain", "vertex_mirrored"] {
                     assert!(!function(&text, entry).contains("instance"), "{what}: {entry}");
                 }
@@ -105,8 +105,8 @@ fn under_a_kind_of_its_own_records_no_varying_is_made_from_the_bound_instance() 
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The one member of the vertex context the template fills from the instance's tags: the lightmap's rectangle. It is
-/// the kind's own statement (`KindVertex.tags`, z and w), read once, before any slot, and nothing zeroes it
+/// The one member of the vertex context the template fills from the instance's record: the lightmap's rectangle. It is
+/// the kind's own statement (`KindVertex.lightmap`), read once, before any slot, and nothing zeroes it
 /// afterwards: a cluster hands its instance's rectangle, a crowd says it has none.
 #[test]
 fn a_materials_vertex_code_sees_the_lightmap_rectangle_its_kind_hands() {
@@ -124,17 +124,18 @@ fn a_materials_vertex_code_sees_the_lightmap_rectangle_its_kind_hands() {
             check(&text).unwrap_or_else(|e| panic!("{what}: {e}"));
             let slots = function(&text, "slots_vertex");
             let at = |call: &str| slots.find(call).unwrap_or_else(|| panic!("{what}: {call}"));
-            let filled = "vertex.inst_st = vec4f(unpack2x16unorm(instance.tags.z), unpack2x16unorm(instance.tags.w));";
+            let filled = "vertex.inst_st = instance.lightmap;";
             assert!(at(filled) < at("ember__vertex_position(&vertex);"), "{what}");
-            // filled once, from the kind's tags: no statement of a kind's stands in the slots any more
+            // filled once, from the kind's struct: no statement of a kind's stands in the slots any more
             assert_eq!(text.matches("inst_st = ").count(), 1, "{what}: the rectangle is written again");
             assert!(!text.contains("myco_kind__"), "{what}");
             let own = function(&text, "kind_vertex");
             if kind == "clusters" {
-                assert!(own.contains("let rectangle = cluster_instances[pulled.instance].scale_offset;"), "{what}");
-                assert!(own.contains("pack2x16unorm(rectangle.xy)") && own.contains("pack2x16unorm(rectangle.zw));"), "{what}");
+                assert!(own.contains("kind.lightmap = cluster_instances[pulled.instance].scale_offset;"), "{what}");
+                assert!(own.contains("0u, cluster_instances[pulled.instance].layers,"), "{what}: its layers");
             } else {
-                assert!(own.contains("kind.tags = vec4u(crowd_bin_flags((*in).kind_vertex_index), 0u, 0u, 0u);"), "{what}");
+                assert!(!own.contains("kind.lightmap"), "{what}");
+                assert!(own.contains("0u, LIT_LAYERS_ALL, LIT_RECEIVES_SHADOWS);"), "{what}");
             }
         }
     }

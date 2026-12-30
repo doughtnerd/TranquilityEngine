@@ -3088,7 +3088,7 @@ above holds for the other three. No draw sets either yet (the mesh kind's part B
 | `VertexCtx.uv2` | `vec2f` | vertex location 5 (`UV2`), varying 9 | `uv` |
 | `VertexCtx.tangent` | `vec4f` | vertex location 4 (`TANGENT`), object space, w the handedness | `vec4f(0)` |
 | `VertexCtx.own0`, `own1` | `vec4f` | written by code at `vertex.end` or before; varyings 11 and 12 | not declared |
-| `VertexCtx.inst_st` | `vec4f` | the instance record's tags zw (below) | 0 |
+| `VertexCtx.inst_st` | `vec4f` | the instance record's `lightmap` (below) | 0 |
 | `SurfaceCtx.uv2` | `vec2f` | varying 9 | `uv` |
 | `SurfaceCtx.tangent` | `vec4f` | varying 10: world space, unit length (0 stays 0), w ±1 | `vec4f(0)` |
 | `SurfaceCtx.own0`, `own1` | `vec4f` | varyings 11 and 12, read from `fragment.begin` on | not declared |
@@ -3111,12 +3111,10 @@ casters' hybrid resolver never takes it.
 `time: f32` and byte 232 `size: vec2f`, under `SLOTS` alone. `ViewValues` gains `time` and `size`;
 `passes/scene.rs` writes them for each geometry view.
 
-**The lightmap rectangle** (`inst_st`, the instance table's column, xy the scale and zw the offset) rides the
-instance record's words 34 and 35 (tags zw), which were 0: word 34 is `pack2x16unorm(st.xy)`, word 35
-`pack2x16unorm(st.zw)`, each half `floor(0.5 + 65,535 × clamp(v, 0, 1))`, a NaN 0
-(`render_shader::geometry::write_instance`). The template's vertex slots read `unpack2x16unorm` of each. A step is
-1 / 65,535; rounding to the nearest step errs by half of one, so a lightmap coordinate `uv2 × scale + offset` (uv2
-in [0, 1]) errs by at most 1 / 65,535: **0.0625 of a texel of a 4,096 atlas**. The scene's packer writes it for the
+**The lightmap rectangle** (`inst_st`, the instance table's column, xy the scale and zw the offset) is the
+instance record's last vector (`Instance.lightmap`, `render_shader::geometry::InstanceValues`), as the floats it is
+given as: seam S3 of milestone CM4 made the record 160 bytes (section 27; ruling R166), and R121's two words of
+16-bit fixed point, with their half step, are gone. The scene's packer writes it for the
 ranges of a batch with `batch_flags::LIGHTMAP` alone (`ViewPlan::pack_batch`), 0 for every other.
 
 **The casters** declare the streams' inputs at 4 and 5 under `SLOTS` and their key's `ATTRIBUTES` (D5a sets it),
@@ -3159,7 +3157,8 @@ eye's caustic; the cornea's coat (`clearcoatNormal`, `clearcoatRadiance`); and s
 
 ### The reserved variants filled
 
-Task D3′, part B. `GeometryVariant::ALL_BITS` is `0x7fff` and `RESERVED` is bit 15 alone. The mesh kind
+Task D3′, part B. `GeometryVariant::ALL_BITS` was then `0x7fff` and `RESERVED` bit 15 alone, which CM4's
+S3 filled (`LIGHTMAP`, section 27). The mesh kind
 (`kinds/mesh.rs`, the first to) sets them, from the mesh's own row and the material's; no table gains a column.
 
 | Bit | Set for a draw when | What the shader does |
@@ -4032,7 +4031,8 @@ struct KindVertex {
     rest: vec3f,         // before the pose: what a hashed cutout hashes
     world: mat4x4f,      // local to world, origin-relative
     prev_world: mat4x4f, // the frame before's `world`
-    tags: vec4u,         // as `Instance.tags`: x the geometry flags, y the crossfade's bits, z and w the lightmap rectangle
+    tags: vec4u,         // as `Instance.tags`: x the geometry flags, y the crossfade's bits, z the layers, w the LIT_* bits
+    lightmap: vec4f,     // as `Instance.lightmap`: the lightmap rectangle
     left_out: bool,      // nothing is drawn of this vertex's instance: the template returns its empty triangle
 }
 fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex
@@ -4055,7 +4055,7 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex
   `frame.rs`), and each kind's `*_slots.wgsl`.
 - **What the template does with it.** Under a kind's define it reads the struct wherever it reads
   `instances[in.instance]` today (in a caster: `worlds[in.instance]`), fills the slots' context from it
-  (`pos_local`, `normal`, `tangent`, `inst_st` from `tags.zw`), and writes every built-in varying from the slots'
+  (`pos_local`, `normal`, `tangent`, `inst_st` from `lightmap`), and writes every built-in varying from the slots'
   result: the kind's `kind_varyings` keeps only the kind's own varyings. `vertex.prev_world` is made as it is now:
   `prev_world × (previous + (pos_local − position))`, so what a slot adds to the position it adds to the previous
   one too. `left_out` true: `project` returns the template's `left_out()` and runs no slot.
@@ -4096,17 +4096,17 @@ file speaks of `kind_hashed`, `kind_caster_vertex`, a `kind_world` a kind declar
   neither.
 - **`kind_bound(in: VertexIn) -> KindVertex`** is the templates' own: the struct of a vertex the bound instance
   places (the mesh's position, normal and tangent; `previous` and `rest` the position; `world`, `prev_world` and
-  `tags` of `instances[in.instance]`; in a caster `worlds[in.instance]`, and `tags.y` the bits of
+  `tags` and `lightmap` of `instances[in.instance]`; in a caster `worlds[in.instance]`, and `tags.y` the bits of
   `fades[in.instance]` under FADE). A kind that moves a mesh's vertex starts there
   (`var kind = kind_bound(*in); kind.position = ...; return kind;`). It is the only place a template reads the
   bound instance under a kind, so a kind that places its own records (it never calls it) draws nothing of it.
 - **What the template does, in order.** `project(vertex, side)`: `var in = vertex; let kind = kind_vertex(&in);`
   then the left-out test (with the handedness, below), then `in.position = kind.position`, `in.normal =
-  kind.normal`, and the instance every later line reads: `Instance(kind.world, kind.prev_world, kind.tags)` in the
+  kind.normal`, and the instance every later line reads: `Instance(kind.world, kind.prev_world, kind.tags, kind.lightmap)` in the
   scene passes, `let world = kind.world;` in a caster. From there the lines are a plain mesh's but for
   `kind.previous` (motion), `kind.rest` (`hashed_position`, scene passes and casters), `kind.tangent` (the slots'
-  `vertex.tangent` and the `tangent` varying) and, in a caster, `kind.tags` (`inst_st` from z and w, the crossfade
-  from y).
+  `vertex.tangent` and the `tangent` varying) and, in a caster, `kind.lightmap` (`inst_st`) and
+  `kind.tags.y` (the crossfade).
 - **The handedness (decided here).** Under a kind the three entry points call `project(in, SIDE_ALL)`,
   `project(in, SIDE_PLAIN)` and `project(in, SIDE_MIRRORED)` and read no matrix; `project` leaves a vertex out when
   `kind.left_out`, or when the side is not `SIDE_ALL` and `handedness(kind.world) < 0` is not what the side draws.
@@ -4138,12 +4138,13 @@ file speaks of `kind_hashed`, `kind_caster_vertex`, a `kind_world` a kind declar
   hands its own with no stream bound. A caster has no tangent varying.
 - **What the two kinds hand today.** Clusters: the pulled position, normal and stored tangent (`STREAM_TANGENT`:
   octahedral, the bitangent's sign in `TANGENT_SIGN_BIT`; 0 for a block without), `previous` and `rest` the
-  position, their own instance's `world` and `previous` matrices, and `tags` = the bin's geometry flags, 0, and the
-  instance record's `scale_offset` packed as a mesh's `inst_st` is (`INSTANCE_SCALE_OFFSET`, which the plan writes
+  position, their own instance's `world` and `previous` matrices, `tags` = the bin's geometry flags, 0, the
+  instance's layers and its LIT_* bits (its flags from `INSTANCE_LIT_SHIFT` on), and `lightmap` = the instance
+  record's `scale_offset` (`INSTANCE_SCALE_OFFSET`, which the plan writes
   0, "none", until CM4's K12 writes a baked instance's rectangle there). Crowds: the posed position and normal,
   `previous` the pose of the frame before, `rest` the vertex before its pose (a card: its corner), `world` and
-  `prev_world` the agent's turn and place now and before, `tags` = the bin's geometry flags and zeroes (a crowd has
-  no lightmap), and the tangent of the skinned tiers alone: the model's, from the bake (`BAKE_PART_TANGENT`, a part
+  `prev_world` the agent's turn and place now and before, `tags` = the bin's geometry flags, 0, every layer, and
+  that it takes shadows (a crowd has no lightmap), and the tangent of the skinned tiers alone: the model's, from the bake (`BAKE_PART_TANGENT`, a part
   record's word 7: where in a vertex's words the four tangent words are, 0 for none; `frame/crowdBake.ts` writes
   them from `ModelMesh.tangents`), turned by the joints as the normal is. A vertex animation's texel is a position
   and a normal (`.crowdvat`), so that tier and the cards hand 0.
@@ -4252,13 +4253,13 @@ constants and structs to them.
 |---|---|---|
 | `instanceCull.views` | a block a view: the pyramid's clip matrix, the shift, the growth, the flags, the view's place in the pyramid, near and the unprojection, its items and draws, its counter slot | 36 words, 256 B apart |
 | `instanceCull.items` | an instance of a region: its box, its region (bit 31: tested), its record | 8 words |
-| `instanceCull.records` | the instance records given (`render_shader::geometry::write_instance`: world, previous, flags, crossfade, lightmap rectangle) | 36 words (144 B) |
+| `instanceCull.records` | the instance records given (`render_shader::geometry::write_instance`: world, previous, flags, crossfade, layers, LIT_* bits, lightmap rectangle) | 40 words (160 B) |
 | `instanceCull.regions` | a range of a view with one value of the geometry flags: its first record, its instances, the count kept | 4 words |
-| `instanceCull.culled` | the records kept, compacted region by region | 36 words |
+| `instanceCull.culled` | the records kept, compacted region by region | 40 words |
 | `instanceCull.args` | a draw: the five indirect arguments, then its region and its triangles an instance | 8 words (32 B) |
 | `instanceCull.counters` | a view's slot: tested, culled, triangles, kept; read back two frames in flight | 4 words |
 
-A **region** starts at a multiple of 16 records (`REGION_ALIGN`): 16 × 144 B is 2304 B, a multiple of 256, so a
+A **region** starts at a multiple of 16 records (`REGION_ALIGN`): 16 × 160 B is 2560 B, a multiple of 256, so a
 region can be bound at its first record. A range whose instances are of both handednesses is one region drawn
 twice (the mesh kinds' mirrored split, by the shader's own test); a multi-material batch whose submeshes differ in
 the geometry flags packs one region for each value. The compacted record is the record given, whole: the crossfade,
@@ -4278,7 +4279,7 @@ drawn whole and direct, and counted (`left_whole`): never cut short.
 The device draws an indirect draw's instances from 0 (WebGPU's `indirect-first-instance` is optional and the core
 does not ask for it, `render-device/src/lib.rs`). A culled draw's records are its region of `instanceCull.culled`,
 which starts at `first` records. So the scene passes bind, for each record whose call is indirect and whose
-instances are `Instances::Buffers`: **group 2's instance entry from `first × 144` bytes to the buffer's end** (a
+instances are `Instances::Buffers`: **group 2's instance entry from `first × 160` bytes to the buffer's end** (a
 length of 0; ruling R148, `passes/scene.rs`, `region_of`; the geometry pass and the colour pass both draw through
 `scene::ready`). The draw reads as many records as its indirect arguments say, which the kernel writes and are at
 most the region's: the binding's length adds nothing the draw reads, and left out of the group's key it lets a
@@ -4305,7 +4306,7 @@ slot for each place a region can start at in a frame's most records (`instance_c
 32 bytes, and its other columns), which is 69 bytes a record of `Capacities.instances` (every list's room, the
 shadow lists' too) and of the regions' padding: 0.5 MB for 4,096 instances and 256 ranges, 3.2 MB for 16,384 and
 2,048, 8.7 MB for 65,536 and 4,096 or more ranges; held whether the frames cull on the GPU or not, beside the plan's
-own 144 bytes a record. A table of its own for these groups (a buffer, an offset and a group: 24 bytes a place)
+own 160 bytes a record. A table of its own for these groups (a buffer, an offset and a group: 24 bytes a place)
 would cost a fortieth; it is not built.
 
 **Measured** on the null device (`tests/instance_cull_turn.rs`): 600 culled batches of 1 to 37 instances on a ring,

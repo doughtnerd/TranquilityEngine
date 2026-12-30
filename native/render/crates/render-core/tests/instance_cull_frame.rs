@@ -20,7 +20,7 @@ use render_core::passes::kinds::{BuiltIn, InstanceCull, Kinds};
 use render_core::Status;
 use render_device::{BindingResource, BufferId};
 use render_null::{DrawLog, DrawRecord, MadeKind};
-use render_shader::geometry::write_instance;
+use render_shader::geometry::{lit, write_instance, InstanceValues};
 
 const CULLED_BATCH: u16 = batch_flags::LIVE | batch_flags::THIN | batch_flags::GPU_CULLED;
 /// Frames until every pipeline of the scene and the kernel's are made, and its counters were read back.
@@ -216,10 +216,15 @@ fn draws_of<'a>(log: &'a DrawLog, label: &'a str) -> Vec<&'a DrawRecord> {
         .collect()
 }
 
+/// What the drawables of these scenes are to the light.
+const LAYERS: u32 = lit::LAYERS_ALL;
+const LIT: u32 = 0;
+
 /// The record `write_instance` makes of a still instance at `world`.
-fn record(world: &[f32; 16], flags: u32, fade: f32, st: [f32; 4]) -> Vec<u32> {
+fn record(world: &[f32; 16], flags: u32, fade: f32, lightmap: [f32; 4]) -> Vec<u32> {
     let mut out = [0u32; INSTANCE_WORDS];
-    write_instance(world, world, flags, fade, &st, &mut out);
+    let values = InstanceValues { world, prev_world: world, flags, fade, layers: LAYERS, lit: LIT, lightmap };
+    write_instance(&values, &mut out);
     out.to_vec()
 }
 
@@ -505,7 +510,7 @@ fn the_records_keep_each_instances_crossfade_and_lightmap_rectangle() {
         let matrix = world.world_of(drawable);
         let expected = record(&matrix, 0, -5.0, st);
         assert_eq!(expected[33], (-5.0f32).to_bits());
-        assert_ne!((expected[34], expected[35]), (0, 0));
+        assert_ne!(expected[36..40], [0; 4]);
         assert_eq!(records[at * INSTANCE_WORDS..][..INSTANCE_WORDS], expected, "record {at}");
     }
     assert_eq!(draws_of(&frame.log, GEOMETRY).iter().filter(|draw| draw.indirect.is_some()).count(), 1);

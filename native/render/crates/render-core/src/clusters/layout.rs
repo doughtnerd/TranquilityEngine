@@ -91,6 +91,8 @@ pub const INSTANCE_MIRRORED: u32 = 8;
 /// frames, or one that always moves), so a cascade's still view and its moving view split the clusters' casters
 /// exactly as its still and moving passes split the plain ones ([`VIEW_CASTERS`]).
 pub const INSTANCE_MOVING: u32 = 16;
+/// From this bit on, how the instance takes the light (`render_shader::geometry::lit`), for its draws alone.
+pub const INSTANCE_LIT_SHIFT: u32 = 8;
 
 /// The bin map: an instance's surface `s` draws in bin `map[first_bin + s][set]`, [`NONE`] for none.
 pub const BIN_MAP_WORDS: usize = 2;
