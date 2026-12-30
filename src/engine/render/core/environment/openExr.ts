@@ -1,11 +1,11 @@
 /**
  * @internal An OpenEXR `.exr` panorama read (task D13a): a file of one image of scan lines, its red, green and blue
- * (or its luminance `Y` alone, as grey) half floats or floats, stored plain or compressed by RLE, ZIPS or ZIP. Its
- * image is its data window, as Babylon reads it (`@babylonjs/core/Materials/Textures/Loaders/EXR`).
+ * (or its luminance `Y` alone, as grey) half floats or floats, stored plain or compressed by RLE, ZIPS, ZIP, PIZ
+ * (`exrPiz.ts`) or PXR24. Its image is its data window, as Babylon reads it
+ * (`@babylonjs/core/Materials/Textures/Loaders/EXR`).
  *
- * **Refused by name:** PIZ, PXR24, B44, B44A, DWAA, DWAB and HTJ2K (the engine has no decoder of its own for them;
- * save the file with ZIP), tiles, deep images, files of several parts, channels stored at a part of the size, and
- * integer colours.
+ * **Refused by name:** B44, B44A, DWAA, DWAB and HTJ2K, tiles, deep images and files of several parts, none of which
+ * Babylon reads; channels stored at a part of the size, and integer colours.
  *
  * A hostile file: every number read is checked against the file's length, and the image's sizes against
  * {@link checkSides}, before anything is made of them; a block's size is the header's and is at most
@@ -16,16 +16,17 @@
  * ZIP is unpacked by the platform (`DecompressionStream`), as `core/png.ts` does.
  */
 import { fromHalf } from "../../probeVolume/halfFloat";
+import { unpackPiz } from "./exrPiz";
 import { checkSides, panorama, panoramaRows, type LightImage } from "./lightImage";
 
 const MAGIC = 20000630;
 /** Bits of the version field: what the file is besides a plain image of scan lines. */
 const LONG_NAMES = 0x400, TILED = 0x200, DEEP = 0x800, PARTS = 0x1000;
-const HALF = 1, FLOAT = 2;
+const UINT = 0, HALF = 1, FLOAT = 2;
 /** By compression code: its name, and the rows of a block (0: not read here). */
-const COMPRESSIONS: readonly (readonly [string, number])[] = [["none", 1], ["RLE", 1], ["ZIPS", 1], ["ZIP", 16], ["PIZ", 0], ["PXR24", 0], ["B44", 0], ["B44A", 0], ["DWAA", 0], ["DWAB", 0], ["HTJ2K", 0], ["HTJ2K", 0]];
-const NONE = 0, RLE = 1;
-/** The most a block may hold unpacked: 16 rows of the largest width with 32 float channels. */
+const COMPRESSIONS: readonly (readonly [string, number])[] = [["none", 1], ["RLE", 1], ["ZIPS", 1], ["ZIP", 16], ["PIZ", 32], ["PXR24", 16], ["B44", 0], ["B44A", 0], ["DWAA", 0], ["DWAB", 0], ["HTJ2K", 0], ["HTJ2K", 0]];
+const NONE = 0, RLE = 1, PIZ = 4, PXR24 = 5;
+/** The most a block may hold unpacked: 32 rows of the largest width with 16 float channels. */
 const BLOCK_MOST = 64 * 1024 * 1024;
 
 interface Channel {
@@ -177,6 +178,26 @@ function unfold(bytes: Uint8Array): Uint8Array {
   return out;
 }
 
+/** PXR24's rows: each channel's texels as the differences from the last one, a plane a byte, the highest first; a float keeps its upper 24 bits. */
+async function pxr24(packed: Uint8Array, width: number, rows: number, channels: readonly Channel[], line: number): Promise<Uint8Array> {
+  const planes = channels.map(({ type }) => (type === UINT ? 4 : type === HALF ? 2 : 3));
+  const bytes = await inflate(packed, width * rows * planes.reduce((sum, n) => sum + n, 0)), out = new Uint8Array(line * rows);
+  let at = 0;
+  for (let y = 0; y < rows; y++) {
+    channels.forEach((channel, c) => {
+      const high = planes[c]!, size = channel.bytes;
+      for (let x = 0, value = 0; x < width; x++, at++) {
+        let by = 0;
+        for (let p = 0; p < high; p++) by = (by << 8) | bytes[at + p * width]!;
+        value = (value + (channel.type === FLOAT ? by << 8 : by)) | 0;
+        for (let b = 0, to = y * line + channel.before * width + x * size; b < size; b++) out[to + b] = value >> (b * 8);
+      }
+      at += (high - 1) * width;
+    });
+  }
+  return out;
+}
+
 /** Reads a `.exr` file; throws with why when it can't. */
 export async function readOpenExr(bytes: Uint8Array): Promise<LightImage> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -198,7 +219,9 @@ export async function readOpenExr(bytes: Uint8Array): Promise<LightImage> {
     // (a block that packing would make no smaller is stored as it is)
     if (length < size) {
       if (compression === NONE) throw new Error("a block holds less than its rows");
-      block = unfold(compression === RLE ? runs(block, size) : await inflate(block, size));
+      if (compression === PIZ) block = unpackPiz(block, width, count, channels.map((c) => c.bytes / 2));
+      else if (compression === PXR24) block = await pxr24(block, width, count, channels, line);
+      else block = unfold(compression === RLE ? runs(block, size) : await inflate(block, size));
     }
     const data = new DataView(block.buffer, block.byteOffset, size);
     for (let r = 0; r < count; r++) {

@@ -141,7 +141,7 @@ describe("readOpenExr", () => {
 
   it("refuses what it doesn't read, by name", async () => {
     const cases: [Exr, string][] = [
-      ...(["PIZ", "PXR24", "B44", "B44A", "DWAA", "DWAB"] as const).map((n, i): [Exr, string] => [{ compression: 4 + i }, n]),
+      ...(["B44", "B44A", "DWAA", "DWAB", "HTJ2K"] as const).map((n, i): [Exr, string] => [{ compression: 6 + i }, n]),
       [{ compression: 77 }, "method 77"],
       [{ version: 2 | 0x200 }, "tiles"],
       [{ version: 2 | 0x800 }, "deep"],

@@ -5,10 +5,12 @@
 // `tests/environment.rs` hold it to them): the formulas here are those, written again.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { inflateSync } from "node:zlib";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CubeMapToSphericalPolynomialTools } from "@babylonjs/core/Misc/HighDynamicRange/cubemapToSphericalPolynomial.js";
 import { PanoramaToCubeMapTools } from "@babylonjs/core/Misc/HighDynamicRange/panoramaToCubemap.js";
 import { RGBE_ReadHeader, RGBE_ReadPixels } from "@babylonjs/core/Misc/HighDynamicRange/hdr.js";
+import { Tools } from "@babylonjs/core/Misc/tools.js";
 import { ReadExrDataAsync } from "@babylonjs/core/Materials/Textures/Loaders/exrTextureLoader.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { srgbToLinear } from "../core/colorSpace";
@@ -19,7 +21,7 @@ import type { LightImage } from "../render/core/environment/lightImage";
 import { readEnv } from "../render/core/environment/cubeFiles";
 import { readOpenExr } from "../render/core/environment/openExr";
 import { readRadianceHdr } from "../render/core/environment/radianceHdr";
-import { fromHalf } from "../render/probeVolume/halfFloat";
+import { fromHalf, toHalf } from "../render/probeVolume/halfFloat";
 import { studioRadiance } from "../render/studioRoom";
 import { Assets } from "../scene/Assets";
 
@@ -60,6 +62,56 @@ describe("the readers of an Environment's map", () => {
     // (Babylon keeps an .exr's rows bottom first)
     const { width, height } = info, turned = Array.from({ length: height }, (_, y) => [...data!.subarray((height - 1 - y) * width * 4, (height - y) * width * 4)]).flat();
     expect(texelsOf(ours)).toEqual(turned.filter((_, i) => i % 4 !== 3));
+  });
+
+  // The files of fixtures/exr were written by OpenEXR's own library (3.5.5, from Python): smooth light with noise and a
+  // lamp of 900, in blocks that end in a part of one. The PIZ float one has more than 2^14 words, whose wavelet is
+  // another; the mixed ones have A, B and R in halves, G in floats and whole numbers "id".
+  it("read OpenEXR's own PIZ and PXR24 files as Babylon does, texel for texel, in halves and floats", async () => {
+    // Babylon's PXR24 has its inflate from a script it loads
+    vi.spyOn(Tools, "LoadScriptAsync").mockResolvedValue(undefined);
+    vi.stubGlobal("fflate", { unzlibSync: (packed: Uint8Array) => new Uint8Array(inflateSync(packed)) });
+    for (const name of ["piz-half", "piz-float", "pxr24-half", "pxr24-float"]) {
+      const bytes = file(`src/engine/tests/fixtures/exr/${name}.exr`), ours = await readOpenExr(bytes);
+      const { data, width, height } = await ReadExrDataAsync(bytes.slice().buffer);
+      expect([ours.width, ours.height], name).toEqual([width, height]);
+      const theirs = Array.from({ length: height }, (_, y) => [...data!.subarray((height - 1 - y) * width * 4, (height - y) * width * 4)]).flat();
+      expect(Math.max(...theirs), name).toBeGreaterThan(2000); // (the lamp: a reader that gave up gives nothing)
+      expect([...ours.levels[0]![0]!], name).toEqual(theirs.map(toHalf));
+    }
+  });
+
+  it("read PIZ and PXR24 of mixed channels, which Babylon reads wrong, as the same image in ZIP", async () => {
+    const read = async (name: string): Promise<number[]> => texelsOf(await readOpenExr(file(`src/engine/tests/fixtures/exr/${name}.exr`)));
+    const zip = await read("zip-mixed"), pxr24 = await read("pxr24-mixed");
+    expect(Math.max(...zip)).toBeGreaterThan(2000);
+    expect(await read("piz-mixed")).toEqual(zip);
+    // (a float loses its lowest byte in PXR24: at most a half's last place, once it is one)
+    pxr24.forEach((v, i) => (i % 3 === 1 ? expect(Math.abs(v - zip[i]!)).toBeLessThanOrEqual(zip[i]! * 2 ** -10) : expect(v).toBe(zip[i])));
+  });
+
+  it("refuse a PIZ or PXR24 file cut short anywhere, and one with other bytes in it reads or is refused with a reason", async () => {
+    let seed = 1;
+    const next = (below: number): number => (seed = (seed * 48271) % 2147483647) % below;
+    for (const name of ["piz-half", "piz-float", "pxr24-half", "piz-mixed", "pxr24-mixed"]) {
+      const whole = file(`src/engine/tests/fixtures/exr/${name}.exr`), { width, height } = await readOpenExr(whole);
+      for (let i = 0; i < 40; i++) await expect(readOpenExr(whole.subarray(0, i ? next(whole.length) : whole.length - 1)), name).rejects.toThrow();
+      let refused = 0;
+      for (let i = 0; i < 250; i++) {
+        const bytes = whole.slice(), at = 350 + next(whole.length - 350);
+        // (the heads of the blocks and of their codes are few bytes of many: half of the changes are near them)
+        bytes[i & 1 ? at : 350 + next(400)] = next(256);
+        try {
+          const read = await readOpenExr(bytes);
+          expect([read.width, read.height]).toEqual([width, height]);
+        } catch (err) {
+          refused++;
+          expect((err as Error).message, name).toMatch(/^(the file is cut short|a block|its blocks|its |it )|inflat|decompress|incorrect|invalid/i);
+          expect(err, name).not.toBeInstanceOf(RangeError);
+        }
+      }
+      expect(refused, name).toBeGreaterThan(0);
+    }
   });
 
   it("take the kinds of file today's engine takes", () => {
