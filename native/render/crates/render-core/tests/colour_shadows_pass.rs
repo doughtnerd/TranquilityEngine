@@ -27,7 +27,7 @@ use render_device::{
     TextureViewId,
 };
 use render_null::MadeKind;
-use render_shader::lighting::{bind, lighting_offset, LIGHTING_BYTES};
+use render_shader::lighting::{bind, LIGHTING_BYTES};
 
 const VIEWS: u32 = 7;
 const PASSES: u32 = 8;
@@ -292,14 +292,13 @@ fn grouped_with_cascades(log: &render_null::DrawLog) -> bool {
 }
 
 /// The sun's shadow slot plus one, as the last write of the `Lighting` block into `buffer` holds it.
-fn sun_shadow_written(writes: &[(BufferId, u64, Vec<u8>)], buffer: BufferId) -> f32 {
+fn sun_shadow_written(writes: &[(BufferId, u64, Vec<u8>)], buffer: BufferId) -> u32 {
     let (_, _, data) = writes
         .iter()
         .rev()
         .find(|(to, offset, data)| *to == buffer && *offset == 0 && data.len() >= LIGHTING_BYTES)
         .expect("the Lighting block was written");
-    let at = lighting_offset::SUN_SHADOW;
-    f32::from_le_bytes(data[at..at + 4].try_into().unwrap())
+    gbuffer_host::lighting_row(data).suns[0].which[1]
 }
 
 #[test]
@@ -367,7 +366,7 @@ fn with_cascades_the_colour_pass_binds_the_array_after_the_cascade_passes() {
     // the Lighting block names the sun's cascaded light: slot 0, written as 1
     let writes = scene.device.take_writes();
     let buffer = scene.lighting_buffer(&log);
-    assert_eq!(sun_shadow_written(&writes, buffer), 1.0);
+    assert_eq!(sun_shadow_written(&writes, buffer), 1);
 }
 
 #[test]
@@ -406,7 +405,7 @@ fn without_cascades_the_colour_pass_binds_its_fallback_and_names_no_light() {
     assert_eq!(view.dimension, TextureViewDimension::D2Array);
     let writes = scene.device.take_writes();
     let buffer = scene.lighting_buffer(&log);
-    assert_eq!(sun_shadow_written(&writes, buffer), 0.0, "no light named");
+    assert_eq!(sun_shadow_written(&writes, buffer), 0, "no light named");
 }
 
 #[test]

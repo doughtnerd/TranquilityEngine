@@ -14,7 +14,7 @@ use render_abi::tables::{material_surface, mesh_vertex_layout, texture_format};
 use render_core::gpu::{texture_answer, GENERATE_MIPS};
 use render_core::scene::handles::index_of;
 use render_core::{passes, Status};
-use render_device::{BindingResource, Device};
+use render_device::{buffer_usage, BindingResource, Device};
 use render_null::MadeKind;
 
 thread_local! {
@@ -149,10 +149,14 @@ fn a_mesh_there_is_no_memory_for_is_named_once_never_drawn_and_drawn_once_there_
         assert!(commit(&mut host, &mut device, mesh) && host.core.passes.mesh_waits(mesh));
         assert_eq!(drawn(&mut host, &mut device), 1);
     }
-    let bytes = |writes: Vec<(_, _, Vec<u8>)>| {
-        writes.iter().filter(|(_, _, bytes)| bytes.len() == 24 * 32).count()
+    let vertices = |device: &mut Watched| {
+        let writes = device.take_writes();
+        let to_vertices = |buffer| {
+            device.inner.buffer(buffer).is_some_and(|made| made.usage & buffer_usage::VERTEX != 0)
+        };
+        writes.iter().filter(|(to, _, bytes)| bytes.len() == 24 * 32 && to_vertices(*to)).count()
     };
-    assert_eq!(bytes(device.take_writes()), 0);
+    assert_eq!(vertices(&mut device), 0);
     assert_eq!(said(&mut host), [words.clone()], "said once, however often it is tried");
     // no buffer of a try is left behind, nor pooled for another mesh
     device.inner.take_log();
@@ -169,7 +173,7 @@ fn a_mesh_there_is_no_memory_for_is_named_once_never_drawn_and_drawn_once_there_
     device.take_writes();
     assert!(commit(&mut host, &mut device, mesh));
     assert_eq!(drawn(&mut host, &mut device), 2);
-    assert_eq!(bytes(device.take_writes()), 1);
+    assert_eq!(vertices(&mut device), 1);
     assert!(commit(&mut host, &mut device, mesh) && !host.core.passes.mesh_waits(mesh));
     assert_eq!(drawn(&mut host, &mut device), 2);
     assert_eq!(said(&mut host).len(), 2);

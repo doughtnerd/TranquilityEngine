@@ -96,7 +96,7 @@ mod colour;
 mod gbuffer;
 mod geometry;
 pub mod kinds;
-mod lighting;
+pub mod lighting;
 mod local_shadows;
 mod material_shape;
 mod present;
@@ -498,7 +498,8 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 // own setup (it is earlier in `CORE_FRAME`), so the `Shadows` block is this frame's
                 lighting::setup(
                     &mut state.lighting,
-                    state.scene.view_draws().len(),
+                    state.scene.view_draws(),
+                    &scene::own_targets(frame, graph.surface_size()),
                     shadows::receiver(&state.shadows),
                     lighting::Given::default(),
                     frame,

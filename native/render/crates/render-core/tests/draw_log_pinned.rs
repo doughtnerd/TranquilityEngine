@@ -98,8 +98,10 @@ use render_shader::geometry::GeometryVariant;
 ///   writes (the far one's 12 bytes, for its six layers, where it was 4), the buffer of zeros its absent records bind
 ///   (23 to 24), a sampler of its own name; and the rows of the frame are a buffer apart from the background's
 ///   (`colour/lighting/scene` and `colour/fill/scene`: here none fills), so its 26 writes are 768 bytes where they
-///   were 1,024 (to `0x9734_528f_f602_b2ab`).
-const GOLDEN: u64 = 0x9734_528f_f602_b2ab;
+///   were 1,024 (to `0x9734_528f_f602_b2ab`);
+/// - a view's row holds every lighting input (640 bytes, three times 256 apart, where it was 64): those 26 writes are
+///   2,304 bytes, three views' rows (to `0xe048_6f24_0fb2_de67`).
+const GOLDEN: u64 = 0xe048_6f24_0fb2_de67;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).

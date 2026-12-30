@@ -288,7 +288,7 @@ fn the_sun_alone_is_shadowed_by_the_light_the_lighting_block_names() {
     assert!(colour.contains("sun_diffuse * shadow + ambient_diffuse"));
     assert!(colour.contains("(sun_specular * shadow + ambient_specular)"));
     let sun = body_of(&text, "sun_shadow");
-    assert!(sun.contains("let sun = u32(lighting.ambient_direction.w);"));
+    assert!(sun.contains("let sun = lighting.suns[0].which.y;"));
     assert!(sun.contains("if (sun == 0u || sun > min(shadows.counts.x, 4u))"));
     // `vPositionFromCamera.z`: the view matrix times the world position (shadowsVertex 6-10)
     assert!(sun.contains("let view_z = (view.view * position).z;"));

@@ -163,7 +163,7 @@ pub fn pack_shadows(inputs: &ShadowsInputs, out: &mut [u8; SHADOWS_BYTES]) {
     }
 }
 
-/// The `Lighting` block's [`LightingInputs::sun_shadow`] for the sun of the light table's row `sun_row`: the slot of
+/// What [`super::Sun::which`] y holds for the sun of the light table's row `sun_row`: the slot of
 /// `inputs` (the shadowed suns in use: cascades, or a plain map, which has one) whose light is that row, plus one; 0
 /// when the sun has no map (or there is no sun row: the default rig's).
 pub fn sun_shadow_of(inputs: &ShadowsInputs, sun_row: Option<u32>) -> u32 {

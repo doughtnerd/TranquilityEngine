@@ -7,7 +7,7 @@
 //!   not is a fallback, and a flag, a count or a layer in the `Lighting` row keeps the shader from it. No lighting
 //!   input is in a pipeline's key.
 //! - [`FRAME_TEXTURES`]: the sampled textures the group takes of a stage's, before a material's.
-//! - The `Lighting` row, one a view: [`LIGHTING_BYTES`], [`lighting_offset`], [`LightingInputs`], [`pack_lighting`].
+//! - The `Lighting` row, one a view: [`LightingRow`], [`Sun`], [`flag`], [`LIGHTING_BYTES`].
 //! - The `Shadows` block: [`SHADOWS_BYTES`], [`shadows_offset`], [`ShadowsInputs`], [`pack_shadows`],
 //!   [`sun_shadow_of`].
 //! - [`brdf`]: Babylon's environment BRDF table, the data of `lighting_luts`.
@@ -19,7 +19,7 @@ pub mod brdf;
 mod row;
 mod shadows;
 
-pub use row::{lighting_offset, pack_lighting, LightingInputs, LIGHTING_BYTES};
+pub use row::{flag, LightingRow, Sun, ABSENT_LAYER, LIGHTING_BYTES, SUNS};
 pub use shadows::{
     pack_shadows, shadows_offset, sun_shadow_of, ShadowLightInputs, ShadowsInputs, SHADOWS_BYTES,
     SHADOW_CASCADES, SHADOW_LIGHTS, SHADOW_LIGHT_BYTES,

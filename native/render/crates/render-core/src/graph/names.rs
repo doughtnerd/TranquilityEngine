@@ -50,6 +50,14 @@ pub const SCREEN_BITS: &str = "lighting.screen_bits";
 pub const FROXELS: &str = "lighting.froxels";
 /// The probe volumes' atlas, `Rgba16Float` (3D).
 pub const IRRADIANCE_VOLUME: &str = "lighting.irradiance_volume";
+/// The local lights, a record a light: a buffer, as the three below (storage the lit fragment reads).
+pub const LIGHT_RECORDS: &str = "lighting.lights";
+/// The clusters' ranges, then the references they name, of every view.
+pub const CLUSTERS: &str = "lighting.clusters";
+/// The local shadow maps, a record a map.
+pub const LIGHT_SHADOWS: &str = "lighting.light_shadows";
+/// The probes', planar probes', probe volumes' and cookies' records.
+pub const CAPTURES: &str = "lighting.captures";
 
 /// Every shared name with its format, in the order the frame makes them.
 ///

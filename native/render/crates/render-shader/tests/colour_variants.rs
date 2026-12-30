@@ -2,13 +2,12 @@
 //! opaque and cutout, with and without each texture, normals, UV, vertex colour, two-sided, the normal map's green)
 //! composes from `colour.wgsl` with the template included as a library, and validates (naga, every check and every
 //! capability, as `tests/naga.rs`); each declares the template's bindings in groups 0 to 2 exactly as the geometry
-//! variant does, and group 3's lighting bindings; the `Lighting` block has the layout the pass will write; the entry
+//! variant does, and group 3's lighting bindings (their layouts: `colour_constants.rs`); the entry
 //! points are the template's vertex stages and `colour`, which writes one `vec4f` at location 0 (`scene_colour`).
 //!
 //! The WGSL is first run on a GPU by F5's pass (wave 4) and F6's harness: here it is parsed, validated and its pure
 //! functions evaluated (`colour_lighting.rs`).
 
-use naga::proc::Layouter;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{AddressSpace, Binding, BuiltIn, ImageClass, Module, ShaderStage, TypeInner};
 use render_shader::geometry::{bind, entry, GeometryVariant, MODULE, SOURCE};
@@ -153,49 +152,6 @@ fn groups_zero_to_two_are_the_geometry_passes_and_group_three_the_lighting() {
         lighting.binding.as_ref().map(|b| (b.group, b.binding)),
         Some((GROUP_LIGHTING, LIGHTING))
     );
-}
-
-#[test]
-fn the_lighting_block_has_the_layout_the_pass_writes() {
-    let module = colour_module(GeometryVariant::new(GeometryVariant::ALL_BITS));
-    let mut layouter = Layouter::default();
-    layouter.update(module.to_ctx()).unwrap();
-    let (handle, ty) = module
-        .types
-        .iter()
-        .find(|(_, ty)| ty.name.as_deref() == Some("Lighting"))
-        .unwrap();
-    let TypeInner::Struct { members, span } = &ty.inner else {
-        panic!("Lighting is a struct")
-    };
-    let layout: Vec<(&str, u32)> = members
-        .iter()
-        .map(|m| (m.name.as_deref().unwrap(), m.offset))
-        .collect();
-    assert_eq!(
-        layout,
-        [
-            ("sun_direction", 0),
-            ("sun_radiance", 16),
-            ("ambient_direction", 32),
-            ("ambient_radiance", 48)
-        ]
-    );
-    for m in members {
-        assert!(
-            matches!(
-                module.types[m.ty].inner,
-                TypeInner::Vector {
-                    size: naga::VectorSize::Quad,
-                    ..
-                }
-            ),
-            "{:?} is a vec4f",
-            m.name
-        );
-    }
-    assert_eq!(*span, 64);
-    assert_eq!(layouter[handle].size, 64);
 }
 
 #[test]

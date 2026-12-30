@@ -26,7 +26,7 @@
 //   SPECULARAA (enginePbr.ts 37; pbrBaseMaterial.pure.js 1403)
 //   ENVIRONMENTBRDF (pbrBaseMaterial.pure.js 1366-1367: the scene's BRDF texture, always made, 693)
 //   SPECULARTERM while the sun's specular colour is not black (materialHelper.functions.js 887-889; the sun's specular
-//     is its colour, lighting.ts 858, 868): `Lighting.sun_radiance.w`
+//     is its colour, lighting.ts 858, 868): `LIGHTING_SPECULAR`
 //   USEGLTFLIGHTFALLOFF (enginePbr.ts 48): the sun's radius widens its roughness (pbrDirectLightingFunctions 19-20)
 //   not REFLECTION in CM1 (the sky and image-based light are CM4's: the slot is named in `colour` below), not AMBIENT,
 //   not ALPHABLEND (opaque and cutout only), no clear coat, sheen, iridescence, anisotropy or sub-surface (basic).
@@ -48,31 +48,57 @@
 // the geometry pass binds them. Group 3 is the last group WebGPU guarantees (maxBindGroups 4): the shadow maps (CM2)
 // and the image-based light (CM4) are its later bindings.
 
-// The lights of the view (one uniform a view; the pass writes it from the light rows, table 14, `frame/lightRows.ts`).
-// 64 bytes.
-struct Lighting {
-    // xyz: the direction the sun's light travels, world space (Babylon's `DirectionalLight.direction`, sent as
-    // `vLightData.xyz`, light.js 323 and lightFragment 43; the engine sets it to minus the sun's direction to the light,
+// One directional light (48 bytes).
+struct Sun {
+    // xyz: the direction the light travels, world space (Babylon's `DirectionalLight.direction`, sent as
+    // `vLightData.xyz`, light.js 323 and lightFragment 43; the engine sets it to minus the light's direction to it,
     // lighting.ts 856), not necessarily of length 1: the shader normalises it and reads its length as Babylon does
-    // (pbrDirectLightingSetupFunctions 28). w: the sun's radius, Babylon's `Light.radius` (0.00001 by default, light.js
-    // 252; the engine never sets it), sent as `vLightSpecular.a` (light.js 328): it widens the roughness.
-    sun_direction: vec4f,
-    // rgb: the sun's radiance, its linear colour times its intensity (`vLightDiffuse.rgb`, light.js 322-325: the
-    // photometric scale of a directional light is 1, light.js 717-721); black when there is no sun. w: Babylon's
-    // SPECULARTERM, 1 when the sun's specular colour is not black (the engine's sun has its colour as its specular), 0
-    // otherwise: with it 0 no light has a specular term, the ambient light's included.
-    sun_radiance: vec4f,
+    // (pbrDirectLightingSetupFunctions 28). w: the light's radius, Babylon's `Light.radius` (0.00001 by default,
+    // light.js 252; the engine never sets it), sent as `vLightSpecular.a` (light.js 328): it widens the roughness.
+    direction: vec4f,
+    // rgb: the light's radiance, its linear colour times its intensity (`vLightDiffuse.rgb`, light.js 322-325: the
+    // photometric scale of a directional light is 1, light.js 717-721). w: 0.
+    radiance: vec4f,
+    // x: its row in the light table (0: the default rig's). y: its slot in `shadows` plus one, 0 with no map
+    // (`render_shader::lighting::sun_shadow_of`): whose shadow `sun_shadow` reads. z: the layers it lights. w: 0.
+    which: vec4u,
+}
+
+// What the view is lit by (one row a view, at a dynamic offset). `render_shader::lighting::LightingRow` is the same
+// struct and says what each member is; an input a frame has not is told by a clear flag, a count of 0 or a layer of -1.
+struct Lighting {
+    suns: array<Sun, 4>,
     // xyz: the ambient light's direction, of length 1 (Babylon's `HemisphericLight.direction` normalised,
-    // hemisphericLight.pure.js 87-88; the engine's is +Y, lighting.ts 1103). w: the sun's slot in `shadows` plus one,
-    // 0 when the sun has no cascades (`render_shader::colour::sun_shadow_of`): whose shadow `sun_shadow` reads.
+    // hemisphericLight.pure.js 87-88; the engine's is +Y, lighting.ts 1103).
     ambient_direction: vec4f,
     // rgb: the ambient light's radiance, its linear colour times its intensity: the hemispheric light's sky colour
     // (`vLightDiffuse.rgb`) and its ground colour (`vLightGround`, hemisphericLight.pure.js 89), which the engine sets
-    // equal (lighting.ts 1134-1136: "the same from every direction"); black when there is none. This is the
-    // environment's ambient term in CM1, the constant ambient colour; the sky's and image-based light's irradiance and
-    // radiance are CM4's (`colour` below). w: 0.
+    // equal (lighting.ts 1134-1136: "the same from every direction"); black when there is none.
     ambient_radiance: vec4f,
+    // x `LIGHTING_*` bits, y the suns, z the view's local lights, w the view's row.
+    counts: vec4u,
+    clusters: vec4u,
+    cluster_refs: vec4u,
+    cluster_scale: vec4f,
+    environment: vec4f,
+    irradiance: array<vec4f, 9>,
+    captures: vec4u,
+    capture_first: vec4u,
+    fog_colour: vec4f,
+    fog: vec4f,
+    height_fog: vec4f,
+    height_fog_colour: vec4f,
+    fog_light: vec4f,
+    froxels: vec4f,
+    screen_shadow: vec4i,
+    screen_indirect: vec4i,
+    screen_other: vec4i,
+    rect: vec4f,
 }
+
+// Babylon's SPECULARTERM: a light's specular colour is not black. With it clear no light has a specular term, the
+// ambient light's included.
+const LIGHTING_SPECULAR: u32 = 1u;
 
 @group(3) @binding(0) var<uniform> lighting: Lighting;
 // Babylon's environment BRDF table (the scene's `environmentBRDFTexture`, brdfTextureTools.js 25-45): the weights of
@@ -668,12 +694,12 @@ fn plain_shadow(slot: u32, world: vec4f) -> f32 {
     return plain_pcf5(layer, position_from_light, depth_metric, info.yz, info.x, info.w);
 }
 
-// The sun's shadow at `world` (lightFragment 226-290): 1 when the sun has no map (`lighting.ambient_direction.w`
+// The sun's shadow at `world` (lightFragment 226-290): 1 when the sun has no map (`Sun.which.y`
 // 0: Babylon's `shadow = 1.` for a light without a generator, 343); a plain map's (`plain_shadow`) when the sun is not
 // cascaded; else the cascade `cascade_choice` picks, blended into the next over the cascade's blend share. It
 // multiplies the sun's diffuse and specular terms only (lightFragment 349-356).
 fn sun_shadow(world: vec3f) -> f32 {
-    let sun = u32(lighting.ambient_direction.w);
+    let sun = lighting.suns[0].which.y;
     if (sun == 0u || sun > min(shadows.counts.x, 4u)) {
         return 1.0;
     }
@@ -717,14 +743,14 @@ fn colour(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
     // `getBRDFLookup(NdotV, roughness)` (pbrBlockGeometryInfo 6), the perceptual roughness (pbrBlockReflectivity 156).
     // One level, so the explicit level is the implicit one's value.
     let brdf = textureSampleLevel(lighting_luts, linear_clamp, vec2f(n_dot_v, surface.roughness), 0.0);
-    let specular_on = lighting.sun_radiance.w;
+    let specular_on = select(0.0, 1.0, (lighting.counts.x & LIGHTING_SPECULAR) != 0u);
 
     // The sun (lightFragment 43-137, DIRLIGHT).
-    let sun = directional_light(lighting.sun_direction.xyz);
+    let sun = directional_light(lighting.suns[0].direction.xyz);
     let sun_n_dot_l = directional_n_dot_l(n, sun.xyz);
-    let sun_roughness = light_roughness(surface.roughness, lighting.sun_direction.w, sun.w);
-    let sun_diffuse = diffuse_lighting(surface.albedo, DIFFUSE_ROUGHNESS, sun_n_dot_l, n_dot_v, dot(sun.xyz, v), lighting.sun_radiance.rgb);
-    let sun_specular = specular_lighting(n, v, sun.xyz, sun_n_dot_l, n_dot_v, sun_roughness, aa.x, surface.f0, surface.f90, lighting.sun_radiance.rgb);
+    let sun_roughness = light_roughness(surface.roughness, lighting.suns[0].direction.w, sun.w);
+    let sun_diffuse = diffuse_lighting(surface.albedo, DIFFUSE_ROUGHNESS, sun_n_dot_l, n_dot_v, dot(sun.xyz, v), lighting.suns[0].radiance.rgb);
+    let sun_specular = specular_lighting(n, v, sun.xyz, sun_n_dot_l, n_dot_v, sun_roughness, aa.x, surface.f0, surface.f90, lighting.suns[0].radiance.rgb);
     // The sun's shadow from its cascades (`sun_shadow`, above; 1 for a sun without them, lightFragment 343).
     let shadow = sun_shadow(in.world_position);
 

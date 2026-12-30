@@ -11,9 +11,10 @@ mod pass_spec_host;
 use gbuffer_host::{at_x, Host, ViewRow, Watched, LIT_LABEL};
 use kinds_host::Scene;
 use pass_spec_host::{Single, SINGLE_RANGE};
-use render_abi::tables::material_surface;
+use render_abi::tables::{fog_flags, fog_mode, frame_flags, material_surface};
+use render_abi::FrameSettings;
 use render_core::graph::spec::{Bind, Binding, Create, Dispatch, Made, PassSpec, Source, Step};
-use render_core::graph::{names, TextureDecl};
+use render_core::graph::{names, BufferDecl, TextureDecl};
 use render_core::passes::kinds::{And, BuiltIn, Kinds};
 use render_core::pipeline::keys::Pass;
 use render_device::{
@@ -21,7 +22,7 @@ use render_device::{
 };
 use render_null::MadeKind;
 use render_shader::lighting::{
-    bind, BindingKind, Dimension, GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES,
+    bind, flag, BindingKind, Dimension, ABSENT_LAYER, GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES,
 };
 
 const LEFT: [f32; 4] = [0.0, 0.0, 0.5, 1.0];
@@ -146,23 +147,99 @@ fn each_views_draws_read_the_row_of_that_view_and_a_steady_frame_makes_nothing()
     let log = device.inner.log();
     assert!(log.made.is_empty(), "a steady frame made {:?}", log.made);
     assert_eq!(set(&device), before);
-    // the rows of the frame are written in one write, and each view has one: here the same lights for both
+    // the rows of the frame are written in one write, and each view has one: the same lights, its own place
     let writes = device.take_writes();
     let rows: Vec<_> = writes.iter().filter(|(to, _, _)| *to == buffer).collect();
     assert_eq!(rows.len(), 1);
-    let row = |at: u32| &rows[0].2[at as usize..][..LIGHTING_BYTES];
-    assert!(row(0).iter().any(|byte| *byte != 0), "the default rig's sun");
-    assert_eq!(row(before[0].1), row(before[1].1));
+    let row = |at: u32| gbuffer_host::lighting_row(&rows[0].2[at as usize..]);
+    let (left, right) = (row(before[0].1), row(before[1].1));
+    assert_eq!(left.suns[0].radiance, [1.0, 1.0, 1.0, 0.0], "the default rig's sun");
+    assert_eq!(left.suns, right.suns);
+    assert_eq!((left.counts[3], right.counts[3]), (0, 1));
 }
 
 /// A place the frame has no pass at (the cascades' passes are the shadow pass's): a kind that goes before it declares nothing.
 const ABSENT: Pass = Pass::Cascades;
+
+#[test]
+fn a_views_row_holds_the_fog_the_environments_turn_its_rectangle_and_its_place_in_the_light_lists() {
+    // a third view over the first two: it draws into targets of its own size
+    let over = [0.25, 0.25, 0.5, 0.5];
+    let mut device = Watched::new();
+    let mut host = Host::new();
+    host.capacities.lights = 8;
+    host.views = [LEFT, RIGHT, over].map(ViewRow::camera).to_vec();
+    host.settings = FrameSettings {
+        flags: frame_flags::LIGHTS,
+        fog_mode: fog_mode::LINEAR,
+        fog_flags: fog_flags::HEIGHT | fog_flags::VOLUMETRIC,
+        fog_color: [1.0, 0.0, 1.0, 0.0],
+        fog_distance: [5.0, 60.0, 0.0, 0.0],
+        height_fog: [0.25, -2.0, 0.5, 0.0],
+        volumetric_fog: [48.0, 0.0, 0.0, 0.0],
+        fog_light: [0.5, 0.25, 0.125, 1.0],
+        environment: [0.75, 0.0, 0.0, 0.0],
+        ..FrameSettings::default()
+    };
+    host.begin();
+    let mesh = host.cube(&mut device);
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    host.plan();
+    host.execute(&mut device);
+    for _ in 0..WARM {
+        frame(&mut host, &mut device);
+    }
+    device.take_writes();
+    frame(&mut host, &mut device);
+
+    let sets = set(&device);
+    let writes = device.take_writes();
+    let rows = |at: u32, group| {
+        let BindingResource::Buffer { buffer, .. } = device.inner.bind_group(group).unwrap()[0].resource else {
+            panic!("binding 0 is the rows");
+        };
+        let (_, _, bytes) = writes.iter().find(|(to, _, _)| *to == buffer).expect("the rows are written");
+        gbuffer_host::lighting_row(&bytes[at as usize..])
+    };
+    // the third view's pass is its own, before or after the shared one: its row is the plan's third
+    let (group, stride) = (sets[0].0, 768);
+    let rects = [[0.0, 0.0, 320.0, 360.0], [320.0, 0.0, 320.0, 360.0], [0.0, 0.0, 320.0, 180.0]];
+    let lights = &host.core.frame.lights;
+    assert_eq!(lights.views, 3, "the lights stage ran");
+    let [across, up, deep] = lights.grid;
+    // SAFETY: between the frame's plan and the next `frame_begin`.
+    let (first, slices) = unsafe { (lights.light_first.get(), lights.slices.get()) };
+    for (at, rect) in rects.into_iter().enumerate() {
+        let row = rows(at as u32 * stride, group);
+        assert_eq!((row.counts[3], row.rect), (at as u32, rect));
+        assert_eq!(row.clusters, [across, up, deep, at as u32 * across * up * deep]);
+        assert_eq!(row.cluster_refs[1], first[at]);
+        let bits = |scale: [f32; 2]| scale.map(f32::to_bits);
+        assert_eq!(bits([row.cluster_scale[0], row.cluster_scale[1]]), bits(slices[at]));
+
+        let fog = flag::FOG_DISTANCE | flag::FOG_HEIGHT;
+        assert_eq!(row.counts[0], fog | flag::SPECULAR, "neither the clusters' lights nor froxels are on the device");
+        assert_eq!((row.fog_colour, row.fog), ([1.0, 0.0, 1.0, 3.0], [5.0, 60.0, 0.0, 0.0]));
+        assert_eq!((row.height_fog, row.height_fog_colour), ([0.25, -2.0, 0.5, 0.0], [1.0, 0.0, 1.0, 0.0]));
+        assert_eq!((row.fog_light, row.froxels), ([0.5, 0.25, 0.125, 1.0], [48.0, 0.0, 0.0, 0.0]));
+        assert_eq!(row.environment, [1.0, 0.0, 0.75, 0.0]);
+        for layers in [row.screen_shadow, row.screen_indirect, row.screen_other] {
+            assert_eq!(layers, [ABSENT_LAYER; 4], "nothing is worked out a pixel yet");
+        }
+    }
+}
 
 const RGBA16: TextureFormat = TextureFormat::Rgba16Float;
 const BITS: TextureFormat = TextureFormat::Rgba32Uint;
 
 const fn made(name: &'static str, decl: TextureDecl) -> Create {
     Create { name, made: Made::Texture(decl) }
+}
+
+const fn records(name: &'static str) -> Create {
+    Create { name, made: Made::Buffer(BufferDecl::new(4096)) }
 }
 
 const fn stored(at: u32, name: &'static str, format: TextureFormat, dimension: TextureViewDimension) -> Binding {
@@ -198,6 +275,35 @@ static SCREENS: PassSpec<'static> = PassSpec {
     ..PassSpec::compute("specScreens", "specScreens/kernel/main", SINGLE_RANGE)
 };
 
+/// A pass that makes the four records' buffers.
+static LISTS: PassSpec<'static> = PassSpec {
+    creates: &[
+        records(names::LIGHT_RECORDS),
+        records(names::CLUSTERS),
+        records(names::LIGHT_SHADOWS),
+        records(names::CAPTURES),
+    ],
+    bindings: &[
+        Binding::new(0, Source::Graph(names::LIGHT_RECORDS), Bind::StorageWrite),
+        Binding::new(1, Source::Graph(names::CLUSTERS), Bind::StorageWrite),
+        Binding::new(2, Source::Graph(names::LIGHT_SHADOWS), Bind::StorageWrite),
+        Binding::new(3, Source::Graph(names::CAPTURES), Bind::StorageWrite),
+    ],
+    steps: &[Step { entry: "main", dispatch: Dispatch::Fixed([1, 1, 1]) }],
+    module: "@group(0) @binding(0) var<storage, read_write> lights: array<u32>;
+@group(0) @binding(1) var<storage, read_write> clusters: array<u32>;
+@group(0) @binding(2) var<storage, read_write> maps: array<u32>;
+@group(0) @binding(3) var<storage, read_write> captures: array<u32>;
+@compute @workgroup_size(1) fn main() {
+    lights[0] = 1u;
+    clusters[0] = 1u;
+    maps[0] = 1u;
+    captures[0] = 1u;
+}
+",
+    ..PassSpec::compute("specLists", "specLists/kernel/main", SINGLE_RANGE)
+};
+
 /// A pass that makes the two a World holds: the probes' cubes, two of them, and the atlas.
 static STANDING: PassSpec<'static> = PassSpec {
     creates: &[
@@ -220,7 +326,7 @@ static STANDING: PassSpec<'static> = PassSpec {
 };
 
 #[test]
-fn a_texture_a_pass_makes_under_a_shared_name_is_bound_in_its_stand_ins_place_and_made_no_pipeline_for() {
+fn what_a_pass_makes_under_a_shared_name_is_bound_in_its_stand_ins_place_and_makes_no_pipeline() {
     for (spec, inputs) in [
         (
             &SCREENS,
@@ -230,6 +336,15 @@ fn a_texture_a_pass_makes_under_a_shared_name_is_bound_in_its_stand_ins_place_an
                 (bind::FROXELS, names::FROXELS),
                 (bind::IRRADIANCE_VOLUME, names::IRRADIANCE_VOLUME),
             ][..],
+        ),
+        (
+            &LISTS,
+            &[
+                (bind::LIGHTS, names::LIGHT_RECORDS),
+                (bind::CLUSTERS, names::CLUSTERS),
+                (bind::LIGHT_SHADOWS, names::LIGHT_SHADOWS),
+                (bind::CAPTURES, names::CAPTURES),
+            ],
         ),
         (&STANDING, &[(bind::CAPTURE_CUBES, names::CAPTURE_CUBES), (bind::LIGHT_ATLAS, names::LIGHT_ATLAS)][..]),
     ] {
@@ -262,6 +377,10 @@ fn a_texture_a_pass_makes_under_a_shared_name_is_bound_in_its_stand_ins_place_an
                 assert_eq!(now.resource, was.resource, "{}: binding {} is as it was", spec.name, now.binding);
                 continue;
             };
+            if let BindingResource::Buffer { buffer, .. } = now.resource {
+                assert_eq!(buffer, scene.host.core.graph.buffer(name).expect("the frame's buffer").id, "{name}");
+                continue;
+            }
             let texture = scene.host.core.graph.texture(name).expect("the frame's texture");
             let (seen, shown, _) = view_of(&scene.device, now);
             assert_eq!(shown, texture.texture.0, "{name}");

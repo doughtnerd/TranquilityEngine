@@ -3,7 +3,8 @@
 //! blocks its uniforms hold. A pass that draws lit surfaces reads what this module makes and knows no input of it.
 //!
 //! In a frame, by the dispatcher (`super::execute_core_frame`): [`setup`] writes a `Lighting` row a planned view from
-//! the frame's tables, before the first pass that lights. A lit pass then [`declare`]s the frame's textures into its
+//! the frame's tables, before the first pass that lights: each input's part by that input's packer ([`lights`],
+//! [`clusters`], [`environment`], [`captures`], [`fog`], [`screen`], [`volumes`]). A lit pass then [`declare`]s the frame's textures into its
 //! own graph pass, and in its `execute` asks for the layout ([`attach`]) and the group ([`group`]), whose row for the
 //! view at place `k` of the plan is dynamic offset [`offset_index`]`(k)`.
 //!
@@ -12,15 +13,25 @@
 //! and a records' buffer nobody wrote is one buffer of zeros; the row's flags, counts and layers (0, or −1) keep the
 //! shader from them. So a lighting input appearing or going makes one bind group and no pipeline.
 //!
-//! **Where an input comes from** ([`TEXTURES`]): a texture the graph made under the binding's name
-//! ([`crate::graph::names`]), read through the view the shader declares, in the lit pass's own graph view when it has
+//! **Where an input comes from** ([`TEXTURES`], [`RECORDS`]): a texture or a buffer the graph made under the binding's
+//! name ([`crate::graph::names`]), a texture read through the view the shader declares, in the lit pass's own graph view when it has
 //! an instance there; else what a module outside the graph handed the dispatcher ([`Given`]); else the fallback. A
 //! task that makes one creates it under its name, before the lit passes, and touches nothing here.
 //!
 //! **A steady frame makes no bind group** (the GPU context's cache answers while no generation in the group changed)
 //! **and allocates nothing**: [`reserve`], in `frame_begin`, is the only place this module allocates.
 
+mod captures;
+mod clusters;
+mod environment;
+mod fog;
 mod lights;
+mod screen;
+mod volumes;
+
+pub use captures::Captures;
+pub use environment::Sky;
+pub use screen::{BitsLayer, LightLayer, ScreenLayers};
 
 use alloc::vec::Vec;
 
@@ -32,14 +43,15 @@ use render_device::{
     TextureFormat, TextureSampleType, TextureViewDimension, TextureWrite,
 };
 use render_shader::lighting::{
-    bind, brdf, pack_lighting, pack_shadows, sun_shadow_of, BindingKind, Dimension, ShadowsInputs,
-    Texel, GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, SHADOWS_BYTES,
+    bind, brdf, pack_shadows, BindingKind, Dimension, LightingRow, ShadowsInputs, Texel,
+    GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, SHADOWS_BYTES,
 };
 
-use super::scene::{fill, UNIFORM_STRIDE};
+use super::scene::{fill, OwnTargets, ViewDraws, UNIFORM_STRIDE};
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec, ViewSpec};
 use crate::graph::{names, GraphState, PassBuilder, PassId, Subresource};
+use crate::lights::fog_values;
 use crate::pipeline::keys::Pass;
 use crate::FrameContext;
 
@@ -134,11 +146,24 @@ const TEXTURES: [Source; 11] = [
     ),
 ];
 
-/// What modules outside the graph hand the group each frame. [`Default`]: none of it.
+/// The group's records, by binding, and the graph's name of each buffer.
+const RECORDS: [(u32, &str); 4] = [
+    (bind::LIGHTS, names::LIGHT_RECORDS),
+    (bind::CLUSTERS, names::CLUSTERS),
+    (bind::LIGHT_SHADOWS, names::LIGHT_SHADOWS),
+    (bind::CAPTURES, names::CAPTURES),
+];
+
+/// What the modules of the lighting hand the dispatcher for the group and its rows each frame, beside what the graph
+/// makes. [`Default`]: none of it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Given {
-    /// The environment's filtered cube, seen through a `Cube` view.
-    pub sky_cube: Option<PooledTexture>,
+    /// The environment, filtered outside the graph.
+    pub sky: Option<Sky>,
+    /// The records in the buffer `names::CAPTURES`.
+    pub captures: Captures,
+    /// The terms worked out a pixel, in the textures `names::SCREEN_LIGHT` and `SCREEN_BITS`.
+    pub screen: ScreenLayers,
 }
 
 /// The textures the group takes of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at most: what it keeps, and one a
@@ -165,7 +190,7 @@ struct Kept {
 
 /// The group's state across frames.
 #[derive(Debug)]
-pub struct LightingState {
+pub(super) struct LightingState {
     kept: Option<Kept>,
     /// The rows this frame, [`ROW_STRIDE`] a planned view, and how many bytes of them are used.
     rows: Vec<u8>,
@@ -210,7 +235,7 @@ pub(super) const fn offset_index(at: usize) -> u32 {
 }
 
 /// Grows the rows to `capacities`. The only place the module allocates.
-pub fn reserve(state: &mut LightingState, capacities: &Capacities) -> Status {
+pub(super) fn reserve(state: &mut LightingState, capacities: &Capacities) -> Status {
     let views = capacities.views.max(1) as usize;
     if fill(&mut state.rows, views * ROW_STRIDE, 0) {
         Status::Ok
@@ -219,12 +244,13 @@ pub fn reserve(state: &mut LightingState, capacities: &Capacities) -> Status {
     }
 }
 
-/// Writes the frame's rows, one a view of the plan (`views` of them, in its order), and the `Shadows` block from what
-/// the cascade pass gives (`shadows`: its receiver, filled in its own `setup`, so this frame's). `given` is what comes
-/// from outside the graph. Allocates nothing.
-pub fn setup(
+/// Writes the frame's rows, one a view of the plan (`views`, in its order, each drawing where `targets` says), and the
+/// `Shadows` block from what the cascade pass gives (`shadows`: its receiver, filled in its own `setup`, so this
+/// frame's). Allocates nothing.
+pub(super) fn setup(
     state: &mut LightingState,
-    views: usize,
+    views: &[ViewDraws],
+    targets: &OwnTargets,
     shadows: &ShadowsInputs,
     given: Given,
     frame: &FrameContext,
@@ -237,37 +263,59 @@ pub fn setup(
         state.shadows = block;
         state.shadows_dirty = true;
     }
-    let (mut inputs, sun_row) = lights::lighting_of(frame);
-    inputs.sun_shadow = sun_shadow_of(shadows, sun_row);
-    let mut row = [0u8; LIGHTING_BYTES];
-    pack_lighting(&inputs, &mut row);
-    let views = views.min(state.rows.len() / ROW_STRIDE);
-    for at in 0..views {
-        state.rows[at * ROW_STRIDE..][..LIGHTING_BYTES].copy_from_slice(&row);
+    // what every view shares, then each view's own over it
+    let mut row = LightingRow::NONE;
+    let settings = &frame.settings;
+    let world_fog = fog_values(settings);
+    lights::pack(&mut row, shadows, frame);
+    environment::pack(&mut row, given.sky.as_ref(), settings);
+    captures::pack(&mut row, &given.captures);
+    fog::pack(&mut row, &world_fog, settings);
+    volumes::pack(&mut row, &world_fog);
+    screen::pack(&mut row, given.screen);
+    state.used = 0;
+    for (view, out) in views.iter().zip(state.rows.chunks_exact_mut(ROW_STRIDE)) {
+        let mut row = row;
+        row.counts[3] = view.view;
+        row.rect = match targets.of(view.view) {
+            0 => view.rect,
+            own => {
+                let [width, height] = targets.size(own);
+                [0, 0, width, height]
+            }
+        }
+        .map(|pixels| pixels as f32);
+        clusters::pack(&mut row, view.view, &frame.lights);
+        out[..LIGHTING_BYTES].copy_from_slice(row.bytes());
+        state.used += ROW_STRIDE;
     }
-    state.used = views * ROW_STRIDE;
 }
 
-/// Which of the group's textures the graph makes this frame, a bit a place of [`TEXTURES`]: asked before a pass is
-/// added ([`declare`]).
+/// Which of the group's textures and records the graph makes this frame for a pass in its view `view`, a bit a place
+/// of [`TEXTURES`] and then of [`RECORDS`]: asked before the pass is added ([`declare`]).
 pub(super) fn made(graph: &GraphState, view: u16) -> u32 {
+    let textures = TEXTURES.iter().map(|texture| texture.graph.map(|(name, _)| name));
+    let records = RECORDS.iter().map(|&(_, name)| Some(name));
     let mut bits = 0;
-    for (at, texture) in TEXTURES.iter().enumerate() {
-        if let Some((name, _)) = texture.graph {
-            if graph.created_in(name, view) || graph.created_in(name, 0) {
-                bits |= 1 << at;
-            }
+    for (at, name) in textures.chain(records).enumerate() {
+        if name.is_some_and(|name| graph.created_in(name, view) || graph.created_in(name, 0)) {
+            bits |= 1 << at;
         }
     }
     bits
 }
 
-/// Declares into a lit pass that it samples the frame's textures `made` ([`made`]): the read orders their makers
-/// before it.
+/// Declares into a lit pass that it reads the frame's textures and records `made` ([`made`]): the read orders their
+/// makers before it.
 pub(super) fn declare(pass: &mut PassBuilder<'_>, made: u32) {
     for (at, texture) in TEXTURES.iter().enumerate() {
         if let (Some((name, part)), true) = (texture.graph, made & 1 << at != 0) {
             pass.sample_at(name, part);
+        }
+    }
+    for (at, &(_, name)) in RECORDS.iter().enumerate() {
+        if made & 1 << (TEXTURES.len() + at) != 0 {
+            pass.storage_read(name);
         }
     }
 }
@@ -597,7 +645,7 @@ fn upload<D: Device>(
     Some(uniform)
 }
 
-/// Group 3 for the lit pass `pass`: this frame's rows, and every texture the pass sampled ([`declare`]) or its
+/// Group 3 for the lit pass `pass`: this frame's rows, and every texture and buffer the pass read ([`declare`]) or its
 /// stand-in. `None` when the device refused something, or before [`attach`]. The same frame's passes share one group
 /// where they sample the same textures.
 pub(super) fn group<D: Device>(
@@ -613,7 +661,7 @@ pub(super) fn group<D: Device>(
             .graph
             .and_then(|(name, _)| frame.graph.targets(pass)?.read(name));
         let given = match source.binding {
-            bind::SKY_CUBE => state.given.sky_cube,
+            bind::SKY_CUBE => state.given.sky.map(|sky| sky.cube),
             _ => None,
         };
         if let Some(texture) = graph.or(given) {
@@ -632,6 +680,12 @@ pub(super) fn group<D: Device>(
     // (the samplers are made once a device: the epoch steps with the device)
     let sampler = |sampler| (BindingResource::Sampler(sampler), kept.epoch);
     let zeros = buffer(kept.zeros, ZEROS_BYTES);
+    let targets = frame.graph.targets(pass);
+    let mut records = RECORDS.iter().map(|&(_, name)| {
+        // whole: 0 is to the buffer's end
+        let made = targets.as_ref().and_then(|targets| targets.buffer(name));
+        made.map_or(zeros, |made| buffer(made, 0))
+    });
     let mut entries = [BindEntry {
         binding: 0,
         resource: zeros.0,
@@ -645,7 +699,7 @@ pub(super) fn group<D: Device>(
             bind::LINEAR_CLAMP => sampler(linear),
             bind::SHADOW_COMPARE => sampler(compare),
             bind::SHADOW_DEPTH_SAMPLER => sampler(depth),
-            bind::LIGHTS | bind::CLUSTERS | bind::LIGHT_SHADOWS | bind::CAPTURES => zeros,
+            bind::LIGHTS | bind::CLUSTERS | bind::LIGHT_SHADOWS | bind::CAPTURES => records.next()?,
             _ => {
                 let texture = texture.next()?;
                 let view = BindingResource::TextureView(texture.view);
@@ -686,5 +740,7 @@ mod tests {
             assert_eq!(read, view_dimension(dimension), "{name}");
         }
         assert!(textures.next().is_none());
+        let records = GROUP_LIGHTING_ENTRIES.iter().filter(|entry| entry.kind == BindingKind::Records);
+        assert!(records.map(|entry| entry.binding).eq(RECORDS.map(|(binding, _)| binding)));
     }
 }

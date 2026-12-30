@@ -1,6 +1,6 @@
 //! F5's constants (`render_shader::colour`): what the colour pass draws `colour.wgsl` by, checked against naga's
 //! reflection of the composed module (validated as `tests/naga.rs` does: every check, every capability); the
-//! `Lighting` block's bytes for one hand-computed input; the shadow receiver's `Shadows` block (seam S0a of milestone
+//! `Lighting` row's layout and bytes; the shadow receiver's `Shadows` block (seam S0a of milestone
 //! CM2) by its offsets and a packed input; Babylon's BRDF table's length and a few texels decoded by hand from the PNG's
 //! bytes.
 
@@ -12,8 +12,8 @@ use naga::{
 use render_shader::colour::{compose, entry, MODULE, SOURCE};
 use render_shader::geometry::{self, GeometryVariant, TargetFormat};
 use render_shader::lighting::{
-    bind, brdf, lighting_offset, pack_lighting, pack_shadows, shadows_offset, stage, sun_shadow_of,
-    BindingKind, Dimension, LightingInputs, ShadowLightInputs, ShadowsInputs, Texel, FRAME_TEXTURES,
+    bind, brdf, pack_shadows, shadows_offset, stage, sun_shadow_of, BindingKind, Dimension, LightingRow,
+    ShadowLightInputs, ShadowsInputs, Sun, Texel, ABSENT_LAYER, FRAME_TEXTURES,
     GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, SHADOWS_BYTES, SHADOW_CASCADES,
     SHADOW_LIGHTS, SHADOW_LIGHT_BYTES,
 };
@@ -167,119 +167,56 @@ fn group_three_reflects_as_the_constants_say() {
     }
 }
 
+/// The byte of each member of `$struct`, with its name: what naga's members are held to.
+macro_rules! members {
+    ($struct:ty: $($member:ident),+ $(,)?) => {
+        [$((stringify!($member), core::mem::offset_of!($struct, $member))),+]
+    };
+}
+
 #[test]
-fn the_lighting_block_reflects_as_the_offsets_say() {
+fn the_lighting_row_reflects_as_its_struct_is_laid_out() {
+    let row = members!(LightingRow:
+        suns, ambient_direction, ambient_radiance, counts, clusters, cluster_refs, cluster_scale, environment,
+        irradiance, captures, capture_first, fog_colour, fog, height_fog, height_fog_colour, fog_light, froxels,
+        screen_shadow, screen_indirect, screen_other, rect,
+    );
+    let sun = members!(Sun: direction, radiance, which);
     for bits in VARIANTS {
         let (module, _) = validated(GeometryVariant::new(bits));
         let mut layouter = Layouter::default();
         layouter.update(module.to_ctx()).unwrap();
-        let (handle, ty) = module
-            .types
-            .iter()
-            .find(|(_, t)| t.name.as_deref() == Some("Lighting"))
-            .unwrap();
-        let TypeInner::Struct { members, span } = &ty.inner else {
-            panic!("Lighting is a struct")
+        let held = |name: &str, bytes: usize, wanted: &[(&str, usize)]| {
+            let (_, ty) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some(name)).unwrap();
+            let TypeInner::Struct { members, span } = &ty.inner else {
+                panic!("{name} is a struct")
+            };
+            assert_eq!(*span as usize, bytes, "{name}");
+            let seen: Vec<_> = members.iter().map(|m| (m.name.as_deref().unwrap(), m.offset as usize)).collect();
+            assert_eq!(seen, wanted, "{name}");
         };
-        assert_eq!(*span as usize, LIGHTING_BYTES);
-        assert_eq!(layouter[handle].size as usize, LIGHTING_BYTES);
-        let offset = |name: &str| {
-            members
-                .iter()
-                .find(|m| m.name.as_deref() == Some(name))
-                .unwrap_or_else(|| panic!("no member {name}"))
-                .offset as usize
-        };
-        // Each vec4f member, and the scalars in its w (12 bytes in).
-        assert_eq!(offset("sun_direction"), lighting_offset::SUN_DIRECTION);
-        assert_eq!(offset("sun_direction") + 12, lighting_offset::SUN_RADIUS);
-        assert_eq!(offset("sun_radiance"), lighting_offset::SUN_RADIANCE);
-        assert_eq!(offset("sun_radiance") + 12, lighting_offset::SUN_SPECULAR);
-        assert_eq!(
-            offset("ambient_direction"),
-            lighting_offset::AMBIENT_DIRECTION
-        );
-        assert_eq!(
-            offset("ambient_radiance"),
-            lighting_offset::AMBIENT_RADIANCE
-        );
-        assert_eq!(members.len(), 4);
-        for m in members {
-            assert!(matches!(
-                module.types[m.ty].inner,
-                TypeInner::Vector {
-                    size: naga::VectorSize::Quad,
-                    scalar: naga::Scalar::F32
-                }
-            ));
-        }
+        held("Lighting", LIGHTING_BYTES, &row);
+        held("Sun", core::mem::size_of::<Sun>(), &sun);
     }
 }
 
 #[test]
-fn pack_lighting_writes_the_hand_computed_bytes() {
-    let inputs = LightingInputs {
-        sun_direction: [0.5, -1.0, 0.25],
-        sun_radius: LightingInputs::BABYLON_SUN_RADIUS,
-        sun_radiance: [3.0, 2.5, 2.0],
-        sun_specular: true,
-        ambient_direction: [0.0, 1.0, 0.0],
-        ambient_radiance: [0.2, 0.3, 0.4],
-        sun_shadow: 0,
-    };
-    // Every byte is written: start from a pattern no float below has.
-    let mut out = [0xAA_u8; LIGHTING_BYTES];
-    pack_lighting(&inputs, &mut out);
-    // IEEE single bits, little-endian: 0.5 = 0x3F000000, -1 = 0xBF800000, 0.25 = 0x3E800000, 0.00001 = 0x3727C5AC
-    // (1.31072 × 2^-17: exponent 110 = 0x6E, so 0 01101110 0100111110001011010110 0), 3 = 0x40400000, 2.5 = 0x40200000,
-    // 2 = 0x40000000, 1 = 0x3F800000, 0 = 0, 0.2 = 0x3E4CCCCD, 0.3 = 0x3E99999A, 0.4 = 0x3ECCCCCD.
-    #[rustfmt::skip]
-    let expected: [u8; 64] = [
-        0x00, 0x00, 0x00, 0x3F,  0x00, 0x00, 0x80, 0xBF,  0x00, 0x00, 0x80, 0x3E,  0xAC, 0xC5, 0x27, 0x37,
-        0x00, 0x00, 0x40, 0x40,  0x00, 0x00, 0x20, 0x40,  0x00, 0x00, 0x00, 0x40,  0x00, 0x00, 0x80, 0x3F,
-        0x00, 0x00, 0x00, 0x00,  0x00, 0x00, 0x80, 0x3F,  0x00, 0x00, 0x00, 0x00,  0x00, 0x00, 0x00, 0x00,
-        0xCD, 0xCC, 0x4C, 0x3E,  0x9A, 0x99, 0x99, 0x3E,  0xCD, 0xCC, 0xCC, 0x3E,  0x00, 0x00, 0x00, 0x00,
-    ];
-    assert_eq!(out, expected);
-
-    // Without the specular term, w of sun_radiance is 0 and nothing else changes.
-    let mut off = [0xAA_u8; LIGHTING_BYTES];
-    pack_lighting(
-        &LightingInputs {
-            sun_specular: false,
-            ..inputs
-        },
-        &mut off,
-    );
-    assert_eq!(&off[28..32], &[0, 0, 0, 0]);
-    assert_eq!(&off[..28], &expected[..28]);
-    assert_eq!(&off[32..], &expected[32..]);
-
-    // The sun's shadow slot plus one in w of ambient_direction, as an f32 (2 = 0x40000000), at most the block's four
-    // lights; nothing else changes.
-    let mut shadowed = [0xAA_u8; LIGHTING_BYTES];
-    pack_lighting(
-        &LightingInputs {
-            sun_shadow: 2,
-            ..inputs
-        },
-        &mut shadowed,
-    );
-    assert_eq!(lighting_offset::SUN_SHADOW, 44);
-    assert_eq!(&shadowed[44..48], &[0x00, 0x00, 0x00, 0x40]);
-    assert_eq!(&shadowed[..44], &expected[..44]);
-    assert_eq!(&shadowed[48..], &expected[48..]);
-    pack_lighting(
-        &LightingInputs {
-            sun_shadow: 9,
-            ..inputs
-        },
-        &mut shadowed,
-    );
-    assert_eq!(
-        f32::from_le_bytes(shadowed[44..48].try_into().unwrap()),
-        4.0
-    );
+fn a_rows_bytes_are_its_members_little_endian() {
+    let mut row = LightingRow::NONE;
+    row.suns[1].which = [0x0403_0201, 0, 0, 0];
+    row.environment[2] = -1.0;
+    row.rect = [0.0, 0.0, 0.0, 0.5];
+    let bytes = row.bytes();
+    assert_eq!(bytes[48 + 32..][..4], [1, 2, 3, 4]);
+    assert_eq!(bytes[core::mem::offset_of!(LightingRow, environment) + 8..][..4], [0, 0, 0x80, 0xBF]);
+    assert_eq!(bytes[LIGHTING_BYTES - 4..], [0, 0, 0, 0x3F]);
+    // a frame with nothing: no light, no flag, no layer
+    let none = LightingRow::NONE;
+    assert_eq!(none.counts, [0; 4]);
+    assert!(none.suns.iter().all(|sun| sun.radiance == [0.0; 4]));
+    for layers in [none.screen_shadow, none.screen_indirect, none.screen_other] {
+        assert_eq!(layers, [ABSENT_LAYER; 4]);
+    }
 }
 
 #[test]

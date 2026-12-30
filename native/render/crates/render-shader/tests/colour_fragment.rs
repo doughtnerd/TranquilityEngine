@@ -17,7 +17,7 @@ use kernel_eval::{word, Evaluator, Read};
 use render_shader::fnv1a64;
 use render_shader::geometry::{GeometryVariant, MaterialValues, ViewValues, MATERIAL_BYTES, VIEW_RECORD_BYTES};
 use render_shader::lighting::{
-    pack_lighting, pack_shadows, LightingInputs, ShadowLightInputs, ShadowsInputs, LIGHTING_BYTES, SHADOWS_BYTES,
+    flag, pack_shadows, LightingRow, ShadowLightInputs, ShadowsInputs, Sun, SHADOWS_BYTES,
 };
 
 const GOLDEN: &str = include_str!("colour_fragment.txt");
@@ -97,27 +97,46 @@ fn mapped(filter: u32, kernel: u32, plain: bool, at: usize) -> ShadowsInputs {
     out
 }
 
-fn setups() -> Vec<(String, LightingInputs, ShadowsInputs)> {
-    let sunny = LightingInputs {
-        sun_direction: [-0.4, -1.0, 0.6],
-        sun_radius: LightingInputs::BABYLON_SUN_RADIUS,
-        sun_radiance: [2.5, 2.25, 1.75],
-        sun_specular: true,
-        ambient_direction: [0.0, 1.0, 0.0],
-        ambient_radiance: [0.3, 0.35, 0.45],
-        sun_shadow: 0,
-    };
+/// The lights of a case.
+#[derive(Clone, Copy)]
+struct Lights {
+    radiance: [f32; 3],
+    specular: bool,
+    ambient: [f32; 3],
+    /// The sun's slot in the shadows' block plus one.
+    shadow: u32,
+}
+
+impl Lights {
+    /// The view's row, the sun above or below by `above`.
+    fn row(&self, above: f32) -> LightingRow {
+        let mut row = LightingRow::NONE;
+        let three = |[x, y, z]: [f32; 3], w: f32| [x, y, z, w];
+        row.suns[0] = Sun {
+            direction: three([-0.4, -1.0, 0.6].map(|v| v * above), Sun::RADIUS),
+            radiance: three(self.radiance, 0.0),
+            which: [3, self.shadow, u32::MAX, 0],
+        };
+        row.ambient_direction = [0.0, 1.0, 0.0, 0.0];
+        row.ambient_radiance = three(self.ambient, 0.0);
+        row.counts = [if self.specular { flag::SPECULAR } else { 0 }, 1, 0, 0];
+        row
+    }
+}
+
+fn setups() -> Vec<(String, Lights, ShadowsInputs)> {
+    let sunny = Lights { radiance: [2.5, 2.25, 1.75], specular: true, ambient: [0.3, 0.35, 0.45], shadow: 0 };
     let none = ShadowsInputs::default();
-    let dark = LightingInputs { sun_radiance: [0.0; 3], ambient_radiance: [0.0; 3], ..sunny };
+    let dark = Lights { radiance: [0.0; 3], ambient: [0.0; 3], ..sunny };
     let mut out = vec![
         ("no map".to_string(), sunny, none),
-        ("no specular".into(), LightingInputs { sun_specular: false, ..sunny }, none),
-        ("ambient alone".into(), LightingInputs { sun_radiance: [0.0; 3], sun_specular: false, ..sunny }, none),
+        ("no specular".into(), Lights { specular: false, ..sunny }, none),
+        ("ambient alone".into(), Lights { radiance: [0.0; 3], specular: false, ..sunny }, none),
         ("dark".into(), dark, none),
         // brighter than the target holds: the bound of the sum
-        ("blinding".into(), LightingInputs { sun_radiance: [4.0e6; 3], ..sunny }, none),
+        ("blinding".into(), Lights { radiance: [4.0e6; 3], ..sunny }, none),
     ];
-    let shadowed = LightingInputs { sun_shadow: 2, ..sunny };
+    let shadowed = Lights { shadow: 2, ..sunny };
     for (filter, name) in [(0, "PCF"), (1, "PCSS")] {
         for kernel in 0..3 {
             for plain in [false, true] {
@@ -129,7 +148,7 @@ fn setups() -> Vec<(String, LightingInputs, ShadowsInputs)> {
     // the last cascade (no blend), past them all, and a slot the block does not have
     out.push(("the last cascade".into(), shadowed, mapped(0, 1, false, 3)));
     out.push(("past the cascades".into(), shadowed, mapped(0, 1, false, 4)));
-    out.push(("no such slot".into(), LightingInputs { sun_shadow: 3, ..sunny }, mapped(0, 1, false, 1)));
+    out.push(("no such slot".into(), Lights { shadow: 3, ..sunny }, mapped(0, 1, false, 1)));
     out
 }
 
@@ -195,8 +214,7 @@ fn run() -> String {
     let mut out = String::new();
     for (surface, bits, front, above) in SURFACES {
         let text = render_shader::colour::compose(GeometryVariant::new(bits)).unwrap().into_text();
-        for (setup, mut lighting, shadows) in setups() {
-            lighting.sun_direction = lighting.sun_direction.map(|v| v * above);
+        for (setup, lights, shadows) in setups() {
             // a module of its own a case: the evaluator keeps every value it made
             let mut module = Evaluator::new(&text);
             module.textures(texel);
@@ -204,9 +222,7 @@ fn run() -> String {
                 value.truncate(module.words_of(name).expect("a block of the template"));
                 module.bind(name, value);
             }
-            let mut block = [0; LIGHTING_BYTES];
-            pack_lighting(&lighting, &mut block);
-            module.bind("lighting", words(&block));
+            module.bind("lighting", words(lights.row(above).bytes()));
             let mut block = [0; SHADOWS_BYTES];
             pack_shadows(&shadows, &mut block);
             module.bind("shadows", words(&block));

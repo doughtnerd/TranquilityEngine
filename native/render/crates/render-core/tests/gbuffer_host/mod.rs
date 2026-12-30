@@ -104,6 +104,8 @@ pub struct Host {
     pub core: Core,
     pub capacities: Capacities,
     pub views: Vec<ViewRow>,
+    /// What each frame's settings hold beside the frame, its views and the core frame's flag.
+    pub settings: FrameSettings,
     /// Each drawable made and whether batching's columns were written for it.
     made: Vec<(u32, u32)>,
     listed: usize,
@@ -132,6 +134,7 @@ impl Host {
             core,
             capacities,
             views: Vec::new(),
+            settings: FrameSettings::default(),
             made: Vec::new(),
             listed: 0,
             number: 0,
@@ -168,10 +171,10 @@ impl Host {
         self.number += 1;
         let settings = FrameSettings {
             frame: self.number,
-            flags: frame_flags::CORE_FRAME,
+            flags: self.settings.flags | frame_flags::CORE_FRAME,
             view_count: self.views.len() as u16,
             pass_count: self.views.len() as u16,
-            ..FrameSettings::default()
+            ..self.settings
         };
         assert_eq!(
             frame::frame_begin(&mut self.core, &self.capacities, &settings),
@@ -612,6 +615,13 @@ impl SeenPass {
         }
         views
     }
+}
+
+/// The first of the `Lighting` rows in the last write of them (`bytes` from the row's first on).
+pub fn lighting_row(bytes: &[u8]) -> render_shader::lighting::LightingRow {
+    assert!(bytes.len() >= render_shader::lighting::LIGHTING_BYTES);
+    // SAFETY: a `repr(C)` struct of numbers, every bit pattern of which is a value, inside `bytes` (above).
+    unsafe { bytes.as_ptr().cast::<render_shader::lighting::LightingRow>().read_unaligned() }
 }
 
 /// The colour pass's render passes, as the device labels them.
