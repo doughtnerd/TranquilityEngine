@@ -2621,3 +2621,5 @@ their own entries above.
   `8bfeda5fb` (the core's side; what Babylon does today) before the waves are cut. `master` is not moved.
 - **CM4 cut (2026-12-30):** [the plan](2026-12-core-frame-cm4.md), rulings R158 to R168, from two surveys. The seam's
   reason: the colour pass's fragment stage has 2 textures and 1 sampler left at WebGPU's floor, and lighting needs 11.
+- **CM4 S0 merged (2026-12-30):** the fog shaders' neutral text is in `src/engine/render/fog/`. Reviewed line by line:
+  no shader line differs, and the composed texts' hashes are the same before and after.
