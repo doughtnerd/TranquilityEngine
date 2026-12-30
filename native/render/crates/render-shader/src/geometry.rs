@@ -466,6 +466,8 @@ pub mod lit {
     pub const LIGHTMAP_ALONE: u32 = 2;
     pub const LIGHTMAP: u32 = 4;
     pub const LIGHTMAP_DIRECTIONS: u32 = 8;
+    /// The lightmap is read at its nearest texel (`lighting/lightmap.wgsl`, which alone reads it, has its constant).
+    pub const LIGHTMAP_POINT: u32 = 16;
     pub const LIGHTMAP_SCALE_SHIFT: u32 = 8;
 
     /// The bits of a lightmap's scale, a power of two from 1 to 2^31 (what is not one is the one below it).
