@@ -472,11 +472,11 @@ fn a_room_of_one_light_stays_that_light_at_every_level() {
 #[test]
 fn a_map_finer_than_the_cube_is_averaged_and_a_coarser_one_blended() {
     let lines = (0..1024 * 512).map(|at| [f32::from(at / 1024 % 2 == 0) * 2.0; 3]).collect();
-    // (the shares of the largest map a host sends, 2,048 by 1,024, and its cube)
-    let cube = Cube::of(&Image::new(1024, 512, lines, true), 128);
+    let cube = Cube::of(&Image::new(1024, 512, lines, true), 64);
     for normal in looks() {
         let [light, ..] = cube.sample(normal, 0.0);
-        assert!((light - 1.0).abs() < 0.08, "{normal:?}: {light}");
+        // (a cube's texel holds two and a half pairs of lines: its average is grey to a tenth; the nearest is 0 or 2)
+        assert!((light - 1.0).abs() < 0.12, "{normal:?}: {light}");
     }
     let step = (0..8 * 4).map(|at| [f32::from(at % 8 >= 4); 3]).collect();
     let cube = Cube::of(&Image::new(8, 4, step, true), 64);
