@@ -125,8 +125,7 @@ pub fn camera_world(view: &[f32; 16]) -> [f32; 16] {
 pub fn view(view_projection: &[f32; 16], view: &[f32; 16], projection: &[f32; 16]) -> [u32; VIEW_WORDS] {
     let mut out = [0u32; VIEW_WORDS];
     let world = camera_world(view);
-    // a perspective projection takes the view depth into w; an orthographic one has nothing there
-    let kind = [if projection[11] == 0.0 { 1.0 } else { 0.0 }];
+    let kind = [if projection[15] == 1.0 { 1.0 } else { 0.0 }];
     let values = view_projection.iter().chain(view).chain(&world).chain(&kind);
     for (word, value) in out.iter_mut().zip(values) {
         *word = value.to_bits();
@@ -214,7 +213,7 @@ mod tests {
         let mut projection = [0.0; 16];
         projection[11] = 1.0;
         assert_eq!(view(&camera, &camera, &projection)[48], 0.0f32.to_bits());
-        projection[11] = 0.0;
+        (projection[11], projection[15]) = (0.0, 1.0);
         assert_eq!(view(&camera, &camera, &projection)[48], 1.0f32.to_bits());
     }
 
