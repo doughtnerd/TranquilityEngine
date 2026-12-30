@@ -49,6 +49,12 @@
 //!   [`PassRecord::depth_view`]: the layer or face a shadow pass drew); every texture-to-texture copy, checked as
 //!   WebGPU checks it, with where it falls among the passes ([`DrawLog::copies`]: a cache's save and restore).
 //!
+//! - lighting's resources (CM4, task S1): storage textures, volumes, cube arrays and the compressed formats, each held
+//!   to the rules every backend shares (`render_device::{format, textures, layouts, groups}`) under this device's names
+//!   for them, and to those of a pass: no layer and level both written and sampled in one render pass or dispatch, nor
+//!   written through two bindings; every copy of a region, checked as WebGPU checks it, with where it falls among the
+//!   passes ([`DrawLog::region_copies`]).
+//!
 //! - resolve targets (CM2, task D1b): a pass's resolves ([`Device::render_pass_resolved`]) are checked as WebGPU
 //!   checks them ([`render_device::resolve_check`]: format, samples, size, one level and layer) where this device
 //!   knows both textures, and logged ([`PassRecord::color_resolve`]).
@@ -96,7 +102,8 @@
 //!   browser compiles it on a device with no optional feature of the language (`shader-f16`, subgroups: [`Caps`] says
 //!   none, so a shader that uses one fails here as on a GPU without it), and a pipeline is refused where a stage's
 //!   bindings do not match its layouts (the binding there and visible to the stage; a uniform buffer, a storage buffer
-//!   of the same access, a texture of the same dimension, sample type and multisampling, a sampler that compares or not; a stated minimum size no smaller than
+//!   of the same access, a texture of the same dimension, sample type and multisampling, a
+//!   storage texture of the same dimension and format, only written, a sampler that compares or not; a stated minimum size no smaller than
 //!   the variable; a filtering sampler on filterable floats alone), where its vertex inputs do not match the vertex
 //!   buffers' locations and kinds of number, where its stages do not match each other, and where its outputs do not
 //!   match its targets. A layout may hold what no stage uses. A buffer whose layout states no minimum is held to the
@@ -139,6 +146,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use render_device::groups::SamplerKind;
 use render_device::readback::{ReadbackRing, READBACK_SLOTS};
 use render_device::scopes::ScopeRing;
+use render_device::textures::{texture_check, view_check};
 use render_device::timing::{TimingRing, QUERIES_PER_FRAME, QUERY_BYTES, TIMING_FRAMES};
 use render_device::{
     buffer_usage, texture_usage, BindGroupDesc, BindGroupEntry, BindGroupId, BindGroupLayoutDesc,
@@ -148,7 +156,7 @@ use render_device::{
     PassCommand, PipelineId, PipelineState, Readback, ReadbackDesc, ReadbackId, ReadbackState,
     RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ScopeAnswer, ScopeId, ShaderDesc,
     ShaderId, SurfaceDesc, SurfaceId, TextureAspect, TextureCopy, TextureDesc, TextureDimension, TextureFormat, TextureId,
-    TextureViewDesc, TextureViewDimension, TextureViewId, TextureWrite, Timestamp,
+    TextureRegionCopy, TextureViewDesc, TextureViewDimension, TextureViewId, TextureWrite, Timestamp,
 };
 
 use bind::{Group, HeldCompute, HeldPipeline, Layout, SharedLayout, VertexNeed};
@@ -357,6 +365,17 @@ pub struct CopyRecord {
     pub extent: [u32; 2],
 }
 
+/// One [`Device::texture_copy_region`]: the copy as it was asked for, and where it falls among the passes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RegionCopyRecord {
+    pub encoder: EncoderId,
+    pub copy: TextureRegionCopy,
+    /// How many render passes, and how many compute passes, the log held when the copy was recorded: it runs after
+    /// those of its encoder and before the rest.
+    pub passes: usize,
+    pub computes: usize,
+}
+
 /// What a pipeline was asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PipelineRecord {
@@ -478,6 +497,8 @@ pub struct DrawLog {
     pub texture_writes: Vec<TextureWriteRecord>,
     /// Every texture-to-texture copy, in call order (CM2, seam S0b).
     pub copies: Vec<CopyRecord>,
+    /// Every copy of a region between textures, in call order (CM4, task S1).
+    pub region_copies: Vec<RegionCopyRecord>,
     /// Every compute pass, in call order (CM3, seam S0b).
     pub computes: Vec<ComputeRecord>,
     /// Every buffer-to-buffer copy, in call order.
@@ -660,14 +681,22 @@ macro_rules! held {
     }};
 }
 
-/// What [`NullDevice::new`] can do: timings, WebGPU's default limits for 2D textures and layers, and filtering of
-/// `R32Float` (as the desktop browsers the engine targets have `float32-filterable`; a device made
-/// [`NullDevice::with_caps`] without it answers false).
+/// What [`NullDevice::new`] can do: timings, WebGPU's default limits for textures, layers and the textures a stage
+/// sees, and what the desktop browsers the engine targets have: filtering of `R32Float`, drawing into `Rg11b10Ufloat`
+/// and the BC formats, without the ETC2 and ASTC ones a phone has (a device made [`NullDevice::with_caps`] otherwise
+/// answers otherwise).
 pub const DEFAULT_CAPS: Caps = Caps {
     timestamps: true,
     max_texture_size: 8192,
     max_array_layers: 256,
     float32_filterable: true,
+    max_texture_size_3d: limits::MAX_TEXTURE_DIMENSION_3D,
+    max_sampled_textures: limits::MAX_SAMPLED_TEXTURES_PER_SHADER_STAGE,
+    max_storage_textures: limits::MAX_STORAGE_TEXTURES_PER_SHADER_STAGE,
+    rg11b10_renderable: true,
+    texture_compression_bc: true,
+    texture_compression_etc2: false,
+    texture_compression_astc: false,
 };
 
 impl NullDevice {
@@ -1228,7 +1257,8 @@ impl Device for NullDevice {
     /// What it was made as is [`NullDevice::texture`].
     fn texture_create(&mut self, desc: &TextureDesc<'_>) -> DeviceResult<TextureId> {
         self.begin();
-        rules::texture_check(desc, &self.caps).map_err(|rule| self.refuse(rule, desc.label, 0))?;
+        texture_check(desc, &self.caps)
+            .map_err(|rule| self.refuse(rule.into(), desc.label, 0))?;
         let texture = TextureId(self.make(MadeKind::Texture, desc.label));
         let record = TextureRecord::of(desc);
         self.take_memory(texture.0, desc.label, rules::texture_bytes(&record));
@@ -1266,7 +1296,7 @@ impl Device for NullDevice {
         self.begin();
         must(self.texture_alive(texture), Rule::DeadHandle)
             .and_then(|()| match self.texture(texture) {
-                Some(record) => rules::view_check(desc, &record),
+                Some(record) => Ok(view_check(desc, &record.copy_target())?),
                 None => Ok(()),
             })
             .map_err(|rule| self.refuse(rule, desc.label, texture.0))?;
@@ -1351,7 +1381,7 @@ impl Device for NullDevice {
         let mut entries = desc.entries.to_vec();
         entries.sort_by_key(|entry| entry.binding);
         self.begin();
-        rules::layout_check(&entries).map_err(|rule| self.refuse(rule, desc.label, 0))?;
+        rules::layout_check(&entries, &self.caps).map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let layout = BindGroupLayoutId(self.make(MadeKind::BindGroupLayout, desc.label));
         self.layouts.push((layout, Layout::of(entries)));
         Ok(layout)
@@ -1382,8 +1412,8 @@ impl Device for NullDevice {
             .and_then(|()| self.pipeline_layouts(desc.layouts))
             .map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let entries = layouts.iter().flat_map(|layout| &layout.entries);
-        let checked = rules::layouts_check(layouts.len(), entries)
-            .and_then(|()| rules::pipeline_check(desc))
+        let checked = rules::layouts_check(layouts.len(), entries, &self.caps)
+            .and_then(|()| rules::pipeline_check(desc, &self.caps))
             .map_err(wgsl::Fault::from)
             .and_then(|()| {
                 self.shader_check(desc.shader, |module| module.render_check(desc, &layouts))
@@ -1448,7 +1478,7 @@ impl Device for NullDevice {
             .and_then(|()| self.pipeline_layouts(desc.layouts))
             .map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let entries = layouts.iter().flat_map(|layout| &layout.entries);
-        let checked = rules::layouts_check(layouts.len(), entries)
+        let checked = rules::layouts_check(layouts.len(), entries, &self.caps)
             .map_err(wgsl::Fault::from)
             .and_then(|()| {
                 self.shader_check(desc.shader, |module| module.compute_check(desc, &layouts))
@@ -1548,6 +1578,35 @@ impl Device for NullDevice {
             copy: *copy,
             passes: self.log.passes.len(),
             extent,
+        });
+        Ok(())
+    }
+
+    /// Checks the copy as WebGPU would ([`TextureRegionCopy::check`]) where this device knows both textures (an import
+    /// without a descriptor is taken as it is), and logs it ([`DrawLog::region_copies`]).
+    fn texture_copy_region(
+        &mut self,
+        encoder: EncoderId,
+        copy: &TextureRegionCopy,
+    ) -> DeviceResult<()> {
+        self.begin();
+        self.recording(encoder)
+            .map_err(|rule| self.refuse(rule, "", encoder.0))?;
+        let (source, destination) = (copy.source.texture, copy.destination.texture);
+        for texture in [source, destination] {
+            must(self.texture_alive(texture), Rule::DeadHandle)
+                .and_then(|()| must(self.has_memory(texture.0), Rule::NoMemory))
+                .map_err(|rule| self.refuse(rule, "", texture.0))?;
+        }
+        if let (Some(from), Some(into)) = (self.texture(source), self.texture(destination)) {
+            copy.check(&from.copy_target(), &into.copy_target())
+                .map_err(|rule| self.refuse(rule.into(), "", destination.0))?;
+        }
+        self.log.region_copies.push(RegionCopyRecord {
+            encoder,
+            copy: *copy,
+            passes: self.log.passes.len(),
+            computes: self.log.computes.len(),
         });
         Ok(())
     }

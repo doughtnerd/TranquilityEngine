@@ -7,10 +7,12 @@
 //! `lib.rs`.
 
 use render_device::groups::GroupRule;
+use render_device::layouts::{layout_check as shared_layout_check, stages_check, LayoutRule};
+use render_device::textures::{RegionRule, TextureRule, ViewRule};
 use render_device::{
-    sample_count_valid, shader_stage, storage_binding_valid, texture_usage, BindGroupLayoutEntry,
-    BindingType, Caps, DeviceError, FilterMode, RenderPipelineDesc, SamplerDesc, TextureAspect, TextureDesc, TextureDimension, TextureFormat, TextureSampleType,
-    TextureViewDesc, TextureViewDimension, TextureWrite, Topology, VertexBufferLayout,
+    sample_count_valid, shader_stage, texture_usage, BindGroupLayoutEntry, BindingType, Caps,
+    DeviceError, FilterMode, RenderPipelineDesc, SamplerDesc, TextureDimension, TextureFormat,
+    TextureSampleType, TextureViewDimension, TextureWrite, Topology, VertexBufferLayout,
     VertexFormat,
 };
 
@@ -23,6 +25,7 @@ pub mod limits {
     pub const MAX_DYNAMIC_UNIFORM_BUFFERS_PER_PIPELINE_LAYOUT: u32 = 8;
     pub const MAX_DYNAMIC_STORAGE_BUFFERS_PER_PIPELINE_LAYOUT: u32 = 4;
     pub const MAX_SAMPLED_TEXTURES_PER_SHADER_STAGE: u32 = 16;
+    pub const MAX_STORAGE_TEXTURES_PER_SHADER_STAGE: u32 = 4;
     pub const MAX_SAMPLERS_PER_SHADER_STAGE: u32 = 16;
     pub const MAX_STORAGE_BUFFERS_PER_SHADER_STAGE: u32 = 8;
     pub const MAX_UNIFORM_BUFFERS_PER_SHADER_STAGE: u32 = 12;
@@ -102,7 +105,9 @@ rules! {
 
     // Bind-group layouts and bind groups.
     LayoutBinding => BadDescriptor, "a bind-group layout's binding numbers are unique and below maxBindingsPerBindGroup";
-    StorageVisibility => BadDescriptor, "a read-write storage buffer is not seen from the vertex stage";
+    StorageVisibility => BadDescriptor, "a read-write storage buffer or a storage texture is not seen from the vertex stage";
+    StorageTextureDimension => BadDescriptor, "a storage texture is bound as 2D, 2D array or 3D, not as a cube";
+    StorageTextureFormat => BadDescriptor, "a storage texture has a format every device's shaders can write";
     MultisampledBinding => BadDescriptor, "a multisampled texture binding is 2D and not of a filterable float";
     GroupEntries => BadDescriptor, "a bind group has exactly the bindings of its layout";
     GroupResourceKind => BadDescriptor, "a bind group's resource is of the kind its layout's binding holds";
@@ -117,6 +122,9 @@ rules! {
     GroupAspect => BadDescriptor, "a bound view of a format of both depth and stencil shows one of the two";
     GroupSampleType => BadDescriptor, "a bound view's format gives its binding's sample type";
     GroupSamples => BadDescriptor, "a bound texture is multisampled exactly when its binding is";
+    GroupStorageTextureUsage => BadDescriptor, "a texture bound as a storage texture has the STORAGE_BINDING usage";
+    GroupStorageTextureFormat => BadDescriptor, "a texture bound as a storage texture has its binding's format";
+    GroupStorageTextureLevels => BadDescriptor, "a view bound as a storage texture shows one mip level";
     GroupSampler => BadDescriptor, "a bound sampler is of its binding's kind: comparison, filtering or not";
     GroupSlot => BadDescriptor, "a bind group's index is below maxBindGroups";
     DynamicOffsets => BadDescriptor, "a bind group is set with one offset a dynamic binding, each a multiple of 256 and its range inside the buffer";
@@ -126,6 +134,8 @@ rules! {
     // What one pass or dispatch does to one resource.
     StorageAndRead => BadDescriptor, "a buffer bound as read-write storage is not also read in the same render pass or dispatch";
     StorageAliased => BadDescriptor, "a stage's read-write storage binding overlaps no other binding of its buffer";
+    StorageTextureAndRead => BadDescriptor, "a texture's layer and level bound as a storage texture is not also sampled in the same render pass or dispatch";
+    StorageTextureAliased => BadDescriptor, "a stage writes a texture's layer and level through one storage binding, not two";
     AttachmentSampled => BadDescriptor, "a texture's layer and level is not both an attachment and bound in one pass";
 
     // Attachments.
@@ -147,7 +157,9 @@ rules! {
     TextureSize => BadDescriptor, "a texture has a width, a height and a depth or layers, within the device's limits";
     TextureLevels => BadDescriptor, "a texture has from one mip level to as many as its largest side has";
     TextureUsage => BadDescriptor, "a texture has a usage, which its format allows";
-    TextureSamples => BadDescriptor, "a texture has 1 sample, or 4 with one level, one layer, RENDER_ATTACHMENT and no STORAGE_BINDING";
+    TextureSamples => BadDescriptor, "a texture has 1 sample, or 4 with one level, one layer, RENDER_ATTACHMENT, no STORAGE_BINDING and a format that multisamples";
+    TextureFormat => BadDescriptor, "a texture has a format its device has (a compressed one needs its texture-compression feature)";
+    TextureBlocks => BadDescriptor, "a compressed texture is 2D, its sides multiples of its format's block";
     TextureDepthFormat3d => BadDescriptor, "a 3D texture has no depth format";
     ViewRange => BadDescriptor, "a view's levels and layers are inside its texture";
     ViewShape => BadDescriptor, "a view's dimension is one its texture and layers have (a cube: six layers, square)";
@@ -156,7 +168,14 @@ rules! {
     TextureWriteFormat => BadDescriptor, "a texture that is written has a format that takes bytes (not depth24plus, not depth32float)";
     TextureWriteRange => BadDescriptor, "a texture write is inside one level of its texture (the whole level, for a depth format)";
     TextureWriteBytes => BadDescriptor, "a texture write's strides hold its rows and its bytes hold its texels";
+    TextureWriteBlocks => BadDescriptor, "a compressed texture is written in whole blocks";
     CopyTextures => BadDescriptor, "a texture copy is what TextureCopy::extent takes";
+    RegionFormat => BadDescriptor, "a region is copied between two textures of one colour format (a depth texture is copied by whole levels)";
+    RegionSamples => BadDescriptor, "a region is copied between textures of one sample";
+    RegionUsage => BadDescriptor, "a region is copied from a texture with COPY_SRC to one with COPY_DST";
+    RegionRange => BadDescriptor, "a copied region is not empty and inside one level of each texture";
+    RegionBlocks => BadDescriptor, "a copied region's corners and size are multiples of its format's block";
+    RegionOverlap => BadDescriptor, "a region is not copied into a layer and level it is copied from (a 3D texture's level is one, whatever the slices)";
     SamplerLod => BadDescriptor, "a sampler's lod clamp starts at 0 or above and ends no lower than it starts, at a finite number";
     SamplerAnisotropy => BadDescriptor, "a sampler's anisotropy is 1 or more, and above 1 its three filters are linear";
     SurfaceSize => BadDescriptor, "a surface has a size";
@@ -164,6 +183,7 @@ rules! {
     // Pipelines and the limits a stage.
     StageUniformBuffers => BadDescriptor, "a stage sees at most maxUniformBuffersPerShaderStage uniform buffers";
     StageTextures => BadDescriptor, "a stage sees at most maxSampledTexturesPerShaderStage sampled textures";
+    StageStorageTextures => BadDescriptor, "a stage sees at most maxStorageTexturesPerShaderStage storage textures";
     StageSamplers => BadDescriptor, "a stage sees at most maxSamplersPerShaderStage samplers";
     DynamicBuffers => BadDescriptor, "a pipeline's layouts hold at most 8 uniform and 4 read-write storage buffers of dynamic offsets";
     BindGroups => BadDescriptor, "a pipeline has at most maxBindGroups layouts";
@@ -172,8 +192,8 @@ rules! {
     VertexLayout => BadDescriptor, "a vertex buffer's stride is a multiple of 4 up to maxVertexBufferArrayStride, its attributes aligned inside it";
     ColorTargets => BadDescriptor, "a pass and a pipeline have at most maxColorAttachments colour targets";
     ColorTargetBytes => BadDescriptor, "a pass's and a pipeline's colour targets take at most maxColorAttachmentBytesPerSample bytes a sample";
-    PipelineFormats => BadDescriptor, "a pipeline's colour targets have colour formats and its depth target a depth format";
-    PipelineSamples => BadDescriptor, "a pipeline has 1 or 4 samples";
+    PipelineFormats => BadDescriptor, "a pipeline's colour targets have colour formats its device draws into and its depth target a depth format";
+    PipelineSamples => BadDescriptor, "a pipeline has 1 or 4 samples, and above 1 its colour targets have formats that multisample";
     PipelineNoTarget => BadDescriptor, "a pipeline has a colour target or a depth target";
     BlendFormat => BadDescriptor, "a blended colour target has a blendable format";
     WriteMask => BadDescriptor, "a colour target's write mask is below 16";
@@ -185,8 +205,9 @@ rules! {
     EntryPoint => BadDescriptor, "a pipeline's module has the entry points it names, each of its stage";
     BindingMissing => BadDescriptor, "a pipeline's layouts have each binding its stages use";
     BindingVisibility => BadDescriptor, "a layout's binding is visible to each stage that uses it";
-    BindingKind => BadDescriptor, "a layout's binding is what its shader declares: a uniform buffer, a storage buffer, a texture or a sampler";
-    BindingAccess => BadDescriptor, "a layout's storage buffer is read-only exactly where its shader declares it so";
+    BindingKind => BadDescriptor, "a layout's binding is what its shader declares: a uniform buffer, a storage buffer, a texture, a storage texture or a sampler";
+    BindingAccess => BadDescriptor, "a layout's storage buffer is read-only exactly where its shader declares it so, and its shader only writes a storage texture";
+    BindingStorageFormat => BadDescriptor, "a layout's storage texture has the format its shader declares";
     BindingMinSize => BadDescriptor, "a layout's minimum buffer size, where it states one, is no smaller than its shader's variable";
     BindingSampler => BadDescriptor, "a layout's sampler is a comparison one exactly where its shader's is";
     BindingDimension => BadDescriptor, "a layout's texture has the view dimension its shader declares, and is multisampled exactly where its shader's is";
@@ -198,7 +219,7 @@ rules! {
     InterStageVariables => BadDescriptor, "a pipeline's stages pass at most maxInterStageShaderVariables variables (a fragment's built-in inputs such as front_facing among them), each at a location below it";
     InterStageMatch => BadDescriptor, "a pipeline's vertex stage gives a variable at each location its fragment stage reads, of the same type and interpolation";
     FragmentOutputs => BadDescriptor, "a pipeline's fragment stage gives a colour for each target it writes";
-    FragmentOutputType => BadDescriptor, "a pipeline's fragment stage gives floats for each of a target's components";
+    FragmentOutputType => BadDescriptor, "a pipeline's fragment stage gives the kind of number each of a target's components holds: floats or unsigned integers";
     BlendAlpha => BadDescriptor, "a target blended by its source's alpha is given four components";
     FragmentDepth => BadDescriptor, "a pipeline whose fragment stage gives a depth has a depth target";
 }
@@ -220,7 +241,63 @@ impl From<GroupRule> for Rule {
             GroupRule::Aspect => Rule::GroupAspect,
             GroupRule::SampleType => Rule::GroupSampleType,
             GroupRule::Samples => Rule::GroupSamples,
+            GroupRule::StorageTextureUsage => Rule::GroupStorageTextureUsage,
+            GroupRule::StorageTextureFormat => Rule::GroupStorageTextureFormat,
+            GroupRule::StorageTextureLevels => Rule::GroupStorageTextureLevels,
             GroupRule::Sampler => Rule::GroupSampler,
+        }
+    }
+}
+
+/// The rules every backend holds a layout, and a pipeline's layouts together, to (`render_device::layouts`).
+impl From<LayoutRule> for Rule {
+    fn from(rule: LayoutRule) -> Rule {
+        match rule {
+            LayoutRule::StorageVisibility => Rule::StorageVisibility,
+            LayoutRule::StorageTextureDimension => Rule::StorageTextureDimension,
+            LayoutRule::StorageTextureFormat => Rule::StorageTextureFormat,
+            LayoutRule::StageTextures => Rule::StageTextures,
+            LayoutRule::StageStorageTextures => Rule::StageStorageTextures,
+        }
+    }
+}
+
+/// The rules every backend holds a texture to (`render_device::textures`).
+impl From<TextureRule> for Rule {
+    fn from(rule: TextureRule) -> Rule {
+        match rule {
+            TextureRule::Format => Rule::TextureFormat,
+            TextureRule::Size => Rule::TextureSize,
+            TextureRule::Blocks => Rule::TextureBlocks,
+            TextureRule::Levels => Rule::TextureLevels,
+            TextureRule::Usage => Rule::TextureUsage,
+            TextureRule::Depth3d => Rule::TextureDepthFormat3d,
+            TextureRule::Samples => Rule::TextureSamples,
+        }
+    }
+}
+
+/// The rules every backend holds a view to.
+impl From<ViewRule> for Rule {
+    fn from(rule: ViewRule) -> Rule {
+        match rule {
+            ViewRule::Range => Rule::ViewRange,
+            ViewRule::Shape => Rule::ViewShape,
+            ViewRule::Aspect => Rule::ViewAspect,
+        }
+    }
+}
+
+/// The rules every backend holds a copy of a region to.
+impl From<RegionRule> for Rule {
+    fn from(rule: RegionRule) -> Rule {
+        match rule {
+            RegionRule::Format => Rule::RegionFormat,
+            RegionRule::Samples => Rule::RegionSamples,
+            RegionRule::Usage => Rule::RegionUsage,
+            RegionRule::Range => Rule::RegionRange,
+            RegionRule::Blocks => Rule::RegionBlocks,
+            RegionRule::Overlap => Rule::RegionOverlap,
         }
     }
 }
@@ -242,39 +319,11 @@ pub(crate) fn inside(offset: u64, bytes: u64, size: u64) -> bool {
     offset.checked_add(bytes).is_some_and(|end| end <= size)
 }
 
-/// Whether the format is one of depth (with a stencil or not); every other format of the interface is a colour.
-pub(crate) const fn is_depth(format: TextureFormat) -> bool {
-    matches!(
-        format,
-        TextureFormat::Depth16Unorm
-            | TextureFormat::Depth24Plus
-            | TextureFormat::Depth24PlusStencil8
-            | TextureFormat::Depth32Float
-    )
-}
-
-/// A colour format's "render target pixel byte cost" and "render target component alignment" (the specification's
-/// table of plain colour formats); `None` for a format this table has not.
-const fn color_cost(format: TextureFormat) -> Option<(u32, u32)> {
-    Some(match format {
-        TextureFormat::R8Unorm => (1, 1),
-        TextureFormat::Rgba8Unorm
-        | TextureFormat::Rgba8UnormSrgb
-        | TextureFormat::Bgra8Unorm
-        | TextureFormat::Bgra8UnormSrgb => (8, 1),
-        TextureFormat::R16Float => (2, 2),
-        TextureFormat::Rg16Float => (4, 2),
-        TextureFormat::Rgba16Float => (8, 2),
-        TextureFormat::R32Float => (4, 4),
-        _ => return None,
-    })
-}
-
 /// Whether colour targets of `formats` are within the bytes a sample may take ("calculating color attachment bytes
 /// per sample").
 pub(crate) fn color_bytes_check(formats: impl Iterator<Item = TextureFormat>) -> Checked {
     let mut total = 0u32;
-    for (cost, alignment) in formats.filter_map(color_cost) {
+    for (cost, alignment) in formats.filter_map(TextureFormat::target_cost) {
         total = total.next_multiple_of(alignment) + cost;
     }
     must(
@@ -283,137 +332,22 @@ pub(crate) fn color_bytes_check(formats: impl Iterator<Item = TextureFormat>) ->
     )
 }
 
-/// Whether a colour target of the format can be blended. `R32Float` can with the optional `float32-blendable`, which
-/// [`Caps`] does not say: refused, as on a device without it.
-pub(crate) const fn blendable(format: TextureFormat) -> bool {
-    !matches!(format, TextureFormat::R32Float)
-}
-
-/// The bytes of one texel of a texture write; `None` for a format that takes none (the depth formats whose copies
-/// from bytes the specification crosses out).
-const fn texel_bytes(format: TextureFormat) -> Option<u64> {
-    Some(match format {
-        TextureFormat::R8Unorm => 1,
-        TextureFormat::R16Float | TextureFormat::Depth16Unorm => 2,
-        TextureFormat::Rgba8Unorm
-        | TextureFormat::Rgba8UnormSrgb
-        | TextureFormat::Bgra8Unorm
-        | TextureFormat::Bgra8UnormSrgb
-        | TextureFormat::Rg16Float
-        | TextureFormat::R32Float => 4,
-        TextureFormat::Rgba16Float => 8,
-        _ => return None,
-    })
-}
-
-/// The bytes a texture takes of a device's memory: every texel of every level, layer and sample (a depth format whose
+/// The bytes a texture takes of a device's memory: every block of every level, layer and sample (a depth format whose
 /// texel the specification leaves open counts 4 bytes).
 pub(crate) fn texture_bytes(of: &crate::TextureRecord) -> u64 {
-    let texel = texel_bytes(of.format).unwrap_or(4) * u64::from(of.samples);
+    let block = u64::from(of.format.block_bytes().unwrap_or(4)) * u64::from(of.samples);
+    let [block_width, block_height] = of.format.block();
     let level = |mip: u32| {
-        let side = |size: u32| u64::from((size >> mip).max(1));
+        let side = |size: u32| (size >> mip).max(1);
         let depth = match of.dimension {
-            TextureDimension::D2 => u64::from(of.depth_or_layers),
+            TextureDimension::D2 => of.depth_or_layers,
             TextureDimension::D3 => side(of.depth_or_layers),
         };
-        side(of.width) * side(of.height) * depth
+        u64::from(side(of.width).div_ceil(block_width))
+            * u64::from(side(of.height).div_ceil(block_height))
+            * u64::from(depth)
     };
-    (0..of.mip_levels).map(level).sum::<u64>() * texel
-}
-
-/// "Validating GPUTextureDescriptor", on a device that can do what `caps` says.
-pub(crate) fn texture_check(desc: &TextureDesc<'_>, caps: &Caps) -> Checked {
-    let sizes = [desc.width, desc.height, desc.depth_or_layers];
-    let most = match desc.dimension {
-        TextureDimension::D2 => [
-            caps.max_texture_size,
-            caps.max_texture_size,
-            caps.max_array_layers,
-        ],
-        TextureDimension::D3 => [limits::MAX_TEXTURE_DIMENSION_3D; 3],
-    };
-    must(
-        sizes
-            .iter()
-            .zip(most)
-            .all(|(&size, most)| size > 0 && size <= most),
-        Rule::TextureSize,
-    )?;
-    let side = match desc.dimension {
-        TextureDimension::D2 => desc.width.max(desc.height),
-        TextureDimension::D3 => desc.width.max(desc.height).max(desc.depth_or_layers),
-    };
-    must(
-        desc.mip_levels > 0 && desc.mip_levels <= side.ilog2() + 1,
-        Rule::TextureLevels,
-    )?;
-    let storage = desc.usage & texture_usage::STORAGE_BINDING != 0;
-    must(
-        desc.usage != 0
-            && (!storage
-                || matches!(
-                    desc.format,
-                    TextureFormat::Rgba8Unorm
-                        | TextureFormat::Rgba16Float
-                        | TextureFormat::R32Float
-                )),
-        Rule::TextureUsage,
-    )?;
-    let flat = desc.dimension == TextureDimension::D2;
-    must(flat || !is_depth(desc.format), Rule::TextureDepthFormat3d)?;
-    // the backend asks for one sample where the core says 0
-    let samples = desc.samples.max(1);
-    must(
-        sample_count_valid(samples)
-            && (samples == 1
-                || (flat
-                    && desc.mip_levels == 1
-                    && desc.depth_or_layers == 1
-                    && !storage
-                    && desc.usage & texture_usage::RENDER_ATTACHMENT != 0)),
-        Rule::TextureSamples,
-    )
-}
-
-/// Whether a view `desc` asks for can be made of the texture `of` describes.
-pub(crate) fn view_check(desc: &TextureViewDesc<'_>, of: &crate::TextureRecord) -> Checked {
-    let rest = |base: u32, count: u32, whole: u32| {
-        if count == 0 {
-            whole.saturating_sub(base)
-        } else {
-            count
-        }
-    };
-    let held = |base: u32, count: u32, whole: u32| {
-        count > 0 && base.checked_add(count).is_some_and(|end| end <= whole)
-    };
-    let flat = of.dimension == TextureDimension::D2;
-    let levels = of.mip_levels.max(1);
-    let layers = if flat { of.depth_or_layers.max(1) } else { 1 };
-    let shown = rest(desc.base_layer, desc.layer_count, layers);
-    must(
-        held(
-            desc.base_mip,
-            rest(desc.base_mip, desc.mip_count, levels),
-            levels,
-        ) && held(desc.base_layer, shown, layers),
-        Rule::ViewRange,
-    )?;
-    let square = of.width == of.height;
-    let shape = match desc.dimension {
-        TextureViewDimension::D2 => flat && shown == 1,
-        TextureViewDimension::D2Array => flat && of.samples <= 1,
-        TextureViewDimension::Cube => flat && square && shown == 6,
-        TextureViewDimension::CubeArray => flat && square && shown.is_multiple_of(6),
-        TextureViewDimension::D3 => !flat && shown == 1,
-    };
-    must(shape, Rule::ViewShape)?;
-    let aspect = match desc.aspect {
-        TextureAspect::All => true,
-        TextureAspect::DepthOnly => is_depth(of.format),
-        TextureAspect::StencilOnly => of.format == TextureFormat::Depth24PlusStencil8,
-    };
-    must(aspect, Rule::ViewAspect)
+    (0..of.mip_levels).map(level).sum::<u64>() * block
 }
 
 /// "Validating texture buffer copy" of a texture write of `len` bytes into the texture `of` describes. A stride of 0 is
@@ -427,14 +361,20 @@ pub(crate) fn texture_write_check(
         of.usage & texture_usage::COPY_DST != 0 && of.samples <= 1,
         Rule::TextureWriteUsage,
     )?;
-    let texel = texel_bytes(of.format).ok_or(Rule::TextureWriteFormat)?;
+    let bytes = of.format.block_bytes().ok_or(Rule::TextureWriteFormat)?;
     must(write.mip < of.mip_levels.max(1), Rule::TextureWriteRange)?;
     let level = |side: u32| (side >> write.mip).max(1);
     let depth = match of.dimension {
         TextureDimension::D2 => of.depth_or_layers.max(1),
         TextureDimension::D3 => level(of.depth_or_layers),
     };
-    let sides = [level(of.width), level(of.height), depth];
+    // a compressed level is kept in whole blocks, and written in them
+    let [block_width, block_height] = of.format.block();
+    let sides = [
+        level(of.width).next_multiple_of(block_width),
+        level(of.height).next_multiple_of(block_height),
+        depth,
+    ];
     let fits = (0..3).all(|at| {
         inside(
             u64::from(write.origin[at]),
@@ -442,11 +382,22 @@ pub(crate) fn texture_write_check(
             u64::from(sides[at]),
         )
     });
-    let whole = !is_depth(of.format) || write.size[..2] == sides[..2];
+    let whole = !of.format.is_depth() || write.size[..2] == sides[..2];
     must(fits && whole, Rule::TextureWriteRange)?;
+    let aligned =
+        |at: [u32; 3]| at[0].is_multiple_of(block_width) && at[1].is_multiple_of(block_height);
+    must(
+        aligned(write.origin) && aligned(write.size),
+        Rule::TextureWriteBlocks,
+    )?;
 
+    // the rows and the strides are of blocks
     let [width, height, layers] = write.size.map(u64::from);
-    let row = width * texel;
+    let (width, height) = (
+        width / u64::from(block_width),
+        height / u64::from(block_height),
+    );
+    let row = width * u64::from(bytes);
     let (stride, rows) = (
         u64::from(write.bytes_per_row),
         u64::from(write.rows_per_image),
@@ -483,8 +434,9 @@ pub(crate) fn sampler_check(desc: &SamplerDesc<'_>) -> Checked {
     )
 }
 
-/// `createBindGroupLayout`'s validation of `entries` sorted by binding, and the limits a stage.
-pub(crate) fn layout_check(entries: &[BindGroupLayoutEntry]) -> Checked {
+/// `createBindGroupLayout`'s validation of `entries` sorted by binding, and the limits a stage, on a device that can do
+/// what `caps` says.
+pub(crate) fn layout_check(entries: &[BindGroupLayoutEntry], caps: &Caps) -> Checked {
     must(
         entries
             .windows(2)
@@ -494,11 +446,8 @@ pub(crate) fn layout_check(entries: &[BindGroupLayoutEntry]) -> Checked {
                 .all(|entry| entry.binding < limits::MAX_BINDINGS_PER_BIND_GROUP),
         Rule::LayoutBinding,
     )?;
+    shared_layout_check(entries, caps)?;
     for entry in entries {
-        must(
-            storage_binding_valid(&entry.ty, entry.visibility),
-            Rule::StorageVisibility,
-        )?;
         if let BindingType::Texture {
             sample,
             dimension,
@@ -545,25 +494,21 @@ pub(crate) fn slots_check<'a>(
         shader_stage::FRAGMENT,
         shader_stage::COMPUTE,
     ] {
-        let (mut uniform, mut textures, mut samplers) = (0, 0, 0);
+        let (mut uniform, mut samplers) = (0, 0);
         for entry in entries
             .clone()
             .filter(|entry| entry.visibility & stage != 0)
         {
             match entry.ty {
                 BindingType::UniformBuffer { .. } => uniform += 1,
-                BindingType::StorageBuffer { .. } => {}
-                BindingType::Texture { .. } => textures += 1,
                 BindingType::Sampler(_) => samplers += 1,
+                // the textures are every backend's to count (`render_device::layouts`)
+                _ => {}
             }
         }
         must(
             uniform <= limits::MAX_UNIFORM_BUFFERS_PER_SHADER_STAGE,
             Rule::StageUniformBuffers,
-        )?;
-        must(
-            textures <= limits::MAX_SAMPLED_TEXTURES_PER_SHADER_STAGE,
-            Rule::StageTextures,
         )?;
         must(
             samplers <= limits::MAX_SAMPLERS_PER_SHADER_STAGE,
@@ -577,13 +522,16 @@ pub(crate) fn slots_check<'a>(
 pub(crate) fn layouts_check<'a>(
     count: usize,
     entries: impl Iterator<Item = &'a BindGroupLayoutEntry> + Clone,
+    caps: &Caps,
 ) -> Checked {
     must(count <= limits::MAX_BIND_GROUPS, Rule::BindGroups)?;
+    stages_check(entries.clone(), caps)?;
     slots_check(entries)
 }
 
-/// "Validating GPURenderPipelineDescriptor", but for what it asks of the shader and of the layouts.
-pub(crate) fn pipeline_check(desc: &RenderPipelineDesc<'_>) -> Checked {
+/// "Validating GPURenderPipelineDescriptor", but for what it asks of the shader and of the layouts, on a device that can
+/// do what `caps` says.
+pub(crate) fn pipeline_check(desc: &RenderPipelineDesc<'_>, caps: &Caps) -> Checked {
     vertex_check(desc.vertex_buffers)?;
     must(
         sample_count_valid(desc.samples.max(1)),
@@ -603,16 +551,25 @@ pub(crate) fn pipeline_check(desc: &RenderPipelineDesc<'_>) -> Checked {
         Rule::ColorTargets,
     )?;
     for target in targets {
-        must(!is_depth(target.format), Rule::PipelineFormats)?;
         must(
-            target.blend.is_none() || blendable(target.format),
+            !target.format.is_depth()
+                && target.format.supported(caps)
+                && target.format.usages(caps) & texture_usage::RENDER_ATTACHMENT != 0,
+            Rule::PipelineFormats,
+        )?;
+        must(
+            desc.samples <= 1 || target.format.multisamples(),
+            Rule::PipelineSamples,
+        )?;
+        must(
+            target.blend.is_none() || target.format.blends(),
             Rule::BlendFormat,
         )?;
         must(target.write_mask < 16, Rule::WriteMask)?;
     }
     color_bytes_check(targets.iter().map(|target| target.format))?;
     if let Some(depth) = desc.depth {
-        must(is_depth(depth.format), Rule::PipelineFormats)?;
+        must(depth.format.is_depth(), Rule::PipelineFormats)?;
         let triangles = matches!(
             desc.topology,
             Topology::TriangleList | Topology::TriangleStrip

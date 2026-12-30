@@ -20,7 +20,7 @@ use crate::{ComputePipelineRecord, NullDevice, PipelineRecord};
 #[derive(Debug)]
 pub(crate) struct Layout {
     pub(crate) entries: Vec<BindGroupLayoutEntry>,
-    /// Whether a binding of it is read-write storage.
+    /// Whether a binding of it is one a shader writes.
     pub(crate) writes: bool,
 }
 
@@ -179,6 +179,10 @@ pub(crate) fn group(device: &NullDevice, desc: &BindGroupDesc<'_>) -> Checked<Gr
                         format: of.format,
                         usage: of.usage,
                         samples: of.samples,
+                        levels: match shown.mip_count {
+                            0 => of.mip_levels.saturating_sub(shown.base_mip),
+                            count => count,
+                        },
                     }),
                 }
             }),
