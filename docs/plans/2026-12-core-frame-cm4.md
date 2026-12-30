@@ -59,8 +59,8 @@ owner; those that change a picture against today's are marked **(look)**. All of
 | Step | Tasks | Notes |
 |---|---|---|
 | **0, now** | **S0** the fog shaders out of `babylon/`; **S1** the device; **S2** layout revision 15; **H8** the lighting fixtures | on disjoint files, side by side |
-| **0b** | **S3** the frame group, and the colour shader split in chunks with the 14 lighting slots placed | alone: every lit task waits on it |
-| **1** | **D9a** local lights, their shadows, extra suns, light layers, R159; **D13a** environment decode, cube, prefilter, SH, studio light; **D15a** decals; **LM** the lightmap decode; **F24** | then a laptop run |
+| **0b** | **S3** the frame group, and the colour shader split in chunks with the 14 lighting slots placed; beside it **D13a**, **D15a** and **F24**, which touch the colour pass at one point each, wired at their merge | when S1 and S2 have merged |
+| **1** | **D9a** local lights, their shadows, extra suns, light layers, R159; **LM** the lightmap decode | after S3; then a laptop run |
 | **2** | **D9b** cookies, IES, area lights; **D13b** probes; **D11c** occlusion and contact shadows; **D12a** froxels; **D8b2** VSM page selection; **K49 with K12** | |
 | **3** | **D12b** fog, sky, clouds; **D13c** planar; **D8b3** VSM raster and masks; **D8c** distance field, many lights, GI, traced reflections, as three tasks; R120's names | the plan's 5 days for D8c look low |
 
@@ -139,3 +139,88 @@ its input: the tier turns off what is not under test. Commit after each fixture;
 first: `lights3d`, `localshadows3d`, `environment3d`, `nolights3d`, `decals3d`. Files stay small (no fixture over
 300 KB). `lightmap3d` gains a directional atlas and a `baked` light only if it does not change its present pictures;
 otherwise it is a second scene.
+
+## Step 0b's briefs
+
+Base for all four: the commit titled **"CM4: S1 and S2 merged, the wasm rebuilt"** or a descendant. What S1 and S2 made is in
+`render-device/src/{format,textures,layouts}.rs`, `graph/declare.rs`, `graph/spec/` and `layouts.md` section 26.
+
+### S3 — the frame group and the chunks (the strongest model; about 5 days, est.). Branch `cm4/s3-frame-group`
+
+After S3 a lighting task owns one shader chunk, one packer, one pass module, and edits no shared file. **The picture does
+not change:** the same inputs give the same colour, term for term (R159 is D9a's). The draw logs change where a layout or
+a record does, and nowhere else: say which pins moved and why.
+
+1. **Group 3 whole** (R160): the core survey's table in section 2, bindings 0 to 19, with these changes: binding 12 is a
+   `texture_depth_cube_array` (R162: compared by binding 5's sampler, read raw through 6); binding 2 is trilinear and
+   clamped. One layout for every material and kind, made once. **Every absent input has a fallback resource made once**
+   (1 texel, black or white or far, as the table says) and a flag or a count of 0 that keeps the shader from it.
+   Binding 0 has a **dynamic offset, one row a view**. The bind group is made again only when a view or texture in it
+   changes (generations, as `attach_shadows` does): a steady frame makes none and allocates nothing.
+2. **The view's lighting row:** what the shader branches on: flags, counts, the cluster grid's numbers and bases, ambient
+   and sky SH (9 `vec4f`), environment rotation and intensity, fog, the layer numbers of `screen_light` and `screen_bits`,
+   the exposure if a term needs it. Its layout is one Rust struct with offsets, tests against naga's reflected layout, and
+   one packer **per input** (`lighting/<input>.rs`), each writing its own part from the frame's tables.
+3. **The shader in chunks:** `native/render/shaders/lighting/`: `brdf` (what `colour.wgsl` has), `cascades`, `lights` (the
+   directional loop over up to 4 suns, then the clustered loop: a body for one sun today), `local_shadows`, `area`,
+   `cookies`, `ibl`, `captures`, `lightmap`, `screen` (occlusion, contact, many lights, GI, planar), `decals`, `fog`,
+   `volumes`. Each has its functions with their final signatures and a body that answers "absent"; `colour.wgsl` calls
+   them in the behaviour survey's "Order of terms", with accumulators by name (direct diffuse and specular, irradiance,
+   radiance, occlusion of indirect light). A chunk a build does not use costs a flag test, no texture read. Read
+   Babylon's order (survey) and Unreal's, and write the order down at the top of `colour.wgsl` as the contract.
+4. **The 14 lighting slots placed** in that order (`slots.rs`, `placed.rs`; `NotPlaced` no longer refuses them). Each gets
+   a test that code in it changes the term it is for, by evaluating or by the composed text's order, as D5b's tests do.
+   What a slot may read is what Babylon's hands it; say where the two differ.
+5. **The instance record at 160 bytes** (R166): the light mask, the lightmap rectangle as four floats, light and probe
+   flags; `scene.rs`' `pack`, every reader of the record (casters, culls, kinds, compute kernels that write records), and
+   the varyings that bring the mask and the rectangle to the fragment stage: all 16 locations are assigned, so check
+   whether locations 2 and 3 (clip positions) can be reused in the colour pass; the variant `NORMAL_MAP_OBJECT_SPACE`
+   uses location 4.
+6. **Group 1 holds what its key declares** (R160): the surface maps and own textures the key has, none bound for one it
+   has not. Over the device's `max_sampled_textures` a material is refused by name, through the way every other refusal
+   reaches the host's counters. `LIGHTMAP` is geometry variant bit 15 (the last).
+7. **Room in the graph:** `passes_after` counts a declared constant for each lighting module to come, and says at compile
+   time when the sum passes the graph's 256.
+
+Commit after each number; numbers 1 to 3 first, since other tasks wait on them. Not yours: `render-abi`, `render-device`,
+`passes/{environment,decals,depth_writeback}*` (three tasks run beside you), TypeScript but for a pinned layout test.
+Write `layouts.md` section 27: the group, the row, the record, who owns which chunk.
+
+### D13a — the environment (Opus; about 6 days, est.). Branch `cm4/d13a-environment`
+
+From an Environment's map to three things the colour pass reads: a prefiltered cube (`rgba16float`, the levels by
+roughness), nine SH coefficients of irradiance, and the numbers of the row (rotation, intensity). In
+`passes/environment/` (Rust), `shaders/environment/` and `src/engine/render/core/environment/` (host).
+- **Decode in Rust or TypeScript without Babylon, and without loading code at run time** (register K80): Radiance HDR
+  (new and old RLE), OpenEXR (none, RLE, ZIP, ZIPS, PIZ if a decoder in the repository does it; half and float; no new
+  dependency), the engine's cube formats today's readers take (`.env`, `.dds`: read `babylon/environmentRig.ts` for what
+  is accepted). A file that cannot be read says so by name, once, and the scene draws as with none.
+- **To a cube bilinearly** (R158: not the nearest texel), **prefiltered by GGX** with importance sampling and a mip chosen
+  by the sample's solid angle, energy kept, outside the graph and spread over frames where a level is heavy; the
+  sampling count and sizes are the tier's where today's tier has them. SH from the source on the CPU, clamped as
+  Unreal's against a sun's few texels only if today's engine does; say what you found.
+- **The studio room** (`studioRoom.ts`): the environment of a World with neither.
+- A change of rotation or intensity changes the row alone, never the cube.
+- **Oracles:** the SH against a numeric integral; the prefilter's WGSL evaluated by a CPU twin against a brute-force GGX
+  integral on `environment3d`'s map; decode against known texels, and hostile files (truncated, huge sizes) refused.
+- Deliver the function that says what binds at group 3's 13 and the row's fields; S3 owns the group, the coordinator
+  wires. Host rows for `FrameSettings`' environment fields: `frame/environmentRows.ts` (yours).
+
+### D15a — decals (Opus; about 5 days, est.). Branch `cm4/d15a-decals`
+
+ADR 0785 section 6 and `babylon/dbufferDecals*.ts` as the design; `render/{decals,decalPacking}.ts` as the neutral rules.
+`frame/decalRows.ts` writes S2's Decal table; `passes/decals/` draws the DBuffer over depth, normal and the receiver bit
+(boxes drawn in the World's order with today's blends; the camera inside a box; mirrored and skewed boxes), resolves it to
+the `rgba32uint` texel that group 3's binding 17 takes, and what of it later passes read. Culled per view, by fade and by
+layers. No decal in view: no pass and the neutral texel. The chunk `lighting/decals.wgsl` is S3's: give the body for it
+(the unpack and the mix) as a file of your own with a twin test, which the coordinator puts in. `fixtures/decals3d` is the
+scene.
+
+### F24 — the depth write-back (Sonnet; about 1.5 days, est.). Branch `cm4/f24-depth-writeback`
+
+The survey's section 11 and the design's row F24: after the colour pass, the view's depth as the two targets later passes
+and Babylon's side of the hybrid read (`babylon/sceneDepthRegistry.ts` says which depth and in what units). A module
+`passes/depth_writeback.rs`, one shader, a test of the draw log and of the depth's conversion against a CPU twin for a
+perspective and an orthographic camera, reversed or not as each target is today. If the survey is wrong about who reads
+it once the core draws the whole frame, say so and build only what has a reader.
+
