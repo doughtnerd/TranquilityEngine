@@ -6,7 +6,7 @@
 //! - declares its read of the array, so the graph runs every cascade pass before it;
 //! - binds the array, every layer through one `D2Array` view, at group 3's binding 4 where the frame has it, and its
 //!   1×1 fallback where it has not;
-//! - names the sun's cascaded light in its `Lighting` block (`ambient_direction.w`: the slot plus one, 0 for none);
+//! - names the sun's cascaded light in its `Lighting` block (its sun's `which.y`: the slot plus one, 0 for none);
 //! - makes no pipeline, bind group, view or buffer on a steady frame after the first.
 //!
 //! What the pass did is read from the null device's log (passes in order, objects made with their labels, a bind

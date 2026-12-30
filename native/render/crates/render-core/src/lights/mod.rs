@@ -30,6 +30,14 @@
 //! spot or area light by the same sphere and depth test), by falling `importance`, ties by row. Today these are the
 //! scene's own Babylon lights, lit everywhere: no TypeScript lists them per view, so this order is the design's.
 //!
+//! **In a core frame** (`frame_flags::CORE_FRAME`; ruling R161) every live, enabled point and spot light that lights
+//! anything (a layer, in a colour that is not black) is clustered, with a shadow, a layer mask, a cookie, a profile or
+//! contact shadows or without: the core's shader reads each from the light's record. The records are the frame's, not a
+//! view's: [`LightsOut::records`] names their rows once for all views, and a cluster names a light by its place there.
+//! A light is in every cluster its reach meets, by [`list`]'s rule for a core frame; one without end is in none, being in
+//! all: [`LightsOut::endless`] of them are named before the clusters' entries. Area lights join them with task
+//! D9b: until then they are among the others, which the core frame draws nothing of.
+//!
 //! **The main light** is the light the World calls its sun (`worldSun`): of the live, enabled directional lights,
 //! the brightest flagged `MAIN` (the `Light.sun` flag as the host writes it), else the brightest; brightness is
 //! `max(0, intensity) × (0.2126 r + 0.7152 g + 0.0722 b)` of the row's colour, ties to the lower row. A row's colour is
@@ -52,7 +60,8 @@
 use alloc::vec::Vec;
 
 use render_abi::tables::{
-    fog_flags, fog_volume_flags, light_flags, light_kind, probe_flags, probe_kind, shadow_quality,
+    fog_flags, fog_volume_flags, frame_flags, light_flags, light_kind, probe_flags, probe_kind,
+    shadow_quality,
 };
 use render_abi::{drawable_flags, Capacities, Drawable, FogVolume, Light, Probe, Status, View};
 use render_shader::geometry::lit;
@@ -87,8 +96,11 @@ pub fn lit_of(flags: u16) -> u32 {
 const VIEWS: u32 = 7;
 /// Light references a cluster may hold on average: the cluster budget is `views × CLUSTERS × REFS_PER_CLUSTER`
 /// (2 MiB of `u16` a view). Babylon keeps no lists, only a tile mask, so nothing sets it; past it, entries are dropped
-/// (clusters keep their entries in order, view, z, y, x, while it lasts) and counted.
+/// (clusters keep their entries in order, view, z, y, x, while it lasts) and counted. In a core frame it is where the
+/// budget begins: a frame it was too small for doubles it for the next one, up to [`REFS_MOST`].
 pub const REFS_PER_CLUSTER: usize = 16;
+/// The most references a core frame's cluster may hold on average (8 MiB a view).
+const REFS_MOST: usize = 64;
 
 /// The stage's state: the switch, the capacities reserved, the frame's scratch and what it publishes.
 #[derive(Debug, Default)]
@@ -108,6 +120,7 @@ pub struct LightsState {
     spheres: Vec<[f64; 4]>,
     keyed: Vec<(f32, u32)>,
     rects: Vec<[u8; 4]>,
+    placed: Vec<list::Placed>,
     others: Vec<u32>,
     other_spheres: Vec<[f64; 4]>,
     ranked: Vec<(f32, u32)>,
@@ -117,12 +130,16 @@ pub struct LightsState {
     probes: Vec<probe::Candidate>,
     cursor: Vec<u32>,
 
+    // What a core frame's clusters were made of, to leave them alone while it is the same.
+    made: Made,
+
     // Published.
     light_first: Vec<u32>,
     lights: Vec<u32>,
     clustered: Vec<u32>,
     slices: Vec<[f32; 2]>,
     slice_ranges: Vec<[u32; 2]>,
+    slices_held: Vec<[u32; 2]>,
     cluster_ranges: Vec<[u32; 2]>,
     cluster_lights: Vec<u16>,
     fog_first: Vec<u32>,
@@ -131,6 +148,43 @@ pub struct LightsState {
     probe_blend: Vec<u32>,
     probe_weight: Vec<f32>,
 }
+
+/// What the clusters of the last core frame that made them were made of, and how they came out: while the lights' reaches
+/// and the views stand still, the clusters do.
+#[derive(Debug, Default)]
+struct Made {
+    /// The columns hold them still.
+    held: bool,
+    /// Counts the times they were made.
+    count: u32,
+    spheres: Vec<[f64; 4]>,
+    lights: usize,
+    views: Vec<Seen>,
+    viewed: usize,
+    /// Their entries, and those the budget left out.
+    entries: u32,
+    dropped: u32,
+    /// How often the budget was doubled, whether the last frame wants it once more, and whether there is no more.
+    doubled: u32,
+    short: bool,
+    full: bool,
+}
+
+/// What a view's clusters depend on: its planes, its matrices, its near and far.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Seen {
+    planes: [f32; 24],
+    view: [f32; 16],
+    projection: [f32; 16],
+    depth: [f32; 2],
+}
+
+const UNSEEN: Seen = Seen {
+    planes: [0.0; 24],
+    view: [0.0; 16],
+    projection: [0.0; 16],
+    depth: [0.0; 2],
+};
 
 /// What [`run`] publishes for the caster stage and the passes. Valid until the next `frame_begin`.
 ///
@@ -148,7 +202,7 @@ pub struct LightsOut {
     pub light_first: Published<u32>,
     /// Each view's lights (see the module's head): its clustered lights by depth, `clustered[v]` of them, then the
     /// others by falling `importance`. A cluster names a light by its place in its view's list, so the list is the
-    /// view uniform's `lights[]` in order.
+    /// view uniform's `lights[]` in order; in a core frame, by its place in [`Self::records`].
     pub lights: Published<u32>,
     /// The cluster grid's size: x and y in tiles across the view's normalised device coordinates ([`list::TILES`]
     /// each, Babylon's container's), z in depth slices ([`list::SLICES`], logarithmic from the near to the far plane:
@@ -157,7 +211,8 @@ pub struct LightsOut {
     /// For each view and cluster, `views × grid[0] × grid[1] × grid[2]` entries, view-major, then z, y (from the
     /// bottom), x: the cluster's entries in [`Self::cluster_lights`] as `[first, count]`.
     pub cluster_ranges: Published<[u32; 2]>,
-    /// Each cluster's lights, as places in its view's slice of [`Self::lights`] (so a view clusters at most 65,535).
+    /// Each cluster's lights, as places in its view's slice of [`Self::lights`] (so a view clusters at most 65,535);
+    /// in a core frame, as places in [`Self::records`].
     /// The view uniform's `light_indices`.
     pub cluster_lights: Published<u16>,
     /// Offsets into [`Self::fog_volumes`], `views + 1` of them.
@@ -176,7 +231,19 @@ pub struct LightsOut {
     /// *(Added by B9.)* Each view's slices' `[first, last]` places in its list (`vSliceRanges`), `views ×
     /// grid[2]` entries.
     pub slice_ranges: Published<[u32; 2]>,
-    /// *(Added by B9.)* Cluster entries the budget left out this frame (see the module's head); 0 normally.
+    /// The light rows the clusters of a core frame name, every view's, by rising row; none in another frame.
+    pub records: Published<u32>,
+    /// Each view's slices that hold a light in a core frame: `[first, how many]`, the ones between them included.
+    /// `views` entries, or none in another frame.
+    pub slices_held: Published<[u32; 2]>,
+    /// The lights without end of a core frame: the first `endless` entries of [`Self::cluster_lights`] name them, and no
+    /// cluster does. They light every view. 0 in another frame.
+    pub endless: u32,
+    /// Another number each time a core frame's clusters are made again; the same while they are the ones of the frame
+    /// before, to the entry. 0 in another frame.
+    pub clusters_made: u32,
+    /// *(Added by B9.)* Cluster entries the budget left out this frame (see the module's head), and in a core frame the
+    /// lights past the 65,535 a cluster can name; 0 normally, and in a core frame whose budget the next frame doubles.
     pub cluster_dropped: u32,
     /// *(Added by B9.)* For each drawable row: the probe its primary blends towards near its faces, 0 for none.
     pub probe_blend: Published<u32>,
@@ -293,6 +360,7 @@ fn try_reserve(state: &mut LightsState, capacities: &Capacities) -> Result<(), S
     grow(&mut state.spheres, lights, [0.0; 4])?;
     grow(&mut state.keyed, lights, (0.0, 0))?;
     grow(&mut state.rects, lights, list::NO_TILES)?;
+    grow(&mut state.placed, lights * list::SLICES, list::Placed::default())?;
     grow(&mut state.others, lights, 0)?;
     grow(&mut state.other_spheres, lights, [0.0; 4])?;
     grow(&mut state.ranked, lights, (0.0, 0))?;
@@ -306,13 +374,29 @@ fn try_reserve(state: &mut LightsState, capacities: &Capacities) -> Result<(), S
     grow(&mut state.clustered, views, 0)?;
     grow(&mut state.slices, views, [0.0; 2])?;
     grow(&mut state.slice_ranges, views * list::SLICES, [0; 2])?;
+    grow(&mut state.slices_held, views, [0; 2])?;
+    grow(&mut state.made.spheres, lights, [0.0; 4])?;
+    grow(&mut state.made.views, views, UNSEEN)?;
     grow(&mut state.cluster_ranges, clusters, [0; 2])?;
-    grow(&mut state.cluster_lights, clusters * REFS_PER_CLUSTER, 0)?;
+    if state.made.short {
+        // (refused: the lights stay with the budget they have)
+        let refs = REFS_PER_CLUSTER << (state.made.doubled + 1);
+        if grow(&mut state.cluster_lights, clusters * refs, 0).is_ok() {
+            state.made.doubled += 1;
+        } else {
+            state.made.full = true;
+        }
+        state.made.short = false;
+        state.made.held = false;
+    }
+    grow(&mut state.cluster_lights, clusters * (REFS_PER_CLUSTER << state.made.doubled), 0)?;
     grow(&mut state.fog_first, views + 1, 0)?;
     grow(&mut state.fog_volumes, views * volumes::MAX_VOLUMES, 0)?;
     grow(&mut state.probe_of, rows, 0)?;
     grow(&mut state.probe_blend, rows, 0)?;
     grow(&mut state.probe_weight, rows, 0.0)?;
+    // (another budget: what it leaves out is another matter)
+    state.made.held &= state.view_cap == views as u32;
     state.view_cap = views as u32;
     state.light_cap = lights as u32;
     state.fog_cap = fogs as u32;
@@ -330,6 +414,19 @@ fn sphere(p: [f32; 4]) -> [f64; 4] {
         list::MAX_RANGE
     };
     [f64::from(p[0]), f64::from(p[1]), f64::from(p[2]), range]
+}
+
+/// Whether a core frame's point or spot light lights anything: its layers, its colour and its intensity say so, and it is
+/// somewhere (a place that is no number would make every pixel it reaches none).
+fn lights_something(layers: u32, color: [f32; 4], intensity: f32, at: [f32; 4]) -> bool {
+    let [r, g, b, _] = color;
+    layers != 0
+        && intensity > 0.0
+        && (r > 0.0 || g > 0.0 || b > 0.0)
+        && at[0].is_finite()
+        && at[1].is_finite()
+        && at[2].is_finite()
+        && !at[3].is_nan()
 }
 
 /// How bright a light row looks, to pick the sun: its intensity times the luminance of its colour, which is linear.
@@ -358,7 +455,7 @@ pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
     let view_table = scene.views();
     // SAFETY (each slice): made between the scene's `run` and the next `frame_begin`; every column is the host's and
     // nothing writes it inside `plan`.
-    let (l_flags, l_kind, l_pos, l_layers, l_importance, l_cookie, l_ies, l_color, l_intensity) = unsafe {
+    let (l_flags, l_kind, l_pos, l_layers, l_importance, l_cookie, l_ies, l_color, l_intensity, l_direction, l_angles) = unsafe {
         (
             lights.column(Light::flags),
             lights.column(Light::kind),
@@ -369,6 +466,8 @@ pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
             lights.column(Light::ies),
             lights.column(Light::color),
             lights.column(Light::intensity),
+            lights.column(Light::direction),
+            lights.column(Light::spot_angles),
         )
     };
     let (v_planes, v_view, v_projection, v_near, v_far) = unsafe {
@@ -381,10 +480,12 @@ pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
         )
     };
 
+    let core_frame = settings.flags & frame_flags::CORE_FRAME != 0;
     // The lights, once a frame: the main light, the clustered candidates and the others.
     let shadows = settings.shadow_quality != shadow_quality::OFF;
     let (mut main, mut main_bright, mut flagged, mut flagged_bright) = (0u32, 0.0f64, 0u32, 0.0f64);
     let (mut nc, mut no) = (0usize, 0usize);
+    let mut unnamed = 0u32;
     let on = light_flags::LIVE | light_flags::ENABLED;
     for row in 1..light_rows {
         let bits = l_flags[row];
@@ -403,7 +504,25 @@ pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
                 flagged_bright = b;
             }
         }
-        let clustered = (kind == light_kind::POINT || kind == light_kind::SPOT)
+        let local = kind == light_kind::POINT || kind == light_kind::SPOT;
+        if core_frame && local {
+            // (task D9b: the area lights, each bounded by its range)
+            if !lights_something(l_layers[row], l_color[row], l_intensity[row], l_pos[row]) {
+                continue;
+            }
+            if nc == list::MAX_LISTED {
+                unnamed += 1;
+                continue;
+            }
+            // a profile shines all around, whatever the cone
+            let cone = (kind == light_kind::SPOT && l_ies[row] == 0)
+                .then(|| (l_direction[row], l_angles[row][0]));
+            state.cand[nc] = row as u32;
+            state.spheres[nc] = list::bound(l_pos[row], cone);
+            nc += 1;
+            continue;
+        }
+        let clustered = local
             && l_layers[row] == u32::MAX
             && !(shadows && bits & light_flags::CASTS_SHADOWS != 0)
             && bits & light_flags::CONTACT_SHADOWS == 0
@@ -423,9 +542,44 @@ pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
         main = flagged;
     }
 
+    // A core frame whose lights reach where they did, in views that stand where they stood, has the clusters it had.
+    let still = core_frame && {
+        let made = &mut state.made;
+        let seen = |v: usize| Seen {
+            planes: v_planes[v],
+            view: v_view[v],
+            projection: v_projection[v],
+            depth: [v_near[v], v_far[v]],
+        };
+        let still = made.held
+            && made.spheres[..made.lights] == state.spheres[..nc]
+            && made.viewed == views
+            && (0..views).all(|v| made.views[v] == seen(v));
+        if !still {
+            made.spheres[..nc].copy_from_slice(&state.spheres[..nc]);
+            made.lights = nc;
+            for (v, held) in made.views[..views].iter_mut().enumerate() {
+                *held = seen(v);
+            }
+            made.viewed = views;
+            made.held = true;
+            made.count = made.count.wrapping_add(1).max(1);
+        }
+        still
+    };
+    state.made.held &= core_frame;
+
     // Each view's list, its slices and its clusters.
     let light_cap = state.light_cap as usize;
-    let (mut listed, mut refs_used, mut dropped) = (0usize, 0u32, 0u32);
+    let (mut listed, mut refs_used, mut dropped) = (0usize, 0u32, unnamed);
+    let mut endless = 0;
+    if core_frame {
+        for (name, _) in state.spheres[..nc].iter().enumerate().filter(|(_, s)| s[3] == f64::INFINITY) {
+            state.cluster_lights[endless as usize] = name as u16;
+            endless += 1;
+        }
+        refs_used = endless;
+    }
     state.light_first[0] = 0;
     for v in 0..views {
         let view = list::ViewIn {
@@ -438,26 +592,72 @@ pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
         let count = list::cull(&view, &state.spheres[..nc], &mut state.keyed[..nc]);
         let keyed = &state.keyed[..count];
         let block = &mut state.lights[v * light_cap..(v + 1) * light_cap];
-        for (j, &(_, i)) in keyed.iter().enumerate() {
-            let s = state.spheres[i as usize];
-            block[j] = state.cand[i as usize];
-            state.rects[j] = list::tiles(view.view, view.projection, s);
+        for (row, &(_, i)) in block.iter_mut().zip(keyed) {
+            *row = state.cand[i as usize];
         }
-        let slicing = list::slice_data(view.near, view.far);
-        state.slices[v] = [slicing.0 as f32, slicing.1 as f32];
-        let mut ranges = [[0u32; 2]; list::SLICES];
-        list::slice_ranges(keyed, &state.spheres, view.near, slicing, &mut ranges);
-        state.slice_ranges[v * list::SLICES..(v + 1) * list::SLICES].copy_from_slice(&ranges);
         state.clustered[v] = count as u32;
-        let (written, left) = list::fill_clusters(
-            count,
-            &ranges,
-            &state.rects[..count],
-            &mut state.cluster_ranges[v * list::CLUSTERS..(v + 1) * list::CLUSTERS],
-            &mut state.cursor,
-            &mut state.cluster_lights,
-            refs_used,
-        );
+        let clusters = &mut state.cluster_ranges[v * list::CLUSTERS..(v + 1) * list::CLUSTERS];
+        let (written, left) = if still {
+            (0, 0)
+        } else if core_frame {
+            let cut = list::Cut::of(view.near, view.far);
+            state.slices[v] = [cut.scale, cut.bias];
+            state.slices_held[v] = [0; 2];
+            let mut placed = 0;
+            if count != 0 {
+                let (tiles, slabs) = (list::Tiles::of(view.projection), cut.slabs());
+                let (mut first, mut last) = (u8::MAX, 0);
+                for &(_, i) in keyed {
+                    let s = list::seen(view.view, state.spheres[i as usize]);
+                    let whole = if s[3] == f64::INFINITY {
+                        list::NO_TILES
+                    } else {
+                        tiles.met(s, list::ALL_TILES)
+                    };
+                    if list::empty(whole) {
+                        continue;
+                    }
+                    for slice in cut.slice(s[2] - s[3])..=cut.slice(s[2] + s[3]) {
+                        let part = slabs[usize::from(slice)].part(s);
+                        let met = tiles.met(part, whole);
+                        if list::empty(met) {
+                            continue;
+                        }
+                        (first, last) = (first.min(slice), last.max(slice));
+                        state.placed[placed] = list::Placed { name: i as u16, slice, tiles: met };
+                        placed += 1;
+                    }
+                }
+                if placed != 0 {
+                    state.slices_held[v] = [u32::from(first), u32::from(last - first) + 1];
+                }
+            }
+            list::fill_placed(
+                &state.placed[..placed],
+                clusters,
+                &mut state.cursor,
+                &mut state.cluster_lights,
+                refs_used,
+            )
+        } else {
+            for (rect, &(_, i)) in state.rects.iter_mut().zip(keyed) {
+                *rect = list::tiles(view.view, view.projection, state.spheres[i as usize]);
+            }
+            let slicing = list::slice_data(view.near, view.far);
+            state.slices[v] = [slicing.0 as f32, slicing.1 as f32];
+            let mut ranges = [[0u32; 2]; list::SLICES];
+            list::slice_ranges(keyed, &state.spheres, view.near, slicing, &mut ranges);
+            state.slice_ranges[v * list::SLICES..(v + 1) * list::SLICES].copy_from_slice(&ranges);
+            list::fill_clusters(
+                count,
+                &ranges,
+                &state.rects[..count],
+                clusters,
+                &mut state.cursor,
+                &mut state.cluster_lights,
+                refs_used,
+            )
+        };
         refs_used += written;
         dropped += left;
 
@@ -493,6 +693,25 @@ pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
         }
         state.light_first[v + 1] = (v * light_cap + total) as u32;
         listed += total;
+    }
+    if still {
+        refs_used = state.made.entries;
+        dropped += state.made.dropped;
+    } else if core_frame {
+        // an even number of them, so that they are whole words
+        if refs_used % 2 == 1 {
+            state.cluster_lights[refs_used as usize] = 0;
+            refs_used += 1;
+        }
+        let left = dropped - unnamed;
+        state.made.entries = refs_used;
+        state.made.short = left != 0
+            && !state.made.full
+            && REFS_PER_CLUSTER << state.made.doubled < REFS_MOST;
+        if state.made.short {
+            dropped = unnamed;
+        }
+        state.made.dropped = dropped - unnamed;
     }
     // The views' blocks are `light_cap` apart: the offsets name each block's start, so pack them into one run.
     pack(&mut state.lights, &mut state.light_first, views, light_cap);
@@ -657,7 +876,13 @@ pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
         listed: listed as u32,
         clustered: Published::of(&state.clustered[..views]),
         slices: Published::of(&state.slices[..views]),
-        slice_ranges: Published::of(&state.slice_ranges[..views * list::SLICES]),
+        slice_ranges: Published::of(
+            &state.slice_ranges[..if core_frame { 0 } else { views * list::SLICES }],
+        ),
+        records: Published::of(&state.cand[..if core_frame { nc } else { 0 }]),
+        slices_held: Published::of(&state.slices_held[..if core_frame { views } else { 0 }]),
+        endless,
+        clusters_made: if core_frame { state.made.count } else { 0 },
         cluster_dropped: dropped,
         probe_blend: Published::of(&state.probe_blend[..rows]),
         probe_weight: Published::of(&state.probe_weight[..rows]),

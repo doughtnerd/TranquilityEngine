@@ -460,11 +460,11 @@ describe("shader graphs on the core frame", () => {
   });
 
   it("refuses an old name the frame has nothing for with its file and line, and draws the default surface (D22)", async () => {
-    const wgsl = "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).baseColor = mesh.world[3].xyz;\n  (*out).emission = uniforms.uMycoMainLightColor;\n}";
+    const wgsl = "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).baseColor = mesh.world[3].xyz;\n  (*out).emission = scene.ambient.xyz;\n}";
     const { rows } = await project({ "s/no.shader.json": { format: "myco.shader@1", target: "lit", wgsl: { code: wgsl } } }, ["s/no.shader.json"]);
     expect(row(rows[0]!).shader).toBe(0);
     expect(warnings("s/no.shader.json")).toEqual([
-      `[myco] s/no.shader.json: its WGSL reads "mesh.world" at s/no.shader.json (line 2 of its WGSL), which is a name of the Babylon renderer's shaders; "uniforms.uMycoMainLightColor" at s/no.shader.json (line 3 of its WGSL), which the render core's frame draws from CM4. Its materials draw the default surface.`,
+      `[myco] s/no.shader.json: its WGSL reads "mesh.world" at s/no.shader.json (line 2 of its WGSL), which is a name of the Babylon renderer's shaders; "scene.ambient" at s/no.shader.json (line 3 of its WGSL), which is a name of the Babylon renderer's shaders. Its materials draw the default surface.`,
     ]);
   });
 

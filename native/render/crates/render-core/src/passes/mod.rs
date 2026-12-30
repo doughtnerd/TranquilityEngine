@@ -509,13 +509,16 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 gbuffer::setup(&mut state.gbuffer, &state.scene, graph, frame, pipelines)
             }
             Pass::Colour => {
-                // the lights, before the first pass that draws with them: the cascade pass filled its receiver in its
-                // own setup (it is earlier in `CORE_FRAME`), so the `Shadows` block is this frame's
+                // the lights, before the first pass that draws with them: the shadow passes filled their receivers in
+                // their own setups (they are earlier in `CORE_FRAME`), so the lights' maps are this frame's
                 lighting::setup(
                     &mut state.lighting,
                     state.scene.view_draws(),
                     &scene::own_targets(frame, graph.surface_size()),
-                    shadows::receiver(&state.shadows),
+                    lighting::Maps {
+                        suns: shadows::receiver(&state.shadows),
+                        locals: &state.local_shadows,
+                    },
                     lights,
                     graph,
                     frame,

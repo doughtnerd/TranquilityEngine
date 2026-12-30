@@ -106,6 +106,8 @@ pub struct Host {
     pub views: Vec<ViewRow>,
     /// What each frame's settings hold beside the frame, its views and the core frame's flag.
     pub settings: FrameSettings,
+    /// The surface the frames present to; 0, none ([`Host::present_on`]).
+    pub surface: u32,
     /// Each drawable made and whether batching's columns were written for it.
     made: Vec<(u32, u32)>,
     listed: usize,
@@ -135,10 +137,23 @@ impl Host {
             capacities,
             views: Vec::new(),
             settings: FrameSettings::default(),
+            surface: 0,
             made: Vec::new(),
             listed: 0,
             number: 0,
         }
+    }
+
+    /// Gives the frames a surface of `device` to present to, of the graph's size, as a World's frames have. A frame that
+    /// writes what a later one reads (a persistent buffer) needs one: without, the graph leaves its colour pass out.
+    pub fn present_on<D: Device>(&mut self, device: &mut D) {
+        self.surface = passes::present_surface_attach(&mut self.core.passes, device, Box::new(()));
+        assert_ne!(self.surface, 0);
+        let [width, height] = self.core.graph.surface_size();
+        let (passes, graph) = (&mut self.core.passes, &mut self.core.graph);
+        let configured =
+            passes::present_surface_configure(passes, graph, Some(device), self.surface, width, height);
+        assert_eq!(configured, Status::Ok);
     }
 
     fn write<T>(&mut self, table: u32, column: usize, handle: u32, value: T, group: u8) {
@@ -495,7 +510,7 @@ impl Host {
 
     /// `execute_frame` on `device`.
     pub fn execute<D: Device>(&mut self, device: &mut D) {
-        assert_eq!(frame::execute_frame(&mut self.core, device, 0), Status::Ok);
+        assert_eq!(frame::execute_frame(&mut self.core, device, self.surface), Status::Ok);
     }
 
     /// A whole frame: begin, plan, execute.

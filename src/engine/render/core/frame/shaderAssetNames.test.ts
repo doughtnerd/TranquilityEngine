@@ -28,8 +28,8 @@ describe("the old renderer's names in a project's files", () => {
   it("tells the frame's names from those it has nothing for", () => {
     const code = "fn f() {\n  _ = scene.ambient + mesh.world + vertexOutputs.position + fragmentInputs.vMycoUv + uniforms.uMycoMainLightDir + mycoL2DColor;\n  _ = uniforms.Gain + uniforms.uMycoResolution;\n}";
     const found = oldNameSites({ format: "myco.shader@1", wgsl: { code } }, "s/a.shader.json", true, [], none);
-    expect(found.filter((s) => !s.rewritten).map((s) => s.name)).toEqual(["scene.ambient", "mesh.world", "vertexOutputs.position", "fragmentInputs.vMycoUv", "uniforms.uMycoMainLightDir", "mycoL2DColor"]);
-    expect(found.filter((s) => s.rewritten).map((s) => s.name)).toEqual(["uniforms.uMycoResolution"]);
+    expect(found.filter((s) => !s.rewritten).map((s) => s.name)).toEqual(["scene.ambient", "mesh.world", "vertexOutputs.position", "fragmentInputs.vMycoUv", "mycoL2DColor"]);
+    expect(found.filter((s) => s.rewritten).map((s) => s.name)).toEqual(["uniforms.uMycoMainLightDir", "uniforms.uMycoResolution"]);
   });
 
   it("finds a Custom Function's, inline by its node or in its file, and a sub-graph's; a port of the name is the function's own", () => {

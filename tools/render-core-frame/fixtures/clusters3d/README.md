@@ -69,3 +69,10 @@ then reads `clusterInstances` 2 and `clusterTriangles` above 0.
 The cut assumes every page resident: the renderer streams pages by need (`render/clusters/streaming.ts`), so the
 first frames draw coarser clusters until the wanted pages land, and the harness must warm until streaming is idle. The
 shadow views choose their own cut (an error of one shadow texel, `clusterShadows.ts`), which the test does not compute.
+
+## Differences from Babylon by ruling
+
+- **R159:** Babylon gives the ambient light a highlight about straight up; the core adds it to the irradiance, with
+  none. So the core is a little darker where a surface mirrors the sky above it: by about a hundredth on a rough
+  dielectric, by up to the ambient light's own colour times the metal's on a smooth metal's upper side. Everywhere else
+  the ambient light is the same. Occlusion, which the colour set turns off, darkens it in the core.

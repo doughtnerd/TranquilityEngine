@@ -210,7 +210,6 @@ struct Case {
     sun_radius: f64,
     sun_radiance: V3,
     specular_on: f64,
-    ambient_direction: V3,
     ambient_radiance: V3,
     // The BRDF table's `y` at (NdotV, roughness).
     brdf_bias: f64,
@@ -230,11 +229,10 @@ struct Case {
 ///   - specular: H = (0, 1, 0), VdotH 1, F = F0 = 0.04; NdotH 1; αG = `0.50001² + 0.0005 = 0.25051`; `a2 = 0.062755`;
 ///     D = `a2 / (π × (a2)²) = 1 / (π a2) = 5.0722423`; Vis = `0.5 / (1 × √(1(1 − a2) + a2) + 1 × √(…)) ≈ 0.25`
 ///     (0.24999998 with NdotV's epsilon); `0.04 × 5.0722423 × 0.24999998 × 1 × 3` = **0.15216725**.
-/// - ambient: NdotL `saturateEps(1 × 0.5 + 0.5) = 1`; diffuse `mix(0.2, 0.2, 1) = 0.2`; specular as the sun's at
-///   roughness 0.5 (αG 0.2505, D 5.0726473) with colour 0.2: **0.010145294**.
+/// - ambient (ruling R159): irradiance over π, `0.2 × 0.768 = 0.1536`.
 /// - energy: `1 + 0.04 × (1/0.9 − 1) = 1.0044444`.
-/// - final: diffuse `(0.95492973 + 0.2) × 0.768 = 0.88698603`; specular `(0.15216725 + 0.010145294) × 1.0044444 =
-///   0.16303394`; emissive 0: **1.0500200** in each channel.
+/// - final: `0.1536`; diffuse `0.95492973 × 0.768 = 0.73338603`; specular `0.15216725 × 1.0044444 = 0.15284355`;
+///   emissive 0: **1.0398296** in each channel.
 const CASE_1: Case = Case {
     base: [0.8, 0.8, 0.8],
     metal: 0.0,
@@ -250,14 +248,12 @@ const CASE_1: Case = Case {
     sun_radius: 0.00001,
     sun_radiance: [3.0, 3.0, 3.0],
     specular_on: 1.0,
-    ambient_direction: [0.0, 1.0, 0.0],
     ambient_radiance: [0.2, 0.2, 0.2],
     brdf_bias: 0.9,
 };
 const CASE_1_SUN_DIFFUSE: V3 = [0.9549297318899698; 3];
 const CASE_1_SUN_SPECULAR: V3 = [0.1521672547879964; 3];
-const CASE_1_AMBIENT_SPECULAR: V3 = [0.010145293615611289; 3];
-const CASE_1_FINAL: V3 = [1.0500199715990206; 3];
+const CASE_1_FINAL: V3 = [1.039829587789662; 3];
 
 /// Case 2: a smooth gold-ish metal (base (0.9, 0.6, 0.2), metal 1, roughness 0.2) on a sloped face (N = (0, 0.6,
 /// 0.8)), seen along +Z, under a sun whose direction is not of length 1 (`(0, −2, 0)`: its length divides the radius),
@@ -272,11 +268,10 @@ const CASE_1_FINAL: V3 = [1.0500199715990206; 3];
 ///   - specular: H = `normalize((0, 1, 1))`, VdotH `0.70710678`, `(1 − VdotH)⁵ = 0.0021555`, F = `F0 + (1 − F0) ×
 ///     0.0021555 = (0.90021555, 0.60086220, 0.20172439)`; NdotH `0.98994949`; αG `0.34236233² + 0.0005 = 0.11771197`;
 ///     D `3.9116162`; Vis `0.51666608`; `F × D × Vis × 0.6 × (2, 1.8, 1.5)` = **(2.1832021, 1.3114895, 0.36691639)**.
-/// - ambient: NdotL `0.6 × 0.5 + 0.5 = 0.8`; diffuse (0.3, 0.4, 0.5); specular at the same H (the ambient light is
-///   up too), Vis `0.38911152` at NdotL 0.8: **(0.32884260, 0.29265448, 0.12281424)**.
+/// - ambient: (0.3, 0.4, 0.5) times the albedo, which is 0.
 /// - energy: `1 + F0 × (1/0.6 − 1) = (1.6, 1.4, 1.1333333)`.
-/// - final: diffuse 0; specular `(2.5120447, 1.6041440, 0.48973063) × energy = (4.0192715, 2.2458016, 0.55502805)`;
-///   plus emissive (0.1, 0.05, 0): **(4.1192715, 2.2958016, 0.55502805)**.
+/// - final: diffuse 0; specular `(2.1832021, 1.3114895, 0.36691639) × energy = (3.4931233, 1.8360853, 0.41583857)`;
+///   plus emissive (0.1, 0.05, 0): **(3.5931233, 1.8860853, 0.41583857)**.
 const CASE_2: Case = Case {
     base: [0.9, 0.6, 0.2],
     metal: 1.0,
@@ -292,26 +287,23 @@ const CASE_2: Case = Case {
     sun_radius: 0.00001,
     sun_radiance: [2.0, 1.8, 1.5],
     specular_on: 1.0,
-    ambient_direction: [0.0, 1.0, 0.0],
     ambient_radiance: [0.3, 0.4, 0.5],
     brdf_bias: 0.6,
 };
 const CASE_2_SUN_DIFFUSE: V3 = [0.38197186724026744, 0.3437746805162407, 0.2864789004302006];
 const CASE_2_SUN_SPECULAR: V3 = [2.1832020822900304, 1.3114894992634305, 0.3669163884999732];
-const CASE_2_AMBIENT_SPECULAR: V3 = [0.3288425953221219, 0.29265447887316715, 0.12281424044202223];
-const CASE_2_FINAL: V3 = [4.119271484179444, 2.2958015693912365, 0.5550280461342615];
+const CASE_2_FINAL: V3 = [3.593123331664049, 1.8860852989688026, 0.41583857363330295];
 
 /// Case 3: a rough, part-metal dielectric with skin's F0 factor (base (0.2, 0.5, 0.3), metal 0.25, roughness 0.9,
-/// dielectric F0 `0.04 × 0.7 = 0.028`) on a face turned away from the ambient light's direction, with no sun (black,
-/// so no light has a specular term: SPECULARTERM off).
+/// dielectric F0 `0.04 × 0.7 = 0.028`) on a face turned down, with no sun (black, so no light has a specular term:
+/// SPECULARTERM off).
 ///
 /// By hand:
 /// - surface: albedo `base × (1 − 0.028) × 0.75 = (0.1458, 0.3645, 0.2187)`; F0 `0.028 × 0.75 + base × 0.25 =
 ///   (0.071, 0.146, 0.096)`; roughness 0.9.
 /// - V = `normalize((3, 0, 4)) = (0.6, 0, 0.8)`; NdotV `0.48 + 1e-7`.
 /// - sun: black, so both its terms are 0 whatever its direction.
-/// - ambient: NdotL `saturateEps((0.8, −0.6, 0)·(0, 1, 0) × 0.5 + 0.5) = 0.2`; diffuse 0.5 (constant); specular
-///   (0.0013517, 0.0027374, 0.0018136) but SPECULARTERM is off, so 0.
+/// - ambient: 0.5, whichever way the face looks.
 /// - final: `0.5 × albedo` = **(0.0729, 0.18225, 0.10935)**.
 const CASE_3: Case = Case {
     base: [0.2, 0.5, 0.3],
@@ -328,15 +320,9 @@ const CASE_3: Case = Case {
     sun_radius: 0.00001,
     sun_radiance: [0.0, 0.0, 0.0],
     specular_on: 0.0,
-    ambient_direction: [0.0, 1.0, 0.0],
     ambient_radiance: [0.5, 0.5, 0.5],
     brdf_bias: 0.7,
 };
-const CASE_3_AMBIENT_SPECULAR: V3 = [
-    0.0013516912499502874,
-    0.0027373751926322246,
-    0.0018135858975109331,
-];
 const CASE_3_FINAL: V3 = [0.0729, 0.18225, 0.10934999999999999];
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -470,7 +456,6 @@ mod twin {
     pub struct Lit {
         pub sun_diffuse: V3,
         pub sun_specular: V3,
-        pub ambient_specular: V3,
         pub colour: V3,
     }
 
@@ -513,37 +498,21 @@ mod twin {
             s.f90,
             c.sun_radiance,
         );
-        // The ambient light: pbrDirectLightingSetupFunctions 29-33; pbrDirectLightingFunctions 25; lightFragment 96.
-        let a = normalize(c.ambient_direction);
-        let ambient_n_dot_l = saturate_eps(dot(n, c.ambient_direction) * 0.5 + 0.5);
-        let ambient_diffuse = c.ambient_radiance; // mix(ground, sky, t) with ground = sky
-        let ambient_specular = specular(
-            n,
-            v,
-            a,
-            ambient_n_dot_l,
-            n_dot_v,
-            s.roughness,
-            aa,
-            s.f0,
-            s.f90,
-            c.ambient_radiance,
-        );
         // lightFragment 370, 376; pbrBlockFinalLitComponents 4, 51, 53; pbrBlockFinalUnlitComponents 1, 8;
         // pbrBlockFinalColorComposition 1-30, 40, 42.
         let mut colour = [0.0; 3];
         for i in 0..3 {
-            let diffuse_base = sun_diffuse[i] + ambient_diffuse[i];
-            let specular_base = (sun_specular[i] + ambient_specular[i]) * c.specular_on;
+            let specular_base = sun_specular[i] * c.specular_on;
             let energy = 1.0 + s.f0[i] * (1.0 / c.brdf_bias - 1.0);
-            let final_diffuse = (diffuse_base * s.albedo[i]).max(0.0);
+            let final_diffuse = (sun_diffuse[i] * s.albedo[i]).max(0.0);
+            // ruling R159: the ambient light is irradiance over pi, with no highlight
+            let irradiance = c.ambient_radiance[i] * s.albedo[i];
             let final_specular = specular_base.max(0.0) * energy;
-            colour[i] = (final_specular + final_diffuse + c.emissive[i]).max(0.0);
+            colour[i] = (irradiance + final_specular + final_diffuse + c.emissive[i]).max(0.0);
         }
         Lit {
             sun_diffuse,
             sun_specular,
-            ambient_specular,
             colour,
         }
     }
@@ -566,7 +535,6 @@ fn f32_dot(a: V3, b: V3) -> f64 {
 struct ShaderLit {
     sun_diffuse: V3,
     sun_specular: V3,
-    ambient_specular: V3,
     colour: V3,
 }
 
@@ -640,56 +608,32 @@ fn shader_lit(text: &str, c: &Case) -> ShaderLit {
     };
     let sun_specular = specular(l, sun_n_dot_l, sun_roughness, c.sun_radiance);
 
-    let a = c.ambient_direction.map(|x| x as f32);
-    let a_len = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
-    let ambient = [
-        (a[0] / a_len) as f64,
-        (a[1] / a_len) as f64,
-        (a[2] / a_len) as f64,
-    ];
-    let ambient_n_dot_l = eval(
-        text,
-        "hemispheric_n_dot_l",
-        &[v3(n), v3(c.ambient_direction)],
-    )[0];
-    let ambient_diffuse = first3(&eval(
-        text,
-        "hemispheric_diffuse",
-        &[
-            v3(c.ambient_radiance),
-            v3(c.ambient_radiance),
-            f(ambient_n_dot_l),
-        ],
-    ));
-    let ambient_specular = specular(ambient, ambient_n_dot_l, roughness, c.ambient_radiance);
-
-    let mut diffuse_base = [0.0; 3];
+    let mut irradiance = [0.0; 3];
     let mut specular_base = [0.0; 3];
     for i in 0..3 {
-        diffuse_base[i] = (sun_diffuse[i] as f32 * 1.0 + ambient_diffuse[i] as f32) as f64;
-        specular_base[i] = ((sun_specular[i] as f32 * 1.0 + ambient_specular[i] as f32)
-            * c.specular_on as f32) as f64;
+        irradiance[i] = f64::from(c.ambient_radiance[i] as f32 * albedo[i] as f32);
+        specular_base[i] = f64::from(sun_specular[i] as f32 * c.specular_on as f32);
     }
     let energy = first3(&eval(
         text,
         "energy_conservation",
         &[v3(f0), f(c.brdf_bias)],
     ));
-    let colour = composed(text, diffuse_base, specular_base, albedo, energy, emissive);
+    let colour = composed(text, irradiance, sun_diffuse, specular_base, albedo, energy, emissive);
     ShaderLit {
         sun_diffuse,
         sun_specular,
-        ambient_specular,
         colour,
     }
 }
 
-/// The final colour with no indirect light, as `colour` makes it of the lights' sums.
-fn composed(text: &str, diffuse_base: V3, specular_base: V3, albedo: V3, energy: V3, emissive: V3) -> V3 {
+/// The final colour as `colour` makes it of the lights' sums and of what the surface reflects of the irradiance.
+#[allow(clippy::too_many_arguments)]
+fn composed(text: &str, irradiance: V3, diffuse_base: V3, specular_base: V3, albedo: V3, energy: V3, emissive: V3) -> V3 {
     let diffuse = first3(&eval(text, "final_diffuse", &[v3(diffuse_base), v3(albedo)]));
     let specular = first3(&eval(text, "final_specular", &[v3(specular_base), v3(energy)]));
     let none = v3([0.0; 3]);
-    first3(&eval(text, "compose_colour", &[none.clone(), v3(specular), none, v3(diffuse), v3(emissive)]))
+    first3(&eval(text, "compose_colour", &[v3(irradiance), v3(specular), none, v3(diffuse), v3(emissive)]))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -707,12 +651,6 @@ fn the_twin_agrees_with_the_hand_oracle() {
         tol,
         "1 sun specular",
     );
-    assert_close(
-        &lit.ambient_specular,
-        &CASE_1_AMBIENT_SPECULAR,
-        tol,
-        "1 ambient specular",
-    );
     assert_close(&lit.colour, &CASE_1_FINAL, tol, "1 final");
     let lit = twin::lit(&CASE_2);
     assert_close(&lit.sun_diffuse, &CASE_2_SUN_DIFFUSE, tol, "2 sun diffuse");
@@ -722,22 +660,10 @@ fn the_twin_agrees_with_the_hand_oracle() {
         tol,
         "2 sun specular",
     );
-    assert_close(
-        &lit.ambient_specular,
-        &CASE_2_AMBIENT_SPECULAR,
-        tol,
-        "2 ambient specular",
-    );
     assert_close(&lit.colour, &CASE_2_FINAL, tol, "2 final");
     let lit = twin::lit(&CASE_3);
     assert_close(&lit.sun_diffuse, &[0.0; 3], tol, "3 sun diffuse");
     assert_close(&lit.sun_specular, &[0.0; 3], tol, "3 sun specular");
-    assert_close(
-        &lit.ambient_specular,
-        &CASE_3_AMBIENT_SPECULAR,
-        tol,
-        "3 ambient specular",
-    );
     assert_close(&lit.colour, &CASE_3_FINAL, tol, "3 final");
 }
 
@@ -747,7 +673,7 @@ fn the_twin_agrees_with_the_hand_oracle() {
 fn the_final_colour_is_bounded_by_what_the_scene_colour_holds() {
     let text = module_text();
     let compose = |diffuse: V3, specular: V3, emissive: V3| {
-        composed(&text, diffuse, specular, [1.0; 3], [1.5; 3], emissive)
+        composed(&text, [0.0; 3], diffuse, specular, [1.0; 3], [1.5; 3], emissive)
     };
     assert_eq!(compose([1e6, 1.0, 0.0], [0.0; 3], [0.0; 3]), [65504.0, 1.0, 0.0], "a lit surface");
     assert_eq!(compose([0.0; 3], [2.0, 3e5, 1e30], [0.0; 3]), [3.0, 65504.0, 65504.0], "a highlight");
@@ -767,12 +693,6 @@ fn the_shaders_terms_give_the_hand_oracles_numbers() {
         tol,
         "1 sun specular",
     );
-    assert_close(
-        &lit.ambient_specular,
-        &CASE_1_AMBIENT_SPECULAR,
-        tol,
-        "1 ambient specular",
-    );
     assert_close(&lit.colour, &CASE_1_FINAL, tol, "1 final");
     let lit = shader_lit(&text, &CASE_2);
     assert_close(&lit.sun_diffuse, &CASE_2_SUN_DIFFUSE, tol, "2 sun diffuse");
@@ -782,22 +702,10 @@ fn the_shaders_terms_give_the_hand_oracles_numbers() {
         tol,
         "2 sun specular",
     );
-    assert_close(
-        &lit.ambient_specular,
-        &CASE_2_AMBIENT_SPECULAR,
-        tol,
-        "2 ambient specular",
-    );
     assert_close(&lit.colour, &CASE_2_FINAL, tol, "2 final");
     let lit = shader_lit(&text, &CASE_3);
     assert_close(&lit.sun_diffuse, &[0.0; 3], tol, "3 sun diffuse");
     assert_close(&lit.sun_specular, &[0.0; 3], tol, "3 sun specular");
-    assert_close(
-        &lit.ambient_specular,
-        &CASE_3_AMBIENT_SPECULAR,
-        tol,
-        "3 ambient specular",
-    );
     assert_close(&lit.colour, &CASE_3_FINAL, tol, "3 final");
 }
 
@@ -841,9 +749,9 @@ fn the_diffuse_term_follows_the_eon_away_from_zero_roughness() {
 }
 
 /// The pieces whose effect the cases above are too small to show (a sun's default radius, 0.00001, moves the roughness
-/// by 1e-5), and the ambient light's wrap, each against Babylon's formula by hand.
+/// by 1e-5), each against Babylon's formula by hand.
 #[test]
-fn the_light_roughness_the_wrap_and_the_anti_aliasing_follow_babylon() {
+fn the_light_roughness_and_the_anti_aliasing_follow_babylon() {
     let text = module_text();
     // pbrDirectLightingFunctions 20: `saturate(lightRadius / lightDistance + roughness)`: 0.3 / 2 + 0.4 = 0.55; 0.5 /
     // 1 + 0.9 = 1.4, saturated to 1.
@@ -851,21 +759,7 @@ fn the_light_roughness_the_wrap_and_the_anti_aliasing_follow_babylon() {
     assert_close(&[widened], &[0.55], 1e-6, "light roughness");
     let saturated = eval(&text, "light_roughness", &[f(0.9), f(0.5), f(1.0)])[0];
     assert_eq!(saturated, 1.0);
-    // pbrDirectLightingSetupFunctions 29: `saturateEps(dot(N, up) × 0.5 + 0.5)`: a face turned straight down still sees
-    // the ambient light at the epsilon, one on its side at a half.
-    let down = eval(
-        &text,
-        "hemispheric_n_dot_l",
-        &[v3([0.0, -1.0, 0.0]), v3([0.0, 1.0, 0.0])],
-    )[0];
-    assert_close(&[down], &[0.0000001], 1e-6, "wrap, down");
-    let side = eval(
-        &text,
-        "hemispheric_n_dot_l",
-        &[v3([1.0, 0.0, 0.0]), v3([0.0, 1.0, 0.0])],
-    )[0];
-    assert_close(&[side], &[0.5], 1e-7, "wrap, side");
-    // pbrDirectLightingSetupFunctions 28: a directional light's NdotL is not wrapped: the same face on its side gets
+    // pbrDirectLightingSetupFunctions 28: a light's NdotL is not wrapped: a face on its side gets
     // the epsilon.
     let directional = eval(
         &text,

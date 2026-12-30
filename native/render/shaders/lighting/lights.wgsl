@@ -1,9 +1,17 @@
-// The lights a pixel is lit by: the suns, then the local lights of its cluster, and the ambient light (task D9a's chunk;
-// the clusters' and the local lights' bodies answer "none" until it).
+// The lights a pixel is lit by: the suns, then the local lights of its cluster, and the ambient lights (task D9a's
+// chunk).
+//
+// A LIGHT PASSES OVER an instance that is on none of its layers, whatever its kind, and lets no shadow fall on one whose
+// `LIT_RECEIVES_SHADOWS` is clear: both are told by numbers the pixel has, before anything of the light is read.
 
-// The local lights, a record each, and the clusters: ranges, then packed references (`render_shader::lighting::bind`).
+// The local lights and the ambient lights of some layers alone, a record each (`render_shader::lighting::LightRecord`),
+// and the clusters: a word each, the place of its first reference, then the references, two a word, each a record's
+// place (`render_shader::lighting::bind`).
 @group(3) @binding(7) var<storage, read> lights: array<vec4u>;
 @group(3) @binding(8) var<storage, read> clusters: array<u32>;
+
+// The `vec4u`s of a record.
+const LIGHT_RECORD: u32 = 5u;
 
 // `Light.kind`, as `render_abi::tables::light_kind`.
 const LIGHT_SUN: u32 = 0u;
@@ -66,31 +74,123 @@ fn sun_light(at: u32) -> Light {
     return light;
 }
 
-// The local lights that may reach `p`: x the first place in the clusters' references, y how many. Called under
-// `LIGHTING_CLUSTERED`. (D9a: the cluster of `p.frag.xy` in `lighting.rect` and of the slice of
-// `view_depth(view.view, p.position)`.)
+// The local lights without end, which reach every pixel and are in no cluster: x the first place in the clusters'
+// references, y how many. Called under `LIGHTING_CLUSTERED`.
+fn endless_lights() -> vec2u {
+    return lighting.cluster_refs.xw;
+}
+
+// The other local lights that may reach `p`: x the first place in the clusters' references, y how many. Called under
+// `LIGHTING_CLUSTERED`. A light of another cluster does not reach `p`; one of this may not either. The pixel's cluster
+// is that of its place in the view's rectangle and of its view depth, which is a distance along the view's axis in an
+// orthographic view too; a depth before the first slice or past the last is in it.
 fn cluster_lights(p: LitPoint) -> vec2u {
-    return vec2u(0u);
+    let grid = lighting.clusters.xyz;
+    let depth = max(view_depth(view.view, p.position), 1e-30);
+    let slice = floor(log(depth) * lighting.cluster_scale.x + lighting.cluster_scale.y);
+    // (a slice before the first in the buffer wraps past the last)
+    let held = u32(clamp(slice, 0.0, f32(grid.z) - 1.0)) - lighting.cluster_refs.y;
+    if (held >= lighting.cluster_refs.z) {
+        return vec2u(0u);
+    }
+    // from the left and from the bottom
+    let across = (p.frag.xy - lighting.rect.xy) / lighting.rect.zw;
+    let tile = vec2u(clamp(floor(vec2f(across.x, 1.0 - across.y) * vec2f(grid.xy)), vec2f(0.0), vec2f(grid.xy) - 1.0));
+    let cluster = lighting.clusters.w + (held * grid.y + tile.y) * grid.x + tile.x;
+    let first = clusters[cluster];
+    return vec2u(lighting.cluster_refs.x + first, clusters[cluster + 1u] - first);
+}
+
+// Where the record of the reference at place `at` begins in `lights`.
+fn light_record(at: u32) -> u32 {
+    return (clusters[at >> 1u] >> ((at & 1u) * 16u) & 0xffffu) * LIGHT_RECORD;
+}
+
+// Whether `p` is within the reach of the light of a cluster the reference at place `at` names: one read, where the whole light
+// is five.
+fn light_in_reach(p: LitPoint, at: u32) -> bool {
+    let place = bitcast<vec4f>(lights[light_record(at)]);
+    let offset = place.xyz - p.position;
+    return dot(offset, offset) < place.w * place.w;
 }
 
 // The local light the reference at place `at` names.
 fn local_light(at: u32) -> Light {
-    return Light();
+    let record = light_record(at);
+    let place = bitcast<vec4f>(lights[record]);
+    let colour = lights[record + 1u];
+    let direction = bitcast<vec4f>(lights[record + 2u]);
+    let tangent = lights[record + 3u];
+    let last = lights[record + 4u];
+    var light: Light;
+    light.kind = tangent.w & 15u;
+    light.shape = tangent.w >> 4u & 15u;
+    light.row = tangent.w >> 8u;
+    light.layers = colour.w;
+    light.colour = bitcast<vec3f>(colour.xyz);
+    light.direction = direction.xyz;
+    light.tangent = bitcast<vec3f>(tangent.xyz);
+    light.position = place.xyz;
+    light.range = place.w;
+    light.radius = direction.w;
+    // a spot's cone or an area light's size: the kind says which
+    light.cone = bitcast<vec2f>(last.xy);
+    light.size = light.cone;
+    light.shadow = last.z & 0xffffu;
+    light.contact = last.z >> 16u;
+    light.cookie = last.w & 0xffffu;
+    light.profile = last.w >> 16u;
+    return light;
 }
 
-// How `light` reaches `p`: a sun (pbrDirectLightingSetupFunctions 28, lightFragment 43-93, DIRLIGHT); a local light
-// not at all until D9a.
+// What of a light `squared` metres squared away is left there, for one that reaches `range` metres (0: without end):
+// glTF's falloff, the inverse square let down to nothing at the range's end (pbrDirectLightingFalloffFunctions'
+// `computeDistanceLightFalloff_GLTF`).
+fn distance_falloff(squared: f32, range: f32) -> f32 {
+    var window = 1.0;
+    if (range > 0.0) {
+        let share = squared / (range * range);
+        window = saturate(1.0 - share * share);
+    }
+    return window * window / max(squared, 0.0000001);
+}
+
+// What of a spot of cone `cone` goes a way whose cosine to its direction is `cosine`
+// (`computeDirectionalLightFalloff_GLTF`).
+fn cone_falloff(cosine: f32, cone: vec2f) -> f32 {
+    let share = saturate(cosine * cone.x + cone.y);
+    return share * share;
+}
+
+// How `light` reaches `p`: a sun (pbrDirectLightingSetupFunctions 28, lightFragment 43-93, DIRLIGHT); a point or a spot
+// light (`computePointAndSpotPreLightingInfo`, with USEGLTFLIGHTFALLOFF); an area light not at all until task D9b.
 fn toward_light(p: LitPoint, light: Light) -> Toward {
-    if (light.kind != LIGHT_SUN) {
+    if (light.kind == LIGHT_SUN) {
+        let to = directional_light(light.direction);
+        return Toward(to.xyz, to.w, 1.0, directional_n_dot_l(p.normal, to.xyz));
+    }
+    if (light.kind != LIGHT_POINT && light.kind != LIGHT_SPOT) {
         return Toward();
     }
-    let to = directional_light(light.direction);
-    return Toward(to.xyz, to.w, 1.0, directional_n_dot_l(p.normal, to.xyz));
+    let offset = light.position - p.position;
+    let squared = dot(offset, offset);
+    let distance = max(sqrt(squared), 0.0000001);
+    // (a point the light stands on has no way to it, and is lit as one seen edge on)
+    let direction = offset / distance;
+    var attenuation = distance_falloff(squared, light.range);
+    // a profile says what goes each way in the place of the cone
+    if (light.kind == LIGHT_SPOT && light.profile == 0u) {
+        attenuation *= cone_falloff(-dot(light.direction, direction), light.cone);
+    }
+    return Toward(direction, distance, attenuation, directional_n_dot_l(p.normal, direction));
 }
 
-// What of `light` its shadows let through: where a virtual shadow map holds the light its mask, else its shadow map; and
-// the contact shadows.
+// What of `light` its shadows let through: all of it for an instance that receives none; where a virtual shadow map holds
+// the light its mask, else its shadow map; and the contact shadows.
 fn light_shadow(p: LitPoint, light: Light, toward: Toward) -> f32 {
+    if ((p.lit & LIT_RECEIVES_SHADOWS) == 0u) {
+        return 1.0;
+    }
     var shadow = virtual_shadow(p, light);
     if (shadow < 0.0) {
         if (light.kind == LIGHT_SUN) {
@@ -104,6 +204,9 @@ fn light_shadow(p: LitPoint, light: Light, toward: Toward) -> f32 {
 
 // Adds what `p` reflects of `source` to `sum`: steps 2 to 5 of `colour.wgsl`'s order, one body for every kind of light.
 fn add_light(p: LitPoint, source: Light, sum: ptr<function, Lobes>) {
+    if ((source.layers & p.layers) == 0u) {
+        return;
+    }
     let toward = toward_light(p, source);
     var attenuation = toward.attenuation * light_profile(source, toward);
 #ifdef SLOTS_LIGHTING
@@ -163,27 +266,29 @@ fn direct_light(p: LitPoint) -> Lobes {
         add_light(p, sun_light(at), &sum);
     }
     if ((lighting.counts.x & LIGHTING_CLUSTERED) != 0u) {
+        let endless = endless_lights();
+        for (var at = 0u; at < endless.y; at++) {
+            add_light(p, local_light(endless.x + at), &sum);
+        }
         let found = cluster_lights(p);
         for (var at = 0u; at < found.y; at++) {
-            add_light(p, local_light(found.x + at), &sum);
+            if (light_in_reach(p, found.x + at)) {
+                add_light(p, local_light(found.x + at), &sum);
+            }
         }
     }
     return sum;
 }
 
-// The ambient light as a light with lobes (lightFragment 41-137, HEMILIGHT): its diffuse mix and its specular lobe about
-// its direction, as Babylon draws the engine's ambient Light. (Ruling R159, D9a's, moves it to `ambient_irradiance`.)
-fn ambient_light(p: LitPoint) -> Lobes {
-    let radiance = lighting.ambient_radiance.rgb;
-    let direction = normalize(lighting.ambient_direction.xyz);
-    let n_dot_l = hemispheric_n_dot_l(p.normal, lighting.ambient_direction.xyz);
-    return Lobes(
-        hemispheric_diffuse(radiance, radiance, n_dot_l),
-        specular_lighting(p.normal, p.view_dir, direction, n_dot_l, p.n_dot_v, p.roughness, p.aa.x, p.f0, p.f90, radiance),
-    );
-}
-
-// What the ambient light adds to the irradiance.
+// What the ambient lights add to the irradiance: the same from every direction, so they have no highlight (Babylon's
+// hemispheric light draws one about its direction; ruling R159). Those of some layers alone are records.
 fn ambient_irradiance(p: LitPoint) -> vec3f {
-    return vec3f(0.0);
+    var sum = lighting.ambient_radiance.rgb;
+    for (var at = 0u; at < lighting.ambient_masked.y; at++) {
+        let light = lights[(lighting.ambient_masked.x + at) * LIGHT_RECORD + 1u];
+        if ((light.w & p.layers) != 0u) {
+            sum += bitcast<vec3f>(light.xyz);
+        }
+    }
+    return sum;
 }

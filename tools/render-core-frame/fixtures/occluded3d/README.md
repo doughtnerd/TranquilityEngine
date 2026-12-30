@@ -87,3 +87,10 @@ Nothing the core frame does not draw at this milestone: no transparency, no cuto
 effects, no particles, no sky, no water, no UI, no local lights. No renderer occludes on the CPU, so the two cullers'
 shares are not mixed. No crate moves: an instance that moved since the frame before is never tested (`layouts.md` §19),
 which a fixture held still cannot show; `native/render/crates/render-core/tests/instance_cull_frame.rs` does.
+
+## Differences from Babylon by ruling
+
+- **R159:** Babylon gives the ambient light a highlight about straight up; the core adds it to the irradiance, with
+  none. So the core is a little darker where a surface mirrors the sky above it: by about a hundredth on a rough
+  dielectric, by up to the ambient light's own colour times the metal's on a smooth metal's upper side. Everywhere else
+  the ambient light is the same. Occlusion, which the colour set turns off, darkens it in the core.

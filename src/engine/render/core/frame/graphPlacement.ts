@@ -84,10 +84,7 @@ function faultOfNames(code: string, sites: readonly OldNameSite[]): string | nul
     if (n.name === "uniforms" && n.use === "module" && !n.branch) return `its WGSL (or a texture property) declares "uniforms" at module scope, which is what its properties are read by: rename it`;
     if (n.name === "uniforms" && n.use === "conditional") return `its WGSL declares "uniforms" under a keyword and reads it after the #endif, where it is the function's own with the keyword and the properties without: rename the function's own`;
   }
-  const refused = [...new Set(oldNames(code).flatMap((n) => (n.to === null ? [n.name] : [])))].map((name) => {
-    const why = name.startsWith("uniforms.uMycoMainLight") ? "the render core's frame draws from CM4" : "is a name of the Babylon renderer's shaders";
-    return `"${name}"${placesOf(name, sites)}, which ${why}`;
-  });
+  const refused = [...new Set(oldNames(code).flatMap((n) => (n.to === null ? [n.name] : [])))].map((name) => `"${name}"${placesOf(name, sites)}, which is a name of the Babylon renderer's shaders`);
   return refused.length === 0 ? null : `its WGSL reads ${refused.join("; ")}`;
 }
 
@@ -199,11 +196,12 @@ export function placeGraph(c: CompiledShaderGraph, sites: readonly OldNameSite[]
   const read = new Set(wgslNames(textOf(c)).flatMap((n) => (n.use === "free" || n.use === "global" ? [n.name] : [])));
   const old = OLD_VALUES.filter((v) => read.has(v.name));
   const filled = (stage: "vertex" | "surface"): (string | null)[] => old.filter((v) => v.stage === stage).map((v) => `${v.name} = ${v.from};`);
-  const world = old.some((v) => v.name === "mycoOldWorld") && !c.vertex.declarations.includes("fn mycoWorldMatrix(");
+  // The frame's functions that fill them, where the code's own declarations have not got them.
+  const from = Object.entries(FRAME_FUNCTIONS).filter(([name]) => old.some((v) => v.from.startsWith(`${name}(`)) && !c.vertex.declarations.includes(`fn ${name}(`));
   add("vertex.definitions", [
     c.vertex.declarations,
     ...old.map((v) => `var<private> ${v.name}: ${v.type};`),
-    world ? FRAME_FUNCTIONS.mycoWorldMatrix! : null,
+    ...from.map(([, text]) => text),
     mapped ? GRAPH_NORMAL : null,
     clip ? "var<private> mycoGraphClip: f32;" : null,
     metalRough ? "var<private> mycoGraphMetalRough: vec2f;" : null,

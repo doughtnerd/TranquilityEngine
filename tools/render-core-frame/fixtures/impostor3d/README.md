@@ -94,3 +94,10 @@ empty, and the side views 1 m wide and covering the capsule's height.
 
 The draws themselves: the impostor material's reading of these atlases (that the procedural card lines up with the
 mesh), its shadow, and the crossfade step above (run by the harness, tested only on a stand-in page).
+
+## Differences from Babylon by ruling
+
+- **R159:** Babylon gives the ambient light a highlight about straight up; the core adds it to the irradiance, with
+  none. So the core is a little darker where a surface mirrors the sky above it: by about a hundredth on a rough
+  dielectric, by up to the ambient light's own colour times the metal's on a smooth metal's upper side. Everywhere else
+  the ambient light is the same. Occlusion, which the colour set turns off, darkens it in the core.

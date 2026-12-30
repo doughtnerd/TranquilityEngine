@@ -580,10 +580,10 @@ fn upload_fills<D: Device>(
         .ok()
 }
 
-/// The graph passes [`setup`] declares at most on a frame with `sets` own target sets: the shared targets' and one
-/// each own set (what the shadow passes leave of the graph's room, `passes::passes_after`).
+/// The graph passes [`setup`] and [`lighting::setup`] before it declare at most on a frame with `sets` own target sets:
+/// the lights', the shared targets' and one each own set (what the shadow passes leave of the graph's room, `passes::passes_after`).
 pub(super) fn passes_wanted(sets: usize) -> usize {
-    1 + sets
+    lighting::PASSES + 1 + sets
 }
 
 /// Draws every view's lit opaque colour: one render pass (more when the commands outgrow their room), `scene_colour`
@@ -601,6 +601,10 @@ pub fn execute<D: Device>(
     state
         .keys
         .say_refused(keys::Pass::Colour.id(), &mut frame.frame.results);
+    // the lights' lists, which the passes below read
+    if lighting::execute(lights, run, frame) != Status::Ok {
+        return Status::Device;
+    }
     // the shared targets' pass first, then each own set's: the passes the graph kept
     let mut passes = [PassId::NONE; 1 + MAX_OWN];
     passes[0] = state.pass;

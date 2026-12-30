@@ -239,7 +239,6 @@ fn the_chunks_are_called_in_the_order_of_the_terms() {
         &[
             "evaluate_surface(in, front)",
             "direct_light(p)",
-            "ambient_light(p)",
             "many_lights(p)",
             "sky_irradiance(p.normal)",
             "volume_irradiance(p,",
@@ -262,6 +261,7 @@ fn the_chunks_are_called_in_the_order_of_the_terms() {
     in_order(
         "add_light",
         &[
+            "if ((source.layers & p.layers) == 0u)",
             "toward_light(p, source)",
             "light_profile(source, toward)",
             "area_form(p, source)",

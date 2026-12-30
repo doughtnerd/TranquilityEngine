@@ -5529,8 +5529,8 @@ texture has one layer today: the task that adds `LocalMask` makes it with `Scree
 
 | Members | Packer (`passes/lighting/`) | Absent |
 |---|---|---|
-| `suns[4]` (direction and radius, radiance, `which`: light row, shadow slot + 1, layers), `ambient_direction`, `ambient_radiance`, `counts.xy` | `lights.rs` (D9a) | A count of 0; black |
-| `clusters`, `cluster_refs`, `cluster_scale`, `counts.z` | `clusters.rs` (D9a) | `CLUSTERED` clear |
+| `suns[4]` (direction and radius, radiance, `which`: light row, shadow slot + 1, layers; the main light first, then the brightest others), `ambient_masked` (x the first ambient light of some layers alone in `lights`, y how many), `ambient_radiance` (the ambient lights of every layer, summed), `counts.xy` | `lights.rs` (D9a) | A count of 0; black |
+| `clusters` (64, 64, 16, the word of `clusters` where the view's begin), `cluster_refs` (the place of the first reference in `clusters`, the first slice held, how many are, the lights without end), `cluster_scale` (a depth's slice is `floor(ln(depth) · x + y)`, held to 0 to 15), `counts.z` (the lights in the view) | `clusters.rs` (D9a) | `CLUSTERED` clear |
 | `environment` (176 bytes: nine harmonics; cosine, sine, intensity, side; the last level) | `environment.rs` (D13a, built), from `EnvironmentState::sky` | `ENVIRONMENT` clear, an intensity of 0 |
 | `captures`, `capture_first` | `captures.rs` (D13b; D13c, D9b) | Counts of 0, flags clear |
 | `fog_colour`, `fog`, `height_fog`, `height_fog_colour`, `fog_light` | `fog.rs` (D12b) | Flags clear |
@@ -5539,6 +5539,35 @@ texture has one layer today: the task that adds `LocalMask` makes it with `Scree
 | `rect`, `counts.w` | `setup`: the view's rectangle in its target, its row | |
 
 There is no exposure in it (the tone map's is applied after), and no lighting input is in a pipeline's key but LIGHTMAP.
+
+### The local lights and their clusters (task D9a, ruling R161)
+
+A record of `lights` is five `vec4u` (`render_shader::lighting::LightRecord`, 80 bytes): the local lights in light-row
+order, then the ambient lights whose layer mask is not every layer (their colour and layers alone).
+
+| Words | Holds |
+|---|---|
+| 0 to 3 | Position (origin-relative), range (0: without end) |
+| 4 to 7 | Linear colour times intensity, layers |
+| 8 to 11 | The way it shines, of length 1; Babylon's `Light.radius` |
+| 12 to 15 | Its node's +X (area lights and cookies, D9b); kind in bits 0 to 3, area shape in 4 to 7, light row from 8 |
+| 16, 17 | A spot's cone: scale and bias of its cosine; an area light's width and height |
+| 18 | Its record in `light_shadows` plus one, 0 without a map (D9s); in the high half its contact shadows' channel plus one (D11c) |
+| 19 | Its cookie's record plus one; in the high half its profile plus one (D9b) |
+
+`clusters` is words. View after view, for the slices from the first to the last that hold a light, across, then up, the
+place of each cluster's first reference, and one word more, where the view's last cluster ends; a view with no light has
+none. Then the references of all views, 16 bits each, two a word, the low half first: places in `lights`. The first
+references of the buffer name the lights without end (a range of 0), which every pixel of every view takes and no
+cluster names (`endless_lights()`). Both buffers
+are written by the graph pass `lightLists`, which a frame with no local light and no ambient light of some layers does
+not have; only what changed is written, the clusters when a light's reach or a view moved.
+
+A light is in every cluster its reach meets, with any projection; in each slice it has the tiles of what of it is in that
+slice (`lights/list.rs`: `bound`, `Cut`, `Slab`, `Tiles`). A view has room for 16 references a cluster on average; a
+frame that needed more gets twice the room the next time, up to 64, and past that the frame says that lights are left
+out. `cluster_lights(p)` gives the references' places, `local_light(at)` reads
+the light one names.
 
 ### The chunks (`shaders/lighting/`), their owners and functions
 
@@ -5549,7 +5578,7 @@ answers with it where its input is absent, and with its own, or a share of both,
 |---|---|---|
 | `group`, `brdf` | Shared | `pixel_of(p) -> vec2i`; the reflectance's terms |
 | `cascades` | D7′, built | `sun_shadow(sun: u32, world: vec3f) -> f32` |
-| `lights` | D9a | `sun_light(at) -> Light`, `cluster_lights(p) -> vec2u`, `local_light(at) -> Light`, `toward_light(p, light) -> Toward`, `light_shadow(p, light, toward) -> f32`, `add_light(p, source, sum)`, `direct_light(p) -> Lobes`, `ambient_light(p) -> Lobes`, `ambient_irradiance(p) -> vec3f` (R159: the ambient light moves from the one to the other) |
+| `lights` | D9a, built | `sun_light(at) -> Light`, `cluster_lights(p) -> vec2u`, `local_light(at) -> Light`, `toward_light(p, light) -> Toward`, `light_shadow(p, light, toward) -> f32`, `add_light(p, source, sum)`, `direct_light(p) -> Lobes`, `ambient_irradiance(p) -> vec3f` (R159: the ambient light has no highlight) |
 | `local_shadows` | D9s, built | `local_shadow(p, light, toward) -> f32` |
 | `area` | D9b | `area_form(p, light) -> AreaForm`, `area_lobes(p, form, colour) -> Lobes` |
 | `cookies` | D9b | `light_cookie(p, light, toward) -> vec3f`, `light_profile(light, toward) -> f32` |

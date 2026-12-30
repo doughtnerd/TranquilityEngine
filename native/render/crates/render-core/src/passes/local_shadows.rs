@@ -769,7 +769,6 @@ fn place_views(c: &Columns<'_>, tier_flags: u16, out: &mut Placed<'_>) -> Arrays
 
 /// The record of light row `light`'s map in `names::LIGHT_SHADOWS`, **plus one**; 0 for a light with no map this frame.
 /// This frame's from [`setup`] on, which the dispatcher runs before the lights are written.
-#[allow(dead_code)] // the lights' records read it (task D9a: `Light.shadow`)
 pub(super) fn record_of(state: &LocalShadowsState, light: u32) -> u32 {
     state.record_at.get(light as usize).copied().unwrap_or(0)
 }

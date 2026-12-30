@@ -45,21 +45,14 @@ fn directional_n_dot_l(normal: vec3f, l: vec3f) -> f32 {
     return clamp(dot(normal, l), 0.0000001, 1.0);
 }
 
-// A hemispheric light's NdotL, wrapped (pbrDirectLightingSetupFunctions 29: `saturateEps(dot(N, lightData.xyz) * 0.5 +
-// 0.5)`), which both its diffuse mix and its specular term read.
-fn hemispheric_n_dot_l(normal: vec3f, direction: vec3f) -> f32 {
-    return clamp(dot(normal, direction) * 0.5 + 0.5, 0.0000001, 1.0);
-}
-
 // The roughness a light of `radius` at `distance` is lit at (pbrDirectLightingFunctions 18-24, USEGLTFLIGHTFALLOFF:
-// `saturate(lightRadius / lightDistance + roughness)`; lightFragment 100 for the sun; a hemispheric light keeps the
-// surface's, lightFragment 96).
+// `saturate(lightRadius / lightDistance + roughness)`; lightFragment 100 for the sun).
 fn light_roughness(roughness: f32, radius: f32, distance: f32) -> f32 {
     return saturate(radius / distance + roughness);
 }
 
 // One light's specular term (lightFragment 129 and 137; pbrDirectLightingFunctions 65-75, `computeSpecularLighting`,
-// attenuation 1 for the sun and the hemispheric light, lightFragment 93): Schlick's Fresnel at VdotH between F0 and F90
+// attenuation 1 for the sun, lightFragment 93): Schlick's Fresnel at VdotH between F0 and F90
 // (pbrBRDFFunctions 61-62; H and VdotH, pbrDirectLightingSetupFunctions 28 and 31), the GGX distribution
 // (pbrBRDFFunctions 98-99) and the height-correlated Smith visibility (pbrBRDFFunctions 112, not MOBILE) at the average
 // slope (pbrHelperFunctions 6-7) of the light's roughness or the anti-aliasing roughness, whichever is larger; times
@@ -111,13 +104,6 @@ fn diffuse_lighting(albedo: vec3f, diffuse_roughness: f32, n_dot_l: f32, n_dot_v
     let f_ms = (rho_ms * 0.3183098861837907) * max(1.0e-7, 1.0 - ef_o) * max(1.0e-7, 1.0 - ef_i) / max(1.0e-7, 1.0 - avg_ef);
     let term = (f_ss + f_ms) / rho;
     return term * n_dot_l * colour;
-}
-
-// A hemispheric light's diffuse term (lightFragment 110; pbrDirectLightingFunctions 25: `mix(groundColor, lightColor,
-// NdotL)` at the wrapped NdotL, `mix` written as WGSL defines it, `a * (1 - t) + b * t`). With the engine's equal sky
-// and ground colours it is the constant ambient colour.
-fn hemispheric_diffuse(sky: vec3f, ground: vec3f, n_dot_l: f32) -> vec3f {
-    return ground * (1.0 - n_dot_l) + sky * n_dot_l;
 }
 
 // The energy conservation of multiple scattering (MS_BRDF_ENERGY_CONSERVATION; pbrBlockFinalLitComponents 4,

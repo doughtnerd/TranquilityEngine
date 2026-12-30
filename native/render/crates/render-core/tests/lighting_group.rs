@@ -164,7 +164,7 @@ fn each_views_draws_read_the_row_of_that_view_and_a_steady_frame_makes_nothing()
 const ABSENT: Pass = Pass::Cascades;
 
 #[test]
-fn a_views_row_holds_the_fog_the_environments_turn_its_rectangle_and_its_place_in_the_light_lists() {
+fn a_views_row_holds_the_fog_the_environments_turn_and_its_rectangle() {
     // a third view over the first two: it draws into targets of its own size
     let over = [0.25, 0.25, 0.5, 0.5];
     let mut device = Watched::new();
@@ -210,19 +210,14 @@ fn a_views_row_holds_the_fog_the_environments_turn_its_rectangle_and_its_place_i
     let rects = [[0.0, 0.0, 320.0, 360.0], [320.0, 0.0, 320.0, 360.0], [0.0, 0.0, 320.0, 180.0]];
     let lights = &host.core.frame.lights;
     assert_eq!(lights.views, 3, "the lights stage ran");
-    let [across, up, deep] = lights.grid;
-    // SAFETY: between the frame's plan and the next `frame_begin`.
-    let (first, slices) = unsafe { (lights.light_first.get(), lights.slices.get()) };
     for (at, rect) in rects.into_iter().enumerate() {
         let row = rows(at as u32 * stride, group);
         assert_eq!((row.counts[3], row.rect), (at as u32, rect));
-        assert_eq!(row.clusters, [across, up, deep, at as u32 * across * up * deep]);
-        assert_eq!(row.cluster_refs[1], first[at]);
-        let bits = |scale: [f32; 2]| scale.map(f32::to_bits);
-        assert_eq!(bits([row.cluster_scale[0], row.cluster_scale[1]]), bits(slices[at]));
+        // (what it says of a World with local lights: `lights_on_the_device.rs`)
+        assert_eq!((row.clusters, row.cluster_refs, row.cluster_scale), ([0; 4], [0; 4], [0.0; 4]));
 
         let fog = flag::FOG_DISTANCE | flag::FOG_HEIGHT;
-        assert_eq!(row.counts[0], fog | flag::SPECULAR, "neither the clusters' lights nor froxels are on the device");
+        assert_eq!(row.counts[0], fog | flag::SPECULAR, "neither a local light nor froxels are on the device");
         assert_eq!((row.fog_colour, row.fog), ([1.0, 0.0, 1.0, 3.0], [5.0, 60.0, 0.0, 0.0]));
         assert_eq!((row.height_fog, row.height_fog_colour), ([0.25, -2.0, 0.5, 0.0], [1.0, 0.0, 1.0, 0.0]));
         assert_eq!((row.fog_light, row.froxels), ([0.5, 0.25, 0.125, 1.0], [48.0, 0.0, 0.0, 0.0]));

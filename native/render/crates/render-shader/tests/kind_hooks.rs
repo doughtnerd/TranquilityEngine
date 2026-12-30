@@ -47,7 +47,9 @@ const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
 ///
 /// Task LM pinned the two again: `lighting/lightmap.wgsl`
 /// holds its decode, of which these variants, that have no lightmap, get the notes and `lightmap_alone`.
-const COLOUR_DIGEST: u64 = 0xd6d4_63a2_80b8_37bd;
+///
+/// Task D9a pinned both again: the lights' chunk has its bodies.
+const COLOUR_DIGEST: u64 = 0x8030_ea27_5fe6_0bdd;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on
 /// the templates as they were before the slots** (seam S0h's base). The slots moved eleven markers under the
@@ -55,7 +57,7 @@ const COLOUR_DIGEST: u64 = 0xd6d4_63a2_80b8_37bd;
 /// and never are for a change that adds slots: they show that no line of code moved.
 const GEOMETRY_CODE_DIGEST: u64 = 0xc3f2_dbb8_98a7_e505;
 /// The same for the colour texts.
-const COLOUR_CODE_DIGEST: u64 = 0x0ac3_9d95_3cba_0c85;
+const COLOUR_CODE_DIGEST: u64 = 0xe936_eca4_dab0_96b5;
 
 fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
     let mut bytes = Vec::new();

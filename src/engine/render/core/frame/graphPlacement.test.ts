@@ -236,7 +236,10 @@ fn vertexOffset(v: MycoVertex) -> vec3f {
 }
 fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {
   (*out).baseColor = seen() + fragmentInputs.vPositionW + fragmentInputs.vNormalW;
+  (*out).emission = uniforms.uMycoMainLightColor * max(dot(s.normal, normalize(uniforms.uMycoMainLightDir)), 0.0);
 }`),
+  "main-light": () =>
+    compile(graph("lit", {}, [node("way", "mainLightDirection"), node("light", "mainLightColor"), node("facing", "lambert"), node("sum", "multiply")], [["light.out", "sum.a"], ["facing.out", "sum.b"], ["sum.out", "output.emission"], ["way.out", "output.baseColor"]])),
   "names-function": () => {
     const port = (name: string) => ({ name, type: "float" });
     const own = (id: string, inputs: string[], output: string, wgsl: string): GraphNode => node(id, "customFunction", { function: { name: "plugin", inputs: inputs.map(port), outputs: [port(output)], wgsl } as never });
@@ -284,17 +287,16 @@ describe("shader graphs in the core frame's slots", () => {
     for (const [name, make] of Object.entries(CASES)) expect(placeGraph(make()).code.map((s) => s.wgsl).join("\n").replace(/\/\/.*$/gm, ""), name).not.toMatch(/fragmentInputs|vertexInputs|vertexOutputs|finalWorld|scene\.|uMyco|varying|mycoL2D/);
   });
 
-  it("refuses what it cannot draw by name: the main light, a vertex stage's colour, Babylon's names, too much of its own", () => {
-    const sun = compile(graph("lit", {}, [node("sun", "mainLightColor")], [["sun.out", "output.emission"]]));
-    expect(sun.problems.join()).toMatch(/Main Light.*the render core's frame yet/);
-    expect(placeGraph(sun).fault).toBeNull(); // the rest of it is drawn
-    expect(placeGraph(sun).code.map((s) => s.wgsl).join()).not.toMatch(/mainLight/i);
+  it("refuses what it cannot draw by name: the main light in vertex code, a vertex stage's colour, Babylon's names, too much of its own", () => {
+    const lit = "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).emission = uniforms.uMycoMainLightColor;\n}\n";
+    expect(placeGraph(asset(lit)).fault).toBeNull();
+    const swayed = placeGraph(asset(`${lit}fn vertexOffset(v: MycoVertex) -> vec3f {\n  return uniforms.uMycoMainLightDir;\n}`));
+    expect(swayed.fault).toMatch(/^its vertex code reads "uniforms\.uMycoMainLightDir", which only the surface's code has$/);
     const tinted = compile(graph("lit", {}, [node("c", "particleColor")], [["c.rgb", "output.vertexOffset"]]));
     expect(tinted.problems.join()).toMatch(/Vertex colour.*the render core's frame yet/);
 
     const body = (line: string): string => `fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  ${line}\n}`;
     expect(placeGraph(asset(body("(*out).alpha = fragmentInputs.vMycoUv.x;"))).fault).toMatch(/"fragmentInputs\.vMycoUv", which is a name of the Babylon renderer's shaders$/);
-    expect(placeGraph(asset(body("(*out).baseColor = uniforms.uMycoMainLightColor.rgb;"))).fault).toMatch(/"uniforms\.uMycoMainLightColor".*CM4/);
 
     // A shader asset declares every property of its own.
     const many = (length: number) => asset(body("(*out).alpha = 1.0;"), { properties: Array.from({ length }, (_, i) => ({ name: `T${i}`, type: "texture", value: "" })) });

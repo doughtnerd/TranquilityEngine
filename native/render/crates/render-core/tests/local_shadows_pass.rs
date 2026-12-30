@@ -31,7 +31,7 @@ use render_device::{
     TextureViewDimension,
 };
 use render_null::{MadeKind, PassRecord};
-use render_shader::lighting::bind;
+use render_shader::lighting::{bind, LIGHT_WORDS};
 
 const DRAWABLE: u32 = 1;
 const VIEWS: u32 = 7;
@@ -183,7 +183,7 @@ impl Scene {
         let cameras = self.host.views.len() as u16;
         let settings = FrameSettings {
             frame: self.number,
-            flags: frame_flags::CORE_FRAME,
+            flags: frame_flags::CORE_FRAME | frame_flags::LIGHTS,
             view_count: cameras,
             pass_count: cameras,
             cascade_count: 0,
@@ -1454,6 +1454,41 @@ fn the_lit_pass_reads_the_frames_maps_and_records_and_the_stand_ins_without_them
         assert_eq!(seen.unwrap().1, TextureFormat::Depth16Unorm, "the stand-in");
     }
     assert_ne!(bound_in_the_lit_pass(&scene, bind::LIGHT_SHADOWS).0, held.0);
+}
+
+/// What the lit pass reads of each local light, in the lights' order: its row, and its map's record plus one.
+fn maps_of_the_lights(scene: &Scene) -> Vec<(u32, u32)> {
+    let buffer = scene.host.core.graph.buffer(names::LIGHT_RECORDS).expect("the lights");
+    let mut held = vec![];
+    for (_, offset, bytes) in scene.device.writes.iter().filter(|(to, _, _)| *to == buffer.id) {
+        let end = *offset as usize + bytes.len();
+        held.resize(end.max(held.len()), 0);
+        held[*offset as usize..end].copy_from_slice(bytes);
+    }
+    let words: Vec<u32> = held.chunks_exact(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect();
+    // (`LightRecord`: the row from bit 8 of word 15, the map in the lower half of word 18)
+    words.chunks_exact(LIGHT_WORDS).map(|r| (r[15] >> 8, r[18] & 0xffff)).collect()
+}
+
+/// A light's record names its own map's record, one past it, whichever of the lights cast; 0 for one that casts none.
+#[test]
+fn each_local_light_names_its_own_map_and_one_that_casts_none_names_no_map() {
+    let mut scene = Scene::new();
+    let lights = [scene.spot(SPOT_AT), scene.point(POINT_AT), scene.spot(POINT_AT)];
+    for light in lights {
+        scene.light_write(light as usize, Light::layer_mask.index(), u32::MAX);
+        scene.light_write(light as usize, Light::color.index(), [1.0f32; 4]);
+        scene.light_write(light as usize, Light::intensity.index(), 1.0f32);
+    }
+    let material = scene.opaque();
+    scene.caster(material, [0.0, 0.0, 0.0], 2.0);
+    scene.settle();
+    assert_eq!(maps_of_the_lights(&scene), [(lights[0], 1), (lights[1], 2), (lights[2], 3)]);
+
+    scene.begin();
+    scene.light_casts(lights[1], false);
+    scene.end();
+    assert_eq!(maps_of_the_lights(&scene), [(lights[0], 1), (lights[1], 0), (lights[2], 2)]);
 }
 
 /// A light's biases are the receiver's: a Light that changes them draws no map again.

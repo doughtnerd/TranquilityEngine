@@ -50,3 +50,10 @@ from a quarter turn away.
   handedness is not turned with the instance shows them pressed in on that ball alone.
 - **The shadow sets** are a ball's silhouettes: a cluster mesh casts into the cascades by its clusters on both
   renderers (the core since task D8b4; clusters3d's kind says so), and a normal map moves no shadow.
+
+## Differences from Babylon by ruling
+
+- **R159:** Babylon gives the ambient light a highlight about straight up; the core adds it to the irradiance, with
+  none. So the core is a little darker where a surface mirrors the sky above it: by about a hundredth on a rough
+  dielectric, by up to the ambient light's own colour times the metal's on a smooth metal's upper side. Everywhere else
+  the ambient light is the same. Occlusion, which the colour set turns off, darkens it in the core.

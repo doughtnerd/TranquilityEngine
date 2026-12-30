@@ -146,7 +146,6 @@ const EVERYTHING_HELD = [
   // The World's scan (a sun's shadows are drawn: task D7'; a lamp's: task D9s).
   "virtualShadows",
   "contactShadows",
-  "localLights",
   "manyLights",
   "areaLights",
   "fog",

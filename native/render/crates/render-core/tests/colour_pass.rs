@@ -594,7 +594,7 @@ fn under_the_editors_backdrop_the_view_clears_to_transparent() {
 }
 
 #[test]
-fn the_lighting_block_is_the_light_rows_sun_and_summed_ambient() {
+fn the_lighting_block_is_the_light_rows_suns_and_summed_ambient() {
     let mut device = Watched::new();
     let (mut host, mesh) = host_with(&mut device, &[ViewRow::camera(WHOLE)], 8);
     let material = host.material(material_surface::OPAQUE, 0);
@@ -655,11 +655,9 @@ fn the_lighting_block_is_the_light_rows_sun_and_summed_ambient() {
     );
     assert_eq!(block.suns[0].direction[3], 0.00001);
     assert_eq!(block.suns[0].radiance[..3], [2.0, 1.0, 0.5]);
-    assert_eq!(told(&block), (true, 1));
-    assert_eq!(
-        block.ambient_direction[..3],
-        [0.0, 1.0, 0.0]
-    );
+    assert_eq!(told(&block), (true, 2));
+    assert_eq!((block.suns[1].direction[..3].to_vec(), block.suns[1].radiance[0]), (vec![1.0, 0.0, 0.0], 10.0));
+    assert_eq!(block.ambient_masked, [0; 4], "both light every layer");
     // 0.2·0.5 + 0.25, 0.4·0.5 + 0.25, 0.6·0.5 + 0.25
     assert_eq!(
         block.ambient_radiance[..3],
@@ -669,7 +667,7 @@ fn the_lighting_block_is_the_light_rows_sun_and_summed_ambient() {
             0.6f32 * 0.5 + 0.25
         ]
     );
-    assert_eq!((block.ambient_direction[3], block.ambient_radiance[3]), (0.0, 0.0));
+    assert_eq!(block.ambient_radiance[3], 0.0);
 }
 
 #[test]
@@ -822,10 +820,6 @@ fn a_world_with_no_light_on_is_lit_by_babylons_default_rig() {
         assert_eq!(block.suns[0].radiance[..3], [1.0; 3]);
         assert_eq!(block.suns[0].direction[3], 0.00001);
         assert_eq!(told(&block), (true, 1));
-        assert_eq!(
-            block.ambient_direction[..3],
-            [0.0, 1.0, 0.0]
-        );
         assert_eq!(block.ambient_radiance[..3], [0.35; 3]);
     }
 }
