@@ -25,6 +25,7 @@
 //! releasing it does nothing.
 
 mod bind;
+pub mod harmonics;
 mod label;
 mod pipelines;
 mod pool;
@@ -45,7 +46,7 @@ pub use bind::{BindEntry, MAX_ENTRIES};
 pub(crate) use label::Fnv;
 pub use label::{Label, LabelText, LABEL_BYTES};
 pub use textures::{
-    full_chain, texture_answer, texture_format, MaterialBinding, GENERATE_MIPS, MAX_LAYERS, MAX_TEXTURES,
+    full_chain, texture_answer, texture_format, MaterialBinding, Radiance, GENERATE_MIPS, MAX_LAYERS, MAX_TEXTURES,
 };
 
 use bind::{Groups, Resource};

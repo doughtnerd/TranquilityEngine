@@ -70,6 +70,9 @@ pub mod clusters;
 mod colour_space;
 pub mod crowds;
 pub mod cull;
+// (CM4's D13a: a folder of `passes/`, whose own list of modules is the coordinator's)
+#[path = "passes/environment/mod.rs"]
+pub mod environment;
 pub mod frame;
 pub mod gpu;
 pub mod graph;
