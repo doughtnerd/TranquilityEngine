@@ -12,7 +12,7 @@
 // - the capture: `held.scene` (every MeshRenderer node's world position and rotation at the captured frame: the movers
 //   where the sequence put them), `held.cameras[0]` (the camera's pose), `held.canvas` (the aspect), `shadowScene.tier`
 //   (cascades, shadow distance, the small-caster threshold by `shadows`: `lights/cascadedLights.ts` `SMALL_CASTER`), the
-//   layer's size (each map's size is the core's to choose: C20 may give a light its own);
+//   layer's size (each map's size is the core's to choose: a kind's maps are all at the tier's);
 // - the run's order of captures in each load and set: a cascade keeps a view drawn at an earlier camera pose while it
 //   holds (views.mjs `CascadePlacement`), so the cascades are placed capture by capture from the set's first, and a
 //   `drawn` step's away pose (the camera 60 m back, shadows/lib.mjs `SEQUENCE_OFFSETS`) is placed before its capture.
@@ -252,6 +252,7 @@ export function layerReference(scene, capture, layer, cascades) {
   const placed = placeCasters(scene, heldPoses(capture.held?.scene));
   const names = scene.casters.map((c) => c.name);
   const row = lightRow(light);
+  // a sun's: a local light's map holds its casters' projected depth with no bias (rays.mjs, R162)
   const depthBias = f32(light.depthBias), nb = f32(light.normalBias);
   const size = layer.width;
   const notes = [];
@@ -286,11 +287,11 @@ export function layerReference(scene, capture, layer, cascades) {
     const spot = spotView(row.position, row.direction, row.angle, LOCAL_SHADOW_NEAR, row.range);
     // the casters inside the view (mod.rs 1325: `box_in_planes` of the frustum's six planes)
     objects = placed.filter((c) => boxInPlanes(c.box, frustumPlanes(spot.transform)));
-    view = { transform: spot.transform, encoding: "spot", depthBias, normalBias: nb, light: { position: row.position } };
+    view = { transform: spot.transform, encoding: "spot" };
   } else if (layer.map === "shadow.point") {
     const face = pointFace(row.position, layer.face, LOCAL_SHADOW_NEAR, row.range);
     objects = placed.filter((c) => boxInPlanes(c.box, frustumPlanes(face.transform)));
-    view = { transform: face.transform, encoding: "point", depthBias, normalBias: nb, light: { position: row.position }, near: LOCAL_SHADOW_NEAR, far: row.range };
+    view = { transform: face.transform, encoding: "point" };
   } else return null;
   const reference = castMap(view, objects, layer.width, layer.height);
   return { reference, encoding: view.encoding, names, view, notes };

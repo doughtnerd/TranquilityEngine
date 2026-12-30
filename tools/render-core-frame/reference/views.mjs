@@ -15,7 +15,8 @@
 //   texels along the view's own axes, depth 0 to twice the reach, its casters clamped to it as a cascade's (S5);
 // - a spot map (views.rs `spot_view` 590, `local_view` 577): from the light along its direction, the cone's whole
 //   angle as a square perspective, near 0.05 (mod.rs `LOCAL_SHADOW_NEAR`), far the range;
-// - a point face (views.rs `point_face` 605, `POINT_FACES`): a quarter-turn perspective along +X, -X, -Y, +Y, +Z, -Z.
+// - a point face (views.rs `point_face` 605, `POINT_FACES`): a quarter-turn perspective along +X, -X, +Y, -Y, +Z, -Z
+//   (the order of a cube's layers in WebGPU), its axes the world's (`POINT_UPS`).
 //
 // Which casters each view draws (mod.rs 1017 to 1100, `big_enough` 445): a cascade's and a plain map's casters are
 // those whose box meets the view's planes (the near plane dropped: `cascade_planes`, views.rs 397) and that are big
@@ -34,8 +35,10 @@ export const CASCADE_LAMBDA = 0.8;
 export const LOCAL_SHADOW_NEAR = 0.05;
 /** `VIEW_MARGIN` (views.rs 566). */
 export const VIEW_MARGIN = 2;
-/** `POINT_FACES` (views.rs 595). */
-export const POINT_FACES = Object.freeze([[1, 0, 0], [-1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]]);
+/** `POINT_FACES` (views.rs): a cube's layers in WebGPU's order. */
+export const POINT_FACES = Object.freeze([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]);
+/** `POINT_UPS` (views.rs): the world axis up each face, so that a stored row grows as a cube lookup's `t` does. */
+const POINT_UPS = Object.freeze([[0, 1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [0, 1, 0], [0, 1, 0]]);
 
 /** `shadow_max_z` (views.rs 49). */
 export function shadowMaxZ(distance, near, far) {
@@ -298,18 +301,17 @@ export function plainView(centre, half, area, direction) {
   return { view, projection, transform: multiply(view, projection), direction: dir };
 }
 
-/** `local_view` (views.rs 577): from `position` along `direction`, a square perspective of `fov`. */
-function localView(position, direction, fov, minZ, maxZ) {
-  const dir = lightDirection(direction);
-  const view = lookAtLH(position, add(position, dir), UP);
+/** `local_view` (views.rs): from `position` along `dir`, a square perspective of `fov`. */
+function localView(position, dir, fov, minZ, maxZ, up = UP) {
+  const view = lookAtLH(position, add(position, dir), up);
   const projection = perspectiveFovLH(fov, 1, minZ, maxZ);
   return { view, projection, transform: multiply(view, projection), direction: dir };
 }
 
 /** `spot_view` (views.rs 590). */
-export const spotView = (position, direction, angle, minZ, maxZ) => localView(position, direction, angle, minZ, maxZ);
-/** `point_face` (views.rs 605). */
-export const pointFace = (position, face, minZ, maxZ) => localView(position, POINT_FACES[face % 6], Math.PI / 2, minZ, maxZ);
+export const spotView = (position, direction, angle, minZ, maxZ) => localView(position, lightDirection(direction), angle, minZ, maxZ);
+/** `point_face` (views.rs). */
+export const pointFace = (position, face, minZ, maxZ) => localView(position, POINT_FACES[face % 6], Math.PI / 2, minZ, maxZ, POINT_UPS[face % 6]);
 
 /**
  * A cascade's cache placement (cache.rs `CachedCascade::place` and `holds`), the view part only: whether the drawn

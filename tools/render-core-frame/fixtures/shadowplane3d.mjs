@@ -78,14 +78,10 @@ export function spotDepth(v, near = LOCAL_NEAR, far = SPOT.range) {
 export const SPOT_BOX_NDC = 0.5 / (SPOT.position[1] - BOX.height);
 
 /**
- * A point face's stored red with zero bias, before rounding to a half float: `(d + near) / (near + far)`, d the
- * distance from the light to the point the texel's centre sees. Face 2 (−Y) looks straight down with a quarter-turn
- * view, so at NDC (x, y) a face at height h below the light is at d = h √(1 + x² + y²): the plane h 2, a box's top
- * h 1.5.
+ * The stored depth of the point light's −Y face (face 3), which looks straight down with a quarter-turn view: a spot
+ * map's `z / w` at the point light's range, whatever the texel. The plane: v 2; the box's top: v 1.5.
  */
-export function pointRed(x, y, h, near = LOCAL_NEAR, far = BULB.range) {
-  return (h * Math.sqrt(1 + x * x + y * y) + near) / (near + far);
-}
+export const pointDepth = (v) => spotDepth(v, LOCAL_NEAR, BULB.range);
 
 /** Where the box's top covers a −Y face texel's centre: |x|, |y| (NDC) under 0.5 / 1.5 = 1/3. */
 export const POINT_BOX_NDC = 0.5 / (BULB.position[1] - BOX.height);

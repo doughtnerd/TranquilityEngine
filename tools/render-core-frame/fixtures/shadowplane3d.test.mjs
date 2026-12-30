@@ -7,11 +7,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { HARNESS_SHADOW_TIER_VALUES } from "../project.mjs";
 import { DEPTH_TOLERANCE } from "../reference/judge.mjs";
-import { halfStep, toHalf } from "../reference/rays.mjs";
 import { cascadeHistory, layerReference, loadScene } from "../reference/scene.mjs";
 import { LOCAL_SHADOW_NEAR } from "../reference/views.mjs";
 import { yawPitch } from "./basic3d.mjs";
-import { BULB, CAMERA, FIXTURE_DIR, LOCAL_NEAR, POINT_BOX_NDC, SIZES, SPOT, SPOT_BOX_NDC, SUN_DEPTH, differences, layoutProblems, ndc, objects, pointRed, spotDepth } from "./shadowplane3d.mjs";
+import { BULB, CAMERA, FIXTURE_DIR, LOCAL_NEAR, POINT_BOX_NDC, SIZES, SPOT, SPOT_BOX_NDC, SUN_DEPTH, differences, layoutProblems, ndc, objects, pointDepth, spotDepth } from "./shadowplane3d.mjs";
 
 const readme = readFileSync(join(FIXTURE_DIR, "README.md"), "utf8");
 
@@ -31,9 +30,9 @@ test("shadowplane3d: the layout holds: each light straight over its box, the loc
 test("shadowplane3d: the hand arithmetic, as the README writes it", () => {
   assert.equal(Math.round(spotDepth(4) * 1e10) / 1e10, 0.9946043165);
   assert.equal(Math.round(spotDepth(3.5) * 1e10) / 1e10, 0.9928057554);
-  assert.equal(toHalf(pointRed(1 / 256, 1 / 256, 1.5)), 0.4365234375);
-  assert.equal(toHalf(pointRed(-255 / 256, -255 / 256, 2)), 0.9873046875);
-  for (const s of ["0.9946043165", "0.9928057554", "0.4365234375", "0.9873046875", ...SUN_DEPTH.flatMap((d) => [d.margin.toFixed(5), d.plane.toFixed(7), d.boxTop.toFixed(7)]), "219 to 292", "85 to 170"]) assert.ok(readme.includes(s), `the README gives ${s}`);
+  assert.equal(Math.round(pointDepth(1.5) * 1e10) / 1e10, 0.9806763285);
+  assert.equal(Math.round(pointDepth(2) * 1e10) / 1e10, 0.9891304348);
+  for (const s of ["0.9946043165", "0.9928057554", "0.9806763285", "0.9891304348", ...SUN_DEPTH.flatMap((d) => [d.margin.toFixed(5), d.plane.toFixed(7), d.boxTop.toFixed(7)]), "219 to 292", "85 to 170"]) assert.ok(readme.includes(s), `the README gives ${s}`);
 });
 
 // The reference's maps of the fixture at the scene station, with the scene file's zero biases.
@@ -85,24 +84,19 @@ test("shadowplane3d: the reference's spot map holds z / w of v 3.5 over the box'
   assert.equal(top, 74 * 74);
 });
 
-test("shadowplane3d: the reference's point face 2 (−Y) holds half((h √(1 + x² + y²) + 0.05) / 3.55): h 1.5 over the box's top (86 × 86), h 2 elsewhere", () => {
+test("shadowplane3d: the reference's point face 3 (−Y) holds z / w of v 1.5 over the box's top (86 × 86 texels) and of v 2 everywhere else", () => {
   const n = SIZES.point;
-  const { reference: r } = layerReference(scene, capture, { map: "shadow.point", light: BULB.name, face: 2, width: n, height: n }, cascades);
-  let top = 0, exact = 0;
+  const { reference: r } = layerReference(scene, capture, { map: "shadow.point", light: BULB.name, face: 3, width: n, height: n }, cascades);
+  let top = 0;
   for (let row = 0; row < n; row++) {
     for (let col = 0; col < n; col++) {
-      const k = row * n + col, x = ndc(col, n), y = ndc(row, n);
-      const onTop = Math.abs(x) < POINT_BOX_NDC && Math.abs(y) < POINT_BOX_NDC;
+      const k = row * n + col;
+      const onTop = Math.abs(ndc(col, n)) < POINT_BOX_NDC && Math.abs(ndc(row, n)) < POINT_BOX_NDC;
       if (onTop) top++;
-      const want = toHalf(pointRed(x, y, onTop ? 1.5 : 2));
+      const want = pointDepth(onTop ? 1.5 : 2);
       assert.equal(name(r.id[k]), onTop ? "point-bay-box" : "point-bay-plane", `texel (${col}, ${row})`);
-      // one half-float step where the f32 view puts the value across a rounding midpoint (the judge's tolerance)
-      assert.ok(Math.abs(r.depth[k] - want) <= halfStep(want), `texel (${col}, ${row}): ${r.depth[k]} against ${want}`);
-      if (r.depth[k] === want) exact++;
+      assert.ok(Math.abs(r.depth[k] - want) <= 1e-7, `texel (${col}, ${row}): ${r.depth[k]} against ${want}`);
     }
   }
   assert.equal(top, 86 * 86);
-  assert.ok(exact >= 0.99 * n * n, `${exact} of ${n * n} texels the nearest half float`);
-  assert.equal(r.depth[128 * n + 128], 0.4365234375);
-  assert.equal(r.depth[0], 0.9873046875);
 });

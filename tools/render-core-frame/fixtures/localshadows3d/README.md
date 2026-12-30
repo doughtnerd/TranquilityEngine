@@ -32,7 +32,7 @@ is no ambient light and no image-based light, so a shadow is black.
 | `caster-px`, `mover-point` | its +X face: their shadows fall on the partition |
 | `caster-nx` | its −X face: on the left wall |
 | `caster-pz` | its +Z face: on the back wall, 4 m off, 73% of the range and more, where a projected depth has the least precision left |
-| `caster-ny` | its −Y face: on the floor (Babylon's faces are laid out +x, −x, −y, +y, +z, −z) |
+| `caster-ny` | its −Y face: on the floor (face 3: the core's faces are a cube's layers in WebGPU's order, +x, −x, +y, −y, +z, −z) |
 | `caster-nz` | its −Z face, and the seam to −Y: on the floor in front. The +Y face holds nothing |
 | `partition` | a caster that is lit at every angle by the light 2.6 m from it: acne, and light that must not pass |
 | `Hard` with `hard-caster`, `mover-hard` | a PCF spot |
@@ -45,9 +45,8 @@ The cache sequence moves the two `mover-*` objects (`shadows/lib.mjs` `MOVERS`),
 - **A point light's filter (R158, R162).** Babylon takes 4 taps of a cube of distances; the core filters point and spot
   lights alike over projected depth, so the point light's shadow edges differ by a few texels of a 256 face.
 - **The maps (R107).** Babylon is not the reference for `shadow.point` and `shadow.spot`: the report judges the core's
-  against the scene (`reference/scene.mjs`; every caster here is a built-in shape). That reference still writes a point
-  face as a half-float distance: the task that changes the core's faces to projected depth (R162) changes its
-  encoding too, or every point row here fails.
+  against the scene (`reference/scene.mjs`; every caster here is a built-in shape). Both kinds of map hold
+  projected depth with no bias, in the core and in that reference (R162, task D9s).
 - **The bias (R162)** is in metres on the core's side: contact edges may move by up to the bias.
 
 **Not verified without a GPU:** the maps, the filters' edges, and acne.

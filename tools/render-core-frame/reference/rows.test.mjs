@@ -22,7 +22,7 @@ const held = { cameras: [{ position: CAMERA.position, rotation: yawPitch(0, CAME
 const LAYERS = [
   { target: "shadow.cascades/Sun/cascade1", map: "shadow.cascades", light: "Sun", cascade: 1, face: null, width: 1024, height: 1024, gpuFormat: "depth32float" },
   { target: "shadow.spot/Spot", map: "shadow.spot", light: "Spot", cascade: null, face: null, width: 512, height: 512, gpuFormat: "depth32float" },
-  { target: "shadow.point/Bulb/face0(+x)", map: "shadow.point", light: "Bulb", cascade: null, face: 0, width: 256, height: 256, gpuFormat: "rgba16float" },
+  { target: "shadow.point/Bulb/face0(+x)", map: "shadow.point", light: "Bulb", cascade: null, face: 0, width: 256, height: 256, gpuFormat: "depth32float" },
 ];
 
 /**
@@ -38,7 +38,8 @@ function run(dir, spoil = () => {}, { step = "drawn", held: at = held, layers = 
     for (const l of layers) {
       const state = stateOf(c.arm);
       const made = layerReference(scene, c, { ...l, state }, history);
-      const point = l.map === "shadow.point";
+      // Babylon's cube holds a distance in red: nothing the reference reads
+      const point = l.map === "shadow.point" && c.arm === "babylon";
       const n = l.width * l.height;
       const data = new Float32Array(n * (point ? 4 : 1)).fill(1);
       for (let k = 0; k < n; k++) data[point ? k * 4 : k] = made.reference.depth[k];
@@ -66,7 +67,8 @@ test("equal to the scene on both sides: the point face and the spot map take the
       assert.ok(r.notReference, `${t}: Babylon is not the reference`);
       assert.equal(r.status, "equal to the scene");
       assert.equal(r.change, null, "no core-against-Babylon figures");
-      assert.ok(r.babylonChange, "Babylon's kept for the record");
+      assert.equal(!!r.babylonChange, t.startsWith("shadow.spot"), "a spot map's kept for the record; a point face's pair is not made (a depth and a distance)");
+      assert.deepEqual(r.scene.babylon, [], "Babylon's local maps hold another thing: not judged");
     }
     assert.deepEqual(referenceProof(rows), { checked: 2, babylonOff: 0, coreOff: 0, setAside: 0, proven: true });
     assert.deepEqual(referenceProblems(rows), []);
@@ -86,7 +88,7 @@ test("a core point face missing its mover is texels off the scene, whatever Baby
       return r.reference.id.map((i, k) => (i >= 0 && r.names[i] === "mover-local" ? k : -1)).filter((k) => k >= 0);
     })();
     const { rows } = run(dir, (arm, l, data) => {
-      if (arm === "core" && l === face) for (const k of mover) data[k * 4] = 1;
+      if (arm === "core" && l === face) for (const k of mover) data[k] = 1;
       if (arm === "babylon" && l === face) data.fill(1); // Babylon's face empty: it does not matter
     });
     const r = rows.find((x) => x.target === face.target);

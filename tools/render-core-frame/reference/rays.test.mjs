@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { UP, add, lookAtLH, multiply, orthoOffCenterLH, perspectiveFovLH, worldMatrix } from "./matrix.mjs";
-import { SNAP_TEXELS, biasedVertices, castMap, halfStep, meshSurfaces, rayTriangle, sampleAlpha, toHalf } from "./rays.mjs";
+import { SNAP_TEXELS, biasedVertices, castMap, meshSurfaces, rayTriangle, sampleAlpha } from "./rays.mjs";
 import { lightDirection } from "./views.mjs";
 
 const { builtinMeshData } = await import(new URL("../../../src/engine/scene/builtinMeshes.ts", import.meta.url).href);
@@ -97,19 +97,25 @@ test("a sun's maps clamp to 0..1; a cascade adds 1.5 depth biases, a plain map h
   assert.equal(map.id[40], 0);
 });
 
-test("a spot map holds z / w plus half the depth bias; a point face the biased distance as a half float", () => {
+test("a spot map and a point face hold z / w, with no bias; a face's rows run down its clip y", () => {
   const view = lookAtLH([0, 0, -2], [0, 0, 0], UP);
   const proj = perspectiveFovLH(Math.PI / 2, 1, 0.05, 7);
   const t = multiply(view, proj);
-  const bias = Math.fround(0.0005);
-  const spot = castMap({ transform: t, encoding: "spot", depthBias: bias, normalBias: 0, light: { position: [0, 0, -2] } }, [caster("cube")], 9, 9);
+  // the biases a Light asks for are the receiver's: a map given them holds the same
+  const of = (encoding, objects) => castMap({ transform: t, encoding, depthBias: 0.5, normalBias: 0.3 }, objects, 9, 9);
   // the cube's near face at 1.5 m: z / w of PerspectiveFovLH, half-Z: (f / (f − n)) (1 − n / d)
   const zw = (7 / (7 - 0.05)) * (1 - 0.05 / 1.5);
-  assert.ok(Math.abs(centre(spot, 9) - (zw + 0.5 * bias)) < 1e-6, `${centre(spot, 9)} against ${zw + 0.5 * bias}`);
-  const point = castMap({ transform: t, encoding: "point", depthBias: bias, normalBias: 0, light: { position: [0, 0, -2] }, near: 0.05, far: 7 }, [caster("cube")], 9, 9);
-  const want = toHalf((1.5 + 0.05) / (0.05 + 7) + bias);
-  assert.equal(centre(point, 9), want);
-  assert.equal(toHalf(want), want, "a half float");
+  for (const encoding of ["spot", "point"]) {
+    const r = of(encoding, [caster("cube")]);
+    assert.ok(Math.abs(centre(r, 9) - zw) < 1e-6, `${encoding}: ${centre(r, 9)} against ${zw}`);
+    assert.ok(r.low && r.high, `${encoding}: what a rasteriser's snap allows`);
+  }
+  // a cube a metre up: at the end of a spot map's rows (drawn upside down), at the start of a face's
+  const up = [caster("cube", { position: [0, 1.2, 0] })];
+  const rows = (r) => [...Array(9).keys()].filter((row) => r.id[row * 9 + 4] === 0);
+  const spot = rows(of("spot", up)), point = rows(of("point", up));
+  assert.ok(Math.min(...spot) > 4 && Math.max(...point) < 4, `${spot}, ${point}`);
+  assert.deepEqual(point, spot.map((row) => 8 - row).reverse());
 });
 
 test("the normal bias moves a vertex against its normal by the bias times the sine of its angle to the light", () => {
@@ -123,9 +129,6 @@ test("the normal bias moves a vertex against its normal by the bias times the si
     const expected = Math.abs(n[1]) > 0.5 ? [0, 0, 0] : n.map((c) => -0.1 * c);
     moved.forEach((m, a) => assert.ok(Math.abs(m - expected[a]) < 1e-7, `vertex ${v}: ${moved} against ${expected}`));
   }
-  // toward a local light's position: the vertex's own direction to it
-  const local = biasedVertices(cube, 0.1, { position: [0, 0, -10] });
-  assert.ok(local.p.some((x, i) => Math.abs(x - plainV.p[i]) > 0.01));
 });
 
 test("a cutout discards where its texture's alpha is under the cutoff", () => {
@@ -137,13 +140,6 @@ test("a cutout discards where its texture's alpha is under the cutoff", () => {
   // the quad's u runs with x: the opaque half on one side only
   const cols = (c) => [...Array(8).keys()].map((row) => r.id[row * 8 + c]);
   assert.ok(cols(1).every((i) => i === 0) !== cols(6).every((i) => i === 0), "one side cut, the other kept");
-});
-
-test("half floats: the nearest, and the step", () => {
-  assert.equal(toHalf(1), 1);
-  assert.equal(toHalf(0.333333), 0.333251953125);
-  assert.equal(halfStep(0.75), 2 ** -11);
-  assert.equal(halfStep(0.3), 2 ** -12);
 });
 
 // H6's GPU run on shadows3d: off texels the two renderers agreed on, on faces nearly edge-on to the sun, at a sphere's

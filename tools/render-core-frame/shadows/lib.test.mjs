@@ -14,7 +14,6 @@ import {
   POINT_STEP,
   SEQUENCE_STEPS,
   castingLights,
-  comparedFormat,
   compareShadowPair,
   describeState,
   idleShadowLayers,
@@ -45,13 +44,13 @@ const scene = {
   ],
   tier: { shadowCascades: 4, cascadedLights: 4 },
 };
-const layer = (map, n, layers, light = null) => ({ key: `${map}.layer${n}`, map, light, layer: n, layers, width: 4, height: 4, gpuFormat: map === "shadow.point" ? "rgba16float" : "depth32float", bytesPerRow: 256, textureLabel: "", events: [] });
+const layer = (map, n, layers, light = null) => ({ key: `${map}.layer${n}`, map, light, layer: n, layers, width: 4, height: 4, gpuFormat: "depth32float", bytesPerRow: 256, textureLabel: "", events: [] });
 
 test("a layer's row name says its map, light and cascade or face; its file name holds no character a path can't", () => {
   assert.equal(shadowTarget("shadow.cascades", "Sun", { cascade: 2 }), "shadow.cascades/Sun/cascade2");
   assert.equal(shadowTarget("shadow.spot", "Spot"), "shadow.spot/Spot");
-  // A point face by its layer and the direction Babylon draws that layer looking along (its ±Y swapped).
-  assert.equal(shadowTarget("shadow.point", "Bulb", { face: 2 }), "shadow.point/Bulb/face2(-y)");
+  // A point face by its layer and the direction it looks along: a cube's layers in WebGPU's order.
+  assert.equal(shadowTarget("shadow.point", "Bulb", { face: 2 }), "shadow.point/Bulb/face2(+y)");
   assert.equal(shadowTarget("shadow.point", "Bulb", { face: 5 }), "shadow.point/Bulb/face5(-z)");
   assert.throws(() => shadowTarget("shadow.cascades.saved", "Sun"), /not one of the shadow maps/);
   assert.equal(shadowFileName("shadow.point/Bulb Lamp/face0(+x)"), "shadow.point_Bulb_Lamp_face0_+x_.mtgt");
@@ -90,7 +89,7 @@ test("the core's layers are numbered by light: cascades light-major, six faces a
   assert.deepEqual(out.map((l) => l.target), [
     "shadow.cascades/Sun/cascade0", "shadow.cascades/Sun/cascade1", "shadow.cascades/Sun/cascade2", "shadow.cascades/Sun/cascade3",
     "shadow.spot/Spot",
-    "shadow.point/Bulb/face0(+x)", "shadow.point/Bulb/face1(-x)", "shadow.point/Bulb/face2(-y)", "shadow.point/Bulb/face3(+y)", "shadow.point/Bulb/face4(+z)", "shadow.point/Bulb/face5(-z)",
+    "shadow.point/Bulb/face0(+x)", "shadow.point/Bulb/face1(-x)", "shadow.point/Bulb/face2(+y)", "shadow.point/Bulb/face3(-y)", "shadow.point/Bulb/face4(+z)", "shadow.point/Bulb/face5(-z)",
   ]);
   const two = { lights: [scene.lights[0], { name: "Moon", type: "directional", castShadows: true, enabled: true, intensity: 0.2 }], tier: { shadowCascades: 2, cascadedLights: 2 } };
   assert.deepEqual(resolveLayers("core", [0, 1, 2, 3].map((n) => layer("shadow.cascades", n, 4)), two).layers.map((l) => l.target), ["shadow.cascades/Sun/cascade0", "shadow.cascades/Sun/cascade1", "shadow.cascades/Moon/cascade0", "shadow.cascades/Moon/cascade1"]);
@@ -111,17 +110,11 @@ test("the core's cascade array has a slot's room for every cascaded light the ti
   assert.deepEqual([p.layers[6].target, p.layers[6].unlit, p.layers[5].target], ["shadow.point/slot1/face0(+x)", true, "shadow.point/Bulb/face5(-z)"]);
 });
 
-test("C20's size classes: a class's array holds its lights in light row order; arrays of two classes of a kind are said", () => {
-  const sized = (map, n, layers, sizeClass) => ({ ...layer(map, n, layers), key: `${map}.${sizeClass}.layer${n}`, sizeClass, width: sizeClass, height: sizeClass });
+test("the k-th layer of an array is the kind's k-th light", () => {
   const two = { lights: [...scene.lights, { name: "Spot2", type: "spot", castShadows: true, enabled: true }], tier: scene.tier };
-  // shadows3d at its tier: spot 512, point 256; the class's k-th layer (k-th six) is the kind's k-th light
-  const r = resolveLayers("core", [sized("shadow.spot", 0, 2, 512), sized("shadow.spot", 1, 2, 512), ...[0, 5].map((n) => sized("shadow.point", n, 6, 256))], two);
+  const r = resolveLayers("core", [layer("shadow.spot", 0, 2), layer("shadow.spot", 1, 2), ...[0, 5].map((n) => layer("shadow.point", n, 6))], two);
   assert.deepEqual(r.notes, []);
-  assert.deepEqual(r.layers.map((l) => [l.target, l.sizeClass]), [["shadow.spot/Spot", 512], ["shadow.spot/Spot2", 512], ["shadow.point/Bulb/face0(+x)", 256], ["shadow.point/Bulb/face5(-z)", 256]]);
-  // two spot arrays at once (no light asks for a size of its own today): the harness can't say which light is where
-  const m = resolveLayers("core", [sized("shadow.spot", 0, 1, 512), sized("shadow.spot", 0, 1, 1024)], two);
-  assert.match(m.notes.join("\n"), /shadow.spot has arrays of 512, 1024 texels/);
-  assert.deepEqual(m.layers.map((l) => [l.target, l.unlit]), [["shadow.spot/512:slot0", true], ["shadow.spot/1024:slot0", true]]);
+  assert.deepEqual(r.layers.map((l) => l.target), ["shadow.spot/Spot", "shadow.spot/Spot2", "shadow.point/Bulb/face0(+x)", "shadow.point/Bulb/face5(-z)"]);
 });
 
 test("a core layer that is no light's, or a layer count that disagrees with the tier, is said", () => {
@@ -189,8 +182,8 @@ test("Babylon's plain map is told by its light's type: the depth labelled as a s
 });
 
 test("Babylon's layers carry their light's name; a light the World doesn't list is said", () => {
-  const r = resolveLayers("babylon", [layer("shadow.cascades", 1, 4, "Sun"), layer("shadow.spot", 0, 1, "Spot"), layer("shadow.point", 3, 6, "Bulb"), layer("shadow.spot", 0, 1, "Ghost")], scene);
-  assert.deepEqual(r.layers.map((l) => l.target), ["shadow.cascades/Sun/cascade1", "shadow.spot/Spot", "shadow.point/Bulb/face3(+y)", "shadow.spot/Ghost"]);
+  const r = resolveLayers("babylon", [layer("shadow.cascades", 1, 4, "Sun"), layer("shadow.spot", 0, 1, "Spot"), layer("shadow.point", 2, 6, "Bulb"), layer("shadow.point", 3, 6, "Bulb"), layer("shadow.spot", 0, 1, "Ghost")], scene);
+  assert.deepEqual(r.layers.map((l) => l.target), ["shadow.cascades/Sun/cascade1", "shadow.spot/Spot", "shadow.point/Bulb/face3(-y)", "shadow.point/Bulb/face2(+y)", "shadow.spot/Ghost"], "Babylon draws -Y before +Y");
   assert.match(r.notes[0], /"Ghost", a light the World doesn't list/);
 });
 
@@ -266,7 +259,7 @@ test("the cache sequence: its steps, the default, the parser, and what applyStep
 
 const img = (data, channels = 1) => ({ width: 2, height: 2, channels, sample: "f32", data: Float32Array.from(data) });
 
-test("a depth layer compares within one depth step; a point face by its red channel within one half-float step", () => {
+test("a depth layer compares within one depth step, a point light's face of the core's with it; Babylon's faces of distances within one half-float step", () => {
   const job = { kind: "change" };
   const depth = { map: "shadow.cascades", target: "shadow.cascades/Sun/cascade0" };
   const a = img([0.5, 0.6, 1, 1]);
@@ -276,9 +269,11 @@ test("a depth layer compares within one depth step; a point face by its red chan
   assert.equal(two.depth.different, 1);
   assert.equal(two.gpuFormat, "depth32float");
   const point = { map: "shadow.point", target: "shadow.point/Bulb/face0(+x)" };
-  const p = compareShadowPair(job, point, img([0.5, 0.7, 1, 1]), img([0.5 + POINT_STEP / 2, 0.7, 1, 1]));
-  assert.equal(p.depth.different, 0);
-  assert.equal(p.samples.tolerance, POINT_STEP);
+  const pair = [img([0.5, 0.7, 1, 1]), img([0.5 + POINT_STEP / 2, 0.7, 1, 1])];
+  const p = compareShadowPair({ kind: "floor" }, point, ...pair);
+  assert.deepEqual([p.depth.different, p.samples.tolerance], [0, POINT_STEP]);
+  const own = compareShadowPair({ kind: "coreFloor" }, point, ...pair);
+  assert.deepEqual([own.depth.different, own.gpuFormat], [1, "depth32float"]);
   // A reversed depth reads far better inverted.
   const inv = compareShadowPair(job, depth, img([0.2, 0.3, 0.4, 0.5]), img([0.8, 0.7, 0.6, 0.5]));
   assert.ok(inv.invertedMeanAbs < 1e-6 && inv.samples.meanAbs > 0.1);
@@ -308,7 +303,7 @@ function shadowCapture(dir, arm, load, station, layers, extra = {}) {
   };
 }
 
-test("a layer's passes in order, in words; the pair's compared format; a frame's figures between two steps", () => {
+test("a layer's passes in order, in words; a frame's figures between two steps", () => {
   const e = (op, extra = {}) => ({ frame: 5, op, clear: false, ...extra });
   assert.deepEqual(passList([e("draw", { clear: true, pass: "shadows/cascade0" }), e("save", { into: "shadows/target/shadow.cascades.saved", intoCache: true }), e("draw", { pass: "moving" })]), ['clear, draw "shadows/cascade0"', "copy out to shadows/target/shadow.cascades.saved (cache)", 'load, draw "moving"']);
   // Babylon's pass that only copies a cascade's cache back is a restore; any other pass that loads the layer draws over it.
@@ -316,9 +311,6 @@ test("a layer's passes in order, in words; the pair's compared format; a frame's
   assert.deepEqual(passList([e("draw", { pass: "movers", readsCache: true, draws: 3 }), e("draw", { clear: true, pass: "statics", draws: 1 })]), ['load, draw "movers" (reads the cache) [3 draws]', 'clear, draw "statics" [1 draw]']);
   assert.deepEqual(passList([e("save", { into: "", intoCache: true, pass: "copy" })]), ['sampled into ? by "copy" (cache)']);
   assert.deepEqual(passList([]), []);
-  assert.equal(comparedFormat("shadow.point", "r16float"), comparedFormat("shadow.point", "rgba16float"));
-  assert.notEqual(comparedFormat("shadow.point", "rgba32float"), comparedFormat("shadow.point", "rgba16float"));
-  assert.equal(comparedFormat("shadow.spot", "depth32float"), "depth32float");
   const log = (frames, warnings = []) => ({ frames: frames.map(([frame, p, s]) => ({ frame, pipelinesMade: p, shadersMade: s, drawCalls: 3 + frame, triangles: 12 * frame, deviceState: "ready" })), warnings });
   const first = { frame: { before: 99, after: 100 }, frameLog: log([[98, 0, 0], [99, 0, 0], [100, 2, 1]]) };
   const second = { frame: { before: 104, after: 105 }, frameLog: log([[101, 0, 0], [102, 1, 0], [103, 0, 0], [104, 0, 0], [105, 0, 0]], [{ text: "[myco] cannot draw yet: x", frame: 102 }, { text: "[myco] cannot draw yet: x", frame: 103 }]) };
@@ -336,22 +328,22 @@ test("a layer's passes in order, in words; the pair's compared format; a frame's
 });
 
 
-test("the shadows set end to end: layers paired by light and layer as both sides store them, a point face's red alone, a layer one side lacks is a row, idle slots left out, states and passes reported", () => {
+test("the shadows set end to end: layers paired by light and layer as both sides store them, a point face's two layers in one row with no pair of the two, a layer one side lacks is a row, idle slots left out, states and passes reported", () => {
   const dir = mkdtempSync(join(tmpdir(), "h3-shadows-"));
   try {
     // Both sides store a map's rows alike: no side is turned.
     const rows = [[0.25, 0.5], [0.75, 1]];
     const draw = (pass, clear = true) => ({ frame: 9, op: "draw", clear, pass });
-    const faceCore = [[0.5, 9, 9, 9, 0.6, 9, 9, 9], [0.7, 9, 9, 9, 1, 9, 9, 9]]; // green, blue, alpha: whatever the core keeps
-    const faceBabylon = [[0.5, 0.6], [0.7, 1]]; // Babylon's cube read as red alone (r16float)
+    const faceCore = [[0.95, 0.96], [0.97, 1]]; // projected depth
+    const faceBabylon = [[0.5, 9, 9, 9, 0.6, 9, 9, 9], [0.7, 9, 9, 9, 1, 9, 9, 9]]; // a distance in red
     const babylonLayers = [
       { target: "shadow.cascades/Sun/cascade0", map: "shadow.cascades", light: "Sun", cascade: 0, rows, events: [draw("light:Sun_CSMShadowMap")] },
-      { target: "shadow.point/Bulb/face0(+x)", map: "shadow.point", light: "Bulb", face: 0, rows: faceBabylon, gpuFormat: "r16float", events: [{ frame: 9, op: "draw", clear: true, pass: "light:Bulb_shadowMap" }] },
+      { target: "shadow.point/Bulb/face0(+x)", map: "shadow.point", light: "Bulb", face: 0, rows: faceBabylon, channels: 4, events: [{ frame: 9, op: "draw", clear: true, pass: "light:Bulb_shadowMap" }] },
       { target: "shadow.spot/Spot", map: "shadow.spot", light: "Spot", rows, events: [draw("light:Spot_shadowMap")] },
     ];
     const coreLayers = [
       { target: "shadow.cascades/Sun/cascade0", map: "shadow.cascades", light: "Sun", cascade: 0, rows, events: [draw("shadows/cascade0")] },
-      { target: "shadow.point/Bulb/face0(+x)", map: "shadow.point", light: "Bulb", face: 0, rows: faceCore, channels: 4, events: [draw("local_shadows")] },
+      { target: "shadow.point/Bulb/face0(+x)", map: "shadow.point", light: "Bulb", face: 0, rows: faceCore, events: [draw("local_shadows")] },
       // A slot no light takes: listed, unread, touched by nothing in any capture.
       { target: "shadow.cascades/slot1/cascade0", map: "shadow.cascades", light: "slot1", cascade: 0 },
     ];
@@ -373,8 +365,8 @@ test("the shadows set end to end: layers paired by light and layer as both sides
     const by = (station, target) => shadowRows.find((r) => r.station === station && r.target === target);
     assert.equal(by("scene", "shadow.cascades/Sun/cascade0").status, "equal within §10.2 (i)");
     const point = by("scene", "shadow.point/Bulb/face0(+x)");
-    assert.equal(point.status, "equal within §10.2 (i)", "the red channel alone, as stored");
-    assert.deepEqual(point.notes, [], "r16float against rgba16float: the same red");
+    assert.deepEqual([point.status, point.change, point.notes], ["not comparable", null, []], "a depth and a distance: judged against the scene, not against each other");
+    assert.deepEqual([point.floor.across.pairs, point.floor.across.share, point.coreFloor.pairs], [1, 0, 1], "each side against itself");
     assert.equal(by("scene", "shadow.spot/Spot").status, "missing on the core's side");
     assert.equal(by("scene", "shadow.cascades/Sun/cascade0").floor.across.pairs, 1, "Babylon against itself across loads");
     const r = by("scene@restore", "shadow.cascades/Sun/cascade0");
@@ -388,7 +380,7 @@ test("the shadows set end to end: layers paired by light and layer as both sides
     assert.match(text, /\[myco\] warnings, the core's side: "\[myco\] cannot draw yet: spot shadows" \(3x, load 0, 1\)/);
     assert.match(text, /scene \/ shadows \/ shadow maps:\n  \(every layer is read after its armed frame/);
     assert.equal(text.match(/every layer is read after its armed frame/g).length, 1, "said once");
-    assert.match(text, /shadow.point\/Bulb\/face0\(\+x\): EQUAL WITHIN §10.2 \(I\)/);
+    assert.match(text, /shadow.point\/Bulb\/face0\(\+x\): NOT COMPARABLE/);
     assert.match(text, /passes: Babylon load 0: copy in from myco cascade 0 depth \(cache\) > load, draw "movers"\n {12}the core load 0: clear, draw "shadows\/cascade0"/);
     assert.doesNotMatch(text, /^  shadow.cascades\/slot1/m, "an idle slot is no row");
     assert.match(text, /1 core layer\(s\) not listed: no captured frame drew, restored or saved them/);
