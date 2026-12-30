@@ -370,6 +370,55 @@ fn the_decals_are_mixed_into_the_surface_before_it_is_lit() {
     close(indirect(COVERING, material()), indirect(NEUTRAL, painted).map(|light| light * 128.0 / 255.0));
 }
 
+/// What a pass before this one found shut out darkens the indirect light and not the direct (ruling R163): the diffuse by
+/// itself, the mirrored by what a surface as rough as this one mirrors of it. The layer is the row's; with none the
+/// texture is not read.
+#[test]
+fn the_screens_occlusion_darkens_the_indirect_light_alone() {
+    let (_, bits, front, above) = SURFACES[1];
+    let nothing = ShadowsInputs::default();
+    let mut dark = Lights { radiance: [0.0; 3], specular: true, ambient: [0.0; 3], shadow: 0 }.row(above);
+    let mut sunny = Lights { radiance: [2.5, 2.25, 1.75], specular: true, ambient: [0.0; 3], shadow: 0 }.row(above);
+    let colour = |text: &str, row: &LightingRow, layer: i32| {
+        let mut row = *row;
+        row.screen_shadow[0] = layer;
+        let (colour, read) = shaded(text, front, &row, &nothing);
+        assert_eq!(read.contains(&bind::SCREEN_LIGHT), layer >= 0, "layer {layer}");
+        [0, 1, 2].map(|at| f32::from_bits(colour[at]))
+    };
+    let bare = text_of(bits);
+    assert_eq!(colour(&bare, &sunny, 0), colour(&bare, &sunny, -1), "the sun's light");
+
+    // a unit of each indirect light, which the surface makes something of; both rows, for the direct light beside it
+    let around = text_with(&[("irradiance", "env.env_irradiance += vec3f(1.0);", &["env_irradiance"])]);
+    let mirrored = text_with(&[("probeReflection", "env.env_radiance += vec3f(1.0);", &["env_radiance"])]);
+    let n_dot_v = {
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let (normal, to_eye) = ([0.375f32, 0.75, -0.5], [0.5f32, 0.75, -9.5]);
+        dot(normal, to_eye) / (dot(normal, normal) * dot(to_eye, to_eye)).sqrt()
+    };
+    for row in [&mut dark, &mut sunny] {
+        let mut seen = Vec::new();
+        for layer in [0, 3] {
+            let asked = Read { group: 3, binding: bind::SCREEN_LIGHT, at: vec![320, 180], layer: Some(layer), level: Some(0), compared: None };
+            let occlusion = f32::from_bits(texel(&asked)[0]);
+            // Lagarde and de Rousiers 2014, listing 26, for the material's roughness of 0.4375
+            let rough = (-16.0 * 0.4375f32 * 0.4375 - 1.0).exp2();
+            let left = (n_dot_v + occlusion).powf(rough) - 1.0 + occlusion;
+            for (text, share) in [(&around, occlusion), (&mirrored, left)] {
+                let without = colour(&bare, row, -1);
+                let (whole, darkened) = (colour(text, row, -1), colour(text, row, layer as i32));
+                for at in 0..3 {
+                    let (unit, kept) = (whole[at] - without[at], darkened[at] - without[at]);
+                    assert!(unit > 0.02 && (kept - unit * share).abs() < 2e-5, "{at}: {kept} of {unit}, not {share}");
+                }
+            }
+            seen.push(occlusion);
+        }
+        assert!((seen[0] - seen[1]).abs() > 0.01, "the layers tell themselves apart: {seen:?}");
+    }
+}
+
 /// Code in each of the lighting's slots moves the term the slot is for, and no other: what each leaves is known from the
 /// fragment with no code. (The two slots of an area light have no light to run in yet: the test after this one.)
 #[test]
