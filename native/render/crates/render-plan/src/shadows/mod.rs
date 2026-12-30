@@ -27,7 +27,11 @@
 //! - a spot light's view and a point light's six faces are `ShadowGenerator.getTransformMatrix`'s, near 0.05 m and far
 //!   the light's range (`babylon/lighting.ts`' `LOCAL_SHADOW_NEAR`); without a range, the camera's (a spot light's
 //!   projection as `SpotLight` takes it, its depth values `getDepthMinZ`'s and `getDepthMaxZ`'s; none without a
-//!   camera);
+//!   camera). A point light's faces are **WebGPU's cube's** ([`views::POINT_FACES`]: +X, -X, +Y, -Y, +Z, -Z), each
+//!   drawn upright (no `FLIP_Y`), so that a cube lookup along a direction reads the texel that direction is drawn to
+//!   (task D9s, ruling R162); Babylon draws the two ±Y faces in the other order and every face upside down. **Every
+//!   map of a kind is the tier's size**: a local light's own `shadow_size_log2` is not taken (one array a kind; the
+//!   local shadow pass says so of a light that has one);
 //! - what each layer draws, saves and restores is the cascade cache's decision ([`cache`]).
 //!
 //! **Order.** Cascade view rows: the cascaded lights (`light_flags::CASCADED`, at most `FrameSettings.cascaded_lights`),
@@ -376,7 +380,7 @@ impl Key {
     }
 }
 
-/// A light's map size before the rules for its kind: its own `shadow_size_log2`, or the tier's.
+/// A directional light's map size before the rule for its kind: its own `shadow_size_log2`, or the tier's.
 fn base_size(own_log2: u8, tier_log2: u8) -> u32 {
     let log2 = if own_log2 != 0 { own_log2 } else { tier_log2 };
     1u32 << log2.min(15)
@@ -1016,8 +1020,7 @@ pub fn plan_shadow_rows(
         if local(r) {
             sig = sig
                 .word(r as u32)
-                .word(lkind[r] as u32)
-                .word(lsize[r] as u32);
+                .word(lkind[r] as u32);
         }
     }
     if planner.signature != Some(sig.0) || planner.feed.overflow {
@@ -1358,7 +1361,7 @@ pub fn plan_shadow_rows(
             kept.key = 0;
             continue;
         }
-        let size = map_size(lkind[r], base_size(lsize[r], s.shadow_map_log2));
+        let size = map_size(lkind[r], base_size(0, s.shadow_map_log2));
         let pr = lpos[r];
         let d = ldir[r];
         let params = lparams[r];
@@ -1383,8 +1386,6 @@ pub fn plan_shadow_rows(
             .word(if spot { d[2].to_bits() } else { 0 })
             .word(if spot { langles[r][0].to_bits() } else { 0 })
             .word(size)
-            .word(params[0].to_bits())
-            .word(params[1].to_bits())
             // without a range the projection and the depth values are the camera's (above): a kept face drawn with
             // another camera's near and far would be read through this one's (R113, a kept map a function of its view)
             .word(if range > 0.0 { 0 } else { (near as f32).to_bits() })
@@ -1449,7 +1450,8 @@ pub fn plan_shadow_rows(
             let row = v.push(&ViewRow {
                 light: r as u32,
                 layer: layer.min(255) as u8,
-                flags: cascade_flags::FLIP_Y
+                // a cube is drawn the way up its lookup reads it; a spot map as every other render target
+                flags: if spot { cascade_flags::FLIP_Y } else { 0 }
                     | flag
                     | if draw.kept() {
                         cascade_flags::CACHED

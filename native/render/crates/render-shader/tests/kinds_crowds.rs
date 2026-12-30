@@ -290,9 +290,9 @@ fn every_tiers_chunks_compose_into_the_caster_templates() {
     ];
     let local: [&[&str]; 4] = [
         &["NORMAL"],
-        &["NORMAL", "POINT", "OVER", "FRAGMENT"],
-        &["NORMAL", "CUTOUT", "POINT", "FRAGMENT"],
-        &["NORMAL", "CUTOUT", "HASHED", "POINT", "FRAGMENT"],
+        &["NORMAL"],
+        &["NORMAL", "CUTOUT", "FRAGMENT"],
+        &["NORMAL", "CUTOUT", "HASHED", "FRAGMENT"],
     ];
     for (tier, vertex) in TIERS {
         let hooks = Hooks::NONE

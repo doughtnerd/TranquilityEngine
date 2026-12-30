@@ -236,7 +236,7 @@ fn both_casters_cut_a_hashed_surface_as_the_scene_does() {
         (
             "local_caster",
             include_str!("../../../shaders/local_caster.wgsl"),
-            [&["CUTOUT", "FRAGMENT"][..], &["NORMAL", "CUTOUT", "FADE", "TURN", "POINT", "OVER", "FRAGMENT"][..]],
+            [&["CUTOUT", "FRAGMENT"][..], &["NORMAL", "CUTOUT", "FADE", "TURN", "FRAGMENT"][..]],
         ),
     ] {
         for set in sets {
@@ -261,8 +261,9 @@ fn both_casters_cut_a_hashed_surface_as_the_scene_does() {
 
 #[test]
 fn both_casters_turn_a_normal_to_the_world_as_the_scene_does() {
-    // The casters' normal bias moves a vertex along its world normal; `geometry_outputs.rs` holds the scene's function
-    // to the moved surface's normal, so the casters' must be the same text and the only way to a world normal there.
+    // The cascades' normal bias moves a vertex along its world normal, and both casters hand it to a material's vertex
+    // code; `geometry_outputs.rs` holds the scene's function to the moved surface's normal, so the casters' must be the
+    // same text and the only way to a world normal there. A local map has no bias of its own: without code, no normal.
     use GeometryVariant as V;
     let scene = V::new(V::NORMAL).compose().unwrap().into_text();
     let function = |name: &str, text: &str| {
@@ -273,15 +274,14 @@ fn both_casters_turn_a_normal_to_the_world_as_the_scene_does() {
     };
     let contexts = render_shader::context::contexts_wgsl();
     let includes: [(&str, &str); 1] = [("composer/contexts", contexts.as_str())];
-    for (name, source) in [
-        ("caster", include_str!("../../../shaders/caster.wgsl")),
-        ("local_caster", include_str!("../../../shaders/local_caster.wgsl")),
+    let bias = (&["NORMAL"][..], "let normal = world_normal(world, in.normal);");
+    // with vertex code, before `vertex.world`; the cascades' bias then reads what the slots leave
+    let code = (&["NORMAL", "SLOTS", "SLOTS_VERTEX"][..], "vertex.normal = world_normal(world, vertex.normal);");
+    for (name, source, sets, without) in [
+        ("caster", include_str!("../../../shaders/caster.wgsl"), &[bias, code][..], &[][..]),
+        ("local_caster", include_str!("../../../shaders/local_caster.wgsl"), &[code], &["NORMAL"]),
     ] {
-        for (set, call) in [
-            (&["NORMAL"][..], "let normal = world_normal(world, in.normal);"),
-            // with vertex code, before `vertex.world`; the bias then reads what the slots leave
-            (&["NORMAL", "SLOTS", "SLOTS_VERTEX"][..], "vertex.normal = world_normal(world, vertex.normal);"),
-        ] {
+        for (set, call) in sets {
             let defines: Vec<Define<'_>> = set.iter().map(|n| Define::on(n)).collect();
             let text = compose(name, source, &defines, &includes[..]).unwrap().into_text();
             validated(name, &text);
@@ -289,8 +289,9 @@ fn both_casters_turn_a_normal_to_the_world_as_the_scene_does() {
             assert_eq!(text.matches("world_normal(world").count(), 2, "{name} {set:?}: its definition and one call");
             assert!(text.contains(call), "{name} {set:?}");
         }
-        let plain = compose(name, source, &[], &includes[..]).unwrap().into_text();
-        assert!(!plain.contains("world_normal"), "{name}: a caster without normals has no use for it");
+        let defines: Vec<Define<'_>> = without.iter().map(|n| Define::on(n)).collect();
+        let plain = compose(name, source, &defines, &includes[..]).unwrap().into_text();
+        assert!(!plain.contains("world_normal"), "{name}: a caster that uses no normal turns none");
     }
 }
 

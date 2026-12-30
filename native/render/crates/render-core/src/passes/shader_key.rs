@@ -270,7 +270,7 @@ pub(super) fn caster_module<K: Kinds>(bits: u32, full: &FullKey, kinds: &K) -> u
 }
 
 /// The most names a caster's bits define (`shadows/caster.rs`' `NAMES_MOST`).
-const CASTER_NAMES_MOST: usize = 13;
+const CASTER_NAMES_MOST: usize = 11;
 
 /// A shadow pass's module of `full`, onto `text`: the caster template `source` (named `name` in the line map)
 /// composed for the names the pass's bits define and the key.
@@ -314,8 +314,9 @@ const EXPORT_MAGIC: [u8; 4] = *b"MYKS";
 /// (a set of another version is not read). **2** (seam S0h): the local maps' `POINT` and `OVER` moved from bits 11
 /// and 12 of a caster key's first word to 14 and 15, above the casters' three reserved places; the scene passes'
 /// recorded keys did not move (their state is the bits above the variant, shifted down, whatever the variant's
-/// width).
-const EXPORT_VERSION: u16 = 2;
+/// width). **3** (task D9s): the local maps have neither bit any more (a point light's face is drawn as a spot light's
+/// map is), and their generation starts where the cascades' does.
+const EXPORT_VERSION: u16 = 3;
 /// The bytes before the records.
 const EXPORT_HEADER_BYTES: usize = 12;
 /// One recorded key: the pass's range (u8), the kind (u8), the streams (u16), the state (u32), the hash of the
@@ -551,7 +552,7 @@ mod tests {
             (
                 "local_caster",
                 LOCAL,
-                &["NORMAL", "CUTOUT", "FADE", "TURN", "HASHED", "POINT", "OVER", "FRAGMENT"][..],
+                &["NORMAL", "CUTOUT", "FADE", "TURN", "HASHED", "FRAGMENT"][..],
             ),
         ] {
             for set in 0..1u32 << names.len() {
@@ -589,7 +590,7 @@ mod tests {
                 compared += 2;
             }
         }
-        assert_eq!(compared, 2 * (128 + 256));
+        assert_eq!(compared, 2 * (128 + 64));
         // a caster's module key: the pass's text bits alone for the default key
         assert_eq!(caster_module(0b10110, &full, &End), 0b10110);
     }

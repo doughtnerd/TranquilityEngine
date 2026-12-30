@@ -30,7 +30,7 @@ use render_core::pipeline::keys::{self, Pass};
 use render_core::Status;
 use render_device::{
     shader_stage, BindGroupLayoutId, BindingResource, BindingType, BufferId, ComputePipelineDesc,
-    Device, PipelineId, ShaderId,
+    DepthLoad, Device, PipelineId, ShaderId,
 };
 use render_null::{DrawLog, DrawRecord as Drawn, MadeKind};
 
@@ -708,16 +708,19 @@ fn kinds_with_different_data_draw_with_distinct_layouts_and_keys_and_kinds_with_
         assert_eq!(text.contains("kind_surface(in, front, &surface)"), scene_pass, "{label}");
         assert!(!scene.device.module_text(none_drawn.pipeline).contains("@group(2) @binding(8)"), "{label}");
     }
-    // a point face drawn over its kept layer has a fourth group (the layer): group 2 is still the kind's
-    let over: Vec<&Drawn> = draws_of(&logs, POINT)
-        .into_iter()
-        .filter(|draw| draw.count == 9 && layouts(&scene, draw).len() == 4)
+    // a point face drawn over its kept layer: the same three groups, group 2 the kind's
+    let over: Vec<&Drawn> = logs
+        .iter()
+        .flat_map(|log| log.passes.iter())
+        .filter(|pass| pass.label == POINT && pass.depth_load == Some(DepthLoad::Load))
+        .flat_map(|pass| pass.draws.iter())
+        .filter(|draw| draw.count == 9)
         .collect();
     assert!(!over.is_empty(), "a kind with data drawn over a kept face");
     for draw in over {
         let of_kind = layouts(&scene, draw);
+        assert_eq!(of_kind.len(), 3);
         assert_eq!(scene.device.layout(of_kind[2]).0, "localShadows/layout/kind");
-        assert_eq!(scene.device.layout(of_kind[3]).0, "localShadows/layout/kept");
         assert_eq!(bindings(&scene, draw, 2), [0, 1, 8, 9]);
     }
     // two statements among the four kinds: two layouts a family, whichever pass draws

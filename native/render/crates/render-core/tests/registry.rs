@@ -224,7 +224,7 @@ fn each_refusal_is_named_and_counted_and_keeps_nothing() {
         format!("#if defined({template}) && defined({name}){and}\n#if EMBER_NOWHERE > 1\n#endif\n#endif\nvertex.pos_local.x += 0.0;")
     };
     let shared = ["CUTOUT", "TURN", "HASHED", "FADE", "FRAGMENT", "NORMAL", "ATTRIBUTES", "UV", "UV2", "TANGENT"];
-    for (template, own) in [("TEMPLATE_CASTER", &["CLAMP"][..]), ("TEMPLATE_LOCAL_CASTER", &["POINT", "OVER"])] {
+    for (template, own) in [("TEMPLATE_CASTER", &["CLAMP"][..]), ("TEMPLATE_LOCAL_CASTER", &[])] {
         for name in shared.iter().chain(own) {
             let text = caster_text(template, name, false);
             refuse(&mut registry, record::KIND_SHADER, shader("vertex.position", &text).bytes(), &["graphs/ember", "does not compose", "EMBER_NOWHERE"]);

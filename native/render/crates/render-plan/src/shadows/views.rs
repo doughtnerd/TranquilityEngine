@@ -9,7 +9,7 @@
 //!   WebGPU World has): the ball around the slice (radius rounded up to 1/16 m), the light's look-at, the casters'
 //!   depth range, the orthographic projection and the texel snap of the world origin;
 //! - [`spot_view`] and [`point_face`]: `ShadowGenerator.getTransformMatrix` with `SpotLight` and `PointLight`'s
-//!   `_setDefaultShadowProjectionMatrix` (a cube's six faces by `PointLight.getShadowDirection`);
+//!   `_setDefaultShadowProjectionMatrix` (a cube's six faces in WebGPU's order, on the world's axes: [`POINT_FACES`]);
 //! - [`fit_directional_shadow`] and [`plain_view`] (task C18): a directional light's plain map, `shadowFit.ts`'
 //!   `fitDirectionalShadow` and `lighting.ts`' `fitShadowArea` with `DirectionalLight`'s projection of the box it is
 //!   given, **not as Babylon** in two places (task C22, R107): the map is drawn as wide as the box (no
@@ -638,25 +638,37 @@ pub fn spot_view(position: Vec3, direction: Vec3, angle: f64, min_z: f64, max_z:
     local_view(position, direction, angle, min_z, max_z)
 }
 
-/// `PointLight.getShadowDirection(face)` of a point light with no direction (a cube): +X, -X, -Y, +Y, +Z, -Z.
+/// What a cube's faces look along, in WebGPU's order of a cube's layers: +X, -X, +Y, -Y, +Z, -Z.
 pub const POINT_FACES: [Vec3; 6] = [
     [1.0, 0.0, 0.0],
     [-1.0, 0.0, 0.0],
-    [0.0, -1.0, 0.0],
     [0.0, 1.0, 0.0],
+    [0.0, -1.0, 0.0],
     [0.0, 0.0, 1.0],
     [0.0, 0.0, -1.0],
 ];
+/// The world axis up each of [`POINT_FACES`], against WebGPU's `t` (its table of a cube lookup's `sc` and `tc`). To
+/// the right is `up × face`, along `s`: a left-handed view, as every camera's here.
+const POINT_UPS: [Vec3; 6] = [
+    [0.0, 1.0, 0.0],
+    [0.0, 1.0, 0.0],
+    [0.0, 0.0, -1.0],
+    [0.0, 0.0, 1.0],
+    [0.0, 1.0, 0.0],
+    [0.0, 1.0, 0.0],
+];
 
-/// Face `face` of a point light's cube: a quarter turn (`shadowAngle`, π/2) along [`POINT_FACES`]`[face]`.
+/// Face `face` of a point light's cube: a quarter turn along [`POINT_FACES`]`[face]`, its axes the world's own.
 pub fn point_face(position: Vec3, face: usize, min_z: f64, max_z: f64) -> LocalView {
-    local_view(
-        position,
-        POINT_FACES[face % 6],
-        core::f64::consts::FRAC_PI_2,
-        min_z,
-        max_z,
-    )
+    let direction = POINT_FACES[face % 6];
+    let view = look_at_lh(position, add(position, direction), POINT_UPS[face % 6]);
+    let projection = perspective_fov_lh(core::f64::consts::FRAC_PI_2, 1.0, min_z, max_z);
+    LocalView {
+        view,
+        projection,
+        transform: multiply(&view, &projection),
+        direction,
+    }
 }
 
 #[cfg(test)]
@@ -741,6 +753,8 @@ mod tests {
             let ahead = add([1.0, 2.0, 3.0], POINT_FACES[face]);
             let p = transform_coordinates(ahead, &v.transform);
             assert!(p[0].abs() < 1e-5 && p[1].abs() < 1e-5, "face {face}: {p:?}");
+            // the axes are the world's to the bit: no nudge off the up axis leans a face
+            assert!(v.view[..12].iter().all(|m| [-1.0, 0.0, 1.0].contains(m)), "face {face}: {:?}", v.view);
         }
     }
 

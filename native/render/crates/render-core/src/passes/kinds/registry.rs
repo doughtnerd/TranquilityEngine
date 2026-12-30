@@ -314,12 +314,12 @@ const TRIAL_CASTERS: [&[&str]; 4] = [
 ];
 const TRIAL_LOCAL_CASTERS: [&[&str]; 4] = [
     &[],
-    &["NORMAL", "CUTOUT", "POINT", "FRAGMENT"],
-    &["NORMAL", "CUTOUT", "FADE", "TURN", "HASHED", "FRAGMENT", "ATTRIBUTES", "UV", "TANGENT", "UV2", "POINT", "OVER"],
+    &["NORMAL", "CUTOUT", "FRAGMENT"],
+    &["NORMAL", "CUTOUT", "FADE", "TURN", "HASHED", "FRAGMENT", "ATTRIBUTES", "UV", "TANGENT", "UV2"],
     &["NORMAL", "ATTRIBUTES", "UV", "TANGENT", "UV2"],
 ];
 /// The most names of a set above.
-const TRIAL_NAMES: usize = 12;
+const TRIAL_NAMES: usize = 11;
 
 impl Registry {
     /// Registers the shader or the plugin of `record` ([`record`]), which must be of `kind`

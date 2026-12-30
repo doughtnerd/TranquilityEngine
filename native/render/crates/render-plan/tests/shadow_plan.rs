@@ -291,8 +291,9 @@ fn matrix_error(got: &[f32; 16], want: &[f32; 16]) -> f64 {
 }
 
 /// Tolerances: none for a local light's view and a cascade's splits. The plan repeats Babylon's operations in its order
-/// with its `f32` stores (`render-plan/src/shadows/babylon.rs`), so every element is Babylon's to the bit. A cascade's
-/// matrix is not, by the differences `babylon_tie` states and bounds.
+/// with its `f32` stores (`render-plan/src/shadows/babylon.rs`), so every element is Babylon's to the bit; but for a
+/// point light's two faces along ±Y, whose views Babylon leans by 1e-13 off the up axis and the plan does not. A
+/// cascade's matrix is not, by the differences `babylon_tie` states and bounds.
 const MATRIX_TOLERANCE: f64 = 0.0;
 const SPLIT_TOLERANCE: f64 = 0.0;
 
@@ -410,21 +411,21 @@ fn the_local_views_equal_babylons_shadow_generator() {
             size_log2 = w[4].parse().unwrap();
             t.light(0, CASTING, light_kind::POINT, pos, [0.0, 0.0, 1.0]);
         }
-        // SAFETY: as above.
-        unsafe {
-            t.lights.column_mut(Light::shadow_size_log2)[0] = size_log2;
-        }
+        s.shadow_map_log2 = size_log2;
         let mut p = planner(&t);
         let out = run(&mut p, &t, &s, 0);
         assert_eq!(out.cascades, faces, "{line}");
-        for face in 0..faces as usize {
+        for babylons in 0..faces as usize {
             let w: Vec<&str> = lines.next().unwrap().split(' ').skip(2).collect();
             let transform: [f32; 16] = floats(&w[..16]);
+            // Babylon's faces are +X, -X, -Y, +Y, +Z, -Z; the plan's a cube's layers, +Y before -Y
+            let face = if spot { 0 } else { [0, 1, 3, 2, 4, 5][babylons] };
             let row = t.view_row(face);
             let e = matrix_error(&row.transform, &transform);
             worst = worst.max(e);
+            let leaned = !spot && (face == 2 || face == 3);
             assert!(
-                e <= MATRIX_TOLERANCE,
+                e <= if leaned { 2e-13 } else { MATRIX_TOLERANCE },
                 "{line} face {face}: error {e:e}\n got {:?}\nwant {transform:?}",
                 row.transform
             );
@@ -444,6 +445,8 @@ fn the_local_views_equal_babylons_shadow_generator() {
                 cascade_flags::LOCAL_POINT
             };
             assert_ne!(row.flags & flag, 0);
+            // a spot map is drawn upside down as every render target; a cube the way up its lookup reads it
+            assert_eq!(row.flags & cascade_flags::FLIP_Y != 0, spot);
         }
         cases += 1;
     }
@@ -1043,6 +1046,12 @@ fn local_lights_follow_the_cascades_with_their_places_and_faces() {
     );
     let mut s = settings();
     s.shadow_cascades = 2;
+    // a size of its own is not a local light's to ask for: the tier's below
+    // SAFETY: one column at a time.
+    unsafe {
+        t.lights.column_mut(Light::shadow_size_log2)[2] = 12;
+        t.lights.column_mut(Light::shadow_size_log2)[5] = 10;
+    }
     let mut p = planner(&t);
     let out = run(&mut p, &t, &s, 1);
     assert_eq!(out.cascades, 2 + 6 + 1 + 1 + 6);
@@ -1402,11 +1411,26 @@ fn a_point_face_keeps_its_casters_until_one_within_reach_changes() {
             0
         )]
     );
+    // above the light: the face along +Y, a cube's third layer
+    p.feed().clear();
+    p.feed().local_changed([-0.5, 6.0, -0.5, 0.5, 7.0, 0.5]);
+    let out = run(&mut p, &t, &s, 0);
+    let above = t.pass_rows(1, out.passes as usize - 1);
+    assert_eq!((above.len(), above[0].2, above[0].4), (1, 2, 2), "{above:?}");
     // out of reach: nothing
     p.feed().clear();
     p.feed().local_changed([40.0, 1.0, -0.5, 41.0, 3.0, 0.5]);
     let out = run(&mut p, &t, &s, 0);
     assert_eq!(out.passes, 1);
+    // the light's bias, or a map size of its own, changes nothing a face holds: kept
+    p.feed().clear();
+    // SAFETY: one column at a time.
+    unsafe {
+        t.lights.column_mut(Light::shadow_params)[0] = [0.01, 0.2, 0.3, 0.0];
+        t.lights.column_mut(Light::shadow_size_log2)[0] = 9;
+    }
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(out.passes, 1, "kept through another bias");
     // the light moves: every face draws again
     p.feed().clear();
     t.light(

@@ -121,7 +121,7 @@ fn a_caster_composes_to_composer_v0s_bytes_for_every_set_of_its_names() {
         ),
         (
             &LOCAL_CASTER,
-            &["NORMAL", "CUTOUT", "FADE", "TURN", "POINT", "OVER", "FRAGMENT"][..],
+            &["NORMAL", "CUTOUT", "FADE", "TURN", "FRAGMENT"][..],
         ),
     ] {
         for set in 0..1u32 << names.len() {

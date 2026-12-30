@@ -1973,9 +1973,8 @@ const SET_RESOURCES: usize = 8;
 
 /// The own-target sets a frame has at most (task V1b): own set `k` is the graph's view `k` (its passes are declared
 /// in it, [`OwnTargets::view`]), so as many as the graph has views beside the frame's own (`graph::MAX_VIEWS`, 16),
-/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 88: raised from 64 when task C20
-/// gave the local shadow maps a name a size class, fifteen names where there were six, and from 72 when seam S3 gave
-/// the frame's lighting group its textures) beside the shared set, the shadow maps' names
+/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 78: the local shadow maps
+/// have an array a kind, so five names for all shadow maps, and the frame's lighting group has its own) beside the shared set, the shadow maps' names
 /// (`graph::names::SHADOW_FORMATS`) and the lighting group's (`lighting::POOL_TEXTURES`): six. (The graph's own room for a frame's
 /// resources, `graph::MAX_RESOURCES`, was that same 64 until CM3's seam S0b widened it to 256 for the buffers the
 /// GPU-driven passes add; it no longer bounds the sets, and every set's targets are textures.) A view the rule gives
