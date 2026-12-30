@@ -406,7 +406,8 @@ fn every_new_column_is_where_revision_11_put_it() {
         );
     }
     // the old tables' new columns are their last, after the columns of revisions 1 to 10
-    assert_eq!(Mesh::DESC.columns.len(), 20);
+    // (the last is revision 15's `field_shape`: revision15_additions.rs)
+    assert_eq!(Mesh::DESC.columns.len(), 21);
     assert_eq!(Mesh::DESC.columns[15].name, "cpu_geom_len");
     // (revision 12 appended the material's six after them, filling the table: revision12_additions.rs)
     assert_eq!(Material::DESC.columns.len(), 26 + 6);
@@ -458,7 +459,7 @@ fn every_new_table_has_its_id_kind_and_columns() {
     // #14: 31 tables, the last id `Diagnostics.rows_live` and `rows_live_high` count (and revision 15's, which
     // `rows_live_top` counts: revision15_additions.rs)
     assert_eq!(FAMILY.tables[30].id, 31);
-    assert_eq!(FAMILY.tables.len(), 31 + 1);
+    assert_eq!(FAMILY.tables.len(), 31 + 2);
     // the agent row is `render/crowds/layout.ts`' 32 bytes
     assert_eq!(CrowdAgent::DESC.columns.iter().map(|c| c.stride()).sum::<u32>(), 32);
 }
@@ -566,17 +567,17 @@ fn every_new_record_field_is_at_its_offset() {
 fn the_records_grow_at_their_ends_and_frame_settings_keep_their_stride() {
     // #11 and #12 appended: Diagnostics from 200 bytes to 248, Capacities from 96 to 140; #6 and #13 took eight of
     // the settings' reserved words, so the payload is still 512 bytes (revision 12 appended four words to
-    // Diagnostics: revision12_additions.rs; revision 14 one: revision14_additions.rs; revision 15 seventeen, and one to
+    // Diagnostics: revision12_additions.rs; revision 14 one: revision14_additions.rs; revision 15 seventeen, and two to
     // Capacities: revision15_additions.rs)
     assert_eq!(Diagnostics::STRIDE, 248 + 16 + 4 + 68);
-    assert_eq!(Capacities::STRIDE, 140 + 4);
+    assert_eq!(Capacities::STRIDE, 140 + 8);
     assert_eq!(FrameSettings::STRIDE, 520);
     let defines = c_defines();
     assert_eq!(
         c_check::value(&defines, "RENDER_DIAGNOSTICS_STRIDE"),
         248 + 16 + 4 + 68
     );
-    assert_eq!(c_check::value(&defines, "RENDER_CAPACITIES_STRIDE"), 140 + 4);
+    assert_eq!(c_check::value(&defines, "RENDER_CAPACITIES_STRIDE"), 140 + 8);
     assert_eq!(336 + 45 * 4, 4 + 512);
     // the fields before them stand where revision 10 left them
     let at = |d: &myco_wire::RecordDesc, name: &str| {

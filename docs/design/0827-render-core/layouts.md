@@ -17,7 +17,8 @@ revision 12 yet): `ABI_VERSION` `0x634ed689`; then to **layout revision 13** by 
 revision 14 yet): `ABI_VERSION` `0x69e90505`; then to **layout revision 15** by milestone CM4's task S2
 (section 26): `ABI_VERSION` `0x893ab733`, amended in place by its task D15a (the pass name
 `DECALS`, the decal flag `MASK_OCCLUSION`):
-`ABI_VERSION` `0x8653244d`, and by its task D13a (`Diagnostics.environment_settled`): `ABI_VERSION` `0xedce452b`.
+`ABI_VERSION` `0x8653244d`, by its task D13a (`Diagnostics.environment_settled`): `ABI_VERSION` `0xedce452b`,
+and by its seam S4 (the distance field's content): `ABI_VERSION` `0xb79198ee`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -73,9 +74,9 @@ revision 14 yet): `ABI_VERSION` `0x69e90505`; then to **layout revision 15** by 
 
 ## 2. Tables
 
-Thirty-two tables. 1 to 9, 14 to 16, 19, revision 11's 21, 23 to 26, 28, 30 and 31 and revision 15's 32 are written
-by TypeScript (25's last two columns by the core); 10 to 13 by the core; 17, 18, 20, 22, 27 and 29 are lists
-TypeScript rewrites each frame. Row tables are 1 to 5, 7 to 9, 14 to 16, 19, 21, 23 to 26, 28 and 30 to 32 (7 to 9
+Thirty-three tables. 1 to 9, 14 to 16, 19, revision 11's 21, 23 to 26, 28, 30 and 31 and revision 15's 32 and 33 are
+written by TypeScript (25's last two columns by the core); 10 to 13 by the core; 17, 18, 20, 22, 27 and 29 are lists
+TypeScript rewrites each frame. Row tables are 1 to 5, 7 to 9, 14 to 16, 19, 21, 23 to 26, 28 and 30 to 33 (7 to 9
 have handles but no dirty group); lists are 6, 10 to 13, 17, 18, 20, 22, 27 and 29. `Diagnostics` counts the live rows
 of ids 0 to 15 in `rows_live`, 16 to 31 in `rows_live_high` and 32 to 47 in `rows_live_top`.
 
@@ -137,7 +138,7 @@ A row table, 10 columns, dirty groups ALL; 29 bytes a row, 29008 bytes at 1,000 
 
 ### Table 3: `Mesh`
 
-A row table, 20 columns, dirty groups ALL; 107 bytes a row, 107024 bytes at 1,000 rows.
+A row table, 21 columns, dirty groups ALL; 108 bytes a row, 108024 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -161,6 +162,7 @@ A row table, 20 columns, dirty groups ALL; 107 bytes a row, 107024 bytes at 1,00
 | 17 | `morph_targets` | u16 | Ts | cold | ALL | 97024 | 11 |
 | 18 | `cluster_model` | u32 | Ts | cold | ALL | 99024 | 11 |
 | 19 | `gpu_streams` | u32 | Core | cold |  | 103024 | 11 |
+| 20 | `field_shape` | u8 | Ts | cold | ALL | 107024 | 15 |
 
 ### Table 4: `Submesh`
 
@@ -706,16 +708,31 @@ A row table, 15 columns, dirty groups ALL; 146 bytes a row, 146016 bytes at 1,00
 | 13 | `normal_blend` | f32 | Ts | dirty | ALL | 138016 | 15 |
 | 14 | `owner` | u32 | Ts | cold | ALL | 142016 | 15 |
 
+### Table 33: `FieldInstance`
+
+A row table, 8 columns, dirty groups ALL; 49 bytes a row, 49008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 15 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 15 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 15 |
+| 3 | `drawable` | u32 | Ts | hot | ALL | 5008 | 15 |
+| 4 | `terrain` | u32 | Ts | hot | ALL | 9008 | 15 |
+| 5 | `heights` | f32×2 | Ts | dirty | ALL | 13008 | 15 |
+| 6 | `albedo` | f32×4 | Ts | dirty | ALL | 21008 | 15 |
+| 7 | `emission` | f32×3 | Ts | dirty | ALL | 37008 | 15 |
+
 ## 3. Records
 
-Thirty-two records, kinds 1 to 32 of the render family (32). `FrameSettings` and `Capacities` are written by the host
+Thirty-three records, kinds 1 to 33 of the render family (32). `FrameSettings` and `Capacities` are written by the host
 into the args block before `frame_begin`; `PlanSummary` and `Diagnostics` are the core's answers; kinds 4 and 5 are
 the worker packet's; 6 to 10 and 14 to 17 are ring entries, and each ring starts with a `RingHeader` (12);
 `CoreConfig` is read once by `core_init`; `ViewRequest` is what `plan_views` reads, back to back, and
 `OccluderGeometry` and `Occluder` are what `occlusion_geometry` and `occlusion_occluder` read (a geometry of no
 triangles, and an occluder of no geometries, free what the id held; the host may then use the id again, a geometry's
 once no occluder names it). 21 to 24 are the queries' and 25 the draw log's (section 9). 26 to 30 are the **frame
-records**, which follow `FrameSettings` in a frame that has them, and 31 and 32 the light atlases' (section 26).
+records**, which follow `FrameSettings` in a frame that has them, 31 and 32 the light atlases' and 33 a mesh's own distance field (section 26).
 `FrameSettings` keeps its 520 bytes for good: revisions 6 and 7 took its reserved words, and what is left of them is
 `reserved`.
 
@@ -793,7 +810,7 @@ Opcode `0x2001`, 520 bytes (the 4-byte header included).
 
 ### Record 2: `Capacities`
 
-Opcode `0x2002`, 144 bytes (the 4-byte header included).
+Opcode `0x2002`, 148 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -832,6 +849,7 @@ Opcode `0x2002`, 144 bytes (the 4-byte header included).
 | `terrain_details` | u32 | 132 | 11 |
 | `lightmaps` | u32 | 136 | 11 |
 | `decals` | u32 | 140 | 15 |
+| `field_instances` | u32 | 144 | 15 |
 
 ### Record 3: `PlanSummary`
 
@@ -1323,6 +1341,18 @@ Opcode `0x2020`, 188 bytes (the 4-byte header included).
 | `row` | u32 | 4 | 15 |
 | `samples` | u8×180 | 8 | 15 |
 
+### Record 33: `MeshField`
+
+Opcode `0x2021`, 32 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `mesh` | u32 | 4 | 15 |
+| `min` | f32×3 | 8 | 15 |
+| `voxel` | f32 | 20 | 15 |
+| `dims` | u16×3 | 24 | 15 |
+| `flags` | u16 | 30 | 15 |
+
 ## 4. Flag sets
 
 Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width is its field's or column's type
@@ -1757,6 +1787,21 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 0 | `ENABLED` | `0x1` | 15 |
 | 1 | `VOLUMETRIC` | `0x2` | 15 |
 
+### `field_instance_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 15 |
+| 1 | `ENABLED` | `0x2` | 15 |
+| 2 | `CUTOUT` | `0x4` | 15 |
+
+### `mesh_field_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `OPEN` | `0x1` | 15 |
+| 1 | `TWO_SIDED` | `0x2` | 15 |
+
 ## 5. Constants
 
 | Name | Value | Rev |
@@ -2032,6 +2077,15 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `DECAL_BLEND_ALPHA` | 0 | 15 |
 | `DECAL_BLEND_MULTIPLY` | 1 | 15 |
 | `DECAL_BLEND_ADDITIVE` | 2 | 15 |
+| `TABLE_FIELD_INSTANCE` | 33 | 15 |
+| `FIELD_SHAPE_NONE` | 0 | 15 |
+| `FIELD_SHAPE_MESH` | 1 | 15 |
+| `FIELD_SHAPE_BOX` | 2 | 15 |
+| `FIELD_SHAPE_SPHERE` | 3 | 15 |
+| `FIELD_SHAPE_CAPSULE` | 4 | 15 |
+| `FIELD_SHAPE_CYLINDER` | 5 | 15 |
+| `FIELD_SHAPE_PLANE` | 6 | 15 |
+| `FIELD_SHAPE_QUAD` | 7 | 15 |
 | `TEXTURE_FORMAT_RGBA16_FLOAT` | 3 | 15 |
 | `TEXTURE_FORMAT_RGBA32_FLOAT` | 4 | 15 |
 | `TEXTURE_FORMAT_RGB9E5_FLOAT` | 5 | 15 |
@@ -5237,6 +5291,7 @@ Every table keeps its columns where they were. Of the records, one field moves: 
 | 7 | `batch_flags::REFUSES_DECALS` (bit 11) | A free bit | K76, D15a |
 | 8 | `Diagnostics.cluster_shadow_instances`, `cluster_shadow_layers` | Offsets 248 and 252, where `reserved_kinds` was | R141 |
 | 9 | `Diagnostics.environment_settled` (u32, 332 → 336 bytes), added in place by task D13a | Appended | D13a |
+| 10 | Table 33 [`FieldInstance`](#table-33-fieldinstance), `TABLE_FIELD_INSTANCE`, `field_instance_flags`; `Capacities.field_instances` (144 → 148 bytes); `Mesh.field_shape`, `FIELD_SHAPE_*`; the record [`MeshField`](#record-33-meshfield) (33), `mesh_field_flags`; added in place by seam S4 | New; appended | D8c1, D8c3 |
 
 **The conventions.** Colours are linear by the exact sRGB curve (R131). Lengths are metres, angles radians, but for
 the sky's disc sizes and horizon height, which are degrees as the asset holds them. A direction is a unit vector in
@@ -5448,6 +5503,34 @@ D9b adds with its reader, as `OccluderGeometry` crosses by `occlusion_geometry`;
 **Area lights need no column.** `Light.kind` `AREA` with `area_shape`, `area_size`, `tangent`, `direction`,
 `position`, `color`, `range` and `cookie` is all `lights/` reads for one today; the two lookup tables are constants.
 
+### The distance field's content
+
+Global illumination and the many lights read one field of the scene (ADR 0784 section 2). Revision 15 had its sizes
+(`GlobalIllumination`) and nothing of what is in it, which seam S4 added, held against what `babylon/distanceFieldFeed.ts`
+and `giMaterialFeed.ts` send today. **A field instance names a drawable or a terrain and repeats nothing of it**:
+
+| What the field needs | Where it is |
+|---|---|
+| The matrix, and that it moved | `Drawable.world` or `Terrain.world`, by the tables' own dirty rows. The inverse, the world box, the scales and still or moving (`STILL_FRAMES`) are the core's |
+| A built-in shape and its box | `Mesh.field_shape` of the drawable's `mesh` (level 0's): `FIELD_SHAPE_*`, the numbers of `INSTANCE_SOURCE` |
+| A mesh's voxels, box and size | [`MeshField`](#record-33-meshfield), one a mesh, its level 0 and mip behind it |
+| A terrain's heights | `Terrain.height`, the texture the terrain draws from, over `Terrain.size`: the core reads it into the field's heights. The field takes one sample spacing, so the smaller axis's, and the matrix stretches the other (`terrainDrawing.ts`' `syncField`) |
+| An HLOD proxy's, a static block's | Their drawables' rows, each with `Drawable.block`: nothing of their own |
+
+| Column | Source | Units, range | 0 |
+|---|---|---|---|
+| `flags` `ENABLED` | The renderer shown and its `distanceField` on; a terrain shown; a proxy's opacity above 0 | | Not in the field, the handle kept |
+| `flags` `CUTOUT` | The surface's alpha use (`materialColors.ts`' `GiAlphaUse`) | | Covers whole |
+| `drawable`, `terrain` | | Handles; `terrain` read when `drawable` is 0 | The row holds nothing |
+| `heights` | `setTerrain`'s least and greatest height | Metres, the terrain's own space | Both 0: its whole height range |
+| `albedo` | `GiColorMix`: the mean by triangle area of `mix.albedo` and `mix.opacity`; a terrain's `terrainAlbedo.ts` | Linear; 0 to 1 | Black. The host sends 0.25 for a colour not known yet, as today |
+| `emission` | `mix.emission` | Linear, before exposure | None |
+
+The core derives two-sidedness (a plane's and a quad's shape, `mesh_field_flags::TWO_SIDED`). `MeshField` crosses by a
+call that D8c1 adds with its reader, the record and then its bytes, as `CookieRect` does by D9b's. **The virtual shadow
+maps need no row**: a caster's matrix, box, submesh, cutout, version, motion and place are in tables 1 to 5, 23
+(`caster_texel` is a proxy's finest sun level) and 29 (`range` is a patch's heights).
+
 ### Texture formats and kinds
 
 `texture_alloc` keeps its five arguments. `fmt`'s low 16 bits are the format, as before; its high 16 the kind: 0 a 2D
@@ -5462,9 +5545,10 @@ Table 32 is a row table, so the packet carries it (`ROW_TABLE_IDS`), and it name
 row, the same in both cores. The textures the new **records** name are the page's handles and are mapped as section 16
 describes for columns (seam S3): `environment_image`, `SkyValues.moon_texture` and `milky_way_texture`,
 `CookieRect.image`. `Probe.texture` on a core frame still needs it, with its writer. `environment_settled` comes
-back in `framed`'s `counters`. `WORKER_PROTOCOL` became 17
+back in `framed`'s `counters`. Table 33 is carried as table 32 is; a `MeshField`'s bytes are an upload D8c1 adds. `WORKER_PROTOCOL` became 17
 (`core/worker/protocol.ts`): a packet may hold a section of table 32, and the settings in it hold `tier_flags` in
-another place. It is 18 since section 27, and 19 with `environment_settled`.
+another place. It is 18 since section 27, 19 with `environment_settled` and
+20 with table 33 (the settings behind the longer `Capacities` moved).
 
 ### Left out
 
@@ -5621,10 +5705,12 @@ revision, a record cut short, a second one of a kind that comes once, or a lengt
 
 The graph has 256 passes. `passes/lighting/room.rs` has a line for each module that is not built yet: the passes it may
 declare, and what in a frame asks for them. `passes_after` leaves those to it, so the shadow passes defer maps before a
-module finds no room. A frame that does not ask keeps the room for its shadow maps. The core's own passes, every line's
-(43) and a pass for each of Ultra's 64 shadow layers are summed when the crate compiles. A module that lands counts its
+module finds no room. A frame that does not ask keeps the room for its shadow maps. A module that runs a camera at a time
+has its passes a frame and a view, for four views: the virtual maps 2 and 6 (26), many lights 0 and 8, global illumination
+4 and 4. The core's own passes, every line's (99) and a pass for each of Ultra's 64 shadow layers are summed when the crate
+compiles. A module that lands counts its
 own (`Kind::passes_wanted`) and takes its line out. The environment (D13a) has no line: its cubes are the GPU context's
-(`passes::environment::POOL_TEXTURES`, four of the pool's 96 textures), drawn in encoders of its own that are submitted
+(`passes::environment::POOL_TEXTURES`, four of the pool's 182 textures), drawn in encoders of its own that are submitted
 before the frame's, so it declares no pass.
 
 **The tests.** `render-shader/tests/colour_fragment.rs` runs the whole fragment over a hundred cases against the
@@ -5633,3 +5719,46 @@ order. In `render-core/tests`: `lighting_group.rs` (the group, its stand-ins, a 
 environment in a frame),
 `kinds_decals.rs` (the colour pass reads the packed texel, a target set with no decal its stand-in), `frame_records.rs`,
 `kinds_pilot.rs` (the room). `core/frameRecords.test.ts` and `CoreHost.test.ts` hold the host's half.
+
+## 28. The engine's own kernels in the core (CM4, seam S4)
+
+No layout revision (the distance field's rows are section 26's). The virtual shadow maps, the distance field, many lights
+and global illumination are TypeScript that builds WGSL (`src/engine/render/{vsm,distanceField,manyLights,gi}/`), and stay
+its source while both paths live (R170). The core runs the same texts as data. The rules are at the heads of the modules
+named here; this is the map.
+
+| Piece | Where | What it says |
+|---|---|---|
+| The generated tables | `render-core/src/kernels/` | Each kernel's text, bindings and sizing buffer; what each quality makes, with sizes and first contents; the record tables |
+| The generator | `native/render/testdata/kernels/{record,generate}.ts` | Runs the four modules' own constructors on a device that records |
+| Its test | `src/engine/render/core/generatedKernels.test.ts` | In `npm test`: names the file, the line and the command that writes them |
+| A chain | `graph/spec/chain.rs` | Kernels in one graph pass, one compute pass, one encoder |
+| The specs' limits | `graph/spec/mod.rs` | 24 bindings; storage buffers over 8 and an `r8unorm` storage texture asked of the device |
+
+**One bind group.** Group `g`, binding `b` of the TypeScript is binding `100 g + b`. A resource goes by `vsm.*`, `field.*`,
+`many_lights.*` or `gi.*`; the geometry pass's by the graph's names. What nothing in the four makes (a cookie atlas, the
+sky's cube, a material's alpha, heights, the clusters' buffers, a page of the field's atlas) is `Source::Given`.
+
+**A chain is all or nothing.** While one kernel's pipeline compiles, nothing of it is recorded. The graph sees one pass that
+uses each resource in each way its kernels do; each dispatch is a usage scope of its own, and the null device judges it as
+a browser would. A kernel that binds what it writes twice, or is sized by it, is refused when declared.
+
+**A device with less** (R171). `Caps.max_storage_buffers` and `Caps.texture_formats_tier1` are read from the device. A spec
+that needs more is refused by name, once on the error ring, and the frame is drawn without it. On WebGPU's floor of 8
+storage buffers and no `texture-formats-tier1` that is some of many lights' and global illumination's kernels and the
+field's merge; the virtual maps run anywhere.
+
+**What a new object holds.** A persistent buffer's words (`Start`) are written before its first use and again when it is made
+again (a new device, another size, a frame without it). `is_new` says so until the first work ran on it; `has_before` says
+whether the frame before's half of a history resource holds its work.
+
+**Room.** The pools hold 212 buffers, 182 textures and 480 bind groups without growing, and the graph 384 resources and
+2,048 accesses: what the frame had, and what `kernels::room(4)` counts from the generated tables. `lighting/room.rs` holds
+the sums when the crate compiles; `MAX_OWN` stays six.
+
+**Not in the page until used.** Nothing names a text until a kind does, so the linker leaves them out. All four are some
+79 KB compressed.
+
+**The tests** (`render-core/tests`): `pass_chain.rs`, `pass_spec_needs.rs`, `pass_spec_starts.rs`, `kernels.rs` (every kernel
+composed, compiled and run on the null device; the virtual maps' marking to finish for two cameras in one pass). The null
+device runs no shader: what a kernel works out is held by the TypeScript's twins and by a GPU.

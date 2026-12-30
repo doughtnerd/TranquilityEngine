@@ -27,6 +27,15 @@ import {
   DRAW_LOG_FLAGS,
   DRAWABLE,
   ENVIRONMENT_FLAGS,
+  FIELD_INSTANCE,
+  FIELD_SHAPE_BOX,
+  FIELD_SHAPE_CAPSULE,
+  FIELD_SHAPE_CYLINDER,
+  FIELD_SHAPE_MESH,
+  FIELD_SHAPE_NONE,
+  FIELD_SHAPE_PLANE,
+  FIELD_SHAPE_QUAD,
+  FIELD_SHAPE_SPHERE,
   FRAME_FLAGS,
   FRAME_SETTINGS,
   GLOBAL_ILLUMINATION,
@@ -41,6 +50,8 @@ import {
   MATERIAL_SURFACE_TRANSPARENT,
   MATERIAL_TEXTURE_OCCLUSION,
   MESH,
+  MESH_FIELD,
+  MESH_FIELD_FLAGS,
   MESH_INDEX_FORMAT_U32,
   MESH_STREAMS,
   MESH_VERTEX_LAYOUT_POSITION,
@@ -74,6 +85,7 @@ import {
   STATUS_NOT_READY,
   SURFACE_FLAGS,
   TABLE_DECAL,
+  TABLE_FIELD_INSTANCE,
   TABLES,
   TERRAIN,
   TEXTURE_KIND_3D,
@@ -83,7 +95,10 @@ import {
   VIEW_INPUTS,
   VIRTUAL_SHADOWS,
 } from "./abi";
+import { FIELD_FLAG_OPEN, FIELD_FLAG_TWO_SIDED } from "../../models/distanceField/format";
 import { MAX_CLOUD_LAYERS } from "../../sky/skyFormat";
+import { INSTANCE_SOURCE } from "../distanceField/layout";
+import { GI_MATERIAL } from "../gi/layout";
 import { COOKIE_KINDS } from "../lights/cookieRows";
 import { IES_SPOT_SAMPLES } from "../lights/ies";
 import { AO_SETTINGS } from "../postEffects";
@@ -109,11 +124,11 @@ describe("the version check (api-and-models.md section 4.3)", () => {
     // revision 13's); revision 15's number moved when D15a added the pass name `DECALS`, and when
     // D13a added `environmentSettled`
     const revision14 = 0x69e90505;
-    expect(ABI_VERSION).toBe(0xedce452b);
-    expect(() => checkAbiVersion(revision14)).toThrow("the module reports ABI 0x69e90505, this engine was generated for ABI 0xedce452b");
+    expect(ABI_VERSION).toBe(0xb79198ee);
+    expect(() => checkAbiVersion(revision14)).toThrow("the module reports ABI 0x69e90505, this engine was generated for ABI 0xb79198ee");
     expect(() => checkAbiVersion(revision14 | 0)).toThrow("npm run build:render");
     // and a revision 15 module against a host generated for revision 14
-    expect(() => checkAbiVersion(ABI_VERSION, revision14)).toThrow("the module reports ABI 0xedce452b");
+    expect(() => checkAbiVersion(ABI_VERSION, revision14)).toThrow("the module reports ABI 0xb79198ee");
   });
 });
 
@@ -174,8 +189,8 @@ describe("the generated layout", () => {
   });
 
   it("carries layout revision 11's object kinds after what revision 10 had (milestone CM3, seam S0a)", () => {
-    // tables 21 to 31, in id order after table 20 (revision 15 added 32: its case below)
-    expect(TABLES.map((table) => table.id)).toEqual(Array.from({ length: 32 }, (_, i) => i + 1));
+    // tables 21 to 31, in id order after table 20 (revision 15 added 32 and 33: its cases below)
+    expect(TABLES.map((table) => table.id)).toEqual(Array.from({ length: 33 }, (_, i) => i + 1));
     expect(TABLES.slice(20, 31).map((table) => table.name)).toEqual([
       "SkinInstance", "MorphWeight", "StaticBlock", "ClusterModel", "ClusterPage", "CrowdArchetype",
       "CrowdAgent", "Terrain", "TerrainPatch", "TerrainDetail", "Lightmap",
@@ -194,7 +209,7 @@ describe("the generated layout", () => {
     // the records: appended, or in the settings' reserved words
     expect(CAPACITIES.fields.skinInstances.offset).toBe(96);
     expect(CAPACITIES.fields.lightmaps.offset).toBe(136);
-    expect(CAPACITIES.stride).toBe(144); // (revision 15 appended the decals)
+    expect(CAPACITIES.stride).toBe(148); // (revision 15 appended the decals and the field's instances)
     expect(DIAGNOSTICS.fields.gpuCulledInstances.offset).toBe(200);
     expect(DIAGNOSTICS.fields.terrainTiles.offset).toBe(228);
     expect(FRAME_SETTINGS.fields.morphWeightCount.offset).toBe(296);
@@ -269,6 +284,23 @@ describe("the generated layout", () => {
     // the records after revision 8's last, by kind
     expect([SKY_VALUES, CLOUD_VALUES, AMBIENT_OCCLUSION, VIRTUAL_SHADOWS, GLOBAL_ILLUMINATION, COOKIE_RECT, IES_PROFILE].map((record) => record.opcode & 0xff)).toEqual([26, 27, 28, 29, 30, 31, 32]);
     expect([BATCH_FLAGS.REFUSES_DECALS, ENVIRONMENT_FLAGS.STUDIO]).toEqual([0x800, 0x4]);
+  });
+
+  it("carries the distance field's content in layout revision 15 (milestone CM4, seam S4)", () => {
+    expect(TABLES[32]).toBe(FIELD_INSTANCE);
+    expect([FIELD_INSTANCE.id, TABLE_FIELD_INSTANCE, CAPACITIES.fields.fieldInstances.offset]).toEqual([33, 33, 144]);
+    expect(FIELD_INSTANCE.columns.map((column) => column.name)).toEqual(["dirty", "gen", "flags", "drawable", "terrain", "heights", "albedo", "emission"]);
+    // what GI's material row has of an instance, and what the field has of a surface
+    expect(FIELD_INSTANCE.columns[FIELD_INSTANCE.column.albedo]).toMatchObject({ scalar: "f32", lanes: GI_MATERIAL.EMISSIVE - GI_MATERIAL.ALBEDO });
+    expect(FIELD_INSTANCE.columns[FIELD_INSTANCE.column.emission]).toMatchObject({ scalar: "f32", lanes: GI_MATERIAL.FLAGS - GI_MATERIAL.EMISSIVE });
+    expect(MESH.column.fieldShape).toBe(MESH.column.gpuStreams + 1);
+    // a mesh's shape has the field's own number of its kind, and its voxels' flags the file's
+    expect([FIELD_SHAPE_NONE, FIELD_SHAPE_MESH, FIELD_SHAPE_BOX, FIELD_SHAPE_SPHERE, FIELD_SHAPE_CAPSULE, FIELD_SHAPE_CYLINDER, FIELD_SHAPE_PLANE, FIELD_SHAPE_QUAD]).toEqual([
+      INSTANCE_SOURCE.NONE, INSTANCE_SOURCE.MESH, INSTANCE_SOURCE.BOX, INSTANCE_SOURCE.SPHERE, INSTANCE_SOURCE.CAPSULE, INSTANCE_SOURCE.CYLINDER, INSTANCE_SOURCE.PLANE, INSTANCE_SOURCE.QUAD,
+    ]);
+    expect([MESH_FIELD_FLAGS.OPEN, MESH_FIELD_FLAGS.TWO_SIDED]).toEqual([FIELD_FLAG_OPEN, FIELD_FLAG_TWO_SIDED]);
+    expect([MESH_FIELD.opcode & 0xff, MESH_FIELD.stride]).toEqual([33, 32]);
+    expect(Object.keys(MESH_FIELD.fields)).toEqual(["mesh", "min", "voxel", "dims", "flags"]);
   });
 
   it("counts and numbers revision 15's values as the TypeScript they come from does", () => {

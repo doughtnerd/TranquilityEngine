@@ -54,6 +54,7 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
             "GlobalIllumination",
             "CookieRect",
             "IesProfile",
+            "MeshField",
         ]
     );
     for (i, r) in FAMILY.records.iter().enumerate() {
@@ -105,6 +106,7 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
             ("Lightmap", 31),
             // revision 15
             ("Decal", 32),
+            ("FieldInstance", 33),
         ]
     );
     for t in FAMILY.tables {
@@ -301,9 +303,9 @@ fn the_generated_strides_are_the_truth() {
     // R34: a record is its 4-byte header and its payload, rounded up to its widest field (8 with an f64).
     assert_eq!(
         Capacities::STRIDE,
-        96 + 44 + 4,
+        96 + 44 + 8,
         "4 + 64, revision 6's five table capacities (20) and revision 7's two (8); revision 11's eleven (44); \
-         revision 15's one (4)"
+         revision 15's two (8)"
     );
     assert_eq!(
         PlanSummary::STRIDE,
@@ -315,7 +317,7 @@ fn the_generated_strides_are_the_truth() {
         520,
         "4, padding to 8, and 512 payload bytes"
     );
-    assert_eq!(Capacities::DESC.stride, 144);
+    assert_eq!(Capacities::DESC.stride, 148);
     // PacketHeader: a 4-byte header, then 24 bytes of payload.
     assert_eq!(render_abi::PacketHeader::STRIDE, 28);
 }
@@ -382,9 +384,9 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
     // The spec's 96 B mesh row is 92 of columns; this is the one row the spec and the columns disagree on.
     assert_eq!(
         row_bytes(&Mesh::DESC),
-        92 + 3 + 12,
+        92 + 3 + 12 + 1,
         "the spec says 96 B: see the report; revision 11 added streams and morph_targets (4), cluster_model and \
-         gpu_streams (8)"
+         gpu_streams (8), revision 15 field_shape (1)"
     );
 }
 
@@ -560,8 +562,9 @@ fn the_records_round_trip_and_default_to_zero() {
         terrain_patches: 32,
         terrain_details: 33,
         lightmaps: 34,
-        // revision 15's, 32
+        // revision 15's, 32 and 33
         decals: 35,
+        field_instances: 36,
     };
     assert_eq!(Capacities::decode(&capacities.encode()), Ok(capacities));
     assert_eq!(Capacities::default().drawables, 0);

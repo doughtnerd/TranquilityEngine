@@ -836,6 +836,7 @@ describe("layout revision 15's fields (CM4's task S2)", () => {
         tierFlags: data.getUint16(settingsAt + f.tierFlags.offset, true),
         unwritten: [
           data.getUint32(at + CAPACITIES.fields.decals.offset, true),
+          data.getUint32(at + CAPACITIES.fields.fieldInstances.offset, true),
           data.getUint8(settingsAt + f.manyLights.offset),
           ...[f.environmentImage, f.environmentPrefilterVersion, f.cookieAtlasSize, f.frameRecordBytes].map((field) => data.getUint32(settingsAt + field.offset, true)),
         ],

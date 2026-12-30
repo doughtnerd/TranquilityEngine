@@ -219,6 +219,9 @@
 //! - Names for the clusters' two shadow counters, `Diagnostics.cluster_shadow_instances` and
 //!   `cluster_shadow_layers`, where they were the last two words of `reserved_kinds`.
 //! - `Diagnostics.environment_settled` (task D13a, amended in place): which environment image is shown.
+//! - **The distance field's content** (seam S4, amended in place): the field instance table ([`FieldInstance`], id 33)
+//!   and its count, `Capacities.field_instances`; `Mesh.field_shape`; and the record [`MeshField`] (33), which names a
+//!   mesh's voxels.
 //!
 //! Every table's columns, and every field but one, keep the name, type and place revision 14 gave them. The one is
 //! `FrameSettings.tier_flags`: a `u16` cannot stand at its odd offset 253, so it moved to 258, in what were reserved
@@ -500,6 +503,30 @@ wire_flags! {
         /// The red of its material's metal and roughness texture is ambient occlusion (the built-in decal material's
         /// `DecalLook.maskMap`). Clear: red says nothing, as a material asset's does.
         MASK_OCCLUSION = 5;
+    }
+}
+
+wire_flags! {
+    /// Revision 15 (seam S4). Bits of `FieldInstance.flags`.
+    pub mod field_instance_flags: u16 {
+        /// The row holds an instance of the distance field.
+        LIVE = 0;
+        /// It is in the field: its renderer (or terrain) shows and its `distanceField` is on, and an HLOD proxy's opacity
+        /// is above 0. A row that is not keeps its handle.
+        ENABLED = 1;
+        /// A cutout surface: `albedo`'s fourth is its mean coverage, which the field's rays pass through by
+        /// (`distanceField/layout.ts`' `INSTANCE_FLAGS.CUTOUT`). Clear: it covers whole, whatever the fourth says.
+        CUTOUT = 2;
+    }
+}
+
+wire_flags! {
+    /// Revision 15 (seam S4). Bits of `MeshField.flags` (`models/distanceField/format.ts`' `FIELD_FLAG_*`).
+    pub mod mesh_field_flags: u16 {
+        /// Some voxels sit behind open or one-sided faces (`FIELD_FLAG_OPEN`).
+        OPEN = 0;
+        /// Built two-sided: every face a thin sheet (`FIELD_FLAG_TWO_SIDED`).
+        TWO_SIDED = 1;
     }
 }
 
@@ -1237,6 +1264,28 @@ pub mod decal_blend {
     pub const MULTIPLY: u8 = 1;
     /// Adds light; unlit.
     pub const ADDITIVE: u8 = 2;
+}
+
+/// Revision 15 (seam S4). Values of `Mesh.field_shape`: what the mesh is in the distance field, the kinds of
+/// `distanceField/layout.ts`' `INSTANCE_SOURCE` by their own numbers. `FIELD_SHAPE_*` in `CONSTS`. The shapes have the
+/// sizes of `scene/builtinMeshes.ts`, in the mesh's own space.
+pub mod field_shape {
+    /// Nothing: an instance of the mesh is in no field, whatever its row says.
+    pub const NONE: u8 = 0;
+    /// Its own voxels, the [`MeshField`](super::MeshField) sent for it; until they come it is in no field.
+    pub const MESH: u8 = 1;
+    /// The unit cube.
+    pub const BOX: u8 = 2;
+    /// The sphere of radius 0.5.
+    pub const SPHERE: u8 = 3;
+    /// The capsule of radius 0.5, 2 tall.
+    pub const CAPSULE: u8 = 4;
+    /// The cylinder of radius 0.5, 2 tall.
+    pub const CYLINDER: u8 = 5;
+    /// The 10 m plane, a two-sided sheet in local xz.
+    pub const PLANE: u8 = 6;
+    /// The 1 m quad, a two-sided sheet in local xy.
+    pub const QUAD: u8 = 7;
 }
 
 /// Revision 15. Values of `CookieRect.projection` (`render/lights/cookieRows.ts`' `COOKIE_KINDS`): how a light projects
@@ -2140,6 +2189,9 @@ wire_columns! {
         /// Revision 11. Core-private: where the mesh's streams are in the core's mesh arena (task D24 says how); 0
         /// until uploaded.
         cold  gpu_streams:     u32      @ Core;
+        // Revision 15, appended (CM4's seam S4).
+        /// Revision 15. One of `field_shape`: what the mesh is in the distance field. 0: nothing.
+        cold  field_shape:     u8       @ Ts, group(ALL);
     }
     dirty_groups { ALL }
 }
@@ -3228,6 +3280,35 @@ wire_columns! {
     dirty_groups { ALL }
 }
 
+wire_columns! {
+    /// Revision 15 (seam S4; ADR 0784 section 2). The field instance table (id 33): one row a thing that may be in the
+    /// scene's distance field, a drawable's or a terrain's, with the one colour and light that global illumination gives
+    /// it (`babylon/distanceFieldFeed.ts`, `giMaterialFeed.ts`). `Capacities.field_instances` rows. A row names its
+    /// drawable or its terrain and repeats nothing of it: the matrix, the mesh and its shape or voxels, the static block
+    /// and so an HLOD proxy's place are that row's, and the core's own dirty rows say which moved. The world box, the
+    /// inverse matrix and the scales are the core's to derive, as whether an instance is still.
+    pub table FieldInstance: family(RENDER, RENDER_VERSION), id(33), rows(u32), align(16) {
+        /// Bit set of `field_instance_flags`: live, enabled, cutout.
+        hot   flags:          u16       @ Ts, loop(field), group(ALL);
+        /// Its drawable (a handle): a renderer's, a static block's, an HLOD proxy's mesh's. The field holds the mesh of
+        /// level 0, whatever level draws. 0: none, `terrain` says.
+        hot   drawable:       u32       @ Ts, loop(field), group(ALL);
+        /// Its terrain (a handle), read when `drawable` is 0: a heightmap over `Terrain.size` from the samples of
+        /// `Terrain.height`, under `Terrain.world`. 0: none, and with no drawable the row holds nothing.
+        hot   terrain:        u32       @ Ts, loop(field), group(ALL);
+        /// A terrain's lowest and highest height in metres, in its own space: its box in the field. Both 0: the whole of
+        /// its height range (`Terrain.size[2]`). Unread for a drawable.
+        dirty heights:        [f32; 2]  @ Ts, loop(upload), group(ALL);
+        /// r, g, b: the colour the field's hits are lit with, linear: the mean by triangle area of its materials' colour
+        /// times their albedo texture's mean (a terrain's: its layers' by their share); a: its opacity by the same mean,
+        /// 0 to 1, read with `CUTOUT`.
+        dirty albedo:         [f32; 4]  @ Ts, loop(upload), group(ALL);
+        /// The light it emits, r, g, b, linear, before exposure in the frame's light units, by the same mean; 0: none.
+        dirty emission:       [f32; 3]  @ Ts, loop(upload), group(ALL);
+    }
+    dirty_groups { ALL }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Records (R34: a thing there is one of, and a ring's record). Opcode kinds follow declaration order from 1.
 
@@ -3521,6 +3602,8 @@ wire_record! {
         lightmaps: u32,
         /// Revision 15, appended. Decal table rows (table 32).
         decals: u32,
+        /// Revision 15, appended (seam S4). Field instance table rows (table 33).
+        field_instances: u32,
     }
 }
 
@@ -4396,6 +4479,26 @@ wire_record! {
         /// The intensity at `i` + 0.5 degrees from the axis for sample `i`, averaged round it, over the profile's
         /// largest (`iesSpotRow`): 0 to 255, as `IesAtlas.acquire` rounds them. All 0: a profile that lights nothing.
         samples: [u8; 180],
+    }
+}
+
+wire_record! {
+    /// Revision 15 (seam S4; ADR 0784 section 2). `MeshField` (kind 33): a mesh's own distance field
+    /// (`models/distanceField/format.ts`' `MeshField`), read for a mesh whose `Mesh.field_shape` is `field_shape::MESH`.
+    /// Its bytes follow the record: level 0's `dims[0] * dims[1] * dims[2]`, then its half-resolution mip's, each axis
+    /// `ceil(dims / 2)`; x fastest, then y; one byte a voxel, a signed distance over four voxels of its own level each
+    /// way (0 inside, 255 outside). It crosses by a call the reading task adds.
+    pub struct MeshField: family(RENDER, RENDER_VERSION), kind(33) {
+        /// The mesh (a handle). One sent again replaces its field; a mesh freed frees it.
+        mesh: u32,
+        /// The field box's least corner, in the mesh's own space.
+        min: [f32; 3],
+        /// Level 0's voxel edge, in the mesh's units: the box is `min` to `min` + `dims` × `voxel`.
+        voxel: f32,
+        /// Level 0's voxels an axis; one of them 0: the mesh has no field, and no bytes follow.
+        dims: [u16; 3],
+        /// Bits of `mesh_field_flags`.
+        flags: u16,
     }
 }
 
@@ -5433,6 +5536,15 @@ pub const CONSTS: &[Const] = &[
     Const { name: "DECAL_BLEND_ALPHA", value: decal_blend::ALPHA as u32, doc: "Revision 15. `Decal.blend`: changes the surface before it is lit." },
     Const { name: "DECAL_BLEND_MULTIPLY", value: decal_blend::MULTIPLY as u32, doc: "Revision 15. `Decal.blend`: darkens the surface, unlit." },
     Const { name: "DECAL_BLEND_ADDITIVE", value: decal_blend::ADDITIVE as u32, doc: "Revision 15. `Decal.blend`: adds light, unlit." },
+    Const { name: "TABLE_FIELD_INSTANCE", value: 33, doc: "Revision 15. The field instance table's id." },
+    Const { name: "FIELD_SHAPE_NONE", value: field_shape::NONE as u32, doc: "Revision 15. `Mesh.field_shape`: nothing in the distance field." },
+    Const { name: "FIELD_SHAPE_MESH", value: field_shape::MESH as u32, doc: "Revision 15. `Mesh.field_shape`: its own voxels, a `MeshField`." },
+    Const { name: "FIELD_SHAPE_BOX", value: field_shape::BOX as u32, doc: "Revision 15. `Mesh.field_shape`: the unit cube." },
+    Const { name: "FIELD_SHAPE_SPHERE", value: field_shape::SPHERE as u32, doc: "Revision 15. `Mesh.field_shape`: the sphere of radius 0.5." },
+    Const { name: "FIELD_SHAPE_CAPSULE", value: field_shape::CAPSULE as u32, doc: "Revision 15. `Mesh.field_shape`: the capsule of radius 0.5, 2 tall." },
+    Const { name: "FIELD_SHAPE_CYLINDER", value: field_shape::CYLINDER as u32, doc: "Revision 15. `Mesh.field_shape`: the cylinder of radius 0.5, 2 tall." },
+    Const { name: "FIELD_SHAPE_PLANE", value: field_shape::PLANE as u32, doc: "Revision 15. `Mesh.field_shape`: the 10 m plane, a sheet in local xz." },
+    Const { name: "FIELD_SHAPE_QUAD", value: field_shape::QUAD as u32, doc: "Revision 15. `Mesh.field_shape`: the 1 m quad, a sheet in local xy." },
     Const { name: "TEXTURE_FORMAT_RGBA16_FLOAT", value: texture_format::RGBA16_FLOAT, doc: "Revision 15. `texture_alloc`'s `fmt`: rgba16float, light." },
     Const { name: "TEXTURE_FORMAT_RGBA32_FLOAT", value: texture_format::RGBA32_FLOAT, doc: "Revision 15. `texture_alloc`'s `fmt`: rgba32float, an image decoded to floats." },
     Const { name: "TEXTURE_FORMAT_RGB9E5_FLOAT", value: texture_format::RGB9E5_FLOAT, doc: "Revision 15. `texture_alloc`'s `fmt`: rgb9e5ufloat, light with a shared exponent." },
@@ -5519,6 +5631,7 @@ pub const FAMILY: AbiDesc = AbiDesc {
         GlobalIllumination::DESC,
         CookieRect::DESC,
         IesProfile::DESC,
+        MeshField::DESC,
     ],
     tables: &[
         Drawable::DESC,
@@ -5553,6 +5666,7 @@ pub const FAMILY: AbiDesc = AbiDesc {
         TerrainDetail::DESC,
         Lightmap::DESC,
         Decal::DESC,
+        FieldInstance::DESC,
     ],
     consts: CONSTS,
     flags: &[
@@ -5600,5 +5714,7 @@ pub const FAMILY: AbiDesc = AbiDesc {
         decal_flags::DESC,
         sky_flags::DESC,
         cloud_layer_flags::DESC,
+        field_instance_flags::DESC,
+        mesh_field_flags::DESC,
     ],
 };

@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0xedce452b;
+export const ABI_VERSION = 0xb79198ee;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -939,6 +939,33 @@ export const DECAL_BLEND_MULTIPLY = 1;
 
 /** Revision 15. `Decal.blend`: adds light, unlit. */
 export const DECAL_BLEND_ADDITIVE = 2;
+
+/** Revision 15. The field instance table's id. */
+export const TABLE_FIELD_INSTANCE = 33;
+
+/** Revision 15. `Mesh.field_shape`: nothing in the distance field. */
+export const FIELD_SHAPE_NONE = 0;
+
+/** Revision 15. `Mesh.field_shape`: its own voxels, a `MeshField`. */
+export const FIELD_SHAPE_MESH = 1;
+
+/** Revision 15. `Mesh.field_shape`: the unit cube. */
+export const FIELD_SHAPE_BOX = 2;
+
+/** Revision 15. `Mesh.field_shape`: the sphere of radius 0.5. */
+export const FIELD_SHAPE_SPHERE = 3;
+
+/** Revision 15. `Mesh.field_shape`: the capsule of radius 0.5, 2 tall. */
+export const FIELD_SHAPE_CAPSULE = 4;
+
+/** Revision 15. `Mesh.field_shape`: the cylinder of radius 0.5, 2 tall. */
+export const FIELD_SHAPE_CYLINDER = 5;
+
+/** Revision 15. `Mesh.field_shape`: the 10 m plane, a sheet in local xz. */
+export const FIELD_SHAPE_PLANE = 6;
+
+/** Revision 15. `Mesh.field_shape`: the 1 m quad, a sheet in local xy. */
+export const FIELD_SHAPE_QUAD = 7;
 
 /** Revision 15. `texture_alloc`'s `fmt`: rgba16float, light. */
 export const TEXTURE_FORMAT_RGBA16_FLOAT = 3;
@@ -1938,6 +1965,30 @@ export const CLOUD_LAYER_FLAGS = {
   VOLUMETRIC: 0x2,
 } as const;
 
+/** Revision 15 (seam S4). Bits of `FieldInstance.flags`. */
+export const FIELD_INSTANCE_FLAGS = {
+  /** The row holds an instance of the distance field. */
+  LIVE: 0x1,
+  /**
+   * It is in the field: its renderer (or terrain) shows and its `distanceField` is on, and an HLOD proxy's opacity
+   * is above 0. A row that is not keeps its handle.
+   */
+  ENABLED: 0x2,
+  /**
+   * A cutout surface: `albedo`'s fourth is its mean coverage, which the field's rays pass through by
+   * (`distanceField/layout.ts`' `INSTANCE_FLAGS.CUTOUT`). Clear: it covers whole, whatever the fourth says.
+   */
+  CUTOUT: 0x4,
+} as const;
+
+/** Revision 15 (seam S4). Bits of `MeshField.flags` (`models/distanceField/format.ts`' `FIELD_FLAG_*`). */
+export const MESH_FIELD_FLAGS = {
+  /** Some voxels sit behind open or one-sided faces (`FIELD_FLAG_OPEN`). */
+  OPEN: 0x1,
+  /** Built two-sided: every face a thin sheet (`FIELD_FLAG_TWO_SIDED`). */
+  TWO_SIDED: 0x2,
+} as const;
+
 /**
  * `FrameSettings` (kind 1; proof-layouts.md 2.8): written once a frame, in the args block, latched by
  * `frame_begin`. Its stride is 520: the header, a padded `f64`, 512 payload bytes.
@@ -2217,7 +2268,7 @@ export const FRAME_SETTINGS = {
 export const CAPACITIES = {
   opcode: 0x2002,
   version: 1,
-  stride: 144,
+  stride: 148,
   fields: {
     /** Drawable table rows. */
     drawables: { offset: 4, type: "u32", lanes: 1 },
@@ -2293,6 +2344,8 @@ export const CAPACITIES = {
     lightmaps: { offset: 136, type: "u32", lanes: 1 },
     /** Revision 15, appended. Decal table rows (table 32). */
     decals: { offset: 140, type: "u32", lanes: 1 },
+    /** Revision 15, appended (seam S4). Field instance table rows (table 33). */
+    fieldInstances: { offset: 144, type: "u32", lanes: 1 },
   },
 } as const;
 
@@ -3388,6 +3441,31 @@ export const IES_PROFILE = {
 } as const;
 
 /**
+ * Revision 15 (seam S4; ADR 0784 section 2). `MeshField` (kind 33): a mesh's own distance field
+ * (`models/distanceField/format.ts`' `MeshField`), read for a mesh whose `Mesh.field_shape` is `field_shape::MESH`.
+ * Its bytes follow the record: level 0's `dims[0] * dims[1] * dims[2]`, then its half-resolution mip's, each axis
+ * `ceil(dims / 2)`; x fastest, then y; one byte a voxel, a signed distance over four voxels of its own level each
+ * way (0 inside, 255 outside). It crosses by a call the reading task adds.
+ */
+export const MESH_FIELD = {
+  opcode: 0x2021,
+  version: 1,
+  stride: 32,
+  fields: {
+    /** The mesh (a handle). One sent again replaces its field; a mesh freed frees it. */
+    mesh: { offset: 4, type: "u32", lanes: 1 },
+    /** The field box's least corner, in the mesh's own space. */
+    min: { offset: 8, type: "f32", lanes: 3 },
+    /** Level 0's voxel edge, in the mesh's units: the box is `min` to `min` + `dims` × `voxel`. */
+    voxel: { offset: 20, type: "f32", lanes: 1 },
+    /** Level 0's voxels an axis; one of them 0: the mesh has no field, and no bytes follow. */
+    dims: { offset: 24, type: "u16", lanes: 3 },
+    /** Bits of `mesh_field_flags`. */
+    flags: { offset: 30, type: "u16", lanes: 1 },
+  },
+} as const;
+
+/**
  * One drawn object or batched instance source (id 1; `api-and-models.md` section 3.3 with the additions of
  * `proof-layouts.md` section 2.1). The hot working set of the cull loop is `flags`, `dirty`, `world_bounds`,
  * `layer_mask` and `vis_mask`.
@@ -3666,6 +3744,8 @@ export const MESH = {
      * until uploaded.
      */
     { name: "gpuStreams", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "cold", group: null, loops: [] },
+    /** Revision 15. One of `field_shape`: what the mesh is in the distance field. 0: nothing. */
+    { name: "fieldShape", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -3689,9 +3769,10 @@ export const MESH = {
     morphTargets: 17,
     clusterModel: 18,
     gpuStreams: 19,
+    fieldShape: 20,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 7008, 8016, 9024, 13024, 17024, 41024, 45024, 47024, 79024, 83024, 87024, 91024, 95024, 97024, 99024, 103024], bytes: 107024 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 7008, 8016, 9024, 13024, 17024, 41024, 45024, 47024, 79024, 83024, 87024, 91024, 95024, 97024, 99024, 103024, 107024], bytes: 108024 },
 } as const;
 
 /** The submesh table (id 4), written with its mesh (`proof-layouts.md` 2.3). */
@@ -5788,6 +5869,70 @@ export const DECAL = {
   check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 6016, 70016, 74016, 78016, 82016, 86016, 102016, 118016, 126016, 138016, 142016], bytes: 146016 },
 } as const;
 
+/**
+ * Revision 15 (seam S4; ADR 0784 section 2). The field instance table (id 33): one row a thing that may be in the
+ * scene's distance field, a drawable's or a terrain's, with the one colour and light that global illumination gives
+ * it (`babylon/distanceFieldFeed.ts`, `giMaterialFeed.ts`). `Capacities.field_instances` rows. A row names its
+ * drawable or its terrain and repeats nothing of it: the matrix, the mesh and its shape or voxels, the static block
+ * and so an HLOD proxy's place are that row's, and the core's own dirty rows say which moved. The world box, the
+ * inverse matrix and the scales are the core's to derive, as whether an instance is still.
+ */
+export const FIELD_INSTANCE = {
+  name: "FieldInstance",
+  id: 33,
+  kind: "row",
+  rows: "u32",
+  alignment: 16,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `field_instance_flags`: live, enabled, cutout. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["field"] },
+    /**
+     * Its drawable (a handle): a renderer's, a static block's, an HLOD proxy's mesh's. The field holds the mesh of
+     * level 0, whatever level draws. 0: none, `terrain` says.
+     */
+    { name: "drawable", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["field"] },
+    /**
+     * Its terrain (a handle), read when `drawable` is 0: a heightmap over `Terrain.size` from the samples of
+     * `Terrain.height`, under `Terrain.world`. 0: none, and with no drawable the row holds nothing.
+     */
+    { name: "terrain", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["field"] },
+    /**
+     * A terrain's lowest and highest height in metres, in its own space: its box in the field. Both 0: the whole of
+     * its height range (`Terrain.size[2]`). Unread for a drawable.
+     */
+    { name: "heights", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /**
+     * r, g, b: the colour the field's hits are lit with, linear: the mean by triangle area of its materials' colour
+     * times their albedo texture's mean (a terrain's: its layers' by their share); a: its opacity by the same mean,
+     * 0 to 1, read with `CUTOUT`.
+     */
+    { name: "albedo", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+    /** The light it emits, r, g, b, linear, before exposure in the frame's light units, by the same mean; 0: none. */
+    { name: "emission", scalar: "f32", lanes: 3, stride: 12, alignment: 16, writer: "ts", heat: "dirty", group: "ALL", loops: ["upload"] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    drawable: 3,
+    terrain: 4,
+    heights: 5,
+    albedo: 6,
+    emission: 7,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 13008, 21008, 37008], bytes: 49008 },
+} as const;
+
 /** Every table, in declaration order; a table's id is its `id`, which `table_column_ptr` takes. */
 export const TABLES = [
   DRAWABLE,
@@ -5822,6 +5967,7 @@ export const TABLES = [
   TERRAIN_DETAIL,
   LIGHTMAP,
   DECAL,
+  FIELD_INSTANCE,
 ] as const;
 
 // ---------------------------------------------------------------------------------------------------------------------

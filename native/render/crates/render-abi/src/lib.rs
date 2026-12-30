@@ -24,12 +24,12 @@ pub use tables::{
     drawable_flags, frame_flags, packet_flags, plan_flags, AmbientOcclusion, AssetReady, Batch,
     Capacities, CascadeView, Caster, CloudValues, ClusterModel, ClusterPage, CookieRect,
     CoreConfig, Counters, CrowdAgent, CrowdArchetype, Decal, DeviceLost, DeviceRestored,
-    Diagnostics, DownGrid, DrawLogEntry, Drawable, Error, FogVolume, FrameDone, FrameSettings,
-    GlobalIllumination, IesProfile, Instance, Light, Lightmap, LodGroup, Material, Mesh,
-    MorphWeight, Moved, Occluder, OccluderGeometry, OverlayRange, OverlayVertex, PacketHeader,
-    PacketSection, Pass, PassRange, PassTime, PipelineDone, PlanSummary, Probe, QueryRay,
-    QueryRect, RayHit, Readback, RingHeader, SkinInstance, SkyValues, StaticBlock, Submesh,
-    Terrain, TerrainDetail, TerrainPatch, View, ViewInputs, ViewParams, ViewRequest,
+    Diagnostics, DownGrid, DrawLogEntry, Drawable, Error, FieldInstance, FogVolume, FrameDone,
+    FrameSettings, GlobalIllumination, IesProfile, Instance, Light, Lightmap, LodGroup, Material,
+    Mesh, MeshField, MorphWeight, Moved, Occluder, OccluderGeometry, OverlayRange, OverlayVertex,
+    PacketHeader, PacketSection, Pass, PassRange, PassTime, PipelineDone, PlanSummary, Probe,
+    QueryRay, QueryRect, RayHit, Readback, RingHeader, SkinInstance, SkyValues, StaticBlock,
+    Submesh, Terrain, TerrainDetail, TerrainPatch, View, ViewInputs, ViewParams, ViewRequest,
     VirtualShadows, CONSTS, FAMILY,
 };
 
