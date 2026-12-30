@@ -359,6 +359,16 @@ describe("the core frame's environment rows (task D13a)", () => {
     expect(settled()).toBe(false);
     table.shown = 3;
     expect(settled()).toBe(true);
+    // its file changed, and not taken yet: what is shown is of the file before
+    table.answer = 0;
+    files.change("other.hdr", hdr(8, 4, 32));
+    expect((await settle()).version).toBe(3);
+    expect(settled()).toBe(false);
+    table.answer = 1;
+    expect(frame().version).toBe(4);
+    expect(settled()).toBe(false);
+    table.shown = 4;
+    expect(settled()).toBe(true);
     // a file changed to one that can't be read: the map stays as it was
     files.change("other.hdr", new Uint8Array(3));
     expect(settled()).toBe(false);

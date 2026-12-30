@@ -574,7 +574,7 @@ fn the_records_grow_at_their_ends_and_frame_settings_keep_their_stride() {
     let defines = c_defines();
     assert_eq!(
         c_check::value(&defines, "RENDER_DIAGNOSTICS_STRIDE"),
-        248 + 16 + 4 + 64
+        248 + 16 + 4 + 68
     );
     assert_eq!(c_check::value(&defines, "RENDER_CAPACITIES_STRIDE"), 140 + 4);
     assert_eq!(336 + 45 * 4, 4 + 512);
