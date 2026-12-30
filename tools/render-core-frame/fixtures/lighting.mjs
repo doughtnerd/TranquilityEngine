@@ -320,6 +320,21 @@ export function inShadow(scene, light, hit) {
   return !!trace(scene.objects.filter((o) => o.casts), add(hit.point, scale(hit.normal, 2e-3)), d, { to });
 }
 
+/**
+ * The share of the light from all round that reaches `hit`, 0 to 1: the reference for ambient occlusion (ruling R163).
+ * `count` rays (a square number) by the cosine to the normal, each open when nothing stands within `radius` metres.
+ */
+export function openness(objects, hit, radius, count = 64) {
+  const side = Math.sqrt(count), n = hit.normal, x = unit(cross(Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], n)), y = cross(n, x), from = add(hit.point, scale(n, 1e-3));
+  let open = 0;
+  for (let i = 0; i < count; i++) {
+    const r = Math.sqrt(((i % side) + 0.5) / side), a = (2 * Math.PI * (Math.floor(i / side) + 0.5)) / side;
+    const d = add(add(scale(x, r * Math.cos(a)), scale(y, r * Math.sin(a))), scale(n, Math.sqrt(1 - r * r)));
+    if (!trace(objects, from, d, { to: radius })) open++;
+  }
+  return open / count;
+}
+
 /** The colour a hit's own material has, linear (white without one). */
 export const albedo = (hit) => hexLinear(hit.object.material.color ?? "#ffffff");
 
