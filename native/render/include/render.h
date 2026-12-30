@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x893ab733u
+#define RENDER_ABI_VERSION 0x61bf53a1u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -687,6 +687,9 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 
 /** Revision 11. The hair depth prepass (`core / hairPrepass`). */
 #define RENDER_PASS_NAME_HAIR_PREPASS 90u
+
+/** Revision 15. The decals' DBuffer, its resolve and the patched targets (`core / decals`). */
+#define RENDER_PASS_NAME_DECALS 91u
 
 /** Revision 11. `Material.shading_model`: the built-in surface. */
 #define RENDER_SHADING_MODEL_DEFAULT 0u

@@ -1591,6 +1591,8 @@ pub mod pass_name {
     pub const TERRAIN_DETAILS: u32 = 89;
     /// Revision 11. The hair depth prepass (task D18′, `babylon/hairPrepass.ts`): `hairPrepass`.
     pub const HAIR_PREPASS: u32 = 90;
+    /// Revision 15. The decals' DBuffer, its resolve and the patched targets (task D15a, ADR 0785 section 6): `decals`.
+    pub const DECALS: u32 = 91;
 }
 
 /// Revision 11. Values of `Material.shading_model` (task D18′): the engine's shading models in
@@ -5356,6 +5358,7 @@ pub const CONSTS: &[Const] = &[
     Const { name: "PASS_NAME_TERRAIN", value: pass_name::TERRAIN, doc: "Revision 11. The terrain's patches (`core / terrain`)." },
     Const { name: "PASS_NAME_TERRAIN_DETAILS", value: pass_name::TERRAIN_DETAILS, doc: "Revision 11. The terrain's details (`core / terrainDetails`)." },
     Const { name: "PASS_NAME_HAIR_PREPASS", value: pass_name::HAIR_PREPASS, doc: "Revision 11. The hair depth prepass (`core / hairPrepass`)." },
+    Const { name: "PASS_NAME_DECALS", value: pass_name::DECALS, doc: "Revision 15. The decals' DBuffer, its resolve and the patched targets (`core / decals`)." },
     Const { name: "SHADING_MODEL_DEFAULT", value: shading_model::DEFAULT as u32, doc: "Revision 11. `Material.shading_model`: the built-in surface." },
     Const { name: "SHADING_MODEL_UNLIT", value: shading_model::UNLIT as u32, doc: "Revision 11. `Material.shading_model`: unlit." },
     Const { name: "SHADING_MODEL_HAIR", value: shading_model::HAIR as u32, doc: "Revision 11. `Material.shading_model`: hair." },
