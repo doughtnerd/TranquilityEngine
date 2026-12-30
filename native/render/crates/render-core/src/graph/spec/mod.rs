@@ -120,8 +120,10 @@ pub const TARGETS_MOST: usize = 4;
 /// The readbacks a spec has at most, and the requests of one on their way at most.
 pub const READBACKS_MOST: usize = 4;
 pub const IN_FLIGHT_MOST: usize = 4;
-/// The buffers a kind gives a spec at most, and the textures ([`Source::Given`]).
+/// The buffers a kind gives a spec or a chain at most, and the textures beside them ([`Source::Given`]; each a list of
+/// its own): the textures are the distance field's pages, the cookies' atlas and the sky's cube, which one chain takes.
 pub const GIVEN_MOST: usize = 8;
+pub const GIVEN_TEXTURES_MOST: usize = 10;
 /// The counters of a repetition ([`Repeat::counts`]) and the row counts of a frame ([`Args::rows`]).
 pub const COUNTERS: usize = 4;
 pub const ROWS: usize = 4;
@@ -697,7 +699,8 @@ impl<'a> PassSpec<'a> {
             .all(|pair| pair[0].binding < pair[1].binding);
         let bindings = self.bindings.iter().all(|binding| {
             let given = match binding.source {
-                Source::Given(at) => usize::from(at) < GIVEN_MOST,
+                Source::Given(at) if binding.bind.is_buffer() => usize::from(at) < GIVEN_MOST,
+                Source::Given(at) => usize::from(at) < GIVEN_TEXTURES_MOST,
                 _ => true,
             };
             let ranged = binding.stride == 0 || (binding.size != 0 && binding.bind.is_buffer());

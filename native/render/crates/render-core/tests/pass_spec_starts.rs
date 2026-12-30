@@ -34,7 +34,11 @@ const SPEC: PassSpec<'static> = PassSpec {
         },
         Create {
             name: LEVELS,
-            made: Made::Texture(TextureDecl::fixed(TextureFormat::Rgba16Float, 16, 16).mips(3).history()),
+            made: Made::Texture(
+                TextureDecl::fixed(TextureFormat::Rgba16Float, 16, 16)
+                    .mips(3)
+                    .history(),
+            ),
         },
     ],
     starts: &[Start {
@@ -42,7 +46,12 @@ const SPEC: PassSpec<'static> = PassSpec {
         // two words, a column of a table of three words a row, and two after it
         words: &[
             Words::run(2, 5, 1),
-            Words { count: 3, first: 9, step: 0, every: 3 },
+            Words {
+                count: 3,
+                first: 9,
+                step: 0,
+                every: 3,
+            },
             Words::run(2, 1, u32::MAX),
         ],
     }],
@@ -92,7 +101,10 @@ fn kinds_of(scene: &mut Scene, single: Single) -> WithSingle {
 
 fn tables(scene: &Scene) -> Vec<BufferId> {
     let log = scene.device.inner.log();
-    let of = log.made.iter().filter(|made| made.label.ends_with("/starts.table"));
+    let of = log
+        .made
+        .iter()
+        .filter(|made| made.label.ends_with("/starts.table"));
     of.map(|made| BufferId(made.id)).collect()
 }
 
@@ -100,7 +112,9 @@ fn written(scene: &Scene, buffer: BufferId) -> Vec<Vec<u32>> {
     let of = scene.device.writes.iter().filter(|(to, ..)| *to == buffer);
     of.map(|(_, _, bytes)| {
         let words = bytes.chunks_exact(4);
-        words.map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect()
+        words
+            .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+            .collect()
     })
     .collect()
 }
@@ -119,7 +133,11 @@ fn a_single_specs_new_buffer_holds_its_words_with_the_zeros_between_them() {
     }
     assert!(kinds.0.run.stats().ran > 0);
     assert_eq!(written(&scene, made[0]).len(), 1, "once");
-    assert!(scene.device.inner.refusals().is_empty(), "{:?}", scene.device.inner.refusals());
+    assert!(
+        scene.device.inner.refusals().is_empty(),
+        "{:?}",
+        scene.device.inner.refusals()
+    );
 }
 
 #[test]
@@ -162,7 +180,11 @@ fn a_run_begins_at_the_repetition_it_is_told() {
     scene.device.inner.take_log();
     scene.frame(&mut kinds);
     let log = scene.device.inner.log();
-    let pass = log.computes.iter().find(|pass| pass.label == LABEL).expect("it ran");
+    let pass = log
+        .computes
+        .iter()
+        .find(|pass| pass.label == LABEL)
+        .expect("it ran");
     let offsets: Vec<u32> = pass.dispatches.iter().map(|one| one.offsets[0]).collect();
     assert_eq!(offsets, [256, 512], "slot 0 is the kind's own");
 }
@@ -176,10 +198,20 @@ fn a_sampler_filters_between_levels_when_its_binding_says_so() {
     }
     assert!(kinds.0.run.stats().ran > 0);
     let log = scene.device.inner.log();
-    let own = log.made.iter().filter(|made| made.label.starts_with("specStarts/")).map(|made| made.id);
+    let own = log
+        .made
+        .iter()
+        .filter(|made| made.label.starts_with("specStarts/"))
+        .map(|made| made.id);
     let own: Vec<_> = own.collect();
-    let of = scene.device.samplers.iter().filter(|(id, ..)| own.contains(&id.0));
-    let filters: Vec<_> = of.map(|(_, filters, last)| (*filters, *last > 2.0)).collect();
+    let of = scene
+        .device
+        .samplers
+        .iter()
+        .filter(|(id, ..)| own.contains(&id.0));
+    let filters: Vec<_> = of
+        .map(|(_, filters, last)| (*filters, *last > 2.0))
+        .collect();
     assert_eq!(filters, [([FilterMode::Linear, FilterMode::Linear], true)]);
 }
 
@@ -187,11 +219,22 @@ fn a_sampler_filters_between_levels_when_its_binding_says_so() {
 fn starts_that_cannot_be_written_are_refused_when_the_spec_is_declared() {
     // longer than its buffer; of a buffer that is no persistent one
     static LONG: PassSpec<'static> = PassSpec {
-        starts: &[Start { name: TABLE, words: &[Words { count: 86, first: 1, step: 0, every: 3 }] }],
+        starts: &[Start {
+            name: TABLE,
+            words: &[Words {
+                count: 86,
+                first: 1,
+                step: 0,
+                every: 3,
+            }],
+        }],
         ..SPEC
     };
     static TEXTURE: PassSpec<'static> = PassSpec {
-        starts: &[Start { name: LEVELS, words: &[Words::run(1, 1, 0)] }],
+        starts: &[Start {
+            name: LEVELS,
+            words: &[Words::run(1, 1, 0)],
+        }],
         ..SPEC
     };
     for spec in [&LONG, &TEXTURE] {

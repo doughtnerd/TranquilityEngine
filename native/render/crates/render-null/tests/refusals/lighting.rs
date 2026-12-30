@@ -160,8 +160,11 @@ fn a_stage_of_more_storage_buffers_than_the_device_has_is_refused() {
         ..DEFAULT_CAPS
     });
     stage.layout(COMPUTE, &[read; 11]);
-    let over = stage.layout_try(COMPUTE, &[read; 12]);
-    refused!(stage.device, Rule::StageStorageBuffers, over);
+    refused!(
+        stage.device,
+        Rule::StageStorageBuffers,
+        stage.layout_try(COMPUTE, &[read; 12])
+    );
 }
 
 #[test]
@@ -175,8 +178,11 @@ fn an_r8unorm_volume_is_written_by_a_kernel_on_a_device_with_the_first_tier_of_f
     };
     let mut stage = Stage::new();
     refused!(stage.device, Rule::TextureUsage, stage.device.texture_create(&field));
-    let layout = stage.layout_try(COMPUTE, &[stored]);
-    refused!(stage.device, Rule::StorageTextureFormat, layout);
+    refused!(
+        stage.device,
+        Rule::StorageTextureFormat,
+        stage.layout_try(COMPUTE, &[stored])
+    );
 
     stage.device = NullDevice::with_caps(Caps {
         texture_formats_tier1: true,

@@ -101,8 +101,16 @@ fn every_kernel_of_a_chain_runs_in_one_pass_and_one_encoder_in_the_frames_order(
     }
     let log = scene.device.inner.log();
     let chain = log.computes.iter().find(|pass| pass.label == SMALL_LABEL);
-    assert_eq!(chain.unwrap().encoder, log.readbacks[0].encoder, "one encoder");
-    assert!(scene.device.inner.refusals().is_empty(), "{:?}", scene.device.inner.refusals());
+    assert_eq!(
+        chain.unwrap().encoder,
+        log.readbacks[0].encoder,
+        "one encoder"
+    );
+    assert!(
+        scene.device.inner.refusals().is_empty(),
+        "{:?}",
+        scene.device.inner.refusals()
+    );
 }
 
 #[test]
@@ -149,7 +157,13 @@ fn a_new_persistent_buffer_is_written_what_it_starts_with_once_and_again_when_it
         let table = *made(scene, TABLE).last().unwrap();
         let (words, writes) = written(scene, table);
         assert_eq!(words.len() as u64 * 4, TABLE_BYTES, "{when}");
-        assert!(words.iter().enumerate().all(|(at, word)| at as u32 == *word), "{when}");
+        assert!(
+            words
+                .iter()
+                .enumerate()
+                .all(|(at, word)| at as u32 == *word),
+            "{when}"
+        );
         assert!(writes > 1, "{when}: a chunk at a time");
         // a view's own instance each
         let pools = made(scene, POOL);
@@ -173,10 +187,18 @@ fn a_new_persistent_buffer_is_written_what_it_starts_with_once_and_again_when_it
         assert!(frames < WARM);
     }
     assert!(frames > 1, "it waited for its pipelines");
-    assert_eq!((kinds.0.new & 0b111, kinds.0.before), (0b111, 0), "its first run is told");
+    assert_eq!(
+        (kinds.0.new & 0b111, kinds.0.before),
+        (0b111, 0),
+        "its first run is told"
+    );
     scene.frame(&mut kinds);
     assert_eq!(kinds.0.new & 0b111, 0);
-    assert_eq!(kinds.0.before & 0b1000, 0b1000, "and the frame before's object holds what the first run wrote");
+    assert_eq!(
+        kinds.0.before & 0b1000,
+        0b1000,
+        "and the frame before's object holds what the first run wrote"
+    );
 
     // a frame that leaves the chain out loses them, and the next has others, never the old ones of the same size
     let old = made(&scene, LIST);
@@ -201,7 +223,11 @@ fn a_new_persistent_buffer_is_written_what_it_starts_with_once_and_again_when_it
     }
     assert!(kinds.0.run.ran());
     assert_eq!(kinds.0.new & 0b111, 0);
-    assert!(scene.device.inner.refusals().is_empty(), "{:?}", scene.device.inner.refusals());
+    assert!(
+        scene.device.inner.refusals().is_empty(),
+        "{:?}",
+        scene.device.inner.refusals()
+    );
 }
 
 #[test]
@@ -218,7 +244,11 @@ fn a_kernel_reads_what_its_view_wrote_the_frame_before_beside_what_it_writes() {
     let groups: Vec<_> = (0..4).map(|_| group(&mut scene, &mut kinds)).collect();
     assert_ne!(groups[0], groups[1]);
     assert_eq!((groups[0], groups[1]), (groups[2], groups[3]));
-    assert!(scene.device.inner.refusals().is_empty(), "{:?}", scene.device.inner.refusals());
+    assert!(
+        scene.device.inner.refusals().is_empty(),
+        "{:?}",
+        scene.device.inner.refusals()
+    );
     let _ = OUT;
 }
 
@@ -296,10 +326,22 @@ static NEEDS_NINE: [PassSpec<'static>; 2] = [
 
 #[test]
 fn a_chain_that_no_device_runs_or_this_one_cannot_is_refused_by_name_and_the_frame_is_drawn() {
-    const FIRST: &[Link<'static>] = &[Link { kernels: &[COUNT], repeat: 0 }];
-    const ABSENT: &[Link<'static>] = &[Link { kernels: &[7], repeat: 0 }];
-    const BOTH: &[Link<'static>] = &[Link { kernels: &[COUNT, WORK], repeat: 0 }];
-    let scope = |binding| Refusal::Scope { pass: "wrong", binding };
+    const FIRST: &[Link<'static>] = &[Link {
+        kernels: &[COUNT],
+        repeat: 0,
+    }];
+    const ABSENT: &[Link<'static>] = &[Link {
+        kernels: &[7],
+        repeat: 0,
+    }];
+    const BOTH: &[Link<'static>] = &[Link {
+        kernels: &[COUNT, WORK],
+        repeat: 0,
+    }];
+    let scope = |binding| Refusal::Scope {
+        pass: "wrong",
+        binding,
+    };
     let lacks = Refusal::Lacks {
         pass: "nine",
         needs: Need::StorageBuffers { needed: 9, has: 8 },
@@ -307,11 +349,41 @@ fn a_chain_that_no_device_runs_or_this_one_cannot_is_refused_by_name_and_the_fra
     let (small, wrong) = ("small", "wrong");
     let argument = Status::BadArgument;
     for (what, chain, links, refusal, status) in [
-        ("reads its write", with(&READS_ITS_WRITE), FIRST, scope(4), argument),
-        ("sized by its write", with(&SIZED_BY_ITS_WRITE), FIRST, scope(2), argument),
-        ("same keys", with(&SAME_KEYS), FIRST, Refusal::Invalid { pass: wrong }, argument),
-        ("no such kernel", SMALL, ABSENT, Refusal::Invalid { pass: small }, argument),
-        ("no such device", with(&NEEDS_NINE), BOTH, lacks, Status::Device),
+        (
+            "reads its write",
+            with(&READS_ITS_WRITE),
+            FIRST,
+            scope(4),
+            argument,
+        ),
+        (
+            "sized by its write",
+            with(&SIZED_BY_ITS_WRITE),
+            FIRST,
+            scope(2),
+            argument,
+        ),
+        (
+            "same keys",
+            with(&SAME_KEYS),
+            FIRST,
+            Refusal::Invalid { pass: wrong },
+            argument,
+        ),
+        (
+            "no such kernel",
+            SMALL,
+            ABSENT,
+            Refusal::Invalid { pass: small },
+            argument,
+        ),
+        (
+            "no such device",
+            with(&NEEDS_NINE),
+            BOTH,
+            lacks,
+            Status::Device,
+        ),
     ] {
         let mut scene = Scene::new();
         let mut kinds = kinds(Chained::new(chain, links, &[]), &scene);
@@ -319,8 +391,14 @@ fn a_chain_that_no_device_runs_or_this_one_cannot_is_refused_by_name_and_the_fra
         assert_eq!(kinds.0.run.refusal(), Some(refusal), "{what}");
         assert_eq!(kinds.0.declared, status, "{what}");
         assert_eq!(kinds.0.run.stats().ran, 0, "{what}");
-        assert!(scene.device.inner.refusals().is_empty(), "{what}: nothing asked of the device");
-        assert!(!scene.device.inner.log().presents.is_empty(), "{what}: the frame is drawn");
+        assert!(
+            scene.device.inner.refusals().is_empty(),
+            "{what}: nothing asked of the device"
+        );
+        assert!(
+            !scene.device.inner.log().presents.is_empty(),
+            "{what}: the frame is drawn"
+        );
     }
 
     // more than the run reserved for
@@ -331,7 +409,10 @@ fn a_chain_that_no_device_runs_or_this_one_cannot_is_refused_by_name_and_the_fra
     kinds.0.views.push(3);
     scene.frame(&mut kinds);
     let room = Refusal::Room { pass: small };
-    assert_eq!((kinds.0.run.refusal(), kinds.0.run.ran()), (Some(room), false));
+    assert_eq!(
+        (kinds.0.run.refusal(), kinds.0.run.ran()),
+        (Some(room), false)
+    );
     assert_eq!(kinds.0.declared, Status::MemoryRefused);
     kinds.0.views = views;
     scene.frame(&mut kinds);

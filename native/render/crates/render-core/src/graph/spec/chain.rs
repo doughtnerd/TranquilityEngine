@@ -51,7 +51,7 @@ use super::run::{Repeat, Stats, Told};
 use super::starts::Starts;
 use super::{
     starts_sound, Create, Dispatch, Made, PassSpec, Place, Readback, Refusal, Source, Start, Work,
-    GIVEN_MOST, IN_FLIGHT_MOST, READBACKS_MOST, ROWS,
+    GIVEN_MOST, GIVEN_TEXTURES_MOST, IN_FLIGHT_MOST, READBACKS_MOST, ROWS,
 };
 use crate::gpu::Label;
 use crate::graph::{Access, GraphState, PassId, PassWork, Subresource, MAX_VIEWS};
@@ -277,7 +277,7 @@ pub struct ChainRun {
     repeats: Vec<Repeat>,
     views: Vec<u16>,
     given: [Given; GIVEN_MOST],
-    textures: [GivenTexture; GIVEN_MOST],
+    textures: [GivenTexture; GIVEN_TEXTURES_MOST],
     commands: Vec<ComputeCommand>,
     offsets: Vec<u32>,
     readbacks: Readbacks,
@@ -416,7 +416,7 @@ impl ChainRun {
         for (slot, given) in self.given.iter_mut().zip(args.given) {
             *slot = *given;
         }
-        self.textures = [GivenTexture::default(); GIVEN_MOST];
+        self.textures = [GivenTexture::default(); GIVEN_TEXTURES_MOST];
         for (slot, given) in self.textures.iter_mut().zip(args.textures) {
             *slot = *given;
         }

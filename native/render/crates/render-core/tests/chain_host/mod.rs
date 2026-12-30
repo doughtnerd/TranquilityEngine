@@ -139,10 +139,7 @@ pub static SMALL: ChainSpec<'static> = ChainSpec {
     starts: &[
         Start {
             name: LIST,
-            words: &[
-                Words::run(4, 7, 0),
-                Words::run(3, 2, u32::MAX),
-            ],
+            words: &[Words::run(4, 7, 0), Words::run(3, 2, u32::MAX)],
         },
         Start {
             name: TABLE,
@@ -163,10 +160,22 @@ pub static SMALL: ChainSpec<'static> = ChainSpec {
 };
 
 pub const SMALL_LINKS: &[Link<'static>] = &[
-    Link { kernels: &[COUNT], repeat: 0 },
-    Link { kernels: &[WORK, CLOSE], repeat: 1 },
-    Link { kernels: &[WORK, CLOSE], repeat: 2 },
-    Link { kernels: &[COUNT], repeat: 0 },
+    Link {
+        kernels: &[COUNT],
+        repeat: 0,
+    },
+    Link {
+        kernels: &[WORK, CLOSE],
+        repeat: 1,
+    },
+    Link {
+        kernels: &[WORK, CLOSE],
+        repeat: 2,
+    },
+    Link {
+        kernels: &[COUNT],
+        repeat: 0,
+    },
 ];
 
 /// The kind.
@@ -279,7 +288,9 @@ impl Kind for Chained {
         }
         let bits = |ask: &dyn Fn(&str, u16) -> bool| {
             let asked = self.asked.iter().enumerate();
-            asked.fold(0, |bits, (at, &(name, view))| bits | u32::from(ask(name, view)) << at)
+            asked.fold(0, |bits, (at, &(name, view))| {
+                bits | u32::from(ask(name, view)) << at
+            })
         };
         self.new = bits(&|name, view| self.run.is_new(frame.graph, name, view));
         self.before = bits(&|name, view| self.run.has_before(frame.graph, name, view));

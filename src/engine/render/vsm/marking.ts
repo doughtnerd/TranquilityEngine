@@ -166,9 +166,7 @@ export const MARK_FROXELS_KERNEL: VsmKernelSpec = vsmKernel(
 fn froxelSunEntry(world: vec3f, footprint: f32) -> u32 {
   let first = i32(maps[params.sunMap].level);
   let last = first + i32(params.sunLevels) - 1;
-  var k = vsmSunLevel(footprint, first, last, params.sunBias);
-  loop {
-    if (k > last) { return VSM_NONE; }
+  for (var k = vsmSunLevel(footprint, first, last, params.sunBias); k <= last; k += 1) {
     let m = params.sunMap + u32(k - first);
     let p = (maps[m].toLight * vec4f(world, 1.0)).xy;
     let width = vsmLevelPageWidth(k);
@@ -177,8 +175,8 @@ fn froxelSunEntry(world: vec3f, footprint: f32) -> u32 {
     if (vsmInWindow(x, maps[m].originX) && vsmInWindow(y, maps[m].originY)) {
       return maps[m].table + u32(vsmSunEntry(x, y));
     }
-    k += 1;
   }
+  return VSM_NONE;
 }
 
 /** The view depth at texel \`(x, y)\` of the viewport (clamped into it), or 0 for no surface. */

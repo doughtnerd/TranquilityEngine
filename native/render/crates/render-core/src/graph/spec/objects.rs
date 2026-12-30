@@ -16,8 +16,8 @@ use render_device::{
 use super::run::{Repeat, Stats};
 use super::{
     Bind, Binding, Create, Dispatch, Made, PassSpec, Readback, Refusal, Source, Start, Target,
-    Work, BINDINGS_MOST, GIVEN_MOST, IN_FLIGHT_MOST, READBACKS_MOST, ROWS, STEPS_MOST,
-    TARGETS_MOST,
+    Work, BINDINGS_MOST, GIVEN_MOST, GIVEN_TEXTURES_MOST, IN_FLIGHT_MOST, READBACKS_MOST, ROWS,
+    STEPS_MOST, TARGETS_MOST,
 };
 use crate::gpu::{BindEntry, GpuContext, Label};
 use crate::graph::{
@@ -187,7 +187,7 @@ pub(super) fn dynamic_count(spec: &PassSpec<'_>) -> usize {
 pub(super) struct Bound<'a> {
     pub targets: &'a PassTargets<'a>,
     pub given: &'a [Given; GIVEN_MOST],
-    pub textures: &'a [GivenTexture; GIVEN_MOST],
+    pub textures: &'a [GivenTexture; GIVEN_TEXTURES_MOST],
 }
 
 impl Bound<'_> {

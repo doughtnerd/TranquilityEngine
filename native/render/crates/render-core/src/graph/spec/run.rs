@@ -35,7 +35,7 @@ use super::objects::{
     sized, Bound, Given, GivenTexture, Objects, Readbacks, Sized,
 };
 use super::starts::Starts;
-use super::{Dispatch, PassSpec, Refusal, Target, Work, COUNTERS, GIVEN_MOST, ROWS};
+use super::{Dispatch, PassSpec, Refusal, Target, Work, COUNTERS, GIVEN_MOST, GIVEN_TEXTURES_MOST, ROWS};
 use crate::graph::{Access, GraphState, PassId, PassWork, Subresource, MAX_VIEWS};
 use crate::passes::kinds::{Run, Setup};
 use crate::passes::{self, CoreFrame};
@@ -125,7 +125,7 @@ pub struct SpecRun {
     ran_before: bool,
     repeats: Vec<Repeat>,
     given: [Given; GIVEN_MOST],
-    textures: [GivenTexture; GIVEN_MOST],
+    textures: [GivenTexture; GIVEN_TEXTURES_MOST],
     commands: Vec<ComputeCommand>,
     draws: Vec<PassCommand>,
     offsets: Vec<u32>,
@@ -149,7 +149,7 @@ impl Default for SpecRun {
             ran_before: false,
             repeats: Vec::new(),
             given: [Given::default(); GIVEN_MOST],
-            textures: [GivenTexture::default(); GIVEN_MOST],
+            textures: [GivenTexture::default(); GIVEN_TEXTURES_MOST],
             commands: Vec::new(),
             draws: Vec::new(),
             offsets: Vec::new(),
@@ -263,7 +263,7 @@ impl SpecRun {
         for (slot, given) in self.given.iter_mut().zip(args.given) {
             *slot = *given;
         }
-        self.textures = [GivenTexture::default(); GIVEN_MOST];
+        self.textures = [GivenTexture::default(); GIVEN_TEXTURES_MOST];
         for (slot, given) in self.textures.iter_mut().zip(textures) {
             *slot = *given;
         }
