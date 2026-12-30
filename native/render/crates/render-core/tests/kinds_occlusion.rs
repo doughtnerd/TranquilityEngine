@@ -516,6 +516,15 @@ fn a_view_goes_on_from_its_last_frame_until_a_cut_a_resize_or_another_device() {
     let frame = world.frame();
     assert_eq!(world.remembers(&frame), [true]);
 
+    // ... twice as wide, with the view in its left half: the same view, and other textures
+    world.resize(640, 180);
+    world.scene.host.views[0].rect = LEFT;
+    let frame = world.frame();
+    assert_eq!(viewports(frame.pass(RESOLVE))[0].1, [0, 0, 320, 180]);
+    assert_eq!(world.remembers(&frame), [false]);
+    let frame = world.frame();
+    assert_eq!(world.remembers(&frame), [true]);
+
     world.scene.restore();
     world.scene.commit_meshes();
     let frame = world.until(|frame| frame.passes(RESOLVE).iter().any(|pass| !pass.draws.is_empty()));

@@ -633,6 +633,13 @@ fn far_away_it_fades_and_does_not_pop() {
     println!("{seen:?}");
     assert!(seen[0] < 0.7, "{seen:?}");
     assert_eq!(last, 1.0);
+    // where the horizons are looked for a texel far, 75 m away, nothing is worked out: the light is whole before that
+    let camera = Camera { eye: [0.0, 31.0, -62.0], forward: [0.0, -0.5, 1.0], ..LOOKS_DOWN };
+    let frame = Frame::new(&scene, camera, PLAIN, None);
+    let (mean, world, _) = mean_beside(&frame, [0.0, 0.0, -0.02]);
+    let [depth, ..] = frame.surface(160, frame.near(world)[1]);
+    println!("{depth} m away: {mean}");
+    assert!((65.0..74.0).contains(&depth) && mean > 0.995, "{depth} m away: {mean}");
 }
 
 #[test]
