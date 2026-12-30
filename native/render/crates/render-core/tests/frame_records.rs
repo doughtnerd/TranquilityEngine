@@ -5,8 +5,8 @@
 mod common;
 
 use render_abi::{
-    AmbientOcclusion, CloudValues, CookieRect, FrameSettings, GlobalIllumination, IesProfile, SkyValues,
-    VirtualShadows, WireRecord, FAMILY,
+    AmbientOcclusion, CloudValues, CookieRect, FrameSettings, GlobalIllumination, IesProfile, MeshField,
+    SkyValues, VirtualShadows, WireRecord, FAMILY,
 };
 use render_core::scene::{packet, records};
 use render_core::{frame, Capacities, Core, Status};
@@ -204,8 +204,12 @@ fn records_a_frame_cannot_have_refuse_it_by_name() {
 
 #[test]
 fn every_record_from_the_first_frame_record_on_is_one_a_frame_can_carry() {
-    let kinds: Vec<_> = FAMILY.records.iter().filter(|record| record.opcode & 0xff >= 26).collect();
-    assert_eq!(kinds.len(), 7, "one of each is in `one_of_each`");
+    // 26 to 32; 33, a mesh's distance field, is an upload's and no frame's
+    let kinds = FAMILY.records.iter().filter(|record| (26..33).contains(&(record.opcode & 0xff)));
+    assert_eq!(kinds.count(), 7, "one of each is in `one_of_each`");
+    let mut field = Vec::new();
+    add(&mut field, &MeshField::default());
+    assert!(refused(field.len() as u32, &field).contains("which no frame record has"));
     // the longest frame the plan of S2 counts: the five features, with 32 views' occlusion
     let mut most = one_of_each(1);
     for view in 0..30 {

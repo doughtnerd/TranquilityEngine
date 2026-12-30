@@ -7,7 +7,7 @@ mod gbuffer_host;
 mod kinds_host;
 
 use chain_host::{
-    Chained, COUNT, KERNELS, LIST, OUT, POOL, RANGE, SIZES, SMALL, SMALL_LABEL, SMALL_LINKS, TABLE,
+    Chained, COUNT, KERNELS, LIST, POOL, RANGE, SIZES, SMALL, SMALL_LABEL, SMALL_LINKS, TABLE,
     TABLE_BYTES, WORK,
 };
 use kinds_host::Scene;
@@ -249,7 +249,6 @@ fn a_kernel_reads_what_its_view_wrote_the_frame_before_beside_what_it_writes() {
         "{:?}",
         scene.device.inner.refusals()
     );
-    let _ = OUT;
 }
 
 /// [`SMALL`] with kernels of the test's.

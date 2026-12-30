@@ -201,6 +201,12 @@ function recorder(module: ModuleName, quality: string, width: number, height: nu
   return { recording, device, encoder, commands, view: (label: string, descriptor?: any) => outside(label, "texture", descriptor).createView(), buffer: (label: string) => outside(label, "buffer"), made: () => void (frame = -1), next: () => void frame++ };
 }
 
+/** `value`, which a module had room for or a device for here. */
+function there<T>(value: T | null, what: string): T {
+  if (value === null) throw new Error(`the recording device was refused ${what}`);
+  return value;
+}
+
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 /** The virtual shadow maps' tables as the engine makes them (`babylon/virtualShadowTask.ts`), four cameras. */
 const CAPACITIES = { localLights: 16, casters: 65536, dirty: 4096, bins: 1024, views: 4, tiles: 65536 };
@@ -218,16 +224,16 @@ function recordShadows(quality: keyof typeof VIRTUAL_SHADOW_TIERS, width: number
   for (const name of ["pool", "clusters", "instances", "visible", "args"]) clusters[name] = buffer(`clusters ${name}`);
   pairs.attach(clusters);
   const mesh = buffer("mesh");
-  const bin = shadows.addBin({ indexCount: 3, firstIndex: 0, baseVertex: 0 });
+  const bin = there(shadows.addBin({ indexCount: 3, firstIndex: 0, baseVertex: 0 }), "a bin");
   const stream = (stride: number, format: string) => ({ buffer: mesh, stride, offset: 0, format });
   for (const kind of ["opaque", "cutout", "heightfield"]) {
     const alpha = { view: view("material alpha"), sampler: device.createSampler({ label: "material alpha", magFilter: "linear", minFilter: "linear" }), channel: 3, cutoff: 0.5, transform: [1, 1, 0, 0] };
     const field = kind === "heightfield" ? { view: view("terrain heights"), size: [1, 1, 1, 1], toField: IDENTITY } : undefined;
-    raster.setBin(kind === "opaque" ? bin : shadows.addBin({ indexCount: 3, firstIndex: 0, baseVertex: 0 }), { pool: "composite", kind, position: stream(12, "float32x3"), index: { buffer: mesh, format: "uint32" }, uv: stream(8, "float32x2"), alpha, field } as any);
+    raster.setBin(kind === "opaque" ? bin : there(shadows.addBin({ indexCount: 3, firstIndex: 0, baseVertex: 0 }), "a bin"), { pool: "composite", kind, position: stream(12, "float32x3"), index: { buffer: mesh, format: "uint32" }, uv: stream(8, "float32x2"), alpha, field } as any);
   }
   shadows.addView();
   const row = { world: IDENTITY, boxMin: [0, 0, 0], boxMax: [1, 1, 1], bin, casts: true, cutout: false, mover: false, mirrored: false, hidden: false, geometry: 0, material: 0, version: 0 };
-  const caster = shadows.addCaster();
+  const caster = there(shadows.addCaster(), "a caster");
   const camera: any = {
     depth: view("view depth"), depthWidth: width, depthHeight: height, viewport: [0, 0, width, height], toWorld: IDENTITY, rayX: [1, 0, 0, 0], rayY: [1, 0, 0, 0], eye: [0, 0, 0],
     footprint: 0.001, footprintBase: 0, far: 1000, minSize: 0, slots: [], slotCount: 0, froxels: { ...FROXELS, distribution: 32 },
@@ -291,7 +297,7 @@ async function recordIllumination(quality: Quality, width: number, height: numbe
     const gpu = device.createTexture({ label: `gi.volume${at}`, size: [w, h, d], dimension: "3d", format: "rgba16float" });
     return { gpu, handle: {} };
   };
-  const gi = createGlobalIllumination(device, { rules, field, viewTexture: texture, volumeTexture: volume } as any);
+  const gi = there(createGlobalIllumination(device, { rules, field, viewTexture: texture, volumeTexture: volume } as any), "global illumination");
   made();
   const lights = new GiLightTable();
   lights.begin();

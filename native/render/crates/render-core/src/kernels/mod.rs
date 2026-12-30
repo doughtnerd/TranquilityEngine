@@ -28,7 +28,7 @@
 //!     vsm::ALLOCATE.spec(KEYS, 3, &[Step { entry: vsm::ALLOCATE.entry, dispatch: vsm::ALLOCATE.sized() }]),
 //! ];
 //! assert!(KERNELS.iter().all(|kernel| kernel.is_valid()));
-//! assert_eq!(vsm::RESET.workgroup, [1, 1, 1]);
+//! assert_eq!(vsm::RESET.workgroup, [64, 1, 1]);
 //! ```
 //!
 //! The kind says how a kernel that no buffer sizes is dispatched ([`crate::graph::spec::Dispatch`]), and which views

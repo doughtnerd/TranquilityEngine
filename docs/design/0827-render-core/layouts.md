@@ -5737,7 +5737,8 @@ named here; this is the map.
 
 **One bind group.** Group `g`, binding `b` of the TypeScript is binding `100 g + b`. A resource goes by `vsm.*`, `field.*`,
 `many_lights.*` or `gi.*`; the geometry pass's by the graph's names. What nothing in the four makes (a cookie atlas, the
-sky's cube, a material's alpha, heights, the clusters' buffers, a page of the field's atlas) is `Source::Given`.
+sky's cube, a material's alpha, heights, the clusters' buffers, a page of the field's atlas) is `Source::Given`, its slots at the head of
+`kernels/mod.rs`.
 
 **A chain is all or nothing.** While one kernel's pipeline compiles, nothing of it is recorded. The graph sees one pass that
 uses each resource in each way its kernels do; each dispatch is a usage scope of its own, and the null device judges it as

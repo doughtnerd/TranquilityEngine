@@ -1063,8 +1063,8 @@ fn a_packet_that_does_not_fit_is_not_written() {
     let mut out = vec![0xAAu8; 4096];
     // the frame section, then one section of 8 rows: indices, dirty bytes, generations, matrices
     // (the frame section's 660 bytes became 668 when layout revision 7 grew `Capacities` by two words, and 712 when
-    // layout revision 11 grew it by eleven, 716 when layout revision 15 did by one)
-    let needed = 716 + 24 + 8 * 4 + 8 + 16 + 8 * 64;
+    // layout revision 11 grew it by eleven, 716 and 720 when layout revision 15 did by one twice)
+    let needed = 720 + 24 + 8 * 4 + 8 + 16 + 8 * 64;
     assert_eq!(packet::pack(&mut page.core, &mut out[..needed - 1]), 0);
 
     // the frame's rows were read all the same: the page resyncs on its next frame, and that packet fits
@@ -1122,8 +1122,9 @@ fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
     // packets of three kinds from one page: rows of several masks with frees, a whole table (frame 7 writes more
     // rows than the log holds, whatever the seed draws), a full resync
     // the seed: one whose draws leave the page's drawables below the table's end (the assertion on `mark` below);
-    // the draws cover every material column, so a new column moves the sequence (12 since `f0_factor`, 11 before)
-    let mut page = Host::new(12);
+    // the draws cover every material column, so a new column moves the sequence (13 since `field_shape`, 12 since
+    // `f0_factor`, 11 before)
+    let mut page = Host::new(13);
     let mut packets = Vec::new();
     for number in 1..=12u32 {
         let flags = if number == 12 {

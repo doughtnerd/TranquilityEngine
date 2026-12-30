@@ -69,13 +69,14 @@ function standInDevice() {
     queue: { label: "queue" },
     features: new Set(),
     // WebGPU's defaults; every GPUDevice says all of these: a bind group is held to the four of bindings (FX22, Q4), a
-    // buffer to its largest size (FX25, Q15), a layout to the textures a stage sees (CM4, S1)
+    // buffer to its largest size (FX25, Q15), a layout to the textures (CM4, S1) and the storage buffers (S4) a stage sees
     limits: {
       maxBufferSize: 268435456,
       maxTextureDimension2D: 8192,
       maxTextureDimension3D: 2048,
       maxSampledTexturesPerShaderStage: 16,
       maxStorageTexturesPerShaderStage: 4,
+      maxStorageBuffersPerShaderStage: 8,
       maxTextureArrayLayers: 256,
       maxUniformBufferBindingSize: 65536,
       maxStorageBufferBindingSize: 134217728,
@@ -467,18 +468,20 @@ test("a bind group the browser would find invalid is refused before the browser 
   }
 });
 
-test("a layout of more textures than the device lets a stage see is refused before the browser is asked (CM4, S1)", async () => {
-  for (const [most, status, some] of [
-    [1, Status.Ok, true],
-    [0, Status.Device, false],
+test("a layout of more textures or storage buffers than the device lets a stage see is refused before the browser is asked (CM4, S1 and S4)", async () => {
+  for (const [limit, most, status, some] of [
+    ["maxSampledTexturesPerShaderStage", 1, Status.Ok, true],
+    ["maxSampledTexturesPerShaderStage", 0, Status.Device, false],
+    ["maxStorageBuffersPerShaderStage", 8, Status.Ok, true],
+    ["maxStorageBuffersPerShaderStage", 0, Status.Device, false],
   ]) {
     page(new StandInGpu());
     const device = recordingDevice();
-    device.limits.maxSampledTexturesPerShaderStage = most;
+    device.limits[limit] = most;
     assert.equal(await attach(device), Status.Ok);
     memory().setUint32(wasm.args_ptr(), 0, true);
     wasm.pipeline_request(wasm.args_ptr(), 1);
-    assert.equal(wasm.execute(), status, `at most ${most} textures`);
+    assert.equal(wasm.execute(), status, `${limit} ${most}`);
     assert.equal(device.pipelines.length > 0, some);
   }
 });
