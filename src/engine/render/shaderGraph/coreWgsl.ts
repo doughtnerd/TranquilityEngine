@@ -21,8 +21,11 @@
  *   shadow casters have no view**: there the time, the target's size, the eye and the view matrix read zero.
  * - The screen's y derivative runs against Babylon's (its targets are drawn the other way up), so the tangent frame
  *   negates it, and the pixel's y runs up from the bottom, as Babylon's does.
- * - What the core cannot read yet reads zero and is a named problem: the main light (CM4), the 2D lights (D16), the
- *   vertex colour in the vertex stage (the slots' vertex context has none).
+ * - **The main light** (a Main Light node, a project's `uniforms.uMycoMainLight…`) is the first of the view's suns, in the
+ *   colour pass alone: the other templates bind no light. They read what a World with no directional light has, the
+ *   default sun, white, so an alpha that hangs on the main light is cut in the depth by that one.
+ * - What the core cannot read yet reads zero and is a named problem: the 2D lights (D16), the vertex colour in the
+ *   vertex stage (the slots' vertex context has none).
  */
 import { keywordConstantsWgsl } from "../../scene/shaderKeywords";
 import { ident, type CompiledUniform, type GraphLanguage, type WalkStage } from "./graphWalk";
@@ -115,8 +118,14 @@ const FRAME_VALUES_CORE: Record<FrameValue, string | null> = {
   lightDirection2D: null,
 };
 
+/** The way to the default sun, any length (`babylon/defaultRig.ts`, `DEFAULT_SUN_TOWARD`; the core's twin: `passes/lighting/lights.rs`). */
+const DEFAULT_SUN_WAY = "4.0, 10.0, -6.0";
+
 /** `scene` in the two scene templates, `caster` in the two shadow casters. */
 const byTemplate = (scene: string, caster: string): string => `#if defined(TEMPLATE_CASTER) || defined(TEMPLATE_LOCAL_CASTER)\n  ${caster}\n#else\n  ${scene}\n#endif`;
+
+/** `lit` in the colour pass where the World has a directional light, else `otherwise`. */
+const byMainLight = (lit: string, otherwise: string): string => `#if defined(TEMPLATE_COLOUR)\n  if (lighting.counts.y != 0u) {\n    return ${lit};\n  }\n#endif\n  return ${otherwise};`;
 
 /** Functions of the frame's values, by name: each is declared where the code calls it. */
 export const FRAME_FUNCTIONS: Readonly<Record<string, string>> = {
@@ -128,14 +137,17 @@ export const FRAME_FUNCTIONS: Readonly<Record<string, string>> = {
   mycoPixel: `fn mycoPixel(world: vec3f) -> vec2f {\n${byTemplate("let clip = view.view_projection * vec4f(world, 1.0);\n  return (clip.xy / clip.w * 0.5 + 0.5) * view.size;", "return vec2f(0.0);")}\n}`,
   // A kind that places the vertex itself (a crowd) has a matrix of its own (`render_shader::frame::KIND_WORLD`).
   mycoWorldMatrix: `fn mycoWorldMatrix(instance: u32) -> mat4x4f {\n#if defined(KIND_WORLD)\n  return kind_world();\n${byTemplate("return instances[instance].world;", "return worlds[instance];").replace("#if", "#elif")}\n}`,
+  // The way to the main light and its linear colour times its intensity, or the default sun's (`babylon/defaultRig.ts`).
+  mycoMainLightToward: `fn mycoMainLightToward() -> vec3f {\n${byMainLight("normalize(-lighting.suns[0].direction.xyz)", `normalize(vec3f(${DEFAULT_SUN_WAY}))`)}\n}`,
+  mycoMainLightRadiance: `fn mycoMainLightRadiance() -> vec3f {\n${byMainLight("lighting.suns[0].radiance.rgb", "vec3f(1.0)")}\n}`,
   // A zero vector (a mesh without normals, a caster's missing normal) stays zero.
   mycoFaceNormal: `fn mycoFaceNormal(n: vec3f) -> vec3f {\n  let length2 = dot(n, n);\n  return select(n * inverseSqrt(length2), vec3f(0.0), length2 == 0.0);\n}`,
 };
 
 const calls = (text: string, name: string): boolean => new RegExp(`\\b${name}\\s*\\(`).test(text);
 
-/** The core's text of a graph helper: the tangent frame's y derivative runs as Babylon's. */
-const coreHelper = (h: HelperName): string => (h === "tangentFrame" ? HELPERS_WGSL[h].replaceAll("dpdy(", "-dpdy(") : HELPERS_WGSL[h]);
+/** The core's text of a graph helper: the tangent frame's y derivative runs as Babylon's, the main light is read as the core has it. */
+const coreHelper = (h: HelperName): string => rewriteOldNames(h === "tangentFrame" ? HELPERS_WGSL[h].replaceAll("dpdy(", "-dpdy(") : HELPERS_WGSL[h]);
 
 /** What {@link projectCode} puts in a project's code by name. */
 const PLACED = new Set(["plugin", "mycoTime", "mycoResolution", ...OLD_NAME_PLACED]);
@@ -149,7 +161,7 @@ const ownAtModule = (name: string): boolean => !ASSET_ENTRIES.has(name) && name 
 /**
  * A project's own WGSL as the core's module can hold it.
  * - **The old renderer's names the core has** (the shared time and target size, the view matrix, the eye, a surface's
- *   world position and normal, the world matrix) are written as the core has them (`oldNames.ts`); the others stay, which
+ *   world position and normal, the world matrix, the main light) are written as the core has them (`oldNames.ts`); the others stay, which
  *   `graphPlacement.ts` refuses by them.
  * - **The properties** (`uniforms.<Name>`) are read where the composer declares them. A parameter or a local named
  *   `uniforms` is the function's own, as WGSL says.
@@ -201,7 +213,7 @@ const CORE_LANGUAGE: GraphLanguage = {
   uniformName: (index, property) => `uP${index}_${ident(property)}`,
   readUniform: (name) => `${VALUES}.${name}`,
   sample: sampleWgsl,
-  hasHelper: (h) => h !== "mainLight",
+  hasHelper: () => true,
   limitedIn: "the render core's frame yet",
 };
 
