@@ -154,3 +154,7 @@ owner's to open). Wanted back: every other failure by name.
   the patched (D11c), so differences under the decals there are expected.
 - **S3's own risk is the bind group on a real device** (20 bindings, 11 textures): any earlier fixture run again (`basic3d`,
   `shadows3d`) must give the picture it gave at `8bfeda5fb`, with no device error in the report.
+- **The environment on the core** (D13a): `environment3d`, `environmentexr3d` and `nolights3d` as above, and any fixture with lit
+  materials again, whose ambient light and reflections are there now. Wanted: the map turned by 0° and 90° alike on both arms;
+  the studio room's light alike in a World with no map; a load's first picture already lit by its map; no device error.
+  By eye in the editor: a lossless-WebP `.env` beside the same map as PNG.

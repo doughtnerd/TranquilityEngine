@@ -2659,3 +2659,17 @@ their own entries above.
   without its lightmap (R160's open question of phones). Nothing of it is seen on a GPU.
 - **D9a cut in two (2026-12-30):** the lights (D9a) and their shadows (D9s) touch different files, joined by one function
   (`local_shadows::record_of`). Wave 1 is D9a, D9s and LM side by side.
+- **CM4 D13a merged and wired, the wasm rebuilt (2026-12-30).** An `Environment`'s map, or the studio room, is filtered by
+  GGX into a cube of 256 texels a face and projected to nine harmonics, and every lit surface takes its light and its
+  reflection from them. Read: `.hdr`, `.exr` (ZIP, PIZ, PXR24), PNG and JPEG, `.env` (PNG and WebP), `.dds` (floats, DXT1, 3
+  and 5), cubemap assets; what Babylon refuses is refused by name. A load waits for the light
+  (`Diagnostics.environment_settled`, `ABI_VERSION` `0xedce452b`; worker protocol 19). A first map takes four frames, one in the
+  place of another some thirty with the old light meanwhile; the panorama's texture is let go after. Against a CPU oracle:
+  harmonics 2.5e-5, the filtered levels 2 %, the last 5 %. Reviewed line by line; no fault found. The batch: cargo
+  2,049 passed, 0 failed, 3 ignored; null device 57; node 563, 0 failed, 2 skipped; Vitest 1,816 passed, 1 failed:
+  `WorldPartition.test.ts`' allocation case ran out of its 20 s. The merge changes no engine file outside `render/core`; alone
+  the case takes 2 s and passed three times of three, beside six busy processes 7 to 11 s, four of four. The batch
+  now runs that file by itself. **Known:** the map is not drawn behind the World yet (scan row `skybox`, D12b); a World drawn in a worker does
+  not hold its load for the light (W2); the studio's key light stands on Babylon's side (K82, the owner's). Every lit
+  fixture's picture changes, towards Babylon's. Nothing of it is seen on a GPU.
+- **D11c and the kernels' spike SP1 started beside wave 1 (2026-12-30):** neither needs anything of it.
