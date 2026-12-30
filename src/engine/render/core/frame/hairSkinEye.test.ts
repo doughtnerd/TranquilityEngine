@@ -530,20 +530,24 @@ describe("the core frame's hair, skin and eye materials (task D18′)", () => {
   }, 120_000);
 });
 
-/** Every slot of Babylon's three plugins the lights, the profile's target and the cornea's coat are given in, and what the core says of each until CM4. */
-const REFUSED: readonly { model: "hair" | "skin" | "eye"; what: string; code: ShaderCode; says: RegExp }[] = [
-  { model: "hair", what: "the lobes' diffuse", code: { slot: "directDiffuse", wgsl: "return value;", reads: [] }, says: /`directDiffuse`.*CM4 \(D5b\)/ },
-  { model: "hair", what: "R, TT and TRT", code: { slot: "directSpecular", wgsl: "return value;", reads: [] }, says: /`directSpecular`.*CM4 \(D5b\)/ },
-  { model: "hair", what: "the environment's lobes", code: { slot: "irradiance", wgsl: "return value;", reads: [] }, says: /`irradiance`.*CM4 \(D5b\)/ },
-  { model: "skin", what: "the pre-integrated diffuse", code: { slot: "directDiffuse", wgsl: "return value;", reads: [] }, says: /`directDiffuse`.*CM4 \(D5b\)/ },
-  { model: "skin", what: "the second specular lobe", code: { slot: "directSpecular", wgsl: "return value;", reads: [] }, says: /`directSpecular`.*CM4 \(D5b\)/ },
-  { model: "skin", what: "the translucency's front", code: { slot: "translucencyFront", wgsl: "return value;", reads: [] }, says: /`translucencyFront`.*CM4 \(D5b\)/ },
-  { model: "skin", what: "the translucency's irradiance", code: { slot: "translucencyIrradiance", wgsl: "return value;", reads: [] }, says: /`translucencyIrradiance`.*CM4 \(D5b\)/ },
-  { model: "skin", what: "the diffuse the blur takes out", code: { slot: "finalDiffuse", wgsl: "return value;", reads: [] }, says: /`finalDiffuse`.*CM4 \(D5b\)/ },
+type Half = { model: "hair" | "skin" | "eye"; what: string; code: ShaderCode };
+/** The slots of Babylon's three plugins the lights are given in, which the core has points for since CM4's seam S3. */
+const TAKEN: readonly Half[] = [
+  { model: "hair", what: "the lobes' diffuse", code: { slot: "directDiffuse", wgsl: "", reads: [] } },
+  { model: "hair", what: "R, TT and TRT", code: { slot: "directSpecular", wgsl: "", reads: [] } },
+  { model: "hair", what: "the environment's lobes", code: { slot: "irradiance", wgsl: "", reads: [] } },
+  { model: "skin", what: "the pre-integrated diffuse", code: { slot: "directDiffuse", wgsl: "", reads: [] } },
+  { model: "skin", what: "the second specular lobe", code: { slot: "directSpecular", wgsl: "", reads: [] } },
+  { model: "skin", what: "the translucency's front", code: { slot: "translucencyFront", wgsl: "", reads: [] } },
+  { model: "skin", what: "the translucency's irradiance", code: { slot: "translucencyIrradiance", wgsl: "", reads: [] } },
+  { model: "skin", what: "the diffuse the blur takes out", code: { slot: "finalDiffuse", wgsl: "", reads: [] } },
+  { model: "eye", what: "the iris's caustic", code: { slot: "directDiffuse", wgsl: "", reads: [] } },
+  { model: "eye", what: "the coat's reflection", code: { slot: "clearcoatRadiance", wgsl: "", reads: [] } },
+];
+/** What of the plugins the core has no point for: the profile's target and the cornea's coat, and what it says of each. */
+const REFUSED: readonly (Half & { says: RegExp })[] = [
   { model: "skin", what: "the profile's target", code: { slot: "fragment.end", wgsl: "return;", reads: ["irradiance"] }, says: /`fragment\.end`.*`irradiance` is not in the slot's context/ },
-  { model: "eye", what: "the iris's caustic", code: { slot: "directDiffuse", wgsl: "return value;", reads: [] }, says: /`directDiffuse`.*CM4 \(D5b\)/ },
   { model: "eye", what: "the cornea's coat", code: { slot: "clearcoatNormal", wgsl: "return value;" }, says: /`clearcoatNormal`.*the layer's task/ },
-  { model: "eye", what: "the coat's reflection", code: { slot: "clearcoatRadiance", wgsl: "return value;", reads: [] }, says: /`clearcoatRadiance`.*CM4 \(D5b\)/ },
 ];
 
 /** The shader each model's rows are drawn with, as the resolver hands it to the core's registry. */
@@ -563,7 +567,7 @@ async function shadersDrawn(): Promise<Record<"hair" | "skin" | "eye", MaterialS
 }
 
 describe("the three models' shaders", () => {
-  it("register whole on the core, and each lighting half with them is refused by its slot's name until CM4", async () => {
+  it("register whole on the core, with code in the lights' slots too, and what the core has no point for is refused by its slot's name", async () => {
     const shaders = await shadersDrawn();
     surfaces.pop()!.dispose(); // a module holds one core
     const core = await CoreHost.create([], { device: "null", wholeFrame: true });
@@ -577,6 +581,11 @@ describe("the three models' shaders", () => {
     });
     expect(Object.values(shaders).map((s) => s.id)).toEqual([HAIR_SHADER, SKIN_SHADER, EYE_SHADER]);
     for (const shader of Object.values(shaders)) expect(registry.registerShader(shader), shader.name).toBe(true);
+    // the same shaders with the lights' code, each under a name and an id of its own
+    TAKEN.forEach(({ model, what, code }, i) => {
+      const shader = shaders[model];
+      expect(registry.registerShader({ ...shader, id: 40 + i, name: `${shader.name}-${i}`, code: [...shader.code, code] }), `${model}: ${what}`).toBe(true);
+    });
     expect(registry.refusals()).toBe(REFUSED.length);
   });
 
