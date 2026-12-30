@@ -909,11 +909,15 @@ export class CoreSurface implements RenderSurface {
     clock.frame = (clock.frame + 1) >>> 0;
     clock.dt = time.deltaTime;
     clock.time = time.time;
-    // The fade clock (K68), by the visibility service's rule (`visibility/service.ts`, which does not run on this
-    // path): the World's real time, so a crossfade takes its seconds paused and at any time scale, and a 60th of a
-    // second for a frame real time did not move in (a World drawn and not stepped). Here and not in a method, and an
-    // add in each arm, not one of a chosen value: a fraction handed across a call that is not inlined, or that meets
-    // another at a join, is a heap number a frame (`babylon/meshes.ts` and `CoreMemory.allocation.test.ts` found so).
+    // The fade clock (K68): the World's real time, so a crossfade takes its seconds paused and at any time scale, and
+    // a 60th of a second for a frame real time did not move in (a World drawn and not stepped). The surface's own,
+    // counted once a frame drawn. The visibility service (`visibility/service.ts`) runs beside it in a World with an
+    // `LODGroup` and has a clock of the same kind, but cannot give this one: its `tick` comes with each gather, not
+    // each frame, and adds the 60th only once a renderer selected a view of it, which nothing does on this path, so
+    // in a World that is not stepped it stands still.
+    // Here and not in a method, and an add in each arm, not one of a chosen value: a fraction handed across a call that
+    // is not inlined, or that meets another at a join, is a heap number a frame (`babylon/meshes.ts` and
+    // `CoreMemory.allocation.test.ts` found so).
     const real = time.realtimeSinceStartup;
     if (this.lastRealtime >= 0 && real > this.lastRealtime) clock.fade += real - this.lastRealtime;
     else clock.fade += 1 / 60;

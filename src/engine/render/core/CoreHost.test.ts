@@ -358,6 +358,19 @@ describe("the mesh writer", () => {
     expect(host.meshCommit(mesh)).toBe(true);
   }, 60_000);
 
+  it("a mesh freed while the core has no device (one lost, none attached yet) is held no more", async () => {
+    const host = await CoreHost.create([], { device: "null" });
+    made.push(host);
+    host.beginFrame(capacities({ meshes: 1 }), settings(1));
+    const mesh = host.alloc(MESH.id);
+    expect(host.meshAlloc(mesh, 36, 6, MESH_VERTEX_LAYOUT_POSITION)).not.toBe(0);
+    expect(host.diagnostics().meshesHeld).toBe(1);
+    host.meshFree(mesh);
+    host.free(MESH.id, mesh);
+    expect(host.attachNullDevice()).toBe(STATUS_OK);
+    expect(host.diagnostics().meshesHeld).toBe(0);
+  }, 60_000);
+
   // Task Q34: the export's own answers from the null build's device, which has the memory and says so at the next poll.
   it("says a mesh's memory is not vouched for until the device has answered, a frame later", async () => {
     const host = await CoreHost.create([], { device: "null" });

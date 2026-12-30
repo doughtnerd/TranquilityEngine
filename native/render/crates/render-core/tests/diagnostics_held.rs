@@ -20,6 +20,52 @@ fn held(host: &mut Host) -> [u32; 2] {
     [record.meshes_held, record.textures_live]
 }
 
+/// The host frees what it no longer needs whether or not the core has a device then (one lost, the next not attached
+/// yet): what it frees is held no more, and the next device finds the count right.
+#[test]
+fn a_mesh_or_a_texture_freed_while_there_is_no_device_is_held_no_more() {
+    const LAYOUT: u16 = mesh_vertex_layout::POSITION_NORMAL_UV;
+    let (mut host, mut device) = (Host::new(), Watched::new());
+    host.begin();
+    let meshes = [host.cube(&mut device), host.cube(&mut device)];
+    let mut texture = |host: &mut Host| {
+        let context = &mut host.core.gpu.context;
+        context.texture_alloc(Some(&mut device), [4, 4, 1], texture_format::RGBA8_SRGB, 1)
+    };
+    let textures = [texture(&mut host), texture(&mut host)];
+    assert_eq!(held(&mut host), [2, 2]);
+    drop(device);
+
+    // the committed mesh, whose buffers went with the device; a handle of another generation, or a second free, none
+    assert!(!host.core.passes.mesh_forget(meshes[0] ^ (1 << 20)));
+    assert!(host.core.passes.mesh_forget(meshes[0]));
+    assert!(!host.core.passes.mesh_forget(meshes[0]));
+    let context = &mut host.core.gpu.context;
+    assert_eq!(context.texture_free(None::<&mut Watched>, textures[0]), Status::Ok);
+    assert_eq!(context.texture_free(None::<&mut Watched>, textures[0]), Status::BadArgument);
+    assert_eq!(held(&mut host), [1, 1]);
+    // one allocated and not committed, in the freed row
+    let staged = passes::mesh_alloc(&mut host.core.passes, meshes[0], 24 * 32, 36 * 2, u32::from(LAYOUT));
+    assert!(!staged.is_null());
+    assert_eq!(held(&mut host), [2, 1]);
+    // a commit with no device gives back the staged room alone: the mesh is still the host's to free
+    assert!(host.core.passes.mesh_unstage(meshes[0]));
+    assert_eq!(held(&mut host), [2, 1]);
+    assert!(host.core.passes.mesh_forget(meshes[0]));
+    assert_eq!(held(&mut host), [1, 1]);
+
+    // the next device: what is left is what was not freed, and it is freed as ever
+    let mut next = Watched::new();
+    let again = host.cube(&mut next);
+    assert_eq!(held(&mut host), [2, 1]);
+    for mesh in [meshes[1], again] {
+        assert!(host.core.passes.mesh_free(&mut next, mesh));
+    }
+    let context = &mut host.core.gpu.context;
+    assert_eq!(context.texture_free(Some(&mut next), textures[1]), Status::Ok);
+    assert_eq!(held(&mut host), [0, 0]);
+}
+
 #[test]
 fn the_meshes_and_textures_the_core_holds_are_counted_and_a_free_takes_one_off() {
     const LAYOUT: u16 = mesh_vertex_layout::POSITION_NORMAL_UV;

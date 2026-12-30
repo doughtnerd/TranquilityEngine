@@ -736,15 +736,15 @@ fn diagnostics_buffers(out: &mut [u8], live: u32) {
 }
 
 /// `mesh_free(mesh) -> u32` (A2; task D24): mesh row `mesh`'s geometry given back (its buffers into the core's arena,
-/// or with no device the room `mesh_alloc` made) and its CPU copy for the queries, for a mesh row the host frees. 1
-/// when the core held anything for
-/// that handle, else 0. Between frames, as `mesh_commit`.
+/// or with no device forgotten, as they died with theirs; the room `mesh_alloc` made) and its CPU copy for the queries,
+/// for a mesh row the host frees. The core holds it no more, with a device or without (`Diagnostics.meshes_held`). 1
+/// when the core held anything for that handle, else 0. Between frames, as `mesh_commit`.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn mesh_free(mesh: u32) -> u32 {
     with(0, |i| {
         let freed = match i.device.device_mut() {
             Some(device) => i.core.passes.mesh_free(device, mesh),
-            None => i.core.passes.mesh_unstage(mesh),
+            None => i.core.passes.mesh_forget(mesh),
         };
         // the queries' copy and remembered room for the handle go too, as the page's `mesh_free` (F-A)
         let forgotten = exports::queries::mesh_freed(mesh);

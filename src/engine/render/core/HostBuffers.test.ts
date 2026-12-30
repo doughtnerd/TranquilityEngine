@@ -44,6 +44,28 @@ function drained(buffers: HostBuffers): Answer[] {
 const RW = BUFFER_USAGE.COPY_SRC | BUFFER_USAGE.COPY_DST;
 
 describe("the host's buffers and readbacks over the null device (S0b)", () => {
+  // (the meshes' half of the same: `CoreHost.test.ts`; the textures': `render-core/tests/diagnostics_held.rs`)
+  it("counts the buffers of the device it has: none with no device, and a free that comes after its device went takes none off", async () => {
+    const host = await nullHost();
+    const buffers = new HostBuffers(host);
+    const live = (): number => host.diagnostics().buffersLive;
+    expect([buffers.alloc(64, RW), live()], "no device: no buffer").toEqual([0, 0]);
+    expect(host.attachNullDevice()).toBe(STATUS_OK);
+    const old = [buffers.alloc(64, RW), buffers.alloc(64, RW)];
+    expect(live()).toBe(2);
+    expect(buffers.free(old[0]!)).toBe(STATUS_OK);
+    expect(live()).toBe(1);
+    // another device: the last one's buffer died with it, freed or not
+    expect(host.attachNullDevice()).toBe(STATUS_OK);
+    expect(live()).toBe(0);
+    const now = buffers.alloc(64, RW);
+    expect(live()).toBe(1);
+    expect(buffers.free(old[1]!)).toBe(STATUS_BAD_ARGUMENT);
+    expect(live(), "the late free is not of this device's buffer").toBe(1);
+    expect(buffers.free(now)).toBe(STATUS_OK);
+    expect(live()).toBe(0);
+  });
+
   it("asks for a buffer's bytes in one frame and is handed them by a later frame's drain", async () => {
     const host = await nullHost();
     expect(host.attachNullDevice()).toBe(STATUS_OK);

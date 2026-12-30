@@ -273,6 +273,61 @@ fn a_request_with_no_room_is_refused_and_asking_again_after_the_reserve_asks_eac
 }
 
 #[test]
+fn a_key_a_pass_asked_for_with_no_room_is_pending_until_it_is_made() {
+    let most = pipeline::KEY_ROOM as u32;
+    let source = Source::of(1..=most + 1);
+    let mut device = NullDevice::new();
+    let mut stages = Stages::new();
+    for key in 1..=most {
+        assert_ne!(stages.pipeline.pipelines.request(key, NO_SLOT), NO_SLOT);
+    }
+    let settle = |stages: &mut Stages, device: &mut NullDevice| {
+        for _ in 0..most {
+            if stages.frame(device, &source).drained {
+                break;
+            }
+        }
+        *stages.pipeline.pipelines.stats()
+    };
+    assert_eq!(settle(&mut stages, &mut device), [0, most, 0]);
+    // what a host that waits for the frame's pipelines reads: whether nothing is pending, and the drain
+    let settled = |stages: &Stages| {
+        (
+            stages.pipeline.pipelines.stats()[0] == 0,
+            pipeline::warm_progress(&stages.pipeline).drained,
+        )
+    };
+    assert_eq!(settled(&stages), (true, true));
+
+    // one key more, asked for by two draws of a frame that has no room for it: nothing else is left to make, and that
+    // key is, before the frame's service, after it, and once the next frame has made the room, until it is asked again
+    let one_more = most + 1;
+    for _ in 0..2 {
+        assert_eq!(stages.pipeline.pipelines.request(one_more, NO_SLOT), NO_SLOT);
+    }
+    assert_eq!(settled(&stages), (false, false), "asked, no room");
+    assert_eq!(stages.pipeline.pipelines.stats(), &[1, most, 0]);
+    pipeline::service(
+        &mut stages.pipeline,
+        &mut stages.gpu.context,
+        &mut stages.frame,
+        &mut device,
+        &source,
+    )
+    .expect("the device is not lost");
+    assert_eq!(settled(&stages), (false, false), "after the frame that asked");
+    let reserved = pipeline::reserve(&mut stages.pipeline, &Capacities::default());
+    assert_eq!(reserved, Status::Ok);
+    assert_eq!(settled(&stages), (false, false), "room made, not asked again yet");
+    pipeline::run(&mut stages.pipeline, &mut stages.frame);
+    assert_eq!(settled(&stages), (false, false), "the next frame planned");
+    assert_ne!(stages.pipeline.pipelines.request(one_more, NO_SLOT), NO_SLOT);
+    assert_eq!(stages.pipeline.pipelines.stats(), &[1, most, 0]);
+    assert_eq!(settle(&mut stages, &mut device), [0, one_more, 0]);
+    assert_eq!(settled(&stages), (true, true));
+}
+
+#[test]
 fn a_new_device_asks_for_the_warm_up_again_and_drains_it_again() {
     let source = Source::of([1, 2]);
     let mut stages = Stages::new();
