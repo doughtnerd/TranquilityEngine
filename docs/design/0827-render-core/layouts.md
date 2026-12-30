@@ -5258,7 +5258,9 @@ the survey names one, and the source has none. Every camera draws every decal, a
 shows, then for each target set with one the boxes (`decals.db0` to `db3`), the packed texel (`decals.packed`) and the
 patched `decals.normal`, `decals.reflectivity` and `decals.albedo`. It draws a row that is `LIVE` and `ENABLED`, whose
 `color` has an alpha above 0 and whose `material` is 0 or a row the core can draw (`CORE_COMPOSES`, no registered
-shader). It does not draw `DECAL_BLEND_ADDITIVE`, which adds light after the surface is lit: F23's. A view shows no decal when the pass row's layers hold
+shader). Its material's texture gives coverage by its alpha, but for a row whose
+`surface` is `MATERIAL_SURFACE_OPAQUE`, which covers the box; the red of its metal and roughness texture is ambient
+occlusion where the row has `MASK_OCCLUSION`. It does not draw `DECAL_BLEND_ADDITIVE`, which adds light after the surface is lit: F23's. A view shows no decal when the pass row's layers hold
 none of the 28 a World uses (`decals.ts`' `DECAL_LAYERS`). The shader's own records (192 bytes a decal, 208 a view)
 are `decals/record.rs`' and `shaders/kinds/decals_draw.wgsl`'s, no part of the layout.
 
