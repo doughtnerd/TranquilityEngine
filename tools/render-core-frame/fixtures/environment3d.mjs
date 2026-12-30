@@ -9,7 +9,7 @@
 // Babylon's own readers and works out what the balls show.
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cameraNode, clamp01, command, deg, differencesOf, dot, filesOf, meshNode, noDefaultLights, node, outOfFrame, projectFile, r3, readScene } from "./lighting.mjs";
+import { cameraNode, clamp01, command, deg, differencesOf, dot, filesOf, hdrFile, meshNode, noDefaultLights, node, outOfFrame, projectFile, r3, readScene } from "./lighting.mjs";
 
 /** The two fixtures: the folder, and the map its Environment names. */
 export const VARIANTS = Object.freeze({
@@ -55,30 +55,6 @@ export function rgbe({ width, height } = MAP) {
     }
   }
   return out;
-}
-
-/** A Radiance .hdr file of `texels`: scan lines from the top, each channel of a line packed by runs. */
-export function hdrFile(texels, { width, height } = MAP) {
-  const parts = [Buffer.from(`#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y ${height} +X ${width}\n`, "latin1")];
-  for (let y = 0; y < height; y++) {
-    parts.push(Buffer.from([2, 2, width >> 8, width & 255]));
-    for (let c = 0; c < 4; c++) {
-      const line = Array.from({ length: width }, (_, x) => texels[(y * width + x) * 4 + c]), out = [];
-      for (let x = 0; x < width; ) {
-        const run = (from) => { let n = 1; while (n < 127 && line[from + n] === line[from]) n++; return n; };
-        let n = run(x);
-        if (n >= 4) out.push(128 + n, line[x]);
-        else {
-          n = 0;
-          while (n < 128 && x + n < width && run(x + n) < 4) n++;
-          out.push(n, ...line.slice(x, x + n));
-        }
-        x += n;
-      }
-      parts.push(Buffer.from(out));
-    }
-  }
-  return Buffer.concat(parts);
 }
 
 /** The half float of a value 11 bits hold (every RGBE texel is one): 0, or 2^-14 to 65504. */
@@ -139,7 +115,7 @@ export const files = (variant) => {
       meshNode({ name: "floor", mesh: "plane", material: "floor", position: [0, 0, 1.5], scale: [0.9, 1, 0.45] }),
     ],
     materials: Object.fromEntries([["floor", { color: "#a0a0a0", roughness: 1, metalness: 0 }], ...METALLIC.flatMap((metalness, m) => ROUGHNESS.map((roughness, r) => [ballMaterial(m, r), { color: "#d8b070", roughness, metalness }]))]),
-    more: { [map]: map.endsWith(".hdr") ? hdrFile(texels) : exrFile(texels) },
+    more: { [map]: map.endsWith(".hdr") ? hdrFile(texels, MAP) : exrFile(texels) },
   });
 };
 

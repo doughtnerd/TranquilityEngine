@@ -61,6 +61,42 @@ export const cameraNode = (camera = CAMERA, post = {}) => node("camera", [{ type
 /** No image-based light: an Environment with no map at intensity 0 turns the studio room off (basic3d's README). */
 export const noEnvironment = () => node("environment", [{ type: "engine.Environment", data: { map: "", intensity: 0, skybox: false } }]);
 
+/** A Radiance .hdr file of `texels`: scan lines from the top, each channel of a line packed by runs. */
+export function hdrFile(texels, { width, height }) {
+  const parts = [Buffer.from(`#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y ${height} +X ${width}\n`, "latin1")];
+  for (let y = 0; y < height; y++) {
+    parts.push(Buffer.from([2, 2, width >> 8, width & 255]));
+    for (let c = 0; c < 4; c++) {
+      const line = Array.from({ length: width }, (_, x) => texels[(y * width + x) * 4 + c]), out = [];
+      for (let x = 0; x < width; ) {
+        const run = (from) => { let n = 1; while (n < 127 && line[from + n] === line[from]) n++; return n; };
+        let n = run(x);
+        if (n >= 4) out.push(128 + n, line[x]);
+        else {
+          n = 0;
+          while (n < 128 && x + n < width && run(x + n) < 4) n++;
+          out.push(n, ...line.slice(x, x + n));
+        }
+        x += n;
+      }
+      parts.push(Buffer.from(out));
+    }
+  }
+  return Buffer.concat(parts);
+}
+
+/** The black map `darkEnvironment` names, and its file. */
+const DARK_MAP = "env/black.hdr";
+export const darkMap = () => ({ [DARK_MAP]: hdrFile(new Uint8Array(16 * 8 * 4), { width: 16, height: 8 }) });
+
+/**
+ * An Environment that gives no light but keeps its intensity of 1: a black map. Babylon multiplies what a reflection
+ * probe or a planar mirror shows by the Environment's intensity (its material's `vLightingIntensity.z` is the scene's
+ * `environmentIntensity` times the probe's), so under `noEnvironment` every mirror is black, and with no map it shows
+ * 0.4 of its picture (the studio room's share). A scene of probes or mirrors takes this one, and `darkMap`'s file.
+ */
+export const darkEnvironment = () => node("environment", [{ type: "engine.Environment", data: { map: `asset:${DARK_MAP}`, intensity: 1, skybox: false } }]);
+
 /**
  * A Light that lights nothing (1 m of range, 50 m under the floor), for a scene lit by something else alone: a World
  * with no Light gets the default rig's sun and ambient light (ADR 0277), which one Light of any kind turns off.
@@ -275,6 +311,9 @@ export function irradiance(light, hit) {
   return light.linear.map((c) => c * k);
 }
 
+/** The way the ray `d` leaves a surface that faces `n`. */
+export const mirrored = (d, n) => add(d, scale(n, -2 * dot(d, n)));
+
 /** Whether something that casts stands between `hit` and the light. */
 export function inShadow(scene, light, hit) {
   const d = toLight(light, hit.point), to = light.type === "directional" ? Infinity : length(sub(light.position, hit.point));
@@ -288,8 +327,8 @@ export const albedo = (hit) => hexLinear(hit.object.material.color ?? "#ffffff")
 export function radiance(scene, hit, { lights = scene.lights.filter((l) => l.type !== "ambient" && l.type !== "area"), shadows = false } = {}) {
   let sum = [0, 0, 0];
   for (const l of lights) if (!(shadows && l.castShadows && hit.object.receives && inShadow(scene, l, hit))) sum = add(sum, irradiance(l, hit));
-  const a = albedo(hit);
-  return sum.map((c, i) => (c * a[i]) / Math.PI);
+  const a = albedo(hit), rest = 1 - (hit.object.material.metalness ?? 0); // a metal scatters nothing
+  return sum.map((c, i) => (c * a[i] * rest) / Math.PI);
 }
 
 // --- the engine's own reading --------------------------------------------------------------------------------------------

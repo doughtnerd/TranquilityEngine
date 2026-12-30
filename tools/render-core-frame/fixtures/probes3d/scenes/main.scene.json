@@ -1,0 +1,511 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.5,
+              -8
+            ],
+            "rotation": [
+              0.1045285,
+              0,
+              0,
+              0.9945219
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "asset:env/black.hdr",
+            "intensity": 1,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "red-probe",
+      "name": "red-probe",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2,
+              1.5,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.ReflectionProbe",
+          "data": {
+            "intensity": 1,
+            "refresh": "onLoad",
+            "blendDistance": 1,
+            "size": [
+              5,
+              3,
+              6
+            ],
+            "boxProjection": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "blue-probe",
+      "name": "blue-probe",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.8,
+              1.5,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.ReflectionProbe",
+          "data": {
+            "intensity": 1,
+            "refresh": "onLoad",
+            "blendDistance": 1,
+            "size": [
+              4.6,
+              3,
+              6
+            ],
+            "boxProjection": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "red-lamp",
+      "name": "red-lamp",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2,
+              2.7,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 7,
+            "range": 9
+          }
+        }
+      ]
+    },
+    {
+      "id": "blue-lamp",
+      "name": "blue-lamp",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.8,
+              2.7,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "intensity": 7,
+            "range": 9
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "scale": [
+              3,
+              1,
+              3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/stone.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "red-wall",
+      "name": "red-wall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4.6,
+              1.5,
+              1
+            ],
+            "scale": [
+              0.2,
+              3,
+              6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/red.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "blue-wall",
+      "name": "blue-wall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4.2,
+              1.5,
+              1
+            ],
+            "scale": [
+              0.2,
+              3,
+              6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/blue.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "back-left",
+      "name": "back-left",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.25,
+              1.5,
+              4.1
+            ],
+            "scale": [
+              4.5,
+              3,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/orange.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "back-right",
+      "name": "back-right",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.05,
+              1.5,
+              4.1
+            ],
+            "scale": [
+              4.1,
+              3,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/cyan.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "post",
+      "name": "post",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.4,
+              1,
+              2.9
+            ],
+            "scale": [
+              0.3,
+              2,
+              0.3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "red-ball",
+      "name": "red-ball",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.4,
+              0.7,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/mirror.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "middle-ball",
+      "name": "middle-ball",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.7,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/mirror.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "blue-ball",
+      "name": "blue-ball",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.1,
+              0.7,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/mirror.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rough-ball",
+      "name": "rough-ball",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.5,
+              0.55,
+              2.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/satin.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "outside-ball",
+      "name": "outside-ball",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.9,
+              0.4,
+              -3
+            ],
+            "scale": [
+              0.7,
+              0.7,
+              0.7
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/mirror.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "bar",
+      "name": "bar",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.2,
+              0.15,
+              -1.3
+            ],
+            "scale": [
+              6.4,
+              0.3,
+              0.3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/mirror.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}
