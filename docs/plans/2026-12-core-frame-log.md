@@ -2619,3 +2619,5 @@ their own entries above.
   `master`.
 - **CM4 begins in the cloud (2026-12-30, the owner's word: "other work overnight"):** two read-only surveys at
   `8bfeda5fb` (the core's side; what Babylon does today) before the waves are cut. `master` is not moved.
+- **CM4 cut (2026-12-30):** [the plan](2026-12-core-frame-cm4.md), rulings R158 to R168, from two surveys. The seam's
+  reason: the colour pass's fragment stage has 2 textures and 1 sampler left at WebGPU's floor, and lighting needs 11.

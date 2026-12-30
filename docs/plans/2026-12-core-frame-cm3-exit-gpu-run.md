@@ -136,3 +136,11 @@ npx playwright test --project=chromium --project=chromium-slow tests/e2e/render-
 `npm test`: known before it runs, `babylon/coreCascades.test.ts` "allocates nothing in a steady frame…"
 failed three of three here on 2026-12-28 (a real allocation in the mixed mode's host, which goes at CM4; the
 owner's to open). Wanted back: every other failure by name.
+
+## 7. Two readings for CM4, when the laptop is next there
+
+- **The adapter's limits** (R160): open `chrome://gpu` or `edge://gpu`, or run in a page's console
+  `(await navigator.gpu.requestAdapter()).limits`: wanted back `maxSampledTexturesPerShaderStage`,
+  `maxSamplersPerShaderStage`, `maxStorageBuffersPerShaderStage`, `maxStorageTexturesPerShaderStage`, and `features`.
+- **K78:** `clusters3d` on a copy of its export whose High tier has `clusterPixelError` 0.25, Babylon's arm alone. If the
+  ridge's dark area shrinks, the virtual maps' casters are cut too coarsely for the page they are drawn into.
