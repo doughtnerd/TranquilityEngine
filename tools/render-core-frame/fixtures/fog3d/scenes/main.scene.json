@@ -1,0 +1,1151 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.8,
+              0
+            ],
+            "rotation": [
+              0.0436194,
+              0,
+              0,
+              0.9990482
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55,
+            "far": 300,
+            "backgroundColor": [
+              0.05,
+              0.1,
+              0.3,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fog-linear",
+      "name": "fog-linear",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Fog",
+          "data": {
+            "mode": "linear",
+            "color": [
+              0.45,
+              0.6,
+              0.85,
+              1
+            ],
+            "near": 5,
+            "far": 45
+          }
+        },
+        {
+          "type": "fixture.AtYaw",
+          "data": {
+            "yaws": [
+              0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "fog-exponential",
+      "name": "fog-exponential",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Fog",
+          "data": {
+            "mode": "exponential",
+            "color": [
+              0.45,
+              0.6,
+              0.85,
+              1
+            ],
+            "density": 0.045,
+            "affectsSkybox": true,
+            "skyboxFog": 0.7
+          }
+        },
+        {
+          "type": "fixture.AtYaw",
+          "data": {
+            "yaws": [
+              90,
+              -90
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "fog-height",
+      "name": "fog-height",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Fog",
+          "data": {
+            "mode": "none",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "colorMode": "lit",
+            "heightFog": true,
+            "heightFogDensity": 0.12,
+            "heightFogBase": 0,
+            "heightFogFalloff": 0.7,
+            "anisotropy": 0.5
+          }
+        },
+        {
+          "type": "fixture.AtYaw",
+          "data": {
+            "yaws": [
+              180
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "volume-round",
+      "name": "volume-round",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.4,
+              1.6,
+              -7
+            ]
+          }
+        },
+        {
+          "type": "engine.FogVolume",
+          "data": {
+            "density": 0.9,
+            "color": [
+              1,
+              0.35,
+              0.25,
+              1
+            ],
+            "falloff": 1,
+            "radius": 1.6
+          }
+        },
+        {
+          "type": "fixture.AtYaw",
+          "data": {
+            "yaws": [
+              180
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "volume-flat",
+      "name": "volume-flat",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4,
+              0.5,
+              -14
+            ],
+            "rotation": [
+              0,
+              0.258819,
+              0,
+              0.9659258
+            ],
+            "scale": [
+              5,
+              1,
+              3
+            ]
+          }
+        },
+        {
+          "type": "engine.FogVolume",
+          "data": {
+            "density": 0.35,
+            "color": [
+              0.3,
+              1,
+              0.45,
+              1
+            ],
+            "falloff": 0,
+            "radius": 1
+          }
+        },
+        {
+          "type": "fixture.AtYaw",
+          "data": {
+            "yaws": [
+              180
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "indoor",
+      "name": "indoor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.8,
+              0
+            ]
+          }
+        },
+        {
+          "type": "engine.IndoorFog",
+          "data": {
+            "size": [
+              8,
+              4,
+              8
+            ],
+            "factor": 0.1,
+            "blendDistance": 2.5
+          }
+        },
+        {
+          "type": "fixture.AtYaw",
+          "data": {
+            "yaws": [
+              -90
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "rotation": [
+              0.2948366,
+              0.2681646,
+              -0.0865941,
+              0.9130502
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "color": [
+              1,
+              0.92,
+              0.8,
+              1
+            ],
+            "intensity": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "scale": [
+              40,
+              1,
+              40
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/stone.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "linear-block-1",
+      "name": "linear-block-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.2,
+              0.5,
+              5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/dark.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "linear-block-2",
+      "name": "linear-block-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.4,
+              0.8,
+              10
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "linear-block-3",
+      "name": "linear-block-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.8,
+              1.3,
+              18
+            ],
+            "scale": [
+              2.6,
+              2.6,
+              2.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/dark.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "linear-block-4",
+      "name": "linear-block-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -7,
+              2.5,
+              30
+            ],
+            "scale": [
+              5,
+              5,
+              5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "linear-block-5",
+      "name": "linear-block-5",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              9,
+              3.5,
+              42
+            ],
+            "scale": [
+              7,
+              7,
+              7
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/dark.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "linear-pane",
+      "name": "linear-pane",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.6,
+              1.4,
+              12
+            ],
+            "scale": [
+              2.4,
+              1.6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/glass.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "exponential-block-1",
+      "name": "exponential-block-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5,
+              0.5,
+              -2.2
+            ],
+            "rotation": [
+              0,
+              0.7071068,
+              0,
+              0.7071068
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/dark.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "exponential-block-2",
+      "name": "exponential-block-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              10,
+              0.8,
+              1.4
+            ],
+            "rotation": [
+              0,
+              0.7071068,
+              0,
+              0.7071068
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "exponential-block-3",
+      "name": "exponential-block-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              18,
+              1.3,
+              -1.8
+            ],
+            "rotation": [
+              0,
+              0.7071068,
+              0,
+              0.7071068
+            ],
+            "scale": [
+              2.6,
+              2.6,
+              2.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/dark.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "exponential-block-4",
+      "name": "exponential-block-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              30,
+              2.5,
+              7
+            ],
+            "rotation": [
+              0,
+              0.7071068,
+              0,
+              0.7071068
+            ],
+            "scale": [
+              5,
+              5,
+              5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "exponential-block-5",
+      "name": "exponential-block-5",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              42,
+              3.5,
+              -9
+            ],
+            "rotation": [
+              0,
+              0.7071068,
+              0,
+              0.7071068
+            ],
+            "scale": [
+              7,
+              7,
+              7
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/dark.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "exponential-pane",
+      "name": "exponential-pane",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              12,
+              1.4,
+              -2.6
+            ],
+            "rotation": [
+              0,
+              0.7071068,
+              0,
+              0.7071068
+            ],
+            "scale": [
+              2.4,
+              1.6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/glass.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "height-block-1",
+      "name": "height-block-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.2,
+              0.5,
+              -5
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/dark.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "height-block-2",
+      "name": "height-block-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.4,
+              0.8,
+              -10
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "height-block-3",
+      "name": "height-block-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.8,
+              1.3,
+              -18
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              2.6,
+              2.6,
+              2.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/dark.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "height-block-4",
+      "name": "height-block-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              7,
+              2.5,
+              -30
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              5,
+              5,
+              5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "height-block-5",
+      "name": "height-block-5",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -9,
+              3.5,
+              -42
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              7,
+              7,
+              7
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/dark.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "height-pane",
+      "name": "height-pane",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.6,
+              1.4,
+              -12
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              2.4,
+              1.6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/glass.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "indoor-block-1",
+      "name": "indoor-block-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -5,
+              0.5,
+              2.2
+            ],
+            "rotation": [
+              0,
+              -0.7071068,
+              0,
+              0.7071068
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/dark.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "indoor-block-2",
+      "name": "indoor-block-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -10,
+              0.8,
+              -1.4
+            ],
+            "rotation": [
+              0,
+              -0.7071068,
+              0,
+              0.7071068
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "indoor-block-3",
+      "name": "indoor-block-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -18,
+              1.3,
+              1.8
+            ],
+            "rotation": [
+              0,
+              -0.7071068,
+              0,
+              0.7071068
+            ],
+            "scale": [
+              2.6,
+              2.6,
+              2.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/dark.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "indoor-block-4",
+      "name": "indoor-block-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -30,
+              2.5,
+              -7
+            ],
+            "rotation": [
+              0,
+              -0.7071068,
+              0,
+              0.7071068
+            ],
+            "scale": [
+              5,
+              5,
+              5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "indoor-block-5",
+      "name": "indoor-block-5",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -42,
+              3.5,
+              9
+            ],
+            "rotation": [
+              0,
+              -0.7071068,
+              0,
+              0.7071068
+            ],
+            "scale": [
+              7,
+              7,
+              7
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/dark.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "indoor-pane",
+      "name": "indoor-pane",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -12,
+              1.4,
+              2.6
+            ],
+            "rotation": [
+              0,
+              -0.7071068,
+              0,
+              0.7071068
+            ],
+            "scale": [
+              2.4,
+              1.6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/glass.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}

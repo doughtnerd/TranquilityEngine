@@ -68,6 +68,7 @@ export const FIXTURES = Object.freeze({
   probes3d: Object.freeze({ readme: "two reflection probes whose boxes overlap (H8)", sets: ["colour"], tier: "Probes", kind: null }),
   planar3d: Object.freeze({ readme: "a mirror floor and a mirror on the wall (H8)", sets: ["colour"], tier: "Planar", kind: null }),
   occlusion3d: Object.freeze({ readme: "ambient occlusion and contact shadows, kept on by a script (H8)", sets: ["colour"], tier: "Occlusion", kind: null }),
+  fog3d: Object.freeze({ readme: "each kind of analytic fog, a direction each, set by a script (H8)", sets: ["colour"], stations: ["scene", "yaw90", "yaw180", "yaw-90"], kind: null }),
 });
 
 /**
