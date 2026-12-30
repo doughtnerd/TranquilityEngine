@@ -4,8 +4,8 @@
 //! `execute`. Allocates nothing on the core's heap: every column was reserved.
 
 use render_device::{
-    buffer_usage, sample_count_valid, texture_usage, ColorAttachment, DepthAttachment, Device,
-    TextureDimension, TextureFormat, TextureViewDimension, TextureViewId,
+    buffer_usage, sample_count_valid, texture_usage, textures, ColorAttachment, DepthAttachment,
+    Device, TextureDesc, TextureDimension, TextureViewDimension, TextureViewId,
 };
 
 use super::declare::{Access, Lifetime, Size, Subresource, MAX_VIEWS, PASS_VIEW};
@@ -94,20 +94,48 @@ pub(crate) struct Compiled {
     pub samples: u32,
 }
 
-/// Whether `format` is a depth format (a depth attachment's; a colour attachment's otherwise).
-pub(crate) const fn is_depth(format: TextureFormat) -> bool {
-    matches!(
-        format,
-        TextureFormat::Depth16Unorm
-            | TextureFormat::Depth24Plus
-            | TextureFormat::Depth24PlusStencil8
-            | TextureFormat::Depth32Float
-    )
-}
-
 /// The width and height of level `mip` of a texture of `spec`: an attachment's size.
 fn level_size(spec: &TextureSpec, mip: u32) -> [u32; 2] {
     [spec.width, spec.height].map(|side| side.checked_shr(mip).unwrap_or(0).max(1))
+}
+
+/// The layers of a texture of `spec`, as a part of it counts them: a volume has one, whatever its depth.
+fn layers_of(spec: &TextureSpec) -> u32 {
+    match spec.dimension {
+        TextureDimension::D2 => spec.depth_or_layers,
+        TextureDimension::D3 => 1,
+    }
+}
+
+/// Whether a texture of `spec` can be seen as `dimension` over `layers` of its layers (`None`: as its own shape):
+/// WebGPU's rules for a view, a volume's a volume and a cube's faces square.
+fn shaped(spec: &TextureSpec, dimension: Option<TextureViewDimension>, layers: u32) -> bool {
+    let volume = spec.dimension == TextureDimension::D3;
+    let square = spec.width == spec.height;
+    match dimension {
+        None => true,
+        Some(TextureViewDimension::D3) => volume,
+        Some(_) if volume => false,
+        Some(TextureViewDimension::D2) => layers == 1,
+        Some(TextureViewDimension::D2Array) => true,
+        Some(TextureViewDimension::Cube) => layers == 6 && square,
+        Some(TextureViewDimension::CubeArray) => layers % 6 == 0 && square,
+    }
+}
+
+/// A texture of `spec` as the device's rules read it (which none of them does by its label).
+fn description(spec: &TextureSpec) -> TextureDesc<'static> {
+    TextureDesc {
+        label: "",
+        width: spec.width,
+        height: spec.height,
+        depth_or_layers: spec.depth_or_layers,
+        mip_levels: spec.mip_levels,
+        samples: spec.samples,
+        dimension: spec.dimension,
+        format: spec.format,
+        usage: spec.usage,
+    }
 }
 
 /// Whether a texture made as `held` serves a resource of `spec`: the same in all but usage, and its usage holds every
@@ -210,7 +238,7 @@ impl GraphState {
                 depth_or_layers: decl.layers,
                 mip_levels: decl.mips,
                 samples: decl.samples,
-                dimension: TextureDimension::D2,
+                dimension: decl.dimension,
                 format: decl.format,
                 usage: decl.usage,
             });
@@ -282,22 +310,26 @@ impl GraphState {
                 let lifetime = self.resources[at].lifetime();
                 let written = self.written[at];
                 // the part it uses: inside the texture, of a shape its view can have, one layer of one level for an
-                // attachment (so not the whole of an array or a mip chain either), one level for a copy
-                if !part.is_whole() || access.access.attaches() {
+                // attachment (so not the whole of an array or a mip chain either, and no slice of a volume), one level
+                // that is no cube for a storage texture, one level for a copy
+                let stored = !is_buffer && access.access.stores();
+                if !part.is_whole() || access.access.attaches() || stored {
                     let spec = &self.specs[at];
                     let Some([_, layers, _, mips]) =
-                        part.resolve(spec.depth_or_layers, spec.mip_levels)
+                        part.resolve(layers_of(spec), spec.mip_levels)
                     else {
                         return Err(fail(GraphErrorKind::BadSubresource));
                     };
-                    let shaped = match part.dimension {
-                        Some(TextureViewDimension::D2) => layers == 1,
-                        Some(TextureViewDimension::Cube) => layers == 6,
-                        Some(TextureViewDimension::CubeArray) => layers % 6 == 0,
-                        _ => true,
-                    };
                     let attached = access.access.attaches() || resolves;
-                    if !shaped || (attached && (layers != 1 || mips != 1)) {
+                    let volume = spec.dimension == TextureDimension::D3;
+                    let cube = matches!(
+                        part.dimension,
+                        Some(TextureViewDimension::Cube | TextureViewDimension::CubeArray)
+                    );
+                    if !shaped(spec, part.dimension, layers)
+                        || (attached && (layers != 1 || mips != 1 || volume))
+                        || (stored && (mips != 1 || cube))
+                    {
                         return Err(fail(GraphErrorKind::BadSubresource));
                     }
                 }
@@ -359,14 +391,19 @@ impl GraphState {
                     | Access::Upload
                     | Access::Readback => {}
                     Access::Sampled => spec.usage |= texture_usage::TEXTURE_BINDING,
-                    Access::Colour { .. } if is_depth(spec.format) => {
+                    Access::Colour { .. } if spec.format.is_depth() => {
                         return Err(fail(GraphErrorKind::WrongFormatForAttachment))
                     }
-                    Access::Depth { .. } if !is_depth(spec.format) => {
+                    Access::Depth { .. } if !spec.format.is_depth() => {
                         return Err(fail(GraphErrorKind::WrongFormatForAttachment))
                     }
                     Access::Colour { .. } | Access::Depth { .. } => {
                         spec.usage |= texture_usage::RENDER_ATTACHMENT;
+                    }
+                    Access::StorageRead | Access::StorageWrite | Access::StorageReadWrite
+                        if !spec.format.stores() =>
+                    {
+                        return Err(fail(GraphErrorKind::WrongFormatForStorage))
                     }
                     Access::StorageRead | Access::StorageWrite | Access::StorageReadWrite => {
                         spec.usage |= texture_usage::STORAGE_BINDING;
@@ -395,6 +432,7 @@ impl GraphState {
                         let source = &self.specs[source];
                         source.samples > 1
                             && into.samples == 1
+                            && into.dimension == TextureDimension::D2
                             && source.format == into.format
                             && source.format.resolves()
                             && [source.width, source.height] == [into.width, into.height]
@@ -447,6 +485,7 @@ impl GraphState {
             let fits = sample_count_valid(spec.samples)
                 && spec.mip_levels == 1
                 && spec.depth_or_layers == 1
+                && spec.dimension == TextureDimension::D2
                 && spec.format.multisamples()
                 && spec.usage & texture_usage::STORAGE_BINDING == 0;
             if !fits {
@@ -512,6 +551,11 @@ impl GraphState {
                 _ => return Err(fail(to_access.name)),
             }
             let (source_spec, destination_spec) = (&self.specs[from], &self.specs[to]);
+            // whole layers are copied, and a volume has none (the device's rule for `texture_copy`)
+            let volume = |spec: &TextureSpec| spec.dimension == TextureDimension::D3;
+            if volume(source_spec) || volume(destination_spec) {
+                return Err(fail(to_access.name));
+            }
             let part = |spec: &TextureSpec, sub: &Subresource| {
                 sub.resolve(spec.depth_or_layers, spec.mip_levels)
             };
@@ -668,9 +712,9 @@ impl GraphState {
                         .iter()
                         .zip(&self.resolved[range.clone()])
                         .map(|(access, &resource)| {
-                            let decl = &self.resources[usize::from(resource)].decl;
-                            let whole =
-                                access.sub.is_whole() || access.sub.covers(decl.layers, decl.mips);
+                            let spec = &self.specs[usize::from(resource)];
+                            let whole = access.sub.is_whole()
+                                || access.sub.covers(layers_of(spec), spec.mip_levels);
                             (access.access, usize::from(resource), whole)
                         })
                 };
@@ -838,6 +882,14 @@ impl GraphState {
                     }
                 }
                 None => {
+                    // WebGPU's rules for a texture, and this device's limits, said by name before the device is asked
+                    textures::texture_check(&description(&spec), &device.caps()).map_err(|rule| {
+                        GraphError {
+                            kind: GraphErrorKind::Texture(rule),
+                            pass: creator,
+                            resource: resource.name,
+                        }
+                    })?;
                     let now = gpu.texture(device, label, &spec).map_err(refused)?;
                     let previous = if history {
                         match gpu.texture(device, label, &spec) {
@@ -960,7 +1012,7 @@ impl GraphState {
                 // the part it uses, resolved (`check` found it inside the texture), and the view of it
                 let [base_layer, layer_count, base_mip, mip_count] = access
                     .sub
-                    .resolve(spec.depth_or_layers, spec.mip_levels)
+                    .resolve(layers_of(&spec), spec.mip_levels)
                     .unwrap_or([0, 1, 0, 1]);
                 let sub = Subresource {
                     base_layer,
@@ -993,10 +1045,12 @@ impl GraphState {
                             resource: access.name,
                         })?
                 };
-                // the size: the first attachment's level's, else the first texture written's
+                // the size: the first attachment's level's, else the first texture written's (a storage write's level,
+                // which a dispatch is sized by)
                 let first_attachment = access.access.attaches() && !attached;
                 if first_attachment || (access.access.writes() && out.samples == 0) {
-                    out.size = level_size(&spec, if first_attachment { base_mip } else { 0 });
+                    let level = first_attachment || access.access.stores();
+                    out.size = level_size(&spec, if level { base_mip } else { 0 });
                     out.samples = spec.samples;
                     attached |= first_attachment;
                 }

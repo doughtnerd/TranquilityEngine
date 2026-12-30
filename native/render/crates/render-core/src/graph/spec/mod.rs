@@ -14,14 +14,17 @@
 //! | Several [`Step`]s of one module, each an entry point with its own size | the depth pyramid (a copy and eight reductions, `visibility/gpuCulling.ts`), the instance cull (`clear`, `main`, `spread`) |
 //! | [`Dispatch::Fixed`], [`Dispatch::Count`], [`Dispatch::Size`] | pyramid levels (fixed), instance and cluster counts (a count a frame), a view's pixels |
 //! | [`Dispatch::Indirect`], with a stride a repetition | cluster culling: the sizes an earlier pass wrote, one record a view |
-//! | Storage buffers read, written, read and written; uniform blocks; a sampled texture | every kernel; the pyramid samples the depth |
+//! | Storage buffers read, written, read and written; uniform blocks; a sampled texture, the depth's among them | every kernel; the pyramid samples the depth |
 //! | A step a repetition, a dynamic offset a repetition ([`Binding::stride`]), the repetition's own graph view ([`Source::GraphOfView`]) | ruling R112: one pass whatever the view count, a dispatch a view inside it |
-//! | [`Source::Given`] | skinning: a mesh's joint and weight streams and the palette are not graph resources |
+//! | [`Source::Given`] | skinning: a mesh's joint and weight streams and the palette are not graph resources; lighting's kernels: an environment's cube, an atlas ([`SpecRun::setup_given`]) |
+//! | [`Bind::StorageTexture`], a part of a texture ([`Binding::part`]) | froxels (a volume written a frame), screen-space light (a 2D array), a colour table, a chain's next level |
 //! | History and persistent buffers ([`Create`]) | the cull reads the pyramid of the frame before |
 //! | [`Readback`], at most a few on their way | cluster and cull counters, a frame or more late |
 //! | [`Work::Fullscreen`] with [`Target`]s | post effects and resolves; a draw that reads what a kernel wrote |
 //!
-//! Not here, because the device has no binding for it yet: storage textures (the kernels of CM3 write buffers).
+//! Not here: a storage texture read (WebGPU's core has none: a kernel samples what it reads), one the graph does not
+//! own, and a part of a texture that moves with the repetition (every repetition binds the same level and layers; a
+//! chain is a spec a level, or work outside the graph).
 //!
 //! # A spec's graph passes
 //!
@@ -53,6 +56,10 @@
 //!   and both counts): WebGPU guarantees [`STAGE_STORAGE_MOST`] a shader stage, a device made with its adapter's
 //!   limits may have more, and a layout past a device's limit is refused whole, so the kernels would run on one
 //!   machine and never on another.
+//! - **more storage textures than every device has** ([`STAGE_STORAGE_TEXTURES_MOST`]) **is refused when declared**
+//!   ([`Refusal::StorageTextures`]) for the same reason, and a storage texture no layout holds (a format shaders cannot
+//!   write, a cube) by its binding ([`Refusal::StorageTexture`]). Sampled textures need no such rule: WebGPU
+//!   guarantees 16 a stage, more than a spec has bindings.
 //! - **a buffer too small for what the frame binds of it is refused for that frame** ([`Refusal::Short`],
 //!   [`Stats::buffers_short`]): repetition `n` reads `n × stride + size` bytes. The work does not run (all or
 //!   nothing, as with its pipelines). A buffer the kind gives ([`Source::Given`]) is checked like a graph buffer, by
@@ -67,14 +74,14 @@ use render_device::{
     TextureViewDimension,
 };
 
-use super::{BufferDecl, BufferRange, PassKind, Phase, TextureDecl};
+use super::{BufferDecl, BufferRange, PassKind, Phase, Subresource, TextureDecl};
 use crate::gpu::Label;
 use crate::pipeline::keys;
 
 pub mod host;
 mod run;
 
-pub use run::{Args, Given, Repeat, SpecRun, Stats};
+pub use run::{Args, Given, GivenTexture, Repeat, SpecRun, Stats};
 
 /// The bindings a spec has at most (the bind-group cache's entries are 16).
 pub const BINDINGS_MOST: usize = 12;
@@ -85,7 +92,7 @@ pub const TARGETS_MOST: usize = 4;
 /// The readbacks a spec has at most, and the requests of one on their way at most.
 pub const READBACKS_MOST: usize = 4;
 pub const IN_FLIGHT_MOST: usize = 4;
-/// The buffers a kind gives a spec at most ([`Source::Given`]).
+/// The buffers a kind gives a spec at most, and the textures ([`Source::Given`]).
 pub const GIVEN_MOST: usize = 8;
 /// The counters of a repetition ([`Repeat::counts`]) and the row counts of a frame ([`Args::rows`]).
 pub const COUNTERS: usize = 4;
@@ -99,11 +106,14 @@ pub use render_device::DYNAMIC_OFFSET_ALIGNMENT;
 /// compute stage, or the fragment stage of a full-screen spec), and a buffer bound at two bindings counts twice, as
 /// a GPU counts it. `passes::kinds::data::STAGE_STORAGE` is this number for the draws' stages.
 pub const STAGE_STORAGE_MOST: usize = 8;
+/// The storage textures a spec binds at most: WebGPU's default `maxStorageTexturesPerShaderStage`, the least a device
+/// may have, as [`STAGE_STORAGE_MOST`] is for buffers.
+pub const STAGE_STORAGE_TEXTURES_MOST: usize = 4;
 
 /// Why a spec does not run: when declared ([`PassSpec::check`]) or in a frame ([`SpecRun::refusal`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// The spec breaks a rule of [`PassSpec::is_valid`] other than the one below.
+    /// The spec breaks a rule of [`PassSpec::is_valid`] other than the ones below.
     Invalid { pass: &'static str },
     /// Binding `binding` of pass `pass` has a stride that is not a multiple of `alignment`
     /// ([`DYNAMIC_OFFSET_ALIGNMENT`]): a GPU would refuse its dynamic offsets.
@@ -119,6 +129,16 @@ pub enum Refusal {
         bindings: usize,
         most: usize,
     },
+    /// Pass `pass` binds `bindings` storage textures in its stage, more than `most`
+    /// ([`STAGE_STORAGE_TEXTURES_MOST`]).
+    StorageTextures {
+        pass: &'static str,
+        bindings: usize,
+        most: usize,
+    },
+    /// Binding `binding` of pass `pass` is a storage texture no layout holds: of a format shaders cannot write
+    /// (`TextureFormat::stores`), or seen as a cube.
+    StorageTexture { pass: &'static str, binding: u32 },
     /// This frame, the buffer bound at binding `binding` of pass `pass` holds `size` bytes and its last repetition
     /// reads to byte `needed`.
     Short {
@@ -179,7 +199,9 @@ pub enum Source {
     /// view has none: a camera with its own targets has its own depth.
     GraphOfView(&'static str),
     /// A buffer the kind gives each frame ([`Args::given`], by index): one the graph does not hold (a mesh's stream,
-    /// a buffer of the host's). The kind keeps it alive and ordered; the graph knows nothing of it.
+    /// a buffer of the host's); for a [`Bind::Texture`], a texture it gives ([`SpecRun::setup_given`], by index in a
+    /// list of its own): an environment's cube, an atlas. The kind keeps it alive and ordered; the graph knows nothing
+    /// of it.
     Given(u8),
 }
 
@@ -197,6 +219,12 @@ pub enum Bind {
     /// A sampled texture (`textureLoad`, or `textureSample` with a [`Bind::Sampler`]).
     Texture {
         sample: TextureSampleType,
+        dimension: TextureViewDimension,
+    },
+    /// `texture_storage_*<format, write>`: a graph texture's one level, written without being read. Its format is the
+    /// texture's.
+    StorageTexture {
+        format: TextureFormat,
         dimension: TextureViewDimension,
     },
     /// A sampler the runner makes, clamped to the edge. It has no source ([`Binding::source`] is ignored).
@@ -228,6 +256,9 @@ pub struct Binding {
     /// Bytes between one repetition's part of the buffer and the next's: repetition `n` binds from byte `n * stride`
     /// (a dynamic offset, so every repetition shares one bind group). 0: every repetition binds the same bytes.
     pub stride: u64,
+    /// The part of a graph texture it binds ([`Self::part`]): [`Subresource::WHOLE`], every layer and level, unless
+    /// said. A part that names no dimension is seen as the binding's.
+    pub part: Subresource,
 }
 
 impl Binding {
@@ -239,7 +270,14 @@ impl Binding {
             bind,
             size: 0,
             stride: 0,
+            part: Subresource::WHOLE,
         }
+    }
+
+    /// Binds `part` of its graph texture: a level (`Subresource::WHOLE.at_mip(2)`), a range of layers, a cube.
+    pub const fn part(mut self, part: Subresource) -> Self {
+        self.part = part;
+        self
     }
 
     /// Binds `size` bytes, repetition `n` from byte `n * stride`.
@@ -385,9 +423,9 @@ impl<'a> PassSpec<'a> {
     }
 
     /// Whether the spec is one the runner can run: its counts inside the limits, its bindings in binding order, its
-    /// steps of its work, its targets a full-screen spec's, its storage buffers [`STAGE_STORAGE_MOST`] at most, its
-    /// strides multiples of [`DYNAMIC_OFFSET_ALIGNMENT`]. A
-    /// spec that is not declares nothing and its `setup` answers `BadArgument` ([`Self::check`] says why).
+    /// steps of its work, its targets a full-screen spec's, its storage buffers [`STAGE_STORAGE_MOST`] at most and
+    /// its storage textures [`STAGE_STORAGE_TEXTURES_MOST`], each one a layout can hold, its strides multiples of
+    /// [`DYNAMIC_OFFSET_ALIGNMENT`]. A spec that is not declares nothing and its `setup` answers `BadArgument` ([`Self::check`] says why).
     pub fn is_valid(&self) -> bool {
         self.check().is_ok()
     }
@@ -406,7 +444,8 @@ impl<'a> PassSpec<'a> {
     }
 
     /// [`Self::is_valid`], with the reason when it is not: [`Refusal::Storage`] for more storage buffers than every
-    /// device has ([`STAGE_STORAGE_MOST`]), [`Refusal::Unaligned`] for the first binding whose stride a GPU would
+    /// device has ([`STAGE_STORAGE_MOST`]), [`Refusal::StorageTexture`] for the first storage texture no layout holds,
+    /// [`Refusal::StorageTextures`] for more than every device has, [`Refusal::Unaligned`] for the first binding whose stride a GPU would
     /// refuse ([the module's notes](self)), [`Refusal::Invalid`] for any other rule.
     pub fn check(&self) -> Result<(), Refusal> {
         if !self.is_whole() {
@@ -418,6 +457,30 @@ impl<'a> PassSpec<'a> {
                 pass: self.name,
                 bindings: storage,
                 most: STAGE_STORAGE_MOST,
+            });
+        }
+        let mut stored = 0;
+        for binding in self.bindings {
+            let Bind::StorageTexture { format, dimension } = binding.bind else {
+                continue;
+            };
+            let cube = matches!(
+                dimension,
+                TextureViewDimension::Cube | TextureViewDimension::CubeArray
+            );
+            if cube || !format.stores() {
+                return Err(Refusal::StorageTexture {
+                    pass: self.name,
+                    binding: binding.binding,
+                });
+            }
+            stored += 1;
+        }
+        if stored > STAGE_STORAGE_TEXTURES_MOST {
+            return Err(Refusal::StorageTextures {
+                pass: self.name,
+                bindings: stored,
+                most: STAGE_STORAGE_TEXTURES_MOST,
             });
         }
         match self
@@ -434,7 +497,7 @@ impl<'a> PassSpec<'a> {
         }
     }
 
-    /// Every rule of [`Self::is_valid`] but the storage buffers' count and the strides' alignment.
+    /// Every rule of [`Self::is_valid`] but the storage bindings' and the strides' alignment.
     fn is_whole(&self) -> bool {
         let counts = !self.steps.is_empty()
             && self.steps.len() <= STEPS_MOST
@@ -456,10 +519,17 @@ impl<'a> PassSpec<'a> {
                 _ => true,
             };
             let ranged = binding.stride == 0 || (binding.size != 0 && binding.bind.is_buffer());
-            let sourced = binding.bind.is_buffer()
-                || !matches!(binding.source, Source::Given(_))
-                || matches!(binding.bind, Bind::Sampler { .. });
-            given && ranged && sourced
+            let from_graph = !matches!(binding.source, Source::Given(_));
+            let sourced = from_graph || !matches!(binding.bind, Bind::StorageTexture { .. });
+            // a part is of a graph texture, seen as the shader sees it
+            let parted = match binding.bind {
+                Bind::Texture { dimension, .. } | Bind::StorageTexture { dimension, .. } => {
+                    binding.part.is_whole()
+                        || from_graph && binding.part.dimension.is_none_or(|part| part == dimension)
+                }
+                _ => binding.part.is_whole(),
+            };
+            given && ranged && sourced && parted
         });
         let steps = self.steps.iter().all(|step| {
             let fits = match (self.work, step.dispatch) {
