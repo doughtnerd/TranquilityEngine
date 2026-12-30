@@ -2600,3 +2600,13 @@ their own entries above.
   no task in two successive tables; only an audit from the code found it. Audit from the code before cutting waves.
 - **A plan's "files" column is a claim until someone reads the wiring.** The review found four files every pass must
   touch (`passes/mod.rs`, the pipeline source, the surface, `Results.ts`) that no task owned.
+
+- **Run 1's rerun, judged (2026-12-30, laptop at `f257edc40`):**
+  - *Browser cases:* `skinned3d`, `skinmorph3d` and `occluded3d` 0.000 % over 8, shadows included; the cluster
+    shadows 0.006 % on the page, and the worker's picture is the page's exactly.
+  - *`terrain3d`'s grass:* the core turned the clump's normals into the ground on back faces (K77): fixed, with
+    `ABI_VERSION` `0x69e90505`. The ground's small offset (red -0.3, green -0.8, blue +1.3 levels, up to 4 in blue)
+    is Babylon's decode of the layers' colours by a power of 2.2 where the core's is the sRGB curve: by design
+    (`terrain_surface.wgsl`'s notes, R107).
+  - *`clusters3d` on the High tier* (what `render-core-d8b` compares): 17.7 % over 8 is Babylon's virtual shadow
+    maps' (K78). On the harness's tiers it is 0 %.

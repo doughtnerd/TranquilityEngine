@@ -6,7 +6,8 @@
 //! The numbers: `#1` the fade clock (`FrameSettings.fade_time`, two of its reserved words; the review's K68); `#2`
 //! what the core holds, named (`Diagnostics.meshes_held` and `textures_live`, which were words 2 and 3 of
 //! `reserved_kinds`; K63); `#3` the host's buffers live (`Diagnostics.buffers_live`, appended; K63). Revision 14 adds
-//! no table, no column, no record, no bit, no constant and no export.
+//! no table, no column, no record, no constant and no export (its one bit, `terrain_detail_flags::KEEPS_NORMALS`, came
+//! by amendment: `tests/revision11_additions.rs`).
 
 #[path = "../../../../common/wire/tests/support/c_check.rs"]
 mod c_check;
@@ -164,5 +165,6 @@ fn revision_14_adds_no_table_no_record_and_no_export_and_is_another_version() {
     // a module of revision 13 is refused by a host of this one: the version is another
     assert_ne!(ABI_VERSION, REVISION_13);
     // (the `ABI_VERSION` `layouts.md` names, which `layouts_doc.rs` compares, stands with it)
-    assert_eq!(ABI_VERSION, 0xc295_7da5);
+    // K77 amended the revision in place, with a detail row's `KEEPS_NORMALS`
+    assert_eq!(ABI_VERSION, 0x69e9_0505);
 }
