@@ -145,6 +145,13 @@ otherwise it is a second scene.
 Base for all four: the commit titled **"CM4: S1 and S2 merged, the wasm rebuilt"** or a descendant. What S1 and S2 made is in
 `render-device/src/{format,textures,layouts}.rs`, `graph/declare.rs`, `graph/spec/` and `layouts.md` section 26.
 
+**From S2's report, for whoever comes first.** Nothing writes or walks the frame records yet (`SkyValues`,
+`CloudValues`, `AmbientOcclusion`, `VirtualShadows`, `GlobalIllumination`, `CookieRect`, `IesProfile`;
+`FrameSettings.frame_record_bytes`): **S3 builds the one way they travel** (the host's writer in `CoreHost.ts` and the
+packet, the core's reader by kind, a record of an unknown kind or a bad length refused by name) with a test that
+carries one of each. `PASS_NAME_*` from 91 are added with the pass that has the name. K76: D15a splits instanced batches
+by `receiveDecals` in `worldRows.ts` (`batch_flags::REFUSES_DECALS`).
+
 ### S3 — the frame group and the chunks (the strongest model; about 5 days, est.). Branch `cm4/s3-frame-group`
 
 After S3 a lighting task owns one shader chunk, one packer, one pass module, and edits no shared file. **The picture does
@@ -183,7 +190,8 @@ a record does, and nowhere else: say which pins moved and why.
    time when the sum passes the graph's 256.
 
 Commit after each number; numbers 1 to 3 first, since other tasks wait on them. Not yours: `render-abi`, `render-device`,
-`passes/{environment,decals,depth_writeback}*` (three tasks run beside you), TypeScript but for a pinned layout test.
+`passes/{environment,decals,depth_writeback}*` (three tasks run beside you), TypeScript but for the frame records' writer
+in `CoreHost.ts` and `worker/protocol.ts` and a pinned layout test.
 Write `layouts.md` section 27: the group, the row, the record, who owns which chunk.
 
 ### D13a — the environment (Opus; about 6 days, est.). Branch `cm4/d13a-environment`
