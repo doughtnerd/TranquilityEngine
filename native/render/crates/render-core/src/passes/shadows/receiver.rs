@@ -1,4 +1,4 @@
-//! The shadow receiver's values for one cascaded light (task C17; `render_shader::colour::ShadowLightInputs`): what
+//! The shadow receiver's values for one cascaded light (task C17; `render_shader::lighting::ShadowLightInputs`): what
 //! Babylon's `CascadedShadowGenerator.bindShadowLight` hands the lit material a light, worked out from the cascade
 //! view rows task F8 writes and the light's own columns. Pure: no table, no device, no allocation.
 //!
@@ -24,7 +24,7 @@
 //!   0.6 medium, above high), read by the receiver as `PCF1`, `PCF3`, `PCF5`.
 
 use render_abi::tables::{shadow_filter, tier_flags};
-use render_shader::colour::{ShadowLightInputs, SHADOW_CASCADES};
+use render_shader::lighting::{ShadowLightInputs, SHADOW_CASCADES};
 
 /// What a cascade view row gives the receiver.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

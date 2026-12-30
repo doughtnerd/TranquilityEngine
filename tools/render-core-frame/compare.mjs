@@ -48,6 +48,12 @@ import { cameraOrder, cameraRect, ownSets, rectsOverlap } from "./stations.mjs";
 
 /** The geometry targets f1 makes (`graph/names.rs`), compared in the `geometry` set. */
 export const GEOMETRY_TARGETS = Object.freeze(["depth", "gbuffer.view_depth", "gbuffer.normal", "gbuffer.velocity", "gbuffer.reflectivity", "gbuffer.albedo"]);
+/**
+ * The core's targets with its decals in them, by the geometry target each stands for (`passes/kinds/decals/`'s
+ * `decalsPatch`): made in a frame that shows a decal and has a pass that reads them, and compared in the target's place
+ * there, since Babylon patches its own geometry targets.
+ */
+export const DECAL_TARGETS = Object.freeze({ "gbuffer.normal": "decals.normal", "gbuffer.reflectivity": "decals.reflectivity", "gbuffer.albedo": "decals.albedo" });
 /** The colour targets, compared in the `colour` set. */
 export const COLOUR_TARGETS = Object.freeze(["scene_colour", "finish", "canvas"]);
 
@@ -68,6 +74,12 @@ export const SETS = Object.freeze({
   // plain map of its own): the sun's plain map beside the local lights' maps.
   plain: Object.freeze({ post: "flat", targets: COLOUR_TARGETS, shadows: true, plain: true }),
 });
+
+/** Whether a capture of `set` keeps the target `name`: one it compares, or the core's stand-in for one with its decals. */
+export function keepsTarget(set, name) {
+  const { targets } = SETS[set];
+  return targets.includes(name) || targets.some((target) => DECAL_TARGETS[target] === name);
+}
 
 /** The sets a run captures when `--sets` names none. */
 export const DEFAULT_SETS = Object.freeze(["geometry", "colour"]);
@@ -242,7 +254,9 @@ export function planComparisons(captures) {
             key = targetKey("core", camera, "canvas");
             crop = rect;
           } else if (pairing.set === 0) crop = rect;
-          const t = find(c, key);
+          const patched = DECAL_TARGETS[target] && find(c, targetKey("core", camera, DECAL_TARGETS[target], pairing.set));
+          if (patched) row.coreNotes.push(`the core's ${patched.key}, its decals in it, stands for its ${target}`);
+          const t = patched || find(c, key);
           if (!t) {
             if (pairing.set) row.coreNotes.push(`own set ${pairing.set} has no ${target} (the core drew none, or into the shared one)`);
             return null;

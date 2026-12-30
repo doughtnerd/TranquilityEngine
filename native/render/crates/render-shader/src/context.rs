@@ -48,8 +48,8 @@ const fn f(name: &'static str, ty: &'static str) -> Field {
 ///   read as `SurfaceCtx.own0`, `own1` from `fragment.begin` on; 0 until written. The varyings are declared only for
 ///   a variant whose code names them ([`uses_own_varyings`], the define [`OWN_VARYINGS`]). Each has one writer in a
 ///   module: two owners that write it are refused by name (`crate::fill::check_contributions`).
-/// - `inst_st`: the instance's lightmap rectangle, xy the scale and zw the offset (the instance record's words 34
-///   and 35 as 16-bit fixed point, `render_shader::geometry::write_instance`); 0 for an instance with none, and in
+/// - `inst_st`: the instance's lightmap rectangle, xy the scale and zw the offset (the instance record's
+///   `lightmap`, `render_shader::geometry::InstanceValues`); 0 for an instance with none, and in
 ///   the casters, whose records hold a matrix alone.
 pub const VERTEX: Context = Context {
     name: "VertexCtx",

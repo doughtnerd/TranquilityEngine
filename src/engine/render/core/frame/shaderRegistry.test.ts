@@ -117,12 +117,13 @@ describe("the core's shader registry (S0h), over the null-device build", () => {
     const core = await nullCore();
     const registry = shaderRegistry(core);
     const alpha = (wgsl: string, reads?: string[]) => ({ slot: "fragment.alpha" as const, wgsl, reads });
-    // a lighting slot the frame's templates have no point for until CM4: by name, with who brings it
-    expect(registry.registerShader(ember({ id: 10, name: "graphs/glow", owner: "glow", code: [{ slot: "irradiance", wgsl: "return value;", reads: [] }] }))).toBe(false);
-    expect(warnings().at(-1)).toMatch(/^\[myco\] shader 10 "graphs\/glow" is not registered with the render core: .*`irradiance`.*CM4 \(D5b\)/);
-    // a layer's slot
+    // a slot the frame's templates have no point for yet: by name, with who brings it; a shader's, and a contribution's
+    expect(registry.registerShader(ember({ id: 10, name: "graphs/lacquer", owner: "lacquer", code: [{ slot: "clearcoatNormal", wgsl: "return value;" }] }))).toBe(false);
+    expect(warnings().at(-1)).toMatch(/^\[myco\] shader 10 "graphs\/lacquer" is not registered with the render core: .*`clearcoatNormal`.*the layer's task/);
     expect(registry.registerPlugin({ owner: "coat", slots: [{ slot: "clearcoatNormal", wgsl: "return value;" }] }, "COAT")).toBe(false);
     expect(warnings().at(-1)).toMatch(/contribution "coat" is not registered with the render core: .*`clearcoatNormal`.*the layer's task/);
+    // (a lighting slot has its point since CM4's seam S3)
+    expect(registry.registerPlugin({ owner: "glow", slots: [{ slot: "irradiance", wgsl: "env.env_irradiance += vec3f(1.0);", reads: ["env_irradiance"] }] }, null)).toBe(true);
     // a built-in shader's id; a field of `reads` the slot's context has not; an owner that names no function
     expect(registry.registerShader(ember({ id: 3 }))).toBe(false);
     expect(warnings().at(-1)).toMatch(/shader 3 .*built-in/);
@@ -742,9 +743,9 @@ describe("features laid over a material (S0h)", () => {
     // the row stays until task D5a: said once however many contributions
     expect(warnings().filter((line) => line.includes("plugin shader contributions"))).toHaveLength(1);
     // one the core's frame cannot take turns nothing on, and is said by name
-    host.slots.register({ owner: "glow", slots: [{ slot: "irradiance", wgsl: "return value;", reads: [] }] });
+    host.slots.register({ owner: "coat", slots: [{ slot: "clearcoatNormal", wgsl: "return value;" }] });
     frames(s, world, 2);
     expect(words(own).features).toEqual([on, 0]);
-    expect(warnings().filter((line) => /contribution "glow" is not registered with the render core: .*CM4 \(D5b\)/.test(line))).toHaveLength(1);
+    expect(warnings().filter((line) => /contribution "coat" is not registered with the render core: .*the layer's task/.test(line))).toHaveLength(1);
   });
 });

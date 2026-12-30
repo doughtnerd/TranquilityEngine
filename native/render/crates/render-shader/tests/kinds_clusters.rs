@@ -187,7 +187,7 @@ fn the_clusters_place_wins_after_a_materials_vertex_code_in_views_and_in_the_cas
         assert!(own.contains("kind.world = cluster_instances[pulled.instance].world;"), "{name}");
         let (matrix, called, by) = if in_view {
             (
-                "let instance = Instance(kind.world, kind.prev_world, kind.tags);",
+                "let instance = Instance(kind.world, kind.prev_world, kind.tags, kind.lightmap);",
                 "var slots = slots_vertex(in, kind, instance);",
                 "instance.world",
             )
@@ -218,13 +218,9 @@ fn the_clusters_place_wins_after_a_materials_vertex_code_in_views_and_in_the_cas
             assert_eq!(text.matches(member).count(), usize::from(in_view || member != "slots.prev_world = "), "{name}");
         }
         // the lightmap rectangle the slots see is the cluster's instance's, in a shadow as in a view
-        assert!(own.contains("let rectangle = cluster_instances[pulled.instance].scale_offset;"), "{name}");
-        assert!(own.contains("pack2x16unorm(rectangle.xy)") && own.contains("pack2x16unorm(rectangle.zw));"), "{name}");
-        let filled = if in_view { "instance.tags" } else { "kind.tags" };
-        assert!(
-            slots.contains(&format!("vertex.inst_st = vec4f(unpack2x16unorm({filled}.z), unpack2x16unorm({filled}.w));")),
-            "{name}"
-        );
+        assert!(own.contains("kind.lightmap = cluster_instances[pulled.instance].scale_offset;"), "{name}");
+        let filled = if in_view { "instance.lightmap" } else { "kind.lightmap" };
+        assert!(slots.contains(&format!("vertex.inst_st = {filled};")), "{name}");
         assert_eq!(text.matches("inst_st = ").count(), 1, "{name}: the rectangle is written again");
     }
 }
@@ -372,7 +368,7 @@ fn an_object_space_normal_maps_frame_is_made_from_the_clusters_instance() {
     }
     for text in [&geometry, &colour] {
         let project = function(text, "project");
-        let instance = project.find("let instance = Instance(kind.world, kind.prev_world, kind.tags);").expect("the kind's");
+        let instance = project.find("let instance = Instance(kind.world, kind.prev_world, kind.tags, kind.lightmap);").expect("the kind's");
         let frame = project.find("let object = object_frame(instance.world);").expect("the frame");
         assert!(instance < frame);
         assert!(project.contains("out.object_x = vec4f(object[0], f32(instance.tags.x));"));

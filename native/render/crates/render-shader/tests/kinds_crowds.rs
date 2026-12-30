@@ -202,7 +202,7 @@ fn a_tier_runs_a_materials_vertex_code_and_the_template_takes_the_crowds_vertex_
             let project = function(&text, "project");
             let slots = function(&text, "slots_vertex");
             let (matrix, called) = if scene {
-                ("let instance = Instance(kind.world, kind.prev_world, kind.tags);", "var slots = slots_vertex(in, kind, instance);")
+                ("let instance = Instance(kind.world, kind.prev_world, kind.tags, kind.lightmap);", "var slots = slots_vertex(in, kind, instance);")
             } else {
                 ("let world = kind.world;", "var slots = slots_vertex(in, world, kind);")
             };

@@ -349,7 +349,7 @@ pub(crate) fn declare(
 }
 
 /// The binding numbers `text` declares in group 1, comments skipped (`@group(1) @binding(n)`, in either order).
-fn group_1_bindings(text: &str) -> impl Iterator<Item = u32> + '_ {
+pub(crate) fn group_1_bindings(text: &str) -> impl Iterator<Item = u32> + '_ {
     text.lines().filter_map(|line| {
         let code = line.split("//").next().unwrap_or("");
         let number = |name: &str| -> Option<u32> {

@@ -29,17 +29,24 @@ const VARIANT_COUNT: usize = 400;
 /// (its note and body, both texts), the geometry fragment names its flags once (`let flags = in.flags;` and its use),
 /// the colour texts' `compose_colour` is bounded by the largest half float (its return and its note), and F90 is the
 /// material's F0 factor (`surface_f90`, its use and two notes, both texts).
-const GEOMETRY_DIGEST: u64 = 0x746d_dc07_aeff_e30d;
+///
+/// Seam S3 of milestone CM4 pinned the geometry texts' two again, for the instance's record of 160 bytes (`struct
+/// Instance`, the `LIT_*` constants and their notes) and the second UV set's variants with a lightmap, which are new.
+const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
 /// The same over every variant's colour text (before seam S0h, `0x7bc1_64d4_ccdb_5341`).
-const COLOUR_DIGEST: u64 = 0xe137_5088_ad65_3b1d;
+///
+/// The colour texts' two digests were pinned again by seam S3 of milestone CM4 (from `0xe137_5088_ad65_3b1d` and
+/// `0x7bcb_c1c9_3dce_e445`), which declares the whole frame group and splits the lighting into chunks: what holds there
+/// is not the text but the picture (`tests/colour_fragment.rs`: the fragment run over a hundred cases before and after).
+const COLOUR_DIGEST: u64 = 0x102c_f436_0c6b_6dad;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on
 /// the templates as they were before the slots** (seam S0h's base). The slots moved eleven markers under the
 /// composer's conditionals, so [`GEOMETRY_DIGEST`] and [`COLOUR_DIGEST`] were pinned again then; these two were not,
 /// and never are for a change that adds slots: they show that no line of code moved.
-const GEOMETRY_CODE_DIGEST: u64 = 0x51eb_1e9e_1552_0c75;
+const GEOMETRY_CODE_DIGEST: u64 = 0xc3f2_dbb8_98a7_e505;
 /// The same for the colour texts.
-const COLOUR_CODE_DIGEST: u64 = 0x7bcb_c1c9_3dce_e445;
+const COLOUR_CODE_DIGEST: u64 = 0xefdf_aba2_808e_cb35;
 
 fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
     let mut bytes = Vec::new();
@@ -264,8 +271,7 @@ fn a_kind_filling_every_scene_hook_composes_and_validates_in_both_scene_passes()
                 "fn kind_bound(in: VertexIn) -> KindVertex {",
                 "fn project(vertex: VertexIn, side: u32) -> VertexOut {",
                 "    let kind = kind_vertex(&in);",
-                "    let instance = Instance(kind.world, kind.prev_world, kind.tags);",
-                "instance.prev_world, kind.previous);",
+                "    let instance = Instance(kind.world, kind.prev_world, kind.tags, kind.lightmap);",
                 "    return project(in, SIDE_PLAIN);",
                 "fn kind_varyings(",
                 "    kind_varyings(in, instance, &out);",
@@ -277,6 +283,8 @@ fn a_kind_filling_every_scene_hook_composes_and_validates_in_both_scene_passes()
             ] {
                 assert!(text.contains(needle), "{pass} {variant:?}: no `{needle}`");
             }
+            // the colour pass writes no motion
+            assert_eq!(text.contains("instance.prev_world, kind.previous);"), pass == "geometry", "{variant:?}");
             assert!(!text.contains("KIND_"), "{pass} {variant:?}");
             assert!(
                 !text.contains("fn project(in: VertexIn"),

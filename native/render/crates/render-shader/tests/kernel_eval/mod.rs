@@ -8,8 +8,11 @@
 //!
 //! What this module adds, because the evaluator refuses it: reading and writing memory (a buffer's words by the type's
 //! own layout, `arrayLength`, a local variable), `bitcast` (the same bits as another type) and `unpack4x8unorm` (a
-//! byte over 255). What neither does: an atomic that reads and writes (`atomicAdd`; a plain `atomicLoad` and
-//! `atomicStore` are memory), a texture read, a barrier, a `switch`; and naga's evaluator refuses a
+//! byte over 255), `mix` and `smoothstep` (as WGSL defines each). A fragment's two more: a texture read is answered by a function the test gives
+//! ([`Evaluator::textures`]), and a screen derivative is a fixed fraction of the value ([`SLOPE`]): one pixel has no
+//! neighbour, and what a test of a fragment asks is whether two texts read the same things and compute the same.
+//! What neither does: an atomic that reads and writes (`atomicAdd`; a plain `atomicLoad` and
+//! `atomicStore` are memory), a barrier, a `switch`, a `discard` that is reached; and naga's evaluator refuses a
 //! result that is infinite or not a number, and `normalize` of a zero vector.
 //!
 //! [`cases`] reads the files `render-core/tests/kernel_vectors.rs` writes: inputs, and what the CPU twin answers.
@@ -22,9 +25,33 @@ use std::rc::Rc;
 use naga::proc::{ConstantEvaluator, ExpressionKindTracker, Layouter, TypeResolution};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{
-    ArraySize, Block, Expression, Function, GlobalVariable, Handle, Literal, LocalVariable, MathFunction, Module, Scalar,
-    ScalarKind, Span, Statement, Type, TypeInner, VectorSize,
+    ArraySize, BinaryOperator, Block, DerivativeAxis, Expression, Function, GlobalVariable, Handle, ImageClass, Literal,
+    LocalVariable, MathFunction, Module, SampleLevel, Scalar, ScalarKind, Span, Statement, Type, TypeInner, VectorSize,
 };
+
+/// A screen derivative, as a fraction of the value it is of, a component each: across, and down. (Not one fraction a
+/// direction: the two derivatives of a position would be parallel, and a surface would have no normal.)
+pub const SLOPE: [[f32; 4]; 2] = [
+    [0.03125, 0.0078125, -0.015625, 0.0625],
+    [-0.015625, 0.046875, 0.0234375, 0.03125],
+];
+
+/// One read of a texture: the variable's group and binding, and what the text asked for.
+#[derive(Clone, Debug)]
+pub struct Read {
+    pub group: u32,
+    pub binding: u32,
+    /// The coordinates' words: floats of a sample, integers of a load.
+    pub at: Vec<u32>,
+    pub layer: Option<u32>,
+    /// The level's word, where the text states one: a float of a sample, an integer of a load.
+    pub level: Option<u32>,
+    /// The depth compared, a float's word.
+    pub compared: Option<u32>,
+}
+
+/// What a texture answers: the words of its four channels, a depth's or a comparison's in the first.
+type Texels = Rc<dyn Fn(&Read) -> [u32; 4]>;
 
 /// What a variable holds.
 #[derive(Clone, Debug)]
@@ -79,6 +106,7 @@ pub struct Evaluator {
     tracker: ExpressionKindTracker,
     layouter: Layouter,
     buffers: HashMap<Handle<GlobalVariable>, Vec<u32>>,
+    texels: Option<Texels>,
     locals: Vec<HashMap<Handle<LocalVariable>, Value>>,
 }
 
@@ -127,6 +155,7 @@ impl Evaluator {
             layouter,
             source,
             buffers: HashMap::new(),
+            texels: None,
             locals: Vec::new(),
         }
     }
@@ -149,6 +178,41 @@ impl Evaluator {
             _ => assert_eq!(words.len() as u32 * 4, bytes, "{name}: the struct's bytes"),
         }
         self.buffers.insert(variable, words);
+    }
+
+    /// Answers every texture read from now on with `texels`.
+    pub fn textures(&mut self, texels: impl Fn(&Read) -> [u32; 4] + 'static) {
+        self.texels = Some(Rc::new(texels));
+    }
+
+    /// The words the module's variable `name` takes ([`Self::bind`]); none when it declares no such variable.
+    pub fn words_of(&self, name: &str) -> Option<usize> {
+        let mut named = self.source.global_variables.iter();
+        let (_, variable) = named.find(|(_, v)| v.name.as_deref() == Some(name))?;
+        Some(self.layouter[variable.ty].size as usize / 4)
+    }
+
+    /// The parameters of the entry point `name` in [`Self::call`]'s order, a struct's members each on its own: the
+    /// name and its scalars.
+    pub fn parameters(&self, name: &str) -> Vec<(String, usize)> {
+        let entry = self.source.entry_points.iter().find(|entry| entry.name == name);
+        let entry = entry.unwrap_or_else(|| panic!("no entry point {name}"));
+        let mut out = Vec::new();
+        for argument in &entry.function.arguments {
+            let mut add = |name: &Option<String>, ty: Handle<Type>| {
+                let scalars = match self.source.types[ty].inner {
+                    TypeInner::Scalar(_) => 1,
+                    TypeInner::Vector { size, .. } => components(size),
+                    ref other => panic!("a parameter of {other:?}"),
+                };
+                out.push((name.clone().unwrap_or_default(), scalars));
+            };
+            match self.source.types[argument.ty].inner {
+                TypeInner::Struct { ref members, .. } => members.iter().for_each(|m| add(&m.name, m.ty)),
+                _ => add(&argument.name, argument.ty),
+            }
+        }
+        out
     }
 
     /// What the variable `name` holds after the calls so far: an array of scalars, or of vectors with no gap, by its
@@ -506,6 +570,57 @@ impl Evaluator {
         }
     }
 
+    /// The word of a scalar expression of the function.
+    fn word_at(&mut self, call: &mut Call<'_>, expression: Handle<Expression>) -> u32 {
+        let value = self.value(call, expression);
+        self.scalar(value)
+    }
+
+    /// What the test's textures answer a read with, as the type the image's reads have.
+    fn texel(
+        &mut self,
+        call: &mut Call<'_>,
+        image: Handle<Expression>,
+        coordinate: Handle<Expression>,
+        layer: Option<Handle<Expression>>,
+        level: Option<u32>,
+        compared: Option<Handle<Expression>>,
+    ) -> Slot {
+        let place = self.place(call, image);
+        let Root::Buffer(variable) = place.root else {
+            panic!("a local texture");
+        };
+        let ty = self.source.global_variables[variable].ty;
+        let TypeInner::Image { class, .. } = self.source.types[ty].inner else {
+            panic!("a texture that is no image");
+        };
+        let bound = self.source.global_variables[variable].binding.expect("a bound texture");
+        let coordinate = self.value(call, coordinate);
+        let mut at = Vec::new();
+        leaves(&self.value_of(coordinate), &mut at);
+        let layer = layer.map(|layer| self.word_at(call, layer));
+        let compared = compared.map(|compared| self.word_at(call, compared));
+        let read = Read {
+            group: bound.group,
+            binding: bound.binding,
+            at: at.into_iter().map(word).collect(),
+            layer,
+            level,
+            compared,
+        };
+        let texels = Rc::clone(self.texels.as_ref().unwrap_or_else(|| panic!("the test gives no textures: {read:?}")));
+        let words = texels(&read);
+        let ty = match class {
+            ImageClass::Depth { .. } => {
+                return Slot::Value(self.evaluate(Expression::Literal(Literal::F32(f32::from_bits(words[0])))));
+            }
+            ImageClass::Sampled { kind, .. } => self.vector_type(VectorSize::Quad, Scalar { kind, width: 4 }),
+            other => panic!("a texture that is not read here: {other:?}"),
+        };
+        let value = self.of_words(ty, &mut words.into_iter());
+        Slot::Value(self.expression_of(&value))
+    }
+
     fn expression(&mut self, call: &mut Call<'_>, handle: Handle<Expression>) -> Slot {
         let mut expression = call.function.expressions[handle].clone();
         // what naga's evaluator is not asked: pointers and memory, and the two built-ins it does not implement
@@ -559,6 +674,67 @@ impl Evaluator {
                 let ty = self.vector_type(VectorSize::Quad, Scalar::F32);
                 let value = self.of_words(ty, &mut bytes.into_iter().map(|b| (f32::from(b) / 255.0).to_bits()));
                 return Slot::Value(self.expression_of(&value));
+            }
+            Expression::Math { fun, arg, arg1: Some(arg1), arg2: Some(arg2), .. }
+                if matches!(fun, MathFunction::Mix | MathFunction::SmoothStep) =>
+            {
+                let [a, b, c] = [arg, arg1, arg2].map(|of| {
+                    let value = self.value(call, of);
+                    let mut scalars = Vec::new();
+                    leaves(&self.value_of(value), &mut scalars);
+                    scalars.into_iter().map(|v| f32::from_bits(word(v))).collect::<Vec<_>>()
+                });
+                let at = |of: &[f32], i: usize| of[i.min(of.len() - 1)];
+                let count = a.len().max(c.len());
+                let values = (0..count).map(|i| {
+                    let (a, b, c) = (at(&a, i), at(&b, i), at(&c, i));
+                    match fun {
+                        MathFunction::Mix => a * (1.0 - c) + b * c,
+                        _ => {
+                            let t = ((c - a) / (b - a)).clamp(0.0, 1.0);
+                            t * t * (3.0 - 2.0 * t)
+                        }
+                    }
+                });
+                let values: Vec<Value> = values.map(|v| Value::Scalar(Literal::F32(v))).collect();
+                let shape = self.value(call, arg);
+                let value = match self.value_of(shape) {
+                    Value::Scalar(_) => values.into_iter().next().expect("a scalar"),
+                    Value::Composite(ty, _) => Value::Composite(ty, values),
+                };
+                return Slot::Value(self.expression_of(&value));
+            }
+            Expression::Derivative { axis, expr, .. } => {
+                let value = self.value(call, expr);
+                let slope = match axis {
+                    DerivativeAxis::X => SLOPE[0],
+                    DerivativeAxis::Y => SLOPE[1],
+                    DerivativeAxis::Width => panic!("a width is not run here"),
+                };
+                let slope = match self.value_of(value) {
+                    Value::Scalar(_) => Value::Scalar(Literal::F32(slope[0])),
+                    Value::Composite(ty, parts) => {
+                        let slopes = slope.iter().take(parts.len());
+                        Value::Composite(ty, slopes.map(|&slope| Value::Scalar(Literal::F32(slope))).collect())
+                    }
+                };
+                let slope = self.expression_of(&slope);
+                let by_slope = Expression::Binary { op: BinaryOperator::Multiply, left: value, right: slope };
+                return Slot::Value(self.evaluate(by_slope));
+            }
+            Expression::ImageSample { image, gather, coordinate, array_index, offset, level, depth_ref, .. } => {
+                assert!(gather.is_none() && offset.is_none(), "a gather or an offset is not run here");
+                let level = match level {
+                    SampleLevel::Exact(level) => Some(self.word_at(call, level)),
+                    SampleLevel::Zero => Some(0),
+                    SampleLevel::Auto => None,
+                    other => panic!("a level that is not run here: {other:?}"),
+                };
+                return self.texel(call, image, coordinate, array_index, level, depth_ref);
+            }
+            Expression::ImageLoad { image, coordinate, array_index, level, .. } => {
+                let level = level.map(|level| self.word_at(call, level));
+                return self.texel(call, image, coordinate, array_index, level, None);
             }
             _ => {}
         }

@@ -3,7 +3,7 @@ import { packDBuffer, unpackDBuffer } from "../../decalPacking";
 import { DBUFFER_NEUTRAL_TEXEL, type DBufferSample } from "../../decals";
 
 // The render core has its own WGSL of the DBuffer's packed texel (`native/render/shaders/kinds/decals_resolve.wgsl`,
-// `decals_unpack.wgsl`). `decalPacking.ts` is its twin: this writes what the twin answers as the cases
+// `lighting/decals.wgsl`). `decalPacking.ts` is its twin: this writes what the twin answers as the cases
 // `render-shader/tests/kernels_decals.rs` runs the WGSL against. `vitest -u` writes the file again after a change of
 // the packing; the Rust test then fails until the WGSL follows.
 

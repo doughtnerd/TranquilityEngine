@@ -1,12 +1,13 @@
 //! A material's own block and textures in the four record-drawing passes (seam S0h; layout revision 12's
 //! `Material.values`, `textures` and `texture_samplers`): group 1 of the geometry pass, the colour pass, the cascade
 //! pass and the local maps' pass holds, beside the pass's own entries, a uniform block at binding 9 and the textures
-//! of slots 4 to 11 at 10, 12, … 24, each with its sampler after it. On the null device, through
+//! of slots 4 to 11 at 10, 12, … 24, each with its sampler after it: in a shadow pass all of them, in a scene pass
+//! those the key's code declares and no other (ruling R160). On the null device, through
 //! `frame::execute_frame_with`, with the engine's kinds and one registered shader (a caster carries its row's own
 //! bindings when the row names a shader of its own).
 //!
 //! The device keeps each layout's entries and each group's, and each draw names its groups, so what a draw binds is
-//! read back: a row that names nothing binds the zeroes and the white fallback; a row that names a block of a host
+//! read back: a row whose code declares some and that names nothing binds the zeroes and the white fallback; a row that names a block of a host
 //! buffer given for the frame and a texture in slot 5 binds them in every pass; a row that names what is not there is
 //! not drawn, its draws counted skipped and the row named in the registry's refusals; and the counts a stage are
 //! inside WebGPU's default limits (16 sampled textures and 16 samplers).
@@ -27,6 +28,7 @@ use render_shader::context::ShadingModel;
 use render_shader::fill::Contribution;
 use render_shader::frame::{Code, Shader};
 use render_shader::geometry::bind;
+use render_shader::own::{Field, Own as OwnCode, OwnTexture, ValueType};
 
 /// Frames before the one asserted on: the pipelines are ready.
 const WARM: usize = 8;
@@ -34,31 +36,72 @@ const WARM: usize = 8;
 /// The four passes that draw records, by the label of their draws' device passes (the local maps' twice).
 const PASSES: [&str; 5] = [GEOMETRY, COLOUR, CASCADE, SPOT, POINT];
 
-/// The textures and samplers each pass's fragment stage reads, over its pipeline's layouts: the surface's four and a
-/// material's own eight in the scene passes (the colour pass with the environment's table and the shadow maps
-/// besides, and three samplers of theirs); a caster's alpha texture and the material's own eight (a local map's
-/// mover drawn over a kept face reads that face too, one texture more: the point light's faces here).
-const FRAGMENT: [(usize, usize); 5] = [(12, 12), (14, 15), (9, 9), (9, 9), (10, 9)];
+/// The textures and samplers each pass's fragment stage reads, over its pipeline's layouts, at most: in the scene
+/// passes the three of [`OWN`], in the colour pass beside the frame's lighting group (eleven, and three samplers); a
+/// caster's alpha texture and the material's own eight (a local map's mover drawn over a kept face reads that face
+/// too, one texture more: the point light's faces here).
+const FRAGMENT: [(usize, usize); 5] = [(3, 3), (14, 6), (9, 9), (9, 9), (10, 9)];
+/// The same of the vertex stage: a material's own are read there too.
+const VERTEX: [(usize, usize); 5] = [(3, 3), (3, 3), (8, 8), (8, 8), (8, 8)];
 
 /// The stand-in shader's id.
 const STAND_IN: u32 = 0x7374_616e;
+
+/// What its code brings of its own: a value and the textures of slots 4, 5 and 9.
+const OWN: OwnCode<'static> = OwnCode {
+    offset: 0,
+    fields: &[Field { name: "tint", ty: ValueType::F32 }],
+    textures: &[
+        OwnTexture { name: "first", slot: 4 },
+        OwnTexture { name: "second", slot: 5 },
+        OwnTexture { name: "late", slot: 9 },
+    ],
+};
 
 static CODE: [Code<'static>; 1] = [Code::new(Contribution::new(
     "standIn",
     "fragment.definitions",
     "const STAND_IN_TINT: f32 = 2.0;",
     &[],
-))];
+))
+.bringing(OWN)];
 
-static SHADERS: [Shader<'static>; 1] = [Shader {
-    id: STAND_IN,
-    name: "shaders/standIn",
-    model: ShadingModel::Default,
-    keywords: &[],
-    code: &CODE,
-}];
+/// A shader of more textures than there is room for beside the frame's on a device that reads 16 a stage.
+const WIDE: u32 = 0x7769_6465;
+const WIDE_TEXTURES: [OwnTexture<'static>; 6] = [
+    OwnTexture { name: "a", slot: 4 },
+    OwnTexture { name: "b", slot: 5 },
+    OwnTexture { name: "c", slot: 6 },
+    OwnTexture { name: "d", slot: 7 },
+    OwnTexture { name: "e", slot: 8 },
+    OwnTexture { name: "f", slot: 9 },
+];
+static WIDE_CODE: [Code<'static>; 1] = [Code::new(Contribution::new(
+    "wide",
+    "fragment.definitions",
+    "const WIDE_TINT: f32 = 2.0;",
+    &[],
+))
+.bringing(OwnCode { offset: 0, fields: &[], textures: &WIDE_TEXTURES })];
 
-/// The kind that holds one registered shader. It draws nothing.
+static SHADERS: [Shader<'static>; 2] = [
+    Shader {
+        id: STAND_IN,
+        name: "shaders/standIn",
+        model: ShadingModel::Default,
+        keywords: &[],
+        code: &CODE,
+    },
+    Shader {
+        id: WIDE,
+        name: "shaders/wide",
+        model: ShadingModel::Default,
+        keywords: &[],
+        code: &WIDE_CODE,
+    },
+];
+
+/// The kind that holds the two registered shaders. It draws nothing.
 #[derive(Default)]
 struct Registered;
 
@@ -85,37 +128,34 @@ const BLOCK: (u32, u32) = (512, 96);
 /// What a draw binds in group 1 of a material's own.
 #[derive(Clone, Debug, PartialEq)]
 struct Own {
-    /// The block: its buffer, offset and bytes.
+    /// The block: its buffer, offset and bytes; nulls in a scene pass whose key declares none.
     values: (BufferId, u64, u64),
-    /// The views of slots 4 to 11.
+    /// The views of slots 4 to 11; null for one the key does not declare.
     textures: [TextureViewId; 8],
 }
 
 fn own_of(entries: &[BindGroupEntry]) -> Own {
-    let at = |binding: u32| {
-        entries
-            .iter()
-            .find(|entry| entry.binding == binding)
-            .unwrap_or_else(|| panic!("binding {binding} of group 1"))
-            .resource
-    };
-    let BindingResource::Buffer { buffer, offset, size } = at(bind::MATERIAL_VALUES) else {
-        panic!("binding 9 is the block");
+    let at = |binding: u32| entries.iter().find(|entry| entry.binding == binding).map(|entry| entry.resource);
+    let values = match at(bind::MATERIAL_VALUES) {
+        Some(BindingResource::Buffer { buffer, offset, size }) => (buffer, offset, size),
+        Some(other) => panic!("binding 9 is the block: {other:?}"),
+        None => (BufferId::NULL, 0, 0),
     };
     let mut textures = [TextureViewId::NULL; 8];
     for (n, view) in textures.iter_mut().enumerate() {
         let slot = bind::OWN_TEXTURE_FIRST + n as u32;
-        let BindingResource::TextureView(texture) = at(bind::own_texture(slot)) else {
-            panic!("slot {slot}'s texture");
+        let (texture, sampler) = (at(bind::own_texture(slot)), at(bind::own_sampler(slot)));
+        *view = match (texture, sampler) {
+            (Some(BindingResource::TextureView(texture)), Some(BindingResource::Sampler(sampler))) => {
+                assert!(!texture.is_null() && !sampler.is_null(), "slot {slot}");
+                texture
+            }
+            (None, None) => TextureViewId::NULL,
+            other => panic!("slot {slot}: {other:?}"),
         };
-        assert!(
-            matches!(at(bind::own_sampler(slot)), BindingResource::Sampler(sampler) if !sampler.is_null()),
-            "slot {slot}'s sampler"
-        );
-        *view = texture;
     }
     Own {
-        values: (buffer, offset, size),
+        values,
         textures,
     }
 }
@@ -257,21 +297,37 @@ fn start() -> (Scene, usize, Table) {
 
 #[test]
 fn a_row_that_names_nothing_binds_the_zeroes_and_the_white_fallback_inside_a_stages_limits() {
-    let (mut scene, _, mut kinds) = start();
+    let (mut scene, row, mut kinds) = start();
     let plain = frame_of(&mut scene, &mut kinds);
     for (label, draws) in PASSES.iter().zip(&plain) {
         assert!(!draws.is_empty(), "{label} drew nothing");
+        let scene_pass = *label == GEOMETRY || *label == COLOUR;
         for own in draws {
-            // the zeroes, whole; one view (the white fallback) in all eight slots
-            assert_eq!(
-                (own.values.1, own.values.2),
-                (0, u64::from(bind::OWN_VALUES_BYTES_MOST)),
-                "{label}"
-            );
+            // a scene pass: no code, so nothing of its own bound; a shadow pass: the zeroes, whole, and one view (the
+            // white fallback) in all eight slots
+            let bytes = if scene_pass { 0 } else { u64::from(bind::OWN_VALUES_BYTES_MOST) };
+            assert_eq!((own.values.1, own.values.2), (0, bytes), "{label}");
+            assert_eq!(own.values.0.is_null(), scene_pass, "{label}");
+            assert_eq!(own.textures[0].is_null(), scene_pass, "{label}");
             assert!(own.textures.iter().all(|view| *view == own.textures[0]), "{label}");
         }
         // one buffer of zeroes a pass
         assert!(draws.iter().all(|own| own.values.0 == draws[0].values.0), "{label}");
+    }
+
+    // the row's code declares a block and three slots and the row names none of them: the zeroes and the white, in
+    // those alone
+    let named = with_own(&mut scene, &mut kinds, row, [0; 4], [0; 8]);
+    for (label, draws) in PASSES.iter().zip(&named).take(2) {
+        let of_row: Vec<_> = draws.iter().filter(|own| !own.values.0.is_null()).collect();
+        assert!(!of_row.is_empty(), "{label}: the row is drawn");
+        for own in of_row {
+            assert_eq!((own.values.1, own.values.2), (0, u64::from(bind::OWN_VALUES_BYTES_MOST)), "{label}");
+            for (n, view) in own.textures.iter().enumerate() {
+                let declared = OWN.textures.iter().any(|texture| texture.slot == 4 + n as u32);
+                assert_eq!(*view, if declared { own.textures[0] } else { TextureViewId::NULL }, "{label}: slot {}", 4 + n);
+            }
+        }
     }
 
     // the counts a stage, over each pipeline's layouts: inside WebGPU's default limits, and as stated
@@ -279,7 +335,7 @@ fn a_row_that_names_nothing_binds_the_zeroes_and_the_white_fallback_inside_a_sta
     let vertex = stage_counts(&scene, shader_stage::VERTEX);
     for (at, label) in PASSES.iter().enumerate() {
         assert_eq!(fragment[at], FRAGMENT[at], "{label}: the fragment stage");
-        assert_eq!(vertex[at], (8, 8), "{label}: the vertex stage");
+        assert_eq!(vertex[at], VERTEX[at], "{label}: the vertex stage");
         assert!(fragment[at].0 <= 16 && fragment[at].1 <= 16, "{label}");
     }
     assert_eq!(kinds.1 .0.refusals().count(), 0);
@@ -296,7 +352,7 @@ fn a_rows_block_and_its_texture_in_slot_5_are_bound_in_all_four_passes() {
     let named = with_own(&mut scene, &mut kinds, row, [HANDLE, BLOCK.0, BLOCK.1, 0], textures);
     for ((label, was), now) in PASSES.iter().zip(&plain).zip(&named) {
         assert_eq!(now.len(), was.len(), "{label}: the row is drawn as often");
-        let white = was[0].textures[0];
+        let scene_pass = *label == GEOMETRY || *label == COLOUR;
         let of_row: Vec<_> = now.iter().filter(|own| own.values.0 == buffer).collect();
         assert!(!of_row.is_empty(), "{label}: no draw binds the row's block");
         for own in &of_row {
@@ -305,9 +361,13 @@ fn a_rows_block_and_its_texture_in_slot_5_are_bound_in_all_four_passes() {
                 (u64::from(BLOCK.0), u64::from(BLOCK.1)),
                 "{label}: the block's place in the host's buffer"
             );
+            let white = own.textures[0];
             for (n, view) in own.textures.iter().enumerate() {
-                // slot 5 is the row's texture; every other slot the white fallback
-                assert_eq!(*view == white, n != 1, "{label}: slot {}", 4 + n);
+                // slot 5 is the row's texture; every other slot the white fallback, or none in a scene pass where the
+                // row's code declares none
+                let declared = OWN.textures.iter().any(|texture| texture.slot == 4 + n as u32);
+                assert_eq!(view.is_null(), scene_pass && !declared, "{label}: slot {}", 4 + n);
+                assert_eq!(*view == white || view.is_null(), n != 1, "{label}: slot {}", 4 + n);
             }
         }
         if *label == GEOMETRY || *label == COLOUR {
@@ -491,5 +551,45 @@ fn a_row_that_names_what_is_not_there_is_not_drawn_and_is_named_and_counted() {
         assert_eq!(now.len(), was.len(), "{label}");
         assert!(now.iter().any(|own| own.values == (buffer, 0, 64)), "{label}");
     }
+    assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
+}
+
+#[test]
+fn a_material_of_more_textures_than_the_device_reads_beside_the_frames_is_not_drawn_and_is_named_and_counted() {
+    let (mut scene, row, mut kinds) = start();
+    let plain = frame_of(&mut scene, &mut kinds);
+    let wide = |scene: &mut Scene, kinds: &mut Table| {
+        scene.begin();
+        scene.material_shader(row, WIDE, [0, 0], shading_model::DEFAULT);
+        scene.end(kinds);
+        for _ in 0..WARM {
+            scene.frame(kinds);
+        }
+        frame_of(scene, kinds)
+    };
+    // 16 sampled textures a stage: eleven are the frame's, five are left, the shader has six
+    let refused = wide(&mut scene, &mut kinds);
+    for at in 0..2 {
+        assert!(!refused[at].is_empty(), "{}: the other rows are drawn", PASSES[at]);
+        assert!(refused[at].len() < plain[at].len(), "{}: the row's draws are left out", PASSES[at]);
+        assert!(refused[at].iter().all(|own| own.textures[0].is_null()), "{}", PASSES[at]);
+    }
+    assert_eq!(plain[0].len() - refused[0].len(), plain[1].len() - refused[1].len(), "the same in both passes");
+    let skipped = scene.host.core.frame.pipeline.skipped_draws as usize;
+    assert_eq!(skipped, 2 * (plain[0].len() - refused[0].len()), "and counted");
+    let words = kinds.1 .0.refusals().last().to_string();
+    assert!(words.starts_with(&format!("material row {row} is not drawn: ")), "{words}");
+    assert!(words.contains('6') && words.contains('5'), "how many it has, and how many there is room for: {words}");
+
+    // on a device that reads 32 it is drawn like any other
+    scene.restore_on(render_device::Caps { max_sampled_textures: 32, ..render_null::DEFAULT_CAPS });
+    scene.commit_meshes();
+    let before = kinds.1 .0.refusals().count();
+    let drawn = wide(&mut scene, &mut kinds);
+    for at in 0..2 {
+        assert_eq!(drawn[at].len(), plain[at].len(), "{}", PASSES[at]);
+        assert!(drawn[at].iter().any(|own| !own.textures[5].is_null()), "{}", PASSES[at]);
+    }
+    assert_eq!(kinds.1 .0.refusals().count(), before);
     assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
 }

@@ -44,7 +44,7 @@ fn members(text: &str, name: &str) -> Vec<(String, usize)> {
                 "u32" | "f32" | "atomic<u32>" => 1,
                 "vec3f" => 3,
                 "mat4x4f" => 16,
-                "array<u32, 36>" => 36,
+                "array<u32, 40>" => 40,
                 other => panic!("{name}.{member}: {other}"),
             };
             Some((member.to_string(), words))

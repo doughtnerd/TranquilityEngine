@@ -54,7 +54,7 @@ use pool::Slots;
 /// Buffers the pool holds without allocating ([`reserve`]).
 pub const BUFFER_SLOTS: usize = 64;
 /// Textures the pool holds without allocating.
-pub const TEXTURE_SLOTS: usize = 72;
+pub const TEXTURE_SLOTS: usize = 88;
 /// Bind groups the cache holds without allocating for the passes' own groups (views, instances, targets, the finish),
 /// beside the material rows' ([`GpuContext::reserve`]).
 pub const GROUP_SLOTS: usize = 128;
@@ -750,7 +750,7 @@ pub fn reserve(state: &mut GpuState, capacities: &Capacities) -> Status {
 /// the index, so about 1.1 KB a place, which is 69 bytes a record of `Capacities.instances` (every list's room, the
 /// shadow lists' too) and of the regions' padding: 0.5 MB for 4,096 instances and 256 ranges, 3.2 MB for 16,384
 /// and 2,048, 8.7 MB for 65,536 and 4,096 ranges or more. Held whether the frames cull on the GPU or not, as the
-/// cull's own records are (144 bytes a record, `instance_cull::plan`). A table of its own for these groups (a
+/// cull's own records are (160 bytes a record, `instance_cull::plan`). A table of its own for these groups (a
 /// buffer, an offset and a group: 24 bytes a place) would cost a fortieth; it is not built.
 fn region_groups(capacities: &Capacities) -> usize {
     crate::instance_cull::plan::starts_most(capacities)

@@ -39,8 +39,8 @@
  * registered again is the same registration. Changed content takes another id (a shader) or owner (a plugin); the
  * core refuses it under the old one, by name.
  *
- * **Refusals are named.** What the core refuses (a slot the templates have no point for yet, such as the lighting
- * slots until CM4's task D5b; text that does not compose; a full table; a name no shader can test) and what the
+ * **Refusals are named.** What the core refuses (a slot the templates have no point for yet, such as a
+ * coat's; text that does not compose; a full table; a name no shader can test) and what the
  * converter refuses (see {@link contributionCode}) answer false, or -1 for a bit, and are warned once each with the
  * core's own words; {@link ShaderRegistry.refusals} counts the core's.
  *

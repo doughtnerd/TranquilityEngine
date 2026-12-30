@@ -318,7 +318,7 @@ pub const CULLED_CULL_PASS: &str = "culledCull";
 pub const CULLED_PYRAMID_PASS: &str = "culledPyramid";
 pub const CULLED_CULL: &str = "culledCull/kernel/instances";
 pub const CULLED_PYRAMID: &str = "culledPyramid/kernel/depth";
-/// The instance records the cull's buffer has room for (144 bytes each, the scene's instance record).
+/// The instance records the cull's buffer has room for (160 bytes each, the scene's instance record).
 pub const CULLED_ROOM: u64 = 8;
 
 #[derive(Debug, Default)]
@@ -356,7 +356,7 @@ impl Kind for Culled {
                     .graph
                     .add_pass(CULLED_CULL_PASS)
                     .work(PassWork::Compute)
-                    .create_buffer(CULLED_INSTANCES, BufferDecl::array(144, CULLED_ROOM))
+                    .create_buffer(CULLED_INSTANCES, BufferDecl::array(160, CULLED_ROOM))
                     .create_buffer(CULLED_ARGS, BufferDecl::new(20))
                     .storage_write(CULLED_INSTANCES)
                     .storage_write(CULLED_ARGS);
@@ -598,7 +598,7 @@ impl Own {
                 vertices: take("vertices", 8 * 12, VERTEX),
                 indices: take("indices", 6 * 2, INDEX),
                 stream: take("stream", 8 * u64::from(OWN_STREAM_STRIDE), VERTEX),
-                instances: take("instances", 144, STORAGE),
+                instances: take("instances", 160, STORAGE),
                 worlds: take("worlds", 64, STORAGE),
                 fades: take("fades", 16, STORAGE),
                 args: take("args", 64, INDIRECT),
@@ -851,7 +851,7 @@ impl Scene {
             cascaded_lights: 1,
             cascade_lambda: 0.8,
             shadow_distance: 50.0,
-            ..FrameSettings::default()
+            ..self.host.settings
         };
         assert_eq!(
             frame::frame_begin(&mut self.host.core, &self.host.capacities, &settings),
@@ -927,7 +927,15 @@ impl Scene {
     /// surface attached and configured again. The meshes are not committed to it again (the host's part of a
     /// restore), so the frames after make their layouts and their pipelines and draw no mesh. Call between frames.
     pub fn restore(&mut self) {
-        self.device = Watched::new();
+        self.restore_on(render_null::DEFAULT_CAPS);
+    }
+
+    /// [`Scene::restore`] on a device that can do what `caps` says.
+    pub fn restore_on(&mut self, caps: render_device::Caps) {
+        self.device = Watched {
+            inner: render_null::NullDevice::with_caps(caps),
+            ..Watched::new()
+        };
         self.surface = passes::present_surface_attach(
             &mut self.host.core.passes,
             &mut self.device,

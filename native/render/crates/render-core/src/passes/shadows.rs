@@ -166,7 +166,7 @@ use render_device::{
     SamplerBinding, ShaderId, TextureFormat, TextureSampleType, TextureViewDimension, Topology,
     VertexBufferLayout, VertexStep,
 };
-use render_shader::colour::{ShadowsInputs, SHADOW_CASCADES, SHADOW_LIGHTS};
+use render_shader::lighting::{ShadowsInputs, SHADOW_CASCADES, SHADOW_LIGHTS};
 
 use super::kinds::Run;
 use super::caster_draws;
@@ -1794,7 +1794,7 @@ impl PipelineSource for ShadowsState {
 #[cfg(test)]
 mod tests {
     use render_abi::tables::{CASCADED_LIGHTS_MOST, CASCADES_MOST};
-    use render_shader::colour::{SHADOW_CASCADES, SHADOW_LIGHTS};
+    use render_shader::lighting::{SHADOW_CASCADES, SHADOW_LIGHTS};
 
     use super::{choose_layers, key, parts, receiver, ShadowsState, GENERATIONS, LAYERS};
     use crate::pipeline::keys;

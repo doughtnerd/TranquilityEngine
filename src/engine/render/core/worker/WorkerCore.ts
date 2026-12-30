@@ -64,6 +64,7 @@ import { createFrameStats } from "../../frameStats";
 import { kernelRefused } from "../clusterKernels";
 import { CoreHost, type PlanResult } from "../CoreHost";
 import type { CoreDevice } from "../CoreMemory";
+import { FRAME_RECORDS_MOST } from "../frameRecords";
 import { PLAN_STAGES, type CoreCounters } from "../coreReport";
 import { DrawLog } from "../DrawLog";
 import { FrameStatsWriter } from "../FrameStatsWriter";
@@ -160,7 +161,7 @@ const PACKET_FLAGS_AT = PACKET_HEADER.fields.flags.offset;
 /** Where the page's `Capacities` and `FrameSettings` are in a packet (`render_core::scene::packet::CAPACITIES_AT`, `SETTINGS_AT`). */
 const PACKET_CAPACITIES_AT = PACKET_HEADER.stride + PACKET_SECTION.stride;
 const PACKET_SETTINGS_AT = PACKET_CAPACITIES_AT + CAPACITIES.stride;
-/** The shortest packet: its header and frame section. */
+/** The shortest packet: its header and frame section. The frame's records, where it has any, start here. */
 const PACKET_FRAME_END = PACKET_SETTINGS_AT + FRAME_SETTINGS.stride;
 /** What `framed` says of a frame `execute_frame` did not run for. */
 export const NOT_RUN = -1;
@@ -757,7 +758,11 @@ export class WorkerCore {
     const settingsAt = at + Math.ceil(CAPACITIES.stride / 8) * 8;
     let heap = this.heapOf(host);
     copyBytes(bytes, PACKET_CAPACITIES_AT, CAPACITIES.stride, heap, at);
-    copyBytes(bytes, PACKET_SETTINGS_AT, FRAME_SETTINGS.stride, heap, settingsAt);
+    // (and the frame records behind the settings, where the core reads them)
+    const records = u32At(bytes, PACKET_SETTINGS_AT + FRAME_SETTINGS.fields.frameRecordBytes.offset);
+    if (records > FRAME_RECORDS_MOST || PACKET_FRAME_END + records > bytes.length) return STATUS_BAD_ARGUMENT;
+    copyBytes(bytes, PACKET_SETTINGS_AT, FRAME_SETTINGS.stride + records, heap, settingsAt);
+    this.assets.mapSettings(host, settingsAt, records);
     if (call.frame_begin(at, settingsAt) !== STATUS_OK) {
       this.acknowledge(host, host.plan()); // a refused frame is planned as refused (R35), which closes it
       r.dropped = true; // the packet's rows never reached the tables

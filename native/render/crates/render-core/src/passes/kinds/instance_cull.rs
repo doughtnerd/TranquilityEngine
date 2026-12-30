@@ -131,10 +131,9 @@ struct Culled<'a> {
 }
 
 impl Records for Culled<'_> {
-    fn pack(&mut self, view: &mut ViewPlan<'_>, range: &Range, flags: u32, batch_bits: u16) -> (u32, u32, u8) {
+    fn pack(&mut self, view: &mut ViewPlan<'_>, range: &Range, flags: u32) -> (u32, u32, u8) {
         let c = view.tables;
-        let fades = batch_bits & batch_flags::FADE != 0;
-        let lightmapped = batch_bits & batch_flags::LIGHTMAP != 0;
+        let packing = c.packing(range.batch as usize, flags);
         let drawables = view.frame.scene.drawables();
         // SAFETY: read between the plan that published the tables and the frame's last pass; nothing writes them.
         let (bounds, rows) = unsafe { (drawables.column(Drawable::world_bounds), drawables.column(Drawable::flags)) };
@@ -159,21 +158,11 @@ impl Records for Culled<'_> {
                 Some(b) => ([b[0], b[1], b[2]], [b[4], b[5], b[6]], true),
                 None => ([0.0; 3], [0.0; 3], false),
             };
-            let fade = if fades {
-                c.inst_fade.get(entry).copied().unwrap_or(0.0)
-            } else {
-                0.0
-            };
-            let st = if lightmapped {
-                c.inst_st.get(entry).copied().unwrap_or([0.0; 4])
-            } else {
-                [0.0; 4]
-            };
             // tested: a drawable that may be hidden (a renderer whose occlusion is "none" is always drawn), where it
             // was the frame before (a moving one could be behind the depth it drew itself)
             let occludable = rows.get(row).is_some_and(|flags| flags & drawable_flags::OCCLUDABLE != 0);
             let record = self.plan.push(region, lo, hi, has_box && occludable && world == previous);
-            render_shader::geometry::write_instance(world, previous, flags, fade, &st, record);
+            render_shader::geometry::write_instance(&c.instance(entry, row, &packing), record);
         }
         (region, self.plan.region_of(region).1, kinds)
     }

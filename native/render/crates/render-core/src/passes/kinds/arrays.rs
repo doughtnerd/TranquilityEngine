@@ -101,7 +101,7 @@ pub(in crate::passes) struct Groups {
 }
 
 /// An entry of no meaning: what the unused places of a list hold.
-const NO_ENTRY: BindGroupLayoutEntry = BindGroupLayoutEntry {
+pub(in crate::passes) const NO_ENTRY: BindGroupLayoutEntry = BindGroupLayoutEntry {
     binding: 0,
     visibility: 0,
     ty: BindingType::Sampler(SamplerBinding::Filtering),

@@ -5,7 +5,10 @@
 use render_abi::tables::{batch_flags, lightmap_flags};
 use render_abi::{Batch, Drawable, Instance, Lightmap, Material, Mesh, PassRange, Submesh};
 
+use render_shader::geometry::{lit, InstanceValues};
+
 use super::ShaderWords;
+use crate::lights::lit_of;
 use crate::FrameContext;
 
 /// The scene's accessors a view's columns are taken from ([`tables`]).
@@ -92,6 +95,9 @@ impl<'a> MaterialShader<'a> {
 /// What a kind reads to plan a view's draws: the batch stage's ranges and instance streams, and every row of the
 /// batch, mesh, submesh and material tables. Rows are indices into the tables (row 0 is never a row).
 pub struct Tables<'a> {
+    /// By drawable row: its layers and its `drawable_flags`.
+    pub drawable_layers: &'a [u32],
+    pub drawable_flags: &'a [u16],
     /// By drawable row: the views that see it (bit `v`: view `v`).
     pub vis_mask: &'a [u32],
     pub range_batch: &'a [u32],
@@ -134,9 +140,62 @@ pub struct Tables<'a> {
     pub lightmap_flags: &'a [u16],
     pub lightmap_light: &'a [u32],
     pub lightmap_direction: &'a [u32],
+    pub lightmap_scale: &'a [f32],
 }
 
-impl Tables<'_> {
+/// What the instance records of a batch's range hold beside their matrices and their drawables' own values
+/// ([`Tables::instance`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Packing {
+    /// The geometry flags.
+    pub flags: u32,
+    /// The records carry their instance's crossfade.
+    pub fades: bool,
+    /// The records carry their instance's lightmap rectangle.
+    pub lightmapped: bool,
+    /// `geometry::lit` bits of the lightmap the batch's draws bind.
+    pub lit: u32,
+}
+
+impl<'a> Tables<'a> {
+    /// What the records of batch `batch`'s ranges hold, with the geometry flags `flags`: the crossfade and the
+    /// rectangle where the batch has them (the only ranges the batch stage writes them for).
+    pub fn packing(&self, batch: usize, flags: u32) -> Packing {
+        let of_batch = self.batch_flags.get(batch).copied().unwrap_or(0);
+        let mut lit = 0;
+        let [light, direction] = self.lightmap_textures(batch);
+        if light != 0 {
+            let scale = self.lightmap_scale.get(self.batch_lightmap[batch] as usize).copied().unwrap_or(1.0);
+            lit = lit::LIGHTMAP | lit::lightmap_scale(scale);
+            if direction != 0 {
+                lit |= lit::LIGHTMAP_DIRECTIONS;
+            }
+        }
+        Packing {
+            flags,
+            fades: of_batch & batch_flags::FADE != 0,
+            lightmapped: of_batch & batch_flags::LIGHTMAP != 0,
+            lit,
+        }
+    }
+
+    /// The record of entry `entry` of the instance streams, whose drawable row is `row`.
+    pub fn instance(&self, entry: usize, row: usize, packing: &Packing) -> InstanceValues<'a> {
+        InstanceValues {
+            world: &self.inst_world[entry],
+            prev_world: &self.inst_prev[entry],
+            flags: packing.flags,
+            fade: if packing.fades { self.inst_fade.get(entry).copied().unwrap_or(0.0) } else { 0.0 },
+            layers: self.drawable_layers.get(row).copied().unwrap_or(lit::LAYERS_ALL),
+            lit: packing.lit | lit_of(self.drawable_flags.get(row).copied().unwrap_or(0)),
+            lightmap: if packing.lightmapped {
+                self.inst_st.get(entry).copied().unwrap_or([0.0; 4])
+            } else {
+                [0.0; 4]
+            },
+        }
+    }
+
     /// The atlases of the lightmap batch `batch` names, as a draw's own textures ([`super::DrawRecord::with_textures`]:
     /// slot 10 the RGBD light, slot 11 the direction where the atlas has one); none for a batch without
     /// `batch_flags::LIGHTMAP` and for a row that is not live. A handle of 0 is an atlas still loading: the white
@@ -176,6 +235,8 @@ pub fn tables(rows: &Rows) -> Tables<'_> {
     // writes a table between `plan` and the frame's last seam, and no `&mut` of them is alive here.
     unsafe {
         Tables {
+            drawable_layers: drawables.column(Drawable::layer_mask),
+            drawable_flags: drawables.column(Drawable::flags),
             vis_mask: drawables.column(Drawable::vis_mask),
             range_batch: ranges.column(PassRange::batch),
             range_first: ranges.column(PassRange::first),
@@ -213,6 +274,7 @@ pub fn tables(rows: &Rows) -> Tables<'_> {
             lightmap_flags: lightmaps.column(Lightmap::flags),
             lightmap_light: lightmaps.column(Lightmap::light),
             lightmap_direction: lightmaps.column(Lightmap::direction),
+            lightmap_scale: lightmaps.column(Lightmap::scale),
         }
     }
 }

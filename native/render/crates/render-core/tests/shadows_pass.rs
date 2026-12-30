@@ -32,7 +32,7 @@ use render_device::{
     TextureViewId,
 };
 use render_null::{MadeKind, PassRecord};
-use render_shader::colour::{
+use render_shader::lighting::{
     pack_shadows, shadows_offset, ShadowLightInputs, ShadowsInputs, SHADOWS_BYTES,
 };
 

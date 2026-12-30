@@ -105,6 +105,7 @@ import {
 import { CoreMemory, ROW_TABLE_IDS, type CoreBuild, type CoreCalls, type CoreDevice, type CoreTable, type RowTableId } from "./CoreMemory";
 import { coreReport, PLAN_STAGES, type CoreReport } from "./coreReport";
 import type { CoreFeed, CorePart } from "./feeds";
+import { FrameRecords } from "./frameRecords";
 import type { MutableFrameStats } from "../frameStats";
 import { DrawableWriter } from "./DrawableWriter";
 import { renderCoreSwitches } from "./flags";
@@ -275,6 +276,12 @@ export interface FrameInputs {
    */
   detailWind?: ArrayLike<number> | undefined;
   detailPulse?: number;
+  /**
+   * The frame's records (`frameRecords.ts`): the sky, the clouds, a view's ambient occlusion, the virtual shadow maps,
+   * global illumination, the light atlases' rows. A feature's writer adds its own in its `prepare`; one that is not there
+   * is off. The host's own settings always have it, empty before each frame's `prepare`. Unset: none.
+   */
+  readonly records?: FrameRecords;
 }
 
 /** What `frame` is told of the frame: the rest of `FrameInputs` is the feeds'. */
@@ -565,7 +572,7 @@ export class CoreHost {
   /** The settings `frame` hands the feeds. */
   /** The frame's clear colour as `frame` was told it (`FrameClock.clearColor`); black before the first. */
   private readonly clearColor = new Float32Array(3);
-  readonly settings: FrameInputs = { frame: 0, dt: 0, time: 0, fadeTime: 0, viewCount: 0, passCount: 0, cascadeCount: 0, renderOrigin: new Float64Array(3), settleFrames: 0, fullResync: false };
+  readonly settings: FrameInputs = { frame: 0, dt: 0, time: 0, fadeTime: 0, viewCount: 0, passCount: 0, cascadeCount: 0, renderOrigin: new Float64Array(3), settleFrames: 0, fullResync: false, records: new FrameRecords() };
   /**
    * What the last `beginFrame` asked the core for, which is what the tables hold from then on (a refused frame
    * aside): the **rows** of each row table (the objects asked, the pool, the rows the core has yet to take back, and
@@ -722,6 +729,7 @@ export class CoreHost {
     s.morphWeightCount = s.crowdAgentCount = s.terrainPatchCount = 0;
     s.detailWind = undefined;
     s.detailPulse = 0;
+    s.records!.clear();
     c.skinInstances = c.staticBlocks = c.clusterModels = c.clusterPages = c.crowdArchetypes = c.terrains = c.terrainDetails = c.lightmaps = c.decals = 0;
     s.frame = clock.frame;
     s.dt = clock.dt;
@@ -911,6 +919,13 @@ export class CoreHost {
     const wind = settings.detailWind;
     for (let i = 0; i < 4; i++) data.setFloat32(settingsAt + f.detailWind.offset + i * 4, wind?.[i] ?? 0, true);
     data.setFloat32(settingsAt + f.detailPulse.offset, settings.detailPulse ?? 0, true);
+
+    // Revision 15: the records behind the settings, which the core reads where these end.
+    const records = settings.records;
+    if (records !== undefined && records.length !== 0) {
+      data.setUint32(settingsAt + f.frameRecordBytes.offset, records.length, true);
+      records.copyTo(data, settingsAt + FRAME_SETTINGS.stride);
+    }
 
     // Every status but Ok is a frame the core skipped, not only a refusal of memory.
     this.refused = memory.call.frame_begin(at, settingsAt) !== STATUS_OK;

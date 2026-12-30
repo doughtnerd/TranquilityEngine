@@ -147,6 +147,7 @@ pub const MESH_LOST: u32 = 4;
 
 /// The size of the argument block at `args_ptr`.
 pub const ARGS_BYTES: usize = 4096;
+const _: () = assert!(ARGS_BYTES == scene::records::BLOCK);
 
 /// What the module instance holds once `core_init` has run.
 pub(crate) struct Instance {
@@ -380,7 +381,8 @@ pub extern "C" fn log_ptr(table: u32) -> u32 {
 }
 
 /// `frame_begin(capacities_ptr, settings_ptr) -> u32` (A1, R1): reads the `Capacities` and `FrameSettings` wire
-/// records (header and payload, R34) at the two addresses, latches them, and reserves the tables, the frame arena and `plan`'s scratch. The only call
+/// records (header and payload, R34) at the two addresses and the frame records behind the settings
+/// (`FrameSettings.frame_record_bytes` of them, `render_core::scene::records`), latches them, and reserves the tables, the frame arena and `plan`'s scratch. The only call
 /// of a frame that grows memory on purpose. Returns a status.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn frame_begin(capacities_ptr: u32, settings_ptr: u32) -> u32 {
@@ -394,8 +396,13 @@ pub extern "C" fn frame_begin(capacities_ptr: u32, settings_ptr: u32) -> u32 {
     let (Some(capacities), Some(settings)) = records else {
         return Status::BadArgument.code();
     };
+    // (a length past the block is refused by the frame, and nothing is read for it)
+    let length = settings.frame_record_bytes;
+    let length = if length as usize <= scene::records::MOST { length } else { 0 };
+    // SAFETY: as above: the host wrote as many bytes behind the settings, in the same block.
+    let records = unsafe { bytes(settings_ptr + FrameSettings::STRIDE, length) };
     with(Status::NotInitialised, |i| {
-        frame::frame_begin(&mut i.core, &capacities, &settings)
+        frame::frame_begin_records(&mut i.core, &capacities, &settings, records)
     })
     .code()
 }

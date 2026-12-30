@@ -87,6 +87,12 @@ fn frame(host: &mut Host, device: &mut Watched) -> Vec<DrawRecord> {
         .collect()
 }
 
+/// Whether `group` binds anything at `binding`.
+fn binds(device: &Watched, group: BindGroupId, binding: u32) -> bool {
+    let entries = device.inner.bind_group(group).expect("a live group");
+    entries.iter().any(|entry| entry.binding == binding)
+}
+
 /// What `group` binds at `binding`.
 fn bound(device: &Watched, group: BindGroupId, binding: u32) -> BindingResource {
     device
@@ -149,20 +155,18 @@ fn a_material_with_a_base_texture_binds_its_view_and_sampler_and_asks_for_the_te
     // the sampler its bits name: clamped along u, nearest, no mips
     let sampler = binding(&mut host, &mut device, 0, 0).sampler;
     assert_eq!(sampler, own.sampler, "one sampler a combination of bits");
-    // the textures it does not name: the table's fallbacks (a flat normal for the normal map)
-    let flat = binding(&mut host, &mut device, 1, 0);
-    assert!(!flat.textured);
-    assert_eq!(
-        bound(&device, group, bind::NORMAL_TEXTURE),
-        BindingResource::TextureView(flat.view)
-    );
+    // the textures it does not name are not in its group: the material's block and the one map's two bindings are all
+    for absent in [bind::NORMAL_TEXTURE, bind::METAL_ROUGHNESS_TEXTURE, bind::EMISSIVE_TEXTURE] {
+        assert!(!binds(&device, group, absent), "binding {absent}");
+    }
+    assert_eq!(device.inner.bind_group(group).unwrap().len(), 3);
     let drawn = variant(&host, &draws[0]);
     assert!(drawn.has(GeometryVariant::BASE_COLOUR_MAP), "{drawn:?}");
     assert!(!drawn.has(GeometryVariant::NORMAL_MAP), "{drawn:?}");
 }
 
 #[test]
-fn a_texture_not_whole_binds_the_fallback_untextured_and_switches_the_frame_it_is_whole_with_no_draw_skipped(
+fn a_texture_not_whole_is_not_bound_and_switches_the_frame_it_is_whole_with_no_draw_skipped(
 ) {
     let mut device = Watched::new();
     let (mut host, material) = scene(&mut device);
@@ -177,11 +181,7 @@ fn a_texture_not_whole_binds_the_fallback_untextured_and_switches_the_frame_it_i
     let group = draws[0].bind_groups[bind::GROUP_MATERIAL as usize];
     let white = binding(&mut host, &mut device, 0, base);
     assert!(!white.textured, "not whole yet");
-    assert_eq!(white, binding(&mut host, &mut device, 0, 0), "the fallback");
-    assert_eq!(
-        bound(&device, group, bind::BASE_COLOUR_TEXTURE),
-        BindingResource::TextureView(white.view)
-    );
+    assert!(!binds(&device, group, bind::BASE_COLOUR_TEXTURE), "drawn untextured, with no texture bound");
     assert!(!variant(&host, &draws[0]).has(GeometryVariant::BASE_COLOUR_MAP));
 
     write(&mut host, &mut device, base, 1);
@@ -205,18 +205,19 @@ fn a_texture_not_whole_binds_the_fallback_untextured_and_switches_the_frame_it_i
         assert_eq!(draws.len(), 1, "drawn every frame");
         let group = draws[0].bind_groups[bind::GROUP_MATERIAL as usize];
         seen.push((
-            bound(&device, group, bind::BASE_COLOUR_TEXTURE)
-                == BindingResource::TextureView(own.view),
+            binds(&device, group, bind::BASE_COLOUR_TEXTURE)
+                && bound(&device, group, bind::BASE_COLOUR_TEXTURE) == BindingResource::TextureView(own.view),
             variant(&host, &draws[0]).has(GeometryVariant::BASE_COLOUR_MAP),
             skipped,
         ));
     }
-    // the texture is bound from the first frame it is whole; its variant draws once its pipeline is ready (asked for
-    // that frame, with the untextured one drawing in its place until then); nothing is skipped
-    assert_eq!(seen[0], (true, false, 0), "{seen:?}");
+    // its variant is asked for the first frame it is whole, with the untextured one drawing in its place until its
+    // pipeline is ready: each binds what its own key declares, so the texture is bound exactly where it is read;
+    // nothing is skipped
+    assert_eq!(seen[0], (false, false, 0), "{seen:?}");
     assert!(
         seen.iter()
-            .all(|&(texture, _, skipped)| texture && skipped == 0),
+            .all(|&(texture, read, skipped)| texture == read && skipped == 0),
         "{seen:?}"
     );
     assert_eq!(seen[3], (true, true, 0), "{seen:?}");

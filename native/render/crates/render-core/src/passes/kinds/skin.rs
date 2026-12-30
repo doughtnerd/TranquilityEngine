@@ -327,7 +327,7 @@ struct Skinned<'a> {
 }
 
 impl Records for Skinned<'_> {
-    fn pack(&mut self, plan: &mut ViewPlan<'_>, range: &Range, flags: u32, batch_bits: u16) -> (u32, u32, u8) {
+    fn pack(&mut self, plan: &mut ViewPlan<'_>, range: &Range, flags: u32) -> (u32, u32, u8) {
         let c = plan.tables;
         let first = range.first as usize;
         let end = (first + range.count as usize).min(c.inst_row.len());
@@ -337,7 +337,7 @@ impl Records for Skinned<'_> {
             let vertex = self.kind.first_of(plan.frame, skin, self.vertices, true);
             let word = (flags & FLAGS_MASK) | vertex << FIRST_SHIFT;
             // (an entry the view does not see packs nothing; the entries seen pack one after another)
-            let (at, packed, handed) = plan.pack_batch(entry as u32, 1, word, batch_bits);
+            let (at, packed, handed) = plan.pack_batch(entry as u32, 1, word, range.batch);
             if packed == 0 {
                 continue;
             }

@@ -69,11 +69,13 @@ mod textures;
 
 use frame::{Core, FrameContext, Stage};
 pub use page::Page;
+use scene::records::MOST as MOST_RECORDS;
 
 use std::cell::{RefCell, UnsafeCell};
 
 /// The size of the argument block at `args_ptr` (the core's).
 pub const ARGS_BYTES: usize = 4096;
+const _: () = assert!(ARGS_BYTES == scene::records::BLOCK);
 
 thread_local! {
     /// The module's one page.
@@ -304,7 +306,7 @@ pub extern "C" fn skin_palette_ptr() -> u32 {
 }
 
 /// `frame_begin(capacities_ptr, settings_ptr) -> u32` (A1): reads the `Capacities` and `FrameSettings` wire records
-/// (header and payload) at the two addresses, latches them and grows the frame arena, the tables and the view
+/// (header and payload) at the two addresses and the frame records behind the settings, latches them and grows the frame arena, the tables and the view
 /// planner, as the core's. Returns a status.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn frame_begin(capacities_ptr: u32, settings_ptr: u32) -> u32 {
@@ -318,8 +320,13 @@ pub extern "C" fn frame_begin(capacities_ptr: u32, settings_ptr: u32) -> u32 {
     let (Some(capacities), Some(settings)) = records else {
         return Status::BadArgument.code();
     };
+    // (a length past the block is refused by the frame, and nothing is read for it)
+    let length = settings.frame_record_bytes;
+    let length = if length as usize <= MOST_RECORDS { length } else { 0 };
+    // SAFETY: as above: the host wrote as many bytes behind the settings, in the same block.
+    let records = unsafe { bytes_mut(settings_ptr + FrameSettings::STRIDE, length as usize) };
     with(Status::NotInitialised, |p| {
-        p.frame_begin(&capacities, &settings)
+        p.frame_begin_records(&capacities, &settings, records)
     })
     .code()
 }
