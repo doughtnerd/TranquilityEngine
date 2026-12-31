@@ -6,7 +6,7 @@
 
 /**
  * The kinds' public counters now, as flat keys (`{ values, notes }`): `frame.*` from `Graphics.frameStats` (the frame's
- * draw calls and triangles, and the cluster counters, which lag the frame by two or three); `partition.*` from
+ * draw calls and triangles, and the cluster and many-lights counters, which lag the frame by two or three); `partition.*` from
  * `WorldPartition.stats` while the World streams a partition; `crowds.*` summed over every `engine.Crowd` (how many,
  * how many run, agents, the target, agents by tier 0 to 4 and past the range, `crowds.tier0` … `crowds.tier5`);
  * `lod.<node>.level` and `lod.<node>.visibility` for every `LODGroup` (`currentLevel`, `visibility`: the main camera's);
@@ -20,7 +20,7 @@ export function kindStats(engine) {
   values["time.frameCount"] = T.frameCount;
   try {
     const s = engine.Graphics.frameStats;
-    for (const k of ["drawCalls", "triangles", "clusters", "clusterTriangles", "clusterInstances"]) if (typeof s?.[k] === "number") values[`frame.${k}`] = s[k];
+    for (const k of ["drawCalls", "triangles", "clusters", "clusterTriangles", "clusterInstances", "sampledLights", "lightGridIndices"]) if (typeof s?.[k] === "number") values[`frame.${k}`] = s[k];
     if (typeof s?.backend === "string") values["frame.backend"] = s.backend;
   } catch (err) {
     notes.push(`Graphics.frameStats could not be read: ${err?.message ?? err}`);

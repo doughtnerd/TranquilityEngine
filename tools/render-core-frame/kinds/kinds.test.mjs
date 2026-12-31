@@ -14,13 +14,14 @@ import { KIND as crowds3d } from "./crowds3d.mjs";
 import { KIND as impostor3d } from "./impostor3d.mjs";
 import { KIND as lodfade3d } from "./lodfade3d.mjs";
 import { CORE_COUNTERS } from "./lib.mjs";
+import { KIND as manylights3d } from "./manylights3d.mjs";
 import { KIND as occluded3d } from "./occluded3d.mjs";
 import { KIND as skinmorph3d } from "./skinmorph3d.mjs";
 import { KIND as skinned3d } from "./skinned3d.mjs";
 import { KIND as static3d } from "./static3d.mjs";
 import { KIND as terrain3d } from "./terrain3d.mjs";
 
-const KINDS = { clusters3d, crowds3d, impostor3d, lodfade3d, occluded3d, skinmorph3d, skinned3d, static3d, terrain3d };
+const KINDS = { clusters3d, crowds3d, impostor3d, lodfade3d, manylights3d, occluded3d, skinmorph3d, skinned3d, static3d, terrain3d };
 const OPS = ["==", "!=", ">", ">=", "<", "<="];
 
 /** Every key kindStats gives on a page holding everything the kinds draw. */

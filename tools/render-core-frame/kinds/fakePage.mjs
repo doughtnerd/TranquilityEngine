@@ -30,7 +30,7 @@ export function fakePage({ groups = [], crowds = [], partition = null, stats = {
   const crowdList = crowds.map((c) => new Crowd(c));
   const engine = {
     Time: { frameCount: 0, realtimeSinceStartup: 0, time: 0 },
-    Graphics: { quality: "Harness", renderCore: { frame: features !== null }, frameStats: { drawCalls: 10, triangles: 1000, clusters: 0, clusterTriangles: 0, clusterInstances: 0, backend: "webgpu", ...stats } },
+    Graphics: { quality: "Harness", renderCore: { frame: features !== null }, frameStats: { drawCalls: 10, triangles: 1000, clusters: 0, clusterTriangles: 0, clusterInstances: 0, sampledLights: 0, lightGridIndices: 0, backend: "webgpu", ...stats } },
     WorldPartition: partition ? { enabled: true, stats: partition } : { enabled: false, stats: {} },
     LODGroup,
     GameObject: { findObjectsOfType: (C) => (C === LODGroup ? lods : C === Crowd ? crowdList : []) },
