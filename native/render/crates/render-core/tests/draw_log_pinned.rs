@@ -112,7 +112,10 @@ use render_shader::geometry::GeometryVariant;
 /// - the spot's, the face's and the kept face's casters are one shader and one pipeline a state (18 pipelines to 12,
 ///   6 shaders to 2), and the kept layer a mover compared itself with is no longer bound (a layout and a group fewer);
 /// - the records the lit pass reads the maps by: a buffer, written once in the 26 frames.
-const GOLDEN: u64 = 0x2004_3f2f_a99c_a645;
+///
+/// Task D9b pinned it again (from `0x2004_3f2f_a99c_a645`) for one write more, compared as above: the area lights'
+/// tables, 65,536 bytes into level 1 of the texture that has the BRDF table.
+const GOLDEN: u64 = 0xb785_df8e_3d28_d96d;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).

@@ -110,7 +110,7 @@ fn next(core: &mut Core, number: u32, flags: u32, change: impl FnOnce(&mut Core)
 }
 
 #[test]
-fn a_core_frame_clusters_every_point_and_spot_light_that_lights_something() {
+fn a_core_frame_clusters_every_point_spot_and_area_light_that_lights_something() {
     let spot = Lamp { kind: light_kind::SPOT, ..LAMP };
     let lamps = [
         LAMP,                                                              // 1
