@@ -180,6 +180,37 @@ fn a_view_with_nothing_behind_its_world_has_no_fog_there() {
         .expect("the fog");
     let covers = [0, 1].map(|at| f32::from_bits(told(&world, &frame, frame.passes(FOG)[0], at).0[42]));
     assert_eq!(covers, [1.0, 0.0]);
+
+    let mut world = fogged(&[WHOLE], fog_mode::LINEAR, fog_flags::AFFECTS_SKYBOX);
+    world.end();
+    until_over(&mut world);
+    let over_a_backdrop = world.frame_with(|scene| {
+        cleared(scene);
+        // SAFETY: as above.
+        unsafe { common::cell::<[f32; 4]>(&mut scene.host.core, VIEW_ROWS, View::backdrop.index(), 0).write([0.1, 0.1, 0.1, 1.0]) };
+    });
+    assert_eq!(f32::from_bits(told(&world, &over_a_backdrop, over_a_backdrop.passes(FOG)[0], 0).0[42]), 0.0);
+}
+
+/// Each of an orthographic view's ways through the air begins at the plane of its camera.
+#[test]
+fn an_orthographic_view_says_so_to_its_fog() {
+    let mut world = fogged(&[WHOLE], fog_mode::NONE, fog_flags::HEIGHT);
+    world.end();
+    until_over(&mut world);
+    let mut said = |flat: bool| {
+        let frame = world.frame_with(|scene| {
+            cleared(scene);
+            let ends = if flat { [0.0, 1.0] } else { [1.0, 0.0] };
+            let mut lens = [0.1f32, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, -0.001, 0.0];
+            [lens[11], lens[15]] = ends;
+            // SAFETY: as above.
+            unsafe { common::cell::<[f32; 16]>(&mut scene.host.core, VIEW_ROWS, View::projection.index(), 0).write(lens) };
+        });
+        let (view, row) = told(&world, &frame, frame.passes(FOG)[0], 0);
+        [view[35], row[offset_of!(LightingRow, height_fog) / 4 + 3]].map(f32::from_bits)
+    };
+    assert_eq!([said(true), said(false)], [[1.0; 2], [0.0; 2]]);
 }
 
 #[test]
