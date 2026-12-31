@@ -12,6 +12,9 @@
 //! | `schedule.rs` | a frame of all of it |
 //! | `froxels.rs` | the volumetric fog's columns |
 //! | `chains.rs` | the kernels as three chains |
+//! | `casters.rs` | the caster rows, the bins, the boxes that call pages again |
+//! | `clusters.rs` | the casters drawn by their clusters, cut to each page |
+//! | `raster.rs`, `paged.rs` | the pages drawn, with every kind's chunks |
 //!
 //! # A frame
 //!
@@ -54,6 +57,7 @@
 
 mod casters;
 mod chains;
+mod clusters;
 mod froxels;
 mod locals;
 mod maps;
@@ -86,11 +90,11 @@ use crate::pipeline::keys::Pass;
 use crate::{FrameContext, Status};
 
 use casters::Table;
-use chains::{MARK, MARK_FROXELS, PAGES_ORDER};
+use chains::{MARK, MARK_FROXELS};
 use locals::{InLine, Light, RANGE_MOST};
 use maps::MAPS;
 use page_math::Pose;
-use paged::{HasMaps, Paged};
+use paged::{Holds, Paged};
 use raster::Raster;
 use rows::{tiles, Settings, LIGHT, LIGHT_ROWS, PARAM_SLOTS, VIEWS};
 use schedule::{Input, Schedule, View};
@@ -136,14 +140,14 @@ struct Plan {
 }
 
 impl Plan {
-    fn make<K: Kinds>(&mut self, kinds: &mut K, frame: &FrameContext) {
+    fn make<T: Kinds + Holds>(&mut self, kinds: &mut T, frame: &FrameContext, graph: &GraphState) {
         self.planned = None;
         if asked(frame).is_none() {
             self.casters.idle();
             return;
         }
         self.raster.note(kinds);
-        self.casters.update(kinds, frame, &mut self.raster.buffers);
+        self.casters.update(kinds, frame, graph, &mut self.raster.buffers);
         self.planned = Some(frame.settings.frame);
     }
 }
@@ -167,7 +171,7 @@ impl VirtualShadows {
 
     /// `kinds` with the casters of all of them drawn into the maps' pages: what a frame is drawn with
     /// (`execute_core_frame_with`).
-    pub fn paged<T: Kinds + HasMaps>(kinds: &mut T) -> Paged<'_, T> {
+    pub fn paged<T: Kinds + Holds>(kinds: &mut T) -> Paged<'_, T> {
         Paged(kinds)
     }
 
@@ -271,7 +275,8 @@ impl VirtualShadows {
                 size: [dirty, if dirty == 0 { 0 } else { MAPS as u32 }],
                 ..Repeat::ONCE
             };
-            let links = [Link { kernels: PAGES_ORDER, repeat: 0 }];
+            let kernels = chains::pages_order(self.casters.clustered, self.casters.streamed);
+            let links = [Link { kernels, repeat: 0 }];
             let _ = self.pages.setup(&pages, setup, &ChainArgs { repeats: &[frame], links: &links, ..none });
         }
         if no_marking || no_pages || !self.draws(setup.frame) {
@@ -516,7 +521,7 @@ impl Kind for VirtualShadows {
     }
 
     fn pipeline_module_text(&self, key: u32, text: &mut String) -> bool {
-        all(0).iter().any(|chain| chain.module_text(key, text))
+        clusters::module_text(key, text) || all(0).iter().any(|chain| chain.module_text(key, text))
     }
 
     fn pipeline_label(&self, key: u32) -> Label<'_> {

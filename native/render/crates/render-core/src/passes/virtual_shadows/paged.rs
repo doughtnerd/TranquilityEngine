@@ -26,29 +26,29 @@ use crate::passes::CoreFrame;
 use crate::pipeline::keys::Pass;
 use crate::{FrameContext, Status};
 
-/// A table of kinds that may hold the virtual shadow maps.
-pub trait HasMaps {
-    fn maps(&self) -> Option<&VirtualShadows>;
-    fn maps_mut(&mut self) -> Option<&mut VirtualShadows>;
+/// A table of kinds, asked for the one of a type: the maps, or a kind whose casters are its own to list.
+pub trait Holds {
+    fn held<K: 'static>(&self) -> Option<&K>;
+    fn held_mut<K: 'static>(&mut self) -> Option<&mut K>;
 }
 
-impl HasMaps for End {
-    fn maps(&self) -> Option<&VirtualShadows> {
+impl Holds for End {
+    fn held<K: 'static>(&self) -> Option<&K> {
         None
     }
 
-    fn maps_mut(&mut self) -> Option<&mut VirtualShadows> {
+    fn held_mut<K: 'static>(&mut self) -> Option<&mut K> {
         None
     }
 }
 
-impl<K: Kind + 'static, Rest: HasMaps> HasMaps for And<K, Rest> {
-    fn maps(&self) -> Option<&VirtualShadows> {
-        (&self.0 as &dyn Any).downcast_ref().or_else(|| self.1.maps())
+impl<This: Kind + 'static, Rest: Holds> Holds for And<This, Rest> {
+    fn held<K: 'static>(&self) -> Option<&K> {
+        (&self.0 as &dyn Any).downcast_ref().or_else(|| self.1.held())
     }
 
-    fn maps_mut(&mut self) -> Option<&mut VirtualShadows> {
-        (&mut self.0 as &mut dyn Any).downcast_mut().or_else(|| self.1.maps_mut())
+    fn held_mut<K: 'static>(&mut self) -> Option<&mut K> {
+        (&mut self.0 as &mut dyn Any).downcast_mut().or_else(|| self.1.held_mut())
     }
 }
 
@@ -56,14 +56,14 @@ impl<K: Kind + 'static, Rest: HasMaps> HasMaps for And<K, Rest> {
 #[derive(Debug)]
 pub struct Paged<'a, T>(pub &'a mut T);
 
-impl<T: Kinds + HasMaps> Paged<'_, T> {
+impl<T: Kinds + Holds> Paged<'_, T> {
     /// The raster, where `key` is one of its pipelines'.
     fn raster(&self, key: u32) -> Option<&Raster> {
-        self.0.maps().map(|maps| &maps.raster).filter(|_| Raster::owns(key))
+        self.0.held::<VirtualShadows>().map(|maps| &maps.raster).filter(|_| Raster::owns(key))
     }
 }
 
-impl<T: Kinds + HasMaps> Kinds for Paged<'_, T> {
+impl<T: Kinds + Holds> Kinds for Paged<'_, T> {
     const COUNT: usize = T::COUNT;
 
     fn reserve(&mut self, capacities: &Capacities) -> bool {
@@ -77,9 +77,9 @@ impl<T: Kinds + HasMaps> Kinds for Paged<'_, T> {
     fn setup(&mut self, base: usize, before: Pass, setup: &mut Setup<'_>, owners: &mut Owners) {
         if before == VirtualShadows::BEFORE {
             // the plan is made through the whole table, so it is out of it meanwhile
-            if let Some(mut plan) = self.0.maps_mut().map(VirtualShadows::take_plan) {
-                plan.make(self.0, setup.frame);
-                if let Some(maps) = self.0.maps_mut() {
+            if let Some(mut plan) = self.0.held_mut().map(VirtualShadows::take_plan) {
+                plan.make(self.0, setup.frame, setup.graph);
+                if let Some(maps) = self.0.held_mut::<VirtualShadows>() {
                     maps.give_plan(plan);
                 }
             }

@@ -73,6 +73,8 @@
 //
 // `in.instance` is the kind's own number of the caster (`CASTER.GEOMETRY`: its entry of the casters pass, counted from
 // the pass's first), so a kind's chunk reads its tables as it does in a cascade.
+//
+// A pair of a caster drawn by its clusters names one cluster in `pool`: bit 0 the pool, bit 1 set, the cluster above.
 struct Pair {
     caster: u32,
     entry: u32,
@@ -188,7 +190,7 @@ fn page_position(world: vec4f) -> vec4f {
 // The page's first texel in its pool.
 fn page_corner() -> vec2f {
     let of_entry = page_table[page_pair.entry];
-    let composed = page_pair.pool == 1u;
+    let composed = (page_pair.pool & 1u) == 1u;
     let page = select(of_entry.x & 0xffffu, of_entry.y, composed);
     let columns = select(page_pools.columns.x, page_pools.columns.y, composed);
     return vec2f(vec2u(page % columns, page / columns)) * PAGE_TEXELS;
@@ -196,7 +198,7 @@ fn page_corner() -> vec2f {
 
 // Clip space of the pool, of `at` in the page: up in the page is up in the pool, whose rows run down.
 fn page_clip(at: vec4f) -> vec4f {
-    let size = select(page_pools.still, page_pools.composed, page_pair.pool == 1u);
+    let size = select(page_pools.still, page_pools.composed, (page_pair.pool & 1u) == 1u);
     let texel = page_corner() * at.w + vec2f(at.x, at.w - at.y) * PAGE_TEXELS;
     return vec4f(texel.x / size.x * 2.0 - at.w, at.w - texel.y / size.y * 2.0, at.z, at.w);
 }

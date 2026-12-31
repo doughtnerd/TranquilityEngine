@@ -16,6 +16,13 @@
 
 fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
     var kind: KindVertex;
+#ifdef PAGED
+    // the cull's own pair of the caster names no cluster (`passes/virtual_shadows/clusters.rs`)
+    if ((page_pair.pool & 2u) == 0u) {
+        kind.left_out = true;
+        return kind;
+    }
+#endif
     let pulled = cluster_pull((*in).kind_vertex_index, (*in).instance);
     if (!pulled.drawn) {
         kind.left_out = true;
@@ -25,8 +32,12 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
     kind.normal = pulled.normal;
     kind.tangent = pulled.tangent;
     kind.rest = pulled.position;
+#ifdef PAGED
+    kind.world = page_caster.world;
+#else
     kind.world = cluster_instances[pulled.instance].world;
     kind.lightmap = cluster_instances[pulled.instance].scale_offset;
+#endif
 #ifdef CUTOUT
     (*in).uv = pulled.uv;
 #endif

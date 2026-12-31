@@ -60,6 +60,8 @@ use crate::pipeline::{Pipelines, NO_SLOT};
 #[allow(dead_code)]
 #[path = "../shadows/caster.rs"]
 mod caster;
+/// A caster's variant bit: its cutout is hashed.
+pub const HASHED: u32 = caster::HASHED;
 
 /// The graph's passes, and the labels of the render passes and of the encoder.
 const NAMES: [&str; 2] = ["vsm.raster_still", "vsm.raster_moving"];

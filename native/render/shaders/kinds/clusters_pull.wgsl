@@ -55,8 +55,13 @@ struct ClusterInstance {
 
 // The draw list (a header of a bin's first slot each and a bin's geometry flags each, then the slots), the
 // instances, the clusters and the pool.
+// In a page of the virtual shadow maps (PAGED) the pair the vertex is drawn for names the cluster and the caster: the
+// list and the instances are not read.
+#ifdef PAGED
+#else
 @group(2) @binding(8) var<storage, read> cluster_list: array<u32>;
 @group(2) @binding(9) var<storage, read> cluster_instances: array<ClusterInstance>;
+#endif
 @group(2) @binding(10) var<storage, read> cluster_records: array<Cluster>;
 @group(2) @binding(11) var<storage, read> cluster_pool: array<u32>;
 
@@ -81,6 +86,8 @@ struct ClusterPulled {
     drawn: bool,
 }
 
+#ifdef PAGED
+#else
 // The word of the draw list that holds the slot a corner draws: its bin's first slot plus its instance.
 fn cluster_slot(vertex_index: u32, instance_index: u32) -> u32 {
     return LIST_HEADER_WORDS + (cluster_list[vertex_index / DRAW_VERTICES] + instance_index) * 2u;
@@ -91,6 +98,7 @@ fn cluster_slot(vertex_index: u32, instance_index: u32) -> u32 {
 fn cluster_bin_flags(vertex_index: u32) -> u32 {
     return cluster_list[LIST_FLAGS + vertex_index / DRAW_VERTICES];
 }
+#endif
 
 fn cluster_stream_count(bits: u32) -> u32 {
     return countOneBits(bits & 31u);
@@ -131,10 +139,15 @@ fn cluster_field(v: u32, streams: u32, stream: u32) -> u32 {
 }
 
 fn cluster_pull(vertex_index: u32, instance_index: u32) -> ClusterPulled {
-    let slot = cluster_slot(vertex_index, instance_index);
     var out: ClusterPulled;
+#ifdef PAGED
+    out.instance = page_pair.caster;
+    let cluster = cluster_records[page_pair.pool >> 2u];
+#else
+    let slot = cluster_slot(vertex_index, instance_index);
     out.instance = cluster_list[slot];
     let cluster = cluster_records[cluster_list[slot + 1u]];
+#endif
     let corner = vertex_index % DRAW_VERTICES;
     out.drawn = (corner / 3u) < (cluster.packed & TRIANGLES_MASK);
     out.normal = vec3f(0.0, 0.0, 1.0);

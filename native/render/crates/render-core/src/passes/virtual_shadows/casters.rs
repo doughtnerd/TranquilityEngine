@@ -27,12 +27,15 @@ use alloc::vec::Vec;
 use render_abi::tables::{batch_flags, caster_flags, caster_key};
 use render_abi::{Capacities, Caster, Drawable, Instance, Material, Mesh, StaticBlock, Status};
 
+use super::clusters::Clusters;
+use super::paged::Holds;
 use super::rows::Casters;
 use crate::casters::NO_PASS;
 use crate::kernels::vsm::layout::{bin as bin_words, caster as caster_words, caster_flags as row_flags, dirty, dirty_kind};
 use crate::passes::kinds::tables::{caster_tables, CasterRows, CasterTables};
 use crate::passes::kinds::{raster, BufferSlot, Buffers, CasterPlan, DrawRecord, Kinds, Range};
 use crate::passes::scene::{bytes_of, draws_of, fill, room, warms};
+use crate::graph::GraphState;
 use crate::FrameContext;
 
 /// The rows of `vsm.casters` and of `vsm.mover_ids`, the bins of `vsm.bins`, the boxes of `vsm.dirty`.
@@ -96,6 +99,8 @@ struct Row {
     fade: u32,
     pose: Pose,
     bounds: Box3,
+    /// The records of the cluster model it is drawn from; 0: none.
+    token: u32,
     /// Its entry of the instance streams this frame.
     entry: u32,
 }
@@ -110,6 +115,7 @@ const EMPTY: Row = Row {
     fade: 0,
     pose: Pose { axes: 0, at: [0.0; 3] },
     bounds: [0.0; 6],
+    token: 0,
     entry: 0,
 };
 
@@ -150,6 +156,7 @@ fn identity(record: &DrawRecord) -> DrawRecord {
         instances: 0,
         triangles: 0,
         data: record.data.map(|_| BufferSlot::NONE),
+        vertex: BufferSlot::NONE,
         raster: record.raster & !raster::TWIN,
         ..*record
     }
@@ -299,6 +306,12 @@ pub struct Table {
     firsts: Vec<u32>,
     sides: Vec<Sides>,
     of_record: Vec<Sides>,
+    /// The same of the bins of the casters drawn by their clusters.
+    of_clusters: Vec<Sides>,
+    /// Whether the frame has such casters, and whether clusters came into memory or left it since the last that had.
+    pub clustered: bool,
+    pub streamed: bool,
+    clusters_at: u32,
 
     /// The movers, and what the device has of the list.
     movers: Vec<u32>,
@@ -334,6 +347,7 @@ impl Table {
             && fill(&mut self.firsts, capacities.batches as usize, u32::MAX)
             && room(&mut self.sides, records)
             && room(&mut self.of_record, records)
+            && room(&mut self.of_clusters, records)
             && room(&mut self.movers, casters)
             && room(&mut self.sent_movers, casters)
             && room(&mut self.changed, casters)
@@ -365,10 +379,17 @@ impl Table {
     }
 
     /// Works out the frame's rows, bins and boxes. Allocates nothing.
-    pub fn update<K: Kinds>(&mut self, kinds: &mut K, frame: &FrameContext, buffers: &mut Buffers) {
+    pub fn update<K: Kinds + Holds>(
+        &mut self,
+        kinds: &mut K,
+        frame: &FrameContext,
+        graph: &GraphState,
+        buffers: &mut Buffers,
+    ) {
         self.plan = self.plan.wrapping_add(1).max(1);
         self.left_out = 0;
         self.casters = Casters::default();
+        (self.clustered, self.streamed) = (false, false);
         for list in [&mut self.changed, &mut self.boxes, &mut self.movers] {
             list.clear();
         }
@@ -381,7 +402,8 @@ impl Table {
                 let tables = caster_tables(&lists);
                 let base = self.plan_records(kinds, frame, &tables, pass as usize, buffers);
                 self.look(frame, shift != [0.0; 3]);
-                self.list(frame, &tables, base, shift);
+                let clusters = Clusters::of(kinds, frame, graph, buffers);
+                self.list(frame, &tables, base, shift, clusters.as_ref());
             }
         }
         self.sweep_rows(shift);
@@ -411,7 +433,7 @@ impl Table {
         pass: usize,
         buffers: &mut Buffers,
     ) -> u32 {
-        for list in [&mut self.sides, &mut self.of_record] {
+        for list in [&mut self.sides, &mut self.of_record, &mut self.of_clusters] {
             list.clear();
         }
         self.records.clear();
@@ -488,6 +510,7 @@ impl Table {
             }
         }
         self.of_record.resize(self.records.len(), [NONE; 2]);
+        self.of_clusters.resize(self.records.len(), [NONE; 2]);
         span.first_instance
     }
 
@@ -522,7 +545,14 @@ impl Table {
     }
 
     /// Goes through the casters stage's rows.
-    fn list(&mut self, frame: &FrameContext, tables: &CasterTables<'_>, base: u32, shift: [f32; 3]) {
+    fn list(
+        &mut self,
+        frame: &FrameContext,
+        tables: &CasterTables<'_>,
+        base: u32,
+        shift: [f32; 3],
+        clusters: Option<&Clusters<'_>>,
+    ) {
         let scene = &frame.scene;
         let (Some(casters), Some(streams)) =
             (scene.casters(frame.casters.casters), scene.instances(frame.casters.instances))
@@ -550,10 +580,10 @@ impl Table {
         for at in 0..ids.len() {
             let (id, batch) = (ids[at] as usize, batch[at] as usize);
             let batch_bits = tables.batch_flags.get(batch).copied().unwrap_or(0);
-            // its clusters cast in its place
-            if batch_bits & batch_flags::IMPOSTOR == 0 && frame.casters.cluster_caster(drawable[at]).is_some() {
-                continue;
-            }
+            // its clusters cast in its place, once their records are in memory: until then no camera draws it either
+            let by_clusters = clusters.filter(|_| {
+                batch_bits & batch_flags::IMPOSTOR == 0 && frame.casters.cluster_caster(drawable[at]).is_some()
+            });
             let first = self.firsts.get(batch).copied().unwrap_or(u32::MAX);
             let Some(sides) = self.sides.get(first as usize + usize::from(submesh[at])).filter(|_| first != u32::MAX) else {
                 continue;
@@ -568,8 +598,17 @@ impl Table {
                 self.left_out += 1;
                 continue;
             }
+            let (record, model) = match by_clusters {
+                Some(clusters) => match (clusters.record(&record), clusters.model(drawable[at])) {
+                    (Some(record), Some(model)) => (record, model),
+                    _ => continue,
+                },
+                None => (record, Default::default()),
+            };
+            let of_clusters = by_clusters.is_some();
             let mover = flags[at] & caster_flags::MOVING != 0;
-            let held = &mut self.of_record[usize::from(record_at)][usize::from(mover)];
+            let of = if of_clusters { &mut self.of_clusters } else { &mut self.of_record };
+            let held = &mut of[usize::from(record_at)][usize::from(mover)];
             if *held == NONE {
                 *held = self.bins.of(&record, mover, self.plan);
             }
@@ -585,6 +624,7 @@ impl Table {
                 (mirrored, row_flags::MIRRORED),
                 (variant & caster_key::CUTOUT != 0, row_flags::CUTOUT),
                 (!bin.ready, row_flags::HIDDEN),
+                (of_clusters, row_flags::CLUSTERS),
             ] {
                 if on {
                     bits |= bit;
@@ -598,12 +638,21 @@ impl Table {
                 bin: *held,
                 flags: bits as u16,
                 level: if of_block == 0 { 0 } else { level_of_texel(texel.get(of_block).copied().unwrap_or(0.0)) },
-                geometry: if record.data[0].is_none() { 0 } else { entry.wrapping_sub(base) },
-                fade: if variant & caster_key::FADE != 0 {
+                geometry: if of_clusters {
+                    model.root
+                } else if record.data[0].is_none() {
+                    0
+                } else {
+                    entry.wrapping_sub(base)
+                },
+                fade: if of_clusters {
+                    submesh[at].into()
+                } else if variant & caster_key::FADE != 0 {
                     fades.get(entry as usize).map_or(0, |fade| fade.to_bits())
                 } else {
                     0
                 },
+                token: model.token,
                 entry,
                 ..was
             };
@@ -616,6 +665,7 @@ impl Table {
                 row.pose = tables.inst_world.get(entry as usize).map_or(was.pose, Pose::of);
                 row.bounds = bounds[at];
             }
+            self.clustered |= of_clusters;
             self.rows[id] = row;
             for axis in 0..3 {
                 union[axis] = union[axis].min(row.bounds[axis]);
@@ -626,7 +676,9 @@ impl Table {
                 self.high = self.high.max(id + 1);
             }
             let same_look = !looks
-                && (row.bin, row.flags, row.level, row.fade) == (was.bin, was.flags, was.level, was.fade);
+                && (row.bin, row.flags, row.level, row.fade, row.token)
+                    == (was.bin, was.flags, was.level, was.fade, was.token)
+                && (row.token == 0 || row.geometry == was.geometry);
             let stands = !fresh && same_look && stands(&row, &was, shift);
             if fresh || !stands || shift != [0.0; 3] || row.geometry != was.geometry {
                 self.changed.push(id as u32);
@@ -645,6 +697,10 @@ impl Table {
         }
         if union[0] <= union[3] {
             self.casters.bounds = union;
+        }
+        if let Some(clusters) = clusters.filter(|_| self.clustered) {
+            self.streamed = self.clusters_at != clusters.version();
+            self.clusters_at = clusters.version();
         }
     }
 
