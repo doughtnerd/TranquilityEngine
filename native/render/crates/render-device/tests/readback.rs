@@ -138,7 +138,7 @@ fn every_slot_can_be_alive_at_once_and_no_more() {
 #[test]
 fn each_range_of_channels_takes_its_own_answers_oldest_first() {
     let mut ring = ReadbackRing::new();
-    let mut ask = |ring: &mut ReadbackRing, channel: u32| {
+    let ask = |ring: &mut ReadbackRing, channel: u32| {
         let slot = ring.free_slot().unwrap();
         let id = ring.request(
             slot,

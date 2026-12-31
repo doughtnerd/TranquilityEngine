@@ -40,10 +40,6 @@ fn colour_module(variant: GeometryVariant) -> Module {
     validated(&format!("colour {variant:?}"), composed.text())
 }
 
-fn geometry_module(variant: GeometryVariant) -> Module {
-    validated(&format!("{variant:?}"), variant.compose().unwrap().text())
-}
-
 fn bindings_in(module: &Module, group: u32) -> u32 {
     module
         .global_variables
@@ -66,6 +62,7 @@ fn global_type(module: &Module, group: u32, binding: u32) -> TypeInner {
     module.types[var.ty].inner.clone()
 }
 
+/// One walk for all that is asked of each variant: making and validating a module is nearly all a walk costs.
 #[test]
 fn every_variant_composes_and_validates_with_the_template_as_a_library() {
     let mut count = 0;
@@ -90,6 +87,7 @@ fn every_variant_composes_and_validates_with_the_template_as_a_library() {
             assert!(names.contains(&name), "{variant:?}: {name}");
         }
         assert!(!names.contains(&entry::FRAGMENT), "{variant:?}");
+        groups_zero_to_two_are_the_geometry_passes_and_group_three_the_lighting(variant, &module);
         count += 1;
     }
     // Every variant of the template (geometry_variants.rs counts them): opaque and cutout, each map or none, normals,
@@ -98,38 +96,23 @@ fn every_variant_composes_and_validates_with_the_template_as_a_library() {
     assert_eq!(count, 9504);
 }
 
-#[test]
-fn groups_zero_to_two_are_the_geometry_passes_and_group_three_the_lighting() {
-    for variant in GeometryVariant::all() {
-        let colour = colour_module(variant);
-        let geometry = geometry_module(variant);
-        for group in [
-            bind::GROUP_VIEW,
-            bind::GROUP_MATERIAL,
-            bind::GROUP_INSTANCES,
-        ] {
-            assert_eq!(
-                bindings_in(&colour, group),
-                bindings_in(&geometry, group),
-                "{variant:?} group {group}"
-            );
-        }
-        assert_eq!(
-            bindings_in(&colour, bind::GROUP_MATERIAL),
-            variant.material_bindings(),
-            "{variant:?}"
-        );
-        assert_eq!(
-            bindings_in(&colour, GROUP_LIGHTING),
-            GROUP_LIGHTING_ENTRIES.iter().fold(0, |held, entry| held | (1 << entry.binding)),
-            "{variant:?}: the whole frame group, whatever the variant"
-        );
-        assert_eq!(
-            bindings_in(&colour, GROUP_LIGHTING + 1),
-            0,
-            "{variant:?}: no fifth group"
-        );
+/// Groups 0 to 2 are the geometry pass's (`geometry_variants.rs` holds that pass to the same three), and group 3 the
+/// whole frame group.
+fn groups_zero_to_two_are_the_geometry_passes_and_group_three_the_lighting(variant: GeometryVariant, module: &Module) {
+    let wanted = [
+        (bind::GROUP_VIEW, 1 << bind::VIEW),
+        (bind::GROUP_MATERIAL, variant.material_bindings()),
+        (bind::GROUP_INSTANCES, 1 << bind::INSTANCES),
+        (GROUP_LIGHTING, GROUP_LIGHTING_ENTRIES.iter().fold(0, |held, entry| held | (1 << entry.binding))),
+        (GROUP_LIGHTING + 1, 0),
+    ];
+    for (group, bindings) in wanted {
+        assert_eq!(bindings_in(module, group), bindings, "{variant:?} group {group}");
     }
+}
+
+#[test]
+fn the_lighting_groups_first_bindings_are_what_the_header_says() {
     let module = colour_module(GeometryVariant::new(0));
     assert!(matches!(
         global_type(&module, GROUP_LIGHTING, ENVIRONMENT_BRDF),

@@ -63,11 +63,15 @@ fn struct_layout(module: &Module, name: &str) -> (Vec<(String, u32)>, u32) {
     )
 }
 
+/// One walk for all that is asked of each variant: making and validating a module is nearly all a walk costs.
 #[test]
 fn every_variant_composes_and_validates() {
     let mut count = 0;
     for variant in GeometryVariant::all() {
-        variant_module(variant);
+        let module = variant_module(variant);
+        each_variant_declares_the_bindings_it_says_and_no_others(variant, &module);
+        each_variant_reads_the_vertex_locations_its_mesh_has(variant, &module);
+        the_clip_position_is_invariant(variant, &module);
         count += 1;
     }
     // Without UV: NORMAL, TWO_SIDED and VERTEX_COLOR, 2^3, times the cutout's three states (none, tested, hashed): 24
@@ -316,67 +320,59 @@ fn a_normal_map_is_read_in_the_frame_the_variant_has() {
     }
 }
 
-#[test]
-fn each_variant_declares_the_bindings_it_says_and_no_others() {
-    for variant in GeometryVariant::all() {
-        let module = variant_module(variant);
-        assert_eq!(
-            bindings_in(&module, bind::GROUP_VIEW),
-            1 << bind::VIEW,
-            "{variant:?}"
-        );
-        assert_eq!(
-            bindings_in(&module, bind::GROUP_MATERIAL),
-            variant.material_bindings(),
-            "{variant:?}"
-        );
-        assert_eq!(
-            bindings_in(&module, bind::GROUP_INSTANCES),
-            1 << bind::INSTANCES,
-            "{variant:?}"
-        );
-        assert_eq!(bindings_in(&module, 3), 0, "{variant:?}");
-    }
+fn each_variant_declares_the_bindings_it_says_and_no_others(variant: GeometryVariant, module: &Module) {
+    assert_eq!(
+        bindings_in(module, bind::GROUP_VIEW),
+        1 << bind::VIEW,
+        "{variant:?}"
+    );
+    assert_eq!(
+        bindings_in(module, bind::GROUP_MATERIAL),
+        variant.material_bindings(),
+        "{variant:?}"
+    );
+    assert_eq!(
+        bindings_in(module, bind::GROUP_INSTANCES),
+        1 << bind::INSTANCES,
+        "{variant:?}"
+    );
+    assert_eq!(bindings_in(module, 3), 0, "{variant:?}");
 }
 
-#[test]
-fn each_variant_reads_the_vertex_locations_its_mesh_has() {
-    for variant in GeometryVariant::all() {
-        let module = variant_module(variant);
-        let ep = module
-            .entry_points
-            .iter()
-            .find(|ep| ep.name == entry::VERTEX_ALL)
-            .unwrap();
-        let mut locations = Vec::new();
-        for arg in &ep.function.arguments {
-            let TypeInner::Struct { members, .. } = &module.types[arg.ty].inner else {
-                continue;
-            };
-            for m in members {
-                if let Some(Binding::Location { location, .. }) = m.binding {
-                    locations.push(location);
-                }
+fn each_variant_reads_the_vertex_locations_its_mesh_has(variant: GeometryVariant, module: &Module) {
+    let ep = module
+        .entry_points
+        .iter()
+        .find(|ep| ep.name == entry::VERTEX_ALL)
+        .unwrap();
+    let mut locations = Vec::new();
+    for arg in &ep.function.arguments {
+        let TypeInner::Struct { members, .. } = &module.types[arg.ty].inner else {
+            continue;
+        };
+        for m in members {
+            if let Some(Binding::Location { location, .. }) = m.binding {
+                locations.push(location);
             }
         }
-        let mut wanted = vec![0];
-        if variant.has(GeometryVariant::NORMAL) {
-            wanted.push(1);
-        }
-        if variant.has(GeometryVariant::UV) {
-            wanted.push(location::UV);
-        }
-        if variant.has(GeometryVariant::VERTEX_COLOR) {
-            wanted.push(location::COLOUR);
-        }
-        if variant.has(GeometryVariant::TANGENT) {
-            wanted.push(location::TANGENT);
-        }
-        if variant.has(GeometryVariant::UV2) {
-            wanted.push(location::UV2);
-        }
-        assert_eq!(locations, wanted, "{variant:?}");
     }
+    let mut wanted = vec![0];
+    if variant.has(GeometryVariant::NORMAL) {
+        wanted.push(1);
+    }
+    if variant.has(GeometryVariant::UV) {
+        wanted.push(location::UV);
+    }
+    if variant.has(GeometryVariant::VERTEX_COLOR) {
+        wanted.push(location::COLOUR);
+    }
+    if variant.has(GeometryVariant::TANGENT) {
+        wanted.push(location::TANGENT);
+    }
+    if variant.has(GeometryVariant::UV2) {
+        wanted.push(location::UV2);
+    }
+    assert_eq!(locations, wanted, "{variant:?}");
 }
 
 #[test]
@@ -429,25 +425,21 @@ fn the_entry_points_and_the_outputs_are_the_ones_named() {
     assert!(bytes <= 32, "{bytes} bytes a sample");
 }
 
-#[test]
-fn the_clip_position_is_invariant() {
-    for variant in GeometryVariant::all() {
-        let module = variant_module(variant);
-        let vertex_out = module
-            .types
-            .iter()
-            .find(|(_, ty)| ty.name.as_deref() == Some("VertexOut"))
-            .unwrap()
-            .1;
-        let TypeInner::Struct { members, .. } = &vertex_out.inner else {
-            unreachable!()
-        };
-        assert!(
-            members.iter().any(|m| m.binding
-                == Some(Binding::BuiltIn(BuiltIn::Position { invariant: true }))),
-            "{variant:?}"
-        );
-    }
+fn the_clip_position_is_invariant(variant: GeometryVariant, module: &Module) {
+    let vertex_out = module
+        .types
+        .iter()
+        .find(|(_, ty)| ty.name.as_deref() == Some("VertexOut"))
+        .unwrap()
+        .1;
+    let TypeInner::Struct { members, .. } = &vertex_out.inner else {
+        unreachable!()
+    };
+    assert!(
+        members.iter().any(|m| m.binding
+            == Some(Binding::BuiltIn(BuiltIn::Position { invariant: true }))),
+        "{variant:?}"
+    );
 }
 
 #[test]
