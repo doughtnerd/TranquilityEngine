@@ -261,7 +261,7 @@ fn gathered(pixel: [u32; 2], depth: f32, grid: (f32, f32), adaptive: &[Probe]) -
     let mut module = room("GATHER_INTEGRATE", false);
     view(&mut module, REFERENCE_AND_ADAPTIVE);
     let (map, irradiance) = (2 * PROBES * 128, 2 * PROBES * 128 + PROBES * 64);
-    let mut maps = vec![0u32; (irradiance + PROBES * 100 + 2 * PROBES * 4) as usize];
+    let mut maps = vec![0u32; (irradiance + PROBES * 100 + 2 * PROBES * 10) as usize];
     let mut records = vec![0u32; (2 * PROBES * 4) as usize];
     let mut cells = vec![NONE; (1 + CELLS * CELLS * 4) as usize];
     let mut put = |module: &mut Evaluator, slot: u32, probe: &Probe| {

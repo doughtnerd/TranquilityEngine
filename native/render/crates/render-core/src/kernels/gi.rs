@@ -247,7 +247,7 @@ pub const SCREEN_PROBE_PLACE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124069]],
+    parts: &[[0, 56380], [57543, 124061]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -265,7 +265,7 @@ pub const SCREEN_PROBE_TRACE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124069]],
+    parts: &[[0, 56380], [57543, 124061]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -299,7 +299,7 @@ pub const SCREEN_PROBE_FILTER: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124069]],
+    parts: &[[0, 56380], [57543, 124061]],
     module: 3,
     bindings: &[
         Binding::new(13, Source::Graph("gi.solid_angles"), Bind::StorageRead),
@@ -316,7 +316,7 @@ pub const GATHER_INTEGRATE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124069]],
+    parts: &[[0, 56380], [57543, 124061]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -341,7 +341,7 @@ pub const REFLECTION_TRACE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124069]],
+    parts: &[[0, 56380], [57543, 124061]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -377,7 +377,7 @@ pub const REFLECTION_RESOLVE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124069]],
+    parts: &[[0, 56380], [57543, 124061]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -391,14 +391,14 @@ pub const REFLECTION_RESOLVE: Kernel = Kernel {
     ],
 };
 
-pub const GATHER_HISTORY_0: Kernel = Kernel {
-    name: "gi.gather_history_0",
-    label: "global_illumination/gather_history_0/kernel",
+pub const GATHER_HISTORY: Kernel = Kernel {
+    name: "gi.gather_history",
+    label: "global_illumination/gather_history/kernel",
     entry: "gatherHistory",
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124069]],
+    parts: &[[0, 56380], [57543, 124061]],
     module: 3,
     bindings: &[
         Binding::new(8, Source::Graph("gi.counters"), Bind::StorageReadWrite),
@@ -414,47 +414,19 @@ pub const GATHER_HISTORY_0: Kernel = Kernel {
         Binding::new(216, Source::GraphOfView("gi.diffuse"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
         Binding::new(217, Source::GraphOfView("gi.specular"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
         Binding::new(221, Source::GraphOfView("gi.resolved"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(229, Source::Graph("gi.state00"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(230, Source::Graph("gi.state10"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
+        Binding::new(229, Source::Before("gi.state"), sampled(LOADED, TextureViewDimension::D2)),
+        Binding::new(230, Source::GraphOfView("gi.state"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
     ],
 };
 
-pub const GATHER_HISTORY_1: Kernel = Kernel {
-    name: "gi.gather_history_1",
-    label: "global_illumination/gather_history_1/kernel",
-    entry: "gatherHistory",
-    workgroup: [8, 8, 1],
-    sized_by: None,
-    text: TEXT,
-    parts: &[[0, 56380], [57543, 124069]],
-    module: 3,
-    bindings: &[
-        Binding::new(8, Source::Graph("gi.counters"), Bind::StorageReadWrite),
-        sampler(10, FilterMode::Linear, FilterMode::Linear, AddressMode::ClampToEdge),
-        Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
-        Binding::new(205, Source::GraphOfView("gbuffer.view_depth"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(206, Source::GraphOfView("gbuffer.normal"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(207, Source::GraphOfView("gbuffer.velocity"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(212, Source::GraphOfView("gi.gather_diffuse"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(213, Source::GraphOfView("gi.gather_specular"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(214, Source::Before("gi.diffuse"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(215, Source::Before("gi.specular"), sampled(FILTERED, TextureViewDimension::D2)),
-        Binding::new(216, Source::GraphOfView("gi.diffuse"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
-        Binding::new(217, Source::GraphOfView("gi.specular"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
-        Binding::new(221, Source::GraphOfView("gi.resolved"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(229, Source::Graph("gi.state10"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(230, Source::Graph("gi.state00"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
-    ],
-};
-
-pub const DIFFUSE_BILATERAL_0: Kernel = Kernel {
-    name: "gi.diffuse_bilateral_0",
-    label: "global_illumination/diffuse_bilateral_0/kernel",
+pub const DIFFUSE_BILATERAL: Kernel = Kernel {
+    name: "gi.diffuse_bilateral",
+    label: "global_illumination/diffuse_bilateral/kernel",
     entry: "diffuseBilateral",
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124069]],
+    parts: &[[0, 56380], [57543, 124061]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -462,26 +434,7 @@ pub const DIFFUSE_BILATERAL_0: Kernel = Kernel {
         Binding::new(206, Source::GraphOfView("gbuffer.normal"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(227, Source::GraphOfView("gi.diffuse"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(228, Source::GraphOfView("gi.diffuse_out"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
-        Binding::new(231, Source::Graph("gi.state10"), sampled(LOADED, TextureViewDimension::D2)),
-    ],
-};
-
-pub const DIFFUSE_BILATERAL_1: Kernel = Kernel {
-    name: "gi.diffuse_bilateral_1",
-    label: "global_illumination/diffuse_bilateral_1/kernel",
-    entry: "diffuseBilateral",
-    workgroup: [8, 8, 1],
-    sized_by: None,
-    text: TEXT,
-    parts: &[[0, 56380], [57543, 124069]],
-    module: 3,
-    bindings: &[
-        Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
-        Binding::new(205, Source::GraphOfView("gbuffer.view_depth"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(206, Source::GraphOfView("gbuffer.normal"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(227, Source::GraphOfView("gi.diffuse"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(228, Source::GraphOfView("gi.diffuse_out"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
-        Binding::new(231, Source::Graph("gi.state00"), sampled(LOADED, TextureViewDimension::D2)),
+        Binding::new(231, Source::GraphOfView("gi.state"), sampled(LOADED, TextureViewDimension::D2)),
     ],
 };
 
@@ -492,7 +445,7 @@ pub const REFLECTION_BILATERAL: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124069]],
+    parts: &[[0, 56380], [57543, 124061]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -511,7 +464,7 @@ pub const SCREEN_PROBE_ADAPTIVE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124069]],
+    parts: &[[0, 56380], [57543, 124061]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -523,12 +476,12 @@ pub const SCREEN_PROBE_ADAPTIVE: Kernel = Kernel {
 };
 
 /// Every kernel above, in the order the recorded frames first ran them.
-pub const KERNELS: &[Kernel] = &[LIGHT_GRID, VOXEL_SURFACE, VOXEL_LIGHT, PROBE_TRACE, PROBE_PUBLISH, COLOR_COPY, COLOR_DOWN_0, COLOR_DOWN_1, COLOR_DOWN_2, COLOR_DOWN_3, COLOR_DOWN_4, SCREEN_PROBE_PLACE, SCREEN_PROBE_TRACE, SCREEN_PROBE_FILTER, GATHER_INTEGRATE, REFLECTION_TRACE, REFLECTION_RESOLVE, GATHER_HISTORY_0, GATHER_HISTORY_1, DIFFUSE_BILATERAL_0, DIFFUSE_BILATERAL_1, REFLECTION_BILATERAL, SCREEN_PROBE_ADAPTIVE];
+pub const KERNELS: &[Kernel] = &[LIGHT_GRID, VOXEL_SURFACE, VOXEL_LIGHT, PROBE_TRACE, PROBE_PUBLISH, COLOR_COPY, COLOR_DOWN_0, COLOR_DOWN_1, COLOR_DOWN_2, COLOR_DOWN_3, COLOR_DOWN_4, SCREEN_PROBE_PLACE, SCREEN_PROBE_TRACE, SCREEN_PROBE_FILTER, GATHER_INTEGRATE, REFLECTION_TRACE, REFLECTION_RESOLVE, GATHER_HISTORY, DIFFUSE_BILATERAL, REFLECTION_BILATERAL, SCREEN_PROBE_ADAPTIVE];
 
 /// The kernels the fullest recorded frame of one camera ran (quality high), by their place in [`KERNELS`], a list a compute pass.
 pub const ORDER: &[&[u8]] = &[
     &[0, 1, 2, 3, 4],
-    &[11, 22, 12, 13, 14, 15, 16, 17, 19, 21],
+    &[11, 20, 12, 13, 14, 15, 16, 17, 18, 19],
     &[5, 6, 7, 8, 9, 10],
 ];
 
@@ -589,10 +542,9 @@ pub const TIERS: &[Tier] = &[
             Texture { name: "gi.volume3", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: Some([96, 16]), slices: 32, mips: 1 },
             Texture { name: "gi.gather_diffuse", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
             Texture { name: "gi.gather_specular", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
-            Texture { name: "gi.state00", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
             Texture { name: "gi.diffuse", of_view: true, lifetime: Lifetime::History, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
             Texture { name: "gi.specular", of_view: true, lifetime: Lifetime::History, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
-            Texture { name: "gi.state10", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
+            Texture { name: "gi.state", of_view: true, lifetime: Lifetime::History, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
             Texture { name: "gi.reflection", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
             Texture { name: "gi.reflection_ray", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
             Texture { name: "gi.resolved", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
@@ -628,10 +580,9 @@ pub const TIERS: &[Tier] = &[
             Texture { name: "gi.volume3", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: Some([96, 16]), slices: 32, mips: 1 },
             Texture { name: "gi.gather_diffuse", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
             Texture { name: "gi.gather_specular", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
-            Texture { name: "gi.state00", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
             Texture { name: "gi.diffuse", of_view: true, lifetime: Lifetime::History, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
             Texture { name: "gi.specular", of_view: true, lifetime: Lifetime::History, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
-            Texture { name: "gi.state10", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
+            Texture { name: "gi.state", of_view: true, lifetime: Lifetime::History, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
             Texture { name: "gi.reflection", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
             Texture { name: "gi.reflection_ray", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },
             Texture { name: "gi.resolved", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba16Float, size: None, slices: 0, mips: 1 },

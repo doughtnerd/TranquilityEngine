@@ -2538,16 +2538,16 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
     for (var k = 0u; k < 64u; k++) {
       sums += texelSums[k];
     }
-    var smooth = sums;
+    var slow = sums;
     if (history != GI_NONE) {
       let last = giPositionAt(giLastHalf(), history);
-      smooth = mix(vec2f(bitcast<f32>(probeMaps[last + GI_STATE_SMOOTH_NOW]), bitcast<f32>(probeMaps[last + GI_STATE_SMOOTH_MEMORY])), sums, giSumShare(change));
+      slow = mix(vec2f(bitcast<f32>(probeMaps[last + GI_STATE_SMOOTH_NOW]), bitcast<f32>(probeMaps[last + GI_STATE_SMOOTH_MEMORY])), sums, giSumShare(change));
     }
     let state = giPositionAt(half, probe);
     probeMaps[state + GI_STATE_NOW] = bitcast<u32>(sums.x);
     probeMaps[state + GI_STATE_MEMORY] = bitcast<u32>(sums.y);
-    probeMaps[state + GI_STATE_SMOOTH_NOW] = bitcast<u32>(smooth.x);
-    probeMaps[state + GI_STATE_SMOOTH_MEMORY] = bitcast<u32>(smooth.y);
+    probeMaps[state + GI_STATE_SMOOTH_NOW] = bitcast<u32>(slow.x);
+    probeMaps[state + GI_STATE_SMOOTH_MEMORY] = bitcast<u32>(slow.y);
     atomicAdd(&giCounters.raysScreen, atomicLoad(&sourceCounts[GI_SOURCE_SCREEN]));
     atomicAdd(&giCounters.raysField, atomicLoad(&sourceCounts[GI_SOURCE_FIELD]));
     atomicAdd(&giCounters.raysWorldProbe, atomicLoad(&sourceCounts[GI_SOURCE_WORLD_PROBE]));

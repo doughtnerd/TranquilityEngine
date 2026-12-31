@@ -86,13 +86,18 @@ FN(KF, giSumShare, KF change) {
 }
 
 // How far the light changed, 0 (within chance) to 1, from the probes around: the means over them (by weight) of the
-// light rays found now, of what the same texels remembered, and of the two's squared gap; how many probes that is worth
-// (the squared sum of the weights over the sum of their squares); and whether the sums are the smoothed ones.
-FN(KF, giLightChange, KF now, KF memory, KF squaredGap, KF probes, KB smoothed) {
+// light rays found now, of what the same texels remembered, and of the gap's square, the gap times the memory and the
+// memory's square; how many probes that is worth (the squared sum of the weights over the sum of their squares); and
+// whether the sums are the smoothed ones.
+FN(KF, giLightChange, KF now, KF memory, KV3 squares, KF probes, KB smoothed) {
   if (now + memory <= 0.0) {
     return 0.0;
   }
   VAR(KF, gap) = now - memory;
+  // The probes' disagreement: how far each one's gap lies from the share of its own light that the mean gap is (a lamp
+  // near some of them, going out, takes more light from those).
+  VAR(KF, part) = gap / max(memory, 1e-6);
+  VAR(KF, spread) = max(squares.x - 2.0 * part * squares.y + part * part * squares.z, 0.0);
   VAR(KF, single) = GI_PROBE_NOISE * memory;
   VAR(KF, least) = 0.1;
   VAR(KF, whole) = 0.4;
@@ -102,7 +107,7 @@ FN(KF, giLightChange, KF now, KF memory, KF squaredGap, KF probes, KB smoothed) 
     whole = 0.12;
   }
   // The probes' own spread, with one probe's worth of the expected noise beside it.
-  VAR(KF, variance) = (max(squaredGap - gap * gap, 0.0) * probes + single * single) / probes;
+  VAR(KF, variance) = (spread * probes + single * single) / probes;
   VAR(KF, chance) = GI_CHANGE_ERRORS * sqrt(variance / probes);
   VAR(KF, beyond) = max(abs(gap) - chance, 0.0);
   if (gap < 0.0) {

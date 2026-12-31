@@ -60,7 +60,8 @@ fn giProbeStateAt(half: u32, probe: u32, word: u32) -> f32 {
 // own sums and those of the grid probes around it on its plane, this frame's or the smoothed.
 fn giChangeAround(half: u32, probe: u32, cell: vec2i, p: vec3f, n: vec3f, depth: f32, smoothed: bool) -> f32 {
   let word = select(GI_STATE_NOW, GI_STATE_SMOOTH_NOW, smoothed);
-  var sums = vec3f(0.0);
+  var sums = vec2f(0.0);
+  var squares = vec3f(0.0);
   var weights = vec2f(0.0);
   for (var k = 0; k < 10; k++) {
     // The nine cells (its own among them for an adaptive probe: another probe's), then the probe itself.
@@ -82,14 +83,16 @@ fn giChangeAround(half: u32, probe: u32, cell: vec2i, p: vec3f, n: vec3f, depth:
     if (w <= 0.0 || now + memory <= 0.0) {
       continue;
     }
-    sums += vec3f(now, memory, (now - memory) * (now - memory)) * w;
+    let gap = now - memory;
+    sums += vec2f(now, memory) * w;
+    squares += vec3f(gap * gap, gap * memory, memory * memory) * w;
     weights += vec2f(w, w * w);
   }
   if (weights.x <= 0.0) {
     return 0.0;
   }
   let mean = sums / weights.x;
-  return giLightChange(mean.x, mean.y, mean.z, weights.x * weights.x / weights.y, smoothed);
+  return giLightChange(mean.x, mean.y, squares / weights.x, weights.x * weights.x / weights.y, smoothed);
 }
 
 @compute @workgroup_size(${GI_RAY_TEXELS})

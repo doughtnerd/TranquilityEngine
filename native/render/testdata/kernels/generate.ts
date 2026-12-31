@@ -87,7 +87,7 @@ function known(label: string): From | null {
   if (m) return { name: `many_lights.${snake(m[1]!)}`, ofView: !LIGHTS_SHARED.has(m[1]!), half: m[2] ? (Number(m[2]) as 0 | 1) : null };
   m = /^distanceField\.(.+)$/.exec(label);
   if (m) return { name: `field.${snake(m[1]!)}`, ofView: false, half: null };
-  m = /^gi\.(diffuse|specular)([01])0$/.exec(label);
+  m = /^gi\.(diffuse|specular|state)([01])0$/.exec(label);
   if (m) return { name: `gi.${m[1]}`, ofView: true, half: Number(m[2]) as 0 | 1 };
   m = /^gi\.view0(?:\.(.+))?$/.exec(label);
   if (m) return { name: `gi.${snake(m[1] ?? "view")}`, ofView: true, half: null };
