@@ -12,11 +12,22 @@ use render_core::gpu::KEEP_FRAMES;
 use render_core::Status;
 use render_device::Caps;
 
+const CLIPMAPS: usize = 4;
 const BRICKS: u32 = 4 * 16 * 16 * 16;
 const ROW: usize = instance::WORDS as usize * 4;
 
 fn merged(frames: &[Seen]) -> u32 {
     frames.iter().map(Seen::merged).sum()
+}
+
+/// The clipmaps whose readers' block, as `seen` wrote it, has a box to trust.
+fn valid(seen: &Seen) -> usize {
+    let words = seen.words("field.uniforms", 0, 64).expect("the readers are told");
+    let boxes = (0..CLIPMAPS).map(|k| &words[k * clipmap::WORDS as usize..]).filter(|map| {
+        let (min, max) = (clipmap::VALID_MIN as usize, clipmap::VALID_MAX as usize);
+        (0..3).all(|a| f32::from_bits(map[min + a]) < f32::from_bits(map[max + a]))
+    });
+    boxes.count()
 }
 
 /// A settled scene of a floor and a box that moves: the box' drawable, its row.
@@ -104,12 +115,7 @@ fn a_cut_trusts_nothing_until_it_is_merged() {
     world.eye = [5000.0, 0.0, 0.0];
     let mut frames = vec![world.frame()];
     assert!(world.field().clipmaps()[0].placed);
-    let words = frames[0].words("field.uniforms", 0, 64).expect("the readers are told").to_vec();
-    let boxes = (0..4).map(|k| &words[k * clipmap::WORDS as usize..]).filter(|map| {
-        let (min, max) = (clipmap::VALID_MIN as usize, clipmap::VALID_MAX as usize);
-        (0..3).all(|a| map[min + a] < map[max + a])
-    });
-    assert!(boxes.count() < 4, "half of the bricks a frame");
+    assert!(valid(&frames[0]) < CLIPMAPS, "half of the bricks a frame");
     frames.extend(world.settle());
     assert_eq!(merged(&frames), BRICKS);
 }
@@ -127,6 +133,8 @@ fn a_move_of_the_render_origin_keeps_what_is_merged() {
     world.eye = [1.0 - by, 1.0, 1.0];
     let mut frames = vec![world.frame()];
     assert!(world.field().clipmaps().iter().all(|map| !map.is_empty()));
+    // What a ray may trust in that very frame is what it could before.
+    assert_eq!(valid(&frames[0]), CLIPMAPS, "the valid boxes went with the space");
     for (map, before) in world.field().clipmaps().iter().zip(before) {
         assert_ne!(map.origin, before.origin);
     }
@@ -170,6 +178,9 @@ fn a_mesh_is_left_out_and_counted_until_its_voxels_come() {
         }
     }
     assert_eq!(there, 16 * 16 * 16 + 8 * 8 * 8);
+    // The bricks round it merge with the voxels: in the frame that brings them or after it.
+    let with = frames.iter().position(|seen| !seen.texels.is_empty()).expect("the frame of its voxels");
+    assert!(merged(&frames[with..]) > 0, "nothing merged once they were there");
 }
 
 #[test]
@@ -215,6 +226,17 @@ fn a_mesh_that_is_freed_leaves_the_field() {
     assert_eq!(world.field().stats().rows.instances, 1);
     frames.extend(world.settle());
     assert!((1..300).contains(&merged(&frames)));
+
+    // Its row alone, or the drawable alone: either takes it out.
+    for alone in [FieldInstance::DESC.id, Drawable::DESC.id] {
+        let (mut world, [drawable, row]) = town();
+        world.begin();
+        world.free(alone, if alone == Drawable::DESC.id { drawable } else { row });
+        let mut frames = vec![world.end()];
+        frames.extend(world.settle());
+        assert_eq!(world.field().stats().rows.instances, 1, "table {alone}");
+        assert!((1..300).contains(&merged(&frames)), "table {alone}");
+    }
 
     let mut world = World::new();
     let rock = world.baked();

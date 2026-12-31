@@ -17,6 +17,7 @@
 //! | [`atlas`] | which of them the GPU holds, and where |
 //! | [`heights`] | the terrains' samples |
 //! | [`schedule`], [`clipmap`] | which bricks are merged a frame, how, and with which instances |
+//! | [`trace`] | the rays through it, as WGSL for a pass of a text of its own |
 //!
 //! This file is the kind: it declares the graph's resources, writes what changed, and runs the kernels
 //! (`crate::kernels::field`, generated from the TypeScript's) as one chain, before the frame's first module.
@@ -49,6 +50,7 @@ pub mod heights;
 pub mod instances;
 pub mod meshes;
 pub mod schedule;
+pub mod trace;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -79,7 +81,7 @@ use feed::Feed;
 use heights::{Heights, HEIGHTS};
 use instances::{Bounds, Instances, ROW_WORDS};
 use meshes::Meshes;
-use schedule::{shift_of, Budget, Schedule};
+use schedule::{Budget, Schedule};
 
 /// The range of the kernels' pipeline keys.
 pub const KEYS: u8 = keys::FIRST_FREE_ID + 19;
@@ -401,13 +403,8 @@ impl DistanceField {
             // (its bricks are of the space before)
             self.schedule.forget();
         }
-        let size = self.schedule.budget().size as i32;
-        for (shown, &voxel) in self.shown.iter_mut().zip(self.schedule.voxels()) {
-            match shift_of(by, voxel, size) {
-                Some(cells) => shown.shift(cells),
-                None => *shown = Clipmap::default(),
-            }
-        }
+        // (this frame's plan says what holds in the space after; a merge that cannot run leaves nothing to trust)
+        self.shown = Default::default();
         true
     }
 
