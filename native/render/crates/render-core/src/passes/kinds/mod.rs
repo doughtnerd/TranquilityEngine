@@ -75,7 +75,7 @@ mod occlusion;
 /// The depth pyramid's contract: the names a reader in any kind binds and the layout it finds its texels by.
 pub mod pyramid;
 pub mod registry;
-mod screen_pass;
+pub(in crate::passes) mod screen_pass;
 pub mod streams;
 pub mod tables;
 
@@ -123,6 +123,7 @@ pub use cluster_shadow_cull::ClusterShadowCull;
 pub use clusters_early::ClustersEarly;
 pub use clusters_late::ClustersLate;
 pub use contact_shadows::ContactShadows;
+pub use super::virtual_shadows::VirtualShadows;
 pub use crowd_animated::CrowdAnimated;
 pub use crowd_cards::CrowdCards;
 pub use crowd_shadow_cull::CrowdShadowCull;
@@ -199,11 +200,13 @@ pub mod key {
     pub const AMBIENT_OCCLUSION: u8 = 18;
     /// D11c (CM4): the contact shadows' march. No draw is keyed by it.
     pub const CONTACT_SHADOWS: u8 = 19;
+    /// D8b2 (CM4): the virtual shadow maps' pages. No draw is keyed by it.
+    pub const VIRTUAL_SHADOWS: u8 = 20;
     /// The first number a kind outside the engine's table takes.
     pub const OUTSIDE_FIRST: u8 = 32;
 
     /// Every name above with its number: what a table of kinds is checked against.
-    pub const RESERVED: [(&str, u8); 20] = [
+    pub const RESERVED: [(&str, u8); 21] = [
         ("mesh", MESH),
         ("skin", SKIN),
         ("clusterShadowCull", CLUSTER_SHADOW_CULL),
@@ -224,6 +227,7 @@ pub mod key {
         ("decals", DECALS),
         ("ambientOcclusion", AMBIENT_OCCLUSION),
         ("contactShadows", CONTACT_SHADOWS),
+        ("virtualShadows", VIRTUAL_SHADOWS),
     ];
 
     // each number once, in order, below the outside kinds'
@@ -1446,6 +1450,7 @@ pub type BuiltIn = kinds![
     Decals,            // D15a (CM4): after the geometry pass and its late pass, before the colour pass; no draw record
     AmbientOcclusion,  // D11c (CM4): after the decals, whose normals it reads; no draw record
     ContactShadows,    // D11c (CM4): with it
+    VirtualShadows,    // D8b2 (CM4): after the geometry pass, before the colour pass; no draw record
     HairPrepass,       // D18′: before the colour pass
     Impostors,         // D14: the impostor batches' ranges, claimed before the mesh kinds; a stub (S0i)
     Objects,           // the per-object meshes; a static block's and an HLOD proxy's rows (D24)

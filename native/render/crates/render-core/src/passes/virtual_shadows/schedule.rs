@@ -1,0 +1,231 @@
+//! What the frame asks of the pages (`render/vsm/shadows.ts`' `setMaps` and `writeCommon`, and what
+//! `babylon/virtualShadowTask.ts` gives it): from the frame's sun, lights and views, the words of `vsm.maps`,
+//! `vsm.lights` and `vsm.params`. It remembers what the pages are of; [`Schedule::reset`] is for pages that are new.
+
+use alloc::vec::Vec;
+
+use super::locals::{Eye, Light, LocalMaps, ViewSlots, SLOTS};
+use super::maps::{MapTable, Place, Sun, MAPS, ROW};
+use super::pressure::Pressure;
+use super::rows::{
+    forward_lights, view_lights, Casters, Common, Froxels, Settings, ViewWords, FORWARD_FIRST, LIGHT, LIGHT_ROWS,
+    PARAM_SLOTS, SLOT, VIEWS,
+};
+use crate::kernels::vsm::layout::counters;
+use crate::passes::kinds::screen_pass::Lens;
+use crate::passes::scene::fill;
+
+/// A view the pages are marked for.
+#[derive(Clone, Copy, Debug)]
+pub struct View {
+    /// The host's number of it, the same from frame to frame.
+    pub id: u32,
+    pub lens: Lens,
+    pub view_projection: [f32; 16],
+    /// Its rectangle of its targets, pixels from the top left, and the targets' size.
+    pub rect: [u32; 4],
+    pub targets: [u32; 2],
+    /// The height it would draw at without dynamic resolution, pixels.
+    pub height: f32,
+    pub froxels: Option<Froxels>,
+}
+
+impl View {
+    fn eye(&self) -> Eye {
+        let v = self.lens.view.map(f64::from);
+        Eye {
+            view_projection: self.view_projection.map(f64::from),
+            depth: [v[2], v[6], v[10], v[14]],
+            near: f64::from(self.lens.near),
+            far: f64::from(self.lens.far),
+            place: self.lens.eye().map(f64::from),
+        }
+    }
+}
+
+/// A frame, as the schedule takes it.
+#[derive(Clone, Copy, Debug)]
+pub struct Input<'a> {
+    pub settings: &'a Settings,
+    /// Where the light of the sun that casts shadows goes.
+    pub sun: Option<[f32; 3]>,
+    /// The shadowed spot and point lights.
+    pub lights: &'a [Light],
+    /// At most [`VIEWS`]; the sun's levels are centred on the first.
+    pub views: &'a [View],
+    /// The render origin in the world, metres.
+    pub origin: [f64; 3],
+    pub shadow_distance: f64,
+    pub casters: &'a Casters,
+    /// Every page is drawn again: the frame before's flags never reached the kernels.
+    pub missed: bool,
+}
+
+/// The slots of the view `id`.
+#[derive(Debug, Default)]
+struct Kept {
+    id: Option<u32>,
+    slots: ViewSlots,
+}
+
+#[derive(Debug, Default)]
+pub struct Schedule {
+    maps: MapTable,
+    locals: LocalMaps,
+    /// By the views' places this frame.
+    views: [Kept; VIEWS],
+    pressure: Pressure,
+    /// The frames the maps have lived.
+    frame: u32,
+    origin: [f64; 3],
+    /// The device frame of the last counters taken, and what they were.
+    counted: u32,
+    requested: u32,
+    failures: u32,
+    params: Vec<u32>,
+    lights: Vec<u32>,
+}
+
+impl Schedule {
+    /// Makes room for `lights` light rows, the only place it allocates.
+    pub fn reserve(&mut self, lights: usize) -> bool {
+        self.maps.reserve()
+            && self.locals.reserve(VIEWS * SLOTS)
+            && self.views.iter_mut().all(|view| view.slots.reserve(lights))
+            && fill(&mut self.params, PARAM_SLOTS * SLOT, 0)
+            && fill(&mut self.lights, LIGHT_ROWS * LIGHT, 0)
+    }
+
+    /// The pages of device frame `frame` are new, and so are their counters: there is nothing before them.
+    pub fn reset(&mut self, settings: &Settings, frame: u32) {
+        self.maps.reset(settings.record.first_level.into(), settings.record.last_level.into());
+        self.locals.reset();
+        for view in &mut self.views {
+            view.id = None;
+        }
+        self.pressure = Pressure::default();
+        self.counted = frame.wrapping_sub(1);
+        (self.requested, self.failures) = (0, 0);
+    }
+
+    /// The counters as they stood after device frame `frame`. The kernels add to them and nothing clears them, so a
+    /// steady frame sends the device its parameters alone: what a frame counted is what they grew by. Those of a frame
+    /// before the pages were new are another buffer's.
+    pub fn counted(&mut self, frame: u32, words: &[u32]) {
+        let [Some(&requested), Some(&failures)] =
+            [counters::REQUESTED, counters::FAILURES].map(|word| words.get(word as usize))
+        else {
+            return;
+        };
+        if frame.wrapping_sub(self.counted) as i32 <= 0 {
+            return;
+        }
+        self.pressure.step(requested.wrapping_sub(self.requested), failures.wrapping_sub(self.failures));
+        (self.counted, self.requested, self.failures) = (frame, requested, failures);
+    }
+
+    /// Works out the frame's words.
+    pub fn update(&mut self, input: &Input<'_>) {
+        self.frame = self.frame.wrapping_add(1);
+        self.place_views(input.views);
+        for (kept, view) in self.views.iter_mut().zip(input.views) {
+            kept.slots.update(input.lights, &view.eye());
+        }
+        self.locals.shift([0, 1, 2].map(|axis| input.origin[axis] - self.origin[axis]));
+        self.origin = input.origin;
+        self.locals.begin();
+        for kept in &self.views[..input.views.len()] {
+            for slot in kept.slots.slots().iter().flatten() {
+                if let Some(light) = input.lights.iter().find(|light| light.id == slot.light) {
+                    self.locals.give(light);
+                }
+            }
+        }
+        self.locals.end();
+
+        let sun = input.sun.map(|direction| Sun { direction, casters: input.casters.bounds, invalidate: false });
+        let place = Place {
+            centre: input.views.first().map_or([0.0; 3], |view| view.lens.eye()),
+            origin: input.origin,
+            shadow_distance: input.shadow_distance,
+        };
+        self.maps.update(sun.as_ref(), self.locals.given(), &place);
+        if input.casters.overflowed || input.missed {
+            self.maps.invalidate_all();
+        }
+        self.write(input);
+    }
+
+    /// Puts each view's slots at its place; a view that had none starts with none.
+    fn place_views(&mut self, views: &[View]) {
+        for (place, view) in views.iter().enumerate() {
+            let rest = &self.views[place..];
+            let later = |kept: &Kept| views[place + 1..].iter().any(|view| kept.id == Some(view.id));
+            let own = rest.iter().position(|kept| kept.id == Some(view.id));
+            // (there are as many as there may be views, so one is not a later view's)
+            let Some(at) = own.or_else(|| rest.iter().position(|kept| !later(kept))) else {
+                continue;
+            };
+            self.views.swap(place, place + at);
+            if own.is_none() {
+                self.views[place].id = Some(view.id);
+                self.views[place].slots.reset();
+            }
+        }
+        for kept in &mut self.views[views.len()..] {
+            kept.id = None;
+        }
+    }
+
+    fn write(&mut self, input: &Input<'_>) {
+        let common = Common {
+            settings: input.settings,
+            maps: &self.maps,
+            casters: input.casters,
+            frame: self.frame,
+            bias: self.pressure.bias(),
+        };
+        let mut slots = self.params.chunks_exact_mut(SLOT);
+        if let Some(frame) = slots.next() {
+            common.write(frame, None);
+        }
+        let (of_views, forward) = self.lights.split_at_mut(FORWARD_FIRST * LIGHT);
+        let mut of_views = of_views.chunks_exact_mut(SLOTS * LIGHT);
+        for (place, view) in input.views.iter().enumerate() {
+            let (Some(slot), Some(rows)) = (slots.next(), of_views.next()) else {
+                break;
+            };
+            let kept = &self.views[place].slots;
+            common.write(slot, Some(place));
+            ViewWords {
+                lens: &view.lens,
+                rect: view.rect,
+                targets: view.targets,
+                height: view.height,
+                lights: kept.used(),
+                place,
+                froxels: view.froxels,
+            }
+            .write(slot);
+            view_lights(rows, kept, &self.maps, view.rect);
+        }
+        forward_lights(forward, self.locals.given(), &self.maps);
+    }
+
+    /// The rows of `vsm.maps`. Row `m`'s `TEXEL` is how fine the map is that a page's `item.MAP` names.
+    pub fn map_words(&self) -> &[u32] {
+        self.maps.words()
+    }
+
+    /// The rows of `vsm.lights`: each view's sixteen, then the frame's.
+    pub fn light_words(&self) -> &[u32] {
+        &self.lights
+    }
+
+    /// The parameters of the frame and `views` views.
+    pub fn param_words(&self, views: usize) -> &[u32] {
+        &self.params[..(1 + views) * SLOT]
+    }
+}
+
+const _: () = assert!(MAPS * ROW * 4 == 14080 && LIGHT_ROWS * LIGHT * 4 == 5120, "the buffers of the generated tiers");
