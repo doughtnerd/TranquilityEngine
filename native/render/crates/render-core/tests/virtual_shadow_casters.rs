@@ -16,7 +16,7 @@ use render_abi::tables::{
     frame_flags, material_flags, material_surface, shading_model, surface_flags, texture_format, tier_flags,
 };
 use render_abi::{drawable_flags, Drawable, VirtualShadows as Record, WireRecord};
-use render_core::kernels::vsm::layout::{bin, caster, caster_flags, dirty, dirty_kind};
+use render_core::kernels::vsm::layout::{bin, caster, caster_flags, dirty, dirty_kind, map, map_flags, map_kind};
 use render_core::passes::kinds::{BuiltIn, Kind, Kinds, Shaders, VirtualShadows};
 use render_device::{BufferId, CullMode, DepthLoad};
 use render_shader::context::ShadingModel;
@@ -123,7 +123,7 @@ struct Frame {
     sent: Vec<(String, usize, Vec<u32>)>,
 }
 
-const FED: [&str; 4] = ["casters", "bins", "mover_ids", "dirty"];
+const FED: [&str; 5] = ["casters", "bins", "mover_ids", "dirty", "maps"];
 
 fn high() -> Record {
     Record {
@@ -195,7 +195,9 @@ impl World {
             let held = self.held.get_mut(name).unwrap();
             held.resize(held.len().max(first + words.len()), 0);
             held[first..first + words.len()].copy_from_slice(&words);
-            sent.push((name.to_string(), first, words));
+            if name != "maps" {
+                sent.push((name.to_string(), first, words));
+            }
         }
         Frame { log, sent }
     }
@@ -601,4 +603,155 @@ fn every_variant_of_a_caster_is_drawn_into_the_pages() {
         assert_eq!(pipeline.cull, cull, "{what}");
     }
     assert_eq!(pipelines.len(), made.len(), "a pipeline each");
+}
+
+// --- Which pairs a World has ---------------------------------------------------------------------------------------
+
+/// The numbers of a map's row (`vsm.maps`), as the device has them.
+struct Map<'a>(&'a [u32]);
+
+impl Map<'_> {
+    fn sun(&self) -> bool {
+        self.0[map::KIND as usize] == map_kind::SUN
+    }
+
+    fn float(&self, word: u32) -> f64 {
+        f64::from(f32::from_bits(self.0[word as usize]))
+    }
+
+    /// Light space of a point of the frame: homogeneous.
+    fn light(&self, at: [f64; 3]) -> [f64; 4] {
+        std::array::from_fn(|row| {
+            let of = |column: u32| self.float(map::TO_LIGHT + 4 * column + row as u32);
+            of(0) * at[0] + of(1) * at[1] + of(2) * at[2] + of(3)
+        })
+    }
+
+    /// The square of page `slot`, as `caster.wgsl`'s `page_square` makes it: least x and y, and its side.
+    fn page(&self, slot: i32) -> ([f64; 2], f64) {
+        if self.sun() {
+            let width = f64::from(self.0[map::LEVEL as usize] as i32 - 6).exp2();
+            let origin = [map::ORIGIN_X, map::ORIGIN_Y].map(|word| self.0[word as usize] as i32 - 64);
+            let at = [slot & 127, slot >> 7];
+            return (std::array::from_fn(|i| f64::from(origin[i] + ((at[i] - (origin[i] & 127)) & 127)) * width), width);
+        }
+        let (mut first, mut pages) = (0, 128);
+        while pages > 1 && slot >= first + pages * pages {
+            first += pages * pages;
+            pages /= 2;
+        }
+        let step = 2.0 / f64::from(pages);
+        ([(slot - first) % pages, (slot - first) / pages].map(|at| f64::from(at) * step - 1.0), step)
+    }
+
+    /// Clip space over page `slot`, x and y from -1 to 1, as `page_position` and `page_clip` place a vertex, or none
+    /// behind a local light.
+    fn on_page(&self, slot: i32, at: [f64; 3]) -> Option<[f64; 3]> {
+        let p = self.light(at);
+        let (low, side) = self.page(slot);
+        if self.sun() {
+            let (near, far) = (self.float(map::DEPTH_NEAR), self.float(map::DEPTH_FAR));
+            let [x, y] = [0, 1].map(|i| (p[i] - low[i]) / side * 2.0 - 1.0);
+            return Some([x, y, (p[2] - near) / (far - near)]);
+        }
+        let [x, y] = [0, 1].map(|i| (p[i] / p[3] - low[i]) / side * 2.0 - 1.0);
+        (p[3] > 1e-4 && p[2] <= p[3]).then_some([x, y, p[2] / p[3]])
+    }
+
+    /// The page a point falls on by the kernels' own numbering (`vsmSunEntry`, `vsmMipStart`), at the mip of `slot`.
+    fn slot_of(&self, slot: i32, at: [f64; 3]) -> i32 {
+        let p = self.light(at);
+        let width = self.page(slot).1;
+        if self.sun() {
+            let [x, y] = [0, 1].map(|i| (p[i] / width).floor() as i32 & 127);
+            return y * 128 + x;
+        }
+        let pages = (2.0 / width).round() as i32;
+        let start = (0..).map(|mip| 128 >> mip).take_while(|side| *side > pages).map(|side: i32| side * side).sum::<i32>();
+        let [x, y] = [0, 1].map(|i| ((p[i] / p[3] + 1.0) / width).floor() as i32);
+        start + y * pages + x
+    }
+
+    /// Whether the page's cull pairs `slot` with the box: `vsmOverlaps` of the box's bounds in the map and the page's
+    /// rectangle, worked out from the rule's meaning (every point of the box in front of the light, on a fine grid).
+    fn pairs(&self, slot: i32, bounds: &[f32; 6]) -> bool {
+        const GRID: usize = 24;
+        let mut around = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        for n in 0..(GRID + 1).pow(3) {
+            let steps = [n % (GRID + 1), n / (GRID + 1) % (GRID + 1), n / (GRID + 1).pow(2)];
+            // the faces hold the extremes
+            if steps.iter().all(|step| step % GRID != 0) {
+                continue;
+            }
+            let at = std::array::from_fn(|i| {
+                f64::from(bounds[i]) + f64::from(bounds[i + 3] - bounds[i]) * steps[i] as f64 / GRID as f64
+            });
+            if let Some([x, y, _]) = self.on_page(slot, at) {
+                around = [around[0].min(x), around[1].min(y), around[2].max(x), around[3].max(y)];
+            }
+        }
+        around[0] < 1.0 && around[1] < 1.0 && around[2] > -1.0 && around[3] > -1.0
+    }
+}
+
+/// Over every caster and every page of every live map: a point of the caster falls on a page only where the cull's rule
+/// pairs the two; it lies within the page's depth range; and the caster's front faces keep the winding they have in a
+/// camera's picture, which is the one the pipelines cull by.
+#[test]
+fn a_casters_vertices_fall_on_the_pages_it_is_paired_with() {
+    let world = World::settled(&[WHOLE]);
+    let casters: Vec<Caster> = world.rows().into_iter().map(|(_, row)| row).collect();
+    let (mut suns, mut locals, mut on_pages) = (0, 0, 0);
+    // (what stays 0 is not sent)
+    let mut maps = world.held["maps"].clone();
+    maps.resize(maps.len().next_multiple_of(map::WORDS as usize), 0);
+    for row in maps.chunks_exact(map::WORDS as usize) {
+        let map = Map(row);
+        if row[map::FLAGS as usize] & map_flags::LIVE == 0 {
+            continue;
+        }
+        *if map.sun() { &mut suns } else { &mut locals } += 1;
+        // (a local map's finest pages are thousands: from its mip of 16 pages a side on)
+        let slots = if map.sun() { 0..128 * 128 } else { 21504..21845 };
+        for caster in &casters {
+            let size = f64::from(caster.bounds[3] - caster.bounds[0]);
+            let corner = |c: usize| {
+                std::array::from_fn(|i| f64::from(caster.at[i]) + if c >> i & 1 == 0 { -0.499 } else { 0.499 } * size)
+            };
+            for slot in slots.clone() {
+                let inside = |p: [f64; 3]| p[0].abs() <= 1.0 && p[1].abs() <= 1.0;
+                let mut falls = Vec::new();
+                for c in 0..8 {
+                    if let Some(p) = map.on_page(slot, corner(c)).filter(|p| inside(*p)) {
+                        assert_eq!(map.slot_of(slot, corner(c)), slot, "the page the kernels number so");
+                        falls.push(p);
+                    }
+                }
+                if falls.is_empty() {
+                    continue;
+                }
+                on_pages += 1;
+                assert!(falls.iter().all(|p| (0.0..=1.0).contains(&p[2])), "in the depth range: {falls:?}");
+                assert!(map.pairs(slot, &caster.bounds), "page {slot} is paired with {caster:?}");
+            }
+        }
+        // x, y and the depth of a page turn as a camera's do (x right, y up, z away: a left-handed space)
+        let at = [0.0, -0.5, 0.0];
+        let axes: Vec<[f64; 4]> = (0..3)
+            .map(|axis| {
+                let mut moved = at;
+                moved[axis] += 1.0;
+                let (a, b) = (map.light(moved), map.light(at));
+                std::array::from_fn(|i| a[i] - b[i])
+            })
+            .collect();
+        let depth = if map.sun() { 2 } else { 3 };
+        let c = |i: usize, row: usize| axes[i][row];
+        let turn = c(0, 0) * (c(1, 1) * c(2, depth) - c(2, 1) * c(1, depth))
+            - c(1, 0) * (c(0, 1) * c(2, depth) - c(2, 1) * c(0, depth))
+            + c(2, 0) * (c(0, 1) * c(1, depth) - c(1, 1) * c(0, depth));
+        assert!(turn > 0.0, "a map is no mirror: {turn}");
+    }
+    assert_eq!((suns, locals), (14, 7), "the sun's levels, a spot light's map and a point light's six");
+    assert!(on_pages > 100, "{on_pages}");
 }
