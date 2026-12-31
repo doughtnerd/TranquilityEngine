@@ -48,6 +48,7 @@
  * | Material (5) | `base_color_texture`, `normal_texture`, `metal_rough_texture`, `emissive_texture`, `textures` (8) | `values`' first word |
  * | CrowdArchetype (26) | | `clips` |
  * | Lightmap (31) | `light`, `direction` | |
+ * | Probe (15) | `texture` | |
  * | Terrain (28) | `height`, `splat` (2), `albedo`, `normal` | |
  * | TerrainDetail (30) | | `instances` |
  *
@@ -70,7 +71,7 @@
  * level is written again, `render-core`'s `gpu/textures.rs`), and the page sends every level again
  * (`CoreHost.deviceReplacedElsewhere`). A new worker starts with a new map.
  */
-import { CLUSTER_MODEL, CROWD_ARCHETYPE, FRAME_SETTINGS, LIGHTMAP, MATERIAL, TERRAIN, TERRAIN_DETAIL } from "../abi";
+import { CLUSTER_MODEL, CROWD_ARCHETYPE, FRAME_SETTINGS, LIGHTMAP, MATERIAL, PROBE, TERRAIN, TERRAIN_DETAIL } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import { mapRecordTextures } from "../frameRecords";
 import type { Upload } from "./protocol";
@@ -161,6 +162,7 @@ export class WorkerAssets {
         { column: "light", lanes: 1, map: textures },
         { column: "direction", lanes: 1, map: textures },
       ]),
+      new TableHandles(PROBE, [{ column: "texture", lanes: 1, map: textures }]),
       new TableHandles(CLUSTER_MODEL, [{ column: "data", lanes: 1, map: clusters }]),
       new TableHandles(TERRAIN, [
         { column: "height", lanes: 1, map: textures },

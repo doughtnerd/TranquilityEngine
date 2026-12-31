@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { Camera } from "../../camera";
-import { Fog, ReflectionProbe } from "../../components";
+import { Fog, LensFlare } from "../../components";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
 import { NO_INDEX } from "../../../scene/partition/cellFile";
@@ -169,9 +169,9 @@ describe("a lost device on the core frame (task F7)", () => {
   it("draws the World again by itself: the same draws, each mesh sent again once, nothing said twice", async () => {
     const world = World.require();
     scene();
-    // things the core frame does not draw yet, said once each before the loss: the World's (fog, a reflection probe)
+    // things the core frame does not draw yet, said once each before the loss: the World's (fog, a lens flare)
     // and a built-in drawer with no core half yet (water)
-    GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
+    GameObject.create("flare").addBehavior(LensFlare, {} as never);
     GameObject.create("fog").addBehavior(Fog, { mode: "linear" } as never);
     GameObject.create("water").addBehavior(WaterSurface, {} as never);
     const s = await start(world);

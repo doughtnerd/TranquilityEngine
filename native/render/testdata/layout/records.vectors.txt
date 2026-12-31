@@ -290,7 +290,7 @@ w 1 0 4e2a
 w 1 0 b3a3
 w 1 0 572d
 end
-record DIAGNOSTICS 8203 1 336 38
+record DIAGNOSTICS 8203 1 340 39
 field 0 staleWrites 4 u32 1
 field 1 createRefused 8 u32 1
 field 2 logOverflows 12 u32 1
@@ -329,18 +329,19 @@ field 34 texturesLive 260 u32 1
 field 35 buffersLive 264 u32 1
 field 36 rowsLiveTop 268 u32 16
 field 37 environmentSettled 332 u32 1
-hash a7861a31
+field 38 probeCapture 336 u32 1
+hash cbefc055
 w 2 0 124bff3a
 w 11 0 38db481f
-w 34 0 4afbb644
-w 10 0 9790c2c5
+w 35 0 4afbb644
+w 11 0 9790c2c5
 w 15 0 cf0ab98b
-w 4 0 f4d7f125
+w 5 7 f4d7f125
 w 6 0 cbd22fa3
-w 22 0 0e6edd5e
+w 23 0 0e6edd5e
 w 4 0 16e55363
 w 3 0 896bcfdd
-w 13 0 0161e3e6
+w 14 0 0161e3e6
 w 13 0 9f125f81
 end
 record RING_HEADER 8204 1 20 4

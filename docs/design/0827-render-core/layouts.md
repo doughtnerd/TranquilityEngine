@@ -19,7 +19,8 @@ revision 14 yet): `ABI_VERSION` `0x69e90505`; then to **layout revision 15** by 
 `DECALS`, the decal flag `MASK_OCCLUSION`):
 `ABI_VERSION` `0x8653244d`, by its task D13a (`Diagnostics.environment_settled`): `ABI_VERSION` `0xedce452b`,
 by its task D11c (the pass names `AMBIENT_OCCLUSION` and `CONTACT_SHADOWS`): `ABI_VERSION` `0xf2c332de`,
-and by its seam S4 (the distance field's content): `ABI_VERSION` `0x2bd0406d`.
+by its seam S4 (the distance field's content): `ABI_VERSION` `0x2bd0406d`,
+and by its task D13b (`Diagnostics.probe_capture`): `ABI_VERSION` `0x7ec48c17`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -951,7 +952,7 @@ Opcode `0x200a`, 16 bytes (the 4-byte header included).
 
 ### Record 11: `Diagnostics`
 
-Opcode `0x200b`, 336 bytes (the 4-byte header included).
+Opcode `0x200b`, 340 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -993,6 +994,7 @@ Opcode `0x200b`, 336 bytes (the 4-byte header included).
 | `buffers_live` | u32 | 264 | 14 |
 | `rows_live_top` | u32×16 | 268 | 15 |
 | `environment_settled` | u32 | 332 | 15 |
+| `probe_capture` | u32 | 336 | 15 |
 
 ### Record 12: `RingHeader`
 
@@ -5295,6 +5297,7 @@ Every table keeps its columns where they were. Of the records, one field moves: 
 | 8 | `Diagnostics.cluster_shadow_instances`, `cluster_shadow_layers` | Offsets 248 and 252, where `reserved_kinds` was | R141 |
 | 9 | `Diagnostics.environment_settled` (u32, 332 → 336 bytes), added in place by task D13a | Appended | D13a |
 | 10 | Table 33 [`FieldInstance`](#table-33-fieldinstance), `TABLE_FIELD_INSTANCE`, `field_instance_flags`; `Capacities.field_instances` (144 → 148 bytes); `Mesh.field_shape`, `FIELD_SHAPE_*`; the record [`MeshField`](#record-33-meshfield) (33), `mesh_field_flags`; added in place by seam S4 | New; appended | D8c1, D8c3 |
+| 11 | `Diagnostics.probe_capture` (u32, 336 → 340 bytes), added in place by task D13b | Appended | D13b |
 
 **The conventions.** Colours are linear by the exact sRGB curve (R131). Lengths are metres, angles radians, but for
 the sky's disc sizes and horizon height, which are degrees as the asset holds them. A direction is a unit vector in
@@ -5350,14 +5353,31 @@ rows batch by (`core/frame/worldRows.ts`), so D15a splits an instanced batch by 
 
 | Column | Source | Units, range | 0 |
 |---|---|---|---|
-| `capture_slot` | New: which of the core's own live captures. Babylon made each probe a target of its own (`babylon/probes.ts`) | Slot + 1; a cube of the array, a planar probe's layer | The core captures nothing for it |
-| `resolution` | `probeBoxes.ts`' `PROBE_RESOLUTION` of the tier's `reflectionProbes` | Texels a face side: 128, 256, 512 | Probes are off |
-| `prefilter_version` | New: the host counts what it writes into `texture` | | `texture` comes filtered (a baked `.env`), or there is none |
+| `capture_slot` | New: whether the core is to take the row's picture live (`core/frame/probeRows.ts`). Babylon made each probe a target of its own (`babylon/probes.ts`) | 1; a planar probe's layer + 1 | The core captures nothing for it |
+| `resolution` | `probeBoxes.ts`' `PROBE_RESOLUTION` of the tier's `reflectionProbes`; of a volume, its probes along y | Texels a face side: 128, 256, 512 | No live picture |
+| `prefilter_version` | New: the host counts what it writes into `texture` | As `version` | |
+| `position` w | A volume's `normalBias` × its longest step | Metres | Read at the surface |
 
 `version`, `REALTIME` and the box are revision 6's. A capture asked for (`ReflectionProbe.capture()`, a move, a load)
 is a new `version` on a row with a slot. A probe volume (`gi/`' `.lpv`) is a row of kind `VOLUME`, which revision 6
-has, with its atlas in `texture`: global illumination needs no handle of its own for it. On a core frame
-`Probe.texture` is a `TextureId`; it stays the import slot of the hybrid frame.
+has, with its atlas in `texture` (`RGBA16_FLOAT`, three channels side by side, its slices one under another): global
+illumination needs no handle of its own for it. On a core frame `Probe.texture` is a `TextureId`; it stays the import
+slot of the hybrid frame.
+
+**A picture on a core frame (task D13b)** is a version, and the core makes one at a time (`passes/captures`):
+
+- *Live*: `capture_slot` 1, `texture` 0. The host adds a view of kind `VIEW_KIND_PROBE`, `resolution` texels a side, with
+  its geometry pass, whose `target_slot` is the probe's row and `target_layer` the face.
+- *Baked*: `texture` a cube whose first level is the light; the core filters it as it filters a live one, so a baked
+  `.env` is not read "filtered" as revision 15's text had it. The handle is the host's again once the picture is shown.
+
+`Diagnostics.probe_capture` is the core's answer: from bit 8 the version, bit 7 shown, bit 6 refused, bits 0 to 5 the faces
+taken. A face counts only in a frame that left no draw out for a pipeline still being made, so the host sends those that
+are missing until there are six.
+
+A probe's first picture waits for the World (review Q41, `core/frame/worldReady.ts`): the host sends no face before the
+models, the textures and lightmaps, the terrains' layers, the features' content, the environment's cube and the baked
+probe volumes were there, or could not be had, in two frames running.
 
 ### The environment
 
@@ -5547,11 +5567,11 @@ and EAC, 48 and up ASTC. The core's texture table takes `RGBA16_FLOAT` as a 2D t
 Table 32 is a row table, so the packet carries it (`ROW_TABLE_IDS`), and it names no texture: `Decal.material` is a
 row, the same in both cores. The textures the new **records** name are the page's handles and are mapped as section 16
 describes for columns (seam S3): `environment_image`, `SkyValues.moon_texture` and `milky_way_texture`,
-`CookieRect.image`. `Probe.texture` on a core frame still needs it, with its writer. `environment_settled` comes
-back in `framed`'s `counters`. Table 33 is carried as table 32 is; a `MeshField`'s bytes are an upload D8c1 adds. `WORKER_PROTOCOL` became 17
+`CookieRect.image`; `Probe.texture` is mapped as a column (`workerAssets.ts`). `environment_settled` and `probe_capture`
+come back in `framed`'s `counters`. Table 33 is carried as table 32 is; a `MeshField`'s bytes are an upload D8c1 adds. `WORKER_PROTOCOL` became 17
 (`core/worker/protocol.ts`): a packet may hold a section of table 32, and the settings in it hold `tier_flags` in
-another place. It is 18 since section 27, 19 with `environment_settled` and
-20 with table 33 (the settings behind the longer `Capacities` moved).
+another place. It is 18 since section 27, 19 with `environment_settled`,
+20 with table 33 (the settings behind the longer `Capacities` moved) and 21 with `probe_capture`.
 
 ### Left out
 
@@ -5700,7 +5720,7 @@ answers with it where its input is absent, and with its own, or a share of both,
 | `area` | D9b | `area_form(p, light) -> AreaForm`, `area_lobes(p, form, colour) -> Lobes` |
 | `cookies` | D9b | `light_cookie(p, light, toward) -> vec3f`, `light_profile(light, toward) -> f32` |
 | `ibl` | D13a, built | `sky_irradiance(normal) -> vec3f`, `sky_radiance(reflection, roughness) -> vec3f` |
-| `captures` | D13b | `probe_radiance(p, reflected, roughness, otherwise) -> vec3f`, `volume_irradiance(p, otherwise) -> vec3f` |
+| `captures` | D13b, built | `probe_radiance(p, reflected, roughness, otherwise) -> vec3f`, `volume_irradiance(p, otherwise) -> vec3f` |
 | `lightmap` | LM, built | `lightmap_irradiance(p, otherwise) -> vec3f`; `lightmap_alone(p, lit) -> vec3f`, the debug view's, which `colour.wgsl` does not call yet |
 | `screen` | D11c, built | `screen_occlusion(p) -> f32`, `specular_occlusion(p, occlusion) -> f32`, `mirrored_occlusion(n_dot_v, roughness, occlusion) -> f32`, `bounced_occlusion(p, occlusion) -> vec3f`, `contact_shadow(p, light) -> f32` |
 | | D8b2, D8b3 | `virtual_shadow(p, light) -> f32`, −1 for a light it does not hold |
@@ -5714,6 +5734,14 @@ answers with it where its input is absent, and with its own, or a share of both,
 graph is set up: `sky` gives the group its cube and the row its light, and the chunk includes `environment/light.wgsl`, the
 half that the filter's own tests read it with. A turn and an intensity are the row's alone. While a first map is filtered
 the studio room's cube is bound in its place. The core does not draw the skybox yet (D12b).
+
+**The captures** (`passes/captures/`, D13b) are prepared beside it. The cube array has a cube a reflection probe (42 at most,
+WebGPU's floor of 256 layers), all with the faces of the largest; slice 0 of the volume texture has the cubes' nine
+harmonics, a row each, and the volumes the frame reads (four, the nearest to a camera) have the slices after it. A
+record is four `vec4u` (`lights/probe.rs`, `captures.wgsl`'s head). A pixel goes over the frame's probes, the smallest box
+first (`Probe.priority` before that), each taking its share of what those before it left; what is left is the
+environment's. A picture's alpha is 0 where nothing was drawn, and the environment shows there. A view that is a probe's
+face reads no probe.
 
 **The decals** are mixed in between `evaluate_surface` and everything else, on a surface that is not blended and whose
 geometry flags have bit 0. They change the base colour, the normal, metal, roughness and the material's occlusion;

@@ -169,6 +169,22 @@ describe("a baked scene's lightmaps on the core frame", () => {
     expect(host!.diagnostics().staleWrites).toBe(0);
   }, 60_000);
 
+  it("is there before a reflection probe takes its picture (task D13b, review Q41)", async () => {
+    const probe = { id: "p", name: "p", components: [{ type: "engine.Transform", data: {} }, { type: "engine.ReflectionProbe", data: {} }] };
+    files["s.scene.json"] = { format: "myco.scene@5", nodes: [camera, node("a", -3), node("c", 1), probe] };
+    let land = (): void => {};
+    const held = new Promise<void>((done) => (land = done)), fetch = globalThis.fetch, asked = vi.fn();
+    vi.stubGlobal("fetch", (...from: Parameters<typeof fetch>) => (asked(), held.then(() => fetch(...from))));
+    const world = await start();
+    await framesUntil(world, () => asked.mock.calls.length === 3);
+    await frames(world, 30);
+    const faces = (): number => host!.diagnostics().probeCapture & 0x3f;
+    expect(faces()).toBe(0);
+    land();
+    await framesUntil(world, () => faces() !== 0);
+    expect(["a", "c"].map((name) => [of(name).lightmapped, of(name).light !== 0])).toEqual([[true, true], [true, true]]);
+  }, 60_000);
+
   it("names a point-filtered bake, and each mesh of a model by its own placement", async () => {
     const cube = meshesIfLoaded("builtin:cube")![0]!;
     const mesh = (name: string): ModelMesh => ({ name, data: cube.data, surfaces: cube.surfaces });

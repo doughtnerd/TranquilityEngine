@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { Camera } from "../../camera";
-import { Light, ReflectionProbe } from "../../components";
+import { LensFlare, Light } from "../../components";
 import { Graphics } from "../../Graphics";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import type { RenderSurface } from "../../RenderSurface";
@@ -714,7 +714,7 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
       ],
       ["speaks protocol 99", () => new FakeWorker({ type: "ready", protocol: 99 })],
       // A worker built before CM4's seam S4 (protocol 20: table 33, a longer `Capacities`) is refused the same way.
-      ["speaks protocol 19 and this page 20", () => new FakeWorker({ type: "ready", protocol: 19 })],
+      ["speaks protocol 19 and this page 21", () => new FakeWorker({ type: "ready", protocol: 19 })],
     ];
     for (const [reason, spawn] of cases) {
       const fallback = fakeFallback();
@@ -975,7 +975,7 @@ describe("the core frame in a worker: pacing (W4′)", { timeout: 30_000 }, () =
     await frames(s, world, 2);
     const first = own();
     expect(first).toMatchObject({ frames: 2, ...reported() });
-    expect([Object.keys(first.counters!).length, Object.keys(first.stagesUs!).length]).toEqual([10, 12]);
+    expect([Object.keys(first.counters!).length, Object.keys(first.stagesUs!).length]).toEqual([11, 12]);
     // the page half's part leaves them out: its module plans and draws nothing
     for (const field of ["counters", "stagesUs", "passUs"]) expect(s.diagnostics().features.coreFrame).not.toHaveProperty(field);
     reportAs(cores.null[0]!, 3);
@@ -1935,7 +1935,7 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
     const world = World.require();
     scene();
     GameObject.create("textured").addBehavior(MeshRenderer, { mesh: "builtin:sphere", material: "m/brick.material.json" } as never);
-    GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
+    GameObject.create("flare").addBehavior(LensFlare, {} as never);
     const worker = new FakeWorker();
     const s = surface(world, worker);
     expect(await s.started).toBe(true);
@@ -1972,7 +1972,7 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
     expect(Graphics.deviceState).toBe("ready");
     expect(error).not.toHaveBeenCalled();
     // What this surface said once is not said again by the half that took its place.
-    expect(saidOnce(warn, "does not draw reflection probes yet")).toBe(1);
+    expect(saidOnce(warn, "does not draw lens flares yet")).toBe(1);
   });
 
   it("answers of the frames before the death change nothing, and there is room at once", async () => {

@@ -45,7 +45,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "sky", what: "the procedural sky", task: "D12b" },
   { key: "ui", what: "UI canvases", task: "E1" },
   { key: "uiWorldCanvas", what: "world-space UI canvases", task: "E1" },
-  { key: "probeVolumes", what: "light probe volumes", task: "D8c″" },
   // Features that draw through the host's quad, decal and dynamic-mesh services, by their registration's name.
   { key: "tilemaps", what: "tilemaps", task: "D16" },
   { key: "skinnedSprites", what: "skinned 2D sprites", task: "D16" },
@@ -72,7 +71,7 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "skybox", what: "the environment map behind the World (its skybox; its light is drawn)", task: "D12b" },
   { key: "fog", what: "fog", task: "D12b" },
   { key: "volumetricFog", what: "volumetric fog and fog volumes", task: "D12a" },
-  { key: "reflectionProbes", what: "reflection probes", task: "D13" },
+  { key: "probeVolumeBakes", what: "light probe volumes that bake when the World loads (one with baked data is drawn)", task: "D8c″" },
   { key: "planarReflections", what: "planar reflections", task: "D13" },
   { key: "lensFlares", what: "lens flares", task: "D11a″" },
   { key: "post", what: "post-processing effects (bloom, grading, vignette, film grain, flares, Panini)", task: "D11a″" },

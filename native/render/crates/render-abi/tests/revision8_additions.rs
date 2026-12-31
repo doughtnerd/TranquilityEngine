@@ -582,8 +582,8 @@ fn the_records_keep_or_take_their_strides_as_revision_8_says() {
     // revision 8 took reserved words of these two, so their strides are exact
     assert_eq!(FrameSettings::STRIDE, 520);
     // (revision 11 appended its counters after `shaders_made`: revision11_additions.rs; revision 12 four words more;
-    // revision 14 one; revision 15 the sixteen of `rows_live_top` and `environment_settled`)
-    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16 + 4 + 64 + 4);
+    // revision 14 one; revision 15 the sixteen of `rows_live_top`, `environment_settled` and `probe_capture`)
+    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16 + 4 + 64 + 8);
     assert!(Diagnostics::DESC.fields.iter().all(|f| *f != "reserved"));
     // the view request grew after `world` by two fields and a half word, to the next word
     assert!(ViewRequest::STRIDE >= 160);

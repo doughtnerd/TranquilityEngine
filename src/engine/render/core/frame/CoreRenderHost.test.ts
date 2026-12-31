@@ -58,9 +58,10 @@ const OPTIONS: { readonly [K in BuiltinFeatureKey]: BuiltinFeatures[K] } = {
 
 /**
  * The built-in drawers the core frame draws itself (their rows have left the table: mesh renderers, by `worldRows` and
- * task F5; the terrain and skinned meshes, by their core halves in `parts.ts`, tasks D17a part 1 and D14 part 1).
+ * task F5; the terrain and skinned meshes, by their core halves in `parts.ts`, tasks D17a part 1 and D14 part 1; probe volumes, by
+ * `probeRows`, task D13b).
  */
-const DRAWN_BY_THE_CORE: readonly BuiltinFeatureKey[] = ["meshes", "terrain", "skinning"];
+const DRAWN_BY_THE_CORE: readonly BuiltinFeatureKey[] = ["meshes", "terrain", "skinning", "probeVolumes"];
 
 describe("the core frame's render host (task F2)", () => {
   it("routes every built-in drawer to the table: a row each, warned once with its task when the feature syncs; a drawer the core draws is silent", () => {

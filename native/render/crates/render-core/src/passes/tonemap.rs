@@ -226,7 +226,7 @@ pub fn setup(
     state.targets = targets;
     for k in 1..=targets.count() {
         let view = OwnTargets::view(k);
-        if !graph.created_in(names::SCENE_COLOUR, view) {
+        if !graph.created_in(names::SCENE_COLOUR, view) || targets.is_face(k) {
             continue;
         }
         let [width, height] = targets.size(k);

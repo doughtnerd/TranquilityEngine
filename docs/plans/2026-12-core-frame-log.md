@@ -2732,3 +2732,14 @@ their own entries above.
 - **A closure a feature a frame, in both renderers (2026-12-30):** `specNeeded` (`render/renderFeatures.ts`) made one each call,
   520 bytes a frame on the core's path. `pageFrame.test.ts` caught it in about every second run, on the pushed commit too:
   a test of allocation that fails now and then is to be read, not run again. Six runs of six pass since.
+- **CM4 D13b merged (2026-12-31): reflection probes and probe volumes.** One cube array of 42 cubes at most; a live picture is
+  six faces, one a frame, through the core's own passes, then D13a's filter in shares of 16.8 M reads, the old picture kept until
+  the new is whole. Probes are looked up by a loop, smallest box first, each its share of what is left, the environment the
+  rest; the ray is bent (R172), then projected. Volumes are read from one 3D texture, four at most, smallest first.
+  - **The Environment's intensity multiplies the environment alone** (as Unreal; Babylon multiplies captures again: K88).
+  - **Q41 closed by order:** no first face before every file is on the device or cannot be had (`frame/worldReady.ts`), and a
+    face with a draw left out does not count.
+  - Costs: a face is two passes and a copy; a cube 1.05, 4.2 and 16.8 MB on Medium, High and Ultra. Cameras have five own target
+    sets instead of six in a frame that draws a face. `Diagnostics` 340 bytes, ABI `0x7ec48c17`, worker protocol 21.
+  - Not built: volumes that bake on load (named by the scan), the editor's probe bake. Opened: K91 to K94.
+  - The batch: cargo 2,179 passed, 0 failed, 3 ignored; Vitest 179 files, 1,863 passed; the rest clean.

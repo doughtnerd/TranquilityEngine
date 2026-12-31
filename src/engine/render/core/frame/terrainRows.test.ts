@@ -18,6 +18,7 @@ import { CoreSurface } from "./CoreSurface";
 import { coreFrameHooks, registerBuiltinDrawer, registerRowWriter, type RowWriter } from "./hooks";
 import "./parts";
 import { terrainDrawer, terrainRows } from "./terrainRows";
+import { worldReady } from "./worldReady";
 
 /** Samples a side: 64 cells, so two levels (the whole terrain one patch, or four of 32 cells). */
 const N = 65;
@@ -330,9 +331,17 @@ describe("a World's terrains on the core frame (task D17a)", () => {
     await until(s, world);
     const t = (): number => host!.table(TERRAIN).flags[terrains()[0]!]!;
     expect(t()).toBe(TERRAIN_FLAGS.LIVE | TERRAIN_FLAGS.CASTS);
+    for (let i = 0; i < 20 && !worldReady(host!); i++) await frame(s, world);
+    expect(worldReady(host!)).toBe(true);
     // The first layer takes a colour image and a mask, the second a normal map: both arrays are made, two layers each.
     const data = terrain._data!, [first, second] = data.settings.layers;
     data.setSettings({ ...data.settings, layers: [{ ...first!, albedo: "asset:terrain/ground.png", mask: "asset:terrain/ground.splat.png" }, { ...second!, normal: "asset:terrain/ground.splat.png" }] });
+    // (a reflection probe's picture waits for them: task D13b)
+    s.sync(world);
+    expect(worldReady(host!)).toBe(false);
+    const complete = TERRAIN_FLAGS.HAS_ALBEDO | TERRAIN_FLAGS.HAS_NORMAL;
+    for (let i = 0; i < 20 && !worldReady(host!); i++) await frame(s, world);
+    expect([worldReady(host!), t() & complete]).toEqual([true, complete]);
     for (let i = 0; i < 20 && t() !== (TERRAIN_FLAGS.LIVE | TERRAIN_FLAGS.CASTS | TERRAIN_FLAGS.HAS_ALBEDO | TERRAIN_FLAGS.HAS_NORMAL); i++) await frame(s, world);
     expect(t()).toBe(TERRAIN_FLAGS.LIVE | TERRAIN_FLAGS.CASTS | TERRAIN_FLAGS.HAS_ALBEDO | TERRAIN_FLAGS.HAS_NORMAL);
     expect(asked).toEqual(["1024x1024", "1024x1024", "1024x1024"]);

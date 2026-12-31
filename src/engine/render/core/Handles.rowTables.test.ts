@@ -13,6 +13,7 @@ import {
   FIELD_INSTANCE,
   LIGHTMAP,
   LOD_GROUP,
+  PROBE,
   MORPH_WEIGHT,
   SKIN_INSTANCE,
   STATIC_BLOCK,
@@ -51,7 +52,7 @@ async function makeHost(): Promise<CoreHost> {
 }
 
 /** The `FrameCapacities` fields of the tables asked for on demand. */
-type OnDemandField = "lights" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps" | "decals" | "fieldInstances";
+type OnDemandField = "lights" | "probes" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps" | "decals" | "fieldInstances";
 
 /**
  * What each table's capacity field is, and one column of its own to write. For the tables since revision 11 the column is one
@@ -59,6 +60,7 @@ type OnDemandField = "lights" | "lodGroups" | "skinInstances" | "staticBlocks" |
  */
 const TABLES: readonly { table: OtherTable; field: OnDemandField; write: (host: CoreHost, row: number, value: number) => void; read: (host: CoreHost, row: number) => number }[] = [
   { table: LIGHT, field: "lights", write: (host, row, value) => void (host.memory.views(LIGHT).intensity[row] = value), read: (host, row) => host.memory.views(LIGHT).intensity[row]! },
+  { table: PROBE, field: "probes", write: (host, row, value) => void (host.memory.views(PROBE).owner[row] = value), read: (host, row) => host.memory.views(PROBE).owner[row]! },
   { table: LOD_GROUP, field: "lodGroups", write: (host, row, value) => void (host.memory.views(LOD_GROUP).size[row] = value), read: (host, row) => host.memory.views(LOD_GROUP).size[row]! },
   { table: SKIN_INSTANCE, field: "skinInstances", write: (host, row, value) => void (host.memory.views(SKIN_INSTANCE).owner[row] = value), read: (host, row) => host.memory.views(SKIN_INSTANCE).owner[row]! },
   { table: STATIC_BLOCK, field: "staticBlocks", write: (host, row, value) => void (host.memory.views(STATIC_BLOCK).cell[row] = value), read: (host, row) => host.memory.views(STATIC_BLOCK).cell[row]! },
@@ -248,7 +250,7 @@ const listsAreNot: [Extract<(typeof REVISION_11_LISTS)[number], RowTableId>] ext
 describe("layout revision 11's tables and revision 15's", () => {
   it("the row tables with handles are the host's row tables; the lists are not", () => {
     expect(rowsAreRowTables && listsAreNot).toBe(true);
-    expect([...ROW_TABLE_IDS]).toEqual([1, 2, 3, 4, 5, 14, 19, 21, 23, 24, 25, 26, 28, 30, 31, 32, 33]);
+    expect([...ROW_TABLE_IDS]).toEqual([1, 2, 3, 4, 5, 14, 15, 19, 21, 23, 24, 25, 26, 28, 30, 31, 32, 33]);
     // a table since revision 11 has handles (a `gen` column) exactly when it is a row table here
     for (const table of ALL_TABLES) {
       if (table.id < SKIN_INSTANCE.id) continue;

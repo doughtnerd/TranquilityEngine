@@ -219,6 +219,7 @@
 //! - Names for the clusters' two shadow counters, `Diagnostics.cluster_shadow_instances` and
 //!   `cluster_shadow_layers`, where they were the last two words of `reserved_kinds`.
 //! - `Diagnostics.environment_settled` (task D13a, amended in place): which environment image is shown.
+//! - `Diagnostics.probe_capture` (task D13b, amended in place): how far a reflection probe's picture is.
 //! - **The distance field's content** (seam S4, amended in place): the field instance table ([`FieldInstance`], id 33)
 //!   and its count, `Capacities.field_instances`; `Mesh.field_shape`; and the record [`MeshField`] (33), which names a
 //!   mesh's voxels.
@@ -3862,6 +3863,11 @@ wire_record! {
         /// since the device came. A host that gives every image and every rewrite of one a number of its own, from 1,
         /// reads from it that what it asked for is settled (a load waits for that, ADR 0189).
         environment_settled: u32,
+        /// Revision 15, appended by task D13b. The picture of a reflection probe that the core last worked on: bits 8 to
+        /// 31 the low 24 bits of the `Probe.version` it is of; bit 7: it is shown; bit 6: the device refused it for good;
+        /// bits 0 to 5: its faces (+X, -X, +Y, -Y, +Z, -Z) that are taken. 0: none since the device came. The host sends the
+        /// faces of a live picture that are not taken, and asks for no other before one of the two bits is set.
+        probe_capture: u32,
     }
 }
 

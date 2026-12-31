@@ -13,6 +13,7 @@
 use render_abi::tables::fog_flags;
 use render_abi::{CloudValues, GlobalIllumination, Probe, SkyValues, VirtualShadows};
 
+use crate::passes::captures;
 use crate::passes::scene::MAX_OWN;
 use crate::{gpu, graph, kernels, FrameContext};
 
@@ -47,7 +48,7 @@ const TO_COME: [Module; 8] = [
     module(6, |frame| frame.records.has::<SkyValues>() || frame.records.has::<CloudValues>()),
     // D12b, the fog over the opaque surfaces, with the reflections before it (R165)
     module(2, |frame| frame.settings.fog_mode != 0),
-    // D13b and D13c, the captures: a face or a mirror a frame (its geometry, its light, its filter), the atlas's copy
+    // D13c, the planar mirrors: one a frame, its geometry and its light in a target set of its own, its copy
     module(4, |frame| frame.scene.rows(Probe::DESC.id) != 0),
     // D8b2 and D8b3, the virtual shadow maps. A frame: the casters' rows and what moved, the pools' first clear. A view:
     // the marks, their sort to the cull, the clusters' pairs, the two pools, the masks
@@ -71,8 +72,8 @@ const MOST: usize = {
     total
 };
 /// The core frame's own passes at most: the geometry, colour and tone map passes of the shared targets and of each own
-/// target set, and the present pass.
-const FRAME: usize = 3 * (1 + MAX_OWN) + 1;
+/// target set, the present pass, and the captures' own (a probe's face is drawn in a target set).
+const FRAME: usize = 3 * (1 + MAX_OWN) + 1 + captures::PASSES;
 /// The shadow rows that must fit beside them: a draw for each of the 64 layers of Ultra's first frame. A layer's
 /// restore and save beside it are what the deferral is for (`passes/shadows.rs`, "the room").
 const SHADOWS: usize = 64;
@@ -85,9 +86,9 @@ const _: () = assert!(
 const MADE: kernels::Room = kernels::room(VIEWS);
 /// The pages of the distance field's atlas at most (the bindings `field.merge` has for them).
 const FIELD_PAGES: usize = 8;
-/// The textures the kernel modules take of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at most, beside the frame's own
-/// and its views' target sets (`MAX_OWN`).
-pub(in crate::passes) const POOL_TEXTURES: usize = MADE.textures + FIELD_PAGES;
+/// The textures the kernel modules and the captures take of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at most, beside
+/// the frame's own and its views' target sets (`MAX_OWN`).
+pub(in crate::passes) const POOL_TEXTURES: usize = MADE.textures + FIELD_PAGES + captures::POOL_TEXTURES;
 /// The slots, and the graph's resources and accesses, the core frame has beside the kernel modules: seven
 /// target sets' textures with everything a view can ask for (`passes/scene.rs`), the shadow maps', and its buffers.
 const OWN_BUFFERS: usize = 64;
@@ -104,9 +105,11 @@ const _: () = assert!(
 /// The passes to leave for the modules to come this frame.
 pub(in crate::passes) fn wanted(frame: &FrameContext) -> usize {
     let views = usize::from(frame.settings.view_count).clamp(1, VIEWS);
-    TO_COME
+    let captured = if frame.scene.rows(Probe::DESC.id) != 0 { captures::PASSES } else { 0 };
+    let to_come: usize = TO_COME
         .iter()
         .filter(|module| (module.asked)(frame))
         .map(|module| module.passes + views * module.each)
-        .sum()
+        .sum();
+    captured + to_come
 }

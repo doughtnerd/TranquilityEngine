@@ -16,6 +16,7 @@ import {
   MATERIAL,
   MATERIAL_SURFACE_OPAQUE,
   MORPH_WEIGHT,
+  PROBE,
   SKIN_INSTANCE,
   STATIC_BLOCK,
   STATUS_OK,
@@ -55,6 +56,7 @@ class StepClock implements WorkerClock {
 
 /** A row table, its capacity field, and a column of its own no stage of the core rewrites (`loops: []`). */
 const ROW_TABLES: readonly { table: OtherTable & { id: RowTableId }; field: keyof FrameCapacities; column: string }[] = [
+  { table: PROBE, field: "probes", column: "owner" },
   { table: SKIN_INSTANCE, field: "skinInstances", column: "owner" },
   { table: STATIC_BLOCK, field: "staticBlocks", column: "cell" },
   { table: CLUSTER_MODEL, field: "clusterModels", column: "nodes" },
@@ -253,6 +255,25 @@ describe("the page's handles in the worker's rows are the worker core's own (D2)
     await frame([{ kind: "textureFree", texture: TEXTURE_B }]);
     expect(read()[1]).toBe(0);
     expect(worker.views(LIGHTMAP).scale[index(row)]).toBe(2);
+  });
+
+  it("a probe's texture: from its level, until the row names none (task D13b)", async () => {
+    const { page, worker, frame } = await pageAndWorker();
+    expect(page.reserve(PROBE.id, 4)).toBe(true);
+    const row = page.alloc(PROBE.id);
+    const write = (texture: number): void => {
+      page.memory.views(PROBE).texture[page.meshes.markWritten(PROBE, row)] = texture;
+    };
+    const read = (): number => worker.views(PROBE).texture[index(row)]!;
+    write(TEXTURE_A);
+    await frame();
+    expect(read()).toBe(0);
+    await frame([level(TEXTURE_A)]);
+    ownAndApart(read());
+    // its picture is made: the row lets go of the texture before the texture goes
+    write(0);
+    await frame([{ kind: "textureFree", texture: TEXTURE_A }]);
+    expect(read()).toBe(0);
   });
 
   it("a crowd's bake: the worker's buffer for it, the next one after a re-bake, none once freed", async () => {

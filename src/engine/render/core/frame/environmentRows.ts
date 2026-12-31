@@ -41,6 +41,7 @@ import type { EnvironmentInputs } from "../environment/environmentInputs";
 import type { LightImage } from "../environment/lightImage";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import { decodeOnPage } from "./materialTextures";
+import { waitsFor } from "./worldReady";
 
 /** `texture_alloc`'s `mips` for the full chain, made by the core. */
 const GENERATE_MIPS = 0;
@@ -102,6 +103,7 @@ class EnvironmentRows implements RowWriter {
     private readonly decode: EnvironmentImageDecoder,
   ) {
     this.calls = context.host.memory.call as unknown as TextureCalls;
+    waitsFor(context.host, () => this.settled());
     this.unhear = Assets.onChanged((path) => {
       if (this.files.includes(path)) this.load();
     });

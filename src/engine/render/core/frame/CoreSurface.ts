@@ -522,7 +522,7 @@ export class CoreSurface implements RenderSurface {
       kit.parts,
       kit.drawers.then((resolved) => {
         drawers = resolved;
-        return kit.CoreFeatureSet.load({ host: renderHost, cannotDraw });
+        return kit.CoreFeatureSet.load({ host: renderHost, cannotDraw, core });
       }),
     ]);
     if (this.disposed || this.host !== core) {

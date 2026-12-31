@@ -90,6 +90,7 @@ import type { CannotDraw } from "./cannotDraw";
 import type { BuiltinDrawerFactory, CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import { TerrainDetailRows } from "./terrainDetails";
 import { albedoLayer, encodeHeightMap, normalLayer } from "./terrainMaps";
+import { waitsFor } from "./worldReady";
 
 /** Texels a side of each layer's textures in the layer arrays (as Babylon's path). */
 export const LAYER_TEXTURE_SIZE = 1024;
@@ -267,6 +268,8 @@ class CoreTerrain implements TerrainDrawingPort {
   private layerFiles: readonly TerrainDrawLayer[] = [];
   /** The layers' texels read last, kept until the device has them; and whether the arrays hold colour and normals. */
   private texels: LayerTexels | null = null;
+  /** The reads of the layers' images in flight. */
+  private reading = 0;
   private hasAlbedo = false;
   private hasNormal = false;
   private visible = true;
@@ -411,6 +414,11 @@ class CoreTerrain implements TerrainDrawingPort {
   loaded(): boolean {
     const map = this.heightMap;
     return this.heights !== null && (map === null || map.refused || (map.whole && this.dirtyLast < this.dirtyFirst));
+  }
+
+  /** Whether its layers' images are with the core, or are not to come: what a reflection probe's picture waits for (task D13b). */
+  layered(): boolean {
+    return this.reading === 0 && (this.texels === null || this.albedoMap === null);
   }
 
   dispose(): void {
@@ -594,7 +602,9 @@ class CoreTerrain implements TerrainDrawingPort {
   private async loadLayers(layers: readonly TerrainDrawLayer[], key: string): Promise<void> {
     const size = LAYER_TEXTURE_SIZE, texels = size * size, images = this.store.images;
     const load = (ref: string): Promise<Uint8Array | null> => (ref ? images(ref, size).catch(() => null) : Promise.resolve(null));
+    this.reading++;
     const [albedos, masks, normals] = await Promise.all([Promise.all(layers.map((l) => load(l.albedo))), Promise.all(layers.map((l) => load(l.mask))), Promise.all(layers.map((l) => load(l.normal)))]);
+    this.reading--;
     if (this.disposed || key !== this.layerKey) return;
     const haveAlbedo = albedos.some((a) => a !== null), haveNormal = normals.some((n) => n !== null);
     const depth = Math.max(1, layers.length);
@@ -652,6 +662,7 @@ class Terrains {
 
   constructor(readonly host: CoreHost) {
     this.calls = textureCalls(host);
+    waitsFor(host, () => this.list.every((terrain) => terrain.layered()));
   }
 
   /**

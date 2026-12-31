@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x2bd0406du
+#define RENDER_ABI_VERSION 0x7ec48c17u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -2991,8 +2991,8 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 /** `Diagnostics` (kind 11): the counters the host reads (`proof-layouts.md` section 4). Payload 128 B. */
 #define RENDER_DIAGNOSTICS_OPCODE 0x200bu
 #define RENDER_DIAGNOSTICS_VERSION 1u
-#define RENDER_DIAGNOSTICS_STRIDE 336u
-#define RENDER_DIAGNOSTICS_FIELD_COUNT 38u
+#define RENDER_DIAGNOSTICS_STRIDE 340u
+#define RENDER_DIAGNOSTICS_FIELD_COUNT 39u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_OFFSET 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_SIZE 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_LANES 1u
@@ -3145,6 +3145,10 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 #define RENDER_DIAGNOSTICS_ENVIRONMENT_SETTLED_SIZE 4u
 #define RENDER_DIAGNOSTICS_ENVIRONMENT_SETTLED_LANES 1u
 #define RENDER_DIAGNOSTICS_ENVIRONMENT_SETTLED_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_PROBE_CAPTURE_OFFSET 336u
+#define RENDER_DIAGNOSTICS_PROBE_CAPTURE_SIZE 4u
+#define RENDER_DIAGNOSTICS_PROBE_CAPTURE_LANES 1u
+#define RENDER_DIAGNOSTICS_PROBE_CAPTURE_TYPE RENDER_SCALAR_U32
 typedef struct RenderDiagnostics {
     /** RENDER_DIAGNOSTICS_OPCODE. */
     uint16_t wire_opcode;
@@ -3289,6 +3293,13 @@ typedef struct RenderDiagnostics {
      * reads from it that what it asked for is settled (a load waits for that, ADR 0189).
      */
     uint32_t environment_settled;
+    /**
+     * Revision 15, appended by task D13b. The picture of a reflection probe that the core last worked on: bits 8 to
+     * 31 the low 24 bits of the `Probe.version` it is of; bit 7: it is shown; bit 6: the device refused it for good;
+     * bits 0 to 5: its faces (+X, -X, +Y, -Y, +Z, -Z) that are taken. 0: none since the device came. The host sends the
+     * faces of a live picture that are not taken, and asks for no other before one of the two bits is set.
+     */
+    uint32_t probe_capture;
 } RenderDiagnostics;
 typedef char render_check_diagnostics[(sizeof(RenderDiagnostics) == RENDER_DIAGNOSTICS_STRIDE) ? 1 : -1];
 

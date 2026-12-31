@@ -141,7 +141,6 @@ const EVERYTHING_HELD = [
   // (decals are drawn: task D15a)
   // (a terrain and its details are drawn: task D17a, parts 1 and 2)
   "water",
-  "probeVolumes",
   "sky",
   // The World's scan (a sun's shadows are drawn: task D7'; a lamp's: task D9s).
   "virtualShadows",
@@ -149,7 +148,7 @@ const EVERYTHING_HELD = [
   "areaLights",
   "fog",
   "volumetricFog",
-  "reflectionProbes",
+  "probeVolumeBakes",
   "planarReflections",
   "lensFlares",
   "renderTextures",
@@ -198,29 +197,29 @@ describe("a World on the core frame with every plugin loaded (ADR 0834, task F2)
     const s = surface(world);
     await s.started;
     await run(s, world, 5);
-    GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
+    GameObject.create("flare").addBehavior(LensFlare, {} as never);
     GameObject.create("water").addBehavior(WaterSurface, {} as never);
     await run(s, world, 60);
-    expect(warnedKeys(warn).sort()).toEqual(["reflectionProbes", "water"]);
+    expect(warnedKeys(warn).sort()).toEqual(["lensFlares", "water"]);
   });
 
   it("warns a World claimed after releaseWorld for what it holds, though the World before it was warned for the same", async () => {
     Graphics._apply("Low");
     const world = World.require();
-    GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
+    GameObject.create("flare").addBehavior(LensFlare, {} as never);
     const s = surface(world);
     await s.started;
     await run(s, world, 3);
-    expect(warnedKeys(warn)).toEqual(["reflectionProbes"]);
+    expect(warnedKeys(warn)).toEqual(["lensFlares"]);
     s.releaseWorld();
     const next = new World("runtime", {}, { name: "next" });
     World._runIn(next, () => {
-      GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
+      GameObject.create("flare").addBehavior(LensFlare, {} as never);
       GameObject.create("fog").addBehavior(Fog, { mode: "linear" } as never);
     });
     await run(s, next, 3);
-    expect(warnedKeys(warn).slice(1).sort()).toEqual(["fog", "reflectionProbes"]);
-    expect([...s.diagnostics().features.coreFrame!.cannotDraw].sort()).toEqual(["fog", "reflectionProbes"]);
+    expect(warnedKeys(warn).slice(1).sort()).toEqual(["fog", "lensFlares"]);
+    expect([...s.diagnostics().features.coreFrame!.cannotDraw].sort()).toEqual(["fog", "lensFlares"]);
     expect(error).not.toHaveBeenCalled();
   });
 

@@ -941,6 +941,13 @@ impl Device for Watched {
                 .render_pass(encoder, desc, commands, dynamic_offsets)
         })
     }
+    fn texture_copy_region(
+        &mut self,
+        encoder: EncoderId,
+        copy: &render_device::TextureRegionCopy,
+    ) -> DeviceResult<()> {
+        quiet(|| self.inner.texture_copy_region(encoder, copy))
+    }
     fn texture_copy(
         &mut self,
         encoder: EncoderId,

@@ -144,6 +144,8 @@ const FIELDS: &[(u32, &RecordDesc, &str, Scalar, u32, u32)] = &[
     (1, &Diagnostics::DESC, "rows_live_top", U32, 16, 268),
     // #9 which environment is shown, after them
     (9, &Diagnostics::DESC, "environment_settled", U32, 1, 332),
+    // how far a reflection probe's picture is (D13b)
+    (9, &Diagnostics::DESC, "probe_capture", U32, 1, 336),
     // #8 the clusters' two shadow counters, named where they were `reserved_kinds`
     (8, &Diagnostics::DESC, "cluster_shadow_instances", U32, 1, 248),
     (8, &Diagnostics::DESC, "cluster_shadow_layers", U32, 1, 252),
@@ -605,9 +607,9 @@ fn the_records_that_grew_keep_every_other_field_where_it_was() {
     }
     assert_eq!(Capacities::DESC.stride, 148);
     assert_eq!(at(&Capacities::DESC, "lightmaps"), 136);
-    assert_eq!(Diagnostics::DESC.stride, 336);
+    assert_eq!(Diagnostics::DESC.stride, 340);
     assert_eq!(at(&Diagnostics::DESC, "buffers_live"), 264);
-    assert_eq!(Diagnostics::DESC.fields.last(), Some(&"environment_settled"));
+    assert_eq!(Diagnostics::DESC.fields.last(), Some(&"probe_capture"));
 }
 
 #[test]
@@ -672,12 +674,14 @@ fn the_new_fields_are_encoded_at_their_bytes() {
         buffers_live: 5,
         rows_live_top: core::array::from_fn(|i| 100 + i as u32),
         environment_settled: 6,
+        probe_capture: 0x1ff,
         ..Diagnostics::default()
     };
     let bytes = diagnostics.encode();
     assert_eq!(bytes[268..272], 100u32.to_le_bytes());
     assert_eq!(bytes[328..332], 115u32.to_le_bytes());
     assert_eq!(bytes[332..336], 6u32.to_le_bytes());
+    assert_eq!(bytes[336..340], [0xff, 1, 0, 0]);
     assert_eq!(Diagnostics::decode(&bytes), Ok(diagnostics));
 }
 
@@ -706,5 +710,5 @@ fn a_host_that_says_nothing_writes_zeros() {
 fn a_module_of_revision_14_is_another_version() {
     assert_ne!(ABI_VERSION, REVISION_14);
     // the `ABI_VERSION` `layouts.md` names, which `layouts_doc.rs` compares
-    assert_eq!(ABI_VERSION, 0x2bd0_406d);
+    assert_eq!(ABI_VERSION, 0x7ec4_8c17);
 }

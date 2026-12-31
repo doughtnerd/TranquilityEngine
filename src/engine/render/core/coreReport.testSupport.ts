@@ -17,6 +17,7 @@ export const reported = (n = 1) => ({
     meshesHeld: 108 * n,
     texturesLive: 109 * n,
     environmentSettled: 110 * n,
+    probeCapture: 111 * n,
   },
   // (`render-core`'s `frame.rs` `Stage`, 0 to 11, by R156's names)
   stagesUs: { log: 1 * n, bounds: 2 * n, cull: 3 * n, lists: 4 * n, streams: 5 * n, casters: 6 * n, occlusion: 7 * n, lod: 8 * n, lights: 9 * n, skin: 10 * n, gpu: 11 * n, pipeline: 12 * n },
@@ -40,7 +41,7 @@ export function reportAs(host: CoreHost, n = 1): void {
   call.diagnostics = (out, length) => {
     const written = diagnostics(out, length), f = DIAGNOSTICS.fields;
     memory.sync();
-    const words: number[] = [f.gpuCulledInstances, f.indirectDraws, f.skinnedVertices, f.terrainPatches, f.terrainTiles, f.clusterShadowInstances, f.clusterShadowLayers, f.meshesHeld, f.texturesLive, f.environmentSettled].map((field) => field.offset);
+    const words: number[] = [f.gpuCulledInstances, f.indirectDraws, f.skinnedVertices, f.terrainPatches, f.terrainTiles, f.clusterShadowInstances, f.clusterShadowLayers, f.meshesHeld, f.texturesLive, f.environmentSettled, f.probeCapture].map((field) => field.offset);
     words.forEach((offset, i) => put((out >>> 0) + offset, (101 + i) * n));
     return written;
   };
