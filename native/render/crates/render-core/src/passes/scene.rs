@@ -1976,9 +1976,10 @@ const SET_RESOURCES: usize = 21;
 
 /// The own-target sets a frame has at most (task V1b): own set `k` is the graph's view `k` (its passes are declared
 /// in it, [`OwnTargets::view`]), so as many as the graph has views beside the frame's own (`graph::MAX_VIEWS`, 16),
-/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 264)
+/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 272)
 /// beside the shared set, the shadow maps' names (`graph::names::SHADOW_FORMATS`), the lighting
-/// group's (`lighting::POOL_TEXTURES`), the environment's and the kernel modules' (`lighting::KERNEL_TEXTURES`): six.
+/// group's (`lighting::POOL_TEXTURES`), the environment's, and the kernel modules' and the captures'
+/// (`lighting::KERNEL_TEXTURES`): six.
 /// (The graph's own room for a frame's resources, `graph::MAX_RESOURCES`, was that same 64 until CM3's seam S0b widened
 /// it to 256, and S4 to 448, for the buffers the GPU-driven passes add; it no longer bounds the sets, and every set's
 /// targets are textures.) A view the rule gives
@@ -2000,6 +2001,8 @@ const RULE_VIEWS: usize = crate::cull::MAX_VIEWS as usize;
 /// `View.kind`s that draw on a canvas in their rectangle: camera 0, scene view 2, preview 3 (a render texture's view, 1,
 /// and a probe's, 4, draw into targets of their own). The tone map and present draw these; the rule reads these.
 pub(super) const CANVAS_KINDS: [u8; 3] = [0, 2, 3];
+/// `VIEW_KIND_PROBE`: a face of a reflection probe's picture (`passes/captures`), of which a frame has one.
+const PROBE_KIND: u8 = 4;
 
 /// The rule's answer for a frame ([`own_targets`]): each view row's set (0: the surface's shared targets; `k` in
 /// `1..=MAX_OWN`: own set `k`) and each own set's size in pixels. Own set `k`'s targets are the shared names
@@ -2010,6 +2013,8 @@ pub(super) struct OwnTargets {
     set: [u8; RULE_VIEWS],
     size: [[u32; 2]; MAX_OWN],
     count: u8,
+    /// The set of a probe's face, the last one; 0: the frame draws none.
+    face: u8,
 }
 
 impl Default for OwnTargets {
@@ -2018,6 +2023,7 @@ impl Default for OwnTargets {
             set: [0; RULE_VIEWS],
             size: [[0; 2]; MAX_OWN],
             count: 0,
+            face: 0,
         }
     }
 }
@@ -2039,6 +2045,11 @@ impl OwnTargets {
     /// texel a pixel.
     pub fn size(&self, k: usize) -> [u32; 2] {
         self.size[k - 1]
+    }
+
+    /// Whether own set `k` is a probe's face: light to be copied, that is not tone-mapped and that nothing presents.
+    pub fn is_face(&self, k: usize) -> bool {
+        k != 0 && k == usize::from(self.face)
     }
 
     /// The graph's view own set `k` is (`PassBuilder::view`, `PassBuilder::access_view`): `k`.
@@ -2064,11 +2075,16 @@ fn overlap(a: [u32; 4], b: [u32; 4]) -> bool {
 /// that stacks over another into a target of its own (Unity's camera stack, Unreal's scene captures and split-screen
 /// views in one family), so overlap is where an own target changes the picture and the only place it is paid for.
 /// Decided from the rectangles alone, by every pass that needs it, the same way: no host column. Allocates nothing.
-pub(super) fn own_sets(kinds: &[u8], rects: &[[f32; 4]], size: [u32; 2]) -> OwnTargets {
+///
+/// **A probe's face** (the first view of [`PROBE_KIND`]; task D13b) has a set of `sides`, the view's own size, whatever
+/// is on the canvas: the last set, so that the cameras' keep their numbers, and theirs are one fewer in that frame.
+pub(super) fn own_sets(kinds: &[u8], rects: &[[f32; 4]], sides: &[[u32; 2]], size: [u32; 2]) -> OwnTargets {
     let mut out = OwnTargets::default();
     let mut seen = [[0u32; 4]; RULE_VIEWS];
     let mut seen_count = 0;
-    let rows = kinds.len().min(rects.len()).min(RULE_VIEWS);
+    let rows = kinds.len().min(rects.len()).min(sides.len()).min(RULE_VIEWS);
+    let face = (0..rows).find(|&row| kinds[row] == PROBE_KIND && !sides[row].contains(&0));
+    let most = MAX_OWN - usize::from(face.is_some());
     for row in 0..rows {
         if !CANVAS_KINDS.contains(&kinds[row]) {
             continue;
@@ -2079,13 +2095,19 @@ pub(super) fn own_sets(kinds: &[u8], rects: &[[f32; 4]], size: [u32; 2]) -> OwnT
         let overlaps = seen[..seen_count]
             .iter()
             .any(|&earlier| overlap(earlier, rect));
-        if overlaps && out.count() < MAX_OWN {
+        if overlaps && out.count() < most {
             out.size[out.count()] = [rect[2], rect[3]];
             out.count += 1;
             out.set[row] = out.count;
         }
         seen[seen_count] = rect;
         seen_count += 1;
+    }
+    if let Some(row) = face {
+        out.size[out.count()] = sides[row];
+        out.count += 1;
+        out.set[row] = out.count;
+        out.face = out.count;
     }
     out
 }
@@ -2100,21 +2122,32 @@ pub(super) fn own_targets(frame: &FrameContext, size: [u32; 2]) -> OwnTargets {
     let rows = usize::from(frame.settings.view_count).min(frame.scene.rows(View::DESC.id) as usize);
     // SAFETY: inside `execute_frame`, after the plan that published the view table and before the next
     // `frame_begin`; the passes only read it.
-    let (kinds, rects) = unsafe { (views.column(View::kind), views.column(View::rect)) };
+    let (kinds, rects, widths, heights) = unsafe {
+        (views.column(View::kind), views.column(View::rect), views.column(View::width), views.column(View::height))
+    };
     let rows = rows.min(kinds.len()).min(rects.len());
-    own_sets(&kinds[..rows], &rects[..rows], size)
+    let mut sides = [[0; 2]; RULE_VIEWS];
+    for (side, (&width, &height)) in sides.iter_mut().zip(widths.iter().zip(heights)).take(rows) {
+        *side = [u32::from(width), u32::from(height)];
+    }
+    own_sets(&kinds[..rows], &rects[..rows], &sides, size)
 }
 
 #[cfg(test)]
 mod own_target_tests {
-    use super::{own_sets, OwnTargets, MAX_OWN, SET_RESOURCES};
-    use alloc::vec::Vec;
+    use super::{OwnTargets, MAX_OWN, PROBE_KIND, SET_RESOURCES};
+    use alloc::{vec, vec::Vec};
 
     const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
     const LEFT: [f32; 4] = [0.0, 0.0, 0.5, 1.0];
     const RIGHT: [f32; 4] = [0.5, 0.0, 0.5, 1.0];
     /// The top right quarter's inner half: 160 × 90 at (400, 45) on 640 × 360.
     const INSET: [f32; 4] = [0.625, 0.5, 0.25, 0.25];
+
+    /// The rule over views as large as the canvas.
+    fn own_sets(kinds: &[u8], rects: &[[f32; 4]], size: [u32; 2]) -> OwnTargets {
+        super::own_sets(kinds, rects, &vec![size; kinds.len()], size)
+    }
 
     fn sets(t: &OwnTargets, rows: u32) -> Vec<usize> {
         (0..rows).map(|row| t.of(row)).collect()
@@ -2167,10 +2200,9 @@ mod own_target_tests {
 
     #[test]
     fn only_canvas_views_count_and_past_the_sets_a_view_shares() {
-        // a render texture's view (1) and a probe's (4) over the camera are not canvas views; a scene view (2) and a
-        // preview (3) are
-        let t = own_sets(&[0, 1, 4, 2, 3], &[WHOLE; 5], [640, 360]);
-        assert_eq!(sets(&t, 5), [0, 0, 0, 1, 2]);
+        // a render texture's view (1) over the camera is no canvas view; a scene view (2) and a preview (3) are
+        let t = own_sets(&[0, 1, 2, 3], &[WHOLE; 4], [640, 360]);
+        assert_eq!(sets(&t, 4), [0, 0, 1, 2]);
         // a view with no pixel is no view
         let t = own_sets(
             &[0, 0, 0],
@@ -2182,6 +2214,29 @@ mod own_target_tests {
         let mut want: Vec<usize> = (0..=MAX_OWN).collect();
         want.push(0);
         assert_eq!(sets(&t, MAX_OWN as u32 + 2), want);
+    }
+
+    #[test]
+    fn a_probes_face_has_the_last_set_of_its_own_size_and_the_cameras_keep_their_numbers() {
+        let sides = [[640, 360], [128, 128], [640, 360], [64, 64]];
+        let kinds = [0, PROBE_KIND, 0, PROBE_KIND];
+        let t = super::own_sets(&kinds, &[WHOLE; 4], &sides, [640, 360]);
+        assert_eq!(sets(&t, 4), [0, 2, 1, 0], "one face a frame");
+        assert_eq!((t.count(), t.size(1), t.size(2)), (2, [640, 360], [128, 128]));
+        assert_eq!([0, 1, 2].map(|k| t.is_face(k)), [false, false, true]);
+        // the only camera's frame
+        let t = super::own_sets(&kinds[..2], &[WHOLE; 2], &sides, [640, 360]);
+        assert_eq!((sets(&t, 2), t.is_face(1)), (vec![0, 1], true));
+        // more cameras over one another than there are sets: the face still has its own
+        let mut kinds = [0; MAX_OWN + 2];
+        kinds[MAX_OWN + 1] = PROBE_KIND;
+        let t = own_sets(&kinds, &[WHOLE; MAX_OWN + 2], [64, 64]);
+        let mut want: Vec<usize> = (0..MAX_OWN).collect();
+        want.extend([0, MAX_OWN]);
+        assert_eq!(sets(&t, MAX_OWN as u32 + 2), want);
+        // a face of no size is none
+        let t = super::own_sets(&[0, PROBE_KIND], &[WHOLE; 2], &[[64, 64], [0, 0]], [64, 64]);
+        assert_eq!((t.count(), t.is_face(0)), (0, false));
     }
 
     #[test]

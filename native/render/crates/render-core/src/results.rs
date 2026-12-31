@@ -508,7 +508,9 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 ///   (17 and 18), whose filled rows the layout gives the core no count of;
 /// - `rows_live_top` (layout revision 15), by table id less 32: the live rows of the decal table (32);
 /// - `environment_settled` (layout revision 15): the version of the last environment image that a frame was lit by, or
-///   that the device refused for good (`passes::environment`).
+///   that the device refused for good (`passes::environment`);
+/// - `probe_capture` (layout revision 15): how far the reflection probe's picture is that the core last worked on
+///   (`passes::captures`).
 pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
     let gpu_culled_instances = crate::instance_cull::counted(core).culled;
     let cluster_shadows = crate::clusters::shadow_counted(core);
@@ -582,6 +584,7 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         meshes_held: core.passes.meshes_held(),
         textures_live: core.gpu.context.textures_live(),
         environment_settled: core.passes.environment_settled(),
+        probe_capture: core.passes.probe_capture(),
         // (task D14b, K43) the vertices the last frame's skin kernel deformed: those of the instances it drew
         skinned_vertices: passes::kinds::Skin::skinned_in(core),
         // layout revision 11's words, filled by task D17a (the review's K37): what the last frame drew of the

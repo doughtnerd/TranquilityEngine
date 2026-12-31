@@ -137,7 +137,7 @@ function blankAnswer(): Answer {
 }
 
 function blankCounters(): Mutable<WorkerCounters> {
-  return { gpuCulledInstances: 0, indirectDraws: 0, skinnedVertices: 0, terrainPatches: 0, terrainTiles: 0, clusterShadowInstances: 0, clusterShadowLayers: 0, environmentSettled: 0, meshesHeld: 0, texturesLive: 0, clusterInstances: 0, clusters: 0, clusterTriangles: 0 };
+  return { gpuCulledInstances: 0, indirectDraws: 0, skinnedVertices: 0, terrainPatches: 0, terrainTiles: 0, clusterShadowInstances: 0, clusterShadowLayers: 0, environmentSettled: 0, probeCapture: 0, meshesHeld: 0, texturesLive: 0, clusterInstances: 0, clusters: 0, clusterTriangles: 0 };
 }
 
 function copyCounters(from: CoreCounters, into: Mutable<CoreCounters>): void {

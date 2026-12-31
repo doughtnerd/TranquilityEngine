@@ -68,12 +68,13 @@ import type { FrameStats } from "../../frameStats";
  * 20: CM4's seam S4 (layout revision 15, amended: a frame's packet may carry the distance field's instances, table 33,
  * a mesh row its `field_shape`, and its `Capacities` are a word longer, which moves the settings behind them; no message
  * changed its fields).
+ * 21: CM4's task D13b (`framed`'s `counters`' `probeCapture`: a page of 21 would send a probe's faces for ever).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 20;
+export const WORKER_PROTOCOL = 21;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core

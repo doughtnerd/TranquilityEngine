@@ -80,6 +80,9 @@ const WHOLE: u32 = 0b11_1111;
 const HARMONICS: u32 = 9;
 /// The graph passes a frame has of the captures at most: what declares their textures, and a face's copy.
 pub(super) const PASSES: usize = 2;
+/// The textures of the GPU context's pool at most: the array and the volume, each twice while it is made anew, the source,
+/// the cube being filtered and the one before ([`CapturesState::spare`]), and the harmonics.
+pub(super) const POOL_TEXTURES: usize = 8;
 
 const LIVE: u16 = probe_flags::LIVE;
 const ON: u16 = probe_flags::LIVE | probe_flags::ENABLED;

@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x2bd0406d;
+export const ABI_VERSION = 0x7ec48c17;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -2531,7 +2531,7 @@ export const ERROR = {
 export const DIAGNOSTICS = {
   opcode: 0x200b,
   version: 1,
-  stride: 336,
+  stride: 340,
   fields: {
     /** Writes to stale handles. */
     staleWrites: { offset: 4, type: "u32", lanes: 1 },
@@ -2672,6 +2672,13 @@ export const DIAGNOSTICS = {
      * reads from it that what it asked for is settled (a load waits for that, ADR 0189).
      */
     environmentSettled: { offset: 332, type: "u32", lanes: 1 },
+    /**
+     * Revision 15, appended by task D13b. The picture of a reflection probe that the core last worked on: bits 8 to
+     * 31 the low 24 bits of the `Probe.version` it is of; bit 7: it is shown; bit 6: the device refused it for good;
+     * bits 0 to 5: its faces (+X, -X, +Y, -Y, +Z, -Z) that are taken. 0: none since the device came. The host sends the
+     * faces of a live picture that are not taken, and asks for no other before one of the two bits is set.
+     */
+    probeCapture: { offset: 336, type: "u32", lanes: 1 },
   },
 } as const;
 

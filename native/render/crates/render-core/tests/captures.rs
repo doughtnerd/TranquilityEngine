@@ -9,13 +9,13 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use gbuffer_host::{at_x, common, errors, Host, ViewRow, Watched};
+use gbuffer_host::{at_x, common, errors, Host, ViewRow, Watched, PASSES, VIEWS};
 use render_abi::tables::{material_surface, mesh_vertex_layout, probe_flags, probe_kind, texture_format as fmt, texture_kind};
-use render_abi::{Probe, Status};
+use render_abi::{Pass, Probe, Status, View};
 use render_core::gpu::GENERATE_MIPS;
 use render_core::lights::probe::RECORD_WORDS;
 use render_device::{BindGroupEntry, BindingResource, BufferId, Device, PassCommand, TextureId};
-use render_null::DrawLog;
+use render_null::{DrawLog, MadeKind, MadeRecord};
 use render_shader::lighting::{bind, flag, LightingRow};
 
 const PROBES: u32 = 15;
@@ -57,6 +57,7 @@ struct Box3 {
     texture: u32,
     version: u32,
     resolution: u16,
+    live: bool,
 }
 
 const PROBE: Box3 = Box3 {
@@ -69,6 +70,7 @@ const PROBE: Box3 = Box3 {
     texture: 0,
     version: 0,
     resolution: 0,
+    live: false,
 };
 
 struct World {
@@ -77,6 +79,8 @@ struct World {
     held: HashMap<BufferId, Vec<u8>>,
     versions: u32,
     mesh: u32,
+    /// What the core allocated in the last frame.
+    allocated: u64,
 }
 
 impl World {
@@ -95,7 +99,7 @@ impl World {
         }
         host.plan();
         host.execute(&mut device);
-        let mut world = World { host, device, held: HashMap::new(), versions: 0, mesh };
+        let mut world = World { host, device, held: HashMap::new(), versions: 0, mesh, allocated: 0 };
         for _ in 0..8 {
             world.frame(|_| {});
         }
@@ -106,8 +110,10 @@ impl World {
     fn frame(&mut self, change: impl FnOnce(&mut World)) -> DrawLog {
         self.host.begin();
         change(self);
+        let before = ALLOCATIONS.with(Cell::get);
         self.host.plan();
         self.host.execute(&mut self.device);
+        self.allocated = ALLOCATIONS.with(Cell::get) - before;
         for (buffer, offset, bytes) in self.device.take_writes() {
             let held = self.held.entry(buffer).or_default();
             let end = offset as usize + bytes.len();
@@ -132,6 +138,7 @@ impl World {
             common::cell::<u32>(core, PROBES, Probe::texture.index(), row).write(of.texture);
             common::cell::<u32>(core, PROBES, Probe::version.index(), row).write(of.version);
             common::cell::<u16>(core, PROBES, Probe::resolution.index(), row).write(of.resolution);
+            common::cell::<u16>(core, PROBES, Probe::capture_slot.index(), row).write(u16::from(of.live));
         }
     }
 
@@ -247,22 +254,9 @@ fn a_baked_probe_is_filtered_over_frames_and_shown_when_it_is_whole() {
     for _ in 0..8 {
         world.frame(|_| {});
     }
-    let (log, allocated) = world.frame_quiet();
-    assert_eq!(allocated, 0, "a steady frame allocates nothing");
+    let log = world.frame(|_| {});
+    assert_eq!(world.allocated, 0, "a steady frame allocates nothing");
     assert_eq!((log.made.len(), log.computes.len(), log.region_copies.len()), (0, 0, 0));
-}
-
-impl World {
-    /// A frame like the one before, and what the core allocated in it.
-    fn frame_quiet(&mut self) -> (DrawLog, u64) {
-        self.host.begin();
-        let before = ALLOCATIONS.with(Cell::get);
-        self.host.plan();
-        self.host.execute(&mut self.device);
-        let allocated = ALLOCATIONS.with(Cell::get) - before;
-        self.device.take_writes();
-        (self.device.inner.take_log(), allocated)
-    }
 }
 
 #[test]
@@ -424,17 +418,19 @@ fn another_device_makes_every_picture_again() {
 fn what_the_device_refuses_is_said_once_and_answered() {
     let mut world = World::new();
     world.device.bare_kernels = Some("captures/build/cs_reduce");
-    let probe = world.baked(64, PROBE);
-    world.frame(|world| {
+    let two = [64, 64].map(|side| world.baked(side, PROBE));
+    world.frame(|world| two.iter().for_each(|&probe| {
         world.add(probe);
-    });
+    }));
     world.until(1);
     assert_eq!(world.answer(), 1 << 8 | REFUSED);
+    // it is not tried again: the next has its turn
+    world.until(2);
     for _ in 0..4 {
         world.frame(|_| {});
     }
-    assert_eq!(errors(&mut world.host.core.frame.results).len(), 1);
-    assert_eq!(world.answer(), 1 << 8 | REFUSED);
+    assert_eq!(errors(&mut world.host.core.frame.results).len(), 2, "a line each");
+    assert_eq!(world.answer(), 2 << 8 | REFUSED);
 }
 
 /// An atlas of 4 by 3 by 5 probes: three channels of four across, five slices of three down.
@@ -501,4 +497,138 @@ fn a_volume_with_no_atlas_is_not_read() {
         world.frame(|_| {});
     }
     assert_eq!(world.records(2).len(), 0);
+}
+
+/// Live pictures: a face a frame, of a view the frame's own passes draw.
+impl World {
+    /// A live probe of `side` texels, with a version of its own.
+    fn live(&mut self, side: u16, of: Box3) -> Box3 {
+        self.versions += 1;
+        Box3 { live: true, resolution: side, version: self.versions, ..of }
+    }
+
+    /// A frame with a view more, of `side` texels: face `face` of the probe `handle`'s picture.
+    fn face(&mut self, handle: u32, face: u8, side: u16) -> DrawLog {
+        let cameras = self.host.views.len();
+        self.host.views.push(ViewRow::camera([0.0, 0.0, 1.0, 1.0]));
+        let log = self.frame(|world| {
+            let core = &mut world.host.core;
+            let probe = common::row(handle);
+            // SAFETY: `cell` checks the row; each column is written with its own row type.
+            unsafe {
+                common::cell::<u8>(core, VIEWS, View::kind.index(), cameras).write(4);
+                common::cell::<u16>(core, VIEWS, View::width.index(), cameras).write(side);
+                common::cell::<u16>(core, VIEWS, View::height.index(), cameras).write(side);
+                common::cell::<u16>(core, PASSES, Pass::target_slot.index(), cameras).write(probe as u16);
+                common::cell::<u16>(core, PASSES, Pass::target_layer.index(), cameras).write(u16::from(face));
+            }
+        });
+        self.host.views.pop();
+        log
+    }
+
+    /// The faces the core says are taken, a bit each.
+    fn faces_taken(&self) -> u32 {
+        self.answer() & 0x3f
+    }
+}
+
+#[test]
+fn a_live_picture_is_taken_a_face_a_frame_and_filtered_when_it_has_six() {
+    let mut world = World::new();
+    let probe = world.live(128, PROBE);
+    let mut handle = 0;
+    world.frame(|world| handle = world.add(probe));
+    assert_eq!(world.answer(), 0, "the host has sent no face of it");
+    for face in 0..6 {
+        let log = world.face(handle, face, 128);
+        let copies: Vec<_> = log.copies.iter().filter(|copy| copy.extent == [128, 128]).collect();
+        assert_eq!(copies.len(), 1, "face {face}: one copy");
+        assert_eq!((copies[0].copy.source_layer, copies[0].copy.destination_layer), (0, u32::from(face)));
+        let toned = labels(&log).iter().filter(|label| label.starts_with("tonemap")).count();
+        assert_eq!(toned, 1, "face {face}: the camera's finish and none of the face's");
+        assert_eq!(world.answer(), 1 << 8 | ((2 << face) - 1), "face {face}");
+        assert_eq!(world.slots(), [0; 0]);
+    }
+    let logs = world.until(1);
+    assert!(logs.iter().any(|log| labels(log).iter().any(|label| label.contains("filter"))));
+    assert_eq!(world.answer(), 1 << 8 | SHOWN | 0x3f);
+    world.frame(|_| {});
+    assert_eq!(world.slots(), [0]);
+}
+
+/// Review Q41 at the core's side: a face drawn while a draw of it waits for its pipeline is not the World.
+#[test]
+fn a_face_with_a_draw_left_out_does_not_count() {
+    let mut world = World::new();
+    let probe = world.live(64, PROBE);
+    let mut handle = 0;
+    // a draw of a pipeline of its own, which is asked for in the frame it is first drawn in
+    world.frame(|world| handle = world.add(probe));
+    let material = world.host.material(material_surface::CUTOUT, 0);
+    let batch = world.host.batch(world.mesh, material);
+    world.host.drawable(batch, at_x(3.0));
+    let mut waited = 0;
+    while world.faces_taken() == 0 {
+        world.face(handle, 0, 64);
+        waited += 1;
+        assert!(waited < 16);
+    }
+    assert!(waited > 1, "the first frame had no pipeline for the new draw");
+    world.face(handle, 1, 64);
+    assert_eq!(world.faces_taken(), 0b11, "and the next face counts at once");
+}
+
+#[test]
+fn a_face_does_not_read_the_probe_that_is_being_taken_and_the_picture_before_stays() {
+    let mut world = World::new();
+    let baked = world.baked(64, PROBE);
+    let mut handle = 0;
+    world.frame(|world| handle = world.add(baked));
+    world.until(1);
+    let again = world.live(64, PROBE);
+    world.frame(|world| world.put(handle, again));
+    assert_eq!(world.slots(), [0]);
+    world.face(handle, 0, 64);
+    let record = world.records(0).remove(0);
+    assert_eq!(record[14], 2, "the view after the camera's reads no probe: its row, from 1");
+    assert_eq!(record[3], 0);
+    world.frame(|_| {});
+    assert_eq!(world.records(0)[0][14], 0);
+    // the faces of a probe that is switched off are given up, and its picture stays its own
+    world.frame(|world| world.put(handle, Box3 { flags: probe_flags::LIVE, ..again }));
+    let back = world.live(64, PROBE);
+    world.frame(|world| world.put(handle, back));
+    world.face(handle, 3, 64);
+    assert_eq!(world.answer(), 3 << 8 | 0b1000, "the new picture begins with none of the old one's faces");
+    assert_eq!(world.slots(), [0]);
+}
+
+/// The World's steady state with `everyFrame`: a face or a share of a filter every frame, for nothing on the heap.
+#[test]
+fn a_probe_taken_over_and_over_allocates_nothing_and_makes_nothing_new() {
+    let mut world = World::new();
+    let probe = world.live(64, PROBE);
+    let mut handle = 0;
+    world.frame(|world| handle = world.add(probe));
+    let turn = |world: &mut World| {
+        let next = Box3 { flags: ON | probe_flags::REALTIME, ..world.live(64, PROBE) };
+        let mut logs = vec![world.frame(|world| world.put(handle, next))];
+        let mut allocated = world.allocated;
+        for face in 0..6 {
+            logs.push(world.face(handle, face, 64));
+            allocated += world.allocated;
+        }
+        assert_eq!(world.faces_taken(), 0x3f);
+        while world.answer() & SHOWN == 0 {
+            logs.push(world.frame(|_| {}));
+            allocated += world.allocated;
+        }
+        // (a bind group not asked for in three frames is let go of, and made again)
+        let kept = |made: &&MadeRecord| made.kind != MadeKind::BindGroup;
+        (allocated, logs.iter().flat_map(|log| log.made.iter().filter(kept)).cloned().collect::<Vec<_>>())
+    };
+    turn(&mut world);
+    turn(&mut world);
+    assert_eq!(turn(&mut world), (0, Vec::new()));
 }

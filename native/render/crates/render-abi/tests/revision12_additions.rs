@@ -281,14 +281,14 @@ fn the_settings_keep_their_stride_and_the_diagnostics_grow_at_their_end() {
     assert_eq!(FrameSettings::STRIDE, 520);
     assert_eq!(336 + 45 * 4, 4 + 512);
     // #5 named the four words revision 11 reserved (232 to 247) and appended four: 248 bytes to 264 (and revision 14
-    // one more, `buffers_live`, to 268: revision14_additions.rs; and revision 15 seventeen, `rows_live_top` and `environment_settled`, to 336:
+    // one more, `buffers_live`, to 268: revision14_additions.rs; and revision 15 eighteen, `rows_live_top`, `environment_settled` and `probe_capture`, to 340:
     // revision15_additions.rs)
-    assert_eq!(Diagnostics::STRIDE, 264 + 4 + 64 + 4);
+    assert_eq!(Diagnostics::STRIDE, 264 + 4 + 64 + 8);
     assert_eq!(
         c_check::value(&c_defines(), "RENDER_DIAGNOSTICS_STRIDE"),
-        264 + 4 + 64 + 4
+        264 + 4 + 64 + 8
     );
-    assert_eq!(Diagnostics::DESC.fields.last(), Some(&"environment_settled"));
+    assert_eq!(Diagnostics::DESC.fields.last(), Some(&"probe_capture"));
     // the counter before them stands where revision 11 put it
     let d = &Diagnostics::DESC;
     let tiles = d.fields.iter().position(|f| *f == "terrain_tiles").unwrap();

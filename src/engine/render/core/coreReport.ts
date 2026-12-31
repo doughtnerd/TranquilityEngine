@@ -42,6 +42,7 @@ export function coreReport(from: CoreCounters, stageUs: ArrayLike<number>, passU
       clusterShadowInstances: from.clusterShadowInstances,
       clusterShadowLayers: from.clusterShadowLayers,
       environmentSettled: from.environmentSettled,
+      probeCapture: from.probeCapture,
       meshesHeld: from.meshesHeld,
       texturesLive: from.texturesLive,
     },

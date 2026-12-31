@@ -141,6 +141,8 @@ export interface CoreDiagnostics {
   buffersLive: number;
   /** The version of the last environment image that a frame was lit by, or that was refused for good, on this device (`environmentPrefilterVersion`); 0: none. */
   environmentSettled: number;
+  /** The reflection probe's picture the core last worked on: its version from bit 8 (24 bits of it), bit 7 shown, bit 6 refused, bits 0 to 5 its faces taken; 0: none. */
+  probeCapture: number;
 }
 
 /**
@@ -156,6 +158,7 @@ export const DRAWN_COUNTERS = {
   clusterShadowInstances: DIAGNOSTICS.fields.clusterShadowInstances.offset,
   clusterShadowLayers: DIAGNOSTICS.fields.clusterShadowLayers.offset,
   environmentSettled: DIAGNOSTICS.fields.environmentSettled.offset,
+  probeCapture: DIAGNOSTICS.fields.probeCapture.offset,
 } as const satisfies Partial<Record<keyof CoreDiagnostics, number>>;
 
 export type DrawnCounter = keyof typeof DRAWN_COUNTERS;
@@ -221,6 +224,7 @@ export class Results {
     texturesLive: 0,
     buffersLive: 0,
     environmentSettled: 0,
+    probeCapture: 0,
   };
   private readonly decoder = new ResultDecoder();
   private readonly stats = new FrameStatsWriter();
@@ -340,6 +344,7 @@ export class Results {
     out.texturesLive = data.getUint32(at + f.texturesLive.offset, true);
     out.buffersLive = data.getUint32(at + f.buffersLive.offset, true);
     out.environmentSettled = data.getUint32(at + f.environmentSettled.offset, true);
+    out.probeCapture = data.getUint32(at + f.probeCapture.offset, true);
     out.pipelinesPending = data.getUint32(at + f.pipelinesPending.offset, true);
     out.pipelinesDone = data.getUint32(at + f.pipelinesDone.offset, true);
     out.pipelinesFailed = data.getUint32(at + f.pipelinesFailed.offset, true);

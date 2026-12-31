@@ -165,6 +165,8 @@ fn sample_level(n_dot_h: f32, alpha: f32, count: f32, side: f32) -> f32 {
     return max(0.0, 0.5 * log2(sample_angle / texel_angle) + 1.0);
 }
 
+// The alpha is filtered as the light is: 1 of an environment, and in a reflection probe's picture 0 where nothing was drawn
+// and the environment shows (`lighting/captures.wgsl`).
 @fragment
 fn fs_prefilter(in: Varyings) -> @location(0) vec4f {
     let normal = normalize(face_direction(in.draw & 7u, in.st));
@@ -173,14 +175,14 @@ fn fs_prefilter(in: Varyings) -> @location(0) vec4f {
     let alpha = filter_alpha((in.draw >> 3u) & 15u, side);
     if alpha == 0.0 {
         // the light itself, by the level of the source as fine as this cube
-        return vec4f(textureSampleLevel(cube, linear_sampler, normal, max(0.0, log2(source_side / side))).rgb, 1.0);
+        return textureSampleLevel(cube, linear_sampler, normal, max(0.0, log2(source_side / side)));
     }
     let count = 1u << ((in.draw >> 7u) & 15u);
     let last = f32(textureNumLevels(cube) - 1u);
     let up = select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), abs(normal.z) > 0.999);
     let tangent = normalize(cross(up, normal));
     let bitangent = cross(normal, tangent);
-    var sum = vec3f(0.0);
+    var sum = vec4f(0.0);
     var weights = 0.0;
     for (var index = 0u; index < count; index++) {
         let half_way = half_vector(hammersley(index, count), alpha);
@@ -189,9 +191,9 @@ fn fs_prefilter(in: Varyings) -> @location(0) vec4f {
         if light.z > 0.0 {
             let direction = tangent * light.x + bitangent * light.y + normal * light.z;
             let level = min(sample_level(half_way.z, alpha, f32(count), source_side), last);
-            sum += textureSampleLevel(cube, linear_sampler, direction, level).rgb * light.z;
+            sum += textureSampleLevel(cube, linear_sampler, direction, level) * light.z;
             weights += light.z;
         }
     }
-    return vec4f(sum / max(weights, 1e-6), 1.0);
+    return sum / max(weights, 1e-6);
 }
