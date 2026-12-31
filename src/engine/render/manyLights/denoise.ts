@@ -19,18 +19,19 @@
  * - *The neighbourhood* is 13 pixels of the 5 × 5 around the pixel (every other one, as a chequerboard: neighbours share
  *   sample pixels, so the ones between say little more), on the pixel's own surface (`mlHistoryTapValid`): a thin or
  *   bordering surface is not clamped to the light of the one behind it.
- * - *The clamp's reach* (`mlClampExtent`) is γσ of those pixels, but never less than what the pixel's own noise over
- *   time explains of their mean. The noise (`mlNoiseStep`) is the running deviation of the frame's lighting from the
- *   history, kept with the history; a frame's neighbourhood alone can't say it, as samples that all missed one light
- *   agree with each other.
+ * - *The clamp's reach* (`mlClampExtent`) is γσ of those pixels, for the light's change across them, and past that what
+ *   the pixel's own noise explains of their mean. The noise (`mlNoiseStep`) is the running deviation of the frame's
+ *   lighting from the history, kept with the history; a frame's neighbourhood alone can't say it, as samples that all
+ *   missed one light agree with each other.
  * What lies past that reach is a change of the light: the history is clamped, and shortened by how far it lay outside.
  * The 5 × 5, the moments kept over time and the shortening are the talk's (p. 34–35).
  *
- * **Spatial** (`spatial`): where the history is young (under 4 frames) or its 3 × 3 luminance varies by more than a
- * quarter of its mean, `taps` (8, 8, 12 by tier) Vogel-disc taps, rotated per pixel and frame, shrinking as the history
- * grows, with SVGF's edge-stopping weights (depth plane, normal, luminance: Schied et al., "Spatiotemporal
- * Variance-Guided Filtering", HPG 2017); elsewhere the history passes through. It remodulates specular and writes
- * `diffuse` (rgb, the shadow ratio in alpha) and `specular` (rgb), both `rgba16float` storage textures.
+ * **Spatial** (`spatial`): where the history is young (under 4 frames) or its 3 × 3 luminance's variance is over a
+ * quarter of its squared mean (it deviates by half the mean), `taps` (8, 8, 12 by tier) Vogel-disc taps, rotated per
+ * pixel and frame, shrinking as the history grows, with SVGF's edge-stopping weights (depth plane, normal, luminance:
+ * Schied et al., "Spatiotemporal Variance-Guided Filtering", HPG 2017); elsewhere the history passes through. It
+ * remodulates specular and writes `diffuse` (rgb, the shadow ratio in alpha) and `specular` (rgb), both `rgba16float`
+ * storage textures.
  *
  * **Histories**: colour (`vec4u`: half-float diffuse, demodulated specular, ratio and length) and geometry (`vec2u`:
  * half-float view depth, diffuse's and specular's noise, and the world normal, octahedral in 2 × 8 bits), each twice,
@@ -80,8 +81,8 @@ FN(KV3, mlFromYCoCg, KV3 c) {
 }
 
 FN(KV3, mlClampExtent, KV3 mean, KV3 sigma, KF gamma, KF noise, KF taps) {
-  VAR(KF, least) = max(noise * ML_NOISE_REACH / sqrt(max(taps, 1.0)), mean.x * ML_HALF_ROUNDING + 1e-6);
-  return max(sigma * gamma, KV3(least));
+  VAR(KF, chance) = noise * ML_NOISE_REACH / sqrt(max(taps, 1.0));
+  return sigma * gamma + KV3(chance + mean.x * ML_HALF_ROUNDING + 1e-6);
 }
 
 FN(KV3, mlClampHistory, KV3 history, KV3 mean, KV3 extent) {

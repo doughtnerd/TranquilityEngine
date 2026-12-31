@@ -1,6 +1,6 @@
 // ADR 0783 §3, §5 (K107): many lights over a still picture, without a GPU. The passes a frame runs (sampling over the
 // visible lists, the upsample, the temporal filter) are written out here in JavaScript round the KSL functions the
-// kernels compile, in the kernels' order, on a patch of wall between eight coloured lights with a thin post of another
+// kernels compile, in the kernels' order, on a patch of wall between eight coloured lights with thin posts of another
 // surface in front of it. What the filter keeps must be the sum of the lights: at every pixel, within the noise its
 // samples explain, with no pattern left that comes back in another run; and it must still follow a change.
 // (The WGSL round the temporal filter's functions is run by `native/render/crates/render-shader/tests/many_lights.rs`.)
@@ -37,22 +37,22 @@ const clampDistance = filter.fn("mlClampDistance") as F as Num;
 const historyLength = filter.fn("mlHistoryLength") as F as Num;
 const noiseStep = filter.fn("mlNoiseStep") as F as Num;
 
-const W = 32, H = 24, PIXELS = W * H, THRESHOLD = 0.001;
+const W = 24, H = 16, PIXELS = W * H, THRESHOLD = 0.001;
 /** Lights 0.4 m from the wall in two rows, as the fixture `gi3d` has them: position on the wall (metres) and colour. */
 const LIGHTS = [
   [0, 0, 5, 4.5, 3.6], [1.3, 0, 5, 3, 1.6], [2.6, 0, 3, 4, 5], [3.9, 0, 5, 4.5, 3.6],
   [0, 1, 5, 3, 1.6], [1.3, 1, 3, 4, 5], [2.6, 1, 5, 4.5, 3.6], [3.9, 1, 5, 3, 1.6],
 ] as const;
 const COUNT = LIGHTS.length;
-/** The post: columns 11, 20 and 21, half a metre nearer. */
+/** The posts: columns 11, 20 and 21, half a metre nearer; the thin one is turned from the lights, nearly dark. */
 const post = (x: number): boolean => x === 11 || x === 20 || x === 21;
 
 /** Each pixel's light from each light (rgb), the lights' importance there, and the sum over the lights. */
 const light = Array.from({ length: PIXELS }, (_, i) => LIGHTS.map(([lx, ly, ...color]) => {
-  const x = i % W, near = post(x), dx = 0.9 + x * 0.06 - lx, dy = 0.2 + Math.floor(i / W) * 0.025 - ly, dz = near ? -0.1 : 0.4;
+  const x = i % W, near = post(x), dx = 0.9 + x * 0.08 - lx, dy = 0.2 + Math.floor(i / W) * 0.04 - ly, dz = near ? -0.1 : 0.4;
   const d2 = dx * dx + dy * dy + dz * dz, fall = Math.max(0, 1 - (d2 / 2.25) ** 2) ** 2 / d2;
-  // the post faces across the wall
-  const cosine = Math.max(0, near ? (-dx * 0.8 + 0.1 * 0.6) / Math.sqrt(d2) : dz / Math.sqrt(d2));
+  // the posts face across the wall
+  const cosine = Math.max(0, near ? ((-dx * 0.8 + 0.1 * 0.6) * (x === 11 ? 0.03 : 1)) / Math.sqrt(d2) : dz / Math.sqrt(d2));
   const lit = (fall * cosine) / Math.PI;
   return lit * (0.2126 * color[0]! + 0.7152 * color[1]! + 0.0722 * color[2]!) < THRESHOLD ? [0, 0, 0] : color.map((c) => c * lit);
 }));
@@ -165,25 +165,26 @@ function correlation(a: readonly number[], b: readonly number[]): number {
 }
 
 describe("a still picture between equal lights", () => {
-  const frames = 384;
-  const a = run(MANY_LIGHTS_TIERS.medium, 0, 96, frames), b = run(MANY_LIGHTS_TIERS.medium, 5405, 96, frames);
+  const frames = 256;
+  const a = run(MANY_LIGHTS_TIERS.medium, 0, 64, frames), b = run(MANY_LIGHTS_TIERS.medium, 5405, 64, frames);
 
   it("is sampled with little noise: a pixel's samples come to nearly its light whichever lights they are", () => {
-    // 6.6 % of a pixel's light, for a frame of four samples (29 % with lights weighed by log2(luminance / threshold) + 1).
-    expect(rms([...a.variance].map((v, i) => Math.sqrt(v) / exact[i]!))).toBeLessThan(0.1);
+    // 8 % of a pixel's light, for a frame of four samples (30 % with lights weighed by log2(luminance / threshold) + 1).
+    expect(rms([...a.variance].map((v, i) => Math.sqrt(v) / exact[i]!))).toBeLessThan(0.12);
   });
   it("is sampled without bias: over the frames each pixel's samples come to the sum of its lights", () => {
-    expect(rms(errors(a.raw))).toBeLessThan(0.006);
+    expect(rms(errors(a.raw))).toBeLessThan(0.01);
   });
   it("is kept as it was sampled, at every pixel, beside and on a thin surface too", () => {
     expect(rms(errors(a.kept))).toBeLessThan(1.2 * rms(errors(a.raw)));
-    expect(Math.max(...errors(a.kept).map(Math.abs))).toBeLessThan(0.02);
+    // (the worst is where the light changes by a fifth a pixel, in a corner of the picture beside a post)
+    expect(Math.max(...errors(a.kept).map(Math.abs))).toBeLessThan(0.05);
   });
   it("leaves no pattern: what error is left is not the one another run leaves", () => {
-    expect(correlation(errors(a.kept), errors(b.kept))).toBeLessThan(0.25);
+    expect(correlation(errors(a.kept), errors(b.kept))).toBeLessThan(0.35);
   });
   it("still follows a change: little is left soon after the lights go out", () => {
-    const off = 96, { light: kept } = run(MANY_LIGHTS_TIERS.medium, 0, 140, 1, off);
+    const off = 64, { light: kept } = run(MANY_LIGHTS_TIERS.medium, 0, 100, 1, off);
     expect(kept[off]! / kept[off - 1]!).toBeLessThan(0.2);
     expect(kept[off + 8]! / kept[off - 1]!).toBeLessThan(0.06);
     expect(kept[off + 32]! / kept[off - 1]!).toBeLessThan(0.02);

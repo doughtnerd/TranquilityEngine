@@ -38,12 +38,12 @@ describe("the temporal filter's maths", () => {
     const ghost = clampHistory([8, 8, 8], mean, [0.1, 0.05, 0.05]);
     close(toY(ghost), [1.1, 0, 0]);
   });
-  it("reaches as far as the neighbours differ, and never less than the pixel's own noise explains of their mean", () => {
-    close(clampExtent([1, 0, 0], [0.4, 0.1, 0.05], 2, 0, 13), [0.8, 0.2, 0.1]);
+  it("reaches as far as the neighbours differ, and past that what the pixel's own noise explains of their mean", () => {
+    close(clampExtent([1, 0, 0], [0.4, 0.1, 0.05], 2, 0, 13), [0.8, 0.2, 0.1], 2);
     // Neighbours that agree by chance (their samples all missed one light) say nothing of the noise.
     close(clampExtent([1, 0, 0], [0, 0, 0], 2, 0.4, 13), [0.6, 0.6, 0.6], 2);
     // Fewer neighbours (a thin surface), a less certain mean.
-    expect(clampExtent([1, 0, 0], [0, 0, 0], 2, 0.4, 3)[0]! / clampExtent([1, 0, 0], [0, 0, 0], 2, 0.4, 12)[0]!).toBeCloseTo(2, 6);
+    expect(clampExtent([1, 0, 0], [0, 0, 0], 2, 0.4, 3)[0]! / clampExtent([1, 0, 0], [0, 0, 0], 2, 0.4, 12)[0]!).toBeCloseTo(2, 1);
   });
   it("keeps the running deviation of the samples from the history, the neighbours' own on a new history", () => {
     expect(noiseStep(9, [0.3, 0.4, 0], [1, 1, 1], [5, 5, 5], 1)).toBeCloseTo(0.5, 6);
