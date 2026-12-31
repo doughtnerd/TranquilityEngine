@@ -105,7 +105,7 @@ fn cluster_lights(p: LitPoint) -> vec2u {
 
 // Where the record of the reference at place `at` begins in `lights`.
 fn light_record(at: u32) -> u32 {
-    return (clusters[at >> 1u] >> ((at & 1u) * 16u) & 0xffffu) * LIGHT_RECORD;
+    return ((clusters[at >> 1u] >> ((at & 1u) * 16u)) & 0xffffu) * LIGHT_RECORD;
 }
 
 // Whether `p` is within the reach of the light of a cluster the reference at place `at` names: one read, where the whole light
@@ -126,7 +126,7 @@ fn local_light(at: u32) -> Light {
     let last = lights[record + 4u];
     var light: Light;
     light.kind = tangent.w & 15u;
-    light.shape = tangent.w >> 4u & 15u;
+    light.shape = (tangent.w >> 4u) & 15u;
     light.row = tangent.w >> 8u;
     light.layers = colour.w;
     light.colour = bitcast<vec3f>(colour.xyz);

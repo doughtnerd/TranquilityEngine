@@ -2772,3 +2772,10 @@ their own entries above.
     unmarked, R107); the CPU clears no counter.
   - **At the merge:** a probe's face marks nothing and takes no camera's place (a test); the fog's columns are D12a's own grid.
   - The batch: cargo 2,258 passed, 0 failed, 3 ignored; node 561; Vitest 1,891, one pinned count of key ranges put right.
+- **The laptop, second run, begun 2026-12-31 at `41041fc00`: a browser refused the colour pass's shader.** Two lines of
+  `lighting/lights.wgsl` had `>>` beside `&` with no parentheses, from D9s's lights on. WGSL has no precedence between them, Tint
+  refuses the module, naga takes it: every lit surface was undrawn, and every check here was green. Shadow maps, which do not
+  need that module, are right: every local map of `localshadows3d` and `shadowplane3d` equals the scene.
+  - Fixed, and `tests/wgsl_precedence.rs` reads every WGSL file for operators a browser wants parted (seen failing on both lines).
+  - All 1,347 modules the core's tests compile were compiled by Chromium's own Tint (no picture drawn, 9 seconds): no error.
+    **From here on every merge gets that pass:** naga is not the browser.
