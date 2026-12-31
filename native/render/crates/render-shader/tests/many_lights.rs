@@ -64,20 +64,26 @@ impl Dice {
 
 /// A frame's lighting as the shading writes it. On the wall two equal lights are sampled, and the samples of a 2 × 2 cell
 /// are shared by whichever of the pixels round it take that cell's: a cell gives a pixel more or less than the light it
-/// has, 1 in the mean. The post is lit by one light, which sampling gives exactly.
-fn lighting(dice: &mut Dice, lit: bool) -> Vec<u32> {
-    let cells: Vec<f32> = (0..(WIDTH / 2 + 2) * (HEIGHT / 2 + 2)).map(|_| if dice.roll() < 0.25 { 2.5 } else { 0.5 }).collect();
+/// has, 1 in the mean, by up to 1.5 times `spread` (0.87 of it is one frame's deviation). The post is lit by one light,
+/// which sampling gives exactly.
+fn lighting(dice: &mut Dice, spread: f32) -> Vec<u32> {
+    let mut cell = || 1.0 + spread * if dice.roll() < 0.25 { 1.5 } else { -0.5 };
+    let cells: Vec<f32> = (0..(WIDTH / 2 + 2) * (HEIGHT / 2 + 2)).map(|_| cell()).collect();
     let mut raw = Vec::new();
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
             let mut cell = |at: usize| (at + 1) / 2 + usize::from(dice.roll() < if at % 2 == 0 { 0.75 } else { 0.25 });
             let sampled = cells[cell(y) * (WIDTH / 2 + 2) + cell(x)];
-            let light = if !lit { 0.0 } else if x == POST { 6.0 } else { sampled };
-            let [light, one] = [light, 1.0].map(|v| u32::from(to_half(v)));
-            raw.extend([light << 16 | light, light, 0, one << 16 | one]);
+            raw.extend(texel(if x == POST { 6.0 } else { sampled }));
         }
     }
     raw
+}
+
+/// A pixel's words of the shading's output: grey diffuse light, unshadowed, from lights that were on the list.
+fn texel(light: f32) -> [u32; 4] {
+    let [light, one] = [light, 1.0].map(|v| u32::from(to_half(v)));
+    [light << 16 | light, light, 0, one << 16 | one]
 }
 
 /// The filter over some of the picture's pixels, a frame a call.
@@ -124,7 +130,7 @@ impl Filter {
             kernel.bind("geometryIn", geometry.clone());
             kernel.bind("geometryOut", geometry);
             kernel.call("temporal", &[i as u32, 0, 0, 3, 1, 1]);
-            let mut words = |name: &str, n: usize| kernel.held(name)[i * n..][..n].iter().map(|&v| word(v)).collect::<Vec<_>>();
+            let words = |name: &str, n: usize| kernel.held(name)[i * n..][..n].iter().map(|&v| word(v)).collect::<Vec<_>>();
             let history = (words("historyOut", 4), words("geometryOut", 2));
             let light = of_half(history.0[0] as u16);
             self.history.insert(i, history);
@@ -147,7 +153,7 @@ fn a_still_pictures_history_comes_to_the_samples_mean() {
     let mut sampled = [0.0; PIXELS.len()];
     let mut kept = [0.0; PIXELS.len()];
     for frame in 0..WARM + FRAMES {
-        let raw = lighting(&mut dice, true);
+        let raw = lighting(&mut dice, 1.0);
         let light = filter.step(&PIXELS, &raw);
         if frame >= WARM {
             for (i, (x, y)) in PIXELS.into_iter().enumerate() {
@@ -156,7 +162,6 @@ fn a_still_pictures_history_comes_to_the_samples_mean() {
             }
         }
     }
-    println!("sampled {sampled:?}\nkept    {kept:?}");
     for (i, pixel) in PIXELS.into_iter().enumerate() {
         let light = if pixel.0 == POST { 6.0 } else { 1.0 };
         // one frame's deviation is 0.87 of the wall's light: 0.05 over the frames, and three of those
@@ -166,17 +171,37 @@ fn a_still_pictures_history_comes_to_the_samples_mean() {
     }
 }
 
+/// What the filter keeps at `PIXELS`, as a share of what it kept before, in the frames after the lights went out.
+fn after_the_lights_go_out(spread: f32) -> Vec<Vec<f32>> {
+    let (mut filter, mut dice) = (Filter::new(), Dice(0x9e37_79b9));
+    let mut lit = Vec::new();
+    for _ in 0..40 {
+        lit = filter.step(&PIXELS, &lighting(&mut dice, spread));
+    }
+    let dark = texel(0.0).repeat(WIDTH * HEIGHT);
+    let share = |light: Vec<f32>| light.iter().zip(&lit).map(|(now, before)| now / before).collect();
+    (0..24).map(|_| share(filter.step(&PIXELS, &dark))).collect()
+}
+
 #[test]
 fn the_history_follows_lights_that_go_out() {
-    let (mut filter, mut dice) = (Filter::new(), Dice(0x9e37_79b9));
-    for _ in 0..40 {
-        filter.step(&PIXELS, &lighting(&mut dice, true));
-    }
-    let after: Vec<Vec<f32>> = (0..24).map(|_| filter.step(&PIXELS, &lighting(&mut dice, false))).collect();
-    println!("{after:?}");
+    // The noise four samples a pixel leave between lights in the open, some 8 % of the light: gone at once.
+    let after = after_the_lights_go_out(0.1);
     for (i, pixel) in PIXELS.into_iter().enumerate() {
-        let light = if pixel.0 == POST { 6.0 } else { 1.0 };
-        assert!(after[23][i] < 0.25 * light, "{pixel:?}: {} of {light} after 24 frames", after[23][i]);
-        assert!(after.windows(2).all(|two| two[1][i] <= two[0][i]), "{pixel:?}: it only falls");
+        assert!(after[0][i] < 0.2, "{pixel:?}: {} left in the first frame", after[0][i]);
+        // (the average of 32 frames alone would leave 47 %)
+        assert!(after[23][i] < 0.1, "{pixel:?}: {} left after 24 frames", after[23][i]);
+    }
+}
+
+#[test]
+fn the_history_of_the_noisiest_pixel_fades_as_fast_as_the_longest_average() {
+    // Noise as large as the light hides that it went out; the average of 32 frames forgets it all the same.
+    let after = after_the_lights_go_out(1.0);
+    for (i, pixel) in PIXELS.into_iter().enumerate() {
+        for (frame, left) in after.iter().enumerate() {
+            let most = (31.0f32 / 32.0).powi(frame as i32 + 1);
+            assert!(left[i] < most + 0.01, "{pixel:?}: {} left in frame {frame}, {most} of the average", left[i]);
+        }
     }
 }

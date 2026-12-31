@@ -57,7 +57,9 @@ export const CHANGED_HISTORY = 4;
 /**
  * How far the mean of `n` neighbours may lie from a still pixel's history, in deviations of the pixel's noise times √n:
  * 1.5 deviations for a whole neighbourhood of 13. The neighbours share samples, so this is far more than their mean's
- * standard error, and less than a change worth following.
+ * standard error, and less than a change worth following. The price is lag where the noise is nearly the light itself (a
+ * penumbra): there a change hides in the noise and fades with the 32 frames' average. A shorter reach follows it sooner
+ * and brings the pattern back (at 3.6, two runs' errors correlate by 0.33 in place of 0.23; at 1.8, by 0.56).
  */
 export const NOISE_REACH = 5.4;
 /** Bytes a pixel's colour and geometry history take (each held twice). */
