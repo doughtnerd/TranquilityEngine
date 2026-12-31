@@ -23,6 +23,9 @@ const inPhase = f<(i: number, period: number, phase: number) => boolean>("giInPh
 const recent = f<(frame: number, stamp: number, window: number) => boolean>("giStampRecent");
 const seesPoint = f<(reach: number, dist: number, spacing: number) => boolean>("giProbeSeesPoint");
 const sphereExit = f<(o: number[], dir: number[], r: number) => number>("giSphereExit");
+const frontWeight = f<(height: number, spacing: number) => number>("giProbeFrontWeight");
+const reachesSurface = f<(reach: number, dist: number, above: number, height: number, spacing: number) => number>("giProbeReachesSurface");
+const surfaceWeight = f<(front: number, seen: number) => number>("giProbeSurfaceWeight");
 const unreadTurn = f<(frame: number, period: number, block: number, every: number) => boolean>("giUnreadTurn");
 
 describe("GI's world lighting rules (ADR 0784 §4–§5)", () => {
@@ -179,5 +182,42 @@ describe("cookies in voxel lighting (ADR 0785 §2.4, T23)", () => {
     // From outside a sphere of radius 1, passing it: no exit; heading away from a sphere behind: none either.
     expect(sphereExit([0, 3, 0], [1, 0, 0], 1)).toBe(-1);
     expect(sphereExit([3, 0, 0], [1, 0, 0], 1)).toBe(-1);
+  });
+
+  it("weighs a world probe for a surface by how far in front of it it is and by its rays getting there (K105)", () => {
+    const spacing = 1.6;
+    expect(frontWeight(-0.5, spacing)).toBe(0); // behind the wall
+    expect(frontWeight(0, spacing)).toBe(0); // edge on
+    expect(frontWeight(0.4, spacing)).toBeCloseTo(0.5);
+    expect(frontWeight(0.8, spacing)).toBe(1);
+    expect(frontWeight(5, spacing)).toBe(1);
+
+    // A probe 1.6 m off a wall sees a point of it 45 degrees aside, 2.26 m away. The ray of its texel goes 10 degrees
+    // steeper and meets the wall after 1.95 m: less than the point's distance, and on the wall all the same.
+    const skin = spacing / 16; // half a field voxel, where a ray stops off what it hits
+    expect(reachesSurface(1.95 - skin, 2.26, skin, 1.6, spacing)).toBe(1);
+    // A ray that went past the point sees it.
+    expect(reachesSurface(10000, 2.26, -9000, 1.6, spacing)).toBe(1);
+    // A block in the way, 0.8 m from the probe.
+    expect(reachesSurface(0.8, 2.26, 1.03, 1.6, spacing)).toBe(0);
+    // A probe 0.2 m over the ceiling's plane, past the wall that meets it: its ray stops on that wall 0.1 m under the
+    // plane, which is a long way for a probe that near it.
+    expect(reachesSurface(0.9, 1.7, 0.1, 0.2, spacing)).toBe(0);
+    // No step between seen and not.
+    let last = 1;
+    for (let above = 0; above < 0.3; above += 0.005) {
+      const now = reachesSurface(0.5, 2.26, above, 1.6, spacing);
+      expect(last - now).toBeGreaterThanOrEqual(0);
+      expect(last - now).toBeLessThan(0.1);
+      last = now;
+    }
+    expect(last).toBe(0);
+
+    expect(surfaceWeight(1, 1)).toBe(1);
+    expect(surfaceWeight(1, 0.5)).toBeCloseTo(0.25);
+    // Behind or blocked: never nothing (a crevice no probe sees keeps their mean), and nothing beside a good one.
+    expect(surfaceWeight(0, 1)).toBeGreaterThan(0);
+    expect(surfaceWeight(0, 1)).toBeLessThanOrEqual(0.001);
+    expect(surfaceWeight(1, 0)).toBe(surfaceWeight(0, 0));
   });
 });

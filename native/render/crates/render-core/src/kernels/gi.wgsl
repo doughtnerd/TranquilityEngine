@@ -765,6 +765,18 @@ fn giSpotCone(cosAngle: f32, cosOuter: f32, cosInner: f32) -> f32 {
 fn giProbeSeesPoint(reach: f32, dist: f32, spacing: f32) -> bool {
   return reach >= dist - spacing * 0.2;
 }
+fn giProbeFrontWeight(height: f32, spacing: f32) -> f32 {
+  return clamp(height / (0.5 * spacing), 0.0, 1.0);
+}
+fn giProbeReachesSurface(reach: f32, dist: f32, above: f32, height: f32, spacing: f32) -> f32 {
+  var byDistance: f32 = clamp((reach - (dist - spacing * 0.2)) / (spacing * 0.1), 0.0, 1.0);
+  var skin: f32 = max(spacing * 0.0625 * min(height / (0.25 * spacing), 1.0), 1.0e-5);
+  var byPlane: f32 = 1.0 - clamp((above - skin) / (skin * 0.6), 0.0, 1.0);
+  return max(byDistance, byPlane);
+}
+fn giProbeSurfaceWeight(front: f32, seen: f32) -> f32 {
+  return max(front * seen * seen, 0.001);
+}
 fn giSphereExit(o: vec3f, dir: vec3f, r: f32) -> f32 {
   var b: f32 = dot(o, dir);
   var disc: f32 = b * b - (dot(o, o) - r * r);
@@ -1127,13 +1139,32 @@ fn giProbeSh(slot: u32, c: u32) -> vec4f {
   let at = slot * GI_PROBE_WORDS + GI_PROBE_SH + c * 4u;
   return vec4f(bitcast<f32>(probeData[at]), bitcast<f32>(probeData[at + 1u]), bitcast<f32>(probeData[at + 2u]), bitcast<f32>(probeData[at + 3u]));
 }
-fn giProbeIrradiance(p: vec3f, n: vec3f, mark: bool) -> vec3f {
+fn giWorldProbeSurfaceWeight(slot: u32, probe: vec3f, p: vec3f, n: vec3f, spacing: f32) -> f32 {
+  let height = dot(probe - p, n);
+  let front = giProbeFrontWeight(height, spacing);
+  var seen = 0.0;
+  if (front > 0.0) {
+    let d = length(p - probe);
+    let at = (giOctEncode((p - probe) / d) * 0.5 + vec2f(0.5)) * 8.0 + vec2f(0.5);
+    let base = floor(at);
+    let f = at - base;
+    for (var c = 0u; c < 4u; c++) {
+      let o = vec2u(c & 1u, c >> 1u);
+      let texel = giOctBorderSource(vec2u(base) + o, 8u) - vec2u(1u);
+      let reach = giProbeHitDistance(slot, texel);
+      let above = height + reach * dot(giOctTexelDirection(texel, 8u), n);
+      seen += select(1.0 - f.x, f.x, o.x == 1u) * select(1.0 - f.y, f.y, o.y == 1u) * giProbeReachesSurface(reach, d, above, height, spacing);
+    }
+  }
+  return giProbeSurfaceWeight(front, seen);
+}
+fn giProbeIrradiance(p: vec3f, n: vec3f, at: vec3f, dir: vec3f, mark: bool) -> vec3f {
   for (var k = 0u; k < 4u; k++) {
     let c = params.probeClipmaps[k];
     if ((c.flags & GI_CLIPMAP_VALID) == 0u) {
       continue;
     }
-    let q = p / giProbeSpacing(k) - vec3f(0.5);
+    let q = at / giProbeSpacing(k) - vec3f(0.5);
     let base = vec3i(floor(q));
     let rel = base - c.originProbe;
     if (any(rel < vec3i(0)) || any(rel >= vec3i(c.grid) - vec3i(1))) {
@@ -1152,8 +1183,9 @@ fn giProbeIrradiance(p: vec3f, n: vec3f, mark: bool) -> vec3f {
       if ((state & GI_PROBE_VALID) == 0u || (state & GI_PROBE_INVALID) != 0u) {
         continue;
       }
-      let wt = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1) * select(1.0 - frac.z, frac.z, o.z == 1);
-      sum += vec3f(giShL1Evaluate(giProbeSh(slot, 0u), n), giShL1Evaluate(giProbeSh(slot, 1u), n), giShL1Evaluate(giProbeSh(slot, 2u), n)) * wt;
+      let wt = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1) * select(1.0 - frac.z, frac.z, o.z == 1)
+        * giWorldProbeSurfaceWeight(slot, giWorldProbeAt(k, base + o, slot), p, n, c.spacing);
+      sum += vec3f(giShL1Evaluate(giProbeSh(slot, 0u), dir), giShL1Evaluate(giProbeSh(slot, 1u), dir), giShL1Evaluate(giProbeSh(slot, 2u), dir)) * wt;
       weight += wt;
     }
     if (weight > 0.0) {
@@ -1411,7 +1443,7 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
       }
     }
   }
-  let bounced = giProbeIrradiance(origin, normal, used);
+  let bounced = giProbeIrradiance(p, normal, origin, normal, used);
   let row = surface & GI_SURFACE_INSTANCE_MASK;
   var albedo = vec3f(1.0);
   if (row < arrayLength(&materials)) {
@@ -1745,6 +1777,10 @@ fn giPlaneWeight(p: vec3f, n: vec3f, q: vec3f, depth: f32) -> f32 {
 fn giNeedsAdaptive(weightSum: f32) -> bool {
   return weightSum < GI_ADAPTIVE_THRESHOLD;
 }
+fn giAdaptiveShare(offset: vec2f, cellPixels: f32) -> f32 {
+  var reach: f32 = cellPixels + 1.0;
+  return max(1.0 - abs(offset.x) / reach, 0.0) * max(1.0 - abs(offset.y) / reach, 0.0);
+}
 fn giRayImportance(cosine: f32, luminance: f32, solidAngle: f32) -> f32 {
   return max(cosine, 0.0) * max(luminance, 0.0) * solidAngle;
 }
@@ -1806,15 +1842,13 @@ fn giGatherJitter(pixel: u32, frame: u32, cellPixels: f32) -> vec2f {
   return (vec2f(giHash(pixel * 2654435761u + frame), giHash(pixel * 2246822519u + frame + 7u)) - vec2f(0.5, 0.5)) * (cellPixels * 0.5);
 }
 const GI_HISTORY_DEPTH_TOLERANCE: f32 = 0.05;
-fn giHistoryWeight(expected: f32, kept: f32, frames: f32, maxFrames: f32, valid: bool) -> f32 {
-  if (!valid || kept <= 0.0) {
-    return 0.0;
-  }
-  if (abs(expected - kept) > max(expected, 1e-4) * GI_HISTORY_DEPTH_TOLERANCE) {
-    return 0.0;
-  }
+const GI_WORLD_PROBE_SAMPLE: f32 = 0.1;
+fn giHistoryStands(expected: f32, kept: f32) -> bool {
+  return kept > 0.0 && abs(expected - kept) <= max(expected, 1e-4) * GI_HISTORY_DEPTH_TOLERANCE;
+}
+fn giHistoryWeight(frames: f32, maxFrames: f32, counts: f32) -> f32 {
   var n: f32 = clamp(frames, 0.0, max(maxFrames - 1.0, 0.0));
-  return n / (n + 1.0);
+  return n / (n + max(counts, 1e-4));
 }
 fn mycoPlanarReceiverPixel(flags: f32) -> bool {
   return (u32(max(flags, 0.0) + 0.5) & 2u) != 0u;
@@ -1997,7 +2031,8 @@ fn screenProbeAdaptive(@builtin(global_invocation_id) id: vec3u) {
   giWriteRecord(half, view.grid.x * view.grid.y + slot, px, depth, n, GI_SCREEN_PROBE_FLAG_ADAPTIVE);
   atomicStore(&adaptiveCount[1u + a], slot);
 }
-fn giWorldProbeRadiance(p: vec3f, dir: vec3f) -> vec4f {
+fn giWorldProbeRadiance(p: vec3f, dir: vec3f, n: vec3f) -> vec4f {
+  let onSurface = any(n != vec3f(0.0));
   let texel = giOctDirectionTexel(dir, GI_PROBE_OCT_SIZE);
   let word = texel.x + texel.y * GI_PROBE_OCT_SIZE;
   for (var k = 0u; k < 4u; k++) {
@@ -2031,7 +2066,11 @@ fn giWorldProbeRadiance(p: vec3f, dir: vec3f) -> vec4f {
       let radiance = giUnpackRadiance(probeData[slot * GI_PROBE_WORDS + along.x + along.y * GI_PROBE_OCT_SIZE]);
       allSum += giUnpackRadiance(probeData[slot * GI_PROBE_WORDS + word]) * wt;
       allWeight += wt;
-      if (giWorldProbeSees(slot, probe, p, spacing.x)) {
+      if (onSurface) {
+        let ws = wt * giWorldProbeSurfaceWeight(slot, probe, p, n, spacing.x);
+        sum += radiance * ws;
+        weight += ws;
+      } else if (giWorldProbeSees(slot, probe, p, spacing.x)) {
         sum += radiance * wt;
         weight += wt;
       }
@@ -2068,8 +2107,8 @@ fn giWorldProbeParallax(slot: u32, probe: vec3f, p: vec3f, dir: vec3f) -> vec2u 
   let seen = o + dir * t;
   return giOctDirectionTexel(normalize(seen), GI_PROBE_OCT_SIZE);
 }
-fn giBeyondField(p: vec3f, dir: vec3f) -> vec4f {
-  let probe = giWorldProbeRadiance(p, dir);
+fn giBeyondField(p: vec3f, dir: vec3f, n: vec3f) -> vec4f {
+  let probe = giWorldProbeRadiance(p, dir, n);
   if (probe.w > 0.0) {
     return vec4f(probe.rgb, f32(GI_SOURCE_WORLD_PROBE));
   }
@@ -2136,7 +2175,7 @@ fn giTraceRay(origin: vec3f, n: vec3f, dir: vec3f, screenLength: f32, fieldLengt
     out.source = GI_SOURCE_FIELD;
     return out;
   }
-  let beyond = giBeyondField(start + dir * hit.t, dir);
+  let beyond = giBeyondField(start + dir * hit.t, dir, vec3f(0.0));
   out.radiance = beyond.rgb;
   out.distance = GI_SKY_FAR;
   out.source = u32(beyond.w);
@@ -2311,7 +2350,7 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
     probeMaps[out] = probeMaps[source0];
     probeMaps[out + 1u] = (probeMaps[source0 + 1u] & 0x0000ffffu) | (pack2x16float(vec2f(0.0, f32(GI_SOURCE_NONE))) & 0xffff0000u);
   } else {
-    let beyond = giBeyondField(p, texelDir);
+    let beyond = giBeyondField(p, texelDir, n);
     probeMaps[out] = giPackRadiance(max(beyond.rgb, vec3f(0.0)));
     probeMaps[out + 1u] = pack2x16float(vec2f(GI_SKY_FAR, f32(GI_SOURCE_NONE)));
   }
@@ -2441,24 +2480,18 @@ fn giPixelAt(px: vec2u) -> GiPixel {
   s.roughness = clamp(1.0 - r.a, 0.0, 1.0);
   return s;
 }
-@compute @workgroup_size(8, 8)
-fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
-  let size = vec2u(view.size);
-  if (id.x >= size.x || id.y >= size.y) {
-    return;
-  }
-  let s = giPixelAt(id.xy);
-  if (s.sky) {
-    textureStore(gatherDiffuseOut, vec2i(id.xy), vec4f(0.0));
-    textureStore(gatherSpecularOut, vec2i(id.xy), vec4f(0.0));
-    return;
-  }
+struct GiGathered {
+  diffuse: vec3f,
+  specular: vec3f,
+  probed: bool,
+}
+fn giGatherPixel(px: vec2u, s: GiPixel) -> GiGathered {
   let half = giThisHalf();
   var jitter = vec2f(0.0);
   if ((view.flags & GI_VIEW_REFERENCE) == 0u) {
-    jitter = giGatherJitter(id.x + id.y * size.x, view.frame, f32(GI_SCREEN_PROBE_PIXELS));
+    jitter = giGatherJitter(px.x + px.y * u32(view.size.x), view.frame, f32(GI_SCREEN_PROBE_PIXELS));
   }
-  let corners = giGridCorners(half, vec2f(id.xy) + jitter, s.view, s.viewNormal, s.depth);
+  let corners = giGridCorners(half, vec2f(px) + jitter, s.view, s.viewNormal, s.depth);
   let r = reflect(-s.toEye, s.normal);
   var diffuse = vec3f(0.0);
   var lobe = vec3f(0.0);
@@ -2476,11 +2509,26 @@ fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
     weight += w;
   }
   if (giNeedsAdaptive(corners.sum) && (view.flags & GI_VIEW_ADAPTIVE) != 0u) {
-    let cell = min(id.xy / GI_ADAPTIVE_PIXELS, view.grid * 2u - vec2u(1u));
-    let slot = adaptiveRead[1u + cell.x + cell.y * view.grid.x * 2u];
-    if (slot != GI_NONE && slot < view.adaptiveCapacity) {
+    let cells = vec2i(view.grid * 2u);
+    let own = vec2i(px / GI_ADAPTIVE_PIXELS);
+    for (var c = 0; c < 9; c++) {
+      let cell = own + vec2i(c % 3 - 1, c / 3 - 1);
+      if (any(cell < vec2i(0)) || any(cell >= cells)) {
+        continue;
+      }
+      let slot = adaptiveRead[1u + u32(cell.x) + u32(cell.y) * view.grid.x * 2u];
+      if (slot == GI_NONE || slot >= view.adaptiveCapacity) {
+        continue;
+      }
       let probe = view.grid.x * view.grid.y + slot;
-      let w = 1.0;
+      let share = giAdaptiveShare(vec2f(giRecordPixel(half, probe)) - vec2f(px), f32(GI_ADAPTIVE_PIXELS));
+      if (share <= 0.0) {
+        continue;
+      }
+      let w = share * giPlaneWeight(s.view, s.viewNormal, giRecordPosition(half, probe), s.depth);
+      if (w <= 0.0) {
+        continue;
+      }
       diffuse += giScreenProbeIrradiance(probe, s.normal) * w;
       lobe += giProbeTexelRadiance(probe, r) * w;
       cosineLobe += giScreenProbeIrradiance(probe, r) * w;
@@ -2492,14 +2540,28 @@ fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
     lobe /= weight;
     cosineLobe /= weight;
   } else {
-    diffuse = giProbeIrradiance(s.world, s.normal, true);
-    lobe = giWorldProbeRadiance(s.world, r).rgb;
-    cosineLobe = giProbeIrradiance(s.world, r, true);
+    diffuse = giProbeIrradiance(s.world, s.normal, s.world, s.normal, true);
+    lobe = giWorldProbeRadiance(s.world, r, s.normal).rgb;
+    cosineLobe = giProbeIrradiance(s.world, s.normal, s.world, r, true);
   }
   let blend = giRoughSpecularBlend(s.roughness, view.maxRoughness);
-  let specular = mix(lobe, cosineLobe, blend);
-  textureStore(gatherDiffuseOut, vec2i(id.xy), vec4f(max(diffuse, vec3f(0.0)), s.depth));
-  textureStore(gatherSpecularOut, vec2i(id.xy), vec4f(max(specular, vec3f(0.0)), s.roughness));
+  return GiGathered(max(diffuse, vec3f(0.0)), max(mix(lobe, cosineLobe, blend), vec3f(0.0)), weight > 0.0);
+}
+@compute @workgroup_size(8, 8)
+fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
+  let size = vec2u(view.size);
+  if (id.x >= size.x || id.y >= size.y) {
+    return;
+  }
+  let s = giPixelAt(id.xy);
+  if (s.sky) {
+    textureStore(gatherDiffuseOut, vec2i(id.xy), vec4f(0.0));
+    textureStore(gatherSpecularOut, vec2i(id.xy), vec4f(0.0));
+    return;
+  }
+  let g = giGatherPixel(id.xy, s);
+  textureStore(gatherDiffuseOut, vec2i(id.xy), vec4f(g.diffuse, select(-s.depth, s.depth, g.probed)));
+  textureStore(gatherSpecularOut, vec2i(id.xy), vec4f(g.specular, s.roughness));
 }
 var<workgroup> tileTraces: atomic<u32>;
 var<workgroup> tileRays: atomic<u32>;
@@ -2612,6 +2674,37 @@ fn giCurrentSpecular(px: vec2i) -> vec3f {
   }
   return g.rgb;
 }
+struct GiHistory {
+  diffuse: vec3f,
+  specular: vec4f,
+  stands: bool,
+}
+fn giHistoryAt(prev: vec2f, expected: f32) -> GiHistory {
+  let at = prev - vec2f(0.5);
+  let f = at - floor(at);
+  var diffuse = vec3f(0.0);
+  var specular = vec4f(0.0);
+  var kept = 0.0;
+  for (var k = 0u; k < 4u; k++) {
+    let o = vec2u(k & 1u, k >> 1u);
+    let q = vec2i(floor(at)) + vec2i(o);
+    if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
+      continue;
+    }
+    let texel = textureLoad(historyDiffuseTex, q, 0);
+    if (!giHistoryStands(expected, texel.a)) {
+      continue;
+    }
+    let share = select(1.0 - f.x, f.x, o.x == 1u) * select(1.0 - f.y, f.y, o.y == 1u);
+    diffuse += texel.rgb * share;
+    specular += textureLoad(historySpecularTex, q, 0) * share;
+    kept += share;
+  }
+  if (kept < 0.01) {
+    return GiHistory(vec3f(0.0), vec4f(0.0), false);
+  }
+  return GiHistory(diffuse / kept, specular / kept, true);
+}
 @compute @workgroup_size(8, 8)
 fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) lid: u32) {
   if (lid == 0u) {
@@ -2623,7 +2716,7 @@ fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(local_invoca
   if (inside) {
     let px = vec2i(id.xy);
     let current = textureLoad(gatherDiffuseTex, px, 0);
-    let depth = current.a;
+    let depth = abs(current.a);
     if (depth <= 0.0) {
       textureStore(diffuseOut, px, vec4f(0.0));
       textureStore(specularOut, px, vec4f(0.0));
@@ -2636,30 +2729,32 @@ fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(local_invoca
       let prev = vec2f(id.xy) + vec2f(0.5) + velocity * view.size;
       let onScreen = all(prev >= vec2f(0.0)) && all(prev < view.size);
       let valid = onScreen && (view.flags & GI_VIEW_RESET) == 0u;
-      var hd = vec4f(0.0);
-      var hs = vec4f(0.0);
+      let traced = (view.flags & GI_VIEW_REFLECTIONS) != 0u && textureLoad(gatherSpecularTex, px, 0).a <= view.maxRoughness;
+      let diffuseSample = select(1.0, GI_WORLD_PROBE_SAMPLE, current.a < 0.0);
+      let specularSample = select(diffuseSample, 1.0, traced);
+      var history = GiHistory(vec3f(0.0), vec4f(0.0), false);
       if (valid) {
-        let uv = prev / view.size;
-        hd = textureSampleLevel(historyDiffuseTex, skySampler, uv, 0.0);
-        hs = textureSampleLevel(historySpecularTex, skySampler, uv, 0.0);
-        let g = textureLoad(gatherSpecularTex, px, 0);
-        if ((view.flags & GI_VIEW_REFLECTIONS) != 0u && g.a <= view.maxRoughness) {
-          let hitDistance = textureLoad(resolvedTex, px, 0).a;
-          if (hitDistance > 0.0) {
-            let eye = normalize(world - view.eye);
-            let mirrored = giPreviousPixel(world + eye * hitDistance);
-            if (mirrored.z > 0.5) {
-              let frames = hs.a;
-              hs = vec4f(textureSampleLevel(historySpecularTex, skySampler, mirrored.xy / view.size, 0.0).rgb, frames);
-            }
+        history = giHistoryAt(prev, c.w);
+      }
+      let stands = history.stands;
+      var diffuseHistory = history.diffuse;
+      var hs = history.specular;
+      if (stands && traced) {
+        let hitDistance = textureLoad(resolvedTex, px, 0).a;
+        if (hitDistance > 0.0) {
+          let eye = normalize(world - view.eye);
+          let mirrored = giPreviousPixel(world + eye * hitDistance);
+          if (mirrored.z > 0.5) {
+            let frames = hs.a;
+            hs = vec4f(textureSampleLevel(historySpecularTex, skySampler, mirrored.xy / view.size, 0.0).rgb, frames);
           }
         }
       }
       let maxFrames = select(view.historyFrames, 256.0, reference);
-      let w = giHistoryWeight(c.w, hd.a, hs.a, maxFrames, valid);
-      var diffuseHistory = hd.rgb;
+      let w = select(0.0, giHistoryWeight(hs.a, maxFrames, diffuseSample), stands);
+      let specularWeight = select(0.0, giHistoryWeight(hs.a, maxFrames, specularSample), stands);
       var specularHistory = hs.rgb;
-      if (!reference && w > 0.0) {
+      if (!reference && stands) {
         var lo = current.rgb;
         var hi = current.rgb;
         var slo = spec;
@@ -2675,15 +2770,19 @@ fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(local_invoca
             shi = max(shi, sp);
           }
         }
-        diffuseHistory = clamp(diffuseHistory, lo * 0.5, hi * 2.0 + vec3f(1e-4));
-        specularHistory = clamp(specularHistory, slo * 0.5, shi * 2.0 + vec3f(1e-4));
+        if (diffuseSample == 1.0) {
+          diffuseHistory = clamp(diffuseHistory, lo * 0.5, hi * 2.0 + vec3f(1e-4));
+        }
+        if (specularSample == 1.0) {
+          specularHistory = clamp(specularHistory, slo * 0.5, shi * 2.0 + vec3f(1e-4));
+        }
       }
-      if (w <= 0.0) {
+      if (!stands) {
         atomicAdd(&historyResets, 1u);
       }
-      let frames = select(1.0, min(hs.a + 1.0, maxFrames), w > 0.0);
+      let frames = min(select(0.0, hs.a, stands) + specularSample, maxFrames);
       textureStore(diffuseOut, px, vec4f(mix(current.rgb, diffuseHistory, w), depth));
-      textureStore(specularOut, px, vec4f(mix(spec, specularHistory, w), frames));
+      textureStore(specularOut, px, vec4f(mix(spec, specularHistory, specularWeight), frames));
     }
   }
   workgroupBarrier();
@@ -2851,7 +2950,8 @@ fn giDebugWorld(@builtin(global_invocation_id) id: vec3u) {
     if (view.debugMode == GI_DEBUG_SCENE) {
       colour = select(vec3f(1.0, 0.0, 1.0), giHitLighting(p, dir, false), giHasCoverage(p));
     } else {
-      colour = giProbeIrradiance(p - dir * 0.05, fieldNormal(p), false) * 0.5;
+      let n = fieldNormal(p);
+      colour = giProbeIrradiance(p, n, p - dir * 0.05, n, false) * 0.5;
     }
   } else if (view.debugMode == GI_DEBUG_SCENE) {
     colour = giSky(dir);

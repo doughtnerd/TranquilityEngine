@@ -15,7 +15,7 @@
  * pixel's previous position, accepted on plane distance.
  *
  * KSL rules (`SCREEN_PROBE_RULES`, run as JavaScript by `gatherRules.test.ts`): the jittered pixel, the plane weight,
- * and the adaptive test.
+ * the adaptive test and an adaptive probe's share of a pixel.
  */
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 import { SCREEN_PROBE_PIXELS } from "./layout";
@@ -46,6 +46,14 @@ FN(KF, giPlaneWeight, KV3 p, KV3 n, KV3 q, KF depth) {
 // Whether a pixel whose four grid probes weigh weightSum (bilinear times plane weight, summed) needs an adaptive probe.
 FN(KB, giNeedsAdaptive, KF weightSum) {
   return weightSum < GI_ADAPTIVE_THRESHOLD;
+}
+
+// An adaptive probe's share of a pixel offset pixels from it, over its plane weight: a tent that reaches a cell each way
+// (cellPixels, an adaptive cell's side) and is out a pixel past it, the nearest a probe outside the 3 x 3 cells around
+// the pixel's own can be: the probes of those cells are all a pixel hears, and none cuts in or out.
+FN(KF, giAdaptiveShare, KV2 offset, KF cellPixels) {
+  VAR(KF, reach) = cellPixels + 1.0;
+  return max(1.0 - abs(offset.x) / reach, 0.0) * max(1.0 - abs(offset.y) / reach, 0.0);
 }
 `);
 

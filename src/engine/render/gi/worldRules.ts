@@ -24,6 +24,11 @@
  * - **Continuing into the probes** (`giProbeSeesPoint`, `giSphereExit`; ADR 0784 §5–§6, Wright 2021 s. 70–82): a probe
  *   whose rays toward a point stopped short of it (by more than a fifth of the spacing) is behind a surface from it, and
  *   a probe's texel is read where the ray meets the sphere of the probe's hit distance (sphere parallax).
+ * - **World probes for a surface** (`giProbeFrontWeight`, `giProbeReachesSurface`, `giProbeSurfaceWeight`; the kernel
+ *   sums them over eight probes in `giProbeIrradiance`): a probe behind the surface, or in another room, holds light the
+ *   surface never gets. Both tests are DDGI's (Majercik et al., "Dynamic Diffuse Global Illumination with Ray-Traced
+ *   Irradiance Fields", JCGT 2019: the wrapped back-face weight and the visibility weight); the visibility is a test of
+ *   the 64 stored distances, read bilinearly, against the surface's plane, not DDGI's mean and variance.
  * - **Feedback** (`giStampRecent`, `giUnreadTurn`, ADR 0804): a voxel or probe read within a window is in use and updates
  *   at its full rate; one no one read relights on a fraction of its turns, spread over its blocks.
  */
@@ -93,6 +98,33 @@ FN(KF, giSpotCone, KF cosAngle, KF cosOuter, KF cosInner) {
 // less a fifth of the probe spacing (a texel spans 64 directions, and the distances are blended over frames).
 FN(KB, giProbeSeesPoint, KF reach, KF dist, KF spacing) {
   return reach >= dist - spacing * 0.2;
+}
+
+// How much a world probe height metres in front of a surface's plane (negative: behind it) lights that surface: none from
+// behind, whole from half the probe spacing on. A probe beside the plane sees the surface edge on, or is past the end of
+// it, behind the wall it meets.
+FN(KF, giProbeFrontWeight, KF height, KF spacing) {
+  return clamp(height / (0.5 * spacing), 0.0, 1.0);
+}
+
+// Whether a world probe's ray toward a surface got to it: the ray went reach metres in a direction near the surface's
+// point, which is dist metres away, and stopped above metres in front of the surface's plane; the probe itself is height
+// metres in front of it. 1: it stopped on the plane (the ray is of a texel, not of the point, so it meets the plane
+// elsewhere), or no shorter than the point less a tenth of the spacing. 0: neither, something stands between. A ray stops
+// half a field voxel off what it hits, a sixteenth of the spacing (a probe every 8 field voxels); a probe low over the
+// plane is held to a share of its height instead, or the wall beside it would pass for the plane.
+FN(KF, giProbeReachesSurface, KF reach, KF dist, KF above, KF height, KF spacing) {
+  VAR(KF, byDistance) = clamp((reach - (dist - spacing * 0.2)) / (spacing * 0.1), 0.0, 1.0);
+  VAR(KF, skin) = max(spacing * 0.0625 * min(height / (0.25 * spacing), 1.0), 1.0e-5);
+  VAR(KF, byPlane) = 1.0 - clamp((above - skin) / (skin * 0.6), 0.0, 1.0);
+  return max(byDistance, byPlane);
+}
+
+// A world probe's weight for a surface, over its trilinear one: how far in front it is, and the share seen of its rays
+// toward the surface that got there, squared so a probe mostly blocked counts for little. Never 0: where every probe
+// around a surface is behind it or blocked, their plain mean stands, and one good probe outweighs it a thousand times.
+FN(KF, giProbeSurfaceWeight, KF front, KF seen) {
+  return max(front * seen * seen, 0.001);
 }
 
 // Where a ray from o (relative to a sphere's centre) along unit dir leaves the sphere of radius r: the distance along

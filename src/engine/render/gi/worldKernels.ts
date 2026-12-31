@@ -404,15 +404,40 @@ fn giProbeSh(slot: u32, c: u32) -> vec4f {
   return vec4f(bitcast<f32>(probeData[at]), bitcast<f32>(probeData[at + 1u]), bitcast<f32>(probeData[at + 2u]), bitcast<f32>(probeData[at + 3u]));
 }
 
-// The world probes' irradiance at p for normal n: trilinear over the finest probe clipmap holding p, invalid probes
-// left out. Black outside them. With mark, the probes read are stamped.
-fn giProbeIrradiance(p: vec3f, n: vec3f, mark: bool) -> vec3f {
+// A world probe's weight for a surface at p of normal n, over its trilinear one (giProbeSurfaceWeight): the four texels
+// around the direction to p say how much of the probe's view that way reaches the surface, weighed bilinearly so the
+// weight has no step where the direction crosses into the next texel.
+fn giWorldProbeSurfaceWeight(slot: u32, probe: vec3f, p: vec3f, n: vec3f, spacing: f32) -> f32 {
+  let height = dot(probe - p, n);
+  let front = giProbeFrontWeight(height, spacing);
+  var seen = 0.0;
+  if (front > 0.0) {
+    let d = length(p - probe);
+    let at = (giOctEncode((p - probe) / d) * 0.5 + vec2f(0.5)) * ${PROBE_OCT_SIZE}.0 + vec2f(0.5); // in the bordered map
+    let base = floor(at);
+    let f = at - base;
+    for (var c = 0u; c < 4u; c++) {
+      let o = vec2u(c & 1u, c >> 1u);
+      let texel = giOctBorderSource(vec2u(base) + o, ${PROBE_OCT_SIZE}u) - vec2u(1u);
+      let reach = giProbeHitDistance(slot, texel);
+      let above = height + reach * dot(giOctTexelDirection(texel, ${PROBE_OCT_SIZE}u), n);
+      seen += select(1.0 - f.x, f.x, o.x == 1u) * select(1.0 - f.y, f.y, o.y == 1u) * giProbeReachesSurface(reach, d, above, height, spacing);
+    }
+  }
+  return giProbeSurfaceWeight(front, seen);
+}
+
+// The world probes' irradiance on a surface at p of normal n, looked up at at (p, or a point off the surface), for the
+// cosine lobe about dir (n for the surface's own): over the finest probe clipmap holding at, trilinear, each probe
+// weighed by how well it stands for the surface (giWorldProbeSurfaceWeight), invalid ones left out. Black outside them.
+// With mark, the probes read are stamped.
+fn giProbeIrradiance(p: vec3f, n: vec3f, at: vec3f, dir: vec3f, mark: bool) -> vec3f {
   for (var k = 0u; k < 4u; k++) {
     let c = params.probeClipmaps[k];
     if ((c.flags & GI_CLIPMAP_VALID) == 0u) {
       continue;
     }
-    let q = p / giProbeSpacing(k) - vec3f(0.5);
+    let q = at / giProbeSpacing(k) - vec3f(0.5);
     let base = vec3i(floor(q));
     let rel = base - c.originProbe;
     if (any(rel < vec3i(0)) || any(rel >= vec3i(c.grid) - vec3i(1))) {
@@ -431,8 +456,9 @@ fn giProbeIrradiance(p: vec3f, n: vec3f, mark: bool) -> vec3f {
       if ((state & GI_PROBE_VALID) == 0u || (state & GI_PROBE_INVALID) != 0u) {
         continue;
       }
-      let wt = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1) * select(1.0 - frac.z, frac.z, o.z == 1);
-      sum += vec3f(giShL1Evaluate(giProbeSh(slot, 0u), n), giShL1Evaluate(giProbeSh(slot, 1u), n), giShL1Evaluate(giProbeSh(slot, 2u), n)) * wt;
+      let wt = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1) * select(1.0 - frac.z, frac.z, o.z == 1)
+        * giWorldProbeSurfaceWeight(slot, giWorldProbeAt(k, base + o, slot), p, n, c.spacing);
+      sum += vec3f(giShL1Evaluate(giProbeSh(slot, 0u), dir), giShL1Evaluate(giProbeSh(slot, 1u), dir), giShL1Evaluate(giProbeSh(slot, 2u), dir)) * wt;
       weight += wt;
     }
     if (weight > 0.0) {
@@ -723,7 +749,7 @@ fn voxelLight(@builtin(global_invocation_id) gid: vec3u) {
     }
   }
   // One bounce: the world probes' irradiance (last frames' light); a voxel in use stamps the probes it reads.
-  let bounced = giProbeIrradiance(origin, normal, used);
+  let bounced = giProbeIrradiance(p, normal, origin, normal, used);
   let row = surface & GI_SURFACE_INSTANCE_MASK;
   var albedo = vec3f(1.0);
   if (row < arrayLength(&materials)) {
