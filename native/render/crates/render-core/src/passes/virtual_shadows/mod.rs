@@ -1,5 +1,6 @@
-//! The virtual shadow maps' pages (ADR 0782; CM4, task D8b2; `render/vsm/`): which pages of the sun's levels and of the
-//! local lights' maps the picture reads, which of them hold a drawing that still counts, and which are drawn this frame.
+//! The virtual shadow maps (ADR 0782; CM4, tasks D8b2, D8b3a and D8b3b; `render/vsm/`): which pages of the sun's levels and of the
+//! local lights' maps the picture reads, which of them hold a drawing that still counts, which are drawn this frame, and what
+//! of each light they let through to a pixel.
 //! The kernels are generated ([`crate::kernels::vsm`]); this is their schedule.
 //!
 //! | File | What it holds |
@@ -17,6 +18,9 @@
 //! | `terrain.rs` | the terrains' patches, by the texel of the page's map |
 //! | `crowds.rs`, `virtual_shadows/crowds.wgsl` | the crowds' agents, a row each, written on the GPU |
 //! | `raster.rs`, `paged.rs` | the pages drawn, with every kind's chunks |
+//! | `masks.rs`, `virtual_shadows/masks.wgsl` | a view's masks, worked out and packed into `screen_light` |
+//! | `receivers.rs`, `lighting/pages.wgsl` | what a lookup of the pages themselves reads, and who does |
+//! | `served.rs` | which lights the pages serve, so which have no map of their own |
 //!
 //! # A frame
 //!
@@ -28,15 +32,19 @@
 //! 2. **pages**: gives the pages asked for a place in the pool, lists those to draw and the casters in each, and reads
 //!    the counters back, whose failures raise the bias some frames later;
 //! 3. **the raster** draws them into `vsm.static_pool` and `vsm.composite_pool`, two render passes whatever the views;
-//! 4. **bounds**: when something made the two pools, the depth bounds of what was drawn.
+//! 4. **bounds**: the depth bounds of what was drawn, and then **the projection** of each view: what the pages let through of
+//!    the sun and of the view's sixteen lights to each pixel, hard or by rays as the tier says;
+//! 5. **the masks**: a full-screen pass a set of targets packs the projection's two textures into layers of `screen_light`,
+//!    which the lit passes have bound already.
+//!
+//! The first two frames and any in which a pipeline is made have no 5: `served.rs` says when the lights change over.
 //!
 //! **The casters** are planned before the chains are declared, through the frame's whole table of kinds
 //! ([`VirtualShadows::paged`]): the rows, the bins and the boxes whose pages are drawn or composed again are uploads of
 //! the pages' chain. A frame drawn without that table marks and allocates pages and draws none.
 //!
-//! **No light reads any of it yet** (task D8b3b). The lights keep their cascades and their local maps until one does.
-//!
-//! A probe's face is no such view: it marks nothing, and what lights it reads is task D8b3b's to say.
+//! **The views** are cameras' own, the World's main camera first, on which the sun's levels are centred
+//! ([`marked_views`]). A probe's face and a mirror's picture mark nothing and read what is there (`receivers.rs`).
 //!
 //! # What starts again
 //!
@@ -61,7 +69,9 @@
 //! | terrains | a patch each (`terrain.rs`) | the quadtree's level, by the texel of the page's map |
 //! | crowds | an agent each, written on the GPU (`crowds.rs`) | the slot its first camera shows |
 //!
-//! A terrain's details (grass cards, scattered meshes) cast in the cascades alone.
+//! A terrain's details (grass cards, scattered meshes) cast in no page: with the sun's shadow in the pages they lose theirs,
+//! and the error ring says so. (Unreal draws its grass into the pages as it does any instance; here a detail is no caster
+//! row, and one would have to be written for each instance on the GPU, as an agent's is.)
 //!
 //! **No depth is biased here.** The receiver is moved off its surface by the page's texel where the page is read
 //! (`render/vsm/project.ts`), so a bias of the raster's would be counted twice.
@@ -69,11 +79,6 @@
 //! **A page that is read has been filled.** One is `VALID` once it was cleared and all its pairs had room; a caster whose
 //! pipeline or textures are not there is left out of the cull, and its pages are drawn again when they are
 //! (`raster.rs`). Under pressure a page is not `VALID` and a coarser level is read in its place.
-//!
-//! # What task D8b3b takes over
-//!
-//! **The masks** (`PROJECT`), after the bounds. A view's tile masks are at `(1 + view) * 2 MB` of `vsm.tile_masks`, and its
-//! rows run from the top, so its y ray is `rows::ViewWords`'.
 
 mod casters;
 mod chains;
