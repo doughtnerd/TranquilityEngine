@@ -2743,3 +2743,15 @@ their own entries above.
     sets instead of six in a frame that draws a face. `Diagnostics` 340 bytes, ABI `0x7ec48c17`, worker protocol 21.
   - Not built: volumes that bake on load (named by the scan), the editor's probe bake. Opened: K91 to K94.
   - The batch: cargo 2,179 passed, 0 failed, 3 ignored; Vitest 179 files, 1,863 passed; the rest clean.
+- **CM4 D12a merged (2026-12-31): volumetric fog's grid.** A froxel grid a view in 3D textures (16, 12 and 8 pixels a froxel;
+  64, 96 and 128 slices), three kernels: scatter, remember, walk. It is lit through the colour pass's own light functions: every
+  sun, every local light with its shadow (Babylon: the 8 nearest, without), the ambient light. High at 1080p is 133 MB with
+  its history. **No opaque surface shows it until D12b.** Fog graphs are not run and are named by the scan (CM5).
+  - **At the merge:** a probe's face has no grid (`passes/froxels`, a test): one frame without history would keep its noise in
+    every reflection. Its analytic fog begins at its eye.
+  - `TEXTURE_SLOTS` 300 (captures 8, seven sets of four volumes), `MAX_RESOURCES` 512. Opened: K95, K96.
+  - **For D12b:** `pass_name::VOLUMETRIC_FOG` 94 and a named field for the fog's tier (now `fog_wind[3]`) with its layout change;
+    `froxels_before`, `froxel_end`; its line of `room.rs` asks on `HEIGHT`, `VOLUMETRIC` and fog volumes too. **For D9b:** the light
+    table's `volumetric` column is not written yet: no authored light reaches the fog without it.
+  - The batch: cargo 2,212 passed, 0 failed, 3 ignored; node 561 and Vitest 1,883 after two tests were put right (a pass name's
+    count; `host_passes.test.mjs` counted frames as if none ever came late).

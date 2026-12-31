@@ -601,10 +601,6 @@ pub fn execute<D: Device>(
     state
         .keys
         .say_refused(keys::Pass::Colour.id(), &mut frame.frame.results);
-    // the lights' lists, which the passes below read
-    if lighting::execute(lights, run, frame) != Status::Ok {
-        return Status::Device;
-    }
     // the shared targets' pass first, then each own set's: the passes the graph kept
     let mut passes = [PassId::NONE; 1 + MAX_OWN];
     passes[0] = state.pass;

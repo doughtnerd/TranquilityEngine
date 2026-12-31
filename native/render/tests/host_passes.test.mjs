@@ -166,6 +166,8 @@ test("eight passes at once, then a ninth is refused until one is freed", () => {
   assert.notEqual(again, 0);
   assert.notEqual(again, handles[2]);
   assert.equal(again & 0xffff, handles[2] & 0xffff, "the slot, under another handle");
-  for (let frame = 0; frame < 6; frame++) assert.equal(host.frame(), STATUS.Ok);
-  assert.ok([...handles.filter((_, at) => at !== 2), again].every((handle) => host.ran(handle)));
+  // a frame starts two pipelines, or one after a frame that came late (`pipeline/pacing.rs`): eight take twelve at most
+  const all = [...handles.filter((_, at) => at !== 2), again];
+  for (let frame = 0; frame < 12 && !all.every((handle) => host.ran(handle)); frame++) assert.equal(host.frame(), STATUS.Ok);
+  assert.ok(all.every((handle) => host.ran(handle)));
 });

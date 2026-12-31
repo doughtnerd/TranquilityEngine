@@ -1,0 +1,738 @@
+//! The volumetric fog's text (CM4, task D12a; `shaders/fog/`, `shaders/lighting/volumes.wgsl`), run on this machine by
+//! naga's evaluator (`kernel_eval`): the kernels one after another as a frame runs them, and a surface's read of what
+//! they made, against the closed form of a medium that is the same everywhere; what the fog is made of; the light a
+//! froxel meets, of a sun and of lamps with their shadows; and what it keeps of the frame before.
+//!
+//! What this cannot see is what a GPU adds: its rounding, half floats, and how its sampler weighs eight texels.
+
+mod kernel_eval;
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::f64::consts::PI;
+use std::rc::Rc;
+
+use kernel_eval::{cases, word, Evaluator, Read};
+use naga::Literal;
+use render_shader::fog::{compose, Module, VIEW_BYTES};
+use render_shader::geometry::GeometryVariant;
+use render_shader::lighting::{bind, flag, LightRecord, LightingRow, Sun};
+
+type V3 = [f64; 3];
+
+/// `Light.kind` (`render_abi::tables::light_kind`).
+const POINT: u8 = 1;
+const SPOT: u8 = 2;
+
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn add(a: V3, b: V3, by: f64) -> V3 {
+    [0, 1, 2].map(|k| a[k] + b[k] * by)
+}
+fn unit(a: V3) -> V3 {
+    let length = dot(a, a).sqrt();
+    a.map(|v| v / length)
+}
+fn floats(values: &[f64]) -> Vec<u32> {
+    values.iter().map(|&v| (v as f32).to_bits()).collect()
+}
+fn numbers(answer: &[Literal]) -> Vec<f64> {
+    answer.iter().map(|&v| f64::from(f32::from_bits(word(v)))).collect()
+}
+fn words(bytes: &[u8]) -> Vec<u32> {
+    bytes.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word)).collect()
+}
+
+fn text(module: Module) -> String {
+    compose(module).unwrap_or_else(|e| panic!("{e}")).text().to_owned()
+}
+
+/// `got` within a share `part` of `want`, or that much of `scale` where it is near nothing.
+#[track_caller]
+fn near(got: &[f64], want: &[f64], part: f64, scale: f64, what: &str) {
+    assert_eq!(got.len(), want.len());
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() <= part * w.abs().max(scale), "{what}: {got:?}, not {want:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The view, as `render-core/src/passes/froxels/look.rs` writes it.
+
+const IDENTITY: [f64; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+
+/// A camera at the origin looking along +Z, half a metre wide and high each way a metre off, and its grid: eight by six
+/// froxels of 16 pixels, from column 2 of the volumes.
+#[derive(Clone)]
+struct View {
+    slices: u32,
+    start: f64,
+    end: f64,
+    to_previous: [f64; 16],
+    /// Points a slice; where the first is; another place in every froxel; lit at the point.
+    points: [f64; 4],
+    remembers: bool,
+    /// Density, base, falloff, noise's amount.
+    height: [f64; 4],
+    noise: [f64; 4],
+    albedo: V3,
+    forward: f64,
+    /// First volume, how many, first particle, first tile's list.
+    media: [u32; 4],
+    ambient: f64,
+    particles: bool,
+}
+
+const COLUMNS: [u32; 2] = [8, 6];
+const FIRST: u32 = 2;
+const PIXELS: f64 = 16.0;
+/// The view's rectangle of its target.
+const RECT: [f64; 4] = [100.0, 50.0, 128.0, 96.0];
+/// The volumes: other views' froxels on both sides.
+const VOLUME: [u32; 2] = [13, 6];
+
+/// A perspective projection's words for the view: x and y are the view's by twice the depth.
+fn projection() -> [f64; 16] {
+    let mut p = IDENTITY;
+    (p[0], p[5], p[11], p[15]) = (2.0, 2.0, 1.0, 0.0);
+    p
+}
+
+impl View {
+    fn new() -> View {
+        View {
+            slices: 24,
+            start: 0.5,
+            end: 40.0,
+            to_previous: projection(),
+            points: [1.0, 0.5, 0.0, 0.0],
+            remembers: false,
+            height: [0.0; 4],
+            noise: [0.0, 0.0, 0.0, 1.0],
+            albedo: [1.0; 3],
+            forward: 0.0,
+            media: [0; 4],
+            ambient: 0.0,
+            particles: false,
+        }
+    }
+    /// The scale of the slices' logarithm: `log2` of 1 plus it times the depth past the start is the slice over 32.
+    fn scale(&self) -> f64 {
+        ((f64::from(self.slices) / 32.0).exp2() - 1.0) / (self.end - self.start)
+    }
+    fn depth(&self, slice: f64) -> f64 {
+        self.start + ((slice / 32.0).exp2() - 1.0) / self.scale()
+    }
+    fn block(&self) -> Vec<u32> {
+        let mut out = floats(&IDENTITY);
+        out.extend(floats(&IDENTITY));
+        out.extend(floats(&self.to_previous));
+        // the frame before's view depth is its clip space's w
+        out.extend(floats(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]));
+        out.extend(floats(&[1.0 / RECT[2], -1.0 / RECT[3], -0.5, 0.5]));
+        out.extend([COLUMNS[0], COLUMNS[1], self.slices, FIRST]);
+        out.extend(floats(&[self.start, self.scale(), self.end, PIXELS]));
+        out.extend(floats(&RECT));
+        out.extend(floats(&self.points));
+        out.extend(floats(&[0.5, 0.5, f64::from(u8::from(self.remembers)), 0.9]));
+        out.extend(floats(&self.height));
+        out.extend(floats(&self.noise));
+        let [r, g, b] = self.albedo;
+        out.extend(floats(&[r, g, b, self.forward]));
+        out.extend(self.media);
+        out.extend(floats(&[self.ambient, f64::from(u8::from(self.particles)), 0.0, 0.0]));
+        assert_eq!(out.len() * 4, VIEW_BYTES);
+        out
+    }
+    /// The way of the middle of column `[x, y]`, a metre deep.
+    fn way(&self, [x, y]: [f64; 2]) -> V3 {
+        [(x + 0.5) * PIXELS / RECT[2] - 0.5, 0.5 - (y + 0.5) * PIXELS / RECT[3], 1.0]
+    }
+}
+
+/// A row of a frame with one sun, whose light goes along `direction`.
+fn sunny(direction: V3, radiance: V3) -> LightingRow {
+    let mut row = LightingRow::NONE;
+    let [x, y, z] = direction.map(|v| v as f32);
+    let [r, g, b] = radiance.map(|v| v as f32);
+    // (a sun of row 0, with no map)
+    row.suns[0] = Sun { direction: [x, y, z, Sun::RADIUS], radiance: [r, g, b, 0.0], which: [0, 0, 1, 0] };
+    row.counts[1] = 1;
+    row
+}
+
+/// Henyey and Greenstein's phase function.
+fn phase(forward: f64, cosine: f64) -> f64 {
+    let g2 = forward * forward;
+    (1.0 - g2) / (4.0 * PI * (1.0 + g2 - 2.0 * forward * cosine).powf(1.5))
+}
+
+/// The kernel that scatters, over `view` and `row`, with `media`.
+fn scatterer(view: &View, row: &LightingRow, media: Vec<u32>) -> Evaluator {
+    let mut kernel = Evaluator::new(&text(Module::Scatter));
+    kernel.bind("view", view.block());
+    kernel.bind("lighting", words(row.bytes()));
+    kernel.bind("media", media);
+    kernel
+}
+
+/// A row of lights' shares, all of them whole.
+fn whole_shares() -> Vec<u32> {
+    floats(&[1.0; 4])
+}
+
+type Texels = HashMap<[u32; 3], [f64; 4]>;
+
+fn texels(stored: Vec<([u32; 3], [u32; 4])>) -> Texels {
+    let mut out = HashMap::new();
+    for (at, value) in stored {
+        let value = value.map(|v| f64::from(f32::from_bits(v)));
+        assert!(out.insert(at, value).is_none(), "{at:?} is written twice");
+    }
+    out
+}
+
+/// What a linear sampler gives of `held` at `at`, 0 to 1 each way.
+fn filtered(held: &Texels, size: [u32; 3], at: [f64; 3]) -> [f64; 4] {
+    let place: [f64; 3] = core::array::from_fn(|k| at[k] * f64::from(size[k]) - 0.5);
+    let mut sum = [0.0; 4];
+    for corner in 0..8 {
+        let mut weight = 1.0;
+        let texel: [u32; 3] = core::array::from_fn(|k| {
+            let (low, side) = (place[k].floor(), corner >> k & 1);
+            // (a place is a float's: within a hair of a texel's middle it is that middle)
+            let share = place[k] - low;
+            let share = if share < 1e-4 { 0.0 } else if share > 1.0 - 1e-4 { 1.0 } else { share };
+            weight *= if side == 1 { share } else { 1.0 - share };
+            (low + f64::from(side)).clamp(0.0, f64::from(size[k] - 1)) as u32
+        });
+        if weight > 0.0 {
+            let value = held.get(&texel).unwrap_or_else(|| panic!("{texel:?} is not the view's"));
+            sum = core::array::from_fn(|k| sum[k] + value[k] * weight);
+        }
+    }
+    sum
+}
+
+fn read_at(read: &Read) -> [f64; 3] {
+    let at: Vec<f64> = read.at.iter().map(|&w| f64::from(f32::from_bits(w))).collect();
+    at.try_into().expect("a place in a volume")
+}
+
+fn bits(value: [f64; 4]) -> [u32; 4] {
+    value.map(|v| (v as f32).to_bits())
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+#[test]
+fn both_modules_are_whole_with_the_one_capability_the_devices_have() {
+    for module in [Module::Scatter, Module::Walk] {
+        let text = text(module);
+        let parsed = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::CUBE_ARRAY_TEXTURES,
+        )
+        .validate(&parsed)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+    }
+}
+
+/// The frame's kernels one after another for a column, and the surface's read: in a medium that is the same everywhere,
+/// lit by one sun, the light that is scattered to the camera up to a depth is what the medium takes that far, times the
+/// share it scatters, times the light turned this way; and what is let through is Beer's law.
+#[test]
+fn a_uniform_medium_in_one_sun_is_the_closed_form_at_every_depth() {
+    let (taken, albedo, radiance) = (0.09, [0.9, 0.6, 0.3], [2.0, 3.0, 5.0]);
+    let direction = unit([0.4, -0.8, 0.5]);
+    for forward in [0.0, 0.6, -0.4] {
+        let view = View {
+            height: [taken, 1e6, 0.0, 0.0],
+            albedo,
+            forward,
+            points: [4.0, 0.5, 0.0, 0.0],
+            ..View::new()
+        };
+        for column in [[1u32, 4], [7, 0]] {
+            let mut scatter = scatterer(&view, &sunny(direction, radiance), whole_shares());
+            for slice in 0..view.slices {
+                scatter.call("scatter", &[column[0], column[1], slice]);
+            }
+            // (nothing outside of the view's box, whatever the workgroup covers)
+            scatter.call("scatter", &[COLUMNS[0], column[1], 0]);
+            scatter.call("scatter", &[column[0], column[1], view.slices]);
+            let scattered = texels(scatter.stored());
+            assert_eq!(scattered.len(), view.slices as usize);
+
+            let mut walk = Evaluator::new(&text(Module::Walk));
+            walk.bind("view", view.block());
+            walk.textures(move |read| {
+                assert_eq!((read.group, read.binding), (1, 0));
+                bits(scattered[&[read.at[0], read.at[1], read.at[2]]])
+            });
+            walk.call("walk", &[column[0], column[1], 0]);
+            walk.call("walk", &[COLUMNS[0], column[1], 0]);
+            let walked = Rc::new(texels(walk.stored()));
+            assert_eq!(walked.len(), view.slices as usize);
+
+            let way = view.way(column.map(f64::from));
+            let slant = dot(way, way).sqrt();
+            // light that goes along `direction` is turned to minus the way: by the angle between the two
+            let turned = phase(forward, -dot(direction, unit(way)));
+            let closed = |depth: f64| {
+                let through = (-taken * (depth - view.start).max(0.0) * slant).exp();
+                let [r, g, b] = [0, 1, 2].map(|k| albedo[k] * radiance[k] * turned * (1.0 - through));
+                [r, g, b, through]
+            };
+            let light = closed(1e9)[2];
+
+            let mut row = LightingRow::NONE;
+            row.counts[0] = flag::FROXELS;
+            row.froxels = [
+                view.start as f32,
+                view.scale() as f32,
+                view.end as f32,
+                (FIRST * 256) as f32 + PIXELS as f32,
+            ];
+            row.rect = RECT.map(|v| v as f32);
+            let mut surface = Evaluator::new(&lit());
+            surface.bind("lighting", words(row.bytes()));
+            let size = [VOLUME[0], VOLUME[1], view.slices];
+            surface.volume_sizes(move |group, binding| {
+                assert_eq!((group, binding), (3, bind::FROXELS));
+                size
+            });
+            surface.textures(move |read| bits(filtered(&walked, size, read_at(read))));
+            let pixel = [0, 1].map(|k| RECT[k] + (f64::from(column[k]) + 0.5) * PIXELS);
+            let mut seen = |depth: f64| numbers(&surface.call("froxels_before", &floats(&[pixel[0], pixel[1], depth])));
+            for slice in [1.0, 2.0, 7.0, 16.0, 23.0, 24.0] {
+                let depth = view.depth(slice);
+                near(&seen(depth), &closed(depth), 1e-4, light, &format!("{forward} {column:?}, the end of slice {slice}"));
+            }
+            // between two slices' ends the walk is read as a line: within a hundredth of the most there is
+            for depth in [0.7, 1.9, 5.3, 12.0, 26.5, 39.0] {
+                near(&seen(depth), &closed(depth), 1e-2, light, &format!("{forward} {column:?}, {depth} m"));
+            }
+            // none before the first slice, and all of it for whatever is past the last: the sky
+            near(&seen(0.2), &[0.0, 0.0, 0.0, 1.0], 1e-6, 1.0, "at the camera");
+            near(&seen(1e8), &closed(view.end), 1e-4, light, "the sky");
+        }
+    }
+}
+
+/// A lit module of the colour pass, which has the surface's chunk.
+fn lit() -> String {
+    render_shader::colour::compose(GeometryVariant::new(GeometryVariant::NORMAL)).unwrap().into_text()
+}
+
+#[test]
+fn a_surface_reads_its_own_views_froxels_alone_and_none_where_there_are_none() {
+    let view = View::new();
+    // the view's own froxels hold their column, and the views' beside it are not there
+    let mut held = Texels::new();
+    for z in 0..view.slices {
+        for y in 0..COLUMNS[1] {
+            for x in 0..COLUMNS[0] {
+                held.insert([x + FIRST, y, z], [f64::from(x), f64::from(y), f64::from(z), 0.5]);
+            }
+        }
+    }
+    let size = [VOLUME[0], VOLUME[1], view.slices];
+    let mut row = LightingRow::NONE;
+    row.froxels = [view.start as f32, view.scale() as f32, view.end as f32, (FIRST * 256) as f32 + PIXELS as f32];
+    row.rect = RECT.map(|v| v as f32);
+    let mut surface = Evaluator::new(&lit());
+    surface.volume_sizes(move |_, _| size);
+    surface.textures(move |read| bits(filtered(&held, size, read_at(read))));
+    let mut read = |row: &LightingRow, pixel: [f64; 2], depth: f64| {
+        surface.bind("lighting", words(row.bytes()));
+        numbers(&surface.call("froxels_before", &floats(&[pixel[0], pixel[1], depth])))
+    };
+    let corner = [RECT[0] + 0.5, RECT[1] + 0.5];
+    near(&read(&row, corner, 40.0), &[0.0, 0.0, 0.0, 1.0], 0.0, 0.0, "no fog");
+    row.counts[0] = flag::FROXELS;
+    near(&read(&row, corner, 40.0), &[0.0, 0.0, 23.0, 0.5], 1e-5, 1.0, "the first pixel");
+    let last = [RECT[0] + RECT[2] - 0.5, RECT[1] + RECT[3] - 0.5];
+    near(&read(&row, last, 40.0), &[7.0, 5.0, 23.0, 0.5], 1e-5, 1.0, "the last pixel");
+    let between = [RECT[0] + 2.0 * PIXELS, RECT[1] + 3.25 * PIXELS];
+    near(&read(&row, between, view.depth(10.0)), &[1.5, 2.75, 9.0, 0.5], 1e-3, 1.0, "between four columns");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What the fog is made of.
+
+/// `mycoVNoise3`, `mycoVFbm3` and the factor of `src/engine/render/fog/froxelMedia.ts`, in this machine's doubles but the
+/// hash, whose numbers are a float's.
+fn noise_factor(p: V3, amount: f64) -> f64 {
+    fn hash(p: V3) -> f64 {
+        let fract = |v: f32| v - v.floor();
+        let mut q = p.map(|v| fract(v as f32 * 0.1031));
+        let d = q[0] * (q[2] + 31.32) + q[1] * (q[1] + 31.32) + q[2] * (q[0] + 31.32);
+        q = q.map(|v| v + d);
+        f64::from(fract((q[0] + q[1]) * q[2]))
+    }
+    fn value(p: V3) -> f64 {
+        let i = p.map(f64::floor);
+        let u = [0, 1, 2].map(|k| {
+            let f = p[k] - i[k];
+            f * f * (3.0 - 2.0 * f)
+        });
+        (0..8)
+            .map(|corner| {
+                let side = [corner & 1, corner >> 1 & 1, corner >> 2 & 1].map(f64::from);
+                let weight = |k: usize| if side[k] == 1.0 { u[k] } else { 1.0 - u[k] };
+                hash(add(i, side, 1.0)) * weight(0) * weight(1) * weight(2)
+            })
+            .sum()
+    }
+    let next = |p: V3| [p[0] * 2.0 + 17.31, p[1] * 2.0 + 5.17, p[2] * 2.0 + 11.73];
+    let (second, third) = (next(p), next(next(p)));
+    let noise = (value(p) + 0.5 * value(second) + 0.25 * value(third)) / 1.75;
+    (1.0 + amount * (2.0 * noise - 1.0)).max(0.0)
+}
+
+#[test]
+fn the_medium_is_the_height_fogs_the_volumes_and_the_particles_of_the_froxels_tile() {
+    let shares = 1;
+    let mut media = whole_shares();
+    // two volumes: a ball of 2 m about (1, 0, 5), and a box of a ball that thins, in noise
+    let mut volume = |rows: [f64; 12], look: [f64; 4], shape: [f64; 2], drift: [f64; 4]| {
+        media.extend(floats(&rows));
+        media.extend(floats(&look));
+        media.extend(floats(&[shape[0], shape[1], 0.0, 0.0]));
+        media.extend(floats(&drift));
+    };
+    volume(
+        [0.5, 0.0, 0.0, -0.5, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.5, -2.5],
+        [1.0, 0.5, 0.25, 0.8],
+        [0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    );
+    volume(
+        [1.0, 0.0, 0.0, 0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 0.0, 1.0, -5.0],
+        [0.2, 0.4, 0.6, 0.5],
+        [0.75, 0.6],
+        [3.0, 9999.5, 7.25, 0.5],
+    );
+    // the grid is one tile: its list names the second particle, then the first; the third is on no list
+    let lists = shares + 12;
+    let mut list = vec![2, 1, 0, 3];
+    list.resize(32, 0);
+    media.extend(list);
+    let particles = lists + 8;
+    let particle = |media: &mut Vec<u32>, at: V3, look: [f64; 4], falloff: f64| {
+        media.extend(floats(&[at[0], at[1], at[2], 1.5]));
+        media.extend(floats(&look));
+        media.extend(floats(&[falloff, 0.0, 0.0, 0.0]));
+    };
+    particle(&mut media, [0.0, 0.0, 5.0], [0.5, 0.5, 1.0, 0.3], 2.0);
+    particle(&mut media, [0.5, 0.0, 5.0], [1.0, 1.0, 1.0, 0.7], 1.0);
+    particle(&mut media, [0.0, 0.0, 5.0], [9.0, 9.0, 9.0, 9.0], 1.0);
+    let view = View {
+        height: [0.2, -1.0, 0.7, 0.5],
+        noise: [120.5, 33.0, 4.75, 0.1],
+        albedo: [0.9, 0.8, 0.7],
+        media: [shares as u32, 2, particles as u32, lists as u32],
+        particles: true,
+        ..View::new()
+    };
+    let by_hand = |p: V3, tiles: bool| {
+        let mut sum = [0.0; 4];
+        let mut put = |colour: V3, density: f64| {
+            let [r, g, b] = colour.map(|c| c * density);
+            sum = [sum[0] + r, sum[1] + g, sum[2] + b, sum[3] + density];
+        };
+        let thinned = (-0.7 * (p[1] + 1.0).max(0.0)).exp();
+        put(view.albedo, 0.2 * thinned * noise_factor(add([120.5, 33.0, 4.75], p, 0.1), 0.5));
+        let ball = add(p, [1.0, 0.0, 5.0], -1.0);
+        if dot(ball, ball) < 4.0 {
+            put([1.0, 0.5, 0.25], 0.8);
+        }
+        let place = [p[0], p[1] * 0.25, p[2] - 5.0];
+        let squared = dot(place, place);
+        if squared < 1.0 {
+            let noise = noise_factor(add([3.0, 9999.5, 7.25], p, 0.5), 0.6);
+            put([0.2, 0.4, 0.6], 0.5 * (1.0 - 0.75 * squared) * noise);
+        }
+        if tiles {
+            // a particle is of the fog's own colour, and a volume is not
+            for (at, colour, density, falloff) in
+                [([0.0, 0.0, 5.0], [0.5, 0.5, 1.0], 0.3, 2), ([0.5, 0.0, 5.0], [1.0; 3], 0.7, 1)]
+            {
+                let offset = add(p, at, -1.0);
+                let share = dot(offset, offset) / 2.25;
+                if share < 1.0 {
+                    let tinted = [0, 1, 2].map(|k| colour[k] * view.albedo[k]);
+                    put(tinted, density * (1.0f64 - share).powi(falloff));
+                }
+            }
+        }
+        sum
+    };
+    let mut kernel = scatterer(&view, &LightingRow::NONE, media.clone());
+    for p in [
+        [0.0, 0.0, 5.0],
+        [0.4, -0.3, 5.2],
+        [0.7, 2.2, 5.4],
+        [2.9, 0.1, 5.1],
+        [-0.9, -3.0, 4.9],
+        [30.0, -20.0, 80.0],
+    ] {
+        let mut arguments = floats(&p);
+        arguments.extend([3, 2]);
+        let got = numbers(&kernel.call("medium_at", &arguments));
+        near(&got, &by_hand(p, true), 2e-4, 0.01, &format!("{p:?}"));
+    }
+    // a frame without particles reads no list
+    let mut kernel = scatterer(&View { particles: false, ..view.clone() }, &LightingRow::NONE, media);
+    let mut arguments = floats(&[0.4, -0.3, 5.2]);
+    arguments.extend([3, 2]);
+    near(&numbers(&kernel.call("medium_at", &arguments)), &by_hand([0.4, -0.3, 5.2], false), 2e-4, 0.01, "none");
+}
+
+/// A froxel's medium is the mean of its points in the slice, in every way they are taken.
+#[test]
+fn a_froxels_medium_is_the_mean_of_its_points_through_the_slice() {
+    let slices = [0.0, 5.0, 17.0];
+    for points in [[4.0, 0.5, 0.0, 0.0], [1.0, 0.25, 0.0, 1.0], [2.0, 0.75, 0.0, 1.0]] {
+        // thinning with height: the points of a column that rises have densities of their own
+        let view = View { height: [0.5, 0.0, 0.8, 0.0], points, ambient: 1.0, ..View::new() };
+        let mut row = LightingRow::NONE;
+        row.ambient_radiance = [1.0, 2.0, 4.0, 0.0];
+        let mut kernel = scatterer(&view, &row, whole_shares());
+        for slice in slices {
+            let mean = (0..points[0] as u32)
+                .map(|i| {
+                    let depth = view.depth(slice + (f64::from(i) + points[1]) / points[0]);
+                    0.5 * (-0.8 * view.way([3.0, 0.0])[1] * depth).exp()
+                })
+                .sum::<f64>()
+                / points[0];
+            let got = numbers(&kernel.call("scattering", &[3, 0, slice as u32]));
+            // ambient light is turned to the camera from everywhere, whatever the phase
+            near(&got, &[mean, 2.0 * mean, 4.0 * mean, mean], 1e-4, 0.0, &format!("{points:?}, slice {slice}"));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The light a froxel meets.
+
+/// The records of the light file's cases, one after another, with a cluster's references in the place of its lists: the
+/// last light without end, and the others in the one cluster there is.
+fn lamps(row: &mut LightingRow, lamps: &[LightRecord]) -> [Vec<u32>; 2] {
+    let within = lamps.len() as u32 - 1;
+    row.counts[0] |= flag::CLUSTERED;
+    // a cluster of 1 by 1 by 1; its first reference's place, then where the next would begin
+    row.clusters = [1, 1, 1, 0];
+    row.cluster_refs = [4, 0, 1, 1];
+    row.rect = RECT.map(|v| v as f32);
+    let mut references: Vec<u32> = vec![within];
+    references.extend(0..within);
+    references.resize(references.len().next_multiple_of(2), 0);
+    let mut clusters = vec![1, 1 + within];
+    clusters.extend(references.chunks(2).map(|two| two[0] | two[1] << 16));
+    let records = lamps.iter().flat_map(|lamp| *lamp.words()).collect();
+    [records, clusters]
+}
+
+#[test]
+fn every_lamp_lights_the_fog_by_its_falloff_and_its_share() {
+    let view = View { forward: 0.5, height: [1.0, 1e6, 0.0, 0.0], ..View::new() };
+    let mut row = LightingRow::NONE;
+    let base = LightRecord { layers: 2, radius: Sun::RADIUS, ..LightRecord::default() };
+    // (`LightRecord::kind`: the light's row; its share is that row's)
+    let point = LightRecord {
+        position: [1.0, 2.0, 6.0],
+        range: 8.0,
+        colour: [40.0, 20.0, 10.0],
+        kind: LightRecord::kind(POINT, 0, 1),
+        ..base
+    };
+    let away = LightRecord { position: [40.0, 2.0, 6.0], ..point };
+    let silent = LightRecord { kind: LightRecord::kind(POINT, 0, 3), ..point };
+    // a cone of 40 degrees, 20 of them whole, straight down
+    let edge = 20f64.to_radians().cos();
+    let scale = 1.0 / (10f64.to_radians().cos() - edge);
+    let spot = LightRecord {
+        position: [0.0, 5.0, 6.0],
+        range: 0.0,
+        colour: [0.0, 0.0, 90.0],
+        direction: [0.0, -1.0, 0.0],
+        kind: LightRecord::kind(SPOT, 0, 2),
+        size: [scale as f32, (-edge * scale) as f32],
+        ..base
+    };
+    let [records, clusters] = lamps(&mut row, &[point, away, silent, spot]);
+    let shares = [9.0, 1.0, 2.5, 0.0];
+    let mut kernel = scatterer(&view, &row, floats(&shares));
+    kernel.bind("lights", records);
+    kernel.bind("clusters", clusters);
+    let reach = 0.75;
+    for p in [[0.2, 0.0, 6.0], [1.1, 1.8, 6.1], [-3.0, 1.0, 5.0]] {
+        let mut want = [0.0; 3];
+        for (lamp, share, cone) in [(&point, 1.0, None), (&spot, 2.5, Some([scale, -edge * scale]))] {
+            let to = add(lamp.position.map(f64::from), p, -1.0);
+            let squared = dot(to, to);
+            let mut light = share / squared;
+            if lamp.range > 0.0 {
+                let part: f64 = squared / f64::from(lamp.range).powi(2);
+                light *= (1.0 - part * part).clamp(0.0, 1.0).powi(2);
+            }
+            if let Some([scale, bias]) = cone {
+                light *= (unit(to)[1] * scale + bias).clamp(0.0, 1.0).powi(2);
+            }
+            // Unreal's distance bias: a froxel is not a point
+            light *= squared / (squared + reach * reach);
+            light *= phase(0.5, dot(unit(p), unit(to)));
+            want = [0, 1, 2].map(|k| want[k] + f64::from(lamp.colour[k]) * light);
+        }
+        let mut arguments = floats(&p);
+        arguments.extend(floats(&[RECT[0] + 64.0, RECT[1] + 48.0, reach]));
+        near(&numbers(&kernel.call("light_at", &arguments)), &want, 2e-4, 0.01, &format!("{p:?}"));
+    }
+}
+
+/// A lamp's shadow falls on the fog (Babylon's volumetric fog has none of a lamp's): the map is asked, the lamp's own,
+/// and what it lets through lights the fog.
+#[test]
+fn a_lamps_shadow_falls_on_the_fog() {
+    let maps = include_str!("../../render-core/tests/kernel_cases/local_shadows.txt");
+    let (mut spots, mut points) = (0, 0);
+    for case in cases(maps) {
+        let of = |name: &str| case.bound.iter().find(|(n, _)| n == name).expect("bound").1.clone();
+        let spot = of("matrices").len() == 16;
+        *(if spot { &mut spots } else { &mut points }) += 1;
+        // the lights of `render-shader/tests/local_shadows.rs`, and a place in the first map of each: three metres along
+        // its axis, which is the matrix's last row
+        let (at, binding) = if spot {
+            ([3.1f32, 3.8, 0.6], bind::SPOT_SHADOWS)
+        } else {
+            ([-1.0f32, 1.6, 2.0], bind::POINT_SHADOWS)
+        };
+        let matrix = of("matrices");
+        let axis = [3, 7, 11].map(|word: usize| f64::from(f32::from_bits(matrix[word])));
+        let p = add(at.map(f64::from), unit(axis), 3.0);
+        let view = View { height: [1.0, 1e6, 0.0, 0.0], ..View::new() };
+        let mut row = LightingRow::NONE;
+        row.counts[0] |= flag::LOCAL_SHADOWS;
+        let lamp = |shadow| LightRecord {
+            position: at,
+            range: 6.0,
+            colour: [10.0; 3],
+            layers: 1,
+            radius: Sun::RADIUS,
+            kind: LightRecord::kind(POINT, 0, 1),
+            shadow_contact: LightRecord::pair(shadow, 0),
+            ..LightRecord::default()
+        };
+        let mut lit = |shadow: u32, through: f32| {
+            let [records, clusters] = lamps(&mut row, &[lamp(shadow)]);
+            let asked = Rc::new(Cell::new(0));
+            let mut kernel = scatterer(&view, &row, whole_shares());
+            kernel.bind("lights", records);
+            kernel.bind("clusters", clusters);
+            kernel.bind("light_shadows", of("light_shadows"));
+            let count = Rc::clone(&asked);
+            kernel.textures(move |read| {
+                assert_eq!((read.group, read.binding, read.layer), (3, binding, Some(1)), "the light's own map");
+                count.set(count.get() + 1);
+                // a comparison answers what it lets through; a depth is nearer than anything
+                [read.compared.map_or(0.0, |_| through).to_bits(), 0, 0, 0]
+            });
+            let mut arguments = floats(&p);
+            arguments.extend(floats(&[RECT[0] + 64.0, RECT[1] + 48.0, 0.1]));
+            let light = numbers(&kernel.call("light_at", &arguments));
+            (light[0], asked.get())
+        };
+        let (open, none) = lit(0, 0.0);
+        assert!(open > 0.0 && none == 0, "{}: a lamp without a map", case.name);
+        let (dark, asked) = lit(2, 0.0);
+        assert!(asked > 0, "{}", case.name);
+        assert_eq!(dark, 0.0, "{}: all of it is kept from the fog", case.name);
+        let (whole, _) = lit(2, 1.0);
+        near(&[whole], &[open], 1e-5, 0.0, &format!("{}: and nothing", case.name));
+    }
+    assert!(spots > 0 && points > 0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What a froxel keeps of the frame before.
+
+/// The module that remembers, over `now` (by froxel of the view) and `before` (one value everywhere, and where it was
+/// read).
+fn remembering(view: &View, now: impl Fn([u32; 3]) -> [f64; 4] + 'static, before: [f64; 4]) -> (Evaluator, Rc<Cell<[f64; 3]>>) {
+    let mut kernel = Evaluator::new(&text(Module::Walk));
+    kernel.bind("view", view.block());
+    let size = [VOLUME[0], VOLUME[1], view.slices];
+    kernel.volume_sizes(move |_, _| size);
+    let place = Rc::new(Cell::new([-1.0; 3]));
+    let read_from = Rc::clone(&place);
+    kernel.textures(move |read| {
+        if read.binding == 0 {
+            let [x, y, z] = [read.at[0], read.at[1], read.at[2]];
+            assert!((FIRST..FIRST + COLUMNS[0]).contains(&x), "another view's froxel");
+            return bits(now([x - FIRST, y, z]));
+        }
+        let at = read_at(read);
+        read_from.set([0, 1, 2].map(|k| at[k] * f64::from(size[k])));
+        bits(before)
+    });
+    (kernel, place)
+}
+
+#[test]
+fn a_froxel_keeps_nine_tenths_of_what_it_was_within_what_it_and_its_neighbours_are() {
+    let view = View { remembers: true, ..View::new() };
+    // its own, and one brighter to the right and one darker above
+    let now = |at: [u32; 3]| match at {
+        [4, 2, 9] => [2.0; 4],
+        [3, 1, 9] => [0.5; 4],
+        [2, 2, 9] | [4, 3, 9] => [100.0; 4], // (a corner away is no neighbour)
+        _ => [1.0; 4],
+    };
+    let own = [3, 2, 9];
+    let keep = |was: f64| {
+        let (mut kernel, place) = remembering(&view, now, [was; 4]);
+        kernel.call("remember", &own);
+        let stored = kernel.stored();
+        assert_eq!((stored.len(), stored[0].0), (1, [own[0] + FIRST, own[1], own[2]]));
+        near(&place.get(), &[5.5, 2.5, 9.5], 1e-4, 1.0, "a camera that stands still reads the froxel it was");
+        f64::from(f32::from_bits(stored[0].1[0]))
+    };
+    // (the neighbour at [2, 2, 9] is 100: the most is that)
+    near(&[keep(1.4)], &[0.1 + 0.9 * 1.4], 1e-5, 0.0, "within");
+    near(&[keep(1e4)], &[0.1 + 0.9 * 100.0], 1e-5, 0.0, "a light that is out leaves no trail");
+    near(&[keep(0.0)], &[0.1 + 0.9 * 0.5], 1e-5, 0.0, "nor does a shadow");
+}
+
+#[test]
+fn a_froxel_that_is_new_is_its_own_alone() {
+    let own = [3, 2, 9];
+    let value = |view: &View| {
+        let (mut kernel, place) = remembering(view, |at| [f64::from(at[0]); 4], [3.4; 4]);
+        kernel.call("remember", &own);
+        (f64::from(f32::from_bits(kernel.stored()[0].1[0])), place.get())
+    };
+    // a cut, or the first frame: nothing of the frame before is read
+    assert_eq!(value(&View::new()), (3.0, [-1.0; 3]));
+    // the camera moved: half a metre to the right at the froxel's depth is a place to the left
+    let view = View { remembers: true, ..View::new() };
+    let depth = view.depth(9.5);
+    let mut moved = projection();
+    moved[12] = 2.0 * 0.25 * depth; // the view's x, 0.25 of a metre for each metre of depth, before the camera moved
+    let (got, place) = value(&View { to_previous: moved, ..view.clone() });
+    // a quarter of the depth is a quarter of the view's width, which is two froxels
+    near(&place, &[7.5, 2.5, 9.5], 1e-4, 1.0, "two froxels to the side");
+    near(&[got], &[0.3 + 0.9 * 3.4], 1e-5, 0.0, "it goes on from there");
+    moved[12] = 2.0 * depth;
+    let (got, place) = value(&View { to_previous: moved, ..view.clone() });
+    assert_eq!((got, place), (3.0, [-1.0; 3]), "that was out of sight");
+    // the camera went back so far that this was behind it
+    let mut behind = projection();
+    (behind[14], behind[15]) = (0.0, -2.0 * depth);
+    let (got, place) = value(&View { to_previous: behind, ..view });
+    assert_eq!((got, place), (3.0, [-1.0; 3]), "that was behind it");
+}

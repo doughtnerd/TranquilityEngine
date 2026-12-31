@@ -266,13 +266,13 @@ fn the_suns_shadow_is_the_slot_of_its_row_among_the_lights_in_use() {
 }
 
 #[test]
-fn the_group_is_twenty_bindings_in_order_all_the_fragments_within_a_stages_floor() {
+fn the_group_is_twenty_bindings_in_order_a_fragments_and_a_kernels_within_a_stages_floor() {
     assert_eq!(GROUP_LIGHTING_ENTRIES.len(), GROUP_LIGHTING_BINDINGS);
     let mut samplers = 0;
     let mut records = 0;
     for (at, entry) in GROUP_LIGHTING_ENTRIES.iter().enumerate() {
         assert_eq!(entry.binding as usize, at, "an entry's place is its binding");
-        assert_eq!(entry.visibility, stage::FRAGMENT);
+        assert_eq!(entry.visibility, stage::FRAGMENT | stage::COMPUTE);
         match entry.kind {
             BindingKind::Uniform { per_view, .. } => {
                 assert_eq!(per_view, entry.binding == bind::LIGHTING, "a row a view");

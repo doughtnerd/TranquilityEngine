@@ -779,9 +779,9 @@ fn chain(graph: &mut GraphState, names: &[&'static str]) -> (PassId, PassId) {
 }
 
 #[test]
-fn a_frame_declares_64_65_and_448_resources_and_the_cull_tells_the_first_from_the_65th() {
-    // (CM4, seam S4: 256 before the kernel modules)
-    assert_eq!(MAX_RESOURCES, 448);
+fn a_frame_declares_64_65_and_512_resources_and_the_cull_tells_the_first_from_the_65th() {
+    // (CM4: 256 before the kernel modules, 448 before each target set had its fog)
+    assert_eq!(MAX_RESOURCES, 512);
     for count in [64, 65, MAX_RESOURCES] {
         let names = names("r", count);
         let mut host = Host::new(64, 64);

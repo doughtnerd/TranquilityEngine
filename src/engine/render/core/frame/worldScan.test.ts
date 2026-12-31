@@ -12,7 +12,7 @@ import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import { staticBlockRoute } from "../../staticBlocks";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
-import { Environment, Fog, LensFlare, Light, PostProcessing, ReflectionProbe } from "../../components";
+import { Environment, Fog, FogVolume, LensFlare, Light, PostProcessing, ReflectionProbe } from "../../components";
 import { LightProbeVolume } from "../../probeVolume/LightProbeVolume";
 import { Graphics } from "../../Graphics";
 import { worldLightmaps } from "../../lightmaps/worldLightmaps";
@@ -133,6 +133,34 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     }
     expect(cases).toBe(Graphics.tiers.length * VARIANTS.length * 4);
     Graphics._configure(defaultGraphics());
+  });
+
+  it("says fog of whatever holds one, and fog graphs only where volumetric fog runs", () => {
+    const said = (): string[] => {
+      const warnings = new WorldWarnings();
+      new WorldScan(warnings).sync(World.require());
+      return warnings.saidKeys().filter((key) => key === "fog" || key === "fogGraphs");
+    };
+    Graphics._apply("High");
+    const fog = GameObject.create("fog").addBehavior(Fog, { mode: "none" } as never) as unknown as Fog;
+    expect(said()).toEqual([]);
+    for (const values of [{ mode: "linear" }, { heightFog: true }, { volumetric: true }] as Partial<Fog>[]) {
+      Object.assign(fog, { mode: "none", heightFog: false, volumetric: false }, values);
+      expect(said(), JSON.stringify(values)).toEqual(["fog"]);
+    }
+    fog.material = "mist.mat.json";
+    expect(said()).toEqual(["fog", "fogGraphs"]);
+    Graphics._apply("Low"); // no volumetric fog: nothing would run the graph
+    expect(said()).toEqual([]);
+    fog.enabled = false;
+    const volume = GameObject.create("volume").addBehavior(FogVolume, { material: "smoke.mat.json" } as never) as unknown as FogVolume;
+    expect(said()).toEqual(["fog"]);
+    volume.volumetricOnly = true;
+    expect(said()).toEqual([]);
+    Graphics._apply("High");
+    fog.enabled = true;
+    fog.material = "";
+    expect(said()).toEqual(["fog", "fogGraphs"]);
   });
 
   it("allocates nothing in a steady scan of a World whose things were said", async () => {

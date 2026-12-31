@@ -35,6 +35,7 @@ pub mod compose;
 pub mod context;
 mod expr;
 pub mod fill;
+pub mod fog;
 pub mod frame;
 pub mod geometry;
 pub mod key;

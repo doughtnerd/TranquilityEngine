@@ -77,13 +77,13 @@ describe("the draw log's names agree with the pass record's", () => {
   it("prints every key range the core has by its name, and the index and echo as the key's low bits", () => {
     const ids = KEY_RANGE_NAMES.map((_, id) => id);
     const draws = drawnIn(ids, () => undefined);
-    expect(draws).toHaveLength(21);
+    expect(draws).toHaveLength(22);
     draws.forEach((d, id) => expect(d.pipeline).toBe(`${KEY_RANGE_NAMES[id]}/c05`));
     expect(draws.some((d) => d.pipeline.startsWith("pass "))).toBe(false);
   });
 
   it("names a kind's draws and its pass-time record entry the same", () => {
-    // key ranges 7 to 20 are the kinds' passes, whose pass names are 80 to 93 in the same order
+    // key ranges 7 to 21 are the kinds' passes and the volumetric fog's, whose pass names are 80 to 94 in the same order
     const kinds = KEY_RANGE_NAMES.slice(FIRST_KIND_RANGE).map((_, i) => FIRST_KIND_RANGE + i);
     const draws = drawnIn(kinds, (id) => PASS_NAME_SKIN + id - FIRST_KIND_RANGE);
     const record = new PassRecord();

@@ -8,7 +8,7 @@
 //!
 //! **The choice.** Of the live, enabled volumes with a density above 0 (and, unless volumetric fog runs, not
 //! volumetric-only), those whose sphere reaches inside every plane of the view (`a·x + b·y + c·z + d >= -r`), the
-//! [`MAX_VOLUMES`] nearest the view's eye, by the distance to the sphere's surface (0 inside it), then to its centre,
+//! [`limit`] nearest the view's eye, by the distance to the sphere's surface (0 inside it), then to its centre,
 //! then by row (the TypeScript's sort is stable over component order). The eye is derived from the view row's
 //! `view_matrix` (`-Rᵀ·t`, in doubles): the view table holds no camera position.
 //!
@@ -17,8 +17,18 @@
 
 use super::math;
 
-/// The most volumes a view applies (`FOG_VOLUME_MAX`; the low particle quality's 4 is not in the layout).
+/// The most volumes a view applies (`FOG_VOLUME_MAX`), and on the low particle quality (`FOG_VOLUME_MAX_LOW`).
 pub const MAX_VOLUMES: usize = 8;
+const MAX_VOLUMES_LOW: usize = 4;
+
+/// The most volumes a view applies on `particle_quality` (`fogVolumeLimit`).
+pub fn limit(particle_quality: u8) -> usize {
+    if particle_quality == render_abi::tables::particle_quality::LOW {
+        MAX_VOLUMES_LOW
+    } else {
+        MAX_VOLUMES
+    }
+}
 
 /// A volume's bounding sphere `(x, y, z, r)`, or `None` without a shape (`fogVolumeShape`).
 pub fn shape(w: &[f32; 16]) -> Option<[f64; 4]> {
@@ -66,7 +76,7 @@ pub fn eye(m: &[f32; 16]) -> [f64; 3] {
 }
 
 /// One view's volumes: `spheres[i]` (with its row `rows[i]`) are the candidates; writes the chosen rows, nearest
-/// first, into `out` and returns how many. `keyed` is scratch of at least `spheres.len()`.
+/// first, into `out`, as many as it has room for, and returns how many. `keyed` is scratch of at least `spheres.len()`.
 pub fn select(
     planes: &[f32; 24],
     eye: [f64; 3],
@@ -100,7 +110,7 @@ pub fn select(
         let by = |x: f64, y: f64| x.partial_cmp(&y).unwrap_or(core::cmp::Ordering::Equal);
         by(a.0, b.0).then(by(a.1, b.1)).then(a.2.cmp(&b.2))
     });
-    let chosen = n.min(MAX_VOLUMES).min(out.len());
+    let chosen = n.min(out.len());
     for (o, k) in out.iter_mut().zip(keyed.iter()).take(chosen) {
         *o = rows[k.2 as usize];
     }

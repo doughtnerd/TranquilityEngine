@@ -8,7 +8,8 @@
 //! `fog_mode` (`Fog.mode`: 0 none, 1 linear, 2 exponential; 0 with no `Fog`), `fog_flags` (`fog_flags`), `fog_color`
 //! (`Fog.color`, sRGB 0 to 1), `fog_distance` (`near`, `far`, `density`, `skyboxFog`), `height_fog`
 //! (`heightFogDensity`, `heightFogBase` origin-relative, `heightFogFalloff`), `volumetric_fog` (`volumetricDistance`,
-//! `anisotropy`, `ambient`, `noise`), `fog_albedo` (`albedo` rgb, `noiseScale`), `fog_wind` (`wind`).
+//! `anisotropy`, `ambient`, `noise`), `fog_albedo` (`albedo` rgb, `noiseScale`), `fog_wind` (`wind`), `fog_light` (w one
+//! less the camera's `IndoorFog` share).
 
 use render_abi::tables::{fog_flags, fog_mode};
 use render_abi::FrameSettings;
@@ -83,8 +84,10 @@ fn f32x3(c: [f64; 3]) -> [f32; 3] {
 ///
 /// A frame with `fog_mode` none and no `fog_flags` has no `Fog`, or one that draws nothing (no distance fog, height
 /// fog, sky fade or volumetric fog): the layout cannot tell the two apart and their values are unseen, so both give
-/// all zero. The `lit` colour mode and `IndoorFog` are not in the layout (the light reaching the fog and the camera's
-/// zone are not): the colour is constant and the share is 1, as the TypeScript has them without those.
+/// all zero.
+///
+/// The colours are the World's own, whatever `Fog.colorMode` is: what light reaches the fog is the lighting's to say
+/// (`fog_flags::LIT`), which has the suns, the ambient light and the environment.
 pub fn fog_values(settings: &FrameSettings) -> FogValues {
     let flags = settings.fog_flags;
     if settings.fog_mode == fog_mode::NONE && flags == 0 {
@@ -104,8 +107,12 @@ pub fn fog_values(settings: &FrameSettings) -> FogValues {
     };
     let color = [c[0], c[1], c[2]];
     let linear = to_linear(color);
-    // The share (ADR 0814) is 1 and the reach 1 / max(1, 1e-6).
-    let share = 1.0;
+    // The camera's share of the analytic fog in an `IndoorFog` (ADR 0814), which volumetric fog does without.
+    let share = if flags & fog_flags::VOLUMETRIC != 0 {
+        1.0
+    } else {
+        min(1.0, max(0.0, 1.0 - f64::from(settings.fog_light[3])))
+    };
     let reach = 1.0 / max(share, 1e-6);
     let density = (max(0.0, d[2]) * share) / if exp { pbr_fog_power_sqrt() } else { 1.0 };
     let start = max(0.0, d[0]) * reach;

@@ -24,7 +24,7 @@
 import type { QualityTier } from "../../../core/graphics";
 import type { World } from "../../../core/World";
 import { Camera } from "../../camera";
-import { Environment, Fog, FogVolume, IndoorFog, LensFlare, Light, ParticleSystem, PlanarReflectionProbe, PostProcessing } from "../../components";
+import { Environment, Fog, FogVolume, LensFlare, Light, ParticleSystem, PlanarReflectionProbe, PostProcessing } from "../../components";
 import { FILM_GRAIN_DEFAULT_INTENSITY } from "../../filmGrain";
 import { Graphics } from "../../Graphics";
 import { addPlannedPasses, clearPlannedPasses, noPlannedPasses, type PostSettings } from "../../postEffects";
@@ -45,7 +45,7 @@ const KEYS = [
   "manyLights",
   "skybox",
   "fog",
-  "volumetricFog",
+  "fogGraphs",
   "probeVolumeBakes",
   "planarReflections",
   "lensFlares",
@@ -158,14 +158,7 @@ export class WorldScan {
     // As `render/babylon/environmentRig.ts` (`BabylonEnvironment.sync`): the World's one Environment is its first active,
     // whose map is drawn behind the World where it asks for it (a `*.sky.json` is the sky row's).
     if (first !== null && first.skybox && normalizeAssetPath(first.map) !== "" && !SKY_ASSET.test(first.map)) this.say("skybox");
-    const fogs = world._componentsOfType(Fog);
-    for (let i = 0; i < fogs.length; i++) {
-      const fog = fogs[i]!;
-      if (!fog.isActiveAndEnabled) continue;
-      if (fog.mode !== "none") this.say("fog");
-      if (fog.volumetric && Graphics.tier.volumetricFog !== "off") this.say("volumetricFog");
-    }
-    if (Graphics.tier.volumetricFog !== "off" && (any(world, FogVolume) || any(world, IndoorFog))) this.say("volumetricFog");
+    this.fog(world);
     this.volumes(world);
     if (any(world, PlanarReflectionProbe) && Graphics.tier.planarReflections > 0) this.say("planarReflections");
     if (any(world, LensFlare)) this.say("lensFlares");
@@ -178,6 +171,26 @@ export class WorldScan {
     for (let i = 0; i < volumes.length; i++) {
       const v = volumes[i]!;
       if (v.isActiveAndEnabled && (v.refresh !== "baked" || v.bakedData === "")) return this.say("probeVolumeBakes");
+    }
+  }
+
+  /**
+   * Any fog, which no pass puts over the World's surfaces and sky yet (task D12b's; the volumetric fog's froxels are
+   * filled and wait for it: task D12a), and the fog graphs a volumetric fog is asked to be made by, for which the
+   * built-in fog stands. As `fogRows.ts`: the World's one Fog is its first active.
+   */
+  private fog(world: World): void {
+    const fogs = world._componentsOfType(Fog), volumes = world._componentsOfType(FogVolume);
+    let fog: Fog | null = null;
+    for (let i = 0; i < fogs.length && fog === null; i++) if (fogs[i]!.isActiveAndEnabled) fog = fogs[i]!;
+    const volumetric = fog !== null && fog.volumetric && Graphics.tier.volumetricFog !== "off";
+    if (fog !== null && (fog.mode !== "none" || fog.heightFog || volumetric)) this.say("fog");
+    if (volumetric && fog!.material !== "") this.say("fogGraphs");
+    for (let i = 0; i < volumes.length; i++) {
+      const volume = volumes[i]!;
+      if (!volume.isActiveAndEnabled || (volume.volumetricOnly && !volumetric)) continue;
+      this.say("fog");
+      if (volumetric && volume.material !== "") this.say("fogGraphs");
     }
   }
 

@@ -11,7 +11,7 @@
 //! ready. A frame no view asks in declares nothing.
 //!
 //! **What the frame before knew** is a texture of a target set, read where a pixel was then. A view does without it when
-//! the texture is not there (the first frame, a resize, another device) or is of another picture ([`look::Kept`]: a cut,
+//! the texture is not there (the first frame, a resize, another device) or is of another picture ([`Kept`]: a cut,
 //! a lens, a rectangle): that frame is whole, only noisier.
 //!
 //! **The key** (`keys::Pass::AmbientOcclusion`'s range): `local = generation << 2 | which`, as the decals'.
@@ -34,7 +34,7 @@ use super::super::scene::{bytes_of, own_targets, room, MAX_OWN, UNIFORM_STRIDE};
 use super::super::{compute_pass, render_pass, timing_tag, CoreFrame};
 use super::screen_pass::{
     bind_block, bind_texture, block, block_entry, blocks_bytes, draw_view, geometry_views, size_of, texels_entry,
-    view_of, Lens, Seen, BLOCK_WORDS, VIEW_COMMANDS,
+    view_of, Kept, Lens, Seen, BLOCK_WORDS, VIEW_COMMANDS,
 };
 use super::{decals, key, Kind, Run, Setup};
 use crate::gpu::{BindEntry, Label};
@@ -46,7 +46,7 @@ use crate::pipeline::{KeyState, NO_SLOT};
 use crate::scene::handles::index_of;
 use crate::{Capacities, FrameContext, Status};
 
-use look::{Kept, Look, REMEMBERS, VIEW_WORDS};
+use look::{Look, REMEMBERS, VIEW_WORDS};
 
 /// The graph's names of what the kind makes: the views' blocks, the depth's levels, the light let through as traced and
 /// as filtered, and what the next frame remembers.

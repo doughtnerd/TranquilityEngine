@@ -36,9 +36,10 @@ const GEOMETRY_ALL: u64 = 0x4995_f789_bcaa_961d;
 /// the row's `ambient_masked`).
 /// Task D11c pinned both again: `lighting/screen.wgsl`, and the two lines of `colour.wgsl` that use it.
 /// Task D13b pinned both again: `lighting/captures.wgsl` reads the reflection probes and the probe volumes.
-const COLOUR_ALL: u64 = 0xf5cf_0aa0_262b_8fc5;
+/// Task D12a pinned both again: `lighting/volumes.wgsl` reads the volumetric fog where a stand-in was.
+const COLOUR_ALL: u64 = 0x0205_3456_0ebd_4d0d;
 /// The geometry and colour texts of [`code_variants`] with [`SCENE_CODE`] placed, in that order.
-const SCENE_WITH_CODE: u64 = 0xeb8c_24ca_4b06_669b;
+const SCENE_WITH_CODE: u64 = 0x7d4b_cb0b_eeaa_7eb9;
 /// Both casters' texts, the cascades' first, for every set of their names, each after its set (2 bytes, LE).
 ///
 /// Task D9s of milestone CM4 pinned this and [`CASTERS_WITH_CODE`] again (from `0xe1b4_68c4_2910_dc7d` and

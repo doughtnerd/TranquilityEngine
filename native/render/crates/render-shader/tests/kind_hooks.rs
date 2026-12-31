@@ -52,7 +52,8 @@ const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
 /// Task D11c pinned both again: `lighting/screen.wgsl` reads the occlusion and the contact shadows, and the colour
 /// pass lets both into the coat's light and the bounced one.
 /// Task D13b pinned both again: `lighting/captures.wgsl` reads the reflection probes and the probe volumes.
-const COLOUR_DIGEST: u64 = 0x42ba_4584_bc8a_c6dd;
+/// Task D12a pinned both again: `lighting/volumes.wgsl` reads the volumetric fog where a stand-in was.
+const COLOUR_DIGEST: u64 = 0xbc7c_33ac_630f_bb3d;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on
 /// the templates as they were before the slots** (seam S0h's base). The slots moved eleven markers under the
@@ -60,7 +61,7 @@ const COLOUR_DIGEST: u64 = 0x42ba_4584_bc8a_c6dd;
 /// and never are for a change that adds slots: they show that no line of code moved.
 const GEOMETRY_CODE_DIGEST: u64 = 0xc3f2_dbb8_98a7_e505;
 /// The same for the colour texts.
-const COLOUR_CODE_DIGEST: u64 = 0xedc2_fc79_79af_3b85;
+const COLOUR_CODE_DIGEST: u64 = 0x9288_f3aa_ae28_4505;
 
 fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
     let mut bytes = Vec::new();

@@ -95,6 +95,7 @@ pub mod captures;
 mod cascades;
 mod colour;
 pub mod environment;
+mod froxels;
 mod gbuffer;
 mod geometry;
 pub mod kinds;
@@ -151,6 +152,7 @@ pub struct PassesState {
     /// The contact shadows' channels, the last frame's until the next chooses.
     contact: kinds::contact_shadows::Channels,
     lighting: lighting::LightingState,
+    froxels: froxels::FroxelsState,
     colour: colour::ColourState,
     tonemap: tonemap::TonemapState,
     present: present::PresentState,
@@ -379,6 +381,7 @@ pub(crate) fn core_pipelines_with<'a, K: Kinds>(
         shapes: state.scene.shapes(),
         lighting: state.lighting.layout(),
         gbuffer: &state.gbuffer,
+        froxels: &state.froxels,
         colour: &state.colour,
         tonemap: &state.tonemap,
         present: &state.present,
@@ -407,7 +410,7 @@ pub(super) fn passes_after<K: Kinds>(
             total += kinds.passes_wanted(pass, graph, frame);
             total += match pass {
                 Pass::Gbuffer => gbuffer::passes_wanted(sets),
-                Pass::Colour => colour::passes_wanted(sets),
+                Pass::Colour => froxels::passes_wanted(frame, sets) + colour::passes_wanted(sets),
                 Pass::Tonemap => tonemap::passes_wanted(sets),
                 Pass::Present => present::passes_wanted(),
                 _ => 0,
@@ -488,6 +491,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
             state.captures.volumes(),
             lighting::Records::default(),
         ],
+        ..lighting::Given::default()
     };
     // D23: the frame's present surface and the present pass's layout on this device, and the graph's surface size
     // from that surface, before any pass declares.
@@ -534,18 +538,31 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
             Pass::Colour => {
                 // the lights, before the first pass that draws with them: the shadow passes filled their receivers in
                 // their own setups (they are earlier in `CORE_FRAME`), so the lights' maps are this frame's
+                let targets = scene::own_targets(frame, graph.surface_size());
+                // the fog is worked out before them, for a view's row says where its froxels are, and made after, for
+                // they light it (its particles: none yet, their systems' feed is a later milestone's)
+                froxels::plan(
+                    &mut state.froxels,
+                    state.scene.view_draws(),
+                    &targets,
+                    &[],
+                    graph,
+                    frame,
+                    pipelines,
+                );
                 lighting::setup(
                     &mut state.lighting,
                     state.scene.view_draws(),
-                    &scene::own_targets(frame, graph.surface_size()),
+                    &targets,
                     lighting::Maps {
                         suns: shadows::receiver(&state.shadows),
                         locals: &state.local_shadows,
                     },
-                    lights,
+                    lighting::Given { froxels: froxels::rows(&state.froxels), ..lights },
                     graph,
                     frame,
                 );
+                froxels::declare(&mut state.froxels, graph, frame);
                 colour::setup(&mut state.colour, &state.scene, graph, frame, pipelines)
             }
             Pass::Tonemap => tonemap::setup(&mut state.tonemap, graph, frame, pipelines),
@@ -590,6 +607,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         local_shadows,
         gbuffer,
         lighting,
+        froxels,
         colour,
         tonemap,
         present,
@@ -617,7 +635,14 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 Pass::Shadows => shadows::execute(shadows, &run, &mut context),
                 Pass::LocalShadows => local_shadows::execute(local_shadows, &run, &mut context),
                 Pass::Gbuffer => gbuffer::execute(gbuffer, scene, &run, &mut context),
-                Pass::Colour => colour::execute(colour, lighting, scene, &run, &mut context),
+                // the lights' lists, then what reads them
+                Pass::Colour => match lighting::execute(lighting, &run, &mut context) {
+                    Status::Ok => match froxels::execute(froxels, lighting, &run, &mut context) {
+                        Status::Ok => colour::execute(colour, lighting, scene, &run, &mut context),
+                        refused => refused,
+                    },
+                    refused => refused,
+                },
                 Pass::Tonemap => tonemap::execute(tonemap, &run, &mut context),
                 Pass::Present => present::execute(present, &mut context),
                 _ => Status::Ok,
@@ -792,7 +817,10 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
             Pass::LocalShadows => local_shadows::reserve(&mut state.local_shadows, capacities),
             Pass::Gbuffer => gbuffer::reserve(&mut state.gbuffer, capacities),
             Pass::Colour => match lighting::reserve(&mut state.lighting, capacities) {
-                Status::Ok => colour::reserve(&mut state.colour, capacities),
+                Status::Ok => match froxels::reserve(&mut state.froxels, capacities) {
+                    Status::Ok => colour::reserve(&mut state.colour, capacities),
+                    refused => refused,
+                },
                 refused => refused,
             },
             Pass::Tonemap => tonemap::reserve(&mut state.tonemap, capacities),

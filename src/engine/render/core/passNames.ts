@@ -66,6 +66,8 @@ export const PASS_NAMES: ReadonlyMap<number, string> = new Map<number, string>([
   [PASS_NAME_DECALS, "decals"],
   [PASS_NAME_AMBIENT_OCCLUSION, "ambientOcclusion"],
   [PASS_NAME_CONTACT_SHADOWS, "contactShadows"],
+  // the next id: the layout's next revision gives it its constant (`render-core/src/passes/froxels`, `PASS_NAME`)
+  [PASS_NAME_CONTACT_SHADOWS + 1, "volumetricFog"],
 ]);
 
 /** The name of pass name id `id`: a fixed or kind pass's, a shadow map's `shadow<i>`, else `pass <id>`. */
@@ -77,7 +79,7 @@ export function passNameLabel(id: number): string {
 }
 
 /**
- * The pipeline key ranges' names, by the key's high byte: `render_core::pipeline::keys::Pass::name`, ids 0 to 20 in
+ * The pipeline key ranges' names, by the key's high byte: `render_core::pipeline::keys::Pass::name`, ids 0 to 21 in
  * `keys.rs`' `PASSES` order. Mirrored by hand (the layout does not generate them); `passNames.test.ts` checks this
  * against the Rust file.
  */
@@ -103,6 +105,7 @@ export const KEY_RANGE_NAMES: readonly string[] = [
   "decals",
   "ambientOcclusion",
   "contactShadows",
+  "volumetricFog",
 ];
 
 /** The name of the host passes' key range (`KEY_RANGE_HOST`, layout revision 12): `keys.rs`' `HOST_RANGE_NAME`. */

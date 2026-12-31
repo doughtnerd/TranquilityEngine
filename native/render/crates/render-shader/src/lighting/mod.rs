@@ -126,6 +126,7 @@ pub enum BindingKind {
 pub mod stage {
     pub const VERTEX: u32 = 0x1;
     pub const FRAGMENT: u32 = 0x2;
+    pub const COMPUTE: u32 = 0x4;
 }
 
 /// One entry of group 3's layout.
@@ -143,7 +144,7 @@ pub const GROUP_LIGHTING_BINDINGS: usize = 20;
 const fn entry(binding: u32, kind: BindingKind) -> GroupEntry {
     GroupEntry {
         binding,
-        visibility: stage::FRAGMENT,
+        visibility: stage::FRAGMENT | stage::COMPUTE,
         kind,
     }
 }
@@ -152,7 +153,10 @@ const fn texture(binding: u32, texel: Texel, dimension: Dimension) -> GroupEntry
     entry(binding, BindingKind::Texture { texel, dimension })
 }
 
-/// Group 3's layout, by binding: the place of an entry is its binding. Only the fragment stage reads it.
+/// Group 3's layout, by binding: the place of an entry is its binding. The fragment stage reads it, and the fog's
+/// kernel, which lights the fog by the same functions ([`crate::fog`]). A stage's counts are each its own: of a compute
+/// stage's 16 sampled textures the group takes [`FRAME_TEXTURES`], of its 8 storage buffers 4, of its 12 uniform buffers
+/// 2 and of its 16 samplers 3, as of a fragment stage's (WebGPU's least limits).
 pub const GROUP_LIGHTING_ENTRIES: [GroupEntry; GROUP_LIGHTING_BINDINGS] = [
     entry(
         bind::LIGHTING,

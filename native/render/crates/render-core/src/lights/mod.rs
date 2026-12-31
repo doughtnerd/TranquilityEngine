@@ -765,6 +765,7 @@ pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
     }
     state.fog_first[0] = 0;
     let mut fog_at = 0usize;
+    let most = volumes::limit(settings.particle_quality);
     for v in 0..views {
         let chosen = volumes::select(
             &v_planes[v],
@@ -772,7 +773,7 @@ pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
             &state.fog_spheres[..nf],
             &state.fog_rows[..nf],
             &mut state.fog_keyed,
-            &mut state.fog_volumes[fog_at..fog_at + volumes::MAX_VOLUMES],
+            &mut state.fog_volumes[fog_at..fog_at + most],
         );
         fog_at += chosen;
         state.fog_first[v + 1] = fog_at as u32;

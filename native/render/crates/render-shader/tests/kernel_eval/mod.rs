@@ -11,6 +11,7 @@
 //! byte over 255), `mix` and `smoothstep` (as WGSL defines each). A fragment's two more: a texture read is answered by a function the test gives
 //! ([`Evaluator::textures`]), and a screen derivative is a fixed fraction of the value ([`SLOPE`]): one pixel has no
 //! neighbour, and what a test of a fragment asks is whether two texts read the same things and compute the same.
+//! A kernel's one more: what it stores in a 3D texture is kept for the test ([`Evaluator::stored`]).
 //! What neither does: an atomic that reads and writes (`atomicAdd`; a plain `atomicLoad` and
 //! `atomicStore` are memory), a barrier, a `switch`, a `discard` that is reached; and naga's evaluator refuses a
 //! result that is infinite or not a number, and `normalize` of a zero vector.
@@ -26,7 +27,7 @@ use naga::proc::{ConstantEvaluator, ExpressionKindTracker, Layouter, TypeResolut
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{
     ArraySize, BinaryOperator, Block, DerivativeAxis, Expression, Function, GlobalVariable, Handle, ImageClass,
-    ImageQuery, Literal, LocalVariable, MathFunction, Module, SampleLevel, Scalar, ScalarKind, Span, Statement, Type, TypeInner,
+    ImageDimension, ImageQuery, Literal, LocalVariable, MathFunction, Module, SampleLevel, Scalar, ScalarKind, Span, Statement, Type, TypeInner,
     VectorSize,
 };
 
@@ -56,6 +57,8 @@ type Texels = Rc<dyn Fn(&Read) -> [u32; 4]>;
 
 /// The size of level 0 of a texture, by its group and binding.
 type Sizes = Rc<dyn Fn(u32, u32) -> [u32; 2]>;
+/// The size of level 0 of a 3D texture, as [`Sizes`].
+type VolumeSizes = Rc<dyn Fn(u32, u32) -> [u32; 3]>;
 
 /// What a variable holds.
 #[derive(Clone, Debug)]
@@ -112,6 +115,8 @@ pub struct Evaluator {
     buffers: HashMap<Handle<GlobalVariable>, Vec<u32>>,
     texels: Option<Texels>,
     sizes: Option<Sizes>,
+    volume_sizes: Option<VolumeSizes>,
+    stored: Vec<([u32; 3], [u32; 4])>,
     locals: Vec<HashMap<Handle<LocalVariable>, Value>>,
 }
 
@@ -167,6 +172,8 @@ impl Evaluator {
             buffers: HashMap::new(),
             texels: None,
             sizes: None,
+            volume_sizes: None,
+            stored: Vec::new(),
             locals: Vec::new(),
         }
     }
@@ -199,6 +206,17 @@ impl Evaluator {
     /// Answers every `textureDimensions` of a 2D texture's level 0 from now on with `sizes`, asked by group and binding.
     pub fn texture_sizes(&mut self, sizes: impl Fn(u32, u32) -> [u32; 2] + 'static) {
         self.sizes = Some(Rc::new(sizes));
+    }
+
+    /// As [`Self::texture_sizes`], of a 3D texture.
+    pub fn volume_sizes(&mut self, sizes: impl Fn(u32, u32) -> [u32; 3] + 'static) {
+        self.volume_sizes = Some(Rc::new(sizes));
+    }
+
+    /// What the calls since the last asking stored in a 3D storage texture, in their order: each texel, and the words of
+    /// the value the text gave (the texture's format is not taken into account).
+    pub fn stored(&mut self) -> Vec<([u32; 3], [u32; 4])> {
+        std::mem::take(&mut self.stored)
     }
 
     /// The words the module's variable `name` takes ([`Self::bind`]); none when it declares no such variable.
@@ -549,6 +567,17 @@ impl Evaluator {
                     self.store(&place, value);
                     Flow::Next
                 }
+                Statement::ImageStore { coordinate, array_index: None, value, .. } => {
+                    let [at, value] = [*coordinate, *value].map(|of| {
+                        let value = self.value(call, of);
+                        let mut scalars = Vec::new();
+                        leaves(&self.value_of(value), &mut scalars);
+                        scalars.into_iter().map(word).collect::<Vec<_>>()
+                    });
+                    let at = at.try_into().expect("a texel of a 3D texture");
+                    self.stored.push((at, value.try_into().expect("four channels")));
+                    Flow::Next
+                }
                 Statement::Call { function, arguments, result } => {
                     let arguments = arguments.iter().map(|&argument| self.slot(call, argument)).collect();
                     let answer = self.run(source, &source.functions[*function], arguments);
@@ -761,7 +790,15 @@ impl Evaluator {
                 let Root::Buffer(variable) = self.place(call, image).root else {
                     panic!("a local texture");
                 };
-                let bound = self.source.global_variables[variable].binding.expect("a bound texture");
+                let texture = &self.source.global_variables[variable];
+                let bound = texture.binding.expect("a bound texture");
+                if let TypeInner::Image { dim: ImageDimension::D3, .. } = self.source.types[texture.ty].inner {
+                    let sizes = self.volume_sizes.as_ref().unwrap_or_else(|| panic!("the test gives no sizes: {bound:?}"));
+                    let size = sizes(bound.group, bound.binding);
+                    let ty = self.vector_type(VectorSize::Tri, Scalar::U32);
+                    let value = self.of_words(ty, &mut size.into_iter());
+                    return Slot::Value(self.expression_of(&value));
+                }
                 let sizes = Rc::clone(self.sizes.as_ref().unwrap_or_else(|| panic!("the test gives no sizes: {bound:?}")));
                 let ty = self.vector_type(VectorSize::Bi, Scalar::U32);
                 let value = self.of_words(ty, &mut sizes(bound.group, bound.binding).into_iter());
