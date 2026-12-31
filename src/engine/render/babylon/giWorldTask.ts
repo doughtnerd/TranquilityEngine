@@ -26,6 +26,8 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import type { World } from "../../core/World";
 import { FrameCommands, type GpuEncoder } from "../gpuKernels/commands";
 import type { DistanceField } from "../distanceField";
+import type { FieldInstanceDesc } from "../distanceField/instances";
+import { INSTANCE_SOURCE, NONE } from "../distanceField/layout";
 import { createGlobalIllumination, type GiDevice } from "../gi/create";
 import type { GiRules } from "../gi/giRules";
 import type { GiViewTexture, GlobalIllumination } from "../gi/index";
@@ -68,6 +70,10 @@ function frameCommands(engine: AbstractEngine, device: GiDevice): FrameCommands 
   }
   return c;
 }
+
+const IDENTITY: readonly number[] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+/** Nothing, in a box that holds the clipmaps wherever the eye is (the render origin keeps it within kilometres). */
+const EVERYWHERE: FieldInstanceDesc = { source: INSTANCE_SOURCE.NONE, localBox: [-1e6, -1e6, -1e6, 1e6, 1e6, 1e6], coverage: 0, flags: 0, material: NONE };
 
 /** One scene's GI, its feeds and what the frame wants of it. */
 class SceneGi {
@@ -225,7 +231,7 @@ class SceneGi {
       setGiLights(this.scene, null, null);
       return;
     }
-    this.gi = createGlobalIllumination(device, { rules, field, volumeTexture: (k, w, h, d) => this.volumeTexture(k, w, h, d), viewTexture: (w, h, label) => this.viewTexture(w, h, label) });
+    this.gi = createGlobalIllumination(device, { rules, field, remergeField: () => this.remergeField(), volumeTexture: (k, w, h, d) => this.volumeTexture(k, w, h, d), viewTexture: (w, h, label) => this.viewTexture(w, h, label) });
     if (!this.gi) return;
     this.inUse.gi = this.gi;
     this.inUse.rules = rules;
@@ -245,6 +251,16 @@ class SceneGi {
     setLightmapsInactive(this.scene, rules.bakedLightingInactive);
     // Without the probe-volume textures (a device that can't make them) the baked volumes stay.
     setProbeVolumeSource(this.scene, this.gi.probeVolumes.volumes.length ? (this.gi.probeVolumes as ProbeVolumeSource<BaseTexture>) : null);
+  }
+
+  /**
+   * Every brick of the field merged again (`GlobalIlluminationOptions.remergeField`): an instance that merges nothing,
+   * with a box over all the clipmaps, put in the field's table and taken out dirties them all, as any instance that
+   * comes or goes does its own. The table is read later in the same frame.
+   */
+  private remergeField(): void {
+    const table = sceneDistanceFieldFeed(this.scene)?.table;
+    if (table) table.remove(table.add(IDENTITY, EVERYWHERE));
   }
 
   /** A world-probe clipmap's probe-volume texture: `rgba16float` 3D, written by GI's publish, sampled by the readers. */

@@ -159,10 +159,13 @@ const answers: (GiRules | undefined)[] = [];
 /**
  * The rules for a tier's settings in `context`. On WebGL2 both read off and nothing runs. A scene set to `baked` turns
  * GI off (its lightmaps and baked probes stay); traced reflections need GI on. With GI off, 0783's many lights still get
- * a 128³ field without lighting. The answer is a frozen object shared by every caller with the same inputs.
+ * a 128³ field without lighting. The answer is a frozen object shared by every caller with the same inputs, and with
+ * GI on the same one whether many lights are on or not: nothing in it depends on them, and another object remakes GI
+ * (`giWorldTask.ts`).
  */
 export function giRules(globalIllumination: GiSetting, tracedReflections: GiSetting, context: GiContext): GiRules {
-  const index = ((SETTINGS.indexOf(globalIllumination) * 4 + SETTINGS.indexOf(tracedReflections)) * 2 + (context.webgpu ? 1 : 0)) * 4 + (context.manyLights ? 2 : 0) + (context.indirectLighting === "baked" ? 1 : 0);
+  const lit = globalIllumination !== "off" && context.webgpu && context.indirectLighting !== "baked";
+  const index = ((SETTINGS.indexOf(globalIllumination) * 4 + SETTINGS.indexOf(tracedReflections)) * 2 + (context.webgpu ? 1 : 0)) * 4 + (context.manyLights && !lit ? 2 : 0) + (context.indirectLighting === "baked" ? 1 : 0);
   return (answers[index] ??= compute(globalIllumination, tracedReflections, context));
 }
 
