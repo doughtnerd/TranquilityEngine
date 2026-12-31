@@ -12,6 +12,10 @@
 //! rule exactly. Doubles, as the TypeScript.
 //!
 //! **Two drawables a step** through the boxes ([`F2`]); the order between the boxes that hold a point is scalar.
+//!
+//! **The core's own frame chooses a pixel** (task D13b, ruling R164): [`Shown`] and [`Volume`] are a probe and a volume
+//! as `lighting/captures.wgsl` reads them, in the order it blends them in, which is the order above. The pick above
+//! stays the hybrid frame's.
 
 use super::f2::F2;
 use super::math;
@@ -108,4 +112,147 @@ pub fn pick_two(c: &[Candidate], a: ([f64; 3], u32), b: Option<([f64; 3], u32)>)
         }
     }
     (finish(c, best[0], pa), finish(c, best[1], pb))
+}
+
+/// The words of a probe's record and of a volume's (`CAPTURE_RECORD` in `lighting/captures.wgsl`, in `vec4u`s).
+pub const RECORD_WORDS: usize = 16;
+/// The volumes a frame reads at most (`probeVolume/selection.ts`' `PROBE_VOLUMES_PER_VIEW`).
+pub const VOLUMES_MOST: usize = 4;
+/// `PROBE_BOX_PROJECTION` of a probe's record.
+const BOX_PROJECTION: u32 = 1;
+
+/// `a` before `b`: the larger priority, then the smaller box, then the lower row.
+fn before(a: (i32, f32, u32), b: (i32, f32, u32)) -> core::cmp::Ordering {
+    (b.0.cmp(&a.0)).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2))
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// `v` turned by the unit quaternion `q`.
+fn turn(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let axis = [q[0], q[1], q[2]];
+    let once = cross(axis, v);
+    let twice = cross(axis, core::array::from_fn(|k| once[k] + q[3] * v[k]));
+    core::array::from_fn(|k| v[k] + 2.0 * twice[k])
+}
+
+/// A box somewhere.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Place {
+    pub centre: [f32; 3],
+    /// Half its size along its own axes.
+    pub extent: [f32; 3],
+    /// Its own axes to the world's, a unit quaternion.
+    pub rotation: [f32; 4],
+}
+
+impl Place {
+    /// Whether any of the box may be seen by a view of `planes` (`View.planes`: a point is inside where each is at least 0).
+    pub fn seen(&self, planes: &[f32; 24]) -> bool {
+        let axes: [[f32; 3]; 3] = core::array::from_fn(|axis| {
+            turn(self.rotation, core::array::from_fn(|k| if k == axis { self.extent[axis] } else { 0.0 }))
+        });
+        planes.as_chunks::<4>().0.iter().all(|&[x, y, z, w]| {
+            let normal = [x, y, z];
+            let reach: f32 = axes.iter().map(|&axis| dot(normal, axis).abs()).sum();
+            // (a view with no plane there, and a number that is none, sees it)
+            !(dot(normal, self.centre) + w + reach < 0.0)
+        })
+    }
+
+    fn size(&self) -> f32 {
+        let [x, y, z] = self.extent;
+        8.0 * x * y * z
+    }
+
+    /// The distance from `point` to the box along the world's axes, squared; 0 inside it.
+    fn from(&self, point: [f32; 3]) -> f32 {
+        (0..3)
+            .map(|k| ((point[k] - self.centre[k]).abs() - self.extent[k]).max(0.0))
+            .map(|out| out * out)
+            .sum()
+    }
+}
+
+/// A probe with a picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shown {
+    pub row: u32,
+    /// Its cube of the array, and the texels a face of it has.
+    pub slot: u32,
+    pub side: u32,
+    /// The array's level its cube begins at.
+    pub first_level: u32,
+    pub place: Place,
+    pub blend: f32,
+    pub intensity: f32,
+    pub priority: i32,
+    pub projected: bool,
+}
+
+impl Shown {
+    /// Puts `probes` in the order a pixel blends them in.
+    pub fn sort(probes: &mut [Shown]) {
+        let key = |probe: &Shown| (probe.priority, probe.place.size(), probe.row);
+        probes.sort_unstable_by(|a, b| before(key(a), key(b)));
+    }
+
+    /// Its record. `capturing` is the row of the view that draws a probe's face this frame plus one, 0 for none: that
+    /// view reads no probe.
+    pub fn record(&self, capturing: u32) -> [u32; RECORD_WORDS] {
+        let ([x, y, z], [a, b, c], [i, j, k, w]) = (self.place.centre, self.place.extent, self.place.rotation);
+        let mut out = [0; RECORD_WORDS];
+        let floats = [x, y, z, 0.0, a, b, c, self.blend.max(0.0), i, j, k, w, self.intensity.max(0.0), 0.0, 0.0, self.side as f32];
+        for (out, value) in out.iter_mut().zip(floats) {
+            *out = value.to_bits();
+        }
+        out[3] = self.slot;
+        out[13] = if self.projected { BOX_PROJECTION } else { 0 } | self.first_level << 8;
+        out[14] = capturing;
+        out
+    }
+}
+
+/// A volume of irradiance probes whose atlas is on the device. Its box stands along the world's axes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Volume {
+    pub row: u32,
+    pub place: Place,
+    pub blend: f32,
+    pub intensity: f32,
+    /// Metres off the surface a pixel is looked up.
+    pub bias: f32,
+    pub probes: [u32; 3],
+}
+
+impl Volume {
+    /// Which of `volumes` a frame of cameras at `eyes` reads: the [`VOLUMES_MOST`] nearest to any of them (ties to the
+    /// smaller, then the lower row), put first; how many. Those are then in the order a pixel blends them in, the
+    /// smallest first (`chooseProbeVolumes`).
+    pub fn choose(volumes: &mut [Volume], eyes: &[[f32; 3]]) -> usize {
+        let key = |volume: &Volume| (0, volume.place.size(), volume.row);
+        if volumes.len() > VOLUMES_MOST {
+            let far = |volume: &Volume| eyes.iter().map(|&eye| volume.place.from(eye)).fold(f32::INFINITY, f32::min);
+            volumes.sort_unstable_by(|a, b| far(a).total_cmp(&far(b)).then(before(key(a), key(b))));
+        }
+        let count = volumes.len().min(VOLUMES_MOST);
+        volumes[..count].sort_unstable_by(|a, b| before(key(a), key(b)));
+        count
+    }
+
+    /// Its record: it begins at slice `first` of a texture of `size` texels.
+    pub fn record(&self, first: u32, size: [u32; 3]) -> [u32; RECORD_WORDS] {
+        let (centre, extent) = (self.place.centre, self.place.extent);
+        let [x, y, z]: [f32; 3] = core::array::from_fn(|k| centre[k] - extent[k]);
+        let [a, b, c] = extent.map(|half| (2.0 * half).max(1e-6));
+        let [i, j, k] = self.probes.map(|count| count as f32);
+        let [u, v, w] = size.map(|side| 1.0 / side.max(1) as f32);
+        let floats = [x, y, z, self.blend.max(0.0), a, b, c, self.bias, i, j, k, self.intensity.max(0.0), 0.0, u, v, w];
+        let mut out = floats.map(f32::to_bits);
+        out[12] = first;
+        out
+    }
 }

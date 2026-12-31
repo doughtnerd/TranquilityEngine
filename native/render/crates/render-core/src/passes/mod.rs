@@ -91,6 +91,7 @@
 //! `triangles` are then the direct draws' alone. Stated counts are added, never checked: nothing on the CPU could.
 
 mod caster_draws;
+pub mod captures;
 mod cascades;
 mod colour;
 pub mod environment;
@@ -145,6 +146,8 @@ pub struct PassesState {
     local_shadows: local_shadows::LocalShadowsState,
     gbuffer: gbuffer::GbufferState,
     environment: environment::EnvironmentState,
+    /// The reflection probes' cubes and the probe volumes (task D13b).
+    captures: captures::CapturesState,
     /// The contact shadows' channels, the last frame's until the next chooses.
     contact: kinds::contact_shadows::Channels,
     lighting: lighting::LightingState,
@@ -176,6 +179,11 @@ impl PassesState {
     /// `Diagnostics.environment_settled` ([`environment::EnvironmentState::settled`]).
     pub fn environment_settled(&self) -> u32 {
         self.environment.settled()
+    }
+
+    /// `Diagnostics.probe_capture` ([`captures::CapturesState::answer`]).
+    pub fn probe_capture(&self) -> u32 {
+        self.captures.answer()
     }
 
     /// The engine's registry (seam S0h; [`kinds::Registry`], the first of [`kinds::BuiltIn`]): what the boundary
@@ -467,18 +475,26 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     // the environment's cube, filtered in encoders of its own before the frame's: no pass of the graph
     let environment = environment::EnvironmentInputs::of(&frame.settings);
     environment::prepare(&mut state.environment, &environment, gpu, device);
+    // the probes, whose cubes are filtered the same way
+    captures::prepare(&mut state.captures, frame, gpu, device);
     // before anything is declared: the kind that marches and the lights' records both read it
     state.contact = state.contact.next(frame);
     let lights = lighting::Given {
         sky: state.environment.sky(&environment),
         contact: state.contact,
-        ..lighting::Given::default()
+        captures: [
+            state.captures.probes(),
+            lighting::Records::default(),
+            state.captures.volumes(),
+            lighting::Records::default(),
+        ],
     };
     // D23: the frame's present surface and the present pass's layout on this device, and the graph's surface size
     // from that surface, before any pass declares.
     present::begin(&mut state.present, graph, device, surface);
     tonemap::begin(&mut state.tonemap, graph, gpu, device);
     graph::begin(graph, frame);
+    captures::declare(&state.captures, graph);
     let pipelines = &mut pipeline.pipelines;
     scene::plan(&mut state.scene, kinds, graph, frame);
     // each module's passes, and each kind's at each place, as the graph numbers them: what tells the dispatcher
@@ -538,6 +554,8 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         }
         *span = graph.since(mark);
     }
+    // of no module's span: the dispatcher copies it (`Who::Copy`)
+    captures::declare_face(&mut state.captures, &scene::own_targets(frame, graph.surface_size()), graph);
     let status = graph::compile(graph, frame, gpu, device);
     // the layouts the scene passes' new keys are described with; a refused one's pipelines fail and are counted
     scene::make_layouts(&mut state.scene, device);
@@ -557,6 +575,9 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         frame.shadow_plan.forget_all(); // as above
         return Status::Device;
     }
+    captures::fill(&mut state.captures, graph, gpu, device, &mut frame.results);
+    // (a draw whose pipeline is still being made is skipped: such a frame's face is drawn again)
+    let settled = pipeline.pipelines.stats()[0] == 0;
     let mut order = [PassId::NONE; graph::MAX_PASSES];
     let mut steps = [Step::default(); graph::MAX_PASSES];
     let count = schedule(graph, &spans, owners.as_slice(), &mut order, &mut steps);
@@ -572,6 +593,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         colour,
         tonemap,
         present,
+        captures,
         ..
     } = state;
     let mut context = CoreFrame {
@@ -613,6 +635,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     }
     context.frame.summary.draw_calls = context.drawn.calls;
     context.frame.summary.triangles = context.drawn.triangles;
+    captures::drawn(captures, first.is_ok() && settled);
     // F25b: of those calls, the indirect ones, for the diagnostics record (`Diagnostics.indirect_draws`)
     context.frame.results.drew(context.drawn.indirect_calls);
     first
@@ -756,6 +779,9 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
     }
     if status.is_ok() && !state.kinds.reserve(capacities) {
         status = Status::MemoryRefused;
+    }
+    if status.is_ok() {
+        status = captures::reserve(&mut state.captures, capacities);
     }
     for pass in CORE_FRAME {
         if !status.is_ok() {
