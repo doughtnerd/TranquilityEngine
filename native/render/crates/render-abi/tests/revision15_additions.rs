@@ -153,6 +153,9 @@ const FIELDS: &[(u32, &RecordDesc, &str, Scalar, u32, u32)] = &[
     (3, &FrameSettings::DESC, "many_lights", U8, 1, 253),
     (3, &FrameSettings::DESC, "reserved_bytes", U8, 1, 257),
     (3, &FrameSettings::DESC, "tier_flags", U16, 1, 258),
+    // the grid of volumetric fog, which was the wind's fourth number (D12b)
+    (3, &FrameSettings::DESC, "fog_wind", F32, 3, 192),
+    (3, &FrameSettings::DESC, "fog_grid", F32, 1, 204),
     // and four of the settings' reserved words
     (3, &FrameSettings::DESC, "environment_image", U32, 1, 344),
     (3, &FrameSettings::DESC, "environment_prefilter_version", U32, 1, 348),
@@ -710,5 +713,5 @@ fn a_host_that_says_nothing_writes_zeros() {
 fn a_module_of_revision_14_is_another_version() {
     assert_ne!(ABI_VERSION, REVISION_14);
     // the `ABI_VERSION` `layouts.md` names, which `layouts_doc.rs` compares
-    assert_eq!(ABI_VERSION, 0x7ec4_8c17);
+    assert_eq!(ABI_VERSION, 0x766c_a553);
 }

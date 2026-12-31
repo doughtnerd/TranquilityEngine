@@ -6,7 +6,7 @@ use crate::colour;
 use crate::compose::{compose as compose_text, ComposeError, Composed, Includes};
 
 /// The bytes of a view's block (`fog/view.wgsl`'s `View`).
-pub const VIEW_BYTES: usize = 400;
+pub const VIEW_BYTES: usize = 464;
 
 /// A module of the kernels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

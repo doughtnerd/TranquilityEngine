@@ -14,21 +14,6 @@ fn scattered_at(at: vec3i) -> vec4f {
     return textureLoad(fog, froxel_texel(vec3u(inside)), 0);
 }
 
-// Where in the frame before's grid (columns, rows, slices, and shares of them) the middle of froxel `at` was; -1 where
-// that was out of sight.
-fn place_before(at: vec3u) -> vec3f {
-    let clip = view.to_previous * vec4f(froxel_place(vec3f(at) + 0.5), 1.0);
-    if (clip.w <= 0.0) {
-        return vec3f(-1.0);
-    }
-    let across = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
-    let slice = froxel_slice(dot(clip, view.previous_depth), view.slicing);
-    if (any(across < vec2f(0.0)) || any(across > vec2f(1.0)) || slice < 0.0 || slice > f32(view.grid.z)) {
-        return vec3f(-1.0);
-    }
-    return vec3f(across * view.rect.zw / view.slicing.w, slice);
-}
-
 // Froxel `at`, with what it was: the frame before's fog there (Unreal's share of it, 0.9), held between the least and
 // the most of the froxel and its six neighbours now, so that a light put out leaves no trail.
 fn remembered(at: vec3u) -> vec4f {

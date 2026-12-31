@@ -30,7 +30,10 @@
 //! | 19 | [`Pass::AmbientOcclusion`] | `0x1300_0000..` | D11c (CM4), in `passes/kinds/occlusion.rs` |
 //! | 20 | [`Pass::ContactShadows`] | `0x1400_0000..` | D11c (CM4), in `passes/kinds/contact_shadows.rs` |
 //! | 21 | [`Pass::VolumetricFog`] | `0x1500_0000..` | D12a (CM4), in `passes/froxels/` |
-//! | 22 to 254 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a kind's file each; a kind registered from outside the table (a test's) takes a range by its number ([`key_in`], [`range_of`]) |
+//! | 22 | [`Pass::Fog`] | `0x1600_0000..` | D12b (CM4), in `passes/fog/` |
+//! | 23 | [`Pass::Sky`] | `0x1700_0000..` | D12b, in `passes/sky/` |
+//! | 24 | [`Pass::Clouds`] | `0x1800_0000..` | D12b, in `passes/sky/clouds/` |
+//! | 25 to 254 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a kind's file each; a kind registered from outside the table (a test's) takes a range by its number ([`key_in`], [`range_of`]) |
 //! | 255 | [`HOST_RANGE`], the host's passes | `0xff00_0000..` | the passes the host declares (`graph::spec::host`, `pass_declare`): sixteen keys a declaration, never used again. The layout names it too (`render_abi::tables::KEY_RANGE_HOST`), for the host's draw log |
 //!
 //! # The key of a draw, frozen for CM3 (seam S0c)
@@ -80,7 +83,7 @@ pub const LOCAL_BITS: u32 = 24;
 /// The mask of a key's own bits.
 pub const LOCAL_MASK: u32 = (1 << LOCAL_BITS) - 1;
 /// The first pass id no pass has: room for the passes after f1 (D1's pass kinds).
-pub const FIRST_FREE_ID: u8 = 22;
+pub const FIRST_FREE_ID: u8 = 25;
 /// The range of the passes the host declares (`graph::spec::host::HostPasses`): the last one, which no pass of the
 /// engine's and no kind takes (the free ids are [`FIRST_FREE_ID`] to 254). It is no variant of [`Pass`]: no module of
 /// the frame owns it, the host's table of passes answers for its keys. The layout's `KEY_RANGE_HOST`.
@@ -148,10 +151,16 @@ pub enum Pass {
     ContactShadows = 20,
     /// The volumetric fog's froxels (D12a; `PassKind::Volumetric`).
     VolumetricFog = 21,
+    /// The fog over the opaque surfaces and the sky (D12b; `PassKind::VolumetricApply`).
+    Fog = 22,
+    /// The sky behind the World, its tables and its bake (D12b; `PassKind::Render`).
+    Sky = 23,
+    /// The volumetric clouds (D12b; `PassKind::Render`).
+    Clouds = 24,
 }
 
 /// Every pass with a range, by id.
-pub const PASSES: [Pass; 22] = [
+pub const PASSES: [Pass; 25] = [
     Pass::Cascades,
     Pass::Gbuffer,
     Pass::Colour,
@@ -174,6 +183,9 @@ pub const PASSES: [Pass; 22] = [
     Pass::AmbientOcclusion,
     Pass::ContactShadows,
     Pass::VolumetricFog,
+    Pass::Fog,
+    Pass::Sky,
+    Pass::Clouds,
 ];
 
 impl Pass {
@@ -208,6 +220,9 @@ impl Pass {
             Pass::AmbientOcclusion => "ambientOcclusion",
             Pass::ContactShadows => "contactShadows",
             Pass::VolumetricFog => "volumetricFog",
+            Pass::Fog => "fog",
+            Pass::Sky => "sky",
+            Pass::Clouds => "clouds",
         }
     }
 
@@ -550,8 +565,9 @@ mod tests {
             ("shadows", "localShadows")
         );
         // seam S0c (CM3): the kinds' modules took 7 to 17; the decals (D15a, CM4) 18; D11c's two (CM4) 19 and 20;
-        // the volumetric fog (D12a, CM4) 21
-        assert_eq!(FIRST_FREE_ID, 22);
+        // the volumetric fog (D12a, CM4) 21; D12b's three (CM4) 22 to 24
+        assert_eq!(FIRST_FREE_ID, 25);
+        assert_eq!((Pass::Fog.id(), Pass::Sky.id(), Pass::Clouds.id()), (22, 23, 24));
         assert_eq!((Pass::VolumetricFog.id(), Pass::VolumetricFog.name()), (21, "volumetricFog"));
         assert_eq!((Pass::Decals.id(), Pass::Decals.name()), (18, "decals"));
         assert_eq!((Pass::AmbientOcclusion.id(), Pass::ContactShadows.id()), (19, 20));

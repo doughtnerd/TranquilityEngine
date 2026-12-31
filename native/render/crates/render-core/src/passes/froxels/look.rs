@@ -108,7 +108,10 @@ impl Look<'_> {
         floats(&drift(settings, [graph[12], graph[13], graph[14]], graph[9]));
         floats(&[graph[0], graph[1], graph[2], forward]);
         floats(&[0.0; 4]);
-        floats(&[ambient, f32::from(u8::from(media.particles.is_some())), 0.0, 0.0]);
+        let misses = grid::misses(settings.frame, blended);
+        let places = misses.map_or(1.0, |places| places.len() as f32);
+        floats(&[ambient, f32::from(u8::from(media.particles.is_some())), places, 0.0]);
+        misses.unwrap_or_default().iter().for_each(|place| floats(place));
         out[60..63].copy_from_slice(&now.grid.size);
         out[63] = now.grid.first;
         let [records, lists] = media.particles.unwrap_or_default();

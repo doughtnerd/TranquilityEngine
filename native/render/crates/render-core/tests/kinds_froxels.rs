@@ -104,7 +104,7 @@ impl World {
         let settings = &mut scene.host.settings;
         settings.flags |= frame_flags::LIGHTS;
         settings.fog_flags = fog_flags::VOLUMETRIC | fog_flags::TEMPORAL;
-        settings.fog_wind[3] = 2.0;
+        settings.fog_grid = 2.0;
         settings.volumetric_fog = [40.0, 0.3, 0.5, 0.0];
         settings.fog_albedo = [1.0, 1.0, 1.0, 10.0];
         settings.height_fog = [0.1, 0.0, 0.2, 0.0];
@@ -367,7 +367,7 @@ fn the_fog_is_made_after_the_shadow_maps_it_reads_and_before_the_first_lit_surfa
 fn a_tier_has_its_own_grid() {
     for (tier, size) in [(1.0, [40, 23, 64]), (2.0, [54, 30, 96]), (3.0, [80, 45, 128])] {
         let mut world = World::foggy(&[WHOLE]);
-        world.scene.host.settings.fog_wind[3] = tier;
+        world.scene.host.settings.fog_grid = tier;
         world.warm();
         let frame = world.frame();
         let fog = world.bound(frame.compute(WALK).dispatches[0].bind_groups[2], 0);

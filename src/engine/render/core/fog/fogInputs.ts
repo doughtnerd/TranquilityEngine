@@ -7,7 +7,7 @@
 import { FRAME_SETTINGS } from "../abi";
 
 /** Where each four of {@link FogInputs.fog} begin, in the record's order. */
-export const FOG_VALUE = { color: 0, distance: 4, height: 8, volumetric: 12, albedo: 16, wind: 20, light: 24 } as const;
+export const FOG_VALUE = { color: 0, distance: 4, height: 8, volumetric: 12, albedo: 16, wind: 20, grid: 23, light: 24 } as const;
 /** The numbers of {@link FogInputs.fog}. */
 export const FOG_VALUES = 28;
 
@@ -30,7 +30,7 @@ export function clearFog(inputs: FogInputs): void {
 }
 
 const F = FRAME_SETTINGS.fields;
-/** Each field's place in the record, by its place in {@link FogInputs.fog} over four. */
+/** Each four numbers' place in the record, by their place in {@link FogInputs.fog} over four (`fogGrid` stands behind `fogWind`'s three). */
 const OFFSETS = [F.fogColor, F.fogDistance, F.heightFog, F.volumetricFog, F.fogAlbedo, F.fogWind, F.fogLight].map((field) => field.offset);
 
 /** Writes `inputs` into the settings record at `at`. */

@@ -1,7 +1,7 @@
 // The light the fog scatters (CM4, task D12a): the first of its three kernels (Wronski 2014, "Volumetric fog: Unified,
 // compute shader based solution to atmospheric scattering"; Unreal's `VolumetricFog.usf`). A froxel's medium is the mean
-// of the points it is read at in its slice; it is lit once, by the lights a surface there would be lit by, through the
-// same functions (`lighting/`): the suns with their cascades, every local light of the cluster with its falloff, its
+// of the points it is read at in its slice; it is lit once (four times where the frame before did not have it, below), by
+// the lights a surface there would be lit by, through the same functions (`lighting/`): the suns with their cascades, every local light of the cluster with its falloff, its
 // cone, its profile, its cookie and its own shadow, and the ambient light. So a light has one definition.
 //
 //   scatter    rgb: the light scattered to the camera a metre; a: the light taken a metre
@@ -103,28 +103,46 @@ fn light_at(position: vec3f, pixel: vec2f, reach: f32) -> vec3f {
     return sum;
 }
 
+// The light that froxel `at` turns to the camera, lit at `inside` it: shares of its square and of its slice.
+fn light_in(at: vec3u, inside: vec3f) -> vec3f {
+    let lit = vec3f(at) + inside;
+    let position = froxel_world(lit);
+    let reach = max(distance(froxel_world(lit + vec3f(0.0, 0.0, 1.0)), position), 0.01);
+    return light_at(position, view.rect.xy + lit.xy * view.slicing.w, reach);
+}
+
 // What froxel `at` of the view's grid scatters to the camera, and what it takes, a metre.
 fn scattering(at: vec3u) -> vec4f {
     let froxel = vec3f(at);
-    let place = froxel.xy + view.turn.xy;
+    var turned_by = 0.0;
     var first = view.points.y;
     if (view.points.z != 0.0) {
-        first = fract(first + hash13(vec3f(froxel.xy, froxel.x + 7.0 * froxel.z)));
+        turned_by = hash13(vec3f(froxel.xy, froxel.x + 7.0 * froxel.z));
+        first = fract(first + turned_by);
     }
     let count = max(view.points.x, 1.0);
     var medium = vec4f(0.0);
     for (var i = 0.0; i < count; i += 1.0) {
-        medium += medium_at(froxel_world(vec3f(place, froxel.z + (i + first) / count)), at.xy);
+        medium += medium_at(froxel_world(vec3f(froxel.xy + view.turn.xy, froxel.z + (i + first) / count)), at.xy);
     }
     medium /= count;
     if (medium.w <= 1e-7) {
         return vec4f(0.0);
     }
-    let lit = vec3f(place, froxel.z + mix(0.5, first, view.points.w));
-    let position = froxel_world(lit);
-    let pixel = view.rect.xy + place * view.slicing.w;
-    let reach = max(distance(froxel_world(lit + 1.0), position), 0.01);
-    return vec4f(medium.rgb * light_at(position, pixel, reach), medium.w);
+    // One place a frame, for what is kept of the frames before is the mean of theirs. A froxel they did not have (a cut,
+    // the picture's edge as the camera turns) has none to smooth its one with, and would show a shadow's border in
+    // squares: it is lit at several now (Unreal's `r.VolumetricFog.HistoryMissSupersampleCount`, 4).
+    let places = u32(view.ambient.z);
+    if (places > 1u && (view.turn.z == 0.0 || place_before(at).x < 0.0)) {
+        var light = vec3f(0.0);
+        for (var i = 0u; i < places; i++) {
+            let inside = view.misses[i].xyz;
+            light += light_in(at, vec3f(inside.xy, fract(inside.z + turned_by)));
+        }
+        return vec4f(medium.rgb * light / f32(places), medium.w);
+    }
+    let inside = vec3f(view.turn.xy, mix(0.5, first, view.points.w));
+    return vec4f(medium.rgb * light_in(at, inside), medium.w);
 }
 
 @compute @workgroup_size(4, 4, 4)

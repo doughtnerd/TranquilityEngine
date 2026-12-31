@@ -20,7 +20,9 @@ revision 14 yet): `ABI_VERSION` `0x69e90505`; then to **layout revision 15** by 
 `ABI_VERSION` `0x8653244d`, by its task D13a (`Diagnostics.environment_settled`): `ABI_VERSION` `0xedce452b`,
 by its task D11c (the pass names `AMBIENT_OCCLUSION` and `CONTACT_SHADOWS`): `ABI_VERSION` `0xf2c332de`,
 by its seam S4 (the distance field's content): `ABI_VERSION` `0x2bd0406d`,
-and by its task D13b (`Diagnostics.probe_capture`): `ABI_VERSION` `0x7ec48c17`.
+by its task D13b (`Diagnostics.probe_capture`): `ABI_VERSION` `0x7ec48c17`,
+and by its task D12b (`FrameSettings.fog_grid`, which was `fog_wind`'s unused fourth number; the pass names
+`VOLUMETRIC_FOG`, `FOG`, `SKY` and `CLOUDS`): `ABI_VERSION` `0x766ca553`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -773,7 +775,8 @@ Opcode `0x2001`, 520 bytes (the 4-byte header included).
 | `height_fog` | f32×4 | 144 | 6 |
 | `volumetric_fog` | f32×4 | 160 | 6 |
 | `fog_albedo` | f32×4 | 176 | 6 |
-| `fog_wind` | f32×4 | 192 | 6 |
+| `fog_wind` | f32×3 | 192 | 6 |
+| `fog_grid` | f32 | 204 | 15 |
 | `environment` | f32×4 | 208 | 6 |
 | `lod_bias` | f64 | 224 | 7 |
 | `shadow_distance` | f64 | 232 | 7 |
@@ -2021,6 +2024,10 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `PASS_NAME_DECALS` | 91 | 15 |
 | `PASS_NAME_AMBIENT_OCCLUSION` | 92 | 15 |
 | `PASS_NAME_CONTACT_SHADOWS` | 93 | 15 |
+| `PASS_NAME_VOLUMETRIC_FOG` | 94 | 15 |
+| `PASS_NAME_FOG` | 95 | 15 |
+| `PASS_NAME_SKY` | 96 | 15 |
+| `PASS_NAME_CLOUDS` | 97 | 15 |
 | `SHADING_MODEL_DEFAULT` | 0 | 11 |
 | `SHADING_MODEL_UNLIT` | 1 | 11 |
 | `SHADING_MODEL_HAIR` | 2 | 11 |
@@ -5868,7 +5875,7 @@ Task D12a: `passes/froxels/`, `shaders/fog/`, `lighting/volumes.{rs,wgsl}`, the 
 | Field | What the host writes |
 |---|---|
 | `fog_flags::VOLUMETRIC` | The Fog asks for it **and** the tier has a grid |
-| `fog_wind[3]` | The tier's grid: 1 low, 2 medium, 3 high (unused in the layout; it takes a name at the next revision) |
+| `fog_grid` | The tier's grid: 1 low, 2 medium, 3 high (`fog_wind`'s fourth number until D12b named it) |
 | `height_fog[1]` | The base from the render origin |
 | `fog_light` | rgb 0; w: one less the main camera's `IndoorFog` share, for analytic fog only |
 | `fog_material` | 0 |

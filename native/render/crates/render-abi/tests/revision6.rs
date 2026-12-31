@@ -477,6 +477,8 @@ fn frame_settings_keep_their_size_and_the_fields_before() {
         ("volumetric_fog", 160),
         ("fog_albedo", 176),
         ("fog_wind", 192),
+        // revision 15 named its fourth number
+        ("fog_grid", 204),
         ("environment", 208),
         // revision 7 took 13 words from 224, where revision 6's reserved words began (revision7.rs)
         ("lod_bias", 224),

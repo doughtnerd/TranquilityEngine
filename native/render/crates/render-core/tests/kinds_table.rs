@@ -141,9 +141,10 @@ fn a_kinds_key_range_and_pass_name_are_its_modules_in_the_keys_table_and_in_the_
         names.push(kind.pass_name);
     }
     // and the other way: every range past the pass modules' and every pass name of the kinds' has its kind
-    // (the volumetric fog is part of the colour pass's module, not a kind: `passes/froxels`)
+    // (the volumetric fog, the fog and the sky with its clouds are lit by the colour pass's group, which a kind has not:
+    // `passes/froxels`, `passes/fog`, `passes/sky`)
     for pass in keys::PASSES {
-        if matches!(pass, Pass::Cascades | Pass::VolumetricFog) || CORE_FRAME.contains(&pass) {
+        if matches!(pass, Pass::Cascades | Pass::VolumetricFog | Pass::Fog | Pass::Sky | Pass::Clouds) || CORE_FRAME.contains(&pass) {
             continue;
         }
         assert!(ranges.contains(&pass.id()), "{}: a range no kind answers for", pass.name());
@@ -154,7 +155,7 @@ fn a_kinds_key_range_and_pass_name_are_its_modules_in_the_keys_table_and_in_the_
     assert_eq!(
         CONSTS
             .iter()
-            .filter(|held| held.name.starts_with("PASS_NAME_") && held.value >= pass_name::SKIN)
+            .filter(|held| held.name.starts_with("PASS_NAME_") && (pass_name::SKIN..pass_name::VOLUMETRIC_FOG).contains(&held.value))
             .count(),
         names.len(),
         "a pass name of the layout's past the kinds' last"

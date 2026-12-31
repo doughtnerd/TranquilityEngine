@@ -1,4 +1,4 @@
-record FRAME_SETTINGS 8193 1 520 65
+record FRAME_SETTINGS 8193 1 520 66
 field 0 frame 4 u32 1
 field 1 flags 8 u32 1
 field 2 dt 12 f32 1
@@ -28,54 +28,55 @@ field 25 fogDistance 128 f32 4
 field 26 heightFog 144 f32 4
 field 27 volumetricFog 160 f32 4
 field 28 fogAlbedo 176 f32 4
-field 29 fogWind 192 f32 4
-field 30 environment 208 f32 4
-field 31 lodBias 224 f64 1
-field 32 shadowDistance 232 f64 1
-field 33 overlayVertexCount 240 u32 1
-field 34 overlayRangeCount 244 u32 1
-field 35 occluderBudget 248 u32 1
-field 36 lodFirstLevel 252 u8 1
-field 37 manyLights 253 u8 1
-field 38 occlusionBuffer 254 u8 1
-field 39 occlusionViews 255 u8 1
-field 40 particleQuality 256 u8 1
-field 41 reservedBytes 257 u8 1
-field 42 tierFlags 258 u16 1
-field 43 fogLight 260 f32 4
-field 44 paletteBytes 276 u32 1
-field 45 shadowMapLog2 280 u8 1
-field 46 shadowCascades 281 u8 1
-field 47 cascadedLights 282 u8 1
-field 48 reservedShadow 283 u8 1
-field 49 cascadeLambda 284 f32 1
-field 50 cascadeBlend 288 f32 1
-field 51 shadowCasterThreshold 292 f32 1
-field 52 morphWeightCount 296 u32 1
-field 53 crowdAgentCount 300 u32 1
-field 54 terrainPatchCount 304 u32 1
-field 55 detailWind 308 f32 4
-field 56 detailPulse 324 f32 1
-field 57 textureAnisotropy 328 u32 1
-field 58 textureMipBias 332 f32 1
-field 59 fadeTime 336 f64 1
-field 60 environmentImage 344 u32 1
-field 61 environmentPrefilterVersion 348 u32 1
-field 62 cookieAtlasSize 352 u32 1
-field 63 frameRecordBytes 356 u32 1
-field 64 reserved 360 u32 39
-hash b8b21f85
+field 29 fogWind 192 f32 3
+field 30 fogGrid 204 f32 1
+field 31 environment 208 f32 4
+field 32 lodBias 224 f64 1
+field 33 shadowDistance 232 f64 1
+field 34 overlayVertexCount 240 u32 1
+field 35 overlayRangeCount 244 u32 1
+field 36 occluderBudget 248 u32 1
+field 37 lodFirstLevel 252 u8 1
+field 38 manyLights 253 u8 1
+field 39 occlusionBuffer 254 u8 1
+field 40 occlusionViews 255 u8 1
+field 41 particleQuality 256 u8 1
+field 42 reservedBytes 257 u8 1
+field 43 tierFlags 258 u16 1
+field 44 fogLight 260 f32 4
+field 45 paletteBytes 276 u32 1
+field 46 shadowMapLog2 280 u8 1
+field 47 shadowCascades 281 u8 1
+field 48 cascadedLights 282 u8 1
+field 49 reservedShadow 283 u8 1
+field 50 cascadeLambda 284 f32 1
+field 51 cascadeBlend 288 f32 1
+field 52 shadowCasterThreshold 292 f32 1
+field 53 morphWeightCount 296 u32 1
+field 54 crowdAgentCount 300 u32 1
+field 55 terrainPatchCount 304 u32 1
+field 56 detailWind 308 f32 4
+field 57 detailPulse 324 f32 1
+field 58 textureAnisotropy 328 u32 1
+field 59 textureMipBias 332 f32 1
+field 60 fadeTime 336 f64 1
+field 61 environmentImage 344 u32 1
+field 62 environmentPrefilterVersion 348 u32 1
+field 63 cookieAtlasSize 352 u32 1
+field 64 frameRecordBytes 356 u32 1
+field 65 reserved 360 u32 39
+hash 2fffbb16
 w 4 0 a5ac
-w 46 0 ee
+w 47 0 ee
 w 28 3 2b6b99c5
 w 2 0 4f4b00c1
 w 0 0 235d16ba
 w 4 0 71a3
-w 30 2 7d5bebbc
-w 41 0 77
-w 36 0 da
-w 16 0 95ec2dc7
-w 46 0 35
+w 30 0 7d5bebbc
+w 42 0 77
+w 36 0 ef26c3da
+w 17 0 95ec2dc7
+w 47 0 35
 w 17 0 26f65ac7
 end
 record CAPACITIES 8194 1 148 36

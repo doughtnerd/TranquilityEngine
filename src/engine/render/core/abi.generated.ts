@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x7ec48c17;
+export const ABI_VERSION = 0x766ca553;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -762,6 +762,18 @@ export const PASS_NAME_AMBIENT_OCCLUSION = 92;
 
 /** Revision 15. The contact shadows' march (`core / contactShadows`). */
 export const PASS_NAME_CONTACT_SHADOWS = 93;
+
+/** Revision 15. The volumetric fog's froxels (`core / volumetricFog`). */
+export const PASS_NAME_VOLUMETRIC_FOG = 94;
+
+/** Revision 15. The fog over the opaque surfaces and the sky (`core / fog`). */
+export const PASS_NAME_FOG = 95;
+
+/** Revision 15. The sky, its tables and its bake (`core / sky`). */
+export const PASS_NAME_SKY = 96;
+
+/** Revision 15. The volumetric clouds: noise, march and shadow (`core / clouds`). */
+export const PASS_NAME_CLOUDS = 97;
 
 /** Revision 11. `Material.shading_model`: the built-in surface. */
 export const SHADING_MODEL_DEFAULT = 0;
@@ -2091,8 +2103,13 @@ export const FRAME_SETTINGS = {
     volumetricFog: { offset: 160, type: "f32", lanes: 4 },
     /** Revision 6. Volumetric fog's albedo (rgb, 0 to 1); w: its noise's patch size in metres. */
     fogAlbedo: { offset: 176, type: "f32", lanes: 4 },
-    /** Revision 6. How volumetric fog's noise drifts: x, y, z in metres a second; w unused. */
-    fogWind: { offset: 192, type: "f32", lanes: 4 },
+    /** Revision 6. How volumetric fog's noise drifts: x, y, z in metres a second. */
+    fogWind: { offset: 192, type: "f32", lanes: 3 },
+    /**
+     * Revision 15 (it was `fog_wind`'s unused w). The grid the quality tier gives volumetric fog
+     * (`Graphics.tier.volumetricFog`): 1 low, 2 medium, 3 high; 0: none. Read with `fog_flags::VOLUMETRIC`.
+     */
+    fogGrid: { offset: 204, type: "f32", lanes: 1 },
     /**
      * Revision 6. The environment: its light's intensity, the skybox's intensity, the skybox's blur (0 to 1),
      * and its rotation about +Y in radians.

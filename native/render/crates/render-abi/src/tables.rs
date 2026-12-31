@@ -1651,6 +1651,14 @@ pub mod pass_name {
     pub const AMBIENT_OCCLUSION: u32 = 92;
     /// Revision 15. The contact shadows' march (task D11c): `contactShadows`.
     pub const CONTACT_SHADOWS: u32 = 93;
+    /// Revision 15. The volumetric fog's froxels (task D12a): `volumetricFog`.
+    pub const VOLUMETRIC_FOG: u32 = 94;
+    /// Revision 15. The fog over the opaque surfaces and the sky (task D12b, ruling R165): `fog`.
+    pub const FOG: u32 = 95;
+    /// Revision 15. The sky behind the World, its tables and its bake (task D12b): `sky`.
+    pub const SKY: u32 = 96;
+    /// Revision 15. The volumetric clouds: their noise, their march and their shadow on the sun (task D12b): `clouds`.
+    pub const CLOUDS: u32 = 97;
 }
 
 /// Revision 11. Values of `Material.shading_model` (task D18′): the engine's shading models in
@@ -3394,8 +3402,11 @@ wire_record! {
         volumetric_fog: [f32; 4],
         /// Revision 6. Volumetric fog's albedo (rgb, 0 to 1); w: its noise's patch size in metres.
         fog_albedo: [f32; 4],
-        /// Revision 6. How volumetric fog's noise drifts: x, y, z in metres a second; w unused.
-        fog_wind: [f32; 4],
+        /// Revision 6. How volumetric fog's noise drifts: x, y, z in metres a second.
+        fog_wind: [f32; 3],
+        /// Revision 15 (it was `fog_wind`'s unused w). The grid the quality tier gives volumetric fog
+        /// (`Graphics.tier.volumetricFog`): 1 low, 2 medium, 3 high; 0: none. Read with `fog_flags::VOLUMETRIC`.
+        fog_grid: f32,
         /// Revision 6. The environment: its light's intensity, the skybox's intensity, the skybox's blur (0 to 1),
         /// and its rotation about +Y in radians.
         environment: [f32; 4],
@@ -5483,6 +5494,10 @@ pub const CONSTS: &[Const] = &[
     Const { name: "PASS_NAME_DECALS", value: pass_name::DECALS, doc: "Revision 15. The decals' DBuffer, its resolve and the patched targets (`core / decals`)." },
     Const { name: "PASS_NAME_AMBIENT_OCCLUSION", value: pass_name::AMBIENT_OCCLUSION, doc: "Revision 15. The ambient occlusion before the opaque pass (`core / ambientOcclusion`)." },
     Const { name: "PASS_NAME_CONTACT_SHADOWS", value: pass_name::CONTACT_SHADOWS, doc: "Revision 15. The contact shadows' march (`core / contactShadows`)." },
+    Const { name: "PASS_NAME_VOLUMETRIC_FOG", value: pass_name::VOLUMETRIC_FOG, doc: "Revision 15. The volumetric fog's froxels (`core / volumetricFog`)." },
+    Const { name: "PASS_NAME_FOG", value: pass_name::FOG, doc: "Revision 15. The fog over the opaque surfaces and the sky (`core / fog`)." },
+    Const { name: "PASS_NAME_SKY", value: pass_name::SKY, doc: "Revision 15. The sky, its tables and its bake (`core / sky`)." },
+    Const { name: "PASS_NAME_CLOUDS", value: pass_name::CLOUDS, doc: "Revision 15. The volumetric clouds: noise, march and shadow (`core / clouds`)." },
     Const { name: "SHADING_MODEL_DEFAULT", value: shading_model::DEFAULT as u32, doc: "Revision 11. `Material.shading_model`: the built-in surface." },
     Const { name: "SHADING_MODEL_UNLIT", value: shading_model::UNLIT as u32, doc: "Revision 11. `Material.shading_model`: unlit." },
     Const { name: "SHADING_MODEL_HAIR", value: shading_model::HAIR as u32, doc: "Revision 11. `Material.shading_model`: hair." },

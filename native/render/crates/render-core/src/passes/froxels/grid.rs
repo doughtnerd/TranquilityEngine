@@ -19,7 +19,7 @@ pub struct Quality {
     pub slices: u32,
 }
 
-/// The froxels of the tier's volumetric fog: 1 low, 2 medium, 3 high (`FrameSettings.fog_wind`'s w). Any other
+/// The froxels of the tier's volumetric fog: 1 low, 2 medium, 3 high (`FrameSettings.fog_grid`). Any other
 /// number is the high tier's: Unreal's own grid.
 pub fn quality(tier: f32) -> Quality {
     let (pixels, slices) = match tier as i32 {
@@ -142,6 +142,18 @@ pub fn points(sampling: Sampling, frame: u32, blended: bool) -> [f32; 4] {
     ]
 }
 
+/// Where a froxel that the frame before did not have is lit in frame `frame`: in its column where the frames before
+/// would have lit it, and one after another through its slice. None where no frames are blended: every frame lights a
+/// froxel at the same place, and one more would not be what the next has.
+pub fn misses(frame: u32, blended: bool) -> Option<[[f32; 4]; 4]> {
+    blended.then(|| {
+        core::array::from_fn(|at| {
+            let [x, y] = place(frame.wrapping_sub(at as u32), true);
+            [x, y, (at as f32 + 0.5) / 4.0, 0.0]
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     //! The cases of `src/engine/tests/volumetricGrid.test.ts` that are the core's.
@@ -234,6 +246,18 @@ mod tests {
         }
         assert_eq!(place(1003, true), steps[3]);
         assert_eq!(place(5, false), [0.5; 2]);
+    }
+
+    #[test]
+    fn a_froxel_that_is_new_is_lit_at_four_places_the_frames_before_would_have_had() {
+        assert_eq!(misses(5, false), None);
+        for frame in [0, 5, u32::MAX] {
+            let places = misses(frame, true).unwrap();
+            for (at, [x, y, z, _]) in places.into_iter().enumerate() {
+                assert_eq!([x, y], place(frame.wrapping_sub(at as u32), true));
+                assert_eq!(z * 8.0, [1.0, 3.0, 5.0, 7.0][at]);
+            }
+        }
     }
 
     #[test]
