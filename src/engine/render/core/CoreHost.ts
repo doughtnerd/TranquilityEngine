@@ -104,6 +104,7 @@ import {
   TABLE_TERRAIN_DETAIL,
   WIRE_HEADER,
   type TableViews,
+  TIER_FLAGS,
 } from "./abi";
 import { CoreMemory, ROW_TABLE_IDS, type CoreBuild, type CoreCalls, type CoreDevice, type CoreTable, type RowTableId } from "./CoreMemory";
 import { coreReport, PLAN_STAGES, type CoreReport } from "./coreReport";
@@ -894,7 +895,8 @@ export class CoreHost {
     // The core frame ignores the hybrid switches (ADR 0834 decision 6): its own flag comes with layout revision 8 (C16).
     const hybrid = !this.wholeFrame;
     if (hybrid && renderCoreSwitches.extraction) flags |= FRAME_FLAGS.EXTRACTION;
-    if (hybrid && renderCoreSwitches.casterFeed) flags |= FRAME_FLAGS.CASTER_FEED;
+    // (the whole frame's virtual shadow maps draw what the casters stage lists: `passes/virtual_shadows/casters.rs`)
+    if (hybrid ? renderCoreSwitches.casterFeed : ((settings.tierFlags ?? 0) & TIER_FLAGS.VIRTUAL_SHADOWS) !== 0) flags |= FRAME_FLAGS.CASTER_FEED;
     if (hybrid && renderCoreSwitches.cascades) flags |= FRAME_FLAGS.CASCADES;
     if (this.wholeFrame) flags |= FRAME_FLAGS.CORE_FRAME;
     // The stages the feeds asked for since the last beginFrame: theirs to read while extraction is on (ADR 0829).
