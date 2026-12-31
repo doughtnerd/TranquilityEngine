@@ -59,6 +59,7 @@ fn the_tests_of_planes_size_and_error_answer_what_the_twins_do() {
             "error_pixels",
             "imperceptible",
             "in_planes",
+            "local_distance",
             "metres",
             "to_world",
             "wants_finer"
@@ -86,6 +87,14 @@ fn the_test_against_the_pyramid_answers_what_the_twins_does() {
         ]
     );
     assert!(asked["occluded"] >= 300, "{asked:?}");
+}
+
+#[test]
+fn a_view_takes_the_instances_the_twin_says_it_does() {
+    let vectors = vectors!("clusters_takes.txt");
+    let asked = agree(&[RECORDS, TESTS, WALK].concat(), &vectors, exact);
+    assert_eq!(functions(&asked), ["takes"]);
+    assert_eq!(asked["takes"], 384);
 }
 
 #[test]
@@ -127,7 +136,11 @@ fn the_pyramids_levels_above_the_first_are_the_twins() {
 #[test]
 fn a_corner_is_pulled_as_the_twin_pulls_it() {
     let vectors = vectors!("clusters_pull.txt");
-    for (which, defines) in [("plain", &[][..]), ("coloured", &[Define::on("VERTEX_COLOR")][..])] {
+    for (which, defines) in [
+        ("plain", &[][..]),
+        ("coloured", &[Define::on("VERTEX_COLOR")][..]),
+        ("lightmapped", &[Define::on("UV2")][..]),
+    ] {
         let text = compose("clusters_pull.wgsl", PULL, defines, &render_shader::NoIncludes)
             .unwrap_or_else(|e| panic!("{e}"))
             .into_text();

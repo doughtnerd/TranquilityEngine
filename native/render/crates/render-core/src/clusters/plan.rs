@@ -14,28 +14,36 @@
 //!   late phase after every view's ([`Plan::late_first_bin`]).
 //! - **A view's two phases** (task D8b″) are two blocks ([`Plan::view`]): the early one tests the pyramid the
 //!   frame before drew, the late one this frame's, each where the caller says the view's pyramid is.
-//! - **The shadow views and their bins** (task D8b4) are [`Plan::shadows`] ([`super::shadow`]): a view a cascade
-//!   pass row flagged `CLUSTERS`, and a shadow bin for every surface that casts, in the bin map's second column.
-//!   An instance casts, and is a mover or not, as the casters stage says of its drawable
-//!   (`casters::CastersOut::cluster_caster`): its record's `INSTANCE_CASTS` and `INSTANCE_MOVING`.
+//! - **A lightmapped bin** (K12, task K49): a renderer with a place in its scene's bake draws from a batch that names
+//!   an atlas, which a draw binds as its own two textures. So its surfaces' bins are an atlas's too: a material and a
+//!   winding have a bin for each atlas their instances name, and one for the instances that name none, chained from the
+//!   first ([`Plan::bin_for`]). The rectangle is the instance's (`INSTANCE_SCALE_OFFSET`), the second UV set the
+//!   pages' (`STREAM_LIGHTMAP_UV`). A shadow bin is no atlas's: a caster reads none.
+//! - **The shadow views and their bins** (tasks D8b4 and K49) are [`Plan::shadows`] ([`super::shadow`]): a view a
+//!   cascade's or a local light's pass row flagged `CLUSTERS`, and a shadow bin for every surface that casts, in the
+//!   bin map's second column.
+//!   An instance casts, and is a mover or not by the cascades' rule and by the local maps', as the casters stage says
+//!   of its drawable (`casters::CastersOut::cluster_caster`): its record's `INSTANCE_CASTS`, `INSTANCE_MOVING` and
+//!   `INSTANCE_LOCAL_MOVING`. An HLOD proxy's record has its block's caster texel (`INSTANCE_CASTER_TEXEL`), under
+//!   which it is in no cascade, as the plain proxies are not.
 //!
-//! - **A bin to come** (FX35, the end of the register's K57; [`Plan::ahead`], [`Shadows::ahead`]) is the bin a
-//!   drawable that is live but not `CLUSTERED` yet, or not visible yet (FX36: a renderer disabled, pooled, spawned
-//!   hidden; flagged or not, as a component's pipelines are made when it is registered, seen or not), would draw in
-//!   once it is both: its level 0 batch's mesh
-//!   names a live cluster model already (the host writes `Mesh.cluster_model` with the model's row, shown or not,
-//!   and flags the drawable only once the core has settled, shown or not). The early kind gives each cluster view
-//!   a record of it that draws nothing, so the passes ask for its pipelines (`clusters_early.rs`, "The kernels are
-//!   asked for ahead"), and the frame that flags the drawable, or first shows a flagged one, draws its clusters at
-//!   once. **Its shadow bin is asked for only in a frame that draws a cascade** (the shadow pass keys a bin by a
-//!   cascade row's view, and cached layers have none): a row hidden where nothing makes the cascades draw has its
-//!   caster bin's pipeline asked for in the frame that shows it, which draws them. A bin is keyed by its material, its winding
-//!   and what its meshes carry ([`Bin::coloured`], [`Bin::tangents`]: of every instance in it), so what is to come
-//!   is every key that some of the meshes of the material and winding make of it, **the frame's own instances among
-//!   them** (FX37): each mesh's own, which a bin is keyed as once the others of it went, and what they carry
-//!   together. Whichever of them comes or goes, the bin's next key was asked for. There is no limit to them but the
-//!   materials there are ([`Plan::ahead`] makes them as they are read). A row drawn plain for good though its mesh
-//!   names a model (another renderer's of the same mesh) has none ([`never_clustered`]).
+//! - **A bin to come** (FX35, the end of the register's K57; [`Plan::ahead`], [`Shadows::ahead`]) is the bin a drawable
+//!   that is live but not `CLUSTERED` yet, or not visible yet (FX36: a renderer disabled, pooled, spawned hidden;
+//!   flagged or not, as a component's pipelines are made when it is registered, seen or not), would draw in once it is
+//!   both: its level 0 batch's mesh names a live cluster model already (the host writes `Mesh.cluster_model` with the
+//!   model's row, shown or not, and flags the drawable only once the core has settled, shown or not). The early kind
+//!   gives each cluster view a record of it that draws nothing, so the passes ask for its pipelines
+//!   (`clusters_early.rs`, "The kernels are asked for ahead"), and the frame that flags the drawable, or first shows a
+//!   flagged one, draws its clusters at once. **Its shadow bin is asked for only in a frame that draws a shadow map**
+//!   (the shadow passes key a bin by a row's view, and kept maps have none): a row hidden where nothing makes a map
+//!   draw has its caster bin's pipeline asked for in the frame that shows it, which draws them. A bin is keyed by its
+//!   material, its winding, whether it is lightmapped ([`Bin::lightmapped`]; not by which atlas) and what its meshes
+//!   carry ([`Bin::coloured`], [`Bin::tangents`]: of every instance in it), so what is to come is every key that some
+//!   of the meshes of the material and winding make of it, **the frame's own instances among them** (FX37): each mesh's
+//!   own, which a bin is keyed as once the others of it went, and what they carry together. Whichever of them comes or
+//!   goes, the bin's next key was asked for. There is no limit to them but the materials there are ([`Plan::ahead`]
+//!   makes them as they are read). A row drawn plain for good though its mesh names a model (another renderer's of the
+//!   same mesh) has none ([`never_clustered`]).
 //!
 //! Allocates in [`Plan::reserve`] alone. The drawable scan is a plain loop over the flags column (one test a row,
 //! and for a row that is live its batch's mesh, to know a bin to come); it is not yet on the SIMD path.
@@ -46,7 +54,7 @@ use render_abi::tables::{
     batch_flags, cluster_model_flags, drawable_flags, material_surface, mesh_streams, mesh_vertex_layout, pass_flags, pass_kind,
     surface_flags,
 };
-use render_abi::{Batch, Capacities, ClusterModel, Drawable, Material, Mesh, Pass, View};
+use render_abi::{Batch, Capacities, ClusterModel, Drawable, Material, Mesh, Pass, StaticBlock, View};
 
 use super::layout::*;
 use super::shadow::{self, Shadows};
@@ -87,14 +95,35 @@ pub const PIXEL_ERROR_MOST: f32 = 64.0;
 /// a mesh that has them (an instance of one that has none pulls white: what its own draw would show). `tangents`: one
 /// of the bin's instances is of a mesh that has tangents, as a mesh's range says of its own (the review's K18: its
 /// pages store them, and the pull hands them over; an instance of a mesh that has none pulls a zero tangent, and is
-/// shaded in the derivatives' frame as its own draw would be).
+/// shaded in the derivatives' frame as its own draw would be). `lightmapped`: its instances are of batches with a
+/// place in a bake and of meshes with a second UV set, which a mesh's range is lightmapped by; `lightmap` their atlas's
+/// row, and `batch` one of the batches, which the atlas's textures are found by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Bin {
     pub material: u32,
     pub mirrored: bool,
     pub coloured: bool,
     pub tangents: bool,
+    pub lightmapped: bool,
+    pub lightmap: u32,
+    pub batch: u32,
     pub flags: u32,
+}
+
+/// What an instance's surfaces are told apart by beside their materials: its winding, whether its mesh has colours and
+/// tangents, its batch, and whether that is lightmapped.
+#[derive(Clone, Copy, Debug)]
+struct Look {
+    mirrored: bool,
+    coloured: bool,
+    tangents: bool,
+    lightmapped: bool,
+    batch: u32,
+}
+
+/// The bit of `ahead_of` for a key: what of a bin's meshes and batches is in its variant.
+fn carried(coloured: bool, tangents: bool, lightmapped: bool) -> u32 {
+    1 << (u32::from(coloured) | u32::from(tangents) << 1 | u32::from(lightmapped) << 2)
 }
 
 /// A view's pyramid, as a phase of its cull tests it (`passes/kinds/pyramid.rs`' contract): the size of the depth
@@ -146,10 +175,12 @@ pub struct Plan {
     bins: Vec<Bin>,
     /// The bin map ([`BIN_MAP_WORDS`] words an entry).
     bin_map: Vec<u32>,
-    /// By material row and winding: the frame it was last given a bin in (plus 1), and the bin.
+    /// By material row and winding: the frame it was last given a bin in (plus 1), and the first bin. And by bin: the
+    /// next of its material and winding, another atlas's ([`NONE`]: the last).
     bin_of: Vec<[u32; 2]>,
+    next_bin: Vec<u32>,
     /// By material row and winding: the frame a mesh with it was last seen (plus 1), drawn by its clusters or to be;
-    /// and a bit `coloured | tangents << 1` for what each such mesh carries, then for each key to come
+    /// and a bit ([`carried`]) for what each such mesh carries, then for each key to come
     /// ([`Self::bins_to_come`]).
     ahead_of: Vec<[u32; 2]>,
     /// The frame's entries of `ahead_of`, in the order they were found: room for every one there is.
@@ -172,6 +203,7 @@ struct Columns<'a> {
     batch_mesh: &'a [u32],
     batch_material: &'a [u32],
     batch_material_count: &'a [u16],
+    batch_lightmap: &'a [u32],
     mesh_model: &'a [u32],
     mesh_layout: &'a [u16],
     mesh_streams: &'a [u16],
@@ -204,6 +236,7 @@ impl Plan {
         grow(&mut self.rows, instances, false)
             && grow(&mut self.first_bin, instances, false)
             && grow(&mut self.bins, BINS_A_FRAME as usize, false)
+            && grow(&mut self.next_bin, BINS_A_FRAME as usize, false)
             // eight surfaces an instance on average; an instance whose entries do not fit is left out and counted
             && grow(&mut self.bin_map, instances * 8 * BIN_MAP_WORDS, false)
             && grow(&mut self.bin_of, materials * 2, true)
@@ -246,14 +279,15 @@ impl Plan {
     pub fn ahead(&self) -> impl Iterator<Item = Bin> + '_ {
         self.ahead_seen.iter().flat_map(move |&key| {
             let keyed = self.ahead_of[key as usize][1];
-            (0..4u32)
+            (0..8u32)
                 .filter(move |carried| keyed & 1 << carried != 0)
                 .map(move |carried| Bin {
                     material: key / 2,
                     mirrored: key & 1 != 0,
                     coloured: carried & 1 != 0,
                     tangents: carried & 2 != 0,
-                    flags: 0,
+                    lightmapped: carried & 4 != 0,
+                    ..Bin::default()
                 })
         })
     }
@@ -308,6 +342,7 @@ impl Plan {
         self.rows.clear();
         self.first_bin.clear();
         self.bins.clear();
+        self.next_bin.clear();
         self.bin_map.clear();
         self.ahead_seen.clear();
         self.shadows.begin();
@@ -345,6 +380,7 @@ impl Plan {
                     batch_mesh: batches.column(Batch::mesh),
                     batch_material: batches.column(Batch::material),
                     batch_material_count: batches.column(Batch::material_count),
+                    batch_lightmap: batches.column(Batch::lightmap),
                     mesh_model: meshes.column(Mesh::cluster_model),
                     mesh_layout: meshes.column(Mesh::vertex_layout),
                     mesh_streams: meshes.column(Mesh::streams),
@@ -441,12 +477,7 @@ impl Plan {
                 self.instances_left_out += 1;
                 continue;
             }
-            // its matrix's to say, as for a mesh's range: no host writes `drawable_flags::MIRRORED`
-            let mirrored = c.world.get(row).is_some_and(mirrors);
-            // the colours are in the layout or in a stream, as for a mesh's range
-            let coloured = mesh_vertex_layout::has_color(c.mesh_layout[mesh])
-                || c.mesh_streams[mesh] & mesh_streams::COLOR != 0;
-            let tangents = c.mesh_streams[mesh] & mesh_streams::TANGENT != 0;
+            let look = look_of(c, row, batch, mesh);
             let base = index_of(c.batch_material[batch]);
             let count = usize::from(c.batch_material_count[batch]).max(1);
             // an instance that casts nothing through its clusters has no shadow bin: a frame none casts in has no
@@ -456,16 +487,15 @@ impl Plan {
             self.first_bin.push((self.bin_map.len() / BIN_MAP_WORDS) as u32);
             for surface in 0..surfaces {
                 let material = material_of(c, base, count, surface);
-                let bin = self.bin_for(c, material, mirrored, serial);
+                let bin = self.bin_for(c, material, &look, serial);
                 if let Some(bin) = self.bins.get_mut(bin as usize) {
-                    let coloured = coloured && reads_colours(c, material);
-                    bin.tangents |= tangents;
-                    bin.coloured |= coloured;
-                    self.carries(material, mirrored, coloured, tangents, serial);
+                    bin.tangents |= look.tangents;
+                    bin.coloured |= look.coloured && reads_colours(c, material);
+                    self.carries(c, material, &look, serial);
                 }
                 // the surface's bin in a shadow view: one for what casts as a mesh of the material would
                 let casts = if caster {
-                    self.shadows.bin_for(&c.casting, material, mirrored, serial)
+                    self.shadows.bin_for(&c.casting, material, look.mirrored, serial)
                 } else {
                     NONE
                 };
@@ -492,10 +522,7 @@ impl Plan {
         if never_clustered(c, row, batch) {
             return;
         }
-        let mirrored = c.world.get(row).is_some_and(mirrors);
-        let coloured = mesh_vertex_layout::has_color(c.mesh_layout[mesh])
-            || c.mesh_streams[mesh] & mesh_streams::COLOR != 0;
-        let tangents = c.mesh_streams[mesh] & mesh_streams::TANGENT != 0;
+        let look = look_of(c, row, batch, mesh);
         let base = index_of(c.batch_material[batch]);
         let count = usize::from(c.batch_material_count[batch]).max(1);
         // what the casters stage will say of it once it is flagged (`casters::CastersOut::cluster_caster`)
@@ -504,19 +531,18 @@ impl Plan {
         for surface in 0..usize::from(c.model_surfaces[model]) {
             let material = material_of(c, base, count, surface);
             if casts {
-                self.shadows.ahead_for(&c.casting, material, mirrored, serial);
+                self.shadows.ahead_for(&c.casting, material, look.mirrored, serial);
             }
             if composed(c, material) {
-                let coloured = coloured && reads_colours(c, material);
-                self.carries(material, mirrored, coloured, tangents, serial);
+                self.carries(c, material, &look, serial);
             }
         }
     }
 
-    /// Notes what a mesh with a surface of `material` and this winding carries that its bin is keyed by, drawn by its
-    /// clusters or to be ([`Self::bins_to_come`]).
-    fn carries(&mut self, material: u32, mirrored: bool, coloured: bool, tangents: bool, serial: u32) {
-        let key = material as usize * 2 + usize::from(mirrored);
+    /// Notes what an instance that looks like `look` with a surface of `material` carries that its bin is keyed by,
+    /// drawn by its clusters or to be ([`Self::bins_to_come`]).
+    fn carries(&mut self, c: &Columns<'_>, material: u32, look: &Look, serial: u32) {
+        let key = material as usize * 2 + usize::from(look.mirrored);
         let Some(known) = self.ahead_of.get_mut(key) else {
             return;
         };
@@ -525,50 +551,69 @@ impl Plan {
             *known = [serial, 0];
             self.ahead_seen.push(key as u32);
         }
-        known[1] |= 1 << (u32::from(coloured) | u32::from(tangents) << 1);
+        known[1] |= carried(look.coloured && reads_colours(c, material), look.tangents, look.lightmapped);
     }
 
     /// The bins to come, from what [`Self::carries`] noted: for each material and winding, what any of its meshes
-    /// carry together; but the bin the frame draws, which is asked for.
+    /// carry together, those of lightmapped batches and the others apart; but the bins the frame draws, which are
+    /// asked for.
     fn bins_to_come(&mut self, serial: u32) {
-        /// One mesh with colours alone and one with tangents alone, and what the two carry together.
-        const APART: u32 = 1 << 1 | 1 << 2;
-        const TOGETHER: u32 = 1 << 3;
         for &key in &self.ahead_seen {
             let keyed = &mut self.ahead_of[key as usize][1];
-            // (of the four sets there are, those two alone make another together than one of them is)
-            if *keyed & APART == APART {
-                *keyed |= TOGETHER;
+            for lightmapped in [false, true] {
+                // (of the four sets there are, one mesh with colours alone and one with tangents alone make another
+                // together than one of them is)
+                let apart = carried(true, false, lightmapped) | carried(false, true, lightmapped);
+                if *keyed & apart == apart {
+                    *keyed |= carried(true, true, lightmapped);
+                }
             }
-            let drawn = self
-                .bin_of
-                .get(key as usize)
-                .filter(|known| known[0] == serial)
-                .and_then(|known| self.bins.get(known[1] as usize));
-            if let Some(bin) = drawn {
-                *keyed &= !(1 << (u32::from(bin.coloured) | u32::from(bin.tangents) << 1));
+            let mut drawn = match self.bin_of.get(key as usize) {
+                Some(known) if known[0] == serial => known[1],
+                _ => NONE,
+            };
+            while let Some(bin) = self.bins.get(drawn as usize) {
+                *keyed &= !carried(bin.coloured, bin.tangents, bin.lightmapped);
+                drawn = self.next_bin[drawn as usize];
             }
         }
     }
 
-    /// The camera's bin of a material and a winding: [`NONE`] for a material the core does not draw in the geometry
-    /// pass, and past [`BINS_A_FRAME`].
-    fn bin_for(&mut self, c: &Columns<'_>, material: u32, mirrored: bool, serial: u32) -> u32 {
+    /// The camera's bin of a material, a winding and an atlas: [`NONE`] for a material the core does not draw in the
+    /// geometry pass, and past [`BINS_A_FRAME`].
+    fn bin_for(&mut self, c: &Columns<'_>, material: u32, look: &Look, serial: u32) -> u32 {
         let at = material as usize;
         if !composed(c, material) {
             return NONE;
         }
-        let Some(known) = self.bin_of.get_mut(at * 2 + usize::from(mirrored)) else {
+        let Some(known) = self.bin_of.get_mut(at * 2 + usize::from(look.mirrored)) else {
             return NONE;
         };
-        if known[0] == serial {
-            return known[1];
+        let lightmap = if look.lightmapped {
+            c.batch_lightmap.get(look.batch as usize).copied().unwrap_or(0)
+        } else {
+            0
+        };
+        // the bins there are of the material and the winding, one an atlas
+        let mut last = NONE;
+        let mut bin = if known[0] == serial { known[1] } else { NONE };
+        while let Some(held) = self.bins.get(bin as usize) {
+            if held.lightmapped == look.lightmapped && held.lightmap == lightmap {
+                return bin;
+            }
+            last = bin;
+            bin = self.next_bin[bin as usize];
         }
         if self.bins.len() >= BINS_A_FRAME as usize || self.bins.len() == self.bins.capacity() {
             self.surfaces_without_bin += 1;
             return NONE;
         }
-        *known = [serial, self.bins.len() as u32];
+        let bin = self.bins.len() as u32;
+        match self.next_bin.get_mut(last as usize) {
+            Some(next) => *next = bin,
+            None => *known = [serial, bin],
+        }
+        self.next_bin.push(NONE);
         // what a mesh's draw of the material carries in its instance's tags (`passes/kinds/mesh.rs`)
         let flags = if material == 0 {
             0
@@ -577,44 +622,55 @@ impl Plan {
         };
         self.bins.push(Bin {
             material,
-            mirrored,
-            coloured: false,
-            tangents: false,
+            mirrored: look.mirrored,
+            lightmapped: look.lightmapped,
+            lightmap,
+            batch: look.batch,
             flags,
+            ..Bin::default()
         });
-        known[1]
+        bin
     }
 
-    /// Instance `i`'s record.
-    pub fn instance(&self, frame: &FrameContext, i: usize, out: &mut [u32; INSTANCE_WORDS]) {
+    /// Instance `i`'s record; returns its model's row and its batch's, whose lightmap's `geometry::lit` bits are the
+    /// caller's to add (`passes/kinds/tables.rs`' `packing`, which has them for a mesh's records too).
+    pub fn instance(&self, frame: &FrameContext, i: usize, out: &mut [u32; INSTANCE_WORDS]) -> (usize, usize) {
         let row = self.rows[i] as usize;
         let scene = &frame.scene;
         let (drawables, batches, meshes) = (scene.drawables(), scene.batches(), scene.meshes());
         // SAFETY: as `wanted`'s; `row` is a row `build` read this frame.
-        let (world, previous, bounds, flags, layers, batch) = unsafe {
+        let (world, previous, bounds, flags, layers, block, batch) = unsafe {
             (
                 &drawables.column(Drawable::world)[row],
                 &drawables.column(Drawable::prev_world)[row],
                 &drawables.column(Drawable::world_bounds)[row],
                 drawables.column(Drawable::flags)[row],
                 drawables.column(Drawable::layer_mask)[row],
+                drawables.column(Drawable::block)[row],
                 index_of(drawables.column(Drawable::level_batch)[row][0]) as usize,
             )
         };
         // SAFETY: as above; `build` found the batch and its mesh inside their tables.
-        let model = unsafe {
+        let (model, lightmapped) = unsafe {
             let mesh = index_of(batches.column(Batch::mesh)[batch]) as usize;
-            meshes.column(Mesh::cluster_model)[mesh]
+            let lightmapped = batches.column(Batch::flags)[batch] & batch_flags::LIGHTMAP != 0;
+            (meshes.column(Mesh::cluster_model)[mesh], lightmapped)
         };
         *out = [0; INSTANCE_WORDS];
         for k in 0..16 {
             out[INSTANCE_WORLD + k] = world[k].to_bits();
             out[INSTANCE_PREVIOUS + k] = previous[k].to_bits();
         }
-        // The lightmap rectangle (`INSTANCE_SCALE_OFFSET`, four words): 0, none, as a mesh's instance with no lightmap
-        // carries it (`render_shader::geometry::write_instance`), which is what the vertex stage hands the slots
-        // (`clusters_scene.wgsl`: `VertexCtx.inst_st`). No lightmapped renderer is drawn by clusters yet (the
-        // review's K12, CM4's): whoever lets one be writes its `inst_st` here.
+        // The lightmap rectangle, vec4 0 of the row's parameters, as the batch stage writes a mesh's instance's
+        // (`batch/streams.rs`); 0, none, for a batch with no lightmap. The vertex stage places the second UV set in it
+        // and hands it to the slots (`clusters_scene.wgsl`: `VertexCtx.inst_st`).
+        if lightmapped {
+            // SAFETY: as above.
+            let params = unsafe { &drawables.column(Drawable::params)[row] };
+            for k in 0..4 {
+                out[INSTANCE_SCALE_OFFSET + k] = params[k].to_bits();
+            }
+        }
         for k in 0..3 {
             out[INSTANCE_BOX_MIN + k] = bounds[k].to_bits();
             out[INSTANCE_BOX_MAX + k] = bounds[4 + k].to_bits();
@@ -627,15 +683,27 @@ impl Plan {
             })
             .fold(0.0f32, f32::max);
         out[INSTANCE_ERROR_SCALE] = scale.to_bits();
-        out[INSTANCE_MODEL] = model;
+        // an HLOD proxy's: the least texel of a cascade it casts into, as its plain mesh's rule reads it
+        // (`casters/cascades.rs`, `casts_at`); a table of no rows has no proxy
+        if block != 0 && scene.rows(StaticBlock::DESC.id) != 0 {
+            let blocks = scene.static_blocks();
+            // SAFETY: as above.
+            let texels = unsafe { blocks.column(StaticBlock::caster_texel) };
+            let least = texels.get(block as usize).copied().unwrap_or(0.0);
+            out[INSTANCE_CASTER_TEXEL] = if least > 0.0 { least.to_bits() } else { 0 };
+        }
         out[INSTANCE_FIRST_BIN] = self.first_bin[i];
         let mut bits = 0;
         // who casts through its clusters, and as a mover or not, is the casters stage's to say: it found the
         // drawable among the casters pass's instances with a material that casts, and knows how it moved
-        match frame.casters.cluster_caster(row as u32) {
-            Some(true) => bits |= INSTANCE_CASTS | INSTANCE_MOVING,
-            Some(false) => bits |= INSTANCE_CASTS,
-            None => {}
+        if let Some(moves) = frame.casters.cluster_caster(row as u32) {
+            bits |= INSTANCE_CASTS;
+            if moves.cascades {
+                bits |= INSTANCE_MOVING;
+            }
+            if moves.local {
+                bits |= INSTANCE_LOCAL_MOVING;
+            }
         }
         if flags & drawable_flags::OCCLUDABLE != 0 {
             bits |= INSTANCE_OCCLUDABLE;
@@ -648,6 +716,7 @@ impl Plan {
         // where its model's hierarchy starts: the store's to say (the frame's upload writes it over this, and hides
         // an instance whose model the store has not)
         out[INSTANCE_ROOT] = NONE;
+        (model as usize, batch)
     }
 
     /// Model row `row`'s `data`: the token of the model's records in the core (`crate::clusters::store`), 0 for a
@@ -789,12 +858,28 @@ pub fn cluster_views(frame: &FrameContext, out: &mut [u32; VIEWS_MOST]) -> usize
 
 /// Whether drawable `row`, whose level 0 batch is `batch`, is drawn plain for good, whatever model its mesh names: the
 /// host flags none of these `CLUSTERED` (`frame/worldRows.ts`, "What draws plain on purpose"), and their mesh names a
-/// model for another renderer's sake. A member of an `LODGroup`, a static block's row or an HLOD proxy's, a lightmapped
-/// batch's, and a renderer's that refuses decals (K76).
+/// model for another renderer's sake. A member of an `LODGroup`, a static block's row or an HLOD proxy's, and a
+/// renderer's that refuses decals (K76).
 fn never_clustered(c: &Columns<'_>, row: usize, batch: usize) -> bool {
     c.lod_group.get(row).is_some_and(|&group| group != 0)
         || c.block.get(row).is_some_and(|&block| block != 0)
-        || c.batch_flags.get(batch).is_some_and(|&bits| bits & (batch_flags::LIGHTMAP | batch_flags::REFUSES_DECALS) != 0)
+        || c.batch_flags.get(batch).is_some_and(|&bits| bits & batch_flags::REFUSES_DECALS != 0)
+}
+
+/// What drawable `row` of `batch` and `mesh` is told apart by, as a mesh's range is (`passes/kinds/mesh.rs`).
+fn look_of(c: &Columns<'_>, row: usize, batch: usize, mesh: usize) -> Look {
+    let streams = c.mesh_streams[mesh];
+    let lightmapped = c.batch_flags.get(batch).is_some_and(|&bits| bits & batch_flags::LIGHTMAP != 0);
+    Look {
+        // its matrix's to say: no host writes `drawable_flags::MIRRORED`
+        mirrored: c.world.get(row).is_some_and(mirrors),
+        // the colours are in the layout or in a stream
+        coloured: mesh_vertex_layout::has_color(c.mesh_layout[mesh]) || streams & mesh_streams::COLOR != 0,
+        tangents: streams & mesh_streams::TANGENT != 0,
+        // (a mesh with no second UV set has nowhere in an atlas: `GeometryVariant::new`)
+        lightmapped: lightmapped && streams & mesh_streams::UV2 != 0,
+        batch: batch as u32,
+    }
 }
 
 /// Whether material row `material` multiplies by its meshes' vertex colours.

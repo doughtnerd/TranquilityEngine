@@ -2755,3 +2755,11 @@ their own entries above.
     table's `volumetric` column is not written yet: no authored light reaches the fog without it.
   - The batch: cargo 2,212 passed, 0 failed, 3 ignored; node 561 and Vitest 1,883 after two tests were put right (a pass name's
     count; `host_passes.test.mjs` counted frames as if none ever came late).
+- **CM4 K49 and K12 merged (2026-12-31): clusters under local lights and with lightmaps.** Each drawn spot map and point face is a
+  view of the shadow cluster cut (96 at most beside the cascades' 32; a map past that keeps its plain meshes), in the same three
+  passes. The error is held to one texel over the tier's LOD bias, by the caster's own depth and angle: 156 cuts equal a
+  brute-force cut. A kept map is drawn again for what alters its picture, never for the camera. A lightmapped mesh draws by its
+  clusters: a bin an atlas, the rectangle an instance, `KIND_OWN_UV2` in `geometry.wgsl`. Opened: K97, K98.
+  - The batch: every crate's tests passed, in two parts (the first run compiled for 24 minutes beside five agents and met its limit);
+    Vitest 1,887, two of them alone after a timeout under that load. The two tests that validate all 9,504 shader variants now
+    walk them once each, not twice and four times: a fifth of the time, the same checks.

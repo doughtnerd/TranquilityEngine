@@ -4,6 +4,7 @@
 
 mod clusters_frame_host;
 mod clusters_host;
+mod clusters_shadow_host;
 mod gbuffer_host;
 mod kinds_host;
 
@@ -11,7 +12,9 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 use clusters_frame_host::World;
+use clusters_shadow_host::{casting, computes, draws, early, move_instance, SHADOW_WALK};
 use gbuffer_host::IN_DEVICE;
+use kinds_host::{POINT, SPOT};
 use render_core::passes::kinds::BuiltIn;
 use render_core::Status;
 
@@ -237,4 +240,36 @@ fn a_steady_frame_with_a_moving_cluster_caster_allocates_nothing() {
     }
     assert_eq!(counted, 0);
     assert!(shadow_walks >= 3 && bins >= 3, "{shadow_walks} shadow views, {bins} bins");
+}
+
+#[test]
+fn a_frame_that_draws_the_clusters_into_every_kind_of_shadow_map_allocates_nothing() {
+    let mut kinds = BuiltIn::default();
+    let mut world = casting(&mut kinds);
+    world.warm(&mut kinds);
+    // the instance moves every frame: its cascades, its spot light's map and its point light's faces are drawn again,
+    // each the saved map with the mover over it or the whole, and kept when it stands still again
+    let mut frame = |step: u32| {
+        world.scene.device.inner.take_log();
+        world.begin();
+        move_instance(&mut world, step);
+        let mut status = Status::NotReady;
+        let counted = allocations(|| status = world.end(&mut kinds));
+        assert_eq!(status, Status::Ok);
+        let log = world.scene.device.inner.take_log();
+        let local = early(&kinds).plan().shadows.views().iter().filter(|slot| slot.local()).count();
+        let bins = draws(&log, SPOT, true).len().min(draws(&log, POINT, true).len());
+        (counted, local.min(computes(&log, SHADOW_WALK).len()), bins)
+    };
+    for step in 1..=12 {
+        frame(step);
+    }
+    for step in 13..=16 {
+        let (counted, local, bins) = frame(step);
+        assert_eq!(counted, 0, "step {step}");
+        assert!(local > 0 && bins > 0, "step {step}: no local map drew the clusters");
+    }
+    for _ in 0..4 {
+        assert_eq!(frame(16).0, 0, "at rest");
+    }
 }

@@ -100,12 +100,43 @@ pub fn error_pixels(view: &[u32], instance: &[u32], sphere: [f32; 4], error: f32
         return pixels;
     }
     let centre = transform(&mat(instance, INSTANCE_WORLD), [sphere[0], sphere[1], sphere[2]]);
+    if view[VIEW_FLAGS] & VIEW_LOCAL != 0 {
+        return pixels / local_distance(view, [centre[0], centre[1], centre[2]], sphere[3] * s);
+    }
     let mut d2 = 0.0;
     for i in 0..3 {
         let d = f(view, VIEW_EYE + i) - centre[i];
         d2 += d * d;
     }
     pixels / (libm::sqrtf(d2) - sphere[3] * s).max(f(view, VIEW_NEAR))
+}
+
+/// The distance a local map's error is divided by (`local_distance`; task K49): the sphere's least depth along the
+/// map's axis times the least cosine of the angles its points are seen at.
+///
+/// A map's texels are even on its plane, not over the angle: a small error `e` across the ray to a point `depth` metres
+/// along the axis and `a` off it moves the point `e / (depth × cos a)` on the plane one metre away. So the largest
+/// number of texels an error in the sphere spans is by its least depth and its widest angle, as Nanite's
+/// `GetProjectedEdgeScales` bounds it (`MinZ × MinCosAngle`; from memory, not re-read). No angle counts past the map's
+/// corner ([`VIEW_CORNER`]): what is outside the map has no texel. A sphere inside another has the larger distance,
+/// so a cluster's error is never seen where the hierarchy's above it is not, and the cut has no crack.
+pub fn local_distance(view: &[u32], centre: [f32; 3], radius: f32) -> f32 {
+    let clip = mat(view, VIEW_CLIP);
+    let depth = transform(&clip, centre)[3];
+    let mut far2 = 0.0;
+    for i in 0..3 {
+        let away = centre[i] - f(view, VIEW_EYE + i);
+        far2 += away * away;
+    }
+    let tangent2 = far2 - radius * radius;
+    let mut cosine = f(view, VIEW_CORNER);
+    // (the light is inside the sphere: every angle is, and the corner's is the widest the map has)
+    if tangent2 > 0.0 {
+        // cos(a + b): `a` the centre's angle from the axis, `b` the sphere's half angle about it
+        let beside = libm::sqrtf((far2 - depth * depth).max(0.0));
+        cosine = cosine.max((depth * libm::sqrtf(tangent2) - beside * radius) / far2);
+    }
+    (depth - radius).max(f(view, VIEW_NEAR)) * cosine
 }
 
 /// Whether the error cannot be seen in the view (`imperceptible`).
@@ -401,6 +432,28 @@ fn walk_from(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, node: u32, py
     }
 }
 
+/// Whether the view takes an instance with these flags and this caster texel (`takes`): every one in a camera's view,
+/// and in a shadow view one that casts there.
+pub fn takes(view: &[u32], flags: u32, caster_texel: f32) -> bool {
+    if view[VIEW_BIN_SET] != BIN_SET_SHADOW {
+        return true;
+    }
+    if flags & INSTANCE_CASTS == 0 {
+        return false;
+    }
+    // a map's still view and its moving view split the casters as its passes split the plain ones: a local light's by
+    // the local maps' mover rule, a cascade's by its own
+    let local = view[VIEW_FLAGS] & VIEW_LOCAL != 0;
+    let moving = flags & if local { INSTANCE_LOCAL_MOVING } else { INSTANCE_MOVING } != 0;
+    let casters = view[VIEW_CASTERS];
+    if (casters == CASTERS_STILL && moving) || (casters == CASTERS_MOVING && !moving) {
+        return false;
+    }
+    // an HLOD proxy casts into the cascades whose texel is at least its own (`casters/cascades.rs`' rule)
+    let texel = f(view, VIEW_TEXEL);
+    !(texel > 0.0 && texel < caster_texel)
+}
+
 /// The walk's thread for instance `i` (`walk`): the instance's tests, then its hierarchy.
 fn walk(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, pyramid: &[f32], out: &mut Culled) {
     let late = view[VIEW_PHASE] == PHASE_LATE;
@@ -409,13 +462,7 @@ fn walk(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, pyramid: &[f32], o
     if flags & INSTANCE_HIDDEN != 0 || instance[INSTANCE_LAYERS] & view[VIEW_LAYERS] == 0 {
         return;
     }
-    if view[VIEW_BIN_SET] == BIN_SET_SHADOW && flags & INSTANCE_CASTS == 0 {
-        return;
-    }
-    // a cascade's still view and its moving view split the casters as its passes split the plain ones
-    let moving = flags & INSTANCE_MOVING != 0;
-    let casters = view[VIEW_CASTERS];
-    if (casters == CASTERS_STILL && moving) || (casters == CASTERS_MOVING && !moving) {
+    if !takes(view, flags, f(instance, INSTANCE_CASTER_TEXEL)) {
         return;
     }
     // its model's root, which the frame's upload wrote from the store: none for a model the store has not
@@ -650,7 +697,7 @@ pub fn cull_late(scene: &Scene<'_>, view: &[u32], room: &Room, pyramid: &[f32], 
 }
 
 /// A vertex of a cluster's draw as the vertex pull decodes it (`clusters_pull.wgsl`): position, normal, the stored
-/// tangent (xyz, then its handedness; all 0 for a block with none), UV and (in a coloured bin) the linear colour,
+/// tangent (xyz, then its handedness; all 0 for a block with none), UV, second UV and (in a coloured bin) the linear colour,
 /// white for a block with none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pulled {
@@ -658,6 +705,8 @@ pub struct Pulled {
     pub normal: [f32; 3],
     pub tangent: [f32; 4],
     pub uv: [f32; 2],
+    /// The second UV set, the lightmap's; 0 for a block with none.
+    pub uv2: [f32; 2],
     pub colour: [f32; 4],
 }
 
@@ -720,6 +769,7 @@ pub fn pull(pool: &[u32], cluster: &[u32], corner: u32) -> Option<Pulled> {
         (w1 >> 10) as f32,
     ];
     let uv = field(STREAM_UV);
+    let uv2 = field(STREAM_LIGHTMAP_UV);
     let tangent = if streams & STREAM_TANGENT == 0 {
         [0.0; 4]
     } else {
@@ -736,6 +786,7 @@ pub fn pull(pool: &[u32], cluster: &[u32], corner: u32) -> Option<Pulled> {
             f32::from_bits(word(BLOCK_UV_ORIGIN + 1))
                 + (uv >> 16) as f32 * f32::from_bits(word(BLOCK_UV_STEP + 1)),
         ],
+        uv2: [uv2 & 65535, uv2 >> 16].map(|half| half as f32 / 65535.0),
         colour: if streams & STREAM_COLOR == 0 {
             [1.0; 4]
         } else {

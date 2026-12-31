@@ -155,7 +155,11 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
     assert!(binds_buffer(walk, cut_sizes) && !binds_buffer(cut, cut_sizes));
     assert!(binds_buffer(walk, scatter_sizes) && !binds_buffer(bin, scatter_sizes));
     // the frame wrote every view's part of what is counted empty: zeros, then view 0's size of no workgroup
-    let counted = written(&writes, scatter_sizes);
+    // (cleared 1,024 words a write)
+    let mut counted = Vec::new();
+    while counted.len() < COUNTED_MARKS + marks_words(3) {
+        counted.extend(written_at(&writes, scatter_sizes, counted.len() as u64 * 4));
+    }
     assert_eq!(counted.len(), COUNTED_MARKS + marks_words(3), "the counters, the sizes, three groups' marks");
     assert!(counted.iter().all(|&word| word == 0));
     assert_eq!(written_at(&writes, scatter_sizes, scatter_at), [0, 1, 1, 0]);
@@ -192,7 +196,7 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
         [640, 360, 0]
     );
     assert_eq!(view[VIEW_PYRAMID_TOP], pyramid_texels(640, 360) - 1, "the 1 by 1 level's texel");
-    assert_eq!(instances[INSTANCE_MODEL], world.model as u32);
+    assert_eq!(instances[INSTANCE_CASTER_TEXEL], 0, "no HLOD proxy: it casts into every cascade");
     assert_eq!(f32::from_bits(instances[INSTANCE_WORLD + 14]), clusters_frame_host::AT[2]);
     assert_ne!(instances[INSTANCE_FLAGS] & INSTANCE_OCCLUDABLE, 0);
     let shape = Model::two_levels(1);
@@ -982,7 +986,9 @@ fn a_row_that_is_never_drawn_by_its_clusters_has_no_pipeline_of_a_bin_asked_for(
     }
     // the cubes' own, plain and by clusters; and the hidden row's bin in each pass
     assert_eq!(made(Of::Nothing), [3, 3, 3]);
-    for of in [Of::Group, Of::Lightmap, Of::RefusesDecals, Of::Block] {
+    // K12: a lightmapped renderer is drawn by its clusters, so its bin is asked for as another's
+    assert_eq!(made(Of::Lightmap), [3, 3, 3]);
+    for of in [Of::Group, Of::RefusesDecals, Of::Block] {
         assert_eq!(made(of), [2, 2, 2], "{of:?}");
     }
 }

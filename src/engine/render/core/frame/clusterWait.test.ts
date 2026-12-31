@@ -6,7 +6,7 @@
 // Task FX35, K57's end: nor is it drawn by neither path while its bin's own pipelines are made (a bin's draw is logged
 // only once its pipeline is ready), in the geometry pass, the colour pass and the cascades; a device that refused a
 // kernel keeps every mesh plain; and what the core asks for only after a switch (`Graphics.clusters`, a tier with
-// cascades) is waited for again.
+// shadows) is waited for again.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets, Color, GameObject, Material } from "../../../index";
 import { buildClusterMesh } from "../../../models/clusters/index";
@@ -52,7 +52,7 @@ function bumpy(n: number): LodSource {
   return { streams: { positions, normals, uvs, uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] }, indices: Uint32Array.from(indices), groups: [] };
 }
 
-/** The cluster kernels of a tier with sun cascades:four for the views, four for the shadow views, five for what the late cull uncovers. */
+/** The cluster kernels of a tier with shadows: four for the views, four for the shadow views, five for what the late cull uncovers. */
 const KERNELS = 13;
 
 /** What a frame drew of the grids, and how many of the cluster kernels its device had by its end. */
@@ -326,8 +326,9 @@ describe("a mesh with clusters whose kernels are still to be made (K57)", { time
   });
 
   it("casts by its plain mesh into the cascades of a tier switched to, until the shadow views' kernels are made", async () => {
-    // the tier it starts on has one cascade: the core asks for the cameras' kernels alone
-    const g = await grids("Plain");
+    // the tier it starts on has no shadows: the core asks for the cameras' kernels alone (one with a single cascade has
+    // local lights' maps, which the clusters cast into: K49)
+    const g = await grids("Shadowless");
     g.add();
     await g.until(byClusters);
     const before = (await g.frame()).kernels;

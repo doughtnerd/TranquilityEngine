@@ -15,6 +15,8 @@
 // A bin's draw binds no tangent stream (its one bound vertex is the constant zero): the tangent is the page's, by the
 // pull.
 #define KIND_OWN_TANGENT
+// Nor a second UV stream: the lightmap's UVs are the page's too.
+#define KIND_OWN_UV2
 
 // Where an instance's flags hold its `LIT_*` bits (`clusters/layout.rs`, `INSTANCE_LIT_SHIFT`).
 const CLUSTER_LIT_SHIFT: u32 = 8u;
@@ -42,6 +44,9 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
     kind.lightmap = cluster_instances[pulled.instance].scale_offset;
 #ifdef UV
     (*in).uv = pulled.uv;
+#endif
+#ifdef UV2
+    kind_uv2 = pulled.uv2;
 #endif
 #ifdef VERTEX_COLOR
     (*in).colour = pulled.colour;

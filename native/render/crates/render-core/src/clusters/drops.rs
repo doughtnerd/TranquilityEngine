@@ -34,7 +34,7 @@ pub const EARLY: Range<usize> = COUNTER_DROPPED_NODES..COUNTER_DROPPED_LATE_CLUS
 pub const LATE: Range<usize> = COUNTER_LATE_DROPPED_NODES..COUNTER_LATE_DROPPED_VISIBLE + 1;
 
 /// What the frame's *plan* left out of the clusters' shadows, which no kernel counts (the review's K66; ids of
-/// their own, past the counters' words): cascade rows that are no shadow view (past `SHADOW_VIEWS_MOST` rows a
+/// their own, past the counters' words): cascade rows that are no shadow view (past `CASCADE_VIEWS_MOST` rows a
 /// frame, or of a layer past `shadow::LAYERS_MOST`), in which no cluster casts; and casting surfaces whose shadow
 /// bin is one past `SHADOW_BINS_A_VIEW`, which cast nothing. [`SaidPlan`] says them.
 pub const TEXT_SHADOW_VIEWS: u32 = TEXT + COUNTERS_WORDS as u32;

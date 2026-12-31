@@ -7,7 +7,7 @@
 mod clusters_host;
 mod kernel_cases;
 
-use clusters_host::{bin_map, depth_at, instance, translation, view, Model, FAR, IDENTITY, NEAR};
+use clusters_host::{bin_map, depth_at, instance, local_map, translation, view, Model, FACES, FAR, IDENTITY, NEAR};
 use kernel_cases::{bits, Vectors};
 use render_core::clusters::layout::*;
 use render_core::clusters::twin::{self, Bounds, Room, Scene};
@@ -109,6 +109,10 @@ fn the_culls_tests() {
         ("a smallest size close up", large),
         ("more planes than a block holds", six),
         ("orthographic", shadow),
+        // K49: the parts on the axis, off it, past the corner, about the light and behind it
+        ("a point light's face", local_map([1.0, 0.0, 3.0], FACES[5], 1.0, 256.0, 20.0)),
+        ("a point light's face beside the model", local_map([4.0, 2.5, -1.5], FACES[1], 1.0, 64.0, 20.0)),
+        ("a narrow spot's map", local_map([0.4, 9.0, 0.3], FACES[3], 0.3, 512.0, 30.0)),
     ];
     // both answers of each test are among the cases
     let mut seen = [[0usize; 2]; 4];
@@ -140,6 +144,12 @@ fn the_culls_tests() {
                     let unseen = twin::imperceptible(block, record, sphere, error);
                     let arguments = [&[i][..], &bits(&sphere), &[error.to_bits()]].concat();
                     out.call("error_pixels", &arguments, &[pixels.to_bits()]);
+                    if block[VIEW_FLAGS] & VIEW_LOCAL != 0 {
+                        let centre = [b.lo, b.hi].concat();
+                        let centre: [f32; 3] = core::array::from_fn(|i| (centre[i] + centre[i + 3]) * 0.5);
+                        let distance = twin::local_distance(block, centre, sphere[3]);
+                        out.call("local_distance", &bits(&[&centre[..], &sphere[3..]].concat()), &[distance.to_bits()]);
+                    }
                     out.call("imperceptible", &arguments, &[u32::from(unseen)]);
                     seen[2][usize::from(unseen)] += 1;
                 }
@@ -159,7 +169,9 @@ fn the_culls_tests() {
                 out.call("bin_of", &[i, packed], &[bin]);
             }
         }
-        for depth in [0.0, 0.25, depth_at(2.0), depth_at(400.0), 1.0] {
+        // (a local light's map has no pyramid and writes nothing to unproject one's depth by)
+        let depths = [0.0, 0.25, depth_at(2.0), depth_at(400.0), 1.0];
+        for depth in depths.into_iter().filter(|_| block[VIEW_FLAGS] & VIEW_LOCAL == 0) {
             out.call("metres", &[f32::to_bits(depth)], &[twin::metres(block, depth).to_bits()]);
         }
     }
@@ -311,6 +323,40 @@ fn the_test_against_the_pyramid() {
         }
     }
     out.hold("clusters_occlusion.txt");
+}
+
+/// Which instances a view takes: a cascade's and a local light's by their own mover rules, a proxy by its texel.
+#[test]
+fn the_instances_a_view_takes() {
+    let mut out = Vectors::new("the walk's `takes`");
+    let mut answers = [0usize; 2];
+    for (name, set, local, texel) in [
+        ("a camera", BIN_SET_CAMERA, 0, 0.0),
+        ("a cascade", BIN_SET_SHADOW, 0, 0.25),
+        ("a cascade of no texel", BIN_SET_SHADOW, 0, 0.0f32),
+        ("a local light's", BIN_SET_SHADOW, VIEW_LOCAL, 0.0),
+    ] {
+        for casters in [CASTERS_ALL, CASTERS_STILL, CASTERS_MOVING] {
+            let mut block = orthographic([1.0, 0.0, 6.0]);
+            block[VIEW_FLAGS] |= local;
+            block[VIEW_BIN_SET] = set;
+            block[VIEW_CASTERS] = if set == BIN_SET_CAMERA { CASTERS_ALL } else { casters };
+            block[VIEW_TEXEL] = texel.to_bits();
+            out.case(&format!("{name}, casters {casters}"));
+            out.bind("view", &block);
+            for casts in [0, INSTANCE_CASTS] {
+                for moves in [0, INSTANCE_MOVING, INSTANCE_LOCAL_MOVING, INSTANCE_MOVING | INSTANCE_LOCAL_MOVING] {
+                    for least in [0.0f32, 0.2, 0.25, 0.3] {
+                        let takes = twin::takes(&block, casts | moves, least);
+                        answers[usize::from(takes)] += 1;
+                        out.call("takes", &[casts | moves, least.to_bits()], &[u32::from(takes)]);
+                    }
+                }
+            }
+        }
+    }
+    assert!(answers.iter().all(|&n| n > 50), "{answers:?}");
+    out.hold("clusters_takes.txt");
 }
 
 /// Whether an instance stands still, asked of the twin as a frame asks it: behind a wall, an early walk keeps a still
@@ -481,7 +527,7 @@ fn the_vertex_pull() {
     let normals = [0u32, 32767, 0x9234_c321];
     let tangents = [32767, (32766 << 16) | TANGENT_SIGN_BIT, 0x4321_8000];
     let uvs = [0, 32768 | (16384 << 16), 0xffff_ffff];
-    let lightmap = [1, 2, 3];
+    let lightmap = [1, 65535 | 32768 << 16, 0x1234_abcd];
     let colours = [0xff00_00ff, 0x33ff_6600, 0x0180_7ffe];
     let streams = [
         ("normals and UVs", STREAM_NORMAL | STREAM_UV),
@@ -490,7 +536,8 @@ fn the_vertex_pull() {
         ("positions alone", 0),
         ("colours alone", STREAM_COLOR),
     ];
-    for coloured in [false, true] {
+    // (what a bin's module reads beside the rest, by its variant: nothing, its colours, its second UV set)
+    for which in ["plain", "coloured", "lightmapped"] {
         for (name, streams) in streams {
             let mut pool = vec![77u32; 3];
             pool.extend(block_header(streams));
@@ -518,7 +565,7 @@ fn the_vertex_pull() {
             list[LIST_FLAGS as usize + 2] = 3;
             list.extend([0, 0, 4, 1, 6, 0]);
 
-            out.case(&format!("{}: {name}", if coloured { "coloured" } else { "plain" }));
+            out.case(&format!("{which}: {name}"));
             out.bind("cluster_list", &list);
             out.bind("cluster_records", &[cluster, cluster].concat());
             out.bind("cluster_pool", &pool);
@@ -530,8 +577,10 @@ fn the_vertex_pull() {
                     Some(p) => [&p.position[..], &p.normal, &p.tangent, &p.uv].concat(),
                     None => vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
                 };
-                if coloured {
-                    answer.extend(drawn.map_or([0.0; 4], |p| p.colour));
+                match which {
+                    "coloured" => answer.extend(drawn.map_or([0.0; 4], |p| p.colour)),
+                    "lightmapped" => answer.extend(drawn.map_or([0.0; 2], |p| p.uv2)),
+                    _ => {}
                 }
                 for (slot, instance) in [(0, 4), (1, 6)] {
                     let answer = [bits(&answer), vec![instance, u32::from(drawn.is_some())]].concat();

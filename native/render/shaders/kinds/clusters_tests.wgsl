@@ -42,7 +42,26 @@ fn error_pixels(instance: u32, sphere: vec4f, error: f32) -> f32 {
         return pixels;
     }
     let centre = (instances[instance].world * vec4f(sphere.xyz, 1.0)).xyz;
+    if ((view.flags & VIEW_LOCAL) != 0u) {
+        return pixels / local_distance(centre, sphere.w * s);
+    }
     return pixels / max(distance(view.eye.xyz, centre) - sphere.w * s, view.near);
+}
+
+// The distance a local map's error is divided by: the sphere's least depth along the map's axis times the least cosine
+// of the angles its points are seen at, no angle past the map's corner.
+fn local_distance(centre: vec3f, radius: f32) -> f32 {
+    let axis = vec4f(view.clip[0].w, view.clip[1].w, view.clip[2].w, view.clip[3].w);
+    let depth = dot(axis, vec4f(centre, 1.0));
+    let away = centre - view.eye.xyz;
+    let far2 = dot(away, away);
+    let tangent2 = far2 - radius * radius;
+    var cosine = view.corner;
+    if (tangent2 > 0.0) {
+        let beside = sqrt(max(far2 - depth * depth, 0.0));
+        cosine = max(cosine, (depth * sqrt(tangent2) - beside * radius) / far2);
+    }
+    return max(depth - radius, view.near) * cosine;
 }
 
 fn imperceptible(instance: u32, sphere: vec4f, error: f32) -> bool {
