@@ -5409,7 +5409,7 @@ rows batch by (`core/frame/worldRows.ts`), so D15a splits an instanced batch by 
 
 | Column | Source | Units, range | 0 |
 |---|---|---|---|
-| `capture_slot` | New: whether the core is to take the row's picture live (`core/frame/probeRows.ts`). Babylon made each probe a target of its own (`babylon/probes.ts`) | 1; a planar probe's layer + 1 | The core captures nothing for it |
+| `capture_slot` | New: whether the core is to take the row's picture live (`core/frame/probeRows.ts`). Babylon made each probe a target of its own (`babylon/probes.ts`) | 1; a planar probe's: the row of the mirror that leads it + 1 | The core captures nothing for it |
 | `resolution` | `probeBoxes.ts`' `PROBE_RESOLUTION` of the tier's `reflectionProbes`; of a volume, its probes along y | Texels a face side: 128, 256, 512 | No live picture |
 | `prefilter_version` | New: the host counts what it writes into `texture` | As `version` | |
 | `position` w | A volume's `normalBias` × its longest step | Metres | Read at the surface |
@@ -5434,6 +5434,32 @@ are missing until there are six.
 A probe's first picture waits for the World (review Q41, `core/frame/worldReady.ts`): the host sends no face before the
 models, the textures and lightmaps, the terrains' layers, the features' content, the environment's cube and the baked
 probe volumes were there, or could not be had, in two frames running.
+
+**A mirror on a core frame (task D13c; `core/frame/planarRows.ts`, `passes/planar`)** is a row of kind `PLANAR`, written
+while the probe is on and the tier has mirrors. What revision 6's columns hold of it:
+
+| Column | Source | Units, range | 0 |
+|---|---|---|---|
+| `position` | The node's place; w `maxRoughness` | Metres; 0 to 1 | w: only a perfect mirror reads it |
+| `rotation` | The node's turn: the rectangle lies along its x and y and faces its +Z | A unit quaternion | |
+| `extent` | Half of `size`, x and y; w 1 with `roughReflections` | Metres, whatever the node's scale | w: one level, no blur |
+| `blend_distance` | `influenceDepth` | Metres off the plane | Nothing reads it |
+| `intensity` | `intensity` | 0 and up | Black |
+| `capture_slot` | The row of the mirror whose picture it shows, + 1: its own, or that of the first in its plane with the same view | | No mirror for the core |
+
+A picture is asked for by a view of kind `VIEW_KIND_TEXTURE`, `width` by `height` pixels, whose `ViewParams.owner` is the
+entity of the camera it is for, with its geometry pass:
+
+| Column | What it says of a mirror |
+|---|---|
+| `target_slot` | The row of the mirror that leads |
+| `target_layer` | The picture it is drawn into, 0 to 7, in the place of what that one held. The host gives them out |
+| `source_layer` | For how many frames after its own it may be read: 0; 1 where the tier has mirrors take turns; 0xFFFF until the host draws it again |
+
+The core lets go of a picture when that count has passed, when no row that is on names its leader, when a frame has no
+view of its camera, when another is drawn in its place, and with its device. The view's matrices are the camera's mirrored
+in the plane and turned left for right (determinant 1: no pipeline of the other winding), its near plane the mirror's
+(depth 0 there, as the core's depth is plain), its `planes` those of the projection before that and the mirror itself.
 
 ### The environment
 
@@ -5784,7 +5810,7 @@ answers with it where its input is absent, and with its own, or a share of both,
 | `screen` | D11c, built | `screen_occlusion(p) -> f32`, `specular_occlusion(p, occlusion) -> f32`, `mirrored_occlusion(n_dot_v, roughness, occlusion) -> f32`, `bounced_occlusion(p, occlusion) -> vec3f`, `contact_shadow(p, light) -> f32` |
 | | D8b2, D8b3 | `virtual_shadow(p, light) -> f32`, −1 for a light it does not hold |
 | | D8c | `many_lights(p) -> Lobes`, `screen_irradiance(p, otherwise) -> vec3f`, `screen_radiance(p, otherwise) -> vec3f` |
-| | D13c | `planar_reflection(p, otherwise) -> vec3f` |
+| | D13c, built | `planar_reflection(p, otherwise) -> vec3f`: a blended surface's is `otherwise` |
 | `decals` | D15a, built | `decals_over(texel, surface: DecalSurface) -> DecalSurface`, called by `colour.wgsl`'s `decal_surface(surface, flags, pixel) -> f32` |
 | `fog` | D12b | `distance_fog(colour, p) -> vec3f`, `height_fog(colour, p) -> vec3f`: a blended surface's (R165) |
 | `volumes` | D12a | `froxel_fog(colour, p) -> vec3f`: a blended surface's; `froxels_before(pixel, depth) -> vec4f`, any pixel's (rgb the light scattered, a what is let through), and `froxel_end() -> f32`: the fog pass's (D12b, R165) |

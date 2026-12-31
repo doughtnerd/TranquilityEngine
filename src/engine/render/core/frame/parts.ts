@@ -28,6 +28,7 @@ registerRowWriter(() => import("./lightRows").then((m) => m.lightRows)); // F4
 registerRowWriter(() => import("./decalRows").then((m) => m.decalRows)); // D15a
 registerRowWriter(() => import("./environmentRows").then((m) => m.environmentRows)); // D13a
 registerRowWriter(() => import("./probeRows").then((m) => m.probeRows)); // D13b: after the views' and the environment's
+registerRowWriter(() => import("./planarRows").then((m) => m.planarRows)); // D13c: after the views', the environment's and the probes' (whose rows it adds its own to)
 registerRowWriter(() => import("./fogRows").then((m) => m.fogRows)); // D12a
 registerRowWriter(() => import("./occlusionRows").then((m) => m.occlusionRows)); // D11c
 registerPresenter(() => import("./present").then((m) => m.presenter)); // D23

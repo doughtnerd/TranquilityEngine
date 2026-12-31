@@ -149,7 +149,7 @@ const EVERYTHING_HELD = [
   "fog",
   "fogGraphs",
   "probeVolumeBakes",
-  "planarReflections",
+  // (a planar mirror is drawn: task D13c)
   "lensFlares",
   "renderTextures",
   "post",

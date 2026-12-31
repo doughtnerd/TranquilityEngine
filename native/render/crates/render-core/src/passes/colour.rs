@@ -74,7 +74,7 @@ use render_device::{
     buffer_usage, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry, BindGroupLayoutId,
     BindingResource, BindingType, ColorAttachment, ColorLoad, ColorTarget, CompareFunction,
     CullMode, DepthLoad, DepthState, Device, DeviceError, FrontFace, PassCommand, RenderPassDesc,
-    RenderPipelineDesc, ShaderId, TextureFormat, Topology, VertexAttribute, VertexBufferLayout,
+    RenderPipelineDesc, ShaderId, texture_usage, TextureFormat, Topology, VertexAttribute, VertexBufferLayout,
     VertexFormat, VertexStep,
 };
 use render_shader::colour::entry as colour_entry;
@@ -321,12 +321,16 @@ fn key_slot(
 /// surface's size and cleared once) this frame, writes the views' fills into the uniform's scratch, and asks `pipelines` for the keys of the shared plan's draws and of the fill before the manager is
 /// serviced. Allocates nothing. A frame with no surface size (nothing presents: no surface was configured) declares
 /// nothing.
+///
+/// The mirrors' pictures are drawn first, then come the passes `mirrored` declares, which make of them what the
+/// others read (task D13c): the shared targets, then each own set's, a probe's face last.
 pub fn setup(
     state: &mut ColourState,
     scene: &SceneState,
     graph: &mut GraphState,
     frame: &FrameContext,
     pipelines: &mut Pipelines,
+    mirrored: impl FnOnce(&mut GraphState),
 ) {
     state.pass = PassId::NONE;
     state.own = [PassId::NONE; MAX_OWN];
@@ -461,6 +465,9 @@ pub fn setup(
         }
     }
 
+    declare_own(state, scene, graph, |k| targets.is_mirror(k));
+    mirrored(graph);
+
     let format = names::format(names::SCENE_COLOUR).unwrap_or(TextureFormat::Rgba16Float);
     let lit = lighting::made(graph, 0);
     let mut pass = graph.add_pass(keys::Pass::Colour.name());
@@ -477,20 +484,25 @@ pub fn setup(
     scene.declare_buffers(&mut pass);
     state.pass = pass.id();
 
-    // each own set's, in its graph view (V1b): its scene colour at its texture's size, cleared to the view's background,
-    // over its own depth (its view's instance)
-    for k in 1..=targets.count() {
-        if !views.iter().any(|view| targets.of(view.view) == k) {
+    declare_own(state, scene, graph, |k| !targets.is_mirror(k));
+}
+
+/// Declares the pass of each own set `of` holds for, in its graph view (V1b): its scene colour at its texture's size,
+/// cleared to the view's background, over its own depth (its view's instance).
+fn declare_own(state: &mut ColourState, scene: &SceneState, graph: &mut GraphState, of: impl Fn(usize) -> bool) {
+    let format = names::format(names::SCENE_COLOUR).unwrap_or(TextureFormat::Rgba16Float);
+    let targets = state.targets;
+    for k in (1..=targets.count()).filter(|&k| of(k)) {
+        if !scene.view_draws().iter().any(|view| targets.of(view.view) == k) {
             continue;
         }
         let [width, height] = targets.size(k);
         let lit = lighting::made(graph, OwnTargets::view(k));
+        // (a mirror's light is copied out of it)
+        let decl = TextureDecl::new(format, Size::Fixed { width, height });
         let mut pass = graph.add_pass(keys::Pass::Colour.name());
         pass.view(OwnTargets::view(k))
-            .create(
-                names::SCENE_COLOUR,
-                TextureDecl::new(format, Size::Fixed { width, height }),
-            )
+            .create(names::SCENE_COLOUR, if targets.is_mirror(k) { decl.usage(texture_usage::COPY_SRC) } else { decl })
             .colour(
                 names::SCENE_COLOUR,
                 ColorLoad::Clear(state.own_clear[k - 1]),

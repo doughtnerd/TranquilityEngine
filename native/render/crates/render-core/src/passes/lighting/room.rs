@@ -13,6 +13,7 @@
 use render_abi::{CloudValues, GlobalIllumination, Probe, SkyValues, VirtualShadows};
 
 use crate::passes::captures;
+use crate::passes::planar;
 use crate::passes::scene::MAX_OWN;
 use crate::{gpu, graph, kernels, FrameContext};
 
@@ -38,15 +39,13 @@ const fn views(passes: usize, each: usize, asked: fn(&FrameContext) -> bool) -> 
 /// them, and its shadow maps meet a graph with less room than the deferral left them.
 const VIEWS: usize = 4;
 
-const TO_COME: [Module; 7] = [
+const TO_COME: [Module; 6] = [
     // D9b, the light atlas: the cookies and profiles that changed
     module(1, |frame| frame.settings.cookie_atlas_size != 0),
     // D12b, the sky and the clouds: the tables, a face baked, the march, its blend, the clouds' shadow, the sky
     module(6, |frame| frame.records.has::<SkyValues>() || frame.records.has::<CloudValues>()),
     // D12b, the fog over the opaque surfaces, with the reflections before it (R165)
     module(2, |frame| frame.settings.fog_mode != 0),
-    // D13c, the planar mirrors: one a frame, its geometry and its light in a target set of its own, its copy
-    module(4, |frame| frame.scene.rows(Probe::DESC.id) != 0),
     // D8b3, the virtual shadow maps' pictures (the pages' own passes are the kind's, `passes/virtual_shadows`). A frame:
     // the casters' rows and what moved, the pools' first clear. A view: the clusters' pairs, the two pools, the masks
     views(2, 4, |frame| frame.records.has::<VirtualShadows>()),
@@ -69,8 +68,8 @@ const MOST: usize = {
     total
 };
 /// The core frame's own passes at most: the geometry, colour and tone map passes of the shared targets and of each own
-/// target set, the present pass, and the captures' own (a probe's face is drawn in a target set).
-const FRAME: usize = 3 * (1 + MAX_OWN) + 1 + captures::PASSES;
+/// target set, the present pass, and the captures' and the mirrors' own (what they show is drawn in a target set).
+const FRAME: usize = 3 * (1 + MAX_OWN) + 1 + captures::PASSES + planar::PASSES;
 /// The shadow rows that must fit beside them: a draw for each of the 64 layers of Ultra's first frame. A layer's
 /// restore and save beside it are what the deferral is for (`passes/shadows.rs`, "the room").
 const SHADOWS: usize = 64;
@@ -83,12 +82,14 @@ const _: () = assert!(
 const MADE: kernels::Room = kernels::room(VIEWS);
 /// The pages of the distance field's atlas at most (the bindings `field.merge` has for them).
 const FIELD_PAGES: usize = 8;
-/// The textures the kernel modules and the captures take of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at most, beside
-/// the frame's own and its views' target sets (`MAX_OWN`).
-pub(in crate::passes) const POOL_TEXTURES: usize = MADE.textures + FIELD_PAGES + captures::POOL_TEXTURES;
+/// The textures the kernel modules, the captures and the mirrors take of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at
+/// most, beside the frame's own and its views' target sets (`MAX_OWN`).
+pub(in crate::passes) const POOL_TEXTURES: usize = MADE.textures + FIELD_PAGES + captures::POOL_TEXTURES
+    + planar::PICTURES_MOST;
 /// The slots, and the graph's resources and accesses, the core frame has beside the kernel modules: seven
-/// target sets' textures with everything a view can ask for (`passes/scene.rs`), the shadow maps', and its buffers.
-const OWN_BUFFERS: usize = 64;
+/// target sets' textures with everything a view can ask for (`passes/scene.rs`), the shadow maps', and its buffers (64, and the
+/// mirrors' two).
+const OWN_BUFFERS: usize = 66;
 const OWN_RESOURCES: usize = 240;
 const _: () = assert!(
     OWN_BUFFERS + MADE.buffers <= gpu::BUFFER_SLOTS,
@@ -108,5 +109,6 @@ pub(in crate::passes) fn wanted(frame: &FrameContext) -> usize {
         .filter(|module| (module.asked)(frame))
         .map(|module| module.passes + views * module.each)
         .sum();
-    captured + to_come
+    let mirrored = if planar::asked(frame) { planar::PASSES } else { 0 };
+    captured + mirrored + to_come
 }

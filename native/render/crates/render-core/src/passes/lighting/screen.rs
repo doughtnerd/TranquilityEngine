@@ -13,6 +13,7 @@ use render_device::{ColorLoad, TextureFormat};
 use render_shader::lighting::{LightingRow, ABSENT_LAYER};
 
 use super::super::kinds::{ambient_occlusion_asked, contact_shadows};
+use super::super::planar;
 use super::super::scene::OwnTargets;
 use crate::graph::{names, GraphState, PassBuilder, PassKind, Size, Subresource, TextureDecl};
 use crate::FrameContext;
@@ -47,9 +48,10 @@ pub enum BitsLayer {
 }
 
 /// The terms of `screen_light` that are built, and whether a frame asks for each.
-const TERMS: [(LightLayer, fn(&FrameContext) -> bool); 2] = [
+const TERMS: [(LightLayer, fn(&FrameContext) -> bool); 3] = [
     (LightLayer::Occlusion, ambient_occlusion_asked),
     (LightLayer::Contact, contact_shadows::asked),
+    (LightLayer::Planar, planar::asked),
 ];
 
 /// The terms of `screen_light` `frame` has.

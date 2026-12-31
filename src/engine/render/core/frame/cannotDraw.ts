@@ -72,7 +72,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "fog", what: "fog over surfaces and the sky (volumetric fog is lit in its grid, and no pass puts it over them yet)", task: "D12b" },
   { key: "fogGraphs", what: "fog graphs (the built-in fog stands in their place)", task: "CM5" },
   { key: "probeVolumeBakes", what: "light probe volumes that bake when the World loads (one with baked data is drawn)", task: "D8c″" },
-  { key: "planarReflections", what: "planar reflections", task: "D13" },
   { key: "lensFlares", what: "lens flares", task: "D11a″" },
   { key: "post", what: "post-processing effects (bloom, grading, vignette, film grain, flares, Panini)", task: "D11a″" },
   { key: "depthOfField", what: "depth of field", task: "D11b′" },

@@ -102,6 +102,7 @@ pub mod kinds;
 pub mod lighting;
 mod local_shadows;
 mod material_shape;
+mod planar;
 mod present;
 mod rect;
 mod scene;
@@ -150,6 +151,8 @@ pub struct PassesState {
     environment: environment::EnvironmentState,
     /// The reflection probes' cubes and the probe volumes (task D13b).
     captures: captures::CapturesState,
+    /// The mirrors' pictures (task D13c).
+    planar: planar::PlanarState,
     /// The contact shadows' channels, the last frame's until the next chooses.
     contact: kinds::contact_shadows::Channels,
     lighting: lighting::LightingState,
@@ -551,6 +554,8 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                     frame,
                     pipelines,
                 );
+                // the mirrors, which the lights' rows name the layer of
+                planar::setup(&mut state.planar, state.scene.view_draws(), &targets, graph, frame, gpu, device);
                 lighting::setup(
                     &mut state.lighting,
                     state.scene.view_draws(),
@@ -564,7 +569,10 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                     frame,
                 );
                 froxels::declare(&mut state.froxels, graph, frame);
-                colour::setup(&mut state.colour, &state.scene, graph, frame, pipelines)
+                let planar = &mut state.planar;
+                colour::setup(&mut state.colour, &state.scene, graph, frame, pipelines, |graph| {
+                    planar::declare(planar, &targets, graph, frame)
+                })
             }
             Pass::Tonemap => tonemap::setup(&mut state.tonemap, graph, frame, pipelines),
             Pass::Present => present::setup(&mut state.present, graph, frame, pipelines),
@@ -598,7 +606,8 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     let settled = pipeline.pipelines.stats()[0] == 0;
     let mut order = [PassId::NONE; graph::MAX_PASSES];
     let mut steps = [Step::default(); graph::MAX_PASSES];
-    let count = schedule(graph, &spans, owners.as_slice(), &mut order, &mut steps);
+    let mirrors = |pass| state.planar.has(pass);
+    let count = schedule(graph, &spans, owners.as_slice(), mirrors, &mut order, &mut steps);
     let steps = &steps[..count];
 
     let PassesState {
@@ -613,6 +622,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         tonemap,
         present,
         captures,
+        planar,
         ..
     } = state;
     let mut context = CoreFrame {
@@ -649,6 +659,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 _ => Status::Ok,
             },
             Who::Kind(at) => kinds.execute(at, &run, &mut context),
+            Who::Planar => planar::execute(planar, &run, &mut context),
             Who::Copy => copy_pass(&mut context, run.passes[0]),
         };
         if first.is_ok() {
@@ -696,6 +707,8 @@ enum Who {
     Module(usize),
     /// The kind at this place of the frame's table.
     Kind(usize),
+    /// The mirrors ([`planar`]), whose passes sit between two of the colour module's.
+    Planar,
     /// The dispatcher: a copy pass no module and no kind declared ([`copy_pass`]).
     #[default]
     Copy,
@@ -716,6 +729,7 @@ struct Step {
 /// how many steps. The graph's order ([`GraphState::order`]) decides (the module's notes, "The dispatcher steps pass
 /// by pass"): consecutive running passes of one owner are one run, performed there by its `execute`. A pass's owner
 /// is the module of [`CORE_FRAME`] whose `setup` declared it (`spans`), else the kind whose `setup` did (`owners`);
+/// (`mirrors` says which are the planar mirrors', whose passes the colour module's `setup` has among its own);
 /// a module whose passes the graph culled, or that declared none (the shadow stubs on a frame without shadows), has
 /// no run, and one whose passes sit at two places of the order has two. A running copy pass nobody declared (none is
 /// declared today; a later pass of the dispatcher's own) is a [`Who::Copy`] step of its own; a copy pass a module
@@ -724,13 +738,16 @@ fn schedule(
     graph: &GraphState,
     spans: &[PassSpan],
     owners: &[kinds::Owner],
+    mirrors: impl Fn(PassId) -> bool,
     order: &mut [PassId],
     out: &mut [Step],
 ) -> usize {
     let mut count = 0usize;
     let mut placed = 0usize;
     for (pass, _) in graph.order() {
-        let who = if let Some(at) = spans.iter().position(|span| span.contains(pass)) {
+        let who = if mirrors(pass) {
+            Who::Planar
+        } else if let Some(at) = spans.iter().position(|span| span.contains(pass)) {
             Who::Module(at)
         } else if let Some(owner) = owners.iter().find(|owner| owner.span.contains(pass)) {
             Who::Kind(usize::from(owner.kind))
@@ -808,6 +825,9 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
     }
     if status.is_ok() {
         status = captures::reserve(&mut state.captures, capacities);
+    }
+    if status.is_ok() {
+        status = planar::reserve(&mut state.planar, capacities);
     }
     for pass in CORE_FRAME {
         if !status.is_ok() {
@@ -1097,6 +1117,7 @@ mod tests {
             &mut GraphState,
             &FrameContext,
             &mut Pipelines,
+            fn(&mut GraphState),
         ) = colour::setup;
         let _: fn(&mut tonemap::TonemapState, &mut GraphState, &FrameContext, &mut Pipelines) =
             tonemap::setup;
@@ -1144,7 +1165,7 @@ mod tests {
     fn told(graph: &GraphState, spans: &[crate::graph::PassSpan], owners: &[Owner]) -> alloc::vec::Vec<Told> {
         let mut order = [crate::graph::PassId::NONE; crate::graph::MAX_PASSES];
         let mut out = [Step::default(); crate::graph::MAX_PASSES];
-        let count = super::schedule(graph, spans, owners, &mut order, &mut out);
+        let count = super::schedule(graph, spans, owners, |_| false, &mut order, &mut out);
         out[..count]
             .iter()
             .map(|step| {
