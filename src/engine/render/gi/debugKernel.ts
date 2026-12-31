@@ -170,7 +170,7 @@ fn giDebugView(@builtin(global_invocation_id) id: vec3u) {
       if (mode == GI_DEBUG_SCREEN_PROBES) {
         colour = giUnpackRadiance(probeMaps[giFilteredAt(probe) + t]);
       } else {
-        colour = giSourceColour(u32(unpack2x16float(probeMaps[giRawAt(half, probe) + t * 2u + 1u]).y));
+        colour = giSourceColour(u32(unpack2x16float(probeMaps[giRawAt(half, probe) + t * 2u + 1u]).y) & 7u);
       }
       let at = giRecordPixel(half, probe);
       if (mode == GI_DEBUG_SCREEN_PROBES && all(abs(vec2i(at) - px) <= vec2i(1))) {

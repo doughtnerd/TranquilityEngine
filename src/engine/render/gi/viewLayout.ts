@@ -11,9 +11,11 @@
  *
  * Buffers:
  * - `records`: two halves (this frame's and last frame's, by `PARITY`) of `probes × SCREEN_PROBE.WORDS` words.
- * - `probeMaps`: per probe and half, 64 texels of two words (radiance as `giPackRadiance`, and `pack2x16float(hit
- *   distance, source)`); then one filtered map (64 radiance words a probe, this frame's); then each probe's irradiance
- *   map (`SCREEN_PROBE_IRRADIANCE_WORDS` words, `giPackRadiance`, from the filtered map); then per probe and half its world position and view depth (4 floats).
+ * - `probeMaps`: per probe and half, 64 texels of two words (radiance as `giPackRadiance`, the running mean of its rays;
+ *   and `pack2x16float(hit distance, source + 8 × the rays that mean holds)`); then one filtered map (64 radiance words a probe, this frame's); then each probe's irradiance
+ *   map (`SCREEN_PROBE_IRRADIANCE_WORDS` words, `giPackRadiance`, from the filtered map); then per probe and half
+ *   `PROBE_STATE` (floats: its world position and view depth, the sums a change of the light is found in, and the filter's
+ *   answer).
  * - `adaptive`: word 0 the adaptive probes placed this frame (atomic), then one word per 8 × 8 cell: its adaptive
  *   probe's index, or `GI_NONE`.
  */
@@ -37,6 +39,14 @@ export const SCREEN_PROBE_IRRADIANCE_WORDS = (SCREEN_PROBE_IRRADIANCE_SIZE + 2) 
 
 /** Words a probe's raw map holds (radiance and hit, a texel). */
 export const RAW_WORDS = SCREEN_PROBE_TEXELS * 2;
+
+/**
+ * A probe's own words, a half (`probeMemory.ts`), all f32: its world position (3) and view depth; the light this frame's
+ * rays found over the texels that remembered some, and what those remembered; the same two smoothed over frames (the
+ * trace writes these); how far the light changed around it (0–1) and how much of its light rays have told (0–1) (the
+ * filter writes these: words apart, as its neighbours read the others at the same time).
+ */
+export const PROBE_STATE = { WORDS: 10, POSITION: 0, DEPTH: 3, NOW: 4, MEMORY: 5, SMOOTH_NOW: 6, SMOOTH_MEMORY: 7, CHANGE: 8, KNOWN: 9 } as const;
 
 /** Pixels of an adaptive probe's cell (half the grid's). */
 export const ADAPTIVE_PIXELS = SCREEN_PROBE_PIXELS / 2;
@@ -128,13 +138,14 @@ export const GI_VIEW_BINDINGS = {
   HISTORY_SPECULAR: 15,
   DIFFUSE_OUT: 16,
   SPECULAR_OUT: 17,
-  /** Reflection rays' hits (rgb radiance, a hit distance), written then read; the resolved reflections likewise. */
+  /** Reflection rays' hits (rgb radiance, a hit distance), written then read; the resolved reflections likewise (a: hit
+   * distance and coverage, `giPackHit`; 0 where nothing is traced). */
   REFLECTION_OUT: 18,
   REFLECTION: 19,
   RESOLVED_OUT: 20,
   RESOLVED: 21,
   DEBUG_OUT: 22,
-  /** Reflection rays' directions (octahedral xy) and pdf, written then read. */
+  /** Reflection rays' directions (octahedral xy), written then read. */
   REFLECTION_RAY_OUT: 23,
   REFLECTION_RAY: 24,
   /** This frame's specular output read back (the bilateral's input) and the bilateral's result, the view's specular. */
@@ -144,6 +155,11 @@ export const GI_VIEW_BINDINGS = {
    * texture the materials read: written by the bilateral while the history is new, copied into on other frames. */
   DIFFUSE_CURRENT: 27,
   DIFFUSE_FILTERED_OUT: 28,
+  /** What the temporal filter keeps beside the light, last frame's (read), this frame's (written, then read by the
+   * diffuse's bilateral): the diffuse's frames, the reflections' noise, the frames since the surface came into view. */
+  HISTORY_STATE: 29,
+  STATE_OUT: 30,
+  STATE_CURRENT: 31,
 } as const;
 
 /** A probe's place in its buffers. */
@@ -151,9 +167,9 @@ export const recordWord = (half: number, probes: number, probe: number): number 
 export const rawWord = (half: number, probes: number, probe: number): number => (half * probes + probe) * RAW_WORDS;
 export const filteredWord = (probes: number, probe: number): number => 2 * probes * RAW_WORDS + probe * SCREEN_PROBE_TEXELS;
 export const irradianceWord = (probes: number, probe: number): number => 2 * probes * RAW_WORDS + probes * SCREEN_PROBE_TEXELS + probe * SCREEN_PROBE_IRRADIANCE_WORDS;
-export const positionWord = (half: number, probes: number, probe: number): number => 2 * probes * RAW_WORDS + probes * SCREEN_PROBE_TEXELS + probes * SCREEN_PROBE_IRRADIANCE_WORDS + (half * probes + probe) * 4;
+export const positionWord = (half: number, probes: number, probe: number): number => 2 * probes * RAW_WORDS + probes * SCREEN_PROBE_TEXELS + probes * SCREEN_PROBE_IRRADIANCE_WORDS + (half * probes + probe) * PROBE_STATE.WORDS;
 /** Words of `probeMaps` for `probes` probes. */
-export const probeMapWords = (probes: number): number => 2 * probes * RAW_WORDS + probes * SCREEN_PROBE_TEXELS + probes * SCREEN_PROBE_IRRADIANCE_WORDS + 2 * probes * 4;
+export const probeMapWords = (probes: number): number => 2 * probes * RAW_WORDS + probes * SCREEN_PROBE_TEXELS + probes * SCREEN_PROBE_IRRADIANCE_WORDS + 2 * probes * PROBE_STATE.WORDS;
 
 /** The probe grid of a `width × height` view: one probe a 16 × 16 cell; at `adaptive`, up to half as many again. */
 export function screenProbeGrid(width: number, height: number, adaptive: boolean): { readonly x: number; readonly y: number; readonly grid: number; readonly adaptive: number; readonly probes: number } {
@@ -212,6 +228,12 @@ const GI_SOURCE_SCREEN: u32 = ${GI_SOURCE.SCREEN}u;
 const GI_SOURCE_FIELD: u32 = ${GI_SOURCE.FIELD}u;
 const GI_SOURCE_WORLD_PROBE: u32 = ${GI_SOURCE.WORLD_PROBE}u;
 const GI_SOURCE_SKY: u32 = ${GI_SOURCE.SKY}u;
+const GI_STATE_NOW: u32 = ${PROBE_STATE.NOW}u;
+const GI_STATE_MEMORY: u32 = ${PROBE_STATE.MEMORY}u;
+const GI_STATE_SMOOTH_NOW: u32 = ${PROBE_STATE.SMOOTH_NOW}u;
+const GI_STATE_SMOOTH_MEMORY: u32 = ${PROBE_STATE.SMOOTH_MEMORY}u;
+const GI_STATE_CHANGE: u32 = ${PROBE_STATE.CHANGE}u;
+const GI_STATE_KNOWN: u32 = ${PROBE_STATE.KNOWN}u;
 const GI_VIEW_RESET: u32 = ${GI_VIEW_FLAGS.RESET}u;
 const GI_VIEW_ADAPTIVE: u32 = ${GI_VIEW_FLAGS.ADAPTIVE}u;
 const GI_VIEW_REFLECTIONS: u32 = ${GI_VIEW_FLAGS.REFLECTIONS}u;
@@ -239,7 +261,7 @@ fn giIrradianceAt(probe: u32) -> u32 {
 }
 
 fn giPositionAt(half: u32, probe: u32) -> u32 {
-  return 2u * giProbeCount() * GI_RAW_WORDS + giProbeCount() * (GI_SCREEN_TEXELS + GI_IRRADIANCE_WORDS) + (half * giProbeCount() + probe) * 4u;
+  return 2u * giProbeCount() * GI_RAW_WORDS + giProbeCount() * (GI_SCREEN_TEXELS + GI_IRRADIANCE_WORDS) + (half * giProbeCount() + probe) * ${PROBE_STATE.WORDS}u;
 }
 
 fn giThisHalf() -> u32 {

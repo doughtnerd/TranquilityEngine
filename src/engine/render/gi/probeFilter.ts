@@ -2,11 +2,15 @@
  * The probe-space filter (ADR 0784 §6, T36; Wright 2021 s. 57–58): each grid probe's map gathers the same texel of its
  * 3 × 3 grid neighbours, each weighted by how well it stands on this probe's plane (`giPlaneWeight`) and by the angle
  * between the texel's direction and the neighbour's hit seen from this probe (a near hit from a probe a metre away is
- * another direction here; the sky is the same everywhere). Adaptive probes and reference mode keep their own map. The
+ * another direction here; the sky is the same everywhere). A texel behind a probe's surface (`giRayFacing`) holds no light
+ * that probe traced, only a stand-in, so none is taken from a neighbour turned away from it: in a corner two probes of two
+ * walls stand on each other's planes. Adaptive probes and reference mode keep their own map. The
  * filtered map is then integrated against the clamped cosine into the probe's octahedral irradiance map
  * (`SCREEN_PROBE_IRRADIANCE_SIZE`² texels and a border, Lumen's default `IrradianceFormat`), each texel the irradiance
  * over π for its direction (the quantity the world probes' SH and Babylon's environment irradiance hold), which the
- * gather reads bilinearly at each pixel's normal. Renderer-neutral, no Babylon. Internal: not public API.
+ * gather reads bilinearly at each pixel's normal. It also answers, for the probe, how far the light changed around it (the
+ * trace's sums over it and its eight neighbours, `giLightChange`) and how much of its light its rays have told
+ * (`probeMemory.ts`): the gather and next frame's trace read both. Renderer-neutral, no Babylon. Internal: not public API.
  *
  * KSL rule (`PROBE_FILTER_RULES`): the angle weight.
  */
@@ -25,11 +29,20 @@ CONST(KF, GI_FILTER_COS) = ${Math.cos(GI_FILTER_ANGLE)};
 FN(KF, giFilterAngleWeight, KF cosError) {
   return clamp((cosError - GI_FILTER_COS) / (1.0 - GI_FILTER_COS), 0.0, 1.0);
 }
+
+// The probe's own texel's weight: 1 facing its hemisphere, else next to nothing (a neighbour that faces it says it all).
+FN(KF, giFilterOwnWeight, KB facing) {
+  if (facing) {
+    return 1.0;
+  }
+  return 1e-3;
+}
 `);
 
 export const PROBE_FILTER_WGSL = /* wgsl */ `
 var<workgroup> filterSkip: u32;
 var<workgroup> filterRadiance: array<vec3f, ${GI_RAY_TEXELS}>;
+var<workgroup> filterKnown: array<vec2f, ${GI_RAY_TEXELS}>;
 
 fn giRawRadiance(half: u32, probe: u32, texel: u32) -> vec3f {
   return giUnpackRadiance(probeMaps[giRawAt(half, probe) + texel * 2u]);
@@ -37,6 +50,46 @@ fn giRawRadiance(half: u32, probe: u32, texel: u32) -> vec3f {
 
 fn giRawDistance(half: u32, probe: u32, texel: u32) -> f32 {
   return unpack2x16float(probeMaps[giRawAt(half, probe) + texel * 2u + 1u]).x;
+}
+
+fn giProbeStateAt(half: u32, probe: u32, word: u32) -> f32 {
+  return bitcast<f32>(probeMaps[giPositionAt(half, probe) + word]);
+}
+
+// How far the light changed around a probe at p (normal n, view depth depth, in grid cell cell): giLightChange over its
+// own sums and those of the grid probes around it on its plane, this frame's or the smoothed.
+fn giChangeAround(half: u32, probe: u32, cell: vec2i, p: vec3f, n: vec3f, depth: f32, smoothed: bool) -> f32 {
+  let word = select(GI_STATE_NOW, GI_STATE_SMOOTH_NOW, smoothed);
+  var sums = vec3f(0.0);
+  var weights = vec2f(0.0);
+  for (var k = 0; k < 10; k++) {
+    // The nine cells (its own among them for an adaptive probe: another probe's), then the probe itself.
+    var other = probe;
+    var w = 1.0;
+    if (k < 9) {
+      let c = cell + vec2i(k % 3 - 1, k / 3 - 1);
+      if (any(c < vec2i(0)) || any(c >= vec2i(view.grid))) {
+        continue;
+      }
+      other = u32(c.x) + u32(c.y) * view.grid.x;
+      if (other == probe || (records[giRecordAt(half, other) + 3u] & GI_SCREEN_PROBE_FLAG_EMPTY) != 0u) {
+        continue;
+      }
+      w = giPlaneWeight(p, n, vec3f(giProbeStateAt(half, other, 0u), giProbeStateAt(half, other, 1u), giProbeStateAt(half, other, 2u)), depth);
+    }
+    let now = giProbeStateAt(half, other, word);
+    let memory = giProbeStateAt(half, other, word + 1u);
+    if (w <= 0.0 || now + memory <= 0.0) {
+      continue;
+    }
+    sums += vec3f(now, memory, (now - memory) * (now - memory)) * w;
+    weights += vec2f(w, w * w);
+  }
+  if (weights.x <= 0.0) {
+    return 0.0;
+  }
+  let mean = sums / weights.x;
+  return giLightChange(mean.x, mean.y, mean.z, weights.x * weights.x / weights.y, smoothed);
 }
 
 @compute @workgroup_size(${GI_RAY_TEXELS})
@@ -60,8 +113,17 @@ fn screenProbeFilter(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocatio
   let p = vec3f(bitcast<f32>(probeMaps[at]), bitcast<f32>(probeMaps[at + 1u]), bitcast<f32>(probeMaps[at + 2u]));
   let depth = bitcast<f32>(probeMaps[at + 3u]);
   let n = giNormalToWorld(giRecordNormal(half, probe));
-  var sum = giRawRadiance(half, probe, lid);
-  var weight = 1.0;
+  let cosine = dot(dir, n);
+  let known = max(cosine, 0.0) * solidAngles[lid];
+  let rays = f32(u32(unpack2x16float(probeMaps[giRawAt(half, probe) + lid * 2u + 1u]).y) >> 3u);
+  filterKnown[lid] = vec2f(giKnownShare(rays), 1.0) * known;
+  if (lid == 0u) {
+    let own = vec2i(giRecordPixel(half, probe) / GI_SCREEN_PROBE_PIXELS);
+    let change = max(giChangeAround(half, probe, own, p, n, depth, false), giChangeAround(half, probe, own, p, n, depth, true));
+    probeMaps[at + GI_STATE_CHANGE] = bitcast<u32>(change);
+  }
+  var weight = giFilterOwnWeight(giRayFacing(cosine));
+  var sum = giRawRadiance(half, probe, lid) * weight;
   if (probe < gridCount && (view.flags & GI_VIEW_REFERENCE) == 0u) {
     let cell = vec2i(i32(probe % view.grid.x), i32(probe / view.grid.x));
     for (var j = -1; j <= 1; j++) {
@@ -71,7 +133,7 @@ fn screenProbeFilter(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocatio
           continue;
         }
         let other = u32(c.x) + u32(c.y) * view.grid.x;
-        if ((records[giRecordAt(half, other) + 3u] & GI_SCREEN_PROBE_FLAG_EMPTY) != 0u) {
+        if ((records[giRecordAt(half, other) + 3u] & GI_SCREEN_PROBE_FLAG_EMPTY) != 0u || !giRayFacing(dot(dir, giNormalToWorld(giRecordNormal(half, other))))) {
           continue;
         }
         let oat = giPositionAt(half, other);
@@ -94,6 +156,13 @@ fn screenProbeFilter(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocatio
   // directions weighted by their solid angle and the clamped cosine to the texel's direction, over π.
   filterRadiance[lid] = filtered * (solidAngles[lid] / 3.141592653589793);
   workgroupBarrier();
+  if (lid == 0u) {
+    var told = vec2f(0.0);
+    for (var k = 0u; k < ${GI_RAY_TEXELS}u; k++) {
+      told += filterKnown[k];
+    }
+    probeMaps[at + GI_STATE_KNOWN] = bitcast<u32>(told.x / max(told.y, 1e-6));
+  }
   let bordered = GI_IRRADIANCE_SIZE + 2u;
   for (var t = lid; t < GI_IRRADIANCE_WORDS; t += ${GI_RAY_TEXELS}u) {
     let source = giOctBorderSource(vec2u(t % bordered, t / bordered), GI_IRRADIANCE_SIZE) - vec2u(1u);

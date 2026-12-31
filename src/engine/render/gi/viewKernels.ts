@@ -18,6 +18,7 @@ import { GI_DEBUG_WGSL } from "./debugKernel";
 import { GATHER_RULES, GATHER_WGSL } from "./gather";
 import { GATHER_HISTORY_RULES, GATHER_HISTORY_WGSL } from "./gatherHistory";
 import { PROBE_FILTER_RULES, PROBE_FILTER_WGSL } from "./probeFilter";
+import { PROBE_MEMORY_RULES } from "./probeMemory";
 import { PROBE_RAY_RULES, PROBE_RAYS_WGSL } from "./probeRayMath";
 import { PROBE_TRACE_RULES, PROBE_TRACE_WGSL, SCREEN_TRACE_WGSL, WORLD_PROBE_RADIANCE_WGSL } from "./probeTrace";
 import { REFLECTION_BILATERAL_WGSL, REFLECTION_DENOISE_RULES, REFLECTION_DENOISE_WGSL } from "./reflectionDenoise";
@@ -69,9 +70,9 @@ export const GI_VIEW_ENTRY_BINDINGS: Readonly<Record<GiViewEntry, GiViewEntryBin
   gatherHistory: {
     group0: [W.COUNTERS, W.SKY_SAMPLER],
     traces: false,
-    view: [V.VIEW, V.VELOCITY, V.GATHER_DIFFUSE, V.GATHER_SPECULAR, V.HISTORY_DIFFUSE, V.HISTORY_SPECULAR, V.DIFFUSE_OUT, V.SPECULAR_OUT, V.RESOLVED],
+    view: [V.VIEW, V.DEPTH, V.NORMALS, V.VELOCITY, V.GATHER_DIFFUSE, V.GATHER_SPECULAR, V.HISTORY_DIFFUSE, V.HISTORY_SPECULAR, V.HISTORY_STATE, V.DIFFUSE_OUT, V.SPECULAR_OUT, V.STATE_OUT, V.RESOLVED],
   },
-  diffuseBilateral: { group0: [], traces: false, view: [V.VIEW, V.DEPTH, V.NORMALS, V.SPECULAR_CURRENT, V.DIFFUSE_CURRENT, V.DIFFUSE_FILTERED_OUT] },
+  diffuseBilateral: { group0: [], traces: false, view: [V.VIEW, V.DEPTH, V.NORMALS, V.STATE_CURRENT, V.DIFFUSE_CURRENT, V.DIFFUSE_FILTERED_OUT] },
   reflectionBilateral: { group0: [], traces: false, view: [V.VIEW, V.DEPTH, V.NORMALS, V.REFLECTIVITY, V.SPECULAR_CURRENT, V.FILTERED_OUT] },
   giDebugWorld: { group0: [W.PARAMS, W.MATERIALS, W.SURFACE, W.RADIANCE, W.PROBES, W.SKY, W.SKY_SAMPLER, W.STAMPS], traces: true, view: [V.VIEW, V.DEBUG_OUT] },
   giDebugView: {
@@ -112,6 +113,9 @@ const DECLARATIONS = /* wgsl */ `
 @group(${g}) @binding(${V.FILTERED_OUT}) var filteredOut: texture_storage_2d<rgba16float, write>;
 @group(${g}) @binding(${V.DIFFUSE_CURRENT}) var diffuseCurrentTex: texture_2d<f32>;
 @group(${g}) @binding(${V.DIFFUSE_FILTERED_OUT}) var diffuseFilteredOut: texture_storage_2d<rgba16float, write>;
+@group(${g}) @binding(${V.HISTORY_STATE}) var historyStateTex: texture_2d<f32>;
+@group(${g}) @binding(${V.STATE_OUT}) var stateOut: texture_storage_2d<rgba16float, write>;
+@group(${g}) @binding(${V.STATE_CURRENT}) var stateCurrentTex: texture_2d<f32>;
 `;
 
 let code: string | null = null;
@@ -124,6 +128,7 @@ export function giViewKernelWgsl(): string {
     DECLARATIONS,
     SCREEN_PROBE_RULES.text("wgsl"),
     PROBE_RAY_RULES.text("wgsl"),
+    PROBE_MEMORY_RULES.text("wgsl"),
     PROBE_TRACE_RULES.text("wgsl"),
     PROBE_FILTER_RULES.text("wgsl"),
     GATHER_RULES.text("wgsl"),

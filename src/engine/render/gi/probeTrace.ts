@@ -6,17 +6,19 @@
  * `screenProbeTrace`: one workgroup of 64 a probe (one thread a texel of its 8 × 8 octahedral map, world-space
  * directions as the world probes'):
  * 1. **Reprojection** (T33): last frame's grid probe under the probe's previous pixel, kept when its world position is
- *    within the plane tolerance of this probe's plane (`giPlaneWeight`). Its raw map is this probe's history; its
- *    filtered map, the guide's radiance.
- * 2. **Ray choice** (T34, `probeRayMath.ts`): `probeRays` rays through the guided mixture's CDF.
+ *    within the plane tolerance of this probe's plane (`giPlaneWeight`), else the nearest around it that is. Its raw map
+ *    is this probe's memory; its filtered map, the guide's radiance. A probe with neither has the world probes' light for
+ *    both.
+ * 2. **Ray choice** (T34, `probeRayMath.ts`): `probeRays` rays through the guided mixture's CDF, each texel guided by a
+ *    share of the light around it too (`giGuideLuminance`).
  * 3. **Each ray, in order** (T35): the screen trace (`screenSteps` steps along the ray over at most half the probe's
  *    depth, linear through the geometry pass's view depth; a hit reads last frame's finished colour at the hit's previous
  *    pixel; passing behind a surface or leaving the screen stops it at the last unoccluded point); the field
  *    (`traceFieldHit` to `probeTraceDistance`, a hit lit by `giHitLighting`); the world probes in the ray's direction at
  *    its end (`giWorldProbeRadiance`, trilinear over the valid probes there that see it, sphere-parallaxed); the sky.
- * 4. **The map**: each texel the mean of its rays; a texel no ray reached keeps its history, or without one the world
- *    probes' radiance in its direction, for the surface the probe is on (the sky past them). Counters: rays by the
- *    source that answered, probes placed.
+ * 4. **The map** (`probeMemory.ts`): each texel the running mean of its rays; a texel no ray reached keeps its memory, or
+ *    without one the world probes' radiance in its direction, for the surface the probe is on (the sky past them). And
+ *    the sums a change of the light is found in (`PROBE_STATE`). Counters: rays by the source that answered, probes placed.
  *
  * 0783's depth chain (`manyLights/depthChain.ts`) would let the screen trace skip empty space; `render/gi/` may not
  * import `render/manyLights/` (the domain guard), so the trace marches the full-resolution depth linearly instead.
@@ -242,7 +244,10 @@ fn giTraceRay(origin: vec3f, n: vec3f, dir: vec3f, screenLength: f32, fieldLengt
 export const PROBE_TRACE_WGSL = /* wgsl */ `
 var<workgroup> traceProbe: u32;
 var<workgroup> traceHistory: u32;
+var<workgroup> traceBorrowed: u32;
 var<workgroup> traceSkip: u32;
+var<workgroup> guideGlow: array<f32, ${GI_RAY_TEXELS}>;
+var<workgroup> texelSums: array<vec2f, ${GI_RAY_TEXELS}>;
 var<workgroup> rayRadiance: array<vec4f, ${GI_RAY_TEXELS}>;
 var<workgroup> raySource: array<u32, ${GI_RAY_TEXELS}>;
 var<workgroup> sourceCounts: array<atomic<u32>, 5>;
@@ -267,25 +272,49 @@ fn giProbeWorldPosition(half: u32, probe: u32) -> vec3f {
   return vec3f(bitcast<f32>(probeMaps[at]), bitcast<f32>(probeMaps[at + 1u]), bitcast<f32>(probeMaps[at + 2u]));
 }
 
-// Last frame's grid probe standing for this one at world point p (normal n, view depth depth), or GI_NONE.
-fn giReprojectProbe(p: vec3f, n: vec3f, depth: f32) -> u32 {
+// Whether last frame's grid probe stood on the surface at world point p (normal n, view depth depth).
+fn giLastProbeStands(probe: u32, p: vec3f, n: vec3f, depth: f32) -> bool {
+  let last = giLastHalf();
+  if ((records[giRecordAt(last, probe) + 3u] & GI_SCREEN_PROBE_FLAG_EMPTY) != 0u) {
+    return false;
+  }
+  return giPlaneWeight(p, n, giProbeWorldPosition(last, probe), depth) > 0.0;
+}
+
+// Last frame's grid probe standing for this one at world point p (normal n, view depth depth), or GI_NONE; y: 1 where
+// it is borrowed. The probe of the cell p was in; where that one was on another surface (a probe jittered across an edge,
+// a surface just uncovered), the nearest of the eight around it that was on this one.
+fn giReprojectProbe(p: vec3f, n: vec3f, depth: f32) -> vec2u {
   if ((view.flags & GI_VIEW_RESET) != 0u) {
-    return GI_NONE;
+    return vec2u(GI_NONE, 0u);
   }
   let prev = giPreviousPixel(p);
   if (prev.z < 0.5) {
-    return GI_NONE;
+    return vec2u(GI_NONE, 0u);
   }
   let cell = min(vec2u(prev.xy) / GI_SCREEN_PROBE_PIXELS, view.grid - vec2u(1u));
-  let probe = cell.x + cell.y * view.grid.x;
-  let last = giLastHalf();
-  if ((records[giRecordAt(last, probe) + 3u] & GI_SCREEN_PROBE_FLAG_EMPTY) != 0u) {
-    return GI_NONE;
+  let own = cell.x + cell.y * view.grid.x;
+  if (giLastProbeStands(own, p, n, depth)) {
+    return vec2u(own, 0u);
   }
-  if (giPlaneWeight(p, n, giProbeWorldPosition(last, probe), depth) <= 0.0) {
-    return GI_NONE;
+  var nearest = GI_NONE;
+  var best = 1e30;
+  for (var k = 0; k < 9; k++) {
+    let c = vec2i(cell) + vec2i(k % 3 - 1, k / 3 - 1);
+    if (k == 4 || any(c < vec2i(0)) || any(c >= vec2i(view.grid))) {
+      continue;
+    }
+    let probe = u32(c.x) + u32(c.y) * view.grid.x;
+    if (!giLastProbeStands(probe, p, n, depth)) {
+      continue;
+    }
+    let off = giProbeWorldPosition(giLastHalf(), probe) - p;
+    if (dot(off, off) < best) {
+      best = dot(off, off);
+      nearest = probe;
+    }
   }
-  return probe;
+  return vec2u(nearest, 1u);
 }
 
 @compute @workgroup_size(${GI_RAY_TEXELS})
@@ -294,7 +323,7 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
   let half = giThisHalf();
   if (lid == 0u) {
     var skip = 1u;
-    var history = GI_NONE;
+    var history = vec2u(GI_NONE, 0u);
     if (probe < giProbeCount()) {
       let flags = records[giRecordAt(half, probe) + 3u];
       skip = select(0u, 1u, (flags & GI_SCREEN_PROBE_FLAG_EMPTY) != 0u);
@@ -316,7 +345,8 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
       }
     }
     traceSkip = skip;
-    traceHistory = history;
+    traceHistory = history.x;
+    traceBorrowed = history.y;
     for (var s = 0u; s < 5u; s++) {
       atomicStore(&sourceCounts[s], 0u);
     }
@@ -325,6 +355,7 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
     return;
   }
   let history = workgroupUniformLoad(&traceHistory);
+  let borrowed = workgroupUniformLoad(&traceBorrowed) != 0u;
   let depth = giRecordDepth(half, probe);
   let pView = giRecordPosition(half, probe);
   let p = giToWorld(pView);
@@ -332,11 +363,40 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
   let texel = vec2u(lid % GI_PROBE_OCT_SIZE, lid / GI_PROBE_OCT_SIZE);
   let texelDir = giOctTexelDirection(texel, GI_PROBE_OCT_SIZE);
   let cosine = dot(texelDir, n);
+  let solidAngle = giTexelSolidAngle(texel);
   var importance = 0.0;
   var guide = 0.0;
   let reference = (view.flags & GI_VIEW_REFERENCE) != 0u;
-  if (history != GI_NONE && !reference) {
-    importance = giRayImportance(cosine, giLuminance(giUnpackRadiance(probeMaps[giFilteredAt(history) + lid])), giTexelSolidAngle(texel));
+  // What the texel remembers: its light, the rays that is the mean of (none: another source's), and the light's change
+  // around last frame's probe. Without a memory, the world probes' light stands in, for the guide too.
+  var remembered = vec3f(0.0);
+  var rememberedRays = 0.0;
+  var rememberedHit = 0u;
+  var change = 0.0;
+  if (history != GI_NONE) {
+    let at = giRawAt(giLastHalf(), history) + lid * 2u;
+    remembered = giUnpackRadiance(probeMaps[at]);
+    rememberedHit = probeMaps[at + 1u];
+    rememberedRays = f32(u32(unpack2x16float(rememberedHit).y) >> 3u);
+    change = bitcast<f32>(probeMaps[giPositionAt(giLastHalf(), history) + GI_STATE_CHANGE]);
+  } else {
+    remembered = max(giBeyondField(p, texelDir, n).rgb, vec3f(0.0));
+  }
+  if (!reference) {
+    if (history != GI_NONE) {
+      guideGlow[lid] = giLuminance(giUnpackRadiance(probeMaps[giFilteredAt(history) + lid]));
+    } else {
+      guideGlow[lid] = giLuminance(remembered);
+    }
+  }
+  workgroupBarrier();
+  if (!reference) {
+    var brightest = 0.0;
+    for (var k = 0u; k < 9u; k++) {
+      let around = giOctBorderSource(texel + vec2u(k % 3u, k / 3u), GI_PROBE_OCT_SIZE) - vec2u(1u);
+      brightest = max(brightest, guideGlow[around.x + around.y * GI_PROBE_OCT_SIZE]);
+    }
+    importance = giRayImportance(cosine, giGuideLuminance(guideGlow[lid], brightest), solidAngle);
     guide = view.guide;
   }
   let rays = select(min(view.probeRays, ${GI_RAY_TEXELS}u), ${GI_RAY_TEXELS}u, reference);
@@ -359,7 +419,7 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
   }
   workgroupBarrier();
 
-  // This texel: the mean of its rays, else its history, else the world probes.
+  // This texel: the running mean of its rays, else its memory, else the world probes.
   var sum = vec3f(0.0);
   var count = 0.0;
   var distance = GI_SKY_FAR;
@@ -373,20 +433,47 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
     }
   }
   let out = giRawAt(half, probe) + lid * 2u;
+  texelSums[lid] = vec2f(0.0);
   if (count > 0.0) {
-    probeMaps[out] = giPackRadiance(max(sum / count, vec3f(0.0)));
-    probeMaps[out + 1u] = pack2x16float(vec2f(min(distance, 60000.0), f32(source)));
-  } else if (history != GI_NONE) {
-    let source0 = giRawAt(giLastHalf(), history) + lid * 2u;
-    probeMaps[out] = probeMaps[source0];
-    probeMaps[out + 1u] = (probeMaps[source0 + 1u] & 0x0000ffffu) | (pack2x16float(vec2f(0.0, f32(GI_SOURCE_NONE))) & 0xffff0000u);
+    let now = max(sum / count, vec3f(0.0));
+    var kept = 0.0;
+    if (!reference && rememberedRays > 0.0) {
+      kept = giTexelMemory(rememberedRays, change, borrowed);
+      texelSums[lid] = vec2f(giLuminance(now), giLuminance(remembered)) * giRayImportance(cosine, 1.0, solidAngle);
+    }
+    let light = mix(remembered, now, giTexelShare(kept, count));
+    let held = min(round(kept + count), GI_TEXEL_MEMORY);
+    probeMaps[out] = giPackRadiance(giDitherRadiance(light, giHash((seed ^ 0x5bd1e995u) + lid)));
+    probeMaps[out + 1u] = pack2x16float(vec2f(min(distance, 60000.0), f32(source) + held * 8.0));
+  } else if (rememberedRays > 0.0 || (history != GI_NONE && !giRayFacing(cosine))) {
+    // (a texel behind the surface lights nothing, and the filter leaves it out: it is carried as it is)
+    let held = select(rememberedRays, min(rememberedRays, GI_BORROWED_MEMORY), borrowed);
+    probeMaps[out] = probeMaps[giRawAt(giLastHalf(), history) + lid * 2u];
+    probeMaps[out + 1u] = pack2x16float(vec2f(unpack2x16float(rememberedHit).x, f32(GI_SOURCE_NONE) + held * 8.0));
   } else {
-    let beyond = giBeyondField(p, texelDir, n);
-    probeMaps[out] = giPackRadiance(max(beyond.rgb, vec3f(0.0)));
+    if (history != GI_NONE) {
+      remembered = max(giBeyondField(p, texelDir, n).rgb, vec3f(0.0));
+    }
+    probeMaps[out] = giPackRadiance(remembered);
     probeMaps[out + 1u] = pack2x16float(vec2f(GI_SKY_FAR, f32(GI_SOURCE_NONE)));
   }
   workgroupBarrier();
   if (lid == 0u) {
+    // The light found now and the light remembered over the same texels, and the two smoothed (probeMemory.ts).
+    var sums = vec2f(0.0);
+    for (var k = 0u; k < ${GI_RAY_TEXELS}u; k++) {
+      sums += texelSums[k];
+    }
+    var smooth = sums;
+    if (history != GI_NONE) {
+      let last = giPositionAt(giLastHalf(), history);
+      smooth = mix(vec2f(bitcast<f32>(probeMaps[last + GI_STATE_SMOOTH_NOW]), bitcast<f32>(probeMaps[last + GI_STATE_SMOOTH_MEMORY])), sums, giSumShare(change));
+    }
+    let state = giPositionAt(half, probe);
+    probeMaps[state + GI_STATE_NOW] = bitcast<u32>(sums.x);
+    probeMaps[state + GI_STATE_MEMORY] = bitcast<u32>(sums.y);
+    probeMaps[state + GI_STATE_SMOOTH_NOW] = bitcast<u32>(smooth.x);
+    probeMaps[state + GI_STATE_SMOOTH_MEMORY] = bitcast<u32>(smooth.y);
     atomicAdd(&giCounters.raysScreen, atomicLoad(&sourceCounts[GI_SOURCE_SCREEN]));
     atomicAdd(&giCounters.raysField, atomicLoad(&sourceCounts[GI_SOURCE_FIELD]));
     atomicAdd(&giCounters.raysWorldProbe, atomicLoad(&sourceCounts[GI_SOURCE_WORLD_PROBE]));

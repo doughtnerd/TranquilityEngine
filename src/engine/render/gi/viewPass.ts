@@ -5,7 +5,7 @@
  * Internal: not public API.
  *
  * Per view (`viewLayout.ts`): the probe records and maps, the adaptive buffer, and `rgba16float` textures through the
- * caller's `viewTexture`: the gather's two, two pairs of outputs (this frame's are next frame's history), the
+ * caller's `viewTexture`: the gather's two, two sets of outputs with the state kept beside them (this frame's are next frame's history), the
  * reflection hits, rays and resolve, the bilateral's result (the view's specular while reflections are traced), the
  * outputs the materials read (one texture each across frames) and the debug image when one is asked. Two sets of view
  * bind groups, one a parity.
@@ -43,8 +43,8 @@ export interface GiWorldGroups {
   readonly version: number;
 }
 
-type ViewTextures = "gatherDiffuse" | "gatherSpecular" | "diffuse0" | "specular0" | "diffuse1" | "specular1" | "reflection" | "reflectionRay" | "resolved" | "filtered" | "diffuseOut" | "specularOut";
-const VIEW_TEXTURES: readonly ViewTextures[] = ["gatherDiffuse", "gatherSpecular", "diffuse0", "specular0", "diffuse1", "specular1", "reflection", "reflectionRay", "resolved", "filtered", "diffuseOut", "specularOut"];
+type ViewTextures = "gatherDiffuse" | "gatherSpecular" | "diffuse0" | "specular0" | "state0" | "diffuse1" | "specular1" | "state1" | "reflection" | "reflectionRay" | "resolved" | "filtered" | "diffuseOut" | "specularOut";
+const VIEW_TEXTURES: readonly ViewTextures[] = ["gatherDiffuse", "gatherSpecular", "diffuse0", "specular0", "state0", "diffuse1", "specular1", "state1", "reflection", "reflectionRay", "resolved", "filtered", "diffuseOut", "specularOut"];
 /** The textures only traced reflections make. */
 const traced = (t: ViewTextures): boolean => t === "reflection" || t === "reflectionRay" || t === "resolved" || t === "filtered";
 
@@ -360,8 +360,8 @@ export class GiViewPass {
     for (let parity = 0; parity < 2; parity++) {
       const groups = s.groups[parity]!;
       groups.clear();
-      const diffuseOut = view(parity ? t.diffuse1 : t.diffuse0), specularOut = view(parity ? t.specular1 : t.specular0);
-      const diffuseLast = view(parity ? t.diffuse0 : t.diffuse1), specularLast = view(parity ? t.specular0 : t.specular1);
+      const diffuseOut = view(parity ? t.diffuse1 : t.diffuse0), specularOut = view(parity ? t.specular1 : t.specular0), stateOut = view(parity ? t.state1 : t.state0);
+      const diffuseLast = view(parity ? t.diffuse0 : t.diffuse1), specularLast = view(parity ? t.specular0 : t.specular1), stateLast = view(parity ? t.state0 : t.state1);
       const resources = new Map<number, unknown>([
         [V.VIEW, { buffer: s.uniform }],
         [V.RECORDS, { buffer: s.records }],
@@ -393,6 +393,9 @@ export class GiViewPass {
         [V.FILTERED_OUT, view(t.filtered)],
         [V.DIFFUSE_CURRENT, diffuseOut],
         [V.DIFFUSE_FILTERED_OUT, view(t.diffuseOut)],
+        [V.HISTORY_STATE, stateLast],
+        [V.STATE_OUT, stateOut],
+        [V.STATE_CURRENT, stateOut],
       ]);
       for (const [entry, pipeline] of this.pipelines) {
         if ((entry === "giDebugWorld" || entry === "giDebugView") && !s.debug) continue;

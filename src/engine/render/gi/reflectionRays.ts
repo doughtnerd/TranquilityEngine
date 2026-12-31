@@ -10,8 +10,8 @@
  *   no such pixel returns at once (p. 186).
  * - **The ray**: the GGX lobe's visible normals (Heitz, "Sampling the GGX Distribution of Visible Normals", JCGT 7(4),
  *   2018), so no sample faces away from the eye, in the pixel's tangent frame (Duff et al., "Building an Orthonormal
- *   Basis, Revisited", JCGT 6(1), 2017); its pdf over reflected directions is `D_v(H) / (4 V·H)` (`giVndfPdf`), which
- *   the spatial reuse (`reflectionDenoise.ts`) divides by.
+ *   Basis, Revisited", JCGT 6(1), 2017); its pdf over reflected directions is `D_v(H) / (4 V·H)` (`giLobePdf`), which
+ *   the spatial reuse (`reflectionDenoise.ts`) weighs the rays by.
  */
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 
@@ -28,6 +28,11 @@ FN(KB, giQuarterTraces, KU x, KU y, KU frame) {
   VAR(KU, ox) = k & 1u;
   VAR(KU, oy) = (k >> 1u) ^ (k & 1u);
   return (x & 1u) == ox && (y & 1u) == oy;
+}
+
+// The GGX alpha a reflection is sampled and weighed with (a mirror's is not 0).
+FN(KF, giReflectionAlpha, KF roughness) {
+  return max(roughness * roughness, 0.002);
 }
 
 // GGX's normal distribution at cos(N, H) = nh for alpha = roughness squared.
@@ -62,11 +67,11 @@ FN(KV3, giSampleVndf, KV3 ve, KF alpha, KF u1, KF u2) {
   return normalize(KV3(alpha * nh.x, alpha * nh.y, max(nh.z, 0.0)));
 }
 
-// The pdf of the reflected direction from a visible normal h (tangent space, ve the view): D_v(h) / (4 v.h).
-FN(KF, giVndfPdf, KV3 ve, KV3 h, KF alpha) {
-  VAR(KF, vh) = max(dot(ve, h), 1e-6);
-  VAR(KF, dv) = giSmithG1(alpha, max(ve.z, 1e-6)) * vh * giGgxD(alpha, max(h.z, 0.0)) / max(ve.z, 1e-6);
-  return dv / (4.0 * vh);
+// The pdf of a reflected direction whose half vector stands at cos(N, H) = nh, sampled by its visible normal from
+// cos(N, V) = nv: D_v(h) / (4 v.h), in which the v.h cancels.
+FN(KF, giLobePdf, KF alpha, KF nv, KF nh) {
+  VAR(KF, v) = max(nv, 1e-6);
+  return giSmithG1(alpha, v) * giGgxD(alpha, max(nh, 0.0)) / (4.0 * v);
 }
 
 // An orthonormal basis around unit n (Duff et al. 2017): columns tangent, bitangent, n.
