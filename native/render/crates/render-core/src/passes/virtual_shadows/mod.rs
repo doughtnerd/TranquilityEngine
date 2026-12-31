@@ -15,6 +15,7 @@
 //! | `casters.rs` | the caster rows, the bins, the boxes that call pages again |
 //! | `clusters.rs` | the casters drawn by their clusters, cut to each page |
 //! | `terrain.rs` | the terrains' patches, by the texel of the page's map |
+//! | `crowds.rs`, `virtual_shadows/crowds.wgsl` | the crowds' agents, a row each, written on the GPU |
 //! | `raster.rs`, `paged.rs` | the pages drawn, with every kind's chunks |
 //!
 //! # A frame
@@ -69,6 +70,7 @@ mod raster;
 mod rows;
 mod schedule;
 mod terrain;
+mod crowds;
 #[cfg(test)]
 mod vectors;
 #[cfg(test)]
@@ -274,13 +276,14 @@ impl VirtualShadows {
         } else {
             let dirty = self.casters.casters.dirty;
             let frame = Repeat {
-                counts: [u32::from(settings.record.static_pages), 0, 0, 0],
+                counts: [u32::from(settings.record.static_pages), self.casters.agents(), 0, 0],
                 size: [dirty, if dirty == 0 { 0 } else { MAPS as u32 }],
                 ..Repeat::ONCE
             };
             let kernels = chains::pages_order(self.casters.clustered, self.casters.streamed);
-            let links = [Link { kernels, repeat: 0 }];
-            let _ = self.pages.setup(&pages, setup, &ChainArgs { repeats: &[frame], links: &links, ..none });
+            let links = [Link { kernels: chains::PLACE_CROWDS, repeat: 0 }, Link { kernels, repeat: 0 }];
+            let links = &links[usize::from(self.casters.agents() == 0)..];
+            let _ = self.pages.setup(&pages, setup, &ChainArgs { repeats: &[frame], links, ..none });
         }
         if no_marking || no_pages || !self.draws(setup.frame) {
             self.raster.idle();
@@ -360,7 +363,7 @@ impl VirtualShadows {
         if self.draws(frame.frame) {
             // what cannot be drawn yet is out of the casters before they are sent
             self.raster.prepare(frame, settings, &mut self.casters);
-            let new = [casters::CASTER_ROWS, terrain::FRAME].map(|name| self.pages.is_new(frame.graph, name, 0));
+            let new = [casters::CASTER_ROWS, terrain::FRAME, crowds::PARAMS].map(|name| self.pages.is_new(frame.graph, name, 0));
             let there = frame.graph.targets(self.pages.pass()).is_some();
             let streams = frame.frame.scene.instances(frame.frame.casters.instances);
             let run = &self.pages;

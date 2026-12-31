@@ -57,7 +57,7 @@ impl Settings {
     }
 }
 
-/// What a frame's casters are to the maps. Of task D8b3's feed; until it writes any there are none.
+/// What a frame's casters are to the maps (`casters.rs`).
 #[derive(Clone, Copy, Debug)]
 pub struct Casters {
     /// The rows of `vsm.casters` in use, of `vsm.mover_ids` and of `vsm.bins`.
@@ -77,6 +77,18 @@ impl Default for Casters {
     fn default() -> Self {
         let bounds = [1.0, 1.0, 1.0, -1.0, -1.0, -1.0];
         Casters { rows: 0, movers: 0, bins: 0, dirty: 0, overflowed: false, bounds }
+    }
+}
+
+impl Casters {
+    /// Takes `bounds` into the box they all stand in.
+    pub fn join(&mut self, bounds: &[f32; 6]) {
+        let none = self.bounds[0] > self.bounds[3];
+        for axis in 0..3 {
+            let (least, most) = (&bounds[axis], &bounds[axis + 3]);
+            self.bounds[axis] = if none { *least } else { self.bounds[axis].min(*least) };
+            self.bounds[axis + 3] = if none { *most } else { self.bounds[axis + 3].max(*most) };
+        }
     }
 }
 

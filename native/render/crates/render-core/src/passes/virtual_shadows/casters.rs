@@ -19,7 +19,7 @@
 //! a caster it was culled with.
 //!
 //! **The terrains** are casters with no row in table 11: their patches' rows follow the most the casters stage may have
-//! (`terrain.rs`).
+//! (`terrain.rs`), and the crowds' agents' rows those (`crowds.rs`).
 //!
 //! **Full.** Rows past [`ROWS`] and bins past [`BINS`] cast nothing, are counted and said once, and again when more are.
 //! More still boxes than [`DIRTY`] draw every page again. Movers' boxes past it are joined in one, which composes more
@@ -31,6 +31,7 @@ use render_abi::tables::{batch_flags, caster_flags, caster_key};
 use render_abi::{Capacities, Caster, Drawable, Instance, Material, Mesh, StaticBlock, Status};
 
 use super::clusters::Clusters;
+use super::crowds::{self, Crowds};
 use super::paged::Holds;
 use super::rows::Casters;
 use super::terrain::{self, Terrains};
@@ -40,7 +41,8 @@ use crate::passes::kinds::tables::{caster_tables, CasterRows, CasterTables};
 use crate::passes::kinds::{raster, BufferSlot, Buffers, CasterPlan, DrawRecord, Kinds, Range};
 use crate::passes::scene::{bytes_of, draws_of, fill, room, warms};
 use crate::graph::GraphState;
-use crate::passes::kinds::Terrain;
+use crate::crowds::plan::Plan;
+use crate::passes::kinds::{CrowdShadowCull, Terrain};
 use crate::terrain::names::VERTICES;
 use crate::terrain::plan::ROWS_MOST;
 use crate::FrameContext;
@@ -148,7 +150,7 @@ pub struct Bin {
     /// The plan that last had a row in it.
     used: u32,
     /// Everything it draws with was there when it was last looked at.
-    ready: bool,
+    pub ready: bool,
     /// What its material's row says of its shape in a shadow, and whether that changed this frame.
     look: u64,
     changed: bool,
@@ -189,7 +191,7 @@ fn hash_of(record: &DrawRecord, mover: bool) -> u64 {
 
 /// The bins, and their places by hash: at most half full, so a search ends.
 #[derive(Debug, Default)]
-struct Bins {
+pub struct Bins {
     list: Vec<Option<Bin>>,
     places: Vec<u16>,
     /// How many are in use, the slots up to the last of them, and the draws' order.
@@ -200,6 +202,10 @@ struct Bins {
 }
 
 impl Bins {
+    pub fn get(&self, at: u16) -> Option<&Bin> {
+        self.list.get(usize::from(at))?.as_ref()
+    }
+
     fn reserve(&mut self) -> bool {
         let made = self.list.len() == BINS || (room(&mut self.list, BINS) && {
             self.list.resize(BINS, None);
@@ -224,7 +230,7 @@ impl Bins {
     }
 
     /// The bin of `record`, made when there is none; [`NONE`] when there is no slot left.
-    fn of(&mut self, record: &DrawRecord, mover: bool, plan: u32) -> u16 {
+    pub fn of(&mut self, record: &DrawRecord, mover: bool, plan: u32) -> u16 {
         let (key, hash) = (identity(record), hash_of(record, mover));
         let mask = self.places.len() - 1;
         let mut place = hash as usize & mask;
@@ -307,6 +313,9 @@ pub struct Table {
     high: usize,
     own: usize,
     terrains: Terrains,
+    /// The first row of the crowds' agents, and how many there may be.
+    of_crowds: [usize; 2],
+    crowds: Crowds,
     /// The device may hold rows up to here that are no patch's any more.
     stale: usize,
     live: usize,
@@ -354,6 +363,7 @@ impl Table {
         let patches = Terrains::rows(capacities);
         // (a scene's rows never become fewer, but where a first terrain asks for its patches' in a full table)
         let stage = (capacities.casters as usize).max(self.own).min(ROWS - patches);
+        let agents = Crowds::rows(capacities).min(ROWS - stage - patches);
         let casters = stage + patches;
         let records = draws_of(capacities).min(usize::from(NONE));
         // (rows kept over a growth: their ids stay)
@@ -366,21 +376,23 @@ impl Table {
         }
         if stage != self.own {
             // the patches make room for more casters: their rows are made again, and no page is drawn for it
-            self.stale = self.own.max(stage) + self.terrains.count as usize;
+            self.stale = self.own.max(self.of_crowds.iter().sum());
             self.rows[self.own.min(stage)..].fill(EMPTY);
             self.own = stage;
             self.unsent = true;
         }
         self.rows.resize(self.rows.len() + grown, EMPTY);
+        self.of_crowds = [casters, agents];
         self.bins.reserve()
             && self.terrains.reserve(capacities)
+            && self.crowds.reserve(capacities)
             && room(&mut self.records, records)
             && fill(&mut self.firsts, capacities.batches as usize, u32::MAX)
             && room(&mut self.sides, records)
             && room(&mut self.of_record, records)
             && room(&mut self.of_clusters, records)
-            && room(&mut self.movers, casters)
-            && room(&mut self.sent_movers, casters)
+            && room(&mut self.movers, casters + agents)
+            && room(&mut self.sent_movers, casters + agents)
             && room(&mut self.changed, casters)
             && fill(&mut self.sent_bins, BINS, [0; 3])
             && room(&mut self.boxes, DIRTY * BOX)
@@ -411,6 +423,7 @@ impl Table {
         if self.terrains.count != 0 {
             self.terrains.clear();
         }
+        self.crowds.idle();
         self.casters = Casters::default();
         self.changed.clear();
         self.boxes.clear();
@@ -448,6 +461,7 @@ impl Table {
         self.sweep_rows(shift);
         self.list_terrains(kinds, frame, graph, buffers, shift);
         self.push_movers();
+        self.list_crowds(kinds, frame, graph, buffers);
         self.bins.sweep(self.plan);
         self.bins.sort();
         let patches = self.terrains.count as usize;
@@ -805,11 +819,7 @@ impl Table {
             let other = (held.bin, held.flags) != (bin, flags as u16);
             (held.bin, held.flags) = (bin, flags as u16);
             let held = *held;
-            for axis in 0..3 {
-                let union = &mut self.casters.bounds;
-                union[axis] = union[axis].min(held.bounds[axis]);
-                union[axis + 3] = union[axis + 3].max(held.bounds[axis + 3]);
-            }
+            self.casters.join(&held.bounds);
             if change.looks || other || before[row].is_none() {
                 if let Some(bounds) = &before[row] {
                     self.push_still(bounds);
@@ -878,24 +888,57 @@ impl Table {
 
     fn push_movers(&mut self) {
         let first = self.boxes.len();
-        for &id in &self.movers {
-            let bounds = &self.rows[id as usize].bounds;
-            let words = box_words(bounds, dirty_kind::MOVER);
-            if self.boxes.len() > first && self.boxes[self.boxes.len() - BOX..] == words {
-                continue;
-            }
-            if self.boxes.len() < DIRTY * BOX {
-                self.boxes.extend_from_slice(&words);
-                continue;
-            }
-            // no room: the last box takes this one in
-            let last = &mut self.boxes[(DIRTY - 1) * BOX..];
-            for (axis, &bound) in bounds.iter().enumerate() {
-                let word = if axis < 3 { axis } else { axis + 1 };
-                let held = f32::from_bits(last[word]);
-                last[word] = if axis < 3 { held.min(bound) } else { held.max(bound) }.to_bits();
-            }
+        for at in 0..self.movers.len() {
+            let bounds = self.rows[self.movers[at] as usize].bounds;
+            self.push_mover(first, &bounds);
         }
+    }
+
+    /// Has the pages under `bounds` composed again; the movers' boxes start at `first`.
+    fn push_mover(&mut self, first: usize, bounds: &Box3) {
+        let words = box_words(bounds, dirty_kind::MOVER);
+        if self.boxes.len() > first && self.boxes[self.boxes.len() - BOX..] == words {
+            return;
+        }
+        if self.boxes.len() < DIRTY * BOX {
+            self.boxes.extend_from_slice(&words);
+            return;
+        }
+        // no room: the last box takes this one in
+        let last = &mut self.boxes[(DIRTY - 1) * BOX..];
+        for (axis, &bound) in bounds.iter().enumerate() {
+            let word = if axis < 3 { axis } else { axis + 1 };
+            let held = f32::from_bits(last[word]);
+            last[word] = if axis < 3 { held.min(bound) } else { held.max(bound) }.to_bits();
+        }
+    }
+
+    /// Goes through the crowds, whose agents all move. (Their records are the frame's own: made in a frame that draws
+    /// them, by the passes before this one.)
+    fn list_crowds<K: Holds>(&mut self, kinds: &K, frame: &FrameContext, graph: &GraphState, buffers: &mut Buffers) {
+        self.crowds.idle();
+        let plan = kinds.held::<CrowdShadowCull>().map(CrowdShadowCull::plan);
+        let plan = plan.filter(|plan| Plan::wanted(frame) && plan.draws() && graph.created(crowds::RECORDS));
+        let (Some(plan), Some(lists)) = (plan, CasterRows::of(frame)) else { return };
+        let tables = caster_tables(&lists);
+        self.left_out += self.crowds.update(plan, frame, &tables, buffers, &mut self.bins, self.plan, self.of_crowds);
+        let first = self.boxes.len();
+        let crowds = core::mem::take(&mut self.crowds);
+        for bounds in crowds.boxes() {
+            self.push_mover(first, bounds);
+            self.casters.join(bounds);
+        }
+        // (agents that cast nothing have rows that say so)
+        if crowds.boxes().next().is_some() {
+            let base = self.of_crowds[0] as u32;
+            self.movers.extend(base..base + crowds.agents);
+        }
+        self.crowds = crowds;
+    }
+
+    /// The agents that have a row this frame.
+    pub fn agents(&self) -> u32 {
+        self.crowds.agents
     }
 
     /// What bin `at` draws with is there (`ready`), or it is not: its casters are hidden from this frame's pages, until
@@ -925,7 +968,7 @@ impl Table {
     }
 
     /// Writes what changed, by `write(buffer, first byte, bytes)`; all of it where `new` says the buffers are.
-    pub fn send(&mut self, streams: Option<&Instance>, [new, new_terrain]: [bool; 2], mut write: impl FnMut(&str, u64, &[u8]) -> Status) -> Status {
+    pub fn send(&mut self, streams: Option<&Instance>, [new, new_terrain, new_crowds]: [bool; 3], mut write: impl FnMut(&str, u64, &[u8]) -> Status) -> Status {
         if new || core::mem::take(&mut self.unsent) {
             self.changed.clear();
             let stage = self.high.max(core::mem::take(&mut self.stale));
@@ -933,12 +976,12 @@ impl Table {
             self.sent_movers.clear();
             self.sent_bins.fill([0; 3]);
         }
-        let status = self.send_all(streams, new_terrain, &mut write);
+        let status = self.send_all(streams, [new_terrain, new_crowds], &mut write);
         self.unsent = status != Status::Ok;
         status
     }
 
-    fn send_all(&mut self, streams: Option<&Instance>, new_terrain: bool, write: &mut impl FnMut(&str, u64, &[u8]) -> Status) -> Status {
+    fn send_all(&mut self, streams: Option<&Instance>, [new_terrain, new_crowds]: [bool; 2], write: &mut impl FnMut(&str, u64, &[u8]) -> Status) -> Status {
         let mut status = self.send_rows(streams, write);
         let mut put = |name: &str, at: usize, words: &[u32]| {
             let wrote = write(name, at as u64 * 4, bytes_of(words));
@@ -967,8 +1010,12 @@ impl Table {
         if let Some((first, words)) = self.terrains.send(new_terrain) {
             put(terrain::FRAME, first, words);
         }
+        if let Some(words) = self.crowds.send(&self.bins, new_crowds) {
+            put(crowds::PARAMS, 0, words);
+        }
         if status != Status::Ok {
             self.terrains.refused();
+            self.crowds.refused();
         }
         status
     }

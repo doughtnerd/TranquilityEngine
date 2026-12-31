@@ -165,6 +165,8 @@ pub struct Raster {
     unsent: bool,
     offsets: Vec<u32>,
     commands: Vec<PassCommand>,
+    /// The records of a pass's bins, for its declaration.
+    reads: Vec<DrawRecord>,
     passes: [PassId; 2],
     /// Whether everything the quads need was found, and how many of the passes were recorded.
     fills: bool,
@@ -194,6 +196,7 @@ impl Default for Raster {
             unsent: false,
             offsets: Vec::new(),
             commands: Vec::new(),
+            reads: Vec::new(),
             passes: [PassId::NONE; 2],
             fills: false,
             drawn: 0,
@@ -210,7 +213,8 @@ impl Raster {
             && fill(&mut self.found, BINS, None)
             && fill(&mut self.records, self.material_rows as usize * STRIDE as usize, 0)
             && fill(&mut self.offsets, BINS, 0)
-            && room(&mut self.commands, COMMANDS);
+            && room(&mut self.commands, COMMANDS)
+            && room(&mut self.reads, BINS);
         for (at, offset) in self.offsets.iter_mut().enumerate() {
             *offset = at as u32 * STRIDE;
         }
@@ -250,9 +254,10 @@ impl Raster {
                 pass.sample(POOLS[0]);
             }
             pass.depth_at(pool, Subresource::WHOLE, DepthLoad::Load, true);
-            for (_, bin) in table.bins().filter(|(_, bin)| bin.mover == (at == 1)) {
-                self.buffers.declare(&mut pass, core::slice::from_ref(&bin.record));
-            }
+            // (once for them all: a buffer several bins read is declared once)
+            self.reads.clear();
+            self.reads.extend(table.bins().filter(|(_, bin)| bin.mover == (at == 1)).map(|(_, bin)| bin.record));
+            self.buffers.declare(&mut pass, &self.reads);
             self.passes[at] = pass.id();
         }
         if self.generation == 0 {

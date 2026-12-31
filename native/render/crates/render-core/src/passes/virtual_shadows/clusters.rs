@@ -30,6 +30,7 @@ use alloc::string::String;
 use render_abi::tables::{caster_key, mesh_vertex_layout};
 use render_abi::{Batch, ClusterModel, Drawable, Mesh};
 
+use super::crowds;
 use super::chains::{same, MAP_ROWS, PAGE_TABLE};
 use super::paged::Holds;
 use super::raster::HASHED;
@@ -144,6 +145,7 @@ pub fn module_text(key: u32, text: &mut String) -> bool {
         REFRESH_KEY => &[REFRESH_TEXT],
         WALK_KEY | 42 => &[SHARED, WALK_TEXT],
         CUT_KEY => &[SHARED, CUT_TEXT],
+        crowds::PLACE_KEY => &[crowds::PLACE_TEXT],
         _ => return false,
     };
     for [from, to] in &RULES[..own.len()] {

@@ -26,7 +26,7 @@ use super::casters::{BIN_ROWS, CASTER_ROWS, DIRTY_BOXES, MOVER_IDS};
 use super::maps::MAPS;
 use super::page_math::LOCAL_ENTRIES;
 use super::rows::{PARAM_SLOTS, TILES_MOST};
-use super::terrain;
+use super::{crowds, terrain};
 
 pub const PARAMS: &str = "vsm.params";
 pub const MAP_ROWS: &str = "vsm.maps";
@@ -185,6 +185,7 @@ const PAGES: &[PassSpec<'static>] = &[
     clusters::REFRESH,
     clusters::WALK,
     clusters::CUT,
+    crowds::PLACE,
 ];
 
 /// [`PAGES`] in the order they run: `ARM` (8) before each kernel a list sizes, whose size it writes.
@@ -195,6 +196,9 @@ const CLUSTERS_ORDER: [u8; 27] =
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 10, 11, 12, 8, 13, 8, 14, 8, 15, 8, 20, 21, 16, 8, 17, 18];
 const STREAMED_ORDER: [u8; 28] =
     [0, 1, 19, 2, 3, 4, 5, 6, 7, 8, 9, 8, 10, 11, 12, 8, 13, 8, 14, 8, 15, 8, 20, 21, 16, 8, 17, 18];
+
+/// Before any of them, in a frame with crowds: their rows.
+pub const PLACE_CROWDS: &[u8] = &[22];
 
 pub fn pages_order(clustered: bool, streamed: bool) -> &'static [u8] {
     match (clustered, streamed) {
@@ -229,10 +233,10 @@ const STARTED: [&str; 4] = [PAGE_TABLE, "vsm.physical", "vsm.lists", "vsm.pages"
 /// The terrains' records are kept in a buffer of so many bytes or of twice as many, and twice again: its row count 1.
 pub const TERRAIN_STEP: u64 = 1_024;
 
-/// [`KEPT`], then what the clusters' kernels hand each other, and the terrains' records.
-const fn pages_creates(tier: &'static Tier) -> [Create; 20] {
+/// [`KEPT`], then what the clusters' kernels hand each other, and what the terrains and the crowds send.
+const fn pages_creates(tier: &'static Tier) -> [Create; 21] {
     let of_clusters = clusters::creates(buffer(tier, "vsm.pairs").bytes([0; 2]));
-    let mut out = [of_clusters[1]; 20];
+    let mut out = [of_clusters[1]; 21];
     let kept = creates(tier, KEPT);
     let mut at = 0;
     while at < kept.len() {
@@ -242,10 +246,12 @@ const fn pages_creates(tier: &'static Tier) -> [Create; 20] {
     out[at] = of_clusters[0];
     let each = BufferDecl::new(TERRAIN_STEP).persistent();
     out[at + 1] = Create { name: terrain::FRAME, made: Made::Rows { each, rows: 1 } };
+    let of_crowds = BufferDecl::new(crowds::PARAMS_BYTES).persistent();
+    out[at + 2] = Create { name: crowds::PARAMS, made: Made::Buffer(of_crowds) };
     out
 }
 
-const PAGES_CREATES: [[Create; 20]; TIER_COUNT] =
+const PAGES_CREATES: [[Create; 21]; TIER_COUNT] =
     [pages_creates(&TIERS[0]), pages_creates(&TIERS[1]), pages_creates(&TIERS[2])];
 const PAGES_STARTS: [[Start<'static>; 4]; TIER_COUNT] =
     [starts(&TIERS[0], STARTED), starts(&TIERS[1], STARTED), starts(&TIERS[2], STARTED)];
@@ -261,7 +267,7 @@ pub fn pages(tier: usize) -> ChainSpec<'static> {
         timing: super::PASS_NAME,
         place: Place::Kind(PassKind::ManyLights),
         creates: &PAGES_CREATES[tier],
-        uploads: &[CASTER_ROWS, BIN_ROWS, MOVER_IDS, DIRTY_BOXES, terrain::FRAME],
+        uploads: &[CASTER_ROWS, BIN_ROWS, MOVER_IDS, DIRTY_BOXES, terrain::FRAME, crowds::PARAMS],
         starts: &PAGES_STARTS[tier],
         kernels: PAGES,
         readbacks: &[COUNTERS],
@@ -291,4 +297,4 @@ pub fn min_max(tier: usize) -> ChainSpec<'static> {
 
 /// The most slots and kernels a frame of the chains runs.
 pub const REPEATS: usize = PARAM_SLOTS;
-pub const RUNS: usize = STREAMED_ORDER.len();
+pub const RUNS: usize = PLACE_CROWDS.len() + STREAMED_ORDER.len();
