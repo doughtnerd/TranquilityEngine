@@ -49,7 +49,7 @@ describe("a steady frame of the world's global illumination (ADR 0784, zero allo
     };
     const field = { bindings: { clipmaps: ["c0", "c1", "c2", "c3"], sampler: "s", uniforms: buffer("u"), counters: buffer("c"), version: 0 }, merge } as unknown as DistanceField;
     const rules = giRules("high", "off", { webgpu: true, manyLights: false, indirectLighting: "auto" });
-    const gi = createGlobalIllumination(device, { rules, field, volumeTexture: (k) => ({ gpu: { createView: () => ({ volume: k }) }, handle: `volume${k}` }) })!;
+    const gi = createGlobalIllumination(device, { rules, field, remergeField() {}, volumeTexture: (k) => ({ gpu: { createView: () => ({ volume: k }) }, handle: `volume${k}` }) })!;
     const materials = new GiMaterialTable(4);
     const lights = new GiLightTable();
     gi.setMaterials(materials);

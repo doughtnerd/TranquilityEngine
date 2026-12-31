@@ -141,21 +141,22 @@ const frame = (eye: number[], cut = false): GiFrame => ({ eye, cut, sunDirection
 const rules = giRules("medium", "off", { webgpu: true, manyLights: false, indirectLighting: "auto" });
 
 /** `textured`: its view textures are GPU textures the outputs can be copied into (`GiViewTexture.gpu`). */
-function running(tier: GiRules = rules, textured = false, scope?: { error: string | null }) {
+function running(tier: GiRules = rules, textured = false, scope?: { error: string | null }, world = fakeField()) {
   const { device, made } = fakeDevice(scope);
-  const { field, merge, step } = fakeField();
+  const { field, merge, step } = world;
+  const asked = { remerges: 0 };
   const volumes: number[][] = [];
   const textures: string[] = [];
   const viewTexture = (w: number, h: number, label: string): GiViewTexture => {
     textures.push(`${label} ${w}x${h}`);
     return { view: `${label}.view`, handle: `${label}.handle`, gpu: textured ? { label } : undefined, destroy: () => void textures.push(`destroy ${label}`) };
   };
-  const gi = createGlobalIllumination(device, { rules: tier, field, viewTexture, volumeTexture: (k, w, h, d) => (volumes.push([k, w, h, d]), { gpu: { createView: (v: unknown) => ({ volume: k, v }) }, handle: `volume${k}` }) })!;
+  const gi = createGlobalIllumination(device, { rules: tier, field, remergeField: () => void asked.remerges++, viewTexture, volumeTexture: (k, w, h, d) => (volumes.push([k, w, h, d]), { gpu: { createView: (v: unknown) => ({ volume: k, v }) }, handle: `volume${k}` }) })!;
   const materials = new GiMaterialTable(4);
   const lights = new GiLightTable();
   gi.setMaterials(materials);
   gi.setLights(lights);
-  return { gi, made, merge, step, materials, lights, volumes, textures };
+  return { gi, made, merge, step, materials, lights, volumes, textures, asked };
 }
 
 const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -191,7 +192,7 @@ describe("createGlobalIllumination (ADR 0784 §4–§5, wave 3)", () => {
   it("is null without world lighting, and makes one module with a pipeline per entry point, laid out automatically", () => {
     const { device } = fakeDevice();
     const off = giRules("off", "off", { webgpu: true, manyLights: false, indirectLighting: "auto" });
-    expect(createGlobalIllumination(device, { rules: off, field: fakeField().field })).toBeNull();
+    expect(createGlobalIllumination(device, { rules: off, field: fakeField().field, remergeField() {} })).toBeNull();
     const { made, volumes } = running();
     // The world's module, and (the tier gathers) the views'.
     expect(made.calls.filter((c) => c === "createShaderModule")).toHaveLength(2);
@@ -279,6 +280,48 @@ describe("createGlobalIllumination (ADR 0784 §4–§5, wave 3)", () => {
     gi.encodeFrame(encoder().e, frame([40, 1, 0]));
     expect(source.version).toBeGreaterThan(version);
     expect(v0.box.center[0]).toBeGreaterThan(30);
+  });
+});
+
+// What light leaves a wall is kept per voxel face, and a face's surface is only found when the field merges its brick:
+// bricks merged while no GI was there to see them stay black at every ray's hit, until something moves near them.
+describe("a field whose bricks were merged before GI saw them", () => {
+  const encode = (gi: ReturnType<typeof running>["gi"]) => gi.encodeFrame(encoder().e, frame([0, 1, 0]));
+
+  it("is asked to merge them all again when GI is made over it (a setting remade GI, the field stayed)", () => {
+    const world = fakeField();
+    const first = running(rules, false, undefined, world);
+    world.step(100);
+    encode(first.gi);
+    for (let f = 0; f < 3; f++) world.step(0), encode(first.gi);
+    expect(first.asked.remerges).toBe(0); // it saw every brick since the field's first
+    first.gi.dispose();
+    const second = running(rules, false, undefined, world);
+    expect(second.asked.remerges).toBe(1);
+    for (let f = 0; f < 5; f++) world.step(f === 0 ? 100 : 0), encode(second.gi);
+    expect(second.asked.remerges).toBe(1);
+  });
+
+  it("is asked again after frames GI didn't record in which it merged bricks, and not after frames in which it merged none", () => {
+    const { gi, step, asked } = running();
+    step(100);
+    encode(gi);
+    for (let f = 0; f < 4; f++) step(0);
+    encode(gi);
+    expect(asked.remerges).toBe(0);
+    step(7); // not recorded
+    step(0);
+    encode(gi);
+    expect(asked.remerges).toBe(1);
+    step(7); // not recorded, and the next frame's merge hides it
+    step(3);
+    encode(gi);
+    expect(asked.remerges).toBe(2);
+    step(100);
+    encode(gi);
+    step(0);
+    encode(gi);
+    expect(asked.remerges).toBe(2);
   });
 });
 
