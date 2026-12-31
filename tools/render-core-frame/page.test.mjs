@@ -2,7 +2,7 @@
 // reads (GameObject.findObjectsOfType, Transform, Time, Graphics).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { holdStation, installFrameSwitch } from "./page.mjs";
+import { holdStation, installFrameSwitch, installPipelineLog, pipelinesQuiet } from "./page.mjs";
 import { parseStation } from "./stations.mjs";
 
 test("the frame switch is set when the player publishes the engine, before any World; the engine stays readable", () => {
@@ -127,4 +127,48 @@ test("a World without cameras or a published MeshRenderer is said in the notes",
   assert.deepEqual(r.cameras, []);
   assert.deepEqual(r.notes, ["the World has no camera", "the MeshRenderer component's class is not published: the scene's state is not recorded"]);
   delete globalThis.__mycoHarnessPoses;
+});
+
+test("the pipelines a page makes are timed, and it is quiet only after frames with none to make", async () => {
+  const frames = [], answers = [];
+  let now = 0;
+  class GPUDevice {
+    createRenderPipelineAsync() {
+      return new Promise((resolve, reject) => answers.push({ resolve, reject }));
+    }
+    createComputePipeline() {
+      return "made at once";
+    }
+  }
+  const g = { GPUDevice, performance: { now: () => now }, requestAnimationFrame: (f) => frames.push(f) };
+  const frame = () => frames.splice(0).forEach((f) => f());
+  new Function("globalThis", `(${installPipelineLog})(globalThis)`)(g); // from its source text, as the page has it
+  const quiet = (n) => new Function("globalThis", "n", `return (${pipelinesQuiet})(n)`)(g, n);
+  frame();
+  frame();
+  assert.equal(quiet(2), true);
+  const device = new GPUDevice();
+  assert.equal(device.createComputePipeline({}), "made at once");
+  assert.equal(quiet(1), false);
+  const refused = device.createRenderPipelineAsync({ label: "slow" }).catch(() => "refused"), made = device.createRenderPipelineAsync({ label: "quick" });
+  now = 40;
+  answers[1].resolve("pipeline");
+  assert.equal(await made, "pipeline");
+  frame();
+  frame();
+  assert.equal(quiet(1), false); // one is still being made
+  now = 7000;
+  answers[0].reject(new Error("no"));
+  assert.equal(await refused, "refused");
+  frame();
+  assert.deepEqual([quiet(1), quiet(2)], [true, false]);
+  const log = g.__mycoHarnessPipelines;
+  assert.deepEqual([log.asked, log.pending, log.ms], [3, 0, 7000]);
+  assert.deepEqual(log.slowest, [{ label: "slow", ms: 7000 }, { label: "quick", ms: 40 }]);
+});
+
+test("a page without WebGPU has no pipelines to wait for", () => {
+  const g = {};
+  installPipelineLog(g);
+  assert.equal(g.__mycoHarnessPipelines.asked, 0);
 });

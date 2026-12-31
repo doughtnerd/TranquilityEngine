@@ -33,6 +33,61 @@ export function installFrameSwitch(g, frame) {
 }
 
 /**
+ * Times the pipelines the page asks its device to make (`GPUDevice.create*PipelineAsync`, wrapped on the prototype), into
+ * `g.__mycoHarnessPipelines`: `{ asked, pending, idleFrames, slowest: [{ label, ms }], ms }`. `idleFrames` counts the
+ * animation frames since one was last asked for or pending; `ms` is the time in which any was. A pipeline made at once
+ * (`createRenderPipeline`) holds the thread and is only counted. A page without WebGPU is left as it is.
+ */
+export function installPipelineLog(g) {
+  const proto = g.GPUDevice?.prototype;
+  const log = { asked: 0, pending: 0, idleFrames: 0, slowest: [], ms: 0 };
+  g.__mycoHarnessPipelines = log;
+  if (!proto) return;
+  const KEPT = 5;
+  let since = 0;
+  for (const name of ["createRenderPipelineAsync", "createComputePipelineAsync"]) {
+    const make = proto[name];
+    if (typeof make !== "function") continue;
+    proto[name] = function (descriptor) {
+      const at = g.performance.now();
+      log.asked++;
+      log.idleFrames = 0;
+      if (log.pending++ === 0) since = at;
+      const done = () => {
+        const now = g.performance.now();
+        if (--log.pending === 0) log.ms += now - since;
+        log.slowest.push({ label: descriptor?.label ?? "", ms: Math.round(now - at) });
+        log.slowest.sort((a, b) => b.ms - a.ms);
+        log.slowest.length = Math.min(log.slowest.length, KEPT);
+      };
+      const made = make.call(this, descriptor);
+      made.then(done, done);
+      return made;
+    };
+  }
+  for (const name of ["createRenderPipeline", "createComputePipeline"]) {
+    const make = proto[name];
+    if (typeof make !== "function") continue;
+    proto[name] = function (descriptor) {
+      log.asked++;
+      log.idleFrames = 0;
+      return make.call(this, descriptor);
+    };
+  }
+  const tick = () => {
+    log.idleFrames = log.pending > 0 ? 0 : log.idleFrames + 1;
+    g.requestAnimationFrame(tick);
+  };
+  g.requestAnimationFrame(tick);
+}
+
+/** Whether the page has had no pipeline to make for `frames` animation frames ({@link installPipelineLog}). */
+export function pipelinesQuiet(frames) {
+  const log = globalThis.__mycoHarnessPipelines;
+  return !log || (log.pending === 0 && log.idleFrames >= frames);
+}
+
+/**
  * Puts every camera at station `s` (`{ name, yaw, pitch }`, stations.mjs): the pose the scene gave it (kept the first
  * time this is called in the page), turned by `yaw` degrees about the vertical and `pitch` about its own x axis, through
  * the public Transform API. Returns what the page holds, for the report and the check that both renderers held the same

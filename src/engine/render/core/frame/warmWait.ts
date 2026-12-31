@@ -3,8 +3,8 @@
  * `warmUp`, `loadReadiness`, `activationReadiness` and `settingsReadiness` await, with the contracts `RenderSurface`
  * gives them (ADR 0616 §1, ADR 0821 gap 17). The core makes pipelines asynchronously at its own pace, two a frame
  * (`render_core::pipeline`); this asks it for keys ahead of their first draw (`CoreHost.warmRequest`) and reads how far
- * it is (`CoreHost.warmProgress`: asked, ready, failed, drained) until the warm-up is drained: every key asked for is
- * ready or failed, nothing else is left to make, and a frame drawn after the ask compiled nothing (`architecture.md`
+ * it is (`CoreHost.warmProgress`'s drain, and the diagnostics' pipeline counts) until the warm-up is drained: every key asked
+ * for is ready or failed, nothing else is left to make, and a frame drawn after the ask compiled nothing (`architecture.md`
  * §3.3). A failed pipeline is done: its draws are skipped and counted, and nothing waits for it.
  *
  * **The rules of a wait** are ADR 0616's (`core/phaseRun.ts`): each phase that makes no progress for 5 s counts as
@@ -13,8 +13,12 @@
  * is read on a timer of its own ({@link POLL_MS}) while a wait runs, so a wait needs no frame hook and still ends when
  * frames stop.
  *
- * **Phases.** `shaders`: the warm-up's keys made since the wait began (ready and failed, of those asked), complete when
- * drained; then, for a load and a change of the quality, `lighting`: the World's lights are what a frame was lit by, or
+ * **Phases.** `shaders`: the core's pipelines made since the wait began (ready and failed), of those and the ones still to
+ * make, whoever asked for them: a draw of the World's own as well as the warm-up (`Diagnostics`' pipeline counts); complete
+ * when drained. Counted by the warm-up's keys alone, a load whose draws had pipelines in the making showed no progress and
+ * was called ready after 5 s, with its fallbacks on the screen (K100). A frame drawn while one is pending is work done
+ * (`PhaseState.work`): a browser may take more than 5 s over a single one, and only a World that draws gets them made. Then,
+ * for a load and a change of the quality, `lighting`: the World's lights are what a frame was lit by, or
  * can't be had (`RowWriter.settled`: its environment map; ADR 0189), as Babylon's `lightingReadiness` waits for them; then
  * `frame`, reported done at once: a frame drew that compiled nothing is part of the drain, and light is settled only
  * once a frame has it.
@@ -51,20 +55,22 @@ function warmKeys(_set: WarmContent): readonly number[] {
 interface Progress {
   /** The core answered: false for a core that cannot (then there is nothing to wait for). */
   ok: boolean;
-  asked: number;
-  ready: number;
-  failed: number;
+  /** The core's pipelines, the warm-up's and its draws': made (or refused by the device), and asked for and not made. */
+  made: number;
+  pending: number;
   drained: boolean;
 }
 
 class CoreWarmWait implements WarmWait {
   private readonly runs = new PhaseRuns();
-  private readonly progress: Progress = { ok: false, asked: 0, ready: 0, failed: 0, drained: false };
+  private readonly progress: Progress = { ok: false, made: 0, pending: 0, drained: false };
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** Keys a refused request left, asked again at each read until the core has room (`STATUS_MEMORY_REFUSED`). */
   private unsent: readonly number[] | null = null;
   /** The tier whose pipelines the core was last asked to wait for (`settingsReadiness`). */
   private tier = pipelineTierKey(Graphics.tier);
+  /** Frames drawn while the core had pipelines to make, as of the last read. */
+  private worked = 0;
   private disposed = false;
 
   constructor(
@@ -100,6 +106,10 @@ class CoreWarmWait implements WarmWait {
     return this.ready(`World "${world.name}"'s graphics quality change`, deadlineAt, true);
   }
 
+  drew(): void {
+    if (this.timer !== null && this.progress.pending > 0) this.worked++; // (read while a wait runs only)
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -116,10 +126,9 @@ class CoreWarmWait implements WarmWait {
     return this.wait({ what, deadlineAt, base, frame: true, lighting, ...(report ? { report } : {}) });
   }
 
-  /** The keys made so far (ready and failed): where a wait counts its units from. */
+  /** The pipelines made so far: where a wait counts its units from. */
   private made(): number {
-    const p = this.read();
-    return p.ready + p.failed;
+    return this.read().made;
   }
 
   private wait(options: { what: string; deadlineAt: number; base: number; frame: boolean; lighting?: boolean; report?: CoreReadinessReport }): Promise<void> {
@@ -150,16 +159,15 @@ class CoreWarmWait implements WarmWait {
     return finished;
   }
 
-  /** The shaders phase from the last read: the keys asked for and made since `base`. */
+  /** The shaders phase from the last read: the pipelines made since `base`, of those and the ones to make. */
   private shaders(base: number): PhaseState {
     const p = this.progress;
     if (!p.ok) return { done: 0, total: 0, complete: true, waitingOn: "" };
-    const total = Math.max(0, p.asked - base);
-    const done = Math.min(total, Math.max(0, p.ready + p.failed - base));
+    const done = Math.max(0, p.made - base); // (a replaced device makes them anew: fewer than before)
+    const total = done + p.pending;
     const complete = p.drained && this.unsent === null;
-    const left = p.asked - p.ready - p.failed;
-    const waitingOn = left > 0 ? `${left} of the core's pipelines to make` : "the core's pipelines to settle in a drawn frame";
-    return { done, total, complete, waitingOn };
+    const waitingOn = p.pending > 0 ? `${p.pending} of the core's pipelines to make` : "the core's pipelines to settle in a drawn frame";
+    return { done, total, complete, waitingOn, work: this.worked };
   }
 
   /** Reads again after {@link POLL_MS} while a wait runs. */
@@ -213,10 +221,10 @@ class CoreWarmWait implements WarmWait {
       if (p.ok) {
         memory.sync();
         const words = memory.u32, i = at >>> 2;
-        p.asked = words[i]!;
-        p.ready = words[i + 1]!;
-        p.failed = words[i + 2]!;
         p.drained = words[i + 3] === 1;
+        const counts = this.host.diagnostics();
+        p.made = counts.pipelinesDone + counts.pipelinesFailed;
+        p.pending = counts.pipelinesPending;
       }
     } catch {
       p.ok = false;

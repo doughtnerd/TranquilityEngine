@@ -950,6 +950,7 @@ export class CoreSurface implements RenderSurface {
       }
     }
     if (summary.refused) return; // a refused frame leaves the stats as they were
+    this.warmWait?.drew?.();
     // The surface's own keys (Babylon's frame fills the same, `BabylonRenderer.ts`): where this frame's CPU time went
     // and what it drew into. The plan is "prepare"; the presenter and `execute_frame` (which submits) are "passes".
     const s = Graphics._frameStats, now = performance.now();
