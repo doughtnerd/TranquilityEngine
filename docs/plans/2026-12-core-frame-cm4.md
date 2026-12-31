@@ -614,3 +614,56 @@ that does not load is said by name, and the module is off. The null device and `
 source. D8b2 and D8c1 name `Kernel` constants while you work: their interface (`Kernel`, `spec`, `Tier`, `Buffer`) does not
 change. **Oracles:** the wasm's size with a module named, before and after; a frame before, during and after the load; a refused
 load; a device loss after it.
+
+## The two that show the air and the mirrors
+
+Base: the commit titled **"CM4: the briefs of the sky with its fog, and of the planar mirrors"** or a descendant; "What holds for
+every task" stands. They run side by side.
+
+### D12b — the sky, the clouds and the fog over surfaces (Opus; 7 days, est.). Branch `cm4/d12b-air`
+
+Yours: pass modules `passes/sky/` and `passes/fog/` (the pass over opaque surfaces), `shaders/sky/`, `shaders/lighting/fog.wgsl`, new
+files of `shaders/fog/` (D12a's are finished: a line there is granted for K95), `passes/froxels/` for K95 alone, the host's
+`frame/skyRows.ts` (the records `SkyValues` and `CloudValues`, the skybox), your lines of `room.rs`. Survey: `survey-behaviour`
+section 7; the neutral text is `render/sky/`, `render/clouds/`, `render/fog/analyticFog.ts`, `src/engine/sky/skyMath.ts`; what D12a left
+for you is in the log ("CM4 D12a merged").
+1. **One fog pass over opaque surfaces and the sky** (R165), after the colour pass and whatever reflections it has, before the
+   tone map: distance fog, height fog, volumes, then the froxels in front of them, from the depth. The analytic parts begin at
+   `froxel_end()`, so no metre of air is counted twice or not at all; prove it with a uniform medium across the seam at
+   several depths, against the closed form. Distance fog on the curve today's component has. A blended surface fogs itself by the
+   same functions (`fog.wgsl`, `froxel_fog`): one definition.
+2. **The light in the analytic fog** is the core's own (suns, ambient, harmonics), under `fog_flags::LIT`; the indoor share as
+   D12a applies it. The height integral of a ray that crosses below the base is exact (survey, fault 2): give the closed form
+   in two pieces, and test it by numbers.
+3. **The skybox:** the environment's image behind the World at the blur, rotation and strength the component says, the camera's
+   background where it is not shown; in linear light, through the same exposure as surfaces; in render textures and a probe's
+   face too (there: what D13b says stands behind the World in a picture; a face that holds the sky does not show it twice).
+4. **The procedural sky,** Unreal's shape (Hillaire 2020) where today's tables have it: tables, the sun's disc (in no capture that
+   also lights by the sun), the bake into the environment's cube through D13a's filter, a face at a time, as `SkyBakeScheduler`
+   times it; ground and night as today. **A sky and its clouds seen by a cascade-lit World:** their light on surfaces is the
+   sun light's own, not a second one.
+5. **The clouds:** march at half size, history by the reprojection of the cloud's own depth, not the far plane's; rejection at a
+   cut; the shadow map on surfaces and in the fog (`cloudShadow` in the sun's own function, so both read one definition).
+6. **K95** (more light samples in a froxel whose history is missing), and D12a's asks: `pass_name::VOLUMETRIC_FOG` 94 and a named field
+   for the fog's tier, as revision 15 amended.
+7. A view's cost by tier: passes, texture reads a pixel, memory. A steady frame allocates nothing; a World without any of it
+   has none of the passes. Out of the scan: `sky`, `skybox`, `fog`, clouds. Fixtures: `fog3d`, `volumetric3d`, `sky3d`; the last with
+   the night and the sky under fog as stations if it has none.
+
+### D13c — planar reflections (Opus; 3 days, est.). Branch `cm4/d13c-planar`
+
+Yours: `passes/planar/`, the planar functions of `shaders/lighting/screen.wgsl`, planar's lane of the captures (R-seam:
+`passes/lighting/captures.rs` packs it), the host's `frame/planarRows.ts`, your line of `room.rs`. Survey: section 4; today's code is
+`babylon/planarReflections.ts`, `planarReceiver.ts`. A probe's face (`passes/captures`, `scene.rs`' `is_face`) shows how a picture of
+the World is drawn by the core's own passes.
+1. The mirrored view: reflected camera, oblique near plane at the mirror (with reversed or plain depth as the core has it: state
+   which and test points on both sides), its winding, culling, LOD by the mirrored camera, the resolution share of the tier.
+2. **What a mirror holds:** the lit World without the mirrors themselves; its shadows, local lights and probes as the main
+   view's; analytic fog by the length of the bent path once D12b is there (say the line).
+3. **What reads it:** surfaces within the plane's thickness and extent, faded at the edges, by roughness from a filtered chain,
+   offset by the normal as today; where it has no answer, probes and then the environment. Which of several mirrors wins a
+   pixel, and that a surface never reads the mirror of the frame before unless the tier says so.
+4. Several mirrors and cameras: a budget a frame, in turn, the one most seen first; off, moved, resized, deleted; device loss;
+   floating origin. Zero allocation. Out of the scan: `planarReflections`. The fixture is `planar3d`.
+**Oracles:** the oblique matrix against a brute-force clip of points; the null device's log; a corner where the reflected ray's
+texel is known by hand.
