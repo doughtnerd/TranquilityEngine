@@ -13,7 +13,7 @@ use fog_host::{groups, Frame, World, ALLOCATIONS, INSET, LEFT, PROBE_VIEW, RIGHT
 use gbuffer_host::{common, PASSES, VIEWS as VIEW_ROWS};
 use kinds_host::{Scene, COLOUR};
 use render_abi::tables::{cloud_layer_flags, environment_flags, fog_flags, fog_mode, pass_name, probe_flags, sky_flags, texture_format};
-use render_abi::{CloudValues, Pass, Probe, SkyValues, View, WireRecord};
+use render_abi::{CloudValues, Light, Pass, Probe, SkyValues, View, WireRecord};
 use render_core::gpu::GENERATE_MIPS;
 use render_core::Status;
 use render_device::{BindGroupId, BindingResource, TextureId};
@@ -362,11 +362,31 @@ fn a_lit_fog_is_in_the_cube_as_the_world_lights_it() {
     let light = 1.0 / (4.0 * std::f32::consts::PI);
     assert!((red - light).abs() < 1e-3 && covers == 0.5, "{red} {covers}, not {light}");
     until(&mut world, "end", |world, _| settled(world) == SETTLED);
+
+    // for a sun of another strength too, but not again and again for one that never rests
+    let mut again = Vec::new();
+    for strength in 2..=6u32 {
+        for _ in 0..20 {
+            let next = world.frame_with(|scene| {
+                cleared(scene);
+                let (core, intensity) = (&mut scene.host.core, Light::intensity.index());
+                let of_the_sun = (0..4).find(|&row| common::read::<f32>(core, Light::DESC.id, intensity, row) > 0.0).unwrap();
+                // SAFETY: as in `clear`.
+                unsafe { common::cell::<f32>(core, Light::DESC.id, intensity, of_the_sun).write(strength as f32) };
+            });
+            again.extend(fog(&next).map(|[red, ..]| (red / light).round()));
+        }
+        assert_eq!(settled(&world), SETTLED);
+    }
+    assert_eq!(again, [2.0, 3.0, 4.0]);
 }
 
 #[test]
 fn the_clouds_are_marched_at_half_the_size_and_kept_from_frame_to_frame() {
     let mut world = under(&[WHOLE], Some(sky()), Some(clouds()));
+    let goes_on = |world: &World, frame: &Frame| block(world, frame, frame.compute(RESOLVE).dispatches[0].bind_groups[0], 0)[61];
+    let first = until(&mut world, "clouds", |_, frame| !frame.computes(RESOLVE).is_empty());
+    assert_eq!(goes_on(&world, &first), 0.0, "the first");
     let warm = warm(&mut world, true);
     let (march, resolve, drawn) = (warm.compute(MARCH), warm.compute(RESOLVE), warm.passes(SKY)[0]);
     assert_eq!(warm.order(&[COLOUR, MARCH, RESOLVE, SKY]).iter().filter(|label| **label != COLOUR).collect::<Vec<_>>(), [&MARCH, &RESOLVE, &SKY]);
@@ -377,7 +397,6 @@ fn the_clouds_are_marched_at_half_the_size_and_kept_from_frame_to_frame() {
     let resolving = resolve.dispatches[0].bind_groups[0];
     assert_eq!(world.bound(resolving, 2), marched);
     assert_eq!(world.bound(drawn.draws[0].bind_groups[0], 5), kept);
-    let goes_on = |world: &World, frame: &Frame| block(world, frame, frame.compute(RESOLVE).dispatches[0].bind_groups[0], 0)[61];
     assert_eq!(goes_on(&world, &warm), 1.0);
     let next = frame(&mut world);
     assert_eq!(world.bound(next.compute(RESOLVE).dispatches[0].bind_groups[0], 4), kept, "the frame before's");
@@ -407,12 +426,16 @@ fn the_clouds_are_marched_at_half_the_size_and_kept_from_frame_to_frame() {
     tell(&mut world, Some(sky()), Some(CloudValues { view_steps: 0, ..clouds() }));
     let flat = frame(&mut world);
     assert!(flat.computes(MARCH).is_empty() && !flat.passes(SKY).is_empty());
+    // and one that does again: the camera stood still, but there is no frame before's
+    tell(&mut world, Some(sky()), Some(clouds()));
+    let anew = frame(&mut world);
+    assert_eq!(goes_on(&world, &anew), 0.0);
 }
 
 #[test]
 fn the_clouds_shade_the_sun_that_shines_through_them() {
     let mut world = under(&[WHOLE], Some(sky()), Some(clouds()));
-    world.scene.host.settings.render_origin = [1000.0, 50.0, 3000.0];
+    world.scene.host.settings.render_origin = [1010.0, 50.0, 3000.0];
     warm(&mut world, true);
     let shaded = |world: &World, frame: &Frame| kernels(world, frame).into_iter().find(|(entry, _)| entry == "cs_shade").map(|(_, pass)| pass.dispatches[0].bind_groups[0]);
     let due = until(&mut world, "shadow", |world, frame| shaded(world, frame).is_some());
@@ -426,7 +449,7 @@ fn the_clouds_shade_the_sun_that_shines_through_them() {
     assert!((row.clouds[2] * 16_000.0 - 1.0).abs() < 1e-6);
     // about the camera, on texels of the World's
     let texel = 16_000.0 / 512.0;
-    assert!(told[0].abs() < 16.0 + texel && ((f64::from(told[0]) + 1000.0) / f64::from(texel)).fract().abs() < 1e-3);
+    assert!(told[0].abs() < 16.0 + texel && ((f64::from(told[0]) + 1010.0) / f64::from(texel)).fract().abs() < 1e-3);
     let [x, y, z] = sun();
     assert_eq!(row.clouds[3], 0.0, "the first sun");
     for (got, want) in row.cloud_sun.into_iter().zip([x / y, z / y, 50.0, 0.0]) {

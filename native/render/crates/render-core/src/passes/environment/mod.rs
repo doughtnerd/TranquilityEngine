@@ -97,8 +97,8 @@ enum Of {
     /// The image's handle, the host's version of its texels, and its view's generation (another device's texture of
     /// the same handle has another).
     Image(u32, u32, u32),
-    /// The World's sky, by its bake's version and its cube's generation.
-    Sky(u32, u32),
+    /// The World's sky, by its cube: one version may be baked again (a slot's generation alone is not a cube's).
+    Sky(TextureViewId, u32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -117,8 +117,8 @@ struct Shown {
 /// directions, for the sky's hold the Environment's rotation.
 #[derive(Clone, Copy, Debug)]
 pub struct Baked {
-    /// The filtered cube, its harmonics, the exponent of its side and the bake's version; none before a first.
-    pub shown: Option<(PooledTexture, Harmonics, u32, u32)>,
+    /// The filtered cube, its harmonics and the exponent of its side; none before a first.
+    pub shown: Option<(PooledTexture, Harmonics, u32)>,
     /// The bake that the World's light stays that of; 0: it is about to change.
     pub settled: u32,
 }
@@ -207,8 +207,8 @@ pub fn prepare<D: Device>(
     if let Some(baked) = baked {
         state.drop_job(gpu);
         state.settled = baked.settled;
-        let shown = baked.shown.map(|(cube, harmonics, side, version)| Shown {
-            of: Of::Sky(version, cube.generation),
+        let shown = baked.shown.map(|(cube, harmonics, side)| Shown {
+            of: Of::Sky(cube.view, cube.generation),
             view: cube.view,
             generation: cube.generation,
             made: None,

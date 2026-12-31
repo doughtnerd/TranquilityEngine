@@ -532,6 +532,15 @@ fn the_sky_is_its_air_its_ground_its_discs_and_its_clouds_and_a_cube_that_lights
     let disc = [1.0 + 200.0, 2.0 + 160.0, 3.0 + 120.0];
     near(&from(&mut sky, sun, true, clear, false), &disc.map(|c| 2.0 * c), 1e-3, 0.0, "the disc");
     near(&from(&mut sky, sun, false, clear, false), &air.map(|c| 2.0 * c), 1e-5, 0.0, "a cube's sky");
+    // the picture's pixel that looks at it, and a probe's: its picture lights the World as well, which has the sun's light
+    look.with(&[(at::SUN, [0.0, 0.0, 1.0, 10.0])]).bind(&mut sky);
+    sky.bind("lighting", LightingRow::NONE.bytes().as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)).collect());
+    for (lights, want) in [(0.0, disc), (1.0, air)] {
+        sky.bind("view", view([200.0, 100.0], &clip_from([0.0; 3]), [0.0, 0.0, 0.0, lights]));
+        let got = ask(&mut sky, "sky", &[100.0, 50.0, 1.0, 1.0]);
+        near(&got[..3], &want.map(|c| 2.0 * c), 1e-3, 0.0, "a pixel at the sun");
+    }
+    look.bind(&mut sky);
     // what the march found lies over it, the disc too
     let cloud = [0.3, 0.2, 0.1, 0.25];
     let covered = [0, 1, 2].map(|c| 2.0 * (disc[c] * 0.25 + cloud[c]));

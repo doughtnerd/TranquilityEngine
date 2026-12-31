@@ -703,7 +703,7 @@ impl SkyState {
         } else {
             self.bake.settled(&ask(&sky, &fog_of(&frame.settings), fog_light))
         };
-        let shown = self.bake.done().map(|done| (done.cube, done.harmonics, done.side, done.version));
+        let shown = self.bake.done().map(|done| (done.cube, done.harmonics, done.side));
         Some(SkyLight { shown, settled })
     }
 
