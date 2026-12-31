@@ -100,7 +100,7 @@ mod what_moves;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use render_abi::tables::{light_kind, pass_name, shadow_filter, terrain_detail_flags, tier_flags};
+use render_abi::tables::{light_kind, pass_name, shadow_filter, terrain_detail_flags, tier_flags, view_flags};
 use render_abi::{Capacities, Light as LightTable, TerrainDetail, View as ViewTable, VirtualShadows as Record};
 use render_device::{ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId};
 
@@ -610,12 +610,30 @@ pub(super) fn pixel_width(frame: &FrameContext, view: u32, rect: [u32; 4]) -> f3
 }
 
 /// Calls `each` for every view the pages are marked for, with its place among them: the first [`VIEWS`] the geometry
-/// pass draws, of a camera's own. A probe's face and a mirror's picture ask for no pages: they would centre the sun's
-/// levels on themselves, or take a camera's place.
+/// pass draws, of a camera's own. **The first place is the World's main camera's**, whatever is drawn before it: the sun's
+/// levels are centred on that one. A probe's face and a mirror's picture ask for no pages: they would centre the levels on
+/// themselves, or take a camera's place.
 pub(super) fn marked_views(frame: &FrameContext, graph: &GraphState, targets: &OwnTargets, mut each: impl FnMut(usize, Seen)) {
-    let mut place = 0;
-    geometry_views(frame, graph, targets, |seen: Seen| {
-        if place < VIEWS && seen.rect[2] != 0 && seen.rect[3] != 0 && !targets.is_face(seen.set) {
+    let cameras = |found: &mut dyn FnMut(Seen)| {
+        geometry_views(frame, graph, targets, |seen: Seen| {
+            if seen.rect[2] != 0 && seen.rect[3] != 0 && !targets.is_face(seen.set) {
+                found(seen);
+            }
+        });
+    };
+    let table = frame.scene.views();
+    // SAFETY: as `see`'s.
+    let flags = unsafe { table.column(ViewTable::flags) };
+    let mut main = None;
+    cameras(&mut |seen| {
+        if main.is_none() && flags[seen.view] & view_flags::MAIN != 0 {
+            main = Some(seen.view);
+            each(0, seen);
+        }
+    });
+    let mut place = usize::from(main.is_some());
+    cameras(&mut |seen| {
+        if place < VIEWS && main != Some(seen.view) {
             each(place, seen);
             place += 1;
         }

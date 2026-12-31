@@ -2,7 +2,7 @@
 //! every material and kind. What a pass needs to make the group and write its blocks without reading the WGSL
 //! (`native/render/shaders/lighting/`, which declares the same bindings).
 //!
-//! - [`bind`], [`GROUP_LIGHTING_ENTRIES`]: the twenty-two bindings and what a bind group layout's entry says of each, in
+//! - [`bind`], [`GROUP_LIGHTING_ENTRIES`]: the twenty-one bindings and what a bind group layout's entry says of each, in
 //!   this crate's own terms ([`BindingKind`]: no GPU dependency here). Every one is always bound: an input a frame has
 //!   not is a fallback, and a flag, a count or a layer in the `Lighting` row keeps the shader from it. No lighting
 //!   input is in a pipeline's key.
@@ -81,19 +81,18 @@ pub mod bind {
     /// shadows, the virtual maps' masks, many lights, global illumination, planar reflections): the row says which layer
     /// each is in. Absent: white, and every layer's number −1.
     pub const SCREEN_LIGHT: u32 = 16;
-    /// `screen_bits`: `texture_2d_array<u32>`, packed texels a pixel (the resolved decals, ADR 0785). Absent: ADR 0785's neutral texel.
+    /// `screen_bits`: `texture_2d_array<u32>`, packed texels a pixel (the resolved decals, ADR 0785). Absent: ADR 0785's
+    /// neutral texel.
     pub const SCREEN_BITS: u32 = 17;
     /// `froxels`: `texture_3d<f32>`, the fog scattered (rgb) and let through (a) up to a depth. Absent: (0, 0, 0, 1).
     pub const FROXELS: u32 = 18;
     /// `irradiance_volume`: `texture_3d<f32>`, the probe volumes' atlas. Absent: (0, 0, 0, 1).
     pub const IRRADIANCE_VOLUME: u32 = 19;
     /// `shadow_pages`: the `ShadowPages` uniform ([`super::pages`]): the lights whose shadows are read of the virtual shadow
-    /// maps' pages, and their maps. Absent: zeros. While a pass reads the pages themselves the still pool is bound at
-    /// [`SHADOW_CASCADES`] and the composed one at [`SPOT_SHADOWS`], an array of one layer each.
+    /// maps' pages, and their maps. Absent: zeros. **While a pass reads the pages themselves** ([`super::flag::PAGES`]) the
+    /// still pool is bound at [`SHADOW_CASCADES`] and the composed one at [`SPOT_SHADOWS`], an array of one layer each, and
+    /// the page table at [`LIGHT_SHADOWS`]: a fragment stage has no texture and no storage buffer more at WebGPU's floor.
     pub const SHADOW_PAGES: u32 = 20;
-    /// `page_table`: read-only storage, two words an entry (`kernels::vsm::layout::page_entry`): where each virtual page
-    /// is in the pools. Absent: zeros, no page.
-    pub const PAGE_TABLE: u32 = 21;
 }
 
 /// What a sampled texture's texel is, as a bind group layout entry says it.
@@ -150,7 +149,7 @@ pub struct GroupEntry {
 }
 
 /// The bindings of group 3.
-pub const GROUP_LIGHTING_BINDINGS: usize = 22;
+pub const GROUP_LIGHTING_BINDINGS: usize = 21;
 
 const fn entry(binding: u32, kind: BindingKind) -> GroupEntry {
     GroupEntry {
@@ -166,7 +165,7 @@ const fn texture(binding: u32, texel: Texel, dimension: Dimension) -> GroupEntry
 
 /// Group 3's layout, by binding: the place of an entry is its binding. The fragment stage reads it, and the fog's
 /// kernel, which lights the fog by the same functions ([`crate::fog`]). A stage's counts are each its own: of a compute
-/// stage's 16 sampled textures the group takes [`FRAME_TEXTURES`], of its 8 storage buffers 5, of its 12 uniform buffers
+/// stage's 16 sampled textures the group takes [`FRAME_TEXTURES`], of its 8 storage buffers 4, of its 12 uniform buffers
 /// 3 and of its 16 samplers 3, as of a fragment stage's (WebGPU's least limits).
 pub const GROUP_LIGHTING_ENTRIES: [GroupEntry; GROUP_LIGHTING_BINDINGS] = [
     entry(
@@ -208,7 +207,6 @@ pub const GROUP_LIGHTING_ENTRIES: [GroupEntry; GROUP_LIGHTING_BINDINGS] = [
             per_view: false,
         },
     ),
-    entry(bind::PAGE_TABLE, BindingKind::Records),
 ];
 
 /// The sampled textures group 3 states: what the frame takes of a stage's (`max_sampled_textures`) before a

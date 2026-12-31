@@ -41,8 +41,7 @@ pub mod flag {
     /// `froxels` holds this view's volumetric fog.
     pub const FROXELS: u32 = 1 << 11;
     /// `shadow_cascades` and `spot_shadows` hold the virtual shadow maps' pools for the view's surfaces
-    /// ([`super::bind::SHADOW_PAGES`]). The fog's kernel, which has no mask, has them whenever a light's shadow is of the
-    /// pages.
+    /// ([`super::bind::SHADOW_PAGES`]): the view has no masks of them, or no light has a map of its own.
     pub const PAGES: u32 = 1 << 12;
 }
 
@@ -56,7 +55,8 @@ pub struct Sun {
     /// rgb: the light's linear colour times its intensity. w: 0.
     pub radiance: [f32; 4],
     /// x: its row in the light table, 0 for the default rig's. y: its slot in the `Shadows` block plus one, 0 for a
-    /// light without a map ([`super::sun_shadow_of`]). z: the layers it lights. w: [`super::LightRecord::pair`]:
+    /// light without a map ([`super::sun_shadow_of`]), [`super::pages::PAGED`] for one whose shadow is of the virtual shadow
+    /// maps' pages. z: the layers it lights. w: [`super::LightRecord::pair`]:
     /// its channel of the contact shadows plus one, its cookie's record plus one; 0 for none.
     pub which: [u32; 4],
 }

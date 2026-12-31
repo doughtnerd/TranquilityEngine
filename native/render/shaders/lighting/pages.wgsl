@@ -6,9 +6,11 @@
 // The coarse pages of every map are always there, so the walk ends in one. A tap past a page's edge takes the page's last
 // texel: the page beside it stands anywhere in the pool.
 //
-// `pool_depth(composed, texel)` IS THE INCLUDER'S: the depth at a texel of the pages with the movers in them (`composed`), or
-// of the still casters' pages. A surface's pass has the two pools where the cascades and the spot lights' maps stand while its
-// row says `LIGHTING_PAGES` (`screen.wgsl`), for it has no texture left at WebGPU's floor; the fog has them beside those.
+// TWO FUNCTIONS ARE THE INCLUDER'S. `pool_depth(composed, texel)`: the depth at a texel of the pages with the movers in them
+// (`composed`), or of the still casters' pages. `page_entry(entry)`: two words of the page table, x a still page and its
+// `PAGE_*` bits, y its composed page, `PAGE_NONE` for none. A surface's pass has the pools and the table where its lights' own
+// maps and their records stand, while its row says `LIGHTING_PAGES` (`screen.wgsl`): it has no texture and no storage buffer
+// left at WebGPU's floor. The fog has them beside those (`fog/scatter.wgsl`).
 
 // A light whose shadow is of the pages.
 struct PagedLight {
@@ -26,7 +28,7 @@ struct PagedLight {
 // A map (`kernels::vsm::layout::map`).
 struct PagedMap {
     to_light: mat4x4f,
-    // The kind, the sun's level, its first entry of `page_table`, flags.
+    // The kind, the sun's level, its first entry of the page table, flags.
     what: vec4u,
     // xy: the page in the middle of a sun level's window.
     window: vec4i,
@@ -48,20 +50,18 @@ struct ShadowPages {
     normal_bias: vec2f,
     lights: array<PagedLight, 96>,
     maps: array<PagedMap, 110>,
-    // x of the first: how many pages are composed this frame. Then each page's entry of `page_table`, two pages a word.
+    // x of the first: how many pages are composed this frame. Then each page's entry of the page table, two pages a word.
     composed: array<vec4u, 2>,
     composed_pages: array<vec4u, 256>,
 }
 
 @group(3) @binding(20) var<uniform> shadow_pages: ShadowPages;
-// x: a still page and its `PAGE_*` bits; y: its composed page, `PAGE_NONE` for none.
-@group(3) @binding(21) var<storage, read> page_table: array<vec2u>;
 
 // The bit of `Light.shadow` of a light whose shadow is of the pages; below it, a local light's place in
 // `shadow_pages.lights`.
 const SHADOW_PAGED: u32 = 0x8000u;
 
-// What a word of `page_table` says of a page that may be read: it has a place, and its casters are in it.
+// What a word of the page table says of a page that may be read: it has a place, and its casters are in it.
 const PAGE_READABLE: u32 = 0x30000u;
 const PAGE_NONE: u32 = 0xffffu;
 const PAGE_TEXELS: i32 = 128;
@@ -147,7 +147,7 @@ struct PageAt {
 // The page of `entry` as it may be read this frame. A page's composed place is of the frame that gave it: the table names it
 // until another takes it, so the frame's own list says whose it is.
 fn page_at(entry: u32) -> PageAt {
-    let held = page_table[entry];
+    let held = page_entry(entry);
     if ((held.x & PAGE_READABLE) != PAGE_READABLE) {
         return PageAt();
     }

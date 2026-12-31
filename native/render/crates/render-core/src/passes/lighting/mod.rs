@@ -175,17 +175,20 @@ const TEXTURES: [Source; 11] = [
 ];
 
 /// The group's records, by binding, and the graph's name of each buffer.
-const RECORDS: [(u32, &str); 5] = [
+const RECORDS: [(u32, &str); 4] = [
     (bind::LIGHTS, names::LIGHT_RECORDS),
     (bind::CLUSTERS, names::CLUSTERS),
     (bind::LIGHT_SHADOWS, names::LIGHT_SHADOWS),
     (bind::CAPTURES, names::CAPTURES),
-    (bind::PAGE_TABLE, virtual_shadows::PAGE_TABLE),
 ];
 
-/// The virtual shadow maps' pools and the bindings they stand at in a pass that reads the pages ([`Pages`]).
-const POOLS: [(u32, &str); 2] =
-    [(bind::SHADOW_CASCADES, virtual_shadows::POOLS[0]), (bind::SPOT_SHADOWS, virtual_shadows::POOLS[1])];
+/// The virtual shadow maps' pools and page table, and the bindings they stand at in a pass that reads the pages
+/// ([`Pages`]), in the place of the lights' own maps.
+const PAGED: [(u32, &str); 3] = [
+    (bind::SHADOW_CASCADES, virtual_shadows::POOLS[0]),
+    (bind::SPOT_SHADOWS, virtual_shadows::POOLS[1]),
+    (bind::LIGHT_SHADOWS, virtual_shadows::PAGE_TABLE),
+];
 
 /// What of the virtual shadow maps' pages a pass reads, in a frame in which a light's shadow is of them ([`made`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -307,9 +310,11 @@ impl LightingState {
     }
 }
 
-/// The one-texel map nothing is in front of, for a binding of a shadow map that no pass made; none before [`attach`].
-pub(super) fn far(state: &LightingState) -> Option<PooledTexture> {
-    state.kept.map(|kept| kept.textures[place_of(bind::SHADOW_CASCADES)])
+/// What stands at a binding of a shadow map, and of records, that no pass made: a texel nothing is in front of, and zeros.
+/// None before [`attach`].
+pub(super) fn stand_ins(state: &LightingState) -> Option<(PooledTexture, PooledBuffer)> {
+    let far = TEXTURES.iter().position(|texture| texture.binding == bind::SHADOW_CASCADES)?;
+    state.kept.map(|kept| (kept.textures[far], kept.zeros))
 }
 
 /// The place in the shared dynamic offsets (`scene::offsets`) of the row of the view at place `at` of the plan.
@@ -502,34 +507,26 @@ pub(super) fn made(graph: &GraphState, view: u16, pages: Pages) -> u32 {
             bits |= 1 << at;
         }
     }
-    if !graph.created(virtual_shadows::RECEIVERS) {
-        // (the maps' kernels run before any light reads them)
-        return bits & !(1 << place_of(bind::PAGE_TABLE));
+    if graph.created(virtual_shadows::RECEIVERS) {
+        bits |= RECEIVERS_BIT;
     }
-    bits |= RECEIVERS_BIT;
     if pages == Pages::Unmasked && virtual_shadows::pages_of(graph, view) {
         bits |= PAGES_BIT;
     }
     bits
 }
 
-/// The bit of [`made`] of the texture or the records at `binding`.
-fn place_of(binding: u32) -> usize {
-    let bindings = TEXTURES.iter().map(|texture| texture.binding).chain(RECORDS.iter().map(|&(binding, _)| binding));
-    bindings.into_iter().position(|held| held == binding).unwrap_or(0)
-}
-
-/// The pool that stands at `binding` in a pass of `made`.
-fn pool_at(binding: u32, made: u32) -> Option<&'static str> {
-    let pool = POOLS.iter().find(|&&(at, _)| at == binding);
-    pool.filter(|_| made & PAGES_BIT != 0).map(|&(_, name)| name)
+/// What of the pages stands at `binding` in a pass of `made`.
+fn paged_at(binding: u32, made: u32) -> Option<&'static str> {
+    let held = PAGED.iter().find(|&&(at, _)| at == binding);
+    held.filter(|_| made & PAGES_BIT != 0).map(|&(_, name)| name)
 }
 
 /// Declares into a lit pass that it reads the frame's textures and records `made` ([`made`]): the read orders their
 /// makers before it.
 pub(super) fn declare(pass: &mut PassBuilder<'_>, made: u32) {
     for (at, texture) in TEXTURES.iter().enumerate() {
-        if let Some(pool) = pool_at(texture.binding, made) {
+        if let Some(pool) = paged_at(texture.binding, made) {
             pass.sample_at(pool, LAYERS);
         } else if let (Some((name, part)), true) = (texture.graph, made & 1 << at != 0) {
             pass.sample_at(name, part);
@@ -538,8 +535,10 @@ pub(super) fn declare(pass: &mut PassBuilder<'_>, made: u32) {
     if made & RECEIVERS_BIT != 0 {
         pass.uniform(virtual_shadows::RECEIVERS);
     }
-    for (at, &(_, name)) in RECORDS.iter().enumerate() {
-        if made & 1 << (TEXTURES.len() + at) != 0 {
+    for (at, &(binding, name)) in RECORDS.iter().enumerate() {
+        if let Some(table) = paged_at(binding, made) {
+            pass.storage_read(table);
+        } else if made & 1 << (TEXTURES.len() + at) != 0 {
             pass.storage_read(name);
         }
     }
@@ -899,9 +898,8 @@ pub(super) fn group<D: Device>(
     let seen = |texture: PooledTexture| (texture.view, texture.generation);
     let mut textures = kept.textures.map(seen);
     for (out, source) in textures.iter_mut().zip(&TEXTURES) {
-        // (a pass that reads a pool declared no read of the maps whose place it takes)
-        let pool = POOLS.iter().find(|&&(binding, _)| binding == source.binding).map(|&(_, name)| name);
-        let names = pool.into_iter().chain(source.graph.map(|(name, _)| name));
+        // (a pass that has a pool in a map's place declared no read of that map: `declare`)
+        let names = source.graph.map(|(name, _)| name).into_iter().chain(paged_at(source.binding, PAGES_BIT));
         let graph = frame.graph.targets(pass).and_then(|targets| names.into_iter().find_map(|name| targets.read(name)));
         let given = match source.binding {
             bind::SKY_CUBE => state.sky.map(|sky| sky.cube),
@@ -924,9 +922,10 @@ pub(super) fn group<D: Device>(
     let sampler = |sampler| (BindingResource::Sampler(sampler), kept.epoch);
     let zeros = buffer(kept.zeros, ZEROS_BYTES);
     let targets = frame.graph.targets(pass);
-    let mut records = RECORDS.iter().map(|&(_, name)| {
+    let mut records = RECORDS.iter().map(|&(binding, name)| {
         // whole: 0 is to the buffer's end
-        let made = targets.as_ref().and_then(|targets| targets.buffer(name));
+        let mut names = [name].into_iter().chain(paged_at(binding, PAGES_BIT));
+        let made = targets.as_ref().and_then(|targets| names.find_map(|name| targets.buffer(name)));
         made.map_or(zeros, |made| buffer(made, 0))
     });
     let mut entries = [BindEntry {
@@ -942,7 +941,7 @@ pub(super) fn group<D: Device>(
             bind::LINEAR_CLAMP => sampler(linear),
             bind::SHADOW_COMPARE => sampler(compare),
             bind::SHADOW_DEPTH_SAMPLER => sampler(depth),
-            bind::LIGHTS | bind::CLUSTERS | bind::LIGHT_SHADOWS | bind::CAPTURES | bind::PAGE_TABLE => records.next()?,
+            bind::LIGHTS | bind::CLUSTERS | bind::LIGHT_SHADOWS | bind::CAPTURES => records.next()?,
             bind::SHADOW_PAGES => {
                 let made = targets.as_ref().and_then(|targets| targets.buffer(virtual_shadows::RECEIVERS));
                 buffer(made.unwrap_or(kept.zeros), pages::BYTES as u64)

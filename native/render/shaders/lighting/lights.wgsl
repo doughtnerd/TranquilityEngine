@@ -199,8 +199,8 @@ fn light_shadow(p: LitPoint, light: Light, toward: Toward) -> f32 {
     }
     var shadow = virtual_shadow(p, light);
     if (shadow < 0.0) {
-        if (light.kind != LIGHT_POINT && (lighting.counts.x & LIGHTING_PAGES) != 0u) {
-            // the pages' pools stand where its map would: a view without masks, in a World with more lights than they hold
+        if ((lighting.counts.x & LIGHTING_PAGES) != 0u) {
+            // the pages stand where its map would: a view without masks, in a World with more lights than they hold
             shadow = 1.0;
         } else if (light.kind == LIGHT_SUN) {
             shadow = sun_shadow(light.shadow, p.position);

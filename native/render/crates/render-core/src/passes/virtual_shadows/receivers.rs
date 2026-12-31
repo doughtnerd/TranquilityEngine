@@ -169,14 +169,14 @@ impl Receivers {
     }
 }
 
-/// Whose pages a pass of the graph's view `view` binds where the cascades and the spot lights' maps stand
+/// Whether a pass of the graph's view `view` binds the pages where the lights' own maps and their records stand
 /// (`render_shader::lighting::bind`), of a frame whose passes so far are `graph`'s.
 ///
 /// A view with masks reads the pages through them, so where the frame has lights with maps of their own it keeps theirs:
 /// more suns than one, or more lights than have slots. A view without masks reads the pages, for the frame's main lights are
-/// there, and the second suns and spot lights with a map of their own light it without a shadow (`light_shadow`).
+/// there, and the lights with a map of their own light it without a shadow (`light_shadow`).
 pub fn pages_of(graph: &GraphState, view: u16) -> bool {
     use crate::graph::names;
-    let own = [names::SHADOW_CASCADES, names::SHADOW_SPOT].iter().any(|name| graph.created(name));
+    let own = [names::SHADOW_CASCADES, names::SHADOW_SPOT, names::SHADOW_POINT].iter().any(|name| graph.created(name));
     graph.created(NAME) && (!own || !super::masks_view(graph, view))
 }
