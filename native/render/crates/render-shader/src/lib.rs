@@ -45,6 +45,7 @@ pub mod lighting;
 pub mod own;
 pub mod pack;
 pub mod placed;
+pub mod sky;
 pub mod slots;
 mod text;
 pub mod variant;

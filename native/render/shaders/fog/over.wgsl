@@ -6,6 +6,7 @@
 // height fog), the height fog and the volumes from where the froxels end, the froxels.
 #include <lighting/group>
 #include <lighting/ibl>
+#include <lighting/clouds>
 #include <lighting/captures>
 #include <lighting/fog>
 #include <lighting/volumes>

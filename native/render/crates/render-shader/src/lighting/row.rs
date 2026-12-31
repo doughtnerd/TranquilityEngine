@@ -129,6 +129,12 @@ pub struct LightingRow {
     /// they end at (metres along the view's axis; `shaders/fog/grid.wgsl`); w their first column in the volume times
     /// 256, and the pixels a froxel covers.
     pub froxels: [f32; 4],
+    /// *(sky)* The shadow of the sky's clouds, whose map is level 0 of `lighting_luts` ([`super::table`]): xy its middle
+    /// (origin-relative x and z), z 1 over its side in metres, 0 with none; w which of `suns` it is of.
+    pub clouds: [f32; 4],
+    /// *(sky)* xy: how far a ray of that sun goes aside a metre up; z: the height of the World's origin over the ground.
+    /// w: 0.
+    pub cloud_sun: [f32; 4],
     /// *(screen)* Layers of `screen_light`: x ambient occlusion, y contact shadows (a light a channel), z the suns'
     /// mask of a virtual shadow map; w: [`ABSENT_LAYER`]. Each is [`ABSENT_LAYER`] where nothing made it.
     pub screen_shadow: [i32; 4],
@@ -147,7 +153,7 @@ pub const LIGHTING_BYTES: usize = core::mem::size_of::<LightingRow>();
 
 const _: () = {
     // vectors alone and nothing between them: no byte is padding ([`LightingRow::bytes`])
-    assert!(LIGHTING_BYTES == 48 * SUNS + 16 * 29);
+    assert!(LIGHTING_BYTES == 48 * SUNS + 16 * 31);
 };
 
 impl LightingRow {
@@ -169,6 +175,8 @@ impl LightingRow {
         height_fog_colour: [0.0; 4],
         fog_light: [0.0; 4],
         froxels: [0.0; 4],
+        clouds: [0.0; 4],
+        cloud_sun: [0.0; 4],
         screen_shadow: [ABSENT_LAYER; 4],
         screen_indirect: [ABSENT_LAYER; 4],
         screen_other: [ABSENT_LAYER; 4],

@@ -10,6 +10,7 @@
 //
 // A FOG is a vec4f: rgb the light it sends to the camera, a what it lets through of the light behind it.
 #include <fog/phase>
+#include <fog/height>
 
 // The way from the camera to a point.
 struct FogWay {
@@ -43,8 +44,9 @@ fn fog_before(front: vec4f, back: vec4f) -> vec4f {
 
 // The light a white fog so thick that nothing is seen through it sends back along `ray`, that goes from the camera: 1 for
 // a fog whose colour is what is seen of it, and for one that is lit (`Fog.colorMode`) that of the frame's lights, as the
-// froxels are lit but for the shadows: each sun turned by the fog's own lobe (Unreal's directional inscattering), the
-// ambient light and the environment's from everywhere.
+// froxels are lit but for the shadows of the World's surfaces: each sun turned by the fog's own lobe (Unreal's directional inscattering), the
+// ambient light and the environment's from everywhere. The clouds' shadow is that at the camera: there is no one place on
+// the way to look it up at.
 fn fog_radiance(ray: vec3f) -> vec3f {
     if (lighting.fog_light.x == 0.0) {
         return vec3f(1.0);
@@ -56,7 +58,7 @@ fn fog_radiance(ray: vec3f) -> vec3f {
     let suns = min(lighting.counts.y, 4u);
     for (var at = 0u; at < suns; at++) {
         let sun = lighting.suns[at];
-        sum += sun.radiance.rgb * phase(lighting.fog_light.y, -dot(ray, normalize(sun.direction.xyz)));
+        sum += sun.radiance.rgb * cloud_shadow(at, view.eye.xyz) * phase(lighting.fog_light.y, -dot(ray, normalize(sun.direction.xyz)));
     }
     return sum;
 }
@@ -83,34 +85,12 @@ fn distance_over(way: FogWay) -> vec4f {
     return vec4f(lighting.fog_colour.rgb * fog_radiance(way.ray) * (1.0 - through), through);
 }
 
-// The optical depth of the height fog along `metres` of a straight way from the height `from_y` to `to_y`. The fog
-// (`lighting.height_fog`: its density, its base, how fast it thins) is of one density up to its base and thins above it,
-//
-//     density                              up to the base
-//     density * exp(-falloff * height)     at `height` above it
-//
-// so a way that crosses the base is two pieces, each exact: the share of it below, whose metres all count whole, and the
-// share above, from `low` to `high` over the base, whose mean is exp(-falloff low) (1 - exp(-x)) / x for the
-// x = falloff (high - low) it thins by. (Babylon's path takes the second for the whole way, from the camera's height: a
-// camera above a valley then sees the fog below the base ever thicker, and one in the valley sees a hill's ever thinner.)
-fn height_optical(from_y: f32, to_y: f32, metres: f32) -> f32 {
-    let base = lighting.height_fog.y;
-    let falloff = lighting.height_fog.z;
-    let low = max(min(from_y, to_y) - base, 0.0);
-    let high = max(max(from_y, to_y) - base, 0.0);
-    // the share above the base; all of it where none is below, whatever the rounding of a level way
-    let above = select(clamp((high - low) / max(abs(to_y - from_y), 1e-6), 0.0, 1.0), 1.0, low > 0.0);
-    let x = falloff * (high - low);
-    let mean = select((1.0 - exp(-x)) / max(x, 1e-6), 1.0 - x * (0.5 - x / 6.0), x < 0.01);
-    return lighting.height_fog.x * metres * ((1.0 - above) + above * exp(-falloff * low) * mean);
-}
-
 // The height fog over `way`.
 fn height_over(way: FogWay) -> vec4f {
     if ((lighting.counts.x & LIGHTING_FOG_HEIGHT) == 0u) {
         return vec4f(0.0, 0.0, 0.0, 1.0);
     }
-    let through = exp(-height_optical(way.begin.y, way.end.y, way.metres));
+    let through = exp(-height_optical(lighting.height_fog.xyz, way.begin.y, way.end.y, way.metres));
     return vec4f(lighting.height_fog_colour.rgb * fog_radiance(way.ray) * (1.0 - through), through);
 }
 
@@ -174,7 +154,7 @@ const FOG_SKY_DISTANCE: f32 = 20000.0;
 fn sky_over(way: FogWay) -> vec4f {
     var covered = lighting.fog.w;
     if ((lighting.counts.x & LIGHTING_FOG_HEIGHT) != 0u) {
-        covered *= 1.0 - exp(-height_optical(way.begin.y, way.end.y, way.metres));
+        covered *= 1.0 - exp(-height_optical(lighting.height_fog.xyz, way.begin.y, way.end.y, way.metres));
     }
     return vec4f(lighting.fog_colour.rgb * fog_radiance(way.ray) * covered, 1.0 - covered);
 }

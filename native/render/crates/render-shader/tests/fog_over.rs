@@ -224,10 +224,9 @@ fn summed(from: V3, to: V3, density: impl Fn(V3) -> f64) -> f64 {
 /// The survey's fault 2: exact for a way that crosses the base, from either side, and for one on either side of it.
 #[test]
 fn the_height_fogs_integral_is_the_sum_of_its_air_whichever_side_of_the_base_a_way_is_on() {
-    let row = height(0.04, 5.0, 0.35, [1.0; 3]);
-    let mut module = over(&CAMERA, &row);
+    let mut module = over(&CAMERA, &LightingRow::NONE);
     let mut optical = |from: f64, to: f64, metres: f64| {
-        let answer = module.call("height_optical", &floats(&[from, to, metres]));
+        let answer = module.call("height_optical", &floats(&[0.04, 5.0, 0.35, from, to, metres]));
         f64::from(f32::from_bits(word(answer[0])))
     };
     for (from, to) in [

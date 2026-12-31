@@ -16,6 +16,7 @@
 #include <lighting/local_shadows>
 #include <lighting/area>
 #include <lighting/cookies>
+#include <lighting/clouds>
 #include <lighting/lights>
 #include <lighting/ibl>
 #include <lighting/screen>
@@ -79,7 +80,7 @@ fn light_at(position: vec3f, pixel: vec2f, reach: f32) -> vec3f {
     sum *= view.ambient.x;
     let suns = min(lighting.counts.y, 4u);
     for (var at = 0u; at < suns; at++) {
-        sum += turned(p, sun_light(at), ray, 0.0);
+        sum += turned(p, sun_light(at, position), ray, 0.0);
     }
     if ((lighting.counts.x & LIGHTING_CLUSTERED) != 0u) {
         let bias = reach * reach;

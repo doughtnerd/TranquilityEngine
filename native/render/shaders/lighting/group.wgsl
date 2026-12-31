@@ -48,6 +48,11 @@ struct Lighting {
     height_fog_colour: vec4f,
     fog_light: vec4f,
     froxels: vec4f,
+    // The shadow of the sky's clouds (`lighting/clouds.wgsl`): xy the middle of its map (origin-relative x and z), z 1 over
+    // its side in metres, 0 with none, w which of `suns` it is of; then xy how far its ray goes aside a metre up, z the
+    // height of the World's origin over the ground.
+    clouds: vec4f,
+    cloud_sun: vec4f,
     screen_shadow: vec4i,
     screen_indirect: vec4i,
     screen_other: vec4i,
@@ -76,7 +81,9 @@ const LIGHTING_FROXELS: u32 = 2048u;
 // directional albedo; read at (NdotV, perceptual roughness) (pbrBRDFFunctions 24). The pass binds the same table as
 // Babylon's: decoded from its RGBD form (Babylon expands it, brdfTextureTools.js 45), one level, row 0 at roughness 0
 // (made with no Y flip, 32), sampled bilinear with clamped edges (32, 41-42).
+// It is a level of its own among the tables (`render_shader::lighting::table`), read at that very level.
 @group(3) @binding(1) var lighting_luts: texture_2d<f32>;
+const BRDF_LEVEL: f32 = 1.0;
 // Trilinear, clamped: what every float texture of the group is read with.
 @group(3) @binding(2) var linear_clamp: sampler;
 

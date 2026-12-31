@@ -179,7 +179,7 @@ fn the_lighting_row_reflects_as_its_struct_is_laid_out() {
     let row = members!(LightingRow:
         suns, ambient_masked, ambient_radiance, counts, clusters, cluster_refs, cluster_scale, environment,
         captures, capture_first, fog_colour, fog, height_fog, height_fog_colour, fog_light, froxels,
-        screen_shadow, screen_indirect, screen_other, rect,
+        clouds, cloud_sun,        screen_shadow, screen_indirect, screen_other, rect,
     );
     let sun = members!(Sun: direction, radiance, which);
     let environment = members!(EnvironmentLight: harmonics, turn, levels);
