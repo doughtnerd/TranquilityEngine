@@ -14,6 +14,7 @@
 //! | `chains.rs` | the kernels as three chains |
 //! | `casters.rs` | the caster rows, the bins, the boxes that call pages again |
 //! | `clusters.rs` | the casters drawn by their clusters, cut to each page |
+//! | `terrain.rs` | the terrains' patches, by the texel of the page's map |
 //! | `raster.rs`, `paged.rs` | the pages drawn, with every kind's chunks |
 //!
 //! # A frame
@@ -67,6 +68,7 @@ mod pressure;
 mod raster;
 mod rows;
 mod schedule;
+mod terrain;
 #[cfg(test)]
 mod vectors;
 #[cfg(test)]
@@ -258,6 +260,7 @@ impl VirtualShadows {
         }
         let mut rows = [0; ROWS];
         rows[0] = 1 + views as u64;
+        rows[1] = self.casters.terrain_bytes().div_ceil(chains::TERRAIN_STEP).next_power_of_two();
         let none = ChainArgs { repeats: &[], links: &[], views: &[], rows, given: &[], textures: &[] };
         if no_pages && !no_marking {
             self.marking.idle();
@@ -357,7 +360,7 @@ impl VirtualShadows {
         if self.draws(frame.frame) {
             // what cannot be drawn yet is out of the casters before they are sent
             self.raster.prepare(frame, settings, &mut self.casters);
-            let new = self.pages.is_new(frame.graph, casters::CASTER_ROWS, 0);
+            let new = [casters::CASTER_ROWS, terrain::FRAME].map(|name| self.pages.is_new(frame.graph, name, 0));
             let there = frame.graph.targets(self.pages.pass()).is_some();
             let streams = frame.frame.scene.instances(frame.frame.casters.instances);
             let run = &self.pages;

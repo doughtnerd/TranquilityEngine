@@ -26,6 +26,7 @@ use super::casters::{BIN_ROWS, CASTER_ROWS, DIRTY_BOXES, MOVER_IDS};
 use super::maps::MAPS;
 use super::page_math::LOCAL_ENTRIES;
 use super::rows::{PARAM_SLOTS, TILES_MOST};
+use super::terrain;
 
 pub const PARAMS: &str = "vsm.params";
 pub const MAP_ROWS: &str = "vsm.maps";
@@ -225,10 +226,13 @@ const KEPT: [&str; 17] = [
 ];
 const STARTED: [&str; 4] = [PAGE_TABLE, "vsm.physical", "vsm.lists", "vsm.pages"];
 
-/// [`KEPT`], then what the clusters' kernels hand each other.
-const fn pages_creates(tier: &'static Tier) -> [Create; 19] {
+/// The terrains' records are kept in a buffer of so many bytes or of twice as many, and twice again: its row count 1.
+pub const TERRAIN_STEP: u64 = 1_024;
+
+/// [`KEPT`], then what the clusters' kernels hand each other, and the terrains' records.
+const fn pages_creates(tier: &'static Tier) -> [Create; 20] {
     let of_clusters = clusters::creates(buffer(tier, "vsm.pairs").bytes([0; 2]));
-    let mut out = [of_clusters[1]; 19];
+    let mut out = [of_clusters[1]; 20];
     let kept = creates(tier, KEPT);
     let mut at = 0;
     while at < kept.len() {
@@ -236,10 +240,12 @@ const fn pages_creates(tier: &'static Tier) -> [Create; 19] {
         at += 1;
     }
     out[at] = of_clusters[0];
+    let each = BufferDecl::new(TERRAIN_STEP).persistent();
+    out[at + 1] = Create { name: terrain::FRAME, made: Made::Rows { each, rows: 1 } };
     out
 }
 
-const PAGES_CREATES: [[Create; 19]; TIER_COUNT] =
+const PAGES_CREATES: [[Create; 20]; TIER_COUNT] =
     [pages_creates(&TIERS[0]), pages_creates(&TIERS[1]), pages_creates(&TIERS[2])];
 const PAGES_STARTS: [[Start<'static>; 4]; TIER_COUNT] =
     [starts(&TIERS[0], STARTED), starts(&TIERS[1], STARTED), starts(&TIERS[2], STARTED)];
@@ -255,7 +261,7 @@ pub fn pages(tier: usize) -> ChainSpec<'static> {
         timing: super::PASS_NAME,
         place: Place::Kind(PassKind::ManyLights),
         creates: &PAGES_CREATES[tier],
-        uploads: &[CASTER_ROWS, BIN_ROWS, MOVER_IDS, DIRTY_BOXES],
+        uploads: &[CASTER_ROWS, BIN_ROWS, MOVER_IDS, DIRTY_BOXES, terrain::FRAME],
         starts: &PAGES_STARTS[tier],
         kernels: PAGES,
         readbacks: &[COUNTERS],
