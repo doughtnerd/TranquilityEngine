@@ -32,7 +32,7 @@
 //! | 21 | [`Pass::VolumetricFog`] | `0x1500_0000..` | D12a (CM4), in `passes/froxels/` |
 //! | 22 | [`Pass::Fog`] | `0x1600_0000..` | D12b (CM4), in `passes/fog/` |
 //! | 23 | [`Pass::Sky`] | `0x1700_0000..` | D12b, in `passes/sky/` |
-//! | 24 | [`Pass::Clouds`] | `0x1800_0000..` | D12b, in `passes/sky/clouds/` |
+//! | 24 | [`Pass::Clouds`] | `0x1800_0000..` | D12b, in `passes/sky/` |
 //! | 25 to 254 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a kind's file each; a kind registered from outside the table (a test's) takes a range by its number ([`key_in`], [`range_of`]) |
 //! | 255 | [`HOST_RANGE`], the host's passes | `0xff00_0000..` | the passes the host declares (`graph::spec::host`, `pass_declare`): sixteen keys a declaration, never used again. The layout names it too (`render_abi::tables::KEY_RANGE_HOST`), for the host's draw log |
 //!
@@ -153,9 +153,9 @@ pub enum Pass {
     VolumetricFog = 21,
     /// The fog over the opaque surfaces and the sky (D12b; `PassKind::VolumetricApply`).
     Fog = 22,
-    /// The sky behind the World, its tables and its bake (D12b; `PassKind::Render`).
+    /// The sky behind the World, its tables and its bake (D12b, `passes/sky/`).
     Sky = 23,
-    /// The volumetric clouds (D12b; `PassKind::Render`).
+    /// The volumetric clouds (D12b, `passes/sky/`).
     Clouds = 24,
 }
 
