@@ -67,6 +67,9 @@ export interface StaticShared {
 
 /** One draw: a model mesh with a row's materials under its flags, held once for every row that draws it. */
 export interface HeldDraw {
+  /** The model mesh it draws, and what its slots are resolved from. */
+  readonly src: ModelMesh;
+  readonly paths: StaticPaths;
   /** The batch its drawables name. */
   readonly batch: StaticBatch;
   /** Between {@link HeldDraws.advance} and {@link HeldDraws.settle}: `batch` is another than the drawables were written with. */
@@ -74,9 +77,7 @@ export interface HeldDraw {
 }
 
 interface Held extends HeldDraw {
-  readonly src: ModelMesh;
   readonly meshes: readonly ModelMesh[];
-  readonly paths: StaticPaths;
   readonly flags: number;
   readonly fades: boolean;
   readonly key: string;

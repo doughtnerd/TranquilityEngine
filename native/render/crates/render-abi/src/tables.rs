@@ -1651,6 +1651,8 @@ pub mod pass_name {
     pub const AMBIENT_OCCLUSION: u32 = 92;
     /// Revision 15. The contact shadows' march (task D11c): `contactShadows`.
     pub const CONTACT_SHADOWS: u32 = 93;
+    /// Revision 15. The global distance field's merge (task D8c1): `distanceField`.
+    pub const DISTANCE_FIELD: u32 = 94;
 }
 
 /// Revision 11. Values of `Material.shading_model` (task D18′): the engine's shading models in
@@ -5483,6 +5485,7 @@ pub const CONSTS: &[Const] = &[
     Const { name: "PASS_NAME_DECALS", value: pass_name::DECALS, doc: "Revision 15. The decals' DBuffer, its resolve and the patched targets (`core / decals`)." },
     Const { name: "PASS_NAME_AMBIENT_OCCLUSION", value: pass_name::AMBIENT_OCCLUSION, doc: "Revision 15. The ambient occlusion before the opaque pass (`core / ambientOcclusion`)." },
     Const { name: "PASS_NAME_CONTACT_SHADOWS", value: pass_name::CONTACT_SHADOWS, doc: "Revision 15. The contact shadows' march (`core / contactShadows`)." },
+    Const { name: "PASS_NAME_DISTANCE_FIELD", value: pass_name::DISTANCE_FIELD, doc: "Revision 15. The global distance field's merge (`core / distanceField`)." },
     Const { name: "SHADING_MODEL_DEFAULT", value: shading_model::DEFAULT as u32, doc: "Revision 11. `Material.shading_model`: the built-in surface." },
     Const { name: "SHADING_MODEL_UNLIT", value: shading_model::UNLIT as u32, doc: "Revision 11. `Material.shading_model`: unlit." },
     Const { name: "SHADING_MODEL_HAIR", value: shading_model::HAIR as u32, doc: "Revision 11. `Material.shading_model`: hair." },

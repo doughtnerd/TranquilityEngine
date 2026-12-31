@@ -7,6 +7,7 @@ import { MESH_FIELD, STATUS_MEMORY_REFUSED } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import type { CoreHost } from "../CoreHost";
 import { HostBuffers } from "../HostBuffers";
+import { workerCalls, type WorkerCalls } from "../workerCalls";
 
 /** The bytes before the voxels: the record, then the matrix from the mesh's space to its field's (all zero: they are one). */
 const HEAD = MESH_FIELD.stride + 64;
@@ -51,4 +52,30 @@ export class CoreMeshFields implements MeshFieldBytes {
     // (what it refuses for another reason than its memory it would refuse again)
     return at !== 0 && call(at, block.length) >>> 0 !== STATUS_MEMORY_REFUSED;
   }
+}
+
+/**
+ * The same of a core in a worker: with the frame's uploads. What the worker's core has no room for, the worker keeps and
+ * offers again. All are lost when its device was replaced or a worker started in its place, which are one here.
+ */
+class WorkerMeshFields implements MeshFieldBytes {
+  constructor(
+    private readonly host: CoreHost,
+    private readonly calls: WorkerCalls,
+  ) {}
+
+  get lost(): number {
+    return this.host.deviceAttaches;
+  }
+
+  send(block: Uint8Array): boolean {
+    this.calls.meshField(new DataView(block.buffer, block.byteOffset).getUint32(MESH_FIELD.fields.mesh.offset, true), block);
+    return true;
+  }
+}
+
+/** Where the voxels of the meshes of `host` go. */
+export function meshFieldBytesOf(host: CoreHost): MeshFieldBytes {
+  const worker = workerCalls(host);
+  return worker === null ? new CoreMeshFields(host) : new WorkerMeshFields(host, worker);
 }

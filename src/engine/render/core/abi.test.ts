@@ -127,11 +127,11 @@ describe("the version check (api-and-models.md section 4.3)", () => {
     // D13a added `environmentSettled`, when D11c added `AMBIENT_OCCLUSION` and `CONTACT_SHADOWS`, and when D13b added
     // `probeCapture`
     const revision14 = 0x69e90505;
-    expect(ABI_VERSION).toBe(0x7ec48c17);
-    expect(() => checkAbiVersion(revision14)).toThrow("the module reports ABI 0x69e90505, this engine was generated for ABI 0x7ec48c17");
+    expect(ABI_VERSION).toBe(0x05897f4c);
+    expect(() => checkAbiVersion(revision14)).toThrow("the module reports ABI 0x69e90505, this engine was generated for ABI 0x05897f4c");
     expect(() => checkAbiVersion(revision14 | 0)).toThrow("npm run build:render");
     // and a revision 15 module against a host generated for revision 14
-    expect(() => checkAbiVersion(ABI_VERSION, revision14)).toThrow("the module reports ABI 0x7ec48c17");
+    expect(() => checkAbiVersion(ABI_VERSION, revision14)).toThrow("the module reports ABI 0x05897f4c");
   });
 });
 

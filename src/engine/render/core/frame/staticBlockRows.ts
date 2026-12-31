@@ -86,6 +86,7 @@ import { BATCH_FLAGS, DRAWABLE_FLAGS, OCCLUSION_ROLE_NONE, STATIC_BLOCK, STATIC_
 import type { CoreHost, FrameCapacities } from "../CoreHost";
 import { corePipelines } from "../corePipelines";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
+import { fieldRowsOf } from "./distanceFieldRows";
 import { HeldDraws, type HeldDraw, type StaticPaths, type StaticShared } from "./heldDraws";
 import { sameMeshes } from "./meshLists";
 
@@ -121,6 +122,8 @@ interface Part {
   readonly layerMask: number;
   readonly role: number;
   readonly casts: boolean;
+  /** It is in the global distance field (`DRAW_FLAGS.NO_DISTANCE_FIELD`; task D8c1). */
+  readonly field: boolean;
   readonly sortId: number;
   /** Its world matrix, doubles, column-major (16 at `block.matrices[part × 16]`). */
   readonly at: number;
@@ -248,6 +251,8 @@ export class StaticBlockRows implements StaticBlockSink {
   private readonly levelRows = new Uint32Array(DRAWABLE_LEVELS);
   private readonly casterRows = new Uint32Array(DRAWABLE_LEVELS);
   private readonly box = new Float32Array(6);
+  /** `FieldRows.version` when the drawables were last told to the distance field. */
+  private fieldVersion = 0;
   /** What the parts draw with, followed as their materials change. */
   private readonly draws: HeldDraws;
   /** The World's HLOD proxies, whose selection fades the cells (the file's header, "Fade"); null: none followed. */
@@ -437,6 +442,15 @@ export class StaticBlockRows implements StaticBlockSink {
 
   /** The blocks waiting: their rows made where they can be, and written. After the shared rows' writes. */
   write(): void {
+    const field = fieldRowsOf(this.host).version;
+    if (field !== this.fieldVersion) {
+      // (D8c1) the global distance field has a use from now on: every drawable is told to it
+      this.fieldVersion = field;
+      for (let i = 0; i < this.list.length; i++) {
+        this.writeMoved(this.list[i]!.rows, true);
+        if (this.list[i]!.next !== null) this.writeMoved(this.list[i]!.next!, true);
+      }
+    }
     if (this.draws.advance()) {
       for (let i = 0; i < this.list.length; i++) {
         this.writeMoved(this.list[i]!.rows);
@@ -492,10 +506,10 @@ export class StaticBlockRows implements StaticBlockSink {
     }
   }
 
-  /** The drawables of `rows` whose draw was given another batch, written again. */
-  private writeMoved(rows: Rows): void {
+  /** The drawables of `rows` whose draw was given another batch (`all`: every one), written again. */
+  private writeMoved(rows: Rows, all = false): void {
     const parts = rows.parts;
-    for (let i = 0; i < parts.length; i++) if (parts[i]!.draw.moved && parts[i]!.handle !== 0) this.writeDraw(parts[i]!);
+    for (let i = 0; i < parts.length; i++) if ((all || parts[i]!.draw.moved) && parts[i]!.handle !== 0) this.writeDraw(parts[i]!);
   }
 
   /** Every block's rows given back (the World goes). */
@@ -560,7 +574,7 @@ export class StaticBlockRows implements StaticBlockSink {
       staticRowMatrix(add.floats, r, add.origin, ORIGIN, block.matrices, at);
       unionBox(meshBounds(src), block.matrices, at, box);
       const draw = this.draws.hold(src, meshes, paths, batchFlags, fades);
-      block.parts.push({ draw, layer, flags: drawFlags, layerMask: (1 << renderLayer) >>> 0, role, casts, sortId: this.shared.sortId(), at, handle: 0 });
+      block.parts.push({ draw, layer, flags: drawFlags, layerMask: (1 << renderLayer) >>> 0, role, casts, field: (flags & DRAW_FLAGS.NO_DISTANCE_FIELD) === 0, sortId: this.shared.sortId(), at, handle: 0 });
     }
   }
 
@@ -604,6 +618,7 @@ export class StaticBlockRows implements StaticBlockSink {
     this.casterRows.fill(p.casts ? row : 0);
     d.setLevels(p.handle, this.levelRows, this.casterRows, batch.mesh.handle);
     d.setMaterials(p.handle, batch.run.handles[0]! & HANDLE_INDEX_MASK, batch.run.handles.length);
+    if (p.field) fieldRowsOf(this.host).hold(p.handle, batch.mesh.handle, p.draw.src, p.draw.paths.mesh, batch.run.handles, true);
   }
 
   /** The block's rows of table 23: its layers shown or not, its bounds for the render origin. */
@@ -639,7 +654,10 @@ export class StaticBlockRows implements StaticBlockSink {
     const host = this.host;
     for (let i = 0; i < b.parts.length; i++) {
       const p = b.parts[i]!;
-      if (p.handle !== 0) host.drawables.release(p.handle);
+      if (p.handle !== 0) {
+        fieldRowsOf(host).drop(p.handle);
+        host.drawables.release(p.handle);
+      }
       p.handle = 0;
       this.draws.drop(p.draw);
     }

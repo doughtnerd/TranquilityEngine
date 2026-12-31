@@ -55,13 +55,14 @@ pub mod trace;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use render_abi::tables::pass_name;
 use render_abi::{FieldInstance, GlobalIllumination, Mesh, MeshField, View};
 use render_device::{
     buffer_usage, texture_usage, ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId, TextureDimension,
     TextureFormat, TextureWrite,
 };
 
-use super::kinds::{Kind, Run, Setup};
+use super::kinds::{key, BuiltIn, Kind, Run, Setup};
 use super::scene::{bytes_of, fill, room};
 use super::{CoreFrame, CORE_FRAME};
 use crate::gpu::{Label, PooledTexture, TextureSpec};
@@ -84,7 +85,7 @@ use meshes::Meshes;
 use schedule::{Budget, Schedule};
 
 /// The range of the kernels' pipeline keys.
-pub const KEYS: u8 = keys::FIRST_FREE_ID + 19;
+pub const KEYS: u8 = Pass::DistanceField.id();
 /// Its graph passes a frame.
 pub const PASSES: usize = 1;
 
@@ -143,6 +144,7 @@ fn chain(creates: &[Create]) -> ChainSpec<'_> {
         creates,
         uploads: &[UNIFORMS, MERGE_PARAMS, INSTANCES, ENTRIES, BRICKS, PAIRS, COUNTERS, HEIGHTMAPS],
         kernels: &KERNELS,
+        timing: pass_name::DISTANCE_FIELD,
         ..ChainSpec::new("distanceField", "distance_field/merge/chain")
     }
 }
@@ -254,6 +256,20 @@ pub struct DistanceField {
     refused: bool,
     params: Vec<u32>,
     uniforms: Vec<u32>,
+}
+
+/// The field in the engine's table of kinds.
+fn field_of(kinds: &mut BuiltIn) -> &mut DistanceField {
+    // The sixteen kinds up to the contact shadows, then the field: a table in another order does not compile
+    &mut kinds.1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .0
+}
+
+/// Runs `call` with the field of `core`'s kinds: what the boundary's `mesh_field` does.
+pub fn with_field<R>(core: &mut crate::Core, call: impl FnOnce(&mut DistanceField) -> R) -> R {
+    let mut kinds = core.passes.take_kinds();
+    let out = call(field_of(&mut kinds));
+    core.passes.put_kinds(kinds);
+    out
 }
 
 /// The resources whose content outlives a frame: a new object of one holds nothing.
@@ -845,7 +861,9 @@ impl<D: Device> Writer<'_, '_, D> {
 
 impl Kind for DistanceField {
     const NAME: &'static str = "distanceField";
+    const KEY: u8 = key::DISTANCE_FIELD;
     const KEYS: Option<u8> = Some(KEYS);
+    const PASS_NAME: u32 = pass_name::DISTANCE_FIELD;
 
     fn reserve(&mut self, capacities: &Capacities) -> bool {
         let rows = [capacities.field_instances, capacities.meshes];

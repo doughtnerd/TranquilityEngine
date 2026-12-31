@@ -71,6 +71,8 @@ export interface WorkerCalls {
   /** The error in pixels under which the core's cluster views draw a cluster and do not refine it (`cluster_pixel_error`). */
   clusterPixelError(pixels: number): void;
   readonly clusters: ClusterWord;
+  /** Hands over mesh row `mesh`'s own distance field (`mesh_field`; `frame/meshFieldBytes.ts`), in the place of the one it had. */
+  meshField(mesh: number, block: Uint8Array): void;
   /** Declares occluder or geometry `id` by `block`: its record, then its arrays, the record's addresses counted from the block's start. */
   declareOccluder(what: OccluderKind, id: number, block: Uint8Array): void;
   /** Declares occluder or geometry `id` as nothing. */

@@ -75,6 +75,7 @@ mod seam;
 mod exports {
     pub(crate) mod buffers;
     pub(crate) mod clusters;
+    pub(crate) mod distance_field;
     pub(crate) mod drawlog;
     pub(crate) mod graph;
     pub(crate) mod group;
@@ -130,6 +131,8 @@ pub use exports::clusters::{
     cluster_page, cluster_pixel_error, cluster_pool_limit, cluster_records, cluster_refusals,
     cluster_state,
 };
+
+pub use exports::distance_field::mesh_field;
 
 /// The source hash `build.rs` embedded.
 static SOURCE_HASH: [u8; 16] = *include_bytes!(concat!(env!("OUT_DIR"), "/source_hash.bin"));

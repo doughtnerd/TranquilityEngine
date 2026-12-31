@@ -73,6 +73,7 @@
  */
 import { CLUSTER_MODEL, CROWD_ARCHETYPE, FRAME_SETTINGS, LIGHTMAP, MATERIAL, PROBE, TERRAIN, TERRAIN_DETAIL } from "../abi";
 import type { CoreHost } from "../CoreHost";
+import { CoreMeshFields } from "../frame/meshFieldBytes";
 import { mapRecordTextures } from "../frameRecords";
 import type { Upload } from "./protocol";
 import type { ReusedList } from "./reuse";
@@ -94,6 +95,7 @@ interface MeshFreeCall {
 }
 
 type MeshUpload = Extract<Upload, { kind: "mesh" }>;
+type FieldUpload = Extract<Upload, { kind: "meshField" }>;
 type TextureUpload = Extract<Upload, { kind: "texture" }>;
 
 /** `texture_write`'s answers (`render-wasm/src/exports/textures.rs`). */
@@ -121,6 +123,8 @@ export class WorkerAssets {
   private readonly textures = new HandleMap();
   /** The tables whose rows hold the page's handles (the file's header). */
   private readonly tables: readonly TableHandles[];
+  /** The meshes' own distance fields the core has yet to take, in the order they came (task D8c1). */
+  private readonly fields: FieldUpload[] = [];
   /** The meshes the core refuses, waits for or lost, with what is kept of each (the file's header). */
   private readonly meshes = new Map<number, MeshState>();
   /** The page's textures the core took a level of and the device has yet to vouch for ({@link WAITS}), or lost ({@link LOST}). */
@@ -191,10 +195,15 @@ export class WorkerAssets {
       for (let i = 0; i < uploads.length; i++) {
         const u = uploads[i]!;
         if (u.kind === "mesh") this.mesh(host, u);
+        else if (u.kind === "meshField") {
+          this.forgetField(u.mesh);
+          this.fields.push(u);
+        }
         // the other kinds are the other builders' (`workerBuffers.ts`, …), the World's end `WorkerCore.ts`'s
       }
       this.takeLevels(uploads);
     }
+    if (this.fields.length !== 0) this.sendFields(host);
     if (this.levels.length !== 0) this.writeLevels(host);
     if (this.unvouched.size !== 0) {
       this.asked = host;
@@ -218,8 +227,23 @@ export class WorkerAssets {
       if (u.kind === "textureFree") this.free(calls, u.texture);
       if (u.kind !== "meshFree") continue;
       this.meshes.delete(u.mesh);
+      this.forgetField(u.mesh);
       calls.mesh_free?.(u.mesh);
     }
+  }
+
+  /** The field of mesh `mesh` that waits is not wanted any more. */
+  private forgetField(mesh: number): void {
+    const fields = this.fields;
+    for (let i = fields.length - 1; i >= 0; i--) if (fields[i]!.mesh === mesh) fields.splice(i, 1);
+  }
+
+  /** The fields that wait, until the core has no room for one. */
+  private sendFields(host: CoreHost): void {
+    const core = new CoreMeshFields(host), fields = this.fields;
+    let done = 0;
+    while (done < fields.length && core.send(new Uint8Array(fields[done]!.bytes))) done++;
+    fields.splice(0, done);
   }
 
   /** One mesh's bytes into the core's room for them, committed; {@link refuse} where the core refuses (the file's header). */

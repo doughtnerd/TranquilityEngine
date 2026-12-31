@@ -122,6 +122,9 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("cluster_pixel_error", Class::A0),
     export("cluster_state", Class::A0),
     export("cluster_refusals", Class::A0),
+    // CM4, task D8c1 (`render-wasm/src/exports/distance_field.rs`): a mesh's own distance field (copied into the
+    // module's memory, which may grow; a core frame writes it to the device within its budget: A1).
+    export("mesh_field", Class::A1),
     // FX18 (P11, P12, K16): the words of an error record's text id (allocates nothing). Beside the other refusals'
     // words, for the reason the note above the buffers gives.
     export("error_text", Class::A0),

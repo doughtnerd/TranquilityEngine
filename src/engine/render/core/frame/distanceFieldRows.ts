@@ -61,12 +61,15 @@ import {
   GLOBAL_ILLUMINATION,
   MATERIAL,
   MESH,
+  MATERIAL_TEXTURE_BASE_COLOR,
+  MATERIAL_TEXTURE_EMISSIVE,
 } from "../abi";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { HANDLE_INDEX_MASK, type OtherTable } from "../MeshWriter";
 import { FieldColours, type MaterialTextureOf } from "./fieldColours";
 import type { RowWriter, RowWriterFactory } from "./hooks";
-import { CoreMeshFields, meshFieldBlock, type MeshFieldBytes } from "./meshFieldBytes";
+import { meshFieldBlock, meshFieldBytesOf, type MeshFieldBytes } from "./meshFieldBytes";
+import { materialTextureOf } from "./materialRows";
 
 const SHAPES: Readonly<Record<string, number>> = {
   cube: FIELD_SHAPE_BOX,
@@ -160,7 +163,7 @@ export class FieldRows {
   private readonly mix = new GiColorMix();
 
   constructor(private readonly host: CoreHost) {
-    this.bytes = new CoreMeshFields(host);
+    this.bytes = meshFieldBytesOf(host);
   }
 
   /** Whether there is a field: without one the calls below do nothing. */
@@ -473,7 +476,8 @@ function writeRules(rules: GiRules, settings: FrameInputs): void {
 
 /** The row writer of the field (the file's header). Registered after the writers of the drawables' and terrains' rows. */
 export const distanceFieldRows: RowWriterFactory = (context): RowWriter => {
-  const rows = fieldRowsOf(context.host);
+  const rows = fieldRowsOf(context.host), host = context.host;
+  rows.textureOf = (handle, which) => materialTextureOf(host, handle, which === 0 ? MATERIAL_TEXTURE_BASE_COLOR : MATERIAL_TEXTURE_EMISSIVE);
   let rules: GiRules | null = null;
   return {
     sync(world) {

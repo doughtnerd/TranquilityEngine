@@ -17,6 +17,7 @@ import {
   PASS_NAME_CROWDS,
   PASS_NAME_AMBIENT_OCCLUSION,
   PASS_NAME_CONTACT_SHADOWS,
+  PASS_NAME_DISTANCE_FIELD,
   PASS_NAME_DECALS,
   PASS_NAME_GEOMETRY,
   PASS_NAME_HAIR_PREPASS,
@@ -188,7 +189,7 @@ describe("FrameStatsWriter on the core frame: the shadow maps' names (layout rev
   });
 });
 
-describe("FrameStatsWriter on the core frame: the kinds' passes (layout revision 11, names 80 to 90; revision 15, 91 to 93)", () => {
+describe("FrameStatsWriter on the core frame: the kinds' passes (layout revision 11, names 80 to 90; revision 15, 91 to 94)", () => {
   it("reads each of the kinds' pass names under the name its key range has, and the ids around them as pass <id>", () => {
     const r = rig();
     const writer = new FrameStatsWriter("passes");
@@ -208,8 +209,9 @@ describe("FrameStatsWriter on the core frame: the kinds' passes (layout revision
       [PASS_NAME_DECALS, "decals"],
       [PASS_NAME_AMBIENT_OCCLUSION, "ambientOcclusion"],
       [PASS_NAME_CONTACT_SHADOWS, "contactShadows"],
+      [PASS_NAME_DISTANCE_FIELD, "distanceField"],
     ];
-    expect(named.map(([id]) => id)).toEqual([80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93]);
+    expect(named.map(([id]) => id)).toEqual([80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94]);
     const expected: Record<string, number> = {};
     named.forEach(([id, name], at) => {
       passTime(r, id, 100 * (at + 1), 5);
@@ -217,20 +219,20 @@ describe("FrameStatsWriter on the core frame: the kinds' passes (layout revision
     });
     passTime(r, PASS_NAME_INSTANCE_CULL, 50, 5); // a module's second pass of the frame (the cull, then its draw) sums into its name
     expected["core / instanceCull"] = 0.25;
-    passTime(r, PASS_NAME_CONTACT_SHADOWS + 1, 900, 5); // one past the last is no kind's
-    expected[`core / pass ${PASS_NAME_CONTACT_SHADOWS + 1}`] = 0.9;
+    passTime(r, PASS_NAME_DISTANCE_FIELD + 1, 900, 5); // one past the last is no kind's
+    expected[`core / pass ${PASS_NAME_DISTANCE_FIELD + 1}`] = 0.9;
     writer.write(stats, plan(), r.data, ring(r));
     const got = stats.passMs!;
     expect(Object.keys(got).sort()).toEqual(Object.keys(expected).sort());
     for (const key of Object.keys(expected)) expect(got[key]).toBeCloseTo(expected[key]!, 12);
   });
 
-  it("keeps a name of its own for every pass the core can name at once: the fixed six, the kinds' fourteen and every shadow map", () => {
+  it("keeps a name of its own for every pass the core can name at once: the fixed six, the kinds' fifteen and every shadow map", () => {
     const r = rig(4096); // room for 82 records
     const writer = new FrameStatsWriter("passes");
     const stats = createFrameStats();
     const ids = [PASS_NAME_GEOMETRY, PASS_NAME_COLOUR, PASS_NAME_TONEMAP, PASS_NAME_PRESENT];
-    for (let id = PASS_NAME_SKIN; id <= PASS_NAME_CONTACT_SHADOWS; id++) ids.push(id);
+    for (let id = PASS_NAME_SKIN; id <= PASS_NAME_DISTANCE_FIELD; id++) ids.push(id);
     for (let light = 0; light < PASS_NAME_SHADOW_MOST; light++) ids.push(PASS_NAME_SHADOW_FIRST + light);
     for (const id of ids) passTime(r, id, 100, 7);
     writer.write(stats, plan(), r.data, ring(r));

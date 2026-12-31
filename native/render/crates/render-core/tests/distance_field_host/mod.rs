@@ -1,5 +1,5 @@
-//! A scene for the distance field's kind on the null device: the core's tables written as a host writes them, the field
-//! before the engine's own kinds, and what each frame wrote and dispatched by the names a reader knows.
+//! A scene for the distance field's kind on the null device: the core's tables written as a host writes them, the engine's
+//! own kinds, and what each frame wrote and dispatched by the names a reader knows.
 
 #![allow(dead_code)]
 
@@ -11,7 +11,7 @@ use render_abi::tables::{
 use render_abi::{Drawable, FieldInstance, GlobalIllumination, Mesh, MeshField, StaticBlock, Terrain, View, WireRecord};
 use render_core::kernels::field::layout;
 use render_core::passes::distance_field::DistanceField;
-use render_core::passes::kinds::{And, BuiltIn, Kinds};
+use render_core::passes::kinds::{BuiltIn, Kinds};
 use render_core::{frame, scene, Status};
 use render_device::{BufferId, Caps, TextureDimension};
 use render_null::{MadeKind, NullDevice, DEFAULT_CAPS};
@@ -82,7 +82,7 @@ impl Seen {
 pub struct World {
     pub host: Host,
     pub device: Watched,
-    pub kinds: And<DistanceField, BuiltIn>,
+    pub kinds: BuiltIn,
     pub eye: [f64; 3],
     pub origin: [f64; 3],
     pub gi: GlobalIllumination,
@@ -153,7 +153,7 @@ impl World {
     }
 
     pub fn field(&self) -> &DistanceField {
-        &self.kinds.0
+        &self.kinds.1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .0
     }
 
     /// Another device in the place of this one.
@@ -221,7 +221,8 @@ impl World {
         };
         let cube = |side: usize| side * side * side;
         let bytes = vec![value; cube(side.into()) + cube(usize::from(side).div_ceil(2))];
-        self.kinds.0.send_mesh_field(&record, &bytes, None)
+        let field = &mut self.kinds.1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .1 .0;
+        field.send_mesh_field(&record, &bytes, None)
     }
 
     /// A drawable of `mesh` and its row in the field: the drawable, the row.

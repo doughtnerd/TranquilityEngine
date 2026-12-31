@@ -278,6 +278,11 @@ export function materialRunsOf(host: CoreHost): MaterialRuns {
   return writers.get(host) ?? NO_RUNS;
 }
 
+/** The texture slot `slot` of the material row `handle` of core `host` draws with (`MATERIAL_TEXTURE_*`); null: none, or a row this file does not fill. */
+export function materialTextureOf(host: CoreHost, handle: number, slot: number): MaterialTextureRef | null {
+  return writers.get(host)?.textureOf(handle, slot) ?? null;
+}
+
 /** The first character of a key of a renderer's own (never the first of a project path). */
 const OWN_KEY = "\u0001";
 
@@ -683,6 +688,11 @@ class MaterialRows implements RowWriter, MaterialRuns {
       row.entry?.rows.push(row);
       this.writeRow(row);
     }
+  }
+
+  /** The texture slot `slot` of row `handle` draws with. */
+  textureOf(handle: number, slot: number): MaterialTextureRef | null {
+    return this.byHandle.get(handle)?.held[slot] ?? null;
   }
 
   runFreed(handles: readonly number[]): void {

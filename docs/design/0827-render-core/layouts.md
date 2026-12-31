@@ -20,7 +20,8 @@ revision 14 yet): `ABI_VERSION` `0x69e90505`; then to **layout revision 15** by 
 `ABI_VERSION` `0x8653244d`, by its task D13a (`Diagnostics.environment_settled`): `ABI_VERSION` `0xedce452b`,
 by its task D11c (the pass names `AMBIENT_OCCLUSION` and `CONTACT_SHADOWS`): `ABI_VERSION` `0xf2c332de`,
 by its seam S4 (the distance field's content): `ABI_VERSION` `0x2bd0406d`,
-and by its task D13b (`Diagnostics.probe_capture`): `ABI_VERSION` `0x7ec48c17`.
+by its task D13b (`Diagnostics.probe_capture`): `ABI_VERSION` `0x7ec48c17`,
+and by its task D8c1 (the pass name `DISTANCE_FIELD`): `ABI_VERSION` `0x05897f4c`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -2021,6 +2022,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `PASS_NAME_DECALS` | 91 | 15 |
 | `PASS_NAME_AMBIENT_OCCLUSION` | 92 | 15 |
 | `PASS_NAME_CONTACT_SHADOWS` | 93 | 15 |
+| `PASS_NAME_DISTANCE_FIELD` | 94 | 15 |
 | `SHADING_MODEL_DEFAULT` | 0 | 11 |
 | `SHADING_MODEL_UNLIT` | 1 | 11 |
 | `SHADING_MODEL_HAIR` | 2 | 11 |
@@ -2192,6 +2194,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `cluster_pixel_error` | A0 |
 | `cluster_state` | A0 |
 | `cluster_refusals` | A0 |
+| `mesh_field` | A1 |
 | `error_text` | A0 |
 | `errors_forget` | A0 |
 | `shader_register` | A1 |
