@@ -329,6 +329,14 @@ impl Frame {
 const STANDING: [(f32, [f32; 3]); 4] =
     [(1.0, [0.0, 0.0, 0.0]), (400.0, [0.0, -201.0, 0.0]), (1.0, [-2.0, 0.0, 1.0]), (1.0, [2.0, 0.0, 1.0])];
 
+/// A texture whose alpha cuts nothing away.
+fn cut_texture(scene: &mut Scene) -> u32 {
+    let gpu = &mut scene.host.core.gpu.context;
+    let texture = gpu.texture_alloc(Some(&mut scene.device), [4, 4, 1], texture_format::RGBA8_SRGB, 1);
+    assert_eq!(gpu.texture_write(&mut scene.device, texture, 0, &[200; 64]), render_core::Status::Ok);
+    texture
+}
+
 fn close(a: &[f32], b: &[f32]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3)
 }
@@ -523,6 +531,27 @@ fn a_lost_device_is_given_everything_again() {
     world.row_at([2.0, 0.0, 1.0]);
 }
 
+/// A tier's buffers are its own: they are sent every row and bin, though no caster changed.
+#[test]
+fn another_tier_is_given_every_row() {
+    let mut world = World::settled(&[WHOLE]);
+    let stood = world.rows();
+    let table = world.buffers["casters"];
+    let ultra = Record { static_pages: 2048, static_pool_height: 8192, composite_pages: 512, pairs: 131072, ..high() };
+    world.scene.host.records = Record { composite_pool_height: 4096, pages_per_frame: 512, ..ultra }.encode().to_vec();
+    for _ in 0..WARM {
+        world.frame();
+        if world.buffers["casters"] != table {
+            break;
+        }
+    }
+    assert_ne!(world.buffers["casters"], table);
+    assert_eq!(world.rows(), stood);
+    for (_, row) in &stood {
+        assert_eq!(world.held["bins"][row.bin * bin::WORDS as usize + bin::INDEX_COUNT as usize], CUBE_INDICES);
+    }
+}
+
 /// Until what a caster is drawn with is there it is no caster of the pages' cull; the frame it is there its pages are
 /// drawn again.
 #[test]
@@ -536,15 +565,60 @@ fn a_caster_that_cannot_be_drawn_yet_is_hidden_from_the_cull() {
         let batch = world.scene.host.batch(world.scene.made.first.1, material);
         world.scene.cast(batch, cube_at(at, 1.0));
     });
+    let args = world.buffers["draw_args"];
+    let draws = |world: &World, frame: &Frame| {
+        let bin = world.row_at(at).1.bin as u64 * 20;
+        frame.passes(STILL).iter().any(|pass| pass.draws.iter().any(|draw| draw.indirect == Some((args, bin))))
+    };
     let mut hidden = 0;
     while world.row_at(at).1.flags & caster_flags::HIDDEN != 0 {
         hidden += 1;
         assert!(hidden < WARM, "it is shown");
         last = world.frame();
     }
+    assert!(draws(&world, &last), "shown and not drawn");
     assert!(hidden > 0, "the first frame cannot draw it");
     let boxes = last.boxes();
     assert!(boxes.iter().any(|(_, bounds)| close(bounds, &around(at, 1.0))), "its pages are drawn: {boxes:?}");
+}
+
+/// A bin is a material where the material cuts the shadow. More of them than there are bins: the casters of the rest cast
+/// nothing, are counted, and that is said once.
+#[test]
+fn casters_past_the_bins_are_counted_and_said_once() {
+    const CUTS: usize = 1_030;
+    let mut world = World::settled(&[WHOLE]);
+    let capacities = &mut world.scene.host.capacities;
+    for rows in [&mut capacities.drawables, &mut capacities.batches, &mut capacities.submeshes, &mut capacities.materials] {
+        *rows = 2_048;
+    }
+    for rows in [&mut capacities.casters, &mut capacities.instances, &mut capacities.ranges, &mut capacities.log_rows] {
+        *rows = 16_384;
+    }
+    let capacities = world.scene.host.capacities;
+    assert!(world.kinds.reserve(&capacities));
+    world.scene.begin();
+    let texture = cut_texture(&mut world.scene);
+    let mesh = world.scene.made.first.1;
+    for n in 0..CUTS {
+        let material = world.scene.host.material(material_surface::CUTOUT, material_flags::CASTS);
+        world.scene.host.material_texture(material, 0, texture);
+        let batch = world.scene.host.batch(mesh, material);
+        world.scene.cast(batch, cube_at([(n % 32) as f32, 0.0, (n / 32) as f32 + 4.0], 0.5));
+    }
+    world.end();
+    (0..4).for_each(|_| drop(world.frame()));
+    let rows = world.rows();
+    let bins: std::collections::HashSet<usize> = rows.iter().map(|(_, row)| row.bin).collect();
+    assert_eq!(bins.len(), 1_024);
+    let results = &mut world.scene.host.core.frame.results;
+    let said: Vec<String> =
+        gbuffer_host::errors(results).iter().filter_map(|error| results.refused(error.text_id).map(str::to_owned)).collect();
+    let said: Vec<_> = said.iter().filter(|said| said.contains("no room")).collect();
+    let left = CUTS + STANDING.len() - rows.len();
+    assert!(left >= CUTS - 1_024);
+    let words = format!("{left} casters have no room in the virtual shadow maps (65536 rows, 1024 bins)");
+    assert_eq!(said, [&words]);
 }
 
 // --- Every variant -------------------------------------------------------------------------------------------------
@@ -559,14 +633,7 @@ fn every_variant_of_a_caster_is_drawn_into_the_pages() {
     // what each is, whether it always moves, its flags beside, and the words its module holds
     let mut made: Vec<(&str, bool, u32, Vec<&str>)> = Vec::new();
     world.scene.begin();
-    let texture = {
-        let scene = &mut world.scene;
-        let device = &mut scene.device;
-        let gpu = &mut scene.host.core.gpu.context;
-        let texture = gpu.texture_alloc(Some(device), [4, 4, 1], texture_format::RGBA8_SRGB, 1);
-        assert_eq!(gpu.texture_write(device, texture, 0, &[200; 64]), render_core::Status::Ok);
-        texture
-    };
+    let texture = cut_texture(&mut world.scene);
     let mesh = world.scene.made.first.1;
     let mut add = |world: &mut World, what, batch: u32, moves, flags, words: &[&'static str]| {
         world.scene.cast(batch, cube_at(place(made.len()), 1.0));

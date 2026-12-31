@@ -379,6 +379,7 @@ impl VirtualShadows {
     fn prepare<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>, settings: &Settings) -> Status {
         let [marking, pages, _] = all(settings.tier);
         if self.draws(frame.frame) {
+            self.casters.say(&mut frame.frame.results);
             // what cannot be drawn yet is out of the casters before they are sent
             self.raster.prepare(frame, settings, &mut self.casters);
             let new = [casters::CASTER_ROWS, terrain::FRAME, crowds::PARAMS].map(|name| self.pages.is_new(frame.graph, name, 0));

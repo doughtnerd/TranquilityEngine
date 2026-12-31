@@ -45,6 +45,7 @@ use crate::crowds::plan::Plan;
 use crate::passes::kinds::{CrowdShadowCull, Terrain};
 use crate::terrain::names::VERTICES;
 use crate::terrain::plan::ROWS_MOST;
+use crate::results::Results;
 use crate::FrameContext;
 
 /// The rows of `vsm.casters` and of `vsm.mover_ids`, the bins of `vsm.bins`, the boxes of `vsm.dirty`.
@@ -345,11 +346,10 @@ pub struct Table {
     sent_bins: Vec<[u32; 3]>,
     boxes: Vec<u32>,
     pub casters: Casters,
-    /// Casters this frame that had no row or no bin, and the most that was said.
+    /// Casters this frame that had no row or no bin.
     left_out: u32,
-    said: u32,
-    /// The terrains' levels left out, the most that was said.
-    said_levels: u32,
+    /// The most of those, and of the terrains' levels left out, that was said.
+    said: [u32; 2],
     staged: Vec<u32>,
     /// A write was refused: everything is sent again.
     unsent: bool,
@@ -469,19 +469,22 @@ impl Table {
         self.casters.movers = self.movers.len() as u32;
         self.casters.bins = self.bins.high as u32;
         self.casters.dirty = (self.boxes.len() / BOX) as u32;
-        if self.terrains.left_out > self.said_levels {
-            self.said_levels = self.terrains.left_out;
-            kinds.refuse(
-                self.said_levels,
-                format_args!("finest levels of terrains cast nothing in the virtual shadow maps ({} patches)", terrain::ROWS),
-            );
-        }
-        if self.left_out > self.said {
-            self.said = self.left_out;
-            kinds.refuse(
-                self.left_out,
-                format_args!("casters have no room in the virtual shadow maps ({ROWS} rows, {BINS} bins)"),
-            );
+    }
+
+    /// Says what has no room, when it is more than was said.
+    pub fn say(&mut self, results: &mut Results) {
+        let left_out = [self.left_out, self.terrains.left_out];
+        let words = [
+            format_args!("casters have no room in the virtual shadow maps ({ROWS} rows, {BINS} bins)"),
+            format_args!("finest levels of terrains have no room in the virtual shadow maps ({} patches)", terrain::ROWS),
+        ];
+        let labels = ["virtualShadows/casters", "virtualShadows/terrains"];
+        for (at, words) in words.into_iter().enumerate() {
+            let now = left_out[at];
+            if now > self.said[at] {
+                self.said[at] = now;
+                results.push_refused(labels[at], now, format_args!("{now} {words}"));
+            }
         }
     }
 

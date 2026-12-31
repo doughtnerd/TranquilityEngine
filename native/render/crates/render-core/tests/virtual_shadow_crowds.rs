@@ -10,7 +10,7 @@ mod kinds_host;
 use std::collections::HashMap;
 
 use crowds_frame_host::{agent, Agent, World};
-use render_abi::tables::{crowd_agent_flags, frame_flags, tier_flags};
+use render_abi::tables::{crowd_agent_flags, crowd_archetype_flags, frame_flags, tier_flags};
 use render_abi::{VirtualShadows as Record, WireRecord};
 use render_core::kernels::vsm::layout::{bin, caster_flags, dirty, dirty_kind};
 use render_core::passes::kinds::{BuiltIn, VirtualShadows};
@@ -168,6 +168,9 @@ fn a_bin_is_a_draw_of_whole_agents() {
         assert_eq!(draws[0].index_format, None);
         let text = stand.world.scene.device.module_text(draws[0].pipeline);
         assert!(text.contains("page_begin") && text.contains("crowd_light"), "slot {slot}: a page's vertices");
+        // the skinned levels, the baked vertices, the card
+        let own = ["array<vec4f>;\n\nfn crowd_local(", "fn crowd_texel(", "fn crowd_card("].map(|own| text.contains(own));
+        assert_eq!(own, [slot <= 2, slot == 3, slot == 4], "slot {slot}: its own chunks");
     }
 }
 
@@ -191,6 +194,10 @@ fn a_crowd_that_casts_nothing_composes_no_page() {
     let frame = stand.frame();
     assert_eq!(frame.boxes(), [around([2.0, 0.0, 0.5])]);
     assert_eq!((frame.sent("casters"), frame.sent("mover_ids"), frame.sent("crowd")), (0, 0, 0));
+    // of an archetype that casts nothing
+    stand.world.archetype(crowd_archetype_flags::LIVE);
+    stand.frame();
+    assert!(stand.frame().boxes().is_empty());
 }
 
 #[test]

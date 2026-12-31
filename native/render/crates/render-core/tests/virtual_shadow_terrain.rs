@@ -253,11 +253,21 @@ fn a_moved_render_origin_moves_the_rows_and_draws_nothing_again() {
 #[test]
 fn a_terrain_that_stops_casting_goes_and_one_that_casts_again_comes_back() {
     let mut stand = Stand::new();
+    let args = stand.rows()[0][caster::BIN as usize] as u64 * 20;
+    let drawn = |frame: &Frame| {
+        let still = frame.log.passes.iter().find(|pass| pass.label == STILL).expect("the still pages");
+        still.draws[1..].iter().any(|draw| draw.indirect.is_some_and(|(_, at)| at == args))
+    };
+    assert!(drawn(&stand.frame()));
     stand.world.flags(terrain_flags::LIVE);
-    assert_eq!(stand.frame().boxes(), [whole(CORNER)], "where it was");
+    let frame = stand.frame();
+    assert_eq!(frame.boxes(), [whole(CORNER)], "where it was");
+    assert!(!drawn(&frame));
     assert!(stand.frame().sent.is_empty());
     stand.world.flags(LIVE);
-    assert_eq!(stand.frame().boxes(), [whole(CORNER)], "where it is");
+    let frame = stand.frame();
+    assert_eq!(frame.boxes(), [whole(CORNER)], "where it is");
+    assert!(drawn(&frame));
     assert_eq!(stand.rows().len(), 21);
 }
 
@@ -276,6 +286,11 @@ fn a_terrain_past_the_rows_is_drawn_by_a_coarser_level() {
     assert_eq!(finest.len(), 128 * 128);
     // (its vertices are 2 m apart: it is drawn down to the finest sun level, and up to that of a texel of 2 m)
     assert!(finest.iter().all(|&row| row == (15 << caster_levels::PAST_SHIFT, f32::to_bits(span))));
+    stand.frame();
+    let results = &mut stand.world.scene.host.core.frame.results;
+    let said: Vec<String> =
+        gbuffer_host::errors(results).iter().filter_map(|error| results.refused(error.text_id).map(str::to_owned)).collect();
+    assert_eq!(said.iter().filter(|said| said.starts_with("1 finest levels of terrains")).count(), 1, "said once: {said:?}");
 }
 
 #[test]
