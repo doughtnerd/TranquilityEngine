@@ -92,6 +92,7 @@ import {
   TABLE_CROWD_ARCHETYPE,
   TABLE_DECAL,
   TABLE_FIELD_INSTANCE,
+  TABLE_FOG_VOLUME,
   TABLE_DRAWABLE,
   TABLE_LIGHT,
   TABLE_LIGHTMAP,
@@ -106,6 +107,7 @@ import {
 import { CoreMemory, ROW_TABLE_IDS, type CoreBuild, type CoreCalls, type CoreDevice, type CoreTable, type RowTableId } from "./CoreMemory";
 import { coreReport, PLAN_STAGES, type CoreReport } from "./coreReport";
 import { clearEnvironment, writeEnvironment, type EnvironmentInputs } from "./environment/environmentInputs";
+import { clearFog, writeFog, type FogInputs } from "./fog/fogInputs";
 import type { CoreFeed, CorePart } from "./feeds";
 import { FrameRecords } from "./frameRecords";
 import type { MutableFrameStats } from "../frameStats";
@@ -170,6 +172,8 @@ export interface FrameCapacities {
   /** Layout revision 15's row tables, the decals (32) and the distance field's instances (33), on demand with the same meaning. */
   decals?: number;
   fieldInstances?: number;
+  /** Layout revision 6's fog volumes (16), on demand with the same meaning. */
+  fogVolumes?: number;
   /**
    * Layout revision 11's lists, written whole each frame from row 0 (no handles): the rows the morph weight list (22),
    * the crowd agent list (27) and the terrain patch list (29) may hold, kept at the largest asked as the other lists
@@ -200,7 +204,7 @@ export interface GroupResult {
 }
 
 /** What a frame is (`FrameSettings`, `proof-layouts.md` 2.8), but its flags: the host sets those from the switches. */
-export interface FrameInputs extends EnvironmentInputs {
+export interface FrameInputs extends EnvironmentInputs, FogInputs {
   /**
    * The frame's number: one more than the frame's before, in frames the core is given one after another. The kinds plan
    * once a number, and what is kept from a frame is of the frame before only if its number is the one before.
@@ -380,9 +384,10 @@ const ROW_FIELDS: Readonly<Record<RowTableId, RowField>> = {
   [TABLE_LIGHTMAP]: "lightmaps",
   [TABLE_DECAL]: "decals",
   [TABLE_FIELD_INSTANCE]: "fieldInstances",
+  [TABLE_FOG_VOLUME]: "fogVolumes",
 };
 /** The row tables' `FrameCapacities` fields. */
-type RowField = "drawables" | "batches" | "meshes" | "submeshes" | "materials" | "lights" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps" | "decals" | "fieldInstances";
+type RowField = "drawables" | "batches" | "meshes" | "submeshes" | "materials" | "lights" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps" | "decals" | "fieldInstances" | "fogVolumes";
 /** The length of an array by row table id. */
 const BY_ID = ROW_TABLE_IDS[ROW_TABLE_IDS.length - 1] + 1;
 /**
@@ -735,7 +740,8 @@ export class CoreHost {
     s.detailPulse = 0;
     s.records!.clear();
     clearEnvironment(s);
-    c.skinInstances = c.staticBlocks = c.clusterModels = c.clusterPages = c.crowdArchetypes = c.terrains = c.terrainDetails = c.lightmaps = c.decals = c.fieldInstances = 0;
+    clearFog(s);
+    c.skinInstances = c.staticBlocks = c.clusterModels = c.clusterPages = c.crowdArchetypes = c.terrains = c.terrainDetails = c.lightmaps = c.decals = c.fieldInstances = c.fogVolumes = 0;
     s.frame = clock.frame;
     s.dt = clock.dt;
     s.time = clock.time;
@@ -926,6 +932,7 @@ export class CoreHost {
     data.setFloat32(settingsAt + f.detailPulse.offset, settings.detailPulse ?? 0, true);
 
     writeEnvironment(data, settingsAt, settings);
+    writeFog(data, settingsAt, settings);
 
     // Revision 15: the records behind the settings, which the core reads where these end.
     const records = settings.records;
@@ -1661,7 +1668,7 @@ function startCore(memory: CoreMemory): number {
 function noCapacities(): FrameCapacities {
   return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0, lights: 0, lodGroups: 0, paletteJoints: 0,
     morphWeights: 0, crowdAgents: 0, terrainPatches: 0,
-    skinInstances: 0, staticBlocks: 0, clusterModels: 0, clusterPages: 0, crowdArchetypes: 0, terrains: 0, terrainDetails: 0, lightmaps: 0, decals: 0, fieldInstances: 0 };
+    skinInstances: 0, staticBlocks: 0, clusterModels: 0, clusterPages: 0, crowdArchetypes: 0, terrains: 0, terrainDetails: 0, lightmaps: 0, decals: 0, fieldInstances: 0, fogVolumes: 0 };
 }
 
 function writeHeader(data: DataView, at: number, record: { readonly opcode: number; readonly version: number }): void {

@@ -279,7 +279,7 @@ describe("shader graphs in the core frame's slots", () => {
     const placed = Object.values(CASES).map((make) => make().target);
     expect(SHADER_GRAPH_TARGETS.filter((t) => !placed.includes(t))).toEqual(["fog"]);
     const fog = placeGraph(compile({ ...defaultShaderGraph(), target: "fog" }));
-    expect(fog.fault).toMatch(/fog.*D12b/);
+    expect(fog.fault).toMatch(/fog graph.*built-in.*CM5/);
     expect(fog.code).toEqual([]);
   });
 

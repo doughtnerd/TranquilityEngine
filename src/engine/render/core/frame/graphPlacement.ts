@@ -133,7 +133,7 @@ function faultWithKeywords(code: string): PlacedGraph["faultWith"] {
 const textOf = (c: CompiledShaderGraph): string => `${c.vertex.declarations}\n${c.vertex.body}\n${c.fragment.body}`;
 
 function faultOf(c: CompiledShaderGraph, sites: readonly OldNameSite[]): string | null {
-  if (c.target === "fog") return "a fog graph shades no surface; the core frame's fog is task D12b's";
+  if (c.target === "fog") return "a fog graph shades no surface; the core frame's fog is the built-in one (a fog graph is task CM5's)";
   if (c.noWgsl) return "it has no WGSL code";
   const textures = c.uniforms.filter((u) => u.type === "sampler2D").length;
   if (textures > CORE_TEXTURES_MOST) return `it reads ${textures} textures; a material of the render core's frame has ${CORE_TEXTURES_MOST} of its own`;

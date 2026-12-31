@@ -121,7 +121,7 @@ function holdEverything(): Map<string, GameObject> {
   add("sun", Light, { type: "directional", castShadows: true, contactShadows: true });
   add("lamp", Light, { type: "point", castShadows: true });
   add("panel", Light, { type: "area" });
-  add("fog", Fog, { volumetric: true });
+  add("fog", Fog, { volumetric: true, material: "mist.mat.json" });
   add("probe", ReflectionProbe);
   add("mirror", PlanarReflectionProbe);
   add("flare", LensFlare);
@@ -148,7 +148,7 @@ const EVERYTHING_HELD = [
   "manyLights",
   "areaLights",
   "fog",
-  "volumetricFog",
+  "fogGraphs",
   "reflectionProbes",
   "planarReflections",
   "lensFlares",
