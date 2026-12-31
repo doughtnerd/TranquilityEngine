@@ -190,13 +190,14 @@ impl Masks {
     }
 
     /// Declares a pass in every target set the geometry pass draws, which clears the layers to all of the light and, in one
-    /// that has a view with a mask (`masked`, by its graph view), packs them.
-    pub fn declare(&mut self, setup: &mut Setup<'_>, masked: &[u16]) {
+    /// that has a view with a mask, packs them.
+    pub fn declare(&mut self, setup: &mut Setup<'_>) {
         let targets = own_targets(setup.frame, setup.graph.surface_size());
         let mut geometry = 0u32;
         geometry_views(setup.frame, setup.graph, &targets, |seen| geometry |= 1 << seen.set);
         for set in (0..=targets.count()).filter(|set| geometry & 1 << set != 0) {
             let kind = PassKind::ContactShadows;
+            let masked = chains::MASKS.iter().all(|name| setup.graph.created_in(name, view_of(set)));
             let mut pass =
                 light_pass(setup.graph, setup.frame, NAME, kind, LightLayer::SunMask, set, size_of(&targets, set));
             pass.work(PassWork::Fullscreen);
@@ -204,7 +205,7 @@ impl Masks {
                 let (layer, clear) = screen_layer(setup.frame, LightLayer::LocalMask);
                 pass.colour_at(crate::graph::names::SCREEN_LIGHT, Subresource::layer(layer), ColorLoad::Clear(clear), true);
             }
-            if self.ready && masked.contains(&view_of(set)) {
+            if self.ready && masked {
                 pass.sample(chains::MASKS[0]).sample(chains::MASKS[1]);
             }
             self.sets[set] = pass.id();

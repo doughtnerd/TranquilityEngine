@@ -359,7 +359,7 @@ impl VirtualShadows {
         }
         self.masks.ask(setup);
         if setup.frame.served.any() {
-            self.masks.declare(setup, &self.graph_views[..views]);
+            self.masks.declare(setup);
             self.receivers.declare(setup.graph, settings);
         } else {
             self.receivers.idle();

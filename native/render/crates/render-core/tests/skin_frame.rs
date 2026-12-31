@@ -1374,13 +1374,16 @@ fn a_skin_the_virtual_shadow_maps_pages_draw_is_deformed_and_drawn_by_a_table_of
         ..Default::default()
     };
     world.scene.host.records = maps.encode().to_vec();
-    let paged = |world: &mut World| {
+    let draw = |world: &mut World| {
         world.scene.device.inner.take_log();
-        world.scene.begin_moved();
         let status = world.scene.execute(&mut render_core::passes::kinds::VirtualShadows::paged(&mut world.kinds));
         assert_eq!(status, Status::Ok, "{:?}", world.scene.host.core.graph.error());
         world.note();
         world.scene.device.inner.take_log()
+    };
+    let paged = |world: &mut World| {
+        world.scene.begin_moved();
+        draw(world)
     };
     let posed = |world: &World, log: &DrawLog, label: &str| {
         let pass = log.passes.iter().filter(|pass| pass.label == label);
@@ -1404,7 +1407,8 @@ fn a_skin_the_virtual_shadow_maps_pages_draw_is_deformed_and_drawn_by_a_table_of
     world.scene.host.views[0].planes[..4].copy_from_slice(&[-1.0, 0.0, 0.0, 100.0]);
     world.scene.begin();
     world.write(1, Drawable::world.index(), drawable, at_x(900.0), common::group("TRANSFORM"));
-    world.scene.end(&mut world.kinds);
+    world.scene.host.plan();
+    draw(&mut world);
     for _ in 0..3 {
         log = paged(&mut world);
     }
