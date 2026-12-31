@@ -218,6 +218,11 @@ fn a_reflection_fades_at_the_mirrors_ends_and_has_no_answer_past_them() {
     falls([1.0 / 0.975, 1.0], |half| weight(Receiver { half: [half, 50.0], ..FLOOR }, SMOOTH));
     // up to the roughest surface that reads it, its last fifth
     falls([0.4, 0.5], |roughness| weight(Receiver { roughest: 0.5, ..FLOOR }, Surface { roughness, ..SMOOTH }));
+    // as it turns from the mirror's own way to a right angle with it, the last fifth of the cosine
+    falls([0.2, 0.0], |cosine| {
+        let normal = [(1.0 - cosine * cosine).max(0.0).sqrt(), cosine, 0.0];
+        weight(FLOOR, Surface { normal, ..SMOOTH })
+    });
     // one that every surface reads has no such edge
     assert_eq!(weight(FLOOR, Surface { roughness: 1.0, ..SMOOTH }), 1.0);
     // a surface that turns away from the mirror, and one that has no normal

@@ -418,14 +418,15 @@ fn a_mirror_off_or_deleted_or_whose_camera_is_gone_gives_its_picture_back() {
     world.frame(&[drawn(one)]);
     assert_eq!(world.first(&[]), Ran::Laid([640, 360], 1));
 
-    // deleted, and another in its row
+    // deleted, and another in its row before the passes ran again: a frame was planned and never drawn
     render_core::scene::free(&mut world.host.core.scene, PROBES, one);
-    world.frame(&[]);
+    world.host.begin();
+    world.host.plan();
+    world.host.begin();
     let row = common::row(one);
     one = world.add(MIRROR);
-    if common::row(one) == row {
-        assert_eq!(world.first(&[]), Ran::Laid([640, 360], 0), "not the one before it's");
-    }
+    assert_eq!(common::row(one), row, "the row is taken again");
+    assert_eq!(world.first(&[]), Ran::Laid([640, 360], 0), "not the one before it's");
     world.frame(&[drawn(one)]);
     assert_eq!(world.first(&[]), Ran::Laid([640, 360], 1));
 
