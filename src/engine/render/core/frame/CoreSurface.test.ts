@@ -183,7 +183,7 @@ describe("the core frame's surface (seam T12)", () => {
     s.render(world);
     const first = s.diagnostics().features.coreFrame!;
     expect(first).toMatchObject(reported());
-    expect([Object.keys(first.counters!).length, Object.keys(first.stagesUs!).length]).toEqual([10, 12]);
+    expect([Object.keys(first.counters!).length, Object.keys(first.stagesUs!).length]).toEqual([11, 12]);
     reportAs(host, 3);
     s.sync(world);
     s.render(world);
