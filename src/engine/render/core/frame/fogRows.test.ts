@@ -9,7 +9,7 @@ import { Assets, Camera, Color, Engine, GameObject, Graphics, SceneManager, Vect
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Fog, FogVolume, IndoorFog } from "../../components";
 import { renderSpace } from "../../renderOrigin";
-import { FOG_FLAGS, FOG_MODE_EXPONENTIAL, FOG_MODE_LINEAR, FOG_MODE_NONE, FOG_VOLUME, FOG_VOLUME_FLAGS, FRAME_SETTINGS, LIGHTS_BLOCK_FOG_VOLUMES, STATUS_OK } from "../abi";
+import { FOG_FLAGS, FOG_MODE_EXPONENTIAL, FOG_MODE_LINEAR, FOG_MODE_NONE, FOG_VOLUME, FOG_VOLUME_FLAGS, FRAME_SETTINGS, LIGHTS_BLOCK_FOG_VOLUMES, PARTICLE_QUALITY_HIGH, PARTICLE_QUALITY_LOW, PARTICLE_QUALITY_MEDIUM, STATUS_OK } from "../abi";
 import { clearFog, writeFog, type FogInputs } from "../fog/fogInputs";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
@@ -37,6 +37,7 @@ function record(inputs: FogInputs): Record<string, number | number[]> {
     albedo: four(F.fogAlbedo),
     wind: four(F.fogWind),
     light: four(F.fogLight),
+    particles: data.getUint8(16 + F.particleQuality.offset),
   };
 }
 
@@ -128,7 +129,7 @@ function listed(): number[] {
   return Array.from(memory.u32.subarray(at, at + count), (row) => context.host.table(FOG_VOLUME).owner[row]!);
 }
 
-const NOTHING = { mode: 0, flags: 0, material: 0, color: [0, 0, 0, 0], distance: [0, 0, 0, 0], height: [0, 0, 0, 0], volumetric: [0, 0, 0, 0], albedo: [0, 0, 0, 0], wind: [0, 0, 0, 0], light: [0, 0, 0, 0] };
+const NOTHING = { mode: 0, flags: 0, material: 0, color: [0, 0, 0, 0], distance: [0, 0, 0, 0], height: [0, 0, 0, 0], volumetric: [0, 0, 0, 0], albedo: [0, 0, 0, 0], wind: [0, 0, 0, 0], light: [0, 0, 0, 0], particles: 0 };
 
 describe("the World's Fog in the frame's settings (task D12a)", () => {
   it("is every field of the component, as it has them", () => {
@@ -150,6 +151,7 @@ describe("the World's Fog in the frame's settings (task D12a)", () => {
       albedo: [0.9, 0.8, 0.7, 9],
       wind: [1, 2, 3, 2], // the High tier's grid, medium
       light: [0, 0, 0, 0],
+      particles: PARTICLE_QUALITY_HIGH,
     });
   });
 
@@ -259,6 +261,19 @@ describe("the World's fog volumes in the core's table (task D12a)", () => {
     expect(listed()).toEqual([]);
   });
 
+  it("are the nearest eight of a view, and the tier's particle quality says when they are four", () => {
+    camera(0, [0, 0, -20]);
+    const all = Array.from({ length: 10 }, (_, i) => volume({ radius: 1 }, [0, 0, 2 * i]).gameObject.entity);
+    frame();
+    frame();
+    expect(listed()).toEqual(all.slice(0, 8));
+    // (four on the low one: `kinds_froxels.rs`); without a Fog too, for volumes are fog of their own
+    for (const [tier, quality] of [["Low", PARTICLE_QUALITY_LOW], ["Medium", PARTICLE_QUALITY_MEDIUM], ["High", PARTICLE_QUALITY_HIGH]] as const) {
+      Graphics.quality = tier;
+      expect([tier, frame().particles]).toEqual([tier, quality]);
+    }
+  });
+
   it("move with the render origin, as the height fog's base does", () => {
     camera(0, [0, 0, 0]);
     fog({ heightFog: true, heightFogBase: 100 });
@@ -308,8 +323,8 @@ describe("the World's fog volumes in the core's table (task D12a)", () => {
 
 describe("the fog's values in the settings record", () => {
   it("cleared are none", () => {
-    const inputs: FogInputs = { fogMode: 2, fogFlags: 255, fogMaterial: 7, fog: new Float32Array(28).fill(3) };
-    expect(record(inputs)).toMatchObject({ mode: 2, flags: 255, material: 7, color: [3, 3, 3, 3], light: [3, 3, 3, 3] });
+    const inputs: FogInputs = { fogMode: 2, fogFlags: 255, fogMaterial: 7, particleQuality: 1, fog: new Float32Array(28).fill(3) };
+    expect(record(inputs)).toMatchObject({ mode: 2, flags: 255, material: 7, color: [3, 3, 3, 3], light: [3, 3, 3, 3], particles: 1 });
     clearFog(inputs);
     expect(record(inputs)).toEqual(NOTHING);
   });

@@ -29,7 +29,7 @@ fn place_before(at: vec3u) -> vec3f {
     return vec3f(across * view.rect.zw / view.slicing.w, slice);
 }
 
-// Froxel `at`, with what it was: the frame before's fog there (`Unreal`'s share of it, 0.9), held between the least and
+// Froxel `at`, with what it was: the frame before's fog there (Unreal's share of it, 0.9), held between the least and
 // the most of the froxel and its six neighbours now, so that a light put out leaves no trail.
 fn remembered(at: vec3u) -> vec4f {
     let now = scattered_at(vec3i(at));

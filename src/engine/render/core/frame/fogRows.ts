@@ -17,7 +17,8 @@
  * **A volume's row** is made when the volume is first seen and freed when it goes. It is written again when what it holds
  * changes: its fields, its node's place and size, the render origin. A volume with no size, or a node scaled to
  * nothing, keeps its row and the core leaves it out. Which volumes a view draws is the core's (`lights/volumes.rs`),
- * whose lists are the lights stage's: this asks for it while there is a volume.
+ * whose lists are the lights stage's: this asks for it while there is a volume, and says the tier's particle quality, on
+ * which a view draws 8 or 4.
  *
  * A steady frame compares and writes no row, and allocates nothing.
  *
@@ -30,7 +31,7 @@ import { Fog, FogVolume, type FogMode } from "../../components";
 import { Graphics } from "../../Graphics";
 import { indoorFogScale } from "../../indoorFog";
 import { renderSpace } from "../../renderOrigin";
-import { FOG_FLAGS, FOG_MODE_EXPONENTIAL, FOG_MODE_LINEAR, FOG_MODE_NONE, FOG_VOLUME, FOG_VOLUME_FLAGS, FRAME_FLAGS } from "../abi";
+import { FOG_FLAGS, FOG_MODE_EXPONENTIAL, FOG_MODE_LINEAR, FOG_MODE_NONE, FOG_VOLUME, FOG_VOLUME_FLAGS, FRAME_FLAGS, PARTICLE_QUALITY_HIGH, PARTICLE_QUALITY_LOW, PARTICLE_QUALITY_MEDIUM } from "../abi";
 import type { FrameCapacities, FrameInputs } from "../CoreHost";
 import { FOG_VALUE, FOG_VALUES } from "../fog/fogInputs";
 import { frameCameras, viewRowOf } from "./frameCameras";
@@ -39,6 +40,8 @@ import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 const MODES: Readonly<Record<FogMode, number>> = { none: FOG_MODE_NONE, linear: FOG_MODE_LINEAR, exponential: FOG_MODE_EXPONENTIAL };
 /** The grids by the tier's `volumetricFog` (`volumetricGrid.ts`; `render-core/src/passes/froxels/grid.rs`' `quality`). */
 const GRIDS = { off: 0, low: 1, medium: 2, high: 3 } as const;
+
+const PARTICLES = { high: PARTICLE_QUALITY_HIGH, medium: PARTICLE_QUALITY_MEDIUM, low: PARTICLE_QUALITY_LOW } as const;
 
 /** What a volume's row holds, in {@link Mirrored.held}: its matrix, colour and density, falloff, noise, wind and flags. */
 const LOOK = 16, FALLOFF = 20, NOISE = 21, WIND = 23, FLAGS = 26, HELD = 27;
@@ -79,6 +82,7 @@ class FogRows implements RowWriter {
     const world = this.world, host = this.context.host;
     if (world === null) return;
     const volumes = world._componentsOfType(FogVolume).length;
+    settings.particleQuality = PARTICLES[Graphics.tier.particles];
     if (volumes > 0) {
       capacities.fogVolumes = Math.max(capacities.fogVolumes ?? 0, volumes);
       host.requestStages(FRAME_FLAGS.LIGHTS);

@@ -19,11 +19,13 @@ export interface FogInputs {
   fogMaterial?: number;
   /** The record's seven fields of four numbers ({@link FOG_VALUE}). */
   fog?: ArrayLike<number> | undefined;
+  /** The tier's particle quality, one of `PARTICLE_QUALITY_*`: how many fog volumes a view draws (8, or 4 at low). */
+  particleQuality?: number;
 }
 
 /** No fog, until a feed's `prepare` says one. */
 export function clearFog(inputs: FogInputs): void {
-  inputs.fogMode = inputs.fogFlags = inputs.fogMaterial = 0;
+  inputs.fogMode = inputs.fogFlags = inputs.fogMaterial = inputs.particleQuality = 0;
   inputs.fog = undefined;
 }
 
@@ -37,6 +39,7 @@ export function writeFog(data: DataView, at: number, inputs: FogInputs): void {
   data.setUint8(at + F.fogMode.offset, inputs.fogMode ?? 0);
   data.setUint8(at + F.fogFlags.offset, inputs.fogFlags ?? 0);
   data.setUint32(at + F.fogMaterial.offset, inputs.fogMaterial ?? 0, true);
+  data.setUint8(at + F.particleQuality.offset, inputs.particleQuality ?? 0);
   // (a write in each arm, not one of a chosen value, which is a number made anew each frame: `CoreHost.frame`)
   if (values === undefined) for (let i = 0; i < FOG_VALUES; i++) data.setFloat32(at + OFFSETS[i >> 2]! + (i & 3) * 4, 0, true);
   else for (let i = 0; i < FOG_VALUES; i++) data.setFloat32(at + OFFSETS[i >> 2]! + (i & 3) * 4, values[i]!, true);

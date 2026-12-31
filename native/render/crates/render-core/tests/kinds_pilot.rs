@@ -17,7 +17,6 @@ use kinds_host::{
     COLOUR, CUBE_INDICES, CUBE_TRIANGLES, CULLED_ARGS, CULLED_CULL, CULLED_INSTANCES,
     CULLED_PYRAMID, EXTRA_INSTANCES, EXTRA_KERNEL, EXTRA_WORLDS, GEOMETRY, POINT, SPOT,
 };
-use render_abi::tables::fog_flags;
 use render_core::graph::{GraphError, GraphErrorKind, MAX_PASSES};
 use render_core::passes::kinds::{And, BuiltIn, Kinds};
 use render_core::Status;
@@ -420,7 +419,7 @@ fn the_shadow_passes_leave_the_graphs_room_to_the_passes_a_kind_says_it_will_dec
 
     // a frame that asks for a lighting module that is still to come leaves it the room it is declared to need
     let mut asking = Scene::new();
-    asking.host.settings.fog_flags = fog_flags::VOLUMETRIC;
+    asking.host.settings.many_lights = 1;
     // (made before: a frame of the scene was begun as it was)
     let mut kinds: render_core::kinds![Greedy; BuiltIn] = And(
         Greedy {
@@ -433,8 +432,8 @@ fn the_shadow_passes_leave_the_graphs_room_to_the_passes_a_kind_says_it_will_dec
     assert!(kinds.reserve(&asking.host.capacities));
     asking.begin();
     asking.end(&mut kinds);
-    let fogged = shadow_rows(asking.device.inner.log());
-    assert!(fogged < first, "{fogged} rows beside the fog's room, {first} without");
+    let asked = shadow_rows(asking.device.inner.log());
+    assert!(asked < first, "{asked} rows beside the module's room, {first} without");
 
     // a kind that declares as many and does not say so: the shadow passes take the room, and the frame's graph is full
     let mut scene = Scene::new();

@@ -549,8 +549,10 @@ mod tests {
             (Pass::Shadows.name(), Pass::LocalShadows.name()),
             ("shadows", "localShadows")
         );
-        // seam S0c (CM3): the kinds' modules took 7 to 17; the decals (D15a, CM4) 18; D11c's two (CM4) 19 and 20
-        assert_eq!(FIRST_FREE_ID, 21);
+        // seam S0c (CM3): the kinds' modules took 7 to 17; the decals (D15a, CM4) 18; D11c's two (CM4) 19 and 20;
+        // the volumetric fog (D12a, CM4) 21
+        assert_eq!(FIRST_FREE_ID, 22);
+        assert_eq!((Pass::VolumetricFog.id(), Pass::VolumetricFog.name()), (21, "volumetricFog"));
         assert_eq!((Pass::Decals.id(), Pass::Decals.name()), (18, "decals"));
         assert_eq!((Pass::AmbientOcclusion.id(), Pass::ContactShadows.id()), (19, 20));
         assert_eq!((Pass::Skin.id(), Pass::HairPrepass.id()), (7, 17));
