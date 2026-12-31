@@ -410,8 +410,8 @@ fn what_was_drawn_is_bounded_once_something_draws_it() {
     let mut world = World::settled(&[WHOLE]);
     world.kinds.0.pools = true;
     let frame = world.until(|frame| frame.has(MIN_MAX));
-    // the pages a frame draws at most, of either list
-    assert_eq!(frame.compute(MIN_MAX).dispatches.iter().map(|it| it.groups).collect::<Vec<_>>(), [[256, 2, 1]]);
+    // the pages a frame draws at most, of either list; then the view's pixels, by eight
+    assert_eq!(frame.compute(MIN_MAX).dispatches.iter().map(|it| it.groups).collect::<Vec<_>>(), [[256, 2, 1], [80, 45, 1]]);
     let place = |label: &str| frame.log.computes.iter().position(|pass| pass.label == label).unwrap();
     assert!(place(PAGES) < place(MIN_MAX));
     world.kinds.0.pools = false;
@@ -422,20 +422,21 @@ fn what_was_drawn_is_bounded_once_something_draws_it() {
 /// No light is shadowed by a page nothing drew: the lights keep their cascades and maps.
 #[test]
 fn the_lights_keep_their_own_shadows() {
-    let labels = |world: &mut World| {
-        let of = |frame: Frame| frame.log.passes.iter().map(|pass| pass.label.clone()).collect::<Vec<_>>();
+    // (a World at a time: two are more than a test's stack holds)
+    let labels = |asks: bool| {
+        let mut world = if asks { World::settled(&[WHOLE]) } else { World::bare(cameras(&[WHOLE])) };
+        if !asks {
+            world.end();
+            world.until(|frame| frame.log.passes.iter().any(|pass| pass.label == COLOUR && !pass.draws.is_empty()));
+            for _ in 0..8 {
+                world.frame();
+            }
+        }
         world.scene.begin_moved();
-        of(world.end())
+        world.end().log.passes.iter().map(|pass| pass.label.clone()).collect::<Vec<_>>()
     };
-    let mut with = World::settled(&[WHOLE]);
-    let mut without = World::bare(cameras(&[WHOLE]));
-    without.end();
-    without.until(|frame| frame.log.passes.iter().any(|pass| pass.label == COLOUR && !pass.draws.is_empty()));
-    for _ in 0..8 {
-        without.frame();
-    }
-    let drawn = labels(&mut with);
-    assert_eq!(drawn, labels(&mut without), "the same render passes");
+    let drawn = labels(true);
+    assert_eq!(drawn, labels(false), "the same render passes");
     for label in [kinds_host::CASCADE, kinds_host::SPOT, kinds_host::POINT] {
         assert!(drawn.iter().any(|drawn| drawn == label), "{label}");
     }

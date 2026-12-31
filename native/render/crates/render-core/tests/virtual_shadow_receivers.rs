@@ -13,8 +13,8 @@ use std::collections::HashMap;
 
 use gbuffer_host::{common, errors, ViewRow, IN_DEVICE, VIEWS as VIEW_ROWS};
 use kinds_host::{Scene, CASCADE, COLOUR, GEOMETRY, POINT, SPOT};
-use render_abi::tables::{fog_flags, frame_flags, light_flags, light_kind, terrain_detail_flags, tier_flags, view_flags};
-use render_abi::{AmbientOcclusion, Light, TerrainDetail, View, VirtualShadows as Record, WireRecord};
+use render_abi::tables::{fog_flags, frame_flags, light_flags, light_kind, probe_flags, probe_kind, terrain_detail_flags, tier_flags, view_flags};
+use render_abi::{AmbientOcclusion, Light, Pass, Probe, TerrainDetail, View, VirtualShadows as Record, WireRecord};
 use render_core::passes::kinds::{BuiltIn, Kinds, VirtualShadows};
 use render_device::{BindingResource, BufferId, Caps, PassCommand, TextureId};
 use render_null::{DrawLog, MadeKind, DEFAULT_CAPS};
@@ -22,6 +22,7 @@ use render_shader::lighting::{bind, flag, pages, LightingRow, ABSENT_LAYER, LIGH
 
 const LIGHTS: u32 = 14;
 const ALL: u8 = 1;
+const PROBES: u32 = Probe::DESC.id;
 /// The scene's lights, by row.
 const SUN_ROW: usize = 1;
 const SPOT_ROW: usize = 2;
@@ -112,12 +113,17 @@ impl World {
     fn bare(rects: &[[f32; 4]]) -> World {
         let mut scene = Scene::new();
         scene.host.capacities.lights = 40;
+        scene.host.capacities.probes = 4;
         scene.host.views = rects.iter().map(|&rect| ViewRow::camera(rect)).collect();
         scene.host.settings.flags |= frame_flags::LIGHTS | frame_flags::CASTER_FEED;
         scene.begin();
         let mut kinds = BuiltIn::default();
         assert!(kinds.reserve(&scene.host.capacities));
-        World { scene, kinds, named: HashMap::new(), names: HashMap::new(), held: HashMap::new() }
+        let mut world = World { scene, kinds, named: HashMap::new(), names: HashMap::new(), held: HashMap::new() };
+        for row in [SUN_ROW, SPOT_ROW, POINT_ROW] {
+            world.put(row, Light::color.index(), [1.0f32; 4]);
+        }
+        world
     }
 
     fn ask(&mut self, tier: usize) {
@@ -155,7 +161,8 @@ impl World {
         }
         for (id, at, bytes) in self.scene.device.take_writes() {
             let (held, at) = (self.held.entry(id).or_default(), at as usize);
-            held.resize(held.len().max(at + bytes.len()), 0);
+            // (what is 0 from the start is not sent)
+            held.resize(held.len().max((at + bytes.len()).next_multiple_of(LIGHT_BYTES * STRIDE)), 0);
             held[at..at + bytes.len()].copy_from_slice(&bytes);
         }
         log
@@ -194,7 +201,7 @@ impl World {
         let flags = flags | light_flags::LIVE | light_flags::ENABLED | light_flags::CASTS_SHADOWS;
         self.put(row, Light::flags.index(), flags);
         self.put(row, Light::kind.index(), kind);
-        self.put(row, Light::color.index(), [1.0f32; 3]);
+        self.put(row, Light::color.index(), [1.0f32; 4]);
         self.put(row, Light::intensity.index(), 0.5f32);
         self.put(row, Light::layer_mask.index(), u32::MAX);
         self.put(row, Light::position_range.index(), at);
@@ -394,13 +401,29 @@ fn of_more_lights_than_slots_the_rest_keep_their_maps_and_none_goes_without() {
 #[test]
 fn a_view_with_masks_reads_them_and_a_probes_face_reads_the_pages_and_marks_none() {
     let mut world = World::bare(&[WHOLE, WHOLE]);
+    let core = &mut world.scene.host.core;
+    let probe = common::row(render_core::scene::try_alloc(&mut core.scene, PROBES));
+    // SAFETY: the frame is begun; `cell` checks the row, and each column is written with its own row type.
+    unsafe {
+        common::cell::<u16>(core, PROBES, Probe::flags.index(), probe).write(probe_flags::LIVE | probe_flags::ENABLED);
+        common::cell::<u8>(core, PROBES, Probe::kind.index(), probe).write(probe_kind::REFLECTION);
+        common::cell::<[f32; 4]>(core, PROBES, Probe::extent.index(), probe).write([2.0, 2.0, 2.0, 0.0]);
+        common::cell::<[f32; 4]>(core, PROBES, Probe::rotation.index(), probe).write([0.0, 0.0, 0.0, 1.0]);
+        common::cell::<f32>(core, PROBES, Probe::intensity.index(), probe).write(1.0);
+        common::cell::<u32>(core, PROBES, Probe::version.index(), probe).write(1);
+        common::cell::<u16>(core, PROBES, Probe::resolution.index(), probe).write(64);
+        common::cell::<u16>(core, PROBES, Probe::capture_slot.index(), probe).write(1);
+    }
+    // its first face, taken again in every frame
     let face = |world: &mut World| {
         let core = &mut world.scene.host.core;
-        // SAFETY: the frame is begun, and the view table has two rows.
+        // SAFETY: the frame is begun, and the view and the pass table have two rows.
         unsafe {
             common::cell::<u8>(core, VIEW_ROWS, View::kind.index(), 1).write(PROBE_VIEW);
             common::cell::<u16>(core, VIEW_ROWS, View::width.index(), 1).write(64);
             common::cell::<u16>(core, VIEW_ROWS, View::height.index(), 1).write(64);
+            common::cell::<u16>(core, Pass::DESC.id, Pass::target_slot.index(), 1).write(probe as u16);
+            common::cell::<u16>(core, Pass::DESC.id, Pass::target_layer.index(), 1).write(0);
         }
     };
     world.ask(1);
@@ -418,7 +441,8 @@ fn a_view_with_masks_reads_them_and_a_probes_face_reads_the_pages_and_marks_none
         let wide = f32::from_bits(row.screen_other[3] as u32);
         assert!(wide > 0.0 && wide < 0.1, "{wide}");
     }
-    for pass in 0..world.scene.device.lit.len() {
+    assert_eq!(world.scene.device.lit.len(), 2, "the camera's draws and the face's");
+    for pass in 0..2 {
         for (binding, name) in
             [(bind::SHADOW_CASCADES, "vsm.static_pool"), (bind::SPOT_SHADOWS, "vsm.composite_pool"), (bind::LIGHT_SHADOWS, "vsm.page_table")]
         {
@@ -538,6 +562,7 @@ fn the_masks_are_worked_out_after_the_pages_are_drawn() {
     world.scene.begin_moved();
     let log = world.end();
     let project = log.computes.iter().find(|pass| pass.label == PROJECT).unwrap();
+    assert!(has(&log, "virtualShadows/raster/still"), "{:?}", log.passes.iter().map(|pass| &pass.label).collect::<Vec<_>>());
     let raster = log.passes.iter().rposition(|pass| pass.label.starts_with("virtualShadows/raster")).unwrap();
     let masks = log.passes.iter().position(|pass| pass.label == MASKS).unwrap();
     assert!(raster < project.passes && project.passes <= masks, "{raster} {} {masks}", project.passes);
@@ -570,7 +595,7 @@ fn a_steady_frame_makes_nothing_and_allocates_nothing() {
 #[test]
 fn the_lights_own_maps_are_let_go() {
     let mut world = World::settled(&[WHOLE]);
-    let maps: Vec<(String, u32)> = world.named.iter().filter(|(name, _)| name.starts_with("shadow")).map(|(name, id)| (name.clone(), *id)).collect();
+    let maps: Vec<(String, u32)> = world.named.iter().filter(|(name, _)| name.starts_with("shadow.")).map(|(name, id)| (name.clone(), *id)).collect();
     assert!(maps.len() >= 3, "{:?}", world.named.keys());
     for _ in 0..WARM {
         world.frame();
@@ -604,6 +629,8 @@ fn a_terrains_details_that_cast_into_no_page_are_named_once() {
     common::write(&mut world.scene.host.core, table, TerrainDetail::flags.index(), row, flags, ALL, log_rows);
     world.end();
     assert_eq!(said_of_grass(&mut world), 1);
-    world.frame();
-    assert_eq!(said_of_grass(&mut world), 0, "said once");
+    for _ in 0..4 {
+        world.frame();
+    }
+    assert_eq!(said_of_grass(&mut world), 1, "said once");
 }

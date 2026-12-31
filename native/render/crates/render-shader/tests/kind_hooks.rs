@@ -60,7 +60,7 @@ const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
 /// Task D8b3b pinned both again: `lighting/pages.wgsl` and `lighting/page_pools.wgsl` look the virtual shadow maps' pages up,
 /// `lighting/screen.wgsl` reads their masks where a stand-in was, and `light_shadow` asks no map of a light's own in a pass
 /// that has the pages in its place.
-const COLOUR_DIGEST: u64 = 0xc562_5136_28c5_d71d;
+const COLOUR_DIGEST: u64 = 0xed6d_ddba_b59b_74cd;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on
 /// the templates as they were before the slots** (seam S0h's base). The slots moved eleven markers under the
