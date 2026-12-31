@@ -353,8 +353,8 @@ fn another_tier_and_a_frame_that_does_not_ask_give_every_light_its_own_map_back(
     world.settle();
     world.scene.host.settings.tier_flags &= !tier_flags::VIRTUAL_SHADOWS;
     own(&mut world, "a frame that does not ask");
-    world.ask(1);
-    // the pages were let go: they are filled again before a light reads them
+    // the same tier as before; its pages were let go: they are filled again before a light reads them
+    world.ask(2);
     own(&mut world, "the first frame that asks again");
     world.settle();
 }
@@ -596,6 +596,9 @@ fn a_steady_frame_makes_nothing_and_allocates_nothing() {
         let counted = ALLOCATIONS.with(Cell::get) - before;
         assert_eq!((status, counted), (render_core::Status::Ok, 0));
         assert!(has(world.scene.device.inner.log(), MASKS), "it had the masks");
+        let rows = world.named["vsm.receivers"];
+        let written = world.scene.device.take_writes();
+        assert!(!written.is_empty() && written.iter().all(|(buffer, ..)| buffer.0 != rows), "the lookups' rows are not sent again");
     }
 }
 

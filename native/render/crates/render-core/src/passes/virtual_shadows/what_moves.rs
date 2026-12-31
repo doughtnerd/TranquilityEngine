@@ -491,11 +491,11 @@ fn few_lights_have_the_first_eight_slots() {
     let lamps = |ids: core::ops::Range<u32>| ids.map(|id| lamp(id, false, 0.4 * f64::from(id) - 4.0)).collect::<Vec<_>>();
     frames.lights = lamps(2..14);
     frames.flags();
-    frames.lights = lamps(8..14);
-    frames.kept = (8..14).collect();
+    frames.lights = lamps(2..8);
+    frames.kept = (2..8).collect();
     frames.flags();
     frames.kept = vec![];
     frames.flags();
-    let slots: Vec<_> = (8..14).map(|id| frames.schedule.slot_of(0, id)).collect();
+    let slots: Vec<_> = (2..8).map(|id| frames.schedule.slot_of(0, id)).collect();
     assert!(slots.iter().all(|slot| slot.is_some_and(|slot| slot < super::served::NARROW)), "{slots:?}");
 }
