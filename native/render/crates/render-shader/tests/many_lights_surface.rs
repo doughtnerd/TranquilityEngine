@@ -6,17 +6,21 @@
 
 mod kernel_eval;
 
-use kernel_eval::{word, Evaluator, Read};
+use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4};
+
+use kernel_eval::{kernel_text, of_half, word, Evaluator, Read};
 use render_shader::colour::LIBRARY;
 use render_shader::fill::Contribution;
 use render_shader::frame::{Code, Plugin, Request, Shaders, COLOUR};
 use render_shader::geometry::GeometryVariant;
 use render_shader::key::ShaderKey;
 use render_shader::kind::Hooks;
-use render_shader::lighting::{bind, flag, LightRecord, LightingRow, Sun};
+use render_shader::lighting::{area_tables, bind, flag, LightRecord, LightingRow, Sun};
 use render_shader::{compose, Define, COLOUR_SOURCE};
 
 const POINT: u8 = 1;
+const SPOT: u8 = 2;
+const AREA: u8 = 4;
 const RECEIVES_SHADOWS: u32 = 1;
 /// The layers of `screen_light` the pass's two lobes are in.
 const LAYERS: [i32; 2] = [2, 3];
@@ -66,9 +70,22 @@ fn floats(values: &[f32]) -> Vec<u32> {
 
 /// A smooth grey surface 5 m ahead of the camera that faces it, at pixel (7, 5); `LitPoint`'s words.
 fn point(lit: u32) -> Vec<u32> {
-    let mut out = floats(&[0.0, 0.0, 5.0, 0.0, 0.0, -1.0, 0.0, 0.0, -1.0, 0.0, 0.0, -1.0, 1.0, 0.0, 0.0]);
+    surface([0.0, 0.0, 5.0], [0.0, 0.0, -1.0], [0.0, 0.0, -1.0], lit)
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The surface's F0 and roughness.
+const F0: [f32; 3] = [0.3, 0.2, 0.1];
+const ROUGHNESS: f32 = 0.3;
+
+fn surface(position: [f32; 3], normal: [f32; 3], eye: [f32; 3], lit: u32) -> Vec<u32> {
+    let mut out = floats(&[position, normal, normal, eye].concat());
+    out.extend(floats(&[dot(normal, eye), 0.0, 0.0]));
     // albedo, metal, roughness, F0, F90, emitted, occlusion
-    out.extend(floats(&[0.5, 0.5, 0.5, 0.0, 0.3, 0.04, 0.04, 0.04, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0]));
+    out.extend(floats(&[&[0.5, 0.5, 0.5, 0.0, ROUGHNESS], &F0[..], &[1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0]].concat()));
     out.extend([1, lit]);
     out.extend(floats(&[7.5, 5.5, 0.5, 1.0]));
     out
@@ -187,4 +204,158 @@ fn a_view_without_highlights_takes_the_diffuse_light_alone() {
     module.bind("lighting", words(&row));
     module.textures(|_| [2.0f32; 4].map(f32::to_bits));
     assert_eq!(lobes(&module.call("many_lights", &point(1))), [2.0, 2.0, 2.0, 0.0, 0.0, 0.0]);
+}
+
+const KERNELS: [&str; 2] = [include_str!("../../render-core/src/kernels/lights.rs"), include_str!("../../render-core/src/kernels/lights.wgsl")];
+
+/// A texel of the area lights' tables' texture.
+fn tables(x: usize, y: usize) -> [f32; 4] {
+    let from = y * area_tables::BYTES_PER_ROW as usize + x * area_tables::BYTES_PER_TEXEL as usize;
+    core::array::from_fn(|k| of_half(u16::from_le_bytes([area_tables::DATA[from + k * 2], area_tables::DATA[from + k * 2 + 1]])))
+}
+
+/// Bilinear, as the loop samples them.
+fn sampled_tables(u: f32, v: f32) -> [f32; 4] {
+    let [x, y] = [u, v].map(|at| at * 128.0 - 0.5);
+    let [i, j] = [x, y].map(|at| at.floor().max(0.0) as usize);
+    let [fx, fy] = [x - i as f32, y - j as f32];
+    let corners = [(i, j, (1.0 - fx) * (1.0 - fy)), (i + 1, j, fx * (1.0 - fy)), (i, j + 1, (1.0 - fx) * fy), (i + 1, j + 1, fx * fy)];
+    corners.iter().filter(|corner| corner.2 > 1e-6).fold([0.0; 4], |sum, &(x, y, share)| {
+        let texel = tables(x, y);
+        core::array::from_fn(|k| sum[k] + share * texel[k])
+    })
+}
+
+/// One light by the pass is the light it is by the loop, in number: linear radiance, not exposed, no surface colour in it.
+/// So a surface the pass begins or stops to light keeps its brightness, and the colour pass exposes both alike. The pass's
+/// exposure only weighs which lights it picks.
+#[test]
+fn one_light_is_as_bright_by_the_pass_as_by_the_loop() {
+    const FAR: f32 = 100.0;
+    const DEPTH: f32 = 5.0;
+    // a pixel off the middle of a picture whose rows run down, a wall that is turned to the side
+    let [across, down] = [(7.5 / 16.0) * 2.0 - 1.0, 1.0 - (5.5 / 12.0) * 2.0];
+    let position = [across * DEPTH, down * DEPTH, DEPTH];
+    let normal = [0.6, 0.0, -0.8];
+    let length = dot(position, position).sqrt();
+    let eye = position.map(|at| -at / length);
+
+    let common = LightRecord {
+        position: [0.5, 0.5, 3.0],
+        range: 10.0,
+        colour: [9.0, 6.0, 3.0],
+        layers: 1,
+        direction: [0.0, 0.0, 1.0],
+        ..LightRecord::default()
+    };
+    // (a cone's scale and offset: full within 30 degrees, none past 45)
+    let (inner, outer) = ((FRAC_PI_4 / 1.5).cos(), FRAC_1_SQRT_2);
+    let scale = 1.0 / (inner - outer);
+    let lights = [
+        LightRecord { kind: LightRecord::kind(POINT, 0, 0), ..common },
+        LightRecord { kind: LightRecord::kind(SPOT, 0, 0), direction: [-0.4, 0.0, 0.916_515_1], size: [scale, -outer * scale], ..common },
+        LightRecord {
+            kind: LightRecord::kind(AREA, 0, 0),
+            range: 0.0,
+            tangent: [1.0, 0.0, 0.0],
+            size: [1.0, 0.5],
+            ..common
+        },
+    ];
+    let text = text(Surface::Opaque);
+    for (type_of, light) in lights.into_iter().enumerate() {
+        let mut row = row(Pixel::None, false);
+        row.counts[0] |= flag::AREA;
+        if light.range == 0.0 {
+            // one without end is in no cluster
+            row.cluster_refs = [2, 0, 0, 1];
+        }
+        let mut module = Evaluator::new(&text);
+        module.bind("lighting", words(&row));
+        module.bind("lights", light.words().to_vec());
+        module.bind("clusters", if light.range > 0.0 { vec![0, 1, 0] } else { vec![0; 4] });
+        module.bind("area_lobe_held", floats(&[-1.0; 12]));
+        let view = view(&module);
+        module.bind("view", view);
+        module.textures(|read| {
+            assert_eq!((read.group, read.binding), (3, bind::LUTS));
+            sampled_tables(f32::from_bits(read.at[0]), f32::from_bits(read.at[1])).map(f32::to_bits)
+        });
+        let by_loop = lobes(&module.call("direct_light", &surface(position, normal, eye, 1)));
+        assert!(by_loop.iter().all(|&light| light > 0.0), "light {type_of}: {by_loop:?}");
+
+        let mut kernel = Evaluator::new(&kernel_text(KERNELS[0], KERNELS[1], "SHADE"));
+        let identity = |i: usize| f32::from(i % 5 == 0);
+        let mut params: Vec<f32> = (0..48).map(|i| identity(i % 16)).collect();
+        // size, one over it, near, far, the projection's scales, no jitter, the exposure, the threshold
+        params.extend([16.0, 12.0, 1.0 / 16.0, 1.0 / 12.0, 0.1, FAR, 1.0, -1.0, 0.0, 0.0, 0.125, 0.001]);
+        let mut params = floats(&params);
+        // one sample a pixel
+        params.extend([1, 1, 1, 1, 1, 3, 1, 64, 16, 16, 1, 1, 16, 6, 0, 2, 16, 12, 0, 0, 0, 0, 0, 0]);
+        kernel.bind("params", params);
+        // (`table.rs`' row; its own test holds it to the same words)
+        let range = if light.range > 0.0 { light.range } else { 1.0e6 };
+        let [half_x, half_y] = [light.tangent.map(|v| v * light.size[0] * 0.5), [0.0, light.size[1] * 0.5, 0.0]];
+        let cone = if type_of == 1 { light.size } else { [0.0, 1.0] };
+        let mut table = floats(&[light.position[0], light.position[1], light.position[2], range, 9.0, 6.0, 3.0]);
+        table.push(type_of as u32);
+        table.extend(floats(&[&light.direction[..], &[0.0], &half_x, &[cone[0]], &half_y, &[cone[1]]].concat()));
+        table.extend([u32::MAX, u32::MAX, 0, u32::MAX]);
+        kernel.bind("lights", table);
+        let pixel = 5 * 16 + 7;
+        let mut samples = vec![u32::MAX; 16 * 12 * 2];
+        [samples[pixel * 2], samples[pixel * 2 + 1]] = [0, 1f32.to_bits()];
+        kernel.bind("samples", samples);
+        kernel.bind("raw", vec![0; 16 * 12 * 4]);
+        let mut ltc: Vec<u32> = [0, 64].iter().flat_map(|side| (0..64 * 64).flat_map(move |i| floats(&tables(side + i % 64, i / 64)))).collect();
+        ltc.extend(floats(&[1.0, 0.0, 0.0, 0.0]));
+        kernel.bind("ltc", ltc);
+        kernel.textures(move |read| {
+            match read.binding {
+                4 => [DEPTH, 0.0, 0.0, 0.0],
+                5 => [normal[0], normal[1], normal[2], 0.0],
+                6 => [F0[0], F0[1], F0[2], 1.0 - ROUGHNESS],
+                other => panic!("binding {other}"),
+            }
+            .map(f32::to_bits)
+        });
+        // (the pixel's own number of the kernel's one row of groups)
+        kernel.call("main", &[pixel as u32, 0, 0, 24, 1, 1]);
+        let raw: Vec<u32> = kernel.held("raw")[pixel * 4..][..4].iter().map(|&value| word(value)).collect();
+        let by_pass: Vec<f32> = raw.iter().flat_map(|&pair| [of_half(pair as u16), of_half((pair >> 16) as u16)]).collect();
+        for (pass, one) in by_pass.iter().zip(by_loop) {
+            // (half floats, and an atan2 that is a fit in the pass's shapes)
+            assert!((pass - one).abs() < 0.004 * one, "light {type_of}: {by_pass:?} by the pass, {by_loop:?} by the loop");
+        }
+        // whole: nothing is in its way
+        assert_eq!(by_pass[6], 1.0);
+    }
+}
+
+/// What the pass lays for the surfaces of a view: its textures begin at the view's corner, and the layers' alpha says of
+/// a pixel and of a froxel whether the pass lit it at all.
+#[test]
+fn a_views_light_is_laid_where_the_view_is_and_nothing_on_the_sky() {
+    let mut module = Evaluator::new(include_str!("../../../shaders/lighting/many_lights.wgsl"));
+    // a view at (8, 4), its volume 3 by 2 texels, the sky from 100 m
+    let mut view = [8, 4, 16, 12, 3, 2].map(|v: i32| v as u32).to_vec();
+    view.extend(floats(&[100.0, 0.0]));
+    module.bind("view", view);
+    module.textures(|read| {
+        let at = [read.at[0], read.at[1]].map(|v| v as f32);
+        match read.binding {
+            // the sky is behind the third column, and nothing at all behind the fourth
+            4 => [match read.at[0] { 10 => 100.0, 11 => 0.0, _ => 5.0 }, 0.0, 0.0, 0.0],
+            binding => [at[0], at[1], binding as f32, 0.5],
+        }
+        .map(f32::to_bits)
+    });
+    let mut laid = |x: f32, y: f32| -> Vec<f32> {
+        module.call("fragment_layers", &floats(&[x, y, 0.5, 1.0])).into_iter().map(|v| f32::from_bits(word(v))).collect()
+    };
+    assert_eq!(laid(9.5, 5.5), [1.0, 1.0, 1.0, 1.5, 1.0, 1.0, 2.0, 1.5]);
+    // past the volume; on the sky, where the froxels in front of it are lit all the same; where nothing was drawn
+    assert_eq!(laid(13.5, 5.5), [5.0, 1.0, 1.0, 1.5, 5.0, 1.0, 2.0, 0.0]);
+    assert_eq!(laid(10.5, 5.5), [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5]);
+    assert_eq!(laid(11.5, 5.5), [0.0; 8]);
 }

@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::rc::Rc;
 
-use kernel_eval::{cases, word, Evaluator, Read};
+use kernel_eval::{cases, kernel_text, word, Evaluator, Read};
 use naga::Literal;
 use render_shader::fog::{compose, Module, VIEW_BYTES};
 use render_shader::geometry::GeometryVariant;
@@ -23,6 +23,7 @@ type V3 = [f64; 3];
 /// `Light.kind` (`render_abi::tables::light_kind`).
 const POINT: u8 = 1;
 const SPOT: u8 = 2;
+const AREA: u8 = 4;
 
 fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -614,6 +615,158 @@ fn every_lamp_lights_the_fog_by_its_falloff_and_its_share() {
         arguments.extend(floats(&[RECT[0] + 64.0, RECT[1] + 48.0, reach]));
         near(&numbers(&kernel.call("light_at", &arguments)), &want, 2e-4, 0.01, &format!("{p:?}"));
     }
+}
+
+/// Where the many lights' pass made a volume of the air, the lamps of its table are left to it, and what the volume holds
+/// at a froxel is added: read at the froxel's place in slices of half its grid that stand side by side.
+#[test]
+fn the_lamps_of_the_many_lights_table_reach_the_fog_through_their_volume_alone() {
+    const ACROSS: usize = 4;
+    const P: V3 = [0.2, 0.3, 6.0];
+    let lamp = |kind, marks| LightRecord {
+        position: [1.0, 2.0, 6.0],
+        range: 8.0,
+        colour: [40.0, 20.0, 10.0],
+        layers: 1,
+        direction: [0.0, -1.0, 0.0],
+        tangent: [1.0, 0.0, 0.0],
+        size: [1.0, 1.0],
+        kind: LightRecord::kind(kind, 0, 0) | marks,
+        radius: Sun::RADIUS,
+        ..LightRecord::default()
+    };
+    let view = View { height: [1.0, 1e6, 0.0, 0.0], ..View::new() };
+    let across_word = VIEW_BYTES / 4 - 16 - 1;
+    let scatterer = |across: usize| {
+        let mut row = LightingRow::NONE;
+        row.counts[0] |= flag::AREA;
+        let mut kernel = scatterer(&view, &row, whole_shares());
+        let mut block = view.block();
+        block[across_word] = (across as f32).to_bits();
+        kernel.bind("view", block);
+        (kernel, row)
+    };
+    for (kind, marks, by_the_loop) in
+        [(POINT, 0, true), (POINT, LightRecord::SAMPLED, false), (SPOT, LightRecord::SAMPLED | LightRecord::UNMAPPED, false), (AREA, LightRecord::SAMPLED, true)]
+    {
+        for across in [0, ACROSS] {
+            let (mut kernel, mut row) = scatterer(across);
+            let [records, clusters] = lamps(&mut row, &[lamp(kind, marks), LightRecord { layers: 0, ..lamp(kind, 0) }]);
+            kernel.bind("lighting", words(row.bytes()));
+            kernel.bind("lights", records);
+            kernel.bind("clusters", clusters);
+            kernel.bind("area_lobe_held", floats(&[-1.0; 12]));
+            kernel.textures(|_| [0.5f32.to_bits(); 4]);
+            let mut arguments = floats(&P);
+            arguments.extend(floats(&[RECT[0] + 64.0, RECT[1] + 48.0, 0.1]));
+            let lit = numbers(&kernel.call("light_at", &arguments))[0] > 0.0;
+            assert_eq!(lit, by_the_loop || across == 0, "{kind} {marks} {across}");
+        }
+    }
+
+    // the volume: half the fog's grid, each texel its own place in it
+    let [x, y, z] = [COLUMNS[0] / 2, COLUMNS[1] / 2, view.slices / 2].map(|side| side as usize);
+    let size = [x * ACROSS, y * z.div_ceil(ACROSS)];
+    let (mut kernel, _) = scatterer(ACROSS);
+    kernel.texture_sizes(move |group, binding| {
+        assert_eq!((group, binding), (1, 1));
+        size.map(|side| side as u32)
+    });
+    kernel.textures(move |read| {
+        assert_eq!((read.group, read.binding), (1, 1));
+        let at: [f64; 2] = core::array::from_fn(|a| f64::from(f32::from_bits(read.at[a])) * size[a] as f64);
+        let square = [at[0] / x as f64, at[1] / y as f64].map(f64::floor);
+        // (as a sampler answers a picture whose texels hold their own middles)
+        let place = [at[0] - square[0] * x as f64, at[1] - square[1] * y as f64];
+        [place[0], place[1], square[1] * ACROSS as f64 + square[0], 0.0].map(|v| (v as f32).to_bits())
+    });
+    for froxel in [[3.0, 2.0, 7.0], [0.2, 0.1, 0.3], [7.9, 5.9, 23.9], [4.5, 1.0, 12.0]] {
+        let got = numbers(&kernel.call("many_light", &floats(&froxel)));
+        // the middle of its froxels to the middle of the last, a slice between its two
+        let place = [froxel[0] / 2.0, froxel[1] / 2.0];
+        let want = [place[0].clamp(0.5, x as f64 - 0.5), place[1].clamp(0.5, y as f64 - 0.5), (froxel[2] / 2.0 - 0.5).clamp(0.0, z as f64 - 1.0)];
+        near(&got, &want, 1e-4, 1.0, &format!("{froxel:?}"));
+    }
+    // and with no lamp of the loop's, that is the light in the froxel
+    let mut arguments = vec![3, 2, 7];
+    arguments.extend(floats(&[0.0; 3]));
+    near(&numbers(&kernel.call("light_in", &arguments)), &[1.5, 1.0, 3.0], 1e-4, 1.0, "the froxel's light");
+    let (mut kernel, _) = scatterer(0);
+    assert_eq!(numbers(&kernel.call("many_light", &floats(&[3.0, 2.0, 7.0]))), [0.0; 3], "no volume is read where there is none");
+}
+
+/// One lamp is as bright in the pass's volume as in the fog's own loop, in number: by its falloff, its cone, its share of
+/// the fog, and the phase toward the eye.
+#[test]
+fn one_lamp_is_as_bright_in_the_volume_as_in_the_fogs_loop() {
+    const KERNELS: [&str; 2] = [include_str!("../../render-core/src/kernels/lights.rs"), include_str!("../../render-core/src/kernels/lights.wgsl")];
+    let view = View { forward: 0.4, height: [1.0, 1e6, 0.0, 0.0], ..View::new() };
+    let share = 0.5;
+    let edge = 70f64.to_radians().cos();
+    let scale = 1.0 / (15f64.to_radians().cos() - edge);
+    let base = LightRecord {
+        position: [0.3, 1.2, 6.0],
+        range: 9.0,
+        colour: [40.0, 20.0, 10.0],
+        layers: 1,
+        direction: [0.0, -1.0, 0.0],
+        radius: Sun::RADIUS,
+        ..LightRecord::default()
+    };
+    let point = LightRecord { kind: LightRecord::kind(POINT, 0, 0), ..base };
+    let spot = LightRecord { kind: LightRecord::kind(SPOT, 0, 0), size: [scale as f32, (-edge * scale) as f32], ..base };
+    let mut lit = 0;
+    for lamp in [point, spot] {
+        let cone = if lamp.kind & 7 == u32::from(SPOT) { lamp.size.map(f64::from) } else { [0.0, 1.0] };
+        let mut row = LightingRow::NONE;
+        let [records, clusters] = lamps(&mut row, &[lamp, LightRecord { layers: 0, ..lamp }]);
+        let mut fog = scatterer(&view, &row, floats(&[share; 4]));
+        fog.bind("lights", records);
+        fog.bind("clusters", clusters);
+
+        let mut kernel = Evaluator::new(&kernel_text(KERNELS[0], KERNELS[1], "VOLUME"));
+        let half = [COLUMNS[0] / 2, COLUMNS[1] / 2, view.slices / 2];
+        let mut params: Vec<f64> = [IDENTITY; 3].concat();
+        params.extend([RECT[2], RECT[3], 1.0 / RECT[2], 1.0 / RECT[3], 0.1, 100.0, 0.5, -0.5, 0.0, 0.0, 1.0, 0.001]);
+        let mut params = floats(&params);
+        params.resize(84, 0);
+        kernel.bind("params", params);
+        let mut block = vec![f64::from(COLUMNS[0]), f64::from(COLUMNS[1]), f64::from(view.slices), view.start, view.end, view.forward, 1.0, 64.0];
+        block.extend(half.map(f64::from));
+        block.extend([4.0, 0.25, 0.5, 0.75, 6.0]);
+        kernel.bind("vparams", floats(&block));
+        let mut table = floats(&[0.3, 1.2, 6.0, 9.0, 40.0, 20.0, 10.0]);
+        table.push(u32::from(lamp.kind & 7) - 1);
+        table.extend(floats(&[0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, cone[0], 0.0, 0.0, 0.0, cone[1]]));
+        // no profile, no cookie; its share of the fog, a half float, above its flags
+        table.extend([u32::MAX, u32::MAX, 0x3800 << 16, u32::MAX]);
+        kernel.bind("lights", table);
+        kernel.bind("froxelStep", vec![0; 8]);
+        // every cell of the volume's own grid names it
+        kernel.bind("volumeCells", [1].into_iter().chain([0; 64]).cycle().take(65 * 4).collect());
+        for froxel in [[1u32, 1, 2], [2, 1, 2], [2, 2, 2]] {
+            let i = froxel[0] + half[0] * (froxel[1] + half[1] * froxel[2]);
+            kernel.call("main", &[i, 0, 0, 2, 1, 1]);
+            let stored = kernel.stored();
+            let [(at, texel)] = stored[..] else { panic!("{stored:?}") };
+            assert_eq!(at[..2], [froxel[2] % 4 * half[0] + froxel[0], froxel[2] / 4 * half[1] + froxel[1]]);
+            let texel = texel.map(|v| f64::from(f32::from_bits(v)));
+            assert_eq!(texel[3], 1.0, "nothing is in its way");
+
+            // where in the froxel it was lit, by the kernel's own dice
+            let mut number = |name: &str, words: &[u32]| numbers(&kernel.call(name, words));
+            let dice: V3 = core::array::from_fn(|k| (number("mlHashNumber", &[i, 0, k as u32, 6])[0] + [0.25, 0.5, 0.75][k]).fract());
+            let [u, v] = [0, 1].map(|k| (f64::from(froxel[k]) + dice[k]) / f64::from(half[k]));
+            let depth = view.depth((f64::from(froxel[2]) + dice[2]) * 2.0);
+            let p = [(u - 0.5) * depth, (0.5 - v) * depth, depth];
+            let mut arguments = floats(&p);
+            arguments.extend(floats(&[RECT[0] + 64.0, RECT[1] + 48.0, 0.0]));
+            let by_loop = numbers(&fog.call("light_at", &arguments));
+            lit += usize::from(by_loop[0] > 0.0);
+            near(&texel[..3], &by_loop, 2e-3, 1e-3, &format!("{froxel:?}"));
+        }
+    }
+    assert!(lit >= 5, "{lit}");
 }
 
 /// A spot's cookie falls on the fog: read where the froxel is in the cone, at the level whose texel is as wide as the

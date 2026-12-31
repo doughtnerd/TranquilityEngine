@@ -8,22 +8,13 @@ mod kernel_eval;
 
 use std::collections::HashMap;
 
-use kernel_eval::{of_half, to_half, word, Evaluator};
+use kernel_eval::{kernel_text, of_half, to_half, word, Evaluator};
 
 const TEXT: &str = include_str!("../../render-core/src/kernels/lights.wgsl");
 const KERNELS: &str = include_str!("../../render-core/src/kernels/lights.rs");
 
-/// The text of the kernel the constant `name` is: the parts of the module's text that it lists.
 fn text_of(name: &str) -> String {
-    let (_, kernel) = KERNELS.split_once(&format!("pub const {name}: Kernel")).expect("the kernel");
-    let (_, parts) = kernel.split_once("parts: &[").expect("its parts");
-    let (parts, _) = parts.split_once("]],").expect("their end");
-    let mut ends = parts.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty()).map(|n| n.parse().unwrap());
-    let mut text = String::new();
-    while let Some(from) = ends.next() {
-        text.push_str(&TEXT[from..ends.next().expect("a part's end")]);
-    }
-    text
+    kernel_text(KERNELS, TEXT, name)
 }
 
 const WIDTH: usize = 16;
