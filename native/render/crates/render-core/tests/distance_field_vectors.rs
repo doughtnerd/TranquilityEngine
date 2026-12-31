@@ -2,6 +2,7 @@
 //! `native/render/testdata/distance_field/*.vectors.txt` hold what the real classes do over seeded worlds (written by
 //! the `*.vectors.ts` beside them, whose headers give the formats); the core's are driven the same way.
 
+use render_core::passes::distance_field::atlas::{Atlas, FieldBox};
 use render_core::passes::distance_field::instances::{Instances, Shape};
 use render_core::passes::distance_field::schedule::{Budget, Schedule};
 
@@ -137,4 +138,63 @@ fn the_schedule_does_what_the_typescript_s_does() {
         }
     }
     assert_eq!(frames, 336);
+}
+
+#[test]
+fn the_atlas_decides_as_the_typescript_s_does() {
+    let text = read("atlas.vectors.txt");
+    let mut atlas = Atlas::default();
+    let mut uploads = Vec::new();
+    let (mut case, mut meshes, mut updates) = ("", Vec::new(), 0);
+    for (n, line) in text.lines().enumerate() {
+        let mut f = Fields(line.split_whitespace(), n + 1);
+        match f.word() {
+            "case" => {
+                case = f.word();
+                atlas = Atlas::default();
+                atlas.start(f.u32() as usize, f.int() as u64);
+                meshes.clear();
+            }
+            "field" => {
+                let mesh = f.int() as usize;
+                let field = FieldBox {
+                    min: f.f32s(),
+                    voxel: f.f32(),
+                    dims: std::array::from_fn(|_| f.u32()),
+                };
+                atlas.set(mesh, Some(field));
+                meshes.push(mesh);
+            }
+            "none" => {
+                let mesh = f.int() as usize;
+                atlas.set(mesh, None);
+                assert_eq!(atlas.entry(mesh), [0; 16]);
+                meshes.retain(|&m| m != mesh);
+            }
+            "want" => atlas.want(f.int() as usize, f.u32(), f.f32()),
+            "update" => {
+                updates += 1;
+                atlas.update(true);
+                atlas.take(u64::MAX, u32::MAX, &mut uploads);
+            }
+            "counts" => {
+                let c = atlas.counts();
+                let counts = [c.bytes, c.at_mip.into(), c.dropped.into(), c.repacks.into()];
+                let want = std::array::from_fn(|_| f.int() as u64);
+                assert_eq!(counts, want, "line {} of {case}", n + 1);
+                assert_eq!(c.waiting, 0);
+            }
+            "sums" => {
+                meshes.sort_unstable();
+                let entries: Vec<_> = meshes.iter().flat_map(|&m| atlas.entry(m)).collect();
+                assert_eq!(sum(&entries), f.hex(), "line {} of {case}: the rows", n + 1);
+                let mut listed: Vec<_> =
+                    uploads.iter().map(|u| u.mesh * 2 + u32::from(u.level)).collect();
+                listed.sort_unstable();
+                assert_eq!(sum(&listed), f.hex(), "line {} of {case}: the uploads", n + 1);
+            }
+            other => panic!("line {}: {other}", n + 1),
+        }
+    }
+    assert_eq!(updates, 160);
 }

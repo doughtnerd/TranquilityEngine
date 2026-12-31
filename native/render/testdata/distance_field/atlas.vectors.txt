@@ -1,0 +1,2011 @@
+case roomy 2 33554432
+field 0 c024e6fd c038f953 c038b9ab 3e7b0683 35 14 22
+field 1 c03d6aff c03b90db c0232710 3d9bf336 40 6 41
+field 2 c00b073a bdeaf737 c0106266 3d48b454 5 26 20
+field 3 be9ccd2e c00c4ebc bda532ec 3d4009f2 12 7 31
+field 4 bea16d5e bf84d140 bf0bad1e 3dda498a 30 11 10
+field 5 bfcf882f bf6bccc7 bf512f3e 3d912668 16 27 38
+field 6 bf1acd95 c00bbce4 bef0b3cc 3da7d4ff 18 30 17
+field 7 bf07fb71 c02326d1 c0095e27 3ddb140b 8 24 15
+field 8 c017ef47 c01e29a6 bb9fe0c4 3e535ab2 14 25 28
+field 9 c012a438 bfb6946a bf137e36 3db621b5 29 40 19
+field 10 bfe3a0ec c02cf607 bf985054 3e22885c 15 18 24
+field 11 bfc7f2a4 bf8ae906 c02453ba 3e04ab17 10 22 18
+field 12 bf0f15aa bf573ed9 bfaf9ba0 3e92ceb2 27 31 27
+field 13 bfc04c5f bfd60abf bf371f3d 3e2e5ed0 30 5 28
+field 14 bfdc9fa6 bf6a7933 bf3b19cb 3e19f5ef 28 16 10
+field 15 bfee0710 be0e0ba7 becf82aa 3e09cfaf 28 20 28
+field 16 c00a5666 bfdc644b bef1fb1d 3dad63c5 16 21 45
+field 17 bf38f4b2 bfe45aa0 bff9cebc 3dfacb52 22 17 6
+field 18 c0388e07 bf51d80f bf3fb5ec 3e3b8467 34 26 22
+field 19 bee0194a be9c570f c002f21c 3e1c6965 18 16 14
+field 20 bf94e2b3 bfaf5f0b c0046c0c 3db3c80f 27 28 28
+field 21 bfe591f8 c029091b c014c58a 3d139c2f 21 9 8
+field 22 c03f6ab7 c03723c4 bf9a1ce9 3e6b7de7 20 9 38
+field 23 bf87b508 bffe2e57 be2235c8 3e307311 22 15 31
+field 24 bc024132 bfcf0c32 bea6b5c6 3e83f5c0 12 15 43
+field 25 c036e221 c037ff0d bf9389cf 3e267eb3 24 9 11
+field 26 bf89a46d bf89fe7c c0114f19 3d886b9f 38 10 28
+field 27 c0008679 bff8fcbf c00ca9c4 3e8396f0 27 26 49
+field 28 bfe2cdcd c01aab53 bf1745d0 3e2ca01b 4 30 16
+field 29 bf833d2b be9338d8 c02f198c 3e02ab51 17 25 12
+field 30 bf74f966 be06249f c02ce536 3df2fd36 31 51 26
+field 31 bfdb363c bfc5bc5b bfd0e7c8 3e3af8c4 20 25 7
+field 32 be503b09 bf34f93a bfab2aef 3dd0b751 22 30 20
+field 33 bef90484 c012eb9f c02b0753 3e6ee4cf 7 13 8
+field 34 bfed46d4 bf09dd3a bdd90122 3e01ce9b 24 9 49
+field 35 c03e05f8 c039f60a bf8ff32c 3e377552 31 26 16
+field 36 bf19b911 be89d732 bf4786df 3e2cfe6d 5 30 25
+field 37 c0284ac4 c0047f0a bf421a0c 3dbb430c 35 5 7
+field 38 bfc4f6c1 c011f7c7 bfc42171 3e600607 6 11 4
+field 39 c0197e9a bf8d492c c01f83c4 3e4e1ff3 10 4 19
+field 40 bfd40bd0 c029c7af c034ce33 3e8fa330 50 7 27
+field 41 c0175077 bfc75d4c c01f1cb2 3e89fbb8 33 13 8
+field 42 beda60a3 bfbf9922 c02f5017 3e66bd64 37 19 16
+field 43 bfa5aa86 c02f175c c02687ed 3e1af056 53 30 4
+field 44 be758ded bfa71b35 c035a3f1 3e8300cb 10 42 35
+field 45 be6d4a5c bf2b3b37 bf3c7afc 3dc58374 14 28 39
+field 46 bf209e73 bc2b85c4 bff9b5cd 3e48bcb3 23 11 34
+field 47 c01079ea c0340c9c c027d248 3e264fba 21 39 12
+field 48 bf17fe69 bf3fa46b c030d64c 3dd933ca 29 31 12
+field 49 bf6cc32b bf80a3a6 bf6fc3cf 3e938f44 10 25 7
+field 50 c013655e bfc7f58a c0248f67 3e979715 7 23 17
+field 51 bf287887 c02033b2 bfc3f002 3d8554df 27 28 5
+field 52 bfe52976 bd1dad02 bffe49ee 3dacbfc2 19 9 30
+field 53 c0177ca7 bff15383 bfa1a8a8 3e1e2d59 18 48 25
+field 54 c024ff48 bf4f1bc1 bf9396e1 3dc6815f 12 6 31
+field 55 bf927d99 bff3c1b1 c018a014 3e634c1b 6 26 6
+field 56 bfe41313 bfa063e2 c03ec26d 3e3de934 11 28 22
+field 57 bf677977 bfebc0f8 bfc9f907 3cba0ee3 7 8 14
+field 58 bfeb2c9e bef8a069 bfbad445 3e7f04a1 31 19 15
+field 59 c01d919b bd0fbc01 bfe3ffb3 3e8a96b8 5 18 18
+want 0 1 41c6d16f
+want 1 2 4270f4bf
+want 2 1 42df29f3
+want 3 3 43044f30
+want 4 2 42559518
+want 5 1 41bf039d
+want 6 2 431d112e
+want 7 1 41d82861
+want 8 2 430b9087
+want 9 1 42a365f0
+want 10 2 433a57ce
+want 11 2 41a45dec
+want 12 2 4197ddbf
+want 13 1 431af3f3
+want 14 2 4345bf51
+want 15 3 42f3d57c
+want 16 1 42289838
+want 17 3 43342553
+want 18 2 42f1045f
+want 19 3 42b21189
+want 20 3 4337b6c7
+want 21 2 431f261a
+want 22 1 42b27cf5
+want 23 2 430faf15
+want 24 2 43272671
+want 25 2 42ba7f25
+want 26 1 40c56078
+want 27 1 4267b11e
+want 28 2 4157169f
+want 29 3 42e44058
+want 30 2 4096dff7
+want 31 1 41989c0e
+want 32 1 42e66169
+want 33 1 40f0bcc3
+want 34 1 42a8da43
+want 35 3 4304fe6f
+want 36 1 43179c06
+want 37 2 417cdc6a
+want 38 1 4265a015
+want 39 1 42399410
+want 40 3 431b4d45
+want 41 3 42691206
+want 42 2 42c581d6
+want 43 3 4320fb8b
+want 44 1 42df3437
+want 45 2 42c1b40b
+want 46 3 43109dbd
+want 47 3 42edb677
+want 48 1 3e6b1598
+want 49 1 43013de5
+want 50 3 3f477dca
+want 51 2 430ef317
+want 52 3 4281936b
+want 53 2 42cabacc
+want 54 1 4197f391
+want 55 1 42e279e5
+want 56 3 41a8491f
+want 57 3 42809ddb
+want 58 1 43031900
+want 59 3 4326aa95
+want 48 0 42b80473
+want 57 0 42b8382c
+want 26 0 4325fcf9
+want 48 2 42480000
+update
+counts 580595 0 0 0
+sums fca61af5 fc15566d
+want 35 2 424062da
+want 47 1 410e5091
+want 27 1 42ac6bc5
+want 41 2 4038eb5c
+update
+counts 580595 0 0 0
+sums fca61af5 811c9dc5
+want 48 2 43275b6e
+want 51 1 42478a80
+want 6 0 426ed1cc
+want 17 0 42480000
+field 60 bfd0f353 bf96bda3 bffc2012 3e8e914a 11 53 24
+want 60 1 42ed880a
+update
+counts 583595 0 0 0
+sums 1b523131 58637fda
+want 29 0 42c2a503
+want 29 0 42a1b8c2
+want 8 1 423d6524
+want 58 2 42b14cbe
+none 42
+update
+counts 565025 0 0 0
+sums f28988d9 811c9dc5
+want 46 2 42ccf49b
+want 44 0 42e2a857
+want 35 2 43181e00
+want 10 1 4323ec43
+update
+counts 548435 0 0 0
+sums 2252fd57 811c9dc5
+want 15 2 4300786f
+want 0 1 41fad038
+want 38 0 42fedf32
+want 4 0 42484faf
+update
+counts 544385 0 0 0
+sums fae23a97 811c9dc5
+want 17 0 42afa7fd
+want 38 0 4309ea15
+want 38 1 41d3ed00
+want 8 0 42385f4a
+update
+counts 533611 0 0 0
+sums fd643631 63e24412
+want 25 1 430ecfc5
+want 10 2 410b823d
+want 44 0 4299222d
+want 17 0 42b4a5bc
+field 42 c000a11e c011bc09 be7da8b2 3da9b741 17 26 16
+want 42 1 430f0bd5
+update
+counts 541619 0 0 0
+sums a327a8ee 2bf573a2
+want 55 1 429b60bb
+want 35 0 4280525b
+want 47 0 42480000
+want 8 2 42b28b7f
+update
+counts 526985 0 0 0
+sums 5a0b5a69 809e55fa
+want 0 2 42480000
+want 12 1 42980f01
+want 7 0 43376f4c
+want 58 2 41d358f3
+update
+counts 523721 0 0 0
+sums 469ef0f3 811c9dc5
+want 4 0 42480000
+want 4 1 3de90f6e
+want 34 2 43215982
+want 1 2 42dbd678
+none 2
+update
+counts 524481 0 0 0
+sums 9e6239fd 488a761a
+want 49 2 429544d3
+want 56 0 41d0b82f
+want 29 0 40dd633b
+want 24 2 42455833
+update
+counts 516781 0 0 0
+sums 3cf37466 811c9dc5
+want 59 1 42d273e3
+want 43 1 41f034ec
+want 14 1 42c5d426
+want 17 1 42d96f58
+field 2 befff704 c0164460 c022ec2e 3de8cdf7 48 6 28
+want 2 1 431d8e6b
+update
+counts 528394 0 0 0
+sums d46115eb de4507d9
+want 15 1 427afd8f
+want 2 1 434327f9
+want 59 0 42e99d59
+want 57 1 41ff03cc
+update
+counts 527427 0 0 0
+sums 94fed7eb 4e546592
+want 49 1 4343eebb
+want 12 2 42480000
+want 37 2 42f3068c
+want 20 2 432b0d4d
+update
+counts 527427 0 0 0
+sums 94fed7eb 811c9dc5
+want 22 0 43318571
+want 2 1 42b5ba92
+want 50 2 4324db7d
+want 50 1 4304090b
+update
+counts 519637 0 0 0
+sums 304d2618 811c9dc5
+want 36 1 4321716e
+want 55 1 42480000
+want 11 1 42480000
+want 22 0 42480000
+update
+counts 519637 0 0 0
+sums 304d2618 811c9dc5
+want 56 1 419ae49c
+want 4 1 4344daf0
+want 46 0 4327b229
+want 21 1 430a58cb
+field 61 bf704072 c005b9f4 c0335ea6 3e433a89 25 26 23
+want 61 1 42b21077
+none 52
+update
+counts 528609 0 0 0
+sums 335528ce 40e21fe1
+want 54 2 42ac578f
+want 24 2 43027226
+want 1 1 4330086c
+want 59 2 429ad9fd
+update
+counts 530472 0 0 0
+sums 5f49899c 5a49eb1a
+want 29 1 42ce121f
+want 36 1 3fabdd30
+want 53 0 42c550ec
+want 46 1 433cd85d
+update
+counts 521692 0 0 0
+sums 92a6a092 a3893345
+want 37 1 42480000
+want 20 1 42480000
+want 21 0 431494e3
+want 4 1 42caee72
+update
+counts 519960 0 0 0
+sums de398c8e 811c9dc5
+want 41 0 4303e7fd
+want 47 0 419e4485
+want 31 1 432954ee
+want 50 1 422fa413
+update
+counts 516052 0 0 0
+sums 7f08daf2 811c9dc5
+want 61 0 42c584fe
+want 17 0 42716d8d
+want 7 2 431fc5a7
+want 28 1 43005977
+field 52 bf513c42 c032c065 bf545195 3e3eb4c4 7 25 27
+want 52 1 4288ed93
+update
+counts 505250 0 0 0
+sums 31f71e70 5792a96d
+want 24 0 42480000
+want 16 1 4340c6fb
+want 3 0 4346c663
+want 4 2 42104842
+update
+counts 493466 0 0 0
+sums e573d848 811c9dc5
+want 12 1 429b87fa
+want 1 2 42480000
+want 4 0 4283ac0f
+want 34 1 4339a3fd
+none 19
+update
+counts 485180 0 0 0
+sums 694a84f2 811c9dc5
+want 4 0 4317789e
+want 57 0 4283b383
+want 49 2 433cc3b7
+want 54 1 429ff3ba
+update
+counts 484284 0 0 0
+sums 85333b42 811c9dc5
+want 50 1 42494276
+want 13 1 430cce37
+want 38 0 42e11573
+want 29 1 432683fd
+update
+counts 483984 0 0 0
+sums 7325acde 811c9dc5
+want 9 0 42a96a4b
+want 26 2 431f8437
+want 2 0 42aec429
+want 15 0 4338ae22
+field 19 bf7f44a3 bf733c4f c03f17f6 3dede743 4 24 47
+want 19 1 42377014
+update
+counts 449290 0 0 0
+sums 3942fdb7 b54ec1cd
+want 53 0 41cf34f5
+want 37 1 4347150b
+want 58 2 431b78cc
+want 5 2 43396528
+update
+counts 449290 0 0 0
+sums 3942fdb7 811c9dc5
+want 45 0 428aed9b
+want 27 2 42b45250
+want 43 0 42480000
+want 20 2 4313cd23
+update
+counts 424872 0 0 0
+sums 9792c2fb 811c9dc5
+want 31 2 429d725f
+want 34 1 4182d860
+want 29 1 4223bb3d
+want 53 1 42dd1d57
+update
+counts 449280 0 0 0
+sums e1ee0469 663f70a2
+want 45 2 42a46490
+want 25 0 42364492
+want 14 0 42e72d11
+want 29 2 4234b41a
+none 24
+update
+counts 458752 0 0 0
+sums 3decbc4e 361815a2
+want 11 2 429e50a4
+want 0 2 42480000
+want 28 1 433f212c
+want 38 1 42009756
+field 24 b5028000 bc05de86 c014d430 3d0a841f 8 12 28
+want 24 1 429be6d2
+update
+counts 462076 0 0 0
+sums fe94873a dc24409d
+want 40 2 43170405
+want 40 2 42427b65
+want 56 2 4304ddd6
+want 30 0 4313c7c0
+update
+counts 415562 0 0 0
+sums d3e4a195 811c9dc5
+want 48 0 42480000
+want 13 1 43473e5d
+want 30 0 4226ae48
+want 50 1 4328b36a
+update
+counts 403334 0 0 0
+sums 23e4ef3a 811c9dc5
+want 53 2 41be623c
+want 58 0 42480000
+want 34 2 430d1003
+want 12 0 42480000
+update
+counts 367484 0 0 0
+sums c939e875 811c9dc5
+want 8 0 424b9900
+want 22 2 42480000
+want 46 1 4338b90a
+want 12 1 43434eab
+update
+counts 389935 0 0 0
+sums 930fd138 cbbba4bd
+want 44 0 42a9fb25
+want 12 1 427ed374
+want 38 2 42952424
+want 36 1 4341c378
+field 62 bf1e4f00 bfaa4195 c01bc714 3e73395c 14 15 29
+want 62 1 4329a2ef
+update
+counts 396865 0 0 0
+sums 45a02e2f 5458ec32
+want 28 2 4269fa87
+want 40 1 425e1248
+want 30 0 41204d98
+want 52 1 42480000
+none 53
+update
+counts 372457 0 0 0
+sums 2d8e1a9b 811c9dc5
+want 33 0 42d5c83f
+want 39 0 42480000
+want 37 2 43407e9c
+want 18 1 42b15470
+update
+counts 370757 0 0 0
+sums 354c5fd0 811c9dc5
+case budget 1 40000
+field 0 c012d651 bfe8946a bfe7c03b 3e559363 50 12 6
+field 1 bff764a8 c0389c18 be7ebc51 3de89c2d 20 30 22
+field 2 bfcf6d6b c00c3ce0 c030a400 3e258bfd 41 22 21
+field 3 c020aabf bf27623c be09aa6f 3e80c138 26 10 21
+field 4 c021a174 bfdd5cc1 bff46599 3d915bd9 29 25 14
+field 5 bfd9e2fa bfc47ffb bfae5209 3dd69c2c 14 14 27
+field 6 c0008053 bfd1caf8 bf4895d5 3dfc69d1 18 20 17
+field 7 bf62a311 c00feb5c bf13c905 3e843e1c 29 19 13
+field 8 bf74e5da bf8f357f bc053b4e 3e137506 49 41 8
+field 9 c0346708 c0182658 bffae92d 3d2a32ea 45 19 10
+field 10 c03db0c5 c02044b6 bf7bb66e 3e21a93e 13 28 28
+field 11 bf1a7e22 c033c230 bfa3c1c2 3e4f75e5 24 16 32
+field 12 bf6e7970 c019af85 be92b82c 3e3cfc14 14 26 45
+field 13 bfc07f4a bf497928 be44d03f 3daba271 11 15 30
+field 14 bf5f697e bf06ca00 c00df56a 3e135fdc 25 24 5
+field 15 bf8cb671 c00ecbe1 c02b3b39 3cc71565 26 31 8
+field 16 c0268fff bf5ea3a5 bf49a698 3d0d0f1f 14 4 44
+field 17 c00d109f bf792e16 be816238 3dc7897c 15 26 27
+field 18 bfe72ec2 bfaedeb7 c00fe122 3dd77513 11 50 6
+field 19 bf3abfbe c0209223 c01a3e2e 3d5f8b71 18 27 12
+field 20 bf704900 bfa44913 bfb96828 3d225d6c 18 25 16
+field 21 c03f4ef9 bfb373af bf5fcf9b 3d3f674a 14 22 20
+field 22 bffe0e63 bfe27737 bbdad9c9 3e3bafb5 21 13 16
+field 23 c03116dc c013d148 bfa1cb34 3e38db16 16 23 30
+field 24 bc591753 bf3228a7 c022bb34 3d2fadf6 9 4 5
+field 25 bfe19c6f bfe5522c c03af2d7 3d916211 24 21 6
+field 26 c032b3b0 c032febd bfe45cff 3e9196a8 8 15 8
+field 27 beb1aba5 be77d49b c02a7046 3e0a4239 24 13 15
+field 28 bf740356 bce41a71 c03f07c2 3e890721 5 29 6
+field 29 c02d5da4 c01eabd8 bfc7aa7d 3e95d9db 55 12 18
+field 30 c0261295 bf9bf24c bfc05160 3e3cd66c 25 8 31
+field 31 bf5ab4ca bf131e84 bfdc2cf8 3dd5a39d 21 30 18
+field 32 bfab61a2 be367d83 bf9d478e 3d816823 55 20 21
+field 33 bfe7c1e2 bfe9bc11 bee861a2 3dc390e3 27 10 30
+field 34 c005bb06 bf65c60c bf969ac9 3dd63ca3 14 22 24
+field 35 bff9693c bf57bd96 bf5fd53c 3e448982 12 25 25
+field 36 c0000d1c bee5bbfe c01322dd 3da70bd2 26 10 20
+field 37 bfb0f937 c01cd3bc be87017e 3e6df8ba 11 28 18
+field 38 bfc845ec bfe68f41 bf0dc4cd 3e289294 17 25 4
+field 39 bfffa601 bf56f3ea be1db9bc 3d2cac08 24 4 20
+field 40 c030b483 bed7bbce bfdaaf53 3e326b0f 7 19 15
+field 41 bff8618c bf188c54 bf925fa7 3e1f9226 44 28 35
+field 42 bfdafd99 c01faa47 bfc8604e 3e89ab7a 14 20 25
+field 43 c00a0e1a c023d199 beac69b3 3e150133 22 30 4
+field 44 becca0f0 be341571 bf3aef9f 3d22ebe0 23 23 21
+field 45 bec5bdf8 c00758ac c00e8894 3d5d78bd 49 25 9
+field 46 c002ecb0 c0011ddf bfa02f00 3d08c10c 43 26 11
+field 47 bfe19663 bfd82a08 bebd9e65 3d90c57d 24 59 8
+field 48 bf7d52af c00fd9d7 bf1ae9f8 3e837601 28 40 27
+field 49 c022a6a7 c02b330a bf0f9baf 3dbfd66b 24 15 9
+field 50 bf56a3c8 bf1a87cb c0124456 3ddab532 58 30 27
+field 51 bdc64703 bf9601a7 bfc69004 3dc2e99d 24 6 6
+field 52 bffdefc4 bf883658 c013e847 3e61e0a6 20 13 28
+field 53 bff8f4d7 bf9235da bf8d6e6d 3e79f9a8 58 23 11
+field 54 bfa5fd9a beb25c84 bff5fb77 3e775754 18 27 49
+field 55 bf684d53 c00b2169 c03e6021 3d9ce933 17 22 56
+field 56 c03e0fe6 bf8b5123 bffbdd6c 3ddf6fbf 7 16 6
+field 57 c020729c bd8ec48d bfd09f0c 3cc8dec8 19 29 12
+field 58 bd7ea0dd bf4f3058 bedd871f 3ce8aaed 13 61 22
+field 59 bf8d3aae bf877c75 c03dffc0 3d84081b 24 19 30
+field 60 bf88084c c02c4e1a c03b9e9e 3e140f54 9 27 20
+field 61 c03f619a c020b25b c01d58fd 3df039e0 18 12 28
+field 62 bf33d00e be01348a c02a064d 3e4e3e88 28 8 8
+field 63 c00f7d9b bffe5f68 bfa9b7d1 3e693666 51 24 27
+field 64 bf6081c8 bed0d88e bf1c9c31 3e64b5f6 9 22 6
+field 65 bf9bf490 c02a7dbd bf13e70b 3dcc0903 55 24 17
+field 66 bff7b280 bf4fda3f c0005c80 3e5e33da 14 17 62
+field 67 bfd10986 bf109977 bfa5b479 3e035507 7 30 7
+field 68 bf9b110f c03e6d89 bf923be8 3e3f8f9e 21 8 8
+field 69 bfc2c4b1 bfff43ef bfc4edf5 3e69b556 26 28 22
+field 70 bf3b53c0 bfbba1ed bf83c80f 3d83b9c5 37 28 9
+field 71 be82cd43 bf38f99a bd2df786 3d11a1e6 21 8 19
+field 72 c038c386 bfd93fba bfe6d122 3e32d23b 28 16 17
+field 73 bf6d1ac3 c01e036e c0330ba9 3e97ca7c 14 40 22
+field 74 bf5840bc bfc0eb61 c00ea280 3dbca998 20 6 8
+field 75 bfb2e7db bf93efbd c0302f00 3e27620a 51 12 25
+field 76 bfc5a304 bf22bc1d bf6c1f87 3e4fef67 19 17 24
+field 77 c001f992 bfcfaa70 befa685f 3cdc2dd2 28 4 28
+field 78 bfdf497d c028d4f2 c0343df2 3dbc0829 26 24 29
+field 79 bee60b10 bee048ed bed3a562 3d83003b 12 43 18
+want 0 1 42f46de7
+want 1 1 429a6575
+want 2 2 433adcaa
+want 3 3 413e537b
+want 4 2 430bdf1a
+want 5 1 4333dccd
+want 6 3 42a19173
+want 7 3 433d8c70
+want 8 3 42edd6c2
+want 9 2 4291bcf4
+want 10 2 429e1ea8
+want 11 3 42b3b4c9
+want 12 3 41865ef2
+want 13 2 429562bc
+want 14 3 4150bfd8
+want 15 2 43295c30
+want 16 1 42c10c46
+want 17 2 42acf100
+want 18 2 43317c0b
+want 19 3 42af27e2
+want 20 2 4299a4be
+want 21 3 429b4814
+want 22 2 421813cd
+want 23 3 432fe17d
+want 24 1 42a265cd
+want 25 2 43226670
+want 26 1 43424725
+want 27 1 4293059c
+want 28 2 42a7bee4
+want 29 1 42c7508e
+want 30 3 4304d7ed
+want 31 2 43123215
+want 32 2 42a0a4e2
+want 33 3 4102d6d6
+want 34 1 43232903
+want 35 1 43461477
+want 36 2 43444eb4
+want 37 3 432fade0
+want 38 1 4339acb2
+want 39 1 432833e2
+want 40 3 3e07d5c8
+want 41 1 4314c994
+want 42 2 4343668e
+want 43 2 402f5a4e
+want 44 1 419c37ac
+want 45 3 432e3fd8
+want 46 1 429f8ea6
+want 47 1 4239fb17
+want 48 1 434708e7
+want 49 3 431dabf9
+want 50 3 43064e87
+want 51 2 4310e5c0
+want 52 2 4285b671
+want 53 1 42e565d4
+want 54 3 400ff618
+want 55 1 42f1a8b9
+want 56 3 42e9101d
+want 57 3 42804454
+want 58 2 420697b4
+want 59 2 420a7a4b
+want 60 1 42682ef7
+want 61 3 431bdf76
+want 62 3 4283f247
+want 63 1 4342e179
+want 64 3 42b14f16
+want 65 1 42f13900
+want 66 2 42ee4f7b
+want 67 1 41ff29a9
+want 68 1 432d5bfc
+want 69 1 4293b35e
+want 70 1 43262ec1
+want 71 1 41b46b7b
+want 72 1 42ba163f
+want 73 3 431d8693
+want 74 3 433d6b53
+want 75 3 427c3c20
+want 76 1 431073ba
+want 77 1 4249ed32
+want 78 1 4343ed5c
+want 79 3 428057d4
+want 52 1 420582e7
+want 72 0 41975400
+want 48 2 42f62519
+want 31 1 421453d1
+update
+counts 39573 35 44 0
+sums b279a86a c700391e
+want 13 0 422c1b54
+want 59 2 42f6db96
+want 27 0 429955cb
+want 60 1 42480000
+update
+counts 38758 35 42 0
+sums 7ab0812e 17c598aa
+want 14 2 42fc5d09
+want 54 0 427b9278
+want 17 2 42fc1136
+want 18 1 4322f543
+field 80 bff72292 bffeb12d bfa2090c 3ca44d24 4 31 30
+want 80 1 42982169
+update
+counts 39704 38 39 0
+sums f083c76 cedb2f25
+want 11 0 420113d7
+want 61 0 4275b398
+want 71 0 429efc88
+want 17 2 42c27d4f
+none 77
+update
+counts 38792 36 37 0
+sums a84714e3 260c9112
+want 78 0 42ae6c76
+want 67 1 42b1303e
+want 1 1 43131eb2
+want 17 2 42fe2cdb
+update
+counts 39739 36 36 0
+sums 350cdb61 c89af5bb
+want 64 0 42480000
+want 2 2 43200e09
+want 16 2 43010afe
+want 9 1 42d21e34
+update
+counts 39266 34 37 0
+sums f4394661 811c9dc5
+want 50 1 4289cf18
+want 31 2 41f8c622
+want 17 1 42404d16
+want 0 0 42d31ff9
+update
+counts 39425 31 39 0
+sums 9476a8b8 5cc8fe55
+want 75 2 42ee6898
+want 26 2 431d277f
+want 36 2 428eb3f9
+want 1 1 430dd90e
+field 77 c001ecbb bee6b332 bf7f3ca7 3dfacad8 17 30 15
+want 77 1 4346bc54
+update
+counts 39197 32 39 0
+sums 85ab7f18 60a06231
+want 60 1 41c8db1e
+want 70 0 42044f1a
+want 52 1 42a418f1
+want 79 0 42480000
+update
+counts 38009 31 38 0
+sums 57b19107 811c9dc5
+want 33 2 42480000
+want 52 2 42480000
+want 71 2 4345e689
+want 46 2 41920277
+update
+counts 38009 31 39 0
+sums 57b19107 811c9dc5
+want 59 1 425a83df
+want 59 2 42480000
+want 53 0 4339784f
+want 79 1 429b97ed
+none 52
+update
+counts 38867 31 38 0
+sums 4f198256 b248370b
+want 58 2 43180f7c
+want 32 2 4230ce42
+want 37 0 420d8049
+want 61 2 42ee3cb8
+update
+counts 39826 33 36 0
+sums 4d553d21 9b148fe4
+want 10 2 43306aed
+want 20 0 42e5370c
+want 3 1 43054b1b
+want 24 1 42480000
+field 52 bfded2d6 bfe3da68 c00beed8 3e6f319c 13 26 31
+want 52 1 42f05a73
+update
+counts 39512 32 37 0
+sums d8992407 8c66104d
+want 3 2 42710cac
+want 12 2 42480000
+want 11 2 425cd357
+want 21 2 42480000
+update
+counts 39810 33 37 0
+sums e9b11069 aa6f39e3
+want 5 0 432e778e
+want 27 1 4218de71
+want 47 2 41de1943
+want 0 0 42480000
+update
+counts 39726 33 37 0
+sums cf9a6780 320ca3f6
+want 54 0 4330805e
+want 24 2 42480000
+want 54 0 42318f24
+want 23 0 40f7fa30
+update
+counts 39726 33 36 0
+sums cf9a6780 811c9dc5
+want 17 2 42f161a7
+want 19 2 430e99af
+want 33 1 432297d0
+want 40 1 42e20120
+update
+counts 39173 32 37 0
+sums 7d612944 8c66104d
+want 11 2 42480000
+want 52 0 4228617b
+want 38 0 4341a23a
+want 0 1 433271ce
+field 81 bfd4dcbe bfe84a6d c03717c6 3e5d1605 7 30 12
+want 81 1 41fa0a61
+none 42
+update
+counts 39533 33 35 0
+sums 4f1287f0 a60bc792
+want 77 0 42eb859e
+want 3 2 43310f24
+want 13 2 42480000
+want 11 2 42b86a2f
+update
+counts 39538 33 35 0
+sums af4ec382 1e0c847a
+want 54 1 430a0081
+want 81 2 426089fe
+want 23 2 4321ebae
+want 81 2 4315c85a
+update
+counts 39178 32 38 0
+sums 451a2300 811c9dc5
+want 52 2 42480000
+want 59 0 42480000
+want 73 1 4100514f
+want 79 2 4312abe4
+update
+counts 39186 32 38 0
+sums 5897ea17 ee37f7f5
+want 44 1 432ba081
+want 56 1 42329014
+want 30 1 43101319
+want 25 0 431b73e6
+update
+counts 39630 32 37 0
+sums 92f19f3c 920ba816
+want 38 0 415ed168
+want 22 0 42480000
+want 60 0 412b91fd
+want 9 2 432df91c
+field 42 bf8f7f06 bfdc7bd2 bf0a4d97 3df70721 28 29 46
+want 42 1 4303dc37
+update
+counts 37164 29 39 0
+sums db0b426c 811c9dc5
+want 73 0 42dc43b2
+want 77 2 42fe796d
+want 30 0 42ebf43a
+want 16 0 43154d66
+update
+counts 38648 29 37 0
+sums d5acea70 860b9532
+want 51 0 4280b0f1
+want 23 2 431f58be
+want 59 1 4345f4d3
+want 21 0 431564e4
+none 27
+update
+counts 38662 28 36 0
+sums ef15ee57 260c9112
+want 34 0 4284472f
+want 42 2 416397ef
+want 30 1 42e3f902
+want 71 1 4325c3b6
+update
+counts 39844 28 36 0
+sums 3c13d3ca 78f4b707
+want 1 2 43460d70
+want 28 1 42f6cf55
+want 28 1 428ce010
+want 18 2 430dfb41
+update
+counts 39844 28 36 0
+sums 3c13d3ca 811c9dc5
+want 34 0 42480000
+want 71 0 42da2a98
+want 68 2 4235fa3c
+want 9 0 42acb414
+field 27 be821270 bf4432f1 bff63bf2 3e704dbf 24 16 51
+want 27 1 43044ff1
+update
+counts 37992 28 35 0
+sums abffb666 8c0b9ea4
+want 73 1 41e151a9
+want 71 0 425a4391
+want 38 0 4305e92d
+want 16 0 40bbf8c6
+update
+counts 39532 29 35 0
+sums 86993912 960bae62
+want 54 1 406c0629
+want 78 0 4338f7cd
+want 67 0 42fea066
+want 66 2 43052e2d
+update
+counts 39733 27 36 0
+sums d77f41ee e80c2f78
+want 69 1 42480000
+want 12 2 43396e5c
+want 60 2 431a538b
+want 69 1 422580c6
+update
+counts 38396 27 37 0
+sums 49e1439 fe0c521a
+want 0 0 429c6d9c
+want 62 1 4252dfb7
+want 16 0 3fd5095b
+want 73 1 431b83f9
+none 64
+update
+counts 38884 27 36 0
+sums bac1be8 920ba816
+want 70 2 42278a3a
+want 69 2 42480000
+want 43 0 422c0b10
+want 34 2 424e98ed
+field 64 c01f6870 bcd21d9b c0052b36 3e87b572 26 18 26
+want 64 1 42c7017e
+update
+counts 39545 27 38 0
+sums f4c0241c 647323a
+want 62 2 41e4e07a
+want 17 0 4335e160
+want 25 1 42c4126f
+want 38 0 43100c88
+update
+counts 39941 28 37 0
+sums 7bce30a7 360caa42
+want 12 0 432f4b3f
+want 71 1 42ecdfe4
+want 75 2 41e491ea
+want 27 1 42a98bb1
+update
+counts 39701 26 39 0
+sums 9de65671 2ae531b3
+want 76 2 424fbe2c
+want 35 1 428bd5a6
+want 41 1 4310a5bf
+want 37 1 41754f5c
+update
+counts 39098 26 40 0
+sums 989383f6 d600b98a
+want 34 1 42ce5dc7
+want 64 2 412106ce
+want 63 2 40d67481
+want 14 0 42f442fc
+update
+counts 39627 23 42 0
+sums cacbf57 f05a8d5d
+want 21 0 41ae2088
+want 7 2 4329b32d
+want 62 2 4254e9b3
+want 2 0 415d1be7
+field 82 bf2f853b bea7903c bfbb9396 3d4e1ad4 4 24 16
+want 82 1 432e3d79
+update
+counts 39627 23 42 0
+sums aadb7ee 811c9dc5
+want 22 0 434409be
+want 4 0 42dbdaaf
+want 63 1 4337617d
+want 34 2 42480000
+none 70
+update
+counts 39289 26 37 0
+sums d829db8c 6d7c4696
+want 60 1 41324a4e
+want 34 2 4325b0ae
+want 67 1 43219ed3
+want 67 0 433fabc6
+update
+counts 39065 26 37 0
+sums 335f75cd fc0c4ef4
+want 5 0 4291b5a3
+want 29 2 42ba8270
+want 57 0 43192056
+want 27 1 421c9a10
+update
+counts 39701 26 36 0
+sums 3e312210 120c7196
+want 0 2 4330a348
+want 66 2 42c7ab9b
+want 56 1 42480000
+want 75 2 4280ba56
+update
+counts 39701 26 37 0
+sums 3e312210 811c9dc5
+want 72 0 42babb0d
+want 42 2 42a8297c
+want 65 1 42acf846
+want 66 0 42480000
+field 70 be3d89bf c039e633 c0381a8a 3da56ad0 47 27 4
+want 70 1 43116f6c
+update
+counts 38165 25 38 0
+sums 3471bfa 811c9dc5
+want 56 2 42a2abd2
+want 2 2 42b9bea8
+want 46 2 4337b486
+want 58 1 40f7abe0
+update
+counts 38836 25 39 0
+sums e3c7cbfc f00c3c10
+want 34 2 42480000
+want 0 2 43457706
+want 64 1 42b57db5
+want 71 0 42ea23ba
+update
+counts 38239 25 38 0
+sums deb85305 c00bf080
+want 27 1 4344b3dc
+want 80 2 41b663a7
+want 79 1 41dffca3
+want 74 2 41a068fd
+none 0
+update
+counts 37051 26 36 0
+sums dfb09bc8 3153dabd
+want 33 1 42480000
+want 66 1 4294a3ea
+want 43 0 428010d1
+want 1 0 43224e5e
+update
+counts 35224 27 35 0
+sums ae95736c 3bd9b655
+want 34 1 4251dc54
+want 77 1 40a5cf81
+want 37 0 416a8d1a
+want 77 0 430a2995
+field 0 bf36c306 bfdee4c5 bffd3c0f 3dfce8d2 14 21 11
+want 0 1 410c0b00
+update
+counts 39760 28 33 0
+sums c73bde39 3874969b
+want 47 1 431eb4c2
+want 78 1 427b8f9f
+want 70 2 432fb73b
+want 23 0 423c6246
+update
+counts 35830 27 34 0
+sums 4acfbaff 980bb188
+want 62 0 433438ab
+want 77 1 433fda6d
+want 34 0 42062b47
+want 65 0 43468f0b
+update
+counts 39512 26 33 0
+sums 4ee735ca d00c09b0
+want 80 0 422669e6
+want 12 1 422df6df
+want 69 0 42dff2c8
+want 67 2 42480000
+update
+counts 39363 26 33 0
+sums c537765c fab05f29
+want 5 0 43220eab
+want 43 0 41bca2a4
+want 44 2 42480000
+want 7 0 426a18b6
+update
+counts 36117 26 32 0
+sums 2949f7ab dc0c1c94
+want 7 2 42480000
+want 30 2 408677fa
+want 11 1 429baa2a
+want 57 0 42a17cc2
+field 83 bfe7149d c03d278e c02fee38 3e5292cd 24 31 14
+want 83 1 43399f60
+none 72
+update
+counts 39535 29 31 0
+sums c36c3a5f 91feb142
+want 50 2 41772794
+want 9 0 4194fec3
+want 9 1 420f617f
+want 21 0 4266ee0b
+update
+counts 39779 28 33 0
+sums ba4b2759 160c77e2
+want 48 1 42480000
+want 6 2 42216ade
+want 15 0 4301e670
+want 14 2 4328d9dc
+update
+counts 39221 25 36 0
+sums 261a1608 647dd63b
+want 34 2 4338980c
+want 31 0 43285987
+want 23 2 4174c222
+want 45 1 414d0a4f
+update
+counts 38773 25 37 0
+sums 903d9924 36d1bcdf
+want 81 2 4316f7e7
+want 55 2 430cd92c
+want 16 0 3f81fca5
+want 30 0 431b218d
+update
+counts 39969 25 36 0
+sums 6818fcbd 920ba816
+want 38 2 4301e260
+want 75 1 429b2ae4
+want 67 1 41b159c9
+want 82 2 43281bf5
+field 72 bfb18d44 bec55390 bef11562 3d0b74ee 30 9 13
+want 72 1 420be244
+update
+counts 39615 27 36 0
+sums e232d2cd b7dceac8
+want 71 0 432a9814
+want 77 1 432740c9
+want 10 1 431a6e3f
+want 51 2 42b1f971
+update
+counts 39615 27 37 0
+sums e232d2cd 811c9dc5
+want 4 0 4321cc1e
+want 57 0 40afcca0
+want 59 2 432fa6fb
+want 64 1 42dda6aa
+none 19
+update
+counts 39615 27 36 0
+sums b0c87dfc 811c9dc5
+case full 1 16777216
+field 0 bfef7a9c bfda8710 bfd93392 3e1d66b4 29 90 25
+field 1 bff23aa6 c0342cf3 c03312d5 3e2dccd0 39 11 10
+field 2 bf4af7bc c013949a c0010666 3e433e31 17 16 10
+field 3 c0344465 c036274b be5c43e5 3e8e8505 6 61 21
+field 4 c035cf1f c0311700 c01d1e14 3e2157d1 28 4 20
+field 5 bea5aca5 c01d3330 c00b74d4 3e1f6668 106 9 13
+field 6 c02733b9 bf52897f bfa077de 3e3da487 5 79 30
+field 7 bfb54f41 bfe6245a c02e5068 3d85a615 31 12 24
+field 8 bea945ee bf171195 bc552bb0 3d4e7213 4 74 5
+field 9 c0070b3f bf4dc236 c0225424 3de24567 16 6 25
+field 10 bfdf0276 c00d3abc c00b15c5 3e97db5c 24 15 20
+field 11 c00a98db bf64dacd bf58d26c 3d03b721 31 7 24
+field 12 bfbec78d be77f3ba bfd449ab 3e2f6645 9 55 22
+field 13 bbcba90c c01d63aa bf68534d 3e6fb527 45 16 34
+field 14 c0262a32 bfb8a19a c03cbbdd 3e8c6d75 22 9 11
+field 15 c03d5ec0 c017ac9c bda571c2 3e0e377b 23 83 4
+field 16 bfe1ccc9 c025db0f bfa15214 3dcaf592 26 86 9
+field 17 c03b4dcc c03078d6 c00d13a5 3e4caf86 32 12 29
+field 18 bfd84ad1 c00be55f c03fce9d 3e896208 21 16 24
+field 19 bf956631 c0341d05 bfba6094 3e3fd160 5 19 93
+field 20 c006839a c029d40f bf048080 3ddc0103 21 21 12
+field 21 bfe42fe9 bf8585e5 be4b9711 3d808bfa 4 27 24
+field 22 bffce3d1 bfd0bebf bf9af7c3 3de7f4d2 43 18 29
+field 23 bf53c581 bfa5d0e8 bfb611ed 3d586bce 7 7 29
+field 24 bcadac42 c0141043 c03791ed 3e8fae0e 75 16 23
+field 25 bfcf60b2 bfd55047 bf896f7d 3e5ab4db 24 26 13
+field 26 bf5e179c bf5ff7ed bf86fb32 3d50bfaf 21 22 27
+field 27 c016bbee c00bfba9 bfee3415 3dbc79cc 20 39 11
+field 28 c02e67bc c01c7388 bf1364d7 3e0b7b2a 6 28 19
+field 29 bf3bf0e5 c03112f3 bfa5dd95 3df657a8 11 5 26
+field 30 bf0d43ba bfacb6e0 bf9a1bcd 3e90ed13 4 5 26
+field 31 c0244851 c007a5ce beb45302 3e88a7d8 44 23 21
+field 32 bfc56903 bf62989b c024393f 3e1494d9 16 18 46
+field 33 c0130181 bf8f934f be01386d 3cebd06e 120 81 6
+field 34 bf7179be bfb7d1a3 bfa42adb 3e58720c 15 106 19
+field 35 bff5752d bf3f95bd bfffddca 3d919741 53 27 9
+field 36 c0267b60 bf37c998 bda0928b 3e6c0975 7 8 13
+field 37 bf818ebf bfc2a58d bf82cd65 3cc33868 22 8 22
+field 38 bdd3cacf bf8a7ece c00581eb 3daacad1 19 4 4
+field 39 bfb2a334 bff8c321 c0295f60 3e64d014 31 5 8
+field 40 bfb574d6 bd97e524 bfc44bb8 3e1e7e3c 25 22 10
+field 41 bfa7027a c009d1bb bf213215 3e005662 107 9 16
+field 42 c008cae1 bf7ddb62 bfa7007d 3e46e125 27 8 9
+field 43 bee71ae7 c012e8f5 c03c1524 3e8dbb54 22 29 4
+field 44 bf23b3f4 bfbd9de3 bf117f65 3e8d20d7 29 12 31
+field 45 bf1e3193 c032277a c03da753 3e05a508 4 21 23
+field 46 c02b144d c001c965 be4f2665 3e567215 9 6 21
+field 47 bf828a38 bfc04340 c03f8614 3e5a3798 14 64 16
+field 48 bfcaa88c c03fc2f2 bebc864d 3d80a568 26 21 8
+field 49 beeebb91 bf2e1375 bfbfafbf 3da7ad16 31 16 53
+field 50 be10e4fe c00a9cb8 bfeda77a 3dd2ab21 31 28 13
+field 51 bf414167 bf2cd217 bda80061 3e0fa45d 20 31 8
+field 52 bf463274 bf8d23c0 bfa61a7c 3e91e2d3 8 18 26
+field 53 bfa7ee24 bce2571f c0178b8a 3dc9e79b 14 18 5
+field 54 bf5ff854 bf942502 bd992577 3d1d9343 108 30 21
+field 55 c0035221 bf8a0482 c0170035 3e8ea2e9 20 72 29
+field 56 bfe032df c015da83 bff96246 3e8c9319 14 12 24
+field 57 bed287d1 bff4ad41 be54c09a 3cdf16a0 23 30 22
+field 58 bff321a5 bfa5c046 bff2360c 3e83cf8e 55 17 6
+field 59 bf10bbc7 bf8bfa55 bfdfff32 3d0ff92b 25 6 22
+field 60 bfd9a6df bf35270f bf8b952d 3e609b9a 13 7 8
+field 61 bf979eb9 bed5b7bb bfc44ff6 3e6d3ca3 22 6 4
+field 62 c03b2006 bf4d4837 bfa01429 3e4b03cc 26 11 11
+field 63 bf165711 be37f86a bfc2bfb6 3d944393 12 10 24
+field 64 c00033ea bfa0569f c00b71ad 3e359e05 7 16 18
+field 65 c0232a0c c01d95fb bfc31f3c 3e84d068 10 24 25
+field 66 bff2b733 bf32f6cc bfb45b34 3d621078 63 20 19
+field 67 bfb4dc0a c02d0a30 bf5f0e51 3e45d7eb 25 92 9
+field 68 bff81b4b bf0f89d0 bf20bfb2 3d81aacd 15 16 89
+field 69 bf9e0782 bffed318 bf295fdd 3e0444f3 12 20 11
+field 70 c017bb19 c03c818a bee5005e 3dba2f60 13 20 18
+field 71 c033c2a7 bfe0c7ae bf2aff27 3e89aba5 8 11 28
+field 72 c00e05a4 bea197da bef86da3 3e587b60 8 113 20
+field 73 bfbdaf03 beb35f14 c004df74 3e74112c 9 10 10
+field 74 c0234d18 c01a55e7 c03dd0cd 3da29891 14 19 27
+field 75 c0358649 bd498c31 c0004b33 3e462e46 72 28 21
+field 76 bfef6b3a c0344b3f bf603272 3e4db864 28 103 25
+field 77 be7f5b62 be488599 be3ae797 3e126f90 20 21 26
+field 78 c032a131 bfe90fd2 c006c983 3da19646 11 9 5
+field 79 c021356a bff3505f bfa1755a 3db90684 17 9 9
+field 80 c02a3b63 bfc1db7e c018920c 3e294795 8 10 23
+field 81 be28ef61 bf3ef57b c0399b81 3e3b9fc6 21 5 18
+field 82 bf2f8b00 bfe757f5 bfbfa83d 3e251825 4 24 13
+field 83 be9296aa c03c2f0a c0344bda 3e2404c8 39 41 113
+field 84 c02779ac bf143035 c03a36e4 3e1562fa 21 106 29
+field 85 bd069f03 bec62bad bf9757bc 3e9934fe 29 13 20
+field 86 bf291b21 c00d0a18 be8e69cf 3e5eb2c6 16 8 21
+field 87 bfb77f17 bf719d85 bfce3377 3e91cde5 20 81 20
+field 88 bf9f8a36 c015643c bf1e08d1 3e33f56c 104 9 30
+field 89 c0216fd4 bfe95d7d c03c5e6a 3e85ba03 31 107 41
+field 90 befd8fb2 bfb93eba c02298e1 3e7f03fd 91 8 13
+field 91 c0010639 bf7e10d8 bc6f9567 3d2a2dba 60 37 7
+field 92 c02e49fb bff62056 bfc4def3 3dda49c2 22 48 56
+field 93 bf56ff2a bd214923 bfe64488 3e3ddffb 19 99 27
+field 94 bfd35dd7 bed6b975 bfca69e1 3e619615 18 14 13
+field 95 bfa96ba2 bf329f93 bd26074a 3e8d2e59 23 79 15
+field 96 bedcc91d c022f1ec bff13c3e 3e344e7d 107 22 11
+field 97 bf77a7ce c00a69a6 bef0409f 3d7750ca 9 25 23
+field 98 bffc0121 c01709e3 bf9436c5 3e90b29d 11 20 19
+field 99 bfaec637 bfd760ab c005cbda 3e91d57b 23 22 12
+field 100 c005b249 bf6fa256 bf0ad2a3 3e9795a1 25 121 80
+field 101 c03ff02f bfe320a6 c03a3c31 3e4af12f 14 121 29
+field 102 bf9534f5 bfc7cdb0 be07f228 3db042c1 11 27 12
+field 103 c00d4e78 bfb5754a be9d2415 3e338773 15 8 25
+field 104 bfa27299 be0c141e bf8f9424 3e7e552d 71 21 9
+field 105 bfe5311a bf756c56 c026d978 3e3cd7aa 93 24 49
+field 106 c0175db9 be2244bc c014e7c6 3df25f68 27 4 5
+field 107 bf0548db c01c8e6e bf95dcc4 3e76dd09 6 88 31
+field 108 c00076fc bf874325 bf126554 3dbc77eb 27 28 25
+field 109 bf8c32f7 bf4bafc9 bfc0cc26 3e3faf26 13 14 6
+field 110 c00c7ea9 bf9f2dfc bcf89484 3ca6f9d6 13 11 59
+field 111 c00d317f bfd91fda bee8f145 3d675a18 12 9 17
+field 112 bf80a52b bfdb9026 c02a65fa 3e8fec83 13 95 5
+field 113 bf9f3e9e c023f756 bd47a878 3e8d9768 27 20 13
+field 114 c024ae9c c00387d0 c00984a6 3d7b3548 47 5 22
+field 115 be9d6426 bf0cf0bb bf883a2c 3e39619d 22 27 19
+field 116 bf0b6144 bf1ec78a c00f8c2e 3df35adc 25 19 72
+field 117 befaa30b bfb98696 becb6f3f 3cb4c2fa 119 9 113
+field 118 bfa60a8b bf7c6f19 bf61d4de 3e88066b 5 24 4
+field 119 bfca5f21 bfab70b4 bff4295a 3e1eb51a 17 27 30
+field 120 c0119a5e bfdaf386 bea7908a 3e2364a8 7 26 26
+field 121 bf79a32f be90c966 bf4b20d6 3e623fa7 11 26 14
+field 122 c01d7fb5 c02b4401 c03db19d 3e87d5e1 27 82 16
+field 123 c031fdf6 c0181044 be9f3bae 3e52497a 28 31 8
+field 124 bf70d815 bffd21be bec981ef 3d3c5913 72 120 6
+field 125 bf909ba8 bf367bd2 bfbd9a8a 3e02499e 29 15 12
+field 126 bfad2844 c0173640 bfd50988 3e67fc21 20 79 24
+field 127 bf7f17d6 bfbafaca c0136ebd 3dc63657 38 9 6
+field 128 bf46139c c00c5989 c00a20ba 3e73a588 11 19 9
+field 129 bf2ce9e6 be3f82db c012810e 3e31b733 5 4 101
+field 130 bf8477ba c02824a9 bffd74a5 3e5bdae5 6 6 16
+field 131 bf151683 bffc716e c03d6659 3e443889 31 26 20
+field 132 bfd7b92a c01eb671 bedd0e64 3d96126a 7 28 14
+field 133 c03e0fd7 bf83df6d c020aa3f 3e92cde6 20 16 25
+field 134 bfe6ec46 be881366 c03631db 3ddeea84 10 16 29
+field 135 bfadc280 bef12e25 bcc9e650 3e8edea0 24 14 14
+field 136 bfc72c84 bfbb7146 bd99cef4 3dbb1e8e 93 13 20
+field 137 bf9d9464 c03c9050 bf19b276 3e1c9b98 17 28 15
+field 138 bc8cb613 bf302d51 bfb7871c 3ddd756b 13 28 15
+field 139 bf261cb3 bf262800 bf0c086f 3e24b9b9 25 11 50
+field 140 be59c46c bf9dce87 c030ffec 3d264c2a 20 11 16
+field 141 bfbe55cc bff2e2b9 c00162c0 3ce9e890 14 17 13
+field 142 bf9e8000 bf4af3d0 bfa66d85 3e6b46ba 15 13 7
+field 143 c008d0d7 bf8d9414 bff4b1f2 3d6567a7 19 10 5
+field 144 c01b5984 c011dbb3 c02ed724 3d3a128a 28 17 30
+field 145 bf80d42d bfe9c25b bf2d8ca1 3ce11243 14 29 17
+field 146 c038a945 bfe22198 bf8b92c4 3d5fb3ae 14 28 24
+field 147 c01093ce c0179a63 c018bd4b 3e666f97 4 24 22
+field 148 bdd4b294 c020bfb2 bf927e5e 3daf1078 11 70 5
+field 149 c010189a bffe1970 bfb821b4 3e88e426 21 12 11
+field 150 c038f621 c026d8cb bf0b6705 3dd5d4a7 90 27 20
+field 151 bfba6859 c00c5e6f bf97d278 3cc26184 21 30 4
+field 152 beb24f22 be5251d6 bfff544f 3e59a463 26 22 13
+field 153 c00defb5 bfe8c52f c034c8b1 3e7da3a2 25 5 30
+field 154 bec538d1 bd2817af c02eab8a 3ca49391 16 45 6
+field 155 bf5e6831 bf0a6f91 bfd14375 3e8c404a 30 7 7
+field 156 bff8ae7f bf882f46 bfd79fc2 3e28b507 68 13 104
+field 157 bf3a5db2 bfaea6b2 bf03a884 3e72dab2 7 11 24
+field 158 bfe07417 c032d83b bfa3eec4 3e937a1b 15 10 22
+field 159 c0078436 bff1fd76 bfb74cec 3dbf8e8d 123 31 18
+field 160 bf755da4 bfeb6c1d bd5a8775 3d4a989d 12 9 10
+field 161 bedec77c bffea7d7 c01e914e 3e333832 28 23 21
+field 162 bf8faed2 c00f3b76 be0de867 3e45bdae 57 31 5
+field 163 bfbd3b7c bf8c6a95 c014b672 3da6379a 12 9 15
+field 164 c02e3719 bf0d45d1 bff14035 3e88502e 26 11 14
+field 165 c00c476d bfca6af9 bfb50218 3e3e4939 20 5 7
+field 166 bfd929cb c02373de be4098fd 3dd0f4f6 6 6 18
+field 167 c0126f68 bfa030b0 bf38a72e 3cec6abc 17 77 9
+field 168 be183b43 c025a8b3 bf19f833 3e27a030 30 96 27
+field 169 c035f273 bb81a164 befa2ab2 3e51f060 28 21 8
+field 170 bee34aa0 bde0c454 c023ca75 3de5c3f3 14 123 55
+field 171 bea612cd bf0e1e46 becb0adf 3dd3a9dc 4 15 7
+field 172 bf656a4c bfd2e0a3 c00cf743 3df01771 56 19 9
+field 173 bfbbd0c9 bf882422 bffc4bca 3e15126b 5 25 22
+field 174 bfce9fa1 bfd1f3cc bf39c497 3e4a09c2 28 22 22
+field 175 c003c9c9 bf5275a2 c00a3a78 3e96305a 12 20 31
+field 176 c0119902 bea312f2 bf8c39b4 3e3b7670 37 118 25
+field 177 bf742dce bff59a3e bfe17cbd 3e801788 17 4 41
+field 178 c01bb0af bfd95ed7 c030c390 3e60b332 18 14 26
+field 179 bde8c85c c015d042 bedd5379 3db12c26 50 17 13
+field 180 c00fd63e c03a604b c007cbc2 3e8c0613 5 17 24
+field 181 c03c4e02 bfcb07a1 bf43f364 3e776231 25 14 24
+field 182 bffa90c8 c01b9755 c02c3359 3d8b8936 5 23 25
+field 183 c01e0f83 be448e5d bf8bccf1 3d8e81ba 8 21 6
+field 184 bfe69b75 bf502f36 c032e10c 3e349bcb 16 12 21
+field 185 c00018df bf037a00 bf3e7677 3e8a093f 19 4 21
+field 186 bd272dd6 bffd91e7 bf6bea00 3daca7c8 21 30 24
+field 187 c01ad191 bf51e642 bfb1f9b0 3de8e600 29 21 82
+field 188 bffd61e7 be9a7539 be85f9b3 3cf0f320 26 12 27
+field 189 bf951dc2 bfd4c165 c0327022 3d894403 28 15 29
+field 190 bf4c5b02 bed5d3e5 c00948a5 3e535acd 26 20 86
+field 191 c02f5eab bf40c58f bff526b6 3d87ed7b 29 24 95
+field 192 bebe33a4 bf1828a5 c02517ed 3dd688cc 23 31 90
+field 193 bf8a8bf7 c0357d72 c03ed1bc 3df5bf83 26 72 30
+field 194 bf606084 bf608c83 be236fec 3e8148bb 87 62 25
+field 195 c005ea88 bfd0f454 bfd8bfef 3db6dad7 10 21 30
+field 196 bfe19b68 bfa1e4bd c0180a48 3e9171a9 26 28 114
+field 197 bef72e98 c0027e6d c03a0aed 3e1edb75 12 114 27
+field 198 bfaa3346 bf8c4b78 bfaec4bf 3e5a8750 9 11 24
+field 199 bf9bbb06 be1d113b bf758db0 3dc963d6 22 48 16
+field 200 befcb7fa bf493279 bd85952c 3e3b85f8 76 8 15
+field 201 bfced8d9 bf7ce1f0 beaa6a97 3dd1c4be 10 76 18
+field 202 bfb1fdf4 bf9798a1 be961436 3e80e367 6 16 18
+field 203 c01bea17 bf15c79b c018e626 3e6ed1f9 6 26 23
+field 204 bf620a69 c0065966 bfae3ac9 3dc801f9 11 5 51
+field 205 c0048afe bf82226d c011131b 3e578756 14 81 19
+field 206 c02455d5 bf7c9b97 be958f3f 3e26f029 18 17 39
+field 207 c01342ba c001b4f0 be5e7830 3e85f935 117 122 18
+field 208 bf159f61 bf8952f2 bfa46edb 3d13fa39 63 89 100
+field 209 bf1d0ee1 be6f5e86 bfe4d4f6 3e10e376 71 16 20
+field 210 bf7da2dc bfe7984c bfbf951e 3e725f0a 28 10 23
+field 211 bfe97008 bee8b866 bfa88af8 3d8f099d 19 15 7
+field 212 c02d0261 bfee70ff bef18850 3d6ffc4a 9 26 11
+field 213 c0171bba bfba81fd beb0936e 3e8ac0fd 4 17 19
+field 214 bfaacea6 c032775e bf6abd5e 3e8f6c61 5 76 107
+field 215 c0295544 c01cde0f bfed1409 3e252478 4 4 16
+field 216 bf278d56 c00bffcb bdd0d6c4 3e626093 24 22 4
+field 217 bfceeb25 bfafda74 c0176ce8 3e6d00cc 20 17 29
+field 218 bf30ddd9 bfda6978 bfc24ffa 3dcf32e7 19 27 12
+field 219 c00c7fce c01aafd8 c00e9503 3e86eeb2 9 68 5
+field 220 c035edf5 bfb2a837 bfc1a356 3e7b9f10 24 6 30
+field 221 c021cb32 c0235c68 bdf93a21 3db02d8b 78 13 17
+field 222 beb1f110 be12e330 bff02f24 3e369926 105 19 13
+field 223 bd8e1816 c0067a23 bff95923 3e1ba524 104 12 19
+field 224 bf18bcd2 bfca3085 bfb756e2 3e350d73 60 16 20
+field 225 c0354f1c bee5eb31 c0167ee1 3d791adf 7 13 29
+field 226 c0229dac c01d9d54 bd7b1783 3e3724cb 77 14 16
+field 227 bf06447d bf7a6f6e bfd4c28d 3e876ada 65 20 19
+field 228 c01be568 bfe3fb6f bf9041b1 3d7724ae 30 11 29
+field 229 bfc78c5a c027be8f c00f851b 3e721aac 21 22 15
+field 230 bf8d1c90 bf1c5dc6 c0341928 3e81fbc4 30 25 94
+field 231 be2343ba bf2cdb31 c01a9c38 3e950430 13 5 7
+field 232 bf594859 bde55972 bf9534bd 3e28bb0b 23 21 23
+field 233 c01a2115 c0320073 bff6cc07 3d6ae288 4 114 28
+field 234 bf91ce15 bff0e2ff bf0db4ff 3e8697ba 10 26 4
+field 235 c01ec75b c032096b c0086e2a 3dfeb207 25 31 30
+field 236 bed18974 c012e00a c032ba4e 3e7b427e 5 19 17
+field 237 c0056405 bfd3103d c0278daf 3e9463f7 25 24 13
+field 238 bfd59f4d c026bf26 bf9eec00 3dc45180 15 93 17
+field 239 bfa1e25d bf942b87 bed64cec 3d523807 5 79 71
+field 240 c002ddff bff8e849 bf34591f 3db31969 117 64 14
+field 241 c00af5e9 beb4da9e c02f94fe 3d8c57f5 25 30 63
+field 242 c0039c3a c0059267 bf9d9108 3e3e387d 20 18 26
+field 243 bf2ad0ae bed4a2c7 c001574a 3e9249dd 22 4 28
+field 244 bf08fd53 c02bd03b c033ed25 3e89157d 21 18 7
+field 245 bfa86bde bfc1c292 bfcceb1d 3d3220a7 17 4 67
+field 246 bf38b494 beae9ef5 c008bad8 3d801c25 20 15 12
+field 247 bdad9f74 c035fb45 bd5957fa 3e64d452 18 10 19
+field 248 c03e006c be5c3e35 c0378209 3df96ec7 117 104 9
+field 249 bfbb06eb c0219c78 c0276a2a 3d500a11 48 31 102
+field 250 bfc93171 c0267285 bf21dd19 3e6d906f 23 18 15
+field 251 be201f35 bdc1b234 c024d3a2 3e502c1f 25 18 18
+field 252 c012461b bf620eb0 be497ba5 3e57b033 9 24 12
+field 253 c01f2d78 c02221fc bfca5ed1 3e426cf7 17 19 24
+field 254 c03ecb5c bfb1d94d bec5091c 3cde24d9 12 6 9
+field 255 c0199c97 bfef0b44 bfccb5b0 3da5fb01 29 44 10
+field 256 bf4c5162 bf72ef98 bfa7f252 3dc74ad4 11 16 30
+field 257 bfbf51a7 c004e0b1 bff6d66d 3df48782 22 7 121
+field 258 bec85ef6 bfb49973 bfc65c83 3d269dd9 26 21 7
+field 259 be7001a7 be7c7544 bf1db826 3e162511 13 30 14
+want 0 3 42c3a5d9
+want 1 2 43349cb8
+want 2 3 42a29659
+want 3 2 41bb77be
+want 4 1 42cd296c
+want 5 2 432933d9
+want 6 3 42ee53f5
+want 7 3 42cad16b
+want 8 3 40505c2c
+want 9 2 42e1e3de
+want 10 2 3c244200
+want 11 3 431bf6af
+want 12 2 4319e159
+want 13 1 42cf655c
+want 14 1 42ab9dd8
+want 15 3 43242c26
+want 16 1 41d5cae7
+want 17 3 42f76bf0
+want 18 1 42052135
+want 19 3 430adeaf
+want 20 3 42ad4615
+want 21 2 430dc9bd
+want 22 1 42fb1d21
+want 23 1 4325cf57
+want 24 3 415b0d25
+want 25 2 431905ac
+want 26 1 4197525b
+want 27 2 42b7fd18
+want 28 3 4317984b
+want 29 1 41732c66
+want 30 1 434371fc
+want 31 1 42e548be
+want 32 3 424723b5
+want 33 3 42c3f898
+want 34 1 433e986b
+want 35 3 4322ffc5
+want 36 2 432dcecf
+want 37 3 42093c69
+want 38 1 4205b032
+want 39 2 4334c977
+want 40 2 42fb7e24
+want 41 1 43301d5c
+want 42 3 424e70af
+want 43 1 42f0dfbf
+want 44 3 422bbc04
+want 45 3 433c16f6
+want 46 1 41d65204
+want 47 1 42f7ff70
+want 48 1 4304d537
+want 49 2 42b04580
+want 50 2 4343cf4f
+want 51 3 4284c7f1
+want 52 1 432740a6
+want 53 1 418fc242
+want 54 1 41f14b3e
+want 55 2 408a9834
+want 56 3 433a7eaa
+want 57 1 43317ff2
+want 58 1 423262dd
+want 59 3 433b7691
+want 60 2 429fd4bb
+want 61 3 42938dbf
+want 62 3 42f844e6
+want 63 2 42c6d4ad
+want 64 2 420870ea
+want 65 2 429b2454
+want 66 3 4225d401
+want 67 3 41ad6e26
+want 68 3 43300aa5
+want 69 2 425c0e4d
+want 70 1 423b1bec
+want 71 3 432cfc7c
+want 72 3 43283dd6
+want 73 1 4303e815
+want 74 3 4337a99d
+want 75 1 42c66970
+want 76 3 4322af77
+want 77 1 42dee33c
+want 78 1 432b6b0b
+want 79 1 42fd189a
+want 80 2 42d36f9d
+want 81 1 4329deb4
+want 82 1 422f7d75
+want 83 3 43376837
+want 84 2 422a8b1b
+want 85 3 42f5aeaf
+want 86 3 4341f14d
+want 87 3 42b932e2
+want 88 2 42e275ed
+want 89 1 4202371b
+want 90 2 42217d08
+want 91 3 433a25b8
+want 92 3 42c4cfc5
+want 93 2 428b8705
+want 94 2 42600d5e
+want 95 1 42970f7b
+want 96 1 425caf40
+want 97 1 428be3fa
+want 98 3 4049e94f
+want 99 1 424a9fb0
+want 100 3 4337b441
+want 101 2 4226e543
+want 102 1 43312b42
+want 103 2 4139c80f
+want 104 3 42f93deb
+want 105 2 4327ec67
+want 106 2 41dce0c3
+want 107 1 432bb3eb
+want 108 1 431581bd
+want 109 3 4131d621
+want 110 1 409b85d3
+want 111 2 41e21e77
+want 112 1 432b16d3
+want 113 2 4278819b
+want 114 3 432c9699
+want 115 2 42874334
+want 116 2 42da9b29
+want 117 1 432fa8b3
+want 118 2 42ba6bc3
+want 119 3 41d12c52
+want 120 1 424f450c
+want 121 2 4328d7f1
+want 122 3 434601b2
+want 123 2 4316a4b4
+want 124 1 4232e8e3
+want 125 3 43211e2b
+want 126 2 43122a27
+want 127 3 414a645b
+want 128 1 4332df78
+want 129 2 42d3ef43
+want 130 3 4144236b
+want 131 1 42e6f2b6
+want 132 3 42483a4e
+want 133 2 42ed16ec
+want 134 3 422c039c
+want 135 3 4330d4ed
+want 136 1 42f908c7
+want 137 3 41fb365e
+want 138 3 41c41f3c
+want 139 1 41da4afe
+want 140 1 433971f7
+want 141 3 4316b909
+want 142 3 43320a40
+want 143 2 41ee72fb
+want 144 3 43312d33
+want 145 1 410c8764
+want 146 1 42845328
+want 147 3 42ab6b51
+want 148 2 4320bb34
+want 149 1 42d087f5
+want 150 3 42ceb461
+want 151 1 4207589a
+want 152 2 4292ddc1
+want 153 3 432ee78e
+want 154 1 4294ced3
+want 155 2 43239558
+want 156 3 42b26992
+want 157 2 430a4b1c
+want 158 2 4141772c
+want 159 1 41496695
+want 160 3 4298522b
+want 161 1 42d3d46d
+want 162 2 42b9090f
+want 163 3 4324e50c
+want 164 3 43204084
+want 165 3 432a3dba
+want 166 1 41bd9531
+want 167 2 43261bc6
+want 168 3 42a1aef9
+want 169 2 428f663f
+want 170 1 42e64579
+want 171 2 424ea6ff
+want 172 2 42df2cb8
+want 173 1 420327dc
+want 174 2 432972fe
+want 175 2 4334a041
+want 176 3 41bd05a8
+want 177 2 4233fc5d
+want 178 1 424c06bd
+want 179 2 432f91ce
+want 180 3 42349a17
+want 181 1 42dcd784
+want 182 1 423a8101
+want 183 1 4316612b
+want 184 1 4307e947
+want 185 1 43239216
+want 186 2 42ee9a69
+want 187 2 4334916e
+want 188 1 42f08f80
+want 189 3 425a0d83
+want 190 1 4223c899
+want 191 3 429f8827
+want 192 1 429c7270
+want 193 2 42bc8090
+want 194 2 43320f89
+want 195 1 425066d7
+want 196 1 431598a6
+want 197 1 4254ecee
+want 198 1 4315aa34
+want 199 1 424ca6bd
+want 200 2 418cf222
+want 201 2 42bbc093
+want 202 3 43236298
+want 203 1 43394516
+want 204 1 43328f8b
+want 205 2 42e252ab
+want 206 2 42cebb54
+want 207 2 43060da8
+want 208 1 420431d2
+want 209 1 433f64e7
+want 210 3 423482c9
+want 211 1 42951f79
+want 212 3 432c9196
+want 213 3 42d8cd3d
+want 214 2 42859316
+want 215 2 4152d0be
+want 216 1 42e4080a
+want 217 1 4341202b
+want 218 1 43024070
+want 219 3 4205809c
+want 220 3 43273820
+want 221 1 4307d4c1
+want 222 2 43101d75
+want 223 3 431330af
+want 224 1 422b8bdf
+want 225 3 42ac2a8b
+want 226 3 4280a3a3
+want 227 1 4343ff05
+want 228 2 42a7030d
+want 229 2 413bd5d3
+want 230 2 40a9c888
+want 231 3 42aba30a
+want 232 3 41108030
+want 233 3 42f8d1e2
+want 234 3 42cd31cb
+want 235 3 42999529
+want 236 1 42a65f0a
+want 237 2 424f97b1
+want 238 1 43410de5
+want 239 1 428fe729
+want 240 2 4335a681
+want 241 3 43065cff
+want 242 1 433a1686
+want 243 3 43303d07
+want 244 1 41b981e9
+want 245 2 43409f23
+want 246 3 43157160
+want 247 2 425d90f9
+want 248 3 4148febf
+want 249 2 431ef956
+want 250 2 4340bba5
+want 251 1 431a69fb
+want 252 1 4329b55a
+want 253 2 429dfe76
+want 254 2 430ef21c
+want 255 2 42ec0060
+want 256 1 42af2aaa
+want 257 1 433f959c
+want 258 3 43344a08
+want 259 2 410acbe8
+want 256 1 42d9df01
+want 103 1 43197cd4
+want 86 1 425e018e
+want 18 2 42480000
+update
+counts 3752359 29 18 1
+sums 62216e18 31dc73c1
+want 83 2 3f186eca
+want 9 0 42480000
+want 225 0 42bc9990
+want 128 1 4239229a
+update
+counts 3932940 44 11 2
+sums e05ec93 d5c9282e
+want 119 2 430093d5
+want 2 1 43048581
+want 115 0 42fce5eb
+want 38 2 4343742e
+field 260 c02ff2c1 c02a613b bfaabe2b 3e8989a0 14 25 21
+want 260 1 4334b189
+update
+counts 3611494 33 51 3
+sums 5a0aa9c9 f7ec554
+want 150 1 428fd7e3
+want 244 0 42480000
+want 197 2 42d67fb2
+want 183 2 42a60819
+none 61
+update
+counts 4092894 30 27 4
+sums 472c8af9 f4870f0e
+want 128 2 41836ced
+want 142 1 41a0a779
+want 149 0 434250ca
+want 81 0 42480000
+update
+counts 3766118 23 40 5
+sums df6cd20b 515b7397
+want 71 2 432587bd
+want 87 2 4309c89e
+want 169 2 433c745c
+want 202 0 43257abd
+update
+counts 3745499 28 40 6
+sums cd6152e6 f0f1a4a0
+want 16 0 433e846a
+want 30 0 43307140
+want 88 0 42480000
+want 243 0 43447674
+update
+counts 4081728 34 20 7
+sums 7d9cf76f 338a7576
+want 194 2 41a83123
+want 196 1 43440f36
+want 222 1 42e58914
+want 132 2 42284be0
+field 61 be54d986 bfc2a132 bfe4db8c 3dd99ed7 18 29 22
+want 61 1 43173ffe
+update
+counts 3541284 48 37 8
+sums 8044e036 384828e8
+want 76 2 42be9825
+want 78 0 4346a9a4
+want 161 0 41f369d3
+want 237 2 3d79bce9
+update
+counts 2954416 92 30 9
+sums 1409e6b1 5b36b6b1
+want 32 0 432b9037
+want 85 2 42a05085
+want 4 0 432ee901
+want 151 1 42a5de58
+update
+counts 2949669 77 35 10
+sums 88be413c 463530de
+want 100 2 4321a1f2
+want 208 1 42480000
+want 170 1 42480000
+want 243 0 42dc03c6
+none 123
+update
+counts 3384946 46 22 11
+sums 738cbda8 9e65fb2e
+want 126 2 433b201c
+want 22 1 42a751e4
+want 95 2 424a0baa
+want 190 1 421ca490
+update
+counts 3332099 51 23 12
+sums f1a44ff daffbd51
+want 228 2 42ae4960
+want 22 1 42480000
+want 21 2 4285a27b
+want 260 2 42ced40c
+field 123 bf80b621 bfb5205f bfe04e85 3e21ae78 11 9 14
+want 123 1 4342b021
+update
+counts 3393983 59 19 13
+sums 1c5b6371 e7cf0ba0
+want 160 0 42077329
+want 166 2 42fe29ed
+want 86 0 42480000
+want 251 0 4301da09
+update
+counts 3420869 43 18 14
+sums d7400d86 350783a6
+want 22 0 42fcda17
+want 53 1 42480000
+want 75 0 4315507f
+want 168 1 4213e817
+update
+counts 3688436 45 13 15
+sums 84367235 1c5764b5
+want 87 0 4291ce51
+want 105 2 4332f60a
+want 61 0 434005ba
+want 158 1 427ef384
+update
+counts 3336698 43 21 16
+sums 62ef0d21 ac9aada5
+want 53 2 43178d22
+want 162 0 40f79063
+want 32 2 43278d43
+want 56 0 42bbcf61
+update
+counts 3280310 54 18 17
+sums a5d7a378 9b0f2903
+want 81 2 42368591
+want 146 0 432c3334
+want 218 0 42e617b2
+want 240 1 424ea14b
+field 261 c011c774 c03d9366 c0182c4f 3dd94138 120 7 4
+want 261 1 40f1fc2c
+none 126
+update
+counts 2923456 42 64 18
+sums 936bc5ae 652123bc
+want 135 1 42885b1e
+want 88 0 42ebc8d6
+want 19 1 42480000
+want 104 1 42b6310b
+update
+counts 2897686 40 61 19
+sums acaecb70 b8103709
+want 62 1 42480000
+want 187 0 42480000
+want 20 0 42f6f4bb
+want 125 2 43022192
+update
+counts 2830272 47 47 20
+sums c55940e8 49c4929
+want 151 1 4275e0b0
+want 155 2 41b3c0f9
+want 52 2 430584dc
+want 70 1 42c279e2
+update
+counts 2832204 41 59 21
+sums daae0330 431be715
+want 105 0 4335c959
+want 113 0 430ed851
+want 258 2 4261084c
+want 172 0 4305aca8
+update
+counts 2921043 39 49 22
+sums b210d567 8930de94
+want 87 2 41e557cf
+want 27 1 42480000
+want 51 0 4275c030
+want 242 2 42c250c4
+field 126 bf3fb495 bf6882c8 bf623525 3e4e0071 30 16 7
+want 126 1 433c9534
+update
+counts 2976963 36 48 23
+sums d30e6a4c f0e3c730
+want 149 1 42e7f93b
+want 251 1 42de4022
+want 108 1 43103556
+want 146 1 43088d9d
+update
+counts 2943329 40 53 24
+sums ab3abff9 9e03cbdc
+want 65 0 4172099c
+want 59 0 42f91e5f
+want 90 0 42480000
+want 101 0 4255e237
+none 113
+update
+counts 3293354 28 40 25
+sums bf600cc3 25f76373
+want 235 2 42d858db
+want 95 2 42480000
+want 213 1 4307fed4
+want 98 0 42345efd
+update
+counts 3106134 41 49 26
+sums 85740494 b0ddb887
+want 97 0 42942bae
+want 202 0 420e55c1
+want 74 2 430e7f67
+want 210 1 43207f8a
+update
+counts 2923014 38 68 27
+sums ccde252c dd1c876d
+want 124 2 432dec29
+want 154 0 41a670bd
+want 92 0 428b0b42
+want 74 1 42867a4a
+field 113 bf8f0ec5 bf92c130 bf12670f 3d4f5899 14 25 64
+want 113 1 41459f24
+update
+counts 3252022 32 35 28
+sums 5fd3ab10 4f9dc68b
+want 251 0 42329a6f
+want 60 0 42480000
+want 108 2 4175270d
+want 157 0 4304a51c
+update
+counts 3247123 30 44 29
+sums 8510a63d cd1eaa11
+want 218 0 42480000
+want 5 0 4312beb2
+want 189 2 41bf9746
+want 146 1 43315359
+update
+counts 3291456 38 20 30
+sums 7b579f77 f8e9fb4
+want 149 0 42f0e622
+want 258 0 42a17730
+want 100 0 428f0df2
+want 211 1 4339c33d
+update
+counts 3262126 31 39 31
+sums dd1b53af 58fe1a56
+want 151 1 433325f7
+want 194 2 42480000
+want 196 1 43136a20
+want 61 1 432668ce
+none 56
+update
+counts 3214378 29 40 32
+sums 88735d9d 4b674236
+want 111 1 42480000
+want 159 2 422c3992
+want 60 1 42c482d3
+want 240 1 43148ea7
+field 56 bfddd5c9 bf7d1092 be95b837 3e6e4cb2 81 8 19
+want 56 1 42135218
+update
+counts 3758776 30 8 33
+sums 58c785cd b7a978a2
+want 6 1 427141cb
+want 138 1 4151da89
+want 49 0 42480000
+want 201 2 42b3753c
+update
+counts 3703970 32 11 34
+sums 4346d636 770cdcb6
+want 100 0 4303a603
+want 21 2 432470f2
+want 218 2 41e9921b
+want 139 2 4282cef1
+update
+counts 3521192 26 13 35
+sums f52a07d0 ede03acb
+want 64 1 434704ff
+want 163 2 413aff3e
+want 37 2 429c97e0
+want 177 2 428eca51
+update
+counts 3693908 37 5 36
+sums ba07f3a5 c856a3cf
+want 186 2 42919a43
+want 229 0 42aa36f2
+want 113 1 42d4abc5
+want 241 0 424d3d0a
+update
+counts 2832137 37 62 37
+sums 59c8e182 a37f6c78
+want 215 0 3ee0cf48
+want 240 0 42943f1f
+want 253 0 425a68e0
+want 139 0 433d6f00
+field 262 bf119029 bfc7bd19 bf1f3bc5 3dde6f64 94 5 28
+want 262 1 432de0bd
+update
+counts 2866198 39 55 38
+sums 713a1f85 d8a6617e
+want 222 0 43192fa4
+want 56 2 42c71955
+want 173 0 429ba8c2
+want 110 1 4329c676
+none 16
+update
+counts 3558159 18 3 39
+sums 31eca511 1c874070
+want 209 1 420a6077
+want 33 2 41b4f123
+want 184 1 42480000
+want 178 1 42480000
+update
+counts 3482810 20 28 40
+sums a72feb8c 11b8da4f
+want 8 0 4234fe11
+want 115 1 41e68885
+want 165 0 43429972
+want 42 1 42b97f89
+update
+counts 3503381 28 20 41
+sums 554eb61a e1672260
+want 45 2 42fa5087
+want 161 2 42480000
+want 262 2 425946ff
+want 195 2 42480000
+update
+counts 3383841 27 34 42
+sums efd6fe62 536b3bdd
+want 214 0 41d54169
+want 31 1 4228f836
+want 225 2 42cbb5ee
+want 111 2 432dff4d
+field 16 bef13f30 c00d6b0c bf3bc48f 3e86a2f5 23 31 13
+want 16 1 431eda94
+update
+counts 3288986 30 19 43
+sums ea60d18f 5fb1c899
+want 76 1 41961bdb
+want 216 0 428362be
+want 137 0 43385547
+want 117 2 42da3c59
+update
+counts 3382608 23 38 44
+sums 48c25388 fcb3d71a
+want 195 0 4148c79e
+want 146 2 429b2dff
+want 71 1 430028bb
+want 229 1 41e1f42a
+update
+counts 3441619 27 25 45
+sums e4b5db6e dd5afd09
+want 138 0 42fe82a0
+want 238 1 431ee334
+want 30 2 43265bf4
+want 262 0 42a005c9
+none 203
+update
+counts 3591882 21 16 46
+sums 9ccff2bf e9d59568
+want 0 2 4238f44d
+want 178 2 42c803c8
+want 32 0 430b3cff
+want 239 1 43161f39
+update
+counts 3495900 22 25 47
+sums b123c3fc dfc13180
+want 136 2 420d9a20
+want 238 2 413e0b17
+want 38 0 40babb6b
+want 101 1 416fe27d
+field 203 c01fa28a c0280b09 c02c6dd9 3d8985c7 9 21 18
+want 203 1 42005960
+update
+counts 3169404 25 22 48
+sums eff41d8 6e46ea6
+want 124 2 433b81ea
+want 51 2 42480000
+want 229 1 41e5af21
+want 186 0 432ab267
+update
+counts 3122874 28 21 49
+sums b73e5f5b 3cf195f9
+want 140 0 41ea7509
+want 224 0 4335987b
+want 105 1 42480000
+want 22 0 4239893d
+update
+counts 3219620 26 20 50
+sums 35db1818 df36c3d7
+want 238 1 426ebbca
+want 135 1 422032e8
+want 157 2 42de7158
+want 134 1 42fae58b
+update
+counts 3598707 20 9 51
+sums e0907e78 76e03fe1
+want 13 1 4216dad6
+want 74 2 434600da
+want 57 2 42480000
+want 222 1 422cd5bf
+update
+counts 3638132 20 7 52
+sums 6b0b1dc5 eeda2bee
+want 12 0 433efbd5
+want 86 1 43332d35
+want 28 0 432dd63c
+want 102 2 42a7f5a7
+field 263 bf9e74d9 bf894b70 bedef5ad 3df8e193 17 17 16
+want 263 1 43439179
+none 158
+update
+counts 3625334 21 7 53
+sums b0ed738c 55695981
+want 210 1 4308b671
+want 177 1 42dd9362
+want 15 1 4258f78a
+want 54 2 42cd52a5
+update
+counts 3668501 23 6 54
+sums 7b1b37bc c344e07c
+want 40 0 42829075
+want 262 0 42e9ac1d
+want 88 0 4338ed52
+want 93 1 42ccf8c3
+update
+counts 3699492 17 6 55
+sums 33dff906 2c68f057
+want 107 0 3e171206
+want 107 1 42082487
+want 50 1 42b4a553
+want 77 2 42480000
+update
+counts 3759616 15 6 56
+sums 6527c502 62415125
+want 66 0 433ae829
+want 196 2 41d23264
+want 262 1 4326722a
+want 78 2 42bff2ba
+update
+counts 2313619 67 50 57
+sums c36069d9 b72ad2f6
+want 48 1 4272fba3
+want 210 1 42c027d7
+want 244 0 42abfd87
+want 165 1 4305c9ec
+field 158 c0326a40 c01d7f91 c022044a 3e484809 25 31 20
+want 158 1 42fabcad
+update
+counts 2299294 60 56 58
+sums 4ca2f5df 51014a0c
+want 93 0 42dca956
+want 176 0 42480000
+want 182 2 4339fd0b
+want 148 0 434309c0
+update
+counts 2394524 46 73 59
+sums 4ad4d2f4 a3f9a292
+want 6 0 433ef890
+want 67 1 42480000
+want 14 1 431c0305
+want 124 2 431c3b1b
+none 235
+update
+counts 2532840 55 50 60
+sums fa2a1f14 f3f4af5b
