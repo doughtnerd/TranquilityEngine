@@ -544,3 +544,73 @@ Yours: `clusters/**`, `casters/**`, `kinds/{clusters*,cluster_shadow_cull.rs}`, 
    `LIT_LIGHTMAP_POINT`; the resolve's derivatives are those of the second UVs, not the first's.
 5. Oracles: the cut against a brute-force cut a face; the null device's draw log for `clustershadows3d` and `localshadows3d`;
    zero allocation.
+
+## The kernel modules' briefs
+
+Base: the commit titled **"CM4: the briefs of the virtual maps' pages, the distance field and the kernels' texts"** or a
+descendant; "What holds for every task" stands. All three build on seam S4: `render-core/src/kernels/mod.rs`' head,
+`graph/spec/{mod,chain}.rs`, `layouts.md` section 28, and [the spike's findings](2026-12-core-frame-cm4-kernels.md) (its numbers
+are what each kernel binds, runs and keeps). **The kernels' text is generated from the TypeScript and not edited here;** a fault
+found in it is fixed in the TypeScript, its twin tests with it, and generated again: say so, Babylon's frame draws with it too.
+The schedules are ported to Rust by hand and held by vectors the TypeScript's own tests give (`native/render/testdata/`, in the
+manner of `testdata/lights`). D8b2, D8c1 and KT run side by side; `kernels/` is KT's alone, `passes/lighting/room.rs` each its
+own line.
+
+### D8b2 — the virtual shadow maps' pages (Opus; 4 days, est.). Branch `cm4/d8b2-vsm-pages`
+
+Yours: the new folder `passes/virtual_shadows/`, the host's `frame/virtualShadowRows.ts` (the record `VirtualShadows` of
+`FrameSettings`, from the tier and the World as `lights/virtualShadowRules.ts` and `vsm/rules.ts` read them today), its line of
+`room.rs`. Today's schedule is `vsm/{shadows,maps,locals,pressure,casters,pool}.ts`, driven by `babylon/virtualShadowTask.ts`.
+1. **The CPU's half in Rust:** the sun's levels with their bases and depth range (`maps.ts`), local lights' slots
+   (`locals.ts`), the level bias under pool pressure from the counters read back (`pressure.ts`), the map rows, light rows and
+   view rows. Held by vectors, each rule seen failing for a wrong answer.
+2. **Three chains:** marking (from the depth the geometry pass left, the froxels' columns too when D12a's grid is there: one
+   name, absent is absent), pages (frame entries to finish), and what the raster needs after. The parameters' slots: 0 the
+   frame's, `1 + view` a view's; up to four views. A pool or table that is new, lost with the device or made again for
+   another tier starts from its first contents, and every cached page with it.
+3. **The page raster is D8b3's.** Until it lands **no light may be shadowed by a page nothing drew**: the lights keep their
+   cascades and local maps, no mask is made, and the scan still says virtual shadow maps are not drawn; the pages run only
+   where a test asks for the record. State the seam D8b3 takes over: which buffers, which pass order, what a dirty caster is.
+4. **What moves a page:** the camera, the sun, a light (moved, resized, off, deleted), a floating-origin shift, a camera cut,
+   a resolution change. Each has a test on the schedule: which entries stay, which go.
+5. A GPU without what the texts need draws without the maps and says so by name (R171).
+6. K78's lead: a page's texel is half to one footprint, clusters cut to one. Not solved here; keep a level's texel where D8b3 can
+   ask for it, by page.
+**Oracles:** the vectors; the null device's log for one and four views, steady and moving; a steady frame that allocates nothing
+and uploads its parameters alone; the counters' path from the buffer to the bias. A kernel's result cannot be seen here: say which
+picture on the laptop will show it once D8b3 lands, and what counters it must print.
+
+### D8c1 — the distance field (Opus; 5 days, est.). Branch `cm4/d8c1-distance-field`
+
+Yours: the new folder `passes/distance_field/`, the host's `frame/distanceFieldRows.ts` (table 33 `FieldInstance`, `Mesh.field_shape`,
+the record `MeshField` and its voxels, `FrameSettings`' part of the rules), its line of `room.rs`. Today's code is
+`distanceField/{merge,mergeSchedule,atlas,instances,shapes,mergeRules}.ts`, fed by `babylon/distanceFieldFeed.ts`.
+1. **When there is a field:** as `giRules` and `mergeRules` say, for global illumination and for many lights. Until D8c2 or
+   D8c3 reads it, it is made where a test asks alone: a World pays nothing for what nothing reads.
+2. **The schedule in Rust,** held by vectors: the clipmaps' scroll, changed boxes, moving instances, the bricks' queue and its
+   budget, each instance against the bricks. Its cost grows with instances times bricks: say it for 1,000 and 20,000 instances
+   in counts of tests, and use the scene's own bounds where they save the walk. Two clipmaps never share a stale brick after a
+   floating-origin shift, a cut, a device loss.
+3. **The atlas:** which fields are resident, eviction, the uploads a frame and their budget, pages made as they fill (up to 8),
+   the page that does not exist yet as the one-voxel texture. A mesh whose field is not there is left out and counted, and the
+   merge takes it when it comes.
+4. **Instances:** meshes with a baked field (streamed files included), built-in shapes, terrain heights, HLOD proxies in place
+   of what they stand for (never both), instances' mean colour and emission for D8c3, static blocks; skinned meshes and crowds
+   as today. Rows are written when they change alone.
+5. A GPU without `texture-formats-tier1` has no field and says so by name (R171).
+6. **The trace's functions** as a chunk D8c2, D8c3 and a debug view will read: from the generated text, not a copy.
+**Oracles:** the vectors; the merge kernel in the test evaluator if it can run it, against `mergeRules.ts`' distance in a small
+scene (else say why not); the null device's log; zero allocation and no dispatch in a still frame (today's 288 bytes). The
+fixture is `gi3d` (K90 stands open against it).
+
+### KT — the kernels' texts beside the page (Sonnet; 1 day, est.). Branch `cm4/kt-kernel-texts`
+
+Yours: `render-core/src/kernels/` with its generator and test, `native/render/build.mjs`, and the host's loading of the file. The
+four modules' texts are about 400 KB, 79 KB compressed, and a kind that names a constant links them all into the wasm of every
+game. They become files beside the wasm, one a module, loaded when a World first asks for the module (its record or its table),
+handed to the core once, by the page and by the worker alike; exported games and the editor ship them; the hash check covers
+them. Until a text is there the module is as a pipeline that still compiles: its passes are left out whole, nothing waits. A file
+that does not load is said by name, and the module is off. The null device and `cargo test` keep reading the texts from the
+source. D8b2 and D8c1 name `Kernel` constants while you work: their interface (`Kernel`, `spec`, `Tier`, `Buffer`) does not
+change. **Oracles:** the wasm's size with a module named, before and after; a frame before, during and after the load; a refused
+load; a device loss after it.
