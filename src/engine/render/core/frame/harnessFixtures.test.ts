@@ -385,6 +385,21 @@ describe("lodfade3d: two crossfades held part-way", () => {
     expect(f.refused()).toEqual([]);
   }, 120_000);
 
+  it("holds them where the pipelines come late, as a GPU makes them: the cells and their proxies wait for theirs, and no fade starts before all of them draw", async () => {
+    const f = (fixture = await new Fixture().start("lodfade3d", { tier: "Fading", files: await lodfadeBuild() }));
+    // two seconds of frames in which the core has a pipeline to make (the script waits one second for nothing to move)
+    const read = f.host.diagnostics.bind(f.host);
+    let making = 120;
+    const late = vi.spyOn(f.host, "diagnostics").mockImplementation(() => Object.assign(read(), making > 0 ? { pipelinesSettled: false } : {}));
+    for (; making > 0; making--) await f.frames();
+    late.mockRestore();
+    const group = f.node("fading").getComponent(LODGroup)!;
+    await f.until(() => group.currentLevel === 0 && WorldPartition.stats.hlodDrawn === 2);
+    await f.frames(10 + (Time.frameCount % 2));
+    expect(listed(f)).toEqual(["cell 0.5", "cell whole", "coarse level 1 whole", "fading level 0 -0.375", "fading level 1 0.375", "fine level 0 whole", "proxy -0.5", "proxy whole"]);
+    expect([WorldPartition.stats.active, WorldPartition.stats.loading]).toEqual([2, 0]);
+  }, 120_000);
+
   it("fades nothing on the harness's own tiers, which is why the fixture's entry names its own", async () => {
     const f = (fixture = await new Fixture().start("lodfade3d", { tier: "HarnessShadows", files: await lodfadeBuild() }));
     const group = f.node("fading").getComponent(LODGroup)!;
