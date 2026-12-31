@@ -66,6 +66,8 @@ export const PASS_NAMES: ReadonlyMap<number, string> = new Map<number, string>([
   [PASS_NAME_DECALS, "decals"],
   [PASS_NAME_AMBIENT_OCCLUSION, "ambientOcclusion"],
   [PASS_NAME_CONTACT_SHADOWS, "contactShadows"],
+  // the next id: the layout's next revision gives it its constant (`render-core/src/passes/froxels`, `PASS_NAME`)
+  [PASS_NAME_CONTACT_SHADOWS + 1, "volumetricFog"],
 ]);
 
 /** The name of pass name id `id`: a fixed or kind pass's, a shadow map's `shadow<i>`, else `pass <id>`. */
