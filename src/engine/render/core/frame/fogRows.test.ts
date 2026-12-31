@@ -273,11 +273,9 @@ describe("the World's fog volumes in the core's table (task D12a)", () => {
   });
 
   it("go with their World", () => {
-    for (let i = 0; i < 40; i++) volume({}, [i, 0, 0]);
+    for (let i = 0; i < 400; i++) volume({}, [i, 0, 0]);
     frame();
-    frame();
-    frame();
-    expect(rows().size).toBe(40);
+    expect(rows().size).toBe(400); // all of them in their first frame: a cut to a World of fog shows it whole
     surface.releaseWorld();
     const next = new World("runtime", {}, { name: "next" });
     surface.sync(next);
