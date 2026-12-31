@@ -6,7 +6,7 @@
 @group(3) @binding(16) var screen_light: texture_2d_array<f32>;
 @group(3) @binding(17) var screen_bits: texture_2d_array<u32>;
 
-// A BLENDED SURFACE takes neither the occlusion nor the contact shadows, as on Babylon's frame: both are of the opaque
+// A BLENDED SURFACE takes none of the occlusion, the contact shadows and the planar mirrors: all are of the opaque
 // surface behind it, the only one the depth and the normals they are made from hold.
 
 // How much of the light from everywhere reaches `p` (`lighting.screen_shadow.x`); 1: all of it. It darkens the indirect
@@ -79,7 +79,15 @@ fn screen_radiance(p: LitPoint, otherwise: vec3f) -> vec3f {
     return otherwise;
 }
 
-// The planar probe's reflection over `otherwise` (`lighting.screen_other.x`).
+// The planar mirror's reflection over `otherwise` (`lighting.screen_other.x`; `planar/mirror.wgsl` makes it): its light
+// times its weight, and its weight, 0 where no mirror answers. A blended surface keeps `otherwise`, its probes and the
+// environment: the mirror at its pixel is the opaque surface's behind it.
 fn planar_reflection(p: LitPoint, otherwise: vec3f) -> vec3f {
+#ifndef BLENDED
+    if (lighting.screen_other.x >= 0) {
+        let mirrored = textureLoad(screen_light, pixel_of(p), lighting.screen_other.x, 0);
+        return otherwise * (1.0 - mirrored.w) + mirrored.xyz;
+    }
+#endif
     return otherwise;
 }

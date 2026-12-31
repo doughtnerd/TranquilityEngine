@@ -478,6 +478,7 @@ pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
 struct Columns<'a> {
     pass_kind: &'a [u8],
     pass_view: &'a [u16],
+    view_kind: &'a [u8],
     view_targets: &'a [u16],
     view_rect: &'a [[f32; 4]],
     view_projection: &'a [[f32; 16]],
@@ -524,6 +525,7 @@ fn columns(rows: &Rows) -> Columns<'_> {
         Columns {
             pass_kind: &passes.column(Pass::kind)[..pass_rows],
             pass_view: &passes.column(Pass::view)[..pass_rows],
+            view_kind: &views.column(View::kind)[..view_rows],
             view_targets: &views.column(View::geometry_targets)[..view_rows],
             view_rect: &views.column(View::rect)[..view_rows],
             view_projection: &views.column(View::view_projection)[..view_rows],
@@ -968,6 +970,10 @@ fn plan_draws<K: Kinds>(
             || state.view_draws.len() == state.view_draws.capacity()
             || (view + 1) * UNIFORM_STRIDE as usize > state.views.len()
         {
+            continue;
+        }
+        // (a mirror's picture there is no set for would cover the cameras')
+        if c.view_kind[view] == MIRROR_KIND && own.of(view as u32) == 0 {
             continue;
         }
         let Some(rect) = view_pixels(c.view_rect[view], size) else {
@@ -1976,9 +1982,9 @@ const SET_RESOURCES: usize = 21 + super::froxels::SET_TEXTURES;
 
 /// The own-target sets a frame has at most (task V1b): own set `k` is the graph's view `k` (its passes are declared
 /// in it, [`OwnTargets::view`]), so as many as the graph has views beside the frame's own (`graph::MAX_VIEWS`, 16),
-/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 300)
+/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 308)
 /// beside the shared set, the shadow maps' names (`graph::names::SHADOW_FORMATS`), the lighting
-/// group's (`lighting::POOL_TEXTURES`), the environment's, and the kernel modules' and the captures'
+/// group's (`lighting::POOL_TEXTURES`), the environment's, and the kernel modules', the captures' and the mirrors'
 /// (`lighting::KERNEL_TEXTURES`): six.
 /// (The graph's own room for a frame's resources, `graph::MAX_RESOURCES`, was that same 64 until CM3's seam S0b widened
 /// it to 256, and CM4 to 512, for the buffers the GPU-driven passes add; it no longer bounds the sets, and every set's
@@ -2003,6 +2009,9 @@ const RULE_VIEWS: usize = crate::cull::MAX_VIEWS as usize;
 pub(super) const CANVAS_KINDS: [u8; 3] = [0, 2, 3];
 /// `VIEW_KIND_PROBE`: a face of a reflection probe's picture (`passes/captures`), of which a frame has one.
 const PROBE_KIND: u8 = 4;
+/// `VIEW_KIND_TEXTURE`: a view drawn into a texture of its own size; of a core frame, what a mirror shows
+/// (`passes/planar`).
+pub(super) const MIRROR_KIND: u8 = 1;
 
 /// The rule's answer for a frame ([`own_targets`]): each view row's set (0: the surface's shared targets; `k` in
 /// `1..=MAX_OWN`: own set `k`) and each own set's size in pixels. Own set `k`'s targets are the shared names
@@ -2013,6 +2022,8 @@ pub(super) struct OwnTargets {
     set: [u8; RULE_VIEWS],
     size: [[u32; 2]; MAX_OWN],
     count: u8,
+    /// The sets of the cameras, the first ones: those after them are the mirrors', then a probe's face.
+    cameras: u8,
     /// The set of a probe's face, the last one; 0: the frame draws none.
     face: u8,
 }
@@ -2023,6 +2034,7 @@ impl Default for OwnTargets {
             set: [0; RULE_VIEWS],
             size: [[0; 2]; MAX_OWN],
             count: 0,
+            cameras: 0,
             face: 0,
         }
     }
@@ -2047,9 +2059,15 @@ impl OwnTargets {
         self.size[k - 1]
     }
 
-    /// Whether own set `k` is a probe's face: light to be copied, that is not tone-mapped and that nothing presents.
+    /// Whether own set `k` is a probe's face or a mirror's picture: light to be copied, that is not tone-mapped and that
+    /// nothing presents.
     pub fn is_face(&self, k: usize) -> bool {
-        k != 0 && k == usize::from(self.face)
+        k > usize::from(self.cameras)
+    }
+
+    /// Whether own set `k` is what a mirror shows (`passes/planar`).
+    pub fn is_mirror(&self, k: usize) -> bool {
+        self.is_face(k) && k != usize::from(self.face)
     }
 
     /// The graph's view own set `k` is (`PassBuilder::view`, `PassBuilder::access_view`): `k`.
@@ -2078,6 +2096,9 @@ fn overlap(a: [u32; 4], b: [u32; 4]) -> bool {
 ///
 /// **A probe's face** (the first view of [`PROBE_KIND`]; task D13b) has a set of `sides`, the view's own size, whatever
 /// is on the canvas: the last set, so that the cameras' keep their numbers, and theirs are one fewer in that frame.
+///
+/// **A mirror's picture** (each view of [`MIRROR_KIND`]; task D13c) has a set of its view's own size too, after the
+/// cameras' and before the face's, while there is one left: the host asks for no more mirrors than there are.
 pub(super) fn own_sets(kinds: &[u8], rects: &[[f32; 4]], sides: &[[u32; 2]], size: [u32; 2]) -> OwnTargets {
     let mut out = OwnTargets::default();
     let mut seen = [[0u32; 4]; RULE_VIEWS];
@@ -2102,6 +2123,14 @@ pub(super) fn own_sets(kinds: &[u8], rects: &[[f32; 4]], sides: &[[u32; 2]], siz
         }
         seen[seen_count] = rect;
         seen_count += 1;
+    }
+    out.cameras = out.count;
+    for row in (0..rows).filter(|&row| kinds[row] == MIRROR_KIND && !sides[row].contains(&0)) {
+        if out.count() < most {
+            out.size[out.count()] = sides[row];
+            out.count += 1;
+            out.set[row] = out.count;
+        }
     }
     if let Some(row) = face {
         out.size[out.count()] = sides[row];
@@ -2135,7 +2164,7 @@ pub(super) fn own_targets(frame: &FrameContext, size: [u32; 2]) -> OwnTargets {
 
 #[cfg(test)]
 mod own_target_tests {
-    use super::{OwnTargets, MAX_OWN, PROBE_KIND, SET_RESOURCES};
+    use super::{OwnTargets, MAX_OWN, MIRROR_KIND, PROBE_KIND, SET_RESOURCES};
     use alloc::{vec, vec::Vec};
 
     const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
@@ -2202,7 +2231,7 @@ mod own_target_tests {
     fn only_canvas_views_count_and_past_the_sets_a_view_shares() {
         // a render texture's view (1) over the camera is no canvas view; a scene view (2) and a preview (3) are
         let t = own_sets(&[0, 1, 2, 3], &[WHOLE; 4], [640, 360]);
-        assert_eq!(sets(&t, 4), [0, 0, 1, 2]);
+        assert_eq!(sets(&t, 4), [0, 3, 1, 2]);
         // a view with no pixel is no view
         let t = own_sets(
             &[0, 0, 0],
@@ -2230,6 +2259,20 @@ mod own_target_tests {
         // more cameras over one another than there are sets: the face still has its own
         let mut kinds = [0; MAX_OWN + 2];
         kinds[MAX_OWN + 1] = PROBE_KIND;
+        let t = own_sets(&kinds, &[WHOLE; MAX_OWN + 2], [64, 64]);
+        let mut want: Vec<usize> = (0..MAX_OWN).collect();
+        want.extend([0, MAX_OWN]);
+        assert_eq!(sets(&t, MAX_OWN as u32 + 2), want);
+        // mirrors stand between them, each of its own size, and take what is left
+        let sides = [[640, 360], [320, 180], [128, 128], [160, 90], [640, 360]];
+        let kinds = [0, MIRROR_KIND, PROBE_KIND, MIRROR_KIND, 0];
+        let t = super::own_sets(&kinds, &[WHOLE; 5], &sides, [640, 360]);
+        assert_eq!(sets(&t, 5), [0, 2, 4, 3, 1]);
+        assert_eq!([2, 3, 4].map(|k| t.size(k)), [[320, 180], [160, 90], [128, 128]]);
+        assert_eq!([0, 1, 2, 3, 4].map(|k| t.is_face(k)), [false, false, true, true, true]);
+        assert_eq!([0, 1, 2, 3, 4].map(|k| t.is_mirror(k)), [false, false, true, true, false]);
+        let mut kinds = [MIRROR_KIND; MAX_OWN + 2];
+        (kinds[0], kinds[MAX_OWN + 1]) = (0, PROBE_KIND);
         let t = own_sets(&kinds, &[WHOLE; MAX_OWN + 2], [64, 64]);
         let mut want: Vec<usize> = (0..MAX_OWN).collect();
         want.extend([0, MAX_OWN]);
