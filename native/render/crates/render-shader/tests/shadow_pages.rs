@@ -22,7 +22,10 @@ const MASKS: &str = include_str!("../../../shaders/virtual_shadows/masks.wgsl");
 const PAGE: i64 = 128;
 /// The pools' columns of these tests.
 const COLUMNS: [u32; 2] = [64, 16];
+/// `entry_flags`: a page that has a place, one that may be read, one drawn while finer clusters were still to come.
+const ALLOCATED: u32 = 0x10000;
 const READABLE: u32 = 0x30000;
+const COARSE: u32 = 0x400000;
 const NONE: u32 = 0xffff;
 
 // --- The text --------------------------------------------------------------------------------------------------------
@@ -122,12 +125,15 @@ impl Pool {
             second = (self.entries.len() - 1) as u32;
         }
         self.held[0].push(held);
-        self.table[entry] = [READABLE | page, second];
+        // (a page with coarse clusters is read until they have come: it is cleared then, and drawn again)
+        let coarse = if dice > 0.8 { COARSE } else { 0 };
+        self.table[entry] = [READABLE | coarse | page, second];
     }
 
-    /// A page of `entry` that was cleared and not drawn: it has a place, and may not be read.
+    /// A page of `entry` that was cleared and not drawn, for want of room or because finer clusters came (K78): it has a
+    /// place, and may not be read.
     fn give_empty(&mut self, entry: usize, held: Held) {
-        self.table[entry] = [0x20000 | self.held[0].len() as u32, NONE];
+        self.table[entry] = [ALLOCATED | self.held[0].len() as u32, NONE];
         self.held[0].push(Held { whole: false, ..held });
     }
 }

@@ -41,9 +41,11 @@ const GEOMETRY_ALL: u64 = 0x4995_f789_bcaa_961d;
 /// through `lighting/clouds.wgsl`; the BRDF table is at level 1. No geometry text moved.
 /// Task D9b pinned both again: the bodies of `lighting/area.wgsl` and `lighting/cookies.wgsl`, and the two lines of
 /// `lighting/lights.wgsl` that ask the first how an area light reaches a point.
-const COLOUR_ALL: u64 = 0x3922_1837_ddbe_a8a5;
+/// Task D8b3b pinned both again: `lighting/page_pools.wgsl` and `lighting/pages.wgsl` are chunks of the colour pass, and
+/// `lighting/screen.wgsl` and `lighting/lights.wgsl` read the virtual shadow maps' masks and pages. No geometry text moved.
+const COLOUR_ALL: u64 = 0x8808_bbc9_5284_2cb5;
 /// The geometry and colour texts of [`code_variants`] with [`SCENE_CODE`] placed, in that order.
-const SCENE_WITH_CODE: u64 = 0xe4a9_b276_e13e_1473;
+const SCENE_WITH_CODE: u64 = 0x13f6_809c_a19c_b1b9;
 /// Both casters' texts, the cascades' first, for every set of their names, each after its set (2 bytes, LE).
 ///
 /// Task D9s of milestone CM4 pinned this and [`CASTERS_WITH_CODE`] again (from `0xe1b4_68c4_2910_dc7d` and

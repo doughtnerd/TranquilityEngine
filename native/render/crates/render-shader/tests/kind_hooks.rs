@@ -68,7 +68,7 @@ const COLOUR_DIGEST: u64 = 0xc562_5136_28c5_d71d;
 /// and never are for a change that adds slots: they show that no line of code moved.
 const GEOMETRY_CODE_DIGEST: u64 = 0xc3f2_dbb8_98a7_e505;
 /// The same for the colour texts.
-const COLOUR_CODE_DIGEST: u64 = 0x6ca8_6296_e12d_a915;
+const COLOUR_CODE_DIGEST: u64 = 0x7585_b8e8_ee21_ee15;
 
 fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
     let mut bytes = Vec::new();
