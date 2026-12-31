@@ -5915,3 +5915,43 @@ the sums when the crate compiles; `MAX_OWN` stays six.
 **The tests** (`render-core/tests`): `pass_chain.rs`, `pass_spec_needs.rs`, `pass_spec_starts.rs`, `kernels.rs` (every kernel
 composed, compiled and run on the null device; the virtual maps' marking to finish for two cameras in one pass). The null
 device runs no shader: what a kernel works out is held by the TypeScript's twins and by a GPU.
+
+### The virtual shadow maps' pages (task D8b2)
+
+`passes/virtual_shadows/` runs the kernels `vsm.*` up to `finish`, and `min_max`, from the record
+[`VirtualShadows`](#record-29-virtualshadows). **No light reads a page yet**: nothing draws them until task D8b3, and
+`frame/virtualShadowRows.ts`, which writes the record, is registered by nothing until then.
+
+| Chain | Kernels, in order | Runs | Uploads |
+|---|---|---|---|
+| `vsm.marking.<tier>` | `mark`; `mark_froxels` with volumetric fog | A view each, four at most | `vsm.maps`, `vsm.lights` (the words that changed), `vsm.params` |
+| `vsm.pages.<tier>` | `frame_entries` to `finish` | Once a frame | None; reads `vsm.counters` back |
+| `vsm.min_max.<tier>` | `min_max` | Once a frame, when something made both pools | `vsm.project`'s pool widths, once |
+
+**The parameters.** `vsm.params` slot 0 is the frame's; slot `1 + v` the `v`th view's, whose light rows are `16 v` on, whose
+tile masks are the 2 MB at `(1 + v) * 2 MB` of `vsm.tile_masks`, and whose rows run from the top of its targets: its y ray and
+its lights' rectangles are the TypeScript's turned over. Light rows 64 to 79 are the frame's lights.
+
+**The rows** (`vsm.maps`): 14 levels of the sun, the finest first, then 96 of the local lights, one a spot light, six a point
+light. A row's flags hold for one frame:
+
+| What happened | The sun's rows | A local light's |
+|---|---|---|
+| Nothing; another resolution | `LIVE` | `LIVE` |
+| The camera moved, or cut | `SCROLLED` where the level's window moved a page | `LIVE` while a view gives it a slot |
+| The sun turned | `INVALIDATE` on one level at most, the one furthest past its band; on all past 1 degree in a frame | `LIVE` |
+| The light moved, turned, was resized | | `INVALIDATE` |
+| Off, deleted, out of every view's slots | `RELEASE`, then nothing | `RELEASE`, then nothing |
+| The render origin moved | `LIVE`; `INVALIDATE` past 4,096 m from the level's anchor | `LIVE` |
+| The pages did not run the frame before; more casters moved than there is room to say | `INVALIDATE` | `INVALIDATE` |
+
+**A tier's buffers are its own**, by the chains' names, so another tier starts from first contents. So do a new device, and a
+frame after one that did not ask. The schedule forgets with them (`is_new` of `vsm.page_table`).
+
+**The counters** are never cleared by the CPU: what a frame counted is what they grew by. Eight frames in a row that failed
+more than a hundredth of the pages asked for add half a level to both biases, two at most; 120 without a failure take a
+quarter back.
+
+**The tests**: `testdata/virtual_shadows/` (the TypeScript's words over 120 frames, written by
+`npx vitest run --config native/render/testdata/virtual_shadows/vitest.config.mts` with `MYCO_WRITE_VECTORS=1`),
+`passes/virtual_shadows/{vectors,what_moves}.rs`, `tests/kinds_virtual_shadows.rs`.

@@ -342,6 +342,15 @@ fn a_view_is_a_marking_and_a_frame_is_one_run_of_the_pages() {
     assert_eq!(marking.dispatches.iter().map(|it| (it.groups, it.offsets[0])).collect::<Vec<_>>(), [([80, 45, 1], 512)]);
     // its kernels once each, and what arms a list before each it sizes; nothing moved, so no box is looked at
     assert_eq!(pages.dispatches.len(), PAGES_KERNELS);
+    let kernel = |it: &render_null::DispatchRecord| {
+        let label = &world.scene.device.inner.compute_pipeline(it.pipeline).unwrap().label;
+        label.split('/').next().unwrap().trim_start_matches("vsm.").to_string()
+    };
+    // `render/vsm/shadows.ts`: `encodeFrame`, then `encodeView`
+    let order = "frame_entries coarse reset view_entries age_count age_prefix age_scatter arm allocate arm render_count \
+        render_prefix render_scatter arm compose arm cull arm cull_movers bin_prefix arm bin_scatter finish";
+    let order: Vec<_> = order.split_whitespace().collect();
+    assert_eq!(pages.dispatches.iter().map(kernel).collect::<Vec<_>>(), order);
     assert!(pages.dispatches.iter().all(|it| it.offsets[0] == 0), "all of the frame's slot");
     let sized: Vec<u64> = pages.dispatches.iter().filter_map(|it| it.indirect.map(|(_, at)| at)).collect();
     assert_eq!(sized, [4, 36, 36, 68, 260, 292, 164]);
@@ -558,6 +567,9 @@ fn another_tier_has_pages_of_its_own_from_the_start() {
         assert!(begins(&world, &frame), "tier {tier}");
         assert_eq!(world.param(&frame, 0, params::STATIC_PAGES), now);
         assert_ne!(now, pages);
+        // every word of the rows, whatever the tier before was sent
+        let whole = |(name, at, bytes): &(String, u64, usize)| name == "maps" && *at == 0 && *bytes > (LEVELS + 6) * ROW;
+        assert!(world.sent(&frame).iter().any(whole), "tier {tier}: {:?}", world.sent(&frame));
         pages = now;
         let frame = world.frame();
         assert!(!begins(&world, &frame), "tier {tier}: once");
@@ -574,6 +586,22 @@ fn a_frame_that_did_not_ask_ends_the_pages() {
     world.ask(1);
     let frame = world.until(|frame| frame.has(PAGES));
     assert!(begins(&world, &frame));
+}
+
+/// The pages are kept through a frame whose passes did not run, and the flags it would have taken are lost with it.
+#[test]
+fn after_a_frame_the_device_refused_every_page_is_drawn_again() {
+    let mut world = World::settled(&[WHOLE]);
+    world.scene.begin();
+    world.scene.host.plan();
+    world.scene.device.refuse_writes = true;
+    assert_eq!(world.scene.execute(&mut world.kinds), Status::Device);
+    world.scene.device.refuse_writes = false;
+    let frame = world.frame();
+    assert!(frame.has(PAGES) && !frame.made_vsm().iter().any(|label| label.ends_with("page_table")), "the same pages");
+    assert_eq!(world.flags(&frame, 0), Some(map_flags::LIVE | map_flags::INVALIDATE));
+    let frame = world.frame();
+    assert_eq!(world.flags(&frame, 0), Some(map_flags::LIVE));
 }
 
 #[test]

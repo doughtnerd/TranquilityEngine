@@ -9,10 +9,10 @@ use alloc::vec::Vec;
 use super::locals::{InLine, Light};
 use super::maps::{ROW, SUN_LEVELS_MOST};
 use super::page_math::Pose;
-use super::rows::{Casters, Settings, SLOT};
+use super::rows::{Casters, Settings, LIGHT, SLOT};
 use super::schedule::{Input, Schedule, View};
 use super::vectors::record;
-use crate::kernels::vsm::layout::{counters, map, map_flags, params};
+use crate::kernels::vsm::layout::{counters, light, map, map_flags, params, NONE};
 use crate::passes::kinds::screen_pass::Lens;
 
 const KEPT: u32 = map_flags::LIVE;
@@ -370,9 +370,35 @@ fn a_pool_that_stays_full_makes_the_next_frames_ask_for_coarser_pages() {
     count(&mut frames, 8, 100);
     let raised = bias(&mut frames);
     assert!(raised[2] > 0.0 && raised == [raised[2]; 3], "{raised:?}");
+    // what they counted of the frames before is not this frame's: two seconds without a failure ease it
+    for frame in 9..9 + 120 {
+        count(&mut frames, frame, 0);
+    }
+    assert!(bias(&mut frames)[2] < raised[2]);
     // the pages are new: what the old ones counted is nothing to them
     let settings = frames.settings;
-    frames.schedule.reset(&settings, 20);
-    count(&mut frames, 19, 100);
+    frames.schedule.reset(&settings, 200);
+    count(&mut frames, 199, 100);
     assert_eq!(bias(&mut frames), [0.0; 3]);
+}
+
+#[test]
+fn a_view_keeps_its_slots_wherever_it_stands_among_the_views() {
+    let mut frames = Frames::settled();
+    frames.views = vec![camera(1, [0.3, 1.7, 0.2], [640, 720]), camera(2, [0.3, 1.7, 100.0], [640, 720])];
+    let maps = |frames: &Frames, place: usize| {
+        let rows = frames.schedule.light_words().chunks_exact(LIGHT).skip(place * 16).take(2);
+        rows.map(|row| row[light::FIRST_MAP as usize]).collect::<Vec<_>>()
+    };
+    frames.flags();
+    let spot = SUN_LEVELS_MOST as u32;
+    assert_eq!((maps(&frames, 0), maps(&frames, 1)), (vec![spot, spot + 1], vec![NONE, NONE]));
+    // the first slot's light goes: the other stays in the second, which is its place in the mask
+    frames.lights.remove(0);
+    frames.flags();
+    assert_eq!(maps(&frames, 0), [NONE, spot + 1]);
+    // the host draws the other view first now
+    frames.views.reverse();
+    frames.flags();
+    assert_eq!((maps(&frames, 0), maps(&frames, 1)), (vec![NONE, NONE], vec![NONE, spot + 1]));
 }
