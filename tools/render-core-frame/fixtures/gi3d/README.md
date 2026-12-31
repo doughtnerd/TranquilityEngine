@@ -20,6 +20,12 @@ the walls, red at the left, green at the right; on `GIGather` the walls in the b
 zero: the world's probes are traced in turns, and the gather and the lights are sampled at random and blended over
 frames. Read each change beside its floor, never against the colour set's tolerance.
 
+How much the settled picture flickers, which no two captures show (register K114):
+
+```sh
+node tools/render-core-frame/flicker.mjs --build test-results/gi3d-export --tier GIGather --gi high --reflections high --environment 1 --turn 20 --region ball=740,320,862,436 --region wall-top=418,185,862,215
+```
+
 | Tier | What it has |
 |---|---|
 | `GI` (the fixture's default) | `globalIllumination` low: the distance field, the world's lighting and its probes; no TAA |

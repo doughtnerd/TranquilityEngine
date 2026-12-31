@@ -2865,3 +2865,28 @@ their own entries above.
   still picture is a test now, in TypeScript and on the kernel's own WGSL. The price is lag in penumbrae (`NOISE_REACH` in
   `manyLights/denoise.ts` says what a shorter one costs). On the laptop: the walls with many lights on, off and on again; thin things
   before a bright wall; a light switched off and one that moves.
+- **The laptop at `f6de8bb05` (2026-12-31).** What the last merges were to show, seen:
+  - **Global illumination (`gi3d`, `GIGather`):** the dark patches round the ball are gone (K105), the walls are smooth (K107), GI and
+    the reflections come back after a switch (K106). Flicker is some 30 times less over the whole picture. What is left is K114.
+  - **A correction: only the level `medium` has been measured.** `Graphics.globalIllumination` and its like switch what the tier has on
+    and off; `"high"` given to one means "on", so runs taken for `high` were `medium` once more, and "reflections off" had them on. `high`,
+    with its adaptive probes, is still to be seen. `tools/render-core-frame/flicker.mjs` takes the measurement now: it writes the level into the
+    served tier and stops when the tier in use says another.
+  - **Compile times (K111):** the Harbour 80.4 s to 28.8 s for 115 pipelines, Night City 24.9 s to 8.7 s. Babylon: 9.2 s and 2.6 s. What is
+    left is the colour modules, some 5.5 s each: the cascades' and the area shapes' two copies are next, or leaving out light kinds a World has not.
+  - **Night City's signs (K112) and `sky3d`'s clouds (K109) match.** The domes in Night City are its steam volumes, by design.
+  - The Harbour's arcade screen draws the fallback: a render texture used as a material's texture is not drawn by the core before task F27.
+  - `shadows3d` and `localshadows3d`: every shadow map equals the scene worked out on the CPU, in all ten captures. `clusters3d` and
+    `clustershadows3d` ran with their maps above the noise floor; to be read. The laptop went offline during `terrain3d`, `crowds3d`, `skinned3d`,
+    `volumetric3d`, `lightrig3d` and `lodfade3d`: to be run again.
+- **D8b3b merged (2026-12-31): the lights read the virtual shadow maps. Switched off until the laptop has seen it.** Screen masks for a
+  sun and 16 lights a view; a lookup of the pages for what no mask holds. The switch is `virtualShadowRows` in `frame/parts.ts`.
+  - Checks on the merge: 1,952 Vitest, 2,460 Rust tests in the workspace, the harness's 585, every shader module through Chromium's Tint, three typechecks.
+  - Memory: `Medium` with one sun takes more than cascades did (24 MiB of pools for 8 saved), beside an 18.6 MB page table and the masks.
+    `Ultra` saves 256 MiB a cascaded sun for 160 of pools. The page table is the same on every tier: a smaller one on `Medium` is worth a look.
+  - Unlike Unreal: 16 slots a view; captures read whatever pages are there; grass casts none into the pages, and an error says so.
+  - Laptop, first with it off: `clusters3d`, `shadows3d`, `localshadows3d`, `terrain3d`, `crowds3d`, `lights3d`, `volumetric3d`, `probes3d`,
+    `planar3d` unchanged. Then on, `--tier High`: K78's ridge, no cascade draws once settled, no pair dropped, the pool's pressure steady.
+- **Two tools for moving pictures (2026-12-31).** `tools/render-core-frame/flicker.mjs` counts what flickers in a picture that should
+  stand still (K114's gate); `record.mjs` plays the by-eye views (`views.mjs`) and writes videos and pictures of them for the owner.
+  Neither has run on a GPU yet; the views are played on a World without a picture in `views.test.mjs`.

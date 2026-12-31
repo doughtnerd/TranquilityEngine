@@ -1,0 +1,72 @@
+// The moving pictures a person judges, for record.mjs: what CM3's exit asks to be looked at
+// (docs/plans/2026-12-core-frame-cm3-exit-gpu-run.md section 4), and what is left of the global illumination's flicker
+// (register K114). A view: `project`, the fixture it is of; `o`, what it opens with (open.mjs `openExport`); `settle` and
+// `seconds`, how long it stands before and is recorded; `says`, what to look for; `stills`, the seconds a picture is
+// taken at; and `play(M, at, s, hold)`, run in the page before every frame (sent as its text: no outer name): `M` the public
+// API, `at` the seconds since the start, `s` an object it may keep things in, `hold(node, [x, y, z])` which moves a node
+// that far from where the scene has it.
+const gather = { tier: "GIGather", environment: 1 };
+
+export const VIEWS = Object.freeze({
+  "gi-still": { project: "gi3d", o: gather, settle: 20, seconds: 8, stills: [0, 4], says: "nothing moves: no sparks in the ball, no spot coming and going at the top of the back wall", play: () => {} },
+  "gi-still-high": { project: "gi3d", o: { ...gather, gi: "high", reflections: "high" }, settle: 20, seconds: 8, stills: [0, 4], says: "the same at the high level", play: () => {} },
+  "gi-turn": {
+    project: "gi3d", o: gather, settle: 20, seconds: 9, stills: [2, 3.1, 8.5],
+    says: "the camera slides right for 3 s and stops: no trails, and no dark frame round the ball after the stop",
+    play: (M, at, s, hold) => hold(M.SceneManager.activeScene.find("camera"), [Math.min(at, 3) * 0.4, 0, 0]),
+  },
+  "lod-paused": {
+    project: "lodfade3d", o: {}, settle: 5, seconds: 8, stills: [2.15, 7],
+    says: "the clock stands still, the middle ball changes detail every 2 s: a short dissolve each time, never stuck half-way, no pop, no hole, its shadow with it (K60, K68)",
+    play: (M, at, s) => {
+      if (!s.group) for (const c of M.GameObject.findObjectsOfType(M.getComponentClass("fixture.HoldFades"))) c.enabled = false;
+      s.group ??= M.SceneManager.activeScene.find("fading").getComponent(M.LODGroup);
+      M.Time.timeScale = 0;
+      s.group.fadeDuration = 0.3;
+      s.group.forceLevel = Math.floor(at / 2) % 2;
+    },
+  },
+  "lod-double-speed": {
+    project: "lodfade3d", o: {}, settle: 5, seconds: 8, stills: [2.15],
+    says: "the same with the clock at twice its speed: the dissolves take as long as before (K68)",
+    play: (M, at, s) => {
+      if (!s.group) for (const c of M.GameObject.findObjectsOfType(M.getComponentClass("fixture.HoldFades"))) c.enabled = false;
+      s.group ??= M.SceneManager.activeScene.find("fading").getComponent(M.LODGroup);
+      M.Time.timeScale = 2;
+      s.group.fadeDuration = 0.3;
+      s.group.forceLevel = Math.floor(at / 2) % 2;
+    },
+  },
+  "clusters-appear": {
+    project: "clusters3d", o: {}, settle: 3, seconds: 8, stills: [0.5, 1.1, 1.5],
+    says: "the near ridge is hidden for one second in two: it comes back whole each time, with its shadow, never with holes (K57)",
+    play: (M, at, s) => (s.ridge ??= M.SceneManager.activeScene.find("ridge-near")).setActive(Math.floor(at) % 2 === 1),
+  },
+  "clusters-fly": {
+    project: "clusters3d", o: {}, settle: 3, seconds: 10, stills: [3, 9.5],
+    says: "the camera flies over the ridge for 8 s and stops: no gaps and no popping in its surface or its shadow (K57, K78)",
+    play: (M, at, s, hold) => hold(M.SceneManager.activeScene.find("Camera"), [0, Math.min(at, 8) * 0.3, Math.min(at, 8) * 2.5]),
+  },
+  "cluster-shadow": {
+    project: "clustershadows3d", o: {}, settle: 3, seconds: 9, stills: [1, 3.1, 8.5],
+    says: "a ball slides for 3 s and stops: its shadow goes with it and stays whole after the stop, as do the others' (K64)",
+    play: (M, at, s, hold) => hold(M.SceneManager.activeScene.find("ball-seen"), [Math.sin((Math.min(at, 3) / 3) * Math.PI * 1.5) * 1.2, 0, 0]),
+  },
+  "skinned-respawn": {
+    project: "skinned3d", o: {}, settle: 3, seconds: 8, stills: [1.02, 2.02],
+    says: "each second one character goes and another stands in its place: no streak or ghost between them (K65)",
+    play: (M, at, s, hold) => {
+      s.a ??= M.SceneManager.activeScene.find("rig4-a");
+      s.b ??= M.SceneManager.activeScene.find("rig4-b");
+      const first = Math.floor(at) % 2 === 0;
+      s.a.setActive(first);
+      s.b.setActive(!first);
+      hold(s.b, [2.5, 0, 0]);
+    },
+  },
+  "terrain-far": {
+    project: "terrain3d", o: {}, settle: 5, seconds: 10, stills: [0, 9.5],
+    says: "the camera rises and flies forward: the far ground's shadows stay on the ground that casts them, without gaps or crawling (K38)",
+    play: (M, at, s, hold) => hold(M.SceneManager.activeScene.find("Camera"), [0, Math.min(at, 9) * 1.5, Math.min(at, 9) * 3]),
+  },
+});

@@ -90,6 +90,12 @@ Register T-g and T-p: sampled allocation tests that fail in the container. Wante
 
 ## 4. By eye, in the editor on the core's frame
 
+**Recorded for the owner, who is not at the machine (2026-12-31).** `node tools/render-core-frame/record.mjs --build <the fixture's
+export> --view NAME` plays a view, writes a short video and pictures of it to `test-results/recordings/`, and says what to look
+for; `--help` lists the views (`views.mjs`). They cover K68, K60, K57, K64, K65 and K38 in the exported player, and K114's flicker.
+`--frame babylon` records the same on Babylon's frame. Not covered: K57's refused page, K30 (no fixture has a hashed cutout on a
+moving mesh), K52 (a time), and the editor's own checks.
+
 - K68: with the game paused (or `Time.timeScale = 0`) and the camera flown across a model's LOD switch
   distance, the crossfade finishes in its usual time; at `timeScale = 2` it takes the same time.
 - K60: the first frame of a fade (a model's level, a static cell with its HLOD proxy, on a tier that fades)
