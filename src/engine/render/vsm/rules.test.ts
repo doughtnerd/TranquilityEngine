@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
 import { CASTER_FLAGS, CASTER_LEVELS, DIRTY_KIND, ENTRY_FLAGS, LISTS, MAP_KIND, NO_PAGE, NONE, PAIR_POOL, PHYSICAL } from "./layout";
-import { EVICT_FRAMES, LOCAL_ENTRIES, LOCAL_RANK_BASE, MIP_START, PAGES, slotPage } from "./pageMath";
+import { EVICT_FRAMES, levelTexel, LOCAL_ENTRIES, LOCAL_NEAR, LOCAL_RANK_BASE, localTexel, MIP_START, PAGE_TEXELS, PAGES, slotPage, spotClip } from "./pageMath";
 import { initialPages, initialPhysical, poolLayout } from "./pool";
 import { VSM_CACHE, VSM_RULES } from "./rules";
 import { DEPTH_DISTRIBUTION_SCALE, sliceDepth } from "../volumetricGrid";
@@ -271,6 +271,48 @@ describe("invalidation and culling rules (ADR 0782 §3–§4)", () => {
     expect(composable!(word)).toBe(false);
     expect(list!(drawn)).toBe(-1);
     expect(list!(word)).toBe(LISTS.DRAW);
+  });
+
+  describe("how far off its page's texels an error of a surface puts its shadow", () => {
+    const texels = fn("vsmErrorTexels") as (c0: number[], c1: number[], c2: number[], c3: number[], kind: number, texel: number, mip: number, centre: number[], radius: number, error: number) => number;
+    const columns = (m: number[]) => [m.slice(0, 4), m.slice(4, 8), m.slice(8, 12), m.slice(12, 16)] as const;
+
+    it("is the error in the level's texels across a sun level, wherever the caster is", () => {
+      const turned = [0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 5, 6, 7, 1];
+      for (const level of [3, 10, 15]) expect(texels(...columns(turned), MAP_KIND.SUN, levelTexel(level), 0, [40, -7, 300], 2, 0.5)).toBeCloseTo(0.5 / levelTexel(level), 9);
+    });
+
+    it("is at least what a point of the sphere, moved so far, moves by in a local map, and little more in the middle of it", () => {
+      const angle = 1.4, far = 50, size = PAGES * PAGE_TEXELS;
+      const m = new Array<number>(16).fill(0);
+      spotClip([1, 9, -3, 0.3, -1, 0.2, angle, far], LOCAL_NEAR, m, 0);
+      const at = (p: number[]) => [0, 1, 3].map((r) => m[r]! * p[0]! + m[4 + r]! * p[1]! + m[8 + r]! * p[2]! + m[12 + r]!) as [number, number, number];
+      let seen = 0;
+      for (const [centre, radius] of [[[1.5, 4, -2.8], 0.6], [[3.9, 0, -1], 1.5], [[-2, 2, -1], 1], [[1.2, 7, -2.7], 1.2], [[2, 8.2, -2], 1]] as [number[], number][]) {
+        for (const mip of [0, 3]) {
+          const bound = texels(...columns(m), MAP_KIND.SPOT, localTexel(angle), mip, centre, radius, 0.02);
+          let most = 0;
+          for (let i = 0; i < 3000; i++) {
+            const up = 1 - (2 * (i + 0.5)) / 3000, turn = i * 2.399963229728653, round = Math.sqrt(1 - up * up);
+            const p = [centre[0]! + radius * round * Math.cos(turn), centre[1]! + radius * up, centre[2]! + radius * round * Math.sin(turn)];
+            const [x, y, w] = at(p);
+            if (w < LOCAL_NEAR || Math.abs(x) > w || Math.abs(y) > w) continue; // (no page has it)
+            // a short move across the ray, away from the axis: what the map stretches most
+            const h = 1e-5, away = [p[0]! - 1, p[1]! - 9, p[2]! + 3], d = Math.hypot(...away);
+            for (const way of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+              const along = (way[0]! * away[0]! + way[1]! * away[1]! + way[2]! * away[2]!) / d;
+              const across = way.map((v, k) => v - (along * away[k]!) / d), length = Math.hypot(...across);
+              const [qx, qy, qw] = at(p.map((v, k) => v + (across[k]! / length) * h));
+              most = Math.max(most, ((Math.hypot(qx / qw - x / w, qy / qw - y / w) * size) / 2 / h / 2 ** mip) * 0.02);
+              seen++;
+            }
+          }
+          expect(most).toBeLessThanOrEqual(bound * 1.001);
+          if (radius === 0.6) expect(most).toBeGreaterThan(bound * 0.8);
+        }
+      }
+      expect(seen).toBeGreaterThan(10_000);
+    });
   });
 
   it("skips casters smaller than minSize from the eye (ADR 0710), and none when it is 0", () => {

@@ -43,8 +43,10 @@ export const MAX_POOL_PAGES = NO_PAGE;
  * - `RENDERED`: on this view's render list (drawn into the static pool now). Cleared by each view's update pass.
  * - `MINMAX`: its per-page min/max depth is current (wave 2's projection).
  * - `MOVER`: a mover's box touched it this frame; `MOVER_LAST`: last frame. Either composes it (ADR 0782 §3 step 3).
+ * - `COARSE`: a cluster in the static page is coarser than its texel asks for, because the finer ones were not in memory
+ *   (the render core's cluster casters): the page is drawn again when more of them are.
  */
-export const ENTRY_FLAGS = { ALLOCATED: 1 << 16, VALID: 1 << 17, RENDERED: 1 << 18, MINMAX: 1 << 19, MOVER: 1 << 20, MOVER_LAST: 1 << 21 } as const;
+export const ENTRY_FLAGS = { ALLOCATED: 1 << 16, VALID: 1 << 17, RENDERED: 1 << 18, MINMAX: 1 << 19, MOVER: 1 << 20, MOVER_LAST: 1 << 21, COARSE: 1 << 22 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Map table (a row per map, written by the CPU when it changes: every frame for the sun's levels).
@@ -133,8 +135,9 @@ export const CASTER = { WORDS: 28, WORLD: 0, BOX_MIN: 16, BIN: 19, BOX_MAX: 20, 
  * - `CUTOUT`: drawn with its material's alpha test (its bin knows the material).
  * - `MOVER`: drawn over cached pages into the composite pool, never into the static pool (ADR 0782 §3, 0741's rule).
  * - `MIRRORED`: negative determinant (its bin's winding). `HIDDEN`: not drawn this frame (material not ready).
+ * - `CLUSTERS`: drawn by its clusters, cut to each page (the render core's; `GEOMETRY` is its hierarchy's first node).
  */
-export const CASTER_FLAGS = { LIVE: 1, CASTS: 2, CUTOUT: 4, MOVER: 8, MIRRORED: 16, HIDDEN: 32 } as const;
+export const CASTER_FLAGS = { LIVE: 1, CASTS: 2, CUTOUT: 4, MOVER: 8, MIRRORED: 16, HIDDEN: 32, CLUSTERS: 64 } as const;
 
 /**
  * `CASTER.MIN_LEVEL`'s bits: the finest sun level (`MASK`), from bit `PAST_SHIFT` on the first sun level it no longer
@@ -533,6 +536,7 @@ const CONSTANTS: readonly (readonly [string, number])[] = [
   ["VSM_MINMAX", ENTRY_FLAGS.MINMAX],
   ["VSM_MOVER", ENTRY_FLAGS.MOVER],
   ["VSM_MOVER_LAST", ENTRY_FLAGS.MOVER_LAST],
+  ["VSM_COARSE", ENTRY_FLAGS.COARSE],
   ["VSM_MAP_SUN", MAP_KIND.SUN],
   ["VSM_MAP_SPOT", MAP_KIND.SPOT],
   ["VSM_MAP_POINT", MAP_KIND.POINT],
@@ -546,6 +550,7 @@ const CONSTANTS: readonly (readonly [string, number])[] = [
   ["VSM_CASTER_MOVER", CASTER_FLAGS.MOVER],
   ["VSM_CASTER_MIRRORED", CASTER_FLAGS.MIRRORED],
   ["VSM_CASTER_HIDDEN", CASTER_FLAGS.HIDDEN],
+  ["VSM_CASTER_CLUSTERS", CASTER_FLAGS.CLUSTERS],
   ["VSM_DIRTY_STILL", DIRTY_KIND.STILL],
   ["VSM_DIRTY_MOVER", DIRTY_KIND.MOVER],
   ["VSM_POOL_STATIC", PAIR_POOL.STATIC],

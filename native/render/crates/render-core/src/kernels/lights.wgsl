@@ -3066,6 +3066,7 @@ const VSM_RENDERED: u32 = 0x40000u;
 const VSM_MINMAX: u32 = 0x80000u;
 const VSM_MOVER: u32 = 0x100000u;
 const VSM_MOVER_LAST: u32 = 0x200000u;
+const VSM_COARSE: u32 = 0x400000u;
 const VSM_MAP_SUN: u32 = 0x0u;
 const VSM_MAP_SPOT: u32 = 0x1u;
 const VSM_MAP_POINT: u32 = 0x2u;
@@ -3079,6 +3080,7 @@ const VSM_CASTER_CUTOUT: u32 = 0x4u;
 const VSM_CASTER_MOVER: u32 = 0x8u;
 const VSM_CASTER_MIRRORED: u32 = 0x10u;
 const VSM_CASTER_HIDDEN: u32 = 0x20u;
+const VSM_CASTER_CLUSTERS: u32 = 0x40u;
 const VSM_DIRTY_STILL: u32 = 0x0u;
 const VSM_DIRTY_MOVER: u32 = 0x1u;
 const VSM_POOL_STATIC: u32 = 0x0u;
@@ -3412,6 +3414,21 @@ fn vsmLevelTakes(levels: u32, kind: u32, level: u32) -> bool {
 }
 fn vsmUnfilled(word: u32) -> u32 {
   return word & ~393216u;
+}
+fn vsmErrorTexels(c0: vec4f, c1: vec4f, c2: vec4f, c3: vec4f, kind: u32, texel: f32, mip: i32, centre: vec3f, radius: f32, error: f32) -> f32 {
+  if (kind == 0u) {
+    return error / texel;
+  }
+  var p: vec4f = c0 * centre.x + c1 * centre.y + c2 * centre.z + c3;
+  var scale2: f32 = c0.x * c0.x + c1.x * c1.x + c2.x * c2.x;
+  var beside2: f32 = (p.x * p.x + p.y * p.y) / scale2;
+  var far2: f32 = p.w * p.w + beside2;
+  var tangent2: f32 = far2 - radius * radius;
+  var cosine: f32 = 1.0 / sqrt(1.0 + 2.0 / scale2);
+  if (tangent2 > 0.0) {
+    cosine = max(cosine, (p.w * sqrt(tangent2) - sqrt(beside2) * radius) / far2);
+  }
+  return error / (texel * exp2(f32(mip)) * max(p.w - radius, 0.05) * cosine);
 }
 fn vsmBigEnough(lo: vec3f, hi: vec3f, eye: vec3f, minSize: f32) -> bool {
   if (minSize <= 0.0) {

@@ -17,7 +17,7 @@
  */
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 import { CASTER_FLAGS, CASTER_LEVELS, DIRTY_KIND, ENTRY_FLAGS, LISTS, MAP_KIND, NO_PAGE, NONE, PAIR_POOL } from "./layout";
-import { PAGE_MATH, PAGE_TEXELS } from "./pageMath";
+import { LOCAL_NEAR, PAGE_MATH, PAGE_TEXELS } from "./pageMath";
 
 const { ALLOCATED, VALID, RENDERED, MOVER, MOVER_LAST } = ENTRY_FLAGS;
 const MOVERS = MOVER | MOVER_LAST;
@@ -261,6 +261,25 @@ FN(KB, vsmLevelTakes, KU levels, KU kind, KU level) {
 }
 FN(KU, vsmUnfilled, KU word) {
   return word & ~${VALID | RENDERED}u;
+}
+// How many texels of its page a caster's shadow may be off by, when its surface is off by \`error\` metres somewhere in a
+// sphere: across a sun level, whose texels are all \`texel\` metres; in mip \`mip\` of a local map (columns \`c0\` to \`c3\`,
+// \`texel\` metres a metre of clip w), at the sphere's least w and the least cosine of the angles its points are seen at,
+// no angle past the map's corner, for a perspective stretches what is off its axis.
+FN(KF, vsmErrorTexels, KV4 c0, KV4 c1, KV4 c2, KV4 c3, KU kind, KF texel, KI mip, KV3 centre, KF radius, KF error) {
+  if (kind == ${MAP_KIND.SUN}u) {
+    return error / texel;
+  }
+  VAR(KV4, p) = c0 * centre.x + c1 * centre.y + c2 * centre.z + c3;
+  VAR(KF, scale2) = c0.x * c0.x + c1.x * c1.x + c2.x * c2.x;
+  VAR(KF, beside2) = (p.x * p.x + p.y * p.y) / scale2;
+  VAR(KF, far2) = p.w * p.w + beside2;
+  VAR(KF, tangent2) = far2 - radius * radius;
+  VAR(KF, cosine) = 1.0 / sqrt(1.0 + 2.0 / scale2);
+  if (tangent2 > 0.0) {
+    cosine = max(cosine, (p.w * sqrt(tangent2) - sqrt(beside2) * radius) / far2);
+  }
+  return error / (texel * exp2(KF(mip)) * max(p.w - radius, ${LOCAL_NEAR}) * cosine);
 }
 FN(KB, vsmBigEnough, KV3 lo, KV3 hi, KV3 eye, KF minSize) {
   if (minSize <= 0.0) {
