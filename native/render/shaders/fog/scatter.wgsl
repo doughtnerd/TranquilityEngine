@@ -33,8 +33,12 @@ fn pixel_steps(p: LitPoint) -> PixelSteps {
     return PixelSteps(view.world[0].xyz * across.x, view.world[1].xyz * across.y);
 }
 
-// What of `source` the fog at `p` turns to the camera. `ray`: from the camera to `p`; `bias`: metres squared.
+// What of `source` the fog at `p` turns to the camera. `ray`: from the camera to `p`; `bias`: metres squared, of a point or
+// a spot light.
 fn turned(p: LitPoint, source: Light, ray: vec3f, bias: f32) -> vec3f {
+    if (source.layers == 0u) {
+        return vec3f(0.0);
+    }
     let share = light_share(source.row);
     if (share <= 0.0) {
         return vec3f(0.0);
@@ -85,22 +89,10 @@ fn light_at(position: vec3f, pixel: vec2f, reach: f32) -> vec3f {
         sum += max(lighting.environment.harmonics[0].rgb, vec3f(0.0)) * lighting.environment.turn.z;
     }
     sum *= view.ambient.x;
-    let suns = min(lighting.counts.y, 4u);
-    for (var at = 0u; at < suns; at++) {
-        sum += turned(p, sun_light(at, position), ray, 0.0);
-    }
-    if ((lighting.counts.x & LIGHTING_CLUSTERED) != 0u) {
-        let bias = reach * reach;
-        let endless = endless_lights();
-        for (var at = 0u; at < endless.y; at++) {
-            sum += turned(p, local_light(endless.x + at), ray, bias);
-        }
-        let found = cluster_lights(p);
-        for (var at = 0u; at < found.y; at++) {
-            if (light_in_reach(p, found.x + at)) {
-                sum += turned(p, local_light(found.x + at), ray, bias);
-            }
-        }
+    let bias = reach * reach;
+    let walk = lights_about(p);
+    for (var at = 0u; at < walk.count; at++) {
+        sum += turned(p, light_about(p, walk, at), ray, bias);
     }
     return sum;
 }
@@ -134,17 +126,18 @@ fn scattering(at: vec3u) -> vec4f {
     // One place a frame, for what is kept of the frames before is the mean of theirs. A froxel they did not have (a cut,
     // the picture's edge as the camera turns) has none to smooth its one with, and would show a shadow's border in
     // squares: it is lit at several now (Unreal's `r.VolumetricFog.HistoryMissSupersampleCount`, 4).
-    let places = u32(view.ambient.z);
-    if (places > 1u && (view.turn.z == 0.0 || place_before(at).x < 0.0)) {
-        var light = vec3f(0.0);
-        for (var i = 0u; i < places; i++) {
-            let inside = view.misses[i].xyz;
-            light += light_in(at, vec3f(inside.xy, fract(inside.z + turned_by)));
+    let is_missed = view.ambient.z > 1.0 && (view.turn.z == 0.0 || place_before(at).x < 0.0);
+    let places = select(1u, u32(view.ambient.z), is_missed);
+    var light = vec3f(0.0);
+    for (var i = 0u; i < places; i++) {
+        var inside = vec3f(view.turn.xy, mix(0.5, first, view.points.w));
+        if (is_missed) {
+            let miss = view.misses[i].xyz;
+            inside = vec3f(miss.xy, fract(miss.z + turned_by));
         }
-        return vec4f(medium.rgb * light / f32(places), medium.w);
+        light += light_in(at, inside);
     }
-    let inside = vec3f(view.turn.xy, mix(0.5, first, view.points.w));
-    return vec4f(medium.rgb * light_in(at, inside), medium.w);
+    return vec4f(medium.rgb * light / f32(places), medium.w);
 }
 
 @compute @workgroup_size(4, 4, 4)

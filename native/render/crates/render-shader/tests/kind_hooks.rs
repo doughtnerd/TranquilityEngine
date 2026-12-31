@@ -57,7 +57,8 @@ const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
 /// through `lighting/clouds.wgsl`; the BRDF table is at level 1. No geometry text moved.
 /// Task D9b pinned both again: `lighting/area.wgsl` and `lighting/cookies.wgsl` have their bodies, and `toward_light` asks
 /// the first how an area light reaches a point.
-const COLOUR_DIGEST: u64 = 0xc562_5136_28c5_d71d;
+/// Pinned again when the lights' three loops became one (register K111): `lighting/lights.wgsl`'s `direct_light` alone.
+const COLOUR_DIGEST: u64 = 0xc7f7_11e8_3d5c_dc8d;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on
 /// the templates as they were before the slots** (seam S0h's base). The slots moved eleven markers under the
@@ -65,7 +66,7 @@ const COLOUR_DIGEST: u64 = 0xc562_5136_28c5_d71d;
 /// and never are for a change that adds slots: they show that no line of code moved.
 const GEOMETRY_CODE_DIGEST: u64 = 0xc3f2_dbb8_98a7_e505;
 /// The same for the colour texts.
-const COLOUR_CODE_DIGEST: u64 = 0x6ca8_6296_e12d_a915;
+const COLOUR_CODE_DIGEST: u64 = 0x680e_0b27_7565_cf75;
 
 fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
     let mut bytes = Vec::new();

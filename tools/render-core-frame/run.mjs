@@ -522,8 +522,8 @@ async function load(browser, url, o, at, facts) {
         if (faded) records.push(faded);
       }
     }
-    const { asked, slowest, ms } = await page.evaluate(() => globalThis.__mycoHarnessPipelines);
-    const pipelines = { load: at.load, asked, ms: Math.round(ms), slowest };
+    const { asked, slowest, labels, ms } = await page.evaluate(() => globalThis.__mycoHarnessPipelines);
+    const pipelines = { load: at.load, asked, ms: Math.round(ms), slowest, labels };
     console.log(`${PREFIX} ${at.arm} load ${at.load + 1}: ${pipelineText(pipelines)}`);
     if (late.length) records[0]?.notes.push(...late.map((e) => `${at.arm} load ${at.load}: ${e}`));
     if (errors.length) records[0]?.notes.push(...errors.map((e) => `${at.arm} load ${at.load}: ${e}`));

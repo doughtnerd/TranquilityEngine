@@ -374,7 +374,7 @@ impl Skin {
     /// `results::diagnostics`).
     pub fn skinned_in(core: &crate::Core) -> u32 {
         // Registry, then the skin kind: a table in another order does not compile
-        let kind: &Skin = &core.passes.kinds.1 .0;
+        let kind: &Skin = &core.passes.kinds().1 .0;
         kind.skinned()
     }
 

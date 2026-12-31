@@ -82,6 +82,7 @@ export interface InitOutput {
     readonly material_shader_register: (a: number, b: number) => number;
     readonly mesh_alloc: (a: number, b: number, c: number, d: number) => number;
     readonly mesh_commit: (a: number) => number;
+    readonly mesh_field: (a: number, b: number) => number;
     readonly mesh_free: (a: number) => number;
     readonly occlusion_block: (a: number) => number;
     readonly occlusion_geometry: (a: number, b: number) => number;

@@ -147,10 +147,10 @@ test("the pipelines a page makes are timed, and it is quiet only after frames wi
   frame();
   frame();
   assert.equal(quiet(2), true);
-  const device = new GPUDevice();
+  const device = new GPUDevice(), module = {};
   assert.equal(device.createComputePipeline({}), "made at once");
   assert.equal(quiet(1), false);
-  const refused = device.createRenderPipelineAsync({ label: "slow" }).catch(() => "refused"), made = device.createRenderPipelineAsync({ label: "quick" });
+  const refused = device.createRenderPipelineAsync({ label: "slow" }).catch(() => "refused"), made = device.createRenderPipelineAsync({ label: "quick", fragment: { module } });
   now = 40;
   answers[1].resolve("pipeline");
   assert.equal(await made, "pipeline");
@@ -165,6 +165,11 @@ test("the pipelines a page makes are timed, and it is quiet only after frames wi
   const log = g.__mycoHarnessPipelines;
   assert.deepEqual([log.asked, log.pending, log.ms], [3, 0, 7000]);
   assert.deepEqual(log.slowest, [{ label: "slow", ms: 7000 }, { label: "quick", ms: 40 }]);
+  const again = device.createRenderPipelineAsync({ label: "quick", vertex: {}, fragment: { module } });
+  now = 7010;
+  answers[2].resolve("pipeline");
+  await again;
+  assert.deepEqual(log.labels, { slow: { count: 1, modules: 0, ms: 7000 }, quick: { count: 2, modules: 1, ms: 50 } });
 });
 
 test("a page without WebGPU has no pipelines to wait for", () => {

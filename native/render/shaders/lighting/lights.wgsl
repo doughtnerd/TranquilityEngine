@@ -263,24 +263,52 @@ fn add_light(p: LitPoint, source: Light, sum: ptr<function, Lobes>) {
     (*sum).specular += lobes.specular * cookie * shadow;
 }
 
+// The lights that may reach a pixel, told apart by their place: the suns, the lights without end, its cluster's.
+//
+// ONE LOOP goes over them all, for a shader's compiler puts a function's whole body wherever it is called: with a loop a
+// kind of light, each of them held every filter of every shadow and both integrals of an area light, and the fog's kernel
+// was 17 seconds of compiling on a desktop card.
+struct LightWalk {
+    suns: u32,
+    // The first reference (`local_light`) and how many.
+    endless: vec2u,
+    found: vec2u,
+    count: u32,
+}
+
+fn lights_about(p: LitPoint) -> LightWalk {
+    var walk: LightWalk;
+    walk.suns = min(lighting.counts.y, 4u);
+    if ((lighting.counts.x & LIGHTING_CLUSTERED) != 0u) {
+        walk.endless = endless_lights();
+        walk.found = cluster_lights(p);
+    }
+    walk.count = walk.suns + walk.endless.y + walk.found.y;
+    return walk;
+}
+
+// Light `at` of `walk`. One of the cluster's that does not reach `p` is on no layer, and lights nothing.
+fn light_about(p: LitPoint, walk: LightWalk, at: u32) -> Light {
+    if (at < walk.suns) {
+        return sun_light(at, p.position);
+    }
+    let local = at - walk.suns;
+    var reference = walk.endless.x + local;
+    if (local >= walk.endless.y) {
+        reference = walk.found.x + (local - walk.endless.y);
+        if (!light_in_reach(p, reference)) {
+            return Light();
+        }
+    }
+    return local_light(reference);
+}
+
 // The direct light `p` reflects: the suns, then the local lights of its cluster.
 fn direct_light(p: LitPoint) -> Lobes {
     var sum = Lobes(vec3f(0.0), vec3f(0.0));
-    let suns = min(lighting.counts.y, 4u);
-    for (var at = 0u; at < suns; at++) {
-        add_light(p, sun_light(at, p.position), &sum);
-    }
-    if ((lighting.counts.x & LIGHTING_CLUSTERED) != 0u) {
-        let endless = endless_lights();
-        for (var at = 0u; at < endless.y; at++) {
-            add_light(p, local_light(endless.x + at), &sum);
-        }
-        let found = cluster_lights(p);
-        for (var at = 0u; at < found.y; at++) {
-            if (light_in_reach(p, found.x + at)) {
-                add_light(p, local_light(found.x + at), &sum);
-            }
-        }
+    let walk = lights_about(p);
+    for (var at = 0u; at < walk.count; at++) {
+        add_light(p, light_about(p, walk, at), &sum);
     }
     return sum;
 }

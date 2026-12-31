@@ -220,16 +220,18 @@ impl Look {
         }
         // the lower shell first: a ray from the ground meets it first
         let order = if clouds.bottom[1] < clouds.bottom[0] { [1, 0] } else { [0, 1] };
-        for (place, layer) in order.into_iter().filter(|&layer| is_shell(clouds, layer)).enumerate() {
+        for (rank, layer) in order.into_iter().filter(|&layer| is_shell(clouds, layer)).enumerate() {
             let period = PERIOD * f64::from(clouds.scale[layer].max(0.05));
             let (sine, cosine) = libm::sincos(f64::from(clouds.direction[layer]));
             let travel = f64::from(clouds.speed[layer]) * WIND * sky.seconds;
             let bottom = clouds.bottom[layer];
-            let first = at::SHELLS + 4 * place;
+            let first = at::SHELLS + 4 * rank;
             let extinction = clouds.density[layer] * EXTINCTION;
             self.set(first, [bottom, clouds.top[layer].max(bottom + 1.0), clouds.coverage[layer], extinction]);
             self.set(first + 1, [(1.0 / period) as f32, (DETAIL / period) as f32, clouds.cloud_type[layer], 1.0]);
-            let seed = layer as f64;
+            // each shell has noise of its own. A shell is numbered among the shells, as `clouds/cloudFrame.ts` does: a flat
+            // layer before one in the sky's settings does not move its clouds
+            let seed = rank as f64;
             let place = [
                 wrapped(frame.origin[0] - sine * travel + seed * 3517.0, period),
                 wrapped(frame.origin[2] - cosine * travel + seed * 1723.0, period),
@@ -372,10 +374,12 @@ mod tests {
         assert_eq!(at(&look, at::SHELLS + 1)[..2], [1.0 / 24_000.0, 8.0 / 24_000.0]);
         // the wind blows toward +X, 10 m/s: the noise at a place is that of a kilometre upwind
         let blown = at(&look, at::SHELLS + 6);
-        assert!((blown[0] - 11_000.0).abs() < 0.01 && blown[1].min(12_000.0 - blown[1]) < 0.01, "{blown:?}");
+        // (the second shell's noise is 3517 and 1723 m further on)
+        assert!((blown[0] - 2_517.0).abs() < 0.01 && (blown[1] - 1_723.0).abs() < 0.01, "{blown:?}");
+        assert_eq!(at(&look, at::SHELLS + 2)[..2], [0.0, 0.0]);
         // the origin that moved with the camera leaves the World's clouds where they are
         let moved = Look::of(&sky, Some(&clouds()), &Frame { origin: [500.0, 0.0, 0.0], ..FRAME });
-        assert!((at(&moved, at::SHELLS + 6)[0] - 11_500.0).abs() < 0.01);
+        assert!((at(&moved, at::SHELLS + 6)[0] - 3_017.0).abs() < 0.01);
         assert_eq!(at(&look, at::CLOUD_STEPS), [64.0, 6.0, 50_000.0, 0.0]);
         assert_eq!(at(&look.baked(&sky, &FRAME, [1.0; 3]), at::CLOUD_STEPS)[..2], [24.0, 3.0]);
         // a tier that marches nothing draws them flat, and they shade the World as they do on any other
@@ -384,6 +388,15 @@ mod tests {
         assert_eq!(at(&look, at::SHELLS + 1)[3], 1.0);
         assert_eq!(at(&look, at::FLAT + 1)[2..], [1.0, 0.0]);
         assert_eq!(at(&look, at::CLOUD_STEPS)[0], 0.0);
+    }
+
+    #[test]
+    fn a_flat_layer_before_a_shell_leaves_the_shells_clouds_where_they_are() {
+        // the second layer is a shell, the first one flat: this shell is the only one, and the first
+        let clouds = CloudValues { layer_flags: [cloud_layer_flags::ENABLED, 3], ..clouds() };
+        let look = Look::of(&sky(), Some(&clouds), &FRAME);
+        assert_eq!(at(&look, at::SHELLS), [1500.0, 3000.0, 0.6, 0.01]);
+        assert_eq!(at(&look, at::SHELLS + 2)[..2], [0.0, 0.0]);
     }
 
     #[test]

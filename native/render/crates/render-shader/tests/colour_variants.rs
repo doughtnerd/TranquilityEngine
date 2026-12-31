@@ -256,6 +256,8 @@ fn the_chunks_are_called_in_the_order_of_the_terms() {
             "(*sum).diffuse += lobes.diffuse * cookie * shadow",
         ],
     );
+    // (one call for all the lights: each call is the whole of `add_light` again to a shader's compiler)
+    assert_eq!(body(&text, "direct_light").matches("add_light(").count(), 1);
     in_order("light_shadow", &["virtual_shadow(p, light)", "sun_shadow(", "local_shadow(", "contact_shadow(p, light)"]);
     assert!(!body(&opaque, "colour").contains("_fog("));
 }

@@ -42,6 +42,7 @@ export const material_refusals: (a: number, b: number) => number;
 export const material_shader_register: (a: number, b: number) => number;
 export const mesh_alloc: (a: number, b: number, c: number, d: number) => number;
 export const mesh_commit: (a: number) => number;
+export const mesh_field: (a: number, b: number) => number;
 export const mesh_free: (a: number) => number;
 export const occlusion_block: (a: number) => number;
 export const occlusion_geometry: (a: number, b: number) => number;

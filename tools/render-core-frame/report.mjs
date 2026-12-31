@@ -41,8 +41,11 @@ export function floorsNotNearZero(rows) {
   return rows.filter((r) => [r.floor.within, r.floor.across].some((f) => f && !floorNearZero(f))).map((r) => `${r.station}/${r.set} cam${r.camera}.${r.target}`);
 }
 
+/** The labels whose pipelines took longest together, in words: how many, of how many modules, their times added up. */
+const labelText = (labels) => Object.entries(labels ?? {}).sort((a, b) => b[1].ms - a[1].ms).slice(0, 5).map(([label, l]) => `${label || "unnamed"} ${l.count} of ${l.modules} module(s) ${(l.ms / 1000).toFixed(1)} s`).join(", ");
+
 /** One load's pipelines in words (page.mjs `installPipelineLog`). */
-export const pipelineText = (p) => `${p.asked} pipelines asked for, ${(p.ms / 1000).toFixed(1)} s with some being made${p.slowest.length ? `; the slowest: ${p.slowest.map((s) => `${s.label || "unnamed"} ${s.ms} ms`).join(", ")}` : ""}`;
+export const pipelineText = (p) => `${p.asked} pipelines asked for, ${(p.ms / 1000).toFixed(1)} s with some being made${p.slowest.length ? `; the slowest: ${p.slowest.map((s) => `${s.label || "unnamed"} ${s.ms} ms`).join(", ")}` : ""}${labelText(p.labels) ? `; by label: ${labelText(p.labels)}` : ""}`;
 
 /** The report's text (`run`: the record run.mjs writes as report.json). */
 export function reportText(run) {

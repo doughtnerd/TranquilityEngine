@@ -116,6 +116,7 @@ mod sources;
 mod tonemap;
 mod virtual_shadows;
 
+use alloc::boxed::Box;
 use render_abi::Status;
 use render_device::{
     ComputeCommand, ComputePassDesc, Device, DeviceError, DeviceResult, EncoderId, PassCommand,
@@ -166,25 +167,44 @@ pub struct PassesState {
     tonemap: tonemap::TonemapState,
     present: present::PresentState,
     /// The engine's kinds ([`kinds::BuiltIn`]): what [`execute_core_frame`] draws the frame with.
-    kinds: kinds::BuiltIn,
+    kinds: Held,
 }
+
+/// The engine's kinds in their place, `None` while a frame has them ([`PassesState::take_kinds`]). Boxed: the table is
+/// some 80 KiB, and it is taken out and put back every frame.
+#[derive(Debug)]
+struct Held(Option<Box<kinds::BuiltIn>>);
+
+impl Default for Held {
+    fn default() -> Self {
+        Held(Some(Box::default()))
+    }
+}
+
+/// Said where the kinds are asked for while a frame has them.
+const IN_PLACE: &str = "the kinds are in their place between frames";
 
 impl PassesState {
     /// Takes the engine's kinds out of the state for a frame drawn through [`execute_core_frame_with`] (they are a
-    /// field of the state the frame also borrows); [`Self::put_kinds`] puts them back. Moves, allocates nothing.
-    pub(crate) fn take_kinds(&mut self) -> kinds::BuiltIn {
-        core::mem::take(&mut self.kinds)
+    /// field of the state the frame also borrows); [`Self::put_kinds`] puts them back. Moves a pointer, allocates nothing.
+    pub(crate) fn take_kinds(&mut self) -> Box<kinds::BuiltIn> {
+        self.kinds.0.take().expect(IN_PLACE)
     }
 
     /// Puts back the kinds [`Self::take_kinds`] took.
-    pub(crate) fn put_kinds(&mut self, kinds: kinds::BuiltIn) {
-        self.kinds = kinds;
+    pub(crate) fn put_kinds(&mut self, kinds: Box<kinds::BuiltIn>) {
+        self.kinds = Held(Some(kinds));
     }
 
     /// The engine's kinds where they are, for a reader between frames (task F25b: the diagnostics record reads what
     /// the GPU instance cull last counted, `instance_cull::counted`, without moving the table out and back).
     pub(crate) fn kinds_mut(&mut self) -> &mut kinds::BuiltIn {
-        &mut self.kinds
+        self.kinds.0.as_mut().expect(IN_PLACE)
+    }
+
+    /// [`Self::kinds_mut`], to read.
+    pub(crate) fn kinds(&self) -> &kinds::BuiltIn {
+        self.kinds.0.as_ref().expect(IN_PLACE)
     }
 
     /// `Diagnostics.environment_settled` ([`environment::EnvironmentState::settled`]).
@@ -200,7 +220,7 @@ impl PassesState {
     /// The engine's registry (seam S0h; [`kinds::Registry`], the first of [`kinds::BuiltIn`]): what the boundary
     /// registers shaders and plugins with, gives the host's buffers to before a frame, and reads refusals from.
     pub fn registry(&mut self) -> &mut kinds::Registry {
-        &mut self.kinds.0
+        &mut self.kinds_mut().0
     }
 }
 
@@ -375,7 +395,7 @@ pub fn compute_pass<D: Device>(
 /// serviced with for the core frame ([`execute_core_frame`]). Routes each key to the source in its pass's own file
 /// (or its kind's) by its range.
 pub fn core_pipelines(state: &PassesState) -> CorePipelines<'_> {
-    core_pipelines_with(state, &state.kinds)
+    core_pipelines_with(state, state.kinds())
 }
 
 /// [`core_pipelines`] with the table of kinds `kinds` (the one the frame is drawn with,
@@ -459,7 +479,7 @@ pub fn execute_core_frame<D: Device>(
 ) -> Status {
     let mut kinds = state.take_kinds();
     let status =
-        execute_core_frame_with(state, &mut kinds, graph, pipeline, gpu, frame, device, surface);
+        execute_core_frame_with(state, &mut *kinds, graph, pipeline, gpu, frame, device, surface);
     state.put_kinds(kinds);
     status
 }
@@ -859,7 +879,7 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
     if status.is_ok() {
         status = scene::reserve(&mut state.scene, capacities);
     }
-    if status.is_ok() && !state.kinds.reserve(capacities) {
+    if status.is_ok() && !state.kinds_mut().reserve(capacities) {
         status = Status::MemoryRefused;
     }
     if status.is_ok() {

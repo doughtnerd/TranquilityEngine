@@ -266,10 +266,7 @@ fn field_of(kinds: &mut BuiltIn) -> &mut DistanceField {
 
 /// Runs `call` with the field of `core`'s kinds: what the boundary's `mesh_field` does.
 pub fn with_field<R>(core: &mut crate::Core, call: impl FnOnce(&mut DistanceField) -> R) -> R {
-    let mut kinds = core.passes.take_kinds();
-    let out = call(field_of(&mut kinds));
-    core.passes.put_kinds(kinds);
-    out
+    call(field_of(core.passes.kinds_mut()))
 }
 
 /// The resources whose content outlives a frame: a new object of one holds nothing.

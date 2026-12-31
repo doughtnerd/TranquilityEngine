@@ -192,6 +192,16 @@ test("a live target no render pass of the capture drew is read after the frame, 
   assert.equal(await firstByte(capture, "surface.gbuffer.normal"), t.normal.fill);
 });
 
+test("a target made without the right to be copied is left out, and said: only compute writes it", async () => {
+  const { copies, device, capture } = setUp();
+  device.createTexture({ label: "fogWalk/target/fog.integrated", format: "rgba16float", size: { width: 4, height: 4, depthOrArrayLayers: 4 }, usage: 0x04 | 0x08 });
+  capture.arm();
+  const found = await capture.collect();
+  assert.equal(found.targets.some((x) => x.target === "fog.integrated"), false);
+  assert.equal(copies.length, 4, "the four targets of the frame, and no other");
+  assert.ok(found.notes.some((n) => n.endsWith("fog.integrated: drawn in no render pass of the capture, and not made to be copied; left out")), found.notes.join("\n"));
+});
+
 test("a destroyed target is forgotten; one made again under its label replaces it (a resize)", async () => {
   const { device, t, capture } = setUp();
   t.finish.destroy();

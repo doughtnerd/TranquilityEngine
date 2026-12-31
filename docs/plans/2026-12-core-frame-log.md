@@ -1351,7 +1351,8 @@ their own entries above.
   pass with the three guards; **13 of its 15 new tests fail on the old `materialRows.ts`** (verified).
   **Where it follows the engine's meaning and not Babylon's (R107):** an overridden emission colour keeps the
   asset's emission intensity (Babylon's path drops it: `materialOverrides.ts` 145 against
-  `builtinMaterials.ts` 175: **a Babylon defect for the owner's list**). **Not live in a real World yet:**
+  `builtinMaterials.ts` 175: **a Babylon defect for the owner's list**; **reversed 2026-12-31, K112**: scripts are
+  written for a value that is the whole emitted light). **Not live in a real World yet:**
   `worldRows.ts` (D24's this wave) must take the slot's path from `port.slotPath` (asked of D24); the
   `materialOverrides` cannot-draw row and `worldScan.ts`'s detection go when that merges, and its browser
   case `tests/e2e/render-core-d21.spec.ts` runs then. **Open:** lightmaps (need `Batch.lightmap` and the
@@ -2833,3 +2834,23 @@ their own entries above.
   changed, after Unreal's mesh distance fields; the meshes' own voxels go to the core through `mesh_field`, in a worker too
   (protocol 22). Key range 26, kind key 21, pass name 99, `ABI_VERSION` `0x33237417`. It is declared only in a frame whose tier asks
   for many lights or global illumination, and the host tells it nothing until D8c2 or D8c3 reads it.
+- **The laptop at `69daaebaa` (2026-12-31): the new scenes and two games.** Edge 159 on an AMD RDNA 3 gives everything CM4 asks for
+  (48 sampled textures, 16 samplers, 16 storage buffers; `docs/plans/2026-12-core-frame-cm3-exit-gpu-run.md`). No device error.
+  - `lightrig3d`, `environment3d`, `lodfade3d`, `volumetric3d` match (0.5 to 1.1 levels). `planar3d`: the core's mirrors are right,
+    Babylon's show the background. `fog3d`: the core draws every fog, Babylon misses some that a script switches on.
+  - `sky3d`: the volumetric clouds stood kilometres from where today's Worlds have them (K109, put right).
+  - **Night City** draws on the core, 85 pipelines, no error; what is missing is on the list of what is not built. One fault: a
+    script's emission was multiplied by the material's intensity as well (K112, put right; D21′'s ruling reversed). By design: a fog
+    volume stands in front of the sky too, and without volumetric fog it has its authored colour, day or night, as Babylon's.
+  - **The Harbour** (`samples/techdemo`) draws but for its water, sprites, particles and
+    interface. It is lit in real units, so without automatic exposure (CM5) both renderers' canvases are white: compare
+    `scene_colour`. The sky's horizon goes into the fog as that direction is lit (Unreal's), where Babylon's has one colour all round.
+  - **The first load is too slow (K111):** the fog's `scatter` 16.6 s, a colour pipeline 3 to 15 s; the Harbour 80 s for 121 pipelines
+    where Babylon takes 9 s for 409. The cause was the light loop written four times into each shader; it is written once now
+    (`scatter` 104,829 tokens to 20,672, `colour` 58,633 to 24,254). To be timed after the next update; the harness counts pipelines
+    by label for it.
+- **The batch on D8b3a, D8c1 and K109 to K113 (2026-12-31).** Four of `render-core`'s test files ran out of stack: the two merges together
+  had made the table of kinds too large to move by value (K113, boxed). `Results.test.ts` used pass 99 as the one without a name,
+  which is the distance field's now. After both: cargo 1,446 in `render-core`, 933 and more elsewhere, none failed; Vitest 1,951 and
+  376; the shader modules through Chromium's Tint without an error. Two tests ran out of time beside the build and pass alone
+  (`WorldPartition`'s allocation test, `workerWorld`'s refused kernel).

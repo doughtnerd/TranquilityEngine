@@ -38,7 +38,9 @@ does on 40 or more, most of them green.
 
 ## Differences from Babylon by ruling
 
-None in the fog: Babylon's side is the engine's own froxel grid. The sun's shadows on surfaces are shadows3d's matter.
+None in the fog: Babylon's side is the engine's own froxel grid. The materials' and the
+sun's colours are decoded by the sRGB curve (R131), where Babylon has the power 2.2: the dark floor and slats are 10 % lighter
+before the fog, 5 to 6 % at 4 to 5 m through it (measured 2026-12-31; the fog's own part is equal). The sun's shadows on surfaces are shadows3d's matter.
 
 **Not verified without a GPU:** the pictures. The march in the tests has no grid: it does not show the banding or the light
 that leaks past a slat within one froxel.

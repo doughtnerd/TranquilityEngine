@@ -34,17 +34,19 @@ export function installFrameSwitch(g, frame) {
 
 /**
  * Times the pipelines the page asks its device to make (`GPUDevice.create*PipelineAsync`, wrapped on the prototype), into
- * `g.__mycoHarnessPipelines`: `{ asked, pending, idleFrames, slowest: [{ label, ms }], ms }`. `idleFrames` counts the
- * animation frames since one was last asked for or pending; `ms` is the time in which any was. A pipeline made at once
+ * `g.__mycoHarnessPipelines`: `{ asked, pending, idleFrames, slowest: [{ label, ms }], labels, ms }`. `idleFrames` counts
+ * the animation frames since one was last asked for or pending; `ms` is the time in which any was; `labels` has, by
+ * label, how many were asked for, of how many shader modules, and their times added up. A pipeline made at once
  * (`createRenderPipeline`) holds the thread and is only counted. A page without WebGPU is left as it is.
  */
 export function installPipelineLog(g) {
   const proto = g.GPUDevice?.prototype;
-  const log = { asked: 0, pending: 0, idleFrames: 0, slowest: [], ms: 0 };
+  const log = { asked: 0, pending: 0, idleFrames: 0, slowest: [], labels: {}, ms: 0 };
   g.__mycoHarnessPipelines = log;
   if (!proto) return;
   const KEPT = 5;
   let since = 0;
+  const seen = new WeakSet();
   for (const name of ["createRenderPipelineAsync", "createComputePipelineAsync"]) {
     const make = proto[name];
     if (typeof make !== "function") continue;
@@ -53,9 +55,17 @@ export function installPipelineLog(g) {
       log.asked++;
       log.idleFrames = 0;
       if (log.pending++ === 0) since = at;
+      const of = (log.labels[descriptor?.label ?? ""] ??= { count: 0, modules: 0, ms: 0 });
+      const module = descriptor?.fragment?.module ?? descriptor?.compute?.module ?? descriptor?.vertex?.module;
+      of.count++;
+      if (module && !seen.has(module)) {
+        seen.add(module);
+        of.modules++;
+      }
       const done = () => {
         const now = g.performance.now();
         if (--log.pending === 0) log.ms += now - since;
+        of.ms += Math.round(now - at);
         log.slowest.push({ label: descriptor?.label ?? "", ms: Math.round(now - at) });
         log.slowest.sort((a, b) => b.ms - a.ms);
         log.slowest.length = Math.min(log.slowest.length, KEPT);

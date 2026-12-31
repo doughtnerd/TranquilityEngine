@@ -264,6 +264,11 @@ export function installCoreCapture(g) {
         if (state.slots.has(key)) continue;
         const device = textureDevice.get(t.texture);
         if (!device) continue;
+        // One that compute alone writes, a volume of the fog's say, was not made to be copied.
+        if (((t.texture.usage ?? COPY_SRC) & COPY_SRC) === 0) {
+          note(`${key}: drawn in no render pass of the capture, and not made to be copied; left out`);
+          continue;
+        }
         const encoder = device.createCommandEncoder({ label: "f6 capture after the frame" });
         copy(encoder, device, "(after the frame)", { key, set: t.set, name: t.name }, t.texture, "label, read after the frame");
         device.queue.submit([encoder.finish()]);

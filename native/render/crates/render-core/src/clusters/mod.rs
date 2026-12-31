@@ -110,16 +110,10 @@ pub fn set_pixel_error_of(kinds: &mut BuiltIn, pixels: f32) -> f32 {
 
 /// [`set_pixel_error_of`] for `core`'s kinds: what the boundary's `cluster_pixel_error` does.
 pub fn set_pixel_error(core: &mut crate::Core, pixels: f32) -> f32 {
-    let mut kinds = core.passes.take_kinds();
-    let out = set_pixel_error_of(&mut kinds, pixels);
-    core.passes.put_kinds(kinds);
-    out
+    set_pixel_error_of(core.passes.kinds_mut(), pixels)
 }
 
 /// Runs `call` with the store of `core`'s kinds: what the boundary's cluster exports do.
 pub fn with_store<R>(core: &mut crate::Core, call: impl FnOnce(&mut store::Store) -> R) -> R {
-    let mut kinds = core.passes.take_kinds();
-    let out = call(store_of(&mut kinds));
-    core.passes.put_kinds(kinds);
-    out
+    call(store_of(core.passes.kinds_mut()))
 }

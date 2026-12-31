@@ -42,7 +42,15 @@ behind it.
 
 ## Differences from Babylon by ruling
 
-None in the amounts or the colours: Babylon is the reference for height fog and fog volumes (R158). R165 moves the
+None in the amounts: Babylon is the reference for height fog and fog volumes (R158). Seen on a GPU (2026-12-31):
+
+- **`yaw180`:** Babylon draws no height fog and no volume there. The script turns the Fog on in a running World, and Babylon's
+  materials do not take it up. The core draws them as the tests say.
+- **The plain background:** the core decodes it by the sRGB curve (R131; Babylon to the power 2.2), and fades it to the fog in
+  linear light, as a sky is; Babylon mixes the two sRGB colours, which is darker (101, 132, 172 for 124, 153, 186).
+- **The pane** waits for CM5.
+
+ R165 moves the
 opaque surfaces' fog into one pass after the reflections, which must not show here, as nothing reflects.
 
 Babylon's PBR shader raises the fog factor to the power 2.2. The engine makes up for it in exponential fog

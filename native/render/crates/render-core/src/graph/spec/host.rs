@@ -483,12 +483,25 @@ pub fn execute_frame<D: Device>(
     if host.is_empty() {
         return frame::execute_frame(core, device, surface);
     }
+    execute_with(core, host, device, surface)
+}
+
+/// The frame with a host pass declared. Never inlined: it holds both tables, which a frame without one has no room for.
+#[inline(never)]
+fn execute_with<D: Device>(
+    core: &mut Core,
+    host: &mut HostPasses,
+    device: &mut D,
+    surface: u32,
+) -> Status {
     // both tables are moved for the frame and put back: nothing is allocated
-    let mut kinds = And(core::mem::take(host), core.passes.take_kinds());
+    let mut engine = core.passes.take_kinds();
+    let mut kinds = And(core::mem::take(host), core::mem::take(&mut *engine));
     let mut paged = crate::passes::kinds::VirtualShadows::paged(&mut kinds);
     let status = frame::execute_frame_with(core, &mut paged, device, surface);
-    let And(mine, engine) = kinds;
+    let And(mine, theirs) = kinds;
     *host = mine;
+    *engine = theirs;
     core.passes.put_kinds(engine);
     status
 }

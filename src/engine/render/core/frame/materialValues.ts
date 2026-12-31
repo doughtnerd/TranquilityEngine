@@ -16,12 +16,10 @@
  * - **Slot values** ({@link slotValue}, {@link slotNumber}: `applySlotOverrides`, 283 to 346; linear colours, radians,
  *   glTF's units), read by the material rows onto a row already written.
  *
- * **Where the core differs, on purpose (ruling R107: Babylon is not the reference where it is wrong):** an `emission`
- * value replaces the emitted colour, and the material's `emissionIntensity` still multiplies it: a material file's
- * emission is its colour times its intensity (`builtinMaterials.ts` 175), and the built-in properties have no
- * `emissionIntensity` a script could set, so Babylon's copy, which writes the value as the whole emitted light
- * (`materialOverrides.ts` 145 to 146), drops an HDR sign's glow to 1 the first time a script tints it. Unity's
- * `_EmissionColor` is the whole HDR value; Myco's file splits colour and intensity, and a value keeps the split.
+ * **An `emission` value is the whole emitted light** (145 to 146): the material file's `emissionIntensity` does not
+ * multiply it, as Unity's `_EmissionColor` is the whole HDR value. Scripts are written for it (a sign that flickers sets
+ * its colour times its own brightness), so the file's intensity on top would light it that many times too brightly
+ * (K112). A cleared value gives the file's colour and intensity back.
  */
 import { parseHex, type Rgba } from "../../../core/colorSpace";
 import { Color } from "../../../core/math";
@@ -141,6 +139,7 @@ export class SettingsCopy {
   /** The copy, as the file has it. */
   reset(): MaterialSettings {
     this.file.forEach(this.restore);
+    (this.settings as { emissionIntensity: number }).emissionIntensity = this.of.emissionIntensity;
     return this.settings;
   }
 
@@ -172,6 +171,7 @@ export class SettingsCopy {
       now.g = COLOR[1]!;
       now.b = COLOR[2]!;
       if (key === "color") now.a = COLOR[3]!; // with its alpha (141); the others rgb alone (`setLinearColor3`)
+      else if (key === "emission") (this.settings as { emissionIntensity: number }).emissionIntensity = 1; // the whole emitted light (145)
     } else if (typeof file === "number" && typeof v === "number") {
       fields[key] = v;
       if (v > 0 && LAYERS.includes(key)) effects.layers = true;

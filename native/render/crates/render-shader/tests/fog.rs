@@ -176,6 +176,19 @@ fn phase(forward: f64, cosine: f64) -> f64 {
     (1.0 - g2) / (4.0 * PI * (1.0 + g2 - 2.0 * forward * cosine).powf(1.5))
 }
 
+/// A function's body is in the kernel once a call, to the compiler that makes it for the device: what lights a froxel has
+/// one call the whole way down, whatever the light and however many places it is lit at.
+#[test]
+fn what_lights_a_froxel_is_in_the_kernel_once() {
+    let text = text(Module::Scatter);
+    for (call, defined) in [("light_in(", 1), ("light_at(", 1), ("turned(", 1), ("light_about(", 1), ("local_light(", 1), ("sun_light(", 1)] {
+        let found = text.lines().filter(|line| !line.trim_start().starts_with("//")).map(|line| line.matches(call).count()).sum::<usize>();
+        // (`direct_light` is in the lights' chunk too, and is not called here)
+        let elsewhere = usize::from(call == "light_about(");
+        assert_eq!(found, defined + 1 + elsewhere, "{call}");
+    }
+}
+
 /// The kernel that scatters, over `view` and `row`, with `media`.
 fn scatterer(view: &View, row: &LightingRow, media: Vec<u32>) -> Evaluator {
     let mut kernel = Evaluator::new(&text(Module::Scatter));

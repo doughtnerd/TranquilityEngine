@@ -58,5 +58,8 @@ None in the sky, its clouds or the fog's share of them, by day or night: Babylon
 image-based light goes through the core's own prefilter (R164) and cube, so `satin` may differ as environment3d's rough
 metal does.
 
+Seen on a GPU (2026-12-31): at `yaw-90` Babylon's balls stand clear of the Fog, which a script turns on (fog3d's README); the
+core's go into it one after another, as the tests say.
+
 **Not verified without a GPU:** the pictures, the marched clouds (the CPU's sky has none), and the bake. The Milky
 Way's image, a moon's texture and moving clouds are in no fixture.

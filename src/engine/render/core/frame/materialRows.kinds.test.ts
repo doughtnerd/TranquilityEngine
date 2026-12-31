@@ -440,8 +440,7 @@ describe("the core frame's material rows, every kind the library resolves (task 
       const c = columns(wide.handle);
       expect(c.roughness).toBeCloseTo(0.25, 6);
       near(c.baseColor, [1, lin(0x80), 0, 1]); // 140: sRGB to linear
-      // R107: the material's emission intensity still multiplies a value's colour (see materialValues.ts' header)
-      near(c.emissive, [3, 0, 0]);
+      near(c.emissive, [1, 0, 0]); // 145: the value is the whole emitted light, without the file's intensity (K112)
       near(columns(ownSlot.handle).baseColor, [1, 1, 1, 1]); // materials[1] draws its own (materialLibrary.ts 462 to 466)
       expect(columns(ownSlot.handle).roughness).toBeCloseTo(0.5, 6);
       near(columns(bare.handle).baseColor, [0.5, 0.5, 0.5, 1]); // no renderer-wide material: nothing to override (85)
@@ -453,6 +452,12 @@ describe("the core frame's material rows, every kind the library resolves (task 
       frames(s, world, 2);
       expect(columns(wide.handle).metallic).toBeCloseTo(0.6, 6);
       expect(columns(wide.handle).roughness).toBeCloseTo(0.25, 6);
+
+      // another value leaves the emission as set; a cleared one gives the file's back, its intensity included
+      near(columns(wide.handle).emissive, [1, 0, 0]);
+      wide.r.clearMaterialProperty("emission");
+      frames(s, world, 2);
+      near(columns(wide.handle).emissive, [3 * lin(0x40), 3 * lin(0x40), 3 * lin(0x40)]);
     });
 
     it("makes thin glass of a transmission value, blends a translucent colour on an `auto` surface only, and says a physical layer once", async () => {

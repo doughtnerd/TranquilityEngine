@@ -3,9 +3,7 @@
 // PBR material `BabylonMaterialLibrary` builds on the NullEngine and the core's material row hold the same values: base
 // colour (linear), opacity, whether it blends, metal, roughness, emission, the F0 factor and the tiling. The row is the
 // core's own (`render/core/frame/materialRows.ts` on the null device), made by a stand-in for the World's rows that asks
-// the material port as `worldRows.ts` does. Babylon is the oracle here only where it is right (R107): the one known
-// divergence, a value's emission losing the asset's `emissionIntensity` (`materialOverrides.ts` 145), is kept out of
-// these cases by an intensity of 1 and is shown by `materialRows.kinds.test.ts`.
+// the material port as `worldRows.ts` does. Babylon is the oracle here only where it is right (R107).
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
@@ -120,7 +118,7 @@ async function coreRows(renderers: MeshRenderer[]): Promise<{ context: CoreFrame
  */
 const exact = (channel: number, k = 1): number => srgbToLinear(Math.pow(channel / k, 1 / 2.2)) * k;
 
-/** The core row's values and the library's material's, side by side; `emission` is the material's emission intensity. */
+/** The core row's values and the library's material's, side by side; `emission` is what the library multiplied its emission by. */
 function compare(context: CoreFrameContext, handle: number, m: PBRMaterial, emission: number): void {
   const t = context.host.table(MATERIAL), row = handle & 0x3fffff;
   const base = Array.from(t.baseColor.subarray(row * 4, row * 4 + 4)), emissive = Array.from(t.emissive.subarray(row * 4, row * 4 + 3));
@@ -159,9 +157,10 @@ describe("the core's material rows hold what Babylon's material library builds (
     overridden.setMaterialProperty("roughness", 0.05);
     overridden.setMaterialProperty("metalness", 1);
     overridden.setMaterialProperty("color", Color.from("#ff00ff40"));
+    overridden.setMaterialProperty("emission", Color.from("#2060a0"));
     const all = [plain, shared, instanced, overridden, physical];
-    // (each one's emission intensity: `a`'s is 2, the others' the default)
-    const intensities = [2, 1, 2, 2, 1];
+    // (`a`'s emission intensity is 2, the others' the default; a value set over it is the whole emitted light)
+    const intensities = [2, 1, 2, 1, 1];
     const { context, handles } = await coreRows(all);
     all.forEach((r, i) => {
       const m = lib.meshMaterials(r, materialSlots([])).material;
