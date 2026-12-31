@@ -29,7 +29,7 @@ volumetric layer from 1.5 to 3.5 km, a warm band at the horizon. The tier `Sky` 
 
 `skies/night.sky.json`: the same air with the sun 20° under the ground, a full moon as high opposite it (6°, three times as
 bright as the default's), stars, and one flat layer. Three balls more go off to the left into an exponential Fog of 0.02 a
-metre that takes 0.6 of the sky, with height fog lying along the ground; two hang before the night.
+metre that takes at most 0.6 of the sky, with height fog lying along the ground; two hang before the night.
 
 A World has one sky and one Fog, so `AtYaw` turns on those of the direction the camera faces. It reads the direction alone;
 the sky's light is baked anew when the sky or the Fog changes, so the first frames at a station are lit by the one before
@@ -54,10 +54,9 @@ takes the three balls one after another, and the height fog over 0.8 of the sky 
 
 ## Differences from Babylon by ruling
 
-None in the sky or its clouds by day or night: Babylon is the reference (R158). Under the Fog they differ: Babylon's sky
-shader has the height fog's share of the way through the air capped by `skyboxFog` and none of the exponential fog's, and
-the core has one fog pass over all of it (R165): `skyboxFog` of the distance fog, and before it all the height fog there is. The balls' image-based light goes through the core's own
-prefilter (R164) and cube, so `satin` may differ as environment3d's rough metal does.
+None in the sky, its clouds or the fog's share of them, by day or night: Babylon is the reference (R158). The balls'
+image-based light goes through the core's own prefilter (R164) and cube, so `satin` may differ as environment3d's rough
+metal does.
 
 **Not verified without a GPU:** the pictures, the marched clouds (the CPU's sky has none), and the bake. The Milky
 Way's image, a moon's texture and moving clouds are in no fixture.

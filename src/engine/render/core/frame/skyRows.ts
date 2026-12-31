@@ -79,8 +79,10 @@ class CoreSky {
   private readonly scheduler = new SkyBakeScheduler();
   /** The bakes asked for. */
   private bakes = 0;
-  /** Until when the scheduler is asked again without a change: what it put off (`rebakeInterval`). */
-  private owedUntil = -Infinity;
+  /** Something changed that a bake is of: the scheduler is asked, until it says yes or has nothing it puts off any more. */
+  private owed = false;
+  private changed = false;
+  private putOffUntil = 0;
   private rebakes = 0;
 
   /** The World has a sky this frame. */
@@ -143,7 +145,7 @@ class CoreSky {
       this.marched = marched;
       this.stood = this.placed ? skyPlacedBySun(world, this.settings!, false) : this.settings!;
       this.pack(this.stood);
-      this.owedUntil = Infinity;
+      this.changed = true;
       // (the settings it compares hold neither)
       if (tiered || turned) this.scheduler.request();
     }
@@ -223,16 +225,22 @@ class CoreSky {
       this.rebakes = rebakes;
       this.sky.setUint16(at, size, true);
       this.scheduler.invalidate();
-      this.owedUntil = Infinity;
+      this.changed = true;
     }
     if (this.fogChanged()) {
       this.scheduler.request();
-      this.owedUntil = Infinity;
+      this.changed = true;
     }
     const now = performance.now() / 1000;
-    if (now > this.owedUntil) return;
-    if (this.owedUntil === Infinity) this.owedUntil = now + light.rebakeInterval;
-    if (!this.scheduler.update(now, settings, this.time)) return;
+    if (this.changed) {
+      this.changed = false;
+      this.owed = true;
+      this.putOffUntil = now + light.rebakeInterval;
+    }
+    if (!this.owed) return;
+    const due = this.scheduler.update(now, settings, this.time);
+    this.owed = !due && now < this.putOffUntil;
+    if (!due) return;
     this.bakedFog.set(this.fog);
     this.bakes++;
     this.sky.setUint32(SKY_VALUES.fields.bakeVersion.offset, this.bakes, true);

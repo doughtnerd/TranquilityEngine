@@ -65,8 +65,9 @@ const MOST: usize = {
     total
 };
 /// The core frame's own passes at most: the geometry, colour and tone map passes of the shared targets and of each own
-/// target set, the present pass, and the captures' own (a probe's face is drawn in a target set).
-const FRAME: usize = 3 * (1 + MAX_OWN) + 1 + captures::PASSES;
+/// target set, the present pass, and the captures' own (a probe's face is drawn in a target set); and the air's, each a
+/// frame and a target set: the volumetric fog (1 and 3), the sky with its clouds (1 and 3), the fog over them (1 and 1).
+const FRAME: usize = (3 + 7) * (1 + MAX_OWN) + 1 + 3 + captures::PASSES;
 /// The shadow rows that must fit beside them: a draw for each of the 64 layers of Ultra's first frame. A layer's
 /// restore and save beside it are what the deferral is for (`passes/shadows.rs`, "the room").
 const SHADOWS: usize = 64;
@@ -84,8 +85,8 @@ const FIELD_PAGES: usize = 8;
 pub(in crate::passes) const POOL_TEXTURES: usize = MADE.textures + FIELD_PAGES + captures::POOL_TEXTURES;
 /// The slots, and the graph's resources and accesses, the core frame has beside the kernel modules: seven
 /// target sets' textures with everything a view can ask for (`passes/scene.rs`), the shadow maps', and its buffers.
-const OWN_BUFFERS: usize = 64;
-const OWN_RESOURCES: usize = 240;
+const OWN_BUFFERS: usize = 76;
+const OWN_RESOURCES: usize = 272;
 const _: () = assert!(
     OWN_BUFFERS + MADE.buffers <= gpu::BUFFER_SLOTS,
     "the kernel modules' buffers leave the frame's own too few slots: raise gpu::BUFFER_SLOTS"

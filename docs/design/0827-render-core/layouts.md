@@ -5612,7 +5612,7 @@ not is a stand-in of one texel, or a buffer of zeros.
 | Binding | Name | What | Comes from | Stand-in |
 |---|---|---|---|---|
 | 0 | `lighting` | The view's row, 656 bytes, a dynamic offset of 768 a view | The packers | |
-| 1 | `lighting_luts` | The BRDF table (D9b adds the two LTC tables) | Kept | |
+| 1 | `lighting_luts` | Level 0 (512 a side): the shadow of the sky's clouds (D12b). Level 1: the BRDF table (`render_shader::lighting::table`; D9b adds the two LTC tables) | Kept | |
 | 2 | `linear_clamp` | Trilinear, clamped: every float texture of the group | Kept | |
 | 3 | `shadows` | The cascaded suns' values | `shadows::receiver` | |
 | 4 | `shadow_cascades` | 2D array, depth | Graph, `names::SHADOW_CASCADES` | The far plane |
@@ -5680,7 +5680,8 @@ A blended surface reads neither term.
 | `clusters` (64, 64, 16, the word of `clusters` where the view's begin), `cluster_refs` (the place of the first reference in `clusters`, the first slice held, how many are, the lights without end), `cluster_scale` (a depth's slice is `floor(ln(depth) · x + y)`, held to 0 to 15), `counts.z` (the lights in the view) | `clusters.rs` (D9a) | `CLUSTERED` clear |
 | `environment` (176 bytes: nine harmonics; cosine, sine, intensity, side; the last level) | `environment.rs` (D13a, built), from `EnvironmentState::sky` | `ENVIRONMENT` clear, an intensity of 0 |
 | `captures`, `capture_first` (counted in `vec4u`s) | `captures.rs`, which also makes the buffer from what D13b, D13c and D9b give | Counts of 0, flags clear |
-| `fog_colour`, `fog`, `height_fog`, `height_fog_colour`, `fog_light` | `fog.rs` (D12b) | Flags clear |
+| `fog_colour`, `fog`, `height_fog` (w: 1 for an orthographic view), `height_fog_colour`, `fog_light` (x: 1 when the lights light it; y the medium's lobe; z, w: the view's fog volumes in `captures`, the first and how many) | `fog.rs` (D12b, built) | Flags clear, a count of 0 |
+| `clouds` (the shadow map's middle x and z from the origin, 1 over its side, the sun it is of), `cloud_sun` (the sun's slope along x and z; the origin's height over the ground) | `clouds.rs` (D12b, built), from `Given::clouds` | `clouds.z` 0 |
 | `froxels` | `volumes.rs` (D12a) | `FROXELS` clear |
 | `screen_shadow`, `screen_indirect`, `screen_other` | `screen.rs` | −1 |
 | `rect`, `counts.w` | `setup`: the view's rectangle in its target, its row | |
@@ -5737,13 +5738,15 @@ answers with it where its input is absent, and with its own, or a share of both,
 | | D8c | `many_lights(p) -> Lobes`, `screen_irradiance(p, otherwise) -> vec3f`, `screen_radiance(p, otherwise) -> vec3f` |
 | | D13c | `planar_reflection(p, otherwise) -> vec3f` |
 | `decals` | D15a, built | `decals_over(texel, surface: DecalSurface) -> DecalSurface`, called by `colour.wgsl`'s `decal_surface(surface, flags, pixel) -> f32` |
-| `fog` | D12b | `distance_fog(colour, p) -> vec3f`, `height_fog(colour, p) -> vec3f`: a blended surface's (R165) |
+| `fog` | D12b, built | `distance_fog(colour, p) -> vec3f`, `height_fog(colour, p) -> vec3f`: a blended surface's (R165); `distance_over(way)`, `height_over(way)`, `volumes_over(way)`, `sky_over(way) -> vec4f`: the fog pass's, which those two are made of; `fog_radiance(ray) -> vec3f` |
+| `clouds` | D12b, built | `cloud_shadow(sun, world) -> f32`, called by `sun_light` and `fog_radiance` alone |
 | `volumes` | D12a | `froxel_fog(colour, p) -> vec3f`: a blended surface's; `froxels_before(pixel, depth) -> vec4f`, any pixel's (rgb the light scattered, a what is let through), and `froxel_end() -> f32`: the fog pass's (D12b, R165) |
 
 **The environment** (`passes/environment/`, D13a) is prepared once a frame, after the texture table's answers and before the
 graph is set up: `sky` gives the group its cube and the row its light, and the chunk includes `environment/light.wgsl`, the
 half that the filter's own tests read it with. A turn and an intensity are the row's alone. While a first map is filtered
-the studio room's cube is bound in its place. The core does not draw the skybox yet (D12b).
+the studio room's cube is bound in its place. A sky lights by a cube of its own, which
+`prepare` is handed (`Baked`), and the image behind the World is the sky's pass (below).
 
 **The captures** (`passes/captures/`, D13b) are prepared beside it. The cube array has a cube a reflection probe (42 at most,
 WebGPU's floor of 256 layers), all with the faces of the largest; slice 0 of the volume texture has the cubes' nine
@@ -5861,7 +5864,8 @@ Task D12a: `passes/froxels/`, `shaders/fog/`, `lighting/volumes.{rs,wgsl}`, the 
   grow by a pixel until that fits 2,048 a side.
 - **The passes**, before the colour pass: `fog` (the frame's uploads), then for each target set with a volumetric view
   `fogScatter` (the medium and its light), `fogRemember` (with `Fog.temporal`: 0.9 of the frame before, held to the six
-  neighbours' range), and `fogWalk`, which writes `names::FROXELS`.
+  neighbours' range), and `fogWalk`, which writes `names::FROXELS`. A froxel with no frame before it is lit at four places
+  of its depth and not one (K95): the frame after a cut, and what a turn brings in, has the noise of a quarter.
 - **The medium** is the height fog, the volumes the lights stage lists for the view (8, or 4 at the low particle quality)
   and the fog particles in their column (`froxels::Particle`; none until particles are drawn, D15b). A fog graph is not run.
 - **The light** is `scene_lights`' own: every sun with its cascades, every lamp of the froxel's cluster with its shape,
@@ -5884,9 +5888,72 @@ A `lit` fog's light is therefore the core's to work out, from the row's suns, am
 of a light. A `FogVolume` has a row (table 16) from when it is first seen, written when it changes; the World's fog volumes
 need the lights stage, which the writer asks for.
 
-**For the fog pass** (D12b): `froxels_before(pixel, depth)` is the fog up to a view depth, and an analytic height fog and
-the volumes begin at `froxel_end()`, which is 0 for a view without froxels. Fog behind the grid is laid over the colour
-first, then the froxels'.
+### The fog over surfaces and the sky
+
+Task D12b: `passes/fog/`, `shaders/fog/{over,phase,height}.wgsl`, `lighting/fog.{rs,wgsl}`. One pass a target set, `fogOver`,
+after whatever reflects in the picture and before the tone map (R165). It reads the depth and lays over each pixel, the
+last first: the distance fog, the height fog, the fog volumes, the froxels. A blended surface calls the same functions.
+
+- **Where the air begins.** The height fog and the volumes begin at `froxel_end()`, 0 for a view without froxels, and
+  `froxels_before` holds them up to there: a metre is counted once. The distance fog is a curve over the whole way, no medium.
+- **The curves** are today's: exponential squared, or linear between two distances, both to the power 2.2 (ADR 0708). The
+  height fog's integral is in two pieces, under the base (even) and over it (exponential), exact for a ray that crosses it.
+- **Its light**, with `fog_flags::LIT`, is the row's: each sun by the fog's own lobe and dimmed by the clouds at the camera,
+  the ambient light, the harmonics' mean.
+- **What is behind the World** has `skyboxFog` of the fog, and with a height fog that share of what of it is met in 20 km:
+  one rule for a sky, a skybox and a plain background, by whether the view has one (`View.clear`, `View.backdrop`). An unlit
+  fog over a sky in physical units is multiplied by the sky's `unit_scale`.
+- **A frame with no fog and no volume** has no pass; a view whose own row says none is left out of it.
+
+### The sky, its clouds and the skybox
+
+Task D12b: `passes/sky/`, `shaders/sky/`, `lighting/clouds.{rs,wgsl}`, `passes/lighting/clouds.rs`, the host's
+`frame/skyRows.ts` (records `SkyValues` and `CloudValues`). The picture is `render/sky/skySource.ts`' and
+`render/clouds/`', whose numbers it keeps.
+
+| Outside the graph (`prepare`) | Size | When |
+|---|---|---|
+| What the air lets through; every order of its scattering (Hillaire 2020) | 256 × 64; 32 × 32 | The air or the ground's colour changes |
+| The sky around a viewer | 192 × 104, `rgba16float` | That, or the sun's height |
+| The clouds' noises | 128³ and 32³, `rgba8unorm` | Once, two slabs of 8 slices a frame |
+| The cube the sky lights by | `bake_size` a face, filtered up to 256 | `bake_version` changes: a first one whole, a later one a face a frame |
+| The clouds' shadow, 16 km about the camera | 512 × 512, level 0 of `lighting_luts` | Every eighth frame, and when the camera is 1 km from its middle |
+
+| In the graph, a target set | Size | What |
+|---|---|---|
+| `cloudMarch` | Half | Both shells marched: light and what is let through, and the mean way to it |
+| `cloudResolve` | Half | The frame before's, where the cloud at that way was, held to its neighbours' range; none after a cut |
+| `sky` | Whole, at the far plane | The sky, its discs and stars, the clouds; or the environment's image |
+
+- **Its light is the sun light's own.** The host contributes the sky's sun (`driveSunLight`), as volumetric layers leave
+  it untouched: the shadow map dims it, in `sun_light`, on a surface, in a froxel and in the analytic fog, whatever the
+  tier marches. The cube holds no disc.
+- **A bake** goes through the filter a map goes through (`environment/filter.rs`). The World's fog is in it as it is over the
+  sky, seen from the World's height 0. While a lit fog's light is another by a twentieth than it was baked with, the core bakes
+  again, three times at most. `Diagnostics.environment_settled` is the `bake_version` that is shown and will stay.
+- **Which views.** One that clears to a background (`View.clear` w), and a probe's face, which gets no disc and no star.
+  `ENVIRONMENT_SKYBOX` asks for either picture; without it the sky lights and is not seen.
+- **The image** is drawn from the filtered cube at the level of a surface as rough as `skyboxBlur`.
+
+### What the air costs
+
+A pixel's texture reads; the clouds' are a half-size texel's, a quarter of the pixels. `n` is `VOLUMETRIC_CLOUD_STEPS`: 48 low,
+64 medium, 96 high, 0 off. Memory is at 1920 × 1080, a target set.
+
+| Pass | Low | Medium | High | Memory |
+|---|---|---|---|---|
+| `fogOver` | 1, no froxels at this tier | 2: the depth, the froxels | 2 | |
+| The same, lit, under clouds | and 2 of the clouds' shadow for each kind of fog met (6 at most) | | | |
+| `sky`, no clouds | 1, and 1 in the moon's disc or for a Milky Way image | | | |
+| `sky`, clouds | 2 | 2 | 2 | |
+| `cloudMarch` | Off: none | 48 steps a shell: 1 or 2 where there is no cloud, 8 where there is | 64 steps | 6.2 MB, for the frame |
+| `cloudResolve` | Off: none | 18 | 18 | 8.3 MB, two frames' |
+| Tables and noises | | | | 0.5 MB; 8.5 MB with clouds |
+| `lighting_luts` | | | | 2.6 MB (0.5 before) |
+| The bake | 64 a face: 0.3 MB a cube | 128: 1.0 MB | the asset's, 512 at most: 16.8 MB, filtered 4.2 MB | One while it is made, one shown, one on its way out |
+
+At WebGPU's least the sky's fragment has 15 textures of 16 (11 of the group's), the fog's 12, a lit surface's 16 as before; no
+pass has a storage buffer beside the group's.
 
 ### The frame records' way
 
@@ -5905,10 +5972,10 @@ The graph has 256 passes. `passes/lighting/room.rs` has a line for each module t
 declare, and what in a frame asks for them. `passes_after` leaves those to it, so the shadow passes defer maps before a
 module finds no room. A frame that does not ask keeps the room for its shadow maps. A module that runs a camera at a time
 has its passes a frame and a view, for four views: the virtual maps 2 and 6 (26), many lights 0 and 8, global illumination
-4 and 4. The core's own passes, every line's (91) and a pass for each of Ultra's 64 shadow layers are summed when the crate
+4 and 4. The core's own passes, every line's (83) and a pass for each of Ultra's 64 shadow layers are summed when the crate
 compiles. A module that lands counts its
 own (`Kind::passes_wanted`) and takes its line out. The environment (D13a) has no line: its cubes are the GPU context's
-(`passes::environment::POOL_TEXTURES`, four of the pool's 292 textures), drawn in encoders of its own that are submitted
+(`passes::environment::POOL_TEXTURES`, four of the pool's 344 textures), drawn in encoders of its own that are submitted
 before the frame's, so it declares no pass.
 
 **The tests.** `render-shader/tests/colour_fragment.rs` runs the whole fragment over a hundred cases against the
@@ -5917,8 +5984,11 @@ order. In `render-core/tests`: `lighting_group.rs` (the group, its stand-ins, a 
 environment in a frame),
 `kinds_decals.rs` (the colour pass reads the packed texel, a target set with no decal its stand-in), `kinds_occlusion.rs`
 (the occlusion and the contact shadows: their passes, layers, history and lights), `frame_records.rs`,
-`kinds_pilot.rs` (the room), `kinds_froxels.rs` (the volumetric fog's passes, grids, history and rows).
-`render-shader/tests/fog.rs` runs its kernels: a uniform medium with a sun against the closed form. `core/frameRecords.test.ts` and `CoreHost.test.ts` hold the host's half.
+`kinds_pilot.rs` (the room), `kinds_air.rs` (the fog over surfaces and the sky), `kinds_sky.rs` (the sky, its clouds, the
+skybox, the bake), `kinds_froxels.rs` (the volumetric fog's passes, grids, history and rows).
+`render-shader/tests/fog.rs` runs its kernels: a uniform medium with a sun against the closed form; `fog_over.rs`
+the same across the froxels' end, and the height fog against a sum; `sky.rs` the sky's tables, clouds and picture against sums
+in doubles. `core/frameRecords.test.ts` and `CoreHost.test.ts` hold the host's half.
 
 ## 28. The engine's own kernels in the core (CM4, seam S4)
 
@@ -5953,7 +6023,7 @@ field's merge; the virtual maps run anywhere.
 again (a new device, another size, a frame without it). `is_new` says so until the first work ran on it; `has_before` says
 whether the frame before's half of a history resource holds its work.
 
-**Room.** The pools hold 212 buffers, 292 textures and 480 bind groups without growing, and the graph 512 resources and
+**Room.** The pools hold 224 buffers, 344 textures and 480 bind groups without growing, and the graph 512 resources and
 2,048 accesses: what the frame had, and what `kernels::room(4)` counts from the generated tables. `lighting/room.rs` holds
 the sums when the crate compiles; `MAX_OWN` stays six.
 

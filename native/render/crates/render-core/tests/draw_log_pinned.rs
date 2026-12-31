@@ -112,7 +112,10 @@ use render_shader::geometry::GeometryVariant;
 /// - the spot's, the face's and the kept face's casters are one shader and one pipeline a state (18 pipelines to 12,
 ///   6 shaders to 2), and the kept layer a mover compared itself with is no longer bound (a layout and a group fewer);
 /// - the records the lit pass reads the maps by: a buffer, written once in the 26 frames.
-const GOLDEN: u64 = 0x2004_3f2f_a99c_a645;
+///
+/// Task D12b of milestone CM4 pinned it again (from `0x2004_3f2f_a99c_a645`) for one number of the text: the BRDF table is
+/// written to level 1 of the lighting's tables, whose level 0 is the shadow of the sky's clouds.
+const GOLDEN: u64 = 0x3a60_e89d_5a60_ce5a;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).

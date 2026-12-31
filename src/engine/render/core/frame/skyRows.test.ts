@@ -204,7 +204,7 @@ describe("the World's sky in the frame's records (task D12b)", () => {
     frame();
     close(sky!.sunDirection!, bodyDirections(live.settings, 18).sun);
     const asked = sky!.bakeVersion![0]!;
-    live.rebakeLighting();
+    live.rebake();
     frame();
     expect(sky!.bakeVersion![0]).toBe(asked + 1);
   });
@@ -229,6 +229,23 @@ describe("the World's sky in the frame's records (task D12b)", () => {
     expect(bakes()).toBe(4);
     Graphics.quality = "Low";
     expect(bakes()).toBe(5);
+  });
+
+  it("bakes a change that the rebake's interval puts off once that is over", async () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(50_000);
+    asset("a.sky.json", (d) => void (d.lighting.rebakeInterval = 0.5));
+    environment({ map: "a.sky.json" });
+    const live = GameObject.create("sky").addBehavior(Sky, { timeOfDay: 7 } as never) as unknown as Sky;
+    await until(() => sky !== null);
+    const at = (ms: number): number => {
+      clock.mockReturnValue(50_000 + ms);
+      frame();
+      return sky!.bakeVersion![0]!;
+    };
+    expect(at(10)).toBe(1);
+    live.settings.exposure = 2;
+    expect([at(100), at(400), at(499)]).toEqual([1, 1, 1]);
+    expect([at(700), at(1500), at(9000)]).toEqual([2, 2, 2]);
   });
 
   it("has its clouds, a layer a lane, marched by the tier, and leaves the sun to the volumetric ones' shadow", async () => {
