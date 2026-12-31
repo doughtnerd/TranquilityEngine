@@ -510,6 +510,25 @@ impl Evaluator {
                     let taken = if self.condition(call, *condition) { accept } else { reject };
                     self.block(source, call, taken)
                 }
+                Statement::Switch { selector, cases } => {
+                    let chosen = self.word_at(call, *selector);
+                    let is = |case: &naga::SwitchCase| match case.value {
+                        naga::SwitchValue::I32(value) => value as u32 == chosen,
+                        naga::SwitchValue::U32(value) => value == chosen,
+                        naga::SwitchValue::Default => false,
+                    };
+                    let default = |case: &naga::SwitchCase| case.value == naga::SwitchValue::Default;
+                    let first = cases.iter().position(is).or_else(|| cases.iter().position(default)).unwrap();
+                    let mut flow = Flow::Next;
+                    for case in &cases[first..] {
+                        flow = self.block(source, call, &case.body);
+                        if !matches!(flow, Flow::Next) || !case.fall_through {
+                            break;
+                        }
+                    }
+                    // (a `break` in a case leaves the switch alone)
+                    if matches!(flow, Flow::Break) { Flow::Next } else { flow }
+                }
                 Statement::Loop { body, continuing, break_if } => loop {
                     match self.block(source, call, body) {
                         Flow::Break => break Flow::Next,

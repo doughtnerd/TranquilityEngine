@@ -256,3 +256,116 @@ impl Volume {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    const HALF: f32 = core::f32::consts::FRAC_1_SQRT_2;
+    /// An eighth of a turn about y.
+    const EIGHTH: [f32; 4] = [0.0, 0.382_683_43, 0.0, 0.923_879_5];
+
+    fn place(centre: [f32; 3], extent: [f32; 3]) -> Place {
+        Place { centre, extent, rotation: [0.0, 0.0, 0.0, 1.0] }
+    }
+
+    /// The planes of a view that sees what is past `least` along +x.
+    fn past(least: f32) -> [f32; 24] {
+        let mut planes = [0.0; 24];
+        planes[..4].copy_from_slice(&[1.0, 0.0, 0.0, -least]);
+        planes
+    }
+
+    #[test]
+    fn a_box_is_seen_as_far_as_its_turned_corners_reach() {
+        let straight = place([10.0, 0.0, 0.0], [1.0, 2.0, 1.0]);
+        assert!(straight.seen(&past(10.9)) && !straight.seen(&past(11.1)));
+        // turned by an eighth, its corner is the square root of two out
+        let turned = Place { rotation: EIGHTH, ..straight };
+        assert!(turned.seen(&past(11.4)) && !turned.seen(&past(11.5)));
+        assert!(!turned.seen(&past(12.0)) && turned.seen(&[0.0; 24]));
+        // a number that is none is seen: the pixel leaves it out
+        assert!(place([f32::NAN, 0.0, 0.0], [1.0; 3]).seen(&past(0.0)));
+    }
+
+    #[test]
+    fn a_vector_turns_as_the_shader_turns_it() {
+        let [x, y, z] = turn(EIGHTH, [0.0, 0.0, 1.0]);
+        assert!((x - HALF).abs() < 1e-6 && y == 0.0 && (z - HALF).abs() < 1e-6, "left-handed about y: +z to +x");
+    }
+
+    #[test]
+    fn a_pixel_blends_by_priority_then_size_then_row() {
+        let shown = |row: u32, half: f32, priority: i32| Shown {
+            row,
+            priority,
+            place: place([0.0; 3], [half; 3]),
+            ..Shown::default()
+        };
+        let mut probes = [shown(4, 1.0, 0), shown(3, 5.0, 0), shown(2, 1.0, 0), shown(1, 9.0, 1)];
+        Shown::sort(&mut probes);
+        assert_eq!(probes.map(|probe| probe.row), [1, 2, 4, 3]);
+    }
+
+    #[test]
+    fn a_probes_record_is_the_shaders() {
+        let probe = Shown {
+            row: 7,
+            slot: 3,
+            side: 128,
+            first_level: 2,
+            place: Place { centre: [1.0, 2.0, 3.0], extent: [4.0, 5.0, 6.0], rotation: EIGHTH },
+            blend: -1.0,
+            intensity: 0.5,
+            priority: 0,
+            projected: true,
+        };
+        let f = f32::to_bits;
+        let [i, j, k, w] = EIGHTH.map(f);
+        let words = [f(1.0), f(2.0), f(3.0), 3, f(4.0), f(5.0), f(6.0), 0, i, j, k, w, f(0.5), 0x201, 9, f(128.0)];
+        assert_eq!(probe.record(9), words, "a blend below none is none");
+        assert_eq!(Shown { projected: false, ..probe }.record(0)[13..15], [0x200, 0]);
+    }
+
+    fn volume(row: u32, at: f32, half: f32) -> Volume {
+        Volume { row, place: place([at, 0.0, 0.0], [half; 3]), ..Volume::default() }
+    }
+
+    #[test]
+    fn the_nearest_four_volumes_are_read_the_smallest_first() {
+        let rows = |volumes: &[Volume], count: usize| volumes[..count].iter().map(|v| v.row).collect::<Vec<_>>();
+        // four or fewer are all read, however far
+        let mut few = [volume(1, 900.0, 3.0), volume(2, 0.0, 9.0), volume(3, 5.0, 3.0)];
+        assert_eq!(Volume::choose(&mut few, &[[0.0; 3]]), 3);
+        assert_eq!(rows(&few, 3), [1, 3, 2]);
+        let many = [volume(1, 0.0, 5.0), volume(2, 20.0, 1.0), volume(3, 40.0, 2.0), volume(4, 60.0, 1.0), volume(5, 80.0, 4.0)];
+        for (eyes, want) in [
+            (&[[0.0; 3]][..], [2, 4, 3, 1]),
+            (&[[100.0, 0.0, 0.0]], [2, 4, 3, 5]),
+            // the nearest to any camera
+            (&[[0.0; 3], [80.0, 0.0, 0.0]], [2, 4, 5, 1]),
+        ] {
+            let mut volumes = many;
+            assert_eq!(Volume::choose(&mut volumes, eyes), 4);
+            assert_eq!(rows(&volumes, 4), want, "{eyes:?}");
+        }
+    }
+
+    #[test]
+    fn a_volumes_record_is_the_shaders() {
+        let volume = Volume {
+            row: 1,
+            place: place([1.0, 2.0, 3.0], [2.0, 1.0, 0.0]),
+            blend: 0.25,
+            intensity: 2.0,
+            bias: 0.75,
+            probes: [4, 3, 5],
+        };
+        let words = volume.record(6, [12, 4, 16]);
+        let floats: Vec<f32> = words.iter().map(|&word| f32::from_bits(word)).collect();
+        // a box with no depth is divided by, not by nothing
+        assert_eq!(floats[..12], [-1.0, 1.0, 3.0, 0.25, 4.0, 2.0, 1e-6, 0.75, 4.0, 3.0, 5.0, 2.0]);
+        assert_eq!((words[12], &floats[13..]), (6, &[1.0 / 12.0, 0.25, 0.0625][..]));
+    }
+}

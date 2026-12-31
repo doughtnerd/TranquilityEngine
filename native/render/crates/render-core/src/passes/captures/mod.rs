@@ -429,7 +429,8 @@ fn choose_work<D: Device>(state: &mut CapturesState, rows: &Rows<'_>, gpu: &mut 
         let same = held(slot)
             && rows.flags[row] & ON == ON
             && rows.version[row] == work.version
-            && rows.texture[row] == work.image;
+            && rows.texture[row] == work.image
+            && (work.image != 0 || rows.live[row] != 0);
         // a face of another probe: the host has given this picture up
         let other = state.face.is_some_and(|face| face.row != slot.row) && matches!(work.stage, Stage::Faces(_));
         if !same || other {
