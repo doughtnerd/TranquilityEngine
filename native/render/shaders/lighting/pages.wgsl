@@ -8,9 +8,9 @@
 //
 // TWO FUNCTIONS ARE THE INCLUDER'S. `pool_depth(composed, texel)`: the depth at a texel of the pages with the movers in them
 // (`composed`), or of the still casters' pages. `page_entry(entry)`: two words of the page table, x a still page and its
-// `PAGE_*` bits, y its composed page, `PAGE_NONE` for none. A surface's pass has the pools and the table where its lights' own
-// maps and their records stand, while its row says `LIGHTING_PAGES` (`screen.wgsl`): it has no texture and no storage buffer
-// left at WebGPU's floor. The fog has them beside those (`fog/scatter.wgsl`).
+// `PAGE_*` bits, y its composed page, `PAGE_NONE` for none. A surface's pass has the pools and the table where its lights'
+// own maps and their records stand, while its row says `LIGHTING_PAGES` (`lighting/page_pools.wgsl`): it has no texture and
+// no storage buffer left at WebGPU's floor. The fog has them beside those (`fog/scatter.wgsl`).
 
 // A light whose shadow is of the pages.
 struct PagedLight {

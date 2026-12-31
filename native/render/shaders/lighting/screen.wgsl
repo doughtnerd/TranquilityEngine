@@ -79,20 +79,6 @@ fn masked_shadow(p: LitPoint, light: Light) -> f32 {
     return f32((two >> ((slot & 1u) * 4u)) & 15u) / 15.0;
 }
 
-// The pages' pools and their table (`lighting/pages.wgsl` asks), which stand in the places of the cascades, of the spot lights'
-// maps and of the local maps' records where the row's `LIGHTING_PAGES` is set.
-fn pool_depth(composed: bool, texel: vec2i) -> f32 {
-    if (composed) {
-        return textureLoad(spot_shadows, texel, 0, 0);
-    }
-    return textureLoad(shadow_cascades, texel, 0, 0);
-}
-
-fn page_entry(entry: u32) -> vec2u {
-    let two = light_shadows[entry / 2u];
-    return select(two.zw, two.xy, (entry & 1u) == 0u);
-}
-
 // What the virtual shadow maps let through of `light`, one whose shadow is of their pages: the mask's, and where that does
 // not hold it (a blended surface, a probe's face, a mirror) a lookup of the pages. -1 for a light with a map of its own.
 fn virtual_shadow(p: LitPoint, light: Light) -> f32 {

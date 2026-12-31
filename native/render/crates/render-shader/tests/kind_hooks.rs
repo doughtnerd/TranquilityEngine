@@ -57,6 +57,9 @@ const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
 /// through `lighting/clouds.wgsl`; the BRDF table is at level 1. No geometry text moved.
 /// Task D9b pinned both again: `lighting/area.wgsl` and `lighting/cookies.wgsl` have their bodies, and `toward_light` asks
 /// the first how an area light reaches a point.
+/// Task D8b3b pinned both again: `lighting/pages.wgsl` and `lighting/page_pools.wgsl` look the virtual shadow maps' pages up,
+/// `lighting/screen.wgsl` reads their masks where a stand-in was, and `light_shadow` asks no map of a light's own in a pass
+/// that has the pages in its place.
 const COLOUR_DIGEST: u64 = 0xc562_5136_28c5_d71d;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on

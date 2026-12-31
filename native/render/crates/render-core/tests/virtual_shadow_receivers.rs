@@ -12,13 +12,13 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use gbuffer_host::{common, errors, ViewRow, IN_DEVICE, VIEWS as VIEW_ROWS};
-use kinds_host::{Scene, CASCADE, COLOUR, POINT, SPOT};
-use render_abi::tables::{frame_flags, light_flags, tier_flags};
-use render_abi::{Light, View, VirtualShadows as Record, WireRecord};
+use kinds_host::{Scene, CASCADE, COLOUR, GEOMETRY, POINT, SPOT};
+use render_abi::tables::{fog_flags, frame_flags, light_flags, light_kind, terrain_detail_flags, tier_flags};
+use render_abi::{AmbientOcclusion, Light, TerrainDetail, View, VirtualShadows as Record, WireRecord};
 use render_core::passes::kinds::{BuiltIn, Kinds, VirtualShadows};
-use render_device::{BindingResource, BufferId, PassCommand};
-use render_null::{DrawLog, MadeKind};
-use render_shader::lighting::{bind, pages, LightingRow, LIGHT_BYTES};
+use render_device::{BindingResource, BufferId, Caps, PassCommand, TextureId};
+use render_null::{DrawLog, MadeKind, DEFAULT_CAPS};
+use render_shader::lighting::{bind, flag, pages, LightingRow, ABSENT_LAYER, LIGHTING_BYTES, LIGHT_BYTES};
 
 const LIGHTS: u32 = 14;
 const ALL: u8 = 1;
@@ -30,10 +30,11 @@ const PROJECT: &str = "virtualShadows/compute/minMax";
 const MASKS: &str = "virtualShadows/draw/masks";
 /// `View.kind` of a probe's face.
 const PROBE_VIEW: u8 = 4;
+const SCATTER: &str = "volumetricFog/compute/scatter";
 /// The most frames until every pipeline is made.
 const WARM: usize = 80;
 /// The bytes of a view's row in the lighting's uniform.
-const STRIDE: usize = 1024;
+const STRIDE: usize = LIGHTING_BYTES.next_multiple_of(256);
 
 const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 const QUARTERS: [[f32; 4]; 4] =
@@ -292,4 +293,292 @@ fn a_light_has_its_own_map_until_the_pages_can_be_read_and_then_theirs() {
         log = world.end();
     }
     panic!("the pages were never read");
+}
+
+/// The same draws with and without the record until the lights change over, whatever the record asks for.
+#[test]
+fn a_device_that_lacks_what_a_kernel_needs_keeps_every_lights_own_map() {
+    let mut world = World::bare(&[WHOLE]);
+    world.ask(1);
+    world.end();
+    world.settle();
+    world.scene.restore_on(Caps { max_storage_buffers: 6, ..DEFAULT_CAPS });
+    for _ in 0..24 {
+        world.scene.begin_moved();
+        let log = world.end();
+        assert!(!world.reads(&log));
+        if has(&log, COLOUR) && !world.scene.device.lit.is_empty() {
+            for row in [SUN_ROW, SPOT_ROW, POINT_ROW] {
+                assert_eq!(world.shadow_of(row) & PAGED, 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn another_tier_another_device_and_a_frame_that_does_not_ask_give_every_light_its_own_map_back() {
+    let own = |world: &mut World, what: &str| {
+        let log = world.end();
+        assert!(!world.reads(&log), "{what}");
+        for label in [CASCADE, SPOT, POINT] {
+            assert!(has(&log, label), "{what}: {label}");
+        }
+        for row in [SUN_ROW, SPOT_ROW, POINT_ROW] {
+            let shadow = world.shadow_of(row);
+            assert!(shadow != 0 && shadow & PAGED == 0, "{what}: light {row}: {shadow}");
+        }
+    };
+    let mut world = World::settled(&[WHOLE]);
+    world.ask(2);
+    world.scene.begin_moved();
+    own(&mut world, "another tier");
+    world.settle();
+    world.scene.host.settings.tier_flags &= !tier_flags::VIRTUAL_SHADOWS;
+    world.scene.begin_moved();
+    own(&mut world, "a frame that does not ask");
+    world.ask(1);
+    // the pages were let go: they are filled again before a light reads them
+    world.scene.begin_moved();
+    own(&mut world, "the first frame that asks again");
+    world.settle();
+}
+
+/// Of more lights than a view has slots those that hold one read the pages, and every other keeps its map; no frame has a
+/// light without either that the World without the maps would shadow.
+#[test]
+fn of_more_lights_than_slots_the_rest_keep_their_maps_and_none_goes_without() {
+    let crowd = |world: &mut World| -> Vec<usize> {
+        let at = |k: usize| [k as f32 - 8.0, 4.0 + 0.1 * k as f32, (k % 3) as f32, 12.0];
+        let lights = (0..18).map(|k| world.light(light_kind::SPOT, 0, at(k))).collect();
+        // and a second sun, which no virtual map is of
+        world.light(light_kind::DIRECTIONAL, light_flags::CASCADED, [0.0; 4]);
+        lights
+    };
+    let mut plain = World::bare(&[WHOLE]);
+    let lights = crowd(&mut plain);
+    plain.end();
+    for _ in 0..WARM {
+        plain.frame();
+    }
+    let shadowed: Vec<usize> = [SPOT_ROW, POINT_ROW].into_iter().chain(lights).filter(|&row| plain.shadow_of(row) != 0).collect();
+
+    let mut world = World::bare(&[WHOLE]);
+    world.ask(1);
+    let lights = crowd(&mut world);
+    let second = lights.last().unwrap() + 1;
+    world.end();
+    world.settle();
+    for frame in 0..8 {
+        let log = world.frame();
+        assert!(world.reads(&log));
+        let all: Vec<u32> = [SPOT_ROW, POINT_ROW].into_iter().chain(lights.iter().copied()).map(|row| world.shadow_of(row)).collect();
+        let paged = all.iter().filter(|shadow| **shadow & PAGED != 0).count();
+        assert_eq!(paged, 16, "frame {frame}: a slot each: {all:x?}");
+        for &row in &shadowed {
+            assert_ne!(world.shadow_of(row), 0, "frame {frame}: light {row}");
+        }
+        assert_eq!(world.shadow_of(SUN_ROW), PAGED);
+        let other = world.shadow_of(second);
+        assert!(other != 0 && other & PAGED == 0, "the second sun keeps its cascades: {other}");
+        // a view with masks keeps the lights' own maps bound, and is told so
+        let row = world.row(0);
+        assert_eq!((row.counts[0] & flag::PAGES, row.screen_shadow[3]), (0, 0));
+        assert_ne!(world.bound_in(0, bind::SHADOW_CASCADES).0, "vsm.static_pool");
+        assert_ne!(world.bound_in(0, bind::LIGHT_SHADOWS).0, "vsm.page_table");
+        assert!(row.screen_shadow[2] != ABSENT_LAYER && row.screen_other[2] == row.screen_shadow[2] + 1);
+    }
+}
+
+// --- Who reads the pages ------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_view_with_masks_reads_them_and_a_probes_face_reads_the_pages_and_marks_none() {
+    let mut world = World::bare(&[WHOLE, WHOLE]);
+    let face = |world: &mut World| {
+        let core = &mut world.scene.host.core;
+        // SAFETY: the frame is begun, and the view table has two rows.
+        unsafe {
+            common::cell::<u8>(core, VIEW_ROWS, View::kind.index(), 1).write(PROBE_VIEW);
+            common::cell::<u16>(core, VIEW_ROWS, View::width.index(), 1).write(64);
+            common::cell::<u16>(core, VIEW_ROWS, View::height.index(), 1).write(64);
+        }
+    };
+    world.ask(1);
+    face(&mut world);
+    world.end();
+    let log = (0..WARM).map(|_| world.frame_with(face)).find(|log| has(log, MASKS)).expect("the camera's masks");
+    let masks: Vec<_> = log.passes.iter().filter(|pass| pass.label == MASKS).collect();
+    assert_eq!(masks.len(), 2, "a pass a set of targets: the camera's, and the face's cleared");
+    let [camera, face] = [0, 1].map(|view| world.row(view));
+    assert_eq!(camera.screen_shadow[3], 0);
+    assert_eq!(face.screen_shadow[3], ABSENT_LAYER);
+    assert_ne!(face.counts[0] & flag::PAGES, 0);
+    // how wide a pixel is a metre away
+    for row in [camera, face] {
+        let wide = f32::from_bits(row.screen_other[3] as u32);
+        assert!(wide > 0.0 && wide < 0.1, "{wide}");
+    }
+    for pass in 0..world.scene.device.lit.len() {
+        for (binding, name) in
+            [(bind::SHADOW_CASCADES, "vsm.static_pool"), (bind::SPOT_SHADOWS, "vsm.composite_pool"), (bind::LIGHT_SHADOWS, "vsm.page_table")]
+        {
+            assert_eq!(world.bound_in(pass, binding).0, name, "pass {pass}");
+        }
+        assert_eq!(world.bound_in(pass, bind::SHADOW_PAGES).0, "vsm.receivers");
+    }
+}
+
+/// The fog lights a froxel by the pages, through pools of its own beside the lights' own maps.
+#[test]
+fn the_fogs_kernel_reads_the_pages_beside_the_maps_of_the_others() {
+    let mut world = World::bare(&[WHOLE]);
+    world.scene.host.settings.fog_flags |= fog_flags::VOLUMETRIC;
+    world.scene.host.settings.volumetric_fog[0] = 60.0;
+    world.ask(1);
+    let extra = world.light(light_kind::DIRECTIONAL, light_flags::CASCADED, [0.0; 4]);
+    world.end();
+    let kernels = |world: &World, log: &DrawLog| {
+        let scatter = log.computes.iter().find(|pass| pass.label == SCATTER);
+        let groups = &scatter.expect(SCATTER).dispatches[0].bind_groups;
+        let own = [1, 2, 3].map(|binding| world.bound(groups[1], binding).0);
+        (own, world.bound(groups[3], bind::SHADOW_CASCADES).0)
+    };
+    let log = world.until(|_, log| has(log, SCATTER));
+    let (own, cascades) = kernels(&world, &log);
+    if !world.reads(&log) {
+        assert!(own.iter().all(|name| !name.starts_with("vsm")), "{own:?}");
+    }
+    assert!(!cascades.starts_with("vsm"));
+    world.settle();
+    let log = world.frame();
+    let (own, cascades) = kernels(&world, &log);
+    assert_eq!(own, ["vsm.static_pool", "vsm.composite_pool", "vsm.page_table"]);
+    assert!(!cascades.starts_with("vsm"), "the second sun's cascades: {cascades}");
+    assert_eq!(world.shadow_of(extra) & PAGED, 0);
+}
+
+// --- The terms of a pixel -----------------------------------------------------------------------------------------------
+
+/// The layers of `screen_light` are the occlusion, the contact shadows, the sun's mask, and then the second mask when more
+/// than eight lights cast; whoever comes first makes the texture, and each pass that writes a layer runs before the lit one.
+#[test]
+fn the_masks_stand_after_the_occlusion_and_the_contact_shadows_for_one_view_and_for_four() {
+    for rects in [&[WHOLE][..], &QUARTERS[..]] {
+        for terms in 0..4 {
+            let (occlusion, contact) = (terms & 1 != 0, terms & 2 != 0);
+            let mut world = World::bare(rects);
+            world.ask(1);
+            if occlusion {
+                for view in 0..rects.len() as u32 {
+                    let asked = AmbientOcclusion { view, intensity: 2.0, radius: 1.0, ratio: 0.5, samples: 32, ..AmbientOcclusion::default() };
+                    let out = &mut world.scene.host.records;
+                    out.resize(out.len().next_multiple_of(8), 0);
+                    out.extend(asked.encode());
+                }
+            }
+            if contact {
+                world.scene.host.settings.tier_flags |= tier_flags::CONTACT_SHADOWS;
+                // SAFETY: the column is read with its own cell type.
+                let flags: u16 = common::read(&mut world.scene.host.core, LIGHTS, Light::flags.index(), SUN_ROW);
+                world.put(SUN_ROW, Light::flags.index(), flags | light_flags::CONTACT_SHADOWS);
+                world.put(SUN_ROW, Light::contact_shadow_length.index(), 0.3f32);
+            }
+            world.end();
+            world.settle();
+            let log = world.frame();
+            let layer = |on: bool, at: i32| if on { at } else { ABSENT_LAYER };
+            let first = i32::from(occlusion);
+            for view in 0..rects.len() {
+                let row = world.row(view);
+                let place = i32::from(occlusion) + i32::from(contact);
+                assert_eq!(row.screen_shadow, [layer(occlusion, 0), layer(contact, first), place, view as i32]);
+                assert_eq!(row.screen_other[2], ABSENT_LAYER);
+            }
+            let (_, resource) = world.bound_in(0, bind::SCREEN_LIGHT);
+            let BindingResource::TextureView(view) = resource else { panic!("a texture") };
+            let texture: TextureId = world.scene.device.inner.view(view).unwrap().texture;
+            let layers = world.scene.device.inner.texture(texture).unwrap().depth_or_layers;
+            assert_eq!(layers as i32, 1 + i32::from(occlusion) + i32::from(contact));
+            let at = |label: &str| log.passes.iter().position(|pass| pass.label == label).unwrap();
+            assert!(at(GEOMETRY) < at(MASKS) && at(MASKS) < at(COLOUR));
+        }
+    }
+}
+
+/// The masks are of the pages as this frame drew them: a page drawn again because finer clusters came (K78), or because
+/// something in it moved, is drawn before a mask is worked out from it.
+#[test]
+fn the_masks_are_worked_out_after_the_pages_are_drawn() {
+    let mut world = World::settled(&[WHOLE]);
+    world.scene.begin_moved();
+    let log = world.end();
+    let project = log.computes.iter().find(|pass| pass.label == PROJECT).unwrap();
+    let raster = log.passes.iter().rposition(|pass| pass.label.starts_with("virtualShadows/raster")).unwrap();
+    let masks = log.passes.iter().position(|pass| pass.label == MASKS).unwrap();
+    assert!(raster < project.passes && project.passes <= masks, "{raster} {} {masks}", project.passes);
+    // the bounds of what was drawn, and then the view
+    assert_eq!(project.dispatches.len(), 2);
+    assert_eq!(project.dispatches[1].groups, [80, 45, 1]);
+}
+
+// --- What it costs --------------------------------------------------------------------------------------------------------
+
+#[test]
+fn a_steady_frame_makes_nothing_and_allocates_nothing() {
+    for rects in [&[WHOLE][..], &QUARTERS[..]] {
+        let mut world = World::settled(rects);
+        for _ in 0..4 {
+            let log = world.frame();
+            assert!(log.made.is_empty(), "{:?}", log.made);
+        }
+        world.scene.begin();
+        world.scene.host.plan();
+        let before = ALLOCATIONS.with(Cell::get);
+        let status = world.scene.execute(&mut VirtualShadows::paged(&mut world.kinds));
+        let counted = ALLOCATIONS.with(Cell::get) - before;
+        assert_eq!((status, counted), (render_core::Status::Ok, 0));
+        assert!(has(world.scene.device.inner.log(), MASKS), "it had the masks");
+    }
+}
+
+/// The textures of the lights' own maps are let go once the pages serve every light.
+#[test]
+fn the_lights_own_maps_are_let_go() {
+    let mut world = World::settled(&[WHOLE]);
+    let maps: Vec<(String, u32)> = world.named.iter().filter(|(name, _)| name.starts_with("shadow")).map(|(name, id)| (name.clone(), *id)).collect();
+    assert!(maps.len() >= 3, "{:?}", world.named.keys());
+    for _ in 0..WARM {
+        world.frame();
+    }
+    for (name, id) in maps {
+        if world.names.contains_key(&(true, id)) {
+            assert!(world.scene.device.inner.texture(TextureId(id)).is_none(), "{name}");
+        }
+    }
+}
+
+/// What the core said of grass, over the frames so far.
+fn said_of_grass(world: &mut World) -> usize {
+    let results = &mut world.scene.host.core.frame.results;
+    let ids: Vec<u32> = errors(results).iter().map(|error| error.text_id).collect();
+    ids.into_iter().filter_map(|id| results.refused(id)).filter(|said| said.contains("grass")).count()
+}
+
+#[test]
+fn a_terrains_details_that_cast_into_no_page_are_named_once() {
+    let mut world = World::settled(&[WHOLE]);
+    world.frame();
+    assert_eq!(said_of_grass(&mut world), 0, "a World without any is told nothing");
+    world.scene.host.capacities.terrain_details = 4;
+    world.scene.host.capacities.terrains = 2;
+    world.scene.begin();
+    let table = TerrainDetail::DESC.id;
+    let row = common::row(render_core::scene::try_alloc(&mut world.scene.host.core.scene, table));
+    let flags = terrain_detail_flags::LIVE | terrain_detail_flags::CASTS;
+    let log_rows = world.scene.host.capacities.log_rows;
+    common::write(&mut world.scene.host.core, table, TerrainDetail::flags.index(), row, flags, ALL, log_rows);
+    world.end();
+    assert_eq!(said_of_grass(&mut world), 1);
+    world.frame();
+    assert_eq!(said_of_grass(&mut world), 0, "said once");
 }

@@ -75,6 +75,7 @@
 #include <lighting/brdf>
 #include <lighting/cascades>
 #include <lighting/local_shadows>
+#include <lighting/page_pools>
 #include <lighting/pages>
 #include <lighting/area>
 #include <lighting/cookies>
