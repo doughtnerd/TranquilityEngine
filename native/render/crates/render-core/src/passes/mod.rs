@@ -103,6 +103,7 @@ mod geometry;
 pub mod kinds;
 pub mod lighting;
 mod local_shadows;
+mod many_lights;
 mod material_shape;
 mod planar;
 mod present;
@@ -160,6 +161,8 @@ pub struct PassesState {
     /// The contact shadows' channels, the last frame's until the next chooses.
     contact: kinds::contact_shadows::Channels,
     lighting: lighting::LightingState,
+    /// The many lights (task D8c2). Boxed: seven chains' states, moved with this one's.
+    many_lights: Box<many_lights::ManyLights>,
     froxels: froxels::FroxelsState,
     colour: colour::ColourState,
     sky: sky::SkyState,
@@ -410,6 +413,7 @@ pub(crate) fn core_pipelines_with<'a, K: Kinds>(
         shapes: state.scene.shapes(),
         lighting: state.lighting.layout(),
         gbuffer: &state.gbuffer,
+        many_lights: &state.many_lights,
         froxels: &state.froxels,
         colour: &state.colour,
         fog: &state.fog,
@@ -442,7 +446,10 @@ pub(super) fn passes_after<K: Kinds>(
             total += match pass {
                 Pass::Gbuffer => gbuffer::passes_wanted(sets),
                 Pass::Colour => {
-                    froxels::passes_wanted(frame, sets) + colour::passes_wanted(sets) + sky::passes_wanted(frame, sets)
+                    many_lights::passes_wanted(frame, sets)
+                        + froxels::passes_wanted(frame, sets)
+                        + colour::passes_wanted(sets)
+                        + sky::passes_wanted(frame, sets)
                 }
                 Pass::Tonemap => fog::passes_wanted(frame, sets) + tonemap::passes_wanted(sets),
                 Pass::Present => present::passes_wanted(),
@@ -590,6 +597,22 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 );
                 // the mirrors, which the lights' rows name the layer of
                 planar::setup(&mut state.planar, state.scene.view_draws(), &targets, graph, frame, gpu, device);
+                // which of the local lights the many lights light, before the lights' records say so
+                lighting::setup_atlas(&mut state.lighting, graph, frame);
+                many_lights::setup(
+                    &mut state.many_lights,
+                    &state.lighting,
+                    froxels::air(&state.froxels),
+                    &targets,
+                    &mut kinds::Setup {
+                        graph: &mut *graph,
+                        frame: &*frame,
+                        pipelines: &mut *pipelines,
+                        host: &given[..given_count],
+                        contact: state.contact,
+                        caps: device.caps(),
+                    },
+                );
                 lighting::setup(
                     &mut state.lighting,
                     state.scene.view_draws(),
@@ -598,11 +621,15 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                         suns: shadows::receiver(&state.shadows),
                         locals: &state.local_shadows,
                     },
-                    lighting::Given { froxels: froxels::rows(&state.froxels), ..lights },
+                    lighting::Given {
+                        froxels: froxels::rows(&state.froxels),
+                        sampled: many_lights::sampled(frame),
+                        ..lights
+                    },
                     graph,
                     frame,
                 );
-                froxels::declare(&mut state.froxels, graph, frame);
+                froxels::declare(&mut state.froxels, &state.many_lights, graph, frame);
                 // what stands behind what the colour pass draws, and the fog over both: in a mirror before its picture is
                 // taken, elsewhere the sky after the colour, and the fog over all that lights it (`Pass::Tonemap`)
                 let views = state.scene.view_draws();
@@ -664,6 +691,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         local_shadows,
         gbuffer,
         lighting,
+        many_lights,
         froxels,
         colour,
         sky,
@@ -697,11 +725,14 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 Pass::Gbuffer => gbuffer::execute(gbuffer, scene, &run, &mut context),
                 // the lights' lists, then what reads them
                 Pass::Colour => match lighting::execute(lighting, &run, &mut context) {
-                    Status::Ok => match froxels::execute(froxels, lighting, &run, &mut context) {
-                        Status::Ok => match colour::execute(colour, lighting, scene, &run, &mut context) {
-                            // (the fog's: the views' blocks, and what it lays on a mirror's light)
-                            Status::Ok => match sky::execute(sky, lighting, &run, &mut context) {
-                                Status::Ok => fog::execute(fog, lighting, &run, &mut context),
+                    Status::Ok => match many_lights::execute(many_lights, &run, &mut context) {
+                        Status::Ok => match froxels::execute(froxels, (lighting, many_lights), &run, &mut context) {
+                            Status::Ok => match colour::execute(colour, lighting, scene, &run, &mut context) {
+                                // (the fog's: the views' blocks, and what it lays on a mirror's light)
+                                Status::Ok => match sky::execute(sky, lighting, &run, &mut context) {
+                                    Status::Ok => fog::execute(fog, lighting, &run, &mut context),
+                                    refused => refused,
+                                },
                                 refused => refused,
                             },
                             refused => refused,
@@ -899,7 +930,10 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
             Pass::Colour => match lighting::reserve(&mut state.lighting, capacities) {
                 Status::Ok => match froxels::reserve(&mut state.froxels, capacities) {
                     Status::Ok => match colour::reserve(&mut state.colour, capacities) {
-                        Status::Ok => sky::reserve(&mut state.sky, capacities),
+                        Status::Ok => match many_lights::reserve(&mut state.many_lights, capacities) {
+                            Status::Ok => sky::reserve(&mut state.sky, capacities),
+                            refused => refused,
+                        },
                         refused => refused,
                     },
                     refused => refused,

@@ -93,6 +93,15 @@ pub(super) fn declare(
         Source::Graph(name) => {
             pass.access_at(name, access, part);
         }
+        Source::GraphOfViewElse(name, other) => {
+            for repeat in repeats {
+                // the view's own of either name, then the frame's of either
+                let own = [name, other].into_iter().find(|name| pass.graph.created_in(name, repeat.view));
+                let frames = || if pass.graph.created_in(name, 0) { name } else { other };
+                let (name, view) = own.map_or_else(|| (frames(), 0), |name| (name, repeat.view));
+                pass.access_view(name, view, access, part);
+            }
+        }
         Source::GraphOfView(name) | Source::Before(name) => {
             for (at, repeat) in repeats.iter().enumerate() {
                 let view = view_of(pass.graph, name, repeat.view);
@@ -151,7 +160,7 @@ fn used<'a>(
     let (name, view, before) = match source {
         Source::Given(_) => return None,
         Source::Graph(name) => (name, 0, false),
-        Source::GraphOfView(name) => (name, repeat.view, false),
+        Source::GraphOfView(name) | Source::GraphOfViewElse(name, _) => (name, repeat.view, false),
         Source::Before(name) => (name, repeat.view, true),
     };
     let of = |view: u16| {
@@ -226,10 +235,11 @@ impl Bound<'_> {
         let (resource, generation) = match binding.bind {
             Bind::Sampler { .. } => (BindingResource::Sampler(sampler), 0),
             Bind::Texture { .. } | Bind::StorageTexture { .. } => {
-                let (name, view, before) = match binding.source {
-                    Source::Graph(name) => (name, 0, false),
-                    Source::GraphOfView(name) => (name, repeat.view, false),
-                    Source::Before(name) => (name, repeat.view, true),
+                let (name, other, view, before) = match binding.source {
+                    Source::Graph(name) => (name, name, 0, false),
+                    Source::GraphOfView(name) => (name, name, repeat.view, false),
+                    Source::GraphOfViewElse(name, other) => (name, other, repeat.view, false),
+                    Source::Before(name) => (name, name, repeat.view, true),
                     Source::Given(given) => {
                         let given = self.textures.get(usize::from(given))?;
                         return (!given.view.is_null()).then_some(BindEntry {
@@ -241,7 +251,7 @@ impl Bound<'_> {
                 };
                 let part = part_of(binding);
                 let stored = matches!(binding.bind, Bind::StorageTexture { .. });
-                let of = |view: u16| {
+                let of = |name: &str, view: u16| {
                     if stored {
                         // a pass writes no texel through two parts, so its first layer and level name one
                         let mut bound = targets.bound.iter();
@@ -264,7 +274,8 @@ impl Bound<'_> {
                         read.map(|read| read.texture)
                     }
                 };
-                let texture = of(view).or_else(|| of(0))?;
+                let own = of(name, view).or_else(|| of(other, view));
+                let texture = own.or_else(|| of(name, 0)).or_else(|| of(other, 0))?;
                 (
                     BindingResource::TextureView(texture.view),
                     texture.generation,

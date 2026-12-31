@@ -12,6 +12,9 @@ use crate::passes::kinds::screen_pass::{Kept, Lens};
 pub const VIEW_WORDS: usize = render_shader::fog::VIEW_BYTES / 4;
 /// The word that says the frame before's fog is this view's.
 pub const REMEMBERS: usize = 78;
+/// The word that says how many slices stand in a row of the many lights' volume, 0 where the view has none: the scatter
+/// pass writes it over the block when that volume was made.
+pub const MANY_ACROSS: usize = 99;
 /// How much of the frame before a froxel keeps: Unreal's `r.VolumetricFog.HistoryWeight`.
 const KEPT: f32 = 0.9;
 

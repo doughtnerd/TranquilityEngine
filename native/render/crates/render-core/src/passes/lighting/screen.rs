@@ -13,7 +13,7 @@ use render_device::{ColorLoad, TextureFormat};
 use render_shader::lighting::{LightingRow, ABSENT_LAYER};
 
 use super::super::kinds::{ambient_occlusion_asked, contact_shadows};
-use super::super::planar;
+use super::super::{many_lights, planar};
 use super::super::scene::OwnTargets;
 use crate::graph::{names, GraphState, PassBuilder, PassKind, Size, Subresource, TextureDecl};
 use crate::FrameContext;
@@ -48,9 +48,11 @@ pub enum BitsLayer {
 }
 
 /// The terms of `screen_light` that are built, and whether a frame asks for each.
-const TERMS: [(LightLayer, fn(&FrameContext) -> bool); 3] = [
+const TERMS: [(LightLayer, fn(&FrameContext) -> bool); 5] = [
     (LightLayer::Occlusion, ambient_occlusion_asked),
     (LightLayer::Contact, contact_shadows::asked),
+    (LightLayer::ManyDiffuse, many_lights::asked),
+    (LightLayer::ManySpecular, many_lights::asked),
     (LightLayer::Planar, planar::asked),
 ];
 
@@ -100,6 +102,12 @@ pub(in crate::passes) fn light_pass<'a>(
     let layer = Subresource::layer(layers.light_layer(term) as u32);
     pass.colour_at(names::SCREEN_LIGHT, layer, ColorLoad::Clear(absent(term)), true);
     pass
+}
+
+/// Has `pass`, begun with [`light_pass`], write `term` too, as its next colour target.
+pub(in crate::passes) fn also_light(pass: &mut PassBuilder<'_>, frame: &FrameContext, term: LightLayer) {
+    let layer = Subresource::layer(terms(frame).light_layer(term) as u32);
+    pass.colour_at(names::SCREEN_LIGHT, layer, ColorLoad::Clear(absent(term)), true);
 }
 
 /// The terms a frame has. [`Default`]: none.

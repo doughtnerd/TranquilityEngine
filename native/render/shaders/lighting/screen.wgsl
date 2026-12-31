@@ -3,6 +3,10 @@
 // has its own owner: the occlusion and the contact shadows D11c, the virtual shadow map's masks D8b, the many lights and
 // the global illumination D8c, the planar reflections D13c.
 
+#ifdef BLENDED
+#include <fog/grid>
+#endif
+
 @group(3) @binding(16) var screen_light: texture_2d_array<f32>;
 @group(3) @binding(17) var screen_bits: texture_2d_array<u32>;
 
@@ -64,10 +68,92 @@ fn virtual_shadow(p: LitPoint, light: Light) -> f32 {
     return -1.0;
 }
 
-// The lights the many-lights pass sampled and the loop leaves out (`lighting.screen_indirect.xy`), before the albedo.
-fn many_lights(p: LitPoint) -> Lobes {
-    return Lobes();
+// THE MANY LIGHTS (`lighting.screen_indirect.xy`; `many_lights.wgsl` lays them out). A light of their table
+// (`LIGHT_SAMPLED`) is lit by their pass or by the loop, never by both and never by neither:
+//
+//   | A surface | A light of the table |
+//   |---|---|
+//   | opaque, of the two lobes, where the pass lit its pixel | is the pass's: the loop leaves it out |
+//   | the same where it did not, or that receives no shadow | is the loop's, as it is without the pass |
+//   | opaque with lobes of its own (SLOTS_LIGHTING) | is the loop's; one that no map shadows by the pass's share |
+//   | blended (BLENDED) | is the loop's; one that no map shadows by its froxel's share |
+
+// The diffuse layer at `p`: its w is 0 where the pass lit nothing.
+fn many_diffuse(p: LitPoint) -> vec4f {
+    if (lighting.screen_indirect.x < 0 || (p.lit & LIT_RECEIVES_SHADOWS) == 0u) {
+        return vec4f(0.0);
+    }
+    return textureLoad(screen_light, pixel_of(p), lighting.screen_indirect.x, 0);
 }
+
+// Whether the many lights' pass lit the pixel of `p`, all of it.
+fn many_lit(p: LitPoint) -> bool {
+#ifdef BLENDED
+    return false;
+#else
+#ifdef SLOTS_LIGHTING
+    return false;
+#else
+    return p.layers != 0u && many_diffuse(p).w > 0.0;
+#endif
+#endif
+}
+
+// What the pass lit `p` by, before the albedo.
+fn many_lights(p: LitPoint) -> Lobes {
+    if (!many_lit(p)) {
+        return Lobes();
+    }
+    let specular = textureLoad(screen_light, pixel_of(p), lighting.screen_indirect.y, 0).rgb;
+    return Lobes(many_diffuse(p).rgb, specular);
+}
+
+// How much of `light` reaches `p`, of one of the table that casts a shadow no map holds: the share the pass's rays found
+// of all its lights there. -1 where that is not told, and the light is lit as it is without the pass.
+fn many_share(p: LitPoint, light: Light) -> f32 {
+    if ((light.marks & LIGHT_UNMAPPED) == 0u) {
+        return -1.0;
+    }
+#ifdef BLENDED
+    return many_froxel(p);
+#else
+#ifdef SLOTS_LIGHTING
+    return many_diffuse(p).w - 1.0;
+#else
+    return -1.0;
+#endif
+#endif
+}
+
+#ifdef BLENDED
+// The share of the lights that reaches the froxel of `p`, -1 where there is none: the pass's volume has a froxel for two of
+// the fog's each way, and its slices stand side by side from the view's corner (`manyLights/volume.ts`' `volumeGrid`).
+fn many_froxel(p: LitPoint) -> f32 {
+    let layer = lighting.screen_indirect.y;
+    let is_foggy = (lighting.counts.x & LIGHTING_FROXELS) != 0u;
+    if (layer < 0 || !is_foggy || lighting.froxels.z == 0.0 || (p.lit & LIT_RECEIVES_SHADOWS) == 0u) {
+        return -1.0;
+    }
+    let covers = f32(u32(lighting.froxels.w) & 255u);
+    let slices = round(froxel_slice(lighting.froxels.z, lighting.froxels));
+    let size = max(ceil(vec3f(ceil(lighting.rect.zw / covers), slices) * 0.5), vec3f(1.0));
+    // (the count is whole, and a root of one that is a hair above it is no more)
+    let across = ceil(sqrt(size.z) - 0.001);
+    let place = clamp((p.frag.xy - lighting.rect.xy) / lighting.rect.zw * size.xy, vec2f(0.5), size.xy - 0.5);
+    let slice = froxel_slice(view_depth(view.view, p.position), lighting.froxels) / slices * size.z - 0.5;
+    let at = clamp(slice, 0.0, size.z - 1.0);
+    let near = many_slice(floor(at), across, size.xy, place, layer);
+    let far = many_slice(min(floor(at) + 1.0, size.z - 1.0), across, size.xy, place, layer);
+    return mix(near, far, fract(at)) - 1.0;
+}
+
+// Slice `slice` of the volume at `place` of its `size`.
+fn many_slice(slice: f32, across: f32, size: vec2f, place: vec2f, layer: i32) -> f32 {
+    let row = floor((slice + 0.5) / across);
+    let texel = lighting.rect.xy + vec2f(slice - row * across, row) * size + place;
+    return textureSampleLevel(screen_light, linear_clamp, texel / vec2f(textureDimensions(screen_light)), layer, 0.0).a;
+}
+#endif
 
 // The irradiance over pi global illumination gathered (`lighting.screen_indirect.z`), in the place of `otherwise`.
 fn screen_irradiance(p: LitPoint, otherwise: vec3f) -> vec3f {

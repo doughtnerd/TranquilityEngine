@@ -67,8 +67,8 @@ impl CookieLights {
         }
         let ahead = lens.direction;
         let right = lens.tangent;
-        let mut up = cross(ahead, right);
         let [sx, sy, ox, oy] = lens.tiling;
+        let up = if lens.kind == light_kind::DIRECTIONAL { cross(ahead, right) } else { upright(ahead, right, sy) };
         let shape = match lens.kind {
             light_kind::DIRECTIONAL => {
                 let repeats = [sx, sy].map(|size| 1.0 / size.abs().max(LEAST_REPEAT).copysign(size));
@@ -80,9 +80,6 @@ impl CookieLights {
                 [repeats[0], repeats[1], shift(right, ox, repeats[0]), shift(up, oy, repeats[1])]
             }
             kind => {
-                if sy < 0.0 {
-                    up = up.map(|v| -v);
-                }
                 let cone = f64::from(lens.cone).clamp(1f64.to_radians(), 179f64.to_radians());
                 let spread = if kind == light_kind::SPOT { 0.5 / libm::tan(cone * 0.5) } else { 0.0 };
                 [spread as f32, 0.0, 0.0, 0.0]
@@ -109,6 +106,13 @@ pub(super) fn across(ahead: [f32; 3], x: [f32; 3]) -> [f32; 3] {
     let made = square(x);
     let long = made.iter().map(|v| v * v).sum::<f32>() > 1e-6;
     unit(if long { made } else { square(least) }).unwrap_or(least)
+}
+
+/// The node's +Y of a light that is no sun, shining along `ahead` with its +X along `right`; the other way of a mirrored
+/// node, whose `Light.cookie_tiling` y, `mirrored`, is below 0.
+pub(super) fn upright(ahead: [f32; 3], right: [f32; 3], mirrored: f32) -> [f32; 3] {
+    let up = cross(ahead, right);
+    if mirrored < 0.0 { up.map(|v| -v) } else { up }
 }
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {

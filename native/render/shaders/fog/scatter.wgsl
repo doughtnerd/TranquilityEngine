@@ -22,6 +22,10 @@
 #include <lighting/screen>
 #include <fog/media>
 
+// The light of the many lights' table that a froxel of twice the fog's sides turns to the camera, its slices side by side
+// (`render-core/src/passes/many_lights/volume.rs`), in a view that has it: `view.ambient.w` slices a row.
+@group(1) @binding(1) var many_volume: texture_2d<f32>;
+
 @group(2) @binding(0) var scattered: texture_storage_3d<rgba16float, write>;
 
 const PI: f32 = 3.14159265;
@@ -36,7 +40,9 @@ fn pixel_steps(p: LitPoint) -> PixelSteps {
 // What of `source` the fog at `p` turns to the camera. `ray`: from the camera to `p`; `bias`: metres squared, of a point or
 // a spot light.
 fn turned(p: LitPoint, source: Light, ray: vec3f, bias: f32) -> vec3f {
-    if (source.layers == 0u) {
+    // (an area light is in no volume: its shape is read here)
+    let is_taken = view.ambient.w > 0.0 && (source.marks & LIGHT_SAMPLED) != 0u && source.kind != LIGHT_AREA;
+    if (source.layers == 0u || is_taken) {
         return vec3f(0.0);
     }
     let share = light_share(source.row);
@@ -74,9 +80,30 @@ fn turned(p: LitPoint, source: Light, ray: vec3f, bias: f32) -> vec3f {
     return colour * (attenuation * shadow * share * phase(view.albedo.w, dot(ray, toward.direction)));
 }
 
+// What the many lights turn to the camera at `lit`, columns, rows and slices from the view's corner; each light's own share
+// and the phase are in it.
+fn many_light(lit: vec3f) -> vec3f {
+    let across = view.ambient.w;
+    if (across <= 0.0) {
+        return vec3f(0.0);
+    }
+    let size = max(ceil(vec3f(view.grid.xyz) * 0.5), vec3f(1.0));
+    let place = clamp(lit.xy * view.slicing.w / view.rect.zw * size.xy, vec2f(0.5), size.xy - 0.5);
+    let slice = clamp(lit.z * size.z / f32(view.grid.z) - 0.5, 0.0, size.z - 1.0);
+    let near = many_slice_light(floor(slice), across, size.xy, place);
+    let far = many_slice_light(min(floor(slice) + 1.0, size.z - 1.0), across, size.xy, place);
+    return mix(near, far, fract(slice));
+}
+
+fn many_slice_light(slice: f32, across: f32, size: vec2f, place: vec2f) -> vec3f {
+    let row = floor((slice + 0.5) / across);
+    let texel = vec2f(slice - row * across, row) * size + place;
+    return textureSampleLevel(many_volume, linear_clamp, texel / vec2f(textureDimensions(many_volume)), 0.0).rgb;
+}
+
 // The light the fog at `position` turns to the camera, of what reaches it. `pixel`: where that is in the view's target;
-// `reach`: the size of its froxel.
-fn light_at(position: vec3f, pixel: vec2f, reach: f32) -> vec3f {
+// `reach`: the size of its froxel; `lit`: where in the grid.
+fn light_at(position: vec3f, pixel: vec2f, reach: f32, lit: vec3f) -> vec3f {
     var p: LitPoint;
     p.position = position;
     p.layers = LIT_LAYERS_ALL;
@@ -92,9 +119,9 @@ fn light_at(position: vec3f, pixel: vec2f, reach: f32) -> vec3f {
     let bias = reach * reach;
     let walk = lights_about(p);
     for (var at = 0u; at < walk.count; at++) {
-        sum += turned(p, light_about(p, walk, at), ray, bias);
+        sum += turned(p, light_about(p, walk, at, 0u), ray, bias);
     }
-    return sum;
+    return sum + many_light(lit);
 }
 
 // The light that froxel `at` turns to the camera, lit at `inside` it: shares of its square and of its slice.
@@ -102,7 +129,7 @@ fn light_in(at: vec3u, inside: vec3f) -> vec3f {
     let lit = vec3f(at) + inside;
     let position = froxel_world(lit);
     let reach = max(distance(froxel_world(lit + vec3f(0.0, 0.0, 1.0)), position), 0.01);
-    return light_at(position, view.rect.xy + lit.xy * view.slicing.w, reach);
+    return light_at(position, view.rect.xy + lit.xy * view.slicing.w, reach, lit);
 }
 
 // What froxel `at` of the view's grid scatters to the camera, and what it takes, a metre.

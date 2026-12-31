@@ -40,7 +40,9 @@ pub(super) use room::{wanted as passes_to_come, POOL_TEXTURES as KERNEL_TEXTURES
 pub use captures::Records;
 pub use clouds::CloudShadow;
 pub use environment::Sky;
-pub(in crate::passes) use screen::light_pass;
+pub(in crate::passes) use lights::Local;
+pub(in crate::passes) use sent::Sent;
+pub(in crate::passes) use screen::{also_light, light_pass};
 pub use screen::{BitsLayer, LightLayer, ScreenLayers};
 
 use alloc::vec::Vec;
@@ -198,6 +200,9 @@ pub struct Given<'a> {
     pub contact: Channels,
     /// The clouds' shadow, whose map is a level of [`LightingState::table`]; none: they shade nothing.
     pub clouds: Option<CloudShadow>,
+    /// Which local lights the many lights' table holds, in a frame that has it: their records say so, and a pixel the pass
+    /// lit leaves them to it (`shaders/lighting/lights.wgsl`).
+    pub(super) sampled: Option<fn(&Local) -> bool>,
 }
 
 /// The textures the group takes of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at most: what it keeps, and one a
@@ -307,6 +312,17 @@ pub(super) fn reserve(state: &mut LightingState, capacities: &Capacities) -> Sta
     }
 }
 
+/// Declares the pass that draws the cookies' and the profiles' pictures: before anything that asks where one is
+/// ([`setup`], [`each_local`]).
+pub(super) fn setup_atlas(state: &mut LightingState, graph: &mut GraphState, frame: &FrameContext) {
+    state.lights.atlas.setup(graph, frame);
+}
+
+/// Gives `each` the frame's local lights, in the order of their records.
+pub(super) fn each_local(state: &LightingState, frame: &FrameContext, each: impl FnMut(&Local)) {
+    state.lights.each_local(frame, each);
+}
+
 /// What the frame's shadow passes give the lights, filled in their own `setup`s, so this frame's.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Maps<'a> {
@@ -339,8 +355,7 @@ pub(super) fn setup(
     let mut row = LightingRow::NONE;
     let settings = &frame.settings;
     let world_fog = fog_values(settings);
-    state.lights.atlas.setup(graph, frame);
-    state.lights.pack(&mut row, shadows, &given.contact, frame);
+    state.lights.pack(&mut row, shadows, &given.contact, given.sampled, frame);
     state.lists = PassId::NONE;
     let [probes, planar, volumes, _] = given.captures;
     state.captures.pack(&mut row, [probes, planar, volumes, state.lights.cookies()]);
@@ -818,6 +833,12 @@ fn upload<D: Device>(
         state.shadows_dirty = false;
     }
     Some(uniform)
+}
+
+/// A texel of nothing that a kernel beside the lighting's group binds where it has no picture; `None` before [`attach`].
+pub(super) fn no_picture(state: &LightingState) -> Option<PooledTexture> {
+    let at = TEXTURES.iter().position(|texture| texture.binding == bind::LIGHT_ATLAS)?;
+    state.kept.map(|kept| kept.textures[at])
 }
 
 /// Group 3 for the lit pass `pass`: this frame's rows, and every texture and buffer the pass read ([`declare`]) or its

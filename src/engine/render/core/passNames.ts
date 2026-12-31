@@ -37,6 +37,7 @@ import {
   PASS_NAME_VIRTUAL_SHADOWS,
   PASS_NAME_VOLUMETRIC_FOG,
   PASS_NAME_DISTANCE_FIELD,
+  PASS_NAME_MANY_LIGHTS,
   PASS_NAME_GEOMETRY,
   PASS_NAME_HAIR_PREPASS,
   PASS_NAME_INSTANCE_CULL,
@@ -78,6 +79,7 @@ export const PASS_NAMES: ReadonlyMap<number, string> = new Map<number, string>([
   [PASS_NAME_SKY, "sky"],
   [PASS_NAME_CLOUDS, "clouds"],
   [PASS_NAME_DISTANCE_FIELD, "distanceField"],
+  [PASS_NAME_MANY_LIGHTS, "manyLights"],
 ]);
 
 /** The name of pass name id `id`: a fixed or kind pass's, a shadow map's `shadow<i>`, else `pass <id>`. */
@@ -121,6 +123,7 @@ export const KEY_RANGE_NAMES: readonly string[] = [
   "sky",
   "clouds",
   "distanceField",
+  "manyLights",
 ];
 
 /** The name of the host passes' key range (`KEY_RANGE_HOST`, layout revision 12): `keys.rs`' `HOST_RANGE_NAME`. */
