@@ -80,8 +80,9 @@ static ALLOCATOR: Counting = Counting;
 // --- The World -----------------------------------------------------------------------------------------------------
 
 struct World {
-    scene: Scene,
-    kinds: BuiltIn,
+    /// (on the heap: a test's thread has a small stack)
+    scene: Box<Scene>,
+    kinds: Box<BuiltIn>,
     /// The device's buffers and textures by the name in their label, the last made of each, and what each buffer holds.
     named: HashMap<String, u32>,
     names: HashMap<(bool, u32), String>,
@@ -111,13 +112,13 @@ fn record(tier: usize) -> Record {
 impl World {
     /// The kinds' scene seen by `rects`' cameras, its first frame begun: a cascaded sun, a spot and a point light.
     fn bare(rects: &[[f32; 4]]) -> World {
-        let mut scene = Scene::new();
+        let mut scene = Box::new(Scene::new());
         scene.host.capacities.lights = 40;
         scene.host.capacities.probes = 4;
         scene.host.views = rects.iter().map(|&rect| ViewRow::camera(rect)).collect();
         scene.host.settings.flags |= frame_flags::LIGHTS | frame_flags::CASTER_FEED;
         scene.begin();
-        let mut kinds = BuiltIn::default();
+        let mut kinds = Box::<BuiltIn>::default();
         assert!(kinds.reserve(&scene.host.capacities));
         let mut world = World { scene, kinds, named: HashMap::new(), names: HashMap::new(), held: HashMap::new() };
         for row in [SUN_ROW, SPOT_ROW, POINT_ROW] {
@@ -145,10 +146,23 @@ impl World {
     }
 
     fn end(&mut self) -> DrawLog {
+        self.scene.host.plan();
+        self.draw()
+    }
+
+    /// A frame in which a caster moves.
+    fn moved(&mut self) -> DrawLog {
+        self.scene.begin_moved();
+        self.draw()
+    }
+
+    /// Draws the frame planned.
+    fn draw(&mut self) -> DrawLog {
         self.scene.device.inner.take_log();
         self.scene.device.take_writes();
         self.scene.device.lit.clear();
-        self.scene.end(&mut VirtualShadows::paged(&mut self.kinds));
+        let status = self.scene.execute(&mut VirtualShadows::paged(&mut *self.kinds));
+        assert_eq!(status, render_core::Status::Ok, "{:?}", self.scene.host.core.graph.error());
         assert_eq!(self.scene.device.inner.refusals(), [], "the device refused nothing");
         let log = self.scene.device.inner.take_log();
         for made in &log.made {
@@ -296,8 +310,7 @@ fn a_light_has_its_own_map_until_the_pages_can_be_read_and_then_theirs() {
             return;
         }
         own += usize::from(has(&log, CASCADE));
-        world.scene.begin_moved();
-        log = world.end();
+        log = world.moved();
     }
     panic!("the pages were never read");
 }
@@ -311,8 +324,7 @@ fn a_device_that_lacks_what_a_kernel_needs_keeps_every_lights_own_map() {
     world.settle();
     world.scene.restore_on(Caps { max_storage_buffers: 6, ..DEFAULT_CAPS });
     for _ in 0..24 {
-        world.scene.begin_moved();
-        let log = world.end();
+        let log = world.moved();
         assert!(!world.reads(&log));
         if has(&log, COLOUR) && !world.scene.device.lit.is_empty() {
             for row in [SUN_ROW, SPOT_ROW, POINT_ROW] {
@@ -323,9 +335,9 @@ fn a_device_that_lacks_what_a_kernel_needs_keeps_every_lights_own_map() {
 }
 
 #[test]
-fn another_tier_another_device_and_a_frame_that_does_not_ask_give_every_light_its_own_map_back() {
+fn another_tier_and_a_frame_that_does_not_ask_give_every_light_its_own_map_back() {
     let own = |world: &mut World, what: &str| {
-        let log = world.end();
+        let log = world.moved();
         assert!(!world.reads(&log), "{what}");
         for label in [CASCADE, SPOT, POINT] {
             assert!(has(&log, label), "{what}: {label}");
@@ -337,15 +349,12 @@ fn another_tier_another_device_and_a_frame_that_does_not_ask_give_every_light_it
     };
     let mut world = World::settled(&[WHOLE]);
     world.ask(2);
-    world.scene.begin_moved();
     own(&mut world, "another tier");
     world.settle();
     world.scene.host.settings.tier_flags &= !tier_flags::VIRTUAL_SHADOWS;
-    world.scene.begin_moved();
     own(&mut world, "a frame that does not ask");
     world.ask(1);
     // the pages were let go: they are filled again before a light reads them
-    world.scene.begin_moved();
     own(&mut world, "the first frame that asks again");
     world.settle();
 }
@@ -461,7 +470,7 @@ fn the_main_camera_has_the_first_place_whatever_is_drawn_before_it() {
         let mark = |world: &mut World| {
             for row in 0..2 {
                 // SAFETY: the frame is begun, and the view table has two rows.
-                let flags = unsafe { common::cell::<u16>(&mut world.scene.host.core, VIEW_ROWS, View::flags.index(), row) };
+                let flags = common::cell::<u16>(&mut world.scene.host.core, VIEW_ROWS, View::flags.index(), row);
                 let other = unsafe { flags.read() } & !view_flags::MAIN;
                 unsafe { flags.write(if row == main { other | view_flags::MAIN } else { other }) };
             }
@@ -559,8 +568,7 @@ fn the_masks_stand_after_the_occlusion_and_the_contact_shadows_for_one_view_and_
 #[test]
 fn the_masks_are_worked_out_after_the_pages_are_drawn() {
     let mut world = World::settled(&[WHOLE]);
-    world.scene.begin_moved();
-    let log = world.end();
+    let log = world.moved();
     let project = log.computes.iter().find(|pass| pass.label == PROJECT).unwrap();
     assert!(has(&log, "virtualShadows/raster/still"), "{:?}", log.passes.iter().map(|pass| &pass.label).collect::<Vec<_>>());
     let raster = log.passes.iter().rposition(|pass| pass.label.starts_with("virtualShadows/raster")).unwrap();
@@ -584,7 +592,7 @@ fn a_steady_frame_makes_nothing_and_allocates_nothing() {
         world.scene.begin();
         world.scene.host.plan();
         let before = ALLOCATIONS.with(Cell::get);
-        let status = world.scene.execute(&mut VirtualShadows::paged(&mut world.kinds));
+        let status = world.scene.execute(&mut VirtualShadows::paged(&mut *world.kinds));
         let counted = ALLOCATIONS.with(Cell::get) - before;
         assert_eq!((status, counted), (render_core::Status::Ok, 0));
         assert!(has(world.scene.device.inner.log(), MASKS), "it had the masks");

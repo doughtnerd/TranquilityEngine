@@ -209,9 +209,16 @@ impl World {
     }
 
     fn end(&mut self) -> Frame {
+        self.scene.host.plan();
+        self.draw()
+    }
+
+    /// Draws the frame planned.
+    fn draw(&mut self) -> Frame {
         self.scene.device.inner.take_log();
         self.scene.device.take_writes();
-        self.scene.end(&mut self.kinds);
+        let status = self.scene.execute(&mut self.kinds);
+        assert_eq!(status, Status::Ok, "{:?}", self.scene.host.core.graph.error());
         assert_eq!(self.scene.device.inner.refusals(), [], "the device refused nothing");
         let log = self.scene.device.inner.take_log();
         for made in log.made_of(MadeKind::Buffer) {
@@ -433,7 +440,7 @@ fn the_lights_keep_their_own_shadows() {
             }
         }
         world.scene.begin_moved();
-        world.end().log.passes.iter().map(|pass| pass.label.clone()).collect::<Vec<_>>()
+        world.draw().log.passes.iter().map(|pass| pass.label.clone()).collect::<Vec<_>>()
     };
     let drawn = labels(true);
     assert_eq!(drawn, labels(false), "the same render passes");
