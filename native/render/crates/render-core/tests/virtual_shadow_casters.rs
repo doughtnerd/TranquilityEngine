@@ -13,9 +13,10 @@ use std::collections::HashMap;
 use gbuffer_host::{common, ViewRow, IN_DEVICE};
 use kinds_host::{cube_at, Scene, CUBE_INDICES};
 use render_abi::tables::{
-    frame_flags, material_flags, material_surface, shading_model, surface_flags, texture_format, tier_flags,
+    frame_flags, material_flags, material_surface, shading_model, static_block_flags, surface_flags, texture_format,
+    tier_flags,
 };
-use render_abi::{drawable_flags, Drawable, VirtualShadows as Record, WireRecord};
+use render_abi::{drawable_flags, Drawable, StaticBlock, VirtualShadows as Record, WireRecord};
 use render_core::kernels::vsm::layout::{bin, caster, caster_flags, dirty, dirty_kind, map, map_flags, map_kind};
 use render_core::passes::kinds::{BuiltIn, Kind, Kinds, Shaders, VirtualShadows};
 use render_device::{BufferId, CullMode, DepthLoad};
@@ -147,6 +148,7 @@ impl World {
     /// The kinds' scene seen by `rects`' cameras, which asks for the maps of the high tier: its first frame begun.
     fn bare(rects: &[[f32; 4]]) -> World {
         let mut scene = Scene::new();
+        scene.host.capacities.static_blocks = 2;
         scene.host.views = rects.iter().map(|&rect| ViewRow::camera(rect)).collect();
         scene.host.settings.flags |= frame_flags::LIGHTS | frame_flags::CASTER_FEED;
         scene.host.settings.tier_flags |= tier_flags::VIRTUAL_SHADOWS;
@@ -444,6 +446,31 @@ fn an_edited_material_draws_its_casters_pages_again() {
         assert!(still.iter().any(|bounds| close(bounds, &around(at, size))), "of {at:?}: {still:?}");
     }
     assert!(world.frame().sent.is_empty());
+}
+
+/// A block's proxy stands for it from the sun level whose texel is the proxy's own on, and in no finer one: the levels
+/// of `pageMath.ts`' `sunLevelForTexel`.
+#[test]
+fn a_blocks_proxy_is_a_caster_of_the_coarse_levels() {
+    let mut world = World::settled(&[WHOLE]);
+    let mover = world.scene.made.mover;
+    for (texel, level) in [(0.5f32, 12), (0.3, 12), (4.0, 15), (0.0, 0)] {
+        let frame = world.frame_with(|world| {
+            let host = &mut world.scene.host;
+            let block = render_core::scene::try_alloc(&mut host.core.scene, StaticBlock::DESC.id);
+            let log_rows = host.capacities.log_rows;
+            let row = common::row(if block == 0 { 1 } else { block });
+            let table = StaticBlock::DESC.id;
+            let flags = static_block_flags::LIVE | static_block_flags::PROXY;
+            common::write(&mut host.core, table, StaticBlock::flags.index(), row, flags, 1, log_rows);
+            common::write(&mut host.core, table, StaticBlock::layer_mask.index(), row, u32::MAX, 1, log_rows);
+            common::write(&mut host.core, table, StaticBlock::caster_texel.index(), row, texel, 1, log_rows);
+            let (drawable, group) = (common::row(mover), common::group("IDENTITY"));
+            common::write(&mut host.core, DRAWABLE, Drawable::block.index(), drawable, row as u32, group, log_rows);
+        });
+        assert_eq!(world.row_at([0.0; 3]).1.level, level, "of a texel of {texel} m: {:?}", frame.sent);
+        assert_eq!(world.row_at([2.0, 0.0, 1.0]).1.level, 0, "of no block: every level");
+    }
 }
 
 // --- What is drawn -------------------------------------------------------------------------------------------------
