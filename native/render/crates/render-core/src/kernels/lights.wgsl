@@ -3403,8 +3403,15 @@ fn vsmCasterTakes(flags: u32, pool: u32) -> bool {
   }
   return ((flags & 8u) != 0u) == (pool == 1u);
 }
-fn vsmLevelTakes(minLevel: u32, kind: u32, level: u32) -> bool {
-  return kind != 0u || level >= minLevel;
+fn vsmLevelTakes(levels: u32, kind: u32, level: u32) -> bool {
+  if (kind != 0u) {
+    return (levels & 65536u) == 0u;
+  }
+  var past: u32 = (levels >> 8u) & 255u;
+  return level >= (levels & 255u) && (past == 0u || level < past);
+}
+fn vsmUnfilled(word: u32) -> u32 {
+  return word & ~393216u;
 }
 fn vsmBigEnough(lo: vec3f, hi: vec3f, eye: vec3f, minSize: f32) -> bool {
   if (minSize <= 0.0) {

@@ -16,7 +16,7 @@
  * Words are `KU` and use `layout.ts`'s flags; list ids `LISTS`'; −1 is "none" for `KI` results.
  */
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
-import { CASTER_FLAGS, DIRTY_KIND, ENTRY_FLAGS, LISTS, MAP_KIND, NO_PAGE, NONE, PAIR_POOL } from "./layout";
+import { CASTER_FLAGS, CASTER_LEVELS, DIRTY_KIND, ENTRY_FLAGS, LISTS, MAP_KIND, NO_PAGE, NONE, PAIR_POOL } from "./layout";
 import { PAGE_MATH, PAGE_TEXELS } from "./pageMath";
 
 const { ALLOCATED, VALID, RENDERED, MOVER, MOVER_LAST } = ENTRY_FLAGS;
@@ -252,8 +252,15 @@ FN(KB, vsmCasterTakes, KU flags, KU pool) {
   }
   return ((flags & ${CASTER_FLAGS.MOVER}u) != 0u) == (pool == ${PAIR_POOL.COMPOSITE}u);
 }
-FN(KB, vsmLevelTakes, KU minLevel, KU kind, KU level) {
-  return kind != ${MAP_KIND.SUN}u || level >= minLevel;
+FN(KB, vsmLevelTakes, KU levels, KU kind, KU level) {
+  if (kind != ${MAP_KIND.SUN}u) {
+    return (levels & ${CASTER_LEVELS.SUN_ALONE}u) == 0u;
+  }
+  VAR(KU, past) = (levels >> ${CASTER_LEVELS.PAST_SHIFT}u) & ${CASTER_LEVELS.MASK}u;
+  return level >= (levels & ${CASTER_LEVELS.MASK}u) && (past == 0u || level < past);
+}
+FN(KU, vsmUnfilled, KU word) {
+  return word & ~${VALID | RENDERED}u;
 }
 FN(KB, vsmBigEnough, KV3 lo, KV3 hi, KV3 eye, KF minSize) {
   if (minSize <= 0.0) {

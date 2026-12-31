@@ -3,6 +3,10 @@
  * bin, and each bin's `drawIndexedIndirect` arguments. WGSL plumbing over `rules.ts`'s rules; `shadows.ts` records
  * them after the page management (`manage.ts`). Internal: not public API.
  *
+ * **A page whose pairs had no room** is not read: it was cleared and would lack casters, so `CULL` takes its `VALID`
+ * and `RENDERED` back (`vsmUnfilled`). A pixel reads the coarser level behind it, and the next frame that asks for the
+ * page draws it. A mover's pair with no room is left out of the frame's composite page alone.
+ *
  * 1. `CULL` (indirect through `LISTS.CULL`: casters across, the render list's items down) and `CULL_MOVERS` (through
  *    `LISTS.CULL_MOVERS`: the movers, `moverIds`, across, the compose list's items down; ADR 0794: a compose page takes
  *    only movers, so it no longer walks every caster): a render-list page takes the still casters (static pool), a
@@ -36,7 +40,10 @@ fn listCount(l: u32) -> u32 {
 }
 `;
 
-/** `CULL`'s pair test and output, for a caster and a list item in a pool (both culling kernels). */
+/**
+ * `CULL`'s pair test and output, for a caster and a list item in a pool (both culling kernels). Needs `vsmNoRoom`: what
+ * a pair without room does.
+ */
 const CULL_PAIR_WGSL = `
 fn vsmCullPair(caster: u32, item: VsmItem, pool: u32) {
   if (!vsmCasterTakes(casters[caster].flags, pool)) { return; }
@@ -47,9 +54,19 @@ fn vsmCullPair(caster: u32, item: VsmItem, pool: u32) {
   if (!vsmLevelTakes(casters[caster].minLevel, maps[m].kind, maps[m].level)) { return; }
   if (!vsmOverlaps(vsmBoxBounds(m, lo, hi), vsmPageRect(m, item.entry - maps[m].table))) { return; }
   let at = vsmReserve(VSM_LIST_PAIRS);
-  if (at == VSM_NONE) { return; }
+  if (at == VSM_NONE) {
+    vsmNoRoom(item.entry);
+    return;
+  }
   flatPairs[at] = VsmPair(caster, item.entry, m, pool);
   atomicAdd(&bins[casters[caster].bin].count, 1u);
+}
+`;
+
+/** `CULL`'s `vsmNoRoom`: the page is not read, and is drawn again. */
+const UNFILLED_WGSL = `
+fn vsmNoRoom(entry: u32) {
+  atomicAnd(&pageTable[entry].staticPage, vsmUnfilled(VSM_NONE));
 }
 `;
 
@@ -62,8 +79,9 @@ export const CULL_KERNEL: VsmKernelSpec = vsmKernel(
     ["casters", "read"],
     ["flatPairs", "storage"],
     ["bins", "storage"],
+    ["pageTable", "storage"],
   ],
-  [LIST_COUNT_WGSL, RESERVE_WGSL, BOX_BOUNDS_WGSL, CULL_PAIR_WGSL],
+  [LIST_COUNT_WGSL, RESERVE_WGSL, BOX_BOUNDS_WGSL, UNFILLED_WGSL, CULL_PAIR_WGSL],
   `
 @compute @workgroup_size(64)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
@@ -87,7 +105,7 @@ export const CULL_MOVERS_KERNEL: VsmKernelSpec = vsmKernel(
     ["bins", "storage"],
     ["moverIds", "read"],
   ],
-  [LIST_COUNT_WGSL, RESERVE_WGSL, BOX_BOUNDS_WGSL, CULL_PAIR_WGSL],
+  [LIST_COUNT_WGSL, RESERVE_WGSL, BOX_BOUNDS_WGSL, "fn vsmNoRoom(entry: u32) {}", CULL_PAIR_WGSL],
   `
 @compute @workgroup_size(64)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {

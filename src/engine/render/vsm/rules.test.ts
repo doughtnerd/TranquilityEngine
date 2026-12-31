@@ -4,7 +4,7 @@
 // initial contents from `pool.ts`), the render order and cut, dispatch sizes, invalidation, and which casters a page takes.
 import { describe, expect, it } from "vitest";
 import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
-import { CASTER_FLAGS, DIRTY_KIND, ENTRY_FLAGS, LISTS, MAP_KIND, NO_PAGE, NONE, PAIR_POOL, PHYSICAL } from "./layout";
+import { CASTER_FLAGS, CASTER_LEVELS, DIRTY_KIND, ENTRY_FLAGS, LISTS, MAP_KIND, NO_PAGE, NONE, PAIR_POOL, PHYSICAL } from "./layout";
 import { EVICT_FRAMES, LOCAL_ENTRIES, LOCAL_RANK_BASE, MIP_START, PAGES, slotPage } from "./pageMath";
 import { initialPages, initialPhysical, poolLayout } from "./pool";
 import { VSM_CACHE, VSM_RULES } from "./rules";
@@ -252,6 +252,25 @@ describe("invalidation and culling rules (ADR 0782 §3–§4)", () => {
     expect(takes(12, MAP_KIND.SUN, 15)).toBe(true);
     expect(takes(12, MAP_KIND.SPOT, 0)).toBe(true);
     expect(takes(12, MAP_KIND.POINT, 0)).toBe(true);
+  });
+
+  it("draws a caster that stands for a range of sun levels into those alone", () => {
+    const takes = fn("vsmLevelTakes") as (levels: number, kind: number, level: number) => boolean;
+    const range = 9 | (12 << CASTER_LEVELS.PAST_SHIFT);
+    expect([8, 9, 11, 12, 15].map((level) => takes(range, MAP_KIND.SUN, level))).toEqual([false, true, true, false, false]);
+    expect(takes(range, MAP_KIND.SPOT, 0)).toBe(true);
+    expect(takes(range | CASTER_LEVELS.SUN_ALONE, MAP_KIND.POINT, 0)).toBe(false);
+    expect(takes(range | CASTER_LEVELS.SUN_ALONE, MAP_KIND.SUN, 10)).toBe(true);
+  });
+
+  it("neither reads nor keeps a page some of whose pairs had no room, and draws it again when it is asked for", () => {
+    const [unfilled, list, composable] = ["vsmUnfilled", "vsmEntryList", "vsmComposable"].map(fn) as ((word: number) => number | boolean)[];
+    const drawn = ALLOCATED | VALID | RENDERED | MOVER | 41;
+    const word = unfilled!(drawn) as number;
+    expect(word).toBe(ALLOCATED | MOVER | 41); // (its page and its movers stay)
+    expect(composable!(word)).toBe(false);
+    expect(list!(drawn)).toBe(-1);
+    expect(list!(word)).toBe(LISTS.DRAW);
   });
 
   it("skips casters smaller than minSize from the eye (ADR 0710), and none when it is 0", () => {

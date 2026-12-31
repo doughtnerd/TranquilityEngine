@@ -121,7 +121,8 @@ export const LIGHT = { WORDS: 16, POSITION: 0, RANGE: 3, RECT: 4, DEPTH_MIN: 8, 
  * - `BIN`: the bin its pairs go to (one per geometry for opaque casters, per geometry and material for cutout ones).
  * - `FLAGS`: `CASTER_FLAGS`. `GEOMETRY`, `MATERIAL`, `VERSION`: the feed's ids (wave 2 reads them in the raster).
  * - `MIN_LEVEL`: the finest sun level it draws into (0: every level; local lights' maps ignore it). An HLOD proxy casts
- *   into the coarse levels only, those whose texel is at least its error (ADR 0786 §2.4 "Shadows").
+ *   into the coarse levels only, those whose texel is at least its error (ADR 0786 §2.4 "Shadows"). Its bits past the
+ *   first eight (`CASTER_LEVELS`) are a caster's that stands for a range of levels, as one patch size of a terrain does.
  *
  * Its previous box is the CPU's (`casters.ts` uploads old and new boxes as `DIRTY` items): the kernels never need it.
  */
@@ -134,6 +135,12 @@ export const CASTER = { WORDS: 28, WORLD: 0, BOX_MIN: 16, BIN: 19, BOX_MAX: 20, 
  * - `MIRRORED`: negative determinant (its bin's winding). `HIDDEN`: not drawn this frame (material not ready).
  */
 export const CASTER_FLAGS = { LIVE: 1, CASTS: 2, CUTOUT: 4, MOVER: 8, MIRRORED: 16, HIDDEN: 32 } as const;
+
+/**
+ * `CASTER.MIN_LEVEL`'s bits: the finest sun level (`MASK`), from bit `PAST_SHIFT` on the first sun level it no longer
+ * draws into (0: none, it draws into every coarser one), and `SUN_ALONE`: no local light's map takes it.
+ */
+export const CASTER_LEVELS = { MASK: 0xff, PAST_SHIFT: 8, SUN_ALONE: 0x10000 } as const;
 
 /**
  * An invalidation box (ADR 0782 §3 step 1), uploaded each frame by `casters.ts`: a still caster's old and new boxes when

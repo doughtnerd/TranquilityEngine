@@ -761,8 +761,15 @@ fn vsmCasterTakes(flags: u32, pool: u32) -> bool {
   }
   return ((flags & 8u) != 0u) == (pool == 1u);
 }
-fn vsmLevelTakes(minLevel: u32, kind: u32, level: u32) -> bool {
-  return kind != 0u || level >= minLevel;
+fn vsmLevelTakes(levels: u32, kind: u32, level: u32) -> bool {
+  if (kind != 0u) {
+    return (levels & 65536u) == 0u;
+  }
+  var past: u32 = (levels >> 8u) & 255u;
+  return level >= (levels & 255u) && (past == 0u || level < past);
+}
+fn vsmUnfilled(word: u32) -> u32 {
+  return word & ~393216u;
 }
 fn vsmBigEnough(lo: vec3f, hi: vec3f, eye: vec3f, minSize: f32) -> bool {
   if (minSize <= 0.0) {
@@ -1320,6 +1327,10 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid:
 @group(0) @binding(4) var<storage, read> casters: array<VsmCaster>;
 @group(0) @binding(5) var<storage, read_write> flatPairs: array<VsmPair>;
 @group(0) @binding(6) var<storage, read_write> bins: array<VsmBinAtomic>;
+@group(0) @binding(7) var<storage, read_write> pageTable: array<VsmPageEntryAtomic>;
+fn vsmNoRoom(entry: u32) {
+  atomicAnd(&pageTable[entry].staticPage, vsmUnfilled(VSM_NONE));
+}
 fn vsmCullPair(caster: u32, item: VsmItem, pool: u32) {
   if (!vsmCasterTakes(casters[caster].flags, pool)) { return; }
   let lo = casters[caster].boxMin;
@@ -1329,7 +1340,10 @@ fn vsmCullPair(caster: u32, item: VsmItem, pool: u32) {
   if (!vsmLevelTakes(casters[caster].minLevel, maps[m].kind, maps[m].level)) { return; }
   if (!vsmOverlaps(vsmBoxBounds(m, lo, hi), vsmPageRect(m, item.entry - maps[m].table))) { return; }
   let at = vsmReserve(VSM_LIST_PAIRS);
-  if (at == VSM_NONE) { return; }
+  if (at == VSM_NONE) {
+    vsmNoRoom(item.entry);
+    return;
+  }
   flatPairs[at] = VsmPair(caster, item.entry, m, pool);
   atomicAdd(&bins[casters[caster].bin].count, 1u);
 }
@@ -1341,6 +1355,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) la
   vsmCullPair(caster, items[lists[VSM_LIST_RENDER].first + group.y], VSM_POOL_STATIC);
 }
 @group(0) @binding(7) var<storage, read> moverIds: array<u32>;
+fn vsmNoRoom(entry: u32) {}
 @compute @workgroup_size(64)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
   let i = group.x * WORKGROUP + lane;
