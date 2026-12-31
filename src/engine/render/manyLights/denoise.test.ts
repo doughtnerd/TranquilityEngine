@@ -1,19 +1,22 @@
-// ADR 0783 §5 (T16): the filters' maths through the JavaScript twin of their KSL (YCoCg and the history clamp, the
-// history's length by confidence, which history taps agree, the octahedral normal, the environment BRDF that
+// ADR 0783 §5 (T16): the filters' maths through the JavaScript twin of their KSL (YCoCg and the history clamp, how
+// far it reaches and the noise that says so, the history's length by confidence and by a change, which history taps agree, the octahedral normal, the environment BRDF that
 // demodulates specular, when and how the spatial filter taps, its edge-stopping weights); the kernel at every quality
 // (its taps), its outputs as storage textures, and its CPU side: histories swapped every frame, nothing made after.
 import { describe, expect, it } from "vitest";
 import { bindGroupLayoutEntries } from "../gpuKernels/webgpu";
 import { MANY_LIGHTS_TIERS, type ManyLightsLevel } from "../lights/manyLightRules";
-import { Denoise, denoiseKernel, DENOISE_MATH, GEOMETRY_BYTES, HISTORY_BYTES, MAX_HISTORY, MIN_HISTORY, type DenoiseInputs } from "./denoise";
+import { CHANGED_HISTORY, Denoise, denoiseKernel, DENOISE_MATH, GEOMETRY_BYTES, HISTORY_BYTES, MAX_HISTORY, MIN_HISTORY, type DenoiseInputs } from "./denoise";
 import { fakeGpu } from "./fakeGpu.testSupport";
 
 type F = (...a: (number | boolean | number[])[]) => unknown;
 const js = DENOISE_MATH.js();
 const toY = js.fn("mlToYCoCg") as F as (c: number[]) => number[];
 const fromY = js.fn("mlFromYCoCg") as F as (c: number[]) => number[];
-const clampHistory = js.fn("mlClampHistory") as F as (h: number[], mean: number[], sigma: number[], gamma: number) => number[];
-const historyLength = js.fn("mlHistoryLength") as F as (p: number, c: number, valid: boolean) => number;
+const clampExtent = js.fn("mlClampExtent") as F as (mean: number[], sigma: number[], gamma: number, noise: number, taps: number) => number[];
+const clampHistory = js.fn("mlClampHistory") as F as (h: number[], mean: number[], extent: number[]) => number[];
+const clampDistance = js.fn("mlClampDistance") as F as (h: number[], clamped: number[], extent: number[]) => number;
+const historyLength = js.fn("mlHistoryLength") as F as (p: number, c: number, valid: boolean, distance: number) => number;
+const noiseStep = js.fn("mlNoiseStep") as F as (noise: number, sigma: number[], history: number[], current: number[], alpha: number) => number;
 const tapValid = js.fn("mlHistoryTapValid") as F as (e: number, s: number, n: number[], sn: number[]) => boolean;
 const octEncode = js.fn("mlOctEncode") as F as (n: number[]) => number[];
 const octDecode = js.fn("mlOctDecode") as F as (e: number[]) => number[];
@@ -31,16 +34,41 @@ describe("the temporal filter's maths", () => {
   });
   it("clamps a history outside the neighbourhood's box, and keeps one inside", () => {
     const mean = toY([1, 1, 1]);
-    close(clampHistory([1.05, 1, 0.98], mean, [0.1, 0.1, 0.1], 1), [1.05, 1, 0.98]);
-    const ghost = clampHistory([8, 8, 8], mean, [0.1, 0.05, 0.05], 1);
+    close(clampHistory([1.05, 1, 0.98], mean, [0.1, 0.1, 0.1]), [1.05, 1, 0.98]);
+    const ghost = clampHistory([8, 8, 8], mean, [0.1, 0.05, 0.05]);
     close(toY(ghost), [1.1, 0, 0]);
   });
+  it("reaches as far as the neighbours differ, and never less than the pixel's own noise explains of their mean", () => {
+    close(clampExtent([1, 0, 0], [0.4, 0.1, 0.05], 2, 0, 13), [0.8, 0.2, 0.1]);
+    // Neighbours that agree by chance (their samples all missed one light) say nothing of the noise.
+    close(clampExtent([1, 0, 0], [0, 0, 0], 2, 0.4, 13), [0.6, 0.6, 0.6], 2);
+    // Fewer neighbours (a thin surface), a less certain mean.
+    expect(clampExtent([1, 0, 0], [0, 0, 0], 2, 0.4, 3)[0]! / clampExtent([1, 0, 0], [0, 0, 0], 2, 0.4, 12)[0]!).toBeCloseTo(2, 6);
+  });
+  it("keeps the running deviation of the samples from the history, the neighbours' own on a new history", () => {
+    expect(noiseStep(9, [0.3, 0.4, 0], [1, 1, 1], [5, 5, 5], 1)).toBeCloseTo(0.5, 6);
+    let noise = 0;
+    for (let f = 0; f < 2000; f++) noise = noiseStep(noise, [0, 0, 0], [1, 1, 1], f % 2 ? [1.5, 1.5, 1.5] : [0.5, 0.5, 0.5], 1 / 32);
+    expect(noise).toBeCloseTo(0.5, 1);
+    // Two lights as bright as each other and of other colours are noise too.
+    expect(noiseStep(0, [0, 0, 0], [0.5, 0.5, 0.5], [1, 0.5, 0], 1 / 32)).toBeGreaterThan(0.05);
+  });
   it("grows the history to 32 frames where samples came off the list, 8 where none did, and resets it", () => {
-    expect(historyLength(5, 1, true)).toBe(6);
-    expect(historyLength(MAX_HISTORY, 1, true)).toBe(MAX_HISTORY);
-    expect(historyLength(20, 0, true)).toBe(MIN_HISTORY);
-    expect(historyLength(20, 0.5, true)).toBe((MIN_HISTORY + MAX_HISTORY) / 2);
-    expect(historyLength(20, 1, false)).toBe(1);
+    expect(historyLength(5, 1, true, 0)).toBe(6);
+    expect(historyLength(MAX_HISTORY, 1, true, 0)).toBe(MAX_HISTORY);
+    expect(historyLength(20, 0, true, 0)).toBe(MIN_HISTORY);
+    expect(historyLength(20, 0.5, true, 0)).toBe((MIN_HISTORY + MAX_HISTORY) / 2);
+    expect(historyLength(20, 1, false, 0)).toBe(1);
+  });
+  it("shortens the history by how far outside the clamp it lay", () => {
+    const mean = toY([1, 1, 1]), extent = [0.2, 0.2, 0.2];
+    const lengthOf = (level: number): number => {
+      const h = [level, level, level];
+      return historyLength(MAX_HISTORY, 1, true, clampDistance(h, clampHistory(h, mean, extent), extent));
+    };
+    expect(lengthOf(1.19)).toBe(MAX_HISTORY);
+    expect(lengthOf(1.3)).toBeCloseTo((MAX_HISTORY + CHANGED_HISTORY) / 2, 6);
+    expect(lengthOf(5)).toBe(CHANGED_HISTORY);
   });
   it("keeps a history tap only on the same surface", () => {
     expect(tapValid(10, 10.2, [0, 1, 0], [0, 1, 0])).toBe(true);

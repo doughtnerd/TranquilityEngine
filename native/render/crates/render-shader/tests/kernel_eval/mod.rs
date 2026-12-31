@@ -8,7 +8,8 @@
 //!
 //! What this module adds, because the evaluator refuses it: reading and writing memory (a buffer's words by the type's
 //! own layout, `arrayLength`, a local variable), `bitcast` (the same bits as another type) `unpack4x8unorm` (a
-//! byte over 255) and `unpack2x16unorm` (a half over 65,535), `mix` and `smoothstep` (as WGSL defines each). A fragment's two more: a texture read is answered by a function the test gives
+//! byte over 255) and `unpack2x16unorm` (a half over 65,535), the packing and unpacking of half floats and of signed
+//! bytes and halves (`pack2x16float`, `pack4x8snorm`, `pack2x16snorm`), `mix` and `smoothstep` (as WGSL defines each). A fragment's two more: a texture read is answered by a function the test gives
 //! ([`Evaluator::textures`]), and a screen derivative is a fixed fraction of the value ([`SLOPE`]): one pixel has no
 //! neighbour, and what a test of a fragment asks is whether two texts read the same things and compute the same.
 //! A kernel's one more: what it stores in a 3D texture is kept for the test ([`Evaluator::stored`]).
@@ -143,6 +144,29 @@ pub fn word(value: Literal) -> u32 {
         Literal::Bool(v) => u32::from(v),
         other => panic!("a scalar no kernel uses: {other:?}"),
     }
+}
+
+/// The number a half float's bits hold.
+pub fn of_half(bits: u16) -> f32 {
+    let (exponent, fraction) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023));
+    let size = match exponent {
+        0 => fraction * 2f32.powi(-24),
+        31 => panic!("a half float that is infinite or no number"),
+        _ => (1.0 + fraction / 1024.0) * 2f32.powi(exponent - 15),
+    };
+    if bits >> 15 == 1 { -size } else { size }
+}
+
+/// The half float nearest `v`, whose size is under 65,520.
+pub fn to_half(v: f32) -> u16 {
+    let (size, sign) = (v.abs(), u16::from(v.is_sign_negative()) << 15);
+    assert!(size < 65520.0, "{v} as a half float");
+    if size < 2f32.powi(-14) {
+        return sign | (size * 2f32.powi(24)).round_ties_even() as u16;
+    }
+    let exponent = (size.to_bits() >> 23) as i32 - 127;
+    let fraction = ((size / 2f32.powi(exponent) - 1.0) * 1024.0).round_ties_even() as u16;
+    sign | ((((exponent + 15) as u16) << 10) + fraction)
 }
 
 impl Evaluator {
@@ -746,6 +770,45 @@ impl Evaluator {
                 let halves = [packed & 0xffff, packed >> 16].map(|half| (half as f32 / 65535.0).to_bits());
                 let value = self.of_words(ty, &mut halves.into_iter());
                 return Slot::Value(self.expression_of(&value));
+            }
+            Expression::Math {
+                fun: fun @ (MathFunction::Unpack2x16float | MathFunction::Unpack2x16snorm | MathFunction::Unpack4x8snorm),
+                arg,
+                ..
+            } => {
+                let packed = self.value(call, arg);
+                let packed = self.scalar(packed);
+                let halves = [packed as u16, (packed >> 16) as u16];
+                let values = match fun {
+                    MathFunction::Unpack2x16float => halves.map(of_half).to_vec(),
+                    MathFunction::Unpack2x16snorm => halves.map(|v| (f32::from(v as i16) / 32767.0).max(-1.0)).to_vec(),
+                    _ => packed.to_le_bytes().map(|v| (f32::from(v as i8) / 127.0).max(-1.0)).to_vec(),
+                };
+                let size = if values.len() == 2 { VectorSize::Bi } else { VectorSize::Quad };
+                let ty = self.vector_type(size, Scalar::F32);
+                let value = self.of_words(ty, &mut values.into_iter().map(f32::to_bits));
+                return Slot::Value(self.expression_of(&value));
+            }
+            Expression::Math {
+                fun: fun @ (MathFunction::Pack2x16float | MathFunction::Pack2x16snorm | MathFunction::Pack4x8snorm),
+                arg,
+                ..
+            } => {
+                let given = self.value(call, arg);
+                let mut scalars = Vec::new();
+                leaves(&self.value_of(given), &mut scalars);
+                let bits = if fun == MathFunction::Pack4x8snorm { 8 } else { 16 };
+                let packed = scalars.into_iter().enumerate().fold(0, |packed, (i, v)| {
+                    let v = f32::from_bits(word(v));
+                    let signed = |most: f32| (0.5 + most * v.clamp(-1.0, 1.0)).floor() as i32 as u32;
+                    let part = match fun {
+                        MathFunction::Pack2x16float => u32::from(to_half(v)),
+                        MathFunction::Pack2x16snorm => signed(32767.0) & 0xffff,
+                        _ => signed(127.0) & 0xff,
+                    };
+                    packed | part << (bits * i)
+                });
+                return Slot::Value(self.evaluate(Expression::Literal(Literal::U32(packed))));
             }
             Expression::Math { fun, arg, arg1: Some(arg1), arg2: Some(arg2), .. }
                 if matches!(fun, MathFunction::Mix | MathFunction::SmoothStep) =>

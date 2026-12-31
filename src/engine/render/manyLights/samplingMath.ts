@@ -4,9 +4,12 @@
  * merged pick's probability and sample weight, the dithered numbers of several samples, the grid walk's stride and which
  * pixel of a 2 × 2 samples this frame. Pure functions of their arguments; no bindings. Internal.
  *
- * - **Importance** (`mlImportance`): `log2(luminance / threshold) + 1` for a light whose pre-exposed unshadowed
- *   luminance at the pixel (grey, white albedo) reaches the exposure-relative threshold, else 0 (dropped). The talk's
- *   `log2(luminance) + 1` (p. 19, 22), measured in units of the threshold so the cut is where its log reaches 0.
+ * - **Importance** (`mlImportance`): `log2(luminance + 1)` of a light's pre-exposed unshadowed luminance at the pixel
+ *   (grey, white albedo), the talk's weight (p. 19), or 0 (dropped) under the exposure-relative threshold (p. 22). In
+ *   proportion to the luminance for lights the picture isn't burnt out by, so whichever lights a pixel picks its samples
+ *   add up to nearly the same; a very strong light, which may well be hidden, takes less than its share. (The log of
+ *   the luminance alone, plus 1, is another function: it gave a light a hundredth as strong as another half as many
+ *   samples, and the picture some thirty times the variance; K107.)
  * - **Reservoir** (`mlReservoirStep`): Chao's streaming form of weighted reservoir sampling (Efraimidis and Spirakis
  *   2006): item `i` replaces the pick with probability `wᵢ / Σw`. One uniform number serves the whole stream by warping
  *   (Ogaki 2021, the talk's p. 20): after each decision it is rescaled into the interval the decision used, so it is
@@ -44,7 +47,7 @@ FN(KF, mlImportance, KF luminance, KF threshold) {
   if (luminance < threshold) {
     return 0.0;
   }
-  return log2(luminance / max(threshold, 1e-20)) + 1.0;
+  return log2(luminance + 1.0);
 }
 
 FN(KF, mlCandidateWeight, KF importance, KU stride) {
