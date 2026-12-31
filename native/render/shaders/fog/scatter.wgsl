@@ -14,6 +14,7 @@
 #include <lighting/brdf>
 #include <lighting/cascades>
 #include <lighting/local_shadows>
+#include <lighting/pages>
 #include <lighting/area>
 #include <lighting/cookies>
 #include <lighting/clouds>
@@ -33,6 +34,17 @@ fn pixel_steps(p: LitPoint) -> PixelSteps {
     return PixelSteps(view.world[0].xyz * across.x, view.world[1].xyz * across.y);
 }
 
+// The shadow of `source` at `position`, of the virtual shadow maps' pages, as wide as a froxel there: the columns asked for
+// the sun's of that width.
+fn paged_shadow(source: Light, position: vec3f) -> f32 {
+    let depth = select(max(view_depth(view.view, position), 0.0), 1.0, view.eye.w == 1.0);
+    let footprint = abs(view.place.x) * view.slicing.w * depth;
+    if (source.kind == LIGHT_SUN) {
+        return paged_sun_in_air(position, footprint);
+    }
+    return paged_local(source.shadow & 0x7fffu, position, vec3f(0.0), footprint);
+}
+
 // What of `source` the fog at `p` turns to the camera. `ray`: from the camera to `p`; `bias`: metres squared.
 fn turned(p: LitPoint, source: Light, ray: vec3f, bias: f32) -> vec3f {
     let share = light_share(source.row);
@@ -49,7 +61,9 @@ fn turned(p: LitPoint, source: Light, ray: vec3f, bias: f32) -> vec3f {
     at.normal = toward.direction;
     at.geometric_normal = toward.direction;
     var shadow = 1.0;
-    if (source.kind == LIGHT_SUN) {
+    if ((source.shadow & SHADOW_PAGED) != 0u) {
+        shadow = paged_shadow(source, p.position);
+    } else if (source.kind == LIGHT_SUN) {
         shadow = sun_shadow(source.shadow, p.position);
     } else {
         shadow = local_shadow(at, source, toward);

@@ -469,7 +469,7 @@ pub fn setup(
     mirrored(graph);
 
     let format = names::format(names::SCENE_COLOUR).unwrap_or(TextureFormat::Rgba16Float);
-    let lit = lighting::made(graph, 0);
+    let lit = lighting::made(graph, 0, lighting::Pages::Unmasked);
     let mut pass = graph.add_pass(keys::Pass::Colour.name());
     pass.create(names::SCENE_COLOUR, TextureDecl::surface(format))
         .colour(names::SCENE_COLOUR, ColorLoad::Clear(state.clear), true);
@@ -497,7 +497,7 @@ fn declare_own(state: &mut ColourState, scene: &SceneState, graph: &mut GraphSta
             continue;
         }
         let [width, height] = targets.size(k);
-        let lit = lighting::made(graph, OwnTargets::view(k));
+        let lit = lighting::made(graph, OwnTargets::view(k), lighting::Pages::Unmasked);
         // (a mirror's light is copied out of it)
         let decl = TextureDecl::new(format, Size::Fixed { width, height });
         let mut pass = graph.add_pass(keys::Pass::Colour.name());

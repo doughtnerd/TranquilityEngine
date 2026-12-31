@@ -209,7 +209,7 @@ pub(super) fn declare(state: &mut FogState, targets: &OwnTargets, graph: &mut Gr
             continue;
         }
         let view = view_of(set);
-        let made = lighting::made(graph, view);
+        let made = lighting::made(graph, view, lighting::Pages::Unmasked);
         let mut pass = graph.add_pass(PASS_NAME);
         pass.view(view).kind(kind);
         pass.uniform(VIEWS).sample(names::DEPTH);

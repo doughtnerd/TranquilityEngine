@@ -42,7 +42,7 @@ struct Light {
     shape: u32,
     size: vec2f,
     // Each plus one, 0 for none: its shadow map (a sun's slot in `shadows`, a local light's record in
-    // `light_shadows`), its channel of the contact shadows, its cookie and its profile.
+    // `light_shadows`; with `SHADOW_PAGED` its shadow is of the virtual maps' pages, `lighting/pages.wgsl`), its channel of the contact shadows, its cookie and its profile.
     shadow: u32,
     contact: u32,
     cookie: u32,

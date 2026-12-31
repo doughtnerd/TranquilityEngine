@@ -73,6 +73,7 @@ const LIGHTING_PROBE_VOLUMES: u32 = 256u;
 const LIGHTING_FOG_DISTANCE: u32 = 512u;
 const LIGHTING_FOG_HEIGHT: u32 = 1024u;
 const LIGHTING_FROXELS: u32 = 2048u;
+const LIGHTING_PAGES: u32 = 4096u;
 
 @group(3) @binding(0) var<uniform> lighting: Lighting;
 // Babylon's environment BRDF table (the scene's `environmentBRDFTexture`, brdfTextureTools.js 25-45): the weights of

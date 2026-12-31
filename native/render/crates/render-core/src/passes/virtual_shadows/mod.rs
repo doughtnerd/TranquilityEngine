@@ -82,12 +82,15 @@ mod crowds;
 mod froxels;
 mod locals;
 mod maps;
+mod masks;
 mod page_math;
 mod paged;
 mod pressure;
 mod raster;
+mod receivers;
 mod rows;
 mod schedule;
+mod served;
 mod terrain;
 #[cfg(test)]
 mod vectors;
@@ -97,13 +100,13 @@ mod what_moves;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use render_abi::tables::{light_flags, light_kind, pass_name, shadow_filter, tier_flags};
+use render_abi::tables::{light_kind, pass_name, shadow_filter, tier_flags};
 use render_abi::{Capacities, Light as LightTable, View as ViewTable, VirtualShadows as Record};
-use render_device::{ComputePipelineDesc, Device, ShaderId};
+use render_device::{ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId};
 
 use super::kinds::screen_pass::{geometry_views, size_of, view_of, Lens, Seen};
 use super::kinds::{key, Kind, Kinds, Run, Setup};
-use super::scene::{bytes_of, fill, own_targets, room};
+use super::scene::{bytes_of, fill, own_targets, room, OwnTargets, MAX_OWN};
 use super::CoreFrame;
 use crate::gpu::Label;
 use crate::graph::spec::{ChainArgs, ChainRoom, ChainRun, ChainSpec, Link, Repeat, ROWS};
@@ -112,13 +115,19 @@ use crate::pipeline::keys::Pass;
 use crate::{FrameContext, Status};
 
 use casters::Table;
-use chains::{MARK, MARK_FROXELS};
+use chains::{BOUNDS, MARK, MARK_FROXELS, PROJECT_VIEW};
 use locals::{InLine, Light, RANGE_MOST};
 use maps::MAPS;
+use masks::{Masks, SunLook};
 use page_math::Pose;
 use paged::{Holds, Paged};
 use raster::Raster;
-use rows::{tiles, Settings, LIGHT, LIGHT_ROWS, PARAM_SLOTS, VIEWS};
+use receivers::Receivers;
+pub use served::Served;
+pub(super) use chains::{PAGE_TABLE, POOLS};
+pub(super) use receivers::{pages_of, NAME as RECEIVERS};
+pub(super) use rows::VIEWS;
+use rows::{tiles, Settings, LIGHT, LIGHT_ROWS, PARAM_SLOTS};
 use schedule::{Input, Schedule, View};
 
 const MARKING: &str = "virtualShadows/compute/marking";
@@ -141,9 +150,17 @@ pub struct VirtualShadows {
     settings: Option<Settings>,
     schedule: Schedule,
     views: Vec<View>,
+    /// The graph view each is in, and whether its picture is another each frame (a temporal pass gathers it).
+    graph_views: [u16; VIEWS],
+    turning: [bool; VIEWS],
     lights: Vec<Light>,
+    sun: SunLook,
     casters: Table,
     raster: Raster,
+    masks: Masks,
+    receivers: Receivers,
+    /// Whether every caster of a frame of these settings on this device has been in the pages.
+    whole: Option<(u32, Settings)>,
     /// The frame whose casters were planned ([`Paged`]).
     planned: Option<u32>,
     /// Whether the pages' work ran in the frame before.
@@ -223,31 +240,27 @@ impl VirtualShadows {
         let (frame, graph) = (setup.frame, &*setup.graph);
         let targets = own_targets(frame, graph.surface_size());
         self.views.clear();
-        geometry_views(frame, graph, &targets, |seen: Seen| {
-            let place = self.views.len();
-            if place == VIEWS || seen.rect[2] == 0 || seen.rect[3] == 0 {
-                return;
-            }
-            // (a probe's face asks for no pages: it would centre the levels on the probe, or take a camera's place)
-            if targets.is_face(seen.set) {
-                return;
-            }
+        marked_views(frame, graph, &targets, |place, seen| {
             let [_, _, width, height] = seen.rect;
             repeats[1 + place] = Repeat {
                 view: view_of(seen.set),
                 size: [width, height.min(tiles([width, height])[1] * crate::kernels::vsm::layout::TILE)],
                 ..Repeat::ONCE
             };
+            self.graph_views[place] = view_of(seen.set);
             let lens = Lens::of(frame, seen.view);
             let table = frame.scene.views();
             // SAFETY: read between the plan that published the table and the frame's last pass; nothing writes it.
-            let (id, scale, view_projection) = unsafe {
+            let (id, scale, view_projection, jitter, before) = unsafe {
                 (
                     table.column(ViewTable::view_id)[seen.view],
                     table.column(ViewTable::dr_scale)[seen.view],
                     table.column(ViewTable::view_projection)[seen.view],
+                    table.column(ViewTable::jitter)[seen.view],
+                    table.column(ViewTable::prev_jitter)[seen.view],
                 )
             };
+            self.turning[place] = [jitter, before] != [[0.0; 2]; 2];
             let scale = if scale > 0.0 { scale } else { 1.0 };
             self.views.push(View {
                 id,
@@ -312,13 +325,44 @@ impl VirtualShadows {
             self.bounds.idle();
         } else {
             let most = settings.record.pages_per_frame.max(settings.record.composite_pages);
-            let lists = Repeat { size: [most.into(), 2], ..Repeat::ONCE };
-            let links = [Link { kernels: &[0], repeat: 0 }];
-            let _ = self.bounds.setup(&bounds, setup, &ChainArgs { repeats: &[lists], links: &links, ..none });
+            let mut repeats = *repeats;
+            repeats[0] = Repeat { size: [most.into(), 2], ..Repeat::ONCE };
+            let mut links = [Link { kernels: &[PROJECT_VIEW], repeat: 0 }; PARAM_SLOTS];
+            links[0].kernels = &[BOUNDS];
+            for (place, (link, repeat)) in links.iter_mut().zip(&mut repeats).enumerate().skip(1).take(views) {
+                link.repeat = place as u16;
+                // (marking stops where a view has no more tiles; its masks do not)
+                let [_, _, width, height] = self.views[place - 1].rect;
+                repeat.size = [width, height];
+            }
+            // views that share a set of targets share its masks
+            let mut own = [0; VIEWS];
+            let mut count = 0;
+            for &view in &self.graph_views[..views] {
+                if !own[..count].contains(&view) {
+                    own[count] = view;
+                    count += 1;
+                }
+            }
+            let args = ChainArgs {
+                repeats: &repeats[..1 + views],
+                links: if setup.frame.served.asked() { &links[..1 + views] } else { &links[..1] },
+                views: &own[..count],
+                ..none
+            };
+            let _ = self.bounds.setup(&bounds, setup, &args);
+        }
+        self.masks.ask(setup);
+        if setup.frame.served.any() {
+            self.masks.declare(setup, &self.graph_views[..views]);
+            self.receivers.declare(setup.graph, settings);
+        } else {
+            self.receivers.idle();
         }
     }
 
-    /// Reads the frame's lights: the sun's way when it casts shadows, and the shadowed spot and point lights.
+    /// Reads the frame's lights: the sun's way when it casts shadows, how its shadow is read, and the shadowed spot and
+    /// point lights.
     fn light(&mut self, frame: &FrameContext) -> Option<[f32; 3]> {
         self.lights.clear();
         let table = frame.scene.lights();
@@ -337,8 +381,7 @@ impl VirtualShadows {
                 table.column(LightTable::shadow_params),
             )
         };
-        const ON: u16 = light_flags::LIVE | light_flags::ENABLED | light_flags::CASTS_SHADOWS;
-        let casts = |row: usize| flags[row] & ON == ON && layers[row] != 0;
+        let casts = |row: usize| served::casts(flags[row], layers[row]);
         let soft = frame.settings.tier_flags & tier_flags::SOFT_SHADOWS != 0;
         for row in 1..rows {
             let point = kind[row] == light_kind::POINT;
@@ -371,7 +414,11 @@ impl VirtualShadows {
             });
         }
         let sun = frame.lights.main as usize;
+        self.sun = SunLook::default();
         let [x, y, z, _] = *direction.get(sun).filter(|_| sun != 0 && sun < rows && casts(sun))?;
+        let [_, normal_bias, softness, _] = params[sun];
+        let disc = if soft && filter[sun] == shadow_filter::PCSS { f64::from(size[sun]).to_degrees() } else { 0.0 };
+        self.sun = SunLook { normal_bias, cone: disc * f64::from(softness) };
         Some([x, y, z])
     }
 
@@ -420,6 +467,8 @@ impl VirtualShadows {
             shadow_distance: f64::from(frame.frame.settings.shadow_distance),
             casters: &self.casters.casters,
             missed: !new && !self.ran_before,
+            served: frame.frame.served.lights(),
+            wide: frame.frame.served.wide(),
         });
         let params = bytes_of(self.schedule.param_words(self.views.len()));
         let mut status = self.marking.write(&marking, frame, chains::PARAMS, 0, params);
@@ -458,14 +507,14 @@ impl VirtualShadows {
             }
         }
         let chains = all(settings.tier);
-        if run.has(self.bounds.pass()) && self.bounds.is_new(frame.graph, chains::PROJECT, 0) {
-            let record = &settings.record;
-            let columns = [record.static_pool_width, record.composite_pool_width];
-            let columns = columns.map(|width| u32::from(width) / chains::PAGE_TEXELS);
-            let status = self.bounds.write(&chains[2], frame, chains::PROJECT, chains::POOL_COLUMNS_AT, bytes_of(&columns));
+        if marks && run.has(self.bounds.pass()) {
+            let status = self.write_reading(&chains[2], frame, &settings);
             if status != Status::Ok {
                 return status;
             }
+        }
+        if self.masks.attach(frame.device).is_err() {
+            return Status::Device;
         }
         let [marking, pages, bounds] = &chains;
         let mut status = self.marking.execute(marking, run, frame);
@@ -480,10 +529,83 @@ impl VirtualShadows {
             status = self.raster.execute(run, frame, &self.casters);
         }
         if status == Status::Ok {
+            status = self.receivers.execute(run, frame, &self.schedule, &settings, self.sun);
+        }
+        if status == Status::Ok {
             status = self.bounds.execute(bounds, run, frame);
+        }
+        if status == Status::Ok && run.has(self.bounds.pass()) {
+            self.offer(frame, &settings);
+        }
+        if status == Status::Ok && self.masks.execute(run, frame, &self.views, &self.graph_views).is_err() {
+            status = Status::Device;
         }
         status
     }
+
+    /// Writes what the bounds and each view's projection are told, a slot of `vsm.project` each.
+    fn write_reading<D: Device>(
+        &mut self,
+        bounds: &ChainSpec<'_>,
+        frame: &mut CoreFrame<'_, D>,
+        settings: &Settings,
+    ) -> Status {
+        const SLOT: usize = masks::STRIDE / 4;
+        let mut words = [0; PARAM_SLOTS * SLOT];
+        let (record, slots) = (&settings.record, 1 + self.views.len());
+        let columns = [record.static_pool_width, record.composite_pool_width];
+        words[chains::POOL_COLUMNS_AT as usize / 4..][..2]
+            .copy_from_slice(&columns.map(|width| u32::from(width) / chains::PAGE_TEXELS));
+        for (place, out) in words.chunks_exact_mut(SLOT).take(slots).enumerate().skip(1) {
+            let turn = if self.turning[place - 1] { frame.frame.settings.frame } else { 0 };
+            masks::words(&mut out[..masks::WORDS], self.schedule.view_params(place - 1), record, self.sun, turn);
+        }
+        self.bounds.write(bounds, frame, chains::PROJECT, 0, bytes_of(&words[..slots * SLOT]))
+    }
+
+    /// Once the frame filled the pages and all that reads them is ready, its lights may read them in the next
+    /// ([`Served`]).
+    fn offer<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>, settings: &Settings) {
+        let made = (frame.frame.device_epoch, *settings);
+        self.whole = self.whole.filter(|&whole| whole == made);
+        let read = self.pages.ran() && self.raster.filled() && self.bounds.ran() && self.masks.ready();
+        if !read || (self.whole.is_none() && self.raster.waits(frame.pipelines)) {
+            return;
+        }
+        self.whole = Some(made);
+        let sun = if self.schedule.has_sun() { frame.frame.lights.main } else { 0 };
+        let offered = self.schedule.readable(&self.lights);
+        frame.frame.served.offer(made.0, settings, sun, offered);
+    }
+}
+
+/// Whether the views of the graph's view `view` have masks this frame.
+pub(super) fn masks_view(graph: &GraphState, view: u16) -> bool {
+    graph.created_in(chains::MASKS[0], view)
+}
+
+/// How wide a pixel of view row `view` is that draws in `rect`, as its pages are asked for: a metre from the camera, metres;
+/// below 0 for a view without a perspective, whose pixels are that wide at any distance.
+pub(super) fn pixel_width(frame: &FrameContext, view: u32, rect: [u32; 4]) -> f32 {
+    let lens = Lens::of(frame, view as usize);
+    // SAFETY: as `see`'s.
+    let scale = unsafe { frame.scene.views().column(ViewTable::dr_scale)[view as usize] };
+    let height = rect[3].max(1) as f32 / if scale > 0.0 { scale } else { 1.0 };
+    let pixel = 2.0 / (lens.projection[5].abs() * height);
+    if lens.is_orthographic() { -pixel } else { pixel }
+}
+
+/// Calls `each` for every view the pages are marked for, with its place among them: the first [`VIEWS`] the geometry
+/// pass draws, of a camera's own. A probe's face and a mirror's picture ask for no pages: they would centre the sun's
+/// levels on themselves, or take a camera's place.
+pub(super) fn marked_views(frame: &FrameContext, graph: &GraphState, targets: &OwnTargets, mut each: impl FnMut(usize, Seen)) {
+    let mut place = 0;
+    geometry_views(frame, graph, targets, |seen: Seen| {
+        if place < VIEWS && seen.rect[2] != 0 && seen.rect[3] != 0 && !targets.is_face(seen.set) {
+            each(place, seen);
+            place += 1;
+        }
+    });
 }
 
 impl Kind for VirtualShadows {
@@ -494,7 +616,7 @@ impl Kind for VirtualShadows {
 
     fn reserve(&mut self, capacities: &Capacities) -> bool {
         let lights = capacities.lights as usize;
-        let most = ChainRoom { repeats: chains::REPEATS, runs: chains::RUNS, views: 0 };
+        let most = ChainRoom { repeats: chains::REPEATS, runs: chains::RUNS, views: VIEWS };
         // (the tiers' chains have the same kernels and make as much)
         let reserved = all(0)
             .iter()
@@ -504,6 +626,8 @@ impl Kind for VirtualShadows {
             && self.schedule.reserve(lights)
             && self.casters.reserve(capacities)
             && self.raster.reserve(capacities)
+            && self.masks.reserve()
+            && self.receivers.reserve()
             && room(&mut self.views, VIEWS)
             && room(&mut self.lights, lights)
             && fill(&mut self.sent_maps, MAPS * maps::ROW, 0)
@@ -514,7 +638,9 @@ impl Kind for VirtualShadows {
         if before != Self::BEFORE || asked(frame).is_none() {
             return 0;
         }
-        all(0).iter().map(ChainSpec::passes).sum::<usize>() + raster::PASSES
+        let sets = usize::from(frame.settings.view_count).clamp(1, 1 + MAX_OWN);
+        let reads = if frame.served.any() { sets + receivers::PASSES } else { 0 };
+        all(0).iter().map(ChainSpec::passes).sum::<usize>() + raster::PASSES + reads
     }
 
     fn setup(&mut self, before: Pass, setup: &mut Setup<'_>) {
@@ -533,6 +659,8 @@ impl Kind for VirtualShadows {
             None => {
                 self.runs().into_iter().for_each(ChainRun::idle);
                 self.raster.idle();
+                self.masks.idle();
+                self.receivers.idle();
             }
         }
     }
@@ -542,20 +670,34 @@ impl Kind for VirtualShadows {
     }
 
     fn pipeline_module_key(&self, key: u32) -> u64 {
+        if Masks::owns(key) {
+            return Masks::MODULE;
+        }
         all(0).iter().find_map(|chain| chain.module_key(key)).unwrap_or(0)
     }
 
     fn pipeline_module_text(&self, key: u32, text: &mut String) -> bool {
+        if Masks::owns(key) {
+            text.push_str(Masks::TEXT);
+            return true;
+        }
         clusters::module_text(key, text) || all(0).iter().any(|chain| chain.module_text(key, text))
     }
 
     fn pipeline_label(&self, key: u32) -> Label<'_> {
+        if Masks::owns(key) {
+            return Label::new(Self::NAME, "pipeline", "masks");
+        }
         let label = all(0).iter().find_map(|chain| chain.label_of(key));
         label.unwrap_or_else(|| Label::new(Self::NAME, "pipeline", "none"))
     }
 
     fn pipeline_is_compute(&self, key: u32) -> bool {
         all(0).iter().any(|chain| chain.is_compute(key))
+    }
+
+    fn pipeline_describe<R>(&self, key: u32, shader: ShaderId, make: impl FnOnce(&RenderPipelineDesc<'_>) -> R) -> R {
+        self.masks.describe(key, shader, make)
     }
 
     fn pipeline_describe_compute<R>(

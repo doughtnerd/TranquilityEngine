@@ -4,9 +4,10 @@
 
 use alloc::vec::Vec;
 
-use super::locals::{Eye, Light, LocalMaps, ViewSlots, SLOTS};
-use super::maps::{MapTable, Place, Sun, MAPS, ROW};
+use super::locals::{Eye, Light, LocalMap, LocalMaps, ViewSlots, SLOTS};
+use super::maps::{MapTable, Place, Sun, LOCAL_ROWS, MAPS, ROW};
 use super::pressure::{Pace, Pressure};
+use super::served::NARROW;
 use super::rows::{
     forward_lights, view_lights, Casters, Common, Froxels, Settings, ViewWords, FORWARD_FIRST, LIGHT, LIGHT_ROWS,
     PARAM_SLOTS, SLOT, VIEWS,
@@ -59,6 +60,10 @@ pub struct Input<'a> {
     pub casters: &'a Casters,
     /// Every page is drawn again: the frame before's flags never reached the kernels.
     pub missed: bool,
+    /// The lights that have no map but these in this frame ([`super::Served::lights`]): each keeps its maps, and its slots.
+    pub served: &'a [u32],
+    /// A view has all its slots, not the first half of them alone ([`super::Served::wide`]).
+    pub wide: bool,
 }
 
 /// What the schedule reads of the counters.
@@ -78,6 +83,8 @@ pub struct Schedule {
     locals: LocalMaps,
     /// By the views' places this frame.
     views: [Kept; VIEWS],
+    /// How many there are.
+    seen: usize,
     pressure: Pressure,
     pace: Pace,
     /// The frames the maps have lived.
@@ -94,7 +101,7 @@ impl Schedule {
     /// Makes room for `lights` light rows, the only place it allocates.
     pub fn reserve(&mut self, lights: usize) -> bool {
         self.maps.reserve()
-            && self.locals.reserve(VIEWS * SLOTS)
+            && self.locals.reserve(LOCAL_ROWS)
             && self.views.iter_mut().all(|view| view.slots.reserve(lights))
             && fill(&mut self.params, PARAM_SLOTS * SLOT, 0)
             && fill(&mut self.lights, LIGHT_ROWS * LIGHT, 0)
@@ -131,18 +138,25 @@ impl Schedule {
     pub fn update(&mut self, input: &Input<'_>) {
         self.frame = self.frame.wrapping_add(1);
         self.place_views(input.views);
+        self.seen = input.views.len();
+        let most = if input.wide { SLOTS } else { NARROW };
         for (kept, view) in self.views.iter_mut().zip(input.views) {
-            kept.slots.update(input.lights, &view.eye());
+            kept.slots.update(input.lights, &view.eye(), input.served, most);
         }
         self.locals.shift([0, 1, 2].map(|axis| input.origin[axis] - self.origin[axis]));
         self.origin = input.origin;
         self.locals.begin();
-        for kept in &self.views[..input.views.len()] {
-            for slot in kept.slots.slots().iter().flatten() {
-                if let Some(light) = input.lights.iter().find(|light| light.id == slot.light) {
-                    self.locals.give(light);
-                }
+        let of = |id: u32| input.lights.iter().find(|light| light.id == id);
+        // the lights with no other map first, then what the views see, then as many as could be in a view's slots at once:
+        // what a view turns to has its pages before it is looked at
+        let slots = self.views[..self.seen].iter().flat_map(|kept| kept.slots.slots().iter().flatten());
+        for id in input.served.iter().copied().chain(slots.map(|slot| slot.light)) {
+            if let Some(light) = of(id) {
+                self.locals.give(light);
             }
+        }
+        if input.lights.len() <= SLOTS {
+            input.lights.iter().for_each(|light| self.locals.give(light));
         }
         self.locals.end();
 
@@ -214,6 +228,43 @@ impl Schedule {
             view_lights(rows, kept, &self.maps, view.rect);
         }
         forward_lights(forward, self.locals.given(), &self.maps);
+    }
+
+    /// The lights of `lights`, this frame's, whose shadows every picture of the next frame can read of the pages: they have
+    /// maps, and a slot in each view that sees them.
+    pub fn readable<'a>(&'a self, lights: &'a [Light]) -> impl Iterator<Item = u32> + 'a {
+        let all = lights.len() <= SLOTS;
+        let slotted = |id: u32| {
+            let views = &self.views[..self.seen];
+            views.iter().all(|kept| kept.slots.reads(id) != Some(false)) && views.iter().any(|kept| kept.slots.reads(id).is_some())
+        };
+        let ids = lights.iter().map(|light| light.id);
+        ids.filter(move |&id| self.maps.of(id).is_some() && (all || slotted(id)))
+    }
+
+    /// Whether the frame's sun has its levels.
+    pub fn has_sun(&self) -> bool {
+        self.maps.coarse().is_some()
+    }
+
+    pub fn maps(&self) -> &MapTable {
+        &self.maps
+    }
+
+    /// Light `id`'s maps, for what turns a row of the light table into theirs.
+    pub fn local(&self, id: u32) -> Option<&LocalMap> {
+        self.locals.given().find(|local| local.id == id)
+    }
+
+    /// The slot of light `id` in the view at place `view`; `None` where that view asks for no page of it.
+    pub fn slot_of(&self, view: usize, id: u32) -> Option<usize> {
+        let slots = self.views[..self.seen].get(view)?.slots.slots();
+        slots.iter().position(|slot| slot.is_some_and(|slot| slot.light == id))
+    }
+
+    /// The parameters of the view at place `view`.
+    pub fn view_params(&self, view: usize) -> &[u32] {
+        &self.params[(1 + view) * SLOT..][..SLOT]
     }
 
     /// The rows of `vsm.maps`. Row `m`'s `TEXEL` is how fine the map is that a page's `item.MAP` names.

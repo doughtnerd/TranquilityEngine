@@ -1,6 +1,6 @@
 // What a pass worked out a pixel before this one, in the layers of `screen_light` and `screen_bits`: the row says which
 // layer holds a term, -1 for one nothing made (`render-core/src/passes/lighting/screen.rs` numbers them). Each function
-// has its own owner: the occlusion and the contact shadows D11c, the virtual shadow map's masks D8b, the many lights and
+// has its own owner: the occlusion and the contact shadows D11c, the virtual shadow maps' masks D8b3b, the many lights and
 // the global illumination D8c, the planar reflections D13c.
 
 @group(3) @binding(16) var screen_light: texture_2d_array<f32>;
@@ -58,10 +58,47 @@ fn contact_shadow(p: LitPoint, light: Light) -> f32 {
     return 1.0;
 }
 
-// What the virtual shadow map lets through of `light` (`lighting.screen_shadow.z` the suns' mask,
-// `lighting.screen_other.z` the local lights'); -1 where it does not hold the light, whose own map is read then.
+// What the virtual shadow maps' masks let through of `light` at `p`; -1 where they do not hold it. `virtual_shadows/masks.wgsl`
+// packs them: a channel is 4 bits of an even slot's light, 4 of the odd slot's after it and 3 of the sun's 12. The first
+// layer (`lighting.screen_shadow.z`) has the sun and the slots 0 to 7, the second (`lighting.screen_other.z`) 8 to 15.
+fn masked_shadow(p: LitPoint, light: Light) -> f32 {
+    if (lighting.screen_shadow.z < 0 || lighting.screen_shadow.w < 0) {
+        return -1.0;
+    }
+    if (light.kind == LIGHT_SUN) {
+        let shares = vec4u(textureLoad(screen_light, pixel_of(p), lighting.screen_shadow.z, 0)) >> vec4u(8u);
+        return f32(dot(shares, vec4u(1u, 8u, 64u, 512u))) / 4095.0;
+    }
+    let slots = shadow_pages.lights[min(light.shadow & 0x7fffu, 95u)].slots;
+    let slot = (slots >> (u32(lighting.screen_shadow.w) * 8u)) & 255u;
+    let layer = select(lighting.screen_other.z, lighting.screen_shadow.z, slot < 8u);
+    if (slot > 15u || layer < 0) {
+        return -1.0;
+    }
+    let two = u32(textureLoad(screen_light, pixel_of(p), layer, 0)[(slot / 2u) & 3u]);
+    return f32((two >> ((slot & 1u) * 4u)) & 15u) / 15.0;
+}
+
+// What the virtual shadow maps let through of `light`, one whose shadow is of their pages: the mask's, and where that does
+// not hold it (a blended surface, a probe's face, a mirror) a lookup of the pages. -1 for a light with a map of its own.
 fn virtual_shadow(p: LitPoint, light: Light) -> f32 {
-    return -1.0;
+    if ((light.shadow & SHADOW_PAGED) == 0u) {
+        return -1.0;
+    }
+#ifndef BLENDED
+    let masked = masked_shadow(p, light);
+    if (masked >= 0.0) {
+        return masked;
+    }
+#endif
+    if ((lighting.counts.x & LIGHTING_PAGES) == 0u) {
+        return 1.0;
+    }
+    let footprint = picture_footprint(p.position);
+    if (light.kind == LIGHT_SUN) {
+        return paged_sun(p.position, p.geometric_normal, footprint);
+    }
+    return paged_local(light.shadow & 0x7fffu, p.position, p.geometric_normal, footprint);
 }
 
 // The lights the many-lights pass sampled and the loop leaves out (`lighting.screen_indirect.xy`), before the albedo.

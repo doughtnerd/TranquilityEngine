@@ -352,7 +352,7 @@ pub(super) fn declare(state: &mut FroxelsState, graph: &mut GraphState, frame: &
         let [columns, rows, slices] = state.volumes[set];
         let volume = TextureDecl::fixed(TextureFormat::Rgba16Float, columns, rows).volume(slices);
         // what lights a surface lights the fog; asked before the fog itself is made, which the fog does not read
-        let made = lighting::made(graph, view);
+        let made = lighting::made(graph, view, lighting::Pages::Always);
         let mut scatter = graph.add_pass(PASS_NAMES[SCATTER]);
         scatter.view(view).kind(PassKind::Volumetric).work(PassWork::Compute);
         scatter.create(SCATTERED, volume);

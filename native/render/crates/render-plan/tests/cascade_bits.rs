@@ -309,6 +309,7 @@ fn plan(case: &Case) -> Vec<([f32; 16], [f32; 2], f32, f32, f32)> {
         casters: Some(([c[0], c[1], c[2]], [c[3], c[4], c[5]])),
         epoch: 1,
         clusters: false,
+        paged: Default::default(),
     };
     let out = plan_shadows(&mut planner, &input, &passes, &cascades);
     assert_eq!(out.cascades, 4, "{}", case.name);
