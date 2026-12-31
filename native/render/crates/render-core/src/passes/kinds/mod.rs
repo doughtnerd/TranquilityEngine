@@ -124,7 +124,7 @@ pub use cluster_shadow_cull::ClusterShadowCull;
 pub use clusters_early::ClustersEarly;
 pub use clusters_late::ClustersLate;
 pub use contact_shadows::ContactShadows;
-pub use super::virtual_shadows::VirtualShadows;
+pub use super::virtual_shadows::{Served, VirtualShadows};
 pub use crowd_animated::CrowdAnimated;
 pub use crowd_cards::CrowdCards;
 pub use crowd_shadow_cull::CrowdShadowCull;

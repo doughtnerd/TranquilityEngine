@@ -42,7 +42,8 @@ struct Light {
     shape: u32,
     size: vec2f,
     // Each plus one, 0 for none: its shadow map (a sun's slot in `shadows`, a local light's record in
-    // `light_shadows`), its channel of the contact shadows, its cookie and its profile.
+    // `light_shadows`; with `SHADOW_PAGED` its shadow is of the virtual maps' pages, `lighting/pages.wgsl`), its channel
+    // of the contact shadows, its cookie and its profile.
     shadow: u32,
     contact: u32,
     cookie: u32,
@@ -198,7 +199,10 @@ fn light_shadow(p: LitPoint, light: Light, toward: Toward) -> f32 {
     }
     var shadow = virtual_shadow(p, light);
     if (shadow < 0.0) {
-        if (light.kind == LIGHT_SUN) {
+        if ((lighting.counts.x & LIGHTING_PAGES) != 0u) {
+            // the pages stand where its map would: a view without masks, in a World with more lights than they hold
+            shadow = 1.0;
+        } else if (light.kind == LIGHT_SUN) {
             shadow = sun_shadow(light.shadow, p.position);
         } else {
             shadow = local_shadow(p, light, toward);

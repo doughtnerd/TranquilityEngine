@@ -10,7 +10,7 @@
 //! [`VIEWS`] views. The kernel modules' ([`crate::kernels`]) resources have their room here too: the pools' slots, the
 //! graph's resources and [`POOL_TEXTURES`] are held to what the generated tables say the four make.
 
-use render_abi::{GlobalIllumination, Probe, VirtualShadows};
+use render_abi::{GlobalIllumination, Probe};
 
 use crate::passes::{captures, distance_field, planar};
 use crate::passes::scene::MAX_OWN;
@@ -34,10 +34,7 @@ const fn views(passes: usize, each: usize, asked: fn(&FrameContext) -> bool) -> 
 /// them, and its shadow maps meet a graph with less room than the deferral left them.
 const VIEWS: usize = 4;
 
-const TO_COME: [Module; 3] = [
-    // D8b3b, the virtual shadow maps' pictures (the pages and their raster are the kind's, `passes/virtual_shadows`). A
-    // view: the masks
-    views(0, 1, |frame| frame.records.has::<VirtualShadows>()),
+const TO_COME: [Module; 2] = [
     // D8c2, many lights, a view: a pass for each list of the kernels' order at most (the lists and the choice are
     // before the virtual maps' pages, the tracing after)
     views(0, kernels::lights::ORDER.len(), |frame| frame.settings.many_lights != 0),

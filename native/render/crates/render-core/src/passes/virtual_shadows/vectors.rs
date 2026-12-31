@@ -172,6 +172,9 @@ fn every_word_the_schedule_sends_is_the_typescripts() {
                         shadow_distance: frame.shadow_distance,
                         casters: &frame.casters,
                         missed: false,
+                        // (the TypeScript's lights have all the slots, and maps while a view sees them)
+                        kept: &[],
+                        wide: true,
                     });
                 }
                 let views = frame.views.len();

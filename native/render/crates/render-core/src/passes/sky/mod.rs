@@ -873,7 +873,7 @@ pub(super) fn declare(state: &mut SkyState, targets: &OwnTargets, graph: &mut Gr
             resolve.uniform(VIEWS).sample(MARCHED).sample(FAR).sample(KEPT).storage_write(KEPT);
             state.sets[set][RESOLVE] = resolve.id();
         }
-        let lit = lighting::made(graph, view);
+        let lit = lighting::made(graph, view, lighting::Pages::Unmasked);
         let mut pass = graph.add_pass(PASSES[DRAW]);
         pass.view(view).kind(PassKind::Render);
         pass.uniform(VIEWS);

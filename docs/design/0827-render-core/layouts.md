@@ -5721,6 +5721,10 @@ not is a stand-in of one texel, or a buffer of zeros.
 | 17 | `screen_bits` | 2D array, `rgba32uint`, a texel a pixel | Graph, `decals::PACKED` | `decals::NEUTRAL` |
 | 18 | `froxels` | 3D | Graph, `names::FROXELS` | (0, 0, 0, 1) |
 | 19 | `irradiance_volume` | 3D | Graph, `names::IRRADIANCE_VOLUME` | (0, 0, 0, 1) |
+| 20 | `shadow_pages` | Uniform, 21,328 bytes: the lights and the maps whose shadows are of the virtual maps' pages | Graph, `vsm.receivers` (section 28, "The masks") | Zeros |
+
+**In a pass that reads the virtual maps' pages** (the row's `PAGES`, D8b3b) bindings 4 and 11 are the two pools, an array of
+one layer each, and 9 is the page table, for the lights' own maps are not drawn then: no texture and no storage buffer more.
 
 A module gives an input by making the graph texture or buffer of that name in a pass set up before the colour pass.
 The lit pass of target set `k` takes the texture of its own graph view, else view 0's, but for the two of a texel a pixel,
@@ -5730,12 +5734,12 @@ hands to `lighting::setup`.
 The group samples **11 textures**, and a device may sample as few as 16 a stage: a material has five.
 **Compute sees the group too**, since the fog is lit by the functions a surface is lit by (D12a). A stage's counts are its
 own, so the fragments' stand as they were; a kernel that binds the group has, of WebGPU's least limits, 5 storage
-buffers of 8 with one of its own, 11 sampled textures of 16, 3 uniform buffers of 12 and 4 samplers of 16.
+buffers of 8 with one of its own, 11 sampled textures of 16, 4 uniform buffers of 12 and 4 samplers of 16. (The fog's
+lighting kernel has the virtual maps' pools and page table of its own: 13 textures and 6 storage buffers.)
 
 **The layers of a texel a pixel** (`lighting::ScreenLayers`) are packed in the order of `LightLayer` (`Occlusion`,
-`Contact`, `SunMask`, `ManyDiffuse`, `ManySpecular`, `IndirectDiffuse`, `IndirectSpecular`, `Planar`) and `BitsLayer`
-(`Decals`, `LocalMask`), and −1 where the frame has none. The decals are seen by `setup` itself, a target set. Their
-texture has one layer today: the task that adds `LocalMask` makes it with `ScreenLayers::counts()[1]` of them.
+`Contact`, `SunMask`, `LocalMask`, `ManyDiffuse`, `ManySpecular`, `IndirectDiffuse`, `IndirectSpecular`, `Planar`) and
+`BitsLayer` (`Decals`), and −1 where the frame has none. The decals are seen by `setup` itself, a target set.
 
 **To add a term of `screen_light`** (`passes/lighting/screen.rs`; D11c's two are the first):
 
@@ -5794,7 +5798,7 @@ order, then the ambient lights whose layer mask is not every layer (their colour
 | 8 to 11 | The way it shines, of length 1; Babylon's `Light.radius` |
 | 12 to 15 | An area light's node's +X; kind in bits 0 to 3, area shape in 4 to 7, light row from 8 |
 | 16, 17 | A spot's cone: scale and bias of its cosine; an area light's width and height |
-| 18 | Its record in `light_shadows` plus one, 0 without a map (D9s); in the high half its contact shadows' channel plus one (D11c) |
+| 18 | Its record in `light_shadows` plus one, 0 without a map (D9s); with bit 15 its place in `shadow_pages.lights` (D8b3b); in the high half its contact shadows' channel plus one (D11c) |
 | 19 | Its cookie's record plus one; in the high half its profile plus one |
 
 `clusters` is words. View after view, for the slices from the first to the last that hold a light, across, then up, the
@@ -5828,7 +5832,8 @@ answers with it where its input is absent, and with its own, or a share of both,
 | `captures` | D13b, built | `probe_radiance(p, reflected, roughness, otherwise) -> vec3f`, `volume_irradiance(p, otherwise) -> vec3f` |
 | `lightmap` | LM, built | `lightmap_irradiance(p, otherwise) -> vec3f`; `lightmap_alone(p, lit) -> vec3f`, the debug view's, which `colour.wgsl` does not call yet |
 | `screen` | D11c, built | `screen_occlusion(p) -> f32`, `specular_occlusion(p, occlusion) -> f32`, `mirrored_occlusion(n_dot_v, roughness, occlusion) -> f32`, `bounced_occlusion(p, occlusion) -> vec3f`, `contact_shadow(p, light) -> f32` |
-| | D8b2, D8b3 | `virtual_shadow(p, light) -> f32`, −1 for a light it does not hold |
+| | D8b3b, built | `masked_shadow(p, light) -> f32`, `virtual_shadow(p, light) -> f32`: −1 for a light with a map of its own |
+| `pages`, `page_pools` | D8b3b, built | `paged_sun(world, normal, footprint) -> f32`, `paged_sun_in_air(world, footprint)`, `paged_local(at, world, normal, footprint)`, over the includer's `pool_depth(composed, texel)` and `page_entry(entry)`, which `page_pools` is for a surface |
 | | D8c | `many_lights(p) -> Lobes`, `screen_irradiance(p, otherwise) -> vec3f`, `screen_radiance(p, otherwise) -> vec3f` |
 | | D13c, built | `planar_reflection(p, otherwise) -> vec3f`: a blended surface's is `otherwise` |
 | `decals` | D15a, built | `decals_over(texel, surface: DecalSurface) -> DecalSurface`, called by `colour.wgsl`'s `decal_surface(surface, flags, pixel) -> f32` |
@@ -6079,8 +6084,7 @@ revision, a record cut short, a second one of a kind that comes once, or a lengt
 The graph has 256 passes. `passes/lighting/room.rs` has a line for each module that is not built yet: the passes it may
 declare, and what in a frame asks for them. `passes_after` leaves those to it, so the shadow passes defer maps before a
 module finds no room. A frame that does not ask keeps the room for its shadow maps. A module that runs a camera at a time
-has its passes a frame and a view, for four views: the virtual maps 2 and 6 (26), many lights 0 and 8, global illumination
-4 and 4. The core's own passes, every line's (83) and a pass for each of Ultra's 64 shadow layers are summed when the crate
+has its passes a frame and a view, for four views: many lights 0 and 8, global illumination 4 and 4. The core's own passes, every line's (83) and a pass for each of Ultra's 64 shadow layers are summed when the crate
 compiles. A module that lands counts its
 own (`Kind::passes_wanted`) and takes its line out. The environment (D13a) has no line: its cubes are the GPU context's
 (`passes::environment::POOL_TEXTURES`, four of the pool's 344 textures), drawn in encoders of its own that are submitted
@@ -6145,14 +6149,14 @@ device runs no shader: what a kernel works out is held by the TypeScript's twins
 ### The virtual shadow maps' pages (task D8b2)
 
 `passes/virtual_shadows/` runs the kernels `vsm.*` up to `finish`, and `min_max`, from the record
-[`VirtualShadows`](#record-29-virtualshadows). **No light reads a page yet** (task D8b3b), and
-`frame/virtualShadowRows.ts`, which writes the record, is registered by nothing until one does.
+[`VirtualShadows`](#record-29-virtualshadows). `frame/virtualShadowRows.ts`, which writes the record, is registered by the
+coordinator's switch.
 
 | Chain | Kernels, in order | Runs | Uploads |
 |---|---|---|---|
 | `vsm.marking.<tier>` | `mark`; `mark_froxels` with volumetric fog | A view each, four at most | `vsm.maps`, `vsm.lights` (the words that changed), `vsm.params` |
 | `vsm.pages.<tier>` | `frame_entries` to `finish`; the core's own four (below) | Once a frame | `vsm.casters`, `vsm.bins`, `vsm.mover_ids`, `vsm.dirty`, `vsm.terrain`, `vsm.crowd` (what changed); reads `vsm.counters` back |
-| `vsm.min_max.<tier>` | `min_max` | Once a frame, when something made both pools | `vsm.project`'s pool widths, once |
+| `vsm.min_max.<tier>` | `min_max`; `project` while a light casts | Once a frame, when something made both pools; `project` a view | `vsm.project`: a slot of 256 bytes for the frame and one a view, every frame |
 
 **The parameters.** `vsm.params` slot 0 is the frame's; slot `1 + v` the `v`th view's, whose light rows are `16 v` on, whose
 tile masks are the 2 MB at `(1 + v) * 2 MB` of `vsm.tile_masks`, and whose rows run from the top of its targets: its y ray and
@@ -6234,3 +6238,41 @@ drawn again.
 **Not among the casters**: a terrain's details (grass cards, scattered meshes), which cast in the cascades alone.
 
 **The tests**: `tests/virtual_shadow_{casters,clusters,terrain,crowds}.rs`, `src/engine/render/vsm/rules.test.ts`.
+
+### The virtual shadow maps' masks and lookups (task D8b3b)
+
+**Which lights** (`virtual_shadows/served.rs`). A frame that drew the pages, with every pipeline of theirs and the masks'
+ready, offers the main sun and its local lights; the next frame's shadow plan leaves them out of the cascades and the local
+maps, whose textures the graph then lets go. So a light has the map it had until the pages can be read, and has it back in
+the frame after they cannot (another tier or device, a frame that does not ask, a page that failed). Of more local lights than
+a view's 16 slots, those that hold a slot in every view that sees them are offered. A second sun keeps its cascades.
+
+**A light's `shadow`** is `0x8000`, for a local light with its place in `shadow_pages.lights`.
+
+| Who draws | Where a served light's shadow is |
+|---|---|
+| An opaque surface of a camera (the first four, the main one first) | The masks |
+| A blended surface | The pages, one bilinear compare |
+| A froxel of the fog | The pages, as wide as a froxel |
+| A probe's face, a mirror, a fifth camera | The pages the four cameras asked for, or a coarser level: they mark none |
+
+In a World where some lights have maps of their own a probe's face and a mirror bind the pages, so those lights light them
+without a shadow. A camera's pass binds the maps.
+
+**The masks** (`masks.rs`). `project` writes `vsm.mask` (`rgba8unorm`, the sun) and `vsm.local_mask` (`rg32uint`, 4 bits a slot),
+a texel a pixel, a set of targets. A full-screen pass a set packs them into `screen_light`: a channel is a whole number up to
+2,047, which half a float holds exactly, of 4 bits of an even slot, 4 of the odd slot after it and 3 of the sun's 12. One
+layer has the sun and the slots 0 to 7; the slots 8 to 15 have a second when more than eight lights cast.
+
+**The uniform `vsm.receivers`** (`render_shader::lighting::pages`): the sun's levels, the pools' columns and the biases (48
+bytes), 96 lights of 32 bytes, 110 maps of 128, and the frame's list of composed pages (4,128), which is copied on the device from
+`vsm.lists` and `vsm.items` each frame. The rest is sent when it changed.
+
+| Tier | Pools | Page table | Masks at 1920 × 1080 | A second layer |
+|---|---|---|---|---|
+| Medium | 24 MiB | 18.6 MB | 24.9 MB and a layer of `screen_light`, 16.6 | 16.6 MB |
+| High | 80 MiB | 18.6 MB | the same | the same |
+| Ultra | 160 MiB | 18.6 MB | the same | the same |
+
+**The tests**: `render-shader/tests/shadow_pages.rs` (the lookups and the masks' layers run on the CPU, over pages drawn there),
+`render-core/tests/virtual_shadow_receivers.rs` (which shadow each light has and who reads it, on the null device).

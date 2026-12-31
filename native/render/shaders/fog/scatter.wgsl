@@ -14,6 +14,7 @@
 #include <lighting/brdf>
 #include <lighting/cascades>
 #include <lighting/local_shadows>
+#include <lighting/pages>
 #include <lighting/area>
 #include <lighting/cookies>
 #include <lighting/clouds>
@@ -31,6 +32,33 @@ fn pixel_steps(p: LitPoint) -> PixelSteps {
     let depth = select(view_depth(view.view, p.position), 1.0, view.eye.w == 1.0);
     let across = view.place.xy * (view.slicing.w * depth);
     return PixelSteps(view.world[0].xyz * across.x, view.world[1].xyz * across.y);
+}
+
+// The virtual shadow maps' pools and page table, of the pass's own: the maps of the lights that have theirs stand in the lighting's group.
+@group(1) @binding(1) var kept_pages: texture_depth_2d_array;
+@group(1) @binding(2) var composed_pages: texture_depth_2d_array;
+@group(1) @binding(3) var<storage, read> page_table: array<vec2u>;
+
+fn pool_depth(composed: bool, texel: vec2i) -> f32 {
+    if (composed) {
+        return textureLoad(composed_pages, texel, 0, 0);
+    }
+    return textureLoad(kept_pages, texel, 0, 0);
+}
+
+fn page_entry(entry: u32) -> vec2u {
+    return page_table[entry];
+}
+
+// The shadow of `source` at `position`, of the virtual shadow maps' pages, as wide as a froxel there: the columns asked for
+// the sun's of that width.
+fn paged_shadow(source: Light, position: vec3f) -> f32 {
+    let depth = select(max(view_depth(view.view, position), 0.0), 1.0, view.eye.w == 1.0);
+    let footprint = abs(view.place.x) * view.slicing.w * depth;
+    if (source.kind == LIGHT_SUN) {
+        return paged_sun_in_air(position, footprint);
+    }
+    return paged_local(source.shadow & 0x7fffu, position, vec3f(0.0), footprint);
 }
 
 // What of `source` the fog at `p` turns to the camera. `ray`: from the camera to `p`; `bias`: metres squared, of a point or
@@ -53,7 +81,9 @@ fn turned(p: LitPoint, source: Light, ray: vec3f, bias: f32) -> vec3f {
     at.normal = toward.direction;
     at.geometric_normal = toward.direction;
     var shadow = 1.0;
-    if (source.kind == LIGHT_SUN) {
+    if ((source.shadow & SHADOW_PAGED) != 0u) {
+        shadow = paged_shadow(source, p.position);
+    } else if (source.kind == LIGHT_SUN) {
         shadow = sun_shadow(source.shadow, p.position);
     } else {
         shadow = local_shadow(at, source, toward);

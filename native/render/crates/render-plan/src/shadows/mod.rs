@@ -330,6 +330,25 @@ pub struct ShadowIn<'a> {
     /// `flags`): every cascade's draw rows (all, still and moving) are flagged `pass_flags::CLUSTERS`, or none is.
     /// The kind that draws the clusters' casters says how it is known (`render-core`'s `clusters::can_draw`).
     pub clusters: bool,
+    /// The lights whose shadows are read of the virtual shadow maps' pages this frame.
+    pub paged: Paged<'a>,
+}
+
+/// The lights that need no map of their own: their shadows are read of the virtual shadow maps' pages this frame (task
+/// D8b3b; `render-core`'s `passes/virtual_shadows/served.rs` says which). They get no row here, so no layer, and count as
+/// lights that cast none.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Paged<'a> {
+    /// The directional light's row of the light table; 0: none.
+    pub sun: u32,
+    /// The spot and point lights' rows.
+    pub locals: &'a [u32],
+}
+
+impl Paged<'_> {
+    fn has(&self, row: usize) -> bool {
+        row != 0 && (self.sun as usize == row || self.locals.iter().any(|&light| light as usize == row))
+    }
 }
 
 /// What [`plan_shadows`] wrote.
@@ -939,6 +958,7 @@ pub fn plan_shadow_rows(
         )
     };
     let casting = light_flags::LIVE | light_flags::ENABLED | light_flags::CASTS_SHADOWS;
+    let own = |r: usize| !input.paged.has(r);
     let tier_cascades = (s.shadow_cascades as usize).clamp(1, CASCADES);
     let most_suns = (s.cascaded_lights as usize).clamp(1, SLOTS);
     let mut suns = [0u32; SLOTS];
@@ -948,6 +968,7 @@ pub fn plan_shadow_rows(
         let cascaded = |r: usize| {
             lflags[r] & (casting | light_flags::CASCADED) == casting | light_flags::CASCADED
                 && lkind[r] == light_kind::DIRECTIONAL
+                && own(r)
         };
         let first_main = (0..rows).find(|&r| cascaded(r) && lflags[r] & light_flags::MAIN != 0);
         if let Some(m) = first_main {
@@ -973,6 +994,7 @@ pub fn plan_shadow_rows(
         let plain = |r: usize| {
             lflags[r] & casting == casting
                 && lkind[r] == light_kind::DIRECTIONAL
+                && own(r)
                 && !suns[..sun_count].contains(&(r as u32))
         };
         let first_main = (0..rows).find(|&r| plain(r) && lflags[r] & light_flags::MAIN != 0);
@@ -994,6 +1016,7 @@ pub fn plan_shadow_rows(
     let local = |r: usize| {
         lflags[r] & (casting | light_flags::SHADOW_LEFT) == casting
             && (lkind[r] == light_kind::SPOT || lkind[r] == light_kind::POINT)
+            && own(r)
     };
 
     // The signature: the device, the tier's values, which lights cast and with what maps.

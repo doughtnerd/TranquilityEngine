@@ -53,7 +53,7 @@ use crate::passes::scene::{bytes_of, fill, room};
 use crate::passes::shader_key::{self, Of};
 use crate::passes::{timing_tag, CoreFrame};
 use crate::pipeline::keys::{self, KeyTable, Pass};
-use crate::pipeline::{Pipelines, NO_SLOT};
+use crate::pipeline::{KeyState, Pipelines, NO_SLOT};
 
 // The caster key and raster rules of the cascades, the same file (as `local_shadows.rs` has it): a page's draws are a
 // cascade's, less its view's bits.
@@ -315,6 +315,13 @@ impl Raster {
     /// Whether what [`Self::prepare`] found fills the pages.
     pub fn fills(&self) -> bool {
         self.fills
+    }
+
+    /// Whether a pipeline of a bin is still being made: its casters are in no page yet.
+    pub fn waits(&self, pipelines: &Pipelines) -> bool {
+        self.slots.iter().any(|&slot| {
+            slot != NO_SLOT && matches!(pipelines.state(slot), Some(KeyState::Requested | KeyState::Compiling))
+        })
     }
 
     /// Whether the frame has the raster's passes.

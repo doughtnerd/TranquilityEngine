@@ -32,6 +32,8 @@ struct Frames {
     views: Vec<View>,
     origin: [f64; 3],
     casters: Casters,
+    /// The lights that have no other map.
+    kept: Vec<u32>,
 }
 
 /// A camera at `eye` that looks along z, over the whole of `size` pixels.
@@ -79,7 +81,7 @@ impl Frames {
     fn settled() -> Frames {
         let settings = Settings::of(&record(1)).unwrap();
         let mut schedule = Schedule::default();
-        assert!(schedule.reserve(8));
+        assert!(schedule.reserve(24));
         schedule.reset(&settings, 0);
         let bounds = [-40.0, -2.0, -40.0, 40.0, 12.0, 40.0];
         let mut frames = Frames {
@@ -90,6 +92,7 @@ impl Frames {
             views: vec![camera(1, [0.3, 1.7, 0.2], [1280, 720])],
             origin: [0.0; 3],
             casters: Casters { bounds, ..Casters::default() },
+            kept: vec![],
         };
         // new pages: every one is drawn
         assert_eq!(frames.sun_flags(), [AGAIN; SUN_LEVELS_MOST]);
@@ -112,6 +115,8 @@ impl Frames {
             shadow_distance: 150.0,
             casters: &self.casters,
             missed,
+            kept: &self.kept,
+            wide: self.lights.len() > super::served::NARROW,
         });
     }
 
@@ -447,4 +452,50 @@ fn a_view_keeps_its_slots_wherever_it_stands_among_the_views() {
     frames.views.reverse();
     frames.flags();
     assert_eq!((maps(&frames, 0), maps(&frames, 1)), (vec![NONE, NONE], vec![NONE, spot + 1]));
+}
+
+#[test]
+fn a_light_that_reads_the_pages_keeps_its_slot_until_it_has_a_map_of_its_own() {
+    let mut frames = Frames::settled();
+    let at = |id: u32, z: f64| {
+        let mut light = lamp(id, false, 0.4 * f64::from(id) - 4.0);
+        light.pose.position[2] = z;
+        light
+    };
+    // a slot each: the first is far behind the others
+    frames.lights = vec![at(2, 60.0)];
+    frames.lights.extend((3..18).map(|id| at(id, 20.0)));
+    frames.flags();
+    frames.flags();
+    let readable = |frames: &Frames| frames.schedule.readable(&frames.lights).collect::<Vec<_>>();
+    let held = |frames: &Frames, id: u32| frames.schedule.slot_of(0, id);
+    frames.kept = readable(&frames);
+    assert_eq!(frames.kept, (2..18).collect::<Vec<_>>());
+    let slot = held(&frames, 2);
+    assert!(slot.is_some());
+    // a nearer light than it comes on: the picture still reads the far one's pages, and the next one will not
+    frames.lights.push(at(18, 12.0));
+    frames.flags();
+    assert_eq!((held(&frames, 2), held(&frames, 18)), (slot, None));
+    frames.kept = readable(&frames);
+    assert_eq!(frames.kept, (3..18).collect::<Vec<_>>());
+    frames.flags();
+    assert_eq!((held(&frames, 2), held(&frames, 18)), (None, slot));
+    assert_eq!(readable(&frames), (3..19).collect::<Vec<_>>());
+}
+
+/// No more lights than a layer of the masks has bits for stand in its slots, whatever slots were held before.
+#[test]
+fn few_lights_have_the_first_eight_slots() {
+    let mut frames = Frames::settled();
+    let lamps = |ids: core::ops::Range<u32>| ids.map(|id| lamp(id, false, 0.4 * f64::from(id) - 4.0)).collect::<Vec<_>>();
+    frames.lights = lamps(2..14);
+    frames.flags();
+    frames.lights = lamps(2..8);
+    frames.kept = (2..8).collect();
+    frames.flags();
+    frames.kept = vec![];
+    frames.flags();
+    let slots: Vec<_> = (2..8).map(|id| frames.schedule.slot_of(0, id)).collect();
+    assert!(slots.iter().all(|slot| slot.is_some_and(|slot| slot < super::served::NARROW)), "{slots:?}");
 }

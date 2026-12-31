@@ -279,6 +279,8 @@ struct Candidate {
 #[derive(Debug, Default)]
 pub struct ViewSlots {
     held: [Option<u32>; SLOTS],
+    /// Which of them go to another light in the next frame, a bit each.
+    leaving: u32,
     slots: [Option<Slot>; SLOTS],
     candidates: Vec<Candidate>,
 }
@@ -290,6 +292,7 @@ impl ViewSlots {
 
     pub fn reset(&mut self) {
         self.held = [None; SLOTS];
+        self.leaving = 0;
         self.slots = [None; SLOTS];
     }
 
@@ -303,8 +306,16 @@ impl ViewSlots {
         self.slots.iter().rposition(Option::is_some).map_or(0, |last| last + 1)
     }
 
-    /// The slots of the frame's `lights` seen from `eye`.
-    pub fn update(&mut self, lights: &[Light], eye: &Eye) {
+    /// Whether the view has a slot for light `id` that it keeps; `None` for one it does not see.
+    pub fn reads(&self, id: u32) -> Option<bool> {
+        self.candidates.iter().find(|candidate| candidate.id == id)?;
+        let at = self.held.iter().position(|held| *held == Some(id));
+        Some(at.is_some_and(|at| self.leaving & 1 << at == 0))
+    }
+
+    /// The slots of the frame's `lights` seen from `eye`, of the first `most`. A light of `kept` that would lose its slot
+    /// has it for this frame still: it has no other map.
+    pub fn update(&mut self, lights: &[Light], eye: &Eye, kept: &[u32], most: usize) {
         self.candidates.clear();
         for (at, light) in lights.iter().enumerate().take(self.candidates.capacity()) {
             if light.in_line == InLine::Never {
@@ -320,7 +331,7 @@ impl ViewSlots {
             let key = if light.in_line == InLine::First { -1.0 / (1.0 + distance) } else { distance };
             self.candidates.push(Candidate { at: at as u32, id: light.id, distance, key, seen });
         }
-        self.take();
+        self.take(kept, most.min(SLOTS));
         for (slot, held) in self.slots.iter_mut().zip(&self.held) {
             let of = |id: &u32| self.candidates.iter().find(|candidate| candidate.id == *id);
             *slot = held.as_ref().and_then(of).map(|candidate| {
@@ -337,17 +348,23 @@ impl ViewSlots {
     }
 
     /// Gives the slots to the candidates: who holds one keeps it while near enough, the first in line take the free ones.
-    fn take(&mut self) {
-        let (first, count) = nearest(&self.candidates);
-        let last = (count == SLOTS).then(|| self.candidates[first[count - 1] as usize]);
-        for held in &mut self.held {
+    fn take(&mut self, kept: &[u32], most: usize) {
+        let (first, count) = nearest(&self.candidates, most);
+        let last = (count == most).then(|| self.candidates[first[count - 1] as usize]);
+        self.leaving = 0;
+        for (at, held) in self.held.iter_mut().enumerate() {
             let candidate = self.candidates.iter().find(|candidate| Some(candidate.id) == *held);
             let stays = candidate.is_some_and(|candidate| match last {
                 Some(last) if (candidate.key < 0.0) != (last.key < 0.0) => candidate.key < 0.0,
                 Some(last) => candidate.distance <= last.distance * HYSTERESIS,
                 None => true,
             });
-            if !stays {
+            if stays && at < most {
+                continue;
+            }
+            if at < most && candidate.is_some_and(|candidate| kept.contains(&candidate.id)) {
+                self.leaving |= 1 << at;
+            } else {
                 *held = None;
             }
         }
@@ -356,7 +373,7 @@ impl ViewSlots {
             if self.held.contains(&Some(id)) {
                 continue;
             }
-            let Some(free) = self.held.iter_mut().find(|held| held.is_none()) else {
+            let Some(free) = self.held[..most].iter_mut().find(|held| held.is_none()) else {
                 break;
             };
             *free = Some(id);
@@ -364,16 +381,16 @@ impl ViewSlots {
     }
 }
 
-/// The first [`SLOTS`] of `candidates` in line, the first first, by index, and how many: of two as far, the earlier.
-fn nearest(candidates: &[Candidate]) -> ([u32; SLOTS], usize) {
+/// The first `most` of `candidates` in line, the first first, by index, and how many: of two as far, the earlier.
+fn nearest(candidates: &[Candidate], most: usize) -> ([u32; SLOTS], usize) {
     let (mut chosen, mut count) = ([0; SLOTS], 0);
     let key = |at: u32| candidates[at as usize].key;
     for at in 0..candidates.len() as u32 {
-        if count == SLOTS && key(at) >= key(chosen[SLOTS - 1]) {
+        if count == most && key(at) >= key(chosen[most - 1]) {
             continue;
         }
-        let mut place = count.min(SLOTS - 1);
-        count = (count + 1).min(SLOTS);
+        let mut place = count.min(most - 1);
+        count = (count + 1).min(most);
         while place > 0 && key(chosen[place - 1]) > key(at) {
             chosen[place] = chosen[place - 1];
             place -= 1;

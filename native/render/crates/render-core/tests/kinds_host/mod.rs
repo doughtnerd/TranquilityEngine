@@ -773,7 +773,8 @@ fn camera_projection() -> [f32; 16] {
 }
 
 pub struct Scene {
-    pub host: Host,
+    /// (on the heap: a test's thread has a small stack)
+    pub host: Box<Host>,
     pub device: Watched,
     pub made: Made,
     /// The present surface the frames finish on.
@@ -784,7 +785,7 @@ pub struct Scene {
 impl Scene {
     /// The scene, its first frame begun and everything of it written; the frame is ended by [`Scene::end`].
     pub fn new() -> Scene {
-        let mut host = Host::new();
+        let mut host = Box::new(Host::new());
         host.capacities.passes = 48;
         host.capacities.cascades = 32;
         host.capacities.lights = 8;
@@ -854,7 +855,7 @@ impl Scene {
             frame_record_bytes: self.host.records.len() as u32,
             ..self.host.settings
         };
-        let Host { core, capacities, records, .. } = &mut self.host;
+        let Host { core, capacities, records, .. } = &mut *self.host;
         assert_eq!(
             frame::frame_begin_records(core, capacities, &settings, records),
             Status::Ok

@@ -40,6 +40,9 @@ pub mod flag {
     pub const FOG_HEIGHT: u32 = 1 << 10;
     /// `froxels` holds this view's volumetric fog.
     pub const FROXELS: u32 = 1 << 11;
+    /// `shadow_cascades` and `spot_shadows` hold the virtual shadow maps' pools for the view's surfaces
+    /// ([`super::bind::SHADOW_PAGES`]): the view has no masks of them, or no light has a map of its own.
+    pub const PAGES: u32 = 1 << 12;
 }
 
 /// One directional light (`struct Sun`, 48 bytes).
@@ -52,7 +55,8 @@ pub struct Sun {
     /// rgb: the light's linear colour times its intensity. w: 0.
     pub radiance: [f32; 4],
     /// x: its row in the light table, 0 for the default rig's. y: its slot in the `Shadows` block plus one, 0 for a
-    /// light without a map ([`super::sun_shadow_of`]). z: the layers it lights. w: [`super::LightRecord::pair`]:
+    /// light without a map ([`super::sun_shadow_of`]), [`super::pages::PAGED`] for one whose shadow is of the virtual shadow
+    /// maps' pages. z: the layers it lights. w: [`super::LightRecord::pair`]:
     /// its channel of the contact shadows plus one, its cookie's record plus one; 0 for none.
     pub which: [u32; 4],
 }
@@ -135,14 +139,16 @@ pub struct LightingRow {
     /// *(sky)* xy: how far a ray of that sun goes aside a metre up; z: the height of the World's origin over the ground.
     /// w: 0.
     pub cloud_sun: [f32; 4],
-    /// *(screen)* Layers of `screen_light`: x ambient occlusion, y contact shadows (a light a channel), z the suns'
-    /// mask of a virtual shadow map; w: [`ABSENT_LAYER`]. Each is [`ABSENT_LAYER`] where nothing made it.
+    /// *(screen)* Layers of `screen_light`: x ambient occlusion, y contact shadows (a light a channel), z the virtual
+    /// shadow maps' masks of the sun and the first eight slots. Each is [`ABSENT_LAYER`] where nothing made it. w: the view's
+    /// place among those the masks are of, or [`ABSENT_LAYER`].
     pub screen_shadow: [i32; 4],
     /// *(screen)* Layers of `screen_light`: x the many lights' diffuse, y their specular, z global illumination's
     /// irradiance, w its radiance.
     pub screen_indirect: [i32; 4],
-    /// *(screen)* x: the layer of `screen_light` with the planar reflections. Layers of `screen_bits`: y the resolved
-    /// decals, z the local lights' mask of a virtual shadow map; w: [`ABSENT_LAYER`].
+    /// *(screen)* Layers of `screen_light`: x the planar reflections, z the virtual shadow maps' masks of the other eight
+    /// slots. y: the layer of `screen_bits` with the resolved decals. w: an `f32`'s bits, how wide a pixel is a metre away,
+    /// metres, for the lookups in the pages; below 0, how wide it is at any distance in a view without a perspective.
     pub screen_other: [i32; 4],
     /// The view's rectangle in its target, pixels: x, y, width, height.
     pub rect: [f32; 4],

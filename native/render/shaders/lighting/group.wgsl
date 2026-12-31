@@ -19,7 +19,8 @@ struct Sun {
     // photometric scale of a directional light is 1, light.js 717-721). w: 0.
     radiance: vec4f,
     // x: its row in the light table (0: the default rig's). y: its slot in `shadows` plus one, 0 with no map
-    // (`render_shader::lighting::sun_shadow_of`): whose shadow `sun_shadow` reads. z: the layers it lights. w: its
+    // (`render_shader::lighting::sun_shadow_of`): whose shadow `sun_shadow` reads; `SHADOW_PAGED` for a sun whose shadow is
+    // of the virtual maps' pages (`lighting/pages.wgsl`). z: the layers it lights. w: its
     // channel of the contact shadows plus one in the low half, its cookie's record plus one in the high; 0 with none.
     which: vec4u,
 }
@@ -73,6 +74,7 @@ const LIGHTING_PROBE_VOLUMES: u32 = 256u;
 const LIGHTING_FOG_DISTANCE: u32 = 512u;
 const LIGHTING_FOG_HEIGHT: u32 = 1024u;
 const LIGHTING_FROXELS: u32 = 2048u;
+const LIGHTING_PAGES: u32 = 4096u;
 
 @group(3) @binding(0) var<uniform> lighting: Lighting;
 // Babylon's environment BRDF table (the scene's `environmentBRDFTexture`, brdfTextureTools.js 25-45): the weights of

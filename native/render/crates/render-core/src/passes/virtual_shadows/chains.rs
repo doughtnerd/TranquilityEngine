@@ -4,7 +4,7 @@
 //! |---|---|---|
 //! | [`marking`] | `MARK`, `MARK_FROXELS` | a view each: what its pixels, and its fog's columns, ask for |
 //! | [`pages`] | `FRAME_ENTRIES` to `FINISH` | once a frame, for all the views together |
-//! | [`min_max`] | `MIN_MAX` | once a frame, after the pages are drawn, when something made their pools |
+//! | [`min_max`] | `MIN_MAX`, `PROJECT` | after the pages are drawn, when something made their pools: once a frame, then a view each |
 //!
 //! **The pages' work is the frame's, not a view's** (ruling R112). The TypeScript runs it once a camera, each camera
 //! allocating what it asked for alone; here every view has marked before, so a page two of them see is allocated, culled
@@ -16,7 +16,7 @@
 use crate::graph::spec::{
     Bind, Binding, ChainSpec, Create, Dispatch, Made, PassSpec, Place, Readback, Source, Start, Step,
 };
-use crate::graph::{BufferDecl, BufferRange, PassKind};
+use crate::graph::{names, BufferDecl, BufferRange, PassKind, Size, TextureDecl};
 use crate::kernels::vsm::{self, layout, TIERS};
 use crate::kernels::{Buffer, Tier};
 use crate::pipeline::keys::Pass;
@@ -33,6 +33,8 @@ pub const MAP_ROWS: &str = "vsm.maps";
 pub const LIGHT_ROWS: &str = "vsm.lights";
 pub const PAGE_TABLE: &str = "vsm.page_table";
 pub const PROJECT: &str = "vsm.project";
+/// What a view's projection writes, its sun's mask and its lights' (`masks.rs`).
+pub const MASKS: [&str; 2] = ["vsm.mask", "vsm.local_mask"];
 /// The textures the pages are drawn into.
 pub const POOLS: [&str; 2] = ["vsm.static_pool", "vsm.composite_pool"];
 
@@ -45,7 +47,7 @@ pub const PAGE_TEXELS: u32 = 128;
 const KEYS: u8 = Pass::VirtualShadows.id();
 const TIER_COUNT: usize = TIERS.len();
 /// The bytes of a view's tile masks.
-const MASKS: u64 = TILES_MOST as u64 * 4;
+const TILE_MASKS: u64 = TILES_MOST as u64 * 4;
 
 pub const fn same(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
@@ -101,22 +103,25 @@ macro_rules! kernel {
 
 // --- Marking ------------------------------------------------------------------------------------------------------
 
-/// `MARK`'s bindings, with a part of the tile masks a view: views that share a set of targets share its graph view.
-const MARK_BINDINGS: [Binding; vsm::MARK.bindings.len()] = {
-    let mut bindings = [vsm::MARK.bindings[0]; vsm::MARK.bindings.len()];
+/// `bindings`, with the tile masks as `bind`, a part of them a repetition: views that share a set of targets share its
+/// graph view.
+const fn with_masks<const N: usize>(bindings: &'static [Binding], bind: Bind) -> [Binding; N] {
+    let mut out = [bindings[0]; N];
     let mut at = 0;
-    while at < bindings.len() {
-        let binding = vsm::MARK.bindings[at];
-        bindings[at] = match binding.source {
+    while at < N {
+        let binding = bindings[at];
+        out[at] = match binding.source {
             Source::Graph(name) if same(name, "vsm.tile_masks") => {
-                Binding::new(binding.binding, binding.source, Bind::StorageReadWrite).each(MASKS, MASKS)
+                Binding::new(binding.binding, binding.source, bind).each(TILE_MASKS, TILE_MASKS)
             }
             _ => binding,
         };
         at += 1;
     }
-    bindings
-};
+    out
+}
+
+const MARK_BINDINGS: [Binding; vsm::MARK.bindings.len()] = with_masks(vsm::MARK.bindings, Bind::StorageReadWrite);
 
 /// By [`MARK`] and [`MARK_FROXELS`]. A repetition's size is its view's, in pixels, no higher than it has tiles for. The
 /// fog's columns are 8 pixels wide or more and 8 make a workgroup, so 64 pixels a workgroup reach all of them; the kernel
@@ -134,7 +139,7 @@ pub const MARK_FROXELS: u8 = 1;
 const fn marking_creates(tier: &'static Tier) -> [Create; 5] {
     let mut out = creates(tier, [PARAMS, MAP_ROWS, LIGHT_ROWS, "vsm.requests", "vsm.tile_masks"]);
     // a row a slot of the parameters
-    out[4].made = Made::Rows { each: BufferDecl::new(MASKS).persistent(), rows: 0 };
+    out[4].made = Made::Rows { each: BufferDecl::new(TILE_MASKS).persistent(), rows: 0 };
     out
 }
 
@@ -277,20 +282,53 @@ pub fn pages(tier: usize) -> ChainSpec<'static> {
 
 // --- What the drawn pages are read through ------------------------------------------------------------------------
 
-const MIN_MAX: &[PassSpec<'static>] = &[kernel!(MIN_MAX, 24, Dispatch::Size { divisor: [1, 1] })];
-const BOUNDS: [&str; 3] = [PROJECT, "vsm.static_min_max", "vsm.composite_min_max"];
-const MIN_MAX_CREATES: [[Create; 3]; TIER_COUNT] =
-    [creates(&TIERS[0], BOUNDS), creates(&TIERS[1], BOUNDS), creates(&TIERS[2], BOUNDS)];
+const PROJECT_BINDINGS: [Binding; vsm::PROJECT.bindings.len()] = with_masks(vsm::PROJECT.bindings, Bind::StorageRead);
 
-/// The tiers' depth bounds of the pages drawn this frame, a mip chain a page, which the shadow rays skip by. Its
-/// repetition's size: the most pages either list holds, by the two lists.
+/// By [`BOUNDS`] and [`PROJECT_VIEW`]. A repetition's size: of the bounds the most pages either list holds, by the two
+/// lists; of a view's projection its pixels.
+const READING: &[PassSpec<'static>] = &[
+    kernel!(MIN_MAX, 24, Dispatch::Size { divisor: [1, 1] }),
+    PassSpec { bindings: &PROJECT_BINDINGS, ..kernel!(PROJECT, 25, Dispatch::Size { divisor: [8, 8] }) },
+];
+pub const BOUNDS: u8 = 0;
+pub const PROJECT_VIEW: u8 = 1;
+
+const fn min_max_creates(tier: &'static Tier) -> [Create; 3] {
+    let mut out = creates(tier, [PROJECT, "vsm.static_min_max", "vsm.composite_min_max"]);
+    // a slot a repetition: the bounds', then a view's each
+    out[0].made = Made::Buffer(BufferDecl::new((PARAM_SLOTS * super::masks::STRIDE) as u64).persistent());
+    out
+}
+const MIN_MAX_CREATES: [[Create; 3]; TIER_COUNT] =
+    [min_max_creates(&TIERS[0]), min_max_creates(&TIERS[1]), min_max_creates(&TIERS[2])];
+
+/// The masks, of the size of the view's targets: written whole where they are read, so they live for the frame.
+const fn mask(name: &'static str) -> Create {
+    let mut format = None;
+    let mut at = 0;
+    while at < TIERS[0].textures.len() {
+        if same(TIERS[0].textures[at].name, name) {
+            format = Some(TIERS[0].textures[at].format);
+        }
+        at += 1;
+    }
+    match format {
+        Some(format) => Create { name, made: Made::Texture(TextureDecl::new(format, Size::Like(names::GBUFFER_VIEW_DEPTH))) },
+        None => panic!("the tiers have no such mask"),
+    }
+}
+const MASK_CREATES: [Create; 2] = [mask(MASKS[0]), mask(MASKS[1])];
+
+/// The tiers' depth bounds of the pages drawn this frame, a mip chain a page, which the shadow rays skip by; then each
+/// view's masks.
 pub fn min_max(tier: usize) -> ChainSpec<'static> {
     ChainSpec {
         timing: super::PASS_NAME,
         place: Place::Kind(PassKind::ManyLights),
         creates: &MIN_MAX_CREATES[tier],
+        creates_of_view: &MASK_CREATES,
         uploads: &[PROJECT],
-        kernels: MIN_MAX,
+        kernels: READING,
         ..ChainSpec::new(["vsm.min_max.medium", "vsm.min_max.high", "vsm.min_max.ultra"][tier], super::MIN_MAX)
     }
 }
@@ -298,3 +336,4 @@ pub fn min_max(tier: usize) -> ChainSpec<'static> {
 /// The most slots and kernels a frame of the chains runs.
 pub const REPEATS: usize = PARAM_SLOTS;
 pub const RUNS: usize = PLACE_CROWDS.len() + STREAMED_ORDER.len();
+const _: () = assert!(RUNS >= 1 + super::rows::VIEWS, "the bounds and a projection a view");

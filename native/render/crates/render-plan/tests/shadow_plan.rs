@@ -230,6 +230,7 @@ fn run_with(
         casters,
         epoch: 1,
         clusters: false,
+        paged: Default::default(),
     };
     plan_shadows(p, &input, &t.passes, &t.cascades)
 }
@@ -245,6 +246,7 @@ fn run_clusters(p: &mut ShadowPlanner, t: &Tables, s: &FrameSettings, clusters: 
         casters: Some(([-500.0, 0.0, -500.0], [500.0, 10.0, 500.0])),
         epoch: 1,
         clusters,
+        paged: Default::default(),
     };
     plan_shadows(p, &input, &t.passes, &t.cascades)
 }

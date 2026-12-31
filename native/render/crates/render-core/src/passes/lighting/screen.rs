@@ -25,8 +25,10 @@ pub enum LightLayer {
     Occlusion,
     /// Contact shadows, a light a channel, four of them (D11c; ruling R163).
     Contact,
-    /// The suns' mask of the virtual shadow map (D8b).
+    /// The virtual shadow maps' masks (D8b3b; `virtual_shadows/masks.rs`): the sun and the lights of a view's slots 0 to 7.
     SunMask,
+    /// And its slots 8 to 15, in a frame where more than eight lights cast shadows.
+    LocalMask,
     /// The many lights' diffuse and specular (D8c).
     ManyDiffuse,
     ManySpecular,
@@ -38,19 +40,19 @@ pub enum LightLayer {
 }
 
 /// A term in a layer of `screen_bits` (`Rgba32Uint`; `kinds::decals::PACKED`, which the decals' resolve makes with
-/// one layer. The task that brings the local mask makes it with [`ScreenLayers::counts`]' second number of layers).
+/// one layer).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BitsLayer {
     /// The resolved decals (D15a; ADR 0785), by target set: `super::setup` puts them in.
     Decals,
-    /// The local lights' mask of the virtual shadow map (D8b).
-    LocalMask,
 }
 
 /// The terms of `screen_light` that are built, and whether a frame asks for each.
-const TERMS: [(LightLayer, fn(&FrameContext) -> bool); 3] = [
+const TERMS: [(LightLayer, fn(&FrameContext) -> bool); 5] = [
     (LightLayer::Occlusion, ambient_occlusion_asked),
     (LightLayer::Contact, contact_shadows::asked),
+    (LightLayer::SunMask, |frame| frame.served.any()),
+    (LightLayer::LocalMask, |frame| frame.served.any() && frame.served.wide()),
     (LightLayer::Planar, planar::asked),
 ];
 
@@ -66,7 +68,9 @@ pub(super) fn terms(frame: &FrameContext) -> ScreenLayers {
 /// adds some.
 const fn absent(term: LightLayer) -> [f64; 4] {
     match term {
-        LightLayer::Occlusion | LightLayer::Contact | LightLayer::SunMask => [1.0; 4],
+        LightLayer::Occlusion | LightLayer::Contact => [1.0; 4],
+        // eleven bits set
+        LightLayer::SunMask | LightLayer::LocalMask => [2047.0; 4],
         LightLayer::ManyDiffuse
         | LightLayer::ManySpecular
         | LightLayer::IndirectDiffuse
@@ -100,6 +104,12 @@ pub(in crate::passes) fn light_pass<'a>(
     let layer = Subresource::layer(layers.light_layer(term) as u32);
     pass.colour_at(names::SCREEN_LIGHT, layer, ColorLoad::Clear(absent(term)), true);
     pass
+}
+
+/// The layer of `term`, which `frame` asks for, and what it is cleared to: for a pass that writes two terms, begun with
+/// [`light_pass`] for the other.
+pub(in crate::passes) fn screen_layer(frame: &FrameContext, term: LightLayer) -> (u32, [f64; 4]) {
+    (terms(frame).light_layer(term) as u32, absent(term))
 }
 
 /// The terms a frame has. [`Default`]: none.
@@ -145,17 +155,16 @@ impl ScreenLayers {
     }
 }
 
-/// Writes the layers into `row`.
+/// Writes the layers into `row`, whose other two lanes are the virtual shadow maps' (`super::setup`).
 pub(super) fn pack(row: &mut LightingRow, layers: ScreenLayers) {
     use LightLayer::{
-        Contact, IndirectDiffuse, IndirectSpecular, ManyDiffuse, ManySpecular, Occlusion, Planar, SunMask,
+        Contact, IndirectDiffuse, IndirectSpecular, LocalMask, ManyDiffuse, ManySpecular, Occlusion, Planar, SunMask,
     };
     let light = |term| layers.light_layer(term);
     row.screen_shadow = [light(Occlusion), light(Contact), light(SunMask), ABSENT_LAYER];
     row.screen_indirect =
         [light(ManyDiffuse), light(ManySpecular), light(IndirectDiffuse), light(IndirectSpecular)];
-    let (decals, mask) = (layers.bits_layer(BitsLayer::Decals), layers.bits_layer(BitsLayer::LocalMask));
-    row.screen_other = [light(Planar), decals, mask, ABSENT_LAYER];
+    row.screen_other = [light(Planar), layers.bits_layer(BitsLayer::Decals), light(LocalMask), ABSENT_LAYER];
 }
 
 #[cfg(test)]
@@ -170,13 +179,14 @@ mod tests {
         // asked for in another order than they stand in
         let layers = ScreenLayers::default()
             .light(LightLayer::Planar)
-            .bits(BitsLayer::LocalMask)
+            .bits(BitsLayer::Decals)
             .light(LightLayer::Occlusion)
+            .light(LightLayer::LocalMask)
             .light(LightLayer::IndirectDiffuse);
         pack(&mut row, layers);
         assert_eq!(row.screen_shadow, [0, -1, -1, -1]);
-        assert_eq!(row.screen_indirect, [-1, -1, 1, -1]);
-        assert_eq!(row.screen_other, [2, -1, 0, -1]);
-        assert_eq!(layers.counts(), [3, 1]);
+        assert_eq!(row.screen_indirect, [-1, -1, 2, -1]);
+        assert_eq!(row.screen_other, [3, 0, 1, -1]);
+        assert_eq!(layers.counts(), [4, 1]);
     }
 }

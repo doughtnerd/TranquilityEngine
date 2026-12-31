@@ -217,6 +217,7 @@ fn the_flags_are_the_shaders_constants() {
         ("FOG_DISTANCE", flag::FOG_DISTANCE),
         ("FOG_HEIGHT", flag::FOG_HEIGHT),
         ("FROXELS", flag::FROXELS),
+        ("PAGES", flag::PAGES),
     ];
     let (_, text) = LIBRARY.into_iter().find(|(name, _)| *name == "lighting/group").unwrap();
     let said: Vec<_> = text.lines().filter_map(|line| line.strip_prefix("const LIGHTING_")).collect();
@@ -266,7 +267,7 @@ fn the_suns_shadow_is_the_slot_of_its_row_among_the_lights_in_use() {
 }
 
 #[test]
-fn the_group_is_twenty_bindings_in_order_a_fragments_and_a_kernels_within_a_stages_floor() {
+fn the_group_is_its_bindings_in_order_a_fragments_and_a_kernels_within_a_stages_floor() {
     assert_eq!(GROUP_LIGHTING_ENTRIES.len(), GROUP_LIGHTING_BINDINGS);
     let mut samplers = 0;
     let mut records = 0;

@@ -267,6 +267,9 @@ pub struct FrameContext {
     /// on a frame with `frame_flags::CORE_FRAME`. The casters stage fills the feed in the frame it is read
     /// (`casters::run_with`); the cascade pass tells it the layers it could not finish (`forget_layers`).
     pub shadow_plan: render_plan::shadows::ShadowPlanner,
+    /// The lights whose shadows this frame reads of the virtual shadow maps' pages (task D8b3b): decided by [`plan`] after
+    /// the lights stage, from what the last frame's drawing offered. They have no map in the shadow plan.
+    pub served: passes::kinds::Served,
     /// The device the core was last given ([`device_attached`], or the device [`execute_frame`] last drew on;
     /// `Device::epoch`): the shadow plan lets its caches go on a new one, from the first frame planned after the attach.
     pub device_epoch: u32,
@@ -319,6 +322,7 @@ impl FrameContext {
             passes: passes::PassesOut::default(),
             masks: SeamMasks::default(),
             shadow_plan: render_plan::shadows::ShadowPlanner::default(),
+            served: passes::kinds::Served::default(),
             device_epoch: 0,
             clock,
             refused: false,
@@ -540,6 +544,9 @@ fn begin<X: Sources>(
         let told = casters::sources_reserve(casters, sources, capacities);
         status = frame.shadow_plan.reserve(capacities, told);
     }
+    if status.is_ok() && !frame.served.reserve() {
+        status = Status::MemoryRefused;
+    }
     if status.is_ok() {
         // R42: only now is a row touched, and only if `frame_open` did not open the window since the last plan (R55)
         scene::accept(scene);
@@ -662,6 +669,12 @@ pub fn plan_with<'a, X: Sources>(core: &'a mut Core, sources: &mut X) -> &'a Pla
     let started = frame.now_micros();
     lights::run(lights, frame);
     frame.stage_end(Stage::Lights, started);
+    if core_frame {
+        // out of the frame while it reads the frame
+        let mut served = core::mem::take(&mut frame.served);
+        served.plan(frame);
+        frame.served = served;
+    }
 
     if frame.switches & frame_flags::LOCAL_CASTERS != 0 {
         feed_local_casters(casters, frame);
@@ -750,6 +763,7 @@ fn plan_casters_row(frame: &mut FrameContext) {
         casters: None,
         epoch: frame.device_epoch,
         clusters: false,
+        paged: Default::default(),
     };
     let written = render_plan::shadows::plan_casters_row(&input, &scene.passes());
     count_pass_rows(frame, written);
@@ -773,6 +787,7 @@ fn plan_shadows(frame: &mut FrameContext, sources: &dyn Boxes) {
         // D8b4 (`passes/shadows.rs`' contract of a shadow row's `flags`): the kind that draws the clusters' casters
         // says whether it can this frame
         clusters: crate::clusters::can_draw(frame),
+        paged: frame.served.left_out(),
     };
     let out = render_plan::shadows::plan_shadow_rows(
         &mut frame.shadow_plan,

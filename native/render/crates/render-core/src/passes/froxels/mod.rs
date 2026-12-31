@@ -48,8 +48,9 @@ use super::kinds::screen_pass::{bind_block, bind_texture, block_entry, view_of, 
 use super::kinds::Run;
 use super::lighting::{self, LightingState};
 use super::scene::{bytes_of, fill, room, OwnTargets, ViewDraws, MAX_OWN, UNIFORM_STRIDE};
+use super::virtual_shadows;
 use super::{compute_pass, timing_tag, CoreFrame};
-use crate::gpu::{BindEntry, Label};
+use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{names, BufferDecl, GraphState, PassId, PassKind, PassWork, TextureDecl};
 use crate::lights::fog_values;
 use crate::pipeline::keys::{self, Pass};
@@ -352,12 +353,19 @@ pub(super) fn declare(state: &mut FroxelsState, graph: &mut GraphState, frame: &
         let [columns, rows, slices] = state.volumes[set];
         let volume = TextureDecl::fixed(TextureFormat::Rgba16Float, columns, rows).volume(slices);
         // what lights a surface lights the fog; asked before the fog itself is made, which the fog does not read
-        let made = lighting::made(graph, view);
+        let made = lighting::made(graph, view, lighting::Pages::Apart);
+        let paged = graph.created(virtual_shadows::RECEIVERS);
         let mut scatter = graph.add_pass(PASS_NAMES[SCATTER]);
         scatter.view(view).kind(PassKind::Volumetric).work(PassWork::Compute);
         scatter.create(SCATTERED, volume);
         scatter.uniform(VIEWS).storage_read(MEDIA);
         lighting::declare(&mut scatter, made);
+        if paged {
+            for pool in virtual_shadows::POOLS {
+                scatter.sample_at(pool, lighting::LAYERS);
+            }
+            scatter.storage_read(virtual_shadows::PAGE_TABLE);
+        }
         scatter.storage_write(SCATTERED);
         state.sets[set][SCATTER] = scatter.id();
 
@@ -441,6 +449,10 @@ fn attach<D: Device>(state: &mut FroxelsState, device: &mut D) -> DeviceResult<(
             },
         )
     };
+    let pool = |binding| {
+        let (sample, dimension) = (TextureSampleType::Depth, TextureViewDimension::D2Array);
+        entry(binding, BindingType::Texture { sample, dimension, multisampled: false })
+    };
     let mut make = |label: &str, entries: &[BindGroupLayoutEntry]| {
         device.bind_group_layout_create(&BindGroupLayoutDesc { label, entries })
     };
@@ -459,7 +471,12 @@ fn attach<D: Device>(state: &mut FroxelsState, device: &mut D) -> DeviceResult<(
         read: [
             make(
                 "volumetricFog/layout/media",
-                &[entry(0, BindingType::StorageBuffer { read_only: true, dynamic_offset: false, min_size: 0 })],
+                &[
+                    entry(0, BindingType::StorageBuffer { read_only: true, dynamic_offset: false, min_size: 0 }),
+                    pool(1),
+                    pool(2),
+                    entry(3, BindingType::StorageBuffer { read_only: true, dynamic_offset: false, min_size: 0 }),
+                ],
             )?,
             make(
                 "volumetricFog/layout/remember",
@@ -529,24 +546,30 @@ fn dispatch<D: Device>(
         return Ok(());
     };
     let nothing = BindEntry { binding: 0, resource: BindingResource::Sampler(state.sampler), generation: state.epoch };
-    let mut read = [nothing; 3];
+    let mut read = [nothing; 4];
     let count = match which {
         SCATTER => {
-            let Some(media) = targets.buffer(MEDIA) else {
+            let (Some(media), Some((far, zeros))) = (targets.buffer(MEDIA), lighting::stand_ins(lights)) else {
                 return Ok(());
             };
-            read[0] = BindEntry {
-                resource: BindingResource::Buffer { buffer: media.id, offset: 0, size: 0 },
-                generation: media.generation,
-                ..nothing
+            // the virtual shadow maps' pools and page table, beside the maps of the lights that have their own
+            for (at, pool) in virtual_shadows::POOLS.into_iter().enumerate() {
+                read[1 + at] = bind_texture(1 + at as u32, targets.read(pool).unwrap_or(far));
+            }
+            let table = targets.buffer(virtual_shadows::PAGE_TABLE).unwrap_or(zeros);
+            let records = |binding, buffer: PooledBuffer| BindEntry {
+                binding,
+                resource: BindingResource::Buffer { buffer: buffer.id, offset: 0, size: 0 },
+                generation: buffer.generation,
             };
-            1
+            (read[0], read[3]) = (records(0, media), records(3, table));
+            4
         }
         REMEMBER => {
             let [Some(now), Some(before)] = [SCATTERED, REMEMBERED].map(|name| targets.read(name)) else {
                 return Ok(());
             };
-            read = [bind_texture(0, now), bind_texture(1, before), BindEntry { binding: 2, ..nothing }];
+            read[..3].copy_from_slice(&[bind_texture(0, now), bind_texture(1, before), BindEntry { binding: 2, ..nothing }]);
             3
         }
         _ => {

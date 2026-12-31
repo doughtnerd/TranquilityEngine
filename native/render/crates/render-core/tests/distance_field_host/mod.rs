@@ -80,7 +80,8 @@ impl Seen {
 }
 
 pub struct World {
-    pub host: Host,
+    /// (on the heap: a test's thread has a small stack)
+    pub host: Box<Host>,
     pub device: Watched,
     pub kinds: BuiltIn,
     pub eye: [f64; 3],
@@ -127,7 +128,7 @@ impl World {
 
     /// With a first frame begun, in which the caller writes the scene; [`World::end`] ends it.
     pub fn on(caps: Caps) -> World {
-        let mut host = Host::new();
+        let mut host = Box::new(Host::new());
         host.capacities.field_instances = 64;
         host.capacities.drawables = 64;
         host.capacities.meshes = 64;

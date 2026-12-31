@@ -176,7 +176,15 @@ impl<'a> Columns<'a> {
 
     /// The record of the point, spot or area light at row `light`, whose cookie is the one at `cookie`
     /// ([`Self::cookie`]).
-    fn record(&self, light: usize, cookie: u32, maps: Maps<'_>, contact: &Channels, atlas: &LightAtlas) -> LightRecord {
+    fn record(
+        &self,
+        light: usize,
+        cookie: u32,
+        maps: Maps<'_>,
+        contact: &Channels,
+        atlas: &LightAtlas,
+        frame: &FrameContext,
+    ) -> LightRecord {
         let [x, y, z, range] = self.places[light];
         let kind = self.kinds[light];
         let area = kind == light_kind::AREA;
@@ -197,7 +205,7 @@ impl<'a> Columns<'a> {
                 _ => [0.0; 2],
             },
             shadow_contact: LightRecord::pair(
-                record_of(maps.locals, light as u32),
+                frame.served.shadow_of(light as u32).unwrap_or_else(|| record_of(maps.locals, light as u32)),
                 contact.channel_of(light as u32),
             ),
             // a spot's profile alone: another light's would change what a project draws today
@@ -259,7 +267,7 @@ impl Lights {
         for &light in unsafe { frame.lights.records.get() } {
             let light = light as usize;
             let cookie = table.cookie(light, table.direction(light), &mut self.cookies, &self.atlas, frame);
-            let record = table.record(light, cookie, shadows, contact, &self.atlas);
+            let record = table.record(light, cookie, shadows, contact, &self.atlas, frame);
             if record.cookie_profile >> 16 != 0 {
                 row.counts[0] |= flag::PROFILES;
             }
@@ -372,7 +380,7 @@ impl Lights {
                 radiance: [r, g, b, 0.0],
                 which: [
                     light as u32,
-                    sun_shadow_of(shadows.suns, Some(light as u32)),
+                    frame.served.shadow_of(light as u32).unwrap_or_else(|| sun_shadow_of(shadows.suns, Some(light as u32))),
                     table.masks[light],
                     LightRecord::pair(contact.channel_of(light as u32), cookie),
                 ],
