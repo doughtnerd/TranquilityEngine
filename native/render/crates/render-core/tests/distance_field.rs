@@ -214,6 +214,9 @@ fn the_uploads_of_a_frame_have_a_budget() {
     let all: u64 = frames.iter().flat_map(|seen| &seen.texels).sum();
     assert_eq!(all, 12 * (100u64.pow(3) + 50u64.pow(3)));
     assert!((6_000_000..=8 << 20).contains(&most), "{most}");
+    // Every mesh's mip before any mesh's whole field: each is in the field as soon as it can be, if coarsely.
+    let sent: Vec<u64> = frames.iter().flat_map(|seen| &seen.texels).copied().collect();
+    assert!(sent[..12].iter().all(|&texels| texels == 50u64.pow(3)), "{sent:?}");
 }
 
 #[test]
