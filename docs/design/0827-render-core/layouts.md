@@ -3327,7 +3327,7 @@ matrix read 0.
 **Refused by name**, the rest drawn: the physical layers and the Refraction output (the layer's task), translucency
 (CM4), and what a target draws with that the frame does not have (its lighting, its opacities, its sprite textures).
 **A node that reads 0**, a named problem: a main-light node (CM4), a 2D light's (D16), the vertex colour in the vertex
-stage. **Not drawn at all** (the default surface): a fog graph (KSL, D12b), more than six textures or 1,024 bytes,
+stage. **Not drawn at all** (the default surface): a fog graph (CM5; the built-in fog stands in its place), more than six textures or 1,024 bytes,
 code that reads a name of Babylon's shaders it does not declare itself (D22), and code whose `uniforms` could be two
 things: declared at module scope (a redeclaration in Babylon's shader too), or declared under a keyword and read after
 the `#endif` (Babylon's shader draws that one).
@@ -5607,6 +5607,9 @@ which are the set's own or the stand-in. What is filtered outside the graph (`sk
 which light has which channel of the contact shadows (`contact`) go through `lighting::Given`, which `passes/mod.rs`
 hands to `lighting::setup`.
 The group samples **11 textures**, and a device may sample as few as 16 a stage: a material has five.
+**Compute sees the group too**, since the fog is lit by the functions a surface is lit by (D12a). A stage's counts are its
+own, so the fragments' stand as they were; a kernel that binds the group has, of WebGPU's least limits, 5 storage
+buffers of 8 with one of its own, 11 sampled textures of 16, 3 uniform buffers of 12 and 4 samplers of 16.
 
 **The layers of a texel a pixel** (`lighting::ScreenLayers`) are packed in the order of `LightLayer` (`Occlusion`,
 `Contact`, `SunMask`, `ManyDiffuse`, `ManySpecular`, `IndirectDiffuse`, `IndirectSpecular`, `Planar`) and `BitsLayer`
@@ -5708,7 +5711,7 @@ answers with it where its input is absent, and with its own, or a share of both,
 | | D13c | `planar_reflection(p, otherwise) -> vec3f` |
 | `decals` | D15a, built | `decals_over(texel, surface: DecalSurface) -> DecalSurface`, called by `colour.wgsl`'s `decal_surface(surface, flags, pixel) -> f32` |
 | `fog` | D12b | `distance_fog(colour, p) -> vec3f`, `height_fog(colour, p) -> vec3f`: a blended surface's (R165) |
-| `volumes` | D12a | `froxel_fog(colour, p) -> vec3f`: a blended surface's |
+| `volumes` | D12a | `froxel_fog(colour, p) -> vec3f`: a blended surface's; `froxels_before(pixel, depth) -> vec4f`, any pixel's (rgb the light scattered, a what is let through), and `froxel_end() -> f32`: the fog pass's (D12b, R165) |
 
 **The environment** (`passes/environment/`, D13a) is prepared once a frame, after the texture table's answers and before the
 graph is set up: `sky` gives the group its cube and the row its light, and the chunk includes `environment/light.wgsl`, the
@@ -5813,6 +5816,43 @@ and the probe volumes'; its direct lights, its highlights and the ambient light 
   by its plain mesh; a terrain's own lightmap (`cannotDraw.ts`, `terrainLightmaps`); static blocks, HLOD proxies and
   impostors, which have none on Babylon's path either.
 
+### The volumetric fog
+
+Task D12a: `passes/froxels/`, `shaders/fog/`, `lighting/volumes.{rs,wgsl}`, the host's `frame/fogRows.ts` and
+`core/fog/fogInputs.ts`. Froxels in 3D textures, as Unreal's (Wronski 2014, Hillaire 2015), walked in compute.
+
+- **The grid** is `render/volumetricGrid.ts`' : a column for 16, 12 or 8 pixels each way and 64, 96 or 128 slices, spread as
+  Unreal's. The views of one target set stand side by side in one texture, since they are lit through one group; froxels
+  grow by a pixel until that fits 2,048 a side.
+- **The passes**, before the colour pass: `fog` (the frame's uploads), then for each target set with a volumetric view
+  `fogScatter` (the medium and its light), `fogRemember` (with `Fog.temporal`: 0.9 of the frame before, held to the six
+  neighbours' range), and `fogWalk`, which writes `names::FROXELS`.
+- **The medium** is the height fog, the volumes the lights stage lists for the view (8, or 4 at the low particle quality)
+  and the fog particles in their column (`froxels::Particle`; none until particles are drawn, D15b). A fog graph is not run.
+- **The light** is `scene_lights`' own: every sun with its cascades, every lamp of the froxel's cluster with its shape,
+  its shadow and its `Light.volumetric`, through `lights.wgsl` and `local_shadows.wgsl`, and the environment's harmonics
+  with the ambient light for `Fog.ambient` of it.
+- **The row** has `froxels` and `flag::FROXELS` when the view's fog is in the volume: a pipeline not ready leaves the flag
+  clear. The frame before is dropped after a cut, and with another grid, rectangle, lens or fog distance.
+
+**The settings.** `fogRows.ts` writes every fog field, volumetric or not, from the World's first active `Fog`:
+
+| Field | What the host writes |
+|---|---|
+| `fog_flags::VOLUMETRIC` | The Fog asks for it **and** the tier has a grid |
+| `fog_wind[3]` | The tier's grid: 1 low, 2 medium, 3 high (unused in the layout; it takes a name at the next revision) |
+| `height_fog[1]` | The base from the render origin |
+| `fog_light` | rgb 0; w: one less the main camera's `IndoorFog` share, for analytic fog only |
+| `fog_material` | 0 |
+
+A `lit` fog's light is therefore the core's to work out, from the row's suns, ambient light and harmonics: one definition
+of a light. A `FogVolume` has a row (table 16) from when it is first seen, written when it changes; the World's fog volumes
+need the lights stage, which the writer asks for.
+
+**For the fog pass** (D12b): `froxels_before(pixel, depth)` is the fog up to a view depth, and an analytic height fog and
+the volumes begin at `froxel_end()`, which is 0 for a view without froxels. Fog behind the grid is laid over the colour
+first, then the froxels'.
+
 ### The frame records' way
 
 Kinds 26 to 32 follow `FrameSettings` (section 26). **The host**: `FrameInputs.records` is a `FrameRecords`
@@ -5830,10 +5870,10 @@ The graph has 256 passes. `passes/lighting/room.rs` has a line for each module t
 declare, and what in a frame asks for them. `passes_after` leaves those to it, so the shadow passes defer maps before a
 module finds no room. A frame that does not ask keeps the room for its shadow maps. A module that runs a camera at a time
 has its passes a frame and a view, for four views: the virtual maps 2 and 6 (26), many lights 0 and 8, global illumination
-4 and 4. The core's own passes, every line's (94) and a pass for each of Ultra's 64 shadow layers are summed when the crate
+4 and 4. The core's own passes, every line's (91) and a pass for each of Ultra's 64 shadow layers are summed when the crate
 compiles. A module that lands counts its
 own (`Kind::passes_wanted`) and takes its line out. The environment (D13a) has no line: its cubes are the GPU context's
-(`passes::environment::POOL_TEXTURES`, four of the pool's 264 textures), drawn in encoders of its own that are submitted
+(`passes::environment::POOL_TEXTURES`, four of the pool's 292 textures), drawn in encoders of its own that are submitted
 before the frame's, so it declares no pass.
 
 **The tests.** `render-shader/tests/colour_fragment.rs` runs the whole fragment over a hundred cases against the
@@ -5842,7 +5882,8 @@ order. In `render-core/tests`: `lighting_group.rs` (the group, its stand-ins, a 
 environment in a frame),
 `kinds_decals.rs` (the colour pass reads the packed texel, a target set with no decal its stand-in), `kinds_occlusion.rs`
 (the occlusion and the contact shadows: their passes, layers, history and lights), `frame_records.rs`,
-`kinds_pilot.rs` (the room). `core/frameRecords.test.ts` and `CoreHost.test.ts` hold the host's half.
+`kinds_pilot.rs` (the room), `kinds_froxels.rs` (the volumetric fog's passes, grids, history and rows).
+`render-shader/tests/fog.rs` runs its kernels: a uniform medium with a sun against the closed form. `core/frameRecords.test.ts` and `CoreHost.test.ts` hold the host's half.
 
 ## 28. The engine's own kernels in the core (CM4, seam S4)
 
@@ -5877,7 +5918,7 @@ field's merge; the virtual maps run anywhere.
 again (a new device, another size, a frame without it). `is_new` says so until the first work ran on it; `has_before` says
 whether the frame before's half of a history resource holds its work.
 
-**Room.** The pools hold 212 buffers, 264 textures and 480 bind groups without growing, and the graph 448 resources and
+**Room.** The pools hold 212 buffers, 292 textures and 480 bind groups without growing, and the graph 512 resources and
 2,048 accesses: what the frame had, and what `kernels::room(4)` counts from the generated tables. `lighting/room.rs` holds
 the sums when the crate compiles; `MAX_OWN` stays six.
 
