@@ -128,15 +128,15 @@ fn a_core_frame_clusters_every_point_and_spot_light_that_lights_something() {
         Lamp { at: [f32::NAN, 0.0, 0.0, 3.0], ..LAMP },                    // 13
         Lamp { kind: light_kind::DIRECTIONAL, ..LAMP },                    // 14: a sun
         Lamp { kind: light_kind::AMBIENT, ..LAMP },                        // 15
-        Lamp { kind: light_kind::AREA, ..LAMP },                           // 16: task D9b's
+        Lamp { kind: light_kind::AREA, ..LAMP },                           // 16: an area light
         Lamp { at: [0.0, 0.0, -500.0, 3.0], ..LAMP },                      // 17: in no view, a light all the same
     ];
     let core = planned(&[camera()], &lamps, frame_flags::CORE_FRAME);
     let out = &core.frame.lights;
     // SAFETY: after the plan, before the next frame_begin.
     unsafe {
-        assert_eq!(out.records.get(), &[1, 2, 3, 4, 5, 6, 7, 17]);
-        assert_eq!(out.clustered.get(), &[7]);
+        assert_eq!(out.records.get(), &[1, 2, 3, 4, 5, 6, 7, 16, 17]);
+        assert_eq!(out.clustered.get(), &[8]);
         assert!(out.slices_held.get()[0][1] > 0);
     }
     assert_eq!(out.cluster_dropped, 0);

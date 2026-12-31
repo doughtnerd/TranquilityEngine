@@ -38,9 +38,7 @@ const fn views(passes: usize, each: usize, asked: fn(&FrameContext) -> bool) -> 
 /// them, and its shadow maps meet a graph with less room than the deferral left them.
 const VIEWS: usize = 4;
 
-const TO_COME: [Module; 8] = [
-    // D9b, the light atlas: the cookies and profiles that changed
-    module(1, |frame| frame.settings.cookie_atlas_size != 0),
+const TO_COME: [Module; 7] = [
     // D12a, the froxels: what scatters, the light in it, the walk
     module(3, |frame| frame.settings.fog_flags & fog_flags::VOLUMETRIC != 0),
     // D12b, the sky and the clouds: the tables, a face baked, the march, its blend, the clouds' shadow, the sky
