@@ -37,6 +37,9 @@ import { CoreSurface } from "./CoreSurface";
 import { distanceFieldRows, fieldRowsOf, type FieldRows } from "./distanceFieldRows";
 import { registerRowWriter, type RowWriter } from "./hooks";
 
+// (the writer under test is the one registered below)
+vi.mock("./parts", () => ({}));
+
 /** Just enough DOM for a surface in Node (as `terrainRows.test.ts`). */
 function fakeDom(): HTMLElement {
   const canvas = { style: {}, tabIndex: 0, width: 800, height: 450, clientWidth: 800, clientHeight: 450, remove() {} };
