@@ -44,7 +44,7 @@ use render_shader::fog::{compose, Module};
 
 pub use particles::Particle;
 
-use super::kinds::screen_pass::{bind_block, bind_texture, block_entry, texels_entry, view_of, Kept, Lens};
+use super::kinds::screen_pass::{bind_block, bind_texture, block_entry, view_of, Kept, Lens};
 use super::kinds::Run;
 use super::lighting::{self, LightingState};
 use super::many_lights::{self, Air, ManyLights};
@@ -451,16 +451,11 @@ fn draw<D: Device>(
 fn attach<D: Device>(state: &mut FroxelsState, device: &mut D) -> DeviceResult<()> {
     state.layouts = None;
     let entry = |binding, ty| BindGroupLayoutEntry { binding, visibility: shader_stage::COMPUTE, ty };
-    let volume = |binding| {
-        entry(
-            binding,
-            BindingType::Texture {
-                sample: TextureSampleType::Float { filterable: true },
-                dimension: TextureViewDimension::D3,
-                multisampled: false,
-            },
-        )
+    let filtered = |binding, dimension| {
+        let sample = TextureSampleType::Float { filterable: true };
+        entry(binding, BindingType::Texture { sample, dimension, multisampled: false })
     };
+    let volume = |binding| filtered(binding, TextureViewDimension::D3);
     let mut make = |label: &str, entries: &[BindGroupLayoutEntry]| {
         device.bind_group_layout_create(&BindGroupLayoutDesc { label, entries })
     };
@@ -481,7 +476,7 @@ fn attach<D: Device>(state: &mut FroxelsState, device: &mut D) -> DeviceResult<(
                 "volumetricFog/layout/media",
                 &[
                     entry(0, BindingType::StorageBuffer { read_only: true, dynamic_offset: false, min_size: 0 }),
-                    texels_entry(1, shader_stage::COMPUTE, TextureViewDimension::D2),
+                    filtered(1, TextureViewDimension::D2),
                 ],
             )?,
             make(
@@ -541,7 +536,8 @@ fn dispatch<D: Device>(
     // (the lighting's group borrows the frame: it is made first)
     let (lighting, no_volume) = if which == SCATTER {
         let group = lighting::group(lights, frame, pass).ok_or(DeviceError::BadDescriptor)?;
-        (Some(group), lighting::no_picture(lights))
+        // (a 2D texture that is always there: a view without a volume samples none)
+        (Some(group), lights.table(frame.device.epoch()))
     } else {
         (None, None)
     };

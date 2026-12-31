@@ -835,12 +835,6 @@ fn upload<D: Device>(
     Some(uniform)
 }
 
-/// A texel of nothing that a kernel beside the lighting's group binds where it has no picture; `None` before [`attach`].
-pub(super) fn no_picture(state: &LightingState) -> Option<PooledTexture> {
-    let at = TEXTURES.iter().position(|texture| texture.binding == bind::LIGHT_ATLAS)?;
-    state.kept.map(|kept| kept.textures[at])
-}
-
 /// Group 3 for the lit pass `pass`: this frame's rows, and every texture and buffer the pass read ([`declare`]) or its
 /// stand-in. `None` when the device refused something, or before [`attach`]. The same frame's passes share one group
 /// where they sample the same textures.
