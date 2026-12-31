@@ -27,23 +27,23 @@
 //!   `INSTANCE_LOCAL_MOVING`. An HLOD proxy's record has its block's caster texel (`INSTANCE_CASTER_TEXEL`), under
 //!   which it is in no cascade, as the plain proxies are not.
 //!
-//! - **A bin to come** (FX35, the end of the register's K57; [`Plan::ahead`], [`Shadows::ahead`]) is the bin a
-//!   drawable that is live but not `CLUSTERED` yet, or not visible yet (FX36: a renderer disabled, pooled, spawned
-//!   hidden; flagged or not, as a component's pipelines are made when it is registered, seen or not), would draw in
-//!   once it is both: its level 0 batch's mesh
-//!   names a live cluster model already (the host writes `Mesh.cluster_model` with the model's row, shown or not,
-//!   and flags the drawable only once the core has settled, shown or not). The early kind gives each cluster view
-//!   a record of it that draws nothing, so the passes ask for its pipelines (`clusters_early.rs`, "The kernels are
-//!   asked for ahead"), and the frame that flags the drawable, or first shows a flagged one, draws its clusters at
-//!   once. **Its shadow bin is asked for only in a frame that draws a shadow map** (the shadow passes key a bin by a
-//!   row's view, and kept maps have none): a row hidden where nothing makes a map draw has its caster bin's pipeline
-//!   asked for in the frame that shows it, which draws them. A bin is keyed by its material, its winding, whether it is
-//!   lightmapped ([`Bin::lightmapped`]; not by which atlas) and what its meshes carry ([`Bin::coloured`],
-//!   [`Bin::tangents`]: of every instance in it), so what is to come is every key that some of the meshes of the material and winding make of it, **the frame's own instances among
-//!   them** (FX37): each mesh's own, which a bin is keyed as once the others of it went, and what they carry
-//!   together. Whichever of them comes or goes, the bin's next key was asked for. There is no limit to them but the
-//!   materials there are ([`Plan::ahead`] makes them as they are read). A row drawn plain for good though its mesh
-//!   names a model (another renderer's of the same mesh) has none ([`never_clustered`]).
+//! - **A bin to come** (FX35, the end of the register's K57; [`Plan::ahead`], [`Shadows::ahead`]) is the bin a drawable
+//!   that is live but not `CLUSTERED` yet, or not visible yet (FX36: a renderer disabled, pooled, spawned hidden;
+//!   flagged or not, as a component's pipelines are made when it is registered, seen or not), would draw in once it is
+//!   both: its level 0 batch's mesh names a live cluster model already (the host writes `Mesh.cluster_model` with the
+//!   model's row, shown or not, and flags the drawable only once the core has settled, shown or not). The early kind
+//!   gives each cluster view a record of it that draws nothing, so the passes ask for its pipelines
+//!   (`clusters_early.rs`, "The kernels are asked for ahead"), and the frame that flags the drawable, or first shows a
+//!   flagged one, draws its clusters at once. **Its shadow bin is asked for only in a frame that draws a shadow map**
+//!   (the shadow passes key a bin by a row's view, and kept maps have none): a row hidden where nothing makes a map
+//!   draw has its caster bin's pipeline asked for in the frame that shows it, which draws them. A bin is keyed by its
+//!   material, its winding, whether it is lightmapped ([`Bin::lightmapped`]; not by which atlas) and what its meshes
+//!   carry ([`Bin::coloured`], [`Bin::tangents`]: of every instance in it), so what is to come is every key that some
+//!   of the meshes of the material and winding make of it, **the frame's own instances among them** (FX37): each mesh's
+//!   own, which a bin is keyed as once the others of it went, and what they carry together. Whichever of them comes or
+//!   goes, the bin's next key was asked for. There is no limit to them but the materials there are ([`Plan::ahead`]
+//!   makes them as they are read). A row drawn plain for good though its mesh names a model (another renderer's of the
+//!   same mesh) has none ([`never_clustered`]).
 //!
 //! Allocates in [`Plan::reserve`] alone. The drawable scan is a plain loop over the flags column (one test a row,
 //! and for a row that is live its batch's mesh, to know a bin to come); it is not yet on the SIMD path.

@@ -1,7 +1,8 @@
 //! A lightmapped drawable drawn by its clusters (the review's K12, task K49), in the core frame on the null device: a
 //! renderer with a place in its scene's bake draws from a batch that names an atlas. Its bins are the atlas's, and its
-//! instance's record carries its rectangle and how the atlas is read, as a mesh's instance's record does. What a corner's second UV set is, is the pull's
-//! (`kernel_vectors_clusters.rs`); what the fragment reads, `lighting/lightmap.wgsl`'s, the same for a mesh.
+//! instance's record carries its rectangle and how the atlas is read, as a mesh's instance's record does. What a
+//! corner's second UV set is, is the pull's (`kernel_vectors_clusters.rs`); what the fragment reads,
+//! `lighting/lightmap.wgsl`'s, the same for a mesh.
 
 mod clusters_frame_host;
 mod clusters_host;
@@ -47,7 +48,8 @@ fn lightmapped(kinds: &mut BuiltIn, atlases: &[(u16, f32)]) -> (World, Vec<[usiz
     world.begin();
     let scene = &mut world.scene;
     let mesh = scene.host.cube_streams(&mut scene.device, scene.made.first.2, mesh_streams::UV2);
-    let model: u32 = common::read(&mut scene.host.core, Mesh::DESC.id, Mesh::cluster_model.index(), scene.made.first.0 as usize);
+    let (table, column, first) = (Mesh::DESC.id, Mesh::cluster_model.index(), scene.made.first.0 as usize);
+    let model: u32 = common::read(&mut scene.host.core, table, column, first);
     let (all, material) = (common::all_groups(), scene.made.material_handle);
     put(&mut world, Mesh::DESC.id, Mesh::cluster_model.index(), common::row(mesh), model, all);
     let rows = atlases
