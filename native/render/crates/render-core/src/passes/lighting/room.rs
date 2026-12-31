@@ -86,9 +86,9 @@ const _: () = assert!(
 const MADE: kernels::Room = kernels::room(VIEWS);
 /// The pages of the distance field's atlas at most (the bindings `field.merge` has for them).
 const FIELD_PAGES: usize = 8;
-/// The textures the kernel modules and the captures take of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at most, beside
-/// the frame's own and its views' target sets (`MAX_OWN`).
-pub(in crate::passes) const POOL_TEXTURES: usize = MADE.textures + FIELD_PAGES + captures::POOL_TEXTURES;
+/// The textures the kernel modules take of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at most, beside the frame's own
+/// and its views' target sets (`MAX_OWN`).
+pub(in crate::passes) const POOL_TEXTURES: usize = MADE.textures + FIELD_PAGES;
 /// The slots, and the graph's resources and accesses, the core frame has beside the kernel modules: seven
 /// target sets' textures with everything a view can ask for (`passes/scene.rs`), the shadow maps', and its buffers.
 const OWN_BUFFERS: usize = 64;
