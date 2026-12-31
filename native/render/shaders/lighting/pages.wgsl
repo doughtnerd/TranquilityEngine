@@ -207,6 +207,9 @@ fn paged_sun_at(world: vec3f, normal: vec3f, level: i32) -> f32 {
 
 // The sun's shadow at `world`, which is `footprint` metres of the picture wide.
 fn paged_sun(world: vec3f, normal: vec3f, footprint: f32) -> f32 {
+    if (shadow_pages.sun.x < 1) {
+        return 1.0;
+    }
     let last = shadow_pages.sun.y + shadow_pages.sun.x - 1;
     for (var level = vsmSunLevel(footprint, shadow_pages.sun.y, last, shadow_pages.level_bias.x); level <= last; level++) {
         let lit = paged_sun_at(world, normal, level);
@@ -220,6 +223,9 @@ fn paged_sun(world: vec3f, normal: vec3f, footprint: f32) -> f32 {
 // The same in a medium, whose pages nothing may have asked for (a froxel behind a surface): the footprint's level and the
 // next, then from the coarse one on, so that a place without pages reads three and not every level between.
 fn paged_sun_in_air(world: vec3f, footprint: f32) -> f32 {
+    if (shadow_pages.sun.x < 1) {
+        return 1.0;
+    }
     let last = shadow_pages.sun.y + shadow_pages.sun.x - 1;
     let first = vsmSunLevel(footprint, shadow_pages.sun.y, last, shadow_pages.level_bias.x);
     var level = first;

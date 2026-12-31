@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use gbuffer_host::{common, errors, ViewRow, IN_DEVICE, VIEWS as VIEW_ROWS};
 use kinds_host::{Scene, CASCADE, COLOUR, GEOMETRY, POINT, SPOT};
-use render_abi::tables::{fog_flags, frame_flags, light_flags, light_kind, terrain_detail_flags, tier_flags};
+use render_abi::tables::{fog_flags, frame_flags, light_flags, light_kind, terrain_detail_flags, tier_flags, view_flags};
 use render_abi::{AmbientOcclusion, Light, TerrainDetail, View, VirtualShadows as Record, WireRecord};
 use render_core::passes::kinds::{BuiltIn, Kinds, VirtualShadows};
 use render_device::{BindingResource, BufferId, Caps, PassCommand, TextureId};
@@ -425,6 +425,31 @@ fn a_view_with_masks_reads_them_and_a_probes_face_reads_the_pages_and_marks_none
             assert_eq!(world.bound_in(pass, binding).0, name, "pass {pass}");
         }
         assert_eq!(world.bound_in(pass, bind::SHADOW_PAGES).0, "vsm.receivers");
+    }
+}
+
+/// The sun's levels are centred on the World's main camera, whatever camera is drawn before it (K91).
+#[test]
+fn the_main_camera_has_the_first_place_whatever_is_drawn_before_it() {
+    let sizes = [[40, 23, 1], [40, 45, 1]];
+    for main in [0, 1] {
+        let mut world = World::bare(&[[0.0, 0.0, 0.5, 0.5], [0.5, 0.0, 0.5, 1.0]]);
+        let mark = |world: &mut World| {
+            for row in 0..2 {
+                // SAFETY: the frame is begun, and the view table has two rows.
+                let flags = unsafe { common::cell::<u16>(&mut world.scene.host.core, VIEW_ROWS, View::flags.index(), row) };
+                let other = unsafe { flags.read() } & !view_flags::MAIN;
+                unsafe { flags.write(if row == main { other | view_flags::MAIN } else { other }) };
+            }
+        };
+        world.ask(1);
+        mark(&mut world);
+        world.end();
+        let log = (0..WARM).map(|_| world.frame_with(mark)).find(|log| has(log, MASKS)).expect("masks");
+        let project = log.computes.iter().find(|pass| pass.label == PROJECT).unwrap();
+        // the bounds, then a view a place
+        let places: Vec<_> = project.dispatches[1..].iter().map(|dispatch| dispatch.groups).collect();
+        assert_eq!(places, [sizes[main], sizes[1 - main]], "the main camera is view {main}");
     }
 }
 

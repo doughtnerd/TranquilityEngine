@@ -42,7 +42,7 @@ fn functions(text: &str) -> HashMap<&str, &str> {
 #[test]
 fn the_lookups_rules_are_the_kernels_own_text() {
     let (own, theirs) = (functions(PAGES), functions(KERNELS));
-    assert_eq!(own.len(), 16);
+    assert_eq!(own.len(), 17);
     for (name, body) in own {
         assert_eq!(Some(&body), theirs.get(name), "{name}");
     }
@@ -233,7 +233,7 @@ fn sun() -> Lookup {
         let row = put_map(&mut words, map, to_light, level, map * 128 * 128);
         (row[20], row[21]) = (0, 0);
         (row[28], row[29]) = ((DEPTHS[0] as f32).to_bits(), (DEPTHS[1] as f32).to_bits());
-        let most = (1.25 / page_width(level)).ceil() as i64;
+        let most = (2.6 / page_width(level)).ceil() as i64;
         for y in -most..most {
             for x in -most..most {
                 let held = Held { map, mip: level, square: [x, y], whole: true };
@@ -339,9 +339,9 @@ fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// A face's axis and the two across it: +X, -X, +Y, -Y, +Z, -Z.
+/// A face's axis and the two across it: +X, -X, -Y, +Y, +Z, -Z (`vsmCubeFace`).
 fn face(at: usize) -> [V3; 3] {
-    let sign = if at % 2 == 0 { 1.0 } else { -1.0 };
+    let sign = if (at % 2 == 0) == (at / 2 != 1) { 1.0 } else { -1.0 };
     let axis = |k: usize, v: f64| core::array::from_fn(|i| if i == k { v } else { 0.0 });
     let k = at / 2;
     [axis(k, sign), axis((k + 1) % 3, 1.0), axis((k + 2) % 3, sign)]
