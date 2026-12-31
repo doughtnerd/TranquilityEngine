@@ -158,7 +158,7 @@ const camera = (): GameObject => {
 };
 const probe = (props: Record<string, unknown> = {}, at: readonly [number, number, number] = [0, 0, 0]): { node: GameObject; of: ReflectionProbe } => {
   const node = GameObject.create("probe");
-  node.transform.position = new Vector3(...at);
+  node.transform!.position = new Vector3(...at);
   return { node, of: node.addBehavior(ReflectionProbe, props as never) as ReflectionProbe };
 };
 /** The live rows of the probe table. */
@@ -238,7 +238,7 @@ describe("a World's reflection probes through the core frame (task D13b)", () =>
     await frames(() => shown() === 3);
     expect(new Set(faces.map((f) => f.probe))).toEqual(new Set([second]));
     faces.length = 0;
-    one.node.transform.position = new Vector3(0, 7, 0);
+    one.node.transform!.position = new Vector3(0, 7, 0);
     await frames(() => shown() === 4);
     expect(new Set(faces.map((f) => `${f.probe} ${f.eye.join()}`))).toEqual(new Set([`${first} 0,7,0`]));
     // a box made larger is the same picture
@@ -428,7 +428,7 @@ describe("a World's probe volumes through the core frame (task D13b)", () => {
     camera();
     bake();
     const node = GameObject.create("volume");
-    node.transform.position = new Vector3(0, 2, 0);
+    node.transform!.position = new Vector3(0, 2, 0);
     node.addBehavior(LightProbeVolume, { size: new Vector3(4, 4, 4), spacing: 2, refresh: "baked", bakedData: "room.lpv", blendDistance: 0.5 } as never);
     GameObject.create("loads").addBehavior(LightProbeVolume, { size: new Vector3(4, 4, 4), spacing: 2 } as never);
     await frames(() => rows().length === 1);
