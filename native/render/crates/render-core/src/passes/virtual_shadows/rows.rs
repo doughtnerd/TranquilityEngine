@@ -90,6 +90,8 @@ pub struct Common<'a> {
     pub frame: u32,
     /// The pool's pressure.
     pub bias: f32,
+    /// The pages the frame may draw at most.
+    pub pages: u32,
 }
 
 impl Common<'_> {
@@ -111,7 +113,7 @@ impl Common<'_> {
             (params::COARSE_LEVEL, maps.coarse().unwrap_or(NONE)),
             (params::MAPS, maps.rows() as u32),
             (params::ENTRIES, entries as u32),
-            (params::PAGES_PER_FRAME, u32::from(record.pages_per_frame)),
+            (params::PAGES_PER_FRAME, self.pages),
             (params::STATIC_PAGES, u32::from(record.static_pages)),
             (params::COMPOSITE_PAGES, u32::from(record.composite_pages)),
             (params::EVICT_FRAMES, EVICT_FRAMES),
