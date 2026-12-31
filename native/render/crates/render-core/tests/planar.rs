@@ -11,12 +11,13 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use gbuffer_host::{at_x, common, errors, Host, ViewRow, Watched, LIT_LABEL, PASSES, VIEWS};
-use render_abi::tables::{material_surface, mesh_vertex_layout, probe_flags, probe_kind};
-use render_abi::{Pass, Probe, View, ViewParams};
+use render_abi::tables::{light_flags, light_kind, material_surface, mesh_vertex_layout, probe_flags, probe_kind, tier_flags};
+use render_abi::{AmbientOcclusion, Light, Pass, Probe, View, ViewParams, WireRecord};
 use render_device::{BindingResource, BufferId, Device, PassCommand, TextureId};
 use render_null::{DrawLog, MadeKind};
 use render_shader::lighting::bind;
 
+const LIGHTS: u32 = 14;
 const PROBES: u32 = 15;
 const VIEW_PARAMS: u32 = 20;
 const ON: u16 = probe_flags::LIVE | probe_flags::ENABLED;
@@ -112,6 +113,7 @@ impl World {
         let mut host = Host::new();
         let mut device = Watched::new();
         host.present_on(&mut device);
+        host.capacities.lights = 8;
         host.capacities.probes = 64;
         host.capacities.views = 16;
         host.capacities.passes = 16;
@@ -174,6 +176,30 @@ impl World {
             self.named.insert(made.label.clone(), BufferId(made.id));
         }
         log
+    }
+
+    /// A sun with contact shadows, on a tier that draws them.
+    fn contact(&mut self) {
+        self.host.settings.tier_flags |= tier_flags::CONTACT_SHADOWS;
+        let handle = render_core::scene::try_alloc(&mut self.host.core.scene, LIGHTS);
+        assert_ne!(handle, 0);
+        let (core, row) = (&mut self.host.core, common::row(handle));
+        let flags = light_flags::LIVE | light_flags::ENABLED | light_flags::CONTACT_SHADOWS;
+        // SAFETY: as in `put`.
+        unsafe {
+            common::cell::<u16>(core, LIGHTS, Light::flags.index(), row).write(flags);
+            common::cell::<u8>(core, LIGHTS, Light::kind.index(), row).write(light_kind::DIRECTIONAL);
+            common::cell::<[f32; 3]>(core, LIGHTS, Light::direction.index(), row).write([0.0, -1.0, 0.0]);
+            common::cell::<f32>(core, LIGHTS, Light::intensity.index(), row).write(1.0);
+            common::cell::<u32>(core, LIGHTS, Light::layer_mask.index(), row).write(u32::MAX);
+            common::cell::<f32>(core, LIGHTS, Light::contact_shadow_length.index(), row).write(0.3);
+        }
+    }
+
+    /// The first camera's ambient occlusion.
+    fn occlusion(&mut self) {
+        let asked = AmbientOcclusion { view: 0, intensity: 2.0, radius: 1.0, ratio: 0.5, samples: 32, ..AmbientOcclusion::default() };
+        self.host.records = asked.encode().to_vec();
     }
 
     /// What a frame with `extra` views does first.
@@ -319,6 +345,43 @@ fn a_mirror_is_drawn_and_taken_before_every_pass_that_reads_it_with_stacked_came
     );
     assert_eq!([0, 1, 2, 3, 4, 5].map(|at| world.layer(at)), [0; 6], "each reads a layer of its own set, which something wrote");
     assert!(errors(&mut world.host.core.frame.results).is_empty());
+}
+
+#[test]
+fn a_mirror_has_a_layer_beside_the_terms_that_made_the_texture_before_it() {
+    for (terms, ask) in [
+        (1, &World::contact as &dyn Fn(&mut World)),
+        (1, &World::occlusion),
+        (2, &|world: &mut World| {
+            world.contact();
+            world.occlusion();
+        }),
+    ] {
+        let mut world = World::new();
+        world.cameras = vec![(FIRST, WHOLE), (SECOND, INSET)];
+        ask(&mut world);
+        let one = world.add(MIRROR);
+        let views = [seen_in(one, FIRST, [320, 180])];
+        for _ in 0..4 {
+            world.frame(&views);
+        }
+        let log = world.frame(&views);
+        assert_eq!(
+            world.ran(&log),
+            [
+                Ran::Laid([160, 90], 0),
+                Ran::Laid([320, 180], 0),
+                Ran::Lit([320, 180]),
+                Ran::Taken([320, 180]),
+                Ran::Laid([640, 360], 1),
+                Ran::Lit([640, 360]),
+                Ran::Lit([160, 90]),
+            ],
+            "with {terms} other terms"
+        );
+        assert_eq!([0, 1, 2].map(|at| world.layer(at)), [terms; 3], "the layer after the others'");
+        assert!(errors(&mut world.host.core.frame.results).is_empty());
+    }
 }
 
 #[test]

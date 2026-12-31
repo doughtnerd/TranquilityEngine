@@ -335,7 +335,10 @@ pub(super) fn setup<D: Device>(
             continue;
         }
         let size = size_of(targets, set);
-        state.clears[set] = light_pass(graph, frame, "planar", PassKind::Planar, LightLayer::Planar, set, size).id();
+        // among the last of the terms' makers, not at the mirrors' own place, which is before the occlusion and the
+        // contact shadows: one of them may have made the texture, and nothing writes it before its maker
+        let kind = PassKind::ContactShadows;
+        state.clears[set] = light_pass(graph, frame, "planar", kind, LightLayer::Planar, set, size).id();
     }
 }
 
