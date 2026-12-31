@@ -31,9 +31,9 @@ macro_rules! chunk {
 }
 
 /// The modules [`SOURCE`] includes: the geometry template, the lighting's chunks in the order it includes them, and what
-/// the chunks `ibl` and `volumes` include (the environment's own, which its filter's tests run too, and where the slices
-/// of the fog's grid stand, which its kernels fill).
-pub const LIBRARY: [(&str, &str); 17] = [
+/// the chunks `ibl`, `volumes` and `fog` include (the environment's own, which its filter's tests run too; where the
+/// slices of the fog's grid stand and how the fog turns light, which its kernels include).
+pub const LIBRARY: [(&str, &str); 18] = [
     (geometry::MODULE, geometry::SOURCE),
     chunk!("group"),
     chunk!("brdf"),
@@ -51,6 +51,7 @@ pub const LIBRARY: [(&str, &str); 17] = [
     chunk!("volumes"),
     ("environment/light", include_str!("../../../shaders/environment/light.wgsl")),
     ("fog/grid", include_str!("../../../shaders/fog/grid.wgsl")),
+    ("fog/phase", include_str!("../../../shaders/fog/phase.wgsl")),
 ];
 
 /// The colour module of `variant`: [`SOURCE`] with the variant's defines and [`LIBRARY`] to include from.

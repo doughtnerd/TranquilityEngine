@@ -220,7 +220,7 @@ impl Pass {
             Pass::AmbientOcclusion => "ambientOcclusion",
             Pass::ContactShadows => "contactShadows",
             Pass::VolumetricFog => "volumetricFog",
-            Pass::Fog => "fog",
+            Pass::Fog => "fogOver",
             Pass::Sky => "sky",
             Pass::Clouds => "clouds",
         }

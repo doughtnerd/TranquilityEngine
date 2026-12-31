@@ -174,11 +174,11 @@ fn a_views_row_holds_the_fog_the_environments_turn_and_its_rectangle() {
     host.settings = FrameSettings {
         flags: frame_flags::LIGHTS,
         fog_mode: fog_mode::LINEAR,
-        fog_flags: fog_flags::HEIGHT,
+        fog_flags: fog_flags::HEIGHT | fog_flags::LIT,
         fog_color: [1.0, 0.0, 1.0, 0.0],
         fog_distance: [5.0, 60.0, 0.0, 0.0],
         height_fog: [0.25, -2.0, 0.5, 0.0],
-        fog_light: [0.5, 0.25, 0.125, 0.0],
+        volumetric_fog: [0.0, 0.25, 0.0, 0.0],
         environment: [0.75, 0.0, 0.0, 0.0],
         ..FrameSettings::default()
     };
@@ -194,7 +194,6 @@ fn a_views_row_holds_the_fog_the_environments_turn_and_its_rectangle() {
     }
     device.take_writes();
     frame(&mut host, &mut device);
-
     let sets = set(&device);
     let writes = device.take_writes();
     let rows = |at: u32, group| {
@@ -218,8 +217,8 @@ fn a_views_row_holds_the_fog_the_environments_turn_and_its_rectangle() {
         let fog = flag::FOG_DISTANCE | flag::FOG_HEIGHT;
         assert_eq!(row.counts[0], fog | flag::SPECULAR, "no local light is on the device");
         assert_eq!((row.fog_colour, row.fog), ([1.0, 0.0, 1.0, 3.0], [5.0, 60.0, 0.0, 0.0]));
-        assert_eq!((row.height_fog, row.height_fog_colour), ([0.25, -2.0, 0.5, 0.0], [1.0, 0.0, 1.0, 0.0]));
-        assert_eq!((row.fog_light, row.froxels), ([0.5, 0.25, 0.125, 0.0], [0.0; 4])); // (a view's froxels: `kinds_froxels.rs`)
+        assert_eq!((row.height_fog, row.height_fog_colour), ([0.25, -2.0, 0.5, 1.0], [1.0, 0.0, 1.0, 0.0]));
+        assert_eq!((row.fog_light, row.froxels), ([1.0, 0.25, 0.0, 0.0], [0.0; 4])); // (a view's froxels: `kinds_froxels.rs`)
         assert_eq!(row.environment, EnvironmentLight::NONE, "nothing filtered it: no light of it");
         for layers in [row.screen_shadow, row.screen_indirect, row.screen_other] {
             assert_eq!(layers, [ABSENT_LAYER; 4], "nothing is worked out a pixel yet");

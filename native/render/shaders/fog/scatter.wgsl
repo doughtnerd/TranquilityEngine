@@ -9,6 +9,7 @@
 // Unreal makes the medium in a pass of its own (`VoxelizeFogVolumePS`, for materials) and has its lights that cast a
 // shadow drawn into the grid one by one, before the kernel; here both are read where they are needed.
 #include <fog/view>
+#include <fog/phase>
 #include <lighting/group>
 #include <lighting/brdf>
 #include <lighting/cascades>
@@ -23,13 +24,6 @@
 @group(2) @binding(0) var scattered: texture_storage_3d<rgba16float, write>;
 
 const PI: f32 = 3.14159265;
-
-// The share of the light going one way that is turned to another, whose cosine is `cosine`, by a medium of g `forward`
-// (Henyey and Greenstein 1941): 1 in sum over all directions.
-fn phase(forward: f32, cosine: f32) -> f32 {
-    let spread = max(1.0 + forward * forward - 2.0 * forward * cosine, 1e-4);
-    return (1.0 - forward * forward) / (4.0 * PI * spread * sqrt(spread));
-}
 
 // What of `source` the fog at `p` turns to the camera. `ray`: from the camera to `p`; `bias`: metres squared.
 fn turned(p: LitPoint, source: Light, ray: vec3f, bias: f32) -> vec3f {

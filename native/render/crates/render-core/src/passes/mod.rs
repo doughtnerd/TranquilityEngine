@@ -95,6 +95,7 @@ pub mod captures;
 mod cascades;
 mod colour;
 pub mod environment;
+mod fog;
 mod froxels;
 mod gbuffer;
 mod geometry;
@@ -154,6 +155,7 @@ pub struct PassesState {
     lighting: lighting::LightingState,
     froxels: froxels::FroxelsState,
     colour: colour::ColourState,
+    fog: fog::FogState,
     tonemap: tonemap::TonemapState,
     present: present::PresentState,
     /// The engine's kinds ([`kinds::BuiltIn`]): what [`execute_core_frame`] draws the frame with.
@@ -383,6 +385,7 @@ pub(crate) fn core_pipelines_with<'a, K: Kinds>(
         gbuffer: &state.gbuffer,
         froxels: &state.froxels,
         colour: &state.colour,
+        fog: &state.fog,
         tonemap: &state.tonemap,
         present: &state.present,
         kinds,
@@ -411,7 +414,7 @@ pub(super) fn passes_after<K: Kinds>(
             total += match pass {
                 Pass::Gbuffer => gbuffer::passes_wanted(sets),
                 Pass::Colour => froxels::passes_wanted(frame, sets) + colour::passes_wanted(sets),
-                Pass::Tonemap => tonemap::passes_wanted(sets),
+                Pass::Tonemap => fog::passes_wanted(frame, sets) + tonemap::passes_wanted(sets),
                 Pass::Present => present::passes_wanted(),
                 _ => 0,
             };
@@ -565,7 +568,20 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 froxels::declare(&mut state.froxels, graph, frame);
                 colour::setup(&mut state.colour, &state.scene, graph, frame, pipelines)
             }
-            Pass::Tonemap => tonemap::setup(&mut state.tonemap, graph, frame, pipelines),
+            Pass::Tonemap => {
+                // over what every pass before it lit, the reflections included (ruling R165)
+                let targets = scene::own_targets(frame, graph.surface_size());
+                fog::setup(
+                    &mut state.fog,
+                    state.scene.view_draws(),
+                    &targets,
+                    |_| false,
+                    graph,
+                    frame,
+                    pipelines,
+                );
+                tonemap::setup(&mut state.tonemap, graph, frame, pipelines)
+            }
             Pass::Present => present::setup(&mut state.present, graph, frame, pipelines),
             _ => {}
         }
@@ -609,6 +625,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         lighting,
         froxels,
         colour,
+        fog,
         tonemap,
         present,
         captures,
@@ -643,7 +660,10 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                     },
                     refused => refused,
                 },
-                Pass::Tonemap => tonemap::execute(tonemap, &run, &mut context),
+                Pass::Tonemap => match fog::execute(fog, lighting, &run, &mut context) {
+                    Status::Ok => tonemap::execute(tonemap, &run, &mut context),
+                    refused => refused,
+                },
                 Pass::Present => present::execute(present, &mut context),
                 _ => Status::Ok,
             },
@@ -823,7 +843,10 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
                 },
                 refused => refused,
             },
-            Pass::Tonemap => tonemap::reserve(&mut state.tonemap, capacities),
+            Pass::Tonemap => match fog::reserve(&mut state.fog, capacities) {
+                Status::Ok => tonemap::reserve(&mut state.tonemap, capacities),
+                refused => refused,
+            },
             Pass::Present => present::reserve(&mut state.present, capacities),
             _ => Status::Ok,
         };

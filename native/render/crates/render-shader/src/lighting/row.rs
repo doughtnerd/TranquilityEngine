@@ -117,12 +117,13 @@ pub struct LightingRow {
     /// *(fog)* x, y: linear fog's start and end, metres. z: exponential fog's density, with PBR's power undone (ADR
     /// 0708). w: how far the sky fades to the fog.
     pub fog: [f32; 4],
-    /// *(fog)* Height fog: its density, its base height (metres, origin-relative), its falloff. w: 0.
+    /// *(fog)* Height fog: its density, its base height (metres, origin-relative), its falloff. w: 1 for an orthographic
+    /// view, whose ways are side by side.
     pub height_fog: [f32; 4],
     /// *(fog)* rgb: height fog's linear colour. w: 0.
     pub height_fog_colour: [f32; 4],
-    /// *(fog)* rgb: the light reaching the fog (`FrameSettings.fog_light`), all 0 with none given; w: one less the
-    /// camera's share of indoor fog.
+    /// *(fog)* x: 1 for a fog the frame's lights light (`fog_flags::LIT`), y: how forward it turns a sun's (Henyey and
+    /// Greenstein's g). z: the first of the view's fog volumes in `captures`, w: how many it has.
     pub fog_light: [f32; 4],
     /// *(volumes)* The view's froxels: x the depth they begin at, y the scale of their slices' logarithm, z the depth
     /// they end at (metres along the view's axis; `shaders/fog/grid.wgsl`); w their first column in the volume times

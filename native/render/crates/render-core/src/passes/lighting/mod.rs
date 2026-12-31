@@ -279,6 +279,7 @@ pub(super) fn reserve(state: &mut LightingState, capacities: &Capacities) -> Sta
     let lights = capacities.lights as usize;
     if fill(&mut state.rows, views * ROW_STRIDE, 0)
         && state.lights.reserve(lights)
+        && (capacities.fog_volumes == 0 || state.captures.reserve(views * fog::VIEW_WORDS))
         && (lights == 0 || state.clusters.reserve())
     {
         Status::Ok
@@ -322,24 +323,6 @@ pub(super) fn setup(
     state.lights.pack(&mut row, shadows, &given.contact, frame);
     state.lists = PassId::NONE;
     state.captures.pack(&mut row, given.captures);
-    let (records, clusters) = (state.lights.count(), clusters::bytes(&frame.lights));
-    let captures = state.captures.bytes();
-    // (no surface: no pass lights anything)
-    if (records != 0 || captures != 0) && !graph.surface_size().contains(&0) {
-        let mut pass = graph.add_pass(LISTS_PASS);
-        for (name, bytes) in [
-            (names::LIGHT_RECORDS, records as usize * LIGHT_BYTES),
-            (names::CLUSTERS, if records != 0 { clusters } else { 0 }),
-            (names::CAPTURES, captures),
-        ] {
-            if bytes != 0 {
-                // of a power of two, so that a light more makes no new buffer
-                let size = bytes.next_power_of_two() as u64;
-                pass.create_buffer(name, BufferDecl::new(size).persistent()).upload(name);
-            }
-        }
-        state.lists = pass.id();
-    }
     environment::pack(&mut row, given.sky.as_ref());
     fog::pack(&mut row, &world_fog, settings);
     let terms = screen::terms(frame);
@@ -365,8 +348,28 @@ pub(super) fn setup(
         .map(|pixels| pixels as f32);
         clusters::pack(&mut row, view.view, &frame.lights);
         volumes::pack(&mut row, given.froxels.get(at));
+        fog::pack_view(&mut row, view.view, frame, &mut state.captures);
         out[..LIGHTING_BYTES].copy_from_slice(row.bytes());
         state.used += ROW_STRIDE;
+    }
+    // (the views' rows have put their own records behind the captures')
+    let (records, clusters) = (state.lights.count(), clusters::bytes(&frame.lights));
+    let captures = state.captures.bytes();
+    // (no surface: no pass lights anything)
+    if (records != 0 || captures != 0) && !graph.surface_size().contains(&0) {
+        let mut pass = graph.add_pass(LISTS_PASS);
+        for (name, bytes) in [
+            (names::LIGHT_RECORDS, records as usize * LIGHT_BYTES),
+            (names::CLUSTERS, if records != 0 { clusters } else { 0 }),
+            (names::CAPTURES, captures),
+        ] {
+            if bytes != 0 {
+                // of a power of two, so that a light more makes no new buffer
+                let size = bytes.next_power_of_two() as u64;
+                pass.create_buffer(name, BufferDecl::new(size).persistent()).upload(name);
+            }
+        }
+        state.lists = pass.id();
     }
 }
 

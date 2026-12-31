@@ -8,7 +8,8 @@
 //!
 //! **A record is whole `vec4u`s,** as many as its kind says, and `capture_first` is counted in them: record `n` of the
 //! cookies begins at `captures[lighting.capture_first.w + n * COOKIE_RECORD]`. A kind given no records has a count of 0
-//! and, where it has a flag, a clear one, so its WGSL reads nothing.
+//! and, where it has a flag, a clear one, so its WGSL reads nothing. A view's own records (its fog volumes: `super::fog`)
+//! stand behind them all ([`Captures::add`]).
 
 use alloc::vec::Vec;
 
@@ -63,6 +64,22 @@ impl Captures {
             }
             self.words.extend_from_slice(kind.words);
         }
+    }
+
+    /// Room for `words` words of records of the views' own.
+    pub(super) fn reserve(&mut self, words: usize) -> bool {
+        self.words.try_reserve_exact(words.saturating_sub(self.words.len())).is_ok() && self.sent.reserve(words)
+    }
+
+    /// Adds a record of a view's, after [`Self::pack`]; the place of its first `vec4u`. None where memory is refused.
+    pub(super) fn add(&mut self, record: &[u32]) -> Option<u32> {
+        let first = self.words.len();
+        debug_assert!(record.len().is_multiple_of(4), "a record is whole vec4u's");
+        if self.words.try_reserve(record.len()).is_err() || !self.sent.reserve(first + record.len()) {
+            return None;
+        }
+        self.words.extend_from_slice(record);
+        Some((first / 4) as u32)
     }
 
     /// The bytes of the frame's records.

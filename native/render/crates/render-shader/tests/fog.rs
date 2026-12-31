@@ -235,8 +235,8 @@ fn bits(value: [f64; 4]) -> [u32; 4] {
 // ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
-fn both_modules_are_whole_with_the_one_capability_the_devices_have() {
-    for module in [Module::Scatter, Module::Walk] {
+fn the_modules_are_whole_with_the_one_capability_the_devices_have() {
+    for module in [Module::Scatter, Module::Walk, Module::Over] {
         let text = text(module);
         let parsed = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
         naga::valid::Validator::new(

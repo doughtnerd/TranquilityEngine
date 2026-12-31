@@ -7,8 +7,7 @@ use render_abi::{Capacities, FogVolume, FrameSettings, Light};
 
 use super::look::drift;
 use super::particles::{self, Particle, Seen};
-use crate::colour_space::srgb_to_linear;
-use crate::lights::volumes::MAX_VOLUMES;
+use crate::lights::volumes::{medium, Medium, MAX_VOLUMES};
 use crate::passes::scene::room;
 use crate::FrameContext;
 
@@ -85,76 +84,13 @@ impl Media {
 fn volume(frame: &FrameContext, row: usize) -> Option<[f32; VOLUME_ROWS * ROW]> {
     let table = frame.scene.fog_volumes();
     // SAFETY: as `Media::begin`'s.
-    let (world, look, falloff, noise, wind) = unsafe {
-        (
-            table.column(FogVolume::world).get(row)?,
-            table.column(FogVolume::color_density)[row],
-            table.column(FogVolume::falloff)[row],
-            table.column(FogVolume::noise)[row],
-            table.column(FogVolume::wind)[row],
-        )
-    };
+    let (noise, wind) = unsafe { (table.column(FogVolume::noise).get(row)?, table.column(FogVolume::wind)[row]) };
     let settings: &FrameSettings = &frame.settings;
-    let [r, g, b, density] = look;
-    let colour = [r, g, b].map(|channel| srgb_to_linear(f64::from(channel)) as f32);
+    let Medium { to_unit, look, falloff } = medium(frame, row)?;
     let mut out = [0.0; VOLUME_ROWS * ROW];
-    out[..12].copy_from_slice(&to_unit_sphere(world)?);
-    out[12..16].copy_from_slice(&[colour[0], colour[1], colour[2], density]);
-    out[16..18].copy_from_slice(&[falloff.clamp(0.0, 1.0), noise[0].clamp(0.0, 1.0)]);
+    out[..12].copy_from_slice(&to_unit);
+    out[12..16].copy_from_slice(&look);
+    out[16..18].copy_from_slice(&[falloff, noise[0].clamp(0.0, 1.0)]);
     out[20..].copy_from_slice(&drift(settings, [wind[0], wind[1], wind[2]], noise[1]));
     Some(out)
-}
-
-/// The three rows that take a point to where the unit sphere under `world` (column-major) has it.
-fn to_unit_sphere(world: &[f32; 16]) -> Option<[f32; 12]> {
-    let m = world.map(f64::from);
-    let column = |at: usize| [m[at * 4], m[at * 4 + 1], m[at * 4 + 2]];
-    let cross = |a: [f64; 3], b: [f64; 3]| {
-        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-    };
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let [x, y, z, at] = [column(0), column(1), column(2), column(3)];
-    let across = [cross(y, z), cross(z, x), cross(x, y)];
-    let whole = dot(x, across[0]);
-    if whole == 0.0 || !whole.is_finite() {
-        return None;
-    }
-    let mut out = [0.0; 12];
-    for (row, normal) in out.chunks_exact_mut(4).zip(across) {
-        let normal = normal.map(|axis| axis / whole);
-        for (out, axis) in row.iter_mut().zip(normal) {
-            *out = axis as f32;
-        }
-        row[3] = -dot(normal, at) as f32;
-    }
-    Some(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_point_of_a_volumes_surface_is_one_from_the_unit_spheres_middle() {
-        // two metres along x, half along y and three along z, turned a quarter about z, and moved
-        let world = [
-            0.0, 2.0, 0.0, 0.0, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 10.0, -4.0, 7.0, 1.0,
-        ];
-        let rows = to_unit_sphere(&world).unwrap();
-        let at = |p: [f32; 3]| -> [f32; 3] {
-            core::array::from_fn(|i| {
-                rows[i * 4] * p[0] + rows[i * 4 + 1] * p[1] + rows[i * 4 + 2] * p[2] + rows[i * 4 + 3]
-            })
-        };
-        for (point, wanted) in [
-            ([10.0, -4.0, 7.0], [0.0; 3]),
-            ([10.0, -2.0, 7.0], [1.0, 0.0, 0.0]),
-            ([9.5, -4.0, 7.0], [0.0, 1.0, 0.0]),
-            ([10.0, -4.0, 4.0], [0.0, 0.0, -1.0]),
-        ] {
-            let found = at(point);
-            assert!(found.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-6), "{point:?}: {found:?}");
-        }
-        assert_eq!(to_unit_sphere(&[0.0; 16]), None);
-    }
 }

@@ -1,6 +1,7 @@
 //! Volumetric fog's kernels (CM4, task D12a; `native/render/shaders/fog/`): what a pass needs to run them without reading
 //! the WGSL. The first of them lights the fog by the lighting's own chunks ([`crate::colour::LIBRARY`]), so it has the
-//! frame's lighting group as its group 3 ([`crate::lighting`]); its groups 0 to 2 are its own.
+//! frame's lighting group as its group 3 ([`crate::lighting`]); its groups 0 to 2 are its own. And the fog pass over the
+//! opaque surfaces and the sky (task D12b), which reads that group too, and its own group 0.
 
 use crate::colour;
 use crate::compose::{compose as compose_text, ComposeError, Composed, Includes};
@@ -15,7 +16,14 @@ pub enum Module {
     Scatter,
     /// What is kept from frame to frame, and the walk through the columns: the entries `remember` and `walk`.
     Walk,
+    /// The fog over what was drawn: the entries [`OVER_VERTEX`] and [`OVER_FRAGMENT`].
+    Over,
 }
+
+/// The fog pass's entries, and the bytes of a view's block in it (`fog/over.wgsl`'s `View`).
+pub const OVER_VERTEX: &str = "fog_vertex";
+pub const OVER_FRAGMENT: &str = "fog";
+pub const OVER_BYTES: usize = 176;
 
 impl Module {
     /// Its name, the composer's root.
@@ -23,6 +31,7 @@ impl Module {
         match self {
             Module::Scatter => "fog/scatter",
             Module::Walk => "fog/walk",
+            Module::Over => "fog/over",
         }
     }
 
@@ -30,11 +39,13 @@ impl Module {
         match self {
             Module::Scatter => include_str!("../../../shaders/fog/scatter.wgsl"),
             Module::Walk => include_str!("../../../shaders/fog/walk.wgsl"),
+            Module::Over => include_str!("../../../shaders/fog/over.wgsl"),
         }
     }
 }
 
-/// The chunks that are the fog's own. (`fog/grid` is among the lighting's: a lit surface finds its slice by it.)
+/// The chunks that are the fog's own. (`fog/grid` and `fog/phase` are among the lighting's: a lit
+/// surface finds its slice by the one, and is fogged by the other.)
 const OWN: [(&str, &str); 2] = [
     ("fog/view", include_str!("../../../shaders/fog/view.wgsl")),
     ("fog/media", include_str!("../../../shaders/fog/media.wgsl")),
