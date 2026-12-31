@@ -60,6 +60,7 @@ let records: DataView | null = null;
 /** The blocks the core was sent, and whether it takes them. */
 let sent: Uint8Array[] = [];
 let takes = true;
+let lost = 0;
 
 beforeEach(async () => {
   tier = Graphics.quality;
@@ -93,7 +94,11 @@ beforeEach(async () => {
   surface = new CoreSurface(fakeDom(), World.require().settings, "runtime", { device: "null" });
   expect(await surface.started).toBe(true);
   rows = fieldRowsOf(host);
+  lost = 0;
   rows.bytes = {
+    get lost() {
+      return lost;
+    },
     send(block) {
       if (takes) sent.push(block);
       return takes;
@@ -254,6 +259,11 @@ describe("distanceFieldRows (CM4 task D8c1)", () => {
     expect(block.subarray(MESH_FIELD.stride, head).every((v) => v === 0)).toBe(true);
     expect(block.length).toBe(head + 720 + 100);
     expect([block[head], block[head + 719], block[head + 720], block[block.length - 1]]).toEqual([7, 7, 9, 9]);
+    // a core that has lost them (a worker started in another's place) is sent them again
+    lost++;
+    for (let i = 0; i < 3; i++) frame();
+    expect(sent.length).toBe(2);
+    expect(sent[1]).toEqual(block);
   });
 
   it("counts what draws a mesh with no field, whose shape is none", () => {

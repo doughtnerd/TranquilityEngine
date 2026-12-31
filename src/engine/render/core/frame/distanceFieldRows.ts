@@ -18,7 +18,8 @@
  * row through a {@link MeshFieldBytes}; any other is nothing in the field, and its rows are counted. A mesh named on its
  * own (`model#Part`) is drawn in its node's space while its field is baked in the model's: its twin in model space has
  * the field and the pose between the two, whose inverse goes with the voxels. While the twin loads the mesh waits.
- * The core keeps the voxels, a new device's sake included: they are sent again only for another mesh row.
+ * The core keeps the voxels, a new device's sake included: they are sent again only for another mesh row, or to a core
+ * that has lost them ({@link MeshFieldBytes.lost}: a worker started in another's place).
  *
  * **A row's colours** (`fieldColours.ts`) are of its mesh and its material run, shared by the rows that draw both, and
  * followed: a sign that changes its colour writes the rows it is on.
@@ -61,6 +62,7 @@ import {
   MATERIAL,
   MESH,
   MESH_FIELD,
+  STATUS_MEMORY_REFUSED,
 } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
@@ -90,10 +92,9 @@ type Fielded = ModelMesh & { readonly distanceField?: StoredMeshField };
 
 /** Where a mesh's voxels go. */
 export interface MeshFieldBytes {
-  /**
-   * `mesh`'s field ({@link meshFieldBlock}); whether the core took it, or never will (one it has no room for is offered
-   * again).
-   */
+  /** Moves when the core has none of the voxels any more: all are sent again. */
+  readonly lost: number;
+  /** A mesh's field ({@link meshFieldBlock}); false: there is no room for it now, so it is offered again the next frame. */
   send(block: Uint8Array): boolean;
 }
 
@@ -117,14 +118,17 @@ export function meshFieldBlock(mesh: number, field: MeshField, unpose: Float64Ar
 
 /** The core's `mesh_field` export (`render-wasm/src/exports/distance_field.rs`), of a core on the page. */
 class CoreMeshFields implements MeshFieldBytes {
+  readonly lost = 0;
+
   constructor(private readonly host: CoreHost) {}
 
   send(block: Uint8Array): boolean {
     const call = (this.host.memory.call as unknown as { mesh_field?(ptr: number, length: number): number }).mesh_field;
     const buffers = coreBuffers(this.host);
-    if (call === undefined || !(buffers instanceof HostBuffers)) return false;
+    if (call === undefined || !(buffers instanceof HostBuffers)) return true; // (a module that takes none)
     const at = buffers.staged(block);
-    return at !== 0 && call(at, block.length) >>> 0 === 0;
+    // (what it refuses for another reason than its memory it would refuse again)
+    return at !== 0 && call(at, block.length) >>> 0 !== STATUS_MEMORY_REFUSED;
   }
 }
 
@@ -143,8 +147,9 @@ interface FieldMesh {
   readonly ref: string;
   /** What it is (`FIELD_SHAPE_*`); -1 while that is not known. */
   shape: number;
-  /** Its voxels, until the core took them. */
+  /** Its voxels, and whether the core took them. */
   field: MeshField | null;
+  sent: boolean;
   unpose: Float64Array | null;
   /** What draws it, by the run's first material row. */
   readonly looks: Map<number, Look>;
@@ -194,6 +199,8 @@ export class FieldRows {
   /** The meshes whose twin loads, or whose voxels the core has not taken. */
   private readonly waiting: FieldMesh[] = [];
   private loads = -1;
+  /** {@link MeshFieldBytes.lost} as the voxels were last sent. */
+  private lost = 0;
   private readonly mix = new GiColorMix();
 
   constructor(private readonly host: CoreHost) {
@@ -297,6 +304,7 @@ export class FieldRows {
 
   /** The meshes that wait, the rows that changed, and those whose colours did. */
   write(): void {
+    if (this.bytes.lost !== this.lost) this.sendAgain();
     if (this.waiting.length > 0) this.wait();
     const t = this.host.table(MATERIAL), looks = this.looks;
     for (let i = 0; i < looks.length; i++) {
@@ -334,6 +342,15 @@ export class FieldRows {
     t.albedo[at * 4 + 3] = colours?.albedo[3] ?? 1;
   }
 
+  private sendAgain(): void {
+    this.lost = this.bytes.lost;
+    for (const mesh of this.meshes.values()) {
+      if (!mesh.sent) continue;
+      mesh.sent = false;
+      this.waiting.push(mesh);
+    }
+  }
+
   /** The meshes that wait, looked at again: what each is, and its voxels offered. */
   private wait(): void {
     const loads = modelLoadVersion(), loaded = loads !== this.loads, waiting = this.waiting;
@@ -345,7 +362,7 @@ export class FieldRows {
         const mesh = waiting[i]!;
         if (this.meshes.get(mesh.handle) !== mesh) continue;
         if (mesh.shape === -1 && loaded) this.know(mesh);
-        // (its shape says that its voxels come, so its rows are counted among those that wait for them)
+        // (its shape is told before its voxels: the core counts its rows among those that wait for them)
         if (mesh.shape === -1 || !this.tell(mesh)) waiting[kept++] = mesh;
       }
     } finally {
@@ -381,14 +398,13 @@ export class FieldRows {
     const at = this.host.meshes.markWritten(MESH as unknown as OtherTable, mesh.handle);
     if (at === 0) return false;
     this.host.table(MESH).fieldShape[at] = mesh.shape;
-    if (mesh.field !== null && this.bytes.send(meshFieldBlock(mesh.handle, mesh.field, mesh.unpose))) mesh.field = mesh.unpose = null;
-    return mesh.field === null;
+    return mesh.field === null || (mesh.sent = this.bytes.send(meshFieldBlock(mesh.handle, mesh.field, mesh.unpose)));
   }
 
   private lookOf(handle: number, src: ModelMesh, ref: string, materials: readonly number[]): Look {
     let mesh = this.meshes.get(handle);
     if (mesh === undefined) {
-      mesh = { handle, src, ref, shape: -1, field: null, unpose: null, looks: new Map() };
+      mesh = { handle, src, ref, shape: -1, field: null, sent: false, unpose: null, looks: new Map() };
       this.meshes.set(handle, mesh);
       this.waiting.push(mesh);
       this.loads = -1; // (looked at in the next `write`, whatever loaded)
