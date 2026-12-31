@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { shaderSource } from "../shaderSource/shaderSource";
 import { GATHER_RULES } from "./gather";
-import { GATHER_HISTORY_RULES, GI_HISTORY_DEPTH_TOLERANCE } from "./gatherHistory";
+import { GATHER_HISTORY_RULES, GI_HISTORY_DEPTH_TOLERANCE, GI_WORLD_PROBE_SAMPLE } from "./gatherHistory";
 import { PROBE_OCT_SIZE } from "./layout";
 import { octBorderSource, octEncode, octTexelDirection, octTexelSolidAngle, projectOctToL1 } from "./octahedral";
 import { GI_FILTER_ANGLE, PROBE_FILTER_RULES } from "./probeFilter";
@@ -33,7 +33,9 @@ const angleWeight = f<(cos: number) => number>("giFilterAngleWeight");
 const irradianceLookup = f<(oct: number[], size: number) => number[]>("giIrradianceLookup");
 const roughBlend = f<(roughness: number, max: number) => number>("giRoughSpecularBlend");
 const gatherJitter = f<(pixel: number, frame: number, pixels: number) => number[]>("giGatherJitter");
-const historyWeight = f<(expected: number, kept: number, frames: number, max: number, valid: boolean) => number>("giHistoryWeight");
+const historyStands = f<(expected: number, kept: number) => boolean>("giHistoryStands");
+const historyWeight = f<(frames: number, max: number, counts: number) => number>("giHistoryWeight");
+const adaptiveShare = f<(offset: number[], cell: number) => number>("giAdaptiveShare");
 
 describe("the screen gather's rules (ADR 0784 §6)", () => {
   it("places a grid probe on a pixel of its cell, a different one from frame to frame (T33)", () => {
@@ -158,14 +160,50 @@ describe("the screen gather's rules (ADR 0784 §6)", () => {
     expect(gatherJitter(10, 3, 16)).not.toEqual(gatherJitter(10, 4, 16));
   });
 
-  it("keeps history as a running mean, rejected off screen, on a reset and where the surface's depth moved (T38)", () => {
-    expect(historyWeight(10, 10, 0, 16, true)).toBe(0); // no frames yet
-    expect(historyWeight(10, 10, 1, 16, true)).toBeCloseTo(0.5);
-    expect(historyWeight(10, 10, 3, 16, true)).toBeCloseTo(0.75);
-    expect(historyWeight(10, 10, 100, 16, true)).toBeCloseTo(15 / 16);
-    expect(historyWeight(10, 10, 3, 16, false)).toBe(0);
-    expect(historyWeight(10, 10 * (1 + GI_HISTORY_DEPTH_TOLERANCE * 2), 3, 16, true)).toBe(0);
-    expect(historyWeight(10, 0, 3, 16, true)).toBe(0); // the sky held no history
+  it("keeps history as a running mean of the frames, where the surface's depth didn't move (T38)", () => {
+    expect(historyWeight(0, 16, 1)).toBe(0); // no frames yet
+    expect(historyWeight(1, 16, 1)).toBeCloseTo(0.5);
+    expect(historyWeight(3, 16, 1)).toBeCloseTo(0.75);
+    expect(historyWeight(100, 16, 1)).toBeCloseTo(15 / 16);
+    expect(historyStands(10, 10)).toBe(true);
+    expect(historyStands(10, 10 * (1 + GI_HISTORY_DEPTH_TOLERANCE * 0.9))).toBe(true);
+    expect(historyStands(10, 10 * (1 + GI_HISTORY_DEPTH_TOLERANCE * 2))).toBe(false);
+    expect(historyStands(10, 0)).toBe(false); // the sky held no history
+  });
+
+  it("lets the frames a screen probe stood for a pixel outweigh those it fell back to the world probes, and still follows a light those alone show (K105)", () => {
+    /** The mean of frames of light `probed` (a screen probe) or `fallback`, one in `every` probed. */
+    const settle = (frames: number, every: number, probed: number, fallback: number, start = 0) => {
+      let value = start, n = start ? 16 : 0;
+      for (let i = 0; i < frames; i++) {
+        const isProbed = every > 0 && i % every === every - 1, counts = isProbed ? 1 : GI_WORLD_PROBE_SAMPLE;
+        const w = historyWeight(n, 16, counts);
+        value = value * w + (isProbed ? probed : fallback) * (1 - w);
+        n = Math.min(n + counts, 16);
+      }
+      return value;
+    };
+    expect(settle(200, 1, 1, 0)).toBeCloseTo(1, 6);
+    // A pixel beside an edge, missed by the jittered probes one frame in two (one in ten is the far wall's mean).
+    expect(settle(400, 2, 1, 0)).toBeGreaterThan(0.85);
+    // Its first frame a fallback, the next a probe's: that one takes over at once.
+    expect(settle(2, 2, 1, 0)).toBeGreaterThan(0.9);
+    // Never a probe: the light went out, and it follows within some seconds.
+    expect(settle(400, 0, 1, 0, 1)).toBeLessThan(0.1);
+  });
+
+  it("hears the adaptive probes of the cells around a pixel's own, less with distance, none that those cells don't hold (K105)", () => {
+    expect(adaptiveShare([0, 0], 8)).toBe(1);
+    expect(adaptiveShare([4.5, 0], 8)).toBeCloseTo(0.5);
+    expect(adaptiveShare([-4.5, 4.5], 8)).toBeCloseTo(0.25);
+    // The kernel reads the 3 x 3 cells around the pixel's: a probe of any other has no share, so none cuts in or out.
+    for (let pixel = 0; pixel < 8; pixel++) {
+      for (let probe = -16; probe < 24; probe++) {
+        const read = Math.abs(Math.floor(probe / 8)) <= 1;
+        if (!read) expect(adaptiveShare([probe - pixel, 0], 8)).toBe(0);
+        else if (Math.abs(probe - pixel) <= 8) expect(adaptiveShare([0, probe - pixel], 8)).toBeGreaterThan(0);
+      }
+    }
   });
 
   it("starts the field's march outside the sheet the ray leaves, less what the screen trace already took it away", () => {

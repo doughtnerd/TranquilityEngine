@@ -39,6 +39,14 @@ describe("giRules", () => {
     expect(flags("high", "high")).toEqual([true, true, true]);
   });
 
+  it("gives the same rules with many lights on and off while GI runs: the field, the world and the gather don't depend on them, and another object remakes GI", () => {
+    for (const gi of ["low", "medium", "high"] as const)
+      for (const traced of ["off", "medium", "high"] as const) expect(giRules(gi, traced, { ...WEBGPU, manyLights: true })).toBe(giRules(gi, traced, WEBGPU));
+    // (without GI they decide whether there is a field)
+    expect(giRules("off", "off", { ...WEBGPU, manyLights: true })).not.toBe(giRules("off", "off", WEBGPU));
+    expect(giRules("high", "off", { webgpu: true, manyLights: true, indirectLighting: "baked" }).field).not.toBeNull();
+  });
+
   it("reads both settings off on WebGL2, with nothing running, many lights or not", () => {
     for (const manyLights of [false, true]) {
       const r = giRules("high", "high", { ...WEBGPU, webgpu: false, manyLights });

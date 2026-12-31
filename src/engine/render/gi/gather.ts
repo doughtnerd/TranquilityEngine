@@ -1,13 +1,15 @@
 /**
  * Interpolate and integrate (ADR 0784 §6, T37; Wright 2021 s. 39, Lumen 2022 p. 183): at full internal resolution
  * each pixel takes the grid probes around it (bilinear by their place, times the plane weight, with a per-pixel jitter
- * of the lookup), or the adaptive probe of its 8 × 8 cell where those can't stand for it, or the world probes where no
- * screen probe can. Diffuse: each probe's octahedral irradiance map (the filter's integral of its 64 directions)
+ * of the lookup), with the adaptive probes near it where those can't stand for it, each by its distance on screen and
+ * the same plane weight (Lumen weighs its adaptive probes as its uniform ones: an 8 × 8 cell across an edge holds one
+ * probe, which stands for one of its two surfaces), or the world probes where no screen probe can. Diffuse: each probe's octahedral irradiance map (the filter's integral of its 64 directions)
  * read bilinearly at the pixel's normal (`giIrradianceLookup`), the same E/π quantity the world probes and Babylon's environment irradiance hold. Specular: the
  * probes' radiance in the reflected direction (one texel, about 0.2 sr: a lobe near roughness 0.4) blended toward the
  * irradiance (the cosine lobe) as roughness rises past `maxRoughnessToTrace` (`giRoughSpecularBlend`); smooth pixels get the same
  * coarse answer until traced reflections (`reflections.ts`) replace it. Outputs, before the temporal filter
- * (`gatherHistory.ts`): diffuse with the pixel's view depth in alpha, specular. Renderer-neutral, no Babylon.
+ * (`gatherHistory.ts`): diffuse with the pixel's view depth in alpha (negative where the world probes stood in: the
+ * filter gives such a frame little weight), specular. Renderer-neutral, no Babylon.
  * Internal: not public API.
  */
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
@@ -84,24 +86,21 @@ fn giPixelAt(px: vec2u) -> GiPixel {
   return s;
 }
 
-@compute @workgroup_size(8, 8)
-fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
-  let size = vec2u(view.size);
-  if (id.x >= size.x || id.y >= size.y) {
-    return;
-  }
-  let s = giPixelAt(id.xy);
-  if (s.sky) {
-    textureStore(gatherDiffuseOut, vec2i(id.xy), vec4f(0.0));
-    textureStore(gatherSpecularOut, vec2i(id.xy), vec4f(0.0));
-    return;
-  }
+struct GiGathered {
+  diffuse: vec3f,
+  specular: vec3f,
+  // Whether a screen probe stood for the pixel; else the light is the world probes'.
+  probed: bool,
+}
+
+// The light gathered at pixel px, whose surface is s.
+fn giGatherPixel(px: vec2u, s: GiPixel) -> GiGathered {
   let half = giThisHalf();
   var jitter = vec2f(0.0);
   if ((view.flags & GI_VIEW_REFERENCE) == 0u) {
-    jitter = giGatherJitter(id.x + id.y * size.x, view.frame, f32(GI_SCREEN_PROBE_PIXELS));
+    jitter = giGatherJitter(px.x + px.y * u32(view.size.x), view.frame, f32(GI_SCREEN_PROBE_PIXELS));
   }
-  let corners = giGridCorners(half, vec2f(id.xy) + jitter, s.view, s.viewNormal, s.depth);
+  let corners = giGridCorners(half, vec2f(px) + jitter, s.view, s.viewNormal, s.depth);
   let r = reflect(-s.toEye, s.normal);
   var diffuse = vec3f(0.0);
   var lobe = vec3f(0.0);
@@ -119,11 +118,26 @@ fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
     weight += w;
   }
   if (giNeedsAdaptive(corners.sum) && (view.flags & GI_VIEW_ADAPTIVE) != 0u) {
-    let cell = min(id.xy / GI_ADAPTIVE_PIXELS, view.grid * 2u - vec2u(1u));
-    let slot = adaptiveRead[1u + cell.x + cell.y * view.grid.x * 2u];
-    if (slot != GI_NONE && slot < view.adaptiveCapacity) {
+    let cells = vec2i(view.grid * 2u);
+    let own = vec2i(px / GI_ADAPTIVE_PIXELS);
+    for (var c = 0; c < 9; c++) {
+      let cell = own + vec2i(c % 3 - 1, c / 3 - 1);
+      if (any(cell < vec2i(0)) || any(cell >= cells)) {
+        continue;
+      }
+      let slot = adaptiveRead[1u + u32(cell.x) + u32(cell.y) * view.grid.x * 2u];
+      if (slot == GI_NONE || slot >= view.adaptiveCapacity) {
+        continue;
+      }
       let probe = view.grid.x * view.grid.y + slot;
-      let w = 1.0;
+      let share = giAdaptiveShare(vec2f(giRecordPixel(half, probe)) - vec2f(px), f32(GI_ADAPTIVE_PIXELS));
+      if (share <= 0.0) {
+        continue;
+      }
+      let w = share * giPlaneWeight(s.view, s.viewNormal, giRecordPosition(half, probe), s.depth);
+      if (w <= 0.0) {
+        continue;
+      }
       diffuse += giScreenProbeIrradiance(probe, s.normal) * w;
       lobe += giProbeTexelRadiance(probe, r) * w;
       cosineLobe += giScreenProbeIrradiance(probe, r) * w;
@@ -136,13 +150,28 @@ fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
     cosineLobe /= weight;
   } else {
     // No screen probe stands for this pixel: the world probes (and their cosine lobe for the specular).
-    diffuse = giProbeIrradiance(s.world, s.normal, true);
-    lobe = giWorldProbeRadiance(s.world, r).rgb;
-    cosineLobe = giProbeIrradiance(s.world, r, true);
+    diffuse = giProbeIrradiance(s.world, s.normal, s.world, s.normal, true);
+    lobe = giWorldProbeRadiance(s.world, r, s.normal).rgb;
+    cosineLobe = giProbeIrradiance(s.world, s.normal, s.world, r, true);
   }
   let blend = giRoughSpecularBlend(s.roughness, view.maxRoughness);
-  let specular = mix(lobe, cosineLobe, blend);
-  textureStore(gatherDiffuseOut, vec2i(id.xy), vec4f(max(diffuse, vec3f(0.0)), s.depth));
-  textureStore(gatherSpecularOut, vec2i(id.xy), vec4f(max(specular, vec3f(0.0)), s.roughness));
+  return GiGathered(max(diffuse, vec3f(0.0)), max(mix(lobe, cosineLobe, blend), vec3f(0.0)), weight > 0.0);
+}
+
+@compute @workgroup_size(8, 8)
+fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
+  let size = vec2u(view.size);
+  if (id.x >= size.x || id.y >= size.y) {
+    return;
+  }
+  let s = giPixelAt(id.xy);
+  if (s.sky) {
+    textureStore(gatherDiffuseOut, vec2i(id.xy), vec4f(0.0));
+    textureStore(gatherSpecularOut, vec2i(id.xy), vec4f(0.0));
+    return;
+  }
+  let g = giGatherPixel(id.xy, s);
+  textureStore(gatherDiffuseOut, vec2i(id.xy), vec4f(g.diffuse, select(-s.depth, s.depth, g.probed)));
+  textureStore(gatherSpecularOut, vec2i(id.xy), vec4f(g.specular, s.roughness));
 }
 `;

@@ -52,7 +52,7 @@ describe("a view's frames of global illumination, cuts included (ADR 0784, ADR 0
     const rules = giRules("high", "high", { webgpu: true, manyLights: false, indirectLighting: "auto" });
     // Textures the outputs are copied into, as the renderer's are.
     const viewTexture = (_w: number, _h: number, label: string): GiViewTexture => ({ view: `${label}.view`, handle: `${label}.handle`, gpu: { label }, destroy() {} });
-    const gi = createGlobalIllumination(device, { rules, field, viewTexture, volumeTexture: (k) => ({ gpu: { createView: () => ({ volume: k }) }, handle: `volume${k}` }) })!;
+    const gi = createGlobalIllumination(device, { rules, field, remergeField() {}, viewTexture, volumeTexture: (k) => ({ gpu: { createView: () => ({ volume: k }) }, handle: `volume${k}` }) })!;
     gi.setMaterials(new GiMaterialTable(4));
     gi.setLights(new GiLightTable());
     const recorded = { filters: 0, copies: 0 };

@@ -55,6 +55,14 @@ export interface GlobalIlluminationOptions {
   /** The field it traces. */
   readonly field: DistanceField;
   /**
+   * Has the field merge every brick again, nearest clipmap first, over its next frames (its distances stay valid
+   * meanwhile). GI keeps a surface a voxel face and finds it only as its brick merges, so it calls this when the field
+   * merged bricks GI didn't see: when it is made over a field that has run (a setting that remakes GI and keeps the
+   * field, pipelines ready later than the field's), or after frames it didn't record. Without it, rays that hit those
+   * bricks read black until something moves there.
+   */
+  readonly remergeField: () => void;
+  /**
    * Makes clipmap k's probe-volume texture (`rgba16float` 3D, `width × height × depth`, storage and sampled): `gpu` the
    * device's texture the publish kernel writes, `handle` what the probe-volume readers sample (the renderer's own
    * object). Without it the world probes aren't published.

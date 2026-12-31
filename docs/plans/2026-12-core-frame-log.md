@@ -2851,6 +2851,12 @@ their own entries above.
     by label for it.
 - **The batch on D8b3a, D8c1 and K109 to K113 (2026-12-31).** Four of `render-core`'s test files ran out of stack: the two merges together
   had made the table of kinds too large to move by value (K113, boxed). `Results.test.ts` used pass 99 as the one without a name,
-  which is the distance field's now. After both: cargo 1,446 in `render-core`, 933 and more elsewhere, none failed; Vitest 1,951 and
+  which is the distance field's now. After both every Rust test passes (1,446 in `render-core`); Vitest 1,951 and
   376; the shader modules through Chromium's Tint without an error. Two tests ran out of time beside the build and pass alone
   (`WorldPartition`'s allocation test, `workerWorld`'s refused kernel).
+- **K105 and K106 merged (2026-12-31): the dark patches beside near edges, and GI that did not come back.** Both were in the kernels and
+  rules the core shares. A pixel beside an edge has no screen probe on its surface on some frames, and fell back to world probes
+  behind the wall. Not proven by a picture yet: on the laptop, `gi3d` with the camera still for 20 s, the wall beside the ball and
+  the block's top back edge, on `GIGather` and Ultra; the room's corners; a moving camera; `tracedReflections` off and on again.
+  - `giProbeIrradiance` reads up to 56 more storage words a lookup. To be timed with the rest.
+  - Left as it is: ADR 0784 gives adaptive probes to `high` alone; `medium` would need them to have a real probe at every edge.

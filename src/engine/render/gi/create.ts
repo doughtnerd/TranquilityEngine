@@ -5,7 +5,9 @@
  * the lights or its place changed, the voxel surface of the bricks the field merged this frame, the frame's share of
  * voxel lighting, the scheduled world probes, and the probe volumes' publish. A view (`encodeView`, per camera before
  * its render pass) records the screen-probe gather and traced reflections (`viewPass.ts`, waves 4–5) and a debug view's
- * image. The counters are copied at the start of the next frame's `encodeFrame`, before they are cleared, so they hold
+ * image. A voxel's surfaces are found as the field merges its brick and kept from then on, so GI sees every brick the
+ * field merges, or asks for them all again (`GlobalIlluminationOptions.remergeField`): made over a field that has run,
+ * or after frames it didn't record. The counters are copied at the start of the next frame's `encodeFrame`, before they are cleared, so they hold
  * a whole frame: the world's and every view's. Renderer-neutral, no Babylon. Internal: not public API.
  *
  * GPU memory at the tiers' sizes (4 clipmaps): voxel surface and radiance `2 × 4 × 6 × N³ × 4` bytes (21 MB at 48³,
@@ -77,6 +79,8 @@ class GpuGlobalIllumination implements GlobalIllumination {
   private readonly groups = new Map<GiEntry, unknown[]>();
   private groupsStale = true;
   private fieldVersion = -1;
+  /** The field's frame whose bricks were last seen (`followMerge`). */
+  private mergeSeen = 0;
   private mergeVersion = -1;
   private sky: unknown = null;
   private cookieAtlas: unknown = null;
@@ -182,6 +186,8 @@ class GpuGlobalIllumination implements GlobalIllumination {
       if (errors.length) this.failed = true;
     });
     if (device.lost) void device.lost.then(() => (this.lost = true));
+    this.mergeSeen = options.field.merge.latest;
+    if (options.field.merge.frame >= 0) options.remergeField();
   }
 
   get counters(): GiCounters {
@@ -207,7 +213,7 @@ class GpuGlobalIllumination implements GlobalIllumination {
     const shift = frame.originShift;
     if (shift) this.world.rebase(shift[0]!, shift[1]!, shift[2]!);
     this.world.plan(frame.eye, frame.cut, this.frameNumber, placed ? merge.origins : null, this.paramWords);
-    this.writeFrame(frame, merge.frame === merge.latest ? sum(merge.clipmapBricks) : 0);
+    this.writeFrame(frame, this.followMerge());
     const gridMoved = this.placeGrid(frame.eye);
     this.device.queue.writeBuffer(this.params, 0, this.paramsU32);
     if (this.world.scheduled > 0) this.device.queue.writeBuffer(this.buffers.schedule, 0, this.world.schedule, 0, this.world.scheduled);
@@ -287,6 +293,19 @@ class GpuGlobalIllumination implements GlobalIllumination {
     pass.setPipeline(this.pipelines.get(entry));
     for (let g = 0; g < groups.length; g++) pass.setBindGroup(g, groups[g]);
     pass.dispatchWorkgroups(Math.min(workgroups, GI_DISPATCH_X), Math.ceil(workgroups / GI_DISPATCH_X));
+  }
+
+  /**
+   * The bricks the field merged this frame, whose surfaces are to be found; those of a field's frame that wasn't
+   * recorded here are gone (the work list holds one frame), so the field is asked for every brick again. Only the last
+   * frame that merged is known: when that is this one, a skipped frame may have merged too, and counts as one that did.
+   */
+  private followMerge(): number {
+    const { frame, latest } = this.field.merge;
+    const skipped = latest > this.mergeSeen + 1;
+    if (skipped && frame > this.mergeSeen) this.options.remergeField();
+    this.mergeSeen = latest;
+    return frame === latest ? sum(this.field.merge.clipmapBricks) : 0;
   }
 
   /** The frame's sun, sky and counts into the params. */
