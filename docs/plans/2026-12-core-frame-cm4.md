@@ -738,3 +738,55 @@ where a light's shadow is, `passes/shadows.rs` and the local maps' stage where a
 **Oracles:** the twins; which shadow each light of a mixed World reads, for every kind of draw; the null device's log; the
 textures and storage buffers a stage at WebGPU's floor; zero allocation; the memory saved by tier. Until D8b3a merges, a test
 makes the pools (`tests/kinds_virtual_shadows.rs`' `Stand` does).
+
+## Many lights, and what the raster's merge adds to the masks
+
+Base for both: the commit titled **"CM4 D8c1 merged: the global distance field"** or a descendant. They run side by side.
+
+**For D8b3b, from D8b3a's merge** (the log's "CM4 D8b3a merged"; `passes/virtual_shadows/mod.rs`' head is current):
+- The pages are drawn whenever the host's record is there; your tests can use them instead of a stand-in pool. The depth pools are
+  `depth32float`, whole; a page that was cleared and not filled has no `VALID`, and the walk must go on to the coarser level.
+- `VirtualShadows::passes_wanted` counts the pages and the raster; your views' passes are the entry `views(0, 1, ...)` of
+  `lighting/room.rs`' `TO_COME`: take it out and count your own.
+- `screen_light`'s first maker decides its place: one declared after `ContactShadows` refuses the frame. State the order you use
+  and hold it with a test for one and for four views, with and without occlusion and contact shadows.
+- Terrain details (grass cards and scattered meshes) cast in no page: with the maps on they would lose the sun shadow they have
+  in the cascades. Say what Unreal does and what you do; none may be lost without a name.
+- The host's record stays unregistered in your branch but for your tests. Hand over the lines that turn it on (`frame/parts.ts`,
+  the scan's row) as a patch, and what must be true on the laptop first.
+- **K78 is a gate on the laptop:** `clusters3d`'s ridge has the same shadow with virtual maps as with cascades, and as the same ridge
+  imported without clusters. Babylon's kept pages hold the coarse clusters of the first frames; hold with a test that a page of
+  ours that was drawn before its finer clusters came is read again only as drawn after (`COARSE`), through your masks too.
+- K108 (a terrain sculpted in the frame the origin moves) is yours if it takes less than half a day.
+
+### D8c2 — many lights (Opus; 4 days, est.). Branch `cm4/d8c2-many-lights`
+
+Yours: a new folder `passes/many_lights/`, `many_lights` in `shaders/lighting/screen.wgsl` and the lines of `lights.wgsl` that leave a
+light to it, the fog's use of its volume (`passes/froxels`), the host's `frame/manyLightRows.ts` with its test, your line of
+`room.rs`, the scan's tests. **Not yours:** `virtual_shadow` in `screen.wgsl` and `passes/virtual_shadows/` (D8b3b, at the same time).
+Today's code: `manyLights/` (its README is `index.ts`' head; the kernels' text is generated from it, seam S4),
+`lights/manyLightRules.ts`, `babylon/{manyLightsTask,manyLightsFeed,manyLightsMaterial,manyLightsFroxel}.ts`. The survey of its passes,
+buffers and histories: `2026-12-core-frame-cm4-kernels.md`, "Many lights".
+1. **The light table** from the core's own light rows, never a second feed: `lights/manyLightRules.ts` says which lights it holds;
+   cookies and profiles come from D9b's atlas, area lights from its tables. A row is written when it changed. A light the
+   table holds is lit by the pass **or** by the colour pass's own loop, never by both, never by neither: also while the
+   kernels compile, in the first frames, after a cut, and in a view the pass does not light (a face, a mirror, a view into
+   a texture). By name, with a test a case.
+2. **The kernels as chains of one pass a view** (`crate::kernels::lights`): depth chain, grid, sampling, screen trace, field trace,
+   shading, denoise. Their schedule and histories ported and held by vectors. Histories follow a view, not a slot: a view that
+   leaves, a resize, a cut, an origin shift, a device loss each have a test. Up to four views.
+3. **What it reads:** the distance field through D8c1's record and `trace.rs`; the virtual maps' rows for a light that has one
+   (`ManyLightsVirtualMaps`): a named function that answers "none" until D8b3b is in, and the coordinator joins them. Without
+   the field (R171) rays go through the screen alone, as today.
+4. **What reads it:** opaque surfaces take its two textures through `screen_light` or bindings the group already has (it stands at
+   16 textures a stage: say what you use); a lobe the pass does not shade takes the light in the loop times the pass's
+   ratio; blended surfaces and the fog take the froxel volume.
+5. **K107 is this task's gate:** the speckle on the walls that does not average out. Its fix lands in the shared kernels before your
+   base or is merged into it: read its log entry, keep its test, and carry over whatever it says the schedule must do.
+6. **Exposure and range:** the passes' inputs are in the core's units (pre-exposed or not: say which) with a test of one light's value.
+7. Off by tier, a device without 11 storage buffers a stage (R171): the loop lights everything, said by name. A World whose tier
+   has it off pays nothing. Out of the scan with the coordinator's switch: `manyLights`.
+**Oracles:** the vectors; which light is lit by what for every kind of draw in a mixed World; the null device's log for one and
+four views, steady and moving; zero allocation; every text through naga and handed over for the Tint pass. The fixture is
+`gi3d` with its Environment at intensity 1, and a room of 64 lights (make `manylights3d` for the harness: a wall lit by many small
+lights, a ball with a clear coat, a glass sheet, fog); the counters it must print on the laptop.

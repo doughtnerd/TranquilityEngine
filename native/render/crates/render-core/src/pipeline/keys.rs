@@ -34,7 +34,8 @@
 //! | 23 | [`Pass::Fog`] | `0x1700_0000..` | D12b (CM4), in `passes/fog/` |
 //! | 24 | [`Pass::Sky`] | `0x1800_0000..` | D12b, in `passes/sky/` |
 //! | 25 | [`Pass::Clouds`] | `0x1900_0000..` | D12b, in `passes/sky/` |
-//! | 26 to 254 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a kind's file each; a kind registered from outside the table (a test's) takes a range by its number ([`key_in`], [`range_of`]) |
+//! | 26 | [`Pass::DistanceField`] | `0x1a00_0000..` | D8c1 (CM4), in `passes/distance_field/mod.rs` |
+//! | 27 to 254 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a kind's file each; a kind registered from outside the table (a test's) takes a range by its number ([`key_in`], [`range_of`]) |
 //! | 255 | [`HOST_RANGE`], the host's passes | `0xff00_0000..` | the passes the host declares (`graph::spec::host`, `pass_declare`): sixteen keys a declaration, never used again. The layout names it too (`render_abi::tables::KEY_RANGE_HOST`), for the host's draw log |
 //!
 //! # The key of a draw, frozen for CM3 (seam S0c)
@@ -84,7 +85,7 @@ pub const LOCAL_BITS: u32 = 24;
 /// The mask of a key's own bits.
 pub const LOCAL_MASK: u32 = (1 << LOCAL_BITS) - 1;
 /// The first pass id no pass has: room for the passes after f1 (D1's pass kinds).
-pub const FIRST_FREE_ID: u8 = 26;
+pub const FIRST_FREE_ID: u8 = 27;
 /// The range of the passes the host declares (`graph::spec::host::HostPasses`): the last one, which no pass of the
 /// engine's and no kind takes (the free ids are [`FIRST_FREE_ID`] to 254). It is no variant of [`Pass`]: no module of
 /// the frame owns it, the host's table of passes answers for its keys. The layout's `KEY_RANGE_HOST`.
@@ -160,10 +161,12 @@ pub enum Pass {
     Sky = 24,
     /// The volumetric clouds (D12b, `passes/sky/`).
     Clouds = 25,
+    /// The global distance field's merge (D8c1).
+    DistanceField = 26,
 }
 
 /// Every pass with a range, by id.
-pub const PASSES: [Pass; 26] = [
+pub const PASSES: [Pass; 27] = [
     Pass::Cascades,
     Pass::Gbuffer,
     Pass::Colour,
@@ -190,6 +193,7 @@ pub const PASSES: [Pass; 26] = [
     Pass::Fog,
     Pass::Sky,
     Pass::Clouds,
+    Pass::DistanceField,
 ];
 
 impl Pass {
@@ -228,6 +232,7 @@ impl Pass {
             Pass::Fog => "fogOver",
             Pass::Sky => "sky",
             Pass::Clouds => "clouds",
+            Pass::DistanceField => "distanceField",
         }
     }
 
@@ -570,9 +575,11 @@ mod tests {
             ("shadows", "localShadows")
         );
         // seam S0c (CM3): the kinds' modules took 7 to 17; the decals (D15a, CM4) 18; D11c's two (CM4) 19 and 20;
-        // the volumetric fog (D12a, CM4) 21; the virtual shadow maps (D8b2, CM4) 22; D12b's three (CM4) 23 to 25
-        assert_eq!(FIRST_FREE_ID, 26);
+        // the volumetric fog (D12a, CM4) 21; the virtual shadow maps (D8b2, CM4) 22; D12b's three (CM4) 23 to 25;
+        // the distance field (D8c1, CM4) 26
+        assert_eq!(FIRST_FREE_ID, 27);
         assert_eq!((Pass::Fog.id(), Pass::Sky.id(), Pass::Clouds.id()), (23, 24, 25));
+        assert_eq!((Pass::DistanceField.id(), Pass::DistanceField.name()), (26, "distanceField"));
         assert_eq!((Pass::VolumetricFog.id(), Pass::VolumetricFog.name()), (21, "volumetricFog"));
         assert_eq!((Pass::Decals.id(), Pass::Decals.name()), (18, "decals"));
         assert_eq!((Pass::AmbientOcclusion.id(), Pass::ContactShadows.id()), (19, 20));

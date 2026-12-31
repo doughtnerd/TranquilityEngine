@@ -67,8 +67,10 @@ import { normalizeAssetPath } from "../../../scene/assetPath";
 import type { RenderFeature } from "../../feature/host";
 import type { TerrainCameraInfo, TerrainDrawingHost, TerrainDrawingPort, TerrainDrawLayer, TerrainDrawPatches, TerrainGrassGeometry } from "../../feature/terrain";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
+import { terrainAlbedo } from "../../gi/terrainAlbedo";
 import type { LightmapSlot } from "../../lightmaps/worldLightmaps";
 import { renderSpace } from "../../renderOrigin";
+import { fieldRowsOf } from "./distanceFieldRows";
 import {
   MATERIAL,
   MATERIAL_SAMPLER,
@@ -238,6 +240,9 @@ interface LayerTexels {
   readonly normal: Uint8Array | null;
 }
 
+/** The colour of a terrain with no layers in the distance field (`babylon/terrain/terrainDrawing.ts`). */
+const NO_LAYERS_COLOUR = [0.5, 0.5, 0.5] as const;
+
 /** One terrain: the plugin's port, and its rows and maps in the core. */
 class CoreTerrain implements TerrainDrawingPort {
   /** Its rows' handles; 0 until the core gave one. */
@@ -252,6 +257,9 @@ class CoreTerrain implements TerrainDrawingPort {
   private sizeZ = 0;
   private heightRange = 0;
   private samples = 0;
+  /** Its heights' ends, metres (task D8c1: its row in the distance field). */
+  private low = 0;
+  private high = 0;
   private heights: Uint16Array | null = null;
   private heightBytes: Uint8Array | null = null;
   /** The height rows to encode again (`dirtyLast` under `dirtyFirst`: none). */
@@ -290,6 +298,10 @@ class CoreTerrain implements TerrainDrawingPort {
   }
   private version = 0;
   private attaches: number;
+  /** Task D8c1: steps with each height map the core took; its one colour (null: to be worked out again), and its layers' texels. */
+  private heightsTaken = 0;
+  private colour: readonly number[] | null = null;
+  private colourTexels: readonly (Uint8Array | null)[] = [];
   private refusedSaid = false;
   private disposed = false;
 
@@ -309,7 +321,10 @@ class CoreTerrain implements TerrainDrawingPort {
 
   // --- The plugin's port ----------------------------------------------------------------------------------------------
 
-  setShape(sizeX: number, sizeZ: number, height: number, _minY: number, _maxY: number): void {
+  setShape(sizeX: number, sizeZ: number, height: number, minY: number, maxY: number): void {
+    if (this.low !== minY || this.high !== maxY) this.stale = true;
+    this.low = minY;
+    this.high = maxY;
     if (this.sizeX === sizeX && this.sizeZ === sizeZ && this.heightRange === height) return;
     this.sizeX = sizeX;
     this.sizeZ = sizeZ;
@@ -365,7 +380,10 @@ class CoreTerrain implements TerrainDrawingPort {
     }
     this.layerCount = count;
     this.triplanar = triplanar;
-    if (moved) this.stale = true;
+    if (moved) {
+      this.stale = true;
+      this.colour = null;
+    }
     let key = "";
     for (let i = 0; i < count; i++) key += `${layers[i]!.albedo}|${layers[i]!.normal}|${layers[i]!.mask};`;
     if (key === this.layerKey) return;
@@ -389,6 +407,11 @@ class CoreTerrain implements TerrainDrawingPort {
   /** Not drawn yet (see the file's header). */
   setLightmap(slot: LightmapSlot | null): void {
     if (slot !== null) this.cannotDraw.warnOnce("terrainLightmaps");
+  }
+
+  /** Its row is written again: the distance field asks for it (task D8c1). */
+  tell(): void {
+    this.stale = true;
   }
 
   setPatches(patches: TerrainDrawPatches, cells: number, skirt: (level: number) => number): void {
@@ -425,7 +448,10 @@ class CoreTerrain implements TerrainDrawingPort {
     if (this.disposed) return;
     this.disposed = true;
     const host = this.store.host;
-    if (this.row !== 0) host.free(TERRAIN.id, this.row);
+    if (this.row !== 0) {
+      fieldRowsOf(host).dropTerrain(this.row);
+      host.free(TERRAIN.id, this.row);
+    }
     if (this.material !== 0) host.free(MATERIAL.id, this.material);
     this.row = this.material = 0;
     this.heightMap?.free();
@@ -475,14 +501,20 @@ class CoreTerrain implements TerrainDrawingPort {
         map.stale(0);
       }
       // new heights are new shadows: the row is written with them
-      if (map.wants(0) && map.write(0, bytes)) this.stale = true;
+      if (map.wants(0) && map.write(0, bytes)) {
+        this.stale = true;
+        this.heightsTaken++;
+      }
       else if (map.refused) this.refuse("height map", n);
     }
     const splats = this.splatMaps;
     if (splats !== null) {
       for (let i = 0; i < 2 && i < this.splats.length; i++) {
         const splat = splats[i]!;
-        if (splat.wants(0) && splat.write(0, this.splats[i]!)) this.stale = true;
+        if (splat.wants(0) && splat.write(0, this.splats[i]!)) {
+          this.stale = true;
+          this.colour = null;
+        }
         else if (splat.refused) this.refuse("splat map", this.splatSize);
       }
     }
@@ -519,6 +551,7 @@ class CoreTerrain implements TerrainDrawingPort {
     let drawn = this.visible && this.heightMap !== null && this.heightMap.whole && this.dirtyLast < this.dirtyFirst;
     for (let i = 0; i < 2 && i < this.splats.length; i++) drawn &&= splats![i]!.whole;
     this.live = drawn;
+    if (fieldRowsOf(host).following) this.tellField(drawn);
     if (!drawn) {
       t.flags[row] = 0;
       return;
@@ -542,6 +575,16 @@ class CoreTerrain implements TerrainDrawingPort {
     t.layers.set(this.layers, row * TERRAIN_LAYERS_MOST * 4);
     t.triplanar[row] = this.triplanar;
     t.owner[row] = 0; // the port is not told its node
+  }
+
+  /** Its row in the global distance field (task D8c1). (Of its own: a closure in {@link write} costs it a context a frame.) */
+  private tellField(drawn: boolean): void {
+    this.colour ??= terrainAlbedo(
+      Array.from({ length: this.layerCount }, (_, i) => ({ tint: [this.layers[i * 4]!, this.layers[i * 4 + 1]!, this.layers[i * 4 + 2]!] as const, texels: this.colourTexels[i] ?? null })),
+      this.splatSize > 0 ? { resolution: this.splatSize, maps: this.splats } : null,
+      NO_LAYERS_COLOUR,
+    );
+    fieldRowsOf(this.store.host).terrain(this.row, drawn, this.heightsTaken, this.low, this.high, this.colour);
   }
 
   /** Its patches into rows `first` on of the frame's list, `most` at most; the rows written. */
@@ -619,6 +662,9 @@ class CoreTerrain implements TerrainDrawingPort {
     if (!albedo) this.albedoMap?.free();
     if (!normal) this.normalMap?.free();
     this.texels = { depth, albedo, normal };
+    this.colourTexels = albedos.map((a) => a ?? null);
+    this.colour = null;
+    this.stale = true;
   }
 
   /** Says, once, that the device takes no `what` of this terrain. */
@@ -637,6 +683,8 @@ class Terrains {
   readonly calls: TextureCalls | null;
   readonly list: CoreTerrain[] = [];
   readonly images: LayerImages = layerImages;
+  /** `FieldRows.version` when the terrains were last told to the distance field. */
+  private fieldVersion = 0;
   /** The surface every terrain's material row has (`babylon/terrain/terrainDrawing.ts`' PBR material: rough, no metal). */
   readonly surface: MaterialSurface = {
     baseColor: [1, 1, 1, 1],
@@ -698,6 +746,12 @@ class Terrains {
   prepare(capacities: FrameCapacities, settings: FrameInputs): void {
     const list = this.list;
     if (list.length === 0) return;
+    // (D8c1) the global distance field has a use from now on: every terrain is told to it
+    const field = fieldRowsOf(this.host).version;
+    if (field !== this.fieldVersion) {
+      this.fieldVersion = field;
+      for (let i = 0; i < list.length; i++) list[i]!.tell();
+    }
     for (let i = 0; i < list.length; i++) list[i]!.upload();
     for (let i = 0; i < list.length; i++) list[i]!.write();
     this.details?.prepare(capacities, settings);

@@ -22,6 +22,7 @@ import {
   PASS_NAME_SKY,
   PASS_NAME_VIRTUAL_SHADOWS,
   PASS_NAME_VOLUMETRIC_FOG,
+  PASS_NAME_DISTANCE_FIELD,
   PASS_NAME_DECALS,
   PASS_NAME_GEOMETRY,
   PASS_NAME_HAIR_PREPASS,
@@ -219,8 +220,9 @@ describe("FrameStatsWriter on the core frame: the kinds' passes (layout revision
       [PASS_NAME_FOG, "fogOver"],
       [PASS_NAME_SKY, "sky"],
       [PASS_NAME_CLOUDS, "clouds"],
+      [PASS_NAME_DISTANCE_FIELD, "distanceField"],
     ];
-    expect(named.map(([id]) => id)).toEqual([80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98]);
+    expect(named.map(([id]) => id)).toEqual([80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99]);
     const expected: Record<string, number> = {};
     named.forEach(([id, name], at) => {
       passTime(r, id, 100 * (at + 1), 5);
@@ -237,12 +239,12 @@ describe("FrameStatsWriter on the core frame: the kinds' passes (layout revision
     for (const key of Object.keys(expected)) expect(got[key]).toBeCloseTo(expected[key]!, 12);
   });
 
-  it("keeps a name of its own for every pass the core can name at once: the fixed six, the kinds' nineteen and every shadow map", () => {
+  it("keeps a name of its own for every pass the core can name at once: the fixed six, the kinds' twenty and every shadow map", () => {
     const r = rig(4096); // room for 82 records
     const writer = new FrameStatsWriter("passes");
     const stats = createFrameStats();
     const ids = [PASS_NAME_GEOMETRY, PASS_NAME_COLOUR, PASS_NAME_TONEMAP, PASS_NAME_PRESENT];
-    for (let id = PASS_NAME_SKIN; id <= PASS_NAME_CLOUDS; id++) ids.push(id);
+    for (let id = PASS_NAME_SKIN; id <= PASS_NAME_DISTANCE_FIELD; id++) ids.push(id);
     for (let light = 0; light < PASS_NAME_SHADOW_MOST; light++) ids.push(PASS_NAME_SHADOW_FIRST + light);
     for (const id of ids) passTime(r, id, 100, 7);
     writer.write(stats, plan(), r.data, ring(r));

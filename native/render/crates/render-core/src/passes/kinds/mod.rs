@@ -104,6 +104,7 @@ use render_device::{
     Caps, ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId, VertexAttribute,
 };
 
+use super::distance_field::DistanceField;
 use super::CoreFrame;
 use crate::gpu::{Label, PooledBuffer};
 use crate::graph::{GraphError, GraphErrorKind, GraphState, PassBuilder, PassId, PassTargets};
@@ -202,11 +203,13 @@ pub mod key {
     pub const CONTACT_SHADOWS: u8 = 19;
     /// D8b2 (CM4): the virtual shadow maps' pages. No draw is keyed by it.
     pub const VIRTUAL_SHADOWS: u8 = 20;
+    /// D8c1 (CM4): the global distance field's merge. No draw is keyed by it.
+    pub const DISTANCE_FIELD: u8 = 21;
     /// The first number a kind outside the engine's table takes.
     pub const OUTSIDE_FIRST: u8 = 32;
 
     /// Every name above with its number: what a table of kinds is checked against.
-    pub const RESERVED: [(&str, u8); 21] = [
+    pub const RESERVED: [(&str, u8); 22] = [
         ("mesh", MESH),
         ("skin", SKIN),
         ("clusterShadowCull", CLUSTER_SHADOW_CULL),
@@ -228,6 +231,7 @@ pub mod key {
         ("ambientOcclusion", AMBIENT_OCCLUSION),
         ("contactShadows", CONTACT_SHADOWS),
         ("virtualShadows", VIRTUAL_SHADOWS),
+        ("distanceField", DISTANCE_FIELD),
     ];
 
     // each number once, in order, below the outside kinds'
@@ -1451,6 +1455,7 @@ pub type BuiltIn = kinds![
     AmbientOcclusion,  // D11c (CM4): after the decals, whose normals it reads; no draw record
     ContactShadows,    // D11c (CM4): with it
     VirtualShadows,    // D8b2 (CM4): after the geometry pass, before the colour pass; no draw record
+    DistanceField,     // D8c1 (CM4): the global distance field's merge, before the frame's first module; no draw record
     HairPrepass,       // D18′: before the colour pass
     Impostors,         // D14: the impostor batches' ranges, claimed before the mesh kinds; a stub (S0i)
     Objects,           // the per-object meshes; a static block's and an HLOD proxy's rows (D24)

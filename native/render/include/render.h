@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x6e6997dfu
+#define RENDER_ABI_VERSION 0x33237417u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -711,6 +711,9 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 
 /** Revision 15. The volumetric clouds: noise, march and shadow (`core / clouds`). */
 #define RENDER_PASS_NAME_CLOUDS 98u
+
+/** Revision 15. The global distance field's merge (`core / distanceField`). */
+#define RENDER_PASS_NAME_DISTANCE_FIELD 99u
 
 /** Revision 11. `Material.shading_model`: the built-in surface. */
 #define RENDER_SHADING_MODEL_DEFAULT 0u

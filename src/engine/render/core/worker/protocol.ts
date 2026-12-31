@@ -69,12 +69,13 @@ import type { FrameStats } from "../../frameStats";
  * a mesh row its `field_shape`, and its `Capacities` are a word longer, which moves the settings behind them; no message
  * changed its fields).
  * 21: CM4's task D13b (`framed`'s `counters`' `probeCapture`: a page of 21 would send a probe's faces for ever).
+ * 22: CM4's task D8c1 (the `meshField` upload).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 21;
+export const WORKER_PROTOCOL = 22;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
@@ -147,6 +148,8 @@ export const WORKER_PROTOCOL = 21;
  *   are the byte offsets in `record` of those words, which the worker writes its core's handles into
  *   (`workerBuffers.ts`' map) before it declares the pass, and again after a device replaced its buffers.
  *   `hostPassFree`: the page ended pass `pass` (`pass_free`).
+ * - `meshField`: mesh row `mesh`'s own distance field, the block `mesh_field` takes (`frame/meshFieldBytes.ts`), which
+ *   the worker offers its core until it has room for it. It goes with the mesh (`meshFree`).
  * - `clusterRecords`: cluster model `model`'s records (`cluster_records`; `frame/clusterRows.ts`): `model` is the
  *   page's number for it, which the worker maps to the token its core answers, in the cluster model rows' `data`.
  *   `clusterRecordsFree`: the page forgot the model (`cluster_records` with no bytes).
@@ -170,6 +173,7 @@ export const WORKER_PROTOCOL = 21;
 export type Upload =
   | { readonly kind: "mesh"; readonly mesh: number; readonly layout: number; readonly vertexBytes: number; readonly indexBytes: number; readonly bytes: ArrayBuffer }
   | { readonly kind: "meshFree"; readonly mesh: number }
+  | { readonly kind: "meshField"; readonly mesh: number; readonly bytes: ArrayBuffer }
   | {
       readonly kind: "texture";
       readonly texture: number;

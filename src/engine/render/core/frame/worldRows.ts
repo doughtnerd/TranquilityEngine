@@ -134,6 +134,7 @@ import { modelMaterialMap } from "../../materialResolution";
 import { Occluders, occlusionTier } from "../Occluders";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT, type OtherTable } from "../MeshWriter";
+import { fieldRowsOf, type FieldRows } from "./distanceFieldRows";
 import { materialRunsOf, type MaterialRowState } from "./materialRows";
 import { shaderRegistry } from "./shaderRegistry";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
@@ -288,6 +289,9 @@ const IMPOSTOR_STATES: readonly MaterialRowState[] = [{ kind: MATERIAL_SURFACE_O
 /** (A card hides nothing behind it: its coverage is its atlas's.) */
 const IMPOSTOR_HIDES: readonly boolean[] = [false];
 
+/** Whether a renderer's rows are in the global distance field. */
+const inField = (r: MeshRenderer): boolean => r.isActiveAndEnabled && r.distanceField;
+
 /** See the file's header. */
 export const worldRows: RowWriterFactory = (context) => new WorldRows(context);
 
@@ -387,8 +391,13 @@ class WorldRows implements RowWriter {
     if (e.seen !== -1 && e.handles.length > 0 && e.handles[0] !== 0 && e.role >= 0) this.host.drawables.setOcclusion(e.handles[0]!, e.role, id);
   };
 
+  /** Task D8c1: the renderers' rows in the global distance field, and its `version` when they were last told. */
+  private readonly field: FieldRows;
+  private fieldVersion = 0;
+
   constructor(private readonly context: CoreFrameContext) {
     const host = (this.host = context.host);
+    this.field = fieldRowsOf(host);
     this.attaches = host.deviceAttaches;
     this.lod = new LodRows(host);
     this.clusters = new ClusterRows(host);
@@ -481,6 +490,12 @@ class WorldRows implements RowWriter {
       this.impostorVersion = impostors;
       const entries = this.entries;
       for (let i = 0; i < entries.length; i++) if (entries[i]!.impostors.length !== 0) this.queue(entries[i]!);
+    }
+    // (D8c1) the global distance field has a use from now on: every renderer's rows are told to it
+    if (this.field.version !== this.fieldVersion) {
+      this.fieldVersion = this.field.version;
+      const entries = this.entries;
+      for (let i = 0; i < entries.length; i++) this.queue(entries[i]!);
     }
   }
 
@@ -775,7 +790,10 @@ class WorldRows implements RowWriter {
     const n = levels.length;
     this.held += n - e.handles.length;
     // A row of a model mesh it no longer draws is let go here; new ones are made in `write`.
-    for (let i = n; i < e.handles.length; i++) if (e.handles[i]) this.host.drawables.release(e.handles[i]!);
+    for (let i = n; i < e.handles.length; i++) if (e.handles[i]) {
+      this.field.drop(e.handles[i]!);
+      this.host.drawables.release(e.handles[i]!);
+    }
     if (e.handles.length > n) e.handles.length = e.sortIds.length = n;
     while (e.handles.length < n) {
       e.handles.push(0);
@@ -809,6 +827,7 @@ class WorldRows implements RowWriter {
       this.levelsOf(e, i);
       d.setLevels(handle, levelRows, casterRows, levels[0]!.mesh.handle);
       d.setMaterials(handle, run.handles[0]! & HANDLE_INDEX_MASK, run.handles.length);
+      this.field.hold(handle, levels[0]!.mesh.handle, e.sources![i]!, e.renderer.mesh, run.handles, inField(e.renderer));
       this.host.transforms.writeWorld(handle, world.worldMatrix64(e.entity), e.entity * 16);
       const st = e.lightmap?.slot(i)?.scaleOffset;
       if (st) d.setParams(handle, 0, st[0]!, st[1]!, st[2]!, st[3]!);
@@ -867,6 +886,8 @@ class WorldRows implements RowWriter {
       for (let i = 0; i < e.handles.length; i++) if (e.handles[i]) d.setOcclusion(e.handles[i]!, role, i === 0 ? id : 0);
     }
     const layer = world.layers[e.entity]!;
+    const inIt = inField(r);
+    for (let i = 0; i < e.handles.length; i++) this.field.show(e.handles[i]!, inIt);
     const use = this.clustered.size !== 0 ? this.clustered.get(e) : undefined;
     const clusters = use !== undefined && this.flagClusters(e, use);
     if (flags === e.flags && layer === e.layer && !clusters) return;
@@ -1082,7 +1103,10 @@ class WorldRows implements RowWriter {
     this.occluders.release(e);
     e.role = -1;
     const d = this.host.drawables;
-    for (let i = 0; i < e.handles.length; i++) if (e.handles[i]) d.release(e.handles[i]!);
+    for (let i = 0; i < e.handles.length; i++) if (e.handles[i]) {
+      this.field.drop(e.handles[i]!);
+      d.release(e.handles[i]!);
+    }
     this.held -= e.handles.length;
     if (e.fades) this.fading -= e.handles.length;
     e.fades = false;

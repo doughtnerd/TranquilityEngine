@@ -139,6 +139,7 @@ export class PageUploads implements UploadTap {
   /** Mesh row `mesh`'s geometry was freed (`mesh_free`): its bytes not sent yet are not sent, and the worker frees its own. */
   meshFreed(mesh: number): void {
     this.dropMesh(mesh);
+    this.withdraw((u) => u.kind === "meshField" && u.mesh === mesh);
     this.meshes.delete(mesh);
     this.told.freed(mesh);
     this.slot.uploads.push({ kind: "meshFree", mesh });

@@ -54,6 +54,7 @@ import type { CoreHost, FrameCapacities } from "../CoreHost";
 import { corePipelines } from "../corePipelines";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
 import { Occluders } from "../Occluders";
+import { fieldRowsOf } from "./distanceFieldRows";
 import { HeldDraws, type HeldDraw, type StaticShared } from "./heldDraws";
 
 const ALL_LAYERS = 0xffffffff;
@@ -116,6 +117,8 @@ export class HlodRows {
   /** The render origin the block rows were written for. */
   private readonly origin = new Float64Array(3);
   private originMoved = false;
+  /** `FieldRows.version` when the drawables were last told to the distance field. */
+  private fieldVersion = 0;
   private readonly levelRows = new Uint32Array(DRAWABLE_LEVELS);
   private readonly box = new Float32Array(6);
   private readonly occluders: Occluders;
@@ -196,6 +199,12 @@ export class HlodRows {
   /** The proxies' rows made where missing, and each block row whose fade moved written. */
   write(): void {
     const entries = this.entries, opacity = this.proxies?.opacity, target = this.proxies?.target;
+    const field = fieldRowsOf(this.host).version;
+    if (field !== this.fieldVersion) {
+      // (D8c1) the global distance field has a use from now on: every drawable is told to it
+      this.fieldVersion = field;
+      for (const e of entries) if (e) for (let i = 0; i < e.draws.length; i++) if (e.handles[i] !== 0) this.writeDraw(e.handles[i]!, e.draws[i]!);
+    }
     const moved = this.originMoved;
     this.originMoved = false;
     if (this.draws.advance()) {
@@ -336,6 +345,7 @@ export class HlodRows {
     levelRows.fill(batch.handle & HANDLE_INDEX_MASK);
     d.setLevels(handle, levelRows, levelRows, batch.mesh.handle);
     d.setMaterials(handle, batch.run.handles[0]! & HANDLE_INDEX_MASK, batch.run.handles.length);
+    fieldRowsOf(this.host).hold(handle, batch.mesh.handle, draw.src, draw.paths.mesh, batch.run.handles, true);
   }
 
   /** A proxy's block row, as `e.shown` and `e.fade` say. */
@@ -353,7 +363,10 @@ export class HlodRows {
     if (!e) return;
     const host = this.host;
     for (let i = 0; i < e.handles.length; i++) {
-      if (e.handles[i] !== 0) host.drawables.release(e.handles[i]!);
+      if (e.handles[i] !== 0) {
+        fieldRowsOf(host).drop(e.handles[i]!);
+        host.drawables.release(e.handles[i]!);
+      }
       this.draws.drop(e.draws[i]!);
       const owner = e.occluders[i];
       if (owner) {

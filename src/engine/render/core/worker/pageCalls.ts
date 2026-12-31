@@ -157,6 +157,13 @@ export class PageCalls implements WorkerCalls {
     this.outbox.add({ kind: "clusterPixelError", pixels }, null);
   }
 
+  /** (A mesh freed takes its field with it, sent or not: `PageUploads.meshFreed`.) */
+  meshField(mesh: number, block: Uint8Array): void {
+    this.outbox.withdraw((u) => u.kind === "meshField" && u.mesh === mesh);
+    const bytes = copied(block);
+    this.outbox.add({ kind: "meshField", mesh, bytes }, bytes);
+  }
+
   declareOccluder(what: OccluderKind, id: number, block: Uint8Array): void {
     this.withdrawOccluder(what, id);
     this.occluders[what].add(id);

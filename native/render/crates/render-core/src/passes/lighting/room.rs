@@ -12,8 +12,7 @@
 
 use render_abi::{GlobalIllumination, Probe, VirtualShadows};
 
-use crate::passes::captures;
-use crate::passes::planar;
+use crate::passes::{captures, distance_field, planar};
 use crate::passes::scene::MAX_OWN;
 use crate::{gpu, graph, kernels, FrameContext};
 
@@ -42,9 +41,10 @@ const TO_COME: [Module; 3] = [
     // D8c2, many lights, a view: a pass for each list of the kernels' order at most (the lists and the choice are
     // before the virtual maps' pages, the tracing after)
     views(0, kernels::lights::ORDER.len(), |frame| frame.settings.many_lights != 0),
-    // D8c1 and D8c3, global illumination. A frame: the field's atlas and its merge, the voxels, the world's probes. A
-    // view: the screen's probes and the gather, the reflections, their filters, the colour kept for the next frame
-    views(4, 4, |frame| frame.records.has::<GlobalIllumination>()),
+    // D8c3, global illumination. A frame: the voxels, their light, the world's probes. A view: the screen's probes and
+    // the gather, the reflections, their filters, the colour kept for the next frame. (The distance field counts its
+    // own: `distance_field::PASSES`)
+    views(3, 4, |frame| frame.records.has::<GlobalIllumination>()),
 ];
 
 /// The passes of a frame that asks for every module to come.
@@ -60,8 +60,10 @@ const MOST: usize = {
 /// The core frame's own passes at most: the geometry, colour and tone map passes of the shared targets and of each own
 /// target set, the present pass, and the captures' and the mirrors' own (what they show is drawn in a target set); and the
 /// air's, each a frame and a target set: the volumetric fog (1 and 3), the sky with its clouds (1 and 3), the fog over
-/// them (1 and 1); and the lights': their lists and their atlas.
-const FRAME: usize = (3 + 7) * (1 + MAX_OWN) + 1 + 3 + super::PASSES + captures::PASSES + planar::PASSES;
+/// them (1 and 1); and the lights': their lists and their atlas; and the distance
+/// field's.
+const FRAME: usize = (3 + 7) * (1 + MAX_OWN) + 1 + 3 + super::PASSES + captures::PASSES + planar::PASSES
+    + distance_field::PASSES;
 /// The shadow rows that must fit beside them: a draw for each of the 64 layers of Ultra's first frame. A layer's
 /// restore and save beside it are what the deferral is for (`passes/shadows.rs`, "the room").
 const SHADOWS: usize = 64;

@@ -91,6 +91,8 @@ const PLAIN_EXPORTS = [
   "cluster_pixel_error",
   "cluster_state",
   "cluster_refusals",
+  // a mesh's own distance field (CM4, task D8c1)
+  "mesh_field",
   // the words of an error record's text id (CM3, task FX18)
   "error_text",
   "errors_forget",

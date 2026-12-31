@@ -2818,3 +2818,18 @@ their own entries above.
 - **K78 is not the clusters' detail (the laptop at `c1252908b`, 2026-12-31, Babylon).** `clusters3d` on High with `clusterPixelError` 0.25 shows
   the same false shadow over the ridge as with 1, and as without soft shadows; without virtual shadows it is gone. The same ridge
   imported without clusters is right **with** virtual shadows. So the fault is in how a cluster mesh is drawn into the pages.
+  **The likely cause, read in the code:** a still page is kept, and Babylon's maps draw one again when a cluster object comes, goes or moves,
+  not when its finer clusters are loaded (`babylon/virtualShadowClusters.ts`): what was cast in the first frames, by the coarse
+  clusters, stays. The core marks such a page (`COARSE`) and draws it again (D8b3a). **A gate of D8b3b:** on the laptop the
+  ridge's shadow with virtual maps is the one it has with cascades, and the one the plain mesh has.
+- **CM4 D8b3a merged (2026-12-31): the virtual shadow maps' casters and pages.** Every caster kind the cascades draw goes into the
+  pages, but terrain details; two render passes a frame whatever the views, everything indirect; a still frame sends nothing. No
+  light reads a page until D8b3b, so the picture must not change.
+  - Clusters are cut to a texel of their page (K78's rule for these maps). A page that a caster did not fit in is not read, and is
+    drawn again: in `vsm/cull.ts`, so Babylon's maps have it too. Depth pools: 24, 80 and 160 MiB on Medium, High and Ultra.
+  - **At the merge:** what a crowd's material makes of its caster was written twice; it is one function (`kinds/crowds.rs` `dressed`).
+  - Open: K108.
+- **CM4 D8c1 merged (2026-12-31): the global distance field.** Four clipmaps round the main camera, merged again only where something
+  changed, after Unreal's mesh distance fields; the meshes' own voxels go to the core through `mesh_field`, in a worker too
+  (protocol 22). Key range 26, kind key 21, pass name 99, `ABI_VERSION` `0x33237417`. It is declared only in a frame whose tier asks
+  for many lights or global illumination, and the host tells it nothing until D8c2 or D8c3 reads it.

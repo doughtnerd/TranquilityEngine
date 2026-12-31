@@ -94,6 +94,7 @@ mod caster_draws;
 pub mod captures;
 mod cascades;
 mod colour;
+pub mod distance_field;
 pub mod environment;
 mod fog;
 mod froxels;

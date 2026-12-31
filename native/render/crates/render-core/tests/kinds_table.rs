@@ -149,8 +149,8 @@ fn a_kinds_key_range_and_pass_name_are_its_modules_in_the_keys_table_and_in_the_
         }
         assert!(ranges.contains(&pass.id()), "{}: a range no kind answers for", pass.name());
     }
-    let of_kinds = |name: u32| (pass_name::SKIN..=pass_name::CONTACT_SHADOWS).contains(&name) || name == pass_name::VIRTUAL_SHADOWS;
-    for name in (pass_name::SKIN..=pass_name::CLOUDS).filter(|&name| of_kinds(name)) {
+    let of_kinds = |name: u32| (pass_name::SKIN..=pass_name::CONTACT_SHADOWS).contains(&name) || matches!(name, pass_name::VIRTUAL_SHADOWS | pass_name::DISTANCE_FIELD);
+    for name in (pass_name::SKIN..=pass_name::DISTANCE_FIELD).filter(|&name| of_kinds(name)) {
         assert!(names.contains(&name), "pass name {name}: no kind is timed under it");
     }
     assert_eq!(
