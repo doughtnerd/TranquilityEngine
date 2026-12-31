@@ -13,7 +13,7 @@ use render_core::kernels::field::layout;
 use render_core::passes::distance_field::DistanceField;
 use render_core::passes::kinds::{And, BuiltIn, Kinds};
 use render_core::{frame, scene, Status};
-use render_device::{BufferId, Caps};
+use render_device::{BufferId, Caps, TextureDimension};
 use render_null::{MadeKind, NullDevice, DEFAULT_CAPS};
 
 /// A desktop GPU's: what the merge needs beyond WebGPU's floor.
@@ -353,7 +353,7 @@ impl World {
             }
         }
         for write in &log.texture_writes {
-            let volume = self.device.inner.texture(write.texture).is_some_and(|t| t.width == layout::ATLAS_PAGE_SIZE);
+            let volume = self.device.inner.texture(write.texture).is_some_and(|t| t.dimension == TextureDimension::D3 && t.width == layout::ATLAS_PAGE_SIZE);
             if volume {
                 seen.texels.push(write.bytes);
             }
@@ -367,10 +367,11 @@ impl World {
         log.made_of(MadeKind::Texture).map(|made| made.label.clone()).collect()
     }
 
-    /// What the error ring says since the last call.
+    /// What the error ring says was refused.
     pub fn said(&mut self) -> Vec<String> {
-        let errors = errors(&mut self.host.core.frame.results);
-        errors.iter().map(|error| format!("{error:?}")).collect()
+        let results = &mut self.host.core.frame.results;
+        let errors = errors(results);
+        errors.iter().filter_map(|error| Some(results.refused(error.text_id)?.to_string())).collect()
     }
 
     /// The kernels' row of field row `row`, as the last write of it in `seen` says.

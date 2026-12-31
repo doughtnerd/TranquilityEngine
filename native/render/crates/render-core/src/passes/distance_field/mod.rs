@@ -659,6 +659,7 @@ impl DistanceField {
 
         let status = self.write(merges, frame);
         if status != Status::Ok {
+            self.written_again();
             return status;
         }
         let status = match runs {
@@ -676,7 +677,17 @@ impl DistanceField {
             }
         }
         self.heights.next(frame.gpu, frame.device);
-        self.write_uniforms(frame)
+        let status = self.write_uniforms(frame);
+        if status != Status::Ok {
+            self.written_again();
+        }
+        status
+    }
+
+    /// A write was refused: what the buffers were to hold is written whole in the next frame.
+    fn written_again(&mut self) {
+        self.objects[OF_HEIGHTS + 1..].fill(None);
+        self.sent = false;
     }
 
     /// Writes what the kernels read and changed.
@@ -756,8 +767,9 @@ impl DistanceField {
             out.words(MERGE_PARAMS, 0, &words);
             self.params.copy_from_slice(&words);
         }
+        let status = out.status;
         self.sent |= merges;
-        out.status
+        status
     }
 
     /// Clipmap `k`'s record of the merge's parameters (`merge.ts`' uniform of `mergeKernelWgsl`).
