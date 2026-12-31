@@ -182,6 +182,8 @@ struct Mesh {
     /// Which levels' bytes are in their place.
     here: [bool; 2],
     changed: bool,
+    /// Counts the fields it was given.
+    version: u32,
 }
 
 impl Mesh {
@@ -263,6 +265,11 @@ impl Atlas {
         self.meshes.get(mesh)?.field.as_ref()
     }
 
+    /// Steps whenever `mesh` is given a field, or loses it.
+    pub fn version(&self, mesh: usize) -> u32 {
+        self.meshes.get(mesh).map_or(0, |mesh| mesh.version)
+    }
+
     pub fn residency(&self, mesh: usize) -> Residency {
         self.meshes
             .get(mesh)
@@ -283,6 +290,7 @@ impl Atlas {
             field,
             distance: f32::INFINITY,
             changed: self.meshes[mesh].changed,
+            version: self.meshes[mesh].version.wrapping_add(1),
             ..Mesh::default()
         };
         self.mark(mesh);
