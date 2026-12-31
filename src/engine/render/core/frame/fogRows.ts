@@ -10,8 +10,9 @@
  * - **`FOG_FLAGS.VOLUMETRIC`** is that volumetric fog runs: the Fog asks for it and the tier has a grid for it. The
  *   tier's grid is in the wind's fourth number, which the layout leaves unused: 1 low, 2 medium, 3 high.
  * - **`fog_light`** w is one less the share of the analytic fog that the World's IndoorFog zones leave the main camera
- *   (`indoorFog.ts`; the enabled camera with the least depth). Its rgb stays 0: the light that reaches a `lit` fog is what the core's lighting has
- *   (the suns, the ambient light, the environment), and the host has no environment's harmonics to add to it.
+ *   (`indoorFog.ts`; the enabled camera with the least depth). Its rgb stays 0: the light that reaches a `lit` fog is
+ *   what the core's lighting has (the suns, the ambient light, the environment), and the host has no environment's
+ *   harmonics to add to it.
  * - **`fog_material`** stays 0: the core does not make the medium of a fog graph.
  *
  * **A volume's row** is made when the volume is first seen and freed when it goes. It is written again when what it holds
