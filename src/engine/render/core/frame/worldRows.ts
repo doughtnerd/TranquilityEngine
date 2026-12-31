@@ -84,11 +84,11 @@
  * kind writes its own position after the code), which is said once by the material's name (`tellClusters`: asked a
  * frame of each material run drawn by clusters, not of each renderer). The views' error threshold is the tier's
  * `clusterPixelError` over its `lodBias`, handed to the core with the tier's `clusterMemory` (`ClusterRows.write`).
- * What draws plain on purpose: a renderer that refuses decals (a bin's draw has no bit a renderer), a
- * mesh with a place in its scene's bake (a bin's draw binds no atlas and no rectangle, and the pull reads no second UV
- * set: by its clusters it would lose its baked light, so it draws from its lightmapped batch until a bin carries one), a
- * mesh with a surface whose material is not opaque or cutout (a bin is one of those), a renderer in an `LODGroup` (the
- * cluster plan does not read a group's level yet), a node-space part (its cluster mesh is its model-space twin's,
+ * A mesh with a place in its scene's bake draws by its clusters like another: its bins are its atlas's, its instance has
+ * its rectangle, and its pages have its second UV set.
+ * What draws plain on purpose: a renderer that refuses decals (a bin's draw has no bit a renderer), a mesh with a
+ * surface whose material is not opaque or cutout (a bin is one of those), a renderer in an `LODGroup` (the cluster plan
+ * does not read a group's level yet), a node-space part (its cluster mesh is its model-space twin's,
  * drawn through a pose the instance has no column for yet), a static block's rows and an HLOD proxy's.
  *
  * **Lightmaps** (task D5a). A mesh with a place in its scene's bake (`WorldLightmaps.slotsOf`, as Babylon's mesh
@@ -206,8 +206,8 @@ interface MaterialRun {
   clustered: number;
   clusteredAt: number;
   clusteredMesh: string;
-  /** The renderers' rows that may draw by clusters with this run, flagged or not yet (`binRun`). */
-  binned: number;
+  /** By lightmap atlas (null: none): the renderers' rows that may draw by clusters with this run, flagged or not yet (`binRun`). */
+  readonly binned: Map<LightmapAtlas | null, number>;
   handles: readonly number[];
   users: number;
   /**
@@ -373,7 +373,7 @@ class WorldRows implements RowWriter {
   private clusterVersion = 0;
   /** The material runs some renderer's row draws by clusters with (`MaterialRun.clustered` is not 0): what `tellClusters` walks. */
   private readonly clusterRuns: MaterialRun[] = [];
-  /** The surfaces of the material runs some row may draw by clusters with (`binRun`): a bin each a cluster view may draw, mirrored and not. */
+  /** The surfaces of the material runs some row may draw by clusters with, once an atlas (`binRun`): a bin each a cluster view may draw, mirrored and not. */
   private binSurfaces = 0;
   /**
    * FX37: the renderers with a cluster mesh that draws plain because `binSurfaces` had no room for its run
@@ -760,7 +760,7 @@ class WorldRows implements RowWriter {
         if (batch.twin !== null || (batch.flags & BATCH_FLAGS.IMPOSTOR) !== 0) this.twins.ask(batch, this.world!.worldMatrix64(e.entity), e.entity * 16, ++this.sortIds);
       }
     }
-    this.useClusters(e, sources !== null ? this.clusterMeshes(e, sources, runs, lightmap) : null, runs, levels);
+    this.useClusters(e, sources !== null ? this.clusterMeshes(e, sources, runs, levels) : null, runs, levels);
     this.unuse(e);
     e.impostors = impostors;
     e.tops = tops;
@@ -970,13 +970,11 @@ class WorldRows implements RowWriter {
   /**
    * Task D8b″: the cluster mesh each of a renderer's model meshes draws by (null: it draws plain), or null when none
    * does. As Babylon's `syncCluster`: a renderer that refuses decals draws plain (a bin's draw carries no bit a
-   * renderer), and so does a mesh with a surface no bin draws (a bin is an opaque or cutout material row). Unlike
-   * Babylon's, a mesh with a place in the bake (`lightmap`) draws plain too: a bin's draw binds no lightmap atlas and
-   * carries no rectangle, and the clusters' pull reads no second UV set, so only its lightmapped batch has its light.
-   * And so does a mesh whose material run no row is drawn by clusters with yet, where the runs that are leave no room
+   * renderer), and so does a mesh with a surface no bin draws (a bin is an opaque or cutout material row).
+   * And so does a mesh whose material run no row of its lightmap atlas is drawn by clusters with yet, where the runs that are leave no room
    * for its surfaces (`CLUSTER_SURFACES`, FX37): said once, and looked at again when a run goes (`crowded`).
    */
-  private clusterMeshes(e: Entry, sources: readonly ModelMesh[], runs: readonly MaterialRun[], lightmap: RendererLightmap | null): (ClusterMesh | null)[] | null {
+  private clusterMeshes(e: Entry, sources: readonly ModelMesh[], runs: readonly MaterialRun[], levels: readonly (readonly (BatchRow | null)[])[]): (ClusterMesh | null)[] | null {
     this.crowded.delete(e);
     if (this.clusters.refusal !== null || !e.renderer.receiveDecals) return null;
     let meshes: (ClusterMesh | null)[] | null = null;
@@ -984,9 +982,9 @@ class WorldRows implements RowWriter {
     for (let i = 0; i < sources.length; i++) {
       const mesh = sources[i]!.lods?.clusters?.mesh, run = runs[i]!;
       if (mesh === undefined || !binned(run, mesh.surfaces)) continue;
-      if (lightmap !== null && lightmap.slot(i) !== null) continue;
-      // (a run is counted once, by its first row: `binRun`, once this is known of every mesh of the renderer)
-      if (run.binned === 0 && !runs.some((other, k) => k < i && other === run && meshes !== null && meshes[k] !== null)) {
+      const atlas = atlasOf(levels[i]);
+      // (a run is counted once an atlas, by its first row: `binRun`, once this is known of every mesh of the renderer)
+      if (!run.binned.has(atlas) && !runs.some((other, k) => k < i && other === run && atlasOf(levels[k]) === atlas && meshes !== null && meshes[k] !== null)) {
         if (surfaces + run.surfaces.length > CLUSTER_SURFACES) {
           this.crowded.add(e);
           this.clusters.tellNoBins();
@@ -1019,7 +1017,7 @@ class WorldRows implements RowWriter {
       for (let i = 0; i < meshes.length; i++) {
         if (meshes[i] === null) continue;
         this.clusters.acquire(meshes[i]!, e.renderer.mesh);
-        this.binRun(runs[i], 1);
+        this.binRun(runs[i], atlasOf(levels[i]), 1);
       }
     }
     if (had !== undefined) {
@@ -1031,7 +1029,7 @@ class WorldRows implements RowWriter {
         } else if (had.flagged[i] === 1) this.runClustered(e, i, -1); // (with the run it was flagged with: `e.runs` still has it)
         if (mesh === null) continue;
         this.clusters.release(mesh);
-        this.binRun(e.runs[i], -1);
+        this.binRun(e.runs[i], atlasOf(e.levels[i]), -1);
       }
     }
     if (meshes !== null) this.clustered.set(e, { meshes, flagged, since });
@@ -1039,16 +1037,17 @@ class WorldRows implements RowWriter {
   }
 
   /**
-   * A row that may draw by clusters with material run `run` comes (`by` 1) or goes (-1): the run's surfaces are
-   * counted while it has such a row, each a bin a cluster view may draw (`ClusterRows.prepare`). Counted from the rows
+   * A row that may draw by clusters with material run `run` and lightmap atlas `atlas` (null: none) comes (`by` 1) or
+   * goes (-1): the run's surfaces are counted for each atlas it has such a row of, each a bin a cluster view may draw (`ClusterRows.prepare`). Counted from the rows
    * that may, not from those flagged: a row is flagged between `frame_begin` and `plan`, after the frame's room is said.
    */
-  private binRun(run: MaterialRun | undefined, by: 1 | -1): void {
+  private binRun(run: MaterialRun | undefined, atlas: LightmapAtlas | null, by: 1 | -1): void {
     if (run === undefined) return;
-    const before = run.binned;
-    run.binned += by;
+    const before = run.binned.get(atlas) ?? 0;
+    if (before + by === 0) run.binned.delete(atlas);
+    else run.binned.set(atlas, before + by);
     if (before === 0) this.binSurfaces += run.surfaces.length;
-    else if (run.binned === 0) {
+    else if (before + by === 0) {
       this.binSurfaces -= run.surfaces.length;
       this.binsFreed = true;
     }
@@ -1155,7 +1154,7 @@ class WorldRows implements RowWriter {
     }
     let run = this.runs.get(key);
     if (run === undefined) {
-      run = { key, surfaces, paths, states, transparent, hides, opaque: !hides.includes(false), code: new Uint32Array(states.length * 4), clustered: 0, clusteredAt: -1, clusteredMesh: "", binned: 0, handles: NO_RUN, users: 0, impostor: null };
+      run = { key, surfaces, paths, states, transparent, hides, opaque: !hides.includes(false), code: new Uint32Array(states.length * 4), clustered: 0, clusteredAt: -1, clusteredMesh: "", binned: new Map(), handles: NO_RUN, users: 0, impostor: null };
       this.runs.set(key, run);
       this.newRuns.push(run);
     }
@@ -1171,7 +1170,7 @@ class WorldRows implements RowWriter {
     const key = `impostor:${this.id(impostor)}:${material}`;
     let run = this.runs.get(key);
     if (run === undefined) {
-      run = { key, surfaces: IMPOSTOR_SURFACES, paths: IMPOSTOR_PATHS, states: IMPOSTOR_STATES, transparent: false, hides: IMPOSTOR_HIDES, opaque: false, code: new Uint32Array(4), clustered: 0, clusteredAt: -1, clusteredMesh: "", binned: 0, handles: [material], users: 0, impostor };
+      run = { key, surfaces: IMPOSTOR_SURFACES, paths: IMPOSTOR_PATHS, states: IMPOSTOR_STATES, transparent: false, hides: IMPOSTOR_HIDES, opaque: false, code: new Uint32Array(4), clustered: 0, clusteredAt: -1, clusteredMesh: "", binned: new Map(), handles: [material], users: 0, impostor };
       this.runs.set(key, run);
     }
     const own = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN | BATCH_FLAGS.IMPOSTOR | BATCH_FLAGS.FADE | (flags & (BATCH_FLAGS.RECEIVE_SHADOW | BATCH_FLAGS.REFUSES_DECALS));
@@ -1469,6 +1468,11 @@ function binned(run: MaterialRun, surfaces: number): boolean {
     if (kind !== MATERIAL_SURFACE_OPAQUE && kind !== MATERIAL_SURFACE_CUTOUT) return false;
   }
   return true;
+}
+
+/** The lightmap atlas a model mesh's batches (`levels`, one a level) draw with, null for none. */
+function atlasOf(levels: readonly (BatchRow | null)[] | undefined): LightmapAtlas | null {
+  return levels?.[0]?.lightmap?.atlas ?? null;
 }
 
 /** The alpha texture transform of a row with no alpha texture: scale 1, offset 0. */

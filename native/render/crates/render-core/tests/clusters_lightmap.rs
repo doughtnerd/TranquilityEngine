@@ -1,8 +1,8 @@
 //! A lightmapped drawable drawn by its clusters (the review's K12, task K49), in the core frame on the null device: a
-//! renderer with a place in its scene's bake draws from a batch that names an atlas. Its bins are the atlas's, and its
-//! instance's record carries its rectangle and how the atlas is read, as a mesh's instance's record does. What a
-//! corner's second UV set is, is the pull's (`kernel_vectors_clusters.rs`); what the fragment reads,
-//! `lighting/lightmap.wgsl`'s, the same for a mesh.
+//! renderer with a place in its scene's bake draws from a batch that names an atlas. Its bins are the atlas's and bind
+//! its two textures as their own in the scene passes, and its instance's record carries its rectangle and how the atlas
+//! is read, as a mesh's instance's record does. What a corner's second UV set is, is the pull's
+//! (`kernel_vectors_clusters.rs`); what the fragment reads, `lighting/lightmap.wgsl`'s, the same for a mesh.
 
 mod clusters_frame_host;
 mod clusters_host;
@@ -11,17 +11,22 @@ mod gbuffer_host;
 mod kinds_host;
 
 use clusters_frame_host::{World, WARM};
-use clusters_shadow_host::{bound, computes, early, run};
+use clusters_shadow_host::{bound, computes, draws, early, run};
 use gbuffer_host::common;
-use kinds_host::cube_at;
+use kinds_host::{cube_at, COLOUR, GEOMETRY};
 use render_abi::tables::{batch_flags, lightmap_flags, mesh_streams, texture_format};
 use render_abi::{drawable_flags, Batch, Drawable, Lightmap, Mesh};
 use render_core::clusters::layout::*;
 use render_core::passes::kinds::BuiltIn;
 use render_core::Status;
+use render_device::{BindingResource, TextureViewId};
 use render_shader::geometry::lit;
 
 const WALK: &str = "clustersWalk/kernel/hierarchy";
+/// The bindings of a draw's own two textures in group 1 (`render_shader::geometry::bind`): the light, the directions.
+const ATLAS: [u32; 2] = [22, 24];
+/// The declaration of a module that reads a lightmap.
+const DECLARED: &str = "@group(1) @binding(22) var lightmap_light: texture_2d<f32>;";
 const SHOWN: u16 = drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CLUSTERED;
 
 fn put<T>(world: &mut World, table: u32, column: usize, row: usize, value: T, group: u8) {
@@ -91,6 +96,22 @@ fn rectangle(at: usize) -> [f32; 4] {
     [0.5, 0.25, 0.125 * (at + 1) as f32, 0.75]
 }
 
+/// The bins' draws of a frame in the pass labelled `label`: each one's module text and its atlas's two views.
+fn bins(world: &World, log: &render_null::DrawLog, label: &str) -> Vec<(String, Option<[TextureViewId; 2]>)> {
+    draws(log, label, true)
+        .iter()
+        .map(|draw| {
+            let text = world.scene.device.module_text(draw.pipeline).to_owned();
+            let entries = world.scene.device.inner.bind_group(draw.bind_groups[1]).expect("group 1");
+            let view = |binding: u32| match entries.iter().find(|entry| entry.binding == binding)?.resource {
+                BindingResource::TextureView(view) => Some(view),
+                other => panic!("binding {binding} is {other:?}"),
+            };
+            (text, view(ATLAS[0]).zip(view(ATLAS[1])).map(|(light, direction)| [light, direction]))
+        })
+        .collect()
+}
+
 #[test]
 fn a_lightmapped_drawable_s_bins_are_its_atlas_s_and_its_record_places_and_reads_it() {
     let mut kinds = BuiltIn::default();
@@ -151,4 +172,34 @@ fn a_mesh_with_no_second_uv_set_has_nowhere_in_an_atlas_and_draws_in_the_bin_of_
     run(&mut world, &mut kinds, true);
     let bins = early(&kinds).plan().bins();
     assert_eq!((bins.len(), bins[0].lightmapped, bins[0].lightmap), (1, false, 0));
+}
+
+#[test]
+fn an_atlas_s_bins_bind_its_two_textures_in_both_scene_passes() {
+    let mut kinds = BuiltIn::default();
+    let atlases = [(lightmap_flags::DIRECTIONAL, 8.0), (lightmap_flags::POINT, 1.0)];
+    let (mut world, rows) = lightmapped(&mut kinds, &atlases);
+    let (log, _) = run(&mut world, &mut kinds, false);
+    for label in [GEOMETRY, COLOUR] {
+        // (each bin again for what the late phase uncovers)
+        let drawn = bins(&world, &log, label);
+        assert_eq!(drawn.len(), 6, "{label}");
+        let lightmapped: Vec<_> = drawn.iter().filter(|(text, _)| text.contains(DECLARED)).collect();
+        assert_eq!(lightmapped.len(), 4, "{label}: the two atlases' bins, in both phases");
+        let mut views: Vec<_> = lightmapped.iter().map(|(_, views)| views.expect("the atlas is bound")).collect();
+        views.sort_by_key(|[light, _]| light.0);
+        views.dedup();
+        assert_eq!(views.len(), 2, "{label}: each its own atlas");
+        // (the second atlas has no directions: a stand-in is bound in their place)
+        assert!(views.iter().all(|[light, direction]| light != direction));
+    }
+    assert_eq!(world.scene.host.core.frame.pipeline.skipped_draws, 0);
+
+    // while an atlas is not there its bin keeps its variant (the record says there is nothing to read)
+    world.begin();
+    put(&mut world, Lightmap::DESC.id, Lightmap::light.index(), rows[0][0], 0u32, common::all_groups());
+    let (log, _) = run(&mut world, &mut kinds, true);
+    let drawn = bins(&world, &log, COLOUR);
+    assert_eq!(drawn.iter().filter(|(text, _)| text.contains(DECLARED)).count(), 4);
+    assert_eq!(world.scene.host.core.frame.pipeline.skipped_draws, 0);
 }

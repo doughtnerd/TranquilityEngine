@@ -986,7 +986,9 @@ fn a_row_that_is_never_drawn_by_its_clusters_has_no_pipeline_of_a_bin_asked_for(
     }
     // the cubes' own, plain and by clusters; and the hidden row's bin in each pass
     assert_eq!(made(Of::Nothing), [3, 3, 3]);
-    for of in [Of::Group, Of::Lightmap, Of::RefusesDecals, Of::Block] {
+    // K12: a lightmapped renderer is drawn by its clusters, so its bin is asked for as another's
+    assert_eq!(made(Of::Lightmap), [3, 3, 3]);
+    for of in [Of::Group, Of::RefusesDecals, Of::Block] {
         assert_eq!(made(of), [2, 2, 2], "{of:?}");
     }
 }

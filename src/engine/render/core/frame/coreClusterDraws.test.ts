@@ -11,7 +11,7 @@ import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { buildClusterMesh } from "../../../models/clusters/index";
 import type { ClusterMesh } from "../../../models/clusters/types";
 import type { LodSource } from "../../../models/lod/generate";
-import type { ModelMesh } from "../../../scene/models";
+import { DEFAULT_SLOT, type ModelMesh } from "../../../scene/models";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
@@ -51,7 +51,8 @@ function bumpy(n: number): LodSource {
       at += 6;
     }
   }
-  return { streams: { positions, normals, uvs, uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] }, indices, groups: [] };
+  // (its second UV set, a lightmap's: it covers the unit square once, as the first does)
+  return { streams: { positions, normals, uvs, uvs2: uvs.slice(), colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] }, indices, groups: [] };
 }
 
 let built: { source: LodSource; mesh: ClusterMesh } | null = null;
@@ -76,8 +77,8 @@ async function injectGrid(): Promise<void> {
   }
   const { meshesIfLoaded } = await vi.importActual<typeof import("../../../scene/models")>("../../../scene/models");
   const sphere = meshesIfLoaded("builtin:sphere")![0]!;
-  const { positions, normals, uvs } = made.source.streams;
-  const grid = { ...sphere, name: "grid", data: { ...sphere.data, positions, normals, uvs, indices: made.source.indices, groups: [] } } as ModelMesh & { lods?: unknown };
+  const { positions, normals, uvs, uvs2 } = made.source.streams;
+  const grid = { ...sphere, name: "grid", data: { ...sphere.data, positions, normals, uvs, uvs2, indices: made.source.indices, groups: [] } } as ModelMesh & { lods?: unknown };
   grid.lods = {
     levels: [{ mesh: grid, error: 0, drawError: 0, triangles: made.source.indices.length / 3 }],
     occluder: null,
@@ -291,8 +292,8 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
     expect(sampled).toEqual([]);
   }, 120_000);
 
-  it("draws a lightmapped renderer by its plain mesh, which carries its lightmap, beside one drawn by clusters (K2)", async () => {
-    // a scene with a bake: the node "lit" has a place in atlas 0, the node "unlit" has none
+  /** A scene with a bake, its camera as {@link world}'s: the node "lit" has a place in atlas 0, the node "unlit" none; both draw `mesh`. */
+  async function baked(mesh: string): Promise<{ w: World; lit: MeshRenderer }> {
     const texels = Uint8Array.from({ length: 32 }, (_, i) => 1 + i);
     const png = `data:image/png;base64,${Buffer.from(await encodePng({ width: 4, height: 2, channels: 4, depth: 8, data: texels })).toString("base64")}`;
     const at = (id: string, x: number): object => ({
@@ -320,28 +321,39 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
     camera.transform!.eulerAngles = [0.2, 0, 0];
     // (not culled on the GPU, as `world`'s camera: a plain draw is a direct one)
     camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200, occlusionCulling: false } as never);
-    // both draw the grid, which has a cluster mesh
     const find = (name: string): MeshRenderer => GameObject.findObjectsOfType(MeshRenderer).find((r) => r.node.name === name)!;
     const lit = find("lit");
-    lit.mesh = "grid.glb";
-    find("unlit").mesh = "grid.glb";
+    lit.mesh = mesh;
+    find("unlit").mesh = mesh;
+    return { w, lit };
+  }
+
+  it("draws a lightmapped renderer by its clusters, in its atlas's bin, beside one with no place in the bake (K12)", async () => {
+    const { w, lit } = await baked("grid.glb");
     const s = await start(w);
-    let last = { plain: 0, bins: 0, others: 0 };
-    for (let i = 0; i < 12; i++) {
-      last = geometry(await frame(s, w));
-      await new Promise((done) => setTimeout(done, 10));
-    }
-    last = await settled(s, w);
-    // the lightmapped grid draws plain (a bin's draw binds no atlas, rectangle or second UV set); the other by its bin
-    expect(last).toEqual({ plain: 1, bins: BIN, others: 0 });
-    // without its place in the bake it draws by clusters like the other
+    // one mesh and one material, and a bin each: a bin's draw binds its atlas
+    expect(await settled(s, w)).toEqual({ plain: 0, bins: 2 * BIN, others: 0 });
+    // without its place in the bake it draws in the other's bin
     lit.contributeGI = false;
-    for (let i = 0; i < 4; i++) last = geometry(await frame(s, w));
-    expect(last).toEqual({ plain: 0, bins: BIN, others: 0 });
+    expect(await settled(s, w)).toEqual({ plain: 0, bins: BIN, others: 0 });
     lit.contributeGI = true;
-    for (let i = 0; i < 4; i++) last = geometry(await frame(s, w));
-    expect(last).toEqual({ plain: 1, bins: BIN, others: 0 });
+    expect(await settled(s, w)).toEqual({ plain: 0, bins: 2 * BIN, others: 0 });
   });
+
+  it("counts a material's bins once an atlas: a mesh whose atlas's would be more than a frame has draws plain (K12, FX37)", async () => {
+    // 1,100 surfaces, of the 2,048 a frame has bins for: room for them in one atlas or in none, not in both
+    const [grid] = injected.get("grid.glb") as readonly ModelMesh[];
+    injected.set("many.glb", [{ ...grid!, name: "many", surfaces: Array.from({ length: 1100 }, (_, i) => ({ ...DEFAULT_SLOT, name: `surface ${i}` })) }]);
+    const { w, lit } = await baked("many.glb");
+    const s = await start(w);
+    const plain = async (): Promise<number> => geometry(await frame(s, w)).plain;
+    await expect.poll(plain, { interval: 1, timeout: 30_000 }).toBe(1);
+    expect((await settled(s, w)).plain).toBe(1);
+    lit.contributeGI = false;
+    await expect.poll(plain, { interval: 1, timeout: 30_000 }).toBe(0);
+    // (the mesh's clusters are of its first surface: one bin)
+    expect(await settled(s, w)).toEqual({ plain: 0, bins: BIN, others: 0 });
+  }, 60_000);
 
   it("asks a steady frame's vertex-code question once a material run, not once a renderer drawn by clusters (K6)", async () => {
     let host: CoreHost | null = null;

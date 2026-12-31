@@ -858,12 +858,12 @@ pub fn cluster_views(frame: &FrameContext, out: &mut [u32; VIEWS_MOST]) -> usize
 
 /// Whether drawable `row`, whose level 0 batch is `batch`, is drawn plain for good, whatever model its mesh names: the
 /// host flags none of these `CLUSTERED` (`frame/worldRows.ts`, "What draws plain on purpose"), and their mesh names a
-/// model for another renderer's sake. A member of an `LODGroup`, a static block's row or an HLOD proxy's, a lightmapped
-/// batch's, and a renderer's that refuses decals (K76).
+/// model for another renderer's sake. A member of an `LODGroup`, a static block's row or an HLOD proxy's, and a
+/// renderer's that refuses decals (K76).
 fn never_clustered(c: &Columns<'_>, row: usize, batch: usize) -> bool {
     c.lod_group.get(row).is_some_and(|&group| group != 0)
         || c.block.get(row).is_some_and(|&block| block != 0)
-        || c.batch_flags.get(batch).is_some_and(|&bits| bits & (batch_flags::LIGHTMAP | batch_flags::REFUSES_DECALS) != 0)
+        || c.batch_flags.get(batch).is_some_and(|&bits| bits & batch_flags::REFUSES_DECALS != 0)
 }
 
 /// What drawable `row` of `batch` and `mesh` is told apart by, as a mesh's range is (`passes/kinds/mesh.rs`).

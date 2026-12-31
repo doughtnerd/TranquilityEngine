@@ -258,6 +258,39 @@ fn a_graphs_world_matrix_is_the_clusters_instances_on_a_cluster() {
     }
 }
 
+/// K12: a lightmapped bin's module (UV2 and LIGHTMAP) places the page's second UV set in the cluster's own instance's
+/// rectangle, with a material's vertex code and without. Its draw binds one vertex, the constant zero, so the module
+/// takes no second UV attribute; a kind of the bound mesh still does.
+#[test]
+fn a_lightmapped_bins_atlas_place_is_the_pulled_second_uv_set_and_no_attribute() {
+    const BOUND: &str = "fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {\n    return kind_bound(*in);\n}\n";
+    let code = [Code::new(Contribution::new("ember", "vertex.world", "vertex.uv2.x += vertex.inst_st.x;", &[]))];
+    let shader = |code| Shader { id: 9, name: "graphs/ember", model: ShadingModel::Default, keywords: &[], code };
+    let variant = GeometryVariant::NORMAL | GeometryVariant::UV | GeometryVariant::UV2 | GeometryVariant::LIGHTMAP;
+    let defines = GeometryVariant::new(variant).defines();
+    let bound = kind_hooks().with(Hook::Vertex, BOUND);
+    const INPUT: &str = "@location(5) uv2: vec2f,";
+    for template in [&frame::GEOMETRY, &frame::COLOUR] {
+        for (code, from) in [(&[][..], "kind_uv2"), (&code[..], "slots.uv2")] {
+            let text = coded(&shader(code), template, &defines, &kind_hooks());
+            assert!(!text.contains(INPUT), "{}: the bin's draw binds no second UV set", template.name);
+            assert!(function(&text, "kind_vertex").contains("kind_uv2 = pulled.uv2;"), "{}", template.name);
+            // (the geometry pass writes the UVs themselves, the colour pass their place in the atlas)
+            let project = function(&text, "project");
+            assert!(project.contains(&format!("out.uv2 = {from};")), "{}: {project}", template.name);
+            if template.name == frame::COLOUR.name {
+                let place = format!("out.lightmap = {from} * instance.lightmap.xy + instance.lightmap.zw;");
+                assert!(project.contains(&place), "{project}");
+            }
+            if !code.is_empty() {
+                assert!(function(&text, "slots_vertex").contains("vertex.uv2 = kind_uv2;"), "{}", template.name);
+            }
+        }
+        let text = coded(&shader(&[]), template, &defines, &bound);
+        assert!(text.contains(INPUT) && !text.contains("kind_uv2"), "{}", template.name);
+    }
+}
+
 /// A kind that moves a plain mesh's vertex (it starts from `kind_bound`) has the same `kind_world()`: the bound
 /// instance's matrix, by way of the struct.
 #[test]

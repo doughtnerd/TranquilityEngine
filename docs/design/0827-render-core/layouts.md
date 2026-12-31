@@ -3458,6 +3458,14 @@ uncovered.
 - **Vertex colours** (K13). A bin is coloured when its material multiplies by them (`surface_flags::VERTEX_COLOR`) and
   one of its instances is of a mesh that has them, in its layout or in a stream: its draws have the template's
   `VERTEX_COLOR` and pull the block's colour (`STREAM_COLOR`, four unorm8, linear), white for a block with none.
+- **Lightmaps** (K12, task K49). A bin is an atlas's: the instances of a material and a winding have a bin for each
+  lightmap row their batches name and one for those that name none (`Bin.lightmap`; chained, so finding one is a walk
+  of the atlases that material has). A lightmapped bin's draws have the template's `UV2` and `LIGHTMAP`, bind the
+  row's textures as a batch's draw does, and pull the block's second UV set (`STREAM_LIGHTMAP_UV`, two unorm16: a
+  sixteenth of a texel of a 4 096 atlas; 0 for a block with none). The rectangle is the instance's own, words 32 to
+  35 of its record (`INSTANCE_SCALE_OFFSET`), and `lit::LIGHTMAP*` of its batch are among its `LIT_*` bits, as a
+  mesh's instance's. A mesh with no second UV set is in the bin of the unlit, as its plain draw is no LIGHTMAP
+  variant. A shadow bin is no atlas's.
 - **The corners** (K26). `clusters.corners`, the zeros a bin's draws take their vertices from, is one vertex of 48
   bytes (the layout with a colour) whatever the bins: the kind's `StreamLayout::slot_0_constant` gives slot 0 a stride
   of 0 in its pipelines, so every corner reads it wherever a bin's draw starts. `crowds.corners` is the same. At a
@@ -4189,6 +4197,10 @@ file speaks of `kind_hashed`, `kind_caster_vertex`, a `kind_world` a kind declar
   declare `fn kind_world() -> mat4x4f`: a private variable `project` sets from the kind's matrix before the slots.
   A kind declares nothing. Removing the name is one change in `coreWgsl.ts` (the slots' context carrying the
   matrix) and the lines under `KIND_WORLD` here.
+- **`KIND_OWN_UV2`** (task K49). A kind whose draws bind no second UV stream (the clusters, whose pages have it)
+  writes it in its `kind/vertex` chunk. `VertexIn` then has no `uv2` at location 5 under UV2; the scene template
+  declares `kind_uv2`, a private variable that `kind_vertex` writes and the slots' `uv2`, the `uv2` varying and the
+  place in the atlas read. A kind that does not write it reads the attribute, and its text is the one it was.
 - **`KIND_OWN_TANGENT`.** A kind whose draws bind no tangent stream (it pulls its vertices: the clusters, the
   crowds) writes `#define KIND_OWN_TANGENT` in its `kind/vertex` chunk. `VertexIn` then has no `tangent` at
   location 4 under TANGENT, `kind_bound` does not read one, and the fragment stage tests the varying: where it is

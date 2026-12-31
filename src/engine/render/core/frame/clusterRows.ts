@@ -233,14 +233,15 @@ export const GRACE = 8;
 const CLUSTER_VIEWS = 16;
 const BINS_A_FRAME = 4096;
 /**
- * The material rows a frame may draw by clusters (FX37): a row is a bin a winding, and what turns an instance over is a
+ * The material rows a frame may draw by clusters (FX37), a row once for each lightmap atlas its meshes are of and once
+ * for those of none: each is a bin a winding, and what turns an instance over is a
  * scale a script may change in any frame, so each counts as two of the frame's bins. A mesh whose rows would be more
  * draws plain (`worldRows.ts`): with a surface that has no bin it would have a hole, and none of its pipelines asked for.
  */
 export const CLUSTER_SURFACES = BINS_A_FRAME / 2;
 /**
  * The records a bin takes in a cluster view's draw list at most: one a phase, or, for each of the four keys its meshes may
- * make of it (with colours or not, with tangents or not), one that asks for the pipeline ahead (`clusters/plan.rs`, "A
+ * make of it (with colours or not, with tangents or not; its lightmapped meshes are another bin's), one that asks for the pipeline ahead (`clusters/plan.rs`, "A
  * bin to come"); a bin that is drawn has three more keys.
  */
 const RECORDS_A_BIN = 2 + 3;

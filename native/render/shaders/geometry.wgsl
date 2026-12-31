@@ -93,7 +93,9 @@
 //   - `kind_bound(in)` gives the struct of a vertex the bound instance places, as this file reads a plain mesh's: a
 //     kind that changes a part of it starts there. A kind whose draws bind no tangent stream (it pulls its vertices)
 //     writes `#define KIND_OWN_TANGENT` in its chunk: `VertexIn` then has no `tangent` at location 4 under TANGENT, and
-//     the tangent is the struct's alone.
+//     the tangent is the struct's alone. One that binds no second UV stream writes `#define KIND_OWN_UV2` as well:
+//     `VertexIn` then has no `uv2` at location 5 under UV2, and `kind_vertex` writes `kind_uv2`, which this file
+//     declares and reads in its place.
 //   - WHICH RESULT WINS is one place, in `project` straight after `slots_vertex` (ruling R132, kept by R134): a kind's
 //     position, normal and motion win over a material's vertex code, which runs for its varyings. A displacement is
 //     not applied. What the slots do to the UVs, the tangent and the own varyings is kept.
@@ -295,6 +297,13 @@ struct KindVertex {
 
 #include <kind/vertex>
 
+#ifdef UV2
+#ifdef KIND_OWN_UV2
+// The second UV set of a kind that binds none (the head's notes: THE VERTEX CONTRACT), which `kind_vertex` writes.
+var<private> kind_uv2: vec2f;
+
+#endif
+#endif
 // The struct of a vertex the bound instance places: what this file reads for a plain mesh.
 fn kind_bound(in: VertexIn) -> KindVertex {
     let instance = instances[in.instance];
@@ -348,7 +357,9 @@ struct VertexIn {
 #endif
 #endif
 #ifdef UV2
+#ifndef KIND_OWN_UV2
     @location(5) uv2: vec2f,
+#endif
 #endif
 #ifdef KIND_VERTEX_INPUTS
 #include <kind/vertex_inputs>
@@ -513,7 +524,11 @@ fn slots_vertex(in: VertexIn, previous: vec3f, instance: Instance) -> VertexCtx 
 #endif
     vertex.instance = in.instance;
 #ifdef UV2
+#ifdef KIND_OWN_UV2
+    vertex.uv2 = kind_uv2;
+#else
     vertex.uv2 = in.uv2;
+#endif
 #else
     vertex.uv2 = vertex.uv;
 #endif
@@ -596,7 +611,11 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
 #ifdef SLOTS_VERTEX
     out.lightmap = slots.uv2 * instance.lightmap.xy + instance.lightmap.zw;
 #else
+#ifdef KIND_OWN_UV2
+    out.lightmap = kind_uv2 * instance.lightmap.xy + instance.lightmap.zw;
+#else
     out.lightmap = in.uv2 * instance.lightmap.xy + instance.lightmap.zw;
+#endif
 #endif
 #endif
 #else
@@ -654,7 +673,11 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
 #ifdef SLOTS_VERTEX
     out.uv2 = slots.uv2;
 #else
+#ifdef KIND_OWN_UV2
+    out.uv2 = kind_uv2;
+#else
     out.uv2 = in.uv2;
+#endif
 #endif
 #endif
 #ifdef TANGENT
