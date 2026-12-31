@@ -102,8 +102,8 @@ fn many_slice_light(slice: f32, across: f32, size: vec2f, place: vec2f) -> vec3f
 }
 
 // The light the fog at `position` turns to the camera, of what reaches it. `pixel`: where that is in the view's target;
-// `reach`: the size of its froxel; `lit`: where in the grid.
-fn light_at(position: vec3f, pixel: vec2f, reach: f32, lit: vec3f) -> vec3f {
+// `reach`: the size of its froxel. Without the many lights'.
+fn light_at(position: vec3f, pixel: vec2f, reach: f32) -> vec3f {
     var p: LitPoint;
     p.position = position;
     p.layers = LIT_LAYERS_ALL;
@@ -121,7 +121,7 @@ fn light_at(position: vec3f, pixel: vec2f, reach: f32, lit: vec3f) -> vec3f {
     for (var at = 0u; at < walk.count; at++) {
         sum += turned(p, light_about(p, walk, at, 0u), ray, bias);
     }
-    return sum + many_light(lit);
+    return sum;
 }
 
 // The light that froxel `at` turns to the camera, lit at `inside` it: shares of its square and of its slice.
@@ -129,7 +129,7 @@ fn light_in(at: vec3u, inside: vec3f) -> vec3f {
     let lit = vec3f(at) + inside;
     let position = froxel_world(lit);
     let reach = max(distance(froxel_world(lit + vec3f(0.0, 0.0, 1.0)), position), 0.01);
-    return light_at(position, view.rect.xy + lit.xy * view.slicing.w, reach, lit);
+    return light_at(position, view.rect.xy + lit.xy * view.slicing.w, reach) + many_light(lit);
 }
 
 // What froxel `at` of the view's grid scatters to the camera, and what it takes, a metre.

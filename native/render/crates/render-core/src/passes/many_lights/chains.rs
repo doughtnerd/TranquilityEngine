@@ -19,7 +19,7 @@ use super::views::CHAIN_WORDS;
 use crate::graph::spec::{Bind, Binding, ChainSpec, Create, Dispatch, Link, Made, PassSpec, Place, Source, Step};
 use crate::graph::{names, BufferDecl, PassKind, TextureDecl};
 use crate::kernels::lights as kernels;
-use crate::kernels::{Buffer, Kernel, Tier as Made_};
+use crate::kernels::{Buffer, Kernel, Tier as Quality};
 use crate::passes::kinds::decals;
 use crate::pipeline::keys::Pass;
 
@@ -219,7 +219,7 @@ impl Creates {
 }
 
 /// The quality's own buffer `name` for a view of `size` pixels, used as `usage` says.
-fn sized(made: &'static Made_, name: &str, size: [u32; 2], usage: u32) -> Create {
+fn sized(made: &'static Quality, name: &str, size: [u32; 2], usage: u32) -> Create {
     let buffer: &Buffer = made.buffer(name).expect("a buffer of every quality");
     let mut create = buffer.create(size);
     if let Made::Buffer(decl) = &mut create.made {

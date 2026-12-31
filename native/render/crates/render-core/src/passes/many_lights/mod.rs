@@ -47,7 +47,7 @@ use super::scene::{bytes_of, OwnTargets};
 use super::CoreFrame;
 use crate::gpu::Label;
 use crate::graph::spec::{ChainArgs, ChainRoom, ChainRun, ChainSpec, Link, PassSpec, Repeat};
-use crate::graph::{self, names, GraphState, PassId, PassKind, PassWork};
+use crate::graph::{self, PassId, PassKind, PassWork};
 use crate::kernels::lights as kernels;
 use crate::kernels::lights::layout;
 use crate::pipeline::keys;
@@ -268,8 +268,9 @@ impl ManyLights {
 
     /// Declares the read of the main view's counts, where none is on its way.
     fn count(&mut self, setup: &mut Setup<'_>) {
+        let table = setup.frame.scene.views();
         // SAFETY: read between the plan that published the table and the frame's last pass; nothing writes it.
-        let flags = unsafe { setup.frame.scene.views().column(View::flags) };
+        let flags = unsafe { table.column(View::flags) };
         let rows = usize::from(setup.frame.settings.view_count).min(flags.len());
         let main = crate::lod::main_view(&flags[..rows]);
         let of = |view: &&Lit| Some(view.row) == main;
@@ -374,7 +375,7 @@ impl ManyLights {
                 let _ = volume.execute(&chains::volume(at == 1, None), run, frame);
             }
         }
-        let Some(plan) = &self.plan else {
+        let Some(plan) = self.plan else {
             return if self.choose.refusal().is_some() {
                 self.choose.execute(&chains::choose(None), run, frame)
             } else {
