@@ -485,6 +485,25 @@ describe("the core frame's light rows (task F4)", () => {
     expect([1, 2, 3].map((x) => at(x).flags & LIGHT_FLAGS.ENABLED)).toEqual([0, 0, 0]);
   });
 
+  it("writes how strongly each light lights volumetric fog, never below 0, and rewrites the row it changes on", async () => {
+    const world = World.require();
+    light("sun", { type: "directional", volumetricIntensity: 0.25 }, [1, 0, 0]);
+    const lamp = light("lamp", { type: "point", intensity: 3, volumetricIntensity: 2.5 }, [2, 0, 0]);
+    light("spot", { type: "spot" }, [3, 0, 0]);
+    light("below", { type: "point", volumetricIntensity: -4 }, [4, 0, 0]);
+    const s = await start(world);
+    await settle(s, world);
+    const fog = (x: number): number => context.host.table(LIGHT).volumetric[liveRows().find((r) => r.position[0] === x)!.row]!;
+    // the light's own number, 1 when it says none: its intensity is not in it (`babylon/fog.ts` 221, 234)
+    expect([1, 2, 3, 4].map(fog)).toEqual([0.25, 2.5, 1, 0]);
+    const writes = countWrites();
+    lamp.light.volumetricIntensity = 0;
+    frames(s, world, 1);
+    expect([writes.count(), fog(2)]).toEqual([1, 0]);
+    frames(s, world, 2);
+    expect(writes.count()).toBe(1);
+  });
+
   it("follows the render origin: a rebase gives the position again, relative to the new origin", async () => {
     const world = World.require();
     light("far", { type: "point", range: 3 }, [3000, 1, 0]);

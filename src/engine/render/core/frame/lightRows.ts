@@ -37,6 +37,8 @@
  *   a directional light's `shadowArea`, the filter it asks for, the emitter's size, the method; the map size and the
  *   cascade count stay 0 (the tier's: the component has none of its own). The tier's own shadow values go to the frame's
  *   settings in `prepare` (`tierShadows`).
+ * - how strongly it lights volumetric fog: `volumetricIntensity`, never below 0 (`babylon/fog.ts`, 221 and 234; the fog
+ *   multiplies it by the intensity);
  * - its `importance`: its brightness (intensity in the shader's scale times the colour's luminance), the order a view
  *   keeps its non-clustered lights in.
  *
@@ -427,6 +429,7 @@ class LightRows implements RowWriter {
       const table = host.table(LIGHT);
       if (reach <= 0) table.positionRange[at * 4 + 3] = 0;
       if (kind !== LIGHT_KIND_AMBIENT) this.shadowColumns(table, at, l, kind);
+      table.volumetric[at] = Math.max(0, l.volumetricIntensity);
       if (kind === LIGHT_KIND_AREA || cookie !== 0) this.shapeColumns(table, at, l, kind, matrix, o);
       m.row = at;
       m.version = l._version;
