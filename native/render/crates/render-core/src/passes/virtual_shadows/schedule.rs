@@ -60,8 +60,9 @@ pub struct Input<'a> {
     pub casters: &'a Casters,
     /// Every page is drawn again: the frame before's flags never reached the kernels.
     pub missed: bool,
-    /// The lights that have no map but these in this frame ([`super::Served::lights`]): each keeps its maps, and its slots.
-    pub served: &'a [u32],
+    /// The lights that have maps here whether a view sees them or not, and keep their slots for this frame if nearer ones
+    /// come: those with no map of their own ([`super::Served::lights`]), and those that are to have none.
+    pub kept: &'a [u32],
     /// A view has all its slots, not the first half of them alone ([`super::Served::wide`]).
     pub wide: bool,
 }
@@ -141,22 +142,18 @@ impl Schedule {
         self.seen = input.views.len();
         let most = if input.wide { SLOTS } else { NARROW };
         for (kept, view) in self.views.iter_mut().zip(input.views) {
-            kept.slots.update(input.lights, &view.eye(), input.served, most);
+            kept.slots.update(input.lights, &view.eye(), input.kept, most);
         }
         self.locals.shift([0, 1, 2].map(|axis| input.origin[axis] - self.origin[axis]));
         self.origin = input.origin;
         self.locals.begin();
         let of = |id: u32| input.lights.iter().find(|light| light.id == id);
-        // the lights with no other map first, then what the views see, then as many as could be in a view's slots at once:
-        // what a view turns to has its pages before it is looked at
+        // the lights with no other map first, then what the views see
         let slots = self.views[..self.seen].iter().flat_map(|kept| kept.slots.slots().iter().flatten());
-        for id in input.served.iter().copied().chain(slots.map(|slot| slot.light)) {
+        for id in input.kept.iter().copied().chain(slots.map(|slot| slot.light)) {
             if let Some(light) = of(id) {
                 self.locals.give(light);
             }
-        }
-        if input.lights.len() <= SLOTS {
-            input.lights.iter().for_each(|light| self.locals.give(light));
         }
         self.locals.end();
 

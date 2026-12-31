@@ -313,9 +313,9 @@ impl ViewSlots {
         Some(at.is_some_and(|at| self.leaving & 1 << at == 0))
     }
 
-    /// The slots of the frame's `lights` seen from `eye`, of the first `most`. A light of `served` that would lose its slot
+    /// The slots of the frame's `lights` seen from `eye`, of the first `most`. A light of `kept` that would lose its slot
     /// has it for this frame still: it has no other map.
-    pub fn update(&mut self, lights: &[Light], eye: &Eye, served: &[u32], most: usize) {
+    pub fn update(&mut self, lights: &[Light], eye: &Eye, kept: &[u32], most: usize) {
         self.candidates.clear();
         for (at, light) in lights.iter().enumerate().take(self.candidates.capacity()) {
             if light.in_line == InLine::Never {
@@ -331,7 +331,7 @@ impl ViewSlots {
             let key = if light.in_line == InLine::First { -1.0 / (1.0 + distance) } else { distance };
             self.candidates.push(Candidate { at: at as u32, id: light.id, distance, key, seen });
         }
-        self.take(served, most.min(SLOTS));
+        self.take(kept, most.min(SLOTS));
         for (slot, held) in self.slots.iter_mut().zip(&self.held) {
             let of = |id: &u32| self.candidates.iter().find(|candidate| candidate.id == *id);
             *slot = held.as_ref().and_then(of).map(|candidate| {
@@ -348,7 +348,7 @@ impl ViewSlots {
     }
 
     /// Gives the slots to the candidates: who holds one keeps it while near enough, the first in line take the free ones.
-    fn take(&mut self, served: &[u32], most: usize) {
+    fn take(&mut self, kept: &[u32], most: usize) {
         let (first, count) = nearest(&self.candidates, most);
         let last = (count == most).then(|| self.candidates[first[count - 1] as usize]);
         self.leaving = 0;
@@ -362,7 +362,7 @@ impl ViewSlots {
             if stays && at < most {
                 continue;
             }
-            if at < most && candidate.is_some_and(|candidate| served.contains(&candidate.id)) {
+            if at < most && candidate.is_some_and(|candidate| kept.contains(&candidate.id)) {
                 self.leaving |= 1 << at;
             } else {
                 *held = None;

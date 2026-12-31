@@ -1382,18 +1382,25 @@ fn a_skin_the_virtual_shadow_maps_pages_draw_is_deformed_and_drawn_by_a_table_of
         world.note();
         world.scene.device.inner.take_log()
     };
-    let mut log = paged(&mut world);
-    for _ in 0..4 * WARM {
-        log = paged(&mut world);
-    }
     let posed = |world: &World, log: &DrawLog, label: &str| {
         let pass = log.passes.iter().filter(|pass| pass.label == label);
         pass.flat_map(|pass| pass.draws.iter()).filter(|draw| world.module_has(draw, "skin_firsts")).count()
     };
-    // beside the cascades' and the local maps', each by a table of its own
-    assert_eq!(world.kind().caster_bases().count(), 3);
-    assert_eq!([CASCADE, PAGES].map(|label| posed(&world, &log, label) > 0), [true, true]);
-    // far past the cascades, the local lights and the view: the pages' list alone has it deformed
+    // until the lights read the pages: beside the cascades' and the local maps', each by a table of its own
+    let mut beside = 0;
+    let mut log = paged(&mut world);
+    for _ in 0..4 * WARM {
+        if [CASCADE, PAGES].map(|label| posed(&world, &log, label) > 0) == [true, true] {
+            beside += 1;
+            assert_eq!(world.kind().caster_bases().count(), 3);
+        }
+        log = paged(&mut world);
+    }
+    assert!(beside > 0);
+    // and then in theirs alone
+    assert_eq!(world.kind().caster_bases().count(), 1);
+    assert_eq!([CASCADE, PAGES].map(|label| posed(&world, &log, label) > 0), [false, true]);
+    // far past the local lights and the view: the pages' list alone has it deformed
     world.scene.host.views[0].planes[..4].copy_from_slice(&[-1.0, 0.0, 0.0, 100.0]);
     world.scene.begin();
     world.write(1, Drawable::world.index(), drawable, at_x(900.0), common::group("TRANSFORM"));

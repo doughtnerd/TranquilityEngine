@@ -467,6 +467,16 @@ impl VirtualShadows {
             self.schedule.reset(settings, number);
         }
         let sun = self.light(frame.frame);
+        // As many lights as a view has slots all have their pages, seen or not: what a view turns to has them before it is
+        // looked at. Of more, those that have no map of their own.
+        let mut every = [0; locals::SLOTS];
+        let kept = match every.get_mut(..self.lights.len()) {
+            Some(every) => {
+                every.iter_mut().zip(&self.lights).for_each(|(id, light)| *id = light.id);
+                &*every
+            }
+            None => frame.frame.served.lights(),
+        };
         self.schedule.update(&Input {
             settings,
             sun,
@@ -476,7 +486,7 @@ impl VirtualShadows {
             shadow_distance: f64::from(frame.frame.settings.shadow_distance),
             casters: &self.casters.casters,
             missed: !new && !self.ran_before,
-            served: frame.frame.served.lights(),
+            kept,
             wide: frame.frame.served.wide(),
         });
         let params = bytes_of(self.schedule.param_words(self.views.len()));
