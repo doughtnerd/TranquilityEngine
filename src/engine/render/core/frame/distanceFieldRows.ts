@@ -151,6 +151,9 @@ export class FieldRows {
   private readonly pending: Row[] = [];
   /** The meshes whose twin loads, or whose voxels the core has not taken. */
   private readonly waiting: FieldMesh[] = [];
+  /** The rows made, and the most the core was asked room for. */
+  private made = 0;
+  private room = 0;
   private loads = -1;
   /** {@link MeshFieldBytes.lost} as the voxels were last sent. */
   private lost = 0;
@@ -249,10 +252,11 @@ export class FieldRows {
     this.terrains.clear();
     this.meshes.clear();
     this.looks.length = this.pending.length = this.waiting.length = 0;
+    this.made = 0;
   }
 
   prepare(capacities: FrameCapacities): void {
-    capacities.fieldInstances = Math.max(capacities.fieldInstances ?? 0, this.drawables.size + this.terrains.size);
+    this.room = capacities.fieldInstances = Math.max(capacities.fieldInstances ?? 0, this.drawables.size + this.terrains.size);
   }
 
   /** The meshes that wait, the rows that changed, and those whose colours did. */
@@ -269,7 +273,9 @@ export class FieldRows {
     for (let i = 0; i < pending.length; i++) {
       const row = pending[i]!;
       if (row.gone) continue;
-      if (row.handle === 0 && (row.handle = this.host.alloc(FIELD_INSTANCE.id)) === 0) pending[kept++] = row;
+      // (a drawable made in this frame came after its room was asked for: its row is made in the next)
+      if (row.handle === 0 && this.made < this.room && (row.handle = this.host.alloc(FIELD_INSTANCE.id)) !== 0) this.made++;
+      if (row.handle === 0) pending[kept++] = row;
       else {
         this.writeRow(row);
         row.queued = false;
@@ -407,7 +413,9 @@ export class FieldRows {
   private free(row: Row): void {
     row.gone = true;
     if (row.look !== null) this.leave(row, row.look);
-    if (row.handle !== 0) this.host.free(FIELD_INSTANCE.id, row.handle);
+    if (row.handle === 0) return;
+    this.host.free(FIELD_INSTANCE.id, row.handle);
+    this.made--;
   }
 }
 

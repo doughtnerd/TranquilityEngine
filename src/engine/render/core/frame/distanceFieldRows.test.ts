@@ -59,6 +59,8 @@ let offs: (() => void)[] = [];
 let tier = "";
 /** What the test's writer does in its next `sync`, and the frame's records as the writers left them. */
 let work: (() => void) | null = null;
+/** The same of its `write`, where the World's rows make their drawables. */
+let late: (() => void) | null = null;
 let records: DataView | null = null;
 /** The blocks the core was sent, and whether it takes them. */
 let sent: Uint8Array[] = [];
@@ -82,6 +84,10 @@ beforeEach(async () => {
         sync() {
           work?.();
           work = null;
+        },
+        write() {
+          late?.();
+          late = null;
         },
       };
     }),
@@ -112,7 +118,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  work = null;
+  work = late = null;
   surface.dispose();
   for (const off of offs) off();
   Graphics._apply(tier);
@@ -267,6 +273,18 @@ describe("distanceFieldRows (CM4 task D8c1)", () => {
     for (let i = 0; i < 3; i++) frame();
     expect(sent.length).toBe(2);
     expect(sent[1]).toEqual(block);
+  });
+
+  it("makes the row of a drawable made in the frame in the next, and asks the core for none it has no room for", () => {
+    let a!: ReturnType<typeof rowsFor>;
+    const mesh = quads(1);
+    frame(() => void (a = rowsFor()));
+    const refused = host.diagnostics().createRefused;
+    late = () => rows.hold(a.drawable, a.mesh, mesh, "builtin:cube", a.materials, true);
+    frame();
+    expect([field().length, host.diagnostics().createRefused]).toEqual([0, refused]);
+    frame();
+    expect([field().length, host.diagnostics().createRefused]).toEqual([1, refused]);
   });
 
   it("counts what draws a mesh with no field, whose shape is none", () => {
