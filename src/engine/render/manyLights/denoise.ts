@@ -7,25 +7,40 @@
  * (ADR 0685: last frame's pixel is `pixel + velocity × size`) and read bilinearly from last frame's history, each of the
  * 4 taps kept only where last frame's surface there agrees (`mlHistoryTapValid`: the view depth expected through last
  * frame's camera, `PARAMS.PREVIOUS_CLIP`'s w, within 5 %, and world normals within 25°); no valid tap, or a cut, resets
- * it (`HISTORY_RESETS`). The history is clamped to the 3 × 3 neighbourhood's mean ± γσ in YCoCg (Karis, "High Quality
- * Temporal Supersampling", SIGGRAPH 2014; Salvi's variance clipping, GDC 2016) and blended by `1 / length`; its length
- * grows to 32 frames, shorter where the pixel's samples came off the visible list (`mlHistoryLength`: low confidence,
- * new lights, react faster). A pixel with no agreeing sample (confidence −1) keeps its history unclamped. Specular is
- * filtered demodulated (divided by the environment BRDF's approximation, Karis' "Physically Based Shading on Mobile",
- * 2014, `mlEnvBrdf`), so the clamp isn't fooled by the surface's own specular colour.
+ * it (`HISTORY_RESETS`). The history is clamped to its neighbourhood in YCoCg (Karis, "High Quality Temporal
+ * Supersampling", SIGGRAPH 2014; Salvi's variance clipping, GDC 2016) and blended by `1 / length`; its length grows to
+ * 32 frames, shorter where the pixel's samples came off the visible list (`mlHistoryLength`: low confidence, new lights,
+ * react faster). A pixel with no agreeing sample (confidence −1) keeps its history unclamped. Specular is filtered
+ * demodulated (divided by the environment BRDF's approximation, Karis' "Physically Based Shading on Mobile", 2014,
+ * `mlEnvBrdf`), so the clamp isn't fooled by the surface's own specular colour.
  *
- * **Spatial** (`spatial`): where the history is young (under 4 frames) or its 3 × 3 luminance varies by more than a
- * quarter of its mean, `taps` (8, 8, 12 by tier) Vogel-disc taps, rotated per pixel and frame, shrinking as the history
- * grows, with SVGF's edge-stopping weights (depth plane, normal, luminance: Schied et al., "Spatiotemporal
- * Variance-Guided Filtering", HPG 2017); elsewhere the history passes through. It remodulates specular and writes
- * `diffuse` (rgb, the shadow ratio in alpha) and `specular` (rgb), both `rgba16float` storage textures.
+ * **The clamp must not move a still picture's history** (K107), or the picture settles off the lights' sum, by the same
+ * amount at the same pixels every time. Two things keep it from that:
+ * - *The neighbourhood* is 13 pixels of the 5 × 5 around the pixel (every other one, as a chequerboard: neighbours share
+ *   sample pixels, so the ones between say little more), on the pixel's own surface (`mlHistoryTapValid`): a thin or
+ *   bordering surface is not clamped to the light of the one behind it.
+ * - *The clamp's reach* (`mlClampExtent`) is γσ of those pixels, for the light's change across them, and past that what
+ *   the pixel's own noise explains of their mean. The noise (`mlNoiseStep`) is the running deviation of the frame's
+ *   lighting from the history, kept with the history; a frame's neighbourhood alone can't say it, as samples that all
+ *   missed one light agree with each other.
+ * What lies past that reach is a change of the light: the history is clamped, and shortened by how far it lay outside.
+ * The 5 × 5, the moments kept over time and the shortening are the talk's (p. 34–35).
+ *
+ * **Spatial** (`spatial`): where the history is young (under 4 frames) or its 3 × 3 luminance's variance is over a
+ * quarter of its squared mean (it deviates by half the mean), `taps` (8, 8, 12 by tier) Vogel-disc taps, rotated per
+ * pixel and frame, shrinking as the history grows, with SVGF's edge-stopping weights (depth plane, normal, luminance:
+ * Schied et al., "Spatiotemporal Variance-Guided Filtering", HPG 2017); elsewhere the history passes through. It
+ * remodulates specular and writes `diffuse` (rgb, the shadow ratio in alpha) and `specular` (rgb), both `rgba16float`
+ * storage textures.
  *
  * **Histories**: colour (`vec4u`: half-float diffuse, demodulated specular, ratio and length) and geometry (`vec2u`:
- * view depth, octahedral world normal), each twice, swapped every frame. Rows are this frame's width (last frame's in
- * `PARAMS.PREVIOUS_SIZE`).
+ * half-float view depth, diffuse's and specular's noise, and the world normal, octahedral in 2 × 8 bits), each twice,
+ * swapped every frame. Rows are this frame's width (last frame's in `PARAMS.PREVIOUS_SIZE`).
  *
  * **Bindings** (group 0): params, raw, colour history in and out, geometry history in and out, counters, the depth,
  * normal, reflectivity and velocity textures, then the two output textures.
+ *
+ * References: Narkowicz and Costa, "MegaLights", SIGGRAPH 2025 Advances, p. 33–39 (ideas only).
  */
 import type { GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
@@ -37,6 +52,16 @@ import { manyLightsMathWgsl, SURFACE_WGSL } from "./sampling";
 export const MAX_HISTORY = 32;
 /** The shortest history a pixel whose samples all came off the list keeps. */
 export const MIN_HISTORY = 8;
+/** The history a change of the light past the clamp's whole reach leaves. */
+export const CHANGED_HISTORY = 4;
+/**
+ * How far the mean of `n` neighbours may lie from a still pixel's history, in deviations of the pixel's noise times √n:
+ * 1.5 deviations for a whole neighbourhood of 13. The neighbours share samples, so this is far more than their mean's
+ * standard error, and less than a change worth following. The price is lag where the noise is nearly the light itself (a
+ * penumbra): there a change hides in the noise and fades with the 32 frames' average. A shorter reach follows it sooner
+ * and brings the pattern back (at 3.6, two runs' errors correlate by 0.33 in place of 0.23; at 1.8, by 0.56).
+ */
+export const NOISE_REACH = 5.4;
 /** Bytes a pixel's colour and geometry history take (each held twice). */
 export const HISTORY_BYTES = 16;
 export const GEOMETRY_BYTES = 8;
@@ -44,6 +69,10 @@ export const GEOMETRY_BYTES = 8;
 export const DENOISE_MATH = shaderSource(/* KSL */ `
 CONST(KF, ML_MAX_HISTORY) = ${MAX_HISTORY.toFixed(1)};
 CONST(KF, ML_MIN_HISTORY) = ${MIN_HISTORY.toFixed(1)};
+CONST(KF, ML_CHANGED_HISTORY) = ${CHANGED_HISTORY.toFixed(1)};
+CONST(KF, ML_NOISE_REACH) = ${NOISE_REACH.toFixed(1)};
+CONST(KF, ML_HALF_ROUNDING) = 0.002;
+CONST(KF, ML_FARTHEST) = 65000.0;
 
 FN(KV3, mlToYCoCg, KV3 c) {
   return KV3(c.x * 0.25 + c.y * 0.5 + c.z * 0.25, c.x * 0.5 - c.z * 0.5, c.x * -0.25 + c.y * 0.5 - c.z * 0.25);
@@ -53,19 +82,35 @@ FN(KV3, mlFromYCoCg, KV3 c) {
   return KV3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
 }
 
-FN(KV3, mlClampHistory, KV3 history, KV3 mean, KV3 sigma, KF gamma) {
-  VAR(KV3, h) = mlToYCoCg(history);
-  VAR(KV3, lo) = mean - sigma * gamma;
-  VAR(KV3, hi) = mean + sigma * gamma;
-  return max(mlFromYCoCg(clamp(h, lo, hi)), KV3(0.0));
+FN(KV3, mlClampExtent, KV3 mean, KV3 sigma, KF gamma, KF noise, KF taps) {
+  VAR(KF, chance) = noise * ML_NOISE_REACH / sqrt(max(taps, 1.0));
+  return sigma * gamma + KV3(chance + mean.x * ML_HALF_ROUNDING + 1e-6);
 }
 
-FN(KF, mlHistoryLength, KF previous, KF confidence, KB valid) {
+FN(KV3, mlClampHistory, KV3 history, KV3 mean, KV3 extent) {
+  return max(mlFromYCoCg(clamp(mlToYCoCg(history), mean - extent, mean + extent)), KV3(0.0));
+}
+
+FN(KF, mlClampDistance, KV3 history, KV3 clamped, KV3 extent) {
+  VAR(KV3, d) = abs(mlToYCoCg(history) - mlToYCoCg(clamped)) / extent;
+  return max(d.x, max(d.y, d.z));
+}
+
+FN(KF, mlHistoryLength, KF previous, KF confidence, KB valid, KF distance) {
   if (!valid) {
     return 1.0;
   }
   VAR(KF, most) = ML_MIN_HISTORY + (ML_MAX_HISTORY - ML_MIN_HISTORY) * clamp(confidence, 0.0, 1.0);
-  return min(previous + 1.0, max(most, 1.0));
+  VAR(KF, unchanged) = ML_CHANGED_HISTORY + (ML_MAX_HISTORY - ML_CHANGED_HISTORY) * (1.0 - clamp(distance, 0.0, 1.0));
+  return clamp(previous + 1.0, 1.0, min(most, unchanged));
+}
+
+FN(KF, mlNoiseStep, KF noise, KV3 sigma, KV3 history, KV3 current, KF alpha) {
+  if (alpha >= 1.0) {
+    return length(sigma);
+  }
+  VAR(KV3, d) = mlToYCoCg(current) - mlToYCoCg(history);
+  return sqrt((1.0 - alpha) * (noise * noise + alpha * dot(d, d)));
 }
 
 FN(KB, mlHistoryTapValid, KF expectedDepth, KF storedDepth, KV3 normal, KV3 storedNormal) {
@@ -191,6 +236,30 @@ fn packLighting(l: MlLighting) -> vec4u {
   return vec4u(pack2x16float(d.xy), pack2x16float(vec2f(d.z, s.x)), pack2x16float(s.yz), pack2x16float(vec2f(l.ratio, l.extra)));
 }
 
+/** A pixel's geometry history: its view depth, the noise of diffuse and specular (\`mlNoiseStep\`) and its world normal. */
+struct MlGeometry {
+  depth: f32,
+  diffuseNoise: f32,
+  specularNoise: f32,
+  normal: vec3f,
+}
+
+fn packGeometry(g: MlGeometry) -> vec2u {
+  let v = min(vec3f(g.depth, g.diffuseNoise, g.specularNoise), vec3f(ML_FARTHEST));
+  return vec2u(pack2x16float(v.xy), pack2x16float(vec2f(v.z, 0.0)) | pack4x8snorm(vec4f(0.0, 0.0, mlOctEncode(g.normal))));
+}
+
+fn unpackGeometry(v: vec2u) -> MlGeometry {
+  let a = unpack2x16float(v.x);
+  return MlGeometry(a.x, a.y, unpack2x16float(v.y & 0xffffu).x, mlOctDecode(unpack4x8snorm(v.y).zw));
+}
+
+/** Whether pixel \`q\` shows the surface \`s\`. */
+fn sameSurface(q: vec2i, s: MlSurface) -> bool {
+  let n = textureLoad(normalTex, q, 0).xyz;
+  return mlHistoryTapValid(s.depth, textureLoad(depthTex, q, 0).r, s.normal, n / max(length(n), 1e-6));
+}
+
 fn envOf(s: MlSurface) -> vec3f {
   return mlEnvBrdf(s.f0, s.f90, clamp(dot(s.normal, s.view), 0.0, 1.0), s.roughness);
 }
@@ -218,20 +287,21 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   var current = unpackLighting(raw[i]);
   current.specular = current.specular / env;
 
-  // The 3 × 3 neighbourhood's mean and deviation in YCoCg (specular demodulated by this pixel's BRDF).
+  // The neighbourhood's mean and deviation in YCoCg, over every other pixel of 5 × 5 on this pixel's surface (specular
+  // demodulated by this pixel's BRDF).
   var m1d = vec3f(0.0);
   var m2d = vec3f(0.0);
   var m1s = vec3f(0.0);
   var m2s = vec3f(0.0);
   var count = 0.0;
-  for (var dy = -1; dy <= 1; dy = dy + 1) {
-    for (var dx = -1; dx <= 1; dx = dx + 1) {
+  for (var dy = -2; dy <= 2; dy = dy + 1) {
+    for (var dx = (dy & 1) - 2; dx <= 2; dx = dx + 2) {
       let q = vec2i(px) + vec2i(dx, dy);
       if (q.x < 0 || q.y < 0 || q.x >= i32(w) || q.y >= i32(h)) {
         continue;
       }
       let l = unpackLighting(raw[u32(q.y) * w + u32(q.x)]);
-      if (l.extra < 0.0) {
+      if (l.extra < 0.0 || !sameSurface(q, s)) {
         continue;
       }
       let d = mlToYCoCg(l.diffuse);
@@ -252,7 +322,7 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   // Last frame's history at the reprojected pixel, its taps kept where its surface agrees.
   let nw = worldNormal(s.normal);
   let clip = params.previousClip * (params.inverseView * vec4f(s.position, 1.0));
-  let expected = clip.w;
+  let expected = min(clip.w, ML_FARTHEST);
   let velocity = textureLoad(velocityTex, vec2i(px), 0).xy;
   let at = vec2f(px) + velocity * params.size;
   let base = floor(at);
@@ -260,6 +330,8 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   let pw = u32(params.previousSize.x);
   let ph = u32(params.previousSize.y);
   var history = MlLighting(vec3f(0.0), vec3f(0.0), 0.0, 0.0);
+  var diffuseNoise = 0.0;
+  var specularNoise = 0.0;
   var total = 0.0;
   if ((params.flags & ML_VIEW_CUT) == 0u) {
     for (var t = 0u; t < 4u; t = t + 1u) {
@@ -268,8 +340,8 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
         continue;
       }
       let k = u32(q.y) * pw + u32(q.x);
-      let g = geometryIn[k];
-      if (!mlHistoryTapValid(expected, bitcast<f32>(g.x), nw, mlOctDecode(unpack2x16snorm(g.y)))) {
+      let g = unpackGeometry(geometryIn[k]);
+      if (!mlHistoryTapValid(expected, g.depth, nw, g.normal)) {
         continue;
       }
       var b = fr.x;
@@ -286,6 +358,8 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
       history.specular = history.specular + l.specular * b;
       history.ratio = history.ratio + l.ratio * b;
       history.extra = history.extra + l.extra * b;
+      diffuseNoise = diffuseNoise + g.diffuseNoise * b;
+      specularNoise = specularNoise + g.specularNoise * b;
       total = total + b;
     }
   }
@@ -296,6 +370,8 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
     history.specular = history.specular * inverse;
     history.ratio = history.ratio * inverse;
     history.extra = history.extra * inverse;
+    diffuseNoise = diffuseNoise * inverse;
+    specularNoise = specularNoise * inverse;
   } else {
     atomicAdd(&counters.historyResets, 1u);
   }
@@ -308,15 +384,22 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
       out = MlLighting(vec3f(0.0), vec3f(0.0), 1.0, 0.0);
     }
   } else {
-    let len = mlHistoryLength(history.extra, current.extra, valid);
-    let alpha = 1.0 / len;
     let gamma = 1.0 + current.extra;
-    let hd = mlClampHistory(history.diffuse, meanD, sigmaD, gamma);
-    let hs = mlClampHistory(history.specular, meanS, sigmaS, gamma);
-    out = MlLighting(mix(hd, current.diffuse, alpha), mix(hs, current.specular, alpha), mix(history.ratio, current.ratio, alpha), len);
+    let extentD = mlClampExtent(meanD, sigmaD, gamma, diffuseNoise, count);
+    let extentS = mlClampExtent(meanS, sigmaS, gamma, specularNoise, count);
+    let hd = mlClampHistory(history.diffuse, meanD, extentD);
+    let hs = mlClampHistory(history.specular, meanS, extentS);
+    // Each signal blends by its own change; the length kept is the longer, so a change of one doesn't unsettle the other.
+    let lengthD = mlHistoryLength(history.extra, current.extra, valid, mlClampDistance(history.diffuse, hd, extentD));
+    let lengthS = mlHistoryLength(history.extra, current.extra, valid, mlClampDistance(history.specular, hs, extentS));
+    let alphaD = 1.0 / lengthD;
+    let alphaS = 1.0 / lengthS;
+    diffuseNoise = mlNoiseStep(diffuseNoise, sigmaD, hd, current.diffuse, alphaD);
+    specularNoise = mlNoiseStep(specularNoise, sigmaS, hs, current.specular, alphaS);
+    out = MlLighting(mix(hd, current.diffuse, alphaD), mix(hs, current.specular, alphaS), mix(history.ratio, current.ratio, alphaD), max(lengthD, lengthS));
   }
   historyOut[i] = packLighting(out);
-  geometryOut[i] = vec2u(bitcast<u32>(s.depth), pack2x16snorm(mlOctEncode(nw)));
+  geometryOut[i] = packGeometry(MlGeometry(s.depth, diffuseNoise, specularNoise, nw));
 }
 
 @compute @workgroup_size(${WORKGROUP})
@@ -369,9 +452,9 @@ fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) g
         continue;
       }
       let k = u32(q.y) * w + u32(q.x);
-      let g = geometryOut[k];
+      let g = unpackGeometry(geometryOut[k]);
       let l = unpackLighting(historyOut[k]);
-      let wt = mlSpatialWeight(s.depth, bitcast<f32>(g.x), nw, mlOctDecode(unpack2x16snorm(g.y)), lum, mlLuminance(l.diffuse + l.specular), sigma);
+      let wt = mlSpatialWeight(s.depth, g.depth, nw, g.normal, lum, mlLuminance(l.diffuse + l.specular), sigma);
       sum.diffuse = sum.diffuse + l.diffuse * wt;
       sum.specular = sum.specular + l.specular * wt;
       sum.ratio = sum.ratio + l.ratio * wt;

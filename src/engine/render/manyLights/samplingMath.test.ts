@@ -27,10 +27,15 @@ function reservoir(weights: readonly number[], u: number, first = 0): { pick: nu
 }
 
 describe("importance (ADR 0783 §3)", () => {
-  it("is 1 at the threshold and one more per doubling", () => {
-    expect(importance(0.01, 0.01)).toBeCloseTo(1, 12);
-    expect(importance(0.02, 0.01)).toBeCloseTo(2, 12);
-    expect(importance(0.08, 0.01)).toBeCloseTo(4, 12);
+  it("is the talk's log2(luminance + 1): in proportion to a dim light, compressing a strong one", () => {
+    expect(importance(1, 0.01)).toBeCloseTo(1, 12);
+    expect(importance(7, 0.01)).toBeCloseTo(3, 12);
+    expect(importance(0.02, 0.01) / importance(0.01, 0.01)).toBeCloseTo(2, 1);
+    expect(importance(1023, 0.01) / importance(1, 0.01)).toBeCloseTo(10, 12);
+  });
+  it("does not depend on the threshold, which only drops", () => {
+    expect(importance(0.5, 0.001)).toBe(importance(0.5, 0.1));
+    expect(importance(0.01, 0.01)).toBeGreaterThan(0);
   });
   it("drops a light under the threshold, and one that adds nothing", () => {
     expect(importance(0.0099, 0.01)).toBe(0);

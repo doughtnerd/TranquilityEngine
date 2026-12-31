@@ -2860,3 +2860,8 @@ their own entries above.
   the block's top back edge, on `GIGather` and Ultra; the room's corners; a moving camera; `tracedReflections` off and on again.
   - `giProbeIrradiance` reads up to 56 more storage words a lookup. To be timed with the rest.
   - Left as it is: ADR 0784 gives adaptive probes to `high` alone; `medium` would need them to have a real probe at every edge.
+- **K107 merged (2026-12-31): the speckle on `gi3d`'s walls.** Two faults of the many lights' kernels, in the core as in Babylon: a light's
+  weight misread from the talk (thirty times the variance), and a history clamp that a still picture did not stay inside. The
+  still picture is a test now, in TypeScript and on the kernel's own WGSL. The price is lag in penumbrae (`NOISE_REACH` in
+  `manyLights/denoise.ts` says what a shorter one costs). On the laptop: the walls with many lights on, off and on again; thin things
+  before a bright wall; a light switched off and one that moves.
