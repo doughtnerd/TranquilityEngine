@@ -71,6 +71,8 @@ struct Camera {
     flat: bool,
     /// Whether there is something behind the World for the fog to cover.
     covers: bool,
+    /// What the fog over what is behind the World is worth in the scene's units.
+    sky: f64,
 }
 
 impl Camera {
@@ -116,7 +118,7 @@ impl Camera {
         let [left, top, width, height] = RECT;
         out.extend(floats(&[2.0 / width, -1.0 / height, -1.0 - 2.0 * left / width, 0.5 + top / height]));
         let [scale, bias] = self.lens();
-        out.extend(floats(&[scale, bias, f64::from(u8::from(self.covers)), 0.0]));
+        out.extend(floats(&[scale, bias, f64::from(u8::from(self.covers)), self.sky]));
         assert_eq!(out.len() * 4, OVER_BYTES);
         out
     }
@@ -130,7 +132,7 @@ impl Camera {
     }
 }
 
-const CAMERA: Camera = Camera { eye: [3.0, 8.0, -2.0], forward: [0.3, -0.25, 1.0], flat: false, covers: true };
+const CAMERA: Camera = Camera { eye: [3.0, 8.0, -2.0], forward: [0.3, -0.25, 1.0], flat: false, covers: true, sky: 1.0 };
 
 /// The fog pass's module, over `camera` and `row`; no froxels.
 fn over(camera: &Camera, row: &LightingRow) -> Evaluator {
@@ -314,6 +316,12 @@ fn the_distance_fog_is_on_its_modes_curve_and_lies_behind_the_froxels_whole() {
         near(&fog_at(&mut module, &camera, pixel, Some(depth)), &want, 1e-3, 0.1, &format!("linear, {depth} m"));
     }
     near(&fog_at(&mut module, &camera, pixel, None), &of(colour, 0.7), 1e-5, 0.1, "the sky");
+    // over a sky in the sun's own units an unlit colour is worth that much more light, and hides as much; a surface's stays
+    let bright = Camera { sky: 50.0, ..camera };
+    let mut module = over(&bright, &row);
+    let [r, g, b, clear] = of(colour, 0.7);
+    near(&fog_at(&mut module, &bright, pixel, None), &[50.0 * r, 50.0 * g, 50.0 * b, clear], 1e-3, 0.1, "a sky in the sun's units");
+    near(&fog_at(&mut module, &bright, pixel, Some(400.0)), &of(colour, 0.0), 1e-3, 0.1, "a surface before it");
     // Froxels in front hold none of it: it is over the whole way behind them.
     row.counts[0] |= flag::FROXELS;
     row.froxels = [0.5, 0.1, 30.0, 16.0];

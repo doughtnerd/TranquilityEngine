@@ -10,7 +10,7 @@
 //! [`VIEWS`] views. The kernel modules' ([`crate::kernels`]) resources have their room here too: the pools' slots, the
 //! graph's resources and [`POOL_TEXTURES`] are held to what the generated tables say the four make.
 
-use render_abi::{CloudValues, GlobalIllumination, Probe, SkyValues, VirtualShadows};
+use render_abi::{GlobalIllumination, Probe, VirtualShadows};
 
 use crate::passes::captures;
 use crate::passes::scene::MAX_OWN;
@@ -38,13 +38,9 @@ const fn views(passes: usize, each: usize, asked: fn(&FrameContext) -> bool) -> 
 /// them, and its shadow maps meet a graph with less room than the deferral left them.
 const VIEWS: usize = 4;
 
-const TO_COME: [Module; 7] = [
+const TO_COME: [Module; 5] = [
     // D9b, the light atlas: the cookies and profiles that changed
     module(1, |frame| frame.settings.cookie_atlas_size != 0),
-    // D12b, the sky and the clouds: the tables, a face baked, the march, its blend, the clouds' shadow, the sky
-    module(6, |frame| frame.records.has::<SkyValues>() || frame.records.has::<CloudValues>()),
-    // D12b, the fog over the opaque surfaces, with the reflections before it (R165)
-    module(2, |frame| frame.settings.fog_mode != 0),
     // D13c, the planar mirrors: one a frame, its geometry and its light in a target set of its own, its copy
     module(4, |frame| frame.scene.rows(Probe::DESC.id) != 0),
     // D8b2 and D8b3, the virtual shadow maps. A frame: the casters' rows and what moved, the pools' first clear. A view:

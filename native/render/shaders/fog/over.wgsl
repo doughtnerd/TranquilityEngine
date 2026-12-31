@@ -23,7 +23,8 @@ struct View {
     // perspective view and as it is in an orthographic one.
     place: vec4f,
     // The projection's two numbers that make a view depth of the depth buffer's. z: 1 where there is something behind
-    // the World for the fog to cover (the sky, or a background), 0 where the picture is left clear.
+    // the World for the fog to cover (the sky, or a background), 0 where the picture is left clear; w: what the World's fog
+    // is multiplied by there (a sky in physical units has a fog of its own units over it: ADR 0725).
     lens: vec4f,
 }
 
@@ -56,7 +57,8 @@ fn fog_at(pixel: vec2f, depth: f32) -> vec4f {
         let deep = FOG_SKY_DISTANCE / select(sqrt(1.0 + dot(across, across)), 1.0, flat);
         let place = vec3f(across * select(deep, 1.0, flat), deep);
         let way = fog_way((view.world * vec4f(place, 1.0)).xyz, deep, view.eye.xyz, forward);
-        return fog_before(froxels_before(pixel, deep), fog_before(volumes_over(way), sky_over(way)));
+        let sky = sky_over(way) * vec4f(vec3f(view.lens.w), 1.0);
+        return fog_before(froxels_before(pixel, deep), fog_before(volumes_over(way), sky));
     }
     let deep = select(view.lens.y / (depth - view.lens.x), (depth - view.lens.y) / view.lens.x, flat);
     let place = vec3f(across * select(deep, 1.0, flat), deep);

@@ -18,7 +18,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use render_abi::tables::{fog_flags, pass_name};
-use render_abi::{Capacities, FogVolume, Status, View};
+use render_abi::{Capacities, FogVolume, FrameSettings, Status, View};
 use render_device::{
     buffer_usage, shader_stage, BindGroupLayoutDesc, BindGroupLayoutEntry, BindGroupLayoutId, BindingType, Blend,
     BlendFactor, ColorLoad, ColorTarget, CullMode, Device, DeviceError, DeviceResult, FrontFace, PassCommand,
@@ -105,15 +105,14 @@ impl Default for FogState {
 }
 
 /// Whether the World's `Fog` is any that is seen: at a distance, by height, over the sky, in froxels.
-fn of_the_world(frame: &FrameContext) -> bool {
-    let settings = &frame.settings;
+pub(super) fn of_the_world(settings: &FrameSettings) -> bool {
     let sky = settings.fog_flags & fog_flags::AFFECTS_SKYBOX != 0 && settings.fog_distance[3] > 0.0;
     settings.fog_mode != 0 || settings.fog_flags & (fog_flags::HEIGHT | fog_flags::VOLUMETRIC) != 0 || sky
 }
 
 /// The graph passes [`setup`] declares at most in a frame with `sets` own target sets.
 pub(super) fn passes_wanted(frame: &FrameContext, sets: usize) -> usize {
-    if of_the_world(frame) || frame.scene.rows(FogVolume::DESC.id) != 0 {
+    if of_the_world(&frame.settings) || frame.scene.rows(FogVolume::DESC.id) != 0 {
         2 + sets
     } else {
         0
@@ -140,13 +139,14 @@ pub(super) fn reserve(state: &mut FogState, capacities: &Capacities) -> Status {
 }
 
 /// Declares the pass of each target set with a view (`views`, in the scene pass's order, drawing where `targets` says)
-/// that has fog, and asks for its pipeline. `sky` says of a view, by its row, whether a sky is drawn behind its World.
+/// that has fog, and asks for its pipeline. `sky`: what the World's fog is multiplied by over what the sky's passes draw
+/// behind the World (`super::sky::SkyState::fog_scale`), 0 where they draw nothing.
 /// After the lights' rows are written and everything that lights a surface is declared. Allocates nothing.
 pub(super) fn setup(
     state: &mut FogState,
     views: &[ViewDraws],
     targets: &OwnTargets,
-    sky: impl Fn(u32) -> bool,
+    sky: f32,
     graph: &mut GraphState,
     frame: &FrameContext,
     pipelines: &mut Pipelines,
@@ -156,7 +156,7 @@ pub(super) fn setup(
     state.slot = NO_SLOT;
     state.views.clear();
     state.blocks.clear();
-    let world = of_the_world(frame);
+    let world = of_the_world(&frame.settings);
     let table = frame.scene.views();
     // SAFETY: read between the plan that published the tables and the frame's last pass; nothing writes them.
     let (clears, backdrops) = unsafe { (table.column(View::clear), table.column(View::backdrop)) };
@@ -177,7 +177,9 @@ pub(super) fn setup(
             }
         };
         let filled = clears[row][3] >= 0.5 && backdrops[row][3] < 0.5;
-        block(&mut state.blocks, &words(&Lens::of(frame, row), rect, filled || sky(view.view)));
+        let behind = if super::sky::has_behind(targets, set, clears[row]) { sky } else { 0.0 };
+        let covers = [f32::from(u8::from(filled || behind > 0.0)), if behind > 0.0 { behind } else { 1.0 }];
+        block(&mut state.blocks, &words(&Lens::of(frame, row), rect, covers));
         state.views.push(Fogged { at, set, rect });
     }
     if state.views.is_empty() {
@@ -207,9 +209,9 @@ pub(super) fn setup(
     }
 }
 
-/// A view's block (`View` of `shaders/fog/over.wgsl`): how `lens` sees `rect`, and whether the fog `covers` what is
-/// behind everything.
-fn words(lens: &Lens, rect: [u32; 4], covers: bool) -> [u32; WORDS] {
+/// A view's block (`View` of `shaders/fog/over.wgsl`): how `lens` sees `rect`, whether the fog `covers` what is
+/// behind everything, and what its light is multiplied by there.
+fn words(lens: &Lens, rect: [u32; 4], covers: [f32; 2]) -> [u32; WORDS] {
     let one = |yes: bool| f32::from(u8::from(yes));
     let world = lens.world();
     let p = &lens.projection;
@@ -219,7 +221,7 @@ fn words(lens: &Lens, rect: [u32; 4], covers: bool) -> [u32; WORDS] {
         &world,
         &[world[12], world[13], world[14], one(lens.is_orthographic())],
         &lens.place(rect),
-        &[p[10], p[14], one(covers), 0.0],
+        &[p[10], p[14], covers[0], covers[1]],
     ];
     for (out, value) in out.iter_mut().zip(parts.into_iter().flatten()) {
         *out = value.to_bits();

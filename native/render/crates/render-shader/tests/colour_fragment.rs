@@ -28,6 +28,7 @@ use render_shader::key::ShaderKey;
 use render_shader::kind::Hooks;
 use render_shader::lighting::{
     bind, flag, pack_shadows, LightingRow, ShadowLightInputs, ShadowsInputs, Sun, SHADOWS_BYTES, SUNS,
+    table,
 };
 
 const GOLDEN: &str = include_str!("colour_fragment.txt");
@@ -41,7 +42,14 @@ fn hashed(words: &[u32]) -> f32 {
 /// What a texture answers: from everything asked of it. Within [0.25, 0.75): a normal map's normal is never zero, and
 /// a blocker search finds texels on both sides of a depth in the middle.
 fn texel(read: &Read) -> [u32; 4] {
-    let mut asked = vec![read.group, read.binding, read.layer.unwrap_or(99), read.level.unwrap_or(99)];
+    // (the BRDF table was level 0 of a texture of its own when the colours were kept)
+    let level = if (read.group, read.binding) == (3, bind::LUTS) {
+        assert_eq!(read.level, Some((table::BRDF as f32).to_bits()));
+        Some(0)
+    } else {
+        read.level
+    };
+    let mut asked = vec![read.group, read.binding, read.layer.unwrap_or(99), level.unwrap_or(99)];
     asked.push(read.compared.unwrap_or(99));
     asked.extend(&read.at);
     core::array::from_fn(|channel| {

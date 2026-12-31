@@ -97,6 +97,8 @@ enum Of {
     /// The image's handle, the host's version of its texels, and its view's generation (another device's texture of
     /// the same handle has another).
     Image(u32, u32, u32),
+    /// The World's sky, by its bake's version and its cube's generation.
+    Sky(u32, u32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -111,6 +113,16 @@ struct Shown {
     last_level: u32,
 }
 
+/// The light of the World's sky (`crate::passes::sky`), which bakes and keeps it: shown as it is, in the World's own
+/// directions, for the sky's hold the Environment's rotation.
+#[derive(Clone, Copy, Debug)]
+pub struct Baked {
+    /// The filtered cube, its harmonics, the exponent of its side and the bake's version; none before a first.
+    pub shown: Option<(PooledTexture, Harmonics, u32, u32)>,
+    /// The bake that the World's light stays that of; 0: it is about to change.
+    pub settled: u32,
+}
+
 /// The environment across frames.
 #[derive(Debug, Default)]
 pub struct EnvironmentState {
@@ -121,6 +133,8 @@ pub struct EnvironmentState {
     /// What the device refused to make, the studio room and a map: not asked for again on this device.
     refused: [Option<Of>; 2],
     settled: u32,
+    /// The environment is the World's sky: `settled` is of its bakes.
+    of_sky: bool,
 }
 
 impl EnvironmentState {
@@ -130,7 +144,8 @@ impl EnvironmentState {
     pub fn sky(&self, inputs: &EnvironmentInputs) -> Option<Sky> {
         let shown = self.shown.as_ref()?;
         let share = if shown.of == Of::Studio { studio::INTENSITY } else { 1.0 };
-        let (sine, cosine) = libm::sincosf(inputs.rotation);
+        let rotation = if matches!(shown.of, Of::Sky(..)) { 0.0 } else { inputs.rotation };
+        let (sine, cosine) = libm::sincosf(rotation);
         Some(Sky {
             cube: (shown.view, shown.generation),
             light: EnvironmentLight {
@@ -141,10 +156,11 @@ impl EnvironmentState {
         })
     }
 
-    /// The light is the map's, not the studio's: a skybox is drawn of it alone (`environment_flags::SKYBOX`), and so
-    /// not while a first map is filtered.
-    pub fn of_map(&self) -> bool {
-        self.shown.as_ref().is_some_and(|shown| shown.of != Of::Studio)
+    /// The side and the last level of the cube while the light is an image's, not the studio's: a skybox is drawn of it
+    /// alone (`environment_flags::SKYBOX`), and so not while a first map is filtered.
+    pub fn of_map(&self) -> Option<[f32; 2]> {
+        let shown = self.shown.filter(|shown| matches!(shown.of, Of::Image(..)))?;
+        Some([shown.side, shown.last_level].map(|v| v as f32))
     }
 
     /// The version of the last image that was shown, or refused for good, on this device; 0: none.
@@ -168,10 +184,11 @@ impl EnvironmentState {
 
 /// Moves the environment `inputs` ask for along: once a frame, after the texture table's answers
 /// ([`GpuContext::texture_answers`]) and before any pass binds what [`EnvironmentState::sky`] says. What the device
-/// refuses is said under its label, once; the light that was shown stays.
+/// refuses is said under its label, once; the light that was shown stays. `baked`: the World's sky is its environment.
 pub fn prepare<D: Device>(
     state: &mut EnvironmentState,
     inputs: &EnvironmentInputs,
+    baked: Option<&Baked>,
     gpu: &mut GpuContext,
     device: &mut D,
 ) {
@@ -182,6 +199,29 @@ pub fn prepare<D: Device>(
         state.job = None;
         state.refused = [None; 2];
         state.settled = 0;
+    }
+    if state.of_sky != baked.is_some() {
+        state.of_sky = baked.is_some();
+        state.settled = 0;
+    }
+    if let Some(baked) = baked {
+        state.drop_job(gpu);
+        state.settled = baked.settled;
+        let shown = baked.shown.map(|(cube, harmonics, side, version)| Shown {
+            of: Of::Sky(version, cube.generation),
+            view: cube.view,
+            generation: cube.generation,
+            made: None,
+            harmonics,
+            side: 1 << side,
+            last_level: side,
+        });
+        // (a cube of the table's may be gone; one made here lights the World until the sky does)
+        let stays = shown.is_none() && state.shown.is_some_and(|shown| shown.made.is_some());
+        if !stays && state.shown.map(|shown| shown.of) != shown.map(|shown| shown.of) {
+            state.show(gpu, shown);
+        }
+        return;
     }
     if inputs.image == 0 && !inputs.studio {
         state.show(gpu, None);

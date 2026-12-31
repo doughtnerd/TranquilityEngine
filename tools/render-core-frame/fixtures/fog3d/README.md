@@ -47,7 +47,8 @@ opaque surfaces' fog into one pass after the reflections, which must not show he
 
 Babylon's PBR shader raises the fog factor to the power 2.2. The engine makes up for it in exponential fog
 (`babylon/fog.ts`), and not in linear fog: the linear station's blocks are foggier on Babylon's side than `near` and `far`
-say. The tests work with the fields' own meaning. Which one the core draws is task D12b's to say.
+say. The tests work with the fields' own meaning. The core draws
+Babylon's curve, the one today's Worlds were made with (`shaders/lighting/fog.wgsl`).
 
 **Not verified without a GPU:** the pictures; that the script's change arrives in the frame a station is captured in (it
 runs in the first frame after the camera turns, and the harness waits longer than that).

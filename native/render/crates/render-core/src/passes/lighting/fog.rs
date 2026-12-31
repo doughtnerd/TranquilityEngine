@@ -33,6 +33,16 @@ pub(super) fn pack(row: &mut LightingRow, fog: &FogValues, settings: &FrameSetti
     }
 }
 
+/// The light a lit fog has with `row`, taken over every direction alike: `fog_radiance` of `lighting/fog.wgsl` in the mean.
+pub(super) fn light(row: &LightingRow) -> [f32; 3] {
+    let environment = if row.counts[0] & flag::ENVIRONMENT != 0 { row.environment.turn[2] } else { 0.0 };
+    core::array::from_fn(|c| {
+        let suns: f32 = row.suns[..row.counts[1] as usize].iter().map(|sun| sun.radiance[c]).sum();
+        let around = row.environment.harmonics[0][c].max(0.0) * environment;
+        row.ambient_radiance[c] + around + suns / (4.0 * core::f32::consts::PI)
+    })
+}
+
 /// Writes what a view has of its own into its `row`: whether it is orthographic, and the fog volumes that the light
 /// stage chose for it, their records put into `records`.
 pub(super) fn pack_view(row: &mut LightingRow, view: u32, frame: &FrameContext, records: &mut Captures) {

@@ -135,32 +135,32 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     Graphics._configure(defaultGraphics());
   });
 
-  it("says fog of whatever holds one, and fog graphs only where volumetric fog runs", () => {
+  it("says fog graphs only where volumetric fog runs, and nothing of a fog the core makes itself", () => {
     const said = (): string[] => {
       const warnings = new WorldWarnings();
       new WorldScan(warnings).sync(World.require());
-      return warnings.saidKeys().filter((key) => key === "fog" || key === "fogGraphs");
+      return warnings.saidKeys().filter((key) => key.startsWith("fog"));
     };
     Graphics._apply("High");
     const fog = GameObject.create("fog").addBehavior(Fog, { mode: "none" } as never) as unknown as Fog;
     expect(said()).toEqual([]);
     for (const values of [{ mode: "linear" }, { heightFog: true }, { volumetric: true }] as Partial<Fog>[]) {
       Object.assign(fog, { mode: "none", heightFog: false, volumetric: false }, values);
-      expect(said(), JSON.stringify(values)).toEqual(["fog"]);
+      expect(said(), JSON.stringify(values)).toEqual([]);
     }
     fog.material = "mist.mat.json";
-    expect(said()).toEqual(["fog", "fogGraphs"]);
+    expect(said()).toEqual(["fogGraphs"]);
     Graphics._apply("Low"); // no volumetric fog: nothing would run the graph
     expect(said()).toEqual([]);
     fog.enabled = false;
     const volume = GameObject.create("volume").addBehavior(FogVolume, { material: "smoke.mat.json" } as never) as unknown as FogVolume;
-    expect(said()).toEqual(["fog"]);
-    volume.volumetricOnly = true;
     expect(said()).toEqual([]);
     Graphics._apply("High");
     fog.enabled = true;
     fog.material = "";
-    expect(said()).toEqual(["fog", "fogGraphs"]);
+    expect(said()).toEqual(["fogGraphs"]);
+    volume.enabled = false;
+    expect(said()).toEqual([]);
   });
 
   it("allocates nothing in a steady scan of a World whose things were said", async () => {
@@ -169,7 +169,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     add("sun", Light as never, { type: "directional", castShadows: true });
     add("lamp", Light as never, { type: "point" });
     add("environment", Environment as never, { map: "studio.env" });
-    add("fog", Fog as never, { mode: "linear" });
+    add("fog", Fog as never, { volumetric: true, material: "mist.mat.json" });
     add("flare", LensFlare as never);
     const camera = GameObject.create("camera");
     camera.addBehavior(Camera, { projection: "perspective" } as never);
@@ -178,7 +178,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     const warnings = new WorldWarnings();
     const scan = new WorldScan(warnings);
     for (let i = 0; i < SCAN_EVERY * 20; i++) scan.sync(world);
-    expect(warnings.saidKeys()).toEqual(expect.arrayContaining(["skybox", "fog", "lensFlares", "post"]));
+    expect(warnings.saidKeys()).toEqual(expect.arrayContaining(["fogGraphs", "lensFlares", "post"]));
     // The scan goes on (not every key it can say is said), so every 30th sync below is a whole scan.
     expect(warnings.saidKeys().length).toBeLessThan(26);
     const sampled = await steadyAllocations(/render\/(core\/frame\/(worldScan|cannotDraw)|postEffects)\.ts/, () => scan.sync(world), { frames: SCAN_EVERY * 200, tries: 40 });
@@ -277,36 +277,14 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     afterEach(() => Material._resetShared());
 
     describe("the environment, whose light the core draws (task D13a)", () => {
-      it("says nothing of the studio room or a map's light, and the skybox once, of the first active Environment's map alone", () => {
+      it("says nothing of the studio room, of a map's light and skybox, nor of a sky", () => {
         Graphics._apply("Low");
         cube();
-        expect(scanOnce().saidKeys()).toEqual([]);
         const env = GameObject.create("environment").addBehavior(Environment, { map: "" } as never) as Environment;
-        const second = GameObject.create("second").addBehavior(Environment, { map: "other.hdr" } as never) as Environment;
-        for (const [map, skybox] of [["", true], ["room.hdr", false], ["a.sky.json", true]] as const) {
-          Object.assign(env, { map, skybox });
+        for (const map of ["", "room.hdr", "a.sky.json"]) {
+          Object.assign(env, { map, skybox: true });
           expect(scanOnce().saidKeys(), map).toEqual([]);
         }
-        Object.assign(env, { map: "asset:room.hdr", skybox: true });
-        expect(scanOnce(SCAN_EVERY * 3).saidKeys()).toEqual(["skybox"]);
-        expect(lines("skybox")).toEqual(["[myco] the core frame does not draw the environment map behind the World (its skybox; its light is drawn) yet (task D12b); drawn without it."]);
-        env.enabled = false;
-        expect(scanOnce().hasSaid("skybox")).toBe(true); // the second's now
-        second.skybox = false;
-        expect(scanOnce().hasSaid("skybox")).toBe(false);
-      });
-
-      it("says a skybox turned on after the first scan within the scan's period", () => {
-        Graphics._apply("Low");
-        const env = GameObject.create("environment").addBehavior(Environment, { map: "room.hdr", skybox: false } as never) as Environment;
-        const warnings = new WorldWarnings();
-        const scan = new WorldScan(warnings);
-        scan.sync(World.require());
-        env.skybox = true;
-        for (let i = 1; i < SCAN_EVERY; i++) scan.sync(World.require());
-        expect(warnings.hasSaid("skybox")).toBe(false); // between scans
-        scan.sync(World.require());
-        expect(warnings.hasSaid("skybox")).toBe(true);
       });
     });
 

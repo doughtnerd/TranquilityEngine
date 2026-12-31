@@ -1,7 +1,7 @@
 /**
  * @internal The World's scan for what the core frame cannot draw yet (ADR 0834 decision 2; `core-frame.md` §2; task F2):
  * the things a World holds that no render feature owns (the engine's own components: lights and their shadows, the
- * environment, fog, probes, lens flares, post-processing, cameras drawing into textures), how Babylon's path
+ * fog, probes, lens flares, post-processing, cameras drawing into textures), how Babylon's path
  * lights what the core does not, what a
  * drawn renderer asks for that the World's rows do not read (vertex colours, material overrides and variants), and the
  * passes the quality tier and the main view's post-processing ask for. Each one found is said once through the surface's
@@ -24,13 +24,12 @@
 import type { QualityTier } from "../../../core/graphics";
 import type { World } from "../../../core/World";
 import { Camera } from "../../camera";
-import { Environment, Fog, FogVolume, LensFlare, Light, ParticleSystem, PlanarReflectionProbe, PostProcessing } from "../../components";
+import { Fog, FogVolume, LensFlare, Light, ParticleSystem, PlanarReflectionProbe, PostProcessing } from "../../components";
 import { FILM_GRAIN_DEFAULT_INTENSITY } from "../../filmGrain";
 import { Graphics } from "../../Graphics";
 import { addPlannedPasses, clearPlannedPasses, noPlannedPasses, type PostSettings } from "../../postEffects";
 import { LightProbeVolume } from "../../probeVolume/LightProbeVolume";
 import type { ComponentClass } from "../../renderFeatures";
-import { normalizeAssetPath } from "../../../scene/assetPath";
 import { beginMeshLookups, endMeshLookups, meshesIfLoaded } from "../../../scene/models";
 import { MeshRenderer } from "../../meshRenderer";
 import { CannotDraw } from "./cannotDraw";
@@ -43,8 +42,6 @@ const KEYS = [
   "areaLights",
   "virtualShadows",
   "manyLights",
-  "skybox",
-  "fog",
   "fogGraphs",
   "probeVolumeBakes",
   "planarReflections",
@@ -62,9 +59,6 @@ const KEYS = [
   "ssgi",
   "halfResParticles",
 ] as const;
-
-/** A sky asset as the environment map: the Sky plugin's drawer draws it (the `sky` row), not the environment's decode. */
-const SKY_ASSET = /\.sky\.json$/i;
 
 /**
  * A surface's "cannot draw yet" warnings, said once for each World it draws: a {@link CannotDraw} whose said keys are
@@ -147,18 +141,7 @@ export class WorldScan {
   }
 
   private environment(world: World): void {
-    const envs = world._componentsOfType(Environment);
-    let first: Environment | null = null;
-    for (let i = 0; i < envs.length; i++) {
-      const env = envs[i]!;
-      if (!env.isActiveAndEnabled) continue;
-      first = env;
-      break;
-    }
-    // As `render/babylon/environmentRig.ts` (`BabylonEnvironment.sync`): the World's one Environment is its first active,
-    // whose map is drawn behind the World where it asks for it (a `*.sky.json` is the sky row's).
-    if (first !== null && first.skybox && normalizeAssetPath(first.map) !== "" && !SKY_ASSET.test(first.map)) this.say("skybox");
-    this.fog(world);
+    this.fogGraphs(world);
     this.volumes(world);
     if (any(world, PlanarReflectionProbe) && Graphics.tier.planarReflections > 0) this.say("planarReflections");
     if (any(world, LensFlare)) this.say("lensFlares");
@@ -175,23 +158,17 @@ export class WorldScan {
   }
 
   /**
-   * Any fog, which no pass puts over the World's surfaces and sky yet (task D12b's; the volumetric fog's froxels are
-   * filled and wait for it: task D12a), and the fog graphs a volumetric fog is asked to be made by, for which the
-   * built-in fog stands. As `fogRows.ts`: the World's one Fog is its first active.
+   * The fog graphs a volumetric fog is asked to be made by, for which the built-in fog stands (the fog itself is drawn:
+   * tasks D12a and D12b). As `fogRows.ts`: the World's one Fog is its first active.
    */
-  private fog(world: World): void {
+  private fogGraphs(world: World): void {
+    if (Graphics.tier.volumetricFog === "off") return;
     const fogs = world._componentsOfType(Fog), volumes = world._componentsOfType(FogVolume);
     let fog: Fog | null = null;
     for (let i = 0; i < fogs.length && fog === null; i++) if (fogs[i]!.isActiveAndEnabled) fog = fogs[i]!;
-    const volumetric = fog !== null && fog.volumetric && Graphics.tier.volumetricFog !== "off";
-    if (fog !== null && (fog.mode !== "none" || fog.heightFog || volumetric)) this.say("fog");
-    if (volumetric && fog!.material !== "") this.say("fogGraphs");
-    for (let i = 0; i < volumes.length; i++) {
-      const volume = volumes[i]!;
-      if (!volume.isActiveAndEnabled || (volume.volumetricOnly && !volumetric)) continue;
-      this.say("fog");
-      if (volumetric && volume.material !== "") this.say("fogGraphs");
-    }
+    if (fog === null || !fog.volumetric) return;
+    if (fog.material !== "") return this.say("fogGraphs");
+    for (let i = 0; i < volumes.length; i++) if (volumes[i]!.isActiveAndEnabled && volumes[i]!.material !== "") return this.say("fogGraphs");
   }
 
   /**
