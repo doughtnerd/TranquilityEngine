@@ -153,6 +153,8 @@ export interface WarmWait extends CoreFramePart {
   loadReadiness(world: World, report: CoreReadinessReport, deadlineAt: number): Promise<void>;
   activationReadiness(world: World, deadlineAt: number): Promise<void>;
   settingsReadiness(world: World, deadlineAt: number): Promise<void> | null;
+  /** The surface drew a frame: what the core has in the making gets further. */
+  drew?(): void;
 }
 
 /**

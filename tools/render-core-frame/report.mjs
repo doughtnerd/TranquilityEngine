@@ -41,6 +41,9 @@ export function floorsNotNearZero(rows) {
   return rows.filter((r) => [r.floor.within, r.floor.across].some((f) => f && !floorNearZero(f))).map((r) => `${r.station}/${r.set} cam${r.camera}.${r.target}`);
 }
 
+/** One load's pipelines in words (page.mjs `installPipelineLog`). */
+export const pipelineText = (p) => `${p.asked} pipelines asked for, ${(p.ms / 1000).toFixed(1)} s with some being made${p.slowest.length ? `; the slowest: ${p.slowest.map((s) => `${s.label || "unnamed"} ${s.ms} ms`).join(", ")}` : ""}`;
+
 /** The report's text (`run`: the record run.mjs writes as report.json). */
 export function reportText(run) {
   const lines = [
@@ -59,6 +62,7 @@ export function reportText(run) {
     lines.push(p.checked ? `the scene reference proven on the cascades and plain map (both renderers equal to the scene there): ${p.proven ? "yes" : `NO: ${p.babylonOff} of Babylon's layer captures and ${p.coreOff} of the core's are off the scene`}` : p.setAside ? `the scene reference proven on the cascades and plain map: not checked: Babylon is not the reference on any of the ${p.setAside} cascade and plain row(s) of this run (the table above), so no row has two renderers to agree; the reference stands on the design check above and on its own tests (reference/*.test.mjs), and the core's layers are judged against it` : "the scene reference proven on the cascades and plain map: not checked (no such layer was captured)");
   }
   for (const a of run.arms) if (a.warnings) lines.push(`[myco] warnings, ${a.arm === "core" ? "the core's" : "Babylon's"} side: ${a.warnings.length ? a.warnings.map((w) => `"${w.text}" (${w.count}x, load ${w.loads.join(", ")})`).join("; ") : "none"}`);
+  for (const a of run.arms) for (const p of a.pipelines ?? []) lines.push(`${a.arm === "core" ? "the core" : "Babylon"} load ${p.load}: ${pipelineText(p)}`);
   if (run.recompared) lines.push(`compared again ${run.recompared.when} from the kept captures of ${run.recompared.from} (--compare), under the current rules`);
   lines.push("");
   const held = run.heldDifferences ?? [];

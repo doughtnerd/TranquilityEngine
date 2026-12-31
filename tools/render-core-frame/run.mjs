@@ -29,11 +29,11 @@ import { decodeTexels, encodeTargetFile, targetFileName } from "./babylon/lib.mj
 import { configureEngine, installTargetCapture } from "./babylon/page.mjs";
 import { installCoreCapture } from "./core/page.mjs";
 import { DEFAULT_SETS, SETS, coreSetWords, coreViews, heldDifferences, keepsTarget } from "./compare.mjs";
-import { holdStation, installFrameSwitch } from "./page.mjs";
+import { holdStation, installFrameSwitch, installPipelineLog, pipelinesQuiet } from "./page.mjs";
 import { HARNESS_FADE_TIER, HARNESS_FADE_TIER_VALUES, HARNESS_PLAIN_TIER, HARNESS_PLAIN_TIER_VALUES, HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
 import { kindProblems } from "./kinds/lib.mjs";
 import { kindSession, phaseCapture } from "./kinds/steps.mjs";
-import { floorsNotNearZero, reportText } from "./report.mjs";
+import { floorsNotNearZero, pipelineText, reportText } from "./report.mjs";
 import { compareCaptures, pruneTargets, recompareRun, relativeFiles } from "./results.mjs";
 import { referenceProblems } from "./reference/rows.mjs";
 import { loadScene } from "./reference/scene.mjs";
@@ -416,6 +416,18 @@ async function captureSequence(page, o, at, station, setName) {
   return records;
 }
 
+/** The animation frames without a pipeline to make after which a scene's are taken as made (the core asks two a frame). */
+const QUIET_FRAMES = 30;
+
+/**
+ * Waits until the page has every pipeline it asked for: until then a draw shows its fallback or is left out, which is
+ * no picture to compare (a browser started anew has nothing cached: over 10 s for a fixture's colour variants). Adds a
+ * note to `late` when some are still to come at the run's timeout.
+ */
+async function pipelinesMade(page, o, late, what) {
+  await page.waitForFunction(pipelinesQuiet, QUIET_FRAMES, { timeout: o.timeout * 1000 }).catch(() => late.push(`${what}: pipelines were still being made after ${o.timeout} s: its captures show fallbacks`));
+}
+
 /** One page load of one arm: served, switched, warmed, then each set and station's captures. */
 async function load(browser, url, o, at, facts) {
   const [width, height] = o.size.split("x").map(Number);
@@ -451,6 +463,7 @@ async function load(browser, url, o, at, facts) {
       }
     });
     await page.addInitScript({ content: `${call(installFrameSwitch, "globalThis", JSON.stringify(at.arm === "core"))};` });
+    await page.addInitScript({ content: `${call(installPipelineLog, "globalThis")};` });
     await page.addInitScript({ content: `${call(at.arm === "core" ? installCoreCapture : installTargetCapture, "globalThis")};` });
     if (withShadows) await page.addInitScript({ content: `${call(installShadowCapture, "globalThis", JSON.stringify(at.arm))};` });
     if (withShadows) await page.addInitScript({ content: `${call(installFrameLog, "globalThis")};` });
@@ -474,6 +487,7 @@ async function load(browser, url, o, at, facts) {
     if (!facts.held) await page.evaluate(() => void (globalThis.__myco.Time.timeScale = 0));
     await kinds.settle(page, "warm"); // the kind idle (kinds/<fixture>.mjs `idle`): streamed, spawned, levels chosen
     const records = [];
+    const late = [];
     const arm = { arm: at.arm, quality: null, switches: null, qualities: {} };
     for (const setName of o.sets) {
       // The harness tier for every set but the shadow sets: the shadows set runs on the shadow tier, the plain set on the plain tier (a tier the page already runs is not set again).
@@ -486,6 +500,7 @@ async function load(browser, url, o, at, facts) {
         await page.evaluate(engineCall(holdStation, station));
         await presented(page, o.hold);
         await kinds.settle(page, `${setName} ${station.name}`);
+        await pipelinesMade(page, o, late, `${setName} ${station.name}`);
         for (let c = 0; c < o.captures; c++) {
           if (c > 0) await presented(page, o.between);
           records.push(await capture(page, o, { ...at, capture: c }, station, setName));
@@ -507,9 +522,13 @@ async function load(browser, url, o, at, facts) {
         if (faded) records.push(faded);
       }
     }
+    const { asked, slowest, ms } = await page.evaluate(() => globalThis.__mycoHarnessPipelines);
+    const pipelines = { load: at.load, asked, ms: Math.round(ms), slowest };
+    console.log(`${PREFIX} ${at.arm} load ${at.load + 1}: ${pipelineText(pipelines)}`);
+    if (late.length) records[0]?.notes.push(...late.map((e) => `${at.arm} load ${at.load}: ${e}`));
     if (errors.length) records[0]?.notes.push(...errors.map((e) => `${at.arm} load ${at.load}: ${e}`));
     if (!facts.browserVersion) facts.browserVersion = browser.version();
-    return { records, arm, kinds: kinds.record, warnings: [...warnings].map(([text, count]) => ({ text, count })) };
+    return { records, arm, pipelines, kinds: kinds.record, warnings: [...warnings].map(([text, count]) => ({ text, count })) };
   } finally {
     await context.close();
   }
@@ -606,10 +625,11 @@ export async function main(argv) {
   try {
     for (const at of loadOrder(o.arms, o.loads)) {
       try {
-        const { records, arm, warnings, kinds: seen } = await load(browser, `${server.url}index.html`, o, at, facts);
+        const { records, arm, warnings, pipelines, kinds: seen } = await load(browser, `${server.url}index.html`, o, at, facts);
         captures.push(...records);
         for (const k of ["waits", "fades", "stations"]) kinds[k].push(...seen[k]);
-        const a = arms.get(at.arm) ?? { arm: at.arm, loads: 0, quality: arm.quality, qualities: arm.qualities, switches: arm.switches, warnings: [] };
+        const a = arms.get(at.arm) ?? { arm: at.arm, loads: 0, quality: arm.quality, qualities: arm.qualities, switches: arm.switches, warnings: [], pipelines: [] };
+        a.pipelines.push({ ...pipelines, load: at.load + 1 });
         for (const w of warnings) {
           const seen = a.warnings.find((x) => x.text === w.text);
           if (seen) Object.assign(seen, { count: seen.count + w.count, loads: [...seen.loads, at.load] });

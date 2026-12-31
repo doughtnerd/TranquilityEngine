@@ -1,6 +1,7 @@
 // The core frame's warm-up wait (task C4b) through the interface the core surface calls (`WarmWait`, `hooks.ts`), over
-// a stand-in for the core host's two calls: `warmRequest` takes the keys at an address of its memory and
-// `warmProgress` writes the four words the core's `warm_progress` writes (asked, ready, failed, drained). The core's
+// a stand-in for the core host's calls: `warmRequest` takes the keys at an address of its memory, `warmProgress` writes the
+// four words the core's `warm_progress` writes (asked, ready, failed, drained) and `diagnostics` has the pipelines'
+// counts. The core's
 // own side (the manager's pacing, the drain) is `render-core`'s `tests/pipeline_warm.rs`.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pipelineTierKey } from "../../../core/graphics";
@@ -18,6 +19,9 @@ interface CoreWarm {
   ready: number;
   failed: number;
   drained: boolean;
+  /** Pipelines the World's own draws asked for, and those of them made: the warm-up asked for none of these. */
+  drawn: number;
+  drawnMade: number;
   /** What `warm_progress` answers; anything but OK writes nothing. */
   status: number;
   /** `warm_progress` throws (a disposed core). */
@@ -25,11 +29,12 @@ interface CoreWarm {
 }
 
 function stand(initial: Partial<CoreWarm> = {}, lit?: () => boolean) {
-  const core: CoreWarm = { asked: 0, ready: 0, failed: 0, drained: false, status: STATUS_OK, ...initial };
+  const core: CoreWarm = { asked: 0, ready: 0, failed: 0, drained: false, drawn: 0, drawnMade: 0, status: STATUS_OK, ...initial };
   const words = new Uint32Array(1024);
   const requests: number[][] = [];
   let reads = 0;
   const host = {
+    diagnostics: () => ({ pipelinesDone: core.ready + core.drawnMade, pipelinesFailed: core.failed, pipelinesPending: core.asked + core.drawn - core.ready - core.failed - core.drawnMade }),
     memory: { call: { args_ptr: () => AT }, sync() {}, u32: words },
     warmRequest(at: number, n: number): number {
       requests.push([...words.subarray(at >>> 2, (at >>> 2) + n)]);
@@ -170,6 +175,44 @@ describe("the core frame's warm-up wait (C4b)", () => {
     core.drained = true;
     await vi.advanceTimersByTimeAsync(POLL);
     expect(ready.done).toBe(true);
+  });
+
+  it("a load counts the pipelines its World's draws ask for, which the warm-up never asked for (K100)", async () => {
+    const { core, wait } = made({ drawn: 4, drawnMade: 1 });
+    const reports: [string, number, number][] = [];
+    const ready = settled(wait.loadReadiness(world, (phase, done, total) => reports.push([phase, done, total]), Date.now() + 15_000));
+    for (let t = 0; t < 3; t++) {
+      await vi.advanceTimersByTimeAsync(4_000);
+      core.drawnMade++;
+      if (t === 1) core.drawn++; // a texture came: its draw asks for another
+    }
+    expect(ready.done).toBe(false);
+    core.drawnMade++;
+    core.drained = true;
+    await vi.advanceTimersByTimeAsync(POLL);
+    expect(ready.done).toBe(true);
+    expect(reports).toEqual([
+      ["shaders", 0, 3],
+      ["shaders", 1, 3],
+      ["shaders", 2, 4],
+      ["shaders", 4, 4],
+      ["frame", 1, 1],
+    ]);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it("one pipeline that takes the browser over 5 s holds a load that goes on drawing, and not one that stopped", async () => {
+    const drawing = made({ drawn: 1 }), stopped = made({ drawn: 1 });
+    const slow = settled(drawing.wait.loadReadiness(world, () => {}, Date.now() + 15_000));
+    const still = settled(stopped.wait.loadReadiness(world, () => {}, Date.now() + 15_000));
+    for (let t = 0; t < 22; t++) {
+      drawing.wait.drew?.();
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect([slow.done, still.done]).toEqual([false, true]);
+    Object.assign(drawing.core, { drawnMade: 1, drained: true });
+    await vi.advanceTimersByTimeAsync(POLL);
+    expect(slow.done).toBe(true);
   });
 
   it("never rejects: a core that cannot answer has nothing to wait for", async () => {
