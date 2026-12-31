@@ -6,8 +6,9 @@
 // The coarse pages of every map are always there, so the walk ends in one. A tap past a page's edge takes the page's last
 // texel: the page beside it stands anywhere in the pool.
 //
-// WHILE THE ROW SAYS `LIGHTING_PAGES` the pools stand at the bindings of the cascades and of the spot lights' maps, an array
-// of one layer each: `shadow_cascades` is the still casters' pages, `spot_shadows` the pages with the movers in them.
+// `pool_depth(composed, texel)` IS THE INCLUDER'S: the depth at a texel of the pages with the movers in them (`composed`), or
+// of the still casters' pages. A surface's pass has the two pools where the cascades and the spot lights' maps stand while its
+// row says `LIGHTING_PAGES` (`screen.wgsl`), for it has no texture left at WebGPU's floor; the fog has them beside those.
 
 // A light whose shadow is of the pages.
 struct PagedLight {
@@ -166,13 +167,7 @@ fn page_at(entry: u32) -> PageAt {
 // 1 where nothing nearer the light than `depth` is in texel `at` of `page`.
 fn page_lit(page: PageAt, at: vec2i, depth: f32) -> f32 {
     let texel = page.origin + clamp(at, vec2i(0), vec2i(PAGE_TEXELS - 1));
-    var held: f32;
-    if (page.composed) {
-        held = textureLoad(spot_shadows, texel, 0, 0);
-    } else {
-        held = textureLoad(shadow_cascades, texel, 0, 0);
-    }
-    return select(0.0, 1.0, depth <= held);
+    return select(0.0, 1.0, depth <= pool_depth(page.composed, texel));
 }
 
 // The bilinear compare of `depth` at `texel` of `page`, in texels from its corner.

@@ -100,8 +100,8 @@ mod what_moves;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use render_abi::tables::{light_kind, pass_name, shadow_filter, tier_flags};
-use render_abi::{Capacities, Light as LightTable, View as ViewTable, VirtualShadows as Record};
+use render_abi::tables::{light_kind, pass_name, shadow_filter, terrain_detail_flags, tier_flags};
+use render_abi::{Capacities, Light as LightTable, TerrainDetail, View as ViewTable, VirtualShadows as Record};
 use render_device::{ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId};
 
 use super::kinds::screen_pass::{geometry_views, size_of, view_of, Lens, Seen};
@@ -427,6 +427,10 @@ impl VirtualShadows {
         let [marking, pages, _] = all(settings.tier);
         if self.draws(frame.frame) {
             self.casters.say(&mut frame.frame.results);
+            if frame.frame.served.any() && details_cast(frame.frame) {
+                let words = format_args!("grass and scattered meshes of a terrain cast no shadow into the virtual shadow maps");
+                frame.frame.results.push_refused_as(Status::NotImplemented, "virtualShadows/details", 0, words);
+            }
             // what cannot be drawn yet is out of the casters before they are sent
             self.raster.prepare(frame, settings, &mut self.casters);
             let new = [casters::CASTER_ROWS, terrain::FRAME, crowds::PARAMS].map(|name| self.pages.is_new(frame.graph, name, 0));
@@ -577,6 +581,16 @@ impl VirtualShadows {
         let offered = self.schedule.readable(&self.lights);
         frame.frame.served.offer(made.0, settings, sun, offered);
     }
+}
+
+/// Whether a detail of a terrain casts, which no page holds. (Unreal draws its grass into the pages.)
+fn details_cast(frame: &FrameContext) -> bool {
+    const CASTING: u16 = terrain_detail_flags::LIVE | terrain_detail_flags::CASTS;
+    let rows = frame.scene.rows(TerrainDetail::DESC.id) as usize;
+    let table = frame.scene.terrain_details();
+    // SAFETY: as `see`'s.
+    let flags = unsafe { table.column(TerrainDetail::flags) };
+    flags.iter().take(rows).skip(1).any(|&flags| flags & CASTING == CASTING)
 }
 
 /// Whether the views of the graph's view `view` have masks this frame.

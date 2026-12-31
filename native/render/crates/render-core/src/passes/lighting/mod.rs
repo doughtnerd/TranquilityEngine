@@ -118,7 +118,7 @@ const fn source(
 }
 
 /// Every layer as a 2D array, whatever their count (the pool's whole view of a one-layer texture would be 2D).
-const LAYERS: Subresource = Subresource::layers(0, 0);
+pub(super) const LAYERS: Subresource = Subresource::layers(0, 0);
 
 /// The group's textures, by binding.
 const TEXTURES: [Source; 11] = [
@@ -190,10 +190,10 @@ const POOLS: [(u32, &str); 2] =
 /// What of the virtual shadow maps' pages a pass reads, in a frame in which a light's shadow is of them ([`made`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pages {
-    /// The pages themselves: it has no mask of them (the fog's froxels, a blended surface).
-    Always,
-    /// What the masks of its view do not hold: the pages in a view that has none (a probe's face, a mirror), and in every
-    /// view of a frame whose lights have no map of their own.
+    /// The pages through pools it binds itself, so that the lights with maps of their own keep them (the fog's froxels).
+    Apart,
+    /// What the masks of its view do not hold, in the places of the maps: the pages in a view that has no masks (a probe's
+    /// face, a mirror), and in every view of a frame whose lights have no map of their own.
     Unmasked,
 }
 
@@ -307,6 +307,11 @@ impl LightingState {
     }
 }
 
+/// The one-texel map nothing is in front of, for a binding of a shadow map that no pass made; none before [`attach`].
+pub(super) fn far(state: &LightingState) -> Option<PooledTexture> {
+    state.kept.map(|kept| kept.textures[place_of(bind::SHADOW_CASCADES)])
+}
+
 /// The place in the shared dynamic offsets (`scene::offsets`) of the row of the view at place `at` of the plan.
 pub(super) const fn offset_index(at: usize) -> u32 {
     at as u32 * ROW_OFFSETS
@@ -393,7 +398,7 @@ pub(super) fn setup(
             let masked = place.filter(|_| virtual_shadows::masks_view(graph, of_set));
             row.screen_shadow[3] = masked.map_or(ABSENT_LAYER, |place| place as i32);
             row.screen_other[3] = virtual_shadows::pixel_width(frame, view.view, view.rect).to_bits() as i32;
-            if virtual_shadows::pages_of(graph, of_set, false) {
+            if virtual_shadows::pages_of(graph, of_set) {
                 row.counts[0] |= flag::PAGES;
             }
         }
@@ -502,7 +507,7 @@ pub(super) fn made(graph: &GraphState, view: u16, pages: Pages) -> u32 {
         return bits & !(1 << place_of(bind::PAGE_TABLE));
     }
     bits |= RECEIVERS_BIT;
-    if virtual_shadows::pages_of(graph, view, pages == Pages::Always) {
+    if pages == Pages::Unmasked && virtual_shadows::pages_of(graph, view) {
         bits |= PAGES_BIT;
     }
     bits

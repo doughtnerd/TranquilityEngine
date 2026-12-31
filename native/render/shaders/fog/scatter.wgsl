@@ -34,6 +34,17 @@ fn pixel_steps(p: LitPoint) -> PixelSteps {
     return PixelSteps(view.world[0].xyz * across.x, view.world[1].xyz * across.y);
 }
 
+// The virtual shadow maps' pools, of the pass's own: the maps of the lights that have theirs stand in the lighting's group.
+@group(1) @binding(1) var kept_pages: texture_depth_2d_array;
+@group(1) @binding(2) var composed_pages: texture_depth_2d_array;
+
+fn pool_depth(composed: bool, texel: vec2i) -> f32 {
+    if (composed) {
+        return textureLoad(composed_pages, texel, 0, 0);
+    }
+    return textureLoad(kept_pages, texel, 0, 0);
+}
+
 // The shadow of `source` at `position`, of the virtual shadow maps' pages, as wide as a froxel there: the columns asked for
 // the sun's of that width.
 fn paged_shadow(source: Light, position: vec3f) -> f32 {

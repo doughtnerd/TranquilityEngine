@@ -48,6 +48,7 @@ use super::kinds::screen_pass::{bind_block, bind_texture, block_entry, view_of, 
 use super::kinds::Run;
 use super::lighting::{self, LightingState};
 use super::scene::{bytes_of, fill, room, OwnTargets, ViewDraws, MAX_OWN, UNIFORM_STRIDE};
+use super::virtual_shadows;
 use super::{compute_pass, timing_tag, CoreFrame};
 use crate::gpu::{BindEntry, Label};
 use crate::graph::{names, BufferDecl, GraphState, PassId, PassKind, PassWork, TextureDecl};
@@ -352,12 +353,18 @@ pub(super) fn declare(state: &mut FroxelsState, graph: &mut GraphState, frame: &
         let [columns, rows, slices] = state.volumes[set];
         let volume = TextureDecl::fixed(TextureFormat::Rgba16Float, columns, rows).volume(slices);
         // what lights a surface lights the fog; asked before the fog itself is made, which the fog does not read
-        let made = lighting::made(graph, view, lighting::Pages::Always);
+        let made = lighting::made(graph, view, lighting::Pages::Apart);
+        let paged = graph.created(virtual_shadows::RECEIVERS);
         let mut scatter = graph.add_pass(PASS_NAMES[SCATTER]);
         scatter.view(view).kind(PassKind::Volumetric).work(PassWork::Compute);
         scatter.create(SCATTERED, volume);
         scatter.uniform(VIEWS).storage_read(MEDIA);
         lighting::declare(&mut scatter, made);
+        if paged {
+            for pool in virtual_shadows::POOLS {
+                scatter.sample_at(pool, lighting::LAYERS);
+            }
+        }
         scatter.storage_write(SCATTERED);
         state.sets[set][SCATTER] = scatter.id();
 
@@ -441,6 +448,10 @@ fn attach<D: Device>(state: &mut FroxelsState, device: &mut D) -> DeviceResult<(
             },
         )
     };
+    let pool = |binding| {
+        let (sample, dimension) = (TextureSampleType::Depth, TextureViewDimension::D2Array);
+        entry(binding, BindingType::Texture { sample, dimension, multisampled: false })
+    };
     let mut make = |label: &str, entries: &[BindGroupLayoutEntry]| {
         device.bind_group_layout_create(&BindGroupLayoutDesc { label, entries })
     };
@@ -459,7 +470,11 @@ fn attach<D: Device>(state: &mut FroxelsState, device: &mut D) -> DeviceResult<(
         read: [
             make(
                 "volumetricFog/layout/media",
-                &[entry(0, BindingType::StorageBuffer { read_only: true, dynamic_offset: false, min_size: 0 })],
+                &[
+                    entry(0, BindingType::StorageBuffer { read_only: true, dynamic_offset: false, min_size: 0 }),
+                    pool(1),
+                    pool(2),
+                ],
             )?,
             make(
                 "volumetricFog/layout/remember",
@@ -532,15 +547,19 @@ fn dispatch<D: Device>(
     let mut read = [nothing; 3];
     let count = match which {
         SCATTER => {
-            let Some(media) = targets.buffer(MEDIA) else {
+            let (Some(media), Some(far)) = (targets.buffer(MEDIA), lighting::far(lights)) else {
                 return Ok(());
             };
+            // the virtual shadow maps' pools, beside the maps of the lights that have their own
+            for (at, pool) in virtual_shadows::POOLS.into_iter().enumerate() {
+                read[1 + at] = bind_texture(1 + at as u32, targets.read(pool).unwrap_or(far));
+            }
             read[0] = BindEntry {
                 resource: BindingResource::Buffer { buffer: media.id, offset: 0, size: 0 },
                 generation: media.generation,
                 ..nothing
             };
-            1
+            3
         }
         REMEMBER => {
             let [Some(now), Some(before)] = [SCATTERED, REMEMBERED].map(|name| targets.read(name)) else {

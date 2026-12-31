@@ -173,10 +173,10 @@ impl Receivers {
 /// (`render_shader::lighting::bind`), of a frame whose passes so far are `graph`'s.
 ///
 /// A view with masks reads the pages through them, so where the frame has lights with maps of their own it keeps theirs:
-/// more suns than one, or more lights than have slots. A pass that has no mask reads the pages, for the frame's main lights
-/// are there: `reads` is such a one.
-pub fn pages_of(graph: &GraphState, view: u16, reads: bool) -> bool {
+/// more suns than one, or more lights than have slots. A view without masks reads the pages, for the frame's main lights are
+/// there, and the second suns and spot lights with a map of their own light it without a shadow (`light_shadow`).
+pub fn pages_of(graph: &GraphState, view: u16) -> bool {
     use crate::graph::names;
     let own = [names::SHADOW_CASCADES, names::SHADOW_SPOT].iter().any(|name| graph.created(name));
-    graph.created(NAME) && (reads || !own || !super::masks_view(graph, view))
+    graph.created(NAME) && (!own || !super::masks_view(graph, view))
 }
