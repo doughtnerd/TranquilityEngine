@@ -73,10 +73,12 @@ struct Extra {
     camera: u32,
     size: [u16; 2],
     keep: u16,
+    /// The picture it is drawn into; of a probe's face, the face.
+    place: u16,
 }
 
 fn seen_in(handle: u32, camera: u32, size: [u16; 2]) -> Extra {
-    Extra { kind: 1, row: common::row(handle) as u32, camera, size, keep: 0 }
+    Extra { kind: 1, row: common::row(handle) as u32, camera, size, keep: 0, place: 0 }
 }
 
 struct World {
@@ -152,6 +154,7 @@ impl World {
                 common::cell::<u16>(core, VIEWS, View::height.index(), row).write(view.size[1]);
                 common::cell::<u32>(core, VIEW_PARAMS, ViewParams::owner.index(), row).write(view.camera);
                 common::cell::<u16>(core, PASSES, Pass::target_slot.index(), row).write(view.row as u16);
+                common::cell::<u16>(core, PASSES, Pass::target_layer.index(), row).write(view.place);
                 common::cell::<u16>(core, PASSES, Pass::source_layer.index(), row).write(view.keep);
             }
         }
@@ -282,8 +285,13 @@ fn a_mirror_is_drawn_and_taken_before_every_pass_that_reads_it_with_stacked_came
     world.cameras = vec![(FIRST, WHOLE), (SECOND, INSET)];
     let [one, two] = [world.add(MIRROR), world.add(MIRROR)];
     let probe = world.reflection(64);
-    let face = Extra { kind: 4, row: common::row(probe) as u32, camera: 0, size: [64, 64], keep: 0 };
-    let views = [seen_in(one, FIRST, [320, 180]), seen_in(two, FIRST, [160, 90]), seen_in(two, SECOND, [80, 45]), face];
+    let face = Extra { kind: 4, row: common::row(probe) as u32, camera: 0, size: [64, 64], keep: 0, place: 0 };
+    let views = [
+        seen_in(one, FIRST, [320, 180]),
+        Extra { place: 1, ..seen_in(two, FIRST, [160, 90]) },
+        Extra { place: 2, ..seen_in(two, SECOND, [80, 45]) },
+        face,
+    ];
     for _ in 0..4 {
         world.frame(&views);
     }
@@ -338,7 +346,7 @@ fn a_camera_reads_its_own_picture_and_a_mirror_that_shares_a_plane_its_leaders()
     world.cameras = vec![(FIRST, WHOLE), (SECOND, INSET)];
     let one = world.add(MIRROR);
     world.add(Mirror { at: [0.4, 0.0, 0.0], max_roughness: 0.25, leader: Some(one), ..MIRROR });
-    let views = [seen_in(one, FIRST, [320, 180]), seen_in(one, SECOND, [80, 45])];
+    let views = [seen_in(one, FIRST, [320, 180]), Extra { place: 1, ..seen_in(one, SECOND, [80, 45]) }];
     for _ in 0..4 {
         world.frame(&views);
     }
@@ -492,14 +500,33 @@ fn a_pipeline_the_device_refuses_is_said_once_and_the_surfaces_keep_their_probes
 }
 
 #[test]
-fn past_eight_pictures_the_last_the_host_names_has_none_and_it_is_said() {
+fn a_picture_given_to_another_mirror_is_that_ones_and_a_mirror_has_one_for_a_camera() {
     let mut world = World::new();
-    let all: Vec<u32> = (0..9).map(|_| world.add(MIRROR)).collect();
-    let drawn = |one: u32| Extra { keep: u16::MAX, ..seen_in(one, FIRST, [32, 32]) };
-    for some in all.chunks(3) {
-        world.frame(&some.iter().map(|&one| drawn(one)).collect::<Vec<_>>());
+    let [one, two] = [world.add(MIRROR), world.add(MIRROR)];
+    let kept = |of: u32, place: u16| Extra { keep: u16::MAX, place, ..seen_in(of, FIRST, [320, 180]) };
+    let shown = |world: &mut World, views: &[Extra]| {
+        let log = world.frame(views);
+        (world.pictures(&log), world.block(0)[9], world.first(&[]))
+    };
+    for _ in 0..3 {
+        world.frame(&[kept(one, 3)]);
     }
-    let log = world.frame(&[]);
-    assert_eq!(world.ran(&log)[0], Ran::Laid([640, 360], 8));
-    assert_eq!(errors(&mut world.host.core.frame.results).len(), 1);
+    let (first, at, laid) = shown(&mut world, &[kept(one, 3)]);
+    assert_eq!((at, laid), (3, Ran::Laid([640, 360], 1)));
+    // the other takes the place: its texture stays, and the first mirror has nothing to show
+    let (second, _, laid) = shown(&mut world, &[kept(two, 3)]);
+    assert_eq!((&second, laid), (&first, Ran::Laid([640, 360], 1)));
+    // a second place for the same mirror empties the first
+    let (_, at, laid) = shown(&mut world, &[kept(two, 5)]);
+    assert_eq!((at, laid), (5, Ran::Laid([640, 360], 1)));
+    // all eight at once, and a ninth place there is none of
+    let more: Vec<u32> = (0..6).map(|_| world.add(MIRROR)).collect();
+    let all: Vec<u32> = [one, two].into_iter().chain(more).collect();
+    for (at, some) in all.chunks(4).enumerate() {
+        world.frame(&some.iter().zip(4 * at as u16..).map(|(&of, place)| kept(of, place)).collect::<Vec<_>>());
+    }
+    assert_eq!(world.first(&[]), Ran::Laid([640, 360], 8));
+    world.frame(&[kept(one, 8)]);
+    assert_eq!(world.first(&[]), Ran::Laid([640, 360], 8));
+    assert!(errors(&mut world.host.core.frame.results).is_empty());
 }

@@ -5,7 +5,8 @@
 //!
 //! **The host** (`src/engine/render/core/frame/planarRows.ts`) decides which mirrors are drawn: for each a view of kind
 //! `VIEW_KIND_TEXTURE`, whose camera is the viewing one mirrored in the plane with its near plane on it, and its geometry
-//! pass, whose `target_slot` is the row of the probe that leads (coplanar mirrors share a picture) and whose
+//! pass, whose `target_slot` is the row of the probe that leads (coplanar mirrors share a picture), whose `target_layer`
+//! is the picture it is drawn into, of [`PICTURES_MOST`], in the place of whatever that one held, and whose
 //! `source_layer` says for how many frames after this one the picture may be read. A surface never reads an older one.
 //!
 //! **The frame's passes** draw such a view as they draw a camera's, in a target set of its own size
@@ -59,15 +60,16 @@ use crate::FrameContext;
 use kernels::Kernels;
 use record::{joined, levels, moved, scale, Mirror, Reader, Shown, RECEIVER_WORDS};
 
-/// The pictures kept at most: Ultra's four for two cameras. Each is a texture of the GPU context's pool. With more
-/// cameras the mirrors the host names last, the least seen, are left without one, which is said once.
+/// The pictures kept at most: Ultra's four for two cameras. Each is a texture of the GPU context's pool. Which mirrors
+/// have one when there are more is the host's to decide and to say (`planarRows.ts`: the most seen).
 pub(super) const PICTURES_MOST: usize = 8;
 /// The graph passes a frame has of the mirrors at most: the filter, and a clear and a resolve a target set.
 pub(super) const PASSES: usize = 1 + 2 * (1 + MAX_OWN);
 /// A picture's format: the colour pass's, whose texels are copied.
 const FORMAT: TextureFormat = TextureFormat::Rgba16Float;
-/// The triangles a frame draws at most (a picture on a view), and the mirrors all its views read together.
-const DRAWS_MOST: usize = 2 * PICTURES_MOST;
+/// The triangles a frame draws at most (a picture is one camera's, and a camera is one view), and the mirrors all its
+/// views read together.
+const DRAWS_MOST: usize = PICTURES_MOST;
 const RECEIVERS_MOST: usize = 256;
 
 const ON: u16 = probe_flags::LIVE | probe_flags::ENABLED;
@@ -220,10 +222,11 @@ pub(super) fn asked(frame: &FrameContext) -> bool {
     with_rows(frame, false, |rows| rows.mirrors().next().is_some())
 }
 
-/// A mirror the frame draws.
+/// A mirror the frame draws, and the picture it is to be.
 #[derive(Clone, Copy, Debug, Default)]
 struct Drawn {
     row: u32,
+    picture: usize,
     camera: u32,
     set: usize,
     view: usize,
@@ -238,11 +241,12 @@ fn views(frame: &FrameContext, scene: &[ViewDraws], targets: &OwnTargets, mut dr
         return;
     }
     // SAFETY: as in `with_rows`.
-    let (kinds, of, leaders, keeps, owners) = unsafe {
+    let (kinds, of, leaders, pictures, keeps, owners) = unsafe {
         (
             passes.column(PassRow::kind),
             passes.column(PassRow::view),
             passes.column(PassRow::target_slot),
+            passes.column(PassRow::target_layer),
             passes.column(PassRow::source_layer),
             view_params.column(ViewParams::owner),
         )
@@ -253,7 +257,7 @@ fn views(frame: &FrameContext, scene: &[ViewDraws], targets: &OwnTargets, mut dr
         let planned = scene.iter().any(|draws| draws.view as usize == view && draws.geometry);
         if kinds[pass] == pass_kind::GEOMETRY && targets.is_mirror(set) && planned && view < owners.len() {
             let (row, keep) = (u32::from(leaders[pass]), u32::from(keeps[pass]));
-            drawn(Drawn { row, camera: owners[view], set, view, keep });
+            drawn(Drawn { row, picture: usize::from(pictures[pass]), camera: owners[view], set, view, keep });
         }
     }
 }
@@ -309,12 +313,7 @@ pub(super) fn setup<D: Device>(
     let taken = with_rows(frame, Ok(()), |rows| take(state, rows, scene, targets, frame, gpu, device));
     match taken {
         Ok(()) => {}
-        Err((row, Some(error))) => say(&mut frame.results, gpu, row, "a mirror has no picture", error),
-        // (the host sends the mirrors most seen first: the least seen are left out)
-        Err((row, None)) => {
-            let words = format_args!("a World's mirrors keep {PICTURES_MOST} pictures at most: the others show none");
-            frame.results.push_refused("planar/pictures", row, words);
-        }
+        Err((row, error)) => say(&mut frame.results, gpu, row, "a mirror has no picture", error),
     }
     let sets = match state.kernels.ready(gpu, device) {
         Ok(true) => {
@@ -359,7 +358,7 @@ fn take<D: Device>(
     frame: &FrameContext,
     gpu: &mut GpuContext,
     device: &mut D,
-) -> Result<(), (u32, Option<DeviceError>)> {
+) -> Result<(), (u32, DeviceError)> {
     let shift = shift(frame);
     for picture in state.pictures.iter_mut().flatten() {
         (picture.age, picture.drawn) = (picture.age.saturating_add(1), None);
@@ -389,8 +388,7 @@ fn take<D: Device>(
     refused
 }
 
-/// Gives what the frame draws of a mirror its picture: the one it has, where that is of its size. Refused by the device,
-/// or, with no error, for want of a place.
+/// Gives what the frame draws of a mirror its picture, in the texture that is there where that is of its size.
 fn place<D: Device>(
     state: &mut PlanarState,
     rows: &Rows<'_>,
@@ -399,19 +397,14 @@ fn place<D: Device>(
     frame: &FrameContext,
     gpu: &mut GpuContext,
     device: &mut D,
-) -> Result<(), Option<DeviceError>> {
+) -> DeviceResult<()> {
     let row = drawn.row as usize;
     let mut readers = rows.mirrors().filter(|&(_, leader)| leader == drawn.row).peekable();
-    if row >= rows.count || readers.peek().is_none() {
+    if row >= rows.count || drawn.picture >= PICTURES_MOST || readers.peek().is_none() {
         return Ok(());
     }
     let levels = if readers.any(|(reader, _)| rows.mirror(reader).rough) { levels(size) } else { 1 };
-    let is = |slot: &Option<Picture>| {
-        slot.as_ref().is_some_and(|picture| (picture.row, picture.camera) == (drawn.row, drawn.camera))
-    };
-    let found = state.pictures.iter().position(is);
-    let at = found.or_else(|| state.pictures.iter().position(Option::is_none)).ok_or(None)?;
-    let kept = match state.pictures[at].take() {
+    let kept = match state.pictures[drawn.picture].take() {
         Some(picture) if (picture.size, picture.levels) == (size, levels) => Some(picture.texture),
         Some(picture) => {
             gpu.texture_release(picture.texture);
@@ -432,15 +425,16 @@ fn place<D: Device>(
                 usage: texture_usage::TEXTURE_BINDING | texture_usage::STORAGE_BINDING | texture_usage::COPY_DST,
                 ..TextureSpec::default()
             },
-        )
-        .map_err(Some)?,
+        )?,
     };
     // SAFETY: as in `with_rows`.
     let (into, projection) = unsafe {
         let views = frame.scene.views();
         (views.column(View::view_projection)[drawn.view], views.column(View::projection)[drawn.view])
     };
-    state.pictures[at] = Some(Picture {
+    // (never two of one mirror for one camera)
+    state.release(gpu, |picture| (picture.row, picture.camera) == (drawn.row, drawn.camera));
+    state.pictures[drawn.picture] = Some(Picture {
         row: drawn.row,
         generation: rows.generation[row],
         camera: drawn.camera,
