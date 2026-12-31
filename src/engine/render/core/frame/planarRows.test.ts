@@ -75,7 +75,7 @@ beforeEach(async () => {
           for (let row = 0; row < passes; row++) {
             const v = pass.view[row]!;
             if (pass.kind[row] !== PASS_KIND_GEOMETRY || view.kind[v] !== VIEW_KIND_TEXTURE) continue;
-            const numbers = (of: Float32Array, lanes: number, at = v): number[] => [...of.subarray(at * lanes, at * lanes + lanes)];
+            const numbers = (of: Float32Array | Float64Array, lanes: number, at = v): number[] => [...of.subarray(at * lanes, at * lanes + lanes)];
             let from = 0;
             while (view.kind[from] === VIEW_KIND_TEXTURE || params.owner[from] !== params.owner[v]) from++;
             seen.push({ leader: pass.targetSlot[row]!, place: pass.targetLayer[row]!, keep: pass.sourceLayer[row]!, camera: params.owner[v]!, size: [view.width[v]!, view.height[v]!], eye: numbers(params.eye, 3) as unknown as V, clip: numbers(view.viewProjection, 16), turn: numbers(view.viewMatrix, 16), planes: numbers(view.planes, 24), clear: numbers(view.clear, 4), mask: params.layerMask[v]!, coarser: params.levelOffset[v]!, far: view.far[v]!, from: numbers(view.viewProjection, 16, from) });
