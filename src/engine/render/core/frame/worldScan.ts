@@ -24,10 +24,11 @@
 import type { QualityTier } from "../../../core/graphics";
 import type { World } from "../../../core/World";
 import { Camera } from "../../camera";
-import { Environment, Fog, FogVolume, IndoorFog, LensFlare, Light, ParticleSystem, PlanarReflectionProbe, PostProcessing, ReflectionProbe } from "../../components";
+import { Environment, Fog, FogVolume, IndoorFog, LensFlare, Light, ParticleSystem, PlanarReflectionProbe, PostProcessing } from "../../components";
 import { FILM_GRAIN_DEFAULT_INTENSITY } from "../../filmGrain";
 import { Graphics } from "../../Graphics";
 import { addPlannedPasses, clearPlannedPasses, noPlannedPasses, type PostSettings } from "../../postEffects";
+import { LightProbeVolume } from "../../probeVolume/LightProbeVolume";
 import type { ComponentClass } from "../../renderFeatures";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import { beginMeshLookups, endMeshLookups, meshesIfLoaded } from "../../../scene/models";
@@ -45,7 +46,7 @@ const KEYS = [
   "skybox",
   "fog",
   "volumetricFog",
-  "reflectionProbes",
+  "probeVolumeBakes",
   "planarReflections",
   "lensFlares",
   "post",
@@ -165,10 +166,19 @@ export class WorldScan {
       if (fog.volumetric && Graphics.tier.volumetricFog !== "off") this.say("volumetricFog");
     }
     if (Graphics.tier.volumetricFog !== "off" && (any(world, FogVolume) || any(world, IndoorFog))) this.say("volumetricFog");
-    if (any(world, ReflectionProbe)) this.say("reflectionProbes");
+    this.volumes(world);
     if (any(world, PlanarReflectionProbe) && Graphics.tier.planarReflections > 0) this.say("planarReflections");
     if (any(world, LensFlare)) this.say("lensFlares");
     if (Graphics.tier.halfResParticles && any(world, ParticleSystem)) this.say("halfResParticles");
+  }
+
+  /** The probe volumes that bake when the World loads: those with a baked file are drawn (`probeRows.ts`). */
+  private volumes(world: World): void {
+    const volumes = world._componentsOfType(LightProbeVolume);
+    for (let i = 0; i < volumes.length; i++) {
+      const v = volumes[i]!;
+      if (v.isActiveAndEnabled && (v.refresh !== "baked" || v.bakedData === "")) return this.say("probeVolumeBakes");
+    }
   }
 
   /**

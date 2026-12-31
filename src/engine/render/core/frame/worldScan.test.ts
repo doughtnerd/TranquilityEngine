@@ -12,7 +12,8 @@ import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import { staticBlockRoute } from "../../staticBlocks";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
-import { Environment, Fog, Light, PostProcessing, ReflectionProbe } from "../../components";
+import { Environment, Fog, LensFlare, Light, PostProcessing, ReflectionProbe } from "../../components";
+import { LightProbeVolume } from "../../probeVolume/LightProbeVolume";
 import { Graphics } from "../../Graphics";
 import { worldLightmaps } from "../../lightmaps/worldLightmaps";
 import { resolvePostEffects } from "../../postEffects";
@@ -141,7 +142,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     add("lamp", Light as never, { type: "point" });
     add("environment", Environment as never, { map: "studio.env" });
     add("fog", Fog as never, { mode: "linear" });
-    add("probe", ReflectionProbe as never);
+    add("flare", LensFlare as never);
     const camera = GameObject.create("camera");
     camera.addBehavior(Camera, { projection: "perspective" } as never);
     camera.addBehavior(PostProcessing, { bloom: true, vignette: true, filmGrain: "fine", ambientOcclusion: true } as never);
@@ -149,7 +150,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     const warnings = new WorldWarnings();
     const scan = new WorldScan(warnings);
     for (let i = 0; i < SCAN_EVERY * 20; i++) scan.sync(world);
-    expect(warnings.saidKeys()).toEqual(expect.arrayContaining(["skybox", "fog", "reflectionProbes", "post"]));
+    expect(warnings.saidKeys()).toEqual(expect.arrayContaining(["skybox", "fog", "lensFlares", "post"]));
     // The scan goes on (not every key it can say is said), so every 30th sync below is a whole scan.
     expect(warnings.saidKeys().length).toBeLessThan(26);
     const sampled = await steadyAllocations(/render\/(core\/frame\/(worldScan|cannotDraw)|postEffects)\.ts/, () => scan.sync(world), { frames: SCAN_EVERY * 200, tries: 40 });
@@ -465,22 +466,42 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     }, 120_000);
   });
 
+  it("says the probe volumes that bake on load, and nothing of reflection probes or of a volume with baked data (task D13b)", () => {
+    Graphics._apply("Low");
+    GameObject.create("probe").addBehavior(ReflectionProbe, { refresh: "everyFrame" } as never);
+    const volume = GameObject.create("volume").addBehavior(LightProbeVolume, { refresh: "baked", bakedData: "a.lpv" } as never) as LightProbeVolume;
+    const warnings = new WorldWarnings();
+    const scan = new WorldScan(warnings);
+    const later = (): void => {
+      for (let i = 0; i < SCAN_EVERY; i++) scan.sync(World.require());
+    };
+    later();
+    expect(warnings.saidKeys()).toEqual([]);
+    volume.bakedData = "";
+    volume.enabled = false;
+    later();
+    expect(warnings.saidKeys()).toEqual([]);
+    volume.enabled = true;
+    later();
+    expect(warnings.saidKeys()).toEqual(["probeVolumeBakes"]);
+  });
+
   it("forgets what was said when the World is let go, and says it again for the next", () => {
     Graphics._apply("Low");
-    GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
+    GameObject.create("flare").addBehavior(LensFlare, {} as never);
     const warnings = new WorldWarnings();
     const scan = new WorldScan(warnings);
     for (let i = 0; i < SCAN_EVERY + 1; i++) scan.sync(World.require());
-    expect(warnings.saidKeys()).toEqual(["reflectionProbes"]);
-    expect(warnings.hasSaid("reflectionProbes")).toBe(true);
+    expect(warnings.saidKeys()).toEqual(["lensFlares"]);
+    expect(warnings.hasSaid("lensFlares")).toBe(true);
     scan.releaseWorld();
     expect(warnings.saidKeys()).toEqual([]);
-    expect(warnings.hasSaid("reflectionProbes")).toBe(false);
+    expect(warnings.hasSaid("lensFlares")).toBe(false);
     const next = new World("runtime", {}, { name: "next" });
-    World._runIn(next, () => GameObject.create("probe").addBehavior(ReflectionProbe, {} as never));
+    World._runIn(next, () => GameObject.create("flare").addBehavior(LensFlare, {} as never));
     scan.sync(next); // the first sync after a release scans at once
-    expect(warnings.saidKeys()).toEqual(["reflectionProbes"]);
-    const said = vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes("reflection probes"));
+    expect(warnings.saidKeys()).toEqual(["lensFlares"]);
+    const said = vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes("lens flares"));
     expect(said).toHaveLength(2);
   });
 });

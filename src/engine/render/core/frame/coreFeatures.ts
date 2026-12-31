@@ -32,8 +32,10 @@ import type { World } from "../../../core/World";
 import { isRenderFeatureFactory, type FeatureSyncContext, type RenderFeature, type RenderFeatureFactory } from "../../feature/host";
 import type { RenderFeatureDiagnostics } from "../../RenderSurface";
 import { _registeredRenderFeatures, byPhase, ownerOf, specNeeded, SYNC_PHASES, type RenderFeatureRegistration, type RenderFeatureSpec } from "../../renderFeatures";
+import type { CoreHost } from "../CoreHost";
 import type { CannotDraw } from "./cannotDraw";
 import type { CoreRenderHost } from "./CoreRenderHost";
+import { waitsFor } from "./worldReady";
 
 /** One registered feature: its registration, and its feature once built. */
 interface Slot {
@@ -53,6 +55,8 @@ export interface CoreFeatureParts {
   readonly host: CoreRenderHost;
   /** The surface's "cannot draw yet" warnings: a feature this backend cannot build is said here by its name. */
   readonly cannotDraw: CannotDraw;
+  /** The core they are drawn by, which is told what they still load (`worldReady.ts`). */
+  readonly core?: CoreHost;
 }
 
 /** Every render feature of one core-frame surface: see the file's header. */
@@ -63,6 +67,7 @@ export class CoreFeatureSet {
    */
   static async load(parts: CoreFeatureParts, registrations: readonly RenderFeatureRegistration[] = _registeredRenderFeatures()): Promise<CoreFeatureSet> {
     const set = new CoreFeatureSet(parts, registrations);
+    if (parts.core) waitsFor(parts.core, () => set.disposed || (!set.loading() && set.loaded()));
     await Promise.all(set.slots.map((slot) => (slot.registration.spec.lazy ? null : set.loadSlot(slot))));
     return set;
   }

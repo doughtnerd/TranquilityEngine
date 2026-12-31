@@ -48,6 +48,7 @@ import {
   LIGHT,
   LIGHTMAP,
   LOD_GROUP,
+  PROBE,
   MATERIAL,
   MESH,
   SKIN_INSTANCE,
@@ -79,15 +80,16 @@ const ALL = 0x1;
 
 const NO_ROWS: Uint32Array = new Uint32Array(0);
 
-/** The row tables of one group, `ALL` (2 to 5, 14, 19 and revision 11's and 15's), and a row table's hidden columns. */
+/** The row tables of one group, `ALL` (2 to 5, 14, 15, 19 and revision 11's and 15's), and a row table's hidden columns. */
 type SmallTable = typeof BATCH | typeof MESH | typeof SUBMESH | typeof MATERIAL | OtherTable;
 /**
- * The row tables whose columns another writer fills, through {@link MeshWriter.markWritten}: the lights', the LOD
- * groups', and layout revision 11's row tables (21, 23 to 26, 28, 30, 31) and revision 15's (32).
+ * The row tables whose columns another writer fills, through {@link MeshWriter.markWritten}: the lights', the probes',
+ * the LOD groups', and layout revision 11's row tables (21, 23 to 26, 28, 30, 31) and revision 15's (32).
  */
 export type OtherTable =
   | typeof LIGHT
   | typeof LOD_GROUP
+  | typeof PROBE
   | typeof SKIN_INSTANCE
   | typeof STATIC_BLOCK
   | typeof CLUSTER_MODEL

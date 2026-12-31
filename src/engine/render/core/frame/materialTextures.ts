@@ -97,6 +97,7 @@ import { TextureAssets } from "../assetsTextures";
 import type { CoreHost } from "../CoreHost";
 import type { CoreFrameContext } from "./hooks";
 import type { MaterialTextureRef, MaterialTextureSource, MaterialTextureSourceFactory } from "./materialRows";
+import { waitsFor } from "./worldReady";
 
 /** An image decoded: RGBA8 with straight alpha, `width × 4` bytes a row, rows bottom to top (Babylon's `invertY`). */
 export interface DecodedImage {
@@ -247,6 +248,7 @@ export class MaterialTextures implements MaterialTextureSource {
   ) {
     this.calls = textureCalls(context.host);
     this.attaches = context.host.deviceAttaches;
+    waitsFor(context.host, () => this.landed());
     this.assets.watch(
       {
         onFailure: (listener) => (this.lossListeners.push(listener as LossListener), () => {}),
@@ -295,6 +297,13 @@ export class MaterialTextures implements MaterialTextureSource {
   failure(texture: MaterialTextureRef, usage: TextureUsage): string | null {
     const entry = this.byKey[usage].get(keyOf(texture));
     return entry === undefined || entry.device === this.context.host.deviceAttaches ? null : entry.failed;
+  }
+
+  /** Whether every texture held is {@link whole}, or can't be: what a reflection probe's picture waits for (task D13b). */
+  private landed(): boolean {
+    const attaches = this.context.host.deviceAttaches;
+    for (const usage of USAGES) for (const entry of this.byKey[usage].values()) if (entry.device !== attaches && entry.failed === null) return false;
+    return true;
   }
 
   /** Gives back one reference to `texture` read as `usage`; the last frees the core's texture. */

@@ -96,6 +96,7 @@ import {
   TABLE_LIGHT,
   TABLE_LIGHTMAP,
   TABLE_LOD_GROUP,
+  TABLE_PROBE,
   TABLE_SKIN_INSTANCE,
   TABLE_STATIC_BLOCK,
   TABLE_TERRAIN,
@@ -154,6 +155,8 @@ export interface FrameCapacities {
    */
   lights?: number;
   lodGroups?: number;
+  /** The probe table (15, layout revision 6), on demand with the same meaning. */
+  probes?: number;
   /**
    * Layout revision 11's row tables, asked for on demand as `lights` and `lodGroups` are, with the same meaning: skin
    * instances (21), static blocks (23), cluster models (24), cluster pages (25), crowd archetypes (26), terrains (28),
@@ -369,6 +372,7 @@ const ROW_FIELDS: Readonly<Record<RowTableId, RowField>> = {
   4: "submeshes",
   5: "materials",
   [TABLE_LIGHT]: "lights",
+  [TABLE_PROBE]: "probes",
   [TABLE_LOD_GROUP]: "lodGroups",
   [TABLE_SKIN_INSTANCE]: "skinInstances",
   [TABLE_STATIC_BLOCK]: "staticBlocks",
@@ -382,7 +386,7 @@ const ROW_FIELDS: Readonly<Record<RowTableId, RowField>> = {
   [TABLE_FIELD_INSTANCE]: "fieldInstances",
 };
 /** The row tables' `FrameCapacities` fields. */
-type RowField = "drawables" | "batches" | "meshes" | "submeshes" | "materials" | "lights" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps" | "decals" | "fieldInstances";
+type RowField = "drawables" | "batches" | "meshes" | "submeshes" | "materials" | "lights" | "probes" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps" | "decals" | "fieldInstances";
 /** The length of an array by row table id. */
 const BY_ID = ROW_TABLE_IDS[ROW_TABLE_IDS.length - 1] + 1;
 /**
@@ -728,7 +732,7 @@ export class CoreHost {
     this.packed = 0;
     c.drawables = c.batches = c.meshes = c.submeshes = c.materials = 0;
     c.views = c.passes = c.cascades = c.visSlots = c.instances = c.ranges = c.casters = c.arenaBytes = c.logRows = 0;
-    c.lights = c.lodGroups = c.paletteJoints = 0;
+    c.lights = c.probes = c.lodGroups = c.paletteJoints = 0;
     c.morphWeights = c.crowdAgents = c.terrainPatches = 0;
     s.morphWeightCount = s.crowdAgentCount = s.terrainPatchCount = 0;
     s.detailWind = undefined;
@@ -1659,7 +1663,7 @@ function startCore(memory: CoreMemory): number {
 }
 
 function noCapacities(): FrameCapacities {
-  return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0, lights: 0, lodGroups: 0, paletteJoints: 0,
+  return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0, lights: 0, probes: 0, lodGroups: 0, paletteJoints: 0,
     morphWeights: 0, crowdAgents: 0, terrainPatches: 0,
     skinInstances: 0, staticBlocks: 0, clusterModels: 0, clusterPages: 0, crowdArchetypes: 0, terrains: 0, terrainDetails: 0, lightmaps: 0, decals: 0, fieldInstances: 0 };
 }
