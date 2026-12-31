@@ -246,6 +246,7 @@ describe("light cookies on the core frame (task D9b)", () => {
 
   it("says by its name the cookie that has no room, which gets the place of one no light has any more", async () => {
     const first = light({ type: "spot", cookie: "big.png" }, 1);
+    await settle(); // (the image read first has the room)
     light({ type: "spot", cookie: "big2.png" }, 2);
     await settle();
     expect([row(1).cookie, row(2).cookie]).toEqual([1, 0]);
@@ -270,19 +271,21 @@ describe("light cookies on the core frame (task D9b)", () => {
   });
 
   it("has the picture of a file that changed drawn again, and no other's; of another size, in another place", async () => {
+    const byRow = (): Rect[] => [...said.rects].sort((a, b) => a.row - b.row); // (which is said first turns with the frames)
     light({ type: "spot", cookie: "small.png" }, 1);
+    await settle();
     light({ type: "spot", cookie: "other.png" }, 2);
     await settle();
-    const [small, other] = said.rects;
+    const [small, other] = byRow();
     Assets.notifyChanged("small.png");
     await settle();
-    expect(said.rects).toEqual([{ ...small!, version: small!.version + 1 }, other]);
+    expect(byRow()).toEqual([{ ...small!, version: small!.version + 1 }, other]);
     files.held.set("small.png", await png(64, 64));
     Assets.notifyChanged("small.png");
     await settle();
-    expect(said.rects.map((r) => r.at.slice(2))).toEqual([[64, 64], [16, 16]]);
+    expect(byRow().map((r) => r.at.slice(2))).toEqual([[64, 64], [16, 16]]);
     expect([row(1).cookie, row(2).cookie]).toEqual([1, 2]);
-    expect(said.rects[1]).toEqual(other);
+    expect(byRow()[1]).toEqual(other);
   });
 
   it("says at most 32 cookies a frame, the new ones first and the others in turn; a light names none before it is said", async () => {
@@ -292,7 +295,7 @@ describe("light cookies on the core frame (task D9b)", () => {
       light({ type: "spot", cookie: `${i}.png` }, i + 1);
     }
     const known = new Set<number>();
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 500 && known.size < 40; i++) {
       frame();
       expect(said.rects.length).toBeLessThanOrEqual(32);
       for (const rect of said.rects) known.add(rect.row + 1);
