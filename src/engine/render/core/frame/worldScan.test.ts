@@ -299,6 +299,14 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
         }
       });
 
+      it("says nothing of area lights, cookies and IES profiles, which the core draws (task D9b)", () => {
+        Graphics._apply("Low");
+        light("panel", { type: "area" });
+        light("sun", { type: "directional", cookie: "leaves.png" });
+        light("torch", { type: "spot", iesProfile: "torch.ies" });
+        expect(scanOnce().saidKeys()).toEqual([]);
+      });
+
       it("says nothing of the lights the core lights with: several suns, point and spot lights, lights of some layers", () => {
         Graphics._apply("Low");
         light("sun", { type: "directional", cullingMask: ~(1 << 3) });

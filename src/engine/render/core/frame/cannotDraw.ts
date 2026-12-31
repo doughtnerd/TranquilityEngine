@@ -66,7 +66,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "shaderSlots", what: "plugin shader contributions", task: "D5a" },
   { key: "screenLayers", what: "the screen's UI layer", task: "E1" },
   // The World's engine components (`worldScan.ts`).
-  { key: "areaLights", what: "area lights, light cookies and IES profiles", task: "D9″" },
   { key: "virtualShadows", what: "virtual shadow maps", task: "D8b‴" },
   { key: "manyLights", what: "the many-lights pass", task: "D8c″" },
   { key: "skybox", what: "the environment map behind the World (its skybox; its light is drawn)", task: "D12b" },

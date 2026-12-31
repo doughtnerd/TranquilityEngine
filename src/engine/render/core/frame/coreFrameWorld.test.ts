@@ -143,10 +143,9 @@ const EVERYTHING_HELD = [
   "water",
   "probeVolumes",
   "sky",
-  // The World's scan (a sun's shadows are drawn: task D7'; a lamp's: task D9s).
+  // The World's scan (a sun's shadows are drawn: task D7'; a lamp's: task D9s; an area light: task D9b).
   "virtualShadows",
   "manyLights",
-  "areaLights",
   "fog",
   "volumetricFog",
   "reflectionProbes",
