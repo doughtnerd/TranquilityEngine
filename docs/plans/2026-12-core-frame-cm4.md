@@ -667,3 +667,72 @@ the World is drawn by the core's own passes.
    floating origin. Zero allocation. Out of the scan: `planarReflections`. The fixture is `planar3d`.
 **Oracles:** the oblique matrix against a brute-force clip of points; the null device's log; a corner where the reflected ray's
 texel is known by hand.
+
+## The virtual maps' picture
+
+Base: the commit titled **"CM4: the briefs of the virtual maps' raster and masks"** or a descendant; "What holds for every task"
+stands. D8b3 is cut in two that can run side by side: **D8b3a** draws the pages, **D8b3b** reads them. The pages' schedule stands
+(D8b2: `passes/virtual_shadows/mod.rs`' head says the seam; `layouts.md` section 28; the log's "CM4 D8b2 merged"). In `mod.rs` each
+adds its chain or pass at the place the head names and nothing else. **No light reads a page until both are in:** the host's
+record stays unregistered (`frame/parts.ts`) and the scan unchanged; the coordinator turns both when the second merges. A fault
+in a generated kernel's text is fixed in the TypeScript, its twin tests with it, and generated again: say so.
+
+### D8b3a — the casters and the page raster (Opus; 4 days, est.). Branch `cm4/d8b3a-page-raster`
+
+Yours: `passes/virtual_shadows/{casters,raster}.rs` and what they need beside them, `shaders/caster.wgsl` and the paged forms of the
+kinds' caster chunks, `passes/caster_draws.rs`, the host's lines for what a caster row lacks (say which), your line of `room.rs`.
+Today's code: `vsm/{raster,casters,clusterPairs}.ts`, `babylon/virtualShadowCasters.ts` (its head is the list of rules).
+1. **The caster table** (`rows::Casters`: `vsm.casters`, `vsm.bins`, `vsm.mover_ids`, `vsm.dirty`) from the core's own instances and
+   batches, never a second feed from the host: what the cascades' casters stage counts as a caster is a caster here. A row is
+   written when what it holds changed; a steady frame writes none and allocates nothing. Rows move with a floating-origin shift
+   and nothing is drawn again for it. Too many rows or bins is said once, and what is left out is counted.
+2. **Still and moving** by today's rule (`lights/casterMotion.ts`: the settle frames double after a second move): a still caster
+   that came, went or changed draws its pages again where it was and where it is; a mover composes. An instance moves alone,
+   never its whole batch. The world's caster bounds give the sun's depth range.
+3. **The raster:** two render passes a frame (R112), one a pool: clear the pages of `RENDER`, the still casters; copy the pages of
+   `COMPOSE`, the movers. Quads by `vsm.quad_args`, casters by `vsm.draw_args`, everything indirect. A page's triangles stay in the
+   page: the fragment's discard, or clip distances where the device has them; today's reasons are in `raster.ts`' head.
+4. **Every caster kind the core draws:** plain, cutout (hashed too), crossfading, skinned, morphed, crowds, blocks, HLOD proxies (the
+   levels of `sunLevelForTexel` alone), terrain, clusters, impostors as the cascades have them, material graphs whose vertices
+   move or whose alpha is their own. Here the core needs no "Babylon path" of scratch pages: a graph's caster is a paged
+   pipeline like any other. Kernel-culled kinds feed pairs by their own cull; say for each kind which way it goes, and what is
+   left out by name.
+5. **Clusters and K78:** a cluster's cut is held to its **page's texel** (`item.MAP` gives the row, its `TEXEL` the size) in light
+   space, as K49 did for local maps, not to a pixel's footprint. A test: no pair of a page stands off by more than a texel.
+6. Bias: slope and constant as the cascades' casters stage has them only where the receiver does not already carry it
+   (`project.ts` moves the receiver); one place, and say which.
+7. **Pressure:** pairs past the tier's room, pages past the frame's, a pool that is full: what is drawn then, and that no page is
+   ever read that was cleared and not filled.
+**Oracles:** which pairs a small World has, by brute force over casters and pages; the null device's log for one and four views,
+steady, one mover, one still caster moved, a cut, a lost device; every pipeline's text through naga; zero allocation. The
+fixtures the laptop will show it with (`shadows3d`, `localshadows3d`, `clusters3d`, `terrain3d`, a cutout and a crowd) and the counters it prints.
+
+### D8b3b — the masks and what reads the pages (Opus; 4 days, est.). Branch `cm4/d8b3b-vsm-masks`
+
+Yours: `passes/virtual_shadows/{masks,receivers}.rs`, `virtual_shadow` in `shaders/lighting/screen.wgsl` and a chunk of its own for the
+forward lookups, the fog's use of them (`passes/froxels`: the sun and local lights of a froxel), the lines of `passes/lighting/` that say
+where a light's shadow is, `passes/shadows.rs` and the local maps' stage where a light's own map is no longer drawn, the host's
+`frame/virtualShadowRows.ts` and the tests of the scan, your line of `room.rs`. Today's code: `vsm/{project,receiver}.ts`,
+`babylon/{virtualShadowMaterial,contactShadowMaterial}.ts`, `lights/virtualShadowRules.ts`.
+1. **Bounds, then the masks** (`PROJECT`): a view at a time in one pass, the sun and up to sixteen local lights, hard (3 × 3) and soft
+   (rays), by the tier.
+2. **The colour pass reads them at no new texture:** it stands at WebGPU's 16 a stage. The sun's mask and the sixteen lights' four
+   bits go into layers of `screen_light` (rgba16f: two lights a channel, two layers), or say what is better. A pixel's light
+   finds its slot as `lights.wgsl` walks lights; a light with no slot in this view lights as today's does.
+3. **What has no mask reads the pages itself:** blended surfaces, transmission, water, hair, particles that take shadows, the fog's
+   froxels, a probe's face, a mirror. The pools may stand in the cascades' and the local maps' places of the group (a 2D-array
+   view of one layer): no binding more. The walk to coarser levels always ends: the coarse pages are resident.
+4. **A light has one shadow.** With the maps on: no cascades, no local maps, for lights the pages serve; the memory of both goes.
+   Which lights keep their own (more than the maps' rows, a light on `shadowQuality` the pages do not have), by today's rules and
+   Unreal's; no frame, the first ones included, in which a light has none or two: while the maps' pipelines compile the light
+   keeps what it had, by name.
+5. **Whose pages a picture reads:** the sun's levels are centred on the first view, which must be the camera the World is shown
+   by, not a probe's face or a mirror that is drawn before it (D8b2 leaves faces out; D13c brings mirrors). A face and a mirror
+   mark nothing, and read what is resident with the coarse levels behind it: say what Unreal does and what that costs in the
+   picture. K91 closes with it.
+6. Contact shadows and a cloud's shadow multiply as they do now. The leak at a page's edge, at a level's edge and at a point
+   light's face seam has a test each in the functions' twin (`rules.ts`) or the evaluator.
+7. Out of the scan with the coordinator's switch: `virtualShadows`. A device that lacks what a kernel needs keeps cascades (R171).
+**Oracles:** the twins; which shadow each light of a mixed World reads, for every kind of draw; the null device's log; the
+textures and storage buffers a stage at WebGPU's floor; zero allocation; the memory saved by tier. Until D8b3a merges, a test
+makes the pools (`tests/kinds_virtual_shadows.rs`' `Stand` does).
