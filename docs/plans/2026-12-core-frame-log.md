@@ -2779,3 +2779,25 @@ their own entries above.
   - Fixed, and `tests/wgsl_precedence.rs` reads every WGSL file for operators a browser wants parted (seen failing on both lines).
   - All 1,347 modules the core's tests compile were compiled by Chromium's own Tint (no picture drawn, 9 seconds): no error.
     **From here on every merge gets that pass:** naga is not the browser.
+- **CM4 D13c merged (2026-12-31): planar mirrors.** A mirror is a view of its own with an oblique near plane and its own targets;
+  its picture is filtered by roughness and read by the surfaces on its plane. The batch: cargo 2,281 passed, 0 failed, 3 ignored;
+  Vitest 1,909. Known: the mirror's light should be added after the specular occlusion in `colour.wgsl`; its passes have no name of
+  their own yet. Whoever makes `screen_light` next must not declare it after the contact shadows (the frame is refused).
+- **K100 fixed (2026-12-31):** a load waits for the pipelines its World's frames ask for; the harness waits for them too, and prints
+  the slowest ones.
+- **CM4 D12b merged (2026-12-31): the sky, the clouds, the skybox, and the fog over surfaces and sky.** Key ranges 23 to 25 and pass
+  names 96 to 98, after the virtual maps'. `ABI_VERSION` `0x6e6997df`.
+  - **Put right at the merge (K103):** a mirror's picture was taken before the sky and the fog were drawn. For mirrors both now run
+    under the colour module, before the picture is taken; the fog starts at the mirror, and the sun's disc and the stars are in it.
+    A probe's face has the sky without them, as before. The rule to know: a pass that names no kind takes the kind of the pass
+    declared before it, so an upload declared ahead of the colour pass must be of an early kind.
+  - The batch: cargo 2,322 passed and two pinned layout texts put right; Vitest 1,920 and two likewise; 1,358 shader modules compiled by
+    Chromium's Tint without an error, one warning (code after a return in `vsm.project`).
+- **The laptop at `c1252908b` (2026-12-31): the older scenes, no regression.** All were run with `--warm 1500`: 1.0 to 1.2 levels off
+  Babylon in most. That is more than on 2026-12-30 (0.8 to 1.4) for one reason, by ruling: an ambient light has no highlight of its
+  own any more (R159), which takes 0.002 from every channel of the ground.
+  - `lodfade3d` was the fixture's fault (K85). `terrain3d` reads 4.9 levels because Babylon lost a chunk of grass in one load (K89).
+    `decals3d`: the core is right (K101). `straightalpha3d` has no unlit materials on the core until F5, `cameras3d` differs by
+    Babylon's aspect, both known.
+  - Faint steps of one level on wide plain ground are 8-bit rounding, on both renderers. Unreal hides them with a dither in its
+    tone mapper; that belongs to CM5's film grain.
