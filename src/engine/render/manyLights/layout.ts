@@ -62,9 +62,9 @@ export const LIGHT = {
 export const LIGHT_TYPE = { POINT: 0, SPOT: 1, AREA: 2 } as const;
 /**
  * `LIGHT.FLAGS` bits. `SHAPE_SHIFT`/`SHAPE_MASK`: an area light's shape, `lights/areaShapes.ts`'s `AREA_SHAPE_IDS`
- * (rectangle 0, disc 1, tube 2).
+ * (rectangle 0, disc 1, tube 2). From bit `FOG_SHIFT` on, a half float: how strongly it lights the fog (the volume's rgb).
  */
-export const LIGHT_FLAGS = { CASTS_SHADOWS: 1, VIRTUAL_MAP: 2, SHAPE_SHIFT: 8, SHAPE_MASK: 3 } as const;
+export const LIGHT_FLAGS = { CASTS_SHADOWS: 1, VIRTUAL_MAP: 2, SHAPE_SHIFT: 8, SHAPE_MASK: 3, FOG_SHIFT: 16 } as const;
 /**
  * Fields of `LIGHT.COOKIE` (ADR 0785 §2.4, T20): the rectangle's corner in atlas texels, x (bits 0–12) and y (bits 13–25),
  * and log₂ of its width and height less log₂ of the smallest side (`COOKIE_MIN_MIP_SIZE`, 4), 3 bits each (bits 26–28

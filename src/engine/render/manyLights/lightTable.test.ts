@@ -38,6 +38,9 @@ function lastUpload(gpu: ReturnType<typeof fakeGpu>): { f: (row: number, word: n
   return { f: (r, i) => floats[r * LIGHT.WORDS + i]!, u: (r, i) => words[r * LIGHT.WORDS + i]! };
 }
 
+/** A half float of 1 in the flags' high half. */
+const WHOLE_FOG = 0x3c00 * 2 ** LIGHT_FLAGS.FOG_SHIFT;
+
 describe("rows", () => {
   it("a point light: position, range, colour, no cone, its sample sphere, shadows", () => {
     const gpu = fakeGpu();
@@ -51,7 +54,7 @@ describe("rows", () => {
     expect(f(0, LIGHT.CONE_SCALE)).toBe(0);
     expect(f(0, LIGHT.CONE_OFFSET)).toBe(1);
     expect(f(0, LIGHT.SOURCE_RADIUS)).toBeCloseTo(0.05, 7);
-    expect(u(0, LIGHT.FLAGS)).toBe(LIGHT_FLAGS.CASTS_SHADOWS);
+    expect(u(0, LIGHT.FLAGS)).toBe(LIGHT_FLAGS.CASTS_SHADOWS | WHOLE_FOG);
     expect([u(0, LIGHT.IES), u(0, LIGHT.COOKIE), u(0, LIGHT.VIRTUAL_MAP)]).toEqual([NONE, NONE, NONE]);
     expect(table.count).toBe(1);
   });
@@ -62,7 +65,17 @@ describe("rows", () => {
     const { f, u } = lastUpload(gpu);
     expect(f(0, LIGHT.RANGE)).toBe(UNLIMITED_RANGE);
     expect(f(0, LIGHT.SOURCE_RADIUS)).toBeCloseTo(0.1, 7);
-    expect(u(0, LIGHT.FLAGS)).toBe(0);
+    expect(u(0, LIGHT.FLAGS)).toBe(WHOLE_FOG);
+  });
+  it("its share of the fog is a half float in the flags' high half: 1 when nobody says, never below 0", () => {
+    for (const [share, bits] of [[undefined, 0x3c00], [0, 0], [-1, 0], [0.5, 0x3800], [3, 0x4200]] as const) {
+      const gpu = fakeGpu();
+      const table = new LightTable(gpu.device, gpu.commands);
+      table.set([light(share === undefined ? {} : { fogShare: share })], 1);
+      const flags = lastUpload(gpu).u(0, LIGHT.FLAGS);
+      expect(flags >>> LIGHT_FLAGS.FOG_SHIFT).toBe(bits);
+      expect(flags & 0xffff).toBe(LIGHT_FLAGS.CASTS_SHADOWS);
+    }
   });
   it("a spot: Babylon's glTF cone, 0 at the outer edge and 1 inside the inner", () => {
     for (const [angle, softness] of [[60, 0.5], [30, 0], [120, 1], [0.5, 0.2], [200, 0.3]] as const) {

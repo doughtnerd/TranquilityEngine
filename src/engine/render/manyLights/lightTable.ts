@@ -19,6 +19,7 @@
  */
 import type { GpuCommands } from "../gpuKernels/commands";
 import { BUFFER, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
+import { toHalf } from "../probeVolume/halfFloat";
 import { AREA_SHAPE_IDS } from "../lights/areaShapes";
 import type { CookieRect } from "../lights/cookies";
 import type { ManyLightDescription } from "./index";
@@ -86,6 +87,7 @@ function pack(light: ManyLightDescription, row: Float32Array, bits: Uint32Array)
     put(LIGHT.AXIS_Y, light.axisY);
   }
   if (light.virtualMap >= 0) flags |= LIGHT_FLAGS.VIRTUAL_MAP;
+  flags |= toHalf(Math.max(0, light.fogShare ?? 1)) << LIGHT_FLAGS.FOG_SHIFT;
   bits[LIGHT.FLAGS] = flags;
   bits[LIGHT.VIRTUAL_MAP] = light.virtualMap >= 0 ? light.virtualMap : NONE;
 }
