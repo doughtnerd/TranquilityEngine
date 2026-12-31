@@ -52,12 +52,15 @@
 //! - **The masks** (`PROJECT`), after the bounds. A view's tile masks are at `(1 + view) * 2 MB` of `vsm.tile_masks`,
 //!   and its rows run from the top, so its y ray is `rows::ViewWords`'.
 
+mod casters;
 mod chains;
 mod froxels;
 mod locals;
 mod maps;
 mod page_math;
+mod paged;
 mod pressure;
+mod raster;
 mod rows;
 mod schedule;
 #[cfg(test)]
@@ -73,7 +76,7 @@ use render_abi::{Capacities, Light as LightTable, View as ViewTable, VirtualShad
 use render_device::{ComputePipelineDesc, Device, ShaderId};
 
 use super::kinds::screen_pass::{geometry_views, size_of, view_of, Lens, Seen};
-use super::kinds::{key, Kind, Run, Setup};
+use super::kinds::{key, Kind, Kinds, Run, Setup};
 use super::scene::{bytes_of, fill, own_targets, room};
 use super::CoreFrame;
 use crate::gpu::Label;
@@ -82,11 +85,14 @@ use crate::graph::{GraphState, Size};
 use crate::pipeline::keys::Pass;
 use crate::{FrameContext, Status};
 
+use casters::Table;
 use chains::{MARK, MARK_FROXELS, PAGES_ORDER};
 use locals::{InLine, Light, RANGE_MOST};
 use maps::MAPS;
 use page_math::Pose;
-use rows::{tiles, Casters, Settings, LIGHT, LIGHT_ROWS, PARAM_SLOTS, VIEWS};
+use paged::{HasMaps, Paged};
+use raster::Raster;
+use rows::{tiles, Settings, LIGHT, LIGHT_ROWS, PARAM_SLOTS, VIEWS};
 use schedule::{Input, Schedule, View};
 
 const MARKING: &str = "virtualShadows/compute/marking";
@@ -110,13 +116,36 @@ pub struct VirtualShadows {
     schedule: Schedule,
     views: Vec<View>,
     lights: Vec<Light>,
-    /// What the frame's casters are: none, until task D8b3 feeds them.
-    casters: Casters,
+    casters: Table,
+    raster: Raster,
+    /// The frame whose casters were planned ([`Paged`]).
+    planned: Option<u32>,
     /// Whether the pages' work ran in the frame before.
     ran_before: bool,
     /// What `vsm.maps` and `vsm.lights` hold.
     sent_maps: Vec<u32>,
     sent_lights: Vec<u32>,
+}
+
+/// The casters' plan while it is made through the table the maps are in ([`Paged`]).
+#[derive(Debug)]
+struct Plan {
+    casters: Table,
+    raster: Raster,
+    planned: Option<u32>,
+}
+
+impl Plan {
+    fn make<K: Kinds>(&mut self, kinds: &mut K, frame: &FrameContext) {
+        self.planned = None;
+        if asked(frame).is_none() {
+            self.casters.idle();
+            return;
+        }
+        self.raster.note(kinds);
+        self.casters.update(kinds, frame, &mut self.raster.buffers);
+        self.planned = Some(frame.settings.frame);
+    }
 }
 
 /// What a frame that has the maps asks for.
@@ -135,6 +164,29 @@ fn all(tier: usize) -> [ChainSpec<'static>; 3] {
 impl VirtualShadows {
     /// The module of the core frame its passes are declared before.
     const BEFORE: Pass = Pass::Colour;
+
+    /// `kinds` with the casters of all of them drawn into the maps' pages: what a frame is drawn with
+    /// (`execute_core_frame_with`).
+    pub fn paged<T: Kinds + HasMaps>(kinds: &mut T) -> Paged<'_, T> {
+        Paged(kinds)
+    }
+
+    fn take_plan(&mut self) -> Plan {
+        Plan {
+            casters: core::mem::take(&mut self.casters),
+            raster: core::mem::take(&mut self.raster),
+            planned: None,
+        }
+    }
+
+    fn give_plan(&mut self, plan: Plan) {
+        Plan { casters: self.casters, raster: self.raster, planned: self.planned } = plan;
+    }
+
+    /// Whether the frame's casters are planned, so that the pages are drawn.
+    fn draws(&self, frame: &FrameContext) -> bool {
+        self.planned == Some(frame.settings.frame)
+    }
 
     fn runs(&mut self) -> [&mut ChainRun; 3] {
         [&mut self.marking, &mut self.pages, &mut self.bounds]
@@ -213,13 +265,19 @@ impl VirtualShadows {
         if no_marking {
             self.pages.idle();
         } else {
+            let dirty = self.casters.casters.dirty;
             let frame = Repeat {
                 counts: [u32::from(settings.record.static_pages), 0, 0, 0],
-                size: [self.casters.dirty, if self.casters.dirty == 0 { 0 } else { MAPS as u32 }],
+                size: [dirty, if dirty == 0 { 0 } else { MAPS as u32 }],
                 ..Repeat::ONCE
             };
             let links = [Link { kernels: PAGES_ORDER, repeat: 0 }];
             let _ = self.pages.setup(&pages, setup, &ChainArgs { repeats: &[frame], links: &links, ..none });
+        }
+        if no_marking || no_pages || !self.draws(setup.frame) {
+            self.raster.idle();
+        } else {
+            self.raster.declare(setup, settings, &self.casters);
         }
         if no_marking || no_pages || !chains::POOLS.iter().all(|pool| setup.graph.created(pool)) {
             self.bounds.idle();
@@ -291,6 +349,24 @@ impl VirtualShadows {
     /// Works out the frame's rows and sends what changed of them, with the parameters.
     fn prepare<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>, settings: &Settings) -> Status {
         let [marking, pages, _] = all(settings.tier);
+        if self.draws(frame.frame) {
+            // what cannot be drawn yet is out of the casters before they are sent
+            self.raster.prepare(frame, settings, &mut self.casters);
+            let new = self.pages.is_new(frame.graph, casters::CASTER_ROWS, 0);
+            let there = frame.graph.targets(self.pages.pass()).is_some();
+            let streams = frame.frame.scene.instances(frame.frame.casters.instances);
+            let run = &self.pages;
+            let status = self.casters.send(streams.as_ref(), new, |name, at, bytes| {
+                if there {
+                    run.write(&pages, frame, name, at, bytes)
+                } else {
+                    Status::Device
+                }
+            });
+            if there && status != Status::Ok {
+                return status;
+            }
+        }
         let number = frame.frame.settings.frame;
         let schedule = &mut self.schedule;
         self.pages.answers(&pages, frame.device, |_, frame, bytes| {
@@ -312,7 +388,7 @@ impl VirtualShadows {
             views: &self.views,
             origin: frame.frame.settings.render_origin,
             shadow_distance: f64::from(frame.frame.settings.shadow_distance),
-            casters: &self.casters,
+            casters: &self.casters.casters,
             missed: !new && !self.ran_before,
         });
         let params = bytes_of(self.schedule.param_words(self.views.len()));
@@ -361,13 +437,22 @@ impl VirtualShadows {
                 return status;
             }
         }
-        for (chain, own) in chains.iter().zip(self.runs()) {
-            let status = own.execute(chain, run, frame);
-            if status != Status::Ok {
-                return status;
-            }
+        let [marking, pages, bounds] = &chains;
+        let mut status = self.marking.execute(marking, run, frame);
+        // while the pages cannot be filled none is given out or counted as drawn
+        if self.draws(frame.frame) && !self.raster.fills() {
+            return status;
         }
-        Status::Ok
+        if status == Status::Ok {
+            status = self.pages.execute(pages, run, frame);
+        }
+        if status == Status::Ok && self.pages.ran() {
+            status = self.raster.execute(run, frame, &self.casters);
+        }
+        if status == Status::Ok {
+            status = self.bounds.execute(bounds, run, frame);
+        }
+        status
     }
 }
 
@@ -387,6 +472,8 @@ impl Kind for VirtualShadows {
             .all(|(chain, own)| own.reserve(chain, &most, chains::COUNTERS_BYTES));
         reserved
             && self.schedule.reserve(lights)
+            && self.casters.reserve(capacities)
+            && self.raster.reserve(capacities)
             && room(&mut self.views, VIEWS)
             && room(&mut self.lights, lights)
             && fill(&mut self.sent_maps, MAPS * maps::ROW, 0)
@@ -397,14 +484,14 @@ impl Kind for VirtualShadows {
         if before != Self::BEFORE || asked(frame).is_none() {
             return 0;
         }
-        all(0).iter().map(ChainSpec::passes).sum()
+        all(0).iter().map(ChainSpec::passes).sum::<usize>() + raster::PASSES
     }
 
     fn setup(&mut self, before: Pass, setup: &mut Setup<'_>) {
         if before != Self::BEFORE {
             return;
         }
-        self.ran_before = self.pages.ran();
+        self.ran_before = self.pages.ran() && (self.raster.filled() || !self.raster.declared());
         self.settings = asked(setup.frame);
         let mut repeats = [Repeat::ONCE; PARAM_SLOTS];
         if self.settings.is_some() {
@@ -413,7 +500,10 @@ impl Kind for VirtualShadows {
         }
         match self.settings {
             Some(settings) => self.declare(setup, &settings, &repeats),
-            None => self.runs().into_iter().for_each(ChainRun::idle),
+            None => {
+                self.runs().into_iter().for_each(ChainRun::idle);
+                self.raster.idle();
+            }
         }
     }
 

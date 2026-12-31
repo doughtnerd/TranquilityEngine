@@ -21,6 +21,7 @@ use crate::kernels::vsm::{self, layout, TIERS};
 use crate::kernels::{Buffer, Tier};
 use crate::pipeline::keys::Pass;
 
+use super::casters::{BIN_ROWS, CASTER_ROWS, DIRTY_BOXES, MOVER_IDS};
 use super::maps::MAPS;
 use super::page_math::LOCAL_ENTRIES;
 use super::rows::{PARAM_SLOTS, TILES_MOST};
@@ -223,6 +224,7 @@ pub fn pages(tier: usize) -> ChainSpec<'static> {
         timing: super::PASS_NAME,
         place: Place::Kind(PassKind::ManyLights),
         creates: &PAGES_CREATES[tier],
+        uploads: &[CASTER_ROWS, BIN_ROWS, MOVER_IDS, DIRTY_BOXES],
         starts: &PAGES_STARTS[tier],
         kernels: PAGES,
         readbacks: &[COUNTERS],

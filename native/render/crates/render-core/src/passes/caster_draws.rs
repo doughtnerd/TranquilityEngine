@@ -337,6 +337,13 @@ impl Ready {
             + self.buffers.more_commands(self.mask)
             + usize::from(self.instances != bound.instances)
     }
+
+    /// The draw of the arguments in `buffer`, whose instances the pass's own kernels counted (the virtual shadow maps'
+    /// pairs), whatever the record's.
+    pub(super) fn with_indirect(mut self, buffer: BufferId) -> Self {
+        self.indirect = buffer;
+        self
+    }
 }
 
 /// Group 2's own entries in both shadow passes: the world matrices and the fades, read by the vertex stage. The two
