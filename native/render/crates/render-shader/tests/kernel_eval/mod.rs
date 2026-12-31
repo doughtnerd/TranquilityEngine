@@ -7,9 +7,10 @@
 //! expression.
 //!
 //! What this module adds, because the evaluator refuses it: reading and writing memory (a buffer's words by the type's
-//! own layout, `arrayLength`, a local variable), `bitcast` (the same bits as another type) `unpack4x8unorm` (a
+//! own layout, `arrayLength`, a local variable), `bitcast` (the same bits as another type), `unpack4x8unorm` (a
 //! byte over 255) and `unpack2x16unorm` (a half over 65,535), the packing and unpacking of half floats and of signed
-//! bytes and halves (`pack2x16float`, `pack4x8snorm`, `pack2x16snorm`), `mix` and `smoothstep` (as WGSL defines each). A fragment's two more: a texture read is answered by a function the test gives
+//! bytes and halves (`pack2x16float`, `pack4x8snorm`, `pack2x16snorm`), `mix` and `smoothstep` (as WGSL defines
+//! each). A fragment's two more: a texture read is answered by a function the test gives
 //! ([`Evaluator::textures`]), and a screen derivative is a fixed fraction of the value ([`SLOPE`]): one pixel has no
 //! neighbour, and what a test of a fragment asks is whether two texts read the same things and compute the same.
 //! A kernel's one more: what it stores in a 3D texture is kept for the test ([`Evaluator::stored`]).

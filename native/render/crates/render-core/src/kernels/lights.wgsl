@@ -367,7 +367,7 @@ fn mlImportance(luminance: f32, threshold: f32) -> f32 {
   if (luminance < threshold) {
     return 0.0;
   }
-  return log2(luminance / max(threshold, 1e-20)) + 1.0;
+  return log2(luminance + 1.0);
 }
 fn mlCandidateWeight(importance: f32, stride: u32) -> f32 {
   return importance * f32(max(stride, 1u));
@@ -1949,24 +1949,41 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
 }
 const ML_MAX_HISTORY: f32 = 32.0;
 const ML_MIN_HISTORY: f32 = 8.0;
+const ML_CHANGED_HISTORY: f32 = 4.0;
+const ML_NOISE_REACH: f32 = 5.4;
+const ML_HALF_ROUNDING: f32 = 0.002;
+const ML_FARTHEST: f32 = 65000.0;
 fn mlToYCoCg(c: vec3f) -> vec3f {
   return vec3f(c.x * 0.25 + c.y * 0.5 + c.z * 0.25, c.x * 0.5 - c.z * 0.5, c.x * -0.25 + c.y * 0.5 - c.z * 0.25);
 }
 fn mlFromYCoCg(c: vec3f) -> vec3f {
   return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
 }
-fn mlClampHistory(history: vec3f, mean: vec3f, sigma: vec3f, gamma: f32) -> vec3f {
-  var h: vec3f = mlToYCoCg(history);
-  var lo: vec3f = mean - sigma * gamma;
-  var hi: vec3f = mean + sigma * gamma;
-  return max(mlFromYCoCg(clamp(h, lo, hi)), vec3f(0.0));
+fn mlClampExtent(mean: vec3f, sigma: vec3f, gamma: f32, noise: f32, taps: f32) -> vec3f {
+  var chance: f32 = noise * ML_NOISE_REACH / sqrt(max(taps, 1.0));
+  return sigma * gamma + vec3f(chance + mean.x * ML_HALF_ROUNDING + 1e-6);
 }
-fn mlHistoryLength(previous: f32, confidence: f32, valid: bool) -> f32 {
+fn mlClampHistory(history: vec3f, mean: vec3f, extent: vec3f) -> vec3f {
+  return max(mlFromYCoCg(clamp(mlToYCoCg(history), mean - extent, mean + extent)), vec3f(0.0));
+}
+fn mlClampDistance(history: vec3f, clamped: vec3f, extent: vec3f) -> f32 {
+  var d: vec3f = abs(mlToYCoCg(history) - mlToYCoCg(clamped)) / extent;
+  return max(d.x, max(d.y, d.z));
+}
+fn mlHistoryLength(previous: f32, confidence: f32, valid: bool, distance: f32) -> f32 {
   if (!valid) {
     return 1.0;
   }
   var most: f32 = ML_MIN_HISTORY + (ML_MAX_HISTORY - ML_MIN_HISTORY) * clamp(confidence, 0.0, 1.0);
-  return min(previous + 1.0, max(most, 1.0));
+  var unchanged: f32 = ML_CHANGED_HISTORY + (ML_MAX_HISTORY - ML_CHANGED_HISTORY) * (1.0 - clamp(distance, 0.0, 1.0));
+  return clamp(previous + 1.0, 1.0, min(most, unchanged));
+}
+fn mlNoiseStep(noise: f32, sigma: vec3f, history: vec3f, current: vec3f, alpha: f32) -> f32 {
+  if (alpha >= 1.0) {
+    return length(sigma);
+  }
+  var d: vec3f = mlToYCoCg(current) - mlToYCoCg(history);
+  return sqrt((1.0 - alpha) * (noise * noise + alpha * dot(d, d)));
 }
 fn mlHistoryTapValid(expectedDepth: f32, storedDepth: f32, normal: vec3f, storedNormal: vec3f) -> bool {
   if (storedDepth <= 0.0) {
@@ -2067,6 +2084,24 @@ fn packLighting(l: MlLighting) -> vec4u {
   let s = min(l.specular, vec3f(65000.0));
   return vec4u(pack2x16float(d.xy), pack2x16float(vec2f(d.z, s.x)), pack2x16float(s.yz), pack2x16float(vec2f(l.ratio, l.extra)));
 }
+struct MlGeometry {
+  depth: f32,
+  diffuseNoise: f32,
+  specularNoise: f32,
+  normal: vec3f,
+}
+fn packGeometry(g: MlGeometry) -> vec2u {
+  let v = min(vec3f(g.depth, g.diffuseNoise, g.specularNoise), vec3f(ML_FARTHEST));
+  return vec2u(pack2x16float(v.xy), pack2x16float(vec2f(v.z, 0.0)) | pack4x8snorm(vec4f(0.0, 0.0, mlOctEncode(g.normal))));
+}
+fn unpackGeometry(v: vec2u) -> MlGeometry {
+  let a = unpack2x16float(v.x);
+  return MlGeometry(a.x, a.y, unpack2x16float(v.y & 0xffffu).x, mlOctDecode(unpack4x8snorm(v.y).zw));
+}
+fn sameSurface(q: vec2i, s: MlSurface) -> bool {
+  let n = textureLoad(normalTex, q, 0).xyz;
+  return mlHistoryTapValid(s.depth, textureLoad(depthTex, q, 0).r, s.normal, n / max(length(n), 1e-6));
+}
 fn envOf(s: MlSurface) -> vec3f {
   return mlEnvBrdf(s.f0, s.f90, clamp(dot(s.normal, s.view), 0.0, 1.0), s.roughness);
 }
@@ -2096,14 +2131,14 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   var m1s = vec3f(0.0);
   var m2s = vec3f(0.0);
   var count = 0.0;
-  for (var dy = -1; dy <= 1; dy = dy + 1) {
-    for (var dx = -1; dx <= 1; dx = dx + 1) {
+  for (var dy = -2; dy <= 2; dy = dy + 1) {
+    for (var dx = (dy & 1) - 2; dx <= 2; dx = dx + 2) {
       let q = vec2i(px) + vec2i(dx, dy);
       if (q.x < 0 || q.y < 0 || q.x >= i32(w) || q.y >= i32(h)) {
         continue;
       }
       let l = unpackLighting(raw[u32(q.y) * w + u32(q.x)]);
-      if (l.extra < 0.0) {
+      if (l.extra < 0.0 || !sameSurface(q, s)) {
         continue;
       }
       let d = mlToYCoCg(l.diffuse);
@@ -2122,7 +2157,7 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   let sigmaS = sqrt(max(m2s * inv - meanS * meanS, vec3f(0.0)));
   let nw = worldNormal(s.normal);
   let clip = params.previousClip * (params.inverseView * vec4f(s.position, 1.0));
-  let expected = clip.w;
+  let expected = min(clip.w, ML_FARTHEST);
   let velocity = textureLoad(velocityTex, vec2i(px), 0).xy;
   let at = vec2f(px) + velocity * params.size;
   let base = floor(at);
@@ -2130,6 +2165,8 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   let pw = u32(params.previousSize.x);
   let ph = u32(params.previousSize.y);
   var history = MlLighting(vec3f(0.0), vec3f(0.0), 0.0, 0.0);
+  var diffuseNoise = 0.0;
+  var specularNoise = 0.0;
   var total = 0.0;
   if ((params.flags & ML_VIEW_CUT) == 0u) {
     for (var t = 0u; t < 4u; t = t + 1u) {
@@ -2138,8 +2175,8 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
         continue;
       }
       let k = u32(q.y) * pw + u32(q.x);
-      let g = geometryIn[k];
-      if (!mlHistoryTapValid(expected, bitcast<f32>(g.x), nw, mlOctDecode(unpack2x16snorm(g.y)))) {
+      let g = unpackGeometry(geometryIn[k]);
+      if (!mlHistoryTapValid(expected, g.depth, nw, g.normal)) {
         continue;
       }
       var b = fr.x;
@@ -2156,6 +2193,8 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
       history.specular = history.specular + l.specular * b;
       history.ratio = history.ratio + l.ratio * b;
       history.extra = history.extra + l.extra * b;
+      diffuseNoise = diffuseNoise + g.diffuseNoise * b;
+      specularNoise = specularNoise + g.specularNoise * b;
       total = total + b;
     }
   }
@@ -2166,6 +2205,8 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
     history.specular = history.specular * inverse;
     history.ratio = history.ratio * inverse;
     history.extra = history.extra * inverse;
+    diffuseNoise = diffuseNoise * inverse;
+    specularNoise = specularNoise * inverse;
   } else {
     atomicAdd(&counters.historyResets, 1u);
   }
@@ -2177,15 +2218,21 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
       out = MlLighting(vec3f(0.0), vec3f(0.0), 1.0, 0.0);
     }
   } else {
-    let len = mlHistoryLength(history.extra, current.extra, valid);
-    let alpha = 1.0 / len;
     let gamma = 1.0 + current.extra;
-    let hd = mlClampHistory(history.diffuse, meanD, sigmaD, gamma);
-    let hs = mlClampHistory(history.specular, meanS, sigmaS, gamma);
-    out = MlLighting(mix(hd, current.diffuse, alpha), mix(hs, current.specular, alpha), mix(history.ratio, current.ratio, alpha), len);
+    let extentD = mlClampExtent(meanD, sigmaD, gamma, diffuseNoise, count);
+    let extentS = mlClampExtent(meanS, sigmaS, gamma, specularNoise, count);
+    let hd = mlClampHistory(history.diffuse, meanD, extentD);
+    let hs = mlClampHistory(history.specular, meanS, extentS);
+    let lengthD = mlHistoryLength(history.extra, current.extra, valid, mlClampDistance(history.diffuse, hd, extentD));
+    let lengthS = mlHistoryLength(history.extra, current.extra, valid, mlClampDistance(history.specular, hs, extentS));
+    let alphaD = 1.0 / lengthD;
+    let alphaS = 1.0 / lengthS;
+    diffuseNoise = mlNoiseStep(diffuseNoise, sigmaD, hd, current.diffuse, alphaD);
+    specularNoise = mlNoiseStep(specularNoise, sigmaS, hs, current.specular, alphaS);
+    out = MlLighting(mix(hd, current.diffuse, alphaD), mix(hs, current.specular, alphaS), mix(history.ratio, current.ratio, alphaD), max(lengthD, lengthS));
   }
   historyOut[i] = packLighting(out);
-  geometryOut[i] = vec2u(bitcast<u32>(s.depth), pack2x16snorm(mlOctEncode(nw)));
+  geometryOut[i] = packGeometry(MlGeometry(s.depth, diffuseNoise, specularNoise, nw));
 }
 @compute @workgroup_size(64)
 fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
@@ -2236,9 +2283,9 @@ fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) g
         continue;
       }
       let k = u32(q.y) * w + u32(q.x);
-      let g = geometryOut[k];
+      let g = unpackGeometry(geometryOut[k]);
       let l = unpackLighting(historyOut[k]);
-      let wt = mlSpatialWeight(s.depth, bitcast<f32>(g.x), nw, mlOctDecode(unpack2x16snorm(g.y)), lum, mlLuminance(l.diffuse + l.specular), sigma);
+      let wt = mlSpatialWeight(s.depth, g.depth, nw, g.normal, lum, mlLuminance(l.diffuse + l.specular), sigma);
       sum.diffuse = sum.diffuse + l.diffuse * wt;
       sum.specular = sum.specular + l.specular * wt;
       sum.ratio = sum.ratio + l.ratio * wt;
