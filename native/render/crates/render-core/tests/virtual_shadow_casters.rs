@@ -12,11 +12,16 @@ use std::collections::HashMap;
 
 use gbuffer_host::{common, ViewRow, IN_DEVICE};
 use kinds_host::{cube_at, Scene, CUBE_INDICES};
-use render_abi::tables::{frame_flags, material_flags, material_surface, tier_flags};
+use render_abi::tables::{
+    frame_flags, material_flags, material_surface, shading_model, surface_flags, texture_format, tier_flags,
+};
 use render_abi::{drawable_flags, Drawable, VirtualShadows as Record, WireRecord};
 use render_core::kernels::vsm::layout::{bin, caster, caster_flags, dirty, dirty_kind};
-use render_core::passes::kinds::{BuiltIn, Kinds, VirtualShadows};
-use render_device::{BufferId, DepthLoad};
+use render_core::passes::kinds::{BuiltIn, Kind, Kinds, Shaders, VirtualShadows};
+use render_device::{BufferId, CullMode, DepthLoad};
+use render_shader::context::ShadingModel;
+use render_shader::fill::Contribution;
+use render_shader::frame::{Code, Shader};
 use render_null::{DrawLog, MadeKind, PassRecord};
 
 const STILL: &str = "virtualShadows/raster/still";
@@ -69,11 +74,44 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
+// --- A material's own code -------------------------------------------------------------------------------------------
+
+/// A registered shader that moves its vertices, as a material graph's does, and one that cuts its own alpha.
+const WAVES: u32 = 0x7761_7665;
+const HOLES: u32 = 0x686f_6c65;
+const WAVE: &str = "vertex.pos_local.x += 0.125;";
+const HOLE: &str = "if surface.uv.x < 0.25 { discard; }";
+static WAVES_CODE: [Code<'static>; 1] =
+    [Code::new(Contribution::new("waves", "vertex.position", WAVE, &[]))];
+static HOLES_CODE: [Code<'static>; 1] =
+    [Code::new(Contribution::new("holes", "fragment.alpha", HOLE, &[]))];
+
+const fn shader(id: u32, name: &'static str, code: &'static [Code<'static>]) -> Shader<'static> {
+    Shader { id, name, model: ShadingModel::Default, keywords: &[], code }
+}
+
+static SHADERS: [Shader<'static>; 2] =
+    [shader(WAVES, "shaders/waves", &WAVES_CODE), shader(HOLES, "shaders/holes", &HOLES_CODE)];
+
+/// The kind that holds them. It draws nothing.
+#[derive(Default)]
+struct Registered;
+
+impl Kind for Registered {
+    const NAME: &'static str = "registered";
+
+    fn shaders(&self) -> Option<Shaders<'_>> {
+        Some(Shaders { shaders: &SHADERS, features: &[], plugins: &[] })
+    }
+}
+
+type Table = render_core::kinds![Registered; BuiltIn];
+
 // --- The World -----------------------------------------------------------------------------------------------------
 
 struct World {
     scene: Scene,
-    kinds: BuiltIn,
+    kinds: Table,
     /// The maps' buffers by name, and what the device holds of those the casters are written to.
     buffers: HashMap<String, BufferId>,
     held: HashMap<String, Vec<u32>>,
@@ -114,7 +152,7 @@ impl World {
         scene.host.settings.tier_flags |= tier_flags::VIRTUAL_SHADOWS;
         scene.host.records = high().encode().to_vec();
         scene.begin();
-        let mut kinds = BuiltIn::default();
+        let mut kinds = Table::default();
         assert!(kinds.reserve(&scene.host.capacities));
         World { scene, kinds, buffers: HashMap::new(), held: HashMap::new() }
     }
@@ -478,4 +516,89 @@ fn a_caster_that_cannot_be_drawn_yet_is_hidden_from_the_cull() {
     assert!(hidden > 0, "the first frame cannot draw it");
     let boxes = last.boxes();
     assert!(boxes.iter().any(|(_, bounds)| close(bounds, &around(at, 1.0))), "its pages are drawn: {boxes:?}");
+}
+
+// --- Every variant -------------------------------------------------------------------------------------------------
+
+/// Adds a caster of each thing a material or a batch does to a shadow, a place each along x from 10 on, and draws until
+/// all are shown. The device composes every pipeline and refuses what naga does not take.
+#[test]
+fn every_variant_of_a_caster_is_drawn_into_the_pages() {
+    let mut world = World::settled(&[WHOLE]);
+    let place = |n: usize| [10.0 + 2.0 * n as f32, 0.0, 0.0];
+    const CUTS: u32 = caster_flags::CUTOUT;
+    // what each is, whether it always moves, its flags beside, and the words its module holds
+    let mut made: Vec<(&str, bool, u32, Vec<&str>)> = Vec::new();
+    world.scene.begin();
+    let texture = {
+        let scene = &mut world.scene;
+        let device = &mut scene.device;
+        let gpu = &mut scene.host.core.gpu.context;
+        let texture = gpu.texture_alloc(Some(device), [4, 4, 1], texture_format::RGBA8_SRGB, 1);
+        assert_eq!(gpu.texture_write(device, texture, 0, &[200; 64]), render_core::Status::Ok);
+        texture
+    };
+    let mesh = world.scene.made.first.1;
+    let mut add = |world: &mut World, what, batch: u32, moves, flags, words: &[&'static str]| {
+        world.scene.cast(batch, cube_at(place(made.len()), 1.0));
+        made.push((what, moves, flags, words.to_vec()));
+    };
+    for (what, surface, surface_flags_, turn, words) in [
+        ("a cutout", material_surface::CUTOUT, 0, 0.0, &["textureSample", "discard"][..]),
+        ("a cutout whose UV set turns", material_surface::CUTOUT, 0, 0.5, &["material.alpha.z"]),
+        ("a hashed cutout", material_surface::CUTOUT, surface_flags::HASHED_ALPHA, 0.0, &["hashed_position"]),
+    ] {
+        let material = world.scene.host.material(surface, material_flags::CASTS);
+        world.scene.host.material_texture(material, 0, texture);
+        world.scene.host.material_uv_rotation(material, turn);
+        world.scene.host.material_surface_flags(material, surface_flags_ | surface_flags::CORE_COMPOSES);
+        let batch = world.scene.host.batch(mesh, material);
+        add(&mut world, what, batch, false, CUTS, words);
+    }
+    for (what, surface, id, flags, words) in [
+        ("a graph that moves its vertices", material_surface::OPAQUE, WAVES, 0, [WAVE]),
+        ("a graph that cuts itself", material_surface::CUTOUT, HOLES, CUTS, [HOLE]),
+    ] {
+        let material = world.scene.host.material(surface, material_flags::CASTS);
+        world.scene.material_shader(common::row(material), id, [0; 2], shading_model::DEFAULT);
+        let batch = world.scene.host.batch(mesh, material);
+        add(&mut world, what, batch, false, flags, &words);
+    }
+    let two_sided = world.scene.host.material(material_surface::OPAQUE, material_flags::CASTS | material_flags::DOUBLE_SIDED);
+    let batch = world.scene.host.batch(mesh, two_sided);
+    add(&mut world, "two-sided", batch, false, 0, &[]);
+    let plain = world.scene.made.material_handle;
+    let batch = world.scene.host.fade_batch(mesh, plain);
+    add(&mut world, "a crossfade", batch, true, 0, &["fade"]);
+
+    let mut frame = world.end();
+    for n in 0.. {
+        let rows = world.rows();
+        if n > 12 && rows.iter().all(|(_, row)| row.flags & caster_flags::HIDDEN == 0) {
+            break;
+        }
+        assert!(n < WARM, "shown: {rows:?}");
+        frame = world.frame();
+    }
+    let mut pipelines = std::collections::BTreeSet::new();
+    for (n, (what, moves, flags, words)) in made.iter().enumerate() {
+        let (_, row) = world.row_at(place(n));
+        assert_eq!(row.moves(), *moves, "{what}");
+        assert_eq!(row.flags & CUTS, *flags, "{what}");
+        let args = Some((world.buffers["draw_args"], row.bin as u64 * 20));
+        let pass = frame.pass(if *moves { MOVING } else { STILL });
+        let draws: Vec<_> = pass.draws.iter().filter(|draw| draw.indirect == args).collect();
+        assert_eq!(draws.len(), 1, "{what}: a draw");
+        pipelines.insert(draws[0].pipeline.0);
+        let text = world.scene.device.module_text(draws[0].pipeline);
+        assert!(text.contains("page_begin(") && text.contains("page_pairs"), "{what}: into pages");
+        for word in words {
+            assert!(text.contains(word), "{what}: {word}");
+        }
+        let pipeline = world.scene.device.inner.pipeline(draws[0].pipeline).unwrap();
+        assert_eq!(pipeline.fragment_entry.as_deref(), Some("fragment"), "{what}: held to its page");
+        let cull = if *what == "two-sided" { CullMode::None } else { CullMode::Back };
+        assert_eq!(pipeline.cull, cull, "{what}");
+    }
+    assert_eq!(pipelines.len(), made.len(), "a pipeline each");
 }
