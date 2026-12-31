@@ -57,7 +57,7 @@ impl Settings {
     }
 }
 
-/// What a frame's casters are to the maps. Of task D8b3's feed; until it writes any there are none.
+/// What a frame's casters are to the maps (`casters.rs`).
 #[derive(Clone, Copy, Debug)]
 pub struct Casters {
     /// The rows of `vsm.casters` in use, of `vsm.mover_ids` and of `vsm.bins`.
@@ -80,6 +80,18 @@ impl Default for Casters {
     }
 }
 
+impl Casters {
+    /// Takes `bounds` into the box they all stand in.
+    pub fn join(&mut self, bounds: &[f32; 6]) {
+        let none = self.bounds[0] > self.bounds[3];
+        for axis in 0..3 {
+            let (least, most) = (&bounds[axis], &bounds[axis + 3]);
+            self.bounds[axis] = if none { *least } else { self.bounds[axis].min(*least) };
+            self.bounds[axis + 3] = if none { *most } else { self.bounds[axis + 3].max(*most) };
+        }
+    }
+}
+
 /// What every slot says alike.
 #[derive(Clone, Copy, Debug)]
 pub struct Common<'a> {
@@ -90,6 +102,8 @@ pub struct Common<'a> {
     pub frame: u32,
     /// The pool's pressure.
     pub bias: f32,
+    /// The pages the frame may draw at most.
+    pub pages: u32,
 }
 
 impl Common<'_> {
@@ -111,7 +125,7 @@ impl Common<'_> {
             (params::COARSE_LEVEL, maps.coarse().unwrap_or(NONE)),
             (params::MAPS, maps.rows() as u32),
             (params::ENTRIES, entries as u32),
-            (params::PAGES_PER_FRAME, u32::from(record.pages_per_frame)),
+            (params::PAGES_PER_FRAME, self.pages),
             (params::STATIC_PAGES, u32::from(record.static_pages)),
             (params::COMPOSITE_PAGES, u32::from(record.composite_pages)),
             (params::EVICT_FRAMES, EVICT_FRAMES),

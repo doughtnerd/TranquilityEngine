@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use super::locals::{Eye, Light, LocalMaps, ViewSlots, SLOTS};
 use super::maps::{MapTable, Place, Sun, MAPS, ROW};
-use super::pressure::Pressure;
+use super::pressure::{Pace, Pressure};
 use super::rows::{
     forward_lights, view_lights, Casters, Common, Froxels, Settings, ViewWords, FORWARD_FIRST, LIGHT, LIGHT_ROWS,
     PARAM_SLOTS, SLOT, VIEWS,
@@ -61,6 +61,10 @@ pub struct Input<'a> {
     pub missed: bool,
 }
 
+/// What the schedule reads of the counters.
+const COUNTED: [u32; 5] =
+    [counters::REQUESTED, counters::FAILURES, counters::DRAWN, counters::PAIRS, counters::PAIRS_DROPPED];
+
 /// The slots of the view `id`.
 #[derive(Debug, Default)]
 struct Kept {
@@ -75,13 +79,13 @@ pub struct Schedule {
     /// By the views' places this frame.
     views: [Kept; VIEWS],
     pressure: Pressure,
+    pace: Pace,
     /// The frames the maps have lived.
     frame: u32,
     origin: [f64; 3],
     /// The device frame of the last counters taken, and what they were.
     counted: u32,
-    requested: u32,
-    failures: u32,
+    counts: [u32; COUNTED.len()],
     params: Vec<u32>,
     lights: Vec<u32>,
 }
@@ -103,25 +107,24 @@ impl Schedule {
         for view in &mut self.views {
             view.id = None;
         }
-        self.pressure = Pressure::default();
+        (self.pressure, self.pace) = (Pressure::default(), Pace::default());
         self.counted = frame.wrapping_sub(1);
-        (self.requested, self.failures) = (0, 0);
+        self.counts = [0; COUNTED.len()];
     }
 
     /// The counters as they stood after device frame `frame`. The kernels add to them and nothing clears them, so a
     /// steady frame sends the device its parameters alone: what a frame counted is what they grew by. Those of a frame
     /// before the pages were new are another buffer's.
     pub fn counted(&mut self, frame: u32, words: &[u32]) {
-        let [Some(&requested), Some(&failures)] =
-            [counters::REQUESTED, counters::FAILURES].map(|word| words.get(word as usize))
-        else {
-            return;
-        };
-        if frame.wrapping_sub(self.counted) as i32 <= 0 {
+        if words.len() < counters::WORDS as usize || frame.wrapping_sub(self.counted) as i32 <= 0 {
             return;
         }
-        self.pressure.step(requested.wrapping_sub(self.requested), failures.wrapping_sub(self.failures));
-        (self.counted, self.requested, self.failures) = (frame, requested, failures);
+        let counts = COUNTED.map(|word| words[word as usize]);
+        let [requested, failures, drawn, pairs, dropped] =
+            core::array::from_fn(|at| counts[at].wrapping_sub(self.counts[at]));
+        self.pressure.step(requested, failures);
+        self.pace.step(drawn, pairs, dropped);
+        (self.counted, self.counts) = (frame, counts);
     }
 
     /// Works out the frame's words.
@@ -184,6 +187,7 @@ impl Schedule {
             casters: input.casters,
             frame: self.frame,
             bias: self.pressure.bias(),
+            pages: self.pace.pages(input.settings.record.pages_per_frame.into()),
         };
         let mut slots = self.params.chunks_exact_mut(SLOT);
         if let Some(frame) = slots.next() {

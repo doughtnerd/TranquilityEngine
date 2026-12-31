@@ -49,6 +49,40 @@ fn crowd_bin_flags(vertex_index: u32) -> u32 {
     return crowd_frame[crowd_frame[CROWD_FRAME_BINS_AT] + (vertex_index / CROWD_STEP) * CROWD_BIN_WORDS + CROWD_BIN_FLAGS];
 }
 
+#ifdef PAGED
+// A page of the virtual shadow maps (`caster.wgsl`, PAGED; `passes/virtual_shadows/crowds.rs`): what a card turns to is
+// the light of the page's map. The sun's lies back along the depth. A local light stands where x, y and w are 0.
+fn crowd_light() -> vec4f {
+    let to_light = transpose(page_maps[page_pair.map].to_light);
+    if (page_maps[page_pair.map].kind == 0u) {
+        return vec4f(-to_light[2].xyz, 0.0);
+    }
+    let x = to_light[0];
+    let y = to_light[1];
+    let w = to_light[3];
+    let yw = cross(y.xyz, w.xyz);
+    let at = x.w * yw + y.w * cross(w.xyz, x.xyz) + w.w * cross(x.xyz, y.xyz);
+    return vec4f(-at / dot(x.xyz, yw), 1.0);
+}
+
+// An instance is a whole agent, its place in the frame's list in the low bits and its bin above them; the draw's
+// vertices are all its part's corners.
+fn crowd_corner(vertex_index: u32, instance: u32) -> CrowdCorner {
+    var out: CrowdCorner;
+    let header = crowd_frame[CROWD_FRAME_BINS_AT] + (instance >> 16u) * CROWD_BIN_WORDS;
+    let packed = crowd_frame[header + CROWD_BIN_PART];
+    out.agent = crowd_frame[CROWD_FRAME_AGENTS_AT] + (instance & 0xffffu) * CROWD_AGENT_WORDS;
+    out.entry = crowd_bake[BAKE_HEADER_ROWS_AT] + (packed >> 3u) * BAKE_ROW_WORDS;
+    out.part = crowd_bake[out.entry + BAKE_ROW_PARTS + (packed & 7u)];
+    out.facing = crowd_light();
+    out.drawn = vertex_index < crowd_bake[out.part + BAKE_PART_CORNERS];
+    out.vertex = 0u;
+    if (out.drawn) {
+        out.vertex = crowd_bake[crowd_bake[out.part + BAKE_PART_INDICES_AT] + vertex_index];
+    }
+    return out;
+}
+#else
 fn crowd_corner(vertex_index: u32, instance: u32) -> CrowdCorner {
     var out: CrowdCorner;
     let header = crowd_frame[CROWD_FRAME_BINS_AT] + (vertex_index / CROWD_STEP) * CROWD_BIN_WORDS;
@@ -68,6 +102,7 @@ fn crowd_corner(vertex_index: u32, instance: u32) -> CrowdCorner {
     }
     return out;
 }
+#endif
 
 // The words of the corner's vertex in the bake.
 fn crowd_vertex_at(corner: CrowdCorner) -> u32 {

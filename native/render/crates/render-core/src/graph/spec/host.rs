@@ -485,7 +485,8 @@ pub fn execute_frame<D: Device>(
     }
     // both tables are moved for the frame and put back: nothing is allocated
     let mut kinds = And(core::mem::take(host), core.passes.take_kinds());
-    let status = frame::execute_frame_with(core, &mut kinds, device, surface);
+    let mut paged = crate::passes::kinds::VirtualShadows::paged(&mut kinds);
+    let status = frame::execute_frame_with(core, &mut paged, device, surface);
     let And(mine, engine) = kinds;
     *host = mine;
     core.passes.put_kinds(engine);

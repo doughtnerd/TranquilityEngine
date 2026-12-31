@@ -249,7 +249,7 @@ mod tests {
     }
 
     /// The core frame's own names, which no hybrid key defines, filled since the pins: left out of the subsets.
-    const FILLED_SINCE: [&str; 1] = ["HASHED"];
+    const FILLED_SINCE: [&str; 2] = ["HASHED", "PAGED"];
 
     /// FNV-1a 64 over the lines of `resolve(text, subset)` that are not empty (a conditional added since leaves empty
     /// lines in the hybrid's text, nothing else) for every subset of its names but [`FILLED_SINCE`]'s, in increasing

@@ -23,8 +23,8 @@ use std::cell::Cell;
 use gbuffer_host::{at_x, common, cube_in, errors, IN_DEVICE};
 use kinds_host::{Scene, CASCADE, COLOUR, GEOMETRY, POINT, SPOT};
 use render_abi::tables::{
-    drawable_flags, light_flags, mesh_flags, mesh_index_format, mesh_streams, mesh_vertex_layout, packet_flags,
-    skin_flags,
+    drawable_flags, frame_flags, light_flags, mesh_flags, mesh_index_format, mesh_streams, mesh_vertex_layout, packet_flags,
+    skin_flags, tier_flags,
 };
 use render_abi::{Batch, Capacities, Drawable, Light, Mesh, PacketHeader, SkinInstance, Submesh, WireRecord};
 use render_core::passes::kinds::{BuiltIn, Kinds, Skin};
@@ -1118,7 +1118,7 @@ fn longer_casters_tables_the_device_has_no_memory_for_are_named_once_and_the_one
         last = world.frame();
     }
     let said: Vec<String> = world.said().into_iter().filter(|words| words.contains("caster tables")).collect();
-    let bytes = 2 * 4 * wider.instances;
+    let bytes = 3 * 4 * wider.instances;
     assert_eq!(
         said,
         [format!("some skinned meshes cast their rest pose: the device has no memory for {bytes} bytes of caster tables")]
@@ -1342,4 +1342,68 @@ fn a_steady_frame_of_a_skinned_mesh_allocates_nothing() {
         assert_eq!(allocated, 0);
         assert_eq!(world.kind().skinned(), 24, "the kernel ran");
     }
+}
+
+/// The pass of the virtual shadow maps' pages that draws the casters that move.
+const PAGES: &str = "virtualShadows/raster/moving";
+
+#[test]
+fn a_skin_the_virtual_shadow_maps_pages_draw_is_deformed_and_drawn_by_a_table_of_its_own() {
+    let mut world = World::new();
+    world.scene.begin();
+    let mesh = world.mesh(24);
+    let (skin, drawable) = world.skinned_at(mesh, 0.1);
+    world.scene.end(&mut world.kinds);
+    world.note();
+    world.until_ran(2);
+    world.scene.host.settings.flags |= frame_flags::LIGHTS | frame_flags::CASTER_FEED;
+    world.scene.host.settings.tier_flags |= tier_flags::VIRTUAL_SHADOWS;
+    let maps = render_abi::VirtualShadows {
+        static_pages: 1024,
+        static_pool_width: 4096,
+        static_pool_height: 4096,
+        composite_pages: 256,
+        composite_pool_width: 2048,
+        composite_pool_height: 2048,
+        pages_per_frame: 256,
+        mark_stride: 2,
+        slots: 16,
+        first_level: 2,
+        last_level: 15,
+        pairs: 65536,
+        ..Default::default()
+    };
+    world.scene.host.records = maps.encode().to_vec();
+    let paged = |world: &mut World| {
+        world.scene.device.inner.take_log();
+        world.scene.begin_moved();
+        let status = world.scene.execute(&mut render_core::passes::kinds::VirtualShadows::paged(&mut world.kinds));
+        assert_eq!(status, Status::Ok, "{:?}", world.scene.host.core.graph.error());
+        world.note();
+        world.scene.device.inner.take_log()
+    };
+    let mut log = paged(&mut world);
+    for _ in 0..4 * WARM {
+        log = paged(&mut world);
+    }
+    let posed = |world: &World, log: &DrawLog, label: &str| {
+        let pass = log.passes.iter().filter(|pass| pass.label == label);
+        pass.flat_map(|pass| pass.draws.iter()).filter(|draw| world.module_has(draw, "skin_firsts")).count()
+    };
+    // beside the cascades' and the local maps', each by a table of its own
+    assert_eq!(world.kind().caster_bases().count(), 3);
+    assert_eq!([CASCADE, PAGES].map(|label| posed(&world, &log, label) > 0), [true, true]);
+    // far past the cascades, the local lights and the view: the pages' list alone has it deformed
+    world.scene.host.views[0].planes[..4].copy_from_slice(&[-1.0, 0.0, 0.0, 100.0]);
+    world.scene.begin();
+    world.write(1, Drawable::world.index(), drawable, at_x(900.0), common::group("TRANSFORM"));
+    world.scene.end(&mut world.kinds);
+    for _ in 0..3 {
+        log = paged(&mut world);
+    }
+    assert_eq!(posed(&world, &log, CASCADE), 0);
+    assert_eq!(posed(&world, &log, CASCADE), 0);
+    assert_eq!(world.kind().skinned(), 24);
+    assert_eq!(world.kind().range_of(skin), Some((1, true)));
+    assert!(posed(&world, &log, PAGES) > 0);
 }

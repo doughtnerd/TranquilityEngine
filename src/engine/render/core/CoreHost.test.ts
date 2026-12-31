@@ -2,7 +2,7 @@
 // memory's views, the handles and their pools, the writer's rows and the log, the rings, and the frame the feeds run
 // in. Everything goes through what a renderer calls: `CoreHost`, `CoreMemory`, `MeshWriter` and a list of feeds.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AMBIENT_OCCLUSION, BATCH, CAPACITIES, CLOUD_VALUES, COOKIE_RECT, DRAWABLE, DRAWABLE_FLAGS, FRAME_SETTINGS, GLOBAL_ILLUMINATION, GROUP_DEPTH, IES_PROFILE, MATERIAL, MESH, MESH_VERTEX_LAYOUT_POSITION, SKY_VALUES, STATUS_NO_DEVICE, STATUS_OK, SUBMESH, TIER_FLAGS, VIEW_INPUTS, VIRTUAL_SHADOWS } from "./abi";
+import { AMBIENT_OCCLUSION, BATCH, CAPACITIES, CLOUD_VALUES, COOKIE_RECT, DRAWABLE, DRAWABLE_FLAGS, FRAME_FLAGS, FRAME_SETTINGS, GLOBAL_ILLUMINATION, GROUP_DEPTH, IES_PROFILE, MATERIAL, MESH, MESH_VERTEX_LAYOUT_POSITION, SKY_VALUES, STATUS_NO_DEVICE, STATUS_OK, SUBMESH, TIER_FLAGS, VIEW_INPUTS, VIRTUAL_SHADOWS } from "./abi";
 import { CoreBusyError, CoreHost, type FrameCapacities, type FrameClock, type FrameInputs } from "./CoreHost";
 import { CoreMemory } from "./CoreMemory";
 import type { CoreFeed } from "./feeds";
@@ -852,6 +852,22 @@ describe("layout revision 15's fields (CM4's task S2)", () => {
     expect(host.beginFrame(capacities({ drawables: 4 }), settings(1, { tierFlags }))).toBe(true);
     expect(sent).toEqual([{ tierFlags, unwritten: [0, 0, 0, 0, 0, 0, 0] }]);
     host.plan();
+  });
+
+  it("asks the core for its caster rows in a whole frame whose tier has virtual shadow maps, and in no other (task D8b3a)", async () => {
+    const host = await CoreHost.create([], { device: "null", wholeFrame: true });
+    made.push(host);
+    const asked: boolean[] = [];
+    const frameBegin = host.memory.call.frame_begin;
+    vi.spyOn(host.memory.call, "frame_begin").mockImplementation((at: number, settingsAt: number) => {
+      asked.push((host.memory.data.getUint32(settingsAt + FRAME_SETTINGS.fields.flags.offset, true) & FRAME_FLAGS.CASTER_FEED) !== 0);
+      return frameBegin(at, settingsAt);
+    });
+    for (const [at, tierFlags] of [0, TIER_FLAGS.VIRTUAL_SHADOWS, TIER_FLAGS.LOD_CROSSFADE].entries()) {
+      host.beginFrame(capacities({ drawables: 4 }), settings(at + 1, { tierFlags }));
+      host.plan();
+    }
+    expect(asked).toEqual([false, true, false]);
   });
 
   it("hands the core the environment a feed says, and none in a frame no feed says one (task D13a)", async () => {

@@ -1036,7 +1036,8 @@ pub fn execute<D: Device>(core: &mut Core, device: &mut D) -> Status {
 pub fn execute_frame<D: Device>(core: &mut Core, device: &mut D, surface: u32) -> Status {
     // the engine's kinds, a field of the passes' state the frame also borrows: taken for the frame, put back after
     let mut kinds = core.passes.take_kinds();
-    let status = execute_frame_with(core, &mut kinds, device, surface);
+    let mut paged = passes::kinds::VirtualShadows::paged(&mut kinds);
+    let status = execute_frame_with(core, &mut paged, device, surface);
     core.passes.put_kinds(kinds);
     status
 }

@@ -25,7 +25,7 @@ use super::crowd_shadow_cull::{
 };
 use super::mesh::{brings_code, CASTER_HASHED};
 use super::{
-    key, Buffer, BufferSlot, Call, CasterPlan, DataLayout, DrawRecord, Hook, Hooks, Instances, Kind, Run, Setup,
+    key, Buffer, BufferSlot, Call, CasterPlan, CasterTables, DataLayout, DrawRecord, Hook, Hooks, Instances, Kind, Run, Setup,
     ShaderWords, StreamLayout, ViewPlan, BASE_MAP, CASTER_COLOUR, CASTER_TURN,
 };
 use crate::crowds::kernels;
@@ -65,6 +65,44 @@ const NORMAL_MAP: u8 = {
     }
     1 << at
 };
+
+/// `record`, a caster's draw of `bin`'s agents, with what their material makes of it; `None`: it casts nothing. A cascade's
+/// draw and a virtual page's (`passes/virtual_shadows/crowds.rs`) are both this.
+pub(in crate::passes) fn dressed(record: DrawRecord, bin: &Bin, c: &CasterTables<'_>) -> Option<DrawRecord> {
+    let at = bin.material as usize;
+    let shader = c.material_shader.words(at);
+    let coded = brings_code(&shader);
+    let mut variant = caster_key::NORMAL | caster_key::UV;
+    if bin.slot != CROWD_SLOT_CARD {
+        variant |= u32::from(CASTER_COLOUR);
+    }
+    let mut tested = 0;
+    if at != 0 {
+        let bits = c.material_flags[at];
+        // a material that casts nothing, and a moving shadow whose code the row does not name (the host's, R48); one with
+        // code casts, as a mesh of it does (R100), here where the crowd places it
+        if bits & material_flags::CASTS == 0 || (bits & material_flags::SHADOW_MOVES != 0 && !coded) {
+            return None;
+        }
+        if bits & material_flags::DOUBLE_SIDED != 0 {
+            variant |= caster_key::DOUBLE_SIDED;
+        }
+        // a cutout tests its texture, or runs its own code over the white fallback's alpha
+        if c.material_surface[at] == material_surface::CUTOUT && (c.material_texture[at] != 0 || coded) {
+            variant |= caster_key::CUTOUT;
+            let radians = c.material_rotation[at];
+            if radians != 0.0 && radians.is_finite() {
+                variant |= u32::from(CASTER_TURN);
+            }
+            if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
+                variant |= CASTER_HASHED;
+            }
+            tested = bin.material;
+        }
+    }
+    let record = record.with_shader(shader).with_surface(tested, variant as u16, 0);
+    Some(if shader == ShaderWords::default() { record } else { record.with_own(bin.material) })
+}
 
 /// A bin's record, but for its instances and its surface.
 fn record(bin: &Bin, global: u32, slots: &mut dyn FnMut(Buffer) -> BufferSlot) -> DrawRecord {
@@ -220,45 +258,12 @@ impl Kind for Crowds {
             if !bin.casts() {
                 continue;
             }
-            let at = bin.material as usize;
-            let shader = c.material_shader.words(at);
-            let coded = brings_code(&shader);
-            let mut variant = caster_key::NORMAL | caster_key::UV;
-            if bin.slot != CROWD_SLOT_CARD {
-                variant |= u32::from(CASTER_COLOUR);
-            }
-            let mut tested = 0;
-            if at != 0 {
-                let bits = c.material_flags[at];
-                // a material that casts nothing, and a moving shadow whose code the row does not name (the host's,
-                // R48); one with code casts, as a mesh of it does (R100), here where the crowd places it
-                if bits & material_flags::CASTS == 0 || (bits & material_flags::SHADOW_MOVES != 0 && !coded) {
-                    continue;
-                }
-                if bits & material_flags::DOUBLE_SIDED != 0 {
-                    variant |= caster_key::DOUBLE_SIDED;
-                }
-                // a cutout tests its texture, or runs its own code over the white fallback's alpha
-                if c.material_surface[at] == material_surface::CUTOUT && (c.material_texture[at] != 0 || coded) {
-                    variant |= caster_key::CUTOUT;
-                    let radians = c.material_rotation[at];
-                    if radians != 0.0 && radians.is_finite() {
-                        variant |= u32::from(CASTER_TURN);
-                    }
-                    if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
-                        variant |= CASTER_HASHED;
-                    }
-                    tested = bin.material;
-                }
-            }
             let worlds = plan.buffer(Buffer::Graph(WORLDS));
-            let mut record = record(bin, slot.first_bin + b as u32, &mut |buffer| plan.buffer(buffer))
-                .with_instances(Instances::Buffers { buffers: [worlds, BufferSlot::NONE], first: 0, count: 1 })
-                .with_shader(shader)
-                .with_surface(tested, variant as u16, 0);
-            if shader != ShaderWords::default() {
-                record = record.with_own(bin.material);
-            }
+            let record = record(bin, slot.first_bin + b as u32, &mut |buffer| plan.buffer(buffer))
+                .with_instances(Instances::Buffers { buffers: [worlds, BufferSlot::NONE], first: 0, count: 1 });
+            let Some(record) = dressed(record, bin, c) else {
+                continue;
+            };
             // (a caster the list is full for is left out and counted there)
             plan.push(record);
         }

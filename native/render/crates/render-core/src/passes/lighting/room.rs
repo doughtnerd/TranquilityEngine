@@ -36,9 +36,9 @@ const fn views(passes: usize, each: usize, asked: fn(&FrameContext) -> bool) -> 
 const VIEWS: usize = 4;
 
 const TO_COME: [Module; 3] = [
-    // D8b3, the virtual shadow maps' pictures (the pages' own passes are the kind's, `passes/virtual_shadows`). A frame:
-    // the casters' rows and what moved, the pools' first clear. A view: the clusters' pairs, the two pools, the masks
-    views(2, 4, |frame| frame.records.has::<VirtualShadows>()),
+    // D8b3b, the virtual shadow maps' pictures (the pages and their raster are the kind's, `passes/virtual_shadows`). A
+    // view: the masks
+    views(0, 1, |frame| frame.records.has::<VirtualShadows>()),
     // D8c2, many lights, a view: a pass for each list of the kernels' order at most (the lists and the choice are
     // before the virtual maps' pages, the tracing after)
     views(0, kernels::lights::ORDER.len(), |frame| frame.settings.many_lights != 0),

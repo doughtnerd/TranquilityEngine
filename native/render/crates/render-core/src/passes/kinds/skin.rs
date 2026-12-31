@@ -19,9 +19,10 @@
 //! table by the entry less the base, which is the draw's instance. So a skinned caster's record is a mesh's,
 //! instances and all, and the kind holds no copy of the stage's `inst_world` and `inst_fade` (until K41 it kept
 //! both by entry, 68 bytes an instance of capacity, because no kind was told the base). The cascades' pass and the
-//! local maps' pass each have a base, so the tables are **two**, one a base met in the frame ([`TABLES`]): 8 bytes
-//! an instance of capacity where 72 were. A third base in one frame has no table: its ranges are not claimed, and
-//! the mesh kinds cast them in their rest pose (no pass of today's brings one).
+//! local maps' pass each have a base, and so have the virtual shadow maps, so the tables are **three**, one a base
+//! met in the frame ([`TABLES`]): 12 bytes an instance of capacity where 72 were. A fourth base in one frame has no
+//! table: its ranges are not claimed, and the mesh kinds cast them in their rest pose (no pass of today's brings
+//! one).
 //!
 //! A skin instance's **range** is its level-0 mesh's vertex count, from a first vertex it keeps for as long as it
 //! lives (`skin::ranges`), so the frame before's position is where the kernel finds it. Vertex 0 is no instance's:
@@ -90,7 +91,7 @@
 
 use alloc::vec::Vec;
 
-use render_abi::tables::{mesh_streams, pass_kind, pass_name, skin_flags, SKIN_OUTPUT_STRIDE};
+use render_abi::tables::{mesh_streams, pass_kind, pass_name, skin_flags, tier_flags, SKIN_OUTPUT_STRIDE};
 use render_abi::{
     Batch, Capacities, Drawable, Instance, Mesh, MorphWeight, Pass as PassRow, PassRange, SkinInstance,
 };
@@ -168,9 +169,9 @@ struct Out {
 }
 
 /// The casters' tables: one a base a frame's shadow passes count their instances from (the cascades', the local
-/// maps'). The last word of each's label; a word an instance.
-const TABLES: usize = 2;
-const CASTERS: [&str; TABLES] = ["firsts", "firstsSecond"];
+/// maps', the virtual shadow maps'). The last word of each's label; a word an instance.
+const TABLES: usize = 3;
+const CASTERS: [&str; TABLES] = ["firsts", "firstsSecond", "firstsThird"];
 
 /// One of the casters' tables: the first output vertex of each instance of a shadow pass's draws, by the instance
 /// (the entry of the casters stage's streams less the pass's base).
@@ -483,11 +484,14 @@ impl Skin {
             .min(kinds.len())
             .min(spans.len());
         let listed = frame.casters.ranges;
+        // (the virtual shadow maps draw the casters pass's list)
+        let paged = frame.settings.tier_flags & tier_flags::VIRTUAL_SHADOWS != 0;
         for pass in 0..pass_rows {
-            if !matches!(
+            let drawn = matches!(
                 kinds[pass],
                 pass_kind::CASCADE | pass_kind::LOCAL_SPOT | pass_kind::LOCAL_POINT_FACE
-            ) {
+            );
+            if !drawn && !(paged && pass as u32 == frame.casters.casters_pass) {
                 continue;
             }
             let span = spans[pass];
@@ -825,13 +829,13 @@ impl Skin {
         };
         device.scope_close();
         match (now, previous, casters) {
-            (Ok(now), Ok(previous), [Ok(firsts), Ok(second)]) => {
+            (Ok(now), Ok(previous), [Ok(firsts), Ok(second), Ok(third)]) => {
                 self.asked = Some(Asked {
                     scope,
                     out: Out {
                         now,
                         previous,
-                        casters: [firsts, second],
+                        casters: [firsts, second, third],
                         capacity: vertices,
                         entries,
                     },

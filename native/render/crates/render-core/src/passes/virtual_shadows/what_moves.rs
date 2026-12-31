@@ -382,6 +382,52 @@ fn a_pool_that_stays_full_makes_the_next_frames_ask_for_coarser_pages() {
     assert_eq!(bias(&mut frames), [0.0; 3]);
 }
 
+/// A World with so many casters that a tier's pages a frame have more pairs than there is room for. A page with a pair
+/// left out is drawn again, so the frame has to ask for fewer until they fit, and all get drawn in the end.
+#[test]
+fn pages_whose_pairs_have_no_room_are_drawn_a_few_a_frame() {
+    // by the pairs of a page: the most a tier has room for, and a tenth of it, and hardly any
+    for each in [65_536u32, 6_000, 200] {
+        let mut frames = Frames::settled();
+        let tier = u32::from(frames.settings.record.pages_per_frame);
+        let room = 65_536;
+        let mut words = [0; counters::WORDS as usize];
+        let mut on_their_way = alloc::collections::VecDeque::from([None; 3]);
+        let (mut left, mut most_dropped) = (600i64, 0);
+        for frame in 1.. {
+            assert!(frame < 2_000, "{each} pairs a page: {left} pages are still not drawn");
+            frames.step(false);
+            let asked = frames.param(0, params::PAGES_PER_FRAME);
+            assert!((1..=tier).contains(&asked));
+            let drawn = asked.min(left as u32);
+            let pairs = drawn * each;
+            // (at worst no page that lost a pair is among those that lost another)
+            let lost = pairs.saturating_sub(room);
+            left -= i64::from(drawn.saturating_sub(lost));
+            most_dropped = most_dropped.max(lost);
+            words[counters::DRAWN as usize] += drawn;
+            words[counters::PAIRS as usize] += pairs.min(room);
+            words[counters::PAIRS_DROPPED as usize] += lost;
+            on_their_way.push_back(Some((frame, words)));
+            if let Some(Some((frame, words))) = on_their_way.pop_front() {
+                frames.schedule.counted(frame, &words);
+            }
+            if left <= 0 {
+                break;
+            }
+        }
+        assert_eq!(most_dropped > 0, each > 200);
+        // with room again it is back to what the tier says
+        for frame in 3_000..3_012 {
+            words[counters::DRAWN as usize] += tier;
+            words[counters::PAIRS as usize] += tier;
+            frames.schedule.counted(frame, &words);
+        }
+        frames.step(false);
+        assert_eq!(frames.param(0, params::PAGES_PER_FRAME), tier);
+    }
+}
+
 #[test]
 fn a_view_keeps_its_slots_wherever_it_stands_among_the_views() {
     let mut frames = Frames::settled();

@@ -86,7 +86,7 @@ pub mod contact_shadows;
 mod crowd_animated;
 mod crowd_cards;
 mod crowd_shadow_cull;
-mod crowds;
+pub(in crate::passes) mod crowds;
 /// The decals' DBuffer: the graph names the passes after it read (its packed texel, the patched targets).
 pub mod decals;
 mod hair_prepass;

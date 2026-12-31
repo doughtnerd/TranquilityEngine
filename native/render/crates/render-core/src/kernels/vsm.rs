@@ -24,7 +24,7 @@ pub const FRAME_ENTRIES: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 26356]],
+    parts: &[[0, 27324]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -44,7 +44,7 @@ pub const INVALIDATE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24161], [26356, 29195]],
+    parts: &[[0, 25129], [27324, 30163]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -62,7 +62,7 @@ pub const COARSE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24161], [29195, 29910]],
+    parts: &[[0, 25129], [30163, 30878]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -78,7 +78,7 @@ pub const MARK: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24161], [29910, 30175], [29272, 29347], [30175, 33658]],
+    parts: &[[0, 25129], [30878, 31143], [30240, 30315], [31143, 34626]],
     module: 4,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -97,7 +97,7 @@ pub const MARK_FROXELS: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24161], [29195, 29272], [30123, 30175], [29272, 29347], [33658, 36215]],
+    parts: &[[0, 25129], [30163, 30240], [31091, 31143], [30240, 30315], [34626, 37183]],
     module: 5,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -114,7 +114,7 @@ pub const RESET: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24099], [36215, 37133]],
+    parts: &[[0, 25067], [37183, 38101]],
     module: 6,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -132,7 +132,7 @@ pub const VIEW_ENTRIES: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24246], [29976, 30053], [37133, 37439], [24548, 25004], [37439, 38491]],
+    parts: &[[0, 25214], [30944, 31021], [38101, 38407], [25516, 25972], [38407, 39459]],
     module: 7,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -153,7 +153,7 @@ pub const AGE_COUNT: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24099], [38491, 38562], [36291, 36371], [38562, 38980]],
+    parts: &[[0, 25067], [39459, 39530], [37259, 37339], [39530, 39948]],
     module: 8,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -169,7 +169,7 @@ pub const AGE_PREFIX: Kernel = Kernel {
     workgroup: [1, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24099], [38980, 39438]],
+    parts: &[[0, 25067], [39948, 40406]],
     module: 9,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -185,7 +185,7 @@ pub const AGE_SCATTER: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24099], [38491, 38562], [36291, 36371], [39438, 39502], [24322, 24388], [38562, 38755], [39502, 39902]],
+    parts: &[[0, 25067], [39459, 39530], [37259, 37339], [40406, 40470], [25290, 25356], [39530, 39723], [40470, 40870]],
     module: 10,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -203,7 +203,7 @@ pub const ARM: Kernel = Kernel {
     workgroup: [16, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24099], [39902, 40940]],
+    parts: &[[0, 25067], [40870, 41908]],
     module: 11,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -219,7 +219,7 @@ pub const ALLOCATE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: Some(("vsm.dispatch", 4)),
     text: TEXT,
-    parts: &[[0, 24099], [36215, 36291], [40940, 41070], [37133, 37210], [41070, 41155], [24465, 24548], [41155, 41249], [37439, 37641], [41249, 42460]],
+    parts: &[[0, 25067], [37183, 37259], [41908, 42038], [38101, 38178], [42038, 42123], [25433, 25516], [42123, 42217], [38407, 38609], [42217, 43428]],
     module: 12,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -239,7 +239,7 @@ pub const RENDER_COUNT: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: Some(("vsm.dispatch", 36)),
     text: TEXT,
-    parts: &[[0, 24099], [39902, 39966], [42460, 43186]],
+    parts: &[[0, 25067], [40870, 40934], [43428, 44154]],
     module: 13,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -257,7 +257,7 @@ pub const RENDER_PREFIX: Kernel = Kernel {
     workgroup: [1, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24099], [38980, 39136], [43186, 43269], [41155, 41249], [43269, 43752]],
+    parts: &[[0, 25067], [39948, 40104], [44154, 44237], [42123, 42217], [44237, 44720]],
     module: 14,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -274,7 +274,7 @@ pub const RENDER_SCATTER: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: Some(("vsm.dispatch", 36)),
     text: TEXT,
-    parts: &[[0, 24099], [39902, 39966], [40940, 41010], [42524, 42666], [41070, 41155], [43752, 43828], [37356, 37439], [42666, 42908], [43828, 44426]],
+    parts: &[[0, 25067], [40870, 40934], [41908, 41978], [43492, 43634], [42038, 42123], [44720, 44796], [38324, 38407], [43634, 43876], [44796, 45394]],
     module: 15,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -295,7 +295,7 @@ pub const COMPOSE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: Some(("vsm.dispatch", 68)),
     text: TEXT,
-    parts: &[[0, 24099], [36215, 36291], [40940, 41010], [26421, 26589], [41155, 41249], [37439, 37641], [44426, 44968]],
+    parts: &[[0, 25067], [37183, 37259], [41908, 41978], [27389, 27557], [42123, 42217], [38407, 38609], [45394, 45936]],
     module: 16,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -313,7 +313,7 @@ pub const CULL: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: Some(("vsm.dispatch", 260)),
     text: TEXT,
-    parts: &[[0, 24099], [36215, 36291], [42460, 42586], [44968, 45184], [41155, 41249], [37439, 37641], [26589, 27631], [45184, 46192]],
+    parts: &[[0, 25067], [37183, 37259], [43428, 43554], [45936, 46237], [42123, 42217], [38407, 38609], [27557, 28599], [46237, 47373]],
     module: 17,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -323,6 +323,7 @@ pub const CULL: Kernel = Kernel {
         Binding::new(4, Source::Graph("vsm.casters"), Bind::StorageRead),
         Binding::new(5, Source::Graph("vsm.flat_pairs"), Bind::StorageReadWrite),
         Binding::new(6, Source::Graph("vsm.bins"), Bind::StorageReadWrite),
+        Binding::new(7, Source::Graph("vsm.page_table"), Bind::StorageReadWrite),
     ],
 };
 
@@ -333,7 +334,7 @@ pub const CULL_MOVERS: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: Some(("vsm.dispatch", 292)),
     text: TEXT,
-    parts: &[[0, 24099], [36215, 36291], [42460, 42586], [44968, 45184], [46192, 46255], [41155, 41249], [37439, 37641], [26589, 27631], [45184, 45839], [46255, 46607]],
+    parts: &[[0, 25067], [37183, 37259], [43428, 43554], [45936, 46152], [47373, 47436], [42123, 42217], [38407, 38609], [27557, 28599], [47436, 47464], [46332, 47020], [47464, 47816]],
     module: 18,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -354,7 +355,7 @@ pub const BIN_PREFIX: Kernel = Kernel {
     workgroup: [256, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24099], [46607, 47569]],
+    parts: &[[0, 25067], [47816, 48778]],
     module: 19,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -370,7 +371,7 @@ pub const BIN_SCATTER: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: Some(("vsm.dispatch", 164)),
     text: TEXT,
-    parts: &[[0, 24099], [39902, 39966], [47569, 48244]],
+    parts: &[[0, 25067], [40870, 40934], [48778, 49453]],
     module: 20,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -389,7 +390,7 @@ pub const FINISH: Kernel = Kernel {
     workgroup: [1, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24099], [36215, 36291], [48244, 48321], [43186, 43269], [41155, 41249], [48321, 48849]],
+    parts: &[[0, 25067], [37183, 37259], [49453, 49530], [44154, 44237], [42123, 42217], [49530, 50058]],
     module: 21,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -406,7 +407,7 @@ pub const CLUSTER_PREP: Kernel = Kernel {
     workgroup: [1, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 12033], [48849, 56712], [12033, 23929], [56712, 58306]],
+    parts: &[[0, 12108], [50058, 57921], [12108, 24897], [57921, 59515]],
     module: 22,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.cluster_pair_params"), Bind::Uniform).each(16, 256),
@@ -424,7 +425,7 @@ pub const CLUSTER_PAIRS: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: Some(("vsm.cluster_pair_dispatch", 0)),
     text: TEXT,
-    parts: &[[0, 12033], [48849, 56712], [12033, 23929], [56712, 56777], [58306, 58384], [56843, 56907], [58384, 58796], [26589, 27631], [58796, 60359]],
+    parts: &[[0, 12108], [50058, 57921], [12108, 24897], [57921, 57986], [59515, 59593], [58052, 58116], [59593, 60005], [27557, 28599], [60005, 61568]],
     module: 23,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.cluster_pair_params"), Bind::Uniform).each(16, 256),
@@ -446,7 +447,7 @@ pub const CLUSTER_FINISH: Kernel = Kernel {
     workgroup: [1, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 12033], [48849, 56712], [12033, 23929], [56712, 56777], [60359, 60817]],
+    parts: &[[0, 12108], [50058, 57921], [12108, 24897], [57921, 57986], [61568, 62026]],
     module: 24,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.cluster_pair_params"), Bind::Uniform).each(16, 256),
@@ -462,7 +463,7 @@ pub const MIN_MAX: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 12033], [72737, 73331], [39902, 39966], [42460, 42524], [61160, 61233], [73331, 74877]],
+    parts: &[[0, 12108], [73946, 74540], [40870, 40934], [43428, 43492], [62369, 62442], [74540, 76086]],
     module: 31,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.project"), Bind::Uniform).each(224, 256),
@@ -483,7 +484,7 @@ pub const PROJECT: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 23929], [72737, 73331], [39902, 39966], [42460, 42524], [61160, 61233], [58448, 58510], [74877, 75264], [30123, 30175], [75264, 75413], [73599, 73800], [75413, 87559]],
+    parts: &[[0, 24897], [73946, 74540], [40870, 40934], [43428, 43492], [62369, 62442], [59657, 59719], [76086, 76473], [31091, 31143], [76473, 76622], [74808, 75009], [76622, 88768]],
     module: 32,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.project"), Bind::Uniform).each(224, 256),
@@ -512,7 +513,7 @@ pub const DRAW_RASTER_CLEAR: Program = Program {
     entry: "vs",
     fragment: None,
     text: TEXT,
-    parts: &[[0, 12033], [60817, 61160], [39902, 39966], [42460, 42524], [61160, 62097]],
+    parts: &[[0, 12108], [62026, 62369], [40870, 40934], [43428, 43492], [62369, 63306]],
     module: 25,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.raster"), Bind::Uniform),
@@ -528,7 +529,7 @@ pub const DRAW_RASTER_CLUSTERS: Program = Program {
     entry: "vs",
     fragment: Some("fs"),
     text: TEXT,
-    parts: &[[0, 23929], [60817, 61160], [62097, 62234], [42524, 42586], [62234, 62292], [48849, 56712], [62292, 67119], [26589, 27631], [61657, 61778], [67119, 69277]],
+    parts: &[[0, 24897], [62026, 62369], [63306, 63443], [43492, 43554], [63443, 63501], [50058, 57921], [63501, 68328], [27557, 28599], [62866, 62987], [68328, 70486]],
     module: 26,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.raster"), Bind::Uniform),
@@ -549,7 +550,7 @@ pub const DRAW_RASTER_COMPOSE: Program = Program {
     entry: "vs",
     fragment: Some("fs"),
     text: TEXT,
-    parts: &[[0, 12033], [60817, 61160], [39902, 39966], [42460, 42524], [61160, 61233], [69277, 69333], [61233, 61778], [69333, 70036]],
+    parts: &[[0, 12108], [62026, 62369], [40870, 40934], [43428, 43492], [62369, 62442], [70486, 70542], [62442, 62987], [70542, 71245]],
     module: 27,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.raster"), Bind::Uniform),
@@ -566,7 +567,7 @@ pub const DRAW_RASTER_OPAQUE: Program = Program {
     entry: "vs",
     fragment: Some("fs"),
     text: TEXT,
-    parts: &[[0, 23929], [60817, 61160], [62097, 62161], [70036, 70104], [61160, 61233], [58448, 58510], [70104, 70166], [62234, 62292], [26589, 27631], [61657, 61778], [67119, 68781], [70166, 70559], [69190, 69277]],
+    parts: &[[0, 24897], [62026, 62369], [63306, 63370], [71245, 71313], [62369, 62442], [59657, 59719], [71313, 71375], [63443, 63501], [27557, 28599], [62866, 62987], [68328, 69990], [71375, 71768], [70399, 70486]],
     module: 28,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.raster"), Bind::Uniform),
@@ -585,7 +586,7 @@ pub const DRAW_RASTER_CUTOUT: Program = Program {
     entry: "vs",
     fragment: Some("fs"),
     text: TEXT,
-    parts: &[[0, 23929], [60817, 61160], [62097, 62161], [70036, 70104], [61160, 61233], [58448, 58510], [70104, 70166], [62234, 62292], [70559, 70669], [26589, 27631], [61657, 61778], [67119, 68564], [70669, 71616]],
+    parts: &[[0, 24897], [62026, 62369], [63306, 63370], [71245, 71313], [62369, 62442], [59657, 59719], [71313, 71375], [63443, 63501], [71768, 71878], [27557, 28599], [62866, 62987], [68328, 69773], [71878, 72825]],
     module: 29,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.raster"), Bind::Uniform),
@@ -606,7 +607,7 @@ pub const DRAW_RASTER_HEIGHTFIELD: Program = Program {
     entry: "vs",
     fragment: Some("fs"),
     text: TEXT,
-    parts: &[[0, 23929], [60817, 61160], [62097, 62161], [70036, 70104], [61160, 61233], [58448, 58510], [70104, 70166], [62234, 62292], [71616, 72335], [26589, 27631], [61657, 61778], [67119, 68781], [72335, 72737], [69190, 69277]],
+    parts: &[[0, 24897], [62026, 62369], [63306, 63370], [71245, 71313], [62369, 62442], [59657, 59719], [71313, 71375], [63443, 63501], [72825, 73544], [27557, 28599], [62866, 62987], [68328, 69990], [73544, 73946], [70399, 70486]],
     module: 30,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.raster"), Bind::Uniform),
@@ -819,6 +820,12 @@ pub mod layout {
         pub const MOVER: u32 = 8;
         pub const MIRRORED: u32 = 16;
         pub const HIDDEN: u32 = 32;
+        pub const CLUSTERS: u32 = 64;
+    }
+    pub mod caster_levels {
+        pub const MASK: u32 = 255;
+        pub const PAST_SHIFT: u32 = 8;
+        pub const SUN_ALONE: u32 = 0x10000;
     }
     pub mod cluster_pairs {
         pub const WORDS: u32 = 12;
@@ -883,6 +890,7 @@ pub mod layout {
         pub const MINMAX: u32 = 0x80000;
         pub const MOVER: u32 = 0x100000;
         pub const MOVER_LAST: u32 = 0x200000;
+        pub const COARSE: u32 = 0x400000;
     }
     pub mod item {
         pub const WORDS: u32 = 2;

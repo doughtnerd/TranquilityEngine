@@ -61,6 +61,148 @@
 //   alone), and there is no `view` (the cascade's record is group 0's).
 #endif
 
+#ifdef PAGED
+// PAGED: A PAGE OF THE VIRTUAL SHADOW MAPS (CM4, task D8b3a; the core frame's alone, never with CLAMP;
+// `passes/virtual_shadows/raster.rs`).
+// The draw's instances are the pairs of a bin: a caster and a page it stands over. The vertex goes to the light space
+// of the page's map, then to the page's square of its pool. Placed so, clip x and y are linear in the page's place, so a
+// local map's perspective interpolates as it is.
+//
+// NO BIAS IS ADDED HERE. The receiver carries it: `render/vsm/project.ts` moves it along its normal and compares a
+// texel closer. `raster.ts` says why the triangle is held to its page by a `discard`.
+//
+// `in.instance` is the kind's own number of the caster (`CASTER.GEOMETRY`: its entry of the casters pass, counted from
+// the pass's first), so a kind's chunk reads its tables as it does in a cascade.
+//
+// A pair of a caster drawn by its clusters names one cluster in `pool`: bit 0 the pool, bit 1 set, the cluster above.
+struct Pair {
+    caster: u32,
+    entry: u32,
+    map: u32,
+    pool: u32,
+}
+
+struct Caster {
+    world: mat4x4f,
+    box_min: vec3f,
+    bin: u32,
+    box_max: vec3f,
+    flags: u32,
+    geometry: u32,
+    // The crossfade's bits.
+    fade: u32,
+    version: u32,
+    least_level: u32,
+}
+
+struct Bin {
+    count: u32,
+    start: u32,
+    cursor: u32,
+    index_count: u32,
+    first_index: u32,
+    base_vertex: u32,
+    pad0: u32,
+    pad1: u32,
+}
+
+struct Map {
+    to_light: mat4x4f,
+    kind: u32,
+    level: u32,
+    table: u32,
+    flags: u32,
+    origin: vec2i,
+    previous: vec2i,
+    texel: f32,
+    light: u32,
+    mips: u32,
+    rank_base: u32,
+    depth_near: f32,
+    depth_far: f32,
+    casters_near: f32,
+    pad: u32,
+}
+
+struct Pools {
+    // Texels: the pool of the still pages, then of the composed ones; and how many pages wide each is.
+    still: vec2f,
+    composed: vec2f,
+    columns: vec2u,
+    pad: vec2u,
+}
+
+// x: the bin.
+@group(0) @binding(0) var<uniform> page_draw: vec4u;
+@group(0) @binding(1) var<uniform> page_maps: array<Map, 110>;
+@group(0) @binding(2) var<uniform> page_pools: Pools;
+@group(0) @binding(3) var<storage, read> page_table: array<vec2u>;
+@group(0) @binding(4) var<storage, read> page_bins: array<Bin>;
+@group(2) @binding(0) var<storage, read> page_pairs: array<Pair>;
+@group(2) @binding(1) var<storage, read> page_casters: array<Caster>;
+
+const PAGE_TEXELS: f32 = 128.0;
+
+// The pair the vertex is drawn for, and its caster's row: set by the entry point before anything reads them.
+var<private> page_pair: Pair;
+var<private> page_caster: Caster;
+
+fn page_begin(instance: u32) {
+    page_pair = page_pairs[page_bins[page_draw.x].start + instance];
+    page_caster = page_casters[page_pair.caster];
+}
+
+// The page's square of its map: for a sun level in metres of its light space, for a local map in clip space.
+fn page_square() -> vec4f {
+    let slot = i32(page_pair.entry - page_maps[page_pair.map].table);
+    if page_maps[page_pair.map].kind == 0u {
+        let width = exp2(f32(i32(page_maps[page_pair.map].level) - 6));
+        // the window's 128 pages a side are kept at their number modulo 128
+        let low = page_maps[page_pair.map].origin - vec2i(64);
+        let page = low + ((vec2i(slot & 127, slot >> 7u) - (low & vec2i(127))) & vec2i(127));
+        return vec4f(vec2f(page) * width, vec2f(page + 1) * width);
+    }
+    var mip = 0u;
+    var first = 0;
+    var pages = 128;
+    while mip < 7u && slot >= first + pages * pages {
+        first += pages * pages;
+        pages /= 2;
+        mip++;
+    }
+    let step = 2.0 / f32(pages);
+    let low = vec2f(f32((slot - first) % pages), f32((slot - first) / pages)) * step - 1.0;
+    return vec4f(low, low + step);
+}
+
+// Where `world` is in the light space of the page, x and y from 0 to 1 over it, homogeneous.
+fn page_position(world: vec4f) -> vec4f {
+    let at = page_maps[page_pair.map].to_light * world;
+    let square = page_square();
+    let size = square.zw - square.xy;
+    if page_maps[page_pair.map].kind == 0u {
+        let near = page_maps[page_pair.map].depth_near;
+        return vec4f((at.xy - square.xy) / size, (at.z - near) / (page_maps[page_pair.map].depth_far - near), 1.0);
+    }
+    return vec4f((at.xy - square.xy * at.w) / size, at.z, at.w);
+}
+
+// The page's first texel in its pool.
+fn page_corner() -> vec2f {
+    let of_entry = page_table[page_pair.entry];
+    let composed = (page_pair.pool & 1u) == 1u;
+    let page = select(of_entry.x & 0xffffu, of_entry.y, composed);
+    let columns = select(page_pools.columns.x, page_pools.columns.y, composed);
+    return vec2f(vec2u(page % columns, page / columns)) * PAGE_TEXELS;
+}
+
+// Clip space of the pool, of `at` in the page: up in the page is up in the pool, whose rows run down.
+fn page_clip(at: vec4f) -> vec4f {
+    let size = select(page_pools.still, page_pools.composed, (page_pair.pool & 1u) == 1u);
+    let texel = page_corner() * at.w + vec2f(at.x, at.w - at.y) * PAGE_TEXELS;
+    return vec4f(texel.x / size.x * 2.0 - at.w, at.w - texel.y / size.y * 2.0, at.z, at.w);
+}
+#else
 struct Cascade {
     view_projection: mat4x4f,
     // xyz: the direction the light travels. w: 1, or -1 where the map is drawn upside down.
@@ -68,6 +210,7 @@ struct Cascade {
     // Depth bias, normal bias, min z, min z + max z.
     bias: vec4f,
 }
+#endif
 
 struct Material {
     // x: the alpha cutoff. z, w: with TURN, the UV rotation's cosine and sine.
@@ -76,15 +219,21 @@ struct Material {
     uv: vec4f,
 }
 
+#ifdef PAGED
+#else
 @group(0) @binding(0) var<uniform> cascade: Cascade;
+#endif
 #ifdef CUTOUT
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var alpha_texture: texture_2d<f32>;
 @group(1) @binding(2) var alpha_sampler: sampler;
 #endif
+#ifdef PAGED
+#else
 @group(2) @binding(0) var<storage, read> worlds: array<mat4x4f>;
 #ifdef FADE
 @group(2) @binding(1) var<storage, read> fades: array<f32>;
+#endif
 #endif
 #ifdef SLOTS
 #include <composer/contexts>
@@ -136,6 +285,10 @@ struct VertexOut {
     @builtin(position) position: vec4f,
 #ifdef CLAMP
     @location(0) z: f32,
+#endif
+#ifdef PAGED
+    // The page's first texel in the pool.
+    @location(0) @interpolate(flat) page: vec2f,
 #endif
 #ifdef CUTOUT
     @location(1) uv: vec2f,
@@ -287,9 +440,14 @@ fn kind_bound(in: VertexIn) -> KindVertex {
 #endif
 #endif
     kind.rest = in.position;
+#ifdef PAGED
+    kind.world = page_caster.world;
+    kind.tags.y = page_caster.fade;
+#else
     kind.world = worlds[in.instance];
 #ifdef FADE
     kind.tags.y = bitcast<u32>(fades[in.instance]);
+#endif
 #endif
     return kind;
 }
@@ -339,6 +497,11 @@ fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
     let slots_world = at.xyz;
 #endif
 #endif
+#ifdef PAGED
+    var out: VertexOut;
+    out.position = page_clip(page_position(at));
+    out.page = page_corner();
+#else
 #ifdef NORMAL
     if (cascade.bias.y != 0.0) {
 #ifdef SLOTS_VERTEX
@@ -362,6 +525,7 @@ fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
     out.position.z = 0.0;
 #endif
     out.position.y *= cascade.light.w;
+#endif
 #ifdef CUTOUT
 #ifdef SLOTS_VERTEX
     // The UV set as the vertex slots leave it, transformed as below.
@@ -417,7 +581,11 @@ fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
 #ifdef KIND_CASTER_VERTEX
     out.fade = bitcast<f32>(kind.tags.y);
 #else
+#ifdef PAGED
+    out.fade = bitcast<f32>(page_caster.fade);
+#else
     out.fade = fades[in.instance];
+#endif
 #endif
 #endif
 #ifdef HASHED
@@ -441,6 +609,21 @@ fn handedness(world: mat4x4f) -> f32 {
     return determinant(mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz));
 }
 
+#ifdef PAGED
+// A pair's caster in its page. (A bin holds casters of one handedness, so there is no split range.)
+@vertex
+fn vertex_all(vertex: VertexIn) -> VertexOut {
+    var in = vertex;
+    page_begin(in.instance);
+    in.instance = page_caster.geometry;
+#ifdef KIND_CASTER_VERTEX
+    return project(in, SIDE_ALL);
+#else
+    return project(in, page_caster.world);
+#endif
+}
+
+#else
 // Every instance of the range.
 @vertex
 fn vertex_all(in: VertexIn) -> VertexOut {
@@ -478,6 +661,7 @@ fn vertex_mirrored(in: VertexIn) -> VertexOut {
     return left_out();
 #endif
 }
+#endif
 
 #ifdef FADE
 fn bayer2(p: vec2f) -> f32 {
@@ -523,6 +707,11 @@ fn hashed_cut(threshold: f32, cutoff: f32) -> f32 {
 fn fragment(in: VertexOut) -> @builtin(frag_depth) f32 {
 #else
 fn fragment(in: VertexOut) {
+#endif
+#ifdef PAGED
+    if (any(in.position.xy < in.page) || any(in.position.xy >= in.page + PAGE_TEXELS)) {
+        discard;
+    }
 #endif
 #ifdef FADE
     {
