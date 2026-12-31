@@ -416,6 +416,33 @@ fn a_cluster_names_every_light_that_reaches_a_point_in_it() {
 }
 
 #[test]
+fn a_world_with_no_camera_names_no_light_without_end_and_the_next_frames_view_has_them() {
+    let endless_ones = [
+        Lamp { kind: light_kind::AREA, at: [0.0, 0.0, 10.0, 0.0], ..LAMP },
+        Lamp { at: [1.0, 0.0, 10.0, 0.0], ..LAMP },
+    ];
+    let mut core = planned(&[], &endless_ones, frame_flags::CORE_FRAME);
+    assert_eq!((core.frame.lights.endless, core.frame.lights.cluster_dropped), (0, 0));
+    // SAFETY: after the plan, before the next frame_begin.
+    unsafe {
+        assert_eq!(core.frame.lights.cluster_lights.get(), &[]);
+        assert_eq!(core.frame.lights.records.get(), &[1, 2], "lights all the same");
+    }
+    next(&mut core, 2, frame_flags::CORE_FRAME, |core| {
+        let (near, far, view, projection, planes) = camera();
+        // SAFETY: the row is inside the table and nothing reads it until the plan.
+        unsafe {
+            cell::<f32>(core, VIEW, View::near.index(), 0).write(near);
+            cell::<f32>(core, VIEW, View::far.index(), 0).write(far);
+            cell::<[f32; 16]>(core, VIEW, View::view_matrix.index(), 0).write(view);
+            cell::<[f32; 16]>(core, VIEW, View::projection.index(), 0).write(projection);
+            cell::<[f32; 24]>(core, VIEW, View::planes.index(), 0).write(planes);
+        }
+    });
+    assert_eq!(endless(&core), [1, 2]);
+}
+
+#[test]
 fn a_view_with_more_lights_than_its_clusters_have_room_for_gets_the_room_in_the_next_frames() {
     // about the eye, each reaching everything the view shows: every cluster names them all
     let about = |lights: usize| -> Vec<Lamp> {

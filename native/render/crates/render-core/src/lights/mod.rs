@@ -572,7 +572,8 @@ pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
     let light_cap = state.light_cap as usize;
     let (mut listed, mut refs_used, mut dropped) = (0usize, 0u32, unnamed);
     let mut endless = 0;
-    if core_frame {
+    // (a World with no camera has no view to name them for, and no room to)
+    if core_frame && views != 0 {
         for (name, _) in state.spheres[..nc].iter().enumerate().filter(|(_, s)| s[3] == f64::INFINITY) {
             state.cluster_lights[endless as usize] = name as u16;
             endless += 1;
