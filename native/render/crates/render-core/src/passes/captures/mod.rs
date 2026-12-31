@@ -36,6 +36,8 @@
 //! reads ([`Volume::choose`]). Both are the graph's, persistent; when one is made anew (a probe more than it has room
 //! for, a tier's other resolution), what is shown is copied over in the same frame.
 //!
+//! A World with a probe taken over and over keeps the source and the prefiltered cube from a picture to the next.
+//!
 //! A replaced device has neither: every picture is made again when the host asks, which it does.
 
 mod kernels;
@@ -148,6 +150,10 @@ pub struct CapturesState {
     volume: Option<(PooledTexture, [u32; 3])>,
     /// The harmonics of the picture being made.
     coefficients: Option<PooledTexture>,
+    /// The exponent of the largest side of a probe that is taken over and over (`everyFrame`): between two of its pictures the
+    /// source is kept, and so is the last prefiltered cube, for the next to be made in.
+    turning: Option<u32>,
+    spare: Option<PooledTexture>,
     /// The volume texture's size: it only grows while there are volumes.
     size: [u32; 3],
     placed: [Option<Placed>; VOLUMES_MOST],
@@ -375,14 +381,14 @@ pub(super) fn prepare<D: Device>(
         state.epoch = device.epoch();
         state.slots.clear();
         (state.work, state.over) = (None, (0, false));
-        (state.array, state.volume, state.coefficients) = (None, None, None);
+        (state.array, state.volume, state.coefficients, state.spare) = (None, None, None, None);
         state.placed = [None; VOLUMES_MOST];
         state.size = [0; 3];
     }
     state.face = None;
     state.records.iter_mut().for_each(Vec::clear);
     state.wanted = [None; VOLUMES_MOST];
-    if frame.scene.rows(Probe::DESC.id) <= 1 && state.slots.is_empty() && state.work.is_none() {
+    if frame.scene.rows(Probe::DESC.id) <= 1 && state.slots.is_empty() && state.work.is_none() && state.spare.is_none() {
         state.size = [0; 3];
         return;
     }
@@ -397,6 +403,13 @@ pub(super) fn prepare<D: Device>(
     });
     let full = with_rows(frame, |rows| {
         let full = choose_work(state, rows, gpu, device);
+        let over_and_over = rows.of(probe_kind::REFLECTION, ON | probe_flags::REALTIME);
+        state.turning = over_and_over.filter_map(|row| exponent(u32::from(rows.resolution[row]))).max();
+        // (the pool gives a cube out from the frame after it had it back: two faces before the next picture's filter)
+        let soon = |work: &Work| !matches!(work.stage, Stage::Faces(taken) if taken.count_ones() < 4);
+        if state.turning.is_none() || state.work.as_ref().is_some_and(soon) {
+            state.spare.take().map(|cube| gpu.texture_release(cube));
+        }
         array_for(state, rows);
         let capturing = state.face.map_or(0, |face| face.view + 1);
         write_probes(state, rows, &cameras[..count], capturing);
@@ -602,8 +615,8 @@ pub(super) fn declare(state: &CapturesState, graph: &mut GraphState) {
     let [width, height, depth] = state.size;
     let volume = TextureDecl::fixed(FORMAT, width, height).volume(depth).persistent();
     pass.create(names::IRRADIANCE_VOLUME, volume.usage(moved));
-    if let Some(work) = &state.work {
-        pass.create(SOURCE, cube(work.side, 1).usage(kept));
+    if let Some(side) = state.work.as_ref().map(|work| work.side).or(state.turning) {
+        pass.create(SOURCE, cube(side, 1).usage(kept));
         // what samples it is outside the graph: a texture is made for what a running pass names
         pass.sample_at(SOURCE, Subresource::cubes(0, 0));
     }
@@ -777,7 +790,7 @@ fn make<D: Device>(
     if !(state.kernels.ready(gpu, device)? & state.filter.ready(gpu, device)?) {
         return Ok(false);
     }
-    let CapturesState { work, kernels, filter, coefficients, slots, .. } = state;
+    let CapturesState { work, kernels, filter, coefficients, slots, turning, spare, .. } = state;
     let Some(work) = work else {
         return Ok(false);
     };
@@ -861,7 +874,11 @@ fn make<D: Device>(
         });
     }
     let sent = installed.and(device.submit(encoder));
-    gpu.texture_release(made);
+    if turning.is_some() && spare.is_none() {
+        *spare = Some(made);
+    } else {
+        gpu.texture_release(made);
+    }
     sent?;
     if work.image != 0 {
         // its texels are in the array: the table's texture is not read again
