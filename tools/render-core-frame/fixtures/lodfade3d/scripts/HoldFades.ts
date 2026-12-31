@@ -53,11 +53,17 @@ export class HoldFades extends GameBehavior {
     source.rangeScale = this.going ? FAR : 1;
   }
 
-  /** Waits until nothing streams, and the cells, their proxies and the model's level stand still. */
+  /**
+   * Waits until nothing streams, and the cells, their proxies and the model's level stand still, with a proxy drawn over
+   * each cell that is not active and over no other. A renderer may hold a cell's rows and the proxies back until their
+   * pipelines are made (the core does), which can take longer than any count of frames: a cell let go before it is drawn
+   * is unloaded at once, and one wanted back on every other frame never loads again.
+   */
   private settle(group: LODGroup): void {
     const s = WorldPartition.stats;
     const now = `${s.active} ${s.hlodLoaded} ${s.hlodDrawn} ${group.currentLevel}`;
-    this.still = now === this.last && s.active > 0 && s.loading === 0 && s.cellsPending === 0 ? this.still + 1 : 0;
+    const standing = s.active > 0 && s.loading === 0 && s.cellsPending === 0 && s.hlodDrawn > 0 && s.hlodDrawn === s.hlodLoaded - s.active;
+    this.still = standing && now === this.last ? this.still + 1 : 0;
     this.last = now;
     if (this.still >= SETTLED) this.drawn = s.hlodDrawn;
   }
