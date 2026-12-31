@@ -37,9 +37,11 @@ const GEOMETRY_ALL: u64 = 0x4995_f789_bcaa_961d;
 /// Task D11c pinned both again: `lighting/screen.wgsl`, and the two lines of `colour.wgsl` that use it.
 /// Task D13b pinned both again: `lighting/captures.wgsl` reads the reflection probes and the probe volumes.
 /// Task D12a pinned both again: `lighting/volumes.wgsl` reads the volumetric fog where a stand-in was.
-const COLOUR_ALL: u64 = 0x0205_3456_0ebd_4d0d;
+/// Task D12b pinned both again: `lighting/fog.wgsl` has the closed fogs where stand-ins were, and the suns' light goes
+/// through `lighting/clouds.wgsl`; the BRDF table is at level 1. No geometry text moved.
+const COLOUR_ALL: u64 = 0x4793_a7a6_ace8_d6e5;
 /// The geometry and colour texts of [`code_variants`] with [`SCENE_CODE`] placed, in that order.
-const SCENE_WITH_CODE: u64 = 0x7d4b_cb0b_eeaa_7eb9;
+const SCENE_WITH_CODE: u64 = 0x519e_ae17_5ffc_f71b;
 /// Both casters' texts, the cascades' first, for every set of their names, each after its set (2 bytes, LE).
 ///
 /// Task D9s of milestone CM4 pinned this and [`CASTERS_WITH_CODE`] again (from `0xe1b4_68c4_2910_dc7d` and

@@ -53,7 +53,9 @@ const GEOMETRY_DIGEST: u64 = 0xa1b4_57db_6ffb_87ad;
 /// pass lets both into the coat's light and the bounced one.
 /// Task D13b pinned both again: `lighting/captures.wgsl` reads the reflection probes and the probe volumes.
 /// Task D12a pinned both again: `lighting/volumes.wgsl` reads the volumetric fog where a stand-in was.
-const COLOUR_DIGEST: u64 = 0xbc7c_33ac_630f_bb3d;
+/// Task D12b pinned both again: `lighting/fog.wgsl` has the closed fogs where stand-ins were, and the suns' light goes
+/// through `lighting/clouds.wgsl`; the BRDF table is at level 1. No geometry text moved.
+const COLOUR_DIGEST: u64 = 0x3d76_330a_e8c9_0c1d;
 
 /// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on
 /// the templates as they were before the slots** (seam S0h's base). The slots moved eleven markers under the
@@ -61,7 +63,7 @@ const COLOUR_DIGEST: u64 = 0xbc7c_33ac_630f_bb3d;
 /// and never are for a change that adds slots: they show that no line of code moved.
 const GEOMETRY_CODE_DIGEST: u64 = 0xc3f2_dbb8_98a7_e505;
 /// The same for the colour texts.
-const COLOUR_CODE_DIGEST: u64 = 0x9288_f3aa_ae28_4505;
+const COLOUR_CODE_DIGEST: u64 = 0x27bf_7942_1d10_4c25;
 
 fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
     let mut bytes = Vec::new();
