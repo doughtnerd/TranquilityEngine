@@ -57,8 +57,8 @@ fn light(contact: u32) -> Vec<u32> {
     // kind, row, layers; colour, direction, tangent, position; range, radius, cone; shape, size; shadow
     let mut words = vec![0; 3 + 12 + 4 + 3 + 1];
     words.push(contact);
-    // cookie, profile
-    words.extend([0; 2]);
+    // cookie, profile, marks
+    words.extend([0; 3]);
     words
 }
 

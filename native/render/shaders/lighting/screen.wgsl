@@ -105,7 +105,8 @@ fn many_lights(p: LitPoint) -> Lobes {
         return Lobes();
     }
     let specular = textureLoad(screen_light, pixel_of(p), lighting.screen_indirect.y, 0).rgb;
-    return Lobes(many_diffuse(p).rgb, specular);
+    let is_mirrored = (lighting.counts.x & LIGHTING_SPECULAR) != 0u;
+    return Lobes(many_diffuse(p).rgb, select(vec3f(0.0), specular, is_mirrored));
 }
 
 // How much of `light` reaches `p`, of one of the table that casts a shadow no map holds: the share the pass's rays found
