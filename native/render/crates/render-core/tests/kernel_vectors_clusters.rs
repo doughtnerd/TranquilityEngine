@@ -527,7 +527,7 @@ fn the_vertex_pull() {
     let normals = [0u32, 32767, 0x9234_c321];
     let tangents = [32767, (32766 << 16) | TANGENT_SIGN_BIT, 0x4321_8000];
     let uvs = [0, 32768 | (16384 << 16), 0xffff_ffff];
-    let lightmap = [1, 2, 3];
+    let lightmap = [1, 65535 | 32768 << 16, 0x1234_abcd];
     let colours = [0xff00_00ff, 0x33ff_6600, 0x0180_7ffe];
     let streams = [
         ("normals and UVs", STREAM_NORMAL | STREAM_UV),
@@ -536,7 +536,8 @@ fn the_vertex_pull() {
         ("positions alone", 0),
         ("colours alone", STREAM_COLOR),
     ];
-    for coloured in [false, true] {
+    // (what a bin's module reads beside the rest, by its variant: nothing, its colours, its second UV set)
+    for which in ["plain", "coloured", "lightmapped"] {
         for (name, streams) in streams {
             let mut pool = vec![77u32; 3];
             pool.extend(block_header(streams));
@@ -564,7 +565,7 @@ fn the_vertex_pull() {
             list[LIST_FLAGS as usize + 2] = 3;
             list.extend([0, 0, 4, 1, 6, 0]);
 
-            out.case(&format!("{}: {name}", if coloured { "coloured" } else { "plain" }));
+            out.case(&format!("{which}: {name}"));
             out.bind("cluster_list", &list);
             out.bind("cluster_records", &[cluster, cluster].concat());
             out.bind("cluster_pool", &pool);
@@ -576,8 +577,10 @@ fn the_vertex_pull() {
                     Some(p) => [&p.position[..], &p.normal, &p.tangent, &p.uv].concat(),
                     None => vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
                 };
-                if coloured {
-                    answer.extend(drawn.map_or([0.0; 4], |p| p.colour));
+                match which {
+                    "coloured" => answer.extend(drawn.map_or([0.0; 4], |p| p.colour)),
+                    "lightmapped" => answer.extend(drawn.map_or([0.0; 2], |p| p.uv2)),
+                    _ => {}
                 }
                 for (slot, instance) in [(0, 4), (1, 6)] {
                     let answer = [bits(&answer), vec![instance, u32::from(drawn.is_some())]].concat();

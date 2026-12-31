@@ -3447,8 +3447,8 @@ uncovered.
 | the colour pass | `colour` | both phases' bins, depth `Equal` |
 
 - A view's late bins follow every view's early bins: with `v` cluster views of `b` bins, view `s`'s late bin `i`
-  is the frame's bin `(v + s) × b + i`. A frame has `LIST_BINS_MOST / (2 × 16)` = 4 096 bins a phase a view at
-  most (`LIST_BINS_MOST` is 131 072); a surface past that is left out and counted.
+  is the frame's bin `(v + s) × b + i`. A frame has `CAMERA_BINS_MOST / (2 × 16)` = 4 096 bins a phase a view at
+  most (`CAMERA_BINS_MOST` is 131 072); a surface past that is left out and counted.
 - **The draw list's header** (`clusters.list`, `LIST_HEADER_WORDS` = 262 144 words before the slots) is two planes of
   `LIST_BINS_MOST` words, a word a bin of the frame in each. From word 0: the bin's first slot, which the bins'
   kernel writes. From word `LIST_FLAGS` (131 072): the bin's material's `Material.geometry_flags` (0 for the default
@@ -4036,7 +4036,9 @@ more than it reserved loses the cache for that frame, never a caster.
   after `HairPrepass` in `BuiltIn`. It is a kind of draws alone (no pass, no pass name, no range of pipeline keys)
   and states nothing yet: D14 fills its hooks, its `draw_textures` and its streams in its own file.
 - **No pass id was added.** A kind that needs one adds it in its own task, as `passes/mod.rs` already lets it.
-- **`pass_flags::CLUSTERS` on a shadow row** (the contract; D8b4 builds the plan's half, and until then every shadow
+- **`pass_flags::CLUSTERS` on a shadow row** (what follows is a cascade's row; a local map's row takes no flag, and
+  whether it is the clusters' is `clusters::shadow`'s word: section 22, task K49) (the contract; D8b4 builds the
+  plan's half, and until then every shadow
   row's `flags` is 0). It is allowed on a cascade's rows (kind 2, still and moving alike) and on no other shadow
   row, and means **the clusters draw their instances into this layer**. The casters stage already reads it: a row
   with the flag lists no caster of a drawable flagged `drawable_flags::CLUSTERED`. The plan sets it from one input,
@@ -4801,15 +4803,56 @@ outputs' memory is the live instances'), and a level's mesh carries the kernel's
 and `skinmorph3d/` (one mesh morphed and then skinned, three times: the kernel's order). Each README says what the
 laptop's pictures must show.
 
-## 22. The clusters' shadows (task D8b4; rulings R133, R137 and R141; no revision)
+## 22. The clusters' shadows (tasks D8b4 and K49; rulings R133, R137 and R141; no revision)
 
 A cluster mesh casts into the cascades by its clusters. A cascade's draw row is a view of the clusters' own three
-kernels (section 15, "The clusters' records"), orthographic, with **an error of one shadow texel**, still and moving
-casters apart, as Babylon's `clusterShadows.ts` does and as Unreal draws Nanite into its shadow views. The layout
+kernels (section 15, "The clusters' records"), orthographic, with **an error of a shadow texel over the tier's LOD
+bias**, still and moving casters apart, as Babylon's `clusterShadows.ts` does and as Unreal draws Nanite into its shadow views. The layout
 (`ABI_VERSION`) does not move: every word below is the core's own, between its kinds and its kernels.
 
-**Cascades only.** A plain directional map's row and a local light's map or face are no cluster views: their lists
-keep the plain meshes of `CLUSTERED` drawables, drawn by the mesh kind (`tests/clusters_code.rs` holds both halves).
+**And into the local lights' maps** (task K49): a spot's map and each face of a point's are a view each, below. A
+plain directional map's row is no cluster view: its list keeps the plain meshes of `CLUSTERED` drawables, drawn by the
+mesh kind (`tests/clusters_code.rs` holds both halves).
+
+**The error, by tier.** A shadow view's threshold is `TEXEL_ERROR` (1) over `FrameSettings.lod_bias`
+(`shadow::texel_error`): 1.67 texels on Low (0.6), 1.25 on Medium (0.8), 1 on High, 0.67 on Ultra (1.5). A bias of 0
+(none written) is 1. A change of it draws again every kept map a cluster is in.
+
+### The local lights' maps (task K49)
+
+Which maps: a map or a face that is drawn this frame, still or moving row, for as many as `LOCAL_VIEWS_MOST` (96)
+views a frame in the plan's order; one past them keeps the plain meshes (its list has them: nothing is missing in its
+shadow), and is counted with the rows of `0x636c0010`. A face with no caster in it has no row, so no view.
+
+A local view's block is a cascade's with these words:
+
+| Word | Value |
+|---|---|
+| planes | the map's own frustum: a spot's square pyramid, a face's quarter |
+| `VIEW_CLIP`, `VIEW_NEAR` | the map's view-projection (D9s) and near plane |
+| `VIEW_PIXEL_SCALE` | the map's texels across over the width it sees a metre away: texels a metre at 1 m |
+| `VIEW_FLAGS` | **`VIEW_LOCAL` (8, new)**: the error is divided by `local_distance`, not by the camera's rule |
+| **`VIEW_TEXEL` (107, new)** | a texel's metres (a cascade's: its layer's; a local map's at 1 m), against an HLOD proxy's caster texel |
+| **`VIEW_CORNER` (108, new)** | the cosine of the angle from the map's axis to its corner (1/√3 for a face) |
+
+`VIEW_WORDS` is 112; the blocks stay 512 bytes apart.
+
+**`local_distance`** is the least, over a cluster's sphere, of the depth times the cosine of the angle from the axis:
+a length `e` across the ray at depth `d` and angle `a` covers at most `e / (d · cos a)` metres of the plane 1 m away, so
+a cluster drawn at under one texel is off by under one at the map's corner too. It is what Unreal's Nanite divides a
+cluster's error by (its nearest depth and its least cosine), with the cosine held at the corner's, past which no map
+has a texel. The WGSL and the twin are held to the same bits (`kernel_vectors_clusters.rs`).
+
+**HLOD proxies.** The casters stage's texel rule (a proxy casts where its block's texel is at most the map's) is the
+walk's `takes`: `INSTANCE_CASTER_TEXEL` (word 43, 0 for what is no proxy) against `VIEW_TEXEL`. The host flags no
+proxy `CLUSTERED` today, so the rule holds for whoever does.
+
+**A mover** is a map's own word (`INSTANCE_LOCAL_MOVING`, 32): the cascades and the local maps keep casters by
+different rules, and one drawable may be still for one and a mover for the other.
+
+**A kept map.** What a kept cascade's layer must hear (below) a kept map or face must too, with the same answers
+(`Again::Face`): it is let go (`local_shadows`' `forget`) when its kernels did not run, its room was short, a page it
+wanted came in, or nothing was heard of it. A camera's movement is none of them: no word of a local view is a camera's.
 
 ### Who says what
 
@@ -4817,7 +4860,7 @@ keep the plain meshes of `CLUSTERED` drawables, drawn by the mesh kind (`tests/c
 |---|---|---|
 | the shadow plan (`render-plan/src/shadows`) | `pass_flags::CLUSTERS` on **every cascade draw row or none**, by its input `ShadowIn.clusters`; a change of the input draws every cascade whole once | `frame.rs` gives it `clusters::can_draw(frame)`: a cluster view's pass row and a cluster model row exist |
 | the casters stage (`casters/`) | leaves a `CLUSTERED` drawable out of a flagged row's list (seam S0i), and says of each drawable whether it **casts by its clusters** and whether it is **a mover** (`CastersOut::cluster_caster`: two bits a drawable); a drawable whose answer changed since the frame before is fed to the plan as rewritten, so its layers are drawn again | `casters/clustered.rs` |
-| the clusters' plan (`clusters/shadow.rs`) | a **shadow view** a flagged cascade row (32 a frame at most: 4 lights × 4 cascades × a still and a moving row), and a **shadow bin** for what a caster's draw differs by | `Plan::shadows` |
+| the clusters' plan (`clusters/shadow.rs`) | a **shadow view** a flagged cascade row (32 a frame at most: 4 lights × 4 cascades × a still and a moving row) and a local map's row (96 a frame at most), and a **shadow bin** for what a caster's draw differs by | `Plan::shadows` |
 | the early kind (`passes/kinds/clusters_early.rs`) | the frame's records and the shadow kernels before the shadow passes, the casters' records, what a kept layer must hear, the counters | below |
 
 `cluster_shadow_cull.rs` stays the table's line (its pass name, 85, times the shadow walk) and declares nothing: the
@@ -4829,19 +4872,19 @@ shadow culls read the plan, the store and the frame's buffers, which are the ear
 |---|---|---|
 | before the shadow passes | `clustersStore`, `clustersPoolGrow`, `clustersFrame` | the store's and the frame's uploads, moved here from before the geometry pass (R133: a buffer a shadow pass reads is made before it) |
 | | `clustersShadowWalk`, `clustersShadowCut`, `clustersShadowBin` | the three kernels, a dispatch a shadow view inside one pass each (R112) |
-| the cascades' passes | `shadows` | one indirect draw a shadow bin a shadow view, in its row's pass |
+| the cascades' passes, the local maps' | `shadows`, `localShadows` | one indirect draw a shadow bin a shadow view, in its row's pass |
 | before the geometry pass | `clustersWalk`, `clustersCut`, `clustersBin` | the cameras' views, as before |
 
-### A shadow view's block, and the words added
+### A cascade view's block, and the words added
 
-The block is a camera view's (108 words, 512 bytes apart, in `clusters.shadowViews`), written from the cascade view
+The block is a camera view's (112 words, 512 bytes apart, in `clusters.shadowViews`), written from the cascade view
 row.
 
 | Word | Value for a shadow view |
 |---|---|
 | planes, `VIEW_PLANE_COUNT` | the row's: the box's six for a row whose layer may be kept (still, or every caster); a moving row's also has the camera's shadowed sides, as many as the block holds (12) |
 | `VIEW_CLIP` | the cascade's view-projection |
-| `VIEW_PIXEL_SCALE`, `VIEW_PIXEL_ERROR` | the layer's texels a metre (`scale × map_size / 2`, the inverse of the casters stage's `cascade_texel`), and 1: **one texel** |
+| `VIEW_PIXEL_SCALE`, `VIEW_PIXEL_ERROR` | the layer's texels a metre (`scale × map_size / 2`, the inverse of the casters stage's `cascade_texel`), and `texel_error`: **a texel over the LOD bias** |
 | `VIEW_FLAGS` | `VIEW_ORTHOGRAPHIC` (1) and **`VIEW_SIZE_FIXED` (4, new)**: `VIEW_MIN_SIZE` is a radius in metres (`threshold × near split`, R113a), not a share of the distance, so a caster is left out exactly when the plain casters' `layer_big_enough` leaves it out |
 | `VIEW_BIN_SET` | 1: the bin map's second column (the shadow bins) |
 | `VIEW_LAYERS` | every layer: who casts is the casters stage's word, in the instance's flags |
@@ -4862,15 +4905,16 @@ These supersede the sizes section 15 gives for the same buffers.
 
 | Buffer | Cameras | Shadow views |
 |---|---|---|
-| `clusters.counted` | counters of views 0 to 15; sizes from word `COUNTED_SIZES` (768) | counters of views 16 to 47; the marks now start at word `COUNTED_MARKS` (960) |
-| `clusters.cutSizes` | records 0 to 15 | records 16 to 47 |
+| `clusters.counted` | counters of views 0 to 15; sizes from word `COUNTED_SIZES` (2 304) | counters of views 16 to 143 (16 to 47 the cascades', then the local maps'); the marks start at word `COUNTED_MARKS` (2 880) |
+| `clusters.cutSizes` | records 0 to 15 | records 16 to 143 |
 | `clusters.queues`, `clusters.items` | five queues a view with fixed rooms | five a view after the cameras', the late three empty; **rooms by need** (below) |
 | `clusters.bins`, `clusters.args` | 2 × views × bins | after them, `shadow views × shadow bins` |
-| `clusters.list` | header: two planes of `LIST_BINS_MOST` words | `LIST_BINS_MOST` is now 163 840 (131 072 for the cameras, 32 × 1 024 for the shadow views), `LIST_FLAGS` 163 840, `LIST_HEADER_WORDS` 327 680; a shadow bin's flags word is 0 |
+| `clusters.list` | header: two planes of `LIST_BINS_MOST` words | `LIST_BINS_MOST` is 262 144 (131 072 for the cameras, 128 × 1 024 for the shadow views), `LIST_FLAGS` 262 144, `LIST_HEADER_WORDS` 524 288; a shadow bin's flags word is 0 |
 
 The counters' word 13, free until now, is **`COUNTER_WANTED`**: the clusters a cut drew in place of a finer group
 that it wanted and the pool had not (camera views count it too; only the shadow views' is read). The shadow
-views' counters are read back on the shadow cut's channel (32 × 16 words from byte 1 024 of `clusters.counted`).
+views' counters are read back on the shadow cut's channel (128 × 16 words from byte 1 024 of
+`clusters.counted`).
 
 ### Shadow bins
 
@@ -4893,7 +4937,8 @@ instance), the bin's indirect arguments, and the buffers a camera's bin reads.
 
 A shadow view's two queues are not a fixed share a view. A row (a layer, and still or moving) has what it needed
 when its counters were last read back, half as much again, in powers of two between 1 024 and a camera view's room
-(262 144 clusters reached, 131 072 drawn); a row never counted starts at 16 384 and 8 192. `clusters.items` and
+(262 144 clusters reached, 131 072 drawn); a row never counted starts at 16 384 and 8 192, a local map's at 8 192 and 4 096. All a frame's rooms
+together are at most what the 32 cascade views could have had (`ITEMS_MOST`, 12 582 912 items). `clusters.items` and
 `clusters.list` are declared for the frame's sum, in powers of two, so a steady frame makes no buffer.
 
 ### What a kept layer must hear
@@ -4962,9 +5007,8 @@ The host's words for the three are in `listShort.ts` (`Results.test.ts` pins the
 
 ### What is not done
 
-- The error threshold is one texel whatever the quality tier's LOD bias (Babylon divides by it; the core is told
-  the tier's camera threshold already divided, and no bias of its own).
-- The casters stage's texel rule for HLOD proxies is not applied to clusters.
+- The counters of R141 (`cluster_shadow_instances`, `cluster_shadow_layers`) stay the cascades'.
+- A bound on the frame's views by what they cost: 96 maps drawn at once are 96 dispatches of each kernel in one pass.
 - The null device runs no kernel: a shadow view's answer is the twin's (`tests/clusters_twin.rs`), and the
   counters it reads back are zeros, so word 0 above and the rules that take the counters are driven in tests with
   counters of the test's own (`tests/clusters_shadows.rs`).

@@ -697,7 +697,7 @@ pub fn cull_late(scene: &Scene<'_>, view: &[u32], room: &Room, pyramid: &[f32], 
 }
 
 /// A vertex of a cluster's draw as the vertex pull decodes it (`clusters_pull.wgsl`): position, normal, the stored
-/// tangent (xyz, then its handedness; all 0 for a block with none), UV and (in a coloured bin) the linear colour,
+/// tangent (xyz, then its handedness; all 0 for a block with none), UV, second UV and (in a coloured bin) the linear colour,
 /// white for a block with none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pulled {
@@ -705,6 +705,8 @@ pub struct Pulled {
     pub normal: [f32; 3],
     pub tangent: [f32; 4],
     pub uv: [f32; 2],
+    /// The second UV set, the lightmap's; 0 for a block with none.
+    pub uv2: [f32; 2],
     pub colour: [f32; 4],
 }
 
@@ -767,6 +769,7 @@ pub fn pull(pool: &[u32], cluster: &[u32], corner: u32) -> Option<Pulled> {
         (w1 >> 10) as f32,
     ];
     let uv = field(STREAM_UV);
+    let uv2 = field(STREAM_LIGHTMAP_UV);
     let tangent = if streams & STREAM_TANGENT == 0 {
         [0.0; 4]
     } else {
@@ -783,6 +786,7 @@ pub fn pull(pool: &[u32], cluster: &[u32], corner: u32) -> Option<Pulled> {
             f32::from_bits(word(BLOCK_UV_ORIGIN + 1))
                 + (uv >> 16) as f32 * f32::from_bits(word(BLOCK_UV_STEP + 1)),
         ],
+        uv2: [uv2 & 65535, uv2 >> 16].map(|half| half as f32 / 65535.0),
         colour: if streams & STREAM_COLOR == 0 {
             [1.0; 4]
         } else {

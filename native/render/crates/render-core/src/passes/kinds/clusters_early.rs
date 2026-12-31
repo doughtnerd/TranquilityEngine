@@ -15,22 +15,25 @@
 //! which tests the depth they laid `Equal` (R104), through the same chunks; and one a shadow bin a shadow view in
 //! its cascade's pass ([`Kind::caster_draws`]).
 //!
-//! **The shadow views** (task D8b4; `crate::clusters::shadow`). A cascade pass row flagged `pass_flags::CLUSTERS`
-//! (every cascade row of a frame the clusters can draw in, `crate::clusters::can_draw`: the shadow plan's rule) is
-//! a view of the same kernels: orthographic, an error of one shadow texel, the layer's planes and its rule for
-//! small casters, no pyramid (binding 8 is [`NO_PYRAMID`], never read), and the casters its `which` names by the
-//! instance's `INSTANCE_CASTS` and `INSTANCE_MOVING` (the casters stage's words). It counts, queues and bins in
+//! **The shadow views** (tasks D8b4 and K49; `crate::clusters::shadow`). A shadow pass row flagged
+//! `pass_flags::CLUSTERS` (in a frame the clusters can draw in, `crate::clusters::can_draw`: every cascade row, by the
+//! shadow plan's rule, and the local lights' maps and faces there is a view for, by the casters stage) is a view of the
+//! same kernels: a cascade's orthographic with the layer's planes and its rule for small casters, a local light's a
+//! perspective from the light with the face's; an error of a texel of the map over the tier's LOD bias, no pyramid
+//! (binding 8 is [`NO_PYRAMID`], never read), and the casters its `which` names by the instance's `INSTANCE_CASTS`,
+//! `INSTANCE_MOVING` and `INSTANCE_LOCAL_MOVING` (the casters stage's words). It counts, queues and bins in
 //! the cameras' buffers after the cameras' places ([`COUNTED`], [`CUT_SIZES`], [`QUEUES`], [`ITEMS`], [`BINS`],
 //! [`LIST`], [`ARGS`]), so its marks are the frame's marks: **a page a shadow view alone wants is asked for**.
 //! Its draws are records of this kind with the caster's variant a mesh of the bin's material would have
 //! (`mesh.rs`' `caster_range`: solid, tested, coded, hashed), an identity matrix for the template's worlds
-//! ([`WORLDS`]: the chunk places a vertex by its cluster's instance) and the bin's indirect arguments. **Cascades
-//! only**: a plain directional map's row and a local light's carry no flag and get no record here, so their lists
-//! keep the plain meshes.
+//! ([`WORLDS`]: the chunk places a vertex by its cluster's instance) and the bin's indirect arguments. A row with no
+//! flag (a plain directional map's, a local map's past the views a frame has) gets no record here, and its list keeps
+//! the plain meshes.
 //!
-//! *What a kept layer must hear* ([`ClustersEarly::execute`], told with `ShadowPlanner::forget_layers`, which the
-//! next plan reads; a moving row's layer is never told, nothing kept counts on it):
-//! - the shadow kernels did not run this frame (a pipeline not made yet, a device's refusal): every layer a still
+//! *What a kept map must hear* ([`ClustersEarly::execute`], told with `ShadowPlanner::forget_layers` for a cascade's
+//! layer and `forget_local` for a face of a local light's map, which the next plan reads; a moving row's map is never
+//! told, nothing kept counts on it):
+//! - the shadow kernels did not run this frame (a pipeline not made yet, a device's refusal): every map a still
 //!   or whole row drew holds no cluster;
 //! - a row's queue had no room (its counters, a frame or more late: `shadow::Shadows::answer` gives it enough
 //!   from the next frame) while a larger room is to be had;
@@ -127,8 +130,9 @@ use render_shader::geometry::GeometryVariant;
 use super::mesh::{brings_code, CASTER_HASHED};
 use super::pyramid::{self, Place};
 use super::{
-    key, raster, streams, Buffer, BufferSlot, Call, CasterPlan, DataLayout, DrawRecord, Hook, Hooks,
+    key, raster, streams, tables, Buffer, BufferSlot, Call, CasterPlan, DataLayout, DrawRecord, Hook, Hooks,
     Instances, Kind, Run, Setup, ShaderWords, StreamLayout, ViewPlan, BASE_MAP, CASTER_TURN,
+    DRAW_TEXTURES,
 };
 use crate::clusters::drops;
 use crate::clusters::kernels;
@@ -234,6 +238,11 @@ fn bin_record(plan: &ViewPlan<'_>, bin: &plan::Bin, corners: BufferSlot) -> Draw
     if bin.tangents {
         variant |= GeometryVariant::TANGENT;
     }
+    // as a mesh's range of a lightmapped batch, whether or not its atlas is there: the records say that. The second
+    // UV set is the pages'
+    if bin.lightmapped {
+        variant |= GeometryVariant::UV2 | GeometryVariant::LIGHTMAP;
+    }
     let mut maps = 0u8;
     let mut needs_base = false;
     if material != 0 {
@@ -277,6 +286,7 @@ fn bin_record(plan: &ViewPlan<'_>, bin: &plan::Bin, corners: BufferSlot) -> Draw
         .with_vertices(corner_layout(bin.coloured), 0, false)
         .with_surface(material, variant, winding)
         .with_shader(c.material_shader.words(at))
+        .with_textures(if bin.lightmapped { c.lightmap_textures(bin.batch as usize) } else { [0; DRAW_TEXTURES] })
         .with_maps(maps, if needs_base { BASE_MAP } else { 0 })
 }
 
@@ -832,8 +842,8 @@ impl ClustersEarly {
     /// The clusters' shadow counters (R141; `Diagnostics.cluster_shadow_*`), of the last frame
     /// drawn. Word 0: **the cluster instances drawn into cascades**, over the frame's shadow views (an instance
     /// once a view that takes it), as the views' counters last read back count them (the kernels count on the
-    /// GPU: a frame or more late, as every such count; a local light's views are not counted in). Word 1: **the cascade layers the clusters drew into**
-    /// this frame. Both 0 for a frame with no shadow view, and for one whose shadow kernels did not run.
+    /// GPU: a frame or more late, as every such count; a local light's views are not counted in). Word 1: **the
+    /// cascade layers the clusters drew into** this frame. Both 0 for a frame with no shadow view, and for one whose shadow kernels did not run.
     pub fn shadow_stats(&self) -> [u32; 2] {
         self.shadow_stats
     }
@@ -1298,6 +1308,8 @@ impl ClustersEarly {
         // the models' tokens, as their rows hold them: a row whose token is not the store's has no records here
         let token = |row: usize| Plan::token(context, row);
         let instances = self.plan.instances() as usize;
+        let table_rows = tables::Rows::of(context);
+        let batches = table_rows.as_ref().map(tables::tables);
         let mut record = [0u32; INSTANCE_WORDS];
         let mut first = 0;
         self.instances_stale = 0;
@@ -1305,7 +1317,10 @@ impl ClustersEarly {
             let count = (instances - first).min(CHUNK);
             self.scratch.clear();
             for i in first..first + count {
-                let model = self.plan.instance(context, i, &mut record);
+                let (model, batch) = self.plan.instance(context, i, &mut record);
+                // the lightmap its batch's draws bind: whether it is there, its directions, its filter, its scale
+                let lit = batches.as_ref().map_or(0, |batches| batches.packing(batch, 0).lit);
+                record[INSTANCE_FLAGS] |= lit << INSTANCE_LIT_SHIFT;
                 // where its model's hierarchy starts, from the store: the kernels bind no table of models
                 match self.store.model(model, token(model)) {
                     Some(held) => record[INSTANCE_ROOT] = held[MODEL_FIRST_NODE],
@@ -1629,9 +1644,9 @@ impl Kind for ClustersEarly {
         }
     }
 
-    /// A shadow view's draws (task D8b4): one indirect record a shadow bin, in the cascade row the view is of. A
-    /// row that is no shadow view of the frame (a plain map's, a local light's, a cascade's on a frame the
-    /// clusters do not draw in) gets none. Then, in every cascade row the clusters draw into, the shadow bins to
+    /// A shadow view's draws (tasks D8b4 and K49): one indirect record a shadow bin, in the row the view is of. A
+    /// row that is no shadow view of the frame (a plain map's, a local map's past the views there are, any on a frame
+    /// the clusters do not draw in) gets none. Then, in every row the clusters draw into, the shadow bins to
     /// come: a record each that draws nothing, for its key (as [`Self::view_draws`] gives a view).
     fn caster_draws(&mut self, plan: &mut CasterPlan<'_>) {
         self.shadow_bin_draws(plan);

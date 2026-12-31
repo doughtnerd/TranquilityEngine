@@ -7,8 +7,8 @@
 //! expression.
 //!
 //! What this module adds, because the evaluator refuses it: reading and writing memory (a buffer's words by the type's
-//! own layout, `arrayLength`, a local variable), `bitcast` (the same bits as another type) and `unpack4x8unorm` (a
-//! byte over 255), `mix` and `smoothstep` (as WGSL defines each). A fragment's two more: a texture read is answered by a function the test gives
+//! own layout, `arrayLength`, a local variable), `bitcast` (the same bits as another type) `unpack4x8unorm` (a
+//! byte over 255) and `unpack2x16unorm` (a half over 65,535), `mix` and `smoothstep` (as WGSL defines each). A fragment's two more: a texture read is answered by a function the test gives
 //! ([`Evaluator::textures`]), and a screen derivative is a fixed fraction of the value ([`SLOPE`]): one pixel has no
 //! neighbour, and what a test of a fragment asks is whether two texts read the same things and compute the same.
 //! What neither does: an atomic that reads and writes (`atomicAdd`; a plain `atomicLoad` and
@@ -689,6 +689,14 @@ impl Evaluator {
                 let bytes = self.scalar(packed).to_le_bytes();
                 let ty = self.vector_type(VectorSize::Quad, Scalar::F32);
                 let value = self.of_words(ty, &mut bytes.into_iter().map(|b| (f32::from(b) / 255.0).to_bits()));
+                return Slot::Value(self.expression_of(&value));
+            }
+            Expression::Math { fun: MathFunction::Unpack2x16unorm, arg, .. } => {
+                let packed = self.value(call, arg);
+                let packed = self.scalar(packed);
+                let ty = self.vector_type(VectorSize::Bi, Scalar::F32);
+                let halves = [packed & 0xffff, packed >> 16].map(|half| (half as f32 / 65535.0).to_bits());
+                let value = self.of_words(ty, &mut halves.into_iter());
                 return Slot::Value(self.expression_of(&value));
             }
             Expression::Math { fun, arg, arg1: Some(arg1), arg2: Some(arg2), .. }

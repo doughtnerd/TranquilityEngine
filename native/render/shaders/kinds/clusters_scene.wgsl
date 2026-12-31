@@ -43,6 +43,9 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex {
 #ifdef UV
     (*in).uv = pulled.uv;
 #endif
+#ifdef UV2
+    (*in).uv2 = pulled.uv2;
+#endif
 #ifdef VERTEX_COLOR
     (*in).colour = pulled.colour;
 #endif

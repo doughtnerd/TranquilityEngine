@@ -39,10 +39,11 @@
 //!
 //! # Shadows
 //!
-//! [`shadow`] (task D8b4; rulings R133 and R137): a cascade's draw rows are cluster views too, culled by the same
-//! three kernels with an orthographic view and an error of one shadow texel, still and moving casters apart, before
-//! the shadow passes, and drawn a shadow bin a view through the caster templates. Their records follow the cameras'
-//! in the same buffers. Cascades only: a plain directional map and a local light's maps keep the plain meshes.
+//! [`shadow`] (tasks D8b4 and K49; rulings R133 and R137): the draw rows of a cascade, of a spot light's map and of a
+//! point light's face are cluster views too, culled by the same three kernels with the light's view and an error of one
+//! shadow texel over the tier's LOD bias, still and moving casters apart, before the shadow passes, and drawn a shadow
+//! bin a view through the caster templates. Their records follow the cameras' in the same buffers. A plain directional
+//! map keeps the plain meshes, and so does a local light's map past the views a frame has.
 
 //!
 //! # The models' records and pages
@@ -70,7 +71,8 @@ use crate::passes::kinds::{BuiltIn, ClustersEarly};
 /// Whether the clusters can draw this frame, as the shadow plan asks before it writes its rows
 /// (`render_plan::shadows::ShadowIn::clusters`; task D8b4): some pass row of the host's is a cluster view's and the
 /// World has a cluster model row ([`plan::Plan::wanted`]: what the early kind declares its buffers by). Every
-/// cascade's draw rows are then flagged `pass_flags::CLUSTERS`: the casters stage leaves each drawable flagged
+/// cascade's draw rows are then flagged `pass_flags::CLUSTERS`, and the casters stage flags the local lights' by the same
+/// answer ([`shadow::flag_local_rows`]): it leaves each drawable flagged
 /// `CLUSTERED` out of them, and the early kind culls and draws those drawables' clusters into them
 /// ([`shadow`]). Known from the frame's rows alone, so the plan can ask before any pass is declared; a frame it
 /// holds for in which the kind then cannot draw (its kernels' pipelines are not made yet, a queue had no room) is

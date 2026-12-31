@@ -24,6 +24,7 @@ const STREAM_NORMAL: u32 = 1u;
 const STREAM_TANGENT: u32 = 2u;
 const TANGENT_SIGN_BIT: u32 = 65536u;
 const STREAM_UV: u32 = 4u;
+const STREAM_LIGHTMAP_UV: u32 = 8u;
 const STREAM_COLOR: u32 = 16u;
 
 struct Cluster {
@@ -66,6 +67,10 @@ struct ClusterPulled {
     // (the mesh had none), which the scene passes read as none.
     tangent: vec4f,
     uv: vec2f,
+#ifdef UV2
+    // The second UV set, the lightmap's; 0 where the block has none.
+    uv2: vec2f,
+#endif
 #ifdef VERTEX_COLOR
     // Linear; white where the block has no colours (a bin is coloured once one of its meshes is).
     colour: vec4f,
@@ -157,6 +162,9 @@ fn cluster_pull(vertex_index: u32, instance_index: u32) -> ClusterPulled {
     let uv_origin = vec2f(cluster_pool_f32(block + BLOCK_UV_ORIGIN), cluster_pool_f32(block + BLOCK_UV_ORIGIN + 1u));
     let uv_step = vec2f(cluster_pool_f32(block + BLOCK_UV_STEP), cluster_pool_f32(block + BLOCK_UV_STEP + 1u));
     out.uv = uv_origin + vec2f(f32(uv & 65535u), f32(uv >> 16u)) * uv_step;
+#ifdef UV2
+    out.uv2 = unpack2x16unorm(cluster_field(v, streams, STREAM_LIGHTMAP_UV));
+#endif
 #ifdef VERTEX_COLOR
     let colour = unpack4x8unorm(cluster_field(v, streams, STREAM_COLOR));
     out.colour = select(colour, vec4f(1.0), (streams & STREAM_COLOR) == 0u);

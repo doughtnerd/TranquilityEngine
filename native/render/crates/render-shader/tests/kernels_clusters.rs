@@ -136,7 +136,11 @@ fn the_pyramids_levels_above_the_first_are_the_twins() {
 #[test]
 fn a_corner_is_pulled_as_the_twin_pulls_it() {
     let vectors = vectors!("clusters_pull.txt");
-    for (which, defines) in [("plain", &[][..]), ("coloured", &[Define::on("VERTEX_COLOR")][..])] {
+    for (which, defines) in [
+        ("plain", &[][..]),
+        ("coloured", &[Define::on("VERTEX_COLOR")][..]),
+        ("lightmapped", &[Define::on("UV2")][..]),
+    ] {
         let text = compose("clusters_pull.wgsl", PULL, defines, &render_shader::NoIncludes)
             .unwrap_or_else(|e| panic!("{e}"))
             .into_text();

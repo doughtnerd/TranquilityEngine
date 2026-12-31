@@ -491,8 +491,7 @@ fn the_clusters_chunks_compose_into_the_caster_templates() {
 
 /// K29 (task D8b4): a hashed cutout's caster drawn by clusters hashes at the pulled position (the contract's
 /// `rest`), not at the corner stream's `in.position` (zeros, the same for every corner): its holes stand still on
-/// the surface. The variants the cascades draw a hashed bin with, in both templates (a local light's map draws no
-/// bin today, and its template composes the same).
+/// the surface. The variants the cascades and the local lights' maps draw a hashed bin with, in their templates.
 #[test]
 fn a_hashed_cutouts_caster_hashes_at_the_pulled_position() {
     let hooks = caster_hooks();
