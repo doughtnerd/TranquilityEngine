@@ -87,7 +87,6 @@ const STRIDE: u32 = 256;
 const POOLS_AT: u64 = BINS as u64 * STRIDE as u64;
 const POOLS_BYTES: u64 = 32;
 const MAPS_BYTES: u64 = (MAPS * ROW * 4) as u64;
-const FAR: f32 = 1.0;
 /// The commands a render pass takes before the next one loads what it drew.
 const COMMANDS: usize = 4_096;
 const KEYS_ROOM: usize = 256;

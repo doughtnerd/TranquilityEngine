@@ -15,24 +15,24 @@
 //! or the same place from a moved render origin, has not. A mover's pages are composed again each frame.
 //!
 //! **What cannot be drawn yet** (a pipeline that compiles, a mesh or a texture on its way) is no caster until it can:
-//! its rows are hidden ([`Table::hide`]), and the frame they are shown draws their pages. So no page is kept that lacks
+//! its rows are hidden ([`Table::set_ready`]), and the frame they are shown draws their pages. So no page is kept that lacks
 //! a caster it was culled with.
 //!
-//! **Full.** Rows past [`ROWS`] and bins past [`BINS`] cast nothing, are counted ([`Table::left_out`]) and said once.
+//! **Full.** Rows past [`ROWS`] and bins past [`BINS`] cast nothing, are counted and said once, and again when more are.
 //! More still boxes than [`DIRTY`] draw every page again. Movers' boxes past it are joined in one, which composes more
 //! pages than it need and leaves none out.
 
 use alloc::vec::Vec;
 
 use render_abi::tables::{batch_flags, caster_flags, caster_key};
-use render_abi::{Capacities, Caster, Drawable, Instance, Material, StaticBlock, Status};
+use render_abi::{Capacities, Caster, Drawable, Instance, Material, Mesh, StaticBlock, Status};
 
 use super::rows::Casters;
 use crate::casters::NO_PASS;
 use crate::kernels::vsm::layout::{bin as bin_words, caster as caster_words, caster_flags as row_flags, dirty, dirty_kind};
 use crate::passes::kinds::tables::{caster_tables, CasterRows, CasterTables};
 use crate::passes::kinds::{raster, BufferSlot, Buffers, CasterPlan, DrawRecord, Kinds, Range};
-use crate::passes::scene::{bytes_of, draws_of, fill, room};
+use crate::passes::scene::{bytes_of, draws_of, fill, room, warms};
 use crate::FrameContext;
 
 /// The rows of `vsm.casters` and of `vsm.mover_ids`, the bins of `vsm.bins`, the boxes of `vsm.dirty`.
@@ -137,6 +137,9 @@ pub struct Bin {
     /// What its material's row says of its shape in a shadow, and whether that changed this frame.
     look: u64,
     changed: bool,
+    /// The frame the render origin moved also wrote its mesh or its material: a row's new version is not of the origin
+    /// alone.
+    edited: bool,
 }
 
 /// `record` as a bin is told from another by: without the frame's buffers and instances.
@@ -225,7 +228,7 @@ impl Bins {
         let Some(at) = self.list.iter().position(Option::is_none) else {
             return NONE;
         };
-        let bin = Bin { record: *record, mover, used: plan, ready: true, look: 0, changed: false };
+        let bin = Bin { record: *record, mover, used: plan, ready: true, look: 0, changed: false, edited: false };
         self.list[at] = Some(bin);
         self.count += 1;
         self.high = self.high.max(at + 1);
@@ -305,6 +308,7 @@ pub struct Table {
     sent_bins: Vec<[u32; 3]>,
     boxes: Vec<u32>,
     pub casters: Casters,
+    /// Casters this frame that had no row or no bin, and the most that was said.
     left_out: u32,
     said: u32,
     staged: Vec<u32>,
@@ -347,11 +351,6 @@ impl Table {
         self.bins.list.get(at)?.as_ref()
     }
 
-    /// Casters this frame that had no row or no bin.
-    pub fn left_out(&self) -> u32 {
-        self.left_out
-    }
-
     /// Nothing casts: a frame without the maps. The next one's pages are new, so nothing is owed them.
     pub fn idle(&mut self) {
         if self.high != 0 || self.bins.count != 0 {
@@ -381,7 +380,7 @@ impl Table {
             if let Some(lists) = CasterRows::of(frame) {
                 let tables = caster_tables(&lists);
                 let base = self.plan_records(kinds, frame, &tables, pass as usize, buffers);
-                self.look(frame);
+                self.look(frame, shift != [0.0; 3]);
                 self.list(frame, &tables, base, shift);
             }
         }
@@ -477,6 +476,10 @@ impl Table {
                 } else {
                     *sides = [record_at as u16; 2];
                 }
+                // (one planned for its keys alone draws nothing)
+                if warms(record) {
+                    *sides = [NONE; 2];
+                }
                 // a bin holds one handedness: no draw leaves an instance out
                 record.raster &= !raster::SPLIT;
                 if u32::from(record.variant) & caster_key::DOUBLE_SIDED != 0 {
@@ -489,8 +492,9 @@ impl Table {
     }
 
     /// Finds the materials whose shape in a shadow changed since the frame before.
-    fn look(&mut self, frame: &FrameContext) {
+    fn look(&mut self, frame: &FrameContext, shifted: bool) {
         let materials = frame.scene.materials();
+        let (meshes, edits) = (frame.scene.written(Mesh::DESC.id), frame.scene.written(Material::DESC.id));
         // SAFETY: read between the plan that published the table and the frame's last pass; nothing writes it.
         let (cutoff, uv, turn, texture, sampler) = unsafe {
             (
@@ -502,6 +506,10 @@ impl Table {
             )
         };
         for bin in self.bins.list[..self.bins.high].iter_mut().flatten() {
+            let of_material = bin.record.material.max(bin.record.own);
+            // SAFETY: as above.
+            bin.edited = shifted
+                && unsafe { meshes.rows().contains(&bin.record.mesh_row) || edits.rows().contains(&of_material) };
             let row = bin.record.material as usize;
             if row == 0 || row >= cutoff.len() {
                 continue;
@@ -599,7 +607,10 @@ impl Table {
                 entry,
                 ..was
             };
-            let looks = bin.changed;
+            // the casters stage gives a row a new version for whatever it, its batch, its mesh or its material had
+            // written; the matrix a moved origin writes changes nothing that the pose does not tell
+            let of_origin = shift != [0.0; 3] && flags[at] & caster_flags::MOVED != 0 && !bin.edited;
+            let looks = bin.changed || (version[at] != was.version && !of_origin);
             let fresh = was.listed == 0;
             if fresh || row.version != was.version || shift != [0.0; 3] {
                 row.pose = tables.inst_world.get(entry as usize).map_or(was.pose, Pose::of);
@@ -709,7 +720,11 @@ impl Table {
             let row = &mut self.rows[id];
             if usize::from(row.bin) == at && row.listed != 0 {
                 row.flags |= row_flags::HIDDEN as u16;
-                self.changed.push(id as u32);
+                if self.changed.len() < self.changed.capacity() {
+                    self.changed.push(id as u32);
+                } else {
+                    self.unsent = true;
+                }
             }
         }
     }

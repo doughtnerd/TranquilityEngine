@@ -12,12 +12,11 @@ use std::collections::HashMap;
 
 use gbuffer_host::{common, ViewRow, IN_DEVICE};
 use kinds_host::{cube_at, Scene, CUBE_INDICES};
-use render_abi::tables::{caster_key, frame_flags, material_flags, material_surface, tier_flags};
+use render_abi::tables::{frame_flags, material_flags, material_surface, tier_flags};
 use render_abi::{drawable_flags, Drawable, VirtualShadows as Record, WireRecord};
 use render_core::kernels::vsm::layout::{bin, caster, caster_flags, dirty, dirty_kind};
 use render_core::passes::kinds::{BuiltIn, Kinds, VirtualShadows};
-use render_core::Status;
-use render_device::{BindingResource, BufferId, DepthLoad};
+use render_device::{BufferId, DepthLoad};
 use render_null::{DrawLog, MadeKind, PassRecord};
 
 const STILL: &str = "virtualShadows/raster/still";
@@ -179,7 +178,23 @@ impl World {
         common::write(&mut self.scene.host.core, DRAWABLE, Drawable::world.index(), row, world, group, log_rows);
     }
 
-    fn flags(&mut self, drawable: u32, flags: u32) {
+    /// Writes every drawable's matrix from the new render origin, as the host does.
+    fn rebase(&mut self) {
+        let origin = self.scene.host.settings.render_origin;
+        for row in 1..self.scene.host.capacities.drawables as usize {
+            let core = &mut self.scene.host.core;
+            if common::read::<u16>(core, DRAWABLE, Drawable::flags.index(), row) & drawable_flags::LIVE == 0 {
+                continue;
+            }
+            let mut matrix: [f32; 16] = common::read(core, DRAWABLE, Drawable::world.index(), row);
+            for axis in 0..3 {
+                matrix[12 + axis] -= origin[axis] as f32;
+            }
+            self.place(row as u32, matrix);
+        }
+    }
+
+    fn flags(&mut self, drawable: u32, flags: u16) {
         let log_rows = self.scene.host.capacities.log_rows;
         let (row, group) = (common::row(drawable), common::group("FLAGS"));
         common::write(&mut self.scene.host.core, DRAWABLE, Drawable::flags.index(), row, flags, group, log_rows);
@@ -265,16 +280,202 @@ impl Frame {
     }
 }
 
+// --- The rows ------------------------------------------------------------------------------------------------------
+
+/// The kinds' scene has a floor, two cubes of a batch and a mover, still when it is settled: the four casters, by the
+/// size of their cube and its place.
+const STANDING: [(f32, [f32; 3]); 4] =
+    [(1.0, [0.0, 0.0, 0.0]), (400.0, [0.0, -201.0, 0.0]), (1.0, [-2.0, 0.0, 1.0]), (1.0, [2.0, 0.0, 1.0])];
+
+fn close(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3)
+}
+
+fn around(at: [f32; 3], size: f32) -> [f32; 6] {
+    std::array::from_fn(|side| at[side % 3] + if side < 3 { -size / 2.0 } else { size / 2.0 })
+}
+
 #[test]
-fn smoke() {
-    let mut world = World::bare(&[WHOLE]);
-    for n in 0..20 {
-        let frame = if n == 0 { world.end() } else { world.frame() };
-        println!(
-            "{n}: sent {:?} passes {:?}",
-            frame.sent.iter().map(|(name, at, words)| (name.as_str(), *at, words.len())).collect::<Vec<_>>(),
-            frame.log.passes.iter().map(|p| (p.label.as_str(), p.draws.len())).collect::<Vec<_>>()
-        );
+fn every_caster_has_its_row() {
+    let world = World::settled(&[WHOLE]);
+    let rows = world.rows();
+    assert_eq!(rows.len(), STANDING.len());
+    for (size, at) in STANDING {
+        let (_, row) = world.row_at(at);
+        assert!(close(&row.bounds, &around(at, size)), "{row:?}");
+        assert_eq!(row.flags, caster_flags::LIVE | caster_flags::CASTS, "it stands and is drawn");
+        assert_eq!((row.fade, row.level), (0.0, 0), "no crossfade, and no proxy");
+        let indices = world.held["bins"][row.bin * BIN + bin::INDEX_COUNT as usize];
+        assert_eq!(indices, CUBE_INDICES, "its bin draws its mesh");
     }
-    println!("{:?}", world.rows());
+    let bins: std::collections::BTreeSet<_> = rows.iter().map(|(_, row)| row.bin).collect();
+    assert_eq!(bins.len(), 1, "one mesh, one pipeline: one draw");
+}
+
+#[test]
+fn a_still_frame_sends_nothing_and_asks_the_heap_for_nothing() {
+    for rects in [&[WHOLE][..], &QUARTERS] {
+        let mut world = World::settled(rects);
+        for _ in 0..4 {
+            world.scene.begin();
+            world.scene.device.inner.take_log();
+            world.scene.device.take_writes();
+            let before = ALLOCATIONS.with(Cell::get);
+            world.scene.end(&mut VirtualShadows::paged(&mut world.kinds));
+            assert_eq!(ALLOCATIONS.with(Cell::get) - before, 0, "allocations of a frame of {} views", rects.len());
+        }
+        assert!(world.frame().sent.is_empty());
+    }
+}
+
+/// A moved render origin moves every drawable's matrix and draws nothing again.
+#[test]
+fn a_moved_origin_moves_the_rows_and_draws_no_page_again() {
+    let mut world = World::settled(&[WHOLE]);
+    let origin = [512.0, 0.0, -256.0];
+    world.scene.host.settings.render_origin = origin;
+    let frame = world.frame_with(World::rebase);
+    assert_eq!(frame.boxes(), [], "no page is drawn again");
+    for (size, at) in STANDING {
+        let at = std::array::from_fn(|axis| at[axis] - origin[axis] as f32);
+        assert!(close(&world.row_at(at).1.bounds, &around(at, size)));
+    }
+    assert!(world.frame().sent.is_empty(), "and the frame after is still");
+}
+
+// --- Still and moving ----------------------------------------------------------------------------------------------
+
+/// A still caster that moves: the page it stood on is drawn again without it, the pages it is over are composed while
+/// it moves, and when it stands again those are drawn with it. Nothing else of its batch is written.
+#[test]
+fn a_caster_that_moves_alone_leaves_its_batch_standing() {
+    let mut world = World::settled(&[WHOLE]);
+    let mover = world.scene.made.mover;
+    let (id, _) = world.row_at([0.0; 3]);
+    let to = [0.0, 1.0, 0.0];
+    let frame = world.frame_with(|world| world.place(mover, cube_at(to, 1.0)));
+
+    assert_eq!(frame.sent_to("casters"), [(id * ROW, ROW)], "its own row alone");
+    let (at, row) = world.row_at(to);
+    assert_eq!((at, row.moves()), (id, true), "it keeps its row, a mover's now");
+    assert_ne!(row.bin, world.row_at([-2.0, 0.0, 1.0]).1.bin, "movers are drawn in the other pool");
+    assert_eq!(world.held["mover_ids"][0], id as u32);
+    let still = frame.boxes_of(dirty_kind::STILL);
+    assert!(still.len() == 1 && close(&still[0], &around([0.0; 3], 1.0)), "where it was: {still:?}");
+    let moving = frame.boxes_of(dirty_kind::MOVER);
+    assert!(moving.len() == 1 && close(&moving[0], &around(to, 1.0)), "where it is: {moving:?}");
+
+    // it stands: a mover until it has settled, then a still caster whose pages are drawn
+    for n in 0.. {
+        let frame = world.frame();
+        assert!(n < 8, "it settles");
+        if !world.row_at(to).1.moves() {
+            let boxes = frame.boxes();
+            assert!(boxes.len() == 1 && boxes[0].0 == dirty_kind::STILL && close(&boxes[0].1, &around(to, 1.0)));
+            break;
+        }
+        assert_eq!(frame.sent_to("casters"), [], "a mover that stands has no new row");
+        assert_eq!(frame.boxes_of(dirty_kind::MOVER).len(), 1, "but its pages are composed each frame");
+        assert!(frame.boxes_of(dirty_kind::STILL).is_empty());
+    }
+    assert!(world.frame().sent.is_empty());
+}
+
+#[test]
+fn a_caster_that_goes_has_its_pages_drawn_again() {
+    let mut world = World::settled(&[WHOLE]);
+    let mover = world.scene.made.mover;
+    let (id, _) = world.row_at([0.0; 3]);
+    let frame = world.frame_with(|world| world.flags(mover, drawable_flags::LIVE | drawable_flags::VISIBLE));
+    let boxes = frame.boxes();
+    assert!(boxes.len() == 1 && boxes[0].0 == dirty_kind::STILL && close(&boxes[0].1, &around([0.0; 3], 1.0)));
+    assert!(world.held["casters"][id * ROW..][..ROW].iter().all(|word| *word == 0), "its row is empty");
+    assert!(world.frame().sent.is_empty());
+}
+
+/// A material edited in place: the casters it draws have moved nowhere, and look another way in a shadow.
+#[test]
+fn an_edited_material_draws_its_casters_pages_again() {
+    let mut world = World::settled(&[WHOLE]);
+    let material = common::row(world.scene.made.material_handle);
+    let frame = world.frame_with(|world| world.scene.material_flags(material, material_flags::CASTS));
+    let still = frame.boxes_of(dirty_kind::STILL);
+    for (size, at) in STANDING {
+        assert!(still.iter().any(|bounds| close(bounds, &around(at, size))), "of {at:?}: {still:?}");
+    }
+    assert!(world.frame().sent.is_empty());
+}
+
+// --- What is drawn -------------------------------------------------------------------------------------------------
+
+/// Two render passes whatever the views, each a quad draw and a draw a bin, all of them indirect.
+#[test]
+fn two_passes_draw_the_pages_of_every_view() {
+    for rects in [&[WHOLE][..], &QUARTERS] {
+        let mut world = World::settled(rects);
+        let mover = world.scene.made.mover;
+        let frame = world.frame_with(|world| world.place(mover, cube_at([0.0, 1.0, 0.0], 1.0)));
+        let [still, moving] = [STILL, MOVING].map(|label| frame.pass(label));
+        let quads = world.buffers["quad_args"];
+        let args = world.buffers["draw_args"];
+        let bins: Vec<usize> = [[0.0, -201.0, 0.0], [0.0, 1.0, 0.0]].map(|at| world.row_at(at).1.bin).to_vec();
+        for (pass, quad, bin) in [(still, 0, bins[0]), (moving, 16, bins[1])] {
+            assert_eq!(pass.depth_load, Some(DepthLoad::Load), "a page not drawn keeps what it holds");
+            assert_eq!(pass.depth_store, Some(true));
+            let draws: Vec<_> = pass.draws.iter().map(|draw| draw.indirect).collect();
+            assert_eq!(draws, [Some((quads, quad)), Some((args, bin as u64 * 20))], "{}", pass.label);
+        }
+        let texture = |pass: &PassRecord| pass.depth_view.unwrap().texture;
+        assert_ne!(texture(still), texture(moving), "a pool each");
+        let at = |label: &str| frame.log.passes.iter().position(|pass| pass.label == label);
+        assert!(at(STILL) < at(MOVING), "the movers are drawn over what the still casters left");
+        let encoders: Vec<_> = frame.log.computes.iter().filter(|pass| pass.label == PAGES).collect();
+        assert_eq!(encoders.len(), 1, "the pages are of the frame, not of a view");
+    }
+}
+
+/// A camera cut sends no caster: the pages of another place are of the same rows.
+#[test]
+fn a_cut_sends_no_caster() {
+    let mut world = World::settled(&[WHOLE]);
+    let frame = world.frame_with(|world| world.scene.host.views[0] = ViewRow::camera([0.0, 0.0, 0.5, 0.5]));
+    assert!(frame.sent.is_empty(), "{:?}", frame.sent);
+    assert_eq!((frame.passes(STILL).len(), frame.passes(MOVING).len()), (1, 1));
+}
+
+/// Another device has none of it: the rows are sent whole, and the pages drawn when its pipelines are there.
+#[test]
+fn a_lost_device_is_given_everything_again() {
+    let mut world = World::settled(&[WHOLE]);
+    world.scene.restore();
+    world.scene.begin();
+    world.scene.commit_meshes();
+    world.end();
+    world.settle();
+    assert_eq!(world.rows().len(), STANDING.len());
+    world.row_at([2.0, 0.0, 1.0]);
+}
+
+/// Until what a caster is drawn with is there it is no caster of the pages' cull; the frame it is there its pages are
+/// drawn again.
+#[test]
+fn a_caster_that_cannot_be_drawn_yet_is_hidden_from_the_cull() {
+    let mut world = World::settled(&[WHOLE]);
+    let at = [0.0, 5.0, 0.0];
+    let mut last = world.frame_with(|world| {
+        // a pipeline of its own, which the device has not made
+        let flags = material_flags::CASTS | material_flags::DOUBLE_SIDED;
+        let material = world.scene.host.material(material_surface::OPAQUE, flags);
+        let batch = world.scene.host.batch(world.scene.made.first.1, material);
+        world.scene.cast(batch, cube_at(at, 1.0));
+    });
+    let mut hidden = 0;
+    while world.row_at(at).1.flags & caster_flags::HIDDEN != 0 {
+        hidden += 1;
+        assert!(hidden < WARM, "it is shown");
+        last = world.frame();
+    }
+    assert!(hidden > 0, "the first frame cannot draw it");
+    let boxes = last.boxes();
+    assert!(boxes.iter().any(|(_, bounds)| close(bounds, &around(at, 1.0))), "its pages are drawn: {boxes:?}");
 }
