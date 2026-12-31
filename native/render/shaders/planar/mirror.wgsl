@@ -86,20 +86,23 @@ fn saturated(v: f32) -> f32 {
 
 // --- The chain ------------------------------------------------------------------------------------------------------
 
-@compute @workgroup_size(8, 8)
-fn cs_blur(@builtin(global_invocation_id) id: vec3u) {
-    let size = textureDimensions(below);
-    if (id.x >= size.x || id.y >= size.y) {
-        return;
-    }
-    // four bilinear reads three quarters of a texel off are the sixteen texels' binomial weights
-    let at = (vec2f(id.xy) + 0.5) / vec2f(size);
+// A texel of the level `below`: four bilinear reads three quarters of a texel off are the sixteen texels' binomial
+// weights.
+fn blurred(texel: vec2u) -> vec4f {
+    let at = (vec2f(texel) + 0.5) / vec2f(textureDimensions(below));
     let off = 0.75 / vec2f(textureDimensions(above));
     var sum = textureSampleLevel(above, linear, at + vec2f(-off.x, -off.y), 0.0);
     sum += textureSampleLevel(above, linear, at + vec2f(off.x, -off.y), 0.0);
     sum += textureSampleLevel(above, linear, at + vec2f(-off.x, off.y), 0.0);
     sum += textureSampleLevel(above, linear, at + off, 0.0);
-    textureStore(below, id.xy, 0.25 * sum);
+    return 0.25 * sum;
+}
+
+@compute @workgroup_size(8, 8)
+fn cs_blur(@builtin(global_invocation_id) id: vec3u) {
+    if (all(id.xy < textureDimensions(below))) {
+        textureStore(below, id.xy, blurred(id.xy));
+    }
 }
 
 // --- What a pixel mirrors -------------------------------------------------------------------------------------------

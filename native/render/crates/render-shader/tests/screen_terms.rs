@@ -139,3 +139,28 @@ fn a_bright_crease_is_lit_by_its_own_walls() {
     assert!((bounced(0.02, 0.5) - 0.5).abs() < 0.02, "a black one has no light to give");
     assert!(bounced(0.9, 0.5) > 0.65);
 }
+
+/// Task D13c: a mirror's light is laid over the probes and the environment by its weight, and a blended surface, whose
+/// pixel holds the opaque one's mirror behind it, keeps them.
+#[test]
+fn a_mirror_covers_the_probes_by_its_weight_and_never_those_of_a_blended_surface() {
+    let mut row = LightingRow::NONE;
+    let probes = [4.0f32, 5.0, 6.0];
+    let mut seen_by = |blended: bool, layer: i32| {
+        row.screen_other[0] = layer;
+        let (mut module, reads) = fragment(blended, &row);
+        let counted = Rc::clone(&reads);
+        module.textures(move |read| {
+            assert_eq!((read.binding, &read.at[..2], read.layer), (bind::SCREEN_LIGHT, &[7, 5][..], Some(3)));
+            counted.set(counted.get() + 1);
+            [1.0f32, 2.0, 3.0, 0.25].map(f32::to_bits)
+        });
+        let answer = module.call("planar_reflection", &[point(0.5, 0.5, [0.5; 3]), probes.map(f32::to_bits).to_vec()].concat());
+        ([0, 1, 2].map(|at| f32::from_bits(word(answer[at]))), reads.get())
+    };
+    // the texel is the light times its weight, and the weight
+    assert_eq!(seen_by(false, 3), ([4.0, 5.75, 7.5], 1));
+    assert_eq!(seen_by(true, 3), (probes, 0));
+    // a frame without a mirror
+    assert_eq!(seen_by(false, -1), (probes, 0));
+}
