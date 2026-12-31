@@ -15,6 +15,10 @@
 //! **The local lights' records** ([`LightRecord`], `graph::names::LIGHT_RECORDS`): one a light the lights stage clusters,
 //! in the order it names them (`LightsOut::records`), whatever the views. They are written when one of them changed.
 //!
+//! **What shapes a light** (task D9b) is in its record or, of a cookie, in one of its own among the frame's captures
+//! ([`Lights::cookies`]): an area light's shape, size and node's +X; a spot's profile; the cookie of any light but an ambient
+//! one, a sun's in its row. The pictures and the profiles are drawn into [`atlas`].
+//!
 //! **A World with no light on gets Babylon's default rig** (`render/babylon/defaultRig.ts`,
 //! `lighting.ts` 645-651: the default lights are on exactly while no Light component is on): an ambient light of
 //! 0.35, white, and a white sun of intensity 1 along `(-4, -10, 6)` normalised, its specular
@@ -28,15 +32,22 @@
 //! stays off (Babylon's `on`, `lighting.ts` 527, 566 and 645-651, reads no mask: a World whose every light is masked
 //! off draws unlit). Any other mask is the shader's: a light passes over an instance on none of its layers.
 
+pub(super) mod atlas;
+mod cookies;
+
 use alloc::vec::Vec;
 
-use render_abi::tables::{light_flags, light_kind};
+use render_abi::tables::{area_shape, light_flags, light_kind};
 use render_abi::Light;
 use render_device::{Device, DeviceResult};
 use render_shader::lighting::{
     flag, sun_shadow_of, LightRecord, LightingRow, Sun, LIGHT_WORDS, SUNS,
 };
 
+use atlas::LightAtlas;
+use cookies::{CookieLights, Lens};
+
+use super::captures::Records;
 use super::sent::Sent;
 use super::Maps;
 use crate::gpu::PooledBuffer;
@@ -63,6 +74,9 @@ pub(super) struct Lights {
     /// [`LIGHT_WORDS`] a record.
     records: Vec<u32>,
     sent: Sent,
+    /// The cookies' pictures and the profiles, and how each light that has a cookie projects it.
+    pub(super) atlas: LightAtlas,
+    cookies: CookieLights,
     /// The World has more directional lights than a view is lit by.
     pub(super) left_out: bool,
 }
@@ -77,6 +91,12 @@ struct Columns<'a> {
     colours: &'a [[f32; 4]],
     intensities: &'a [f32],
     angles: &'a [[f32; 2]],
+    tangents: &'a [[f32; 4]],
+    shapes: &'a [u8],
+    sizes: &'a [[f32; 2]],
+    cookies: &'a [u32],
+    tilings: &'a [[f32; 4]],
+    profiles: &'a [u32],
 }
 
 impl<'a> Columns<'a> {
@@ -94,6 +114,12 @@ impl<'a> Columns<'a> {
                 colours: lights.column(Light::color),
                 intensities: lights.column(Light::intensity),
                 angles: lights.column(Light::spot_angles),
+                tangents: lights.column(Light::tangent),
+                shapes: lights.column(Light::area_shape),
+                sizes: lights.column(Light::area_size),
+                cookies: lights.column(Light::cookie),
+                tilings: lights.column(Light::cookie_tiling),
+                profiles: lights.column(Light::ies),
             }
         };
         let rows = (frame.scene.rows(Light::DESC.id) as usize)
@@ -104,7 +130,13 @@ impl<'a> Columns<'a> {
             .min(columns.directions.len())
             .min(columns.colours.len())
             .min(columns.intensities.len())
-            .min(columns.angles.len());
+            .min(columns.angles.len())
+            .min(columns.tangents.len())
+            .min(columns.shapes.len())
+            .min(columns.sizes.len())
+            .min(columns.cookies.len())
+            .min(columns.tilings.len())
+            .min(columns.profiles.len());
         (columns, rows)
     }
 
@@ -115,29 +147,71 @@ impl<'a> Columns<'a> {
         [r * intensity, g * intensity, b * intensity]
     }
 
-    /// The record of the point or spot light at row `light`.
-    fn record(&self, light: usize, maps: Maps<'_>, contact: &Channels) -> LightRecord {
+    /// The place among `cookies` plus one of the cookie of the light at row `light`, added to them; 0: it has none, or its
+    /// picture is not drawn yet. A light shines along `direction`.
+    fn cookie(&self, light: usize, direction: [f32; 3], out: &mut CookieLights, atlas: &LightAtlas, frame: &FrameContext) -> u32 {
+        let kind = self.kinds[light];
+        // (of the area lights a rectangle alone has a picture)
+        if kind == light_kind::AREA && self.shapes[light] != area_shape::RECTANGLE {
+            return 0;
+        }
+        let Some(place) = atlas.cookie(self.cookies[light]) else {
+            return 0;
+        };
+        let lens = Lens {
+            kind,
+            direction,
+            tangent: self.tangent(light, direction),
+            tiling: self.tilings[light],
+            cone: self.angles[light][0],
+        };
+        out.push(place, &lens, frame.settings.render_origin)
+    }
+
+    /// The node's +X of the light at row `light`, square to `direction` and of length 1.
+    fn tangent(&self, light: usize, direction: [f32; 3]) -> [f32; 3] {
+        let [x, y, z, _] = self.tangents[light];
+        cookies::across(direction, [x, y, z])
+    }
+
+    /// The record of the point, spot or area light at row `light`, whose cookie is the one at `cookie`
+    /// ([`Self::cookie`]).
+    fn record(&self, light: usize, cookie: u32, maps: Maps<'_>, contact: &Channels, atlas: &LightAtlas) -> LightRecord {
         let [x, y, z, range] = self.places[light];
         let kind = self.kinds[light];
-        let [dx, dy, dz, _] = self.directions[light];
+        let area = kind == light_kind::AREA;
+        let direction = self.direction(light);
         let [outer, inner] = self.angles[light];
         LightRecord {
             position: [x, y, z],
             range: range.max(0.0),
             colour: self.radiance(light),
             layers: self.masks[light],
-            direction: unit([dx, dy, dz]).unwrap_or([0.0, 0.0, 1.0]),
+            direction,
             radius: Sun::RADIUS,
-            tangent: [0.0; 3],
-            kind: LightRecord::kind(kind, 0, light as u32),
-            size: if kind == light_kind::SPOT { cone(outer, inner) } else { [0.0; 2] },
-            // (the cookie and the profile are task D9b's)
+            tangent: if area { self.tangent(light, direction) } else { [0.0; 3] },
+            kind: LightRecord::kind(kind, if area { self.shapes[light] } else { 0 }, light as u32),
+            size: match kind {
+                light_kind::SPOT => cone(outer, inner),
+                light_kind::AREA => self.sizes[light].map(|metres| metres.max(0.0)),
+                _ => [0.0; 2],
+            },
             shadow_contact: LightRecord::pair(
                 record_of(maps.locals, light as u32),
                 contact.channel_of(light as u32),
             ),
-            cookie_profile: 0,
+            // a spot's profile alone: another light's would change what a project draws today
+            cookie_profile: LightRecord::pair(
+                cookie,
+                if kind == light_kind::SPOT { atlas.profile(self.profiles[light]) } else { 0 },
+            ),
         }
+    }
+
+    /// The way the point, spot or area light at row `light` shines, of length 1.
+    fn direction(&self, light: usize) -> [f32; 3] {
+        let [x, y, z, _] = self.directions[light];
+        unit([x, y, z]).unwrap_or([0.0, 0.0, 1.0])
     }
 }
 
@@ -162,6 +236,8 @@ impl Lights {
         let words = lights * LIGHT_WORDS;
         self.records.try_reserve_exact(words.saturating_sub(self.records.len())).is_ok()
             && self.sent.reserve(words)
+            && self.cookies.reserve(lights)
+            && (lights == 0 || self.atlas.reserve())
     }
 
     /// Writes the suns and the ambient light into `row`, and makes the frame's records, from its light table: see the
@@ -177,10 +253,20 @@ impl Lights {
         let lights = frame.scene.lights();
         let (table, rows) = Columns::of(&lights, frame);
         self.records.clear();
+        self.cookies.clear();
         self.left_out = false;
         // SAFETY: as the columns'.
         for &light in unsafe { frame.lights.records.get() } {
-            self.push(&table.record(light as usize, shadows, contact));
+            let light = light as usize;
+            let cookie = table.cookie(light, table.direction(light), &mut self.cookies, &self.atlas, frame);
+            let record = table.record(light, cookie, shadows, contact, &self.atlas);
+            if record.cookie_profile >> 16 != 0 {
+                row.counts[0] |= flag::PROFILES;
+            }
+            if table.kinds[light] == light_kind::AREA {
+                row.counts[0] |= flag::AREA;
+            }
+            self.push(&record);
         }
         let locals = self.count();
         let (mut any, mut specular) = (false, false);
@@ -279,6 +365,8 @@ impl Lights {
             let [r, g, b] = table.radiance(light);
             // as the row has it: the shader reads its length as Babylon does
             let [x, y, z] = if unit([dx, dy, dz]).is_some() { [dx, dy, dz] } else { [0.0, -1.0, 0.0] };
+            let ahead = unit([x, y, z]).unwrap_or([0.0, -1.0, 0.0]);
+            let cookie = table.cookie(light, ahead, &mut self.cookies, &self.atlas, frame);
             *out = Sun {
                 direction: [x, y, z, Sun::RADIUS],
                 radiance: [r, g, b, 0.0],
@@ -286,7 +374,7 @@ impl Lights {
                     light as u32,
                     sun_shadow_of(shadows.suns, Some(light as u32)),
                     table.masks[light],
-                    LightRecord::pair(contact.channel_of(light as u32), 0),
+                    LightRecord::pair(contact.channel_of(light as u32), cookie),
                 ],
             };
             row.counts[1] += 1;
@@ -302,6 +390,11 @@ impl Lights {
     /// The records this frame.
     pub(super) fn count(&self) -> u32 {
         (self.records.len() / LIGHT_WORDS) as u32
+    }
+
+    /// The records of the lights' cookies this frame ([`super::Given::captures`]' last kind), after [`Self::pack`].
+    pub(super) fn cookies(&self) -> Records<'_> {
+        Records { count: self.cookies.count(), words: self.cookies.words() }
     }
 
     /// Writes the records into `buffer`: those that changed, or all where it does not hold the last ones (`kept`).

@@ -2,9 +2,10 @@
  * The area lights' LTC tables (ADR 0688), shipped in the engine. Babylon's `RectAreaLight` shades with linearly
  * transformed cosines, whose two 64×64 tables Babylon fetches from its CDN the first time a scene makes an area
  * light, unless `scene._ltcTextures` is already there. This module fills them first, from the engine's own copy
- * (`ltc/areaLightsLTC.bin`, Babylon's file, Apache-2.0, `THIRD_PARTY_NOTICES.md`), which builds ship beside the
- * engine (`vite.engine.config.ts`) and players and exported games serve with their other files, so a game never
- * reaches Babylon's CDN for them. Only if the engine's copy can't load does Babylon's own fetch run, as a fallback.
+ * (`native/render/data/area_lights_ltc.bin`, Babylon's file, Apache-2.0, `THIRD_PARTY_NOTICES.md`; the render core
+ * has it compiled in), which builds ship beside the engine (`vite.engine.config.ts`) and players and exported games
+ * serve with their other files, so a game never reaches Babylon's CDN for them. Only if the engine's copy can't load
+ * does Babylon's own fetch run, as a fallback.
  *
  * The file holds 4096 texels of eight half floats: LTC1's RGBA, then LTC2's (Babylon's `DecodeLTCTextureDataAsync`
  * layout).
@@ -25,7 +26,7 @@ type LtcScene = Scene & { _ltcTextures?: { LTC1: RawTexture; LTC2: RawTexture } 
 
 /** The engine's copy of the tables. */
 function tablesUrl(): URL {
-  return new URL("./ltc/areaLightsLTC.bin", import.meta.url);
+  return new URL("../../../../native/render/data/area_lights_ltc.bin", import.meta.url);
 }
 
 let decoding: Promise<[Uint16Array, Uint16Array]> | null = null;

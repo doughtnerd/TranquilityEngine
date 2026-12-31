@@ -5610,11 +5610,19 @@ row of `iesAtlas.ts`: 180 samples, one a degree from the axis, 0 to 255 of the p
 `cookieAtlas`; 0: no cookies).
 
 **`Light.cookie` says something else**, and keeps its name: it is `CookieRect.row` + 1 and was an import slot, which
-no writer ever wrote and no reader read. `Light.ies` was a row plus one already. The two records cross by a call that
-D9b adds with its reader, as `OccluderGeometry` crosses by `occlusion_geometry`; revision 15 adds no export.
+no writer ever wrote and no reader read. `Light.ies` was a row plus one already. Both records cross behind the frame's
+settings (seam S3).
+
+**A frame says every cookie in use and every profile, or some of them in turn** (`frame/lightAtlasRows.ts`: at most 32 and 4
+of the 64 rows of each kind), and the core keeps what it was last told: a frame's records may be lost, as when a worker's
+packets merge. A light names a row from the frame a record says it. `cookie_atlas_size` is 0 while no light has a cookie.
+
+**`Light.cookie_tiling` y is below 0** (and w with it, for a directional light) for a node that is mirrored, whose +Y is
+the other way round than its +Z and +X make it; of a light that is not directional, the sign of y alone is read.
 
 **Area lights need no column.** `Light.kind` `AREA` with `area_shape`, `area_size`, `tangent`, `direction`,
-`position`, `color`, `range` and `cookie` is all `lights/` reads for one today; the two lookup tables are constants.
+`position`, `color`, `range` and `cookie` is all the core reads of one; the two lookup tables are constants. The host writes
+a `range` of 0, without end: `Light.range` is a point and a spot light's.
 
 ### The distance field's content
 
@@ -5695,7 +5703,7 @@ not is a stand-in of one texel, or a buffer of zeros.
 | Binding | Name | What | Comes from | Stand-in |
 |---|---|---|---|---|
 | 0 | `lighting` | The view's row, 688 bytes, a dynamic offset of 768 a view | The packers | |
-| 1 | `lighting_luts` | Level 0 (512 a side): the shadow of the sky's clouds (D12b). Level 1: the BRDF table (`render_shader::lighting::table`; D9b adds the two LTC tables) | Kept | |
+| 1 | `lighting_luts` | Level 0 (512 a side): the shadow of the sky's clouds (D12b). Level 1: the BRDF table (`render_shader::lighting::table`). Level 2: the area lights' two tables side by side (D9b) | Kept | |
 | 2 | `linear_clamp` | Trilinear, clamped: every float texture of the group | Kept | |
 | 3 | `shadows` | The cascaded suns' values | `shadows::receiver` | |
 | 4 | `shadow_cascades` | 2D array, depth | Graph, `names::SHADOW_CASCADES` | The far plane |
@@ -5705,7 +5713,7 @@ not is a stand-in of one texel, or a buffer of zeros.
 | 11, 12 | `spot_shadows`, `point_shadows` | 2D and cube array, depth (R162) | Graph, `names::{SHADOW_SPOT, SHADOW_POINT}` | The far plane |
 | 13 | `sky_cube` | The filtered environment (D13a, built) | `Given::sky` | Black |
 | 14 | `capture_cubes` | Cube array | Graph, `names::CAPTURE_CUBES` | Black |
-| 15 | `light_atlas` | 2D array: cookies, profiles | Graph, `names::LIGHT_ATLAS` | White |
+| 15 | `light_atlas` | 2D array: cookies, profiles (D9b, built) | Graph, `names::LIGHT_ATLAS` | White |
 | 16 | `screen_light` | 2D array, `rgba16float`, a texel a pixel | Graph, `names::SCREEN_LIGHT` | White |
 | 17 | `screen_bits` | 2D array, `rgba32uint`, a texel a pixel | Graph, `decals::PACKED` | `decals::NEUTRAL` |
 | 18 | `froxels` | 3D | Graph, `names::FROXELS` | (0, 0, 0, 1) |
@@ -5781,10 +5789,10 @@ order, then the ambient lights whose layer mask is not every layer (their colour
 | 0 to 3 | Position (origin-relative), range (0: without end) |
 | 4 to 7 | Linear colour times intensity, layers |
 | 8 to 11 | The way it shines, of length 1; Babylon's `Light.radius` |
-| 12 to 15 | Its node's +X (area lights and cookies, D9b); kind in bits 0 to 3, area shape in 4 to 7, light row from 8 |
+| 12 to 15 | An area light's node's +X; kind in bits 0 to 3, area shape in 4 to 7, light row from 8 |
 | 16, 17 | A spot's cone: scale and bias of its cosine; an area light's width and height |
 | 18 | Its record in `light_shadows` plus one, 0 without a map (D9s); in the high half its contact shadows' channel plus one (D11c) |
-| 19 | Its cookie's record plus one; in the high half its profile plus one (D9b) |
+| 19 | Its cookie's record plus one; in the high half its profile plus one |
 
 `clusters` is words. View after view, for the slices from the first to the last that hold a light, across, then up, the
 place of each cluster's first reference, and one word more, where the view's last cluster ends; a view with no light has
@@ -5811,8 +5819,8 @@ answers with it where its input is absent, and with its own, or a share of both,
 | `cascades` | D7′, built | `sun_shadow(sun: u32, world: vec3f) -> f32` |
 | `lights` | D9a, built | `sun_light(at) -> Light`, `cluster_lights(p) -> vec2u`, `local_light(at) -> Light`, `toward_light(p, light) -> Toward`, `light_shadow(p, light, toward) -> f32`, `add_light(p, source, sum)`, `direct_light(p) -> Lobes`, `ambient_irradiance(p) -> vec3f` (R159: the ambient light has no highlight) |
 | `local_shadows` | D9s, built | `local_shadow(p, light, toward) -> f32` |
-| `area` | D9b | `area_form(p, light) -> AreaForm`, `area_lobes(p, form, colour) -> Lobes` |
-| `cookies` | D9b | `light_cookie(p, light, toward) -> vec3f`, `light_profile(light, toward) -> f32` |
+| `area` | D9b, built | `area_toward(p, light) -> Toward`, `area_form(p, light) -> AreaForm`, `area_lobes(p, form, colour) -> Lobes` |
+| `cookies` | D9b, built | `light_cookie(p, light, toward) -> vec3f`, `light_profile(light, toward) -> f32`, `rectangle_cookie(at, c, x, y) -> vec3f` |
 | `ibl` | D13a, built | `sky_irradiance(normal) -> vec3f`, `sky_radiance(reflection, roughness) -> vec3f` |
 | `captures` | D13b, built | `probe_radiance(p, reflected, roughness, otherwise) -> vec3f`, `volume_irradiance(p, otherwise) -> vec3f` |
 | `lightmap` | LM, built | `lightmap_irradiance(p, otherwise) -> vec3f`; `lightmap_alone(p, lit) -> vec3f`, the debug view's, which `colour.wgsl` does not call yet |
@@ -5849,9 +5857,23 @@ nothing does (no ambient occlusion, D11c, its first reader), the graph leaves th
 **The lighting slots** all have a point now. `lightSkip`, `areaLighting`, `areaSpecularFresnel`, `directDiffuse`,
 `directSpecular` and `lightShadow` stand in `add_light` and `light_shadow`, a light each; `lightTotals`, `irradiance`,
 `probeReflection`, `clearcoatRadiance`, `translucencyFront`, `translucencyIrradiance`, `finalDiffuse` and
-`fragment.beforeFinalColor` in `colour`. The two of an area light are placed and do not run until D9b's lights do.
+`fragment.beforeFinalColor` in `colour`.
 `GBufferCtx.params` is 0. The core's surface has no coat: a slot's `coat_radiance` is the light the coat reflects,
 added as it is.
+
+### Cookies, profiles and area lights (task D9b)
+
+**The light atlas** (`passes/lighting/lights/atlas.rs`, `shaders/cookies/atlas.wgsl`) is `rgba8unorm-srgb`, of one layer and
+eight levels, the tier's `cookieAtlas` a side and 64 rows more, which are the profiles', the last row the first one's.
+The graph pass `lightAtlas` draws a cookie, border and levels, when its image, its texels or its place changed, and writes a
+profile when it did; a frame in which nothing did has no draw. A light has its cookie from the frame after it was drawn.
+
+A cookie's record in `captures` is four `vec4f`: its rectangle in texels; u's axis and its last level; v's axis; and how it
+lies: a sun's repeats a metre and its shift in turns, or a spot's `0.5 / tan(cone / 2)`. A sun's shift is counted from the
+World's origin, so the picture stays where it was when the render origin moves.
+
+**An area light** is in the clusters its range meets; with a range of 0 it is one of the lights without end. Nothing in the
+core limits how many there are.
 
 ### The local lights' maps (task D9s; ruling R162)
 

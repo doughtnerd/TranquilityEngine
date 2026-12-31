@@ -26,6 +26,13 @@
 
 const PI: f32 = 3.14159265;
 
+// The footprint of what is lit here, which a cookie's level is chosen by: to the froxels beside it, at its own depth.
+fn pixel_steps(p: LitPoint) -> PixelSteps {
+    let depth = select(view_depth(view.view, p.position), 1.0, view.eye.w == 1.0);
+    let across = view.place.xy * (view.slicing.w * depth);
+    return PixelSteps(view.world[0].xyz * across.x, view.world[1].xyz * across.y);
+}
+
 // What of `source` the fog at `p` turns to the camera. `ray`: from the camera to `p`; `bias`: metres squared.
 fn turned(p: LitPoint, source: Light, ray: vec3f, bias: f32) -> vec3f {
     let share = light_share(source.row);

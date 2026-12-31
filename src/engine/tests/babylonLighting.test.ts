@@ -616,7 +616,7 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
       expect(tables!.LTC1.getSize()).toEqual({ width: 64, height: 64 });
       // The engine's copy loads into them: texel 0 of LTC1 and of LTC2 are the file's first eight half floats (NullEngine
       // keeps a raw texture's data as its buffer view; it never marks one ready).
-      const file = new Uint16Array(new Uint8Array(readFileSync(new URL("../render/babylon/ltc/areaLightsLTC.bin", import.meta.url))).buffer);
+      const file = new Uint16Array(new Uint8Array(readFileSync(new URL("../../../native/render/data/area_lights_ltc.bin", import.meta.url))).buffer);
       const data = (t: BaseTexture) => (t.getInternalTexture() as unknown as { _bufferView: Uint16Array | null })._bufferView;
       await vi.waitFor(() => expect(data(tables!.LTC2)).not.toBeNull());
       expect([...data(tables!.LTC1)!.slice(0, 4), ...data(tables!.LTC2)!.slice(0, 4)]).toEqual([...file.slice(0, 8)]);

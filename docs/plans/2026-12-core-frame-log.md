@@ -2801,3 +2801,20 @@ their own entries above.
     Babylon's aspect, both known.
   - Faint steps of one level on wide plain ground are 8-bit rounding, on both renderers. Unreal hides them with a dither in its
     tone mapper; that belongs to CM5's film grain.
+- **CM4 D9b merged (2026-12-31): area lights, cookies and photometric profiles.** Rectangles, discs and tubes over their whole
+  shape, in both lobes; one atlas holds the cookies with their own borders and mips and, under them, the profiles; no texture
+  binding was added. `lighting_luts` has three levels now: the clouds' shadow, the BRDF table, the area lights' tables.
+  - **Put right at the merge:** the froxels' kernel did not compile, for it lights the fog with the lighting's own functions and the
+    cookies' records were declared in a chunk it does not have. They are declared with the group now. A cookie's level is chosen
+    by the footprint of what is lit, and each says its own: a surface a pixel along its plane, the fog its froxel (as Babylon's).
+    `fog.rs` holds that a spot's cookie falls on the fog, where and at which level.
+  - The batch: cargo 2,347 passed, 6 failed, all of `light_cookies.rs`: its stand-in table answered by the number of a level that the merge
+    had moved. It goes by the level's name now, and the 12 pass. Vitest 1,936; 1,359 shader modules through Chromium's Tint
+    without an error.
+- **Global illumination on the laptop (2026-12-31, Babylon):** `gi3d` had shown none since its fixture sets the Environment's
+  intensity to 0, by which Babylon multiplies it (K90, K88's fault). At 1 it is there. The owner saw dark patches at the ball's
+  edge and speckle on the walls: K105 and K107, with K106 found beside them (the light does not come back after a setting
+  changes). All three are gates of D8c: the core runs those kernels.
+- **K78 is not the clusters' detail (the laptop at `c1252908b`, 2026-12-31, Babylon).** `clusters3d` on High with `clusterPixelError` 0.25 shows
+  the same false shadow over the ridge as with 1, and as without soft shadows; without virtual shadows it is gone. The same ridge
+  imported without clusters is right **with** virtual shadows. So the fault is in how a cluster mesh is drawn into the pages.

@@ -34,7 +34,7 @@ macro_rules! chunk {
 /// the chunks `ibl`, `volumes` and `fog` include (the environment's own, which its filter's tests run too; where the
 /// slices of the fog's grid stand, how the fog turns light, which its kernels include, and the height fog's integral, which
 /// the baked sky has too).
-pub const LIBRARY: [(&str, &str); 20] = [
+pub const LIBRARY: [(&str, &str); 21] = [
     (geometry::MODULE, geometry::SOURCE),
     chunk!("group"),
     chunk!("brdf"),
@@ -42,6 +42,7 @@ pub const LIBRARY: [(&str, &str); 20] = [
     chunk!("local_shadows"),
     chunk!("area"),
     chunk!("cookies"),
+    chunk!("surface_steps"),
     chunk!("clouds"),
     chunk!("lights"),
     chunk!("ibl"),

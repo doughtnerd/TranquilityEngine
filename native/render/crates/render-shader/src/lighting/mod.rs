@@ -17,6 +17,7 @@
 //! The constants are held to naga's reflection of the composed module (`tests/colour_constants.rs`); where they and
 //! the shader disagree, the shader is right.
 
+pub mod area_tables;
 pub mod brdf;
 mod light;
 mod row;

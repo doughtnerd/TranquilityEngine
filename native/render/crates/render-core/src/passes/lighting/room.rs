@@ -27,10 +27,6 @@ struct Module {
     asked: fn(&FrameContext) -> bool,
 }
 
-const fn module(passes: usize, asked: fn(&FrameContext) -> bool) -> Module {
-    views(passes, 0, asked)
-}
-
 const fn views(passes: usize, each: usize, asked: fn(&FrameContext) -> bool) -> Module {
     Module { passes, each, asked }
 }
@@ -39,9 +35,7 @@ const fn views(passes: usize, each: usize, asked: fn(&FrameContext) -> bool) -> 
 /// them, and its shadow maps meet a graph with less room than the deferral left them.
 const VIEWS: usize = 4;
 
-const TO_COME: [Module; 4] = [
-    // D9b, the light atlas: the cookies and profiles that changed
-    module(1, |frame| frame.settings.cookie_atlas_size != 0),
+const TO_COME: [Module; 3] = [
     // D8b3, the virtual shadow maps' pictures (the pages' own passes are the kind's, `passes/virtual_shadows`). A frame:
     // the casters' rows and what moved, the pools' first clear. A view: the clusters' pairs, the two pools, the masks
     views(2, 4, |frame| frame.records.has::<VirtualShadows>()),
@@ -66,8 +60,8 @@ const MOST: usize = {
 /// The core frame's own passes at most: the geometry, colour and tone map passes of the shared targets and of each own
 /// target set, the present pass, and the captures' and the mirrors' own (what they show is drawn in a target set); and the
 /// air's, each a frame and a target set: the volumetric fog (1 and 3), the sky with its clouds (1 and 3), the fog over
-/// them (1 and 1).
-const FRAME: usize = (3 + 7) * (1 + MAX_OWN) + 1 + 3 + captures::PASSES + planar::PASSES;
+/// them (1 and 1); and the lights': their lists and their atlas.
+const FRAME: usize = (3 + 7) * (1 + MAX_OWN) + 1 + 3 + super::PASSES + captures::PASSES + planar::PASSES;
 /// The shadow rows that must fit beside them: a draw for each of the 64 layers of Ultra's first frame. A layer's
 /// restore and save beside it are what the deferral is for (`passes/shadows.rs`, "the room").
 const SHADOWS: usize = 64;

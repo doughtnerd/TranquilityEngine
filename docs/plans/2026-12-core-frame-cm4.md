@@ -62,7 +62,9 @@ owner; those that change a picture against today's are marked **(look)**. All of
   written out by a generator, committed, and compared line by line in `npm test`; the schedules are ported to Rust and
   held by vectors. A seam **S4** comes first. The TypeScript texts stay the source while both paths live; whether they do
   after the cut-over is decided then. The estimate is 27 days where the plan had 12.5: **global illumination and its
-  reflections (D8c3, 5 days) go last**, so the owner can move them after CM4 without undoing anything.
+  reflections (D8c3, 5 days) go last**, so the owner can move them after CM4 without undoing anything. **Its gate (the owner,
+  2026-12-31):** the dark patches at the edge of `gi3d`'s ball and the speckle on its walls (register, K105) are not in the
+  core's picture, seen on the laptop.
 - **R171. A GPU that lacks what a module needs** (storage buffers a stage: 11 for many lights, 9 for GI; tier-1 formats for
   the distance field) draws without that module and says so by name. No kernel is split to fit the floor of 8: Unreal
   asks for more too, and today's engine does not fit it either.

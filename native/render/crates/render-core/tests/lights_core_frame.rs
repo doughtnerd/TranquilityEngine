@@ -110,7 +110,7 @@ fn next(core: &mut Core, number: u32, flags: u32, change: impl FnOnce(&mut Core)
 }
 
 #[test]
-fn a_core_frame_clusters_every_point_and_spot_light_that_lights_something() {
+fn a_core_frame_clusters_every_point_spot_and_area_light_that_lights_something() {
     let spot = Lamp { kind: light_kind::SPOT, ..LAMP };
     let lamps = [
         LAMP,                                                              // 1
@@ -128,15 +128,15 @@ fn a_core_frame_clusters_every_point_and_spot_light_that_lights_something() {
         Lamp { at: [f32::NAN, 0.0, 0.0, 3.0], ..LAMP },                    // 13
         Lamp { kind: light_kind::DIRECTIONAL, ..LAMP },                    // 14: a sun
         Lamp { kind: light_kind::AMBIENT, ..LAMP },                        // 15
-        Lamp { kind: light_kind::AREA, ..LAMP },                           // 16: task D9b's
+        Lamp { kind: light_kind::AREA, ..LAMP },                           // 16: an area light
         Lamp { at: [0.0, 0.0, -500.0, 3.0], ..LAMP },                      // 17: in no view, a light all the same
     ];
     let core = planned(&[camera()], &lamps, frame_flags::CORE_FRAME);
     let out = &core.frame.lights;
     // SAFETY: after the plan, before the next frame_begin.
     unsafe {
-        assert_eq!(out.records.get(), &[1, 2, 3, 4, 5, 6, 7, 17]);
-        assert_eq!(out.clustered.get(), &[7]);
+        assert_eq!(out.records.get(), &[1, 2, 3, 4, 5, 6, 7, 16, 17]);
+        assert_eq!(out.clustered.get(), &[8]);
         assert!(out.slices_held.get()[0][1] > 0);
     }
     assert_eq!(out.cluster_dropped, 0);
@@ -413,6 +413,33 @@ fn a_cluster_names_every_light_that_reaches_a_point_in_it() {
     // the points are lit, most lights do not reach most of them, and a cluster names few that do not
     assert!(lit > 60_000 && alone > 10 * lit, "{lit} {alone}");
     assert!(5 * named < 7 * lit, "{named} named for {lit} that reach");
+}
+
+#[test]
+fn a_world_with_no_camera_names_no_light_without_end_and_the_next_frames_view_has_them() {
+    let endless_ones = [
+        Lamp { kind: light_kind::AREA, at: [0.0, 0.0, 10.0, 0.0], ..LAMP },
+        Lamp { at: [1.0, 0.0, 10.0, 0.0], ..LAMP },
+    ];
+    let mut core = planned(&[], &endless_ones, frame_flags::CORE_FRAME);
+    assert_eq!((core.frame.lights.endless, core.frame.lights.cluster_dropped), (0, 0));
+    // SAFETY: after the plan, before the next frame_begin.
+    unsafe {
+        assert_eq!(core.frame.lights.cluster_lights.get(), &[]);
+        assert_eq!(core.frame.lights.records.get(), &[1, 2], "lights all the same");
+    }
+    next(&mut core, 2, frame_flags::CORE_FRAME, |core| {
+        let (near, far, view, projection, planes) = camera();
+        // SAFETY: the row is inside the table and nothing reads it until the plan.
+        unsafe {
+            cell::<f32>(core, VIEW, View::near.index(), 0).write(near);
+            cell::<f32>(core, VIEW, View::far.index(), 0).write(far);
+            cell::<[f32; 16]>(core, VIEW, View::view_matrix.index(), 0).write(view);
+            cell::<[f32; 16]>(core, VIEW, View::projection.index(), 0).write(projection);
+            cell::<[f32; 24]>(core, VIEW, View::planes.index(), 0).write(planes);
+        }
+    });
+    assert_eq!(endless(&core), [1, 2]);
 }
 
 #[test]

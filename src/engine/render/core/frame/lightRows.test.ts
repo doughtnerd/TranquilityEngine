@@ -14,10 +14,14 @@ import { renderSpace } from "../../renderOrigin";
 import { defaultGraphics } from "../../../core/graphics";
 import { Graphics } from "../../Graphics";
 import {
+  AREA_SHAPE_DISC,
+  AREA_SHAPE_RECTANGLE,
+  AREA_SHAPE_TUBE,
   FRAME_SETTINGS,
   LIGHT,
   LIGHT_FLAGS,
   LIGHT_KIND_AMBIENT,
+  LIGHT_KIND_AREA,
   LIGHT_KIND_DIRECTIONAL,
   LIGHT_KIND_POINT,
   LIGHT_KIND_SPOT,
@@ -47,6 +51,12 @@ function fakeDom(): HTMLElement {
 }
 
 const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+/** A tier that draws area lights, however few it says, and one that draws none. */
+const TIERS = (() => {
+  const graphics = defaultGraphics(), low = graphics.tiers[0]!;
+  return { ...graphics, defaultTier: "Some", tiers: [{ ...low, name: "Some", shadows: "off" as const, areaLights: 1 }, { ...low, name: "None", shadows: "off" as const, areaLights: 0 }] };
+})();
 
 let warn: MockInstance<typeof console.warn>;
 let error: MockInstance<typeof console.error>;
@@ -175,7 +185,7 @@ function countWrites(): { count: () => number; reset: () => void } {
 }
 
 describe("the core frame's light rows (task F4)", () => {
-  it("writes each light kind's row as Babylon's rig gives its light, and no row for an area light", async () => {
+  it("writes each light kind's row as Babylon's rig gives its light", async () => {
     const world = World.require();
     const sun = light("sun", { type: "directional", intensity: 2, color: new Color(0.5, 0.25, 1, 1), sun: true, castShadows: true, contactShadows: true });
     sun.node.transform!.eulerAngles = [0.4, 0.9, 0];
@@ -183,7 +193,6 @@ describe("the core frame's light rows (task F4)", () => {
     const spot = light("spot", { type: "spot", intensity: 5, range: 12, spotAngle: 40, spotSoftness: 0.5, bakeMode: "baked" }, [-4, 1, 6]);
     spot.node.transform!.eulerAngles = [0.2, -0.3, 0];
     light("ambient", { type: "ambient", intensity: 0.4, color: new Color(0.2, 0.4, 0.8, 1) });
-    light("panel", { type: "area", intensity: 1 }, [9, 9, 9]);
     const s = await start(world);
     await settle(s, world);
 
@@ -425,33 +434,74 @@ describe("the core frame's light rows (task F4)", () => {
     const s = await start(world);
     await settle(s, world);
     expect(liveRows()).toHaveLength(2);
-    // An arrival with a row, and one without (an area light): neither hides the leaver.
+    // An arrival does not hide the leaver.
     GameObject.destroy(leaves.node);
     world.applyDestroys();
     light("arrives", { type: "point", range: 3 }, [3, 0, 0]);
-    light("panel", { type: "area", intensity: 1 }, [9, 9, 9]);
     frames(s, world, 4);
     expect(liveRows().map((r) => r.position[0]).sort()).toEqual([1, 3]);
     const third = world._componentsOfType(Light).find((l) => l.node.name === "arrives")!;
     GameObject.destroy(third.node);
     world.applyDestroys();
-    light("panel 2", { type: "area", intensity: 1 }, [8, 8, 8]);
+    light("last", { type: "area" }, [4, 0, 0]);
     frames(s, world, 4);
-    expect(liveRows().map((r) => r.position[0])).toEqual([1]);
+    expect(liveRows().map((r) => r.position[0]).sort()).toEqual([1, 4]);
   });
 
-  it("gives back the row of a light that left unannounced beside an area light, which has no row", async () => {
+  it("writes an area light's shape and size along its node, with no reach whatever its range says, and none on a tier without them", async () => {
+    Graphics._configure(TIERS);
+    Graphics._apply("Some");
     const world = World.require();
-    light("panel", { type: "area", intensity: 1 }, [9, 9, 9]);
-    light("stays", { type: "point", range: 3 }, [1, 0, 0]);
-    const leaves = light("leaves", { type: "point", range: 3 }, [2, 0, 0]);
+    const panel = light("panel", { type: "area", width: 3, height: 0.5, range: 4, intensity: 2, unit: "nits" }, [1, 0, 0]);
+    panel.node.transform!.eulerAngles = [0.3, 0.8, 0.4];
+    panel.node.transform!.scale.set(2, 1, 1);
+    light("disc", { type: "area", areaShape: "disc", width: -1 }, [2, 0, 0]);
+    const tube = light("tube", { type: "area", areaShape: "tube" }, [3, 0, 0]);
     const s = await start(world);
     await settle(s, world);
-    expect(liveRows()).toHaveLength(2);
-    GameObject.destroy(leaves.node);
-    world.applyDestroys();
-    frames(s, world, 4);
-    expect(liveRows().map((r) => r.position[0])).toEqual([1]);
+    const at = (x: number): Row => liveRows().find((r) => r.position[0] === x)!;
+    const shape = (x: number): unknown[] => {
+      const t = context.host.table(LIGHT), row = at(x).row;
+      return [at(x).kind, at(x).range, t.areaShape[row], ...t.areaSize.subarray(row * 2, row * 2 + 2)];
+    };
+    expect([1, 2, 3].map(shape)).toEqual([
+      [LIGHT_KIND_AREA, 0, AREA_SHAPE_RECTANGLE, 3, 0.5],
+      [LIGHT_KIND_AREA, 0, AREA_SHAPE_DISC, 0, 1],
+      [LIGHT_KIND_AREA, 0, AREA_SHAPE_TUBE, 1, 1],
+    ]);
+    const m = world.worldMatrix(panel.node.entity), o = panel.node.entity * 16, long = Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!);
+    expect(long).toBeCloseTo(2, 5);
+    near([...context.host.table(LIGHT).tangent.subarray(at(1).row * 4, at(1).row * 4 + 3)], [m[o]! / long, m[o + 1]! / long, m[o + 2]! / long]);
+    near(at(1).direction, shines(world, panel.node));
+    expect(at(1).intensity).toBe(2);
+    expect([1, 2, 3].map((x) => at(x).flags & LIGHT_FLAGS.ENABLED)).toEqual([LIGHT_FLAGS.ENABLED, LIGHT_FLAGS.ENABLED, LIGHT_FLAGS.ENABLED]);
+    // a tube made longer is one row again; a tier without area lights has them off
+    const writes = countWrites();
+    tube.light.width = 5;
+    frames(s, world, 1);
+    expect([writes.count(), shape(3).slice(3)]).toEqual([1, [5, 1]]);
+    Graphics._apply("None");
+    frames(s, world, 1);
+    expect([1, 2, 3].map((x) => at(x).flags & LIGHT_FLAGS.ENABLED)).toEqual([0, 0, 0]);
+  });
+
+  it("writes how strongly each light lights volumetric fog, never below 0, and rewrites the row it changes on", async () => {
+    const world = World.require();
+    light("sun", { type: "directional", volumetricIntensity: 0.25 }, [1, 0, 0]);
+    const lamp = light("lamp", { type: "point", intensity: 3, volumetricIntensity: 2.5 }, [2, 0, 0]);
+    light("spot", { type: "spot" }, [3, 0, 0]);
+    light("below", { type: "point", volumetricIntensity: -4 }, [4, 0, 0]);
+    const s = await start(world);
+    await settle(s, world);
+    const fog = (x: number): number => context.host.table(LIGHT).volumetric[liveRows().find((r) => r.position[0] === x)!.row]!;
+    // the light's own number, 1 when it says none: its intensity is not in it (`babylon/fog.ts` 221, 234)
+    expect([1, 2, 3, 4].map(fog)).toEqual([0.25, 2.5, 1, 0]);
+    const writes = countWrites();
+    lamp.light.volumetricIntensity = 0;
+    frames(s, world, 1);
+    expect([writes.count(), fog(2)]).toEqual([1, 0]);
+    frames(s, world, 2);
+    expect(writes.count()).toBe(1);
   });
 
   it("follows the render origin: a rebase gives the position again, relative to the new origin", async () => {

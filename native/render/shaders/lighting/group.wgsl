@@ -86,6 +86,9 @@ const LIGHTING_FROXELS: u32 = 2048u;
 const BRDF_LEVEL: f32 = 1.0;
 // Trilinear, clamped: what every float texture of the group is read with.
 @group(3) @binding(2) var linear_clamp: sampler;
+// The records of what was captured and of the cookies, each kind's from its lane of `lighting.capture_first`
+// (`lighting/captures.wgsl`, `lighting/cookies.wgsl`).
+@group(3) @binding(10) var<storage, read> captures: array<vec4u>;
 
 // The pixel, as every lighting chunk reads it.
 struct LitPoint {

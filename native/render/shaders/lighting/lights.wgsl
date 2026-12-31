@@ -165,11 +165,14 @@ fn cone_falloff(cosine: f32, cone: vec2f) -> f32 {
 }
 
 // How `light` reaches `p`: a sun (pbrDirectLightingSetupFunctions 28, lightFragment 43-93, DIRLIGHT); a point or a spot
-// light (`computePointAndSpotPreLightingInfo`, with USEGLTFLIGHTFALLOFF); an area light not at all until task D9b.
+// light (`computePointAndSpotPreLightingInfo`, with USEGLTFLIGHTFALLOFF); an area light by its range alone (`area_toward`).
 fn toward_light(p: LitPoint, light: Light) -> Toward {
     if (light.kind == LIGHT_SUN) {
         let to = directional_light(light.direction);
         return Toward(to.xyz, to.w, 1.0, directional_n_dot_l(p.normal, to.xyz));
+    }
+    if (light.kind == LIGHT_AREA) {
+        return area_toward(p, light);
     }
     if (light.kind != LIGHT_POINT && light.kind != LIGHT_SPOT) {
         return Toward();

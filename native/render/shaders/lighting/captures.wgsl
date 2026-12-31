@@ -18,7 +18,6 @@
 // at, as Unreal's do (its captures have a brightness of their own, and the sky light's scales the sky light); Babylon
 // multiplies every probe by it a second time.
 
-@group(3) @binding(10) var<storage, read> captures: array<vec4u>;
 // A cube a slot: its levels are the environment's (`environment/filter.wgsl`), of the light and of the alpha.
 @group(3) @binding(14) var capture_cubes: texture_cube_array<f32>;
 // Its first slice: row `slot` is a cube's harmonics, irradiance over pi against `environment/light.wgsl`'s nine functions,

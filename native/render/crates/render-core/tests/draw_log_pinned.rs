@@ -115,7 +115,9 @@ use render_shader::geometry::GeometryVariant;
 ///
 /// Task D12b of milestone CM4 pinned it again (from `0x2004_3f2f_a99c_a645`) for one number of the text: the BRDF table is
 /// written to level 1 of the lighting's tables, whose level 0 is the shadow of the sky's clouds.
-const GOLDEN: u64 = 0x3a60_e89d_5a60_ce5a;
+/// Task D9b pinned it again (from `0x3a60_e89d_5a60_ce5a`) for one write more, compared as above: the area lights'
+/// tables, 65,536 bytes into level 2 of the texture that has the BRDF table, which has three levels.
+const GOLDEN: u64 = 0x775f_6f48_5bbe_7579;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).

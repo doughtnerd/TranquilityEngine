@@ -77,6 +77,7 @@
 #include <lighting/local_shadows>
 #include <lighting/area>
 #include <lighting/cookies>
+#include <lighting/surface_steps>
 #include <lighting/clouds>
 #include <lighting/lights>
 #include <lighting/ibl>

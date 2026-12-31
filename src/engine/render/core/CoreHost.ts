@@ -287,6 +287,12 @@ export interface FrameInputs extends EnvironmentInputs, FogInputs {
   detailWind?: ArrayLike<number> | undefined;
   detailPulse?: number;
   /**
+   * The side of the light atlas's square of cookies in texels (layout revision 15; task D9b): the tier's `cookieAtlas`
+   * while a light has a cookie, set by the light rows' `prepare`. Unset, 0: no cookie. The host clears it before each
+   * frame's `prepare`.
+   */
+  cookieAtlasSize?: number;
+  /**
    * The frame's records (`frameRecords.ts`): the sky, the clouds, a view's ambient occlusion, the virtual shadow maps,
    * global illumination, the light atlases' rows. A feature's writer adds its own in its `prepare`; one that is not there
    * is off. The host's own settings always have it, empty before each frame's `prepare`. Unset: none.
@@ -742,6 +748,7 @@ export class CoreHost {
     s.morphWeightCount = s.crowdAgentCount = s.terrainPatchCount = 0;
     s.detailWind = undefined;
     s.detailPulse = 0;
+    s.cookieAtlasSize = 0;
     s.records!.clear();
     clearEnvironment(s);
     clearFog(s);
@@ -934,6 +941,7 @@ export class CoreHost {
     const wind = settings.detailWind;
     for (let i = 0; i < 4; i++) data.setFloat32(settingsAt + f.detailWind.offset + i * 4, wind?.[i] ?? 0, true);
     data.setFloat32(settingsAt + f.detailPulse.offset, settings.detailPulse ?? 0, true);
+    data.setUint32(settingsAt + f.cookieAtlasSize.offset, settings.cookieAtlasSize ?? 0, true);
 
     writeEnvironment(data, settingsAt, settings);
     writeFog(data, settingsAt, settings);

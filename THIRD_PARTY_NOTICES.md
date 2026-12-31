@@ -37,9 +37,9 @@ Code from these projects is compiled into Myco Engine's own modules. Libraries u
 
 - **SDL3's HIDAPI controller drivers** (`src/joystick/hidapi/SDL_hidapi_ps5.c`, `SDL_hidapi_ps4.c`, `SDL_hidapi_switch.c`: report layouts, calibration, touchpad and battery decoding, output encoding, the Switch handshake, Joy-Con layouts and motion axes, and the Switch HD rumble amplitude table and write rate limits, ported to TypeScript; no C is included) — zlib licence, copyright (C) 1997-2025 Sam Lantinga. https://github.com/libsdl-org/SDL. This port is an altered version: plainly marked as such here and in each module's header.
 
-## Area light tables (`src/engine/render/babylon/ltc/areaLightsLTC.bin`; ADR 0688)
+## Area light tables (`native/render/data/area_lights_ltc.bin`; ADR 0688)
 
-- **Babylon.js area light LTC tables** (`areaLightsLTC.bin`, 64 KB: the two 64×64 linearly-transformed-cosine fit tables `RectAreaLight` shades with, as half floats) — Apache-2.0, copyright The Babylon.js contributors. Downloaded unmodified from https://assets.babylonjs.com/core/areaLights/areaLightsLTC.bin (SHA-256 `44d531d71dc6aa7b0192a1d9f8270c3b0f1e74ea0c95df1bdd587ec37db70891`), the file Babylon's `Lights/LTC/ltcTextureTool` fetches. The fits follow Heitz, Dupuy, Hill and Neubelt, "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines" (2016).
+- **Babylon.js area light LTC tables** (`area_lights_ltc.bin`, Babylon's `areaLightsLTC.bin`, 64 KB: the two 64×64 linearly-transformed-cosine fit tables `RectAreaLight` shades with, as half floats) — Apache-2.0, copyright The Babylon.js contributors. Downloaded unmodified from https://assets.babylonjs.com/core/areaLights/areaLightsLTC.bin (SHA-256 `44d531d71dc6aa7b0192a1d9f8270c3b0f1e74ea0c95df1bdd587ec37db70891`), the file Babylon's `Lights/LTC/ltcTextureTool` fetches. The fits follow Heitz, Dupuy, Hill and Neubelt, "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines" (2016).
 
 ## Render core (`native/render`, compiled to `src/engine/render/core/wasm/`; ADR 0827)
 

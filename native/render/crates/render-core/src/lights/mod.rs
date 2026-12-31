@@ -30,13 +30,13 @@
 //! spot or area light by the same sphere and depth test), by falling `importance`, ties by row. Today these are the
 //! scene's own Babylon lights, lit everywhere: no TypeScript lists them per view, so this order is the design's.
 //!
-//! **In a core frame** (`frame_flags::CORE_FRAME`; ruling R161) every live, enabled point and spot light that lights
+//! **In a core frame** (`frame_flags::CORE_FRAME`; ruling R161) every live, enabled point, spot and area light that lights
 //! anything (a layer, in a colour that is not black) is clustered, with a shadow, a layer mask, a cookie, a profile or
 //! contact shadows or without: the core's shader reads each from the light's record. The records are the frame's, not a
 //! view's: [`LightsOut::records`] names their rows once for all views, and a cluster names a light by its place there.
 //! A light is in every cluster its reach meets, by [`list`]'s rule for a core frame; one without end is in none, being in
-//! all: [`LightsOut::endless`] of them are named before the clusters' entries. Area lights join them with task
-//! D9b: until then they are among the others, which the core frame draws nothing of.
+//! all: [`LightsOut::endless`] of them are named before the clusters' entries, and an area light whose range is 0 is one
+//! (`lighting/area.wgsl` says why it has no reach of its own making).
 //!
 //! **The main light** is the light the World calls its sun (`worldSun`): of the live, enabled directional lights,
 //! the brightest flagged `MAIN` (the `Light.sun` flag as the host writes it), else the brightest; brightness is
@@ -505,8 +505,7 @@ pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
             }
         }
         let local = kind == light_kind::POINT || kind == light_kind::SPOT;
-        if core_frame && local {
-            // (task D9b: the area lights, each bounded by its range)
+        if core_frame && (local || kind == light_kind::AREA) {
             if !lights_something(l_layers[row], l_color[row], l_intensity[row], l_pos[row]) {
                 continue;
             }
@@ -573,7 +572,8 @@ pub fn run(state: &mut LightsState, frame: &mut FrameContext) {
     let light_cap = state.light_cap as usize;
     let (mut listed, mut refs_used, mut dropped) = (0usize, 0u32, unnamed);
     let mut endless = 0;
-    if core_frame {
+    // (a World with no camera has no view to name them for, and no room to)
+    if core_frame && views != 0 {
         for (name, _) in state.spheres[..nc].iter().enumerate().filter(|(_, s)| s[3] == f64::INFINITY) {
             state.cluster_lights[endless as usize] = name as u16;
             endless += 1;

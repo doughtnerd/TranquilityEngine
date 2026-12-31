@@ -17,7 +17,8 @@ pub struct LightRecord {
     pub direction: [f32; 3],
     /// Babylon's `Light.radius` ([`super::Sun::RADIUS`]).
     pub radius: f32,
-    /// Its node's +X, of length 1: an area light's width and a cookie's across (task D9b; zeros until it).
+    /// An area light's node's +X, of length 1, which its width lies along; zeros for any other light (a cookie's axes are in
+    /// its own record).
     pub tangent: [f32; 3],
     /// [`LightRecord::kind`]: its kind, its shape and its row.
     pub kind: u32,

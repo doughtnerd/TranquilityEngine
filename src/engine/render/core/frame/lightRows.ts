@@ -1,6 +1,6 @@
 /**
  * @internal The core frame's light rows (ADR 0834; `docs/design/0827-render-core/core-frame.md` §5.4, task F4): the row
- * writer that mirrors a World's `Light` components (directional, point, spot and ambient) into the core's light table
+ * writer that mirrors a World's `Light` components into the core's light table
  * (14) from the engine's components and the render host's records, without Babylon. It is the hybrid path's light
  * writer (`render/core/LightWriter.ts`, ADR 0827 task B24) fed from the components instead of Babylon's lights.
  *
@@ -10,9 +10,16 @@
  * - the colour in linear space, by the sRGB curve (`core/colorSpace.ts`, ruling R131; Babylon raises each channel to 2.2:
  *   `mirror`, 985);
  * - the intensity in the shader's scale: `intensity × lightIntensityScale` for a physical unit, the intensity itself for
- *   `legacy`, never below 0 (`intensityOf`, 994; an IES profile's peak candela waits for D9″);
+ *   `legacy`, never below 0; of a spot in candela with an IES profile, the profile's peak times the intensity (`intensityOf`, 982);
  * - the reach (`range`; a range of 0 or less is "no limit", as Babylon's `lightRange`, 193) and a spot's cone: the full
  *   angle clamped to 1° to 179°, the inner angle `angle × (1 − softness)` with the softness clamped to 0 to 1 (1164);
+ * - an area light's shape, and its width and height in metres. It HAS NO REACH (0): `range` is a point and a spot light's
+ *   (`Light.range`, 10 unless a project says), which Babylon's path never reads of an area light. A tier whose `areaLights`
+ *   is 0 draws none; above 0 the number limits nothing here, as every light is in the core's clusters (ruling R161);
+ * - its node's +X, which an area light's width, a tube and a cookie lie along; its cookie and a spot's profile by their
+ *   rows in the light atlas (`lightAtlasRows.ts`, which chooses the lights that have their cookie); and `cookieTiling`: a
+ *   directional light's metres a repeat covers and its shift, with y below 0 for a node that is mirrored, whose +Y is the
+ *   other way round (of every other light, y's sign alone is read);
  * - the layers it lights: `cullingMask` as a bit set (all ones for Everything), 0 lights nothing (`setLightLayers`,
  *   `layerMasks.ts` 44);
  * - the World's sun (`worldSun`: the flagged directional light, else the brightest) carries `MAIN`, and while a feature
@@ -30,12 +37,13 @@
  *   a directional light's `shadowArea`, the filter it asks for, the emitter's size, the method; the map size and the
  *   cascade count stay 0 (the tier's: the component has none of its own). The tier's own shadow values go to the frame's
  *   settings in `prepare` (`tierShadows`).
+ * - how strongly it lights volumetric fog: `volumetricIntensity`, never below 0 (`babylon/fog.ts`, 221 and 234; the fog
+ *   multiplies it by the intensity);
  * - its `importance`: its brightness (intensity in the shader's scale times the colour's luminance), the order a view
  *   keeps its non-clustered lights in.
  *
- * **Not here**: area lights (task D9″ warns them: `cannotDraw.ts`'s `areaLights`), cookies and IES profiles (the
- * columns stay 0), the area and tangent columns, and the default sun and ambient a World with no light gets on
- * Babylon's side (`addDefaultLights`): the row of the lighting rig that sets them waits for the colour pass (F5).
+ * **Not here**: the default sun and ambient a World with no light gets on Babylon's side (`addDefaultLights`): the row of
+ * the lighting rig that sets them waits for the colour pass (F5).
  *
  * **Cost.** A steady frame reads each light's version, node transform version, render origin and colour (a map
  * lookup a light) and writes nothing: a light is rewritten only when one of them moved. Nothing is allocated a frame.
@@ -54,10 +62,14 @@ import { CASTER_SETTLE_FRAMES } from "../../lights/casterMotion";
 import { CASCADE_BLEND, CASCADE_LAMBDA, SMALL_CASTER, cascadedLightLimit, pickCascadedLights } from "../../lights/cascadedLights";
 import { renderSpace } from "../../renderOrigin";
 import {
+  AREA_SHAPE_DISC,
+  AREA_SHAPE_RECTANGLE,
+  AREA_SHAPE_TUBE,
   CASCADES_MOST,
   LIGHT,
   LIGHT_FLAGS,
   LIGHT_KIND_AMBIENT,
+  LIGHT_KIND_AREA,
   LIGHT_KIND_DIRECTIONAL,
   LIGHT_KIND_POINT,
   LIGHT_KIND_SPOT,
@@ -76,6 +88,7 @@ import {
 } from "../abi";
 import type { FrameCapacities, FrameInputs } from "../CoreHost";
 import { LightWriter, lightRow, type LightRow } from "../LightWriter";
+import { LightAtlasRows } from "./lightAtlasRows";
 import { lightmapsDrawn } from "./lightmapRows";
 import { listRoom } from "./listRoom";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
@@ -110,6 +123,15 @@ interface Mirrored {
   r: number;
   g: number;
   b: number;
+  /** Its cookie's row in the light atlas and its profile's, each plus one, and the profile's peak; 0: none. */
+  cookie: number;
+  ies: number;
+  peak: number;
+  /** A directional light's cookie: its size and its shift, which a project may move without the light's version. */
+  sizeX: number;
+  sizeY: number;
+  shiftX: number;
+  shiftY: number;
   /** The frame this light was last seen in the World's list. */
   seen: number;
 }
@@ -129,7 +151,7 @@ function brightness(l: Light): number {
   return Math.max(0, l.intensity) * (0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b));
 }
 
-/** The kind column of a light's type, or −1 for the types the core frame has no rows for yet (area lights). */
+/** The kind column of a light's type, or −1 for one that is no light's. */
 function kindOf(type: string): number {
   switch (type) {
     case "directional":
@@ -140,10 +162,14 @@ function kindOf(type: string): number {
       return LIGHT_KIND_SPOT;
     case "ambient":
       return LIGHT_KIND_AMBIENT;
+    case "area":
+      return LIGHT_KIND_AREA;
     default:
       return -1;
   }
 }
+
+const areaShapeOf = (shape: string): number => (shape === "disc" ? AREA_SHAPE_DISC : shape === "tube" ? AREA_SHAPE_TUBE : AREA_SHAPE_RECTANGLE);
 
 /** The most plain directional maps the core's shadow plan draws a frame (`render_plan::shadows::PLAIN_MAPS_MOST`). */
 const PLAIN_MAPS_MOST = 4;
@@ -165,7 +191,7 @@ class LightRows implements RowWriter {
   private world: World | null = null;
   /** The frame's settings, as the writers after this one leave them too. */
   private inputs: FrameInputs | null = null;
-  /** Lights the World holds that have rows (area lights have none). */
+  /** Lights the World holds that have rows. */
   private wanted = 0;
   /** The directional lights that cast, and the shadow views of the spot and point lights that cast (one, six). */
   private casting = 0;
@@ -195,7 +221,14 @@ class LightRows implements RowWriter {
   /** The lights chosen for cascades this frame. */
   private readonly picked: Picked = { items: [], count: 0, bakedOut: false, push(l) { if (!this.bakedOut || l.bakeMode !== "baked") this.items[this.count++] = l; } };
 
-  constructor(private readonly context: CoreFrameContext) {}
+  /** The cookies' images and the profiles. */
+  private readonly atlas: LightAtlasRows;
+  /** Whether the baked lights shine in the lightmaps alone, as of the last frame written. */
+  private bakedOut = false;
+
+  constructor(private readonly context: CoreFrameContext) {
+    this.atlas = new LightAtlasRows(context);
+  }
 
   sync(world: World): void {
     this.world = world;
@@ -223,6 +256,8 @@ class LightRows implements RowWriter {
     this.shadowRoom(capacities, settings);
     this.writer.request(host); // the core's lists, where the host serves them to a core frame (a `CoreHost.ts` line, see the report)
     this.writer.reserve(host, this.wanted);
+    // (whether GI runs, and so whether the baked lights shine, is said by writers after this one: the last frame's answer)
+    if (this.world !== null) this.atlas.prepare(this.world, this.world._componentsOfType(Light), settings, this.bakedOut, Graphics.tier.areaLights > 0);
   }
 
   /**
@@ -277,7 +312,8 @@ class LightRows implements RowWriter {
   write(): void {
     const world = this.world;
     if (world === null) return;
-    const host = this.context.host, writer = this.writer, row = this.row, map = this.mirrored;
+    const host = this.context.host, writer = this.writer, row = this.row, map = this.mirrored, atlas = this.atlas;
+    const areas = Graphics.tier.areaLights > 0;
     const lights = world._componentsOfType(Light);
     const stamp = ++this.stamp;
     const space = renderSpace(world), origin = space.frame.epoch;
@@ -294,30 +330,34 @@ class LightRows implements RowWriter {
     sun = flagged ?? brightest;
     // Read as the rows are written: the lightmaps' rows are, and every writer's `prepare` has said whether GI runs.
     const bakedOut = lightmapsDrawn(host) && ((this.inputs?.tierFlags ?? 0) & TIER_FLAGS.GLOBAL_ILLUMINATION) === 0;
+    this.bakedOut = bakedOut;
     const picked = this.pickCascaded(lights, bakedOut);
-    /** The lights given (or keeping) an entry this frame: those with rows, area lights left out. */
+    /** The lights given (or keeping) an entry this frame: those with rows. */
     let seen = 0;
     for (let i = 0; i < lights.length; i++) {
       const l = lights[i]!;
       const kind = kindOf(l.type);
       let m = map.get(l);
       if (kind < 0) {
-        // An area light has no row: one that was a point light before gives its row back.
+        // A type that is no light's has no row: one that was a point light before gives its row back.
         if (m !== undefined) this.drop(l, m);
         continue;
       }
       if (m === undefined) {
-        m = { handle: 0, row: 0, version: -1, transform: -1, origin: -1, active: false, out: false, main: false, cascaded: false, sun: -1, r: NaN, g: NaN, b: NaN, seen: -1 };
+        m = { handle: 0, row: 0, version: -1, transform: -1, origin: -1, active: false, out: false, main: false, cascaded: false, sun: -1, r: NaN, g: NaN, b: NaN, cookie: 0, ies: 0, peak: 0, sizeX: 0, sizeY: 0, shiftX: 0, shiftY: 0, seen: -1 };
         map.set(l, m);
       }
       if (m.seen !== stamp) seen++; // a light listed twice counts once
       m.seen = stamp;
       const e = l.node.entity;
-      const active = l.isActiveAndEnabled, out = bakedOut && l.bakeMode === "baked", main = l === sun && !out;
+      const active = l.isActiveAndEnabled && (areas || kind !== LIGHT_KIND_AREA), out = bakedOut && l.bakeMode === "baked", main = l === sun && !out;
       const c = l.color;
       const sunEpoch = main && contributed !== null ? this.sunEpoch : -1;
       const cascaded = kind === LIGHT_KIND_DIRECTIONAL && this.isPicked(l, picked);
-      if (m.handle !== 0 && m.row !== 0 && m.version === l._version && m.transform === world.tVersion[e] && m.origin === origin && m.active === active && m.out === out && m.main === main && m.cascaded === cascaded && m.sun === sunEpoch && m.r === c.r && m.g === c.g && m.b === c.b) continue;
+      const cookie = atlas.cookieOf(l), ies = atlas.profileOf(l), peak = atlas.peakOf(l);
+      const tiled = kind === LIGHT_KIND_DIRECTIONAL && cookie !== 0, size = l.cookieSize, shift = l.cookieOffset;
+      const still = !tiled || (m.sizeX === size.x && m.sizeY === size.y && m.shiftX === shift.x && m.shiftY === shift.y);
+      if (m.handle !== 0 && m.row !== 0 && m.version === l._version && m.transform === world.tVersion[e] && m.origin === origin && m.active === active && m.out === out && m.main === main && m.cascaded === cascaded && m.sun === sunEpoch && m.cookie === cookie && m.ies === ies && m.peak === peak && still && m.r === c.r && m.g === c.g && m.b === c.b) continue;
       if (m.handle === 0) {
         m.handle = writer.alloc(host);
         if (m.handle === 0) continue; // the table is full: reserved for the next frame (`prepare`)
@@ -325,13 +365,16 @@ class LightRows implements RowWriter {
       const matrix = space.matrix(world, e), o = e * 16;
       const unit = effectiveLightUnit(l.type, l.unit ?? "legacy");
       let intensity = Math.max(0, l.intensity);
-      if (unit !== "legacy") intensity *= lightIntensityScale(l.type, unit, l.width, l.height, l.areaShape);
+      if (unit === "candela" && ies !== 0) intensity *= peak;
+      else if (unit !== "legacy") intensity *= lightIntensityScale(l.type, unit, l.width, l.height, l.areaShape);
       let r = linear(c.r), g = linear(c.g), b = linear(c.b);
       row.kind = kind;
       row.flags = (active ? LIGHT_FLAGS.ENABLED : 0) | (main ? LIGHT_FLAGS.MAIN : 0) | (kind !== LIGHT_KIND_AMBIENT && !out && l.castShadows ? LIGHT_FLAGS.CASTS_SHADOWS : 0) | (kind !== LIGHT_KIND_AMBIENT && !out && l.contactShadows ? LIGHT_FLAGS.CONTACT_SHADOWS : 0) | (l.bakeMode === "baked" ? LIGHT_FLAGS.BAKED : 0) | (cascaded ? LIGHT_FLAGS.CASCADED : 0);
       row.x = matrix[o + 12]!;
       row.y = matrix[o + 13]!;
       row.z = matrix[o + 14]!;
+      row.cookie = cookie;
+      row.ies = ies;
       // The reach only point and spot lights have; 0 (no limit) is written after the row, below.
       const reach = kind === LIGHT_KIND_POINT || kind === LIGHT_KIND_SPOT ? l.range : 0;
       row.range = reach > 0 ? reach : 1;
@@ -386,6 +429,8 @@ class LightRows implements RowWriter {
       const table = host.table(LIGHT);
       if (reach <= 0) table.positionRange[at * 4 + 3] = 0;
       if (kind !== LIGHT_KIND_AMBIENT) this.shadowColumns(table, at, l, kind);
+      table.volumetric[at] = Math.max(0, l.volumetricIntensity);
+      if (kind === LIGHT_KIND_AREA || cookie !== 0) this.shapeColumns(table, at, l, kind, matrix, o);
       m.row = at;
       m.version = l._version;
       m.transform = world.tVersion[e]!;
@@ -398,9 +443,17 @@ class LightRows implements RowWriter {
       m.r = c.r;
       m.g = c.g;
       m.b = c.b;
+      m.cookie = cookie;
+      m.ies = ies;
+      m.peak = peak;
+      if (!tiled) continue;
+      m.sizeX = size.x;
+      m.sizeY = size.y;
+      m.shiftX = shift.x;
+      m.shiftY = shift.y;
     }
     // A light that left the World without being released: its row goes back. Every entry the list did not see this
-    // frame is one (an arrival and a departure in one frame, or an area light beside, do not hide it).
+    // frame is one (an arrival and a departure in one frame do not hide it).
     if (map.size > seen) {
       for (const [l, m] of map) if (m.seen !== stamp) this.drop(l, m);
     }
@@ -414,12 +467,15 @@ class LightRows implements RowWriter {
 
   releaseWorld(): void {
     for (const [l, m] of this.mirrored) this.drop(l, m);
+    this.atlas.clear();
     this.world = null;
+    this.bakedOut = false;
     this.wanted = this.casting = this.localViews = 0;
   }
 
   dispose(): void {
     this.mirrored.clear();
+    this.atlas.clear();
     this.world = null;
   }
 
@@ -497,6 +553,31 @@ class LightRows implements RowWriter {
     t.cascadeCount[row] = 0;
     t.contactShadowLength[row] = Math.max(0, l.contactShadowLength);
     t.sourceSize[row] = kind === LIGHT_KIND_DIRECTIONAL ? l.lightSize * DEG : Math.max(0, l.sourceRadius);
+  }
+
+  /**
+   * The columns of an area light and of a light with a cookie (the file's header): the node's +X, of length 1 (one scaled
+   * to nothing along it has none, and the core takes a way of its own), the shape and size, the cookie's tiling.
+   */
+  private shapeColumns(t: TableViews<typeof LIGHT>, row: number, l: Light, kind: number, matrix: ArrayLike<number>, o: number): void {
+    const p = row * 4;
+    const x = matrix[o]!, y = matrix[o + 1]!, z = matrix[o + 2]!, length = Math.sqrt(x * x + y * y + z * z);
+    const unit = length > 1e-12 && Number.isFinite(length) ? 1 / length : 0;
+    t.tangent[p] = x * unit;
+    t.tangent[p + 1] = y * unit;
+    t.tangent[p + 2] = z * unit;
+    t.areaShape[row] = areaShapeOf(l.areaShape);
+    t.areaSize[row * 2] = Math.max(0, l.width);
+    t.areaSize[row * 2 + 1] = Math.max(0, l.height);
+    // Which side its +Y is on of what +Z and +X make: a node scaled below 0 along one axis or all three is mirrored.
+    const ux = matrix[o + 4]!, uy = matrix[o + 5]!, uz = matrix[o + 6]!;
+    const ax = matrix[o + 8]!, ay = matrix[o + 9]!, az = matrix[o + 10]!;
+    const side = ux * (ay * z - az * y) + uy * (az * x - ax * z) + uz * (ax * y - ay * x) < 0 ? -1 : 1;
+    const sun = kind === LIGHT_KIND_DIRECTIONAL;
+    t.cookieTiling[p] = sun ? l.cookieSize.x : 1;
+    t.cookieTiling[p + 1] = side * (sun ? l.cookieSize.y : 1);
+    t.cookieTiling[p + 2] = sun ? l.cookieOffset.x : 0;
+    t.cookieTiling[p + 3] = sun ? side * l.cookieOffset.y : 0;
   }
 
   /** Moves `sunEpoch` when the contribution's values changed since the last frame (a main light is then rewritten). */

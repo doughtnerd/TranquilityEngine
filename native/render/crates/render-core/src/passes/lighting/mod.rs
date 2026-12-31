@@ -54,7 +54,7 @@ use render_device::{
     TextureFormat, TextureSampleType, TextureViewDimension, TextureWrite,
 };
 use render_shader::lighting::{
-    bind, brdf, pack_shadows, table, BindingKind, Dimension, LightingRow, ShadowsInputs, Texel,
+    area_tables, bind, brdf, pack_shadows, table, BindingKind, Dimension, LightingRow, ShadowsInputs, Texel,
     GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, LIGHT_BYTES, SHADOWS_BYTES, SUNS,
 };
 
@@ -79,7 +79,7 @@ const PASS: &str = Pass::Colour.name();
 /// The graph pass that writes the lights' records and the clusters.
 const LISTS_PASS: &str = "lightLists";
 /// The graph passes [`setup`] declares at most.
-pub(super) const PASSES: usize = 1;
+pub(super) const PASSES: usize = 2;
 
 /// What a texture binding holds in a frame that has no texture for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -339,9 +339,11 @@ pub(super) fn setup(
     let mut row = LightingRow::NONE;
     let settings = &frame.settings;
     let world_fog = fog_values(settings);
+    state.lights.atlas.setup(graph, frame);
     state.lights.pack(&mut row, shadows, &given.contact, frame);
     state.lists = PassId::NONE;
-    state.captures.pack(&mut row, given.captures);
+    let [probes, planar, volumes, _] = given.captures;
+    state.captures.pack(&mut row, [probes, planar, volumes, state.lights.cookies()]);
     environment::pack(&mut row, given.sky.as_ref());
     clouds::pack(&mut row, given.clouds.as_ref());
     if !views.is_empty() {
@@ -417,8 +419,9 @@ pub(super) fn execute<D: Device>(
         frame.frame.lights.cluster_dropped != 0,
         format_args!("too many point and spot lights overlap on screen: some places are lit by fewer of them"),
     );
-    if !run.has(state.lists) {
-        return Status::Ok;
+    let drawn = state.lights.atlas.execute(run, frame);
+    if !drawn.is_ok() || !run.has(state.lists) {
+        return drawn;
     }
     let Some(targets) = frame.graph.targets(state.lists) else {
         return Status::Ok;
@@ -591,7 +594,7 @@ fn make_samplers<D: Device>(device: &mut D, out: &mut [SamplerId; 3]) -> DeviceR
         anisotropy: 1,
     };
     // the one filtering sampler of the group: a cube's roughness and a cookie's distance choose between levels, so it
-    // is trilinear over every level; a texture of one level (the BRDF table, Babylon's bilinear) reads the same
+    // is trilinear over every level; the tables are read at whole levels, Babylon's bilinear
     out[0] = device.sampler_create(&SamplerDesc {
         mip: FilterMode::Linear,
         lod_max: 32.0,
@@ -682,6 +685,15 @@ impl Made {
             },
             brdf::DATA,
         )?;
+        let made = self.textures[TABLE].ok_or(DeviceError::BadHandle)?;
+        let areas = TextureWrite {
+            mip: area_tables::MIP,
+            origin: [0; 3],
+            size: [area_tables::WIDTH, area_tables::HEIGHT, 1],
+            bytes_per_row: area_tables::BYTES_PER_ROW,
+            rows_per_image: area_tables::HEIGHT,
+        };
+        frame.device.texture_write(made.texture, &areas, &area_tables::DATA)?;
         let texel = |format, layers| TextureSpec {
             width: 1,
             height: 1,

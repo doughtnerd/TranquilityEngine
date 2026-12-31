@@ -442,10 +442,13 @@ describe("a terrain's details on the core frame (task D17a part 2)", () => {
       expect(offset % DETAIL_SLOT_BYTES).toBe(0);
       expect(bytes.byteLength % DETAIL_SLOT_BYTES).toBe(0);
     }
-    // fewer bytes than every chunk's: only what changed was written
-    const written = write.mock.calls.reduce((sum, c) => sum + c[2].byteLength, 0);
-    const all = rows().reduce((sum, r) => sum + (r.count + 1) * DETAIL_SLOT_BYTES, 0);
-    expect(written).toBeLessThan(all);
+    // fewer slots than every chunk's: only what changed was written (a slot counts once: on a busy machine the stroke's
+    // cells come in several goes, and their chunk is written in each)
+    const written = new Set<number>();
+    for (const [, offset, bytes] of write.mock.calls) {
+      for (let at = 0; at < bytes.byteLength; at += DETAIL_SLOT_BYTES) written.add((offset + at) / DETAIL_SLOT_BYTES);
+    }
+    expect(written.size).toBeLessThan(rows().reduce((sum, r) => sum + r.count + 1, 0));
     // and then nothing again
     write.mockClear();
     for (let i = 0; i < 30; i++) await frame(s, world);

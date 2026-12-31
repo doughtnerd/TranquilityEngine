@@ -603,6 +603,77 @@ fn every_lamp_lights_the_fog_by_its_falloff_and_its_share() {
     }
 }
 
+/// A spot's cookie falls on the fog: read where the froxel is in the cone, at the level whose texel is as wide as the
+/// froxel on the picture, so a picture finer than the grid is its mean there and does not flicker as the grid moves.
+#[test]
+fn a_spots_cookie_falls_on_the_fog_at_the_froxels_own_size() {
+    // the cookie's square of the atlas, its last level (four texels a side), and the atlas's side
+    let (corner, side, last, atlas) = (8.0, 128.0, 5.0, 256.0);
+    let half = 20f64.to_radians();
+    let lens = 0.5 / half.tan();
+    let view = View { height: [1.0, 1e6, 0.0, 0.0], ..View::new() };
+    let mut row = LightingRow::NONE;
+    row.counts[0] |= flag::COOKIES;
+    // one record, after two of another kind
+    row.captures = [0, 0, 0, 1];
+    row.capture_first = [0, 0, 0, 2];
+    let mut record = vec![0; 8];
+    record.extend(floats(&[corner, corner, side, side, 1.0, 0.0, 0.0, last, 0.0, 0.0, 1.0, 0.0, lens, 0.0, 0.0, 0.0]));
+    let spot = |cookie| LightRecord {
+        position: [0.0, 5.0, 6.0],
+        colour: [50.0; 3],
+        direction: [0.0, -1.0, 0.0],
+        kind: LightRecord::kind(SPOT, 0, 0),
+        // (whole all over its cone: the cookie's edge is the cone's)
+        size: [0.0, 1.0],
+        layers: 1,
+        radius: Sun::RADIUS,
+        cookie_profile: LightRecord::pair(cookie, 0),
+        ..LightRecord::default()
+    };
+    let mut lit = |p: V3, cookie: u32| {
+        let [records, clusters] = lamps(&mut row, &[spot(cookie)]);
+        let mut kernel = scatterer(&view, &row, whole_shares());
+        kernel.bind("lights", records);
+        kernel.bind("clusters", clusters);
+        kernel.bind("captures", record.clone());
+        kernel.texture_sizes(move |group, binding| {
+            assert_eq!((group, binding), (3, bind::LIGHT_ATLAS));
+            [atlas as u32; 2]
+        });
+        kernel.textures(|read| {
+            assert_eq!((read.group, read.binding, read.layer), (3, bind::LIGHT_ATLAS, Some(0)));
+            let [x, y] = [0, 1].map(|c| f32::from_bits(read.at[c]));
+            [x, y, f32::from_bits(read.level.expect("a level")) / 8.0, 0.0].map(f32::to_bits)
+        });
+        let mut arguments = floats(&p);
+        arguments.extend(floats(&[RECT[0] + 64.0, RECT[1] + 48.0, 0.1]));
+        numbers(&kernel.call("light_at", &arguments))
+    };
+    let mut levels = Vec::new();
+    for p in [[0.3, 1.0, 5.5], [-0.4, -2.0, 5.0], [0.02, 4.0, 6.1]] {
+        let plain = lit(p, 0);
+        let through = lit(p, 1);
+        assert!(plain[0] > 0.0);
+        let ahead = 5.0 - p[1];
+        // to the next froxel at its depth: across the cone, and up along it, which moves it by perspective
+        let across = [p[0] / ahead, (p[2] - 6.0) / ahead];
+        let wide = PIXELS / RECT[2] * p[2];
+        let high = PIXELS / RECT[3] * p[2] * dot([across[0], across[1], 0.0], [across[0], across[1], 0.0]).sqrt();
+        let level = (wide.max(high) * lens / ahead * side).log2().clamp(0.0, last);
+        let texel = level.ceil().exp2();
+        let kept = across.map(|v| {
+            let [first, end] = [((corner - 4.0) / texel).ceil(), ((corner + side + 4.0) / texel).floor()];
+            (corner + (0.5 + v * lens) * side).clamp((first + 0.5) * texel, (end - 0.5) * texel) / atlas
+        });
+        let got: Vec<f64> = (0..3).map(|c| through[c] / plain[c]).collect();
+        near(&got, &[kept[0], kept[1], level / 8.0], 1e-3, 0.1, &format!("{p:?}"));
+        levels.push(level);
+    }
+    assert!(levels.iter().all(|&level| level > 3.0) && levels[1] < levels[0] && levels[0] < last, "{levels:?}");
+    assert_eq!(lit([2.5, 2.0, 6.0], 1), [0.0; 3], "outside the cone");
+}
+
 /// A lamp's shadow falls on the fog (Babylon's volumetric fog has none of a lamp's): the map is asked, the lamp's own,
 /// and what it lets through lights the fog.
 #[test]
