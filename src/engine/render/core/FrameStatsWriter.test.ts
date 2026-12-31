@@ -32,6 +32,7 @@ import {
   STATUS_OK,
 } from "./abi";
 import { FrameStatsWriter } from "./FrameStatsWriter";
+import { PASS_NAMES } from "./passNames";
 import { readRing } from "./rings";
 
 /** The null device's time for a timed pass of `draws` draws, in whole microseconds (as a `PassTime` record carries it). */
@@ -217,8 +218,9 @@ describe("FrameStatsWriter on the core frame: the kinds' passes (layout revision
     });
     passTime(r, PASS_NAME_INSTANCE_CULL, 50, 5); // a module's second pass of the frame (the cull, then its draw) sums into its name
     expected["core / instanceCull"] = 0.25;
-    passTime(r, PASS_NAME_CONTACT_SHADOWS + 1, 900, 5); // one past the last is no kind's
-    expected[`core / pass ${PASS_NAME_CONTACT_SHADOWS + 1}`] = 0.9;
+    const past = Math.max(...PASS_NAMES.keys()) + 1;
+    passTime(r, past, 900, 5); // one past the last is no kind's
+    expected[`core / pass ${past}`] = 0.9;
     writer.write(stats, plan(), r.data, ring(r));
     const got = stats.passMs!;
     expect(Object.keys(got).sort()).toEqual(Object.keys(expected).sort());

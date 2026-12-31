@@ -60,6 +60,8 @@ mod rows;
 mod schedule;
 #[cfg(test)]
 mod vectors;
+#[cfg(test)]
+mod what_moves;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -89,8 +91,8 @@ const MARKING: &str = "virtualShadows/compute/marking";
 const PAGES: &str = "virtualShadows/compute/pages";
 const MIN_MAX: &str = "virtualShadows/compute/minMax";
 
-/// The name its passes' times are reported under. (The layout has no constant for it yet: 94 is the froxels'.)
-const PASS_NAME: u32 = pass_name::CONTACT_SHADOWS + 2;
+/// The name its passes' times are reported under. (The next id: the layout's next revision gives it its constant.)
+const PASS_NAME: u32 = pass_name::CONTACT_SHADOWS + 1;
 
 /// The softness a light's radius counts as it is at (`lightRules.ts`' `PHYSICAL_SOFTNESS`).
 const PHYSICAL_SOFTNESS: f64 = 0.3;
@@ -336,7 +338,8 @@ impl VirtualShadows {
         let Some(settings) = self.settings else {
             return Status::Ok;
         };
-        if run.has(self.marking.pass()) && self.marking.refusal().is_none() {
+        let marks = run.has(self.marking.pass()) && frame.graph.targets(self.marking.pass()).is_some();
+        if marks && self.marking.refusal().is_none() {
             let status = self.prepare(frame, &settings);
             if status != Status::Ok {
                 return status;

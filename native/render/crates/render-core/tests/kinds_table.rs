@@ -21,6 +21,11 @@ const DRAWS_ALONE: [&str; 3] = [
     "impostors",     // D14: a model's impostor cards; no pass of its own (its line is seam S0i's)
 ];
 
+/// The kinds whose pass name is one past the layout's last, until the layout's next revision has its constant.
+const NOT_IN_THE_LAYOUT: [(&str, u32); 1] = [
+    ("virtualShadows", pass_name::CONTACT_SHADOWS + 1), // D8b2
+];
+
 /// What a kind states of itself.
 #[derive(Clone, Copy, Debug)]
 struct Stated {
@@ -125,6 +130,11 @@ fn a_kinds_key_range_and_pass_name_are_its_modules_in_the_keys_table_and_in_the_
         assert!(!ranges.contains(&id), "{}: a range two kinds answer for", kind.name);
         ranges.push(id);
 
+        if let Some((_, name)) = NOT_IN_THE_LAYOUT.iter().find(|(name, _)| *name == kind.name) {
+            assert_eq!(kind.pass_name, *name, "{}", kind.name);
+            assert!(CONSTS.iter().all(|held| !held.name.starts_with("PASS_NAME_") || held.value != *name), "{name}");
+            continue;
+        }
         // its pass name: the layout's constant of its name, which the host reads back as `core / <name>`
         let constant = format!("PASS_NAME_{}", constant_case(kind.name));
         let held = CONSTS
