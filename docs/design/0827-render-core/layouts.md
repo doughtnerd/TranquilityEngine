@@ -6016,13 +6016,13 @@ device runs no shader: what a kernel works out is held by the TypeScript's twins
 ### The virtual shadow maps' pages (task D8b2)
 
 `passes/virtual_shadows/` runs the kernels `vsm.*` up to `finish`, and `min_max`, from the record
-[`VirtualShadows`](#record-29-virtualshadows). **No light reads a page yet**: nothing draws them until task D8b3, and
-`frame/virtualShadowRows.ts`, which writes the record, is registered by nothing until then.
+[`VirtualShadows`](#record-29-virtualshadows). **No light reads a page yet** (task D8b3b), and
+`frame/virtualShadowRows.ts`, which writes the record, is registered by nothing until one does.
 
 | Chain | Kernels, in order | Runs | Uploads |
 |---|---|---|---|
 | `vsm.marking.<tier>` | `mark`; `mark_froxels` with volumetric fog | A view each, four at most | `vsm.maps`, `vsm.lights` (the words that changed), `vsm.params` |
-| `vsm.pages.<tier>` | `frame_entries` to `finish` | Once a frame | None; reads `vsm.counters` back |
+| `vsm.pages.<tier>` | `frame_entries` to `finish`; the core's own four (below) | Once a frame | `vsm.casters`, `vsm.bins`, `vsm.mover_ids`, `vsm.dirty`, `vsm.terrain`, `vsm.crowd` (what changed); reads `vsm.counters` back |
 | `vsm.min_max.<tier>` | `min_max` | Once a frame, when something made both pools | `vsm.project`'s pool widths, once |
 
 **The parameters.** `vsm.params` slot 0 is the frame's; slot `1 + v` the `v`th view's, whose light rows are `16 v` on, whose
@@ -6052,3 +6052,56 @@ quarter back.
 **The tests**: `testdata/virtual_shadows/` (the TypeScript's words over 120 frames, written by
 `npx vitest run --config native/render/testdata/virtual_shadows/vitest.config.mts` with `MYCO_WRITE_VECTORS=1`),
 `passes/virtual_shadows/{vectors,what_moves}.rs`, `tests/kinds_virtual_shadows.rs`.
+
+### The virtual shadow maps' casters and page raster (task D8b3a)
+
+The rows of `vsm.casters` (28 words: `kernels::vsm::layout::caster`), in this order:
+
+| Rows | Whose | Written by | `GEOMETRY` |
+|---|---|---|---|
+| 0 up to `Capacities.casters` | The casters stage's (table 11), a row a casting instance and submesh, at its id | The CPU, when it changed | The entry of the casters pass, counted from the pass's base; with `CLUSTERS`, the first node of its model's hierarchy |
+| then 24,576 at most, with terrains | A terrain's patches, a row a patch of each quadtree level some sun level's texel asks for | The CPU, when it changed | The patch's record in `vsm.terrain` |
+| then to 65,536 | The crowds' agents, in the frame's order | `place_crowds`, each frame | The agent; its crowd bin from bit 16 |
+
+**A row's levels** (`MIN_LEVEL`, `CASTER_LEVELS`): the least sun level it draws into, the level past its last from bit 8 (0:
+every coarser one), and bit 16 for "no local map takes it". A block's proxy has its least level by the texel, a terrain's
+patches both.
+
+**Two flags the TypeScript has no use for.** `CASTER_FLAGS.CLUSTERS` (64): the row is cut by its clusters. `ENTRY_FLAGS.COARSE`
+(`0x400000`): the page holds a cluster coarser than its texel, for the finer ones were not in memory; `refresh` draws it
+again when the store changes.
+
+**A pair of a cluster** has the cluster in `POOL`: bit 0 the pool, bit 1 set, the cluster from bit 2. A row's own pair has no bit
+1, and draws nothing where the row has `CLUSTERS`.
+
+**The core's own kernels** (`shaders/virtual_shadows/`), in the chain `vsm.pages.<tier>`:
+
+| Kernel | Runs | What it does |
+|---|---|---|
+| `crowds.wgsl` | First, with a casting crowd: two dispatches | The agents' rows; the boxes of the pages under them, of a grid of 32 by 32 cells |
+| `clusters_refresh.wgsl` | After `invalidate`, when the clusters' store changed | The pages with `COARSE` are drawn again |
+| `clusters_walk.wgsl`, `clusters_cut.wgsl` | After the culls, with a clustered caster | The hierarchy walked for a pair of a row; the clusters whose error is a texel of the page or less |
+
+**Their buffers:**
+
+| Name | Bytes | What it holds |
+|---|---|---|
+| `vsm.cluster_queue` | 16, and twice the tier's pairs' (2 MB; ultra 4 MB) | The clusters the walk found, a pair each, for the cut |
+| `vsm.cluster_size` | 16 | The dispatch of the cut |
+| `vsm.terrain` | 1,024, or a power of two times it | The terrains' records and their patches', in the format of the terrain kind's own (`terrain::layout`) |
+| `vsm.crowd` | 2,592 | The first camera's place, the first row, the rows there are, then for each bin of the crowds' plan its row of `vsm.bins` and its flags |
+
+**The raster** (`raster.rs`) is two render passes a frame, `virtualShadows/raster/still` and `.../moving`, one a pool, for all
+the views. The first clears the pages of the list `RENDER` by a quad each and draws the still bins; the second copies the
+pages of `COMPOSE` and draws the movers'. All draws are indirect (`vsm.quad_args`, `vsm.draw_args`) with a first instance
+of 0; a bin's first pair is its row's `START`. The vertex stage binds eight storage buffers at most, WebGPU's floor. A
+triangle is held to its page by `discard`. There is **no depth bias**: the receiver is moved by its page's texel where it
+is read (`project.ts`).
+
+**How many pages a frame draws** is `pages_per_frame`, or fewer where their pairs would not fit (`pressure.rs`, `Pace`): what
+the frames before counted, a page. A page a pair of which had no room is not `VALID`: a coarser level is read and it is
+drawn again.
+
+**Not among the casters**: a terrain's details (grass cards, scattered meshes), which cast in the cascades alone.
+
+**The tests**: `tests/virtual_shadow_{casters,clusters,terrain,crowds}.rs`, `src/engine/render/vsm/rules.test.ts`.

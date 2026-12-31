@@ -11,8 +11,7 @@
 // the device (`passes/shader.rs`): NORMAL (the mesh has normals), CUTOUT (the material tests an alpha texture; the
 // mesh has a UV set), CLAMP (the fragment stage writes the depth), FADE (the batch crossfades), TURN (with CUTOUT, the
 // core frame's: the UV set turns before its scale and offset; the hybrid never defines it). One pipeline layout
-// serves every variant: a variant that does not read a binding does not declare it. PAGED (the core frame's virtual
-// shadow maps, never with CLAMP) draws into the pages of a pool: its notes are beside its bindings.
+// serves every variant: a variant that does not read a binding does not declare it.
 #ifdef KIND_HOOKS_CONTRACT
 // (No kind defines KIND_HOOKS_CONTRACT: these lines document the hooks and give no line in a resolved text, so a
 // variant with no kind keeps its bytes.)
@@ -63,7 +62,8 @@
 #endif
 
 #ifdef PAGED
-// A PAGE OF THE VIRTUAL SHADOW MAPS (CM4, task D8b3a; the core frame's alone; `passes/virtual_shadows/raster.rs`).
+// PAGED: A PAGE OF THE VIRTUAL SHADOW MAPS (CM4, task D8b3a; the core frame's alone, never with CLAMP;
+// `passes/virtual_shadows/raster.rs`).
 // The draw's instances are the pairs of a bin: a caster and a page it stands over. The vertex goes to the light space
 // of the page's map, then to the page's square of its pool. Placed so, clip x and y are linear in the page's place, so a
 // local map's perspective interpolates as it is.

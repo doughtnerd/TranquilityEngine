@@ -315,10 +315,18 @@ impl Page {
     }
 }
 
+/// The number `clusters.wgsl` calls `name`.
+fn shared_constant(name: &str) -> f32 {
+    let text = include_str!("../../../shaders/virtual_shadows/clusters.wgsl");
+    let value = text.split(&format!("const {name}: f32 = ")).nth(1).and_then(|rest| rest.split(';').next());
+    value.expect(name).parse().expect(name)
+}
+
 /// `clusters_walk.wgsl` and `clusters_cut.wgsl` for one page: a group is the two clusters simplified into one, reached
 /// where that one stands off; a cluster is drawn where it does not, or where nothing finer is in memory.
 fn cut(pieces: &[Piece], page: &Page, resident: impl Fn(usize) -> bool) -> Vec<usize> {
-    let stands_off = |sphere: [f32; 4], error: f32| page.error_texels(sphere, error) >= 1.0;
+    let texels_off = shared_constant("TEXELS_OFF");
+    let stands_off = |sphere: [f32; 4], error: f32| page.error_texels(sphere, error) >= texels_off;
     let mut drawn = Vec::new();
     for first in (0..pieces.len()).step_by(2) {
         let group = first..(first + 2).min(pieces.len());

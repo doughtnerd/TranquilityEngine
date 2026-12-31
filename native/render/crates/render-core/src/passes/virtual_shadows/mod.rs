@@ -27,12 +27,16 @@
 //!    pixels read, by the depth the geometry pass left;
 //! 2. **pages**: gives the pages asked for a place in the pool, lists those to draw and the casters in each, and reads
 //!    the counters back, whose failures raise the bias some frames later;
-//! 3. *the page raster, of task D8b3, draws them into `vsm.static_pool` and `vsm.composite_pool`*;
+//! 3. **the raster** draws them into `vsm.static_pool` and `vsm.composite_pool`, two render passes whatever the views;
 //! 4. **bounds**: when something made the two pools, the depth bounds of what was drawn.
 //!
-//! **No light reads any of it yet.** The lights keep their cascades and their local maps until the raster is there.
+//! **The casters** are planned before the chains are declared, through the frame's whole table of kinds
+//! ([`VirtualShadows::paged`]): the rows, the bins and the boxes whose pages are drawn or composed again are uploads of
+//! the pages' chain. A frame drawn without that table marks and allocates pages and draws none.
 //!
-//! A probe's face is no such view: it marks nothing, and what lights it reads is task D8b3's to say.
+//! **No light reads any of it yet** (task D8b3b). The lights keep their cascades and their local maps until one does.
+//!
+//! A probe's face is no such view: it marks nothing, and what lights it reads is task D8b3b's to say.
 //!
 //! # What starts again
 //!
@@ -44,22 +48,37 @@
 //! The kernels need what every WebGPU device has. A device with less runs none of them, and the error ring names the
 //! kernel and what it needs (ruling R171).
 //!
-//! # What task D8b3 takes over
+//! # Which casters, and what is not there
 //!
-//! - **The casters** ([`rows::Casters`], [`VirtualShadows::casters`]): it writes `vsm.casters`, `vsm.bins`,
-//!   `vsm.mover_ids` and `vsm.dirty`, which [`chains::pages`] makes, as uploads of that chain, and says how many of each.
-//!   **A dirty caster** is a row of `vsm.dirty`, a box in the space of the render origin: `dirty_kind::STILL` for a still
-//!   caster that came, went or changed, where it was and where it is, whose pages are drawn again; `dirty_kind::MOVER`
-//!   for one that moves, whose pages are composed again over the still ones.
-//! - **The raster**, declared between [`chains::pages`] and [`chains::min_max`] in [`Kind::setup`]: it clears the pages
-//!   of the list `RENDER` and copies those of `COMPOSE` (`vsm.items`, `vsm.quad_args`), then draws `vsm.pairs` by
-//!   `vsm.draw_args`. How fine a page is, is its map's `TEXEL` (`item.MAP` names the row).
-//! - **The masks** (`PROJECT`), after the bounds. A view's tile masks are at `(1 + view) * 2 MB` of `vsm.tile_masks`,
-//!   and its rows run from the top, so its y ray is `rows::ViewWords`'.
+//! What casts in a cascade casts here, with the same record and the same chunks (`casters.rs`), and a triangle is drawn
+//! by a pair of a caster and a page.
+//!
+//! | Casters | Their rows | Their detail |
+//! |---|---|---|
+//! | meshes: plain, cut out, hashed, crossfading, of a graph; blocks; impostors | the casters stage's | the stage's level of detail; a block's proxy in the sun levels whose texel is no finer than its own |
+//! | skinned, morphed | the casters stage's | as meshes, deformed by the skins' tables |
+//! | clustered | the casters stage's, one a surface | clusters, to a texel of the page (`clusters.rs`) |
+//! | terrains | a patch each (`terrain.rs`) | the quadtree's level, by the texel of the page's map |
+//! | crowds | an agent each, written on the GPU (`crowds.rs`) | the slot its first camera shows |
+//!
+//! A terrain's details (grass cards, scattered meshes) cast in the cascades alone.
+//!
+//! **No depth is biased here.** The receiver is moved off its surface by the page's texel where the page is read
+//! (`render/vsm/project.ts`), so a bias of the raster's would be counted twice.
+//!
+//! **A page that is read has been filled.** One is `VALID` once it was cleared and all its pairs had room; a caster whose
+//! pipeline or textures are not there is left out of the cull, and its pages are drawn again when they are
+//! (`raster.rs`). Under pressure a page is not `VALID` and a coarser level is read in its place.
+//!
+//! # What task D8b3b takes over
+//!
+//! **The masks** (`PROJECT`), after the bounds. A view's tile masks are at `(1 + view) * 2 MB` of `vsm.tile_masks`, and its
+//! rows run from the top, so its y ray is `rows::ViewWords`'.
 
 mod casters;
 mod chains;
 mod clusters;
+mod crowds;
 mod froxels;
 mod locals;
 mod maps;
@@ -70,7 +89,6 @@ mod raster;
 mod rows;
 mod schedule;
 mod terrain;
-mod crowds;
 #[cfg(test)]
 mod vectors;
 #[cfg(test)]
