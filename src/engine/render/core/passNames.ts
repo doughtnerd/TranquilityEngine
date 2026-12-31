@@ -71,7 +71,7 @@ export const PASS_NAMES: ReadonlyMap<number, string> = new Map<number, string>([
   [PASS_NAME_AMBIENT_OCCLUSION, "ambientOcclusion"],
   [PASS_NAME_CONTACT_SHADOWS, "contactShadows"],
   [PASS_NAME_VOLUMETRIC_FOG, "volumetricFog"],
-  [PASS_NAME_FOG, "fog"],
+  [PASS_NAME_FOG, "fogOver"],
   [PASS_NAME_SKY, "sky"],
   [PASS_NAME_CLOUDS, "clouds"],
 ]);
@@ -112,7 +112,7 @@ export const KEY_RANGE_NAMES: readonly string[] = [
   "ambientOcclusion",
   "contactShadows",
   "volumetricFog",
-  "fog",
+  "fogOver",
   "sky",
   "clouds",
 ];

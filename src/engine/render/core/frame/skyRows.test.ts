@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../../../core/World";
 import { Assets, Camera, Engine, GameObject, Graphics, SceneManager } from "../../../index";
 import { Sky } from "../../../../plugins/sky/runtime/Sky";
-import { formatSky, defaultSky, hexToLinear, type SkySettings } from "../../../sky/skyFormat";
+import { defaultCloudLayer, formatSky, defaultSky, hexToLinear, type SkySettings } from "../../../sky/skyFormat";
 import { bodyDirections, cloudLight, skyLight, turnSky } from "../../../sky/skyMath";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Environment, Fog, Light } from "../../components";
@@ -15,6 +15,7 @@ import { CLOUD_LAYER_FLAGS, CLOUD_VALUES, SKY_FLAGS, SKY_VALUES } from "../abi";
 import { FRAME_RECORDS } from "../frameRecords";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
+import { worldReady } from "./worldReady";
 import "./parts";
 
 type Values = Record<string, number[]>;
@@ -187,6 +188,12 @@ describe("the World's sky in the frame's records (task D12b)", () => {
     light.enabled = false;
     frame();
     close(sky!.sunDirection!, bodyDirections(defaultSky(), 9).sun, 3);
+    light.enabled = true;
+    frame();
+    close(sky!.sunDirection!, [0, 0, -1], 3);
+    GameObject.create("sky").addBehavior(Sky, { timeOfDay: 14 } as never);
+    frame();
+    close(sky!.sunDirection!, bodyDirections(defaultSky(), 14).sun, 3);
   });
 
   it("runs by the live Sky, its settings and its time, and asks for a bake at each rebake", async () => {
@@ -252,13 +259,13 @@ describe("the World's sky in the frame's records (task D12b)", () => {
     const s = asset("a.sky.json", (d) => {
       d.sun.timeOfDay = 12;
       Object.assign(d.clouds[0]!, { enabled: true, type: "volumetric", coverage: 0.8, density: 0.9, bottom: 1500, top: 3500, direction: 30, speed: 12, cloudType: 0.5, color: "#ffffff" });
-      Object.assign(d.clouds[1]!, { enabled: true, type: "flat", coverage: 0.4, altitude: 6000 });
+      d.clouds.push({ ...defaultCloudLayer(), type: "flat", coverage: 0.4, altitude: 6 });
     });
     environment({ map: "a.sky.json", rotation: 60 });
     await until(() => clouds !== null);
     const c = clouds!, { ENABLED, VOLUMETRIC } = CLOUD_LAYER_FLAGS, turned = turnSky(s, 60);
     expect(c.layerFlags!.slice(0, 2)).toEqual([ENABLED | VOLUMETRIC, ENABLED]);
-    close([c.coverage![0]!, c.coverage![1]!, c.density![0]!, c.bottom![0]!, c.top![0]!, c.altitude![1]!, c.speed![0]!, c.cloudType![0]!], [0.8, 0.4, 0.9, 1500, 3500, 6000, 12, 0.5]);
+    close([c.coverage![0]!, c.coverage![1]!, c.density![0]!, c.bottom![0]!, c.top![0]!, c.altitude![1]!, c.speed![0]!, c.cloudType![0]!], [0.8, 0.4, 0.9, 1500, 3500, 6, 12, 0.5]);
     expect(c.direction![0]).toBeCloseTo(((30 + turned.sun.northOffset) * Math.PI) / 180, 4);
     const { lit, ambient } = cloudLight(turned, 12);
     close(c.light!, lit, 3);
@@ -274,8 +281,8 @@ describe("the World's sky in the frame's records (task D12b)", () => {
   });
 
   it("has settled once the World is lit by its bake, and says so", async () => {
-    asset("a.sky.json");
-    environment({ map: "a.sky.json" });
+    asset("a.sky.json", (d) => void (d.lighting.rebakeInterval = 0));
+    const env = environment({ map: "a.sky.json" });
     let loaded = false;
     frame();
     const load = surface.loadReadiness(world, () => {}, Date.now() + 60_000).then(() => {
@@ -285,6 +292,12 @@ describe("the World's sky in the frame's records (task D12b)", () => {
     await until(() => loaded);
     await load;
     expect(surface.diagnostics().features.sky).toMatchObject({ active: true, drawn: true, bakes: 1, baked: true });
+    // turned, it is lit by the sky as it was for some frames more
+    env.rotation = 90;
+    frame();
+    expect([worldReady(context.host), surface.diagnostics().features.sky]).toMatchObject([false, { bakes: 2, baked: false }]);
+    await until(() => worldReady(context.host));
+    expect(context.host.diagnostics().environmentSettled).toBe(2);
   }, 60_000);
 
   it("allocates nothing while it stands still", async () => {

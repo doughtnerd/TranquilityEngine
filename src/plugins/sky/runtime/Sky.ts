@@ -144,5 +144,8 @@ export class Sky extends Component {
 
 /** @internal The World's first active Sky, or null (the sky render feature's live sky). */
 export function worldSky(world: World): Sky | null {
-  return world._componentsOfType(Sky).find((s) => s.isActiveAndEnabled) ?? null;
+  // (asked each frame: an indexed loop makes nothing)
+  const skies = world._componentsOfType(Sky);
+  for (let i = 0; i < skies.length; i++) if (skies[i]!.isActiveAndEnabled) return skies[i]!;
+  return null;
 }

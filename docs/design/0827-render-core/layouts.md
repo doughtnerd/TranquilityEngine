@@ -5611,7 +5611,7 @@ not is a stand-in of one texel, or a buffer of zeros.
 
 | Binding | Name | What | Comes from | Stand-in |
 |---|---|---|---|---|
-| 0 | `lighting` | The view's row, 656 bytes, a dynamic offset of 768 a view | The packers | |
+| 0 | `lighting` | The view's row, 688 bytes, a dynamic offset of 768 a view | The packers | |
 | 1 | `lighting_luts` | Level 0 (512 a side): the shadow of the sky's clouds (D12b). Level 1: the BRDF table (`render_shader::lighting::table`; D9b adds the two LTC tables) | Kept | |
 | 2 | `linear_clamp` | Trilinear, clamped: every float texture of the group | Kept | |
 | 3 | `shadows` | The cascaded suns' values | `shadows::receiver` | |

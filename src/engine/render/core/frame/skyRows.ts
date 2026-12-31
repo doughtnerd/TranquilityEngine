@@ -38,6 +38,7 @@ import { CLOUD_LAYER_FLAGS, CLOUD_VALUES, SKY_FLAGS, SKY_VALUES } from "../abi";
 import type { FrameInputs } from "../CoreHost";
 import type { BuiltinDrawerFactory, CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import { decodeOnPage, MaterialTextures, type ImageDecoder } from "./materialTextures";
+import { sameSky } from "./sameSky";
 import { waitsFor } from "./worldReady";
 
 /** A record's bytes as they are kept between frames. */
@@ -57,16 +58,6 @@ function put1(record: Kept, type: string, offset: number, lane: number, value: n
   else if (type === "u32") record.setUint32(offset + 4 * lane, v, true);
   else if (type === "u16") record.setUint16(offset + 2 * lane, v, true);
   else record.setUint8(offset + lane, v);
-}
-
-/** Whether two sky settings (plain values, records and lists of them) say the same. */
-function same(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return a !== a && b !== b;
-  const x = a as Record<string, unknown>, y = b as Record<string, unknown>;
-  for (const key in x) if (!same(x[key], y[key])) return false;
-  for (const key in y) if (!(key in x)) return false;
-  return true;
 }
 
 /** What of a Fog a sky's cube has in it: whether there is one, its colour, its light, its share, its height fog. */
@@ -133,7 +124,7 @@ class CoreSky {
     const time = live === null ? settings.sun.timeOfDay : live.currentTime;
     const tier = Graphics.tier, level = tier.shaderLevel, marched = tier.volumetricClouds;
     this.seconds = world.time.realtimeSinceStartup;
-    const again = !this.live || this.settings === null || !same(settings, this.settings);
+    const again = !this.live || this.settings === null || !sameSky(settings, this.settings);
     const moved = this.sunMoved(world, live?._timed ?? false);
     const turned = env.rotation !== this.rotation, tiered = level !== this.level || marched !== this.marched;
     if (again || moved || turned || tiered || time !== this.time) {
@@ -231,13 +222,14 @@ class CoreSky {
       this.scheduler.request();
       this.changed = true;
     }
+    if (!this.changed && !this.owed) return;
+    // (the clock's answer is an object: read while something is due alone)
     const now = performance.now() / 1000;
     if (this.changed) {
       this.changed = false;
       this.owed = true;
       this.putOffUntil = now + light.rebakeInterval;
     }
-    if (!this.owed) return;
     const due = this.scheduler.update(now, settings, this.time);
     this.owed = !due && now < this.putOffUntil;
     if (!due) return;
