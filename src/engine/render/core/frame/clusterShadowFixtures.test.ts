@@ -135,7 +135,7 @@ describe("the harness's cluster shadows on the core frame (tasks D8b4 and K49)",
   it("clustershadows3d: the cascades draw the balls by their bins and no plain ball, and are kept from then", async () => {
     const f = await start("clustershadows3d", "High", await ball());
     const seen = await f.settle();
-    const last = seen.findLast(({ sun }) => sun.bins + sun.ball + sun.others > 0)!.sun;
+    const last = seen.map((drawn) => drawn.sun).filter((sun) => sun.bins + sun.ball + sun.others > 0).at(-1)!;
     // (the floor casts nothing; a mirrored ball is a bin of its own beside the two others')
     expect(last).toMatchObject({ ball: 0, others: 0 });
     expect(last.bins).toBeGreaterThan(0);

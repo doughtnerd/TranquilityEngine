@@ -133,8 +133,9 @@ export class CoreReach {
   private leftOut = 0;
 
   /**
-   * A World on tier `tier` (a tier of the engine's, or `Plain`: High with one cascade, whose sun has a plain map)
-   * over a project of `files`: the camera, the lights unless `lights` is false, a first frame, then `place`'s subject.
+   * A World on tier `tier` (a tier of the engine's, or `Plain`: High with one cascade, whose sun has a plain map;
+   * or `Shadowless`: High with no shadows) over a project of `files`: the camera, the lights
+   * unless `lights` is false, a first frame, then `place`'s subject.
    */
   async start(tier: string, files: Files, place: () => void | Promise<void>, lights = true): Promise<this> {
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -150,7 +151,7 @@ export class CoreReach {
     this.engine = await Engine.create({ headless: true });
     // (after the engine is made, which sets the project's own tiers and default)
     const high = defaults.tiers.find((t) => t.name === "High")!;
-    Graphics._configure({ ...defaults, tiers: [...defaults.tiers, { ...high, name: "Plain", shadowCascades: 1, virtualShadows: false }] });
+    Graphics._configure({ ...defaults, tiers: [...defaults.tiers, { ...high, name: "Plain", shadowCascades: 1, virtualShadows: false }, { ...high, name: "Shadowless", shadows: "off", virtualShadows: false }] });
     expect(Graphics._apply(tier)).toBe(true);
     await SceneManager.load("s.scene.json");
     this.offs.push(registerRowWriter(() => (context): RowWriter => {
