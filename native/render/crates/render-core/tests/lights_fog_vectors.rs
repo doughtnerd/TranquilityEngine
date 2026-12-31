@@ -8,6 +8,7 @@
 //! it by the sRGB curve, so those are held to the curve's definition, worked here from the case's authored colour,
 //! wherever the file has a value.
 
+use render_abi::tables::fog_flags;
 use render_abi::FrameSettings;
 use render_core::lights::{fog_values, FogValues};
 
@@ -56,6 +57,26 @@ fn decoded(name: &str, field: &str, got: &[f32], authored: &[f32], want: &[&str]
             "{name}: {field}[{i}] is {g}, the curve gives {linear}"
         );
     }
+}
+
+/// `IndoorFog` (ADR 0814): a camera in a zone sees the analytic fog as if everything were its share times as far, and
+/// volumetric fog whole.
+#[test]
+fn a_camera_indoors_keeps_its_share_of_the_analytic_fog_alone() {
+    let outside = FrameSettings {
+        fog_mode: 1,
+        fog_flags: fog_flags::HEIGHT,
+        fog_distance: [10.0, 60.0, 0.4, 0.0],
+        height_fog: [0.2, 3.0, 0.5, 0.0],
+        ..Default::default()
+    };
+    let inside = FrameSettings { fog_light: [0.0, 0.0, 0.0, 0.75], ..outside };
+    let (whole, share) = (fog_values(&outside), fog_values(&inside));
+    assert_eq!([whole.start, whole.end, whole.density], [10.0, 60.0, 0.4]);
+    assert_eq!([share.start, share.end, share.density], [40.0, 240.0, 0.1]);
+    assert_eq!(share.height, [whole.height[0] * 0.25, 3.0, 0.5]);
+    let volumetric = |fog: &FrameSettings| fog_values(&FrameSettings { fog_flags: fog.fog_flags | fog_flags::VOLUMETRIC, ..*fog });
+    assert_eq!(volumetric(&inside), volumetric(&outside));
 }
 
 #[test]

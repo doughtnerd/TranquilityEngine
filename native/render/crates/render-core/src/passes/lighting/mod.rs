@@ -425,8 +425,8 @@ pub(super) fn made(graph: &GraphState, view: u16) -> u32 {
     let mut bits = 0;
     for (at, name) in textures.chain(records).enumerate() {
         let found = |name| {
-            // a term of a pixel is its target set's own; everything else is the frame's
-            let shared = !matches!(name, names::SCREEN_LIGHT | decals::PACKED);
+            // a term of a pixel, and the fog before it, is its target set's own; everything else is the frame's
+            let shared = !matches!(name, names::SCREEN_LIGHT | names::FROXELS | decals::PACKED);
             graph.created_in(name, view) || (shared && graph.created_in(name, 0))
         };
         if name.is_some_and(found) {
