@@ -24,7 +24,7 @@
 import type { QualityTier } from "../../../core/graphics";
 import type { World } from "../../../core/World";
 import { Camera } from "../../camera";
-import { Environment, Fog, FogVolume, LensFlare, Light, ParticleSystem, PlanarReflectionProbe, PostProcessing } from "../../components";
+import { Environment, Fog, FogVolume, LensFlare, Light, ParticleSystem, PostProcessing } from "../../components";
 import { FILM_GRAIN_DEFAULT_INTENSITY } from "../../filmGrain";
 import { Graphics } from "../../Graphics";
 import { addPlannedPasses, clearPlannedPasses, noPlannedPasses, type PostSettings } from "../../postEffects";
@@ -47,7 +47,6 @@ const KEYS = [
   "fog",
   "fogGraphs",
   "probeVolumeBakes",
-  "planarReflections",
   "lensFlares",
   "post",
   "depthOfField",
@@ -160,7 +159,6 @@ export class WorldScan {
     if (first !== null && first.skybox && normalizeAssetPath(first.map) !== "" && !SKY_ASSET.test(first.map)) this.say("skybox");
     this.fog(world);
     this.volumes(world);
-    if (any(world, PlanarReflectionProbe) && Graphics.tier.planarReflections > 0) this.say("planarReflections");
     if (any(world, LensFlare)) this.say("lensFlares");
     if (Graphics.tier.halfResParticles && any(world, ParticleSystem)) this.say("halfResParticles");
   }
