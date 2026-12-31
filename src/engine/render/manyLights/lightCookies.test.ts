@@ -16,13 +16,15 @@ import { COOKIE_WGSL, SAMPLING_KERNEL } from "./sampling";
 import { SHADE_KERNEL } from "./shade";
 import { volumeKernel } from "./volume";
 
+type V2 = [number, number];
 type V3 = [number, number, number];
 const js = LIGHT_COOKIES.js();
-const rectOf = js.fn("mlCookieRect") as unknown as (word: number, size: number) => number[];
+const rectOf = js.fn("mlCookieRect") as unknown as (word: number, size: V2) => number[];
 const levelsOf = js.fn("mlCookieLevels") as unknown as (word: number) => number[];
 const tanHalf = js.fn("mlSpotTanHalf") as unknown as (scale: number, offset: number) => number;
-const lookupAt = js.fn("mlCookieLookupAt") as unknown as (word: number, size: number, kind: number, o: V3, r: V3, u: V3, f: V3, t: number, p: V3, dx: V3, dy: V3) => number[];
+const lookupAt = js.fn("mlCookieLookupAt") as unknown as (word: number, size: V2, kind: number, o: V3, r: V3, u: V3, f: V3, t: number, p: V3, dx: V3, dy: V3) => number[];
 const coarse = js.fn("mlCookieCoarse") as unknown as (l: number[], word: number) => number[];
+const whole = js.fn("mlCookieWhole") as unknown as (l: number[], word: number, size: V2) => number[];
 const step = js.fn("mlSurfaceStep") as unknown as (p: V3, n: V3, ray: V3) => number[];
 const forward = COOKIE_LOOKUP.js().fn("mycoCookieLookup") as unknown as (r0: number[], r1: number[], r2: number[], r3: number[], r4: number[], p: V3, dx: V3, dy: V3) => number[];
 
@@ -78,7 +80,7 @@ describe("the light table's cookie word (T20)", () => {
         const { u } = row(light({ cookie: r }));
         const expected = new Float32Array(20);
         writeCookieRow(expected, 0, { kind: "spot", origin: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], spotAngle: 60, size: [1, 1], offset: [0, 0] }, r, atlas);
-        const got = rectOf(u[LIGHT.COOKIE]!, atlas);
+        const got = rectOf(u[LIGHT.COOKIE]!, [atlas, atlas]);
         for (let k = 0; k < 4; k++) expect(got[k]).toBeCloseTo(expected[k]!, 7);
         expect(levelsOf(u[LIGHT.COOKIE]!)).toEqual([expected[11], expected[15]]);
       }
@@ -124,7 +126,7 @@ describe("the kernels' cookie read matches the forward light loop's (T20)", () =
         const expected = forward(v(0), v(1), v(2), v(3), v(4), p, dx, dy);
         const th = kind === "spot" ? tanHalf(f[LIGHT.CONE_SCALE]!, f[LIGHT.CONE_OFFSET]!) : 1;
         const pos = (at: number): V3 => [f[at]!, f[at + 1]!, f[at + 2]!];
-        const got = lookupAt(u[LIGHT.COOKIE]!, atlas, kind === "spot" ? 1 : 2, pos(LIGHT.POSITION), pos(LIGHT.AXIS_X), pos(LIGHT.AXIS_Y), pos(LIGHT.DIRECTION), th, p, dx, dy);
+        const got = lookupAt(u[LIGHT.COOKIE]!, [atlas, atlas], kind === "spot" ? 1 : 2, pos(LIGHT.POSITION), pos(LIGHT.AXIS_X), pos(LIGHT.AXIS_Y), pos(LIGHT.DIRECTION), th, p, dx, dy);
         // float32 rounding of the table's floats, and the cone's tan rebuilt from its glTF cosine.
         expect(got[3]).toBe(expected[3]);
         if (expected[3]! > 0) {
@@ -143,6 +145,26 @@ describe("the kernels' cookie read matches the forward light loop's (T20)", () =
         expect(tanHalf(f[LIGHT.CONE_SCALE]!, f[LIGHT.CONE_OFFSET]!)).toBeCloseTo(Math.tan((angle * Math.PI) / 360), 2);
       }
     }
+  });
+
+  it("an atlas that is not square (the render core's has rows of profiles under it) keeps each axis's own size", () => {
+    const word = row(light({ cookie: rect(20, 36, 64, 16) })).u[LIGHT.COOKIE]!;
+    expect(rectOf(word, [256, 512])).toEqual([20 / 256, 36 / 512, 64 / 256, 16 / 512]);
+  });
+
+  it("reads no texel its rectangle does not fill whole at the coarser level read", () => {
+    const word = row(light({ cookie: rect(20, 36, 64, 16) })).u[LIGHT.COOKIE]!;
+    const at = (x: number, y: number, level: number) => whole([x / 256, y / 512, level, 1], word, [256, 512]).map((v, i) => v * [256, 512][i]!);
+    // At the finest level the border is whole, so the picture's own edge is read where it is.
+    expect(at(20, 36, 0)).toEqual([20, 36]);
+    expect(at(84, 52, 0)).toEqual([84, 52]);
+    // Texels of 8: whole ones span 16 to 88 across and 32 to 56 down.
+    expect(at(20, 36, 2.5)).toEqual([20, 36]);
+    expect(at(0, 0, 2.5)).toEqual([20, 36]);
+    expect(at(200, 200, 2.5)).toEqual([84, 52]);
+    // A rectangle off the texels of its level: 21 - 4 = 17 begins inside one, so the first whole one is 24 to 32.
+    const off = row(light({ cookie: rect(21, 36, 64, 16) })).u[LIGHT.COOKIE]!;
+    expect(whole([21 / 256, 40 / 512, 3, 1], off, [256, 512])[0]! * 256).toBe(28);
   });
 
   it("sampling's weight reads the rectangle's last level (its shorter side 4 texels) at the same UV", () => {

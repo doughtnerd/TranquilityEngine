@@ -99,7 +99,7 @@ var<private> mlVsmFootprintScale: f32 = 1.0;
 
 fn mlVsmFootprint(p: vec3f) -> f32 {
   let z = max((params.view * vec4f(p, 1.0)).z, 0.0);
-  return z * 2.0 * params.projectY / max(params.size.y, 1.0) * mlVsmFootprintScale;
+  return z * 2.0 * abs(params.projectY) / max(params.size.y, 1.0) * mlVsmFootprintScale;
 }
 `;
 
@@ -253,15 +253,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   }
   let cell = vec2u(i % sw, i / sw);
   let px = vec2u(mlSampleOrigin(cell.x, cell.y, params.frame, params.sampleStride));
-  let d = textureLoad(depthTex, vec2i(px), 0).r;
+  let d = textureLoad(depthTex, vec2i(px) + params.origin, 0).r;
   if (mlIsSky(d, params.far)) {
     return;
   }
   // The trace's ray origin (\`trace.ts\`): the surface moved off along its normal by 1.5 pixel footprints.
   let position = mlPixelPosition(vec2f(px), params.jitter, d, params.size, params.projectX, params.projectY);
-  let nv = textureLoad(normalTex, vec2i(px), 0).xyz;
+  let nv = textureLoad(normalTex, vec2i(px) + params.origin, 0).xyz;
   let normal = nv / max(length(nv), 1e-6);
-  let footprint = d * 2.0 * params.projectY / params.size.y;
+  let footprint = d * 2.0 * abs(params.projectY) / params.size.y;
   let origin = (params.inverseView * vec4f(position + normal * (1.5 * footprint), 1.0)).xyz;
   let n = min(params.samples, ${MAX_SAMPLES}u);
   for (var k = 0u; k < n; k = k + 1u) {

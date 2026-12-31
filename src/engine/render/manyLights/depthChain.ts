@@ -84,8 +84,9 @@ export function chainSize(width: number, height: number): ChainSize {
   return { width: w, height: h, texels };
 }
 
-/** Words of the chain's parameter buffer: level 0's size, the viewport's, and the camera's far plane (f32; sky). */
-const CHAIN_PARAMS = { WIDTH: 0, HEIGHT: 1, VIEW_WIDTH: 2, VIEW_HEIGHT: 3, FAR: 4, WORDS: 8 } as const;
+/** Words of the chain's parameter buffer: level 0's size, the viewport's, and the camera's far plane (f32; sky),
+ *  and where the viewport's first pixel is in the depth texture. */
+const CHAIN_PARAMS = { WIDTH: 0, HEIGHT: 1, VIEW_WIDTH: 2, VIEW_HEIGHT: 3, FAR: 4, ORIGIN_X: 5, ORIGIN_Y: 6, WORDS: 8 } as const;
 const WORKGROUP = 64;
 
 function reduceEntry(level: number): string {
@@ -114,7 +115,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let inside = p.x < chainParams[${CHAIN_PARAMS.VIEW_WIDTH}] && p.y < chainParams[${CHAIN_PARAMS.VIEW_HEIGHT}];
   var d = 0.0;
   if (inside) {
-    d = textureLoad(depth, vec2i(p), 0).r;
+    d = textureLoad(depth, vec2i(p + vec2u(chainParams[${CHAIN_PARAMS.ORIGIN_X}], chainParams[${CHAIN_PARAMS.ORIGIN_Y}])), 0).r;
   }
   chain[i] = mlChainSeed(d, inside, bitcast<f32>(chainParams[${CHAIN_PARAMS.FAR}]));
 }

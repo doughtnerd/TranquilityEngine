@@ -36,18 +36,30 @@ fn depth(x: usize) -> f32 {
     if x == POST { 4.0 } else { 5.0 }
 }
 
+/// Where a view's picture is: its first pixel in the geometry pass's targets, which way its rows run (1: up the picture;
+/// -1: down it, as the render core's do), and how many rows down the picture it moved since the frame before.
+#[derive(Clone, Copy)]
+struct Placed {
+    origin: [u32; 2],
+    rows: f32,
+    moved: f32,
+}
+
+const ALONE: Placed = Placed { origin: [0, 0], rows: 1.0, moved: 0.0 };
+
 /// The frame's parameters: a camera at the world's origin that looks along Z, in the order `MlParams` has them.
-fn params(frame: u32, cut: bool) -> Vec<u32> {
+fn params(frame: u32, cut: bool, placed: Placed) -> Vec<u32> {
     let identity = |i: usize| f32::from(i % 5 == 0);
     // (last frame's clip w is the depth)
     let clip = |i: usize| if i == 11 { 1.0 } else if i == 15 { 0.0 } else { identity(i) };
     let size = [WIDTH as f32, HEIGHT as f32];
     let mut floats: Vec<f32> = (0..16).chain(0..16).map(identity).chain((0..16).map(clip)).collect();
-    floats.extend([size[0], size[1], 1.0 / size[0], 1.0 / size[1], 0.1, FAR, 1.0, 1.0, 0.0, 0.0, 1.0, 0.001]);
+    floats.extend([size[0], size[1], 1.0 / size[0], 1.0 / size[1], 0.1, FAR, 1.0, placed.rows, 0.0, 0.0, 1.0, 0.001]);
     let mut words: Vec<u32> = floats.into_iter().map(f32::to_bits).collect();
     let [w, h] = [WIDTH as u32, HEIGHT as u32];
     words.extend([1, 1, 1, 1, 2, frame, 1, 64, 16, 16, 4, 2, 16, 6, u32::from(cut), 2, w / 2, h / 2]);
     words.extend(size.map(f32::to_bits));
+    words.extend([placed.origin[0], placed.origin[1], 0, 0]);
     words
 }
 
@@ -92,25 +104,34 @@ struct Filter {
     /// Each pixel's words of the colour and of the geometry history.
     history: HashMap<usize, (Vec<u32>, Vec<u32>)>,
     frame: u32,
+    placed: Placed,
 }
 
 impl Filter {
     fn new() -> Self {
         // (the evaluator has no atomics: the count of lost histories is not looked at)
         let text = text_of("DENOISE_MEDIUM_TEMPORAL").replace("atomicAdd(&counters.historyResets, 1u);", "");
-        Self { kernel: Evaluator::new(&text), history: HashMap::new(), frame: 0 }
+        Self { kernel: Evaluator::new(&text), history: HashMap::new(), frame: 0, placed: ALONE }
     }
 
     /// The diffuse light the filter keeps at each of `pixels` once it has seen the frame `raw`.
     fn step(&mut self, pixels: &[(usize, usize)], raw: &[u32]) -> Vec<f32> {
         let cut = self.frame == 0;
+        let placed = self.placed;
         let kept = pixels.iter().map(|&(x, y)| {
             let i = y * WIDTH + x;
             // a kernel of its own a pixel: every value a call makes is kept until its evaluator goes
             let mut kernel = self.kernel.again();
-            kernel.textures(|read| {
+            kernel.textures(move |read| {
+                // (outside the view's own part of the targets another view's pixels are, which show nothing here)
+                let at: [usize; 2] = core::array::from_fn(|a| (read.at[a] as usize).wrapping_sub(placed.origin[a] as usize));
+                if at[0] >= WIDTH || at[1] >= HEIGHT {
+                    return [0; 4];
+                }
                 let texel = match read.binding {
-                    7 => [depth(read.at[0] as usize), 0.0, 0.0, 0.0],
+                    // (y is up the picture, as the geometry pass writes it)
+                    10 => [0.0, placed.moved / HEIGHT as f32, 0.0, 0.0],
+                    7 => [depth(at[0]), 0.0, 0.0, 0.0],
                     8 => [0.0, 0.0, -1.0, 0.0],
                     9 => [0.04, 0.04, 0.04, 0.0],
                     _ => [0.0; 4],
@@ -118,12 +139,14 @@ impl Filter {
                 texel.map(f32::to_bits)
             });
             let mut before = [vec![0; WIDTH * HEIGHT * 4], vec![0; WIDTH * HEIGHT * 2]];
-            if let Some((colour, geometry)) = self.history.get(&i) {
-                before[0][i * 4..][..4].copy_from_slice(colour);
-                before[1][i * 2..][..2].copy_from_slice(geometry);
+            // the row it was in: what moved down the picture was above
+            let from = (y as f32 + placed.rows * placed.moved) as usize * WIDTH + x;
+            if let Some((colour, geometry)) = self.history.get(&from) {
+                before[0][from * 4..][..4].copy_from_slice(colour);
+                before[1][from * 2..][..2].copy_from_slice(geometry);
             }
             let [colour, geometry] = before;
-            kernel.bind("params", params(self.frame, cut));
+            kernel.bind("params", params(self.frame, cut, placed));
             kernel.bind("raw", raw.to_vec());
             kernel.bind("historyIn", colour.clone());
             kernel.bind("historyOut", colour);
@@ -203,5 +226,33 @@ fn the_history_of_the_noisiest_pixel_fades_as_fast_as_the_longest_average() {
             let most = (31.0f32 / 32.0).powi(frame as i32 + 1);
             assert!(left[i] < most + 0.01, "{pixel:?}: {} left in frame {frame}, {most} of the average", left[i]);
         }
+    }
+}
+
+#[test]
+fn a_view_that_is_a_part_of_a_target_reads_its_own_pixels_there() {
+    // The same frames alone and at the right of another view: the same light, bit for bit.
+    let kept = [ALONE, Placed { origin: [40, 7], ..ALONE }].map(|placed| {
+        let (mut filter, mut dice) = (Filter::new(), Dice(0x51f1_5eed));
+        filter.placed = placed;
+        (0..4).map(|_| filter.step(&PIXELS, &lighting(&mut dice, 1.0))).collect::<Vec<_>>()
+    });
+    assert_eq!(kept[0], kept[1]);
+    assert!(kept[0][3].iter().all(|&light| light > 0.0), "{:?}", kept[0][3]);
+}
+
+#[test]
+fn the_history_of_what_moved_is_found_whichever_way_the_rows_run() {
+    // Two rows down the picture: from the rows after where the first row is the bottom, before where it is the top.
+    for (rows, was) in [(1.0, 8), (-1.0, 4)] {
+        let mut filter = Filter::new();
+        filter.placed = Placed { rows, moved: 0.0, ..ALONE };
+        let (seen, grey) = ([(3, was)], texel(2.0).repeat(WIDTH * HEIGHT));
+        filter.step(&seen, &grey);
+        filter.placed.moved = 2.0;
+        filter.step(&[(3, 6)], &grey);
+        // how many frames the history is of, beside its light
+        let frames = of_half((filter.history[&(6 * WIDTH + 3)].0[3] >> 16) as u16);
+        assert!((frames - 2.0).abs() < 0.01, "rows {rows}: a history of {frames} frames");
     }
 }

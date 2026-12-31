@@ -144,9 +144,14 @@ export const MAX_LIGHTS = SAMPLE_PACKED.INDEX_MASK;
  * - `LIST_TILES_X`, `SAMPLE_WIDTH`, `SAMPLE_HEIGHT` (u32): visible-list tiles across, and the sample pixels' grid.
  * - `PREVIOUS_SIZE` (vec2f): last frame's internal viewport in pixels (dynamic resolution moves it), where the history,
  *   the lists and last frame's samples were written (wave 2).
+ * - `ORIGIN` (vec2i): where the viewport's first pixel is in the geometry pass's textures (depth, normal, reflectivity,
+ *   velocity); every other texture and buffer here is the view's own and starts at 0.
+ *
+ * **Which way the rows run.** `PROJECT_Y` is negative for a target whose first row is the picture's top (the render
+ * core's), positive for one whose first row is its bottom (Babylon's); `PREVIOUS_CLIP`'s y is then the row's too.
  */
 export const PARAMS = {
-  WORDS: 80,
+  WORDS: 84,
   VIEW: 0,
   INVERSE_VIEW: 16,
   PREVIOUS_CLIP: 32,
@@ -178,6 +183,7 @@ export const PARAMS = {
   SAMPLE_WIDTH: 76,
   SAMPLE_HEIGHT: 77,
   PREVIOUS_SIZE: 78,
+  ORIGIN: 80,
 } as const;
 /** `PARAMS.FLAGS` bits: the history was cut (no reprojection: lists empty, unlisted share 50 %); the depth chain is valid. */
 export const VIEW_FLAGS = { CUT: 1, DEPTH_SKIP: 2 } as const;
@@ -285,6 +291,7 @@ export const RECORDS: readonly GpuRecord[] = [
       u32("sampleWidth", PARAMS.SAMPLE_WIDTH),
       u32("sampleHeight", PARAMS.SAMPLE_HEIGHT),
       { name: "previousSize", word: PARAMS.PREVIOUS_SIZE, type: "vec2f" },
+      { name: "origin", word: PARAMS.ORIGIN, type: "vec2i" },
     ],
   },
   {

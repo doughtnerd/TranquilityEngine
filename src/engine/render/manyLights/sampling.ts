@@ -92,17 +92,17 @@ struct MlSurface {
 
 fn mlSurfaceAt(px: vec2u) -> MlSurface {
   var s: MlSurface;
-  let d = textureLoad(depthTex, vec2i(px), 0).r;
+  let d = textureLoad(depthTex, vec2i(px) + params.origin, 0).r;
   s.depth = d;
   s.sky = mlIsSky(d, params.far) || px.x >= u32(params.size.x) || px.y >= u32(params.size.y);
   if (s.sky) {
     return s;
   }
   s.position = mlPixelPosition(vec2f(px), params.jitter, d, params.size, params.projectX, params.projectY);
-  let n = textureLoad(normalTex, vec2i(px), 0).xyz;
+  let n = textureLoad(normalTex, vec2i(px) + params.origin, 0).xyz;
   s.normal = n / max(length(n), 1e-6);
   s.view = -normalize(s.position);
-  let r = textureLoad(reflectivityTex, vec2i(px), 0);
+  let r = textureLoad(reflectivityTex, vec2i(px) + params.origin, 0);
   s.f0 = r.rgb;
   s.roughness = mlRoughness(r.a);
   s.f90 = mlReflectance90(r.rgb);
@@ -150,12 +150,12 @@ fn mlAreaLightTerms(light: MlLight, s: MlSurface, minv: mat3x3f) -> vec2f {
  * (the shade pass reads a rectangle's per lobe itself, `mlAreaCookieAt`).
  */
 export const COOKIE_WGSL = /* wgsl */ `
-fn mlCookieAtlasSize() -> f32 {
-  return f32(textureDimensions(cookieAtlas).x);
+fn mlCookieAtlasSize() -> vec2f {
+  return vec2f(textureDimensions(cookieAtlas));
 }
 
-fn mlCookieRead(l: vec4f) -> vec3f {
-  return mycoCookieValue(textureSampleLevel(cookieAtlas, cookieSampler, l.xy, l.z)) * l.w;
+fn mlCookieRead(l: vec4f, word: u32) -> vec3f {
+  return mycoCookieValue(textureSampleLevel(cookieAtlas, cookieSampler, mlCookieWhole(l, word, mlCookieAtlasSize()), l.z)) * l.w;
 }
 
 fn mlLightCookie(light: MlLight, origin: vec3f, right: vec3f, up: vec3f, forward: vec3f, p: vec3f, dpx: vec3f, dpy: vec3f, coarse: bool) -> vec3f {
@@ -175,7 +175,7 @@ fn mlLightCookie(light: MlLight, origin: vec3f, right: vec3f, up: vec3f, forward
   if (coarse) {
     l = mlCookieCoarse(l, light.cookie);
   }
-  return mlCookieRead(l);
+  return mlCookieRead(l, light.cookie);
 }
 `;
 

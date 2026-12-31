@@ -256,8 +256,8 @@ fn unpackGeometry(v: vec2u) -> MlGeometry {
 
 /** Whether pixel \`q\` shows the surface \`s\`. */
 fn sameSurface(q: vec2i, s: MlSurface) -> bool {
-  let n = textureLoad(normalTex, q, 0).xyz;
-  return mlHistoryTapValid(s.depth, textureLoad(depthTex, q, 0).r, s.normal, n / max(length(n), 1e-6));
+  let n = textureLoad(normalTex, q + params.origin, 0).xyz;
+  return mlHistoryTapValid(s.depth, textureLoad(depthTex, q + params.origin, 0).r, s.normal, n / max(length(n), 1e-6));
 }
 
 fn envOf(s: MlSurface) -> vec3f {
@@ -323,8 +323,9 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   let nw = worldNormal(s.normal);
   let clip = params.previousClip * (params.inverseView * vec4f(s.position, 1.0));
   let expected = min(clip.w, ML_FARTHEST);
-  let velocity = textureLoad(velocityTex, vec2i(px), 0).xy;
-  let at = vec2f(px) + velocity * params.size;
+  // (the velocity's y is up the picture, whichever way its rows run)
+  let velocity = textureLoad(velocityTex, vec2i(px) + params.origin, 0).xy;
+  let at = vec2f(px) + velocity * vec2f(1.0, sign(params.projectY)) * params.size;
   let base = floor(at);
   let fr = at - base;
   let pw = u32(params.previousSize.x);
