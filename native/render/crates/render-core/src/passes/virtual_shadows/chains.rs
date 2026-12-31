@@ -1,0 +1,255 @@
+//! The kernels as three chains (`kernels::vsm`; `render/vsm/shadows.ts`' `encodeFrame`, `markView` and `encodeView`):
+//!
+//! | Chain | Kernels | Runs |
+//! |---|---|---|
+//! | [`marking`] | `MARK`, `MARK_FROXELS` | a view each: what its pixels, and its fog's columns, ask for |
+//! | [`pages`] | `FRAME_ENTRIES` to `FINISH` | once a frame, for all the views together |
+//! | [`min_max`] | `MIN_MAX` | once a frame, after the pages are drawn, when something made their pools |
+//!
+//! **The pages' work is the frame's, not a view's** (ruling R112). The TypeScript runs it once a camera, each camera
+//! allocating what it asked for alone; here every view has marked before, so a page two of them see is allocated, culled
+//! and drawn once, and the budgets (`pages_per_frame`, the composite pages, the pairs) are the frame's, as Unreal's are.
+//!
+//! **A tier is chains of its own names.** The page table is as long at every tier and the graph keeps a buffer by its
+//! name, its maker and its size, so under one name a table of the medium tier's pages would be the high tier's.
+
+use crate::graph::spec::{
+    Bind, Binding, ChainSpec, Create, Dispatch, Made, PassSpec, Place, Readback, Source, Start, Step,
+};
+use crate::graph::{BufferDecl, BufferRange, PassKind};
+use crate::kernels::vsm::{self, layout, TIERS};
+use crate::kernels::{Buffer, Tier};
+use crate::pipeline::keys::Pass;
+
+use super::maps::MAPS;
+use super::page_math::LOCAL_ENTRIES;
+use super::rows::{PARAM_SLOTS, TILES_MOST};
+
+pub const PARAMS: &str = "vsm.params";
+pub const MAP_ROWS: &str = "vsm.maps";
+pub const LIGHT_ROWS: &str = "vsm.lights";
+pub const PAGE_TABLE: &str = "vsm.page_table";
+pub const PROJECT: &str = "vsm.project";
+/// The textures the pages are drawn into.
+pub const POOLS: [&str; 2] = ["vsm.static_pool", "vsm.composite_pool"];
+
+/// Where a slot of `vsm.project` holds how many pages wide the two pools are (`project.ts`' `staticColumns`,
+/// `compositeColumns`): all that [`min_max`] reads of it.
+pub const POOL_COLUMNS_AT: u64 = 36 * 4;
+/// A page's texels a side.
+pub const PAGE_TEXELS: u32 = 128;
+
+const KEYS: u8 = Pass::VirtualShadows.id();
+const TIER_COUNT: usize = TIERS.len();
+/// The bytes of a view's tile masks.
+const MASKS: u64 = TILES_MOST as u64 * 4;
+
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < a.len() {
+        if a[at] != b[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
+/// `tier`'s buffer `name`; one it has not does not compile.
+const fn buffer(tier: &'static Tier, name: &str) -> &'static Buffer {
+    let mut at = 0;
+    while !same(tier.buffers[at].name, name) {
+        at += 1;
+    }
+    &tier.buffers[at]
+}
+
+const fn creates<const N: usize>(tier: &'static Tier, names: [&str; N]) -> [Create; N] {
+    let mut out = [buffer(tier, PARAMS).create([0; 2]); N];
+    let mut at = 0;
+    while at < N {
+        out[at] = buffer(tier, names[at]).create([0; 2]);
+        at += 1;
+    }
+    out
+}
+
+const fn starts<const N: usize>(tier: &'static Tier, names: [&str; N]) -> [Start<'static>; N] {
+    let mut out = [Start { name: "", words: &[] }; N];
+    let mut at = 0;
+    while at < N {
+        out[at] = Start { name: buffer(tier, names[at]).name, words: buffer(tier, names[at]).start };
+        at += 1;
+    }
+    out
+}
+
+/// A spec of one kernel, its key its place in `vsm::KERNELS` plus one.
+macro_rules! kernel {
+    ($kernel:ident, $at:literal, $dispatch:expr) => {{
+        const _: () = assert!(same(vsm::KERNELS[$at].name, vsm::$kernel.name));
+        vsm::$kernel.spec(KEYS, 1 + $at, &[Step { entry: vsm::$kernel.entry, dispatch: $dispatch }])
+    }};
+}
+
+// --- Marking ------------------------------------------------------------------------------------------------------
+
+/// `MARK`'s bindings, with a part of the tile masks a view: views that share a set of targets share its graph view.
+const MARK_BINDINGS: [Binding; vsm::MARK.bindings.len()] = {
+    let mut bindings = [vsm::MARK.bindings[0]; vsm::MARK.bindings.len()];
+    let mut at = 0;
+    while at < bindings.len() {
+        let binding = vsm::MARK.bindings[at];
+        bindings[at] = match binding.source {
+            Source::Graph(name) if same(name, "vsm.tile_masks") => {
+                Binding::new(binding.binding, binding.source, Bind::StorageReadWrite).each(MASKS, MASKS)
+            }
+            _ => binding,
+        };
+        at += 1;
+    }
+    bindings
+};
+
+/// By [`MARK`] and [`MARK_FROXELS`]. A repetition's size is its view's, in pixels, no higher than it has tiles for. The
+/// fog's columns are 8 pixels wide or more and 8 make a workgroup, so 64 pixels a workgroup reach all of them; the kernel
+/// leaves the columns past the grid's.
+const MARKING: &[PassSpec<'static>] = &[
+    PassSpec {
+        bindings: &MARK_BINDINGS,
+        ..kernel!(MARK, 3, Dispatch::Size { divisor: [layout::TILE; 2] })
+    },
+    kernel!(MARK_FROXELS, 4, Dispatch::Size { divisor: [64; 2] }),
+];
+pub const MARK: u8 = 0;
+pub const MARK_FROXELS: u8 = 1;
+
+const fn marking_creates(tier: &'static Tier) -> [Create; 5] {
+    let mut out = creates(tier, [PARAMS, MAP_ROWS, LIGHT_ROWS, "vsm.requests", "vsm.tile_masks"]);
+    // a row a slot of the parameters
+    out[4].made = Made::Rows { each: BufferDecl::new(MASKS).persistent(), rows: 0 };
+    out
+}
+
+const MARKING_CREATES: [[Create; 5]; TIER_COUNT] =
+    [marking_creates(&TIERS[0]), marking_creates(&TIERS[1]), marking_creates(&TIERS[2])];
+
+/// The tiers' marking. Its row count 0 is the slots of the parameters.
+pub fn marking(tier: usize) -> ChainSpec<'static> {
+    ChainSpec {
+        timing: super::PASS_NAME,
+        place: Place::Kind(PassKind::ManyLights),
+        creates: &MARKING_CREATES[tier],
+        uploads: &[PARAMS, MAP_ROWS, LIGHT_ROWS],
+        kernels: MARKING,
+        ..ChainSpec::new(["vsm.marking.medium", "vsm.marking.high", "vsm.marking.ultra"][tier], super::MARKING)
+    }
+}
+
+// --- The pages ----------------------------------------------------------------------------------------------------
+
+/// Workgroups over every entry of every map.
+const ENTRIES: Dispatch = Dispatch::Fixed([LOCAL_ENTRIES.div_ceil(64), MAPS as u32, 1]);
+/// Workgroups over the static pool's pages, a repetition's count 0.
+const POOL: Dispatch = Dispatch::Count { counter: 0, per_group: 64 };
+const ONE: Dispatch = Dispatch::Fixed([1, 1, 1]);
+
+/// Each kernel once. A repetition's size is the dirty boxes, by the maps.
+const PAGES: &[PassSpec<'static>] = &[
+    kernel!(FRAME_ENTRIES, 0, ENTRIES),
+    kernel!(INVALIDATE, 1, Dispatch::Size { divisor: [64, 1] }),
+    kernel!(COARSE, 2, Dispatch::Fixed([MAPS as u32, 1, 1])),
+    kernel!(RESET, 5, ONE),
+    kernel!(VIEW_ENTRIES, 6, ENTRIES),
+    kernel!(AGE_COUNT, 7, POOL),
+    kernel!(AGE_PREFIX, 8, ONE),
+    kernel!(AGE_SCATTER, 9, POOL),
+    kernel!(ARM, 10, ONE),
+    kernel!(ALLOCATE, 11, vsm::ALLOCATE.sized()),
+    kernel!(RENDER_COUNT, 12, vsm::RENDER_COUNT.sized()),
+    kernel!(RENDER_PREFIX, 13, ONE),
+    kernel!(RENDER_SCATTER, 14, vsm::RENDER_SCATTER.sized()),
+    kernel!(COMPOSE, 15, vsm::COMPOSE.sized()),
+    kernel!(CULL, 16, vsm::CULL.sized()),
+    kernel!(CULL_MOVERS, 17, vsm::CULL_MOVERS.sized()),
+    kernel!(BIN_PREFIX, 18, ONE),
+    kernel!(BIN_SCATTER, 19, vsm::BIN_SCATTER.sized()),
+    kernel!(FINISH, 20, ONE),
+];
+
+/// [`PAGES`] in the order they run: `ARM` (8) before each kernel a list sizes, whose size it writes.
+pub const PAGES_ORDER: &[u8] =
+    &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 10, 11, 12, 8, 13, 8, 14, 8, 15, 16, 8, 17, 18];
+
+/// The buffers the pages' work keeps, and those of them that do not start with zeros.
+const KEPT: [&str; 17] = [
+    PAGE_TABLE,
+    "vsm.physical",
+    "vsm.lists",
+    "vsm.dispatch",
+    "vsm.items",
+    "vsm.pages",
+    "vsm.buckets",
+    "vsm.casters",
+    "vsm.dirty",
+    "vsm.bins",
+    "vsm.flat_pairs",
+    "vsm.pairs",
+    "vsm.draw_args",
+    "vsm.quad_args",
+    "vsm.counters",
+    "vsm.map_work",
+    "vsm.mover_ids",
+];
+const STARTED: [&str; 4] = [PAGE_TABLE, "vsm.physical", "vsm.lists", "vsm.pages"];
+
+const PAGES_CREATES: [[Create; 17]; TIER_COUNT] =
+    [creates(&TIERS[0], KEPT), creates(&TIERS[1], KEPT), creates(&TIERS[2], KEPT)];
+const PAGES_STARTS: [[Start<'static>; 4]; TIER_COUNT] =
+    [starts(&TIERS[0], STARTED), starts(&TIERS[1], STARTED), starts(&TIERS[2], STARTED)];
+
+/// The bytes of the counters.
+pub const COUNTERS_BYTES: usize = layout::counters::WORDS as usize * 4;
+const COUNTERS: Readback =
+    Readback { name: "vsm.counters", range: BufferRange { offset: 0, size: COUNTERS_BYTES as u64 }, in_flight: 3 };
+
+/// The tiers' pages, frame entries to finish.
+pub fn pages(tier: usize) -> ChainSpec<'static> {
+    ChainSpec {
+        timing: super::PASS_NAME,
+        place: Place::Kind(PassKind::ManyLights),
+        creates: &PAGES_CREATES[tier],
+        starts: &PAGES_STARTS[tier],
+        kernels: PAGES,
+        readbacks: &[COUNTERS],
+        ..ChainSpec::new(["vsm.pages.medium", "vsm.pages.high", "vsm.pages.ultra"][tier], super::PAGES)
+    }
+}
+
+// --- What the drawn pages are read through ------------------------------------------------------------------------
+
+const MIN_MAX: &[PassSpec<'static>] = &[kernel!(MIN_MAX, 24, Dispatch::Size { divisor: [1, 1] })];
+const BOUNDS: [&str; 3] = [PROJECT, "vsm.static_min_max", "vsm.composite_min_max"];
+const MIN_MAX_CREATES: [[Create; 3]; TIER_COUNT] =
+    [creates(&TIERS[0], BOUNDS), creates(&TIERS[1], BOUNDS), creates(&TIERS[2], BOUNDS)];
+
+/// The tiers' depth bounds of the pages drawn this frame, a mip chain a page, which the shadow rays skip by. Its
+/// repetition's size: the most pages either list holds, by the two lists.
+pub fn min_max(tier: usize) -> ChainSpec<'static> {
+    ChainSpec {
+        timing: super::PASS_NAME,
+        place: Place::Kind(PassKind::ManyLights),
+        creates: &MIN_MAX_CREATES[tier],
+        uploads: &[PROJECT],
+        kernels: MIN_MAX,
+        ..ChainSpec::new(["vsm.min_max.medium", "vsm.min_max.high", "vsm.min_max.ultra"][tier], super::MIN_MAX)
+    }
+}
+
+/// The most slots and kernels a frame of the chains runs.
+pub const REPEATS: usize = PARAM_SLOTS;
+pub const RUNS: usize = PAGES_ORDER.len();

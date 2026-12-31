@@ -7,7 +7,7 @@ pub const SIDE_MOST: u32 = 2048;
 /// The nearest the slices start, metres: a camera's near plane is often closer, and thin slices there would be wasted.
 const START_LEAST: f64 = 0.1;
 /// The slices from one depth to twice it.
-const SLICES_A_DOUBLING: f64 = 32.0;
+pub const SLICES_A_DOUBLING: f64 = 32.0;
 /// The frames the places a froxel is read at go round in.
 const TURNS: u32 = 8;
 

@@ -24,7 +24,7 @@
 //!
 //! **The key** (`keys::Pass::VolumetricFog`'s range): `local = generation << 2 | which`.
 
-mod grid;
+pub(in crate::passes) mod grid;
 mod look;
 mod media;
 mod particles;

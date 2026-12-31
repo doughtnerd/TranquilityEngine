@@ -110,6 +110,7 @@ mod shader_key;
 mod shadows;
 mod sources;
 mod tonemap;
+mod virtual_shadows;
 
 use render_abi::Status;
 use render_device::{

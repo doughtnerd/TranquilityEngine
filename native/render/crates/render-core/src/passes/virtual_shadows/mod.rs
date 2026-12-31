@@ -1,0 +1,451 @@
+//! The virtual shadow maps' pages (ADR 0782; CM4, task D8b2; `render/vsm/`): which pages of the sun's levels and of the
+//! local lights' maps the picture reads, which of them hold a drawing that still counts, and which are drawn this frame.
+//! The kernels are generated ([`crate::kernels::vsm`]); this is their schedule.
+//!
+//! | File | What it holds |
+//! |---|---|
+//! | `page_math.rs` | the rules of levels, windows and frustums |
+//! | `maps.rs` | the map rows: the sun's levels, the local lights' maps |
+//! | `locals.rs` | the local lights: their maps, where a view sees them, a view's sixteen slots |
+//! | `pressure.rs` | the bias a full pool adds |
+//! | `rows.rs` | the parameters, the light rows, the tier |
+//! | `schedule.rs` | a frame of all of it |
+//! | `froxels.rs` | the volumetric fog's columns |
+//! | `chains.rs` | the kernels as three chains |
+//!
+//! # A frame
+//!
+//! With `tier_flags::VIRTUAL_SHADOWS`, a record `VirtualShadows` and a view that has a geometry pass, after the geometry
+//! pass:
+//!
+//! 1. **marking** (uploads the rows and the parameters): each of the first [`rows::VIEWS`] views asks for the pages its
+//!    pixels read, by the depth the geometry pass left;
+//! 2. **pages**: gives the pages asked for a place in the pool, lists those to draw and the casters in each, and reads
+//!    the counters back, whose failures raise the bias some frames later;
+//! 3. *the page raster, of task D8b3, draws them into `vsm.static_pool` and `vsm.composite_pool`*;
+//! 4. **bounds**: when something made the two pools, the depth bounds of what was drawn.
+//!
+//! **No light reads any of it yet.** The lights keep their cascades and their local maps until the raster is there.
+//!
+//! A probe's face is no such view: it marks nothing, and what lights it reads is task D8b3's to say.
+//!
+//! # What starts again
+//!
+//! The page table is one the graph keeps. When it is new (the first frame, another device, another tier, a frame that did
+//! not ask) the kernels find it empty and [`schedule::Schedule::reset`] forgets what it was of.
+//!
+//! # A device that lacks something
+//!
+//! The kernels need what every WebGPU device has. A device with less runs none of them, and the error ring names the
+//! kernel and what it needs (ruling R171).
+//!
+//! # What task D8b3 takes over
+//!
+//! - **The casters** ([`rows::Casters`], [`VirtualShadows::casters`]): it writes `vsm.casters`, `vsm.bins`,
+//!   `vsm.mover_ids` and `vsm.dirty`, which [`chains::pages`] makes, as uploads of that chain, and says how many of each.
+//!   **A dirty caster** is a row of `vsm.dirty`, a box in the space of the render origin: `dirty_kind::STILL` for a still
+//!   caster that came, went or changed, where it was and where it is, whose pages are drawn again; `dirty_kind::MOVER`
+//!   for one that moves, whose pages are composed again over the still ones.
+//! - **The raster**, declared between [`chains::pages`] and [`chains::min_max`] in [`Kind::setup`]: it clears the pages
+//!   of the list `RENDER` and copies those of `COMPOSE` (`vsm.items`, `vsm.quad_args`), then draws `vsm.pairs` by
+//!   `vsm.draw_args`. How fine a page is, is its map's `TEXEL` (`item.MAP` names the row).
+//! - **The masks** (`PROJECT`), after the bounds. A view's tile masks are at `(1 + view) * 2 MB` of `vsm.tile_masks`,
+//!   and its rows run from the top, so its y ray is `rows::ViewWords`'.
+
+mod chains;
+mod froxels;
+mod locals;
+mod maps;
+mod page_math;
+mod pressure;
+mod rows;
+mod schedule;
+#[cfg(test)]
+mod vectors;
+#[cfg(test)]
+mod what_moves;
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use render_abi::tables::{light_flags, light_kind, pass_name, shadow_filter, tier_flags};
+use render_abi::{Capacities, Light as LightTable, View as ViewTable, VirtualShadows as Record};
+use render_device::{ComputePipelineDesc, Device, ShaderId};
+
+use super::kinds::screen_pass::{geometry_views, size_of, view_of, Lens, Seen};
+use super::kinds::{key, Kind, Run, Setup};
+use super::scene::{bytes_of, fill, own_targets, room};
+use super::CoreFrame;
+use crate::gpu::Label;
+use crate::graph::spec::{ChainArgs, ChainRoom, ChainRun, ChainSpec, Link, Repeat, ROWS};
+use crate::graph::{GraphState, Size};
+use crate::pipeline::keys::Pass;
+use crate::{FrameContext, Status};
+
+use chains::{MARK, MARK_FROXELS, PAGES_ORDER};
+use locals::{InLine, Light, RANGE_MOST};
+use maps::MAPS;
+use page_math::Pose;
+use rows::{tiles, Casters, Settings, LIGHT, LIGHT_ROWS, PARAM_SLOTS, VIEWS};
+use schedule::{Input, Schedule, View};
+
+const MARKING: &str = "virtualShadows/compute/marking";
+const PAGES: &str = "virtualShadows/compute/pages";
+const MIN_MAX: &str = "virtualShadows/compute/minMax";
+
+/// The name its passes' times are reported under. (The next id: the layout's next revision gives it its constant.)
+const PASS_NAME: u32 = pass_name::CONTACT_SHADOWS + 2;
+
+/// The softness a light's radius counts as it is at (`lightRules.ts`' `PHYSICAL_SOFTNESS`).
+const PHYSICAL_SOFTNESS: f64 = 0.3;
+
+/// The virtual shadow maps.
+#[derive(Debug, Default)]
+pub struct VirtualShadows {
+    marking: ChainRun,
+    pages: ChainRun,
+    bounds: ChainRun,
+    /// This frame's tier; none in a frame that has no maps.
+    settings: Option<Settings>,
+    schedule: Schedule,
+    views: Vec<View>,
+    lights: Vec<Light>,
+    /// What the frame's casters are: none, until task D8b3 feeds them.
+    casters: Casters,
+    /// Whether the pages' work ran in the frame before.
+    ran_before: bool,
+    /// What `vsm.maps` and `vsm.lights` hold.
+    sent_maps: Vec<u32>,
+    sent_lights: Vec<u32>,
+}
+
+/// What a frame that has the maps asks for.
+fn asked(frame: &FrameContext) -> Option<Settings> {
+    if frame.settings.tier_flags & tier_flags::VIRTUAL_SHADOWS == 0 {
+        return None;
+    }
+    Settings::of(&frame.records.one::<Record>()?)
+}
+
+/// The chain each run is of, of `tier`.
+fn all(tier: usize) -> [ChainSpec<'static>; 3] {
+    [chains::marking(tier), chains::pages(tier), chains::min_max(tier)]
+}
+
+impl VirtualShadows {
+    /// The module of the core frame its passes are declared before.
+    const BEFORE: Pass = Pass::Colour;
+
+    fn runs(&mut self) -> [&mut ChainRun; 3] {
+        [&mut self.marking, &mut self.pages, &mut self.bounds]
+    }
+
+    /// The first views the geometry pass draws, and the graph view and the size each marks with.
+    fn see(&mut self, setup: &Setup<'_>, repeats: &mut [Repeat; PARAM_SLOTS]) {
+        let (frame, graph) = (setup.frame, &*setup.graph);
+        let targets = own_targets(frame, graph.surface_size());
+        self.views.clear();
+        geometry_views(frame, graph, &targets, |seen: Seen| {
+            let place = self.views.len();
+            if place == VIEWS || seen.rect[2] == 0 || seen.rect[3] == 0 {
+                return;
+            }
+            // (a probe's face asks for no pages: it would centre the levels on the probe, or take a camera's place)
+            if targets.is_face(seen.set) {
+                return;
+            }
+            let [_, _, width, height] = seen.rect;
+            repeats[1 + place] = Repeat {
+                view: view_of(seen.set),
+                size: [width, height.min(tiles([width, height])[1] * crate::kernels::vsm::layout::TILE)],
+                ..Repeat::ONCE
+            };
+            let lens = Lens::of(frame, seen.view);
+            let table = frame.scene.views();
+            // SAFETY: read between the plan that published the table and the frame's last pass; nothing writes it.
+            let (id, scale, view_projection) = unsafe {
+                (
+                    table.column(ViewTable::view_id)[seen.view],
+                    table.column(ViewTable::dr_scale)[seen.view],
+                    table.column(ViewTable::view_projection)[seen.view],
+                )
+            };
+            let scale = if scale > 0.0 { scale } else { 1.0 };
+            self.views.push(View {
+                id,
+                lens,
+                view_projection,
+                rect: seen.rect,
+                targets: match size_of(&targets, seen.set) {
+                    Size::Fixed { width, height } => [width, height],
+                    _ => graph.surface_size(),
+                },
+                height: height as f32 / scale,
+                froxels: froxels::of(&frame.settings, &lens, [width, height]),
+            });
+        });
+    }
+
+    /// Declares the marking and the pages of the views seen, and the bounds where there are pools to read.
+    fn declare(&mut self, setup: &mut Setup<'_>, settings: &Settings, repeats: &[Repeat; PARAM_SLOTS]) {
+        let [marking, pages, bounds] = all(settings.tier);
+        let views = self.views.len();
+        let caps = setup.caps;
+        let lacks = |chain: &ChainSpec<'_>| chain.kernels.iter().any(|kernel| kernel.check_on(&caps).is_err());
+        // a device that lacks what one of them needs runs neither: the one that needs it says so
+        let [no_marking, no_pages] = [lacks(&marking), lacks(&pages)];
+
+        let mut links = [Link { kernels: &[], repeat: 0 }; VIEWS];
+        for (place, (link, view)) in links.iter_mut().zip(&self.views).enumerate() {
+            let kernels: &'static [u8] = if view.froxels.is_some() { &[MARK, MARK_FROXELS] } else { &[MARK] };
+            *link = Link { kernels, repeat: 1 + place as u16 };
+        }
+        let mut rows = [0; ROWS];
+        rows[0] = 1 + views as u64;
+        let none = ChainArgs { repeats: &[], links: &[], views: &[], rows, given: &[], textures: &[] };
+        if no_pages && !no_marking {
+            self.marking.idle();
+        } else {
+            let args = ChainArgs { repeats: &repeats[..1 + views], links: &links[..views], ..none };
+            // (what it refuses it says itself, in its pass)
+            let _ = self.marking.setup(&marking, setup, &args);
+        }
+        if no_marking {
+            self.pages.idle();
+        } else {
+            let frame = Repeat {
+                counts: [u32::from(settings.record.static_pages), 0, 0, 0],
+                size: [self.casters.dirty, if self.casters.dirty == 0 { 0 } else { MAPS as u32 }],
+                ..Repeat::ONCE
+            };
+            let links = [Link { kernels: PAGES_ORDER, repeat: 0 }];
+            let _ = self.pages.setup(&pages, setup, &ChainArgs { repeats: &[frame], links: &links, ..none });
+        }
+        if no_marking || no_pages || !chains::POOLS.iter().all(|pool| setup.graph.created(pool)) {
+            self.bounds.idle();
+        } else {
+            let most = settings.record.pages_per_frame.max(settings.record.composite_pages);
+            let lists = Repeat { size: [most.into(), 2], ..Repeat::ONCE };
+            let links = [Link { kernels: &[0], repeat: 0 }];
+            let _ = self.bounds.setup(&bounds, setup, &ChainArgs { repeats: &[lists], links: &links, ..none });
+        }
+    }
+
+    /// Reads the frame's lights: the sun's way when it casts shadows, and the shadowed spot and point lights.
+    fn light(&mut self, frame: &FrameContext) -> Option<[f32; 3]> {
+        self.lights.clear();
+        let table = frame.scene.lights();
+        let rows = (frame.scene.rows(LightTable::DESC.id) as usize).min(table.capacity() as usize);
+        // SAFETY: read between the plan that published the table and the frame's last pass; nothing writes it.
+        let (flags, kind, layers, position, direction, angles, size, filter, params) = unsafe {
+            (
+                table.column(LightTable::flags),
+                table.column(LightTable::kind),
+                table.column(LightTable::layer_mask),
+                table.column(LightTable::position_range),
+                table.column(LightTable::direction),
+                table.column(LightTable::spot_angles),
+                table.column(LightTable::source_size),
+                table.column(LightTable::shadow_filter),
+                table.column(LightTable::shadow_params),
+            )
+        };
+        const ON: u16 = light_flags::LIVE | light_flags::ENABLED | light_flags::CASTS_SHADOWS;
+        let casts = |row: usize| flags[row] & ON == ON && layers[row] != 0;
+        let soft = frame.settings.tier_flags & tier_flags::SOFT_SHADOWS != 0;
+        for row in 1..rows {
+            let point = kind[row] == light_kind::POINT;
+            if !(point || kind[row] == light_kind::SPOT) || !casts(row) || self.lights.len() == self.lights.capacity() {
+                continue;
+            }
+            let [x, y, z, range] = position[row].map(f64::from);
+            let [_, normal_bias, softness, _] = params[row];
+            let radius = if soft && filter[row] == shadow_filter::PCSS {
+                f64::from(size[row]) * f64::from(softness).clamp(0.0, 1.0) / PHYSICAL_SOFTNESS
+            } else {
+                0.0
+            };
+            let [dx, dy, dz, _] = direction[row].map(f64::from);
+            self.lights.push(Light {
+                id: row as u32,
+                point,
+                pose: Pose {
+                    position: [x, y, z],
+                    direction: [dx, dy, dz],
+                    angle: f64::from(angles[row][0]),
+                    // 0: no limit
+                    range: if range > 0.0 { range.min(RANGE_MOST) } else { RANGE_MOST },
+                },
+                softness: radius as f32,
+                normal_bias,
+                // while no light's samples are of many lights (task D8c2)
+                in_line: InLine::Auto,
+                sampled: false,
+            });
+        }
+        let sun = frame.lights.main as usize;
+        let [x, y, z, _] = *direction.get(sun).filter(|_| sun != 0 && sun < rows && casts(sun))?;
+        Some([x, y, z])
+    }
+
+    /// Works out the frame's rows and sends what changed of them, with the parameters.
+    fn prepare<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>, settings: &Settings) -> Status {
+        let [marking, pages, _] = all(settings.tier);
+        let number = frame.frame.settings.frame;
+        let schedule = &mut self.schedule;
+        self.pages.answers(&pages, frame.device, |_, frame, bytes| {
+            let mut words = [0; chains::COUNTERS_BYTES / 4];
+            for (word, bytes) in words.iter_mut().zip(bytes.as_chunks::<4>().0) {
+                *word = u32::from_le_bytes(*bytes);
+            }
+            schedule.counted(frame, &words);
+        });
+        let new = self.pages.is_new(frame.graph, chains::PAGE_TABLE, 0);
+        if new {
+            self.schedule.reset(settings, number);
+        }
+        let sun = self.light(frame.frame);
+        self.schedule.update(&Input {
+            settings,
+            sun,
+            lights: &self.lights,
+            views: &self.views,
+            origin: frame.frame.settings.render_origin,
+            shadow_distance: f64::from(frame.frame.settings.shadow_distance),
+            casters: &self.casters,
+            missed: !new && !self.ran_before,
+        });
+        let params = bytes_of(self.schedule.param_words(self.views.len()));
+        let mut status = self.marking.write(&marking, frame, chains::PARAMS, 0, params);
+        for (name, words, sent) in [
+            (chains::MAP_ROWS, self.schedule.map_words(), &mut self.sent_maps),
+            (chains::LIGHT_ROWS, self.schedule.light_words(), &mut self.sent_lights),
+        ] {
+            if self.marking.is_new(frame.graph, name, 0) {
+                sent.fill(0);
+            }
+            let differs = |(now, was): (&u32, &u32)| now != was;
+            let Some(first) = words.iter().zip(&*sent).position(differs) else {
+                continue;
+            };
+            let end = words.iter().zip(&*sent).rposition(differs).map_or(first, |last| last + 1);
+            let bytes = bytes_of(&words[first..end]);
+            let wrote = self.marking.write(&marking, frame, name, first as u64 * 4, bytes);
+            if wrote == Status::Ok {
+                sent[first..end].copy_from_slice(&words[first..end]);
+            } else {
+                status = wrote;
+            }
+        }
+        status
+    }
+
+    fn perform<D: Device>(&mut self, run: &Run<'_>, frame: &mut CoreFrame<'_, D>) -> Status {
+        let Some(settings) = self.settings else {
+            return Status::Ok;
+        };
+        let marks = run.has(self.marking.pass()) && frame.graph.targets(self.marking.pass()).is_some();
+        if marks && self.marking.refusal().is_none() {
+            let status = self.prepare(frame, &settings);
+            if status != Status::Ok {
+                return status;
+            }
+        }
+        let chains = all(settings.tier);
+        if run.has(self.bounds.pass()) && self.bounds.is_new(frame.graph, chains::PROJECT, 0) {
+            let record = &settings.record;
+            let columns = [record.static_pool_width, record.composite_pool_width];
+            let columns = columns.map(|width| u32::from(width) / chains::PAGE_TEXELS);
+            let status = self.bounds.write(&chains[2], frame, chains::PROJECT, chains::POOL_COLUMNS_AT, bytes_of(&columns));
+            if status != Status::Ok {
+                return status;
+            }
+        }
+        for (chain, own) in chains.iter().zip(self.runs()) {
+            let status = own.execute(chain, run, frame);
+            if status != Status::Ok {
+                return status;
+            }
+        }
+        Status::Ok
+    }
+}
+
+impl Kind for VirtualShadows {
+    const NAME: &'static str = Pass::VirtualShadows.name();
+    const KEY: u8 = key::VIRTUAL_SHADOWS;
+    const PASS_NAME: u32 = PASS_NAME;
+    const KEYS: Option<u8> = Some(Pass::VirtualShadows.id());
+
+    fn reserve(&mut self, capacities: &Capacities) -> bool {
+        let lights = capacities.lights as usize;
+        let most = ChainRoom { repeats: chains::REPEATS, runs: chains::RUNS, views: 0 };
+        // (the tiers' chains have the same kernels and make as much)
+        let reserved = all(0)
+            .iter()
+            .zip(self.runs())
+            .all(|(chain, own)| own.reserve(chain, &most, chains::COUNTERS_BYTES));
+        reserved
+            && self.schedule.reserve(lights)
+            && room(&mut self.views, VIEWS)
+            && room(&mut self.lights, lights)
+            && fill(&mut self.sent_maps, MAPS * maps::ROW, 0)
+            && fill(&mut self.sent_lights, LIGHT_ROWS * LIGHT, 0)
+    }
+
+    fn passes_wanted(&self, before: Pass, _graph: &GraphState, frame: &FrameContext) -> usize {
+        if before != Self::BEFORE || asked(frame).is_none() {
+            return 0;
+        }
+        all(0).iter().map(ChainSpec::passes).sum()
+    }
+
+    fn setup(&mut self, before: Pass, setup: &mut Setup<'_>) {
+        if before != Self::BEFORE {
+            return;
+        }
+        self.ran_before = self.pages.ran();
+        self.settings = asked(setup.frame);
+        let mut repeats = [Repeat::ONCE; PARAM_SLOTS];
+        if self.settings.is_some() {
+            self.see(setup, &mut repeats);
+            self.settings = self.settings.filter(|_| !self.views.is_empty());
+        }
+        match self.settings {
+            Some(settings) => self.declare(setup, &settings, &repeats),
+            None => self.runs().into_iter().for_each(ChainRun::idle),
+        }
+    }
+
+    fn execute<D: Device>(&mut self, run: &Run<'_>, frame: &mut CoreFrame<'_, D>) -> Status {
+        self.perform(run, frame)
+    }
+
+    fn pipeline_module_key(&self, key: u32) -> u64 {
+        all(0).iter().find_map(|chain| chain.module_key(key)).unwrap_or(0)
+    }
+
+    fn pipeline_module_text(&self, key: u32, text: &mut String) -> bool {
+        all(0).iter().any(|chain| chain.module_text(key, text))
+    }
+
+    fn pipeline_label(&self, key: u32) -> Label<'_> {
+        let label = all(0).iter().find_map(|chain| chain.label_of(key));
+        label.unwrap_or_else(|| Label::new(Self::NAME, "pipeline", "none"))
+    }
+
+    fn pipeline_is_compute(&self, key: u32) -> bool {
+        all(0).iter().any(|chain| chain.is_compute(key))
+    }
+
+    fn pipeline_describe_compute<R>(
+        &self,
+        key: u32,
+        shader: ShaderId,
+        make: impl FnOnce(&ComputePipelineDesc<'_>) -> R,
+    ) -> Option<R> {
+        let chains = all(0);
+        let at = chains.iter().position(|chain| chain.is_compute(key))?;
+        [&self.marking, &self.pages, &self.bounds][at].describe_compute(&chains[at], key, shader, make)
+    }
+}

@@ -47,9 +47,9 @@ const TO_COME: [Module; 7] = [
     module(2, |frame| frame.settings.fog_mode != 0),
     // D13c, the planar mirrors: one a frame, its geometry and its light in a target set of its own, its copy
     module(4, |frame| frame.scene.rows(Probe::DESC.id) != 0),
-    // D8b2 and D8b3, the virtual shadow maps. A frame: the casters' rows and what moved, the pools' first clear. A view:
-    // the marks, their sort to the cull, the clusters' pairs, the two pools, the masks
-    views(2, 6, |frame| frame.records.has::<VirtualShadows>()),
+    // D8b3, the virtual shadow maps' pictures (the pages' own passes are the kind's, `passes/virtual_shadows`). A frame:
+    // the casters' rows and what moved, the pools' first clear. A view: the clusters' pairs, the two pools, the masks
+    views(2, 4, |frame| frame.records.has::<VirtualShadows>()),
     // D8c2, many lights, a view: a pass for each list of the kernels' order at most (the lists and the choice are
     // before the virtual maps' pages, the tracing after)
     views(0, kernels::lights::ORDER.len(), |frame| frame.settings.many_lights != 0),

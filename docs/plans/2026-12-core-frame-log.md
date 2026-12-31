@@ -2763,3 +2763,12 @@ their own entries above.
   - The batch: every crate's tests passed, in two parts (the first run compiled for 24 minutes beside five agents and met its limit);
     Vitest 1,887, two of them alone after a timeout under that load. The two tests that validate all 9,504 shader variants now
     walk them once each, not twice and four times: a fifth of the time, the same checks.
+- **CM4 D8b2 merged (2026-12-31): the virtual shadow maps' pages.** The sun's 14 levels, 96 local maps, each view's 16 slots, the
+  pool's pressure and the page schedule in Rust, held by 124 frames of vectors the TypeScript wrote; three chains (marking a view,
+  pages once a frame, bounds). Range 22, pass name 95. **No light reads a page and the host's record is not registered:** D8b3a
+  draws them, D8b3b reads them.
+  - A steady frame: two passes, 24 dispatches, 1,024 bytes sent, nothing allocated. Buffers 31.5 MB on High, the pools not counted.
+  - Differs from Babylon: one pages run for all views; 524,288 tiles a view (Babylon's 65,536 leave the lower part of a 4K view
+    unmarked, R107); the CPU clears no counter.
+  - **At the merge:** a probe's face marks nothing and takes no camera's place (a test); the fog's columns are D12a's own grid.
+  - The batch: cargo 2,258 passed, 0 failed, 3 ignored; node 561; Vitest 1,891, one pinned count of key ranges put right.
