@@ -450,13 +450,18 @@ describe("a mirror that keeps its picture (task D13c)", () => {
   it("has a load wait until it is as it is kept", async () => {
     camera();
     GameObject.create("box").addBehavior(MeshRenderer, { mesh: "builtin:cube" } as never);
-    plate(0, 4, { refresh: "onEnable" });
+    const { of } = plate(0, 4, { refresh: "onDemand" });
     let ready = false;
     surface.sync(world);
     surface.render(world);
     void surface.loadReadiness(world, () => {}, Date.now() + 20_000).then(() => (ready = true));
-    let frames = 0;
-    for (; !ready && frames < 500; frames++) await frame();
+    // asked for again and again, it is never the one that is kept
+    for (let i = 0; i < 100; i++) {
+      of.capture();
+      await frame();
+    }
+    expect(ready).toBe(false);
+    for (let i = 0; !ready && i < 500; i++) await frame();
     expect(ready).toBe(true);
     expect((await draw(5)).flat()).toEqual([]);
   });
