@@ -29,9 +29,9 @@ import {
   MESH_FIELD,
   SHADING_MODEL_UNLIT,
   TERRAIN,
-  type RowTableId,
 } from "../abi";
 import type { CoreHost, FrameInputs } from "../CoreHost";
+import type { RowTableId } from "../CoreMemory";
 import { HANDLE_INDEX_MASK, type MaterialSurface } from "../MeshWriter";
 import { CoreSurface } from "./CoreSurface";
 import { distanceFieldRows, fieldRowsOf, type FieldRows } from "./distanceFieldRows";
