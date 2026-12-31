@@ -107,8 +107,8 @@ impl Scene {
         self.device.poll();
         self.gpu.context.texture_answers(&mut self.device, &mut Results::default());
         let inputs = EnvironmentInputs::of(&self.settings);
-        prepare(&mut self.environment, &inputs, &mut self.gpu.context, &mut self.device);
-        let light = lit(self.environment.sky(&inputs), self.environment.of_map());
+        prepare(&mut self.environment, &inputs, None, &mut self.gpu.context, &mut self.device);
+        let light = lit(self.environment.sky(&inputs), self.environment.of_map().is_some());
         self.gpu.context.collect(&mut self.device, gpu::KEEP_FRAMES);
         light
     }
@@ -334,7 +334,7 @@ fn a_steady_frame_draws_makes_and_allocates_nothing() {
         let inputs = EnvironmentInputs::of(&scene.settings);
         let before = ALLOCATIONS.with(Cell::get);
         for _ in 0..4 {
-            prepare(&mut scene.environment, &inputs, &mut scene.gpu.context, &mut scene.device);
+            prepare(&mut scene.environment, &inputs, None, &mut scene.gpu.context, &mut scene.device);
             assert!(scene.environment.sky(&inputs).is_some());
         }
         assert_eq!(ALLOCATIONS.with(Cell::get) - before, 0, "map: {map}");

@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x7ec48c17u
+#define RENDER_ABI_VERSION 0x6e6997dfu
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -696,6 +696,21 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 
 /** Revision 15. The contact shadows' march (`core / contactShadows`). */
 #define RENDER_PASS_NAME_CONTACT_SHADOWS 93u
+
+/** Revision 15. The volumetric fog's froxels (`core / volumetricFog`). */
+#define RENDER_PASS_NAME_VOLUMETRIC_FOG 94u
+
+/** Revision 15. The virtual shadow maps (`core / virtualShadows`). */
+#define RENDER_PASS_NAME_VIRTUAL_SHADOWS 95u
+
+/** Revision 15. The fog over the opaque surfaces and the sky (`core / fogOver`). */
+#define RENDER_PASS_NAME_FOG 96u
+
+/** Revision 15. The sky, its tables and its bake (`core / sky`). */
+#define RENDER_PASS_NAME_SKY 97u
+
+/** Revision 15. The volumetric clouds: noise, march and shadow (`core / clouds`). */
+#define RENDER_PASS_NAME_CLOUDS 98u
 
 /** Revision 11. `Material.shading_model`: the built-in surface. */
 #define RENDER_SHADING_MODEL_DEFAULT 0u
@@ -1852,7 +1867,7 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_OPCODE 0x2001u
 #define RENDER_FRAME_SETTINGS_VERSION 1u
 #define RENDER_FRAME_SETTINGS_STRIDE 520u
-#define RENDER_FRAME_SETTINGS_FIELD_COUNT 65u
+#define RENDER_FRAME_SETTINGS_FIELD_COUNT 66u
 #define RENDER_FRAME_SETTINGS_FRAME_OFFSET 4u
 #define RENDER_FRAME_SETTINGS_FRAME_SIZE 4u
 #define RENDER_FRAME_SETTINGS_FRAME_LANES 1u
@@ -1970,9 +1985,13 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_FOG_ALBEDO_LANES 4u
 #define RENDER_FRAME_SETTINGS_FOG_ALBEDO_TYPE RENDER_SCALAR_F32
 #define RENDER_FRAME_SETTINGS_FOG_WIND_OFFSET 192u
-#define RENDER_FRAME_SETTINGS_FOG_WIND_SIZE 16u
-#define RENDER_FRAME_SETTINGS_FOG_WIND_LANES 4u
+#define RENDER_FRAME_SETTINGS_FOG_WIND_SIZE 12u
+#define RENDER_FRAME_SETTINGS_FOG_WIND_LANES 3u
 #define RENDER_FRAME_SETTINGS_FOG_WIND_TYPE RENDER_SCALAR_F32
+#define RENDER_FRAME_SETTINGS_FOG_GRID_OFFSET 204u
+#define RENDER_FRAME_SETTINGS_FOG_GRID_SIZE 4u
+#define RENDER_FRAME_SETTINGS_FOG_GRID_LANES 1u
+#define RENDER_FRAME_SETTINGS_FOG_GRID_TYPE RENDER_SCALAR_F32
 #define RENDER_FRAME_SETTINGS_ENVIRONMENT_OFFSET 208u
 #define RENDER_FRAME_SETTINGS_ENVIRONMENT_SIZE 16u
 #define RENDER_FRAME_SETTINGS_ENVIRONMENT_LANES 4u
@@ -2206,8 +2225,13 @@ typedef struct RenderFrameSettings {
     float volumetric_fog[4];
     /** Revision 6. Volumetric fog's albedo (rgb, 0 to 1); w: its noise's patch size in metres. */
     float fog_albedo[4];
-    /** Revision 6. How volumetric fog's noise drifts: x, y, z in metres a second; w unused. */
-    float fog_wind[4];
+    /** Revision 6. How volumetric fog's noise drifts: x, y, z in metres a second. */
+    float fog_wind[3];
+    /**
+     * Revision 15 (it was `fog_wind`'s unused w). The grid the quality tier gives volumetric fog
+     * (`Graphics.tier.volumetricFog`): 1 low, 2 medium, 3 high; 0: none. Read with `fog_flags::VOLUMETRIC`.
+     */
+    float fog_grid;
     /**
      * Revision 6. The environment: its light's intensity, the skybox's intensity, the skybox's blur (0 to 1),
      * and its rotation about +Y in radians.

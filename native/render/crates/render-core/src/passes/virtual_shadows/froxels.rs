@@ -13,7 +13,7 @@ pub fn of(settings: &FrameSettings, lens: &Lens, size: [u32; 2]) -> Option<Froxe
     if settings.fog_flags & fog_flags::VOLUMETRIC == 0 {
         return None;
     }
-    let fit = grid::fit(core::iter::once(size), grid::quality(settings.fog_wind[3]));
+    let fit = grid::fit(core::iter::once(size), grid::quality(settings.fog_grid));
     let grid::Grid { size, .. } = grid::Grid::of(size, fit, 0);
     let [start, _, end] = grid::slicing(size[2], lens.near, lens.far, settings.volumetric_fog[0]);
     Some(Froxels { size, ends: [start, end], doubling: grid::SLICES_A_DOUBLING as f32 })

@@ -8,7 +8,7 @@
  * origin. A World without one has no fog in its settings, and its volumes stay: they are fog of their own.
  *
  * - **`FOG_FLAGS.VOLUMETRIC`** is that volumetric fog runs: the Fog asks for it and the tier has a grid for it. The
- *   tier's grid is in the wind's fourth number, which the layout leaves unused: 1 low, 2 medium, 3 high.
+ *   tier's grid is `fogGrid`: 1 low, 2 medium, 3 high.
  * - **`fog_light`** w is one less the share of the analytic fog that the World's IndoorFog zones leave the main camera
  *   (`indoorFog.ts`; the enabled camera with the least depth). Its rgb stays 0: the light that reaches a `lit` fog is
  *   what the core's lighting has (the suns, the ambient light, the environment), and the host has no environment's
@@ -95,7 +95,7 @@ class FogRows implements RowWriter {
 
   /** The frame's settings of `fog`. */
   private settle(world: World, fog: Fog, settings: FrameInputs): void {
-    const v = this.values, { color, distance, height, volumetric, albedo, wind, light } = FOG_VALUE;
+    const v = this.values, { color, distance, height, volumetric, albedo, wind, grid: tier, light } = FOG_VALUE;
     const grid = fog.volumetric ? GRIDS[Graphics.tier.volumetricFog] : 0;
     v[color] = finite(fog.color.r);
     v[color + 1] = finite(fog.color.g);
@@ -118,7 +118,7 @@ class FogRows implements RowWriter {
     v[wind] = finite(fog.wind.x);
     v[wind + 1] = finite(fog.wind.y);
     v[wind + 2] = finite(fog.wind.z);
-    v[wind + 3] = grid;
+    v[tier] = grid;
     v[light + 3] = this.kept(world);
     settings.fog = v;
     settings.fogMode = MODES[fog.mode] ?? FOG_MODE_LINEAR;

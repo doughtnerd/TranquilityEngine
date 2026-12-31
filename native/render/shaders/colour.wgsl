@@ -77,6 +77,7 @@
 #include <lighting/local_shadows>
 #include <lighting/area>
 #include <lighting/cookies>
+#include <lighting/clouds>
 #include <lighting/lights>
 #include <lighting/ibl>
 #include <lighting/captures>
@@ -193,8 +194,7 @@ fn colour(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
 #endif
     p.frag = in.position;
     // `getBRDFLookup(NdotV, roughness)` (pbrBlockGeometryInfo 6), the perceptual roughness (pbrBlockReflectivity 156).
-    // One level, so the explicit level is the implicit one's value.
-    let brdf = textureSampleLevel(lighting_luts, linear_clamp, vec2f(p.n_dot_v, p.roughness), 0.0);
+    let brdf = textureSampleLevel(lighting_luts, linear_clamp, vec2f(p.n_dot_v, p.roughness), BRDF_LEVEL);
 #ifdef SLOTS_LIGHTING
     var gbuffer = slots_gbuffer(p);
     var pixel = slots_pixel(p);

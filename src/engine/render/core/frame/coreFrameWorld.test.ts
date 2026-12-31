@@ -141,12 +141,10 @@ const EVERYTHING_HELD = [
   // (decals are drawn: task D15a)
   // (a terrain and its details are drawn: task D17a, parts 1 and 2)
   "water",
-  "sky",
   // The World's scan (a sun's shadows are drawn: task D7'; a lamp's: task D9s).
   "virtualShadows",
   "manyLights",
   "areaLights",
-  "fog",
   "fogGraphs",
   "probeVolumeBakes",
   // (a planar mirror is drawn: task D13c)
@@ -215,11 +213,11 @@ describe("a World on the core frame with every plugin loaded (ADR 0834, task F2)
     const next = new World("runtime", {}, { name: "next" });
     World._runIn(next, () => {
       GameObject.create("flare").addBehavior(LensFlare, {} as never);
-      GameObject.create("fog").addBehavior(Fog, { mode: "linear" } as never);
+      GameObject.create("water").addBehavior(WaterSurface, {} as never);
     });
     await run(s, next, 3);
-    expect(warnedKeys(warn).slice(1).sort()).toEqual(["fog", "lensFlares"]);
-    expect([...s.diagnostics().features.coreFrame!.cannotDraw].sort()).toEqual(["fog", "lensFlares"]);
+    expect(warnedKeys(warn).slice(1).sort()).toEqual(["lensFlares", "water"]);
+    expect([...s.diagnostics().features.coreFrame!.cannotDraw].sort()).toEqual(["lensFlares", "water"]);
     expect(error).not.toHaveBeenCalled();
   });
 

@@ -322,8 +322,8 @@ fn key_slot(
 /// serviced. Allocates nothing. A frame with no surface size (nothing presents: no surface was configured) declares
 /// nothing.
 ///
-/// The mirrors' pictures are drawn first, then come the passes `mirrored` declares, which make of them what the
-/// others read (task D13c): the shared targets, then each own set's, a probe's face last.
+/// The mirrors' pictures are drawn first, then come the passes `mirrored` declares, which finish them and make of them
+/// what the others read (task D13c): the shared targets, then each own set's, a probe's face last.
 pub fn setup(
     state: &mut ColourState,
     scene: &SceneState,

@@ -25,6 +25,7 @@
 //! **and allocates nothing**: [`reserve`], in `frame_begin`, is the only place this module allocates.
 
 mod captures;
+mod clouds;
 mod clusters;
 mod environment;
 mod fog;
@@ -37,6 +38,7 @@ mod volumes;
 pub(super) use room::{wanted as passes_to_come, POOL_TEXTURES as KERNEL_TEXTURES};
 
 pub use captures::Records;
+pub use clouds::CloudShadow;
 pub use environment::Sky;
 pub(in crate::passes) use screen::light_pass;
 pub use screen::{BitsLayer, LightLayer, ScreenLayers};
@@ -52,7 +54,7 @@ use render_device::{
     TextureFormat, TextureSampleType, TextureViewDimension, TextureWrite,
 };
 use render_shader::lighting::{
-    bind, brdf, pack_shadows, BindingKind, Dimension, LightingRow, ShadowsInputs, Texel,
+    bind, brdf, pack_shadows, table, BindingKind, Dimension, LightingRow, ShadowsInputs, Texel,
     GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, LIGHT_BYTES, SHADOWS_BYTES, SUNS,
 };
 
@@ -194,6 +196,8 @@ pub struct Given<'a> {
     pub froxels: &'a [[f32; 4]],
     /// Which channel of the contact shadows' layer is which light's, for the lights' records (`Light.contact`).
     pub contact: Channels,
+    /// The clouds' shadow, whose map is a level of [`LightingState::table`]; none: they shade nothing.
+    pub clouds: Option<CloudShadow>,
 }
 
 /// The textures the group takes of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at most: what it keeps, and one a
@@ -239,6 +243,8 @@ pub(super) struct LightingState {
     /// The bytes of the `Shadows` block, and whether they changed since its buffer was written.
     shadows: [u8; SHADOWS_BYTES],
     shadows_dirty: bool,
+    /// The light on a lit fog, as the last frame with a view had it ([`LightingState::fog_light`]).
+    fog_light: Option<[f32; 3]>,
 }
 
 impl Default for LightingState {
@@ -257,6 +263,7 @@ impl Default for LightingState {
             clusters: clusters::Clusters::default(),
             shadows: [0; SHADOWS_BYTES],
             shadows_dirty: true,
+            fog_light: None,
         }
     }
 }
@@ -265,6 +272,18 @@ impl LightingState {
     /// Group 3's layout on the device last attached; null before the first.
     pub(super) fn layout(&self) -> BindGroupLayoutId {
         self.kept.map_or(BindGroupLayoutId::NULL, |kept| kept.layout)
+    }
+
+    /// The texture of the tables (`render_shader::lighting::table`), whose level of the clouds' shadow is the sky's to
+    /// write, on the device of `epoch`; none before a first lit pass attached the group there.
+    pub(super) fn table(&self, epoch: u32) -> Option<PooledTexture> {
+        self.kept.filter(|kept| kept.epoch == epoch).map(|kept| kept.textures[0])
+    }
+
+    /// What lights a fog from everywhere alike in the frame before, by a unit of its colour: the suns', the ambient
+    /// light's and the environment's mean, without shadow or place (`sky/look.rs` lights the fog of a sky's cube with it).
+    pub(super) fn fog_light(&self) -> Option<[f32; 3]> {
+        self.fog_light
     }
 }
 
@@ -279,6 +298,7 @@ pub(super) fn reserve(state: &mut LightingState, capacities: &Capacities) -> Sta
     let lights = capacities.lights as usize;
     if fill(&mut state.rows, views * ROW_STRIDE, 0)
         && state.lights.reserve(lights)
+        && (capacities.fog_volumes == 0 || state.captures.reserve(views * fog::VIEW_WORDS))
         && (lights == 0 || state.clusters.reserve())
     {
         Status::Ok
@@ -322,25 +342,11 @@ pub(super) fn setup(
     state.lights.pack(&mut row, shadows, &given.contact, frame);
     state.lists = PassId::NONE;
     state.captures.pack(&mut row, given.captures);
-    let (records, clusters) = (state.lights.count(), clusters::bytes(&frame.lights));
-    let captures = state.captures.bytes();
-    // (no surface: no pass lights anything)
-    if (records != 0 || captures != 0) && !graph.surface_size().contains(&0) {
-        let mut pass = graph.add_pass(LISTS_PASS);
-        for (name, bytes) in [
-            (names::LIGHT_RECORDS, records as usize * LIGHT_BYTES),
-            (names::CLUSTERS, if records != 0 { clusters } else { 0 }),
-            (names::CAPTURES, captures),
-        ] {
-            if bytes != 0 {
-                // of a power of two, so that a light more makes no new buffer
-                let size = bytes.next_power_of_two() as u64;
-                pass.create_buffer(name, BufferDecl::new(size).persistent()).upload(name);
-            }
-        }
-        state.lists = pass.id();
-    }
     environment::pack(&mut row, given.sky.as_ref());
+    clouds::pack(&mut row, given.clouds.as_ref());
+    if !views.is_empty() {
+        state.fog_light = Some(fog::light(&row));
+    }
     fog::pack(&mut row, &world_fog, settings);
     let terms = screen::terms(frame);
     state.used = 0;
@@ -365,8 +371,28 @@ pub(super) fn setup(
         .map(|pixels| pixels as f32);
         clusters::pack(&mut row, view.view, &frame.lights);
         volumes::pack(&mut row, given.froxels.get(at));
+        fog::pack_view(&mut row, view.view, frame, &mut state.captures);
         out[..LIGHTING_BYTES].copy_from_slice(row.bytes());
         state.used += ROW_STRIDE;
+    }
+    // (the views' rows have put their own records behind the captures')
+    let (records, clusters) = (state.lights.count(), clusters::bytes(&frame.lights));
+    let captures = state.captures.bytes();
+    // (no surface: no pass lights anything)
+    if (records != 0 || captures != 0) && !graph.surface_size().contains(&0) {
+        let mut pass = graph.add_pass(LISTS_PASS);
+        for (name, bytes) in [
+            (names::LIGHT_RECORDS, records as usize * LIGHT_BYTES),
+            (names::CLUSTERS, if records != 0 { clusters } else { 0 }),
+            (names::CAPTURES, captures),
+        ] {
+            if bytes != 0 {
+                // of a power of two, so that a light more makes no new buffer
+                let size = bytes.next_power_of_two() as u64;
+                pass.create_buffer(name, BufferDecl::new(size).persistent()).upload(name);
+            }
+        }
+        state.lists = pass.id();
     }
 }
 
@@ -615,8 +641,10 @@ impl Made {
         spec: TextureSpec,
         texels: &[u8],
     ) -> DeviceResult<()> {
+        // (a kernel of the sky's writes the clouds' shadow into the table's first level; the BRDF is another)
+        let (mip, kernel) = if at == TABLE { (table::BRDF, texture_usage::STORAGE_BINDING) } else { (0, 0) };
         let spec = TextureSpec {
-            usage: texture_usage::TEXTURE_BINDING | texture_usage::COPY_DST,
+            usage: texture_usage::TEXTURE_BINDING | texture_usage::COPY_DST | kernel,
             ..spec
         };
         let label = Label::new(PASS, feature, if at == TABLE { "scene" } else { "none" });
@@ -626,11 +654,11 @@ impl Made {
         frame.device.texture_write(
             texture.texture,
             &TextureWrite {
-                mip: 0,
+                mip,
                 origin: [0; 3],
-                size: [spec.width, spec.height, layers],
-                bytes_per_row: texels.len() as u32 / (spec.height * layers),
-                rows_per_image: spec.height,
+                size: [spec.width >> mip, spec.height >> mip, layers],
+                bytes_per_row: texels.len() as u32 / ((spec.height >> mip) * layers),
+                rows_per_image: spec.height >> mip,
             },
             texels,
         )
@@ -646,9 +674,9 @@ impl Made {
             TABLE,
             "brdf",
             TextureSpec {
-                width: brdf::WIDTH,
-                height: brdf::HEIGHT,
-                mip_levels: brdf::MIP_LEVELS,
+                width: table::SIDE,
+                height: table::SIDE,
+                mip_levels: table::LEVELS,
                 format: TextureFormat::Rgba16Float,
                 ..TextureSpec::default()
             },

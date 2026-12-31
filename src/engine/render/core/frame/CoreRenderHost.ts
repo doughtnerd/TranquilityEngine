@@ -51,7 +51,6 @@ import type { Component } from "../../../core/Component";
 import type { ProjectSettings } from "../../../core/settings";
 import type { World } from "../../../core/World";
 import { Camera } from "../../camera";
-import { Environment } from "../../components";
 import type { DecalBatch, DecalHost, DecalLook } from "../../decals";
 import type { DynamicMesh, DynamicMeshHost } from "../../dynamicMeshes";
 import type { DrawableId, Handle, MaterialId, MeshId, TextureId } from "../../feature/ids";
@@ -93,9 +92,6 @@ export interface CoreRenderHostParts {
 
 /** Does nothing. */
 function nothing(): void {}
-
-/** A sky asset as the environment map: what the `sky` drawer draws (the Sky plugin's procedural sky, ADR 0112). */
-const SKY_ASSET = /\.sky\.json$/i;
 
 /** A quad batch that ignores every call. */
 function inertQuadBatch(): QuadBatch {
@@ -360,11 +356,6 @@ export class CoreRenderHost implements RenderHost {
     if (drawer) return drawer(options);
     const said = this.parts.cannotDraw;
     if (!said.listed(key)) return drawnElsewhere();
-    if (key === "sky") {
-      // The sky draws when the World's environment is a sky asset or a live Sky component drives it (ADR 0112, 0135).
-      const live = (options as BuiltinFeatures["sky"]).liveSky;
-      return missingDrawer(key, said, (world) => (live?.(world) ?? null) !== null || hasSkyEnvironment(world));
-    }
     const holds = !spec || spec.lazy || spec.types.length === 0 ? (): boolean => true : (world: World): boolean => specNeeded(spec, world);
     return missingDrawer(key, said, holds);
   }
@@ -391,11 +382,4 @@ export class CoreRenderHost implements RenderHost {
     const said = this.parts.cannotDraw;
     return { createMesh: () => (said.warnOnce(key), inertDynamicMesh()) };
   }
-}
-
-/** Whether `world`'s environment map is a sky asset (what the Sky plugin's drawer draws). */
-function hasSkyEnvironment(world: World): boolean {
-  const list = world._componentsOfType(Environment);
-  for (let i = 0; i < list.length; i++) if (list[i]!.isActiveAndEnabled && SKY_ASSET.test(list[i]!.map)) return true;
-  return false;
 }

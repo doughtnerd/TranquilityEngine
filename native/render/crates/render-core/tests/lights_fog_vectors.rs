@@ -107,7 +107,7 @@ fn fog_values_equal_the_typescripts_and_its_colours_the_srgb_curve() {
             height_fog: [bits(v[7]), bits(v[8]), bits(v[9]), 0.0],
             volumetric_fog: floats(&v[10..14]),
             fog_albedo: floats(&v[14..18]),
-            fog_wind: [bits(v[18]), bits(v[19]), bits(v[20]), 0.0],
+            fog_wind: [bits(v[18]), bits(v[19]), bits(v[20])],
             ..Default::default()
         };
         let got = fog_values(&s);

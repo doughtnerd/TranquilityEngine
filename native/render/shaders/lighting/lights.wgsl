@@ -60,14 +60,14 @@ struct Toward {
     n_dot_l: f32,
 }
 
-// Sun `at` of the view's row.
-fn sun_light(at: u32) -> Light {
+// Sun `at` of the view's row as it shines at `position`: the sky's clouds are before it.
+fn sun_light(at: u32, position: vec3f) -> Light {
     let sun = lighting.suns[at];
     var light: Light;
     light.kind = LIGHT_SUN;
     light.row = sun.which.x;
     light.layers = sun.which.z;
-    light.colour = sun.radiance.rgb;
+    light.colour = sun.radiance.rgb * cloud_shadow(at, position);
     light.direction = sun.direction.xyz;
     light.radius = sun.direction.w;
     light.shadow = sun.which.y;
@@ -265,7 +265,7 @@ fn direct_light(p: LitPoint) -> Lobes {
     var sum = Lobes(vec3f(0.0), vec3f(0.0));
     let suns = min(lighting.counts.y, 4u);
     for (var at = 0u; at < suns; at++) {
-        add_light(p, sun_light(at), &sum);
+        add_light(p, sun_light(at, p.position), &sum);
     }
     if ((lighting.counts.x & LIGHTING_CLUSTERED) != 0u) {
         let endless = endless_lights();

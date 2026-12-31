@@ -93,8 +93,8 @@ const MARKING: &str = "virtualShadows/compute/marking";
 const PAGES: &str = "virtualShadows/compute/pages";
 const MIN_MAX: &str = "virtualShadows/compute/minMax";
 
-/// The name its passes' times are reported under. (The next id: the layout's next revision gives it its constant.)
-const PASS_NAME: u32 = pass_name::CONTACT_SHADOWS + 2;
+/// The name its passes' times are reported under.
+const PASS_NAME: u32 = pass_name::VIRTUAL_SHADOWS;
 
 /// The softness a light's radius counts as it is at (`lightRules.ts`' `PHYSICAL_SOFTNESS`).
 const PHYSICAL_SOFTNESS: f64 = 0.3;

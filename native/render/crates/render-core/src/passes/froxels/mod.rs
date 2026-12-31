@@ -88,9 +88,8 @@ const LABELS: [&str; PIPELINES] = [
 ];
 /// The froxels a kernel's workgroup covers each way.
 const GROUPS: [[u32; 3]; PIPELINES] = [[4, 4, 4], [4, 4, 4], [8, 8, u32::MAX]];
-/// The name the passes' GPU time is under (`PassTime.pass_name`): the next after `pass_name::CONTACT_SHADOWS`, which the
-/// layout's next revision names.
-const PASS_NAME: u32 = render_abi::tables::pass_name::CONTACT_SHADOWS + 1;
+/// The name the passes' GPU time is under (`PassTime.pass_name`).
+const PASS_NAME: u32 = render_abi::tables::pass_name::VOLUMETRIC_FOG;
 
 /// The bytes from a view's block to the next, and how many of the shared offsets' strides that is.
 const BLOCK_STRIDE: usize = (VIEW_WORDS * 4).next_multiple_of(UNIFORM_STRIDE as usize);
@@ -241,7 +240,7 @@ pub(super) fn plan(
             table.column(View::origin_shift),
         )
     };
-    let quality = grid::quality(settings.fog_wind[3]);
+    let quality = grid::quality(settings.fog_grid);
     let mut fits = [grid::Fit::default(); 1 + MAX_OWN];
     for (set, fit) in fits.iter_mut().enumerate().take(1 + targets.count()) {
         let of_set = views.iter().filter(|view| targets.of(view.view) == set);

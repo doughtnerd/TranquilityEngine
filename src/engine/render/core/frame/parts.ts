@@ -48,3 +48,6 @@ registerDraws(() => import("./draws").then((m) => m.draws)); // F10
 registerBuiltinDrawer("terrain", () => import("./terrainRows").then((m) => m.terrainDrawer)); // D17a
 registerBuiltinDrawer("skinning", () => import("./skinDrawer").then((m) => m.skinDrawer)); // D14
 registerRowWriter(() => import("./terrainRows").then((m) => m.terrainRows)); // D17a
+// The sky's half is two lines, as the terrain's: its records go behind the frame's settings, which a row writer writes.
+registerBuiltinDrawer("sky", () => import("./skyRows").then((m) => m.skyDrawer)); // D12b
+registerRowWriter(() => import("./skyRows").then((m) => m.skyRows)); // D12b

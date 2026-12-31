@@ -11,8 +11,8 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use gbuffer_host::{at_x, common, errors, Host, ViewRow, Watched, LIT_LABEL, PASSES, VIEWS};
-use render_abi::tables::{light_flags, light_kind, material_surface, mesh_vertex_layout, probe_flags, probe_kind, tier_flags};
-use render_abi::{AmbientOcclusion, Light, Pass, Probe, View, ViewParams, WireRecord};
+use render_abi::tables::{environment_flags, fog_mode, sky_flags, light_flags, light_kind, material_surface, mesh_vertex_layout, probe_flags, probe_kind, tier_flags};
+use render_abi::{AmbientOcclusion, Light, Pass, Probe, SkyValues, View, ViewParams, WireRecord};
 use render_device::{BindingResource, BufferId, Device, PassCommand, TextureId};
 use render_null::{DrawLog, MadeKind};
 use render_shader::lighting::bind;
@@ -24,6 +24,10 @@ const ON: u16 = probe_flags::LIVE | probe_flags::ENABLED;
 const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 const INSET: [f32; 4] = [0.75, 0.75, 0.25, 0.25];
 const RESOLVE: &str = "planar/mirror/resolve";
+const SKY: &str = "sky/draw/scene";
+const FOG: &str = "fogOver/draw/scene";
+/// The blocks of the views that have a sky.
+const SKY_VIEWS: &str = "skyViews/buffer/sky.views";
 /// The cameras' entities.
 const FIRST: u32 = 70;
 const SECOND: u32 = 71;
@@ -92,6 +96,8 @@ struct World {
     cameras: Vec<(u32, [f32; 4])>,
     /// How far the render origin moves in the next frame.
     shift: [f32; 4],
+    /// Whether the cameras clear to a colour.
+    cleared: bool,
     mesh: u32,
     /// What the core allocated in the last frame.
     allocated: u64,
@@ -102,6 +108,9 @@ struct World {
 enum Ran {
     /// The World's light, into a texture so large.
     Lit([u32; 2]),
+    /// What stands behind the World, or the fog over it, into a texture so large.
+    Sky([u32; 2]),
+    Fogged([u32; 2]),
     /// A mirror's light taken into a picture.
     Taken([u32; 2]),
     /// The mirrors laid on a target set so large: the triangles.
@@ -126,7 +135,7 @@ impl World {
         host.plan();
         host.execute(&mut device);
         let cameras = vec![(FIRST, WHOLE)];
-        let mut world = World { host, device, held: HashMap::new(), named: HashMap::new(), cameras, shift: [0.0; 4], mesh, allocated: 0 };
+        let mut world = World { host, device, held: HashMap::new(), named: HashMap::new(), cameras, shift: [0.0; 4], cleared: false, mesh, allocated: 0 };
         for _ in 0..8 {
             world.frame(&[]);
         }
@@ -148,6 +157,9 @@ impl World {
             }
             for (view, (camera, _)) in self.cameras.iter().enumerate() {
                 common::cell::<u32>(core, VIEW_PARAMS, ViewParams::owner.index(), view).write(*camera);
+                if self.cleared {
+                    common::cell::<[f32; 4]>(core, VIEWS, View::clear.index(), view).write([0.2, 0.3, 0.4, 1.0]);
+                }
             }
             for (at, view) in extra.iter().enumerate() {
                 let row = cameras + at;
@@ -172,7 +184,7 @@ impl World {
             held[offset as usize..end].copy_from_slice(&bytes);
         }
         let log = self.device.inner.take_log();
-        for made in log.made.iter().filter(|made| made.kind == MadeKind::Buffer && made.label.starts_with("planar/")) {
+        for made in log.made.iter().filter(|made| made.kind == MadeKind::Buffer && (made.label.starts_with("planar/") || made.label == SKY_VIEWS)) {
             self.named.insert(made.label.clone(), BufferId(made.id));
         }
         log
@@ -264,6 +276,8 @@ impl World {
             let size = pass.color_views.first().copied().flatten().map(|view| self.size(view.texture));
             match (pass.label.as_str(), size) {
                 (LIT_LABEL, Some(size)) => out.push(Ran::Lit(size)),
+                (SKY, Some(size)) => out.push(Ran::Sky(size)),
+                (FOG, Some(size)) => out.push(Ran::Fogged(size)),
                 (RESOLVE, Some(size)) => out.push(Ran::Laid(size, pass.draws.len())),
                 _ => {}
             }
@@ -344,6 +358,44 @@ fn a_mirror_is_drawn_and_taken_before_every_pass_that_reads_it_with_stacked_came
         ]
     );
     assert_eq!([0, 1, 2, 3, 4, 5].map(|at| world.layer(at)), [0; 6], "each reads a layer of its own set, which something wrote");
+    assert!(errors(&mut world.host.core.frame.results).is_empty());
+}
+
+/// A lake shows the sky and the haze over its far shore: both are laid on the mirror's light before its picture is taken.
+#[test]
+fn a_mirrors_picture_has_the_sky_and_the_fog_of_the_world() {
+    let mut world = World::new();
+    let mirror = world.add(MIRROR);
+    world.host.settings.environment_flags = environment_flags::SKYBOX;
+    world.host.settings.fog_mode = fog_mode::LINEAR;
+    world.host.settings.fog_distance = [10.0, 60.0, 0.02, 0.5];
+    let sky = SkyValues { sun_direction: [0.0, 1.0, 0.0], sun_radiance: 30.0, unit_scale: 1.0, flags: sky_flags::LIVE, rayleigh: 1.0, mie: 1.0, ..SkyValues::default() };
+    world.host.records = sky.encode().to_vec();
+    // (the camera's picture is cleared to a colour, which is what gives it a sky)
+    world.cleared = true;
+    let views = [seen_in(mirror, FIRST, [320, 180])];
+    for _ in 0..8 {
+        world.frame(&views);
+    }
+    let log = world.frame(&views);
+    assert_eq!(
+        world.ran(&log),
+        [
+            Ran::Laid([320, 180], 0),
+            Ran::Lit([320, 180]),
+            Ran::Sky([320, 180]),
+            Ran::Fogged([320, 180]),
+            Ran::Taken([320, 180]),
+            Ran::Laid([640, 360], 1),
+            Ran::Lit([640, 360]),
+            Ran::Sky([640, 360]),
+            Ran::Fogged([640, 360]),
+        ]
+    );
+    // an eye sees it: the sun's disc and the stars are in it, as in the camera's (they are not in a probe's face)
+    let views = world.words(SKY_VIEWS);
+    assert_eq!([views[63], views[64 + 63]].map(f32::from_bits), [0.0, 0.0]);
+    assert_eq!(world.allocated, 0);
     assert!(errors(&mut world.host.core.frame.results).is_empty());
 }
 

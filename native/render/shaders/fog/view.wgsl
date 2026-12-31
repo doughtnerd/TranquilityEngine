@@ -41,8 +41,11 @@ struct View {
     albedo: vec4f,
     // Places in `media`: x of the first volume, z of the first particle, w of the first tile's list. y: how many volumes.
     media: vec4u,
-    // x: the share of the ambient light the fog scatters. y: 1 where the frame has particles.
+    // x: the share of the ambient light the fog scatters. y: 1 where the frame has particles. z: at how many places a
+    // froxel that the frame before did not have is lit, `misses.length` at most.
     ambient: vec4f,
+    // Those places: xy in its column and z in its slice, a share each.
+    misses: array<vec4f, 4>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -74,4 +77,19 @@ fn froxel_world(froxel: vec3f) -> vec3f {
 // The texel of the frame's volumes that is the view's froxel `at`.
 fn froxel_texel(at: vec3u) -> vec3u {
     return vec3u(at.x + view.grid.w, at.yz);
+}
+
+// Where in the frame before's grid (columns, rows, slices, and shares of them) the middle of froxel `at` was; -1 where
+// that was out of sight.
+fn place_before(at: vec3u) -> vec3f {
+    let clip = view.to_previous * vec4f(froxel_place(vec3f(at) + 0.5), 1.0);
+    if (clip.w <= 0.0) {
+        return vec3f(-1.0);
+    }
+    let across = clip.xy / clip.w * vec2f(0.5, -0.5) + 0.5;
+    let slice = froxel_slice(dot(clip, view.previous_depth), view.slicing);
+    if (any(across < vec2f(0.0)) || any(across > vec2f(1.0)) || slice < 0.0 || slice > f32(view.grid.z)) {
+        return vec3f(-1.0);
+    }
+    return vec3f(across * view.rect.zw / view.slicing.w, slice);
 }

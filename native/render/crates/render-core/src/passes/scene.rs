@@ -1977,14 +1977,15 @@ pub(super) fn feature(handed: u32) -> &'static str {
 
 /// What one own-target set makes in the graph at most: its depth, the five G-buffer planes, its scene colour and its
 /// finish; the decals' three planes, their packed texel and the three patches; and the light found on the screen before the colour pass: its layers, and the occlusion's
-/// levels, trace, filter and history (this frame's and the last's); and the volumes of its fog.
-const SET_RESOURCES: usize = 21 + super::froxels::SET_TEXTURES;
+/// levels, trace, filter and history (this frame's and the last's); the volumes of its fog, and
+/// its clouds.
+const SET_RESOURCES: usize = 21 + super::froxels::SET_TEXTURES + super::sky::SET_TEXTURES;
 
 /// The own-target sets a frame has at most (task V1b): own set `k` is the graph's view `k` (its passes are declared
 /// in it, [`OwnTargets::view`]), so as many as the graph has views beside the frame's own (`graph::MAX_VIEWS`, 16),
-/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 308)
+/// and as many as the GPU context's texture pool holds without growing (`gpu::TEXTURE_SLOTS`, 352)
 /// beside the shared set, the shadow maps' names (`graph::names::SHADOW_FORMATS`), the lighting
-/// group's (`lighting::POOL_TEXTURES`), the environment's, and the kernel modules', the captures' and the mirrors'
+/// group's (`lighting::POOL_TEXTURES`), the environment's, the sky's, and the kernel modules', the captures' and the mirrors'
 /// (`lighting::KERNEL_TEXTURES`): six.
 /// (The graph's own room for a frame's resources, `graph::MAX_RESOURCES`, was that same 64 until CM3's seam S0b widened
 /// it to 256, and CM4 to 512, for the buffers the GPU-driven passes add; it no longer bounds the sets, and every set's
@@ -1994,7 +1995,7 @@ const SET_RESOURCES: usize = 21 + super::froxels::SET_TEXTURES;
 pub(super) const MAX_OWN: usize = {
     let by_views = crate::graph::MAX_VIEWS as usize - 1;
     let shared = SET_RESOURCES + crate::graph::names::SHADOW_FORMATS.len() + POOL_TEXTURES + environment::POOL_TEXTURES
-        + super::lighting::KERNEL_TEXTURES;
+        + super::lighting::KERNEL_TEXTURES + super::sky::POOL_TEXTURES;
     let by_room = (crate::gpu::TEXTURE_SLOTS - shared) / SET_RESOURCES;
     if by_views < by_room {
         by_views

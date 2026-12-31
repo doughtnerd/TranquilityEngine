@@ -21,11 +21,6 @@ const DRAWS_ALONE: [&str; 3] = [
     "impostors",     // D14: a model's impostor cards; no pass of its own (its line is seam S0i's)
 ];
 
-/// The kinds whose pass name is one past the layout's last, until the layout's next revision has its constant.
-const NOT_IN_THE_LAYOUT: [(&str, u32); 1] = [
-    ("virtualShadows", pass_name::CONTACT_SHADOWS + 2), // D8b2
-];
-
 /// What a kind states of itself.
 #[derive(Clone, Copy, Debug)]
 struct Stated {
@@ -130,11 +125,6 @@ fn a_kinds_key_range_and_pass_name_are_its_modules_in_the_keys_table_and_in_the_
         assert!(!ranges.contains(&id), "{}: a range two kinds answer for", kind.name);
         ranges.push(id);
 
-        if let Some((_, name)) = NOT_IN_THE_LAYOUT.iter().find(|(name, _)| *name == kind.name) {
-            assert_eq!(kind.pass_name, *name, "{}", kind.name);
-            assert!(CONSTS.iter().all(|held| !held.name.starts_with("PASS_NAME_") || held.value != *name), "{name}");
-            continue;
-        }
         // its pass name: the layout's constant of its name, which the host reads back as `core / <name>`
         let constant = format!("PASS_NAME_{}", constant_case(kind.name));
         let held = CONSTS
@@ -151,20 +141,22 @@ fn a_kinds_key_range_and_pass_name_are_its_modules_in_the_keys_table_and_in_the_
         names.push(kind.pass_name);
     }
     // and the other way: every range past the pass modules' and every pass name of the kinds' has its kind
-    // (the volumetric fog is part of the colour pass's module, not a kind: `passes/froxels`)
+    // (the volumetric fog, the fog and the sky with its clouds are lit by the colour pass's group, which a kind has not:
+    // `passes/froxels`, `passes/fog`, `passes/sky`)
     for pass in keys::PASSES {
-        if matches!(pass, Pass::Cascades | Pass::VolumetricFog) || CORE_FRAME.contains(&pass) {
+        if matches!(pass, Pass::Cascades | Pass::VolumetricFog | Pass::Fog | Pass::Sky | Pass::Clouds) || CORE_FRAME.contains(&pass) {
             continue;
         }
         assert!(ranges.contains(&pass.id()), "{}: a range no kind answers for", pass.name());
     }
-    for name in pass_name::SKIN..=pass_name::CONTACT_SHADOWS {
+    let of_kinds = |name: u32| (pass_name::SKIN..=pass_name::CONTACT_SHADOWS).contains(&name) || name == pass_name::VIRTUAL_SHADOWS;
+    for name in (pass_name::SKIN..=pass_name::CLOUDS).filter(|&name| of_kinds(name)) {
         assert!(names.contains(&name), "pass name {name}: no kind is timed under it");
     }
     assert_eq!(
         CONSTS
             .iter()
-            .filter(|held| held.name.starts_with("PASS_NAME_") && held.value >= pass_name::SKIN)
+            .filter(|held| held.name.starts_with("PASS_NAME_") && of_kinds(held.value))
             .count(),
         names.len(),
         "a pass name of the layout's past the kinds' last"

@@ -52,13 +52,14 @@ pub use textures::{
 use bind::{Groups, Resource};
 use pool::Slots;
 
-/// Buffers the pool holds without allocating ([`reserve`]): the frame's own 64, the mirrors' two, and what the kernel modules make for
+/// Buffers the pool holds without allocating ([`reserve`]): the frame's own 76, the mirrors' two, and what the kernel modules make for
 /// four views (`kernels::room`; `passes/lighting/room.rs` holds the sum when this compiles).
-pub const BUFFER_SLOTS: usize = 214;
+pub const BUFFER_SLOTS: usize = 226;
 /// Textures the pool holds without allocating: seven target sets' (`passes/scene.rs` holds the sum when this compiles),
 /// the shadow maps, the lighting group's, the environment's cubes, the captures' eight, the mirrors' eight pictures
-/// (`passes/planar`), and the kernel modules' for four views with the distance field's atlas. (Four of each set's are its fog's volumes.)
-pub const TEXTURE_SLOTS: usize = 308;
+/// (`passes/planar`), and the kernel modules' for four views with the distance field's atlas; and the sky's tables, noises
+/// and cubes. (Four of each set's are its fog's volumes, and four its clouds.)
+pub const TEXTURE_SLOTS: usize = 352;
 /// Bind groups the cache holds without allocating for the passes' own groups (views, instances, targets, the finish),
 /// beside the material rows' ([`GpuContext::reserve`]): 128, and the kernel modules', one a kernel and view, and two
 /// where a history swaps; and 96 for the mirrors: one a level of each picture, and one a picture and target set.

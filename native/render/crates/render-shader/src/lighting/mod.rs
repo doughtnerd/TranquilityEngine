@@ -11,7 +11,8 @@
 //! - A record of `lights`: [`LightRecord`].
 //! - The `Shadows` block: [`SHADOWS_BYTES`], [`shadows_offset`], [`ShadowsInputs`], [`pack_shadows`],
 //!   [`sun_shadow_of`].
-//! - [`brdf`]: Babylon's environment BRDF table, the data of `lighting_luts`.
+//! - [`table`]: the levels of `lighting_luts`, each a table of its own; [`brdf`]: Babylon's environment BRDF table, the
+//!   data of one.
 //!
 //! The constants are held to naga's reflection of the composed module (`tests/colour_constants.rs`); where they and
 //! the shader disagree, the shader is right.
@@ -20,6 +21,7 @@ pub mod brdf;
 mod light;
 mod row;
 mod shadows;
+pub mod table;
 
 pub use light::{LightRecord, LIGHT_BYTES, LIGHT_WORDS};
 pub use row::{flag, EnvironmentLight, LightingRow, Sun, ABSENT_LAYER, LIGHTING_BYTES, SUNS};
@@ -34,8 +36,8 @@ pub mod bind {
     pub const GROUP_LIGHTING: u32 = 3;
     /// `lighting`: the `Lighting` uniform, a row a view, by a dynamic offset.
     pub const LIGHTING: u32 = 0;
-    /// `lighting_luts`: `texture_2d<f32>`, the tables a lighting term looks up, in one atlas: the BRDF table
-    /// ([`super::brdf`]) today.
+    /// `lighting_luts`: `texture_2d<f32>`, the tables a lighting term looks up, each a level of it
+    /// ([`super::table`]).
     pub const LUTS: u32 = 1;
     /// `linear_clamp`: the one filtering sampler, trilinear and clamped, every float texture of the group is read with.
     pub const LINEAR_CLAMP: u32 = 2;

@@ -5,9 +5,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { World } from "../../../core/World";
 import { Assets as SceneAssets, Engine, GameObject, SceneManager } from "../../../index";
-import { formatSky, defaultSky } from "../../../sky/skyFormat";
 import { Camera } from "../../camera";
-import { Environment, SpriteRenderer } from "../../components";
+import { SpriteRenderer } from "../../components";
 import type { BuiltinFeatureKey, BuiltinFeatures } from "../../feature/host";
 import type { RenderFeatureSpec } from "../../renderFeatures";
 import type { CoreHost } from "../CoreHost";
@@ -20,7 +19,7 @@ let world: World;
 beforeEach(async () => {
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   SceneAssets.clearSources();
-  SceneAssets.addSource(SceneAssets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "a.sky.json": JSON.parse(formatSky(defaultSky())) }));
+  SceneAssets.addSource(SceneAssets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
   await Engine.create({ headless: true });
   await SceneManager.load("s.json");
   world = World.require();
@@ -59,9 +58,9 @@ const OPTIONS: { readonly [K in BuiltinFeatureKey]: BuiltinFeatures[K] } = {
 /**
  * The built-in drawers the core frame draws itself (their rows have left the table: mesh renderers, by `worldRows` and
  * task F5; the terrain and skinned meshes, by their core halves in `parts.ts`, tasks D17a part 1 and D14 part 1; probe volumes, by
- * `probeRows`, task D13b).
+ * `probeRows`, task D13b; the sky, by its half, task D12b).
  */
-const DRAWN_BY_THE_CORE: readonly BuiltinFeatureKey[] = ["meshes", "terrain", "skinning", "probeVolumes"];
+const DRAWN_BY_THE_CORE: readonly BuiltinFeatureKey[] = ["meshes", "terrain", "skinning", "probeVolumes", "sky"];
 
 describe("the core frame's render host (task F2)", () => {
   it("routes every built-in drawer to the table: a row each, warned once with its task when the feature syncs; a drawer the core draws is silent", () => {
@@ -71,7 +70,6 @@ describe("the core frame's render host (task F2)", () => {
       expect(CANNOT_DRAW.some((e) => e.key === key)).toBe(!drawn);
       // A lazy feature is built for a World that needs it, so its drawer holds from its first sync.
       const view = h.forFeature({ spec: spec(`f.${key}`, true), builtins: [key] });
-      if (key === "sky") GameObject.create("sky").addBehavior(Environment as never, { map: "a.sky.json" } as never);
       const feature = view.makeBuiltin(key, OPTIONS[key] as never);
       warn.mockClear();
       for (let i = 0; i < 3; i++) feature.sync(world, ctx);
@@ -91,16 +89,6 @@ describe("the core frame's render host (task F2)", () => {
     feature.sync(world, ctx);
     expect(warnings()).toHaveLength(1);
     expect(warnings()[0]).toMatch(/does not draw sprites yet \(task D16\)/);
-  });
-
-  it("warns for the sky only while the World's environment is a sky asset", () => {
-    const { host: h } = host();
-    const sky = h.forFeature({ spec: spec("sky", false), builtins: ["sky"] }).makeBuiltin("sky", {});
-    sky.sync(world, ctx);
-    expect(warnings()).toEqual([]);
-    GameObject.create("env").addBehavior(Environment as never, { map: "a.sky.json" } as never);
-    sky.sync(world, ctx);
-    expect(warnings()[0]).toMatch(/does not draw the procedural sky yet \(task D12b\)/);
   });
 
   it("refuses a drawer the feature's registration does not declare, as Babylon's backend does", () => {

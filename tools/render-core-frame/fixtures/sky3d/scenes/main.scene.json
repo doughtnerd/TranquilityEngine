@@ -50,6 +50,80 @@
             "skybox": true,
             "skyboxIntensity": 1
           }
+        },
+        {
+          "type": "fixture.AtYaw",
+          "data": {
+            "yaws": [
+              0,
+              60,
+              -90
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "environment-night",
+      "name": "environment-night",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "asset:skies/night.sky.json",
+            "intensity": 1,
+            "skybox": true,
+            "skyboxIntensity": 1
+          }
+        },
+        {
+          "type": "fixture.AtYaw",
+          "data": {
+            "yaws": [
+              180
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "fog",
+      "name": "fog",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Fog",
+          "data": {
+            "mode": "exponential",
+            "color": [
+              0.7,
+              0.62,
+              0.55,
+              1
+            ],
+            "density": 0.02,
+            "affectsSkybox": true,
+            "skyboxFog": 0.6,
+            "heightFog": true,
+            "heightFogDensity": 0.004,
+            "heightFogBase": 0,
+            "heightFogFalloff": 0.02
+          }
+        },
+        {
+          "type": "fixture.AtYaw",
+          "data": {
+            "yaws": [
+              -90
+            ]
+          }
         }
       ]
     },
@@ -192,6 +266,156 @@
           "data": {
             "mesh": "builtin:sphere",
             "material": "asset:materials/mirror.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "night-chalk",
+      "name": "night-chalk",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.2,
+              2.4,
+              -12
+            ],
+            "scale": [
+              1.4,
+              1.4,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/chalk.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "night-mirror",
+      "name": "night-mirror",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.2,
+              2.4,
+              -12
+            ],
+            "scale": [
+              1.4,
+              1.4,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/mirror.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fog-near",
+      "name": "fog-near",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -6,
+              1.3,
+              -8.5
+            ],
+            "scale": [
+              1.4,
+              1.4,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/mirror.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fog-middle",
+      "name": "fog-middle",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -20,
+              1.3,
+              -6
+            ],
+            "scale": [
+              4,
+              4,
+              4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/chalk.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "fog-far",
+      "name": "fog-far",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -50,
+              1.3,
+              9
+            ],
+            "scale": [
+              10,
+              10,
+              10
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/chalk.material.json",
             "castShadows": false,
             "receiveShadows": true
           }

@@ -60,17 +60,10 @@ impl Look<'_> {
     /// Its words; [`REMEMBERS`] is left 0.
     pub fn words(&self) -> [u32; VIEW_WORDS] {
         let Look { settings, fog, lens, now, media, .. } = self;
-        let (p, graph) = (&lens.projection, &fog.graph);
+        let graph = &fog.graph;
         let flat = lens.is_orthographic();
         let [x, y, width, height] = now.seen.rect.map(|pixels| pixels as f32);
-        // the clip space's x is `p0 x + p8 z` over z in a perspective view, `p0 x + p12` in an orthographic one
-        let middle = if flat { [p[12], p[13]] } else { [p[8], p[9]] };
-        let place = [
-            2.0 / (width * p[0]),
-            -2.0 / (height * p[5]),
-            (-1.0 - middle[0]) / p[0],
-            (1.0 - middle[1]) / p[5],
-        ];
+        let place = lens.place([0, 0, now.seen.rect[2], now.seen.rect[3]]);
         let [ex, ey, ez] = now.seen.eye;
         let has = |flag: u8| settings.fog_flags & flag != 0;
         let blended = has(fog_flags::TEMPORAL);
@@ -108,7 +101,10 @@ impl Look<'_> {
         floats(&drift(settings, [graph[12], graph[13], graph[14]], graph[9]));
         floats(&[graph[0], graph[1], graph[2], forward]);
         floats(&[0.0; 4]);
-        floats(&[ambient, f32::from(u8::from(media.particles.is_some())), 0.0, 0.0]);
+        let misses = grid::misses(settings.frame, blended);
+        let places = misses.map_or(1.0, |places| places.len() as f32);
+        floats(&[ambient, f32::from(u8::from(media.particles.is_some())), places, 0.0]);
+        misses.unwrap_or_default().iter().for_each(|place| floats(place));
         out[60..63].copy_from_slice(&now.grid.size);
         out[63] = now.grid.first;
         let [records, lists] = media.particles.unwrap_or_default();

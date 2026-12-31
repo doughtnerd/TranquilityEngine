@@ -120,6 +120,18 @@ impl Lens {
         super::decals::camera_world(&self.view)
     }
 
+    /// A pixel of `rect` to its x and y in the view, `pixel * place.xy + place.zw`: a metre away in a perspective view,
+    /// and as they are in an orthographic one.
+    pub fn place(&self, rect: [u32; 4]) -> [f32; 4] {
+        let p = &self.projection;
+        let [x, y, width, height] = rect.map(|pixels| pixels as f32);
+        let across = [2.0 / (width * p[0]), -2.0 / (height * p[5])];
+        // the clip space's x is `p0 x + p8 z` over z in a perspective view, `p0 x + p12` in an orthographic one
+        let middle = if self.is_orthographic() { [p[12], p[13]] } else { [p[8], p[9]] };
+        let first = [(-1.0 - middle[0]) / p[0], (1.0 - middle[1]) / p[5]];
+        [across[0], across[1], first[0] - x * across[0], first[1] - y * across[1]]
+    }
+
     /// Where the camera is.
     pub fn eye(&self) -> [f32; 3] {
         let world = self.world();

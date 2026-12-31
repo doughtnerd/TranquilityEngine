@@ -334,7 +334,7 @@ fn a_frame_that_does_not_ask_has_nothing_of_them() {
 fn a_view_is_a_marking_and_a_frame_is_one_run_of_the_pages() {
     let mut world = World::settled(&[WHOLE]);
     let frame = world.frame();
-    let tag = Some(render_core::passes::timing_tag(world.scene.host.core.frame.settings.frame, pass_name::CONTACT_SHADOWS + 2));
+    let tag = Some(render_core::passes::timing_tag(world.scene.host.core.frame.settings.frame, pass_name::VIRTUAL_SHADOWS));
     let (marking, pages) = (frame.compute(MARKING), frame.compute(PAGES));
     for pass in [marking, pages] {
         assert!(pass.submitted);

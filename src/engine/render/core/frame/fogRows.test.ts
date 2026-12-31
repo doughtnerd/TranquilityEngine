@@ -35,7 +35,7 @@ function record(inputs: FogInputs): Record<string, number | number[]> {
     height: four(F.heightFog),
     volumetric: four(F.volumetricFog),
     albedo: four(F.fogAlbedo),
-    wind: four(F.fogWind),
+    wind: four(F.fogWind), // and `fogGrid`
     light: four(F.fogLight),
     particles: data.getUint8(16 + F.particleQuality.offset),
   };

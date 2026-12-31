@@ -82,6 +82,8 @@ struct View {
     media: [u32; 4],
     ambient: f64,
     particles: bool,
+    /// Where a froxel the frame before did not have is lit; one place, its usual one, with none.
+    misses: Vec<V3>,
 }
 
 const COLUMNS: [u32; 2] = [8, 6];
@@ -115,6 +117,7 @@ impl View {
             media: [0; 4],
             ambient: 0.0,
             particles: false,
+            misses: Vec::new(),
         }
     }
     /// The scale of the slices' logarithm: `log2` of 1 plus it times the depth past the start is the slice over 32.
@@ -141,7 +144,12 @@ impl View {
         let [r, g, b] = self.albedo;
         out.extend(floats(&[r, g, b, self.forward]));
         out.extend(self.media);
-        out.extend(floats(&[self.ambient, f64::from(u8::from(self.particles)), 0.0, 0.0]));
+        let places = self.misses.len().max(1) as f64;
+        out.extend(floats(&[self.ambient, f64::from(u8::from(self.particles)), places, 0.0]));
+        for at in 0..4 {
+            let [x, y, z] = self.misses.get(at).copied().unwrap_or_default();
+            out.extend(floats(&[x, y, z, 0.0]));
+        }
         assert_eq!(out.len() * 4, VIEW_BYTES);
         out
     }
@@ -227,8 +235,8 @@ fn bits(value: [f64; 4]) -> [u32; 4] {
 // ---------------------------------------------------------------------------------------------------------------------
 
 #[test]
-fn both_modules_are_whole_with_the_one_capability_the_devices_have() {
-    for module in [Module::Scatter, Module::Walk] {
+fn the_modules_are_whole_with_the_one_capability_the_devices_have() {
+    for module in [Module::Scatter, Module::Walk, Module::Over] {
         let text = text(module);
         let parsed = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
         naga::valid::Validator::new(
@@ -735,4 +743,56 @@ fn a_froxel_that_is_new_is_its_own_alone() {
     (behind[14], behind[15]) = (0.0, -2.0 * depth);
     let (got, place) = value(&View { to_previous: behind, ..view });
     assert_eq!((got, place), (3.0, [-1.0; 3]), "that was behind it");
+}
+
+/// K95: such a froxel is lit at several places, whose mean it takes; one that goes on from the frame before, at one.
+#[test]
+fn a_froxel_that_is_new_is_lit_at_several_places_and_one_that_goes_on_at_one() {
+    // a lamp half a metre or so from the froxel it lights, and another there
+    let lamp = LightRecord {
+        position: add(View::new().way([6.0, 1.0]).map(|v| v * View::new().depth(12.5)), [0.6, 0.4, -0.3], 1.0)
+            .map(|v| v as f32),
+        range: 8.0,
+        colour: [40.0, 20.0, 10.0],
+        layers: 1,
+        radius: Sun::RADIUS,
+        kind: LightRecord::kind(POINT, 0, 1),
+        ..LightRecord::default()
+    };
+    let mut row = LightingRow::NONE;
+    let [records, clusters] = lamps(&mut row, &[lamp, lamp]);
+    let own = [6, 1, 12];
+    let misses = vec![[0.1, 0.9, 0.125], [0.6, 0.2, 0.375], [0.85, 0.45, 0.625], [0.35, 0.7, 0.875]];
+    let light = |view: &View| {
+        let mut kernel = scatterer(view, &row, whole_shares());
+        kernel.bind("lights", records.clone());
+        kernel.bind("clusters", clusters.clone());
+        numbers(&kernel.call("scattering", &own))[0]
+    };
+    let steady = View { height: [1.0, 1e6, 0.0, 0.0], remembers: true, misses, ..View::new() };
+    // the one place a froxel is usually lit at, and the mean of the four: each by a lamp close by, whose light is another
+    // at each of them
+    let at = |inside: V3| {
+        let reach = |z: f64| {
+            let depth = steady.depth(12.0 + z);
+            steady.way([6.0 + inside[0] - 0.5, 1.0 + inside[1] - 0.5]).map(|v| v * depth)
+        };
+        let (place, next) = (reach(inside[2]), reach(inside[2] + 1.0));
+        let to = add(lamp.position.map(f64::from), place, -1.0);
+        let long = add(next, place, -1.0);
+        let squared = dot(to, to);
+        let window: f64 = 1.0 - (squared / f64::from(lamp.range).powi(2)).powi(2);
+        // (two lamps, the same)
+        2.0 * f64::from(lamp.colour[0]) * window.max(0.0).powi(2) / (squared + dot(long, long)) / (4.0 * PI)
+    };
+    let one = at([0.5, 0.5, 0.5]);
+    let four = steady.misses.iter().map(|&inside| at(inside)).sum::<f64>() / 4.0;
+    assert!((one - four).abs() > 0.02 * one, "the places differ: {one}, {four}");
+    near(&[light(&steady)], &[one], 1e-3, 0.0, "it goes on");
+    near(&[light(&View { remembers: false, ..steady.clone() })], &[four], 1e-3, 0.0, "a cut");
+    let mut away = projection();
+    away[12] = 4.0 * steady.depth(12.5);
+    near(&[light(&View { to_previous: away, ..steady.clone() })], &[four], 1e-3, 0.0, "it was out of sight");
+    let single = View { remembers: false, misses: Vec::new(), ..steady };
+    near(&[light(&single)], &[one], 1e-3, 0.0, "no frames are blended");
 }

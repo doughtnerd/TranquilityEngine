@@ -10,7 +10,7 @@
 //! [`VIEWS`] views. The kernel modules' ([`crate::kernels`]) resources have their room here too: the pools' slots, the
 //! graph's resources and [`POOL_TEXTURES`] are held to what the generated tables say the four make.
 
-use render_abi::{CloudValues, GlobalIllumination, Probe, SkyValues, VirtualShadows};
+use render_abi::{GlobalIllumination, Probe, VirtualShadows};
 
 use crate::passes::captures;
 use crate::passes::planar;
@@ -39,13 +39,9 @@ const fn views(passes: usize, each: usize, asked: fn(&FrameContext) -> bool) -> 
 /// them, and its shadow maps meet a graph with less room than the deferral left them.
 const VIEWS: usize = 4;
 
-const TO_COME: [Module; 6] = [
+const TO_COME: [Module; 4] = [
     // D9b, the light atlas: the cookies and profiles that changed
     module(1, |frame| frame.settings.cookie_atlas_size != 0),
-    // D12b, the sky and the clouds: the tables, a face baked, the march, its blend, the clouds' shadow, the sky
-    module(6, |frame| frame.records.has::<SkyValues>() || frame.records.has::<CloudValues>()),
-    // D12b, the fog over the opaque surfaces, with the reflections before it (R165)
-    module(2, |frame| frame.settings.fog_mode != 0),
     // D8b3, the virtual shadow maps' pictures (the pages' own passes are the kind's, `passes/virtual_shadows`). A frame:
     // the casters' rows and what moved, the pools' first clear. A view: the clusters' pairs, the two pools, the masks
     views(2, 4, |frame| frame.records.has::<VirtualShadows>()),
@@ -68,8 +64,10 @@ const MOST: usize = {
     total
 };
 /// The core frame's own passes at most: the geometry, colour and tone map passes of the shared targets and of each own
-/// target set, the present pass, and the captures' and the mirrors' own (what they show is drawn in a target set).
-const FRAME: usize = 3 * (1 + MAX_OWN) + 1 + captures::PASSES + planar::PASSES;
+/// target set, the present pass, and the captures' and the mirrors' own (what they show is drawn in a target set); and the
+/// air's, each a frame and a target set: the volumetric fog (1 and 3), the sky with its clouds (1 and 3), the fog over
+/// them (1 and 1).
+const FRAME: usize = (3 + 7) * (1 + MAX_OWN) + 1 + 3 + captures::PASSES + planar::PASSES;
 /// The shadow rows that must fit beside them: a draw for each of the 64 layers of Ultra's first frame. A layer's
 /// restore and save beside it are what the deferral is for (`passes/shadows.rs`, "the room").
 const SHADOWS: usize = 64;
@@ -87,10 +85,10 @@ const FIELD_PAGES: usize = 8;
 pub(in crate::passes) const POOL_TEXTURES: usize = MADE.textures + FIELD_PAGES + captures::POOL_TEXTURES
     + planar::PICTURES_MOST;
 /// The slots, and the graph's resources and accesses, the core frame has beside the kernel modules: seven
-/// target sets' textures with everything a view can ask for (`passes/scene.rs`), the shadow maps', and its buffers (64, and the
-/// mirrors' two).
-const OWN_BUFFERS: usize = 66;
-const OWN_RESOURCES: usize = 240;
+/// target sets' textures with everything a view can ask for (`passes/scene.rs`), the shadow maps', and its buffers (76,
+/// and the mirrors' two).
+const OWN_BUFFERS: usize = 78;
+const OWN_RESOURCES: usize = 272;
 const _: () = assert!(
     OWN_BUFFERS + MADE.buffers <= gpu::BUFFER_SLOTS,
     "the kernel modules' buffers leave the frame's own too few slots: raise gpu::BUFFER_SLOTS"

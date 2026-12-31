@@ -95,6 +95,7 @@ pub mod captures;
 mod cascades;
 mod colour;
 pub mod environment;
+mod fog;
 mod froxels;
 mod gbuffer;
 mod geometry;
@@ -109,6 +110,7 @@ mod scene;
 mod shader;
 mod shader_key;
 mod shadows;
+mod sky;
 mod sources;
 mod tonemap;
 mod virtual_shadows;
@@ -158,6 +160,8 @@ pub struct PassesState {
     lighting: lighting::LightingState,
     froxels: froxels::FroxelsState,
     colour: colour::ColourState,
+    sky: sky::SkyState,
+    fog: fog::FogState,
     tonemap: tonemap::TonemapState,
     present: present::PresentState,
     /// The engine's kinds ([`kinds::BuiltIn`]): what [`execute_core_frame`] draws the frame with.
@@ -387,6 +391,8 @@ pub(crate) fn core_pipelines_with<'a, K: Kinds>(
         gbuffer: &state.gbuffer,
         froxels: &state.froxels,
         colour: &state.colour,
+        fog: &state.fog,
+        sky: &state.sky,
         tonemap: &state.tonemap,
         present: &state.present,
         kinds,
@@ -414,8 +420,10 @@ pub(super) fn passes_after<K: Kinds>(
             total += kinds.passes_wanted(pass, graph, frame);
             total += match pass {
                 Pass::Gbuffer => gbuffer::passes_wanted(sets),
-                Pass::Colour => froxels::passes_wanted(frame, sets) + colour::passes_wanted(sets),
-                Pass::Tonemap => tonemap::passes_wanted(sets),
+                Pass::Colour => {
+                    froxels::passes_wanted(frame, sets) + colour::passes_wanted(sets) + sky::passes_wanted(frame, sets)
+                }
+                Pass::Tonemap => fog::passes_wanted(frame, sets) + tonemap::passes_wanted(sets),
                 Pass::Present => present::passes_wanted(),
                 _ => 0,
             };
@@ -481,7 +489,11 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     gpu.texture_answers(device, &mut frame.results);
     // the environment's cube, filtered in encoders of its own before the frame's: no pass of the graph
     let environment = environment::EnvironmentInputs::of(&frame.settings);
-    environment::prepare(&mut state.environment, &environment, gpu, device);
+    // the sky first, whose light is the environment's where the World has one
+    let (table, fog_light) = (state.lighting.table(device.epoch()), state.lighting.fog_light());
+    sky::prepare(&mut state.sky, table, fog_light, frame, gpu, device);
+    let baked = state.sky.light(frame, fog_light);
+    environment::prepare(&mut state.environment, &environment, baked.as_ref(), gpu, device);
     // the probes, whose cubes are filtered the same way
     captures::prepare(&mut state.captures, frame, gpu, device);
     // before anything is declared: the kind that marches and the lights' records both read it
@@ -495,6 +507,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
             state.captures.volumes(),
             lighting::Records::default(),
         ],
+        clouds: state.sky.cloud_shadow(frame),
         ..lighting::Given::default()
     };
     // D23: the frame's present surface and the present pass's layout on this device, and the graph's surface size
@@ -569,12 +582,25 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                     frame,
                 );
                 froxels::declare(&mut state.froxels, graph, frame);
-                let planar = &mut state.planar;
+                // what stands behind what the colour pass draws, and the fog over both: in a mirror before its picture is
+                // taken, elsewhere the sky after the colour, and the fog over all that lights it (`Pass::Tonemap`)
+                let views = state.scene.view_draws();
+                let (sky, fog, planar) = (&mut state.sky, &mut state.fog, &mut state.planar);
+                sky::setup(sky, views, &targets, state.environment.of_map(), graph, frame, pipelines);
+                fog::setup(fog, views, &targets, sky.fog_scale(&frame.settings), graph, frame, pipelines);
                 colour::setup(&mut state.colour, &state.scene, graph, frame, pipelines, |graph| {
+                    sky::declare(sky, &targets, graph, true);
+                    fog::declare(fog, &targets, graph, true);
                     planar::declare(planar, &targets, graph, frame)
-                })
+                });
+                sky::declare(sky, &targets, graph, false)
             }
-            Pass::Tonemap => tonemap::setup(&mut state.tonemap, graph, frame, pipelines),
+            Pass::Tonemap => {
+                // over what every pass before it lit, the reflections included (ruling R165)
+                let targets = scene::own_targets(frame, graph.surface_size());
+                fog::declare(&mut state.fog, &targets, graph, false);
+                tonemap::setup(&mut state.tonemap, graph, frame, pipelines)
+            }
             Pass::Present => present::setup(&mut state.present, graph, frame, pipelines),
             _ => {}
         }
@@ -619,6 +645,8 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         lighting,
         froxels,
         colour,
+        sky,
+        fog,
         tonemap,
         present,
         captures,
@@ -649,12 +677,22 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 // the lights' lists, then what reads them
                 Pass::Colour => match lighting::execute(lighting, &run, &mut context) {
                     Status::Ok => match froxels::execute(froxels, lighting, &run, &mut context) {
-                        Status::Ok => colour::execute(colour, lighting, scene, &run, &mut context),
+                        Status::Ok => match colour::execute(colour, lighting, scene, &run, &mut context) {
+                            // (the fog's: the views' blocks, and what it lays on a mirror's light)
+                            Status::Ok => match sky::execute(sky, lighting, &run, &mut context) {
+                                Status::Ok => fog::execute(fog, lighting, &run, &mut context),
+                                refused => refused,
+                            },
+                            refused => refused,
+                        },
                         refused => refused,
                     },
                     refused => refused,
                 },
-                Pass::Tonemap => tonemap::execute(tonemap, &run, &mut context),
+                Pass::Tonemap => match fog::execute(fog, lighting, &run, &mut context) {
+                    Status::Ok => tonemap::execute(tonemap, &run, &mut context),
+                    refused => refused,
+                },
                 Pass::Present => present::execute(present, &mut context),
                 _ => Status::Ok,
             },
@@ -839,12 +877,18 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
             Pass::Gbuffer => gbuffer::reserve(&mut state.gbuffer, capacities),
             Pass::Colour => match lighting::reserve(&mut state.lighting, capacities) {
                 Status::Ok => match froxels::reserve(&mut state.froxels, capacities) {
-                    Status::Ok => colour::reserve(&mut state.colour, capacities),
+                    Status::Ok => match colour::reserve(&mut state.colour, capacities) {
+                        Status::Ok => sky::reserve(&mut state.sky, capacities),
+                        refused => refused,
+                    },
                     refused => refused,
                 },
                 refused => refused,
             },
-            Pass::Tonemap => tonemap::reserve(&mut state.tonemap, capacities),
+            Pass::Tonemap => match fog::reserve(&mut state.fog, capacities) {
+                Status::Ok => tonemap::reserve(&mut state.tonemap, capacities),
+                refused => refused,
+            },
             Pass::Present => present::reserve(&mut state.present, capacities),
             _ => Status::Ok,
         };

@@ -42,7 +42,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "sprites", what: "sprites", task: "D16" },
   { key: "particles", what: "particle systems", task: "D15b" },
   { key: "water", what: "water", task: "D17b" },
-  { key: "sky", what: "the procedural sky", task: "D12b" },
   { key: "ui", what: "UI canvases", task: "E1" },
   { key: "uiWorldCanvas", what: "world-space UI canvases", task: "E1" },
   // Features that draw through the host's quad, decal and dynamic-mesh services, by their registration's name.
@@ -68,8 +67,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "areaLights", what: "area lights, light cookies and IES profiles", task: "D9″" },
   { key: "virtualShadows", what: "virtual shadow maps", task: "D8b‴" },
   { key: "manyLights", what: "the many-lights pass", task: "D8c″" },
-  { key: "skybox", what: "the environment map behind the World (its skybox; its light is drawn)", task: "D12b" },
-  { key: "fog", what: "fog over surfaces and the sky (volumetric fog is lit in its grid, and no pass puts it over them yet)", task: "D12b" },
   { key: "fogGraphs", what: "fog graphs (the built-in fog stands in their place)", task: "CM5" },
   { key: "probeVolumeBakes", what: "light probe volumes that bake when the World loads (one with baked data is drawn)", task: "D8c″" },
   { key: "lensFlares", what: "lens flares", task: "D11a″" },

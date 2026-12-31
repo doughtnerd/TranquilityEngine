@@ -15,7 +15,11 @@
 //! **`world_bounds`** (the core's column, for the rows in the log): the ellipsoid's box, centre ± each row's length of
 //! the matrix's 3×3 part, in metres, origin-relative.
 
+use render_abi::FogVolume;
+
 use super::math;
+use crate::colour_space::srgb_to_linear;
+use crate::FrameContext;
 
 /// The most volumes a view applies (`FOG_VOLUME_MAX`), and on the low particle quality (`FOG_VOLUME_MAX_LOW`).
 pub const MAX_VOLUMES: usize = 8;
@@ -127,4 +131,85 @@ pub fn bounds(w: &[f32; 16]) -> [f32; 8] {
         out[4 + i] = (m[12 + i] + h) as f32;
     }
     out
+}
+
+/// What a fog volume is of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Medium {
+    /// Three rows: a point, origin-relative, to where the unit sphere has it.
+    pub to_unit: [f32; 12],
+    /// Its linear colour, and its density a metre.
+    pub look: [f32; 4],
+    /// How much thinner it is at its edge than in its middle, 0 to 1.
+    pub falloff: f32,
+}
+
+/// The medium of the fog volume in `row`; `None` for one whose matrix has no inverse.
+pub fn medium(frame: &FrameContext, row: usize) -> Option<Medium> {
+    let table = frame.scene.fog_volumes();
+    // SAFETY: read between the plan that published the tables and the frame's last pass; nothing writes them.
+    let (world, look, falloff) = unsafe {
+        (
+            table.column(FogVolume::world).get(row)?,
+            table.column(FogVolume::color_density)[row],
+            table.column(FogVolume::falloff)[row],
+        )
+    };
+    let [r, g, b, density] = look;
+    let [r, g, b] = [r, g, b].map(|channel| srgb_to_linear(f64::from(channel)) as f32);
+    Some(Medium { to_unit: to_unit_sphere(world)?, look: [r, g, b, density], falloff: falloff.clamp(0.0, 1.0) })
+}
+
+/// The three rows that take a point to where the unit sphere under `world` (column-major) has it.
+fn to_unit_sphere(world: &[f32; 16]) -> Option<[f32; 12]> {
+    let m = world.map(f64::from);
+    let column = |at: usize| [m[at * 4], m[at * 4 + 1], m[at * 4 + 2]];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let [x, y, z, at] = [column(0), column(1), column(2), column(3)];
+    let across = [cross(y, z), cross(z, x), cross(x, y)];
+    let whole = dot(x, across[0]);
+    if whole == 0.0 || !whole.is_finite() {
+        return None;
+    }
+    let mut out = [0.0; 12];
+    for (row, normal) in out.chunks_exact_mut(4).zip(across) {
+        let normal = normal.map(|axis| axis / whole);
+        for (out, axis) in row.iter_mut().zip(normal) {
+            *out = axis as f32;
+        }
+        row[3] = -dot(normal, at) as f32;
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_point_of_a_volumes_surface_is_one_from_the_unit_spheres_middle() {
+        // two metres along x, half along y and three along z, turned a quarter about z, and moved
+        let world = [
+            0.0, 2.0, 0.0, 0.0, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 10.0, -4.0, 7.0, 1.0,
+        ];
+        let rows = to_unit_sphere(&world).unwrap();
+        let at = |p: [f32; 3]| -> [f32; 3] {
+            core::array::from_fn(|i| {
+                rows[i * 4] * p[0] + rows[i * 4 + 1] * p[1] + rows[i * 4 + 2] * p[2] + rows[i * 4 + 3]
+            })
+        };
+        for (point, wanted) in [
+            ([10.0, -4.0, 7.0], [0.0; 3]),
+            ([10.0, -2.0, 7.0], [1.0, 0.0, 0.0]),
+            ([9.5, -4.0, 7.0], [0.0, 1.0, 0.0]),
+            ([10.0, -4.0, 4.0], [0.0, 0.0, -1.0]),
+        ] {
+            let found = at(point);
+            assert!(found.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-6), "{point:?}: {found:?}");
+        }
+        assert_eq!(to_unit_sphere(&[0.0; 16]), None);
+    }
 }
