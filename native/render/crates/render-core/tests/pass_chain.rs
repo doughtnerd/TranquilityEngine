@@ -12,11 +12,12 @@ use chain_host::{
 };
 use kinds_host::Scene;
 use render_core::graph::spec::{
-    Bind, Binding, ChainSpec, Dispatch, Link, Need, PassSpec, Refusal, Source, Step,
+    Bind, Binding, ChainSpec, Create, Dispatch, Link, Made, Need, PassSpec, Refusal, Source, Step,
 };
+use render_core::graph::{BufferDecl, TextureDecl};
 use render_core::passes::kinds::{And, BuiltIn, Kinds};
 use render_core::Status;
-use render_device::BufferId;
+use render_device::{BindingResource, BufferId, TextureFormat, TextureSampleType, TextureViewDimension};
 use render_null::DispatchRecord;
 
 /// Frames enough for the layouts, the keys and the pipelines.
@@ -144,6 +145,20 @@ fn a_chain_waits_for_the_last_of_its_pipelines_and_runs_whole_or_not_at_all() {
     warm(&mut scene, &mut kinds);
     assert_eq!(kinds.0.run.stats().ran, 0);
     assert!(chains(&scene).is_empty());
+}
+
+/// A chain with nothing to read yet has its kernels made and runs none, and then runs in the first frame it may.
+#[test]
+fn a_chain_that_waits_has_its_kernels_made_and_runs_none() {
+    let mut scene = Scene::new();
+    let mut kinds = kinds(Chained { waits: true, ..Chained::small() }, &scene);
+    warm(&mut scene, &mut kinds);
+    let ran = |scene: &Scene| chains(scene).len();
+    assert_eq!((kinds.0.status, kinds.0.run.ran(), ran(&scene)), (Status::Ok, false, 0));
+    scene.device.inner.take_log();
+    kinds.0.waits = false;
+    scene.frame(&mut kinds);
+    assert_eq!((kinds.0.run.ran(), ran(&scene)), (true, 1), "in the first frame it was let");
 }
 
 #[test]
@@ -418,4 +433,84 @@ fn a_chain_that_no_device_runs_or_this_one_cannot_is_refused_by_name_and_the_fra
     assert_eq!(kinds.0.run.refusal(), None);
     assert!(kinds.0.run.ran());
     let _ = SMALL_LINKS;
+}
+
+const BASE: &str = "chain.base";
+const OWN: &str = "chain.own";
+const COLOUR: TextureFormat = TextureFormat::Rgba16Float;
+const PICTURE: Made = Made::Texture(TextureDecl::fixed(COLOUR, 16, 16).persistent());
+
+const COUNTED: Made = Made::Buffer(BufferDecl::new(36));
+const PAINTED: Bind = Bind::StorageTexture { format: COLOUR, dimension: TextureViewDimension::D2 };
+
+/// Writes a picture.
+const fn paints(bindings: &'static [Binding], first_key: u32) -> PassSpec<'static> {
+    PassSpec {
+        first_key,
+        bindings,
+        steps: ONE,
+        module: "@group(0) @binding(0) var to: texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(1) fn main() { textureStore(to, vec2u(0), vec4f(1.0)); }",
+        ..PassSpec::compute("paints", "paints/kernel/main", RANGE)
+    }
+}
+
+/// The frame's picture, a view's own of another name, and a kernel that reads the view's where it has one (and is
+/// read back, or nothing would need the chain).
+static EITHER: [PassSpec<'static>; 3] = [
+    paints(&[Binding::new(0, Source::Graph(BASE), PAINTED)], 1),
+    paints(&[Binding::new(0, Source::GraphOfView(OWN), PAINTED)], 2),
+    PassSpec {
+        first_key: 3,
+        bindings: &[
+            Binding::new(
+                0,
+                Source::GraphOfViewElse(OWN, BASE),
+                Bind::Texture { sample: TextureSampleType::Float { filterable: true }, dimension: TextureViewDimension::D2 },
+            ),
+            Binding::new(1, Source::Graph(SIZES), Bind::StorageWrite),
+        ],
+        steps: ONE,
+        module: "@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> to: array<f32>;
+@compute @workgroup_size(1) fn main() { to[0] = textureLoad(picture, vec2u(0), 0).r; }",
+        ..PassSpec::compute("reads", "reads/kernel/main", RANGE)
+    },
+];
+
+/// A target another pass makes anew in some views is read from there, and in the other views from where it was.
+#[test]
+fn a_kernel_reads_its_views_picture_of_one_name_and_where_there_is_none_the_frames_of_another() {
+    const LINKS: &[Link<'static>] = &[
+        Link { kernels: &[0], repeat: 0 },
+        Link { kernels: &[1], repeat: 1 },
+        Link { kernels: &[2], repeat: 1 },
+        Link { kernels: &[2], repeat: 2 },
+    ];
+    let chain = ChainSpec {
+        creates: &[Create { name: BASE, made: PICTURE }, Create { name: SIZES, made: COUNTED }],
+        creates_of_view: &[Create { name: OWN, made: PICTURE }],
+        kernels: &EITHER,
+        readbacks: SMALL.readbacks,
+        ..ChainSpec::new("small", SMALL_LABEL)
+    };
+    let mut scene = Scene::new();
+    // (both views are the kernels', and the first alone has a picture of its own)
+    let mut chained = Chained::new(chain, LINKS, &[1, 2]);
+    chained.views = vec![1];
+    let mut kinds = kinds(chained, &scene);
+    warm(&mut scene, &mut kinds);
+    assert_eq!((kinds.0.run.refusal(), kinds.0.run.ran()), (None, true));
+    scene.device.inner.take_log();
+    scene.frame(&mut kinds);
+    let runs = &chains(&scene)[0];
+    let texture = |run: &DispatchRecord| {
+        let entries = scene.device.inner.bind_group(run.bind_groups[0]).expect("a bind group");
+        let BindingResource::TextureView(view) = entries[0].resource else { panic!("a texture") };
+        scene.device.inner.view(view).expect("a view").texture
+    };
+    let [base, own, first, second] = [0, 1, 2, 3].map(|run| texture(&runs[run]));
+    assert_ne!(base, own);
+    assert_eq!([first, second], [own, base]);
+    assert!(scene.device.inner.refusals().is_empty(), "{:?}", scene.device.inner.refusals());
 }

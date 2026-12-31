@@ -97,3 +97,18 @@ pub fn packed([x, y, width, height]: [u16; 4]) -> Option<u32> {
     let sides = side(width)? << cookie_packed::WIDTH_SHIFT | side(height)? << cookie_packed::HEIGHT_SHIFT;
     whole.then_some(x | y << cookie_packed::Y_SHIFT | sides)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `COOKIE_PACKED`: x in 13 bits, y in 13, then log2 of each side less 2 in 3 bits.
+    #[test]
+    fn a_cookie_is_packed_where_the_word_holds_it() {
+        assert_eq!(packed([0, 0, 4, 4]), Some(0));
+        assert_eq!(packed([5, 9, 512, 8]), Some(5 | 9 << 13 | 7 << 26 | 1 << 29));
+        for place in [[0, 0, 2, 4], [0, 0, 4, 1024], [0, 0, 96, 64], [8192, 0, 4, 4], [0, 8192, 4, 4], [0, 0, 0, 4]] {
+            assert_eq!(packed(place), None, "{place:?}");
+        }
+    }
+}

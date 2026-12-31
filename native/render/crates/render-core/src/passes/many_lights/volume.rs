@@ -93,3 +93,27 @@ fn halton(mut index: u32, base: u32) -> f32 {
     }
     sum as f32
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `volume.ts`' `volumeGrid` and `volumeCells`.
+    #[test]
+    fn a_volume_is_half_the_fogs_grid_each_way_its_slices_side_by_side() {
+        assert_eq!(half([160, 90, 64]), ([80, 45, 32], 6));
+        assert_eq!(room([160, 90, 64]).atlas, [480, 270]);
+        assert_eq!(room([160, 90, 64]).cells, 10 * 6 * 4);
+        assert_eq!(half([1, 3, 129]), ([1, 2, 65], 9));
+        assert_eq!(room([1, 3, 129]).atlas, [9, 16]);
+        assert_eq!(froxels([160, 90, 64]), 80 * 45 * 32);
+    }
+
+    #[test]
+    fn a_froxels_place_goes_through_the_halton_points() {
+        assert_eq!([1, 2, 3, 4, 8].map(|index| halton(index, 2)), [0.5, 0.25, 0.75, 0.125, 0.0625]);
+        let thirds = [1, 2, 3, 5].map(|index| halton(index, 3));
+        assert_eq!(thirds, [1.0 / 3.0, 2.0 / 3.0, 1.0 / 9.0, 7.0 / 9.0]);
+        assert_eq!(halton(6, 5), 0.24);
+    }
+}

@@ -1,10 +1,12 @@
 // The core frame's many lights (task D8c2 of milestone CM4): what the tier and a World's lights say to the core of them,
 // frame by frame. Driven through a surface on the null device, with this writer registered as `parts.ts`' line does.
 // What the core makes of it is `render-core/tests/many_lights_frame.rs`'.
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../../../core/World";
 import { Assets, Camera, Engine, GameObject, Graphics, Light, SceneManager } from "../../../index";
 import { steadyAllocations } from "../../../tests/allocationProfile";
+import { MANY_LIGHTS_TIERS } from "../../lights/manyLightRules";
 import { FRAME_SETTINGS, MANY_LIGHTS_HIGH, MANY_LIGHTS_LOW, MANY_LIGHTS_MEDIUM, MANY_LIGHTS_OFF, TIER_FLAGS } from "../abi";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter } from "./hooks";
@@ -131,4 +133,18 @@ describe("the core frame's many lights' row (task D8c2)", () => {
     for (let i = 0; i < 20; i++) frame();
     expect(await steadyAllocations(/manyLightRows\.ts/, frame, { tries: 40 })).toEqual([]);
   }, 120_000);
+});
+
+describe("what each quality runs", () => {
+  it("is the same in the core as in the one table of it (MANY_LIGHTS_TIERS)", () => {
+    const rust = readFileSync("native/render/crates/render-core/src/passes/many_lights/rules.rs", "utf8");
+    const table = rust.slice(rust.indexOf("pub const TIERS"), rust.indexOf("\n];"));
+    const held = [...table.matchAll(/Tier \{([^}]*)\}/g)].map(([, fields]) => Object.fromEntries([...fields!.matchAll(/(\w+): (\d+),/g)].map(([, name, value]) => [name, Number(value)])));
+    expect(held).toEqual(
+      (["low", "medium", "high"] as const).map((quality, at) => {
+        const tier = MANY_LIGHTS_TIERS[quality];
+        return { at, stride: tier.sampleStride, samples: tier.samples, steps: tier.screenSteps, list_lights: tier.listLights, grid_lights: tier.gridLights, volume_samples: tier.volumeSamples, cell_lights: tier.cellLights, pool_per_cell: tier.poolPerCell };
+      }),
+    );
+  });
 });

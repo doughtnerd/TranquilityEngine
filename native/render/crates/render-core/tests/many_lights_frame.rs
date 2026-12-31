@@ -12,14 +12,14 @@ mod many_lights_host;
 
 use std::cell::Cell;
 
-use fog_host::{groups, ALLOCATIONS, INSET, LEFT, PROBE_VIEW, RIGHT, SCATTER, WHOLE};
+use fog_host::{groups, Frame, ALLOCATIONS, INSET, LEFT, PROBE_VIEW, RIGHT, SCATTER, WHOLE};
 use gbuffer_host::{errors, FAR};
 use kinds_host::{Scene, COLOUR, GEOMETRY};
 use many_lights_host::*;
 use render_abi::tables::{counters_kind, fog_flags, light_flags, light_kind, many_lights};
 use render_abi::{Counters, Light, RingHeader, View, WireRecord};
 use render_core::Status;
-use render_device::ColorLoad;
+use render_device::{BindingResource, ColorLoad};
 use render_null::{MadeKind, DEFAULT_CAPS};
 
 const QUARTERS: [[f32; 4]; 4] = [[0.0, 0.0, 0.5, 0.5], [0.5, 0.0, 0.5, 0.5], [0.0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]];
@@ -87,6 +87,27 @@ fn until_the_kernels_are_made_the_layers_are_there_and_say_that_nothing_was_lit(
         frame = lit.frame();
     }
     assert!(waited > 0, "a surface was drawn before them");
+}
+
+/// The kernels that light a surface and the fog are asked for beside those that choose, not once a choice is made, so a
+/// device compiles them at the same time.
+#[test]
+fn the_kernels_of_every_chain_are_asked_for_together() {
+    let layouts = |frame: &Frame| -> Vec<String> {
+        frame.log.made_of(MadeKind::BindGroupLayout).map(|made| made.label.clone()).collect()
+    };
+    let named = |kernel: &str| format!("many_lights.{kernel}/layout/bindings");
+    let mut lit = Lit::new(&[WHOLE]);
+    let settings = &mut lit.world.scene.host.settings;
+    settings.fog_flags = fog_flags::VOLUMETRIC | fog_flags::TEMPORAL;
+    let on = std::mem::replace(&mut settings.tier_flags, 0);
+    let first = layouts(&lit.end());
+    assert!(["sampling", "shade"].iter().all(|kernel| first.contains(&named(kernel))), "{first:?}");
+    // a fog that was there before the pass was on
+    (0..30).for_each(|_| drop(lit.frame()));
+    lit.world.scene.host.settings.tier_flags = on;
+    let frame = lit.frame();
+    assert!(frame.computes(CHOOSE).is_empty() && layouts(&frame).contains(&named("volume")));
 }
 
 /// The first frame of a view, and the one after a cut, is lit by the pass as any other.
@@ -239,6 +260,41 @@ fn a_light_is_written_into_the_table_when_it_changed() {
     assert!((4..=24 * 4).contains(&bytes), "{bytes} bytes, of a row of 96");
     let one = lit.frame_with(|lit| lit.world.write(LIGHTS, Light::flags.index(), lamp, light_flags::LIVE));
     assert_eq!(lit.table(&one).1, 2, "one that went out is in the table no more");
+}
+
+/// The tables the kernels read beside the lights are written once, whole: an area light's two, a row of texels after
+/// the other, each number a float, then the word that says they are there.
+#[test]
+fn the_kernels_tables_are_written_whole_and_once() {
+    use render_shader::lighting::area_tables::{DATA, HEIGHT};
+    let mut lit = Lit::new(&[WHOLE]);
+    let first = lit.until_lit();
+    let shade = lit.runs(&first, "many_lights.shade/kernel/main")[0];
+    let floats = 2 * (HEIGHT * HEIGHT * 4) as usize;
+    let groups = shade.bind_groups[0];
+    let tables = lit.world.scene.device.inner.bind_group(groups).expect("a group").iter().filter_map(|entry| match entry.resource {
+        BindingResource::Buffer { buffer, .. } if lit.held(buffer).len() == floats + 1 => Some(buffer),
+        _ => None,
+    });
+    let tables: Vec<_> = tables.collect();
+    assert_eq!(tables.len(), 1, "the one buffer of that size");
+    let held = lit.held(tables[0]);
+    assert_eq!(f32::from_bits(held[floats]), 1.0);
+    // (a row of the picture is one of each table)
+    let side = HEIGHT as usize * 4;
+    let texel = |table: usize, row: usize, at: usize| {
+        let from = (row * 2 + table) * side + at;
+        u16::from_le_bytes([DATA[from * 2], DATA[from * 2 + 1]])
+    };
+    for (table, row, at) in [(0, 0, 0), (0, 63, side - 1), (1, 0, 0), (1, 30, 7), (1, 63, side - 1), (0, 1, 2)] {
+        let half = texel(table, row, at);
+        let float = f32::from_bits(held[(table * HEIGHT as usize + row) * side + at]);
+        assert!(half & 0x7c00 != 0 || half & 0x7fff == 0, "a whole number of the test's");
+        let of_half = f32::from(half & 1023 | u16::from(half & 0x7c00 != 0) << 10) * 2.0f32.powi(i32::from(half >> 10 & 31) - 25);
+        assert_eq!(float, if half >> 15 == 1 { -of_half } else { of_half }, "table {table}, row {row}, {at}");
+    }
+    let next = lit.frame();
+    assert_eq!(lit.written(&next, tables[0]), [0u32; 0], "once");
 }
 
 // --- Histories -----------------------------------------------------------------------------------------------------

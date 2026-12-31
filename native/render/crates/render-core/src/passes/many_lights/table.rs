@@ -168,4 +168,82 @@ mod tests {
         // one digit more than it has goes to the even neighbour
         assert_eq!([half(1.0 + 1.0 / 2048.0), half(1.0 + 3.0 / 2048.0)], [0x3c00, 0x3c02]);
     }
+
+    #[test]
+    fn a_half_float_and_its_number_are_each_others() {
+        for bits in 0..0x7c00 {
+            assert_eq!(half(whole(bits)), bits, "{bits:#x}");
+        }
+        assert_eq!([whole(0xbc00), whole(0x3555)], [-1.0, 0.333_251_95]);
+    }
+
+    /// A lamp a light's record says little of.
+    fn lamp(kind: u8) -> Local {
+        Local {
+            row: 7,
+            kind,
+            shape: area_shape::RECTANGLE,
+            size: [3.0, 5.0],
+            layers: u32::MAX,
+            position: [1.0, 2.0, 3.0],
+            range: 9.0,
+            radiance: [10.0, 11.0, 12.0],
+            direction: [0.0, -1.0, 0.0],
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            cone: [4.0, -3.0],
+            casts: false,
+            source: 0.25,
+            softness: 0.6,
+            volumetric: 0.5,
+            profiled: false,
+            cookie: None,
+        }
+    }
+
+    /// A row's words where its number is a float, by `lightTable.ts`' `pack`.
+    fn floats(row: &[u32; WORDS], at: u32, count: usize) -> Vec<f32> {
+        row[at as usize..][..count].iter().map(|&word| f32::from_bits(word)).collect()
+    }
+
+    #[test]
+    fn a_row_says_what_each_kind_of_light_is() {
+        let [point, spot, area] = [light_kind::POINT, light_kind::SPOT, light_kind::AREA].map(|kind| row(&lamp(kind)));
+        for of in [&point, &spot, &area] {
+            assert_eq!(floats(of, light::POSITION, 3), [1.0, 2.0, 3.0]);
+            assert_eq!(floats(of, light::COLOR, 3), [10.0, 11.0, 12.0]);
+            assert_eq!(floats(of, light::DIRECTION, 3), [0.0, -1.0, 0.0]);
+            assert_eq!([of[light::IES as usize], of[light::COOKIE as usize], of[light::VIRTUAL_MAP as usize]], [NONE; 3]);
+            assert_eq!(of[light::FLAGS as usize] >> light_flags::FOG_SHIFT, 0x3800, "half its light in the fog");
+        }
+        let types = [&point, &spot, &area].map(|of| of[light::TYPE as usize]);
+        assert_eq!(types, [light_type::POINT, light_type::SPOT, light_type::AREA]);
+        // twice the usual softness: a sphere of twice the light's own radius; an area light is no sphere
+        let radius = [&point, &spot, &area].map(|of| floats(of, light::SOURCE_RADIUS, 1)[0]);
+        assert_eq!(radius, [0.5, 0.5, 0.0]);
+        let cones = [&point, &spot, &area].map(|of| [floats(of, light::CONE_SCALE, 1)[0], floats(of, light::CONE_OFFSET, 1)[0]]);
+        assert_eq!(cones, [[0.0, 1.0], [4.0, -3.0], [0.0, 1.0]]);
+        // an area light's half sides, and no end
+        let ranges = [&point, &spot, &area].map(|of| floats(of, light::RANGE, 1)[0]);
+        assert_eq!(ranges, [9.0, 9.0, UNLIMITED_RANGE as f32]);
+        assert_eq!([floats(&area, light::AXIS_X, 3), floats(&area, light::AXIS_Y, 3)], [[1.5, 0.0, 0.0], [0.0, 0.0, 2.5]]);
+        assert_eq!([floats(&point, light::AXIS_X, 3), floats(&spot, light::AXIS_Y, 3)], [[0.0; 3]; 2]);
+    }
+
+    #[test]
+    fn a_row_says_its_shadow_its_shape_its_end_and_its_cookie() {
+        let flags = |of: &Local| row(of)[light::FLAGS as usize] & ((1 << light_flags::FOG_SHIFT) - 1);
+        let casting = Local { casts: true, ..lamp(light_kind::POINT) };
+        assert_eq!([flags(&lamp(light_kind::POINT)), flags(&casting)], [0, light_flags::CASTS_SHADOWS]);
+        let shapes = [area_shape::RECTANGLE, area_shape::DISC, area_shape::TUBE];
+        let shapes = shapes.map(|shape| flags(&Local { shape, ..lamp(light_kind::AREA) }));
+        assert_eq!(shapes, [0, 1, 2].map(|shape| shape << light_flags::SHAPE_SHIFT));
+        let endless = row(&Local { range: 0.0, ..lamp(light_kind::POINT) });
+        assert_eq!(floats(&endless, light::RANGE, 1), [UNLIMITED_RANGE as f32]);
+        // a cookie's place, and the axes it is thrown along
+        let place = [512, 1024, 256, 64];
+        let thrown = row(&Local { cookie: Some(place), ..lamp(light_kind::SPOT) });
+        assert_eq!(Some(thrown[light::COOKIE as usize]), packed(place));
+        assert_eq!([floats(&thrown, light::AXIS_X, 3), floats(&thrown, light::AXIS_Y, 3)], [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+    }
 }
