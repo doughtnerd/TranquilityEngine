@@ -52,20 +52,21 @@ pub use textures::{
 use bind::{Groups, Resource};
 use pool::Slots;
 
-/// Buffers the pool holds without allocating ([`reserve`]): the frame's own 64, and what the kernel modules make for
+/// Buffers the pool holds without allocating ([`reserve`]): the frame's own 64, the mirrors' two, and what the kernel modules make for
 /// four views (`kernels::room`; `passes/lighting/room.rs` holds the sum when this compiles).
-pub const BUFFER_SLOTS: usize = 212;
+pub const BUFFER_SLOTS: usize = 214;
 /// Textures the pool holds without allocating: seven target sets' (`passes/scene.rs` holds the sum when this compiles),
-/// the shadow maps, the lighting group's, the environment's cubes, the captures' eight, and the kernel modules' for four
-/// views with the distance field's atlas. (Four of each set's are its fog's volumes.)
-pub const TEXTURE_SLOTS: usize = 300;
+/// the shadow maps, the lighting group's, the environment's cubes, the captures' eight, the mirrors' eight pictures
+/// (`passes/planar`), and the kernel modules' for four views with the distance field's atlas. (Four of each set's are its fog's volumes.)
+pub const TEXTURE_SLOTS: usize = 308;
 /// Bind groups the cache holds without allocating for the passes' own groups (views, instances, targets, the finish),
 /// beside the material rows' ([`GpuContext::reserve`]): 128, and the kernel modules', one a kernel and view, and two
-/// where a history swaps.
-pub const GROUP_SLOTS: usize = 480;
+/// where a history swaps; and 96 for the mirrors: one a level of each picture, and one a picture and target set.
+pub const GROUP_SLOTS: usize = 576;
 /// Views of part of a pooled texture ([`GpuContext::texture_view`]) the context keeps without allocating: a layer
-/// of each of 4 cascades of 4 suns, their saved copies, and the faces of a few point lights, with room.
-pub const VIEW_SLOTS: usize = 256;
+/// of each of 4 cascades of 4 suns, their saved copies, and the faces of a few point lights, with room; and 80 for the
+/// levels of the mirrors' pictures.
+pub const VIEW_SLOTS: usize = 336;
 /// The frames a free object or an unasked group waits before `execute`'s [`GpuContext::collect`] destroys it: enough
 /// for a pass that skips a frame (a cascade updated every other frame) to find its objects again.
 pub const KEEP_FRAMES: u32 = 3;
