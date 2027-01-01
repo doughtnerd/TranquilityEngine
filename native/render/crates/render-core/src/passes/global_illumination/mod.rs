@@ -61,7 +61,7 @@ use super::scene::{bytes_of, room, OwnTargets};
 use super::CoreFrame;
 use crate::gpu::{GpuContext, Label, PooledTexture, TextureSpec, ViewSpec};
 use crate::graph::spec::{ChainArgs, ChainRoom, ChainRun, GivenTexture, PassSpec, Repeat, GIVEN_TEXTURES_MOST};
-use crate::graph::{names, Access, PassId, PassKind, PassWork};
+use crate::graph::{names, Access, PassId, PassKind, PassWork, Subresource};
 use crate::kernels::gi as kernels;
 use crate::lights::probe::{Place, Volume};
 use crate::lights::volumes::eye;
@@ -72,7 +72,8 @@ use chains::{Creates, RUNS};
 use lay::Lay;
 use rules::{Gather, Rules};
 use turn::{Step, COLOUR_LEVELS, STEPS};
-use views::{Lit, Views, VIEWS};
+use views::{Lit, Views};
+pub(super) use views::VIEWS;
 use world::{Groups, Sky, World};
 
 /// The graph passes a frame declares beside one a target set.
@@ -293,10 +294,13 @@ impl GlobalIllumination {
         }))
     }
 
-    /// The target sets, as bits, of the views this frame gathers, from [`setup`] on.
-    pub(super) fn gathered(&self) -> u16 {
-        let runs = self.shown && self.of_views.pass() != PassId::NONE && self.of_views.refusal().is_none();
-        self.views.lit().filter(|_| runs).fold(0, |sets, view| sets | 1 << view.now.set)
+    /// The rows of the views this frame gathers, from [`setup`] on; `u32::MAX` past the last.
+    pub(super) fn gathered(&self) -> [u32; VIEWS] {
+        let mut rows = [u32::MAX; VIEWS];
+        if self.shown && self.of_views.pass() != PassId::NONE && self.of_views.refusal().is_none() {
+            rows.iter_mut().zip(self.views.lit()).for_each(|(row, view)| *row = view.row as u32);
+        }
+        rows
     }
 
     fn probes(&self, eye: [f64; 3]) -> Probes {
@@ -437,11 +441,13 @@ impl GlobalIllumination {
         (self.plan, self.creates) = (Some(plan), Some(creates));
         if setup.graph.created(names::IRRADIANCE_VOLUME) {
             let mut pass = setup.graph.add_pass("giVolumes");
-            pass.kind(PassKind::Gi).work(PassWork::Copy);
+            // (a copy pass of the graph's copies whole layers, of which a volume has none: this one's copies of regions
+            // are its own, and it says what it reads and writes)
+            pass.kind(PassKind::Gi).work(PassWork::Compute);
             for name in chains::VOLUMES {
-                pass.access(name, Access::CopySource);
+                pass.access(name, Access::Sampled);
             }
-            pass.access(names::IRRADIANCE_VOLUME, Access::CopyDestination);
+            pass.access_at(names::IRRADIANCE_VOLUME, Access::StorageWrite, Subresource::WHOLE);
             self.copies = pass.id();
         }
     }

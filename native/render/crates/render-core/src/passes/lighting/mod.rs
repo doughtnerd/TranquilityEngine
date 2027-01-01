@@ -227,9 +227,9 @@ pub struct Given<'a> {
     /// Which local lights the many lights' table holds, in a frame that has it: their records say so, and a pixel the pass
     /// lit leaves them to it (`shaders/lighting/lights.wgsl`).
     pub(super) sampled: Option<fn(&Local) -> bool>,
-    /// The target sets, as bits, in which global illumination gathers a view this frame: the others' rows have no layer
-    /// of it, and their surfaces take the world's probes.
-    pub(super) gathered: u16,
+    /// The views global illumination gathers this frame (none: `u32::MAX`, or no such view): the others' rows have no
+    /// layer of it, and their surfaces take the world's probes.
+    pub(super) gathered: [u32; global_illumination::VIEWS],
 }
 
 /// The textures the group takes of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at most: what it keeps, and one a
@@ -430,7 +430,7 @@ pub(super) fn setup(
             layers = layers.bits(BitsLayer::Decals);
         }
         screen::pack(&mut row, layers);
-        if given.gathered >> set & 1 == 0 {
+        if !given.gathered.contains(&view.view) {
             [row.screen_indirect[2], row.screen_indirect[3]] = [ABSENT_LAYER; 2];
         }
         if frame.served.any() {

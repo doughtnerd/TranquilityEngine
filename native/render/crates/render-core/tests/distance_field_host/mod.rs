@@ -6,7 +6,7 @@
 use crate::gbuffer_host::{common, errors, Host, ViewRow, Watched};
 use render_abi::tables::{
     drawable_flags, field_instance_flags, field_shape, mesh_flags, static_block_flags, terrain_flags, texture_format,
-    view_flags,
+    tier_flags, view_flags,
 };
 use render_abi::{Drawable, FieldInstance, GlobalIllumination, Mesh, MeshField, StaticBlock, Terrain, View, WireRecord};
 use render_core::kernels::field::layout;
@@ -136,6 +136,8 @@ impl World {
         host.capacities.terrains = 4;
         host.capacities.log_rows = 256;
         host.views = vec![ViewRow::camera([0.0, 0.0, 1.0, 1.0])];
+        // (a World has a field where something reads it)
+        host.settings.tier_flags |= tier_flags::MANY_LIGHTS;
         let mut device = Watched::new();
         device.inner = NullDevice::with_caps(caps);
         host.present_on(&mut device);
