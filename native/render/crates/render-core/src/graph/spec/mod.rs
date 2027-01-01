@@ -787,15 +787,19 @@ impl<'a> PassSpec<'a> {
         if self.step_of(key).is_none() || self.module.is_empty() {
             return false;
         }
+        // a generated kernel's text may be a file that is not there yet (its keys are not asked for meanwhile)
+        let Some(module) = crate::kernels::texts::read(self.module) else {
+            return false;
+        };
         if self.work == Work::Fullscreen {
             text.push_str(FULLSCREEN_VERTEX);
         }
         if self.parts.is_empty() {
-            text.push_str(self.module);
+            text.push_str(module);
             return true;
         }
         for &[from, to] in self.parts {
-            let Some(part) = self.module.get(from as usize..to as usize) else {
+            let Some(part) = module.get(from as usize..to as usize) else {
                 return false;
             };
             text.push_str(part);

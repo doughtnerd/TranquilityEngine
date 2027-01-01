@@ -14,8 +14,8 @@
 
 use super::prelude::*;
 
-/// Every part of the module's texts, once.
-pub const TEXT: &str = include_str!("field.wgsl");
+/// Every part of the module's texts, once (`field.wgsl`); a marker where the file is loaded (`super::texts`).
+pub const TEXT: &str = super::texts::FIELD;
 
 pub const MERGE_0: Kernel = Kernel {
     name: "field.merge_0",

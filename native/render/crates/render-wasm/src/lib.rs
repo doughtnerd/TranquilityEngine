@@ -78,6 +78,7 @@ mod exports {
     pub(crate) mod distance_field;
     pub(crate) mod drawlog;
     pub(crate) mod graph;
+    pub(crate) mod kernel_texts;
     pub(crate) mod group;
     pub(crate) mod lights;
     pub(crate) mod lists;
@@ -133,6 +134,9 @@ pub use exports::clusters::{
 };
 
 pub use exports::distance_field::mesh_field;
+
+// The generated kernels' texts, which the browser's module loads (CM4, task KT).
+pub use exports::kernel_texts::{kernel_text, kernel_text_stage, kernel_texts_wanted};
 
 /// The source hash `build.rs` embedded.
 static SOURCE_HASH: [u8; 16] = *include_bytes!(concat!(env!("OUT_DIR"), "/source_hash.bin"));

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // `npm run build:render` (ADR 0827; docs/design/0827-render-core/api-and-models.md section 7.4): compiles native/render
 // to WebAssembly with simd128, runs wasm-bindgen and `wasm-opt -O3`, and writes the module (myco_render.wasm), its
-// wasm-bindgen glue and hash.json to src/engine/render/core/wasm/, which is committed, so the engine builds without
+// wasm-bindgen glue, the kernel modules' texts it loads (myco_render.<module>.wgsl) and hash.json to src/engine/render/core/wasm/, which is committed, so the engine builds without
 // Rust. Modelled on native/visibility/build.mjs (toolchain checks, wasm-bindgen pin, source hash); added here: the
 // wgpu pin check, wasm-opt, and two modes.
 //
@@ -37,6 +37,13 @@ const PAGE_OUT_NAME = "myco_render_page";
 const NULL_OUT_NAME = "myco_render_null";
 const NULL_FEATURE = "null-device";
 const SIMD = "+simd128";
+/**
+ * The modules whose generated kernels' texts ship beside the module as files, `myco_render.<module>.wgsl`, rather than
+ * linked into it (render-core/src/kernels/texts.rs); the host loads one when a pass first asks for it.
+ */
+const TEXT_MODULES = ["vsm", "field", "lights", "gi"];
+const textSource = (module) => `${root}crates/render-core/src/kernels/${module}.wgsl`;
+const textName = (module) => `${OUT_NAME}.${module}.wgsl`;
 
 /**
  * The wgpu pin (api-and-models.md section 7.3; owner, 2026-12-23): v31.0.1 plus the backport of gfx-rs/wgpu#10438.
@@ -351,12 +358,12 @@ function bindgenAndOptimise(dir, targetDir, name, features, keepNames) {
   return wasm;
 }
 
-/** Prints the wasm's raw and brotli sizes under `name`; returns the raw size. */
-function report(path, name = OUT_NAME) {
+/** Prints a built file's raw and brotli sizes under `name`; returns the raw size. */
+function report(path, name = `${OUT_NAME}.wasm`) {
   const bytes = readFileSync(path);
   const brotli = brotliCompressSync(bytes, { params: { [zlib.BROTLI_PARAM_QUALITY]: zlib.BROTLI_MAX_QUALITY, [zlib.BROTLI_PARAM_SIZE_HINT]: bytes.length } });
   const kb = (n) => (n / 1024).toFixed(1);
-  console.log(`[build:render] ${name}.wasm: ${bytes.length} bytes raw (${kb(bytes.length)} KB), ${brotli.length} bytes brotli (${kb(brotli.length)} KB)`);
+  console.log(`[build:render] ${name}: ${bytes.length} bytes raw (${kb(bytes.length)} KB), ${brotli.length} bytes brotli (${kb(brotli.length)} KB)`);
   return bytes.length;
 }
 
@@ -378,6 +385,8 @@ function check() {
   if (!existsSync(pageWasm)) fail(`${pageWasm} is missing: ${rebuild}.`);
   const nullWasm = `${out}${NULL_OUT_NAME}.wasm`;
   if (!existsSync(nullWasm)) fail(`${nullWasm} is missing: ${rebuild}.`);
+  const texts = TEXT_MODULES.map((module) => [textName(module), `${out}${textName(module)}`]);
+  for (const [, path] of texts) if (!existsSync(path)) fail(`${path} is missing: ${rebuild}.`);
   const recorded = JSON.parse(readFileSync(hashFile, "utf8"));
   const live = sourceHash(root);
   if (recorded.sourceHash !== live) {
@@ -392,14 +401,15 @@ function check() {
   }
   const bytes = statSync(wasm).size;
   const moduleSha = sha256(wasm);
-  for (const [name, path] of [[OUT_NAME, wasm], [PAGE_OUT_NAME, pageWasm], [NULL_OUT_NAME, nullWasm]]) {
+  const modules = [[OUT_NAME, wasm], [PAGE_OUT_NAME, pageWasm], [NULL_OUT_NAME, nullWasm]].map(([name, path]) => [`${name}.wasm`, path]);
+  for (const [name, path] of [...modules, ...texts]) {
     const size = statSync(path).size;
-    if (recorded.bytes?.[`${name}.wasm`] !== size) {
-      fail(`${name}.wasm is ${size} bytes, hash.json records ${recorded.bytes?.[`${name}.wasm`]}: they are not of one build; ${rebuild}.`);
+    if (recorded.bytes?.[name] !== size) {
+      fail(`${name} is ${size} bytes, hash.json records ${recorded.bytes?.[name]}: they are not of one build; ${rebuild}.`);
     }
     const sha = sha256(path);
-    if (recorded.sha256?.[`${name}.wasm`] !== sha) {
-      fail(`${name}.wasm has SHA-256 ${sha}, hash.json records ${recorded.sha256?.[`${name}.wasm`]}: they are not of one build; ${rebuild}.`);
+    if (recorded.sha256?.[name] !== sha) {
+      fail(`${name} has SHA-256 ${sha}, hash.json records ${recorded.sha256?.[name]}: they are not of one build; ${rebuild}.`);
     }
   }
   console.log(`[build:render] hash ok: sources ${live}, tools ${tools} (${OUT_NAME}.wasm, ${bytes} bytes, SHA-256 ${moduleSha})`);
@@ -418,7 +428,7 @@ async function main() {
   const wasm = buildWasm(dir, { scalar });
   const bytes = report(wasm);
   const pageWasm = `${dir}${PAGE_OUT_NAME}.wasm`;
-  const pageBytes = report(pageWasm, PAGE_OUT_NAME);
+  const pageBytes = report(pageWasm, `${PAGE_OUT_NAME}.wasm`);
 
   // The module's own hash (its build script's) must be the one this script computes: the two rules are one rule.
   const embedded = await readSourceHash(dir, wasm);
@@ -437,16 +447,23 @@ async function main() {
   // the committed file differs.
   run("cargo", ["run", "--quiet", "--locked", "-p", "render-abi", "--bin", "render-abi-gen", "--", "--c-header"]);
   const nullWasm = `${dir}${NULL_OUT_NAME}.wasm`;
-  const nullBytes = report(nullWasm, NULL_OUT_NAME);
+  const nullBytes = report(nullWasm, `${NULL_OUT_NAME}.wasm`);
   const nullEmbedded = await readSourceHash(dir, nullWasm, NULL_OUT_NAME);
   if (nullEmbedded !== live) fail(`${NULL_OUT_NAME}.wasm embeds source hash ${nullEmbedded}, this script computes ${live}: the two modules are not of one source.`);
   const tools = toolsHash(root, lockedBinaryen());
   const moduleSha = sha256(wasm);
+  const texts = TEXT_MODULES.map((module) => {
+    const path = `${dir}${textName(module)}`;
+    // As the compiler read it, byte for byte: the module refuses a file that is not the one its ranges were made of.
+    copyFileSync(textSource(module), path);
+    report(path, textName(module));
+    return [textName(module), path];
+  });
   const record = {
     sourceHash: embedded,
     toolsHash: tools,
-    bytes: { [`${OUT_NAME}.wasm`]: bytes, [`${PAGE_OUT_NAME}.wasm`]: pageBytes, [`${NULL_OUT_NAME}.wasm`]: nullBytes },
-    sha256: { [`${OUT_NAME}.wasm`]: moduleSha, [`${PAGE_OUT_NAME}.wasm`]: sha256(pageWasm), [`${NULL_OUT_NAME}.wasm`]: sha256(nullWasm) },
+    bytes: { [`${OUT_NAME}.wasm`]: bytes, [`${PAGE_OUT_NAME}.wasm`]: pageBytes, [`${NULL_OUT_NAME}.wasm`]: nullBytes, ...Object.fromEntries(texts.map(([name, path]) => [name, statSync(path).size])) },
+    sha256: { [`${OUT_NAME}.wasm`]: moduleSha, [`${PAGE_OUT_NAME}.wasm`]: sha256(pageWasm), [`${NULL_OUT_NAME}.wasm`]: sha256(nullWasm), ...Object.fromEntries(texts.map(([name, path]) => [name, sha256(path)])) },
   };
   writeFileSync(`${dir}hash.json`, JSON.stringify(record, null, 2) + "\n");
   console.log(`[build:render] source hash ${embedded}, tools hash ${tools}, SHA-256 ${moduleSha}; wrote ${dir}`);

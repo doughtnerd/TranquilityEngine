@@ -176,17 +176,31 @@ export interface ClusterCalls {
 }
 
 /**
+ * The generated kernels' texts (CM4, task KT; `render-wasm/src/exports/kernel_texts.rs`, which gives each call's
+ * contract). `kernelTexts.ts` is their caller. Absent from the page-side module of the worker build (no passes).
+ */
+export interface KernelTextCalls {
+  /** A0: the modules whose text a pass waits for, a bit each. */
+  kernel_texts_wanted(): number;
+  /** A1: the address of `length` bytes for the next `kernel_text`; 0 when refused. */
+  kernel_text_stage(length: number): number;
+  /** A1: takes module `module`'s file from `length` bytes at `ptr`, or with 0 bytes that it did not load; 1 when taken. */
+  kernel_text(module: number, ptr: number, length: number): number;
+}
+
+/**
  * Every export of the module (`api-and-models.md` section 5.1), by its name there. A pointer comes back as the
  * signed `i32` WebAssembly returns: read it with `>>> 0`.
  */
 export type CoreCalls = Pick<
-  Omit<Raw, keyof GlueCalls | keyof Revision7Calls | keyof BufferCalls | keyof PassCalls | keyof MaterialCalls | keyof ClusterCalls> &
+  Omit<Raw, keyof GlueCalls | keyof Revision7Calls | keyof BufferCalls | keyof PassCalls | keyof MaterialCalls | keyof ClusterCalls | keyof KernelTextCalls> &
     GlueCalls &
     Revision7Calls &
     BufferCalls &
     PassCalls &
     MaterialCalls &
-    ClusterCalls,
+    ClusterCalls &
+    KernelTextCalls,
   ExportName
 >;
 

@@ -14,8 +14,8 @@
 
 use super::prelude::*;
 
-/// Every part of the module's texts, once.
-pub const TEXT: &str = include_str!("vsm.wgsl");
+/// Every part of the module's texts, once (`vsm.wgsl`); a marker where the file is loaded (`super::texts`).
+pub const TEXT: &str = super::texts::VSM;
 
 pub const FRAME_ENTRIES: Kernel = Kernel {
     name: "vsm.frame_entries",

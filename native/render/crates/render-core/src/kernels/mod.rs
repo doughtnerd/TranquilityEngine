@@ -8,7 +8,7 @@
 //!
 //! | Item | What it is |
 //! |---|---|
-//! | `TEXT` | every declaration of every text of the module, once |
+//! | `TEXT` | every declaration of every text of the module, once; in the browser's module a marker ([`texts`]) |
 //! | a [`Kernel`] a constant | a text as ranges of `TEXT`, an entry point, its bindings, the buffer that sizes it |
 //! | `KERNELS`, `ORDER` | all of them; the order a frame of one camera runs them in, a list a compute pass |
 //! | `DRAW_*`, `PROGRAMS` | the page raster's programs (`vsm` alone): not pass specs, a text and its bindings each |
@@ -55,8 +55,9 @@
 //! - Kernels of one text have one [`Kernel::module`], so a kind that keeps a module's number apart from another
 //!   module's compiles it once.
 //!
-//! **Not here:** the debug views, many lights' reference and energy kernels. **Not in the page** until a kind names a
-//! constant: nothing refers to `TEXT`, and the linker leaves it out.
+//! **Not here:** the debug views, many lights' reference and energy kernels. **Not in the page's download** as text:
+//! the browser's module loads a module's file when a pass of it is first asked for ([`texts`]). What composes a
+//! module of its own from these parts reads the text through [`texts::read`].
 
 use crate::graph::spec::{Binding, Create, Dispatch, Made, PassSpec, Source, Start, Step, Words, STAGE_STORAGE_MOST};
 use crate::graph::{BufferDecl, Lifetime, TextureDecl};
@@ -65,6 +66,7 @@ use render_device::TextureFormat;
 pub mod field;
 pub mod gi;
 pub mod lights;
+pub mod texts;
 pub mod vsm;
 
 /// One compute kernel, generated.

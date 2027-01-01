@@ -14,8 +14,8 @@
 
 use super::prelude::*;
 
-/// Every part of the module's texts, once.
-pub const TEXT: &str = include_str!("lights.wgsl");
+/// Every part of the module's texts, once (`lights.wgsl`); a marker where the file is loaded (`super::texts`).
+pub const TEXT: &str = super::texts::LIGHTS;
 
 pub const DEPTH_CHAIN: Kernel = Kernel {
     name: "many_lights.depth_chain",

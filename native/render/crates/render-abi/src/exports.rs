@@ -122,6 +122,12 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("cluster_pixel_error", Class::A0),
     export("cluster_state", Class::A0),
     export("cluster_refusals", Class::A0),
+    // CM4, task KT (`render-wasm/src/exports/kernel_texts.rs`): which kernel modules' texts a pass waits for
+    // (allocates nothing), and one of them handed in, through a block of their own (copied into the module's
+    // memory: A1). No device.
+    export("kernel_texts_wanted", Class::A0),
+    export("kernel_text_stage", Class::A1),
+    export("kernel_text", Class::A1),
     // CM4, task D8c1 (`render-wasm/src/exports/distance_field.rs`): a mesh's own distance field (copied into the
     // module's memory, which may grow; a core frame writes it to the device within its budget: A1).
     export("mesh_field", Class::A1),

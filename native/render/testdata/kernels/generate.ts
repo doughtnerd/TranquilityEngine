@@ -3,7 +3,7 @@
 // dispatch (`record.ts`). The TypeScript is the source; nobody edits what this writes. Two files a module, in
 // `native/render/crates/render-core/src/kernels/`:
 //
-//   <module>.wgsl   every part of every text once (a part is one declaration), without comments, every binding in
+//   <module>.wgsl   (loaded beside the wasm by the browser's module: `render-core/src/kernels/texts.rs`) every part of every text once (a part is one declaration), without comments, every binding in
 //                   group 0: group `g`'s binding `b` is `100 g + b`, the same in every text, so a part that several
 //                   texts share stays one part;
 //   <module>.rs     each kernel (its text as ranges of that file, its entry point, its bindings by the core's names,
@@ -478,8 +478,8 @@ function moduleFiles(module: ModuleName, all: readonly Recording[]): { readonly 
     "",
     "use super::prelude::*;",
     "",
-    "/// Every part of the module's texts, once.",
-    `pub const TEXT: &str = include_str!("${module}.wgsl");`,
+    `/// Every part of the module's texts, once (\`${module}.wgsl\`); a marker where the file is loaded (\`super::texts\`).`,
+    `pub const TEXT: &str = super::texts::${upper(module)};`,
     "",
   ];
   for (const m of made) out.push(`pub const ${m.constant}: Kernel = Kernel {`, m.text, "};", "");

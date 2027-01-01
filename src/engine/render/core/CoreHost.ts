@@ -117,6 +117,7 @@ import { DrawableWriter } from "./DrawableWriter";
 import { renderCoreSwitches } from "./flags";
 import { Handles } from "./Handles";
 import { ImportSlots } from "./ImportSlots";
+import { loadKernelTexts } from "./kernelTexts";
 import { MeshWriter } from "./MeshWriter";
 import { Palettes } from "./Palettes";
 import { Queries } from "./Queries";
@@ -712,6 +713,7 @@ export class CoreHost {
     private readonly meshTaken: ((mesh: number) => MeshWord) | null,
     warn: ((text: string) => void) | undefined,
   ) {
+    this.warn = warn ?? console.warn;
     this.meshes = new MeshWriter(memory, this.open);
     this.handles = new Handles(memory);
     this.results = new Results(memory, warn);
@@ -1527,8 +1529,13 @@ export class CoreHost {
       out.triangles = data.getUint32(at + f.triangles.offset, true);
     }
     this.readErrors();
+    // A pass of this frame may have asked for a kernel module's text (`kernelTexts.ts`).
+    loadKernelTexts(memory, this.warn);
     return status;
   }
+
+  /** Where a line about the core's kernel texts goes (`CoreHostOptions.warn`, else the console). */
+  private readonly warn: (text: string) => void;
 
   /** Where the last {@link plan}'s summary is in the core's memory (0 before the first): `executeFrame` reads its draws there again. */
   private summaryAt = 0;

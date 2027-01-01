@@ -6139,8 +6139,15 @@ whether the frame before's half of a history resource holds its work.
 2,048 accesses: what the frame had, and what `kernels::room(4)` counts from the generated tables. `lighting/room.rs` holds
 the sums when the crate compiles; `MAX_OWN` stays six.
 
-**Not in the page until used.** Nothing names a text until a kind does, so the linker leaves them out. All four are some
-79 KB compressed.
+**The texts are files** (task KT; `kernels/texts.rs`, `core/kernelTexts.ts`). The browser's module holds a marker where a
+kernel's text goes, so naming a kernel links none of the four modules' 400 KB: each is `myco_render.<module>.wgsl` beside
+the wasm, copied by `build.mjs` and recorded in `hash.json`. The first frame in which a pass of a module would ask for a
+pipeline says so (`kernel_texts_wanted`), the host fetches the file once and hands it over (`kernel_text`), on the page
+and in the worker alike. Until then the module's passes are left out whole, as while a pipeline compiles, and no key is
+asked for, so none fails. A file that does not load, or is not the text the module was built with, is warned of by name
+and the module stays off. The text is the instance's: a lost device needs no second fetch. `cargo test` and the
+null-device build link the texts. Rust that composes a module of its own from a kernel's parts reads the text through
+`kernels::texts::read`, and `there` first.
 
 **The tests** (`render-core/tests`): `pass_chain.rs`, `pass_spec_needs.rs`, `pass_spec_starts.rs`, `kernels.rs` (every kernel
 composed, compiled and run on the null device; the virtual maps' marking to finish for two cameras in one pass). The null
