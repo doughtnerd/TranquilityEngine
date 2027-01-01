@@ -295,7 +295,7 @@ pub const COMPOSE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: Some(("vsm.dispatch", 68)),
     text: TEXT,
-    parts: &[[0, 25067], [37183, 37259], [41908, 41978], [27389, 27557], [42123, 42217], [38407, 38609], [45394, 45936]],
+    parts: &[[0, 25067], [37183, 37259], [41908, 41978], [27389, 27557], [42123, 42217], [38407, 38609], [45394, 45984]],
     module: 16,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -313,7 +313,7 @@ pub const CULL: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: Some(("vsm.dispatch", 260)),
     text: TEXT,
-    parts: &[[0, 25067], [37183, 37259], [43428, 43554], [45936, 46237], [42123, 42217], [38407, 38609], [27557, 28599], [46237, 47373]],
+    parts: &[[0, 25067], [37183, 37259], [43428, 43554], [45984, 46285], [42123, 42217], [38407, 38609], [27557, 28599], [46285, 47421]],
     module: 17,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -334,7 +334,7 @@ pub const CULL_MOVERS: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: Some(("vsm.dispatch", 292)),
     text: TEXT,
-    parts: &[[0, 25067], [37183, 37259], [43428, 43554], [45936, 46152], [47373, 47436], [42123, 42217], [38407, 38609], [27557, 28599], [47436, 47464], [46332, 47020], [47464, 47816]],
+    parts: &[[0, 25067], [37183, 37259], [43428, 43554], [45984, 46200], [47421, 47484], [42123, 42217], [38407, 38609], [27557, 28599], [47484, 47512], [46380, 47068], [47512, 47864]],
     module: 18,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -355,7 +355,7 @@ pub const BIN_PREFIX: Kernel = Kernel {
     workgroup: [256, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 25067], [47816, 48778]],
+    parts: &[[0, 25067], [47864, 48826]],
     module: 19,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -371,7 +371,7 @@ pub const BIN_SCATTER: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: Some(("vsm.dispatch", 164)),
     text: TEXT,
-    parts: &[[0, 25067], [40870, 40934], [48778, 49453]],
+    parts: &[[0, 25067], [40870, 40934], [48826, 49501]],
     module: 20,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -390,7 +390,7 @@ pub const FINISH: Kernel = Kernel {
     workgroup: [1, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 25067], [37183, 37259], [49453, 49530], [44154, 44237], [42123, 42217], [49530, 50058]],
+    parts: &[[0, 25067], [37183, 37259], [49501, 49578], [44154, 44237], [42123, 42217], [49578, 50106]],
     module: 21,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.params"), Bind::Uniform).each(512, 512),
@@ -407,7 +407,7 @@ pub const CLUSTER_PREP: Kernel = Kernel {
     workgroup: [1, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 12108], [50058, 57921], [12108, 24897], [57921, 59515]],
+    parts: &[[0, 12108], [50106, 57969], [12108, 24897], [57969, 59563]],
     module: 22,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.cluster_pair_params"), Bind::Uniform).each(16, 256),
@@ -425,7 +425,7 @@ pub const CLUSTER_PAIRS: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: Some(("vsm.cluster_pair_dispatch", 0)),
     text: TEXT,
-    parts: &[[0, 12108], [50058, 57921], [12108, 24897], [57921, 57986], [59515, 59593], [58052, 58116], [59593, 60005], [27557, 28599], [60005, 61568]],
+    parts: &[[0, 12108], [50106, 57969], [12108, 24897], [57969, 58034], [59563, 59641], [58100, 58164], [59641, 60053], [27557, 28599], [60053, 61616]],
     module: 23,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.cluster_pair_params"), Bind::Uniform).each(16, 256),
@@ -447,7 +447,7 @@ pub const CLUSTER_FINISH: Kernel = Kernel {
     workgroup: [1, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 12108], [50058, 57921], [12108, 24897], [57921, 57986], [61568, 62026]],
+    parts: &[[0, 12108], [50106, 57969], [12108, 24897], [57969, 58034], [61616, 62074]],
     module: 24,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.cluster_pair_params"), Bind::Uniform).each(16, 256),
@@ -463,7 +463,7 @@ pub const MIN_MAX: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 12108], [73946, 74540], [40870, 40934], [43428, 43492], [62369, 62442], [74540, 76086]],
+    parts: &[[0, 12108], [73994, 74588], [40870, 40934], [43428, 43492], [62417, 62490], [74588, 76134]],
     module: 31,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.project"), Bind::Uniform).each(224, 256),
@@ -484,7 +484,7 @@ pub const PROJECT: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 24897], [73946, 74540], [40870, 40934], [43428, 43492], [62369, 62442], [59657, 59719], [76086, 76473], [31091, 31143], [76473, 76622], [74808, 75009], [76622, 88768]],
+    parts: &[[0, 24897], [73994, 74588], [40870, 40934], [43428, 43492], [62417, 62490], [59705, 59767], [76134, 76521], [31091, 31143], [76521, 76670], [74856, 75057], [76670, 88816]],
     module: 32,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.project"), Bind::Uniform).each(224, 256),
@@ -513,7 +513,7 @@ pub const DRAW_RASTER_CLEAR: Program = Program {
     entry: "vs",
     fragment: None,
     text: TEXT,
-    parts: &[[0, 12108], [62026, 62369], [40870, 40934], [43428, 43492], [62369, 63306]],
+    parts: &[[0, 12108], [62074, 62417], [40870, 40934], [43428, 43492], [62417, 63354]],
     module: 25,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.raster"), Bind::Uniform),
@@ -529,7 +529,7 @@ pub const DRAW_RASTER_CLUSTERS: Program = Program {
     entry: "vs",
     fragment: Some("fs"),
     text: TEXT,
-    parts: &[[0, 24897], [62026, 62369], [63306, 63443], [43492, 43554], [63443, 63501], [50058, 57921], [63501, 68328], [27557, 28599], [62866, 62987], [68328, 70486]],
+    parts: &[[0, 24897], [62074, 62417], [63354, 63491], [43492, 43554], [63491, 63549], [50106, 57969], [63549, 68376], [27557, 28599], [62914, 63035], [68376, 70534]],
     module: 26,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.raster"), Bind::Uniform),
@@ -550,7 +550,7 @@ pub const DRAW_RASTER_COMPOSE: Program = Program {
     entry: "vs",
     fragment: Some("fs"),
     text: TEXT,
-    parts: &[[0, 12108], [62026, 62369], [40870, 40934], [43428, 43492], [62369, 62442], [70486, 70542], [62442, 62987], [70542, 71245]],
+    parts: &[[0, 12108], [62074, 62417], [40870, 40934], [43428, 43492], [62417, 62490], [70534, 70590], [62490, 63035], [70590, 71293]],
     module: 27,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.raster"), Bind::Uniform),
@@ -567,7 +567,7 @@ pub const DRAW_RASTER_OPAQUE: Program = Program {
     entry: "vs",
     fragment: Some("fs"),
     text: TEXT,
-    parts: &[[0, 24897], [62026, 62369], [63306, 63370], [71245, 71313], [62369, 62442], [59657, 59719], [71313, 71375], [63443, 63501], [27557, 28599], [62866, 62987], [68328, 69990], [71375, 71768], [70399, 70486]],
+    parts: &[[0, 24897], [62074, 62417], [63354, 63418], [71293, 71361], [62417, 62490], [59705, 59767], [71361, 71423], [63491, 63549], [27557, 28599], [62914, 63035], [68376, 70038], [71423, 71816], [70447, 70534]],
     module: 28,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.raster"), Bind::Uniform),
@@ -586,7 +586,7 @@ pub const DRAW_RASTER_CUTOUT: Program = Program {
     entry: "vs",
     fragment: Some("fs"),
     text: TEXT,
-    parts: &[[0, 24897], [62026, 62369], [63306, 63370], [71245, 71313], [62369, 62442], [59657, 59719], [71313, 71375], [63443, 63501], [71768, 71878], [27557, 28599], [62866, 62987], [68328, 69773], [71878, 72825]],
+    parts: &[[0, 24897], [62074, 62417], [63354, 63418], [71293, 71361], [62417, 62490], [59705, 59767], [71361, 71423], [63491, 63549], [71816, 71926], [27557, 28599], [62914, 63035], [68376, 69821], [71926, 72873]],
     module: 29,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.raster"), Bind::Uniform),
@@ -607,7 +607,7 @@ pub const DRAW_RASTER_HEIGHTFIELD: Program = Program {
     entry: "vs",
     fragment: Some("fs"),
     text: TEXT,
-    parts: &[[0, 24897], [62026, 62369], [63306, 63370], [71245, 71313], [62369, 62442], [59657, 59719], [71313, 71375], [63443, 63501], [72825, 73544], [27557, 28599], [62866, 62987], [68328, 69990], [73544, 73946], [70399, 70486]],
+    parts: &[[0, 24897], [62074, 62417], [63354, 63418], [71293, 71361], [62417, 62490], [59705, 59767], [71361, 71423], [63491, 63549], [72873, 73592], [27557, 28599], [62914, 63035], [68376, 70038], [73592, 73994], [70447, 70534]],
     module: 30,
     bindings: &[
         Binding::new(0, Source::Graph("vsm.raster"), Bind::Uniform),
@@ -633,18 +633,18 @@ pub const ORDER: &[&[u8]] = &[
     &[24, 25],
 ];
 
-const START_RASTER: &[Words] = &[run(2, 0x45000000, 0), run(1, 0x44800000, 0), run(1, 0x45000000, 0), run(1, 16, 0), run(1, 8, 0)];
+const START_RASTER: &[Words] = &[run(4, 0x45000000, 0), run(2, 16, 0)];
 const START_PAGES: &[Words] = &[run(255, 255, 0xFFFFFFFF)];
-const START_LISTS: &[Words] = &[run(2, 0, 0), run(2, 1, 0), run(1, 256, 0), run(5, 0, 0), run(2, 1, 0), run(1, 256, 0), run(1, 0, 0), run(1, 256, 0), run(3, 0, 0), run(2, 1, 0), run(1, 256, 0), run(1, 0, 0), run(1, 512, 0), run(3, 0, 0), run(2, 1, 0), run(1, 64, 0), run(1, 0, 0), run(1, 768, 0), run(3, 0, 0), run(2, 1, 0), run(1, 128, 0), run(1, 0, 0), run(1, 832, 0), run(3, 0, 0), run(2, 1, 0), run(1, 0x10000, 0), run(5, 0, 0), run(2, 1, 0), run(1, 256, 0), run(1, 0, 0), run(1, 256, 0), run(1, 0, 0), run(1, 256, 0), run(1, 0, 0), run(2, 1, 0), run(1, 256, 0), run(5, 0, 0), run(2, 1, 0), run(6, 0, 0), run(2, 1, 0)];
+const START_LISTS: &[Words] = &[run(2, 0, 0), run(2, 1, 0), run(1, 256, 0), run(5, 0, 0), run(2, 1, 0), run(1, 256, 0), run(1, 0, 0), run(1, 256, 0), run(3, 0, 0), run(2, 1, 0), run(1, 256, 0), run(1, 0, 0), run(1, 512, 0), run(3, 0, 0), run(2, 1, 0), run(1, 64, 0), run(1, 0, 0), run(1, 768, 0), run(3, 0, 0), run(2, 1, 0), run(1, 256, 0), run(1, 0, 0), run(1, 832, 0), run(3, 0, 0), run(2, 1, 0), run(1, 0x20000, 0), run(5, 0, 0), run(2, 1, 0), run(1, 256, 0), run(1, 0, 0), run(1, 256, 0), run(1, 0, 0), run(1, 256, 0), run(1, 0, 0), run(2, 1, 0), run(1, 256, 0), run(5, 0, 0), run(2, 1, 0), run(6, 0, 0), run(2, 1, 0)];
 const START_PHYSICAL: &[Words] = &[spread(256, 0xFFFFFFFF, 0, 2)];
 const START_PAGE_TABLE: &[Words] = &[run(4652992, 65535, 0)];
-const START_RASTER_HIGH: &[Words] = &[run(2, 0x45800000, 0), run(2, 0x45000000, 0), run(1, 32, 0), run(1, 16, 0)];
+const START_RASTER_HIGH: &[Words] = &[run(2, 0x45800000, 0), run(1, 0x45000000, 0), run(1, 0x45800000, 0), run(1, 32, 0), run(1, 16, 0)];
 const START_PAGES_HIGH: &[Words] = &[run(1023, 1023, 0xFFFFFFFF)];
-const START_LISTS_HIGH: &[Words] = &[run(2, 0, 0), run(2, 1, 0), run(1, 1024, 0), run(5, 0, 0), run(2, 1, 0), run(1, 1024, 0), run(1, 0, 0), run(1, 1024, 0), run(3, 0, 0), run(2, 1, 0), run(1, 1024, 0), run(1, 0, 0), run(1, 2048, 0), run(3, 0, 0), run(2, 1, 0), run(1, 256, 0), run(1, 0, 0), run(1, 3072, 0), run(3, 0, 0), run(2, 1, 0), run(1, 256, 0), run(1, 0, 0), run(1, 3328, 0), run(3, 0, 0), run(2, 1, 0), run(1, 0x10000, 0), run(5, 0, 0), run(2, 1, 0), run(1, 1024, 0), run(1, 0, 0), run(1, 1024, 0), run(1, 0, 0), run(1, 1024, 0), run(1, 0, 0), run(2, 1, 0), run(1, 1024, 0), run(5, 0, 0), run(2, 1, 0), run(6, 0, 0), run(2, 1, 0)];
+const START_LISTS_HIGH: &[Words] = &[run(2, 0, 0), run(2, 1, 0), run(1, 1024, 0), run(5, 0, 0), run(2, 1, 0), run(1, 1024, 0), run(1, 0, 0), run(1, 1024, 0), run(3, 0, 0), run(2, 1, 0), run(1, 1024, 0), run(1, 0, 0), run(1, 2048, 0), run(3, 0, 0), run(2, 1, 0), run(1, 256, 0), run(1, 0, 0), run(1, 3072, 0), run(3, 0, 0), run(2, 1, 0), run(1, 512, 0), run(1, 0, 0), run(1, 3328, 0), run(3, 0, 0), run(2, 1, 0), run(1, 0x40000, 0), run(5, 0, 0), run(2, 1, 0), run(1, 1024, 0), run(1, 0, 0), run(1, 1024, 0), run(1, 0, 0), run(1, 1024, 0), run(1, 0, 0), run(2, 1, 0), run(1, 1024, 0), run(5, 0, 0), run(2, 1, 0), run(6, 0, 0), run(2, 1, 0)];
 const START_PHYSICAL_HIGH: &[Words] = &[spread(1024, 0xFFFFFFFF, 0, 2)];
-const START_RASTER_ULTRA: &[Words] = &[run(1, 0x45800000, 0), run(1, 0x46000000, 0), run(1, 0x45000000, 0), run(1, 0x45800000, 0), run(1, 32, 0), run(1, 16, 0)];
+const START_RASTER_ULTRA: &[Words] = &[run(1, 0x45800000, 0), run(1, 0x46000000, 0), run(2, 0x45800000, 0), run(2, 32, 0)];
 const START_PAGES_ULTRA: &[Words] = &[run(2047, 2047, 0xFFFFFFFF)];
-const START_LISTS_ULTRA: &[Words] = &[run(2, 0, 0), run(2, 1, 0), run(1, 2048, 0), run(5, 0, 0), run(2, 1, 0), run(1, 2048, 0), run(1, 0, 0), run(1, 2048, 0), run(3, 0, 0), run(2, 1, 0), run(1, 2048, 0), run(1, 0, 0), run(1, 4096, 0), run(3, 0, 0), run(2, 1, 0), run(1, 512, 0), run(1, 0, 0), run(1, 6144, 0), run(3, 0, 0), run(2, 1, 0), run(1, 512, 0), run(1, 0, 0), run(1, 6656, 0), run(3, 0, 0), run(2, 1, 0), run(1, 0x20000, 0), run(5, 0, 0), run(2, 1, 0), run(1, 2048, 0), run(1, 0, 0), run(1, 2048, 0), run(1, 0, 0), run(1, 2048, 0), run(1, 0, 0), run(2, 1, 0), run(1, 2048, 0), run(5, 0, 0), run(2, 1, 0), run(6, 0, 0), run(2, 1, 0)];
+const START_LISTS_ULTRA: &[Words] = &[run(2, 0, 0), run(2, 1, 0), run(1, 2048, 0), run(5, 0, 0), run(2, 1, 0), run(1, 2048, 0), run(1, 0, 0), run(1, 2048, 0), run(3, 0, 0), run(2, 1, 0), run(1, 2048, 0), run(1, 0, 0), run(1, 4096, 0), run(3, 0, 0), run(2, 1, 0), run(1, 512, 0), run(1, 0, 0), run(1, 6144, 0), run(3, 0, 0), run(2, 1, 0), run(1, 1024, 0), run(1, 0, 0), run(1, 6656, 0), run(3, 0, 0), run(2, 1, 0), run(1, 0x40000, 0), run(5, 0, 0), run(2, 1, 0), run(1, 2048, 0), run(1, 0, 0), run(1, 2048, 0), run(1, 0, 0), run(1, 2048, 0), run(1, 0, 0), run(2, 1, 0), run(1, 2048, 0), run(5, 0, 0), run(2, 1, 0), run(6, 0, 0), run(2, 1, 0)];
 const START_PHYSICAL_ULTRA: &[Words] = &[spread(2048, 0xFFFFFFFF, 0, 2)];
 
 /// What each quality makes.
@@ -660,14 +660,14 @@ pub const TIERS: &[Tier] = &[
             Buffer { name: "vsm.physical", of_view: false, lifetime: Lifetime::Persistent, base: 2048, each: 0, tile: 0, start: START_PHYSICAL, data: &[] },
             Buffer { name: "vsm.lists", of_view: false, lifetime: Lifetime::Persistent, base: 320, each: 0, tile: 0, start: START_LISTS, data: &[] },
             Buffer { name: "vsm.dispatch", of_view: false, lifetime: Lifetime::Persistent, base: 320, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.items", of_view: false, lifetime: Lifetime::Persistent, base: 7680, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.items", of_view: false, lifetime: Lifetime::Persistent, base: 8704, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.pages", of_view: false, lifetime: Lifetime::Persistent, base: 2048, each: 0, tile: 0, start: START_PAGES, data: &[] },
             Buffer { name: "vsm.buckets", of_view: false, lifetime: Lifetime::Persistent, base: 640, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.casters", of_view: false, lifetime: Lifetime::Persistent, base: 7340032, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.dirty", of_view: false, lifetime: Lifetime::Persistent, base: 131072, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.bins", of_view: false, lifetime: Lifetime::Persistent, base: 32768, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.flat_pairs", of_view: false, lifetime: Lifetime::Persistent, base: 1048576, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.pairs", of_view: false, lifetime: Lifetime::Persistent, base: 1048576, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.flat_pairs", of_view: false, lifetime: Lifetime::Persistent, base: 2097152, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.pairs", of_view: false, lifetime: Lifetime::Persistent, base: 2097152, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.draw_args", of_view: false, lifetime: Lifetime::Persistent, base: 20480, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.quad_args", of_view: false, lifetime: Lifetime::Persistent, base: 32, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.counters", of_view: false, lifetime: Lifetime::Persistent, base: 48, each: 0, tile: 0, start: &[], data: &[] },
@@ -678,8 +678,8 @@ pub const TIERS: &[Tier] = &[
             Buffer { name: "vsm.raster_draws", of_view: false, lifetime: Lifetime::Persistent, base: 262656, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.project", of_view: false, lifetime: Lifetime::Persistent, base: 1024, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.static_min_max", of_view: false, lifetime: Lifetime::Persistent, base: 2097152, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.composite_min_max", of_view: false, lifetime: Lifetime::Persistent, base: 1048576, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.cluster_pairs", of_view: false, lifetime: Lifetime::Persistent, base: 1048576, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.composite_min_max", of_view: false, lifetime: Lifetime::Persistent, base: 2097152, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.cluster_pairs", of_view: false, lifetime: Lifetime::Persistent, base: 2097152, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.cluster_pair_draws", of_view: false, lifetime: Lifetime::Persistent, base: 32, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.cluster_pair_header", of_view: false, lifetime: Lifetime::Persistent, base: 48, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.cluster_pair_dispatch", of_view: false, lifetime: Lifetime::Persistent, base: 16, each: 0, tile: 0, start: &[], data: &[] },
@@ -687,7 +687,7 @@ pub const TIERS: &[Tier] = &[
         ],
         textures: &[
             Texture { name: "vsm.static_pool", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Depth32Float, size: Some([2048, 2048]), slices: 0, mips: 1 },
-            Texture { name: "vsm.composite_pool", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Depth32Float, size: Some([1024, 2048]), slices: 0, mips: 1 },
+            Texture { name: "vsm.composite_pool", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Depth32Float, size: Some([2048, 2048]), slices: 0, mips: 1 },
             Texture { name: "vsm.mask", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba8Unorm, size: None, slices: 0, mips: 1 },
             Texture { name: "vsm.local_mask", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rg32Uint, size: None, slices: 0, mips: 1 },
         ],
@@ -703,14 +703,14 @@ pub const TIERS: &[Tier] = &[
             Buffer { name: "vsm.physical", of_view: false, lifetime: Lifetime::Persistent, base: 8192, each: 0, tile: 0, start: START_PHYSICAL_HIGH, data: &[] },
             Buffer { name: "vsm.lists", of_view: false, lifetime: Lifetime::Persistent, base: 320, each: 0, tile: 0, start: START_LISTS_HIGH, data: &[] },
             Buffer { name: "vsm.dispatch", of_view: false, lifetime: Lifetime::Persistent, base: 320, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.items", of_view: false, lifetime: Lifetime::Persistent, base: 28672, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.items", of_view: false, lifetime: Lifetime::Persistent, base: 30720, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.pages", of_view: false, lifetime: Lifetime::Persistent, base: 8192, each: 0, tile: 0, start: START_PAGES_HIGH, data: &[] },
             Buffer { name: "vsm.buckets", of_view: false, lifetime: Lifetime::Persistent, base: 640, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.casters", of_view: false, lifetime: Lifetime::Persistent, base: 7340032, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.dirty", of_view: false, lifetime: Lifetime::Persistent, base: 131072, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.bins", of_view: false, lifetime: Lifetime::Persistent, base: 32768, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.flat_pairs", of_view: false, lifetime: Lifetime::Persistent, base: 1048576, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.pairs", of_view: false, lifetime: Lifetime::Persistent, base: 1048576, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.flat_pairs", of_view: false, lifetime: Lifetime::Persistent, base: 4194304, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.pairs", of_view: false, lifetime: Lifetime::Persistent, base: 4194304, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.draw_args", of_view: false, lifetime: Lifetime::Persistent, base: 20480, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.quad_args", of_view: false, lifetime: Lifetime::Persistent, base: 32, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.counters", of_view: false, lifetime: Lifetime::Persistent, base: 48, each: 0, tile: 0, start: &[], data: &[] },
@@ -721,8 +721,8 @@ pub const TIERS: &[Tier] = &[
             Buffer { name: "vsm.raster_draws", of_view: false, lifetime: Lifetime::Persistent, base: 262656, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.project", of_view: false, lifetime: Lifetime::Persistent, base: 1024, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.static_min_max", of_view: false, lifetime: Lifetime::Persistent, base: 8388608, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.composite_min_max", of_view: false, lifetime: Lifetime::Persistent, base: 2097152, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.cluster_pairs", of_view: false, lifetime: Lifetime::Persistent, base: 1048576, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.composite_min_max", of_view: false, lifetime: Lifetime::Persistent, base: 4194304, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.cluster_pairs", of_view: false, lifetime: Lifetime::Persistent, base: 4194304, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.cluster_pair_draws", of_view: false, lifetime: Lifetime::Persistent, base: 32, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.cluster_pair_header", of_view: false, lifetime: Lifetime::Persistent, base: 48, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.cluster_pair_dispatch", of_view: false, lifetime: Lifetime::Persistent, base: 16, each: 0, tile: 0, start: &[], data: &[] },
@@ -730,7 +730,7 @@ pub const TIERS: &[Tier] = &[
         ],
         textures: &[
             Texture { name: "vsm.static_pool", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Depth32Float, size: Some([4096, 4096]), slices: 0, mips: 1 },
-            Texture { name: "vsm.composite_pool", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Depth32Float, size: Some([2048, 2048]), slices: 0, mips: 1 },
+            Texture { name: "vsm.composite_pool", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Depth32Float, size: Some([2048, 4096]), slices: 0, mips: 1 },
             Texture { name: "vsm.mask", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba8Unorm, size: None, slices: 0, mips: 1 },
             Texture { name: "vsm.local_mask", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rg32Uint, size: None, slices: 0, mips: 1 },
         ],
@@ -746,14 +746,14 @@ pub const TIERS: &[Tier] = &[
             Buffer { name: "vsm.physical", of_view: false, lifetime: Lifetime::Persistent, base: 16384, each: 0, tile: 0, start: START_PHYSICAL_ULTRA, data: &[] },
             Buffer { name: "vsm.lists", of_view: false, lifetime: Lifetime::Persistent, base: 320, each: 0, tile: 0, start: START_LISTS_ULTRA, data: &[] },
             Buffer { name: "vsm.dispatch", of_view: false, lifetime: Lifetime::Persistent, base: 320, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.items", of_view: false, lifetime: Lifetime::Persistent, base: 57344, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.items", of_view: false, lifetime: Lifetime::Persistent, base: 61440, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.pages", of_view: false, lifetime: Lifetime::Persistent, base: 16384, each: 0, tile: 0, start: START_PAGES_ULTRA, data: &[] },
             Buffer { name: "vsm.buckets", of_view: false, lifetime: Lifetime::Persistent, base: 640, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.casters", of_view: false, lifetime: Lifetime::Persistent, base: 7340032, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.dirty", of_view: false, lifetime: Lifetime::Persistent, base: 131072, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.bins", of_view: false, lifetime: Lifetime::Persistent, base: 32768, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.flat_pairs", of_view: false, lifetime: Lifetime::Persistent, base: 2097152, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.pairs", of_view: false, lifetime: Lifetime::Persistent, base: 2097152, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.flat_pairs", of_view: false, lifetime: Lifetime::Persistent, base: 4194304, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.pairs", of_view: false, lifetime: Lifetime::Persistent, base: 4194304, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.draw_args", of_view: false, lifetime: Lifetime::Persistent, base: 20480, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.quad_args", of_view: false, lifetime: Lifetime::Persistent, base: 32, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.counters", of_view: false, lifetime: Lifetime::Persistent, base: 48, each: 0, tile: 0, start: &[], data: &[] },
@@ -764,8 +764,8 @@ pub const TIERS: &[Tier] = &[
             Buffer { name: "vsm.raster_draws", of_view: false, lifetime: Lifetime::Persistent, base: 262656, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.project", of_view: false, lifetime: Lifetime::Persistent, base: 1024, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.static_min_max", of_view: false, lifetime: Lifetime::Persistent, base: 16777216, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.composite_min_max", of_view: false, lifetime: Lifetime::Persistent, base: 4194304, each: 0, tile: 0, start: &[], data: &[] },
-            Buffer { name: "vsm.cluster_pairs", of_view: false, lifetime: Lifetime::Persistent, base: 2097152, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.composite_min_max", of_view: false, lifetime: Lifetime::Persistent, base: 8388608, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "vsm.cluster_pairs", of_view: false, lifetime: Lifetime::Persistent, base: 4194304, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.cluster_pair_draws", of_view: false, lifetime: Lifetime::Persistent, base: 32, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.cluster_pair_header", of_view: false, lifetime: Lifetime::Persistent, base: 48, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "vsm.cluster_pair_dispatch", of_view: false, lifetime: Lifetime::Persistent, base: 16, each: 0, tile: 0, start: &[], data: &[] },
@@ -773,7 +773,7 @@ pub const TIERS: &[Tier] = &[
         ],
         textures: &[
             Texture { name: "vsm.static_pool", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Depth32Float, size: Some([4096, 8192]), slices: 0, mips: 1 },
-            Texture { name: "vsm.composite_pool", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Depth32Float, size: Some([2048, 4096]), slices: 0, mips: 1 },
+            Texture { name: "vsm.composite_pool", of_view: false, lifetime: Lifetime::Persistent, format: TextureFormat::Depth32Float, size: Some([4096, 4096]), slices: 0, mips: 1 },
             Texture { name: "vsm.mask", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rgba8Unorm, size: None, slices: 0, mips: 1 },
             Texture { name: "vsm.local_mask", of_view: true, lifetime: Lifetime::Persistent, format: TextureFormat::Rg32Uint, size: None, slices: 0, mips: 1 },
         ],

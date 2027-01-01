@@ -15,7 +15,7 @@ describe("the VSM pool layout (ADR 0782 §3)", () => {
     for (let i = 1; i < items.length; i++) expect(items[i]!.first).toBe(items[i - 1]!.first + items[i - 1]!.capacity);
     expect(layout.items).toBe(items.at(-1)!.first + items.at(-1)!.capacity);
     expect(layout.lists[LISTS.RENDER]!.capacity).toBe(256);
-    expect(layout.lists[LISTS.COMPOSE]!.capacity).toBe(256);
+    expect(layout.lists[LISTS.COMPOSE]!.capacity).toBe(512);
     expect(layout.lists[LISTS.FREE]).toEqual({ first: 0, capacity: 1024 });
     expect(layout.lists[LISTS.RECLAIM]).toEqual({ first: 1024, capacity: 1024 });
     expect(layout.lists[LISTS.PAIRS]!.capacity).toBe(65536);

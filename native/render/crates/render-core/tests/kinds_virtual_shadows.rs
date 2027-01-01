@@ -152,15 +152,15 @@ fn record(tier: usize) -> VirtualShadows {
         static_pages: of([256, 1024, 2048]),
         static_pool_width: of([2048, 4096, 4096]),
         static_pool_height: of([2048, 4096, 8192]),
-        composite_pages: of([128, 256, 512]),
-        composite_pool_width: of([1024, 2048, 2048]),
-        composite_pool_height: of([2048, 2048, 4096]),
+        composite_pages: of([256, 512, 1024]),
+        composite_pool_width: of([2048, 2048, 4096]),
+        composite_pool_height: of([2048, 4096, 4096]),
         pages_per_frame: of([64, 256, 512]),
         mark_stride: 2,
         slots: 16,
         first_level: 2,
         last_level: 15,
-        pairs: [65536, 65536, 131072][tier],
+        pairs: [131072, 262144, 262144][tier],
         ..VirtualShadows::default()
     }
 }
@@ -418,7 +418,7 @@ fn what_was_drawn_is_bounded_once_something_draws_it() {
     world.kinds.0.pools = true;
     let frame = world.until(|frame| frame.has(MIN_MAX));
     // the pages a frame draws at most, of either list; then the view's pixels, by eight
-    assert_eq!(frame.compute(MIN_MAX).dispatches.iter().map(|it| it.groups).collect::<Vec<_>>(), [[256, 2, 1], [80, 45, 1]]);
+    assert_eq!(frame.compute(MIN_MAX).dispatches.iter().map(|it| it.groups).collect::<Vec<_>>(), [[512, 2, 1], [80, 45, 1]]);
     let place = |label: &str| frame.log.computes.iter().position(|pass| pass.label == label).unwrap();
     assert!(place(PAGES) < place(MIN_MAX));
     world.kinds.0.pools = false;
