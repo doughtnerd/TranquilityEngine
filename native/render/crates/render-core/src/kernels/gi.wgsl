@@ -968,6 +968,7 @@ struct GiWorldParams {
   skyRgbd: u32,
   sunCookie: array<vec4f, 5>,
   readerViews: u32,
+  skyTurn: vec2f,
   readerPlanes: array<vec4f, 32>,
 }
 const GI_PROBE_WORDS: u32 = 116u;
@@ -1195,8 +1196,13 @@ fn giProbeIrradiance(p: vec3f, n: vec3f, at: vec3f, dir: vec3f, mark: bool) -> v
   }
   return vec3f(0.0);
 }
+fn giSkyDirection(dir: vec3f) -> vec3f {
+  let c = params.skyTurn.x;
+  let s = params.skyTurn.y;
+  return vec3f(dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c);
+}
 fn giSky(dir: vec3f) -> vec3f {
-  let s = textureSampleLevel(skyTexture, skySampler, dir, params.skyMips);
+  let s = textureSampleLevel(skyTexture, skySampler, giSkyDirection(dir), params.skyMips);
   var rgb = s.rgb;
   if (params.skyRgbd != 0u) {
     rgb = pow(s.rgb, vec3f(2.2)) / max(s.a, 1.0 / 255.0);

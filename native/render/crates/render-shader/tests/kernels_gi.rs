@@ -660,3 +660,28 @@ fn probes_tell_a_lamp_that_went_out_from_their_own_noise() {
     one[4] = [3.0, 1.0];
     assert_eq!(changed(one, false), 0.0);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The sky
+
+/// A ray that leaves the World finds the environment as it stands turned (`Environment`'s rotation), where a surface and the
+/// sky's own pass look it up (`shaders/environment/light.wgsl`).
+#[test]
+fn a_ray_finds_the_sky_turned_as_the_surfaces_do() {
+    let mut core = Evaluator::new(include_str!("../../../shaders/environment/light.wgsl"));
+    let mut kernel = module("PROBE_TRACE");
+    for degrees in [0.0f32, 30.0, 90.0, 215.0] {
+        let (sine, cosine) = degrees.to_radians().sin_cos();
+        let mut params = vec![0u32; kernel.words_of("params").expect("the kernel's params")];
+        // `gi_params::SKY_TURN` of the generated table
+        (params[150], params[151]) = (cosine.to_bits(), sine.to_bits());
+        kernel.bind("params", params);
+        // a row: nine harmonics, then the turn
+        let row: Vec<u32> = bits(&[0.0; 36]).chain(bits(&[cosine, sine, 1.0, 128.0, 7.0, 0.0, 0.0, 0.0])).collect();
+        for way in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.6, -0.48, 0.64]] {
+            let ours = floats(&mut kernel, "giSkyDirection", &bits(&way).collect::<Vec<_>>());
+            let theirs: Vec<u32> = row.iter().copied().chain(bits(&way)).collect();
+            assert_eq!(ours, floats(&mut core, "environment_direction", &theirs), "{degrees}");
+        }
+    }
+}

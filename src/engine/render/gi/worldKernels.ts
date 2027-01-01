@@ -140,6 +140,8 @@ export const GI_PARAMS = {
   SUN_COOKIE: 128,
   /** The probe volumes' reader views (ADR 0805): their count (`GI_ALL_READERS`: every probe seen), then four planes each. */
   READER_VIEWS: 148,
+  /** The environment's turn about +Y (its cosine and sine): a direction is turned back by it before the sky is read. */
+  SKY_TURN: 150,
   READER_PLANES: 152,
 } as const;
 
@@ -191,6 +193,7 @@ struct GiWorldParams {
   skyRgbd: u32,
   sunCookie: array<vec4f, 5>,
   readerViews: u32,
+  skyTurn: vec2f,
   readerPlanes: array<vec4f, ${GI_READER_VIEWS * 4}>,
 }
 
@@ -469,8 +472,15 @@ fn giProbeIrradiance(p: vec3f, n: vec3f, at: vec3f, dir: vec3f, mark: bool) -> v
   return vec3f(0.0);
 }
 
+// Where the environment, turned about +Y by params.skyTurn, is looked up for the world direction dir.
+fn giSkyDirection(dir: vec3f) -> vec3f {
+  let c = params.skyTurn.x;
+  let s = params.skyTurn.y;
+  return vec3f(dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c);
+}
+
 fn giSky(dir: vec3f) -> vec3f {
-  let s = textureSampleLevel(skyTexture, skySampler, dir, params.skyMips);
+  let s = textureSampleLevel(skyTexture, skySampler, giSkyDirection(dir), params.skyMips);
   var rgb = s.rgb;
   if (params.skyRgbd != 0u) {
     rgb = pow(s.rgb, vec3f(2.2)) / max(s.a, 1.0 / 255.0);

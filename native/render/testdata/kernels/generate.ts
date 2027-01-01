@@ -15,8 +15,16 @@
 //
 //   MYCO_WRITE_VECTORS=1 npx vitest run src/engine/render/core/generatedKernels.test.ts
 import * as fieldLayout from "../../../../src/engine/render/distanceField/layout";
+import * as giBilateral from "../../../../src/engine/render/gi/bilateral";
+import * as giCreate from "../../../../src/engine/render/gi/create";
+import * as giHistory from "../../../../src/engine/render/gi/gatherHistory";
 import * as giLayout from "../../../../src/engine/render/gi/layout";
+import * as giLights from "../../../../src/engine/render/gi/lights";
+import * as giRayMath from "../../../../src/engine/render/gi/probeRayMath";
+import * as giTrace from "../../../../src/engine/render/gi/probeTrace";
+import * as giScreenProbes from "../../../../src/engine/render/gi/screenProbes";
 import * as giViewLayout from "../../../../src/engine/render/gi/viewLayout";
+import * as giWorld from "../../../../src/engine/render/gi/worldKernels";
 import * as lightsLayout from "../../../../src/engine/render/manyLights/layout";
 import * as vsmLayout from "../../../../src/engine/render/vsm/layout";
 import { DERIVED, MAKING, recordAll, type Bound, type Dispatched, type ModuleName, type Pipeline, type Recording, type Resource } from "./record";
@@ -30,7 +38,7 @@ const MODULES: Readonly<Record<ModuleName, { readonly what: string; readonly lab
   vsm: { what: "The virtual shadow maps' kernels (`src/engine/render/vsm`)", label: "virtual_shadows", layouts: [vsmLayout] },
   field: { what: "The distance field's kernels (`src/engine/render/distanceField`)", label: "distance_field", layouts: [fieldLayout] },
   lights: { what: "The many lights' kernels (`src/engine/render/manyLights`)", label: "many_lights", layouts: [lightsLayout] },
-  gi: { what: "Global illumination's kernels (`src/engine/render/gi`)", label: "global_illumination", layouts: [giLayout, giViewLayout] },
+  gi: { what: "Global illumination's kernels (`src/engine/render/gi`)", label: "global_illumination", layouts: [giLayout, giViewLayout, giWorld, giLights, giCreate, giBilateral, giHistory, giScreenProbes, giRayMath, giTrace] },
 };
 
 const snake = (name: string): string =>
