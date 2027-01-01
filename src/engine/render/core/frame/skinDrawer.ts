@@ -63,6 +63,7 @@
  *
  * Imports nothing of Babylon. A steady frame writes the morph weights and allocates nothing.
  */
+import { submeshRows } from "../../../scene/modelRows";
 import type { ModelMesh } from "../../../scene/models";
 import type { WarmSkinnedMesh } from "../../../scene/warmUp";
 import type { PaletteId, RenderFeature, SkinHost, SkinMaterials, SkinnedDrawable, WarmItem } from "../../feature/host";
@@ -153,6 +154,8 @@ class Skinned implements SkinnedDrawable {
   readonly box = new Float32Array(6);
   dirtyBox = true;
   readonly sortId: number;
+  /** The submeshes of its level with the most: the rows it has in a caster list at most. */
+  readonly parts: number;
 
   constructor(
     private readonly rows: SkinRows,
@@ -162,6 +165,7 @@ class Skinned implements SkinnedDrawable {
     readonly member: LodMember | null,
   ) {
     this.meshes = levelMeshes(source.model);
+    this.parts = this.meshes.reduce((most, mesh) => Math.max(most, submeshRows(mesh)), 0);
     this.weights = new Float32Array(meshMorphTargets(source.model.data, source.geometry));
     this.matrix[0] = this.matrix[5] = this.matrix[10] = this.matrix[15] = 1;
     this.sortId = rows.sortId();
@@ -269,6 +273,7 @@ export class SkinRows {
   private sortIds = 0;
   /** The morph weights the drawables hold in all: the list's rows a frame. */
   private morphs = 0;
+  private parts = 0;
   /** The list's layout moved (a drawable with targets came or went): every run is placed again at the next write. */
   private placed = false;
 
@@ -291,6 +296,11 @@ export class SkinRows {
     return this.drawn.length;
   }
 
+  /** The rows those have in a caster list at most: one a submesh. */
+  get partsHeld(): number {
+    return this.parts;
+  }
+
   sortId(): number {
     return this.shared?.sortId() ?? ++this.sortIds;
   }
@@ -306,6 +316,7 @@ export class SkinRows {
         const made = new Skinned(this, source, name, member ?? null);
         this.drawn.push(made);
         this.morphs += made.weights.length;
+        this.parts += made.parts;
         this.placed = false;
         return made;
       },
@@ -475,6 +486,7 @@ export class SkinRows {
     if (at < 0) return;
     this.drawn.splice(at, 1);
     this.morphs -= s.weights.length;
+    this.parts -= s.parts;
     this.placed = false;
     this.free(s);
   }

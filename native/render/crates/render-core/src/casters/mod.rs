@@ -70,7 +70,8 @@
 //! `forget_local` for a local face), so the next plan draws the layer again rather than keep it without those casters.
 //! The instances left out, and the shadowed lights the plan left out for want of rows (`ShadowPlanner::left_out`), are
 //! said on the error ring by names of their own with the count (`Results::push_short`: `short::SHADOW_INSTANCES`,
-//! `short::SHADOW_LIGHTS`), once, and again only when a frame leaves out more.
+//! `short::SHADOW_LIGHTS`), once, and again only when a frame leaves out more; so are the caster rows left out
+//! (`short::CASTER_ROWS`), which the virtual shadow maps would draw without a word.
 //!
 //! # Memory
 //!
@@ -1170,6 +1171,7 @@ pub fn run_with<X: Sources>(
     let results = &mut frame.results;
     results.push_short(short::SHADOW_INSTANCES, built.instances_left_out);
     results.push_short(short::SHADOW_LIGHTS, unplanned);
+    results.push_short(short::CASTER_ROWS, left_out);
 
     // 6. The local lights' face lists, over the boxes and bits the row loop left.
     let local = if local_active {

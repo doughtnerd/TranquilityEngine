@@ -25,6 +25,8 @@ import { BATCH_FLAGS, DRAWABLE_FLAGS, MATERIAL, OCCLUSION_ROLE_NONE, STATIC_BLOC
 import type { CoreHost, FrameCapacities } from "../CoreHost";
 import { corePipelines } from "../corePipelines";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
+import { submeshRows } from "../../../scene/modelRows";
+import type { ModelMesh } from "../../../scene/models";
 import type { StaticBatch } from "./heldDraws";
 
 /** The fade that lists a row in its batch's twin and keeps none of its pixels (`hlodRows.ts`' `WARMING`). */
@@ -41,6 +43,7 @@ const WORDS = 11;
 export interface FadingBatch extends StaticBatch {
   /** Bits of `BATCH_FLAGS`. */
   readonly flags: number;
+  readonly mesh: StaticBatch["mesh"] & { readonly src: ModelMesh };
 }
 
 /** A material run some batch draws with here, and what its rows held when its pipelines were last asked for. */
@@ -83,6 +86,13 @@ export class FadeTwins {
   /** The drawable rows held or about to be made. */
   get rows(): number {
     return this.asking.length;
+  }
+
+  /** The rows those have in a caster list: one a submesh. */
+  get parts(): number {
+    let parts = 0;
+    for (let i = 0; i < this.asking.length; i++) parts += submeshRows(this.asking[i]!.batch.mesh.src);
+    return parts;
   }
 
   /** `batch` can fade from now on; the renderer that draws it stands at `world` (16 doubles from `at`). Again: nothing. */

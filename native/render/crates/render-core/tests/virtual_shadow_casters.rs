@@ -623,6 +623,52 @@ fn casters_past_the_bins_are_counted_and_said_once() {
 
 // --- Every variant -------------------------------------------------------------------------------------------------
 
+/// A batch of a plain caster and a mirrored one, and a mirrored one alone in its batch: each is drawn by a draw of its
+/// own handedness, whose front faces turn with the mirror.
+#[test]
+fn a_mirrored_caster_is_drawn_with_its_own_winding() {
+    let mut world = World::settled(&[WHOLE]);
+    let mirrored = |at: [f32; 3]| {
+        let mut matrix = cube_at(at, 1.0);
+        for word in &mut matrix[..3] {
+            *word = -*word;
+        }
+        matrix
+    };
+    let (beside, turned, alone) = ([10.0, 0.0, 0.0], [12.0, 0.0, 0.0], [14.0, 0.0, 0.0]);
+    world.scene.begin();
+    let (mesh, material) = (world.scene.made.first.1, world.scene.made.material_handle);
+    let mixed = world.scene.host.batch(mesh, material);
+    world.scene.cast(mixed, cube_at(beside, 1.0));
+    world.scene.cast(mixed, mirrored(turned));
+    let own = world.scene.host.material(material_surface::OPAQUE, material_flags::CASTS);
+    let of_one = world.scene.host.batch(mesh, own);
+    world.scene.cast(of_one, mirrored(alone));
+    let mut frame = world.end();
+    for n in 0.. {
+        let rows = world.rows();
+        if n > 12 && rows.iter().all(|(_, row)| row.flags & caster_flags::HIDDEN == 0) {
+            break;
+        }
+        assert!(n < WARM, "shown: {rows:?}");
+        frame = world.frame();
+    }
+    let front = |at: [f32; 3]| {
+        let (_, row) = world.row_at(at);
+        let args = Some((world.buffers["draw_args"], row.bin as u64 * 20));
+        let pass = frame.pass(if row.moves() { MOVING } else { STILL });
+        let draws: Vec<_> = pass.draws.iter().filter(|draw| draw.indirect == args).collect();
+        assert_eq!(draws.len(), 1, "at {at:?}: a draw");
+        let pipeline = world.scene.device.inner.pipeline(draws[0].pipeline).unwrap();
+        assert_eq!(pipeline.cull, CullMode::Back);
+        (row.flags & caster_flags::MIRRORED != 0, pipeline.front_face)
+    };
+    let (plain, turned, alone) = (front(beside), front(turned), front(alone));
+    assert_eq!([plain.0, turned.0, alone.0], [false, true, true], "which are mirrored");
+    assert_ne!(plain.1, turned.1, "a mirror turns the winding");
+    assert_eq!(turned.1, alone.1, "beside a plain one or not");
+}
+
 /// Adds a caster of each thing a material or a batch does to a shadow, a place each along x from 10 on, and draws until
 /// all are shown. The device composes every pipeline and refuses what naga does not take.
 #[test]

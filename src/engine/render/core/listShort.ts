@@ -40,6 +40,7 @@ const LISTS: readonly Short[] = [
   ["the shadow plan was", "shadowed lights", "Capacities.cascades or .passes counts fewer than the lights' shadow rows"],
   ["the cascades' draw list was", "draws", "Capacities.ranges counts fewer than a draw for each submesh of each batch of each cascade's lists"],
   ["the local lights' shadow draw list was", "draws", "Capacities.ranges counts fewer than a draw for each submesh of each batch of each local shadow view's lists"],
+  ["the virtual shadow maps' caster list was", "casters (parts of objects, which cast no shadow there)", "Capacities.casters counts fewer than a row for each submesh of each drawable, and a second for each that crossfades"],
 ];
 
 /** The error record's `text_id` of a crowd's first reason; the reasons follow in {@link CROWDS}' order. */
