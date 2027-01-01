@@ -111,15 +111,12 @@ pub fn give(module: u32, file: Option<&[u8]>) -> bool {
         return true;
     }
     let text = file.and_then(|bytes| {
-        let (length, hash) = of.stamp();
         let text = core::str::from_utf8(bytes).ok()?;
-        if text.len() != length || stamp(text).1 != hash {
-            return None;
-        }
         let mut own = String::new();
         own.try_reserve_exact(text.len()).ok()?;
-        own.push_str(text);
-        Some(own)
+        // A checkout or an editor on Windows may have ended the lines its own way; no text here holds a CR.
+        text.split('\r').for_each(|part| own.push_str(part));
+        (stamp(&own) == of.stamp()).then_some(own)
     });
     match text {
         Some(text) => {
