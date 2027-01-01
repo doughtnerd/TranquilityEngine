@@ -85,6 +85,25 @@ fn faces(point: bool) -> usize {
     }
 }
 
+/// The local rows that are free: what a light that comes has of them, as [`MapTable::update`] gives them out.
+#[derive(Clone, Copy, Debug)]
+pub struct FreeRows {
+    taken: u128,
+}
+
+impl FreeRows {
+    /// Takes the rows of a light, and says whether there were any.
+    pub fn take(&mut self, point: bool) -> bool {
+        self.first(faces(point)).is_some()
+    }
+
+    fn first(&mut self, faces: usize) -> Option<u32> {
+        let row = (0..=(LOCAL_ROWS - faces) as u32).find(|&row| self.taken & rows_mask(row, faces) == 0)?;
+        self.taken |= rows_mask(row, faces);
+        Some(row)
+    }
+}
+
 /// A light's maps as its shadow is looked up in them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Maps {
@@ -173,6 +192,12 @@ impl MapTable {
                 *flags |= map_flags::INVALIDATE;
             }
         }
+    }
+
+    /// The rows the next frame has for lights that have none in this one.
+    pub fn free_next(&self) -> FreeRows {
+        let gone = self.leaving.iter().fold(0, |rows, gone| rows | rows_mask(gone.row, gone.faces()));
+        FreeRows { taken: self.taken & !gone }
     }
 
     /// Writes the rows of the frame of `sun` and `locals` seen from `place`.
@@ -305,11 +330,12 @@ impl MapTable {
     /// Takes the first run of free rows for `light`; `None` when no run is long enough.
     fn take_rows(&mut self, light: &LocalMap) -> Option<usize> {
         let faces = faces(light.point);
-        let row = (0..=(LOCAL_ROWS - faces) as u32).find(|&row| self.taken & rows_mask(row, faces) == 0)?;
         if self.locals.len() == self.locals.capacity() {
             return None;
         }
-        self.taken |= rows_mask(row, faces);
+        let mut free = FreeRows { taken: self.taken };
+        let row = free.first(faces)?;
+        self.taken = free.taken;
         self.locals.push(Held { id: light.id, point: light.point, row, sphere: [0.0; 4], seen: true });
         Some(self.locals.len() - 1)
     }

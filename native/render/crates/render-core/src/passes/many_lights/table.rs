@@ -110,6 +110,11 @@ impl Table {
         }
     }
 
+    /// The lights it holds, by their rows of the light table.
+    pub fn lights(&self) -> impl Iterator<Item = u32> + '_ {
+        self.lights.iter().copied()
+    }
+
     /// Names in each row that casts a shadow the maps the rays read it of: `first` says the first row of those of a light,
     /// by its row of the light table, and none for a light without.
     pub fn name_maps(&mut self, first: impl Fn(u32) -> Option<u32>) {

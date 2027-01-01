@@ -135,6 +135,12 @@ pub(super) fn scene(generation: u32, local: u32, of: Of) -> FullKey {
     full
 }
 
+/// Whether the surfaces drawn with `shader` have lobes of their own (`Shaders::shapes_light`).
+pub(super) fn shapes_light<K: Kinds>(shader: ShaderWords, kinds: &K) -> bool {
+    let of = Of { shader, ..Of::default() };
+    registered(kinds).shapes_light(&scene(0, 0, of).shader)
+}
+
 /// What [`scene`] was made of: the generation, the bits beyond the variant (as a local value has them), the variant,
 /// and what the draw is of.
 pub(super) fn scene_parts(full: &FullKey) -> (u32, u32, GeometryVariant, Of) {

@@ -125,6 +125,8 @@ pub(super) struct ManyLights {
     /// What the rays of the frame before went on into, where they lit its views; and what they will go on into once its
     /// kernels are made.
     went: Option<Rays>,
+    /// Whether the frame draws surfaces with lobes of their own.
+    lobes: bool,
     ahead: Option<(Rays, &'static Tier)>,
     /// What `many_lights.vsm_params` holds.
     vsm: [u32; VSM_WORDS],
@@ -182,15 +184,18 @@ impl ManyLights {
 }
 
 /// Declares the frame's passes, after the lights' atlas and before the first surface that is lit. `lights`: the frame's
-/// local lights. `air`: the volumetric fog of each lit view that has it. Allocates nothing.
+/// local lights. `air`: the volumetric fog of each lit view that has it. `lobes`: surfaces are drawn whose shader shapes the
+/// light, which the pass does not light. Allocates nothing.
 pub(super) fn setup<'a>(
     state: &mut ManyLights,
     lights: &LightingState,
     air: impl Iterator<Item = Air> + 'a,
+    lobes: bool,
     targets: &OwnTargets,
     setup: &mut Setup<'_>,
 ) {
     state.idle();
+    state.lobes = lobes;
     let Some(tier) = rules::tier(setup.frame) else {
         state.views.clear();
         state.size = [0; 2];
@@ -472,6 +477,9 @@ impl ManyLights {
         }
         if !had && self.light[at].ran() {
             self.views.were_lit();
+            if self.ask.ran() && self.views.whole() {
+                frame.frame.served.traced(self.lobes, self.table.lights());
+            }
         }
         if plan.volume { self.volume[at].execute(&volume, run, frame) } else { Status::Ok }
     }

@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use super::locals::{Eye, Light, LocalMap, LocalMaps, ViewSlots, SLOTS};
 use super::maps::{MapTable, Place, Sun, LOCAL_ROWS, MAPS, ROW};
 use super::pressure::{Pace, Pressure};
-use super::served::NARROW;
+use super::served::{Offered, NARROW};
 use super::rows::{
     forward_lights, view_lights, Casters, Common, Froxels, Settings, ViewWords, FORWARD_FIRST, LIGHT, LIGHT_ROWS,
     PARAM_SLOTS, SLOT, VIEWS,
@@ -47,6 +47,8 @@ impl View {
 /// A frame, as the schedule takes it.
 #[derive(Clone, Copy, Debug)]
 pub struct Input<'a> {
+    /// The device frame's number.
+    pub number: u32,
     pub settings: &'a Settings,
     /// Where the light of the sun that casts shadows goes.
     pub sun: Option<[f32; 3]>,
@@ -68,8 +70,14 @@ pub struct Input<'a> {
 }
 
 /// What the schedule reads of the counters.
-const COUNTED: [u32; 5] =
-    [counters::REQUESTED, counters::FAILURES, counters::DRAWN, counters::PAIRS, counters::PAIRS_DROPPED];
+const COUNTED: [u32; 6] = [
+    counters::REQUESTED,
+    counters::FAILURES,
+    counters::DRAWN,
+    counters::PAIRS,
+    counters::PAIRS_DROPPED,
+    counters::PENDING,
+];
 
 /// The slots of the view `id`.
 #[derive(Debug, Default)]
@@ -94,6 +102,10 @@ pub struct Schedule {
     /// The device frame of the last counters taken, and what they were.
     counted: u32,
     counts: [u32; COUNTED.len()],
+    /// The device frame a light last got maps in that had none, and whether every page asked for was drawn in the last
+    /// frame counted, which is that one or came after it.
+    mapped: u32,
+    settled: bool,
     params: Vec<u32>,
     lights: Vec<u32>,
 }
@@ -118,6 +130,7 @@ impl Schedule {
         (self.pressure, self.pace) = (Pressure::default(), Pace::default());
         self.counted = frame.wrapping_sub(1);
         self.counts = [0; COUNTED.len()];
+        (self.mapped, self.settled) = (frame, false);
     }
 
     /// The counters as they stood after device frame `frame`. The kernels add to them and nothing clears them, so a
@@ -128,11 +141,13 @@ impl Schedule {
             return;
         }
         let counts = COUNTED.map(|word| words[word as usize]);
-        let [requested, failures, drawn, pairs, dropped] =
+        let [requested, failures, drawn, pairs, dropped, pending] =
             core::array::from_fn(|at| counts[at].wrapping_sub(self.counts[at]));
         self.pressure.step(requested, failures);
         self.pace.step(drawn, pairs, dropped);
         (self.counted, self.counts) = (frame, counts);
+        let left = failures != 0 || dropped != 0 || pending != 0;
+        self.settled = !left && frame.wrapping_sub(self.mapped) as i32 >= 0;
     }
 
     /// Works out the frame's words.
@@ -163,6 +178,10 @@ impl Schedule {
             origin: input.origin,
             shadow_distance: input.shadow_distance,
         };
+        let maps = &self.maps;
+        if self.locals.given().any(|local| maps.of(local.id).is_none()) {
+            (self.mapped, self.settled) = (input.number, false);
+        }
         self.maps.update(sun.as_ref(), self.locals.given(), &place);
         if input.casters.overflowed || input.missed {
             self.maps.invalidate_all();
@@ -227,16 +246,21 @@ impl Schedule {
         forward_lights(forward, self.locals.given(), &self.maps);
     }
 
-    /// The lights of `lights`, this frame's, whose shadows every picture of the next frame can read of the pages: they have
-    /// maps, and a slot in each view that sees them.
-    pub fn readable<'a>(&'a self, lights: &'a [Light]) -> impl Iterator<Item = u32> + 'a {
+    /// The lights of `lights`, this frame's, that have maps, and whether the masks of the next frame can hold each: it has a
+    /// slot in every view that sees it, or there are slots for all.
+    pub fn readable<'a>(&'a self, lights: &'a [Light]) -> impl Iterator<Item = Offered> + 'a {
         let all = lights.len() <= SLOTS;
         let slotted = |id: u32| {
             let views = &self.views[..self.seen];
             views.iter().all(|kept| kept.slots.reads(id) != Some(false)) && views.iter().any(|kept| kept.slots.reads(id).is_some())
         };
-        let ids = lights.iter().map(|light| light.id);
-        ids.filter(move |&id| self.maps.of(id).is_some() && (all || slotted(id)))
+        let mapped = lights.iter().filter(|light| self.maps.of(light.id).is_some());
+        mapped.map(move |light| Offered { light: light.id, point: light.point, masked: all || slotted(light.id) })
+    }
+
+    /// Whether every page that was asked for is drawn, of every light that has maps, as far as the counters that came say.
+    pub fn settled(&self) -> bool {
+        self.settled
     }
 
     /// Whether the frame's sun has its levels.

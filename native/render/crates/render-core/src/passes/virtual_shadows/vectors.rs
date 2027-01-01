@@ -164,6 +164,7 @@ fn every_word_the_schedule_sends_is_the_typescripts() {
                 if at == 0 {
                     frames += 1;
                     schedule.update(&Input {
+                        number: frames,
                         settings: settings.as_ref().unwrap(),
                         sun: frame.sun,
                         lights: &frame.lights,

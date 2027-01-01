@@ -624,6 +624,18 @@ impl<'a> Shaders<'a> {
         Ok(out)
     }
 
+    /// Whether `key` has code for a lighting slot ([`SLOTS_LIGHTING`]): its surfaces have lobes of their own, which
+    /// whatever lights a pixel apart from its shader does not know. False for a key [`Self::compose`] refuses. Allocates
+    /// nothing.
+    pub fn shapes_light(&self, key: &ShaderKey) -> bool {
+        let mut any = false;
+        let selected = self.selected(key, |code, _| {
+            any |= rule(code.contribution.slot).is_some_and(|rule| rule.contexts.iter().any(|ctx| ctx.name == GBUFFER.name));
+            Ok(())
+        });
+        selected.is_ok() && any
+    }
+
     /// Composes the module of `request` (the module's notes).
     pub fn compose(&self, request: &Request<'_>) -> Result<Module, FrameError> {
         let key = request.key;

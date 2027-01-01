@@ -132,6 +132,7 @@ use raster::Raster;
 use receivers::Receivers;
 pub use served::Served;
 pub(super) use served::Reading;
+use served::{Line, Offer};
 pub(super) use chains::{PAGE_TABLE, POOLS};
 pub(super) use receivers::{pages_of, NAME as RECEIVERS};
 pub(super) use rows::VIEWS;
@@ -425,8 +426,11 @@ impl VirtualShadows {
                 },
                 softness: radius as f32,
                 normal_bias,
-                // while no light's samples are of many lights (task D8c2)
-                in_line: InLine::Auto,
+                in_line: match frame.served.line(row as u32) {
+                    Line::Any => InLine::Auto,
+                    Line::First => InLine::First,
+                    Line::Out => InLine::Never,
+                },
                 sampled: false,
             });
         }
@@ -483,9 +487,10 @@ impl VirtualShadows {
                 every.iter_mut().zip(&self.lights).for_each(|(id, light)| *id = light.id);
                 &*every
             }
-            None => frame.frame.served.lights(),
+            None => frame.frame.served.mapped(),
         };
         self.schedule.update(&Input {
+            number,
             settings,
             sun,
             lights: &self.lights,
@@ -618,8 +623,14 @@ impl VirtualShadows {
         }
         self.whole = Some(made);
         let sun = if self.schedule.has_sun() { frame.frame.lights.main } else { 0 };
-        let offered = self.schedule.readable(&self.lights);
-        frame.frame.served.offer(made.0, settings, sun, offered);
+        let offer = Offer {
+            epoch: made.0,
+            settings: made.1,
+            sun,
+            free: self.schedule.maps().free_next(),
+            settled: self.schedule.settled(),
+        };
+        frame.frame.served.offer(offer, self.schedule.readable(&self.lights));
     }
 }
 
