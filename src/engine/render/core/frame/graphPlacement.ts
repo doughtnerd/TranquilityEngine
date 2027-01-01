@@ -10,6 +10,12 @@
  * the later points is carried in private module variables, since each slot is a function of its own. Its normal is read
  * in the mesh's own tangent frame where the mesh has tangents, as the lit template reads its map.
  *
+ * **On a decal** (task K83) the same code goes into the decal pass's template, which has no vertex slot and no
+ * `reflectanceFactors`. What it asks beside the surface is set under `TEMPLATE_DECALS`: whether the graph makes a normal,
+ * and a decal graph's Ambient Occlusion and its opacities of the base colour, the normal and the mask. The light it
+ * emits has no plane in the DBuffer and is refused by name. Any target's graph may be a decal's: one that is no decal
+ * graph lays all it computes over the surface.
+ *
  * **What is refused** ({@link PlacedGraph.refused}; each a phrase with who brings it) is left out and the rest drawn:
  * an output whose slot has no point in the templates, a target's lighting. {@link PlacedGraph.fault} is a graph that
  * cannot be drawn at all: a fog graph, more values or textures than a material holds, a project's own WGSL that reads a
@@ -48,6 +54,8 @@ export interface PlacedGraph {
 
 const LIGHTING = "CM4 (D5b)";
 const LAYERS = "the layer's task";
+/** What a decal's template takes of a graph beside the surface (`native/render/shaders/kinds/decals_graph.wgsl`), for that template alone. */
+const IN_DECALS = "#ifdef TEMPLATE_DECALS";
 const HAIR_CLIP = "0.5"; // the hair shader's own cutoff (`graphMaterial.ts`, HAIR_GRAPH)
 
 const MODELS: Partial<Record<CompiledShaderGraph["target"], ShadingModel>> = { unlit: "unlit", hair: "hair", skin: "skin", eye: "eye", subsurface: "subsurface", "sprite-lit": "sprite", "sprite-unlit": "sprite", "sprite-custom-lit": "sprite" };
@@ -59,7 +67,6 @@ const TARGET_REFUSALS: Partial<Record<CompiledShaderGraph["target"], string>> = 
   skin: "skin's lighting and scattering (CM4, D18′)",
   eye: "the eye's refraction and lighting (CM4, D18′)",
   subsurface: "subsurface scattering (CM4, D18′)",
-  decal: "a decal's opacities, occlusion and projection (D15a)",
   "sprite-lit": "2D lights, the sprite's textures, tint and mask (D16)",
   "sprite-unlit": "the sprite's textures and tint (D16)",
   "sprite-custom-lit": "2D lights, the sprite's textures and tint (D16)",
@@ -186,6 +193,8 @@ export function placeGraph(c: CompiledShaderGraph, sites: readonly OldNameSite[]
   for (const [input, layer] of Object.entries(PHYSICAL_LAYERS)) if (physical[input as PhysicalInput]) refused.push(`${layer} (${LAYERS})`);
   if (f.refraction) refused.push(`the Refraction output (${LAYERS})`);
   if (f.skin?.translucent || f.subsurface?.thickness) refused.push(`translucency (${LIGHTING})`);
+  if (f.decal?.emits) refused.push("a decal's Emission and Emission Opacity (an emissive decal is light over the finished surface: F23)");
+  if (f.decal && /\bmycoMainLight(Toward|Radiance)\s*\(/.test(textOf(c))) refused.push("the main light in a decal, which is drawn before the lights are bound and reads the default sun");
 
   // What the surface computes for the later slots.
   const metalRough = f.metalness !== null || f.roughness !== null;
@@ -223,6 +232,11 @@ export function placeGraph(c: CompiledShaderGraph, sites: readonly OldNameSite[]
     `surface.albedo = ${f.baseColor};`,
     `surface.alpha = ${f.alpha};`,
     mapped ? `surface.normal_w = mycoGraphNormal(surface.pos_w, mycoFaceNormal(surface.normal_w), surface.uv, surface.tangent, ${f.normal});` : null,
+    mapped || f.decal ? IN_DECALS : null,
+    mapped ? "decal_has_normal = 1.0;" : null,
+    f.decal ? `decal_opacity = clamp(vec3f(${f.decal.opacity.slice(0, 3).join(", ")}), vec3f(0.0), vec3f(1.0));` : null,
+    f.decal ? `surface.occlusion = clamp(${f.decal.ao}, 0.0, 1.0);` : null,
+    mapped || f.decal ? "#endif" : null,
     clip ? `mycoGraphClip = ${clip};` : null,
     metalRough ? `mycoGraphMetalRough = vec2f(${f.metalness ?? "0.0"}, ${f.roughness ?? "1.0"});` : null,
     f.emission ? `mycoGraphEmission = ${f.emission};` : null,

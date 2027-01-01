@@ -23,14 +23,16 @@
  * textures, as `materialRows.ts` writes them; an asset whose surface is opaque covers its whole box (Babylon reads no
  * alpha for it). It is written here, not through that writer's port, which says that a blended material isn't drawn.
  * A multiply decal is its colour alone. The import settings of an image choose its sampler and its green channel.
+ * A shader graph's or a shader asset's row, named by the decal or by its material file, is `decalGraphs.ts`' to fill.
  *
  * **When a look draws.** Once its colour texture is whole on the core's device; the other maps join when they are.
- * (Babylon draws the box plain white until the texture is there.) A texture that can't be read is said by
- * `materialTextures.ts`, and the decal draws without it.
+ * (Babylon draws the box plain white until the texture is there.) A graph's decals wait for every texture it reads: only
+ * the graph knows what each is for. A texture that can't be read is said by `materialTextures.ts`, and the decal draws
+ * without it.
  *
- * **Refused by name, once each:** an additive decal (light over the finished surface, ADR 0785 §6.8: task F23), a decal
- * by a shader graph or shader asset (its own opacities and projection, which no template of the core has), and a
- * material that isn't there or isn't a material. Such a decal has rows and shows nothing.
+ * **Refused by name, once each:** an additive decal (light over the finished surface, ADR 0785 §6.8: task F23), a
+ * material that isn't there or isn't a material, and a shader graph or shader asset that can't be drawn (said where it
+ * is compiled, `graphShaders.ts`). Such a decal has rows and shows nothing.
  */
 import { srgbToLinear } from "../../../core/colorSpace";
 import { onceWarner } from "../../../core/onceWarnings";
@@ -42,6 +44,7 @@ import { isShaderAssetPath } from "../../../scene/shaderAsset";
 import { isShaderGraphPath } from "../../../scene/shaderGraph";
 import { DECAL_AFFECTS_ALL, type DecalBatch, type DecalHost, type DecalLook } from "../../decals";
 import type { TextureUsage } from "../../feature/services";
+import { Material } from "../../Material";
 import { materialAssetSurface } from "../../materialSurface";
 import { readAsset, samplingOf } from "../../materialResolution";
 import {
@@ -59,8 +62,10 @@ import {
 } from "../abi";
 import type { CoreHost, FrameCapacities } from "../CoreHost";
 import { HANDLE_INDEX_MASK, type MaterialSurface } from "../MeshWriter";
+import { DecalGraph, DecalGraphs, TEXTURE_SLOTS } from "./decalGraphs";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import { serveDecals } from "./decalService";
+import { materialResolversVersion, type MaterialTextureRef } from "./materialResolvers";
 import { decodeOnPage, MaterialTextures, type ImageDecoder } from "./materialTextures";
 
 /** A look's textures, in the material row's order (base colour, normal, metal and roughness), and how each is read. */
@@ -90,8 +95,11 @@ interface Look {
   /** The row's handle (0: none yet) and the version it was last written with. */
   material: number;
   written: number;
-  /** The images it holds a reference of, by {@link USAGE}'s order ("": none). */
-  readonly images: [string, string, string];
+  /** The textures it holds a reference of, a slot each ("": none), and how each is read: the three of {@link USAGE}, or a graph's own. */
+  readonly held: MaterialTextureRef[];
+  readonly usages: TextureUsage[];
+  /** What it draws with when that is a shader graph or a shader asset, else null. */
+  graph: DecalGraph | null;
   /** Whether its decals draw, and whether nothing more is to come of it. */
   drawable: boolean;
   loaded: boolean;
@@ -192,6 +200,12 @@ class Decals implements RowWriter, DecalHost {
   private taken = -1;
   private gone = -1;
   private attaches = -1;
+  private resolvers = -1;
+  private shared = -1;
+  private readonly graphs: DecalGraphs;
+  /** The textures the row being written takes, a slot each ("": none), and how each is read. */
+  private readonly taking: MaterialTextureRef[] = new Array<MaterialTextureRef>(TEXTURE_SLOTS).fill("");
+  private readonly takingUsage: TextureUsage[] = new Array<TextureUsage>(TEXTURE_SLOTS).fill("color");
   private readonly values: Values = { images: ["", "", ""], covers: true, tiled: false };
   private readonly surface: MaterialSurface & { readonly baseColor: Float32Array; readonly uvTransform: Float32Array } = {
     baseColor: new Float32Array(4),
@@ -213,6 +227,7 @@ class Decals implements RowWriter, DecalHost {
   constructor(context: CoreFrameContext, decode: ImageDecoder) {
     this.host = context.host;
     this.textures = new MaterialTextures(context, decode);
+    this.graphs = new DecalGraphs(context.host, (slot, texture, usage) => this.hold(slot, texture, usage));
     this.withdraw = serveDecals(context.host, this);
   }
 
@@ -247,7 +262,7 @@ class Decals implements RowWriter, DecalHost {
     const key = `${look.blend}|${look.material}|${look.texture}${surface}`;
     let l = this.byKey.get(key);
     if (l === undefined) {
-      l = { key, look, users: 0, material: 0, written: 0, images: ["", "", ""], drawable: false, loaded: false };
+      l = { key, look, users: 0, material: 0, written: 0, held: new Array<MaterialTextureRef>(TEXTURE_SLOTS).fill(""), usages: new Array<TextureUsage>(TEXTURE_SLOTS).fill("color"), graph: null, drawable: false, loaded: false };
       this.byKey.set(key, l);
       this.looks.push(l);
       this.stale = true;
@@ -317,6 +332,7 @@ class Decals implements RowWriter, DecalHost {
     }
     this.looks.length = this.batches.length = this.rows.length = this.live = 0;
     this.byKey.clear();
+    if (this.host.deviceAttaches === this.attaches) this.graphs.dispose();
     this.withdraw();
   }
 
@@ -366,17 +382,32 @@ class Decals implements RowWriter, DecalHost {
 
   // --- Looks --------------------------------------------------------------------------------------------------------
 
-  /** The textures' step; then, when a file, a texture or the device moved, every look settled again. */
+  /**
+   * The textures' step; then, when a file, a texture, what draws graphs or the device moved, every look settled again,
+   * and else each whose values a script changed.
+   */
   private settleLooks(): void {
-    const textures = this.textures, attaches = this.host.deviceAttaches, assets = Assets._version;
+    const { textures, looks } = this, attaches = this.host.deviceAttaches, assets = Assets._version, resolvers = materialResolversVersion(), shared = Material._sharedCount;
     textures.step();
     // a texture that fails moves no counter: what waits asks
-    for (let i = 0; i < this.looks.length; i++) if (!this.looks[i]!.loaded && this.here(this.looks[i]!)) this.stale = true;
-    if (!this.stale && assets === this.assets && textures.version === this.seen && textures.taken === this.taken && textures.gone === this.gone && attaches === this.attaches) return;
+    for (let i = 0; i < looks.length; i++) if (!looks[i]!.loaded && this.here(looks[i]!)) this.stale = true;
+    if (
+      !this.stale && assets === this.assets && textures.version === this.seen && textures.taken === this.taken && textures.gone === this.gone &&
+      attaches === this.attaches && resolvers === this.resolvers && shared === this.shared
+    ) {
+      for (let i = 0; i < looks.length; i++) if (looks[i]!.graph?.changed()) this.writeGraph(looks[i]!);
+      return;
+    }
+    if (attaches !== this.attaches) {
+      this.graphs.reset();
+      for (let i = 0; i < looks.length; i++) if (looks[i]!.graph !== null) looks[i]!.graph!.block = 0;
+    }
     this.stale = false;
     this.assets = assets;
     this.attaches = attaches;
-    for (let i = 0; i < this.looks.length; i++) this.settle(this.looks[i]!);
+    this.resolvers = resolvers;
+    this.shared = shared;
+    for (let i = 0; i < looks.length; i++) this.settle(looks[i]!);
     this.seen = textures.version;
     this.taken = textures.taken;
     this.gone = textures.gone;
@@ -387,19 +418,24 @@ class Decals implements RowWriter, DecalHost {
     const host = this.host;
     l.drawable = false;
     l.loaded = false;
-    if (!this.valuesOf(l)) return;
+    const drawn = this.valuesOf(l), graph = drawn instanceof DecalGraph ? drawn : null;
+    if (l.graph !== null) {
+      if (graph === null) this.graphs.free(l.graph);
+      else graph.block = l.graph.block;
+    }
+    l.graph = graph;
+    if (drawn === null) return;
     if (l.material === 0 && (l.material = host.alloc(MATERIAL.id)) === 0) {
       this.stale = true;
       return;
     }
-    const { images, covers, tiled } = this.values, surface = this.surface;
-    for (let t = 0; t < USAGE.length; t++) {
-      const image = images[t]!, held = l.images[t]!;
-      if (image === held) continue;
-      if (image !== "") this.textures.textureId(image, USAGE[t]!);
-      l.images[t] = image;
-      if (held !== "") this.textures.release(held, USAGE[t]!);
+    if (graph !== null) {
+      this.writeGraph(l);
+      return;
     }
+    const { images, covers, tiled } = this.values, surface = this.surface;
+    for (let t = 0; t < USAGE.length; t++) if (images[t] !== "") this.hold(t, images[t]!, USAGE[t]!);
+    this.keep(l);
     surface.sampler = 0;
     surface.surfaceFlags = SURFACE_FLAGS.CORE_COMPOSES;
     l.loaded = this.here(l);
@@ -425,14 +461,42 @@ class Decals implements RowWriter, DecalHost {
     l.drawable = images[0] === "" || this.arrived(images[0], "color");
   }
 
-  /** What `l`'s row holds, into {@link values} and {@link surface}; false for a look that draws nothing (said once). */
-  private valuesOf(l: Look): boolean {
+  /** The row of `l`, whose look is a graph's. */
+  private writeGraph(l: Look): void {
+    const draws = this.graphs.write(l.graph!, l.material, ++l.written);
+    this.keep(l);
+    l.loaded = this.here(l);
+    l.drawable = draws && l.loaded;
+  }
+
+  /** A reference to `texture` for slot `slot` of the row being written; its handle. */
+  private hold(slot: number, texture: MaterialTextureRef, usage: TextureUsage): number {
+    if (!(slot >= 0 && slot < TEXTURE_SLOTS)) return 0;
+    if (this.taking[slot] !== "") this.textures.release(this.taking[slot]!, this.takingUsage[slot]!);
+    this.taking[slot] = texture;
+    this.takingUsage[slot] = usage;
+    return this.textures.textureId(texture, usage);
+  }
+
+  /** The references the row being written took are `l`'s now, and those it held are given back (after: a texture both have is never freed). */
+  private keep(l: Look): void {
+    const { taking, takingUsage } = this;
+    this.letTexturesGo(l);
+    for (let t = 0; t < TEXTURE_SLOTS; t++) {
+      l.held[t] = taking[t]!;
+      l.usages[t] = takingUsage[t]!;
+      taking[t] = "";
+    }
+  }
+
+  /** What `l` draws with: a graph, or {@link values} and {@link surface}, filled here; null for a look that draws nothing (said once). */
+  private valuesOf(l: Look): DecalGraph | Values | null {
     const look = l.look, v = this.values, s = this.surface;
     const lit = look.blend === "alpha";
     if (look.blend === "additive") {
       this.said("additive", "the core frame does not draw additive decals yet (task F23); drawn without them.");
       l.loaded = true;
-      return false;
+      return null;
     }
     if (look.material === "") {
       s.baseColor.fill(1);
@@ -446,10 +510,10 @@ class Decals implements RowWriter, DecalHost {
       v.images[2] = lit ? normalizeAssetPath(look.maskMap ?? "") : "";
       v.covers = true;
       v.tiled = false;
-      return true;
+      return v;
     }
     const m = this.assetOf(l);
-    if (m === null) return false;
+    if (m === null || m instanceof DecalGraph) return m;
     const drawn = materialAssetSurface(m), covers = drawn.kind !== "opaque";
     s.baseColor[0] = srgbToLinear(m.color.r);
     s.baseColor[1] = srgbToLinear(m.color.g);
@@ -466,43 +530,37 @@ class Decals implements RowWriter, DecalHost {
     v.images[2] = lit ? normalizeAssetPath(m.metalRoughMap) : "";
     v.covers = covers;
     v.tiled = m.tiling[0] !== 1 || m.tiling[1] !== 1;
-    return true;
+    return v;
   }
 
-  /** The settings of `l`'s material asset; null, said once, for one that is not there, not a material, or a graph's. */
-  private assetOf(l: Look): MaterialSettings | null {
+  /** The settings of `l`'s material asset, or the graph it names or is; null, said once, for one that is not there or not a material. */
+  private assetOf(l: Look): MaterialSettings | DecalGraph | null {
     const path = l.look.material;
-    let graph = isShaderGraphPath(path) || isShaderAssetPath(path);
-    if (!graph) {
-      const raw = readAsset(path);
-      if (raw === undefined) {
-        this.said(`missing|${path}`, `decal material "${path}" couldn't be loaded; its decals don't draw.`);
-        l.loaded = true;
-        return null;
-      }
-      try {
-        const { settings } = parseMaterial(raw, path);
-        graph = materialGraph(settings) !== null;
-        if (!graph) return settings;
-      } catch {
-        this.said(`unread|${path}`, `decal material "${path}" can't be read as a material; its decals don't draw.`);
-        l.loaded = true;
-        return null;
-      }
-    }
-    this.said(`graph|${path}`, `the core frame does not draw a decal by a shader graph or shader asset yet ("${path}"); drawn without it.`);
+    if (isShaderGraphPath(path) || isShaderAssetPath(path)) return new DecalGraph(path, null, path);
+    const raw = readAsset(path);
     l.loaded = true;
-    return null;
+    if (raw === undefined) {
+      this.said(`missing|${path}`, `decal material "${path}" couldn't be loaded; its decals don't draw.`);
+      return null;
+    }
+    try {
+      const { settings } = parseMaterial(raw, path), graph = materialGraph(settings);
+      l.loaded = false;
+      return graph === null ? settings : new DecalGraph(path, settings, graph);
+    } catch {
+      this.said(`unread|${path}`, `decal material "${path}" can't be read as a material; its decals don't draw.`);
+      return null;
+    }
   }
 
   /** Whether every texture `l` holds is whole, or never will be. */
   private here(l: Look): boolean {
-    for (let t = 0; t < USAGE.length; t++) if (l.images[t] !== "" && !this.arrived(l.images[t]!, USAGE[t]!)) return false;
+    for (let t = 0; t < TEXTURE_SLOTS; t++) if (l.held[t] !== "" && !this.arrived(l.held[t]!, l.usages[t]!)) return false;
     return true;
   }
 
   /** Whether `image` is whole on the core's device, or never will be. */
-  private arrived(image: string, usage: TextureUsage): boolean {
+  private arrived(image: MaterialTextureRef, usage: TextureUsage): boolean {
     return this.textures.whole(image, usage) !== 0 || this.textures.failure(image, usage) !== null;
   }
 
@@ -520,10 +578,17 @@ class Decals implements RowWriter, DecalHost {
     return bits;
   }
 
+  /** Gives back all `l` holds but its row. */
   private letGo(l: Look): void {
-    for (let t = 0; t < USAGE.length; t++) {
-      if (l.images[t] !== "") this.textures.release(l.images[t]!, USAGE[t]!);
-      l.images[t] = "";
+    this.letTexturesGo(l);
+    if (l.graph !== null) this.graphs.free(l.graph);
+    l.graph = null;
+  }
+
+  private letTexturesGo(l: Look): void {
+    for (let t = 0; t < TEXTURE_SLOTS; t++) {
+      if (l.held[t] !== "") this.textures.release(l.held[t]!, l.usages[t]!);
+      l.held[t] = "";
     }
   }
 }

@@ -3,7 +3,7 @@
 // What the core draws from the rows is `native/render/crates/render-core/tests/kinds_decals.rs`'; what a decal looks
 // like is the reference harness's `decals3d` fixture's to show, on a GPU.
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import { Assets, DecalProjector, Engine, GameObject, SceneManager } from "../../../../myco";
+import { Assets, DecalProjector, Engine, GameObject, Material, SceneManager } from "../../../../myco";
 import { srgbToLinear } from "../../../core/colorSpace";
 import { World } from "../../../core/World";
 import { steadyAllocations } from "../../../tests/allocationProfile";
@@ -19,16 +19,19 @@ import {
   MATERIAL_SAMPLER,
   MATERIAL_SURFACE_OPAQUE,
   MATERIAL_SURFACE_TRANSPARENT,
+  STATUS_OK,
   SURFACE_FLAGS,
   TABLE_MATERIAL,
 } from "../abi";
 import type { CoreHost } from "../CoreHost";
+import { HostBuffers } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import { image } from "./coreReach.testSupport";
 import { CoreSurface } from "./CoreSurface";
 import { decalRows } from "./decalRows";
 import { decalsOf } from "./decalService";
 import { registerRowWriter, type RowWriter } from "./hooks";
+import { FIRST_SHADER_ID } from "./shaderRegistry";
 
 /** Just enough DOM for a surface in Node (as `terrainRows.test.ts`). */
 function fakeDom(): HTMLElement {
@@ -339,22 +342,194 @@ describe("a material asset", () => {
   });
 });
 
+describe("a shader graph or a shader asset", () => {
+  type Json = Record<string, unknown>;
+  const node = (id: string, type: string, extra: Json = {}): Json => ({ id, type, position: [0, 0], ...extra });
+  const property = (name: string): Json => node(name, "property", { settings: { property: name } });
+  /** A decal graph: a map times a tint, and a gain as the normal's opacity. */
+  const STAIN = (fields: Json = {}): Json => ({
+    format: "myco.shadergraph@1",
+    target: "decal",
+    nodes: [node("output", "output"), property("Gain"), property("Tint"), property("Map"), node("map", "sampleTexture"), node("lit", "multiply")],
+    edges: [["Map.out", "map.texture"], ["map.rgb", "lit.a"], ["Tint.out", "lit.b"], ["lit.out", "output.baseColor"], ["map.a", "output.alpha"], ["Gain.out", "output.normalOpacity"]].map(([from, to]) => ({ from, to })),
+    properties: [{ name: "Gain", type: "float", value: 0.5 }, { name: "Tint", type: "color", value: "#ffffff" }, { name: "Map", type: "texture", value: "colour.png" }],
+    ...fields,
+  });
+  const RED = "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).baseColor = vec3f(1.0, 0.0, 0.0);\n}";
+  const material_ = (fields: Json): Json => ({ format: "myco.material@1", ...fields });
+
+  /** What the core's buffers were handed, by handle. */
+  const given = new Map<number, Map<number, Uint8Array>>();
+  beforeEach(() => {
+    given.clear();
+    const write = HostBuffers.prototype.write;
+    vi.spyOn(HostBuffers.prototype, "write").mockImplementation(function (this: HostBuffers, buffer, offset, data) {
+      const status = write.call(this, buffer, offset, data);
+      if (status === STATUS_OK) given.set(buffer, (given.get(buffer) ?? new Map<number, Uint8Array>()).set(offset, data.slice()));
+      return status;
+    });
+  });
+  afterEach(() => Material._resetShared());
+
+  /** The words of row `handle` that choose its shader and name what it reads of its own. */
+  function own(handle: number) {
+    const t = host.table(MATERIAL), row = handle & HANDLE_INDEX_MASK;
+    const [buffer, offset, bytes] = t.values.subarray(row * 4, row * 4 + 3);
+    return {
+      shader: t.shader[row]!,
+      keywords: t.keywords[row * 2]!,
+      textures: Array.from(t.textures.subarray(row * 8, row * 8 + 8), (id) => id !== 0),
+      values: bytes === 0 ? [] : Array.from(new Float32Array(given.get(buffer!)!.get(offset!)!.slice().buffer)),
+    };
+  }
+  /** Of the one decal. */
+  const only = () => own(decals()[0]!.material);
+
+  it("gives its decals the registered shader, its values and its textures, and they draw once those are whole", async () => {
+    files["stain.shadergraph.json"] = STAIN();
+    projector(0, { material: "stain.shadergraph.json" });
+    for (let i = 0; i < 100 && decals().length === 0; i++) await frames(1);
+    expect(decals().map((d) => d.shown)).toEqual([false]);
+    await frames();
+    expect(decals().map((d) => d.shown)).toEqual([true]);
+    const { shader, textures, values } = only();
+    expect(shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
+    expect(textures).toEqual([true, false, false, false, false, false, false, false]);
+    expect(values.filter((v) => v === 0.5)).toHaveLength(1);
+    expect(material(decals()[0]!.material)).toMatchObject({ composes: true, maps: [false, false, false] });
+    expect(warnings()).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("draws by a shader asset, and by a material file that names a graph, with the file's values", async () => {
+    files["red.shader.json"] = { format: "myco.shader@1", target: "lit", wgsl: { code: RED } };
+    files["stain.shadergraph.json"] = STAIN();
+    files["mine.mat.json"] = material_({ shader: "stain.shadergraph.json", properties: { Gain: 0.125, Map: "" } });
+    projector(0, { material: "red.shader.json" });
+    projector(1, { material: "mine.mat.json" });
+    projector(2, { material: "stain.shadergraph.json" });
+    await frames();
+    expect(decals().map((d) => d.shown)).toEqual([true, true, true]);
+    const [red, mine, stain] = decals().map((d) => own(d.material));
+    expect(red!.shader).not.toBe(stain!.shader);
+    expect(red!.values).toEqual([]);
+    expect(mine!.shader).toBe(stain!.shader);
+    expect([mine!.values.includes(0.125), stain!.values.includes(0.5)]).toEqual([true, true]);
+    expect([mine!.textures[0], stain!.textures[0]]).toEqual([false, true]);
+  });
+
+  it("takes the values a script sets, each as it is set, with the same row and the same shader", async () => {
+    files["stain.shadergraph.json"] = STAIN();
+    files["mine.mat.json"] = material_({ shader: "stain.shadergraph.json", properties: { Gain: 0.125 } });
+    projector(0, { material: "mine.mat.json" });
+    await frames();
+    const handle = decals()[0]!.material, { shader } = only();
+    for (const gain of [0.25, 0.75]) {
+      Material.shared("mine.mat.json").set("Gain", gain);
+      frame();
+      expect([decals()[0]!.shown, decals()[0]!.material, only().shader]).toEqual([true, handle, shader]);
+      expect(only().values).toContain(gain);
+      expect(only().values).not.toContain(0.125);
+    }
+    Material._resetShared();
+    frame();
+    expect(only().values).toContain(0.125);
+  });
+
+  it("is refused by its name, once, and shows nothing while it can't be compiled; then draws", async () => {
+    files["bad.shader.json"] = { format: "myco.shader@1", target: "lit", wgsl: { code: "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).baseColor = mesh.world[3].xyz;\n}" } };
+    files["late.mat.json"] = material_({ shader: "late.shadergraph.json" });
+    projector(0, { material: "bad.shader.json" });
+    projector(1, { material: "late.mat.json" });
+    projector(2);
+    await frames();
+    expect(decals().filter((d) => d.shown).map((d) => d.x)).toEqual([2]);
+    expect(warnings()).toEqual([
+      expect.stringMatching(/^\[myco\] bad\.shader\.json: .*mesh\.world.*its decals nothing\.$/),
+      "[myco] late.shadergraph.json: the shader graph isn't in the project. Its materials draw the default surface, its decals nothing.",
+    ]);
+    Assets.addSource(Assets.fromObject({ "late.shadergraph.json": STAIN(), "bad.shader.json": { format: "myco.shader@1", target: "lit", wgsl: { code: RED } } }));
+    await frames();
+    expect(decals().map((d) => d.shown)).toEqual([true, true, true]);
+    expect(warnings()).toHaveLength(2);
+  });
+
+  it("says what of it the core's decals have no place for, and draws the rest", async () => {
+    const emits = STAIN();
+    (emits.edges as Json[]).push({ from: "Tint.out", to: "output.emission" });
+    files["glow.shadergraph.json"] = emits;
+    projector(0, { material: "glow.shadergraph.json" });
+    await frames();
+    expect(decals()[0]!.shown).toBe(true);
+    expect(warnings()).toEqual([expect.stringMatching(/^\[myco\] glow\.shadergraph\.json: the render core's frame does not draw a decal's Emission.*F23.*; the rest of it is drawn\.$/)]);
+  });
+
+  it("becomes the built-in material when its file says so, and a graph's again, in the same row", async () => {
+    files["stain.shadergraph.json"] = STAIN();
+    files["mine.mat.json"] = material_({ shader: "stain.shadergraph.json" });
+    projector(0, { material: "mine.mat.json" });
+    await frames();
+    const handle = decals()[0]!.material;
+    Assets.addSource(Assets.fromObject({ "mine.mat.json": material_({ roughness: 0.25, texture: "colour.png" }) }));
+    await frames();
+    expect([decals()[0]!.shown, decals()[0]!.material]).toEqual([true, handle]);
+    expect(only()).toMatchObject({ shader: 0, values: [], textures: new Array(8).fill(false) });
+    expect(material(handle)).toMatchObject({ roughness: 0.25, maps: [true, false, false] });
+    Assets.addSource(Assets.fromObject({ "mine.mat.json": material_({ shader: "stain.shadergraph.json" }) }));
+    await frames();
+    expect(decals()[0]!.shown).toBe(true);
+    expect(only().shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
+    expect(material(handle).maps).toEqual([false, false, false]);
+  });
+
+  it("draws again on another device, its values and textures written to it", async () => {
+    files["stain.shadergraph.json"] = STAIN();
+    projector(0, { material: "stain.shadergraph.json" });
+    await frames();
+    given.clear();
+    host.attachNullDevice();
+    await frames(12);
+    expect(decals()[0]!.shown).toBe(true);
+    expect(only().values).toContain(0.5);
+    expect(only().textures[0]).toBe(true);
+  });
+
+  it("gives its row, its block and its textures back with its last decal", async () => {
+    files["stain.shadergraph.json"] = STAIN();
+    await frames(2);
+    const before = materialRows(), at: unknown[] = [];
+    for (let i = 0; i < 3; i++) {
+      const p = projector(i, { material: "stain.shadergraph.json" });
+      await frames();
+      const t = host.table(MATERIAL), row = decals()[0]!.material & HANDLE_INDEX_MASK;
+      at.push(Array.from(t.values.subarray(row * 4, row * 4 + 3)));
+      expect(materialRows()).toBe(before + 1);
+      GameObject.destroy(p.node);
+      await frames(3);
+      expect(materialRows()).toBe(before);
+    }
+    expect(at).toEqual([at[0], at[0], at[0]]);
+  });
+
+  it("multiplies with a graph's colour", async () => {
+    files["stain.shadergraph.json"] = STAIN();
+    projector(0, { material: "stain.shadergraph.json", blend: "multiply" });
+    await frames();
+    expect([decals()[0]!.blend, decals()[0]!.shown]).toEqual([DECAL_BLEND_MULTIPLY, true]);
+    expect(only().shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
+  });
+});
+
 describe("what the core does not draw", () => {
-  it("is refused by name, once, and shows nothing: an additive decal, a shader graph's, a graph material's", async () => {
-    files["g.shadergraph.json"] = { format: "myco.shadergraph@1", nodes: [{ id: "output", type: "output", position: [0, 0] }], edges: [] };
-    files["by.mat.json"] = { format: "myco.material@1", shader: "g.shadergraph.json" };
+  it("is refused by name, once, and shows nothing: an additive decal, a graph's too", async () => {
+    files["g.shader.json"] = { format: "myco.shader@1", target: "lit", wgsl: { code: "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).alpha = 0.5;\n}" } };
     projector(0, { blend: "additive" });
     projector(1, { blend: "additive", texture: "colour.png" });
-    projector(2, { material: "g.shadergraph.json" });
-    projector(3, { material: "by.mat.json" });
+    projector(2, { blend: "additive", material: "g.shader.json" });
     projector(4);
     await frames();
     expect(decals().filter((d) => d.shown).map((d) => d.x)).toEqual([4]);
-    expect(warnings().sort()).toEqual([
-      `[myco] the core frame does not draw a decal by a shader graph or shader asset yet ("by.mat.json"); drawn without it.`,
-      `[myco] the core frame does not draw a decal by a shader graph or shader asset yet ("g.shadergraph.json"); drawn without it.`,
-      "[myco] the core frame does not draw additive decals yet (task F23); drawn without them.",
-    ]);
+    expect(warnings().sort()).toEqual(["[myco] the core frame does not draw additive decals yet (task F23); drawn without them."]);
   });
 });
 
@@ -385,12 +560,20 @@ describe("the writer's life", () => {
     expect(() => b.dispose()).not.toThrow();
   });
 
-  it("allocates nothing in a steady frame, nor in one whose decals move", async () => {
+  it("allocates nothing in a steady frame, nor in one whose decals move, a shader's among them", async () => {
+    files["pale.shader.json"] = {
+      format: "myco.shader@1", target: "lit", properties: [{ name: "Gain", type: "float", value: 0.5 }, { name: "Map", type: "texture", value: "mask.png" }],
+      wgsl: { code: "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).alpha = uniforms.Gain;\n}" },
+    };
+    files["pale.mat.json"] = { format: "myco.material@1", shader: "pale.shader.json" };
+    Material.shared("pale.mat.json").set("Gain", 0.25);
     const moving = projector(0, { texture: "colour.png" });
+    projector(30, { material: "pale.mat.json" });
     for (let x = 1; x < 20; x++) projector(x, { order: x % 3 });
     await frames();
+    expect(decals().every((d) => d.shown)).toBe(true);
     vi.restoreAllMocks();
-    const own = /render\/core\/frame\/decalRows\.ts/;
+    const own = /render\/core\/frame\/(decalRows|decalGraphs)\.ts/;
     expect(await steadyAllocations(own, frame, { tries: 40 })).toEqual([]);
     let x = 0;
     expect(await steadyAllocations(own, () => {

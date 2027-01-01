@@ -17,17 +17,23 @@ use gbuffer_host::{common, ViewRow, IN_DEVICE, PASSES, VIEWS as VIEW_ROWS};
 use kinds_host::{Scene, COLOUR, GEOMETRY};
 use render_abi::tables::{decal_blend, decal_flags, material_surface, pass_name, surface_flags};
 use render_abi::{Batch, Decal, Material, Pass as PassRow, View};
+use render_core::graph::spec::Given;
 use render_core::graph::{names, PassId, PassWork};
-use render_core::passes::kinds::{decals, BuiltIn, Kind, Kinds, Run, Setup};
+use render_core::passes::kinds::{decals, BuiltIn, HostBuffer, Kind, Kinds, Run, Setup, Shaders};
 use render_core::passes::CoreFrame;
 use render_core::pipeline::keys::Pass;
 use render_core::{scene, Status};
 use render_device::{
-    BindingResource, Blend, BlendFactor, BufferId, ColorLoad, CullMode, Device, FrontFace, PassCommand, TextureFormat,
+    buffer_usage, BindingResource, Blend, BlendFactor, BufferDesc, BufferId, ColorLoad, CullMode, Device, FrontFace, PassCommand, TextureFormat,
     TextureId,
 };
 use render_null::{DrawLog, MadeKind, PassRecord};
+use render_shader::context::ShadingModel;
+use render_shader::fill::Contribution;
+use render_shader::frame::{Code, Shader};
+use render_shader::geometry::bind as material_bind;
 use render_shader::lighting::{bind, LightingRow};
+use render_shader::own::{Field, Own, OwnTexture, ValueType};
 
 const DECALS: u32 = 32;
 const DBUFFER: &str = "decals/draw/dbuffer";
@@ -80,6 +86,34 @@ static ALLOCATOR: Counting = Counting;
 
 // --- The scene -----------------------------------------------------------------------------------------------------
 
+/// The registered shaders: two of one owner's code each, the first with a keyword, a value and two textures of its own.
+const STAIN: u32 = 0x7374_6169;
+const MOSS: u32 = 0x6d6f_7373;
+static STAIN_CODE: [Code<'static>; 2] = [
+    Code::new(Contribution::new("stain", "vertex.position", "vertex.pos_local = vertex.pos_local * 2.0;", &[])),
+    Code::new(Contribution::new(
+        "stain",
+        "albedoBlock",
+        "surface.albedo = textureSample(stain_map, stain_map_sampler, surface.uv).rgb * plugin.stain.tint;
+#ifdef KW_WET
+surface.roughness = 0.1;
+#endif
+surface.alpha = 0.5 + 0.5 * sin(view.time);",
+        &[],
+    ))
+    .bringing(Own {
+        offset: 0,
+        fields: &[Field { name: "tint", ty: ValueType::Vec3f }],
+        textures: &[OwnTexture { name: "map", slot: 4 }, OwnTexture { name: "dirt", slot: 6 }],
+    }),
+];
+static MOSS_CODE: [Code<'static>; 1] =
+    [Code::new(Contribution::new("moss", "albedoBlock", "surface.albedo = vec3f(0.1, 0.4, 0.1);", &[]))];
+static SHADERS: [Shader<'static>; 2] = [
+    Shader { id: STAIN, name: "shaders/stain", model: ShadingModel::Default, keywords: &["KW_WET"], code: &STAIN_CODE },
+    Shader { id: MOSS, name: "shaders/moss", model: ShadingModel::Default, keywords: &[], code: &MOSS_CODE },
+];
+
 /// A later pass: in graph view 0 and view 1 it reads the packed texel where there is one, and the geometry pass's
 /// targets under the names [`decals::patched`] gives.
 #[derive(Default)]
@@ -87,12 +121,22 @@ struct Reader {
     /// The names read this frame, by graph view; `None` where the packed texel is not there.
     read: [Option<[&'static str; 4]>; 2],
     passes: [PassId; 2],
+    /// The host's buffers, as the registry gives them for a frame.
+    given: Vec<HostBuffer>,
 }
 
 const OF: [&str; 3] = [names::GBUFFER_NORMAL, names::GBUFFER_REFLECTIVITY, names::GBUFFER_ALBEDO];
 
 impl Kind for Reader {
     const NAME: &'static str = "reader";
+
+    fn shaders(&self) -> Option<Shaders<'_>> {
+        Some(Shaders { shaders: &SHADERS, features: &[], plugins: &[] })
+    }
+
+    fn host_buffers(&self) -> Option<&[HostBuffer]> {
+        Some(&self.given)
+    }
 
     fn passes_wanted(
         &self,
@@ -715,6 +759,256 @@ fn a_decal_waits_for_its_base_texture_and_draws_with_it() {
     assert_eq!(world.upload(&frame, "decals.materials")[20..23], [0, one, 0], "read from a blended one's texture");
 }
 
+// --- Registered shaders: a shader graph's and a shader asset's decals -----------------------------------------------
+
+/// The handle of the host's buffer of values.
+const VALUES: u32 = (3 << 16) | 5;
+
+impl World {
+    /// A material row of the registered shader `shader` with the keywords `keywords`; its handle.
+    fn shaded(&mut self, shader: u32, keywords: u32) -> u32 {
+        let material = self.scene.host.material(material_surface::OPAQUE, 0);
+        self.scene.material_shader(common::row(material) as usize, shader, [keywords, 0], 0);
+        material
+    }
+
+    /// What material row `material` names of its own, written in the frame begun.
+    fn own(scene: &mut Scene, material: u32, values: [u32; 4], textures: [u32; 8]) {
+        scene.material_own(common::row(material) as usize, values, textures, 0, [0, 0]);
+    }
+
+    /// The host's buffer of values, of two blocks, made on the device and given to the frames after.
+    fn give(&mut self) -> BufferId {
+        let usage = buffer_usage::UNIFORM | buffer_usage::COPY_DST;
+        let desc = BufferDesc { label: "host/buffer/values", size: 512, usage };
+        let buffer = self.scene.device.buffer_create(&desc).expect("a buffer");
+        self.kinds.0.given = vec![HostBuffer { handle: VALUES, given: Given { buffer, generation: 1, size: 512 } }];
+        buffer
+    }
+
+    fn texture(&mut self) -> u32 {
+        self.scene.host.core.gpu.context.texture_alloc(
+            Some(&mut self.scene.device),
+            [4, 4, 1],
+            render_core::gpu::texture_format::RGBA8_SRGB,
+            1,
+        )
+    }
+
+    fn fill(&mut self, texture: u32) {
+        let context = &mut self.scene.host.core.gpu.context;
+        assert_eq!(context.texture_write(&mut self.scene.device, texture, 0, &[200; 64]), Status::Ok);
+    }
+
+    /// The boxes' draws of `frame`: what each one's fragment stage is, and how many decals it draws.
+    fn stages(&self, frame: &Frame) -> Vec<(&'static str, u32)> {
+        let draws = frame.pass(DBUFFER).draws.iter();
+        draws
+            .map(|draw| {
+                let made = self.scene.device.inner.pipeline(draw.pipeline).unwrap();
+                let text = self.scene.device.module_text(draw.pipeline);
+                let stage = match made.fragment_entry.as_deref() {
+                    Some("fragment_decal") => "built in",
+                    Some("fragment_graph") if text.contains("fn stain__albedoBlock(") => {
+                        if text.contains("surface.roughness = 0.1;") { "wet stain" } else { "stain" }
+                    }
+                    Some("fragment_graph") if text.contains("fn moss__albedoBlock(") => "moss",
+                    other => panic!("{other:?}"),
+                };
+                (stage, draw.instance_count)
+            })
+            .collect()
+    }
+
+    /// What group 1 of the draw `at` of the boxes binds at `binding`.
+    fn bound(&self, frame: &Frame, at: usize, binding: u32) -> Option<BindingResource> {
+        let group = frame.pass(DBUFFER).draws[at].bind_groups[1];
+        let bound = self.scene.device.inner.bind_group(group).expect("the group");
+        bound.iter().find(|entry| entry.binding == binding).map(|entry| entry.resource)
+    }
+
+    /// The words of every error said so far.
+    fn said(&mut self) -> Vec<String> {
+        let results = &mut self.scene.host.core.frame.results;
+        let errors = gbuffer_host::errors(results);
+        errors.iter().filter_map(|error| results.refused(error.text_id).map(str::to_owned)).collect()
+    }
+}
+
+#[test]
+fn a_registered_shaders_decal_draws_with_its_own_pipeline_block_and_textures() {
+    let mut world = World::bare(whole());
+    let stain = world.shaded(STAIN, 0);
+    let buffer = world.give();
+    let map = world.texture();
+    world.fill(map);
+    World::own(&mut world.scene, stain, [VALUES, 256, 16, 0], [map, 0, 0, 0, 0, 0, 0, 0]);
+    world.decal(&Row { material: stain, ..at(0.0) });
+    world.warm();
+    let frame = world.frame();
+    assert_eq!(world.stages(&frame), [("stain", 1)]);
+
+    // the built-in decals' pipeline, but for the fragment stage and the material's group
+    let pipeline = frame.pass(DBUFFER).draws[0].pipeline;
+    let made = world.scene.device.inner.pipeline(pipeline).unwrap();
+    assert_eq!(made.label, "decals/graph/shaders/stain");
+    assert_eq!(made.vertex_entry, "vertex_decal");
+    assert_eq!((made.cull, made.front_face, made.depth), (CullMode::Front, FrontFace::Cw, None));
+    let formats: Vec<_> = decals::PLANES.iter().map(|plane| plane.1).collect();
+    let blends: Vec<_> = decals::PLANES.iter().map(|plane| Some(plane.3)).collect();
+    assert_eq!((&made.color_formats, &made.color_blends), (&formats, &blends));
+    assert_eq!(made.layouts.len(), 2);
+    assert_eq!(world.scene.device.layout(made.layouts[0]).0, "decals/layout/frame");
+    // its text: the box is not moved by the shader's vertex code, and the time is the view's
+    let text = world.scene.device.module_text(pipeline);
+    assert!(text.contains("var<uniform> plugin") && !text.contains("stain__vertex_position"));
+
+    // the block the row names, and its texture in the slot its code reads; the white one where it names none
+    assert_eq!(
+        world.bound(&frame, 0, material_bind::MATERIAL_VALUES),
+        Some(BindingResource::Buffer { buffer, offset: 256, size: 16 })
+    );
+    let view = |slot: u32| match world.bound(&frame, 0, material_bind::own_texture(slot)) {
+        Some(BindingResource::TextureView(view)) => world.scene.device.inner.view(view).unwrap().texture,
+        other => panic!("slot {slot}: {other:?}"),
+    };
+    assert_eq!(world.scene.device.inner.texture(view(4)).unwrap().width, 4);
+    assert_ne!(view(6), view(4));
+    assert_eq!(world.bound(&frame, 0, 0), None, "nothing of the built-in decal's material");
+
+    // the view's time and its target's size, which the shader reads
+    world.scene.host.core.frame.settings.time = 0.0;
+    let words = world.upload(&frame, "decals.views");
+    assert_eq!([f32::from_bits(words[50]), f32::from_bits(words[51])], [640.0, 360.0]);
+}
+
+#[test]
+fn registered_and_built_in_decals_are_drawn_together_in_the_worlds_order() {
+    let mut world = World::bare(whole());
+    let (stain, moss, wet) = (world.shaded(STAIN, 0), world.shaded(MOSS, 0), world.shaded(STAIN, 1));
+    let row = |x: f32, order: f32, material: u32| Row { order, material, ..at(x) };
+    for of in [
+        row(0.1, 3.0, stain),
+        row(0.2, 1.0, 0),
+        row(0.3, 2.0, moss),
+        row(0.4, 2.0, moss),
+        row(0.5, 4.0, 0),
+        row(0.6, 5.0, wet),
+        row(0.7, 0.0, stain),
+    ] {
+        world.decal(&of);
+    }
+    world.warm();
+    let frame = world.frame();
+    assert_eq!(world.xs(&frame), [0.7, 0.2, 0.3, 0.4, 0.1, 0.5, 0.6]);
+    assert_eq!(
+        world.stages(&frame),
+        [("stain", 1), ("built in", 1), ("moss", 2), ("stain", 1), ("built in", 1), ("wet stain", 1)]
+    );
+    assert_eq!(world.scene.host.core.frame.pipeline.skipped_draws, 0);
+}
+
+#[test]
+fn a_registered_shaders_values_change_with_no_new_pipeline_and_two_materials_share_one() {
+    let mut world = World::bare(whole());
+    let (first, second) = (world.shaded(STAIN, 0), world.shaded(STAIN, 0));
+    world.give();
+    World::own(&mut world.scene, first, [VALUES, 0, 16, 0], [0; 8]);
+    World::own(&mut world.scene, second, [VALUES, 256, 16, 0], [0; 8]);
+    world.decal(&Row { material: first, ..at(0.0) });
+    world.decal(&Row { material: second, ..at(1.0) });
+    world.warm();
+    let offsets = |world: &World, frame: &Frame| {
+        [0, 1].map(|at| match world.bound(frame, at, material_bind::MATERIAL_VALUES) {
+            Some(BindingResource::Buffer { offset, .. }) => offset,
+            other => panic!("{other:?}"),
+        })
+    };
+    let frame = world.frame();
+    let draws = &frame.pass(DBUFFER).draws;
+    assert_eq!(draws[0].pipeline, draws[1].pipeline);
+    assert_eq!(offsets(&world, &frame), [0, 256]);
+
+    let frame = world.frame_with(|scene| World::own(scene, first, [VALUES, 256, 32, 0], [0; 8]));
+    assert_eq!(offsets(&world, &frame), [256, 256], "the very frame the row says so");
+    assert_eq!(frame.log.made_of(MadeKind::Pipeline).count(), 0);
+}
+
+#[test]
+fn a_registered_shaders_decal_waits_for_what_its_row_names_and_the_others_draw() {
+    let mut world = World::bare(whole());
+    let stain = world.shaded(STAIN, 0);
+    let map = world.texture();
+    World::own(&mut world.scene, stain, [VALUES, 0, 16, 0], [map, 0, 0, 0, 0, 0, 0, 0]);
+    world.decal(&Row { material: stain, ..at(0.0) });
+    world.decal(&at(1.0));
+    world.warm();
+    let frame = world.frame();
+    assert_eq!(world.stages(&frame), [("built in", 1)], "no block of values, no whole texture");
+    world.give();
+    let frame = world.frame();
+    assert_eq!(world.stages(&frame), [("built in", 1)], "its texture is not whole");
+    assert_eq!(world.scene.host.core.frame.pipeline.skipped_draws, 1, "and the frame says it lacks a draw");
+    world.fill(map);
+    world.frame();
+    let frame = world.frame();
+    assert_eq!(world.stages(&frame), [("stain", 1), ("built in", 1)]);
+    assert_eq!(world.said(), [""; 0], "waiting is no error");
+}
+
+#[test]
+fn a_shader_nobody_registered_draws_no_decal_and_is_said_once_by_its_pipeline() {
+    let mut world = World::bare(whole());
+    let (none, moss) = (world.shaded(0x6e6f_6e65, 0), world.shaded(MOSS, 0));
+    world.decal(&Row { material: none, ..at(0.0) });
+    world.decal(&Row { material: moss, ..at(1.0) });
+    world.warm();
+    let frame = world.frame();
+    assert_eq!(world.stages(&frame), [("moss", 1)]);
+    let said = world.said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("the pipeline decals/graph/none was not made"), "{said:?}");
+}
+
+#[test]
+fn a_group_the_device_refuses_leaves_out_that_shaders_decals_and_names_the_row() {
+    let mut world = World::bare(whole());
+    let moss = world.shaded(MOSS, 0);
+    world.decal(&Row { material: moss, ..at(0.0) });
+    world.decal(&at(1.0));
+    world.scene.end(&mut world.kinds);
+    world.scene.device.refuse_group = Some("decals/group/graph");
+    for _ in 0..WARM {
+        world.scene.frame(&mut world.kinds);
+    }
+    assert!(world.scene.device.inner.take_log().passes.iter().any(|pass| pass.label == DBUFFER && pass.draws.len() == 1));
+    let said = world.said();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with(&format!("material row {} draws no decal: ", common::row(moss))), "{said:?}");
+}
+
+#[test]
+fn a_new_device_draws_the_registered_shaders_decals_again() {
+    let mut world = World::bare(whole());
+    let stain = world.shaded(STAIN, 0);
+    world.give();
+    World::own(&mut world.scene, stain, [VALUES, 0, 16, 0], [0; 8]);
+    world.decal(&Row { material: stain, ..at(0.0) });
+    world.warm();
+    for _ in 0..2 {
+        let frame = world.frame();
+        assert_eq!(world.stages(&frame), [("stain", 1)]);
+        world.scene.restore();
+        world.scene.commit_meshes();
+        world.frame();
+        world.give();
+        for _ in 0..WARM {
+            world.frame();
+        }
+    }
+    assert_eq!(world.said(), [""; 0]);
+}
+
 // --- A renderer that refuses decals --------------------------------------------------------------------------------
 
 /// K76: the "takes decals" bit of the geometry pass's flags, in the instance records.
@@ -791,9 +1085,17 @@ fn a_new_device_draws_the_decals_again() {
 
 #[test]
 fn a_steady_frame_makes_nothing_and_allocates_nothing() {
-    let mut world = World::of(vec![ViewRow::camera(LEFT), ViewRow::camera(RIGHT)], &[at(0.0), at(1.0), at(2.0)]);
+    let mut world = World::bare(vec![ViewRow::camera(LEFT), ViewRow::camera(RIGHT)]);
+    // the built-in decals, and two registered shaders' after them
+    let (stain, moss) = (world.shaded(STAIN, 0), world.shaded(MOSS, 0));
+    world.give();
+    World::own(&mut world.scene, stain, [VALUES, 0, 16, 0], [0; 8]);
+    for row in [at(0.0), at(1.0), at(2.0), Row { material: stain, ..at(3.0) }, Row { material: moss, ..at(4.0) }] {
+        world.decal(&row);
+    }
+    world.warm();
     let frame = world.frame();
-    assert_eq!(frame.boxes(), [(0, 3), (3, 3)]);
+    assert_eq!(frame.boxes(), [(0, 3), (3, 1), (4, 1), (5, 3), (8, 1), (9, 1)]);
     for kind in [MadeKind::Pipeline, MadeKind::Buffer, MadeKind::Texture, MadeKind::BindGroup] {
         let made: Vec<_> = frame.log.made_of(kind).filter(|made| made.label.contains("decals")).collect();
         assert!(made.is_empty(), "{made:?}");

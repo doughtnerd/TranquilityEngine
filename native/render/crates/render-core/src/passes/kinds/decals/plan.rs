@@ -6,10 +6,12 @@ use alloc::vec::Vec;
 
 use render_abi::tables::{decal_blend, decal_flags, material_surface, pass_kind, surface_flags};
 use render_abi::{Decal, Material, Pass as PassRow, View};
+use render_shader::frame::FIRST_SHADER_ID;
 use render_shader::geometry::{MaterialValues, MATERIAL_BYTES};
 
 use super::super::super::rect::view_pixels;
 use super::super::super::scene::{fill, own_targets, room, OwnTargets};
+use super::super::ShaderWords;
 use super::record::{self, DECAL_WORDS, VIEW_WORDS};
 use crate::scene::handles::index_of;
 use crate::{Capacities, FrameContext};
@@ -55,6 +57,11 @@ pub struct Seen {
 /// A material some decal of the frame draws with.
 #[derive(Clone, Copy, Debug)]
 pub struct Used {
+    /// Its row of the material table.
+    pub row: u32,
+    /// Its shader and keywords: a registered shader's decals have a pipeline and a group of their own ([`super::graphs`]),
+    /// which read none of the words and textures below; 0 is the built-in decal.
+    pub shader: ShaderWords,
     pub words: [u32; MATERIAL_WORDS],
     /// Its base colour, normal and metal and roughness textures, and its samplers' bits.
     pub textures: [u32; 3],
@@ -236,19 +243,15 @@ impl Plan {
                 break;
             }
             let set = targets.of(v as u32);
+            let target = if set == 0 { size } else { targets.size(set) };
             let first = self.draws.len() as u32;
             if (u32::from(high[p]) << 16 | u32::from(low[p])) & LAYERS != 0 {
                 self.look(&c, frame, &matrix[v], &planes[v]);
             }
             self.views.push(Seen {
                 set,
-                rect: if set == 0 {
-                    rect
-                } else {
-                    let [width, height] = targets.size(set);
-                    [0, 0, width, height]
-                },
-                record: record::view(&clip[v], &matrix[v], &projection[v]),
+                rect: if set == 0 { rect } else { [0, 0, target[0], target[1]] },
+                record: record::view(&clip[v], &matrix[v], &projection[v], frame.settings.time, target),
                 first,
                 count: self.draws.len() as u32 - first,
             });
@@ -260,11 +263,12 @@ impl Plan {
     /// one of its order.
     fn sort(&mut self, c: &Columns<'_>) {
         for (row, (&flags, &blend)) in c.flags.iter().zip(c.blend).enumerate() {
-            // a material the core frame cannot draw (a registered shader's, one the host has not filled) shows nothing
+            // a material no decal is drawn with (a built-in shader's but the first, one the host has not filled) shows
+            // nothing
             let material = index_of(c.material[row]) as usize;
             let drawn = material == 0
                 || (material < c.shader.len()
-                    && c.shader[material] == 0
+                    && (c.shader[material] == 0 || c.shader[material] >= FIRST_SHADER_ID)
                     && c.surface_flags[material] & surface_flags::CORE_COMPOSES != 0);
             if wanted(flags, blend)
                 && c.color[row][3] > 0.0
@@ -351,7 +355,7 @@ impl Plan {
         for (word, float) in words.iter_mut().zip(floats) {
             *word = float.to_bits();
         }
-        let (mut textures, mut samplers) = ([0; 3], 0);
+        let (mut textures, mut samplers, mut shader) = ([0; 3], 0, ShaderWords::default());
         if row != 0 {
             let table = frame.scene.materials();
             // SAFETY: as `any`'s; `sort` checked the row is one of the table's.
@@ -362,6 +366,13 @@ impl Plan {
                     table.column(Material::metal_rough_texture)[row],
                 ];
                 samplers = u32::from(table.column(Material::sampler)[row]);
+                // (the frame's features are plugins', whose code is the surfaces'; the model is the shader's own)
+                shader = ShaderWords::of_material(
+                    table.column(Material::shader)[row],
+                    table.column(Material::keywords)[row],
+                    [0; 2],
+                    0,
+                );
                 if table.column(Material::surface)[row] == material_surface::OPAQUE {
                     words[MATERIAL_ALPHA_UNREAD] = 1.0f32.to_bits();
                 }
@@ -370,7 +381,7 @@ impl Plan {
                 }
             }
         }
-        self.materials.push(Used { words, textures, samplers });
+        self.materials.push(Used { row: row as u32, shader, words, textures, samplers });
         let place = self.materials.len() as u32;
         if let Some(known) = self.material_of.get_mut(row) {
             *known = place;

@@ -464,7 +464,7 @@ describe("shader graphs on the core frame", () => {
     const { rows } = await project({ "s/no.shader.json": { format: "myco.shader@1", target: "lit", wgsl: { code: wgsl } } }, ["s/no.shader.json"]);
     expect(row(rows[0]!).shader).toBe(0);
     expect(warnings("s/no.shader.json")).toEqual([
-      `[myco] s/no.shader.json: its WGSL reads "mesh.world" at s/no.shader.json (line 2 of its WGSL), which is a name of the Babylon renderer's shaders; "scene.ambient" at s/no.shader.json (line 3 of its WGSL), which is a name of the Babylon renderer's shaders. Its materials draw the default surface.`,
+      `[myco] s/no.shader.json: its WGSL reads "mesh.world" at s/no.shader.json (line 2 of its WGSL), which is a name of the Babylon renderer's shaders; "scene.ambient" at s/no.shader.json (line 3 of its WGSL), which is a name of the Babylon renderer's shaders. Its materials draw the default surface, its decals nothing.`,
     ]);
   });
 

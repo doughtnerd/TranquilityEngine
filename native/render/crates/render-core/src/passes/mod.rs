@@ -641,7 +641,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         gpu,
         frame,
         device,
-        &core_pipelines_with(state, &*kinds),
+        &kinds::decals::Composed { source: core_pipelines_with(state, &*kinds), kinds: &*kinds },
     )
     .is_err()
     {

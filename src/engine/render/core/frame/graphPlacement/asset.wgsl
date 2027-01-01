@@ -109,6 +109,9 @@ mycoAssetSurface(MycoSurfaceInput(surface.uv, surface.pos_w, mycoFaceNormal(surf
 surface.albedo = mycoS.baseColor;
 surface.alpha = mycoS.alpha;
 surface.normal_w = mycoGraphNormal(surface.pos_w, mycoFaceNormal(surface.normal_w), surface.uv, surface.tangent, mycoS.normal);
+#ifdef TEMPLATE_DECALS
+decal_has_normal = 1.0;
+#endif
 mycoGraphMetalRough = vec2f(mycoS.metalness, mycoS.roughness);
 mycoGraphEmission = mycoS.emission;
 //@@ slot fragment.metallicRoughness
