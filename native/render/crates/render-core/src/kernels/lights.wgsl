@@ -4019,11 +4019,11 @@ fn mlHenyeyGreenstein(cosTheta: f32, g: f32) -> f32 {
   var d: f32 = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4);
   return (1.0 - g2) / (12.566370614359172 * d * sqrt(d));
 }
-fn mlVolumeRatio(lit: f32, picked: f32) -> f32 {
-  if (picked < 0.5) {
+fn mlVolumeRatio(blocked: f32, all: f32) -> f32 {
+  if (all <= 0.0) {
     return 1.0;
   }
-  return clamp(lit / picked, 0.0, 1.0);
+  return clamp(1.0 - blocked / all, 0.0, 1.0);
 }
 fn mycoFroxelFalloff(offset: vec3f, ray: vec3f, slice: vec3f) -> f32 {
   var along: f32 = dot(offset, ray);
@@ -4036,49 +4036,88 @@ fn mycoFroxelFalloff(offset: vec3f, ray: vec3f, slice: vec3f) -> f32 {
   var share: f32 = width / q;
   return atan2(angle, q + a * b) / angle * (1.0 + share) + share * (q - a * b) / ((q + a * a) * (q + b * b));
 }
-fn mycoFroxelBeam(offset: vec3f, ray: vec3f, slice: vec3f, direction: vec3f, outer: f32) -> vec3f {
-  if (outer < 0.02) {
-    return vec3f(0.0, slice.x, slice.y);
+fn mycoFroxelBeam(height: f32, squared: f32, tan2: f32, width: f32, cone: vec2f) -> f32 {
+  var radius2: f32 = height * height * tan2 + width * width;
+  var cosine2: f32 = 1.0 / (1.0 + tan2 * max(squared - height * height, 0.0) / radius2);
+  var falls: f32 = clamp(sqrt(cosine2) * cone.x + cone.y, 0.0, 1.0);
+  return falls * falls * cosine2 * tan2 / radius2 * clamp(0.5 + 0.5 * height / width, 0.0, 1.0);
+}
+fn mycoFroxelSpot(offset: vec3f, ray: vec3f, slice: vec3f, direction: vec3f, cone: vec2f) -> vec4f {
+  var outer: f32 = 0.0;
+  if (cone.x > 1e-4) {
+    outer = -cone.y / cone.x;
   }
-  var k: f32 = outer * outer;
-  var turn: f32 = dot(ray, direction);
   var down: f32 = -dot(offset, direction);
+  var squared: f32 = dot(offset, offset);
+  if (outer < 0.02) {
+    var wide: f32 = clamp(down / sqrt(max(squared, 1e-12)) * cone.x + cone.y, 0.0, 1.0);
+    return vec4f(offset * -1.0, wide * wide * mycoFroxelFalloff(offset, ray, slice));
+  }
+  var whole: f32 = max(slice.x + slice.y, 1e-6);
+  var width: f32 = max(slice.z, 1e-4);
+  var k: f32 = outer * outer;
+  var tan2: f32 = max(1.0 / k - 1.0, 1e-6);
+  var turn: f32 = dot(ray, direction);
+  var along: f32 = -dot(offset, ray);
   var a: f32 = turn * turn - k;
   if (abs(a) < 1e-6) {
     a = -1e-6;
   }
-  var b: f32 = down * turn + k * dot(offset, ray);
-  var c: f32 = down * down - k * dot(offset, offset);
+  var b: f32 = down * turn - k * along;
+  var c: f32 = down * down - k * (squared - width * width);
   var d: f32 = b * b - a * c;
-  if (a < 0.0 && d <= 0.0) {
-    return vec3f(0.0, 0.0, 0.0);
-  }
-  var q: f32 = -b - select(-1.0, 1.0, b >= 0.0) * sqrt(max(d, 0.0));
-  if (abs(q) < 1e-12) {
-    q = 1e-12;
-  }
-  var first: f32 = min(q / a, c / q);
-  var last: f32 = max(q / a, c / q);
   var begins: f32 = -slice.x;
   var ends: f32 = slice.y;
-  if (a < 0.0) {
-    if (down + turn * (first + last) * 0.5 <= 0.0) {
-      return vec3f(0.0, 0.0, 0.0);
+  if (d > 0.0) {
+    var q: f32 = -b - select(-1.0, 1.0, b >= 0.0) * sqrt(d);
+    if (abs(q) < 1e-12) {
+      q = 1e-12;
     }
-    begins = max(begins, first);
-    ends = min(ends, last);
-  } else {
-    if (turn > 0.0) {
-      begins = max(begins, last);
+    var first: f32 = min(q / a, c / q);
+    var last: f32 = max(q / a, c / q);
+    if (a < 0.0) {
+      begins = max(begins, first);
+      ends = min(ends, last);
     } else {
-      ends = min(ends, first);
+      if (turn > 0.0 && down + turn * first <= 0.0) {
+        begins = max(begins, last);
+      }
+      if (turn <= 0.0 && down + turn * last <= 0.0) {
+        ends = min(ends, first);
+      }
+    }
+  } else {
+    if (a < 0.0) {
+      return vec4f(0.0, 0.0, 0.0, 0.0);
+    }
+  }
+  if (turn > 1e-6) {
+    begins = max(begins, (-width - down) / turn);
+  } else {
+    if (turn < -1e-6) {
+      ends = min(ends, (-width - down) / turn);
+    } else {
+      if (down < -width) {
+        return vec4f(0.0, 0.0, 0.0, 0.0);
+      }
     }
   }
   if (ends <= begins) {
-    return vec3f(0.0, 0.0, 0.0);
+    return vec4f(0.0, 0.0, 0.0, 0.0);
   }
-  var on: f32 = begins + (ends - begins) * slice.x / max(slice.x + slice.y, 1e-6);
-  return vec3f(on, on - begins, ends - on);
+  var mid: f32 = (begins + ends) * 0.5;
+  var step: f32 = (ends - begins) * 0.38729833462;
+  var near: f32 = mid - step;
+  var away: f32 = mid + step;
+  var light: f32 = mycoFroxelBeam(down + turn * mid, squared + (2.0 * along + mid) * mid, tan2, width, cone) * 8.0;
+  light = light + mycoFroxelBeam(down + turn * near, squared + (2.0 * along + near) * near, tan2, width, cone) * 5.0;
+  light = light + mycoFroxelBeam(down + turn * away, squared + (2.0 * along + away) * away, tan2, width, cone) * 5.0;
+  var on: f32 = begins + (ends - begins) * slice.x / whole;
+  var height: f32 = down + turn * on;
+  var side: vec3f = ray * on - offset - direction * height;
+  var under: f32 = max(height, width * 0.25);
+  var pull: f32 = min(1.0, 0.95 * under * sqrt(tan2) / max(length(side), 1e-6));
+  return vec4f(direction * under + side * pull, light * (ends - begins) / (18.0 * whole));
 }
 struct MlVolumeParams {
   columns: f32,
@@ -4102,33 +4141,30 @@ struct MlVolumeParams {
 @group(0) @binding(4) var<storage, read> screenChain: array<vec2f>;
 var<private> froxelStep: array<vec3f, 2>;
 var<private> froxelSlice: vec3f;
-fn mlVolumeBeam(light: MlLight, p: vec3f, vdir: vec3f) -> vec3f {
-  if (light.kind != ML_LIGHT_SPOT) {
-    return vec3f(0.0, froxelSlice.xy);
-  }
-  return mycoFroxelBeam(light.position - p, vdir, froxelSlice, light.direction, select(0.0, -light.coneOffset / max(light.coneScale, 1e-4), light.coneScale > 1e-4));
-}
-fn mlVolumeInScatter(light: MlLight, place: vec3f, vdir: vec3f, beam: vec3f, coarse: bool) -> vec4f {
-  let part = beam.y + beam.z;
-  if (light.kind == ML_LIGHT_AREA || light.ies != ML_NONE || part <= 0.0) {
+var<private> froxelAsked: vec3f;
+fn mlVolumeInScatter(light: MlLight, place: vec3f, vdir: vec3f) -> vec4f {
+  if (light.kind == ML_LIGHT_AREA || light.ies != ML_NONE) {
     return vec4f(0.0);
   }
-  let p = place + vdir * beam.x;
-  let d = light.position - p;
-  let d2 = dot(d, d);
-  let l = d / max(sqrt(d2), 1e-4);
+  let offset = light.position - place;
+  var lit = vec4f(-offset, 0.0);
+  if (light.kind == ML_LIGHT_SPOT) {
+    lit = mycoFroxelSpot(offset, vdir, froxelSlice, light.direction, vec2f(light.coneScale, light.coneOffset));
+  } else {
+    lit.w = mycoFroxelFalloff(offset, vdir, froxelSlice);
+  }
+  let p = light.position + lit.xyz;
+  let d2 = dot(lit.xyz, lit.xyz);
   let range = max(light.range, 1e-4);
-  var att = mlRangeWindow(d2, 1.0 / (range * range));
+  let att = lit.w * mlRangeWindow(d2, 1.0 / (range * range));
   if (att <= 0.0) {
     return vec4f(0.0);
   }
-  att = att * mycoFroxelFalloff(d, vdir, vec3f(beam.yz, froxelSlice.z)) * (part / max(froxelSlice.x + froxelSlice.y, 1e-6));
-  if (light.kind == ML_LIGHT_SPOT) {
-    att = att * mlConeFalloff(light.direction, l, light.coneScale, light.coneOffset);
-  }
+  froxelAsked = p;
+  let l = -lit.xyz / max(sqrt(d2), 1e-4);
   var f = light.color * (att * mlHenyeyGreenstein(dot(vdir, l), vparams.anisotropy));
   if (light.cookie != ML_NONE) {
-    f = f * mlLightCookie(light, light.position, light.axisX, light.axisY, light.direction, p, froxelStep[0], froxelStep[1], coarse);
+    f = f * mlLightCookie(light, light.position, light.axisX, light.axisY, light.direction, p, froxelStep[0], froxelStep[1], false);
   }
   return vec4f(f, mlLuminance(f));
 }
@@ -4163,10 +4199,12 @@ fn grid(@builtin(workgroup_id) wid: vec3u, @builtin(num_workgroups) groups: vec3
     return;
   }
   let c = vec3u(cell % gx, (cell / gx) % gy, cell / (gx * gy));
-  let p0 = vec2f(c.xy * 8u) / vparams.extent.xy * params.size;
-  let p1 = vec2f((c.xy + 1u) * 8u) / vparams.extent.xy * params.size;
-  let z0 = volumeSliceDepth(c.z * 8u);
-  let z1 = volumeSliceDepth((c.z + 1u) * 8u);
+  let p0 = (vec2f(c.xy * 8u) - 1.0) / vparams.extent.xy * params.size;
+  let p1 = (vec2f((c.xy + 1u) * 8u) + 1.0) / vparams.extent.xy * params.size;
+  let ends = volumeSliceDepth((c.z + 1u) * 8u);
+  let wide = ends * 2.0 * abs(params.projectX) / max(vparams.extent.x, 1.0);
+  let z0 = max(volumeSliceDepth(c.z * 8u) - wide, 0.0);
+  let z1 = ends + wide;
   let boxMin = mlCellBoxMin(p0, p1, z0, z1, params.size, params.projectX, params.projectY);
   let boxMax = mlCellBoxMax(p0, p1, z0, z1, params.size, params.projectX, params.projectY);
   let first = cell * 512u;
@@ -4198,8 +4236,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   }
   let frame = u32(vparams.frame);
   let cell = vec3f(f32(i % hx), f32((i / hx) % hy), f32(i / (hx * hy)));
-  let jitter = fract(vparams.jitter + vec3f(mlHashNumber(i, 0u, 0u, frame), mlHashNumber(i, 0u, 1u, frame), mlHashNumber(i, 0u, 2u, frame)));
-  let uvw = mlVolumePoint(cell, jitter, vparams.extent, vparams.slices);
+  let uvw = mlVolumePoint(cell, vparams.jitter, vparams.extent, vparams.slices);
   let z = mlVolumeDepth(uvw.z, vparams.slices, vparams.start, vparams.end);
   let pv = mlViewRay(uvw.x * params.size.x, uvw.y * params.size.y, params.size, params.projectX, params.projectY) * z;
   let p = (params.inverseView * vec4f(pv, 1.0)).xyz;
@@ -4207,7 +4244,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   froxelStep[0] = params.inverseView[0].xyz * (z * 2.0 * params.projectX / max(vparams.extent.x, 1.0));
   froxelStep[1] = params.inverseView[1].xyz * (z * 2.0 * params.projectY / max(vparams.extent.y, 1.0));
   let steep = length(pv) / max(z, 1e-4);
-  froxelSlice = vec3f((z - volumeSliceDepth(u32(cell.z))) * steep, (volumeSliceDepth(u32(cell.z) + 1u) - z) * steep, length(froxelStep[0]) * 0.5);
+  froxelSlice = vec3f((z - volumeSliceDepth(u32(cell.z))) * steep, (volumeSliceDepth(u32(cell.z) + 1u) - z) * steep, length(froxelStep[0]) * 0.75);
   let n = min(u32(vparams.samples), 4u);
   let gx = (hx + 7u) / 8u;
   let gy = (hy + 7u) / 8u;
@@ -4219,17 +4256,22 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   for (var k = 0u; k < n; k = k + 1u) {
     picks[k] = mlReservoirStart(mlSampleNumber(mlHashNumber(i, 1u, 0u, frame), k, n));
   }
+  var open = vec3f(0.0);
+  var weight = 0.0;
   for (var j = min(u32(mlHashNumber(i, 2u, 0u, frame) * f32(stride)), stride - 1u); j < count; j = j + stride) {
     let index = volumeCells[first + 1u + j];
     let light = lights[index];
-    let w = mlVolumeInScatter(light, p, vdir, mlVolumeBeam(light, p, vdir), true).w;
-    for (var k = 0u; k < n; k = k + 1u) {
-      picks[k] = mlReservoirStep(picks[k], f32(index), w);
+    let f = mlVolumeInScatter(light, p, vdir);
+    open = open + f.xyz * unpack2x16float(light.flags).y;
+    weight = weight + f.w;
+    if ((light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
+      for (var k = 0u; k < n; k = k + 1u) {
+        picks[k] = mlReservoirStep(picks[k], f32(index), f.w);
+      }
     }
   }
-  var shadowed = vec3f(0.0);
-  var lit = 0.0;
-  var picked = 0.0;
+  var blocked = vec3f(0.0);
+  var blockedWeight = 0.0;
   for (var k = 0u; k < n; k = k + 1u) {
     let r = picks[k];
     if (r.x <= 0.0 || r.z < 0.0) {
@@ -4237,24 +4279,20 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     }
     let index = u32(r.z);
     let light = lights[index];
-    let beam = mlVolumeBeam(light, p, vdir);
-    let f = mlVolumeInScatter(light, p, vdir, beam, false);
-    let litAt = p + vdir * beam.x;
-    var visible = 1.0;
-    if ((light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
-      var goal = light.position;
-      if (light.sourceRadius > 0.0) {
-        goal = goal + mlSpherePoint(mlHashNumber(i, 3u, k, frame), mlHashNumber(i, 4u, k, frame)) * light.sourceRadius;
-      }
-      visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, litAt, mlShortenGoal(litAt, goal, 0.05), 0.0).x;
+    let f = mlVolumeInScatter(light, p, vdir);
+    let asked = froxelAsked;
+    var goal = light.position;
+    if (light.sourceRadius > 0.0) {
+      goal = goal + mlSpherePoint(mlHashNumber(i, 3u, k, frame), mlHashNumber(i, 4u, k, frame)) * light.sourceRadius;
     }
-    let share = unpack2x16float(light.flags).y;
-    shadowed = shadowed + f.xyz * (share * visible * r.x * f32(stride) / (max(f.w, 1e-20) * f32(n)));
-    lit = lit + visible;
-    picked = picked + 1.0;
+    let visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, asked, mlShortenGoal(asked, goal, 0.05), 0.0).x;
+    let part = (1.0 - visible) * r.x / f32(n);
+    blocked = blocked + f.xyz * (unpack2x16float(light.flags).y * part / max(f.w, 1e-20));
+    blockedWeight = blockedWeight + part;
   }
+  let shadowed = (open - blocked) * f32(stride);
   let texel = mlVolumeTexel(cell.x, cell.y, cell.z, vparams.extent.x, vparams.extent.y, vparams.tilesAcross);
-  textureStore(volumeOut, vec2i(texel), vec4f(shadowed, mlVolumeRatio(lit, picked)));
+  textureStore(volumeOut, vec2i(texel), vec4f(shadowed, mlVolumeRatio(blockedWeight, weight)));
 }
 @group(0) @binding(5) var fieldClipmap0: texture_3d<f32>;
 @group(0) @binding(6) var fieldClipmap1: texture_3d<f32>;
@@ -4280,8 +4318,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   }
   let frame = u32(vparams.frame);
   let cell = vec3f(f32(i % hx), f32((i / hx) % hy), f32(i / (hx * hy)));
-  let jitter = fract(vparams.jitter + vec3f(mlHashNumber(i, 0u, 0u, frame), mlHashNumber(i, 0u, 1u, frame), mlHashNumber(i, 0u, 2u, frame)));
-  let uvw = mlVolumePoint(cell, jitter, vparams.extent, vparams.slices);
+  let uvw = mlVolumePoint(cell, vparams.jitter, vparams.extent, vparams.slices);
   let z = mlVolumeDepth(uvw.z, vparams.slices, vparams.start, vparams.end);
   let pv = mlViewRay(uvw.x * params.size.x, uvw.y * params.size.y, params.size, params.projectX, params.projectY) * z;
   let p = (params.inverseView * vec4f(pv, 1.0)).xyz;
@@ -4289,7 +4326,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   froxelStep[0] = params.inverseView[0].xyz * (z * 2.0 * params.projectX / max(vparams.extent.x, 1.0));
   froxelStep[1] = params.inverseView[1].xyz * (z * 2.0 * params.projectY / max(vparams.extent.y, 1.0));
   let steep = length(pv) / max(z, 1e-4);
-  froxelSlice = vec3f((z - volumeSliceDepth(u32(cell.z))) * steep, (volumeSliceDepth(u32(cell.z) + 1u) - z) * steep, length(froxelStep[0]) * 0.5);
+  froxelSlice = vec3f((z - volumeSliceDepth(u32(cell.z))) * steep, (volumeSliceDepth(u32(cell.z) + 1u) - z) * steep, length(froxelStep[0]) * 0.75);
   mlVsmFootprintScale = params.size.y / max(vparams.extent.y, 1.0);
   let n = min(u32(vparams.samples), 4u);
   let gx = (hx + 7u) / 8u;
@@ -4302,17 +4339,22 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   for (var k = 0u; k < n; k = k + 1u) {
     picks[k] = mlReservoirStart(mlSampleNumber(mlHashNumber(i, 1u, 0u, frame), k, n));
   }
+  var open = vec3f(0.0);
+  var weight = 0.0;
   for (var j = min(u32(mlHashNumber(i, 2u, 0u, frame) * f32(stride)), stride - 1u); j < count; j = j + stride) {
     let index = volumeCells[first + 1u + j];
     let light = lights[index];
-    let w = mlVolumeInScatter(light, p, vdir, mlVolumeBeam(light, p, vdir), true).w;
-    for (var k = 0u; k < n; k = k + 1u) {
-      picks[k] = mlReservoirStep(picks[k], f32(index), w);
+    let f = mlVolumeInScatter(light, p, vdir);
+    open = open + f.xyz * unpack2x16float(light.flags).y;
+    weight = weight + f.w;
+    if ((light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
+      for (var k = 0u; k < n; k = k + 1u) {
+        picks[k] = mlReservoirStep(picks[k], f32(index), f.w);
+      }
     }
   }
-  var shadowed = vec3f(0.0);
-  var lit = 0.0;
-  var picked = 0.0;
+  var blocked = vec3f(0.0);
+  var blockedWeight = 0.0;
   for (var k = 0u; k < n; k = k + 1u) {
     let r = picks[k];
     if (r.x <= 0.0 || r.z < 0.0) {
@@ -4320,24 +4362,20 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     }
     let index = u32(r.z);
     let light = lights[index];
-    let beam = mlVolumeBeam(light, p, vdir);
-    let f = mlVolumeInScatter(light, p, vdir, beam, false);
-    let litAt = p + vdir * beam.x;
-    var visible = 1.0;
-    if ((light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
-      var goal = light.position;
-      if (light.sourceRadius > 0.0) {
-        goal = goal + mlSpherePoint(mlHashNumber(i, 3u, k, frame), mlHashNumber(i, 4u, k, frame)) * light.sourceRadius;
-      }
-      visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, litAt, mlShortenGoal(litAt, goal, 0.05), 0.0).x;
+    let f = mlVolumeInScatter(light, p, vdir);
+    let asked = froxelAsked;
+    var goal = light.position;
+    if (light.sourceRadius > 0.0) {
+      goal = goal + mlSpherePoint(mlHashNumber(i, 3u, k, frame), mlHashNumber(i, 4u, k, frame)) * light.sourceRadius;
     }
-    let share = unpack2x16float(light.flags).y;
-    shadowed = shadowed + f.xyz * (share * visible * r.x * f32(stride) / (max(f.w, 1e-20) * f32(n)));
-    lit = lit + visible;
-    picked = picked + 1.0;
+    let visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, asked, mlShortenGoal(asked, goal, 0.05), 0.0).x;
+    let part = (1.0 - visible) * r.x / f32(n);
+    blocked = blocked + f.xyz * (unpack2x16float(light.flags).y * part / max(f.w, 1e-20));
+    blockedWeight = blockedWeight + part;
   }
+  let shadowed = (open - blocked) * f32(stride);
   let texel = mlVolumeTexel(cell.x, cell.y, cell.z, vparams.extent.x, vparams.extent.y, vparams.tilesAcross);
-  textureStore(volumeOut, vec2i(texel), vec4f(shadowed, mlVolumeRatio(lit, picked)));
+  textureStore(volumeOut, vec2i(texel), vec4f(shadowed, mlVolumeRatio(blockedWeight, weight)));
 }
 @group(0) @binding(12) var fieldClipmap0: texture_3d<f32>;
 @group(0) @binding(13) var fieldClipmap1: texture_3d<f32>;

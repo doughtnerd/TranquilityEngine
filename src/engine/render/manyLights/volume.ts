@@ -42,7 +42,7 @@
  * Wronski, "Volumetric Fog", SIGGRAPH 2014 (froxels). Ideas only.
  */
 import type { GpuEncoder } from "../gpuKernels/commands";
-import { FROXEL_BEAM, FROXEL_FALLOFF } from "../fog/froxelFalloff";
+import { FROXEL_SPOT, FROXEL_SPREAD } from "../fog/froxelFalloff";
 import { BUFFER, GpuKernel, type GpuBinding, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
 import { shaderSource } from "../shaderSource/shaderSource";
 import { DEPTH_DISTRIBUTION_SCALE, halton } from "../volumetricGrid";
@@ -120,11 +120,11 @@ FN(KF, mlHenyeyGreenstein, KF cosTheta, KF g) {
   return (1.0 - g2) / (12.566370614359172 * d * sqrt(d));
 }
 
-FN(KF, mlVolumeRatio, KF lit, KF picked) {
-  if (picked < 0.5) {
+FN(KF, mlVolumeRatio, KF blocked, KF all) {
+  if (all <= 0.0) {
     return 1.0;
   }
-  return clamp(lit / picked, 0.0, 1.0);
+  return clamp(1.0 - blocked / all, 0.0, 1.0);
 }
 `);
 
@@ -167,8 +167,7 @@ function volumeWgsl(sources: VisibilitySources, mapped: boolean): { code: string
 ${manyLightsMathWgsl()}
 ${LIGHT_COOKIES.text("wgsl")}
 ${VOLUME_RULES.text("wgsl")}
-${FROXEL_FALLOFF.text("wgsl")}
-${FROXEL_BEAM.text("wgsl")}
+${FROXEL_SPOT.text("wgsl")}
 ${PARAMS_STRUCT}
 
 @group(0) @binding(0) var<storage, read> params: MlParams;
@@ -182,43 +181,40 @@ ${COOKIE_WGSL}
 
 /** The sampling froxel's footprint across and up (world), the cookies' level (ADR 0785 §2.4, T22). */
 var<private> froxelStep: array<vec3f, 2>;
-/** How far its slice began before its point and ends after it on the view ray, then half its width (\`mycoFroxelFalloff\`). */
+/** How far its slice began before its point and ends after it on the view ray, then how wide a light is spread in it. */
 var<private> froxelSlice: vec3f;
 
-/** The part of the froxel's slice that the light's cone holds (\`mycoFroxelBeam\`): all of it for a point light. */
-fn mlVolumeBeam(light: MlLight, p: vec3f, vdir: vec3f) -> vec3f {
-  if (light.kind != ML_LIGHT_SPOT) {
-    return vec3f(0.0, froxelSlice.xy);
-  }
-  return mycoFroxelBeam(light.position - p, vdir, froxelSlice, light.direction, select(0.0, -light.coneOffset / max(light.coneScale, 1e-4), light.coneScale > 1e-4));
-}
+/** Where the light of the last \`mlVolumeInScatter\` is asked for its shadow (world). */
+var<private> froxelAsked: vec3f;
 
 /**
- * The light's in-scatter toward the eye of the froxel lit at \`place\` (world), \`vdir\` from the eye, which it lights at
- * \`beam.x\` from there (\`mlVolumeBeam\`): rgb, and its luminance in w. A cookie multiplies it (ADR 0785 §2.4, T22), at the
- * froxel's footprint, or its last level while weighing (\`coarse\`).
+ * The light's in-scatter toward the eye of the froxel lit at \`place\` (world), \`vdir\` from the eye: rgb, and its
+ * luminance in w. A cookie multiplies it (ADR 0785 §2.4, T22), at the froxel's footprint.
  */
-fn mlVolumeInScatter(light: MlLight, place: vec3f, vdir: vec3f, beam: vec3f, coarse: bool) -> vec4f {
-  let part = beam.y + beam.z;
-  if (light.kind == ML_LIGHT_AREA || light.ies != ML_NONE || part <= 0.0) {
+fn mlVolumeInScatter(light: MlLight, place: vec3f, vdir: vec3f) -> vec4f {
+  if (light.kind == ML_LIGHT_AREA || light.ies != ML_NONE) {
     return vec4f(0.0);
   }
-  let p = place + vdir * beam.x;
-  let d = light.position - p;
-  let d2 = dot(d, d);
-  let l = d / max(sqrt(d2), 1e-4);
+  let offset = light.position - place;
+  // from the lamp to the place asked, and the light there without the range's window
+  var lit = vec4f(-offset, 0.0);
+  if (light.kind == ML_LIGHT_SPOT) {
+    lit = mycoFroxelSpot(offset, vdir, froxelSlice, light.direction, vec2f(light.coneScale, light.coneOffset));
+  } else {
+    lit.w = mycoFroxelFalloff(offset, vdir, froxelSlice);
+  }
+  let p = light.position + lit.xyz;
+  let d2 = dot(lit.xyz, lit.xyz);
   let range = max(light.range, 1e-4);
-  var att = mlRangeWindow(d2, 1.0 / (range * range));
+  let att = lit.w * mlRangeWindow(d2, 1.0 / (range * range));
   if (att <= 0.0) {
     return vec4f(0.0);
   }
-  att = att * mycoFroxelFalloff(d, vdir, vec3f(beam.yz, froxelSlice.z)) * (part / max(froxelSlice.x + froxelSlice.y, 1e-6));
-  if (light.kind == ML_LIGHT_SPOT) {
-    att = att * mlConeFalloff(light.direction, l, light.coneScale, light.coneOffset);
-  }
+  froxelAsked = p;
+  let l = -lit.xyz / max(sqrt(d2), 1e-4);
   var f = light.color * (att * mlHenyeyGreenstein(dot(vdir, l), vparams.anisotropy));
   if (light.cookie != ML_NONE) {
-    f = f * mlLightCookie(light, light.position, light.axisX, light.axisY, light.direction, p, froxelStep[0], froxelStep[1], coarse);
+    f = f * mlLightCookie(light, light.position, light.axisX, light.axisY, light.direction, p, froxelStep[0], froxelStep[1], false);
   }
   return vec4f(f, mlLuminance(f));
 }
@@ -281,10 +277,13 @@ fn grid(@builtin(workgroup_id) wid: vec3u, @builtin(num_workgroups) groups: vec3
     return;
   }
   let c = vec3u(cell % gx, (cell / gx) % gy, cell / (gx * gy));
-  let p0 = vec2f(c.xy * ${VOLUME_CELL}u) / vparams.extent.xy * params.size;
-  let p1 = vec2f((c.xy + 1u) * ${VOLUME_CELL}u) / vparams.extent.xy * params.size;
-  let z0 = volumeSliceDepth(c.z * ${VOLUME_CELL}u);
-  let z1 = volumeSliceDepth((c.z + 1u) * ${VOLUME_CELL}u);
+  // (a froxel's width more on each side: a beam is spread to about that)
+  let p0 = (vec2f(c.xy * ${VOLUME_CELL}u) - 1.0) / vparams.extent.xy * params.size;
+  let p1 = (vec2f((c.xy + 1u) * ${VOLUME_CELL}u) + 1.0) / vparams.extent.xy * params.size;
+  let ends = volumeSliceDepth((c.z + 1u) * ${VOLUME_CELL}u);
+  let wide = ends * 2.0 * abs(params.projectX) / max(vparams.extent.x, 1.0);
+  let z0 = max(volumeSliceDepth(c.z * ${VOLUME_CELL}u) - wide, 0.0);
+  let z1 = ends + wide;
   let boxMin = mlCellBoxMin(p0, p1, z0, z1, params.size, params.projectX, params.projectY);
   let boxMax = mlCellBoxMax(p0, p1, z0, z1, params.size, params.projectX, params.projectY);
   let first = cell * ${CELL_WORDS}u;
@@ -317,8 +316,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   }
   let frame = u32(vparams.frame);
   let cell = vec3f(f32(i % hx), f32((i / hx) % hy), f32(i / (hx * hy)));
-  let jitter = fract(vparams.jitter + vec3f(mlHashNumber(i, 0u, 0u, frame), mlHashNumber(i, 0u, 1u, frame), mlHashNumber(i, 0u, 2u, frame)));
-  let uvw = mlVolumePoint(cell, jitter, vparams.extent, vparams.slices);
+  // The same place in every froxel. One of its own in each made each another brightness each frame: a beam shimmered in
+  // squares (K134). A light is spread over the froxel, so there is nothing between two places to be missed.
+  let uvw = mlVolumePoint(cell, vparams.jitter, vparams.extent, vparams.slices);
   let z = mlVolumeDepth(uvw.z, vparams.slices, vparams.start, vparams.end);
   let pv = mlViewRay(uvw.x * params.size.x, uvw.y * params.size.y, params.size, params.projectX, params.projectY) * z;
   let p = (params.inverseView * vec4f(pv, 1.0)).xyz;
@@ -326,7 +326,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   froxelStep[0] = params.inverseView[0].xyz * (z * 2.0 * params.projectX / max(vparams.extent.x, 1.0));
   froxelStep[1] = params.inverseView[1].xyz * (z * 2.0 * params.projectY / max(vparams.extent.y, 1.0));
   let steep = length(pv) / max(z, 1e-4);
-  froxelSlice = vec3f((z - volumeSliceDepth(u32(cell.z))) * steep, (volumeSliceDepth(u32(cell.z) + 1u) - z) * steep, length(froxelStep[0]) * 0.5);
+  froxelSlice = vec3f((z - volumeSliceDepth(u32(cell.z))) * steep, (volumeSliceDepth(u32(cell.z) + 1u) - z) * steep, length(froxelStep[0]) * ${FROXEL_SPREAD});
   ${mapped ? "mlVsmFootprintScale = params.size.y / max(vparams.extent.y, 1.0);" : ""}
 
   let n = min(u32(vparams.samples), ${MAX_SAMPLES}u);
@@ -341,18 +341,26 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   for (var k = 0u; k < n; k = k + 1u) {
     picks[k] = mlReservoirStart(mlSampleNumber(mlHashNumber(i, 1u, 0u, frame), k, n));
   }
+  // The light of every candidate, with nothing in its way, is summed; the picks are of those that cast shadows, and only
+  // say how much of the sum is blocked. So where nothing blocks a light the froxel has no noise at all.
+  var open = vec3f(0.0);
+  var weight = 0.0;
   for (var j = min(u32(mlHashNumber(i, 2u, 0u, frame) * f32(stride)), stride - 1u); j < count; j = j + stride) {
     let index = volumeCells[first + 1u + j];
     let light = lights[index];
-    let w = mlVolumeInScatter(light, p, vdir, mlVolumeBeam(light, p, vdir), true).w;
-    for (var k = 0u; k < n; k = k + 1u) {
-      picks[k] = mlReservoirStep(picks[k], f32(index), w);
+    let f = mlVolumeInScatter(light, p, vdir);
+    // What of it lights the fog is the light's own share, which the ratio (of every light) has no part of.
+    open = open + f.xyz * unpack2x16float(light.flags).y;
+    weight = weight + f.w;
+    if ((light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
+      for (var k = 0u; k < n; k = k + 1u) {
+        picks[k] = mlReservoirStep(picks[k], f32(index), f.w);
+      }
     }
   }
 
-  var shadowed = vec3f(0.0);
-  var lit = 0.0;
-  var picked = 0.0;
+  var blocked = vec3f(0.0);
+  var blockedWeight = 0.0;
   for (var k = 0u; k < n; k = k + 1u) {
     let r = picks[k];
     if (r.x <= 0.0 || r.z < 0.0) {
@@ -360,26 +368,23 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     }
     let index = u32(r.z);
     let light = lights[index];
-    let beam = mlVolumeBeam(light, p, vdir);
-    let f = mlVolumeInScatter(light, p, vdir, beam, false);
-    let litAt = p + vdir * beam.x;
-    var visible = 1.0;
-    if ((light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
-      var goal = light.position;
-      if (light.sourceRadius > 0.0) {
-        goal = goal + mlSpherePoint(mlHashNumber(i, 3u, k, frame), mlHashNumber(i, 4u, k, frame)) * light.sourceRadius;
-      }
-      visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, litAt, mlShortenGoal(litAt, goal, ${GOAL_SHORTEN}), 0.0).x;
+    let f = mlVolumeInScatter(light, p, vdir);
+    let asked = froxelAsked;
+    var goal = light.position;
+    if (light.sourceRadius > 0.0) {
+      goal = goal + mlSpherePoint(mlHashNumber(i, 3u, k, frame), mlHashNumber(i, 4u, k, frame)) * light.sourceRadius;
     }
-    // f / p over the candidates, × the stride (each candidate stands for \`stride\` lights), over the n picks; what of it
-    // lights the fog is the light's own share, which the ratio (of every light) has no part of.
-    let share = unpack2x16float(light.flags).y;
-    shadowed = shadowed + f.xyz * (share * visible * r.x * f32(stride) / (max(f.w, 1e-20) * f32(n)));
-    lit = lit + visible;
-    picked = picked + 1.0;
+    let visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, asked, mlShortenGoal(asked, goal, ${GOAL_SHORTEN}), 0.0).x;
+    // f / p over the candidates, over the n picks
+    let part = (1.0 - visible) * r.x / f32(n);
+    blocked = blocked + f.xyz * (unpack2x16float(light.flags).y * part / max(f.w, 1e-20));
+    blockedWeight = blockedWeight + part;
   }
+  // (× the stride: each candidate stands for \`stride\` lights. A hue may be below 0 for a frame, where the pick's is not
+  // the others'; its mean over the frames is right)
+  let shadowed = (open - blocked) * f32(stride);
   let texel = mlVolumeTexel(cell.x, cell.y, cell.z, vparams.extent.x, vparams.extent.y, vparams.tilesAcross);
-  textureStore(volumeOut, vec2i(texel), vec4f(shadowed, mlVolumeRatio(lit, picked)));
+  textureStore(volumeOut, vec2i(texel), vec4f(shadowed, mlVolumeRatio(blockedWeight, weight)));
 }
 `;
   const bindings: GpuBinding[] = [

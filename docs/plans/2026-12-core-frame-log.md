@@ -3008,3 +3008,10 @@ their own entries above.
   The full checks at `bdaed6ec7`: everything passes but two Vitest files. `lightCookies.test.ts` quoted a line of the volume's kernel that
   had changed (put right). `LightWriter.test.ts` "a frame's read allocates nothing" saw one allocation beside the other checks' load; it
   passes alone (five of five) and passed in the run before, its code untouched: give it a look if it comes back.
+- **K134 was not done, and the picture it was compared with was not good either (2027-01-01).** The owner at `c8135e0b0`: the fog is "still VERY
+  blotchy/blocky looking", with "a weird shimmer". The coordinator had said that the fog was the reference's in place and shape; the
+  reference, the fog's own loop, has the same blocks. Measured on the laptop, over 48 frames with the camera still, 101,363 pixels move by more than one
+  level with the fog and 54,046 without it (the loop: 4,542 and none). Built (0821's gap 45): beams no thinner than a froxel, one place a
+  frame for every froxel, the picks for what is blocked alone, a smooth read across. In the model of one lamp the flicker falls to a seventh
+  to a half of what it was, and the roughness of the glow to about a quarter. Lessons: look at a thing alone and brightened before saying
+  that it is right, and over many frames, not two; and a reference is a claim of its own.

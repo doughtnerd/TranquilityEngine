@@ -17,7 +17,7 @@ const point = rules.fn("mlVolumePoint") as F as (cell: number[], jitter: number[
 const texel = rules.fn("mlVolumeTexel") as F as (i: number, j: number, k: number, x: number, y: number, across: number) => number[];
 const stride = rules.fn("mlVolumeStride") as F as (count: number, candidates: number) => number;
 const phase = rules.fn("mlHenyeyGreenstein") as F as (cosTheta: number, g: number) => number;
-const ratio = rules.fn("mlVolumeRatio") as F as (lit: number, picked: number) => number;
+const ratio = rules.fn("mlVolumeRatio") as F as (blocked: number, all: number) => number;
 
 const GRID: ManyLightsVolumeGrid = { columns: 160, rows: 90, slices: 64, start: 0.5, end: 120, anisotropy: 0.3, frame: 5 };
 
@@ -57,8 +57,8 @@ describe("the froxel volume's rules (ADR 0783 §7)", () => {
     expect(sum).toBeCloseTo(1, 3);
   });
 
-  it("gives the ratio as the lit share of the picks, 1 with none", () => {
-    expect([ratio(1, 2), ratio(0, 2), ratio(0, 0), ratio(3, 2)]).toEqual([0.5, 0, 1, 1]);
+  it("gives the ratio as the share of the light that nothing blocks, 1 where there is none", () => {
+    expect([ratio(1, 2), ratio(0, 2), ratio(2, 2), ratio(3, 2), ratio(0, 0)]).toEqual([0.5, 1, 0, 0, 1]);
   });
 });
 

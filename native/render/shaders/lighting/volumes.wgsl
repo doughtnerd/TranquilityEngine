@@ -17,6 +17,10 @@ fn froxel_end() -> f32 {
     return select(0.0, lighting.froxels.z, (lighting.counts.x & LIGHTING_FROXELS) != 0u);
 }
 
+fn froxel_read(at: vec3f) -> vec4f {
+    return textureSampleLevel(froxels, linear_clamp, at, 0.0);
+}
+
 // The fog between the camera and the view depth `depth` (metres along the view's axis) at `pixel`, a place in the view's
 // target: rgb the light it scatters to the camera, a what it lets through. At the grid's end for all that is beyond.
 fn froxels_before(pixel: vec2f, depth: f32) -> vec4f {
@@ -32,8 +36,21 @@ fn froxels_before(pixel: vec2f, depth: f32) -> vec4f {
     let column = clamp((pixel - lighting.rect.xy) / covers, vec2f(0.5), last);
     // a slice's texel holds the walk up to its far side
     let slice = clamp(froxel_slice(depth, lighting.froxels), 0.0, size.z);
-    let at = vec3f(column.x + f32(packed >> 8u), column.y, max(slice, 1.0) - 0.5) / size;
-    let walked = textureSampleLevel(froxels, linear_clamp, at, 0.0);
+    // Between the columns the fog is a smooth curve (a quadratic spline of the nearest three each way, in four reads): a
+    // straight line from one to the next shows each as a square with a bright ridge (K134).
+    let middle = floor(column) + 0.5;
+    let off = column - middle;
+    let before = 0.5 * (0.5 - off) * (0.5 - off);
+    let after = 0.5 * (0.5 + off) * (0.5 + off);
+    let half_own = 0.5 * (0.75 - off * off);
+    let least = clamp(middle - before / (before + half_own), vec2f(0.5), last);
+    let most = clamp(middle + after / (after + half_own), vec2f(0.5), last);
+    let share = after + half_own;
+    let deep = max(slice, 1.0) - 0.5;
+    let first = f32(packed >> 8u);
+    let upper = mix(froxel_read(vec3f(least.x + first, least.y, deep) / size), froxel_read(vec3f(most.x + first, least.y, deep) / size), share.x);
+    let lower = mix(froxel_read(vec3f(least.x + first, most.y, deep) / size), froxel_read(vec3f(most.x + first, most.y, deep) / size), share.x);
+    let walked = mix(upper, lower, share.y);
     // before the first texel is the camera's side of the first slice: clear
     return mix(vec4f(0.0, 0.0, 0.0, 1.0), walked, min(slice, 1.0));
 }

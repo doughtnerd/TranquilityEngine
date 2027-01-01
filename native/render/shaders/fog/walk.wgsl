@@ -43,7 +43,7 @@ fn remembered(at: vec3u) -> vec4f {
     // the filter reads no other view's froxels
     let inside = clamp(place, vec3f(0.5), vec3f(view.grid.xyz) - 0.5) + vec3f(f32(view.grid.w), 0.0, 0.0);
     let was = textureSampleLevel(before, linear_clamp, inside / vec3f(textureDimensions(before)), 0.0);
-    return mix(now, clamp(was, least / HELD, most * HELD), view.turn.w);
+    return mix(now, clamp(was, min(least, least / HELD), max(most, most * HELD)), view.turn.w);
 }
 
 @compute @workgroup_size(4, 4, 4)
@@ -74,7 +74,9 @@ fn walk(@builtin(global_invocation_id) at: vec3u) {
     var depth = froxel_depth(0.0, view.slicing);
     for (var slice = 0u; slice < view.grid.z; slice++) {
         let end = froxel_depth(f32(slice) + 1.0, view.slicing);
-        walked = walked_on(walked, scattered_at(vec3i(vec3u(at.xy, slice))), (end - depth) * slant);
+        // (a hue of the many lights' volume may be below 0 for a frame)
+        let here = max(scattered_at(vec3i(vec3u(at.xy, slice))), vec4f(0.0));
+        walked = walked_on(walked, here, (end - depth) * slant);
         depth = end;
         textureStore(made, froxel_texel(vec3u(at.xy, slice)), walked);
     }

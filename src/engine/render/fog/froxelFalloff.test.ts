@@ -3,7 +3,7 @@
 // and the fog's own at 5 m, and one close to the camera, long and thin. A froxel is lit at a place a frame; the numbers
 // are over every froxel about a lamp, wherever in its froxel the lamp stands.
 import { describe, expect, it } from "vitest";
-import { FROXEL_BEAM, FROXEL_FALLOFF } from "./froxelFalloff";
+import { FROXEL_FALLOFF, FROXEL_SPOT, FROXEL_SPREAD } from "./froxelFalloff";
 
 type V = [number, number, number];
 const falloff = FROXEL_FALLOFF.js().fn("mycoFroxelFalloff") as (offset: V, ray: V, slice: V) => number;
@@ -77,6 +77,13 @@ describe("a light's inverse square as a froxel has it (K130)", { timeout: 60_000
     expect(is.noise).toBeLessThan(0.4);
     expect(is.most).toBeLessThan(4.5);
   });
+  it("keeps the light at the spread the lamps are given, and is steadier for it", () => {
+    const wide: Square = (p, from, to) => falloff([-p[0], -p[1], -p[2]], [0, 0, 1], [p[2] - from, to - p[2], FROXELS.sampling[0] * FROXEL_SPREAD]);
+    const is = about(wide, FROXELS.sampling), half = about(froxel(FROXELS.sampling[0]), FROXELS.sampling);
+    expect(is.light).toBeGreaterThan(0.97);
+    expect(is.light).toBeLessThan(1.01);
+    expect(is.noise).toBeLessThan(0.75 * half.noise);
+  });
   it("keeps the light Unreal's distance bias takes, which a froxel's size squared added to d² is", () => {
     for (const size of [FROXELS.sampling, FROXELS.fogs]) {
       const [width, thick] = size, bias = about(biased(Math.hypot(width, width, thick)), size);
@@ -103,45 +110,102 @@ describe("a light's inverse square as a froxel has it (K130)", { timeout: 60_000
   });
 });
 
-describe("the part of a froxel's slice in a spot's cone (K134)", () => {
-  const beam = FROXEL_BEAM.js().fn("mycoFroxelBeam") as (offset: V, ray: V, slice: V, direction: V, outer: number) => number[];
+describe("a spot's light as a froxel has it (K134)", { timeout: 60_000 }, () => {
+  const spot = FROXEL_SPOT.js().fn("mycoFroxelSpot") as (offset: V, ray: V, slice: V, direction: V, cone: [number, number]) => [number, number, number, number];
   const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  // (a fixed walk over the unit sphere and the sizes)
+  /** The scale and the bias of a cone of `outer` degrees to each side, whole within `inner`. */
+  const cone = (inner: number, outer: number): [number, number] => {
+    const edge = Math.cos((outer * Math.PI) / 180), scale = 1 / (Math.cos((inner * Math.PI) / 180) - edge);
+    return [scale, -edge * scale];
+  };
+  /** The true cone's light at `from`, the way from the lamp. */
+  const true_ = (from: V, direction: V, [scale, bias]: [number, number]) => {
+    const d = Math.hypot(...from);
+    return Math.min(Math.max((dot(from, direction) / d) * scale + bias, 0), 1) ** 2 / (d * d);
+  };
+  // (a fixed walk over the unit sphere)
   const turned = (i: number): V => {
     const z = 1 - 2 * ((0.5 + i * 0.754877666) % 1), a = 2 * Math.PI * ((i * 0.569840291) % 1), r = Math.sqrt(1 - z * z);
     return [r * Math.cos(a), r * Math.sin(a), z];
   };
 
-  it("is where the places of the slice are in the cone, whichever way the two lie", () => {
-    const met = { none: 0, part: 0, all: 0 };
-    for (let i = 0; i < 4000; i++) {
-      const ray = turned(i), direction = turned(7 * i + 3), out = turned(3 * i + 1), far = 0.05 + 3 * ((i * 0.438579021) % 1);
-      const offset = out.map((v) => v * far) as V, before = 0.9 * ((i * 0.31) % 1) + 0.01, after = 0.9 * ((i * 0.77) % 1) + 0.01;
-      const outer = Math.cos(((3 + ((i * 13) % 80)) * Math.PI) / 180);
-      // the slice in steps: the lamp is at `offset` from the lit place, t on along the ray
-      const STEPS = 400;
-      let inside = 0, first = Infinity, last = -Infinity;
+  it("is the slice's mean of the true cone where the froxel is small beside the beam, whichever way the two lie", () => {
+    let met = 0;
+    for (let i = 0; i < 1500; i++) {
+      const ray = turned(i), direction = turned(7 * i + 3), out = turned(3 * i + 1), far = 3 + 3 * ((i * 0.438579021) % 1);
+      const offset = out.map((v) => v * far) as V, before = 0.4 * ((i * 0.31) % 1) + 0.01, after = 0.4 * ((i * 0.77) % 1) + 0.01;
+      const shape = cone(10, 20 + ((i * 13) % 55)), STEPS = 400;
+      let mean = 0;
       for (let s = 0; s < STEPS; s++) {
         const t = -before + ((before + after) * (s + 0.5)) / STEPS;
-        const from = ray.map((v, k) => v * t - offset[k]!) as V;
-        if (dot(from, direction) >= outer * Math.hypot(...from)) {
-          inside++;
-          first = Math.min(first, t);
-          last = Math.max(last, t);
-        }
+        mean += true_(ray.map((v, k) => v * t - offset[k]!) as V, direction, shape) / STEPS;
       }
-      const [on, begins, ends] = beam(offset, ray, [before, after, 0.05], direction, outer) as V, step = (before + after) / STEPS;
-      expect(Math.abs(begins + ends - inside * step)).toBeLessThan(1.5 * step);
-      met[inside === 0 ? "none" : inside === STEPS ? "all" : "part"]++;
-      if (inside === 0) continue;
-      expect(Math.abs(on - begins - first)).toBeLessThan(1.5 * step);
-      expect(Math.abs(on + ends - last)).toBeLessThan(1.5 * step);
-      expect(begins / (begins + ends)).toBeCloseTo(before / (before + after), 6);
+      const is = spot(offset, ray, [before, after, 0.01], direction, shape)[3];
+      expect(Math.abs(is - mean) * far * far).toBeLessThan(0.02);
+      if (mean * far * far > 0.05) met++;
     }
-    expect(Math.min(met.none, met.part, met.all)).toBeGreaterThan(50);
+    expect(met).toBeGreaterThan(100);
   });
 
-  it("is the whole slice for a light with no cone", () => {
-    expect(beam([0, 1, 0], [0, 0, 1], [0.2, 0.3, 0.1], [0, 1, 0], 0)).toEqual([0, 0.2, 0.3]);
+  it("has at each height under the lamp all the light of the true cone there, however much wider the froxel is", () => {
+    const down: V = [0, -1, 0], shape = cone(6, 12), thin = 5e-4;
+    for (const height of [0.5, 1, 4]) for (const width of [0.05, 0.4]) {
+      const END = height * 0.3 + width * 12, N = 20000;
+      let sum = 0, should = 0;
+      for (let i = 0; i < N; i++) {
+        const r = ((i + 0.5) / N) * END;
+        sum += spot([-r, height, 0], [0, 0, 1], [thin, thin, width], down, shape)[3] * r;
+        should += true_([r, -height, 0], down, shape) * r;
+      }
+      expect(sum / should).toBeCloseTo(1, 2);
+    }
+  });
+
+  it("is steady under the lamp, where the cone is thinner than the froxel, as the froxel is lit at another place", () => {
+    const shape = cone(6, 12), width = 0.25, thick = 0.5;
+    const halton = (index: number, base: number) => {
+      let value = 0;
+      for (let part = 1 / base; index > 0; index = Math.floor(index / base), part /= base) value += (index % base) * part;
+      return value;
+    };
+    for (const lamp of [[0.5, 0.5], [0.1, 0.3], [0, 0.5]] as const) for (const under of [0.15, 0.4, 0.9]) {
+      const lit: number[] = [], alone: number[] = [];
+      for (let frame = 1; frame <= 8; frame++) {
+        const at = [halton(frame, 2), halton(frame, 3) - 0.5, halton(frame, 5)] as V;
+        const offset: V = [(lamp[0] - at[0]) * width, under - at[1] * width, (lamp[1] - at[2]) * thick];
+        lit.push(spot(offset, [0, 0, 1], [at[2] * thick, (1 - at[2]) * thick, width * FROXEL_SPREAD], [0, -1, 0], shape)[3]);
+        alone.push(true_(offset.map((v) => -v) as V, [0, -1, 0], shape));
+      }
+      // as the fog keeps them: nine tenths of what it was, the eight places over and over
+      const noise = (of: number[]) => {
+        let kept = of.reduce((x, y) => x + y) / of.length;
+        const seen: number[] = [];
+        for (let frame = 0; frame < 80; frame++) {
+          kept += (of[frame % 8]! - kept) * 0.1;
+          if (frame >= 72) seen.push(kept);
+        }
+        const mean = seen.reduce((x, y) => x + y) / 8;
+        return (Math.max(...seen) - Math.min(...seen)) / mean;
+      };
+      expect(noise(lit)).toBeLessThan(0.16);
+      // (the place alone is beside the cone in every frame, or in most)
+      if (alone.some((v) => v > 0)) expect(noise(alone)).toBeGreaterThan(2 * noise(lit));
+    }
+  });
+
+  it("is asked about at a place inside the true cone, and is dark above the lamp", () => {
+    for (let i = 0; i < 2000; i++) {
+      const ray = turned(i), direction = turned(7 * i + 3), out = turned(3 * i + 1), far = 2 * ((i * 0.438579021) % 1);
+      const shape = cone(5, 10 + ((i * 13) % 60)), width = 0.02 + 0.5 * ((i * 0.17) % 1);
+      const [x, y, z, light] = spot(out.map((v) => v * far) as V, ray, [0.2, 0.3, width], direction, shape);
+      expect(Number.isFinite(light) && light >= 0).toBe(true);
+      if (light > 0) expect(true_([x, y, z], direction, shape)).toBeGreaterThan(0);
+    }
+    expect(spot([0, -1, 0], [0, 0, 1], [0.2, 0.3, 0.1], [0, -1, 0], cone(6, 12))[3]).toBe(0);
+  });
+
+  it("is a point light's for a light with no cone", () => {
+    const offset: V = [0.1, 0.4, -0.2], slice: V = [0.2, 0.3, 0.1];
+    expect(spot(offset, [0, 0, 1], slice, [0, 1, 0], [0, 1])).toEqual([-0.1, -0.4, 0.2, falloff(offset, [0, 0, 1], slice)]);
   });
 });

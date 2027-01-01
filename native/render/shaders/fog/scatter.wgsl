@@ -83,50 +83,84 @@ fn froxel_falloff(offset: vec3f, ray: vec3f, slice: vec3f) -> f32 {
     return atan2(angle, q + a * b) / angle * (1.0 + share) + share * (q - a * b) / ((q + a * a) * (q + b * b));
 }
 
-// The part of a froxel's `slice` that is inside the cone of a spot which shines `direction`, `outer` the cosine of half of
-// it: how far along the `ray` from the lit place to one in that part, as far into it as the place was into the slice, then
-// how far the part began before it and ends after it; the last two 0 where the ray misses the cone. Near its lamp a cone is
-// thinner than a froxel is deep, so that a place anywhere in the slice would meet it in few frames.
-// `src/engine/render/fog/froxelFalloff.ts` has the same.
-fn froxel_beam(offset: vec3f, ray: vec3f, slice: vec3f, direction: vec3f, outer: f32) -> vec3f {
-    if (outer < 0.02) {
-        return vec3f(0.0, slice.xy);
-    }
-    let k = outer * outer;
-    let turn = dot(ray, direction);
+// How wide a lamp's light is spread in a froxel's width, as a share of it (`froxelFalloff.ts`' `FROXEL_SPREAD`).
+const SPREAD: f32 = 0.75;
+
+// A spot's beam at a `height` under its lamp and `squared` metres from it, never thinner than a froxel's spread `width`:
+// its inverse square and its cone together.
+fn froxel_beam(height: f32, squared: f32, tan2: f32, width: f32, cone: vec2f) -> f32 {
+    let radius2 = height * height * tan2 + width * width;
+    let cosine2 = 1.0 / (1.0 + tan2 * max(squared - height * height, 0.0) / radius2);
+    return cone_falloff(sqrt(cosine2), cone) * cosine2 * tan2 / radius2 * saturate(0.5 + 0.5 * height / width);
+}
+
+// A spot's light as a froxel has it: w, the mean over its `slice` of the inverse square and the cone; xyz, from the lamp to
+// the place in its beam that the froxel stands for. Near its lamp a cone is thinner than a froxel, and a froxel lit at one
+// place a frame was in it or out of it by chance. `src/engine/render/fog/froxelFalloff.ts` has the same and explains it.
+fn froxel_spot(offset: vec3f, ray: vec3f, slice: vec3f, direction: vec3f, cone: vec2f) -> vec4f {
+    let outer = select(0.0, -cone.y / max(cone.x, 1e-4), cone.x > 1e-4);
     let down = -dot(offset, direction);
+    let squared = dot(offset, offset);
+    if (outer < 0.02) {
+        return vec4f(-offset, cone_falloff(down / sqrt(max(squared, 1e-12)), cone) * froxel_falloff(offset, ray, slice));
+    }
+    let whole = max(slice.x + slice.y, 1e-6);
+    let width = max(slice.z, 1e-4);
+    let k = outer * outer;
+    let tan2 = max(1.0 / k - 1.0, 1e-6);
+    let turn = dot(ray, direction);
+    let along = -dot(offset, ray);
     let exact = turn * turn - k;
     let a = select(exact, -1e-6, abs(exact) < 1e-6);
-    let b = down * turn + k * dot(offset, ray);
-    let c = down * down - k * dot(offset, offset);
+    let b = down * turn - k * along;
+    let c = down * down - k * (squared - width * width);
     let d = b * b - a * c;
-    if (a < 0.0 && d <= 0.0) {
-        return vec3f(0.0);
-    }
-    // (the two places the ray meets the cone, each without the difference of two like numbers)
-    let sum = -b - select(-1.0, 1.0, b >= 0.0) * sqrt(max(d, 0.0));
-    let q = select(sum, 1e-12, abs(sum) < 1e-12);
-    let first = min(q / a, c / q);
-    let last = max(q / a, c / q);
+    // where the ray is in the beam
     var begins = -slice.x;
     var ends = slice.y;
-    if (a < 0.0) {
-        // (in the cone's other half, behind the lamp)
-        if (down + turn * (first + last) * 0.5 <= 0.0) {
-            return vec3f(0.0);
+    if (d > 0.0) {
+        // (each crossing without the difference of two like numbers)
+        let sum = -b - select(-1.0, 1.0, b >= 0.0) * sqrt(d);
+        let q = select(sum, 1e-12, abs(sum) < 1e-12);
+        let first = min(q / a, c / q);
+        let last = max(q / a, c / q);
+        if (a < 0.0) {
+            begins = max(begins, first);
+            ends = min(ends, last);
+        } else if (turn > 0.0 && down + turn * first <= 0.0) {
+            begins = max(begins, last);
+        } else if (turn <= 0.0 && down + turn * last <= 0.0) {
+            ends = min(ends, first);
         }
-        begins = max(begins, first);
-        ends = min(ends, last);
-    } else if (turn > 0.0) {
-        begins = max(begins, last);
-    } else {
-        ends = min(ends, first);
+    } else if (a < 0.0) {
+        return vec4f(0.0);
+    }
+    // and not above the lamp
+    if (turn > 1e-6) {
+        begins = max(begins, (-width - down) / turn);
+    } else if (turn < -1e-6) {
+        ends = min(ends, (-width - down) / turn);
+    } else if (down < -width) {
+        return vec4f(0.0);
     }
     if (ends <= begins) {
-        return vec3f(0.0);
+        return vec4f(0.0);
     }
-    let on = begins + (ends - begins) * slice.x / max(slice.x + slice.y, 1e-6);
-    return vec3f(on, on - begins, ends - on);
+    // the mean there, at the three places of Gauss
+    let mid = (begins + ends) * 0.5;
+    let step = (ends - begins) * 0.38729833462;
+    let near = mid - step;
+    let away = mid + step;
+    let light = froxel_beam(down + turn * mid, squared + (2.0 * along + mid) * mid, tan2, width, cone) * 8.0
+        + froxel_beam(down + turn * near, squared + (2.0 * along + near) * near, tan2, width, cone) * 5.0
+        + froxel_beam(down + turn * away, squared + (2.0 * along + away) * away, tan2, width, cone) * 5.0;
+    // as far into the part as the lit place is into the slice, and inside the true cone
+    let on = begins + (ends - begins) * slice.x / whole;
+    let height = down + turn * on;
+    let side = ray * on - offset - direction * height;
+    let under = max(height, width * 0.25);
+    let pull = min(1.0, 0.95 * under * sqrt(tan2) / max(length(side), 1e-6));
+    return vec4f(direction * under + side * pull, light * (ends - begins) / (18.0 * whole));
 }
 
 // What of `source` the fog of the froxel lit at `place` turns to the camera. `ray`: from the camera to there; `slice`: of
@@ -142,17 +176,16 @@ fn turned(place: LitPoint, source: Light, ray: vec3f, slice: vec3f) -> vec3f {
         return vec3f(0.0);
     }
     var p = place;
-    var part = vec3f(0.0, slice.xy);
-    if (source.kind == LIGHT_SPOT && source.profile == 0u) {
-        let outer = select(0.0, -source.cone.y / max(source.cone.x, 1e-4), source.cone.x > 1e-4);
-        part = froxel_beam(source.position - place.position, ray, slice, source.direction, outer);
-        if (part.y + part.z <= 0.0) {
-            return vec3f(0.0);
-        }
-        p.position += ray * part.x;
+    let is_beam = source.kind == LIGHT_SPOT && source.profile == 0u;
+    var beam = 0.0;
+    if (is_beam) {
+        let lit = froxel_spot(source.position - place.position, ray, slice, source.direction, source.cone);
+        p.position = source.position + lit.xyz;
+        beam = lit.w;
     }
     let toward = toward_light(p, source);
-    var attenuation = toward.attenuation * light_profile(source, toward);
+    let squared = max(toward.distance * toward.distance, 1e-7);
+    var attenuation = select(toward.attenuation * light_profile(source, toward), beam * squared * distance_falloff(squared, source.range), is_beam);
     if (attenuation == 0.0) {
         return vec3f(0.0);
     }
@@ -175,12 +208,10 @@ fn turned(place: LitPoint, source: Light, ray: vec3f, slice: vec3f) -> vec3f {
     if (source.kind == LIGHT_AREA) {
         // what a surface facing it would be given: a lobe is that over pi
         colour = area_lobes(at, area_form(at, source), colour).diffuse * PI;
-    } else if (source.kind != LIGHT_SUN) {
+    } else if (source.kind != LIGHT_SUN && !is_beam) {
         // A froxel is not a point. Near a light the inverse square would be that of the one place it is lit at, and
         // flicker as that moves: it is the froxel's mean.
-        let squared = max(toward.distance * toward.distance, 1e-7);
-        let share_of_slice = (part.y + part.z) / max(slice.x + slice.y, 1e-6);
-        attenuation *= squared * share_of_slice * froxel_falloff(toward.direction * toward.distance, ray, vec3f(part.yz, slice.z));
+        attenuation *= squared * froxel_falloff(toward.direction * toward.distance, ray, slice);
     }
     return colour * (attenuation * shadow * share * phase(view.albedo.w, dot(ray, toward.direction)));
 }
@@ -194,7 +225,9 @@ fn many_light(lit: vec3f) -> vec3f {
     }
     let covers = vec3f(vec2f(select(1.0, 2.0, view.ambient.w < 0.0)), 2.0);
     let size = max(ceil(vec3f(view.grid.xyz) / covers), vec3f(1.0));
-    let place = clamp(lit.xy * view.slicing.w / view.rect.zw * size.xy, vec2f(0.5), size.xy - 0.5);
+    // (froxels as wide as these are read at their middle: they were lit at another place each frame themselves)
+    let across_at = select(lit.xy, floor(lit.xy) + 0.5, view.ambient.w > 0.0);
+    let place = clamp(across_at * view.slicing.w / view.rect.zw * size.xy, vec2f(0.5), size.xy - 0.5);
     let slice = clamp(lit.z * size.z / f32(view.grid.z) - 0.5, 0.0, size.z - 1.0);
     let near = many_slice_light(floor(slice), across, size.xy, place);
     let far = many_slice_light(min(floor(slice) + 1.0, size.z - 1.0), across, size.xy, place);
@@ -239,7 +272,7 @@ fn light_in(at: vec3u, inside: vec3f) -> vec3f {
     let begins = distance(froxel_world(vec3f(lit.xy, f32(at.z))), position);
     let ends = distance(froxel_world(vec3f(lit.xy, f32(at.z) + 1.0)), position);
     let depth = select(froxel_depth(lit.z, view.slicing), 1.0, view.eye.w == 1.0);
-    let slice = vec3f(begins, ends, abs(view.place.x) * view.slicing.w * depth * 0.5);
+    let slice = vec3f(begins, ends, abs(view.place.x) * view.slicing.w * depth * SPREAD);
     return light_at(position, view.rect.xy + lit.xy * view.slicing.w, slice) + many_light(lit);
 }
 
