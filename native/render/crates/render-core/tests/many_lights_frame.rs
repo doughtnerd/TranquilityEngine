@@ -295,6 +295,9 @@ fn the_kernels_tables_are_written_whole_and_once() {
     }
     let next = lit.frame();
     assert_eq!(lit.written(&next, tables[0]), [0u32; 0], "once");
+    // (nor the noise, 16 KiB)
+    let most = next.writes.iter().map(|write| write.2.len()).max();
+    assert!(most < Some(16384), "{most:?} bytes in a write");
 }
 
 // --- Histories -----------------------------------------------------------------------------------------------------
