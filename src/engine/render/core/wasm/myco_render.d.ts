@@ -73,6 +73,9 @@ export interface InitOutput {
     readonly execute_seam: (a: number, b: number) => number;
     readonly frame_begin: (a: number, b: number) => number;
     readonly frame_open: () => void;
+    readonly kernel_text: (a: number, b: number, c: number) => number;
+    readonly kernel_text_stage: (a: number) => number;
+    readonly kernel_texts_wanted: () => number;
     readonly lights_block: (a: number, b: number) => number;
     readonly local_casters: (a: number) => number;
     readonly log_ptr: (a: number) => number;
