@@ -21,7 +21,7 @@
 //! so (`known`, `hit`): `field.uniforms` holds what is merged alone.
 
 use crate::graph::spec::Binding;
-use crate::kernels::{gi, lights, Kernel};
+use crate::kernels::{gi, lights, texts, Kernel};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -87,7 +87,8 @@ impl Read {
         own.zip(first..).map(|(own, binding)| Binding { binding, ..*own }).collect()
     }
 
-    /// The declarations and functions, their bindings in group 0 from number `first` on ([`Self::bindings`]).
+    /// The declarations and functions, their bindings in group 0 from number `first` on ([`Self::bindings`]). Empty while
+    /// `texts::there` says no of its kernel's text: a pass asks that before it asks for a pipeline of it.
     pub fn text(self, first: u32) -> String {
         let text = self.whole();
         let items = items(&text);
@@ -120,7 +121,8 @@ impl Read {
     /// The whole text of its kernel.
     fn whole(self) -> String {
         let Kernel { text, parts, .. } = self.of();
-        parts.iter().map(|part| &text[part[0] as usize..part[1] as usize]).collect()
+        let text = texts::read(text).unwrap_or_default();
+        parts.iter().filter_map(|part| text.get(part[0] as usize..part[1] as usize)).collect()
     }
 }
 

@@ -39,6 +39,7 @@ use crate::clusters::plan::Plan;
 use crate::clusters::store::Store;
 use crate::graph::spec::{Bind, Binding, Create, Dispatch, Made, PassSpec, Source, Step};
 use crate::graph::{BufferDecl, GraphState};
+use crate::kernels::texts;
 use crate::kernels::vsm::{self, TIERS};
 use crate::passes::kinds::{raster, Buffer, BufferSlot, Buffers, ClustersEarly, DrawRecord, Kind, CASTER_TURN};
 use crate::pipeline::keys::Pass;
@@ -148,8 +149,11 @@ pub fn module_text(key: u32, text: &mut String) -> bool {
         crowds::PLACE_KEY => &[crowds::PLACE_TEXT],
         _ => return false,
     };
+    let Some(rules) = texts::read(vsm::CULL.text) else {
+        return false;
+    };
     for [from, to] in &RULES[..own.len()] {
-        text.push_str(vsm::CULL.text.get(*from as usize..*to as usize).unwrap_or(""));
+        text.push_str(rules.get(*from as usize..*to as usize).unwrap_or(""));
     }
     own.iter().for_each(|part| text.push_str(part));
     true

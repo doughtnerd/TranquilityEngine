@@ -14,8 +14,8 @@
 
 use super::prelude::*;
 
-/// Every part of the module's texts, once.
-pub const TEXT: &str = include_str!("gi.wgsl");
+/// Every part of the module's texts, once (`gi.wgsl`); a marker where the file is loaded (`super::texts`).
+pub const TEXT: &str = super::texts::GI;
 
 pub const LIGHT_GRID: Kernel = Kernel {
     name: "gi.light_grid",

@@ -46,7 +46,7 @@ use crate::graph::spec::Made;
 use crate::graph::{PassId, PassKind, PassWork, Subresource};
 use crate::kernels::vsm::layout::{bin, caster as caster_row};
 use crate::kernels::vsm::{DRAW_RASTER_CLEAR, DRAW_RASTER_COMPOSE, TIERS};
-use crate::kernels::Program;
+use crate::kernels::{texts, Program};
 use crate::passes::caster_draws::{self, Bound, Instances, Ready};
 use crate::passes::kinds::{self, DrawRecord, Kinds, Run, Setup};
 use crate::passes::scene::{bytes_of, fill, room};
@@ -643,8 +643,11 @@ impl Raster {
     pub fn module_text<K: Kinds>(&self, key: u32, text: &mut String, kinds: &K) -> bool {
         if let Some(at) = quad_of(key) {
             let program = &QUADS[at].1;
+            let Some(whole) = texts::read(program.text) else {
+                return false;
+            };
             return program.parts.iter().all(|&[from, to]| {
-                let part = program.text.get(from as usize..to as usize);
+                let part = whole.get(from as usize..to as usize);
                 text.push_str(part.unwrap_or_default());
                 part.is_some()
             });

@@ -587,6 +587,10 @@ impl Objects {
         if !self.on(setup.frame.device_epoch) || self.lacks.is_some() {
             return false;
         }
+        // a key asked for before its text is there would fail for good: not asked, the work waits as for a pipeline
+        if !crate::kernels::texts::there(spec.module) {
+            return false;
+        }
         for step in 0..spec.steps.len() {
             if let Some(key) = spec.key(step) {
                 self.slots[step] = setup.pipelines.request_on(key, NO_SLOT, self.epoch);

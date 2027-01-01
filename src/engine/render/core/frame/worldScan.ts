@@ -24,7 +24,7 @@
 import type { QualityTier } from "../../../core/graphics";
 import type { World } from "../../../core/World";
 import { Camera } from "../../camera";
-import { Fog, FogVolume, LensFlare, Light, ParticleSystem, PostProcessing } from "../../components";
+import { Fog, FogVolume, LensFlare, ParticleSystem, PostProcessing } from "../../components";
 import { FILM_GRAIN_DEFAULT_INTENSITY } from "../../filmGrain";
 import { Graphics } from "../../Graphics";
 import { addPlannedPasses, clearPlannedPasses, noPlannedPasses, type PostSettings } from "../../postEffects";
@@ -99,7 +99,6 @@ export class WorldScan {
     if (this.done) return;
     const due = this.syncs++ % SCAN_EVERY === 0;
     if (!due) return;
-    this.lights(world);
     this.environment(world);
     this.cameras(world);
     this.renderers(world);
@@ -118,16 +117,6 @@ export class WorldScan {
 
   private say(key: (typeof KEYS)[number]): void {
     this.said.warnOnce(key);
-  }
-
-  private lights(world: World): void {
-    const tier = Graphics.tier;
-    const lights = world._componentsOfType(Light);
-    for (let i = 0; i < lights.length; i++) {
-      const light = lights[i]!;
-      if (!light.isActiveAndEnabled) continue;
-      const type = light.type;
-    }
   }
 
   private environment(world: World): void {

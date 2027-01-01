@@ -7,7 +7,7 @@ import { bytesText, findCoreFiles, isCoreFile, judge, pageProblems, parseArgs, r
 const file = (path, size = 10) => ({ path, size });
 
 test("the core's modules, glue and declarations are found by name, hashed or not, in any folder", () => {
-  for (const p of ["myco_render.wasm", "assets/myco_render_null.wasm", "assets/myco_render_page.wasm", "assets/myco_render-3fa9c1.wasm", "assets/myco_render.3fa9c1.js", "myco_render.d.ts", "myco_render.wasm.d.ts", "assets\\myco_render_null.js", "x/myco_render.js.map"]) {
+  for (const p of ["myco_render.wasm", "assets/myco_render_null.wasm", "assets/myco_render_page.wasm", "assets/myco_render-3fa9c1.wasm", "assets/myco_render.3fa9c1.js", "myco_render.d.ts", "myco_render.wasm.d.ts", "assets\\myco_render_null.js", "x/myco_render.js.map", "assets/myco_render.gi-3fa9c1.wgsl"]) {
     assert.equal(isCoreFile(p), true, p);
   }
 });

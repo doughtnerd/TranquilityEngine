@@ -286,4 +286,14 @@ describe.skipIf(!existsSync(nativeRender))("render core source hash", () => {
     expect(module.length, `${WASM} and hash.json are not of one build: ${REBUILD}`).toBe(bytes[WASM]);
     expect(createHash("sha256").update(module).digest("hex"), `${WASM} and hash.json are not of one build: ${REBUILD}`).toBe(sha256[WASM]);
   });
+
+  it.each(["vsm", "field", "lights", "gi"])("finds the %s kernels' text beside the module to be its source, as hash.json records", (kernels) => {
+    const { bytes, sha256 } = recorded();
+    const name = `myco_render.${kernels}.wgsl`;
+    const file = readFileSync(join(wasmDir, name));
+    expect(file.length, `${name} and hash.json are not of one build: ${REBUILD}`).toBe(bytes[name]);
+    expect(createHash("sha256").update(file).digest("hex"), `${name} and hash.json are not of one build: ${REBUILD}`).toBe(sha256[name]);
+    const source = readFileSync(join(nativeRender, "crates/render-core/src/kernels", `${kernels}.wgsl`));
+    expect(normalise(file).equals(normalise(source)), `${name} is stale: ${REBUILD}`).toBe(true);
+  });
 });

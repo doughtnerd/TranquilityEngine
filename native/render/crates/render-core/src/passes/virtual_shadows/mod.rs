@@ -118,6 +118,7 @@ use super::CoreFrame;
 use crate::gpu::Label;
 use crate::graph::spec::{ChainArgs, ChainRoom, ChainRun, ChainSpec, Link, Repeat, ROWS};
 use crate::graph::{GraphState, Size};
+use crate::kernels::{texts, vsm};
 use crate::pipeline::keys::Pass;
 use crate::{FrameContext, Status};
 
@@ -700,7 +701,9 @@ impl Kind for VirtualShadows {
         // cannot work the bounds out no light ever reads them)
         let bounded = self.bounds.ran() || self.bounds.refusal().is_some();
         self.ran_before = self.pages.ran() && (!self.raster.declared() || (self.raster.filled() && bounded));
-        self.settings = asked(setup.frame);
+        // (parts of the kernels' text are in modules of the kind's own, whose keys no spec holds back while it is a file
+        // that is not there yet: the whole kind waits for it, and each light keeps the map it has)
+        self.settings = asked(setup.frame).filter(|_| texts::there(vsm::TEXT));
         let mut repeats = [Repeat::ONCE; PARAM_SLOTS];
         if self.settings.is_some() {
             self.see(setup, &mut repeats);

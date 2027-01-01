@@ -9,7 +9,7 @@
  * A file is the core's when its name is `myco_render` (or `_null`/`_page`), then an optional hash, then an extension, or
  * when its path runs through the core's own folder.
  */
-const CORE_NAME = /^myco_render(?:_null|_page)?(?:[-.][\w-]+)?(?:\.d)?\.(?:wasm|js|mjs|ts|map|json)$/i;
+const CORE_NAME = /^myco_render(?:_null|_page)?(?:[-.][\w-]+)?(?:\.d)?\.(?:wasm|wgsl|js|mjs|ts|map|json)$/i;
 const CORE_FOLDER = /(?:^|\/)render\/core\/wasm\//;
 
 const slashed = (path) => path.replace(/\\/g, "/");

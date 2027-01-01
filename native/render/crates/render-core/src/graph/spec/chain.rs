@@ -367,7 +367,11 @@ impl ChainRun {
         self.valid = true;
         self.declare(chain, args, setup.graph);
         for (kernel, held) in chain.kernels.iter().zip(&mut self.held) {
-            held.objects.request(kernel, setup);
+            let module = match kernel.module {
+                "" => chain.module,
+                own => own,
+            };
+            held.objects.request(&PassSpec { module, ..*kernel }, setup);
         }
         Status::Ok
     }
