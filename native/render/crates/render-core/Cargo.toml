@@ -36,3 +36,7 @@ render-null.workspace = true
 [[test]]
 name = "kernel_texts_beside"
 required-features = ["kernel-texts-beside"]
+
+[[test]]
+name = "kernel_texts_beside_gi"
+required-features = ["kernel-texts-beside"]

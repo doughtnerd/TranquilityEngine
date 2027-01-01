@@ -8,8 +8,10 @@ import { Assets, Camera, Engine, GameObject, Graphics, SceneManager } from "../.
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Environment } from "../../components";
 import { giRules } from "../../gi/giRules";
-import { GI_GATHER_ADAPTIVE_PROBES, GI_GATHER_SCREEN_PROBES, GI_GATHER_WORLD_PROBES, GI_REFLECTION_RAYS_FULL, GI_REFLECTION_RAYS_OFF, GI_REFLECTION_RAYS_QUARTER, GLOBAL_ILLUMINATION, TIER_FLAGS } from "../abi";
+import { MeshRenderer } from "../../meshRenderer";
+import { GI_GATHER_ADAPTIVE_PROBES, GI_GATHER_SCREEN_PROBES, GI_GATHER_WORLD_PROBES, GI_REFLECTION_RAYS_FULL, GI_REFLECTION_RAYS_OFF, GI_REFLECTION_RAYS_QUARTER, GLOBAL_ILLUMINATION, PASS_NAME_GLOBAL_ILLUMINATION, TIER_FLAGS } from "../abi";
 import type { CoreHost } from "../CoreHost";
+import { DrawLog } from "../DrawLog";
 import { CoreSurface } from "./CoreSurface";
 import { distanceFieldRows } from "./distanceFieldRows";
 import { globalIlluminationRows } from "./globalIlluminationRows";
@@ -105,6 +107,19 @@ describe("the core frame's global illumination (task D8c3)", () => {
     tier({ globalIllumination: "off", tracedReflections: "high" });
     expect(frame()).toEqual(NOTHING);
   });
+
+  it("has the core light the World and gather the view, in the frame the engine draws", () => {
+    tier({ globalIllumination: "medium", tracedReflections: "medium" });
+    GameObject.create("cube").addBehavior(MeshRenderer, { mesh: "builtin:cube" } as never);
+    const draws = new DrawLog(host);
+    const laid = (): number => (draws.last() ?? []).filter((draw) => draw.passName === PASS_NAME_GLOBAL_ILLUMINATION).length;
+    for (let i = 0; i < 400 && laid() === 0; i++) {
+      world.advanceClock(1 / 60);
+      frame();
+    }
+    expect(laid()).toBe(1);
+    expect(host.diagnostics().pipelinesFailed).toBe(0);
+  }, 60_000);
 
   it("lights the World alone, and gathers no view, where temporal antialiasing does not finish a view's noise", () => {
     tier({ globalIllumination: "high", tracedReflections: "high", antialias: "msaa" });
