@@ -425,7 +425,7 @@ describe("a shader graph or a shader asset", () => {
     await frames();
     const handle = decals()[0]!.material, { shader } = only();
     for (const gain of [0.25, 0.75]) {
-      Material.shared("mine.mat.json").set("Gain", gain);
+      Material.shared("mine.mat.json").setFloat("Gain", gain);
       frame();
       expect([decals()[0]!.shown, decals()[0]!.material, only().shader]).toEqual([true, handle, shader]);
       expect(only().values).toContain(gain);
@@ -566,7 +566,7 @@ describe("the writer's life", () => {
       wgsl: { code: "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).alpha = uniforms.Gain;\n}" },
     };
     files["pale.mat.json"] = { format: "myco.material@1", shader: "pale.shader.json" };
-    Material.shared("pale.mat.json").set("Gain", 0.25);
+    Material.shared("pale.mat.json").setFloat("Gain", 0.25);
     const moving = projector(0, { texture: "colour.png" });
     projector(30, { material: "pale.mat.json" });
     for (let x = 1; x < 20; x++) projector(x, { order: x % 3 });
