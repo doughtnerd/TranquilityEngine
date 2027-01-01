@@ -100,6 +100,7 @@ mod fog;
 mod froxels;
 mod gbuffer;
 mod geometry;
+pub mod global_illumination;
 pub mod kinds;
 pub mod lighting;
 mod local_shadows;

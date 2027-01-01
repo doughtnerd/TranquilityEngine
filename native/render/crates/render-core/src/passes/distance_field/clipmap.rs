@@ -98,7 +98,7 @@ pub fn snap_origin(eye: [f64; 3], voxel: f64, size: u32) -> [i32; 3] {
 }
 
 /// The whole cells of `cell` m in a move of the render origin by `delta` m; `None` when it is not a whole number.
-pub(super) fn rebase_cells(delta: f64, cell: f64) -> Option<i32> {
+pub(crate) fn rebase_cells(delta: f64, cell: f64) -> Option<i32> {
     let n = libm::round(delta / cell);
     let off = libm::fabs(n * cell - delta);
     (off <= 1e-9 * libm::fabs(delta).max(1.0)).then_some(n as i32)

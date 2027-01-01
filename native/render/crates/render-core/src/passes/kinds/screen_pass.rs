@@ -189,7 +189,7 @@ impl Kept {
 }
 
 /// `a * b`, column-major.
-fn times(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
+pub fn times(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
     core::array::from_fn(|at| {
         let (column, row) = (at / 4, at % 4);
         (0..4).map(|k| a[k * 4 + row] * b[column * 4 + k]).sum()
