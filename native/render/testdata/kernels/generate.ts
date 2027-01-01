@@ -77,7 +77,7 @@ const OUTSIDE: Readonly<Record<string, From>> = {
 /** Pipelines the core has no pass for: the debug views, made beside the others and run by an editor's setting. */
 const LEFT_OUT = new Set(["gi.giDebugWorld", "gi.giDebugView"]);
 /** Many lights' resources that are one for every camera; the others are a camera's. */
-const LIGHTS_SHARED = new Set(["table", "blue noise", "LTC tables"]);
+const LIGHTS_SHARED = new Set(["table", "changes", "blue noise", "LTC tables"]);
 
 /** The core's name of the resource `label` names in the TypeScript. `half`: which of two that swap each frame it is. */
 function nameOf(label: string): From {

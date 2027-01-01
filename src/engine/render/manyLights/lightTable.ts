@@ -25,8 +25,8 @@ import { toHalf } from "../probeVolume/halfFloat";
 import { AREA_SHAPE_IDS } from "../lights/areaShapes";
 import type { CookieRect } from "../lights/cookies";
 import type { ManyLightDescription } from "./index";
-import { LightChanges, MAX_CHANGES } from "./lightChanges";
-import { COOKIE_PACKED, LIGHT, LIGHT_FLAGS, LIGHT_TYPE, MAX_LIGHTS, NONE, UNLIMITED_RANGE } from "./layout";
+import { LightChanges } from "./lightChanges";
+import { COOKIE_PACKED, LIGHT, LIGHT_FLAGS, LIGHT_TYPE, MAX_CHANGES, MAX_LIGHTS, NONE, UNLIMITED_RANGE } from "./layout";
 
 /** The shadow softness at which a sample's sphere is the light's `sourceRadius` (the inspector's default). */
 const SOFTNESS_AT_RADIUS = 0.3;

@@ -30,6 +30,8 @@ pub const KEYS: u8 = Pass::ManyLights.id();
 
 /// The resources by name: the frame's, then each view's.
 pub const TABLE: &str = "many_lights.table";
+/// The lights that went and came since the frame before (`changes::Changes`).
+pub const CHANGES: &str = "many_lights.changes";
 pub const BLUE_NOISE: &str = "many_lights.blue_noise";
 pub const LTC_TABLES: &str = "many_lights.ltc_tables";
 /// The cookies' atlas in a frame that has none: a texel nobody reads, no light having a cookie then.
@@ -203,7 +205,7 @@ const STORAGE: u32 = buffer_usage::STORAGE | buffer_usage::COPY_DST;
 /// What the chains make, of `tier`'s sizes: `rooms` a view's pixels, `lights` the table's rows.
 #[derive(Clone, Copy, Debug)]
 pub struct Creates {
-    pub frame: [Create; 5],
+    pub frame: [Create; 6],
     pub choose: [Create; 10],
     pub ask: [Create; 1],
     pub light: [Create; 5],
@@ -237,6 +239,7 @@ impl Creates {
         Creates {
             frame: [
                 kept(TABLE, u64::from(lights) * super::table::WORDS as u64 * 4, STORAGE),
+                buffer(CHANGES),
                 buffer(BLUE_NOISE),
                 buffer(LTC_TABLES),
                 kept(RESOLVE, super::resolve::BYTES, buffer_usage::UNIFORM | buffer_usage::COPY_DST),
@@ -289,7 +292,7 @@ pub fn choose(creates: Option<&Creates>) -> ChainSpec<'_> {
     ChainSpec {
         creates: creates.map_or(&[], |creates| &creates.frame),
         creates_of_view: creates.map_or(&[], |creates| &creates.choose),
-        uploads: &[TABLE, BLUE_NOISE, LTC_TABLES, RESOLVE],
+        uploads: &[TABLE, CHANGES, BLUE_NOISE, LTC_TABLES, RESOLVE],
         kernels: &CHOOSE,
         ..chain("manyLightsChoose", "manyLights/choose/chain", PassKind::ManyLights)
     }

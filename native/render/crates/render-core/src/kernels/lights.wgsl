@@ -164,6 +164,8 @@ struct MlParams {
   sampleHeight: u32,
   previousSize: vec2f,
   origin: vec2i,
+  gone: u32,
+  came: u32,
 }
 const ML_PARAMS_WORDS: u32 = 84u;
 const ML_PARAMS_VIEW: u32 = 0u;
@@ -198,6 +200,8 @@ const ML_PARAMS_SAMPLE_WIDTH: u32 = 76u;
 const ML_PARAMS_SAMPLE_HEIGHT: u32 = 77u;
 const ML_PARAMS_PREVIOUS_SIZE: u32 = 78u;
 const ML_PARAMS_ORIGIN: u32 = 80u;
+const ML_PARAMS_GONE: u32 = 82u;
+const ML_PARAMS_CAME: u32 = 83u;
 struct MlCounters {
   gridIndices: u32,
   cappedCells: u32,
@@ -1962,6 +1966,7 @@ const ML_MAX_HISTORY: f32 = 32.0;
 const ML_MIN_HISTORY: f32 = 8.0;
 const ML_CHANGED_HISTORY: f32 = 4.0;
 const ML_NOISE_REACH: f32 = 5.4;
+const ML_SHARE_VARIANCE: f32 = 0.2;
 const ML_HALF_ROUNDING: f32 = 0.002;
 const ML_FARTHEST: f32 = 65000.0;
 fn mlToYCoCg(c: vec3f) -> vec3f {
@@ -1974,12 +1979,39 @@ fn mlClampExtent(mean: vec3f, sigma: vec3f, gamma: f32, noise: f32, taps: f32) -
   var chance: f32 = noise * ML_NOISE_REACH / sqrt(max(taps, 1.0));
   return sigma * gamma + vec3f(chance + mean.x * ML_HALF_ROUNDING + 1e-6);
 }
-fn mlClampHistory(history: vec3f, mean: vec3f, extent: vec3f) -> vec3f {
-  return max(mlFromYCoCg(clamp(mlToYCoCg(history), mean - extent, mean + extent)), vec3f(0.0));
-}
-fn mlClampDistance(history: vec3f, clamped: vec3f, extent: vec3f) -> f32 {
-  var d: vec3f = abs(mlToYCoCg(history) - mlToYCoCg(clamped)) / extent;
+fn mlClampReach(history: vec3f, mean: vec3f, extent: vec3f) -> f32 {
+  var d: vec3f = abs(mlToYCoCg(history) - mean) / extent;
   return max(d.x, max(d.y, d.z));
+}
+fn mlClampDistance(history: vec3f, mean: vec3f, extent: vec3f) -> f32 {
+  return max(mlClampReach(history, mean, extent) - 1.0, 0.0);
+}
+fn mlClampHistory(history: vec3f, mean: vec3f, extent: vec3f) -> vec3f {
+  var reach: f32 = mlClampReach(history, mean, extent);
+  if (reach <= 1.0) {
+    return history;
+  }
+  var kept: f32 = max(2.0 - reach, 0.0) / reach;
+  return max(mlFromYCoCg(mean + (mlToYCoCg(history) - mean) * kept), vec3f(0.0));
+}
+fn mlUnsureShare(missing: vec3f, unsure: vec3f, usual: f32, noise: f32) -> f32 {
+  var doubt: f32 = noise * noise + 1e-12;
+  return clamp((dot(missing, unsure) + usual * doubt) / (dot(unsure, unsure) + doubt), 0.0, 1.0);
+}
+fn mlRelight(history: vec3f, sure: vec3f, unsure: vec3f, share: f32) -> vec3f {
+  return max(history + sure + unsure * share, vec3f(0.0));
+}
+fn mlRelitNoise(noise: f32, sigma: vec3f, before: f32, after: f32) -> f32 {
+  if (after <= before) {
+    return noise * after / max(before, 1e-9);
+  }
+  return max(noise, length(sigma) * (after - before) / after);
+}
+fn mlRelitLength(previous: f32, noise: f32, relit: f32, sigma: vec3f, unsure: vec3f) -> f32 {
+  var frame: f32 = max(relit * relit, dot(sigma, sigma)) + 1e-14;
+  var change: f32 = dot(unsure, unsure);
+  var kept: f32 = (noise * noise + 1e-14) / max(previous, 1.0) + ML_SHARE_VARIANCE * change * frame / (change + frame);
+  return clamp(frame / kept, 1.0, max(previous, 1.0));
 }
 fn mlHistoryLength(previous: f32, confidence: f32, valid: bool, distance: f32) -> f32 {
   if (!valid) {
@@ -2076,6 +2108,7 @@ fn mlSpatialWeight(depth: f32, otherDepth: f32, normal: vec3f, otherNormal: vec3
 @group(0) @binding(10) var velocityTex: texture_2d<f32>;
 @group(0) @binding(11) var diffuseOut: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(12) var specularOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(13) var<storage, read> changes: array<MlLight>;
 const ML_TAPS = 8u;
 struct MlLighting {
   diffuse: vec3f,
@@ -2118,6 +2151,50 @@ fn envOf(s: MlSurface) -> vec3f {
 }
 fn worldNormal(n: vec3f) -> vec3f {
   return normalize((params.inverseView * vec4f(n, 0.0)).xyz);
+}
+struct MlChange {
+  sureDiffuse: vec3f,
+  sureSpecular: vec3f,
+  unsureDiffuse: vec3f,
+  unsureSpecular: vec3f,
+}
+fn changeAt(s: MlSurface, env: vec3f) -> MlChange {
+  var c = MlChange(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
+  for (var i = 0u; i < params.gone + params.came; i = i + 1u) {
+    let came = i >= params.gone;
+    let light = changes[select(i, i - params.gone + 256u, came)];
+    if (!mlShadable(light)) {
+      continue;
+    }
+    var d = vec3f(0.0);
+    var sp = vec3f(0.0);
+    let area = light.kind == ML_LIGHT_AREA;
+    if (area) {
+      d = light.color * mlAreaLightTerms(light, s, mat3x3f(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)).x;
+      sp = d;
+    } else {
+      let toLight = mlLightPosition(light) - s.position;
+      if (dot(toLight, toLight) >= light.range * light.range) {
+        continue;
+      }
+      let t = mlLightTerms(light, s);
+      let f = vec3f(mlFresnel(t.z, s.f0.x, s.f90), mlFresnel(t.z, s.f0.y, s.f90), mlFresnel(t.z, s.f0.z, s.f90));
+      if (mlImportance(mlLuminance(light.color) * (t.x + t.y * max(f.x, max(f.y, f.z))) * params.exposure, params.threshold) <= 0.0) {
+        continue;
+      }
+      d = light.color * t.x;
+      sp = light.color * f * t.y / env;
+    }
+    let way = select(-1.0, 1.0, came);
+    if (area || light.cookie != ML_NONE || (light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
+      c.unsureDiffuse = c.unsureDiffuse + d * way;
+      c.unsureSpecular = c.unsureSpecular + sp * way;
+    } else {
+      c.sureDiffuse = c.sureDiffuse + d * way;
+      c.sureSpecular = c.sureSpecular + sp * way;
+    }
+  }
+  return c;
 }
 @compute @workgroup_size(64)
 fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
@@ -2221,6 +2298,32 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   } else {
     atomicAdd(&counters.historyResets, 1u);
   }
+  var heldD = history.extra;
+  var heldS = history.extra;
+  var unseenD = 0.0;
+  var unseenS = 0.0;
+  if (valid && params.gone + params.came > 0u) {
+    let c = changeAt(s, env);
+    var shareD = history.ratio;
+    var shareS = history.ratio;
+    if (count > 0.0) {
+      shareD = mlUnsureShare(mlFromYCoCg(meanD) - history.diffuse - c.sureDiffuse, c.unsureDiffuse, history.ratio, diffuseNoise);
+      shareS = mlUnsureShare(mlFromYCoCg(meanS) - history.specular - c.sureSpecular, c.unsureSpecular, history.ratio, specularNoise);
+    }
+    let d = mlRelight(history.diffuse, c.sureDiffuse, c.unsureDiffuse, shareD);
+    let sp = mlRelight(history.specular, c.sureSpecular, c.unsureSpecular, shareS);
+    let noiseD = mlRelitNoise(diffuseNoise, sigmaD, mlLuminance(history.diffuse), mlLuminance(d));
+    let noiseS = mlRelitNoise(specularNoise, sigmaS, mlLuminance(history.specular), mlLuminance(sp));
+    heldD = mlRelitLength(heldD, diffuseNoise, noiseD, sigmaD, c.unsureDiffuse);
+    heldS = mlRelitLength(heldS, specularNoise, noiseS, sigmaS, c.unsureSpecular);
+    diffuseNoise = noiseD;
+    specularNoise = noiseS;
+    unseenD = max(mlLuminance(d) - mlLuminance(history.diffuse), 0.0);
+    unseenS = max(mlLuminance(sp) - mlLuminance(history.specular), 0.0);
+    history.diffuse = d;
+    history.specular = sp;
+    history.extra = max(heldD, heldS);
+  }
   var out = current;
   if (current.extra < 0.0) {
     if (valid) {
@@ -2230,12 +2333,12 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
     }
   } else {
     let gamma = 1.0 + current.extra;
-    let extentD = mlClampExtent(meanD, sigmaD, gamma, diffuseNoise, count);
-    let extentS = mlClampExtent(meanS, sigmaS, gamma, specularNoise, count);
+    let extentD = mlClampExtent(meanD, sigmaD, gamma, diffuseNoise + unseenD, count);
+    let extentS = mlClampExtent(meanS, sigmaS, gamma, specularNoise + unseenS, count);
     let hd = mlClampHistory(history.diffuse, meanD, extentD);
     let hs = mlClampHistory(history.specular, meanS, extentS);
-    let lengthD = mlHistoryLength(history.extra, current.extra, valid, mlClampDistance(history.diffuse, hd, extentD));
-    let lengthS = mlHistoryLength(history.extra, current.extra, valid, mlClampDistance(history.specular, hs, extentS));
+    let lengthD = mlHistoryLength(heldD, current.extra, valid, mlClampDistance(history.diffuse, meanD, extentD));
+    let lengthS = mlHistoryLength(heldS, current.extra, valid, mlClampDistance(history.specular, meanS, extentS));
     let alphaD = 1.0 / lengthD;
     let alphaS = 1.0 / lengthS;
     diffuseNoise = mlNoiseStep(diffuseNoise, sigmaD, hd, current.diffuse, alphaD);

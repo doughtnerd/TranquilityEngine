@@ -121,6 +121,12 @@ export const LIST_ENTRY = { INDEX_MASK: 0xfffff, AREA_SHIFT: 20, AREA_MASK: 0xf 
 /** Most lights a table can address (`SAMPLE_PACKED.INDEX_MASK`). */
 export const MAX_LIGHTS = SAMPLE_PACKED.INDEX_MASK;
 
+/**
+ * The most lights told of a frame that went, and as many that came. Every pixel looks at each, so this bounds what a frame
+ * of many changes costs; the change of the lights past it is found by the filter's own clamp, as a shadow's is.
+ */
+export const MAX_CHANGES = 256;
+
 // ---------------------------------------------------------------------------------------------------------------------
 // View parameters (a uniform per view, every frame).
 

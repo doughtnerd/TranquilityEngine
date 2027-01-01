@@ -11,6 +11,7 @@
 
 use render_abi::View;
 
+use super::changes::Told;
 use super::rules::Tier;
 use crate::graph::GraphState;
 use crate::kernels::lights::layout::{params, view_flags, GRID_COARSE, GRID_SLICES, GRID_TILE, LIST_TILE};
@@ -55,6 +56,8 @@ pub struct Lit {
     exposure: f32,
     /// The pass lit this very view, as it is, in the frame before.
     pub goes_on: bool,
+    /// The World's origin is where it was then: the lights of that frame stand where its table had them.
+    still: bool,
     /// How many frames of it were lit since it last began.
     frame: u32,
 }
@@ -127,9 +130,11 @@ impl Lit {
     }
 
     /// `MlParams`. `cut`: nothing of the frame before is this view's. Radiance is linear and not exposed, in and out; the
-    /// view's exposure only weighs what of it is seen.
-    pub fn params(&self, tier: &Tier, lights: u32, pool: u32, cut: bool) -> [u32; WORDS] {
+    /// view's exposure only weighs what of it is seen. `changed`: the lights that went and came since the frame before.
+    pub fn params(&self, tier: &Tier, lights: u32, changed: Told, pool: u32, cut: bool) -> [u32; WORDS] {
         let mut words = [0; WORDS];
+        // (after a cut nothing of them is in the view's history; as the origin moves the filter finds the change itself)
+        let changed = if cut || !self.still { Told::default() } else { changed };
         let size = self.size();
         let grids = Grids::of(size, tier);
         let sides = size.map(|side| side as f32);
@@ -175,6 +180,8 @@ impl Lit {
             (params::SAMPLE_HEIGHT, grids.samples[1]),
             (params::ORIGIN, self.now.rect[0]),
             (params::ORIGIN + 1, self.now.rect[1]),
+            (params::GONE, changed.gone),
+            (params::CAME, changed.came),
         ] {
             words[at as usize] = value;
         }
@@ -283,6 +290,7 @@ impl Views {
                 previous: previous(&clips[row], shifts[row]),
                 exposure: if exposure.is_finite() && exposure > 0.0 { exposure } else { 1.0 },
                 goes_on,
+                still: shifts[row][..3] == [0.0; 3],
                 frame: held.frame,
             });
         }

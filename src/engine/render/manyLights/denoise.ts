@@ -55,7 +55,7 @@ import type { GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
 import { MANY_LIGHTS_TIERS, type ManyLightsLevel } from "../lights/manyLightRules";
 import { shaderSource } from "../shaderSource/shaderSource";
-import { MAX_CHANGES } from "./lightChanges";
+import { MAX_CHANGES } from "./layout";
 import { manyLightsMathWgsl, SURFACE_WGSL } from "./sampling";
 
 /** The longest history, frames. */

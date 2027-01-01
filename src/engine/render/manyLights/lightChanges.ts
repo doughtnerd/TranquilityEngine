@@ -9,13 +9,7 @@
  *
  * **Per frame** nothing is allocated, and nothing is compared while no row changed; the marks grow with the table.
  */
-import { LIGHT, LIGHT_FLAGS, NONE } from "./layout";
-
-/**
- * The most lights told of a frame that went, and as many that came. Every pixel looks at each, so this bounds what a frame
- * of many changes costs; the change of the lights past it is found by the filter's own clamp, as a shadow's is.
- */
-export const MAX_CHANGES = 256;
+import { LIGHT, LIGHT_FLAGS, MAX_CHANGES, NONE } from "./layout";
 
 /** What of `LIGHT.FLAGS` is of a light's light: not its map's bit, nor its share of the fog above the shape's bits. */
 const LIT_FLAGS = ((1 << LIGHT_FLAGS.FOG_SHIFT) - 1) & ~LIGHT_FLAGS.VIRTUAL_MAP;

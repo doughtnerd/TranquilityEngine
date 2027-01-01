@@ -7,6 +7,7 @@ use render_abi::tables::{area_shape, light_kind};
 use render_device::{Device, DeviceResult};
 use render_shader::lighting::area_tables;
 
+use super::changes::{Changes, Told};
 use super::rules::{holds, packed};
 use crate::gpu::PooledBuffer;
 use crate::kernels::lights::layout::{light, light_flags, light_type, NONE, UNLIMITED_RANGE};
@@ -89,12 +90,16 @@ pub struct Table {
     /// The row of the light table each of them is of.
     lights: Vec<u32>,
     sent: Sent,
+    changes: Changes,
 }
 
 impl Table {
     /// Room for `lights` lights; false when memory was refused.
     pub fn reserve(&mut self, lights: usize) -> bool {
-        room(&mut self.words, lights * WORDS) && room(&mut self.lights, lights) && self.sent.reserve(lights * WORDS)
+        room(&mut self.words, lights * WORDS)
+            && room(&mut self.lights, lights)
+            && self.sent.reserve(lights * WORDS)
+            && self.changes.reserve(lights)
     }
 
     pub fn clear(&mut self) {
@@ -133,6 +138,13 @@ impl Table {
     /// Writes into `buffer` what changed; all of it where it does not hold the last rows (`kept`).
     pub fn write<D: Device>(&mut self, device: &mut D, buffer: PooledBuffer, kept: bool) -> DeviceResult<()> {
         self.sent.write(device, buffer, kept, &self.words)
+    }
+
+    /// Writes into `buffer` the lights that went and came since the last frame that wrote them ([`Changes`]); how many.
+    pub fn write_changes<D: Device>(&mut self, device: &mut D, buffer: PooledBuffer) -> DeviceResult<Told> {
+        let told = self.changes.find(&self.words);
+        self.changes.write(device, buffer)?;
+        Ok(told)
     }
 }
 
