@@ -732,6 +732,7 @@ fn fill_receiver(
                 row: light,
                 filter: c.light_filter.get(at).copied().unwrap_or(0),
                 softness: c.light_params.get(at).map_or(0.0, |params| params[2]),
+                normal_bias: c.light_params.get(at).map_or(0.0, |params| params[1]),
                 source_size: c.light_source.get(at).copied().unwrap_or(0.0),
                 tier_flags: settings.tier_flags,
                 cascade_blend: settings.cascade_blend,

@@ -47,6 +47,8 @@ pub(super) struct LightInputs {
     pub filter: u8,
     /// `Light.shadow_params` z: the softness, 0 hard to 1.
     pub softness: f32,
+    /// `Light.shadow_params` y: the normal bias, metres (`Light.shadowNormalBias`).
+    pub normal_bias: f32,
     /// `Light.source_size`: a directional light's angular diameter, radians.
     pub source_size: f32,
     /// `FrameSettings.tier_flags`.
@@ -173,6 +175,7 @@ pub(super) fn light_values(light: &LightInputs, cascades: &[CascadeRow]) -> Shad
     out.kernel = if soft { 1 } else { kernel(light.softness) };
     out.light = light.row;
     out.plain = u32::from(light.plain);
+    out.normal_bias = light.normal_bias;
     out
 }
 
@@ -244,6 +247,7 @@ mod tests {
             row: 3,
             filter: shadow_filter::PCSS,
             softness: 0.3,
+            normal_bias: 0.02,
             source_size: 0.53f32.to_radians(),
             tier_flags: tier_flags::SOFT_SHADOWS,
             cascade_blend: 0.1,
@@ -287,6 +291,7 @@ mod tests {
             ),
             (2, 4, 1, 1, 3)
         );
+        assert_eq!(values.normal_bias, 0.02, "the light's own, in metres");
         let ratio = light_size_uv(light.source_size, 0.3);
         assert_eq!(values.info, [0.0, 1.0 / 2048.0, ratio * 2048.0, 0.0]);
     }

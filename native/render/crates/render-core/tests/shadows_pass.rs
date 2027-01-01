@@ -13,6 +13,7 @@
 //! its depth range) holds every one of them.
 
 mod gbuffer_host;
+mod kernel_cases;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -1599,4 +1600,73 @@ fn a_new_device_restores_nothing_it_never_held_and_draws_every_cascade() {
         .map(|&(layer, _, _)| layer)
         .collect();
     assert_eq!(cleared, vec![0, 1], "every cascade drawn again: {passes:?}");
+}
+
+// --- What the suns' receiver's oracle reads (task K126) ---------------------------------------------------------------
+
+/// The words of a cascade's uniform record (`caster.wgsl`'s `Cascade`).
+const CASTER_RECORD: usize = 24;
+
+/// The records the cascade pass wrote for the first `rows` cascade view rows, and the `Shadows` block the colour pass
+/// wrote: what the caster shader and the receiver read, as the last writes of `scene`'s device hold them.
+fn sun_words(scene: &mut Scene, rows: usize) -> (Vec<u32>, Vec<u32>) {
+    let words = |bytes: &[u8]| -> Vec<u32> {
+        bytes.chunks_exact(4).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect()
+    };
+    let mut records = Vec::new();
+    for row in 0..rows {
+        let matrix = scene.cascade_row(row).0.map(f32::to_bits);
+        let found = scene.device.writes.iter().rev().find_map(|(_, _, bytes)| {
+            let written = words(bytes);
+            let mut starts = (0..written.len().saturating_sub(CASTER_RECORD - 1)).step_by(4);
+            starts.find(|&at| written[at..at + 16] == matrix).map(|at| written[at..at + CASTER_RECORD].to_vec())
+        });
+        records.extend(found.expect("the row's record was written"));
+    }
+    let block = scene.device.writes.iter().rev().find(|(_, _, bytes)| bytes.len() == SHADOWS_BYTES);
+    (records, words(&block.expect("the Shadows block was written").2))
+}
+
+/// The suns' maps as they are drawn and as they are read, for render-shader's `sun_shadows.rs`: it draws a scene through
+/// the caster shader with these records and reads it through the receiver with these blocks, against rays
+/// (`kernel_cases/mod.rs` says how the file is written). Two cascades and a plain map, each of PCF's kernels and PCSS,
+/// and the light's normal bias off and twice its default.
+#[test]
+fn the_suns_records_are_what_the_receivers_oracle_reads() {
+    let mut out = kernel_cases::Vectors::new("sun_shadows");
+    let pcf = shadow_filter::PCF;
+    for (map, cascades) in [("cascades", 2u8), ("plain", 1)] {
+        for (name, filter, softness, normal_bias) in [
+            ("pcf1", pcf, 0.0, 0.02),
+            ("pcf3", pcf, 0.3, 0.02),
+            ("pcf5", pcf, 1.0, 0.02),
+            ("pcss", shadow_filter::PCSS, 0.3, 0.02),
+            ("pcf3 none", pcf, 0.3, 0.0),
+            ("pcf3 twice", pcf, 0.3, 0.04),
+        ] {
+            let mut tier = Tier::of(1, cascades, 11);
+            tier.flags = tier_flags::SOFT_SHADOWS;
+            let mut scene = Scene::new(tier);
+            let sun = scene.sun(filter, softness, true);
+            // the engine's default depth bias (`Light.shadowBias`)
+            scene.light_write(sun as usize, Light::shadow_params.index(), [0.0005f32, normal_bias, softness, 100.0]);
+            let material = scene.opaque();
+            scene.caster(material, 0.0, 20.0);
+            scene.end();
+            for _ in 0..PATIENCE {
+                scene.frame();
+            }
+            let rows = usize::from(cascades);
+            let (records, block) = sun_words(&mut scene, rows);
+            let flags: Vec<u32> = (0..rows).map(|row| u32::from(scene.cascade_row(row).4)).collect();
+            let clamped = flags.iter().all(|flags| flags & u32::from(cascade_flags::DEPTH_CLAMP) != 0);
+            // a plain map's PCSS reads how far off a caster is: its depths are as they are
+            assert_eq!(clamped, filter == pcf, "{map} {name}");
+            out.case(&format!("{map} {name}"));
+            out.bind("map", &[1 << 11, u32::from(clamped), rows as u32]);
+            out.bind("cascade", &records);
+            out.bind("shadows", &block);
+        }
+    }
+    out.hold("sun_shadows.txt");
 }
