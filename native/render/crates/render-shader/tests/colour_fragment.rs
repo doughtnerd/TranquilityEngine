@@ -12,6 +12,9 @@
 //! **The colours moved once, for ruling R159** (task D9a): the ambient light lost its highlight. The cases with no
 //! specular light show that nothing else did: they gave the same colour to the last bit or the one before it, the
 //! ambient light being added to the irradiance now and not to the lights' sum.
+//!
+//! **And for finding K126**: a sun's shadow is read with the bias of the pixel's own plane, so the cases whose sun has a
+//! map (13 of a surface's 20) compare it with another depth. The others gave the same colour to the last bit.
 
 mod kernel_eval;
 

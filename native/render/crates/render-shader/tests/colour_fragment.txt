@@ -3,19 +3,19 @@ bare, no specular: 3ea42dba 3e5730b8 3e628c1f 3f800000
 bare, ambient alone: 3e4a3d71 3e0b851e 3e451eb8 3f800000
 bare, dark: 3d800000 3d000000 3e000000 3f800000
 bare, blinding: 477fe000 477fe000 477fe000 3f800000
-bare, cascades PCF 0: 3e95f4c1 3e461740 3e5bfcc9 3f800000
-bare, plain PCF 0: 3e94d28a 3e44bb30 3e5b74e5 3f800000
-bare, cascades PCF 1: 3e845fc6 3e310111 3e53c135 3f800000
-bare, plain PCF 1: 3e86d57c 3e33f44c 3e54e811 3f800000
-bare, cascades PCF 2: 3e8e85c0 3e3d2ce8 3e5881b4 3f800000
-bare, plain PCF 2: 3e8ace31 3e38b7ac 3e56c424 3f800000
-bare, cascades PCSS 0: 3e9009ff 3e3efe8c 3e593780 3f800000
-bare, plain PCSS 0: 3e90f945 3e401d84 3e59a78a 3f800000
-bare, cascades PCSS 1: 3e8f1ee7 3e3de497 3e58c96c 3f800000
-bare, plain PCSS 1: 3e8e2784 3e3cbbe4 3e585595 3f800000
-bare, cascades PCSS 2: 3e8e3e38 3e3cd71e 3e586036 3f800000
-bare, plain PCSS 2: 3e8e5cad 3e3cfba6 3e586e79 3f800000
-bare, the last cascade: 3e874f7c 3e34869e 3e552132 3f800000
+bare, cascades PCF 0: 3e88d67c 3e365b8f 3e55d848 3f800000
+bare, plain PCF 0: 3e7ade78 3e28ae66 3e508158 3f800000
+bare, cascades PCF 1: 3e8b3ec8 3e393eb4 3e56f8dc 3f800000
+bare, plain PCF 1: 3e8a3c51 3e3808b8 3e567fd6 3f800000
+bare, cascades PCF 2: 3e883678 3e359ba5 3e558d5a 3f800000
+bare, plain PCF 2: 3e816556 3e2d6ea6 3e525c32 3f800000
+bare, cascades PCSS 0: 3e8df59b 3e3c8008 3e583e36 3f800000
+bare, plain PCSS 0: 3e8f3498 3e3dfe9b 3e58d394 3f800000
+bare, cascades PCSS 1: 3e8dcac8 3e3c4cac 3e582a28 3f800000
+bare, plain PCSS 1: 3e8e53f6 3e3cf132 3e586a64 3f800000
+bare, cascades PCSS 2: 3e8dd662 3e3c5a96 3e582f98 3f800000
+bare, plain PCSS 2: 3e8e75cf 3e3d19ca 3e587a3e 3f800000
+bare, the last cascade: 3e82e2be 3e2f3814 3e530eca 3f800000
 bare, past the cascades: 3ea654d0 3e59baf0 3e63a7b7 3f800000
 bare, no such slot: 3ea654d0 3e59baf0 3e63a7b7 3f800000
 normals, no map: 3f243c7a 3ecdfc7c 3e983283 3f800000
@@ -23,19 +23,19 @@ normals, no specular: 3f0df4bb 3eb36f67 3e8d3622 3f800000
 normals, ambient alone: 3e4a3d71 3e0b851e 3e451eb8 3f800000
 normals, dark: 3d800000 3d000000 3e000000 3f800000
 normals, blinding: 477fe000 477fe000 477fe000 3f800000
-normals, cascades PCF 0: 3f07b0e2 3eabc748 3e8aba7a 3f800000
-normals, plain PCF 0: 3f05b6fc 3ea96908 3e89cbc6 3f800000
-normals, cascades PCF 1: 3ed21592 3e870cbf 3e7888b4 3f800000
-normals, plain PCF 1: 3edaa8fd 3e8c3035 3e7c9498 3f800000
-normals, cascades PCF 2: 3ef57722 3e9c3fe8 3e849d3a 3f800000
-normals, plain PCF 2: 3ee881a2 3e947c1b 3e818e8e 3f800000
-normals, cascades PCSS 0: 3efac0b9 3e9f6af4 3e85dc91 3f800000
-normals, plain PCSS 0: 3efe02ec 3ea15ecc 3e86a15f 3f800000
-normals, cascades PCSS 1: 3ef78d18 3e9d7fd8 3e851b33 3f800000
-normals, plain PCSS 1: 3ef42e9c 3e9b7b0f 3e844fb8 3f800000
-normals, cascades PCSS 2: 3ef47dc0 3e9baa7a 3e846264 3f800000
-normals, plain PCSS 2: 3ef4e7f2 3e9bea1c 3e847b72 3f800000
-normals, the last cascade: 3edc5252 3e8d2f10 3e7d5d4a 3f800000
+normals, cascades PCF 0: 3f01ee80 3ea4e06c 3e8802cc 3f800000
+normals, plain PCF 0: 3ec45a02 3e7da48a 3e720de9 3f800000
+normals, cascades PCF 1: 3ee61ec2 3e930e14 3e80fe70 3f800000
+normals, plain PCF 1: 3eddfb36 3e8e2da6 3e7e25c5 3f800000
+normals, cascades PCF 2: 3eeacad2 3e95dabe 3e82189d 3f800000
+normals, plain PCF 2: 3edf3cac 3e8eee43 3e7ebd72 3f800000
+normals, cascades PCSS 0: 3ee80767 3e9432de 3e8171b8 3f800000
+normals, plain PCSS 0: 3f002fa1 3ea2c8e8 3e872ff2 3f800000
+normals, cascades PCSS 1: 3eed73d8 3e9772ce 3e82b948 3f800000
+normals, plain PCSS 1: 3efaa096 3e9f57b3 3e85d4fc 3f800000
+normals, cascades PCSS 2: 3ef3d342 3e9b4452 3e843a2b 3f800000
+normals, plain PCSS 2: 3ef86e13 3e9e06a6 3e855046 3f800000
+normals, the last cascade: 3eeeb136 3e9830f7 3e830428 3f800000
 normals, past the cascades: 3f243c7a 3ecdfc7c 3e983283 3f800000
 normals, no such slot: 3f243c7a 3ecdfc7c 3e983283 3f800000
 maps, no map: 3ddcdf7c 3d9a33d2 3ddcb868 3f3822eb
@@ -43,19 +43,19 @@ maps, no specular: 3ddcd5a0 3d9a2cc4 3ddcb4d4 3f3822eb
 maps, ambient alone: 3ddc79ea 3d99f2c3 3ddca221 3f3822eb
 maps, dark: 3d2bd4d1 3cae83f4 3da1da4d 3f3822eb
 maps, blinding: 439b08db 435cae09 42c27792 3f3822eb
-maps, cascades PCF 0: 3ddcc5fc 3d9a237c 3ddcb2d0 3f3822eb
-maps, plain PCF 0: 3ddcc436 3d9a225a 3ddcb26d 3f3822eb
-maps, cascades PCF 1: 3ddcaa98 3d9a11f1 3ddcaccf 3f3822eb
-maps, plain PCF 1: 3ddcae6e 3d9a1466 3ddcada6 3f3822eb
-maps, cascades PCF 2: 3ddcba66 3d9a1c12 3ddcb046 3f3822eb
-maps, plain PCF 2: 3ddcb49c 3d9a185c 3ddcaf01 3f3822eb
-maps, cascades PCSS 0: 3ddcbcc4 3d9a1d95 3ddcb0cb 3f3822eb
-maps, plain PCSS 0: 3ddcbe38 3d9a1e83 3ddcb11c 3f3822eb
-maps, cascades PCSS 1: 3ddcbb56 3d9a1caa 3ddcb07a 3f3822eb
-maps, plain PCSS 1: 3ddcb9d4 3d9a1bb3 3ddcb026 3f3822eb
-maps, cascades PCSS 2: 3ddcb9f8 3d9a1bca 3ddcb02e 3f3822eb
-maps, plain PCSS 2: 3ddcba26 3d9a1be8 3ddcb038 3f3822eb
-maps, the last cascade: 3ddcaf2c 3d9a14e0 3ddcadd0 3f3822eb
+maps, cascades PCF 0: 3ddcc0d6 3d9a2030 3ddcb1af 3f3822eb
+maps, plain PCF 0: 3ddca476 3d9a0e04 3ddcab76 3f3822eb
+maps, cascades PCF 1: 3ddcb38c 3d9a17ae 3ddcaec5 3f3822eb
+maps, plain PCF 1: 3ddcafe8 3d9a1558 3ddcadf9 3f3822eb
+maps, cascades PCF 2: 3ddcb5a2 3d9a1904 3ddcaf3a 3f3822eb
+maps, plain PCF 2: 3ddcb078 3d9a15b4 3ddcae18 3f3822eb
+maps, cascades PCSS 0: 3ddcb466 3d9a1839 3ddcaef5 3f3822eb
+maps, plain PCSS 0: 3ddcbf46 3d9a1f30 3ddcb158 3f3822eb
+maps, cascades PCSS 1: 3ddcb6d2 3d9a19c6 3ddcaf7d 3f3822eb
+maps, plain PCSS 1: 3ddcbcb4 3d9a1d8c 3ddcb0c8 3f3822eb
+maps, cascades PCSS 2: 3ddcb9ac 3d9a1b99 3ddcb01d 3f3822eb
+maps, plain PCSS 2: 3ddcbbba 3d9a1cea 3ddcb090 3f3822eb
+maps, the last cascade: 3ddcb760 3d9a1a21 3ddcaf9c 3f3822eb
 maps, past the cascades: 3ddcdf7c 3d9a33d2 3ddcb868 3f3822eb
 maps, no such slot: 3ddcdf7c 3d9a33d2 3ddcb868 3f3822eb
 back, no map: 3effb32d 3e8c706c 3e623566 3f800000
@@ -63,19 +63,19 @@ back, no specular: 3efc6c48 3e8a938e 3e6083aa 3f800000
 back, ambient alone: 3e38f5c3 3de147ae 3e2b3333 3f800000
 back, dark: 3d800000 3d000000 3e000000 3f800000
 back, blinding: 477fe000 477fe000 477fe000 3f800000
-back, cascades PCF 0: 3ed6b6b4 3e6ea1c6 3e546536 3f800000
-back, plain PCF 0: 3ed3e053 3e6bb50e 3e537068 3f800000
-back, cascades PCF 1: 3eaab508 3e4145b8 3e459070 3f800000
-back, plain PCF 1: 3eb0dd28 3e479e4e 3e47a3a0 3f800000
-back, cascades PCF 2: 3ec41b99 3e5b7438 3e4e1ff2 3f800000
-back, plain PCF 2: 3ebacdea 3e51dd4d 3e4afd44 3f800000
-back, cascades PCSS 0: 3ec7e75c 3e5f5ddc 3e4f6773 3f800000
-back, plain PCSS 0: 3eca3e3f 3e61c727 3e503149 3f800000
-back, cascades PCSS 1: 3ec59af0 3e5cff58 3e4ea123 3f800000
-back, plain PCSS 1: 3ec32fc0 3e5a811e 3e4dd075 3f800000
-back, cascades PCSS 2: 3ec36890 3e5abbad 3e4de39a 3f800000
-back, plain PCSS 2: 3ec3b4cd 3e5b0a42 3e4dfd4c 3f800000
-back, the last cascade: 3eb20e82 3e48d90c 3e480a8a 3f800000
+back, cascades PCF 0: 3ece71bd 3e661bb7 3e519bc0 3f800000
+back, plain PCF 0: 3ea0d927 3e371c3e 3e423dd6 3f800000
+back, cascades PCF 1: 3eb9175b 3e501942 3e4a6976 3f800000
+back, plain PCF 1: 3eb33f8b 3e4a1376 3e487157 3f800000
+back, cascades PCF 2: 3ebc7207 3e538e56 3e4b8ada 3f800000
+back, plain PCF 2: 3eb42653 3e4b0156 3e48bf1e 3f800000
+back, cascades PCSS 0: 3eba7629 3e5182da 3e4adfb0 3f800000
+back, plain PCSS 0: 3ecbf01c 3e63865c 3e50c382 3f800000
+back, cascades PCSS 1: 3ebe5af2 3e558649 3e4c2fa1 3f800000
+back, plain PCSS 1: 3ec7d04a 3e5f4614 3e4f5fac 3f800000
+back, cascades PCSS 2: 3ec2ee2a 3e5a3d84 3e4dba5a 3f800000
+back, plain PCSS 2: 3ec63c74 3e5da5d2 3e4ed792 3f800000
+back, the last cascade: 3ebf3eca 3e567122 3e4c7c6a 3f800000
 back, past the cascades: 3effb32d 3e8c706c 3e623566 3f800000
 back, no such slot: 3effb32d 3e8c706c 3e623566 3f800000
 tangents, no map: 3e542846 3e115d13 3e475ec9 3f800000
@@ -83,18 +83,18 @@ tangents, no specular: 3e526dca 3e106eec 3e4707de 3f800000
 tangents, ambient alone: 3e4a3d71 3e0b851e 3e451eb8 3f800000
 tangents, dark: 3d800000 3d000000 3e000000 3f800000
 tangents, blinding: 46721fe6 461e84fa 459cf8c8 3f800000
-tangents, cascades PCF 0: 3e51aabe 3e0fe56c 3e46ce21 3f800000
-tangents, plain PCF 0: 3e517e9c 3e0fcb6b 3e46c41e 3f800000
-tangents, cascades PCF 1: 3e4efe3d 3e0e5218 3e4632d0 3f800000
-tangents, plain PCF 1: 3e4f5e01 3e0e8a85 3e46488b 3f800000
-tangents, cascades PCF 2: 3e508956 3e0f3ae6 3e468c76 3f800000
-tangents, plain PCF 2: 3e4ff8a0 3e0ee5a0 3e466ba0 3f800000
-tangents, cascades PCSS 0: 3e50c462 3e0f5db0 3e4699dc 3f800000
-tangents, plain PCSS 0: 3e50e8c4 3e0f7320 3e46a21e 3f800000
-tangents, cascades PCSS 1: 3e50a0a0 3e0f489e 3e4691bf 3f800000
-tangents, plain PCSS 1: 3e507b01 3e0f3274 3e468936 3f800000
-tangents, cascades PCSS 2: 3e507e75 3e0f347c 3e4689fe 3f800000
-tangents, plain PCSS 2: 3e508317 3e0f3738 3e468b0c 3f800000
-tangents, the last cascade: 3e4f708f 3e0e9574 3e464cc0 3f800000
+tangents, cascades PCF 0: 3e512a1e 3e0f99a2 3e46b0f2 3f800000
+tangents, plain PCF 0: 3e4e64e3 3e0df7bb 3e461004 3f800000
+tangents, cascades PCF 1: 3e4fddfa 3e0ed5ed 3e466594 3f800000
+tangents, plain PCF 1: 3e4f8318 3e0ea060 3e4650f6 3f800000
+tangents, cascades PCF 2: 3e501227 3e0ef4aa 3e46716c 3f800000
+tangents, plain PCF 2: 3e4f911d 3e0ea8a2 3e465424 3f800000
+tangents, cascades PCSS 0: 3e4ff34b 3e0ee27c 3e466a6b 3f800000
+tangents, plain PCSS 0: 3e510321 3e0f82a9 3e46a819 3f800000
+tangents, cascades PCSS 1: 3e502fdb 3e0f062c 3e467828 3f800000
+tangents, plain PCSS 1: 3e50c2fa 3e0f5cdc 3e46998a 3f800000
+tangents, cascades PCSS 2: 3e507705 3e0f301a 3e46884e 3f800000
+tangents, plain PCSS 2: 3e50aa71 3e0f4e67 3e4693f9 3f800000
+tangents, the last cascade: 3e503db4 3e0f0e54 3e467b4d 3f800000
 tangents, past the cascades: 3e542846 3e115d13 3e475ec9 3f800000
 tangents, no such slot: 3e542846 3e115d13 3e475ec9 3f800000
