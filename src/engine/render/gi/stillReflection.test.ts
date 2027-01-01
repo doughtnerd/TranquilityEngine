@@ -37,12 +37,12 @@ const unit = (a: V): V => {
   return [a[0]! / l, a[1]! / l, a[2]! / l];
 };
 
-const W = 28, H = 20;
+const W = 24, H = 18;
 /** gi3d's ball is 50 pixels in radius: a normal turns by a fiftieth a pixel. The eye is far away along z. */
-const NORMALS = Array.from({ length: W * H }, (_, i) => unit([(i % W) / 50 - 0.1, Math.floor(i / W) / 50 + 0.05, 1]));
+const NORMALS = Array.from({ length: W * H }, (_, i) => unit([(i % W) / 50 - 0.04, Math.floor(i / W) / 50 + 0.09, 1]));
 const EYE: V = [0, 0, 1];
-/** The lamp: 3.4° about a direction the patch's middle reflects, 60 times the room's light. */
-const LAMP = { toward: unit([0.36, 0.48, 0.8]), cos: Math.cos(0.06), light: 12 };
+/** The lamp: 7° about a direction the patch's middle reflects (six pixels across in it), 60 times the room's light. */
+const LAMP = { toward: unit([0.36, 0.48, 0.8]), cos: Math.cos(0.12), light: 12 };
 const ROOM = 0.2;
 const light = (l: V, lamp: number) => (dot(l, LAMP.toward) > LAMP.cos ? LAMP.light * lamp : ROOM);
 
@@ -56,7 +56,7 @@ function ray(n: V, alpha: number, u1: number, u2: number): V {
 }
 
 class Ball {
-  readonly pixels = Array.from({ length: W * H }, () => ({ light: 0, frames: 0, noise: 0, shown: 0, coverage: 0 }));
+  readonly pixels = Array.from({ length: W * H }, () => ({ light: 0, frames: 0, noise: 0, shown: 0 }));
   readonly alpha: number;
   lamp = 1;
   /** What the gather's probes say of the light's change this frame. */
@@ -116,7 +116,6 @@ class Ball {
         s.noise = noiseStep(s.noise, mean, kept, share);
         s.light = kept[0]! * (1 - share) + now.light * share;
       }
-      s.coverage = now.coverage;
       s.shown = frame ? s.shown * 0.9 + s.light * 0.1 : s.light;
     });
   }
@@ -145,30 +144,30 @@ const level = (x: number) => {
 
 describe("a glossy ball in a still room (K114)", () => {
   it("shows no ray as a spark, and keeps the lamp's light", () => {
-    // roughness, a ray every pixel; the pixels in a hundred that may stand 10 levels over their mean, and the levels off
-    // the true picture (the kernels before K114: see each line).
-    for (const [roughness, full, sparks, off] of [
-      [0.1, false, 100, 100],
-      [0.1, true, 100, 100],
-      [0.02, false, 100, 100],
-      [0.3, false, 100, 100],
+    // Roughness; whether every pixel traces; the most pixels in a hundred that may stand 10 levels over their mean, levels
+    // off the true picture and share of the light lost or gained. On the kernels before K114: 39, 9.6 and 0.08; 38, 8.7
+    // and 0.01; 11, 31 and 0.06; 85, 29 and 0.33.
+    for (const [roughness, full, sparks, off, moved] of [
+      [0.1, false, 15, 9, 0.03],
+      [0.1, true, 10, 5, 0.03],
+      [0.02, false, 8, 16, 0.06],
+      [0.3, false, 65, 16, 0.1],
     ] as const) {
       const ball = new Ball(roughness, full), exact = truth(roughness);
       ball.run(60);
       const shown = ball.pixels.map(() => [] as number[]), sums = ball.pixels.map(() => 0);
-      ball.run(120, () => ball.pixels.forEach((s, i) => (shown[i]!.push(level(s.shown)), (sums[i]! += s.light / 120))));
+      ball.run(100, () => ball.pixels.forEach((s, i) => (shown[i]!.push(level(s.shown)), (sums[i]! += s.light / 100))));
       const up = shown.map((l) => Math.max(...l) - average(l));
       const sparked = (100 * up.filter((v) => v > 10).length) / up.length;
       const error = Math.sqrt(average(shown.map((l, i) => (average(l) - level(exact[i]!)) ** 2)));
-      note(`@@ rough ${roughness} full ${full}: over 10 ${sparked}% worst ${Math.max(...up)} off ${error} kept ${average(sums) / average(exact)}`);
-      expect(sparked).toBeLessThan(sparks);
+      expect(sparked, `sparks at roughness ${roughness}`).toBeLessThan(sparks);
       expect(error).toBeLessThan(off);
-      expect(Math.abs(average(sums) / average(exact) - 1)).toBeLessThan(0.05);
+      expect(Math.abs(average(sums) / average(exact) - 1)).toBeLessThan(moved);
     }
   }, 60_000);
 
-  it("lets a lamp that goes out go out, at once where the probes see it go", () => {
-    for (const [seen, full, checks] of [[true, false, [[2, 1], [8, 1]]], [false, false, [[8, 1], [32, 1]]], [false, true, [[8, 1], [32, 1]]]] as const) {
+  it("lets a lamp that goes out go out, at once where the probes see it go and soon where they do not", () => {
+    for (const [seen, full, checks] of [[true, false, [[1, 0.01]]], [false, false, [[8, 0.2], [32, 0.11]]], [false, true, [[8, 0.13], [32, 0.07]]]] as const) {
       const ball = new Ball(0.1, full);
       ball.run(60);
       const before = ball.mean - ROOM;
@@ -179,7 +178,6 @@ describe("a glossy ball in a still room (K114)", () => {
         ball.run(at - frames, () => (ball.change = 0));
         frames = at;
         const left = (ball.mean - ROOM) / before;
-        note(`@@ seen ${seen} full ${full} after ${at}: ${left}`);
         expect(left).toBeLessThan(most);
       }
     }

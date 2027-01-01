@@ -1851,11 +1851,13 @@ fn giKnownShare(rays: f32) -> f32 {
 fn giSumShare(change: f32) -> f32 {
   return 1.0 - (1.0 - GI_CHANGE_SMOOTHING) * (1.0 - change);
 }
-fn giLightChange(now: f32, memory: f32, squaredGap: f32, probes: f32, smoothed: bool) -> f32 {
+fn giLightChange(now: f32, memory: f32, squares: vec3f, probes: f32, smoothed: bool) -> f32 {
   if (now + memory <= 0.0) {
     return 0.0;
   }
   var gap: f32 = now - memory;
+  var part: f32 = gap / max(memory, 1e-6);
+  var spread: f32 = max(squares.x - 2.0 * part * squares.y + part * part * squares.z, 0.0);
   var single: f32 = GI_PROBE_NOISE * memory;
   var least: f32 = 0.1;
   var whole: f32 = 0.4;
@@ -1864,7 +1866,7 @@ fn giLightChange(now: f32, memory: f32, squaredGap: f32, probes: f32, smoothed: 
     least = 0.03;
     whole = 0.12;
   }
-  var variance: f32 = (max(squaredGap - gap * gap, 0.0) * probes + single * single) / probes;
+  var variance: f32 = (spread * probes + single * single) / probes;
   var chance: f32 = GI_CHANGE_ERRORS * sqrt(variance / probes);
   var beyond: f32 = max(abs(gap) - chance, 0.0);
   if (gap < 0.0) {
@@ -2568,7 +2570,8 @@ fn giProbeStateAt(half: u32, probe: u32, word: u32) -> f32 {
 }
 fn giChangeAround(half: u32, probe: u32, cell: vec2i, p: vec3f, n: vec3f, depth: f32, smoothed: bool) -> f32 {
   let word = select(GI_STATE_NOW, GI_STATE_SMOOTH_NOW, smoothed);
-  var sums = vec3f(0.0);
+  var sums = vec2f(0.0);
+  var squares = vec3f(0.0);
   var weights = vec2f(0.0);
   for (var k = 0; k < 10; k++) {
     var other = probe;
@@ -2589,14 +2592,16 @@ fn giChangeAround(half: u32, probe: u32, cell: vec2i, p: vec3f, n: vec3f, depth:
     if (w <= 0.0 || now + memory <= 0.0) {
       continue;
     }
-    sums += vec3f(now, memory, (now - memory) * (now - memory)) * w;
+    let gap = now - memory;
+    sums += vec2f(now, memory) * w;
+    squares += vec3f(gap * gap, gap * memory, memory * memory) * w;
     weights += vec2f(w, w * w);
   }
   if (weights.x <= 0.0) {
     return 0.0;
   }
   let mean = sums / weights.x;
-  return giLightChange(mean.x, mean.y, mean.z, weights.x * weights.x / weights.y, smoothed);
+  return giLightChange(mean.x, mean.y, squares / weights.x, weights.x * weights.x / weights.y, smoothed);
 }
 @compute @workgroup_size(64)
 fn screenProbeFilter(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {

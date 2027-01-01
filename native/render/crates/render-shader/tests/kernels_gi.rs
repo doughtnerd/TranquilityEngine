@@ -1,7 +1,9 @@
 //! Global illumination's reading of its probes (`render-core/src/kernels/gi.wgsl`, written from
 //! `src/engine/render/gi/`), run with naga's constant evaluator (`kernel_eval/mod.rs`): the world probes a surface is lit
 //! by in a closed room with thin walls, the light a pixel gathers beside a nearer edge, and the history it keeps there
-//! (fault K105: dark ragged patches on a far wall, where a near edge stood in front of it).
+//! (fault K105: dark ragged patches on a far wall, where a near edge stood in front of it); the reflection a pixel takes
+//! from the rays around it, the history it keeps of it and of the gather, and how a probe finds that the light changed
+//! (fault K114: bright cells on a wall, bright squares in a mirror ball).
 //!
 //! Not run: the entry points, which store in textures and have barriers.
 
@@ -219,6 +221,8 @@ const CELLS: u32 = SIZE / 16;
 const ADAPTIVE: u32 = 8;
 const PROBES: u32 = CELLS * CELLS + ADAPTIVE;
 const NONE: u32 = 0xffff_ffff;
+/// A probe's position and state (`viewLayout.ts`' `PROBE_STATE`).
+const STATE_WORDS: u32 = 10;
 
 /// A screen probe: its pixel, its depth and the irradiance its map holds in every direction.
 struct Probe {
@@ -235,9 +239,12 @@ fn view(module: &mut Evaluator, flags: u32) {
             words[matrix + a * 5] = 1f32.to_bits();
         }
     }
+    // last frame's clip position: w is the view depth
+    words[16 + 11] = 1f32.to_bits();
+    words[16 + 15] = 0;
     words[64] = (SIZE as f32).to_bits();
     words[65] = (SIZE as f32).to_bits();
-    for (at, value) in [(68, 1.0f32), (69, 1.0), (70, 0.1), (71, 1000.0), (83, 0.4), (89, 16.0)] {
+    for (at, value) in [(68, 1.0f32), (69, 1.0), (70, 0.1), (71, 1000.0), (83, 0.4), (89, 32.0)] {
         words[at] = value.to_bits();
     }
     words[76] = CELLS;
@@ -255,13 +262,13 @@ fn position(pixel: [u32; 2], depth: f32) -> [f32; 3] {
 
 /// What `giGatherPixel` gathers at `pixel` of a wall facing the eye at `depth`, the room's world probes behind it: its
 /// red diffuse, and whether a screen probe stood for it. Every grid probe is at `grid`'s depth with its light; `adaptive`
-/// are the adaptive probes, each in its pixel's 8 × 8 cell.
+/// are the adaptive probes, each in its pixel's 8 × 8 cell. Each probe knows half its light, whose change is a quarter.
 fn gathered(pixel: [u32; 2], depth: f32, grid: (f32, f32), adaptive: &[Probe]) -> (f32, bool) {
     const REFERENCE_AND_ADAPTIVE: u32 = 2 | 16; // no jitter of the lookup, adaptive probes on
     let mut module = room("GATHER_INTEGRATE", false);
     view(&mut module, REFERENCE_AND_ADAPTIVE);
     let (map, irradiance) = (2 * PROBES * 128, 2 * PROBES * 128 + PROBES * 64);
-    let mut maps = vec![0u32; (irradiance + PROBES * 100 + 2 * PROBES * 10) as usize];
+    let mut maps = vec![0u32; (irradiance + PROBES * 100 + 2 * PROBES * STATE_WORDS) as usize];
     let mut records = vec![0u32; (2 * PROBES * 4) as usize];
     let mut cells = vec![NONE; (1 + CELLS * CELLS * 4) as usize];
     let mut put = |module: &mut Evaluator, slot: u32, probe: &Probe| {
@@ -271,6 +278,11 @@ fn gathered(pixel: [u32; 2], depth: f32, grid: (f32, f32), adaptive: &[Probe]) -
         let light = word(module.call("giPackRadiance", &[probe.light.to_bits(); 3])[0]);
         maps[(map + slot * 64) as usize..][..64].fill(light);
         maps[(irradiance + slot * 100) as usize..][..100].fill(light);
+        for half in 0..2 {
+            let state = (irradiance + PROBES * 100 + (half * PROBES + slot) * STATE_WORDS) as usize;
+            maps[state + 8] = 0.25f32.to_bits();
+            maps[state + 9] = 0.5f32.to_bits();
+        }
     };
     for cell in 0..CELLS * CELLS {
         let pixel = [cell % CELLS * 16 + 8, cell / CELLS * 16 + 8];
@@ -298,7 +310,12 @@ fn gathered(pixel: [u32; 2], depth: f32, grid: (f32, f32), adaptive: &[Probe]) -
         .chain([0])
         .collect();
     let out: Vec<u32> = module.call("giGatherPixel", &surface).into_iter().map(word).collect();
-    (f32::from_bits(out[0]), out[6] == 1)
+    let probed = out[6] == 1;
+    // What the pixel's history counts the frame for, and the change it forgets by: the probes', or the world probes'.
+    let state = [f32::from_bits(out[7]), f32::from_bits(out[8])];
+    let expected = if probed { [0.5, 0.25] } else { [0.1, 0.0] };
+    assert!(state.iter().zip(expected).all(|(s, e)| (s - e).abs() < 1e-5), "known and change {state:?}, a probe: {probed}");
+    (f32::from_bits(out[0]), probed)
 }
 
 /// A block's top at 2 m, in front of the far wall at 5 m.
@@ -340,20 +357,241 @@ fn history_across_a_depth_edge_is_the_pixels_of_the_surface_alone() {
         match read.binding {
             214 => [if near { 0.1f32 } else { 1.0 }, 0.0, 0.0, if near { NEAR } else { WALL_AT }].map(f32::to_bits),
             215 => [if near { 0.1f32 } else { 1.0 }, 0.0, 0.0, if near { 3.0 } else { 12.0 }].map(f32::to_bits),
+            229 => [if near { 2.0f32 } else { 9.0 }, 0.0, 0.0, 0.0].map(f32::to_bits),
             other => panic!("texture {other}"),
         }
     });
     let mut at = |x: f32, depth: f32| {
         let out: Vec<u32> = module.call("giHistoryAt", &[x.to_bits(), 20.5f32.to_bits(), depth.to_bits()]).into_iter().map(word).collect();
-        (f32::from_bits(out[0]), f32::from_bits(out[6]), out[7] == 1)
+        (f32::from_bits(out[0]), [f32::from_bits(out[6]), f32::from_bits(out[7])], out[10] == 1)
     };
     // a wall pixel that moved: its place last frame is a third of a pixel into the block's last column
-    assert_eq!(at(10.2, WALL_AT), (1.0, 12.0, true));
+    assert_eq!(at(10.2, WALL_AT), (1.0, [12.0, 9.0], true));
     // the block's, from the other side of the edge
     let (light, frames, stands) = at(9.8, NEAR);
-    assert!(stands && (light - 0.1).abs() < 1e-6 && (frames - 3.0).abs() < 1e-6, "{light} {frames}");
+    assert!(stands && (light - 0.1).abs() < 1e-6, "{light}");
+    assert!((frames[0] - 3.0).abs() < 1e-6 && (frames[1] - 2.0).abs() < 1e-6, "{frames:?}");
     // the wall's place was all the block's: it was hidden
     assert!(!at(8.5, WALL_AT).2);
     // in the open, plain bilinear
-    assert_eq!(at(30.25, WALL_AT), (1.0, 12.0, true));
+    assert_eq!(at(30.25, WALL_AT), (1.0, [12.0, 9.0], true));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A glossy surface and its rays
+
+/// The pixel looked at, of a glossy wall 5 m before the eye, facing it.
+const PIXEL: [u32; 2] = [32, 32];
+const REFLECTIONS: u32 = 4;
+const REFLECTIONS_FULL: u32 = 8;
+
+/// The way a pixel's mirror direction goes (the eye at the origin, the wall's normal -z).
+fn mirrored(pixel: [u32; 2]) -> [f32; 3] {
+    let p = position(pixel, WALL_AT);
+    let length = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+    [p[0] / length, p[1] / length, -p[2] / length]
+}
+
+/// The surface's textures: depth, normal, and a metal of `roughness`.
+fn glossy(binding: u32, roughness: f32) -> Option<[u32; 4]> {
+    let texel = match binding {
+        205 => [WALL_AT, 0.0, 0.0, 0.0],
+        206 => [0.0, 0.0, -1.0, 0.0],
+        207 => [0.0; 4],
+        208 => [0.9, 0.9, 0.9, 1.0 - roughness],
+        _ => return None,
+    };
+    Some(texel.map(f32::to_bits))
+}
+
+/// What `giResolveReflection` makes of `rays` (each its pixel's offset from `PIXEL`, the pixel offset whose mirror
+/// direction it goes in, and its light): the light and the coverage.
+fn resolved(roughness: f32, rays: &[([i32; 2], [i32; 2], f32)]) -> (f32, f32) {
+    let mut module = module("REFLECTION_RESOLVE");
+    view(&mut module, REFLECTIONS | REFLECTIONS_FULL);
+    let near = |o: [i32; 2]| [0, 1].map(|a| PIXEL[a].wrapping_add_signed(o[a]));
+    let rays: Vec<([u32; 2], [f32; 2], f32)> = rays
+        .iter()
+        .map(|&(from, toward, light)| {
+            let d = floats(&mut module, "giOctEncode", &mirrored(near(toward)).map(f32::to_bits));
+            (near(from), [d[0], d[1]], light)
+        })
+        .collect();
+    module.textures(move |read: &Read| {
+        if let Some(texel) = glossy(read.binding, roughness) {
+            return texel;
+        }
+        let ray = rays.iter().find(|ray| ray.0[..] == read.at[..2]);
+        match (read.binding, ray) {
+            (219, Some(&(_, _, light))) => [light, light, light, 2.0],
+            (219, None) => [0.0, 0.0, 0.0, -1.0],
+            (224, Some(&(_, d, _))) => [d[0], d[1], 0.0, 0.0],
+            (224, None) => [0.0; 4],
+            (other, _) => panic!("texture {other}"),
+        }
+        .map(f32::to_bits)
+    });
+    let p = position(PIXEL, WALL_AT);
+    let length = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+    let surface: Vec<u32> = [PIXEL[0], PIXEL[1], 0, WALL_AT.to_bits()]
+        .into_iter()
+        .chain(bits(&p))
+        .chain(bits(&p))
+        .chain(bits(&INTO_THE_ROOM))
+        .chain(bits(&INTO_THE_ROOM))
+        .chain(bits(&p.map(|v| -v / length)))
+        .chain(bits(&[roughness, 0.9, 0.9, 0.9]))
+        .chain([0])
+        .collect();
+    let out = floats(&mut module, "giResolveReflection", &surface);
+    assert!((out[3] - 2.0).abs() < 1e-3 || out[4] == 0.0, "the hits' distance: {}", out[3]);
+    (out[0], out[4])
+}
+
+/// The nine pixels about `PIXEL`, each with a ray in its own mirror direction, of light 1.
+fn nine() -> Vec<([i32; 2], [i32; 2], f32)> {
+    (0..9).map(|k| [k % 3 - 1, k / 3 - 1]).map(|o| (o, o, 1.0)).collect()
+}
+
+#[test]
+fn a_ray_from_the_tail_of_its_lobe_is_one_ray_to_its_neighbours() {
+    let (light, coverage) = resolved(0.1, &nine());
+    assert!((light - 1.0).abs() < 1e-5 && coverage > 0.9, "{light} {coverage}");
+    // The neighbour's ray went, by a chance of one in hundreds, where this pixel's own goes, and met a lamp. Over its own
+    // tiny pdf it was all of this pixel's light: 100.
+    let mut rays = nine();
+    rays[5] = ([1, 0], [0, 0], 100.0);
+    let (light, coverage) = resolved(0.1, &rays);
+    assert!(light > 30.0 && light < 60.0, "{light}");
+    assert!(coverage > 1.5, "two rays in the middle of its lobe: {coverage}");
+}
+
+#[test]
+fn a_near_mirror_counts_a_frame_without_its_own_ray_for_little() {
+    let others: Vec<_> = nine().into_iter().filter(|ray| ray.0 != [0, 0]).collect();
+    let (light, coverage) = resolved(0.02, &others);
+    assert!(coverage < 0.01, "{coverage} of the lobe by rays that all look past it ({light})");
+    assert!(resolved(0.02, &nine()).1 > 0.99);
+    assert_eq!(resolved(0.1, &[]), (0.0, 0.0));
+}
+
+/// What a pixel takes this frame, and what it kept: light in every channel.
+#[derive(Clone, Copy)]
+struct Kept {
+    /// The gather's light, what the probes know of it, and how far it changed.
+    gathered: [f32; 3],
+    /// The reflections around, of `PIXEL` and of the others, and how the rays cover each pixel's lobe (0 to 1).
+    reflected: [f32; 2],
+    coverage: f32,
+    /// Last frame's light, of the gather and of the reflection, the frames of both, and the reflection's noise.
+    history: [f32; 2],
+    frames: [f32; 2],
+    noise: f32,
+}
+
+/// `giKeepLight` at `PIXEL`: the diffuse, its frames, the reflection, its frames, and its noise.
+fn keep(kept: Kept) -> [f32; 5] {
+    let mut module = module("GATHER_HISTORY");
+    view(&mut module, REFLECTIONS);
+    let alpha = floats(&mut module, "giPackHit", &[0f32, kept.coverage, 0.0].map(f32::to_bits))[0];
+    module.textures(move |read: &Read| {
+        if let Some(texel) = glossy(read.binding, 0.1) {
+            return texel;
+        }
+        let grey = |light: f32, a: f32| [light, light, light, a].map(f32::to_bits);
+        match read.binding {
+            212 => grey(kept.gathered[0], kept.gathered[1]),
+            213 => grey(0.0, kept.gathered[2]),
+            214 => grey(kept.history[0], WALL_AT),
+            215 => grey(kept.history[1], kept.frames[1]),
+            221 => grey(kept.reflected[usize::from(read.at[..2] != PIXEL)], alpha),
+            229 => [kept.frames[0], kept.noise, 9.0, 0.0].map(f32::to_bits),
+            other => panic!("texture {other}"),
+        }
+    });
+    let out = floats(&mut module, "giKeepLight", &[PIXEL[0], PIXEL[1], WALL_AT.to_bits()]);
+    assert_eq!(out[9], 10.0, "the frames since the surface came into view");
+    [out[0], out[3], out[4], out[7], out[8]]
+}
+
+/// A still pixel whose frame is as its history.
+const STILL: Kept =
+    Kept { gathered: [1.0, 1.0, 0.0], reflected: [1.0, 1.0], coverage: 1.0, history: [1.0, 1.0], frames: [32.0, 32.0], noise: 0.2 };
+
+#[test]
+fn a_frame_of_dark_probes_moves_the_wall_by_what_they_know() {
+    // The probe missed its memory and its rays the lamp: every pixel around is as dark as this one. The clamp to them
+    // made that the history.
+    let [light, frames, ..] = keep(Kept { gathered: [0.1, 0.1, 0.0], ..STILL });
+    assert!(light > 0.98 && frames == 32.0, "{light} {frames}");
+    // Probes that know all their light move it by a frame of 32.
+    let [light, ..] = keep(Kept { gathered: [0.0, 1.0, 0.0], ..STILL });
+    assert!((light - 31.0 / 32.0).abs() < 1e-4, "{light}");
+    // And once they have found that the lamp went out, it is out.
+    let [light, frames, reflection, ..] = keep(Kept { gathered: [0.0, 1.0, 1.0], reflected: [0.0, 0.0], ..STILL });
+    assert!(light < 1e-3 && frames == 1.0 && reflection < 1e-3, "{light} {frames} {reflection}");
+}
+
+#[test]
+fn a_reflection_keeps_a_rare_bright_ray_at_a_frames_share_and_lets_go_of_a_lamp() {
+    // one pixel's ray met a lamp of 100
+    let [_, _, light, frames, noise] = keep(Kept { reflected: [100.0, 1.0], ..STILL });
+    assert!(light > 3.0 && light < 4.5 && frames == 32.0, "{light} {frames}");
+    assert!(noise > STILL.noise, "the noise it knows of grows: {noise}");
+    // All the pixels around are dark: the lamp is gone, whatever the probes say. What its noise explains stays a while.
+    let [_, _, light, frames, _] = keep(Kept { reflected: [0.0, 0.0], ..STILL });
+    assert!(light < 0.25 && frames < 2.0, "{light} {frames}");
+    // A near mirror's pixel no ray of its own or near reached keeps what it had, and so its frames.
+    let [_, _, light, frames, _] = keep(Kept { reflected: [0.0, 0.0], coverage: 0.0, ..STILL });
+    assert!(light > 0.999 && frames > 31.0, "{light} {frames}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A change of the light
+
+/// What `giChangeAround` says of the middle one of 3 × 3 probes on a wall, of each the light its rays found now and what
+/// the same texels remembered.
+fn changed(probes: [[f32; 2]; 9], smoothed: bool) -> f32 {
+    let mut module = module("SCREEN_PROBE_FILTER");
+    view(&mut module, 0);
+    let states = (2 * PROBES * 128 + PROBES * 164) as usize;
+    let mut maps = vec![0u32; states + (2 * PROBES * STATE_WORDS) as usize];
+    for cell in 0..CELLS * CELLS {
+        let [x, y] = [cell % CELLS, cell / CELLS];
+        for (a, v) in position([x * 16 + 8, y * 16 + 8], WALL_AT).into_iter().chain([WALL_AT]).enumerate() {
+            maps[states + (cell * STATE_WORDS) as usize + a] = v.to_bits();
+        }
+        if x < 3 && y < 3 {
+            let at = states + (cell * STATE_WORDS) as usize + if smoothed { 6 } else { 4 };
+            maps[at] = probes[(x + y * 3) as usize][0].to_bits();
+            maps[at + 1] = probes[(x + y * 3) as usize][1].to_bits();
+        }
+    }
+    module.bind("probeMaps", maps);
+    module.bind("records", vec![0; (2 * PROBES * 4) as usize]);
+    let words: Vec<u32> = [0, CELLS + 1, 1, 1]
+        .into_iter()
+        .chain(bits(&position([24, 24], WALL_AT)))
+        .chain(bits(&INTO_THE_ROOM))
+        .chain([WALL_AT.to_bits(), u32::from(smoothed)])
+        .collect();
+    floats(&mut module, "giChangeAround", &words)[0]
+}
+
+#[test]
+fn probes_tell_a_lamp_that_went_out_from_their_own_noise() {
+    const NOISE: [f32; 9] = [0.7, 1.3, 1.0, 1.2, 0.8, 1.25, 0.75, 1.1, 0.9];
+    assert_eq!(changed(NOISE.map(|n| [n, 1.0]), false), 0.0);
+    assert_eq!(changed(NOISE.map(|n| [n * 0.2, 1.0]), false), 1.0);
+    // probes the lamp stood beside and others far from it lose the same share of very different light
+    let lost = [5.0, 4.0, 3.0, 0.6, 0.5, 0.4, 0.4, 0.3, 0.3].map(|m| [m * 0.5, m]);
+    assert_eq!(changed(lost, false), 1.0);
+    // one of many lamps: in the smoothed sums
+    let less = NOISE.map(|n| [0.9 + (n - 1.0) * 0.1, 1.0]);
+    assert_eq!(changed(less, false), 0.0);
+    assert!(changed(less, true) > 0.3);
+    // one probe whose rays found the lamp, eight that did as they remembered
+    let mut one = [[1.0, 1.0]; 9];
+    one[4] = [3.0, 1.0];
+    assert_eq!(changed(one, false), 0.0);
 }

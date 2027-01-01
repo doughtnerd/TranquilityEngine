@@ -8,10 +8,10 @@
  * - **Traced reflections** (`reflectionDenoise.ts`' `reflectionBilateral`): by how new the history is or how noisy the
  *   neighbourhood, with a luminance edge stop. Every frame.
  * - **The gather's diffuse** (`diffuseBilateral`, here): by how new the history is alone (`giFreshAmount` of the frames
- *   since the pixel's surface came into view, `gatherHistory.ts`' state): whole on a history's first frame, a third less each frame,
- *   none from `GI_BILATERAL_FRAMES` on. That is the reflections' fade, and the many-lights pass calls a history
- *   under 4 frames young too (`manyLights/denoise.ts`), so a cut settles on the same frame in all three. Depth and
- *   normal edges only: the diffuse holds no albedo, and its light changes over a probe cell, not a pixel, so a
+ *   since the pixel's surface came into view, `gatherHistory.ts`' state): whole on a history's first frame, a third less
+ *   each frame, none from `GI_BILATERAL_FRAMES` on. That is the reflections' fade, and the many-lights pass calls a
+ *   history under 4 frames young too (`manyLights/denoise.ts`), so a cut settles on the same frame in all three. Depth
+ *   and normal edges only: the diffuse holds no albedo, and its light changes over a probe cell, not a pixel, so a
  *   luminance stop would only keep the noise it is there to remove (the gather's per-pixel lookup jitter,
  *   `gather.ts`). A pixel whose history was rejected on a frame the pass runs (a disocclusion) is as new as one after
  *   a cut.

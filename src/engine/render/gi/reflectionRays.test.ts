@@ -11,10 +11,11 @@ const f = <T extends (...a: never[]) => unknown>(name: string) => rules.fn(name)
 const traces = f<(roughness: number, max: number, sky: boolean, planar: boolean) => boolean>("giReflectionTraces");
 const quarter = f<(x: number, y: number, frame: number) => boolean>("giQuarterTraces");
 const sample = f<(ve: number[], alpha: number, u1: number, u2: number) => number[]>("giSampleVndf");
-const vndfPdf = f<(ve: number[], h: number[], alpha: number) => number>("giVndfPdf");
+const lobePdf = f<(alpha: number, nv: number, nh: number) => number>("giLobePdf");
 const ggxD = f<(alpha: number, nh: number) => number>("giGgxD");
 const basis = f<(n: number[]) => number[] | number[][]>("giBasis");
-const reuse = f<(alpha: number, nh: number, pdf: number, gap: number, normalCos: number) => number>("giReuseWeight");
+const likeness = f<(depthGap: number, normalCos: number) => number>("giLikeness");
+const share = f<(ownPdf: number, likeness: number, allPdfs: number) => number>("giReuseShare");
 
 const dot = (a: number[], b: number[]) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
 const norm = (a: number[]) => Math.hypot(a[0]!, a[1]!, a[2]!);
@@ -75,7 +76,7 @@ describe("traced reflections' rules (ADR 0784 §7)", () => {
         const hv = [l[0]! + ve[0]!, l[1]! + ve[1]!, l[2]! + ve[2]!];
         const h = hv.map((x) => x / norm(hv));
         const dOmega = (1 / steps) * ((2 * Math.PI) / steps);
-        expected[Math.min(bins - 1, Math.floor(cosT * bins))] += vndfPdf(ve, h, alpha) * dOmega;
+        expected[Math.min(bins - 1, Math.floor(cosT * bins))] += lobePdf(alpha, ve[2]!, h[2]!) * dOmega;
       }
     for (let k = 2; k < bins; k++) expect(counts[k]! / total).toBeCloseTo(expected[k]!, 1);
   });
@@ -102,13 +103,21 @@ describe("traced reflections' rules (ADR 0784 §7)", () => {
     }
   });
 
-  it("weighs a neighbour's ray by this pixel's lobe over the ray's pdf, and not at all across an edge or without a ray (T45)", () => {
+  it("weighs a ray by this pixel's lobe over all the lobes that could have sent it, this pixel's among them at no more than one, and not at all across an edge (T45, K114)", () => {
     const alpha = 0.04;
-    expect(reuse(alpha, 1, 2, 0, 1)).toBeCloseTo(ggxD(alpha, 1) / 2);
-    expect(reuse(alpha, 0.9, 2, 0, 1)).toBeLessThan(reuse(alpha, 1, 2, 0, 1));
-    expect(reuse(alpha, 1, 0, 0, 1)).toBe(0);
-    expect(reuse(alpha, 1, 2, 0.1, 1)).toBe(0); // 10 % deeper: another surface
-    expect(reuse(alpha, 1, 2, 0, 0.5)).toBe(0); // another facing
+    expect(likeness(0, 1)).toBeCloseTo(1, 9);
+    expect(likeness(0.1, 1)).toBe(0); // 10 % deeper: another surface
+    expect(likeness(0, 0.5)).toBe(0); // another facing
+    // A ray from the tail of its own pixel's lobe into the middle of this one's: over its own pdf it would weigh
+    // thousands of times one from the middle.
+    const middle = lobePdf(alpha, 0.8, 1), tail = lobePdf(alpha, 0.8, 0.9);
+    expect(middle / tail).toBeGreaterThan(1000);
+    expect(share(middle, 1, middle + tail)).toBeGreaterThan(0.99);
+    expect(share(middle, 1, middle + tail)).toBeLessThan(1 + 1e-9);
+    expect(share(tail, 1, middle + tail)).toBeLessThan(0.001);
+    expect(share(middle, 0, middle + tail)).toBe(0);
+    expect(share(middle, 1, 9 * middle)).toBeCloseTo(1 / 9, 6); // nine alike share it
+    expect(share(0, 1, 0)).toBe(0);
   });
 
   it("translates to GLSL and WGSL", () => {

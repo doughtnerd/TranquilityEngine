@@ -28,15 +28,15 @@ export const GI_TEXEL_MEMORY = 16;
 /** Rays the memory of the nearest probe counts for, where the cell's own last probe was on another surface. */
 export const GI_BORROWED_MEMORY = 4;
 /** Rays from which a texel's light counts as known. */
-export const GI_KNOWN_RAYS = 8;
+const GI_KNOWN_RAYS = 8;
 /** The share of its brightest neighbour's light a texel is guided by at least. */
-export const GI_GUIDE_AROUND = 0.25;
+const GI_GUIDE_AROUND = 0.25;
 /** This frame's share of the smoothed sums a slow change is found in. */
-export const GI_CHANGE_SMOOTHING = 0.125;
+const GI_CHANGE_SMOOTHING = 0.125;
 /** How far a single probe's sums lie apart by chance, as a share of its light: what a lone probe's noise is taken as. */
-export const GI_PROBE_NOISE = 0.3;
+const GI_PROBE_NOISE = 0.3;
 /** Standard errors of the probes' mean that are chance. */
-export const GI_CHANGE_ERRORS = 1.75;
+const GI_CHANGE_ERRORS = 1.75;
 
 export const PROBE_MEMORY_RULES: ShaderSource = shaderSource(/* KSL */ `
 CONST(KF, GI_TEXEL_MEMORY) = ${fl(GI_TEXEL_MEMORY)};

@@ -9,8 +9,8 @@
  *   Techniques for Monte Carlo Rendering", SIGGRAPH 1995), each by how alike its surface is to this pixel's
  *   (`giLikeness`). Over the ray's own pdf alone, a ray from the tail of its lobe (a pdf near 0) that landed in the
  *   middle of this pixel's outweighed all the others together: one ray was the light of all the 5 × 5 pixels around it,
- *   the bright squares of a mirror ball (K114). No share is over 1 now, and nothing is cut off a bright ray, so a lamp's
- *   reflection keeps its light.
+ *   the bright squares of a mirror ball (K114). A share is at most 1 now where this pixel traced too, and the frame
+ *   counts as one at most where it did not. Nothing is cut off a bright ray, so a lamp's reflection keeps its light.
  * - **Coverage**: the shares sum to 1 on average, and in one frame to how well its rays cover the pixel's lobe: near 0
  *   for a near mirror on the three frames in four its own ray rests, whose neighbours' rays all look past it. The light is
  *   the shares' mean and the sum, at most 1, goes along (`giPackHit`): the history counts the frame for that much.
