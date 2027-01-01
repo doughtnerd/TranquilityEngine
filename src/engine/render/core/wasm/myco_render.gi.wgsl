@@ -1950,6 +1950,18 @@ fn giIrradianceLookup(oct: vec2f, size: f32) -> vec4f {
 fn giGatherJitter(pixel: u32, frame: u32, cellPixels: f32) -> vec2f {
   return (vec2f(giHash(pixel * 2654435761u + frame), giHash(pixel * 2246822519u + frame + 7u)) - vec2f(0.5, 0.5)) * (cellPixels * 0.5);
 }
+fn mirrorCurvature(normalStep: vec3f, positionStep: vec3f) -> f32 {
+  return dot(normalStep, positionStep) / max(dot(positionStep, positionStep), 1e-12);
+}
+fn mirrorImageDistance(distance: f32, curvature: f32, cosine: f32) -> f32 {
+  return distance / (1.0 + 2.0 * distance * max(curvature, 0.0) / max(cosine, 0.1));
+}
+fn mirrorDepthRatio(here: f32, there: f32) -> f32 {
+  if (here * there <= 0.0) {
+    return 1.0;
+  }
+  return clamp(here / there, 0.5, 2.0);
+}
 const GI_HISTORY_DEPTH_TOLERANCE: f32 = 0.05;
 const GI_WORLD_PROBE_SAMPLE: f32 = 0.1;
 fn giHistoryStands(expected: f32, kept: f32) -> bool {
@@ -1982,12 +1994,6 @@ fn giClampDistance(history: vec3f, clamped: vec3f, reach: vec3f) -> f32 {
 fn giReflectionFrames(frames: f32, maxFrames: f32, coverage: f32, distance: f32) -> f32 {
   var most: f32 = 1.0 + (maxFrames - 1.0) * (1.0 - clamp(distance, 0.0, 1.0));
   return max(min(frames + coverage, most), max(coverage, 1e-3));
-}
-fn giCurvature(normalStep: vec3f, positionStep: vec3f) -> f32 {
-  return dot(normalStep, positionStep) / max(dot(positionStep, positionStep), 1e-12);
-}
-fn giImageDistance(distance: f32, curvature: f32, cosine: f32) -> f32 {
-  return distance / (1.0 + 2.0 * distance * max(curvature, 0.0) / max(cosine, 0.1));
 }
 fn giNoiseStep(noise: f32, mean: vec3f, history: vec3f, share: f32) -> f32 {
   var d: vec3f = mean - giToYCoCg(history);
@@ -3056,7 +3062,7 @@ fn giBulge(px: vec2i, depth: f32, world: vec3f, normal: vec3f, way: vec2f) -> f3
     points[k] = giToWorld(giPixelPosition(vec2f(q), d));
     normals[k] = giNormalToWorld(textureLoad(normalTex, giImageTexel(q), 0).xyz);
   }
-  return giCurvature(normals[1] - normals[0], points[1] - points[0]);
+  return mirrorCurvature(normals[1] - normals[0], points[1] - points[0]);
 }
 fn giSpecularAt(prev: vec2f, expected: f32, other: vec3f) -> vec3f {
   let at = prev - vec2f(0.5);
@@ -3083,15 +3089,14 @@ fn giReflectedBefore(px: vec2i, depth: f32, world: vec3f, prev: vec2f, before: f
   }
   let normal = giNormalToWorld(textureLoad(normalTex, giImageTexel(px), 0).xyz);
   let bulge = giBulge(px, depth, world, normal, flat.xy - prev);
-  let image = giPreviousPixel(world + ray * giImageDistance(distance, bulge, -dot(ray, normal)));
+  let image = giPreviousPixel(world + ray * mirrorImageDistance(distance, bulge, -dot(ray, normal)));
   if (image.z <= 0.5) {
     return other;
   }
   let viewNormal = textureLoad(normalTex, giImageTexel(px), 0).xyz;
   let here = dot(viewNormal, giPixelPosition(vec2f(px), 1.0));
   let there = dot(viewNormal, giPixelPosition(vec2f(px) + image.xy - prev, 1.0));
-  let steeper = select(1.0, clamp(here / there, 0.5, 2.0), here * there > 0.0);
-  return giSpecularAt(image.xy, before * steeper, other);
+  return giSpecularAt(image.xy, before * mirrorDepthRatio(here, there), other);
 }
 struct GiReflection {
   light: vec3f,

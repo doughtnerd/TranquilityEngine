@@ -1830,6 +1830,53 @@ fn mlShadowRatio(shadowed: f32, unshadowed: f32) -> f32 {
   }
   return clamp(shadowed / unshadowed, 0.0, 1.0);
 }
+struct MlRaw {
+  diffuse: vec3f,
+  specular: vec3f,
+  ratio: f32,
+  confidence: f32,
+  distance: f32,
+}
+struct MlKept {
+  diffuse: vec3f,
+  specular: vec3f,
+  ratio: f32,
+  frames: f32,
+  specularFrames: f32,
+}
+fn mlPackColours(diffuse: vec3f, specular: vec3f, last: u32) -> vec4u {
+  let d = min(diffuse, vec3f(65000.0));
+  let s = min(specular, vec3f(65000.0));
+  return vec4u(pack2x16float(d.xy), pack2x16float(vec2f(d.z, s.x)), pack2x16float(s.yz), last);
+}
+fn mlDiffuseOf(v: vec4u) -> vec3f {
+  return vec3f(unpack2x16float(v.x), unpack2x16float(v.y).x);
+}
+fn mlSpecularOf(v: vec4u) -> vec3f {
+  return vec3f(unpack2x16float(v.y).y, unpack2x16float(v.z));
+}
+fn mlPackRaw(r: MlRaw) -> vec4u {
+  let ratio = u32(round(clamp(r.ratio, 0.0, 1.0) * 255.0));
+  var confidence = 255u;
+  if (r.confidence >= 0.0) {
+    confidence = u32(round(min(r.confidence, 1.0) * 240.0));
+  }
+  let distance = pack2x16float(vec2f(min(r.distance, 65000.0), 0.0)) & 0xffffu;
+  return mlPackColours(r.diffuse, r.specular, distance | (ratio << 16u) | (confidence << 24u));
+}
+fn mlUnpackRaw(v: vec4u) -> MlRaw {
+  let held = v.w >> 24u;
+  let confidence = select(f32(held) / 240.0, -1.0, held == 255u);
+  return MlRaw(mlDiffuseOf(v), mlSpecularOf(v), f32((v.w >> 16u) & 0xffu) / 255.0, confidence, unpack2x16float(v.w & 0xffffu).x);
+}
+fn mlPackKept(k: MlKept) -> vec4u {
+  let frames = u32(round(clamp(k.frames, 0.0, 36.0) * 7.0));
+  let specularFrames = u32(round(clamp(k.specularFrames, 0.0, 36.0) * 7.0));
+  return mlPackColours(k.diffuse, k.specular, (pack2x16float(vec2f(k.ratio, 0.0)) & 0xffffu) | (frames << 16u) | (specularFrames << 24u));
+}
+fn mlUnpackKept(v: vec4u) -> MlKept {
+  return MlKept(mlDiffuseOf(v), mlSpecularOf(v), unpack2x16float(v.w & 0xffffu).x, f32((v.w >> 16u) & 0xffu) / 7.0, f32(v.w >> 24u) / 7.0);
+}
 @group(0) @binding(2) var<storage, read> samples: array<MlSample>;
 @group(0) @binding(3) var<storage, read_write> raw: array<vec4u>;
 @group(0) @binding(6) var reflectivityTex: texture_2d<f32>;
@@ -1874,7 +1921,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let px = vec2u(i % w, i / w);
   let s = mlSurfaceAt(px);
   if (s.sky) {
-    raw[i] = vec4u(0u, 0u, 0u, pack2x16float(vec2f(1.0, 1.0)));
+    raw[i] = mlPackRaw(MlRaw(vec3f(0.0), vec3f(0.0), 1.0, 1.0, 0.0));
     return;
   }
   var cell = vec2i(px);
@@ -1894,7 +1941,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     cell = base + vec2i(i32(o % 2u), i32(o / 2u));
   }
   if (!found) {
-    raw[i] = vec4u(0u, 0u, 0u, pack2x16float(vec2f(1.0, -1.0)));
+    raw[i] = mlPackRaw(MlRaw(vec3f(0.0), vec3f(0.0), 1.0, -1.0, 0.0));
     return;
   }
   let n = min(params.samples, 4u);
@@ -1907,6 +1954,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   var specular = vec3f(0.0);
   var shadowed = 0.0;
   var unshadowed = 0.0;
+  var shine = 0.0;
+  var reach = 0.0;
   var picked = 0u;
   var listed = 0u;
   for (var k = 0u; k < n; k = k + 1u) {
@@ -1964,15 +2013,32 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
       diffuse = diffuse + d;
       specular = specular + sp;
       shadowed = shadowed + lum;
+      let part = mlLuminance(sp);
+      shine = shine + part;
+      reach = reach + part * length(mlLightPosition(light) - s.position);
     }
   }
   var confidence = 1.0;
   if (picked > 0u) {
     confidence = f32(listed) / f32(picked);
   }
-  diffuse = half3(diffuse);
-  specular = half3(specular);
-  raw[i] = vec4u(pack2x16float(diffuse.rg), pack2x16float(vec2f(diffuse.b, specular.r)), pack2x16float(specular.gb), pack2x16float(vec2f(mlShadowRatio(shadowed, unshadowed), confidence)));
+  var distance = 0.0;
+  if (shine > 0.0) {
+    distance = reach / shine;
+  }
+  raw[i] = mlPackRaw(MlRaw(half3(diffuse), half3(specular), mlShadowRatio(shadowed, unshadowed), confidence, distance));
+}
+fn mirrorCurvature(normalStep: vec3f, positionStep: vec3f) -> f32 {
+  return dot(normalStep, positionStep) / max(dot(positionStep, positionStep), 1e-12);
+}
+fn mirrorImageDistance(distance: f32, curvature: f32, cosine: f32) -> f32 {
+  return distance / (1.0 + 2.0 * distance * max(curvature, 0.0) / max(cosine, 0.1));
+}
+fn mirrorDepthRatio(here: f32, there: f32) -> f32 {
+  if (here * there <= 0.0) {
+    return 1.0;
+  }
+  return clamp(here / there, 0.5, 2.0);
 }
 const ML_MAX_HISTORY: f32 = 32.0;
 const ML_MIN_HISTORY: f32 = 8.0;
@@ -1981,6 +2047,7 @@ const ML_NOISE_REACH: f32 = 5.4;
 const ML_SHARE_VARIANCE: f32 = 0.2;
 const ML_HALF_ROUNDING: f32 = 0.002;
 const ML_FARTHEST: f32 = 65000.0;
+const ML_STILL: f32 = 0.01;
 fn mlToYCoCg(c: vec3f) -> vec3f {
   return vec3f(c.x * 0.25 + c.y * 0.5 + c.z * 0.25, c.x * 0.5 - c.z * 0.5, c.x * -0.25 + c.y * 0.5 - c.z * 0.25);
 }
@@ -2032,6 +2099,29 @@ fn mlHistoryLength(previous: f32, confidence: f32, valid: bool, distance: f32) -
   var most: f32 = ML_MIN_HISTORY + (ML_MAX_HISTORY - ML_MIN_HISTORY) * clamp(confidence, 0.0, 1.0);
   var unchanged: f32 = ML_CHANGED_HISTORY + (ML_MAX_HISTORY - ML_CHANGED_HISTORY) * (1.0 - clamp(distance, 0.0, 1.0));
   return clamp(previous + 1.0, 1.0, min(most, unchanged));
+}
+fn mlImageShare(roughness: f32) -> f32 {
+  var alpha: f32 = roughness * roughness;
+  var gloss: f32 = clamp(1.0 - alpha, 0.0, 1.0);
+  return gloss * (sqrt(gloss) + alpha);
+}
+fn mlHighlightOffset(apart: vec2f, moved: vec2f, ride: f32, share: f32) -> vec2f {
+  var offset: vec2f = (apart - moved * (1.0 - ride)) * share;
+  if (length(offset) < ML_STILL) {
+    return vec2f(0.0, 0.0);
+  }
+  return offset;
+}
+fn mlHighlightRadius(roughness: f32, image: f32, away: f32, pixel: f32) -> f32 {
+  var alpha: f32 = roughness * roughness + 0.0005;
+  return 2.0 * alpha * image / ((image + away) * pixel);
+}
+fn mlReadBlur(at: vec2f) -> f32 {
+  var f: vec2f = at - floor(at);
+  return f.x * (1.0 - f.x) + f.y * (1.0 - f.y);
+}
+fn mlSharpFrames(blur: f32, radius: f32) -> f32 {
+  return min(1.0 + radius * radius * 0.25 / max(blur, 1e-6), ML_MAX_HISTORY);
 }
 fn mlNoiseStep(noise: f32, sigma: vec3f, history: vec3f, current: vec3f, alpha: f32) -> f32 {
   if (alpha >= 1.0) {
@@ -2122,24 +2212,6 @@ fn mlSpatialWeight(depth: f32, otherDepth: f32, normal: vec3f, otherNormal: vec3
 @group(0) @binding(12) var specularOut: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(13) var<storage, read> changes: array<MlLight>;
 const ML_TAPS = 8u;
-struct MlLighting {
-  diffuse: vec3f,
-  specular: vec3f,
-  ratio: f32,
-  extra: f32,
-}
-fn unpackLighting(v: vec4u) -> MlLighting {
-  let a = unpack2x16float(v.x);
-  let b = unpack2x16float(v.y);
-  let c = unpack2x16float(v.z);
-  let d = unpack2x16float(v.w);
-  return MlLighting(vec3f(a, b.x), vec3f(b.y, c), d.x, d.y);
-}
-fn packLighting(l: MlLighting) -> vec4u {
-  let d = min(l.diffuse, vec3f(65000.0));
-  let s = min(l.specular, vec3f(65000.0));
-  return vec4u(pack2x16float(d.xy), pack2x16float(vec2f(d.z, s.x)), pack2x16float(s.yz), pack2x16float(vec2f(l.ratio, l.extra)));
-}
 struct MlGeometry {
   depth: f32,
   diffuseNoise: f32,
@@ -2208,6 +2280,117 @@ fn changeAt(s: MlSurface, env: vec3f) -> MlChange {
   }
   return c;
 }
+struct MlBefore {
+  light: MlKept,
+  diffuseNoise: f32,
+  specularNoise: f32,
+  valid: bool,
+}
+fn historyAt(at: vec2f, expected: f32, nw: vec3f) -> MlBefore {
+  let base = floor(at);
+  let fr = at - base;
+  let pw = u32(params.previousSize.x);
+  let ph = u32(params.previousSize.y);
+  var h = MlBefore(MlKept(vec3f(0.0), vec3f(0.0), 0.0, 0.0, 0.0), 0.0, 0.0, false);
+  var total = 0.0;
+  for (var t = 0u; t < 4u; t = t + 1u) {
+    let q = vec2i(base) + vec2i(i32(t % 2u), i32(t / 2u));
+    if (q.x < 0 || q.y < 0 || q.x >= i32(pw) || q.y >= i32(ph)) {
+      continue;
+    }
+    let k = u32(q.y) * pw + u32(q.x);
+    let g = unpackGeometry(geometryIn[k]);
+    if (!mlHistoryTapValid(expected, g.depth, nw, g.normal)) {
+      continue;
+    }
+    var b = fr.x;
+    if (t % 2u == 0u) {
+      b = 1.0 - fr.x;
+    }
+    if (t / 2u == 0u) {
+      b = b * (1.0 - fr.y);
+    } else {
+      b = b * fr.y;
+    }
+    let l = mlUnpackKept(historyIn[k]);
+    h.light.diffuse = h.light.diffuse + l.diffuse * b;
+    h.light.specular = h.light.specular + l.specular * b;
+    h.light.ratio = h.light.ratio + l.ratio * b;
+    h.light.frames = h.light.frames + l.frames * b;
+    h.light.specularFrames = h.light.specularFrames + l.specularFrames * b;
+    h.diffuseNoise = h.diffuseNoise + g.diffuseNoise * b;
+    h.specularNoise = h.specularNoise + g.specularNoise * b;
+    total = total + b;
+  }
+  h.valid = total > 0.01;
+  if (h.valid) {
+    let inverse = 1.0 / total;
+    h.light.diffuse = h.light.diffuse * inverse;
+    h.light.specular = h.light.specular * inverse;
+    h.light.ratio = h.light.ratio * inverse;
+    h.light.frames = h.light.frames * inverse;
+    h.light.specularFrames = h.light.specularFrames * inverse;
+    h.diffuseNoise = h.diffuseNoise * inverse;
+    h.specularNoise = h.specularNoise * inverse;
+  }
+  return h;
+}
+fn clipBefore(p: vec3f) -> vec4f {
+  return params.previousClip * (params.inverseView * vec4f(p, 1.0));
+}
+fn bulgeAt(px: vec2u, s: MlSurface, way: vec2f) -> f32 {
+  var along = vec2i(2, 0);
+  if (length(way) >= ML_STILL) {
+    along = vec2i(round(normalize(way) * 2.0));
+  }
+  var points = array<vec3f, 2>(s.position, s.position);
+  var normals = array<vec3f, 2>(s.normal, s.normal);
+  for (var k = 0; k < 2; k = k + 1) {
+    let q = vec2i(px) + along * (k * 2 - 1);
+    if (q.x < 0 || q.y < 0 || q.x >= i32(params.size.x) || q.y >= i32(params.size.y)) {
+      continue;
+    }
+    if (!sameSurface(q, s)) {
+      continue;
+    }
+    let o = mlSurfaceAt(vec2u(q));
+    points[k] = o.position;
+    normals[k] = o.normal;
+  }
+  return mirrorCurvature(normals[1] - normals[0], points[1] - points[0]);
+}
+struct MlHighlight {
+  at: vec2f,
+  depth: f32,
+  most: f32,
+}
+fn highlightBefore(px: vec2u, s: MlSurface, at: vec2f, clip: vec4f, distance: f32) -> MlHighlight {
+  var out = MlHighlight(at, clip.w, ML_MAX_HISTORY);
+  let middle = vec2f(0.5) - params.jitter;
+  let flat = clipBefore(s.position - s.view * distance);
+  if (clip.w <= 1e-6 || flat.w <= 1e-6) {
+    return out;
+  }
+  let way = mlPreviousPixel(flat, params.size).xy - at - middle;
+  if (length(way) < ML_STILL && mlReadBlur(at) < ML_STILL * ML_STILL) {
+    return out;
+  }
+  let image = mirrorImageDistance(distance, bulgeAt(px, s, way), dot(s.normal, s.view));
+  let there = clipBefore(s.position - s.view * image);
+  if (there.w <= 1e-6) {
+    return out;
+  }
+  let own = mlPreviousPixel(clip, params.size).xy;
+  let ride = (1.0 - image / distance) * clip.w / there.w;
+  let offset = mlHighlightOffset(mlPreviousPixel(there, params.size).xy - own, at + middle - own, ride, mlImageShare(s.roughness));
+  let ray = vec2f(px) + middle;
+  let here = dot(s.normal, mlViewRay(ray.x, ray.y, params.size, params.projectX, params.projectY));
+  let beside = dot(s.normal, mlViewRay(ray.x + offset.x, ray.y + offset.y, params.size, params.projectX, params.projectY));
+  out.at = at + offset;
+  out.depth = min(clip.w * mirrorDepthRatio(here, beside), ML_FARTHEST);
+  out.most = mlSharpFrames(mlReadBlur(out.at), mlHighlightRadius(s.roughness, image, length(s.position), 2.0 * abs(params.projectY) / params.size.y));
+  return out;
+}
 @compute @workgroup_size(64)
 fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
   let i = gid.x + gid.y * groups.x * 64u;
@@ -2224,21 +2407,23 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
     return;
   }
   let env = envOf(s);
-  var current = unpackLighting(raw[i]);
+  var current = mlUnpackRaw(raw[i]);
   current.specular = current.specular / env;
   var m1d = vec3f(0.0);
   var m2d = vec3f(0.0);
   var m1s = vec3f(0.0);
   var m2s = vec3f(0.0);
   var count = 0.0;
+  var shine = 0.0;
+  var reach = 0.0;
   for (var dy = -2; dy <= 2; dy = dy + 1) {
     for (var dx = (dy & 1) - 2; dx <= 2; dx = dx + 2) {
       let q = vec2i(px) + vec2i(dx, dy);
       if (q.x < 0 || q.y < 0 || q.x >= i32(w) || q.y >= i32(h)) {
         continue;
       }
-      let l = unpackLighting(raw[u32(q.y) * w + u32(q.x)]);
-      if (l.extra < 0.0 || !sameSurface(q, s)) {
+      let l = mlUnpackRaw(raw[u32(q.y) * w + u32(q.x)]);
+      if (l.confidence < 0.0 || !sameSurface(q, s)) {
         continue;
       }
       let d = mlToYCoCg(l.diffuse);
@@ -2248,6 +2433,9 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
       m1s = m1s + sp;
       m2s = m2s + sp * sp;
       count = count + 1.0;
+      let part = mlLuminance(l.specular);
+      shine = shine + part;
+      reach = reach + part * l.distance;
     }
   }
   let inv = 1.0 / max(count, 1.0);
@@ -2256,62 +2444,37 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   let sigmaD = sqrt(max(m2d * inv - meanD * meanD, vec3f(0.0)));
   let sigmaS = sqrt(max(m2s * inv - meanS * meanS, vec3f(0.0)));
   let nw = worldNormal(s.normal);
-  let clip = params.previousClip * (params.inverseView * vec4f(s.position, 1.0));
+  let clip = clipBefore(s.position);
   let expected = min(clip.w, ML_FARTHEST);
   let velocity = textureLoad(velocityTex, vec2i(px) + params.origin, 0).xy;
   let at = vec2f(px) + velocity * vec2f(1.0, sign(params.projectY)) * params.size;
-  let base = floor(at);
-  let fr = at - base;
-  let pw = u32(params.previousSize.x);
-  let ph = u32(params.previousSize.y);
-  var history = MlLighting(vec3f(0.0), vec3f(0.0), 0.0, 0.0);
-  var diffuseNoise = 0.0;
-  var specularNoise = 0.0;
-  var total = 0.0;
+  var before = MlBefore(MlKept(vec3f(0.0), vec3f(0.0), 0.0, 0.0, 0.0), 0.0, 0.0, false);
   if ((params.flags & ML_VIEW_CUT) == 0u) {
-    for (var t = 0u; t < 4u; t = t + 1u) {
-      let q = vec2i(base) + vec2i(i32(t % 2u), i32(t / 2u));
-      if (q.x < 0 || q.y < 0 || q.x >= i32(pw) || q.y >= i32(ph)) {
-        continue;
-      }
-      let k = u32(q.y) * pw + u32(q.x);
-      let g = unpackGeometry(geometryIn[k]);
-      if (!mlHistoryTapValid(expected, g.depth, nw, g.normal)) {
-        continue;
-      }
-      var b = fr.x;
-      if (t % 2u == 0u) {
-        b = 1.0 - fr.x;
-      }
-      if (t / 2u == 0u) {
-        b = b * (1.0 - fr.y);
-      } else {
-        b = b * fr.y;
-      }
-      let l = unpackLighting(historyIn[k]);
-      history.diffuse = history.diffuse + l.diffuse * b;
-      history.specular = history.specular + l.specular * b;
-      history.ratio = history.ratio + l.ratio * b;
-      history.extra = history.extra + l.extra * b;
-      diffuseNoise = diffuseNoise + g.diffuseNoise * b;
-      specularNoise = specularNoise + g.specularNoise * b;
-      total = total + b;
-    }
+    before = historyAt(at, expected, nw);
   }
-  let valid = total > 0.01;
-  if (valid) {
-    let inverse = 1.0 / total;
-    history.diffuse = history.diffuse * inverse;
-    history.specular = history.specular * inverse;
-    history.ratio = history.ratio * inverse;
-    history.extra = history.extra * inverse;
-    diffuseNoise = diffuseNoise * inverse;
-    specularNoise = specularNoise * inverse;
-  } else {
+  let valid = before.valid;
+  if (!valid) {
     atomicAdd(&counters.historyResets, 1u);
   }
-  var heldD = history.extra;
-  var heldS = history.extra;
+  var history = before.light;
+  var diffuseNoise = before.diffuseNoise;
+  var specularNoise = before.specularNoise;
+  let shorter = history.specularFrames < history.frames;
+  var most = ML_MAX_HISTORY;
+  if (valid && shine > 0.0) {
+    let was = highlightBefore(px, s, at, clip, reach / shine);
+    most = was.most;
+    if (was.at.x != at.x || was.at.y != at.y) {
+      let there = historyAt(was.at, was.depth, nw);
+      if (there.valid) {
+        history.specular = there.light.specular;
+        history.specularFrames = there.light.specularFrames;
+        specularNoise = there.specularNoise;
+      }
+    }
+  }
+  var heldD = history.frames;
+  var heldS = history.specularFrames;
   var unseenD = 0.0;
   var unseenS = 0.0;
   if (valid && params.gone + params.came > 0u) {
@@ -2334,30 +2497,33 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
     unseenS = max(mlLuminance(sp) - mlLuminance(history.specular), 0.0);
     history.diffuse = d;
     history.specular = sp;
-    history.extra = max(heldD, heldS);
+    history.frames = max(heldD, heldS);
+    history.specularFrames = select(history.frames, heldS, shorter);
   }
-  var out = current;
-  if (current.extra < 0.0) {
+  var out = MlKept(vec3f(0.0), vec3f(0.0), 1.0, 0.0, 0.0);
+  if (current.confidence < 0.0) {
     if (valid) {
       out = history;
-    } else {
-      out = MlLighting(vec3f(0.0), vec3f(0.0), 1.0, 0.0);
     }
   } else {
-    let gamma = 1.0 + current.extra;
+    let gamma = 1.0 + current.confidence;
     let extentD = mlClampExtent(meanD, sigmaD, gamma, diffuseNoise + unseenD, count);
     let extentS = mlClampExtent(meanS, sigmaS, gamma, specularNoise + unseenS, count);
     let hd = mlClampHistory(history.diffuse, meanD, extentD);
     let hs = mlClampHistory(history.specular, meanS, extentS);
-    let lengthD = mlHistoryLength(heldD, current.extra, valid, mlClampDistance(history.diffuse, meanD, extentD));
-    let lengthS = mlHistoryLength(heldS, current.extra, valid, mlClampDistance(history.specular, meanS, extentS));
+    let lengthD = mlHistoryLength(heldD, current.confidence, valid, mlClampDistance(history.diffuse, meanD, extentD));
+    let lengthS = min(mlHistoryLength(heldS, current.confidence, valid, mlClampDistance(history.specular, meanS, extentS)), most);
     let alphaD = 1.0 / lengthD;
     let alphaS = 1.0 / lengthS;
     diffuseNoise = mlNoiseStep(diffuseNoise, sigmaD, hd, current.diffuse, alphaD);
     specularNoise = mlNoiseStep(specularNoise, sigmaS, hs, current.specular, alphaS);
-    out = MlLighting(mix(hd, current.diffuse, alphaD), mix(hs, current.specular, alphaS), mix(history.ratio, current.ratio, alphaD), max(lengthD, lengthS));
+    let longer = max(lengthD, lengthS);
+    out = MlKept(mix(hd, current.diffuse, alphaD), mix(hs, current.specular, alphaS), mix(history.ratio, current.ratio, alphaD), longer, longer);
+    if (shorter || most < longer) {
+      out.specularFrames = lengthS;
+    }
   }
-  historyOut[i] = packLighting(out);
+  historyOut[i] = mlPackKept(out);
   geometryOut[i] = packGeometry(MlGeometry(s.depth, diffuseNoise, specularNoise, nw));
 }
 @compute @workgroup_size(64)
@@ -2375,7 +2541,7 @@ fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) g
     textureStore(specularOut, vec2i(px), vec4f(0.0, 0.0, 0.0, 1.0));
     return;
   }
-  let centre = unpackLighting(historyOut[i]);
+  let centre = mlUnpackKept(historyOut[i]);
   let nw = worldNormal(s.normal);
   let lum = mlLuminance(centre.diffuse + centre.specular);
   var m1 = 0.0;
@@ -2387,7 +2553,7 @@ fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) g
       if (q.x < 0 || q.y < 0 || q.x >= i32(w) || q.y >= i32(h)) {
         continue;
       }
-      let l = unpackLighting(historyOut[u32(q.y) * w + u32(q.x)]);
+      let l = mlUnpackKept(historyOut[u32(q.y) * w + u32(q.x)]);
       let y = mlLuminance(l.diffuse + l.specular);
       m1 = m1 + y;
       m2 = m2 + y * y;
@@ -2397,10 +2563,10 @@ fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) g
   m1 = m1 / max(n, 1.0);
   let variance = max(m2 / max(n, 1.0) - m1 * m1, 0.0);
   var result = centre;
-  if (mlSpatialNeeded(centre.extra, variance / max(m1 * m1, 1e-8))) {
+  if (mlSpatialNeeded(centre.frames, variance / max(m1 * m1, 1e-8))) {
     let sigma = sqrt(variance);
     let angle = mlHashNumber(px.x, px.y, 11u, params.frame) * 6.28318530718;
-    let radius = mix(4.0, 1.5, clamp(centre.extra / 4.0, 0.0, 1.0)) * f32(max(params.sampleStride, 1u));
+    let radius = mix(4.0, 1.5, clamp(centre.frames / 4.0, 0.0, 1.0)) * f32(max(params.sampleStride, 1u));
     var sum = centre;
     var weight = 1.0;
     for (var t = 0u; t < ML_TAPS; t = t + 1u) {
@@ -2410,7 +2576,7 @@ fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) g
       }
       let k = u32(q.y) * w + u32(q.x);
       let g = unpackGeometry(geometryOut[k]);
-      let l = unpackLighting(historyOut[k]);
+      let l = mlUnpackKept(historyOut[k]);
       let wt = mlSpatialWeight(s.depth, g.depth, nw, g.normal, lum, mlLuminance(l.diffuse + l.specular), sigma);
       sum.diffuse = sum.diffuse + l.diffuse * wt;
       sum.specular = sum.specular + l.specular * wt;
@@ -3762,28 +3928,30 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
 @group(0) @binding(13) var<uniform> vsmTrace: MlVsmParams;
 fn mlVsmStored(m: u32, mip: i32, clip: vec4f) -> vec2f {
   let ndc = clip.xy / clip.w;
+  var stored = vec2f(0.0, 0.0);
   for (var k = mip; k < 8; k = k + 1) {
     let pages = vsmMipPages(k);
     let x = vsmNdcPage(ndc.x, pages);
     let y = vsmNdcPage(ndc.y, pages);
     let entry = vsmMaps[m].table + u32(vsmLocalEntry(k, x, y));
     let word = vsmPageTable[entry].staticPage;
-    if ((word & (VSM_ALLOCATED | VSM_VALID)) != (VSM_ALLOCATED | VSM_VALID)) {
-      continue;
+    if ((word & (VSM_ALLOCATED | VSM_VALID)) == (VSM_ALLOCATED | VSM_VALID)) {
+      let uv = (ndc * 0.5 + 0.5) * f32(pages) - vec2f(f32(x), f32(y));
+      let texel = clamp(vec2i(floor(vec2f(uv.x, 1.0 - uv.y) * 128.0)), vec2i(0), vec2i(127));
+      let c = vsmPageTable[entry].composite;
+      let composite = c != VSM_NO_PAGE && c < vsmLists[VSM_LIST_COMPOSE].count && vsmItems[vsmLists[VSM_LIST_COMPOSE].first + c].entry == entry;
+      if (composite) {
+        let origin = vec2i(i32(c % vsmTrace.compositeColumns), i32(c / vsmTrace.compositeColumns)) * 128;
+        stored = vec2f(textureLoad(vsmCompositePool, origin + texel, 0), 1.0);
+      } else {
+        let page = word & VSM_PAGE_MASK;
+        let origin = vec2i(i32(page % vsmTrace.staticColumns), i32(page / vsmTrace.staticColumns)) * 128;
+        stored = vec2f(textureLoad(vsmStaticPool, origin + texel, 0), 1.0);
+      }
+      break;
     }
-    let uv = (ndc * 0.5 + 0.5) * f32(pages) - vec2f(f32(x), f32(y));
-    let texel = clamp(vec2i(floor(vec2f(uv.x, 1.0 - uv.y) * 128.0)), vec2i(0), vec2i(127));
-    let c = vsmPageTable[entry].composite;
-    let composite = c != VSM_NO_PAGE && c < vsmLists[VSM_LIST_COMPOSE].count && vsmItems[vsmLists[VSM_LIST_COMPOSE].first + c].entry == entry;
-    if (composite) {
-      let origin = vec2i(i32(c % vsmTrace.compositeColumns), i32(c / vsmTrace.compositeColumns)) * 128;
-      return vec2f(textureLoad(vsmCompositePool, origin + texel, 0), 1.0);
-    }
-    let page = word & VSM_PAGE_MASK;
-    let origin = vec2i(i32(page % vsmTrace.staticColumns), i32(page / vsmTrace.staticColumns)) * 128;
-    return vec2f(textureLoad(vsmStaticPool, origin + texel, 0), 1.0);
   }
-  return vec2f(0.0, 0.0);
+  return stored;
 }
 fn traceVirtualShadow(light: u32, origin: vec3f, goal: vec3f) -> MlTrace {
   let row = lights[light];
@@ -3811,19 +3979,20 @@ fn traceVirtualShadow(light: u32, origin: vec3f, goal: vec3f) -> MlTrace {
   let dir = toGoal / distance;
   let jitter = mlVsmJitter(goal);
   let steps = max(vsmTrace.steps, 1u);
+  var blocked = 0.0;
   for (var s = 0u; s < steps; s = s + 1u) {
     let w = origin + dir * vsmRayStep(s, steps, jitter, reach.x, reach.y);
     let m = u32(vsmLocalMap(first, kind, w - row.position));
     let clip = vsmMaps[m].toLight * vec4f(w, 1.0);
-    if (!mlVsmInMap(clip)) {
-      continue;
-    }
-    let stored = mlVsmStored(m, mip, clip);
-    if (stored.y > 0.5 && vsmRayBlocked(clip.z / clip.w, stored.x)) {
-      return MlTrace(1.0, true);
+    if (mlVsmInMap(clip)) {
+      let stored = mlVsmStored(m, mip, clip);
+      if (stored.y > 0.5 && vsmRayBlocked(clip.z / clip.w, stored.x)) {
+        blocked = 1.0;
+        break;
+      }
     }
   }
-  return MlTrace(0.0, true);
+  return MlTrace(blocked, true);
 }
 @group(0) @binding(14) var fieldClipmap0: texture_3d<f32>;
 @group(0) @binding(15) var fieldClipmap1: texture_3d<f32>;
