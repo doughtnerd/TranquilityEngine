@@ -57,6 +57,7 @@ beforeEach(async () => {
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   tier = Graphics.quality;
   Graphics._apply("High");
+  Graphics.virtualShadows = false; // the cascades: the virtual maps have tests of their own
   const heights = new Uint16Array(N * N), splat = new Uint8Array(N * N * 4);
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {

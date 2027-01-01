@@ -26,7 +26,7 @@ describe("the core frame's 'cannot draw yet' warnings", () => {
 
   it("lists the retasked rows, each row naming its task", () => {
     const task = (key: string): string | undefined => CANNOT_DRAW.find((e) => e.key === key)?.task;
-    expect(["virtualShadows"].map(task)).toEqual(["D8b‴"]);
+    expect(["virtualShadows"].map(task)).toEqual([undefined]); // drawn (task D8b‴)
     expect(task("terrainLightmaps")).toBe("CM4");
     for (const entry of CANNOT_DRAW) expect(entry.task).not.toBe("");
   });

@@ -18,7 +18,7 @@ import { steadyAllocations } from "../../../tests/allocationProfile";
 import { hlodProxiesOf } from "../../hlod/proxies";
 import { STATIC_ROW, STATIC_ROW_FLAGS, staticBlockRoute, type StaticBlockCell } from "../../staticBlocks";
 import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, STATIC_BLOCK, STATIC_BLOCK_FLAGS, TABLE_BATCH } from "../abi";
-import { CASTER, CoreReach, EVERY, quad, VIEWS } from "./coreReach.testSupport";
+import { CASTER, CoreReach, everyOf, quad, VIEWS } from "./coreReach.testSupport";
 
 const reach = { now: null as CoreReach | null };
 afterEach(() => {
@@ -124,7 +124,7 @@ describe("a streamed cell's crossfade with the proxy that stands for it", () => 
     expect(batches[0]!.twinFlags & BATCH_FLAGS.FADE).toBe(BATCH_FLAGS.FADE);
     // its pipelines were asked for and made: the selection may start the fade (`cellShown` asks this)
     expect(staticBlockRoute(World.require()).drawn(CELL)).toBe(true);
-    expect(r.reached()).toEqual(EVERY);
+    expect(r.reached()).toEqual(everyOf("High"));
     // the proxy gone (the fade ran out): the cell whole, in its own batch
     select(0, 0, true);
     await r.frames(2);
@@ -170,7 +170,7 @@ describe("a streamed cell's crossfade with the proxy that stands for it", () => 
     // views two draws a frame, with none of the whole cell's pipelines; in the shadow maps the casters' fading
     // variant; nothing was refused
     expect(r.refused()).toEqual([]);
-    expect(r.reached()).toEqual(EVERY);
+    expect(r.reached()).toEqual(everyOf("High"));
     for (const pass of VIEWS) {
       expect(r.pipelines(pass).length, pass).toBeGreaterThan(0);
       expect(r.pipelines(pass).filter((key) => whole[pass]!.includes(key)), pass).toEqual([]);

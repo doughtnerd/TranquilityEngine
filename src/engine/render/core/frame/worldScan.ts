@@ -39,7 +39,6 @@ export const SCAN_EVERY = 30;
 
 /** Every key the scan can say: when all are said, it stops. */
 const KEYS = [
-  "virtualShadows",
   "manyLights",
   "fogGraphs",
   "probeVolumeBakes",
@@ -124,14 +123,11 @@ export class WorldScan {
 
   private lights(world: World): void {
     const tier = Graphics.tier;
-    const shadows = tier.shadows !== "off";
     const lights = world._componentsOfType(Light);
     for (let i = 0; i < lights.length; i++) {
       const light = lights[i]!;
       if (!light.isActiveAndEnabled) continue;
       const type = light.type;
-      // The suns' cascades and the local lights' maps are drawn (tasks D7' and D9s); virtual maps are not.
-      if (shadows && light.castShadows && type === "directional" && tier.virtualShadows) this.say("virtualShadows");
       // The core lights with every one of them (`passes/lighting/lights.rs`), without the pass that samples them.
       if ((type === "point" || type === "spot") && tier.manyLights !== "off") this.say("manyLights");
     }

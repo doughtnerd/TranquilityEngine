@@ -25,6 +25,7 @@ const materialResolvers = (): Promise<void> =>
 registerRowWriter(() => materialResolvers().then(() => import("./materialRows")).then((m) => m.materialRows));
 registerRowWriter(() => import("./graphShaders").then((m) => m.graphShaders)); // D6: brings the shader graphs' resolver while a surface draws; writes no row
 registerRowWriter(() => import("./lightRows").then((m) => m.lightRows)); // F4
+registerRowWriter(() => import("./virtualShadowRows").then((m) => m.virtualShadowRows)); // D8b2, D8b3
 registerRowWriter(() => import("./decalRows").then((m) => m.decalRows)); // D15a
 registerRowWriter(() => import("./environmentRows").then((m) => m.environmentRows)); // D13a
 registerRowWriter(() => import("./probeRows").then((m) => m.probeRows)); // D13b: after the views' and the environment's

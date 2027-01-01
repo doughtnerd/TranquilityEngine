@@ -4,7 +4,7 @@
 // and is refused nothing. What the draws should be is the other files' (`coreMeshStreams`, `coreShadows`, `coreSunCasters`).
 import { afterEach, describe, expect, it } from "vitest";
 import { loadModel } from "../../../scene/models";
-import { CASTER, CoreReach, EVERY, image, material, quad, renderer, SCENE, VIEWS } from "./coreReach.testSupport";
+import { CASTER, castersOf, CoreReach, everyOf, image, material, quad, renderer, SCENE, VIEWS } from "./coreReach.testSupport";
 
 const reach = { now: null as CoreReach | null };
 afterEach(() => {
@@ -30,7 +30,7 @@ async function files(): Promise<Record<string, unknown>> {
   };
 }
 
-const TIERS = ["High", "Plain"] as const;
+const TIERS = ["High", "Plain", "Paged"] as const;
 
 /** Each surface: what it places, and the bits a pipeline that drew it has in each scene pass and each caster pass. */
 const CASES: Record<string, { place: () => void; scene: number; caster: number }> = {
@@ -79,9 +79,12 @@ describe("every surface of a plain mesh, in every pass that draws it, refused no
           place();
         });
         expect(r.refused()).toEqual([]);
-        expect(r.reached()).toEqual(EVERY);
+        expect(r.reached()).toEqual(everyOf(tier));
         for (const pass of VIEWS) expect(r.drewWith(pass, scene), pass).toBe(true);
-        for (const pass of ["sun", "spot", "point"] as const) expect(r.drewWith(pass, caster), pass).toBe(true);
+        // (the pages take each handedness as casters of its own, where a map splits the batch's one draw)
+        const bits = tier === "Paged" ? caster & ~CASTER.SPLIT : caster;
+        for (const pass of castersOf(tier)) expect(r.drewWith(pass, bits), pass).toBe(true);
+        if (bits !== caster) expect(new Set(r.pipelines("pages").map((key) => (key & CASTER.MIRRORED) !== 0)), "both handednesses").toEqual(new Set([false, true]));
       });
     }
   }

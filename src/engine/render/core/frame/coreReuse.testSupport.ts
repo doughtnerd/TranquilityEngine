@@ -107,8 +107,9 @@ export class CoreReuse {
     const high = defaults.tiers.find((t) => t.name === "High")!;
     // `Direct`: High with no occlusion buffer, so no view is culled on the GPU (`viewRows.ts`) and a batch's draw is
     // logged with its indices and instances, where a culled view's is an indirect draw whose counts the log cannot say.
-    const more = [{ ...high, name: "Plain", shadowCascades: 1, virtualShadows: false }, { ...high, name: "Direct", occlusionBuffer: "off" as const }];
-    Graphics._configure({ ...defaults, tiers: [...defaults.tiers, ...more] });
+    const more = [{ ...high, name: "Plain", shadowCascades: 1, virtualShadows: false }, { ...high, name: "Direct", occlusionBuffer: "off" as const, virtualShadows: false }];
+    // (the engine's own tiers with their lights' own shadow maps, whose draws are compared)
+    Graphics._configure({ ...defaults, tiers: [...defaults.tiers.map((t) => ({ ...t, virtualShadows: false })), ...more] });
     expect(Graphics._apply(tier)).toBe(true);
     await SceneManager.load("s.scene.json");
     this.offs.push(

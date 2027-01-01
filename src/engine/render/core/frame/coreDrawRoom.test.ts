@@ -228,6 +228,28 @@ describe("room for the draws of batches that share a mesh of several submeshes",
   });
 });
 
+describe("room in the caster list, whose rows the virtual shadow maps draw", () => {
+  /** A frame's casters on `s` once its World is drawn. */
+  async function casters(): Promise<number> {
+    camera("camera");
+    fourBatches();
+    GameObject.create("sun").addBehavior(Light, { type: "directional", castShadows: true, intensity: 1 } as never);
+    await drawn();
+    return host!.casterRows().count;
+  }
+
+  it("has a row for every submesh of every caster", async () => {
+    expect(await casters()).toBe(2 * PARTS);
+    expect(reported()).toEqual([]);
+  });
+
+  it("says by name how many it had no row for, when casters count two an instance", async () => {
+    miscount = (capacities) => (capacities.casters = 2 * 4);
+    const listed = await casters();
+    expect(reported()).toEqual([expect.stringContaining(`the virtual shadow maps' caster list was cut short: ${2 * PARTS - listed} casters`)]);
+  });
+});
+
 describe("a list cut short all the same (a feed that counts less than it asks to be drawn)", () => {
   it("says the cameras' draw list by name with the count, once, when ranges count a batch once (P1's count)", async () => {
     camera("camera");
