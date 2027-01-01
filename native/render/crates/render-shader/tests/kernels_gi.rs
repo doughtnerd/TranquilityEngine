@@ -746,3 +746,35 @@ fn a_light_with_a_size_is_no_brighter_close_by_than_its_disc() {
     // (a light with none is the point it was)
     assert!((lit(0.5, 0.0) / (radiance * core::f32::consts::PI * radius * radius * 4.0) - 1.0).abs() < 1e-3);
 }
+
+/// One light, one surface, one value the whole way: what a voxel sends on of a lamp is the light the eye sees of a matte
+/// surface there, as the lit fragment makes it of the same lamp; and what the probes about a surface hold of a World that
+/// is as bright all round is that brightness, which the fragment multiplies by the albedo and by nothing else.
+#[test]
+fn a_surface_sends_on_the_light_it_is_seen_by() {
+    use render_shader::geometry::GeometryVariant;
+    let text = render_shader::colour::compose(GeometryVariant::new(GeometryVariant::NORMAL)).unwrap().into_text();
+    let mut core = Evaluator::new(&text);
+    let mut kernel = module("VOXEL_LIGHT");
+    let (albedo, colour, height) = ([0.6f32, 0.3, 0.1], [7.0f32, 5.0, 2.0], 1.5f32);
+    // a point light straight over the surface
+    let mut lamp = [0u32; 36];
+    lamp[1] = height.to_bits();
+    lamp[8..11].copy_from_slice(&colour.map(f32::to_bits));
+    let words: Vec<u32> = lamp.iter().copied().chain(bits(&[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.25])).collect();
+    let direct = floats(&mut kernel, "giLightAt", &words);
+    let sent: Vec<u32> = bits(&albedo).chain(bits(&direct)).chain(bits(&[0.0; 3])).collect();
+    let sent = floats(&mut kernel, "giFaceRadiance", &sent);
+    // the same, matte, seen from straight above
+    let arriving = colour.map(|c| c / (height * height));
+    let seen: Vec<u32> = bits(&albedo).chain(bits(&[0.0, 1.0, 1.0, 1.0])).chain(bits(&arriving)).collect();
+    let seen = floats(&mut core, "diffuse_lighting", &seen);
+    let seen = floats(&mut core, "final_diffuse", &bits(&seen).chain(bits(&albedo)).collect::<Vec<_>>());
+    for channel in 0..3 {
+        assert!((sent[channel] / seen[channel] - 1.0).abs() < 1e-4, "{sent:?} is sent on, {seen:?} is seen");
+    }
+    // the light of the room is 1 all round (`room`), and so is what a probe of its middle is published as
+    let held = floats(&mut room("PROBE_PUBLISH", false), "giVolumeSh", &[0, 3, 2, 4]);
+    let gathered = irradiance(&mut room("GATHER_INTEGRATE", false), [0.3, 1.7, 1.0], [0.0, 1.0, 0.0]);
+    assert!((held[0] - 1.0).abs() < 1e-5 && (gathered - 1.0).abs() < 1e-3, "{held:?}, {gathered}");
+}
