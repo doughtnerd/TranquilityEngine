@@ -3015,3 +3015,7 @@ their own entries above.
   frame for every froxel, the picks for what is blocked alone, a smooth read across. In the model of one lamp the flicker falls to a seventh
   to a half of what it was, and the roughness of the glow to about a quarter. Lessons: look at a thing alone and brightened before saying
   that it is right, and over many frames, not two; and a reference is a claim of its own.
+- **`pageFrame.test.ts` "a steady frame allocates nothing" fails now and then beside other work (2027-01-01).** It named `pageFrame.ts` (`syncRows`,
+  `takeAnswers`) with a few hundred bytes in the full checks of K134's third part. In the code before that change it failed in two of three runs on
+  the busy machine; with it, in one of four and in the full run. So it is not that change's. It and `LightWriter.test.ts` measure
+  allocation by sampling, which wants a look of its own.

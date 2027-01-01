@@ -111,7 +111,7 @@ describe("a light's inverse square as a froxel has it (K130)", { timeout: 60_000
 });
 
 describe("a spot's light as a froxel has it (K134)", { timeout: 60_000 }, () => {
-  const spot = FROXEL_SPOT.js().fn("mycoFroxelSpot") as (offset: V, ray: V, slice: V, direction: V, cone: [number, number]) => [number, number, number, number];
+  const spot = FROXEL_SPOT.js().fn("mycoFroxelSpot") as (offset: V, ray: V, slice: V, direction: V, cone: [number, number]) => number[];
   const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   /** The scale and the bias of a cone of `outer` degrees to each side, whole within `inner`. */
   const cone = (inner: number, outer: number): [number, number] => {
@@ -140,7 +140,7 @@ describe("a spot's light as a froxel has it (K134)", { timeout: 60_000 }, () => 
         const t = -before + ((before + after) * (s + 0.5)) / STEPS;
         mean += true_(ray.map((v, k) => v * t - offset[k]!) as V, direction, shape) / STEPS;
       }
-      const is = spot(offset, ray, [before, after, 0.01], direction, shape)[3];
+      const is = spot(offset, ray, [before, after, 0.01], direction, shape)[3]!;
       expect(Math.abs(is - mean) * far * far).toBeLessThan(0.02);
       if (mean * far * far > 0.05) met++;
     }
@@ -154,7 +154,7 @@ describe("a spot's light as a froxel has it (K134)", { timeout: 60_000 }, () => 
       let sum = 0, should = 0;
       for (let i = 0; i < N; i++) {
         const r = ((i + 0.5) / N) * END;
-        sum += spot([-r, height, 0], [0, 0, 1], [thin, thin, width], down, shape)[3] * r;
+        sum += spot([-r, height, 0], [0, 0, 1], [thin, thin, width], down, shape)[3]! * r;
         should += true_([r, -height, 0], down, shape) * r;
       }
       expect(sum / should).toBeCloseTo(1, 2);
@@ -173,7 +173,7 @@ describe("a spot's light as a froxel has it (K134)", { timeout: 60_000 }, () => 
       for (let frame = 1; frame <= 8; frame++) {
         const at = [halton(frame, 2), halton(frame, 3) - 0.5, halton(frame, 5)] as V;
         const offset: V = [(lamp[0] - at[0]) * width, under - at[1] * width, (lamp[1] - at[2]) * thick];
-        lit.push(spot(offset, [0, 0, 1], [at[2] * thick, (1 - at[2]) * thick, width * FROXEL_SPREAD], [0, -1, 0], shape)[3]);
+        lit.push(spot(offset, [0, 0, 1], [at[2] * thick, (1 - at[2]) * thick, width * FROXEL_SPREAD], [0, -1, 0], shape)[3]!);
         alone.push(true_(offset.map((v) => -v) as V, [0, -1, 0], shape));
       }
       // as the fog keeps them: nine tenths of what it was, the eight places over and over
@@ -197,7 +197,7 @@ describe("a spot's light as a froxel has it (K134)", { timeout: 60_000 }, () => 
     for (let i = 0; i < 2000; i++) {
       const ray = turned(i), direction = turned(7 * i + 3), out = turned(3 * i + 1), far = 2 * ((i * 0.438579021) % 1);
       const shape = cone(5, 10 + ((i * 13) % 60)), width = 0.02 + 0.5 * ((i * 0.17) % 1);
-      const [x, y, z, light] = spot(out.map((v) => v * far) as V, ray, [0.2, 0.3, width], direction, shape);
+      const [x, y, z, light] = spot(out.map((v) => v * far) as V, ray, [0.2, 0.3, width], direction, shape) as [number, number, number, number];
       expect(Number.isFinite(light) && light >= 0).toBe(true);
       if (light > 0) expect(true_([x, y, z], direction, shape)).toBeGreaterThan(0);
     }
