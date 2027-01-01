@@ -1,7 +1,7 @@
 //! Many lights' temporal filter (`render-core/src/kernels/lights.wgsl`, made from `src/engine/render/manyLights`) over a
 //! still picture (K107). The kernel's own text is run, a pixel at a time, by naga's evaluator (`kernel_eval`), frame after
 //! frame, on lighting sampled at random: what it keeps must come to the samples' mean, whatever stands beside the pixel,
-//! and must still follow a change. The sampling before it, and whole pictures, are the engine's own tests'
+//! and must still follow a change; a light the host says went or came does so in its frame (K129). The sampling before it, and whole pictures, are the engine's own tests'
 //! (`src/engine/render/manyLights/stillPicture.test.ts`).
 
 mod kernel_eval;
@@ -38,8 +38,51 @@ struct Placed {
 
 const ALONE: Placed = Placed { origin: [0, 0], rows: 1.0, moved: 0.0 };
 
+/// The lights that went and those that came since the frame before, by their place and their grey light.
+#[derive(Clone, Default)]
+struct Changed {
+    gone: Vec<([f32; 3], f32)>,
+    came: Vec<([f32; 3], f32)>,
+    /// They cast shadows.
+    casting: bool,
+}
+
+/// The range of every light, metres.
+const RANGE: f32 = 50.0;
+/// `MAX_CHANGES` of `layout.ts`: where the rows of those that came begin.
+const CAME: usize = 256;
+
+impl Changed {
+    /// Their rows, as `LIGHT` of `layout.ts` has a point light's.
+    fn rows(&self) -> Vec<u32> {
+        let row = |&([x, y, z], light): &([f32; 3], f32)| -> [u32; 24] {
+            let mut row = [x, y, z, RANGE, light, light, light].map(f32::to_bits).to_vec();
+            row.resize(24, 0);
+            // (a direction nothing is made of: no cone; no profile, no cookie, no map)
+            (row[9], row[19]) = ((-1.0f32).to_bits(), 1.0f32.to_bits());
+            (row[20], row[21], row[23]) = (u32::MAX, u32::MAX, u32::MAX);
+            row[22] = u32::from(self.casting);
+            row.try_into().expect("a row's words")
+        };
+        let mut rows: Vec<u32> = self.gone.iter().flat_map(row).collect();
+        rows.resize(CAME * 24, 0);
+        rows.extend(self.came.iter().flat_map(row));
+        rows.resize(2 * CAME * 24, 0);
+        rows
+    }
+}
+
+/// The diffuse light a light of `grey` at `at` gives pixel (`x`, `y`) of the wall (`mlPunctualTerms`).
+fn lit_by((at, grey): ([f32; 3], f32), (x, y): (usize, usize)) -> f32 {
+    let across = |at: usize, of: usize| ((at as f32 + 0.5) / of as f32 * 2.0 - 1.0) * depth(x);
+    let to = [at[0] - across(x, WIDTH), at[1] - across(y, HEIGHT), at[2] - depth(x)];
+    let squared: f32 = to.iter().map(|v| v * v).sum();
+    let fades = 1.0 - (squared / (RANGE * RANGE)).powi(2);
+    grey * fades * fades / squared * (-to[2] / squared.sqrt()) / std::f32::consts::PI
+}
+
 /// The frame's parameters: a camera at the world's origin that looks along Z, in the order `MlParams` has them.
-fn params(frame: u32, cut: bool, placed: Placed) -> Vec<u32> {
+fn params(frame: u32, cut: bool, placed: Placed, changed: &Changed) -> Vec<u32> {
     let identity = |i: usize| f32::from(i % 5 == 0);
     // (last frame's clip w is the depth)
     let clip = |i: usize| if i == 11 { 1.0 } else if i == 15 { 0.0 } else { identity(i) };
@@ -50,7 +93,7 @@ fn params(frame: u32, cut: bool, placed: Placed) -> Vec<u32> {
     let [w, h] = [WIDTH as u32, HEIGHT as u32];
     words.extend([1, 1, 1, 1, 2, frame, 1, 64, 16, 16, 4, 2, 16, 6, u32::from(cut), 2, w / 2, h / 2]);
     words.extend(size.map(f32::to_bits));
-    words.extend([placed.origin[0], placed.origin[1], 0, 0]);
+    words.extend([placed.origin[0], placed.origin[1], changed.gone.len() as u32, changed.came.len() as u32]);
     words
 }
 
@@ -96,19 +139,23 @@ struct Filter {
     history: HashMap<usize, (Vec<u32>, Vec<u32>)>,
     frame: u32,
     placed: Placed,
+    /// What the next frame is told.
+    changed: Changed,
 }
 
 impl Filter {
     fn new() -> Self {
         // (the evaluator has no atomics: the count of lost histories is not looked at)
         let text = text_of("DENOISE_MEDIUM_TEMPORAL").replace("atomicAdd(&counters.historyResets, 1u);", "");
-        Self { kernel: Evaluator::new(&text), history: HashMap::new(), frame: 0, placed: ALONE }
+        Self { kernel: Evaluator::new(&text), history: HashMap::new(), frame: 0, placed: ALONE, changed: Changed::default() }
     }
 
     /// The diffuse light the filter keeps at each of `pixels` once it has seen the frame `raw`.
     fn step(&mut self, pixels: &[(usize, usize)], raw: &[u32]) -> Vec<f32> {
         let cut = self.frame == 0;
         let placed = self.placed;
+        let changed = std::mem::take(&mut self.changed);
+        let rows = changed.rows();
         let kept = pixels.iter().map(|&(x, y)| {
             let i = y * WIDTH + x;
             // a kernel of its own a pixel: every value a call makes is kept until its evaluator goes
@@ -137,7 +184,8 @@ impl Filter {
                 before[1][from * 2..][..2].copy_from_slice(geometry);
             }
             let [colour, geometry] = before;
-            kernel.bind("params", params(self.frame, cut, placed));
+            kernel.bind("params", params(self.frame, cut, placed, &changed));
+            kernel.bind("changes", rows.clone());
             kernel.bind("raw", raw.to_vec());
             kernel.bind("historyIn", colour.clone());
             kernel.bind("historyOut", colour);
@@ -182,6 +230,32 @@ fn a_still_pictures_history_comes_to_the_samples_mean() {
         assert!((kept[i] / light - 1.0).abs() < 0.15, "{pixel:?}: {} of {light}", kept[i]);
         // and what the filter keeps is what the samples gave, but for the history it began and ended with
         assert!((kept[i] - sampled[i]).abs() < 0.06 * light, "{pixel:?}: kept {}, sampled {}", kept[i], sampled[i]);
+    }
+}
+
+/// What the filter keeps at `PIXELS` of a wall lit evenly by 1 and by a light before it, as a share of what it should, in
+/// the frames after the host said that the light is another.
+fn after_one_light_is_another(casting: bool) -> Vec<Vec<f32>> {
+    // (far enough off that a pixel's neighbours have its light)
+    let (was, is) = (([-4.0, 3.0, -9.0], 900.0), ([6.0, -2.0, -12.0], 1400.0));
+    let raw = |light: ([f32; 3], f32)| -> Vec<u32> {
+        (0..WIDTH * HEIGHT).flat_map(|i| texel(1.0 + lit_by(light, (i % WIDTH, i / WIDTH)))).collect()
+    };
+    let mut filter = Filter::new();
+    for _ in 0..40 {
+        filter.step(&PIXELS, &raw(was));
+    }
+    filter.changed = Changed { gone: vec![was], came: vec![is], casting };
+    let share = |light: Vec<f32>| light.iter().zip(PIXELS).map(|(now, pixel)| now / (1.0 + lit_by(is, pixel))).collect();
+    (0..3).map(|_| share(filter.step(&PIXELS, &raw(is)))).collect()
+}
+
+#[test]
+fn a_light_the_host_took_away_is_gone_and_one_it_brought_is_there_in_that_frame() {
+    for casting in [false, true] {
+        for (frame, kept) in after_one_light_is_another(casting).into_iter().enumerate() {
+            assert!(kept.iter().all(|share| (share - 1.0).abs() < 0.02), "frame {frame}, casting {casting}: {kept:?}");
+        }
     }
 }
 

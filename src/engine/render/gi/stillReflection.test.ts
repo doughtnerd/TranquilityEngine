@@ -164,7 +164,7 @@ describe("a glossy ball in a still room (K114)", () => {
       expect(error).toBeLessThan(off);
       expect(Math.abs(average(sums) / average(exact) - 1)).toBeLessThan(moved);
     }
-  }, 60_000);
+  }, 180_000); // (half a minute alone; the limit is for a busy machine)
 
   it("lets a lamp that goes out go out, at once where the probes see it go and soon where they do not", () => {
     for (const [seen, full, checks] of [[true, false, [[1, 0.01]]], [false, false, [[8, 0.2], [32, 0.11]]], [false, true, [[8, 0.13], [32, 0.07]]]] as const) {
@@ -181,7 +181,7 @@ describe("a glossy ball in a still room (K114)", () => {
         expect(left).toBeLessThan(most);
       }
     }
-  }, 60_000);
+  }, 180_000); // (half a minute alone; the limit is for a busy machine)
 
   it("codes a hit's distance within a hundredth and its coverage right on average", () => {
     for (const distance of [0.002, 0.05, 1, 7.3, 400]) expect(Math.abs(codeDistance(hitCode(distance, 0.5, 0.5)) / distance - 1)).toBeLessThan(0.01);

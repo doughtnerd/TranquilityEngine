@@ -493,17 +493,8 @@ fn each_cascade_of_a_world_is_babylons_within_the_stated_differences_and_its_spl
                     hex(&floats(want.1))
                 ));
             }
-            // `cascadeNormalBias` with the drawn map's scale (Babylon's `m[0]` was its own map's), PCF's kernel at
-            // softness 0.3 (1.5 texels)
-            let m = transform.map(f64::from);
-            let scale = (m[0] * m[0] + m[4] * m[4] + m[8] * m[8]).sqrt();
-            let bias = (0.02f32 as f64 + 1.5 * 2.0 / (scale * 1024.0)) as f32;
-            if (normal_bias / bias - 1.0).abs() > 1e-6 {
-                wrong.push(format!(
-                    "{} cascade {i} normal bias {normal_bias:e} against {bias:e}",
-                    case.name
-                ));
-            }
+            // no caster is moved along its normal, as Babylon's are (K126: the receiver has the bias)
+            assert_eq!(normal_bias, 0.0, "{} cascade {i}", case.name);
             // `DirectionalLight.getDepthMinZ` and `getDepthMaxZ` on half-Z
             assert_eq!((min_z, max_z), (0.0, 1.0), "{} cascade {i}", case.name);
         }

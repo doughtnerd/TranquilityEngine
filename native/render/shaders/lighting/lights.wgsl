@@ -211,7 +211,7 @@ fn light_shadow(p: LitPoint, light: Light, toward: Toward) -> f32 {
             // the pages stand where its map would: a view without masks, in a World with more lights than they hold
             shadow = 1.0;
         } else if (light.kind == LIGHT_SUN) {
-            shadow = sun_shadow(light.shadow, p.position);
+            shadow = sun_shadow(light.shadow, p.position, p.geometric_normal);
         } else {
             shadow = local_shadow(p, light, toward);
         }

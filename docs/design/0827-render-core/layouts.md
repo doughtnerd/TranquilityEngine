@@ -2859,7 +2859,7 @@ overwrites after the slot. "Kept" is what the template goes on with after the sl
 |---|---|---|
 | `vertex.definitions` | all four | Module scope: declarations (bindings, helpers). |
 | `vertex.position` | all four | After the kind's vertex hook. Reads `pos_local`, the mesh's local `normal` (with `NORMAL`) and `uv` (the scene passes with `UV`, the casters with `CUTOUT`), `instance`. Kept: `pos_local`, `normal`, `uv`. |
-| `vertex.world` | all four | After the world position and normal are made. Kept: `pos_world`, the world `normal` (the scene passes' varying; the casters' normal bias), `uv`. |
+| `vertex.world` | all four | After the world position and normal are made. Kept: `pos_world`, the world `normal` (the scene passes' varying; the casters' normal bias, on the hybrid's path alone), `uv`. |
 | `vertex.end` | all four | The last vertex slot: the context whole. Kept: as `vertex.world` (the template's outputs are made from the context after it). |
 | `fragment.top` | all four | Module scope, before `fragment.definitions`. |
 | `fragment.definitions` | all four | Module scope. |
@@ -5907,6 +5907,14 @@ with the depth the pixel's own plane has along that tap. With `t` a texel's widt
 the normal: `shadowNormalBias / 0.02 × t × (|n·right| + |n·down|)` along the normal, and `shadowBias / 0.0005 × t / 2`
 towards the light. The two of a `Light` are scales on that rule, and its defaults are the rule itself. A changed bias
 draws no map again.
+
+**A sun's bias is the receiver's too** (`shaders/lighting/cascades.wgsl`, "THE BIAS"; K126). The cascades and the plain
+map hold their casters where they are, but for the constant depth bias: `CascadeView.normal_bias` is 0 in every sun's row
+the core plans, and only the hybrid's host writes Babylon's. A tap is compared with the depth the pixel's own plane has at
+the tap where the plane comes nearer the sun, else with the pixel's own, less one texel's slope (`|sx| + |sy|`) and
+`Light.shadowNormalBias` metres along the normal times the sine of its angle to the sun (`ShadowLight.light.z`, an f32's
+bits). So no mesh opens, no flat surface shadows itself, and a changed normal bias or softness draws no cascade again.
+What it costs is a faint dark line under 1.5 texels wide in a lit concave corner of a far cascade.
 
 **The filter** is one for both kinds: PCF of 1, 3 or 5 texels by the light's softness, PCSS (16 and 32 taps) where the
 light asks for it and the tier has `SOFT_SHADOWS`. A cube's taps lie in the plane across the direction.

@@ -2980,3 +2980,9 @@ their own entries above.
   - The modules that are loaded as their own files are not in the null device's dump, so the Tint check had not seen their texts: all 84
     kernels of `gi`, `lights`, `vsm` and `field` were compiled apart this time (four of `field` need `texture-formats-tier1`, which the
     container's adapter has not).
+- **Global illumination seen in the core (the laptop, `1dd12fe72`, 2027-01-01).** `gi3d`'s picture against Babylon's: 1.6 levels in the
+  mean, with Babylon's own frames 0.6 apart; most of the rest is its anti-aliasing, which the core has not got yet, and the ball, which is
+  sharper in the core. `gi-still` and `gi-turn` at 57 frames a second. K105 and K128 hold; K114's numbers are in its row; K132 is new.
+- **K126, K129, K130 and K131 built.** Two lessons. Two tests of the screen's march said that a ray behind a surface is clear: the fault was
+  written down as the rule, so each passed. And K131 looked like noise (flecks) but was a missing shadow: the picture with the feature off
+  said so at once. Look at that first.

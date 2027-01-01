@@ -31,6 +31,7 @@
 //! **The key** (`keys::Pass::ManyLights`' range): the kernels' numbers in [`chains`], then [`resolve`]'s.
 
 mod chains;
+mod changes;
 mod resolve;
 mod rules;
 mod table;
@@ -502,6 +503,10 @@ impl ManyLights {
         if let Some(table) = graph.buffer(chains::TABLE) {
             self.table.write(frame.device, table, !new(chains::TABLE, 0))?;
         }
+        let changed = match graph.buffer(chains::CHANGES) {
+            Some(buffer) => self.table.write_changes(frame.device, buffer)?,
+            None => Default::default(),
+        };
         if let Some(noise) = graph.buffer(chains::BLUE_NOISE).filter(|_| new(chains::BLUE_NOISE, 0)) {
             let made = kernels::TIERS[plan.tier.at].buffer(chains::BLUE_NOISE).expect("in every quality");
             frame.device.buffer_write(noise.id, 0, bytes_of(made.data))?;
@@ -514,7 +519,7 @@ impl ManyLights {
             let held = !new(chains::SAMPLES, view.view) && chains::HISTORY.iter().all(|name| kept(name));
             let cut = !(view.goes_on && held);
             let pool = views::pool_places(view.size(), plan.tier);
-            let params = view.params(plan.tier, self.table.count(), pool, cut);
+            let params = view.params(plan.tier, self.table.count(), changed, pool, cut);
             let volume = self.air[view.slot].map(|air| volume::params(&air, plan.tier, frame.frame));
             let words: [(&str, &[u32]); 4] = [
                 (chains::PARAMS, &params),

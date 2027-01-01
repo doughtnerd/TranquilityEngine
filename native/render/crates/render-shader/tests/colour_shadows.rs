@@ -6,9 +6,10 @@
 //!   `colour_lighting.rs` evaluates the lighting's, for inputs whose answers are worked out below from Babylon's lines
 //!   (`shadow_fall_off` by text: the evaluator has no `smoothstep`).
 //! - The receiver's wiring, by text: the fragment reads `sun_shadow` into the sun's terms only; each filter and quality
-//!   calls Babylon's function with Babylon's tap counts and disc; no bias is applied at the lookup.
+//!   calls Babylon's function with Babylon's tap counts and disc; each tap is compared by the pixel's own plane, which is
+//!   the core's and not Babylon's.
 //!
-//! What this cannot do: run the lookups (the texture reads). The bindings are checked as read by the fragment in
+//! The lookups run in `sun_shadows.rs`, over maps drawn by the caster shader. The bindings are checked as read by the fragment in
 //! `colour_constants.rs`, the module validated in `colour_variants.rs`; the lookup is first run on a GPU by the frame
 //! harness (`tools/render-core-frame`).
 
@@ -264,11 +265,6 @@ fn the_frustum_edge_fall_off_is_babylons_line() {
             body.contains("return shadow_fall_off(shadow, clip_space.xy, frustum_edge_falloff);"),
             "{function}"
         );
-        // `uvDepth.z = clamp(getZInClip(clipSpace, uvDepth), 0, GREATEST_LESS_THAN_ONE)`, IS_NDC_HALF_ZRANGE
-        assert!(
-            body.contains("uv_depth.z = clamp(clip_space.z, 0.0, GREATEST_LESS_THAN_ONE);"),
-            "{function}"
-        );
     }
 }
 
@@ -279,7 +275,7 @@ fn the_frustum_edge_fall_off_is_babylons_line() {
 fn the_sun_alone_is_shadowed_by_the_light_the_lighting_block_names() {
     let text = module_text();
     // (that the shadow multiplies a light's own lobes and not the ambient light's: `colour_fragment.rs`)
-    assert!(body_of(&text, "light_shadow").contains("shadow = sun_shadow(light.shadow, p.position);"));
+    assert!(body_of(&text, "light_shadow").contains("shadow = sun_shadow(light.shadow, p.position, p.geometric_normal);"));
     assert!(body_of(&text, "sun_light").contains("light.shadow = sun.which.y;"));
     let sun = body_of(&text, "sun_shadow");
     assert!(sun.contains("if (sun == 0u || sun > min(shadows.counts.x, 4u))"));
@@ -287,7 +283,7 @@ fn the_sun_alone_is_shadowed_by_the_light_the_lighting_block_names() {
     assert!(sun.contains("let view_z = (view.view * position).z;"));
     assert!(sun.contains("cascade_choice(view_z, shadows.lights[slot].view_frustum_z, shadows.lights[slot].frustum_lengths, count, shadows.lights[slot].depth_values.z)"));
     // the blend into the next cascade, `mix(nextShadow, shadow, diffRatio)` (lightFragment 288)
-    assert!(sun.contains("cascade_shadow(slot, index + 1, position)"));
+    assert!(sun.contains("cascade_shadow(slot, index + 1, position, normal)"));
     assert!(sun.contains("mix(next_shadow, shadow, choice.y)"));
 }
 
@@ -303,15 +299,15 @@ fn each_filter_and_quality_calls_babylons_function_with_its_taps() {
     for taps in ["16, 16, false", "16, 32, false", "32, 64, true"] {
         assert!(
             cascade.contains(&format!(
-                "csm_pcss(layer, position_from_light, depth_metric, info.y, info.z, info.x, info.w, {taps}, correction, depth_correction, penumbra)"
+                "csm_pcss(layer, position_from_light, plane, depth_metric, info.y, info.z, info.x, info.w, {taps}, correction, depth_correction, penumbra)"
             )),
             "PCSS with {taps}"
         );
     }
     // PCF: one tap, the 3x3 and 5x5 tents with (map size, 1 / map size) (lightFragment 246-250)
-    assert!(cascade.contains("csm_pcf1(layer, position_from_light, info.x, info.w)"));
-    assert!(cascade.contains("csm_pcf3(layer, position_from_light, info.yz, info.x, info.w)"));
-    assert!(cascade.contains("csm_pcf5(layer, position_from_light, info.yz, info.x, info.w)"));
+    assert!(cascade.contains("csm_pcf1(layer, position_from_light, plane, info.x, info.w)"));
+    assert!(cascade.contains("csm_pcf3(layer, position_from_light, plane, info.yz, info.x, info.w)"));
+    assert!(cascade.contains("csm_pcf5(layer, position_from_light, plane, info.yz, info.x, info.w)"));
     assert!(cascade.contains("if (params.z == SHADOW_FILTER_PCSS)"));
     // the PCSS corrections of the cascade, its pair's half
     assert!(cascade.contains("light_size_uv_correction[cascade / 2]"));
@@ -348,7 +344,7 @@ fn a_sun_that_is_not_cascaded_is_shadowed_by_babylons_plain_receiver() {
     let text = module_text();
     let sun = body_of(&text, "sun_shadow");
     assert!(sun.contains("if (shadows.lights[slot].light.y == 1u) {"));
-    assert!(sun.contains("return plain_shadow(slot, position);"));
+    assert!(sun.contains("return plain_shadow(slot, position, normal);"));
     let plain = body_of(&text, "plain_shadow");
     assert!(plain.contains("shadows.lights[slot].matrices[0] * world"));
     assert!(plain
@@ -357,31 +353,23 @@ fn a_sun_that_is_not_cascaded_is_shadowed_by_babylons_plain_receiver() {
     for taps in ["16, 16, false", "16, 32, false", "32, 64, true"] {
         assert!(
             plain.contains(&format!(
-                "plain_pcss(layer, position_from_light, depth_metric, info.y, info.z, info.x, info.w, {taps})"
+                "plain_pcss(layer, position_from_light, plane, depth_metric, info.y, info.z, info.x, info.w, {taps})"
             )),
             "PCSS with {taps}"
         );
     }
-    assert!(plain.contains("plain_pcf1(layer, position_from_light, depth_metric, info.x, info.w)"));
+    assert!(plain.contains("plain_pcf1(layer, position_from_light, plane, depth_metric, info.x, info.w)"));
     assert!(plain
-        .contains("plain_pcf3(layer, position_from_light, depth_metric, info.yz, info.x, info.w)"));
+        .contains("plain_pcf3(layer, position_from_light, plane, depth_metric, info.yz, info.x, info.w)"));
     assert!(plain
-        .contains("plain_pcf5(layer, position_from_light, depth_metric, info.yz, info.x, info.w)"));
-    // a pixel outside the map or its depth range reads lit; the depth is not clamped (Babylon's plain functions)
+        .contains("plain_pcf5(layer, position_from_light, plane, depth_metric, info.yz, info.x, info.w)"));
+    // a pixel outside the map or its depth range reads lit (Babylon's plain functions)
     let outside = body_of(&text, "plain_outside");
-    assert!(outside.contains("depth_metric < 0.0 || depth_metric > 1.0 || uv_depth.x < 0.0 || uv_depth.x > 1.0 || uv_depth.y < 0.0 || uv_depth.y > 1.0"));
+    assert!(outside.contains("depth_metric < 0.0 || depth_metric > 1.0 || uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0"));
     for function in ["plain_pcf1", "plain_pcf3", "plain_pcf5", "plain_pcss"] {
         let body = body_of(&text, function);
         assert!(
-            body.contains("if (plain_outside(uv_depth, depth_metric)) {\n        return 1.0;"),
-            "{function}"
-        );
-        assert!(
-            !body.contains("GREATEST_LESS_THAN_ONE"),
-            "{function} clamps the depth"
-        );
-        assert!(
-            !body.contains("bias") && !body.contains("normal"),
+            body.contains("if (plain_outside(plane.uv, depth_metric)) {\n        return 1.0;"),
             "{function}"
         );
     }
@@ -396,20 +384,19 @@ fn a_sun_that_is_not_cascaded_is_shadowed_by_babylons_plain_receiver() {
 }
 
 #[test]
-fn no_bias_is_applied_at_the_lookup() {
-    // Babylon applies the depth bias and the normal bias where the map is drawn (the cascade pass's `caster.wgsl`), none
-    // in the receiver's functions: neither the receiver's text nor its functions name a bias
+fn every_comparison_of_a_suns_filter_is_with_the_pixels_plane() {
+    // K126: Babylon compares each tap with the pixel's own depth, and moves the casters along their normals. The core
+    // moves none, so a filter that compared a tap itself, without the plane, would shadow every slope with itself.
+    // (`sun_shadows.rs` says what comes of it)
     let text = module_text();
     for function in [
-        "sun_shadow",
-        "cascade_shadow",
-        "csm_pcf1",
-        "csm_pcf3",
-        "csm_pcf5",
-        "csm_pcss",
+        "csm_pcf1", "csm_pcf3", "csm_pcf5", "csm_pcss", "plain_pcf1", "plain_pcf3", "plain_pcf5", "plain_pcss",
     ] {
         let body = body_of(&text, function);
-        assert!(!body.contains("bias"), "{function} applies a bias");
-        assert!(!body.contains("normal"), "{function} reads a normal");
+        assert!(body.contains("sun_tap(layer, plane, "), "{function}");
+        assert!(!body.contains("textureSampleCompareLevel"), "{function} compares a depth of its own");
+    }
+    for function in ["csm_pcss", "plain_pcss"] {
+        assert!(body_of(&text, function).contains("let blocks = blocker_depth < sun_depth(plane, uv);"), "{function}");
     }
 }

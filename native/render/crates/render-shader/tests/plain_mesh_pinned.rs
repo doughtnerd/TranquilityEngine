@@ -46,9 +46,11 @@ const GEOMETRY_ALL: u64 = 0x4995_f789_bcaa_961d;
 /// `lighting/screen.wgsl` and `lighting/lights.wgsl` read the virtual shadow maps' masks and pages. No geometry text moved.
 /// Task D8c2 pinned both again: the lights' loop leaves a light of the many lights' table to their pass where it lit the
 /// pixel (`lighting/lights.wgsl`), and `lighting/screen.wgsl` adds what it lit. No geometry text moved.
-const COLOUR_ALL: u64 = 0x0c55_dab8_38e5_def5;
+/// Finding K126 pinned both again: the suns' receiver (`lighting/cascades.wgsl`) has their bias, and `lighting/lights.wgsl`
+/// gives it the surface's normal. No geometry text and no caster's moved.
+const COLOUR_ALL: u64 = 0xe735_1914_f581_3835;
 /// The geometry and colour texts of [`code_variants`] with [`SCENE_CODE`] placed, in that order.
-const SCENE_WITH_CODE: u64 = 0x9e9f_52c0_3ab0_99f7;
+const SCENE_WITH_CODE: u64 = 0xa3b3_5997_3b40_f711;
 /// Both casters' texts, the cascades' first, for every set of their names, each after its set (2 bytes, LE).
 ///
 /// Task D9s of milestone CM4 pinned this and [`CASTERS_WITH_CODE`] again (from `0xe1b4_68c4_2910_dc7d` and

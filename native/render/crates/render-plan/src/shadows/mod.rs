@@ -12,7 +12,7 @@
 //!   any whose near is not above 0) are even; so a cascade is Babylon's within stated bounds (`tests/cascade_bits.rs`),
 //!   its splits on a perspective view to the bit; the row's
 //!   other values are the hybrid writer's (`babylon/coreCascades.ts`' `writeRows`: the near plane opened, the camera's
-//!   position and the small-caster threshold, the normal bias grown by the cascade's texel, `light_dir`);
+//!   position and the small-caster threshold, `light_dir`) but the normal bias ([`UNMOVED`]);
 //!   a cascade's planes are its six, then the followed camera's sides the light does not shine in through on a frame
 //!   of one view row (`shadowCulling.ts`' `shadowedSides`, `plane_count` up to 10), which only its moving list tests,
 //!   in the core and before the cache sees the movers (Babylon's cache is given the boxes its moving list kept); a
@@ -110,6 +110,14 @@ pub fn cascade_layers(settings: &FrameSettings) -> u32 {
 /// of the Light's keeps a plain map's bias what it was before it was clamped, half the Light's.
 const CLAMPED_BIAS: f32 = 1.0 / 3.0;
 
+/// The normal bias of a sun's rows, a cascade's and a plain map's: none. Babylon's caster shader pulls each vertex in
+/// along its normal by the row's (the Light's, grown by 1 to 2 texels), which parts the faces of a flat shaded mesh and lets
+/// the sun through (K126). The core's maps hold their casters where they are, and the receiver takes the Light's normal
+/// bias and the texels off along the pixel's own plane (`shaders/lighting/cascades.wgsl`, "THE BIAS"), which reads the
+/// Light's from its own row. So neither it nor the softness draws a kept cascade again. The hybrid's rows are the
+/// host's (`babylon/coreCascades.ts`), with Babylon's bias.
+const UNMOVED: f32 = 0.0;
+
 const SLOTS: usize = CASCADED_LIGHTS_MOST as usize;
 const CASCADES: usize = CASCADES_MOST as usize;
 /// The planes a cascade view row holds at most (`CascadeView.planes`: 16): its six and the camera's four sides.
@@ -186,8 +194,8 @@ impl CasterFeed {
 struct Sun {
     /// The light's row in the light table; `u32::MAX`: the slot is free.
     light: u32,
-    /// What redraws the light's cascades when it changes (`cascadeCache.ts`' settings: bias, normal bias, kernel,
-    /// threshold), hashed.
+    /// What redraws the light's cascades when it changes (`cascadeCache.ts`' settings, less the normal bias
+    /// and the kernel, which are the receiver's here: depth bias, threshold, filter), hashed.
     settings: u32,
     caches: [CachedCascade; CASCADES],
     /// The cascades as drawn, which a kept cascade's row keeps.
@@ -413,31 +421,6 @@ fn map_size(kind: u8, base: u32) -> u32 {
         _ => (base / 4).max(LOCAL_MIN_MAP),
     }
     .min(1 << 15)
-}
-
-/// `shadowKernel(softness)`'s normal-bias texels (`NORMAL_BIAS_TEXELS`): low 1, medium 1.5, high 2. The boundaries are
-/// `f32` literals compared with the table's `f32`, so 0.15 and 0.6 themselves fall in medium, as ADR 0688 says ("below
-/// 0.15 low, up to 0.6 medium"; task C22 checked it: the harness's copy compared with the `f64` 0.6 and put it in high).
-fn kernel_texels(softness: f32, pcss: bool) -> f64 {
-    if pcss {
-        return 1.5;
-    }
-    if softness < 0.15 {
-        1.0
-    } else if softness <= 0.6 {
-        1.5
-    } else {
-        2.0
-    }
-}
-
-/// `cascadeNormalBias(normalBias, projectionScaleX, mapSize, kernel)`.
-fn cascade_normal_bias(normal_bias: f64, scale_x: f64, size: f64, texels: f64) -> f64 {
-    let scale = scale_x.abs();
-    if !(scale > 0.0) || !(size > 0.0) {
-        return normal_bias;
-    }
-    normal_bias + (texels * 2.0) / (scale * size)
 }
 
 /// A value of `FrameSettings` that is finite, above 0 and at most 1, else `default`. The `f32` is read as the
@@ -1098,11 +1081,8 @@ pub fn plan_shadow_rows(
             );
             let pcss = lfilter[r] == shadow_filter::PCSS && soft;
             let params = lparams[r];
-            let texels = kernel_texels(params[2], pcss);
             let settings = Key::new()
                 .word(params[0].to_bits())
-                .word(params[1].to_bits())
-                .word((texels * 2.0) as u32)
                 .word(threshold.to_bits())
                 .word(pcss as u32)
                 .0;
@@ -1221,12 +1201,7 @@ pub fn plan_shadow_rows(
                     plane_count,
                     caster_size,
                     depth_bias: params[0],
-                    normal_bias: cascade_normal_bias(
-                        params[1] as f64,
-                        drawn.projection[0] as f64,
-                        size as f64,
-                        texels,
-                    ) as f32,
+                    normal_bias: UNMOVED,
                     // `DirectionalLight.getDepthMinZ` and `getDepthMaxZ` on WebGPU (half-Z, forward depth)
                     min_z: 0.0,
                     max_z: 1.0,
@@ -1327,12 +1302,7 @@ pub fn plan_shadow_rows(
                 _ => [0.0; 4],
             },
             depth_bias,
-            normal_bias: cascade_normal_bias(
-                params[1] as f64,
-                1.0 / half,
-                size as f64,
-                kernel_texels(params[2], pcss),
-            ) as f32,
+            normal_bias: UNMOVED,
             min_z: 0.0,
             max_z: 1.0,
             light_dir: view.direction,

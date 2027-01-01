@@ -13,6 +13,7 @@ import { COOKIE_LOOKUP, COOKIE_ROW_FLOATS, COOKIE_ROW_VEC4S, writeCookieRow } fr
 import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_COOKIE_ATLAS, VOLUMETRIC_COOKIES, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, type FogMediaCode } from "../render/fog/froxelMedia";
 import { VOLUMETRIC_GPU_SYSTEMS, gpuCellsSize } from "../render/volumetricGrid";
 import { VOLUMETRIC_PASSES, mediaPass } from "../render/babylon/froxelPasses";
+import { FROXEL_FALLOFF } from "../render/fog/froxelFalloff";
 import { FROXEL_LOOKUP } from "../render/fog/froxelLookup";
 import { FogMediaBuilder, type FogMedia } from "../render/babylon/fogMedia";
 import { FOG_VOLUME_MAX, } from "../render/fogVolumes";
@@ -435,7 +436,12 @@ describe("the media and lighting pass (ADR 0675)", () => {
     const light: V = [p[0]! + 1, p[1]! + 2, p[2]!]; // √5 m from the froxel
     const point = (range: number): V[] => [[...light, range], [5, 5, 5, 1], [0, 0, 1, -2]];
     const lit = media(cam, { heightFog: fog, lights: [point(0)] }).at(2, 1, 4);
-    const expected = (0.04 * 5) / 5 / (4 * Math.PI);
+    // K130: the inverse square is the froxel's (`fog/froxelFalloff.ts`): its slice's along the view ray, half its width across.
+    const apart = (a: V, b: V): V => a.map((c, i) => c - b[i]!);
+    const eye = apart(p, [1, 2, 3]), ray = eye.map((c) => c / Math.hypot(...eye));
+    const slice = [Math.hypot(...apart(p, froxelWorld(cam, 2, 1, 4))), Math.hypot(...apart(p, froxelWorld(cam, 2, 1, 5))), Math.hypot(...apart(p, froxelWorld(cam, 3, 1, 4.5))) / 2];
+    const square = FROXEL_FALLOFF.js().fn("mycoFroxelFalloff")(apart(light, p), ray, slice) as number;
+    const expected = (0.04 * 5 * square) / (4 * Math.PI);
     close(lit, [expected, expected, expected, 0.04], 4);
     // Within a range's window, dimmer; out of range, dark.
     const windowed = media(cam, { heightFog: fog, lights: [point(4)] }).at(2, 1, 4)[0]!;

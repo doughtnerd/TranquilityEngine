@@ -120,7 +120,7 @@ pub const GRID_COARSE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 23631]],
+    parts: &[[2828, 12042], [0, 800], [12042, 23723]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -143,7 +143,7 @@ pub const GRID_GRID0: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 23631]],
+    parts: &[[2828, 12042], [0, 800], [12042, 23723]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -166,7 +166,7 @@ pub const GRID_GRID1: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 23631]],
+    parts: &[[2828, 12042], [0, 800], [12042, 23723]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -189,7 +189,7 @@ pub const GRID_GRID2: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 23631]],
+    parts: &[[2828, 12042], [0, 800], [12042, 23723]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -212,7 +212,7 @@ pub const GRID_GRID3: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 23631]],
+    parts: &[[2828, 12042], [0, 800], [12042, 23723]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -235,7 +235,7 @@ pub const GRID_LISTS: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 23631]],
+    parts: &[[2828, 12042], [0, 800], [12042, 23723]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -258,7 +258,7 @@ pub const SAMPLING: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [14382, 14506], [45492, 54119]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 45722], [14474, 14598], [45722, 54349]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -284,7 +284,7 @@ pub const TRACE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [14382, 14506], [54119, 63837]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 38914], [14474, 14598], [54349, 64353]],
     module: 4,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -304,7 +304,7 @@ pub const SHADE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [63837, 64930], [14382, 14506], [64930, 65063], [54267, 54374], [65063, 65289], [46200, 48946], [65289, 70892]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 45722], [64353, 65446], [14474, 14598], [65446, 65579], [54497, 54604], [65579, 65805], [46430, 49176], [65805, 71408]],
     module: 5,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -327,7 +327,7 @@ pub const DENOISE_LOW_TEMPORAL: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [70892, 74834], [14382, 14441], [74834, 75174], [14785, 14860], [75174, 75577], [46200, 48034], [75577, 84310]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 38914], [71408, 76597], [14474, 14533], [76597, 76937], [14877, 14952], [76937, 77407], [46430, 48264], [77407, 89153]],
     module: 6,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -343,6 +343,7 @@ pub const DENOISE_LOW_TEMPORAL: Kernel = Kernel {
         Binding::new(10, Source::GraphOfView("gbuffer.velocity"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(11, Source::GraphOfView("many_lights.diffuse"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
         Binding::new(12, Source::GraphOfView("many_lights.specular"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
+        Binding::new(13, Source::Graph("many_lights.changes"), Bind::StorageRead),
     ],
 };
 
@@ -353,7 +354,7 @@ pub const DENOISE_LOW_SPATIAL: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [70892, 74834], [14382, 14441], [74834, 75174], [14785, 14860], [75174, 75577], [46200, 48034], [75577, 84310]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 38914], [71408, 76597], [14474, 14533], [76597, 76937], [14877, 14952], [76937, 77407], [46430, 48264], [77407, 89153]],
     module: 6,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -369,6 +370,7 @@ pub const DENOISE_LOW_SPATIAL: Kernel = Kernel {
         Binding::new(10, Source::GraphOfView("gbuffer.velocity"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(11, Source::GraphOfView("many_lights.diffuse"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
         Binding::new(12, Source::GraphOfView("many_lights.specular"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
+        Binding::new(13, Source::Graph("many_lights.changes"), Bind::StorageRead),
     ],
 };
 
@@ -379,7 +381,7 @@ pub const TRACE_FIELD: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [14382, 14506], [54119, 58810], [84310, 96679], [58983, 63837]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 38914], [14474, 14598], [54349, 59326], [89153, 101522], [59499, 64353]],
     module: 7,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -405,7 +407,7 @@ pub const VSM_REQUESTS: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [96679, 122185], [14382, 14506], [64930, 64997], [54192, 54374], [122185, 124420]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 38914], [101522, 127028], [14474, 14598], [65446, 65513], [54422, 54604], [127028, 129263]],
     module: 8,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -427,7 +429,7 @@ pub const TRACE_MAPS: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [14382, 14506], [54119, 58703], [96679, 122185], [124420, 124878], [122385, 122611], [124878, 127535], [58810, 63837]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 38914], [14474, 14598], [54349, 59219], [101522, 127028], [129263, 129721], [127228, 127454], [129721, 132378], [59326, 64353]],
     module: 9,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -454,7 +456,7 @@ pub const TRACE_MAPS_FIELD: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [14382, 14506], [54119, 58703], [96679, 122185], [124420, 124878], [122385, 122611], [124878, 127535], [84310, 89297], [127535, 127921], [89680, 96679], [58983, 63837]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 38914], [14474, 14598], [54349, 59219], [101522, 127028], [129263, 129721], [127228, 127454], [129721, 132378], [89153, 94140], [132378, 132764], [94523, 101522], [59499, 64353]],
     module: 10,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -487,7 +489,7 @@ pub const DENOISE_MEDIUM_TEMPORAL: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [70892, 74834], [14382, 14441], [74834, 75174], [14785, 14860], [75174, 75577], [46200, 48034], [75577, 84310]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 38914], [71408, 76597], [14474, 14533], [76597, 76937], [14877, 14952], [76937, 77407], [46430, 48264], [77407, 89153]],
     module: 6,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -503,6 +505,7 @@ pub const DENOISE_MEDIUM_TEMPORAL: Kernel = Kernel {
         Binding::new(10, Source::GraphOfView("gbuffer.velocity"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(11, Source::GraphOfView("many_lights.diffuse"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
         Binding::new(12, Source::GraphOfView("many_lights.specular"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
+        Binding::new(13, Source::Graph("many_lights.changes"), Bind::StorageRead),
     ],
 };
 
@@ -513,7 +516,7 @@ pub const DENOISE_MEDIUM_SPATIAL: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [70892, 74834], [14382, 14441], [74834, 75174], [14785, 14860], [75174, 75577], [46200, 48034], [75577, 84310]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 38914], [71408, 76597], [14474, 14533], [76597, 76937], [14877, 14952], [76937, 77407], [46430, 48264], [77407, 89153]],
     module: 6,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -529,6 +532,7 @@ pub const DENOISE_MEDIUM_SPATIAL: Kernel = Kernel {
         Binding::new(10, Source::GraphOfView("gbuffer.velocity"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(11, Source::GraphOfView("many_lights.diffuse"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
         Binding::new(12, Source::GraphOfView("many_lights.specular"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
+        Binding::new(13, Source::Graph("many_lights.changes"), Bind::StorageRead),
     ],
 };
 
@@ -539,7 +543,7 @@ pub const VOLUME_GRID: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 135690]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 45722], [132764, 134614], [14474, 14598], [134614, 134938], [54604, 54654], [134938, 135006], [54722, 61014], [48264, 49176], [135006, 135956], [15215, 15252], [15420, 15729], [135956, 141342]],
     module: 11,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -560,7 +564,7 @@ pub const VOLUME: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 135690]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 45722], [132764, 134614], [14474, 14598], [134614, 134938], [54604, 54654], [134938, 135006], [54722, 61014], [48264, 49176], [135006, 135956], [15215, 15252], [15420, 15729], [135956, 141342]],
     module: 11,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -581,7 +585,7 @@ pub const VOLUME_GRID_FIELD: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 58810], [84310, 89297], [135690, 136071], [89680, 96679], [58983, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 135690]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 45722], [132764, 134614], [14474, 14598], [134614, 134938], [54604, 54654], [134938, 135006], [54722, 59326], [89153, 94140], [141342, 141723], [94523, 101522], [59499, 61014], [48264, 49176], [135006, 135956], [15215, 15252], [15420, 15729], [135956, 141342]],
     module: 12,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -608,7 +612,7 @@ pub const VOLUME_FIELD: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 58810], [84310, 89297], [135690, 136071], [89680, 96679], [58983, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 135690]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 45722], [132764, 134614], [14474, 14598], [134614, 134938], [54604, 54654], [134938, 135006], [54722, 59326], [89153, 94140], [141342, 141723], [94523, 101522], [59499, 61014], [48264, 49176], [135006, 135956], [15215, 15252], [15420, 15729], [135956, 141342]],
     module: 12,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -635,7 +639,7 @@ pub const VOLUME_GRID_MAPS: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 58703], [96679, 122185], [136071, 136527], [122385, 122611], [124878, 127535], [58810, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 132661], [136527, 139624]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 45722], [132764, 134614], [14474, 14598], [134614, 134938], [54604, 54654], [134938, 135006], [54722, 59219], [101522, 127028], [141723, 142179], [127228, 127454], [129721, 132378], [59326, 61014], [48264, 49176], [135006, 135956], [15215, 15252], [15420, 15729], [135956, 138125], [142179, 145464]],
     module: 13,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -663,7 +667,7 @@ pub const VOLUME_MAPS: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 58703], [96679, 122185], [136071, 136527], [122385, 122611], [124878, 127535], [58810, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 132661], [136527, 139624]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 45722], [132764, 134614], [14474, 14598], [134614, 134938], [54604, 54654], [134938, 135006], [54722, 59219], [101522, 127028], [141723, 142179], [127228, 127454], [129721, 132378], [59326, 61014], [48264, 49176], [135006, 135956], [15215, 15252], [15420, 15729], [135956, 138125], [142179, 145464]],
     module: 13,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -691,7 +695,7 @@ pub const VOLUME_GRID_MAPS_FIELD: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 58703], [96679, 122185], [136071, 136527], [122385, 122611], [124878, 127535], [84310, 89297], [139624, 140010], [89680, 96679], [58983, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 132661], [136527, 139624]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 45722], [132764, 134614], [14474, 14598], [134614, 134938], [54604, 54654], [134938, 135006], [54722, 59219], [101522, 127028], [141723, 142179], [127228, 127454], [129721, 132378], [89153, 94140], [145464, 145850], [94523, 101522], [59499, 61014], [48264, 49176], [135006, 135956], [15215, 15252], [15420, 15729], [135956, 138125], [142179, 145464]],
     module: 14,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -725,7 +729,7 @@ pub const VOLUME_MAPS_FIELD: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 58703], [96679, 122185], [136071, 136527], [122385, 122611], [124878, 127535], [84310, 89297], [139624, 140010], [89680, 96679], [58983, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 132661], [136527, 139624]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 45722], [132764, 134614], [14474, 14598], [134614, 134938], [54604, 54654], [134938, 135006], [54722, 59219], [101522, 127028], [141723, 142179], [127228, 127454], [129721, 132378], [89153, 94140], [145464, 145850], [94523, 101522], [59499, 61014], [48264, 49176], [135006, 135956], [15215, 15252], [15420, 15729], [135956, 138125], [142179, 145464]],
     module: 14,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -759,7 +763,7 @@ pub const DENOISE_HIGH_TEMPORAL: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [70892, 74834], [14382, 14441], [74834, 75174], [14785, 14860], [75174, 75557], [140010, 140031], [46200, 48034], [75577, 84310]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 38914], [71408, 76597], [14474, 14533], [76597, 76937], [14877, 14952], [76937, 77387], [145850, 145871], [46430, 48264], [77407, 89153]],
     module: 15,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -775,6 +779,7 @@ pub const DENOISE_HIGH_TEMPORAL: Kernel = Kernel {
         Binding::new(10, Source::GraphOfView("gbuffer.velocity"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(11, Source::GraphOfView("many_lights.diffuse"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
         Binding::new(12, Source::GraphOfView("many_lights.specular"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
+        Binding::new(13, Source::Graph("many_lights.changes"), Bind::StorageRead),
     ],
 };
 
@@ -785,7 +790,7 @@ pub const DENOISE_HIGH_SPATIAL: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [70892, 74834], [14382, 14441], [74834, 75174], [14785, 14860], [75174, 75557], [140010, 140031], [46200, 48034], [75577, 84310]],
+    parts: &[[2828, 12042], [0, 800], [12042, 14474], [23723, 38914], [71408, 76597], [14474, 14533], [76597, 76937], [14877, 14952], [76937, 77387], [145850, 145871], [46430, 48264], [77407, 89153]],
     module: 15,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -801,6 +806,7 @@ pub const DENOISE_HIGH_SPATIAL: Kernel = Kernel {
         Binding::new(10, Source::GraphOfView("gbuffer.velocity"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(11, Source::GraphOfView("many_lights.diffuse"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
         Binding::new(12, Source::GraphOfView("many_lights.specular"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
+        Binding::new(13, Source::Graph("many_lights.changes"), Bind::StorageRead),
     ],
 };
 
@@ -1084,6 +1090,7 @@ pub const TIERS: &[Tier] = &[
         quality: "low",
         buffers: &[
             Buffer { name: "many_lights.table", of_view: false, lifetime: Lifetime::Persistent, base: 48000, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "many_lights.changes", of_view: false, lifetime: Lifetime::Persistent, base: 49152, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "many_lights.blue_noise", of_view: false, lifetime: Lifetime::Persistent, base: 16384, each: 0, tile: 0, start: &[], data: DATA_BLUE_NOISE },
             Buffer { name: "many_lights.ltc_tables", of_view: false, lifetime: Lifetime::Persistent, base: 131088, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "many_lights.params", of_view: true, lifetime: Lifetime::Persistent, base: 336, each: 0, tile: 0, start: &[], data: &[] },
@@ -1110,6 +1117,7 @@ pub const TIERS: &[Tier] = &[
         quality: "medium",
         buffers: &[
             Buffer { name: "many_lights.table", of_view: false, lifetime: Lifetime::Persistent, base: 96000, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "many_lights.changes", of_view: false, lifetime: Lifetime::Persistent, base: 49152, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "many_lights.blue_noise", of_view: false, lifetime: Lifetime::Persistent, base: 16384, each: 0, tile: 0, start: &[], data: DATA_BLUE_NOISE },
             Buffer { name: "many_lights.ltc_tables", of_view: false, lifetime: Lifetime::Persistent, base: 131088, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "many_lights.params", of_view: true, lifetime: Lifetime::Persistent, base: 336, each: 0, tile: 0, start: &[], data: &[] },
@@ -1139,6 +1147,7 @@ pub const TIERS: &[Tier] = &[
         quality: "high",
         buffers: &[
             Buffer { name: "many_lights.table", of_view: false, lifetime: Lifetime::Persistent, base: 192000, each: 0, tile: 0, start: &[], data: &[] },
+            Buffer { name: "many_lights.changes", of_view: false, lifetime: Lifetime::Persistent, base: 49152, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "many_lights.blue_noise", of_view: false, lifetime: Lifetime::Persistent, base: 16384, each: 0, tile: 0, start: &[], data: DATA_BLUE_NOISE },
             Buffer { name: "many_lights.ltc_tables", of_view: false, lifetime: Lifetime::Persistent, base: 131088, each: 0, tile: 0, start: &[], data: &[] },
             Buffer { name: "many_lights.params", of_view: true, lifetime: Lifetime::Persistent, base: 336, each: 0, tile: 0, start: &[], data: &[] },
@@ -1249,6 +1258,7 @@ pub mod layout {
         pub const AREA_MASK: u32 = 15;
     }
     pub const LIST_TILE: u32 = 8;
+    pub const MAX_CHANGES: u32 = 256;
     pub const MAX_LIGHTS: u32 = 0xFFFFF;
     pub const NONE: u32 = 0xFFFFFFFF;
     pub mod params {
@@ -1285,6 +1295,8 @@ pub mod layout {
         pub const SAMPLE_HEIGHT: u32 = 77;
         pub const PREVIOUS_SIZE: u32 = 78;
         pub const ORIGIN: u32 = 80;
+        pub const GONE: u32 = 82;
+        pub const CAME: u32 = 83;
     }
     pub mod sample {
         pub const WORDS: u32 = 2;

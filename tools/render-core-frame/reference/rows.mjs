@@ -43,7 +43,8 @@ export function judgeShadowRows(rows, captures, scene, { read, sample = null } =
         // everything the reference is made from: a cascade's also from the passes its capture says drew it
         // (`cascadePasses`), in which the two sides' captures of one scene differ
         const passes = layer.map === "shadow.cascades" ? cascadePasses(c, layer) : "";
-        const key = [layer.target, layer.width, layer.height, (c.held?.scene ?? []).join(";"), local ? "" : JSON.stringify(c.held?.cameras?.[0] ?? null), layer.map === "shadow.cascades" && drawn ? Array.from(drawn.transform).join(",") : "", passes].join("|");
+        // and from whose map it is (the core moves no caster of a sun's along its normal, Babylon does)
+        const key = [c.arm === "core", layer.target, layer.width, layer.height, (c.held?.scene ?? []).join(";"), local ? "" : JSON.stringify(c.held?.cameras?.[0] ?? null), layer.map === "shadow.cascades" && drawn ? Array.from(drawn.transform).join(",") : "", passes].join("|");
         let made = memo.get(key);
         if (made === undefined) {
           try {

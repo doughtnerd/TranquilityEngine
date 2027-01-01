@@ -1,6 +1,6 @@
 // ADR 0783 §5 (T16): the filters' maths through the JavaScript twin of their KSL (YCoCg and the history clamp, how
-// far it reaches and the noise that says so, the history's length by confidence and by a change, which history taps agree, the octahedral normal, the environment BRDF that
-// demodulates specular, when and how the spatial filter taps, its edge-stopping weights); the kernel at every quality
+// far it reaches and the noise that says so, the history's length by confidence and by a change, what lights that went or
+// came change of it, which history taps agree, the octahedral normal, the environment BRDF that demodulates specular, when and how the spatial filter taps, its edge-stopping weights); the kernel at every quality
 // (its taps), its outputs as storage textures, and its CPU side: histories swapped every frame, nothing made after.
 import { describe, expect, it } from "vitest";
 import { bindGroupLayoutEntries } from "../gpuKernels/webgpu";
@@ -14,9 +14,13 @@ const toY = js.fn("mlToYCoCg") as F as (c: number[]) => number[];
 const fromY = js.fn("mlFromYCoCg") as F as (c: number[]) => number[];
 const clampExtent = js.fn("mlClampExtent") as F as (mean: number[], sigma: number[], gamma: number, noise: number, taps: number) => number[];
 const clampHistory = js.fn("mlClampHistory") as F as (h: number[], mean: number[], extent: number[]) => number[];
-const clampDistance = js.fn("mlClampDistance") as F as (h: number[], clamped: number[], extent: number[]) => number;
+const clampDistance = js.fn("mlClampDistance") as F as (h: number[], mean: number[], extent: number[]) => number;
 const historyLength = js.fn("mlHistoryLength") as F as (p: number, c: number, valid: boolean, distance: number) => number;
 const noiseStep = js.fn("mlNoiseStep") as F as (noise: number, sigma: number[], history: number[], current: number[], alpha: number) => number;
+const unsureShare = js.fn("mlUnsureShare") as F as (missing: number[], unsure: number[], usual: number, noise: number) => number;
+const relight = js.fn("mlRelight") as F as (history: number[], sure: number[], unsure: number[], share: number) => number[];
+const relitNoise = js.fn("mlRelitNoise") as F as (noise: number, sigma: number[], before: number, after: number) => number;
+const relitLength = js.fn("mlRelitLength") as F as (previous: number, noise: number, relit: number, sigma: number[], unsure: number[]) => number;
 const tapValid = js.fn("mlHistoryTapValid") as F as (e: number, s: number, n: number[], sn: number[]) => boolean;
 const octEncode = js.fn("mlOctEncode") as F as (n: number[]) => number[];
 const octDecode = js.fn("mlOctDecode") as F as (e: number[]) => number[];
@@ -32,11 +36,18 @@ describe("the temporal filter's maths", () => {
     close(fromY(toY([0.2, 0.5, 0.9])), [0.2, 0.5, 0.9]);
     close(toY([1, 1, 1]), [1, 0, 0]);
   });
-  it("clamps a history outside the neighbourhood's box, and keeps one inside", () => {
-    const mean = toY([1, 1, 1]);
-    close(clampHistory([1.05, 1, 0.98], mean, [0.1, 0.1, 0.1]), [1.05, 1, 0.98]);
-    const ghost = clampHistory([8, 8, 8], mean, [0.1, 0.05, 0.05]);
-    close(toY(ghost), [1.1, 0, 0]);
+  it("keeps a history inside the neighbourhood's reach, draws one outside in toward its mean, and drops one at twice the reach", () => {
+    const mean = toY([1, 1, 1]), extent = [0.2, 0.1, 0.1];
+    close(clampHistory([1.05, 1, 0.98], mean, extent), [1.05, 1, 0.98]);
+    close(clampHistory([1.2, 1.2, 1.2], mean, extent), [1.2, 1.2, 1.2]);
+    close(clampHistory([1.3, 1.3, 1.3], mean, extent), [1.1, 1.1, 1.1]);
+    for (const level of [1.4, 8]) close(clampHistory([level, level, level], mean, extent), [1, 1, 1]);
+  });
+  it("draws a history in along the line to the mean, so its hue fades with its strength", () => {
+    const mean = [0, 0, 0], history = toY([0.3, 0.9, 0.2]), extent = [0.5, 0.25, 0.25];
+    const kept = toY(clampHistory(fromY(history), mean, extent));
+    expect(kept[0]).toBeGreaterThan(0);
+    close([kept[1]! / kept[0]!, kept[2]! / kept[0]!], [history[1]! / history[0]!, history[2]! / history[0]!]);
   });
   it("reaches as far as the neighbours differ, and past that what the pixel's own noise explains of their mean", () => {
     close(clampExtent([1, 0, 0], [0.4, 0.1, 0.05], 2, 0, 13), [0.8, 0.2, 0.1], 2);
@@ -64,11 +75,35 @@ describe("the temporal filter's maths", () => {
     const mean = toY([1, 1, 1]), extent = [0.2, 0.2, 0.2];
     const lengthOf = (level: number): number => {
       const h = [level, level, level];
-      return historyLength(MAX_HISTORY, 1, true, clampDistance(h, clampHistory(h, mean, extent), extent));
+      return historyLength(MAX_HISTORY, 1, true, clampDistance(h, mean, extent));
     };
     expect(lengthOf(1.19)).toBe(MAX_HISTORY);
     expect(lengthOf(1.3)).toBeCloseTo((MAX_HISTORY + CHANGED_HISTORY) / 2, 6);
     expect(lengthOf(5)).toBe(CHANGED_HISTORY);
+  });
+  it("takes what lights that went gave out of the history, and never below none", () => {
+    close(relight([1, 0.8, 0.6], [-0.4, -0.2, 0], [-0.2, -0.2, -0.4], 0.5), [0.5, 0.5, 0.4]);
+    close(relight([0.1, 0.1, 0.1], [-0.4, 0, 0], [0, 0, 0], 0), [0, 0.1, 0.1]);
+  });
+  it("finds the share a pixel had of a light something may stand before: what the picture misses, else the usual", () => {
+    expect(unsureShare([-0.3, -0.15, 0], [-0.6, -0.3, 0], 0.9, 0)).toBeCloseTo(0.5, 6);
+    expect(unsureShare([0.2, 0.1, 0], [-0.6, -0.3, 0], 0.9, 0)).toBe(0);
+    // A light the noise hides, and none at all.
+    expect(unsureShare([-0.3, -0.3, -0.3], [-0.001, 0, 0], 0.7, 1)).toBeCloseTo(0.7, 3);
+    expect(unsureShare([0, 0, 0], [0, 0, 0], 0.7, 0)).toBeCloseTo(0.7, 6);
+  });
+  it("takes the noise of what went with it, and has the neighbours' share for what came", () => {
+    expect(relitNoise(0.4, [0, 0, 0], 2, 1)).toBeCloseTo(0.2, 6);
+    expect(relitNoise(0.4, [9, 9, 9], 2, 0)).toBe(0);
+    expect(relitNoise(0.1, [0.6, 0.8, 0], 1, 2)).toBeCloseTo(0.5, 6);
+    expect(relitNoise(0.7, [0.6, 0.8, 0], 1, 2)).toBeCloseTo(0.7, 6);
+  });
+  it("counts the history for the frames its error is worth after that: all where the lights are sure, few where a share is guessed", () => {
+    expect(relitLength(32, 0.4, 0.4, [0, 0, 0], [0, 0, 0])).toBeCloseTo(32, 4);
+    expect(relitLength(32, 0.4, 0.04, [0, 0, 0], [0, 0, 0])).toBe(1);
+    const guessed = relitLength(32, 0.4, 0.4, [0, 0, 0], [0.4, 0, 0]);
+    expect(guessed).toBeGreaterThan(5);
+    expect(guessed).toBeLessThan(10);
   });
   it("keeps a history tap only on the same surface", () => {
     expect(tapValid(10, 10.2, [0, 1, 0], [0, 1, 0])).toBe(true);
@@ -148,7 +183,7 @@ describe("the filters' kernel", () => {
       ["many lights history geometry 1", 1920 * 1080 * GEOMETRY_BYTES],
     ]);
     const b = (label: string) => ({ label, destroy() {} });
-    const inputs: DenoiseInputs = { params: b("p"), raw: b("r"), counters: b("c"), depth: {}, normals: {}, reflectivity: {}, velocity: {}, diffuse: {}, specular: {}, version: 1 };
+    const inputs: DenoiseInputs = { params: b("p"), raw: b("r"), counters: b("c"), depth: {}, normals: {}, reflectivity: {}, velocity: {}, diffuse: {}, specular: {}, changes: b("changes"), version: 1 };
     denoise.encode(gpu.encoder(), inputs, 1707, 960);
     const groups = gpu.groups.slice(-2);
     const history = (g: (typeof groups)[number], binding: number) => (g.entries.find((e) => e.binding === binding)!.resource as { buffer: { label: string } }).buffer.label;
