@@ -137,7 +137,7 @@ function drawn(d: Driven, framed: Framed): Drawn {
 
 /**
  * The record of a World once `ready` and steady. The sun turns a little before each frame and back before the next
- * (a light that stands still has its maps kept, not drawn), so every frame draws the sun's maps: frames until six
+ * (a light that stands still has its pages kept, not drawn), so every frame draws the sun's pages: frames until six
  * running are `ready`, with no pipeline to make, and drawn as the one before them.
  */
 async function record(d: Driven, ready: (framed: Framed) => boolean): Promise<Drawn> {
@@ -239,7 +239,7 @@ describe("a World built again in the page rows it held, its core in a worker (K5
       },
       (framed) => {
         const now = mapped();
-        if (now[0]! < 2 || now[1]! < 1 || !drew(framed, "geometry", "colour", "shadow0")) return false;
+        if (now[0]! < 2 || now[1]! < 1 || !drew(framed, "geometry", "colour", "virtualShadows")) return false;
         if (maps.length === 0 || maps.at(-1)!.join() !== now.join()) maps.push(now);
         return true;
       },
@@ -314,7 +314,7 @@ describe("a World built again in the page rows it held, its core in a worker (K5
         posed.push([`vertices 10 joints 4 first ${pose + 1000}`, `vertices 4 joints 3 first ${pose}`]);
         pose += 50;
       },
-      (framed) => skins().join() === posed.at(-1)!.join() && drew(framed, "geometry", "colour", "shadow0"),
+      (framed) => skins().join() === posed.at(-1)!.join() && drew(framed, "geometry", "colour", "virtualShadows"),
       () => {
         for (const one of made) one.dispose();
         for (const palette of palettes) skin.freePalette(palette);
@@ -352,7 +352,7 @@ describe("a World built again in the page rows it held, its core in a worker (K5
       },
       (framed) => {
         const now = maps();
-        if (now.length !== 2 || now.includes(0) || !drew(framed, "geometry", "colour", "shadow0")) return false;
+        if (now.length !== 2 || now.includes(0) || !drew(framed, "geometry", "colour", "virtualShadows")) return false;
         if (seen.length === 0 || seen.at(-1)!.join() !== now.join()) seen.push(now);
         return true;
       },
