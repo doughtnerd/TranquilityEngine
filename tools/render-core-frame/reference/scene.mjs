@@ -255,6 +255,9 @@ export function layerReference(scene, capture, layer, cascades) {
   // a sun's: a local light's map holds its casters' projected depth with no bias (rays.mjs, R162)
   const depthBias = f32(light.depthBias), nb = f32(light.normalBias);
   const size = layer.width;
+  // a sun's normal bias moves Babylon's casters (ADR 0688 lines 75 to 80); the core's maps hold them where they are, and
+  // its receiver has the bias (K126), so each side is judged against its own
+  const normalBias = (scaleX) => (capture.arm === "core" ? 0 : f32(cascadeNormalBias(nb, scaleX, size, kernelTexels(light.softness))));
   const notes = [];
   let view, objects;
   if (layer.map === "shadow.cascades") {
@@ -274,15 +277,14 @@ export function layerReference(scene, capture, layer, cascades) {
     const near = splitNear(cam, tier.distance, tier.cascades, layer.cascade);
     objects = placed.filter((c) => boxInPlanes(c.box, box) && layerBigEnough(c.box, near, tier.threshold)
       && (!moving(c) || boxInPlanes(c.box, sides)));
-    const texels = kernelTexels(light.softness);
-    view = { transform: drawn.transform, encoding: "cascade", depthBias, normalBias: f32(cascadeNormalBias(nb, drawn.projection[0], size, texels)), light: { direction: lightDirection(row.direction) } };
+    view = { transform: drawn.transform, encoding: "cascade", depthBias, normalBias: normalBias(drawn.projection[0]), light: { direction: lightDirection(row.direction) } };
   } else if (layer.map === "shadow.plain") {
     const cam = captureCamera(scene, capture.held);
     const area = f32(light.area) > 1 ? f32(light.area) : 1;
     const fit = fitDirectionalShadow({ eye: cam.eye, forward: [cam.view[2], cam.view[6], cam.view[10]], tanV: 1 / cam.sy, aspect: cam.sy / cam.sx, distance: plainReach(1 / cam.sy, cam.sy / cam.sx, tier.distance, area), maxWidth: area, direction: row.direction, mapSize: size });
     const plain = plainView(fit.centre, fit.half, area, row.direction);
     objects = placed.filter((c) => boxInPlanes(c.box, cascadePlanes(plain.transform)) && bigEnough(c.box, cam.eye, tier.threshold));
-    view = { transform: plain.transform, encoding: "plain", depthBias, normalBias: f32(cascadeNormalBias(nb, 1 / fit.half, size, kernelTexels(light.softness))), light: { direction: plain.direction } };
+    view = { transform: plain.transform, encoding: "plain", depthBias, normalBias: normalBias(1 / fit.half), light: { direction: plain.direction } };
   } else if (layer.map === "shadow.spot") {
     const spot = spotView(row.position, row.direction, row.angle, LOCAL_SHADOW_NEAR, row.range);
     // the casters inside the view (mod.rs 1325: `box_in_planes` of the frustum's six planes)

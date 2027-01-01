@@ -91,7 +91,7 @@ fn turned(p: LitPoint, source: Light, ray: vec3f, bias: f32) -> vec3f {
     if ((source.shadow & SHADOW_PAGED) != 0u) {
         shadow = paged_shadow(source, p.position);
     } else if (source.kind == LIGHT_SUN) {
-        shadow = sun_shadow(source.shadow, p.position);
+        shadow = sun_shadow(source.shadow, p.position, at.geometric_normal);
     } else {
         shadow = local_shadow(at, source, toward);
     }

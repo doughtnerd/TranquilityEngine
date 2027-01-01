@@ -367,13 +367,8 @@ fn the_cascades_are_babylons_cascaded_shadow_generators_within_the_stated_differ
                     row.split
                 );
             }
-            // `cascadeNormalBias` with the drawn map's texel: PCSS's kernel is medium, PCF's from softness 0.3
-            let want = 0.02f32 as f64 + 1.5 * drawn_texel(&row);
-            assert!(
-                (row.normal_bias as f64 / want - 1.0).abs() < 1e-6,
-                "{line} cascade {i} normal bias {} against {want}",
-                row.normal_bias
-            );
+            // no caster is moved along its normal, as Babylon's `cascadeNormalBias` has it (K126: the receiver's)
+            assert_eq!(row.normal_bias, 0.0, "{line} cascade {i}");
             assert_eq!(row.map_size as u32, 1 << size_log2);
             assert_eq!(row.layer as usize, i);
         }
@@ -563,14 +558,7 @@ fn the_plain_map_is_fitted_to_the_view_as_lighting_ts_fits_it() {
     let x = e[0] * r.transform[0] + e[1] * r.transform[4] + e[2] * r.transform[8] + r.transform[12];
     let y = e[0] * r.transform[1] + e[1] * r.transform[5] + e[2] * r.transform[9] + r.transform[13];
     assert!(x.abs() < 1.0 && y.abs() < 1.0, "{x} {y}");
-    // `cascadeNormalBias(normalBias, 1 / half, size, kernel)`: kernel 1.5 for softness 0.3
-    let fit_half = 35.329140212410323f64;
-    let want = 0.02f32 as f64 + 1.5 * 2.0 / ((1.0 / fit_half) * 1024.0);
-    assert!(
-        (r.normal_bias as f64 - want).abs() < 1e-4,
-        "{} against {want}",
-        r.normal_bias
-    );
+    assert!((drawn_texel(&r) - 2.0 * 35.329140212410323 / 1024.0).abs() < 1e-4, "{}", drawn_texel(&r));
 }
 
 /// A plan of one plain sun map (a tier of one cascade) for a camera at `eye` looking along +Z, the sun along
@@ -703,24 +691,12 @@ fn a_camera_moved_by_fractions_of_a_texel_moves_the_plain_map_by_whole_texels() 
 }
 
 #[test]
-fn the_plain_maps_normal_bias_is_the_kernels_texels_of_the_drawn_map() {
-    // ADR 0719 line 42 and ADR 0688 lines 58 and 75 to 80: the Light's normal bias plus 1, 1.5 or 2 texels of the
-    // map's own texel, by softness: below 0.15 low, up to 0.6 medium (0.6 itself), above high
-    for (softness, texels) in [
-        (0.0, 1.0),
-        (0.149, 1.0),
-        (0.15, 1.5),
-        (0.3, 1.5),
-        (0.6, 1.5),
-        (0.6001, 2.0),
-        (1.0, 2.0),
-    ] {
+fn a_plain_map_moves_no_caster_along_its_normal_whatever_the_softness() {
+    // K126: a caster pulled in along its normal parts at a flat shaded mesh's edges. The bias is the receiver's
+    // (`render-shader/tests/sun_shadows.rs`)
+    for softness in [0.0, 0.3, 1.0] {
         let r = plain_row([0.0, 2.0, -10.0], [0.9945, -0.1045, 0.0], softness);
-        let got = (r.normal_bias as f64 - 0.02f32 as f64) / drawn_texel(&r);
-        assert!(
-            (got - texels).abs() < 1e-4,
-            "softness {softness}: {got} drawn texels, the record says {texels}"
-        );
+        assert_eq!(r.normal_bias, 0.0, "softness {softness}");
     }
 }
 
@@ -1359,10 +1335,18 @@ fn a_moved_camera_or_light_redraws_and_a_settings_change_forgets() {
     assert_eq!(layer0(&t, &out), vec![still]);
     let out = run(&mut p, &t, &s, 0);
     assert_eq!(layer0(&t, &out), vec![]);
-    // its normal bias changes: everything kept is forgotten
+    // its normal bias and its softness change: the receiver's alone, so what is kept stays
     // SAFETY: one column at a time.
     unsafe {
         t.lights.column_mut(Light::shadow_params)[0][1] = 0.05;
+        t.lights.column_mut(Light::shadow_params)[0][2] = 1.0;
+    }
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(layer0(&t, &out), vec![]);
+    // its depth bias changes, which the map holds: everything kept is forgotten
+    // SAFETY: as above.
+    unsafe {
+        t.lights.column_mut(Light::shadow_params)[0][0] = 0.002;
     }
     let out = run(&mut p, &t, &s, 0);
     assert_eq!(layer0(&t, &out), vec![still]);

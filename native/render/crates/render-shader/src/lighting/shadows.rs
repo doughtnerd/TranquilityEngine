@@ -43,7 +43,8 @@ pub mod shadows_offset {
     pub const PARAMS: usize = 368;
     /// `light`, four `u32`: x the light's row in the light table (14); y 1 for a plain directional map (task C18: one
     /// layer, `first_layer`, read as Babylon's `ShadowGenerator` receiver reads it, matrix 0 its transform), 0 for
-    /// cascades; z, w 0.
+    /// cascades; z the light's normal bias, metres (an `f32`'s bits), which the receiver takes off along the pixel's plane;
+    /// w 0.
     pub const LIGHT: usize = 384;
 }
 
@@ -78,6 +79,8 @@ pub struct ShadowLightInputs {
     pub light: u32,
     /// 1: a plain directional map, not cascades ([`shadows_offset::LIGHT`] y).
     pub plain: u32,
+    /// `Light.shadowNormalBias`, metres ([`shadows_offset::LIGHT`] z).
+    pub normal_bias: f32,
 }
 
 /// The `Shadows` uniform's inputs. [`Default`]: no cascaded light, every value 0, what the colour pass writes until
@@ -156,7 +159,7 @@ pub fn pack_shadows(inputs: &ShadowsInputs, out: &mut [u8; SHADOWS_BYTES]) {
         for (k, v) in params.iter().enumerate() {
             put_at(out, at(shadows_offset::PARAMS, k), v.to_le_bytes());
         }
-        let ids = [light.light, light.plain, 0, 0];
+        let ids = [light.light, light.plain, light.normal_bias.to_bits(), 0];
         for (k, v) in ids.iter().enumerate() {
             put_at(out, at(shadows_offset::LIGHT, k), v.to_le_bytes());
         }

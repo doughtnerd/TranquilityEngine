@@ -166,3 +166,13 @@ test("the movers are where the capture held them: the point face's mover texels 
   assert.notDeepEqual(where(a), where(b));
   assert.equal(count(a, "point-caster-px"), count(b, "point-caster-px"), "the still caster stays");
 });
+
+test("K126: a sun's casters stand where they are in the core's map, and are moved along their normals in Babylon's", () => {
+  const layer = { map: "shadow.cascades", light: "Sun", cascade: 0, width: 64, height: 64 };
+  const biasOf = (arm) => {
+    const c = capture({ arm });
+    return layerReference(scene, c, layer, cascadeHistory(scene, [c])).view.normalBias;
+  };
+  assert.equal(biasOf("core"), 0);
+  assert.ok(biasOf("babylon") > 0.02);
+});
