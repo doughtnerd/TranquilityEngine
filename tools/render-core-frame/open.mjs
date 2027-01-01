@@ -49,7 +49,7 @@ function prepare({ environment, fields }) {
  * `{ page, holds, errors, close }`: what the page says it runs with, and its errors as they come. `size` in pixels.
  */
 export async function openExport(o, { width, height }) {
-  const build = resolve(o.build), project = JSON.stringify(servedProject(JSON.parse(readFileSync(join(build, "project.json"), "utf8")), o));
+  const build = resolve(o.build), project = JSON.stringify(servedProject(JSON.parse(readFileSync(join(build, "project", "project.json"), "utf8")), o));
   const browser = await launchBrowser({ browser: o.browser, headless: false, software: false }, ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"]);
   const server = await serve(build, 0, null);
   const errors = [], timeout = o.timeout * 1000;
@@ -62,7 +62,7 @@ export async function openExport(o, { width, height }) {
     page.on("pageerror", (e) => errors.push(String(e.message).slice(0, 300)));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text().slice(0, 300)));
     await page.addInitScript({ content: `(${installFrameSwitch})(globalThis, ${o.frame === "core"});(${installPipelineLog})(globalThis);` });
-    await page.route("**/project.json", (route) => route.fulfill({ contentType: "application/json", body: project }));
+    await page.route("**/project/project.json", (route) => route.fulfill({ contentType: "application/json", body: project }));
     await page.goto(server.url, { timeout });
     const ready = async () => {
       await page.waitForFunction(() => globalThis.__myco?.Graphics.frameStats.drawCalls > 0, null, { timeout });

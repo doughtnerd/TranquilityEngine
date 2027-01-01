@@ -93,7 +93,8 @@ Register T-g and T-p: sampled allocation tests that fail in the container. Wante
 **Recorded for the owner, who is not at the machine (2026-12-31).** `node tools/render-core-frame/record.mjs --build <the fixture's
 export> --view NAME` plays a view, writes a short video and pictures of it to `test-results/recordings/`, and says what to look
 for; `--help` lists the views (`views.mjs`). They cover K68, K60, K57, K64, K65 and K38 in the exported player, and K114's flicker.
-`--frame babylon` records the same on Babylon's frame. Not covered: K57's refused page, K30 (no fixture has a hashed cutout on a
+`--frame babylon` records the same on Babylon's frame. `--watch 3` plays the view three
+times for someone at the screen, with a line that says what to look for, and keeps nothing. Not covered: K57's refused page, K30 (no fixture has a hashed cutout on a
 moving mesh), K52 (a time), and the editor's own checks.
 
 - K68: with the game paused (or `Time.timeScale = 0`) and the camera flown across a model's LOD switch
