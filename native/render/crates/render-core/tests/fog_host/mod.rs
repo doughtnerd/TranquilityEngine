@@ -141,7 +141,7 @@ impl World {
         self.end_with(|scene, kinds| scene.end(&mut VirtualShadows::paged(kinds)))
     }
 
-    /// The same as `draw` ends the frame.
+    /// The same as `draw` ends the frame (`end` draws with the table the engine's own frame does, `frame::execute_frame`).
     pub fn end_with(&mut self, draw: impl FnOnce(&mut Scene, &mut BuiltIn)) -> Frame {
         self.scene.device.inner.take_log();
         self.scene.device.take_writes();

@@ -188,12 +188,17 @@ fn volumes_along(p: LitPoint, n: vec3f) -> vec4f {
 // What a cube's light is multiplied by where volumes know better how much light reaches the pixel (a cube taken in the middle
 // of a room lights its corners as brightly): Unreal's mixing of its captures with the lightmaps (`ComputeMixingWeight`),
 // the volumes' irradiance in the mirrored direction over the cubes'. A smooth surface mirrors what is there and is left
-// alone. Global illumination's gather has the answer already, where it is.
+// alone. Where global illumination was gathered its answer takes the cube's place, and nothing is asked here.
 fn volume_correction(p: LitPoint, reflected: vec3f, roughness: f32) -> f32 {
     let mixing = smoothstep(MIXING_BEGIN, MIXING_END, roughness);
-    if (lighting.counts.x & LIGHTING_PROBE_VOLUMES) == 0u || lighting.screen_indirect.w >= 0 || mixing == 0.0 {
+    if (lighting.counts.x & LIGHTING_PROBE_VOLUMES) == 0u || mixing == 0.0 {
         return 1.0;
     }
+#ifndef BLENDED
+    if lighting.screen_indirect.w >= 0 {
+        return 1.0;
+    }
+#endif
     let volumes = volumes_along(p, reflected);
     let share = 1.0 - volumes.w;
     let cubes = dot(probe_irradiance(p.position, reflected, sky_irradiance(reflected)), LUMINANCE);

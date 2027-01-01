@@ -36,7 +36,8 @@
 //! | 25 | [`Pass::Clouds`] | `0x1900_0000..` | D12b, in `passes/sky/` |
 //! | 26 | [`Pass::DistanceField`] | `0x1a00_0000..` | D8c1 (CM4), in `passes/distance_field/mod.rs` |
 //! | 27 | [`Pass::ManyLights`] | `0x1b00_0000..` | D8c2 (CM4), in `passes/many_lights/` |
-//! | 28 to 254 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a kind's file each; a kind registered from outside the table (a test's) takes a range by its number ([`key_in`], [`range_of`]) |
+//! | 28 | [`Pass::GlobalIllumination`] | `0x1c00_0000..` | D8c3 (CM4), in `passes/global_illumination/` |
+//! | 29 to 254 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a kind's file each; a kind registered from outside the table (a test's) takes a range by its number ([`key_in`], [`range_of`]) |
 //! | 255 | [`HOST_RANGE`], the host's passes | `0xff00_0000..` | the passes the host declares (`graph::spec::host`, `pass_declare`): sixteen keys a declaration, never used again. The layout names it too (`render_abi::tables::KEY_RANGE_HOST`), for the host's draw log |
 //!
 //! # The key of a draw, frozen for CM3 (seam S0c)
@@ -86,7 +87,7 @@ pub const LOCAL_BITS: u32 = 24;
 /// The mask of a key's own bits.
 pub const LOCAL_MASK: u32 = (1 << LOCAL_BITS) - 1;
 /// The first pass id no pass has: room for the passes after f1 (D1's pass kinds).
-pub const FIRST_FREE_ID: u8 = 28;
+pub const FIRST_FREE_ID: u8 = 29;
 /// The range of the passes the host declares (`graph::spec::host::HostPasses`): the last one, which no pass of the
 /// engine's and no kind takes (the free ids are [`FIRST_FREE_ID`] to 254). It is no variant of [`Pass`]: no module of
 /// the frame owns it, the host's table of passes answers for its keys. The layout's `KEY_RANGE_HOST`.
@@ -166,10 +167,12 @@ pub enum Pass {
     DistanceField = 26,
     /// Many lights sampled a pixel (CM4, task D8c2): the kernels, and the pass that lays them where a surface reads them.
     ManyLights = 27,
+    /// Global illumination (CM4, task D8c3): the kernels, and the pass that lays them where a surface reads them.
+    GlobalIllumination = 28,
 }
 
 /// Every pass with a range, by id.
-pub const PASSES: [Pass; 28] = [
+pub const PASSES: [Pass; 29] = [
     Pass::Cascades,
     Pass::Gbuffer,
     Pass::Colour,
@@ -198,6 +201,7 @@ pub const PASSES: [Pass; 28] = [
     Pass::Clouds,
     Pass::DistanceField,
     Pass::ManyLights,
+    Pass::GlobalIllumination,
 ];
 
 impl Pass {
@@ -238,6 +242,7 @@ impl Pass {
             Pass::Clouds => "clouds",
             Pass::DistanceField => "distanceField",
             Pass::ManyLights => "manyLights",
+            Pass::GlobalIllumination => "globalIllumination",
         }
     }
 
@@ -582,10 +587,11 @@ mod tests {
         // seam S0c (CM3): the kinds' modules took 7 to 17; the decals (D15a, CM4) 18; D11c's two (CM4) 19 and 20;
         // the volumetric fog (D12a, CM4) 21; the virtual shadow maps (D8b2, CM4) 22; D12b's three (CM4) 23 to 25;
         // the distance field (D8c1, CM4) 26; the many lights (D8c2, CM4) 27
-        assert_eq!(FIRST_FREE_ID, 28);
+        assert_eq!(FIRST_FREE_ID, 29);
         assert_eq!((Pass::Fog.id(), Pass::Sky.id(), Pass::Clouds.id()), (23, 24, 25));
         assert_eq!((Pass::DistanceField.id(), Pass::DistanceField.name()), (26, "distanceField"));
         assert_eq!((Pass::ManyLights.id(), Pass::ManyLights.name()), (27, "manyLights"));
+        assert_eq!((Pass::GlobalIllumination.id(), Pass::GlobalIllumination.name()), (28, "globalIllumination"));
         assert_eq!((Pass::VolumetricFog.id(), Pass::VolumetricFog.name()), (21, "volumetricFog"));
         assert_eq!((Pass::Decals.id(), Pass::Decals.name()), (18, "decals"));
         assert_eq!((Pass::AmbientOcclusion.id(), Pass::ContactShadows.id()), (19, 20));

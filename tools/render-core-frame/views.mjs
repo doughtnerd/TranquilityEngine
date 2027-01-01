@@ -5,7 +5,7 @@
 // taken at; and `play(M, at, s, hold)`, run in the page before every frame (sent as its text: no outer name): `M` the public
 // API, `at` the seconds since the start, `s` an object it may keep things in, `hold(node, [x, y, z])` which moves a node
 // that far from where the scene has it.
-const gather = { tier: "GIGather", environment: 1 };
+const gather = { tier: "GIGather" };
 
 export const VIEWS = Object.freeze({
   "gi-still": { project: "gi3d", o: gather, settle: 20, seconds: 8, stills: [0, 4], says: "nothing moves: no sparks in the ball, no spot coming and going at the top of the back wall", play: () => {} },

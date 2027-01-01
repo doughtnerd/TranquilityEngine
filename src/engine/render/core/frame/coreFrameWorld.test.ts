@@ -151,8 +151,7 @@ const EVERYTHING_HELD = [
   "post",
   "depthOfField",
   "motionBlur",
-  "ssr",
-  "ssgi",
+  // (neither screen-space reflections nor screen-space GI: the tier's global illumination stands for both, task D8c3)
   "taa",
   "upscaling",
 ];

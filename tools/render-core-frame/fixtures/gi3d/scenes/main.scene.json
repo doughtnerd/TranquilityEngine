@@ -49,8 +49,8 @@
         {
           "type": "engine.Environment",
           "data": {
-            "map": "",
-            "intensity": 0,
+            "map": "asset:env/black.hdr",
+            "intensity": 1,
             "skybox": false
           }
         }

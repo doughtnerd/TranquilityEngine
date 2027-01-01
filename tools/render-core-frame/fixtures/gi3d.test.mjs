@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FIXTURE_DIR, GATHER, INSIDE, TIER, differences, files, layoutProblems } from "./gi3d.mjs";
 import { FIXTURES } from "./index.mjs";
-import { STATIONS, add, albedo, cross, engine, engineProblems, hexLinear, inShadow, irradiance, length, luminance, mean, mirrored, pixels, radiance, readScene, scale, sub, trace, unit } from "./lighting.mjs";
+import { STATIONS, add, albedo, cross, darkMap, engine, engineProblems, hexLinear, inShadow, irradiance, length, luminance, mean, mirrored, pixels, radiance, readScene, scale, sub, trace, unit } from "./lighting.mjs";
 
 const src = await engine();
 const { giCameraPlan, giRules } = await src("engine/render/gi/giRules.ts");
@@ -67,6 +67,14 @@ test("gi3d: one tier has the world probes alone, the other the screen gather wit
   assert.deepEqual([TIER.antialias, GATHER.antialias, GATHER.manyLights], ["off", "taa", "medium"]);
   assert.equal(FIXTURES.gi3d.tier, TIER.name);
   assert.deepEqual(JSON.parse(files().get("project.json")).graphics.tiers.map((t) => t.name), [TIER.name, GATHER.name]);
+});
+
+test("gi3d: its Environment gives no light, and its intensity is 1, by which Babylon multiplies global illumination (K90)", () => {
+  const made = files(), nodes = JSON.parse([...made].find(([name]) => name.startsWith("scenes/"))[1]).nodes;
+  const [{ map, intensity, skybox }] = nodes.flatMap((n) => n.components.filter((c) => c.type === "engine.Environment").map((c) => c.data));
+  assert.deepEqual([intensity, skybox], [1, false]);
+  const name = map.slice("asset:".length);
+  assert.deepEqual(made.get(name), darkMap()[name]);
 });
 
 test("gi3d: 30 lights in a closed room, none of which reaches the middle of its floor", () => {

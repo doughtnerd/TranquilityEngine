@@ -1665,6 +1665,8 @@ pub mod pass_name {
     pub const DISTANCE_FIELD: u32 = 99;
     /// Revision 15. Many lights sampled a pixel (task D8c2; ADR 0783): `manyLights`.
     pub const MANY_LIGHTS: u32 = 100;
+    /// Revision 15. Global illumination (task D8c3; ADR 0784): `globalIllumination`.
+    pub const GLOBAL_ILLUMINATION: u32 = 101;
 }
 
 /// Revision 11. Values of `Material.shading_model` (task D18′): the engine's shading models in
@@ -5507,6 +5509,7 @@ pub const CONSTS: &[Const] = &[
     Const { name: "PASS_NAME_CLOUDS", value: pass_name::CLOUDS, doc: "Revision 15. The volumetric clouds: noise, march and shadow (`core / clouds`)." },
     Const { name: "PASS_NAME_DISTANCE_FIELD", value: pass_name::DISTANCE_FIELD, doc: "Revision 15. The global distance field's merge (`core / distanceField`)." },
     Const { name: "PASS_NAME_MANY_LIGHTS", value: pass_name::MANY_LIGHTS, doc: "Revision 15. The many lights' kernels and what lays them out (`core / manyLights`)." },
+    Const { name: "PASS_NAME_GLOBAL_ILLUMINATION", value: pass_name::GLOBAL_ILLUMINATION, doc: "Revision 15. Global illumination's kernels and what lays them out (`core / globalIllumination`)." },
     Const { name: "SHADING_MODEL_DEFAULT", value: shading_model::DEFAULT as u32, doc: "Revision 11. `Material.shading_model`: the built-in surface." },
     Const { name: "SHADING_MODEL_UNLIT", value: shading_model::UNLIT as u32, doc: "Revision 11. `Material.shading_model`: unlit." },
     Const { name: "SHADING_MODEL_HAIR", value: shading_model::HAIR as u32, doc: "Revision 11. `Material.shading_model`: hair." },

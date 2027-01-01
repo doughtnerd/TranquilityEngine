@@ -7,7 +7,8 @@
  *
  * Pixels follow 0783's convention (`manyLights/gridMath.ts`): the geometry pass's view space, +z forward, view depth
  * positive; a pixel's ray is `((px + 0.5 − jitter) / size × 2 − 1) × project`; texture row 0 is the viewport's bottom,
- * as `ViewportScale` has it.
+ * as `ViewportScale` has it, or its top where `PROJECT_Y` is below 0 (the render core's images). The frame's images are
+ * read at `giImageTexel(px)`; the view's own textures at the pixel itself.
  *
  * Buffers:
  * - `records`: two halves (this frame's and last frame's, by `PARITY`) of `probes × SCREEN_PROBE.WORDS` words.
@@ -110,6 +111,8 @@ export const GI_VIEW = {
   /** Mips of the scene colour history (f32). */
   COLOR_MIPS: 90,
   PAD: 91,
+  /** Where the view's rectangle starts in the frame's images (i32 × 2): they may hold several views, GI's own hold one. */
+  ORIGIN: 92,
 } as const;
 
 /** Group 2: the view's resources (groups 0 and 1 are the world kernels' own and the field's trace library). */
@@ -211,7 +214,8 @@ struct GiViewParams {
   historyFrames: f32,
   colorMips: f32,
   pad0: u32,
-  pad1: vec4u,
+  origin: vec2i,
+  pad1: vec2u,
   pad2: vec4u,
   pad3: vec4u,
   pad4: vec4u,
@@ -239,6 +243,11 @@ const GI_VIEW_ADAPTIVE: u32 = ${GI_VIEW_FLAGS.ADAPTIVE}u;
 const GI_VIEW_REFLECTIONS: u32 = ${GI_VIEW_FLAGS.REFLECTIONS}u;
 const GI_VIEW_REFLECTIONS_FULL: u32 = ${GI_VIEW_FLAGS.REFLECTIONS_FULL}u;
 const GI_VIEW_REFERENCE: u32 = ${GI_VIEW_FLAGS.REFERENCE}u;
+
+// The texel of the frame's images (the depth, the geometry pass's) that is the view's pixel px.
+fn giImageTexel(px: vec2i) -> vec2i {
+  return px + view.origin;
+}
 
 fn giProbeCount() -> u32 {
   return view.grid.x * view.grid.y + view.adaptiveCapacity;

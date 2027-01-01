@@ -36,6 +36,11 @@ impl Clipmap {
         (0..3).any(|a| self.valid_min[a] >= self.valid_max[a])
     }
 
+    /// Whether the valid box is all of its `size` voxels a side.
+    pub(super) fn is_whole(&self, size: i32) -> bool {
+        (0..3).all(|a| self.valid_min[a] == self.origin[a] && self.valid_max[a] == self.origin[a] + size)
+    }
+
     /// Moves it to `origin`: the valid box shrinks to its overlap with the new box, or is empty after a `cut` and the
     /// first time. Whether bricks came in.
     pub(super) fn scroll(&mut self, origin: [i32; 3], size: i32, cut: bool) -> bool {
@@ -98,7 +103,7 @@ pub fn snap_origin(eye: [f64; 3], voxel: f64, size: u32) -> [i32; 3] {
 }
 
 /// The whole cells of `cell` m in a move of the render origin by `delta` m; `None` when it is not a whole number.
-pub(super) fn rebase_cells(delta: f64, cell: f64) -> Option<i32> {
+pub(crate) fn rebase_cells(delta: f64, cell: f64) -> Option<i32> {
     let n = libm::round(delta / cell);
     let off = libm::fabs(n * cell - delta);
     (off <= 1e-9 * libm::fabs(delta).max(1.0)).then_some(n as i32)

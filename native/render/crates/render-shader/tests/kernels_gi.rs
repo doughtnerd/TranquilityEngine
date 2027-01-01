@@ -65,6 +65,8 @@ const SKIN: f32 = SPACING / 16.0;
 /// Probes a side, and the first one's grid coordinate.
 const GRID: [i32; 3] = [6, 5, 8];
 const FIRST: [i32; 3] = [-3, -2, -4];
+/// The render origin in probes from the World's: a probe's own number counts from there, and its slot is that number's.
+const SHIFT: [i32; 3] = [481, -7, 50];
 const PROBE_WORDS: usize = 116;
 /// The room: its inner faces, and its walls' thickness (tools/render-core-frame/fixtures/gi3d.mjs).
 const ROOM: [[f32; 3]; 2] = [[-3.0, 0.0, -5.0], [3.0, 3.5, 5.0]];
@@ -114,7 +116,7 @@ fn room(name: &str, blocked: bool) -> Evaluator {
         for y in 0..GRID[1] {
             for x in 0..GRID[0] {
                 let world = [x + FIRST[0], y + FIRST[1], z + FIRST[2]];
-                let slot = [0, 1, 2].map(|a| world[a].rem_euclid(GRID[a]));
+                let slot = [0, 1, 2].map(|a| (world[a] + SHIFT[a]).rem_euclid(GRID[a]));
                 let at = (slot[0] + GRID[0] * (slot[1] + GRID[1] * slot[2])) as usize * PROBE_WORDS;
                 let home = world.map(|w| (w as f32 + 0.5) * SPACING);
                 let (mut place, mut best) = (home, off_the_walls(home));
@@ -148,8 +150,8 @@ fn room(name: &str, blocked: bool) -> Evaluator {
     let mut params = vec![0u32; module.words_of("params").expect("the params")];
     // `GiProbeClipmap` 0: its origin, spacing, first probe, probes, grid and flags
     for a in 0..3 {
-        params[48 + a] = (FIRST[a] as f32 * SPACING).to_bits();
-        params[52 + a] = FIRST[a] as u32;
+        params[48 + a] = ((FIRST[a] as f32 + 0.5) * SPACING).to_bits();
+        params[52 + a] = (FIRST[a] + SHIFT[a]) as u32;
         params[56 + a] = GRID[a] as u32;
     }
     params[51] = SPACING.to_bits();
@@ -201,6 +203,40 @@ fn a_surface_no_probe_sees_takes_their_plain_mean() {
 }
 
 #[test]
+fn a_probe_in_a_wall_is_published_as_the_probes_round_it() {
+    let mut module = room("PROBE_PUBLISH", false);
+    let published =
+        |module: &mut Evaluator, b: [i32; 3]| floats(module, "giVolumeSh", &[0, b[0] as u32, b[1] as u32, b[2] as u32]);
+    let at = |b: [i32; 3]| {
+        let slot = [0, 1, 2].map(|a| (b[a] + FIRST[a] + SHIFT[a]).rem_euclid(GRID[a]));
+        (slot[0] + GRID[0] * (slot[1] + GRID[1] * slot[2])) as usize * PROBE_WORDS
+    };
+    // each holds how far it stands along x
+    let mut probes: Vec<u32> = module.held("probeData").into_iter().map(word).collect();
+    for place in 0..GRID[0] * GRID[1] * GRID[2] {
+        let b = [place % GRID[0], place / GRID[0] % GRID[1], place / (GRID[0] * GRID[1])];
+        (0..3).for_each(|channel| probes[at(b) + 64 + channel * 4] = (b[0] as f32).to_bits());
+    }
+    module.bind("probeData", probes.clone());
+    let (middle, edge) = ([3, 2, 4], [0, 2, 4]);
+    assert_eq!(published(&mut module, middle)[0], 3.0, "one that stands gives its own");
+    // in something solid, or not traced yet: what stands about it gives, not black
+    for flags in [1 | 4, 0] {
+        for (b, mean) in [(middle, 3.0), (edge, 9.0 / 17.0)] {
+            probes[at(b) + 79] = flags;
+            probes[at(b) + 64] = 99f32.to_bits();
+            module.bind("probeData", probes.clone());
+            let light = published(&mut module, b);
+            assert!((light[0] - mean).abs() < 1e-5 && (light[8] - mean).abs() < 1e-5, "{b:?}, {flags}: {light:?}");
+        }
+    }
+    // where none stands there is no light to give
+    probes.chunks_mut(PROBE_WORDS).for_each(|probe| probe[79] = 1 | 4);
+    module.bind("probeData", probes);
+    assert_eq!(published(&mut module, [0, 0, 0]), [0.0; 12]);
+}
+
+#[test]
 fn a_direction_no_ray_was_traced_in_reads_the_probes_of_the_surfaces_room() {
     let mut module = room("GATHER_INTEGRATE", false);
     for p in FAR_WALL {
@@ -233,6 +269,11 @@ struct Probe {
 
 /// The view's words (`viewLayout.ts`' `GI_VIEW`).
 fn view(module: &mut Evaluator, flags: u32) {
+    let words = view_words(module, flags);
+    module.bind("view", words);
+}
+
+fn view_words(module: &Evaluator, flags: u32) -> Vec<u32> {
     let mut words = vec![0u32; module.words_of("view").expect("the view")];
     for matrix in [0, 16, 32, 48] {
         for a in 0..4 {
@@ -251,7 +292,7 @@ fn view(module: &mut Evaluator, flags: u32) {
     words[77] = CELLS;
     words[78] = ADAPTIVE;
     words[79] = flags;
-    module.bind("view", words);
+    words
 }
 
 /// The view position of a pixel at a depth, as `giPixelPosition`.
@@ -375,6 +416,66 @@ fn history_across_a_depth_edge_is_the_pixels_of_the_surface_alone() {
     assert!(!at(8.5, WALL_AT).2);
     // in the open, plain bilinear
     assert_eq!(at(30.25, WALL_AT), (1.0, [12.0, 9.0], true));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A view's place in the frame's images
+
+/// The words of the view with its rectangle from `origin` of the frame's images, whose rows go down the picture where
+/// `down`.
+fn placed(module: &mut Evaluator, origin: [i32; 2], down: bool) {
+    let mut words = view_words(module, 0);
+    words[92] = origin[0] as u32;
+    words[93] = origin[1] as u32;
+    words[69] = if down { -1f32 } else { 1.0 }.to_bits();
+    module.bind("view", words);
+}
+
+#[test]
+fn a_view_reads_the_frames_images_in_its_own_rectangle() {
+    // the second of a split screen's views: what another's pixel shows is none of its light
+    let mut module = module("REFLECTION_RESOLVE");
+    placed(&mut module, [64, 32], true);
+    module.textures(|read: &Read| {
+        let own = read.at[0] >= 64 && read.at[1] >= 32;
+        assert!(own, "binding {} at {:?}", read.binding, read.at);
+        match read.binding {
+            205 => [(read.at[0] + read.at[1] * 1000) as f32, 0.0, 0.0, 0.0],
+            206 => [0.0, 0.0, -1.0, 0.0],
+            208 => [0.5, 0.5, 0.5, 0.75],
+            other => panic!("texture {other}"),
+        }
+        .map(f32::to_bits)
+    });
+    let out: Vec<u32> = module.call("giPixelAt", &[5, 7]).into_iter().map(word).collect();
+    assert_eq!(f32::from_bits(out[1]), 69.0 + 39_000.0, "the depth of its pixel (5, 7)");
+}
+
+#[test]
+fn history_is_read_where_the_surface_was_whichever_way_the_rows_go() {
+    // a surface that went up the picture by four pixels: the velocity's y is up it
+    for (down, was) in [(true, 24), (false, 16)] {
+        let mut module = module("GATHER_HISTORY");
+        placed(&mut module, [64, 32], down);
+        module.textures(move |read: &Read| {
+            match read.binding {
+                205 => [WALL_AT, 0.0, 0.0, 0.0],
+                206 => [0.0, 0.0, -1.0, 0.0],
+                207 => {
+                    assert_eq!(read.at[..2], [64 + 20, 32 + 20]);
+                    [0.0, -4.0 / SIZE as f32, 0.0, 0.0]
+                }
+                212 | 213 | 215 | 221 => [0.0; 4],
+                // (its own texture, from the corner)
+                214 => [f32::from(u8::from(read.at[..2] == [20, was])), 0.0, 0.0, WALL_AT],
+                229 => [32.0, 0.0, 32.0, 0.0],
+                other => panic!("texture {other}"),
+            }
+            .map(f32::to_bits)
+        });
+        let light = floats(&mut module, "giKeepLight", &[20, 20, WALL_AT.to_bits()])[0];
+        assert!(light > 0.9, "rows down: {down}, {light} of the light of row {was}");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -594,4 +695,88 @@ fn probes_tell_a_lamp_that_went_out_from_their_own_noise() {
     let mut one = [[1.0, 1.0]; 9];
     one[4] = [3.0, 1.0];
     assert_eq!(changed(one, false), 0.0);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The sky
+
+/// A ray that leaves the World finds the environment as it stands turned (`Environment`'s rotation), where a surface and the
+/// sky's own pass look it up (`shaders/environment/light.wgsl`).
+#[test]
+fn a_ray_finds_the_sky_turned_as_the_surfaces_do() {
+    let mut core = Evaluator::new(include_str!("../../../shaders/environment/light.wgsl"));
+    let mut kernel = module("PROBE_TRACE");
+    for degrees in [0.0f32, 30.0, 90.0, 215.0] {
+        let (sine, cosine) = degrees.to_radians().sin_cos();
+        let mut params = vec![0u32; kernel.words_of("params").expect("the kernel's params")];
+        // `gi_params::SKY_TURN` of the generated table
+        (params[150], params[151]) = (cosine.to_bits(), sine.to_bits());
+        kernel.bind("params", params);
+        // a row: nine harmonics, then the turn
+        let row: Vec<u32> = bits(&[0.0; 36]).chain(bits(&[cosine, sine, 1.0, 128.0, 7.0, 0.0, 0.0, 0.0])).collect();
+        for way in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.6, -0.48, 0.64]] {
+            let ours = floats(&mut kernel, "giSkyDirection", &bits(&way).collect::<Vec<_>>());
+            let theirs: Vec<u32> = row.iter().copied().chain(bits(&way)).collect();
+            assert_eq!(ours, floats(&mut core, "environment_direction", &theirs), "{degrees}");
+        }
+    }
+}
+
+/// A light with a size lights the World as a disc as large does: what stands close to a panel is lit as by the panel, not
+/// as by a point that holds all its light.
+#[test]
+fn a_light_with_a_size_is_no_brighter_close_by_than_its_disc() {
+    let mut kernel = module("VOXEL_LIGHT");
+    let (radiance, radius) = (3.0f32, 0.8f32);
+    let mut lit = |distance: f32, source: f32| {
+        // `gi_light`: 1 m over the place, shining down; a cosine's light as its cone has it, and no cookie
+        let mut row = [0u32; 36];
+        let strength = radiance * core::f32::consts::PI * radius * radius;
+        for (at, value) in [(1, distance), (5, -1.0), (8, strength), (9, strength), (10, strength), (12, 1.0), (14, source)] {
+            row[at] = value.to_bits();
+        }
+        row[7] = 1;
+        let mut words: Vec<u32> = row.to_vec();
+        words.extend(bits(&[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.25]));
+        floats(&mut kernel, "giLightAt", &words)[0]
+    };
+    for distance in [0.1f32, 0.5, 1.0, 4.0, 40.0] {
+        let disc = core::f32::consts::PI * radiance * radius * radius / (distance * distance + radius * radius);
+        let found = lit(distance, radius * radius);
+        assert!((found / disc - 1.0).abs() < 1e-3, "{distance} m: {found}, a disc {disc}");
+    }
+    // (a light with none is the point it was)
+    assert!((lit(0.5, 0.0) / (radiance * core::f32::consts::PI * radius * radius * 4.0) - 1.0).abs() < 1e-3);
+}
+
+/// One light, one surface, one value the whole way: what a voxel sends on of a lamp is the light the eye sees of a matte
+/// surface there, as the lit fragment makes it of the same lamp; and what the probes about a surface hold of a World that
+/// is as bright all round is that brightness, which the fragment multiplies by the albedo and by nothing else.
+#[test]
+fn a_surface_sends_on_the_light_it_is_seen_by() {
+    use render_shader::geometry::GeometryVariant;
+    let text = render_shader::colour::compose(GeometryVariant::new(GeometryVariant::NORMAL)).unwrap().into_text();
+    let mut core = Evaluator::new(&text);
+    let mut kernel = module("VOXEL_LIGHT");
+    let (albedo, colour, height) = ([0.6f32, 0.3, 0.1], [7.0f32, 5.0, 2.0], 1.5f32);
+    // a point light straight over the surface
+    let mut lamp = [0u32; 36];
+    lamp[1] = height.to_bits();
+    lamp[8..11].copy_from_slice(&colour.map(f32::to_bits));
+    let words: Vec<u32> = lamp.iter().copied().chain(bits(&[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.25])).collect();
+    let direct = floats(&mut kernel, "giLightAt", &words);
+    let sent: Vec<u32> = bits(&albedo).chain(bits(&direct)).chain(bits(&[0.0; 3])).collect();
+    let sent = floats(&mut kernel, "giFaceRadiance", &sent);
+    // the same, matte, seen from straight above
+    let arriving = colour.map(|c| c / (height * height));
+    let seen: Vec<u32> = bits(&albedo).chain(bits(&[0.0, 1.0, 1.0, 1.0])).chain(bits(&arriving)).collect();
+    let seen = floats(&mut core, "diffuse_lighting", &seen);
+    let seen = floats(&mut core, "final_diffuse", &bits(&seen).chain(bits(&albedo)).collect::<Vec<_>>());
+    for channel in 0..3 {
+        assert!((sent[channel] / seen[channel] - 1.0).abs() < 1e-4, "{sent:?} is sent on, {seen:?} is seen");
+    }
+    // the light of the room is 1 all round (`room`), and so is what a probe of its middle is published as
+    let held = floats(&mut room("PROBE_PUBLISH", false), "giVolumeSh", &[0, 3, 2, 4]);
+    let gathered = irradiance(&mut room("GATHER_INTEGRATE", false), [0.3, 1.7, 1.0], [0.0, 1.0, 0.0]);
+    assert!((held[0] - 1.0).abs() < 1e-5 && (gathered - 1.0).abs() < 1e-3, "{held:?}, {gathered}");
 }

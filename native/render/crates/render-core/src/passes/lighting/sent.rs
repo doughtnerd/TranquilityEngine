@@ -20,6 +20,11 @@ impl Sent {
         self.words.try_reserve_exact(words.saturating_sub(self.words.len())).is_ok()
     }
 
+    /// Whether `words` are what the buffer was last written with.
+    pub(in crate::passes) fn holds(&self, words: &[u32]) -> bool {
+        self.words == words
+    }
+
     /// Writes `words` from the beginning of `buffer`: all of them when `kept` is false (the buffer does not hold what it
     /// was last written with), else from the first to the last that is another than was written.
     pub(in crate::passes) fn write<D: Device>(

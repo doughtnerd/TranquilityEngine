@@ -29,8 +29,17 @@ fn lightmap_place(atlas: texture_2d<f32>, at: vec2f, lit: u32) -> vec2f {
 }
 #endif
 
-// The irradiance over pi the lightmap holds at `p`, in the place of `otherwise`.
+// The irradiance over pi the surface at `p` takes of its lightmap, in the place of `otherwise`. None in a World with
+// global illumination, whose rays find the same light as it is now, and whose baked lights shine.
 fn lightmap_irradiance(p: LitPoint, otherwise: vec3f) -> vec3f {
+    if ((lighting.counts.x & LIGHTING_GLOBAL_ILLUMINATION) != 0u) {
+        return otherwise;
+    }
+    return lightmap_held(p, otherwise);
+}
+
+// What the lightmap holds at `p`; `otherwise` without one.
+fn lightmap_held(p: LitPoint, otherwise: vec3f) -> vec3f {
 #ifdef LIGHTMAP
     if ((p.lit & LIT_LIGHTMAP) == 0u) {
         return otherwise;
@@ -57,5 +66,5 @@ fn lightmap_alone(p: LitPoint, lit: vec3f) -> vec3f {
     if ((p.lit & LIT_LIGHTMAP_ALONE) == 0u) {
         return lit;
     }
-    return min(max(lightmap_irradiance(p, vec3f(0.0)), vec3f(0.0)), vec3f(65504.0));
+    return min(max(lightmap_held(p, vec3f(0.0)), vec3f(0.0)), vec3f(65504.0));
 }

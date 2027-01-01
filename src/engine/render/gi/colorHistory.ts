@@ -21,12 +21,16 @@ export const COLOR_HISTORY_MIPS = 5;
 const TEXTURE = { TEXTURE_BINDING: 0x04, STORAGE_BINDING: 0x08 } as const;
 /** Uniform blocks per level, one 256-byte slot each (WebGPU's minimum uniform offset alignment). */
 const SLOT = 256;
+/** Bytes of a level's block (`ColorLevel`). */
+const LEVEL_BYTES = 24;
 
 /** WGSL: level 0 copied from the frame's image, and a level from the one above. */
 export const COLOR_HISTORY_WGSL = /* wgsl */ `
 struct ColorLevel {
   size: vec2u,
   sourceSize: vec2u,
+  // Where the view's rectangle starts in the frame's image (level 0's copy).
+  origin: vec2i,
 }
 
 @group(0) @binding(0) var colorSource: texture_2d<f32>;
@@ -38,7 +42,7 @@ fn colorCopy(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= level.size.x || id.y >= level.size.y) {
     return;
   }
-  let c = textureLoad(colorSource, vec2i(id.xy), 0);
+  let c = textureLoad(colorSource, vec2i(id.xy) + level.origin, 0);
   // A NaN or an infinity in the image would spread through every mip and every ray that reads it.
   let finite = select(vec3f(0.0), c.rgb, (c.rgb == c.rgb) & (abs(c.rgb) < vec3f(65504.0)));
   textureStore(colorLevel, vec2i(id.xy), vec4f(max(finite, vec3f(0.0)), 1.0));
@@ -167,7 +171,7 @@ export class ColorHistory {
       entries: [
         { binding: 0, resource: source },
         { binding: 1, resource: target },
-        { binding: 2, resource: { buffer: this.uniform, offset: k * SLOT, size: 16 } },
+        { binding: 2, resource: { buffer: this.uniform, offset: k * SLOT, size: LEVEL_BYTES } },
       ],
     });
   }

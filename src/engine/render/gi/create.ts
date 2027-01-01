@@ -324,6 +324,9 @@ class GpuGlobalIllumination implements GlobalIllumination {
     f[GI_PARAMS.SKY_INTENSITY] = frame.sky ? (frame.skyIntensity ?? 1) : 0;
     f[GI_PARAMS.SKY_MIPS] = frame.skyMip ?? 0;
     u[GI_PARAMS.SKY_RGBD] = frame.skyRgbd ? 1 : 0;
+    // (no caller gives a turn: the cube as it stands)
+    f[GI_PARAMS.SKY_TURN] = 1;
+    f[GI_PARAMS.SKY_TURN + 1] = 0;
     f[GI_PARAMS.HYSTERESIS] = frame.cut ? 0 : PROBE_HYSTERESIS;
     // The sun's cookie row (ADR 0785 §2.4, T23); without one (or without an atlas to read it from) its kind is 0.
     const cookie = frame.cookieAtlas ? frame.sunCookie : null;

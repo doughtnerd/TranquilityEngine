@@ -140,6 +140,8 @@ export const GI_PARAMS = {
   SUN_COOKIE: 128,
   /** The probe volumes' reader views (ADR 0805): their count (`GI_ALL_READERS`: every probe seen), then four planes each. */
   READER_VIEWS: 148,
+  /** The environment's turn about +Y (its cosine and sine): a direction is turned back by it before the sky is read. */
+  SKY_TURN: 150,
   READER_PLANES: 152,
 } as const;
 
@@ -191,6 +193,7 @@ struct GiWorldParams {
   skyRgbd: u32,
   sunCookie: array<vec4f, 5>,
   readerViews: u32,
+  skyTurn: vec2f,
   readerPlanes: array<vec4f, ${GI_READER_VIEWS * 4}>,
 }
 
@@ -382,8 +385,11 @@ fn giProbeSlot(k: u32, w: vec3i) -> u32 {
   return k * params.probesPerClipmap + t.x + u32(g.x) * (t.y + u32(g.y) * t.z);
 }
 
+// Where probe w of the clipmap stands. Its own number counts from the World's origin, the metres from the render origin
+// (PROBE_CLIPMAP.ORIGIN_PROBE), so the way from the clipmap's first probe is all there is of it.
 fn giProbePosition(k: u32, w: vec3i) -> vec3f {
-  return (vec3f(w) + vec3f(0.5)) * giProbeSpacing(k);
+  let c = params.probeClipmaps[k];
+  return c.origin + vec3f(w - c.originProbe) * c.spacing;
 }
 
 // A probe's position: its grid point plus its relocation offset (WORLD_PROBE.OFFSET).
@@ -437,9 +443,9 @@ fn giProbeIrradiance(p: vec3f, n: vec3f, at: vec3f, dir: vec3f, mark: bool) -> v
     if ((c.flags & GI_CLIPMAP_VALID) == 0u) {
       continue;
     }
-    let q = at / giProbeSpacing(k) - vec3f(0.5);
-    let base = vec3i(floor(q));
-    let rel = base - c.originProbe;
+    let q = (at - c.origin) / c.spacing;
+    let rel = vec3i(floor(q));
+    let base = c.originProbe + rel;
     if (any(rel < vec3i(0)) || any(rel >= vec3i(c.grid) - vec3i(1))) {
       continue;
     }
@@ -469,8 +475,15 @@ fn giProbeIrradiance(p: vec3f, n: vec3f, at: vec3f, dir: vec3f, mark: bool) -> v
   return vec3f(0.0);
 }
 
+// Where the environment, turned about +Y by params.skyTurn, is looked up for the world direction dir.
+fn giSkyDirection(dir: vec3f) -> vec3f {
+  let c = params.skyTurn.x;
+  let s = params.skyTurn.y;
+  return vec3f(dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c);
+}
+
 fn giSky(dir: vec3f) -> vec3f {
-  let s = textureSampleLevel(skyTexture, skySampler, dir, params.skyMips);
+  let s = textureSampleLevel(skyTexture, skySampler, giSkyDirection(dir), params.skyMips);
   var rgb = s.rgb;
   if (params.skyRgbd != 0u) {
     rgb = pow(s.rgb, vec3f(2.2)) / max(s.a, 1.0 / 255.0);
@@ -644,7 +657,8 @@ fn giCookieAt(c: array<vec4f, 5>, p: vec3f, voxel: f32) -> vec3f {
   return mycoCookieValue(textureSampleLevel(cookieAtlas, cookieSampler, l.xy, l.z)) * l.w;
 }
 
-// Light l's irradiance at p on normal n, unshadowed, through its cookie (read for a voxel voxel metres wide).
+// Light l's irradiance at p on normal n, unshadowed, through its cookie (read for a voxel voxel metres wide). One with a
+// size is a disc as large, seen from its axis: 1 / (d^2 + r^2) in the place of 1 / d^2.
 fn giLightAt(l: GiLight, p: vec3f, n: vec3f, voxel: f32) -> vec3f {
   let toLight = l.position - p;
   let d = length(toLight);
@@ -657,7 +671,8 @@ fn giLightAt(l: GiLight, p: vec3f, n: vec3f, voxel: f32) -> vec3f {
   if (ndl <= 0.0 || cone <= 0.0) {
     return vec3f(0.0);
   }
-  return l.color * giCookieAt(l.cookie, p, voxel) * (giLightFalloff(d, l.range) * cone * ndl);
+  let near = select(1.0, d * d / (d * d + l.source), l.source > 0.0);
+  return l.color * giCookieAt(l.cookie, p, voxel) * (giLightFalloff(d, l.range) * near * cone * ndl);
 }
 
 @compute @workgroup_size(${GI_WORKGROUP})
@@ -901,6 +916,43 @@ fn giWriteVolume(k: u32, texel: vec3u, value: vec4f) {
   }
 }
 
+fn giProbeStands(slot: u32) -> bool {
+  let state = probeData[slot * GI_PROBE_WORDS + GI_PROBE_STATE + ${WORLD_PROBE.FLAGS}u];
+  return (state & GI_PROBE_VALID) != 0u && (state & GI_PROBE_INVALID) == 0u;
+}
+
+/** What a surface's blend of eight probes finds at probe b of clipmap k (counted from its first): the probe's own light,
+ *  and for one in a wall, or not traced yet, the mean of the probes round it (0687's fillInvalidProbes), so that a wall
+ *  is not darkened by the probes inside it. Any cell with one probe that stands has eight of them so. */
+fn giVolumeSh(k: u32, b: vec3i) -> array<vec4f, 3> {
+  let c = params.probeClipmaps[k];
+  let own = giProbeSlot(k, c.originProbe + b);
+  if (giProbeStands(own)) {
+    return array<vec4f, 3>(giProbeSh(own, 0u), giProbeSh(own, 1u), giProbeSh(own, 2u));
+  }
+  var sum = array<vec4f, 3>();
+  var count = 0.0;
+  let lo = max(b - vec3i(1), vec3i(0));
+  let hi = min(b + vec3i(1), vec3i(c.grid) - vec3i(1));
+  for (var z = lo.z; z <= hi.z; z++) {
+    for (var y = lo.y; y <= hi.y; y++) {
+      for (var x = lo.x; x <= hi.x; x++) {
+        let slot = giProbeSlot(k, c.originProbe + vec3i(x, y, z));
+        if (giProbeStands(slot)) {
+          for (var ch = 0u; ch < 3u; ch++) {
+            sum[ch] += giProbeSh(slot, ch);
+          }
+          count += 1.0;
+        }
+      }
+    }
+  }
+  for (var ch = 0u; ch < 3u; ch++) {
+    sum[ch] /= max(count, 1.0);
+  }
+  return sum;
+}
+
 @compute @workgroup_size(${GI_WORKGROUP})
 fn probePublish(@builtin(global_invocation_id) gid: vec3u) {
   let id = vec3u(gid.y * ${GI_DISPATCH_X * GI_WORKGROUP}u + gid.x, 0u, 0u);
@@ -912,16 +964,10 @@ fn probePublish(@builtin(global_invocation_id) gid: vec3u) {
   let i = id.x % params.probesPerClipmap;
   // Box order: probe (x, y, z) counted from the clipmap's first probe.
   let b = vec3u(i % c.grid.x, (i / c.grid.x) % c.grid.y, i / (c.grid.x * c.grid.y));
-  let slot = giProbeSlot(k, c.originProbe + vec3i(b));
-  let state = probeData[slot * GI_PROBE_WORDS + GI_PROBE_STATE + ${WORLD_PROBE.FLAGS}u];
-  let valid = (state & GI_PROBE_VALID) != 0u && (state & GI_PROBE_INVALID) == 0u;
-  for (var ch = 0u; ch < 3u; ch++) {
-    var value = vec4f(0.0);
-    if (valid) {
-      value = giProbeSh(slot, ch);
-    }
-    giWriteVolume(k, vec3u(ch * c.grid.x + b.x, b.y, b.z), value);
-  }
+  let light = giVolumeSh(k, vec3i(b));
+  giWriteVolume(k, b, light[0]);
+  giWriteVolume(k, vec3u(c.grid.x + b.x, b.y, b.z), light[1]);
+  giWriteVolume(k, vec3u(2u * c.grid.x + b.x, b.y, b.z), light[2]);
 }
 `;
 

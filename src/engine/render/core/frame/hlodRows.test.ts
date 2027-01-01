@@ -101,7 +101,9 @@ describe("a World's HLOD proxies on the core frame (task D24)", () => {
     await frames(s, world, 1);
     // the first proxy has its rows in the frame it is there, and none was refused (P13)
     expect([host!.diagnostics().createRefused, blockDrawables().length]).toEqual([0, 1]);
-    await frames(s, world, 4); // past the frames it is listed at a fade that keeps no pixel, for its pipelines
+    // past the frames it is listed at a fade that keeps no pixel: until nothing is left to make, its pipelines among them
+    for (let i = 0; i < 60 && !host!.diagnostics().pipelinesSettled; i++) await frames(s, world, 1);
+    await frames(s, world, 2);
     const rows = blockDrawables();
     expect(rows).toHaveLength(1);
     const d = host!.table(DRAWABLE), sb = host!.table(STATIC_BLOCK), b = host!.table(BATCH), mat = host!.table(MATERIAL);

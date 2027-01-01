@@ -24,7 +24,7 @@ pub const LIGHT_GRID: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380]],
+    parts: &[[0, 57550]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -40,7 +40,7 @@ pub const VOXEL_SURFACE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380]],
+    parts: &[[0, 57550]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -70,7 +70,7 @@ pub const VOXEL_LIGHT: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380]],
+    parts: &[[0, 57550]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -101,7 +101,7 @@ pub const PROBE_TRACE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380]],
+    parts: &[[0, 57550]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -132,7 +132,7 @@ pub const PROBE_PUBLISH: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380]],
+    parts: &[[0, 57550]],
     module: 1,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -151,12 +151,12 @@ pub const COLOR_COPY: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[56380, 57543]],
+    parts: &[[57550, 58745]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("scene_colour"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(1, Source::GraphOfView("gi.color_history"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(0)),
-        Binding::new(2, Source::GraphOfView("gi.color_history_levels"), Bind::Uniform).each(16, 256),
+        Binding::new(2, Source::GraphOfView("gi.color_history_levels"), Bind::Uniform).each(24, 256),
     ],
 };
 
@@ -167,12 +167,12 @@ pub const COLOR_DOWN_0: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[56380, 57543]],
+    parts: &[[57550, 58745]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(0)),
         Binding::new(1, Source::GraphOfView("gi.color_history"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(1)),
-        Binding::new(2, Source::GraphOfView("gi.color_history_levels"), Bind::Uniform).each(16, 256),
+        Binding::new(2, Source::GraphOfView("gi.color_history_levels"), Bind::Uniform).each(24, 256),
     ],
 };
 
@@ -183,12 +183,12 @@ pub const COLOR_DOWN_1: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[56380, 57543]],
+    parts: &[[57550, 58745]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(1)),
         Binding::new(1, Source::GraphOfView("gi.color_history"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(2)),
-        Binding::new(2, Source::GraphOfView("gi.color_history_levels"), Bind::Uniform).each(16, 256),
+        Binding::new(2, Source::GraphOfView("gi.color_history_levels"), Bind::Uniform).each(24, 256),
     ],
 };
 
@@ -199,12 +199,12 @@ pub const COLOR_DOWN_2: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[56380, 57543]],
+    parts: &[[57550, 58745]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(2)),
         Binding::new(1, Source::GraphOfView("gi.color_history"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(3)),
-        Binding::new(2, Source::GraphOfView("gi.color_history_levels"), Bind::Uniform).each(16, 256),
+        Binding::new(2, Source::GraphOfView("gi.color_history_levels"), Bind::Uniform).each(24, 256),
     ],
 };
 
@@ -215,12 +215,12 @@ pub const COLOR_DOWN_3: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[56380, 57543]],
+    parts: &[[57550, 58745]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(3)),
         Binding::new(1, Source::GraphOfView("gi.color_history"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(4)),
-        Binding::new(2, Source::GraphOfView("gi.color_history_levels"), Bind::Uniform).each(16, 256),
+        Binding::new(2, Source::GraphOfView("gi.color_history_levels"), Bind::Uniform).each(24, 256),
     ],
 };
 
@@ -231,12 +231,12 @@ pub const COLOR_DOWN_4: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[56380, 57543]],
+    parts: &[[57550, 58745]],
     module: 2,
     bindings: &[
         Binding::new(0, Source::GraphOfView("gi.color_history"), sampled(LOADED, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(4)),
         Binding::new(1, Source::GraphOfView("gi.color_history"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)).part(Subresource::WHOLE.at_mip(5)),
-        Binding::new(2, Source::GraphOfView("gi.color_history_levels"), Bind::Uniform).each(16, 256),
+        Binding::new(2, Source::GraphOfView("gi.color_history_levels"), Bind::Uniform).each(24, 256),
     ],
 };
 
@@ -247,7 +247,7 @@ pub const SCREEN_PROBE_PLACE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124273]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -265,7 +265,7 @@ pub const SCREEN_PROBE_TRACE: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124273]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -299,7 +299,7 @@ pub const SCREEN_PROBE_FILTER: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124273]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(13, Source::Graph("gi.solid_angles"), Bind::StorageRead),
@@ -316,7 +316,7 @@ pub const GATHER_INTEGRATE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124273]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -341,7 +341,7 @@ pub const REFLECTION_TRACE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124273]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(0, Source::Graph("gi.params"), Bind::Uniform),
@@ -377,7 +377,7 @@ pub const REFLECTION_RESOLVE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124273]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -398,11 +398,10 @@ pub const GATHER_HISTORY: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124273]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(8, Source::Graph("gi.counters"), Bind::StorageReadWrite),
-        sampler(10, FilterMode::Linear, FilterMode::Linear, AddressMode::ClampToEdge),
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
         Binding::new(205, Source::GraphOfView("gbuffer.view_depth"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(206, Source::GraphOfView("gbuffer.normal"), sampled(LOADED, TextureViewDimension::D2)),
@@ -410,7 +409,7 @@ pub const GATHER_HISTORY: Kernel = Kernel {
         Binding::new(212, Source::GraphOfView("gi.gather_diffuse"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(213, Source::GraphOfView("gi.gather_specular"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(214, Source::Before("gi.diffuse"), sampled(LOADED, TextureViewDimension::D2)),
-        Binding::new(215, Source::Before("gi.specular"), sampled(FILTERED, TextureViewDimension::D2)),
+        Binding::new(215, Source::Before("gi.specular"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(216, Source::GraphOfView("gi.diffuse"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
         Binding::new(217, Source::GraphOfView("gi.specular"), stored(TextureFormat::Rgba16Float, TextureViewDimension::D2)),
         Binding::new(221, Source::GraphOfView("gi.resolved"), sampled(LOADED, TextureViewDimension::D2)),
@@ -426,7 +425,7 @@ pub const DIFFUSE_BILATERAL: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124273]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -445,7 +444,7 @@ pub const REFLECTION_BILATERAL: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124273]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -464,7 +463,7 @@ pub const SCREEN_PROBE_ADAPTIVE: Kernel = Kernel {
     workgroup: [8, 8, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[0, 56380], [57543, 124273]],
+    parts: &[[0, 57550], [58745, 128453]],
     module: 3,
     bindings: &[
         Binding::new(200, Source::GraphOfView("gi.view"), Bind::Uniform),
@@ -725,6 +724,7 @@ pub mod layout {
         pub const HISTORY_FRAMES: u32 = 89;
         pub const COLOR_MIPS: u32 = 90;
         pub const PAD: u32 = 91;
+        pub const ORIGIN: u32 = 92;
     }
     pub mod gi_view_bindings {
         pub const VIEW: u32 = 0;
@@ -783,4 +783,103 @@ pub mod layout {
     pub const SCREEN_PROBE_IRRADIANCE_SIZE: u32 = 8;
     pub const SCREEN_PROBE_IRRADIANCE_WORDS: u32 = 100;
     pub const SCREEN_PROBE_TEXELS: u32 = 64;
+    pub mod gi_bindings {
+        pub const PARAMS: u32 = 0;
+        pub const MATERIALS: u32 = 1;
+        pub const LIGHTS: u32 = 2;
+        pub const CELLS: u32 = 3;
+        pub const SURFACE: u32 = 4;
+        pub const RADIANCE: u32 = 5;
+        pub const PROBES: u32 = 6;
+        pub const SCHEDULE: u32 = 7;
+        pub const COUNTERS: u32 = 8;
+        pub const SKY: u32 = 9;
+        pub const SKY_SAMPLER: u32 = 10;
+        pub const BRICKS: u32 = 11;
+        pub const PAIRS: u32 = 12;
+        pub const SOLID_ANGLES: u32 = 13;
+        pub const VOLUMES: u32 = 14;
+        pub const INSTANCE: u32 = 18;
+        pub const COOKIE_ATLAS: u32 = 31;
+        pub const COOKIE_SAMPLER: u32 = 32;
+        pub const STAMPS: u32 = 33;
+    }
+    pub const GI_BLOCK_LIGHTS: u32 = 256;
+    pub const GI_DISPATCH_X: u32 = 65535;
+    pub mod gi_params {
+        pub const WORDS: u32 = 280;
+        pub const VOXEL_CLIPMAPS: u32 = 0;
+        pub const PROBE_CLIPMAPS: u32 = 48;
+        pub const SUN_DIRECTION: u32 = 96;
+        pub const SUN_CONE_TAN: u32 = 99;
+        pub const SUN_COLOR: u32 = 100;
+        pub const PRE_EXPOSURE: u32 = 103;
+        pub const GRID_ORIGIN: u32 = 104;
+        pub const GRID_CELL: u32 = 107;
+        pub const GRID_SIZE: u32 = 108;
+        pub const CELL_LIGHTS: u32 = 111;
+        pub const LIGHT_COUNT: u32 = 112;
+        pub const VOXEL_LIGHTS: u32 = 113;
+        pub const FRAME: u32 = 114;
+        pub const FACE_TOTAL: u32 = 115;
+        pub const FACE_FIRST: u32 = 116;
+        pub const SCHEDULED: u32 = 120;
+        pub const PROBES_PER_CLIPMAP: u32 = 121;
+        pub const SKY_INTENSITY: u32 = 122;
+        pub const HYSTERESIS: u32 = 123;
+        pub const BRICKS: u32 = 124;
+        pub const VOXELS_PER_BRICK: u32 = 125;
+        pub const SKY_MIPS: u32 = 126;
+        pub const SKY_RGBD: u32 = 127;
+        pub const SUN_COOKIE: u32 = 128;
+        pub const READER_VIEWS: u32 = 148;
+        pub const SKY_TURN: u32 = 150;
+        pub const READER_PLANES: u32 = 152;
+    }
+    pub const GI_RELIGHT_BLOCK: u32 = 4096;
+    pub const GI_SCHEDULE_ENTERED: u32 = 0x80000000;
+    pub const GI_TRACE_GROUP: u32 = 1;
+    pub const GI_UNUSED_EVERY: u32 = 8;
+    pub const GI_UNUSED_FRAMES: u32 = 128;
+    pub const GI_USED_FRAMES: u32 = 64;
+    pub const GI_WORKGROUP: u32 = 64;
+    pub const PROBE_DISTANCE_WORD: u32 = 84;
+    pub const PROBE_RADIANCE_WORDS: u32 = 64;
+    pub const PROBE_SH_WORD: u32 = 64;
+    pub const PROBE_STATE_WORD: u32 = 76;
+    pub const PROBE_WORDS: u32 = 116;
+    pub mod gi_light {
+        pub const WORDS: u32 = 36;
+        pub const POSITION: u32 = 0;
+        pub const RANGE: u32 = 3;
+        pub const DIRECTION: u32 = 4;
+        pub const KIND: u32 = 7;
+        pub const COLOR: u32 = 8;
+        pub const COS_OUTER: u32 = 11;
+        pub const COS_INNER: u32 = 12;
+        pub const FLAGS: u32 = 13;
+        pub const SOURCE: u32 = 14;
+        pub const PAD0: u32 = 15;
+        pub const COOKIE: u32 = 16;
+    }
+    pub mod gi_light_flags {
+        pub const SHADOWS: u32 = 1;
+    }
+    pub mod gi_light_kind {
+        pub const POINT: u32 = 0;
+        pub const SPOT: u32 = 1;
+    }
+    pub const CELL_LIGHTS: u32 = 32;
+    pub const PROBE_HYSTERESIS: f32 = 0.9;
+    pub const GI_BILATERAL_DEVIATION: f32 = 0.5;
+    pub const GI_BILATERAL_FRAMES: u32 = 4;
+    pub const GI_HISTORY_DEPTH_TOLERANCE: f32 = 0.05;
+    pub const GI_HISTORY_FRAMES: u32 = 32;
+    pub const GI_REFERENCE_FRAMES: u32 = 256;
+    pub const GI_WORLD_PROBE_SAMPLE: f32 = 0.1;
+    pub const GI_ADAPTIVE_THRESHOLD: f32 = 0.3;
+    pub const GI_PLANE_TOLERANCE: f32 = 0.05;
+    pub const GI_RAY_GUIDE: f32 = 0.75;
+    pub const GI_RAY_TEXELS: u32 = 64;
+    pub const GI_DISPATCH_FOLD: u32 = 32768;
 }

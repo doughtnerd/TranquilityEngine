@@ -617,6 +617,43 @@ fn every_lamp_lights_the_fog_by_its_falloff_and_its_share() {
     }
 }
 
+/// Light from everywhere is the mean the probes about the froxel hold where there are any (the World's own, in one with
+/// global illumination), read at the froxel itself, and the environment's for what they leave: never both.
+#[test]
+fn the_light_from_everywhere_is_the_probes_where_there_are_any() {
+    const SKY: f32 = 3.0;
+    // a volume of 2 m round the eye's height, left over its last half metre
+    let corner = [-1.0f64, -1.0, 5.0, 0.5];
+    let record = [corner, [2.0, 2.0, 2.0, 0.25], [2.0, 2.0, 2.0, 1.0], [0.0, 1.0 / 6.0, 0.5, 0.5]];
+    let view = View { height: [1.0, 1e6, 0.0, 0.0], ambient: 1.0, ..View::new() };
+    let mut row = LightingRow::NONE;
+    row.counts[0] |= flag::ENVIRONMENT | flag::PROBE_VOLUMES;
+    row.environment.harmonics[0] = [SKY; 4];
+    row.environment.turn[2] = 1.0;
+    row.captures[2] = 1;
+    for (place, share) in [([0.0f64, 0.0, 6.0], 1.0f64), ([0.75, 0.0, 6.0], 0.5), ([1.5, 0.0, 6.0], 0.0)] {
+        let mut kernel = scatterer(&view, &row, whole_shares());
+        let mut held = floats(&record.concat());
+        held[12] = 0;
+        kernel.bind("captures", held);
+        kernel.textures(move |read| {
+            assert_eq!((read.group, read.binding), (3, bind::IRRADIANCE_VOLUME));
+            // (a froxel has no side it faces: no bias moves it)
+            let across = (place[0] as f32 + 1.0) / 2.0 + 0.5;
+            let at = [0, 1, 2].map(|a| f32::from_bits(read.at[a]));
+            let channel = (at[0] * 3.0).floor();
+            assert!((at[0] * 6.0 - 2.0 * channel - across).abs() < 1e-5 && (at[1] - 0.5).abs() < 1e-6, "{at:?}");
+            // the mean, and what of it comes from a side, which the fog does not ask
+            [5.0 + channel, 100.0, 100.0, 100.0].map(f32::to_bits)
+        });
+        let mut arguments = floats(&place);
+        arguments.extend(floats(&[RECT[0] + 64.0, RECT[1] + 48.0, 0.1]));
+        let got = numbers(&kernel.call("light_at", &arguments));
+        let want: Vec<f64> = (0..3).map(|channel| f64::from(5 + channel) * share + f64::from(SKY) * (1.0 - share)).collect();
+        near(&got, &want, 1e-5, 1.0, &format!("{place:?}"));
+    }
+}
+
 /// Where the many lights' pass made a volume of the air, the lamps of its table are left to it, and what the volume holds
 /// at a froxel is added: read at the froxel's place in slices of half its grid that stand side by side.
 #[test]

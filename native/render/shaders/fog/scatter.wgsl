@@ -20,6 +20,7 @@
 #include <lighting/clouds>
 #include <lighting/lights>
 #include <lighting/ibl>
+#include <lighting/captures>
 #include <lighting/screen>
 #include <fog/media>
 
@@ -140,10 +141,13 @@ fn light_at(position: vec3f, pixel: vec2f, reach: f32) -> vec3f {
     p.lit = LIT_RECEIVES_SHADOWS;
     p.frag = vec4f(pixel, 0.0, 1.0);
     let ray = select(normalize(position - view.eye.xyz), view.world[2].xyz, view.eye.w == 1.0);
-    // Light from everywhere is turned to the camera from everywhere: its mean, whatever the phase.
-    var sum = ambient_irradiance(p);
+    // Light from everywhere is turned to the camera from everywhere: its mean, whatever the phase. That is the probe
+    // volumes' where the froxel is in one (the world's probes, in a World with global illumination), and the
+    // environment's for what they leave.
+    let volumes = volumes_along(p, vec3f(0.0));
+    var sum = ambient_irradiance(p) + volumes.rgb;
     if ((lighting.counts.x & LIGHTING_ENVIRONMENT) != 0u) {
-        sum += max(lighting.environment.harmonics[0].rgb, vec3f(0.0)) * lighting.environment.turn.z;
+        sum += max(lighting.environment.harmonics[0].rgb, vec3f(0.0)) * (lighting.environment.turn.z * volumes.w);
     }
     sum *= view.ambient.x;
     let bias = reach * reach;

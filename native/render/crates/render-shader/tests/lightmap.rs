@@ -55,6 +55,15 @@ fn alone_of(normal: vec3f, lit: u32, place: vec2f, light: vec3f) -> vec3f {{
     )
 }
 
+/// The evaluator of [`chunk`] in a World whose lighting row has the flags `flags`.
+fn calls(flags: u32) -> Evaluator {
+    let mut module = Evaluator::new(&chunk());
+    let mut row = LightingRow::NONE;
+    row.counts[0] = flags;
+    module.bind("lighting", row.bytes().chunks(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect());
+    module
+}
+
 /// The three scalars `function` of [`chunk`] gives.
 fn asked(module: &mut Evaluator, function: &str, normal: [u32; 3], bits: u32) -> [f32; 3] {
     let mut arguments = normal.to_vec();
@@ -66,7 +75,7 @@ fn asked(module: &mut Evaluator, function: &str, normal: [u32; 3], bits: u32) ->
 
 #[test]
 fn the_decode_is_the_engines_over_every_byte() {
-    let mut module = Evaluator::new(&chunk());
+    let mut module = calls(0);
     let held = Rc::new(Cell::new([[0u32; 4]; 2]));
     let seen = held.clone();
     module.textures(move |read| {
@@ -101,7 +110,7 @@ fn the_decode_is_the_engines_over_every_byte() {
 
 #[test]
 fn a_lightmap_that_is_not_there_leaves_the_light_that_was() {
-    let mut module = Evaluator::new(&chunk());
+    let mut module = calls(0);
     module.textures(|read| panic!("{read:?}"));
     let rest = lit::RECEIVES_SHADOWS | lit::LIGHTMAP_DIRECTIONS | lit::LIGHTMAP_POINT | 3 << lit::LIGHTMAP_SCALE_SHIFT;
     let normal = NORMAL.map(f32::to_bits);
@@ -113,7 +122,7 @@ fn a_lightmap_that_is_not_there_leaves_the_light_that_was() {
 
 #[test]
 fn a_lightmap_shown_alone_is_its_light_and_nothing_of_the_surface() {
-    let mut module = Evaluator::new(&chunk());
+    let mut module = calls(0);
     module.textures(|read| unorm(if read.binding == LIGHT { [200, 100, 50, 128] } else { [128, 255, 128, 255] }));
     let bits = lit::LIGHTMAP | lit::LIGHTMAP_DIRECTIONS | lit::lightmap_scale(4.0);
     let normal = [0.0f32, 1.0, 0.0].map(f32::to_bits);
@@ -123,10 +132,25 @@ fn a_lightmap_shown_alone_is_its_light_and_nothing_of_the_surface() {
     assert_eq!(asked(&mut module, "alone_of", normal, bits), OTHERWISE);
 }
 
+/// Global illumination's rays find the same light: the surface takes none of its lightmap, and the debug view that
+/// shows the lightmap alone still shows it.
+#[test]
+fn a_lightmap_is_left_to_global_illumination_but_shown_alone_all_the_same() {
+    let bits = lit::LIGHTMAP | lit::lightmap_scale(4.0);
+    let normal = NORMAL.map(f32::to_bits);
+    let [without, with] = [0, flag::GLOBAL_ILLUMINATION].map(|flags| {
+        let mut module = calls(flags);
+        module.textures(|_| unorm([200, 100, 50, 128]));
+        ["irradiance_of", "alone_of"].map(|function| asked(&mut module, function, normal, bits | lit::LIGHTMAP_ALONE))
+    });
+    assert!(without[0] != OTHERWISE && without[0] == without[1], "{without:?}");
+    assert_eq!(with, [OTHERWISE, without[1]]);
+}
+
 /// `lightmapping.filtering: "point"`: both atlases at the centre of the texel the pixel is in, each by its own size.
 #[test]
 fn a_point_filtered_lightmap_is_read_at_the_centre_of_a_texel() {
-    let mut module = Evaluator::new(&chunk());
+    let mut module = calls(0);
     let at = Rc::new(RefCell::new(Vec::new()));
     let seen = at.clone();
     module.textures(move |read| {

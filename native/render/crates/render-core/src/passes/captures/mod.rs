@@ -164,6 +164,8 @@ pub struct CapturesState {
     seen: Vec<Shown>,
     boxes: Vec<Volume>,
     records: [Vec<u32>; 2],
+    /// The world's probes stand in the volumes' places, a clipmap a volume of as many ([`prepare`]).
+    lit: Option<[u32; 3]>,
 }
 
 /// Grows the lists to `capacities`: the only place the module allocates.
@@ -193,6 +195,16 @@ impl CapturesState {
     /// The frame's probe volumes, in the same order.
     pub(super) fn volumes(&self) -> Records<'_> {
         records(&self.records[1])
+    }
+
+    /// The frame's volumes are the world's probes, `clipmaps` of them, the finest first, in the slices [`prepare`] left.
+    pub(super) fn world_probes(&mut self, clipmaps: &[Volume; VOLUMES_MOST]) {
+        self.records[1].clear();
+        let mut first = 1;
+        for clipmap in clipmaps {
+            self.records[1].extend_from_slice(&clipmap.record(first, self.size));
+            first += clipmap.probes[2];
+        }
     }
 
     /// What the host waits for (`Diagnostics.probe_capture`): bits 8 to 31 the version last worked on (its low 24), bit 7 its
@@ -373,8 +385,13 @@ fn exponent(texels: u32) -> Option<u32> {
 
 /// Reads the frame's probes: what is shown, what is to be made, and the frame's records. Once a frame, after the texture
 /// table's answers and before a pass declares.
+///
+/// `lit`: the frame has global illumination (`passes/global_illumination`), with clipmaps of as many world probes. They
+/// take the volumes' places, and a baked volume is not read: what was baked is the same light a second time. The texture
+/// has their slices from here on; what they are is said once the frame's are known ([`CapturesState::world_probes`]).
 pub(super) fn prepare<D: Device>(
     state: &mut CapturesState,
+    lit: Option<[u32; 3]>,
     frame: &mut FrameContext,
     gpu: &mut GpuContext,
     device: &mut D,
@@ -391,8 +408,10 @@ pub(super) fn prepare<D: Device>(
     state.face = None;
     state.records.iter_mut().for_each(Vec::clear);
     state.wanted = [None; VOLUMES_MOST];
+    state.lit = lit;
     if frame.scene.rows(Probe::DESC.id) <= 1 && state.slots.is_empty() && state.work.is_none() && state.spare.is_none() {
         state.size = [0; 3];
+        size_for_world_probes(state);
         return;
     }
     let mut eyes = [[0.0; 3]; 8];
@@ -416,9 +435,12 @@ pub(super) fn prepare<D: Device>(
         array_for(state, rows);
         let capturing = state.face.map_or(0, |face| face.view + 1);
         write_probes(state, rows, &cameras[..count], capturing);
-        write_volumes(state, rows, &eyes[..count], gpu, device);
+        if state.lit.is_none() {
+            write_volumes(state, rows, &eyes[..count], gpu, device);
+        }
         full
     });
+    size_for_world_probes(state);
     if let Some(row) = full {
         let words = format_args!("a World shows {CUBES_MOST} reflection probes at most: the others are not");
         frame.results.push_refused("captures/cubes", row, words);
@@ -599,10 +621,19 @@ fn write_volumes<D: Device>(
     }
 }
 
+/// Makes the volumes' texture as large as the world's probes ask for, where the frame has them: the cubes' harmonics,
+/// then a clipmap's slices under another's.
+fn size_for_world_probes(state: &mut CapturesState) {
+    let Some([x, y, z]) = state.lit else { return };
+    state.boxes.clear();
+    state.placed = [None; VOLUMES_MOST];
+    state.size = [HARMONICS.max(3 * x), y.max(state.cubes.0), 1 + VOLUMES_MOST as u32 * z];
+}
+
 /// Declares the captures' textures, before any pass declares: they are the frame's for as long as a picture is shown or made,
 /// or a volume read.
 pub(super) fn declare(state: &CapturesState, graph: &mut GraphState) {
-    if (state.cubes.0 == 0 && state.records[1].is_empty()) || graph.surface_size().contains(&0) {
+    if (state.cubes.0 == 0 && state.records[1].is_empty() && state.lit.is_none()) || graph.surface_size().contains(&0) {
         return;
     }
     let kept = texture_usage::STORAGE_BINDING | texture_usage::TEXTURE_BINDING;

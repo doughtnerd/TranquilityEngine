@@ -1,69 +1,33 @@
-//! The graph's room for the lighting modules of milestone CM4 that are not built yet (task S3): the passes each will
-//! declare at most in a frame that asks for it, counted from now on ([`wanted`], in `super::super::passes_after`), so
-//! the shadow passes leave them their room and a module's task meets no frame that has none.
+//! The graph's room for the lighting modules of milestone CM4 that declare after the shadow passes and are none of the
+//! frame's kinds (task S3): what each declares at most is counted from here ([`wanted`], in `super::super::passes_after`)
+//! or from its own line there, so the shadow passes leave them their room. The sums are checked when this compiles.
 //!
-//! **A module that lands** counts its own passes (`Kind::passes_wanted`, or its line of `passes_after`) and takes its
-//! row out of [`TO_COME`]. One that finds it needs more than its row says raises the row first: the sum is checked when
-//! this compiles.
-//!
-//! **A module that runs a camera at a time** says its passes a frame and its passes a view ([`views`]), for up to
-//! [`VIEWS`] views. The kernel modules' ([`crate::kernels`]) resources have their room here too: the pools' slots, the
-//! graph's resources and [`POOL_TEXTURES`] are held to what the generated tables say the four make.
+//! The kernel modules' ([`crate::kernels`]) resources have their room here too: the pools' slots, the graph's resources
+//! and [`POOL_TEXTURES`] are held to what the generated tables say the four make, for [`VIEWS`] views.
 
-use render_abi::{GlobalIllumination, Probe};
+use render_abi::Probe;
 
-use crate::passes::{captures, distance_field, many_lights, planar};
+use crate::passes::{captures, distance_field, global_illumination, many_lights, planar};
 use crate::passes::scene::MAX_OWN;
 use crate::{gpu, graph, kernels, FrameContext};
-
-/// A lighting module to come.
-struct Module {
-    /// The passes it declares at most a frame, whatever the views.
-    passes: usize,
-    /// And a view beside them, for up to [`VIEWS`] views.
-    each: usize,
-    /// Whether the frame asks for it. A frame that does not keeps the room for its shadow maps.
-    asked: fn(&FrameContext) -> bool,
-}
-
-const fn views(passes: usize, each: usize, asked: fn(&FrameContext) -> bool) -> Module {
-    Module { passes, each, asked }
-}
 
 /// The views a module that runs a camera at a time has its room for: a split screen of four. A frame of more runs
 /// them, and its shadow maps meet a graph with less room than the deferral left them.
 const VIEWS: usize = 4;
 
-const TO_COME: [Module; 1] = [
-    // D8c3, global illumination. A frame: the voxels, their light, the world's probes. A view: the screen's probes and
-    // the gather, the reflections, their filters, the colour kept for the next frame. (The distance field counts its
-    // own: `distance_field::PASSES`)
-    views(3, 4, |frame| frame.records.has::<GlobalIllumination>()),
-];
-
-/// The passes of a frame that asks for every module to come.
-const MOST: usize = {
-    let mut total = 0;
-    let mut i = 0;
-    while i < TO_COME.len() {
-        total += TO_COME[i].passes + VIEWS * TO_COME[i].each;
-        i += 1;
-    }
-    total
-};
 /// The core frame's own passes at most: the geometry, colour and tone map passes of the shared targets and of each own
 /// target set, the present pass, and the captures' and the mirrors' own (what they show is drawn in a target set); and the
 /// air's, each a frame and a target set: the volumetric fog (1 and 3), the sky with its clouds (1 and 3), the fog over
-/// them (1 and 1); the many lights' (their own and 1); and the lights': their lists and their atlas; and the distance
+/// them (1 and 1); the many lights' and global illumination's (their own and 1 each); and the lights': their lists and their atlas; and the distance
 /// field's.
-const FRAME: usize = (3 + 7 + 1) * (1 + MAX_OWN) + 1 + 3 + super::PASSES + captures::PASSES + planar::PASSES
-    + distance_field::PASSES + many_lights::PASSES;
+const FRAME: usize = (3 + 7 + 2) * (1 + MAX_OWN) + 1 + 3 + super::PASSES + captures::PASSES + planar::PASSES
+    + distance_field::PASSES + many_lights::PASSES + global_illumination::PASSES;
 /// The shadow rows that must fit beside them: a draw for each of the 64 layers of Ultra's first frame. A layer's
 /// restore and save beside it are what the deferral is for (`passes/shadows.rs`, "the room").
 const SHADOWS: usize = 64;
 const _: () = assert!(
-    FRAME + MOST + SHADOWS <= graph::MAX_PASSES,
-    "the lighting modules to come leave the shadow maps no room in the graph: raise graph::MAX_PASSES"
+    FRAME + SHADOWS <= graph::MAX_PASSES,
+    "the lighting modules leave the shadow maps no room in the graph: raise graph::MAX_PASSES"
 );
 
 /// What the four kernel modules make at their largest quality, for [`VIEWS`] views.
@@ -88,15 +52,10 @@ const _: () = assert!(
     "the kernel modules' resources leave the frame's own too little room: raise graph::MAX_RESOURCES"
 );
 
-/// The passes to leave for the modules to come this frame.
+/// The passes of the captures and of the mirrors this frame.
 pub(in crate::passes) fn wanted(frame: &FrameContext) -> usize {
-    let views = usize::from(frame.settings.view_count).clamp(1, VIEWS);
-    let captured = if frame.scene.rows(Probe::DESC.id) != 0 { captures::PASSES } else { 0 };
-    let to_come: usize = TO_COME
-        .iter()
-        .filter(|module| (module.asked)(frame))
-        .map(|module| module.passes + views * module.each)
-        .sum();
+    let any = frame.scene.rows(Probe::DESC.id) != 0 || global_illumination::on(frame);
+    let captured = if any { captures::PASSES } else { 0 };
     let mirrored = if planar::asked(frame) { planar::PASSES } else { 0 };
-    captured + mirrored + to_come
+    captured + mirrored
 }

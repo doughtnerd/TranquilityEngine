@@ -78,9 +78,9 @@ fn giWorldProbeRadiance(p: vec3f, dir: vec3f, n: vec3f) -> vec4f {
       continue;
     }
     let spacing = giProbeSpacing(k);
-    let q = p / spacing - vec3f(0.5);
-    let base = vec3i(floor(q));
-    let rel = base - c.originProbe;
+    let q = (p - c.origin) / spacing;
+    let rel = vec3i(floor(q));
+    let base = c.originProbe + rel;
     if (any(rel < vec3i(0)) || any(rel >= vec3i(c.grid) - vec3i(1))) {
       continue;
     }
@@ -174,8 +174,12 @@ fn giSceneColorAt(p: vec3f, mip: f32) -> vec4f {
   if (prev.z < 0.5) {
     return vec4f(0.0);
   }
-  // The history holds the view in its corner (a dynamic resolution's sub-rectangle): texels over the texture's size.
-  let c = textureSampleLevel(sceneColorTex, skySampler, prev.xy / vec2f(textureDimensions(sceneColorTex, 0)), min(mip, view.colorMips));
+  // The history holds the view in its corner (a dynamic resolution's sub-rectangle): texels over the texture's size, and
+  // none past the view's last.
+  let level = min(mip, view.colorMips);
+  let rim = min(vec2f(0.5 * exp2(ceil(level))), view.size * 0.5);
+  let at = clamp(prev.xy, rim, view.size - rim) / vec2f(textureDimensions(sceneColorTex, 0));
+  let c = textureSampleLevel(sceneColorTex, skySampler, at, level);
   return vec4f(max(c.rgb, vec3f(0.0)) * view.exposureRatio * params.preExposure, 1.0);
 }
 
@@ -199,7 +203,7 @@ fn giTraceRay(origin: vec3f, n: vec3f, dir: vec3f, screenLength: f32, fieldLengt
       if (px.x < 0.0 || px.y < 0.0 || px.x >= view.size.x || px.y >= view.size.y) {
         break;
       }
-      let sceneDepth = textureLoad(depthTex, vec2i(px), 0).r;
+      let sceneDepth = textureLoad(depthTex, giImageTexel(vec2i(px)), 0).r;
       if (giIsSkyDepth(sceneDepth)) {
         resume = t;
         continue;

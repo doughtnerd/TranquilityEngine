@@ -43,6 +43,8 @@ pub mod flag {
     /// `shadow_cascades` and `spot_shadows` hold the virtual shadow maps' pools for the view's surfaces
     /// ([`super::bind::SHADOW_PAGES`]): the view has no masks of them, or no light has a map of its own.
     pub const PAGES: u32 = 1 << 12;
+    /// The World has global illumination: no surface is lit by a lightmap, whose lights shine.
+    pub const GLOBAL_ILLUMINATION: u32 = 1 << 13;
 }
 
 /// One directional light (`struct Sun`, 48 bytes).

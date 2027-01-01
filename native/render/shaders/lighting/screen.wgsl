@@ -193,13 +193,30 @@ fn many_slice(slice: f32, across: f32, size: vec2f, place: vec2f, layer: i32) ->
 }
 #endif
 
-// The irradiance over pi global illumination gathered (`lighting.screen_indirect.z`), in the place of `otherwise`.
+// GLOBAL ILLUMINATION (`lighting.screen_indirect.zw`; `global_illumination.wgsl` lays them out). Each answers in the place
+// of `otherwise`, never beside it: what the rays found holds the sky, and every light the captures and the lightmaps
+// stand for. An alpha of 0 says that nothing was gathered for the pixel. A blended surface keeps `otherwise`, which is the
+// world's probes then (`captures.wgsl`'s volumes): what was gathered at its pixel is of the surface behind it.
+
+// The irradiance over pi that was gathered on the surface.
 fn screen_irradiance(p: LitPoint, otherwise: vec3f) -> vec3f {
+#ifndef BLENDED
+    if (lighting.screen_indirect.z >= 0) {
+        let gathered = textureLoad(screen_light, pixel_of(p), lighting.screen_indirect.z, 0);
+        return select(otherwise, gathered.rgb, gathered.w > 0.0);
+    }
+#endif
     return otherwise;
 }
 
-// The radiance it gathered (`lighting.screen_indirect.w`), in the place of `otherwise`.
+// The radiance that was gathered for what the surface mirrors, its roughness in it.
 fn screen_radiance(p: LitPoint, otherwise: vec3f) -> vec3f {
+#ifndef BLENDED
+    if (lighting.screen_indirect.w >= 0) {
+        let gathered = textureLoad(screen_light, pixel_of(p), lighting.screen_indirect.w, 0);
+        return select(otherwise, gathered.rgb, gathered.w > 0.0);
+    }
+#endif
     return otherwise;
 }
 

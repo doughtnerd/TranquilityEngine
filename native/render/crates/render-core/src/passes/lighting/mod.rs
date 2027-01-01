@@ -35,12 +35,12 @@ mod screen;
 mod sent;
 mod volumes;
 
-pub(super) use room::{wanted as passes_to_come, POOL_TEXTURES as KERNEL_TEXTURES};
+pub(super) use room::{wanted as captures_wanted, POOL_TEXTURES as KERNEL_TEXTURES};
 
 pub use captures::Records;
 pub use clouds::CloudShadow;
 pub use environment::Sky;
-pub(in crate::passes) use lights::Local;
+pub(in crate::passes) use lights::{Local, WorldLight};
 pub(in crate::passes) use sent::Sent;
 pub(in crate::passes) use screen::{also_light, light_pass};
 pub use screen::{BitsLayer, LightLayer, ScreenLayers};
@@ -60,6 +60,7 @@ use render_shader::lighting::{
     GROUP_LIGHTING_BINDINGS, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, LIGHT_BYTES, SHADOWS_BYTES, SUNS, ABSENT_LAYER,
 };
 
+use super::global_illumination;
 use super::kinds::contact_shadows::Channels;
 use super::kinds::{decals, Run};
 use super::local_shadows::LocalShadowsState;
@@ -226,6 +227,9 @@ pub struct Given<'a> {
     /// Which local lights the many lights' table holds, in a frame that has it: their records say so, and a pixel the pass
     /// lit leaves them to it (`shaders/lighting/lights.wgsl`).
     pub(super) sampled: Option<fn(&Local) -> bool>,
+    /// The views global illumination gathers this frame (none: `u32::MAX`, or no such view): the others' rows have no
+    /// layer of it, and their surfaces take the world's probes.
+    pub(super) gathered: [u32; global_illumination::VIEWS],
 }
 
 /// The textures the group takes of the GPU context's pool (`gpu::TEXTURE_SLOTS`) at most: what it keeps, and one a
@@ -343,7 +347,7 @@ pub(super) fn reserve(state: &mut LightingState, capacities: &Capacities) -> Sta
 }
 
 /// Declares the pass that draws the cookies' and the profiles' pictures: before anything that asks where one is
-/// ([`setup`], [`each_local`]).
+/// ([`setup`], [`each_local`], [`each_world_light`]).
 pub(super) fn setup_atlas(state: &mut LightingState, graph: &mut GraphState, frame: &FrameContext) {
     state.lights.atlas.setup(graph, frame);
 }
@@ -351,6 +355,16 @@ pub(super) fn setup_atlas(state: &mut LightingState, graph: &mut GraphState, fra
 /// Gives `each` the frame's local lights, in the order of their records.
 pub(super) fn each_local(state: &LightingState, frame: &FrameContext, each: impl FnMut(&Local)) {
     state.lights.each_local(frame, each);
+}
+
+/// Gives `each` the lights the World is lit by, whatever view sees them: the suns, the main one first, then the local lights.
+pub(super) fn each_world_light(state: &LightingState, frame: &FrameContext, each: impl FnMut(&WorldLight)) {
+    state.lights.each_world_light(frame, each);
+}
+
+/// The sides in texels of the lights' atlas, which a cookie's record counts in.
+pub(super) fn atlas_size(state: &LightingState) -> [u32; 2] {
+    state.lights.atlas_size()
 }
 
 /// What the frame's shadow passes give the lights, filled in their own `setup`s, so this frame's.
@@ -395,6 +409,9 @@ pub(super) fn setup(
         state.fog_light = Some(fog::light(&row));
     }
     fog::pack(&mut row, &world_fog, settings);
+    if global_illumination::on(frame) {
+        row.counts[0] |= flag::GLOBAL_ILLUMINATION;
+    }
     let terms = screen::terms(frame);
     // which of the views the virtual shadow maps' masks were made for, by their places among them
     let mut marked = [u32::MAX; virtual_shadows::VIEWS];
@@ -413,6 +430,9 @@ pub(super) fn setup(
             layers = layers.bits(BitsLayer::Decals);
         }
         screen::pack(&mut row, layers);
+        if !given.gathered.contains(&view.view) {
+            [row.screen_indirect[2], row.screen_indirect[3]] = [ABSENT_LAYER; 2];
+        }
         if frame.served.any() {
             let place = marked.iter().position(|&marked| marked == view.view);
             let masked = place.filter(|_| virtual_shadows::masks_view(graph, of_set));

@@ -142,9 +142,10 @@ fn a_kinds_key_range_and_pass_name_are_its_modules_in_the_keys_table_and_in_the_
     }
     // and the other way: every range past the pass modules' and every pass name of the kinds' has its kind
     // (the volumetric fog, the fog and the sky with its clouds are lit by the colour pass's group, which a kind has not:
-    // `passes/froxels`, `passes/fog`, `passes/sky`; and the many lights decide who lights what in it: `passes/many_lights`)
+    // `passes/froxels`, `passes/fog`, `passes/sky`; and the many lights and global illumination decide who lights what in it: `passes/many_lights`,
+    // `passes/global_illumination`)
     for pass in keys::PASSES {
-        if matches!(pass, Pass::Cascades | Pass::VolumetricFog | Pass::ManyLights | Pass::Fog | Pass::Sky | Pass::Clouds) || CORE_FRAME.contains(&pass) {
+        if matches!(pass, Pass::Cascades | Pass::VolumetricFog | Pass::ManyLights | Pass::GlobalIllumination | Pass::Fog | Pass::Sky | Pass::Clouds) || CORE_FRAME.contains(&pass) {
             continue;
         }
         assert!(ranges.contains(&pass.id()), "{}: a range no kind answers for", pass.name());

@@ -3,7 +3,7 @@
 // `resolvePostEffects` does (that function is the oracle: the scan reads the same rules without making its values), and
 // a World claimed after `releaseWorld` is warned from nothing said.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { defaultGraphics } from "../../../core/graphics";
+import { defaultGraphics, type QualityTier } from "../../../core/graphics";
 import { World } from "../../../core/World";
 import { Assets, Color, Engine, GameObject, Material, SceneManager } from "../../../index";
 import { loadModel, type ModelMesh } from "../../../scene/models";
@@ -16,6 +16,8 @@ import { Environment, Fog, FogVolume, LensFlare, Light, PostProcessing, Reflecti
 import { LightProbeVolume } from "../../probeVolume/LightProbeVolume";
 import { Graphics } from "../../Graphics";
 import { worldLightmaps } from "../../lightmaps/worldLightmaps";
+import { giCameraPlan, giRules } from "../../gi/giRules";
+import { planCameraPasses } from "../../passPlan";
 import { resolvePostEffects } from "../../postEffects";
 import { SCAN_EVERY, WorldScan, WorldWarnings } from "./worldScan";
 
@@ -80,6 +82,12 @@ const VARIANTS: Record<string, unknown>[] = [
   { exposureMode: "physical" },
 ];
 
+/** How global illumination gathers the main view's light on this tier, or null: what Babylon's path plans its passes by. */
+const gathered = (orthographic: boolean) => {
+  const t = Graphics.tier;
+  return giCameraPlan(giRules(t.globalIllumination, t.tracedReflections, { webgpu: true, manyLights: t.manyLights !== "off", indirectLighting: "auto" }), t.antialias, !orthographic, false);
+};
+
 /** The oracle: what the scan says for the main view, read from `resolvePostEffects`' answer as wave 1's scan read it. */
 function expected(settings: PostProcessing | null, orthographic: boolean): string[] {
   const t = Graphics.tier;
@@ -89,8 +97,9 @@ function expected(settings: PostProcessing | null, orthographic: boolean): strin
   if (effects.bloom || effects.colorGrading || effects.lut || effects.vignette || effects.chromaticAberration || effects.autoExposure || effects.panini || effects.filmGrain || effects.sslf) out.push("post");
   if (effects.depthOfField) out.push("depthOfField");
   if (effects.motionBlur) out.push("motionBlur");
-  if (effects.ssr) out.push("ssr");
-  if (effects.ssgi) out.push("ssgi");
+  const passes = planCameraPasses(effects, false, null, false, null, 0, 0, false, false, false, null, { gi: gathered(orthographic) }).passes;
+  if (passes.includes("ssr")) out.push("ssr");
+  if (passes.includes("ssgi")) out.push("ssgi");
   if (effects.antialias === "taa") {
     out.push("taa");
     if (t.upscaling !== "nativeAA") out.push("upscaling");
@@ -133,6 +142,33 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     }
     expect(cases).toBe(Graphics.tiers.length * VARIANTS.length * 4);
     Graphics._configure(defaultGraphics());
+  });
+
+  it("says neither screen-space effect of a view that global illumination gathers, whose rays stand for them, and each of any other", () => {
+    Graphics._apply("High");
+    const own: QualityTier = { ...Graphics.tier, antialias: "taa", ssr: "high", ssgi: "high" };
+    const camera = GameObject.create("camera");
+    const view = camera.addBehavior(Camera, { projection: "perspective" } as never);
+    camera.addBehavior(PostProcessing, { screenSpaceReflections: true, screenSpaceGI: true } as never);
+    const said = (values: Partial<QualityTier>): string[] => {
+      vi.spyOn(Graphics, "tier", "get").mockReturnValue({ ...own, ...values });
+      const warnings = new WorldWarnings();
+      new WorldScan(warnings).sync(World.require());
+      return warnings.saidKeys().filter((key) => key.startsWith("ss") || /illumination|reflections/i.test(key)).sort();
+    };
+    const both = ["ssgi", "ssr"];
+    expect(said({ globalIllumination: "off", tracedReflections: "high" })).toEqual(both);
+    expect(said({ globalIllumination: "medium", tracedReflections: "medium" })).toEqual([]);
+    expect(said({ globalIllumination: "high", tracedReflections: "off" })).toEqual(["ssr"]);
+    // the World's probes alone gather no view, nor is one gathered whose noise nothing finishes, nor one of parallel lines
+    expect(said({ globalIllumination: "low", tracedReflections: "low" })).toEqual(both);
+    expect(said({ globalIllumination: "high", tracedReflections: "high", antialias: "off" })).toEqual(both);
+    view.projection = "orthographic";
+    expect(said({ globalIllumination: "high", tracedReflections: "high" })).toEqual(both);
+    view.projection = "perspective";
+    // nor any of a scene that keeps its bake
+    GameObject.create("environment").addBehavior(Environment, { indirectLighting: "baked" } as never);
+    expect(said({ globalIllumination: "high", tracedReflections: "high" })).toEqual(both);
   });
 
   it("says fog graphs only where volumetric fog runs, and nothing of a fog the core makes itself", () => {

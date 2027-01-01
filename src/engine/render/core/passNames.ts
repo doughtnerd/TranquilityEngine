@@ -38,6 +38,7 @@ import {
   PASS_NAME_VOLUMETRIC_FOG,
   PASS_NAME_DISTANCE_FIELD,
   PASS_NAME_MANY_LIGHTS,
+  PASS_NAME_GLOBAL_ILLUMINATION,
   PASS_NAME_GEOMETRY,
   PASS_NAME_HAIR_PREPASS,
   PASS_NAME_INSTANCE_CULL,
@@ -80,6 +81,7 @@ export const PASS_NAMES: ReadonlyMap<number, string> = new Map<number, string>([
   [PASS_NAME_CLOUDS, "clouds"],
   [PASS_NAME_DISTANCE_FIELD, "distanceField"],
   [PASS_NAME_MANY_LIGHTS, "manyLights"],
+  [PASS_NAME_GLOBAL_ILLUMINATION, "globalIllumination"],
 ]);
 
 /** The name of pass name id `id`: a fixed or kind pass's, a shadow map's `shadow<i>`, else `pass <id>`. */
@@ -91,7 +93,7 @@ export function passNameLabel(id: number): string {
 }
 
 /**
- * The pipeline key ranges' names, by the key's high byte: `render_core::pipeline::keys::Pass::name`, ids 0 to 26 in
+ * The pipeline key ranges' names, by the key's high byte: `render_core::pipeline::keys::Pass::name`, ids 0 to 28 in
  * `keys.rs`' `PASSES` order. Mirrored by hand (the layout does not generate them); `passNames.test.ts` checks this
  * against the Rust file.
  */
@@ -124,6 +126,7 @@ export const KEY_RANGE_NAMES: readonly string[] = [
   "clouds",
   "distanceField",
   "manyLights",
+  "globalIllumination",
 ];
 
 /** The name of the host passes' key range (`KEY_RANGE_HOST`, layout revision 12): `keys.rs`' `HOST_RANGE_NAME`. */

@@ -69,7 +69,7 @@ fn giProbeClipmapAt(p: vec3f) -> u32 {
     if ((c.flags & GI_CLIPMAP_VALID) == 0u) {
       continue;
     }
-    let rel = vec3i(floor(p / giProbeSpacing(k))) - c.originProbe;
+    let rel = vec3i(floor((p - c.origin) / c.spacing + vec3f(0.5)));
     if (all(rel >= vec3i(0)) && all(rel < vec3i(c.grid))) {
       return k;
     }

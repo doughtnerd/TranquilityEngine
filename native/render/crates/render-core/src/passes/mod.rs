@@ -100,6 +100,7 @@ mod fog;
 mod froxels;
 mod gbuffer;
 mod geometry;
+pub mod global_illumination;
 pub mod kinds;
 pub mod lighting;
 mod local_shadows;
@@ -163,6 +164,8 @@ pub struct PassesState {
     lighting: lighting::LightingState,
     /// The many lights (task D8c2). Boxed: seven chains' states, moved with this one's.
     many_lights: Box<many_lights::ManyLights>,
+    /// Global illumination (task D8c3). Boxed, as they are.
+    global_illumination: Box<global_illumination::GlobalIllumination>,
     froxels: froxels::FroxelsState,
     colour: colour::ColourState,
     sky: sky::SkyState,
@@ -414,6 +417,7 @@ pub(crate) fn core_pipelines_with<'a, K: Kinds>(
         lighting: state.lighting.layout(),
         gbuffer: &state.gbuffer,
         many_lights: &state.many_lights,
+        global_illumination: &state.global_illumination,
         froxels: &state.froxels,
         colour: &state.colour,
         fog: &state.fog,
@@ -428,8 +432,7 @@ pub(crate) fn core_pipelines_with<'a, K: Kinds>(
 /// most this frame: what the shadow passes leave of the graph's room ([`graph::MAX_PASSES`]). The geometry, colour
 /// and tone map passes one each and one more each for every own target set the frame has (`scene::own_targets`),
 /// the present pass one, and what each kind says it will declare before each of those modules
-/// (`Kind::passes_wanted`); and the lighting modules that are not built yet, as many as each is declared to need, in a
-/// frame that asks for them (`lighting::passes_to_come`). The local shadow maps' own rows are not counted here: the cascade pass gives them a
+/// (`Kind::passes_wanted`); and the captures and the mirrors (`lighting::captures_wanted`). The local shadow maps' own rows are not counted here: the cascade pass gives them a
 /// share of the room (`shadows::setup`).
 pub(super) fn passes_after<K: Kinds>(
     after: Pass,
@@ -438,7 +441,7 @@ pub(super) fn passes_after<K: Kinds>(
     frame: &FrameContext,
 ) -> usize {
     let sets = scene::own_targets(frame, graph.surface_size()).count();
-    let mut total = lighting::passes_to_come(frame);
+    let mut total = lighting::captures_wanted(frame);
     let mut later = false;
     for pass in CORE_FRAME {
         if later {
@@ -447,6 +450,7 @@ pub(super) fn passes_after<K: Kinds>(
                 Pass::Gbuffer => gbuffer::passes_wanted(sets),
                 Pass::Colour => {
                     many_lights::passes_wanted(frame, sets)
+                        + global_illumination::passes_wanted(frame, sets)
                         + froxels::passes_wanted(frame, sets)
                         + colour::passes_wanted(sets)
                         + sky::passes_wanted(frame, sets)
@@ -522,19 +526,14 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     sky::prepare(&mut state.sky, table, fog_light, frame, gpu, device);
     let baked = state.sky.light(frame, fog_light);
     environment::prepare(&mut state.environment, &environment, baked.as_ref(), gpu, device);
+    global_illumination::prepare(&mut state.global_illumination, frame, gpu, device);
     // the probes, whose cubes are filtered the same way
-    captures::prepare(&mut state.captures, frame, gpu, device);
+    captures::prepare(&mut state.captures, state.global_illumination.grid(), frame, gpu, device);
     // before anything is declared: the kind that marches and the lights' records both read it
     state.contact = state.contact.next(frame);
     let lights = lighting::Given {
         sky: state.environment.sky(&environment),
         contact: state.contact,
-        captures: [
-            state.captures.probes(),
-            lighting::Records::default(),
-            state.captures.volumes(),
-            lighting::Records::default(),
-        ],
         clouds: state.sky.cloud_shadow(frame),
         ..lighting::Given::default()
     };
@@ -614,6 +613,23 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                         caps: device.caps(),
                     },
                 );
+                global_illumination::setup(
+                    &mut state.global_illumination,
+                    &state.lighting,
+                    lights.sky.as_ref(),
+                    &targets,
+                    &mut kinds::Setup {
+                        graph: &mut *graph,
+                        frame: &*frame,
+                        pipelines: &mut *pipelines,
+                        host: &given[..given_count],
+                        contact: state.contact,
+                        caps: device.caps(),
+                    },
+                );
+                if let Some(volumes) = state.global_illumination.volumes() {
+                    state.captures.world_probes(&volumes);
+                }
                 lighting::setup(
                     &mut state.lighting,
                     state.scene.view_draws(),
@@ -625,6 +641,13 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                     lighting::Given {
                         froxels: froxels::rows(&state.froxels),
                         sampled: many_lights::sampled(frame),
+                        gathered: state.global_illumination.gathered(),
+                        captures: [
+                            state.captures.probes(),
+                            lighting::Records::default(),
+                            state.captures.volumes(),
+                            lighting::Records::default(),
+                        ],
                         ..lights
                     },
                     graph,
@@ -647,6 +670,18 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
             Pass::Tonemap => {
                 // over what every pass before it lit, the reflections included (ruling R165)
                 let targets = scene::own_targets(frame, graph.surface_size());
+                // (the fog is between the eye and a surface, not on it)
+                global_illumination::setup_keep(
+                    &mut state.global_illumination,
+                    &mut kinds::Setup {
+                        graph: &mut *graph,
+                        frame: &*frame,
+                        pipelines: &mut *pipelines,
+                        host: &given[..given_count],
+                        contact: state.contact,
+                        caps: device.caps(),
+                    },
+                );
                 fog::declare(&mut state.fog, &targets, graph, false);
                 tonemap::setup(&mut state.tonemap, graph, frame, pipelines)
             }
@@ -693,6 +728,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
         gbuffer,
         lighting,
         many_lights,
+        global_illumination,
         froxels,
         colour,
         sky,
@@ -726,7 +762,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 Pass::Gbuffer => gbuffer::execute(gbuffer, scene, &run, &mut context),
                 // the lights' lists, then what reads them
                 Pass::Colour => match lighting::execute(lighting, &run, &mut context) {
-                    Status::Ok => match many_lights::execute(many_lights, &run, &mut context) {
+                    Status::Ok => match light_first(many_lights, global_illumination, &run, &mut context) {
                         Status::Ok => match froxels::execute(froxels, (lighting, many_lights), &run, &mut context) {
                             Status::Ok => match colour::execute(colour, lighting, scene, &run, &mut context) {
                                 // (the fog's: the views' blocks, and what it lays on a mirror's light)
@@ -742,8 +778,11 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                     },
                     refused => refused,
                 },
-                Pass::Tonemap => match fog::execute(fog, lighting, &run, &mut context) {
-                    Status::Ok => tonemap::execute(tonemap, &run, &mut context),
+                Pass::Tonemap => match global_illumination::execute_keep(global_illumination, &run, &mut context) {
+                    Status::Ok => match fog::execute(fog, lighting, &run, &mut context) {
+                        Status::Ok => tonemap::execute(tonemap, &run, &mut context),
+                        refused => refused,
+                    },
                     refused => refused,
                 },
                 Pass::Present => present::execute(present, &mut context),
@@ -767,6 +806,20 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     // F25b: of those calls, the indirect ones, for the diagnostics record (`Diagnostics.indirect_draws`)
     context.frame.results.drew(context.drawn.indirect_calls);
     first
+}
+
+/// Performs the passes of `run` that light a view's pixels before its surfaces are drawn: the many lights', then the
+/// light from everywhere.
+fn light_first<D: Device>(
+    many: &mut many_lights::ManyLights,
+    everywhere: &mut global_illumination::GlobalIllumination,
+    run: &Run<'_>,
+    frame: &mut CoreFrame<'_, D>,
+) -> Status {
+    match many_lights::execute(many, run, frame) {
+        Status::Ok => global_illumination::execute(everywhere, run, frame),
+        refused => refused,
+    }
 }
 
 /// Says that what draws with a material row, or one draw of it with textures of its own (`of`), is left out of a pass
@@ -932,7 +985,12 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
                 Status::Ok => match froxels::reserve(&mut state.froxels, capacities) {
                     Status::Ok => match colour::reserve(&mut state.colour, capacities) {
                         Status::Ok => match many_lights::reserve(&mut state.many_lights, capacities) {
-                            Status::Ok => sky::reserve(&mut state.sky, capacities),
+                            Status::Ok => {
+                                match global_illumination::reserve(&mut state.global_illumination, capacities) {
+                                    Status::Ok => sky::reserve(&mut state.sky, capacities),
+                                    refused => refused,
+                                }
+                            }
                             refused => refused,
                         },
                         refused => refused,
