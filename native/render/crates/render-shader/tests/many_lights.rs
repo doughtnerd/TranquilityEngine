@@ -28,15 +28,17 @@ fn depth(x: usize) -> f32 {
 }
 
 /// Where a view's picture is: its first pixel in the geometry pass's targets, which way its rows run (1: up the picture;
-/// -1: down it, as the render core's do), and how many rows down the picture it moved since the frame before.
+/// -1: down it, as the render core's do), how many rows down the picture it moved since the frame before, and how many
+/// metres to the right its camera went.
 #[derive(Clone, Copy)]
 struct Placed {
     origin: [u32; 2],
     rows: f32,
     moved: f32,
+    slid: f32,
 }
 
-const ALONE: Placed = Placed { origin: [0, 0], rows: 1.0, moved: 0.0 };
+const ALONE: Placed = Placed { origin: [0, 0], rows: 1.0, moved: 0.0, slid: 0.0 };
 
 /// The lights that went and those that came since the frame before, by their place and their grey light.
 #[derive(Clone, Default)]
@@ -84,8 +86,13 @@ fn lit_by((at, grey): ([f32; 3], f32), (x, y): (usize, usize)) -> f32 {
 /// The frame's parameters: a camera at the world's origin that looks along Z, in the order `MlParams` has them.
 fn params(frame: u32, cut: bool, placed: Placed, changed: &Changed) -> Vec<u32> {
     let identity = |i: usize| f32::from(i % 5 == 0);
-    // (last frame's clip w is the depth)
-    let clip = |i: usize| if i == 11 { 1.0 } else if i == 15 { 0.0 } else { identity(i) };
+    // (last frame's clip w is the depth, and its camera was to the left)
+    let clip = |i: usize| match i {
+        11 => 1.0,
+        12 => placed.slid,
+        15 => 0.0,
+        _ => identity(i),
+    };
     let size = [WIDTH as f32, HEIGHT as f32];
     let mut floats: Vec<f32> = (0..16).chain(0..16).map(identity).chain((0..16).map(clip)).collect();
     floats.extend([size[0], size[1], 1.0 / size[0], 1.0 / size[1], 0.1, FAR, 1.0, placed.rows, 0.0, 0.0, 1.0, 0.001]);
@@ -126,10 +133,16 @@ fn lighting(dice: &mut Dice, spread: f32) -> Vec<u32> {
     raw
 }
 
-/// A pixel's words of the shading's output: grey diffuse light, unshadowed, from lights that were on the list.
+/// A pixel's words of the shading's output (`mlPackRaw`): grey diffuse light, unshadowed, from lights that were on the list.
 fn texel(light: f32) -> [u32; 4] {
-    let [light, one] = [light, 1.0].map(|v| u32::from(to_half(v)));
-    [light << 16 | light, light, 0, one << 16 | one]
+    let light = u32::from(to_half(light));
+    [light << 16 | light, light, 0, 240 << 24 | 255 << 16]
+}
+
+/// The same of a grey highlight, whose lamp is `distance` metres off.
+fn shining(light: f32, distance: f32) -> [u32; 4] {
+    let [light, distance] = [light, distance].map(|v| u32::from(to_half(v)));
+    [0, light << 16, light << 16 | light, 240 << 24 | 255 << 16 | distance]
 }
 
 /// The filter over some of the picture's pixels, a frame a call.
@@ -139,6 +152,8 @@ struct Filter {
     history: HashMap<usize, (Vec<u32>, Vec<u32>)>,
     frame: u32,
     placed: Placed,
+    /// The wall's and the post's.
+    roughness: f32,
     /// What the next frame is told.
     changed: Changed,
 }
@@ -147,13 +162,13 @@ impl Filter {
     fn new() -> Self {
         // (the evaluator has no atomics: the count of lost histories is not looked at)
         let text = text_of("DENOISE_MEDIUM_TEMPORAL").replace("atomicAdd(&counters.historyResets, 1u);", "");
-        Self { kernel: Evaluator::new(&text), history: HashMap::new(), frame: 0, placed: ALONE, changed: Changed::default() }
+        Self { kernel: Evaluator::new(&text), history: HashMap::new(), frame: 0, placed: ALONE, roughness: 1.0, changed: Changed::default() }
     }
 
     /// The diffuse light the filter keeps at each of `pixels` once it has seen the frame `raw`.
     fn step(&mut self, pixels: &[(usize, usize)], raw: &[u32]) -> Vec<f32> {
         let cut = self.frame == 0;
-        let placed = self.placed;
+        let (placed, roughness) = (self.placed, self.roughness);
         let changed = std::mem::take(&mut self.changed);
         let rows = changed.rows();
         let kept = pixels.iter().map(|&(x, y)| {
@@ -167,21 +182,19 @@ impl Filter {
                     return [0; 4];
                 }
                 let texel = match read.binding {
-                    // (y is up the picture, as the geometry pass writes it)
-                    10 => [0.0, placed.moved / HEIGHT as f32, 0.0, 0.0],
+                    // (half the clip space, and y is up the picture, as the geometry pass writes it)
+                    10 => [placed.slid / depth(at[0]) / 2.0, placed.moved / HEIGHT as f32, 0.0, 0.0],
                     7 => [depth(at[0]), 0.0, 0.0, 0.0],
                     8 => [0.0, 0.0, -1.0, 0.0],
-                    9 => [0.04, 0.04, 0.04, 0.0],
+                    9 => [0.04, 0.04, 0.04, 1.0 - roughness],
                     _ => [0.0; 4],
                 };
                 texel.map(f32::to_bits)
             });
             let mut before = [vec![0; WIDTH * HEIGHT * 4], vec![0; WIDTH * HEIGHT * 2]];
-            // the row it was in: what moved down the picture was above
-            let from = (y as f32 + placed.rows * placed.moved) as usize * WIDTH + x;
-            if let Some((colour, geometry)) = self.history.get(&from) {
-                before[0][from * 4..][..4].copy_from_slice(colour);
-                before[1][from * 2..][..2].copy_from_slice(geometry);
+            for (&at, (colour, geometry)) in &self.history {
+                before[0][at * 4..][..4].copy_from_slice(colour);
+                before[1][at * 2..][..2].copy_from_slice(geometry);
             }
             let [colour, geometry] = before;
             kernel.bind("params", params(self.frame, cut, placed, &changed));
@@ -193,14 +206,14 @@ impl Filter {
             kernel.bind("geometryOut", geometry);
             kernel.call("temporal", &[i as u32, 0, 0, 3, 1, 1]);
             let words = |name: &str, n: usize| kernel.held(name)[i * n..][..n].iter().map(|&v| word(v)).collect::<Vec<_>>();
-            let history = (words("historyOut", 4), words("geometryOut", 2));
-            let light = of_half(history.0[0] as u16);
-            self.history.insert(i, history);
-            light
+            (i, (words("historyOut", 4), words("geometryOut", 2)))
         });
-        let kept = kept.collect();
+        // (every pixel reads the frame before, whichever was done first)
+        let kept: Vec<_> = kept.collect();
+        let light = kept.iter().map(|(_, history)| of_half(history.0[0] as u16)).collect();
+        self.history.extend(kept);
         self.frame += 1;
-        kept
+        light
     }
 }
 
@@ -317,7 +330,71 @@ fn the_history_of_what_moved_is_found_whichever_way_the_rows_run() {
         filter.placed.moved = 2.0;
         filter.step(&[(3, 6)], &grey);
         // how many frames the history is of, beside its light
-        let frames = of_half((filter.history[&(6 * WIDTH + 3)].0[3] >> 16) as u16);
+        let frames = (filter.history[&(6 * WIDTH + 3)].0[3] >> 16 & 0xff) as f32 / 7.0;
         assert!((frames - 2.0).abs() < 0.01, "rows {rows}: a history of {frames} frames");
     }
+}
+
+/// A small lamp `off` metres before the wall, mirrored in it, over a wall of this roughness while the camera slides to the
+/// right (metres a frame) or the wall down the picture (rows a frame) before a still camera.
+struct Mirrored {
+    roughness: f32,
+    off: f32,
+    slid: f32,
+    moved: f32,
+}
+
+impl Mirrored {
+    /// Its highlight's light and its lamp's distance at pixel (`x`, `y`), `before` frames before the last.
+    fn at(&self, (x, y): (usize, usize), before: u32) -> [f32; 2] {
+        let image = depth(0) + self.off;
+        // (in the last frame three pixels left of the picture's middle)
+        let across = self.slid * before as f32 / image * WIDTH as f32 / 2.0 - 3.0;
+        let beside = [x as f32 + 0.5 - WIDTH as f32 / 2.0 - across, y as f32 + 0.5 - HEIGHT as f32 / 2.0];
+        let to = [beside[0] * 2.0 / WIDTH as f32 * depth(0), beside[1] * 2.0 / HEIGHT as f32 * depth(0), self.off];
+        let squares = |of: &[f32]| of.iter().map(|v| v * v).sum::<f32>();
+        [20.0 * (-squares(&beside)).exp(), squares(&to).sqrt()]
+    }
+
+    /// How many pixels are over a hundredth of the highlight's brightest: in what the filter keeps of it in the last of
+    /// nine frames, and in the highlight itself.
+    fn pixels(&self) -> [usize; 2] {
+        const FRAMES: u32 = 8;
+        // (left of the post)
+        let pixels: Vec<_> = (0..HEIGHT).flat_map(|y| (0..POST).map(move |x| (x, y))).collect();
+        let mut filter = Filter::new();
+        filter.roughness = self.roughness;
+        for before in (0..=FRAMES).rev() {
+            let light = |i| self.at((i % WIDTH, i / WIDTH), before);
+            let raw: Vec<u32> = (0..WIDTH * HEIGHT).flat_map(|i| shining(light(i)[0], light(i)[1])).collect();
+            filter.step(&pixels, &raw);
+            (filter.placed.slid, filter.placed.moved) = (self.slid, self.moved);
+        }
+        let over = |light: Vec<f32>| {
+            let brightest = light.iter().copied().fold(0.0, f32::max);
+            light.iter().filter(|&&light| light > brightest / 100.0).count()
+        };
+        let kept = |&(x, y): &(usize, usize)| of_half((filter.history[&(y * WIDTH + x)].0[1] >> 16) as u16);
+        [over(pixels.iter().map(kept).collect()), over(pixels.iter().map(|&pixel| self.at(pixel, 0)[0]).collect())]
+    }
+}
+
+#[test]
+fn a_highlight_is_where_its_lamps_image_is_and_leaves_no_trail() {
+    // The wall goes 1.6 pixels a frame and the image, three metres behind it, a whole one.
+    let [kept, shown] = Mirrored { roughness: 0.2, off: 3.0, slid: 1.0, moved: 0.0 }.pixels();
+    assert!(kept <= shown, "{kept} pixels of {shown}");
+}
+
+#[test]
+fn a_highlight_on_a_wall_that_slides_stays_where_it_is() {
+    let [kept, shown] = Mirrored { roughness: 0.2, off: 3.0, slid: 0.0, moved: 1.0 }.pixels();
+    assert!(kept <= shown, "{kept} pixels of {shown}");
+}
+
+#[test]
+fn a_small_highlight_is_not_blurred_by_a_history_read_between_pixels() {
+    // The image stands all but at the wall, and both go half a pixel a frame.
+    let [kept, shown] = Mirrored { roughness: 0.1, off: 0.05, slid: 0.3125, moved: 0.0 }.pixels();
+    assert!(kept <= shown, "{kept} pixels of {shown}");
 }

@@ -14,6 +14,23 @@
  * demodulated (divided by the environment BRDF's approximation, Karis' "Physically Based Shading on Mobile", 2014,
  * `mlEnvBrdf`), so the clamp isn't fooled by the surface's own specular colour.
  *
+ * **A highlight moves with the lamp's image, not with the surface** (K132), so the specular history is read where that was
+ * (`highlightBefore`): the lamp's distance, which the raw lighting holds, puts its image behind the surface
+ * (`render/mirrorImage.ts`, shared with global illumination's reflections), and last frame's camera says where it stood in
+ * the picture; on a surface that moves, the image goes with it as far as the mirror makes it small (`mlHighlightOffset`).
+ * The distance is the mean over the neighbourhood, by the specular light of each: a pixel a highlight has just left, or
+ * one without a sample, has it from the pixels beside it, so none is kept with the history.
+ * - *Roughness* (`mlImageShare`): a rough surface's highlight is where the lamp is near as much as where it is mirrored,
+ *   and moves less than the image. The share is the one by which a GGX lobe's light leans from the normal to the mirror
+ *   direction (Lagarde and de Rousiers, "Moving Frostbite to PBR", SIGGRAPH 2014, §4.9.3): 1 for a smooth surface, 0.84
+ *   at roughness 0.5, 0.45 at 0.8, 0 at 1. The share that carries the kernels' own lobe best from one frame to the
+ *   next, over floors and balls and lamps from half a metre to four off, is 1, 0.85 to 1.15, 0.4 to 1.05 and 0 to 0.85.
+ * - *Blur* (`mlSharpFrames`): a history read between pixels is blurred a little every frame, and a small highlight, half a
+ *   pixel on a polished ball, is smeared over a dozen within a few. The frames it may hold are those whose blur stays
+ *   under half the highlight's own radius (`mlHighlightRadius`); a highlight wider than some 10 pixels is never short of
+ *   them, and a picture that stands still is read at its pixels' own middles and has no blur.
+ * Nothing of this runs while neither camera nor surface moves.
+ *
  * **A light that goes or comes** (K129) is taken out of the history, or put into it, before the history is looked at
  * (`changeAt`): the host knows which did (`lightChanges.ts`), and a light's own terms say what each gave the pixel. So it
  * is gone in its own frame, and what the other lights gave stays as smooth as it was. Where something may stand between
@@ -42,7 +59,8 @@
  * remodulates specular and writes `diffuse` (rgb, the shadow ratio in alpha) and `specular` (rgb), both `rgba16float`
  * storage textures.
  *
- * **Histories**: colour (`vec4u`: half-float diffuse, demodulated specular, ratio and length) and geometry (`vec2u`:
+ * **Histories**: colour (`vec4u`, `lightingRecords.ts`: diffuse, demodulated specular, ratio, and the frames each of the
+ * two holds: the longer of both, but where a moving highlight's was cut short) and geometry (`vec2u`:
  * half-float view depth, diffuse's and specular's noise, and the world normal, octahedral in 2 × 8 bits), each twice,
  * swapped every frame. Rows are this frame's width (last frame's in `PARAMS.PREVIOUS_SIZE`).
  *
@@ -54,8 +72,11 @@
 import type { GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
 import { MANY_LIGHTS_TIERS, type ManyLightsLevel } from "../lights/manyLightRules";
+import { MIRROR_IMAGE } from "../mirrorImage";
 import { shaderSource } from "../shaderSource/shaderSource";
 import { MAX_CHANGES } from "./layout";
+import { BABYLON_MINIMUM_VARIANCE } from "./lightEval";
+import { LIGHTING_RECORDS_WGSL } from "./lightingRecords";
 import { manyLightsMathWgsl, SURFACE_WGSL } from "./sampling";
 
 /** The longest history, frames. */
@@ -81,7 +102,7 @@ const SHARE_VARIANCE = 0.2;
 export const HISTORY_BYTES = 16;
 export const GEOMETRY_BYTES = 8;
 
-export const DENOISE_MATH = shaderSource(/* KSL */ `
+export const DENOISE_MATH = shaderSource(MIRROR_IMAGE, /* KSL */ `
 CONST(KF, ML_MAX_HISTORY) = ${MAX_HISTORY.toFixed(1)};
 CONST(KF, ML_MIN_HISTORY) = ${MIN_HISTORY.toFixed(1)};
 CONST(KF, ML_CHANGED_HISTORY) = ${CHANGED_HISTORY.toFixed(1)};
@@ -89,6 +110,7 @@ CONST(KF, ML_NOISE_REACH) = ${NOISE_REACH.toFixed(1)};
 CONST(KF, ML_SHARE_VARIANCE) = ${SHARE_VARIANCE.toFixed(1)};
 CONST(KF, ML_HALF_ROUNDING) = 0.002;
 CONST(KF, ML_FARTHEST) = 65000.0;
+CONST(KF, ML_STILL) = 0.01;
 
 FN(KV3, mlToYCoCg, KV3 c) {
   return KV3(c.x * 0.25 + c.y * 0.5 + c.z * 0.25, c.x * 0.5 - c.z * 0.5, c.x * -0.25 + c.y * 0.5 - c.z * 0.25);
@@ -151,6 +173,42 @@ FN(KF, mlHistoryLength, KF previous, KF confidence, KB valid, KF distance) {
   VAR(KF, most) = ML_MIN_HISTORY + (ML_MAX_HISTORY - ML_MIN_HISTORY) * clamp(confidence, 0.0, 1.0);
   VAR(KF, unchanged) = ML_CHANGED_HISTORY + (ML_MAX_HISTORY - ML_CHANGED_HISTORY) * (1.0 - clamp(distance, 0.0, 1.0));
   return clamp(previous + 1.0, 1.0, min(most, unchanged));
+}
+
+// The share of its image's motion a highlight has, the rest being the surface's.
+FN(KF, mlImageShare, KF roughness) {
+  VAR(KF, alpha) = roughness * roughness;
+  VAR(KF, gloss) = clamp(1.0 - alpha, 0.0, 1.0);
+  return gloss * (sqrt(gloss) + alpha);
+}
+
+// How far beside the surface's pixel last frame its highlight's was. apart: from the surface to the image, as if nothing
+// but the camera had moved; moved: how far the surface itself went (now to then); ride: the part of that the image goes
+// with it, none at a flat mirror.
+FN(KV2, mlHighlightOffset, KV2 apart, KV2 moved, KF ride, KF share) {
+  VAR(KV2, offset) = (apart - moved * (1.0 - ride)) * share;
+  if (length(offset) < ML_STILL) {
+    return KV2(0.0, 0.0);
+  }
+  return offset;
+}
+
+// A highlight's radius in pixels: where the lobe's half vector is the GGX's alpha off the normal, and a quarter is left. The
+// image stands image metres behind the surface, which is away metres off the eye; a pixel is pixel metres a metre off.
+FN(KF, mlHighlightRadius, KF roughness, KF image, KF away, KF pixel) {
+  VAR(KF, alpha) = roughness * roughness + ${BABYLON_MINIMUM_VARIANCE};
+  return 2.0 * alpha * image / ((image + away) * pixel);
+}
+
+// What reading a picture at a place (whole at the pixels' middles) blurs it by: the variance, in pixels.
+FN(KF, mlReadBlur, KV2 at) {
+  VAR(KV2, f) = at - floor(at);
+  return f.x * (1.0 - f.x) + f.y * (1.0 - f.y);
+}
+
+// The frames a history read with that blur every frame may hold: their blur is half a highlight's radius.
+FN(KF, mlSharpFrames, KF blur, KF radius) {
+  return min(1.0 + radius * radius * 0.25 / max(blur, 1e-6), ML_MAX_HISTORY);
 }
 
 FN(KF, mlNoiseStep, KF noise, KV3 sigma, KV3 history, KV3 current, KF alpha) {
@@ -244,6 +302,7 @@ function denoiseWgsl(taps: number): string {
   return /* wgsl */ `
 ${manyLightsMathWgsl()}
 ${DENOISE_MATH.text("wgsl")}
+${LIGHTING_RECORDS_WGSL}
 
 @group(0) @binding(0) var<storage, read> params: MlParams;
 @group(0) @binding(1) var<storage, read> raw: array<vec4u>;
@@ -263,27 +322,6 @@ ${DENOISE_MATH.text("wgsl")}
 const ML_TAPS = ${taps}u;
 
 ${SURFACE_WGSL}
-
-struct MlLighting {
-  diffuse: vec3f,
-  specular: vec3f,
-  ratio: f32,
-  extra: f32,
-}
-
-fn unpackLighting(v: vec4u) -> MlLighting {
-  let a = unpack2x16float(v.x);
-  let b = unpack2x16float(v.y);
-  let c = unpack2x16float(v.z);
-  let d = unpack2x16float(v.w);
-  return MlLighting(vec3f(a, b.x), vec3f(b.y, c), d.x, d.y);
-}
-
-fn packLighting(l: MlLighting) -> vec4u {
-  let d = min(l.diffuse, vec3f(65000.0));
-  let s = min(l.specular, vec3f(65000.0));
-  return vec4u(pack2x16float(d.xy), pack2x16float(vec2f(d.z, s.x)), pack2x16float(s.yz), pack2x16float(vec2f(l.ratio, l.extra)));
-}
 
 /** A pixel's geometry history: its view depth, the noise of diffuse and specular (\`mlNoiseStep\`) and its world normal. */
 struct MlGeometry {
@@ -368,6 +406,130 @@ fn changeAt(s: MlSurface, env: vec3f) -> MlChange {
   return c;
 }
 
+/** What last frame kept of a surface: the light, its noise, and whether any pixel there was the surface's. */
+struct MlBefore {
+  light: MlKept,
+  diffuseNoise: f32,
+  specularNoise: f32,
+  valid: bool,
+}
+
+/** Last frame's history at pixel \`at\`, from the taps that hold a surface \`expected\` metres deep with normal \`nw\`. */
+fn historyAt(at: vec2f, expected: f32, nw: vec3f) -> MlBefore {
+  let base = floor(at);
+  let fr = at - base;
+  let pw = u32(params.previousSize.x);
+  let ph = u32(params.previousSize.y);
+  var h = MlBefore(MlKept(vec3f(0.0), vec3f(0.0), 0.0, 0.0, 0.0), 0.0, 0.0, false);
+  var total = 0.0;
+  for (var t = 0u; t < 4u; t = t + 1u) {
+    let q = vec2i(base) + vec2i(i32(t % 2u), i32(t / 2u));
+    if (q.x < 0 || q.y < 0 || q.x >= i32(pw) || q.y >= i32(ph)) {
+      continue;
+    }
+    let k = u32(q.y) * pw + u32(q.x);
+    let g = unpackGeometry(geometryIn[k]);
+    if (!mlHistoryTapValid(expected, g.depth, nw, g.normal)) {
+      continue;
+    }
+    var b = fr.x;
+    if (t % 2u == 0u) {
+      b = 1.0 - fr.x;
+    }
+    if (t / 2u == 0u) {
+      b = b * (1.0 - fr.y);
+    } else {
+      b = b * fr.y;
+    }
+    let l = mlUnpackKept(historyIn[k]);
+    h.light.diffuse = h.light.diffuse + l.diffuse * b;
+    h.light.specular = h.light.specular + l.specular * b;
+    h.light.ratio = h.light.ratio + l.ratio * b;
+    h.light.frames = h.light.frames + l.frames * b;
+    h.light.specularFrames = h.light.specularFrames + l.specularFrames * b;
+    h.diffuseNoise = h.diffuseNoise + g.diffuseNoise * b;
+    h.specularNoise = h.specularNoise + g.specularNoise * b;
+    total = total + b;
+  }
+  h.valid = total > 0.01;
+  if (h.valid) {
+    let inverse = 1.0 / total;
+    h.light.diffuse = h.light.diffuse * inverse;
+    h.light.specular = h.light.specular * inverse;
+    h.light.ratio = h.light.ratio * inverse;
+    h.light.frames = h.light.frames * inverse;
+    h.light.specularFrames = h.light.specularFrames * inverse;
+    h.diffuseNoise = h.diffuseNoise * inverse;
+    h.specularNoise = h.specularNoise * inverse;
+  }
+  return h;
+}
+
+/** A view position's clip position in last frame's view. */
+fn clipBefore(p: vec3f) -> vec4f {
+  return params.previousClip * (params.inverseView * vec4f(p, 1.0));
+}
+
+/** How much the surface at \`px\` bulges along \`way\` (pixels): over the pixels two away on either side that are its own. */
+fn bulgeAt(px: vec2u, s: MlSurface, way: vec2f) -> f32 {
+  var along = vec2i(2, 0);
+  if (length(way) >= ML_STILL) {
+    along = vec2i(round(normalize(way) * 2.0));
+  }
+  var points = array<vec3f, 2>(s.position, s.position);
+  var normals = array<vec3f, 2>(s.normal, s.normal);
+  for (var k = 0; k < 2; k = k + 1) {
+    let q = vec2i(px) + along * (k * 2 - 1);
+    if (q.x < 0 || q.y < 0 || q.x >= i32(params.size.x) || q.y >= i32(params.size.y)) {
+      continue;
+    }
+    if (!sameSurface(q, s)) {
+      continue;
+    }
+    let o = mlSurfaceAt(vec2u(q));
+    points[k] = o.position;
+    normals[k] = o.normal;
+  }
+  return mirrorCurvature(normals[1] - normals[0], points[1] - points[0]);
+}
+
+/** Where a highlight was last frame: its pixel, how deep the surface was there, and the most frames its history may hold. */
+struct MlHighlight {
+  at: vec2f,
+  depth: f32,
+  most: f32,
+}
+
+/** The highlight at \`px\` of lamps \`distance\` metres off a surface whose own pixel was \`at\`, its clip position \`clip\`. */
+fn highlightBefore(px: vec2u, s: MlSurface, at: vec2f, clip: vec4f, distance: f32) -> MlHighlight {
+  var out = MlHighlight(at, clip.w, ML_MAX_HISTORY);
+  // (a pixel's number to where its ray met the picture)
+  let middle = vec2f(0.5) - params.jitter;
+  let flat = clipBefore(s.position - s.view * distance);
+  if (clip.w <= 1e-6 || flat.w <= 1e-6) {
+    return out;
+  }
+  let way = mlPreviousPixel(flat, params.size).xy - at - middle;
+  if (length(way) < ML_STILL && mlReadBlur(at) < ML_STILL * ML_STILL) {
+    return out;
+  }
+  let image = mirrorImageDistance(distance, bulgeAt(px, s, way), dot(s.normal, s.view));
+  let there = clipBefore(s.position - s.view * image);
+  if (there.w <= 1e-6) {
+    return out;
+  }
+  let own = mlPreviousPixel(clip, params.size).xy;
+  let ride = (1.0 - image / distance) * clip.w / there.w;
+  let offset = mlHighlightOffset(mlPreviousPixel(there, params.size).xy - own, at + middle - own, ride, mlImageShare(s.roughness));
+  let ray = vec2f(px) + middle;
+  let here = dot(s.normal, mlViewRay(ray.x, ray.y, params.size, params.projectX, params.projectY));
+  let beside = dot(s.normal, mlViewRay(ray.x + offset.x, ray.y + offset.y, params.size, params.projectX, params.projectY));
+  out.at = at + offset;
+  out.depth = min(clip.w * mirrorDepthRatio(here, beside), ML_FARTHEST);
+  out.most = mlSharpFrames(mlReadBlur(out.at), mlHighlightRadius(s.roughness, image, length(s.position), 2.0 * abs(params.projectY) / params.size.y));
+  return out;
+}
+
 @compute @workgroup_size(${WORKGROUP})
 fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
   let i = gid.x + gid.y * groups.x * ${WORKGROUP}u;
@@ -384,7 +546,7 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
     return;
   }
   let env = envOf(s);
-  var current = unpackLighting(raw[i]);
+  var current = mlUnpackRaw(raw[i]);
   current.specular = current.specular / env;
 
   // The neighbourhood's mean and deviation in YCoCg, over every other pixel of 5 × 5 on this pixel's surface (specular
@@ -394,14 +556,17 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   var m1s = vec3f(0.0);
   var m2s = vec3f(0.0);
   var count = 0.0;
+  // The highlights' luminance, and the same times how far off their lamps lie.
+  var shine = 0.0;
+  var reach = 0.0;
   for (var dy = -2; dy <= 2; dy = dy + 1) {
     for (var dx = (dy & 1) - 2; dx <= 2; dx = dx + 2) {
       let q = vec2i(px) + vec2i(dx, dy);
       if (q.x < 0 || q.y < 0 || q.x >= i32(w) || q.y >= i32(h)) {
         continue;
       }
-      let l = unpackLighting(raw[u32(q.y) * w + u32(q.x)]);
-      if (l.extra < 0.0 || !sameSurface(q, s)) {
+      let l = mlUnpackRaw(raw[u32(q.y) * w + u32(q.x)]);
+      if (l.confidence < 0.0 || !sameSurface(q, s)) {
         continue;
       }
       let d = mlToYCoCg(l.diffuse);
@@ -411,6 +576,9 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
       m1s = m1s + sp;
       m2s = m2s + sp * sp;
       count = count + 1.0;
+      let part = mlLuminance(l.specular);
+      shine = shine + part;
+      reach = reach + part * l.distance;
     }
   }
   let inv = 1.0 / max(count, 1.0);
@@ -421,64 +589,40 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
 
   // Last frame's history at the reprojected pixel, its taps kept where its surface agrees.
   let nw = worldNormal(s.normal);
-  let clip = params.previousClip * (params.inverseView * vec4f(s.position, 1.0));
+  let clip = clipBefore(s.position);
   let expected = min(clip.w, ML_FARTHEST);
   // (the velocity's y is up the picture, whichever way its rows run)
   let velocity = textureLoad(velocityTex, vec2i(px) + params.origin, 0).xy;
   let at = vec2f(px) + velocity * vec2f(1.0, sign(params.projectY)) * params.size;
-  let base = floor(at);
-  let fr = at - base;
-  let pw = u32(params.previousSize.x);
-  let ph = u32(params.previousSize.y);
-  var history = MlLighting(vec3f(0.0), vec3f(0.0), 0.0, 0.0);
-  var diffuseNoise = 0.0;
-  var specularNoise = 0.0;
-  var total = 0.0;
+  var before = MlBefore(MlKept(vec3f(0.0), vec3f(0.0), 0.0, 0.0, 0.0), 0.0, 0.0, false);
   if ((params.flags & ML_VIEW_CUT) == 0u) {
-    for (var t = 0u; t < 4u; t = t + 1u) {
-      let q = vec2i(base) + vec2i(i32(t % 2u), i32(t / 2u));
-      if (q.x < 0 || q.y < 0 || q.x >= i32(pw) || q.y >= i32(ph)) {
-        continue;
-      }
-      let k = u32(q.y) * pw + u32(q.x);
-      let g = unpackGeometry(geometryIn[k]);
-      if (!mlHistoryTapValid(expected, g.depth, nw, g.normal)) {
-        continue;
-      }
-      var b = fr.x;
-      if (t % 2u == 0u) {
-        b = 1.0 - fr.x;
-      }
-      if (t / 2u == 0u) {
-        b = b * (1.0 - fr.y);
-      } else {
-        b = b * fr.y;
-      }
-      let l = unpackLighting(historyIn[k]);
-      history.diffuse = history.diffuse + l.diffuse * b;
-      history.specular = history.specular + l.specular * b;
-      history.ratio = history.ratio + l.ratio * b;
-      history.extra = history.extra + l.extra * b;
-      diffuseNoise = diffuseNoise + g.diffuseNoise * b;
-      specularNoise = specularNoise + g.specularNoise * b;
-      total = total + b;
-    }
+    before = historyAt(at, expected, nw);
   }
-  let valid = total > 0.01;
-  if (valid) {
-    let inverse = 1.0 / total;
-    history.diffuse = history.diffuse * inverse;
-    history.specular = history.specular * inverse;
-    history.ratio = history.ratio * inverse;
-    history.extra = history.extra * inverse;
-    diffuseNoise = diffuseNoise * inverse;
-    specularNoise = specularNoise * inverse;
-  } else {
+  let valid = before.valid;
+  if (!valid) {
     atomicAdd(&counters.historyResets, 1u);
   }
-
-  var heldD = history.extra;
-  var heldS = history.extra;
+  var history = before.light;
+  var diffuseNoise = before.diffuseNoise;
+  var specularNoise = before.specularNoise;
+  // (the specular's is the same but where a moving highlight's was cut short, until it has caught up)
+  let shorter = history.specularFrames < history.frames;
+  // The specular's is read where the highlight was, and holds no more frames than leave it its shape.
+  var most = ML_MAX_HISTORY;
+  if (valid && shine > 0.0) {
+    let was = highlightBefore(px, s, at, clip, reach / shine);
+    most = was.most;
+    if (was.at.x != at.x || was.at.y != at.y) {
+      let there = historyAt(was.at, was.depth, nw);
+      if (there.valid) {
+        history.specular = there.light.specular;
+        history.specularFrames = there.light.specularFrames;
+        specularNoise = there.specularNoise;
+      }
+    }
+  }
+  var heldD = history.frames;
+  var heldS = history.specularFrames;
   // What the frame's samples may have missed of the lights that came, which no list names yet.
   var unseenD = 0.0;
   var unseenS = 0.0;
@@ -503,31 +647,34 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
     unseenS = max(mlLuminance(sp) - mlLuminance(history.specular), 0.0);
     history.diffuse = d;
     history.specular = sp;
-    history.extra = max(heldD, heldS);
+    history.frames = max(heldD, heldS);
+    history.specularFrames = select(history.frames, heldS, shorter);
   }
-  var out = current;
-  if (current.extra < 0.0) {
+  var out = MlKept(vec3f(0.0), vec3f(0.0), 1.0, 0.0, 0.0);
+  if (current.confidence < 0.0) {
     if (valid) {
       out = history;
-    } else {
-      out = MlLighting(vec3f(0.0), vec3f(0.0), 1.0, 0.0);
     }
   } else {
-    let gamma = 1.0 + current.extra;
+    let gamma = 1.0 + current.confidence;
     let extentD = mlClampExtent(meanD, sigmaD, gamma, diffuseNoise + unseenD, count);
     let extentS = mlClampExtent(meanS, sigmaS, gamma, specularNoise + unseenS, count);
     let hd = mlClampHistory(history.diffuse, meanD, extentD);
     let hs = mlClampHistory(history.specular, meanS, extentS);
     // Each signal blends by its own change; the length kept is the longer, so a change of one doesn't unsettle the other.
-    let lengthD = mlHistoryLength(heldD, current.extra, valid, mlClampDistance(history.diffuse, meanD, extentD));
-    let lengthS = mlHistoryLength(heldS, current.extra, valid, mlClampDistance(history.specular, meanS, extentS));
+    let lengthD = mlHistoryLength(heldD, current.confidence, valid, mlClampDistance(history.diffuse, meanD, extentD));
+    let lengthS = min(mlHistoryLength(heldS, current.confidence, valid, mlClampDistance(history.specular, meanS, extentS)), most);
     let alphaD = 1.0 / lengthD;
     let alphaS = 1.0 / lengthS;
     diffuseNoise = mlNoiseStep(diffuseNoise, sigmaD, hd, current.diffuse, alphaD);
     specularNoise = mlNoiseStep(specularNoise, sigmaS, hs, current.specular, alphaS);
-    out = MlLighting(mix(hd, current.diffuse, alphaD), mix(hs, current.specular, alphaS), mix(history.ratio, current.ratio, alphaD), max(lengthD, lengthS));
+    let longer = max(lengthD, lengthS);
+    out = MlKept(mix(hd, current.diffuse, alphaD), mix(hs, current.specular, alphaS), mix(history.ratio, current.ratio, alphaD), longer, longer);
+    if (shorter || most < longer) {
+      out.specularFrames = lengthS;
+    }
   }
-  historyOut[i] = packLighting(out);
+  historyOut[i] = mlPackKept(out);
   geometryOut[i] = packGeometry(MlGeometry(s.depth, diffuseNoise, specularNoise, nw));
 }
 
@@ -546,7 +693,7 @@ fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) g
     textureStore(specularOut, vec2i(px), vec4f(0.0, 0.0, 0.0, 1.0));
     return;
   }
-  let centre = unpackLighting(historyOut[i]);
+  let centre = mlUnpackKept(historyOut[i]);
   let nw = worldNormal(s.normal);
   let lum = mlLuminance(centre.diffuse + centre.specular);
 
@@ -559,7 +706,7 @@ fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) g
       if (q.x < 0 || q.y < 0 || q.x >= i32(w) || q.y >= i32(h)) {
         continue;
       }
-      let l = unpackLighting(historyOut[u32(q.y) * w + u32(q.x)]);
+      let l = mlUnpackKept(historyOut[u32(q.y) * w + u32(q.x)]);
       let y = mlLuminance(l.diffuse + l.specular);
       m1 = m1 + y;
       m2 = m2 + y * y;
@@ -569,10 +716,10 @@ fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) g
   m1 = m1 / max(n, 1.0);
   let variance = max(m2 / max(n, 1.0) - m1 * m1, 0.0);
   var result = centre;
-  if (mlSpatialNeeded(centre.extra, variance / max(m1 * m1, 1e-8))) {
+  if (mlSpatialNeeded(centre.frames, variance / max(m1 * m1, 1e-8))) {
     let sigma = sqrt(variance);
     let angle = mlHashNumber(px.x, px.y, 11u, params.frame) * 6.28318530718;
-    let radius = mix(4.0, 1.5, clamp(centre.extra / 4.0, 0.0, 1.0)) * f32(max(params.sampleStride, 1u));
+    let radius = mix(4.0, 1.5, clamp(centre.frames / 4.0, 0.0, 1.0)) * f32(max(params.sampleStride, 1u));
     var sum = centre;
     var weight = 1.0;
     for (var t = 0u; t < ML_TAPS; t = t + 1u) {
@@ -582,7 +729,7 @@ fn spatial(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) g
       }
       let k = u32(q.y) * w + u32(q.x);
       let g = unpackGeometry(geometryOut[k]);
-      let l = unpackLighting(historyOut[k]);
+      let l = mlUnpackKept(historyOut[k]);
       let wt = mlSpatialWeight(s.depth, g.depth, nw, g.normal, lum, mlLuminance(l.diffuse + l.specular), sigma);
       sum.diffuse = sum.diffuse + l.diffuse * wt;
       sum.specular = sum.specular + l.specular * wt;

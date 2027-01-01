@@ -6,10 +6,15 @@
  * (without albedo) and specular (with the surface's Fresnel) apart. A sample its ray found blocked adds to the
  * unshadowed sum only; their luminance ratio is the shadow ratio for lobes the pass can't shade (§1). Internal.
  *
- * Its output is the frame's raw lighting (`raw`, one `vec4u` a pixel, half floats: diffuse rgb, specular rgb, ratio and
- * confidence), which the temporal filter (`denoise.ts`) reads with its neighbours. Confidence is the share of the
+ * Its output is the frame's raw lighting (`raw`, one `vec4u` a pixel, `lightingRecords.ts`: diffuse rgb, specular rgb,
+ * ratio, confidence and distance), which the temporal filter (`denoise.ts`) reads with its neighbours. Confidence is the share of the
  * pixel's samples that came from the visible list (they are this frame's likely lights, so a young history may follow
  * them); a pixel with no agreeing sample pixel writes confidence −1 and the filter keeps its history unclamped.
+ *
+ * Distance (K132) is how far off the lamps lie whose highlight the pixel has: the mean over its unblocked samples, each
+ * counted for the specular light it gives, by which the filter knows where the highlight was last frame. On a smooth
+ * surface one lamp gives nearly all of it, so that is its distance; on a rough one, where the lobes of several lie over
+ * each other, the mean is off by less than any one of theirs.
  *
  * Points and spots without IES and area lights are shaded (`mlShadable`); values are linear and not pre-exposed (the
  * scene's colour isn't, ADR 0707), clamped to the half float's range as the colour target is. An area light (T23) is the
@@ -30,6 +35,7 @@ import type { GpuEncoder } from "../gpuKernels/commands";
 import { GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
 import { shaderSource } from "../shaderSource/shaderSource";
 import { LIGHT_COOKIES } from "./lightEval";
+import { LIGHTING_RECORDS_WGSL } from "./lightingRecords";
 import { COOKIE_WGSL, cookieBindingsWgsl, manyLightsMathWgsl, MAX_SAMPLES, SURFACE_WGSL } from "./sampling";
 
 /** Bytes of a pixel's raw lighting. */
@@ -98,6 +104,7 @@ const SHADE_WGSL = /* wgsl */ `
 ${manyLightsMathWgsl()}
 ${LIGHT_COOKIES.text("wgsl")}
 ${UPSAMPLE.text("wgsl")}
+${LIGHTING_RECORDS_WGSL}
 
 @group(0) @binding(0) var<storage, read> params: MlParams;
 @group(0) @binding(1) var<storage, read> lights: array<MlLight>;
@@ -155,7 +162,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let px = vec2u(i % w, i / w);
   let s = mlSurfaceAt(px);
   if (s.sky) {
-    raw[i] = vec4u(0u, 0u, 0u, pack2x16float(vec2f(1.0, 1.0)));
+    raw[i] = mlPackRaw(MlRaw(vec3f(0.0), vec3f(0.0), 1.0, 1.0, 0.0));
     return;
   }
   var cell = vec2i(px);
@@ -175,7 +182,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     cell = base + vec2i(i32(o % 2u), i32(o / 2u));
   }
   if (!found) {
-    raw[i] = vec4u(0u, 0u, 0u, pack2x16float(vec2f(1.0, -1.0)));
+    raw[i] = mlPackRaw(MlRaw(vec3f(0.0), vec3f(0.0), 1.0, -1.0, 0.0));
     return;
   }
   let n = min(params.samples, ${MAX_SAMPLES}u);
@@ -189,6 +196,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   var specular = vec3f(0.0);
   var shadowed = 0.0;
   var unshadowed = 0.0;
+  // The highlight's luminance, and the same times how far off the lamp of each part of it lies.
+  var shine = 0.0;
+  var reach = 0.0;
   var picked = 0u;
   var listed = 0u;
   for (var k = 0u; k < n; k = k + 1u) {
@@ -251,15 +261,20 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
       diffuse = diffuse + d;
       specular = specular + sp;
       shadowed = shadowed + lum;
+      let part = mlLuminance(sp);
+      shine = shine + part;
+      reach = reach + part * length(mlLightPosition(light) - s.position);
     }
   }
   var confidence = 1.0;
   if (picked > 0u) {
     confidence = f32(listed) / f32(picked);
   }
-  diffuse = half3(diffuse);
-  specular = half3(specular);
-  raw[i] = vec4u(pack2x16float(diffuse.rg), pack2x16float(vec2f(diffuse.b, specular.r)), pack2x16float(specular.gb), pack2x16float(vec2f(mlShadowRatio(shadowed, unshadowed), confidence)));
+  var distance = 0.0;
+  if (shine > 0.0) {
+    distance = reach / shine;
+  }
+  raw[i] = mlPackRaw(MlRaw(half3(diffuse), half3(specular), mlShadowRatio(shadowed, unshadowed), confidence, distance));
 }
 `;
 
