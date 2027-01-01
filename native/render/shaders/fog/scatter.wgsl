@@ -69,7 +69,7 @@ fn paged_shadow(source: Light, position: vec3f) -> f32 {
 // The inverse square of the way `offset` to a light, as a froxel has it that is lit at one place of many: held within a
 // bound by half the froxel's width, which gives back the light that it takes, and its exact mean over the froxel's
 // `slice` along the view's `ray` (how far on it the slice begins before the place, ends after it, and that half width,
-// metres). `src/engine/render/fog/froxelFalloff.ts` explains it and measures it against Unreal's `DistanceBiasSqr`.
+// metres). `src/engine/render/fog/froxelFalloff.ts` explains it and measures it against a distance widened by the froxel's size.
 fn froxel_falloff(offset: vec3f, ray: vec3f, slice: vec3f) -> f32 {
     let along = dot(offset, ray);
     let off = offset - ray * along;
