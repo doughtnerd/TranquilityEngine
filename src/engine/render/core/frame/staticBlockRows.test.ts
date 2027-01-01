@@ -256,7 +256,8 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     route.blocks.show(cell(7, [0, 0, 0]), 1);
     route.blocks.show(cell(8, [50, 0, 0]), 1);
     const states: boolean[] = [];
-    for (let i = 0; i < 4; i++) {
+    // (frames enough for the pipelines the two cells' first frame asks for, and the kernels beside them: some a frame)
+    for (let i = 0; i < 40; i++) {
       await frames(s, world, 1);
       states.push(route.blocks.ready(7), route.blocks.drawn(8));
     }
