@@ -2202,6 +2202,9 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `cluster_pixel_error` | A0 |
 | `cluster_state` | A0 |
 | `cluster_refusals` | A0 |
+| `kernel_texts_wanted` | A0 |
+| `kernel_text_stage` | A1 |
+| `kernel_text` | A1 |
 | `mesh_field` | A1 |
 | `error_text` | A0 |
 | `errors_forget` | A0 |

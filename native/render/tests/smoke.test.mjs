@@ -84,6 +84,10 @@ const PLAIN_EXPORTS = [
   "material_plugin_register",
   "material_feature",
   "material_refusals",
+  // the kernel modules' texts (CM4, task KT)
+  "kernel_texts_wanted",
+  "kernel_text_stage",
+  "kernel_text",
   // a cluster model's records and pages (CM3, task D8b″)
   "cluster_records",
   "cluster_page",

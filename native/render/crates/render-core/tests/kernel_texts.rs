@@ -22,7 +22,11 @@ type WithChain = render_core::kinds![Chained; BuiltIn];
 const WARM: usize = 40;
 
 /// A scene with a chain of `kernel` alone, as the browser's module has it: its text a marker.
-fn beside(mut kernel: Kernel, module: Module, uploads: &'static [&'static str]) -> (Scene, WithChain) {
+fn beside(
+    mut kernel: Kernel,
+    module: Module,
+    uploads: &'static [&'static str],
+) -> (Scene, WithChain) {
     let mut scene = Scene::new();
     scene.restore_on(DESKTOP);
     scene.commit_meshes();
@@ -47,7 +51,10 @@ fn frames(scene: &mut Scene, kinds: &mut WithChain) -> usize {
     for _ in 0..WARM {
         scene.device.inner.take_log();
         scene.frame(kinds);
-        assert_eq!((kinds.0.declared, kinds.0.run.refusal()), (Status::Ok, None));
+        assert_eq!(
+            (kinds.0.declared, kinds.0.run.refusal()),
+            (Status::Ok, None)
+        );
         assert!(
             scene.device.inner.refusals().is_empty(),
             "{:?}",
@@ -55,7 +62,10 @@ fn frames(scene: &mut Scene, kinds: &mut WithChain) -> usize {
         );
         let log = scene.device.inner.log();
         assert!(!log.passes.is_empty(), "the rest of the frame is drawn");
-        let of = log.computes.iter().filter(|pass| pass.label == "kernels/chain/all");
+        let of = log
+            .computes
+            .iter()
+            .filter(|pass| pass.label == "kernels/chain/all");
         let dispatched = of.count();
         assert_eq!(dispatched, usize::from(kinds.0.run.ran()));
         ran += dispatched;
@@ -77,7 +87,10 @@ fn a_pass_waits_for_its_text_runs_once_it_is_given_and_keeps_it_over_a_device_lo
     let file = include_bytes!("../src/kernels/vsm.wgsl");
     assert!(texts::give(Module::Vsm as u32, Some(file)));
     assert!(!wanted(Module::Vsm));
-    assert!(frames(&mut scene, &mut kinds) > 0, "no key of it had failed");
+    assert!(
+        frames(&mut scene, &mut kinds) > 0,
+        "no key of it had failed"
+    );
 
     scene.restore_on(DESKTOP);
     scene.commit_meshes();
