@@ -4,23 +4,40 @@
  * previous position (the geometry pass's linear velocity). History is rejected off screen, on a cut or resize
  * (`RESET`), and where last frame's surface there was at another depth than this pixel's (its previous view depth,
  * `previousClip`'s w, against the depth kept in the history's alpha): each of the four pixels the position falls between
- * is tested and left out on its own, since a depth interpolated across an edge is neither surface's. A pixel no screen
- * probe stood for this frame (the gather's negative depth: beside an edge, where the jittered probes miss a surface on
- * some frames) has the world probes' coarser light, which counts for `GI_WORLD_PROBE_SAMPLE` of a frame, unclamped: the
- * screen probes of the frames that had one carry it, and a pixel that never has one still follows its light. History is
- * clamped to a widened box of this frame's
- * 3 × 3 neighbourhood, which is what lets it follow a light that changed or a fast mover (the faster update Lumen gets
- * from its per-ray velocity). A traced reflection's history is read at its virtual image's previous pixel (the point the
- * hit's distance behind the surface along the view ray), §7's "reprojected by the hit's distance". The blend is a running mean up to `HISTORY_FRAMES` (reference mode: 256, no clamp).
- * Writes this frame's outputs, which are next frame's history (ping-ponged by parity): diffuse with the view depth in
- * alpha, specular with the accumulated frames. Renderer-neutral, no Babylon. Internal: not public API.
+ * is tested and left out on its own, since a depth interpolated across an edge is neither surface's.
  *
- * KSL rules (`GATHER_HISTORY_RULES`): whether a pixel of history is the surface's, and the history's weight.
+ * The blend is a running mean up to `GI_HISTORY_FRAMES` (reference mode: 256), in which a frame counts for what it knows:
+ * the diffuse for the share of the light the probes' rays have told (`probeMemory.ts`; `GI_WORLD_PROBE_SAMPLE` where no
+ * screen probe stood for the pixel: beside an edge, where the jittered probes miss a surface on some frames, the world
+ * probes' coarser light stands in, and the frames that had a probe carry it), a traced reflection for how well its rays
+ * covered the pixel's lobe (`reflectionDenoise.ts`' coverage: the ratio estimator's sum, over frames as over pixels).
+ *
+ * **Following a light that changed** (K114). The gather's history is not clamped to its neighbourhood: neighbouring
+ * pixels share four probes, so on a frame those are wrong their pixels agree on it, and a clamp makes the error the
+ * history (Lumen's "can't use neighborhood clamp" either, Wright, Narkowicz and Kelly 2022 p. 166; theirs follows a change
+ * no faster than its ten frames). The probes know: `giLightChange` compares each direction's new rays with its
+ * own memory, and a change of the light there shortens the history of the pixels around, of both lights, to none at once
+ * for a light switched off (`giHistoryFrames`).
+ *
+ * A traced reflection also shows what lights no probe much (a small lamp, something moving), so it is clamped too, to
+ * its rays' mean over 13 of the 5 × 5 pixels around (every other one, on the pixel's own surface; each counted by its
+ * coverage), as far as the frame's rays cover the pixel's own lobe (`giReflectionReach`): three deviations of those
+ * pixels, and what the reflection's own noise explains, kept with the history (`giNoiseStep`). What lies past that
+ * shortens the history by how far it lay outside. The form is the many lights' (`manyLights/denoise.ts`, K107; Salvi's
+ * variance clipping, GDC 2016, in YCoCg), which this folder may not import, with a reach of its own. A traced
+ * reflection's history is read at its virtual image's previous pixel (the point the hit's distance behind the surface along
+ * the view ray), §7's "reprojected by the hit's distance".
+ *
+ * Writes this frame's outputs, which are next frame's history (ping-ponged by parity): diffuse with the view depth in
+ * alpha, specular with the frames its mean holds, and the state: the frames the diffuse's holds, the reflection's noise,
+ * and the frames since the surface came into view. Renderer-neutral, no Babylon. Internal: not public API.
+ *
+ * KSL rules (`GATHER_HISTORY_RULES`): whether a pixel of history is the surface's, the history's weight, the clamp.
  */
-import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
+import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 
-/** Frames the temporal filter averages at most (to tune on a GPU), and in reference mode. */
-export const GI_HISTORY_FRAMES = 16;
+/** Frames the temporal filter averages at most, and in reference mode. */
+export const GI_HISTORY_FRAMES = 32;
 export const GI_REFERENCE_FRAMES = 256;
 /** The depth gap, as a share of the depth, past which history is rejected. */
 export const GI_HISTORY_DEPTH_TOLERANCE = 0.05;
@@ -30,7 +47,7 @@ export const GI_WORLD_PROBE_SAMPLE = 0.1;
 
 export const GATHER_HISTORY_RULES: ShaderSource = shaderSource(/* KSL */ `
 CONST(KF, GI_HISTORY_DEPTH_TOLERANCE) = ${GI_HISTORY_DEPTH_TOLERANCE};
-CONST(KF, GI_WORLD_PROBE_SAMPLE) = ${GI_WORLD_PROBE_SAMPLE};
+CONST(KF, GI_WORLD_PROBE_SAMPLE) = ${fl(GI_WORLD_PROBE_SAMPLE)};
 
 // Whether a pixel of history holds this pixel's surface: the depth it keeps (0: the sky) against the depth expected, this
 // pixel's in last frame's view.
@@ -38,29 +55,67 @@ FN(KB, giHistoryStands, KF expected, KF kept) {
   return kept > 0.0 && abs(expected - kept) <= max(expected, 1e-4) * GI_HISTORY_DEPTH_TOLERANCE;
 }
 
+// The frames a history counts for where the light changed by change (0 to 1) this frame: all, to none.
+FN(KF, giHistoryFrames, KF frames, KF maxFrames, KF change) {
+  return min(frames, maxFrames * (1.0 - change));
+}
+
 // History's share of the blend: a running mean of frames (at most maxFrames), this frame counting for counts of one.
 FN(KF, giHistoryWeight, KF frames, KF maxFrames, KF counts) {
   VAR(KF, n) = clamp(frames, 0.0, max(maxFrames - 1.0, 0.0));
   return n / (n + max(counts, 1e-4));
+}
+
+FN(KV3, giToYCoCg, KV3 c) {
+  return KV3(c.x * 0.25 + c.y * 0.5 + c.z * 0.25, c.x * 0.5 - c.z * 0.5, c.x * -0.25 + c.y * 0.5 - c.z * 0.25);
+}
+
+FN(KV3, giFromYCoCg, KV3 c) {
+  return KV3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
+}
+
+// How far (YCoCg) a reflection's history may lie from the mean of the pixels around: three of their deviations, one of
+// the reflection's own noise, and a half float's rounding.
+FN(KV3, giReflectionReach, KV3 mean, KV3 sigma, KF noise) {
+  return sigma * 3.0 + KV3(noise + mean.x * 0.002 + 1e-6);
+}
+
+// A history brought within reach of mean (YCoCg), as far as this frame's rays cover the pixel's own lobe (coverage): a
+// near mirror's pixel without a ray of its own is not brought to what its neighbours see.
+FN(KV3, giReflectionClamp, KV3 history, KV3 mean, KV3 reach, KF coverage) {
+  VAR(KV3, clamped) = max(giFromYCoCg(clamp(giToYCoCg(history), mean - reach, mean + reach)), KV3(0.0));
+  return mix(history, clamped, coverage);
+}
+
+// How far the clamp moved a history, over its reach.
+FN(KF, giClampDistance, KV3 history, KV3 clamped, KV3 reach) {
+  VAR(KV3, d) = abs(giToYCoCg(history) - giToYCoCg(clamped)) / reach;
+  return max(d.x, max(d.y, d.z));
+}
+
+// The frames a reflection's mean holds with this one: frames before it and coverage for it, fewer the farther the clamp
+// moved the history (a reach or more: this frame alone).
+FN(KF, giReflectionFrames, KF frames, KF maxFrames, KF coverage, KF distance) {
+  VAR(KF, most) = 1.0 + (maxFrames - 1.0) * (1.0 - clamp(distance, 0.0, 1.0));
+  return max(min(frames + coverage, most), max(coverage, 1e-3));
+}
+
+// The running deviation of the frames' reflections (their mean over the pixels around, YCoCg) from the history.
+FN(KF, giNoiseStep, KF noise, KV3 mean, KV3 history, KF share) {
+  VAR(KV3, d) = mean - giToYCoCg(history);
+  return sqrt((1.0 - share) * (noise * noise + share * dot(d, d)));
 }
 `);
 
 export const GATHER_HISTORY_WGSL = /* wgsl */ `
 var<workgroup> historyResets: atomic<u32>;
 
-// This frame's specular at a pixel: the traced reflections' for a smooth pixel while they run, else the gather's.
-fn giCurrentSpecular(px: vec2i) -> vec3f {
-  let g = textureLoad(gatherSpecularTex, px, 0);
-  if ((view.flags & GI_VIEW_REFLECTIONS) != 0u && g.a <= view.maxRoughness) {
-    return textureLoad(resolvedTex, px, 0).rgb;
-  }
-  return g.rgb;
-}
-
 struct GiHistory {
   diffuse: vec3f,
-  // The specular, and the frames accumulated.
+  // The specular, and the frames its mean holds.
   specular: vec4f,
+  // The frames the diffuse's mean holds, the reflection's noise, the frames since the surface came into view.
+  state: vec3f,
   // Whether any pixel of history there is the surface's.
   stands: bool,
 }
@@ -72,6 +127,7 @@ fn giHistoryAt(prev: vec2f, expected: f32) -> GiHistory {
   let f = at - floor(at);
   var diffuse = vec3f(0.0);
   var specular = vec4f(0.0);
+  var state = vec3f(0.0);
   var kept = 0.0;
   for (var k = 0u; k < 4u; k++) {
     let o = vec2u(k & 1u, k >> 1u);
@@ -86,13 +142,121 @@ fn giHistoryAt(prev: vec2f, expected: f32) -> GiHistory {
     let share = select(1.0 - f.x, f.x, o.x == 1u) * select(1.0 - f.y, f.y, o.y == 1u);
     diffuse += texel.rgb * share;
     specular += textureLoad(historySpecularTex, q, 0) * share;
+    state += textureLoad(historyStateTex, q, 0).xyz * share;
     kept += share;
   }
   // (a share under a hundredth is the rounding of a position that is a pixel's own)
   if (kept < 0.01) {
-    return GiHistory(vec3f(0.0), vec4f(0.0), false);
+    return GiHistory(vec3f(0.0), vec4f(0.0), vec3f(0.0), false);
   }
-  return GiHistory(diffuse / kept, specular / kept, true);
+  return GiHistory(diffuse / kept, specular / kept, state / kept, true);
+}
+
+// The reflection at px (a traced pixel, depth deep; the resolve's texel, hit its distance and coverage) blended with its
+// history, whose frames count for before and whose noise is noise: the light, the frames its mean holds, the noise.
+struct GiReflection {
+  light: vec3f,
+  frames: f32,
+  noise: f32,
+}
+
+fn giBlendReflection(px: vec2i, depth: f32, current: vec3f, coverage: f32, history: vec3f, before: f32, noise: f32, maxFrames: f32, clamps: bool) -> GiReflection {
+  let normal = textureLoad(normalTex, px, 0).xyz;
+  var first = vec3f(0.0);
+  var second = vec3f(0.0);
+  var weight = 0.0;
+  for (var j = -2; j <= 2; j++) {
+    for (var i = (j & 1) - 2; i <= 2; i += 2) {
+      let q = px + vec2i(i, j);
+      if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
+        continue;
+      }
+      let r = textureLoad(resolvedTex, q, 0);
+      let other = textureLoad(normalTex, q, 0).xyz;
+      if (r.a <= 0.0 || !giHistoryStands(depth, textureLoad(depthTex, q, 0).r) || dot(normal, other) <= 0.9 * length(normal) * length(other)) {
+        continue;
+      }
+      let c = giToYCoCg(r.rgb);
+      let w = giUnpackHit(r.a).y + 1e-4;
+      first += c * w;
+      second += c * c * w;
+      weight += w;
+    }
+  }
+  let mean = first / max(weight, 1e-6);
+  let sigma = sqrt(max(second / max(weight, 1e-6) - mean * mean, vec3f(0.0)));
+  if (before <= 0.0) {
+    return GiReflection(current, max(coverage, 1e-3), length(sigma));
+  }
+  var kept = history;
+  var distance = 0.0;
+  if (clamps) {
+    let reach = giReflectionReach(mean, sigma, noise);
+    kept = giReflectionClamp(history, mean, reach, coverage);
+    distance = giClampDistance(history, kept, reach);
+  }
+  let frames = giReflectionFrames(before, maxFrames, coverage, distance);
+  let share = min(coverage / frames, 1.0);
+  return GiReflection(mix(kept, current, share), frames, giNoiseStep(noise, mean, kept, share));
+}
+
+struct GiKept {
+  // The light, and the frames its mean holds.
+  diffuse: vec4f,
+  specular: vec4f,
+  noise: f32,
+  // Frames since the surface came into view.
+  age: f32,
+  // Whether the pixel had a history.
+  stands: bool,
+}
+
+// This frame's light at px (a surface depth deep) blended with what the pixel kept.
+fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
+  let diffuse = textureLoad(gatherDiffuseTex, px, 0);
+  let specular = textureLoad(gatherSpecularTex, px, 0);
+  let reference = (view.flags & GI_VIEW_REFERENCE) != 0u;
+  // Where the surface was last frame, and how deep it was then.
+  let world = giToWorld(giPixelPosition(vec2f(px), depth));
+  let c = view.previousClip * vec4f(world, 1.0);
+  let velocity = textureLoad(velocityTex, px, 0).xy;
+  let prev = vec2f(px) + vec2f(0.5) + velocity * view.size;
+  var history = GiHistory(vec3f(0.0), vec4f(0.0), vec3f(0.0), false);
+  if (all(prev >= vec2f(0.0)) && all(prev < view.size) && (view.flags & GI_VIEW_RESET) == 0u) {
+    history = giHistoryAt(prev, c.w);
+  }
+  let maxFrames = select(view.historyFrames, ${GI_REFERENCE_FRAMES}.0, reference);
+  let change = select(specular.a, 0.0, reference);
+  let counts = select(diffuse.a, 1.0, reference && diffuse.a > GI_WORLD_PROBE_SAMPLE);
+  let diffuseFrames = giHistoryFrames(history.state.x, maxFrames, change);
+  let specularFrames = giHistoryFrames(history.specular.a, maxFrames, change);
+  var out: GiKept;
+  out.stands = history.stands;
+  out.age = min(history.state.z + 1.0, maxFrames);
+  out.diffuse = vec4f(mix(diffuse.rgb, history.diffuse, giHistoryWeight(diffuseFrames, maxFrames, counts)), min(diffuseFrames + counts, maxFrames));
+  // The traced reflection's texel, 0 in its alpha where the pixel traces none.
+  var resolved = vec4f(0.0);
+  if ((view.flags & GI_VIEW_REFLECTIONS) != 0u) {
+    resolved = textureLoad(resolvedTex, px, 0);
+  }
+  if (resolved.a <= 0.0) {
+    out.specular = vec4f(mix(specular.rgb, history.specular.rgb, giHistoryWeight(specularFrames, maxFrames, counts)), min(specularFrames + counts, maxFrames));
+    out.noise = 0.0;
+    return out;
+  }
+  let hit = giUnpackHit(resolved.a);
+  var reflected = history.specular.rgb;
+  // A traced reflection moves with its virtual image (the hit's distance behind the surface), not the surface.
+  if (history.stands && hit.x > 0.0) {
+    let mirrored = giPreviousPixel(world + normalize(world - view.eye) * hit.x);
+    if (mirrored.z > 0.5) {
+      reflected = textureSampleLevel(historySpecularTex, skySampler, mirrored.xy / view.size, 0.0).rgb;
+    }
+  }
+  let r = giBlendReflection(px, depth, resolved.rgb, hit.y, reflected, specularFrames, history.state.y, maxFrames, !reference);
+  out.specular = vec4f(r.light, r.frames);
+  out.noise = r.noise;
+  return out;
 }
 
 @compute @workgroup_size(8, 8)
@@ -102,81 +266,21 @@ fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(local_invoca
   }
   workgroupBarrier();
   let size = vec2u(view.size);
-  let inside = id.x < size.x && id.y < size.y;
-  if (inside) {
+  if (id.x < size.x && id.y < size.y) {
     let px = vec2i(id.xy);
-    let current = textureLoad(gatherDiffuseTex, px, 0);
-    let depth = abs(current.a);
-    if (depth <= 0.0) {
+    let depth = textureLoad(depthTex, px, 0).r;
+    if (giIsSkyDepth(depth)) {
       textureStore(diffuseOut, px, vec4f(0.0));
       textureStore(specularOut, px, vec4f(0.0));
+      textureStore(stateOut, px, vec4f(0.0));
     } else {
-      let spec = giCurrentSpecular(px);
-      let reference = (view.flags & GI_VIEW_REFERENCE) != 0u;
-      // Where the surface was last frame, and how deep it was then.
-      let world = giToWorld(giPixelPosition(vec2f(id.xy), depth));
-      let c = view.previousClip * vec4f(world, 1.0);
-      let velocity = textureLoad(velocityTex, px, 0).xy;
-      let prev = vec2f(id.xy) + vec2f(0.5) + velocity * view.size;
-      let onScreen = all(prev >= vec2f(0.0)) && all(prev < view.size);
-      let valid = onScreen && (view.flags & GI_VIEW_RESET) == 0u;
-      // A traced reflection is a sample of its own, whatever stood for the diffuse.
-      let traced = (view.flags & GI_VIEW_REFLECTIONS) != 0u && textureLoad(gatherSpecularTex, px, 0).a <= view.maxRoughness;
-      let diffuseSample = select(1.0, GI_WORLD_PROBE_SAMPLE, current.a < 0.0);
-      let specularSample = select(diffuseSample, 1.0, traced);
-      var history = GiHistory(vec3f(0.0), vec4f(0.0), false);
-      if (valid) {
-        history = giHistoryAt(prev, c.w);
-      }
-      let stands = history.stands;
-      var diffuseHistory = history.diffuse;
-      var hs = history.specular;
-      // A traced reflection moves with its virtual image (the hit's distance behind the surface), not the surface.
-      if (stands && traced) {
-        let hitDistance = textureLoad(resolvedTex, px, 0).a;
-        if (hitDistance > 0.0) {
-          let eye = normalize(world - view.eye);
-          let mirrored = giPreviousPixel(world + eye * hitDistance);
-          if (mirrored.z > 0.5) {
-            let frames = hs.a;
-            hs = vec4f(textureSampleLevel(historySpecularTex, skySampler, mirrored.xy / view.size, 0.0).rgb, frames);
-          }
-        }
-      }
-      let maxFrames = select(view.historyFrames, ${GI_REFERENCE_FRAMES}.0, reference);
-      let w = select(0.0, giHistoryWeight(hs.a, maxFrames, diffuseSample), stands);
-      let specularWeight = select(0.0, giHistoryWeight(hs.a, maxFrames, specularSample), stands);
-      var specularHistory = hs.rgb;
-      if (!reference && stands) {
-        // A widened box of this frame's neighbourhood.
-        var lo = current.rgb;
-        var hi = current.rgb;
-        var slo = spec;
-        var shi = spec;
-        for (var j = -1; j <= 1; j++) {
-          for (var i = -1; i <= 1; i++) {
-            let q = clamp(px + vec2i(i, j), vec2i(0), vec2i(size) - vec2i(1));
-            let d = textureLoad(gatherDiffuseTex, q, 0).rgb;
-            let sp = giCurrentSpecular(q);
-            lo = min(lo, d);
-            hi = max(hi, d);
-            slo = min(slo, sp);
-            shi = max(shi, sp);
-          }
-        }
-        if (diffuseSample == 1.0) {
-          diffuseHistory = clamp(diffuseHistory, lo * 0.5, hi * 2.0 + vec3f(1e-4));
-        }
-        if (specularSample == 1.0) {
-          specularHistory = clamp(specularHistory, slo * 0.5, shi * 2.0 + vec3f(1e-4));
-        }
-      }
-      if (!stands) {
+      let kept = giKeepLight(px, depth);
+      if (!kept.stands) {
         atomicAdd(&historyResets, 1u);
       }
-      let frames = min(select(0.0, hs.a, stands) + specularSample, maxFrames);
-      textureStore(diffuseOut, px, vec4f(mix(current.rgb, diffuseHistory, w), depth));
-      textureStore(specularOut, px, vec4f(mix(spec, specularHistory, specularWeight), frames));
+      textureStore(diffuseOut, px, vec4f(kept.diffuse.rgb, depth));
+      textureStore(specularOut, px, kept.specular);
+      textureStore(stateOut, px, vec4f(kept.diffuse.a, kept.noise, kept.age, 0.0));
     }
   }
   workgroupBarrier();

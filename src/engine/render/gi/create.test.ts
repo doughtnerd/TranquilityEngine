@@ -442,7 +442,7 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
     step(1);
     gi.encodeFrame(encoder().e, frame([0, 1, 0], true));
     gi.encodeView(encoder().e, cameraView());
-    expect(textures.filter((t) => !t.startsWith("destroy")).sort()).toEqual(["gi.diffuse00 320x180", "gi.diffuse10 320x180", "gi.diffuseOut0 320x180", "gi.gatherDiffuse0 320x180", "gi.gatherSpecular0 320x180", "gi.specular00 320x180", "gi.specular10 320x180", "gi.specularOut0 320x180"]);
+    expect(textures.filter((t) => !t.startsWith("destroy")).sort()).toEqual(["gi.diffuse00 320x180", "gi.diffuse10 320x180", "gi.diffuseOut0 320x180", "gi.gatherDiffuse0 320x180", "gi.gatherSpecular0 320x180", "gi.specular00 320x180", "gi.specular10 320x180", "gi.specularOut0 320x180", "gi.state00 320x180", "gi.state10 320x180"]);
     // While the history is new the diffuse is the bilateral's result, one texture (ADR 0821 gap 14).
     expect(gi.outputs(0)!.diffuse).toBe("gi.diffuseOut0.handle");
     for (let f = 2; f < GI_BILATERAL_FRAMES; f++) {
@@ -561,14 +561,15 @@ describe("createGlobalIllumination's views (ADR 0784 §6–§7, §11, waves 4–
         expect(drawn.entries).toEqual(["gi.screenProbePlace", "gi.screenProbeTrace", "gi.screenProbeFilter", "gi.gatherIntegrate", "gi.gatherHistory"]);
         expect(drawn.copied).toBe(true);
       }
-      // Per parity it reads the diffuse the temporal filter wrote that frame, and the frames it kept (the specular's
-      // alpha), and writes the texture the materials read; the histories themselves are never written by it.
+      // Per parity it reads the diffuse the temporal filter wrote that frame, and how long it has seen the surface (the
+      // state), and writes the texture the materials read; the histories themselves are never written by it.
       const of = (entry: string) => made.groups.filter((g) => g.label === `gi.${entry}.view`).map((g) => new Map(g.entries.map((x) => [x.binding, x.resource])));
       const history = of("gatherHistory"), bilateral = of("diffuseBilateral");
       expect(bilateral).toHaveLength(2);
       for (let parity = 0; parity < 2; parity++) {
         expect(bilateral[parity]!.get(GI_VIEW_BINDINGS.DIFFUSE_CURRENT)).toBe(history[parity]!.get(GI_VIEW_BINDINGS.DIFFUSE_OUT));
-        expect(bilateral[parity]!.get(GI_VIEW_BINDINGS.SPECULAR_CURRENT)).toBe(history[parity]!.get(GI_VIEW_BINDINGS.SPECULAR_OUT));
+        expect(bilateral[parity]!.get(GI_VIEW_BINDINGS.STATE_CURRENT)).toBe(history[parity]!.get(GI_VIEW_BINDINGS.STATE_OUT));
+        expect(history[parity]!.get(GI_VIEW_BINDINGS.HISTORY_STATE)).toBe(history[parity ^ 1]!.get(GI_VIEW_BINDINGS.STATE_OUT));
         expect(bilateral[parity]!.get(GI_VIEW_BINDINGS.DIFFUSE_FILTERED_OUT)).toBe("gi.diffuseOut0.view");
         expect([history[parity]!.get(GI_VIEW_BINDINGS.HISTORY_DIFFUSE), history[parity]!.get(GI_VIEW_BINDINGS.DIFFUSE_OUT)]).not.toContain("gi.diffuseOut0.view");
       }

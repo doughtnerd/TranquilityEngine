@@ -2894,3 +2894,11 @@ their own entries above.
   many-part object cast nothing into the pages, without a word. Fixed, and the core now says such a list is short. What is pushed still
   has the switch off; the switched-on state, with every kind of object tested in both ways to a shadow, waits for the laptop.
   - `coreDrawRoom.test.ts` waited a fixed 14 frames and failed whole on a loaded machine; it waits for the picture now.
+- **K114 (2027-01-01): what was left of the flicker on `gi3d`'s ball and back wall.** Fixed in the shared kernels (`gi/`): the causes and
+  the numbers are in the register, the difference from Lumen in 0821's row 41. Simulated on the CPU and read by naga and Tint only.
+  - To look at on the laptop: `flicker.mjs` at `medium` and at `high`; the wall under the ball in the ten frames after the camera stops; the
+    panel switched off, then dimmed to 70 % (slower than before: .39 of the change left after 32 frames in simulation, .12 before); small
+    bright things moving in the ball; the GPU time of `reflectionResolve` and `gatherHistory`.
+  - For D8c3: a new view texture kept one frame, `gi.state` (`rgba16float`, bindings 229 to 231); a probe's state is 10 words, so size
+    `probeMaps` by `probeMapWords`; the alphas of the gather's and the resolve's textures mean other things now (`gi/gatherHistory.ts`).
+  - Many lights' clamp (K107) and this one are the same form in two folders; to share once D8c2 has landed.

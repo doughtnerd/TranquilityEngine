@@ -1669,6 +1669,12 @@ const GI_SOURCE_SCREEN: u32 = 1u;
 const GI_SOURCE_FIELD: u32 = 2u;
 const GI_SOURCE_WORLD_PROBE: u32 = 3u;
 const GI_SOURCE_SKY: u32 = 4u;
+const GI_STATE_NOW: u32 = 4u;
+const GI_STATE_MEMORY: u32 = 5u;
+const GI_STATE_SMOOTH_NOW: u32 = 6u;
+const GI_STATE_SMOOTH_MEMORY: u32 = 7u;
+const GI_STATE_CHANGE: u32 = 8u;
+const GI_STATE_KNOWN: u32 = 9u;
 const GI_VIEW_RESET: u32 = 1u;
 const GI_VIEW_ADAPTIVE: u32 = 2u;
 const GI_VIEW_REFLECTIONS: u32 = 4u;
@@ -1690,7 +1696,7 @@ fn giIrradianceAt(probe: u32) -> u32 {
   return 2u * giProbeCount() * GI_RAW_WORDS + giProbeCount() * GI_SCREEN_TEXELS + probe * GI_IRRADIANCE_WORDS;
 }
 fn giPositionAt(half: u32, probe: u32) -> u32 {
-  return 2u * giProbeCount() * GI_RAW_WORDS + giProbeCount() * (GI_SCREEN_TEXELS + GI_IRRADIANCE_WORDS) + (half * giProbeCount() + probe) * 4u;
+  return 2u * giProbeCount() * GI_RAW_WORDS + giProbeCount() * (GI_SCREEN_TEXELS + GI_IRRADIANCE_WORDS) + (half * giProbeCount() + probe) * 10u;
 }
 fn giThisHalf() -> u32 {
   return view.parity & 1u;
@@ -1763,6 +1769,9 @@ fn giUnpackNormal(w: u32) -> vec3f {
 @group(0) @binding(226) var filteredOut: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(227) var diffuseCurrentTex: texture_2d<f32>;
 @group(0) @binding(228) var diffuseFilteredOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(229) var historyStateTex: texture_2d<f32>;
+@group(0) @binding(230) var stateOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(231) var stateCurrentTex: texture_2d<f32>;
 const GI_PLANE_TOLERANCE: f32 = 0.05;
 const GI_ADAPTIVE_THRESHOLD: f32 = 0.3;
 fn giProbeJitter(cell: u32, frame: u32, cellPixels: f32) -> vec2f {
@@ -1811,6 +1820,61 @@ fn giRayPick(cdf: array<f32, 64>, x: f32) -> u32 {
   }
   return pick;
 }
+const GI_TEXEL_MEMORY: f32 = 16.0;
+const GI_BORROWED_MEMORY: f32 = 4.0;
+const GI_KNOWN_RAYS: f32 = 8.0;
+const GI_GUIDE_AROUND: f32 = 0.25;
+const GI_CHANGE_SMOOTHING: f32 = 0.125;
+const GI_PROBE_NOISE: f32 = 0.3;
+const GI_CHANGE_ERRORS: f32 = 1.75;
+fn giGuideLuminance(own: f32, brightestAround: f32) -> f32 {
+  return max(own, brightestAround * GI_GUIDE_AROUND);
+}
+fn giTexelMemory(rays: f32, change: f32, borrowed: bool) -> f32 {
+  var most: f32 = GI_TEXEL_MEMORY;
+  if (borrowed) {
+    most = GI_BORROWED_MEMORY;
+  }
+  return min(rays, most) * (1.0 - change);
+}
+fn giTexelShare(memory: f32, rays: f32) -> f32 {
+  return rays / (memory + rays);
+}
+fn giDitherRadiance(c: vec3f, u: f32) -> vec3f {
+  var fine: f32 = exp2((u - 0.5) * 0.015640274);
+  var coarse: f32 = exp2((u - 0.5) * 0.031311155);
+  return vec3f(c.x * fine, c.y * fine, c.z * coarse);
+}
+fn giKnownShare(rays: f32) -> f32 {
+  return min(rays / GI_KNOWN_RAYS, 1.0);
+}
+fn giSumShare(change: f32) -> f32 {
+  return 1.0 - (1.0 - GI_CHANGE_SMOOTHING) * (1.0 - change);
+}
+fn giLightChange(now: f32, memory: f32, squares: vec3f, probes: f32, smoothed: bool) -> f32 {
+  if (now + memory <= 0.0) {
+    return 0.0;
+  }
+  var gap: f32 = now - memory;
+  var part: f32 = gap / max(memory, 1e-6);
+  var spread: f32 = max(squares.x - 2.0 * part * squares.y + part * part * squares.z, 0.0);
+  var single: f32 = GI_PROBE_NOISE * memory;
+  var least: f32 = 0.1;
+  var whole: f32 = 0.4;
+  if (smoothed) {
+    single = single * sqrt(GI_CHANGE_SMOOTHING / (2.0 - GI_CHANGE_SMOOTHING));
+    least = 0.03;
+    whole = 0.12;
+  }
+  var variance: f32 = (spread * probes + single * single) / probes;
+  var chance: f32 = GI_CHANGE_ERRORS * sqrt(variance / probes);
+  var beyond: f32 = max(abs(gap) - chance, 0.0);
+  if (gap < 0.0) {
+    beyond = -beyond;
+  }
+  var ratio: f32 = abs(log2((memory + beyond + 1e-5) / (memory + 1e-5))) * 0.6931471805599453;
+  return clamp((ratio - least) / (whole - least), 0.0, 1.0);
+}
 fn giScreenHit(rayDepth: f32, sceneDepth: f32, thickness: f32) -> u32 {
   if (rayDepth <= sceneDepth) {
     return 0u;
@@ -1830,6 +1894,12 @@ const GI_FILTER_COS: f32 = 0.9659258262890683;
 fn giFilterAngleWeight(cosError: f32) -> f32 {
   return clamp((cosError - GI_FILTER_COS) / (1.0 - GI_FILTER_COS), 0.0, 1.0);
 }
+fn giFilterOwnWeight(facing: bool) -> f32 {
+  if (facing) {
+    return 1.0;
+  }
+  return 1e-3;
+}
 fn giRoughSpecularBlend(roughness: f32, maxRoughness: f32) -> f32 {
   return clamp((roughness - maxRoughness) / max(1.0 - maxRoughness, 1e-4), 0.0, 1.0);
 }
@@ -1846,9 +1916,37 @@ const GI_WORLD_PROBE_SAMPLE: f32 = 0.1;
 fn giHistoryStands(expected: f32, kept: f32) -> bool {
   return kept > 0.0 && abs(expected - kept) <= max(expected, 1e-4) * GI_HISTORY_DEPTH_TOLERANCE;
 }
+fn giHistoryFrames(frames: f32, maxFrames: f32, change: f32) -> f32 {
+  return min(frames, maxFrames * (1.0 - change));
+}
 fn giHistoryWeight(frames: f32, maxFrames: f32, counts: f32) -> f32 {
   var n: f32 = clamp(frames, 0.0, max(maxFrames - 1.0, 0.0));
   return n / (n + max(counts, 1e-4));
+}
+fn giToYCoCg(c: vec3f) -> vec3f {
+  return vec3f(c.x * 0.25 + c.y * 0.5 + c.z * 0.25, c.x * 0.5 - c.z * 0.5, c.x * -0.25 + c.y * 0.5 - c.z * 0.25);
+}
+fn giFromYCoCg(c: vec3f) -> vec3f {
+  return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z);
+}
+fn giReflectionReach(mean: vec3f, sigma: vec3f, noise: f32) -> vec3f {
+  return sigma * 3.0 + vec3f(noise + mean.x * 0.002 + 1e-6);
+}
+fn giReflectionClamp(history: vec3f, mean: vec3f, reach: vec3f, coverage: f32) -> vec3f {
+  var clamped: vec3f = max(giFromYCoCg(clamp(giToYCoCg(history), mean - reach, mean + reach)), vec3f(0.0));
+  return mix(history, clamped, coverage);
+}
+fn giClampDistance(history: vec3f, clamped: vec3f, reach: vec3f) -> f32 {
+  var d: vec3f = abs(giToYCoCg(history) - giToYCoCg(clamped)) / reach;
+  return max(d.x, max(d.y, d.z));
+}
+fn giReflectionFrames(frames: f32, maxFrames: f32, coverage: f32, distance: f32) -> f32 {
+  var most: f32 = 1.0 + (maxFrames - 1.0) * (1.0 - clamp(distance, 0.0, 1.0));
+  return max(min(frames + coverage, most), max(coverage, 1e-3));
+}
+fn giNoiseStep(noise: f32, mean: vec3f, history: vec3f, share: f32) -> f32 {
+  var d: vec3f = mean - giToYCoCg(history);
+  return sqrt((1.0 - share) * (noise * noise + share * dot(d, d)));
 }
 fn mycoPlanarReceiverPixel(flags: f32) -> bool {
   return (u32(max(flags, 0.0) + 0.5) & 2u) != 0u;
@@ -1861,6 +1959,9 @@ fn giQuarterTraces(x: u32, y: u32, frame: u32) -> bool {
   var ox: u32 = k & 1u;
   var oy: u32 = (k >> 1u) ^ (k & 1u);
   return (x & 1u) == ox && (y & 1u) == oy;
+}
+fn giReflectionAlpha(roughness: f32) -> f32 {
+  return max(roughness * roughness, 0.002);
 }
 fn giGgxD(alpha: f32, nh: f32) -> f32 {
   var a2: f32 = max(alpha * alpha, 1e-8);
@@ -1888,10 +1989,9 @@ fn giSampleVndf(ve: vec3f, alpha: f32, u1: f32, u2: f32) -> vec3f {
   var nh: vec3f = t1 * p1 + t2 * p2 + vh * sqrt(max(0.0, 1.0 - p1 * p1 - p2 * p2));
   return normalize(vec3f(alpha * nh.x, alpha * nh.y, max(nh.z, 0.0)));
 }
-fn giVndfPdf(ve: vec3f, h: vec3f, alpha: f32) -> f32 {
-  var vh: f32 = max(dot(ve, h), 1e-6);
-  var dv: f32 = giSmithG1(alpha, max(ve.z, 1e-6)) * vh * giGgxD(alpha, max(h.z, 0.0)) / max(ve.z, 1e-6);
-  return dv / (4.0 * vh);
+fn giLobePdf(alpha: f32, nv: f32, nh: f32) -> f32 {
+  var v: f32 = max(nv, 1e-6);
+  return giSmithG1(alpha, v) * giGgxD(alpha, max(nh, 0.0)) / (4.0 * v);
 }
 fn giBasis(n: vec3f) -> mat3x3f {
   var sgn: f32 = 1.0;
@@ -1902,12 +2002,29 @@ fn giBasis(n: vec3f) -> mat3x3f {
   var b: f32 = n.x * n.y * a;
   return mat3x3f(vec3f(1.0 + sgn * n.x * n.x * a, sgn * b, -sgn * n.x), vec3f(b, sgn + n.y * n.y * a, -n.y), n);
 }
-fn giReuseWeight(alpha: f32, nh: f32, pdf: f32, depthGap: f32, normalCos: f32) -> f32 {
-  if (pdf <= 0.0) {
+fn giLikeness(depthGap: f32, normalCos: f32) -> f32 {
+  return clamp(1.0 - depthGap / 0.05, 0.0, 1.0) * clamp((normalCos - 0.9) / 0.1, 0.0, 1.0);
+}
+fn giReuseShare(ownPdf: f32, likeness: f32, allPdfs: f32) -> f32 {
+  return ownPdf * likeness / max(allPdfs, 1e-12);
+}
+fn giHitCode(distance: f32, coverage: f32, u: f32) -> u32 {
+  var level: f32 = min(floor(clamp(coverage, 0.0, 1.0) * 14.0 + u), 14.0);
+  var code: f32 = 0.0;
+  if (distance > 0.0) {
+    code = clamp(floor((log2(distance) + 10.0) / 20.0 * 2046.0 + 1.5), 1.0, 2047.0);
+  }
+  return u32(level) * 2048u + u32(code);
+}
+fn giHitCodeDistance(code: u32) -> f32 {
+  var stops: u32 = code & 2047u;
+  if (stops == 0u) {
     return 0.0;
   }
-  var likeness: f32 = clamp(1.0 - depthGap / 0.05, 0.0, 1.0) * clamp((normalCos - 0.9) / 0.1, 0.0, 1.0);
-  return giGgxD(alpha, nh) / pdf * likeness;
+  return exp2((f32(stops) - 1.0) / 2046.0 * 20.0 - 10.0);
+}
+fn giHitCodeCoverage(code: u32) -> f32 {
+  return f32(code >> 11u) / 14.0;
 }
 const GI_BILATERAL_FRAMES: f32 = 4.0;
 const GI_BILATERAL_DEVIATION: f32 = 0.5;
@@ -2223,7 +2340,10 @@ fn giChooseRays(lid: u32, importance: f32, facing: bool, n: u32, guide: f32, see
 }
 var<workgroup> traceProbe: u32;
 var<workgroup> traceHistory: u32;
+var<workgroup> traceBorrowed: u32;
 var<workgroup> traceSkip: u32;
+var<workgroup> guideGlow: array<f32, 64>;
+var<workgroup> texelSums: array<vec2f, 64>;
 var<workgroup> rayRadiance: array<vec4f, 64>;
 var<workgroup> raySource: array<u32, 64>;
 var<workgroup> sourceCounts: array<atomic<u32>, 5>;
@@ -2242,24 +2362,44 @@ fn giProbeWorldPosition(half: u32, probe: u32) -> vec3f {
   let at = giPositionAt(half, probe);
   return vec3f(bitcast<f32>(probeMaps[at]), bitcast<f32>(probeMaps[at + 1u]), bitcast<f32>(probeMaps[at + 2u]));
 }
-fn giReprojectProbe(p: vec3f, n: vec3f, depth: f32) -> u32 {
+fn giLastProbeStands(probe: u32, p: vec3f, n: vec3f, depth: f32) -> bool {
+  let last = giLastHalf();
+  if ((records[giRecordAt(last, probe) + 3u] & GI_SCREEN_PROBE_FLAG_EMPTY) != 0u) {
+    return false;
+  }
+  return giPlaneWeight(p, n, giProbeWorldPosition(last, probe), depth) > 0.0;
+}
+fn giReprojectProbe(p: vec3f, n: vec3f, depth: f32) -> vec2u {
   if ((view.flags & GI_VIEW_RESET) != 0u) {
-    return GI_NONE;
+    return vec2u(GI_NONE, 0u);
   }
   let prev = giPreviousPixel(p);
   if (prev.z < 0.5) {
-    return GI_NONE;
+    return vec2u(GI_NONE, 0u);
   }
   let cell = min(vec2u(prev.xy) / GI_SCREEN_PROBE_PIXELS, view.grid - vec2u(1u));
-  let probe = cell.x + cell.y * view.grid.x;
-  let last = giLastHalf();
-  if ((records[giRecordAt(last, probe) + 3u] & GI_SCREEN_PROBE_FLAG_EMPTY) != 0u) {
-    return GI_NONE;
+  let own = cell.x + cell.y * view.grid.x;
+  if (giLastProbeStands(own, p, n, depth)) {
+    return vec2u(own, 0u);
   }
-  if (giPlaneWeight(p, n, giProbeWorldPosition(last, probe), depth) <= 0.0) {
-    return GI_NONE;
+  var nearest = GI_NONE;
+  var best = 1e30;
+  for (var k = 0; k < 9; k++) {
+    let c = vec2i(cell) + vec2i(k % 3 - 1, k / 3 - 1);
+    if (k == 4 || any(c < vec2i(0)) || any(c >= vec2i(view.grid))) {
+      continue;
+    }
+    let probe = u32(c.x) + u32(c.y) * view.grid.x;
+    if (!giLastProbeStands(probe, p, n, depth)) {
+      continue;
+    }
+    let off = giProbeWorldPosition(giLastHalf(), probe) - p;
+    if (dot(off, off) < best) {
+      best = dot(off, off);
+      nearest = probe;
+    }
   }
-  return probe;
+  return vec2u(nearest, 1u);
 }
 @compute @workgroup_size(64)
 fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
@@ -2267,7 +2407,7 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
   let half = giThisHalf();
   if (lid == 0u) {
     var skip = 1u;
-    var history = GI_NONE;
+    var history = vec2u(GI_NONE, 0u);
     if (probe < giProbeCount()) {
       let flags = records[giRecordAt(half, probe) + 3u];
       skip = select(0u, 1u, (flags & GI_SCREEN_PROBE_FLAG_EMPTY) != 0u);
@@ -2289,7 +2429,8 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
       }
     }
     traceSkip = skip;
-    traceHistory = history;
+    traceHistory = history.x;
+    traceBorrowed = history.y;
     for (var s = 0u; s < 5u; s++) {
       atomicStore(&sourceCounts[s], 0u);
     }
@@ -2298,6 +2439,7 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
     return;
   }
   let history = workgroupUniformLoad(&traceHistory);
+  let borrowed = workgroupUniformLoad(&traceBorrowed) != 0u;
   let depth = giRecordDepth(half, probe);
   let pView = giRecordPosition(half, probe);
   let p = giToWorld(pView);
@@ -2305,11 +2447,38 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
   let texel = vec2u(lid % GI_PROBE_OCT_SIZE, lid / GI_PROBE_OCT_SIZE);
   let texelDir = giOctTexelDirection(texel, GI_PROBE_OCT_SIZE);
   let cosine = dot(texelDir, n);
+  let solidAngle = giTexelSolidAngle(texel);
   var importance = 0.0;
   var guide = 0.0;
   let reference = (view.flags & GI_VIEW_REFERENCE) != 0u;
-  if (history != GI_NONE && !reference) {
-    importance = giRayImportance(cosine, giLuminance(giUnpackRadiance(probeMaps[giFilteredAt(history) + lid])), giTexelSolidAngle(texel));
+  var remembered = vec3f(0.0);
+  var rememberedRays = 0.0;
+  var rememberedHit = 0u;
+  var change = 0.0;
+  if (history != GI_NONE) {
+    let at = giRawAt(giLastHalf(), history) + lid * 2u;
+    remembered = giUnpackRadiance(probeMaps[at]);
+    rememberedHit = probeMaps[at + 1u];
+    rememberedRays = f32(u32(unpack2x16float(rememberedHit).y) >> 3u);
+    change = bitcast<f32>(probeMaps[giPositionAt(giLastHalf(), history) + GI_STATE_CHANGE]);
+  } else {
+    remembered = max(giBeyondField(p, texelDir, n).rgb, vec3f(0.0));
+  }
+  if (!reference) {
+    if (history != GI_NONE) {
+      guideGlow[lid] = giLuminance(giUnpackRadiance(probeMaps[giFilteredAt(history) + lid]));
+    } else {
+      guideGlow[lid] = giLuminance(remembered);
+    }
+  }
+  workgroupBarrier();
+  if (!reference) {
+    var brightest = 0.0;
+    for (var k = 0u; k < 9u; k++) {
+      let around = giOctBorderSource(texel + vec2u(k % 3u, k / 3u), GI_PROBE_OCT_SIZE) - vec2u(1u);
+      brightest = max(brightest, guideGlow[around.x + around.y * GI_PROBE_OCT_SIZE]);
+    }
+    importance = giRayImportance(cosine, giGuideLuminance(guideGlow[lid], brightest), solidAngle);
     guide = view.guide;
   }
   let rays = select(min(view.probeRays, 64u), 64u, reference);
@@ -2342,20 +2511,45 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
     }
   }
   let out = giRawAt(half, probe) + lid * 2u;
+  texelSums[lid] = vec2f(0.0);
   if (count > 0.0) {
-    probeMaps[out] = giPackRadiance(max(sum / count, vec3f(0.0)));
-    probeMaps[out + 1u] = pack2x16float(vec2f(min(distance, 60000.0), f32(source)));
-  } else if (history != GI_NONE) {
-    let source0 = giRawAt(giLastHalf(), history) + lid * 2u;
-    probeMaps[out] = probeMaps[source0];
-    probeMaps[out + 1u] = (probeMaps[source0 + 1u] & 0x0000ffffu) | (pack2x16float(vec2f(0.0, f32(GI_SOURCE_NONE))) & 0xffff0000u);
+    let now = max(sum / count, vec3f(0.0));
+    var kept = 0.0;
+    if (!reference && rememberedRays > 0.0) {
+      kept = giTexelMemory(rememberedRays, change, borrowed);
+      texelSums[lid] = vec2f(giLuminance(now), giLuminance(remembered)) * giRayImportance(cosine, 1.0, solidAngle);
+    }
+    let light = mix(remembered, now, giTexelShare(kept, count));
+    let held = min(round(kept + count), GI_TEXEL_MEMORY);
+    probeMaps[out] = giPackRadiance(giDitherRadiance(light, giHash((seed ^ 0x5bd1e995u) + lid)));
+    probeMaps[out + 1u] = pack2x16float(vec2f(min(distance, 60000.0), f32(source) + held * 8.0));
+  } else if (rememberedRays > 0.0 || (history != GI_NONE && !giRayFacing(cosine))) {
+    let held = select(rememberedRays, min(rememberedRays, GI_BORROWED_MEMORY), borrowed);
+    probeMaps[out] = probeMaps[giRawAt(giLastHalf(), history) + lid * 2u];
+    probeMaps[out + 1u] = pack2x16float(vec2f(unpack2x16float(rememberedHit).x, f32(GI_SOURCE_NONE) + held * 8.0));
   } else {
-    let beyond = giBeyondField(p, texelDir, n);
-    probeMaps[out] = giPackRadiance(max(beyond.rgb, vec3f(0.0)));
+    if (history != GI_NONE) {
+      remembered = max(giBeyondField(p, texelDir, n).rgb, vec3f(0.0));
+    }
+    probeMaps[out] = giPackRadiance(remembered);
     probeMaps[out + 1u] = pack2x16float(vec2f(GI_SKY_FAR, f32(GI_SOURCE_NONE)));
   }
   workgroupBarrier();
   if (lid == 0u) {
+    var sums = vec2f(0.0);
+    for (var k = 0u; k < 64u; k++) {
+      sums += texelSums[k];
+    }
+    var slow = sums;
+    if (history != GI_NONE) {
+      let last = giPositionAt(giLastHalf(), history);
+      slow = mix(vec2f(bitcast<f32>(probeMaps[last + GI_STATE_SMOOTH_NOW]), bitcast<f32>(probeMaps[last + GI_STATE_SMOOTH_MEMORY])), sums, giSumShare(change));
+    }
+    let state = giPositionAt(half, probe);
+    probeMaps[state + GI_STATE_NOW] = bitcast<u32>(sums.x);
+    probeMaps[state + GI_STATE_MEMORY] = bitcast<u32>(sums.y);
+    probeMaps[state + GI_STATE_SMOOTH_NOW] = bitcast<u32>(slow.x);
+    probeMaps[state + GI_STATE_SMOOTH_MEMORY] = bitcast<u32>(slow.y);
     atomicAdd(&giCounters.raysScreen, atomicLoad(&sourceCounts[GI_SOURCE_SCREEN]));
     atomicAdd(&giCounters.raysField, atomicLoad(&sourceCounts[GI_SOURCE_FIELD]));
     atomicAdd(&giCounters.raysWorldProbe, atomicLoad(&sourceCounts[GI_SOURCE_WORLD_PROBE]));
@@ -2364,11 +2558,50 @@ fn screenProbeTrace(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation
 }
 var<workgroup> filterSkip: u32;
 var<workgroup> filterRadiance: array<vec3f, 64>;
+var<workgroup> filterKnown: array<vec2f, 64>;
 fn giRawRadiance(half: u32, probe: u32, texel: u32) -> vec3f {
   return giUnpackRadiance(probeMaps[giRawAt(half, probe) + texel * 2u]);
 }
 fn giRawDistance(half: u32, probe: u32, texel: u32) -> f32 {
   return unpack2x16float(probeMaps[giRawAt(half, probe) + texel * 2u + 1u]).x;
+}
+fn giProbeStateAt(half: u32, probe: u32, word: u32) -> f32 {
+  return bitcast<f32>(probeMaps[giPositionAt(half, probe) + word]);
+}
+fn giChangeAround(half: u32, probe: u32, cell: vec2i, p: vec3f, n: vec3f, depth: f32, smoothed: bool) -> f32 {
+  let word = select(GI_STATE_NOW, GI_STATE_SMOOTH_NOW, smoothed);
+  var sums = vec2f(0.0);
+  var squares = vec3f(0.0);
+  var weights = vec2f(0.0);
+  for (var k = 0; k < 10; k++) {
+    var other = probe;
+    var w = 1.0;
+    if (k < 9) {
+      let c = cell + vec2i(k % 3 - 1, k / 3 - 1);
+      if (any(c < vec2i(0)) || any(c >= vec2i(view.grid))) {
+        continue;
+      }
+      other = u32(c.x) + u32(c.y) * view.grid.x;
+      if (other == probe || (records[giRecordAt(half, other) + 3u] & GI_SCREEN_PROBE_FLAG_EMPTY) != 0u) {
+        continue;
+      }
+      w = giPlaneWeight(p, n, vec3f(giProbeStateAt(half, other, 0u), giProbeStateAt(half, other, 1u), giProbeStateAt(half, other, 2u)), depth);
+    }
+    let now = giProbeStateAt(half, other, word);
+    let memory = giProbeStateAt(half, other, word + 1u);
+    if (w <= 0.0 || now + memory <= 0.0) {
+      continue;
+    }
+    let gap = now - memory;
+    sums += vec2f(now, memory) * w;
+    squares += vec3f(gap * gap, gap * memory, memory * memory) * w;
+    weights += vec2f(w, w * w);
+  }
+  if (weights.x <= 0.0) {
+    return 0.0;
+  }
+  let mean = sums / weights.x;
+  return giLightChange(mean.x, mean.y, squares / weights.x, weights.x * weights.x / weights.y, smoothed);
 }
 @compute @workgroup_size(64)
 fn screenProbeFilter(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {
@@ -2391,8 +2624,17 @@ fn screenProbeFilter(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocatio
   let p = vec3f(bitcast<f32>(probeMaps[at]), bitcast<f32>(probeMaps[at + 1u]), bitcast<f32>(probeMaps[at + 2u]));
   let depth = bitcast<f32>(probeMaps[at + 3u]);
   let n = giNormalToWorld(giRecordNormal(half, probe));
-  var sum = giRawRadiance(half, probe, lid);
-  var weight = 1.0;
+  let cosine = dot(dir, n);
+  let known = max(cosine, 0.0) * solidAngles[lid];
+  let rays = f32(u32(unpack2x16float(probeMaps[giRawAt(half, probe) + lid * 2u + 1u]).y) >> 3u);
+  filterKnown[lid] = vec2f(giKnownShare(rays), 1.0) * known;
+  if (lid == 0u) {
+    let own = vec2i(giRecordPixel(half, probe) / GI_SCREEN_PROBE_PIXELS);
+    let change = max(giChangeAround(half, probe, own, p, n, depth, false), giChangeAround(half, probe, own, p, n, depth, true));
+    probeMaps[at + GI_STATE_CHANGE] = bitcast<u32>(change);
+  }
+  var weight = giFilterOwnWeight(giRayFacing(cosine));
+  var sum = giRawRadiance(half, probe, lid) * weight;
   if (probe < gridCount && (view.flags & GI_VIEW_REFERENCE) == 0u) {
     let cell = vec2i(i32(probe % view.grid.x), i32(probe / view.grid.x));
     for (var j = -1; j <= 1; j++) {
@@ -2402,7 +2644,7 @@ fn screenProbeFilter(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocatio
           continue;
         }
         let other = u32(c.x) + u32(c.y) * view.grid.x;
-        if ((records[giRecordAt(half, other) + 3u] & GI_SCREEN_PROBE_FLAG_EMPTY) != 0u) {
+        if ((records[giRecordAt(half, other) + 3u] & GI_SCREEN_PROBE_FLAG_EMPTY) != 0u || !giRayFacing(dot(dir, giNormalToWorld(giRecordNormal(half, other))))) {
           continue;
         }
         let oat = giPositionAt(half, other);
@@ -2423,6 +2665,13 @@ fn screenProbeFilter(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocatio
   probeMaps[giFilteredAt(probe) + lid] = giPackRadiance(filtered);
   filterRadiance[lid] = filtered * (solidAngles[lid] / 3.141592653589793);
   workgroupBarrier();
+  if (lid == 0u) {
+    var told = vec2f(0.0);
+    for (var k = 0u; k < 64u; k++) {
+      told += filterKnown[k];
+    }
+    probeMaps[at + GI_STATE_KNOWN] = bitcast<u32>(told.x / max(told.y, 1e-6));
+  }
   let bordered = GI_IRRADIANCE_SIZE + 2u;
   for (var t = lid; t < GI_IRRADIANCE_WORDS; t += 64u) {
     let source = giOctBorderSource(vec2u(t % bordered, t / bordered), GI_IRRADIANCE_SIZE) - vec2u(1u);
@@ -2446,6 +2695,10 @@ fn giScreenProbeIrradiance(probe: u32, n: vec3f) -> vec3f {
 fn giProbeTexelRadiance(probe: u32, dir: vec3f) -> vec3f {
   let t = giOctDirectionTexel(dir, GI_PROBE_OCT_SIZE);
   return giUnpackRadiance(probeMaps[giFilteredAt(probe) + t.x + t.y * GI_PROBE_OCT_SIZE]);
+}
+fn giScreenProbeState(half: u32, probe: u32) -> vec2f {
+  let at = giPositionAt(half, probe);
+  return vec2f(bitcast<f32>(probeMaps[at + GI_STATE_KNOWN]), bitcast<f32>(probeMaps[at + GI_STATE_CHANGE]));
 }
 struct GiPixel {
   sky: bool,
@@ -2484,6 +2737,8 @@ struct GiGathered {
   diffuse: vec3f,
   specular: vec3f,
   probed: bool,
+  known: f32,
+  change: f32,
 }
 fn giGatherPixel(px: vec2u, s: GiPixel) -> GiGathered {
   let half = giThisHalf();
@@ -2497,6 +2752,7 @@ fn giGatherPixel(px: vec2u, s: GiPixel) -> GiGathered {
   var lobe = vec3f(0.0);
   var cosineLobe = vec3f(0.0);
   var weight = 0.0;
+  var state = vec2f(0.0);
   for (var k = 0u; k < 4u; k++) {
     let w = corners.weights[k];
     if (w <= 0.0) {
@@ -2506,6 +2762,7 @@ fn giGatherPixel(px: vec2u, s: GiPixel) -> GiGathered {
     diffuse += giScreenProbeIrradiance(probe, s.normal) * w;
     lobe += giProbeTexelRadiance(probe, r) * w;
     cosineLobe += giScreenProbeIrradiance(probe, r) * w;
+    state += giScreenProbeState(half, probe) * w;
     weight += w;
   }
   if (giNeedsAdaptive(corners.sum) && (view.flags & GI_VIEW_ADAPTIVE) != 0u) {
@@ -2532,6 +2789,7 @@ fn giGatherPixel(px: vec2u, s: GiPixel) -> GiGathered {
       diffuse += giScreenProbeIrradiance(probe, s.normal) * w;
       lobe += giProbeTexelRadiance(probe, r) * w;
       cosineLobe += giScreenProbeIrradiance(probe, r) * w;
+      state += giScreenProbeState(half, probe) * w;
       weight += w;
     }
   }
@@ -2539,13 +2797,14 @@ fn giGatherPixel(px: vec2u, s: GiPixel) -> GiGathered {
     diffuse /= weight;
     lobe /= weight;
     cosineLobe /= weight;
+    state /= weight;
   } else {
     diffuse = giProbeIrradiance(s.world, s.normal, s.world, s.normal, true);
     lobe = giWorldProbeRadiance(s.world, r, s.normal).rgb;
     cosineLobe = giProbeIrradiance(s.world, s.normal, s.world, r, true);
   }
   let blend = giRoughSpecularBlend(s.roughness, view.maxRoughness);
-  return GiGathered(max(diffuse, vec3f(0.0)), max(mix(lobe, cosineLobe, blend), vec3f(0.0)), weight > 0.0);
+  return GiGathered(max(diffuse, vec3f(0.0)), max(mix(lobe, cosineLobe, blend), vec3f(0.0)), weight > 0.0, max(state.x, GI_WORLD_PROBE_SAMPLE), state.y);
 }
 @compute @workgroup_size(8, 8)
 fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
@@ -2560,8 +2819,8 @@ fn gatherIntegrate(@builtin(global_invocation_id) id: vec3u) {
     return;
   }
   let g = giGatherPixel(id.xy, s);
-  textureStore(gatherDiffuseOut, vec2i(id.xy), vec4f(g.diffuse, select(-s.depth, s.depth, g.probed)));
-  textureStore(gatherSpecularOut, vec2i(id.xy), vec4f(g.specular, s.roughness));
+  textureStore(gatherDiffuseOut, vec2i(id.xy), vec4f(g.diffuse, g.known));
+  textureStore(gatherSpecularOut, vec2i(id.xy), vec4f(g.specular, g.change));
 }
 var<workgroup> tileTraces: atomic<u32>;
 var<workgroup> tileRays: atomic<u32>;
@@ -2595,12 +2854,11 @@ fn reflectionTrace(@builtin(global_invocation_id) id: vec3u, @builtin(local_invo
     if (!tileHasRays || !traces) {
       textureStore(reflectionOut, vec2i(id.xy), vec4f(0.0, 0.0, 0.0, -1.0));
     } else {
-      let alpha = max(s.roughness * s.roughness, 0.002);
+      let alpha = giReflectionAlpha(s.roughness);
       let basis = giBasis(s.normal);
       let ve = normalize(s.toEye * basis);
       let seed = (id.x + id.y * size.x) * 9781u + view.frame * 6271u;
       let h = giSampleVndf(ve, alpha, giHash(seed), giHash(seed + 1u));
-      let pdf = giVndfPdf(ve, h, alpha);
       var l = reflect(-s.toEye, basis * h);
       if (dot(l, s.normal) <= 0.0) {
         l = reflect(-s.toEye, s.normal);
@@ -2609,7 +2867,7 @@ fn reflectionTrace(@builtin(global_invocation_id) id: vec3u, @builtin(local_invo
       let origin = s.world + s.normal * bias;
       let r = giTraceRay(origin, s.normal, l, min(view.reflectionDistance, s.depth), view.reflectionDistance, giHash(seed + 2u), s.roughness * 4.0);
       textureStore(reflectionOut, vec2i(id.xy), vec4f(r.radiance, r.distance));
-      textureStore(reflectionRayOut, vec2i(id.xy), vec4f(giOctEncode(l), pdf, 0.0));
+      textureStore(reflectionRayOut, vec2i(id.xy), vec4f(giOctEncode(l), 0.0, 0.0));
       atomicAdd(&tileRays, 1u);
     }
   }
@@ -2618,65 +2876,92 @@ fn reflectionTrace(@builtin(global_invocation_id) id: vec3u, @builtin(local_invo
     atomicAdd(&giCounters.reflectionRays, atomicLoad(&tileRays));
   }
 }
-@compute @workgroup_size(8, 8)
-fn reflectionResolve(@builtin(global_invocation_id) id: vec3u) {
-  let size = vec2u(view.size);
-  if (id.x >= size.x || id.y >= size.y) {
-    return;
-  }
-  let s = giPixelAt(id.xy);
-  if (!giReflectionTraces(s.roughness, view.maxRoughness, s.sky, s.planar)) {
-    textureStore(resolvedOut, vec2i(id.xy), vec4f(0.0));
-    return;
-  }
-  let alpha = max(s.roughness * s.roughness, 0.002);
+fn giPackHit(distance: f32, coverage: f32, u: f32) -> f32 {
+  return unpack2x16float(1024u + giHitCode(distance, coverage, u)).x;
+}
+fn giUnpackHit(alpha: f32) -> vec2f {
+  let code = (pack2x16float(vec2f(alpha, 0.0)) & 0xffffu) - 1024u;
+  return vec2f(giHitCodeDistance(code), giHitCodeCoverage(code));
+}
+struct GiResolved {
+  radiance: vec3f,
+  distance: f32,
+  coverage: f32,
+}
+fn giResolveReflection(px: vec2i, s: GiPixel) -> GiResolved {
   let radius = select(2, 1, (view.flags & GI_VIEW_REFLECTIONS_FULL) != 0u);
-  var sum = vec3f(0.0);
-  var distance = 0.0;
-  var weight = 0.0;
+  var hits: array<vec4f, 9>;
+  var directions: array<vec3f, 9>;
+  var normals: array<vec3f, 9>;
+  var eyes: array<vec3f, 9>;
+  var lobes: array<vec2f, 9>;
+  var count = 0u;
   for (var j = -radius; j <= radius; j++) {
     for (var i = -radius; i <= radius; i++) {
-      let q = vec2i(id.xy) + vec2i(i, j);
-      if (any(q < vec2i(0)) || any(q >= vec2i(size))) {
+      let q = px + vec2i(i, j);
+      if (any(q < vec2i(0)) || any(q >= vec2i(view.size)) || count >= 9u) {
         continue;
       }
       let hit = textureLoad(reflectionTex, q, 0);
       if (hit.a < 0.0) {
         continue;
       }
-      let ray = textureLoad(reflectionRayTex, q, 0);
-      let l = giOctDecode(ray.xy);
-      let h = normalize(l + s.toEye);
-      let otherDepth = textureLoad(depthTex, q, 0).r;
-      let otherNormal = giNormalToWorld(textureLoad(normalTex, q, 0).xyz);
-      let gap = abs(otherDepth - s.depth) / max(s.depth, 1e-4);
-      var w = giReuseWeight(alpha, max(dot(s.normal, h), 0.0), ray.z, gap, dot(otherNormal, s.normal));
-      if (i == 0 && j == 0) {
-        w = max(w, 1e-6);
+      let o = giPixelAt(vec2u(q));
+      let likeness = giLikeness(abs(o.depth - s.depth) / max(s.depth, 1e-4), dot(o.normal, s.normal));
+      if (o.sky || likeness <= 0.0) {
+        continue;
       }
-      sum += hit.rgb * w;
-      distance += min(hit.a, 1000.0) * w;
-      weight += w;
+      hits[count] = hit;
+      directions[count] = giOctDecode(textureLoad(reflectionRayTex, q, 0).xy);
+      normals[count] = o.normal;
+      eyes[count] = o.toEye;
+      lobes[count] = vec2f(giReflectionAlpha(o.roughness), likeness);
+      count++;
     }
   }
-  if (weight <= 0.0) {
-    let g = textureLoad(gatherSpecularTex, vec2i(id.xy), 0);
-    textureStore(resolvedOut, vec2i(id.xy), vec4f(g.rgb, 0.0));
+  let alpha = giReflectionAlpha(s.roughness);
+  var sum = vec4f(0.0);
+  var coverage = 0.0;
+  for (var a = 0u; a < count; a++) {
+    let l = directions[a];
+    var all = 0.0;
+    for (var b = 0u; b < count; b++) {
+      all += giLobePdf(lobes[b].x, dot(normals[b], eyes[b]), dot(normals[b], normalize(l + eyes[b]))) * lobes[b].y;
+    }
+    let own = giLobePdf(alpha, dot(s.normal, s.toEye), dot(s.normal, normalize(l + s.toEye)));
+    let share = giReuseShare(own, lobes[a].y, all);
+    sum += vec4f(hits[a].rgb, min(hits[a].a, 1000.0)) * share;
+    coverage += share;
+  }
+  if (coverage <= 1e-6) {
+    return GiResolved(vec3f(0.0), 0.0, 0.0);
+  }
+  return GiResolved(max(sum.rgb / coverage, vec3f(0.0)), sum.a / coverage, coverage);
+}
+@compute @workgroup_size(8, 8)
+fn reflectionResolve(@builtin(global_invocation_id) id: vec3u) {
+  let size = vec2u(view.size);
+  if (id.x >= size.x || id.y >= size.y) {
     return;
   }
-  textureStore(resolvedOut, vec2i(id.xy), vec4f(max(sum / weight, vec3f(0.0)), distance / weight));
+  let px = vec2i(id.xy);
+  let s = giPixelAt(id.xy);
+  if (!giReflectionTraces(s.roughness, view.maxRoughness, s.sky, s.planar)) {
+    textureStore(resolvedOut, px, vec4f(0.0));
+    return;
+  }
+  var r = giResolveReflection(px, s);
+  if (r.coverage <= 0.0) {
+    r.radiance = textureLoad(gatherSpecularTex, px, 0).rgb;
+  }
+  let u = giHash((id.x + id.y * size.x) * 9781u + view.frame * 6271u + 3u);
+  textureStore(resolvedOut, px, vec4f(r.radiance, giPackHit(r.distance, r.coverage, u)));
 }
 var<workgroup> historyResets: atomic<u32>;
-fn giCurrentSpecular(px: vec2i) -> vec3f {
-  let g = textureLoad(gatherSpecularTex, px, 0);
-  if ((view.flags & GI_VIEW_REFLECTIONS) != 0u && g.a <= view.maxRoughness) {
-    return textureLoad(resolvedTex, px, 0).rgb;
-  }
-  return g.rgb;
-}
 struct GiHistory {
   diffuse: vec3f,
   specular: vec4f,
+  state: vec3f,
   stands: bool,
 }
 fn giHistoryAt(prev: vec2f, expected: f32) -> GiHistory {
@@ -2684,6 +2969,7 @@ fn giHistoryAt(prev: vec2f, expected: f32) -> GiHistory {
   let f = at - floor(at);
   var diffuse = vec3f(0.0);
   var specular = vec4f(0.0);
+  var state = vec3f(0.0);
   var kept = 0.0;
   for (var k = 0u; k < 4u; k++) {
     let o = vec2u(k & 1u, k >> 1u);
@@ -2698,12 +2984,107 @@ fn giHistoryAt(prev: vec2f, expected: f32) -> GiHistory {
     let share = select(1.0 - f.x, f.x, o.x == 1u) * select(1.0 - f.y, f.y, o.y == 1u);
     diffuse += texel.rgb * share;
     specular += textureLoad(historySpecularTex, q, 0) * share;
+    state += textureLoad(historyStateTex, q, 0).xyz * share;
     kept += share;
   }
   if (kept < 0.01) {
-    return GiHistory(vec3f(0.0), vec4f(0.0), false);
+    return GiHistory(vec3f(0.0), vec4f(0.0), vec3f(0.0), false);
   }
-  return GiHistory(diffuse / kept, specular / kept, true);
+  return GiHistory(diffuse / kept, specular / kept, state / kept, true);
+}
+struct GiReflection {
+  light: vec3f,
+  frames: f32,
+  noise: f32,
+}
+fn giBlendReflection(px: vec2i, depth: f32, current: vec3f, coverage: f32, history: vec3f, before: f32, noise: f32, maxFrames: f32, clamps: bool) -> GiReflection {
+  let normal = textureLoad(normalTex, px, 0).xyz;
+  var first = vec3f(0.0);
+  var second = vec3f(0.0);
+  var weight = 0.0;
+  for (var j = -2; j <= 2; j++) {
+    for (var i = (j & 1) - 2; i <= 2; i += 2) {
+      let q = px + vec2i(i, j);
+      if (any(q < vec2i(0)) || any(q >= vec2i(view.size))) {
+        continue;
+      }
+      let r = textureLoad(resolvedTex, q, 0);
+      let other = textureLoad(normalTex, q, 0).xyz;
+      if (r.a <= 0.0 || !giHistoryStands(depth, textureLoad(depthTex, q, 0).r) || dot(normal, other) <= 0.9 * length(normal) * length(other)) {
+        continue;
+      }
+      let c = giToYCoCg(r.rgb);
+      let w = giUnpackHit(r.a).y + 1e-4;
+      first += c * w;
+      second += c * c * w;
+      weight += w;
+    }
+  }
+  let mean = first / max(weight, 1e-6);
+  let sigma = sqrt(max(second / max(weight, 1e-6) - mean * mean, vec3f(0.0)));
+  if (before <= 0.0) {
+    return GiReflection(current, max(coverage, 1e-3), length(sigma));
+  }
+  var kept = history;
+  var distance = 0.0;
+  if (clamps) {
+    let reach = giReflectionReach(mean, sigma, noise);
+    kept = giReflectionClamp(history, mean, reach, coverage);
+    distance = giClampDistance(history, kept, reach);
+  }
+  let frames = giReflectionFrames(before, maxFrames, coverage, distance);
+  let share = min(coverage / frames, 1.0);
+  return GiReflection(mix(kept, current, share), frames, giNoiseStep(noise, mean, kept, share));
+}
+struct GiKept {
+  diffuse: vec4f,
+  specular: vec4f,
+  noise: f32,
+  age: f32,
+  stands: bool,
+}
+fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
+  let diffuse = textureLoad(gatherDiffuseTex, px, 0);
+  let specular = textureLoad(gatherSpecularTex, px, 0);
+  let reference = (view.flags & GI_VIEW_REFERENCE) != 0u;
+  let world = giToWorld(giPixelPosition(vec2f(px), depth));
+  let c = view.previousClip * vec4f(world, 1.0);
+  let velocity = textureLoad(velocityTex, px, 0).xy;
+  let prev = vec2f(px) + vec2f(0.5) + velocity * view.size;
+  var history = GiHistory(vec3f(0.0), vec4f(0.0), vec3f(0.0), false);
+  if (all(prev >= vec2f(0.0)) && all(prev < view.size) && (view.flags & GI_VIEW_RESET) == 0u) {
+    history = giHistoryAt(prev, c.w);
+  }
+  let maxFrames = select(view.historyFrames, 256.0, reference);
+  let change = select(specular.a, 0.0, reference);
+  let counts = select(diffuse.a, 1.0, reference && diffuse.a > GI_WORLD_PROBE_SAMPLE);
+  let diffuseFrames = giHistoryFrames(history.state.x, maxFrames, change);
+  let specularFrames = giHistoryFrames(history.specular.a, maxFrames, change);
+  var out: GiKept;
+  out.stands = history.stands;
+  out.age = min(history.state.z + 1.0, maxFrames);
+  out.diffuse = vec4f(mix(diffuse.rgb, history.diffuse, giHistoryWeight(diffuseFrames, maxFrames, counts)), min(diffuseFrames + counts, maxFrames));
+  var resolved = vec4f(0.0);
+  if ((view.flags & GI_VIEW_REFLECTIONS) != 0u) {
+    resolved = textureLoad(resolvedTex, px, 0);
+  }
+  if (resolved.a <= 0.0) {
+    out.specular = vec4f(mix(specular.rgb, history.specular.rgb, giHistoryWeight(specularFrames, maxFrames, counts)), min(specularFrames + counts, maxFrames));
+    out.noise = 0.0;
+    return out;
+  }
+  let hit = giUnpackHit(resolved.a);
+  var reflected = history.specular.rgb;
+  if (history.stands && hit.x > 0.0) {
+    let mirrored = giPreviousPixel(world + normalize(world - view.eye) * hit.x);
+    if (mirrored.z > 0.5) {
+      reflected = textureSampleLevel(historySpecularTex, skySampler, mirrored.xy / view.size, 0.0).rgb;
+    }
+  }
+  let r = giBlendReflection(px, depth, resolved.rgb, hit.y, reflected, specularFrames, history.state.y, maxFrames, !reference);
+  out.specular = vec4f(r.light, r.frames);
+  out.noise = r.noise;
+  return out;
 }
 @compute @workgroup_size(8, 8)
 fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) lid: u32) {
@@ -2712,77 +3093,21 @@ fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(local_invoca
   }
   workgroupBarrier();
   let size = vec2u(view.size);
-  let inside = id.x < size.x && id.y < size.y;
-  if (inside) {
+  if (id.x < size.x && id.y < size.y) {
     let px = vec2i(id.xy);
-    let current = textureLoad(gatherDiffuseTex, px, 0);
-    let depth = abs(current.a);
-    if (depth <= 0.0) {
+    let depth = textureLoad(depthTex, px, 0).r;
+    if (giIsSkyDepth(depth)) {
       textureStore(diffuseOut, px, vec4f(0.0));
       textureStore(specularOut, px, vec4f(0.0));
+      textureStore(stateOut, px, vec4f(0.0));
     } else {
-      let spec = giCurrentSpecular(px);
-      let reference = (view.flags & GI_VIEW_REFERENCE) != 0u;
-      let world = giToWorld(giPixelPosition(vec2f(id.xy), depth));
-      let c = view.previousClip * vec4f(world, 1.0);
-      let velocity = textureLoad(velocityTex, px, 0).xy;
-      let prev = vec2f(id.xy) + vec2f(0.5) + velocity * view.size;
-      let onScreen = all(prev >= vec2f(0.0)) && all(prev < view.size);
-      let valid = onScreen && (view.flags & GI_VIEW_RESET) == 0u;
-      let traced = (view.flags & GI_VIEW_REFLECTIONS) != 0u && textureLoad(gatherSpecularTex, px, 0).a <= view.maxRoughness;
-      let diffuseSample = select(1.0, GI_WORLD_PROBE_SAMPLE, current.a < 0.0);
-      let specularSample = select(diffuseSample, 1.0, traced);
-      var history = GiHistory(vec3f(0.0), vec4f(0.0), false);
-      if (valid) {
-        history = giHistoryAt(prev, c.w);
-      }
-      let stands = history.stands;
-      var diffuseHistory = history.diffuse;
-      var hs = history.specular;
-      if (stands && traced) {
-        let hitDistance = textureLoad(resolvedTex, px, 0).a;
-        if (hitDistance > 0.0) {
-          let eye = normalize(world - view.eye);
-          let mirrored = giPreviousPixel(world + eye * hitDistance);
-          if (mirrored.z > 0.5) {
-            let frames = hs.a;
-            hs = vec4f(textureSampleLevel(historySpecularTex, skySampler, mirrored.xy / view.size, 0.0).rgb, frames);
-          }
-        }
-      }
-      let maxFrames = select(view.historyFrames, 256.0, reference);
-      let w = select(0.0, giHistoryWeight(hs.a, maxFrames, diffuseSample), stands);
-      let specularWeight = select(0.0, giHistoryWeight(hs.a, maxFrames, specularSample), stands);
-      var specularHistory = hs.rgb;
-      if (!reference && stands) {
-        var lo = current.rgb;
-        var hi = current.rgb;
-        var slo = spec;
-        var shi = spec;
-        for (var j = -1; j <= 1; j++) {
-          for (var i = -1; i <= 1; i++) {
-            let q = clamp(px + vec2i(i, j), vec2i(0), vec2i(size) - vec2i(1));
-            let d = textureLoad(gatherDiffuseTex, q, 0).rgb;
-            let sp = giCurrentSpecular(q);
-            lo = min(lo, d);
-            hi = max(hi, d);
-            slo = min(slo, sp);
-            shi = max(shi, sp);
-          }
-        }
-        if (diffuseSample == 1.0) {
-          diffuseHistory = clamp(diffuseHistory, lo * 0.5, hi * 2.0 + vec3f(1e-4));
-        }
-        if (specularSample == 1.0) {
-          specularHistory = clamp(specularHistory, slo * 0.5, shi * 2.0 + vec3f(1e-4));
-        }
-      }
-      if (!stands) {
+      let kept = giKeepLight(px, depth);
+      if (!kept.stands) {
         atomicAdd(&historyResets, 1u);
       }
-      let frames = min(select(0.0, hs.a, stands) + specularSample, maxFrames);
-      textureStore(diffuseOut, px, vec4f(mix(current.rgb, diffuseHistory, w), depth));
-      textureStore(specularOut, px, vec4f(mix(spec, specularHistory, specularWeight), frames));
+      textureStore(diffuseOut, px, vec4f(kept.diffuse.rgb, depth));
+      textureStore(specularOut, px, kept.specular);
+      textureStore(stateOut, px, vec4f(kept.diffuse.a, kept.noise, kept.age, 0.0));
     }
   }
   workgroupBarrier();
@@ -2830,7 +3155,7 @@ fn diffuseBilateral(@builtin(global_invocation_id) id: vec3u) {
   let centre = textureLoad(diffuseCurrentTex, px, 0);
   var amount = 0.0;
   if (centre.a > 0.0) {
-    amount = giFreshAmount(textureLoad(specularCurrentTex, px, 0).a);
+    amount = giFreshAmount(textureLoad(stateCurrentTex, px, 0).z);
   }
   if (amount <= 0.0) {
     textureStore(diffuseFilteredOut, px, centre);
@@ -3025,7 +3350,7 @@ fn giDebugView(@builtin(global_invocation_id) id: vec3u) {
       if (mode == GI_DEBUG_SCREEN_PROBES) {
         colour = giUnpackRadiance(probeMaps[giFilteredAt(probe) + t]);
       } else {
-        colour = giSourceColour(u32(unpack2x16float(probeMaps[giRawAt(half, probe) + t * 2u + 1u]).y));
+        colour = giSourceColour(u32(unpack2x16float(probeMaps[giRawAt(half, probe) + t * 2u + 1u]).y) & 7u);
       }
       let at = giRecordPixel(half, probe);
       if (mode == GI_DEBUG_SCREEN_PROBES && all(abs(vec2i(at) - px) <= vec2i(1))) {

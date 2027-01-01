@@ -9,13 +9,14 @@ import { GATHER_HISTORY_RULES, GI_HISTORY_DEPTH_TOLERANCE, GI_WORLD_PROBE_SAMPLE
 import { PROBE_OCT_SIZE } from "./layout";
 import { octBorderSource, octEncode, octTexelDirection, octTexelSolidAngle, projectOctToL1 } from "./octahedral";
 import { GI_FILTER_ANGLE, PROBE_FILTER_RULES } from "./probeFilter";
+import { PROBE_MEMORY_RULES } from "./probeMemory";
 import { GI_RAY_TEXELS, PROBE_RAY_RULES } from "./probeRayMath";
 import { PROBE_TRACE_RULES } from "./probeTrace";
 import { GI_ADAPTIVE_THRESHOLD, GI_PLANE_TOLERANCE, SCREEN_PROBE_RULES } from "./screenProbes";
 import { SCREEN_PROBE_IRRADIANCE_SIZE } from "./viewLayout";
 import { GI_WORLD_RULES } from "./worldRules";
 
-const ALL = shaderSource(GI_WORLD_RULES, SCREEN_PROBE_RULES, PROBE_RAY_RULES, PROBE_TRACE_RULES, PROBE_FILTER_RULES, GATHER_RULES, GATHER_HISTORY_RULES);
+const ALL = shaderSource(GI_WORLD_RULES, SCREEN_PROBE_RULES, PROBE_RAY_RULES, PROBE_TRACE_RULES, PROBE_MEMORY_RULES, PROBE_FILTER_RULES, GATHER_RULES, GATHER_HISTORY_RULES);
 const rules = ALL.js();
 const f = <T extends (...a: never[]) => unknown>(name: string) => rules.fn(name) as unknown as T;
 const jitter = f<(cell: number, frame: number, pixels: number) => number[]>("giProbeJitter");
@@ -35,6 +36,14 @@ const roughBlend = f<(roughness: number, max: number) => number>("giRoughSpecula
 const gatherJitter = f<(pixel: number, frame: number, pixels: number) => number[]>("giGatherJitter");
 const historyStands = f<(expected: number, kept: number) => boolean>("giHistoryStands");
 const historyWeight = f<(frames: number, max: number, counts: number) => number>("giHistoryWeight");
+const historyFrames = f<(frames: number, max: number, change: number) => number>("giHistoryFrames");
+const texelMemory = f<(rays: number, change: number, borrowed: boolean) => number>("giTexelMemory");
+const texelShare = f<(memory: number, rays: number) => number>("giTexelShare");
+const guideLuminance = f<(own: number, around: number) => number>("giGuideLuminance");
+const dither = f<(c: number[], u: number) => number[]>("giDitherRadiance");
+const packRadiance = f<(c: number[]) => number>("giPackRadiance");
+const unpackRadiance = f<(word: number) => number[]>("giUnpackRadiance");
+const lightChange = f<(now: number, memory: number, squares: number[], probes: number, smoothed: boolean) => number>("giLightChange");
 const adaptiveShare = f<(offset: number[], cell: number) => number>("giAdaptiveShare");
 
 describe("the screen gather's rules (ADR 0784 §6)", () => {
@@ -192,6 +201,46 @@ describe("the screen gather's rules (ADR 0784 §6)", () => {
     expect(settle(400, 0, 1, 0, 1)).toBeLessThan(0.1);
   });
 
+  it("keeps a texel as the mean of its rays, tries the directions around a lamp, and forgets with a change of the light (K114)", () => {
+    // Rays one at a time: every one counts the same until the memory is full.
+    let held = 0, mean = 0;
+    for (let k = 1; k <= 12; k++) {
+      mean += (k - mean) * texelShare(texelMemory(held, 0, false), 1);
+      held++;
+      expect(mean).toBeCloseTo((k + 1) / 2, 6);
+    }
+    expect(texelShare(texelMemory(16, 1, false), 1)).toBe(1); // the light changed: this frame's rays alone
+    expect(texelMemory(16, 0, true)).toBeLessThan(texelMemory(16, 0, false)); // another probe's
+    expect(guideLuminance(0, 12)).toBeGreaterThan(1); // all its rays missed the lamp beside it
+    expect(guideLuminance(12, 1)).toBe(12);
+    // A mean packed again each frame, moved by less than the packed word's step: dithered it follows, right on average.
+    for (const value of [0.3, 0.3021, 0.3043]) {
+      const words = Array.from({ length: 256 }, (_, k) => unpackRadiance(packRadiance(dither([value, value, value], (k + 0.5) / 256))));
+      for (const channel of [0, 1, 2]) expect(Math.abs(words.reduce((a, c) => a + c[channel]!, 0) / 256 / value - 1)).toBeLessThan(0.002);
+    }
+  });
+
+  it("finds a change of the light past the probes' own disagreement, and then drops the history (K114)", () => {
+    /** What nine probes' sums, each [found now, remembered], say. */
+    const change = (probes: number[][], smoothed = false) => {
+      const mean = (of: (now: number, memory: number) => number) => probes.reduce((a, p) => a + of(p[0]!, p[1]!), 0) / probes.length;
+      return lightChange(mean((n) => n), mean((_, m) => m), [mean((n, m) => (n - m) ** 2), mean((n, m) => (n - m) * m), mean((_, m) => m * m)], probes.length, smoothed);
+    };
+    const noise = [0.7, 1.3, 1, 1.2, 0.8, 1.25, 0.75, 1.1, 0.9];
+    expect(change(noise.map((n) => [n, 1]))).toBe(0); // no more than they disagree by
+    expect(change(noise.map((n) => [n * 0.2, 1]))).toBe(1); // the lamp went out
+    expect(change(noise.map((n) => [n * 3, 1]))).toBe(1); // and on
+    // Out beside some of the probes, whose light it was most of: the gaps differ widely, the share lost does not.
+    expect(change([5, 4, 3, 0.6, 0.5, 0.4, 0.4, 0.3, 0.3].map((m) => [m * 0.5, m]))).toBe(1);
+    expect(change([[0.2, 1]])).toBeGreaterThan(0.5); // alone: past a lone probe's noise
+    expect(change([[0.75, 1]])).toBe(0);
+    // A tenth less light shows in the smoothed sums only, whose noise is small.
+    const less = noise.map((n) => [1 + (n - 1) * 0.1 - 0.1, 1]);
+    expect(change(less)).toBe(0);
+    expect(change(less, true)).toBeGreaterThan(0.3);
+    expect([0, 0.5, 1].map((c) => historyFrames(32, 32, c))).toEqual([32, 16, 0]);
+  });
+
   it("hears the adaptive probes of the cells around a pixel's own, less with distance, none that those cells don't hold (K105)", () => {
     expect(adaptiveShare([0, 0], 8)).toBe(1);
     expect(adaptiveShare([4.5, 0], 8)).toBeCloseTo(0.5);
@@ -215,7 +264,7 @@ describe("the screen gather's rules (ADR 0784 §6)", () => {
   });
 
   it("translates to GLSL and WGSL", () => {
-    for (const r of [SCREEN_PROBE_RULES, PROBE_RAY_RULES, PROBE_TRACE_RULES, PROBE_FILTER_RULES, GATHER_RULES, GATHER_HISTORY_RULES]) {
+    for (const r of [SCREEN_PROBE_RULES, PROBE_RAY_RULES, PROBE_TRACE_RULES, PROBE_MEMORY_RULES, PROBE_FILTER_RULES, GATHER_RULES, GATHER_HISTORY_RULES]) {
       expect(r.text("glsl").length).toBeGreaterThan(0);
       expect(r.text("wgsl").length).toBeGreaterThan(0);
     }

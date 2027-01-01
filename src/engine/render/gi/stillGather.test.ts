@@ -1,0 +1,332 @@
+// K114: a still room's diffuse, simulated with the kernels' own rules (the KSL run as JavaScript): the screen probes of a
+// wall under a ceiling with a small bright panel in it, traced, remembered, filtered and gathered frame after frame as
+// `probeTrace.ts`, `probeFilter.ts`, `gather.ts` and `gatherHistory.ts` do, over a light known in closed form. The picture
+// must stand still at the light's true value, a surface just uncovered must not be dark, and a light that goes out must
+// be gone. (The kernels' texts themselves run in `native/render/crates/render-shader/tests/kernels_gi.rs`.)
+import { describe, expect, it } from "vitest";
+import { shaderSource } from "../shaderSource/shaderSource";
+import { GATHER_RULES } from "./gather";
+import { GATHER_HISTORY_RULES, GI_HISTORY_FRAMES, GI_WORLD_PROBE_SAMPLE } from "./gatherHistory";
+import { octBorderSource, octDecode, octTexelDirection, octTexelSolidAngle } from "./octahedral";
+import { PROBE_FILTER_RULES } from "./probeFilter";
+import { PROBE_MEMORY_RULES } from "./probeMemory";
+import { GI_RAY_GUIDE, PROBE_RAY_RULES } from "./probeRayMath";
+import { SCREEN_PROBE_RULES } from "./screenProbes";
+import { GI_WORLD_RULES } from "./worldRules";
+
+const rules = shaderSource(GI_WORLD_RULES, SCREEN_PROBE_RULES, PROBE_RAY_RULES, PROBE_MEMORY_RULES, PROBE_FILTER_RULES, GATHER_RULES, GATHER_HISTORY_RULES).js();
+const f = <T extends (...a: never[]) => unknown>(name: string) => rules.fn(name) as unknown as T;
+const hash = f<(x: number) => number>("giHash");
+const probeJitter = f<(cell: number, frame: number, pixels: number) => number[]>("giProbeJitter");
+const gatherJitter = f<(pixel: number, frame: number, pixels: number) => number[]>("giGatherJitter");
+const planeWeight = f<(p: number[], n: number[], q: number[], depth: number) => number>("giPlaneWeight");
+const importance = f<(cosine: number, luminance: number, solidAngle: number) => number>("giRayImportance");
+const facing = f<(cosine: number) => boolean>("giRayFacing");
+const pdf = f<(importance: number, sum: number, facing: boolean, count: number, guide: number) => number>("giRayPdf");
+const stratum = f<(r: number, n: number, u: number) => number>("giRayStratum");
+const guideLuminance = f<(own: number, around: number) => number>("giGuideLuminance");
+const texelMemory = f<(rays: number, change: number, borrowed: boolean) => number>("giTexelMemory");
+const texelShare = f<(memory: number, rays: number) => number>("giTexelShare");
+const dither = f<(c: number[], u: number) => number[]>("giDitherRadiance");
+const pack = f<(c: number[]) => number>("giPackRadiance");
+const unpack = f<(w: number) => number[]>("giUnpackRadiance");
+const knownShare = f<(rays: number) => number>("giKnownShare");
+const sumShare = f<(change: number) => number>("giSumShare");
+const lightChange = f<(now: number, memory: number, squares: number[], probes: number, smoothed: boolean) => number>("giLightChange");
+const angleWeight = f<(cos: number) => number>("giFilterAngleWeight");
+const ownWeight = f<(facing: boolean) => number>("giFilterOwnWeight");
+const historyFrames = f<(frames: number, max: number, change: number) => number>("giHistoryFrames");
+const historyWeight = f<(frames: number, max: number, counts: number) => number>("giHistoryWeight");
+
+type V = readonly [number, number, number];
+const dot = (a: readonly number[], b: readonly number[]) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
+
+// The octahedral map's 64 texels: directions, solid angles, and the nine texels about each (itself among them).
+const N = 8;
+const TEXELS = Array.from({ length: N * N }, (_, t) => {
+  const x = t % N, y = Math.floor(t / N);
+  const around = Array.from({ length: 9 }, (_, k) => {
+    const [i, j] = octBorderSource(x + (k % 3), y + Math.floor(k / 3), N, [0, 0]);
+    return i - 1 + (j - 1) * N;
+  });
+  return { d: [...octTexelDirection(x, y, N, [0, 0, 0])] as unknown as V, solidAngle: octTexelSolidAngle(x, y, N), around };
+});
+
+// gi3d's back wall (z = 5, facing the room) seen from 9.4 m: a pixel is 13.6 mm of it. The panel hangs 0.1 m under the
+// ceiling at 3.5 m, 1.3 m off the wall and more; what else a ray meets is the room's walls, one dim light.
+const WALL_NORMAL: V = [0, 0, -1];
+const DEPTH = 9.4;
+const PIXEL = 0.0136;
+const TOP = 3.4;
+const PANEL = { y: 3.4, x: [-0.3, 1.1], z: [2.7, 3.7], light: 12 } as const;
+const ROOM = 0.2;
+const onWall = (px: number, py: number): V => [-0.9 + px * PIXEL, TOP - 0.05 - py * PIXEL, 5];
+
+/** Where a ray from the wall ends, and whether that is on the panel. */
+function leaves(o: V, d: V): { distance: number; panel: boolean } {
+  if (d[2] >= 0) return { distance: 0.01, panel: false };
+  const t = d[1] > 1e-6 ? (PANEL.y - o[1]) / d[1] : -1;
+  const x = o[0] + d[0] * t, z = o[2] + d[2] * t;
+  if (t > 0 && x > PANEL.x[0] && x < PANEL.x[1] && z > PANEL.z[0] && z < PANEL.z[1]) return { distance: t, panel: true };
+  const far = Math.min(-10 / d[2], d[1] > 0 ? Math.max(3.5 - o[1], 0.01) / d[1] : -o[1] / Math.min(d[1], -1e-6), 100);
+  return { distance: Math.max(far, 0.01), panel: false };
+}
+
+/** Each texel's mean light seen from p, the panel at a share of its light: what no number of rays could better. */
+function everyDirection(p: V, panel: number): { light: number; distance: number }[] {
+  const steps = 8;
+  return TEXELS.map((_, t) => {
+    let light = 0, distance = 1e4;
+    for (let k = 0; k < steps * steps; k++) {
+      const u = (t % N) + ((k % steps) + 0.5) / steps, v = Math.floor(t / N) + (Math.floor(k / steps) + 0.5) / steps;
+      const d = [...octDecode((u / N) * 2 - 1, (v / N) * 2 - 1, [0, 0, 0])] as unknown as V;
+      const hit = leaves(p, d);
+      light += hit.panel ? PANEL.light * panel : ROOM;
+      distance = Math.min(distance, hit.distance);
+    }
+    return { light: light / (steps * steps), distance };
+  });
+}
+
+interface Probe {
+  p: V;
+  /** Packed radiance (one grey light), the rays its mean holds, the last hit's distance; the filtered light. */
+  raw: number[]; rays: number[]; distance: number[]; filtered: number[];
+  now: number; memory: number; smoothNow: number; smoothMemory: number;
+  change: number; known: number; light: number;
+}
+
+/** The wall's probes and some of its pixels, over frames. */
+class Wall {
+  static readonly CELLS: readonly [number, number] = [7, 4];
+  probes: (Probe | null)[] = [];
+  readonly pixels: { px: number; py: number; light: number; frames: number; shown: number }[] = [];
+  frame = 0;
+  panel = 1;
+  /** Whether the probe of a cell lands on this wall this frame, not on something in front of it. */
+  onSurface: (cell: number, frame: number) => boolean = () => true;
+
+  /** rays: a probe's rays a frame, or every direction's exact light (what the passes come to without noise). */
+  constructor(private readonly rays: number | "every") {
+    for (let py = 22; py < 44; py += 5) for (let px = 26; px < 88; px += 5) this.pixels.push({ px, py, light: 0, frames: 0, shown: 0 });
+  }
+
+  private trace(cell: number, frame: number, last: (Probe | null)[]): Probe {
+    const [cx, cy] = Wall.CELLS;
+    const [jx, jy] = probeJitter(cell, frame, 16) as [number, number];
+    const p = onWall((cell % cx) * 16 + jx, Math.floor(cell / cx) * 16 + jy);
+    // giReprojectProbe: the cell's own, else the nearest around.
+    let from = last[cell] ?? null, borrowed = false;
+    if (!from) {
+      let best = Infinity;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+        const x = (cell % cx) + i, y = Math.floor(cell / cx) + j, other = x >= 0 && y >= 0 && x < cx && y < cy ? last[x + y * cx] : null;
+        if (!other) continue;
+        const off = other.p.map((v, a) => v - p[a]!), d2 = dot(off, off);
+        if (d2 < best) (best = d2), (from = other), (borrowed = true);
+      }
+    }
+    // Without a memory the world probes stand in: here, their light is the room's, without the panel.
+    const glow = TEXELS.map((_, t) => (from ? from.filtered[t]! : ROOM));
+    const chances = TEXELS.map((t) => importance(dot(t.d, WALL_NORMAL), 1, t.solidAngle));
+    const wanted = TEXELS.map((t, k) => chances[k]! * guideLuminance(glow[k]!, Math.max(...t.around.map((a) => glow[a]!))));
+    const sum = wanted.reduce((a, b) => a + b, 0), faces = TEXELS.map((t) => facing(dot(t.d, WALL_NORMAL)));
+    const count = faces.filter(Boolean).length;
+    let running = 0;
+    const cdf = wanted.map((w, k) => (running += pdf(w, sum, faces[k]!, count, GI_RAY_GUIDE)));
+    const seed = cell * 7919 + frame * 104729;
+    const found = TEXELS.map(() => ({ light: 0, rays: 0, distance: 1e4 }));
+    const rays = this.rays === "every" ? 0 : this.rays;
+    if (!rays) everyDirection(p, this.panel).forEach((all, t) => (found[t] = { ...all, rays: 1 }));
+    for (let r = 0; r < rays; r++) {
+      const x = stratum(r, rays, hash((seed * 64 + r) >>> 0));
+      let t = cdf.findIndex((c) => x < c);
+      if (t < 0) t = faces.lastIndexOf(true);
+      const u = hash((seed + r * 3 + 1) >>> 0), v = hash((seed + r * 3 + 2) >>> 0);
+      const d = [...octDecode((((t % N) + u) / N) * 2 - 1, ((Math.floor(t / N) + v) / N) * 2 - 1, [0, 0, 0])] as unknown as V;
+      const hit = leaves(p, d);
+      found[t]!.light += hit.panel ? PANEL.light * this.panel : ROOM;
+      found[t]!.rays++;
+      found[t]!.distance = Math.min(found[t]!.distance, hit.distance);
+    }
+    const probe: Probe = { p, raw: [], rays: [], distance: [], filtered: [], now: 0, memory: 0, smoothNow: 0, smoothMemory: 0, change: 0, known: 0, light: 0 };
+    const change = from?.change ?? 0;
+    for (let t = 0; t < 64; t++) {
+      const remembered = from ? unpack(from.raw[t]!)[0]! : ROOM, held = from?.rays[t] ?? 0;
+      if (found[t]!.rays > 0) {
+        const now = found[t]!.light / found[t]!.rays, kept = held > 0 ? texelMemory(held, change, borrowed) : 0;
+        if (held > 0) (probe.now += now * chances[t]!), (probe.memory += remembered * chances[t]!);
+        const light = remembered + (now - remembered) * texelShare(kept, found[t]!.rays);
+        probe.raw.push(pack(dither([light, light, light], hash(((seed ^ 0x5bd1e995) + t) >>> 0))));
+        probe.rays.push(Math.min(Math.round(kept + found[t]!.rays), 16));
+        probe.distance.push(found[t]!.distance);
+      } else {
+        probe.raw.push(held > 0 ? from!.raw[t]! : pack([ROOM, ROOM, ROOM]));
+        probe.rays.push(borrowed ? Math.min(held, 4) : held);
+        probe.distance.push(from && held > 0 ? from.distance[t]! : 1e4);
+      }
+    }
+    const share = from ? sumShare(change) : 1;
+    probe.smoothNow = (from?.smoothNow ?? 0) * (1 - share) + probe.now * share;
+    probe.smoothMemory = (from?.smoothMemory ?? 0) * (1 - share) + probe.memory * share;
+    return probe;
+  }
+
+  private filter(cell: number): void {
+    const [cx, cy] = Wall.CELLS;
+    const probe = this.probes[cell]!;
+    const around: { other: Probe; w: number }[] = [];
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+      const x = (cell % cx) + i, y = Math.floor(cell / cx) + j, other = x >= 0 && y >= 0 && x < cx && y < cy ? this.probes[x + y * cx] : null;
+      if (other) around.push({ other, w: planeWeight([...probe.p], [...WALL_NORMAL], [...other.p], DEPTH) });
+    }
+    const pooled = (now: (q: Probe) => number, memory: (q: Probe) => number, smoothed: boolean) => {
+      let a = 0, b = 0, w1 = 0, w2 = 0;
+      const squares = [0, 0, 0];
+      for (const { other, w } of around) {
+        const x = now(other), y = memory(other);
+        if (x + y <= 0) continue;
+        (a += x * w), (b += y * w), (w1 += w), (w2 += w * w);
+        [(x - y) ** 2, (x - y) * y, y * y].forEach((v, k) => (squares[k]! += v * w));
+      }
+      return w1 > 0 ? lightChange(a / w1, b / w1, squares.map((v) => v / w1), (w1 * w1) / w2, smoothed) : 0;
+    };
+    probe.change = Math.max(pooled((q) => q.now, (q) => q.memory, false), pooled((q) => q.smoothNow, (q) => q.smoothMemory, true));
+    let told = 0, all = 0, light = 0;
+    TEXELS.forEach((texel, t) => {
+      const cosine = dot(texel.d, WALL_NORMAL), faces = facing(cosine);
+      let weight = ownWeight(faces), sum = unpack(probe.raw[t]!)[0]! * weight;
+      if (faces) for (const { other, w } of around) {
+        if (other === probe) continue;
+        const seen = other.p.map((v, a) => v + texel.d[a]! * other.distance[t]! - probe.p[a]!);
+        const ww = w * angleWeight(dot(seen, texel.d) / Math.sqrt(dot(seen, seen)));
+        (sum += unpack(other.raw[t]!)[0]! * ww), (weight += ww);
+      }
+      probe.filtered[t] = sum / weight;
+      const c = Math.max(cosine, 0) * texel.solidAngle;
+      (told += c * knownShare(probe.rays[t]!)), (all += c), (light += (probe.filtered[t]! * c) / Math.PI);
+    });
+    probe.known = told / all;
+    probe.light = light;
+  }
+
+  step(): void {
+    const [cx, cy] = Wall.CELLS;
+    const frame = this.frame++, last = this.probes;
+    this.probes = Array.from({ length: cx * cy }, (_, cell) => (this.onSurface(cell, frame) ? this.trace(cell, frame, last) : null));
+    for (let cell = 0; cell < cx * cy; cell++) if (this.probes[cell]) this.filter(cell);
+    for (const s of this.pixels) {
+      const { light, known, change } = this.gather(s.px, s.py, frame);
+      const kept = historyFrames(s.frames, GI_HISTORY_FRAMES, change), w = historyWeight(kept, GI_HISTORY_FRAMES, known);
+      s.light = s.light * w + light * (1 - w);
+      s.frames = Math.min(kept + known, GI_HISTORY_FRAMES);
+      // What TAA shows of it.
+      s.shown = this.frame === 1 ? s.light : s.shown * 0.9 + s.light * 0.1;
+    }
+  }
+
+  private gather(px: number, py: number, frame: number): { light: number; known: number; change: number } {
+    const [jx, jy] = gatherJitter(px + py * 1280, frame, 16) as [number, number];
+    const gx = (px + jx - 8) / 16, gy = (py + jy - 8) / 16, bx = Math.floor(gx), by = Math.floor(gy);
+    let light = 0, known = 0, change = 0, weight = 0;
+    for (let k = 0; k < 4; k++) {
+      const probe = this.probes[bx + (k & 1) + (by + (k >> 1)) * Wall.CELLS[0]];
+      const w = (k & 1 ? gx - bx : 1 - gx + bx) * (k >> 1 ? gy - by : 1 - gy + by);
+      if (probe) (light += probe.light * w), (known += probe.known * w), (change += probe.change * w), (weight += w);
+    }
+    if (weight <= 0) return { light: ROOM, known: GI_WORLD_PROBE_SAMPLE, change: 0 };
+    return { light: light / weight, known: Math.max(known / weight, GI_WORLD_PROBE_SAMPLE), change: change / weight };
+  }
+
+  run(frames: number, each: (frame: number) => void = () => {}): void {
+    for (let k = 0; k < frames; k++) this.step(), each(k);
+  }
+
+  get mean(): number {
+    return this.pixels.reduce((a, s) => a + s.light, 0) / this.pixels.length;
+  }
+}
+
+/** A light on the wall's paint (gi3d's, 0.686) as a level of 255 on screen. */
+const level = (light: number) => {
+  const x = Math.min(Math.max(light * 0.686, 0), 1);
+  return 255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055);
+};
+
+/** Each pixel's light, and their mean, that the passes come to without noise, over the frames the tests measure. */
+function settled(panel: number, frames: number): { at: number[]; mean: number } {
+  const wall = new Wall("every"), at = wall.pixels.map(() => 0);
+  wall.panel = panel;
+  wall.frame = WARM - 8;
+  wall.run(8);
+  wall.run(frames, () => wall.pixels.forEach((s, i) => (at[i]! += s.light / frames)));
+  return { at, mean: at.reduce((a, b) => a + b, 0) / at.length };
+}
+
+const WARM = 48;
+const FRAMES = 100;
+
+describe("a wall beside a small bright panel (K114)", () => {
+  const lit = settled(1, FRAMES);
+
+  for (const rays of [32, 64]) {
+    it(`stands still at its true light with ${rays} rays a probe`, () => {
+      const wall = new Wall(rays);
+      wall.run(WARM);
+      const seen = wall.pixels.map(() => [] as number[]);
+      let mean = 0;
+      wall.run(FRAMES, () => {
+        wall.pixels.forEach((s, i) => seen[i]!.push(level(s.shown)));
+        mean += wall.mean / FRAMES;
+      });
+      const gaps = seen.flatMap((levels) => {
+        const middle = levels.reduce((a, b) => a + b, 0) / levels.length;
+        return levels.map((v) => Math.abs(v - middle));
+      });
+      const swing = Math.max(...gaps), unrest = Math.sqrt(gaps.reduce((a, v) => a + v * v, 0) / gaps.length);
+      // On the kernels before K114 the swing's mean square root was 1.1 levels with either.
+      expect(unrest).toBeLessThan(0.85);
+      expect(swing).toBeLessThan(5);
+      expect(Math.abs(mean / lit.mean - 1)).toBeLessThan(0.03);
+    }, 60_000);
+  }
+
+  it("shows a surface just uncovered near its light, and one the probes land on only some frames without dark ones", () => {
+    const wall = new Wall(32);
+    // Something stood before the middle of the wall: no probe on it there, and no history.
+    const hidden = (cell: number) => cell % 7 === 3;
+    const inside = wall.pixels.flatMap((s, i) => (s.px >= 48 && s.px < 64 ? [{ s, light: lit.at[i]! }] : []));
+    wall.onSurface = (cell) => !hidden(cell);
+    const errors: number[] = [];
+    for (let k = 0; k < 5; k++) {
+      wall.onSurface = (cell) => !hidden(cell);
+      wall.run(k ? 6 : WARM);
+      inside.forEach(({ s }) => (s.frames = 0));
+      wall.onSurface = () => true;
+      wall.run(1, () => inside.forEach(({ s, light }) => errors.push((s.light / light - 1) ** 2)));
+    }
+    const error = Math.sqrt(errors.reduce((a, b) => a + b, 0) / errors.length);
+    // The edge of a ball before the wall: one frame in three the probe of a cell there is on the ball.
+    wall.onSurface = (cell, frame) => !hidden(cell) || hash((cell * 31 + frame * 77) >>> 0) > 0.33;
+    wall.run(WARM);
+    let darkest = Infinity;
+    wall.run(FRAMES, () => inside.forEach(({ s, light }) => (darkest = Math.min(darkest, s.light / light))));
+    expect(error).toBeLessThan(0.15);
+    expect(darkest).toBeGreaterThan(0.88);
+  }, 60_000);
+
+  it("follows the panel going out at once, and dimmed to two fifths within half a second", () => {
+    for (const [left, checks] of [[0, [[2, 0.1], [8, 0.05]]], [0.4, [[16, 0.2], [32, 0.1]]]] as const) {
+      const wall = new Wall(32), after = settled(left, 32).mean;
+      wall.run(WARM);
+      wall.panel = left;
+      let frames = 0;
+      for (const [at, most] of checks) {
+        wall.run(at - frames);
+        frames = at;
+        const share = (wall.mean - after) / (lit.mean - after);
+        expect(Math.abs(share), `the light left ${at} frames after the panel went to ${left}`).toBeLessThan(most);
+      }
+    }
+  }, 60_000);
+});

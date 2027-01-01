@@ -1,0 +1,119 @@
+/**
+ * What a screen probe remembers, and how it tells that the light changed (ADR 0784 §6; K114), in KSL: compiled into the
+ * trace, filter and gather kernels and run as JavaScript by `stillGather.test.ts`. Renderer-neutral, no Babylon.
+ * Internal: not public API.
+ *
+ * A probe has half a ray a texel. A texel that kept its last ray's light whole was that one ray's luck until the next
+ * reached it: 0 or all of a small panel, over a whole probe cell. And the guide, which reads that memory, left a texel
+ * whose rays had all missed, so the miss lasted. Four things keep a still room still:
+ * - **A texel is the running mean of its rays** (`giTexelMemory`, `giTexelShare`), of the last `GI_TEXEL_MEMORY`, a
+ *   frame counting for the rays it sent. (Lumen's surface cache keeps such a count a texel, its screen probes a history
+ *   by a fixed weight: Wright et al. 2022 p. 78, `r.Lumen.ScreenProbeGather.TemporalFilterProbes`.) The packed word's
+ *   steps are 1.1 % and 2.2 % apart, wider than what one frame moves a long mean by, so the mean is dithered into
+ *   them (`giDitherRadiance`) and does not stick.
+ * - **The guide looks around a texel** (`giGuideLuminance`): a quarter of its brightest neighbour's light, so the
+ *   directions about a lamp are always tried, whatever the last rays found.
+ * - **What a probe knows** (`giKnownShare`): the share of its light that rays have told, not the world probes that stand
+ *   in for a texel no ray reached. A pixel's history counts a frame for that much (`gatherHistory.ts`).
+ * - **A change of the light is found where the noise is known** (`giLightChange`): the light this frame's rays found
+ *   against what the same texels remembered, over the probe and its eight neighbours. How far the nine disagree is the
+ *   noise; a gap of their mean past it is a change, and shortens the texels' memory and the pixels' histories at once.
+ *   It is tested on this frame's rays (a light switched off) and on a mean over some eight frames, whose noise is a
+ *   quarter (one lamp of several, a dimmer). A probe with no neighbour on its surface is held to `GI_PROBE_NOISE`.
+ */
+import { fl, shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
+
+/** Rays a texel's running mean holds at most. */
+export const GI_TEXEL_MEMORY = 16;
+/** Rays the memory of the nearest probe counts for, where the cell's own last probe was on another surface. */
+export const GI_BORROWED_MEMORY = 4;
+/** Rays from which a texel's light counts as known. */
+const GI_KNOWN_RAYS = 8;
+/** The share of its brightest neighbour's light a texel is guided by at least. */
+const GI_GUIDE_AROUND = 0.25;
+/** This frame's share of the smoothed sums a slow change is found in. */
+const GI_CHANGE_SMOOTHING = 0.125;
+/** How far a single probe's sums lie apart by chance, as a share of its light: what a lone probe's noise is taken as. */
+const GI_PROBE_NOISE = 0.3;
+/** Standard errors of the probes' mean that are chance. */
+const GI_CHANGE_ERRORS = 1.75;
+
+export const PROBE_MEMORY_RULES: ShaderSource = shaderSource(/* KSL */ `
+CONST(KF, GI_TEXEL_MEMORY) = ${fl(GI_TEXEL_MEMORY)};
+CONST(KF, GI_BORROWED_MEMORY) = ${fl(GI_BORROWED_MEMORY)};
+CONST(KF, GI_KNOWN_RAYS) = ${fl(GI_KNOWN_RAYS)};
+CONST(KF, GI_GUIDE_AROUND) = ${fl(GI_GUIDE_AROUND)};
+CONST(KF, GI_CHANGE_SMOOTHING) = ${fl(GI_CHANGE_SMOOTHING)};
+CONST(KF, GI_PROBE_NOISE) = ${fl(GI_PROBE_NOISE)};
+CONST(KF, GI_CHANGE_ERRORS) = ${fl(GI_CHANGE_ERRORS)};
+
+// The light a texel is guided by: its own, or a share of its brightest neighbour's.
+FN(KF, giGuideLuminance, KF own, KF brightestAround) {
+  return max(own, brightestAround * GI_GUIDE_AROUND);
+}
+
+// The rays a texel's memory counts for against this frame's: none after a whole change of the light (change 1), few
+// where the memory is another probe's.
+FN(KF, giTexelMemory, KF rays, KF change, KB borrowed) {
+  VAR(KF, most) = GI_TEXEL_MEMORY;
+  if (borrowed) {
+    most = GI_BORROWED_MEMORY;
+  }
+  return min(rays, most) * (1.0 - change);
+}
+
+// This frame's share of a texel's light, for rays that reached it (at least one) over a memory worth memory rays.
+FN(KF, giTexelShare, KF memory, KF rays) {
+  return rays / (memory + rays);
+}
+
+// Radiance moved by up to half a step of its packed word (giPackRadiance: 2046 and 1022 steps over 32 stops) either
+// way, by u in [0, 1): packed, it is the nearer word more often, and right on average.
+FN(KV3, giDitherRadiance, KV3 c, KF u) {
+  VAR(KF, fine) = exp2((u - 0.5) * 0.015640274);
+  VAR(KF, coarse) = exp2((u - 0.5) * 0.031311155);
+  return KV3(c.x * fine, c.y * fine, c.z * coarse);
+}
+
+// How much of a texel's light rays have told, for the rays its mean holds.
+FN(KF, giKnownShare, KF rays) {
+  return min(rays / GI_KNOWN_RAYS, 1.0);
+}
+
+// This frame's share of the smoothed sums, after a change of the light last frame (1: they start again).
+FN(KF, giSumShare, KF change) {
+  return 1.0 - (1.0 - GI_CHANGE_SMOOTHING) * (1.0 - change);
+}
+
+// How far the light changed, 0 (within chance) to 1, from the probes around: the means over them (by weight) of the
+// light rays found now, of what the same texels remembered, and of the gap's square, the gap times the memory and the
+// memory's square; how many probes that is worth (the squared sum of the weights over the sum of their squares); and
+// whether the sums are the smoothed ones.
+FN(KF, giLightChange, KF now, KF memory, KV3 squares, KF probes, KB smoothed) {
+  if (now + memory <= 0.0) {
+    return 0.0;
+  }
+  VAR(KF, gap) = now - memory;
+  // The probes' disagreement: how far each one's gap lies from the share of its own light that the mean gap is (a lamp
+  // near some of them, going out, takes more light from those).
+  VAR(KF, part) = gap / max(memory, 1e-6);
+  VAR(KF, spread) = max(squares.x - 2.0 * part * squares.y + part * part * squares.z, 0.0);
+  VAR(KF, single) = GI_PROBE_NOISE * memory;
+  VAR(KF, least) = 0.1;
+  VAR(KF, whole) = 0.4;
+  if (smoothed) {
+    single = single * sqrt(GI_CHANGE_SMOOTHING / (2.0 - GI_CHANGE_SMOOTHING));
+    least = 0.03;
+    whole = 0.12;
+  }
+  // The probes' own spread, with one probe's worth of the expected noise beside it.
+  VAR(KF, variance) = (spread * probes + single * single) / probes;
+  VAR(KF, chance) = GI_CHANGE_ERRORS * sqrt(variance / probes);
+  VAR(KF, beyond) = max(abs(gap) - chance, 0.0);
+  if (gap < 0.0) {
+    beyond = -beyond;
+  }
+  VAR(KF, ratio) = abs(log2((memory + beyond + 1e-5) / (memory + 1e-5))) * 0.6931471805599453;
+  return clamp((ratio - least) / (whole - least), 0.0, 1.0);
+}
+`);
