@@ -184,7 +184,6 @@ interface Picked {
   push(l: Light): void;
 }
 
-/** The writer of one surface: see the file's header. */
 /** `worldSun`'s rule (`sunLight.ts`), without its allocation: the flagged directional light, else the brightest. */
 function sunOf(lights: readonly Light[]): Light | null {
   let flagged: Light | null = null, brightest: Light | null = null;
@@ -205,6 +204,7 @@ function intensityOf(l: Light, ies: number, peak: number): number {
   return unit === "legacy" ? intensity : intensity * lightIntensityScale(l.type, unit, l.width, l.height, l.areaShape);
 }
 
+/** The writer of one surface: see the file's header. */
 class LightRows implements RowWriter {
   private readonly writer = new LightWriter();
   /** The main light being worked out ({@link followMain}). */

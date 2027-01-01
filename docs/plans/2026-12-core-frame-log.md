@@ -2953,3 +2953,14 @@ their own entries above.
     to its end against the same place without the way to it. It has not run on a GPU yet.
   - The ridge of `clusters-fly` looks faceted in both renderers: its model has no normals of its own. The second shadow beside the right
     ball of `cluster-shadow` is that of a third ball, `ball-unseen`, hung out of view. The owner asked about both; both are as they should be.
+- **Tasks VP and N merged (2027-01-01).** Not yet seen on a GPU.
+  - **VP:** a terrain's grass and scattered meshes cast into the virtual shadow maps (K119), many lights' rays read them (K120), and a
+    terrain sculpted as the render origin moves gets its new shadow a frame later (K108). About 9, 18 and 37 MB more memory on Medium,
+    High and Ultra for twice the composed pages and the pairs. Its part of the page table's kinds starts with the rest (K125).
+  - **Open from VP:** a still picture with rays may go on asking for a few new pages; past 96 rows of local maps some lights have none, as
+    before; a quality change with more than 16 lights passes through a few frames of ordinary maps; dense grass may put off the kept pages.
+  - **N (R120):** a graph reads the main light's way and colour in every template, decals and shadow casters too: the host writes the two
+    into the block of the material's own values, and writes the rows again when the light moves. No shader changed.
+  - **Open from N:** a cloud's shadow is not in the colour; a caster whose shape hangs on the light does not draw kept shadow layers again;
+    no fixture has such a graph.
+  - The four colour digests are taken again: the lookup's list of composed pages is twice as long.
