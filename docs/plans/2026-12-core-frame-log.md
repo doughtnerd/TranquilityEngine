@@ -2950,7 +2950,9 @@ their own entries above.
   register. What it teaches:
   - Every capture so far had a still camera, and the fault needs pages asked for after the first seconds. The pages' checks on the laptop
     move the camera from now on (`clusters-fly`, `terrain-far`), and their pictures are looked at. `arrive.mjs` counts it: a view played
-    to its end against the same place without the way to it. It has not run on a GPU yet.
+    to its end against the same place without the way to it. Seen to fail on the build
+    before the fix and to pass after it (laptop, `7457f174b`); the flights play at 60 frames a second. A view with wind in it is not for its
+    limit: look at the `-apart` picture.
   - The ridge of `clusters-fly` looks faceted in both renderers: its model has no normals of its own. The second shadow beside the right
     ball of `cluster-shadow` is that of a third ball, `ball-unseen`, hung out of view. The owner asked about both; both are as they should be.
 - **Tasks VP and N merged (2027-01-01).** Not yet seen on a GPU.
