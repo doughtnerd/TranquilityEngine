@@ -88,6 +88,7 @@ import {
 } from "../abi";
 import type { FrameCapacities, FrameInputs } from "../CoreHost";
 import { LightWriter, lightRow, type LightRow } from "../LightWriter";
+import { mainLightOf } from "./mainLight";
 import { LightAtlasRows } from "./lightAtlasRows";
 import { lightmapsDrawn } from "./lightmapRows";
 import { listRoom } from "./listRoom";
@@ -184,8 +185,30 @@ interface Picked {
 }
 
 /** The writer of one surface: see the file's header. */
+/** `worldSun`'s rule (`sunLight.ts`), without its allocation: the flagged directional light, else the brightest. */
+function sunOf(lights: readonly Light[]): Light | null {
+  let flagged: Light | null = null, brightest: Light | null = null;
+  for (let i = 0; i < lights.length; i++) {
+    const l = lights[i]!;
+    if (l.type !== "directional" || !l.isActiveAndEnabled) continue;
+    if (!brightest || brightness(l) > brightness(brightest)) brightest = l;
+    if (l.sun && (!flagged || brightness(l) > brightness(flagged))) flagged = l;
+  }
+  return flagged ?? brightest;
+}
+
+/** The intensity a light's row has: its own in its unit's scale, an IES profile's peak `peak` for one with the profile `ies`. */
+function intensityOf(l: Light, ies: number, peak: number): number {
+  const unit = effectiveLightUnit(l.type, l.unit ?? "legacy");
+  const intensity = Math.max(0, l.intensity);
+  if (unit === "candela" && ies !== 0) return intensity * peak;
+  return unit === "legacy" ? intensity : intensity * lightIntensityScale(l.type, unit, l.width, l.height, l.areaShape);
+}
+
 class LightRows implements RowWriter {
   private readonly writer = new LightWriter();
+  /** The main light being worked out ({@link followMain}). */
+  private readonly main = new Float32Array(6);
   private readonly row: LightRow = lightRow();
   private readonly mirrored = new Map<Light, Mirrored>();
   private world: World | null = null;
@@ -246,6 +269,63 @@ class LightRows implements RowWriter {
     this.wanted = wanted;
     this.casting = suns;
     this.localViews = spots + 6 * points;
+    this.followMain(world, lights);
+  }
+
+  /**
+   * The frame's main light ({@link mainLightOf}), by the rule the core picks its first sun with (`lights.rs`): of the
+   * directional lights that light something, the World's sun where it is one of them, else the brightest.
+   */
+  private followMain(world: World, lights: readonly Light[]): void {
+    const bakedOut = this.lightsBakedOut(), sun = sunOf(lights);
+    let main: Light | null = null, best = -1;
+    for (let i = 0; i < lights.length; i++) {
+      const l = lights[i]!;
+      if (l.type !== "directional" || !l.isActiveAndEnabled || (l.cullingMask >>> 0) === 0 || (bakedOut && l.bakeMode === "baked")) continue;
+      if (l === sun) {
+        main = l;
+        break;
+      }
+      const bright = intensityOf(l, 0, 0) * (0.2126 * linear(l.color.r) + 0.7152 * linear(l.color.g) + 0.0722 * linear(l.color.b));
+      if (bright > best) {
+        best = bright;
+        main = l;
+      }
+    }
+    const record = mainLightOf(this.context.host), out = this.main;
+    if (main === null) {
+      record.take(null);
+      return;
+    }
+    const sky = main === sun ? (this.context.renderHost.contributed.sun ?? null) : null;
+    if (sky !== null) {
+      // (the row's direction is minus the sky's, which the core normalises)
+      const d = sky.direction, n = Math.sqrt(d[0]! * d[0]! + d[1]! * d[1]! + d[2]! * d[2]!) || 1, k = Math.max(0, sky.intensity);
+      out[0] = d[0]! / n;
+      out[1] = d[1]! / n;
+      out[2] = d[2]! / n;
+      out[3] = sky.color[0]! * k;
+      out[4] = sky.color[1]! * k;
+      out[5] = sky.color[2]! * k;
+    } else {
+      // Against the node's +Z; one scaled to nothing along it shines along +Z, as its row does.
+      const matrix = world.worldMatrix(main.node.entity), o = main.node.entity * 16;
+      const x = matrix[o + 8]!, y = matrix[o + 9]!, z = matrix[o + 10]!, n = Math.sqrt(x * x + y * y + z * z);
+      const pointed = n > 1e-12 && Number.isFinite(n);
+      out[0] = pointed ? -x / n : 0;
+      out[1] = pointed ? -y / n : 0;
+      out[2] = pointed ? -z / n : -1;
+      const k = intensityOf(main, 0, 0), c = main.color;
+      out[3] = linear(c.r) * k;
+      out[4] = linear(c.g) * k;
+      out[5] = linear(c.b) * k;
+    }
+    record.take(out);
+  }
+
+  /** Whether the baked lights shine in the lightmaps alone. */
+  private lightsBakedOut(): boolean {
+    return lightmapsDrawn(this.context.host) && ((this.inputs?.tierFlags ?? 0) & TIER_FLAGS.GLOBAL_ILLUMINATION) === 0;
   }
 
   prepare(capacities: FrameCapacities, settings: FrameInputs): void {
@@ -322,16 +402,9 @@ class LightRows implements RowWriter {
     const contributed = this.context.renderHost.contributed.sun ?? null;
     this.watchSun(contributed);
     // The sun: the flagged directional light, else the brightest (`worldSun`'s rule, without its allocation).
-    let sun: Light | null = null, flagged: Light | null = null, brightest: Light | null = null;
-    for (let i = 0; i < lights.length; i++) {
-      const l = lights[i]!;
-      if (l.type !== "directional" || !l.isActiveAndEnabled) continue;
-      if (!brightest || brightness(l) > brightness(brightest)) brightest = l;
-      if (l.sun && (!flagged || brightness(l) > brightness(flagged))) flagged = l;
-    }
-    sun = flagged ?? brightest;
+    const sun = sunOf(lights);
     // Read as the rows are written: the lightmaps' rows are, and every writer's `prepare` has said whether GI runs.
-    const bakedOut = lightmapsDrawn(host) && ((this.inputs?.tierFlags ?? 0) & TIER_FLAGS.GLOBAL_ILLUMINATION) === 0;
+    const bakedOut = this.lightsBakedOut();
     this.bakedOut = bakedOut;
     const picked = this.pickCascaded(lights, bakedOut);
     /** The lights given (or keeping) an entry this frame: those with rows. */
@@ -365,10 +438,7 @@ class LightRows implements RowWriter {
         if (m.handle === 0) continue; // the table is full: reserved for the next frame (`prepare`)
       }
       const matrix = space.matrix(world, e), o = e * 16;
-      const unit = effectiveLightUnit(l.type, l.unit ?? "legacy");
-      let intensity = Math.max(0, l.intensity);
-      if (unit === "candela" && ies !== 0) intensity *= peak;
-      else if (unit !== "legacy") intensity *= lightIntensityScale(l.type, unit, l.width, l.height, l.areaShape);
+      let intensity = intensityOf(l, ies, peak);
       let r = linear(c.r), g = linear(c.g), b = linear(c.b);
       row.kind = kind;
       row.flags = (active ? LIGHT_FLAGS.ENABLED : 0) | (main ? LIGHT_FLAGS.MAIN : 0) | (kind !== LIGHT_KIND_AMBIENT && !out && l.castShadows ? LIGHT_FLAGS.CASTS_SHADOWS : 0) | (kind !== LIGHT_KIND_AMBIENT && !out && l.contactShadows ? LIGHT_FLAGS.CONTACT_SHADOWS : 0) | (l.bakeMode === "baked" ? LIGHT_FLAGS.BAKED : 0) | (cascaded ? LIGHT_FLAGS.CASCADED : 0);
@@ -470,6 +540,7 @@ class LightRows implements RowWriter {
   releaseWorld(): void {
     for (const [l, m] of this.mirrored) this.drop(l, m);
     this.atlas.clear();
+    mainLightOf(this.context.host).take(null);
     this.world = null;
     this.bakedOut = false;
     this.wanted = this.casting = this.localViews = 0;

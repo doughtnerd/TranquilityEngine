@@ -148,6 +148,11 @@ export interface MaterialColumns extends MaterialSurface {
   /** The frame's features the material turns on (revision 12's `features`; task D5a): 64 bits, the low word first; zero unless set. */
   readonly features: Uint32Array;
   /**
+   * The resolver wrote the frame's main light into {@link block} (`mainLight.ts`): the writer writes the row again
+   * when that moves. Unset unless set.
+   */
+  mainLight?: boolean;
+  /**
    * The material's own values (task D5a): `MATERIAL_BLOCK_BYTES` bytes, zero unless set, whose first
    * {@link blockBytes} a resolver filled from byte 0, as `uniformLayout` lays its shader's `uniforms` out
    * (little-endian). The writer keeps them on the core's device and names them in `values`: a resolver that has no

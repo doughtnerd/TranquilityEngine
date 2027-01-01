@@ -24,6 +24,7 @@ import { MATERIAL, MATERIAL_SURFACE_TRANSPARENT, SURFACE_FLAGS } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import type { CoreHost } from "../CoreHost";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
+import { mainLightOf, type MainLight } from "./mainLight";
 import { MaterialBlocks } from "./materialBlocks";
 import { materialResolverFor, type MaterialColumns, type MaterialResolverTextures, type MaterialSource, type MaterialTextureRef } from "./materialResolvers";
 import { MATERIAL_BLOCK_BYTES } from "./uniformBlock";
@@ -59,8 +60,19 @@ export class DecalGraph implements MaterialSource {
     this.lay();
   }
 
-  /** Lays what a script changed since over the file's values; whether it changed any. Called each frame. */
+  /** The main light its block holds ({@link DecalGraphs.write}), and its version then; null: it holds none. */
+  light: MainLight | null = null;
+  lightSeen = 0;
+
+  /**
+   * Lays what a script changed since over the file's values; whether the row is to be written again, for that or for a
+   * main light that moved. Called each frame.
+   */
   changed(): boolean {
+    if (this.light !== null && this.light.version !== this.lightSeen) {
+      this.lay();
+      return true;
+    }
     if (this.material === null || this.material._version === this.version) return false;
     this.lay();
     return true;
@@ -110,6 +122,7 @@ export class DecalGraphs {
     block: new Uint8Array(this.blockNumbers.buffer),
     blockNumbers: this.blockNumbers,
     blockBytes: 0,
+    mainLight: false,
     values: new Uint32Array(4),
     textures: new Uint32Array(TEXTURE_SLOTS - OWN_FIRST),
     textureSamplers: 0,
@@ -136,6 +149,7 @@ export class DecalGraphs {
     out.shader = out.blockBytes = out.textureSamplers = out.shadingModel = 0;
     out.surfaceFlags = SURFACE_FLAGS.CORE_COMPOSES;
     out.shadingParams.fill(0);
+    out.mainLight = false;
     out.keywords.fill(0);
     out.features.fill(0);
     out.block.fill(0);
@@ -144,6 +158,8 @@ export class DecalGraphs {
     const resolver = materialResolverFor(graph);
     if (resolver === null) this.said(`none|${graph.path}`, `nothing draws shader graphs here; the decals of "${graph.path}" don't draw.`);
     else resolver.write(graph, BOX, out, this.take, host);
+    graph.light = out.mainLight ? mainLightOf(host) : null;
+    graph.lightSeen = graph.light?.version ?? 0;
     const draws = out.shader !== 0 && this.writeValues(graph);
     host.meshes.writeMaterial(handle, MATERIAL_SURFACE_TRANSPARENT, 0, 0, 0, out.uvTransform, version);
     host.meshes.writeMaterialSurface(handle, out);

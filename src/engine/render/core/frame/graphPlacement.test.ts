@@ -259,7 +259,7 @@ fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {
 function golden(c: CompiledShaderGraph): string {
   const p = placeGraph(c);
   expect(p.fault).toBeNull();
-  const head = [`//@@ model ${p.model}`, `//@@ keywords ${allKeywordDefines(c.keywords).join(" ")}`.trimEnd(), `//@@ values ${coreValueLayout(c.uniforms).bytes}`, ...p.uniforms.map((u) => `//@@ value ${u.name} ${u.type}`), ...p.refused.map((r) => `//@@ refused ${r}`)];
+  const head = [`//@@ model ${p.model}`, `//@@ keywords ${allKeywordDefines(c.keywords).join(" ")}`.trimEnd(), `//@@ values ${coreValueLayout(c.uniforms).bytes + (p.mainLight ? 32 : 0)}`, ...p.uniforms.map((u) => `//@@ value ${u.name} ${u.type}`), ...p.refused.map((r) => `//@@ refused ${r}`)];
   // A colour made linear differs in a double's last digit between versions of Node: ten decimals are more than an f32 has.
   const wgsl = `${[...head, ...p.code.flatMap((s) => [`//@@ slot ${s.slot}`, s.wgsl])].join("\n")}\n`;
   return wgsl.replace(/\b\d+\.\d{11,}\b/g, (n) => String(Number(Number(n).toFixed(10))));
@@ -287,11 +287,7 @@ describe("shader graphs in the core frame's slots", () => {
     for (const [name, make] of Object.entries(CASES)) expect(placeGraph(make()).code.map((s) => s.wgsl).join("\n").replace(/\/\/.*$/gm, ""), name).not.toMatch(/fragmentInputs|vertexInputs|vertexOutputs|finalWorld|scene\.|uMyco|varying|mycoL2D/);
   });
 
-  it("refuses what it cannot draw by name: the main light in vertex code, a vertex stage's colour, Babylon's names, too much of its own", () => {
-    const lit = "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).emission = uniforms.uMycoMainLightColor;\n}\n";
-    expect(placeGraph(asset(lit)).fault).toBeNull();
-    const swayed = placeGraph(asset(`${lit}fn vertexOffset(v: MycoVertex) -> vec3f {\n  return uniforms.uMycoMainLightDir;\n}`));
-    expect(swayed.fault).toMatch(/^its vertex code reads "uniforms\.uMycoMainLightDir", which only the surface's code has$/);
+  it("refuses what it cannot draw by name: a vertex stage's colour, Babylon's names, too much of its own", () => {
     const tinted = compile(graph("lit", {}, [node("c", "particleColor")], [["c.rgb", "output.vertexOffset"]]));
     expect(tinted.problems.join()).toMatch(/Vertex colour.*the render core's frame yet/);
 
@@ -318,9 +314,29 @@ describe("shader graphs in the core frame's slots", () => {
     // a graph of another target lays all of itself: no opacity and no occlusion of its own, and nothing of a decal's in another template
     expect(only(placeGraph(CASES.lit()))).toBe("decal_has_normal = 1.0;\n");
     expect(only(placeGraph(CASES.unlit()))).toBe("");
-    // light it gives off, and light it reads
+    // light it gives off, and light it reads (ruling R120: the main light is a decal's too)
     expect(decal([["map.rgb", "output.emission"]]).refused).toEqual([expect.stringMatching(/Emission and Emission Opacity .*F23/)]);
-    expect(decal([["light.out", "output.metalness"]], [node("light", "mainLightColor")]).refused).toEqual([expect.stringMatching(/^the main light in a decal/)]);
+    const read = decal([["light.out", "output.metalness"]], [node("light", "mainLightColor")]);
+    expect(read.refused).toEqual([]);
+    expect(read.uniforms.slice(-2).map((u) => u.name)).toEqual(["mycoMainLightWay", "mycoMainLightShine"]);
+  });
+
+  it("reads the main light from the material's block in both stages, and asks for its values only where the code does (R120)", () => {
+    const lit = "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).emission = uniforms.uMycoMainLightColor;\n}\n";
+    const swayed = placeGraph(asset(`${lit}fn vertexOffset(v: MycoVertex) -> vec3f {\n  return uniforms.uMycoMainLightDir;\n}`));
+    expect(swayed.fault).toBeNull();
+    const text = swayed.code.map((s) => s.wgsl).join("\n");
+    expect(text).toContain("return plugin.myco_graph.mycoMainLightWay;");
+    expect(text).toContain("(*out).emission = mycoMainLightRadiance();");
+    expect(text).toContain("return mycoMainLightToward();");
+    expect(text).not.toMatch(/lighting\.|TEMPLATE_COLOUR/);
+    expect([swayed.mainLight, swayed.uniforms.map((u) => u.name)]).toEqual([true, ["Gain", "Tint", "Sway", "Tile", "mycoMainLightWay", "mycoMainLightShine"]]);
+    const plain = placeGraph(CASES.lit());
+    expect(plain.mainLight).toBe(false);
+    expect(plain.uniforms.map((u) => u.name)).not.toContain("mycoMainLightWay");
+    // the two values count against the block's bytes: 62 vector4 and the light's 32 fill it
+    const wide = (length: number) => asset("fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).emission = uniforms.uMycoMainLightColor;\n}", { properties: Array.from({ length }, (_, i) => ({ name: `V${i}`, type: "vector4", value: [0, 0, 0, 0] })) });
+    expect([placeGraph(wide(62)).fault, placeGraph(wide(63)).fault]).toEqual([null, expect.stringMatching(/take 1040 bytes; .* has 1024/)]);
   });
 
   const surfaceOf = (line: string): string => `fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  ${line}\n}`;

@@ -11,11 +11,14 @@ import { SHADER_GRAPH_TARGETS } from "../../../scene/shaderGraph";
 import { SHADING_MODELS, type SlotContribution } from "../../feature/slots";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
+import { Light } from "../../components";
+import { Color, Quaternion } from "../../../core/math";
 import { MATERIAL, MATERIAL_FLAGS, MATERIAL_SAMPLER, MATERIAL_SURFACE_CUTOUT, MATERIAL_SURFACE_OPAQUE, MATERIAL_SURFACE_TRANSPARENT, STATUS_OK, SURFACE_FLAGS } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import { HostBuffers } from "../HostBuffers";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
+import { lightRows } from "./lightRows";
 import { registerMaterialFeatures, type MaterialTextureRef, type PluginColumns } from "./materialResolvers";
 import { materialRowsWith, materialRunsOf, type MaterialRowState } from "./materialRows";
 import { FIRST_SHADER_ID, shaderRegistry } from "./shaderRegistry";
@@ -466,6 +469,49 @@ describe("shader graphs on the core frame", () => {
     expect(warnings("s/no.shader.json")).toEqual([
       `[myco] s/no.shader.json: its WGSL reads "mesh.world" at s/no.shader.json (line 2 of its WGSL), which is a name of the Babylon renderer's shaders; "scene.ambient" at s/no.shader.json (line 3 of its WGSL), which is a name of the Babylon renderer's shaders. Its materials draw the default surface, its decals nothing.`,
     ]);
+  });
+
+  it("writes the main light into the block of a material that reads it, again when it moves, and the default sun with none (R120)", async () => {
+    removers.push(registerRowWriter(() => lightRows));
+    const wgsl = "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).emission = uniforms.uMycoMainLightColor * uniforms.Gain * uniforms.uMycoMainLightDir;\n}";
+    const { frames, rows } = await project({ "s/sun.shader.json": { format: "myco.shader@1", target: "lit", properties: [{ name: "Gain", type: "float", value: 3 }], wgsl: { code: wgsl } } }, ["s/sun.shader.json"]);
+    const slot = rows[0]!, values = watchValues();
+    // Gain, then the two vec3f, each on 16 bytes. No directional light: the way to the default sun, (4, 10, -6) over
+    // its length sqrt(152), and white.
+    const none = [3, 0, 0, 0, 0.324, 0.811, -0.487, 0, 1, 1, 1, 0];
+    frames(2);
+    expect(row(slot).values.bytes).toBe(48);
+    slot.r.setMaterialProperty("Gain", 2);
+    frames(2);
+    expect(values.floats(slot)).toEqual([2, ...none.slice(1)]);
+    // One light that shines straight down, pure red at 2: the way to it is up.
+    const node = GameObject.create("sun");
+    node.transform!.rotation = Quaternion.fromEuler(Math.PI / 2, 0, 0);
+    const sun = node.addBehavior(Light as never, { type: "directional", intensity: 2, color: new Color(1, 0, 0, 1) } as never) as unknown as Light;
+    frames(2);
+    expect(values.floats(slot).map((x) => x + 0)).toEqual([2, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 0]);
+    // and it writes nothing while nothing moves
+    const written = values.writes();
+    frames(3);
+    expect(values.writes()).toBe(written);
+    sun.intensity = 4;
+    frames(2);
+    expect(values.floats(slot).slice(8, 11)).toEqual([4, 0, 0]);
+    sun.enabled = false;
+    frames(2);
+    expect(values.floats(slot)).toEqual([2, ...none.slice(1)]);
+    // Which light: the World's sun over a brighter one, and neither where it lights no layer.
+    sun.enabled = true;
+    sun.sun = true;
+    const other = GameObject.create("other").addBehavior(Light as never, { type: "directional", intensity: 9, color: new Color(0, 0, 1, 1) } as never) as unknown as Light;
+    frames(2);
+    expect(values.floats(slot).slice(8, 11)).toEqual([4, 0, 0]);
+    sun.cullingMask = 0;
+    frames(2);
+    expect(values.floats(slot).slice(8, 11)).toEqual([0, 0, 9]);
+    other.cullingMask = 0;
+    frames(2);
+    expect(values.floats(slot)).toEqual([2, ...none.slice(1)]);
   });
 
   it("writes every block again on the next device, and takes a block back when nobody draws with it", async () => {
