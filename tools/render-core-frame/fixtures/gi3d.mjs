@@ -1,7 +1,8 @@
 // The reference harness's global illumination fixture (task H8, milestone CM4; task D8c's oracle): a closed box room with
 // a red wall and a green one, 30 small lights that wash those two walls alone, and one glowing panel, which lights
 // nothing without global illumination. The middle of the room has bounced light and the panel's, and little else. The
-// harness's sets switch global illumination off; the camera's script (scripts/KeepGlobalIllumination.ts, the one file
+// Environment gives no light (a black map) and has an intensity of 1, which Babylon multiplies global illumination by
+// (register K90) and the core does not. The harness's sets switch global illumination off; the camera's script (scripts/KeepGlobalIllumination.ts, the one file
 // here written by hand beside the README) switches it on again.
 //
 // Every other file under fixtures/gi3d/ is this script's:
@@ -9,7 +10,7 @@
 // writes them, `--check` compares them and exits 1 on a difference; gi3d.test.mjs gathers one bounce by ray.
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CAMERA, cameraNode, command, differencesOf, filesOf, lightNode, meshNode, noEnvironment, outOfFrame, projectFile, r3, readScene, tier } from "./lighting.mjs";
+import { CAMERA, cameraNode, command, darkEnvironment, darkMap, differencesOf, filesOf, lightNode, meshNode, outOfFrame, projectFile, r3, readScene, tier } from "./lighting.mjs";
 
 export const FIXTURE_DIR = fileURLToPath(new URL("gi3d/", import.meta.url));
 
@@ -57,7 +58,7 @@ const project = () => {
   return p;
 };
 
-export const files = () => filesOf({ project: project(), nodes: [camera(), noEnvironment(), ...lights(), ...things()], materials });
+export const files = () => filesOf({ project: project(), nodes: [camera(), darkEnvironment(), ...lights(), ...things()], materials, more: darkMap() });
 
 export const layoutProblems = () => outOfFrame(readScene(files()), ["panel", "tall-block", "mirror-ball"], undefined, INSIDE);
 

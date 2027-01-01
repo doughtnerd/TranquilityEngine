@@ -23,7 +23,7 @@ frames. Read each change beside its floor, never against the colour set's tolera
 How much the settled picture flickers, which no two captures show (register K114):
 
 ```sh
-node tools/render-core-frame/flicker.mjs --build test-results/gi3d-export --tier GIGather --gi high --reflections high --environment 1 --turn 20 --region ball=740,320,862,436 --region wall-top=418,185,862,215
+node tools/render-core-frame/flicker.mjs --build test-results/gi3d-export --tier GIGather --gi high --reflections high --turn 20 --region ball=740,320,862,436 --region wall-top=418,185,862,215
 ```
 
 | Tier | What it has |
@@ -44,7 +44,8 @@ of one side differ, give the run more `--warm` frames before anything else.
 | `tall-block`, `low-block` | shadows in the panel's light |
 | `mirror-ball` | traced reflections; black on the tier `GI`, as there is no other light to mirror |
 
-No Environment light, no shadow maps. The lights cast none, so on the tier `GI` their direct light passes the blocks.
+The Environment is a black map at intensity 1: it gives no light, and Babylon, which multiplies global illumination by that
+intensity (register K90), shows what there is; at 0 its side had none. No shadow maps. The lights cast none, so on the tier `GI` their direct light passes the blocks.
 
 ## What the tests prove
 
