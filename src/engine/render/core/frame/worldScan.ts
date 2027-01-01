@@ -39,7 +39,6 @@ export const SCAN_EVERY = 30;
 
 /** Every key the scan can say: when all are said, it stops. */
 const KEYS = [
-  "manyLights",
   "fogGraphs",
   "probeVolumeBakes",
   "lensFlares",
@@ -128,8 +127,6 @@ export class WorldScan {
       const light = lights[i]!;
       if (!light.isActiveAndEnabled) continue;
       const type = light.type;
-      // The core lights with every one of them (`passes/lighting/lights.rs`), without the pass that samples them.
-      if ((type === "point" || type === "spot") && tier.manyLights !== "off") this.say("manyLights");
     }
   }
 

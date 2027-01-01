@@ -301,7 +301,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
           light("lamp", { type: "spot", castShadows: true });
           light("bulb", { type: "point", castShadows: true });
           // the lights themselves have their own rows
-          expect(scanOnce().saidKeys().filter((key) => key !== "localLights" && key !== "manyLights")).toEqual([]);
+          expect(scanOnce().saidKeys().filter((key) => key !== "localLights")).toEqual([]);
         } finally {
           Graphics.virtualShadows = true;
         }

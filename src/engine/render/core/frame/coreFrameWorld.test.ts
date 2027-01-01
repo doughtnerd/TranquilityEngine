@@ -142,7 +142,7 @@ const EVERYTHING_HELD = [
   // (a terrain and its details are drawn: task D17a, parts 1 and 2)
   "water",
   // The World's scan (a sun's shadows are drawn: task D7'; a lamp's: task D9s; an area light: task D9b).
-  "manyLights",
+  // (many lights are sampled: task D8c2)
   "fogGraphs",
   "probeVolumeBakes",
   // (a planar mirror is drawn: task D13c)
