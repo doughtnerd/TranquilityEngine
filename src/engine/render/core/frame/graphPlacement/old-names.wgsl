@@ -1,6 +1,6 @@
 //@@ model default
 //@@ keywords KW_FROST
-//@@ values 64
+//@@ values 96
 //@@ value Gain f32
 //@@ value Tint vec4f
 //@@ value Sway vec3f

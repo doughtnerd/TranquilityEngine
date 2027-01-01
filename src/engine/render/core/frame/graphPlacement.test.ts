@@ -259,7 +259,7 @@ fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {
 function golden(c: CompiledShaderGraph): string {
   const p = placeGraph(c);
   expect(p.fault).toBeNull();
-  const head = [`//@@ model ${p.model}`, `//@@ keywords ${allKeywordDefines(c.keywords).join(" ")}`.trimEnd(), `//@@ values ${coreValueLayout(c.uniforms).bytes}`, ...p.uniforms.map((u) => `//@@ value ${u.name} ${u.type}`), ...p.refused.map((r) => `//@@ refused ${r}`)];
+  const head = [`//@@ model ${p.model}`, `//@@ keywords ${allKeywordDefines(c.keywords).join(" ")}`.trimEnd(), `//@@ values ${coreValueLayout(c.uniforms).bytes + (p.mainLight ? 32 : 0)}`, ...p.uniforms.map((u) => `//@@ value ${u.name} ${u.type}`), ...p.refused.map((r) => `//@@ refused ${r}`)];
   // A colour made linear differs in a double's last digit between versions of Node: ten decimals are more than an f32 has.
   const wgsl = `${[...head, ...p.code.flatMap((s) => [`//@@ slot ${s.slot}`, s.wgsl])].join("\n")}\n`;
   return wgsl.replace(/\b\d+\.\d{11,}\b/g, (n) => String(Number(Number(n).toFixed(10))));

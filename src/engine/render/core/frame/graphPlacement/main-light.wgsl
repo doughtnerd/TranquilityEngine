@@ -1,6 +1,6 @@
 //@@ model default
 //@@ keywords
-//@@ values 0
+//@@ values 32
 //@@ value mycoMainLightWay vec3f
 //@@ value mycoMainLightShine vec3f
 //@@ slot vertex.definitions
