@@ -2968,5 +2968,6 @@ their own entries above.
   - The four colour digests are taken again: the lookup's list of composed pages is twice as long.
 - **The laptop at `c1468cdec` (2027-01-01, the owner watching).** `terrain-grass` (new view): every clump of the right half casts a shadow and
   it sways, 60 frames a second, no line about details any more. `many-lights` (new view: 48 of 64 lights go out and come back, virtual shadows
-  on): the room holds still and shadows come back, but K129, K130 and K131, in both frames, so in the shared kernels. `cluster-shadow` as it was.
+  on): the room holds still and shadows come back, but K129, K130 and K131, in both frames, so in the shared kernels. `cluster-shadow` as it was. The
+  owner: the grass and the sliding ball looked great.
   Before that, seven clips at `7457f174b`: light through the flat balls' shadows (K126), the mirror ball's smear (K128).
