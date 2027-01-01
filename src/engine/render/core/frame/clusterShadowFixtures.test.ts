@@ -75,6 +75,7 @@ async function start(fixture: string, tier: string, files: ReadonlyMap<string, u
   Material._resetShared();
   const engine = await Engine.create({ headless: true, project: served.project, assets });
   Graphics.quality = tier;
+  Graphics.virtualShadows = false; // the cascades and the local maps, whose draws are counted here
   expect(Graphics.tier.name).toBe(tier);
   let host!: CoreHost;
   const off = registerRowWriter(() => (context): RowWriter => {

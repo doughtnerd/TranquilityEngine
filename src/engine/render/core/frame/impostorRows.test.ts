@@ -17,7 +17,7 @@ import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MATERIAL, MATERIAL_FLAGS,
 import type { CoreDraw } from "../DrawLog";
 import { HostBuffers } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
-import { CASTER, CoreReach, EVERY, image, quad, renderer } from "./coreReach.testSupport";
+import { CASTER, CoreReach, everyOf, image, quad, renderer } from "./coreReach.testSupport";
 
 /** Models of the test's own, by reference: what the import pipeline would have made. */
 const injected = vi.hoisted(() => new Map<string, readonly unknown[]>());
@@ -169,7 +169,7 @@ describe("a model's impostor level, drawn by the core", () => {
       expect(shapes(r.drawn(pass)), pass).toEqual(["6"]);
       expect(r.pipelines(pass), pass).toHaveLength(1);
     }
-    expect(r.reached()).toEqual(EVERY);
+    expect(r.reached()).toEqual(everyOf("High"));
     for (const pass of CASTERS) {
       expect(counts(r.drawn(pass)), pass).toEqual([3]);
       expect(r.drewWith(pass, CASTER.FADE), pass).toBe(false);
@@ -196,7 +196,7 @@ describe("a model's impostor level, drawn by the core", () => {
       expect(part.level).toEqual([part.level[0], ...new Array(LEVELS - 1).fill(part.level[1])]);
       expect(part.caster).toEqual(part.level);
     }
-    for (const pass of EVERY) expect(counts(r.drawn(pass)), pass).toEqual([pass === "geometry" || pass === "colour" ? 0 : 3]);
+    for (const pass of everyOf("High")) expect(counts(r.drawn(pass)), pass).toEqual([pass === "geometry" || pass === "colour" ? 0 : 3]);
     const d = r.host.diagnostics();
     expect([d.errorsReported, d.hostRefusals, d.dispatchesRefused]).toEqual([0, 0, 0]);
     expect(vi.mocked(console.warn).mock.calls.filter((call) => String(call[0]).includes(NORMAL))).toHaveLength(1);

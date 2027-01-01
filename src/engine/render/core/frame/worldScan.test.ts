@@ -289,14 +289,15 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     });
 
     describe("lights the core lights differently", () => {
-      it("says nothing of a sun that casts shadows on a tier with shadows (its cascades are drawn, task D7'), nor of a lamp's shadows (task D9s)", () => {
+      it("says nothing of a sun that casts shadows on a tier with shadows (its cascades are drawn, task D7'), nor of a lamp's shadows (task D9s), nor of virtual shadow maps (task D8b‴)", () => {
         Graphics._apply("High");
-        Graphics.virtualShadows = false; // the cascades, not the virtual maps (their own row)
         try {
           expect(Graphics.tier.shadows).not.toBe("off");
           light("sun", { type: "directional", castShadows: true });
-          const warnings = scanOnce();
-          expect(warnings.saidKeys()).toEqual([]);
+          for (const virtual of [false, true]) {
+            Graphics.virtualShadows = virtual;
+            expect(scanOnce().saidKeys()).toEqual([]);
+          }
           light("lamp", { type: "spot", castShadows: true });
           light("bulb", { type: "point", castShadows: true });
           // the lights themselves have their own rows

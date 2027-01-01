@@ -15,7 +15,7 @@ import { LODGroup } from "../../meshRenderer";
 import { STATIC_ROW, STATIC_ROW_FLAGS, staticBlockRoute, type StaticBlockCell } from "../../staticBlocks";
 import { BATCH, BATCH_FLAGS, CROWD_ARCHETYPE, CROWD_ARCHETYPE_FLAGS, MATERIAL, SURFACE_FLAGS } from "../abi";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
-import { CASTER, CoreReach, EVERY, image, material, quad, renderer, SCENE, VIEWS, waves } from "./coreReach.testSupport";
+import { BOTH_WAYS, CASTER, castersOf, CoreReach, everyOf, image, material, quad, renderer, SCENE, VIEWS, waves } from "./coreReach.testSupport";
 
 /** Models of the test's own, by reference: what the import pipeline would have made. */
 const injected = vi.hoisted(() => new Map<string, readonly unknown[]>());
@@ -30,7 +30,6 @@ afterEach(() => {
   reach.now = null;
   injected.clear();
 });
-const CASTERS = ["sun", "spot", "point"] as const;
 
 async function files(): Promise<Record<string, unknown>> {
   const png = await image();
@@ -45,7 +44,7 @@ async function files(): Promise<Record<string, unknown>> {
 }
 
 describe("a static block's rows, in every pass that draws them, refused nothing", () => {
-  for (const tier of ["High", "Plain"]) {
+  for (const tier of ["High", "Plain", "Paged"]) {
     for (const [mesh, own] of [["opaque.gltf", ""], ["leaf.gltf", ""], ["leaf.gltf", "graph.material.json"]] as const) {
       it(`${mesh}${own === "" ? "" : ` with ${own}`} (${tier})`, async () => {
         const r = (reach.now = new CoreReach());
@@ -69,23 +68,23 @@ describe("a static block's rows, in every pass that draws them, refused nothing"
           route.blocks.show(cell, 1);
         });
         expect(r.refused()).toEqual([]);
-        expect(r.reached()).toEqual(EVERY);
+        expect(r.reached()).toEqual(everyOf(tier));
       });
     }
   }
 });
 
 describe("an HLOD proxy, whole and fading each way, in every pass that draws it, refused nothing", () => {
-  for (const mesh of ["opaque.gltf", "leaf.gltf"]) {
+  for (const tier of BOTH_WAYS) for (const mesh of ["opaque.gltf", "leaf.gltf"]) {
     for (const normalSpace of ["tangent", "object"] as const) {
-      it(`${mesh}, its normals in ${normalSpace} space`, async () => {
+      it(`${mesh}, its normals in ${normalSpace} space (${tier})`, async () => {
         const r = (reach.now = new CoreReach());
         const show = (opacity: number, target: number): void => {
           const proxies = hlodProxiesOf(World.require());
           proxies.opacity = Float32Array.of(opacity);
           proxies.target = Uint8Array.of(target);
         };
-        await r.start("High", await files(), async () => {
+        await r.start(tier, await files(), async () => {
           await loadModel(mesh);
           const header = {
             cell: "0,0,0", layer: "hlod", origin: [0, 0.5, 0], bounds: [-0.5, 0, -0.5, 0.5, 1, 0.5], triangles: 2, sourceTriangles: 8, materials: [""], casterTexel: 0,
@@ -97,13 +96,13 @@ describe("an HLOD proxy, whole and fading each way, in every pass that draws it,
           show(1, 1);
         });
         expect(r.refused()).toEqual([]);
-        expect(r.reached()).toEqual(EVERY);
+        expect(r.reached()).toEqual(everyOf(tier));
         for (const target of [1, 0]) {
           show(0.5, target);
           await r.redraw();
           expect(r.refused()).toEqual([]);
-          expect(r.reached(), `fading ${target === 1 ? "in" : "out"}`).toEqual(EVERY);
-          for (const pass of CASTERS) expect(r.drewWith(pass, CASTER.FADE), pass).toBe(true);
+          expect(r.reached(), `fading ${target === 1 ? "in" : "out"}`).toEqual(everyOf(tier));
+          for (const pass of castersOf(tier)) expect(r.drewWith(pass, CASTER.FADE), pass).toBe(true);
         }
       });
     }
@@ -111,11 +110,11 @@ describe("an HLOD proxy, whole and fading each way, in every pass that draws it,
 });
 
 describe("a level change's crossfade, in every pass that draws it, refused nothing", () => {
-  for (const [mesh, own] of [["opaque.gltf", ""], ["leaf.gltf", ""], ["leaf.gltf", "graph.material.json"]] as const) {
-    it(`${mesh}${own === "" ? "" : ` with ${own}`}: both levels while it fades`, async () => {
+  for (const tier of BOTH_WAYS) for (const [mesh, own] of [["opaque.gltf", ""], ["leaf.gltf", ""], ["leaf.gltf", "graph.material.json"]] as const) {
+    it(`${mesh}${own === "" ? "" : ` with ${own}`}: both levels while it fades (${tier})`, async () => {
       const r = (reach.now = new CoreReach());
       let group: LODGroup | null = null;
-      await r.start("High", await files(), async () => {
+      await r.start(tier, await files(), async () => {
         await loadModel(mesh);
         const whole = meshesIfLoaded(mesh)![0]!;
         const fine = { ...whole } as ModelMesh & { lods?: unknown };
@@ -133,22 +132,22 @@ describe("a level change's crossfade, in every pass that draws it, refused nothi
         renderer("levels.glb", { material: own }, 0, node);
       });
       expect(r.refused()).toEqual([]);
-      expect(r.reached()).toEqual(EVERY);
-      const before = Object.fromEntries(EVERY.map((pass) => [pass, r.pipelines(pass)]));
+      expect(r.reached()).toEqual(everyOf(tier));
+      const before = Object.fromEntries(everyOf(tier).map((pass) => [pass, r.pipelines(pass)]));
       r.forget();
       group!.forceLevel = 1;
       await r.frames(45);
       expect(r.refused()).toEqual([]);
-      expect(r.reached()).toEqual(EVERY);
+      expect(r.reached()).toEqual(everyOf(tier));
       for (const pass of VIEWS) expect(r.pipelines(pass).filter((key) => !before[pass]!.includes(key)).length, pass).toBeGreaterThan(0);
-      for (const pass of CASTERS) expect(r.drewWith(pass, CASTER.FADE), pass).toBe(true);
+      for (const pass of castersOf(tier)) expect(r.drewWith(pass, CASTER.FADE), pass).toBe(true);
     });
   }
 });
 
-it("a cutout whose UV set turns (a model's animated texture transform), in every pass that draws it, refused nothing", async () => {
+for (const tier of BOTH_WAYS) it(`a cutout whose UV set turns (a model's animated texture transform), in every pass that draws it, refused nothing (${tier})`, async () => {
   const r = (reach.now = new CoreReach());
-  await r.start("High", await files(), async () => {
+  await r.start(tier, await files(), async () => {
     await loadModel("leaf.gltf");
     const whole = meshesIfLoaded("leaf.gltf")![0]!;
     const turned = whole.surfaces.map((surface) => ({ ...surface, animatedTextureTransform: { offset: [0, 0], scale: [1, 1], rotation: 0.5 } }));
@@ -156,8 +155,8 @@ it("a cutout whose UV set turns (a model's animated texture transform), in every
     renderer("turned.glb");
   });
   expect(r.refused()).toEqual([]);
-  expect(r.reached()).toEqual(EVERY);
-  for (const pass of CASTERS) expect(r.drewWith(pass, CASTER.CUTOUT | CASTER.TURN), pass).toBe(true);
+  expect(r.reached()).toEqual(everyOf(tier));
+  for (const pass of castersOf(tier)) expect(r.drewWith(pass, CASTER.CUTOUT | CASTER.TURN), pass).toBe(true);
 });
 
 describe("a crowd by its tiers, in every pass that draws it, refused nothing", () => {
@@ -165,7 +164,7 @@ describe("a crowd by its tiers, in every pass that draws it, refused nothing", (
   const WALKER = "models/walker.glb";
   const crowdFiles = Object.fromEntries(["", ".crowdclips", ".crowdvat", ".crowdimpostor"].map((kind) => [`${WALKER}${kind}`, `data:application/octet-stream;base64,${readFileSync(new URL(`${WALKER}${kind}`, FIXTURE)).toString("base64")}`]));
   // (hair's cutout is hashed on a tier with TAA, High, and not on Medium)
-  const cases = [["High", ""], ["Plain", ""], ["High", "a normal map in object space"], ["High", "hair, a hashed cutout"], ["Medium", "hair, a plain cutout"]] as const;
+  const cases = [["High", ""], ["Plain", ""], ["High", "a normal map in object space"], ["High", "hair, a hashed cutout"], ["Paged", ""], ["Paged", "hair, a hashed cutout"], ["Medium", "hair, a plain cutout"]] as const;
   for (const [tier, under] of cases) {
     for (const [name, agents] of [["skinned", 1], ["skinned, its coarser level", 2], ["vertex-animated", 3], ["cards", 4]] as const) {
       const mapped = under === "a normal map in object space", hair = under.startsWith("hair");
@@ -188,26 +187,26 @@ describe("a crowd by its tiers, in every pass that draws it, refused nothing", (
           crowdFramesOf(World.require()).add(crowd);
         });
         expect(r.refused()).toEqual([]);
-        expect(r.reached()).toEqual(EVERY);
+        expect(r.reached()).toEqual(everyOf(tier));
         if (hair) {
-          const hashed = tier === "High", archetypes = r.host.table(CROWD_ARCHETYPE), row = archetypes.flags.findIndex((flags) => (flags & CROWD_ARCHETYPE_FLAGS.LIVE) !== 0);
+          const hashed = tier !== "Medium", archetypes = r.host.table(CROWD_ARCHETYPE), row = archetypes.flags.findIndex((flags) => (flags & CROWD_ARCHETYPE_FLAGS.LIVE) !== 0);
           for (const pass of VIEWS) expect(r.drewWith(pass, SCENE.CUTOUT), pass).toBe(true);
-          for (const pass of CASTERS) expect(r.drewWith(pass, CASTER.CUTOUT), pass).toBe(true);
+          for (const pass of castersOf(tier)) expect(r.drewWith(pass, CASTER.CUTOUT), pass).toBe(true);
           expect(r.host.table(MATERIAL).surfaceFlags.some((flags) => (flags & SURFACE_FLAGS.HASHED_ALPHA) !== 0)).toBe(hashed);
           // The hashed bit too is past those ten, so each pass is asked by its keys: with that one bit gone from the
           // material's row every pass draws with other pipelines, whose ten bits are the same, and where it was not
           // there every pass draws with those it had. (`crowds_code.rs` says what the bit makes of each draw.)
-          const was = Object.fromEntries(EVERY.map((pass) => [pass, r.pipelines(pass)]));
+          const was = Object.fromEntries(everyOf(tier).map((pass) => [pass, r.pipelines(pass)]));
           // (the crowds' draws are made from the column anew each frame: no mark is needed)
           r.host.table(MATERIAL).surfaceFlags[archetypes.material[row]! & HANDLE_INDEX_MASK]! &= ~SURFACE_FLAGS.HASHED_ALPHA;
           await r.redraw();
           const echo = (keys: readonly number[]): number[] => keys.map((key) => key & 0x3ff).sort();
-          for (const pass of EVERY) {
+          for (const pass of everyOf(tier)) {
             const now = r.pipelines(pass);
             expect(now.some((key) => was[pass]!.includes(key)), `${pass}: as it was`).toBe(!hashed);
             expect(echo(now), pass).toEqual(echo(was[pass]!));
           }
-          expect([r.refused(), r.reached()]).toEqual([[], EVERY]);
+          expect([r.refused(), r.reached()]).toEqual([[], everyOf(tier)]);
         }
         if (!mapped) return;
         // (the pipeline's object-space bit is past the ten a draw's key repeats: the material row says the space)
@@ -219,13 +218,13 @@ describe("a crowd by its tiers, in every pass that draws it, refused nothing", (
 });
 
 describe("a lightmapped renderer, in every pass that draws it, refused nothing", () => {
-  for (const [name, mesh, direction, own] of [
+  for (const tier of BOTH_WAYS) for (const [name, mesh, direction, own] of [
     ["opaque, light alone", "opaque.gltf", false, ""],
     ["opaque, light and direction", "opaque.gltf", true, ""],
     ["a cutout with a normal map and a second UV set", "leaf.gltf", true, "leaf.material.json"],
     ["a shader graph that cuts out", "leaf.gltf", true, "graph.material.json"],
   ] as const) {
-    it(name, async () => {
+    it(`${name} (${tier})`, async () => {
       const r = (reach.now = new CoreReach());
       const png = await image();
       const place = { type: "engine.Transform", data: { position: [0, 0.5, 0] } };
@@ -242,9 +241,9 @@ describe("a lightmapped renderer, in every pass that draws it, refused nothing",
         "s.lightmaps/light-0.png": png,
         "s.lightmaps/dir-0.png": png,
       };
-      await r.start("High", project, () => {});
+      await r.start(tier, project, () => {});
       expect(r.refused()).toEqual([]);
-      expect(r.reached()).toEqual(EVERY);
+      expect(r.reached()).toEqual(everyOf(tier));
       expect(r.host.table(BATCH).flags.some((flags) => (flags & BATCH_FLAGS.LIGHTMAP) !== 0), "drawn from a lightmapped batch").toBe(true);
       if (own !== "") expect(r.drewWith("geometry", SCENE.CUTOUT)).toBe(true);
     });

@@ -46,6 +46,8 @@ for (const [name, view] of Object.entries(VIEWS)) {
 
 test("the options: a view that is not one is refused with the ones there are", () => {
   assert.equal(parseArgs(["--build", "x", "--view", "gi-still"]).frame, "core");
+  assert.equal(parseArgs(["--build", "x", "--view", "gi-still", "--watch", "3"]).watch, 3);
+  assert.throws(() => parseArgs(["--build", "x", "--view", "gi-still", "--watch", "some"]), /whole number/);
   assert.throws(() => parseArgs(["--build", "x", "--view", "nothing"]), /gi-still/);
   for (const bad of [[], ["--build", "x"], ["--view", "gi-still"], ["--build", "x", "--view", "gi-still", "--frame", "z"], ["--nothing", "1"], ["--build"]]) assert.throws(() => parseArgs(bad), Error, bad.join(" "));
 });

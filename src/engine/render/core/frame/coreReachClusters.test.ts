@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildClusterMesh } from "../../../models/clusters/index";
 import type { LodSource } from "../../../models/lod/generate";
 import { DEFAULT_SLOT, type ModelMesh } from "../../../scene/models";
-import { CoreReach, EVERY, image, material, renderer, SCENE, VIEWS, waves } from "./coreReach.testSupport";
+import { CoreReach, everyOf, image, material, renderer, SCENE, VIEWS, waves } from "./coreReach.testSupport";
 import { registerMaterialFeatures } from "./materialResolvers";
 
 const injected = vi.hoisted(() => new Map<string, readonly unknown[]>());
@@ -83,7 +83,7 @@ describe("a cluster mesh, in every pass that draws it, refused nothing", () => {
   const plugin = (owner: string, slot: "vertex.position" | "albedoBlock", wgsl: string): void => {
     removers.push(registerMaterialFeatures({ name: owner, plugin: { owner, slots: [{ slot, wgsl }] }, claims: (source) => source.kind === "surface" }));
   };
-  for (const [tier, coded] of [["High", false], ["Plain", false], ["High", true]] as const) {
+  for (const [tier, coded] of [["High", false], ["Plain", false], ["Paged", false], ["High", true], ["Paged", true]] as const) {
     for (const [name, own] of Object.entries(SURFACES)) {
       if (coded && own !== "") continue; // (the features below are a model's own surface's)
       it(`${name}${coded ? ", with a plugin's code in its surface and its vertices" : ""} (${tier})`, async () => {
@@ -108,7 +108,7 @@ describe("a cluster mesh, in every pass that draws it, refused nothing", () => {
           renderer("grid.glb", { material: own });
         });
         expect(r.refused()).toEqual([]);
-        expect(r.reached()).toEqual(EVERY);
+        expect(r.reached()).toEqual(everyOf(tier));
         // by its clusters at the end: indirect draws, and no plain draw of the grid
         r.forget();
         await r.frames(2);
@@ -118,7 +118,7 @@ describe("a cluster mesh, in every pass that draws it, refused nothing", () => {
       });
     }
   }
-  for (const tier of ["High", "Plain"]) {
+  for (const tier of ["High", "Plain", "Paged"]) {
     it(`vertex colours its surface multiplies by (${tier})`, async () => {
       const r = (reach.now = new CoreReach());
       await r.start(tier, {}, async () => {
@@ -126,7 +126,7 @@ describe("a cluster mesh, in every pass that draws it, refused nothing", () => {
         renderer("grid.glb");
       });
       expect(r.refused()).toEqual([]);
-      expect(r.reached()).toEqual(EVERY);
+      expect(r.reached()).toEqual(everyOf(tier));
       // by its clusters, and with the colours in both passes
       r.forget();
       await r.frames(2);

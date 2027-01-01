@@ -44,6 +44,7 @@ beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   tier = Graphics.quality;
   Graphics._apply("High");
+  Graphics.virtualShadows = false; // the cascades: the virtual maps have tests of their own
   Assets.clearSources();
   Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
   await Engine.create({ headless: true });

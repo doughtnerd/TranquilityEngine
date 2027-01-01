@@ -21,7 +21,7 @@ import { Camera } from "../../camera";
 import { Light } from "../../components";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
-import { PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_SHADOW_FIRST } from "../abi";
+import { PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_SHADOW_FIRST, PASS_NAME_VIRTUAL_SHADOWS } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
 import { CoreSurface } from "./CoreSurface";
@@ -29,11 +29,19 @@ import { registerRowWriter, type RowWriter } from "./hooks";
 import { shaderRegistry } from "./shaderRegistry";
 import "./parts";
 
-/** The passes that draw a kind's records; the lights' are named by their place, the order {@link CoreReach.start} makes them in. */
-export const PASSES = { geometry: PASS_NAME_GEOMETRY, colour: PASS_NAME_COLOUR, sun: PASS_NAME_SHADOW_FIRST, spot: PASS_NAME_SHADOW_FIRST + 1, point: PASS_NAME_SHADOW_FIRST + 2 } as const;
+/**
+ * The passes that draw a kind's records; the lights' are named by their place, the order {@link CoreReach.start} makes them
+ * in. `pages`: the virtual shadow maps', which take the place of the lights' own on the tier `Paged`.
+ */
+export const PASSES = { geometry: PASS_NAME_GEOMETRY, colour: PASS_NAME_COLOUR, sun: PASS_NAME_SHADOW_FIRST, spot: PASS_NAME_SHADOW_FIRST + 1, point: PASS_NAME_SHADOW_FIRST + 2, pages: PASS_NAME_VIRTUAL_SHADOWS } as const;
 export type Pass = keyof typeof PASSES;
 export const VIEWS: readonly Pass[] = ["geometry", "colour"];
-export const EVERY: readonly Pass[] = ["geometry", "colour", "sun", "spot", "point"];
+/** The passes that draw a caster on `tier`. */
+export const castersOf = (tier: string): readonly Pass[] => (tier === "Paged" ? ["pages"] : ["sun", "spot", "point"]);
+/** The engine's High by its two ways to a shadow: the lights' own maps, and the virtual maps' pages. */
+export const BOTH_WAYS = ["High", "Paged"] as const;
+/** Every pass that draws a caster seen by the camera on `tier`. */
+export const everyOf = (tier: string): readonly Pass[] => [...VIEWS, ...castersOf(tier)];
 
 /** The low bits of a scene pass's key, and of a caster's (`DrawLog.ts`: a key's variant echo). */
 export const SCENE = { CUTOUT: 1 << 2, TWO_SIDED: 1 << 3, BASE_MAP: 1 << 4, NORMAL_MAP: 1 << 5, METAL_ROUGHNESS_MAP: 1 << 6, EMISSIVE_MAP: 1 << 7, VERTEX_COLOR: 1 << 8, GREEN_DOWN: 1 << 9 } as const;
@@ -133,8 +141,9 @@ export class CoreReach {
   private leftOut = 0;
 
   /**
-   * A World on tier `tier` (a tier of the engine's, or `Plain`: High with one cascade, whose sun has a plain map;
-   * or `Shadowless`: High with no shadows) over a project of `files`: the camera, the lights
+   * A World on tier `tier` (a tier of the engine's whose lights have shadow maps of their own, no virtual ones; or `Paged`:
+   * High as the engine has it, its shadows in the virtual maps' pages; `Plain`: High with one cascade, whose sun has a
+   * plain map; or `Shadowless`: High with no shadows) over a project of `files`: the camera, the lights
    * unless `lights` is false, a first frame, then `place`'s subject.
    */
   async start(tier: string, files: Files, place: () => void | Promise<void>, lights = true): Promise<this> {
@@ -151,7 +160,7 @@ export class CoreReach {
     this.engine = await Engine.create({ headless: true });
     // (after the engine is made, which sets the project's own tiers and default)
     const high = defaults.tiers.find((t) => t.name === "High")!;
-    Graphics._configure({ ...defaults, tiers: [...defaults.tiers, { ...high, name: "Plain", shadowCascades: 1, virtualShadows: false }, { ...high, name: "Shadowless", shadows: "off", virtualShadows: false }] });
+    Graphics._configure({ ...defaults, tiers: [...defaults.tiers.map((t) => ({ ...t, virtualShadows: false })), { ...high, name: "Paged" }, { ...high, name: "Plain", shadowCascades: 1, virtualShadows: false }, { ...high, name: "Shadowless", shadows: "off", virtualShadows: false }] });
     expect(Graphics._apply(tier)).toBe(true);
     await SceneManager.load("s.scene.json");
     this.offs.push(registerRowWriter(() => (context): RowWriter => {
@@ -256,13 +265,14 @@ export class CoreReach {
 
   /** The subject's draws so far in `pass`. */
   drawn(pass: Pass): readonly CoreDraw[] {
-    const fill = (d: CoreDraw): boolean => !d.indexed && d.count === 3 && pass === "colour";
+    // (not the colour pass's background, nor the pages' clearing and composing, whose keys are of no kind's table)
+    const fill = (d: CoreDraw): boolean => (pass === "colour" && !d.indexed && d.count === 3) || (pass === "pages" && (d.pipelineKey & 0xffffff) <= 0x3ff);
     return this.seen.filter((d) => d.passName === PASSES[pass] && !fill(d));
   }
 
-  /** Which of the passes drew the subject, in {@link EVERY}'s order. */
+  /** Which of the passes drew the subject, in {@link PASSES}' order. */
   reached(): Pass[] {
-    return EVERY.filter((pass) => this.drawn(pass).length > 0);
+    return (Object.keys(PASSES) as Pass[]).filter((pass) => this.drawn(pass).length > 0);
   }
 
   /** The pipelines `pass` drew the subject with (their keys). */

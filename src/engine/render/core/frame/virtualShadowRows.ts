@@ -9,9 +9,6 @@
  *   far the sun's shadows reach too. Which light has which slot, and what is drawn again, is the core's
  *   (`render-core/src/passes/virtual_shadows/`).
  *
- * **Not registered in `parts.ts` until the pages are drawn** (task D8b3): no light reads them, and they would cost a frame
- * their time and memory for nothing.
- *
  * A steady frame allocates nothing. Imports nothing of Babylon and nothing under `render/babylon/`
  * (`src/engine/tests/coreFramePath.test.ts`).
  */
