@@ -522,8 +522,8 @@ const STILL: Kept =
 fn a_frame_of_dark_probes_moves_the_wall_by_what_they_know() {
     // The probe missed its memory and its rays the lamp: every pixel around is as dark as this one. The clamp to them
     // made that the history.
-    let [light, frames, ..] = keep(Kept { gathered: [0.1, 0.1, 0.0], ..STILL });
-    assert!(light > 0.98 && frames == 32.0, "{light} {frames}");
+    let [light, frames, ..] = keep(Kept { gathered: [0.1, 0.25, 0.0], ..STILL });
+    assert!(light > 0.99 && frames == 32.0, "{light} {frames}");
     // Probes that know all their light move it by a frame of 32.
     let [light, ..] = keep(Kept { gathered: [0.0, 1.0, 0.0], ..STILL });
     assert!((light - 31.0 / 32.0).abs() < 1e-4, "{light}");
