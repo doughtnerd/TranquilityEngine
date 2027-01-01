@@ -2920,3 +2920,21 @@ their own entries above.
   - Section 3's unit tests: 66 of 67 pass. `coreCascades.test.ts`' steady frame allocates in Babylon's host (T-g, left as it is).
   - **Playwright empties `test-results/` when it starts**, harness runs and exports with it. Give it another folder (`--output`) where those
     are to be kept: the captures of 2026-12-31 and 2027-01-01 are gone, their numbers are in this log.
+- **The laptop at `0a092e47d` (2027-01-01), the owner watching.** K117 is gone and K114 is much less; the numbers are in the register.
+  - `clusters3d` 5.4 to 5.7 levels, 17 to 18 % over 8: K78, Babylon's ridge in false shadow. The core's two captures are equal in all
+    four scenes but for 0.0005 % of `instances3d`'s pixels.
+  - `instances3d`'s stretched balls have their highlight elsewhere than Babylon's. Worked out by hand from the scene: on `orb-000` at 678, 455
+    by the inverse transpose, where the core has it; Babylon's, at 697, 487, is that of the plain matrix. The core is right (R107).
+  - The views `gi-still`, `gi-still-high`, `gi-turn` (Babylon's frame), `clusters-fly`, `cluster-shadow` and `terrain-far` played at 55 to 60
+    frames a second. What the owner saw in them is to be written here.
+- **D8c2, K83 and KT merged (2027-01-01).** Not yet seen on a GPU.
+  - **D8c2, many lights:** point, spot and area lights are sampled by a pass after Unreal's MegaLights, in up to four views; a light of its
+    table is lit by the pass or by the loop, never both, never neither. Key range 27 (first free 28), pass name 100, 10 storage buffers a
+    stage and 11 with the field; a device with 8 lights everything in the loop and says so once. A spot with a profile stays in the loop.
+  - **Joined with D8b3b:** a light of the pages has a map, so it is never marked as having none; the fog's volume of the many lights moved to
+    the binding after the pages'. What is not joined is K120.
+  - **K83:** decals by a shader graph or a shader asset. No layout change, no digest of its own.
+  - **KT:** the four kernel modules' texts ship as files beside the wasm, fetched when a pass first asks; naming all four costs 5 KB (brotli)
+    of wasm in the place of 61. A file that fails to load turns its module off until the page is loaded again. K121 was found on the merge.
+  - For the laptop: `manylights3d` on `High` and on `EveryLight` (no black pixels, no speckle, the same mean brightness;
+    `frame.sampledLights` 64), `graphdecals3d`, `decals3d` unchanged, a browser's load of the four files, the time of `colour` and `scatter`.
