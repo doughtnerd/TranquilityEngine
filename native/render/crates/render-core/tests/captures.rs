@@ -10,8 +10,8 @@ use std::cell::Cell;
 use std::collections::HashMap;
 
 use gbuffer_host::{at_x, common, errors, Host, ViewRow, Watched, PASSES, VIEWS};
-use render_abi::tables::{material_surface, mesh_vertex_layout, probe_flags, probe_kind, texture_format as fmt, texture_kind};
-use render_abi::{Pass, Probe, Status, View};
+use render_abi::tables::{material_surface, mesh_vertex_layout, probe_flags, probe_kind, texture_format as fmt, texture_kind, tier_flags};
+use render_abi::{GlobalIllumination, Pass, Probe, Status, View, WireRecord};
 use render_core::gpu::GENERATE_MIPS;
 use render_core::lights::probe::RECORD_WORDS;
 use render_device::{BindGroupEntry, BindingResource, BufferId, Device, PassCommand, TextureId};
@@ -497,6 +497,42 @@ fn a_volume_with_no_atlas_is_not_read() {
         world.frame(|_| {});
     }
     assert_eq!(world.records(2).len(), 0);
+}
+
+/// A World with global illumination reads no volume that was baked, whose light its own probes find as it is now: from its
+/// first frame, before those are there. Without it they are read again.
+#[test]
+fn a_baked_volume_is_not_read_in_a_world_with_global_illumination() {
+    let mut world = World::new();
+    let baked = volume(&mut world, PROBE);
+    world.frame(|world| {
+        world.add(baked);
+    });
+    for _ in 0..4 {
+        world.frame(|_| {});
+    }
+    assert_eq!(world.records(2).len(), 1);
+    let tier = GlobalIllumination {
+        field_size: 128,
+        voxel_size: 48,
+        voxels_per_brick: 3,
+        voxel_lights: 1,
+        probe_grid: [24, 12, 24],
+        probes_per_frame: 1024,
+        ..GlobalIllumination::default()
+    };
+    world.host.records = tier.encode().to_vec();
+    world.host.settings.tier_flags |= tier_flags::GLOBAL_ILLUMINATION;
+    for _ in 0..4 {
+        world.frame(|_| {});
+        assert_eq!((world.records(2).len(), world.row().counts[0] & flag::PROBE_VOLUMES), (0, 0));
+    }
+    assert_eq!(world.bound(bind::IRRADIANCE_VOLUME).1, [72, 12, 97], "room for four clipmaps of the World's probes");
+    world.host.settings.tier_flags = 0;
+    for _ in 0..4 {
+        world.frame(|_| {});
+    }
+    assert_eq!(world.records(2).len(), 1);
 }
 
 /// Live pictures: a face a frame, of a view the frame's own passes draw.

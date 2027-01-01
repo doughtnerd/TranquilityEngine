@@ -218,6 +218,7 @@ fn the_flags_are_the_shaders_constants() {
         ("FOG_HEIGHT", flag::FOG_HEIGHT),
         ("FROXELS", flag::FROXELS),
         ("PAGES", flag::PAGES),
+        ("GLOBAL_ILLUMINATION", flag::GLOBAL_ILLUMINATION),
     ];
     let (_, text) = LIBRARY.into_iter().find(|(name, _)| *name == "lighting/group").unwrap();
     let said: Vec<_> = text.lines().filter_map(|line| line.strip_prefix("const LIGHTING_")).collect();
