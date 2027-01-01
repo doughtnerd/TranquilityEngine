@@ -46,13 +46,13 @@ function prepare({ environment, fields }) {
 /**
  * Opens the export `o.build` with the renderer `o.frame` ("core" or "babylon") and `o`'s tier, levels and environment
  * intensity (each null or left out for the scene's own), and waits until it draws with no pipeline to make. Returns
- * `{ page, holds, errors, close }`: what the page says it runs with, and its errors as they come. `size` in pixels.
+ * `{ page, holds, errors, warnings, close }`: what the page says it runs with, and its errors and warnings as they come. `size` in pixels.
  */
 export async function openExport(o, { width, height }) {
   const build = resolve(o.build), project = JSON.stringify(servedProject(JSON.parse(readFileSync(join(build, "project", "project.json"), "utf8")), o));
   const browser = await launchBrowser({ browser: o.browser, headless: false, software: false }, ["--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"]);
   const server = await serve(build, 0, null);
-  const errors = [], timeout = o.timeout * 1000;
+  const errors = [], warnings = new Set(), timeout = o.timeout * 1000;
   const close = async () => {
     await browser.close();
     await server.close();
@@ -60,7 +60,11 @@ export async function openExport(o, { width, height }) {
   try {
     const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })).newPage();
     page.on("pageerror", (e) => errors.push(String(e.message).slice(0, 300)));
-    page.on("console", (m) => m.type() === "error" && errors.push(m.text().slice(0, 300)));
+    page.on("console", (m) => {
+      if (m.type() === "error") errors.push(m.text().slice(0, 300));
+      // The browser's own warnings are where it says that it refused the GPU some work: a frame then lacks what that work drew.
+      else if (m.type() === "warning") warnings.add(m.text().slice(0, 900));
+    });
     await page.addInitScript({ content: `(${installFrameSwitch})(globalThis, ${o.frame === "core"});(${installPipelineLog})(globalThis);` });
     await page.route("**/project/project.json", (route) => route.fulfill({ contentType: "application/json", body: project }));
     await page.goto(server.url, { timeout });
@@ -75,7 +79,7 @@ export async function openExport(o, { width, height }) {
     for (const [k, v] of Object.entries(wanted)) if (holds[k] !== v) throw new Error(`${k} is "${holds[k]}" in the page, not "${v}"`);
     await page.waitForTimeout(500);
     await ready();
-    return { page, holds, errors, close };
+    return { page, holds, errors, warnings, close };
   } catch (err) {
     await close();
     throw err;
