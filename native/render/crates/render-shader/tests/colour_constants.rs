@@ -380,6 +380,7 @@ fn pack_shadows_writes_every_byte_where_the_offsets_say() {
         filter: 1,
         kernel: 2,
         light: 7,
+        normal_bias: 0.02,
         ..ShadowLightInputs::default()
     };
     second.matrices[3][15] = 1.0;
@@ -418,7 +419,7 @@ fn pack_shadows_writes_every_byte_where_the_offsets_say() {
     );
     assert_eq!(
         [0, 4, 8, 12].map(|k| u(base + shadows_offset::LIGHT + k)),
-        [7, 0, 0, 0]
+        [7, 0, 0.02f32.to_bits(), 0]
     );
     // the slots it was not given are zero, every byte
     assert!(out[shadows_offset::LIGHTS..base].iter().all(|&b| b == 0));
@@ -432,7 +433,7 @@ fn pack_shadows_writes_every_byte_where_the_offsets_say() {
     let u = |at: usize| u32::from_le_bytes(out[at..at + 4].try_into().unwrap());
     assert_eq!(
         [0, 4, 8, 12].map(|k| u(base + shadows_offset::LIGHT + k)),
-        [7, 1, 0, 0]
+        [7, 1, 0.02f32.to_bits(), 0]
     );
 }
 

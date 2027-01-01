@@ -26,6 +26,8 @@
 //   distance, at most `shadowArea` wide, its centre snapped to whole texels; its depth reaches `shadowArea` / 2, at
 //   least the box's width, toward and away from the light) and line 42 (its normal bias "grows with its texel, by the
 //   rule each cascade's does"), which supersedes 0688's "a non-cascaded sun keeps the Light's bias";
+//   Both are of Babylon's maps: the core's hold a sun's casters where they are, and its receiver has the bias (finding
+//   K126 of docs/plans/2026-12-core-frame-cm3-review-findings.md; scene.mjs `layerReference`);
 // - ADR 0741 line 21: "a cascade is drawn 10 % wider than it needs to be and stays where it is until the view leaves it".
 //
 // Where the design names Babylon's generator as the definition (the bias columns, the stabilised fit), the text states

@@ -194,8 +194,8 @@ impl CasterFeed {
 struct Sun {
     /// The light's row in the light table; `u32::MAX`: the slot is free.
     light: u32,
-    /// What redraws the light's cascades when it changes (`cascadeCache.ts`' settings: bias, normal bias, kernel,
-    /// threshold), hashed.
+    /// What redraws the light's cascades when it changes (`cascadeCache.ts`' settings, less the normal bias
+    /// and the kernel, which are the receiver's here: depth bias, threshold, filter), hashed.
     settings: u32,
     caches: [CachedCascade; CASCADES],
     /// The cascades as drawn, which a kept cascade's row keeps.
