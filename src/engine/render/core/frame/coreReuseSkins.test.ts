@@ -4,7 +4,7 @@
 // another palette, the same but for where a draw's bytes are. The drawer is driven through the port the Animation
 // plugin's feature is handed (`skinDrawer.test.ts`). How a row is taken again and what is compared:
 // `coreReuse.testSupport.ts`.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SLOT, type MeshData, type ModelMesh } from "../../../scene/models";
 import type { PaletteId, RenderFeature, SkinHost, SkinnedDrawable } from "../../feature/host";
 import { skinnedSourceOf, type SkinnedModelFields, type SkinnedMeshSource } from "../../skinning/skinData";
@@ -12,6 +12,9 @@ import { MESH, SKIN_FLAGS, SKIN_INSTANCE, TABLE_BATCH, TABLE_DRAWABLE, TABLE_MES
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import { builtAgain, CoreReuse, expectSame, inOrder, type Drawn } from "./coreReuse.testSupport";
 import { skinDrawer } from "./skinDrawer";
+
+// (a tier's kernels are made one or two a frame, and every case waits for all of them, several times)
+vi.setConfig({ testTimeout: 30_000 });
 
 const reuse = { now: null as CoreReuse | null };
 afterEach(() => {
