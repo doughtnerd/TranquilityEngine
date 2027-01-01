@@ -104,7 +104,7 @@ describe("a light's inverse square as a froxel has it (K130)", { timeout: 60_000
 });
 
 describe("the part of a froxel's slice in a spot's cone (K134)", () => {
-  const beam = FROXEL_BEAM.js().fn("mycoFroxelBeam") as (offset: V, ray: V, slice: V, direction: V, outer: number) => V;
+  const beam = FROXEL_BEAM.js().fn("mycoFroxelBeam") as (offset: V, ray: V, slice: V, direction: V, outer: number) => number[];
   const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   // (a fixed walk over the unit sphere and the sizes)
   const turned = (i: number): V => {
@@ -130,7 +130,7 @@ describe("the part of a froxel's slice in a spot's cone (K134)", () => {
           last = Math.max(last, t);
         }
       }
-      const [on, begins, ends] = beam(offset, ray, [before, after, 0.05], direction, outer), step = (before + after) / STEPS;
+      const [on, begins, ends] = beam(offset, ray, [before, after, 0.05], direction, outer) as V, step = (before + after) / STEPS;
       expect(Math.abs(begins + ends - inside * step)).toBeLessThan(1.5 * step);
       met[inside === 0 ? "none" : inside === STEPS ? "all" : "part"]++;
       if (inside === 0) continue;
