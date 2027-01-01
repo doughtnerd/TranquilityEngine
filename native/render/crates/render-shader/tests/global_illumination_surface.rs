@@ -285,3 +285,41 @@ fn the_layers_hold_a_views_light_at_its_pixels_and_say_where_there_is_none() {
         assert_eq!(got, wanted, "{depth} m away");
     }
 }
+
+/// A World of every kind at once: whatever draws a surface, the lit fragment it comes to is the one above. What a kind
+/// gives of its own (its vertex, its varyings, its surface) stands before the light, and the gathered light is read
+/// behind it by the same two functions, once each.
+#[test]
+fn every_kind_of_surface_takes_it_through_the_same_functions() {
+    use render_shader::kind::{Hook, Hooks};
+    macro_rules! chunks {
+        ($($name:literal),+) => { concat!($(include_str!(concat!("../../../shaders/kinds/", $name, ".wgsl"))),+) };
+    }
+    const INDEX: &str = "    @builtin(vertex_index) kind_vertex_index: u32,\n";
+    let pulled = |text| Hooks::NONE.with(Hook::VertexInputs, INDEX).with(Hook::Vertex, text);
+    let kinds = [
+        ("a plain mesh, a batch, a static block", Hooks::NONE),
+        ("a skin", pulled(chunks!("skin_scene"))),
+        ("a cluster", pulled(chunks!("clusters_pull", "clusters_scene"))),
+        ("a crowd", pulled(chunks!("crowd_records", "crowd_palette", "crowd_pull", "crowd_scene"))),
+        ("a terrain", Hooks::NONE.with(Hook::Vertex, chunks!("terrain_records", "terrain_scene")).with(Hook::Varyings, chunks!("terrain_varyings")).with(Hook::Surface, chunks!("terrain_surface"))),
+        ("a terrain's detail", Hooks::NONE.with(Hook::Vertex, chunks!("terrain_detail_records", "terrain_detail_scene")).with(Hook::Varyings, chunks!("terrain_detail_varyings")).with(Hook::Surface, chunks!("terrain_detail_surface"))),
+        ("an impostor", Hooks::NONE.with(Hook::Vertex, chunks!("impostor_maths", "impostor_scene")).with(Hook::Varyings, chunks!("impostor_varyings")).with(Hook::Coverage, chunks!("impostor_coverage")).with(Hook::Surface, chunks!("impostor_surface"))),
+    ];
+    // from the line the light begins at, the fragment of a plain mesh
+    let lit = |name: &str, hooks: &Hooks| {
+        let variant = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV);
+        let text = render_shader::colour::compose_with(variant, hooks).unwrap_or_else(|e| panic!("{name}: {e}")).into_text();
+        for call in [" screen_irradiance(p, irradiance)", " screen_radiance(p, radiance)"] {
+            assert_eq!(text.matches(call).count(), 1, "{name}:{call}");
+        }
+        let code = text.lines().map(|line| line.split("//").next().unwrap().trim()).filter(|line| !line.is_empty());
+        let code: Vec<&str> = code.skip_while(|line| !line.starts_with("let brdf = ")).collect();
+        assert!(!code.is_empty(), "{name}: no light begins");
+        code.join("\n")
+    };
+    let plain = lit(kinds[0].0, &kinds[0].1);
+    for (name, hooks) in &kinds[1..] {
+        assert!(lit(name, hooks) == plain, "{name} is lit by a text of its own");
+    }
+}

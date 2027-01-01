@@ -19,9 +19,9 @@ use global_illumination_host as gi;
 use gi::{Told, BEGUN, GATHER, HIGH, KEEP, LAY, LOW, MEDIUM, WORLD};
 use kinds_host::{Scene, COLOUR, GEOMETRY};
 use many_lights_host::{view, Lit, LIGHTS};
-use render_abi::tables::{fog_flags, tier_flags};
+use render_abi::tables::{area_shape, fog_flags, light_kind, tier_flags};
 use render_abi::{GlobalIllumination, Light, View};
-use render_core::kernels::gi::layout::{gi_light, gi_params, gi_view, GI_SCHEDULE_ENTERED};
+use render_core::kernels::gi::layout::{gi_light, gi_light_kind, gi_params, gi_view, GI_SCHEDULE_ENTERED};
 use render_core::Status;
 use render_device::ColorLoad;
 use render_null::{MadeKind, DEFAULT_CAPS};
@@ -118,6 +118,7 @@ fn until_the_worlds_probes_are_traced_a_surface_is_told_of_none() {
             assert_eq!(gi::layers(&lit, &frame, 1), [[-1; 2]]);
             assert!(gi::no_lightmaps(&lit, &frame, 0));
             waited += 1;
+            assert!(waited < gi::WARM, "never told of any");
         }
         // (since the field was merged for it, and in the frame it was: a probe traced before found nothing)
         let merged = !frame.computes(MERGE).is_empty();
@@ -260,7 +261,7 @@ fn a_history_is_a_views_own_until_a_cut_another_size_another_lens_or_another_dev
     let mut frame = lit.end();
     assert_eq!(gi::layers(&lit, &frame, 2), [[0i32; 2]; 0], "no pipeline yet");
     let mut waited = 0;
-    while gi::volumes(&lit, &frame, 0) == 0 {
+    while gi::volumes(&lit, &frame, 0) == 0 && waited < gi::WARM {
         frame = lit.frame();
         waited += 1;
     }
@@ -290,6 +291,14 @@ fn a_view_that_leaves_and_one_that_comes_have_nothing_of_each_others() {
     lit.ids = vec![1, 2];
     let frame = lit.frame();
     assert_eq!(gi::told(&lit, &frame), [BEGUN, ON]);
+    // so does one whose place nobody took: what it kept is frames old
+    lit.world.scene.host.views = fog_host::cameras(&[LEFT]);
+    lit.ids = vec![1];
+    lit.frame();
+    lit.world.scene.host.views = fog_host::cameras(&[LEFT, RIGHT]);
+    lit.ids = vec![1, 2];
+    let frame = lit.frame();
+    assert_eq!(gi::told(&lit, &frame), [ON, BEGUN]);
 }
 
 /// The origin moves by the renderer's step and the camera with it: the eye is where it was. No view begins, what was seen is
@@ -348,9 +357,11 @@ fn it_comes_back_whenever_it_is_switched_on() {
             assert!(!gi::no_lightmaps(&lit, &frame, 0));
         }
         lit.world.scene.host.settings.tier_flags = flags;
-        let (mut found, mut merged) = (0, 0);
+        let (mut found, mut merged, mut waited) = (0, 0, 0);
         let frame = loop {
             let frame = lit.frame();
+            waited += 1;
+            assert!(waited < gi::WARM, "it did not come back");
             merged += merges(&frame);
             // the voxels' surfaces are found in the bricks of the merge that runs before them
             found += gi::runs(&lit, &frame, "voxel_surface").len();
@@ -375,6 +386,11 @@ fn another_tier_begins_again() {
     assert_eq!((gi::volumes(&lit, &frame, 0), gi::layers(&lit, &frame, 1)), (0, vec![[-1; 2]]));
     let frame = gi::until_shown(&mut lit);
     assert_eq!(gi::volumes(&lit, &frame, 0), 4);
+    // a change of how a view is gathered alone leaves the World as it is, and the view begins
+    gi::warm(&mut lit);
+    gi::set(&mut lit, GlobalIllumination { gather_direction_share: 0.5, ..HIGH });
+    let frame = lit.end();
+    assert_eq!((gi::volumes(&lit, &frame, 0), gi::told(&lit, &frame)), (4, vec![BEGUN]));
 }
 
 // --- What it is lit by ---------------------------------------------------------------------------------------------
@@ -401,6 +417,48 @@ fn a_light_is_as_bright_in_the_worlds_light_as_on_a_surface() {
     assert!(records.iter().any(|(place, _)| place[0] == 1.0));
     let sun = row(&gi::world(&lit, &frame)[gi_params::SUN_COLOR as usize..]);
     assert_eq!((sun, sun[0] > 0.0), (gi::sun(&lit, &frame), true));
+}
+
+/// Each kind of light lights the World as it lights a surface from afar: a second sun from so far that it falls alike
+/// everywhere, and before the lamps, which a full cell may leave out; a panel as the disc of its area, before it alone; a
+/// tube all round.
+#[test]
+fn every_kind_of_light_lights_the_world() {
+    let mut lit = gi::lit(LOW, &[WHOLE]);
+    for kind in [light_kind::DIRECTIONAL, light_kind::AREA, light_kind::AREA] {
+        let lamp = lit.lamp(kind, [2.5, 3.0, 0.0, 9.0]);
+        lit.world.write(LIGHTS, Light::color.index(), lamp, [1.0f32, 0.5, 0.25, 1.0]);
+        lit.world.write(LIGHTS, Light::intensity.index(), lamp, 2.0f32);
+        lit.world.write(LIGHTS, Light::area_size.index(), lamp, [2.0f32, 0.5]);
+    }
+    let tubes = lit.lamp(light_kind::AREA, [5.0, 3.0, 0.0, 9.0]);
+    lit.world.write(LIGHTS, Light::area_shape.index(), tubes, area_shape::TUBE);
+    lit.world.write(LIGHTS, Light::area_size.index(), tubes, [1.0f32, 0.1]);
+    let frame = gi::warm(&mut lit);
+    let count = gi::world(&lit, &frame)[gi_params::LIGHT_COUNT as usize] as usize;
+    let held = lit.held(gi::buffer(&lit, &frame, "gi.lights")).to_vec();
+    let rows: Vec<&[u32]> = held.chunks(gi_light::WORDS as usize).take(count).collect();
+    let float = |row: &[u32], at: u32| f32::from_bits(row[at as usize]);
+    let three = |row: &[u32], at: u32| [0, 1, 2].map(|a| float(row, at + a));
+    // the second sun
+    let sun = rows[0];
+    let way = three(sun, gi_light::POSITION);
+    let far = way.iter().map(|metres| metres * metres).sum::<f32>();
+    assert_eq!((sun[gi_light::KIND as usize], float(sun, gi_light::RANGE)), (gi_light_kind::POINT, 0.0));
+    assert!(far.sqrt() > 50_000.0);
+    let arrives = three(sun, gi_light::COLOR).map(|channel| channel / far);
+    assert!(arrives.iter().zip([2.0, 1.0, 0.5]).all(|(is, was)| (is / was - 1.0).abs() < 1e-3), "{arrives:?}");
+    assert!(rows[1..].iter().all(|row| float(row, gi_light::POSITION).abs() < 100.0), "suns come first");
+    // the panels: 1 square metre of its brightness, on the side it faces, and no further than its own size near by
+    let sized: Vec<&&[u32]> = rows.iter().filter(|row| float(row, gi_light::SOURCE) > 0.0).collect();
+    let [panel, _, tube] = sized[..] else { panic!("{} lights have a size", sized.len()) };
+    assert_eq!(panel[gi_light::KIND as usize], gi_light_kind::SPOT);
+    assert_eq!([float(panel, gi_light::COS_OUTER), float(panel, gi_light::COS_INNER)], [0.0, 1.0]);
+    assert!((float(panel, gi_light::SOURCE) * std::f32::consts::PI - 1.0).abs() < 1e-5);
+    let records = gi::records(&lit, &frame);
+    let (_, bright) = records.iter().find(|(place, _)| *place == [2.5, 3.0, 0.0]).unwrap();
+    assert_eq!(three(panel, gi_light::COLOR), *bright, "a square metre of what its own surfaces are lit by");
+    assert_eq!(tube[gi_light::KIND as usize], gi_light_kind::POINT);
 }
 
 /// The fog's light from everywhere is the World's probes', and a fog beside it is no worse a frame.
