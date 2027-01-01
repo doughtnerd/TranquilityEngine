@@ -405,7 +405,7 @@ pub const VSM_REQUESTS: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [96679, 122185], [14382, 14506], [64930, 64997], [54192, 54374], [122185, 124426]],
+    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [96679, 122185], [14382, 14506], [64930, 64997], [54192, 54374], [122185, 124420]],
     module: 8,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -416,7 +416,7 @@ pub const VSM_REQUESTS: Kernel = Kernel {
         Binding::new(5, Source::GraphOfView("gbuffer.normal"), sampled(LOADED, TextureViewDimension::D2)),
         Binding::new(6, Source::Graph("vsm.maps"), Bind::StorageRead),
         Binding::new(7, Source::Graph("vsm.requests"), Bind::StorageReadWrite),
-        Binding::new(8, Source::GraphOfView("many_lights.vsm_params"), Bind::StorageRead),
+        Binding::new(8, Source::GraphOfView("many_lights.vsm_params"), Bind::Uniform),
     ],
 };
 
@@ -427,7 +427,7 @@ pub const TRACE_MAPS: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [14382, 14506], [54119, 58703], [96679, 122185], [124426, 124890], [122391, 122617], [124890, 127547], [58810, 63837]],
+    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [14382, 14506], [54119, 58703], [96679, 122185], [124420, 124878], [122385, 122611], [124878, 127535], [58810, 63837]],
     module: 9,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -443,7 +443,7 @@ pub const TRACE_MAPS: Kernel = Kernel {
         Binding::new(10, Source::Graph("vsm.items"), Bind::StorageRead),
         Binding::new(11, Source::Graph("vsm.static_pool"), sampled(TextureSampleType::Depth, TextureViewDimension::D2)),
         Binding::new(12, Source::Graph("vsm.composite_pool"), sampled(TextureSampleType::Depth, TextureViewDimension::D2)),
-        Binding::new(13, Source::GraphOfView("many_lights.vsm_params"), Bind::StorageRead),
+        Binding::new(13, Source::GraphOfView("many_lights.vsm_params"), Bind::Uniform),
     ],
 };
 
@@ -454,7 +454,7 @@ pub const TRACE_MAPS_FIELD: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [14382, 14506], [54119, 58703], [96679, 122185], [124426, 124890], [122391, 122617], [124890, 127547], [84310, 89297], [127547, 127933], [89680, 96679], [58983, 63837]],
+    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [14382, 14506], [54119, 58703], [96679, 122185], [124420, 124878], [122385, 122611], [124878, 127535], [84310, 89297], [127535, 127921], [89680, 96679], [58983, 63837]],
     module: 10,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -470,7 +470,7 @@ pub const TRACE_MAPS_FIELD: Kernel = Kernel {
         Binding::new(10, Source::Graph("vsm.items"), Bind::StorageRead),
         Binding::new(11, Source::Graph("vsm.static_pool"), sampled(TextureSampleType::Depth, TextureViewDimension::D2)),
         Binding::new(12, Source::Graph("vsm.composite_pool"), sampled(TextureSampleType::Depth, TextureViewDimension::D2)),
-        Binding::new(13, Source::GraphOfView("many_lights.vsm_params"), Bind::StorageRead),
+        Binding::new(13, Source::GraphOfView("many_lights.vsm_params"), Bind::Uniform),
         Binding::new(14, Source::Graph("field.clipmap0"), sampled(LOADED, TextureViewDimension::D3)),
         Binding::new(15, Source::Graph("field.clipmap1"), sampled(LOADED, TextureViewDimension::D3)),
         Binding::new(16, Source::Graph("field.clipmap2"), sampled(LOADED, TextureViewDimension::D3)),
@@ -539,7 +539,7 @@ pub const VOLUME_GRID: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127933, 129293], [14382, 14506], [129293, 129617], [54374, 54424], [129617, 129685], [54492, 60498], [48034, 48946], [129685, 130504], [15123, 15160], [15328, 15637], [130504, 135702]],
+    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 135690]],
     module: 11,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -560,7 +560,7 @@ pub const VOLUME: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127933, 129293], [14382, 14506], [129293, 129617], [54374, 54424], [129617, 129685], [54492, 60498], [48034, 48946], [129685, 130504], [15123, 15160], [15328, 15637], [130504, 135702]],
+    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 135690]],
     module: 11,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -581,7 +581,7 @@ pub const VOLUME_GRID_FIELD: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127933, 129293], [14382, 14506], [129293, 129617], [54374, 54424], [129617, 129685], [54492, 58810], [84310, 89297], [135702, 136083], [89680, 96679], [58983, 60498], [48034, 48946], [129685, 130504], [15123, 15160], [15328, 15637], [130504, 135702]],
+    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 58810], [84310, 89297], [135690, 136071], [89680, 96679], [58983, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 135690]],
     module: 12,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -608,7 +608,7 @@ pub const VOLUME_FIELD: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127933, 129293], [14382, 14506], [129293, 129617], [54374, 54424], [129617, 129685], [54492, 58810], [84310, 89297], [135702, 136083], [89680, 96679], [58983, 60498], [48034, 48946], [129685, 130504], [15123, 15160], [15328, 15637], [130504, 135702]],
+    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 58810], [84310, 89297], [135690, 136071], [89680, 96679], [58983, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 135690]],
     module: 12,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -635,7 +635,7 @@ pub const VOLUME_GRID_MAPS: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127933, 129293], [14382, 14506], [129293, 129617], [54374, 54424], [129617, 129685], [54492, 58703], [96679, 122185], [136083, 136545], [122391, 122617], [124890, 127547], [58810, 60498], [48034, 48946], [129685, 130504], [15123, 15160], [15328, 15637], [130504, 132673], [136545, 139642]],
+    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 58703], [96679, 122185], [136071, 136527], [122385, 122611], [124878, 127535], [58810, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 132661], [136527, 139624]],
     module: 13,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -649,7 +649,7 @@ pub const VOLUME_GRID_MAPS: Kernel = Kernel {
         Binding::new(8, Source::Graph("vsm.items"), Bind::StorageRead),
         Binding::new(9, Source::Graph("vsm.static_pool"), sampled(TextureSampleType::Depth, TextureViewDimension::D2)),
         Binding::new(10, Source::Graph("vsm.composite_pool"), sampled(TextureSampleType::Depth, TextureViewDimension::D2)),
-        Binding::new(11, Source::GraphOfView("many_lights.vsm_params"), Bind::StorageRead),
+        Binding::new(11, Source::GraphOfView("many_lights.vsm_params"), Bind::Uniform),
         Binding::new(64, Source::Given(8), sampled(FILTERED, TextureViewDimension::D2)),
         sampler(65, FilterMode::Linear, FilterMode::Linear, AddressMode::ClampToEdge),
         Binding::new(66, Source::GraphOfView("many_lights.volume_grid"), Bind::StorageReadWrite),
@@ -663,7 +663,7 @@ pub const VOLUME_MAPS: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127933, 129293], [14382, 14506], [129293, 129617], [54374, 54424], [129617, 129685], [54492, 58703], [96679, 122185], [136083, 136545], [122391, 122617], [124890, 127547], [58810, 60498], [48034, 48946], [129685, 130504], [15123, 15160], [15328, 15637], [130504, 132673], [136545, 139642]],
+    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 58703], [96679, 122185], [136071, 136527], [122385, 122611], [124878, 127535], [58810, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 132661], [136527, 139624]],
     module: 13,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -677,7 +677,7 @@ pub const VOLUME_MAPS: Kernel = Kernel {
         Binding::new(8, Source::Graph("vsm.items"), Bind::StorageRead),
         Binding::new(9, Source::Graph("vsm.static_pool"), sampled(TextureSampleType::Depth, TextureViewDimension::D2)),
         Binding::new(10, Source::Graph("vsm.composite_pool"), sampled(TextureSampleType::Depth, TextureViewDimension::D2)),
-        Binding::new(11, Source::GraphOfView("many_lights.vsm_params"), Bind::StorageRead),
+        Binding::new(11, Source::GraphOfView("many_lights.vsm_params"), Bind::Uniform),
         Binding::new(64, Source::Given(8), sampled(FILTERED, TextureViewDimension::D2)),
         sampler(65, FilterMode::Linear, FilterMode::Linear, AddressMode::ClampToEdge),
         Binding::new(66, Source::GraphOfView("many_lights.volume_grid"), Bind::StorageReadWrite),
@@ -691,7 +691,7 @@ pub const VOLUME_GRID_MAPS_FIELD: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127933, 129293], [14382, 14506], [129293, 129617], [54374, 54424], [129617, 129685], [54492, 58703], [96679, 122185], [136083, 136545], [122391, 122617], [124890, 127547], [84310, 89297], [139642, 140028], [89680, 96679], [58983, 60498], [48034, 48946], [129685, 130504], [15123, 15160], [15328, 15637], [130504, 132673], [136545, 139642]],
+    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 58703], [96679, 122185], [136071, 136527], [122385, 122611], [124878, 127535], [84310, 89297], [139624, 140010], [89680, 96679], [58983, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 132661], [136527, 139624]],
     module: 14,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -705,7 +705,7 @@ pub const VOLUME_GRID_MAPS_FIELD: Kernel = Kernel {
         Binding::new(8, Source::Graph("vsm.items"), Bind::StorageRead),
         Binding::new(9, Source::Graph("vsm.static_pool"), sampled(TextureSampleType::Depth, TextureViewDimension::D2)),
         Binding::new(10, Source::Graph("vsm.composite_pool"), sampled(TextureSampleType::Depth, TextureViewDimension::D2)),
-        Binding::new(11, Source::GraphOfView("many_lights.vsm_params"), Bind::StorageRead),
+        Binding::new(11, Source::GraphOfView("many_lights.vsm_params"), Bind::Uniform),
         Binding::new(12, Source::Graph("field.clipmap0"), sampled(LOADED, TextureViewDimension::D3)),
         Binding::new(13, Source::Graph("field.clipmap1"), sampled(LOADED, TextureViewDimension::D3)),
         Binding::new(14, Source::Graph("field.clipmap2"), sampled(LOADED, TextureViewDimension::D3)),
@@ -725,7 +725,7 @@ pub const VOLUME_MAPS_FIELD: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127933, 129293], [14382, 14506], [129293, 129617], [54374, 54424], [129617, 129685], [54492, 58703], [96679, 122185], [136083, 136545], [122391, 122617], [124890, 127547], [84310, 89297], [139642, 140028], [89680, 96679], [58983, 60498], [48034, 48946], [129685, 130504], [15123, 15160], [15328, 15637], [130504, 132673], [136545, 139642]],
+    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 45492], [127921, 129281], [14382, 14506], [129281, 129605], [54374, 54424], [129605, 129673], [54492, 58703], [96679, 122185], [136071, 136527], [122385, 122611], [124878, 127535], [84310, 89297], [139624, 140010], [89680, 96679], [58983, 60498], [48034, 48946], [129673, 130492], [15123, 15160], [15328, 15637], [130492, 132661], [136527, 139624]],
     module: 14,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -739,7 +739,7 @@ pub const VOLUME_MAPS_FIELD: Kernel = Kernel {
         Binding::new(8, Source::Graph("vsm.items"), Bind::StorageRead),
         Binding::new(9, Source::Graph("vsm.static_pool"), sampled(TextureSampleType::Depth, TextureViewDimension::D2)),
         Binding::new(10, Source::Graph("vsm.composite_pool"), sampled(TextureSampleType::Depth, TextureViewDimension::D2)),
-        Binding::new(11, Source::GraphOfView("many_lights.vsm_params"), Bind::StorageRead),
+        Binding::new(11, Source::GraphOfView("many_lights.vsm_params"), Bind::Uniform),
         Binding::new(12, Source::Graph("field.clipmap0"), sampled(LOADED, TextureViewDimension::D3)),
         Binding::new(13, Source::Graph("field.clipmap1"), sampled(LOADED, TextureViewDimension::D3)),
         Binding::new(14, Source::Graph("field.clipmap2"), sampled(LOADED, TextureViewDimension::D3)),
@@ -759,7 +759,7 @@ pub const DENOISE_HIGH_TEMPORAL: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [70892, 74834], [14382, 14441], [74834, 75174], [14785, 14860], [75174, 75557], [140028, 140049], [46200, 48034], [75577, 84310]],
+    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [70892, 74834], [14382, 14441], [74834, 75174], [14785, 14860], [75174, 75557], [140010, 140031], [46200, 48034], [75577, 84310]],
     module: 15,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -785,7 +785,7 @@ pub const DENOISE_HIGH_SPATIAL: Kernel = Kernel {
     workgroup: [64, 1, 1],
     sized_by: None,
     text: TEXT,
-    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [70892, 74834], [14382, 14441], [74834, 75174], [14785, 14860], [75174, 75557], [140028, 140049], [46200, 48034], [75577, 84310]],
+    parts: &[[2828, 11950], [0, 800], [11950, 14382], [23631, 38684], [70892, 74834], [14382, 14441], [74834, 75174], [14785, 14860], [75174, 75557], [140010, 140031], [46200, 48034], [75577, 84310]],
     module: 15,
     bindings: &[
         Binding::new(0, Source::GraphOfView("many_lights.params"), Bind::StorageRead),
@@ -1312,4 +1312,12 @@ pub mod layout {
         pub const CUT: u32 = 1;
         pub const DEPTH_SKIP: u32 = 2;
     }
+    pub mod vsm_trace_params {
+        pub const WORDS: u32 = 4;
+        pub const STATIC_COLUMNS: u32 = 0;
+        pub const COMPOSITE_COLUMNS: u32 = 1;
+        pub const LOCAL_BIAS: u32 = 2;
+        pub const STEPS: u32 = 3;
+    }
+    pub const VSM_TRACE_STEPS: u32 = 4;
 }

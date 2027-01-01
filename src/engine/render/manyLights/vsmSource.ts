@@ -74,7 +74,7 @@ FN(KI, mlVsmKind, KU mlKind) {
 }
 `);
 
-/** The parameter block's struct (bound read-only storage, one per view). */
+/** The parameter block's struct (a uniform, so that the longest of the kernels that trace binds ten storage buffers and no more; one per view). */
 const PARAMS_STRUCT = /* wgsl */ `
 struct MlVsmParams {
   staticColumns: u32,
@@ -117,7 +117,7 @@ export const VIRTUAL_MAP_SOURCE: VisibilitySource = {
     { offset: 3, kind: "read" },
     { offset: 4, kind: "depthTexture" },
     { offset: 5, kind: "depthTexture" },
-    { offset: 6, kind: "read" },
+    { offset: 6, kind: "uniform" },
   ],
   wgsl: (group, first) => /* wgsl */ `
 ${sharedWgsl()}
@@ -128,7 +128,7 @@ ${sharedWgsl()}
 @group(${group}) @binding(${first + 3}) var<storage, read> vsmItems: array<VsmItem>;
 @group(${group}) @binding(${first + 4}) var vsmStaticPool: texture_depth_2d;
 @group(${group}) @binding(${first + 5}) var vsmCompositePool: texture_depth_2d;
-@group(${group}) @binding(${first + 6}) var<storage, read> vsmTrace: MlVsmParams;
+@group(${group}) @binding(${first + 6}) var<uniform> vsmTrace: MlVsmParams;
 
 ${FOOTPRINT_WGSL}
 
@@ -217,7 +217,7 @@ const REQUEST_BINDINGS: GpuBinding[] = [
   { binding: 5, kind: "texture" }, // normals
   { binding: 6, kind: "read" }, // the core's maps
   { binding: 7, kind: "storage" }, // the core's request mask
-  { binding: 8, kind: "read" }, // MlVsmParams
+  { binding: 8, kind: "uniform" }, // MlVsmParams
 ];
 
 /** The request kernel (see the head of this file). */
@@ -239,7 +239,7 @@ ${sharedWgsl()}
 @group(0) @binding(5) var normalTex: texture_2d<f32>;
 @group(0) @binding(6) var<storage, read> vsmMaps: array<VsmMap>;
 @group(0) @binding(7) var<storage, read_write> requests: array<atomic<u32>>;
-@group(0) @binding(8) var<storage, read> vsmTrace: MlVsmParams;
+@group(0) @binding(8) var<uniform> vsmTrace: MlVsmParams;
 
 ${FOOTPRINT_WGSL}
 
@@ -351,7 +351,7 @@ export class VsmRequests {
 
   constructor(device: GpuDevice) {
     this.kernel = new GpuKernel(device, VSM_REQUEST_KERNEL);
-    this.params = device.createBuffer({ size: VSM_TRACE_PARAMS.WORDS * 4, usage: BUFFER.STORAGE | BUFFER.COPY_DST, label: "many lights vsm params" });
+    this.params = device.createBuffer({ size: VSM_TRACE_PARAMS.WORDS * 4, usage: BUFFER.UNIFORM | BUFFER.COPY_DST, label: "many lights vsm params" });
   }
 
   get ready(): Promise<string[]> {

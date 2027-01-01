@@ -131,13 +131,16 @@ const pool = (columns: number, rows: number): VsmPoolSize => Object.freeze({ wid
 /**
  * Each `shadows` tier's virtual shadow settings (ADR 0782 §9, corrected at G0: D34 marks at stride 2 and clips by
  * discard on every tier). Local lights' SMRT is one step below the sun's on the ladder 1 × 4, 2 × 4, 4 × 6, 8 × 8.
+ *
+ * The composite pages and the pairs are twice the record's (CM4, K119): a field of grass that sways is a mover in every
+ * page the view asks for within `shadowMovesDistance`, and each of its clumps is a pair in every page it stands over.
  */
 export const VIRTUAL_SHADOW_TIERS: Readonly<Record<VirtualShadowTierName, VirtualShadowTier>> = Object.freeze({
   medium: Object.freeze({
     staticPages: 256,
     staticPool: pool(16, 16),
-    compositePages: 128,
-    compositePool: pool(8, 16),
+    compositePages: 256,
+    compositePool: pool(16, 16),
     lodBias: 1,
     localLodBias: 1,
     pagesPerFrame: 64,
@@ -147,7 +150,7 @@ export const VIRTUAL_SHADOW_TIERS: Readonly<Record<VirtualShadowTierName, Virtua
     localSteps: 4,
     markStride: 2,
     rasterClip: "discard",
-    pairs: 65536,
+    pairs: 131072,
     slots: 16,
     babylonPageDraws: 128,
     shadowMovesDistance: 30,
@@ -157,8 +160,8 @@ export const VIRTUAL_SHADOW_TIERS: Readonly<Record<VirtualShadowTierName, Virtua
   high: Object.freeze({
     staticPages: 1024,
     staticPool: pool(32, 32),
-    compositePages: 256,
-    compositePool: pool(16, 16),
+    compositePages: 512,
+    compositePool: pool(16, 32),
     lodBias: 0,
     localLodBias: 0,
     pagesPerFrame: 256,
@@ -168,7 +171,7 @@ export const VIRTUAL_SHADOW_TIERS: Readonly<Record<VirtualShadowTierName, Virtua
     localSteps: 4,
     markStride: 2,
     rasterClip: "discard",
-    pairs: 65536,
+    pairs: 262144,
     slots: 16,
     babylonPageDraws: 128,
     shadowMovesDistance: 50,
@@ -178,8 +181,8 @@ export const VIRTUAL_SHADOW_TIERS: Readonly<Record<VirtualShadowTierName, Virtua
   ultra: Object.freeze({
     staticPages: 2048,
     staticPool: pool(32, 64),
-    compositePages: 512,
-    compositePool: pool(16, 32),
+    compositePages: 1024,
+    compositePool: pool(32, 32),
     lodBias: 0,
     localLodBias: 0,
     pagesPerFrame: 512,
@@ -189,7 +192,7 @@ export const VIRTUAL_SHADOW_TIERS: Readonly<Record<VirtualShadowTierName, Virtua
     localSteps: 6,
     markStride: 2,
     rasterClip: "discard",
-    pairs: 131072,
+    pairs: 262144,
     slots: 16,
     babylonPageDraws: 128,
     shadowMovesDistance: 80,

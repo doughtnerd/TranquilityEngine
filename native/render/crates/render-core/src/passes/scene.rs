@@ -360,6 +360,20 @@ impl SceneState {
         &self.view_draws
     }
 
+    /// Whether any of the frame's draws has lobes of its own (`shader_key::shapes_light`).
+    pub(super) fn shapes_light<K: Kinds>(&self, kinds: &K) -> bool {
+        // (the shaders asked about last: a frame has few, its draws many)
+        let (mut plain, mut next) = ([None; 16], 0);
+        self.draws.iter().any(|draw| {
+            if plain.contains(&Some(draw.shader)) {
+                return false;
+            }
+            plain[next] = Some(draw.shader);
+            next = (next + 1) % plain.len();
+            shader_key::shapes_light(draw.shader, kinds)
+        })
+    }
+
     /// The dynamic offsets: `i × UNIFORM_STRIDE` at index `i`, for every view row and material row, and every view's
     /// `Lighting` row, [`ROW_OFFSETS`] of these apart.
     pub(super) fn offsets(&self) -> &[u32] {

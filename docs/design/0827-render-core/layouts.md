@@ -5105,9 +5105,10 @@ buffers only (the seam's gap, below).
 
 ### The frame's records
 
-`terrainDetails.frame`, the kind's first data buffer: 20 words of header (the main camera's eye and the time; the
+`terrainDetails.frame`, the kind's first data buffer: 26 words of header (the main camera's eye and the time; the
 same of the frame before, that eye in this frame's render space; the wind's direction, strength and turbulence,
-and the frame before's; the pulse and the one before; the render origin's x and z), then 24 words a row of table
+and the frame before's; the pulse and the one before; the render origin's x and z; and, from CM4, the place the kept
+shadows are thinned from, now and the frame before), then 24 words a row of table
 30 by row index: its terrain's matrix (table 28's `world`: the three axes and the place, twelve words), the healthy
 tint, the mesh's geometry flags, the dry tint, the kind's distance, its sway, the tier's density and the mesh's
 height (16 words until revision 13, with the terrain's corner where the matrix is). The wind comes in

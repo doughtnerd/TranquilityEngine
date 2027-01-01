@@ -26,7 +26,7 @@
  */
 import type { ShadingModel } from "../../feature/slots";
 import type { CompiledShaderGraph, PhysicalInput } from "../../shaderGraph/compile";
-import { CORE_TEXTURES_MOST, CORE_VALUES_BYTES_MOST, coreValueLayout, FRAME_FUNCTIONS } from "../../shaderGraph/coreWgsl";
+import { CORE_MAIN_LIGHT, CORE_TEXTURES_MOST, CORE_VALUES_BYTES_MOST, coreValueLayout, FRAME_FUNCTIONS } from "../../shaderGraph/coreWgsl";
 import { OLD_VALUES, oldNames } from "../../shaderGraph/oldNames";
 import { KEYWORD_PREFIX } from "../../../scene/shaderKeywords";
 import { mayKeep } from "../../shaderGraph/wgslConditionals";
@@ -50,6 +50,8 @@ export interface PlacedGraph {
   readonly faultWith: (on: ReadonlySet<string>) => string | null;
   /** Its surface reads the vertex colour. */
   readonly vertexColor: boolean;
+  /** Its code reads the main light: {@link uniforms} ends with its two values, which the host writes (`mainLight.ts`). */
+  readonly mainLight: boolean;
 }
 
 const LIGHTING = "CM4 (D5b)";
@@ -136,6 +138,9 @@ function faultWithKeywords(code: string): PlacedGraph["faultWith"] {
   };
 }
 
+/** Whether the code reads the main light: the frame's function of it is among its module-scope text. */
+const readsMainLight = (c: CompiledShaderGraph): boolean => /\bfn mycoMainLight(Toward|Radiance)\(/.test(c.vertex.declarations);
+
 /** A project's own WGSL in a compiled graph, with the compiler's around it. */
 const textOf = (c: CompiledShaderGraph): string => `${c.vertex.declarations}\n${c.vertex.body}\n${c.fragment.body}`;
 
@@ -144,7 +149,8 @@ function faultOf(c: CompiledShaderGraph, sites: readonly OldNameSite[]): string 
   if (c.noWgsl) return "it has no WGSL code";
   const textures = c.uniforms.filter((u) => u.type === "sampler2D").length;
   if (textures > CORE_TEXTURES_MOST) return `it reads ${textures} textures; a material of the render core's frame has ${CORE_TEXTURES_MOST} of its own`;
-  const { bytes } = coreValueLayout(c.uniforms);
+  // (the main light's two values are a vec3f each, on 16 bytes, after the properties)
+  const bytes = coreValueLayout(c.uniforms).bytes + (readsMainLight(c) ? CORE_MAIN_LIGHT.length * 16 : 0);
   if (bytes > CORE_VALUES_BYTES_MOST) return `its properties take ${bytes} bytes; a material of the render core's frame has ${CORE_VALUES_BYTES_MOST}`;
   return faultOfNames(textOf(c), sites) ?? faultOfStages(c, sites);
 }
@@ -179,7 +185,7 @@ fn mycoGraphNormal(pos: vec3f, n: vec3f, uv: vec2f, tangent: vec4f, mapped: vec3
 export function placeGraph(c: CompiledShaderGraph, sites: readonly OldNameSite[] = []): PlacedGraph {
   const model = MODELS[c.target] ?? "default";
   const fault = faultOf(c, sites);
-  if (fault !== null) return { model, code: [], uniforms: [], refused: [], fault, faultWith: NO_FAULT, vertexColor: false };
+  if (fault !== null) return { model, code: [], uniforms: [], refused: [], fault, faultWith: NO_FAULT, vertexColor: false, mainLight: false };
   const f = c.fragment, physical = f.physical ?? {};
   const code: ShaderCode[] = [];
   const add = (slot: ShaderCode["slot"], lines: readonly (string | null)[]): void => {
@@ -257,7 +263,7 @@ export function placeGraph(c: CompiledShaderGraph, sites: readonly OldNameSite[]
     specular ? "surface.albedo = mycoGraphBase * (vec3f(1.0) - mycoGraphSpecular) * (1.0 - surface.metallic);\nsurface.reflectivity = mycoGraphSpecular * (1.0 - surface.metallic) + mycoGraphBase * surface.metallic;" : null,
     f.emission ? "surface.emissive = mycoGraphEmission;" : null,
   ]);
-  if (f.decal && code.some(({ wgsl }) => /\bfn mycoMainLight(Toward|Radiance)\(/.test(wgsl))) refused.push("the main light in a decal, which is drawn before the lights are bound and reads the default sun");
-  const uniforms = coreValueLayout(c.uniforms).values.map(({ uniform, type }) => ({ name: uniform.name, type }));
-  return { model, code, uniforms, refused, fault: null, faultWith: faultWithKeywords(textOf(c)), vertexColor };
+  const mainLight = readsMainLight(c);
+  const uniforms = [...coreValueLayout(c.uniforms).values.map(({ uniform, type }) => ({ name: uniform.name, type })), ...(mainLight ? CORE_MAIN_LIGHT : [])];
+  return { model, code, uniforms, refused, fault: null, faultWith: faultWithKeywords(textOf(c)), vertexColor, mainLight };
 }

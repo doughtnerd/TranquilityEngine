@@ -12,7 +12,7 @@ use super::kinds_host::{Scene, COLOUR};
 use render_abi::tables::{fog_flags, fog_volume_flags, frame_flags};
 use render_abi::FogVolume;
 use render_core::passes;
-use render_core::passes::kinds::{BuiltIn, Kinds};
+use render_core::passes::kinds::{BuiltIn, Kinds, VirtualShadows};
 use render_core::{scene, Status};
 use render_device::{BindGroupId, BindingResource, BufferId, TextureDimension, TextureFormat, TextureId};
 use render_null::{ComputeRecord, DrawLog, PassRecord};
@@ -138,9 +138,14 @@ impl World {
 
     /// Draws the frame begun.
     pub fn end(&mut self) -> Frame {
+        self.end_with(|scene, kinds| scene.end(&mut VirtualShadows::paged(kinds)))
+    }
+
+    /// The same as `draw` ends the frame.
+    pub fn end_with(&mut self, draw: impl FnOnce(&mut Scene, &mut BuiltIn)) -> Frame {
         self.scene.device.inner.take_log();
         self.scene.device.take_writes();
-        self.scene.end(&mut self.kinds);
+        draw(&mut self.scene, &mut self.kinds);
         assert_eq!(self.scene.device.inner.refusals(), [], "the device refused nothing");
         Frame { log: self.scene.device.inner.take_log(), writes: self.scene.device.take_writes() }
     }

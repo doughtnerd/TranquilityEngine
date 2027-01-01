@@ -18,6 +18,7 @@ import * as fieldLayout from "../../../../src/engine/render/distanceField/layout
 import * as giLayout from "../../../../src/engine/render/gi/layout";
 import * as giViewLayout from "../../../../src/engine/render/gi/viewLayout";
 import * as lightsLayout from "../../../../src/engine/render/manyLights/layout";
+import { VSM_TRACE_PARAMS, VSM_TRACE_STEPS } from "../../../../src/engine/render/manyLights/vsmSource";
 import * as vsmLayout from "../../../../src/engine/render/vsm/layout";
 import { DERIVED, MAKING, recordAll, type Bound, type Dispatched, type ModuleName, type Pipeline, type Recording, type Resource } from "./record";
 
@@ -29,7 +30,7 @@ const SIZES = [[1707, 960], [1280, 720], [853, 481], [3840, 2160]] as const;
 const MODULES: Readonly<Record<ModuleName, { readonly what: string; readonly label: string; readonly layouts: readonly object[] }>> = {
   vsm: { what: "The virtual shadow maps' kernels (`src/engine/render/vsm`)", label: "virtual_shadows", layouts: [vsmLayout] },
   field: { what: "The distance field's kernels (`src/engine/render/distanceField`)", label: "distance_field", layouts: [fieldLayout] },
-  lights: { what: "The many lights' kernels (`src/engine/render/manyLights`)", label: "many_lights", layouts: [lightsLayout] },
+  lights: { what: "The many lights' kernels (`src/engine/render/manyLights`)", label: "many_lights", layouts: [lightsLayout, { VSM_TRACE_PARAMS, VSM_TRACE_STEPS }] },
   gi: { what: "Global illumination's kernels (`src/engine/render/gi`)", label: "global_illumination", layouts: [giLayout, giViewLayout] },
 };
 

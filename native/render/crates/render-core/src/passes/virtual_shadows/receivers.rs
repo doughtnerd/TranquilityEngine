@@ -82,10 +82,10 @@ impl Receivers {
         (self.pass, self.copies) = (PassId::NONE, [PassId::NONE; COPIES.len()]);
     }
 
-    /// Declares the uniform, after the pages' kernels.
-    pub fn declare(&mut self, graph: &mut GraphState, settings: &Settings) {
+    /// Declares the uniform in `place`, after the pages' kernels.
+    pub fn declare(&mut self, graph: &mut GraphState, settings: &Settings, place: PassKind) {
         let mut pass = graph.add_pass(NAME);
-        pass.kind(PassKind::ManyLights).create_buffer(NAME, BufferDecl::new(BYTES as u64).persistent()).upload(NAME);
+        pass.kind(place).create_buffer(NAME, BufferDecl::new(BYTES as u64).persistent()).upload(NAME);
         self.pass = pass.id();
         // where the list and its items are is fixed when the buffers are made
         let row = lists::COMPOSE * list::WORDS;
@@ -95,7 +95,7 @@ impl Receivers {
         let parts = [("vsm.lists", count, COMPOSED_AT), ("vsm.items", items, ITEMS_AT)];
         for ((id, name), (from, range, at)) in self.copies.iter_mut().zip(COPIES).zip(parts) {
             let mut pass = graph.add_pass(name);
-            pass.kind(PassKind::ManyLights).work(PassWork::Copy).copy_buffer(from, range, NAME, at as u64);
+            pass.kind(place).work(PassWork::Copy).copy_buffer(from, range, NAME, at as u64);
             *id = pass.id();
         }
     }

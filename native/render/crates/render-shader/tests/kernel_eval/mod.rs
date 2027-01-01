@@ -9,13 +9,12 @@
 //! What this module adds, because the evaluator refuses it: reading and writing memory (a buffer's words by the type's
 //! own layout, `arrayLength`, a local variable), `bitcast` (the same bits as another type), `unpack4x8unorm` (a
 //! byte over 255) and `unpack2x16unorm` (a half over 65,535), the packing and unpacking of half floats and of signed
-//! bytes and halves (`pack2x16float`, `pack4x8snorm`, `pack2x16snorm`), `mix` and `smoothstep` (as WGSL defines
-//! each). A fragment's two more: a texture read is answered by a function the test gives
+//! bytes and halves (`pack2x16float`, `pack4x8snorm`, `pack2x16snorm`), `mix`, `smoothstep` and `distance` (as WGSL
+//! defines each), and `atomicAdd`, `atomicAnd` and `atomicOr` (one thread runs here: the old value, and the new one stored). A fragment's two more: a texture read is answered by a function the test gives
 //! ([`Evaluator::textures`]), and a screen derivative is a fixed fraction of the value ([`SLOPE`]): one pixel has no
 //! neighbour, and what a test of a fragment asks is whether two texts read the same things and compute the same.
 //! A kernel's one more: what it stores in a texture is kept for the test ([`Evaluator::stored`]).
-//! What neither does: an atomic that reads and writes (`atomicAdd`; a plain `atomicLoad` and
-//! `atomicStore` are memory), a barrier, a `switch`, a `discard` that is reached; and naga's evaluator refuses a
+//! What neither does: an atomic's other functions (a plain `atomicLoad` and `atomicStore` are memory), a barrier, a `switch`, a `discard` that is reached; and naga's evaluator refuses a
 //! result that is infinite or not a number, and `normalize` of a zero vector.
 //!
 //! [`cases`] reads the files `render-core/tests/kernel_vectors.rs` writes: inputs, and what the CPU twin answers.
@@ -28,7 +27,7 @@ use std::rc::Rc;
 use naga::proc::{ConstantEvaluator, ExpressionKindTracker, Layouter, TypeResolution};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{
-    ArraySize, BinaryOperator, Block, DerivativeAxis, Expression, Function, GlobalVariable, Handle, ImageClass,
+    ArraySize, AtomicFunction, BinaryOperator, Block, DerivativeAxis, Expression, Function, GlobalVariable, Handle, ImageClass,
     ImageDimension, ImageQuery, Literal, LocalVariable, MathFunction, Module, SampleLevel, Scalar, ScalarKind, Span, Statement, Type, TypeInner,
     VectorSize,
 };
@@ -217,6 +216,15 @@ impl Evaluator {
         match self.module.types[ty].inner {
             TypeInner::Array { size: ArraySize::Dynamic, stride, .. } => {
                 assert_eq!(words.len() as u32 * 4 % stride, 0, "{name}: whole elements of {stride} bytes");
+            }
+            // a struct that ends in a runtime-sized array: its head, and whole elements
+            TypeInner::Struct { ref members, .. }
+                if members.last().is_some_and(|last| matches!(self.module.types[last.ty].inner, TypeInner::Array { size: ArraySize::Dynamic, .. })) =>
+            {
+                let last = members.last().expect("a member");
+                let TypeInner::Array { stride, .. } = self.module.types[last.ty].inner else { unreachable!() };
+                let held = words.len() as u32 * 4;
+                assert!(held >= last.offset && (held - last.offset) % stride == 0, "{name}: whole elements of {stride} bytes");
             }
             _ => assert_eq!(words.len() as u32 * 4, bytes, "{name}: the struct's bytes"),
         }
@@ -592,6 +600,23 @@ impl Evaluator {
                     self.store(&place, value);
                     Flow::Next
                 }
+                Statement::Atomic { pointer, fun, value, result } => {
+                    let place = self.place(call, *pointer);
+                    let held = self.load(&place);
+                    let operand = self.value(call, *value);
+                    let op = match fun {
+                        AtomicFunction::Add => BinaryOperator::Add,
+                        AtomicFunction::And => BinaryOperator::And,
+                        AtomicFunction::InclusiveOr => BinaryOperator::InclusiveOr,
+                        other => panic!("an atomic that is not run here: {other:?}"),
+                    };
+                    let after = self.evaluate(Expression::Binary { op, left: held, right: operand });
+                    self.store(&place, after);
+                    if let Some(result) = result {
+                        call.slots.insert(*result, Slot::Value(held));
+                    }
+                    Flow::Next
+                }
                 Statement::ImageStore { coordinate, array_index: None, value, .. } => {
                     let [mut at, value] = [*coordinate, *value].map(|of| {
                         let value = self.value(call, of);
@@ -841,6 +866,16 @@ impl Evaluator {
                 };
                 return Slot::Value(self.expression_of(&value));
             }
+            Expression::Math { fun: MathFunction::Distance, arg, arg1: Some(arg1), .. } => {
+                let [a, b] = [arg, arg1].map(|of| {
+                    let value = self.value(call, of);
+                    let mut scalars = Vec::new();
+                    leaves(&self.value_of(value), &mut scalars);
+                    scalars.into_iter().map(|v| f32::from_bits(word(v))).collect::<Vec<_>>()
+                });
+                let squares: f32 = a.iter().zip(&b).map(|(a, b)| (a - b) * (a - b)).sum();
+                return Slot::Value(self.evaluate(Expression::Literal(Literal::F32(squares.sqrt()))));
+            }
             Expression::Derivative { axis, expr, .. } => {
                 let value = self.value(call, expr);
                 let slope = match axis {
@@ -1063,12 +1098,16 @@ fn compare(text: &str, cases: &[Case], tolerance: impl Fn(&str) -> (f64, f32)) -
     (tally, differences)
 }
 
-/// The text of the kernel that the constant `name` of `kernels` is, a module of `render-core/src/kernels/`: the parts of
-/// the module's `text` that it lists.
-pub fn kernel_text(kernels: &str, text: &str, name: &str) -> String {
+/// The parts of a module of `render-core/src/kernels/`'s `text` that the kernel the constant `name` of `kernels` is made of.
+pub fn kernel_parts<'a>(kernels: &str, text: &'a str, name: &str) -> Vec<&'a str> {
     let (_, kernel) = kernels.split_once(&format!("pub const {name}: Kernel")).expect("the kernel");
     let (_, parts) = kernel.split_once("parts: &[").expect("its parts");
     let (parts, _) = parts.split_once("]],").expect("their end");
     let ends: Vec<usize> = parts.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty()).map(|n| n.parse().unwrap()).collect();
     ends.chunks(2).map(|part| &text[part[0]..part[1]]).collect()
+}
+
+/// The text of the kernel that the constant `name` of `kernels` is: its parts ([`kernel_parts`]), one after the other.
+pub fn kernel_text(kernels: &str, text: &str, name: &str) -> String {
+    kernel_parts(kernels, text, name).concat()
 }

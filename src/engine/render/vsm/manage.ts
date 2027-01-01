@@ -413,7 +413,10 @@ fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) grid:
   let item = items[lists[VSM_LIST_MOVERS].first + i];
   if (!vsmComposable(atomicLoad(&pageTable[item.entry].staticPage))) { return; }
   let at = vsmReserve(VSM_LIST_COMPOSE);
-  if (at == VSM_NONE) { return; }
+  if (at == VSM_NONE) {
+    atomicAdd(&counters[0].failures, 1u);
+    return;
+  }
   items[at] = item;
   pageTable[item.entry].composite = at - lists[VSM_LIST_COMPOSE].first;
   atomicAdd(&counters[0].composed, 1u);

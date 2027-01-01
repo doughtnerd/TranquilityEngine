@@ -9,7 +9,7 @@ use std::mem::offset_of;
 use super::fog_host::{cameras, Frame, World, SCATTER, WARM};
 use super::gbuffer_host::{common, VIEWS as VIEW_ROWS};
 use super::kinds_host::{Scene, COLOUR};
-use render_core::passes::kinds::Kinds;
+use render_core::passes::kinds::{BuiltIn, Kinds, VirtualShadows};
 use render_abi::tables::{light_flags, light_kind, many_lights, tier_flags};
 use render_abi::{GlobalIllumination, Light, View, WireRecord};
 use render_device::{BindGroupId, BindingResource, BufferId, Caps};
@@ -121,7 +121,12 @@ impl Lit {
 
     /// Draws the frame begun.
     pub fn end(&mut self) -> Frame {
-        let frame = self.world.end();
+        self.end_with(|scene, kinds| scene.end(&mut VirtualShadows::paged(kinds)))
+    }
+
+    /// The same as `draw` ends the frame.
+    pub fn end_with(&mut self, draw: impl FnOnce(&mut Scene, &mut BuiltIn)) -> Frame {
+        let frame = self.world.end_with(draw);
         for (buffer, offset, bytes) in &frame.writes {
             put(self.held.entry(*buffer).or_default(), *offset, bytes);
         }

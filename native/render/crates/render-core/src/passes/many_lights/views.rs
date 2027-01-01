@@ -74,6 +74,7 @@ pub struct Views {
     lit: [Option<Lit>; VIEWS],
     /// The frame's target sets the geometry pass draws, as bits.
     pub sets: u16,
+    whole: bool,
 }
 
 /// `at / of`, up.
@@ -211,6 +212,7 @@ impl Views {
     pub fn plan(&mut self, frame: &FrameContext, graph: &GraphState, targets: &OwnTargets) {
         self.lit = [None; VIEWS];
         self.sets = 0;
+        self.whole = true;
         let table = frame.scene.views();
         // SAFETY: read between the plan that published the table and the frame's last pass; nothing writes it.
         let (ids, clips, shifts, exposures) = unsafe {
@@ -222,7 +224,7 @@ impl Views {
             )
         };
         let (mut found, mut count) = ([None; VIEWS], 0);
-        let sets = &mut self.sets;
+        let (sets, whole) = (&mut self.sets, &mut self.whole);
         geometry_views(frame, graph, targets, |seen: Seen| {
             *sets |= 1 << seen.set;
             let lens = Lens::of(frame, seen.view);
@@ -230,6 +232,8 @@ impl Views {
             if shown && count < VIEWS && knows(&lens, [seen.rect[2], seen.rect[3]]) {
                 found[count] = Some((seen, lens));
                 count += 1;
+            } else if shown {
+                *whole = false;
             }
         });
         // the slots of the views that are still here, before any other takes one
@@ -282,6 +286,11 @@ impl Views {
                 frame: held.frame,
             });
         }
+    }
+
+    /// Whether every picture of a camera's the frame draws is one of them.
+    pub fn whole(&self) -> bool {
+        self.whole
     }
 
     /// The frame's views, in the geometry pass's order.

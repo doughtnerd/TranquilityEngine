@@ -11,10 +11,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::collections::HashMap;
 
-use gbuffer_host::{common, errors, ViewRow, IN_DEVICE, VIEWS as VIEW_ROWS};
+use gbuffer_host::{common, ViewRow, IN_DEVICE, VIEWS as VIEW_ROWS};
 use kinds_host::{Scene, CASCADE, COLOUR, GEOMETRY, POINT, SPOT};
-use render_abi::tables::{fog_flags, frame_flags, light_flags, light_kind, probe_flags, probe_kind, terrain_detail_flags, tier_flags, view_flags};
-use render_abi::{AmbientOcclusion, Light, Pass, Probe, TerrainDetail, View, VirtualShadows as Record, WireRecord};
+use render_abi::tables::{fog_flags, frame_flags, light_flags, light_kind, probe_flags, probe_kind, tier_flags, view_flags};
+use render_abi::{AmbientOcclusion, Light, Pass, Probe, View, VirtualShadows as Record, WireRecord};
 use render_core::kernels::vsm::layout::{map, map_flags};
 use render_core::passes::kinds::{BuiltIn, Kinds, VirtualShadows};
 use render_device::{BindingResource, BufferId, Caps, PassCommand, TextureId};
@@ -98,15 +98,15 @@ fn record(tier: usize) -> Record {
         static_pages: of([256, 1024, 2048]),
         static_pool_width: of([2048, 4096, 4096]),
         static_pool_height: of([2048, 4096, 8192]),
-        composite_pages: of([128, 256, 512]),
-        composite_pool_width: of([1024, 2048, 2048]),
-        composite_pool_height: of([2048, 2048, 4096]),
+        composite_pages: of([256, 512, 1024]),
+        composite_pool_width: of([2048, 2048, 4096]),
+        composite_pool_height: of([2048, 4096, 4096]),
         pages_per_frame: of([64, 256, 512]),
         mark_stride: 2,
         slots: 16,
         first_level: 2,
         last_level: 15,
-        pairs: [65536, 65536, 131072][tier],
+        pairs: [131072, 262144, 262144][tier],
         ..Record::default()
     }
 }
@@ -678,32 +678,4 @@ fn the_lights_own_maps_are_let_go() {
             assert!(world.scene.device.inner.texture(TextureId(id)).is_none(), "{name}");
         }
     }
-}
-
-/// What the core said of grass, over the frames so far.
-fn said_of_grass(world: &mut World) -> usize {
-    let results = &mut world.scene.host.core.frame.results;
-    let ids: Vec<u32> = errors(results).iter().map(|error| error.text_id).collect();
-    ids.into_iter().filter_map(|id| results.refused(id)).filter(|said| said.contains("grass")).count()
-}
-
-#[test]
-fn a_terrains_details_that_cast_into_no_page_are_named_once() {
-    let mut world = World::settled(&[WHOLE]);
-    world.frame();
-    assert_eq!(said_of_grass(&mut world), 0, "a World without any is told nothing");
-    world.scene.host.capacities.terrain_details = 4;
-    world.scene.host.capacities.terrains = 2;
-    world.scene.begin();
-    let table = TerrainDetail::DESC.id;
-    let row = common::row(render_core::scene::try_alloc(&mut world.scene.host.core.scene, table));
-    let flags = terrain_detail_flags::LIVE | terrain_detail_flags::CASTS;
-    let log_rows = world.scene.host.capacities.log_rows;
-    common::write(&mut world.scene.host.core, table, TerrainDetail::flags.index(), row, flags, ALL, log_rows);
-    world.end();
-    assert_eq!(said_of_grass(&mut world), 1);
-    for _ in 0..4 {
-        world.frame();
-    }
-    assert_eq!(said_of_grass(&mut world), 1, "said once");
 }
