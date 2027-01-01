@@ -1,6 +1,9 @@
 //! What the persistent resources of a run hold when they are new, and which are ("What a new resource holds" in the
 //! notes of [`super`]). A resource is known by its object in the GPU context, so it is new again after a new device, a
 //! resize, or a frame that did not declare it, whoever did it, and nobody has to say so.
+//!
+//! **The buffers a spec starts are one state** (a free list, and the table that says what is taken from it): when one of
+//! them is new they all start again, and all of them are new.
 
 use alloc::vec::Vec;
 
@@ -20,6 +23,8 @@ struct Kept {
     name: &'static str,
     view: u16,
     object: (u32, u32),
+    /// Whether the spec says what it holds when it is new.
+    started: bool,
     /// Whether the run's work was recorded since the object was made.
     worked: bool,
 }
@@ -58,6 +63,16 @@ impl Starts {
         graph: &GraphState,
         device: &mut D,
     ) -> Status {
+        let mut again = false;
+        for start in starts {
+            let object = graph.object_in(start.name, view);
+            let held = self.place(start.name, view).map(|at| self.kept[at].object);
+            again |= object.is_some() && object != held && creates.iter().any(|create| create.name == start.name);
+        }
+        if again {
+            // (a write the device refuses leaves them all to the next frame)
+            self.kept.retain(|kept| !(kept.started && kept.view == view));
+        }
         for create in creates.iter().filter(|create| persists(create)) {
             let Some(object) = graph.object_in(create.name, view) else {
                 continue;
@@ -66,15 +81,15 @@ impl Starts {
             if place.is_some_and(|at| self.kept[at].object == object) {
                 continue;
             }
-            if let Some(start) = starts.iter().find(|start| start.name == create.name) {
-                if !self.write(start, view, graph, device) {
-                    return Status::Device;
-                }
+            let start = starts.iter().find(|start| start.name == create.name);
+            if start.is_some_and(|start| !self.write(start, view, graph, device)) {
+                return Status::Device;
             }
             let kept = Kept {
                 name: create.name,
                 view,
                 object,
+                started: start.is_some(),
                 worked: false,
             };
             match place {
@@ -130,10 +145,15 @@ impl Starts {
         send(&mut self.chunk)
     }
 
-    /// Whether the run's work was never recorded with the object view `view`'s instance of `name` is this frame.
+    /// Whether the run's work was never recorded with the object view `view`'s instance of `name` is this frame, or, of one
+    /// the spec starts, with that of another it starts.
     pub(super) fn is_new(&self, graph: &GraphState, name: &str, view: u16) -> bool {
-        let kept = self.place(name, view).map(|at| self.kept[at]);
-        !kept.is_some_and(|kept| kept.worked && graph.object_in(name, view) == Some(kept.object))
+        let whole = |kept: &Kept| kept.worked && graph.object_in(kept.name, view) == Some(kept.object);
+        let Some(kept) = self.place(name, view).map(|at| self.kept[at]) else {
+            return true;
+        };
+        let mut state = self.kept.iter().filter(|other| other.started && other.view == view);
+        !whole(&kept) || (kept.started && !state.all(whole))
     }
 
     /// The run's work was recorded: what it holds now is its own.

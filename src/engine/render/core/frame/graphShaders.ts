@@ -52,6 +52,7 @@ import type { CoreHost } from "../CoreHost";
 import { placeGraph, type PlacedGraph } from "./graphPlacement";
 import type { RowWriterFactory } from "./hooks";
 import { registerMaterialResolver, type MaterialColumns, type MaterialResolver, type MaterialResolverTextures, type MaterialRowState, type MaterialSource } from "./materialResolvers";
+import { mainLightOf } from "./mainLight";
 import { fileColor } from "./materialValues";
 import { RowImages } from "./rowImages";
 import { oldNameSites } from "./shaderAssetNames";
@@ -282,6 +283,16 @@ class GraphShaders implements MaterialResolver {
       writeNumbers(uniform, source.values, size, out.blockNumbers, offset / 4);
     }
     out.blockBytes = drawn.valueBytes;
+    if (drawn.placed.mainLight) {
+      // two vec3f after the properties, each on 16 bytes (`CORE_MAIN_LIGHT`)
+      const light = mainLightOf(host).values, at = drawn.valueBytes / 4;
+      for (let i = 0; i < 3; i++) {
+        out.blockNumbers[at + i] = light[i]!;
+        out.blockNumbers[at + 4 + i] = light[i + 3]!;
+      }
+      out.blockBytes += 32;
+      out.mainLight = true;
+    }
     out.shader = drawn.id;
     out.shadingModel = SHADING_MODELS.indexOf(drawn.placed.model);
     if (drawn.placed.vertexColor) out.surfaceFlags |= SURFACE_FLAGS.VERTEX_COLOR;

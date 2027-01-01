@@ -157,7 +157,7 @@ fn the_tables_hold_what_the_engine_binds() {
             .filter(|b| b.bind.is_storage())
             .count()
     };
-    assert_eq!(every().map(storage).max(), Some(11));
+    assert_eq!(every().map(storage).max(), Some(10));
     for kernel in every() {
         let spec = kernel.spec(1, 1, &[]);
         assert_eq!(spec.storage_most, storage(kernel).max(8), "{}", kernel.name);
@@ -248,7 +248,7 @@ fn a_device_of_webgpus_floor_refuses_what_needs_more_by_name() {
     for (kernel, needs) in [
         (
             &lights::TRACE_MAPS_FIELD,
-            "11 storage buffers a stage, and the device allows 8",
+            "10 storage buffers a stage, and the device allows 8",
         ),
         (
             &gi::VOXEL_LIGHT,

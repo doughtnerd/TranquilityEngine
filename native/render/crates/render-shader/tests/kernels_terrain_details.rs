@@ -6,20 +6,20 @@
 //! an instance of density 0. `detail_wind` (the wind's direction in an instance's mesh space) is held to the
 //! plugin's own shader's arithmetic (`render/babylon/terrain/detailMaterial.ts`).
 //!
-//! Not run: `detail_place` (naga's evaluator does not compute `smoothstep`, `mix` or `distance`), so how far the
-//! wind bends a blade and where the fade ends is unseen until a GPU draws it.
+//! `detail_place` and the share it shrinks an instance to are run by `virtual_shadow_details.rs`.
 
 mod kernel_eval;
 
 use kernel_eval::{word, Evaluator};
 
+const BUFFERS: &str = include_str!("../../../shaders/kinds/terrain_detail_buffers.wgsl");
 const RECORDS: &str = include_str!("../../../shaders/kinds/terrain_detail_records.wgsl");
 
 /// The functions of the records, and two that hand what a vertex stage reads of an instance: its matrix, and its
 /// kind's four values with the word its record is at.
 fn text() -> String {
     format!(
-        "{RECORDS}
+        "{BUFFERS}{RECORDS}
 fn detail_matrix(i: u32) -> mat4x4f {{
     return detail_world(detail_instance(i));
 }}
@@ -42,7 +42,7 @@ fn detail_lean(i: u32) -> vec3f {{
     )
 }
 
-const FRAME_WORDS: usize = 20;
+const FRAME_WORDS: usize = 26;
 const ROW_WORDS: usize = 24;
 const SLOT_WORDS: usize = 16;
 

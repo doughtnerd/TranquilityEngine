@@ -1,0 +1,3 @@
+# The render kernels' texts are cut by byte ranges and compared by hash: the same bytes on every system.
+native/render/crates/render-core/src/kernels/*.wgsl text eol=lf
+src/engine/render/core/wasm/*.wgsl text eol=lf

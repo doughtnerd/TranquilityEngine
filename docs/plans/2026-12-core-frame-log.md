@@ -2938,3 +2938,31 @@ their own entries above.
     of wasm in the place of 61. A file that fails to load turns its module off until the page is loaded again. K121 was found on the merge.
   - For the laptop: `manylights3d` on `High` and on `EveryLight` (no black pixels, no speckle, the same mean brightness;
     `frame.sampledLights` 64), `graphdecals3d`, `decals3d` unchanged, a browser's load of the four files, the time of `colour` and `scatter`.
+- **The joined steps on the laptop (2027-01-01).** First run at `17b5624e5`: every kernel file refused (K124). At `1adf4010d`:
+  - `manylights3d`: 64 lights sampled, no light, chain or buffer left out, no black pixel, no block; 1.35 levels from Babylon, 4.7 % over 8,
+    of which the glass and the coat's highlights are most (CM5, D4, both said by name). Between two frames the core differs by 0.68 levels,
+    1.0 % over 8, Babylon with its TAA by 0.76 and 1.6 %. The brightness is that of `EveryLight`, by eye. With the pass the post has its
+    shadow at the right, which the maps' budget leaves out.
+  - `graphdecals3d`: K83's row. `decals3d`: 2.1 levels, 3.8 % over 8; the core's two frames are equal.
+  - With the kernels fetched, `clustershadows3d` 1.13 and 1.22 levels (0.2 and 0.6 % over 8) and `shadows3d` 1.30 (1.1 %), as with them linked.
+  - Not run yet: an orthographic camera with a graph's decal, the compile times of `colour` and `scatter`.
+- **K125: false shadow squares on open ground while the camera moves (2027-01-01), seen by the owner.** The cause and the fix are in the
+  register. What it teaches:
+  - Every capture so far had a still camera, and the fault needs pages asked for after the first seconds. The pages' checks on the laptop
+    move the camera from now on (`clusters-fly`, `terrain-far`), and their pictures are looked at. `arrive.mjs` counts it: a view played
+    to its end against the same place without the way to it. Seen to fail on the build
+    before the fix and to pass after it (laptop, `7457f174b`); the flights play at 60 frames a second. A view with wind in it is not for its
+    limit: look at the `-apart` picture.
+  - The ridge of `clusters-fly` looks faceted in both renderers: its model has no normals of its own. The second shadow beside the right
+    ball of `cluster-shadow` is that of a third ball, `ball-unseen`, hung out of view. The owner asked about both; both are as they should be.
+- **Tasks VP and N merged (2027-01-01).** Not yet seen on a GPU.
+  - **VP:** a terrain's grass and scattered meshes cast into the virtual shadow maps (K119), many lights' rays read them (K120), and a
+    terrain sculpted as the render origin moves gets its new shadow a frame later (K108). About 9, 18 and 37 MB more memory on Medium,
+    High and Ultra for twice the composed pages and the pairs. Its part of the page table's kinds starts with the rest (K125).
+  - **Open from VP:** a still picture with rays may go on asking for a few new pages; past 96 rows of local maps some lights have none, as
+    before; a quality change with more than 16 lights passes through a few frames of ordinary maps; dense grass may put off the kept pages.
+  - **N (R120):** a graph reads the main light's way and colour in every template, decals and shadow casters too: the host writes the two
+    into the block of the material's own values, and writes the rows again when the light moves. No shader changed.
+  - **Open from N:** a cloud's shadow is not in the colour; a caster whose shape hangs on the light does not draw kept shadow layers again;
+    no fixture has such a graph.
+  - The four colour digests are taken again: the lookup's list of composed pages is twice as long.

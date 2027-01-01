@@ -236,8 +236,8 @@ impl Raster {
         self.drawn = 0;
     }
 
-    /// Declares the two passes, which make the pools, and asks for the pipelines of the frame's bins.
-    pub fn declare(&mut self, setup: &mut Setup<'_>, settings: &Settings, table: &Table) {
+    /// Declares the two passes in `place`, after the pages' kernels: they make the pools, and it asks for the pipelines of the frame's bins.
+    pub fn declare(&mut self, setup: &mut Setup<'_>, settings: &Settings, table: &Table, place: PassKind) {
         self.idle();
         let tier = &TIERS[settings.tier];
         for (at, pool) in POOLS.into_iter().enumerate() {
@@ -245,7 +245,7 @@ impl Raster {
             if let Some(Made::Texture(decl)) = tier.texture(pool).map(|made| made.create([0; 2]).made) {
                 pass.create(pool, decl);
             }
-            pass.work(PassWork::Raster).kind(PassKind::ManyLights);
+            pass.work(PassWork::Raster).kind(place);
             for name in READS {
                 pass.storage_read(name);
             }

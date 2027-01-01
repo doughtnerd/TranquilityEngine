@@ -300,6 +300,9 @@ class CoreTerrain implements TerrainDrawingPort {
   private attaches: number;
   /** Task D8c1: steps with each height map the core took; its one colour (null: to be worked out again), and its layers' texels. */
   private heightsTaken = 0;
+  /** The heights its row was last written with, and whether its matrix has changed since (see {@link write}). */
+  private heightsSaid = 0;
+  private placed = false;
   private colour: readonly number[] | null = null;
   private colourTexels: readonly (Uint8Array | null)[] = [];
   private refusedSaid = false;
@@ -399,7 +402,7 @@ class CoreTerrain implements TerrainDrawingPort {
       const value = m ? m[offset + i]! : IDENTITY[i]!;
       if (w[i] !== value) {
         w[i] = value;
-        this.stale = true;
+        this.placed = this.stale = true;
       }
     }
   }
@@ -543,7 +546,11 @@ class CoreTerrain implements TerrainDrawingPort {
       this.writeMaterial();
     }
     if (!this.stale) return;
-    this.stale = false;
+    // A frame that moves the render origin writes every terrain's row, so the virtual shadow maps take a row of it as
+    // moved and draw no page again (`virtual_shadows/terrain.rs`): new heights of that frame are said in the next as well.
+    this.stale = this.live && this.placed && this.heightsSaid !== this.heightsTaken;
+    this.heightsSaid = this.heightsTaken;
+    this.placed = false;
     const row = host.meshes.markWritten(TERRAIN, this.row);
     if (row === 0) return;
     const t = host.table(TERRAIN);

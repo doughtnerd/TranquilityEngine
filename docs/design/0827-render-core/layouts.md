@@ -5106,9 +5106,10 @@ buffers only (the seam's gap, below).
 
 ### The frame's records
 
-`terrainDetails.frame`, the kind's first data buffer: 20 words of header (the main camera's eye and the time; the
+`terrainDetails.frame`, the kind's first data buffer: 26 words of header (the main camera's eye and the time; the
 same of the frame before, that eye in this frame's render space; the wind's direction, strength and turbulence,
-and the frame before's; the pulse and the one before; the render origin's x and z), then 24 words a row of table
+and the frame before's; the pulse and the one before; the render origin's x and z; and, from CM4, the place the kept
+shadows are thinned from, now and the frame before), then 24 words a row of table
 30 by row index: its terrain's matrix (table 28's `world`: the three axes and the place, twelve words), the healthy
 tint, the mesh's geometry flags, the dry tint, the kind's distance, its sway, the tier's density and the mesh's
 height (16 words until revision 13, with the terrain's corner where the matrix is). The wind comes in
@@ -6139,7 +6140,10 @@ field's merge; the virtual maps run anywhere.
 
 **What a new object holds.** A persistent buffer's words (`Start`) are written before its first use and again when it is made
 again (a new device, another size, a frame without it). `is_new` says so until the first work ran on it; `has_before` says
-whether the frame before's half of a history resource holds its work.
+whether the frame before's half of a history resource holds its work. The buffers a spec starts are one state (a list
+of what is free, a table of what is taken): when one is new all start again, and `is_new` is true of each. A persistent object is made
+for more uses than its first frame has (`KEPT_BUFFER_USES`, `KEPT_TEXTURE_USES`), or a pass that joins later would have it made anew,
+empty (K125).
 
 **Room.** The pools hold 224 buffers, 344 textures and 480 bind groups without growing, and the graph 512 resources and
 2,048 accesses: what the frame had, and what `kernels::room(4)` counts from the generated tables. `lighting/room.rs` holds

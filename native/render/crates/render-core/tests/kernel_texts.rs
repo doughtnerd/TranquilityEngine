@@ -122,6 +122,14 @@ fn a_file_of_another_build_is_refused_and_not_cut() {
 }
 
 #[test]
+fn a_file_whose_lines_a_windows_checkout_ended_its_own_way_is_the_same_text() {
+    let text = include_str!("../src/kernels/gi.wgsl").replace('\r', "");
+    let file = text.replace('\n', "\r\n");
+    assert!(texts::give(Module::Gi as u32, Some(file.as_bytes())));
+    assert!(texts::read(Module::Gi.marker()) == Some(text.as_str()));
+}
+
+#[test]
 fn there_is_no_module_past_the_fourth() {
     assert!(!texts::give(4, Some(b"")));
     assert_eq!(texts::read("fn main() {}"), Some("fn main() {}"));

@@ -138,10 +138,14 @@ impl World {
 
     /// Draws the frame begun.
     pub fn end(&mut self) -> Frame {
+        self.end_with(|scene, kinds| scene.end(&mut VirtualShadows::paged(kinds)))
+    }
+
+    /// The same as `draw` ends the frame (`end` draws with the table the engine's own frame does, `frame::execute_frame`).
+    pub fn end_with(&mut self, draw: impl FnOnce(&mut Scene, &mut BuiltIn)) -> Frame {
         self.scene.device.inner.take_log();
         self.scene.device.take_writes();
-        // (the table as the engine's own frame draws with it: `frame::execute_frame`)
-        self.scene.end(&mut VirtualShadows::paged(&mut self.kinds));
+        draw(&mut self.scene, &mut self.kinds);
         assert_eq!(self.scene.device.inner.refusals(), [], "the device refused nothing");
         Frame { log: self.scene.device.inner.take_log(), writes: self.scene.device.take_writes() }
     }

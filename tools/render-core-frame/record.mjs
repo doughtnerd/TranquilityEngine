@@ -94,7 +94,7 @@ async function recordView({ play, seconds, stills, width, height, watch, caption
 async function run(o) {
   const view = VIEWS[o.view], out = resolve(o.out), name = `${o.view}-${o.frame}`;
   if (!o.watch) mkdirSync(out, { recursive: true });
-  const { page, holds, errors, close } = await openExport({ ...o, ...view.o }, SIZE);
+  const { page, holds, errors, warnings, close } = await openExport({ ...o, ...view.o }, SIZE);
   try {
     await page.waitForTimeout(view.settle * 1000);
     const r = await page.evaluate(recordView, { play: view.play.toString(), seconds: view.seconds, stills: view.stills, watch: o.watch, caption: `${name}: ${view.says}`, ...SIZE });
@@ -108,6 +108,7 @@ async function run(o) {
   } finally {
     await close();
   }
+  for (const w of [...warnings].slice(0, 12)) console.log(`page warning: ${w}`);
   for (const e of new Set(errors)) console.log(`page error: ${e}`);
   return errors.length ? 1 : 0;
 }

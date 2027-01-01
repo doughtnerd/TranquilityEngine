@@ -1,10 +1,12 @@
 //@@ model default
 //@@ keywords KW_FROST
-//@@ values 64
+//@@ values 96
 //@@ value Gain f32
 //@@ value Tint vec4f
 //@@ value Sway vec3f
 //@@ value Tile vec2f
+//@@ value mycoMainLightWay vec3f
+//@@ value mycoMainLightShine vec3f
 //@@ slot vertex.definitions
 // Myco shader asset
 struct MycoVertex { position: vec3f, normal: vec3f, uv: vec2f, time: f32 }
@@ -20,7 +22,7 @@ fn vertexOffset(v: MycoVertex) -> vec3f {
 }
 fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {
   (*out).baseColor = mycoOwn_seen() + mycoOldPosW + mycoOldNormalW;
-  (*out).emission = mycoOldMainLightColor * max(dot(s.normal, normalize(mycoOldMainLightDir)), 0.0);
+  (*out).emission = mycoMainLightRadiance() * max(dot(s.normal, normalize(mycoMainLightToward())), 0.0);
 }
 fn mycoAssetSurface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {
   surface(s, out);
@@ -66,14 +68,18 @@ fn mycoViewMatrix() -> mat4x4f {
   return view.view;
 #endif
 }
+fn mycoMainLightToward() -> vec3f {
+  return plugin.myco_graph.mycoMainLightWay;
+}
+fn mycoMainLightRadiance() -> vec3f {
+  return plugin.myco_graph.mycoMainLightShine;
+}
 fn mycoFaceNormal(n: vec3f) -> vec3f {
   let length2 = dot(n, n);
   return select(n * inverseSqrt(length2), vec3f(0.0), length2 == 0.0);
 }
 var<private> mycoOldPosW: vec3f;
 var<private> mycoOldNormalW: vec3f;
-var<private> mycoOldMainLightDir: vec3f;
-var<private> mycoOldMainLightColor: vec3f;
 var<private> mycoOldWorld: mat4x4f;
 fn mycoWorldMatrix(instance: u32) -> mat4x4f {
 #if defined(KIND_WORLD)
@@ -84,22 +90,6 @@ fn mycoWorldMatrix(instance: u32) -> mat4x4f {
   return instances[instance].world;
 #endif
 }
-fn mycoMainLightToward() -> vec3f {
-#if defined(TEMPLATE_COLOUR)
-  if (lighting.counts.y != 0u) {
-    return normalize(-lighting.suns[0].direction.xyz);
-  }
-#endif
-  return normalize(vec3f(4.0, 10.0, -6.0));
-}
-fn mycoMainLightRadiance() -> vec3f {
-#if defined(TEMPLATE_COLOUR)
-  if (lighting.counts.y != 0u) {
-    return lighting.suns[0].radiance.rgb;
-  }
-#endif
-  return vec3f(1.0);
-}
 var<private> mycoGraphMetalRough: vec2f;
 var<private> mycoGraphEmission: vec3f;
 //@@ slot vertex.position
@@ -109,8 +99,6 @@ vertex.pos_local = vertex.pos_local + (mycoOffset);
 //@@ slot albedoBlock
 mycoOldPosW = surface.pos_w;
 mycoOldNormalW = surface.normal_w;
-mycoOldMainLightDir = mycoMainLightToward();
-mycoOldMainLightColor = mycoMainLightRadiance();
 var mycoS: MycoSurface = MycoSurface(vec3f(1.0), 1.0, 0.0, 0.5, vec3f(0.0), vec3f(0.0, 0.0, 1.0));
 mycoAssetSurface(MycoSurfaceInput(surface.uv, surface.pos_w, mycoFaceNormal(surface.normal_w), mycoFaceNormal(mycoEye() - surface.pos_w), mycoTime()), &mycoS);
 surface.albedo = mycoS.baseColor;

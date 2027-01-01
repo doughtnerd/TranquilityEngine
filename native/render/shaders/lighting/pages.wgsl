@@ -52,7 +52,7 @@ struct ShadowPages {
     maps: array<PagedMap, 110>,
     // x of the first: how many pages are composed this frame. Then each page's entry of the page table, two pages a word.
     composed: array<vec4u, 2>,
-    composed_pages: array<vec4u, 256>,
+    composed_pages: array<vec4u, 512>,
 }
 
 @group(3) @binding(20) var<uniform> shadow_pages: ShadowPages;
@@ -152,7 +152,7 @@ fn page_at(entry: u32) -> PageAt {
         return PageAt();
     }
     let place = held.y;
-    if (place != PAGE_NONE && place < min(shadow_pages.composed[0].x, 512u)) {
+    if (place != PAGE_NONE && place < min(shadow_pages.composed[0].x, 1024u)) {
         let two = shadow_pages.composed_pages[place / 2u];
         if (select(two.z, two.x, (place & 1u) == 0u) == entry) {
             let across = max(shadow_pages.columns.y, 1u);

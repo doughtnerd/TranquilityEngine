@@ -168,6 +168,62 @@ fn a_buffer_of_another_size_is_new_and_starts_again() {
     assert_eq!(written(&scene, made[1])[0][..3], [5, 6, 9]);
 }
 
+/// What a spec starts is one state: a free list made anew beside a table that still says what was taken of it would hand
+/// the same thing out twice.
+#[test]
+fn the_buffers_a_spec_starts_all_start_again_when_one_of_them_is_new() {
+    const FREE: &str = "starts.free";
+    const fn free(words: u64) -> Create {
+        Create {
+            name: FREE,
+            made: Made::Buffer(BufferDecl::new(4 * words).persistent()),
+        }
+    }
+    const STARTS: [Start<'static>; 2] = [
+        SPEC.starts[0],
+        Start {
+            name: FREE,
+            words: &[Words::run(4, 0, 1)],
+        },
+    ];
+    const BINDINGS: [Binding; 5] = [
+        SPEC.bindings[0],
+        SPEC.bindings[1],
+        SPEC.bindings[2],
+        SPEC.bindings[3],
+        Binding::new(4, Source::Graph(FREE), Bind::StorageReadWrite),
+    ];
+    const fn with(creates: &'static [Create]) -> PassSpec<'static> {
+        PassSpec {
+            creates,
+            starts: &STARTS,
+            bindings: &BINDINGS,
+            ..SPEC
+        }
+    }
+    const FOUR: [Create; 3] = [SPEC.creates[0], SPEC.creates[1], free(4)];
+    const EIGHT: [Create; 3] = [SPEC.creates[0], SPEC.creates[1], free(8)];
+    static BOTH: PassSpec<'static> = with(&FOUR);
+    static LARGER: PassSpec<'static> = with(&EIGHT);
+    let mut scene = Scene::new();
+    let mut kinds = kinds_of(&mut scene, Single::new(&BOTH, Pass::Gbuffer));
+    assert_eq!(kinds.0.declared, Status::Ok);
+    for _ in 0..WARM {
+        scene.frame(&mut kinds);
+    }
+    assert!(kinds.0.run.stats().ran > 0);
+    let table = tables(&scene)[0];
+    scene.device.take_writes();
+    kinds.0.spec = &LARGER;
+    scene.frame(&mut kinds);
+    assert_eq!(tables(&scene), [table], "the table is the one it was");
+    assert_eq!(written(&scene, table).len(), 1, "and starts again with the list");
+    assert_eq!(written(&scene, table)[0][..3], [5, 6, 9]);
+    scene.device.take_writes();
+    scene.frame(&mut kinds);
+    assert!(written(&scene, table).is_empty(), "once");
+}
+
 #[test]
 fn a_run_begins_at_the_repetition_it_is_told() {
     let mut scene = Scene::new();

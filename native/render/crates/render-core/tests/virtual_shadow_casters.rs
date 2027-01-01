@@ -131,15 +131,15 @@ fn high() -> Record {
         static_pages: 1024,
         static_pool_width: 4096,
         static_pool_height: 4096,
-        composite_pages: 256,
+        composite_pages: 512,
         composite_pool_width: 2048,
-        composite_pool_height: 2048,
+        composite_pool_height: 4096,
         pages_per_frame: 256,
         mark_stride: 2,
         slots: 16,
         first_level: 2,
         last_level: 15,
-        pairs: 65536,
+        pairs: 262144,
         ..Record::default()
     }
 }
@@ -537,8 +537,8 @@ fn another_tier_is_given_every_row() {
     let mut world = World::settled(&[WHOLE]);
     let stood = world.rows();
     let table = world.buffers["casters"];
-    let ultra = Record { static_pages: 2048, static_pool_height: 8192, composite_pages: 512, pairs: 131072, ..high() };
-    world.scene.host.records = Record { composite_pool_height: 4096, pages_per_frame: 512, ..ultra }.encode().to_vec();
+    let ultra = Record { static_pages: 2048, static_pool_height: 8192, composite_pages: 1024, ..high() };
+    world.scene.host.records = Record { composite_pool_width: 4096, pages_per_frame: 512, ..ultra }.encode().to_vec();
     for _ in 0..WARM {
         world.frame();
         if world.buffers["casters"] != table {

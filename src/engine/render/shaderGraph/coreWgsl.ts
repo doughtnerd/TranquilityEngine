@@ -21,9 +21,9 @@
  *   shadow casters have no view**: there the time, the target's size, the eye and the view matrix read zero.
  * - The screen's y derivative runs against Babylon's (its targets are drawn the other way up), so the tangent frame
  *   negates it, and the pixel's y runs up from the bottom, as Babylon's does.
- * - **The main light** (a Main Light node, a project's `uniforms.uMycoMainLight…`) is the first of the view's suns, in the
- *   colour pass alone: the other templates bind no light. They read what a World with no directional light has, the
- *   default sun, white, so an alpha that hangs on the main light is cut in the depth by that one.
+ * - **The main light** (a Main Light node, a project's `uniforms.uMycoMainLight…`) is the same in every template and in
+ *   both stages: two values of the material's own block ({@link CORE_MAIN_LIGHT}), which the host writes
+ *   (`core/frame/mainLight.ts`) where the code reads them. The lights themselves are bound to the colour pass alone.
  * - What the core cannot read yet reads zero and is a named problem: the 2D lights (D16), the vertex colour in the
  *   vertex stage (the slots' vertex context has none).
  */
@@ -40,6 +40,15 @@ import { replaceNames, wgslNames } from "./wgslNames";
 /** The material's first own texture slot, and how many a shader's textures may take (10 and 11 are the draws' own). */
 export const CORE_TEXTURE_FIRST = 4;
 export const CORE_TEXTURES_MOST = 6;
+/**
+ * The values a material's block has after its shader's own where the code reads the main light: the way to it and its
+ * radiance, as `core/frame/mainLight.ts` holds them.
+ */
+export const CORE_MAIN_LIGHT = [
+  { name: "mycoMainLightWay", type: "vec3f" },
+  { name: "mycoMainLightShine", type: "vec3f" },
+] as const;
+
 /** The most bytes a material's own block holds (`render_shader::geometry::binding::OWN_VALUES_BYTES_MOST`). */
 export const CORE_VALUES_BYTES_MOST = 1024;
 
@@ -118,14 +127,8 @@ const FRAME_VALUES_CORE: Record<FrameValue, string | null> = {
   lightDirection2D: null,
 };
 
-/** The way to the default sun, any length (`babylon/defaultRig.ts`, `DEFAULT_SUN_TOWARD`; the core's twin: `passes/lighting/lights.rs`). */
-const DEFAULT_SUN_WAY = "4.0, 10.0, -6.0";
-
 /** `scene` in the two scene templates, `caster` in the two shadow casters. */
 const byTemplate = (scene: string, caster: string): string => `#if defined(TEMPLATE_CASTER) || defined(TEMPLATE_LOCAL_CASTER)\n  ${caster}\n#else\n  ${scene}\n#endif`;
-
-/** `lit` in the colour pass where the World has a directional light, else `otherwise`. */
-const byMainLight = (lit: string, otherwise: string): string => `#if defined(TEMPLATE_COLOUR)\n  if (lighting.counts.y != 0u) {\n    return ${lit};\n  }\n#endif\n  return ${otherwise};`;
 
 /** Functions of the frame's values, by name: each is declared where the code calls it. */
 export const FRAME_FUNCTIONS: Readonly<Record<string, string>> = {
@@ -137,9 +140,9 @@ export const FRAME_FUNCTIONS: Readonly<Record<string, string>> = {
   mycoPixel: `fn mycoPixel(world: vec3f) -> vec2f {\n${byTemplate("let clip = view.view_projection * vec4f(world, 1.0);\n  return (clip.xy / clip.w * 0.5 + 0.5) * view.size;", "return vec2f(0.0);")}\n}`,
   // A kind that places the vertex itself (a crowd) has a matrix of its own (`render_shader::frame::KIND_WORLD`).
   mycoWorldMatrix: `fn mycoWorldMatrix(instance: u32) -> mat4x4f {\n#if defined(KIND_WORLD)\n  return kind_world();\n${byTemplate("return instances[instance].world;", "return worlds[instance];").replace("#if", "#elif")}\n}`,
-  // The way to the main light and its linear colour times its intensity, or the default sun's (`babylon/defaultRig.ts`).
-  mycoMainLightToward: `fn mycoMainLightToward() -> vec3f {\n${byMainLight("normalize(-lighting.suns[0].direction.xyz)", `normalize(vec3f(${DEFAULT_SUN_WAY}))`)}\n}`,
-  mycoMainLightRadiance: `fn mycoMainLightRadiance() -> vec3f {\n${byMainLight("lighting.suns[0].radiance.rgb", "vec3f(1.0)")}\n}`,
+  // The way to the main light and its linear colour times its intensity (`CORE_MAIN_LIGHT`).
+  mycoMainLightToward: `fn mycoMainLightToward() -> vec3f {\n  return ${VALUES}.${CORE_MAIN_LIGHT[0].name};\n}`,
+  mycoMainLightRadiance: `fn mycoMainLightRadiance() -> vec3f {\n  return ${VALUES}.${CORE_MAIN_LIGHT[1].name};\n}`,
   // A zero vector (a mesh without normals, a caster's missing normal) stays zero.
   mycoFaceNormal: `fn mycoFaceNormal(n: vec3f) -> vec3f {\n  let length2 = dot(n, n);\n  return select(n * inverseSqrt(length2), vec3f(0.0), length2 == 0.0);\n}`,
 };

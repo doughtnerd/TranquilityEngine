@@ -540,10 +540,9 @@ fn a_copy_pass_copies_a_buffers_bytes_into_another_at_the_submit() {
         usage(&device, source.id),
         buffer_usage::COPY_DST | buffer_usage::COPY_SRC
     );
-    assert_eq!(
-        usage(&device, kept.id),
-        buffer_usage::COPY_DST | buffer_usage::COPY_SRC
-    );
+    // (a persistent buffer has more, for passes that join later)
+    let copied_and_read = buffer_usage::COPY_DST | buffer_usage::COPY_SRC;
+    assert_eq!(usage(&device, kept.id) & copied_and_read, copied_and_read);
     let copies: Vec<BufferCopy> = host.graph.targets(save).unwrap().buffer_copies().collect();
     assert_eq!(
         copies,

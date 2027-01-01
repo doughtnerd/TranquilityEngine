@@ -602,6 +602,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                     &mut state.many_lights,
                     &state.lighting,
                     froxels::air(&state.froxels),
+                    frame.served.any() && state.scene.shapes_light(kinds),
                     &targets,
                     &mut kinds::Setup {
                         graph: &mut *graph,
