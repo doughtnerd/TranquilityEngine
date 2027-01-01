@@ -31,7 +31,8 @@
 //!   `FrameSettings.shadow_distance`, stabilised, the view followed being the first view row with `view_flags::MAIN`);
 //!   `split` the cascade's near and far in that view's space; `map_size` the light's map (`FrameSettings.shadow_map_log2`, at least 1,024 for a directional light, a
 //!   light's own `shadow_size_log2` first; a spot map half the tier's, a point face a quarter, each at least 256, whatever the light asks for: they are layers of one array a kind); `caster_size`
-//!   w `FrameSettings.shadow_caster_threshold` for a cascade; `depth_bias`, `normal_bias` from `Light.shadow_params`;
+//!   w `FrameSettings.shadow_caster_threshold` for a cascade; `depth_bias`, and a local view's `normal_bias`, from
+//!   `Light.shadow_params` (a cascade's `normal_bias` is 0: no caster of a sun's is moved, its receiver has the bias, K126);
 //!   `min_z`, `max_z` the light space depth range; `light_dir` the light's direction; `light_pos` for a local view.
 //!   `cascade_flags::CACHED` on a cascade the cache keeps whole this frame.
 //! - **Pass rows (table 8) after the host's**: the host writes the views' geometry rows (kind 7) from row 0,

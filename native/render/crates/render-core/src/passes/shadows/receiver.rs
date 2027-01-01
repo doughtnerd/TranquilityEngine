@@ -22,6 +22,9 @@
 //! - the filter: PCSS where the light asks for it and the tier has soft shadows (`shadowFilterFor`), else PCF; the
 //!   kernel (`filteringQuality`): PCSS's medium, PCF's from the light's softness (`shadowKernel`: below 0.15 low, to
 //!   0.6 medium, above high), read by the receiver as `PCF1`, `PCF3`, `PCF5`.
+//!
+//! Not Babylon's: the light's normal bias, which there moves the casters and here is the receiver's (finding K126;
+//! `lighting/cascades.wgsl`).
 
 use render_abi::tables::{shadow_filter, tier_flags};
 use render_shader::lighting::{ShadowLightInputs, SHADOW_CASCADES};
