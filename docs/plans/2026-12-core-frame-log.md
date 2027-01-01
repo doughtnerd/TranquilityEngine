@@ -3005,3 +3005,6 @@ their own entries above.
 - **The gate of D8c3 that was the owner's eye is passed, on `medium` (2027-01-01).** The owner watched `gi-still`, `gi-turn` and `lod-paused`
   live on the laptop at `9e7891cea`: "They looked great. No issues". So K105, K114, K128, K132 and K126 hold as seen. Not watched yet: the
   `high` level, a lit corner up close for K126's faint line, and the settings switched off and on (K106).
+  The full checks at `bdaed6ec7`: everything passes but two Vitest files. `lightCookies.test.ts` quoted a line of the volume's kernel that
+  had changed (put right). `LightWriter.test.ts` "a frame's read allocates nothing" saw one allocation beside the other checks' load; it
+  passes alone (five of five) and passed in the run before, its code untouched: give it a look if it comes back.
