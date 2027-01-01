@@ -17,6 +17,7 @@ use kinds_host::{
     COLOUR, CUBE_INDICES, CUBE_TRIANGLES, CULLED_ARGS, CULLED_CULL, CULLED_INSTANCES,
     CULLED_PYRAMID, EXTRA_INSTANCES, EXTRA_KERNEL, EXTRA_WORLDS, GEOMETRY, POINT, SPOT,
 };
+use render_abi::tables::{many_lights, tier_flags};
 use render_core::graph::{GraphError, GraphErrorKind, MAX_PASSES};
 use render_core::passes::kinds::{And, BuiltIn, Kinds};
 use render_core::Status;
@@ -417,9 +418,10 @@ fn the_shadow_passes_leave_the_graphs_room_to_the_passes_a_kind_says_it_will_dec
     }
     assert!(shadow_rows(log) >= SHADOW_ROWS);
 
-    // a frame that asks for a lighting module that is still to come leaves it the room it is declared to need
+    // a frame that asks for the many lights leaves them the room their chains take
     let mut asking = Scene::new();
-    asking.host.settings.many_lights = 1;
+    asking.host.settings.many_lights = many_lights::LOW;
+    asking.host.settings.tier_flags |= tier_flags::MANY_LIGHTS;
     // (made before: a frame of the scene was begun as it was)
     let mut kinds: render_core::kinds![Greedy; BuiltIn] = And(
         Greedy {

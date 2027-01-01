@@ -147,8 +147,11 @@ pub extern "C" fn device_attach_null() -> u32 {
 
 #[cfg(feature = "null-device")]
 fn attach_null(instance: &mut crate::Instance) -> Status {
-    use render_device::Device;
-    let device = render_null::NullDevice::new();
+    use render_device::{Caps, Device};
+    // what a desktop's GPU has over WebGPU's least, which the host asks its adapter for (`DeviceOwner.ts`): the distance
+    // field's storage textures and the many lights' ten storage buffers a stage
+    let caps = Caps { max_storage_buffers: 16, texture_formats_tier1: true, ..render_null::DEFAULT_CAPS };
+    let device = render_null::NullDevice::with_caps(caps);
     // the shadow plan plans the next frame on the new device (a replacement holds none of the old one's maps)
     render_core::frame::device_attached(&mut instance.core, device.epoch());
     instance.device.device = Some(device);

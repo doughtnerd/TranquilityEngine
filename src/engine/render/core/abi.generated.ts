@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x33237417;
+export const ABI_VERSION = 0xaecc3e2f;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -780,6 +780,9 @@ export const PASS_NAME_CLOUDS = 98;
 
 /** Revision 15. The global distance field's merge (`core / distanceField`). */
 export const PASS_NAME_DISTANCE_FIELD = 99;
+
+/** Revision 15. The many lights' kernels and what lays them out (`core / manyLights`). */
+export const PASS_NAME_MANY_LIGHTS = 100;
 
 /** Revision 11. `Material.shading_model`: the built-in surface. */
 export const SHADING_MODEL_DEFAULT = 0;

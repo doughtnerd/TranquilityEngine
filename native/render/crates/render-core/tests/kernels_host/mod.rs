@@ -93,7 +93,10 @@ pub fn chained(
         let mut bindings: Vec<Binding> = kernel.bindings.to_vec();
         for binding in &mut bindings {
             let name = match binding.source {
-                Source::Graph(name) | Source::GraphOfView(name) | Source::Before(name) => name,
+                Source::Graph(name)
+                | Source::GraphOfView(name)
+                | Source::GraphOfViewElse(name, _)
+                | Source::Before(name) => name,
                 Source::Given(slot) => {
                     if !matches!(binding.bind, Bind::Sampler { .. }) {
                         given[usize::from(slot)] = Some(binding.bind);
