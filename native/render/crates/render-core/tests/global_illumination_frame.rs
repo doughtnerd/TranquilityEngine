@@ -300,10 +300,10 @@ fn a_shift_of_the_origin_loses_nothing_near_the_eye() {
     for by in [1024.0f64, 8192.0] {
         let mut lit = gi::lit(MEDIUM, &[WHOLE]);
         let before = gi::warm(&mut lit);
+        lit.world.scene.host.settings.render_origin[0] += by;
         let frame = lit.frame_with(|lit| {
             view(&mut lit.world.scene, View::view_matrix.index(), 0, eye_at(-by as f32));
             view(&mut lit.world.scene, View::origin_shift.index(), 0, [by as f32, 0.0, 0.0, 0.0]);
-            lit.world.scene.host.settings.render_origin[0] += by;
         });
         assert_eq!(gi::told(&lit, &frame), [ON]);
         let clip = |frame| f32::from_bits(gi::views(&lit, frame)[0][gi_view::PREVIOUS_CLIP as usize + 12]);
