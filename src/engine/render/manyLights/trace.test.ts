@@ -19,6 +19,7 @@ const js = SCREEN_MARCH.js();
 const start = js.fn("mlMarchStart") as F as (d: number[]) => number[];
 const texelOf = js.fn("mlMarchTexel") as F as (p0: number[], d: number[], s: number, level: number) => number[];
 const step = js.fn("mlMarchStep") as F as (state: number[], texel: number[], p0: number[], d: number[], iz0: number, iz1: number, size: number[], maxLevel: number, thicknessFar: number) => number[];
+const going = js.fn("mlMarchGoing") as F as (status: number) => boolean;
 const spherePoint = js.fn("mlSpherePoint") as F as (u1: number, u2: number) => number[];
 const shorten = js.fn("mlShortenGoal") as F as (o: number[], g: number[], by: number) => number[];
 
@@ -58,7 +59,7 @@ function march(s: ReturnType<typeof scene>, p0: number[], p1: number[], z0: numb
     const inside = t[0]! >= 0 && t[1]! >= 0 && t[0]! < lw && t[1]! < s.h0 >> level;
     const texel = inside ? s.chain[offset(level, s.w0, s.h0) + t[1]! * lw + t[0]!]! : [3e38, 0];
     state = step(state, texel, p0, d, 1 / z0, 1 / z1, [W, H], CHAIN_LEVELS - 1, thicknessFar);
-    if (state[2] !== MARCH.MARCHING) break;
+    if (!going(state[2]!)) break;
   }
   return state;
 }
@@ -82,11 +83,20 @@ describe("the hierarchical screen march (D35)", () => {
     // 10–13 cm in front of the ray where it crosses: within the 5→25 cm grown thickness, past the field's 5 cm.
     const s = scene(20, [[100, 120, 0, H, 5.25]]);
     expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 24, THICKNESS_FAR)[2]).toBe(MARCH.BLOCKED);
-    expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 24, THICKNESS_NEAR)[2]).toBe(MARCH.CLEAR);
+    expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 24, THICKNESS_NEAR)[2]).toBe(MARCH.UNKNOWN);
   });
-  it("passes behind a surface far in front of it (thicker than assumed)", () => {
+  it("can't say what stands behind a surface far in front of the ray: unknown at the goal, for the maps to answer (K131)", () => {
+    // A ball between a floor and its lamp, both on the screen: the ray runs behind the ball's visible half, or through it.
     const s = scene(20, [[100, 120, 0, H, 3]]);
-    expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 24)[2]).toBe(MARCH.CLEAR);
+    expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 24)[2]).toBe(MARCH.UNKNOWN);
+    // Passed a whole coarse texel at a time, as a wide surface is, and with the goal itself behind it.
+    const wide = scene(20, [[64, 192, 0, H, 3]]);
+    expect(march(wide, [10.5, 64.5], [240.5, 64.5], 5, 6, 24)[2]).toBe(MARCH.UNKNOWN);
+    expect(march(wide, [10.5, 64.5], [150.5, 64.5], 5, 6, 24)[2]).toBe(MARCH.UNKNOWN);
+  });
+  it("still finds what blocks the ray past a surface it went behind", () => {
+    const s = scene(20, [[60, 70, 0, H, 3], [130, 150, 0, H, 5.5]]);
+    expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 64)[2]).toBe(MARCH.BLOCKED);
   });
   it("answers unknown when the ray leaves the screen", () => {
     const s = scene(20);
@@ -95,7 +105,7 @@ describe("the hierarchical screen march (D35)", () => {
   });
   it("is still marching (unknown to the kernel) when its steps run out", () => {
     const s = scene(20, [[60, 62, 0, H, 5.2], [130, 132, 0, H, 5.5]]);
-    expect(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 3)[2]).toBe(MARCH.MARCHING);
+    expect(going(march(s, [10.5, 64.5], [240.5, 64.5], 5, 6, 3)[2]!)).toBe(true);
   });
   it("crosses sky as clear: the chain holds the far plane as empty", () => {
     const s = scene(FAR);

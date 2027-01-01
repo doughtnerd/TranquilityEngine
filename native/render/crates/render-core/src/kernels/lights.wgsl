@@ -1529,6 +1529,7 @@ struct MlTrace {
   known: bool,
 }
 @group(0) @binding(6) var<storage, read> screenChain: array<vec2f>;
+const ML_MARCH_BEHIND: f32 = -1.0;
 const ML_MARCH_MARCHING: f32 = 0.0;
 const ML_MARCH_BLOCKED: f32 = 1.0;
 const ML_MARCH_CLEAR: f32 = 2.0;
@@ -1561,8 +1562,14 @@ fn mlMarchExit(P0: vec2f, d: vec2f, s: f32, level: f32) -> f32 {
   }
   return max(min(sx, sy), s) + 0.01 / max(length(d), 1e-6);
 }
+fn mlMarchGoing(status: f32) -> bool {
+  return status < 0.5;
+}
 fn mlMarchStart(d: vec2f) -> vec4f {
   return vec4f(min(1.0, 1.0 / max(length(d), 1e-6)), 0.0, ML_MARCH_MARCHING, 0.0);
+}
+fn mlMarchArrived(status: f32) -> f32 {
+  return select(ML_MARCH_UNKNOWN, ML_MARCH_CLEAR, status == ML_MARCH_MARCHING);
 }
 fn mlMarchStep(state: vec4f, texel: vec2f, P0: vec2f, d: vec2f, invZ0: f32, invZ1: f32, size: vec2f, maxLevel: f32, thicknessFar: f32) -> vec4f {
   var s: f32 = state.x;
@@ -1577,23 +1584,25 @@ fn mlMarchStep(state: vec4f, texel: vec2f, P0: vec2f, d: vec2f, invZ0: f32, invZ
   var zB: f32 = mlMarchDepth(exitAt, invZ0, invZ1);
   var zNear: f32 = min(zA, zB);
   var zFar: f32 = max(zA, zB);
-  if (zFar < texel.x || zNear > texel.y + thicknessFar) {
+  var inFront: bool = zFar < texel.x;
+  if (inFront || zNear > texel.y + thicknessFar) {
+    var on: f32 = select(ML_MARCH_BEHIND, state.z, inFront);
     if (exitAt >= 1.0) {
-      return vec4f(1.0, level, ML_MARCH_CLEAR, steps);
+      return vec4f(1.0, level, mlMarchArrived(on), steps);
     }
-    return vec4f(exitAt, min(level + 1.0, maxLevel), ML_MARCH_MARCHING, steps);
+    return vec4f(exitAt, min(level + 1.0, maxLevel), on, steps);
   }
   if (level > 0.5) {
-    return vec4f(s, level - 1.0, ML_MARCH_MARCHING, steps);
+    return vec4f(s, level - 1.0, state.z, steps);
   }
   var thickness: f32 = ML_THICKNESS_NEAR + (thicknessFar - ML_THICKNESS_NEAR) * s;
   if (zNear < texel.x + thickness) {
     return vec4f(s, 0.0, ML_MARCH_BLOCKED, steps);
   }
   if (exitAt >= 1.0) {
-    return vec4f(1.0, 0.0, ML_MARCH_CLEAR, steps);
+    return vec4f(1.0, 0.0, ML_MARCH_UNKNOWN, steps);
   }
-  return vec4f(exitAt, 0.0, ML_MARCH_MARCHING, steps);
+  return vec4f(exitAt, 0.0, ML_MARCH_BEHIND, steps);
 }
 fn mlSpherePoint(u1: f32, u2: f32) -> vec3f {
   var z: f32 = 1.0 - 2.0 * u1;
@@ -1636,7 +1645,7 @@ fn traceScreen(origin: vec3f, goal: vec3f) -> MlTrace {
       texel = screenChain[mlChainOffset(level, w0, h0) + t.y * (w0 >> level) + t.x];
     }
     state = mlMarchStep(state, texel, P0, d, 1.0 / o.z, 1.0 / g.z, params.size, 5.0, thicknessFar);
-    if (state.z != ML_MARCH_MARCHING) {
+    if (!mlMarchGoing(state.z)) {
       break;
     }
   }
