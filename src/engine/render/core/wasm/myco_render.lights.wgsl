@@ -3926,9 +3926,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
 @group(0) @binding(11) var vsmStaticPool: texture_depth_2d;
 @group(0) @binding(12) var vsmCompositePool: texture_depth_2d;
 @group(0) @binding(13) var<uniform> vsmTrace: MlVsmParams;
-fn mlVsmStored(m: u32, mip: i32, clip: vec4f) -> vec2f {
+const ML_VSM_NOTHING: f32 = 2.0;
+fn mlVsmStored(m: u32, mip: i32, clip: vec4f) -> f32 {
   let ndc = clip.xy / clip.w;
-  var stored = vec2f(0.0, 0.0);
+  var stored = ML_VSM_NOTHING;
   for (var k = mip; k < 8; k = k + 1) {
     let pages = vsmMipPages(k);
     let x = vsmNdcPage(ndc.x, pages);
@@ -3942,11 +3943,11 @@ fn mlVsmStored(m: u32, mip: i32, clip: vec4f) -> vec2f {
       let composite = c != VSM_NO_PAGE && c < vsmLists[VSM_LIST_COMPOSE].count && vsmItems[vsmLists[VSM_LIST_COMPOSE].first + c].entry == entry;
       if (composite) {
         let origin = vec2i(i32(c % vsmTrace.compositeColumns), i32(c / vsmTrace.compositeColumns)) * 128;
-        stored = vec2f(textureLoad(vsmCompositePool, origin + texel, 0), 1.0);
+        stored = textureLoad(vsmCompositePool, origin + texel, 0);
       } else {
         let page = word & VSM_PAGE_MASK;
         let origin = vec2i(i32(page % vsmTrace.staticColumns), i32(page / vsmTrace.staticColumns)) * 128;
-        stored = vec2f(textureLoad(vsmStaticPool, origin + texel, 0), 1.0);
+        stored = textureLoad(vsmStaticPool, origin + texel, 0);
       }
       break;
     }
@@ -3966,8 +3967,7 @@ fn traceVirtualShadow(light: u32, origin: vec3f, goal: vec3f) -> MlTrace {
     return MlTrace(0.0, false);
   }
   let mip = vsmLocalMip(mlVsmFootprint(origin), clip0.w, vsmMaps[m0].texel, vsmTrace.localBias);
-  let receiver = mlVsmStored(m0, mip, clip0);
-  if (receiver.y < 0.5) {
+  if (mlVsmStored(m0, mip, clip0) >= ML_VSM_NOTHING) {
     return MlTrace(0.0, false);
   }
   let toGoal = goal - origin;
@@ -3985,11 +3985,7 @@ fn traceVirtualShadow(light: u32, origin: vec3f, goal: vec3f) -> MlTrace {
     let m = u32(vsmLocalMap(first, kind, w - row.position));
     let clip = vsmMaps[m].toLight * vec4f(w, 1.0);
     if (mlVsmInMap(clip)) {
-      let stored = mlVsmStored(m, mip, clip);
-      if (stored.y > 0.5 && vsmRayBlocked(clip.z / clip.w, stored.x)) {
-        blocked = 1.0;
-        break;
-      }
+      blocked = max(blocked, select(0.0, 1.0, vsmRayBlocked(clip.z / clip.w, mlVsmStored(m, mip, clip))));
     }
   }
   return MlTrace(blocked, true);

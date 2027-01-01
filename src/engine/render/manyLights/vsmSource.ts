@@ -132,13 +132,16 @@ ${sharedWgsl()}
 
 ${FOOTPRINT_WGSL}
 
+/** What \`mlVsmStored\` says where no mip has a page: behind every depth a map holds, so it blocks nothing. */
+const ML_VSM_NOTHING: f32 = 2.0;
+
 /**
  * The stored depth under clip-space point \`clip\` of map \`m\` at \`mip\` or the first coarser mip with an allocated, valid
- * page: x the depth, y 1 when found (0 past every mip).
+ * page, else \`ML_VSM_NOTHING\`.
  */
-fn mlVsmStored(m: u32, mip: i32, clip: vec4f) -> vec2f {
+fn mlVsmStored(m: u32, mip: i32, clip: vec4f) -> f32 {
   let ndc = clip.xy / clip.w;
-  var stored = vec2f(0.0, 0.0);
+  var stored = ML_VSM_NOTHING;
   for (var k = mip; k < ${LOCAL_MIPS}; k = k + 1) {
     let pages = vsmMipPages(k);
     let x = vsmNdcPage(ndc.x, pages);
@@ -152,11 +155,11 @@ fn mlVsmStored(m: u32, mip: i32, clip: vec4f) -> vec2f {
       let composite = c != VSM_NO_PAGE && c < vsmLists[VSM_LIST_COMPOSE].count && vsmItems[vsmLists[VSM_LIST_COMPOSE].first + c].entry == entry;
       if (composite) {
         let origin = vec2i(i32(c % vsmTrace.compositeColumns), i32(c / vsmTrace.compositeColumns)) * ${PAGE_TEXELS};
-        stored = vec2f(textureLoad(vsmCompositePool, origin + texel, 0), 1.0);
+        stored = textureLoad(vsmCompositePool, origin + texel, 0);
       } else {
         let page = word & VSM_PAGE_MASK;
         let origin = vec2i(i32(page % vsmTrace.staticColumns), i32(page / vsmTrace.staticColumns)) * ${PAGE_TEXELS};
-        stored = vec2f(textureLoad(vsmStaticPool, origin + texel, 0), 1.0);
+        stored = textureLoad(vsmStaticPool, origin + texel, 0);
       }
       break;
     }
@@ -177,8 +180,7 @@ fn traceVirtualShadow(light: u32, origin: vec3f, goal: vec3f) -> MlTrace {
     return MlTrace(0.0, false);
   }
   let mip = vsmLocalMip(mlVsmFootprint(origin), clip0.w, vsmMaps[m0].texel, vsmTrace.localBias);
-  let receiver = mlVsmStored(m0, mip, clip0);
-  if (receiver.y < 0.5) {
+  if (mlVsmStored(m0, mip, clip0) >= ML_VSM_NOTHING) {
     return MlTrace(0.0, false);
   }
   let toGoal = goal - origin;
@@ -191,16 +193,14 @@ fn traceVirtualShadow(light: u32, origin: vec3f, goal: vec3f) -> MlTrace {
   let jitter = mlVsmJitter(goal);
   let steps = max(vsmTrace.steps, 1u);
   var blocked = 0.0;
+  // Every step is taken, the blocked ray's too: on Direct3D 12 with an AMD RDNA 3 card, a ray that left this loop as soon
+  // as it was blocked came out clear (K133). The steps are few.
   for (var s = 0u; s < steps; s = s + 1u) {
     let w = origin + dir * vsmRayStep(s, steps, jitter, reach.x, reach.y);
     let m = u32(vsmLocalMap(first, kind, w - row.position));
     let clip = vsmMaps[m].toLight * vec4f(w, 1.0);
     if (mlVsmInMap(clip)) {
-      let stored = mlVsmStored(m, mip, clip);
-      if (stored.y > 0.5 && vsmRayBlocked(clip.z / clip.w, stored.x)) {
-        blocked = 1.0;
-        break;
-      }
+      blocked = max(blocked, select(0.0, 1.0, vsmRayBlocked(clip.z / clip.w, mlVsmStored(m, mip, clip))));
     }
   }
   return MlTrace(blocked, true);
