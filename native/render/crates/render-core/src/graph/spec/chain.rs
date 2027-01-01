@@ -501,6 +501,36 @@ impl ChainRun {
         self.refusal = None;
     }
 
+    /// Asks for the keys of a chain that is not declared this frame, ahead of the first that is, as
+    /// [`super::SpecRun::ask_ahead`]: a kind goes on with the chain it has while the one it will run compiles, and declares
+    /// that once this says true. False until then: its layouts ([`Self::attach_ahead`], in the kind's `execute`) or its
+    /// pipelines are still to be made. `None` for a chain that is not valid, has no room or lacks something of the device,
+    /// which [`Self::setup`] then says. Allocates nothing.
+    pub fn ask_ahead(&mut self, chain: &ChainSpec<'_>, setup: &mut Setup<'_>) -> Option<bool> {
+        if chain.check().is_err() || self.held.len() < chain.kernels.len() {
+            return None;
+        }
+        let mut ready = true;
+        for (kernel, held) in chain.kernels.iter().zip(&mut self.held) {
+            if held.objects.lacks(kernel, setup).is_some() {
+                return None;
+            }
+            let module = if kernel.module.is_empty() { chain.module } else { kernel.module };
+            held.objects.forget_slots();
+            ready &= held.objects.request(&PassSpec { module, ..*kernel }, setup)
+                && held.objects.are_ready(kernel, setup.pipelines);
+        }
+        Some(ready)
+    }
+
+    /// Makes the layouts [`Self::ask_ahead`] describes its keys with, on the frame's device.
+    pub fn attach_ahead<D: Device>(&mut self, chain: &ChainSpec<'_>, frame: &mut CoreFrame<'_, D>) -> Status {
+        if self.held.len() >= chain.kernels.len() && self.meets(chain, frame) {
+            return self.attach(chain, frame);
+        }
+        Status::Ok
+    }
+
     /// Why the chain does not run this frame, by name; `None` when it ran, waited or was left out.
     pub fn refusal(&self) -> Option<Refusal> {
         self.refusal

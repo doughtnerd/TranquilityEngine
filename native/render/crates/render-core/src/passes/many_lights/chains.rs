@@ -3,13 +3,14 @@
 //! | Chain | Its kernels, for each view | It writes |
 //! |---|---|---|
 //! | `manyLightsChoose` | the depth chain, the grid of lights, the choice of a sample's lights | `samples` |
+//! | `manyLightsAsk` | the samples' pages of the virtual shadow maps | `vsm.requests` |
 //! | `manyLights` | the samples' rays, their light, the filter over the frames and the pixels | `diffuse`, `specular` |
 //! | `manyLightsVolume` | the grid and the light of the fog's froxels | `volume` |
 //!
-//! The first stands alone because the choice says which pages of a virtual shadow map the rays read: the pages are drawn
-//! between it and the second (task D8b3). The other two are there twice, for rays that go on into the distance field and
-//! for rays that end at the screen: another text, so a run of its own each, and a frame declares the one it can have. A
-//! chain runs whole or not at all.
+//! The first stands alone because the choice says which pages of a virtual shadow map the rays read: the samples ask for
+//! them, and they are drawn between it and the third (`passes/virtual_shadows`). The last two are there by what their rays
+//! go on into behind the screen ([`Rays`]), another text each, so a run of its own each, and a frame declares the one it
+//! can have. A chain runs whole or not at all.
 
 use render_abi::tables::pass_name;
 use render_device::{buffer_usage, texture_usage, TextureFormat};
@@ -19,6 +20,7 @@ use super::views::CHAIN_WORDS;
 use crate::graph::spec::{Bind, Binding, ChainSpec, Create, Dispatch, Link, Made, PassSpec, Place, Source, Step};
 use crate::graph::{names, BufferDecl, PassKind, TextureDecl};
 use crate::kernels::lights as kernels;
+use crate::kernels::lights::layout::vsm_trace_params;
 use crate::kernels::{Buffer, Kernel, Tier as Quality};
 use crate::passes::kinds::decals;
 use crate::pipeline::keys::Pass;
@@ -44,6 +46,32 @@ pub const SPECULAR: &str = "many_lights.specular";
 pub const VOLUME_PARAMS: &str = "many_lights.volume_params";
 const VOLUME_GRID: &str = "many_lights.volume_grid";
 pub const VOLUME: &str = "many_lights.volume";
+/// What the kernels that read the virtual shadow maps are told of them, the same of every view.
+pub const VSM_PARAMS: &str = "many_lights.vsm_params";
+
+/// What a ray that the screen does not answer goes on into: the pages of its light's virtual shadow map, then the distance
+/// field. An answer of the first is the ray's; where it has none the second is asked, and a ray nothing stopped is lit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rays {
+    pub maps: bool,
+    pub field: bool,
+}
+
+impl Rays {
+    /// Every kind, the first that a frame can have being its own. (A device that has room for one of the two alone goes
+    /// into the field, which knows every light's shadows.)
+    pub const ALL: [Rays; 4] = [
+        Rays { maps: true, field: true },
+        Rays { maps: false, field: true },
+        Rays { maps: true, field: false },
+        Rays { maps: false, field: false },
+    ];
+
+    /// Its place in [`LIGHT`] and [`FOG`].
+    pub const fn at(self) -> usize {
+        self.field as usize + 2 * self.maps as usize
+    }
+}
 
 /// A repetition is a kernel of a view, which says its groups.
 const EACH: Dispatch = Dispatch::Size { divisor: [1, 1] };
@@ -77,6 +105,7 @@ const fn wired<const N: usize>(from: &[Binding]) -> [Binding; N] {
             (Source::GraphOfView(name), _) if same(name, names::GBUFFER_REFLECTIVITY) => {
                 Source::GraphOfViewElse(decals::REFLECTIVITY, names::GBUFFER_REFLECTIVITY)
             }
+            (Source::GraphOfView(name), _) if same(name, VSM_PARAMS) => Source::Graph(VSM_PARAMS),
             (Source::Given(_), Bind::Texture { .. }) => Source::GraphOfViewElse(names::LIGHT_ATLAS, NO_COOKIES),
             (source, _) => source,
         };
@@ -116,24 +145,46 @@ pub static CHOOSE: [PassSpec<'static>; 13] = specs![
 /// The levels of the depth chain are its first kernels, in order.
 pub const LEVELS: usize = 6;
 
-/// The kernels of `manyLights` by whether its rays end at the screen (0) or go on into the distance field (1), then by
-/// quality.
-pub static LIGHT: [[[PassSpec<'static>; 4]; TIERS.len()]; 2] = [
-    [
-        specs![TRACE = 32, SHADE = 33, DENOISE_LOW_TEMPORAL = 34, DENOISE_LOW_SPATIAL = 35],
-        specs![TRACE = 32, SHADE = 33, DENOISE_MEDIUM_TEMPORAL = 36, DENOISE_MEDIUM_SPATIAL = 37],
-        specs![TRACE = 32, SHADE = 33, DENOISE_HIGH_TEMPORAL = 38, DENOISE_HIGH_SPATIAL = 39],
-    ],
-    [
-        specs![TRACE_FIELD = 64, SHADE = 65, DENOISE_LOW_TEMPORAL = 66, DENOISE_LOW_SPATIAL = 67],
-        specs![TRACE_FIELD = 64, SHADE = 65, DENOISE_MEDIUM_TEMPORAL = 68, DENOISE_MEDIUM_SPATIAL = 69],
-        specs![TRACE_FIELD = 64, SHADE = 65, DENOISE_HIGH_TEMPORAL = 70, DENOISE_HIGH_SPATIAL = 71],
-    ],
-];
+/// The kernel of `manyLightsAsk`.
+pub static ASK: [PassSpec<'static>; 1] = specs![VSM_REQUESTS = 14];
+
+/// The kernels of `manyLights`, whose first traces, by quality.
+macro_rules! light {
+    ($trace:ident from $first:expr) => {
+        [
+            specs![
+                $trace = $first,
+                SHADE = $first + 1,
+                DENOISE_LOW_TEMPORAL = $first + 2,
+                DENOISE_LOW_SPATIAL = $first + 3
+            ],
+            specs![
+                $trace = $first,
+                SHADE = $first + 1,
+                DENOISE_MEDIUM_TEMPORAL = $first + 4,
+                DENOISE_MEDIUM_SPATIAL = $first + 5
+            ],
+            specs![
+                $trace = $first,
+                SHADE = $first + 1,
+                DENOISE_HIGH_TEMPORAL = $first + 6,
+                DENOISE_HIGH_SPATIAL = $first + 7
+            ],
+        ]
+    };
+}
+
+/// The kernels of `manyLights` by [`Rays::at`], then by quality.
+pub static LIGHT: [[[PassSpec<'static>; 4]; TIERS.len()]; Rays::ALL.len()] =
+    [light![TRACE from 32], light![TRACE_FIELD from 64], light![TRACE_MAPS from 96], light![TRACE_MAPS_FIELD from 128]];
 
 /// The kernels of `manyLightsVolume`, as [`LIGHT`]'s first.
-pub static FOG: [[PassSpec<'static>; 2]; 2] =
-    [specs![VOLUME_GRID = 40, VOLUME = 41], specs![VOLUME_GRID_FIELD = 72, VOLUME_FIELD = 73]];
+pub static FOG: [[PassSpec<'static>; 2]; Rays::ALL.len()] = [
+    specs![VOLUME_GRID = 40, VOLUME = 41],
+    specs![VOLUME_GRID_FIELD = 72, VOLUME_FIELD = 73],
+    specs![VOLUME_GRID_MAPS = 104, VOLUME_MAPS = 105],
+    specs![VOLUME_GRID_MAPS_FIELD = 136, VOLUME_MAPS_FIELD = 137],
+];
 
 /// The most repetitions of a chain for one view.
 pub const RUNS: usize = CHOOSE.len();
@@ -154,6 +205,7 @@ const STORAGE: u32 = buffer_usage::STORAGE | buffer_usage::COPY_DST;
 pub struct Creates {
     pub frame: [Create; 5],
     pub choose: [Create; 10],
+    pub ask: [Create; 1],
     pub light: [Create; 5],
     pub volume: [Create; 3],
 }
@@ -202,6 +254,7 @@ impl Creates {
                 sized(made, COUNTERS, size, STORAGE | buffer_usage::COPY_SRC),
                 buffer(SAMPLES),
             ],
+            ask: [kept(VSM_PARAMS, u64::from(vsm_trace_params::WORDS) * 4, buffer_usage::UNIFORM | buffer_usage::COPY_DST)],
             light: [
                 buffer("many_lights.raw_lighting"),
                 buffer(HISTORY[0]),
@@ -242,19 +295,29 @@ pub fn choose(creates: Option<&Creates>) -> ChainSpec<'_> {
     }
 }
 
+/// (After the marking, which writes the maps' rows, and before the pages: `passes/virtual_shadows`.)
+pub fn ask(creates: Option<&Creates>) -> ChainSpec<'_> {
+    ChainSpec {
+        creates: creates.map_or(&[], |creates| &creates.ask),
+        uploads: &[VSM_PARAMS],
+        kernels: &ASK,
+        ..chain("manyLightsAsk", "manyLights/ask/chain", PassKind::ManyLights)
+    }
+}
+
 /// (After every pass that may draw a page of a shadow map the rays read, and with the last makers of `screen_light`.)
-pub fn light(field: bool, tier: usize, creates: Option<&Creates>) -> ChainSpec<'_> {
+pub fn light(rays: Rays, tier: usize, creates: Option<&Creates>) -> ChainSpec<'_> {
     ChainSpec {
         creates_of_view: creates.map_or(&[], |creates| &creates.light),
-        kernels: &LIGHT[usize::from(field)][tier],
+        kernels: &LIGHT[rays.at()][tier],
         ..chain("manyLights", "manyLights/light/chain", PassKind::Volumetric)
     }
 }
 
-pub fn volume(field: bool, creates: Option<&Creates>) -> ChainSpec<'_> {
+pub fn volume(rays: Rays, creates: Option<&Creates>) -> ChainSpec<'_> {
     ChainSpec {
         creates_of_view: creates.map_or(&[], |creates| &creates.volume),
-        kernels: &FOG[usize::from(field)],
+        kernels: &FOG[rays.at()],
         ..chain("manyLightsVolume", "manyLights/volume/chain", PassKind::Volumetric)
     }
 }

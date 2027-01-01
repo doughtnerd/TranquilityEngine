@@ -22,6 +22,7 @@ use render_shader::lighting::pages::PAGED;
 use super::locals::SLOTS;
 use super::maps::LOCAL_ROWS;
 use super::rows::Settings;
+use crate::kernels::vsm::layout::NONE;
 use crate::passes::scene::{room, CANVAS_KINDS};
 use crate::FrameContext;
 
@@ -37,12 +38,25 @@ struct Offer {
     settings: Settings,
 }
 
+/// What a kernel is told that reads the local lights' pages where the masks do not (the many lights' rays and the pages
+/// their samples ask for).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reading {
+    /// How many pages wide the pool of the still pages is, and the composed ones'.
+    pub columns: [u32; 2],
+    /// What is added to the mips of the local lights' maps, a float's bits.
+    pub bias: u32,
+}
+
 /// The lights whose shadows the frame reads of the pages.
 #[derive(Debug, Default)]
 pub struct Served {
     /// The frame's.
     sun: u32,
     lights: Vec<u32>,
+    /// The first row of each of [`Self::lights`]' maps, `NONE` for one without; empty until the maps' rows are made.
+    maps: Vec<u32>,
+    reading: Option<Reading>,
     /// More lights cast than [`NARROW`].
     wide: bool,
     /// Any light casts.
@@ -83,13 +97,15 @@ fn is_seen(frame: &FrameContext) -> bool {
 
 impl Served {
     pub(crate) fn reserve(&mut self) -> bool {
-        room(&mut self.lights, LIGHTS) && room(&mut self.offered, LIGHTS)
+        room(&mut self.lights, LIGHTS) && room(&mut self.maps, LIGHTS) && room(&mut self.offered, LIGHTS)
     }
 
     /// Decides the frame's, after the lights stage chose the sun and before the shadow maps are planned.
     pub(crate) fn plan(&mut self, frame: &FrameContext) {
         (self.sun, self.wide, self.asked) = (0, false, false);
         self.lights.clear();
+        self.maps.clear();
+        self.reading = None;
         // (it is of the frame before alone)
         let offer = self.offer.take();
         let Some(settings) = super::asked(frame) else {
@@ -129,6 +145,25 @@ impl Served {
         self.offered.clear();
         self.offered.extend(lights.take(LIGHTS));
         self.offer = Some(Offer { epoch, settings: *settings });
+    }
+
+    /// The maps of the frame are laid out: `first` says the first row of a light's in `vsm.maps`.
+    pub(super) fn laid_out(&mut self, reading: Reading, first: impl Fn(u32) -> Option<u32>) {
+        self.maps.clear();
+        self.maps.extend(self.lights.iter().map(|&light| first(light).unwrap_or(NONE)));
+        self.reading = Some(reading);
+    }
+
+    /// The first row in `vsm.maps` of the light at row `light` of the light table, one that reads the pages this frame.
+    /// Once the marking's pass began; `None` before.
+    pub(crate) fn map_of(&self, light: u32) -> Option<u32> {
+        let at = self.lights.iter().position(|&held| held == light)?;
+        self.maps.get(at).copied().filter(|&first| first != NONE)
+    }
+
+    /// What the kernels are told that read those maps, as [`Self::map_of`].
+    pub(crate) fn reading(&self) -> Option<Reading> {
+        self.reading
     }
 
     /// Whether any light of the frame casts, so that the masks have something to say: their kernel runs from the first frame,

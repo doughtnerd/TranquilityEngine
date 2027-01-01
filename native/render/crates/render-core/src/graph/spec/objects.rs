@@ -25,7 +25,7 @@ use crate::graph::{
 };
 use crate::passes::kinds::Setup;
 use crate::passes::CoreFrame;
-use crate::pipeline::{keys, Pipelines, NO_SLOT};
+use crate::pipeline::{keys, KeyState, Pipelines, NO_SLOT};
 
 /// A buffer a kind gives a spec ([`Source::Given`]): its id, and a number that steps whenever the id names another
 /// buffer (the bind-group cache's generation; a pooled buffer's is `PooledBuffer::generation`), and the bytes it
@@ -597,6 +597,11 @@ impl Objects {
             }
         }
         true
+    }
+
+    /// Whether the pipelines [`Self::request`] asked for are made.
+    pub(super) fn are_ready(&self, spec: &PassSpec<'_>, pipelines: &Pipelines) -> bool {
+        self.slots[..spec.steps.len()].iter().all(|&slot| pipelines.state(slot) == Some(KeyState::Ready))
     }
 
     /// The compute pipelines of the spec's steps, or `None` until all are ready. Every one is asked for, also after

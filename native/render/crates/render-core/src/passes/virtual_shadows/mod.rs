@@ -115,8 +115,8 @@ use super::kinds::{key, Kind, Kinds, Run, Setup};
 use super::scene::{bytes_of, fill, own_targets, room, OwnTargets, MAX_OWN};
 use super::CoreFrame;
 use crate::gpu::Label;
-use crate::graph::spec::{ChainArgs, ChainRoom, ChainRun, ChainSpec, Link, Repeat, ROWS};
-use crate::graph::{GraphState, Size};
+use crate::graph::spec::{ChainArgs, ChainRoom, ChainRun, ChainSpec, Link, Place, Repeat, ROWS};
+use crate::graph::{GraphState, PassKind, Size};
 use crate::kernels::{texts, vsm};
 use crate::pipeline::keys::Pass;
 use crate::{FrameContext, Status};
@@ -131,6 +131,7 @@ use paged::{Holds, Paged};
 use raster::Raster;
 use receivers::Receivers;
 pub use served::Served;
+pub(super) use served::Reading;
 pub(super) use chains::{PAGE_TABLE, POOLS};
 pub(super) use receivers::{pages_of, NAME as RECEIVERS};
 pub(super) use rows::VIEWS;
@@ -287,6 +288,7 @@ impl VirtualShadows {
     /// Declares the marking and the pages of the views seen, and the bounds where there are pools to read.
     fn declare(&mut self, setup: &mut Setup<'_>, settings: &Settings, repeats: &[Repeat; PARAM_SLOTS]) {
         let [marking, pages, bounds] = all(settings.tier);
+        let place = pages_place(setup.frame);
         let views = self.views.len();
         let caps = setup.caps;
         let lacks = |chain: &ChainSpec<'_>| chain.kernels.iter().any(|kernel| kernel.check_on(&caps).is_err());
@@ -327,12 +329,13 @@ impl VirtualShadows {
                 details: cull != 0,
             });
             let links = order.map(|kernels| Link { kernels, repeat: 0 });
+            let pages = ChainSpec { place: Place::Kind(place), ..pages };
             let _ = self.pages.setup(&pages, setup, &ChainArgs { repeats: &[frame], links: &links, ..none });
         }
         if no_marking || no_pages || !self.draws(setup.frame) {
             self.raster.idle();
         } else {
-            self.raster.declare(setup, settings, &self.casters);
+            self.raster.declare(setup, settings, &self.casters, place);
         }
         if no_marking || no_pages || !chains::POOLS.iter().all(|pool| setup.graph.created(pool)) {
             self.bounds.idle();
@@ -363,12 +366,13 @@ impl VirtualShadows {
                 views: &own[..count],
                 ..none
             };
+            let bounds = ChainSpec { place: Place::Kind(place), ..bounds };
             let _ = self.bounds.setup(&bounds, setup, &args);
         }
         self.masks.ask(setup);
         if setup.frame.served.any() {
             self.masks.declare(setup);
-            self.receivers.declare(setup.graph, settings);
+            self.receivers.declare(setup.graph, settings, place);
         } else {
             self.receivers.idle();
         }
@@ -503,6 +507,12 @@ impl VirtualShadows {
                 return status;
             }
         }
+        let (maps, record) = (self.schedule.maps(), &settings.record);
+        let reading = Reading {
+            columns: [record.static_pool_width, record.composite_pool_width].map(|side| u32::from(side) / chains::PAGE_TEXELS),
+            bias: self.schedule.view_params(0)[vsm::layout::params::LOCAL_BIAS as usize],
+        };
+        frame.frame.served.laid_out(reading, |light| maps.of(light).map(|maps| maps.first));
         let params = bytes_of(self.schedule.param_words(self.views.len()));
         let mut status = self.marking.write(&marking, frame, chains::PARAMS, 0, params);
         for (name, words, sent) in [
@@ -540,7 +550,8 @@ impl VirtualShadows {
             }
         }
         let chains = all(settings.tier);
-        if marks && run.has(self.bounds.pass()) {
+        // (the marking ran before it, in this run of the kind's passes or in one before)
+        if run.has(self.bounds.pass()) && frame.graph.targets(self.marking.pass()).is_some() {
             let status = self.write_reading(&chains[2], frame, &settings);
             if status != Status::Ok {
                 return status;
@@ -610,6 +621,17 @@ impl VirtualShadows {
         let offered = self.schedule.readable(&self.lights);
         frame.frame.served.offer(made.0, settings, sun, offered);
     }
+}
+
+/// Where the pages are given out and drawn: where they are marked, or, in a World whose many lights choose their samples
+/// there, after them, for the samples ask for pages too (`many_lights`). Before any pass that reads one all the same.
+fn pages_place(frame: &FrameContext) -> PassKind {
+    if frame.settings.tier_flags & tier_flags::MANY_LIGHTS != 0 { PassKind::GiReflections } else { PassKind::ManyLights }
+}
+
+/// Whether a pass declared from here on may ask for pages and read them in kernels of its own: the frame has all of them.
+pub(super) fn readable(graph: &GraphState) -> bool {
+    chains::SHARED.iter().chain(&chains::POOLS).all(|name| graph.created(name))
 }
 
 /// Whether the views of the graph's view `view` have masks this frame.

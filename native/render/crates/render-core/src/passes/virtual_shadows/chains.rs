@@ -37,6 +37,8 @@ pub const PROJECT: &str = "vsm.project";
 pub const MASKS: [&str; 2] = ["vsm.mask", "vsm.local_mask"];
 /// The textures the pages are drawn into.
 pub const POOLS: [&str; 2] = ["vsm.static_pool", "vsm.composite_pool"];
+/// The buffers a kernel of another module's asks for pages with and finds them by.
+pub const SHARED: [&str; 5] = ["vsm.requests", MAP_ROWS, PAGE_TABLE, "vsm.lists", "vsm.items"];
 
 /// Where a slot of `vsm.project` holds how many pages wide the two pools are (`project.ts`' `staticColumns`,
 /// `compositeColumns`): all that [`min_max`] reads of it.

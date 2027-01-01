@@ -1312,4 +1312,12 @@ pub mod layout {
         pub const CUT: u32 = 1;
         pub const DEPTH_SKIP: u32 = 2;
     }
+    pub mod vsm_trace_params {
+        pub const WORDS: u32 = 4;
+        pub const STATIC_COLUMNS: u32 = 0;
+        pub const COMPOSITE_COLUMNS: u32 = 1;
+        pub const LOCAL_BIAS: u32 = 2;
+        pub const STEPS: u32 = 3;
+    }
+    pub const VSM_TRACE_STEPS: u32 = 4;
 }

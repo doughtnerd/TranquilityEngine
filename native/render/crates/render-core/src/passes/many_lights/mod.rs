@@ -14,6 +14,7 @@
 //! | Pass | When it runs | What |
 //! |---|---|---|
 //! | `manyLightsChoose` | as `PassKind::ManyLights`, after the geometry | the depth chain, the grid of lights, a sample's lights |
+//! | `manyLightsAsk` | then, where the rays read the virtual shadow maps | the samples ask for the pages they will read |
 //! | `manyLights` | as `PassKind::Volumetric`, after the maps' pages | the rays, their light, the filter |
 //! | `manyLightsVolume` | then | the light of the fog's froxels ([`volume`]), where the fog takes it |
 //! | `manyLightsLay` | then, a target set | the two layers a lit surface reads |
@@ -21,6 +22,11 @@
 //!
 //! A World whose tier has it off declares nothing and is told nothing. Radiance is in the core's units and not exposed,
 //! in and out: the colour pass exposes the sum.
+//!
+//! **What the rays go on into** ([`Rays`]): the pages of a light's virtual shadow map and the distance field, where the frame
+//! has them and the device the storage buffers (nine with the maps, ten with both). A light's row names its maps while the
+//! frame reads its shadow of them (`kinds::Served`). Rays that could go on further go on as they did while the longer
+//! kernels compile, so nothing of a picture waits for them.
 //!
 //! **The key** (`keys::Pass::ManyLights`' range): the kernels' numbers in [`chains`], then [`resolve`]'s.
 
@@ -44,7 +50,7 @@ use super::distance_field;
 use super::kinds::{Run, Setup};
 use super::lighting::{self, LightingState};
 use super::scene::{bytes_of, OwnTargets};
-use super::CoreFrame;
+use super::{virtual_shadows, CoreFrame};
 use crate::gpu::Label;
 use crate::graph::spec::{ChainArgs, ChainRoom, ChainRun, ChainSpec, Link, PassSpec, Repeat};
 use crate::graph::{self, PassId, PassKind, PassWork};
@@ -53,7 +59,7 @@ use crate::kernels::lights::layout;
 use crate::pipeline::keys;
 use crate::FrameContext;
 
-use chains::{Creates, VolumeRoom, CHOOSE, FOG, LEVELS, LIGHT, RUNS};
+use chains::{Creates, Rays, VolumeRoom, ASK, CHOOSE, FOG, LEVELS, LIGHT, RUNS};
 use resolve::Resolve;
 use rules::Tier;
 use table::Table;
@@ -61,7 +67,7 @@ use views::{Grids, Lit, Views};
 pub(super) use views::VIEWS;
 
 /// The graph passes a frame declares beside one a target set.
-pub(super) const PASSES: usize = 4;
+pub(super) const PASSES: usize = 5;
 /// A view's textures grow by this many pixels a side, so that a window that is dragged wider makes no new ones a pixel.
 const STEP: u32 = 64;
 /// The frames the views need less than half of the textures' pixels before smaller ones are made.
@@ -72,6 +78,10 @@ const ROWS: u32 = 64;
 const COUNTED: usize = layout::counters::WORDS as usize * 4;
 /// The channel the counts are read back on: its pass's range of keys.
 const CHANNEL: u32 = (chains::KEYS as u32) << keys::LOCAL_BITS;
+
+/// The kinds of rays, and the words the maps' kernels are told.
+const KINDS: usize = Rays::ALL.len();
+const VSM_WORDS: usize = layout::vsm_trace_params::WORDS as usize;
 
 /// Whether the frame's tier samples lights: its views have the layers a surface reads, whatever they hold.
 pub(super) fn asked(frame: &FrameContext) -> bool {
@@ -88,8 +98,7 @@ pub(super) fn passes_wanted(frame: &FrameContext, sets: usize) -> usize {
 struct Plan {
     tier: &'static Tier,
     creates: Creates,
-    /// The rays go on into the distance field.
-    field: bool,
+    rays: Rays,
     /// The volume is made.
     volume: bool,
 }
@@ -109,9 +118,16 @@ pub(super) struct ManyLights {
     /// The volume of each slot's view.
     air: [Option<Air>; VIEWS],
     choose: ChainRun,
-    /// By whether the rays go on into the distance field.
-    light: [ChainRun; 2],
-    volume: [ChainRun; 2],
+    ask: ChainRun,
+    /// By [`Rays::at`].
+    light: [ChainRun; KINDS],
+    volume: [ChainRun; KINDS],
+    /// What the rays of the frame before went on into, where they lit its views; and what they will go on into once its
+    /// kernels are made.
+    went: Option<Rays>,
+    ahead: Option<(Rays, &'static Tier)>,
+    /// What `many_lights.vsm_params` holds.
+    vsm: [u32; VSM_WORDS],
     resolve: Resolve,
     /// The pass that reads the main view's counts back, that view, the request on its way and the lights it had.
     counted: PassId,
@@ -125,12 +141,13 @@ pub(super) fn reserve(state: &mut ManyLights, capacities: &Capacities) -> Status
     let creates = Creates::of(0, [1; 2], 1, VolumeRoom::default());
     let mut whole = state.table.reserve(capacities.lights as usize)
         && state.resolve.reserve()
-        && state.choose.reserve(&chains::choose(Some(&creates)), &runs(CHOOSE.len()), 0);
-    for field in [false, true] {
-        let at = usize::from(field);
+        && state.choose.reserve(&chains::choose(Some(&creates)), &runs(CHOOSE.len()), 0)
+        && state.ask.reserve(&chains::ask(Some(&creates)), &runs(ASK.len()), 0);
+    for rays in Rays::ALL {
+        let at = rays.at();
         whole = whole
-            && state.light[at].reserve(&chains::light(field, 0, Some(&creates)), &runs(LIGHT[at][0].len()), 0)
-            && state.volume[at].reserve(&chains::volume(field, Some(&creates)), &runs(FOG[at].len()), 0);
+            && state.light[at].reserve(&chains::light(rays, 0, Some(&creates)), &runs(LIGHT[at][0].len()), 0)
+            && state.volume[at].reserve(&chains::volume(rays, Some(&creates)), &runs(FOG[at].len()), 0);
     }
     if whole { Status::Ok } else { Status::MemoryRefused }
 }
@@ -142,10 +159,13 @@ pub(super) fn sampled(frame: &FrameContext) -> Option<fn(&lighting::Local) -> bo
 
 impl ManyLights {
     fn idle(&mut self) {
+        self.went = self.plan.map(|plan| plan.rays).filter(|rays| self.light[rays.at()].ran());
+        self.ahead = None;
         self.plan = None;
         self.air = [None; VIEWS];
         self.counted = PassId::NONE;
         self.choose.idle();
+        self.ask.idle();
         self.light.iter_mut().chain(&mut self.volume).for_each(ChainRun::idle);
         self.resolve.idle();
     }
@@ -236,23 +256,21 @@ impl ManyLights {
         if !went {
             return;
         }
-        // the field, where the frame has one and the device the bindings for it; else the rays end at the screen
-        let there = distance_field::Rules::of(setup.frame).is_some() && setup.graph.created(distance_field::UNIFORMS);
         let light = |view: &Lit, kernel: usize| {
             let samples = grids(view).samples;
             let [width, height] = view.size();
             items(if kernel == 0 { samples[0] * samples[1] } else { width * height })
         };
-        let mut found = None;
-        for field in [true, false] {
-            let run = &mut self.light[usize::from(field)];
-            let chain = chains::light(field, tier.at, Some(&creates));
-            if found.is_none() && (there || !field) && declare_chain(run, &chain, self.views.lit(), setup, light) {
-                found = Some(field);
-            }
+        let Some(rays) = self.rays(tier, &creates, setup, light) else { return };
+        let mut plan = Plan { tier, creates, rays, volume: false };
+        if rays.maps {
+            let samples = |view: &Lit, _| {
+                let [width, height] = grids(view).samples;
+                items(width * height)
+            };
+            // (rays whose samples asked for nothing read what other readers asked for, or go on)
+            let _ = declare_chain(&mut self.ask, &chains::ask(Some(&creates)), self.views.lit(), setup, samples);
         }
-        let Some(field) = found else { return };
-        let mut plan = Plan { tier, creates, field, volume: false };
         if self.air.iter().any(Option::is_some) {
             let air = &self.air;
             let views = self.views.lit().filter(|view| air[view.slot].is_some());
@@ -260,10 +278,47 @@ impl ManyLights {
                 let grid = air[view.slot].map_or([0; 3], |air| air.grid);
                 if kernel == 0 { chains::groups(volume::room(grid).cells) } else { items(volume::froxels(grid)) }
             };
-            let chain = chains::volume(field, Some(&creates));
-            plan.volume = declare_chain(&mut self.volume[usize::from(field)], &chain, views, setup, groups);
+            let chain = chains::volume(rays, Some(&creates));
+            plan.volume = declare_chain(&mut self.volume[rays.at()], &chain, views, setup, groups);
         }
         self.plan = Some(plan);
+    }
+
+    /// Declares the chain of the rays that go on the furthest of those the frame has something for and the device room;
+    /// while the kernels of that are made, those of the frame before, if they can still. What they go on into; `None` on a
+    /// device that can run none.
+    fn rays(
+        &mut self,
+        tier: &'static Tier,
+        creates: &Creates,
+        setup: &mut Setup<'_>,
+        groups: impl Fn(&Lit, usize) -> [u32; 2] + Copy,
+    ) -> Option<Rays> {
+        let maps = virtual_shadows::readable(setup.graph);
+        let field = distance_field::Rules::of(setup.frame).is_some() && setup.graph.created(distance_field::UNIFORMS);
+        let there = |rays: &Rays| (maps || !rays.maps) && (field || !rays.field);
+        let went = self.went.filter(there);
+        let airy = self.air.iter().any(Option::is_some);
+        for rays in Rays::ALL.into_iter().filter(there) {
+            let at = rays.at();
+            if let Some(went) = went.filter(|went| *went != rays) {
+                let light = self.light[at].ask_ahead(&chains::light(rays, tier.at, Some(creates)), setup);
+                let volume = match airy {
+                    true => self.volume[at].ask_ahead(&chains::volume(rays, Some(creates)), setup),
+                    false => Some(true),
+                };
+                if light == Some(false) || (light.is_some() && volume == Some(false)) {
+                    self.ahead = Some((rays, tier));
+                    let chain = chains::light(went, tier.at, Some(creates));
+                    return declare_chain(&mut self.light[went.at()], &chain, self.views.lit(), setup, groups).then_some(went);
+                }
+            }
+            let chain = chains::light(rays, tier.at, Some(creates));
+            if declare_chain(&mut self.light[at], &chain, self.views.lit(), setup, groups) {
+                return Some(rays);
+            }
+        }
+        None
     }
 
     /// Declares the read of the main view's counts, where none is on its way.
@@ -325,7 +380,7 @@ pub(super) fn execute<D: Device>(state: &mut ManyLights, run: &Run<'_>, frame: &
     if status != Status::Ok {
         return status;
     }
-    let lit = state.plan.is_some_and(|plan| state.light[usize::from(plan.field)].ran());
+    let lit = state.plan.is_some_and(|plan| state.light[plan.rays.at()].ran());
     let mut volumes = [[0; 2]; VIEWS];
     for (volume, air) in volumes.iter_mut().zip(&state.air) {
         *volume = air.filter(|_| state.has_volume()).map_or([0; 2], |air| volume::room(air.grid).atlas);
@@ -359,20 +414,18 @@ pub(super) const VOLUME: &str = chains::VOLUME;
 impl ManyLights {
     /// Whether the frame's volumes were made.
     fn has_volume(&self) -> bool {
-        self.plan.is_some_and(|plan| plan.volume && self.volume[usize::from(plan.field)].ran())
+        self.plan.is_some_and(|plan| plan.volume && self.volume[plan.rays.at()].ran())
     }
 
     fn chains<D: Device>(&mut self, run: &Run<'_>, frame: &mut CoreFrame<'_, D>) -> Status {
         // (one that this device cannot run says so, once, from here)
-        let field = self.plan.is_some_and(|plan| plan.field);
-        for (at, light) in self.light.iter_mut().enumerate() {
+        for rays in Rays::ALL {
+            let (light, volume) = (&mut self.light[rays.at()], &mut self.volume[rays.at()]);
             if light.refusal().is_some() {
-                let _ = light.execute(&chains::light(at == 1, 0, None), run, frame);
+                let _ = light.execute(&chains::light(rays, 0, None), run, frame);
             }
-        }
-        for (at, volume) in self.volume.iter_mut().enumerate() {
             if volume.refusal().is_some() {
-                let _ = volume.execute(&chains::volume(at == 1, None), run, frame);
+                let _ = volume.execute(&chains::volume(rays, None), run, frame);
             }
         }
         let Some(plan) = self.plan else {
@@ -382,10 +435,17 @@ impl ManyLights {
                 Status::Ok
             };
         };
-        let (choose, light) =
-            (chains::choose(Some(&plan.creates)), chains::light(field, plan.tier.at, Some(&plan.creates)));
-        let volume = chains::volume(field, Some(&plan.creates));
-        let at = usize::from(field);
+        if let Some((rays, tier)) = self.ahead.filter(|_| run.first) {
+            let light = self.light[rays.at()].attach_ahead(&chains::light(rays, tier.at, None), frame);
+            let volume = self.volume[rays.at()].attach_ahead(&chains::volume(rays, None), frame);
+            if (light, volume) != (Status::Ok, Status::Ok) {
+                return Status::Device;
+            }
+        }
+        let (choose, ask) = (chains::choose(Some(&plan.creates)), chains::ask(Some(&plan.creates)));
+        let light = chains::light(plan.rays, plan.tier.at, Some(&plan.creates));
+        let volume = chains::volume(plan.rays, Some(&plan.creates));
+        let at = plan.rays.at();
         if run.has(self.choose.pass()) {
             if self.write(frame).is_err() {
                 return Status::Device;
@@ -397,8 +457,13 @@ impl ManyLights {
         }
         if !self.choose.ran() {
             // nothing is chosen yet: the kernels that would light by it compile beside those that choose
+            let _ = self.ask.prepare(&ask, run, frame);
             let _ = self.volume[at].prepare(&volume, run, frame);
             return self.light[at].prepare(&light, run, frame);
+        }
+        let asked = self.ask.execute(&ask, run, frame);
+        if asked != Status::Ok {
+            return asked;
         }
         let had = self.light[at].ran();
         let status = self.light[at].execute(&light, run, frame);
@@ -415,6 +480,16 @@ impl ManyLights {
     fn write<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) -> Result<(), DeviceError> {
         let Some(plan) = &self.plan else { return Ok(()) };
         let graph = &*frame.graph;
+        // (the maps' rows are made by now: the marking ran before this)
+        let served = &frame.frame.served;
+        self.table.name_maps(|light| if plan.rays.maps { served.map_of(light) } else { None });
+        if let Some(buffer) = graph.buffer(chains::VSM_PARAMS).filter(|_| plan.rays.maps) {
+            let words = vsm_words(served.reading());
+            if words != self.vsm || !graph.history_valid(chains::VSM_PARAMS) {
+                frame.device.buffer_write(buffer.id, 0, bytes_of(&words))?;
+                self.vsm = words;
+            }
+        }
         let new = |name: &str, view: u16| self.choose.is_new(graph, name, view);
         if let Some(table) = graph.buffer(chains::TABLE) {
             self.table.write(frame.device, table, !new(chains::TABLE, 0))?;
@@ -502,7 +577,7 @@ impl ManyLights {
     /// The kernel `key` is the pipeline of.
     fn spec(key: u32) -> Option<&'static PassSpec<'static>> {
         let light = LIGHT.iter().flatten().flatten();
-        CHOOSE.iter().chain(light).chain(FOG.iter().flatten()).find(|spec| spec.step_of(key).is_some())
+        CHOOSE.iter().chain(&ASK).chain(light).chain(FOG.iter().flatten()).find(|spec| spec.step_of(key).is_some())
     }
 
     // The pipeline source's part (`passes/sources.rs`).
@@ -540,14 +615,18 @@ impl ManyLights {
         if choose.is_compute(key) {
             return self.choose.describe_compute(&choose, key, shader, make);
         }
-        for field in [false, true] {
-            let at = usize::from(field);
-            let volume = chains::volume(field, None);
+        let ask = chains::ask(None);
+        if ask.is_compute(key) {
+            return self.ask.describe_compute(&ask, key, shader, make);
+        }
+        for rays in Rays::ALL {
+            let at = rays.at();
+            let volume = chains::volume(rays, None);
             if volume.is_compute(key) {
                 return self.volume[at].describe_compute(&volume, key, shader, make);
             }
             for tier in 0..rules::TIERS.len() {
-                let light = chains::light(field, tier, None);
+                let light = chains::light(rays, tier, None);
                 if light.is_compute(key) {
                     return self.light[at].describe_compute(&light, key, shader, make);
                 }
@@ -555,4 +634,20 @@ impl ManyLights {
         }
         None
     }
+}
+
+/// `MlVsmParams`: what the maps' kernels are told; before the maps are laid out, when no row names one, pools a page wide.
+fn vsm_words(reading: Option<virtual_shadows::Reading>) -> [u32; VSM_WORDS] {
+    use layout::vsm_trace_params as at;
+    let mut words = [0; VSM_WORDS];
+    let ([still, composed], bias) = reading.map_or(([1; 2], 0), |reading| (reading.columns, reading.bias));
+    for (word, value) in [
+        (at::STATIC_COLUMNS, still),
+        (at::COMPOSITE_COLUMNS, composed),
+        (at::LOCAL_BIAS, bias),
+        (at::STEPS, layout::VSM_TRACE_STEPS),
+    ] {
+        words[word as usize] = value;
+    }
+    words
 }
