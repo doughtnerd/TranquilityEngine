@@ -615,9 +615,11 @@ fn dispatch<D: Device>(
     let mut lit = [None; many_lights::VIEWS];
     if which == SCATTER {
         let volumes = state.planned.iter().enumerate().filter(|(_, planned)| planned.set == set).filter_map(|(at, planned)| {
-            let (view, across) = many_lights::volume_of(many, planned.view)?;
+            let (view, froxels) = many_lights::volume_of(many, planned.view)?;
             let read = targets.reads.iter().find(|read| read.name == many_lights::VOLUME && read.view == view)?;
-            Some((at, across, read.texture))
+            // (below 0: its froxels cover two of the fog's columns and rows)
+            let across = froxels.across as f32;
+            Some((at, if froxels.covers == 1 { across } else { -across }, read.texture))
         });
         for (out, (at, across, texture)) in lit.iter_mut().zip(volumes) {
             read[4] = bind_texture(MANY_VOLUME, texture);
@@ -630,7 +632,7 @@ fn dispatch<D: Device>(
     }
     for (at, _, across) in lit.iter().flatten() {
         let word = (at * BLOCK_STRIDE + MANY_ACROSS * 4) as u64;
-        frame.device.buffer_write(views.id, word, &(*across as f32).to_le_bytes())?;
+        frame.device.buffer_write(views.id, word, &across.to_le_bytes())?;
     }
     let commands = &mut state.dispatches;
     commands.clear();

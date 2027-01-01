@@ -340,9 +340,10 @@ fn one_light_is_as_bright_by_the_pass_as_by_the_loop() {
 #[test]
 fn a_views_light_is_laid_where_the_view_is_and_nothing_on_the_sky() {
     let mut module = Evaluator::new(include_str!("../../../shaders/lighting/many_lights.wgsl"));
-    // a view at (8, 4), its volume 3 by 2 texels, the sky from 100 m
+    // a view at (8, 4), its volume 3 by 2 texels, as it is laid, the sky from 100 m
     let mut view = [8, 4, 16, 12, 3, 2].map(|v: i32| v as u32).to_vec();
     view.extend(floats(&[100.0, 0.0]));
+    view.extend([3, 2, 3, 2]);
     module.bind("view", view);
     module.textures(|read| {
         let at = [read.at[0], read.at[1]].map(|v| v as f32);
@@ -361,4 +362,39 @@ fn a_views_light_is_laid_where_the_view_is_and_nothing_on_the_sky() {
     assert_eq!(laid(13.5, 5.5), [5.0, 1.0, 1.0, 1.5, 5.0, 1.0, 2.0, 0.0]);
     assert_eq!(laid(10.5, 5.5), [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5]);
     assert_eq!(laid(11.5, 5.5), [0.0; 8]);
+}
+
+/// A volume whose froxels are finer than those a blended surface reads is laid as the means of the four that stand in one,
+/// slice by slice; in a slice with an odd side the last ones stand there alone.
+#[test]
+fn a_finer_volume_is_laid_as_the_means_of_four() {
+    // slices of 5 by 4 froxels, two in a row and two rows of them; laid, 3 by 2
+    const WHOLE: [usize; 2] = [5, 4];
+    const LAID: [usize; 2] = [3, 2];
+    const ROWS: usize = 2;
+    let share = |slice: usize, x: usize, y: usize| (slice * 20 + y * 5 + x) as f32 / 128.0;
+    let mut module = Evaluator::new(include_str!("../../../shaders/lighting/many_lights.wgsl"));
+    let mut view: Vec<u32> = vec![0, 0, 16, 12, (LAID[0] * 2) as u32, (LAID[1] * ROWS) as u32];
+    view.extend(floats(&[100.0, 0.0]));
+    view.extend([WHOLE, LAID].concat().iter().map(|&side| side as u32));
+    module.bind("view", view);
+    module.textures(move |read| {
+        let at = [read.at[0], read.at[1]].map(|v| v as usize);
+        match read.binding {
+            3 => {
+                assert!(at[0] < WHOLE[0] * 2 && at[1] < WHOLE[1] * ROWS, "{at:?} is in the volume");
+                let slice = at[1] / WHOLE[1] * 2 + at[0] / WHOLE[0];
+                [0.0, 0.0, 0.0, share(slice, at[0] % WHOLE[0], at[1] % WHOLE[1])]
+            }
+            _ => [0.0; 4],
+        }
+        .map(f32::to_bits)
+    });
+    for (slice, x, y) in (0..4).flat_map(|slice| (0..2).flat_map(move |y| (0..3).map(move |x| (slice, x, y)))) {
+        let at = [slice % 2 * LAID[0] + x, slice / 2 * LAID[1] + y].map(|v| v as f32 + 0.5);
+        let laid = module.call("fragment_layers", &floats(&[at[0], at[1], 0.5, 1.0]));
+        let beside = [0, 1].map(|one| (x * 2 + one).min(WHOLE[0] - 1));
+        let mean = beside.iter().flat_map(|&x| [0, 1].map(|one| share(slice, x, y * 2 + one))).sum::<f32>() / 4.0;
+        assert_eq!(f32::from_bits(word(laid[7])), 1.0 + mean, "slice {slice}, froxel {x}, {y}");
+    }
 }

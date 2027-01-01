@@ -17,6 +17,7 @@ use render_device::{
 
 use super::chains::{DIFFUSE, NO_COOKIES, RESOLVE, SPECULAR, VOLUME};
 use super::views::{Lit, Views, VIEWS};
+use super::volume::Froxels;
 use crate::gpu::Label;
 use crate::graph::{names, Access, GraphState, PassId, PassKind, PassWork, Subresource};
 use crate::passes::kinds::screen_pass::{
@@ -37,7 +38,7 @@ const PASS_NAME: &str = "manyLightsLay";
 const LABEL: &str = "manyLights/draw/lay";
 const SOURCE: &str = include_str!("../../../../../shaders/lighting/many_lights.wgsl");
 /// The words of a view's block (`View`), and the bytes of all of them.
-const VIEW_WORDS: usize = 8;
+const VIEW_WORDS: usize = 12;
 pub const BYTES: u64 = VIEWS as u64 * UNIFORM_STRIDE as u64;
 
 #[derive(Debug, Default)]
@@ -135,13 +136,13 @@ impl Resolve {
         Ok(())
     }
 
-    /// Performs the passes of `run`. `lit`: the chain that makes the pictures ran this frame. `volumes`: the texels of the
-    /// atlas of each view's volume, by its slot, 0 for one with none this frame.
+    /// Performs the passes of `run`. `lit`: the chain that makes the pictures ran this frame. `volumes`: how the froxels of
+    /// each view's volume lie, by its slot, `None` for one with none this frame.
     pub fn execute<D: Device>(
         &mut self,
         views: &Views,
         lit: bool,
-        volumes: &[[u32; 2]; VIEWS],
+        volumes: &[Option<Froxels>; VIEWS],
         run: &Run<'_>,
         frame: &mut CoreFrame<'_, D>,
     ) -> DeviceResult<()> {
@@ -153,10 +154,17 @@ impl Resolve {
             for view in views.lit() {
                 let size = view.size();
                 // (a picture too small for the slices has none of them)
-                let fits = |texels: [u32; 2]| texels[0] <= size[0] && texels[1] <= size[1];
-                let [across, down] = Some(volumes[view.slot]).filter(|&texels| fits(texels)).unwrap_or([0; 2]);
                 let [x, y, width, height] = view.now.rect;
-                block(&mut self.blocks, &[x, y, width, height, across, down, view.far().to_bits(), 0]);
+                let mut words = [x, y, width, height, 0, 0, view.far().to_bits(), 0, 1, 1, 1, 1];
+                if let Some(froxels) = volumes[view.slot] {
+                    let (fine, laid) = (froxels.sides, froxels.laid());
+                    let texels = [laid[0] * froxels.across, laid[1] * fine[2].div_ceil(froxels.across)];
+                    if texels[0] <= size[0] && texels[1] <= size[1] {
+                        words[4..6].copy_from_slice(&texels);
+                        words[8..].copy_from_slice(&[fine[0], fine[1], laid[0], laid[1]]);
+                    }
+                }
+                block(&mut self.blocks, &words);
             }
             frame.device.buffer_write(buffer.id, 0, bytes_of(&self.blocks))?;
         }
@@ -177,7 +185,7 @@ impl Resolve {
         set: usize,
         views: &Views,
         lit: bool,
-        volumes: &[[u32; 2]; VIEWS],
+        volumes: &[Option<Froxels>; VIEWS],
         frame: &mut CoreFrame<'_, D>,
         encoder: EncoderId,
     ) -> DeviceResult<()> {
@@ -197,7 +205,7 @@ impl Resolve {
                 let (Some(diffuse), Some(specular)) = (of_view(DIFFUSE, view), of_view(SPECULAR, view)) else {
                     continue;
                 };
-                let volume = of_view(VOLUME, view).filter(|_| volumes[view.slot] != [0; 2]).unwrap_or(none);
+                let volume = of_view(VOLUME, view).filter(|_| volumes[view.slot].is_some()).unwrap_or(none);
                 let group = frame.gpu.bind_group(
                     frame.device,
                     Label::new("manyLights", "group", "lay"),

@@ -9,11 +9,13 @@
 struct View {
     // The view's corner in its target, pixels, and its size.
     rect: vec4i,
-    // The volume's texels; 0: there is no volume.
+    // The texels of the volume as it is laid here; 0: there is no volume.
     volume: vec2i,
     // The depth the sky begins at.
     far: f32,
     unused: f32,
+    // The columns and rows of a slice of the volume, and of one as it is laid: as many, or half.
+    froxels: vec4i,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -25,6 +27,21 @@ struct View {
 @vertex
 fn vertex_screen(@builtin(vertex_index) corner: u32) -> @builtin(position) vec4f {
     return vec4f(f32(corner & 1u) * 4.0 - 1.0, f32(corner >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+
+// The share of the lights that reaches the froxel laid at `at`: the mean of the volume's that stand there.
+fn reaches(at: vec2i) -> f32 {
+    let whole = view.froxels.xy;
+    let laid = view.froxels.zw;
+    let step = select(vec2i(1), vec2i(2), whole > laid);
+    let slice = at / laid * whole;
+    let first = at % laid * step;
+    var sum = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let beside = min(first + vec2i(i & 1, i >> 1u) * (step - 1), whole - 1);
+        sum += textureLoad(lit_volume, slice + beside, 0).a;
+    }
+    return sum * 0.25;
 }
 
 struct Layers {
@@ -45,7 +62,7 @@ fn fragment_layers(@builtin(position) place: vec4f) -> Layers {
         layers.specular = vec4f(textureLoad(lit_specular, at, 0).rgb, 0.0);
     }
     if (all(at < view.volume)) {
-        layers.specular.a = 1.0 + clamp(textureLoad(lit_volume, at, 0).a, 0.0, 1.0);
+        layers.specular.a = 1.0 + clamp(reaches(at), 0.0, 1.0);
     }
     return layers;
 }

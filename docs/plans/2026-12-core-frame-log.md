@@ -2993,3 +2993,7 @@ their own entries above.
   The kernel is right there with the older shader compiler and with the optimiser off, and the optimised output reads right, so the fault
   looks to be in the driver's compile of it. Lesson: a kernel that is right on paper is worth running alone on the GPU with inputs whose
   answer is known, and a cause is only a guess until the fix has been seen there; this one was written down as found before that.
+- **K133 has a form the driver gets right, and K134 is built (2027-01-01).** The lamps' lookup without an early way out of its loop and
+  without a found flag answers right on the laptop's GPU, alone in a page. The fog's part of the many lights is worked out in froxels as
+  wide as the fog's (0821's gap 43): four times as many, 311,040 in place of 77,760 in a picture of 1,296 by 720 on Medium.
+  The picture and the time are still to be seen on the laptop.

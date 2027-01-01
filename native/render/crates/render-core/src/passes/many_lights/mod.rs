@@ -45,7 +45,7 @@ use render_abi::{Capacities, Counters, Status, View};
 use render_device::{ComputePipelineDesc, Device, DeviceError, ReadbackId, ReadbackState, RenderPipelineDesc, ShaderId};
 
 pub(super) use rules::holds;
-pub(super) use volume::Air;
+pub(super) use volume::{Air, Froxels};
 
 use super::distance_field;
 use super::kinds::{Run, Setup};
@@ -387,9 +387,9 @@ pub(super) fn execute<D: Device>(state: &mut ManyLights, run: &Run<'_>, frame: &
         return status;
     }
     let lit = state.plan.is_some_and(|plan| state.light[plan.rays.at()].ran());
-    let mut volumes = [[0; 2]; VIEWS];
+    let mut volumes = [None; VIEWS];
     for (volume, air) in volumes.iter_mut().zip(&state.air) {
-        *volume = air.filter(|_| state.has_volume()).map_or([0; 2], |air| volume::room(air.grid).atlas);
+        *volume = air.filter(|_| state.has_volume()).map(|air| Froxels::of(air.grid));
     }
     let drawn = match run.first {
         true if asked(frame.frame) => state.resolve.attach(frame.device),
@@ -402,10 +402,10 @@ pub(super) fn execute<D: Device>(state: &mut ManyLights, run: &Run<'_>, frame: &
 }
 
 /// The volume of the view at row `view` of the view table, once its chain ran this frame: the graph's view of it, and how
-/// many of its slices stand in a row.
-pub(super) fn volume_of(state: &ManyLights, view: u32) -> Option<(u16, u32)> {
+/// its froxels lie.
+pub(super) fn volume_of(state: &ManyLights, view: u32) -> Option<(u16, Froxels)> {
     let lit = state.views.lit().find(|lit| lit.row == view as usize).filter(|_| state.has_volume())?;
-    state.air[lit.slot].map(|air| (lit.view, volume::half(air.grid).1))
+    state.air[lit.slot].map(|air| (lit.view, Froxels::of(air.grid)))
 }
 
 /// The same, planned: what the fog's pass declares that it reads.

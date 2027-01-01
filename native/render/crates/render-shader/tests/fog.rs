@@ -686,7 +686,7 @@ fn the_light_from_everywhere_is_the_probes_where_there_are_any() {
 }
 
 /// Where the many lights' pass made a volume of the air, the lamps of its table are left to it, and what the volume holds
-/// at a froxel is added: read at the froxel's place in slices of half its grid that stand side by side.
+/// at a froxel is added: read at the froxel's place in slices of its grid, or of half of it, that stand side by side.
 #[test]
 fn the_lamps_of_the_many_lights_table_reach_the_fog_through_their_volume_alone() {
     const ACROSS: usize = 4;
@@ -705,19 +705,19 @@ fn the_lamps_of_the_many_lights_table_reach_the_fog_through_their_volume_alone()
     };
     let view = View { height: [1.0, 1e6, 0.0, 0.0], ..View::new() };
     let across_word = VIEW_BYTES / 4 - 16 - 1;
-    let scatterer = |across: usize| {
+    let scatterer = |across: f32| {
         let mut row = LightingRow::NONE;
         row.counts[0] |= flag::AREA;
         let mut kernel = scatterer(&view, &row, whole_shares());
         let mut block = view.block();
-        block[across_word] = (across as f32).to_bits();
+        block[across_word] = across.to_bits();
         kernel.bind("view", block);
         (kernel, row)
     };
     for (kind, marks, by_the_loop) in
         [(POINT, 0, true), (POINT, LightRecord::SAMPLED, false), (SPOT, LightRecord::SAMPLED | LightRecord::UNMAPPED, false), (AREA, LightRecord::SAMPLED, true)]
     {
-        for across in [0, ACROSS] {
+        for across in [0.0, ACROSS as f32, -(ACROSS as f32)] {
             let (mut kernel, mut row) = scatterer(across);
             let [records, clusters] = lamps(&mut row, &[lamp(kind, marks), LightRecord { layers: 0, ..lamp(kind, 0) }]);
             kernel.bind("lighting", words(row.bytes()));
@@ -728,42 +728,46 @@ fn the_lamps_of_the_many_lights_table_reach_the_fog_through_their_volume_alone()
             let mut arguments = floats(&P);
             arguments.extend(floats(&[RECT[0] + 64.0, RECT[1] + 48.0, 0.1, 0.1, 0.1]));
             let lit = numbers(&kernel.call("light_at", &arguments))[0] > 0.0;
-            assert_eq!(lit, by_the_loop || across == 0, "{kind} {marks} {across}");
+            assert_eq!(lit, by_the_loop || across == 0.0, "{kind} {marks} {across}");
         }
     }
 
-    // the volume: half the fog's grid, each texel its own place in it
-    let [x, y, z] = [COLUMNS[0] / 2, COLUMNS[1] / 2, view.slices / 2].map(|side| side as usize);
-    let size = [x * ACROSS, y * z.div_ceil(ACROSS)];
-    let (mut kernel, _) = scatterer(ACROSS);
-    kernel.texture_sizes(move |group, binding| {
-        assert_eq!((group, binding), (1, 4));
-        size.map(|side| side as u32)
-    });
-    kernel.textures(move |read| {
-        assert_eq!((read.group, read.binding), (1, 4));
-        let at: [f64; 2] = core::array::from_fn(|a| f64::from(f32::from_bits(read.at[a])) * size[a] as f64);
-        let square = [at[0] / x as f64, at[1] / y as f64].map(f64::floor);
-        // (as a sampler answers a picture whose texels hold their own middles)
-        let place = [at[0] - square[0] * x as f64, at[1] - square[1] * y as f64];
-        [place[0], place[1], square[1] * ACROSS as f64 + square[0], 0.0].map(|v| (v as f32).to_bits())
-    });
-    for froxel in [[3.0, 2.0, 7.0], [0.2, 0.1, 0.3], [7.9, 5.9, 23.9], [4.5, 1.0, 12.0]] {
-        let got = numbers(&kernel.call("many_light", &floats(&froxel)));
-        // the middle of its froxels to the middle of the last, a slice between its two
-        let place = [froxel[0] / 2.0, froxel[1] / 2.0];
-        let want = [place[0].clamp(0.5, x as f64 - 0.5), place[1].clamp(0.5, y as f64 - 0.5), (froxel[2] / 2.0 - 0.5).clamp(0.0, z as f64 - 1.0)];
-        near(&got, &want, 1e-4, 1.0, &format!("{froxel:?}"));
+    // the volume: as wide as the fog's grid or half of it, and half as deep, each texel its own place in it
+    for covers in [1, 2] {
+        let wide = f64::from(covers);
+        let across = ACROSS as f32 * if covers == 1 { 1.0 } else { -1.0 };
+        let [x, y, z] = [COLUMNS[0] / covers, COLUMNS[1] / covers, view.slices / 2].map(|side| side as usize);
+        let size = [x * ACROSS, y * z.div_ceil(ACROSS)];
+        let (mut kernel, _) = scatterer(across);
+        kernel.texture_sizes(move |group, binding| {
+            assert_eq!((group, binding), (1, 4));
+            size.map(|side| side as u32)
+        });
+        kernel.textures(move |read| {
+            assert_eq!((read.group, read.binding), (1, 4));
+            let at: [f64; 2] = core::array::from_fn(|a| f64::from(f32::from_bits(read.at[a])) * size[a] as f64);
+            let square = [at[0] / x as f64, at[1] / y as f64].map(f64::floor);
+            // (as a sampler answers a picture whose texels hold their own middles)
+            let place = [at[0] - square[0] * x as f64, at[1] - square[1] * y as f64];
+            [place[0], place[1], square[1] * ACROSS as f64 + square[0], 0.0].map(|v| (v as f32).to_bits())
+        });
+        for froxel in [[3.0, 2.0, 7.0], [0.2, 0.1, 0.3], [7.9, 5.9, 23.9], [4.5, 1.0, 12.0]] {
+            let got = numbers(&kernel.call("many_light", &floats(&froxel)));
+            // the middle of its froxels to the middle of the last, a slice between its two
+            let place = [froxel[0] / wide, froxel[1] / wide];
+            let want = [place[0].clamp(0.5, x as f64 - 0.5), place[1].clamp(0.5, y as f64 - 0.5), (froxel[2] / 2.0 - 0.5).clamp(0.0, z as f64 - 1.0)];
+            near(&got, &want, 1e-4, 1.0, &format!("{froxel:?}, {covers} wide"));
+        }
+        // and with no lamp of the loop's, that is the light in the froxel
+        let mut arguments = vec![3, 2, 7];
+        arguments.extend(floats(&[0.0; 3]));
+        near(&numbers(&kernel.call("light_in", &arguments)), &[3.0 / wide, 2.0 / wide, 3.0], 1e-4, 1.0, "the froxel's light");
     }
-    // and with no lamp of the loop's, that is the light in the froxel
-    let mut arguments = vec![3, 2, 7];
-    arguments.extend(floats(&[0.0; 3]));
-    near(&numbers(&kernel.call("light_in", &arguments)), &[1.5, 1.0, 3.0], 1e-4, 1.0, "the froxel's light");
-    let (mut kernel, _) = scatterer(0);
+    let (mut kernel, _) = scatterer(0.0);
     assert_eq!(numbers(&kernel.call("many_light", &floats(&[3.0, 2.0, 7.0]))), [0.0; 3], "no volume is read where there is none");
 }
 
-/// The grid of the many lights' volume: half the fog's.
+/// A grid of the many lights' volume, the coarser of its two: half the fog's.
 fn half_grid(view: &View) -> [u32; 3] {
     [COLUMNS[0] / 2, COLUMNS[1] / 2, view.slices / 2]
 }

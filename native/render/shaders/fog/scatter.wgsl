@@ -24,8 +24,9 @@
 #include <lighting/screen>
 #include <fog/media>
 
-// The light of the many lights' table that a froxel of twice the fog's sides turns to the camera, its slices side by side
-// (`render-core/src/passes/many_lights/volume.rs`), in a view that has it: `view.ambient.w` slices a row.
+// The light of the many lights' table that a froxel of two of the fog's slices turns to the camera, its slices side by
+// side (`render-core/src/passes/many_lights/volume.rs`), in a view that has it: `view.ambient.w` slices a row, below 0
+// where its froxels cover two of the fog's columns and rows as well.
 @group(1) @binding(4) var many_volume: texture_2d<f32>;
 
 @group(2) @binding(0) var scattered: texture_storage_3d<rgba16float, write>;
@@ -85,7 +86,7 @@ fn froxel_falloff(offset: vec3f, ray: vec3f, slice: vec3f) -> f32 {
 // What of `source` the fog at `p` turns to the camera. `ray`: from the camera to `p`; `slice`: of `froxel_falloff`.
 fn turned(p: LitPoint, source: Light, ray: vec3f, slice: vec3f) -> vec3f {
     // (an area light is in no volume: its shape is read here)
-    let is_taken = view.ambient.w > 0.0 && (source.marks & LIGHT_SAMPLED) != 0u && source.kind != LIGHT_AREA;
+    let is_taken = view.ambient.w != 0.0 && (source.marks & LIGHT_SAMPLED) != 0u && source.kind != LIGHT_AREA;
     if (source.layers == 0u || is_taken) {
         return vec3f(0.0);
     }
@@ -129,11 +130,12 @@ fn turned(p: LitPoint, source: Light, ray: vec3f, slice: vec3f) -> vec3f {
 // What the many lights turn to the camera at `lit`, columns, rows and slices from the view's corner; each light's own share
 // and the phase are in it.
 fn many_light(lit: vec3f) -> vec3f {
-    let across = view.ambient.w;
-    if (across <= 0.0) {
+    let across = abs(view.ambient.w);
+    if (across == 0.0) {
         return vec3f(0.0);
     }
-    let size = max(ceil(vec3f(view.grid.xyz) * 0.5), vec3f(1.0));
+    let covers = vec3f(vec2f(select(1.0, 2.0, view.ambient.w < 0.0)), 2.0);
+    let size = max(ceil(vec3f(view.grid.xyz) / covers), vec3f(1.0));
     let place = clamp(lit.xy * view.slicing.w / view.rect.zw * size.xy, vec2f(0.5), size.xy - 0.5);
     let slice = clamp(lit.z * size.z / f32(view.grid.z) - 0.5, 0.0, size.z - 1.0);
     let near = many_slice_light(floor(slice), across, size.xy, place);

@@ -164,8 +164,8 @@ fn many_share(p: LitPoint, light: Light) -> f32 {
 }
 
 #ifdef BLENDED
-// The share of the lights that reaches the froxel of `p`, -1 where there is none: the pass's volume has a froxel for two of
-// the fog's each way, and its slices stand side by side from the view's corner (`manyLights/volume.ts`' `volumeGrid`).
+// The share of the lights that reaches the froxel of `p`, -1 where there is none: the pass's volume is laid
+// with a froxel for two of the fog's each way (`many_lights.wgsl`), its slices side by side from the view's corner.
 fn many_froxel(p: LitPoint) -> f32 {
     let layer = lighting.screen_indirect.y;
     let is_foggy = (lighting.counts.x & LIGHTING_FROXELS) != 0u;

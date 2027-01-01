@@ -5,7 +5,8 @@
  * laid out as the fog's atlas is (`volumetricGrid.ts`'s `froxelAtlas`: slices as tiles, nearly square). Each frame a
  * sampling froxel's point moves within its block (the frame's Halton step plus a hash of the froxel), which the fog's
  * temporal blend (0771) averages; the media pass reads the volume between sampling froxels (bilinear in a tile, the two
- * nearest slices blended), so each fog froxel gathers from its nearest sampling froxels (the talk's p. 63).
+ * nearest slices blended), so each fog froxel gathers from its nearest sampling froxels (the talk's p. 63). The render core
+ * runs the same kernel over sampling froxels as wide as the fog's (`render-core/src/passes/many_lights/volume.rs`, K134).
  *
  * **Sampling** (`volume` kernel, one thread per sampling froxel): the froxel's point in the world (the fog's slice
  * distribution, `mlVolumeDepth`, and the view's rays, `mlViewRay`); `samples` lights (the tier's `volumeSamples`) picked
