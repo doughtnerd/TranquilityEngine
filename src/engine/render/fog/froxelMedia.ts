@@ -9,6 +9,7 @@ import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selec
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 import { CELL_SLICES, CELL_TEXEL_SLOTS, SPHERE_TEXTURE, SPHERES_PER_ROW, TILE_FROXELS, TILE_SPHERES, TILE_TEXELS, VOLUMETRIC_GPU_SYSTEMS } from "../volumetricGrid";
 import { FROXEL_CAMERA, FROXEL_MATH } from "./froxelLookup";
+import { FROXEL_FALLOFF } from "./froxelFalloff";
 import { CELL_TEXELS, each, FROXEL_SEGMENTS, GPU_CELLS, PASS_COMMON } from "./froxelShaders";
 
 /** The most point and spot lights that light the fog (the nearest the camera). */
@@ -324,6 +325,7 @@ TEXTURE2D(mycoVolCookieAtlas);
 #endif
 GLOBAL(KV3, mycoVolFootX);
 GLOBAL(KV3, mycoVolFootY);
+GLOBAL(KV3, mycoVolSlice);
 FN(KV3, mycoVolCookie, KI i, KV3 p) {
 #ifdef VOL_MANY_LIGHTS
   return KV3(1.0, 1.0, 1.0);
@@ -346,7 +348,7 @@ FN(KV3, mycoVolLocalLights, KV3 p, KV3 vdir, KF g) {
     VAR(KV3, d) = l0.xyz - p;
     VAR(KF, d2) = dot(d, d);
     VAR(KV3, l) = d / max(sqrt(d2), 1e-4);
-    VAR(KF, att) = 1.0 / max(d2, 1e-4);
+    VAR(KF, att) = mycoFroxelFalloff(d, vdir, mycoVolSlice);
     if (l0.w > 0.0) {
       VAR(KF, x) = d2 / (l0.w * l0.w);
       VAR(KF, win) = clamp(1.0 - x * x, 0.0, 1.0);
@@ -434,6 +436,10 @@ ${Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `    if (gpu > ${k}.5
     VAR(KF, depth) = mycoFroxelDepth(wl, UNI(mycoVolInfo));
     mycoVolFootX = mycoFroxelWorld(suv + KV2(1.0 / UNI(mycoVolGrid).x, 0.0), depth) - p;
     mycoVolFootY = mycoFroxelWorld(suv + KV2(0.0, 1.0 / UNI(mycoVolGrid).y), depth) - p;
+    // K130: the froxel's slice on the view ray before and after the point, and half its width (\`FROXEL_FALLOFF\`).
+    VAR(KV3, before) = p - mycoFroxelWorld(suv, mycoFroxelDepth(f.z, UNI(mycoVolInfo)));
+    VAR(KV3, after) = mycoFroxelWorld(suv, mycoFroxelDepth(f.z + 1.0, UNI(mycoVolInfo))) - p;
+    mycoVolSlice = KV3(length(before), length(after), length(mycoVolFootX) * 0.5);
     local = mycoVolLocalLights(p, vdir, aniso);
   }
   VAR(KV3, light) = mycoVolAmbientAt(p) + local;
@@ -449,5 +455,5 @@ ${Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `    if (gpu > ${k}.5
 
 /** Pass 1, media and lighting, for one set of fog graphs (ADR 0676): entry `mycoVolMediaAt`. */
 export function froxelMediaSource(code: FogMediaCode): ShaderSource {
-  return shaderSource(FROXEL_MATH, FROXEL_CAMERA, PASS_COMMON, FROXEL_SEGMENTS, GPU_CELLS, code.code, graphMediaKsl(code), PROBE_AMBIENT, CLOUD_SHADOW, COOKIE_LOOKUP, MEDIA);
+  return shaderSource(FROXEL_MATH, FROXEL_CAMERA, PASS_COMMON, FROXEL_SEGMENTS, GPU_CELLS, code.code, graphMediaKsl(code), PROBE_AMBIENT, CLOUD_SHADOW, COOKIE_LOOKUP, FROXEL_FALLOFF, MEDIA);
 }

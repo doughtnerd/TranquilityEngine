@@ -19,6 +19,7 @@
  * **Per frame** nothing is allocated: every record and dispatch list is made once per view, the parameter words are
  * rewritten in place, and bind groups are made again only when a bound buffer or texture is replaced.
  */
+import { RENDER_ORIGIN_GRID } from "../../core/renderOrigin";
 import type { GpuCommands, GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice } from "../gpuKernels/webgpu";
 import { MANY_LIGHTS_TIERS, type ManyLightsTier } from "../lights/manyLightRules";
@@ -95,6 +96,10 @@ class View {
   previousWidth = -1;
   previousHeight = -1;
   frame = 0;
+  /** The table's state this view was last lit with (`LightTable.changesSince`). */
+  lights = -1;
+  /** The render origin moved since its last frame: last frame's rows stand elsewhere. */
+  rebased = false;
   boundInputs = -1;
   boundTable = -1;
   boundCookies = -1;
@@ -110,6 +115,8 @@ class View {
   referenceInputs: ReferenceInputs | null = null;
   referenceFrames = 0;
   readonly lastView = new Float32Array(16);
+  /** Where its camera was last frame, in render space. */
+  readonly lastPlace = new Float32Array(3);
   /** Cut the history at the next `setView` (reference mode was turned off). */
   restart = false;
   /** Whether the lighting's energy is measured (§11), and its pass (made on first use). */
@@ -136,6 +143,7 @@ class View {
     options: ManyLightsOptions,
     noise: GpuBuffer,
     lights: GpuBuffer,
+    changes: GpuBuffer,
     ltc: GpuBuffer,
     makeTexture: (w: number, h: number, label: string) => ManyLightsTexture,
   ) {
@@ -165,7 +173,7 @@ class View {
     const none = null as unknown as GpuBuffer;
     this.traceMaps = { maps: none, pageTable: none, lists: none, items: none, staticPool: null, compositePool: null, params: this.vsm.params, version: 0 };
     this.shadeInputs = { params: this.params, lights, samples: this.samples, raw: this.raw, depth: null, normals: null, reflectivity: null, ltc, cookieAtlas: null, cookieSampler: null, version: 0 };
-    this.denoiseInputs = { params: this.params, raw: this.raw, counters: g.counters, depth: null, normals: null, reflectivity: null, velocity: null, diffuse: this.textures[0].storage, specular: this.textures[1].storage, version: 0 };
+    this.denoiseInputs = { params: this.params, raw: this.raw, changes, counters: g.counters, depth: null, normals: null, reflectivity: null, velocity: null, diffuse: this.textures[0].storage, specular: this.textures[1].storage, version: 0 };
   }
 
   /** Point every kernel's inputs at this frame's textures, the table's buffer and the cookie atlas (ADR 0785 T20). */
@@ -329,7 +337,7 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
     addView(): ManyLightsViewId | null {
       const id = views.indexOf(null);
       if (id < 0) return null;
-      views[id] = new View(device, commands, tier, options, noise, table.buffer, ltc, makeTexture);
+      views[id] = new View(device, commands, tier, options, noise, table.buffer, table.changes, ltc, makeTexture);
       return id;
     },
 
@@ -344,6 +352,11 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       const resized = state.width !== v.width || state.height !== v.height;
       // Reference mode starts over whenever the camera moves at all (a still camera, §10), cuts or resizes.
       let moved = false;
+      // (a camera that goes this far without a cut did not go: the world's origin came to it)
+      let away = 0;
+      for (let i = 12; i < 15; i++) away = Math.max(away, Math.abs(f[PARAMS.INVERSE_VIEW + i]! - v.lastPlace[i - 12]!));
+      for (let i = 12; i < 15; i++) v.lastPlace[i - 12] = f[PARAMS.INVERSE_VIEW + i]!;
+      v.rebased = away > RENDER_ORIGIN_GRID / 2;
       for (let i = 0; i < 16; i++) {
         const m = f[PARAMS.VIEW + i]!;
         if (m !== v.lastView[i]) moved = true;
@@ -405,6 +418,11 @@ export function createManyLights(device: GpuDevice, commands: GpuCommands, optio
       const v = viewOf(id);
       if (v.width === 0 || v.height === 0) return;
       v.words[PARAMS.LIGHT_COUNT] = table.count;
+      const changes = table.changesSince(v.lights);
+      v.lights = changes.state;
+      const told = !v.cut && !v.rebased;
+      v.words[PARAMS.GONE] = told ? changes.gone : 0;
+      v.words[PARAMS.CAME] = told ? changes.came : 0;
       commands.write(v.params, 0, v.words);
       v.readback.request(commands, v.grid.buffers.counters, v.measureEnergy ? energyBlocks(v.width, v.height) : 0);
       if (inputs.version !== v.boundInputs || table.version !== v.boundTable || cookieVersion !== v.boundCookies) {

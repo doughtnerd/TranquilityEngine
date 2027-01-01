@@ -54,7 +54,7 @@ use pool::Slots;
 
 /// Buffers the pool holds without allocating ([`reserve`]): the frame's own 76, the mirrors' two, and what the kernel modules make for
 /// four views (`kernels::room`; `passes/lighting/room.rs` holds the sum when this compiles).
-pub const BUFFER_SLOTS: usize = 226;
+pub const BUFFER_SLOTS: usize = 227;
 /// Textures the pool holds without allocating: seven target sets' (`passes/scene.rs` holds the sum when this compiles),
 /// the shadow maps, the lighting group's, the environment's cubes, the captures' eight, the mirrors' eight pictures
 /// (`passes/planar`), and the kernel modules' for four views with the distance field's atlas; and the sky's tables, noises

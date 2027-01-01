@@ -164,6 +164,8 @@ struct MlParams {
   sampleHeight: u32,
   previousSize: vec2f,
   origin: vec2i,
+  gone: u32,
+  came: u32,
 }
 const ML_PARAMS_WORDS: u32 = 84u;
 const ML_PARAMS_VIEW: u32 = 0u;
@@ -198,6 +200,8 @@ const ML_PARAMS_SAMPLE_WIDTH: u32 = 76u;
 const ML_PARAMS_SAMPLE_HEIGHT: u32 = 77u;
 const ML_PARAMS_PREVIOUS_SIZE: u32 = 78u;
 const ML_PARAMS_ORIGIN: u32 = 80u;
+const ML_PARAMS_GONE: u32 = 82u;
+const ML_PARAMS_CAME: u32 = 83u;
 struct MlCounters {
   gridIndices: u32,
   cappedCells: u32,
@@ -983,10 +987,13 @@ const ML_PI: f32 = 3.14159265358979;
 const ML_EPSILON: f32 = 1e-7;
 const ML_MINIMUM_VARIANCE: f32 = 0.0005;
 const ML_AREA_HIDDEN_SHARE: f32 = 0.25;
-fn mlDistanceFalloff(distanceSquared: f32, inverseSquaredRange: f32) -> f32 {
+fn mlRangeWindow(distanceSquared: f32, inverseSquaredRange: f32) -> f32 {
   var factor: f32 = distanceSquared * inverseSquaredRange;
   var attenuation: f32 = clamp(1.0 - factor * factor, 0.0, 1.0);
-  return attenuation * attenuation / max(distanceSquared, ML_EPSILON);
+  return attenuation * attenuation;
+}
+fn mlDistanceFalloff(distanceSquared: f32, inverseSquaredRange: f32) -> f32 {
+  return mlRangeWindow(distanceSquared, inverseSquaredRange) / max(distanceSquared, ML_EPSILON);
 }
 fn mlConeFalloff(direction: vec3f, toLight: vec3f, scale: f32, offset: f32) -> f32 {
   var f: f32 = clamp(dot(direction * -1.0, toLight) * scale + offset, 0.0, 1.0);
@@ -1522,6 +1529,7 @@ struct MlTrace {
   known: bool,
 }
 @group(0) @binding(6) var<storage, read> screenChain: array<vec2f>;
+const ML_MARCH_BEHIND: f32 = -1.0;
 const ML_MARCH_MARCHING: f32 = 0.0;
 const ML_MARCH_BLOCKED: f32 = 1.0;
 const ML_MARCH_CLEAR: f32 = 2.0;
@@ -1554,8 +1562,14 @@ fn mlMarchExit(P0: vec2f, d: vec2f, s: f32, level: f32) -> f32 {
   }
   return max(min(sx, sy), s) + 0.01 / max(length(d), 1e-6);
 }
+fn mlMarchGoing(status: f32) -> bool {
+  return status < 0.5;
+}
 fn mlMarchStart(d: vec2f) -> vec4f {
   return vec4f(min(1.0, 1.0 / max(length(d), 1e-6)), 0.0, ML_MARCH_MARCHING, 0.0);
+}
+fn mlMarchArrived(status: f32) -> f32 {
+  return select(ML_MARCH_UNKNOWN, ML_MARCH_CLEAR, status == ML_MARCH_MARCHING);
 }
 fn mlMarchStep(state: vec4f, texel: vec2f, P0: vec2f, d: vec2f, invZ0: f32, invZ1: f32, size: vec2f, maxLevel: f32, thicknessFar: f32) -> vec4f {
   var s: f32 = state.x;
@@ -1570,23 +1584,25 @@ fn mlMarchStep(state: vec4f, texel: vec2f, P0: vec2f, d: vec2f, invZ0: f32, invZ
   var zB: f32 = mlMarchDepth(exitAt, invZ0, invZ1);
   var zNear: f32 = min(zA, zB);
   var zFar: f32 = max(zA, zB);
-  if (zFar < texel.x || zNear > texel.y + thicknessFar) {
+  var inFront: bool = zFar < texel.x;
+  if (inFront || zNear > texel.y + thicknessFar) {
+    var on: f32 = select(ML_MARCH_BEHIND, state.z, inFront);
     if (exitAt >= 1.0) {
-      return vec4f(1.0, level, ML_MARCH_CLEAR, steps);
+      return vec4f(1.0, level, mlMarchArrived(on), steps);
     }
-    return vec4f(exitAt, min(level + 1.0, maxLevel), ML_MARCH_MARCHING, steps);
+    return vec4f(exitAt, min(level + 1.0, maxLevel), on, steps);
   }
   if (level > 0.5) {
-    return vec4f(s, level - 1.0, ML_MARCH_MARCHING, steps);
+    return vec4f(s, level - 1.0, state.z, steps);
   }
   var thickness: f32 = ML_THICKNESS_NEAR + (thicknessFar - ML_THICKNESS_NEAR) * s;
   if (zNear < texel.x + thickness) {
     return vec4f(s, 0.0, ML_MARCH_BLOCKED, steps);
   }
   if (exitAt >= 1.0) {
-    return vec4f(1.0, 0.0, ML_MARCH_CLEAR, steps);
+    return vec4f(1.0, 0.0, ML_MARCH_UNKNOWN, steps);
   }
-  return vec4f(exitAt, 0.0, ML_MARCH_MARCHING, steps);
+  return vec4f(exitAt, 0.0, ML_MARCH_BEHIND, steps);
 }
 fn mlSpherePoint(u1: f32, u2: f32) -> vec3f {
   var z: f32 = 1.0 - 2.0 * u1;
@@ -1629,7 +1645,7 @@ fn traceScreen(origin: vec3f, goal: vec3f) -> MlTrace {
       texel = screenChain[mlChainOffset(level, w0, h0) + t.y * (w0 >> level) + t.x];
     }
     state = mlMarchStep(state, texel, P0, d, 1.0 / o.z, 1.0 / g.z, params.size, 5.0, thicknessFar);
-    if (state.z != ML_MARCH_MARCHING) {
+    if (!mlMarchGoing(state.z)) {
       break;
     }
   }
@@ -1962,6 +1978,7 @@ const ML_MAX_HISTORY: f32 = 32.0;
 const ML_MIN_HISTORY: f32 = 8.0;
 const ML_CHANGED_HISTORY: f32 = 4.0;
 const ML_NOISE_REACH: f32 = 5.4;
+const ML_SHARE_VARIANCE: f32 = 0.2;
 const ML_HALF_ROUNDING: f32 = 0.002;
 const ML_FARTHEST: f32 = 65000.0;
 fn mlToYCoCg(c: vec3f) -> vec3f {
@@ -1974,12 +1991,39 @@ fn mlClampExtent(mean: vec3f, sigma: vec3f, gamma: f32, noise: f32, taps: f32) -
   var chance: f32 = noise * ML_NOISE_REACH / sqrt(max(taps, 1.0));
   return sigma * gamma + vec3f(chance + mean.x * ML_HALF_ROUNDING + 1e-6);
 }
-fn mlClampHistory(history: vec3f, mean: vec3f, extent: vec3f) -> vec3f {
-  return max(mlFromYCoCg(clamp(mlToYCoCg(history), mean - extent, mean + extent)), vec3f(0.0));
-}
-fn mlClampDistance(history: vec3f, clamped: vec3f, extent: vec3f) -> f32 {
-  var d: vec3f = abs(mlToYCoCg(history) - mlToYCoCg(clamped)) / extent;
+fn mlClampReach(history: vec3f, mean: vec3f, extent: vec3f) -> f32 {
+  var d: vec3f = abs(mlToYCoCg(history) - mean) / extent;
   return max(d.x, max(d.y, d.z));
+}
+fn mlClampDistance(history: vec3f, mean: vec3f, extent: vec3f) -> f32 {
+  return max(mlClampReach(history, mean, extent) - 1.0, 0.0);
+}
+fn mlClampHistory(history: vec3f, mean: vec3f, extent: vec3f) -> vec3f {
+  var reach: f32 = mlClampReach(history, mean, extent);
+  if (reach <= 1.0) {
+    return history;
+  }
+  var kept: f32 = max(2.0 - reach, 0.0) / reach;
+  return max(mlFromYCoCg(mean + (mlToYCoCg(history) - mean) * kept), vec3f(0.0));
+}
+fn mlUnsureShare(missing: vec3f, unsure: vec3f, usual: f32, noise: f32) -> f32 {
+  var doubt: f32 = noise * noise + 1e-12;
+  return clamp((dot(missing, unsure) + usual * doubt) / (dot(unsure, unsure) + doubt), 0.0, 1.0);
+}
+fn mlRelight(history: vec3f, sure: vec3f, unsure: vec3f, share: f32) -> vec3f {
+  return max(history + sure + unsure * share, vec3f(0.0));
+}
+fn mlRelitNoise(noise: f32, sigma: vec3f, before: f32, after: f32) -> f32 {
+  if (after <= before) {
+    return noise * after / max(before, 1e-9);
+  }
+  return max(noise, length(sigma) * (after - before) / after);
+}
+fn mlRelitLength(previous: f32, noise: f32, relit: f32, sigma: vec3f, unsure: vec3f) -> f32 {
+  var frame: f32 = max(relit * relit, dot(sigma, sigma)) + 1e-14;
+  var change: f32 = dot(unsure, unsure);
+  var kept: f32 = (noise * noise + 1e-14) / max(previous, 1.0) + ML_SHARE_VARIANCE * change * frame / (change + frame);
+  return clamp(frame / kept, 1.0, max(previous, 1.0));
 }
 fn mlHistoryLength(previous: f32, confidence: f32, valid: bool, distance: f32) -> f32 {
   if (!valid) {
@@ -2076,6 +2120,7 @@ fn mlSpatialWeight(depth: f32, otherDepth: f32, normal: vec3f, otherNormal: vec3
 @group(0) @binding(10) var velocityTex: texture_2d<f32>;
 @group(0) @binding(11) var diffuseOut: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(12) var specularOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(13) var<storage, read> changes: array<MlLight>;
 const ML_TAPS = 8u;
 struct MlLighting {
   diffuse: vec3f,
@@ -2118,6 +2163,50 @@ fn envOf(s: MlSurface) -> vec3f {
 }
 fn worldNormal(n: vec3f) -> vec3f {
   return normalize((params.inverseView * vec4f(n, 0.0)).xyz);
+}
+struct MlChange {
+  sureDiffuse: vec3f,
+  sureSpecular: vec3f,
+  unsureDiffuse: vec3f,
+  unsureSpecular: vec3f,
+}
+fn changeAt(s: MlSurface, env: vec3f) -> MlChange {
+  var c = MlChange(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
+  for (var i = 0u; i < params.gone + params.came; i = i + 1u) {
+    let came = i >= params.gone;
+    let light = changes[select(i, i - params.gone + 256u, came)];
+    if (!mlShadable(light)) {
+      continue;
+    }
+    var d = vec3f(0.0);
+    var sp = vec3f(0.0);
+    let area = light.kind == ML_LIGHT_AREA;
+    if (area) {
+      d = light.color * mlAreaLightTerms(light, s, mat3x3f(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)).x;
+      sp = d;
+    } else {
+      let toLight = mlLightPosition(light) - s.position;
+      if (dot(toLight, toLight) >= light.range * light.range) {
+        continue;
+      }
+      let t = mlLightTerms(light, s);
+      let f = vec3f(mlFresnel(t.z, s.f0.x, s.f90), mlFresnel(t.z, s.f0.y, s.f90), mlFresnel(t.z, s.f0.z, s.f90));
+      if (mlImportance(mlLuminance(light.color) * (t.x + t.y * max(f.x, max(f.y, f.z))) * params.exposure, params.threshold) <= 0.0) {
+        continue;
+      }
+      d = light.color * t.x;
+      sp = light.color * f * t.y / env;
+    }
+    let way = select(-1.0, 1.0, came);
+    if (area || light.cookie != ML_NONE || (light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
+      c.unsureDiffuse = c.unsureDiffuse + d * way;
+      c.unsureSpecular = c.unsureSpecular + sp * way;
+    } else {
+      c.sureDiffuse = c.sureDiffuse + d * way;
+      c.sureSpecular = c.sureSpecular + sp * way;
+    }
+  }
+  return c;
 }
 @compute @workgroup_size(64)
 fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
@@ -2221,6 +2310,32 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   } else {
     atomicAdd(&counters.historyResets, 1u);
   }
+  var heldD = history.extra;
+  var heldS = history.extra;
+  var unseenD = 0.0;
+  var unseenS = 0.0;
+  if (valid && params.gone + params.came > 0u) {
+    let c = changeAt(s, env);
+    var shareD = history.ratio;
+    var shareS = history.ratio;
+    if (count > 0.0) {
+      shareD = mlUnsureShare(mlFromYCoCg(meanD) - history.diffuse - c.sureDiffuse, c.unsureDiffuse, history.ratio, max(diffuseNoise, length(sigmaD)));
+      shareS = mlUnsureShare(mlFromYCoCg(meanS) - history.specular - c.sureSpecular, c.unsureSpecular, history.ratio, max(specularNoise, length(sigmaS)));
+    }
+    let d = mlRelight(history.diffuse, c.sureDiffuse, c.unsureDiffuse, shareD);
+    let sp = mlRelight(history.specular, c.sureSpecular, c.unsureSpecular, shareS);
+    let noiseD = mlRelitNoise(diffuseNoise, sigmaD, mlLuminance(history.diffuse), mlLuminance(d));
+    let noiseS = mlRelitNoise(specularNoise, sigmaS, mlLuminance(history.specular), mlLuminance(sp));
+    heldD = mlRelitLength(heldD, diffuseNoise, noiseD, sigmaD, c.unsureDiffuse);
+    heldS = mlRelitLength(heldS, specularNoise, noiseS, sigmaS, c.unsureSpecular);
+    diffuseNoise = noiseD;
+    specularNoise = noiseS;
+    unseenD = max(mlLuminance(d) - mlLuminance(history.diffuse), 0.0);
+    unseenS = max(mlLuminance(sp) - mlLuminance(history.specular), 0.0);
+    history.diffuse = d;
+    history.specular = sp;
+    history.extra = max(heldD, heldS);
+  }
   var out = current;
   if (current.extra < 0.0) {
     if (valid) {
@@ -2230,12 +2345,12 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
     }
   } else {
     let gamma = 1.0 + current.extra;
-    let extentD = mlClampExtent(meanD, sigmaD, gamma, diffuseNoise, count);
-    let extentS = mlClampExtent(meanS, sigmaS, gamma, specularNoise, count);
+    let extentD = mlClampExtent(meanD, sigmaD, gamma, diffuseNoise + unseenD, count);
+    let extentS = mlClampExtent(meanS, sigmaS, gamma, specularNoise + unseenS, count);
     let hd = mlClampHistory(history.diffuse, meanD, extentD);
     let hs = mlClampHistory(history.specular, meanS, extentS);
-    let lengthD = mlHistoryLength(history.extra, current.extra, valid, mlClampDistance(history.diffuse, hd, extentD));
-    let lengthS = mlHistoryLength(history.extra, current.extra, valid, mlClampDistance(history.specular, hs, extentS));
+    let lengthD = mlHistoryLength(heldD, current.extra, valid, mlClampDistance(history.diffuse, meanD, extentD));
+    let lengthS = mlHistoryLength(heldS, current.extra, valid, mlClampDistance(history.specular, meanS, extentS));
     let alphaD = 1.0 / lengthD;
     let alphaS = 1.0 / lengthS;
     diffuseNoise = mlNoiseStep(diffuseNoise, sigmaD, hd, current.diffuse, alphaD);
@@ -3745,6 +3860,17 @@ fn mlVolumeRatio(lit: f32, picked: f32) -> f32 {
   }
   return clamp(lit / picked, 0.0, 1.0);
 }
+fn mycoFroxelFalloff(offset: vec3f, ray: vec3f, slice: vec3f) -> f32 {
+  var along: f32 = dot(offset, ray);
+  var off: vec3f = offset - ray * along;
+  var width: f32 = max(slice.z * slice.z, 1e-6);
+  var q: f32 = dot(off, off) + width;
+  var a: f32 = -slice.x - along;
+  var b: f32 = slice.y - along;
+  var angle: f32 = max(b - a, 1e-4) * sqrt(q);
+  var share: f32 = width / q;
+  return atan2(angle, q + a * b) / angle * (1.0 + share) + share * (q - a * b) / ((q + a * a) * (q + b * b));
+}
 struct MlVolumeParams {
   columns: f32,
   rows: f32,
@@ -3766,6 +3892,7 @@ struct MlVolumeParams {
 @group(0) @binding(65) var cookieSampler: sampler;
 @group(0) @binding(4) var<storage, read> screenChain: array<vec2f>;
 var<private> froxelStep: array<vec3f, 2>;
+var<private> froxelSlice: vec3f;
 fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f, coarse: bool) -> vec4f {
   if (light.kind == ML_LIGHT_AREA || light.ies != ML_NONE) {
     return vec4f(0.0);
@@ -3774,7 +3901,11 @@ fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f, coarse: bool) -> vec
   let d2 = dot(d, d);
   let l = d / max(sqrt(d2), 1e-4);
   let range = max(light.range, 1e-4);
-  var att = mlDistanceFalloff(d2, 1.0 / (range * range));
+  var att = mlRangeWindow(d2, 1.0 / (range * range));
+  if (att <= 0.0) {
+    return vec4f(0.0);
+  }
+  att = att * mycoFroxelFalloff(d, vdir, froxelSlice);
   if (light.kind == ML_LIGHT_SPOT) {
     att = att * mlConeFalloff(light.direction, l, light.coneScale, light.coneOffset);
   }
@@ -3858,6 +3989,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let vdir = normalize(p - params.inverseView[3].xyz);
   froxelStep[0] = params.inverseView[0].xyz * (z * 2.0 * params.projectX / max(vparams.extent.x, 1.0));
   froxelStep[1] = params.inverseView[1].xyz * (z * 2.0 * params.projectY / max(vparams.extent.y, 1.0));
+  let steep = length(pv) / max(z, 1e-4);
+  froxelSlice = vec3f((z - volumeSliceDepth(u32(cell.z))) * steep, (volumeSliceDepth(u32(cell.z) + 1u) - z) * steep, length(froxelStep[0]) * 0.5);
   let n = min(u32(vparams.samples), 4u);
   let gx = (hx + 7u) / 8u;
   let gy = (hy + 7u) / 8u;
@@ -3935,6 +4068,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let vdir = normalize(p - params.inverseView[3].xyz);
   froxelStep[0] = params.inverseView[0].xyz * (z * 2.0 * params.projectX / max(vparams.extent.x, 1.0));
   froxelStep[1] = params.inverseView[1].xyz * (z * 2.0 * params.projectY / max(vparams.extent.y, 1.0));
+  let steep = length(pv) / max(z, 1e-4);
+  froxelSlice = vec3f((z - volumeSliceDepth(u32(cell.z))) * steep, (volumeSliceDepth(u32(cell.z) + 1u) - z) * steep, length(froxelStep[0]) * 0.5);
   mlVsmFootprintScale = params.size.y / max(vparams.extent.y, 1.0);
   let n = min(u32(vparams.samples), 4u);
   let gx = (hx + 7u) / 8u;

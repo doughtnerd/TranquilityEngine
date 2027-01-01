@@ -12,7 +12,7 @@
  * by weighted reservoir sampling over every `mlVolumeStride`-th light of its volume grid cell's list from a random start
  * (at most `VOLUME_CANDIDATES` a froxel), each weighed by its in-scatter's luminance there: colour × the glTF falloff × the cone
  * × Henyey–Greenstein's phase toward the eye (the fog's own loop, `fog/froxelMedia.ts`, with Babylon's falloff, as the
- * surfaces have). Points and spots without an IES profile; area lights don't light the fog (nor did its loop). A light
+ * surfaces have, but its inverse square the sampling froxel's mean: `fog/froxelFalloff.ts`). Points and spots without an IES profile; area lights don't light the fog (nor did its loop). A light
  * with a cookie (ADR 0785 §2.4, T22) multiplies it in, read at the sampling froxel's footprint (its width at its depth,
  * so the beam takes the cookie's shape at the detail the volume holds) and at its last level while weighing (64
  * candidates a froxel each read one texel then).
@@ -41,6 +41,7 @@
  * Wronski, "Volumetric Fog", SIGGRAPH 2014 (froxels). Ideas only.
  */
 import type { GpuEncoder } from "../gpuKernels/commands";
+import { FROXEL_FALLOFF } from "../fog/froxelFalloff";
 import { BUFFER, GpuKernel, type GpuBinding, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
 import { shaderSource } from "../shaderSource/shaderSource";
 import { DEPTH_DISTRIBUTION_SCALE, halton } from "../volumetricGrid";
@@ -165,6 +166,7 @@ function volumeWgsl(sources: VisibilitySources, mapped: boolean): { code: string
 ${manyLightsMathWgsl()}
 ${LIGHT_COOKIES.text("wgsl")}
 ${VOLUME_RULES.text("wgsl")}
+${FROXEL_FALLOFF.text("wgsl")}
 ${PARAMS_STRUCT}
 
 @group(0) @binding(0) var<storage, read> params: MlParams;
@@ -178,6 +180,8 @@ ${COOKIE_WGSL}
 
 /** The sampling froxel's footprint across and up (world), the cookies' level (ADR 0785 §2.4, T22). */
 var<private> froxelStep: array<vec3f, 2>;
+/** How far its slice began before its point and ends after it on the view ray, then half its width (\`mycoFroxelFalloff\`). */
+var<private> froxelSlice: vec3f;
 
 /**
  * The light's in-scatter toward the eye at \`p\` (world), \`vdir\` from the eye: rgb, and its luminance in w. A cookie
@@ -191,7 +195,11 @@ fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f, coarse: bool) -> vec
   let d2 = dot(d, d);
   let l = d / max(sqrt(d2), 1e-4);
   let range = max(light.range, 1e-4);
-  var att = mlDistanceFalloff(d2, 1.0 / (range * range));
+  var att = mlRangeWindow(d2, 1.0 / (range * range));
+  if (att <= 0.0) {
+    return vec4f(0.0);
+  }
+  att = att * mycoFroxelFalloff(d, vdir, froxelSlice);
   if (light.kind == ML_LIGHT_SPOT) {
     att = att * mlConeFalloff(light.direction, l, light.coneScale, light.coneOffset);
   }
@@ -304,6 +312,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let vdir = normalize(p - params.inverseView[3].xyz);
   froxelStep[0] = params.inverseView[0].xyz * (z * 2.0 * params.projectX / max(vparams.extent.x, 1.0));
   froxelStep[1] = params.inverseView[1].xyz * (z * 2.0 * params.projectY / max(vparams.extent.y, 1.0));
+  let steep = length(pv) / max(z, 1e-4);
+  froxelSlice = vec3f((z - volumeSliceDepth(u32(cell.z))) * steep, (volumeSliceDepth(u32(cell.z) + 1u) - z) * steep, length(froxelStep[0]) * 0.5);
   ${mapped ? "mlVsmFootprintScale = params.size.y / max(vparams.extent.y, 1.0);" : ""}
 
   let n = min(u32(vparams.samples), ${MAX_SAMPLES}u);

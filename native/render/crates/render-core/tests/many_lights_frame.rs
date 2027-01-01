@@ -262,6 +262,50 @@ fn a_light_is_written_into_the_table_when_it_changed() {
     assert_eq!(lit.table(&one).1, 2, "one that went out is in the table no more");
 }
 
+/// Each view that goes on is told how many lights went and came since the frame before, and their rows are written (K129);
+/// one that begins anew is told of none, nor is any as the World's origin moves.
+#[test]
+fn lights_that_went_and_came_are_told_to_the_views_that_go_on() {
+    use render_core::kernels::lights::layout::{params, MAX_CHANGES};
+    let mut lit = Lit::new(&[LEFT, RIGHT]);
+    let lamp = lit.point(1.0);
+    let frame = lit.warm();
+    let filter = lit.runs(&frame, "many_lights.denoise_medium_temporal/kernel/temporal")[0];
+    let changes = lit.buffer(filter, 13);
+    let changed = |lit: &Lit, frame: &_| -> Vec<[u32; 2]> {
+        lit.params(frame).iter().map(|words| [params::GONE, params::CAME].map(|at| words[at as usize])).collect()
+    };
+    assert_eq!((changed(&lit, &frame), lit.written(&frame, changes)), (vec![[0; 2]; 2], vec![]));
+
+    // one that grew stronger is another light: the one it was went
+    let frame = lit.frame_with(|lit| lit.world.write(LIGHTS, Light::intensity.index(), lamp, 4.0f32));
+    assert_eq!(changed(&lit, &frame), [[1, 1]; 2]);
+    let held = lit.held(changes);
+    let strength = |row: u32| f32::from_bits(held[row as usize * 24 + 4]);
+    assert_eq!(strength(MAX_CHANGES), 4.0 * strength(0));
+    let frame = lit.frame();
+    assert_eq!((changed(&lit, &frame), lit.written(&frame, changes)), (vec![[0; 2]; 2], vec![]), "once");
+
+    // one goes as a view jumps
+    let frame = lit.frame_with(|lit| {
+        lit.world.write(LIGHTS, Light::flags.index(), lamp, light_flags::LIVE);
+        view(&mut lit.world.scene, View::view_matrix.index(), 1, eye_at(40.0));
+    });
+    assert_eq!(changed(&lit, &frame), [[1, 0], [0, 0]]);
+
+    // one comes as the origin moves, and every light with it
+    lit.frame();
+    let frame = lit.frame_with(|lit| {
+        lit.world.write(LIGHTS, Light::flags.index(), lamp, PLAIN);
+        (0..2).for_each(|row| {
+            view(&mut lit.world.scene, View::view_matrix.index(), row, eye_at(-1024.0));
+            view(&mut lit.world.scene, View::origin_shift.index(), row, [1024.0f32, 0.0, 0.0, 0.0]);
+        });
+    });
+    assert!(lit.told(&frame).iter().all(|told| !told.cut));
+    assert_eq!(changed(&lit, &frame), [[0; 2]; 2]);
+}
+
 /// The tables the kernels read beside the lights are written once, whole: an area light's two, a row of texels after
 /// the other, each number a float, then the word that says they are there.
 #[test]

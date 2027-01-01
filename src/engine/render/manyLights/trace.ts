@@ -14,8 +14,10 @@
  * - else, above level 0, it descends a level without moving;
  * - at level 0 it is *blocked* when the segment passes behind the depth by less than the surface's assumed thickness
  *   (5 cm at the origin to 25 cm at the light without the distance field; 5 cm all along with it, T31: the trace is
- *   short then, `visibility.ts`'s `mlScreenReach`), else it passes behind and goes on.
- * Reaching the goal is *clear*; leaving the screen, starting behind the camera, a goal clipped at the near plane or
+ *   short then, `visibility.ts`'s `mlScreenReach`), else it passes behind and goes on, and the march remembers it.
+ * Reaching the goal is *clear* only for a ray that was in front of everything all the way. The screen can't say what
+ * stands behind what it shows, so one that passed behind a surface is *unknown* at the goal, and the light's map or the
+ * field is asked (K131: a ball's whole shadow was lost where its lamp stood on the screen too). Leaving the screen, starting behind the camera, a goal clipped at the near plane or
  * running out of steps (`SCREEN_STEPS`, 12/16/24, D43) is *unknown*, which the next sources answer (lit while they are
  * stubs, as contact shadows, ADR 0688). The hierarchy is Uludag's Hi-Z trace ("Hi-Z Screen-Space Cone-Traced
  * Reflections", GPU Pro 5, 2014), the ray in screen space as McGuire and Mara's ("Efficient GPU Screen-Space Ray
@@ -41,8 +43,8 @@ import { DISTANCE_FIELD_STUB, VIRTUAL_MAP_STUB, visibilityWgsl, type VisibilityS
 import { DISTANCE_FIELD_SOURCE, pushFieldResources, type TraceDistanceField } from "./sdfSource";
 import { VIRTUAL_MAP_SOURCE } from "./vsmSource";
 
-/** A march's state's `z` (`KV4(s, level, status, steps)`). */
-export const MARCH = { MARCHING: 0, BLOCKED: 1, CLEAR: 2, UNKNOWN: 3 } as const;
+/** A march's state's `z` (`KV4(s, level, status, steps)`); `BEHIND` still marches, past a surface it went behind. */
+export const MARCH = { BEHIND: -1, MARCHING: 0, BLOCKED: 1, CLEAR: 2, UNKNOWN: 3 } as const;
 /** The surface thickness the march assumes at the ray's origin and at its goal, metres (§4, before M6). */
 export const THICKNESS_NEAR = 0.05;
 export const THICKNESS_FAR = 0.25;
@@ -51,6 +53,7 @@ export const GOAL_SHORTEN = 0.05;
 
 /** The march (KSL). `P0`, `d`: the ray's start pixel and its pixel offset to the goal; `invZ0`, `invZ1`: 1 / view depth at the ends. */
 export const SCREEN_MARCH = shaderSource(/* KSL */ `
+CONST(KF, ML_MARCH_BEHIND) = -1.0;
 CONST(KF, ML_MARCH_MARCHING) = 0.0;
 CONST(KF, ML_MARCH_BLOCKED) = 1.0;
 CONST(KF, ML_MARCH_CLEAR) = 2.0;
@@ -87,8 +90,16 @@ FN(KF, mlMarchExit, KV2 P0, KV2 d, KF s, KF level) {
   return max(min(sx, sy), s) + 0.01 / max(length(d), 1e-6);
 }
 
+FN(KB, mlMarchGoing, KF status) {
+  return status < 0.5;
+}
+
 FN(KV4, mlMarchStart, KV2 d) {
   return KV4(min(1.0, 1.0 / max(length(d), 1e-6)), 0.0, ML_MARCH_MARCHING, 0.0);
+}
+
+FN(KF, mlMarchArrived, KF status) {
+  return select(ML_MARCH_UNKNOWN, ML_MARCH_CLEAR, status == ML_MARCH_MARCHING);
 }
 
 FN(KV4, mlMarchStep, KV4 state, KV2 texel, KV2 P0, KV2 d, KF invZ0, KF invZ1, KV2 size, KF maxLevel, KF thicknessFar) {
@@ -104,23 +115,25 @@ FN(KV4, mlMarchStep, KV4 state, KV2 texel, KV2 P0, KV2 d, KF invZ0, KF invZ1, KV
   VAR(KF, zB) = mlMarchDepth(exitAt, invZ0, invZ1);
   VAR(KF, zNear) = min(zA, zB);
   VAR(KF, zFar) = max(zA, zB);
-  if (zFar < texel.x || zNear > texel.y + thicknessFar) {
+  VAR(KB, inFront) = zFar < texel.x;
+  if (inFront || zNear > texel.y + thicknessFar) {
+    VAR(KF, on) = select(ML_MARCH_BEHIND, state.z, inFront);
     if (exitAt >= 1.0) {
-      return KV4(1.0, level, ML_MARCH_CLEAR, steps);
+      return KV4(1.0, level, mlMarchArrived(on), steps);
     }
-    return KV4(exitAt, min(level + 1.0, maxLevel), ML_MARCH_MARCHING, steps);
+    return KV4(exitAt, min(level + 1.0, maxLevel), on, steps);
   }
   if (level > 0.5) {
-    return KV4(s, level - 1.0, ML_MARCH_MARCHING, steps);
+    return KV4(s, level - 1.0, state.z, steps);
   }
   VAR(KF, thickness) = ML_THICKNESS_NEAR + (thicknessFar - ML_THICKNESS_NEAR) * s;
   if (zNear < texel.x + thickness) {
     return KV4(s, 0.0, ML_MARCH_BLOCKED, steps);
   }
   if (exitAt >= 1.0) {
-    return KV4(1.0, 0.0, ML_MARCH_CLEAR, steps);
+    return KV4(1.0, 0.0, ML_MARCH_UNKNOWN, steps);
   }
-  return KV4(exitAt, 0.0, ML_MARCH_MARCHING, steps);
+  return KV4(exitAt, 0.0, ML_MARCH_BEHIND, steps);
 }
 
 FN(KV3, mlSpherePoint, KF u1, KF u2) {
@@ -180,7 +193,7 @@ fn traceScreen(origin: vec3f, goal: vec3f) -> MlTrace {
       texel = screenChain[mlChainOffset(level, w0, h0) + t.y * (w0 >> level) + t.x];
     }
     state = mlMarchStep(state, texel, P0, d, 1.0 / o.z, 1.0 / g.z, params.size, ${CHAIN_LEVELS - 1}.0, thicknessFar);
-    if (state.z != ML_MARCH_MARCHING) {
+    if (!mlMarchGoing(state.z)) {
       break;
     }
   }

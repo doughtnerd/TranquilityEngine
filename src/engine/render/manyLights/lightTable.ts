@@ -14,6 +14,8 @@
  *   spot light's cookie axes (its node's X and Y) go in the half-axes it doesn't otherwise use.
  * - **Growth**: the buffer starts at `initialCapacity` rows and doubles when a frame brings more lights (to
  *   `MAX_LIGHTS`), a new buffer each time, and `version` counts the replacements so the kernels' bind groups follow.
+ * - **Changes** (`changesSince`, K129): the lights that went and came since a view was last lit, in a buffer of their own
+ *   (`changes`), which the temporal filter reads (`lightChanges.ts`).
  * - **Per frame** nothing is allocated when no light changed; a change uploads the rows from the first changed to the
  *   last, in one write.
  */
@@ -23,7 +25,8 @@ import { toHalf } from "../probeVolume/halfFloat";
 import { AREA_SHAPE_IDS } from "../lights/areaShapes";
 import type { CookieRect } from "../lights/cookies";
 import type { ManyLightDescription } from "./index";
-import { COOKIE_PACKED, LIGHT, LIGHT_FLAGS, LIGHT_TYPE, MAX_LIGHTS, NONE, UNLIMITED_RANGE } from "./layout";
+import { LightChanges } from "./lightChanges";
+import { COOKIE_PACKED, LIGHT, LIGHT_FLAGS, LIGHT_TYPE, MAX_CHANGES, MAX_LIGHTS, NONE, UNLIMITED_RANGE } from "./layout";
 
 /** The shadow softness at which a sample's sphere is the light's `sourceRadius` (the inspector's default). */
 const SOFTNESS_AT_RADIUS = 0.3;
@@ -99,6 +102,17 @@ export class LightTable {
   private readonly rowBits = new Uint32Array(this.row.buffer);
   private rows = 0;
   private replaced = 0;
+  /** `array<MlLight>`: the rows of the lights that went, then from row `MAX_CHANGES` on of those that came. */
+  readonly changes: GpuBuffer;
+  private readonly changed = new LightChanges();
+  /** Counts the states the table was in; `told` is the one `changed` is from and `shown` the one it is to, held in `before`. */
+  private state = 0;
+  private told = -1;
+  private shown = 0;
+  private before: Uint32Array;
+  private rowsBefore = 0;
+  /** What `changesSince` hands out, updated in place. */
+  private readonly since = { state: 0, gone: 0, came: 0 };
 
   constructor(
     private readonly device: GpuDevice,
@@ -107,7 +121,36 @@ export class LightTable {
   ) {
     const capacity = Math.max(1, Math.min(initialCapacity, MAX_LIGHTS));
     this.words = new Uint32Array(capacity * LIGHT.WORDS);
+    this.before = new Uint32Array(this.words.length);
     this.gpu = this.make(capacity);
+    this.changes = device.createBuffer({ size: this.changed.rows.byteLength, usage: BUFFER.STORAGE | BUFFER.COPY_DST, label: "many lights changes" });
+  }
+
+  /**
+   * The lights that went and came since state `seen` (what an earlier call returned as `state`), for a view lit now that was
+   * last lit then: written into `changes` the first time they are asked for. None where that is not the state shown before
+   * this one: the filter then finds the change itself.
+   */
+  changesSince(seen: number): { readonly state: number; readonly gone: number; readonly came: number } {
+    const c = this.changed;
+    if (this.shown !== this.state) {
+      c.find(this.before, this.rowsBefore, this.words, this.rows);
+      const span = (first: number, count: number): void => {
+        if (count > 0) this.commands.write(this.changes, first * LIGHT.WORDS * 4, c.rows.subarray(first * LIGHT.WORDS, (first + count) * LIGHT.WORDS));
+      };
+      span(0, c.gone);
+      span(MAX_CHANGES, c.came);
+      if (this.before.length < this.words.length) this.before = new Uint32Array(this.words.length);
+      this.before.set(this.words);
+      this.rowsBefore = this.rows;
+      this.told = this.shown;
+      this.shown = this.state;
+    }
+    const since = this.since, known = seen === this.told && seen !== this.state;
+    since.state = this.state;
+    since.gone = known ? c.gone : 0;
+    since.came = known ? c.came : 0;
+    return since;
   }
 
   /** The table (`array<MlLight>`); replaced when it grows (see `version`). */
@@ -163,11 +206,13 @@ export class LightTable {
       if (i < first) first = i;
       if (i > last) last = i;
     }
+    if (n !== this.rows || last >= first) this.state++;
     this.rows = n;
     if (last >= first) this.commands.write(this.gpu, first * LIGHT.WORDS * 4, this.words.subarray(first * LIGHT.WORDS, (last + 1) * LIGHT.WORDS));
   }
 
   dispose(): void {
+    this.changes.destroy();
     this.gpu.destroy();
   }
 
