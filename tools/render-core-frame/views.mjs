@@ -69,4 +69,19 @@ export const VIEWS = Object.freeze({
     says: "the camera rises and flies forward: the far ground's shadows stay on the ground that casts them, without gaps or crawling (K38)",
     play: (M, at, s, hold) => hold(M.SceneManager.activeScene.find("Camera"), [0, Math.min(at, 9) * 1.5, Math.min(at, 9) * 3]),
   },
+  "terrain-grass": {
+    project: "terrain3d", o: {}, settle: 5, seconds: 10, stills: [0, 4.9, 9.5],
+    says: "the camera comes down over the swaying grass on the right and stops: each clump's shadow sways with it, whole, without holes or flicker (VP)",
+    play: (M, at, s, hold) => hold(M.SceneManager.activeScene.find("Camera"), [Math.min(at, 5) * 0.5, Math.min(at, 5) * -0.16, Math.min(at, 5) * 0.3]),
+  },
+  "many-lights": {
+    project: "manylights3d", o: { tier: "ManyLights", virtualShadows: true }, settle: 6, seconds: 12, stills: [1.9, 2.1, 5, 11.5],
+    says: "the wall's 48 small lights go out and come back every 2 s, then stay for the last 4 s: their light goes at once, nothing else flashes, and every shadow is as it was (VP)",
+    play: (M, at, s) => {
+      s.lights ??= Array.from({ length: 48 }, (_, i) => M.SceneManager.activeScene.find(`wall-${i + 1}`));
+      const on = at >= 8 || Math.floor(at / 2) % 2 === 0;
+      if (s.on !== on) for (const light of s.lights) light.setActive(on);
+      s.on = on;
+    },
+  },
 });

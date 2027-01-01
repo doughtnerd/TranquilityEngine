@@ -11,7 +11,7 @@ import { installFrameSwitch, installPipelineLog, pipelinesQuiet } from "./page.m
 
 export const QUALITIES = Object.freeze(["off", "low", "medium", "high"]);
 /** The options that change a level, by the tier's field. */
-const FIELDS = { globalIllumination: "gi", tracedReflections: "reflections", manyLights: "manyLights" };
+const FIELDS = { globalIllumination: "gi", tracedReflections: "reflections", manyLights: "manyLights", virtualShadows: "virtualShadows" };
 
 /** The tier fields `o` asks for: `{ globalIllumination: "high" }`. */
 const asked = (o) => Object.fromEntries(Object.entries(FIELDS).filter(([, option]) => (o[option] ?? null) !== null).map(([field, option]) => [field, o[option]]));
