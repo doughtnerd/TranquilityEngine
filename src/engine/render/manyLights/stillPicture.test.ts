@@ -1,7 +1,7 @@
 // ADR 0783 §3, §5 (K107): many lights over a still picture, without a GPU. The passes a frame runs (sampling over the
 // visible lists, the upsample, the temporal filter) are written out here in JavaScript round the KSL functions the
-// kernels compile, in the kernels' order (`patch.testSupport.ts`), on a patch of wall between eight coloured lights with thin posts of another
-// surface in front of it. What the filter keeps must be the sum of the lights: at every pixel, within the noise its
+// kernels compile, in the kernels' order (`patch.testSupport.ts`), on a patch of wall between eight coloured lights with
+// thin posts of another surface in front of it. What the filter keeps must be the sum of the lights: at every pixel, within the noise its
 // samples explain, with no pattern left that comes back in another run; and it must still follow a change.
 // (The WGSL round the temporal filter's functions is run by `native/render/crates/render-shader/tests/many_lights.rs`.)
 import { describe, expect, it } from "vitest";

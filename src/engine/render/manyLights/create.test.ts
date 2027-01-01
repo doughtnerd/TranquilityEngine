@@ -241,6 +241,28 @@ describe("createManyLights", () => {
     expect(p.u(PARAMS.FLAGS) & VIEW_FLAGS.CUT).toBe(0);
     expect([p.f(PARAMS.PREVIOUS_SIZE), p.f(PARAMS.PREVIOUS_SIZE + 1)]).toEqual([1000, 600]);
   });
+  it("tells each view how many lights went and came since its last frame: none when none did, after a cut or as the world's origin moves (K129)", () => {
+    const { gpu, ml } = setup();
+    const a = ml.addView()!, b = ml.addView()!;
+    const frame = (v: typeof a, s: Partial<ManyLightsViewState> = {}) => {
+      ml.setView(v, state(s));
+      ml.encodeView(gpu.encoder(), v, inputs);
+      const p = params(gpu);
+      return [p.u(PARAMS.GONE), p.u(PARAMS.CAME)];
+    };
+    const at = (x: number) => ({ inverseView: [...IDENTITY.slice(0, 12), x, 0, 0, 1] });
+    ml.setLights([light(0), light(2), light(4)], 3);
+    expect([frame(a), frame(b)]).toEqual([[0, 0], [0, 0]]);
+    ml.setLights([light(0), light(5)], 2);
+    expect([frame(a), frame(b), frame(a)]).toEqual([[2, 1], [2, 1], [0, 0]]);
+    ml.setLights([light(0)], 1);
+    expect([frame(a, { cut: true }), frame(b)]).toEqual([[0, 0], [1, 0]]);
+    // The origin moves a whole step of its grid: the camera and every light stand elsewhere, and none changed.
+    ml.setLights([light(-1024)], 1);
+    expect([frame(a, at(-1024)), frame(b, at(-1024))]).toEqual([[0, 0], [0, 0]]);
+    ml.setLights([light(-1022)], 1);
+    expect(frame(a, at(-1023))).toEqual([1, 1]);
+  });
   it("gives a camera with no far plane the grid's default far", () => {
     const { gpu, ml } = setup();
     const v = ml.addView()!;

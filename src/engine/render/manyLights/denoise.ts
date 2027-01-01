@@ -14,6 +14,13 @@
  * demodulated (divided by the environment BRDF's approximation, Karis' "Physically Based Shading on Mobile", 2014,
  * `mlEnvBrdf`), so the clamp isn't fooled by the surface's own specular colour.
  *
+ * **A light that goes or comes** (K129) is taken out of the history, or put into it, before the history is looked at
+ * (`changeAt`): the host knows which did (`lightChanges.ts`), and a light's own terms say what each gave the pixel. So it
+ * is gone in its own frame, and what the other lights gave stays as smooth as it was. Where something may stand between
+ * the two (`mlUnsureShare`) the share of it the pixel had is what fits the frame's neighbourhood best, and the history's
+ * shadow ratio as far as the noise hides that. What is left is worth as many frames as its error is a frame's noise
+ * (`mlRelitLength`): none where every light went.
+ *
  * **The clamp must not move a still picture's history** (K107), or the picture settles off the lights' sum, by the same
  * amount at the same pixels every time. Two things keep it from that:
  * - *The neighbourhood* is 13 pixels of the 5 × 5 around the pixel (every other one, as a chequerboard: neighbours share
@@ -23,7 +30,9 @@
  *   the pixel's own noise explains of their mean. The noise (`mlNoiseStep`) is the running deviation of the frame's
  *   lighting from the history, kept with the history; a frame's neighbourhood alone can't say it, as samples that all
  *   missed one light agree with each other.
- * What lies past that reach is a change of the light: the history is clamped, and shortened by how far it lay outside.
+ * What lies past that reach is a change nobody told of (a shadow's): the history is drawn in and shortened by how far it
+ * lay outside, and past twice the reach it is the neighbourhood's mean (`mlClampHistory`). It goes along the line to that
+ * mean: each of YCoCg's axes by itself would keep the old light's hue at a strength it never had beside the brightness.
  * The 5 × 5, the moments kept over time and the shortening are the talk's (p. 34–35).
  *
  * **Spatial** (`spatial`): where the history is young (under 4 frames) or its 3 × 3 luminance's variance is over a
@@ -38,7 +47,7 @@
  * swapped every frame. Rows are this frame's width (last frame's in `PARAMS.PREVIOUS_SIZE`).
  *
  * **Bindings** (group 0): params, raw, colour history in and out, geometry history in and out, counters, the depth,
- * normal, reflectivity and velocity textures, then the two output textures.
+ * normal, reflectivity and velocity textures, the two output textures, then the lights that went and came.
  *
  * References: Narkowicz and Costa, "MegaLights", SIGGRAPH 2025 Advances, p. 33–39 (ideas only).
  */
@@ -46,6 +55,7 @@ import type { GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
 import { MANY_LIGHTS_TIERS, type ManyLightsLevel } from "../lights/manyLightRules";
 import { shaderSource } from "../shaderSource/shaderSource";
+import { MAX_CHANGES } from "./lightChanges";
 import { manyLightsMathWgsl, SURFACE_WGSL } from "./sampling";
 
 /** The longest history, frames. */
@@ -62,6 +72,11 @@ export const CHANGED_HISTORY = 4;
  * and brings the pattern back (at 3.6, two runs' errors correlate by 0.33 in place of 0.23; at 1.8, by 0.56).
  */
 export const NOISE_REACH = 5.4;
+/**
+ * How unsure the share of a light a pixel had is before anything is seen of it, as a variance: a share anywhere from 0 to
+ * 1 has 0.08, one that is either has 0.25.
+ */
+const SHARE_VARIANCE = 0.2;
 /** Bytes a pixel's colour and geometry history take (each held twice). */
 export const HISTORY_BYTES = 16;
 export const GEOMETRY_BYTES = 8;
@@ -71,6 +86,7 @@ CONST(KF, ML_MAX_HISTORY) = ${MAX_HISTORY.toFixed(1)};
 CONST(KF, ML_MIN_HISTORY) = ${MIN_HISTORY.toFixed(1)};
 CONST(KF, ML_CHANGED_HISTORY) = ${CHANGED_HISTORY.toFixed(1)};
 CONST(KF, ML_NOISE_REACH) = ${NOISE_REACH.toFixed(1)};
+CONST(KF, ML_SHARE_VARIANCE) = ${SHARE_VARIANCE.toFixed(1)};
 CONST(KF, ML_HALF_ROUNDING) = 0.002;
 CONST(KF, ML_FARTHEST) = 65000.0;
 
@@ -87,13 +103,45 @@ FN(KV3, mlClampExtent, KV3 mean, KV3 sigma, KF gamma, KF noise, KF taps) {
   return sigma * gamma + KV3(chance + mean.x * ML_HALF_ROUNDING + 1e-6);
 }
 
-FN(KV3, mlClampHistory, KV3 history, KV3 mean, KV3 extent) {
-  return max(mlFromYCoCg(clamp(mlToYCoCg(history), mean - extent, mean + extent)), KV3(0.0));
+FN(KF, mlClampReach, KV3 history, KV3 mean, KV3 extent) {
+  VAR(KV3, d) = abs(mlToYCoCg(history) - mean) / extent;
+  return max(d.x, max(d.y, d.z));
 }
 
-FN(KF, mlClampDistance, KV3 history, KV3 clamped, KV3 extent) {
-  VAR(KV3, d) = abs(mlToYCoCg(history) - mlToYCoCg(clamped)) / extent;
-  return max(d.x, max(d.y, d.z));
+FN(KF, mlClampDistance, KV3 history, KV3 mean, KV3 extent) {
+  return max(mlClampReach(history, mean, extent) - 1.0, 0.0);
+}
+
+FN(KV3, mlClampHistory, KV3 history, KV3 mean, KV3 extent) {
+  VAR(KF, reach) = mlClampReach(history, mean, extent);
+  if (reach <= 1.0) {
+    return history;
+  }
+  VAR(KF, kept) = max(2.0 - reach, 0.0) / reach;
+  return max(mlFromYCoCg(mean + (mlToYCoCg(history) - mean) * kept), KV3(0.0));
+}
+
+FN(KF, mlUnsureShare, KV3 missing, KV3 unsure, KF usual, KF noise) {
+  VAR(KF, doubt) = noise * noise + 1e-12;
+  return clamp((dot(missing, unsure) + usual * doubt) / (dot(unsure, unsure) + doubt), 0.0, 1.0);
+}
+
+FN(KV3, mlRelight, KV3 history, KV3 sure, KV3 unsure, KF share) {
+  return max(history + sure + unsure * share, KV3(0.0));
+}
+
+FN(KF, mlRelitNoise, KF noise, KV3 sigma, KF before, KF after) {
+  if (after <= before) {
+    return noise * after / max(before, 1e-9);
+  }
+  return max(noise, length(sigma) * (after - before) / after);
+}
+
+FN(KF, mlRelitLength, KF previous, KF noise, KF relit, KV3 sigma, KV3 unsure) {
+  VAR(KF, frame) = max(relit * relit, dot(sigma, sigma)) + 1e-14;
+  VAR(KF, change) = dot(unsure, unsure);
+  VAR(KF, kept) = (noise * noise + 1e-14) / max(previous, 1.0) + ML_SHARE_VARIANCE * change * frame / (change + frame);
+  return clamp(frame / kept, 1.0, max(previous, 1.0));
 }
 
 FN(KF, mlHistoryLength, KF previous, KF confidence, KB valid, KF distance) {
@@ -210,6 +258,7 @@ ${DENOISE_MATH.text("wgsl")}
 @group(0) @binding(10) var velocityTex: texture_2d<f32>;
 @group(0) @binding(11) var diffuseOut: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(12) var specularOut: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(13) var<storage, read> changes: array<MlLight>;
 
 const ML_TAPS = ${taps}u;
 
@@ -266,6 +315,57 @@ fn envOf(s: MlSurface) -> vec3f {
 
 fn worldNormal(n: vec3f) -> vec3f {
   return normalize((params.inverseView * vec4f(n, 0.0)).xyz);
+}
+
+/** What the lights that went and came change of a pixel's light, demodulated as the history is. */
+struct MlChange {
+  /** Of the lights nothing can stand before. */
+  sureDiffuse: vec3f,
+  sureSpecular: vec3f,
+  /** Of those whose light the pixel may have had a share of alone: a shadow, a cookie, an area light's shape. */
+  unsureDiffuse: vec3f,
+  unsureSpecular: vec3f,
+}
+
+fn changeAt(s: MlSurface, env: vec3f) -> MlChange {
+  var c = MlChange(vec3f(0.0), vec3f(0.0), vec3f(0.0), vec3f(0.0));
+  for (var i = 0u; i < params.gone + params.came; i = i + 1u) {
+    let came = i >= params.gone;
+    let light = changes[select(i, i - params.gone + ${MAX_CHANGES}u, came)];
+    if (!mlShadable(light)) {
+      continue;
+    }
+    var d = vec3f(0.0);
+    var sp = vec3f(0.0);
+    let area = light.kind == ML_LIGHT_AREA;
+    if (area) {
+      // (its shape without a surface's table: the share the picture shows of it is found beside this)
+      d = light.color * mlAreaLightTerms(light, s, mat3x3f(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)).x;
+      sp = d;
+    } else {
+      let toLight = mlLightPosition(light) - s.position;
+      if (dot(toLight, toLight) >= light.range * light.range) {
+        continue;
+      }
+      let t = mlLightTerms(light, s);
+      let f = vec3f(mlFresnel(t.z, s.f0.x, s.f90), mlFresnel(t.z, s.f0.y, s.f90), mlFresnel(t.z, s.f0.z, s.f90));
+      // (a light too weak to be sampled here was never in the history: \`importanceOf\`)
+      if (mlImportance(mlLuminance(light.color) * (t.x + t.y * max(f.x, max(f.y, f.z))) * params.exposure, params.threshold) <= 0.0) {
+        continue;
+      }
+      d = light.color * t.x;
+      sp = light.color * f * t.y / env;
+    }
+    let way = select(-1.0, 1.0, came);
+    if (area || light.cookie != ML_NONE || (light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
+      c.unsureDiffuse = c.unsureDiffuse + d * way;
+      c.unsureSpecular = c.unsureSpecular + sp * way;
+    } else {
+      c.sureDiffuse = c.sureDiffuse + d * way;
+      c.sureSpecular = c.sureSpecular + sp * way;
+    }
+  }
+  return c;
 }
 
 @compute @workgroup_size(${WORKGROUP})
@@ -377,6 +477,34 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
     atomicAdd(&counters.historyResets, 1u);
   }
 
+  var heldD = history.extra;
+  var heldS = history.extra;
+  // What the frame's samples may have missed of the lights that came, which no list names yet.
+  var unseenD = 0.0;
+  var unseenS = 0.0;
+  if (valid && params.gone + params.came > 0u) {
+    // The lights that went leave the history, and those that came enter it, before it is looked at.
+    let c = changeAt(s, env);
+    var shareD = history.ratio;
+    var shareS = history.ratio;
+    if (count > 0.0) {
+      shareD = mlUnsureShare(mlFromYCoCg(meanD) - history.diffuse - c.sureDiffuse, c.unsureDiffuse, history.ratio, diffuseNoise);
+      shareS = mlUnsureShare(mlFromYCoCg(meanS) - history.specular - c.sureSpecular, c.unsureSpecular, history.ratio, specularNoise);
+    }
+    let d = mlRelight(history.diffuse, c.sureDiffuse, c.unsureDiffuse, shareD);
+    let sp = mlRelight(history.specular, c.sureSpecular, c.unsureSpecular, shareS);
+    let noiseD = mlRelitNoise(diffuseNoise, sigmaD, mlLuminance(history.diffuse), mlLuminance(d));
+    let noiseS = mlRelitNoise(specularNoise, sigmaS, mlLuminance(history.specular), mlLuminance(sp));
+    heldD = mlRelitLength(heldD, diffuseNoise, noiseD, sigmaD, c.unsureDiffuse);
+    heldS = mlRelitLength(heldS, specularNoise, noiseS, sigmaS, c.unsureSpecular);
+    diffuseNoise = noiseD;
+    specularNoise = noiseS;
+    unseenD = max(mlLuminance(d) - mlLuminance(history.diffuse), 0.0);
+    unseenS = max(mlLuminance(sp) - mlLuminance(history.specular), 0.0);
+    history.diffuse = d;
+    history.specular = sp;
+    history.extra = max(heldD, heldS);
+  }
   var out = current;
   if (current.extra < 0.0) {
     if (valid) {
@@ -386,13 +514,13 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
     }
   } else {
     let gamma = 1.0 + current.extra;
-    let extentD = mlClampExtent(meanD, sigmaD, gamma, diffuseNoise, count);
-    let extentS = mlClampExtent(meanS, sigmaS, gamma, specularNoise, count);
+    let extentD = mlClampExtent(meanD, sigmaD, gamma, diffuseNoise + unseenD, count);
+    let extentS = mlClampExtent(meanS, sigmaS, gamma, specularNoise + unseenS, count);
     let hd = mlClampHistory(history.diffuse, meanD, extentD);
     let hs = mlClampHistory(history.specular, meanS, extentS);
     // Each signal blends by its own change; the length kept is the longer, so a change of one doesn't unsettle the other.
-    let lengthD = mlHistoryLength(history.extra, current.extra, valid, mlClampDistance(history.diffuse, hd, extentD));
-    let lengthS = mlHistoryLength(history.extra, current.extra, valid, mlClampDistance(history.specular, hs, extentS));
+    let lengthD = mlHistoryLength(heldD, current.extra, valid, mlClampDistance(history.diffuse, meanD, extentD));
+    let lengthS = mlHistoryLength(heldS, current.extra, valid, mlClampDistance(history.specular, meanS, extentS));
     let alphaD = 1.0 / lengthD;
     let alphaS = 1.0 / lengthS;
     diffuseNoise = mlNoiseStep(diffuseNoise, sigmaD, hd, current.diffuse, alphaD);
@@ -491,6 +619,7 @@ export function denoiseKernel(quality: ManyLightsLevel): GpuKernelSpec {
       { binding: 10, kind: "texture" },
       { binding: 11, kind: "writeTexture" },
       { binding: 12, kind: "writeTexture" },
+      { binding: 13, kind: "read" },
     ],
     workgroup: WORKGROUP,
   };
@@ -501,6 +630,8 @@ export interface DenoiseInputs {
   params: GpuBuffer;
   raw: GpuBuffer;
   counters: GpuBuffer;
+  /** The lights that went and came (`LightTable.changes`; how many: `PARAMS.GONE`, `PARAMS.CAME`). */
+  changes: GpuBuffer;
   depth: unknown;
   normals: unknown;
   reflectivity: unknown;
@@ -544,6 +675,7 @@ export class Denoise {
       { binding: 10, view: b.velocity },
       { binding: 11, view: b.diffuse },
       { binding: 12, view: b.specular },
+      { binding: 13, buffer: b.changes },
     ];
   });
 

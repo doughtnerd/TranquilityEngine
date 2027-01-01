@@ -26,12 +26,18 @@ const sampleWeight = sampling.fn("mlSampleWeight") as F as Num;
 const noiseIndex = noise.fn("mlNoiseIndex") as F as Num;
 const noiseNumber = noise.fn("mlNoiseNumber") as F as Num;
 const cellsOf = upsample.fn("mlUpsampleCells") as F as Vec;
+const shadowRatio = upsample.fn("mlShadowRatio") as F as Num;
 const pickCell = upsample.fn("mlUpsamplePick") as F as Num;
 const toY = filter.fn("mlToYCoCg") as F as Vec;
+const fromY = filter.fn("mlFromYCoCg") as F as Vec;
 const clampExtent = filter.fn("mlClampExtent") as F as Vec;
 const clampHistory = filter.fn("mlClampHistory") as F as Vec;
 const clampDistance = filter.fn("mlClampDistance") as F as Num;
 const historyLength = filter.fn("mlHistoryLength") as F as Num;
+const unsureShare = filter.fn("mlUnsureShare") as F as Num;
+const relight = filter.fn("mlRelight") as F as Vec;
+const relitNoise = filter.fn("mlRelitNoise") as F as Num;
+const relitLength = filter.fn("mlRelitLength") as F as Num;
 const noiseStep = filter.fn("mlNoiseStep") as F as Num;
 
 /** The patch's pixels across and down: whole list tiles. */
@@ -49,8 +55,8 @@ export interface Patch {
   readonly light: readonly (readonly (readonly number[])[])[];
   /** Whether column `x` shows the surface in front of the other. */
   readonly post: (x: number) => boolean;
-  /** The share of light `light` that reaches pixel `pixel` (1 without). */
-  readonly visible?: (pixel: number, light: number) => number;
+  /** The share of light `light` that reaches pixel `pixel` in frame `frame`; without, no light casts a shadow. */
+  readonly visible?: (pixel: number, light: number, frame: number) => number;
 }
 
 /** A frame's picture: each pixel's light as its samples give it (confidence under 0: none), and as the filter keeps it. */
@@ -69,7 +75,7 @@ export function playPatch(patch: Patch, tier: ManyLightsTier, first: number, fra
   const sw = W / 2, sh = H / 2, n = tier.samples, ranks = blueNoiseRanks();
   const picks = new Int32Array(sw * sh * n).fill(-1), weight = new Float64Array(sw * sh * n), listed = new Uint8Array(sw * sh * n);
   const weights = patch.light.map((at) => at.map((c) => importance(luminance(c), THRESHOLD)));
-  const history = Array.from({ length: PIXELS }, () => ({ color: [0, 0, 0], length: 0, noise: 0 }));
+  const history = Array.from({ length: PIXELS }, () => ({ color: [0, 0, 0], length: 0, noise: 0, ratio: 1 }));
   const same = (a: number, b: number): boolean => patch.post(a) === patch.post(b);
   for (let f = 0; f < frames; f++) {
     const frame = first + f, rows = on(f);
@@ -102,6 +108,8 @@ export function playPatch(patch: Patch, tier: ManyLightsTier, first: number, fra
         listed[at] = fromList ? 1 : 0;
       }
     }
+    // What the host says of the lights that went, and of those that came since the frame before (`lightChanges.ts`).
+    const before = f > 0 ? on(f - 1) : rows, gone = before.filter((l) => !rows.includes(l)), came = rows.filter((l) => !before.includes(l));
     // The upsample and the lights' terms at the pixel (`shade.ts`).
     const sampled = history.map((_, i) => {
       const x = i % W, [bx, by, fx, fy] = cellsOf([x, Math.floor(i / W)]) as [number, number, number, number];
@@ -114,23 +122,25 @@ export function playPatch(patch: Patch, tier: ManyLightsTier, first: number, fra
         return same(ox, x) ? (c & 1 ? fx : 1 - fx) * (c >> 1 ? fy : 1 - fy) : 0;
       });
       const c = pickCell(agree, hash(x, Math.floor(i / W), 9, frame));
-      if (c < 0) return { color: [0, 0, 0], confidence: -1 };
+      if (c < 0) return { color: [0, 0, 0], confidence: -1, ratio: 1 };
       const color = [0, 0, 0];
-      let picked = 0, sure = 0;
+      let picked = 0, sure = 0, lit = 0, all = 0;
       for (let k = 0; k < n; k++) {
         const at = (k * sh + by + (c >> 1)) * sw + bx + (c & 1);
         if (picks[at]! < 0) continue;
         picked++;
         sure += listed[at]!;
-        const light = rows[picks[at]!]!, seen = patch.visible ? patch.visible(origins[c]!, light) : 1;
+        const light = rows[picks[at]!]!, seen = patch.visible ? patch.visible(origins[c]!, light, f) : 1;
+        const lum = luminance(patch.light[i]![light]!) * weight[at]!;
+        all += lum;
+        lit += lum * seen;
         for (let j = 0; j < 3; j++) color[j]! += patch.light[i]![light]![j]! * weight[at]! * seen;
       }
-      return { color, confidence: picked > 0 ? sure / picked : 1 };
+      return { color, confidence: picked > 0 ? sure / picked : 1, ratio: shadowRatio(lit, all) };
     });
     // The temporal filter (`denoise.ts`, `temporal`): the picture stands still, so a pixel's history is its own.
     history.forEach((h, i) => {
       const now = sampled[i]!, x = i % W, y = Math.floor(i / W);
-      if (now.confidence < 0) return;
       const mean = [0, 0, 0], square = [0, 0, 0];
       let taps = 0;
       for (let dy = -2; dy <= 2; dy++) for (let dx = (dy & 1) - 2; dx <= 2; dx += 2) {
@@ -139,10 +149,27 @@ export function playPatch(patch: Patch, tier: ManyLightsTier, first: number, fra
         toY(sampled[q]!.color as number[]).forEach((v, j) => ((mean[j]! += v), (square[j]! += v * v)));
         taps++;
       }
-      const middle = mean.map((v) => v / taps), sigma = square.map((v, j) => Math.sqrt(Math.max(v / taps - middle[j]! ** 2, 0)));
-      const extent = clampExtent(middle, sigma, 1 + now.confidence, h.noise, taps), clamped = clampHistory(h.color, middle, extent);
-      h.length = historyLength(h.length, now.confidence, f > 0, clampDistance(h.color, clamped, extent));
+      const middle = mean.map((v) => v / Math.max(taps, 1)), sigma = square.map((v, j) => Math.sqrt(Math.max(v / Math.max(taps, 1) - middle[j]! ** 2, 0)));
+      let unseen = 0;
+      if (f > 0 && gone.length + came.length > 0) {
+        const sure = [0, 0, 0], unsure = [0, 0, 0];
+        for (const [lights, way] of [[gone, -1], [came, 1]] as const) for (const l of lights) {
+          const into = patch.visible ? unsure : sure;
+          patch.light[i]![l]!.forEach((v, j) => (into[j]! += v * way));
+        }
+        const expected = fromY(middle);
+        const share = taps === 0 ? h.ratio : unsureShare(expected.map((v, j) => v - h.color[j]! - sure[j]!), unsure, h.ratio, h.noise);
+        const relit = relight(h.color, sure, unsure, share), noise = relitNoise(h.noise, sigma, luminance(h.color), luminance(relit));
+        h.length = relitLength(h.length, h.noise, noise, sigma, unsure);
+        h.noise = noise;
+        unseen = Math.max(luminance(relit) - luminance(h.color), 0);
+        h.color = relit;
+      }
+      if (now.confidence < 0) return;
+      const extent = clampExtent(middle, sigma, 1 + now.confidence, h.noise + unseen, taps), clamped = clampHistory(h.color, middle, extent);
+      h.length = historyLength(h.length, now.confidence, f > 0, clampDistance(h.color, middle, extent));
       h.noise = noiseStep(h.noise, sigma, clamped, now.color, 1 / h.length);
+      h.ratio += (now.ratio - h.ratio) / h.length;
       h.color = clamped.map((v, j) => v + (now.color[j]! - v) / h.length);
     });
     see({ frame: f, sampled, kept: history });

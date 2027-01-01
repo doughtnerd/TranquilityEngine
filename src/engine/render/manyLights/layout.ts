@@ -146,6 +146,8 @@ export const MAX_LIGHTS = SAMPLE_PACKED.INDEX_MASK;
  *   the lists and last frame's samples were written (wave 2).
  * - `ORIGIN` (vec2i): where the viewport's first pixel is in the geometry pass's textures (depth, normal, reflectivity,
  *   velocity); every other texture and buffer here is the view's own and starts at 0.
+ * - `GONE`, `CAME` (u32): how many lights went and came since the view's last frame, in the table's changes
+ *   (`lightChanges.ts`), which the temporal filter takes out of its history and puts into it; 0 after a cut.
  *
  * **Which way the rows run.** `PROJECT_Y` is negative for a target whose first row is the picture's top (the render
  * core's), positive for one whose first row is its bottom (Babylon's); `PREVIOUS_CLIP`'s y is then the row's too.
@@ -184,6 +186,8 @@ export const PARAMS = {
   SAMPLE_HEIGHT: 77,
   PREVIOUS_SIZE: 78,
   ORIGIN: 80,
+  GONE: 82,
+  CAME: 83,
 } as const;
 /** `PARAMS.FLAGS` bits: the history was cut (no reprojection: lists empty, unlisted share 50 %); the depth chain is valid. */
 export const VIEW_FLAGS = { CUT: 1, DEPTH_SKIP: 2 } as const;
@@ -292,6 +296,8 @@ export const RECORDS: readonly GpuRecord[] = [
       u32("sampleHeight", PARAMS.SAMPLE_HEIGHT),
       { name: "previousSize", word: PARAMS.PREVIOUS_SIZE, type: "vec2f" },
       { name: "origin", word: PARAMS.ORIGIN, type: "vec2i" },
+      u32("gone", PARAMS.GONE),
+      u32("came", PARAMS.CAME),
     ],
   },
   {

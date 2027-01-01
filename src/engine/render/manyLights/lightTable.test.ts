@@ -155,3 +155,68 @@ describe("uploads", () => {
     expect(gpu.buffers.at(-1)).toMatchObject({ size: 16 * LIGHT.WORDS * 4, label: "many lights table" });
   });
 });
+
+describe("the lights that went and came (K129)", () => {
+  const at = (x: number, over: Partial<ManyLightDescription> = {}) => light({ position: [x, 0, 0], ...over });
+  const four = [at(0), at(1), at(2), at(3)];
+  /** A table that held `was` when a view was lit, then `now`; the x of the rows told. */
+  function told(was: ManyLightDescription[], now: ManyLightDescription[]): { gone: number[]; came: number[] } {
+    const gpu = fakeGpu();
+    const table = new LightTable(gpu.device, gpu.commands);
+    table.set(was, was.length);
+    const seen = table.changesSince(-1).state;
+    table.set(now, now.length);
+    gpu.commands.writes.length = 0;
+    const { gone, came } = table.changesSince(seen);
+    const spans = gpu.commands.writes.map((w) => new Float32Array(new Uint32Array(w.words).buffer));
+    const places = (span: Float32Array | undefined, count: number) => Array.from({ length: count }, (_, i) => span![i * LIGHT.WORDS]!).sort((a, b) => a - b);
+    return { gone: places(spans[0], gone), came: places(gone > 0 ? spans[1] : spans[0], came) };
+  }
+
+  it("are told wherever they stood, though the rows after them moved", () => {
+    expect(told(four, [four[0]!, four[2]!])).toEqual({ gone: [1, 3], came: [] });
+    expect(told([four[1]!], four)).toEqual({ gone: [], came: [0, 2, 3] });
+    expect(told(four, [])).toEqual({ gone: [0, 1, 2, 3], came: [] });
+    expect(told(four, [four[3]!, four[1]!, four[0]!, four[2]!])).toEqual({ gone: [], came: [] });
+  });
+  it("are both where a light changed, and one of two alike where one went", () => {
+    expect(told(four, [four[0]!, at(1, { color: [1, 1, 1] }), at(7), four[3]!])).toEqual({ gone: [1, 2], came: [1, 7] });
+    expect(told([at(5), at(5), at(6)], [at(5), at(6)])).toEqual({ gone: [5], came: [] });
+  });
+  it("leave out a light whose map's row or fog share alone changed", () => {
+    expect(told(four, [at(0, { virtualMap: 3 }), at(1, { fogShare: 0.5 }), four[2]!, four[3]!])).toEqual({ gone: [], came: [] });
+  });
+  it("are told to every view lit before and now, once, and to none that missed a state", () => {
+    const gpu = fakeGpu();
+    const table = new LightTable(gpu.device, gpu.commands);
+    table.set(four, 4);
+    const first = table.changesSince(-1);
+    expect([first.gone, first.came]).toEqual([0, 0]);
+    const seen = first.state;
+    table.set(four, 3);
+    for (let view = 0; view < 2; view++) expect(table.changesSince(seen)).toMatchObject({ gone: 1, came: 0 });
+    const next = table.changesSince(seen).state;
+    expect(table.changesSince(next)).toMatchObject({ gone: 0, came: 0 });
+    table.set(four, 2);
+    expect(table.changesSince(next)).toMatchObject({ gone: 1, came: 0 });
+    expect(table.changesSince(seen)).toMatchObject({ gone: 0, came: 0 });
+  });
+  it("write and make nothing while the lights stay, and have room for 256 that went and 256 that came", () => {
+    const gpu = fakeGpu();
+    const table = new LightTable(gpu.device, gpu.commands, 512);
+    const many = Array.from({ length: 400 }, (_, i) => at(i)), others = many.map((_, i) => at(1000 + i));
+    table.set(many, 400);
+    let seen = table.changesSince(-1).state;
+    table.set(others, 400);
+    const all = table.changesSince(seen);
+    expect([all.gone, all.came]).toEqual([256, 256]);
+    seen = all.state;
+    gpu.commands.writes.length = gpu.made.length = 0;
+    for (let f = 0; f < 3; f++) {
+      table.set(others, 400);
+      seen = table.changesSince(seen).state;
+    }
+    expect(gpu.commands.writes).toEqual([]);
+    expect(gpu.made).toEqual([]);
+  });
+});
