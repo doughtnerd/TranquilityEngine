@@ -876,10 +876,11 @@ fn a_registered_shaders_decal_draws_with_its_own_pipeline_block_and_textures() {
     assert_ne!(view(6), view(4));
     assert_eq!(world.bound(&frame, 0, 0), None, "nothing of the built-in decal's material");
 
-    // the view's time and its target's size, which the shader reads
-    world.scene.host.core.frame.settings.time = 0.0;
+    // the frame's time and the target's size, which the shader reads of its view
+    world.scene.host.settings.time = 2.5;
+    let frame = world.frame();
     let words = world.upload(&frame, "decals.views");
-    assert_eq!([f32::from_bits(words[50]), f32::from_bits(words[51])], [640.0, 360.0]);
+    assert_eq!([49, 50, 51].map(|at| f32::from_bits(words[at])), [2.5, 640.0, 360.0]);
 }
 
 #[test]

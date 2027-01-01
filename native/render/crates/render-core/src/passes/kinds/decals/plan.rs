@@ -251,7 +251,7 @@ impl Plan {
             self.views.push(Seen {
                 set,
                 rect: if set == 0 { rect } else { [0, 0, target[0], target[1]] },
-                record: record::view(&clip[v], &matrix[v], &projection[v], frame.settings.time, target),
+                record: record::view(&clip[v], &matrix[v], &projection[v], frame.settings.time as f32, target),
                 first,
                 count: self.draws.len() as u32 - first,
             });
