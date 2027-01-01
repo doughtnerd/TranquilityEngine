@@ -1584,6 +1584,38 @@ fn giWriteVolume(k: u32, texel: vec3u, value: vec4f) {
     default: { textureStore(volume3, texel, value); }
   }
 }
+fn giProbeStands(slot: u32) -> bool {
+  let state = probeData[slot * GI_PROBE_WORDS + GI_PROBE_STATE + 3u];
+  return (state & GI_PROBE_VALID) != 0u && (state & GI_PROBE_INVALID) == 0u;
+}
+fn giVolumeSh(k: u32, b: vec3i) -> array<vec4f, 3> {
+  let c = params.probeClipmaps[k];
+  let own = giProbeSlot(k, c.originProbe + b);
+  if (giProbeStands(own)) {
+    return array<vec4f, 3>(giProbeSh(own, 0u), giProbeSh(own, 1u), giProbeSh(own, 2u));
+  }
+  var sum = array<vec4f, 3>();
+  var count = 0.0;
+  let lo = max(b - vec3i(1), vec3i(0));
+  let hi = min(b + vec3i(1), vec3i(c.grid) - vec3i(1));
+  for (var z = lo.z; z <= hi.z; z++) {
+    for (var y = lo.y; y <= hi.y; y++) {
+      for (var x = lo.x; x <= hi.x; x++) {
+        let slot = giProbeSlot(k, c.originProbe + vec3i(x, y, z));
+        if (giProbeStands(slot)) {
+          for (var ch = 0u; ch < 3u; ch++) {
+            sum[ch] += giProbeSh(slot, ch);
+          }
+          count += 1.0;
+        }
+      }
+    }
+  }
+  for (var ch = 0u; ch < 3u; ch++) {
+    sum[ch] /= max(count, 1.0);
+  }
+  return sum;
+}
 @compute @workgroup_size(64)
 fn probePublish(@builtin(global_invocation_id) gid: vec3u) {
   let id = vec3u(gid.y * 4194240u + gid.x, 0u, 0u);
@@ -1594,16 +1626,10 @@ fn probePublish(@builtin(global_invocation_id) gid: vec3u) {
   let c = params.probeClipmaps[k];
   let i = id.x % params.probesPerClipmap;
   let b = vec3u(i % c.grid.x, (i / c.grid.x) % c.grid.y, i / (c.grid.x * c.grid.y));
-  let slot = giProbeSlot(k, c.originProbe + vec3i(b));
-  let state = probeData[slot * GI_PROBE_WORDS + GI_PROBE_STATE + 3u];
-  let valid = (state & GI_PROBE_VALID) != 0u && (state & GI_PROBE_INVALID) == 0u;
-  for (var ch = 0u; ch < 3u; ch++) {
-    var value = vec4f(0.0);
-    if (valid) {
-      value = giProbeSh(slot, ch);
-    }
-    giWriteVolume(k, vec3u(ch * c.grid.x + b.x, b.y, b.z), value);
-  }
+  let light = giVolumeSh(k, vec3i(b));
+  giWriteVolume(k, b, light[0]);
+  giWriteVolume(k, vec3u(c.grid.x + b.x, b.y, b.z), light[1]);
+  giWriteVolume(k, vec3u(2u * c.grid.x + b.x, b.y, b.z), light[2]);
 }
 struct ColorLevel {
   size: vec2u,

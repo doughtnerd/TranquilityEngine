@@ -30,6 +30,21 @@ pub enum Step {
     ReflectionBilateral,
 }
 
+impl Step {
+    pub const ALL: [Step; STEPS] = [
+        Step::Place,
+        Step::Adaptive,
+        Step::Trace,
+        Step::Filter,
+        Step::Integrate,
+        Step::Reflect,
+        Step::Resolve,
+        Step::History,
+        Step::Bilateral,
+        Step::ReflectionBilateral,
+    ];
+}
+
 /// How many kernels a view has.
 pub const STEPS: usize = Step::ReflectionBilateral as usize + 1;
 

@@ -183,9 +183,21 @@ impl World {
         &self.schedule[..self.scheduled]
     }
 
-    /// Clipmap `k`'s first probe in metres, and the way between two.
-    pub fn probes(&self, k: usize) -> ([f32; 3], f32) {
-        (self.origins[k].map(|o| ((f64::from(o) + 0.5) * f64::from(self.spacing[k])) as f32), self.spacing[k])
+    /// Where a frame seen from `eye` has clipmap `k`'s first probe, in metres, and the way between two.
+    pub fn probes_about(&self, k: usize, eye: [f64; 3]) -> ([f32; 3], f32) {
+        let spacing = f64::from(self.spacing[k]);
+        (self.origin_about(k, eye).map(|o| ((f64::from(o) + 0.5) * spacing) as f32), self.spacing[k])
+    }
+
+    /// Whether every probe has been traced since it came in.
+    pub fn settled(&self) -> bool {
+        self.placed && self.entered_count == 0
+    }
+
+    /// Clipmap `k`'s first probe round `eye`, in probes from the space's origin.
+    fn origin_about(&self, k: usize, eye: [f64; 3]) -> [i32; 3] {
+        let spacing = f64::from(self.spacing[k]);
+        core::array::from_fn(|a| libm::floor(eye[a] / spacing - f64::from(self.sizes.probe_grid[a]) / 2.0) as i32)
     }
 
     fn total(&self) -> usize {
@@ -267,10 +279,10 @@ impl World {
         let everything = cut || !self.placed;
         for k in 0..CLIPMAPS {
             let spacing = f64::from(self.spacing[k]);
+            let origins = self.origin_about(k, eye);
             let mut moved = false;
             for a in 0..3 {
-                let cells = self.sizes.probe_grid[a];
-                let origin = libm::floor(eye[a] / spacing - f64::from(cells) / 2.0) as i32;
+                let (cells, origin) = (self.sizes.probe_grid[a], origins[a]);
                 let old = self.origins[k][a];
                 if self.placed && origin != old {
                     moved = true;

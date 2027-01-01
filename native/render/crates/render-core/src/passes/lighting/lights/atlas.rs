@@ -261,7 +261,8 @@ impl LightAtlas {
         self.idle = None;
     }
 
-    fn size(&self) -> [u32; 2] {
+    /// The texture's sides, texels.
+    pub(super) fn size(&self) -> [u32; 2] {
         [self.side.max(LEAST_WIDTH), self.side + PROFILES as u32]
     }
 

@@ -21,7 +21,7 @@ use render_device::{BindGroupLayoutId, ComputePipelineDesc, RenderPipelineDesc, 
 
 use super::kinds::Kinds;
 use super::material_shape::Shapes;
-use super::{colour, fog, froxels, gbuffer, local_shadows, many_lights, present, shadows, sky, tonemap};
+use super::{colour, fog, froxels, gbuffer, global_illumination, local_shadows, many_lights, present, shadows, sky, tonemap};
 use crate::gpu::Label;
 use crate::pipeline::keys::{self, Pass};
 use crate::pipeline::PipelineSource;
@@ -41,6 +41,7 @@ pub struct CorePipelines<'a, K: Kinds = super::kinds::BuiltIn> {
     pub(super) lighting: BindGroupLayoutId,
     pub(super) gbuffer: &'a gbuffer::GbufferState,
     pub(super) many_lights: &'a many_lights::ManyLights,
+    pub(super) global_illumination: &'a global_illumination::GlobalIllumination,
     pub(super) froxels: &'a froxels::FroxelsState,
     pub(super) colour: &'a colour::ColourState,
     pub(super) fog: &'a fog::FogState,
@@ -67,6 +68,7 @@ impl<K: Kinds> PipelineSource for CorePipelines<'_, K> {
             Some(Pass::Gbuffer) => self.gbuffer.module_key_with(key, kinds),
             Some(Pass::Colour) => self.colour.module_key_with(key, kinds),
             Some(Pass::ManyLights) => self.many_lights.module_key(key),
+            Some(Pass::GlobalIllumination) => self.global_illumination.module_key(key),
             Some(Pass::VolumetricFog) => self.froxels.module_key(key),
             // (one module)
             Some(Pass::Fog) => 0,
@@ -87,6 +89,7 @@ impl<K: Kinds> PipelineSource for CorePipelines<'_, K> {
             Some(Pass::Gbuffer) => self.gbuffer.module_text_with(key, text, kinds),
             Some(Pass::Colour) => self.colour.module_text_with(key, text, kinds),
             Some(Pass::ManyLights) => self.many_lights.module_text(key, text),
+            Some(Pass::GlobalIllumination) => self.global_illumination.module_text(key, text),
             Some(Pass::VolumetricFog) => self.froxels.module_text(key, text),
             Some(Pass::Fog) => self.fog.module_text(key, text),
             Some(Pass::Sky | Pass::Clouds) => self.sky.module_text(key, text),
@@ -104,6 +107,7 @@ impl<K: Kinds> PipelineSource for CorePipelines<'_, K> {
             Some(Pass::Gbuffer) => self.gbuffer.label_of(key),
             Some(Pass::Colour) => self.colour.label_of(key),
             Some(Pass::ManyLights) => self.many_lights.label(key),
+            Some(Pass::GlobalIllumination) => self.global_illumination.label(key),
             Some(Pass::VolumetricFog) => self.froxels.label(key),
             Some(Pass::Fog) => self.fog.label(),
             Some(Pass::Sky | Pass::Clouds) => self.sky.label(key),
@@ -134,6 +138,7 @@ impl<K: Kinds> PipelineSource for CorePipelines<'_, K> {
             Some(Pass::Fog) => self.fog.describe(shader, self.lighting, make),
             Some(Pass::Sky) => self.sky.describe(key, shader, self.lighting, make),
             Some(Pass::ManyLights) => self.many_lights.describe(key, shader, make),
+            Some(Pass::GlobalIllumination) => self.global_illumination.describe(key, shader, make),
             Some(Pass::Tonemap) => self.tonemap.describe(key, shader, make),
             Some(Pass::Present) => self.present.describe(key, shader, make),
             // (kernels alone, and the cascades' own pipelines)
@@ -147,6 +152,7 @@ impl<K: Kinds> PipelineSource for CorePipelines<'_, K> {
             Some(Pass::Shadows | Pass::LocalShadows | Pass::Gbuffer | Pass::Colour | Pass::Fog | Pass::Sky) => false,
             Some(Pass::VolumetricFog | Pass::Clouds) => true,
             Some(Pass::ManyLights) => self.many_lights.is_compute(key),
+            Some(Pass::GlobalIllumination) => self.global_illumination.is_compute(key),
             Some(Pass::Tonemap) => self.tonemap.is_compute(key),
             Some(Pass::Present) => self.present.is_compute(key),
             Some(Pass::Cascades) => false,
@@ -164,6 +170,7 @@ impl<K: Kinds> PipelineSource for CorePipelines<'_, K> {
             Some(Pass::Shadows | Pass::LocalShadows | Pass::Gbuffer | Pass::Colour | Pass::Fog | Pass::Sky) => None,
             Some(Pass::Clouds) => self.sky.describe_compute(key, shader, make),
             Some(Pass::ManyLights) => self.many_lights.describe_compute(key, shader, make),
+            Some(Pass::GlobalIllumination) => self.global_illumination.describe_compute(key, shader, make),
             Some(Pass::VolumetricFog) => self.froxels.describe_compute(key, shader, self.lighting, make),
             Some(Pass::Tonemap) => self.tonemap.describe_compute(key, shader, make),
             Some(Pass::Present) => self.present.describe_compute(key, shader, make),

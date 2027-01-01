@@ -55,7 +55,7 @@ pub mod trace;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use render_abi::tables::pass_name;
+use render_abi::tables::{pass_name, tier_flags};
 use render_abi::{FieldInstance, GlobalIllumination, Mesh, MeshField, View};
 use render_device::{
     buffer_usage, texture_usage, ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId, TextureDimension,
@@ -164,8 +164,12 @@ pub struct Rules {
 }
 
 impl Rules {
-    /// The frame's, when it has a field.
+    /// The frame's, when it has a field: its tier says the sizes, and one of the field's two readers, global
+    /// illumination and the many lights, runs.
     pub fn of(frame: &FrameContext) -> Option<Rules> {
+        if frame.settings.tier_flags & (tier_flags::GLOBAL_ILLUMINATION | tier_flags::MANY_LIGHTS) == 0 {
+            return None;
+        }
         let gi = frame.records.one::<GlobalIllumination>()?;
         let size = u32::from(gi.field_size);
         let page = u64::from(atlas::PAGE_SIZE).pow(3);
@@ -215,6 +219,10 @@ pub struct Merge {
     pub bricks: u32,
     /// Each clipmap's corner once it ran, in its voxels from the render origin.
     pub corners: [[i32; 3]; CLIPMAPS],
+    /// How many merges ran once it did ([`DistanceField::merges`]).
+    pub ran: u32,
+    /// No brick is left that holds nothing of the World.
+    pub whole: bool,
 }
 
 /// The kind.
@@ -316,19 +324,23 @@ impl DistanceField {
         self.rules.is_some() && quiet && (0..CLIPMAPS).all(whole)
     }
 
-    /// What this frame's merge does, from the field's `setup` on; none where the frame has no field that merges.
+    /// What this frame's merge does, from the field's `setup` on; none where the frame has no field, or one of which
+    /// nothing stands yet.
     pub fn merge(&self) -> Option<Merge> {
-        let placed = self.schedule.clipmaps().iter().all(|clipmap| clipmap.placed);
-        (self.rules.is_some() && placed && !self.heights.restoring()).then(|| Merge {
-            bricks: if self.planned { self.schedule.bricks().len() as u32 } else { 0 },
-            corners: self.schedule.clipmaps().map(|clipmap| clipmap.origin),
+        self.rules?;
+        let merges = self.planned && !self.heights.restoring();
+        let clipmaps = if merges { self.schedule.clipmaps() } else { &self.shown };
+        clipmaps.iter().all(|clipmap| clipmap.placed).then(|| Merge {
+            bricks: if merges { self.schedule.bricks().len() as u32 } else { 0 },
+            corners: clipmaps.map(|clipmap| clipmap.origin),
+            ran: self.merges.wrapping_add(u32::from(merges)),
+            whole: clipmaps.iter().all(|clipmap| clipmap.is_whole(self.schedule.budget().size as i32)),
         })
     }
 
-    /// How many merges ran, and whether the frame's is among them: the field is then what [`Self::merge`] said, once
-    /// its passes are performed.
-    pub fn merged(&self) -> (u32, bool) {
-        (self.merges, self.rules.is_some() && !self.planned)
+    /// How many merges ran, of whatever field: [`Merge::ran`] once the frame's did.
+    pub fn merges(&self) -> u32 {
+        self.merges
     }
 
     /// Merges every brick again from the next frame on, as on a cut: for one that keeps something for each brick and

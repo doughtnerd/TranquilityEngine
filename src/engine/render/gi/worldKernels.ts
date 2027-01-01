@@ -913,6 +913,43 @@ fn giWriteVolume(k: u32, texel: vec3u, value: vec4f) {
   }
 }
 
+fn giProbeStands(slot: u32) -> bool {
+  let state = probeData[slot * GI_PROBE_WORDS + GI_PROBE_STATE + ${WORLD_PROBE.FLAGS}u];
+  return (state & GI_PROBE_VALID) != 0u && (state & GI_PROBE_INVALID) == 0u;
+}
+
+/** What a surface's blend of eight probes finds at probe b of clipmap k (counted from its first): the probe's own light,
+ *  and for one in a wall, or not traced yet, the mean of the probes round it (0687's fillInvalidProbes), so that a wall
+ *  is not darkened by the probes inside it. Any cell with one probe that stands has eight of them so. */
+fn giVolumeSh(k: u32, b: vec3i) -> array<vec4f, 3> {
+  let c = params.probeClipmaps[k];
+  let own = giProbeSlot(k, c.originProbe + b);
+  if (giProbeStands(own)) {
+    return array<vec4f, 3>(giProbeSh(own, 0u), giProbeSh(own, 1u), giProbeSh(own, 2u));
+  }
+  var sum = array<vec4f, 3>();
+  var count = 0.0;
+  let lo = max(b - vec3i(1), vec3i(0));
+  let hi = min(b + vec3i(1), vec3i(c.grid) - vec3i(1));
+  for (var z = lo.z; z <= hi.z; z++) {
+    for (var y = lo.y; y <= hi.y; y++) {
+      for (var x = lo.x; x <= hi.x; x++) {
+        let slot = giProbeSlot(k, c.originProbe + vec3i(x, y, z));
+        if (giProbeStands(slot)) {
+          for (var ch = 0u; ch < 3u; ch++) {
+            sum[ch] += giProbeSh(slot, ch);
+          }
+          count += 1.0;
+        }
+      }
+    }
+  }
+  for (var ch = 0u; ch < 3u; ch++) {
+    sum[ch] /= max(count, 1.0);
+  }
+  return sum;
+}
+
 @compute @workgroup_size(${GI_WORKGROUP})
 fn probePublish(@builtin(global_invocation_id) gid: vec3u) {
   let id = vec3u(gid.y * ${GI_DISPATCH_X * GI_WORKGROUP}u + gid.x, 0u, 0u);
@@ -924,16 +961,10 @@ fn probePublish(@builtin(global_invocation_id) gid: vec3u) {
   let i = id.x % params.probesPerClipmap;
   // Box order: probe (x, y, z) counted from the clipmap's first probe.
   let b = vec3u(i % c.grid.x, (i / c.grid.x) % c.grid.y, i / (c.grid.x * c.grid.y));
-  let slot = giProbeSlot(k, c.originProbe + vec3i(b));
-  let state = probeData[slot * GI_PROBE_WORDS + GI_PROBE_STATE + ${WORLD_PROBE.FLAGS}u];
-  let valid = (state & GI_PROBE_VALID) != 0u && (state & GI_PROBE_INVALID) == 0u;
-  for (var ch = 0u; ch < 3u; ch++) {
-    var value = vec4f(0.0);
-    if (valid) {
-      value = giProbeSh(slot, ch);
-    }
-    giWriteVolume(k, vec3u(ch * c.grid.x + b.x, b.y, b.z), value);
-  }
+  let light = giVolumeSh(k, vec3i(b));
+  giWriteVolume(k, b, light[0]);
+  giWriteVolume(k, vec3u(c.grid.x + b.x, b.y, b.z), light[1]);
+  giWriteVolume(k, vec3u(2u * c.grid.x + b.x, b.y, b.z), light[2]);
 }
 `;
 

@@ -552,6 +552,11 @@ impl Lights {
         }
     }
 
+    /// The sides in texels of the texture its cookies' pictures are in (`graph::names::LIGHT_ATLAS`).
+    pub(super) fn atlas_size(&self) -> [u32; 2] {
+        self.atlas.size()
+    }
+
     /// Gives `each` the lights the World is lit by, whatever view sees them: the suns as a view has them, the main one
     /// first (Babylon's default rig's where no light is on), then the local lights in the order of their records.
     pub(super) fn each_world_light(&self, frame: &FrameContext, mut each: impl FnMut(&WorldLight)) {

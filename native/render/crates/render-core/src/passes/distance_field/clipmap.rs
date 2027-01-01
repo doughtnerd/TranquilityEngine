@@ -36,6 +36,11 @@ impl Clipmap {
         (0..3).any(|a| self.valid_min[a] >= self.valid_max[a])
     }
 
+    /// Whether the valid box is all of its `size` voxels a side.
+    pub(super) fn is_whole(&self, size: i32) -> bool {
+        (0..3).all(|a| self.valid_min[a] == self.origin[a] && self.valid_max[a] == self.origin[a] + size)
+    }
+
     /// Moves it to `origin`: the valid box shrinks to its overlap with the new box, or is empty after a `cut` and the
     /// first time. Whether bricks came in.
     pub(super) fn scroll(&mut self, origin: [i32; 3], size: i32, cut: bool) -> bool {

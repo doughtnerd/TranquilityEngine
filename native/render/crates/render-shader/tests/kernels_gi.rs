@@ -201,6 +201,40 @@ fn a_surface_no_probe_sees_takes_their_plain_mean() {
 }
 
 #[test]
+fn a_probe_in_a_wall_is_published_as_the_probes_round_it() {
+    let mut module = room("PROBE_PUBLISH", false);
+    let published =
+        |module: &mut Evaluator, b: [i32; 3]| floats(module, "giVolumeSh", &[0, b[0] as u32, b[1] as u32, b[2] as u32]);
+    let at = |b: [i32; 3]| {
+        let slot = [0, 1, 2].map(|a| (b[a] + FIRST[a]).rem_euclid(GRID[a]));
+        (slot[0] + GRID[0] * (slot[1] + GRID[1] * slot[2])) as usize * PROBE_WORDS
+    };
+    // each holds how far it stands along x
+    let mut probes: Vec<u32> = module.held("probeData").into_iter().map(word).collect();
+    for place in 0..GRID[0] * GRID[1] * GRID[2] {
+        let b = [place % GRID[0], place / GRID[0] % GRID[1], place / (GRID[0] * GRID[1])];
+        (0..3).for_each(|channel| probes[at(b) + 64 + channel * 4] = (b[0] as f32).to_bits());
+    }
+    module.bind("probeData", probes.clone());
+    let (middle, edge) = ([3, 2, 4], [0, 2, 4]);
+    assert_eq!(published(&mut module, middle)[0], 3.0, "one that stands gives its own");
+    // in something solid, or not traced yet: what stands about it gives, not black
+    for flags in [1 | 4, 0] {
+        for (b, mean) in [(middle, 3.0), (edge, 9.0 / 17.0)] {
+            probes[at(b) + 79] = flags;
+            probes[at(b) + 64] = 99f32.to_bits();
+            module.bind("probeData", probes.clone());
+            let light = published(&mut module, b);
+            assert!((light[0] - mean).abs() < 1e-5 && (light[8] - mean).abs() < 1e-5, "{b:?}, {flags}: {light:?}");
+        }
+    }
+    // where none stands there is no light to give
+    probes.chunks_mut(PROBE_WORDS).for_each(|probe| probe[79] = 1 | 4);
+    module.bind("probeData", probes);
+    assert_eq!(published(&mut module, [0, 0, 0]), [0.0; 12]);
+}
+
+#[test]
 fn a_direction_no_ray_was_traced_in_reads_the_probes_of_the_surfaces_room() {
     let mut module = room("GATHER_INTEGRATE", false);
     for p in FAR_WALL {
@@ -696,7 +730,7 @@ fn a_light_with_a_size_is_no_brighter_close_by_than_its_disc() {
         // `gi_light`: 1 m over the place, shining down; a cosine's light as its cone has it, and no cookie
         let mut row = [0u32; 36];
         let strength = radiance * core::f32::consts::PI * radius * radius;
-        for (at, value) in [(1, distance), (5, -1.0), (8, strength), (9, strength), (10, strength), (12, 0.75), (14, source)] {
+        for (at, value) in [(1, distance), (5, -1.0), (8, strength), (9, strength), (10, strength), (12, 1.0), (14, source)] {
             row[at] = value.to_bits();
         }
         row[7] = 1;

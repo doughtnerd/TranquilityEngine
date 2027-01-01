@@ -13,7 +13,7 @@ use render_device::{ColorLoad, TextureFormat};
 use render_shader::lighting::{LightingRow, ABSENT_LAYER};
 
 use super::super::kinds::{ambient_occlusion_asked, contact_shadows};
-use super::super::{many_lights, planar};
+use super::super::{global_illumination, many_lights, planar};
 use super::super::scene::OwnTargets;
 use crate::graph::{names, GraphState, PassBuilder, PassKind, Size, Subresource, TextureDecl};
 use crate::FrameContext;
@@ -48,13 +48,15 @@ pub enum BitsLayer {
 }
 
 /// The terms of `screen_light` that are built, and whether a frame asks for each.
-const TERMS: [(LightLayer, fn(&FrameContext) -> bool); 7] = [
+const TERMS: [(LightLayer, fn(&FrameContext) -> bool); 9] = [
     (LightLayer::Occlusion, ambient_occlusion_asked),
     (LightLayer::Contact, contact_shadows::asked),
     (LightLayer::SunMask, |frame| frame.served.any()),
     (LightLayer::LocalMask, |frame| frame.served.any() && frame.served.wide()),
     (LightLayer::ManyDiffuse, many_lights::asked),
     (LightLayer::ManySpecular, many_lights::asked),
+    (LightLayer::IndirectDiffuse, global_illumination::asked),
+    (LightLayer::IndirectSpecular, global_illumination::asked),
     (LightLayer::Planar, planar::asked),
 ];
 

@@ -32,9 +32,8 @@ const NO_FAR: f32 = 10_000.0;
 /// A view gathered this frame.
 #[derive(Clone, Copy, Debug)]
 pub struct Lit {
-    /// Its slot, its row of the view table, and the graph view its resources are made in.
+    /// Its slot, and the graph view its resources are made in.
     pub slot: usize,
-    pub row: usize,
     pub view: u16,
     pub now: Kept,
     lens: Lens,
@@ -72,6 +71,11 @@ impl Lit {
         [self.now.rect[0], self.now.rect[1]]
     }
 
+    /// The depth the sky begins at.
+    pub fn far(&self) -> f32 {
+        if self.lens.far < 1.0e29 { self.lens.far } else { NO_FAR }
+    }
+
     /// It begins in this frame: its textures hold nothing.
     pub fn begin(&mut self) {
         (self.turn, self.coloured) = (self.turn.begun(), false);
@@ -99,7 +103,7 @@ impl Lit {
         put(gi_view::PROJECT_X, &[1.0 / p[0]]);
         put(gi_view::PROJECT_Y, &[-1.0 / p[5]]);
         put(gi_view::NEAR, &[self.lens.near]);
-        put(gi_view::FAR, &[if self.lens.far < 1.0e29 { self.lens.far } else { NO_FAR }]);
+        put(gi_view::FAR, &[self.far()]);
         put(gi_view::EYE, &self.lens.eye());
         let [x, y] = self.origin();
         words[gi_view::ORIGIN as usize] = x;
@@ -182,7 +186,6 @@ impl Views {
             let goes_on = held.lit && held.kept.is_some_and(|before| before.goes_on(&now, shifts[row]));
             self.lit[at] = Some(Lit {
                 slot,
-                row,
                 view: if seen.set == 0 { FIRST + slot as u16 } else { view_of(seen.set) },
                 now,
                 lens,
