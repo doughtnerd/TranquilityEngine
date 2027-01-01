@@ -9,6 +9,7 @@
  *
  * **Per frame** nothing is allocated, and nothing is compared while no row changed; the marks grow with the table.
  */
+import { FNV1A_OFFSET, fnv1aWord } from "../../core/hash";
 import { LIGHT, LIGHT_FLAGS, MAX_CHANGES, NONE } from "./layout";
 
 /** What of `LIGHT.FLAGS` is of a light's light: not its map's bit, nor its share of the fog above the shape's bits. */
@@ -26,8 +27,12 @@ function sameLight(a: Uint32Array, rowA: number, b: Uint32Array, rowB: number): 
 }
 
 function hashOf(words: Uint32Array, row: number): number {
-  let h = 0x811c9dc5;
-  for (let w = 0; w < LIGHT.WORDS; w++) h = Math.imul(h ^ lit(words, row * LIGHT.WORDS, w), 0x01000193) ^ (h >>> 15);
+  let h = FNV1A_OFFSET;
+  for (let w = 0; w < LIGHT.WORDS; w++) {
+    h = fnv1aWord(h, lit(words, row * LIGHT.WORDS, w));
+    // (a round float's low bits are 0, and the table's place is the hash's low bits)
+    h ^= h >>> 15;
+  }
   return h;
 }
 

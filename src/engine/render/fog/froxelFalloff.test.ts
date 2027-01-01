@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { FROXEL_FALLOFF } from "./froxelFalloff";
 
-type V = readonly [number, number, number];
+type V = [number, number, number];
 const falloff = FROXEL_FALLOFF.js().fn("mycoFroxelFalloff") as (offset: V, ray: V, slice: V) => number;
 /** 1 / d² at a place `p` from the lamp of a froxel whose slice runs from `from` to `to` along z. */
 type Square = (p: V, from: number, to: number) => number;
@@ -85,7 +85,7 @@ describe("a light's inverse square as a froxel has it (K130)", { timeout: 60_000
     }
   });
   it("is 1 / d² from far away, before the lamp and behind it, and for a light beside the ray", () => {
-    for (const [offset, d2] of [[[0, 0, 9], 81], [[0, 0, -9], 81], [[6, 0, 0], 36], [[2, 3, 6], 49]] as const) {
+    for (const [offset, d2] of [[[0, 0, 9], 81], [[0, 0, -9], 81], [[6, 0, 0], 36], [[2, 3, 6], 49]] as [V, number][]) {
       expect(falloff(offset, [0, 0, 1], [0.02, 0.03, 0.02]) * d2).toBeCloseTo(1, 2);
     }
   });

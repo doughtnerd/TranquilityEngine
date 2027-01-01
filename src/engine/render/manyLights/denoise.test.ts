@@ -183,7 +183,7 @@ describe("the filters' kernel", () => {
       ["many lights history geometry 1", 1920 * 1080 * GEOMETRY_BYTES],
     ]);
     const b = (label: string) => ({ label, destroy() {} });
-    const inputs: DenoiseInputs = { params: b("p"), raw: b("r"), counters: b("c"), depth: {}, normals: {}, reflectivity: {}, velocity: {}, diffuse: {}, specular: {}, version: 1 };
+    const inputs: DenoiseInputs = { params: b("p"), raw: b("r"), counters: b("c"), depth: {}, normals: {}, reflectivity: {}, velocity: {}, diffuse: {}, specular: {}, changes: b("changes"), version: 1 };
     denoise.encode(gpu.encoder(), inputs, 1707, 960);
     const groups = gpu.groups.slice(-2);
     const history = (g: (typeof groups)[number], binding: number) => (g.entries.find((e) => e.binding === binding)!.resource as { buffer: { label: string } }).buffer.label;
