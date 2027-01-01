@@ -2997,3 +2997,8 @@ their own entries above.
   without a found flag answers right on the laptop's GPU, alone in a page. The fog's part of the many lights is worked out in froxels as
   wide as the fog's (0821's gap 43): four times as many, 311,040 in place of 77,760 in a picture of 1,296 by 720 on Medium.
   The picture and the time are still to be seen on the laptop.
+- **Seen there, and the fog's second fault (2027-01-01).** K133 is fixed: the ball's shadow is the reference's. The finer froxels gave the
+  near lamps their beams; the glow right under the far ones was still missing. In numbers one lamp kept 59 % of its light. The fog's memory
+  was held to the frame's own neighbours, which threw a beam away in every frame that missed it, and a beam is thinner than a froxel is
+  deep. Both are changed (0821's gap 44). Lesson: the picture with every lamp in the loop was taken for right, and had a fifth of that
+  light missing itself; a number from the closed form said so.

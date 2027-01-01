@@ -83,8 +83,55 @@ fn froxel_falloff(offset: vec3f, ray: vec3f, slice: vec3f) -> f32 {
     return atan2(angle, q + a * b) / angle * (1.0 + share) + share * (q - a * b) / ((q + a * a) * (q + b * b));
 }
 
-// What of `source` the fog at `p` turns to the camera. `ray`: from the camera to `p`; `slice`: of `froxel_falloff`.
-fn turned(p: LitPoint, source: Light, ray: vec3f, slice: vec3f) -> vec3f {
+// The part of a froxel's `slice` that is inside the cone of a spot which shines `direction`, `outer` the cosine of half of
+// it: how far along the `ray` from the lit place to one in that part, as far into it as the place was into the slice, then
+// how far the part began before it and ends after it; the last two 0 where the ray misses the cone. Near its lamp a cone is
+// thinner than a froxel is deep, so that a place anywhere in the slice would meet it in few frames.
+// `src/engine/render/fog/froxelFalloff.ts` has the same.
+fn froxel_beam(offset: vec3f, ray: vec3f, slice: vec3f, direction: vec3f, outer: f32) -> vec3f {
+    if (outer < 0.02) {
+        return vec3f(0.0, slice.xy);
+    }
+    let k = outer * outer;
+    let turn = dot(ray, direction);
+    let down = -dot(offset, direction);
+    let exact = turn * turn - k;
+    let a = select(exact, -1e-6, abs(exact) < 1e-6);
+    let b = down * turn + k * dot(offset, ray);
+    let c = down * down - k * dot(offset, offset);
+    let d = b * b - a * c;
+    if (a < 0.0 && d <= 0.0) {
+        return vec3f(0.0);
+    }
+    // (the two places the ray meets the cone, each without the difference of two like numbers)
+    let sum = -b - select(-1.0, 1.0, b >= 0.0) * sqrt(max(d, 0.0));
+    let q = select(sum, 1e-12, abs(sum) < 1e-12);
+    let first = min(q / a, c / q);
+    let last = max(q / a, c / q);
+    var begins = -slice.x;
+    var ends = slice.y;
+    if (a < 0.0) {
+        // (in the cone's other half, behind the lamp)
+        if (down + turn * (first + last) * 0.5 <= 0.0) {
+            return vec3f(0.0);
+        }
+        begins = max(begins, first);
+        ends = min(ends, last);
+    } else if (turn > 0.0) {
+        begins = max(begins, last);
+    } else {
+        ends = min(ends, first);
+    }
+    if (ends <= begins) {
+        return vec3f(0.0);
+    }
+    let on = begins + (ends - begins) * slice.x / max(slice.x + slice.y, 1e-6);
+    return vec3f(on, on - begins, ends - on);
+}
+
+// What of `source` the fog of the froxel lit at `place` turns to the camera. `ray`: from the camera to there; `slice`: of
+// `froxel_falloff`.
+fn turned(place: LitPoint, source: Light, ray: vec3f, slice: vec3f) -> vec3f {
     // (an area light is in no volume: its shape is read here)
     let is_taken = view.ambient.w != 0.0 && (source.marks & LIGHT_SAMPLED) != 0u && source.kind != LIGHT_AREA;
     if (source.layers == 0u || is_taken) {
@@ -93,6 +140,16 @@ fn turned(p: LitPoint, source: Light, ray: vec3f, slice: vec3f) -> vec3f {
     let share = light_share(source.row);
     if (share <= 0.0) {
         return vec3f(0.0);
+    }
+    var p = place;
+    var part = vec3f(0.0, slice.xy);
+    if (source.kind == LIGHT_SPOT && source.profile == 0u) {
+        let outer = select(0.0, -source.cone.y / max(source.cone.x, 1e-4), source.cone.x > 1e-4);
+        part = froxel_beam(source.position - place.position, ray, slice, source.direction, outer);
+        if (part.y + part.z <= 0.0) {
+            return vec3f(0.0);
+        }
+        p.position += ray * part.x;
     }
     let toward = toward_light(p, source);
     var attenuation = toward.attenuation * light_profile(source, toward);
@@ -122,7 +179,8 @@ fn turned(p: LitPoint, source: Light, ray: vec3f, slice: vec3f) -> vec3f {
         // A froxel is not a point. Near a light the inverse square would be that of the one place it is lit at, and
         // flicker as that moves: it is the froxel's mean.
         let squared = max(toward.distance * toward.distance, 1e-7);
-        attenuation *= squared * froxel_falloff(toward.direction * toward.distance, ray, slice);
+        let share_of_slice = (part.y + part.z) / max(slice.x + slice.y, 1e-6);
+        attenuation *= squared * share_of_slice * froxel_falloff(toward.direction * toward.distance, ray, vec3f(part.yz, slice.z));
     }
     return colour * (attenuation * shadow * share * phase(view.albedo.w, dot(ray, toward.direction)));
 }

@@ -42,7 +42,7 @@
  * Wronski, "Volumetric Fog", SIGGRAPH 2014 (froxels). Ideas only.
  */
 import type { GpuEncoder } from "../gpuKernels/commands";
-import { FROXEL_FALLOFF } from "../fog/froxelFalloff";
+import { FROXEL_BEAM, FROXEL_FALLOFF } from "../fog/froxelFalloff";
 import { BUFFER, GpuKernel, type GpuBinding, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
 import { shaderSource } from "../shaderSource/shaderSource";
 import { DEPTH_DISTRIBUTION_SCALE, halton } from "../volumetricGrid";
@@ -168,6 +168,7 @@ ${manyLightsMathWgsl()}
 ${LIGHT_COOKIES.text("wgsl")}
 ${VOLUME_RULES.text("wgsl")}
 ${FROXEL_FALLOFF.text("wgsl")}
+${FROXEL_BEAM.text("wgsl")}
 ${PARAMS_STRUCT}
 
 @group(0) @binding(0) var<storage, read> params: MlParams;
@@ -184,14 +185,25 @@ var<private> froxelStep: array<vec3f, 2>;
 /** How far its slice began before its point and ends after it on the view ray, then half its width (\`mycoFroxelFalloff\`). */
 var<private> froxelSlice: vec3f;
 
+/** The part of the froxel's slice that the light's cone holds (\`mycoFroxelBeam\`): all of it for a point light. */
+fn mlVolumeBeam(light: MlLight, p: vec3f, vdir: vec3f) -> vec3f {
+  if (light.kind != ML_LIGHT_SPOT) {
+    return vec3f(0.0, froxelSlice.xy);
+  }
+  return mycoFroxelBeam(light.position - p, vdir, froxelSlice, light.direction, select(0.0, -light.coneOffset / max(light.coneScale, 1e-4), light.coneScale > 1e-4));
+}
+
 /**
- * The light's in-scatter toward the eye at \`p\` (world), \`vdir\` from the eye: rgb, and its luminance in w. A cookie
- * multiplies it (ADR 0785 §2.4, T22), at the froxel's footprint, or its last level while weighing (\`coarse\`).
+ * The light's in-scatter toward the eye of the froxel lit at \`place\` (world), \`vdir\` from the eye, which it lights at
+ * \`beam.x\` from there (\`mlVolumeBeam\`): rgb, and its luminance in w. A cookie multiplies it (ADR 0785 §2.4, T22), at the
+ * froxel's footprint, or its last level while weighing (\`coarse\`).
  */
-fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f, coarse: bool) -> vec4f {
-  if (light.kind == ML_LIGHT_AREA || light.ies != ML_NONE) {
+fn mlVolumeInScatter(light: MlLight, place: vec3f, vdir: vec3f, beam: vec3f, coarse: bool) -> vec4f {
+  let part = beam.y + beam.z;
+  if (light.kind == ML_LIGHT_AREA || light.ies != ML_NONE || part <= 0.0) {
     return vec4f(0.0);
   }
+  let p = place + vdir * beam.x;
   let d = light.position - p;
   let d2 = dot(d, d);
   let l = d / max(sqrt(d2), 1e-4);
@@ -200,7 +212,7 @@ fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f, coarse: bool) -> vec
   if (att <= 0.0) {
     return vec4f(0.0);
   }
-  att = att * mycoFroxelFalloff(d, vdir, froxelSlice);
+  att = att * mycoFroxelFalloff(d, vdir, vec3f(beam.yz, froxelSlice.z)) * (part / max(froxelSlice.x + froxelSlice.y, 1e-6));
   if (light.kind == ML_LIGHT_SPOT) {
     att = att * mlConeFalloff(light.direction, l, light.coneScale, light.coneOffset);
   }
@@ -331,7 +343,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   }
   for (var j = min(u32(mlHashNumber(i, 2u, 0u, frame) * f32(stride)), stride - 1u); j < count; j = j + stride) {
     let index = volumeCells[first + 1u + j];
-    let w = mlVolumeInScatter(lights[index], p, vdir, true).w;
+    let light = lights[index];
+    let w = mlVolumeInScatter(light, p, vdir, mlVolumeBeam(light, p, vdir), true).w;
     for (var k = 0u; k < n; k = k + 1u) {
       picks[k] = mlReservoirStep(picks[k], f32(index), w);
     }
@@ -347,14 +360,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     }
     let index = u32(r.z);
     let light = lights[index];
-    let f = mlVolumeInScatter(light, p, vdir, false);
+    let beam = mlVolumeBeam(light, p, vdir);
+    let f = mlVolumeInScatter(light, p, vdir, beam, false);
+    let litAt = p + vdir * beam.x;
     var visible = 1.0;
     if ((light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
       var goal = light.position;
       if (light.sourceRadius > 0.0) {
         goal = goal + mlSpherePoint(mlHashNumber(i, 3u, k, frame), mlHashNumber(i, 4u, k, frame)) * light.sourceRadius;
       }
-      visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, p, mlShortenGoal(p, goal, ${GOAL_SHORTEN}), 0.0).x;
+      visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, litAt, mlShortenGoal(litAt, goal, ${GOAL_SHORTEN}), 0.0).x;
     }
     // f / p over the candidates, × the stride (each candidate stands for \`stride\` lights), over the n picks; what of it
     // lights the fog is the light's own share, which the ratio (of every light) has no part of.

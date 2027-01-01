@@ -4036,6 +4036,50 @@ fn mycoFroxelFalloff(offset: vec3f, ray: vec3f, slice: vec3f) -> f32 {
   var share: f32 = width / q;
   return atan2(angle, q + a * b) / angle * (1.0 + share) + share * (q - a * b) / ((q + a * a) * (q + b * b));
 }
+fn mycoFroxelBeam(offset: vec3f, ray: vec3f, slice: vec3f, direction: vec3f, outer: f32) -> vec3f {
+  if (outer < 0.02) {
+    return vec3f(0.0, slice.x, slice.y);
+  }
+  var k: f32 = outer * outer;
+  var turn: f32 = dot(ray, direction);
+  var down: f32 = -dot(offset, direction);
+  var a: f32 = turn * turn - k;
+  if (abs(a) < 1e-6) {
+    a = -1e-6;
+  }
+  var b: f32 = down * turn + k * dot(offset, ray);
+  var c: f32 = down * down - k * dot(offset, offset);
+  var d: f32 = b * b - a * c;
+  if (a < 0.0 && d <= 0.0) {
+    return vec3f(0.0, 0.0, 0.0);
+  }
+  var q: f32 = -b - select(-1.0, 1.0, b >= 0.0) * sqrt(max(d, 0.0));
+  if (abs(q) < 1e-12) {
+    q = 1e-12;
+  }
+  var first: f32 = min(q / a, c / q);
+  var last: f32 = max(q / a, c / q);
+  var begins: f32 = -slice.x;
+  var ends: f32 = slice.y;
+  if (a < 0.0) {
+    if (down + turn * (first + last) * 0.5 <= 0.0) {
+      return vec3f(0.0, 0.0, 0.0);
+    }
+    begins = max(begins, first);
+    ends = min(ends, last);
+  } else {
+    if (turn > 0.0) {
+      begins = max(begins, last);
+    } else {
+      ends = min(ends, first);
+    }
+  }
+  if (ends <= begins) {
+    return vec3f(0.0, 0.0, 0.0);
+  }
+  var on: f32 = begins + (ends - begins) * slice.x / max(slice.x + slice.y, 1e-6);
+  return vec3f(on, on - begins, ends - on);
+}
 struct MlVolumeParams {
   columns: f32,
   rows: f32,
@@ -4058,10 +4102,18 @@ struct MlVolumeParams {
 @group(0) @binding(4) var<storage, read> screenChain: array<vec2f>;
 var<private> froxelStep: array<vec3f, 2>;
 var<private> froxelSlice: vec3f;
-fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f, coarse: bool) -> vec4f {
-  if (light.kind == ML_LIGHT_AREA || light.ies != ML_NONE) {
+fn mlVolumeBeam(light: MlLight, p: vec3f, vdir: vec3f) -> vec3f {
+  if (light.kind != ML_LIGHT_SPOT) {
+    return vec3f(0.0, froxelSlice.xy);
+  }
+  return mycoFroxelBeam(light.position - p, vdir, froxelSlice, light.direction, select(0.0, -light.coneOffset / max(light.coneScale, 1e-4), light.coneScale > 1e-4));
+}
+fn mlVolumeInScatter(light: MlLight, place: vec3f, vdir: vec3f, beam: vec3f, coarse: bool) -> vec4f {
+  let part = beam.y + beam.z;
+  if (light.kind == ML_LIGHT_AREA || light.ies != ML_NONE || part <= 0.0) {
     return vec4f(0.0);
   }
+  let p = place + vdir * beam.x;
   let d = light.position - p;
   let d2 = dot(d, d);
   let l = d / max(sqrt(d2), 1e-4);
@@ -4070,7 +4122,7 @@ fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f, coarse: bool) -> vec
   if (att <= 0.0) {
     return vec4f(0.0);
   }
-  att = att * mycoFroxelFalloff(d, vdir, froxelSlice);
+  att = att * mycoFroxelFalloff(d, vdir, vec3f(beam.yz, froxelSlice.z)) * (part / max(froxelSlice.x + froxelSlice.y, 1e-6));
   if (light.kind == ML_LIGHT_SPOT) {
     att = att * mlConeFalloff(light.direction, l, light.coneScale, light.coneOffset);
   }
@@ -4169,7 +4221,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   }
   for (var j = min(u32(mlHashNumber(i, 2u, 0u, frame) * f32(stride)), stride - 1u); j < count; j = j + stride) {
     let index = volumeCells[first + 1u + j];
-    let w = mlVolumeInScatter(lights[index], p, vdir, true).w;
+    let light = lights[index];
+    let w = mlVolumeInScatter(light, p, vdir, mlVolumeBeam(light, p, vdir), true).w;
     for (var k = 0u; k < n; k = k + 1u) {
       picks[k] = mlReservoirStep(picks[k], f32(index), w);
     }
@@ -4184,14 +4237,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     }
     let index = u32(r.z);
     let light = lights[index];
-    let f = mlVolumeInScatter(light, p, vdir, false);
+    let beam = mlVolumeBeam(light, p, vdir);
+    let f = mlVolumeInScatter(light, p, vdir, beam, false);
+    let litAt = p + vdir * beam.x;
     var visible = 1.0;
     if ((light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
       var goal = light.position;
       if (light.sourceRadius > 0.0) {
         goal = goal + mlSpherePoint(mlHashNumber(i, 3u, k, frame), mlHashNumber(i, 4u, k, frame)) * light.sourceRadius;
       }
-      visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, p, mlShortenGoal(p, goal, 0.05), 0.0).x;
+      visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, litAt, mlShortenGoal(litAt, goal, 0.05), 0.0).x;
     }
     let share = unpack2x16float(light.flags).y;
     shadowed = shadowed + f.xyz * (share * visible * r.x * f32(stride) / (max(f.w, 1e-20) * f32(n)));
@@ -4249,7 +4304,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   }
   for (var j = min(u32(mlHashNumber(i, 2u, 0u, frame) * f32(stride)), stride - 1u); j < count; j = j + stride) {
     let index = volumeCells[first + 1u + j];
-    let w = mlVolumeInScatter(lights[index], p, vdir, true).w;
+    let light = lights[index];
+    let w = mlVolumeInScatter(light, p, vdir, mlVolumeBeam(light, p, vdir), true).w;
     for (var k = 0u; k < n; k = k + 1u) {
       picks[k] = mlReservoirStep(picks[k], f32(index), w);
     }
@@ -4264,14 +4320,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     }
     let index = u32(r.z);
     let light = lights[index];
-    let f = mlVolumeInScatter(light, p, vdir, false);
+    let beam = mlVolumeBeam(light, p, vdir);
+    let f = mlVolumeInScatter(light, p, vdir, beam, false);
+    let litAt = p + vdir * beam.x;
     var visible = 1.0;
     if ((light.flags & ML_LIGHT_FLAG_CASTS_SHADOWS) != 0u) {
       var goal = light.position;
       if (light.sourceRadius > 0.0) {
         goal = goal + mlSpherePoint(mlHashNumber(i, 3u, k, frame), mlHashNumber(i, 4u, k, frame)) * light.sourceRadius;
       }
-      visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, p, mlShortenGoal(p, goal, 0.05), 0.0).x;
+      visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, litAt, mlShortenGoal(litAt, goal, 0.05), 0.0).x;
     }
     let share = unpack2x16float(light.flags).y;
     shadowed = shadowed + f.xyz * (share * visible * r.x * f32(stride) / (max(f.w, 1e-20) * f32(n)));

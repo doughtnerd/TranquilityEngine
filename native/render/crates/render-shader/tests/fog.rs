@@ -574,6 +574,20 @@ fn falloff(to: V3, ray: V3, slice: V3) -> f64 {
     (0..STEPS).map(|i| of(at(i))).sum::<f64>() / STEPS as f64
 }
 
+/// How far along `ray` from a froxel's lit place the spot `to` it lights the froxel, and the part of its `slice` in the
+/// cone (`src/engine/render/fog/froxelFalloff.ts`), which shines `direction`: by small steps along the slice. `None`
+/// where the slice misses it.
+fn beam(to: V3, ray: V3, slice: V3, direction: V3, outer: f64) -> Option<(f64, V3)> {
+    const STEPS: usize = 200_000;
+    let whole = slice[0] + slice[1];
+    let at = |i: usize| -slice[0] + whole * (i as f64 + 0.5) / STEPS as f64;
+    let inside = |&along: &f64| dot(unit(add(ray.map(|v| v * along), to, -1.0)), direction) >= outer;
+    let first = (0..STEPS).map(at).find(inside)?;
+    let last = (0..STEPS).rev().map(at).find(inside)?;
+    let on = first + (last - first) * slice[0] / whole;
+    Some((on, [on - first, last - on, slice[2]]))
+}
+
 /// A lamp's inverse square is the froxel's mean of it, wherever in the froxel or beside it the lamp stands.
 #[test]
 fn a_lamps_inverse_square_is_the_mean_of_its_froxels_slice() {
@@ -625,12 +639,20 @@ fn every_lamp_lights_the_fog_by_its_falloff_and_its_share() {
     kernel.bind("lights", records);
     kernel.bind("clusters", clusters);
     let slice = [0.4, 0.3, 0.2];
+    let mut met = 0;
     for p in [[0.2, 0.0, 6.0], [1.1, 1.8, 6.1], [-3.0, 1.0, 5.0]] {
         let mut want = [0.0; 3];
         for (lamp, share, cone) in [(&point, 1.0, None), (&spot, 2.5, Some([scale, -edge * scale]))] {
-            let to = add(lamp.position.map(f64::from), p, -1.0);
+            let (ray, mut to) = (unit(p), add(lamp.position.map(f64::from), p, -1.0));
+            let mut part = slice;
+            if cone.is_some() {
+                let Some((on, inside)) = beam(to, ray, slice, [0.0, -1.0, 0.0], edge) else { continue };
+                met += 1;
+                to = add(to, ray, -on);
+                part = inside;
+            }
             let squared = dot(to, to);
-            let mut light = share * falloff(to, unit(p), slice);
+            let mut light = share * falloff(to, ray, part) * (part[0] + part[1]) / (slice[0] + slice[1]);
             if lamp.range > 0.0 {
                 let part: f64 = squared / f64::from(lamp.range).powi(2);
                 light *= (1.0 - part * part).clamp(0.0, 1.0).powi(2);
@@ -638,7 +660,7 @@ fn every_lamp_lights_the_fog_by_its_falloff_and_its_share() {
             if let Some([scale, bias]) = cone {
                 light *= (unit(to)[1] * scale + bias).clamp(0.0, 1.0).powi(2);
             }
-            light *= phase(0.5, dot(unit(p), unit(to)));
+            light *= phase(0.5, dot(ray, unit(to)));
             want = [0, 1, 2].map(|k| want[k] + f64::from(lamp.colour[k]) * light);
         }
         let mut arguments = floats(&p);
@@ -646,6 +668,7 @@ fn every_lamp_lights_the_fog_by_its_falloff_and_its_share() {
         arguments.extend(floats(&slice));
         near(&numbers(&kernel.call("light_at", &arguments)), &want, 2e-4, 0.01, &format!("{p:?}"));
     }
+    assert!((1..3).contains(&met), "a place in the cone and one beside it");
 }
 
 /// Light from everywhere is the mean the probes about the froxel hold where there are any (the World's own, in one with
@@ -851,6 +874,62 @@ fn a_froxel_that_holds_a_lamp_is_as_bright_in_every_frame() {
         let should = all.sum::<f64>() / (N * N * N) as f64 / (4.0 * PI);
         assert!((0.5..1.05).contains(&(mean / should)), "{mean} of {should}");
     }
+}
+
+/// The froxels under a spot, where its cone is thinner than they are, have the light in them that they should, and about as
+/// much in each frame (K134): a place anywhere in them would meet the cone in few.
+#[test]
+fn the_froxels_under_a_spot_keep_its_narrow_beam_in_every_frame() {
+    const FRAMES: u32 = 64;
+    let view = View { height: [1.0, 1e6, 0.0, 0.0], ..View::new() };
+    let half = half_grid(&view);
+    let [column, row, slice] = [2u32, 1, 3];
+    let depths = [0.0, 1.0].map(|end| view.depth((f64::from(slice) + end) * 2.0));
+    let middle = (depths[0] + depths[1]) / 2.0;
+    let width = middle / f64::from(half[0]);
+    // the lamp: over the column's middle, a froxel's height above the rows, and a cone of 12 degrees to each side
+    let position = [((f64::from(column) + 0.5) / f64::from(half[0]) - 0.5) * middle, (0.5 - (f64::from(row) - 0.5) / f64::from(half[1])) * middle, middle];
+    let edge = 12f64.to_radians().cos();
+    let scale = 1.0 / (6f64.to_radians().cos() - edge);
+    let lamp = LightRecord {
+        position: position.map(|v| v as f32),
+        range: 90.0,
+        colour: [1.0; 3],
+        layers: 1,
+        direction: [0.0, -1.0, 0.0],
+        size: [scale as f32, (-edge * scale) as f32],
+        radius: Sun::RADIUS,
+        kind: LightRecord::kind(SPOT, 0, 0),
+        ..LightRecord::default()
+    };
+    let (mut kernel, mut block) = volume_of(&view, &lamp, 0x3c00);
+    let i = column + half[0] * (row + half[1] * slice);
+    let frames = (0..FRAMES).map(|frame| {
+        *block.last_mut().unwrap() = f64::from(frame);
+        kernel.bind("vparams", floats(&block));
+        kernel.call("main", &[i, 0, 0, 2, 1, 1]);
+        f64::from(f32::from_bits(kernel.stored()[0].1[0]))
+    });
+    let frames: Vec<f64> = frames.collect();
+    let mean = frames.iter().sum::<f64>() / f64::from(FRAMES);
+    let lit = frames.iter().filter(|&&light| light > 0.1 * mean).count();
+
+    // the mean over the froxel at the middles of many small ones
+    const N: usize = 96;
+    let share = |k: usize| (k as f64 + 0.5) / N as f64;
+    let all = (0..N * N * N).map(|k| {
+        let depth = depths[0] + (depths[1] - depths[0]) * share(k / N / N);
+        let p = [
+            ((f64::from(column) + share(k % N)) / f64::from(half[0]) - 0.5) * depth,
+            (0.5 - (f64::from(row) + share(k / N % N)) / f64::from(half[1])) * depth,
+            depth,
+        ];
+        let to = add(position, p, -1.0);
+        (unit(to)[1] * scale - edge * scale).clamp(0.0, 1.0).powi(2) / dot(to, to)
+    });
+    let should = all.sum::<f64>() / (N * N * N) as f64 / (4.0 * PI);
+    assert!((0.7..1.2).contains(&(mean / should)), "{mean} of {should}; a froxel is {width} wide, {depths:?} deep");
+    assert!(lit * 3 > FRAMES as usize, "{lit} of {FRAMES} frames met the beam: {frames:?}");
 }
 
 /// One lamp is as bright in the pass's volume as in the fog's own loop, in number: by its falloff, its cone, its share of
@@ -1072,7 +1151,7 @@ fn remembering(view: &View, now: impl Fn([u32; 3]) -> [f64; 4] + 'static, before
 }
 
 #[test]
-fn a_froxel_keeps_nine_tenths_of_what_it_was_within_what_it_and_its_neighbours_are() {
+fn a_froxel_keeps_nine_tenths_of_what_it_was_within_four_times_what_it_and_its_neighbours_are() {
     let view = View { remembers: true, ..View::new() };
     // its own, and one brighter to the right and one darker above
     let now = |at: [u32; 3]| match at {
@@ -1092,8 +1171,9 @@ fn a_froxel_keeps_nine_tenths_of_what_it_was_within_what_it_and_its_neighbours_a
     };
     // (the neighbour at [2, 2, 9] is 100: the most is that)
     near(&[keep(1.4)], &[0.1 + 0.9 * 1.4], 1e-5, 0.0, "within");
-    near(&[keep(1e4)], &[0.1 + 0.9 * 100.0], 1e-5, 0.0, "a light that is out leaves no trail");
-    near(&[keep(0.0)], &[0.1 + 0.9 * 0.5], 1e-5, 0.0, "nor does a shadow");
+    near(&[keep(350.0)], &[0.1 + 0.9 * 350.0], 1e-5, 0.0, "a beam that this frame's places missed is not lost");
+    near(&[keep(1e4)], &[0.1 + 0.9 * 400.0], 1e-5, 0.0, "a light that is out leaves little of a trail");
+    near(&[keep(0.0)], &[0.1 + 0.9 * 0.125], 1e-5, 0.0, "nor does a shadow");
 }
 
 #[test]

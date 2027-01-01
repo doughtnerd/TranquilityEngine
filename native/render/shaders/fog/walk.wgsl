@@ -14,8 +14,13 @@ fn scattered_at(at: vec3i) -> vec4f {
     return textureLoad(fog, froxel_texel(vec3u(inside)), 0);
 }
 
-// Froxel `at`, with what it was: the frame before's fog there (Unreal's share of it, 0.9), held between the least and
-// the most of the froxel and its six neighbours now, so that a light put out leaves no trail.
+// How far from the fog about it a froxel's memory may be, times.
+const HELD: f32 = 4.0;
+
+// Froxel `at`, with what it was: the frame before's fog there (Unreal's share of it, 0.9), held about the least and the
+// most of the froxel and its six neighbours now, so that a light put out leaves little of a trail. Unreal holds it to
+// nothing, and its lights leave trails; held to just what stands there now, a lamp's narrow beam lost a fifth of its light
+// and more, for the froxels are lit at another place each frame and a few of them miss the beam in most (K134).
 fn remembered(at: vec3u) -> vec4f {
     let now = scattered_at(vec3i(at));
     if (view.turn.z == 0.0) {
@@ -38,7 +43,7 @@ fn remembered(at: vec3u) -> vec4f {
     // the filter reads no other view's froxels
     let inside = clamp(place, vec3f(0.5), vec3f(view.grid.xyz) - 0.5) + vec3f(f32(view.grid.w), 0.0, 0.0);
     let was = textureSampleLevel(before, linear_clamp, inside / vec3f(textureDimensions(before)), 0.0);
-    return mix(now, clamp(was, least, most), view.turn.w);
+    return mix(now, clamp(was, least / HELD, most * HELD), view.turn.w);
 }
 
 @compute @workgroup_size(4, 4, 4)

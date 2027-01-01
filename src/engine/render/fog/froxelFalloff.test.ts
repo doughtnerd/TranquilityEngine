@@ -3,7 +3,7 @@
 // and the fog's own at 5 m, and one close to the camera, long and thin. A froxel is lit at a place a frame; the numbers
 // are over every froxel about a lamp, wherever in its froxel the lamp stands.
 import { describe, expect, it } from "vitest";
-import { FROXEL_FALLOFF } from "./froxelFalloff";
+import { FROXEL_BEAM, FROXEL_FALLOFF } from "./froxelFalloff";
 
 type V = [number, number, number];
 const falloff = FROXEL_FALLOFF.js().fn("mycoFroxelFalloff") as (offset: V, ray: V, slice: V) => number;
@@ -100,5 +100,48 @@ describe("a light's inverse square as a froxel has it (K130)", { timeout: 60_000
       }
       expect(sum).toBeCloseTo(1, 2);
     }
+  });
+});
+
+describe("the part of a froxel's slice in a spot's cone (K134)", () => {
+  const beam = FROXEL_BEAM.js().fn("mycoFroxelBeam") as (offset: V, ray: V, slice: V, direction: V, outer: number) => V;
+  const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  // (a fixed walk over the unit sphere and the sizes)
+  const turned = (i: number): V => {
+    const z = 1 - 2 * ((0.5 + i * 0.754877666) % 1), a = 2 * Math.PI * ((i * 0.569840291) % 1), r = Math.sqrt(1 - z * z);
+    return [r * Math.cos(a), r * Math.sin(a), z];
+  };
+
+  it("is where the places of the slice are in the cone, whichever way the two lie", () => {
+    const met = { none: 0, part: 0, all: 0 };
+    for (let i = 0; i < 4000; i++) {
+      const ray = turned(i), direction = turned(7 * i + 3), out = turned(3 * i + 1), far = 0.05 + 3 * ((i * 0.438579021) % 1);
+      const offset = out.map((v) => v * far) as V, before = 0.9 * ((i * 0.31) % 1) + 0.01, after = 0.9 * ((i * 0.77) % 1) + 0.01;
+      const outer = Math.cos(((3 + ((i * 13) % 80)) * Math.PI) / 180);
+      // the slice in steps: the lamp is at `offset` from the lit place, t on along the ray
+      const STEPS = 400;
+      let inside = 0, first = Infinity, last = -Infinity;
+      for (let s = 0; s < STEPS; s++) {
+        const t = -before + ((before + after) * (s + 0.5)) / STEPS;
+        const from = ray.map((v, k) => v * t - offset[k]!) as V;
+        if (dot(from, direction) >= outer * Math.hypot(...from)) {
+          inside++;
+          first = Math.min(first, t);
+          last = Math.max(last, t);
+        }
+      }
+      const [on, begins, ends] = beam(offset, ray, [before, after, 0.05], direction, outer), step = (before + after) / STEPS;
+      expect(Math.abs(begins + ends - inside * step)).toBeLessThan(1.5 * step);
+      met[inside === 0 ? "none" : inside === STEPS ? "all" : "part"]++;
+      if (inside === 0) continue;
+      expect(Math.abs(on - begins - first)).toBeLessThan(1.5 * step);
+      expect(Math.abs(on + ends - last)).toBeLessThan(1.5 * step);
+      expect(begins / (begins + ends)).toBeCloseTo(before / (before + after), 6);
+    }
+    expect(Math.min(met.none, met.part, met.all)).toBeGreaterThan(50);
+  });
+
+  it("is the whole slice for a light with no cone", () => {
+    expect(beam([0, 1, 0], [0, 0, 1], [0.2, 0.3, 0.1], [0, 1, 0], 0)).toEqual([0, 0.2, 0.3]);
   });
 });
