@@ -13,6 +13,7 @@ import { KIND as clusters3d } from "../kinds/clusters3d.mjs";
 import { KIND as crowds3d } from "../kinds/crowds3d.mjs";
 import { KIND as impostor3d } from "../kinds/impostor3d.mjs";
 import { KIND as lodfade3d } from "../kinds/lodfade3d.mjs";
+import { KIND as manylights3d } from "../kinds/manylights3d.mjs";
 import { KIND as occluded3d } from "../kinds/occluded3d.mjs";
 import { KIND as skinmorph3d } from "../kinds/skinmorph3d.mjs";
 import { KIND as skinned3d } from "../kinds/skinned3d.mjs";
@@ -73,6 +74,7 @@ export const FIXTURES = Object.freeze({
   sky3d: Object.freeze({ readme: "a day sky, its sun, flat and volumetric clouds; a night; the day under fog; all still (H8, D12b)", sets: ["colour"], stations: ["scene", "yaw60pitch-12", "pitch-65", "yaw180pitch-12", "yaw-90"], tier: "Sky", kind: null }),
   gi3d: Object.freeze({ readme: "a closed coloured room of 30 lights and a glowing panel, global illumination kept on by a script (H8)", sets: ["colour"], tier: "GI", kind: null }),
   lightmapdir3d: Object.freeze({ readme: "a baked scene whose light has a direction, a baked light and a mixed one (H8)", sets: ["colour"], kind: null }),
+  manylights3d: Object.freeze({ readme: "a room of 64 lights that a pass samples: a wall of small ones, spots in fog, a clear coat and glass (D8c2)", sets: ["colour"], tier: "ManyLights", kind: manylights3d }),
 });
 
 /**

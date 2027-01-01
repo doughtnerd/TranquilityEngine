@@ -82,6 +82,8 @@ export interface ManyLightDescription {
   /** `Light.sourceRadius` and `Light.shadowSoftness`: samples pick points on a sphere of `radius × softness / 0.3`. */
   readonly sourceRadius: number;
   readonly shadowSoftness: number;
+  /** How strongly it lights volumetric fog beside its colour (`Light.volumetricIntensity`); 1 when absent. */
+  readonly fogShare?: number;
   /**
    * Its virtual shadow map's first row in 0782's map table this frame (a spot light's map, a point light's face 0;
    * `VirtualShadows.localMap`), or -1 without one. Read only while the view's `virtualMaps` are given (T20).

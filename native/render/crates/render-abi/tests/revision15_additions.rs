@@ -713,5 +713,5 @@ fn a_host_that_says_nothing_writes_zeros() {
 fn a_module_of_revision_14_is_another_version() {
     assert_ne!(ABI_VERSION, REVISION_14);
     // the `ABI_VERSION` `layouts.md` names, which `layouts_doc.rs` compares
-    assert_eq!(ABI_VERSION, 0x3323_7417);
+    assert_eq!(ABI_VERSION, 0xaecc_3e2f);
 }

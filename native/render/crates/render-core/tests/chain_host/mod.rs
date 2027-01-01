@@ -198,6 +198,8 @@ pub struct Chained {
     pub textures: Vec<GivenTexture>,
     /// Left out of the frame.
     pub idle: bool,
+    /// Its kernels are made and nothing is performed ([`ChainRun::prepare`]).
+    pub waits: bool,
     pub declared: Status,
     pub status: Status,
     pub answers: u32,
@@ -228,6 +230,7 @@ impl Chained {
             given: Vec::new(),
             textures: Vec::new(),
             idle: false,
+            waits: false,
             declared: Status::Ok,
             status: Status::Ok,
             answers: 0,
@@ -301,7 +304,11 @@ impl Kind for Chained {
                 return status;
             }
         }
-        self.status = self.run.execute(&self.chain, run, frame);
+        self.status = if self.waits {
+            self.run.prepare(&self.chain, run, frame)
+        } else {
+            self.run.execute(&self.chain, run, frame)
+        };
         self.status
     }
 

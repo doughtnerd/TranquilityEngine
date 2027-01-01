@@ -40,11 +40,16 @@ pub const LIGHT_WORDS: usize = LIGHT_BYTES / 4;
 const _: () = assert!(LIGHT_BYTES == 80, "five vec4u, nothing between the members");
 
 impl LightRecord {
-    /// The word [`Self::kind`]: `kind` (`render_abi::tables::light_kind`) in bits 0 to 3, an area light's `shape`
-    /// (`area_shape`) in 4 to 7, `row` of the light table above.
+    /// The word [`Self::kind`]: `kind` (`render_abi::tables::light_kind`) in bits 0 to 2, [`Self::SAMPLED`], an area
+    /// light's `shape` (`area_shape`) in 4 to 6, [`Self::UNMAPPED`], `row` of the light table above.
     pub const fn kind(kind: u8, shape: u8, row: u32) -> u32 {
-        kind as u32 & 15 | (shape as u32 & 15) << 4 | row << 8
+        kind as u32 & 7 | (shape as u32 & 7) << 4 | row << 8
     }
+
+    /// Of [`Self::kind`]: the many lights' table holds the light, so a pixel the pass lit has it already.
+    pub const SAMPLED: u32 = 1 << 3;
+    /// Of [`Self::kind`]: it casts a shadow and no map of its own says where.
+    pub const UNMAPPED: u32 = 1 << 7;
 
     /// Two numbers in a word, `low` in its low half; one that does not fit is 0, which is "none" of both words' four.
     pub const fn pair(low: u32, high: u32) -> u32 {

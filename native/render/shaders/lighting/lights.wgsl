@@ -19,6 +19,11 @@ const LIGHT_POINT: u32 = 1u;
 const LIGHT_SPOT: u32 = 2u;
 const LIGHT_AREA: u32 = 4u;
 
+// `Light.marks`: the many lights' table holds the light, and it casts a shadow that no map of its own holds
+// (`LightRecord::SAMPLED`, `UNMAPPED`).
+const LIGHT_SAMPLED: u32 = 8u;
+const LIGHT_UNMAPPED: u32 = 128u;
+
 // One light, whatever the kind: what a sun's row (`Sun`) or a local light's record says of it.
 struct Light {
     kind: u32,
@@ -48,6 +53,8 @@ struct Light {
     contact: u32,
     cookie: u32,
     profile: u32,
+    // `LIGHT_SAMPLED`, `LIGHT_UNMAPPED`; none of a sun.
+    marks: u32,
 }
 
 // How a light reaches a pixel.
@@ -126,8 +133,9 @@ fn local_light(at: u32) -> Light {
     let tangent = lights[record + 3u];
     let last = lights[record + 4u];
     var light: Light;
-    light.kind = tangent.w & 15u;
-    light.shape = (tangent.w >> 4u) & 15u;
+    light.kind = tangent.w & 7u;
+    light.shape = (tangent.w >> 4u) & 7u;
+    light.marks = tangent.w & (LIGHT_SAMPLED | LIGHT_UNMAPPED);
     light.row = tangent.w >> 8u;
     light.layers = colour.w;
     light.colour = bitcast<vec3f>(colour.xyz);
@@ -256,8 +264,16 @@ fn add_light(p: LitPoint, source: Light, sum: ptr<function, Lobes>) {
         lobes = Lobes(totals.diffuse, totals.specular);
     }
 #endif
-    let cookie = light_cookie(p, source, toward);
+    var cookie = light_cookie(p, source, toward);
     var shadow = light_shadow(p, source, toward);
+    let share = many_share(p, source);
+    if (share >= 0.0) {
+        shadow = share;
+#ifndef BLENDED
+        // (what the cookies take is in the share)
+        cookie = vec3f(1.0);
+#endif
+    }
 #ifdef SLOTS_LIGHTING
     light.shadow = shadow;
     //@slot lightShadow
@@ -291,28 +307,33 @@ fn lights_about(p: LitPoint) -> LightWalk {
     return walk;
 }
 
-// Light `at` of `walk`. One of the cluster's that does not reach `p` is on no layer, and lights nothing.
-fn light_about(p: LitPoint, walk: LightWalk, at: u32) -> Light {
+// Light `at` of `walk`. One of the cluster's that does not reach `p` is on no layer, and lights nothing; nor does one with a
+// mark of `taken`.
+fn light_about(p: LitPoint, walk: LightWalk, at: u32, taken: u32) -> Light {
     if (at < walk.suns) {
         return sun_light(at, p.position);
     }
     let local = at - walk.suns;
-    var reference = walk.endless.x + local;
-    if (local >= walk.endless.y) {
-        reference = walk.found.x + (local - walk.endless.y);
-        if (!light_in_reach(p, reference)) {
-            return Light();
-        }
+    let is_found = local >= walk.endless.y;
+    let reference = select(walk.endless.x + local, walk.found.x + (local - walk.endless.y), is_found);
+    // (a word of a light the pixel leaves to another pass, where the whole is twenty)
+    if ((lights[light_record(reference) + 3u].w & taken) != 0u) {
+        return Light();
+    }
+    if (is_found && !light_in_reach(p, reference)) {
+        return Light();
     }
     return local_light(reference);
 }
 
-// The direct light `p` reflects: the suns, then the local lights of its cluster.
+// The direct light `p` reflects: the suns, then the local lights of its cluster. Where the many lights' pass lit its pixel
+// the lights of that pass's table are left to `many_lights`.
 fn direct_light(p: LitPoint) -> Lobes {
     var sum = Lobes(vec3f(0.0), vec3f(0.0));
     let walk = lights_about(p);
+    let taken = select(0u, LIGHT_SAMPLED, many_lit(p));
     for (var at = 0u; at < walk.count; at++) {
-        add_light(p, light_about(p, walk, at), &sum);
+        add_light(p, light_about(p, walk, at, taken), &sum);
     }
     return sum;
 }

@@ -345,8 +345,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
       }
       visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, p, mlShortenGoal(p, goal, ${GOAL_SHORTEN}), 0.0).x;
     }
-    // f / p over the candidates, × the stride (each candidate stands for \`stride\` lights), over the n picks.
-    shadowed = shadowed + f.xyz * (visible * r.x * f32(stride) / (max(f.w, 1e-20) * f32(n)));
+    // f / p over the candidates, × the stride (each candidate stands for \`stride\` lights), over the n picks; what of it
+    // lights the fog is the light's own share, which the ratio (of every light) has no part of.
+    let share = unpack2x16float(light.flags).y;
+    shadowed = shadowed + f.xyz * (share * visible * r.x * f32(stride) / (max(f.w, 1e-20) * f32(n)));
     lit = lit + visible;
     picked = picked + 1.0;
   }

@@ -226,14 +226,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let cell = vec2u(i % sw, i / sw);
   let px = vec2u(mlSampleOrigin(cell.x, cell.y, params.frame, params.sampleStride));
   let n = min(params.samples, ${MAX_SAMPLES}u);
-  let d = textureLoad(depthTex, vec2i(px), 0).r;
+  let d = textureLoad(depthTex, vec2i(px) + params.origin, 0).r;
   if (mlIsSky(d, params.far)) {
     return;
   }
   let position = mlPixelPosition(vec2f(px), params.jitter, d, params.size, params.projectX, params.projectY);
-  let nv = textureLoad(normalTex, vec2i(px), 0).xyz;
+  let nv = textureLoad(normalTex, vec2i(px) + params.origin, 0).xyz;
   let normal = nv / max(length(nv), 1e-6);
-  let footprint = d * 2.0 * params.projectY / params.size.y;
+  let footprint = d * 2.0 * abs(params.projectY) / params.size.y;
   let origin = (params.inverseView * vec4f(position + normal * (1.5 * footprint), 1.0)).xyz;
   var traced: array<u32, ${MAX_SAMPLES}>;
   for (var k = 0u; k < n; k = k + 1u) {

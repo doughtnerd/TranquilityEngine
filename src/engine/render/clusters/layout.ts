@@ -17,7 +17,7 @@
 import { BVH_CHILDREN, BVH_EMPTY, BVH_LEAF, CLUSTER_MAX_TRIANGLES, CLUSTER_NONE, CLUSTER_STREAM, QUANTIZED, TANGENT_SIGN_BIT, TERMINAL_ERROR } from "../../models/clusters/types";
 
 /** The WGSL types a record's field can have (storage address space). */
-export type WgslType = "f32" | "u32" | "i32" | "vec2f" | "vec2u" | "vec3f" | "vec3u" | "vec4f" | "vec4u" | "mat4x4f" | `array<${"f32" | "u32" | "vec4f" | "vec4u"}, ${number}>`;
+export type WgslType = "f32" | "u32" | "i32" | "vec2f" | "vec2u" | "vec2i" | "vec3f" | "vec3u" | "vec4f" | "vec4u" | "mat4x4f" | `array<${"f32" | "u32" | "vec4f" | "vec4u"}, ${number}>`;
 
 /** One field of a record: its name in WGSL, its first word, its type, and whether kernels update it atomically. */
 export interface RecordField {
@@ -379,6 +379,7 @@ function sizeAndAlign(type: WgslType): { size: number; align: number } {
       return { size: 4, align: 4 };
     case "vec2f":
     case "vec2u":
+    case "vec2i":
       return { size: 8, align: 8 };
     case "vec3f":
     case "vec3u":

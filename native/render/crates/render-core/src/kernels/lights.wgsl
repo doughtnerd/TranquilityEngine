@@ -42,7 +42,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let inside = p.x < chainParams[2] && p.y < chainParams[3];
   var d = 0.0;
   if (inside) {
-    d = textureLoad(depth, vec2i(p), 0).r;
+    d = textureLoad(depth, vec2i(p + vec2u(chainParams[5], chainParams[6])), 0).r;
   }
   chain[i] = mlChainSeed(d, inside, bitcast<f32>(chainParams[4]));
 }
@@ -163,8 +163,9 @@ struct MlParams {
   sampleWidth: u32,
   sampleHeight: u32,
   previousSize: vec2f,
+  origin: vec2i,
 }
-const ML_PARAMS_WORDS: u32 = 80u;
+const ML_PARAMS_WORDS: u32 = 84u;
 const ML_PARAMS_VIEW: u32 = 0u;
 const ML_PARAMS_INVERSE_VIEW: u32 = 16u;
 const ML_PARAMS_PREVIOUS_CLIP: u32 = 32u;
@@ -196,6 +197,7 @@ const ML_PARAMS_LIST_TILES_X: u32 = 75u;
 const ML_PARAMS_SAMPLE_WIDTH: u32 = 76u;
 const ML_PARAMS_SAMPLE_HEIGHT: u32 = 77u;
 const ML_PARAMS_PREVIOUS_SIZE: u32 = 78u;
+const ML_PARAMS_ORIGIN: u32 = 80u;
 struct MlCounters {
   gridIndices: u32,
   cappedCells: u32,
@@ -1248,23 +1250,32 @@ fn mycoAreaCookieLookup(toLight: vec3f, w: vec3f, h: vec3f, n: vec3f, v: vec3f, 
   var a: vec2f = mycoCookieAtlasUv(uv, r0);
   return vec3f(a.x, a.y, lod);
 }
-fn mlCookieRect(word: u32, atlasSize: f32) -> vec4f {
+fn mlCookieRect(word: u32, atlasSize: vec2f) -> vec4f {
   var x: f32 = f32(word & 8191u);
   var y: f32 = f32((word >> 13u) & 8191u);
   var w: f32 = exp2(f32(((word >> 26u) & 7u) + 2u));
   var h: f32 = exp2(f32(((word >> 29u) & 7u) + 2u));
-  return vec4f(x, y, w, h) / atlasSize;
+  return vec4f(x / atlasSize.x, y / atlasSize.y, w / atlasSize.x, h / atlasSize.y);
 }
 fn mlCookieLevels(word: u32) -> vec2f {
   var lw: u32 = (word >> 26u) & 7u;
   var lh: u32 = (word >> 29u) & 7u;
   return vec2f(exp2(f32(max(lw, lh) + 2u)), f32(min(lw, lh)));
 }
+fn mlCookieWhole(l: vec4f, word: u32, atlasSize: vec2f) -> vec2f {
+  var rect: vec4f = mlCookieRect(word, atlasSize);
+  var corner: vec2f = vec2f(rect.x, rect.y) * atlasSize;
+  var past: vec2f = corner + vec2f(rect.z, rect.w) * atlasSize;
+  var texel: f32 = exp2(ceil(l.z));
+  var first: vec2f = (ceil((corner - vec2f(4.0)) / texel) + vec2f(0.5)) * texel;
+  var last: vec2f = (floor((past + vec2f(4.0)) / texel) - vec2f(0.5)) * texel;
+  return clamp(vec2f(l.x, l.y) * atlasSize, first, last) / atlasSize;
+}
 fn mlSpotTanHalf(coneScale: f32, coneOffset: f32) -> f32 {
   var c: f32 = clamp(0.0 - coneOffset / max(coneScale, 0.000001), 0.0001, 1.0);
   return sqrt(max(1.0 - c * c, 0.0)) / c;
 }
-fn mlCookieLookupAt(word: u32, atlasSize: f32, kind: f32, origin: vec3f, right: vec3f, up: vec3f, forward: vec3f, tanHalf: f32, p: vec3f, dpx: vec3f, dpy: vec3f) -> vec4f {
+fn mlCookieLookupAt(word: u32, atlasSize: vec2f, kind: f32, origin: vec3f, right: vec3f, up: vec3f, forward: vec3f, tanHalf: f32, p: vec3f, dpx: vec3f, dpy: vec3f) -> vec4f {
   var lv: vec2f = mlCookieLevels(word);
   var r1: vec4f = vec4f(origin.x, origin.y, origin.z, kind);
   var r2: vec4f = vec4f(right.x, right.y, right.z, lv.x);
@@ -1275,7 +1286,7 @@ fn mlCookieLookupAt(word: u32, atlasSize: f32, kind: f32, origin: vec3f, right: 
 fn mlCookieCoarse(l: vec4f, word: u32) -> vec4f {
   return vec4f(l.x, l.y, mlCookieLevels(word).y, l.w);
 }
-fn mlAreaCookieAt(word: u32, atlasSize: f32, toLight: vec3f, w: vec3f, h: vec3f, n: vec3f, v: vec3f, t1: vec4f, specular: f32) -> vec3f {
+fn mlAreaCookieAt(word: u32, atlasSize: vec2f, toLight: vec3f, w: vec3f, h: vec3f, n: vec3f, v: vec3f, t1: vec4f, specular: f32) -> vec3f {
   var lv: vec2f = mlCookieLevels(word);
   var r2: vec4f = vec4f(0.0, 0.0, 0.0, lv.x);
   var r3: vec4f = vec4f(0.0, 0.0, 0.0, lv.y);
@@ -1315,17 +1326,17 @@ struct MlSurface {
 }
 fn mlSurfaceAt(px: vec2u) -> MlSurface {
   var s: MlSurface;
-  let d = textureLoad(depthTex, vec2i(px), 0).r;
+  let d = textureLoad(depthTex, vec2i(px) + params.origin, 0).r;
   s.depth = d;
   s.sky = mlIsSky(d, params.far) || px.x >= u32(params.size.x) || px.y >= u32(params.size.y);
   if (s.sky) {
     return s;
   }
   s.position = mlPixelPosition(vec2f(px), params.jitter, d, params.size, params.projectX, params.projectY);
-  let n = textureLoad(normalTex, vec2i(px), 0).xyz;
+  let n = textureLoad(normalTex, vec2i(px) + params.origin, 0).xyz;
   s.normal = n / max(length(n), 1e-6);
   s.view = -normalize(s.position);
-  let r = textureLoad(reflectivityTex, vec2i(px), 0);
+  let r = textureLoad(reflectivityTex, vec2i(px) + params.origin, 0);
   s.f0 = r.rgb;
   s.roughness = mlRoughness(r.a);
   s.f90 = mlReflectance90(r.rgb);
@@ -1352,11 +1363,11 @@ fn mlAreaLightTerms(light: MlLight, s: MlSurface, minv: mat3x3f) -> vec2f {
   let hy = (params.view * vec4f(light.axisY, 0.0)).xyz;
   return mlAreaTerms(mlAreaShapeOf(light), minv, s.position, s.normal, s.view, mlLightPosition(light), hx, hy);
 }
-fn mlCookieAtlasSize() -> f32 {
-  return f32(textureDimensions(cookieAtlas).x);
+fn mlCookieAtlasSize() -> vec2f {
+  return vec2f(textureDimensions(cookieAtlas));
 }
-fn mlCookieRead(l: vec4f) -> vec3f {
-  return mycoCookieValue(textureSampleLevel(cookieAtlas, cookieSampler, l.xy, l.z)) * l.w;
+fn mlCookieRead(l: vec4f, word: u32) -> vec3f {
+  return mycoCookieValue(textureSampleLevel(cookieAtlas, cookieSampler, mlCookieWhole(l, word, mlCookieAtlasSize()), l.z)) * l.w;
 }
 fn mlLightCookie(light: MlLight, origin: vec3f, right: vec3f, up: vec3f, forward: vec3f, p: vec3f, dpx: vec3f, dpy: vec3f, coarse: bool) -> vec3f {
   if (light.cookie == ML_NONE) {
@@ -1375,7 +1386,7 @@ fn mlLightCookie(light: MlLight, origin: vec3f, right: vec3f, up: vec3f, forward
   if (coarse) {
     l = mlCookieCoarse(l, light.cookie);
   }
-  return mlCookieRead(l);
+  return mlCookieRead(l, light.cookie);
 }
 fn cookieWeight(light: MlLight, s: MlSurface) -> f32 {
   if (light.cookie == ML_NONE) {
@@ -1692,14 +1703,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let cell = vec2u(i % sw, i / sw);
   let px = vec2u(mlSampleOrigin(cell.x, cell.y, params.frame, params.sampleStride));
   let n = min(params.samples, 4u);
-  let d = textureLoad(depthTex, vec2i(px), 0).r;
+  let d = textureLoad(depthTex, vec2i(px) + params.origin, 0).r;
   if (mlIsSky(d, params.far)) {
     return;
   }
   let position = mlPixelPosition(vec2f(px), params.jitter, d, params.size, params.projectX, params.projectY);
-  let nv = textureLoad(normalTex, vec2i(px), 0).xyz;
+  let nv = textureLoad(normalTex, vec2i(px) + params.origin, 0).xyz;
   let normal = nv / max(length(nv), 1e-6);
-  let footprint = d * 2.0 * params.projectY / params.size.y;
+  let footprint = d * 2.0 * abs(params.projectY) / params.size.y;
   let origin = (params.inverseView * vec4f(position + normal * (1.5 * footprint), 1.0)).xyz;
   var traced: array<u32, 4>;
   for (var k = 0u; k < n; k = k + 1u) {
@@ -1830,11 +1841,11 @@ fn cellAgreement(c: vec2i, s: MlSurface) -> f32 {
   if (q.x >= u32(params.size.x) || q.y >= u32(params.size.y)) {
     return 0.0;
   }
-  let d = textureLoad(depthTex, vec2i(q), 0).r;
+  let d = textureLoad(depthTex, vec2i(q) + params.origin, 0).r;
   if (mlIsSky(d, params.far)) {
     return 0.0;
   }
-  let n = textureLoad(normalTex, vec2i(q), 0).xyz;
+  let n = textureLoad(normalTex, vec2i(q) + params.origin, 0).xyz;
   return mlAgreement(s.depth, d, s.normal, n / max(length(n), 1e-6));
 }
 @compute @workgroup_size(64)
@@ -1915,8 +1926,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
         let we = (params.view * vec4f(light.axisX, 0.0)).xyz * -1.0;
         let he = (params.view * vec4f(light.axisY, 0.0)).xyz;
         let size = mlCookieAtlasSize();
-        d = d * mlCookieRead(vec4f(mlAreaCookieAt(light.cookie, size, toLight, we, he, s.normal, s.view, t1, 0.0), 1.0));
-        sp = sp * mlCookieRead(vec4f(mlAreaCookieAt(light.cookie, size, toLight, we, he, s.normal, s.view, t1, 1.0), 1.0));
+        d = d * mlCookieRead(vec4f(mlAreaCookieAt(light.cookie, size, toLight, we, he, s.normal, s.view, t1, 0.0), 1.0), light.cookie);
+        sp = sp * mlCookieRead(vec4f(mlAreaCookieAt(light.cookie, size, toLight, we, he, s.normal, s.view, t1, 1.0), 1.0), light.cookie);
       }
     } else {
       let t = mlLightTerms(light, s);
@@ -2099,8 +2110,8 @@ fn unpackGeometry(v: vec2u) -> MlGeometry {
   return MlGeometry(a.x, a.y, unpack2x16float(v.y & 0xffffu).x, mlOctDecode(unpack4x8snorm(v.y).zw));
 }
 fn sameSurface(q: vec2i, s: MlSurface) -> bool {
-  let n = textureLoad(normalTex, q, 0).xyz;
-  return mlHistoryTapValid(s.depth, textureLoad(depthTex, q, 0).r, s.normal, n / max(length(n), 1e-6));
+  let n = textureLoad(normalTex, q + params.origin, 0).xyz;
+  return mlHistoryTapValid(s.depth, textureLoad(depthTex, q + params.origin, 0).r, s.normal, n / max(length(n), 1e-6));
 }
 fn envOf(s: MlSurface) -> vec3f {
   return mlEnvBrdf(s.f0, s.f90, clamp(dot(s.normal, s.view), 0.0, 1.0), s.roughness);
@@ -2158,8 +2169,8 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
   let nw = worldNormal(s.normal);
   let clip = params.previousClip * (params.inverseView * vec4f(s.position, 1.0));
   let expected = min(clip.w, ML_FARTHEST);
-  let velocity = textureLoad(velocityTex, vec2i(px), 0).xy;
-  let at = vec2f(px) + velocity * params.size;
+  let velocity = textureLoad(velocityTex, vec2i(px) + params.origin, 0).xy;
+  let at = vec2f(px) + velocity * vec2f(1.0, sign(params.projectY)) * params.size;
   let base = floor(at);
   let fr = at - base;
   let pw = u32(params.previousSize.x);
@@ -3583,7 +3594,7 @@ struct MlVsmParams {
 var<private> mlVsmFootprintScale: f32 = 1.0;
 fn mlVsmFootprint(p: vec3f) -> f32 {
   let z = max((params.view * vec4f(p, 1.0)).z, 0.0);
-  return z * 2.0 * params.projectY / max(params.size.y, 1.0) * mlVsmFootprintScale;
+  return z * 2.0 * abs(params.projectY) / max(params.size.y, 1.0) * mlVsmFootprintScale;
 }
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) groups: vec3u) {
@@ -3595,14 +3606,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   }
   let cell = vec2u(i % sw, i / sw);
   let px = vec2u(mlSampleOrigin(cell.x, cell.y, params.frame, params.sampleStride));
-  let d = textureLoad(depthTex, vec2i(px), 0).r;
+  let d = textureLoad(depthTex, vec2i(px) + params.origin, 0).r;
   if (mlIsSky(d, params.far)) {
     return;
   }
   let position = mlPixelPosition(vec2f(px), params.jitter, d, params.size, params.projectX, params.projectY);
-  let nv = textureLoad(normalTex, vec2i(px), 0).xyz;
+  let nv = textureLoad(normalTex, vec2i(px) + params.origin, 0).xyz;
   let normal = nv / max(length(nv), 1e-6);
-  let footprint = d * 2.0 * params.projectY / params.size.y;
+  let footprint = d * 2.0 * abs(params.projectY) / params.size.y;
   let origin = (params.inverseView * vec4f(position + normal * (1.5 * footprint), 1.0)).xyz;
   let n = min(params.samples, 4u);
   for (var k = 0u; k < n; k = k + 1u) {
@@ -3884,7 +3895,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
       }
       visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, p, mlShortenGoal(p, goal, 0.05), 0.0).x;
     }
-    shadowed = shadowed + f.xyz * (visible * r.x * f32(stride) / (max(f.w, 1e-20) * f32(n)));
+    let share = unpack2x16float(light.flags).y;
+    shadowed = shadowed + f.xyz * (share * visible * r.x * f32(stride) / (max(f.w, 1e-20) * f32(n)));
     lit = lit + visible;
     picked = picked + 1.0;
   }
@@ -3961,7 +3973,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
       }
       visible = traceVisibility(index, (light.flags & ML_LIGHT_FLAG_VIRTUAL_MAP) != 0u, p, mlShortenGoal(p, goal, 0.05), 0.0).x;
     }
-    shadowed = shadowed + f.xyz * (visible * r.x * f32(stride) / (max(f.w, 1e-20) * f32(n)));
+    let share = unpack2x16float(light.flags).y;
+    shadowed = shadowed + f.xyz * (share * visible * r.x * f32(stride) / (max(f.w, 1e-20) * f32(n)));
     lit = lit + visible;
     picked = picked + 1.0;
   }

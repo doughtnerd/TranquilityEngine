@@ -179,10 +179,11 @@ describe("the core frame's draw calls and triangles (task S1)", () => {
     const upTo = (frames: Frame[]): number[] => frames.slice(0, plain.colour).map((f) => f.made);
     expect(upTo(culled.frames)).toEqual(upTo(plain.frames));
     // then the kernels: the cull's two and the pyramid's twelve, made after every pipeline of the picture
-    const picture = plain.frames.at(-1)!.made;
+    // (both runs make the distance field's five kernels after the picture's too: the tier has one)
+    const picture = plain.frames[plain.colour - 1]!.made, field = 5;
     expect(picture).toBeGreaterThan(0);
-    expect(plain.frames[plain.colour - 1]!.made).toBe(picture);
-    expect(culled.frames.at(-1)!.made).toBe(picture + 14);
+    expect(plain.frames.at(-1)!.made).toBe(picture + field);
+    expect(culled.frames.at(-1)!.made).toBe(picture + field + 14);
     // The cull begins once its two kernels are made. Until then every instance is drawn and each indirect draw states
     // its triangles whole (the 74 of the frame without the cull); from the kernel's first count read back the draws
     // state what it counted, which on the null device (no kernel runs) is none: the two fullscreen triangles are left.

@@ -289,7 +289,7 @@ pub struct ChainRun {
 
 /// Whether what a kernel binds depends on the repetition's view.
 fn of_view(kernel: &PassSpec<'_>) -> bool {
-    let viewed = |source| matches!(source, Source::GraphOfView(_) | Source::Before(_));
+    let viewed = |source| matches!(source, Source::GraphOfView(_) | Source::GraphOfViewElse(..) | Source::Before(_));
     kernel.bindings.iter().any(|binding| viewed(binding.source))
         || kernel.steps.iter().any(
             |step| matches!(step.dispatch, Dispatch::Indirect { source, .. } if viewed(source)),
@@ -638,6 +638,15 @@ impl ChainRun {
             self.starts.worked();
         }
         status
+    }
+
+    /// Makes what the kernels need of the frame's device and performs nothing: in place of [`Self::execute`] in a frame
+    /// that has nothing for the chain to read yet, so that its kernels compile beside those it waits for.
+    pub fn prepare<D: Device>(&mut self, chain: &ChainSpec<'_>, run: &Run<'_>, frame: &mut CoreFrame<'_, D>) -> Status {
+        if self.valid && run.has(self.work) && self.meets(chain, frame) {
+            return self.attach(chain, frame);
+        }
+        Status::Ok
     }
 
     /// Whether the frame's device has a kernel's objects still to make.

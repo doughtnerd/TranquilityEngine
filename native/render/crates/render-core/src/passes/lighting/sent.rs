@@ -10,19 +10,19 @@ use crate::passes::scene::bytes_of;
 
 /// The words a buffer was last written with.
 #[derive(Debug, Default)]
-pub(super) struct Sent {
+pub(in crate::passes) struct Sent {
     words: Vec<u32>,
 }
 
 impl Sent {
     /// Room for `words` words. False when memory was refused.
-    pub(super) fn reserve(&mut self, words: usize) -> bool {
+    pub(in crate::passes) fn reserve(&mut self, words: usize) -> bool {
         self.words.try_reserve_exact(words.saturating_sub(self.words.len())).is_ok()
     }
 
     /// Writes `words` from the beginning of `buffer`: all of them when `kept` is false (the buffer does not hold what it
     /// was last written with), else from the first to the last that is another than was written.
-    pub(super) fn write<D: Device>(
+    pub(in crate::passes) fn write<D: Device>(
         &mut self,
         device: &mut D,
         buffer: PooledBuffer,

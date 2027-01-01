@@ -282,6 +282,10 @@ pub enum Source {
     /// The instance of a graph resource in the repetition's graph view ([`Repeat::view`]), the frame's where that
     /// view has none: a camera with its own targets has its own depth.
     GraphOfView(&'static str),
+    /// [`Source::GraphOfView`] of the first name where the repetition's view has that resource, else of the second: a
+    /// target another pass may have made anew, in some of the frame's views alone (the geometry pass's with the decals
+    /// in it). A [`Bind::Texture`] of a chain's kernel ([`ChainSpec`]).
+    GraphOfViewElse(&'static str, &'static str),
     /// What **the frame before** wrote into a history resource of this name, in the repetition's graph view where that
     /// view has one, wherever the read stands beside this frame's writes. A read ([`Bind::StorageRead`],
     /// [`Bind::Uniform`], [`Bind::Texture`]). In a chain ([`ChainSpec`]) this is the only way to it: there
@@ -709,7 +713,9 @@ impl<'a> PassSpec<'a> {
                 binding.bind,
                 Bind::StorageWrite | Bind::StorageReadWrite | Bind::StorageTexture { .. }
             );
-            let kept = !(writes && matches!(binding.source, Source::Before(_)));
+            let sampled = matches!(binding.bind, Bind::Texture { .. });
+            let kept = !(writes && matches!(binding.source, Source::Before(_)))
+                && (sampled || !matches!(binding.source, Source::GraphOfViewElse(..)));
             let sourced = from_graph || !matches!(binding.bind, Bind::StorageTexture { .. });
             // a part is of a graph texture, seen as the shader sees it
             let parted = match binding.bind {
@@ -811,8 +817,8 @@ impl<'a> PassSpec<'a> {
             (Source::Given(a), Source::Given(b)) => a == b,
             (Source::Before(a), Source::Before(b)) => a == b,
             (
-                Source::Graph(a) | Source::GraphOfView(a),
-                Source::Graph(b) | Source::GraphOfView(b),
+                Source::Graph(a) | Source::GraphOfView(a) | Source::GraphOfViewElse(a, _),
+                Source::Graph(b) | Source::GraphOfView(b) | Source::GraphOfViewElse(b, _),
             ) => a == b,
             _ => false,
         };

@@ -42,7 +42,8 @@ struct View {
     // Places in `media`: x of the first volume, z of the first particle, w of the first tile's list. y: how many volumes.
     media: vec4u,
     // x: the share of the ambient light the fog scatters. y: 1 where the frame has particles. z: at how many places a
-    // froxel that the frame before did not have is lit, `misses.length` at most.
+    // froxel that the frame before did not have is lit, `misses.length` at most. w: the slices in a row of the many
+    // lights' volume of this view; 0: it has none, and every light is met here.
     ambient: vec4f,
     // Those places: xy in its column and z in its slice, a share each.
     misses: array<vec4f, 4>,

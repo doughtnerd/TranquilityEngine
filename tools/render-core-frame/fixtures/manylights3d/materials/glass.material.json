@@ -1,0 +1,8 @@
+{
+  "format": "myco.material@1",
+  "color": "#a8d8ff40",
+  "roughness": 0.15,
+  "metalness": 0,
+  "alphaMode": "blend",
+  "doubleSided": true
+}

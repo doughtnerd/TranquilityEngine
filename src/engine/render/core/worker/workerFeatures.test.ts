@@ -252,6 +252,7 @@ describe("a terrain's details, its core in a worker (W12b, for D17a part 2)", { 
 describe("a frame's records, its core in a worker (CM4's S3)", { timeout: 60_000 }, () => {
   it("reach the worker's core behind the settings, each frame that has them", async () => {
     camera();
+    Graphics._apply("Low"); // (a tier whose own writers say nothing in a record)
     let exposure = 0;
     const writer: RowWriter = {
       prepare: (_capacities, settings) => {

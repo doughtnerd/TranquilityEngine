@@ -77,7 +77,7 @@ describe("the draw log's names agree with the pass record's", () => {
   it("prints every key range the core has by its name, and the index and echo as the key's low bits", () => {
     const ids = KEY_RANGE_NAMES.map((_, id) => id);
     const draws = drawnIn(ids, () => undefined);
-    expect(draws).toHaveLength(27);
+    expect(draws).toHaveLength(28);
     draws.forEach((d, id) => expect(d.pipeline).toBe(`${KEY_RANGE_NAMES[id]}/c05`));
     expect(draws.some((d) => d.pipeline.startsWith("pass "))).toBe(false);
   });

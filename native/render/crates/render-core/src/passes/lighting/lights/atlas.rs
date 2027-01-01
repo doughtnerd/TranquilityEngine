@@ -31,7 +31,7 @@ use render_device::{
 };
 
 use crate::gpu::{BindEntry, GpuContext, Label, PooledBuffer, PooledTexture, ViewSpec};
-use crate::graph::{names, GraphState, PassId, Subresource, TextureDecl};
+use crate::graph::{names, GraphState, PassId, PassKind, Subresource, TextureDecl};
 use crate::passes::kinds::Run;
 use crate::passes::scene::bytes_of;
 use crate::passes::{render_pass, CoreFrame};
@@ -215,6 +215,8 @@ impl LightAtlas {
             .usage(texture_usage::RENDER_ATTACHMENT | texture_usage::TEXTURE_BINDING | texture_usage::COPY_DST)
             .persistent();
         let mut pass = graph.add_pass(PASS);
+        // (before the many lights, the first that read it)
+        pass.kind(PassKind::ManyLights);
         pass.create(names::LIGHT_ATLAS, decl)
             .colour_at(names::LIGHT_ATLAS, Subresource::layer(0), ColorLoad::Load, true);
         self.pass = pass.id();

@@ -11,6 +11,7 @@ const LAYOUT: Record<string, readonly [size: number, align: number]> = {
   u32: [4, 4],
   "atomic<u32>": [4, 4],
   vec2f: [8, 8],
+  vec2i: [8, 8],
   vec3f: [12, 16],
   vec4f: [16, 16],
   mat4x4f: [64, 16],

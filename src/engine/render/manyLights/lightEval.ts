@@ -37,6 +37,7 @@
  */
 import { AREA_SHAPE_FUNCTIONS } from "../lights/areaShapes";
 import { AREA_COOKIE_LOOKUP } from "../lights/cookieRows";
+import { COOKIE_BORDER } from "../lights/cookies";
 import { shaderSource } from "../shaderSource/shaderSource";
 import { COOKIE_PACKED } from "./layout";
 
@@ -244,7 +245,10 @@ FN(KV3, mlAreaPoint, KF shape, KV3 center, KV3 halfX, KV3 halfY, KV2 uv) {
  * of the forward row comes from the light's own fields: the origin is its position, a spot's or point light's u and v
  * axes ride in its half-axes and its +Z is its direction, a spot's cone half-angle is its glTF cone's outer edge.
  *
- * - `mlCookieRect(packed, atlasSize)`: the rectangle in atlas UV (the forward row's `r0`).
+ * - `mlCookieRect(packed, atlasSize)`: the rectangle in atlas UV (the forward row's `r0`); the atlas need not be square.
+ * - `mlCookieWhole(l, packed, atlasSize)`: a lookup's place kept to the texels its rectangle (with its border) fills whole
+ *   at the coarser of the two levels the read mixes: a texel past them is a neighbour's too, and a cookie far away got
+ *   dark or foreign edges from it.
  * - `mlCookieLevels(packed)`: (the rectangle's larger side in texels, its last level), `r2.w` and `r3.w`: the last level
  *   is where its shorter side is 4 texels (`cookieMipCount`), the "4 × 4 mip" sampling weighs by.
  * - `mlSpotTanHalf(coneScale, coneOffset)`: tan of the cone's half-angle, from the table's glTF cone (`r4.w`).
@@ -262,12 +266,12 @@ FN(KV3, mlAreaPoint, KF shape, KV3 center, KV3 halfX, KV3 halfY, KV2 uv) {
 export const LIGHT_COOKIES = shaderSource(
   AREA_COOKIE_LOOKUP,
   /* KSL */ `
-FN(KV4, mlCookieRect, KU word, KF atlasSize) {
+FN(KV4, mlCookieRect, KU word, KV2 atlasSize) {
   VAR(KF, x) = KF(word & ${COOKIE_PACKED.X_MASK}u);
   VAR(KF, y) = KF((word >> ${COOKIE_PACKED.Y_SHIFT}u) & ${COOKIE_PACKED.X_MASK}u);
   VAR(KF, w) = exp2(KF(((word >> ${COOKIE_PACKED.WIDTH_SHIFT}u) & ${COOKIE_PACKED.SIDE_MASK}u) + ${COOKIE_PACKED.MIN_LOG2}u));
   VAR(KF, h) = exp2(KF(((word >> ${COOKIE_PACKED.HEIGHT_SHIFT}u) & ${COOKIE_PACKED.SIDE_MASK}u) + ${COOKIE_PACKED.MIN_LOG2}u));
-  return KV4(x, y, w, h) / atlasSize;
+  return KV4(x / atlasSize.x, y / atlasSize.y, w / atlasSize.x, h / atlasSize.y);
 }
 
 FN(KV2, mlCookieLevels, KU word) {
@@ -276,12 +280,22 @@ FN(KV2, mlCookieLevels, KU word) {
   return KV2(exp2(KF(max(lw, lh) + ${COOKIE_PACKED.MIN_LOG2}u)), KF(min(lw, lh)));
 }
 
+FN(KV2, mlCookieWhole, KV4 l, KU word, KV2 atlasSize) {
+  VAR(KV4, rect) = mlCookieRect(word, atlasSize);
+  VAR(KV2, corner) = KV2(rect.x, rect.y) * atlasSize;
+  VAR(KV2, past) = corner + KV2(rect.z, rect.w) * atlasSize;
+  VAR(KF, texel) = exp2(ceil(l.z));
+  VAR(KV2, first) = (ceil((corner - KV2(${COOKIE_BORDER}.0)) / texel) + KV2(0.5)) * texel;
+  VAR(KV2, last) = (floor((past + KV2(${COOKIE_BORDER}.0)) / texel) - KV2(0.5)) * texel;
+  return clamp(KV2(l.x, l.y) * atlasSize, first, last) / atlasSize;
+}
+
 FN(KF, mlSpotTanHalf, KF coneScale, KF coneOffset) {
   VAR(KF, c) = clamp(0.0 - coneOffset / max(coneScale, 0.000001), 0.0001, 1.0);
   return sqrt(max(1.0 - c * c, 0.0)) / c;
 }
 
-FN(KV4, mlCookieLookupAt, KU word, KF atlasSize, KF kind, KV3 origin, KV3 right, KV3 up, KV3 forward, KF tanHalf, KV3 p, KV3 dpx, KV3 dpy) {
+FN(KV4, mlCookieLookupAt, KU word, KV2 atlasSize, KF kind, KV3 origin, KV3 right, KV3 up, KV3 forward, KF tanHalf, KV3 p, KV3 dpx, KV3 dpy) {
   VAR(KV2, lv) = mlCookieLevels(word);
   VAR(KV4, r1) = KV4(origin.x, origin.y, origin.z, kind);
   VAR(KV4, r2) = KV4(right.x, right.y, right.z, lv.x);
@@ -294,7 +308,7 @@ FN(KV4, mlCookieCoarse, KV4 l, KU word) {
   return KV4(l.x, l.y, mlCookieLevels(word).y, l.w);
 }
 
-FN(KV3, mlAreaCookieAt, KU word, KF atlasSize, KV3 toLight, KV3 w, KV3 h, KV3 n, KV3 v, KV4 t1, KF specular) {
+FN(KV3, mlAreaCookieAt, KU word, KV2 atlasSize, KV3 toLight, KV3 w, KV3 h, KV3 n, KV3 v, KV4 t1, KF specular) {
   VAR(KV2, lv) = mlCookieLevels(word);
   VAR(KV4, r2) = KV4(0.0, 0.0, 0.0, lv.x);
   VAR(KV4, r3) = KV4(0.0, 0.0, 0.0, lv.y);

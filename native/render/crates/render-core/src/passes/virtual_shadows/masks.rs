@@ -24,7 +24,7 @@ use alloc::vec::Vec;
 
 use render_abi::VirtualShadows as Record;
 use render_device::{
-    shader_stage, BindGroupLayoutDesc, BindGroupLayoutEntry, BindGroupLayoutId, BindingType, ColorLoad, ColorTarget, Device,
+    shader_stage, BindGroupLayoutDesc, BindGroupLayoutEntry, BindGroupLayoutId, BindingType, ColorTarget, Device,
     DeviceResult, PassCommand, RenderPassDesc, RenderPipelineDesc, ShaderId, TextureFormat, TextureSampleType,
     TextureViewDimension,
 };
@@ -32,11 +32,11 @@ use render_device::{
 use super::chains::{self, PAGE_TEXELS};
 use super::schedule::View;
 use crate::gpu::Label;
-use crate::graph::{PassId, PassKind, PassWork, Subresource};
+use crate::graph::{PassId, PassKind, PassWork};
 use crate::kernels::vsm::layout::params;
 use crate::passes::kinds::screen_pass::{bind_texture, geometry_views, size_of, texels_entry, view_of};
 use crate::passes::kinds::{Run, Setup};
-use crate::passes::lighting::{light_pass, screen_layer, LightLayer};
+use crate::passes::lighting::{also_light, light_pass, LightLayer};
 use crate::passes::scene::{own_targets, room, MAX_OWN};
 use crate::passes::{render_pass, timing_tag, CoreFrame};
 use crate::pipeline::keys::{self, Pass};
@@ -202,8 +202,7 @@ impl Masks {
                 light_pass(setup.graph, setup.frame, NAME, kind, LightLayer::SunMask, set, size_of(&targets, set));
             pass.work(PassWork::Fullscreen);
             if self.at == 1 {
-                let (layer, clear) = screen_layer(setup.frame, LightLayer::LocalMask);
-                pass.colour_at(crate::graph::names::SCREEN_LIGHT, Subresource::layer(layer), ColorLoad::Clear(clear), true);
+                also_light(&mut pass, setup.frame, LightLayer::LocalMask);
             }
             if self.ready && masked {
                 pass.sample(chains::MASKS[0]).sample(chains::MASKS[1]);

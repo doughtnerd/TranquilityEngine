@@ -320,10 +320,10 @@ describe("occlusion in the whole core frame (task O1)", () => {
     expect(Graphics._apply("Open")).toBe(true);
     const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
     expect(await s.started).toBe(true);
-    await settle(s, world);
+    await settle(s, world, 20); // (the groups' first level has faded in)
     const open = stats();
     expect(Graphics._apply("Occluding")).toBe(true);
-    await settle(s, world);
+    await settle(s, world, 20);
     expect(stats()).toEqual(open);
     expect(behind.map((g) => g.visibility)).toEqual(["drawn", "drawn", "drawn"]);
   });

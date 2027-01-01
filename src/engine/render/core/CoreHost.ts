@@ -294,6 +294,12 @@ export interface FrameInputs extends EnvironmentInputs, FogInputs {
    */
   cookieAtlasSize?: number;
   /**
+   * What the many lights run at (layout revision 15; task D8c2): one of `MANY_LIGHTS_*`, set with
+   * `TIER_FLAGS.MANY_LIGHTS` by their writer's `prepare` (`frame/manyLightRows.ts`). Unset, 0: off. The host clears it
+   * before each frame's `prepare`.
+   */
+  manyLights?: number;
+  /**
    * The frame's records (`frameRecords.ts`): the sky, the clouds, a view's ambient occlusion, the virtual shadow maps,
    * global illumination, the light atlases' rows. A feature's writer adds its own in its `prepare`; one that is not there
    * is off. The host's own settings always have it, empty before each frame's `prepare`. Unset: none.
@@ -749,7 +755,7 @@ export class CoreHost {
     s.morphWeightCount = s.crowdAgentCount = s.terrainPatchCount = 0;
     s.detailWind = undefined;
     s.detailPulse = 0;
-    s.cookieAtlasSize = 0;
+    s.cookieAtlasSize = s.manyLights = 0;
     s.records!.clear();
     clearEnvironment(s);
     clearFog(s);
@@ -944,6 +950,7 @@ export class CoreHost {
     for (let i = 0; i < 4; i++) data.setFloat32(settingsAt + f.detailWind.offset + i * 4, wind?.[i] ?? 0, true);
     data.setFloat32(settingsAt + f.detailPulse.offset, settings.detailPulse ?? 0, true);
     data.setUint32(settingsAt + f.cookieAtlasSize.offset, settings.cookieAtlasSize ?? 0, true);
+    data.setUint8(settingsAt + f.manyLights.offset, settings.manyLights ?? 0);
 
     writeEnvironment(data, settingsAt, settings);
     writeFog(data, settingsAt, settings);

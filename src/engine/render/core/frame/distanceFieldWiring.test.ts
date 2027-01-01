@@ -1,6 +1,5 @@
 // What a World tells the global distance field on the core frame (CM4 task D8c1): the rows of table 33 its renderers,
-// its static blocks' cells and its terrains have, through the row writers `parts.ts` registers and the field's own
-// (which `parts.ts` registers with the field's first reader), over the null-device build; and the same World with its core in a worker. What a row holds is `distanceFieldRows.test.ts`'.
+// its static blocks' cells and its terrains have, through the row writers `parts.ts` registers, over the null-device build; and the same World with its core in a worker. What a row holds is `distanceFieldRows.test.ts`'.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Camera, Engine, GameObject, MeshRenderer, SceneManager, Terrain } from "../../../../myco";
 import { encodePng } from "../../../core/png";
@@ -13,7 +12,6 @@ import { DRAWABLE, FIELD_INSTANCE, FIELD_INSTANCE_FLAGS, FIELD_SHAPE_BOX, FIELD_
 import type { CoreHost } from "../CoreHost";
 import { drive, kinds } from "../worker/workerDrive.testSupport";
 import { CoreSurface } from "./CoreSurface";
-import { distanceFieldRows } from "./distanceFieldRows";
 import { registerRowWriter, type RowWriter } from "./hooks";
 import "./parts";
 
@@ -48,7 +46,6 @@ beforeEach(async () => {
   );
   engine = await Engine.create({ headless: true });
   await SceneManager.load("s.json");
-  ends.push(registerRowWriter(() => distanceFieldRows));
 });
 
 afterEach(async () => {

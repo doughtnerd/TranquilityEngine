@@ -13,7 +13,7 @@
 //! each). A fragment's two more: a texture read is answered by a function the test gives
 //! ([`Evaluator::textures`]), and a screen derivative is a fixed fraction of the value ([`SLOPE`]): one pixel has no
 //! neighbour, and what a test of a fragment asks is whether two texts read the same things and compute the same.
-//! A kernel's one more: what it stores in a 3D texture is kept for the test ([`Evaluator::stored`]).
+//! A kernel's one more: what it stores in a texture is kept for the test ([`Evaluator::stored`]).
 //! What neither does: an atomic that reads and writes (`atomicAdd`; a plain `atomicLoad` and
 //! `atomicStore` are memory), a barrier, a `switch`, a `discard` that is reached; and naga's evaluator refuses a
 //! result that is infinite or not a number, and `normalize` of a zero vector.
@@ -238,8 +238,8 @@ impl Evaluator {
         self.volume_sizes = Some(Rc::new(sizes));
     }
 
-    /// What the calls since the last asking stored in a 3D storage texture, in their order: each texel, and the words of
-    /// the value the text gave (the texture's format is not taken into account).
+    /// What the calls since the last asking stored in a storage texture, in their order: each texel (0 deep in a 2D one),
+    /// and the words of the value the text gave (the texture's format is not taken into account).
     pub fn stored(&mut self) -> Vec<([u32; 3], [u32; 4])> {
         std::mem::take(&mut self.stored)
     }
@@ -593,13 +593,14 @@ impl Evaluator {
                     Flow::Next
                 }
                 Statement::ImageStore { coordinate, array_index: None, value, .. } => {
-                    let [at, value] = [*coordinate, *value].map(|of| {
+                    let [mut at, value] = [*coordinate, *value].map(|of| {
                         let value = self.value(call, of);
                         let mut scalars = Vec::new();
                         leaves(&self.value_of(value), &mut scalars);
                         scalars.into_iter().map(word).collect::<Vec<_>>()
                     });
-                    let at = at.try_into().expect("a texel of a 3D texture");
+                    at.resize(3, 0);
+                    let at = at.try_into().expect("a texel");
                     self.stored.push((at, value.try_into().expect("four channels")));
                     Flow::Next
                 }
@@ -1062,3 +1063,12 @@ fn compare(text: &str, cases: &[Case], tolerance: impl Fn(&str) -> (f64, f32)) -
     (tally, differences)
 }
 
+/// The text of the kernel that the constant `name` of `kernels` is, a module of `render-core/src/kernels/`: the parts of
+/// the module's `text` that it lists.
+pub fn kernel_text(kernels: &str, text: &str, name: &str) -> String {
+    let (_, kernel) = kernels.split_once(&format!("pub const {name}: Kernel")).expect("the kernel");
+    let (_, parts) = kernel.split_once("parts: &[").expect("its parts");
+    let (parts, _) = parts.split_once("]],").expect("their end");
+    let ends: Vec<usize> = parts.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty()).map(|n| n.parse().unwrap()).collect();
+    ends.chunks(2).map(|part| &text[part[0]..part[1]]).collect()
+}

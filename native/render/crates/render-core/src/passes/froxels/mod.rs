@@ -47,18 +47,19 @@ pub use particles::Particle;
 use super::kinds::screen_pass::{bind_block, bind_texture, block_entry, view_of, Kept, Lens};
 use super::kinds::Run;
 use super::lighting::{self, LightingState};
+use super::many_lights::{self, Air, ManyLights};
 use super::scene::{bytes_of, fill, room, OwnTargets, ViewDraws, MAX_OWN, UNIFORM_STRIDE};
 use super::virtual_shadows;
 use super::{compute_pass, timing_tag, CoreFrame};
 use crate::gpu::{BindEntry, Label, PooledBuffer};
-use crate::graph::{names, BufferDecl, GraphState, PassId, PassKind, PassWork, TextureDecl};
+use crate::graph::{names, Access, BufferDecl, GraphState, PassId, PassKind, PassWork, Subresource, TextureDecl};
 use crate::lights::fog_values;
 use crate::pipeline::keys::{self, Pass};
 use crate::pipeline::{KeyState, Pipelines, NO_SLOT};
 use crate::FrameContext;
 
 use grid::Grid;
-use look::{Before, Look, REMEMBERS, VIEW_WORDS};
+use look::{Before, Look, MANY_ACROSS, REMEMBERS, VIEW_WORDS};
 use media::Media;
 use particles::Seen;
 
@@ -92,6 +93,9 @@ const GROUPS: [[u32; 3]; PIPELINES] = [[4, 4, 4], [4, 4, 4], [8, 8, u32::MAX]];
 /// The name the passes' GPU time is under (`PassTime.pass_name`).
 const PASS_NAME: u32 = render_abi::tables::pass_name::VOLUMETRIC_FOG;
 
+/// [`SCATTER`]'s binding of the many lights' volume, after the virtual shadow maps' pools and page table.
+const MANY_VOLUME: u32 = 4;
+
 /// The bytes from a view's block to the next, and how many of the shared offsets' strides that is.
 const BLOCK_STRIDE: usize = (VIEW_WORDS * 4).next_multiple_of(UNIFORM_STRIDE as usize);
 const BLOCK_OFFSETS: u32 = (BLOCK_STRIDE / UNIFORM_STRIDE as usize) as u32;
@@ -113,6 +117,8 @@ pub(super) fn passes_wanted(frame: &FrameContext, sets: usize) -> usize {
 /// A lit view of the frame.
 #[derive(Clone, Copy, Debug)]
 struct Planned {
+    /// Its row in the view table.
+    view: u32,
     set: usize,
     grid: Grid,
     words: [u32; VIEW_WORDS],
@@ -125,7 +131,7 @@ struct Layouts {
     /// Group 0: a view's block. Group 2: the volume that is written.
     view: BindGroupLayoutId,
     written: BindGroupLayoutId,
-    /// Group 1 of each kernel: `media`; the frame's scattering, the frame before's and their sampler; a volume.
+    /// Group 1 of each kernel: `media` and the many lights' volume; the frame's scattering, the frame before's and their sampler; a volume.
     read: [BindGroupLayoutId; PIPELINES],
 }
 
@@ -189,8 +195,8 @@ pub(super) fn reserve(state: &mut FroxelsState, capacities: &Capacities) -> Stat
         && room(&mut state.now, views)
         && state.media.reserve(capacities)
         && room(&mut state.blocks, views * BLOCK_STRIDE / 4)
-        // a pipeline, then for a view its groups and its dispatch
-        && room(&mut state.dispatches, 3 + 3 * views)
+        // a pipeline and what is written, then for a view its groups and its dispatch
+        && room(&mut state.dispatches, 2 + 4 * views)
         && fill(&mut state.offsets, offsets, 0))
     {
         return Status::MemoryRefused;
@@ -282,6 +288,7 @@ pub(super) fn plan(
             media: state.media.view(frame, view.view, particles, seen),
         };
         state.planned.push(Planned {
+            view: view.view,
             set,
             grid,
             words: look.words(),
@@ -315,6 +322,17 @@ pub(super) fn rows(state: &FroxelsState) -> &[[f32; 4]] {
     &state.rows
 }
 
+/// The fog of each view whose froxels the frame makes, for the many lights to light it.
+pub(super) fn air(state: &FroxelsState) -> impl Iterator<Item = Air> + '_ {
+    // (none in a frame that makes none; a face has a row here and is not planned)
+    let made = !state.rows.is_empty();
+    state.planned.iter().zip(&state.now).filter(move |_| made).map(|(planned, now)| Air {
+        view: planned.view,
+        grid: planned.grid.size,
+        range: [now.slicing[0], now.slicing[2]],
+    })
+}
+
 /// Whether the frames of the World's fog are blended.
 fn blended(frame: &FrameContext) -> bool {
     frame.settings.fog_flags & fog_flags::TEMPORAL != 0
@@ -340,8 +358,8 @@ fn ready(state: &mut FroxelsState, frame: &FrameContext, pipelines: &mut Pipelin
 }
 
 /// Declares the passes of the frame's fog, after the lights' and the shadow maps' and before the first pass that reads
-/// [`names::FROXELS`].
-pub(super) fn declare(state: &mut FroxelsState, graph: &mut GraphState, frame: &FrameContext) {
+/// [`names::FROXELS`]. `many`: the many lights, whose volumes of the frame are declared.
+pub(super) fn declare(state: &mut FroxelsState, many: &ManyLights, graph: &mut GraphState, frame: &FrameContext) {
     if state.rows.is_empty() {
         return;
     }
@@ -365,6 +383,11 @@ pub(super) fn declare(state: &mut FroxelsState, graph: &mut GraphState, frame: &
                 scatter.sample_at(pool, lighting::LAYERS);
             }
             scatter.storage_read(virtual_shadows::PAGE_TABLE);
+        }
+        for planned in state.planned.iter().filter(|planned| planned.set == set) {
+            if let Some(view) = many_lights::volume_planned(many, planned.view) {
+                scatter.access_view(many_lights::VOLUME, view, Access::Sampled, Subresource::WHOLE);
+            }
         }
         scatter.storage_write(SCATTERED);
         state.sets[set][SCATTER] = scatter.id();
@@ -390,7 +413,7 @@ pub(super) fn declare(state: &mut FroxelsState, graph: &mut GraphState, frame: &
 /// Performs the passes of `run` that are the fog's, after `lighting::execute`: the lists it reads are written.
 pub(super) fn execute<D: Device>(
     state: &mut FroxelsState,
-    lights: &mut LightingState,
+    (lights, many): (&mut LightingState, &ManyLights),
     run: &Run<'_>,
     frame: &mut CoreFrame<'_, D>,
 ) -> Status {
@@ -399,7 +422,7 @@ pub(super) fn execute<D: Device>(
         return Status::Ok;
     }
     // group 3 is the lighting's
-    if lighting::attach(lights, frame) != Status::Ok || draw(state, lights, run, frame).is_err() {
+    if lighting::attach(lights, frame) != Status::Ok || draw(state, (lights, many), run, frame).is_err() {
         return Status::Device;
     }
     Status::Ok
@@ -407,7 +430,7 @@ pub(super) fn execute<D: Device>(
 
 fn draw<D: Device>(
     state: &mut FroxelsState,
-    lights: &mut LightingState,
+    (lights, many): (&mut LightingState, &ManyLights),
     run: &Run<'_>,
     frame: &mut CoreFrame<'_, D>,
 ) -> DeviceResult<()> {
@@ -426,7 +449,7 @@ fn draw<D: Device>(
     for (set, passes) in sets.iter().enumerate() {
         for (which, &pass) in passes.iter().enumerate() {
             if run.has(pass) {
-                drawn = drawn.and_then(|()| dispatch(state, lights, frame, encoder, (set, which)));
+                drawn = drawn.and_then(|()| dispatch(state, (lights, many), frame, encoder, (set, which)));
             }
         }
     }
@@ -439,20 +462,15 @@ fn draw<D: Device>(
 fn attach<D: Device>(state: &mut FroxelsState, device: &mut D) -> DeviceResult<()> {
     state.layouts = None;
     let entry = |binding, ty| BindGroupLayoutEntry { binding, visibility: shader_stage::COMPUTE, ty };
-    let volume = |binding| {
-        entry(
-            binding,
-            BindingType::Texture {
-                sample: TextureSampleType::Float { filterable: true },
-                dimension: TextureViewDimension::D3,
-                multisampled: false,
-            },
-        )
+    let filtered = |binding, dimension| {
+        let sample = TextureSampleType::Float { filterable: true };
+        entry(binding, BindingType::Texture { sample, dimension, multisampled: false })
     };
     let pool = |binding| {
         let (sample, dimension) = (TextureSampleType::Depth, TextureViewDimension::D2Array);
         entry(binding, BindingType::Texture { sample, dimension, multisampled: false })
     };
+    let volume = |binding| filtered(binding, TextureViewDimension::D3);
     let mut make = |label: &str, entries: &[BindGroupLayoutEntry]| {
         device.bind_group_layout_create(&BindGroupLayoutDesc { label, entries })
     };
@@ -476,6 +494,7 @@ fn attach<D: Device>(state: &mut FroxelsState, device: &mut D) -> DeviceResult<(
                     pool(1),
                     pool(2),
                     entry(3, BindingType::StorageBuffer { read_only: true, dynamic_offset: false, min_size: 0 }),
+                    filtered(MANY_VOLUME, TextureViewDimension::D2),
                 ],
             )?,
             make(
@@ -523,7 +542,7 @@ fn write<D: Device>(state: &mut FroxelsState, frame: &mut CoreFrame<'_, D>) -> D
 /// Pass `which` of set `set`: a dispatch for each of its views.
 fn dispatch<D: Device>(
     state: &mut FroxelsState,
-    lights: &mut LightingState,
+    (lights, many): (&mut LightingState, &ManyLights),
     frame: &mut CoreFrame<'_, D>,
     encoder: EncoderId,
     (set, which): (usize, usize),
@@ -533,10 +552,12 @@ fn dispatch<D: Device>(
         return Ok(());
     };
     // (the lighting's group borrows the frame: it is made first)
-    let lighting = if which == SCATTER {
-        Some(lighting::group(lights, frame, pass).ok_or(DeviceError::BadDescriptor)?)
+    let (lighting, no_volume) = if which == SCATTER {
+        let group = lighting::group(lights, frame, pass).ok_or(DeviceError::BadDescriptor)?;
+        // (a 2D texture that is always there: a view without a volume samples none)
+        (Some(group), lights.table(frame.device.epoch()))
     } else {
-        None
+        (None, None)
     };
     let Some(targets) = frame.graph.targets(pass) else {
         return Ok(());
@@ -546,10 +567,13 @@ fn dispatch<D: Device>(
         return Ok(());
     };
     let nothing = BindEntry { binding: 0, resource: BindingResource::Sampler(state.sampler), generation: state.epoch };
-    let mut read = [nothing; 4];
+    let mut read = [nothing; 5];
     let count = match which {
         SCATTER => {
             let (Some(media), Some((far, zeros))) = (targets.buffer(MEDIA), lighting::stand_ins(lights)) else {
+                return Ok(());
+            };
+            let Some(no_volume) = no_volume else {
                 return Ok(());
             };
             // the virtual shadow maps' pools and page table, beside the maps of the lights that have their own
@@ -563,7 +587,8 @@ fn dispatch<D: Device>(
                 generation: buffer.generation,
             };
             (read[0], read[3]) = (records(0, media), records(3, table));
-            4
+            read[4] = bind_texture(MANY_VOLUME, no_volume);
+            5
         }
         REMEMBER => {
             let [Some(now), Some(before)] = [SCATTERED, REMEMBERED].map(|name| targets.read(name)) else {
@@ -583,32 +608,47 @@ fn dispatch<D: Device>(
     let mut group = |view, layout, entries: &[BindEntry]| -> DeviceResult<BindGroupId> {
         frame.gpu.bind_group(frame.device, Label::new(Pass::VolumetricFog.name(), "group", view), layout, entries)
     };
-    let groups = [
-        group("view", layouts.view, &[bind_block(views, VIEW_WORDS)])?,
-        group(ENTRIES[which], layouts.read[which], &read[..count])?,
-        group("written", layouts.written, &[bind_texture(0, written)])?,
-    ];
+    let of_view = group("view", layouts.view, &[bind_block(views, VIEW_WORDS)])?;
+    let of_kernel = group(ENTRIES[which], layouts.read[which], &read[..count])?;
+    let output = group("written", layouts.written, &[bind_texture(0, written)])?;
+    // the many lights' volume of each view that has one now, and the word that says so
+    let mut lit = [None; many_lights::VIEWS];
+    if which == SCATTER {
+        let volumes = state.planned.iter().enumerate().filter(|(_, planned)| planned.set == set).filter_map(|(at, planned)| {
+            let (view, across) = many_lights::volume_of(many, planned.view)?;
+            let read = targets.reads.iter().find(|read| read.name == many_lights::VOLUME && read.view == view)?;
+            Some((at, across, read.texture))
+        });
+        for (out, (at, across, texture)) in lit.iter_mut().zip(volumes) {
+            read[4] = bind_texture(MANY_VOLUME, texture);
+            *out = Some((at, group("lit", layouts.read[which], &read[..count])?, across));
+        }
+    }
     let pipeline = frame.pipelines.resolve_compute(state.slots[which]);
     if pipeline.is_null() {
         return Ok(());
     }
+    for (at, _, across) in lit.iter().flatten() {
+        let word = (at * BLOCK_STRIDE + MANY_ACROSS * 4) as u64;
+        frame.device.buffer_write(views.id, word, &(*across as f32).to_le_bytes())?;
+    }
     let commands = &mut state.dispatches;
     commands.clear();
     commands.push(ComputeCommand::SetPipeline(pipeline));
-    let whole = |index: usize| ComputeCommand::SetBindGroup {
-        index: index as u32,
-        group: groups[index],
-        offset_first: 0,
-        offset_count: 0,
-    };
-    commands.extend([whole(1), whole(2)]);
+    let whole = |index, group| ComputeCommand::SetBindGroup { index, group, offset_first: 0, offset_count: 0 };
+    commands.push(whole(2, output));
+    let mut bound = None;
     for (at, planned) in state.planned.iter().enumerate().filter(|(_, planned)| planned.set == set) {
         commands.push(ComputeCommand::SetBindGroup {
             index: 0,
-            group: groups[0],
+            group: of_view,
             offset_first: at as u32 * BLOCK_OFFSETS,
             offset_count: 1,
         });
+        let read = lit.iter().flatten().find(|lit| lit.0 == at).map_or(of_kernel, |lit| lit.1);
+        if bound.replace(read) != Some(read) {
+            commands.push(whole(1, read));
+        }
         if let Some(group) = lighting {
             commands.push(ComputeCommand::SetBindGroup {
                 index: 3,

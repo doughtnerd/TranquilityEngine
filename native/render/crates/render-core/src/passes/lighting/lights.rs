@@ -37,7 +37,7 @@ mod cookies;
 
 use alloc::vec::Vec;
 
-use render_abi::tables::{area_shape, light_flags, light_kind};
+use render_abi::tables::{area_shape, light_flags, light_kind, shadow_quality};
 use render_abi::Light;
 use render_device::{Device, DeviceResult};
 use render_shader::lighting::{
@@ -97,6 +97,44 @@ struct Columns<'a> {
     cookies: &'a [u32],
     tilings: &'a [[f32; 4]],
     profiles: &'a [u32],
+    sources: &'a [f32],
+    shadows: &'a [[f32; 4]],
+    volumetric: &'a [f32],
+}
+
+/// A point, spot or area light as a pass that lights with it beside the loop is told of it (`passes/many_lights`): what
+/// its record says, and what of its row the record leaves out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::passes) struct Local {
+    /// Its row in the light table, and `light_kind`.
+    pub(in crate::passes) row: u32,
+    pub(in crate::passes) kind: u8,
+    /// An area light's `area_shape`, width and height.
+    pub(in crate::passes) shape: u8,
+    pub(in crate::passes) size: [f32; 2],
+    pub(in crate::passes) layers: u32,
+    pub(in crate::passes) position: [f32; 3],
+    /// Metres; 0: without end.
+    pub(in crate::passes) range: f32,
+    /// Its linear colour times its intensity.
+    pub(in crate::passes) radiance: [f32; 3],
+    /// The way it shines, and its node's +X and +Y, square to it (a mirrored node's +Y is the other way).
+    pub(in crate::passes) direction: [f32; 3],
+    pub(in crate::passes) right: [f32; 3],
+    pub(in crate::passes) up: [f32; 3],
+    /// A spot's [`cone`].
+    pub(in crate::passes) cone: [f32; 2],
+    /// It casts a shadow, on a tier that has any.
+    pub(in crate::passes) casts: bool,
+    /// `Light.source_size` and the softness of its shadow.
+    pub(in crate::passes) source: f32,
+    pub(in crate::passes) softness: f32,
+    /// How strongly it lights the fog beside its radiance.
+    pub(in crate::passes) volumetric: f32,
+    /// A spot has a photometric profile, drawn yet or not.
+    pub(in crate::passes) profiled: bool,
+    /// Its cookie's picture in `graph::names::LIGHT_ATLAS`, texels: x, y, width, height.
+    pub(in crate::passes) cookie: Option<[u16; 4]>,
 }
 
 impl<'a> Columns<'a> {
@@ -120,6 +158,9 @@ impl<'a> Columns<'a> {
                 cookies: lights.column(Light::cookie),
                 tilings: lights.column(Light::cookie_tiling),
                 profiles: lights.column(Light::ies),
+                sources: lights.column(Light::source_size),
+                shadows: lights.column(Light::shadow_params),
+                volumetric: lights.column(Light::volumetric),
             }
         };
         let rows = (frame.scene.rows(Light::DESC.id) as usize)
@@ -136,7 +177,10 @@ impl<'a> Columns<'a> {
             .min(columns.sizes.len())
             .min(columns.cookies.len())
             .min(columns.tilings.len())
-            .min(columns.profiles.len());
+            .min(columns.profiles.len())
+            .min(columns.sources.len())
+            .min(columns.shadows.len())
+            .min(columns.volumetric.len());
         (columns, rows)
     }
 
@@ -147,19 +191,51 @@ impl<'a> Columns<'a> {
         [r * intensity, g * intensity, b * intensity]
     }
 
+    /// Where the picture of the cookie of the light at row `light` is; `None`: it has none, or none that is drawn yet.
+    fn picture<'b>(&self, light: usize, atlas: &'b LightAtlas) -> Option<&'b atlas::Place> {
+        // (of the area lights a rectangle alone has a picture)
+        if self.kinds[light] == light_kind::AREA && self.shapes[light] != area_shape::RECTANGLE {
+            return None;
+        }
+        atlas.cookie(self.cookies[light])
+    }
+
+    /// The point, spot or area light at row `light`, with shadows where `shadowed`.
+    fn local(&self, light: usize, shadowed: bool, atlas: &LightAtlas) -> Local {
+        let [x, y, z, range] = self.places[light];
+        let (kind, direction) = (self.kinds[light], self.direction(light));
+        let right = self.tangent(light, direction);
+        let [outer, inner] = self.angles[light];
+        Local {
+            row: light as u32,
+            kind,
+            shape: self.shapes[light],
+            size: self.sizes[light].map(|metres| metres.max(0.0)),
+            layers: self.masks[light],
+            position: [x, y, z],
+            range: range.max(0.0),
+            radiance: self.radiance(light),
+            direction,
+            right,
+            up: cookies::upright(direction, right, self.tilings[light][1]),
+            cone: cone(outer, inner),
+            casts: shadowed && self.flags[light] & light_flags::CASTS_SHADOWS != 0,
+            source: self.sources[light].max(0.0),
+            softness: self.shadows[light][2].max(0.0),
+            volumetric: self.volumetric[light].max(0.0),
+            profiled: kind == light_kind::SPOT && self.profiles[light] != 0,
+            cookie: self.picture(light, atlas).map(|place| [place.x, place.y, place.width, place.height]),
+        }
+    }
+
     /// The place among `cookies` plus one of the cookie of the light at row `light`, added to them; 0: it has none, or its
     /// picture is not drawn yet. A light shines along `direction`.
     fn cookie(&self, light: usize, direction: [f32; 3], out: &mut CookieLights, atlas: &LightAtlas, frame: &FrameContext) -> u32 {
-        let kind = self.kinds[light];
-        // (of the area lights a rectangle alone has a picture)
-        if kind == light_kind::AREA && self.shapes[light] != area_shape::RECTANGLE {
-            return 0;
-        }
-        let Some(place) = atlas.cookie(self.cookies[light]) else {
+        let Some(place) = self.picture(light, atlas) else {
             return 0;
         };
         let lens = Lens {
-            kind,
+            kind: self.kinds[light],
             direction,
             tangent: self.tangent(light, direction),
             tiling: self.tilings[light],
@@ -175,7 +251,8 @@ impl<'a> Columns<'a> {
     }
 
     /// The record of the point, spot or area light at row `light`, whose cookie is the one at `cookie`
-    /// ([`Self::cookie`]).
+    /// ([`Self::cookie`]). `marks`: [`LightRecord::SAMPLED`], and `UNMAPPED` of one that casts.
+    #[allow(clippy::too_many_arguments)]
     fn record(
         &self,
         light: usize,
@@ -183,6 +260,7 @@ impl<'a> Columns<'a> {
         maps: Maps<'_>,
         contact: &Channels,
         atlas: &LightAtlas,
+        marks: u32,
         frame: &FrameContext,
     ) -> LightRecord {
         let [x, y, z, range] = self.places[light];
@@ -190,6 +268,9 @@ impl<'a> Columns<'a> {
         let area = kind == light_kind::AREA;
         let direction = self.direction(light);
         let [outer, inner] = self.angles[light];
+        // (a light of the virtual maps' pages has a map too)
+        let map = frame.served.shadow_of(light as u32).unwrap_or_else(|| record_of(maps.locals, light as u32));
+        let marks = if map != 0 { marks & !LightRecord::UNMAPPED } else { marks };
         LightRecord {
             position: [x, y, z],
             range: range.max(0.0),
@@ -198,16 +279,13 @@ impl<'a> Columns<'a> {
             direction,
             radius: Sun::RADIUS,
             tangent: if area { self.tangent(light, direction) } else { [0.0; 3] },
-            kind: LightRecord::kind(kind, if area { self.shapes[light] } else { 0 }, light as u32),
+            kind: LightRecord::kind(kind, if area { self.shapes[light] } else { 0 }, light as u32) | marks,
             size: match kind {
                 light_kind::SPOT => cone(outer, inner),
                 light_kind::AREA => self.sizes[light].map(|metres| metres.max(0.0)),
                 _ => [0.0; 2],
             },
-            shadow_contact: LightRecord::pair(
-                frame.served.shadow_of(light as u32).unwrap_or_else(|| record_of(maps.locals, light as u32)),
-                contact.channel_of(light as u32),
-            ),
+            shadow_contact: LightRecord::pair(map, contact.channel_of(light as u32)),
             // a spot's profile alone: another light's would change what a project draws today
             cookie_profile: LightRecord::pair(
                 cookie,
@@ -227,6 +305,11 @@ impl<'a> Columns<'a> {
 fn unit(d: [f32; 3]) -> Option<[f32; 3]> {
     let length = libm::sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     (length > 0.0 && length.is_finite()).then(|| d.map(|v| v / length))
+}
+
+/// Whether the frame's tier has shadows.
+fn has_shadows(frame: &FrameContext) -> bool {
+    frame.settings.shadow_quality != shadow_quality::OFF
 }
 
 /// The scale and the bias that take the cosine between a spot's direction and the way to a point to the root of its
@@ -250,16 +333,19 @@ impl Lights {
 
     /// Writes the suns and the ambient light into `row`, and makes the frame's records, from its light table: see the
     /// module's notes. The lights' maps are those of `shadows`, what the shadow passes give this frame, their contact shadows' channels
-    /// those of `contact`. No allocation.
+    /// those of `contact`. `sampled`: which local lights the many lights' table holds, `None` where no view is to be lit
+    /// from it. No allocation.
     pub(super) fn pack(
         &mut self,
         row: &mut LightingRow,
         shadows: Maps<'_>,
         contact: &Channels,
+        sampled: Option<fn(&Local) -> bool>,
         frame: &FrameContext,
     ) {
         let lights = frame.scene.lights();
         let (table, rows) = Columns::of(&lights, frame);
+        let shadowed = has_shadows(frame);
         self.records.clear();
         self.cookies.clear();
         self.left_out = false;
@@ -267,7 +353,12 @@ impl Lights {
         for &light in unsafe { frame.lights.records.get() } {
             let light = light as usize;
             let cookie = table.cookie(light, table.direction(light), &mut self.cookies, &self.atlas, frame);
-            let record = table.record(light, cookie, shadows, contact, &self.atlas, frame);
+            let marks = sampled.map_or(0, |holds| {
+                let local = table.local(light, shadowed, &self.atlas);
+                let unmapped = if local.casts { LightRecord::UNMAPPED } else { 0 };
+                if holds(&local) { LightRecord::SAMPLED | unmapped } else { 0 }
+            });
+            let record = table.record(light, cookie, shadows, contact, &self.atlas, marks, frame);
             if record.cookie_profile >> 16 != 0 {
                 row.counts[0] |= flag::PROFILES;
             }
@@ -389,6 +480,17 @@ impl Lights {
         }
         // (a main light that is flagged may be a black one, which is not among those that shine)
         self.left_out = shining + usize::from(bright <= 0.0) > SUNS;
+    }
+
+    /// Gives `each` the frame's local lights, in the order of their records.
+    pub(super) fn each_local(&self, frame: &FrameContext, mut each: impl FnMut(&Local)) {
+        let lights = frame.scene.lights();
+        let (table, _) = Columns::of(&lights, frame);
+        let shadowed = has_shadows(frame);
+        // SAFETY: as the columns'.
+        for &light in unsafe { frame.lights.records.get() } {
+            each(&table.local(light as usize, shadowed, &self.atlas));
+        }
     }
 
     fn push(&mut self, record: &LightRecord) {

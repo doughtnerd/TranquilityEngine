@@ -1,0 +1,2433 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.8,
+              -4.4
+            ],
+            "rotation": [
+              0.0348995,
+              0,
+              0,
+              0.9993908
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fog",
+      "name": "fog",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Fog",
+          "data": {
+            "mode": "none",
+            "heightFog": true,
+            "heightFogDensity": 0.05,
+            "heightFogBase": 20,
+            "heightFogFalloff": 1,
+            "volumetric": true,
+            "volumetricDistance": 20,
+            "albedo": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "anisotropy": 0.2,
+            "ambient": 0,
+            "temporal": true,
+            "noise": 0,
+            "wind": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-1",
+      "name": "wall-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.625,
+              0.35,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-2",
+      "name": "wall-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.875,
+              0.35,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.6,
+              1,
+              0.6,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-3",
+      "name": "wall-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.125,
+              0.35,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-4",
+      "name": "wall-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.375,
+              0.35,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.45,
+              0.7,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-5",
+      "name": "wall-5",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.375,
+              0.35,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.45,
+              0.7,
+              1,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-6",
+      "name": "wall-6",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.125,
+              0.35,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-7",
+      "name": "wall-7",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.875,
+              0.35,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.6,
+              1,
+              0.6,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-8",
+      "name": "wall-8",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.625,
+              0.35,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-9",
+      "name": "wall-9",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.625,
+              0.9,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-10",
+      "name": "wall-10",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.875,
+              0.9,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.6,
+              1,
+              0.6,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-11",
+      "name": "wall-11",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.125,
+              0.9,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-12",
+      "name": "wall-12",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.375,
+              0.9,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.45,
+              0.7,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-13",
+      "name": "wall-13",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.375,
+              0.9,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.45,
+              0.7,
+              1,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-14",
+      "name": "wall-14",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.125,
+              0.9,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-15",
+      "name": "wall-15",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.875,
+              0.9,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.6,
+              1,
+              0.6,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-16",
+      "name": "wall-16",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.625,
+              0.9,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-17",
+      "name": "wall-17",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.625,
+              1.45,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-18",
+      "name": "wall-18",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.875,
+              1.45,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.6,
+              1,
+              0.6,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-19",
+      "name": "wall-19",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.125,
+              1.45,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-20",
+      "name": "wall-20",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.375,
+              1.45,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.45,
+              0.7,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-21",
+      "name": "wall-21",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.375,
+              1.45,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.45,
+              0.7,
+              1,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-22",
+      "name": "wall-22",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.125,
+              1.45,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-23",
+      "name": "wall-23",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.875,
+              1.45,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.6,
+              1,
+              0.6,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-24",
+      "name": "wall-24",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.625,
+              1.45,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-25",
+      "name": "wall-25",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.625,
+              2,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-26",
+      "name": "wall-26",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.875,
+              2,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.6,
+              1,
+              0.6,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-27",
+      "name": "wall-27",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.125,
+              2,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-28",
+      "name": "wall-28",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.375,
+              2,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.45,
+              0.7,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-29",
+      "name": "wall-29",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.375,
+              2,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.45,
+              0.7,
+              1,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-30",
+      "name": "wall-30",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.125,
+              2,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-31",
+      "name": "wall-31",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.875,
+              2,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.6,
+              1,
+              0.6,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-32",
+      "name": "wall-32",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.625,
+              2,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-33",
+      "name": "wall-33",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.625,
+              2.55,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-34",
+      "name": "wall-34",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.875,
+              2.55,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.6,
+              1,
+              0.6,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-35",
+      "name": "wall-35",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.125,
+              2.55,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-36",
+      "name": "wall-36",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.375,
+              2.55,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.45,
+              0.7,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-37",
+      "name": "wall-37",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.375,
+              2.55,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.45,
+              0.7,
+              1,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-38",
+      "name": "wall-38",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.125,
+              2.55,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-39",
+      "name": "wall-39",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.875,
+              2.55,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.6,
+              1,
+              0.6,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-40",
+      "name": "wall-40",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.625,
+              2.55,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-41",
+      "name": "wall-41",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.625,
+              3.1,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-42",
+      "name": "wall-42",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.875,
+              3.1,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.6,
+              1,
+              0.6,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-43",
+      "name": "wall-43",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.125,
+              3.1,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-44",
+      "name": "wall-44",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.375,
+              3.1,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.45,
+              0.7,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-45",
+      "name": "wall-45",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.375,
+              3.1,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.45,
+              0.7,
+              1,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-46",
+      "name": "wall-46",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.125,
+              3.1,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-47",
+      "name": "wall-47",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.875,
+              3.1,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.6,
+              1,
+              0.6,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "wall-48",
+      "name": "wall-48",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.625,
+              3.1,
+              4.5
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 0.7,
+            "range": 1.4
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling-1",
+      "name": "ceiling-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.9,
+              3.4,
+              -1.5
+            ],
+            "rotation": [
+              0.6892251,
+              0,
+              0,
+              0.7245473
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 9,
+            "range": 5,
+            "spotAngle": 46,
+            "spotSoftness": 0.4,
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling-2",
+      "name": "ceiling-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.4,
+              -1.5
+            ],
+            "rotation": [
+              0.6892251,
+              0,
+              0,
+              0.7245473
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 9,
+            "range": 5,
+            "spotAngle": 46,
+            "spotSoftness": 0.4,
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling-3",
+      "name": "ceiling-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.9,
+              3.4,
+              -1.5
+            ],
+            "rotation": [
+              0.6892251,
+              0,
+              0,
+              0.7245473
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.45,
+              0.7,
+              1,
+              1
+            ],
+            "intensity": 9,
+            "range": 5,
+            "spotAngle": 46,
+            "spotSoftness": 0.4,
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling-4",
+      "name": "ceiling-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.9,
+              3.4,
+              0.1
+            ],
+            "rotation": [
+              0.6892251,
+              0,
+              0,
+              0.7245473
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 9,
+            "range": 5,
+            "spotAngle": 46,
+            "spotSoftness": 0.4,
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling-5",
+      "name": "ceiling-5",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.4,
+              0.1
+            ],
+            "rotation": [
+              0.6892251,
+              0,
+              0,
+              0.7245473
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 9,
+            "range": 5,
+            "spotAngle": 46,
+            "spotSoftness": 0.4,
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling-6",
+      "name": "ceiling-6",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.9,
+              3.4,
+              0.1
+            ],
+            "rotation": [
+              0.6892251,
+              0,
+              0,
+              0.7245473
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.45,
+              0.7,
+              1,
+              1
+            ],
+            "intensity": 9,
+            "range": 5,
+            "spotAngle": 46,
+            "spotSoftness": 0.4,
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling-7",
+      "name": "ceiling-7",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.9,
+              3.4,
+              1.7
+            ],
+            "rotation": [
+              0.6892251,
+              0,
+              0,
+              0.7245473
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 9,
+            "range": 5,
+            "spotAngle": 46,
+            "spotSoftness": 0.4,
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling-8",
+      "name": "ceiling-8",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.4,
+              1.7
+            ],
+            "rotation": [
+              0.6892251,
+              0,
+              0,
+              0.7245473
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 9,
+            "range": 5,
+            "spotAngle": 46,
+            "spotSoftness": 0.4,
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling-9",
+      "name": "ceiling-9",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.9,
+              3.4,
+              1.7
+            ],
+            "rotation": [
+              0.6892251,
+              0,
+              0,
+              0.7245473
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.45,
+              0.7,
+              1,
+              1
+            ],
+            "intensity": 9,
+            "range": 5,
+            "spotAngle": 46,
+            "spotSoftness": 0.4,
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling-10",
+      "name": "ceiling-10",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.9,
+              3.4,
+              3.3
+            ],
+            "rotation": [
+              0.6892251,
+              0,
+              0,
+              0.7245473
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 9,
+            "range": 5,
+            "spotAngle": 46,
+            "spotSoftness": 0.4,
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling-11",
+      "name": "ceiling-11",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.4,
+              3.3
+            ],
+            "rotation": [
+              0.6892251,
+              0,
+              0,
+              0.7245473
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 9,
+            "range": 5,
+            "spotAngle": 46,
+            "spotSoftness": 0.4,
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling-12",
+      "name": "ceiling-12",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.9,
+              3.4,
+              3.3
+            ],
+            "rotation": [
+              0.6892251,
+              0,
+              0,
+              0.7245473
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              0.45,
+              0.7,
+              1,
+              1
+            ],
+            "intensity": 9,
+            "range": 5,
+            "spotAngle": 46,
+            "spotSoftness": 0.4,
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "side-1",
+      "name": "side-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.4,
+              1.2,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.95,
+              0.85,
+              1
+            ],
+            "intensity": 2.5,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "side-2",
+      "name": "side-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.9,
+              2.2,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              1,
+              0.55,
+              0.3,
+              1
+            ],
+            "intensity": 2.5,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "side-3",
+      "name": "side-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.4,
+              1.2,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.45,
+              0.7,
+              1,
+              1
+            ],
+            "intensity": 2.5,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "side-4",
+      "name": "side-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.9,
+              2.2,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.6,
+              1,
+              0.6,
+              1
+            ],
+            "intensity": 2.5,
+            "range": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.1,
+              0
+            ],
+            "scale": [
+              6.4,
+              0.2,
+              10.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "ceiling",
+      "name": "ceiling",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.6,
+              0
+            ],
+            "scale": [
+              6.4,
+              0.2,
+              10.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "back",
+      "name": "back",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.75,
+              5.1
+            ],
+            "scale": [
+              6.4,
+              3.9,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "front",
+      "name": "front",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.75,
+              -5.1
+            ],
+            "scale": [
+              6.4,
+              3.9,
+              0.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "left",
+      "name": "left",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.1,
+              1.75,
+              0
+            ],
+            "scale": [
+              0.2,
+              3.9,
+              10.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "right",
+      "name": "right",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.1,
+              1.75,
+              0
+            ],
+            "scale": [
+              0.2,
+              3.9,
+              10.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "block",
+      "name": "block",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.6,
+              0.45,
+              2.2
+            ],
+            "rotation": [
+              0,
+              0.2164396,
+              0,
+              0.976296
+            ],
+            "scale": [
+              0.7,
+              0.9,
+              0.7
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/white.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "post",
+      "name": "post",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.55,
+              0.7,
+              2.9
+            ],
+            "scale": [
+              0.18,
+              1.4,
+              0.18
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gloss.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "coated-ball",
+      "name": "coated-ball",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.6,
+              0.75,
+              0.9
+            ],
+            "scale": [
+              1.2,
+              1.2,
+              1.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/coat.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "glass",
+      "name": "glass",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.65,
+              1.1,
+              1.5
+            ],
+            "rotation": [
+              0,
+              -0.1736482,
+              0,
+              0.9848078
+            ],
+            "scale": [
+              1.5,
+              1.9,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/glass.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}

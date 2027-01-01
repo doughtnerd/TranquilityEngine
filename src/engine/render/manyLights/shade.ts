@@ -137,11 +137,11 @@ fn cellAgreement(c: vec2i, s: MlSurface) -> f32 {
   if (q.x >= u32(params.size.x) || q.y >= u32(params.size.y)) {
     return 0.0;
   }
-  let d = textureLoad(depthTex, vec2i(q), 0).r;
+  let d = textureLoad(depthTex, vec2i(q) + params.origin, 0).r;
   if (mlIsSky(d, params.far)) {
     return 0.0;
   }
-  let n = textureLoad(normalTex, vec2i(q), 0).xyz;
+  let n = textureLoad(normalTex, vec2i(q) + params.origin, 0).xyz;
   return mlAgreement(s.depth, d, s.normal, n / max(length(n), 1e-6));
 }
 
@@ -228,8 +228,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
         let we = (params.view * vec4f(light.axisX, 0.0)).xyz * -1.0;
         let he = (params.view * vec4f(light.axisY, 0.0)).xyz;
         let size = mlCookieAtlasSize();
-        d = d * mlCookieRead(vec4f(mlAreaCookieAt(light.cookie, size, toLight, we, he, s.normal, s.view, t1, 0.0), 1.0));
-        sp = sp * mlCookieRead(vec4f(mlAreaCookieAt(light.cookie, size, toLight, we, he, s.normal, s.view, t1, 1.0), 1.0));
+        d = d * mlCookieRead(vec4f(mlAreaCookieAt(light.cookie, size, toLight, we, he, s.normal, s.view, t1, 0.0), 1.0), light.cookie);
+        sp = sp * mlCookieRead(vec4f(mlAreaCookieAt(light.cookie, size, toLight, we, he, s.normal, s.view, t1, 1.0), 1.0), light.cookie);
       }
     } else {
       let t = mlLightTerms(light, s);
