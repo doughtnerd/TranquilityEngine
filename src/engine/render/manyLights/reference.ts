@@ -17,6 +17,7 @@
 import type { GpuEncoder } from "../gpuKernels/commands";
 import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec } from "../gpuKernels/webgpu";
 import { manyLightsWgsl } from "./layout";
+import { LIGHTING_RECORDS_WGSL } from "./lightingRecords";
 
 /** Frames reference mode accumulates (ADR 0783 §10). */
 export const REFERENCE_FRAMES = 64;
@@ -27,6 +28,7 @@ const WORKGROUP = 64;
 
 const REFERENCE_WGSL = /* wgsl */ `
 ${manyLightsWgsl()}
+${LIGHTING_RECORDS_WGSL}
 
 @group(0) @binding(0) var<storage, read> params: MlParams;
 @group(0) @binding(1) var<storage, read> raw: array<vec4u>;
@@ -49,14 +51,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
     d = accum[i * 2u];
     s = accum[i * 2u + 1u];
   }
-  let v = raw[i];
-  let last = unpack2x16float(v.w);
-  if (last.y >= 0.0 && s.w < ${REFERENCE_FRAMES}.0) {
-    let a = unpack2x16float(v.x);
-    let b = unpack2x16float(v.y);
-    let c = unpack2x16float(v.z);
-    d = d + vec4f(a, b.x, last.x);
-    s = s + vec4f(b.y, c, 1.0);
+  let now = mlUnpackRaw(raw[i]);
+  if (now.confidence >= 0.0 && s.w < ${REFERENCE_FRAMES}.0) {
+    d = d + vec4f(now.diffuse, now.ratio);
+    s = s + vec4f(now.specular, 1.0);
   }
   accum[i * 2u] = d;
   accum[i * 2u + 1u] = s;

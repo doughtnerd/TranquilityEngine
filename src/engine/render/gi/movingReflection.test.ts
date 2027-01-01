@@ -2,11 +2,12 @@
 // it truly was: the point of the mirror that showed the same hit to last frame's eye. Read from beside that place every
 // frame, the history smears the reflection while the camera moves.
 import { describe, expect, it } from "vitest";
-import { GATHER_HISTORY_RULES, GI_HISTORY_FRAMES } from "./gatherHistory";
+import { MIRROR_IMAGE } from "../mirrorImage";
+import { GI_HISTORY_FRAMES } from "./gatherHistory";
 
-const rules = GATHER_HISTORY_RULES.js();
-const curvature = rules.fn("giCurvature") as unknown as (normalStep: number[], positionStep: number[]) => number;
-const imageDistance = rules.fn("giImageDistance") as unknown as (distance: number, curvature: number, cosine: number) => number;
+const rules = MIRROR_IMAGE.js();
+const curvature = rules.fn("mirrorCurvature") as unknown as (normalStep: number[], positionStep: number[]) => number;
+const imageDistance = rules.fn("mirrorImageDistance") as unknown as (distance: number, curvature: number, cosine: number) => number;
 
 type V = readonly number[];
 const add = (a: V, b: V) => a.map((x, i) => x + b[i]!);

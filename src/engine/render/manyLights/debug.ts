@@ -29,6 +29,7 @@ import { BUFFER, GpuKernel, type GpuBuffer, type GpuDevice, type GpuKernelSpec }
 import { shaderSource } from "../shaderSource/shaderSource";
 import { MAX_HISTORY } from "./denoise";
 import { SAMPLE_PACKED, SAMPLE_SOURCE } from "./layout";
+import { LIGHTING_RECORDS_WGSL } from "./lightingRecords";
 import { manyLightsMathWgsl, MAX_SAMPLES } from "./sampling";
 
 /** The image's modes, one per debug view. */
@@ -103,6 +104,7 @@ function debugWgsl(): string {
   return /* wgsl */ `
 ${manyLightsMathWgsl()}
 ${ML_DEBUG_COLOURS.text("wgsl")}
+${LIGHTING_RECORDS_WGSL}
 
 @group(0) @binding(0) var<storage, read> params: MlParams;
 @group(0) @binding(1) var<storage, read> cells: array<MlCell>;
@@ -138,12 +140,11 @@ fn colourOf(px: vec2u, i: u32, mode: u32) -> vec4f {
   if (mode == ${ML_DEBUG_MODE.PICKED}u) {
     return mlDebugPicked(samples[mlSampleIndex(sp.x, sp.y, 0u, params.sampleWidth, params.sampleHeight)].light);
   }
-  let lighting = raw[i];
-  let last = unpack2x16float(lighting.w);
+  let lighting = mlUnpackRaw(raw[i]);
   if (mode == ${ML_DEBUG_MODE.LISTED}u) {
     let lt = px / ML_LIST_TILE;
     let count = min(visibleLists[lt.y * params.listTilesX + lt.x].count, ML_LIST_CAPACITY);
-    return mlDebugHeat(count, min(params.listLights, ML_LIST_CAPACITY), 0.3 + 0.7 * clamp(last.y, 0.0, 1.0));
+    return mlDebugHeat(count, min(params.listLights, ML_LIST_CAPACITY), 0.3 + 0.7 * clamp(lighting.confidence, 0.0, 1.0));
   }
   if (mode == ${ML_DEBUG_MODE.TRACE}u) {
     var sum = vec3f(0.0);
@@ -162,13 +163,10 @@ fn colourOf(px: vec2u, i: u32, mode: u32) -> vec4f {
     return vec4f(sum / seen, 0.8);
   }
   if (mode == ${ML_DEBUG_MODE.NOISY}u) {
-    let a = unpack2x16float(lighting.x);
-    let b = unpack2x16float(lighting.y);
-    let c = unpack2x16float(lighting.z);
-    return mlDebugTone(vec3f(a, b.x) + vec3f(b.y, c), params.exposure);
+    return mlDebugTone(lighting.diffuse + lighting.specular, params.exposure);
   }
   if (mode == ${ML_DEBUG_MODE.HISTORY}u) {
-    return mlDebugHistory(unpack2x16float(history[i].w).y, last.y);
+    return mlDebugHistory(mlUnpackKept(history[i]).frames, lighting.confidence);
   }
   return mlDebugRatio(textureLoad(diffuseTex, vec2i(px), 0).a);
 }

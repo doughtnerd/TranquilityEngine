@@ -327,8 +327,11 @@ fn one_light_is_as_bright_by_the_pass_as_by_the_loop() {
             // (half floats, and an atan2 that is a fit in the pass's shapes)
             assert!((pass - one).abs() < 0.004 * one, "light {type_of}: {by_pass:?} by the pass, {by_loop:?} by the loop");
         }
-        // whole: nothing is in its way
-        assert_eq!(by_pass[6], 1.0);
+        // the last word (`lightingRecords.ts`): how far off the lamp is, and whole, as nothing is in its way
+        let to: [f32; 3] = core::array::from_fn(|k| light.position[k] - position[k]);
+        let distance = dot(to, to).sqrt();
+        assert!((by_pass[6] - distance).abs() < 0.001 * distance, "{} metres for {distance}", by_pass[6]);
+        assert_eq!(raw[3] >> 16 & 0xff, 255);
     }
 }
 

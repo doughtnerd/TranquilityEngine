@@ -50,6 +50,42 @@ export const THRESHOLD = 0.001;
 
 export const luminance = (c: readonly number[]): number => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
 
+/** A pixel's neighbourhood in the frame's own light, as the filter has it: mean and deviation (YCoCg) of its `taps` pixels. */
+export interface Around {
+  readonly middle: number[];
+  readonly sigma: number[];
+  readonly taps: number;
+}
+
+/** What the filter keeps of a pixel's light, and how many frames and how much noise it holds. */
+export interface Kept {
+  color: number[];
+  length: number;
+  noise: number;
+}
+
+/** The neighbourhood of pixel (x, y): `colorAt` gives a pixel's light, null for one that is another surface's or has none. */
+export function around(x: number, y: number, colorAt: (x: number, y: number) => readonly number[] | null): Around {
+  const mean = [0, 0, 0], square = [0, 0, 0];
+  let taps = 0;
+  for (let dy = -2; dy <= 2; dy++) for (let dx = (dy & 1) - 2; dx <= 2; dx += 2) {
+    const color = colorAt(x + dx, y + dy);
+    if (!color) continue;
+    toY(color as number[]).forEach((v, j) => ((mean[j]! += v), (square[j]! += v * v)));
+    taps++;
+  }
+  const middle = mean.map((v) => v / Math.max(taps, 1));
+  return { middle, sigma: square.map((v, j) => Math.sqrt(Math.max(v / Math.max(taps, 1) - middle[j]! ** 2, 0))), taps };
+}
+
+/** A pixel's history `h` (null: none) brought within reach of its neighbourhood and blended with the frame's `now`. */
+export function blend(h: Readonly<Kept> | null, now: readonly number[], confidence: number, { middle, sigma, taps }: Around, unseen = 0, most = Infinity): Kept {
+  const was = h ?? { color: [0, 0, 0], length: 0, noise: 0 };
+  const extent = clampExtent(middle, sigma, 1 + confidence, was.noise + unseen, taps), clamped = clampHistory(was.color as number[], middle, extent);
+  const length = Math.min(historyLength(was.length, confidence, h !== null, clampDistance(was.color as number[], middle, extent)), most);
+  return { color: clamped.map((v, j) => v + (now[j]! - v) / length), length, noise: noiseStep(was.noise, sigma, clamped, now as number[], 1 / length) };
+}
+
 /** What stands still in the picture: the light each pixel has of each light (rgb, white albedo), what of it is not shadowed. */
 export interface Patch {
   readonly light: readonly (readonly (readonly number[])[])[];
@@ -141,15 +177,11 @@ export function playPatch(patch: Patch, tier: ManyLightsTier, first: number, fra
     // The temporal filter (`denoise.ts`, `temporal`): the picture stands still, so a pixel's history is its own.
     history.forEach((h, i) => {
       const now = sampled[i]!, x = i % W, y = Math.floor(i / W);
-      const mean = [0, 0, 0], square = [0, 0, 0];
-      let taps = 0;
-      for (let dy = -2; dy <= 2; dy++) for (let dx = (dy & 1) - 2; dx <= 2; dx += 2) {
-        const q = (y + dy) * W + x + dx;
-        if (x + dx < 0 || y + dy < 0 || x + dx >= W || y + dy >= H || sampled[q]!.confidence < 0 || !same(x + dx, x)) continue;
-        toY(sampled[q]!.color as number[]).forEach((v, j) => ((mean[j]! += v), (square[j]! += v * v)));
-        taps++;
-      }
-      const middle = mean.map((v) => v / Math.max(taps, 1)), sigma = square.map((v, j) => Math.sqrt(Math.max(v / Math.max(taps, 1) - middle[j]! ** 2, 0)));
+      const near = around(x, y, (qx, qy) => {
+        const q = qx < 0 || qy < 0 || qx >= W || qy >= H || !same(qx, x) ? null : sampled[qy * W + qx]!;
+        return q && q.confidence >= 0 ? q.color : null;
+      });
+      const { middle, sigma, taps } = near;
       let unseen = 0;
       if (f > 0 && gone.length + came.length > 0) {
         const sure = [0, 0, 0], unsure = [0, 0, 0];
@@ -166,11 +198,8 @@ export function playPatch(patch: Patch, tier: ManyLightsTier, first: number, fra
         h.color = relit;
       }
       if (now.confidence < 0) return;
-      const extent = clampExtent(middle, sigma, 1 + now.confidence, h.noise + unseen, taps), clamped = clampHistory(h.color, middle, extent);
-      h.length = historyLength(h.length, now.confidence, f > 0, clampDistance(h.color, middle, extent));
-      h.noise = noiseStep(h.noise, sigma, clamped, now.color, 1 / h.length);
+      Object.assign(h, blend(f > 0 ? h : null, now.color, now.confidence, near, unseen));
       h.ratio += (now.ratio - h.ratio) / h.length;
-      h.color = clamped.map((v, j) => v + (now.color[j]! - v) / h.length);
     });
     see({ frame: f, sampled, kept: history });
   }
