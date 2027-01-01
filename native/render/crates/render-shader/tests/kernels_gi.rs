@@ -233,6 +233,11 @@ struct Probe {
 
 /// The view's words (`viewLayout.ts`' `GI_VIEW`).
 fn view(module: &mut Evaluator, flags: u32) {
+    let words = view_words(module, flags);
+    module.bind("view", words);
+}
+
+fn view_words(module: &Evaluator, flags: u32) -> Vec<u32> {
     let mut words = vec![0u32; module.words_of("view").expect("the view")];
     for matrix in [0, 16, 32, 48] {
         for a in 0..4 {
@@ -251,7 +256,7 @@ fn view(module: &mut Evaluator, flags: u32) {
     words[77] = CELLS;
     words[78] = ADAPTIVE;
     words[79] = flags;
-    module.bind("view", words);
+    words
 }
 
 /// The view position of a pixel at a depth, as `giPixelPosition`.
@@ -375,6 +380,66 @@ fn history_across_a_depth_edge_is_the_pixels_of_the_surface_alone() {
     assert!(!at(8.5, WALL_AT).2);
     // in the open, plain bilinear
     assert_eq!(at(30.25, WALL_AT), (1.0, [12.0, 9.0], true));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A view's place in the frame's images
+
+/// The words of the view with its rectangle from `origin` of the frame's images, whose rows go down the picture where
+/// `down`.
+fn placed(module: &mut Evaluator, origin: [i32; 2], down: bool) {
+    let mut words = view_words(module, 0);
+    words[92] = origin[0] as u32;
+    words[93] = origin[1] as u32;
+    words[69] = if down { -1f32 } else { 1.0 }.to_bits();
+    module.bind("view", words);
+}
+
+#[test]
+fn a_view_reads_the_frames_images_in_its_own_rectangle() {
+    // the second of a split screen's views: what another's pixel shows is none of its light
+    let mut module = module("REFLECTION_RESOLVE");
+    placed(&mut module, [64, 32], true);
+    module.textures(|read: &Read| {
+        let own = read.at[0] >= 64 && read.at[1] >= 32;
+        assert!(own, "binding {} at {:?}", read.binding, read.at);
+        match read.binding {
+            205 => [(read.at[0] + read.at[1] * 1000) as f32, 0.0, 0.0, 0.0],
+            206 => [0.0, 0.0, -1.0, 0.0],
+            208 => [0.5, 0.5, 0.5, 0.75],
+            other => panic!("texture {other}"),
+        }
+        .map(f32::to_bits)
+    });
+    let out: Vec<u32> = module.call("giPixelAt", &[5, 7]).into_iter().map(word).collect();
+    assert_eq!(f32::from_bits(out[1]), 69.0 + 39_000.0, "the depth of its pixel (5, 7)");
+}
+
+#[test]
+fn history_is_read_where_the_surface_was_whichever_way_the_rows_go() {
+    // a surface that went up the picture by four pixels: the velocity's y is up it
+    for (down, was) in [(true, 24), (false, 16)] {
+        let mut module = module("GATHER_HISTORY");
+        placed(&mut module, [64, 32], down);
+        module.textures(move |read: &Read| {
+            match read.binding {
+                205 => [WALL_AT, 0.0, 0.0, 0.0],
+                206 => [0.0, 0.0, -1.0, 0.0],
+                207 => {
+                    assert_eq!(read.at[..2], [64 + 20, 32 + 20]);
+                    [0.0, -4.0 / SIZE as f32, 0.0, 0.0]
+                }
+                212 | 213 | 215 | 221 => [0.0; 4],
+                // (its own texture, from the corner)
+                214 => [f32::from(u8::from(read.at[..2] == [20, was])), 0.0, 0.0, WALL_AT],
+                229 => [32.0, 0.0, 32.0, 0.0],
+                other => panic!("texture {other}"),
+            }
+            .map(f32::to_bits)
+        });
+        let light = floats(&mut module, "giKeepLight", &[20, 20, WALL_AT.to_bits()])[0];
+        assert!(light > 0.9, "rows down: {down}, {light} of the light of row {was}");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

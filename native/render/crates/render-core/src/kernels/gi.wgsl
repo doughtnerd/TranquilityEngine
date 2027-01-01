@@ -1601,6 +1601,7 @@ fn probePublish(@builtin(global_invocation_id) gid: vec3u) {
 struct ColorLevel {
   size: vec2u,
   sourceSize: vec2u,
+  origin: vec2i,
 }
 @group(0) @binding(0) var colorSource: texture_2d<f32>;
 @group(0) @binding(1) var colorLevel: texture_storage_2d<rgba16float, write>;
@@ -1610,7 +1611,7 @@ fn colorCopy(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= level.size.x || id.y >= level.size.y) {
     return;
   }
-  let c = textureLoad(colorSource, vec2i(id.xy), 0);
+  let c = textureLoad(colorSource, vec2i(id.xy) + level.origin, 0);
   let finite = select(vec3f(0.0), c.rgb, (c.rgb == c.rgb) & (abs(c.rgb) < vec3f(65504.0)));
   textureStore(colorLevel, vec2i(id.xy), vec4f(max(finite, vec3f(0.0)), 1.0));
 }
@@ -1653,7 +1654,8 @@ struct GiViewParams {
   historyFrames: f32,
   colorMips: f32,
   pad0: u32,
-  pad1: vec4u,
+  origin: vec2i,
+  pad1: vec2u,
   pad2: vec4u,
   pad3: vec4u,
   pad4: vec4u,
@@ -1680,6 +1682,9 @@ const GI_VIEW_ADAPTIVE: u32 = 2u;
 const GI_VIEW_REFLECTIONS: u32 = 4u;
 const GI_VIEW_REFLECTIONS_FULL: u32 = 8u;
 const GI_VIEW_REFERENCE: u32 = 16u;
+fn giImageTexel(px: vec2i) -> vec2i {
+  return px + view.origin;
+}
 fn giProbeCount() -> u32 {
   return view.grid.x * view.grid.y + view.adaptiveCapacity;
 }
@@ -2063,7 +2068,7 @@ fn giRecordPosition(half: u32, probe: u32) -> vec3f {
   return giPixelPosition(vec2f(giRecordPixel(half, probe)), giRecordDepth(half, probe));
 }
 fn giViewNormalAt(px: vec2u) -> vec3f {
-  let n = textureLoad(normalTex, vec2i(px), 0).xyz;
+  let n = textureLoad(normalTex, giImageTexel(vec2i(px)), 0).xyz;
   return n / max(length(n), 1e-6);
 }
 @compute @workgroup_size(8, 8)
@@ -2076,7 +2081,7 @@ fn screenProbePlace(@builtin(global_invocation_id) id: vec3u) {
   let jitter = giProbeJitter(cell, view.frame, f32(GI_SCREEN_PROBE_PIXELS));
   let size = vec2u(view.size);
   let px = min(id.xy * GI_SCREEN_PROBE_PIXELS + vec2u(jitter), max(size, vec2u(1u)) - vec2u(1u));
-  let depth = textureLoad(depthTex, vec2i(px), 0).r;
+  let depth = textureLoad(depthTex, giImageTexel(vec2i(px)), 0).r;
   if (giIsSkyDepth(depth)) {
     giWriteRecord(half, cell, px, 0.0, vec3f(0.0, 0.0, -1.0), GI_SCREEN_PROBE_FLAG_EMPTY);
   } else {
@@ -2131,7 +2136,7 @@ fn screenProbeAdaptive(@builtin(global_invocation_id) id: vec3u) {
   let jitter = giProbeJitter(a + 65536u, view.frame, f32(GI_ADAPTIVE_PIXELS));
   let size = vec2u(view.size);
   let px = min(id.xy * GI_ADAPTIVE_PIXELS + vec2u(jitter), max(size, vec2u(1u)) - vec2u(1u));
-  let depth = textureLoad(depthTex, vec2i(px), 0).r;
+  let depth = textureLoad(depthTex, giImageTexel(vec2i(px)), 0).r;
   if (giIsSkyDepth(depth)) {
     return;
   }
@@ -2241,7 +2246,10 @@ fn giSceneColorAt(p: vec3f, mip: f32) -> vec4f {
   if (prev.z < 0.5) {
     return vec4f(0.0);
   }
-  let c = textureSampleLevel(sceneColorTex, skySampler, prev.xy / vec2f(textureDimensions(sceneColorTex, 0)), min(mip, view.colorMips));
+  let level = min(mip, view.colorMips);
+  let rim = min(vec2f(0.5 * exp2(ceil(level))), view.size * 0.5);
+  let at = clamp(prev.xy, rim, view.size - rim) / vec2f(textureDimensions(sceneColorTex, 0));
+  let c = textureSampleLevel(sceneColorTex, skySampler, at, level);
   return vec4f(max(c.rgb, vec3f(0.0)) * view.exposureRatio * params.preExposure, 1.0);
 }
 fn giTraceRay(origin: vec3f, n: vec3f, dir: vec3f, screenLength: f32, fieldLength: f32, jitter: f32, coneMip: f32) -> GiRayResult {
@@ -2261,7 +2269,7 @@ fn giTraceRay(origin: vec3f, n: vec3f, dir: vec3f, screenLength: f32, fieldLengt
       if (px.x < 0.0 || px.y < 0.0 || px.x >= view.size.x || px.y >= view.size.y) {
         break;
       }
-      let sceneDepth = textureLoad(depthTex, vec2i(px), 0).r;
+      let sceneDepth = textureLoad(depthTex, giImageTexel(vec2i(px)), 0).r;
       if (giIsSkyDepth(sceneDepth)) {
         resume = t;
         continue;
@@ -2714,7 +2722,7 @@ struct GiPixel {
 }
 fn giPixelAt(px: vec2u) -> GiPixel {
   var s: GiPixel;
-  let d = textureLoad(depthTex, vec2i(px), 0).r;
+  let d = textureLoad(depthTex, giImageTexel(vec2i(px)), 0).r;
   s.depth = d;
   s.sky = giIsSkyDepth(d);
   if (s.sky) {
@@ -2722,13 +2730,13 @@ fn giPixelAt(px: vec2u) -> GiPixel {
   }
   s.view = giPixelPosition(vec2f(px), d);
   s.world = giToWorld(s.view);
-  let nt = textureLoad(normalTex, vec2i(px), 0);
+  let nt = textureLoad(normalTex, giImageTexel(vec2i(px)), 0);
   let n = nt.xyz;
   s.viewNormal = n / max(length(n), 1e-6);
   s.planar = mycoPlanarReceiverPixel(nt.a);
   s.normal = giNormalToWorld(s.viewNormal);
   s.toEye = normalize(view.eye - s.world);
-  let r = textureLoad(reflectivityTex, vec2i(px), 0);
+  let r = textureLoad(reflectivityTex, giImageTexel(vec2i(px)), 0);
   s.f0 = r.rgb;
   s.roughness = clamp(1.0 - r.a, 0.0, 1.0);
   return s;
@@ -2998,7 +3006,7 @@ struct GiReflection {
   noise: f32,
 }
 fn giBlendReflection(px: vec2i, depth: f32, current: vec3f, coverage: f32, history: vec3f, before: f32, noise: f32, maxFrames: f32, clamps: bool) -> GiReflection {
-  let normal = textureLoad(normalTex, px, 0).xyz;
+  let normal = textureLoad(normalTex, giImageTexel(px), 0).xyz;
   var first = vec3f(0.0);
   var second = vec3f(0.0);
   var weight = 0.0;
@@ -3009,8 +3017,8 @@ fn giBlendReflection(px: vec2i, depth: f32, current: vec3f, coverage: f32, histo
         continue;
       }
       let r = textureLoad(resolvedTex, q, 0);
-      let other = textureLoad(normalTex, q, 0).xyz;
-      if (r.a <= 0.0 || !giHistoryStands(depth, textureLoad(depthTex, q, 0).r) || dot(normal, other) <= 0.9 * length(normal) * length(other)) {
+      let other = textureLoad(normalTex, giImageTexel(q), 0).xyz;
+      if (r.a <= 0.0 || !giHistoryStands(depth, textureLoad(depthTex, giImageTexel(q), 0).r) || dot(normal, other) <= 0.9 * length(normal) * length(other)) {
         continue;
       }
       let c = giToYCoCg(r.rgb);
@@ -3049,7 +3057,7 @@ fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
   let reference = (view.flags & GI_VIEW_REFERENCE) != 0u;
   let world = giToWorld(giPixelPosition(vec2f(px), depth));
   let c = view.previousClip * vec4f(world, 1.0);
-  let velocity = textureLoad(velocityTex, px, 0).xy;
+  let velocity = textureLoad(velocityTex, giImageTexel(px), 0).xy * vec2f(1.0, sign(view.projectY));
   let prev = vec2f(px) + vec2f(0.5) + velocity * view.size;
   var history = GiHistory(vec3f(0.0), vec4f(0.0), vec3f(0.0), false);
   if (all(prev >= vec2f(0.0)) && all(prev < view.size) && (view.flags & GI_VIEW_RESET) == 0u) {
@@ -3078,7 +3086,8 @@ fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
   if (history.stands && hit.x > 0.0) {
     let mirrored = giPreviousPixel(world + normalize(world - view.eye) * hit.x);
     if (mirrored.z > 0.5) {
-      reflected = textureSampleLevel(historySpecularTex, skySampler, mirrored.xy / view.size, 0.0).rgb;
+      let at = clamp(mirrored.xy, vec2f(0.5), view.size - vec2f(0.5));
+      reflected = textureSampleLevel(historySpecularTex, skySampler, at / vec2f(textureDimensions(historySpecularTex)), 0.0).rgb;
     }
   }
   let r = giBlendReflection(px, depth, resolved.rgb, hit.y, reflected, specularFrames, history.state.y, maxFrames, !reference);
@@ -3095,7 +3104,7 @@ fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(local_invoca
   let size = vec2u(view.size);
   if (id.x < size.x && id.y < size.y) {
     let px = vec2i(id.xy);
-    let depth = textureLoad(depthTex, px, 0).r;
+    let depth = textureLoad(depthTex, giImageTexel(px), 0).r;
     if (giIsSkyDepth(depth)) {
       textureStore(diffuseOut, px, vec4f(0.0));
       textureStore(specularOut, px, vec4f(0.0));
@@ -3130,12 +3139,12 @@ fn giDiffuseBilateralAverage(px: vec2i, size: vec2u, centre: vec3f, depth: f32, 
       if ((i == 0 && j == 0) || any(q < vec2i(0)) || any(q >= vec2i(size))) {
         continue;
       }
-      let otherDepth = textureLoad(depthTex, q, 0).r;
+      let otherDepth = textureLoad(depthTex, giImageTexel(q), 0).r;
       if (giIsSkyDepth(otherDepth)) {
         continue;
       }
       let c = textureLoad(diffuseCurrentTex, q, 0).rgb;
-      let otherNormal = giNormalToWorld(textureLoad(normalTex, q, 0).xyz);
+      let otherNormal = giNormalToWorld(textureLoad(normalTex, giImageTexel(q), 0).xyz);
       let gap = abs(otherDepth - depth) / max(depth, 1e-4);
       let lumaGap = 0.0;
       let w = giBilateralWeight(f32(i * i + j * j), gap, dot(otherNormal, normal), lumaGap);
@@ -3161,7 +3170,7 @@ fn diffuseBilateral(@builtin(global_invocation_id) id: vec3u) {
     textureStore(diffuseFilteredOut, px, centre);
     return;
   }
-  let normal = giNormalToWorld(textureLoad(normalTex, px, 0).xyz);
+  let normal = giNormalToWorld(textureLoad(normalTex, giImageTexel(px), 0).xyz);
   let average = giDiffuseBilateralAverage(px, size, centre.rgb, centre.a, normal);
   textureStore(diffuseFilteredOut, px, vec4f(mix(centre.rgb, average, amount), centre.a));
 }
@@ -3175,12 +3184,12 @@ fn giSpecularBilateralAverage(px: vec2i, size: vec2u, centre: vec3f, depth: f32,
       if ((i == 0 && j == 0) || any(q < vec2i(0)) || any(q >= vec2i(size))) {
         continue;
       }
-      let otherDepth = textureLoad(depthTex, q, 0).r;
+      let otherDepth = textureLoad(depthTex, giImageTexel(q), 0).r;
       if (giIsSkyDepth(otherDepth)) {
         continue;
       }
       let c = textureLoad(specularCurrentTex, q, 0).rgb;
-      let otherNormal = giNormalToWorld(textureLoad(normalTex, q, 0).xyz);
+      let otherNormal = giNormalToWorld(textureLoad(normalTex, giImageTexel(q), 0).xyz);
       let gap = abs(otherDepth - depth) / max(depth, 1e-4);
       let lumaGap = abs(giLuma(c) - luma) / max(luma, 1e-4);
       let w = giBilateralWeight(f32(i * i + j * j), gap, dot(otherNormal, normal), lumaGap);

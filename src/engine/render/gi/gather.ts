@@ -73,7 +73,7 @@ struct GiPixel {
 
 fn giPixelAt(px: vec2u) -> GiPixel {
   var s: GiPixel;
-  let d = textureLoad(depthTex, vec2i(px), 0).r;
+  let d = textureLoad(depthTex, giImageTexel(vec2i(px)), 0).r;
   s.depth = d;
   s.sky = giIsSkyDepth(d);
   if (s.sky) {
@@ -81,13 +81,13 @@ fn giPixelAt(px: vec2u) -> GiPixel {
   }
   s.view = giPixelPosition(vec2f(px), d);
   s.world = giToWorld(s.view);
-  let nt = textureLoad(normalTex, vec2i(px), 0);
+  let nt = textureLoad(normalTex, giImageTexel(vec2i(px)), 0);
   let n = nt.xyz;
   s.viewNormal = n / max(length(n), 1e-6);
   s.planar = mycoPlanarReceiverPixel(nt.a);
   s.normal = giNormalToWorld(s.viewNormal);
   s.toEye = normalize(view.eye - s.world);
-  let r = textureLoad(reflectivityTex, vec2i(px), 0);
+  let r = textureLoad(reflectivityTex, giImageTexel(vec2i(px)), 0);
   s.f0 = r.rgb;
   s.roughness = clamp(1.0 - r.a, 0.0, 1.0);
   return s;

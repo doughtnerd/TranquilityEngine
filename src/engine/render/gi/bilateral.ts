@@ -81,12 +81,12 @@ fn ${name}(px: vec2i, size: vec2u, centre: vec3f, depth: f32, normal: vec3f) -> 
       if ((i == 0 && j == 0) || any(q < vec2i(0)) || any(q >= vec2i(size))) {
         continue;
       }
-      let otherDepth = textureLoad(depthTex, q, 0).r;
+      let otherDepth = textureLoad(depthTex, giImageTexel(q), 0).r;
       if (giIsSkyDepth(otherDepth)) {
         continue;
       }
       let c = textureLoad(${texture}, q, 0).rgb;
-      let otherNormal = giNormalToWorld(textureLoad(normalTex, q, 0).xyz);
+      let otherNormal = giNormalToWorld(textureLoad(normalTex, giImageTexel(q), 0).xyz);
       let gap = abs(otherDepth - depth) / max(depth, 1e-4);
       let lumaGap = ${lumaStop ? "abs(giLuma(c) - luma) / max(luma, 1e-4)" : "0.0"};
       let w = giBilateralWeight(f32(i * i + j * j), gap, dot(otherNormal, normal), lumaGap);
@@ -120,7 +120,7 @@ fn diffuseBilateral(@builtin(global_invocation_id) id: vec3u) {
     textureStore(diffuseFilteredOut, px, centre);
     return;
   }
-  let normal = giNormalToWorld(textureLoad(normalTex, px, 0).xyz);
+  let normal = giNormalToWorld(textureLoad(normalTex, giImageTexel(px), 0).xyz);
   let average = giDiffuseBilateralAverage(px, size, centre.rgb, centre.a, normal);
   textureStore(diffuseFilteredOut, px, vec4f(mix(centre.rgb, average, amount), centre.a));
 }

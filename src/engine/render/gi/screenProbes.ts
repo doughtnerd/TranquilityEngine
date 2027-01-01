@@ -91,7 +91,7 @@ fn giRecordPosition(half: u32, probe: u32) -> vec3f {
 }
 
 fn giViewNormalAt(px: vec2u) -> vec3f {
-  let n = textureLoad(normalTex, vec2i(px), 0).xyz;
+  let n = textureLoad(normalTex, giImageTexel(vec2i(px)), 0).xyz;
   return n / max(length(n), 1e-6);
 }
 
@@ -105,7 +105,7 @@ fn screenProbePlace(@builtin(global_invocation_id) id: vec3u) {
   let jitter = giProbeJitter(cell, view.frame, f32(GI_SCREEN_PROBE_PIXELS));
   let size = vec2u(view.size);
   let px = min(id.xy * GI_SCREEN_PROBE_PIXELS + vec2u(jitter), max(size, vec2u(1u)) - vec2u(1u));
-  let depth = textureLoad(depthTex, vec2i(px), 0).r;
+  let depth = textureLoad(depthTex, giImageTexel(vec2i(px)), 0).r;
   if (giIsSkyDepth(depth)) {
     giWriteRecord(half, cell, px, 0.0, vec3f(0.0, 0.0, -1.0), GI_SCREEN_PROBE_FLAG_EMPTY);
   } else {
@@ -166,7 +166,7 @@ fn screenProbeAdaptive(@builtin(global_invocation_id) id: vec3u) {
   let jitter = giProbeJitter(a + 65536u, view.frame, f32(GI_ADAPTIVE_PIXELS));
   let size = vec2u(view.size);
   let px = min(id.xy * GI_ADAPTIVE_PIXELS + vec2u(jitter), max(size, vec2u(1u)) - vec2u(1u));
-  let depth = textureLoad(depthTex, vec2i(px), 0).r;
+  let depth = textureLoad(depthTex, giImageTexel(vec2i(px)), 0).r;
   if (giIsSkyDepth(depth)) {
     return;
   }

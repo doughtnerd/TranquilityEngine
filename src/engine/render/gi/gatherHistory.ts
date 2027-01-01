@@ -161,7 +161,7 @@ struct GiReflection {
 }
 
 fn giBlendReflection(px: vec2i, depth: f32, current: vec3f, coverage: f32, history: vec3f, before: f32, noise: f32, maxFrames: f32, clamps: bool) -> GiReflection {
-  let normal = textureLoad(normalTex, px, 0).xyz;
+  let normal = textureLoad(normalTex, giImageTexel(px), 0).xyz;
   var first = vec3f(0.0);
   var second = vec3f(0.0);
   var weight = 0.0;
@@ -172,8 +172,8 @@ fn giBlendReflection(px: vec2i, depth: f32, current: vec3f, coverage: f32, histo
         continue;
       }
       let r = textureLoad(resolvedTex, q, 0);
-      let other = textureLoad(normalTex, q, 0).xyz;
-      if (r.a <= 0.0 || !giHistoryStands(depth, textureLoad(depthTex, q, 0).r) || dot(normal, other) <= 0.9 * length(normal) * length(other)) {
+      let other = textureLoad(normalTex, giImageTexel(q), 0).xyz;
+      if (r.a <= 0.0 || !giHistoryStands(depth, textureLoad(depthTex, giImageTexel(q), 0).r) || dot(normal, other) <= 0.9 * length(normal) * length(other)) {
         continue;
       }
       let c = giToYCoCg(r.rgb);
@@ -219,7 +219,8 @@ fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
   // Where the surface was last frame, and how deep it was then.
   let world = giToWorld(giPixelPosition(vec2f(px), depth));
   let c = view.previousClip * vec4f(world, 1.0);
-  let velocity = textureLoad(velocityTex, px, 0).xy;
+  // (the velocity's y is up the picture, whichever way its rows run)
+  let velocity = textureLoad(velocityTex, giImageTexel(px), 0).xy * vec2f(1.0, sign(view.projectY));
   let prev = vec2f(px) + vec2f(0.5) + velocity * view.size;
   var history = GiHistory(vec3f(0.0), vec4f(0.0), vec3f(0.0), false);
   if (all(prev >= vec2f(0.0)) && all(prev < view.size) && (view.flags & GI_VIEW_RESET) == 0u) {
@@ -250,7 +251,9 @@ fn giKeepLight(px: vec2i, depth: f32) -> GiKept {
   if (history.stands && hit.x > 0.0) {
     let mirrored = giPreviousPixel(world + normalize(world - view.eye) * hit.x);
     if (mirrored.z > 0.5) {
-      reflected = textureSampleLevel(historySpecularTex, skySampler, mirrored.xy / view.size, 0.0).rgb;
+      // (the texture may be larger than the view: no texel past the view's last is read)
+      let at = clamp(mirrored.xy, vec2f(0.5), view.size - vec2f(0.5));
+      reflected = textureSampleLevel(historySpecularTex, skySampler, at / vec2f(textureDimensions(historySpecularTex)), 0.0).rgb;
     }
   }
   let r = giBlendReflection(px, depth, resolved.rgb, hit.y, reflected, specularFrames, history.state.y, maxFrames, !reference);
@@ -268,7 +271,7 @@ fn gatherHistory(@builtin(global_invocation_id) id: vec3u, @builtin(local_invoca
   let size = vec2u(view.size);
   if (id.x < size.x && id.y < size.y) {
     let px = vec2i(id.xy);
-    let depth = textureLoad(depthTex, px, 0).r;
+    let depth = textureLoad(depthTex, giImageTexel(px), 0).r;
     if (giIsSkyDepth(depth)) {
       textureStore(diffuseOut, px, vec4f(0.0));
       textureStore(specularOut, px, vec4f(0.0));
