@@ -2910,3 +2910,7 @@ their own entries above.
   - The views `lod-*`, `clusters-*`, `cluster-shadow`, `skinned-respawn` and `terrain-far` played at 60 frames a second, before the switch.
   - The flicker before K114, still camera, pixels over 5 and over 10 levels below and above their mean: `medium` the ball 1682/444 and
     2620/925 (worst 95), the wall's top 952/6 and 1560/28; `high` the ball 724/157 and 1445/540 (worst 54), the wall's top 1479/62 and 2735/503.
+  - Night City and the Harbour on `High` with them on: no device error, no caster left out (K116). The Harbour's `scene_colour` has the long
+    shadows of its houses, boats and headland. Its canvas is white on both renderers until automatic exposure (CM5).
+  - First load (K111): the Harbour 59.7 s for 237 pipelines, 57 colour modules of some 7 s each. Not to be held against the 28.8 s before,
+    which was the harness tier with 39 modules of some 5 s; what the pages' lookup adds to a module is to be measured.
