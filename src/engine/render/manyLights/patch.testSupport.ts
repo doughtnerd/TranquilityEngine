@@ -158,7 +158,7 @@ export function playPatch(patch: Patch, tier: ManyLightsTier, first: number, fra
           patch.light[i]![l]!.forEach((v, j) => (into[j]! += v * way));
         }
         const expected = fromY(middle);
-        const share = taps === 0 ? h.ratio : unsureShare(expected.map((v, j) => v - h.color[j]! - sure[j]!), unsure, h.ratio, h.noise);
+        const share = taps === 0 ? h.ratio : unsureShare(expected.map((v, j) => v - h.color[j]! - sure[j]!), unsure, h.ratio, Math.max(h.noise, Math.hypot(...sigma)));
         const relit = relight(h.color, sure, unsure, share), noise = relitNoise(h.noise, sigma, luminance(h.color), luminance(relit));
         h.length = relitLength(h.length, h.noise, noise, sigma, unsure);
         h.noise = noise;

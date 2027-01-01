@@ -58,8 +58,9 @@ impl Changed {
         let row = |&([x, y, z], light): &([f32; 3], f32)| -> [u32; 24] {
             let mut row = [x, y, z, RANGE, light, light, light].map(f32::to_bits).to_vec();
             row.resize(24, 0);
-            // (no cone, no profile, no cookie, no map)
-            (row[19], row[20], row[21], row[23]) = (1.0f32.to_bits(), u32::MAX, u32::MAX, u32::MAX);
+            // (a direction nothing is made of: no cone; no profile, no cookie, no map)
+            (row[9], row[19]) = ((-1.0f32).to_bits(), 1.0f32.to_bits());
+            (row[20], row[21], row[23]) = (u32::MAX, u32::MAX, u32::MAX);
             row[22] = u32::from(self.casting);
             row.try_into().expect("a row's words")
         };
@@ -232,10 +233,11 @@ fn a_still_pictures_history_comes_to_the_samples_mean() {
     }
 }
 
-/// What the filter keeps at `PIXELS` of a wall lit evenly by 1 and by two lights before it, as a share of what it should,
-/// in the frames after the host said that one light is another.
+/// What the filter keeps at `PIXELS` of a wall lit evenly by 1 and by a light before it, as a share of what it should, in
+/// the frames after the host said that the light is another.
 fn after_one_light_is_another(casting: bool) -> Vec<Vec<f32>> {
-    let (was, is) = (([-1.0, 0.5, 2.0], 90.0), ([1.5, -0.5, 3.0], 60.0));
+    // (far enough off that a pixel's neighbours have its light)
+    let (was, is) = (([-4.0, 3.0, -9.0], 900.0), ([6.0, -2.0, -12.0], 1400.0));
     let raw = |light: ([f32; 3], f32)| -> Vec<u32> {
         (0..WIDTH * HEIGHT).flat_map(|i| texel(1.0 + lit_by(light, (i % WIDTH, i / WIDTH)))).collect()
     };

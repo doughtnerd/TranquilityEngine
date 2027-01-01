@@ -66,9 +66,24 @@ fn paged_shadow(source: Light, position: vec3f) -> f32 {
     return paged_local(source.shadow & 0x7fffu, position, vec3f(0.0), footprint);
 }
 
-// What of `source` the fog at `p` turns to the camera. `ray`: from the camera to `p`; `bias`: metres squared, of a point or
-// a spot light.
-fn turned(p: LitPoint, source: Light, ray: vec3f, bias: f32) -> vec3f {
+// The inverse square of the way `offset` to a light, as a froxel has it that is lit at one place of many: held within a
+// bound by half the froxel's width, which gives back the light that it takes, and its exact mean over the froxel's
+// `slice` along the view's `ray` (how far on it the slice begins before the place, ends after it, and that half width,
+// metres). `src/engine/render/fog/froxelFalloff.ts` explains it and measures it against Unreal's `DistanceBiasSqr`.
+fn froxel_falloff(offset: vec3f, ray: vec3f, slice: vec3f) -> f32 {
+    let along = dot(offset, ray);
+    let off = offset - ray * along;
+    let width = max(slice.z * slice.z, 1e-6);
+    let q = dot(off, off) + width;
+    let a = -slice.x - along;
+    let b = slice.y - along;
+    let angle = max(b - a, 1e-4) * sqrt(q);
+    let share = width / q;
+    return atan2(angle, q + a * b) / angle * (1.0 + share) + share * (q - a * b) / ((q + a * a) * (q + b * b));
+}
+
+// What of `source` the fog at `p` turns to the camera. `ray`: from the camera to `p`; `slice`: of `froxel_falloff`.
+fn turned(p: LitPoint, source: Light, ray: vec3f, slice: vec3f) -> vec3f {
     // (an area light is in no volume: its shape is read here)
     let is_taken = view.ambient.w > 0.0 && (source.marks & LIGHT_SAMPLED) != 0u && source.kind != LIGHT_AREA;
     if (source.layers == 0u || is_taken) {
@@ -104,9 +119,9 @@ fn turned(p: LitPoint, source: Light, ray: vec3f, bias: f32) -> vec3f {
         colour = area_lobes(at, area_form(at, source), colour).diffuse * PI;
     } else if (source.kind != LIGHT_SUN) {
         // A froxel is not a point. Near a light the inverse square would be that of the one place it is lit at, and
-        // flicker as that moves: the distance is the froxel's size at least (Unreal's `DistanceBiasSqr`).
-        let squared = toward.distance * toward.distance;
-        attenuation *= squared / (squared + bias);
+        // flicker as that moves: it is the froxel's mean.
+        let squared = max(toward.distance * toward.distance, 1e-7);
+        attenuation *= squared * froxel_falloff(toward.direction * toward.distance, ray, slice);
     }
     return colour * (attenuation * shadow * share * phase(view.albedo.w, dot(ray, toward.direction)));
 }
@@ -133,8 +148,8 @@ fn many_slice_light(slice: f32, across: f32, size: vec2f, place: vec2f) -> vec3f
 }
 
 // The light the fog at `position` turns to the camera, of what reaches it. `pixel`: where that is in the view's target;
-// `reach`: the size of its froxel. Without the many lights'.
-fn light_at(position: vec3f, pixel: vec2f, reach: f32) -> vec3f {
+// `slice`: its froxel's (`froxel_falloff`). Without the many lights'.
+fn light_at(position: vec3f, pixel: vec2f, slice: vec3f) -> vec3f {
     var p: LitPoint;
     p.position = position;
     p.layers = LIT_LAYERS_ALL;
@@ -150,10 +165,9 @@ fn light_at(position: vec3f, pixel: vec2f, reach: f32) -> vec3f {
         sum += max(lighting.environment.harmonics[0].rgb, vec3f(0.0)) * (lighting.environment.turn.z * volumes.w);
     }
     sum *= view.ambient.x;
-    let bias = reach * reach;
     let walk = lights_about(p);
     for (var at = 0u; at < walk.count; at++) {
-        sum += turned(p, light_about(p, walk, at, 0u), ray, bias);
+        sum += turned(p, light_about(p, walk, at, 0u), ray, slice);
     }
     return sum;
 }
@@ -162,8 +176,11 @@ fn light_at(position: vec3f, pixel: vec2f, reach: f32) -> vec3f {
 fn light_in(at: vec3u, inside: vec3f) -> vec3f {
     let lit = vec3f(at) + inside;
     let position = froxel_world(lit);
-    let reach = max(distance(froxel_world(lit + vec3f(0.0, 0.0, 1.0)), position), 0.01);
-    return light_at(position, view.rect.xy + lit.xy * view.slicing.w, reach) + many_light(lit);
+    let begins = distance(froxel_world(vec3f(lit.xy, f32(at.z))), position);
+    let ends = distance(froxel_world(vec3f(lit.xy, f32(at.z) + 1.0)), position);
+    let depth = select(froxel_depth(lit.z, view.slicing), 1.0, view.eye.w == 1.0);
+    let slice = vec3f(begins, ends, abs(view.place.x) * view.slicing.w * depth * 0.5);
+    return light_at(position, view.rect.xy + lit.xy * view.slicing.w, slice) + many_light(lit);
 }
 
 // What froxel `at` of the view's grid scatters to the camera, and what it takes, a metre.

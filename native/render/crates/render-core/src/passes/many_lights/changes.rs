@@ -140,6 +140,8 @@ impl Changes {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec;
+
     use super::*;
 
     /// A light at each of `at`, each word of its row another.

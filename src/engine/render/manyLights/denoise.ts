@@ -488,8 +488,8 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
     var shareD = history.ratio;
     var shareS = history.ratio;
     if (count > 0.0) {
-      shareD = mlUnsureShare(mlFromYCoCg(meanD) - history.diffuse - c.sureDiffuse, c.unsureDiffuse, history.ratio, diffuseNoise);
-      shareS = mlUnsureShare(mlFromYCoCg(meanS) - history.specular - c.sureSpecular, c.unsureSpecular, history.ratio, specularNoise);
+      shareD = mlUnsureShare(mlFromYCoCg(meanD) - history.diffuse - c.sureDiffuse, c.unsureDiffuse, history.ratio, max(diffuseNoise, length(sigmaD)));
+      shareS = mlUnsureShare(mlFromYCoCg(meanS) - history.specular - c.sureSpecular, c.unsureSpecular, history.ratio, max(specularNoise, length(sigmaS)));
     }
     let d = mlRelight(history.diffuse, c.sureDiffuse, c.unsureDiffuse, shareD);
     let sp = mlRelight(history.specular, c.sureSpecular, c.unsureSpecular, shareS);

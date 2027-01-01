@@ -58,10 +58,14 @@ CONST(KF, ML_EPSILON) = ${BABYLON_EPSILON.toExponential()};
 CONST(KF, ML_MINIMUM_VARIANCE) = ${BABYLON_MINIMUM_VARIANCE};
 CONST(KF, ML_AREA_HIDDEN_SHARE) = ${AREA_HIDDEN_SHARE};
 
-FN(KF, mlDistanceFalloff, KF distanceSquared, KF inverseSquaredRange) {
+FN(KF, mlRangeWindow, KF distanceSquared, KF inverseSquaredRange) {
   VAR(KF, factor) = distanceSquared * inverseSquaredRange;
   VAR(KF, attenuation) = clamp(1.0 - factor * factor, 0.0, 1.0);
-  return attenuation * attenuation / max(distanceSquared, ML_EPSILON);
+  return attenuation * attenuation;
+}
+
+FN(KF, mlDistanceFalloff, KF distanceSquared, KF inverseSquaredRange) {
+  return mlRangeWindow(distanceSquared, inverseSquaredRange) / max(distanceSquared, ML_EPSILON);
 }
 
 FN(KF, mlConeFalloff, KV3 direction, KV3 toLight, KF scale, KF offset) {

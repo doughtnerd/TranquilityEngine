@@ -987,10 +987,13 @@ const ML_PI: f32 = 3.14159265358979;
 const ML_EPSILON: f32 = 1e-7;
 const ML_MINIMUM_VARIANCE: f32 = 0.0005;
 const ML_AREA_HIDDEN_SHARE: f32 = 0.25;
-fn mlDistanceFalloff(distanceSquared: f32, inverseSquaredRange: f32) -> f32 {
+fn mlRangeWindow(distanceSquared: f32, inverseSquaredRange: f32) -> f32 {
   var factor: f32 = distanceSquared * inverseSquaredRange;
   var attenuation: f32 = clamp(1.0 - factor * factor, 0.0, 1.0);
-  return attenuation * attenuation / max(distanceSquared, ML_EPSILON);
+  return attenuation * attenuation;
+}
+fn mlDistanceFalloff(distanceSquared: f32, inverseSquaredRange: f32) -> f32 {
+  return mlRangeWindow(distanceSquared, inverseSquaredRange) / max(distanceSquared, ML_EPSILON);
 }
 fn mlConeFalloff(direction: vec3f, toLight: vec3f, scale: f32, offset: f32) -> f32 {
   var f: f32 = clamp(dot(direction * -1.0, toLight) * scale + offset, 0.0, 1.0);
@@ -2307,8 +2310,8 @@ fn temporal(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
     var shareD = history.ratio;
     var shareS = history.ratio;
     if (count > 0.0) {
-      shareD = mlUnsureShare(mlFromYCoCg(meanD) - history.diffuse - c.sureDiffuse, c.unsureDiffuse, history.ratio, diffuseNoise);
-      shareS = mlUnsureShare(mlFromYCoCg(meanS) - history.specular - c.sureSpecular, c.unsureSpecular, history.ratio, specularNoise);
+      shareD = mlUnsureShare(mlFromYCoCg(meanD) - history.diffuse - c.sureDiffuse, c.unsureDiffuse, history.ratio, max(diffuseNoise, length(sigmaD)));
+      shareS = mlUnsureShare(mlFromYCoCg(meanS) - history.specular - c.sureSpecular, c.unsureSpecular, history.ratio, max(specularNoise, length(sigmaS)));
     }
     let d = mlRelight(history.diffuse, c.sureDiffuse, c.unsureDiffuse, shareD);
     let sp = mlRelight(history.specular, c.sureSpecular, c.unsureSpecular, shareS);
@@ -3848,6 +3851,17 @@ fn mlVolumeRatio(lit: f32, picked: f32) -> f32 {
   }
   return clamp(lit / picked, 0.0, 1.0);
 }
+fn mycoFroxelFalloff(offset: vec3f, ray: vec3f, slice: vec3f) -> f32 {
+  var along: f32 = dot(offset, ray);
+  var off: vec3f = offset - ray * along;
+  var width: f32 = max(slice.z * slice.z, 1e-6);
+  var q: f32 = dot(off, off) + width;
+  var a: f32 = -slice.x - along;
+  var b: f32 = slice.y - along;
+  var angle: f32 = max(b - a, 1e-4) * sqrt(q);
+  var share: f32 = width / q;
+  return atan2(angle, q + a * b) / angle * (1.0 + share) + share * (q - a * b) / ((q + a * a) * (q + b * b));
+}
 struct MlVolumeParams {
   columns: f32,
   rows: f32,
@@ -3869,6 +3883,7 @@ struct MlVolumeParams {
 @group(0) @binding(65) var cookieSampler: sampler;
 @group(0) @binding(4) var<storage, read> screenChain: array<vec2f>;
 var<private> froxelStep: array<vec3f, 2>;
+var<private> froxelSlice: vec3f;
 fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f, coarse: bool) -> vec4f {
   if (light.kind == ML_LIGHT_AREA || light.ies != ML_NONE) {
     return vec4f(0.0);
@@ -3877,7 +3892,11 @@ fn mlVolumeInScatter(light: MlLight, p: vec3f, vdir: vec3f, coarse: bool) -> vec
   let d2 = dot(d, d);
   let l = d / max(sqrt(d2), 1e-4);
   let range = max(light.range, 1e-4);
-  var att = mlDistanceFalloff(d2, 1.0 / (range * range));
+  var att = mlRangeWindow(d2, 1.0 / (range * range));
+  if (att <= 0.0) {
+    return vec4f(0.0);
+  }
+  att = att * mycoFroxelFalloff(d, vdir, froxelSlice);
   if (light.kind == ML_LIGHT_SPOT) {
     att = att * mlConeFalloff(light.direction, l, light.coneScale, light.coneOffset);
   }
@@ -3961,6 +3980,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let vdir = normalize(p - params.inverseView[3].xyz);
   froxelStep[0] = params.inverseView[0].xyz * (z * 2.0 * params.projectX / max(vparams.extent.x, 1.0));
   froxelStep[1] = params.inverseView[1].xyz * (z * 2.0 * params.projectY / max(vparams.extent.y, 1.0));
+  let steep = length(pv) / max(z, 1e-4);
+  froxelSlice = vec3f((z - volumeSliceDepth(u32(cell.z))) * steep, (volumeSliceDepth(u32(cell.z) + 1u) - z) * steep, length(froxelStep[0]) * 0.5);
   let n = min(u32(vparams.samples), 4u);
   let gx = (hx + 7u) / 8u;
   let gy = (hy + 7u) / 8u;
@@ -4038,6 +4059,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   let vdir = normalize(p - params.inverseView[3].xyz);
   froxelStep[0] = params.inverseView[0].xyz * (z * 2.0 * params.projectX / max(vparams.extent.x, 1.0));
   froxelStep[1] = params.inverseView[1].xyz * (z * 2.0 * params.projectY / max(vparams.extent.y, 1.0));
+  let steep = length(pv) / max(z, 1e-4);
+  froxelSlice = vec3f((z - volumeSliceDepth(u32(cell.z))) * steep, (volumeSliceDepth(u32(cell.z) + 1u) - z) * steep, length(froxelStep[0]) * 0.5);
   mlVsmFootprintScale = params.size.y / max(vparams.extent.y, 1.0);
   let n = min(u32(vparams.samples), 4u);
   let gx = (hx + 7u) / 8u;
