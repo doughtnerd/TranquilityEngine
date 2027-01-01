@@ -7,9 +7,10 @@
  * unshadowed sum only; their luminance ratio is the shadow ratio for lobes the pass can't shade (§1). Internal.
  *
  * Its output is the frame's raw lighting (`raw`, one `vec4u` a pixel, `lightingRecords.ts`: diffuse rgb, specular rgb,
- * ratio, confidence and distance), which the temporal filter (`denoise.ts`) reads with its neighbours. Confidence is the share of the
- * pixel's samples that came from the visible list (they are this frame's likely lights, so a young history may follow
- * them); a pixel with no agreeing sample pixel writes confidence −1 and the filter keeps its history unclamped.
+ * ratio, confidence and distance), which the temporal filter (`denoise.ts`) reads with its neighbours. Confidence is the
+ * share of the pixel's samples that came from the visible list (they are this frame's likely lights, so a young history
+ * may follow them); a pixel with no agreeing sample pixel writes confidence −1 and the filter keeps its history
+ * unclamped.
  *
  * Distance (K132) is how far off the lamps lie whose highlight the pixel has: the mean over its unblocked samples, each
  * counted for the specular light it gives, by which the filter knows where the highlight was last frame. On a smooth

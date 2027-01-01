@@ -91,7 +91,7 @@ describe("the debug and reference kernels (T24)", () => {
 
   it("accumulate up to the reference's frames, skipping pixels shading had no estimate for", () => {
     const code = REFERENCE_KERNEL.code;
-    expect(code).toContain(`last.y >= 0.0 && s.w < ${REFERENCE_FRAMES}.0`);
+    expect(code).toContain(`now.confidence >= 0.0 && s.w < ${REFERENCE_FRAMES}.0`);
     expect(code).toContain("if (control[0] == 0u)");
     expect(REFERENCE_KERNEL.bindings.map((b) => b.kind)).toEqual(["read", "read", "storage", "read", "writeTexture", "writeTexture"]);
   });

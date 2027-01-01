@@ -23,8 +23,10 @@
  * - *Roughness* (`mlImageShare`): a rough surface's highlight is where the lamp is near as much as where it is mirrored,
  *   and moves less than the image. The share is the one by which a GGX lobe's light leans from the normal to the mirror
  *   direction (Lagarde and de Rousiers, "Moving Frostbite to PBR", SIGGRAPH 2014, §4.9.3): 1 for a smooth surface, 0.84
- *   at roughness 0.5, 0.45 at 0.8, 0 at 1. The share that carries the kernels' own lobe best from one frame to the
- *   next, over floors and balls and lamps from half a metre to four off, is 1, 0.85 to 1.15, 0.4 to 1.05 and 0 to 0.85.
+ *   at roughness 0.5, 0.45 at 0.8, 0 at 1. The share that carries the kernels' own lobe best from one frame to the next,
+ *   over floors and balls and lamps from half a metre to four off, is 0.8 to 1.15 at 0.5, 0.5 to 1.05 at 0.8 and 0 to 1
+ *   at 1: the rule is at the low end, where no surface fares worse than by its own motion. The whole of the image's
+ *   motion would be a little better at 0.5, and up to nine times worse at 1.
  * - *Blur* (`mlSharpFrames`): a history read between pixels is blurred a little every frame, and a small highlight, half a
  *   pixel on a polished ball, is smeared over a dozen within a few. The frames it may hold are those whose blur stays
  *   under half the highlight's own radius (`mlHighlightRadius`); a highlight wider than some 10 pixels is never short of

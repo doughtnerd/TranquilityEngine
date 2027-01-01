@@ -1,6 +1,6 @@
 // ADR 0783 §5 (T16): the filters' maths through the JavaScript twin of their KSL (YCoCg and the history clamp, how
 // far it reaches and the noise that says so, the history's length by confidence and by a change, what lights that went or
-// came change of it, which history taps agree, the octahedral normal, the environment BRDF that demodulates specular, when and how the spatial filter taps, its edge-stopping weights); the kernel at every quality
+// came change of it, where a highlight was and how long its history stays sharp, which history taps agree, the octahedral normal, the environment BRDF that demodulates specular, when and how the spatial filter taps, its edge-stopping weights); the kernel at every quality
 // (its taps), its outputs as storage textures, and its CPU side: histories swapped every frame, nothing made after.
 import { describe, expect, it } from "vitest";
 import { bindGroupLayoutEntries } from "../gpuKernels/webgpu";
@@ -21,6 +21,11 @@ const unsureShare = js.fn("mlUnsureShare") as F as (missing: number[], unsure: n
 const relight = js.fn("mlRelight") as F as (history: number[], sure: number[], unsure: number[], share: number) => number[];
 const relitNoise = js.fn("mlRelitNoise") as F as (noise: number, sigma: number[], before: number, after: number) => number;
 const relitLength = js.fn("mlRelitLength") as F as (previous: number, noise: number, relit: number, sigma: number[], unsure: number[]) => number;
+const imageShare = js.fn("mlImageShare") as F as (roughness: number) => number;
+const highlightOffset = js.fn("mlHighlightOffset") as F as (apart: number[], moved: number[], ride: number, share: number) => number[];
+const highlightRadius = js.fn("mlHighlightRadius") as F as (roughness: number, image: number, away: number, pixel: number) => number;
+const readBlur = js.fn("mlReadBlur") as F as (at: number[]) => number;
+const sharpFrames = js.fn("mlSharpFrames") as F as (blur: number, radius: number) => number;
 const tapValid = js.fn("mlHistoryTapValid") as F as (e: number, s: number, n: number[], sn: number[]) => boolean;
 const octEncode = js.fn("mlOctEncode") as F as (n: number[]) => number[];
 const octDecode = js.fn("mlOctDecode") as F as (e: number[]) => number[];
@@ -104,6 +109,33 @@ describe("the temporal filter's maths", () => {
     const guessed = relitLength(32, 0.4, 0.4, [0, 0, 0], [0.4, 0, 0]);
     expect(guessed).toBeGreaterThan(5);
     expect(guessed).toBeLessThan(10);
+  });
+  it("has a smooth surface's highlight move as the lamp's image does, a rough one's as the surface", () => {
+    expect(imageShare(0)).toBe(1);
+    expect(imageShare(1)).toBe(0);
+    expect(imageShare(0.1)).toBeGreaterThan(0.98);
+    for (let r = 0; r < 1; r += 0.05) expect(imageShare(r + 0.05)).toBeLessThan(imageShare(r));
+  });
+  it("finds a highlight beside its surface's pixel by the camera's motion, and a moving surface's by how far its image goes with it", () => {
+    close(highlightOffset([-3, 1], [0, 0], 0, 1), [-3, 1]);
+    close(highlightOffset([-3, 1], [0, 0], 0, 0.5), [-1.5, 0.5]);
+    // Before a still camera a flat mirror that slides leaves its image where it was; a small ball takes it along.
+    close(highlightOffset([0, 0], [4, 0], 0, 1), [-4, 0]);
+    close(highlightOffset([0, 0], [4, 0], 1, 1), [0, 0]);
+    // What is only rounding is none.
+    expect(highlightOffset([0.005, 0.005], [0, 0], 0, 1)).toEqual([0, 0]);
+  });
+  it("holds a history read between pixels for no more frames than blur it by half the highlight's radius", () => {
+    expect(readBlur([7, 3])).toBe(0);
+    expect(readBlur([7.5, 3.5])).toBeCloseTo(0.5, 6);
+    expect(sharpFrames(readBlur([7, 3]), 0.5)).toBe(MAX_HISTORY);
+    const radius = 1.5, blur = readBlur([0.5, 0.25]), frames = sharpFrames(blur, radius);
+    // A running mean over n frames holds light n − 1 frames old on average, blurred that often.
+    expect(Math.sqrt((frames - 1) * blur)).toBeCloseTo(radius / 2, 5);
+    expect(sharpFrames(0.5, 20)).toBe(MAX_HISTORY);
+    // Wider for a rougher surface and an image farther behind it.
+    expect(highlightRadius(0.2, 1, 5, 0.0015)).toBeGreaterThan(highlightRadius(0.1, 1, 5, 0.0015));
+    expect(highlightRadius(0.1, 4, 5, 0.0015)).toBeGreaterThan(highlightRadius(0.1, 1, 5, 0.0015));
   });
   it("keeps a history tap only on the same surface", () => {
     expect(tapValid(10, 10.2, [0, 1, 0], [0, 1, 0])).toBe(true);
