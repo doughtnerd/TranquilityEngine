@@ -977,8 +977,8 @@ fn a_group_the_device_refuses_leaves_out_that_shaders_decals_and_names_the_row()
     let moss = world.shaded(MOSS, 0);
     world.decal(&Row { material: moss, ..at(0.0) });
     world.decal(&at(1.0));
-    world.scene.end(&mut world.kinds);
     world.scene.device.refuse_group = Some("decals/group/graph");
+    world.scene.end(&mut world.kinds);
     for _ in 0..WARM {
         world.scene.begin();
         world.scene.end(&mut world.kinds);
