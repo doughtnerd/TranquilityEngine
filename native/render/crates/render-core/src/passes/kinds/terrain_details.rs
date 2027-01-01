@@ -31,6 +31,7 @@ use render_shader::geometry::GeometryVariant;
 
 use super::mesh::{brings_code, CASTER_HASHED};
 use super::streams::VERTEX_BUFFERS;
+use super::tables::CasterTables;
 use super::{
     key, raster, Buffer, BufferSlot, CasterPlan, DataLayout, DrawRecord, Hook, Hooks, HostBuffer, Instances, Kind,
     Run, Setup, ShaderWords, ViewPlan, BASE_MAP, CASTER_COLOUR, CASTER_TURN,
@@ -305,6 +306,71 @@ impl TerrainDetails {
             .with_vertices(row.layout, streams, row.index_u32)
             .with_data(&data)
     }
+
+    /// The draw of submesh row `submesh` of `row`'s mesh as a caster, but for its instances, which a cascade and a page
+    /// of the virtual shadow maps say each in its own way. `None`: it casts nothing.
+    pub fn caster(
+        row: &Row,
+        submesh: usize,
+        c: &CasterTables<'_>,
+        slots: &mut dyn FnMut(Buffer) -> BufferSlot,
+    ) -> Option<DrawRecord> {
+        let mut of_mesh = 0u32;
+        if mesh_vertex_layout::has_normal(row.layout) {
+            of_mesh |= caster_key::NORMAL;
+        }
+        if mesh_vertex_layout::has_uv(row.layout) {
+            of_mesh |= caster_key::UV;
+        }
+        if mesh_vertex_layout::has_color(row.layout) {
+            of_mesh |= u32::from(CASTER_COLOUR);
+        }
+        let (&index_start, &index_count) = (c.submesh_start.get(submesh)?, c.submesh_count.get(submesh)?);
+        let material = row.material_of(*c.submesh_slot.get(submesh)?) as usize;
+        if index_count == 0 || material >= c.material_flags.len() {
+            return None;
+        }
+        // the row it is cast with, tested or solid: its shader or a plugin may cut it
+        let shader = c.material_shader.words(material);
+        let coded = brings_code(&shader);
+        let mut of_material = 0u32;
+        let mut tested = 0u32;
+        if material != 0 {
+            let bits = c.material_flags[material];
+            let surface = c.material_surface[material];
+            if bits & material_flags::CASTS == 0
+                || (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
+                || (bits & material_flags::SHADOW_MOVES != 0 && !coded)
+            {
+                // not a caster here, as a mesh of the material is not (`super::mesh`)
+                return None;
+            }
+            if bits & material_flags::DOUBLE_SIDED != 0 {
+                of_material |= caster_key::DOUBLE_SIDED;
+            }
+            // a cutout tests its texture, or runs its own code over the white fallback's alpha
+            if surface == material_surface::CUTOUT
+                && (c.material_texture[material] != 0 || coded)
+                && of_mesh & caster_key::UV != 0
+            {
+                of_material |= caster_key::CUTOUT;
+                let radians = c.material_rotation[material];
+                if radians != 0.0 && radians.is_finite() {
+                    of_material |= u32::from(CASTER_TURN);
+                }
+                if c.material_surface_flags[material] & surface_flags::HASHED_ALPHA != 0 {
+                    of_material |= CASTER_HASHED;
+                }
+                tested = material as u32;
+            }
+        }
+        let record = Self::record(row, 0, slots)
+            .with_indices(index_start, index_count)
+            .with_shader(shader)
+            .with_surface(tested, (of_mesh | of_material) as u16, Self::raster(row));
+        // a shader that is not the built-in reads the row's own block and textures (seam S0h)
+        Some(if shader == ShaderWords::default() { record } else { record.with_own(material as u32) })
+    }
 }
 
 impl Kind for TerrainDetails {
@@ -404,7 +470,7 @@ impl Kind for TerrainDetails {
                 of_mesh |= GeometryVariant::UV2;
             }
             let has_colour = in_layout || streams & mesh_streams::COLOR != 0;
-            for submesh in row.submesh_first as usize..(row.submesh_first + row.submesh_count) as usize {
+            for submesh in row.submeshes() {
                 let (Some(&index_start), Some(&index_count), Some(&slot)) =
                     (c.submesh_start.get(submesh), c.submesh_count.get(submesh), c.submesh_slot.get(submesh))
                 else {
@@ -452,76 +518,17 @@ impl Kind for TerrainDetails {
             if !row.casts || !row.inside || !self.plan.seen(row, planes) {
                 continue;
             }
-            let mut of_mesh = 0u32;
-            if mesh_vertex_layout::has_normal(row.layout) {
-                of_mesh |= caster_key::NORMAL;
-            }
-            if mesh_vertex_layout::has_uv(row.layout) {
-                of_mesh |= caster_key::UV;
-            }
-            if mesh_vertex_layout::has_color(row.layout) {
-                of_mesh |= u32::from(CASTER_COLOUR);
-            }
-            for submesh in row.submesh_first as usize..(row.submesh_first + row.submesh_count) as usize {
-                let (Some(&index_start), Some(&index_count), Some(&slot)) =
-                    (c.submesh_start.get(submesh), c.submesh_count.get(submesh), c.submesh_slot.get(submesh))
-                else {
+            for submesh in row.submeshes() {
+                let Some(record) = Self::caster(row, submesh, c, &mut |buffer| plan.buffer(buffer)) else {
                     continue;
                 };
-                let material = row.material_of(slot) as usize;
-                if index_count == 0 || material >= c.material_flags.len() {
-                    continue;
-                }
-                // the row it is cast with, tested or solid: its shader or a plugin may cut it
-                let shader = c.material_shader.words(material);
-                let coded = brings_code(&shader);
-                let mut of_material = 0u32;
-                let mut tested = 0u32;
-                if material != 0 {
-                    let bits = c.material_flags[material];
-                    let surface = c.material_surface[material];
-                    if bits & material_flags::CASTS == 0
-                        || (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
-                        || (bits & material_flags::SHADOW_MOVES != 0 && !coded)
-                    {
-                        // not a caster here, as a mesh of the material is not (`super::mesh`)
-                        continue;
-                    }
-                    if bits & material_flags::DOUBLE_SIDED != 0 {
-                        of_material |= caster_key::DOUBLE_SIDED;
-                    }
-                    // a cutout tests its texture, or runs its own code over the white fallback's alpha
-                    if surface == material_surface::CUTOUT
-                        && (c.material_texture[material] != 0 || coded)
-                        && of_mesh & caster_key::UV != 0
-                    {
-                        of_material |= caster_key::CUTOUT;
-                        let radians = c.material_rotation[material];
-                        if radians != 0.0 && radians.is_finite() {
-                            of_material |= u32::from(CASTER_TURN);
-                        }
-                        if c.material_surface_flags[material] & surface_flags::HASHED_ALPHA != 0 {
-                            of_material |= CASTER_HASHED;
-                        }
-                        tested = material as u32;
-                    }
-                }
                 let worlds = plan.buffer(Buffer::Graph(WORLDS));
-                let mut record = Self::record(row, 0, &mut |buffer| plan.buffer(buffer))
-                    .with_indices(index_start, index_count)
-                    .with_instances(Instances::Buffers {
-                        buffers: [worlds, BufferSlot::NONE],
-                        first: row.first,
-                        count: row.count,
-                    })
-                    .with_shader(shader)
-                    .with_surface(tested, (of_mesh | of_material) as u16, Self::raster(row));
-                // a shader that is not the built-in reads the row's own block and textures (seam S0h)
-                if shader != ShaderWords::default() {
-                    record = record.with_own(material as u32);
-                }
                 // (a caster the list is full for is left out and counted there)
-                plan.push(record);
+                plan.push(record.with_instances(Instances::Buffers {
+                    buffers: [worlds, BufferSlot::NONE],
+                    first: row.first,
+                    count: row.count,
+                }));
             }
         }
     }

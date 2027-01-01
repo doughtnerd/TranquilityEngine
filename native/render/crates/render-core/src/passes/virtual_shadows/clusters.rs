@@ -30,8 +30,8 @@ use alloc::string::String;
 use render_abi::tables::{caster_key, mesh_vertex_layout};
 use render_abi::{Batch, ClusterModel, Drawable, Mesh};
 
-use super::crowds;
 use super::chains::{same, MAP_ROWS, PAGE_TABLE};
+use super::{crowds, details};
 use super::paged::Holds;
 use super::raster::HASHED;
 use crate::clusters::layout::MODEL_FIRST_NODE;
@@ -44,6 +44,7 @@ use crate::kernels::vsm::{self, TIERS};
 use crate::passes::kinds::{raster, Buffer, BufferSlot, Buffers, ClustersEarly, DrawRecord, Kind, CASTER_TURN};
 use crate::pipeline::keys::Pass;
 use crate::scene::handles::index_of;
+use crate::terrain::details::chunks::RECORDS as DETAIL_RECORDS;
 use crate::FrameContext;
 
 // The clusters' own buffers (`passes/kinds/clusters_early.rs`): their records, what the frame's kernels count and mark,
@@ -147,12 +148,14 @@ pub fn module_text(key: u32, text: &mut String) -> bool {
         WALK_KEY | 42 => &[SHARED, WALK_TEXT],
         CUT_KEY => &[SHARED, CUT_TEXT],
         crowds::PLACE_KEY => &[crowds::PLACE_TEXT],
+        details::MARK_KEY => &[DETAIL_RECORDS, details::SHARED, details::MARK_TEXT],
+        details::CULL_KEY => &[DETAIL_RECORDS, details::SHARED, details::CULL_TEXT],
         _ => return false,
     };
     let Some(rules) = texts::read(vsm::CULL.text) else {
         return false;
     };
-    for [from, to] in &RULES[..own.len()] {
+    for [from, to] in RULES.iter().take(own.len()) {
         text.push_str(rules.get(*from as usize..*to as usize).unwrap_or(""));
     }
     own.iter().for_each(|part| text.push_str(part));

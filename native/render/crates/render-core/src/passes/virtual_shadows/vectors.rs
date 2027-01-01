@@ -26,9 +26,9 @@ pub fn record(tier: usize) -> Record {
         static_pages: of([256, 1024, 2048]),
         static_pool_width: of([2048, 4096, 4096]),
         static_pool_height: of([2048, 4096, 8192]),
-        composite_pages: of([128, 256, 512]),
-        composite_pool_width: of([1024, 2048, 2048]),
-        composite_pool_height: of([2048, 2048, 4096]),
+        composite_pages: of([256, 512, 1024]),
+        composite_pool_width: of([2048, 2048, 4096]),
+        composite_pool_height: of([2048, 4096, 4096]),
         pages_per_frame: of([64, 256, 512]),
         mark_stride: 2,
         slots: 16,
@@ -36,7 +36,7 @@ pub fn record(tier: usize) -> Record {
         last_level: 15,
         lod_bias: bias,
         local_lod_bias: bias,
-        pairs: [65536, 65536, 131072][tier],
+        pairs: [131072, 262144, 262144][tier],
         ..Record::default()
     }
 }
@@ -164,6 +164,7 @@ fn every_word_the_schedule_sends_is_the_typescripts() {
                 if at == 0 {
                     frames += 1;
                     schedule.update(&Input {
+                        number: frames,
                         settings: settings.as_ref().unwrap(),
                         sun: frame.sun,
                         lights: &frame.lights,

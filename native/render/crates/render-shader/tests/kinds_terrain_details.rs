@@ -16,6 +16,7 @@ use render_shader::key::ShaderKey;
 use render_shader::kind::{Hook, Hooks};
 use render_shader::Define;
 
+const BUFFERS: &str = include_str!("../../../shaders/kinds/terrain_detail_buffers.wgsl");
 const RECORDS: &str = include_str!("../../../shaders/kinds/terrain_detail_records.wgsl");
 const SCENE: &str = include_str!("../../../shaders/kinds/terrain_detail_scene.wgsl");
 const CASTER: &str = include_str!("../../../shaders/kinds/terrain_detail_caster.wgsl");
@@ -29,10 +30,10 @@ fn chunk(parts: &[&str]) -> &'static str {
 /// The details' hooks, as render-core's kind fills them.
 fn hooks() -> Hooks {
     Hooks::NONE
-        .with(Hook::Vertex, chunk(&[RECORDS, SCENE]))
+        .with(Hook::Vertex, chunk(&[BUFFERS, RECORDS, SCENE]))
         .with(Hook::Varyings, VARYINGS)
         .with(Hook::Surface, SURFACE)
-        .with(Hook::CasterVertex, chunk(&[RECORDS, CASTER]))
+        .with(Hook::CasterVertex, chunk(&[BUFFERS, RECORDS, CASTER]))
 }
 
 fn module(text: &str) -> Result<naga::Module, String> {
@@ -204,7 +205,8 @@ fn an_instance_shrunk_to_nothing_is_left_out() {
         assert!(own.contains("if (placed.w <= 0.0) {") && left < position);
     }
     let place = function(RECORDS, "detail_place");
-    assert!(place.contains("let share = fade * thin;") && place.contains("return vec4f(q * share, share);"));
+    assert!(place.contains("let share = detail_share(instance, eye_time.xyz);") && place.contains("return vec4f(q * share, share);"));
+    assert!(function(RECORDS, "detail_share").contains("return fade * thin;"));
 }
 
 /// A slot past the instances' end, or one whose row is past the frame's records, is read as an instance of density
@@ -219,8 +221,8 @@ fn a_slot_or_a_record_outside_its_buffer_is_an_instance_left_out() {
     assert!(slot < record && record < first_read);
     assert_eq!(instance.matches("return out;").count(), 3, "two early, one whole");
     // density 0 thins an instance away whatever its random is
-    let place = function(RECORDS, "detail_place");
-    assert!(place.contains("let thin = 1.0 - smoothstep(keep - 0.04, keep, instance.random);"));
+    let share = function(RECORDS, "detail_share");
+    assert!(share.contains("let thin = 1.0 - smoothstep(keep - 0.04, keep, instance.random);"));
 }
 
 /// The gusts' noise hashes whole numbers: no `sin` of a large argument, whose bits a device's `sin` decides (ruling

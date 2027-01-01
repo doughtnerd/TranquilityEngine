@@ -13,7 +13,9 @@
 //!   do not rule out ([`plan`]). The draw's instances are the row's slots: the vertex stage reads a slot by the
 //!   instance index (`terrain_detail_records.wgsl`), bends it by the frame's wind, and shrinks it by the distance
 //!   fade and the thinning, both measured from the main camera;
-//! - **in a shadow map** the same, for the rows that cast, in the passes that draw movers ([`feed`]).
+//! - **in a shadow map** the same, for the rows that cast, in the passes that draw movers ([`feed`]);
+//! - **in the pages of the virtual shadow maps** the instances a kernel pairs with each page
+//!   (`passes/virtual_shadows/details.rs`).
 //!
 //! # The instances' buffer
 //!
@@ -72,13 +74,17 @@ pub mod names {
 /// `terrain_detail_records.wgsl` is [`layout`] in WGSL and the place of a vertex; it is the first part of both
 /// vertex chunks, so a view and a shadow map place a vertex with the one function.
 pub mod chunks {
+    /// The records, for a kernel that declares the two buffers itself.
+    pub const RECORDS: &str = include_str!("../../../../../shaders/kinds/terrain_detail_records.wgsl");
     /// The `kind/vertex` chunk (the scene passes).
     pub const VERTEX: &str = concat!(
+        include_str!("../../../../../shaders/kinds/terrain_detail_buffers.wgsl"),
         include_str!("../../../../../shaders/kinds/terrain_detail_records.wgsl"),
         include_str!("../../../../../shaders/kinds/terrain_detail_scene.wgsl"),
     );
     /// The `kind/caster_vertex` chunk (the shadow maps).
     pub const CASTER_VERTEX: &str = concat!(
+        include_str!("../../../../../shaders/kinds/terrain_detail_buffers.wgsl"),
         include_str!("../../../../../shaders/kinds/terrain_detail_records.wgsl"),
         include_str!("../../../../../shaders/kinds/terrain_detail_caster.wgsl"),
     );

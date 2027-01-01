@@ -26,7 +26,7 @@ use super::casters::{BIN_ROWS, CASTER_ROWS, DIRTY_BOXES, MOVER_IDS};
 use super::maps::MAPS;
 use super::page_math::LOCAL_ENTRIES;
 use super::rows::{PARAM_SLOTS, TILES_MOST};
-use super::{crowds, terrain};
+use super::{crowds, details, terrain};
 
 pub const PARAMS: &str = "vsm.params";
 pub const MAP_ROWS: &str = "vsm.maps";
@@ -37,6 +37,8 @@ pub const PROJECT: &str = "vsm.project";
 pub const MASKS: [&str; 2] = ["vsm.mask", "vsm.local_mask"];
 /// The textures the pages are drawn into.
 pub const POOLS: [&str; 2] = ["vsm.static_pool", "vsm.composite_pool"];
+/// The buffers a kernel of another module's asks for pages with and finds them by.
+pub const SHARED: [&str; 5] = ["vsm.requests", MAP_ROWS, PAGE_TABLE, "vsm.lists", "vsm.items"];
 
 /// The depth bounds of the still pages.
 pub const STILL_BOUNDS: &str = "vsm.static_min_max";
@@ -194,26 +196,51 @@ const PAGES: &[PassSpec<'static>] = &[
     clusters::WALK,
     clusters::CUT,
     crowds::PLACE,
+    details::MARK,
+    details::CULL,
 ];
 
-/// [`PAGES`] in the order they run: `ARM` (8) before each kernel a list sizes, whose size it writes.
-const PAGES_ORDER: [u8; 24] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 10, 11, 12, 8, 13, 8, 14, 8, 15, 16, 8, 17, 18];
-/// With casters drawn by their clusters: the walk and the cut of the culls' pairs (`clusters.rs`) before the bins are
-/// counted up; and, where clusters came into memory, the pages that lacked them drawn again.
-const CLUSTERS_ORDER: [u8; 27] =
-    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 10, 11, 12, 8, 13, 8, 14, 8, 15, 8, 20, 21, 16, 8, 17, 18];
-const STREAMED_ORDER: [u8; 28] =
-    [0, 1, 19, 2, 3, 4, 5, 6, 7, 8, 9, 8, 10, 11, 12, 8, 13, 8, 14, 8, 15, 8, 20, 21, 16, 8, 17, 18];
-
+/// [`PAGES`] in the order they run, in parts ([`pages_order`]): `ARM` (8) before each kernel a list sizes, whose size it
+/// writes. First what changes the pages that are kept; where clusters came into memory, the pages that lacked them too.
+const CHANGE: &[u8] = &[0, 1];
+const CHANGE_STREAMED: &[u8] = &[0, 1, 19];
+/// Then which pages are given out and drawn, and the casters' pairs with them.
+const GIVE: &[u8] = &[2, 3, 4, 5, 6, 7, 8, 9, 8, 10, 11, 12, 8, 13, 8, 14, 8, 15];
+/// With casters drawn by their clusters: the walk and the cut of the culls' pairs (`clusters.rs`).
+const CUT_CLUSTERS: &[u8] = &[8, 20, 21];
+/// Last the bins are counted up.
+const FILL: &[u8] = &[16, 8, 17, 18];
 /// Before any of them, in a frame with crowds: their rows.
-pub const PLACE_CROWDS: &[u8] = &[22];
+const PLACE_CROWDS: &[u8] = &[22];
+/// In a frame with a terrain's details, the pages they change and their pairs: after every other caster's, for they are
+/// what the frame does without where it has not room for all.
+const MARK_DETAILS: &[u8] = &[23];
+const CULL_DETAILS: &[u8] = &[24];
 
-pub fn pages_order(clustered: bool, streamed: bool) -> &'static [u8] {
-    match (clustered, streamed) {
-        (false, _) => &PAGES_ORDER,
-        (true, false) => &CLUSTERS_ORDER,
-        (true, true) => &STREAMED_ORDER,
-    }
+/// What a frame's casters need of the pages' work.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    pub crowds: bool,
+    pub clustered: bool,
+    pub streamed: bool,
+    pub details: bool,
+}
+
+/// The parts a frame's work has at most.
+pub const PARTS: usize = 7;
+
+/// The parts of the pages' work, in the order they run; those the frame has no use for are empty.
+pub fn pages_order(work: Work) -> [&'static [u8]; PARTS] {
+    let when = |wanted: bool, part| if wanted { part } else { &[][..] };
+    [
+        when(work.crowds, PLACE_CROWDS),
+        if work.clustered && work.streamed { CHANGE_STREAMED } else { CHANGE },
+        when(work.details, MARK_DETAILS),
+        GIVE,
+        when(work.clustered, CUT_CLUSTERS),
+        when(work.details, CULL_DETAILS),
+        FILL,
+    ]
 }
 
 /// The buffers the pages' work keeps, and those of them that do not start with zeros.
@@ -241,10 +268,10 @@ const STARTED: [&str; 4] = [PAGE_TABLE, "vsm.physical", "vsm.lists", "vsm.pages"
 /// The terrains' records are kept in a buffer of so many bytes or of twice as many, and twice again: its row count 1.
 pub const TERRAIN_STEP: u64 = 1_024;
 
-/// [`KEPT`], then what the clusters' kernels hand each other, and what the terrains and the crowds send.
-const fn pages_creates(tier: &'static Tier) -> [Create; 21] {
+/// [`KEPT`], then what the clusters' kernels hand each other, and what the terrains, the crowds and the details send.
+const fn pages_creates(tier: &'static Tier) -> [Create; 22] {
     let of_clusters = clusters::creates(buffer(tier, "vsm.pairs").bytes([0; 2]));
-    let mut out = [of_clusters[1]; 21];
+    let mut out = [of_clusters[1]; 22];
     let kept = creates(tier, KEPT);
     let mut at = 0;
     while at < kept.len() {
@@ -256,10 +283,12 @@ const fn pages_creates(tier: &'static Tier) -> [Create; 21] {
     out[at + 1] = Create { name: terrain::FRAME, made: Made::Rows { each, rows: 1 } };
     let of_crowds = BufferDecl::new(crowds::PARAMS_BYTES).persistent();
     out[at + 2] = Create { name: crowds::PARAMS, made: Made::Buffer(of_crowds) };
+    let each = BufferDecl::new(details::WORK_STEP).persistent();
+    out[at + 3] = Create { name: details::WORK, made: Made::Rows { each, rows: 2 } };
     out
 }
 
-const PAGES_CREATES: [[Create; 21]; TIER_COUNT] =
+const PAGES_CREATES: [[Create; 22]; TIER_COUNT] =
     [pages_creates(&TIERS[0]), pages_creates(&TIERS[1]), pages_creates(&TIERS[2])];
 const PAGES_STARTS: [[Start<'static>; 4]; TIER_COUNT] =
     [starts(&TIERS[0], STARTED), starts(&TIERS[1], STARTED), starts(&TIERS[2], STARTED)];
@@ -275,7 +304,7 @@ pub fn pages(tier: usize) -> ChainSpec<'static> {
         timing: super::PASS_NAME,
         place: Place::Kind(PassKind::ManyLights),
         creates: &PAGES_CREATES[tier],
-        uploads: &[CASTER_ROWS, BIN_ROWS, MOVER_IDS, DIRTY_BOXES, terrain::FRAME, crowds::PARAMS],
+        uploads: &[CASTER_ROWS, BIN_ROWS, MOVER_IDS, DIRTY_BOXES, terrain::FRAME, crowds::PARAMS, details::WORK],
         starts: &PAGES_STARTS[tier],
         kernels: PAGES,
         readbacks: &[COUNTERS],
@@ -338,5 +367,11 @@ pub fn min_max(tier: usize) -> ChainSpec<'static> {
 
 /// The most slots and kernels a frame of the chains runs.
 pub const REPEATS: usize = PARAM_SLOTS;
-pub const RUNS: usize = PLACE_CROWDS.len() + STREAMED_ORDER.len();
+pub const RUNS: usize = PLACE_CROWDS.len()
+    + CHANGE_STREAMED.len()
+    + MARK_DETAILS.len()
+    + GIVE.len()
+    + CUT_CLUSTERS.len()
+    + CULL_DETAILS.len()
+    + FILL.len();
 const _: () = assert!(RUNS >= 1 + super::rows::VIEWS, "the bounds and a projection a view");

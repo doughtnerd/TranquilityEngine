@@ -62,14 +62,8 @@ pub fn row(of: &Local) -> [u32; WORDS] {
     row[light::FLAGS as usize] = casts
         | if area { shape << light_flags::SHAPE_SHIFT } else { 0 }
         | u32::from(half(of.volumetric)) << light_flags::FOG_SHIFT;
-    row[light::VIRTUAL_MAP as usize] = virtual_map(of.row).unwrap_or(NONE);
+    row[light::VIRTUAL_MAP as usize] = NONE;
     row
-}
-
-/// The virtual shadow map's row of the light at row `light` of the light table, which the pass's rays would read in the
-/// place of the screen (`ManyLightsVirtualMaps`): none, until the maps' pages are drawn (task D8b3).
-fn virtual_map(_light: u32) -> Option<u32> {
-    None
 }
 
 /// `value`, 0 or more, as a half float: its bits, rounded to the nearest; the largest for one past it.
@@ -92,23 +86,43 @@ fn half(value: f32) -> u16 {
 #[derive(Debug, Default)]
 pub struct Table {
     words: Vec<u32>,
+    /// The row of the light table each of them is of.
+    lights: Vec<u32>,
     sent: Sent,
 }
 
 impl Table {
     /// Room for `lights` lights; false when memory was refused.
     pub fn reserve(&mut self, lights: usize) -> bool {
-        room(&mut self.words, lights * WORDS) && self.sent.reserve(lights * WORDS)
+        room(&mut self.words, lights * WORDS) && room(&mut self.lights, lights) && self.sent.reserve(lights * WORDS)
     }
 
     pub fn clear(&mut self) {
         self.words.clear();
+        self.lights.clear();
     }
 
     /// Adds `light` where the pass holds it and there is room.
     pub fn add(&mut self, light: &Local) {
         if holds(light) && self.words.capacity() - self.words.len() >= WORDS {
             self.words.extend_from_slice(&row(light));
+            self.lights.push(light.row);
+        }
+    }
+
+    /// The lights it holds, by their rows of the light table.
+    pub fn lights(&self) -> impl Iterator<Item = u32> + '_ {
+        self.lights.iter().copied()
+    }
+
+    /// Names in each row that casts a shadow the maps the rays read it of: `first` says the first row of those of a light,
+    /// by its row of the light table, and none for a light without.
+    pub fn name_maps(&mut self, first: impl Fn(u32) -> Option<u32>) {
+        for (row, &of) in self.words.chunks_exact_mut(WORDS).zip(&self.lights) {
+            let flags = &mut row[light::FLAGS as usize];
+            let map = first(of).filter(|_| *flags & light_flags::CASTS_SHADOWS != 0);
+            *flags = *flags & !light_flags::VIRTUAL_MAP | if map.is_some() { light_flags::VIRTUAL_MAP } else { 0 };
+            row[light::VIRTUAL_MAP as usize] = map.unwrap_or(NONE);
         }
     }
 

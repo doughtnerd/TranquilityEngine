@@ -35,12 +35,22 @@
 //! motion of their own for a frame. The previous position is a function of an instance's own matrix and of the
 //! frame before's values, never of what a slot held then: an instance that is new this frame is placed where the
 //! frame before's wind would have put it.
+//!
+//! # The shadows that are kept
+//!
+//! A page of the virtual shadow maps is kept while nothing in it changes, and a detail's shadow changes with the wind
+//! and with the camera it is thinned from. So it says of which place, and within how many metres of it ([`Still`]), an
+//! instance's shadow is drawn anew each frame (`passes/virtual_shadows/details.rs`): past that it stands as without a
+//! wind, thinned as from that place. The place follows the main camera in steps of
+//! [`STILL_STEP`] of the shortest distance a casting kind has, so the kept shadows are drawn again when it steps and
+//! not in between. The distance is the tier's (`VirtualShadows.shadow_moves_distance`), and none where no wind blows.
 
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use render_abi::tables::{mesh_flags, mesh_vertex_layout, pass_kind, pass_which, terrain_detail_flags, terrain_flags};
 use render_abi::tables::{mesh_index_format, FrameSettings};
-use render_abi::{Capacities, CascadeView, Material, Mesh, Pass, Terrain, TerrainDetail, View};
+use render_abi::{Capacities, CascadeView, Material, Mesh, Pass, Terrain, TerrainDetail, View, VirtualShadows};
 
 use super::layout::*;
 use crate::graph::spec::Given;
@@ -54,6 +64,10 @@ use crate::FrameContext;
 pub const SHADOW_PLANES: usize = 16;
 /// The planes a camera's view has (`View.planes`).
 pub const VIEW_PLANES: usize = 6;
+
+/// How far the place the kept shadows are thinned from lags behind the camera: a share of the shortest distance a casting
+/// kind has. The fade runs over a fifth of it, so a kept shadow is a tenth of its instance's size off at most.
+pub const STILL_STEP: f64 = 0.02;
 
 /// What a frame's details did not draw, by reason.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,6 +112,11 @@ pub struct Row {
 }
 
 impl Row {
+    /// Its mesh's submesh rows.
+    pub fn submeshes(&self) -> Range<usize> {
+        self.submesh_first as usize..(self.submesh_first + self.submesh_count) as usize
+    }
+
     /// The material row a submesh of material slot `slot` draws with: the row its slot is at in the row's run, and
     /// the default material (0) for a row that names none or a slot past the run, as a batch's submesh
     /// (`Batch.material_count`).
@@ -120,6 +139,23 @@ struct Shown {
     wind: [f32; 4],
     pulse: f32,
     origin: [f64; 3],
+}
+
+/// Which instances' shadows are kept over frames, and how those stand.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Still {
+    /// The place they are thinned from, in the world.
+    eye: [f64; 3],
+    within: Within,
+}
+
+/// The metres from the kept shadows' place within which an instance casts anew each frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Within {
+    /// One whose material moves.
+    pub moves: f32,
+    /// One that sways: as far, and nowhere without a wind.
+    pub sways: f32,
 }
 
 /// The frame's main camera's eye, origin-relative: the view of the first geometry pass row. `None`: no camera.
@@ -166,6 +202,12 @@ pub struct Plan {
     given: Option<Given>,
     eye: [f32; 3],
     last: Shown,
+    /// The kept shadows as the header said them last; none before the first. Whether they were others before.
+    still: Option<Still>,
+    still_moved: bool,
+    /// This frame's place of them and the frame before's, as the header has them: origin-relative.
+    still_eyes: [[f32; 3]; 2],
+    within: [Within; 2],
     /// The instances the drawn rows hold.
     instances: u32,
     pub left_out: LeftOut,
@@ -243,6 +285,24 @@ impl Plan {
     /// The main camera's eye the frame's fade and thinning are measured from.
     pub fn eye(&self) -> [f32; 3] {
         self.eye
+    }
+
+    /// Whether the kept shadows of an instance may be others than the frame before's, though its row is as it was.
+    pub fn still_moved(&self) -> bool {
+        self.still_moved
+    }
+
+    /// How far from the kept shadows' place shadows are drawn anew each frame: this frame, and the frame before.
+    pub fn within(&self) -> [Within; 2] {
+        self.within
+    }
+
+    /// The least distance to the box `bounds` from the places the kept shadows are thinned from, this frame's and the
+    /// frame before's, and the most from this frame's.
+    pub fn still_reach(&self, bounds: &[f32; 6]) -> [f32; 2] {
+        let [now, before] = &self.still_eyes;
+        let far = (0..3).map(|k| (now[k] - bounds[k]).abs().max((bounds[k + 3] - now[k]).abs())).map(|d| d * d).sum::<f32>();
+        [reach(bounds, now).min(reach(bounds, before)), far.sqrt()]
     }
 
     /// The drawn rows and the instances they hold, before the fade and the thinning.
@@ -434,6 +494,33 @@ impl Plan {
                 bounds: bounds[row],
                 distance: distance[row],
             });
+        }
+        self.stand(frame);
+    }
+
+    /// The header's words of the kept shadows ([the module's notes](self)).
+    fn stand(&mut self, frame: &FrameContext) {
+        let (eye, origin) = (self.eye, frame.settings.render_origin);
+        let world = [0, 1, 2].map(|k| f64::from(eye[k]) + origin[k]);
+        let casting = self.rows.iter().filter(|row| row.casts);
+        let shortest = casting.map(|row| row.distance).fold(f32::INFINITY, f32::min);
+        let step = f64::from(shortest) * STILL_STEP;
+        let away = |still: &Still| (0..3).map(|k| still.eye[k] - world[k]).map(|d| d * d).sum::<f64>();
+        let at = self.still.filter(|still| away(still) <= step * step).map_or(world, |still| still.eye);
+        let distance = frame.records.one::<VirtualShadows>().map_or(0.0, |record| record.shadow_moves_distance);
+        let moves = if distance > 0.0 { distance } else { f32::MAX };
+        let sways = if frame.settings.detail_wind[2] == 0.0 { 0.0 } else { moves };
+        let now = Still { eye: at, within: Within { moves, sways } };
+        let before = self.still.replace(now).unwrap_or(now);
+        self.still_moved = before != now;
+        self.within = [now.within, before.within];
+        let words = &mut self.words;
+        let places = [(DETAIL_FRAME_STILL_EYE, now), (DETAIL_FRAME_PREV_STILL_EYE, before)];
+        for ((first, still), eyes) in places.into_iter().zip(&mut self.still_eyes) {
+            *eyes = [0, 1, 2].map(|k| (still.eye[k] - origin[k]) as f32);
+            for k in 0..3 {
+                words[first + k] = eyes[k].to_bits();
+            }
         }
     }
 

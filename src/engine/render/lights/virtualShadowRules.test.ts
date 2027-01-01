@@ -8,9 +8,9 @@ describe("virtual shadow tiers (ADR 0782 §9, G0)", () => {
   it("sizes each tier's pools, pages a frame, SMRT, stride, clip and pairs", () => {
     const rows = Object.entries(VIRTUAL_SHADOW_TIERS).map(([name, t]) => [name, t.staticPages, t.compositePages, t.lodBias, t.pagesPerFrame, `${t.sunRays}x${t.sunSteps}`, `${t.localRays}x${t.localSteps}`, t.markStride, t.rasterClip, t.pairs, t.shadowMovesDistance]);
     expect(rows).toEqual([
-      ["medium", 256, 128, 1, 64, "2x4", "1x4", 2, "discard", 65536, 30],
-      ["high", 1024, 256, 0, 256, "4x6", "2x4", 2, "discard", 65536, 50],
-      ["ultra", 2048, 512, 0, 512, "8x8", "4x6", 2, "discard", 131072, 80],
+      ["medium", 256, 256, 1, 64, "2x4", "1x4", 2, "discard", 131072, 30],
+      ["high", 1024, 512, 0, 256, "4x6", "2x4", 2, "discard", 262144, 50],
+      ["ultra", 2048, 1024, 0, 512, "8x8", "4x6", 2, "discard", 262144, 80],
     ]);
   });
 
@@ -23,16 +23,16 @@ describe("virtual shadow tiers (ADR 0782 §9, G0)", () => {
         expect((size.width / 128) * (size.height / 128)).toBe(pages);
         expect(Math.max(size.width, size.height)).toBeLessThanOrEqual(8192);
       }
-      expect(t.compositePages).toBeLessThan(t.staticPages);
+      expect(t.compositePages).toBeLessThanOrEqual(t.staticPages);
       expect(t.slots).toBe(16);
       expect([t.firstLevel, t.lastLevel]).toEqual([2, 15]);
     }
-    // 4 bytes a texel: 16 / 64 / 128 MB static, 8 / 16 / 32 MB composite.
+    // 4 bytes a texel: 16 / 64 / 128 MB static, 16 / 32 / 64 MB composite.
     const mb = (s: { width: number; height: number }) => (s.width * s.height * 4) / 2 ** 20;
     expect(Object.values(VIRTUAL_SHADOW_TIERS).map((t) => [mb(t.staticPool), mb(t.compositePool)])).toEqual([
-      [16, 8],
-      [64, 16],
-      [128, 32],
+      [16, 16],
+      [64, 32],
+      [128, 64],
     ]);
   });
 

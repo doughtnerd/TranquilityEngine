@@ -14,7 +14,8 @@ macro_rules! table {
 /// The layout's constants the texts name.
 const LAYOUT: &[(&str, u32)] = table! {
     DETAIL_FRAME_EYE DETAIL_FRAME_TIME DETAIL_FRAME_PREV_EYE DETAIL_FRAME_PREV_TIME DETAIL_FRAME_WIND
-    DETAIL_FRAME_PREV_WIND DETAIL_FRAME_PULSE DETAIL_FRAME_PREV_PULSE DETAIL_FRAME_ORIGIN DETAIL_FRAME_WORDS
+    DETAIL_FRAME_PREV_WIND DETAIL_FRAME_PULSE DETAIL_FRAME_PREV_PULSE DETAIL_FRAME_ORIGIN
+    DETAIL_FRAME_STILL_EYE DETAIL_FRAME_PREV_STILL_EYE DETAIL_FRAME_WORDS
     DETAIL_ROW_WORLD DETAIL_ROW_WORLD_WORDS DETAIL_ROW_HEALTHY DETAIL_ROW_GEOMETRY_FLAGS DETAIL_ROW_DRY
     DETAIL_ROW_DISTANCE DETAIL_ROW_SWAY DETAIL_ROW_DENSITY DETAIL_ROW_HEIGHT DETAIL_ROW_KEEPS_NORMALS
     DETAIL_ROW_WORDS
@@ -48,11 +49,13 @@ fn every_constant_of_the_wgsl_is_the_layouts_and_the_reverse() {
 
 #[test]
 fn the_records_fit_what_the_layout_says_they_hold() {
-    // the header: two halves of an eye and a time, two winds, two pulses, the origin
+    // the header: two halves of an eye and a time, two winds, two pulses, the origin, the kept shadows' two places
     assert_eq!(l::DETAIL_FRAME_TIME, l::DETAIL_FRAME_EYE + 3);
     assert_eq!(l::DETAIL_FRAME_PREV_TIME, l::DETAIL_FRAME_PREV_EYE + 3);
     assert_eq!(l::DETAIL_FRAME_PREV_WIND, l::DETAIL_FRAME_WIND + 4);
-    assert_eq!(l::DETAIL_FRAME_ORIGIN + 2, l::DETAIL_FRAME_WORDS);
+    assert_eq!(l::DETAIL_FRAME_STILL_EYE, l::DETAIL_FRAME_ORIGIN + 2);
+    assert_eq!(l::DETAIL_FRAME_PREV_STILL_EYE, l::DETAIL_FRAME_STILL_EYE + 3);
+    assert_eq!(l::DETAIL_FRAME_WORDS, l::DETAIL_FRAME_PREV_STILL_EYE + 3);
     // a row's record: its terrain's matrix (three axes and a place), two colours each with a word after it, then
     // the kind's own words, in 24 words
     assert_eq!((l::DETAIL_ROW_WORLD, l::DETAIL_ROW_WORLD_WORDS), (0, 12));

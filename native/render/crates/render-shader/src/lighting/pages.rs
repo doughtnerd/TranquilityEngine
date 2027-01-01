@@ -17,7 +17,7 @@ pub const NO_SLOT: u32 = 0xff;
 pub const MAPS: usize = 110;
 pub const MAP_WORDS: usize = 32;
 /// The most pages composed in a frame, on any tier: two words each, the first the page's entry in the table.
-pub const COMPOSED: usize = 512;
+pub const COMPOSED: usize = 1024;
 
 /// The words before the lights: the sun's levels, its first and its coarse one; the pools' columns; the biases.
 pub const HEAD_WORDS: usize = 12;

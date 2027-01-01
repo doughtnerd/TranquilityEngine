@@ -402,6 +402,36 @@ describe("a World's terrains on the core frame (task D17a)", () => {
     expect(said()).toEqual([]);
   });
 
+  it("says new heights again in the next frame when the terrain moved in theirs, as it does with the render origin (K108)", async () => {
+    const world = World.require();
+    const terrain = await scene();
+    const s = await start(world);
+    await until(s, world);
+    for (let i = 0; i < PIPELINES; i++) await frame(s, world);
+    const written = vi.spyOn(host!.meshes, "markWritten");
+    const writes = async (): Promise<number[]> => {
+      const counts: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        written.mockClear();
+        await frame(s, world);
+        counts.push(written.mock.calls.filter((c) => c[0] === TERRAIN).length);
+      }
+      return counts;
+    };
+    const raise = (): void => {
+      const data = terrain._data!;
+      data.heightsChanged(sculpt(data.heights, "raise", 32, 32, { radius: 6, strength: 1, falloff: 0.5 }));
+    };
+    const move = (): void => void (terrain.gameObject.transform!.position.x += 4);
+    raise();
+    expect(await writes()).toEqual([1, 0, 0, 0]);
+    move();
+    expect(await writes()).toEqual([1, 0, 0, 0]);
+    raise();
+    move();
+    expect(await writes()).toEqual([1, 1, 0, 0]);
+  });
+
   it("allocates nothing in a steady frame", async () => {
     const world = World.require();
     await scene();

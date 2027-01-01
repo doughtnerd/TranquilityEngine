@@ -34,6 +34,8 @@ struct Frames {
     casters: Casters,
     /// The lights that have no other map.
     kept: Vec<u32>,
+    /// The device frame's number.
+    number: u32,
 }
 
 /// A camera at `eye` that looks along z, over the whole of `size` pixels.
@@ -93,6 +95,7 @@ impl Frames {
             origin: [0.0; 3],
             casters: Casters { bounds, ..Casters::default() },
             kept: vec![],
+            number: 0,
         };
         // new pages: every one is drawn
         assert_eq!(frames.sun_flags(), [AGAIN; SUN_LEVELS_MOST]);
@@ -107,6 +110,7 @@ impl Frames {
 
     fn step(&mut self, missed: bool) {
         self.schedule.update(&Input {
+            number: self.number,
             settings: &self.settings,
             sun: self.sun,
             lights: &self.lights,
@@ -433,6 +437,36 @@ fn pages_whose_pairs_have_no_room_are_drawn_a_few_a_frame() {
     }
 }
 
+/// The pages are settled once the counters of a frame have come in which every light had maps and nothing was left to draw.
+#[test]
+fn the_pages_are_settled_when_a_frame_with_all_the_maps_left_nothing() {
+    let mut frames = Frames::settled();
+    let mut words = [0; counters::WORDS as usize];
+    frames.schedule.counted(1, &words);
+    assert!(frames.schedule.settled());
+    for (at, left) in [counters::PENDING, counters::FAILURES, counters::PAIRS_DROPPED].into_iter().enumerate() {
+        words[left as usize] += 1;
+        frames.schedule.counted(2 + 2 * at as u32, &words);
+        assert!(!frames.schedule.settled(), "counter {left}");
+        frames.schedule.counted(3 + 2 * at as u32, &words);
+        assert!(frames.schedule.settled());
+    }
+    // a light comes in frame 20: what frame 19 counted says nothing of it
+    frames.number = 20;
+    frames.lights.push(lamp(4, false, 0.0));
+    frames.step(false);
+    assert!(!frames.schedule.settled());
+    frames.schedule.counted(19, &words);
+    assert!(!frames.schedule.settled());
+    frames.schedule.counted(20, &words);
+    assert!(frames.schedule.settled());
+    // and one that stays, or goes, changes nothing
+    frames.number = 21;
+    frames.lights.pop();
+    frames.step(false);
+    assert!(frames.schedule.settled());
+}
+
 #[test]
 fn a_view_keeps_its_slots_wherever_it_stands_among_the_views() {
     let mut frames = Frames::settled();
@@ -467,7 +501,10 @@ fn a_light_that_reads_the_pages_keeps_its_slot_until_it_has_a_map_of_its_own() {
     frames.lights.extend((3..18).map(|id| at(id, 20.0)));
     frames.flags();
     frames.flags();
-    let readable = |frames: &Frames| frames.schedule.readable(&frames.lights).collect::<Vec<_>>();
+    let readable = |frames: &Frames| {
+        let offered = frames.schedule.readable(&frames.lights).filter(|offered| offered.masked);
+        offered.map(|offered| offered.light).collect::<Vec<_>>()
+    };
     let held = |frames: &Frames, id: u32| frames.schedule.slot_of(0, id);
     frames.kept = readable(&frames);
     assert_eq!(frames.kept, (2..18).collect::<Vec<_>>());

@@ -15,6 +15,8 @@
 //! **A terrain changed** by the caster feed's rule (`terrain/feed.rs`): it came, went, moved, or its row was written (a
 //! sculpt). Its pages are drawn again by its whole box. A moved render origin writes every row: in that frame only what
 //! the record or the material says apart from the place counts.
+//! Heights written again in that very frame are said again in the next: the host writes the row twice
+//! (`frame/terrainRows.ts`), so their shadow is a frame late and no more.
 //!
 //! **Full.** [`ROWS`] patches in all; past it the largest terrain's finest level is left out until they fit, and that
 //! is said.

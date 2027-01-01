@@ -19,7 +19,8 @@
 //! a caster it was culled with.
 //!
 //! **The terrains** are casters with no row in table 11: their patches' rows follow the most the casters stage may have
-//! (`terrain.rs`), and the crowds' agents' rows those (`crowds.rs`).
+//! (`terrain.rs`), and the crowds' agents' rows those (`crowds.rs`). A terrain's details have a row a bin after them
+//! (`details.rs`).
 //!
 //! **Full.** Rows past [`ROWS`] and bins past [`BINS`] cast nothing, are counted and said once, and again when more are.
 //! More still boxes than [`DIRTY`] draw every page again. Movers' boxes past it are joined in one, which composes more
@@ -32,6 +33,8 @@ use render_abi::{Capacities, Caster, Drawable, Instance, Material, Mesh, StaticB
 
 use super::clusters::Clusters;
 use super::crowds::{self, Crowds};
+use super::details::Details;
+use super::maps::Maps;
 use super::paged::Holds;
 use super::rows::Casters;
 use super::terrain::{self, Terrains};
@@ -42,7 +45,8 @@ use crate::passes::kinds::{raster, BufferSlot, Buffers, CasterPlan, DrawRecord, 
 use crate::passes::scene::{bytes_of, draws_of, fill, room, warms};
 use crate::graph::GraphState;
 use crate::crowds::plan::Plan;
-use crate::passes::kinds::{CrowdShadowCull, Terrain};
+use crate::passes::kinds::{CrowdShadowCull, Terrain, TerrainDetails};
+use crate::terrain::details;
 use crate::terrain::names::VERTICES;
 use crate::terrain::plan::ROWS_MOST;
 use crate::results::Results;
@@ -64,7 +68,7 @@ pub const SHIFTED: f32 = 1e-3;
 const METRE_LEVEL: f64 = 13.0;
 
 /// A box: least x, y, z, then most.
-type Box3 = [f32; 6];
+pub type Box3 = [f32; 6];
 
 /// The least sun level whose texel is `texel` metres or more; 0 for none.
 fn level_of_texel(texel: f32) -> u32 {
@@ -89,7 +93,7 @@ impl Pose {
     }
 }
 
-fn mix(hash: u64, word: u32) -> u64 {
+pub fn mix(hash: u64, word: u32) -> u64 {
     (hash ^ u64::from(word)).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29)
 }
 
@@ -158,6 +162,18 @@ pub struct Bin {
     /// The frame the render origin moved also wrote its mesh or its material: a row's new version is not of the origin
     /// alone.
     edited: bool,
+}
+
+impl Bin {
+    /// What it draws, whether its casters stand or move.
+    pub fn look(&self) -> u32 {
+        hash_of(&self.record, false) as u32
+    }
+
+    /// Whether its material or its mesh was written anew this frame, so that its casters' shadows are others.
+    pub fn changed(&self) -> bool {
+        self.changed || self.edited
+    }
 }
 
 /// `record` as a bin is told from another by: without the frame's buffers and instances.
@@ -317,6 +333,7 @@ pub struct Table {
     /// The first row of the crowds' agents, and how many there may be.
     of_crowds: [usize; 2],
     crowds: Crowds,
+    details: Details,
     /// The device may hold rows up to here that are no patch's any more.
     stale: usize,
     live: usize,
@@ -362,8 +379,8 @@ impl Table {
     pub fn reserve(&mut self, capacities: &Capacities) -> bool {
         let patches = Terrains::rows(capacities);
         // (a scene's rows never become fewer, but where a first terrain asks for its patches' in a full table)
-        let stage = (capacities.casters as usize).max(self.own).min(ROWS - patches);
-        let agents = Crowds::rows(capacities).min(ROWS - stage - patches);
+        let stage = (capacities.casters as usize).max(self.own).min(ROWS - patches - Details::rows(capacities));
+        let agents = Crowds::rows(capacities).min((ROWS - stage - patches).saturating_sub(Details::rows(capacities)));
         let casters = stage + patches;
         let records = draws_of(capacities).min(usize::from(NONE));
         // (rows kept over a growth: their ids stay)
@@ -386,6 +403,7 @@ impl Table {
         self.bins.reserve()
             && self.terrains.reserve(capacities)
             && self.crowds.reserve(capacities)
+            && self.details.reserve(capacities, casters + agents)
             && room(&mut self.records, records)
             && fill(&mut self.firsts, capacities.batches as usize, u32::MAX)
             && room(&mut self.sides, records)
@@ -424,6 +442,7 @@ impl Table {
             self.terrains.clear();
         }
         self.crowds.idle();
+        self.details.idle();
         self.casters = Casters::default();
         self.changed.clear();
         self.boxes.clear();
@@ -448,18 +467,19 @@ impl Table {
         let origin = frame.settings.render_origin;
         let shift = [0, 1, 2].map(|axis| (self.origin[axis] - origin[axis]) as f32);
         self.origin = origin;
+        self.look(frame, shift != [0.0; 3]);
         let pass = frame.casters.casters_pass;
         if pass != NO_PASS {
             if let Some(lists) = CasterRows::of(frame) {
                 let tables = caster_tables(&lists);
                 let base = self.plan_records(kinds, frame, &tables, pass as usize, buffers);
-                self.look(frame, shift != [0.0; 3]);
                 let clusters = Clusters::of(kinds, frame, graph, buffers);
                 self.list(frame, &tables, base, shift, clusters.as_ref());
             }
         }
         self.sweep_rows(shift);
         self.list_terrains(kinds, frame, graph, buffers, shift);
+        self.list_details(kinds, frame, graph, buffers, shift);
         self.push_movers();
         self.list_crowds(kinds, frame, graph, buffers);
         self.bins.sweep(self.plan);
@@ -581,6 +601,9 @@ impl Table {
 
     /// Finds the materials whose shape in a shadow changed since the frame before.
     fn look(&mut self, frame: &FrameContext, shifted: bool) {
+        if self.bins.count == 0 {
+            return;
+        }
         let materials = frame.scene.materials();
         let (meshes, edits) = (frame.scene.written(Mesh::DESC.id), frame.scene.written(Material::DESC.id));
         // SAFETY: read between the plan that published the table and the frame's last pass; nothing writes it.
@@ -916,6 +939,48 @@ impl Table {
         }
     }
 
+    /// Goes through the terrains' details.
+    fn list_details<K: Holds>(
+        &mut self,
+        kinds: &K,
+        frame: &FrameContext,
+        graph: &GraphState,
+        buffers: &mut Buffers,
+        shift: [f32; 3],
+    ) {
+        let there = [details::names::FRAME, details::names::SLOTS].iter().all(|name| graph.created(name));
+        let plan = kinds.held::<TerrainDetails>().map(TerrainDetails::plan).filter(|plan| plan.draws() && there);
+        let lists = CasterRows::of(frame);
+        let tables = lists.as_ref().map(caster_tables);
+        self.left_out +=
+            self.details.update(plan, frame, tables.as_ref(), buffers, &mut self.bins, self.plan, shift);
+        let details = core::mem::take(&mut self.details);
+        details.left().iter().for_each(|bounds| self.push_still(bounds));
+        details.casting().iter().for_each(|bounds| self.casters.join(bounds));
+        self.details = details;
+    }
+
+    /// The workgroups that go through the details, to mark and to cull; 0 in a frame without any.
+    pub fn detail_groups(&self) -> [u32; 2] {
+        self.details.groups()
+    }
+
+    /// The bytes the details' kernels are told.
+    pub fn detail_bytes(&self) -> u64 {
+        self.details.bytes()
+    }
+
+    /// Writes what the details' kernels read, once the frame's maps are known: the sun's levels, and the other lights'.
+    pub fn send_details(
+        &mut self,
+        sun_levels: usize,
+        lights: impl Iterator<Item = Maps>,
+        new: [bool; 2],
+        write: impl FnMut(&str, u64, &[u8]) -> Status,
+    ) -> Status {
+        self.details.send(&self.bins, sun_levels, lights, new, write)
+    }
+
     /// Goes through the crowds, whose agents all move. (Their records are the frame's own: made in a frame that draws
     /// them, by the passes before this one.)
     fn list_crowds<K: Holds>(&mut self, kinds: &K, frame: &FrameContext, graph: &GraphState, buffers: &mut Buffers) {
@@ -1095,7 +1160,7 @@ fn box_words(bounds: &Box3, kind: u32) -> [u32; BOX] {
 }
 
 /// `bounds` after the render origin moved.
-fn moved(bounds: &Box3, shift: [f32; 3]) -> Box3 {
+pub fn moved(bounds: &Box3, shift: [f32; 3]) -> Box3 {
     core::array::from_fn(|at| bounds[at] + shift[at % 3])
 }
 
