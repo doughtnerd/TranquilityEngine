@@ -24,6 +24,9 @@ vi.mock("../../../scene/models", async (importOriginal) => {
   return { ...original, meshesIfLoaded: (ref: string) => (injected.get(ref) as readonly ModelMesh[] | undefined) ?? original.meshesIfLoaded(ref) };
 });
 
+// (a tier's kernels are made one or two a frame, and every case waits for all of them, several times)
+vi.setConfig({ testTimeout: 30_000 });
+
 const reuse = { now: null as CoreReuse | null };
 afterEach(() => {
   reuse.now?.end();
