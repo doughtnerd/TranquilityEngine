@@ -8,6 +8,7 @@ import { Assets, Camera, Engine, GameObject, Graphics, Light, SceneManager } fro
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { MANY_LIGHTS_TIERS } from "../../lights/manyLightRules";
 import { FRAME_SETTINGS, MANY_LIGHTS_HIGH, MANY_LIGHTS_LOW, MANY_LIGHTS_MEDIUM, MANY_LIGHTS_OFF, TIER_FLAGS } from "../abi";
+import type { CoreHost } from "../CoreHost";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter } from "./hooks";
 import { manyLightRows } from "./manyLightRows";
@@ -18,7 +19,7 @@ vi.mock("./parts", () => ({}));
 /** The tier's bit, and what the pass runs at. */
 type Said = [boolean, number];
 
-let world: World, surface: CoreSurface, said: Said;
+let world: World, surface: CoreSurface, said: Said, host: CoreHost | null = null;
 const removers: (() => void)[] = [];
 
 beforeEach(async () => {
@@ -34,7 +35,7 @@ beforeEach(async () => {
   removers.push(
     registerRowWriter(() => worldRows),
     registerRowWriter(() => manyLightRows),
-    registerRowWriter(() => () => ({
+    registerRowWriter(() => (context) => ((host = context.host), {
       sync() {},
       prepare(_, settings) {
         said = [((settings.tierFlags ?? 0) & TIER_FLAGS.MANY_LIGHTS) !== 0, settings.manyLights ?? 0];
@@ -115,7 +116,7 @@ describe("the core frame's many lights' row (task D8c2)", () => {
   it("is in the settings the core reads", () => {
     light({ type: "point" });
     tier({ manyLights: "high", antialias: "taa" });
-    const memory = surface.host!.memory, begun: number[] = [];
+    const memory = host!.memory, begun: number[] = [];
     const frameBegin = memory.call.frame_begin;
     vi.spyOn(memory.call, "frame_begin").mockImplementation((at: number, settingsAt: number) => {
       begun.push(memory.data.getUint8(settingsAt + FRAME_SETTINGS.fields.manyLights.offset));
