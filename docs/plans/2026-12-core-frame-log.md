@@ -3002,3 +3002,6 @@ their own entries above.
   was held to the frame's own neighbours, which threw a beam away in every frame that missed it, and a beam is thinner than a froxel is
   deep. Both are changed (0821's gap 44). Lesson: the picture with every lamp in the loop was taken for right, and had a fifth of that
   light missing itself; a number from the closed form said so.
+- **The gate of D8c3 that was the owner's eye is passed, on `medium` (2027-01-01).** The owner watched `gi-still`, `gi-turn` and `lod-paused`
+  live on the laptop at `9e7891cea`: "They looked great. No issues". So K105, K114, K128, K132 and K126 hold as seen. Not watched yet: the
+  `high` level, a lit corner up close for K126's faint line, and the settings switched off and on (K106).
